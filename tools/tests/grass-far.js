@@ -11,7 +11,7 @@ const heights = (prm.get('heights') || '0,12,40').split(',').map(Number);
 const E = g.engine, out = {};
 g.pause(true); await h.run(30);
 if (prm.has('nofar')) E.flowers.farOff = true;
-if (prm.has('wind')) { g.world.sky.wind = [+prm.get('wind'), 0]; await h.run(60); }
+if (prm.has('wind')) { g.world.wind = [+prm.get('wind'), 0]; g.world.windBase = [+prm.get('wind'), 0]; await h.run(60); }
 for (const rc of reaches) {
   E.plantReach = rc;
   for (const H of heights) {

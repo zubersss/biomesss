@@ -27,18 +27,22 @@ const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22,
 // tufts grow in where the finer grass inside it shrinks away and shrink away at its own rim (wgsl/sim.js grassStage).
 //   reach: the radius it fades out within, at most (m)   mesh: its tuft, as an index into BUILD
 //   up0, up1: the eye's height over the ground between which the ring shrinks away (from high up the ground is painted)
+//   bridge: how many tiles left out between two listed ones are drawn all the same, to make one draw call of them
 const RINGS = [
-  { ...GRASS_FAR[0], ahead: 16, back: 12, reach: 46, mesh: 5, up0: 30, up1: 70 },
-  { ...GRASS_FAR[1], ahead: 40, back: 30, reach: 180, mesh: 6, up0: 70, up1: 150 },
+  { ...GRASS_FAR[0], ahead: 16, back: 12, reach: 46, mesh: 5, up0: 30, up1: 70, bridge: 4 },
+  { ...GRASS_FAR[1], ahead: 40, back: 30, reach: 180, mesh: 6, up0: 70, up1: 150, bridge: 6 },
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 // (per sort of square, 0 small flowers, 1 giants, 2 tall grass, 3 and 4 the grass's two rings: its first and last
 // kind, and the bits of its kinds)
 const AIR_SETS = [SMALL, GIANT, GRASS, ...RINGS];
 const SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND], SORT_LAST = [0, 3, GRASS_KIND, GRASS_KIND, GRASS_KIND], SORT_BITS = [1, 14, 1 << GRASS_KIND, 1 << GRASS_KIND, 1 << GRASS_KIND];
-// How the plants knob (engine.plantReach 1 | 0.72 | 0.5 | 0.36) thins the rings: never their distance. Fewer tufts,
-// each drawn as much wider (wide: 1 / wide^2 of them are kept), and the plainer of each tuft's two meshes sooner.
-function ringWide(reach) { return reach >= 0.9 ? 1 : reach >= 0.6 ? 1.1 : reach >= 0.42 ? 1.2 : 1.3; }
+// How the plants knob (engine.plantReach 1 | 0.72 | 0.5 | 0.36) thins the rings: never their distance. Every tuft has
+// three meshes, of fewer and broader blades (far off, breadth stands in for number): the knob's level says which each
+// ring is drawn with (so a level really spares corners: an instance left out by chance would still be handed to the
+// GPU). One mesh for a whole ring, so that its tiles, neighbours in the buffer, are drawn in few calls.
+const RING_MESH = [[0, 1], [1, 1], [1, 2], [1, 2]];
+function ringLevel(reach) { return reach >= 0.9 ? 0 : reach >= 0.6 ? 1 : reach >= 0.42 ? 2 : 3; }
 
 function builder(kind) {
   const v = [], idx = [];
@@ -190,24 +194,25 @@ function grassClump(detail) {
   }
   return m;
 }
-// ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3 m): broad blades spread over the cell,
-// since far off breadth stands in for number (a blade narrower than a pixel only flickers). Full: more blades;
-// plain: fewer and broader. The third is the same as the plain one (every kind has three meshes).
+// ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3.84 m): broad blades spread over the cell,
+// since far off breadth stands in for number (a blade narrower than a pixel only flickers). Three meshes of fewer and
+// broader blades. Their corners are marked (the `order` number, which grass does not use otherwise: 1) so that the
+// drawing shades their feet less: these blades stand apart, and a broad dark foot showed as a dark tuft.
 function tuft(span, wide, counts) {
   return detail => {
-    const m = builder(GRASS_KIND), blades = counts[Math.min(detail, 1)], w = wide * (detail ? 1.35 : 1);
+    const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
-      // (feet spread over the cell on a golden-angle spiral, every blade leaning out its own way and a little)
+      // (feet spread over the cell on a golden-angle spiral, every blade turned its own way and leaning out a little)
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
       const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len = 0.74 + ((b * 3) % 5) * 0.065;
       const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.10 + ((b * 5) % 4) * 0.05;
-      const a = m.vert(bx - sx * w, 0, bz - sz * w, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 0, 0, 0, 0, 0, b, 0);
-      m.tri(a, c, m.vert(bx - sz * out, len, bz + sx * out, 0, 0, 0, 0, 0, b, 1));
+      const a = m.vert(bx - sx * w, 0, bz - sz * w, 0, 0, 0, 0, 1, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 0, 0, 0, 0, 1, b, 0);
+      m.tri(a, c, m.vert(bx - sz * out, len, bz + sx * out, 0, 0, 0, 0, 1, b, 1));
     }
     return m;
   };
 }
-const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.07, [7, 5]), tuft(RINGS[1].cell, 0.2, [7, 5])];
+const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [6, 4, 3]), tuft(RINGS[1].cell, 0.21, [6, 4, 3])];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -234,8 +239,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // it stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   var foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
-  // (a tuft of the far rings kept while its neighbours were thinned away is drawn as much wider: i2.x)
-  if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale * max(i2.x, 1.0); }
+  if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
   var hl = vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z);
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
@@ -300,7 +304,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
     // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
-    c = green * (0.18 + 0.90 * t * (0.4 + 0.6 * t)) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
+    // (the far rings' tufts, a2.y 1: their broad blades stand apart, so their feet are shaded less)
+    c = green * mix(0.18 + 0.90 * t * (0.4 + 0.6 * t), 0.50 + 0.55 * t, a2.y) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
     c = mix(c, F.grass[1].rgb * 1.15, smoothstep(0.84, 1.0, t) * i3.y * 0.4);
     c *= 1.0 + 0.25 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
@@ -541,20 +546,27 @@ export class Flowers {
   clearGrown() { if (this.grown) this.grown.fill(0); this.anyGrown = false; this._all = false; }
 
   // Places one square a little ahead of the eye and lists its tiles that grow something of its sort and are in view.
-  // (hole: for a ring, the finer grass inside it: [x, z of its middle, the radius it fades out within]; tiles wholly
-  // inside that, where the ring has no tufts, are left out. plain: a ring's tufts beyond this distance are the plain mesh)
-  _square(q, list, sort, cam, look, planes, fade, mid, simArr, hole, plain) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass, 3 and 4 its rings
+  // (hole: for a ring, the finer grass inside it: [x, z of its middle, the radius it fades out within, the width of
+  // its rim]; tiles wholly inside that, where the ring has no tufts, are left out. ringMesh: which of its three meshes
+  // a ring is drawn with)
+  _square(q, list, sort, cam, look, planes, fade, mid, simArr, hole, ringMesh) {      // sort: 0 the small flowers, 1 the giants, 2 the tall grass, 3 and 4 its rings
     const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
     const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
     // (drawn smaller, the round field comes back toward the eye so that it still starts a little behind it: kept at its
     // full distance ahead it began some metres in front of the feet, a patch of tall clumps out ahead that moved with
     // the eye)
     const ahead = Math.min(q.ahead, Math.max(0, fade - q.back));
-    const tx = Math.floor((cam.x + look.dx / hl * ahead) / q.tileM) - q.tiles / 2, tz = Math.floor((cam.z + look.dz / hl * ahead) / q.tileM) - q.tiles / 2;
-    const mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
+    const px = cam.x + look.dx / hl * ahead, pz = cam.z + look.dz / hl * ahead;
+    let tx = Math.floor(px / q.tileM) - q.tiles / 2, tz = Math.floor(pz / q.tileM) - q.tiles / 2;
+    let mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
+    // (the grass: the round field's middle goes smoothly with the eye, and the square of tiles is the one whose own
+    // middle is nearest to it (never more than half a tile off: `fade` leaves that room). In steps with the tiles the
+    // whole rim jumped a tile's width at once as the eye walked or turned.)
+    if (sort >= 2) { tx = Math.round(px / q.tileM - q.tiles / 2); tz = Math.round(pz / q.tileM - q.tiles / 2); mx = px; mz = pz; }
     mid[0] = mx; mid[1] = mz;
-    simArr[0] = tx * q.tile; simArr[1] = tz * q.tile; simArr[2] = q.cell; simArr[3] = fade;
-    let k = 0;
+    simArr[0] = tx * q.tile; simArr[1] = tz * q.tile;
+    if (hole) { simArr[2] = mx; simArr[3] = mz; } else { simArr[2] = q.cell; simArr[3] = fade; }
+    let k = 0, lastT = -9;
     for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
       const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
       // (round: the clumps and flowers fade out within a circle of radius `fade` round the middle, see wgsl/sim.js)
@@ -569,7 +581,15 @@ export class Flowers {
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
-      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = hole ? (far < plain ? 0 : 1) : far < q.near ? 0 : far < q.mid ? 1 : 2;
+      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
+      if (hole) {
+        // (a ring: a tile or two left out between this one and the last listed are listed after all, so that the run
+        // of tiles is drawn in one call: a call costs the phone more than their few corners, most of them of
+        // tufts that are not there or not in view)
+        const t = j * q.tiles + i;
+        if (t - lastT > 1 && t - lastT <= q.bridge + 1) for (let u = lastT + 1; u < t; u++) { const off = u * q.tile * q.tile; this._key[k / 2] = detail * 1e6 + GRASS_KIND * 1e5 + off; list[k++] = off; list[k++] = q.mesh * 3 + detail; }
+        lastT = t;
+      }
       for (let kind = first; kind <= last; kind++) if (bits & (1 << kind)) { const off = (j * q.tiles + i) * q.tile * q.tile; this._key[k / 2] = detail * 1e6 + kind * 1e5 + off; list[k++] = off; list[k++] = (hole ? q.mesh : kind) * 3 + detail; }
     }
     // the nearest band first (what is near hides what is behind it, and the GPU then skips drawing what is hidden),
@@ -599,37 +619,40 @@ export class Flowers {
     // (none drawn one by one: the painting must not leave room for them either)
     if (low <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; }
     else this._near(cam, look, planes, reach * low);
+    sim.flora4[4] = this.mid3[0]; sim.flora4[5] = this.mid3[1];       // (the near grass's own stage reads its middle here)
     this._rings(cam, look, planes, reach, above);
   }
   _near(cam, look, planes, reach) {
     const sim = this.engine.sim;
-    this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach); this.fade3 = GRASS.half * reach;
+    this.fade = SMALL.half * reach; this.fade2 = GIANT.half * (0.4 + 0.6 * reach);
+    // (the grass's round field: within its square wherever its middle lies in the middle tile)
+    this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
     if (this.map.bloom || this.anyGrown) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (this.map.tall || this.anyGrown) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     sim.floraOn = this.count > 0; sim.giantsOn = this.count2 > 0; sim.grassOn = this.count3 > 0;
   }
   // The grass's two rings beyond the near square. The plants knob never shortens them (the owner's complaint was the
-  // small circle of grass at the knob's low levels): it thins them (ringWide). Only the eye's height does: from high
+  // small circle of grass at the knob's low levels): it thins them (RING_MESH). Only the eye's height does: from high
   // up single tufts are specks, and the painted ground is the grass.
   _rings(cam, look, planes, reach, above) {
     const sim = this.engine.sim, f4 = sim.flora4;
     this._f4 = this._f4 || [f4.subarray(0, 4), f4.subarray(8, 12)];          // (made once: no garbage a frame)
-    if (this.farOff || !(this.map.tall || this.anyGrown)) { f4[3] = 0; f4[11] = 0; return; }
-    const wide = ringWide(reach);
+    if (this.farOff || !(this.map.tall || this.anyGrown)) { f4[7] = 0; f4[15] = 0; return; }
+    const meshes = RING_MESH[ringLevel(reach)];
     // (what lies inside the first ring: the near grass, if it is drawn at all)
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
-      const fade = q.reach * up, o = k * 8;
+      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
       this.fadeF[k] = fade;
-      f4[o + 4] = hx; f4[o + 5] = hz; f4[o + 6] = hr; f4[o + 7] = wide;
+      f4[o + 4] = hx; f4[o + 5] = hz; f4[o + 6] = hr; f4[o + 7] = fade;
       if (up > 0) {
         this._hole[0] = hx; this._hole[1] = hz; this._hole[2] = hr; this._hole[3] = k ? 22 : 9;
-        this.countF[k] = this._square(q, this.listF[k], 3 + k, cam, look, planes, fade, this.midF[k], this._f4[k], this._hole, q.reach * (0.25 + 0.5 * reach));
+        this.countF[k] = this._square(q, this.listF[k], 3 + k, cam, look, planes, fade, this.midF[k], this._f4[k], this._hole, meshes[k]);
         sim.farOn[k] = this.countF[k] > 0;
         hx = this.midF[k][0]; hz = this.midF[k][1]; hr = fade;
-      } else { f4[o + 3] = 0; }
+      }
     }
   }
   // Nothing of the rings this frame (the plants are switched off).

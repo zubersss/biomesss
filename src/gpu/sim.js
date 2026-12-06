@@ -1039,10 +1039,14 @@ export class Sim {
   // (No garbage: the pick and the upload use arrays made once; the rows are uploaded only when they differ from the
   // last upload, so an unchanged list, empty or not, costs no writeBuffer.)
   // (VROWS is V_ROWS in wgsl/sim.js; VROW_REACH covers the grass's square, which reaches about 72 m ahead of the eye)
+  // While the grass's far rings are drawn the rows are taken from as far as those reach (VROW_FAR), still the nearest
+  // 64 and nearest first; the header's first number is then how many lie within VROW_REACH (all that the stages near
+  // the eye go through, as before), its second how many there are in all (for the rings).
   static VROWS = 64;
   static VROW_REACH = 75;
+  static VROW_FAR = 225;
   setVillageRows(rows, n, camX, camZ, on) {
-    const VROWS = Sim.VROWS, VROW_REACH = Sim.VROW_REACH, pick = this._vrPick, dist = this._vrDist, out = this._vr;
+    const VROWS = Sim.VROWS, NEAR2 = Sim.VROW_REACH * Sim.VROW_REACH, VROW_REACH = this.farOn[0] || this.farOn[1] ? Sim.VROW_FAR : Sim.VROW_REACH, pick = this._vrPick, dist = this._vrDist, out = this._vr;
     let k = 0;
     if (on && rows) for (let i = 0, m = Math.min(n | 0, (rows.length / 8) | 0); i < m; i++) {
       const o = i * 8, dx = camX - rows[o], dz = camZ - rows[o + 1], far = VROW_REACH + rows[o + 4] + rows[o + 5];
@@ -1057,7 +1061,8 @@ export class Sim {
       dist[j] = d; pick[j] = i;
     }
     if (k === 0 && this.villageRowsN === 0) return;
-    out[0] = k; out[1] = 0; out[2] = 0; out[3] = 0;
+    let kNear = 0; while (kNear < k && dist[kNear] <= NEAR2) kNear++;
+    out[0] = kNear; out[1] = k; out[2] = 0; out[3] = 0;
     for (let j = 0; j < k; j++) { const o = pick[j] * 8; for (let f = 0; f < 8; f++) out[4 + j * 8 + f] = rows[o + f]; }
     // (the rows change only when the window moves, villages come and go or fade: upload only then)
     const last = this._vrLast, len = 4 + k * 8;
