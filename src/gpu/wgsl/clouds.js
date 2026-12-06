@@ -152,7 +152,9 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let wx = vec3f(min(0.5, 0.75 - 0.5 * w.x), min(0.5, 0.25 + 0.5 * w.x), 0.5 * abs(w.x - 0.5));
   let wy = vec3f(min(0.5, 0.75 - 0.5 * w.y), min(0.5, 0.25 + 0.5 * w.y), 0.5 * abs(w.y - 0.5));
   let cur = (a00 * wx.x + a10 * wx.y + b0 * wx.z) * wy.x + (a01 * wx.x + a11 * wx.y + b1 * wx.z) * wy.y + (b2 * wx.x + b3 * wx.y + b4 * wx.z) * wy.z;
-  // (the distances under the same blur: four smooth reads half a march pixel to each side)
+  // (the distances under the same blur: four smooth reads half a march pixel to each side. The same sum from nine
+  // plain reads at the light's nine places was tried and was dearer on the rig: the history's stage went from 0.34
+  // to 0.39 of the body's.)
   let fc = f + 0.5; let cLo = vec2f(0.5); let cHi = R.size.zw - 0.5;
   let curD = 0.25 * (textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
@@ -259,7 +261,7 @@ fn eNoise(x : vec2f, k : f32) -> f32 {
 // Three stretches along each ray, each a fixed number of steps whatever the eye's height (so it costs the same from
 // under the base, inside the cloud and above it): the band the clouds stand in, inside the volume (N steps); under the
 // band, the volume's murk (smoke, fog; 4 steps); beyond the volume, the far sky worked out from the seed map alone
-// (4-8 steps by the governor's knob: a column from each spot's base to its top, lit by its depth).
+// (3-6 steps by the governor's knob: a column from each spot's base to its top, lit by its depth).
 // Group 1: 0 tV the volume, 1 tM the seed map, 2 tDetail, 3 tWeather, 4 sLin, 5 sRep, 6 tBlue, 7 tShape.
 const VOL_FIELD = /* wgsl */`
 ${VOL_COMMON}
@@ -312,6 +314,13 @@ struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f, @locatio
 struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
 ${MARCH_HELPERS}
 ${HIGH_LAYERS}
+// The fine lumps of a body's surface are drawn on once a ray, after the band's steps (in fs): where the ray
+// first met a skin and how wide a picture point is there (under 0: it met none), the light that skin gave the ray
+// (before the air between dims it), and whether the sample being lit is a skin's.
+var<private> skinP : vec3f = vec3f(0.0);
+var<private> skinF : f32 = -1.0;
+var<private> skinAcc : vec3f = vec3f(0.0);
+var<private> skinOn : f32 = 0.0;
 var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
 var<private> eyeK : f32 = 0.0;       // (eyeIn, less the share of the near thinning taken back: R.slab.y, see CLOUD_NEAR)
 // How much of the sky a sample sees sideways, 0..1: the skin of a heap's flank, under however much cloud, is lit by
@@ -376,6 +385,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
   let dA = (*r).T * (1.0 - Ts);
   (*r).C += dA * mix(Lin, (*r).air, amt);
+  skinAcc += (skinOn * dA * (1.0 - amt) * sigC / sig) * Lc;
   if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
   (*r).dsum += t * dA; (*r).wsum += dA;
   (*r).T *= Ts;
@@ -394,8 +404,10 @@ fn cutLane(q : vec2f, s : vec4f, k : vec2f) -> f32 {
 // dark: so each pixel took the light of another depth and the body's face was sand (worst at the phone's 10 steps, and
 // the history hides it only while the view holds still). So, where a sample finds itself inside a body (its carved
 // field over SKIN), the place where the ray went in is found between the sample before and this one (the stretch
-// halved up to three times, one read of the volume each, then the crossing taken on the straight line between its
-// ends), and the body is lit as it is THERE, whatever the sample's own depth: the same light in every frame and from
+// halved up to three times, one read of the volume each (twice was tried for the cost: it bought nothing that could
+// be measured, and with the skin's place less sure the surface's lumps crawled on a near body while the camera
+// turned), then the crossing taken on the straight line between its ends), and the body is lit as it is THERE,
+// whatever the sample's own depth: the same light in every frame and from
 // pixel to pixel. Thin cloud (under SKIN: a rim, a wisp) is still summed along the ray, but one sample of it stands for
 // no more than RIM_LEN of the ray (a long step used to make a faint fringe solid).
 const SKIN = 0.36; const RIM_LEN = 90.0;
@@ -493,20 +505,14 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       let fK = min(mix(select(fB, fA, known), fB, sk), 1.0);
       let sL = R.vol.w * ${LIGHT_THIN};
       odS = max(od.x - 0.45 * sL * 72.0 * fK, 0.0); odK = max(od.y - 0.5 * sL * 34.0 * fK, 0.0);
-      // the fine lumps of the surface: one read of the noise where the ray met the skin, as fine as the picture
-      // holds (the march's few steps cannot carve lumps this small, but the skin's place is known to a few metres, so
-      // they can be drawn on it): the hollows between them lie deeper in shade
-      let ps = (*r).o + (*r).d * tS;
-      let wq = ps.xz + R.vol.xy;      // (the drifting frame: the lumps travel with the cloud; their tile, 384 m, divides its wrap)
-      // (never finer than its third level: the skin's place shifts a few metres from frame to frame with the samples
-      // that found it, and finer lumps than that changed with it: a stipple on a near body while the camera turned)
-      let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, ps.y * 1.2, wq.y) / 384.0, max(log2(max(tS * (*r).pix / 12.0, 1.0)) + 0.7, 2.0));
-      let bump = smoothstep(0.2, 0.85, bn.r * 0.6 + bn.g * 0.4);
-      skinLit = mix(0.74, 1.07, bump);
-      odS += (1.0 - bump) * 1.3; odK += (1.0 - bump) * 0.5;
+      // (the fine lumps of the surface are drawn on after the steps: here the skin takes their mean light and depth)
+      if (skinF < 0.0) { skinP = (*r).o + (*r).d * tS; skinF = tS * (*r).pix; }
+      skinLit = 0.89;
+      odS += 0.72; odK += 0.28;
     }
     pT = tS; pG = SKIN; pOd = vec2f(odS, odK); pLit = skinLit;
     dsS = max(ds, 60.0);
+    skinOn = 1.0;
   } else {
     pT = t; pG = g; pF = f; pOd = rawOd;
     if (g < SKIN) { dsS = min(ds, RIM_LEN); }
@@ -521,7 +527,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
   skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
-  skinLit = 1.0;
+  skinLit = 1.0; skinOn = 0.0;
 }
 // One step of the far sky: the seed map's column.
 fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
@@ -647,11 +653,22 @@ const MAXD = 46000.0;
     let t0 = band.x; let t1 = min(band.y, nearEnd);
     let len = t1 - t0;
     if (len > 1.0 && r.T > 0.01) {
+      // How many of the N steps this ray's stretch gets. The band's floor is the lowest base anywhere in the near
+      // box, and since each cloud's base follows its own land that is some tens of metres UNDER an eye on the ground
+      // (the prairie's start: the eye at 47 m, the floor at 2): every ray starts inside the band, and the rays that
+      // go down, half the picture, spent all N steps in the 45 m of clear air under the eye and on under the land,
+      // where before the fuller sky they took none (the old base stood over the eye). So: a short stretch gets a
+      // step for every 60 m of it and three more (a cell of the volume is 48 m); and a ray going down from under
+      // the base over the eye's own land
+      // (F.sky[3].z: it can meet only cloud standing lower than the eye, over lower land far off, and the steam or
+      // fog on the ground near by, which the four steps under the band drew before) gets a third, at least four.
+      var nB = min(N, i32(len / 60.0) + 3);
+      if (rd.y < 0.0 && ro.y < F.sky[3].z - 10.0) { nB = min(nB, max(N / 3, 4)); }
       let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
       var prev = t0;
       pT = -1.0;
-      for (var i = 0; i < N; i++) {
-        let xf = (f32(i) + 1.0) / f32(N);
+      for (var i = 0; i < nB; i++) {
+        let xf = (f32(i) + 1.0) / f32(nB);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
         bandStep(&r, prev + ds * jit, ds, prev);
@@ -660,9 +677,24 @@ const MAXD = 46000.0;
       }
     }
   }
+  // The fine lumps of a body's surface: ONE read of the noise a ray, where it first met a skin, as fine as the
+  // picture holds there (the march's few steps cannot carve lumps this small, but the skin's place is known to a few
+  // metres, so they can be drawn on it): the lumps brighter, the hollows between them deeper in shade, as a factor on
+  // the light the skin gave the ray. (The read stood inside the step before; here it is one a ray on any GPU,
+  // also one that works out both sides of a branch. Never finer than the noise's third level: the skin's place shifts a few metres
+  // from frame to frame with the samples that found it, and finer lumps changed with it, a stipple on a near body
+  // while the camera turned. The tile, 384 m, divides the drifting frame's wrap: the lumps travel with the cloud.)
+  if (skinF >= 0.0) {
+    let wq = skinP.xz + R.vol.xy;
+    let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, skinP.y * 1.2, wq.y) / 384.0, max(log2(max(skinF / 12.0, 1.0)) + 0.7, 2.0));
+    let bump = smoothstep(0.2, 0.85, bn.r * 0.6 + bn.g * 0.4);
+    // (0.84 to 1.20: with more between a hollow and a lump, a near body seen from a turning camera was speckled, the
+    // skin's place not being the same from frame to frame)
+    r.C += skinAcc * (mix(0.84, 1.20, bump) - 1.0);
+  }
   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
-  // beyond the volume: the far sky from the seed map, 4-8 steps (the knob)
+  // beyond the volume: the far sky from the seed map, 3-6 steps (the knob)
   {
     // (through the band of every seed in the sky: their bases follow the land, higher and lower than near the window)
     let fb = slabT(ro, rd, R.slab.z, R.drC.w, maxd);

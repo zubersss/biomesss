@@ -39,7 +39,9 @@ export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // (2026-12-06: 15, 12, 10, 8 for 18, 14, 12, 10. A solid body is lit at its skin, found by halving between two
 // samples, so its look no longer hangs on where the samples fall; and the fuller sky made each step dearer: at the old
 // counts the march and the history together cost a tenth to a third more than before it.)
-export const VOL_STEPS = [15, 12, 10, 8], FAR_STEPS = [8, 6, 5, 4];
+// (FAR_STEPS 6, 5, 4, 3 for 8, 6, 5, 4: the far sky is columns of the seed map, lit as a whole, and with cloud in
+// nearly every column a ray is used up in its first far step or two.)
+export const VOL_STEPS = [15, 12, 10, 8], FAR_STEPS = [6, 5, 4, 3];
 const VOL_FRESH = 20;      // (steps of the simulation the body is set afresh for, see _cloudBody)
 const SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 const mod = (a, m) => a - Math.floor(a / m) * m;
@@ -760,7 +762,7 @@ export class Engine {
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
     // 3: the band's floor (+ CLOUD_DIP), how thick heaped cloud grows, how dense, steps through the band
-    u[396] = base; u[397] = cl.thick || 900; u[398] = 0; u[399] = VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];
+    u[396] = base; u[397] = cl.thick || 900; u[398] = this.cloudBaseHere || 0; u[399] = VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];
     // 4: the storm's one tower (for the readers that dip the band's floor under it, see cloudShadow)
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     // the history's own: last frame's camera, the window's move since, how much of each new march to take
