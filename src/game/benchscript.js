@@ -200,12 +200,21 @@ export function checkScript(place = 'test') {
   ];
 }
 
-// The Costs run, about four minutes: what each part of the picture (and the simulation's resting tiles) costs, as
-// work at full clock, at the quality the governor had chosen (held still). First on the ground where the quick
-// check begins (no casts, the player and the camera still), with a sweep through the steps of sharpness; then
-// hovering 300 m up, looking across. The parts are the engine's own switches (engine.parts, sim.rest): skipping a
-// draw changes no shader, so nothing is compiled during the run.
+// The Costs run, about five and a half minutes: what each part of the picture (and the simulation's resting tiles)
+// costs, as work at full clock, at the quality the governor had chosen (held still). First on the ground where the
+// quick check begins (no casts, the player and the camera still), with a sweep through the steps of sharpness; then
+// hovering 300 m up, looking across; then back on the ground under the heaviest sky the powers make (the owner, build
+// 929: "things start to slow down when the storm and a bunch of abilities are used through out the whole map"): a
+// wide fire and a wide freeze, a bloom, the whole map's mist, slowed time, wind and rain, and the storm over the whole
+// map cast last (casting any other power ends the benchmark's storms), then the parts that weather can make dearer
+// off and on while it rages (the storm lives two minutes: the 8 parts take about 70 s). The parts are the engine's
+// own switches (engine.parts, sim.rest): skipping a draw changes no shader, so nothing is compiled during the run.
 export const COST_PARTS = ['terrain', 'farLand', 'trees', 'groves', 'plants', 'flowers', 'folkNear', 'folkFar', 'sky', 'clouds', 'particles', 'rest'];
+export const HEAVY_PARTS = ['particles', 'clouds', 'sky', 'terrain', 'plants', 'trees', 'flowers', 'rest'];
+// (t s into the segment, held for hold s; area: the slider's place; yaw: off the spot's own bearing, so that the fire
+// and the freeze do not meet; the storm last)
+const HEAVY_CASTS = [[0.5, FIRE, 3, 0.8, -0.4], [4.5, ICE, 3, 0.8, 0.4], [8.5, GROW, 2, 0.8, 0], [11.5, MIST, 3, 1, 0], [15.5, TIME, 2, 1, 0],
+  [18.5, WIND, 3, 1, 0, [1, 0]], [22.5, WATER, 4, 1, 0], [27.5, BOLT, 5.3, 1, 0]];
 const COST_SPOTS = {
   prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
   snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
@@ -220,6 +229,9 @@ export function costsScript(place = 'test', { settle = 0 } = {}) {
     ...(settle > 0 ? [{ name: 'the governor finds its levels', dur: settle, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : []),
     { name: 'on the ground: each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: 'on the ground', sweep: true } },
     { name: 'up to 300 m, then each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: 'hovering 300 m up', wait: true } },
+    { name: 'every power over the whole map, the storm last', dur: 34, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch,
+      casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...(dir ? { dir } : {}) })) },
+    { name: 'under the storm: each part off and on', dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: 'under a storm over the whole map, every power cast', sweep: false } },
   ];
 }
 

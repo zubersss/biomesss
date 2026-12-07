@@ -727,7 +727,7 @@ function frame(t, interval) {
 
 shell.onChoose = id => { sound.start(); play(id); };
 // ---- the benchmark
-// kind: 'full' (ten minutes), 'check' (a few minutes, no ladder), 'costs' (about four minutes: what each part costs,
+// kind: 'full' (ten minutes), 'check' (a few minutes, no ladder), 'costs' (about five and a half minutes: what each part costs,
 // quality held still), 'quick' (seconds, for trying the benchmark itself)
 const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLand: 'far land (beyond the window)', trees: 'trees', groves: 'far groves', plants: 'plants (all, trees too)',
   flowers: 'flowers and grass squares', folkNear: 'folk and houses near', folkFar: 'villages afar', sky: 'sky', clouds: 'clouds (march and history)', particles: 'particles', rest: 'resting tiles (sim; negative: it saves)' };

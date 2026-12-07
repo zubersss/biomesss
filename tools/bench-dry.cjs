@@ -39,10 +39,11 @@ const { chromium } = require('playwright');
   console.log(out.report);
   console.log(`virtual time: ${(out.frames / 30 / 60).toFixed(2)} min`);
   if ((process.argv[2] || 'full') === 'costs') {
-    // the Costs report must hold every part in both legs (ground, 300 m) and the sharpness sweep, in at most 4 minutes
+    // the Costs report must hold every part in the ground and 300 m legs, the eight of the heavy leg (under the
+    // whole map's storm) and the sharpness sweep, in at most 6 minutes
     const legs = out.report.split('\n-- ').slice(1).filter(b => / everything on: /.test(b.split('\n')[0]));
     const rows = legs.map(b => b.split('\n').slice(1).filter(l => /^  \S.*: \S+ ± /.test(l)).length);
-    const sweep = /\n-- sharpness, on the ground/.test(out.report), ok = legs.length === 2 && rows.every(r => r === 12) && sweep && out.frames <= 4 * 60 * 30;
+    const sweep = /\n-- sharpness, on the ground/.test(out.report), ok = legs.length === 3 && rows.join() === '12,12,8' && sweep && out.frames <= 6 * 60 * 30;
     console.log(`costs check: ${ok ? 'ok' : 'FAILED'} (legs ${legs.length}, parts per leg ${rows.join('/')}, sweep ${sweep ? 'yes' : 'no'}, ${out.frames} frames)`);
   }
   if (logs.length) console.log(logs.slice(0, 20).join('\n'));

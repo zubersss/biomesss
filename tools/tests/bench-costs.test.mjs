@@ -3,7 +3,7 @@
 // costs, a GPU whose clock wanders, results that come back two frames late. Also: no info() per frame.
 // Run: node tools/tests/bench-costs.test.mjs   (with node --expose-gc it also measures the bench path's garbage)
 import { Benchmark, abba, fitLine, ABBA, BLOCK, DROP, PROBE } from '../../src/core/bench.js';
-import { costsScript, COST_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
+import { costsScript, COST_PARTS, HEAVY_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
 import { BenchDriver, smallestStep } from '../../src/core/bench.js';
 import { Player } from '../../src/game/player.js';
 import { FollowCamera } from '../../src/game/camera.js';
@@ -42,8 +42,16 @@ const near = (a, b, e) => Math.abs(a - b) <= e;
   for (const p of places) {
     const s = costsScript(p);
     check(`costsScript(${p}): a ground leg with the sweep and a 300 m hold, every part in both, no casts`,
-      s.length === 2 && s[0].costs.sweep && !s[0].fly && s[1].fly && s[1].fly.hold && s[1].fly.hold.height === 300 && s[1].costs.wait &&
-      s.every(x => x.costs.parts.length === COST_PARTS.length && !x.casts && !x.go), s.map(x => x.name));
+      s.length === 4 && s[0].costs.sweep && !s[0].fly && s[1].fly && s[1].fly.hold && s[1].fly.hold.height === 300 && s[1].costs.wait &&
+      s.slice(0, 2).every(x => x.costs.parts.length === COST_PARTS.length && !x.casts && !x.go), s.map(x => x.name));
+    // the heavy leg: every power cast back on the ground, the storm last (a cast of any other ends the benchmark's
+    // storms) and over the whole map, all done within the segment; then the parts off and on where it stands
+    const c = s[2].casts || [], last = c[c.length - 1];
+    check(`costsScript(${p}): the heavy leg casts eight powers on the ground, the storm last over the whole map, then measures where it stands`,
+      !s[2].costs && s[2].at && !s[2].fly && c.length === 8 && new Set(c.map(x => x.power)).size === 8 && last.power === 5 && last.area === 1 &&
+      c.every(x => x.t + x.hold < s[2].dur) && c.every((x, i) => i === 0 || x.t >= c[i - 1].t + c[i - 1].hold) &&
+      s[3].costs && !s[3].at && !s[3].casts && !s[3].costs.sweep && s[3].costs.parts.join() === HEAVY_PARTS.join() && HEAVY_PARTS.every(q => COST_PARTS.includes(q)),
+      { casts: c, seg: s[3] });
   }
   check('the quick check has no parts block any more', places.every(p => checkScript(p).every(x => !x.cost)));
 }
@@ -153,7 +161,7 @@ function run(parts, opts = {}) {
 }
 {
   const s = costsScript('prairie', { settle: 15 });
-  check('costsScript: with settle, the governor first works 15 s at the ground spot (no casts), then the two legs', s.length === 3 && s[0].dur === 15 && !s[0].costs && !s[0].casts && s[1].costs && s[2].fly, s.map(x => x.name));
+  check('costsScript: with settle, the governor first works 15 s at the ground spot (no casts), then the three legs', s.length === 5 && s[0].dur === 15 && !s[0].costs && !s[0].casts && s[1].costs && s[2].fly && s[4].costs, s.map(x => x.name));
 }
 // ---- the timer's quantum (smallestStep) and the per-frame clock from the governor's mean (gov-knobs)
 {

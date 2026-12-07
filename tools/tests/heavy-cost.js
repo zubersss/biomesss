@@ -5,9 +5,12 @@
 // page's own work per part (mean ms: the powers, the folk, the engine's frame, the whole page).
 // node tools/phys.cjs tools/tests/heavy-cost.js --url "?place=prairie&nogov&n=20" --w 1204 --h 540
 // &only=storm,rain  the steps to take (default all)   &top=12  how many of the dearest stages to list
+// &once=1  every power cast first, then one measure (calm, then all)   &passes=1  the drawing passes only (not the
+// simulation's stages: on the test's software GPU those are dear out of all measure with the phone's)
 const prm = new URLSearchParams(location.search), P = g.powers, E = g.engine, out = {};
-const n = +(prm.get('n') || 20), top = +(prm.get('top') || 12);
+const n = +(prm.get('n') || 20), top = +(prm.get('top') || 12), once = prm.get('once') === '1', passes = prm.get('passes') === '1';
 const T = E.timer, names = T ? T.names || [] : [];
+if (T) T.maxMs = 1e5;          // (the software GPU takes over a second over the picture pass)
 out.timer = !!T;
 const [sx, sz] = g.map.meta.start, yaw = g.map.meta.startYaw || 0;
 g.pause(true); await h.run(8);
@@ -38,7 +41,7 @@ const measure = async () => {
   for (const key in pt) o['page ' + key] = +(pt[key] / Math.max(frames, 1)).toFixed(2);
   o['page all'] = +g.stat.js.mean(Math.min(n, 30)).toFixed(2);
   if (T) {
-    const rows = names.map((s, i) => [s, acc[i] / Math.max(k, 1)]).sort((a, b) => b[1] - a[1]);
+    const rows = names.map((s, i) => [s, acc[i] / Math.max(k, 1)]).filter(([s]) => !passes || !/^sim:/.test(s)).sort((a, b) => b[1] - a[1]);
     let sum = 0; for (const [, v] of rows) sum += v;
     o.gpuTotal = +sum.toFixed(2);
     o.gpu = Object.fromEntries(rows.slice(0, top).map(([s, v]) => [s, +v.toFixed(3)]));
@@ -65,10 +68,12 @@ console.log('row none ' + JSON.stringify(out.none));       // (each step as it c
 for (const [name, sel, area, ms, dir] of STEPS) {
   if (only && !only.includes(name)) continue;
   await hold(sel, area, ms, dir);
+  if (once) continue;
   await h.run(2);
   out['+' + name] = await measure();
   console.log('row +' + name + ' ' + JSON.stringify(out['+' + name]));
 }
+if (once) { await h.run(2); out.all = await measure(); console.log('row all ' + JSON.stringify(out.all)); }
 out.hint = P.hint;
 out.governor = g.governor ? { level: g.governor.level ?? null } : null;
 return out;

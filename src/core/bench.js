@@ -25,7 +25,7 @@ const PLAY = 0, COSTING = 1, LADDER = 2, COSTS = 3;
 // on for a moment first; the sharpness sweep holds each step of picture size for two seconds.
 export const ABBA = [1, 0, 0, 1, 1, 0, 0, 1];
 export const BLOCK = 30, DROP = 10, SETTLE_F = 45, SWEEP_F = 60, SWEEP_DROP = 20, PROBE = 8;
-const LEGS = 2, PARTS_MAX = 16, LEVELS_MAX = 8;
+const LEGS = 4, PARTS_MAX = 16, LEVELS_MAX = 8, SWEEP_TAG = LEGS * 128;     // (a block's tag: under SWEEP_TAG; a step of the sweep's: from it)
 // where the GPU's work goes, by timer slot: everything, the simulation, the picture, the clouds (march and history),
 // the stretch to the screen, the rest (far light and anything newer). The probe's own load counts in none.
 const GROUPS = ['all', 'sim', 'picture', 'clouds', 'to screen', 'other'], NG = GROUPS.length;
@@ -146,7 +146,7 @@ export class Benchmark {
     this.unitMs = new Float32Array(MAXF);                    // how long the pure load took (ladder)
     this.lvP = new Uint8Array(MAXF); this.lvS = new Uint8Array(MAXF);
     this.page = new Float32Array(MAXF * NP);                 // the page's work by part (PAGE_PARTS), ms
-    this.costTag = new Int16Array(MAXF);                     // a Costs block's frame: leg*128 + part*8 + block; 256 + leg*8 + level in the sweep; -1 none
+    this.costTag = new Int16Array(MAXF);                     // a Costs block's frame: leg*128 + part*8 + block; SWEEP_TAG + leg*8 + level in the sweep; -1 none
     this.cover = new Float32Array(MAXF);                     // see-through layers: how much of the picture the particle cards covered, in screens
     this.topSlot = new Uint8Array(MAXF); this.topMs = new Float32Array(MAXF);     // the part the GPU spent longest on, and how long
     const nt = (hooks.timerNames || []).length;
@@ -221,7 +221,7 @@ export class Benchmark {
   record(interval, js, megapixels, events, nowMs, cover = 0, split = null) {
     const i = this.n; if (i >= MAXF) return -1;
     this.cover[i] = cover; this.topMs[i] = 0; this.costTag[i] = this.curTag;
-    if (this.curTag >= 256) { this.sMP[this.curTag - 256] += megapixels; this.sFrames[this.curTag - 256]++; }
+    if (this.curTag >= SWEEP_TAG) { this.sMP[this.curTag - SWEEP_TAG] += megapixels; this.sFrames[this.curTag - SWEEP_TAG]++; }
     { const o = i * NP; let sum = 0; for (let k = 0; k < IN_JS; k++) { const v = split ? split[k] : 0; this.page[o + k] = v; sum += v; } this.page[o + IN_JS] = Math.max(0, js - sum); this.page[o + IN_JS + 1] = split ? split[IN_JS] : 0; }
     this.interval[i] = interval; this.js[i] = js; this.total[i] = 0; this.busy[i] = 0; this.refMs[i] = 0; this.unitMs[i] = 0; this.res[i] = megapixels;
     this.seg[i] = this.segIndex; this.mode[i] = this.cost ? COSTING : this.ladder ? LADDER : this.costs ? COSTS : PLAY;
@@ -261,11 +261,11 @@ export class Benchmark {
   _costSample(i, tag, ms) {
     const per = this.unitMs[i] / PROBE; if (!(per > 0) || i < this._costCut) return;
     const clock = 1 / per;
-    if (tag < 256) {
+    if (tag < SWEEP_TAG) {
       const o = tag * NG; this.cCnt[tag]++;
       for (let k = 0; k < ms.length; k++) { const g = this.slotGroup[k]; if (g < 0) continue; const w = ms[k] * clock; this.cAcc[o] += w; this.cAcc[o + g] += w; }
     } else {
-      const t = tag - 256, o = t * 2; this.sCnt[t]++;
+      const t = tag - SWEEP_TAG, o = t * 2; this.sCnt[t]++;
       let w = 0; for (let k = 0; k < ms.length; k++) if (this.slotGroup[k] >= 0) w += ms[k];
       this.sAcc[o] += w * clock; this.sAcc[o + 1] += (ms[this.h.pictureSlot] || 0) * clock;
     }
@@ -301,7 +301,7 @@ export class Benchmark {
         return;
       case 'sweep':
         if (c.f === 0) this.h.setRes(c.lv);
-        if (c.f >= SWEEP_DROP) this.curTag = 256 + c.leg * LEVELS_MAX + c.lv;
+        if (c.f >= SWEEP_DROP) this.curTag = SWEEP_TAG + c.leg * LEVELS_MAX + c.lv;
         if (++c.f >= SWEEP_F) { c.f = 0; if (++c.lv >= Math.min(LEVELS_MAX, this.h.resLevels || 0)) { this.h.setRes(-1); c.phase = 'end'; } }
         return;
       default:

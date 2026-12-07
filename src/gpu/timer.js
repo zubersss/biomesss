@@ -18,6 +18,9 @@ export class GpuTimer {
     // can still read 0 ms (a time stamp pair too close for the GPU's counter), so count runs from ran, not ms > 0.
     this.onResult = null;
     this._pending = null;
+    // (a pass read as longer than this is a counter that wrapped or was reset, and is read as 0; the tests' software
+    // GPU takes over a second over the picture pass, and they raise it)
+    this.maxMs = 1000;
   }
   index(name) { return this.names.indexOf(name); }
   begin() { this.ran.fill(0); }
@@ -39,7 +42,7 @@ export class GpuTimer {
       let sum = 0;
       for (let i = 0; i < this.n; i++) {
         const d = r.ran[i] ? Number(t[i * 2 + 1] - t[i * 2]) / 1e6 : 0;
-        this.ms[i] = d > 0 && d < 1000 ? d : 0; sum += this.ms[i];
+        this.ms[i] = d > 0 && d < this.maxMs ? d : 0; sum += this.ms[i];
       }
       this.ranDone.set(r.ran);
       r.buf.unmap(); r.busy = false; this.busy = sum; this.frame = r.frame;
