@@ -3,6 +3,7 @@
 // In flight it hangs further back and a little above, further the faster and the higher (8 m at a hover near the
 // ground, about 30 m flying fast high up), so the land below fills the picture; it can look straight down.
 import { clamp, damp, smoothstep, lookAt, perspectiveZO, perspectiveNO, mul, invert, mat4 } from '../core/math.js';
+import { bendUnwarp } from './bendwarp.js';
 
 const PITCH_DOWN = 1.25, PITCH_DOWN_FLYING = 1.55, PITCH_UP = -1.05;
 
@@ -39,9 +40,18 @@ export class FollowCamera {
   // A doorway of space just come out of (wallK: which, in the doorways' array `portals`; -1 none): the eye is not let
   // behind its plane (where it would look at the doorway's back) while it stands there; main.js sets and clears it.
   wallK = -1; portals = null;
+  // The Space power's bend (game/bendwarp.js): the picture is bent round the player, so the ground the eye keeps clear
+  // of and the ground the aim falls on are the ground as drawn (the aim is then given where that place truly is).
+  // main.js sets bendP (a lane's numbers, or null) and bendAim (false while the bend is being cast: its own aim is
+  // where the eye looks in the world unbent, or it would run away from the eye as the fold grows).
+  bendP = null; bendAim = true; _bt = [0, 0];
 
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
-  update(dt, lookDX, lookDY, player, aspect, heightAt) {
+  update(dt, lookDX, lookDY, player, aspect, heightAt0) {
+    const bent = this.bendP && this.bendP[7] > 0;
+    this._hAt = heightAt0; this._bpx = player.x; this._bpz = player.z;
+    this._bentH ??= (x, z) => { bendUnwarp(this.bendP, this._bpx, this._bpz, x, z, this._bt); return this._hAt(this._bt[0], this._bt[1]); };
+    const heightAt = bent ? this._bentH : heightAt0;
     const flying = !!player.flying;
     // taking off, the camera comes up level behind the player for a second (unless the thumb is turning it), so that
     // the stick pushed then flies straight ahead and not back down to the ground
@@ -98,7 +108,8 @@ export class FollowCamera {
     else perspectiveNO(this.proj, fov, aspect, this.near, this.far);
     mul(this.viewProj, this.proj, this.view);
     invert(this.invViewProj, this.viewProj);
-    this._findAim(heightAt, flying ? this.altitude : 0);
+    this._findAim(bent && !this.bendAim ? heightAt0 : heightAt, flying ? this.altitude : 0);
+    if (bent && this.bendAim) { const a = this.aim; bendUnwarp(this.bendP, player.x, player.z, a.x, a.z, this._bt); a.x = this._bt[0]; a.z = this._bt[1]; }
   }
 
   // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks

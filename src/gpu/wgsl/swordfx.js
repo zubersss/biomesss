@@ -147,7 +147,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
   let dist = distance(F.cam.xyz, w);
   let cb = cloudsBetween(w, dist);
   light *= (1.0 - cb.a) * (1.0 - smoothstep(0.35, 1.0, dist / max(F.skyMid.w, 1000.0)));
-  o.pos = F.viewProj * vec4f(w, 1.0);
+  o.pos = toClip(w);
   o.col = vec4f(col, light);
   o.uv = vec2f(t, side);
   return o;

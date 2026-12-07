@@ -29,7 +29,7 @@ export const ABILITY_NAMES = [
 export const SWORD_WHOLE = 0.95;
 export const SLIDERS = [
   [{ what: 'depth', lo: 2, hi: 40, def: 12 }, { what: 'radius', lo: 2, hi: 30, def: 8 }, { what: 'depth', lo: 2, hi: 40, def: 6 },
-   { what: 'dash', lo: 6, hi: 40, def: 20 }, { what: 'radius', lo: 3, hi: 12, def: 6 }],
+   { what: 'dash', lo: 6, hi: 300, def: 40 }, { what: 'radius', lo: 3, hi: 12, def: 6 }],
   [{ what: 'length', lo: 4, hi: 1500, whole: true, def: 600 }, { what: 'radius', lo: 10, hi: 1500, whole: true, def: 60 },
    { what: 'depth', lo: 4, hi: 60, def: 12 }, { what: 'length', lo: 40, hi: 600, def: 120 },
    { what: 'reach', lo: 50, hi: 1500, whole: true, def: Infinity }]];
@@ -811,7 +811,8 @@ export class Sword {
       e[V_REACH] = 2; e[V_PX] = gx; e[V_PY] = py; e[V_PZ] = gz; e[V_DELAY] = 0.6; e[V_NX] = nx; e[V_NY] = ny; e[V_NZ] = nz; e[V_A0] = 1e4; e[V_OX] = ox; e[V_OZ] = oz;
       if (!this._pendingAt(gx, gz, 0)) this._send();
       else if (this._nPendThing < 4) { this._pendThing.set(e, this._nPendThing * EV); this._nPendThing++; }     // (it lands when time resumes)
-      const D = this.dash; D.on = true; D.t = 0; D.T = 0.15; D.x0 = d.ax; D.z0 = d.az; D.x1 = d.bx; D.z1 = d.bz;
+      // (the crossing takes 0.15 s and a further second for every 800 m: 300 m in about half a second, a blur, not a jump)
+      const D = this.dash; D.on = true; D.t = 0; D.T = 0.15 + hyp(d.bx - d.ax, d.bz - d.az) / 800; D.x0 = d.ax; D.z0 = d.az; D.x1 = d.bx; D.z1 = d.bz;
       this._fxAdd(FX_SLASH, 0.6, 1, 0.08, d.ax, this._ground(d.ax, d.az) + 1.1, d.az, d.bx, this._ground(d.bx, d.bz) + 1.1, d.bz);
       // (the dash's wake follows the blade along its path and dies 6 m short of where the dash ends)
       { const wl = hyp(d.bx - d.ax, d.bz - d.az); if (wl > 10) this._wake(d.ax, d.az, d.bx - (d.bx - d.ax) / wl * 6, d.bz - (d.bz - d.az) / wl * 6, 5, 30); }

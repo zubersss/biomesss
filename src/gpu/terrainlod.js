@@ -183,6 +183,8 @@ export class TerrainLOD {
     // left, right, bottom, top from the rows of the view-projection matrix (column-major)
     const row = (i, s, o) => { p[o] = m[3] + s * m[i]; p[o + 1] = m[7] + s * m[4 + i]; p[o + 2] = m[11] + s * m[8 + i]; p[o + 3] = m[15] + s * m[12 + i]; };
     row(0, 1, 0); row(0, -1, 4); row(1, 1, 8); row(1, -1, 12);
+    // (widened by `slack` m: while space is bent, what lies outside the view may be drawn into it; see engine)
+    if (this.slack > 0) for (let o = 0; o < 16; o += 4) p[o + 3] += this.slack * Math.hypot(p[o], p[o + 1], p[o + 2]);
   }
   _visible(x0, z0, s) {
     const p = this._planes, y0 = this.yMin, y1 = this.yMax, x1 = x0 + s, z1 = z0 + s;

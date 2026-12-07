@@ -1,4 +1,5 @@
 // WGSL shared by the drawing shaders.
+import { BENDW } from '../../game/bendwarp.js';
 export const FRAME_FLOATS = 476;
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
@@ -8,6 +9,8 @@ const CRISP = (() => { const v = QS && QS.get('cl_crisp'); return (v !== null &&
 // readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
 // it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
 export const CLOUD_DIP = 190, CLOUD_STORM_DIP = 260, CLOUD_HOLE_DIP = 160;
+// The Space power's bend's shape (game/bendwarp.js), written into bendRaw below.
+const BENDW_EDGE = BENDW.edge.toFixed(4), BENDW_KNEE = BENDW.knee.toFixed(4), BENDW_RUN = BENDW.run.toFixed(4), BENDW_KNEEF = BENDW.kneeF.toFixed(4);
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -73,7 +76,8 @@ struct Frame {
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
-                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); [2], [3] the Space power's
+                             // bend (slots 424..431, game/bendwarp.js): a.x, a.z, u.x, u.z | length, k, half width, on (0: none)
   // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
   // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
   // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
@@ -88,6 +92,30 @@ struct Frame {
                              // same as viewProj, but in the picture seen through a doorway, drawn from another eye
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+// The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
+// world is drawn moved along the lane (as a move in x, z). bendWarp: where a point is drawn, the player's own move
+// taken off (so the player and the eye stay put and the world is bent round them). toClip: a point of the world onto
+// the screen, bent. Everything drawn in the world goes through toClip; what it is shaded by (its place for the
+// textures, the fields, the shadows, the fog) is where it truly is.
+fn bendH(x : f32, e : f32) -> f32 { return select(select((x + e) * (x + e) / (4.0 * e), x, x >= e), 0.0, x <= -e); }
+fn bendRaw(xz : vec2f) -> vec2f {
+  let A = F.worldx[2]; let B = F.worldx[3];
+  let r2 = xz - A.xy; let t = dot(r2, A.zw); let s = abs(r2.x * A.w - r2.y * A.z);
+  let L = B.x; let w = B.z;
+  if (s >= w) { return vec2f(0.0); }
+  let r = 1.0 / B.y - 1.0; let D = L * r; let Fr = max(L, ${BENDW_RUN} * abs(D)); let q = D / Fr;
+  let e = min(${BENDW_KNEE}, 0.25 * L); let eF = ${BENDW_KNEEF} * Fr;
+  if (t <= -e || t >= L + Fr + eF) { return vec2f(0.0); }
+  let G = (1.0 - smoothstep(w * (1.0 - ${BENDW_EDGE}), w, s)) * B.w;
+  let o = r * bendH(t, e) - (r + q) * bendH(t - L, e) + q * bendH(t - L - Fr, eF);
+  return A.zw * (G * o);
+}
+fn bendWarp(p : vec3f) -> vec3f {
+  if (F.worldx[3].w <= 0.0) { return p; }
+  let o = bendRaw(p.xz) - bendRaw(F.player.xz);
+  return vec3f(p.x + o.x, p.y, p.z + o.y);
+}
+fn toClip(p : vec3f) -> vec4f { return F.viewProj * vec4f(bendWarp(p), 1.0); }
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
 // the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
 // start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
@@ -299,7 +327,7 @@ fn cloudCrisp(c : vec4f, d0 : f32) -> vec4f {
 // along every cloud's edge laid over the land, which from 250 m up, looking down on the heaps, was most of their
 // outline: the owner's "glitchy and patchy". The distances only where there is cloud.)
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
-  let clip = F.picVP * vec4f(world, 1.0);
+  let clip = F.picVP * vec4f(bendWarp(world), 1.0);      // (where it is drawn: the Space power's bend)
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
   if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)

@@ -46,7 +46,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @locat
   }
   o.world = P.xyz + p;
   o.n = n;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  o.pos = toClip(o.world);
   return o;
 }
 

@@ -44,7 +44,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   var o : VOut;
   o.world = vec3f(xz.x, s.x, xz.y);
   o.water = s.y;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  o.pos = toClip(o.world);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
 }

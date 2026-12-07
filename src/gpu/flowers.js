@@ -294,7 +294,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     hl *= smoothstep(1.1, 3.2, distance(vec3f(i0.x + foot.x + side.x, i0.y + y, i0.z + foot.y + side.y), F.cam.xyz));
   }
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
 
   // ---- colour
   var c = vec3f(0.5);

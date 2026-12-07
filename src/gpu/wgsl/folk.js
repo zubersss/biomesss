@@ -394,7 +394,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   }
   // (far off, colours a little stronger, so a figure stands out from the ground it is on)
   let pop = 1.0 + 0.25 * far;
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = wn; o.loc = select(p0, q, part == 7 || part == 17);
   o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
   o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
@@ -889,7 +889,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   }
   // far off a little darker than it is, so the herd stands out from the hazed grass as dark shapes do
   let deep = mix(1.0, 0.62, smoothstep(120.0, 600.0, dist));
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA * deep; o.colB = cB * deep; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
@@ -1084,7 +1084,7 @@ ${CREATURE_OUT}
   if (heat > 0.02) { wpos.y += heat * 0.06 * scale * max(wn.y, 0.0) * (0.5 + 0.5 * sin(t * 13.0 + hash3(p0) * 40.0)); }
   // (far off a bird is drawn at least a few pixels across, so a flock still shows)
   if (bird) { let grow = max(1.0, dist * F.misc.w * 6.0 / (0.9 * scale)); wpos = c0.xyz + (wpos - c0.xyz) * grow; }
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA; o.colB = cB; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
@@ -1179,7 +1179,7 @@ fn canon(style : i32) -> vec3f {
     }
   }
   let wpos = h0.xyz + toWorld(q, h0.w);
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.loc = loc;
   o.info = vec4f(f32(style), f32(part), seed, dmg);
   o.fx = vec4f(clamp(h2.z, 0.0, 1.0), clamp(h2.w, 0.0, 1.0), clamp(h3.x, 0.0, 1.0), clamp(h3.y, 0.0, 1.0));
@@ -1389,7 +1389,7 @@ struct SOut {
   let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(Y.y) > 0.95);
   let X = normalize(cross(Y, up)); let Z = cross(X, Y);
   let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = X * n0.x + Y * n0.y + Z * n0.z;
   o.col = col; o.vis = s1.w;
   return o;
@@ -1440,7 +1440,7 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     xz += sv * t;
   }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = F.viewProj * vec4f(xz.x, gy + select(0.04, 0.06, thrown), xz.y, 1.0);
+  o.pos = toClip(vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y));
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
   o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
@@ -1479,7 +1479,7 @@ struct MOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     sz *= 0.42;
   }
   let p = centre + (F.camRight.xyz * uv.x + F.camUp.xyz * uv.y) * sz * 0.5;
-  o.pos = F.viewProj * vec4f(p, 1.0);
+  o.pos = toClip(p);
   o.pos.z *= 1.002;
   o.uv = uv * vec2f(1.0, 1.0); o.k = vec4f(f32(kind), m1.y, 0.0, 0.0);
   return o;
@@ -1588,7 +1588,7 @@ struct FOut {
   } else { q = vec3f(h3.x + a.x * 0.3, mix(Hw * 0.7, h3.z, a.y), h3.y + a.z * 0.3); }
   q *= grow;
   let wpos = vec3f(h0.x, gy, h0.z) + toWorld(q, yaw);
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos;
   // the colours (as HOUSES paints them, without the small things)
   let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);
@@ -1673,7 +1673,7 @@ struct GOut {
   var n = vec3f(0.0, 1.0, 0.0);
   if (dist < 1500.0) { let e = 2.0; n = normalize(vec3f(y - groundY(xz + vec2f(e, 0.0)), e, y - groundY(xz + vec2f(0.0, e)))); }
   let wpos = vec3f(xz.x, y + 0.05, xz.y);
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.pos.z *= 1.005;            // (a little toward the eye, so the land's own triangles do not cut it)
   o.world = wpos; o.loc = vec2f(al, ac);
   o.k = vec4f(g0.w, hl, hw, g1.z); o.k2 = vec4f(strength, mpp, vLit(wpos), 0.0); o.nrm = n;
@@ -1797,7 +1797,7 @@ struct EOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @locat
     y = mix(groundY(a), groundY(b), p.x) + ry + (p.y - 0.5) * 0.11;
   }
   let w = vec3f(xz.x, y, xz.y);
-  o.pos = F.viewProj * vec4f(w, 1.0);
+  o.pos = toClip(w);
   o.world = w; o.lit = vLit(w);
   return o;
 }
@@ -1856,7 +1856,7 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let wMin = dist * F.misc.w * 2.0 * (0.5 + t);
   let w = max(w0, wMin);
   let pos = p + side * c.x * w;
-  o.pos = F.viewProj * vec4f(pos, 1.0);
+  o.pos = toClip(pos);
   o.uv = vec2f(c.x, t);
   o.k = vec4f(s0.w, s1.x, w0 / w, vLit(foot + vec3f(0.0, 2.0, 0.0)));
   o.world = pos;

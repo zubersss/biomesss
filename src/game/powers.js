@@ -74,6 +74,7 @@
 // faster, less one; rewind: how hard the area is drawn back to how it was; stopped: 0.98), the mode which:
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
+import { bendParams, bendAtPoint } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { WaterBalls, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -272,14 +273,16 @@ export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, ta
 // (b: the aim, followed while the pad is held), `wide` times the area chosen across (within `least` and `mostW` m
 // either side of its line). Along it distances are changed: FOLDED, a metre gone along the lane covers up to `fold`
 // metres (held still: more the longer it is held; slid away or sideways: by how far the thumb slid); STRETCHED (slid
-// toward you), it covers as little as 1/`stretch` of a metre. Only the part of a move along the lane is changed:
-// across it a step is a step, and it comes on over its last `edge` of its half width and over `ends` m at its ends,
-// so nothing jumps where it goes in. It reaches the player, the villagers and the animals, what they throw, the
-// fireballs and the water balls; a move is never carried more than `step` m in one frame by it. It holds while the
-// pad is held and `life` s once let go (at the pace time runs at its middle), fading over its last `tail` s; it comes
-// on over `grow` s; `most` at once (one more ends the oldest). The picture shows it bent: the land along it pulled in
-// (folded) or pushed out (stretched), by the last pass (gpu/wgsl/post.js; engine._bendLens).
-export const BEND = { fold: 10, stretch: 10, wide: 0.6, least: 4, mostW: 30, edge: 0.3, ends: 6, step: 8, life: 40, tail: 4, grow: 0.6, most: 2 };
+// toward you), it covers as little as 1/`stretch` of a metre, but b is never pushed further than `far` m off. The
+// lane's half width is `wide` times the area or `lane` times its length, whichever is more, within `least` and
+// `mostW` m. The world itself is drawn bent (game/bendwarp.js): the land, the plants, the creatures and the player
+// along the lane are squeezed toward a (folded) or drawn out (stretched), and beyond b the land gives the difference
+// back. Only the part of a move along the lane is changed, as the land under it is drawn: a step is a step where it
+// is drawn. It reaches the player, the villagers and the animals, what they throw, the fireballs and the water
+// balls; a move is never carried more than `step` m in one frame by it. It holds while the pad is held and `life` s
+// once let go (at the pace time runs at its middle), fading over its last `tail` s; it comes on over `grow` s;
+// `most` at once (a new one ends the last).
+export const BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, tail: 4, grow: 0.6, most: 1 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
 // A portal is an upright doorway: an oval TALL x its half-width high, standing on the ground under its middle with
 // SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
@@ -310,6 +313,7 @@ export const ICE_SNOW = { from: 50, full: 200, fall: 0.0011 };
 export const STORM_RAIN = [0.35, 1];
 export const stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
 export const GUST = 0.25;                        // the mode of a storm's wind brush (see the brushes above)
+const BEND_P = new Float32Array(8), BEND_R = new Float32Array(3);   // (bendAt's working numbers: rewritten)
 const BEND_HINT = {};                            // the bend's line: its name and how far it has gone, made once each
 const WHOLE_HINT = {};                           // a form's name with ' · whole map', made once each
 const WIDE_CLOCK = [40, 250];                    // bent time this wide (m) begins to turn the world's one clock too, and to show less strongly; this wide, in full
@@ -1130,21 +1134,18 @@ export class Powers {
     for (let k = B.length - 1; k >= 0; k--) if (B[k].life <= 0) B.splice(k, 1);
   }
   // What the bends do to a move at (x, z): every metre of it along u (ux, uz) covers m metres (1: none; the strongest
-  // bend there). One object, rewritten each call.
+  // bend there): one over the length a metre there is drawn (game/bendwarp.js), so that a step drawn as a metre is a
+  // metre in the picture. One object, rewritten each call.
   bendAt(x, z) {
     const o = this._bendOut; o.m = 1; o.ux = 1; o.uz = 0;
     let best = 0;
     for (const b of this.bends) {
-      if (b.on <= 0) continue;
-      const ex = b.bx - b.ax, ez = b.bz - b.az, L = hyp(ex, ez);
-      if (L < 1) continue;
-      const ux = ex / L, uz = ez / L, rx = x - b.ax, rz = z - b.az;
-      const t = rx * ux + rz * uz, d = Math.abs(rx * uz - rz * ux);
-      if (d >= b.w || t <= -BEND.ends || t >= L + BEND.ends) continue;
-      const inK = (1 - smoothstep(b.w * (1 - BEND.edge), b.w, d)) * smoothstep(-BEND.ends, 0, t) * (1 - smoothstep(L, L + BEND.ends, t)) * b.on;
+      const p = bendParams(b, BEND_P);
+      if (!p) continue;
+      const dl = bendAtPoint(p, x, z, BEND_R)[1];
       // (a fold's strength and a stretch's are compared by how many times they change a metre)
-      const m = 1 + (b.k - 1) * inK, how = Math.abs(Math.log(m));
-      if (how > best) { best = how; o.m = m; o.ux = ux; o.uz = uz; }
+      const m = 1 / Math.max(dl, 0.02), how = Math.abs(Math.log(m));
+      if (how > best) { best = how; o.m = m; o.ux = p[2]; o.uz = p[3]; }
     }
     return o;
   }
@@ -1665,8 +1666,9 @@ export class Powers {
           this._hold = 'bend';
         }
         const b = this.bends[this.bends.length - 1];
-        b.bx = mx; b.bz = mz; b.by = this._height(mx, mz); b.w = clamp(R * BEND.wide, BEND.least, BEND.mostW); b.held = true; b.life = BEND.life;
-        b.k = back ? 1 / (1 + (BEND.stretch - 1) * ch) : 1 + (BEND.fold - 1) * ch;
+        const L = hyp(mx - b.ax, mz - b.az);
+        b.bx = mx; b.bz = mz; b.by = this._height(mx, mz); b.w = clamp(Math.max(R * BEND.wide, L * BEND.lane), BEND.least, BEND.mostW); b.held = true; b.life = BEND.life;
+        b.k = back ? Math.max(1 / (1 + (BEND.stretch - 1) * ch), Math.min(1, L / BEND.far)) : 1 + (BEND.fold - 1) * ch;
         ringR = b.w;
         // (the line under the aim names it and how far it has gone: "Fold · 4 times as near"; made once each)
         const x = Math.max(1, Math.round(back ? 1 / b.k : b.k));

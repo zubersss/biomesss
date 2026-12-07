@@ -441,7 +441,7 @@ press(SPACE, 0.5); keep(3000);
   check('... a step along it covers ten (north, the way it runs), a step across it one', near(m.m, 10, 0.01) && near(m.uz, -1, 1e-6) && near(o[0], 0, 1e-6) && near(o[1], -5, 0.01) && near(side[0], 1, 1e-6) && near(side[1], 0, 1e-6), { m, o, side });
   const far = [...P.bendMove(500, 485, 0, -2, [0, 0])], back = [...P.bendMove(500, 485, 0, 0.5, [0, 0])];
   check('... never carried more than 8 m further in a frame; a step back along it covers as much the other way', near(far[1], -10, 1e-4) && near(back[1], 5, 0.01), { far, back });
-  check('... nothing beside it, behind you or past the aim', P.bendAt(500 + b.w + 0.5, 485).m === 1 && P.bendAt(500, 500 + 7).m === 1 && P.bendAt(500, 470 - 7).m === 1 && P.bendAt(500, 500).m > 1, b.w); }
+  check('... nothing beside it or behind you; past the aim the land gives it back (a step there covers less), and beyond that nothing', P.bendAt(500 + b.w + 0.5, 485).m === 1 && P.bendAt(500, 500 + 7).m === 1 && P.bendAt(500, 470 - 7).m < 0.7 && P.bendAt(500, 470 - 7).m > 0.5 && P.bendAt(500, 500 - 85).m === 1 && P.bendAt(500, 500).m > 1, { w: b.w, past: P.bendAt(500, 470 - 7).m }); }
 letGo(); idle(30 * 30);
 { const b = P.bends[0]; check('let go, it holds: 40 s, coming down at its own pace', b && near(b.life, 10, 0.2) && b.on === 1 && P.bendAt(500, 485).m > 9.9, b); }
 idle(30 * 8);
@@ -453,9 +453,9 @@ P.reset(); at(500, 470); press(SPACE, 0.5, [0, -1], 0.5); keep(1000);
   check('slid toward you: a Stretch, a step along it covering under a fifth of one (by how far the thumb slid)', b && near(b.k, 1 / 5.5, 1e-3) && P.form.startsWith('Stretch · ') && near(o[1], -1 / 5.5, 1e-3), { b, form: P.form, o }); }
 letGo();
 press(SPACE, 0.5, [0, 1], 0.5); keep(1000); letGo();
-{ const b = P.bends[1]; check('slid away: a Fold, by how far it slid; two at once', P.bends.length === 2 && near(b.k, 5.5, 0.01), P.bends); }
+{ const b = P.bends[0]; check('slid away: a Fold, by how far it slid; one at a time (it ends the last)', P.bends.length === 1 && near(b.k, 5.5, 0.01), P.bends); }
 at(520, 470); press(SPACE, 0.5); keep(500); letGo();
-check('a third: the oldest is gone', P.bends.length === 2 && P.bends[1].bx === 520 && P.bends[0].k > 5, P.bends);
+check('another: the last is gone', P.bends.length === 1 && P.bends[0].bx === 520, P.bends);
 at(500, 470);
 { const P2 = new Powers(new Float32Array(96)); P2.reset(); P2.bends.push({ ax: 0, az: 0, bx: 0, bz: -60, w: 10, k: 10, on: 1, life: 40, held: false });
   const pl = new Player(); pl.x = 0; pl.z = -10; pl.y = 0; pl.vx = 0; pl.vz = -4; pl.onGround = true;

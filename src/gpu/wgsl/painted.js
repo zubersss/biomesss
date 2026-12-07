@@ -364,7 +364,7 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.shore = shore;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  o.pos = toClip(o.world);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
 }

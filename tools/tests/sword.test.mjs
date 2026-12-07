@@ -55,7 +55,7 @@ check('record and event layout', REC === 16 && EV === 24 && MAX_RECORDS === 512 
 check('endsOf: segment, whole line, ray', endsOf(0) === 0 && endsOf(F_INFINITE) === 1 && endsOf(F_RAY) === 2 && endsOf(F_RAY | F_REALM2) === 2, null);
 { const L = (r, a, x) => swordSlider(r, a, x).label;
   check('slider labels at the ends and the middle', L(1, 0, 0) === 'depth 2 m' && L(1, 0, 1) === 'depth 40 m' && L(1, 1, 0) === 'radius 2 m' && L(1, 1, 1) === 'radius 30 m' &&
-    L(1, 3, 1) === 'dash 40 m' && L(2, 0, 0) === 'length 4 m' && L(2, 2, 1) === 'depth 60 m' && L(2, 3, 0) === 'length 40 m' && L(2, 3, 1) === 'length 600 m',
+    L(1, 3, 1) === 'dash 300 m' && L(2, 0, 0) === 'length 4 m' && L(2, 2, 1) === 'depth 60 m' && L(2, 3, 0) === 'length 40 m' && L(2, 3, 1) === 'length 600 m',
     [L(1, 0, 0), L(1, 0, 0.5), L(1, 0, 1), L(2, 0, 0.5), L(2, 3, 1)]);
   check('whole map from 0.95: Heaven Splitter, the Leveller and the Time Cut, and only they',
     [0, 1, 4].every(a => L(2, a, SWORD_WHOLE) === 'whole map' && L(2, a, 0.94) !== 'whole map') && [2, 3].every(a => L(2, a, 1) !== 'whole map') && [0, 1, 2, 3, 4].every(a => L(1, a, 1) !== 'whole map'),

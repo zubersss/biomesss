@@ -57,7 +57,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var lk = particleLook(kind, pt.life);
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
-  let centre = F.viewProj * vec4f(pt.pos, 1.0);
+  let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
   // big soft puffs fade out right in front of the eye instead of filling the picture
@@ -86,7 +86,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
   }
   let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
   o.uv = corner;
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);

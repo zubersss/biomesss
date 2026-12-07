@@ -6,6 +6,7 @@ import { TerrainLOD, GRID } from './terrainlod.js';
 import { PortalView } from './portal.js';
 import { Sim } from './sim.js';
 import { timeShown } from '../game/powers.js';
+import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
@@ -402,7 +403,7 @@ export class Engine {
     this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
 
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 28);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..27: the bend, _bendLens)
+    this.postUBO = uniformBuffer(device, 'post', 16);           // (7: grey, 8..15: the Sword's seam, see _swordSeam)
     this.lPost = layout(device, 'post', [L.ubo(0, 'f'), L.tex(1, 'f'), L.samp(2, 'f')]);
     this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
@@ -467,6 +468,15 @@ export class Engine {
     // what of the land is in view (this also sets the edges of the view, which the flowers' tiles are tested against)
     this.lod.setDetail(Math.max(20, 44 * Math.min(1, Math.max(0.6, h / 875)) * (this.landDetail ?? 1)));
     if (this.cuts) this.cuts.lodCuts(scene.world.sword, this.lod, cam);      // (the land finer over carved cuts: before choosing its pieces)
+    // the Space power's bend (game/bendwarp.js): the strongest lane, for the frame (slots 424..431). The world is drawn
+    // moved by it, round the player: what lies outside the view may be drawn into it, so the view's edges are widened
+    // for the land's pieces, the flowers and the folk by the most anything is moved (what the lane moves at most, and
+    // what it moves the player by)
+    const bp = this._bendP ??= new Float32Array(8);
+    { let b = null, best = 0.01;
+      for (const q of scene.world.bends || []) { const s = Math.abs(Math.log(q.k)) * q.on; if (s > best) { best = s; b = q; } }
+      if (!b || !bendParams(b, bp)) bp.fill(0);
+      this.lod.slack = bp[7] > 0 ? bendMost(bp) + Math.abs(bendAtPoint(bp, scene.player.x, scene.player.z, this._bendR ??= new Float32Array(3))[0]) + 10 : 0; }
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z, cam.y, this.parts.farLand === false) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene.world.brushes);
@@ -525,6 +535,7 @@ export class Engine {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
@@ -539,7 +550,6 @@ export class Engine {
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
     this._swordSeam(scene.world.sword, cam, scene.player, p);
-    this._bendLens(scene.world.bends, cam, p, w / h, scene.world.time || 0);
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -715,27 +725,6 @@ export class Engine {
   // line (post[2..5] at height post[7], window m) as a line n.uv = c on the screen, its far side (away from the
   // player) at n.uv >= c; for a rift (shift post[6] > 0) its two ends as t0, t1 along it and the half-width of its
   // band (the 40 m sheet's height, projected). All 0 without the Sword: the picture as before.
-  // The Space power's bend for the last pass (post[16..27], see P in wgsl/post.js): the strongest bend's lens, round
-  // the far end of its lane (the aim) a few metres over the ground: its middle on the screen, its radius (the lane's
-  // half width seen from the eye there, 1.6 times over, within a tenth and two fifths of the screen's height), how much larger it
-  // draws (a fold of k: 1 + 0.32 ln k, ten times: 1.74; a stretch of 1/k the inverse). None behind the eye.
-  _bendLens(bends, cam, p, aspect, time) {
-    p.fill(0, 16, 28);
-    if (!bends || !bends.length) return;
-    let b = null, best = 0.01;
-    for (const q of bends) { const s = Math.abs(Math.log(q.k)) * q.on; if (s > best) { best = s; b = q; } }
-    if (!b) return;
-    const M = cam.viewProj, s = this._bendTmp ??= new Float64Array(16);
-    const y = b.by + Math.min(3, b.w * 0.3);
-    if (!(s[12] = b.bx, s[13] = y, s[14] = b.bz, seamUV(M, s, 0))) return;
-    const ex = b.bx - b.ax, ez = b.bz - b.az, L = Math.sqrt(ex * ex + ez * ez) || 1;
-    if (!(s[12] = b.bx - ez / L * b.w, s[13] = y, s[14] = b.bz + ex / L * b.w, seamUV(M, s, 2))) return;
-    const r = Math.sqrt(((s[2] - s[0]) * aspect) ** 2 + (s[3] - s[1]) ** 2);
-    const g = 1 + 0.32 * Math.abs(Math.log(b.k));
-    p[16] = s[0]; p[17] = s[1];
-    p[20] = Math.min(Math.max(r * 1.6, 0.1), 0.4); p[22] = b.k >= 1 ? g : 1 / g; p[23] = aspect;
-    p[24] = b.on; p[25] = time % 1000;
-  }
   _swordSeam(sw, cam, pl, p) {
     p[7] = 0; p[8] = 0; p[9] = 0; p[10] = 0; p[11] = 0; p[12] = 0; p[13] = 0; p[14] = 0; p[15] = 0;
     if (!sw) return;

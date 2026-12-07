@@ -5,10 +5,8 @@ ${FULLSCREEN_VS}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
 // along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
-// | the Space power's bend (engine._bendLens): the middle of its lens on the screen (uv: the aim), - | the lens's radius
-// (uv, across the height), -, how much it draws larger (over 1: folded; under 1: stretched), the screen's width over
-// its height | how far it is on 0..1, the time (s)
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, bendA : vec4f, bendB : vec4f, bendC : vec4f }
+// (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -26,31 +24,9 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
   let side = select(step(0.0, s), 1.0, dot(U.seam.xy, U.seam.xy) == 0.0);
   let past = max(max(U.band.x - t, t - U.band.y), 0.0);
   let shear = side * U.seam.w * (1.0 - smoothstep(0.7, 1.0, abs(s) / max(U.band.z, 1e-4))) * (1.0 - smoothstep(0.0, 0.05, past));
-  var suv = v.uv + shear * tg;
-  // The Space power's bend: round the far end of its lane (the aim) the picture is a lens. Folded, that place is
-  // drawn larger, as if brought near (the distance to it shrunk); stretched, smaller, as if pushed away. It fades out
-  // over the lens's rim, where a shimmer of violet light runs round; inside the light is a little violet.
-  var bendGlow = 0.0; var bendIn = 0.0;
-  if (U.bendC.x > 0.0) {
-    let asp = vec2f(U.bendB.w, 1.0);
-    let q = (v.uv - U.bendA.xy) * asp;
-    let r = U.bendB.x; let d = length(q);
-    if (d < r * 1.3) {
-      let M = U.bendB.z;
-      bendIn = (1.0 - smoothstep(0.55 * r, r, d)) * U.bendC.x;
-      // (the lens's power falls off toward its rim, so the picture runs on unbroken into what is round it)
-      let Me = mix(1.0, M, bendIn);
-      suv = U.bendA.xy + q / Me / asp;
-      let ang = atan2(q.y, q.x);
-      let rim = exp(-pow((d - 0.92 * r) / max(0.07 * r, 1e-4), 2.0));
-      bendGlow = rim * (0.55 + 0.45 * sin(ang * 9.0 + U.bendC.y * 3.0 * sign(M - 1.0))) * U.bendC.x;
-      // (and a faint second ring further in, turning the other way: the space inside is drawn in)
-      bendGlow += exp(-pow((d - 0.6 * r) / max(0.05 * r, 1e-4), 2.0)) * (0.5 + 0.5 * sin(-ang * 6.0 + U.bendC.y * 2.0 * sign(M - 1.0))) * 0.45 * U.bendC.x;
-    }
-  }
+  let suv = v.uv + shear * tg;
   let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
   var o = tonemap(textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x);
-  o = mix(o, o * vec3f(0.86, 0.80, 1.16) + vec3f(0.03, 0.0, 0.07), bendIn * 0.7) + vec3f(0.62, 0.42, 1.0) * bendGlow * 0.75;
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on the tonemapped values so the sun and the bright sky cannot halo.

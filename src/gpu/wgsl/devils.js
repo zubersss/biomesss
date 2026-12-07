@@ -24,7 +24,7 @@ const LEVELS = 13u;
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
   let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
   let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
   o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = F.whirlOn[ii];
   return o;
 }
@@ -61,7 +61,7 @@ const SPAN = 7.0;                              // the card is this many radii of
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   let half = F.hole2.x * SPAN * (1.0 + 2.5 * F.hole2.w);
   let world = F.hole.xyz + (F.camRight.xyz * corner.x + F.camUp.xyz * corner.y) * half;
-  var o : VOut; o.pos = F.viewProj * vec4f(world, 1.0); o.uv = corner;
+  var o : VOut; o.pos = toClip(world); o.uv = corner;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {

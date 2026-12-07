@@ -23,6 +23,8 @@ import { Folk } from './game/folk.js';
 import { cityStart } from './game/city.js';
 import { HazeFloor } from './game/air.js';
 import { airAim } from './game/airaim.js';
+import { bendParams } from './game/bendwarp.js';
+const BEND_P = new Float32Array(8);
 import { FX_RING } from './game/sword.js';
 import { clamp, smoothstep } from './core/math.js';
 
@@ -551,6 +553,9 @@ function frame(t, interval) {
   stormSeen += (dust - stormSeen) * Math.min(1, dt * 2.5); scene.storm = stormSeen;
   camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
   camera.fovScale = sword.cam[0]; camera.pull = sword.cam[1];
+  // (the Space power's bend: the eye keeps clear of the ground as it is drawn, and aims at it, except while the bend
+  // itself is being cast; see camera.js)
+  camera.bendP = powers.bends.length && bendParams(powers.bends[0], BEND_P) ? BEND_P : null; camera.bendAim = powers._hold !== 'bend';
   camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   // the aim in the air beside the ground aim: a cloud the middle of the picture meets (nearer than the ground), or,
   // looking up at open sky, the clouds' base (game/airaim.js; the drawn clouds' seeds, their drift and the window)
@@ -569,7 +574,8 @@ function frame(t, interval) {
   // (the meter fills to 100 % and stops, for every power)
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
-  // the Iaido dash carries the player along its path in 0.15 s, feet on the ground, through anything
+  // the Iaido dash carries the player along its path (up to 300 m, in 0.15 s and a second more for every 800 m), feet on
+  // the ground, through anything
   if (sword.dash.on || dashWas) {
     const D = sword.dash, k = sword.dash.on ? Math.min(1, D.t / D.T) : 1, x = D.x0 + (D.x1 - D.x0) * k, z = D.z0 + (D.z1 - D.z0) * k;
     player.x = x; player.z = z; player.y = Math.max(player.y, sword.floorAt(x, z, map.solidAt(x, z), true)); player.vx = player.vz = 0;

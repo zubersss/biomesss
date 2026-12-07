@@ -1,43 +1,81 @@
-# The Space power: the Bend (2026-12-07, build 920)
+# The Space power: the Bend (2026-12-07, builds 920 and 925)
 
 The owner (2026-12-06): "Get rid of the portals for space and make it a bending ability where you shrink the distance
-between two areas or you can increase it".
+between two areas or you can increase it". On build 924, of the violet lens it was drawn with: "the space bend
+abilities i dont like figure out another to portray it i want the distance to shrink up to whatever they eye is
+looking at or to expand and other creatures and animals or me stuck in either is in a stretched or crunched world".
 
 ## What it does
 
 Hold Space with an aim: a lane runs from where the player stood to the aimed spot. Its strength grows with the hold.
 
-- **Fold** (the thumb still, or slid away): distance along the lane is shrunk up to ten times. A step of one metre
-  along it carries ten. The hint reads "Fold · N times as near".
-- **Stretch** (the thumb slid toward you): distance along the lane is grown up to ten times, so a step carries a tenth.
-  The hint reads "Stretch · N times as far".
+- **Fold** (the thumb still, or slid away): the lane is squeezed up to ten times. The aimed spot is drawn ten times
+  as near, and a step along the lane carries ten. The hint reads "Fold · N times as near".
+- **Stretch** (the thumb slid toward you): the lane is drawn out up to ten times, but the aimed spot is never pushed
+  further than 1200 m off (a 300 m lane stretches four times at most). A step along it carries a tenth. The hint
+  reads "Stretch · N times as far".
 
-Only the part of a move that runs along the lane is scaled, and by no more than 8 m a step, so nothing jumps through
-the ground. A move across the lane is untouched. The lane's half width follows the cast's size, 4 to 30 m, and its edge
-and ends ease in, so walking into a fold speeds you up smoothly.
+One bend stands at a time; a new one ends the last. It lasts 40 s after the hold ends and fades over the last 4 s.
+Stopped time slows a bend's clock like everything else.
 
-A bend lasts 40 s after the hold ends and fades over the last 4 s; at most two stand at once (a third replaces the
-oldest). Stopped time slows a bend's clock like everything else. Everything that moves over the ground takes it: the
-player (walking, running, flying), villagers, animals, birds, the hunters' shots, fireballs and water balls.
+## How it is drawn (build 925)
 
-## Settings (`BEND` in `src/game/powers.js`)
+The world itself is drawn bent (`src/game/bendwarp.js`; the same sum in `bendWarp` in `src/gpu/wgsl/common.js`).
+Along the lane, t metres from where it was cast, each point is drawn moved along the lane:
 
-fold 10, stretch 10 (the most each way) · wide 0.6 (half width per unit of the cast's size), least 4, mostW 30 ·
-edge 0.3 (the share of the half width over which it eases in), ends 6 m · step 8 m · life 40 s, tail 4 s, grow 0.6 s ·
-most 2.
+- from the player's spot to the aim, every metre is drawn as 1/k of a metre: folded, the land, the plants, the
+  creatures and the player are squeezed along the lane; stretched, they are drawn out;
+- beyond the aim the land gives the difference back over a run of the lane (at least as long as the lane, and one and
+  a half times the difference): folded, the land just past the aim is spread out; stretched, it is squeezed;
+- behind where it was cast, and past that run, nothing moves.
 
-## How it looks
+The knees at the cast, at the aim and at the run's end are rounded, so the land bends there and does not tear.
+Across the lane the bend is whole out to 0.35 of its half width and eases to nothing at the half width. The half width
+is 0.6 times the area or 0.35 times the lane's length, whichever is more, from 4 to 80 m.
 
-The last pass (`wgsl/post.js`, filled by `Engine._bendLens`) draws a lens round the far end of the strongest bend: the
-picture inside is drawn larger for a fold (1 + 0.32 ln k: 1.74 at ten times), smaller for a stretch, easing to nothing
-at its rim, where a ring of violet light runs round (one way for a fold, the other for a stretch). The first try
-was a streak along the whole lane; its ends were projected from the ground at the player's feet, and from behind the
-player that streak ran off the bottom of the screen and up into the sky, so it was replaced.
+The picture is bent round the player: the move the bend gives the player's own spot is taken off everything, so the
+player and the eye stay where they are and the world is bent round them. Walking into a fold you see the land rush
+past, ten times as much of it with every step, while you walk at your own pace in a squeezed world.
+
+Everything drawn in the world goes through the bend: the land and water, the trees and plants, the flowers and grass,
+the villagers, the animals and their houses, the player, the Sword's cuts and light, the water balls, the particles
+and the dust devils. What each is shaded by (its textures, the simulation's fields, shadows, fog) is where it truly
+is. The clouds and the sky are not bent.
+
+While a bend stands the view's edges are widened for choosing what to draw (the land's pieces, the flowers, the folk)
+by the most anything is moved, since what lies outside the view may be drawn into it.
+
+The violet lens of builds 920 to 924 is gone.
+
+## How things move through it
+
+A move along the lane is scaled by one over the drawn length of a metre there, so a step that is drawn as a metre is a
+metre in the picture: k metres of the land in the middle of a fold, fewer past the aim, where the land is spread out.
+Only the part of a move along the lane changes, by no more than 8 m a frame. The player (walking, running, flying),
+villagers, animals, birds, the hunters' shots, fireballs and water balls all take it.
+
+## Aiming in a bent world
+
+The eye keeps clear of the ground as it is drawn, and the aim falls on the ground as drawn and is then given where that
+place truly is (`bendUnwarp`). While the bend itself is being cast its aim is where the eye looks in the world unbent,
+or it would run away from the eye as the fold grows.
+
+## Settings
+
+`BEND` in `src/game/powers.js`: fold 10, stretch 10, far 1200 m · wide 0.6, lane 0.35, least 4, mostW 80 · step 8 m ·
+life 40 s, tail 4 s, grow 0.6 s · most 1.
+
+`BENDW` in `src/game/bendwarp.js`: edge 0.65 (the share of the half width it eases over), knee 6 m, run 1.5, kneeF 0.25.
+
+The frame carries the lane in slots 424..431 (a.x, a.z, u.x, u.z | length, k, half width, on).
 
 ## Tests
 
-`tools/tests/powers.test.mjs`: the fold and stretch strengths and hints, a step along and across, the 8 m bound, life
-and fade, two at most, the player running along a fold (over 20 m in a second), reset, stopped time.
-`tools/tests/bend-look.js`: pictures of a fold and a stretch 60 m ahead.
+- `tools/tests/bendwarp.test.mjs`: the aim drawn near or far; nothing behind the cast or beside the lane; the land
+  keeps its order along the lane and a metre is drawn as long as the drawing says, for folds and stretches long and
+  short; a place drawn and found again.
+- `tools/tests/powers.test.mjs`: strengths and hints, a step along and across, the 8 m bound, past the aim, life and
+  fade, one at a time, the player running along a fold, reset, stopped time.
+- `tools/tests/bend-world.js`: pictures of a fold from behind, from inside it and from beside it, and of a stretch.
 
-The portal code is still in `powers.js` but nothing casts a portal any more; it can go once the bend has settled.
+The portal code is still in `powers.js` but nothing casts a portal any more.

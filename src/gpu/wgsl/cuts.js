@@ -277,7 +277,7 @@ fn flipFlat(e1 : vec2f, e2 : vec2f, n : vec3f) -> bool { return (e1.y * e2.x - e
 // (toward the eye by 0.3 m and 1.2 % of the distance: a lid is flat between its corners, and the swell of a dune or a
 // hill's brow within one piece of a cut must not come up through it)
 fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.012 * L); }
-fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }
+fn emit(p : vec3f) -> vec4f { vo.world = p; return toClip(p); }
 const NOWHERE = vec4f(0.0, 0.0, 2.0, 1.0);          // (all three corners here: a point, clipped)
 
 struct Line { A : vec2f, t : vec2f, l : vec2f, L : f32, half : f32, depth : f32, a0 : f32, flags : u32, carved : bool, void_ : bool }
@@ -685,7 +685,7 @@ export function facesCode(lid, { kinds = 'LSCA', u32 = false, local = false, lin
   if (local) {
     s = one(s, 'var<private> vo : VOut;\n', '', 'private vo');
     s = one(s, 'var<private> quadN : vec3f;\n', '', 'quadN');
-    s = one(s, 'fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }', 'fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }', 'emit');
+    s = one(s, 'fn emit(p : vec3f) -> vec4f { vo.world = p; return toClip(p); }', 'fn emit(p : vec3f) -> vec4f { return toClip(p); }', 'emit');
     s = one(s, '-> VOut {\n  let pc = pieces[ii];', '-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];', 'local vo');
   }
   return s;
