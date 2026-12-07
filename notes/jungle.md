@@ -4,8 +4,9 @@ The owner: "add different trees of different shapes have monkeys that climb some
 jungle with a lot of trees of different kinds and animals and natives as well".
 
 Pictures: `notes/jungle/` (`start.jpg` the clearing at the start, `village.jpg` the home village, `up250.jpg` from
-250 m up, `monkeys-first.jpg` a troop at a broadleaf: one on the trunk, one out on a bough, one on the ground, the
-jaguar at the left; that tree was drawn dying, see below). The test that takes them: `tools/tests/jungle-look.js` (from the start
+250 m up, `monkeys.jpg` a troop at a broadleaf: one sitting out on a bough under the crown, one on the trunk, one on
+the ground; `monkeys-first.jpg` the same before the fix below, its tree drawn dying, the jaguar at the left;
+`forest.jpg`, `forest-up.jpg` inside the forest, looking out and up). The test that takes them: `tools/tests/jungle-look.js` (from the start
 toward the lake, inside the forest looking out and up, the home village, the monkeys, from 60 m and 250 m up).
 
 ## The land (`src/world/places/jungle.js`)
