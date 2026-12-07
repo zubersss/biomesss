@@ -60,6 +60,7 @@
   .c-desert { background: linear-gradient(180deg, #f6c98a 0%, #f0a25c 38%, #c8743c 62%, #7d4630 100%); }
   .c-snow { background: linear-gradient(180deg, #9db9d8 0%, #dfe9f3 42%, #b8c9e0 66%, #5d7396 100%); }
   .c-prairie { background: linear-gradient(180deg, #7fb6ea 0%, #cfe6f5 36%, #e9c94a 52%, #86a83a 70%, #3f5f1f 100%); }
+  .c-jungle { background: linear-gradient(180deg, #8fbde0 0%, #d6e6e2 30%, #4f8a3a 48%, #2a5a22 68%, #13300f 100%); }
   .c-forest { background: linear-gradient(180deg, #f1c27b 0%, #d9772f 40%, #8a3d1f 68%, #3a2a1c 100%); }
   .c-coast { background: linear-gradient(180deg, #8fd3e8 0%, #5cc0c9 40%, #2b8f9e 62%, #e9d9a6 100%); }
   .c-test { background: linear-gradient(180deg, #8d9299 0%, #6c7178 50%, #4a4e55 100%); }
@@ -114,6 +115,7 @@
   /* the fly button, beside the jump button: lit while flying */
   .tc-fly { padding: 13px; color: #cfeaff; transition: transform 0.1s; }
   .tc-fly.flying { background: #9fd8ff; color: #10131a; border-color: #fff; box-shadow: 0 0 12px #9fd8ffaa; }
+  .tc-fly.flying.fast { background: #ffd27a; box-shadow: 0 0 16px #ffd27acc, 0 0 4px #fff; }
   .tc-wind { --pc: #8fe3d2; } .tc-fire { --pc: #ff9a4a; } .tc-water { --pc: #6db6ff; } .tc-gravity { --pc: #b998ff; } .tc-ice { --pc: #d6f4ff; }
   .tc-lightning { --pc: #fff27a; } .tc-mist { --pc: #c4ccd8; } .tc-growth { --pc: #7fe06a; } .tc-time { --pc: #f4d27a; } .tc-space { --pc: #9fa8ff; }
   /* the Sword: its button (lit while chosen, red while a release would cancel), the realms' colours, the super halo */
@@ -165,6 +167,7 @@
   .tc-sizelabel { position: absolute; right: calc(100% + 8px); top: 4px; white-space: nowrap; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px #000c;
     background: #10131899; padding: 3px 8px; border-radius: 10px; }
   .tc-size.whole { border-color: #ffd28a; } .tc-size.whole .tc-sizeknob { background: #ffd28a; }
+  .tc-size.tc-depth .tc-sizeknob { background: #9cc8ff; } .tc-size.tc-depth .tc-sizefill { background: #6fa8ff40; } .tc-size.tc-depth .tc-sizelabel { top: auto; bottom: 4px; color: #cfe3ff; }
   .tc-btn svg, .tc-padknob svg { position: relative; }
 
   /* ---- benchmark report */
@@ -221,7 +224,7 @@
     <button class="pill" id="costsBtn">Costs (4 min)</button>
     <button class="pill" id="benchBtn">Full benchmark (10 min)</button>
     <a class="pill" href="probe/" style="text-decoration:none">Phone probe</a>
-    <span id="startVer">build 904 · c150328 · 2026-12-06 20:58</span>
+    <span id="startVer">build 916 · 7c26022 · 2026-12-07 03:18</span>
     <div id="fsTip"></div>
   </div>
 </div>
@@ -239,7 +242,7 @@
 
 <script>
 // Anything that goes wrong is shown in plain words, never a blank screen.
-window.BUILD = { build: '904', sha: 'c150328', date: '2026-12-06 20:58' };
+window.BUILD = { build: '916', sha: '7c26022', date: '2026-12-07 03:18' };
 window.showProblem = function (title, text, detail) {
   var m = document.getElementById('message'); m.style.display = 'flex'; m.style.zIndex = 60;
   document.getElementById('msgTitle').textContent = title;
@@ -250,7 +253,7 @@ window.showProblem = function (title, text, detail) {
 // (the whole message, with the phone's own description, ready to paste into the chat)
 document.getElementById('msgCopy').onclick = function () {
   var text = document.getElementById('msgTitle').textContent + '\n' + document.getElementById('msgText').textContent + '\n' + document.getElementById('msgDetail').textContent +
-    '\nbuild 904 c150328\n' + navigator.userAgent + '\npage ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio + (navigator.standalone ? ' home-screen app' : '');
+    '\nbuild 916 7c26022\n' + navigator.userAgent + '\npage ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio + (navigator.standalone ? ' home-screen app' : '');
   var btn = this, done = function () { btn.textContent = 'Copied. Paste it into the chat.'; };
   var old = function () { try { var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, text.length); document.execCommand('copy'); document.body.removeChild(t); done(); } catch (e) { btn.textContent = 'Press and hold the text to copy it'; } };
   try { navigator.clipboard.writeText(text).then(done, old); } catch (e) { old(); }
@@ -258,12 +261,12 @@ document.getElementById('msgCopy').onclick = function () {
 document.getElementById('msgBtn').onclick = function () { location.reload(); };
 window.addEventListener('error', function (e) {
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 904 c150328' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 916 7c26022' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
 });
 window.addEventListener('unhandledrejection', function (e) {
   var r = e.reason || {};
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (r.message || String(r)) + '\nbuild 904 c150328' + (r.stack ? '\n' + r.stack : ''));
+    (r.message || String(r)) + '\nbuild 916 7c26022' + (r.stack ? '\n' + r.stack : ''));
 });
 // The page is never zoomed or dragged by the browser (Safari on the iPhone ignores the viewport's "no zoom"): a pinch
 // and a double tap are swallowed, and so is a drag anywhere but in the few things that scroll (the start screen, the
@@ -284,6 +287,6 @@ fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
   }
 }).catch(function () {});
 </script>
-<script type="module" src="main.ABGCCXBN.js"></script>
+<script type="module" src="main.PSZBT3TU.js"></script>
 </body>
 </html>

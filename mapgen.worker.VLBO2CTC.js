@@ -4964,14 +4964,168 @@ function generate5(v, seed, progress, info) {
   return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall, damp };
 }
 
-// src/world/places/proto.js
-var proto_exports = {};
-__export(proto_exports, {
+// src/world/places/jungle.js
+var jungle_exports = {};
+__export(jungle_exports, {
   generate: () => generate6,
   meta: () => meta6
 });
-var meta6 = { ...meta5, id: "proto", name: "Proto world", world: WORLD, home: [HOME, HOME], start: [1536, 1536], startYaw: 0 };
+var START2 = [1536, 1536];
+var YAW = 0.6;
+var meta6 = {
+  id: "jungle",
+  name: "Jungle",
+  size: 3072,
+  n: 1024,
+  seaLevel: -500,
+  world: WORLD,
+  home: [HOME, HOME],
+  start: START2,
+  startYaw: YAW,
+  wind: [2.2, 0.9],
+  // (the forest's air is still: a breath from the west)
+  airTemp: 29,
+  snowLine: 9e3,
+  look: "prairie",
+  // a hot, wet late morning: the sun high, the light white-gold, a pale blue sky going milky at the horizon, a green
+  // haze over the far ridges
+  sky: {
+    sunDir: [-0.42, 0.64, 0.3],
+    sunColor: [1, 0.9, 0.74, 2.5],
+    skyTop: [0.1, 0.28, 0.6],
+    skyMid: [0.48, 0.64, 0.82],
+    skyHorizon: [0.84, 0.88, 0.84],
+    fog: [0.66, 0.76, 0.72, 28e-5],
+    hazeHeight: 300,
+    hazeFloor: 30,
+    farHaze: 9e3,
+    exposure: 0.45,
+    leaf: [0.16, 0.32, 0.06, 0.3],
+    dust: [0.42, 0.36, 0.26]
+  },
+  // leaf: what a storm tears loose here is green leaves
+  weather: { cloudiness: 0.6, humidity: 0.88, gust: 0.4, shed: 0 },
+  // red earth (laterite), dark wet rock with moss on it, river sand
+  palette: {
+    rockDark: [0.18, 0.19, 0.16],
+    rockLight: [0.34, 0.35, 0.3],
+    rockPale: [0.48, 0.48, 0.42],
+    banding: 0.25,
+    earthDark: [0.17, 0.1, 0.06],
+    earthLight: [0.32, 0.19, 0.1],
+    sandDark: [0.4, 0.27, 0.17],
+    sandLight: [0.55, 0.39, 0.25],
+    gravelDark: [0.26, 0.24, 0.2],
+    gravelLight: [0.4, 0.38, 0.32],
+    turfDry: [0.3, 0.34, 0.1],
+    turfGreen: [0.06, 0.22, 0.04]
+  },
+  // the small flowers: hibiscus red, orchid purple, a bright orange
+  flowers: { colors: [[0.88, 0.16, 0.28], [0.62, 0.24, 0.74], [0.96, 0.56, 0.1]], centre: [0.9, 0.8, 0.3], stem: [0.1, 0.3, 0.08], cup: 0.3, head: 0.08, height: 0.5 },
+  grass: { green: [0.07, 0.26, 0.04], dry: [0.32, 0.36, 0.12] }
+};
 function generate6(v, seed = 7, progress, info) {
+  const n = v.n, cell = v.cell, N = n * n, coarse = !!(info && info.coarse);
+  const ground = new Float32Array(N), layers = new Float32Array(N * 4), soil = new Float32Array(N * 4), paint = new Uint8Array(N * 4);
+  const bloom = new Uint8Array(N), bloomKind = new Uint8Array(N), tall = new Uint8Array(N), damp = new Uint8Array(N);
+  const veg = new Uint8Array(N * 5);
+  const big = lattice(v, 48, (x, z) => fbm(x / 2600, z / 2600, 4, seed + 21) * 120 + ridged(x / 950, z / 950, 3, seed + 22) * 55);
+  const mid = lattice(v, 12, (x, z) => fbm(x / 170, z / 170, 3, seed + 23) * 6);
+  const nG = lattice(v, 12, (x, z) => fbm(x / 650, z / 650, 3, seed + 24));
+  const nT = lattice(v, 12, (x, z) => fbm(x / 230, z / 230, 2, seed + 25));
+  const sx = HOME + START2[0], sz = HOME + START2[1];
+  const land0 = (x, z) => 70 + big(x, z) + mid(x, z) + 300 * nearEdge(x, z, 1200);
+  const land = (x, z) => {
+    const d = Math.hypot(x - sx, z - sz), k = smooth(380, 120, d);
+    return land0(x, z) * (1 - k) + (land0(sx, sz) + 4 * smooth(220, 0, d)) * k;
+  };
+  const lakes = features(v, 1100, seed + 31, 420, (x, z, rnd) => {
+    if (rnd(2) > 0.6 || Math.hypot(x - sx, z - sz) < 700) return null;
+    return { x, z, r: 70 + rnd(3) * 150, level: land(x, z) - 2 };
+  });
+  {
+    const lx = sx + Math.sin(YAW) * 460, lz = sz - Math.cos(YAW) * 460;
+    lakes.push({ x: lx, z: lz, r: 150, level: land(lx, lz) - 2.5 });
+  }
+  for (let j = 0; j < n; j++) {
+    const zr = v.z0 + (j + 0.5) * cell, row = lakes.filter((p) => Math.abs(zr - p.z) < p.r * 2.6);
+    for (let i = 0; i < n; i++) {
+      const k = j * n + i, x = v.x0 + (i + 0.5) * cell, z = zr;
+      let h = land(x, z), water = 0, shore = 1e9;
+      for (const p of row) {
+        if (Math.abs(x - p.x) > p.r * 2.6) continue;
+        const d = Math.hypot(x - p.x, z - p.z);
+        if (d > p.r * 2.6) continue;
+        const bowl = p.level - 4 * smooth(p.r, 0, d) - 0.5;
+        h = h + (Math.min(h, bowl + d / p.r * 2) - h) * smooth(p.r * 1.8, p.r * 0.9, d);
+        if (d > p.r * 1.02) h += Math.max(0, p.level + 0.6 - h) * smooth(p.r * 2.4, p.r * 1.3, d);
+        if (h < p.level && d < p.r * 1.1) water = Math.max(water, p.level - h);
+        shore = Math.min(shore, d - p.r);
+      }
+      ground[k] = h;
+      layers[k * 4 + 3] = water;
+      const t = nT(x, z), gd = Math.hypot(x - sx, z - sz);
+      let open = smooth(0.1, 0.3, nG(x, z));
+      open = Math.max(open, smooth(330, 170, gd), smooth(130, 30, shore) * 0.9);
+      const wet = water > 0 ? 1 : smooth(110, 0, shore);
+      const wood = water > 0 ? 0 : 1 - open;
+      const palm = water > 0 ? 0 : Math.max(smooth(60, 8, shore), 0.25 * open * (1 - open) * 4 * smooth(-0.2, 0.3, t));
+      const trees = wood * (0.75 + 0.25 * smooth(-0.5, 0.5, t));
+      veg[k * 5] = Math.round(255 * trees);
+      veg[k * 5 + 1] = Math.round(255 * wood * (0.3 + 0.7 * smooth(-0.1, 0.35, t)));
+      veg[k * 5 + 2] = Math.round(255 * Math.min(1, wood * 0.8 + open * (1 - open) * 1.6));
+      veg[k * 5 + 3] = Math.round(255 * palm);
+      veg[k * 5 + 4] = water > 0 ? 0 : Math.round(255 * open * smooth(-0.6, 0.1, t + 0.3));
+      soil[k * 4] = water > 0 ? 0 : 0.55 + 0.35 * wood;
+      soil[k * 4 + 2] = water > 0 ? 1 : 0.7 + 0.25 * wet;
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(trees * 0.95 + palm * 0.7, smooth(0.02, 0.15, palm) * 0.34));
+      layers[k * 4 + 2] = water > 0 ? 0 : 0.05 * wood;
+      paint[k * 4 + 3] = Math.round(255 * (0.78 + 0.18 * t));
+      tall[k] = water > 0 ? 0 : Math.round(255 * Math.min(1, 0.25 + 0.75 * open) * smooth(-0.7, 0.2, t + 0.2));
+      damp[k] = water > 0 ? 255 : Math.round(255 * (0.5 + 0.4 * wet));
+      const fl = water > 0 ? 0 : open * smooth(0, 0.5, fbm(x / 90, z / 90, 2, seed + 26) + 0.2);
+      bloom[k] = Math.round(255 * fl * 0.5);
+      bloomKind[k] = 0;
+    }
+    if (progress && (j & 63) === 0) progress(j / n * 0.8);
+  }
+  for (let j = 1; j < n - 1; j++) for (let i = 1; i < n - 1; i++) {
+    const k = j * n + i, gx = (ground[k + 1] - ground[k - 1]) / (2 * cell), gz = (ground[k + n] - ground[k - n]) / (2 * cell);
+    const rock = smooth(0.75, 1.3, Math.hypot(gx, gz));
+    if (rock <= 0) continue;
+    soil[k * 4 + 1] = rock;
+    paint[k * 4] = Math.round(255 * rock);
+    paint[k * 4 + 1] = Math.round(120 * rock);
+    const keep = 1 - rock;
+    for (let c = 0; c < 5; c++) veg[k * 5 + c] = Math.round(veg[k * 5 + c] * keep);
+    soil[k * 4 + 3] *= keep;
+    tall[k] = Math.round(tall[k] * keep);
+  }
+  const live = (k) => smooth(0.26, 0.3, soil[k * 4 + 3]);
+  const plants = coarse ? null : scatter(v, [
+    // (a plant with a crown only where the canopy keeps one alive: the plants' shader draws a crown by the canopy
+    // under it, and under 0.29 shrinks and browns it as a dying tree's: the few trees the weights put at a glade's edge
+    // stood there dead)
+    { name: "broadleaf", spacing: 8, of: (k) => live(k) * veg[k * 5] / 255 * 0.85, size: [0.75, 1.4], seed: seed + 201 },
+    { name: "kapok", spacing: 46, of: (k) => live(k) * veg[k * 5 + 1] / 255 * 0.75, size: [0.8, 1.25], seed: seed + 203 },
+    { name: "fern", spacing: 6, of: (k) => live(k) * veg[k * 5 + 2] / 255 * 0.55, size: [0.7, 1.3], seed: seed + 205 },
+    { name: "banana", spacing: 9, of: (k) => live(k) * veg[k * 5 + 2] / 255 * 0.22, size: [0.8, 1.2], seed: seed + 207 },
+    { name: "palm", spacing: 8, of: (k) => live(k) * veg[k * 5 + 3] / 255 * 0.65, size: [0.8, 1.3], seed: seed + 209 },
+    { name: "scrub", spacing: 3.6, of: (k) => veg[k * 5 + 2] / 255 * 0.42, size: [0.8, 1.7], seed: seed + 211 },
+    { name: "grass", spacing: 1.6, of: (k) => veg[k * 5 + 4] / 255 * 0.6, size: [0.7, 1.3], seed: seed + 213 }
+  ]);
+  if (progress) progress(1);
+  return { ground, layers, soil, paint, sources: [], plants, bloom, bloomKind, tall, damp };
+}
+
+// src/world/places/proto.js
+var proto_exports = {};
+__export(proto_exports, {
+  generate: () => generate7,
+  meta: () => meta7
+});
+var meta7 = { ...meta5, id: "proto", name: "Proto world", world: WORLD, home: [HOME, HOME], start: [1536, 1536], startYaw: 0 };
+function generate7(v, seed = 7, progress, info) {
   const n = v.n, cell = v.cell, N = n * n;
   const ground = new Float32Array(N), layers = new Float32Array(N * 4), soil = new Float32Array(N * 4), paint = new Uint8Array(N * 4);
   const bloom = new Uint8Array(N), bloomKind = new Uint8Array(N), tall = new Uint8Array(N), damp = new Uint8Array(N), veg = new Uint8Array(N * 2);
@@ -5010,15 +5164,15 @@ function generate6(v, seed = 7, progress, info) {
 }
 
 // src/world/build.js
-function homeView(meta7) {
-  return meta7.world ? view(meta7.home ? meta7.home[0] : HOME, meta7.home ? meta7.home[1] : HOME, meta7.n, meta7.size / meta7.n) : view(0, 0, meta7.n, meta7.size / meta7.n);
+function homeView(meta8) {
+  return meta8.world ? view(meta8.home ? meta8.home[0] : HOME, meta8.home ? meta8.home[1] : HOME, meta8.n, meta8.size / meta8.n) : view(0, 0, meta8.n, meta8.size / meta8.n);
 }
 var CHANNELS = { ground: 1, layers: 4, soil: 4, paint: 4, ice: 1, bloom: 1, bloomKind: 1, tall: 1, damp: 1 };
 function buildView(place, v, seed = 7, margin = 0, coarse = false, progress = null) {
-  const meta7 = place.meta;
-  if (!v) v = homeView(meta7);
-  if (!meta7.world) {
-    v = homeView(meta7);
+  const meta8 = place.meta;
+  if (!v) v = homeView(meta8);
+  if (!meta8.world) {
+    v = homeView(meta8);
     margin = 0;
   }
   const m = margin | 0, big = m ? view(v.x0 - m * v.cell, v.z0 - m * v.cell, v.n + 2 * m, v.cell) : v;
@@ -5047,7 +5201,7 @@ function buildView(place, v, seed = 7, margin = 0, coarse = false, progress = nu
 }
 
 // src/workers/mapgen.worker.js
-var places = { test: test_exports, lab: lab_exports, desert: desert_exports, snow: snow_exports, prairie: prairie_exports, proto: proto_exports };
+var places = { test: test_exports, lab: lab_exports, desert: desert_exports, snow: snow_exports, prairie: prairie_exports, proto: proto_exports, jungle: jungle_exports };
 self.onmessage = (e) => {
   const { id, seed = 7, view: view2 = null, coarse = false, tag = null } = e.data;
   const place = places[id];
