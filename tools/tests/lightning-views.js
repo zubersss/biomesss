@@ -1,6 +1,7 @@
-// Pictures of the lightning made more (game/powers.js BOLT, GIANT, VOLLEY, ORB; the owner on build 933): a bolt that
-// branches out onto the tall things round it (its leader coming down, then its stroke), the giant bolt, the volley,
-// and ball lightning. Best on a place with trees.
+// Pictures of the lightning made more (game/powers.js BOLT, PLAIN, GIANT, VOLLEY, ORB; the owner on build 933, and
+// after build 949): a plain bolt in the old look; one of a volley's, in the new look, that branches out onto the tall
+// things round it (its leader coming down, then its stroke); the giant bolt, in the old look; the volley; and ball
+// lightning. Best on a place with trees.
 // node tools/phys.cjs tools/tests/lightning-views.js --url "?place=jungle&nogov" --out shots/bolts.png --w 1204 --h 540
 // (?views=branch,orb picks some of them; ?d: how far ahead the bolts strike, m, default 70; ?up: the eye that many
 // metres over the ground, flying)
@@ -19,14 +20,15 @@ g.pause(true);
 const look = async (pitch, dist = 7) => { await h.stand(sx, sz, yaw, pitch, dist); if (UP) { g.player.flying = true; g.player.y += UP; } await h.run(2); };
 await look(-0.16); await h.run(30);
 const views = {
+  async plain() { const [x, z] = ahead(D); P.reset(); P._strike(x, z, 1, 25); await step(1); out.plainAge = +age().toFixed(3); await still('plain'); },
   async branch() {
-    // struck until one branches out onto something (a few tries), then its leader and its stroke
+    // a volley's bolt struck alone until one branches out onto something (a few tries), then its leader and its stroke
     const [x, z] = ahead(D); let n = 0;
-    for (let k = 0; k < 12 && !n; k++) { P.reset(); P._strike(x, z, 1, 25); n = P._bolts.length ? P._bolts[P._bolts.length - 1].n : 0; }
+    for (let k = 0; k < 12 && !n; k++) { P.reset(); P._strike(x, z, 1, 25, 1, 'quiet'); n = P._bolts.length ? P._bolts[P._bolts.length - 1].n : 0; }
     out.branched = n; await step(2); out.leaderAge = +age().toFixed(3); await still('leader');
     while (age() < 0.3) await step(1); out.strokeAge = +age().toFixed(3); await still('branch');
   },
-  async giant() { const [x, z] = ahead(D); P.reset(); P._strike(x, z, 1, 6, 1, 'giant'); await step(1); while (age() < 0.3) await step(1); await still('giant'); },
+  async giant() { const [x, z] = ahead(D); P.reset(); P._strike(x, z, 1, 6, 1, 'giant'); await step(2); out.giantAge = +age().toFixed(3); await still('giant'); },
   async volley() {
     const [x, z] = ahead(D + 40); P.reset(); P._volley = { x, z, R: 100, left: 24, wait: 0, every: 1.6 / 24, power: 1 };
     await step(12); let drawn = 0; for (let q = 0; q < 4; q++) drawn += (P.bolts[q * 4 + 3] > 0) + (P.bolts2[q * 4 + 3] > 0); out.volleyDrawn = drawn; await still('volley');

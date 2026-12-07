@@ -715,13 +715,16 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
 // ---- lightning, more (the owner on build 933: "make some the lightning branch out onto the highest things ... add
 // lightning ball that floats doesnt kill but stuns ... a giant lightning strike of its under 5 and a volley of lighting
 // like dense if its only at 100 meters")
-{ const { BOLT, GIANT, VOLLEY, ORB } = await import('../../src/game/powers.js');
+// (and the owner after build 949: "make the regular chain lightning the old lightning it was before but the volley
+// into the new one and make the big strike into the old one as well but make it more powerful like 3x")
+{ const { BOLT, PLAIN, GIANT, VOLLEY, ORB } = await import('../../src/game/powers.js');
   P.setMap(flat); P.windAt = () => [0, 0]; at(500, 470); soil.fill(0);
-  // 1. branches onto the tallest things: tree crowns every 9 m round where it strikes
+  // 1. a volley's bolts (the new look) branch onto the tallest things: tree crowns every 9 m round where it strikes
   for (let j = 145; j <= 170; j += 3) for (let i = 155; i <= 180; i += 3) soil[(j * 1024 + i) * 4 + 3] = 1;
-  let some = 0, onTrees = true, within = true, apart = true, last = true, extra = true;
+  let some = 0, onTrees = true, within = true, apart = true, last = true, extra = true, nu = true;
   for (let k = 0; k < 60; k++) {
-    P.reset(); P._strike(500, 470, 1, 20); const th = P.thunder.slice(); idle(1); const heats = pulses().filter(b => b.kind === 6).length;
+    P.reset(); P._strike(500, 470, 1, 20, 1, 'quiet'); const th = P.thunder.slice(); idle(1); const heats = pulses().filter(b => b.kind === 6).length;
+    if (P.boltx[7] !== 1 || P.boltx[1] !== BOLT.top) nu = false;
     const X = P.boltx, n = X[2], bx = P.bolts[0], bz = P.bolts[2];
     if (n > 0) some++;
     if (th.length !== n + 1 || heats !== n + 1) extra = false;
@@ -729,25 +732,37 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
     for (let q = 0; q < n; q++) { const sx = X[4 + q * 4], sy = X[5 + q * 4], sz = X[6 + q * 4]; if (sy < 8.9) onTrees = false; if (Math.hypot(sx - bx, sz - bz) > Math.max(12, 20 * BOLT.reach) + 0.01) within = false; }
     if (n === 2 && Math.hypot(X[4] - X[8], X[6] - X[10]) <= 5) apart = false;
   }
-  check('a bolt branches out onto the tallest things round it about ' + BOLT.side + ' of the time: up to two tree tops (apart), each struck too, the bolt\'s own strike told last',
-    some > 60 * BOLT.side * 0.6 && some < 60 * Math.min(1, BOLT.side * 1.4) && onTrees && within && apart && last && extra, { some, onTrees, within, apart, last, extra });
-  soil.fill(0); P.reset(); P._strike(500, 470, 1, 20); idle(1);
+  check('a volley\'s bolt, in the new look, branches out onto the tallest things round it about ' + BOLT.side + ' of the time: up to two tree tops (apart), each struck too, the bolt\'s own strike told last',
+    some > 60 * BOLT.side * 0.6 && some < 60 * Math.min(1, BOLT.side * 1.4) && onTrees && within && apart && last && extra && nu, { some, onTrees, within, apart, last, extra, nu });
+  // a plain bolt among the same trees: the old look, never a branch
+  let plainBranched = 0, plainNu = 0;
+  for (let k = 0; k < 40; k++) { P.reset(); P._strike(500, 470, 1, 20); idle(1); if (P.boltx[2] > 0) plainBranched++; if (P.boltx[7] !== 0 || P.boltx[1] !== PLAIN.top) plainNu++; }
+  check('a plain bolt (a tap, the Chain, a storm) is in the old look: from ' + PLAIN.top + ' m up, never branching', plainBranched === 0 && plainNu === 0, { plainBranched, plainNu });
+  { P.reset(); P._strike(500, 470, 1, 20); let n = 0; do { idle(1); n++; } while (P.bolts[3] > 0 && n < 30);
+    check('... drawn for ' + PLAIN.life + ' s (a volley bolt ' + BOLT.life + ' s)', Math.abs(n / 30 - PLAIN.life) < 0.04, { s: n / 30 }); }
+  soil.fill(0); P.reset(); P._strike(500, 470, 1, 20, 1, 'quiet'); idle(1);
   check('... on flat open ground there is nothing to branch onto', P.boltx[2] === 0 && P.thunder.length === 0, Array.from(P.boltx.slice(0, 4)));
   // 2. the giant bolt
+  for (let j = 145; j <= 170; j += 3) for (let i = 155; i <= 180; i += 3) soil[(j * 1024 + i) * 4 + 3] = 1;
   P.reset(); const hg = tap(LIGHTNING, 0), ring = pulses().find(b => b.kind === 15), heat = pulses().find(b => b.kind === 6);
-  check('tapped at the smallest size (4 m, under ' + GIANT.under + ' m): the giant bolt, thick, from high up, a blast of force ' + GIANT.ring + ' m out, a long roll of thunder',
-    hg === 'Giant bolt' && P.boltx[0] === GIANT.size && P.boltx[1] === GIANT.top && ring && ring.r === GIANT.ring && near(ring.s, GIANT.push, 1e-6) && heat && heat.r === GIANT.heat && P.thunder.some(t => t.roll === GIANT.roll) && P.flash >= 1, { hg, ring, heat, x: Array.from(P.boltx.slice(0, 4)) });
+  check('tapped at the smallest size (4 m, under ' + GIANT.under + ' m): the giant bolt in the old look (no branches, among trees too), thick, from high up, heat ' + GIANT.burn + ' times a plain strike\'s, a blast of force ' + GIANT.ring + ' m out, a long roll of thunder, struck ' + GIANT.hit + ' m round',
+    hg === 'Giant bolt' && P.boltx[0] === GIANT.size && P.boltx[1] === GIANT.top && P.boltx[2] === 0 && P.boltx[7] === 0 && ring && ring.r === GIANT.ring && near(ring.s, GIANT.push, 1e-6) && heat && heat.r === GIANT.heat && near(heat.s, GIANT.burn, 1e-6)
+      && P.thunder.length === 1 && P.thunder[0].roll === GIANT.roll && P.thunder[0].hit === GIANT.hit && P.flash >= 2, { hg, ring, heat, x: Array.from(P.boltx.slice(0, 8)), th: P.thunder });
+  check('... about three times what it was (build 937: heat 9 m round at 1, a blast 48 m out at 1, shaking 140 m round, a 4.5 s roll)',
+    GIANT.ring === 3 * 48 && GIANT.push === 3 && GIANT.burn === 3 && GIANT.heat * GIANT.heat >= 3 * 81 && GIANT.shake === 3 * 140 && GIANT.roll >= 2.5 * 4.5, GIANT);
+  soil.fill(0);
   // 3. the volley
   P.reset(); const A100 = areaFor(100, LIGHTNING), hv = tap(LIGHTNING, A100);
-  let total = P.thunder.length, most = 0, far = 0, rings = 0; const all = [...P.thunder];
+  let total = P.thunder.length, most = 0, far = 0, rings = 0, oldLook = 0; const all = [...P.thunder];
   for (let f = 0; f < 75; f++) {
     step(); total += P.thunder.length; all.push(...P.thunder);
     let drawn = 0; for (let q = 0; q < 4; q++) { if (P.bolts[q * 4 + 3] > 0) drawn++; if (P.bolts2[q * 4 + 3] > 0) drawn++; }
+    for (let q = 0; q < drawn; q++) if (P.boltx[q * 12 + 7] !== 1) oldLook++;
     most = Math.max(most, drawn); if (pulses().some(b => b.kind === 15)) rings++;
   }
   for (const t of all) far = Math.max(far, Math.hypot(t.x - 500, t.z - 470));
-  check('tapped at 100 m: a volley, ' + VOLLEY.n + ' bolts over ' + VOLLEY.over + ' s all over the area, up to eight drawn at once, no rings of force',
-    hv === 'Volley' && total === VOLLEY.n && far <= 100 + VOLLEY.look + 0.01 && far > 50 && most > 4 && most <= 8 && rings === 0, { hv, total, far, most, rings });
+  check('tapped at 100 m: a volley, ' + VOLLEY.n + ' bolts over ' + VOLLEY.over + ' s all over the area, up to eight drawn at once, all in the new look, no rings of force',
+    hv === 'Volley' && total === VOLLEY.n && far <= 100 + VOLLEY.look + 0.01 && far > 50 && most > 4 && most <= 8 && rings === 0 && oldLook === 0, { hv, total, far, most, rings, oldLook });
   P.reset(); const h14 = tap(LIGHTNING, M14), h300 = (P.reset(), tap(LIGHTNING, areaFor(300, LIGHTNING)));
   check('... at 14 m and at 300 m a tap is still one bolt', h14 === 'Bolt' && h300 === 'Bolt', { h14, h300 });
   // 4. ball lightning

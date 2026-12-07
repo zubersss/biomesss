@@ -649,8 +649,8 @@ export class Folk {
       let qx = e.x, qz = e.z;
       if (s2 > 0.01) { let t = ((c.x - e.x0) * sx + (c.z - e.z0) * sz) / s2; t = t < 0 ? 0 : t > 1 ? 1 : t; qx = e.x0 + sx * t; qz = e.z0 + sz * t; }
       const dd = hyp(qx - c.x, qz - c.z);
-      // (a bolt hurts whoever it falls on, whether they see it coming or not)
-      if (e.strike && dd < 4.5 && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) { if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c); c.heat = 1; } this._knock(c, 0); }
+      // (a bolt hurts whoever it falls on, whether they see it coming or not: within 4.5 m, the giant's further)
+      if (e.strike && dd < 0.75 * e.r && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) { if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c); c.heat = 1; } this._knock(c, 0); }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
       // (one of the city's crowd: an aimed thing at hand wakes it, and it answers as a villager from here on, if
       // there is room among the awake; else, and under weather, it only hurries on its way)
@@ -742,7 +742,7 @@ export class Folk {
       if (e && kind === 7) { e.weather = true; e.rain = true; }
       if (e && dir) { const l = hyp(b[o + 4], b[o + 5]); e.dx = b[o + 4] / l; e.dz = b[o + 5] / l; }
     }
-    const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, 6, 6, 1, 1); if (e) { e.strike = true; e.bolt = true; } }
+    const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, th[i].hit ? th[i].hit / 0.75 : 6, 6, 1, 1); if (e) { e.strike = true; e.bolt = true; } }
     const fg = powers.fogs; for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) { const e = this._ev(fg[i * 4], fg[i * 4 + 1], fg[i * 4 + 2], 'mist', fg[i * 4 + 3], 0); if (e) e.inside = true; }
     const pt = powers.portals; if (pt[3] > 0) { this._ev(pt[0], pt[1], pt[2] + 5, 'portal', 1, 0); if (pt[7] > 0) this._ev(pt[4], pt[5], pt[2] + 5, 'portal', 1, 0); }
     const hole = powers.hole;
@@ -1005,7 +1005,7 @@ export class Folk {
     }
     for (let k = 0; k < this._nEv; k++) {
       const e = this._evs[k], dd = hyp(e.x - h.x, e.z - h.z);
-      if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
+      if (e.strike && dd < h.rad + e.r * 0.5) h.damage = Math.min(1, h.damage + 0.2 * Math.max(1, e.r / 6));
     }
     // (glazed where the simulation's ice grows at the house: the ice power over it, at whatever size)
     if (a >= 0) { const iceH = d[a + 2]; if (iceH > 0.03 && iceH > (h.iceWas || 0) + 0.0004) h.ice = Math.min(1, h.ice + dt * 1.5); h.iceWas = iceH; }

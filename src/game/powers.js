@@ -262,18 +262,25 @@ const STRIKE_S = 0.2;                            // how long a lightning strike 
 // its self like natural lightning before it comes down also add lightning ball that floats doesnt kill but stuns and
 // electries everything near make a giant lightning strike of its under 5 and a volley of lighting like dense if its
 // only at 100 meters though".
-// BOLT: every bolt is drawn for `life` s. Over the first `lead` of that a leader feels its way down from the cloud,
-// forking as it comes, faint; then the stroke, bright, flickering out. `side` of the bolts (every giant one) branch out
-// onto the tallest things round where they strike and strike those too: up to two, from 3 m out to `reach` times the
-// bolt's own reach (12 m at least), each standing `rise` m or more over the ground the bolt struck, each struck with
-// `share` of its power. `top`: how high over where it strikes a bolt comes from (m); `most` are drawn at once.
+// TWO LOOKS (the owner after build 949: "make the regular chain lightning the old lightning it was before but the
+// volley into the new one and make the big strike into the old one as well but make it more powerful like 3x").
+// BOLT, the new look, the volley's alone: every bolt of it is drawn for `life` s. Over the first `lead` of that a
+// leader feels its way down from the cloud, forking as it comes, faint; then the stroke, bright, flickering out.
+// `side` of them branch out onto the tallest things round where they strike: up to two, from 3 m out to `reach` times
+// the bolt's own reach (12 m at least), each standing `rise` m or more over the ground the bolt struck, struck with
+// `share` of its power where a brush is free (see _sides). `top`: how high over where it strikes a bolt comes from
+// (m); `most` bolts are drawn at once, of either look.
 export const BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, rise: 2, share: 0.45, most: 8 };
-// GIANT: a bolt tapped with the area under `under` m (the slider's very bottom): `size` times as thick and bright,
-// from `top` m up, heating `heat` m round for `hold` s, its ring of force `ring` m out at `push` (a plain bolt's is
-// 7 m at a third of its power), and the thunder rolls on for `roll` s.
-export const GIANT = { under: 5, size: 3.5, top: 320, heat: 9, hold: 0.45, ring: 48, push: 1, roll: 4.5 };
-// VOLLEY: a bolt tapped with the area from `from` to `to` m (about 100 m): `n` bolts come down over `over` s, all over
-// the area, each at the tallest thing within `look` m of where it falls.
+// PLAIN, the old look (as before build 937), every other bolt (a tap, the Chain, a storm's): it strikes at once, a
+// jagged line from a cloud `top` m up, drawn for `life` s, flickering out; no leader, no branches.
+export const PLAIN = { life: 0.3, top: 140 };
+// GIANT: a bolt tapped with the area under `under` m (the slider's very bottom), in the old look, `size` times as
+// thick and bright, from `top` m up, drawn for `life` s. About three times what it was in build 937 (heat 9 m round at
+// 1, its ring of force 48 m out at 1, the ground shaken 140 m round, the thunder rolling 4.5 s): it heats `heat` m
+// round at `burn` for `hold` s, its ring of force runs `ring` m out at `push` (a plain bolt's is 7 m at a third of its
+// power), it shakes the ground up to `shake` m off, its flash is `flash` times a plain one's, and the thunder rolls
+// on for `roll` s; whoever stands within `hit` m of it is struck.
+export const GIANT = { under: 5, size: 3.5, top: 320, life: 0.6, heat: 16, burn: 3, hold: 0.9, ring: 144, push: 3, shake: 420, flash: 2.2, roll: 12, hit: 12 };
 export const VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
 // ORB, ball lightning (the Storm's double tap, held): a ball of light `r` m across floats `hover` m over the ground
 // where it is aimed, led by the aim while the thumb is down (at up to `led` m/s); let go, it drifts on with the wind
@@ -692,8 +699,8 @@ export class Powers {
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  // how: none for a plain bolt; GIANT_HOW for the giant one; QUIET for one of a volley (no ring of force, nothing
-  // branched onto: two dozen of them would take every slot of the brushes)
+  // how: none for a plain bolt (the old look, PLAIN); GIANT_HOW for the giant one (the old look, GIANT); QUIET for one
+  // of a volley (the new look, BOLT; no ring of force: two dozen of them would take every slot of the brushes)
   _strike(x, z, power, look = 6, lit = 1, how = null) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
@@ -723,26 +730,29 @@ export class Powers {
     // one that falls in a portal strikes out of the other
     const out = this.portalPoint(bx, bz); if (out) { bx = out.x; bz = out.z; }
     const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
-    this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
+    this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, giant ? GIANT.burn * power : power, 0, y, 1);
     // and a ring of force runs out from where it struck: a small one (the giant's: a blast)
-    if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push, 0, y, 0, undefined, undefined, RING_SPEED);
+    if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
     else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
-    const bt = { x: bx, y, z: bz, age: 0, size: giant ? GIANT.size : 1, top: giant ? GIANT.top : BOLT.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
-    if (this.map && !quiet && (giant || rnd() < BOLT.side)) this._sides(bt, look, power, giant);
+    // (the volley's bolts in the new look, every other in the old: see BOLT, PLAIN)
+    const bt = { x: bx, y, z: bz, age: 0, nu: quiet, life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life, size: giant ? GIANT.size : 1,
+      top: quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
+    if (this.map && quiet && rnd() < BOLT.side) this._sides(bt, look, power);
     this._bolts.push(bt);
     if (this._bolts.length > BOLT.most) this._bolts.shift();
-    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? 1.6 : 1));      // (lit: how much of its flash reaches the eye, see _stormsStep)
-    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined });
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? GIANT.flash : 1));      // (lit: how much of its flash reaches the eye, see _stormsStep)
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined, hit: giant ? GIANT.hit : undefined });
     // the mist it strikes through is thinned
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);     // (a bank: by how little of it a bolt reaches)
   }
 
   // A bolt's branches find the tallest things round where it struck (see BOLT): up to two, apart from each other,
-  // each struck too (heat, and a strike that hurts what stands there), as its own thing in the bolt's drawing (bt.s:
-  // x, y, z, - of each, y at the top of what it struck: a crown's top).
-  _sides(bt, look, power, giant) {
-    const m = this.map, R = Math.max(12, look * BOLT.reach) * (giant ? 1.6 : 1), a0 = rnd() * 6.2832;
+  // each struck too (a strike that hurts what stands there, and heat while a brush is free: two dozen bolts of a
+  // volley would take every brush), as its own thing in the bolt's drawing (bt.s: x, y, z, - of each, y at the top
+  // of what it struck: a crown's top).
+  _sides(bt, look, power) {
+    const m = this.map, R = Math.max(12, look * BOLT.reach), a0 = rnd() * 6.2832;
     let h1 = -1e9, x1 = 0, z1 = 0, h2 = -1e9, x2 = 0, z2 = 0;
     for (let k = 0; k < 40; k++) {
       const d = 3 + Math.sqrt((k + 0.5) / 40) * (R - 3), a = a0 + k * 2.39996, px = bt.x + Math.cos(a) * d, pz = bt.z + Math.sin(a) * d;
@@ -756,7 +766,7 @@ export class Powers {
       if (h < -1e8) continue;
       const gy = this._height(px, pz), o = bt.n * 4;
       bt.s[o] = px; bt.s[o + 1] = gy + 9 * this._crown(px, pz); bt.s[o + 2] = pz; bt.n++;
-      this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
+      if (this.pulses.some(q => q.t <= 0)) this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
       this.thunder.push({ x: px, z: pz, power: power * BOLT.share });
     }
   }
@@ -1972,9 +1982,9 @@ export class Powers {
           this.orb.on = false; this._orbAt(mx, mz, ay, 0, false); if (hasDir) { this.orb.vx = dx * ORB.flick; this.orb.vz = dz * ORB.flick; } hint = 'Ball lightning';
         }
         else if (i === LIGHTNING && !whole && R < GIANT.under) {
-          // the giant bolt (see GIANT): the ground shakes for a hundred metres round
+          // the giant bolt (see GIANT): the ground shakes for hundreds of metres round
           this._strike(ax, az, 1, 6, 1, GIANT_HOW); hint = 'Giant bolt';
-          this.shake = Math.max(this.shake, clamp(1 - hyp(ax - player.x, az - player.z) / 140, 0, 1));
+          this.shake = Math.max(this.shake, clamp(1 - hyp(ax - player.x, az - player.z) / GIANT.shake, 0, 1));
         }
         else if (i === LIGHTNING && !whole && R >= VOLLEY.from && R <= VOLLEY.to) {
           // a volley (see VOLLEY): the first of it at once
@@ -2133,7 +2143,7 @@ export class Powers {
     this._bends(dt, player);
     this._volleyStep(dt, mapSize);
     this._orbStep(dt);
-    for (const bt of this._bolts) bt.age += dt / BOLT.life * this.timeAt(bt.x, bt.z).scale;
+    for (const bt of this._bolts) bt.age += dt / bt.life * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter(bt => bt.age < 1);
     // (the newest first: the first four light the land and the clouds)
     this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0);
@@ -2143,6 +2153,7 @@ export class Powers {
         to[o] = bt.x; to[o + 1] = bt.y; to[o + 2] = bt.z; to[o + 3] = Math.max(bt.age, 0.001);
         X[q] = bt.size; X[q + 1] = bt.top; X[q + 2] = bt.n; X[q + 3] = bt.seed;
         for (let j = 0; j < 8; j++) X[q + 4 + j] = bt.s[j];
+        X[q + 7] = bt.nu ? 1 : 0;      // (the new look: see BOLT; in the first branch's spare place)
       } }
     this.flash = Math.max(0, this.flash - dt * 4);
     this._mist(dt);

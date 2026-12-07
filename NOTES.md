@@ -3988,3 +3988,8 @@ the future and past look ... just make it speed or reverse things".
   through one shoves or splits it; and three causes of the patchy edges are taken out (time ran the cloud volume up to
   x512; the crisp outline curve punched holes in unsettled cloud; the wide reaches). The Costs run now checks the
   clouds' history on the phone itself. `notes/clouds-local.md`.
+- Then: "make the regular chain lightning the old lightning it was before but the volley into the new one and make the
+  big strike into the old one as well but make it more powerful like 3x". Build 950: a tap, the Chain and the storms
+  strike in the old look again (a jagged line, at once, no leader, no branches); the volley alone keeps the new one
+  (leaders that fork, branches onto the tallest things); the giant bolt is in the old look at about three times its
+  power (heat, blast 144 m out, shaking 420 m round, a 12 s roll). `notes/lightning-time-more.md`, "Two looks".

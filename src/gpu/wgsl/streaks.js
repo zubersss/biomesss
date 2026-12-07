@@ -1,12 +1,13 @@
 import { FRAME, SKY } from './common.js';
 import { PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
-import { BOLT, ORB } from '../../game/powers.js';
+import { BOLT, PLAIN, ORB } from '../../game/powers.js';
 // Bolts of lightning, ball lightning and the rims of the holes of space: bright streaks drawn as ribbons that face the
 // eye, added to the picture. Every instance is one triangle strip of 2 x (SEG + 1) corners.
-// Instances 0..47: the eight bolts (game/powers.js BOLT), six each: its channel's core (white, thin) and glow (blue,
-// wide), and four branches; the first two of those end on the things it branched out onto, if it did. A bolt comes as
+// Instances 0..47: the eight bolts (game/powers.js BOLT, PLAIN, GIANT), six each: its channel's core (white, thin) and
+// glow (blue, wide), and four branches. A bolt in the old look (a tap's, the Chain's, a storm's, the giant's) is the
+// core and the glow alone, a jagged line struck at once that flickers out. One in the new look (the volley's) comes as
 // a leader that forks as it feels its way down, faint (the first BOLT.lead of its flash), then the stroke, which
-// flickers out. 48, 49: the rims of the way in (violet) and the way out (teal), an upright oval standing on the
+// flickers out; the first two of its branches end on the things it branched out onto, if it did. 48, 49: the rims of the way in (violet) and the way out (teal), an upright oval standing on the
 // ground, facing its way; 50, 51: their wide soft glow. 52, 53: ball lightning's core and glow, discs that face the
 // eye (a fan: the middle corner and the rim); 54: its arc now, 55..57: the crackle round it.
 export const STREAK_SEG = 28, STREAK_N = 58;
@@ -50,6 +51,23 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     if (b.w <= 0.0 || b.w >= 1.0) { return o; }
     let X0 = F.boltx[bi * 3u];
     let size = max(X0.x, 1.0); let seed = X0.w * 0.173 + f32(bi) * 0.031;
+    if (F.boltx[bi * 3u + 1u].w < 0.5) {
+      // the old look (as before build 937): a jagged line from a cloud straight down to where it strikes, there at
+      // once, flickering out (bright, dim, bright again, then gone); its kinks and how far its top stands off grow
+      // with how high it comes from (the giant's)
+      if (part >= 2u) { return o; }
+      let H = max(X0.y, 1.0); let sc = H / ${PLAIN.top.toFixed(1)};
+      let top = vec3f(b.x + (h1(seed) - 0.5) * 30.0 * sc, b.y + H, b.z + (h1(seed + 1.0) - 0.5) * 30.0 * sc);
+      let kink = (1.0 - k * 0.8) * 9.0 * sc;
+      let jit = vec3f(h1(seed + k * 37.0) - 0.5, 0.0, h1(seed + k * 53.0 + 9.0) - 0.5) * kink * step(0.01, k) * step(k, 0.99);
+      p = mix(top, b.xyz, k) + jit;
+      let kn = min(k + 1.0 / f32(SEG), 1.0);
+      let jn = vec3f(h1(seed + kn * 37.0) - 0.5, 0.0, h1(seed + kn * 53.0 + 9.0) - 0.5) * (1.0 - kn * 0.8) * 9.0 * sc * step(kn, 0.99);
+      tang = normalize(mix(top, b.xyz, kn) + jn - p + vec3f(0.0, -0.01, 0.0));
+      let flick = (1.0 - b.w) * (0.55 + 0.45 * step(0.5, fract(b.w * 6.0 + 0.2)));
+      if (part == 0u) { width = 0.35 * size; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick * (1.0 + 0.4 * (size - 1.0)); }
+      else { width = 3.2 * size; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick * (1.0 + 0.3 * (size - 1.0)); }
+    } else {
     let top = vec3f(b.x + (h1(seed) - 0.5) * 0.2 * X0.y, b.y + X0.y, b.z + (h1(seed + 1.0) - 0.5) * 0.2 * X0.y);
     let base = b.xyz;
     // the leader comes down (front: how far, 0..1), then the stroke (s: how far through it)
@@ -91,6 +109,7 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     }
     p = chan(a, e, sd, x, amp);
     tang = normalize(chan(a, e, sd, xn, amp) - p + vec3f(0.0, -0.01, 0.0));
+    }
   } else {
     // a doorway of space: a ring of light round its upright oval (its foot sunk a little into the ground), turning
     // slowly, brighter where it is linked to the other

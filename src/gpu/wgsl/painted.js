@@ -1366,8 +1366,8 @@ fn grassPatch(p : vec2f) -> vec3f {
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
-  // (the giant's as much more as it is bigger, and further; nothing yet while its leader is coming down)
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > ${BOLT.lead.toFixed(3)} && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down)
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
   // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
   { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
     let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }

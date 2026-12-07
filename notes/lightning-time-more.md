@@ -1,4 +1,4 @@
-# Lightning and time made more (build 937; time put back to speed alone in build 947)
+# Lightning and time made more (build 937; time put back to speed alone in build 947; two looks of lightning in build 950)
 
 The owner, on build 933: "make some the lightning branch out onto the highest things and by its self like natural
 lightning before it comes down also add lightning ball that floats doesnt kill but stuns and electries everything near
@@ -29,6 +29,28 @@ the circle was at least and the future should be more doom and bombs less tech".
 The drawing (`src/gpu/wgsl/streaks.js`) has 58 instances now: eight bolts of six ribbons, the old portal rims, and the
 ball's core, glow, arc and crackle. The frame's uniforms grew by `bolts2`, `boltx`, `orb` (slots 476..595).
 
+## Two looks (build 950: `BOLT`, `PLAIN`, `GIANT`)
+
+The owner after build 949: "make the regular chain lightning the old lightning it was before but the volley into the
+new one and make the big strike into the old one as well but make it more powerful like 3x".
+
+- **The old look** (as before build 937), every bolt but the volley's: a tap, the Chain, a storm's, the Gather's
+  thunderhead's. It strikes at once, a jagged line from a cloud 140 m up (its top up to 15 m off to the side, kinks of
+  9 m narrowing to 2 m at the ground), drawn for 0.3 s, bright, dim, bright again, gone. No leader, no branches, and it
+  branches onto nothing (`PLAIN`; the drawing in `streaks.js` as it was in build 936).
+- **The new look**, the volley's alone: everything said above under "Every bolt" and "Branching" (`BOLT`). Its branches
+  onto the tallest things are struck (a strike that hurts, thunder) and heated while a brush slot is free; with two
+  dozen bolts coming down, mostly they are only drawn and heard.
+- **The giant bolt**, in the old look, about three times what build 937 made it: three times the heat (at 3) over 16 m
+  round (9 m before: about three times the ground) for 0.9 s, a blast of force 144 m out at 3 (48 m at 1), the ground
+  shaken up to 420 m off (140), a 12 s roll of thunder (4.5), a flash 2.2 times a plain one's (1.6); whoever stands
+  within 12 m of it is struck (4.5 m for a plain bolt), and houses within 8 m of their walls (3 m) are hurt nearly as
+  hard as three plain strikes. 3.5 times as thick and bright as a plain bolt, from 320 m up, drawn for 0.6 s; it branches
+  onto nothing now.
+
+Each bolt carries its look to the drawing in the spare place of its first branch (`Powers.boltx`, the 8th of its
+twelve: 1 for the new look); the land's light from a bolt waits for the stroke only in the new look (`painted.js`).
+
 ## Time (`RUSH`)
 
 - **Held on, ever faster**: fast forward runs as before for its first second (up to 8 times), then doubles every
@@ -41,5 +63,5 @@ ball's core, glow, arc and crackle. The frame's uniforms grew by `bolts2`, `bolt
   or reverse things": gone in build 947 (`ERA`, `Powers.eras`, the bombs, the frame's `eras` slots, the looks in
   `timeTint`, the painted ground and the sky).
 
-Tests: `tools/tests/powers.test.mjs` (lightning, more; time made more), `tools/tests/folk-blame.test.mjs` (ball
+Tests: `tools/tests/powers.test.mjs` (lightning, more, and its two looks; time made more), `tools/tests/folk-blame.test.mjs` (ball
 lightning stuns, never hurts). Pictures: `tools/tests/lightning-views.js`.
