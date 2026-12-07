@@ -345,10 +345,16 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // that steepens the middle of a rim and fills the last of a body: an outline as smooth, but narrower, and a body that
 // is solid. Only the near clouds, the heaps within some kilometres: the far sky's veils and the cirrus keep their
 // soft shares. (?cl_crisp= sets how much, 0 none.)
-fn cloudCrisp(c : vec4f, d0 : f32) -> vec4f {
+// (Only where the picture there is settled: the curve steepens whatever the rim holds, so where the history is young
+// (a turn, a fresh view: d.w, the frames it holds) or the cloud moves on its own (a pushed body: d.z), the march's
+// grain and its pixels' steps came out as see-through holes and solid specks along every edge. The owner's pictures
+// of builds 933 and 946: "the clouds still look patchy". There the rim keeps its soft share. Nor does the curve take
+// a thin rim to nothing any more (0.08 until build 949): a wisp fades, it is not punched out.)
+fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0));
-  let A2 = mix(A, smoothstep(0.08, 0.72, A), k);
+  let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z));
+  let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
+  let A2 = mix(A, smoothstep(0.0, 0.72, A), k);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
 }
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
@@ -368,7 +374,7 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudCrisp(c0, d0);
+  let c = cloudCrisp(c0, d0, d);
   let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
   return vec4f(c.rgb * f, (1.0 - c.a) * f);
 }

@@ -3976,3 +3976,15 @@ Where each is written up:
   worked out once, not at every corner; soft rims on leaves and petals), `notes/lean-passes.md` (the clouds' marks
   painted half as often for the same effect; the sharpen worked on brightness alone), `notes/picture-clean.md` (dither
   against banding; smooth cloud shadows; clouds kept sharp while turning).
+
+## The owner's batch after build 946 (2026-12-07)
+
+The owner, on build 946, with two pictures from the phone: "The clouds still look patchy and aren't reacting as well
+as I like to the powers while also reacting where they only need to be", and Time "just speeding it up ... get rid of
+the future and past look ... just make it speed or reverse things".
+- Time: speed and reverse alone (no future or past look, no bombs, nothing kept); a rewind held on goes back faster
+  and faster too (to x16). `notes/lightning-time-more.md`, `RUSH` in powers.js.
+- The clouds react only over the power's own circle and a margin, and harder there; heat boils a cloud up, flying
+  through one shoves or splits it; and three causes of the patchy edges are taken out (time ran the cloud volume up to
+  x512; the crisp outline curve punched holes in unsettled cloud; the wide reaches). The Costs run now checks the
+  clouds' history on the phone itself. `notes/clouds-local.md`.

@@ -1,4 +1,5 @@
 import { SIM_COMMON } from './sim.js';
+import { RUSH } from '../../game/powers.js';
 import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 // The cloud body: the clouds the player sees ARE this volume (round 5, clouds-new; notes/clouds-new.md).
 //
@@ -219,12 +220,13 @@ ${VOL_COMMON}
 @group(1) @binding(10) var<storage, read_write> CP : CloudP;
 const SP = 21504.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
-// The clouds feel a power's wind, whirl and bent time far wider than the ground does: seen from below a push or a
-// turn the size of a field does not show on a cloud a few hundred metres across. So the reaches are the old clouds'
-// (build 583's warp): a driven wind over 1.5 times its area and at least 600 m (all of it within 0.4 of that), a
-// whirl strong enough to reach the clouds over 2.5 times its area and at least 900 m, bent time over 6 times its
-// area and at least 320 m.
-fn cloudPush(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.4, 1.0, d / max(r * 1.5, 600.0)); }
+// The clouds feel a power's wind, whirl and bent time over the power's own circle, as the clouds' bodies do (REACH in
+// gpu/cloudbodies.js): a driven wind over 1.2 times its area (all of it within 0.4 of that), a whirl strong enough
+// to reach the clouds over 1.4 times its area and 30 m more, bent time over its area and 30 m more; at least 40 m
+// each. (Until build 948 they were the old clouds' reaches, a driven wind at least 600 m round, a whirl 900 m, bent
+// time 320 m and six times its area: a power the size of a field moved the sky over the whole view. The owner on
+// build 946: the clouds should react "where they only need to be".)
+fn cloudPush(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.4, 1.0, d / max(r * 1.2, 40.0)); }
 fn cloudTimeAt(q : vec2f) -> vec2f {
   var o = vec2f(1.0, 0.0);
   if (U.more.x <= 0.0) { return o; }
@@ -232,10 +234,14 @@ fn cloudTimeAt(q : vec2f) -> vec2f {
     let b = U.brushes[i];
     // (a half-plane time brush, the Sword's Time Cut, has its way in d.xy: not a bubble, the clouds keep their clock)
     if (b.p.w != 16.0 || b.d.z <= 0.0 || b.d.x != 0.0 || b.d.y != 0.0) { continue; }
-    let f = 1.0 - smoothstep(0.35, 1.0, distance(q, b.p.xy) / max(b.p.z * 6.0, 320.0));
+    let f = 1.0 - smoothstep(0.35, 1.0, distance(q, b.p.xy) / min(max(b.p.z + 30.0, 40.0), 1500.0));
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
-    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + b.d.z * f); }                 // hurried
+    // hurried: no more than the ground's (RUSH.sim). Uncapped until build 948, so a fast forward held on (to x512)
+    // ran the cells over it 512 times as fast: each round dragged cloud in from hundreds of metres off, and the clouds
+    // came out torn into holes and specks that took a minute or more to heal (the owner's pictures of build 946, Time
+    // in hand: "the clouds still look patchy")
+    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + min(b.d.z, ${RUSH.sim - 1}.0) * f); }
     else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
   }
   return o;
@@ -250,7 +256,7 @@ fn cloudWhirl(q : vec2f) -> vec2f {
     let k = clamp((w.w * w.z - 400.0) / 2500.0, 0.0, 1.0);
     if (k < 0.01) { continue; }
     let d = distance(q, w.xy);
-    v += oneWhirl(q, w.xy, max(w.z * 2.5, 900.0), w.w * k, 1.0).xy * (1.0 - areaOf(d, w.z));
+    v += oneWhirl(q, w.xy, clamp(w.z * 1.4 + 30.0, 40.0, 900.0), w.w * k, 1.0).xy * (1.0 - areaOf(d, w.z));
   }
   return v;
 }
@@ -381,7 +387,10 @@ fn lumpAt(q : vec3f) -> vec2f {
   }
   // (time rewound runs the air back)
   let back = select(1.0, -1.0, tm.y > 0.5);
-  let mv = (horiz * TS * back - CP.c.yz) * baseDt();
+  var mv = (horiz * TS * back - CP.c.yz) * baseDt();
+  // (no cell takes its cloud from more than two cells off in one round: winds, a whirl and hurried time over each
+  // other could add up to hundreds of metres, and cloud read from that far tears the body into specks)
+  mv *= min(1.0, 2.0 * VOL_CELL / max(length(mv), 1e-3));
   let bw = volW(y - rise * TS * back * baseDt(), y0);
   let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
   var f = a0.r * 2.0;
@@ -411,7 +420,8 @@ fn lumpAt(q : vec3f) -> vec2f {
     if (b.d.z <= 0.0) { continue; }
     let d = distance(p, b.p.xy);
     if (b.p.w == 2.0) {
-      let k = areaOf(d, max(b.p.z * 3.0, 140.0)) * min(b.d.z / 60.0, 1.0) * select(1.0 - smoothstep(600.0, 1100.0, hag), 1.0, b.d.z > 200.0);
+      // (over the heat's own circle and 30 m more: three times it and at least 140 m until build 948)
+      let k = areaOf(d, max(b.p.z + 30.0, 40.0)) * min(b.d.z / 60.0, 1.0) * select(1.0 - smoothstep(600.0, 1100.0, hag), 1.0, b.d.z > 200.0);
       sink += 1.6 * k;
     } else if (b.p.w == 5.0 && b.p.z >= 12.0) {
       sink += 0.5 * areaOf(d, b.p.z * 1.3) * min(b.d.z, 1.0) * step(CP.b.y - 40.0, y);

@@ -141,14 +141,15 @@ export class Engine {
     this.halfW = Math.ceil(this.cw * RES_STEPS[2] / 2); this.halfH = Math.ceil(this.ch * RES_STEPS[2] / 2);
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
-    const layered = (label, w, h, n) => {
-      // (copied out only by the tests, on the software GPU: tools/tests/cloud-history.js)
-      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target | (gpu.readback ? GPUTextureUsage.COPY_SRC : 0) });
+    const layered = (label, w, h, n, out = false) => {
+      // (copied out by the tests, on the software GPU: tools/tests/cloud-history.js; the histories also by the Costs
+      // run on any GPU: cloudProbe)
+      const t = device.createTexture({ label, size: [w, h, n], format: 'rgba16float', usage: USE.target | (gpu.readback || out ? GPUTextureUsage.COPY_SRC : 0) });
       t.layers = []; for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: '2d', baseArrayLayer: l, arrayLayerCount: 1 }));
       t.view = t.createView({ dimension: '2d-array' }); return t;
     };
     this.cloudMarch = layered('cloud march', this.cloudW, this.cloudH, 2);
-    this.cloudHist = [layered('clouds a', this.histW, this.histH, 3), layered('clouds b', this.histW, this.histH, 3)];
+    this.cloudHist = [layered('clouds a', this.histW, this.histH, 3, true), layered('clouds b', this.histW, this.histH, 3, true)];
     this.cloudCur = 0; this.cloudPrev = null; this.cloudQuality = 0;
     if (gpu.readback) this.presentTex = texture2D(device, 'present', this.cw, this.ch, 'rgba8unorm', USE.targetRead);
 
@@ -1233,6 +1234,32 @@ export class Engine {
   }
 
   // Runs the simulation alone, without drawing (tests, and settling a map while loading).
+  // The clouds' history as the last frame left it, for the Costs run's check of it on the phone itself (bench.js
+  // cloudCheck): every other pixel of the part in use, each its light's brightness, how much of the sky shows through
+  // it (0..1) and how many frames it holds (up to 16; see CLOUD_RESOLVE). The owner's pictures show the march's grain
+  // that the history takes out on the test rig: this says whether it does on the phone. Resolves to null if the read
+  // fails (the GPU lost, a size changed under it).
+  async cloudProbe() {
+    const dev = this.device, t = this.cloudHist[1 - this.cloudCur], W = this.histW, H = this.histH;
+    const hw = Math.max(1, Math.min(W, Math.round(this.frameUBO.data[384] * W))), hh = Math.max(1, Math.min(H, Math.round(this.frameUBO.data[385] * H)));
+    const bpr = Math.ceil(hw * 8 / 256) * 256;
+    const bufs = [0, 1].map(() => dev.createBuffer({ size: bpr * hh, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+    try {
+      const enc = dev.createCommandEncoder();
+      for (let l = 0; l < 2; l++) enc.copyTextureToBuffer({ texture: t, origin: [0, 0, l] }, { buffer: bufs[l], bytesPerRow: bpr }, [hw, hh, 1]);
+      dev.queue.submit([enc.finish()]);
+      await Promise.all(bufs.map(b => b.mapAsync(GPUMapMode.READ)));
+      const a = new Uint16Array(bufs[0].getMappedRange()), d = new Uint16Array(bufs[1].getMappedRange());
+      const half = x => { const e = (x >> 10) & 31, m = x & 1023, v = e === 0 ? m / 1024 * 2 ** -14 : e === 31 ? 0 : (1 + m / 1024) * 2 ** (e - 15); return x >> 15 ? -v : v; };
+      const nx = Math.ceil(hw / 2), ny = Math.ceil(hh / 2), lum = new Float32Array(nx * ny), see = new Float32Array(nx * ny), held = new Float32Array(nx * ny);
+      for (let y = 0, i = 0; y < hh; y += 2) for (let x = 0; x < hw; x += 2, i++) {
+        const o = y * bpr / 2 + x * 4;
+        lum[i] = 0.3 * half(a[o]) + 0.59 * half(a[o + 1]) + 0.11 * half(a[o + 2]); see[i] = half(a[o + 3]); held[i] = half(d[o + 3]);
+      }
+      return { w: nx, h: ny, lum, see, held };
+    } catch (e) { return null; } finally { for (const b of bufs) { try { b.unmap(); } catch (e) { /* not mapped */ } b.destroy(); } }
+  }
+
   async simulate(steps, world) {
     for (let i = 0; i < steps; i++) {
       const enc = this.device.createCommandEncoder();

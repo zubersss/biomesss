@@ -775,6 +775,7 @@ async function startBenchmark(kind) {
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => { if (name === 'rest') { if ('rest' in engine.sim) engine.sim.rest = on; } else engine.parts[name] = on; },
+    cloudProbe: () => engine.cloudProbe(),
     ready: seg => !seg.fly || !!(pilot && pilot.seg === seg && pilot.holding),
     resLevels: RES_STEPS.length,
     setRes: l => {

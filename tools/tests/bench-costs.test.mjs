@@ -2,7 +2,7 @@
 // the line through the sharpness sweep, and a whole run of the Benchmark on made-up GPU timings: two parts with known
 // costs, a GPU whose clock wanders, results that come back two frames late. Also: no info() per frame.
 // Run: node tools/tests/bench-costs.test.mjs   (with node --expose-gc it also measures the bench path's garbage)
-import { Benchmark, abba, fitLine, ABBA, BLOCK, DROP, PROBE } from '../../src/core/bench.js';
+import { Benchmark, abba, fitLine, ABBA, BLOCK, DROP, PROBE, cloudCheck, CLOUD_GAP } from '../../src/core/bench.js';
 import { costsScript, COST_PARTS, HEAVY_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
 import { BenchDriver, smallestStep } from '../../src/core/bench.js';
 import { Player } from '../../src/game/player.js';
@@ -92,6 +92,7 @@ function run(parts, opts = {}) {
     ref: () => 0.5, ready: () => true, resLevels: RES.length,
     setCostPart: (name, v) => { on[name] = v; },
     setRes: l => { res = l >= 0 ? l : 6; },
+    cloudProbe: opts.cloudProbe ? () => opts.cloudProbe(n) : undefined,
     info: () => { infoCalls++; return { title: 'COSTS', build: 'test', target: 33.4, refresh: 16.7, ref: 0.5, unitRef, cap: 11, lines: [], counts: 'c', census: 'none' }; },
   };
   const script = [{ name: 'ground', dur: 1, at: [0, 0], costs: { parts, leg: 'on the ground', sweep: true } }];
@@ -158,6 +159,28 @@ function run(parts, opts = {}) {
   const t = b.costTable(0), r = t.rows[0];
   const rep = b.report();
   check('costs run: a pause during a part measures it again, and the step in the clock does not bend it', near(r.ms, 2.0, 0.02) && rep.includes("note: paused during 'terrain'"), { r, notes: b.costNotes });
+}
+// ---- the clouds' history check (cloudCheck): two reads of it, CLOUD_GAP frames apart, while a leg settles
+{
+  // 100 pixels: 40 clear sky, 60 cloud; of the cloud 45 hold 16 frames, 15 only 2; 6 change by half, the rest not
+  const probe = (k) => {
+    const lum = new Float32Array(100), see = new Float32Array(100), held = new Float32Array(100);
+    for (let i = 0; i < 100; i++) { see[i] = i < 40 ? 1 : 0.3; held[i] = i < 85 ? 16 : 2; lum[i] = i < 40 ? 0.5 : (i >= 94 && k ? 1.5 : 1.0); }
+    return { w: 10, h: 10, lum, see, held };
+  };
+  const r = cloudCheck(probe(0), probe(1));
+  check('cloudCheck: cloud over 60% of the view, 75% of it holding 12+ frames', r && near(r.cloud, 0.6, 1e-6) && near(r.held, 0.75, 1e-6), r);
+  check('cloudCheck: 6 pixels of 60 changing by half: specks 10%, change 0.05 / 1.05 of the mean', r && near(r.specks, 0.1, 1e-6) && near(r.change, (6 * 0.5 / 60) / (1 + 6 * 0.5 / 60), 1e-6), r);
+  check('cloudCheck: nothing when a read failed or the size changed', cloudCheck(null, probe(1)) === null && cloudCheck(probe(0), { ...probe(1), w: 9 }) === null);
+  // in a whole run: read twice in the first leg's settle, CLOUD_GAP frames apart, and reported under the leg
+  const asked = [];
+  const { b } = run(['terrain'], { cloudProbe: n => { asked.push(n); return Promise.resolve(probe(asked.length - 1)); } });
+  await new Promise(r => setTimeout(r, 0));
+  const rep = b.report();
+  check(`costs run: the clouds' history read twice, ${CLOUD_GAP} frames apart, once in the leg`, asked.length === 2 && asked[1] - asked[0] === CLOUD_GAP, asked);
+  check("costs run: the report gives it under the leg", rep.includes("  clouds' history, held still: cloud over 60% of the view; 75% of it holds 12+ frames; it changes 4.8% in 8 frames; specks 10.0%"), rep.split('\n').filter(l => l.includes('clouds')));
+  const { b: b2 } = run(['terrain']);
+  check('costs run: without the hook, no line and no error', !b2.report().includes("clouds' history") && b2.report().includes('errors: none'));
 }
 {
   const s = costsScript('prairie', { settle: 15 });

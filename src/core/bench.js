@@ -25,6 +25,20 @@ const PLAY = 0, COSTING = 1, LADDER = 2, COSTS = 3;
 // on for a moment first; the sharpness sweep holds each step of picture size for two seconds.
 export const ABBA = [1, 0, 0, 1, 1, 0, 0, 1];
 export const BLOCK = 30, DROP = 10, SETTLE_F = 45, SWEEP_F = 60, SWEEP_DROP = 20, PROBE = 8;
+// The clouds' history read twice while a leg settles, CLOUD_GAP frames apart (the scene held still, every part on;
+// Engine.cloudProbe): how much of the cloud in view holds a full history, and how much it changes between the two
+// reads. On the test rig a still view's clouds hold 12 frames or more nearly everywhere and change by a few percent;
+// grain the history does not take out shows as a large change and as specks (pixels that change by over a quarter).
+export const CLOUD_GAP = 8;
+export function cloudCheck(a, b) {
+  if (!a || !b || a.w !== b.w || a.h !== b.h) return null;
+  let n = 0, held = 0, sum = 0, dif = 0;
+  for (let i = 0; i < b.lum.length; i++) { if (!(b.see[i] < 0.9 && a.see[i] < 0.9)) continue; n++; if (b.held[i] >= 12) held++; sum += b.lum[i]; dif += Math.abs(b.lum[i] - a.lum[i]); }
+  if (!n) return { cloud: 0, held: 0, change: 0, specks: 0 };
+  const mean = sum / n; let specks = 0;
+  for (let i = 0; i < b.lum.length; i++) if (b.see[i] < 0.9 && a.see[i] < 0.9 && Math.abs(b.lum[i] - a.lum[i]) > 0.25 * mean) specks++;
+  return { cloud: n / b.lum.length, held: held / n, change: mean > 0 ? dif / n / mean : 0, specks: specks / n };
+}
 const LEGS = 4, PARTS_MAX = 16, LEVELS_MAX = 8, SWEEP_TAG = LEGS * 128;     // (a block's tag: under SWEEP_TAG; a step of the sweep's: from it)
 // where the GPU's work goes, by timer slot: everything, the simulation, the picture, the clouds (march and history),
 // the stretch to the screen, the rest (far light and anything newer). The probe's own load counts in none.
@@ -289,6 +303,9 @@ export class Benchmark {
         else if (++c.waited > 30 * 45) { this.errors.push(`${c.seg.name}: the flight did not get to its height in 45 s; measured where it was`); c.phase = 'settle'; c.f = 0; }
         return;
       case 'settle':
+        // (the clouds' history, once a leg: see cloudCheck)
+        if (!c.resume && !c.clouds && this.h.cloudProbe && c.f === SETTLE_F - CLOUD_GAP - 2) { const leg = this.legs[c.leg]; c.clouds = this.h.cloudProbe(); leg.cloudsA = c.clouds; }
+        if (!c.resume && c.clouds && c.f === SETTLE_F - 2) { const leg = this.legs[c.leg], A = leg.cloudsA; leg.cloudsA = null; Promise.all([A, this.h.cloudProbe()]).then(([a, b]) => { leg.clouds = cloudCheck(a, b); }, () => { }); }
         if (++c.f >= SETTLE_F) { c.phase = c.resume || 'parts'; c.resume = null; c.f = 0; }
         return;
       case 'parts':
@@ -571,6 +588,8 @@ Benchmark.prototype.costsReport = function () {
   for (let g = 0; g < this.legs.length; g++) {
     const t = this.costTable(g);
     L.push(`-- ${t.name}, from ${mmss(t.at)}; everything on: ${f2(t.on)} ms of work --`);
+    const cl = this.legs[g].clouds;
+    if (cl) L.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L.push(`  ${(info.partNames && info.partNames[r.part]) || r.part}: ${f2(r.ms)} ± ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ''}`);
     const sw = this.sweepTable(g);
     if (sw.length) {
