@@ -591,7 +591,7 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   }
   if (dot(shove, shove) > 1e-6) {
     let wob = 1.0 + 0.6 * sin(t * 16.0 + own * 40.0 + dot(base, vec2f(0.3, 0.2)));
-    let sv = shove * limp * a.x * a.x * 1.4 * wob;
+    let sv = clamp(shove, vec2f(-1.5), vec2f(1.5)) * limp * a.x * a.x * 0.9 * wob;
     p = vec3f(p.x + sv.x, max(p.y - dot(sv, sv) * 0.15, 0.02 * a.x), p.z + sv.y);
   }
 
