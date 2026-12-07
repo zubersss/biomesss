@@ -95,6 +95,8 @@ struct Sim {
 @group(0) @binding(0) var<uniform> U : Sim;
 
 const G0 = 9.81;
+// (the most sideways pull water feels from a gravity power, m/s2: it stands no steeper than WATER_PULL / G0)
+const WATER_PULL = 2.5;
 // A stage that runs every 2nd or 4th frame advances its fields by that many steps at once.
 const PERIOD = STAGE_PERIOD;
 // How fast time runs at the cell (or particle) being worked on: 1 normally; the time power slows it, stops it or
@@ -637,8 +639,12 @@ fn fluxCell(id : vec3u) {
   let dh = vec4f(h0) - (sn + dn);
   // the part of this column that stands above the lip toward each neighbour
   let dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
-  // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
-  var side = grav.yw * d0 + wnd * length(wnd) * 0.006;
+  // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface. The pull
+  // is bounded for water (WATER_PULL): water stands at the slope its pull makes, and a gather's tens of m/s2 stood a
+  // pond up in a mound with cliffs 7 m a cell (tools/tests/water-spikes.js); now it leans into a low swell and runs
+  // in as a whirl
+  let gpl = length(grav.yw);
+  var side = grav.yw * (min(1.0, WATER_PULL / max(gpl, 1e-4)) * d0) + wnd * length(wnd) * 0.006;
   // the water power sends what it pours (and what is already there) the way it is pointed
   let q = cellPos(p);
   for (var i = 0; i < 8; i++) {
