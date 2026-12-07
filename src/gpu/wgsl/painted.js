@@ -781,7 +781,19 @@ fn grassPatch(p : vec2f) -> vec3f {
       let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
       // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
-      if (px > 0.15) { gc *= mix(vec3f(1.0), grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0), smoothstep(0.15, 0.8, px)); }
+      // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)
+      if (px > 0.15) { gc *= vec3f(1.0) + (grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0) - 1.0) * 1.6 * smoothstep(0.15, 0.8, px); }
+      // Seen from the air, 50 to 300 m up, a sward is not a felt: clumps a metre or two across with darker hollows
+      // between them (the grass's own shade), and drifts some metres across where it stands thicker or thinner. Near
+      // the feet the blades themselves show this; it comes in as a pixel grows past a few centimetres and goes again
+      // before a pixel is wide enough for it to flicker (the clumps by 0.9 m a pixel, the drifts by 3.5 m).
+      if (px > 0.04 && px < 3.5) {
+        let cl1 = (flNoise(gw / 1.6, 62u) - 0.5) * (1.0 - smoothstep(0.35, 0.9, px));
+        let cl2 = (flNoise(gw / 6.0, 63u) - 0.5) * (1.0 - smoothstep(1.4, 3.5, px));
+        let mot = (cl1 * 0.8 + cl2) * smoothstep(0.04, 0.2, px);
+        // (the hollows a little bluer, as shade is; the tops a little straw)
+        gc *= vec3f(1.0) + mot * vec3f(0.42, 0.38, 0.30);
+      }
       let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
       gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
       // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over

@@ -155,7 +155,10 @@ fn timeSky(col : vec3f) -> vec3f {
   let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
-  let cl = skyPicSmooth(uv, 0);
+  var cl = skyPicSmooth(uv, 0);
+  // (the near heaps' outlines crisper, as over the land: cloudCrisp; where the cloud starts, from one plain read)
+  let A = 1.0 - cl.a;
+  if (A > 0.003) { cl = cloudCrisp(cl, textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0).x / A * 1000.0); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);

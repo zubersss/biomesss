@@ -1,5 +1,9 @@
 // WGSL shared by the drawing shaders.
 export const FRAME_FLOATS = 476;
+// How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
+// page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
+const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
+const CRISP = (() => { const v = QS && QS.get('cl_crisp'); return (v !== null && v !== '' && isFinite(+v) ? +v : 1).toFixed(3); })();
 // How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
 // readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
 // it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
@@ -275,6 +279,19 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
   return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
        + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
 }
+// The clouds' picture made crisper where it is read (c: light, share let through; d0: where the cloud starts, m).
+// A heap's outline in the picture is soft over two or three of the march's pixels (the march is a quarter of the
+// picture's size, and blurred a little to settle its grain), and read so it was a fuzzy fringe round every cloud: the
+// owner found them "not dense enough" and "glitchy and patchy". So the share a cloud hides is put through a curve
+// that steepens the middle of a rim and fills the last of a body: an outline as smooth, but narrower, and a body that
+// is solid. Only the near clouds, the heaps within some kilometres: the far sky's veils and the cirrus keep their
+// soft shares. (?cl_crisp= sets how much, 0 none.)
+fn cloudCrisp(c : vec4f, d0 : f32) -> vec4f {
+  let A = 1.0 - c.a;
+  let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0));
+  let A2 = mix(A, smoothstep(0.08, 0.72, A), k);
+  return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
+}
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
@@ -287,13 +304,14 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   let ndc = clip.xy / clip.w;
   if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
-  let c = skyPicSmooth(uv, 0);
-  let A = 1.0 - c.a;
-  if (A < 0.003) { return vec4f(0.0); }
+  let c0 = skyPicSmooth(uv, 0);
+  let A0 = 1.0 - c0.a;
+  if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
-  let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
+  let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
+  let c = cloudCrisp(c0, d0);
   let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
-  return vec4f(c.rgb * f, A * f);
+  return vec4f(c.rgb * f, (1.0 - c.a) * f);
 }
 fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
   let c = cloudsBetween(world, dist);
