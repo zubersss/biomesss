@@ -76,12 +76,13 @@ export const LUMP_WARP = 80, LUMP_TOP = '0.9', LUMP_HIGH = 1.22;
 // alone, a disc up to 6 km wide lifted a flat 620 m: a grey lens). Each storm of the Storm power stands a cumulonimbus
 // over its middle (cbInside, cbCloud): a tower `r0` m + `r` of the storm's radius wide (`rMin` to `rMax`), as tall as the volume
 // holds over the clouds' base (a small or weak storm's lower: the engine's _cloudBody), narrowing a little as it rises
-// and leaning downwind; its top domed over the middle (the overshooting top); and from `under` of its height up an
-// anvil that flares out to `anvil` times the tower's width, leaning downwind `lean` of the tower's radius at its top.
+// and leaning downwind; its top domed over the middle (the overshooting top); and from `under` of its height to the
+// top the anvil, a flat sheet `anvil` times the tower's radius across whose middle lies `lean` of it downwind (a
+// little upwind of the tower, far downwind), thinning to its rim. (A first try flared out from the tower: a mushroom.)
 // It grows up over `grow` s of the storm's age from `least` of its height, and sinks again as the storm weakens. Its
 // lower part is heavy cloud (dark: water over 1), its top and anvil fair. Round it the gathered mark's lift is
 // lowered (`deck`: the share taken off), so the tower stands out of the storm's dark deck.
-export const CB = { r0: 200, r: 0.5, rMin: 300, rMax: 900, anvil: 2.6, lean: 0.9, under: 0.62, grow: 30, least: 0.3, deck: 0.7 };
+export const CB = { r0: 200, r: 0.5, rMin: 300, rMax: 900, anvil: 2.4, lean: 1.2, under: 0.72, grow: 30, least: 0.3, deck: 0.7 };
 
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
@@ -102,30 +103,31 @@ fn cbReach(Rt : f32) -> f32 { return Rt * (${CB.anvil} + ${CB.lean} + 0.25); }
 // storm's middle (m); hn: its height over the clouds' base as a share of the tower's height H; Rt: the tower's radius;
 // wd: the way the wind aloft blows (a unit).
 fn cbInside(q : vec2f, hn : f32, H : f32, Rt : f32, wd : vec2f) -> f32 {
-  if (hn < -0.05 || hn > 1.2) { return -1.0; }
+  if (hn < -0.05 || hn > 1.15) { return -1.0; }
   let up = H / Rt;
-  let anv = smoothstep(${CB.under}, ${CB.under} + 0.22, hn);
-  // (leaning downwind as it rises, the anvil most)
-  let d = length(q - wd * (${CB.lean} * Rt) * (0.25 * smoothstep(0.0, 0.7, hn) + 0.75 * anv));
-  // the tower, a fifth narrower by the anvil
+  // the tower: leaning a little downwind as it rises, a fifth narrower under the anvil, up to the top and the dome
+  // over its middle (the overshooting top)
+  let dT = length(q - wd * (0.3 * ${CB.lean} * Rt) * hn);
   let Rw = Rt * (1.0 - 0.2 * smoothstep(0.0, ${CB.under}, hn));
-  var s = (Rw - d) / Rt;
-  // the anvil: its underside rises from where it leaves the tower to its rim, which is a little lower than its top
+  let dm = clamp(1.0 - dT * dT / (0.16 * Rt * Rt), 0.0, 1.0);
+  let s1 = min((Rw - dT) / Rt, (1.0 + 0.08 * sqrt(dm) - hn) * up);
+  // the anvil: a flat sheet from CB.under of the height to the top, a disc CB.anvil times the tower's radius whose
+  // middle lies CB.lean of it downwind (so it reaches a little upwind of the tower and far downwind), thinning to its rim
+  let dA = length(q - wd * (${CB.lean} * Rt));
   let Ra = Rt * ${CB.anvil};
-  let rr = clamp((d - Rw) / max(Ra - Rw, 1.0), 0.0, 1.0);
-  s = max(s, min((Ra - d) / Rt, (hn - (${CB.under} + 0.04 + 0.2 * rr)) * up));
-  // the top: flat over the anvil, falling a little to its rim, and domed over the middle
-  let dm = clamp(1.0 - d * d / (0.22 * Rt * Rt), 0.0, 1.0);
-  s = min(s, (1.0 - 0.05 * rr * rr + 0.12 * sqrt(dm) - hn) * up);
+  let rr = clamp(dA / Ra, 0.0, 1.0); let r2 = rr * rr;
+  let s2 = min((Ra - dA) / Rt, min(hn - (${CB.under} + 0.04 + 0.12 * r2), 1.0 - 0.07 * r2 - hn) * up);
   // the base, firm
-  return min(s, (hn + 0.02) * up);
+  return min(max(s1, s2), (hn + 0.02) * up);
 }
+// (how much of a spot at height hn is the anvil's, 0..1: its skin is smoother than the tower's)
+fn cbAnvil(hn : f32) -> f32 { return smoothstep(${CB.under}, ${CB.under} + 0.15, hn); }
 // How much of the spot is cloud, 0..1, from cbInside and a lump -0.5..0.5 (its bulges, the cauliflower; 0 none: they
 // move its skin by up to 0.16 of the tower's radius, so a spot further than CB_SKIN from it needs none)
 const CB_SKIN = 0.22;
 fn cbCloud(s : f32, bump : f32) -> f32 { return smoothstep(-0.05, 0.05, s + 0.32 * bump); }
 // how much water the thundercloud holds at height hn (heavy, dark, low down; fair at its top and in the anvil)
-fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.5, hn)), 0.85, smoothstep(${CB.under}, ${CB.under} + 0.22, hn)); }
+fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.5, hn)), 0.85, cbAnvil(hn)); }
 `;
 
 const CP_STRUCT = /* wgsl */`
@@ -324,7 +326,7 @@ fn lumpAt(q : vec3f) -> vec2f {
     // (its bulges, some 170 m across and 140 m high, travelling with the drifting frame: the tower seethes; worked out
     // only near its skin)
     var bump = 0.0;
-    if (si < CB_SKIN) { bump = lumpAt(vec3f((p + CP.a.zw) / 170.0, (y - CP.b.y) / 140.0)).x - 0.5; }
+    if (si < CB_SKIN) { bump = (lumpAt(vec3f((p + CP.a.zw) / 170.0, (y - CP.b.y) / 140.0)).x - 0.5) * (1.0 - 0.6 * cbAnvil(hn)); }
     let k = cbCloud(si, bump);
     if (k > cbT) { cbT = k; cbF = cbWater(hn); }
   }

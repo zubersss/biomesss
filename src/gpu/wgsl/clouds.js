@@ -325,7 +325,7 @@ fn farCb(p : vec3f) -> vec4f {
     let f = cbCloud(si, 0.0) * cbWater(hn);
     if (f <= o.x) { continue; }
     let up = max(st.w * 1.05 - hy, 0.0);
-    let Rw = Rt * mix(0.85, ${CB.anvil}, smoothstep(${CB.under}, ${CB.under} + 0.22, hn));
+    let Rw = Rt * mix(0.85, ${CB.anvil}, cbAnvil(hn));
     let qs = dot(q, sh);
     let chord = max(-qs + sqrt(max(Rw * Rw - dot(q, q) + qs * qs, 0.0)), 0.0) / sl;
     o = vec4f(f, min(min(chord, up / max(sd.y, 0.05)) * sL, OD_MAX), min(up * sL, OD_MAX), clamp(hn, 0.0, 1.0));
