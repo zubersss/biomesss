@@ -278,16 +278,19 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
+// (Read smoothly, as the sky reads it (skyPicSmooth): with one plain read the picture's pixels showed as soft squares
+// along every cloud's edge laid over the land, which from 250 m up, looking down on the heaps, was most of their
+// outline: the owner's "glitchy and patchy". The distances only where there is cloud.)
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   let clip = F.picVP * vec4f(world, 1.0);
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
   if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
-  let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
+  let c = skyPicSmooth(uv, 0);
   let A = 1.0 - c.a;
   if (A < 0.003) { return vec4f(0.0); }
-  let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0);
+  let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
   let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
   return vec4f(c.rgb * f, A * f);
