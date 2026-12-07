@@ -1,7 +1,8 @@
-import { FULLSCREEN_VS } from './common.js';
+import { FULLSCREEN_VS, DITHER } from './common.js';
 // The last pass: stretches the picture to the screen, and maps bright light into what a screen can show.
 export const POST = /* wgsl */`
 ${FULLSCREEN_VS}
+${DITHER}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
 // along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
@@ -61,6 +62,9 @@ const LUMA = vec3f(0.2126, 0.7152, 0.0722);
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
-  return vec4f(mix(o, vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75), 1.0);
+  let shown = mix(o, vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75);
+  // (a dither of one level each way, the same every frame: the screen holds 256 levels a channel, and a storm's sky,
+  // mist, haze and dark water fall so gently that their steps showed as contours; picDither in common.js)
+  return vec4f(shown + picDither(v.pos.xy) / 255.0, 1.0);
 }
 `;

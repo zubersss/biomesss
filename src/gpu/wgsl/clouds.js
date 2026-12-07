@@ -110,6 +110,8 @@ fn highLayers(r : ptr<function, Ray>) {
 // all of it where the march is taken at a half or more); a gathered cloud's history takes the new march at DYN_K at
 // least (0.35 until build 920). ?cl_kmin=k: the march taken at k at least everywhere, to see the worst of the grain.
 const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0), SPK = knob('spk', 1);
+// Last frame's clouds read sharp (a Catmull-Rom spline, below): ?cl_histcr=0 for one plain read, to compare.
+const HIST_CR = knob('histcr', 1);
 export const CLOUD_RESOLVE = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tMarch : texture_2d_array<f32>;
@@ -211,7 +213,32 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let uv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return o; }
   let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
-  let h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+  // (last frame's clouds read sharp: a Catmull-Rom spline over four by four of its pixels, from five smooth reads (the
+  // four corner ones left out, and the weights made to sum to one again). One plain read blurred the clouds a little
+  // more every frame the view moved, and after a turn the near heaps were soft. Each read is kept within last frame's
+  // part of the history, as the plain read was; the spline can overshoot its pixels a little, so the light is kept
+  // from going below nothing and the share let through within 0..1, and the box below holds the rest. The march's
+  // samples, their despeckle and their blurs are not touched. ?cl_histcr=0: one plain read.)
+  var h0 : vec4f;
+  if (${HIST_CR} > 0.5) {
+    let hsz = vec2f(textureDimensions(tSkyPic).xy);
+    let hx = huv * hsz; let t1 = floor(hx - 0.5) + 0.5; let g = hx - t1;
+    let c0 = g * (-0.5 + g * (1.0 - 0.5 * g)); let c1 = 1.0 + g * g * (-2.5 + 1.5 * g);
+    let c2 = g * (0.5 + g * (2.0 - 1.5 * g)); let c3 = g * g * (-0.5 + 0.5 * g);
+    let c12 = c1 + c2;
+    let p0 = clamp((t1 - 1.0) / hsz, vec2f(0.0), R.prevCU.zw);
+    let p12 = clamp((t1 + c2 / c12) / hsz, vec2f(0.0), R.prevCU.zw);
+    let p3 = clamp((t1 + 2.0) / hsz, vec2f(0.0), R.prevCU.zw);
+    let k0 = c12.x * c0.y; let k1 = c0.x * c12.y; let k2 = c12.x * c12.y; let k3 = c3.x * c12.y; let k4 = c12.x * c3.y;
+    let hc = (textureSampleLevel(tSkyPic, sSkyPic, vec2f(p12.x, p0.y), 0, 0.0) * k0
+            + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p0.x, p12.y), 0, 0.0) * k1
+            + textureSampleLevel(tSkyPic, sSkyPic, p12, 0, 0.0) * k2
+            + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p3.x, p12.y), 0, 0.0) * k3
+            + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p12.x, p3.y), 0, 0.0) * k4) / (k0 + k1 + k2 + k3 + k4);
+    h0 = vec4f(max(hc.rgb, vec3f(0.0)), clamp(hc.a, 0.0, 1.0));
+  } else {
+    h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+  }
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
   let h = clamp(h0, lo - pad, hi + pad);
   // (the frames the history holds, up to 16: a pixel with few takes the new one at 1/(n+1), a plain mean, so that

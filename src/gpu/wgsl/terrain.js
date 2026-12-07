@@ -1,4 +1,4 @@
-import { FRAME, FIELD_READ, SKY, MARK } from './common.js';
+import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 
@@ -131,6 +131,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 export const SKY_PASS = /* wgsl */`
 ${FRAME}
 ${SKY}
+${DITHER}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -164,7 +165,10 @@ fn timeSky(col : vec3f) -> vec3f {
   if (A > 0.003) { cl = cloudCrisp(cl, textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0).x / A * 1000.0); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
-  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
+  let col = fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0);
+  // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
+  // contours; picDitherHdr in common.js)
+  return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `;
 export { GRID };
