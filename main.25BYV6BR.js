@@ -28325,6 +28325,7 @@ var GpuTimer = class {
     this.ranDone = new Uint8Array(this.n);
     this.onResult = null;
     this._pending = null;
+    this.maxMs = 1e3;
   }
   index(name) {
     return this.names.indexOf(name);
@@ -28365,7 +28366,7 @@ var GpuTimer = class {
       let sum = 0;
       for (let i = 0; i < this.n; i++) {
         const d = r.ran[i] ? Number(t[i * 2 + 1] - t[i * 2]) / 1e6 : 0;
-        this.ms[i] = d > 0 && d < 1e3 ? d : 0;
+        this.ms[i] = d > 0 && d < this.maxMs ? d : 0;
         sum += this.ms[i];
       }
       this.ranDone.set(r.ran);
@@ -32006,9 +32007,10 @@ var SETTLE_F = 45;
 var SWEEP_F = 60;
 var SWEEP_DROP = 20;
 var PROBE2 = 8;
-var LEGS = 2;
+var LEGS = 4;
 var PARTS_MAX = 16;
 var LEVELS_MAX = 8;
+var SWEEP_TAG = LEGS * 128;
 var GROUPS2 = ["all", "sim", "picture", "clouds", "to screen", "other"];
 var NG = GROUPS2.length;
 var groupOf2 = (name) => name === "load units" ? -1 : name.startsWith("sim: ") ? 1 : name === "pass: picture" || name === "pass: portal view" ? 2 : name === "pass: clouds" || name === "pass: cloud history" || name === "pass: cloud edits" ? 3 : name === "pass: to screen" ? 4 : 5;
@@ -32313,9 +32315,9 @@ var Benchmark = class {
     this.cover[i] = cover;
     this.topMs[i] = 0;
     this.costTag[i] = this.curTag;
-    if (this.curTag >= 256) {
-      this.sMP[this.curTag - 256] += megapixels;
-      this.sFrames[this.curTag - 256]++;
+    if (this.curTag >= SWEEP_TAG) {
+      this.sMP[this.curTag - SWEEP_TAG] += megapixels;
+      this.sFrames[this.curTag - SWEEP_TAG]++;
     }
     {
       const o = i * NP2;
@@ -32383,7 +32385,7 @@ var Benchmark = class {
     const per = this.unitMs[i] / PROBE2;
     if (!(per > 0) || i < this._costCut) return;
     const clock2 = 1 / per;
-    if (tag < 256) {
+    if (tag < SWEEP_TAG) {
       const o = tag * NG;
       this.cCnt[tag]++;
       for (let k = 0; k < ms.length; k++) {
@@ -32394,7 +32396,7 @@ var Benchmark = class {
         this.cAcc[o + g] += w;
       }
     } else {
-      const t = tag - 256, o = t * 2;
+      const t = tag - SWEEP_TAG, o = t * 2;
       this.sCnt[t]++;
       let w = 0;
       for (let k = 0; k < ms.length; k++) if (this.slotGroup[k] >= 0) w += ms[k];
@@ -32450,7 +32452,7 @@ var Benchmark = class {
         return;
       case "sweep":
         if (c.f === 0) this.h.setRes(c.lv);
-        if (c.f >= SWEEP_DROP) this.curTag = 256 + c.leg * LEVELS_MAX + c.lv;
+        if (c.f >= SWEEP_DROP) this.curTag = SWEEP_TAG + c.leg * LEVELS_MAX + c.lv;
         if (++c.f >= SWEEP_F) {
           c.f = 0;
           if (++c.lv >= Math.min(LEVELS_MAX, this.h.resLevels || 0)) {
@@ -33690,6 +33692,17 @@ function checkScript(place = "test") {
   ];
 }
 var COST_PARTS = ["terrain", "farLand", "trees", "groves", "plants", "flowers", "folkNear", "folkFar", "sky", "clouds", "particles", "rest"];
+var HEAVY_PARTS = ["particles", "clouds", "sky", "terrain", "plants", "trees", "flowers", "rest"];
+var HEAVY_CASTS = [
+  [0.5, FIRE2, 3, 0.8, -0.4],
+  [4.5, ICE3, 3, 0.8, 0.4],
+  [8.5, GROW, 2, 0.8, 0],
+  [11.5, MIST2, 3, 1, 0],
+  [15.5, TIME2, 2, 1, 0],
+  [18.5, WIND3, 3, 1, 0, [1, 0]],
+  [22.5, WATER2, 4, 1, 0],
+  [27.5, BOLT, 5.3, 1, 0]
+];
 var COST_SPOTS = {
   prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
   snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
@@ -33701,7 +33714,17 @@ function costsScript(place = "test", { settle: settle2 = 0 } = {}) {
   return [
     ...settle2 > 0 ? [{ name: "the governor finds its levels", dur: settle2, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : [],
     { name: "on the ground: each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: "on the ground", sweep: true } },
-    { name: "up to 300 m, then each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: "hovering 300 m up", wait: true } }
+    { name: "up to 300 m, then each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: "hovering 300 m up", wait: true } },
+    {
+      name: "every power over the whole map, the storm last",
+      dur: 34,
+      at: p.at,
+      yaw: p.yaw,
+      face: p.yaw,
+      pitch: p.pitch,
+      casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...dir ? { dir } : {} }))
+    },
+    { name: "under the storm: each part off and on", dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: "under a storm over the whole map, every power cast", sweep: false } }
   ];
 }
 function quickScript(seconds = 12) {
