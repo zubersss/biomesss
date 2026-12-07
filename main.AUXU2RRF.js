@@ -390,6 +390,77 @@ function invert(out, m) {
   return out;
 }
 
+// src/game/bendwarp.js
+var BENDW = {
+  edge: 0.65,
+  // the share of the half width over which it eases out across the lane
+  knee: 6,
+  // m: how far round the knees at a and b are rounded (no more than a quarter of the lane)
+  run: 1.5,
+  // the run beyond b, in times the difference it gives back (at least the lane's own length)
+  kneeF: 0.25
+  // the knee at the run's end, as a share of the run
+};
+var hk = (x, e) => x <= -e ? 0 : x >= e ? x : (x + e) * (x + e) / (4 * e);
+var hd = (x, e) => x <= -e ? 0 : x >= e ? 1 : (x + e) / (2 * e);
+var ss = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+function bendParams(b, out) {
+  const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = Math.hypot(ex, ez);
+  if (L3 < 1 || !(b.on > 0)) return null;
+  out[0] = b.ax;
+  out[1] = b.az;
+  out[2] = ex / L3;
+  out[3] = ez / L3;
+  out[4] = L3;
+  out[5] = b.k;
+  out[6] = b.w;
+  out[7] = b.on;
+  return out;
+}
+function bendAtPoint(p, x, z, res) {
+  res[0] = 0;
+  res[1] = 1;
+  res[2] = 0;
+  const rx = x - p[0], rz = z - p[1], t = rx * p[2] + rz * p[3], s = Math.abs(rx * p[3] - rz * p[2]);
+  const w = p[6];
+  if (s >= w) return res;
+  const L3 = p[4], k = p[5], r = 1 / k - 1, D = L3 * r, F = Math.max(L3, BENDW.run * Math.abs(D)), q = D / F;
+  const e = Math.min(BENDW.knee, 0.25 * L3), eF = BENDW.kneeF * F;
+  if (t <= -e || t >= L3 + F + eF) return res;
+  const G5 = (1 - ss(w * (1 - BENDW.edge), w, s)) * p[7];
+  const o = r * hk(t, e) - (r + q) * hk(t - L3, e) + q * hk(t - L3 - F, eF);
+  const d = r * hd(t, e) - (r + q) * hd(t - L3, e) + q * hd(t - L3 - F, eF);
+  res[0] = G5 * o;
+  res[1] = 1 + G5 * d;
+  res[2] = G5;
+  return res;
+}
+var TMP = new Float32Array(3);
+function bendUnwarp(p, px, pz, x, z, out) {
+  out[0] = x;
+  out[1] = z;
+  if (!p || !(p[7] > 0)) return out;
+  const oa = bendAtPoint(p, px, pz, TMP)[0];
+  const ux = p[2], uz = p[3], tq = (x - p[0]) * ux + (z - p[1]) * uz, bx = x - ux * tq, bz = z - uz * tq;
+  const M = bendMost(p) + Math.abs(oa) + 1;
+  let lo = tq - M, hi = tq + M;
+  for (let i = 0; i < 28; i++) {
+    const m = (lo + hi) * 0.5;
+    if (m + bendAtPoint(p, bx + ux * m, bz + uz * m, TMP)[0] - oa < tq) lo = m;
+    else hi = m;
+  }
+  const t = (lo + hi) * 0.5;
+  out[0] = bx + ux * t;
+  out[1] = bz + uz * t;
+  return out;
+}
+function bendMost(p) {
+  return p ? Math.abs(p[4] * (1 / p[5] - 1)) * p[7] : 0;
+}
+
 // src/game/sword.js
 var REC = 16;
 var MAX_RECORDS = 512;
@@ -486,7 +557,7 @@ var SLIDERS = [
     { what: "depth", lo: 2, hi: 40, def: 12 },
     { what: "radius", lo: 2, hi: 30, def: 8 },
     { what: "depth", lo: 2, hi: 40, def: 6 },
-    { what: "dash", lo: 6, hi: 40, def: 20 },
+    { what: "dash", lo: 6, hi: 300, def: 40 },
     { what: "radius", lo: 3, hi: 12, def: 6 }
   ],
   [
@@ -1745,7 +1816,7 @@ var Sword = class {
       const D = this.dash;
       D.on = true;
       D.t = 0;
-      D.T = 0.15;
+      D.T = 0.15 + hyp(d.bx - d.ax, d.bz - d.az) / 800;
       D.x0 = d.ax;
       D.z0 = d.az;
       D.x1 = d.bx;
@@ -2847,10 +2918,10 @@ var Sword = class {
     const hd0 = h.damage;
     if (hd0 > 0.5) dm = hd0 >= 1 ? 1 : (hd0 - 0.5) * 2;
     const low = 1 - 0.7 * dm * dm * (3 - 2 * dm);
-    const hw = (h.w || 4) / 2, hd = (h.d || 4) / 2, y0 = (h.y || 0) - 0.5, y1 = (h.y || 0) + (h.hh || 3) * 1.6 * low;
+    const hw = (h.w || 4) / 2, hd2 = (h.d || 4) / 2, y0 = (h.y || 0) - 0.5, y1 = (h.y || 0) + (h.hh || 3) * 1.6 * low;
     this._lo = t0;
     this._hi = t1;
-    if (!this._slab(lx, ldx, -hw, hw) || !this._slab(lz, ldz, -hd, hd) || !this._slab(oy, dy, y0, y1)) return;
+    if (!this._slab(lx, ldx, -hw, hw) || !this._slab(lz, ldz, -hd2, hd2) || !this._slab(oy, dy, y0, y1)) return;
     this._tm[1] = this._lo;
   }
   // The time where (x, z) is, half-planes included: one object, used again by the next call
@@ -3127,7 +3198,7 @@ var BANK = {
   deep: [15, 30],
   felt: 0.3
 };
-var BEND = { fold: 10, stretch: 10, wide: 0.6, least: 4, mostW: 30, edge: 0.3, ends: 6, step: 8, life: 40, tail: 4, grow: 0.6, most: 2 };
+var BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, tail: 4, grow: 0.6, most: 1 };
 var PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };
 var PORTAL_STEP = 6;
 var PORTAL_TALL = 2.2;
@@ -3140,6 +3211,8 @@ var ICE_SNOW = { from: 50, full: 200, fall: 11e-4 };
 var STORM_RAIN = [0.35, 1];
 var stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
 var GUST = 0.25;
+var BEND_P = new Float32Array(8);
+var BEND_R = new Float32Array(3);
 var BEND_HINT = {};
 var WHOLE_HINT = {};
 var WIDE_CLOCK = [40, 250];
@@ -4378,7 +4451,8 @@ var Powers = class {
     for (let k = B2.length - 1; k >= 0; k--) if (B2[k].life <= 0) B2.splice(k, 1);
   }
   // What the bends do to a move at (x, z): every metre of it along u (ux, uz) covers m metres (1: none; the strongest
-  // bend there). One object, rewritten each call.
+  // bend there): one over the length a metre there is drawn (game/bendwarp.js), so that a step drawn as a metre is a
+  // metre in the picture. One object, rewritten each call.
   bendAt(x, z) {
     const o = this._bendOut;
     o.m = 1;
@@ -4386,19 +4460,15 @@ var Powers = class {
     o.uz = 0;
     let best = 0;
     for (const b of this.bends) {
-      if (b.on <= 0) continue;
-      const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = hyp2(ex, ez);
-      if (L3 < 1) continue;
-      const ux = ex / L3, uz = ez / L3, rx = x - b.ax, rz = z - b.az;
-      const t = rx * ux + rz * uz, d = Math.abs(rx * uz - rz * ux);
-      if (d >= b.w || t <= -BEND.ends || t >= L3 + BEND.ends) continue;
-      const inK = (1 - smoothstep(b.w * (1 - BEND.edge), b.w, d)) * smoothstep(-BEND.ends, 0, t) * (1 - smoothstep(L3, L3 + BEND.ends, t)) * b.on;
-      const m = 1 + (b.k - 1) * inK, how = Math.abs(Math.log(m));
+      const p = bendParams(b, BEND_P);
+      if (!p) continue;
+      const dl = bendAtPoint(p, x, z, BEND_R)[1];
+      const m = 1 / Math.max(dl, 0.02), how = Math.abs(Math.log(m));
       if (how > best) {
         best = how;
         o.m = m;
-        o.ux = ux;
-        o.uz = uz;
+        o.ux = p[2];
+        o.uz = p[3];
       }
     }
     return o;
@@ -4696,12 +4766,12 @@ var Powers = class {
   // ... and is led: while the power is held it creeps toward the aim, over the ground as high as it hung, and lives
   // on at a slower pace (see HOLE). Returns whether it moved.
   _lead(x, z, dt) {
-    const hole = this.hole, hx = x - hole.x, hz = z - hole.z, hd = hyp2(hx, hz);
+    const hole = this.hole, hx = x - hole.x, hz = z - hole.z, hd2 = hyp2(hx, hz);
     hole.held = true;
-    if (hd <= 2) return false;
-    const st = Math.min(HOLE.steer * dt * this.timeAt(hole.x, hole.z).scale, hd - 2);
-    hole.x += hx / hd * st;
-    hole.z += hz / hd * st;
+    if (hd2 <= 2) return false;
+    const st = Math.min(HOLE.steer * dt * this.timeAt(hole.x, hole.z).scale, hd2 - 2);
+    hole.x += hx / hd2 * st;
+    hole.z += hz / hd2 * st;
     hole.y = this._height(hole.x, hole.z) + hole.up;
     this._found("steer");
     return true;
@@ -5087,13 +5157,14 @@ var Powers = class {
           this._hold = "bend";
         }
         const b2 = this.bends[this.bends.length - 1];
+        const L3 = hyp2(mx - b2.ax, mz - b2.az);
         b2.bx = mx;
         b2.bz = mz;
         b2.by = this._height(mx, mz);
-        b2.w = clamp(R * BEND.wide, BEND.least, BEND.mostW);
+        b2.w = clamp(Math.max(R * BEND.wide, L3 * BEND.lane), BEND.least, BEND.mostW);
         b2.held = true;
         b2.life = BEND.life;
-        b2.k = back ? 1 / (1 + (BEND.stretch - 1) * ch) : 1 + (BEND.fold - 1) * ch;
+        b2.k = back ? Math.max(1 / (1 + (BEND.stretch - 1) * ch), Math.min(1, L3 / BEND.far)) : 1 + (BEND.fold - 1) * ch;
         ringR = b2.w;
         const x = Math.max(1, Math.round(back ? 1 / b2.k : b2.k));
         this.form = BEND_HINT[(back ? "s" : "f") + x] ??= back ? "Stretch \xB7 " + x + " times as far" : "Fold \xB7 " + x + " times as near";
@@ -6620,9 +6691,9 @@ var Governor = class {
       n++;
     }
     const m = sum / n;
-    let ss4 = 0;
-    for (const v of b) if (v <= cut) ss4 += (v - m) * (v - m);
-    return m + SE_K * Math.sqrt(ss4 / Math.max(1, n - 1) / n);
+    let ss5 = 0;
+    for (const v of b) if (v <= cut) ss5 += (v - m) * (v - m);
+    return m + SE_K * Math.sqrt(ss5 / Math.max(1, n - 1) / n);
   }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)
@@ -8245,8 +8316,24 @@ var FollowCamera = class {
   // behind its plane (where it would look at the doorway's back) while it stands there; main.js sets and clears it.
   wallK = -1;
   portals = null;
+  // The Space power's bend (game/bendwarp.js): the picture is bent round the player, so the ground the eye keeps clear
+  // of and the ground the aim falls on are the ground as drawn (the aim is then given where that place truly is).
+  // main.js sets bendP (a lane's numbers, or null) and bendAim (false while the bend is being cast: its own aim is
+  // where the eye looks in the world unbent, or it would run away from the eye as the fold grows).
+  bendP = null;
+  bendAim = true;
+  _bt = [0, 0];
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
-  update(dt, lookDX, lookDY, player2, aspect, heightAt2) {
+  update(dt, lookDX, lookDY, player2, aspect, heightAt0) {
+    const bent = this.bendP && this.bendP[7] > 0;
+    this._hAt = heightAt0;
+    this._bpx = player2.x;
+    this._bpz = player2.z;
+    this._bentH ??= (x, z) => {
+      bendUnwarp(this.bendP, this._bpx, this._bpz, x, z, this._bt);
+      return this._hAt(this._bt[0], this._bt[1]);
+    };
+    const heightAt2 = bent ? this._bentH : heightAt0;
     const flying = !!player2.flying;
     if (flying && !this._flying && !(player2.flyBlend >= 1)) this._level = 1;
     this._flying = flying;
@@ -8312,7 +8399,13 @@ var FollowCamera = class {
     else perspectiveNO(this.proj, fov, aspect, this.near, this.far);
     mul(this.viewProj, this.proj, this.view);
     invert(this.invViewProj, this.viewProj);
-    this._findAim(heightAt2, flying ? this.altitude : 0);
+    this._findAim(bent && !this.bendAim ? heightAt0 : heightAt2, flying ? this.altitude : 0);
+    if (bent && this.bendAim) {
+      const a = this.aim;
+      bendUnwarp(this.bendP, player2.x, player2.z, a.x, a.z, this._bt);
+      a.x = this._bt[0];
+      a.z = this._bt[1];
+    }
   }
   // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks
   // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
@@ -8362,7 +8455,7 @@ var REGION_L = 4;
 var BREAK_T = 1200;
 var ROUND = 128;
 var clamp3 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ss = (a, b, x) => {
+var ss2 = (a, b, x) => {
   const t = clamp3((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -8508,7 +8601,7 @@ var CloudSeeds = class {
   one(q) {
     const G5 = SEED_GRID, C2 = SEED_CELL, i = q % G5, j = q / G5 | 0, d = this.data, o = q * SEED_FLOATS, P = this.place, env = this.env;
     const T = 420 + 480 * seedHash(i, j, 0, 1), ph = this.clock / T + seedHash(i, j, 0, 2), gen = Math.floor(ph), l = ph - gen;
-    const life = ss(0, 0.12, l) * (1 - ss(0.86, 1, l));
+    const life = ss2(0, 0.12, l) * (1 - ss2(0.86, 1, l));
     let jx = 0.14 + 0.72 * seedHash(i, j, gen, 3), jz = 0.14 + 0.72 * seedHash(i, j, gen, 4);
     const size = seedHash(i, j, gen, 5), rank = seedHash(i, j, gen, 6), lump = seedHash(i, j, gen, 9);
     const cx = (i + 0.5) * C2, cz = (j + 0.5) * C2, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
@@ -8522,7 +8615,7 @@ var CloudSeeds = class {
       let dx = st[k * STORM_FLOATS2] - this.drift[0] - cx, dz = st[k * STORM_FLOATS2 + 1] - this.drift[1] - cz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const R = Math.max(st[k * STORM_FLOATS2 + 2], 1), f = s2 * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R));
+      const R = Math.max(st[k * STORM_FLOATS2 + 2], 1), f = s2 * (1 - ss2(0.45, 1.25, Math.hypot(dx, dz) / R));
       if (f > storm) {
         storm = f;
         const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C2);
@@ -8532,12 +8625,12 @@ var CloudSeeds = class {
     }
     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
     const pick3 = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
-    const build = ss(0.35, 0.85, kind);
+    const build = ss2(0.35, 0.85, kind);
     let edge = this.edgeAt((i + jx) * C2, (j + jz) * C2, this.breakCov * (reg - 0.5));
-    const mass = Math.max(ss(-70, 70, edge), Math.min(1, storm * 2));
-    const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick3) * (1 - ss(0.5, 0.9, storm)) * mass;
-    const towers = ss(0.55, 1, kind);
-    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
+    const mass = Math.max(ss2(-70, 70, edge), Math.min(1, storm * 2));
+    const deck = ss2(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick3) * (1 - ss2(0.5, 0.9, storm)) * mass;
+    const towers = ss2(0.55, 1, kind);
+    const on = Math.max(ss2(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
     jx += (0.5 - jx) * 0.6 * deck;
     jz += (0.5 - jz) * 0.6 * deck;
     const sort = seedHash(i, j, gen, 14) < this.puffs ? this.small : this.big;
@@ -8554,7 +8647,7 @@ var CloudSeeds = class {
       r = Math.min(r, Math.max(edge + this.laneOver, C2 * 0.3));
     }
     r = Math.min(r, C2 * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
-    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
+    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss2(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
     r = r + (C2 * 0.95 - r) * Math.min(1, storm * 1.3);
     h = h + (820 - h) * Math.min(1, storm * 1.2);
     const dtm = this.clock - this._at[q];
@@ -8568,7 +8661,7 @@ var CloudSeeds = class {
       this.burn[q] = b;
       this.gather[q] = g;
     }
-    let s = on * ss(0, 0.3, life);
+    let s = on * ss2(0, 0.3, life);
     r *= 0.6 + 0.4 * life;
     h *= 0.65 + 0.35 * life;
     s = (s + g * (1 - s)) * (1 - b);
@@ -8586,7 +8679,7 @@ var CloudSeeds = class {
     if (this.landAt) {
       const over = this.landAt(mod(d[o] + this.drift[0], SEED_PERIOD), mod(d[o + 1] + this.drift[1], SEED_PERIOD)) - this.land0;
       lift = clamp3(over, -this.follow[0], this.follow[1]);
-      d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));
+      d[o + 4] *= 1 - ss2(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));
     }
     const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
     d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 12 * (lump - 0.5) + lift;
@@ -8694,7 +8787,7 @@ var CloudSeeds = class {
         st[k * STORM_FLOATS2] = list[o];
         st[k * STORM_FLOATS2 + 1] = list[o + 1];
         st[k * STORM_FLOATS2 + 2] = r >= 5e4 ? 1e5 : 1e3 + 1.6 * r;
-        st[k * STORM_FLOATS2 + 3] = s * (0.5 + 0.5 * ss(4, 300, r));
+        st[k * STORM_FLOATS2 + 3] = s * (0.5 + 0.5 * ss2(4, 300, r));
       }
     } else if (tower && tower[3] > 0) {
       st[0] = tower[0];
@@ -8721,7 +8814,7 @@ var CloudSeeds = class {
       let dx = d[o] - fx2, dz = d[o + 1] - fz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const f = 1 - ss(0.35, 1, Math.hypot(dx, dz) / (R + 0.6 * d[o + 2]));
+      const f = 1 - ss2(0.35, 1, Math.hypot(dx, dz) / (R + 0.6 * d[o + 2]));
       if (f > 0) this._mark(q, f, burn, gather, heal, dt);
     }
   }
@@ -8784,7 +8877,7 @@ var STAND = 75;
 var THIN = 9;
 var QUICK = 3;
 var clamp4 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ss2 = (a, b, x) => {
+var ss3 = (a, b, x) => {
   const t = clamp4((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -9017,7 +9110,7 @@ var CloudBodies = class {
         const bx = wrap2(x - this._fx[i]), bz = wrap2(z - this._fz[i]), dist = Math.hypot(bx, bz), nx = dist > 1 ? bx / dist : 1, nz = dist > 1 ? bz / dist : 0;
         if (kind === F_STREAM) {
           const L3 = streamLen(kk), t = clamp4(bx * F[o + 5] + bz * F[o + 6], 0, L3), dd = Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t);
-          const g = (1 - ss2(0.55, 1, dd / (rc + 0.5 * r0))) * (1 - 0.6 * ss2(0.5 * L3, L3, t));
+          const g = (1 - ss3(0.55, 1, dd / (rc + 0.5 * r0))) * (1 - 0.6 * ss3(0.5 * L3, L3, t));
           if (g > 0) {
             const V = 28 + 62 * Math.min(kk, 1.2);
             tx += F[o + 5] * V * g;
@@ -9030,13 +9123,13 @@ var CloudBodies = class {
             }
           }
         } else if (kind === F_WHIRL) {
-          const g = 1 - ss2(0.6, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             const ring = clamp4(1.3 * r, 120, 320), Vt = (22 + 38 * Math.min(kk, 1.4)) * Math.min(1, dist / ring), Vr = clamp4((ring - dist) * 0.5, -45, 25);
             tx += (-nz * Vt + nx * Vr) * g;
             tz += (nx * Vt + nz * Vr) * g;
             w += g;
-            const rope = ss2(1, 1.3, kk) * (1 - ss2(1.2 * ring, 2.6 * ring, dist));
+            const rope = ss3(1, 1.3, kk) * (1 - ss3(1.2 * ring, 2.6 * ring, dist));
             if (rope > 0) {
               yT -= 60 * rope;
               yw += rope;
@@ -9044,7 +9137,7 @@ var CloudBodies = class {
             }
           }
         } else if (kind === F_GATHER) {
-          const g = 1 - ss2(0.75, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.75, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             const V = Math.min(dist * 1.5, 20 + 50 * kk + 30 * F[o + 7]);
             tx -= nx * V * g;
@@ -9055,13 +9148,13 @@ var CloudBodies = class {
             if (dist < 60 + 0.3 * (H.on ? d[(SEED_COUNT + H.k) * SEED_FLOATS + 2] : 0) && kk > 0.25) eat = 1;
           }
         } else if (kind === F_HOLE) {
-          const g = 1 - ss2(0.7, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.7, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             const V = Math.min(dist, 30 + 60 * kk), Vt = 34 * kk * Math.min(1, dist / 200);
             tx += (-nz * Vt - nx * V) * g;
             tz += (nx * Vt - nz * V) * g;
             w += g;
-            const near = 1 - ss2(0.15, 0.6, dist / rc);
+            const near = 1 - ss3(0.15, 0.6, dist / rc);
             yT += clamp4(F[o + 7], -60, 500) * near;
             yw += near;
             tallT = Math.max(tallT, near);
@@ -9070,7 +9163,7 @@ var CloudBodies = class {
             }
           }
         } else if (kind === F_BURST || kind === F_PRESS) {
-          const g = 1 - ss2(0.5, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.5, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             const V = (kind === F_BURST ? 75 : 32) * kk;
             tx += nx * V * g;
@@ -9080,7 +9173,7 @@ var CloudBodies = class {
             yw += g;
           }
         } else if (kind === F_CHARGE) {
-          const g = 1 - ss2(0.6, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             const V = Math.min(dist * 0.3, 8 * kk);
             tx -= nx * V * g;
@@ -9089,7 +9182,7 @@ var CloudBodies = class {
             chg = Math.max(chg, Math.min(kk, 1) * g);
           }
         } else if (kind === F_WET || kind === F_COLD) {
-          const g = 1 - ss2(0.6, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             if (kind === F_WET) wt = Math.max(wt, Math.min(kk, 1) * g);
             else {
@@ -9098,7 +9191,7 @@ var CloudBodies = class {
             }
           }
         } else if (kind === F_TIME) {
-          const g = 1 - ss2(0.6, 1, dist / (rc + 0.5 * r0)), m = Math.round(F[o + 7]);
+          const g = 1 - ss3(0.6, 1, dist / (rc + 0.5 * r0)), m = Math.round(F[o + 7]);
           if (g > 0) {
             if (m === 3) tf = Math.min(tf, 1 - 0.98 * g);
             else if (m === 0) tf = Math.min(tf, 1 - Math.min(kk, 0.95) * g);
@@ -9113,7 +9206,7 @@ var CloudBodies = class {
             cuz = F[o + 6];
           }
         } else if (kind === F_LIFT) {
-          const g = 1 - ss2(0.5, 1, dist / (rc + 0.5 * r0));
+          const g = 1 - ss3(0.5, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
             tx += nx * 8 * kk * g + vx * g;
             tz += nz * 8 * kk * g + vz * g;
@@ -9218,7 +9311,7 @@ var CloudBodies = class {
         any = true;
         continue;
       }
-      const keep = 1 - ss2(0, 1, this.out[k]), tl = this.tall[k], c = this.ch[k], we = this.wet[k];
+      const keep = 1 - ss3(0, 1, this.out[k]), tl = this.tall[k], c = this.ch[k], we = this.wet[k];
       this.vx[k] = vx;
       this.vz[k] = vz;
       if (vx * vx + vz * vz > 1 || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0 || c > 0 && this.chT[k] > CHARGE.keep || we > 0 && this.wetT[k] > WET.keep || iceK > 0 && this.iceT[k] > ICE2.keep) any = true;
@@ -9226,7 +9319,7 @@ var CloudBodies = class {
       d[f + 1] = z;
       d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + 0.2 * c + 0.25 * we + 0.35 * iceK);
       d[f + 3] = this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we) * (1 - 0.6 * iceK);
-      d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 0.55 * we) * (1 - 0.35 * iceK)) * ss2(0, 0.2, keep);
+      d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 0.55 * we) * (1 - 0.35 * iceK)) * ss3(0, 0.2, keep);
       d[f + 5] = this.b0[k] + y;
       d[f + 6] = this.fl0[k] + (0.9 - this.fl0[k]) * iceK;
     }
@@ -9399,7 +9492,7 @@ var CloudBodies = class {
       if (H.n >= HEAD.least && (H.idle > HEAD.idle || H.n >= HEAD.full || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
     }
     this.fw[k] = H.held ? 1 : 0;
-    const n = H.n, keep = 1 - ss2(0, 1, this.out[k]), sq = H.sq;
+    const n = H.n, keep = 1 - ss3(0, 1, this.out[k]), sq = H.sq;
     const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = clamp4((n - 2) / HEAD.heavy, 0, 1);
     const r = rN * (1 - 0.66 * sq), h = hN + (1.7 * r - hN) * sq;
     const a = 1 - Math.exp(-dt * (1.2 + 2 * sq));
@@ -9412,7 +9505,7 @@ var CloudBodies = class {
     d[f + 1] = H.z;
     d[f + 2] = this.r0[k] * (0.5 + 0.5 * keep);
     d[f + 3] = this.h0[k] * (0.5 + 0.5 * keep);
-    d[f + 4] = this.s0[k] * ss2(0, 0.2, keep);
+    d[f + 4] = this.s0[k] * ss3(0, 0.2, keep);
     d[f + 5] = this.b0[k];
     d[f + 6] = 0;
     d[f + 7] = 0.37;
@@ -9482,7 +9575,7 @@ var CloudBodies = class {
     out.z = mod2(H.z + sd.drift[1], SEED_PERIOD);
     out.r = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 2];
     out.h = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 3];
-    out.k = clamp4((H.n - 2) / HEAD.heavy, 0, 1) * (1 - ss2(0, 1, this.out[H.k]));
+    out.k = clamp4((H.n - 2) / HEAD.heavy, 0, 1) * (1 - ss3(0, 1, this.out[H.k]));
     out.n = H.n;
     out.held = H.held;
     out.left = H.left;
@@ -10135,6 +10228,7 @@ var TerrainLOD = class {
     row(0, -1, 4);
     row(1, 1, 8);
     row(1, -1, 12);
+    if (this.slack > 0) for (let o = 0; o < 16; o += 4) p[o + 3] += this.slack * Math.hypot(p[o], p[o + 1], p[o + 2]);
   }
   _visible(x0, z0, s) {
     const p = this._planes, y0 = this.yMin, y1 = this.yMax, x1 = x0 + s, z1 = z0 + s;
@@ -10170,7 +10264,7 @@ var TerrainLOD = class {
     const dx = cx < x0 ? x0 - cx : cx > x0 + s ? cx - x0 - s : 0, dz = cz < z0 ? z0 - cz : cz > z0 + s ? cz - z0 - s : 0;
     const d2 = dx * dx + dz * dz + this._hc2, c = this.cut, n = c[0];
     if (!(n > 0)) return d2;
-    const mx = x0 + s / 2, mz = z0 + s / 2, hd = s * 0.7072;
+    const mx = x0 + s / 2, mz = z0 + s / 2, hd2 = s * 0.7072;
     let dc = 1e9;
     for (let i = 0; i < n; i++) {
       const o = 4 + i * 8, ax = c[o], az = c[o + 1], bx = c[o + 2] - ax, bz = c[o + 3] - az, L22 = bx * bx + bz * bz;
@@ -10179,7 +10273,7 @@ var TerrainLOD = class {
       const q = c[o + 5] > 0.5 ? Math.abs(e - r) : Math.max(e - r, 0);
       if (q < dc) dc = q;
     }
-    const d = Math.sqrt(d2), de = Math.min(d, d * c[1] + c[2] * Math.max(dc - hd, 0));
+    const d = Math.sqrt(d2), de = Math.min(d, d * c[1] + c[2] * Math.max(dc - hd2, 0));
     return de * de;
   }
   // (a piece is the square of a node one level down, s across; that node's neighbour of the same size is drawn finer
@@ -10268,6 +10362,10 @@ var CRISP = (() => {
 var CLOUD_DIP = 190;
 var CLOUD_STORM_DIP = 260;
 var CLOUD_HOLE_DIP = 160;
+var BENDW_EDGE = BENDW.edge.toFixed(4);
+var BENDW_KNEE = BENDW.knee.toFixed(4);
+var BENDW_RUN = BENDW.run.toFixed(4);
+var BENDW_KNEEF = BENDW.kneeF.toFixed(4);
 var FRAME = (
   /* wgsl */
   `
@@ -10335,7 +10433,8 @@ struct Frame {
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
-                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); the rest reserved
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); [2], [3] the Space power's
+                             // bend (slots 424..431, game/bendwarp.js): a.x, a.z, u.x, u.z | length, k, half width, on (0: none)
   // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
   // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how
   // many times thicker than a plain round bank it grows toward its middle before it is levelled off (1: not
@@ -10350,6 +10449,30 @@ struct Frame {
                              // same as viewProj, but in the picture seen through a doorway, drawn from another eye
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+// The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
+// world is drawn moved along the lane (as a move in x, z). bendWarp: where a point is drawn, the player's own move
+// taken off (so the player and the eye stay put and the world is bent round them). toClip: a point of the world onto
+// the screen, bent. Everything drawn in the world goes through toClip; what it is shaded by (its place for the
+// textures, the fields, the shadows, the fog) is where it truly is.
+fn bendH(x : f32, e : f32) -> f32 { return select(select((x + e) * (x + e) / (4.0 * e), x, x >= e), 0.0, x <= -e); }
+fn bendRaw(xz : vec2f) -> vec2f {
+  let A = F.worldx[2]; let B = F.worldx[3];
+  let r2 = xz - A.xy; let t = dot(r2, A.zw); let s = abs(r2.x * A.w - r2.y * A.z);
+  let L = B.x; let w = B.z;
+  if (s >= w) { return vec2f(0.0); }
+  let r = 1.0 / B.y - 1.0; let D = L * r; let Fr = max(L, ${BENDW_RUN} * abs(D)); let q = D / Fr;
+  let e = min(${BENDW_KNEE}, 0.25 * L); let eF = ${BENDW_KNEEF} * Fr;
+  if (t <= -e || t >= L + Fr + eF) { return vec2f(0.0); }
+  let G = (1.0 - smoothstep(w * (1.0 - ${BENDW_EDGE}), w, s)) * B.w;
+  let o = r * bendH(t, e) - (r + q) * bendH(t - L, e) + q * bendH(t - L - Fr, eF);
+  return A.zw * (G * o);
+}
+fn bendWarp(p : vec3f) -> vec3f {
+  if (F.worldx[3].w <= 0.0) { return p; }
+  let o = bendRaw(p.xz) - bendRaw(F.player.xz);
+  return vec3f(p.x + o.x, p.y, p.z + o.y);
+}
+fn toClip(p : vec3f) -> vec4f { return F.viewProj * vec4f(bendWarp(p), 1.0); }
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
 // the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
 // start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
@@ -10563,7 +10686,7 @@ fn cloudCrisp(c : vec4f, d0 : f32) -> vec4f {
 // along every cloud's edge laid over the land, which from 250 m up, looking down on the heaps, was most of their
 // outline: the owner's "glitchy and patchy". The distances only where there is cloud.)
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
-  let clip = F.picVP * vec4f(world, 1.0);
+  let clip = F.picVP * vec4f(bendWarp(world), 1.0);      // (where it is drawn: the Space power's bend)
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
   if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
@@ -14854,7 +14977,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   var o : VOut;
   o.world = vec3f(xz.x, s.x, xz.y);
   o.water = s.y;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  o.pos = toClip(o.world);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
 }
@@ -17469,7 +17592,7 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.shore = shore;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  o.pos = toClip(o.world);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
 }
@@ -19149,7 +19272,7 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
 
   // ---- colour
   var c = vec3f(0.5);
@@ -19353,7 +19476,7 @@ fn gHash(i : u32) -> vec4f {
   // facing the eye, on its own spot
   let fwd = normalize(vec2f(toEye.x, toEye.z) + vec2f(1e-4, 0.0)); let right = vec2f(-fwd.y, fwd.x);
   let world = vec3f(base.x + right.x * u * width, ground + y * tall * k, base.y + right.y * u * width);
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
   // colour: the crowns' as painted, the sunny side lit, the shaded side and the feet dark; snow on cold pines' tops
   let n = normalize(vec3f(right.x * nx, ny, right.y * nx) + vec3f(fwd.x, 0.0, fwd.y) * 0.35);
   var leaf = F.crown.rgb * (0.80 + 0.40 * hs.w) * shade;
@@ -19401,9 +19524,9 @@ function plantsCut(t) {
   n = n * fc + cross(fax, n) * fs + fax * dot(fax, n) * (1.0 - fc);
   let cn = cutA.xyz * fc + cross(fax, cutA.xyz) * fs + fax * dot(fax, cutA.xyz) * (1.0 - fc);
   var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8`);
-  t = mustP(t, `  o.pos = F.viewProj * vec4f(world, 1.0);
+  t = mustP(t, `  o.pos = toClip(world);
 
-  // ---- colour`, `  o.pos = F.viewProj * vec4f(world, 1.0);
+  // ---- colour`, `  o.pos = toClip(world);
   o.cutp = cutp; o.cut = cutA; o.cut2 = cutB; o.ring = vec4f(size, f32(kind), 0.0, 0.0);
   o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
 
@@ -20816,7 +20939,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
     hl *= smoothstep(1.1, 3.2, distance(vec3f(i0.x + foot.x + side.x, i0.y + y, i0.z + foot.y + side.y), F.cam.xyz));
   }
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
 
   // ---- colour
   var c = vec3f(0.5);
@@ -21409,7 +21532,7 @@ const LEVELS = 13u;
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
   let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
   let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
   o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = F.whirlOn[ii];
   return o;
 }
@@ -21446,7 +21569,7 @@ const SPAN = 7.0;                              // the card is this many radii of
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   let half = F.hole2.x * SPAN * (1.0 + 2.5 * F.hole2.w);
   let world = F.hole.xyz + (F.camRight.xyz * corner.x + F.camUp.xyz * corner.y) * half;
-  var o : VOut; o.pos = F.viewProj * vec4f(world, 1.0); o.uv = corner;
+  var o : VOut; o.pos = toClip(world); o.uv = corner;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
@@ -21540,10 +21663,8 @@ ${FULLSCREEN_VS}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
 // along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
-// | the Space power's bend (engine._bendLens): the middle of its lens on the screen (uv: the aim), - | the lens's radius
-// (uv, across the height), -, how much it draws larger (over 1: folded; under 1: stretched), the screen's width over
-// its height | how far it is on 0..1, the time (s)
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, bendA : vec4f, bendB : vec4f, bendC : vec4f }
+// (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -21561,31 +21682,9 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
   let side = select(step(0.0, s), 1.0, dot(U.seam.xy, U.seam.xy) == 0.0);
   let past = max(max(U.band.x - t, t - U.band.y), 0.0);
   let shear = side * U.seam.w * (1.0 - smoothstep(0.7, 1.0, abs(s) / max(U.band.z, 1e-4))) * (1.0 - smoothstep(0.0, 0.05, past));
-  var suv = v.uv + shear * tg;
-  // The Space power's bend: round the far end of its lane (the aim) the picture is a lens. Folded, that place is
-  // drawn larger, as if brought near (the distance to it shrunk); stretched, smaller, as if pushed away. It fades out
-  // over the lens's rim, where a shimmer of violet light runs round; inside the light is a little violet.
-  var bendGlow = 0.0; var bendIn = 0.0;
-  if (U.bendC.x > 0.0) {
-    let asp = vec2f(U.bendB.w, 1.0);
-    let q = (v.uv - U.bendA.xy) * asp;
-    let r = U.bendB.x; let d = length(q);
-    if (d < r * 1.3) {
-      let M = U.bendB.z;
-      bendIn = (1.0 - smoothstep(0.55 * r, r, d)) * U.bendC.x;
-      // (the lens's power falls off toward its rim, so the picture runs on unbroken into what is round it)
-      let Me = mix(1.0, M, bendIn);
-      suv = U.bendA.xy + q / Me / asp;
-      let ang = atan2(q.y, q.x);
-      let rim = exp(-pow((d - 0.92 * r) / max(0.07 * r, 1e-4), 2.0));
-      bendGlow = rim * (0.55 + 0.45 * sin(ang * 9.0 + U.bendC.y * 3.0 * sign(M - 1.0))) * U.bendC.x;
-      // (and a faint second ring further in, turning the other way: the space inside is drawn in)
-      bendGlow += exp(-pow((d - 0.6 * r) / max(0.05 * r, 1e-4), 2.0)) * (0.5 + 0.5 * sin(-ang * 6.0 + U.bendC.y * 2.0 * sign(M - 1.0))) * 0.45 * U.bendC.x;
-    }
-  }
+  let suv = v.uv + shear * tg;
   let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
   var o = tonemap(textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x);
-  o = mix(o, o * vec3f(0.86, 0.80, 1.16) + vec3f(0.03, 0.0, 0.07), bendIn * 0.7) + vec3f(0.62, 0.42, 1.0) * bendGlow * 0.75;
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on the tonemapped values so the sun and the bright sky cannot halo.
@@ -21948,7 +22047,7 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
   let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
   var o : VOut;
   o.world = w; o.nrm = vec3f(c * nn.x - s * nn.z, nn.y, s * nn.x + c * nn.z); o.part = part;
-  o.pos = F.viewProj * vec4f(w, 1.0);
+  o.pos = toClip(w);
   return o;
 }
 @vertex fn vs(@location(0) p : vec3f, @location(1) nrm : vec3f, @location(2) part : f32) -> VOut {
@@ -22413,7 +22512,7 @@ fn widthAt(p : vec3f, hw : f32, px : f32) -> f32 { return max(hw, distance(F.cam
   let dist = distance(F.cam.xyz, w);
   let cb = cloudsBetween(w, dist);
   light *= (1.0 - cb.a) * (1.0 - smoothstep(0.35, 1.0, dist / max(F.skyMid.w, 1000.0)));
-  o.pos = F.viewProj * vec4f(w, 1.0);
+  o.pos = toClip(w);
   o.col = vec4f(col, light);
   o.uv = vec2f(t, side);
   return o;
@@ -22691,7 +22790,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @locat
   }
   o.world = P.xyz + p;
   o.n = n;
-  o.pos = F.viewProj * vec4f(o.world, 1.0);
+  o.pos = toClip(o.world);
   return o;
 }
 
@@ -23168,7 +23267,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   }
   // (far off, colours a little stronger, so a figure stands out from the ground it is on)
   let pop = 1.0 + 0.25 * far;
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = wn; o.loc = select(p0, q, part == 7 || part == 17);
   o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
   o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
@@ -23656,7 +23755,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   }
   // far off a little darker than it is, so the herd stands out from the hazed grass as dark shapes do
   let deep = mix(1.0, 0.62, smoothstep(120.0, 600.0, dist));
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA * deep; o.colB = cB * deep; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
@@ -23850,7 +23949,7 @@ ${CREATURE_OUT}
   if (heat > 0.02) { wpos.y += heat * 0.06 * scale * max(wn.y, 0.0) * (0.5 + 0.5 * sin(t * 13.0 + hash3(p0) * 40.0)); }
   // (far off a bird is drawn at least a few pixels across, so a flock still shows)
   if (bird) { let grow = max(1.0, dist * F.misc.w * 6.0 / (0.9 * scale)); wpos = c0.xyz + (wpos - c0.xyz) * grow; }
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA; o.colB = cB; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
@@ -23940,7 +24039,7 @@ fn canon(style : i32) -> vec3f {
     }
   }
   let wpos = h0.xyz + toWorld(q, h0.w);
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.loc = loc;
   o.info = vec4f(f32(style), f32(part), seed, dmg);
   o.fx = vec4f(clamp(h2.z, 0.0, 1.0), clamp(h2.w, 0.0, 1.0), clamp(h3.x, 0.0, 1.0), clamp(h3.y, 0.0, 1.0));
@@ -24149,7 +24248,7 @@ struct SOut {
   let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(Y.y) > 0.95);
   let X = normalize(cross(Y, up)); let Z = cross(X, Y);
   let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos; o.nrm = X * n0.x + Y * n0.y + Z * n0.z;
   o.col = col; o.vis = s1.w;
   return o;
@@ -24197,7 +24296,7 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     xz += sv * t;
   }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = F.viewProj * vec4f(xz.x, gy + select(0.04, 0.06, thrown), xz.y, 1.0);
+  o.pos = toClip(vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y));
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
   o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
@@ -24233,7 +24332,7 @@ struct MOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     sz *= 0.42;
   }
   let p = centre + (F.camRight.xyz * uv.x + F.camUp.xyz * uv.y) * sz * 0.5;
-  o.pos = F.viewProj * vec4f(p, 1.0);
+  o.pos = toClip(p);
   o.pos.z *= 1.002;
   o.uv = uv * vec2f(1.0, 1.0); o.k = vec4f(f32(kind), m1.y, 0.0, 0.0);
   return o;
@@ -24335,7 +24434,7 @@ struct FOut {
   } else { q = vec3f(h3.x + a.x * 0.3, mix(Hw * 0.7, h3.z, a.y), h3.y + a.z * 0.3); }
   q *= grow;
   let wpos = vec3f(h0.x, gy, h0.z) + toWorld(q, yaw);
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.world = wpos;
   // the colours (as HOUSES paints them, without the small things)
   let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);
@@ -24411,7 +24510,7 @@ struct GOut {
   var n = vec3f(0.0, 1.0, 0.0);
   if (dist < 1500.0) { let e = 2.0; n = normalize(vec3f(y - groundY(xz + vec2f(e, 0.0)), e, y - groundY(xz + vec2f(0.0, e)))); }
   let wpos = vec3f(xz.x, y + 0.05, xz.y);
-  o.pos = F.viewProj * vec4f(wpos, 1.0);
+  o.pos = toClip(wpos);
   o.pos.z *= 1.005;            // (a little toward the eye, so the land's own triangles do not cut it)
   o.world = wpos; o.loc = vec2f(al, ac);
   o.k = vec4f(g0.w, hl, hw, g1.z); o.k2 = vec4f(strength, mpp, vLit(wpos), 0.0); o.nrm = n;
@@ -24535,7 +24634,7 @@ struct EOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @locat
     y = mix(groundY(a), groundY(b), p.x) + ry + (p.y - 0.5) * 0.11;
   }
   let w = vec3f(xz.x, y, xz.y);
-  o.pos = F.viewProj * vec4f(w, 1.0);
+  o.pos = toClip(w);
   o.world = w; o.lit = vLit(w);
   return o;
 }
@@ -24592,7 +24691,7 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let wMin = dist * F.misc.w * 2.0 * (0.5 + t);
   let w = max(w0, wMin);
   let pos = p + side * c.x * w;
-  o.pos = F.viewProj * vec4f(pos, 1.0);
+  o.pos = toClip(pos);
   o.uv = vec2f(c.x, t);
   o.k = vec4f(s0.w, s1.x, w0 / w, vLit(foot + vec3f(0.0, 2.0, 0.0)));
   o.world = pos;
@@ -27869,7 +27968,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var lk = particleLook(kind, pt.life);
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
-  let centre = F.viewProj * vec4f(pt.pos, 1.0);
+  let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
   // big soft puffs fade out right in front of the eye instead of filling the picture
@@ -27898,7 +27997,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
   }
   let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
-  o.pos = F.viewProj * vec4f(world, 1.0);
+  o.pos = toClip(world);
   o.uv = corner;
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
@@ -28592,7 +28691,7 @@ fn flipFlat(e1 : vec2f, e2 : vec2f, n : vec3f) -> bool { return (e1.y * e2.x - e
 // (toward the eye by 0.3 m and 1.2 % of the distance: a lid is flat between its corners, and the swell of a dune or a
 // hill's brow within one piece of a cut must not come up through it)
 fn pullToEye(p : vec3f) -> vec3f { let d = F.cam.xyz - p; let L = length(d); return p + d / max(L, 1e-3) * (0.3 + 0.012 * L); }
-fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }
+fn emit(p : vec3f) -> vec4f { vo.world = p; return toClip(p); }
 const NOWHERE = vec4f(0.0, 0.0, 2.0, 1.0);          // (all three corners here: a point, clipped)
 
 struct Line { A : vec2f, t : vec2f, l : vec2f, L : f32, half : f32, depth : f32, a0 : f32, flags : u32, carved : bool, void_ : bool }
@@ -29000,7 +29099,7 @@ function facesCode(lid, { kinds = "LSCA", u32 = false, local = false, line = 0 }
   if (local) {
     s = one(s, "var<private> vo : VOut;\n", "", "private vo");
     s = one(s, "var<private> quadN : vec3f;\n", "", "quadN");
-    s = one(s, "fn emit(p : vec3f) -> vec4f { vo.world = p; return F.viewProj * vec4f(p, 1.0); }", "fn emit(p : vec3f) -> vec4f { return F.viewProj * vec4f(p, 1.0); }", "emit");
+    s = one(s, "fn emit(p : vec3f) -> vec4f { vo.world = p; return toClip(p); }", "fn emit(p : vec3f) -> vec4f { return toClip(p); }", "emit");
     s = one(s, "-> VOut {\n  let pc = pieces[ii];", "-> VOut {\n  var vo : VOut;\n  let pc = pieces[ii];", "local vo");
   }
   return s;
@@ -30137,7 +30236,7 @@ var CLOUD_DRIFT = 0.3;
 var VOL_FRESH = 20;
 var SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 var mod3 = (a, m) => a - Math.floor(a / m) * m;
-var ss3 = (a, b, x) => {
+var ss4 = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -30595,7 +30694,7 @@ var Engine = class {
     });
     this.portal = new PortalView(this);
     await this.portal.load(map2, W, this._lodHeights);
-    this.postUBO = uniformBuffer(device, "post", 28);
+    this.postUBO = uniformBuffer(device, "post", 16);
     this.lPost = layout(device, "post", [L.ubo(0, "f"), L.tex(1, "f"), L.samp(2, "f")]);
     this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
@@ -30680,6 +30779,19 @@ var Engine = class {
     this.shown = Math.max(0, this.shown + scene2.dt * (scene2.pace ?? 1));
     this.lod.setDetail(Math.max(20, 44 * Math.min(1, Math.max(0.6, h / 875)) * (this.landDetail ?? 1)));
     if (this.cuts) this.cuts.lodCuts(scene2.world.sword, this.lod, cam);
+    const bp = this._bendP ??= new Float32Array(8);
+    {
+      let b = null, best = 0.01;
+      for (const q of scene2.world.bends || []) {
+        const s = Math.abs(Math.log(q.k)) * q.on;
+        if (s > best) {
+          best = s;
+          b = q;
+        }
+      }
+      if (!b || !bendParams(b, bp)) bp.fill(0);
+      this.lod.slack = bp[7] > 0 ? bendMost(bp) + Math.abs(bendAtPoint(bp, scene2.player.x, scene2.player.z, this._bendR ??= new Float32Array(3))[0]) + 10 : 0;
+    }
     const nInst = this.parts.terrain ? this.lod.select(cam.viewProj, cam.x, cam.z, cam.y, this.parts.farLand === false) : 0;
     if (nInst) device.queue.writeBuffer(this.instVB, 0, this.lod.inst, 0, nInst * 4);
     this.flowers.markGrown(scene2.world.brushes);
@@ -30837,6 +30949,7 @@ var Engine = class {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    u.set(bp, 424);
     u.set(cam.viewProj, 460);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
@@ -30853,9 +30966,8 @@ var Engine = class {
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
-    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss3(0.9, 0.5, w / this.cw) : 0;
+    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss4(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
-    this._bendLens(scene2.world.bends, cam, p, w / h, scene2.world.time || 0);
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -31130,37 +31242,6 @@ var Engine = class {
   // line (post[2..5] at height post[7], window m) as a line n.uv = c on the screen, its far side (away from the
   // player) at n.uv >= c; for a rift (shift post[6] > 0) its two ends as t0, t1 along it and the half-width of its
   // band (the 40 m sheet's height, projected). All 0 without the Sword: the picture as before.
-  // The Space power's bend for the last pass (post[16..27], see P in wgsl/post.js): the strongest bend's lens, round
-  // the far end of its lane (the aim) a few metres over the ground: its middle on the screen, its radius (the lane's
-  // half width seen from the eye there, 1.6 times over, within a tenth and two fifths of the screen's height), how much larger it
-  // draws (a fold of k: 1 + 0.32 ln k, ten times: 1.74; a stretch of 1/k the inverse). None behind the eye.
-  _bendLens(bends, cam, p, aspect, time) {
-    p.fill(0, 16, 28);
-    if (!bends || !bends.length) return;
-    let b = null, best = 0.01;
-    for (const q of bends) {
-      const s2 = Math.abs(Math.log(q.k)) * q.on;
-      if (s2 > best) {
-        best = s2;
-        b = q;
-      }
-    }
-    if (!b) return;
-    const M = cam.viewProj, s = this._bendTmp ??= new Float64Array(16);
-    const y = b.by + Math.min(3, b.w * 0.3);
-    if (!(s[12] = b.bx, s[13] = y, s[14] = b.bz, seamUV(M, s, 0))) return;
-    const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = Math.sqrt(ex * ex + ez * ez) || 1;
-    if (!(s[12] = b.bx - ez / L3 * b.w, s[13] = y, s[14] = b.bz + ex / L3 * b.w, seamUV(M, s, 2))) return;
-    const r = Math.sqrt(((s[2] - s[0]) * aspect) ** 2 + (s[3] - s[1]) ** 2);
-    const g = 1 + 0.32 * Math.abs(Math.log(b.k));
-    p[16] = s[0];
-    p[17] = s[1];
-    p[20] = Math.min(Math.max(r * 1.6, 0.1), 0.4);
-    p[22] = b.k >= 1 ? g : 1 / g;
-    p[23] = aspect;
-    p[24] = b.on;
-    p[25] = time % 1e3;
-  }
   _swordSeam(sw, cam, pl, p) {
     p[7] = 0;
     p[8] = 0;
@@ -31574,7 +31655,7 @@ var Engine = class {
           const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500));
           if (wk > 0.2) stamp(x, z, Math.min(1200, Math.max(400, 1.2 * r)), 0, 0.15 * wk, 0);
         }
-      } else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss3(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
+      } else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss4(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
       else if (kind === 4) {
         if (md > 2.5) {
           if (bodies) continue;
@@ -31820,7 +31901,7 @@ var Engine = class {
         tx = all2 && cam ? cam.x + wx : fs[j];
         tz = all2 && cam ? cam.z + wz : fs[j + 1];
         tr = all2 ? 2600 : 1e3 + 1.6 * r;
-        ts = all2 ? 0.6 * s : s * (0.5 + 0.5 * ss3(4, 300, r));
+        ts = all2 ? 0.6 * s : s * (0.5 + 0.5 * ss4(4, 300, r));
         wholeT = all2;
       }
     }
@@ -34122,8 +34203,8 @@ function planErrand(c, X, r) {
       if (!t) continue;
       const dx = c.x - t[0], dz = c.z - t[1], d = Math.sqrt(dx * dx + dz * dz) || 1;
       steps.push({ x: t[0] + dx / d * 1.6, z: t[1] + dz / d * 1.6, work: P.CHOP, dur: rr(r, 9, 16), fx: t[0], fz: t[1] });
-      const hd = homeDoor();
-      steps.push({ x: hd[0], z: hd[1], carry: X.logs, work: P.FOLD, dur: rr(r, 2, 3) });
+      const hd2 = homeDoor();
+      steps.push({ x: hd2[0], z: hd2[1], carry: X.logs, work: P.FOLD, dur: rr(r, 2, 3) });
     } else if (kind === "talk") {
       const ms = X.mates.filter((m2) => !m2.gone && m2.state === "calm" && !m2.talking && (X.armed || !X.child ? m2.kind !== 1 : true));
       if (!ms.length) continue;
@@ -35207,10 +35288,10 @@ var FolkCut = class {
     at.y = g.hi - 0.15;
     at.rubble = false;
     if (!sw) return at;
-    const c = Math.cos(L3.yaw), s = Math.sin(L3.yaw), hw = L3.w * 0.5, hd = L3.d * 0.5;
+    const c = Math.cos(L3.yaw), s = Math.sin(L3.yaw), hw = L3.w * 0.5, hd2 = L3.d * 0.5;
     let lo = Infinity, hi = -Infinity, down = 0;
     for (let k = 0; k < 5; k++) {
-      const u = k === 0 ? 0 : k & 1 ? hw : -hw, w = k === 0 ? 0 : k & 2 ? hd : -hd;
+      const u = k === 0 ? 0 : k & 1 ? hw : -hw, w = k === 0 ? 0 : k & 2 ? hd2 : -hd2;
       const x = hx + c * u - s * w, z = hz + s * u + c * w, b = map2.solidAt(x, z), f = sw.floorAt(x, z, b, true);
       lo = Math.min(lo, f);
       hi = Math.max(hi, f);
@@ -39864,10 +39945,10 @@ var mod4 = (a, m) => a - Math.floor(a / m) * m;
 function shoulders(ux, uz, lump) {
   let top = 0;
   for (let k = 0; k < 3; k++) {
-    const hk = (lump * 7.31 + k * 0.37) % 1, an = lump * 6.2832 + k * 2.0944 + 0.6 * Math.sin(lump * 17 + k * 3.1);
-    const c = 0.42 + 0.12 * hk, rk = 0.5 + 0.12 * hk, ax = ux + Math.cos(an) * c, az = uz + Math.sin(an) * c;
+    const hk2 = (lump * 7.31 + k * 0.37) % 1, an = lump * 6.2832 + k * 2.0944 + 0.6 * Math.sin(lump * 17 + k * 3.1);
+    const c = 0.42 + 0.12 * hk2, rk = 0.5 + 0.12 * hk2, ax = ux + Math.cos(an) * c, az = uz + Math.sin(an) * c;
     const dk = (ax * ax + az * az) / (rk * rk);
-    if (dk < 1) top = Math.max(top, (0.5 + 0.3 * hk) * Math.sqrt(1 - dk));
+    if (dk < 1) top = Math.max(top, (0.5 + 0.3 * hk2) * Math.sqrt(1 - dk));
   }
   return top;
 }
@@ -39948,6 +40029,7 @@ function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit, ground
 }
 
 // src/main.js
+var BEND_P2 = new Float32Array(8);
 var params = new URLSearchParams(location.search);
 var canvas = document.getElementById("view");
 var shell = new Shell();
@@ -40692,6 +40774,8 @@ function frame(t, interval) {
   camera.shake = Math.max(powers.shake, hurtSeen * 0.6, sword.cam[2]);
   camera.fovScale = sword.cam[0];
   camera.pull = sword.cam[1];
+  camera.bendP = powers.bends.length && bendParams(powers.bends[0], BEND_P2) ? BEND_P2 : null;
+  camera.bendAim = powers._hold !== "bend";
   camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   {
     const a = camera.aim, wp = engine.worldPos, dr = engine.cloudDrift;
