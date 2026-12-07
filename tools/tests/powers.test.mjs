@@ -443,11 +443,27 @@ press(SPACE, 0.5); keep(3000);
   check('... never carried more than 8 m further in a frame; a step back along it covers as much the other way', near(far[1], -10, 1e-4) && near(back[1], 5, 0.01), { far, back });
   check('... nothing beside it or behind you; past the aim the land gives it back (a step there covers less), and beyond that nothing', P.bendAt(500 + b.w + 0.5, 485).m === 1 && P.bendAt(500, 500 + 7).m === 1 && P.bendAt(500, 470 - 7).m < 0.7 && P.bendAt(500, 470 - 7).m > 0.5 && P.bendAt(500, 500 - 85).m === 1 && P.bendAt(500, 500).m > 1, { w: b.w, past: P.bendAt(500, 470 - 7).m }); }
 letGo(); idle(30 * 30);
-{ const b = P.bends[0]; check('let go, it holds: 40 s, coming down at its own pace', b && near(b.life, 10, 0.2) && b.on === 1 && P.bendAt(500, 485).m > 9.9, b); }
-idle(30 * 8);
-{ const b = P.bends[0]; check('... fading over its last 4 s', b && b.on > 0.4 && b.on < 0.6 && P.bendAt(500, 485).m < 9, b); }
-idle(30 * 3);
-check('... then gone', P.bends.length === 0 && P.bendAt(500, 485).m === 1, P.bends);
+{ const b = P.bends[0]; check('let go, it holds while you are in it (standing where it was cast), 40 s at most', b && near(b.life, 10, 0.2) && b.on === 1 && P.bendAt(500, 485).m > 9.9, b); }
+idle(30 * 11);
+check('... then gone at once, without fading', P.bends.length === 0 && P.bendAt(500, 485).m === 1, P.bends);
+// (only while it is used: the owner, build 928)
+press(SPACE, 0.5); keep(1000); letGo(); idle(5);
+player.z = 480; idle(1);
+{ const b = P.bends[0]; check('... walked along it: still there', b && b.on === 1, b); }
+player.z = 469; idle(1);
+check('... come out at the far end: gone that frame', P.bends.length === 0, P.bends);
+player.z = 500; press(SPACE, 0.5); keep(1000); letGo(); idle(5);
+player.x = 500 + P.bends[0].w + 1; player.z = 490; idle(1);
+check('... stepped out of its side: gone', P.bends.length === 0, P.bends);
+player.x = 500; player.z = 500; press(SPACE, 0.5); keep(500); idle(0);
+{ const c = input.cast; player.z = 469; c.heldMs += 33; P.update(1 / 30, input, player, aim, yaw, 3072); const gone = P.bends.length === 0;
+  c.heldMs += 33; P.update(1 / 30, input, player, aim, yaw, 3072);
+  check('... come out at the far end while still holding: gone, and no other made until let go', gone && P.bends.length === 0 && P.form === 'Through', { n: P.bends.length, form: P.form }); }
+letGo(); player.x = 500; player.z = 500;
+P.reset(); at(500, 470); press(SPACE, 0.5); keep(500); letGo();
+player.z = 503; idle(1);
+check('... let go and stepped back behind where it was cast: gone', P.bends.length === 0, P.bends);
+player.z = 500;
 P.reset(); at(500, 470); press(SPACE, 0.5, [0, -1], 0.5); keep(1000);
 { const b = P.bends[0], o = [...P.bendMove(500, 485, 0, -1, [0, 0])];
   check('slid toward you: a Stretch, a step along it covering under a fifth of one (by how far the thumb slid)', b && near(b.k, 1 / 5.5, 1e-3) && P.form.startsWith('Stretch · ') && near(o[1], -1 / 5.5, 1e-3), { b, form: P.form, o }); }

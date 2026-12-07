@@ -279,10 +279,14 @@ export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, ta
 // along the lane are squeezed toward a (folded) or drawn out (stretched), and beyond b the land gives the difference
 // back. Only the part of a move along the lane is changed, as the land under it is drawn: a step is a step where it
 // is drawn. It reaches the player, the villagers and the animals, what they throw, the fireballs and the water
-// balls; a move is never carried more than `step` m in one frame by it. It holds while the pad is held and `life` s
-// once let go (at the pace time runs at its middle), fading over its last `tail` s; it comes on over `grow` s;
+// balls; a move is never carried more than `step` m in one frame by it. It is there only while it is used, as a
+// way to travel (the owner, build 928: "only active while im using it not a second after it disappears the second I
+// come out the other end"): it holds while the pad is held; let go, it lasts while the player is in it (from `back` m
+// behind where it was cast to its far end, within its half width; at most `life` s, at the pace time runs at its
+// middle), and it is gone the moment they come out of it, at the far end or anywhere else. Coming out at the far
+// end ends it even while the pad is held, and no other is made until the pad is let go. It comes on over `grow` s;
 // `most` at once (a new one ends the last).
-export const BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, tail: 4, grow: 0.6, most: 1 };
+export const BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, back: 3, grow: 0.6, most: 1 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
 // A portal is an upright doorway: an oval TALL x its half-width high, standing on the ground under its middle with
 // SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
@@ -1121,17 +1125,31 @@ export class Powers {
     e.di = snap(from.x, x); e.dj = snap(from.z, z);
     e.x = from.x + e.di * cell; e.z = from.z + e.dj * cell;
   }
-  // The bends (see BEND): each held one follows the hand (set in update); once let go each lives its time at the
-  // pace time runs at its middle, and fades.
-  _bends(dt) {
+  // The bends (see BEND): each held one follows the hand (set in update); once let go each lasts while the player is
+  // in it (at most its life, at the pace time runs at its middle), and is gone at once when they come out of it;
+  // coming out at the far end ends it even while held.
+  _bends(dt, player) {
     const B = this.bends, last = B[B.length - 1];
     for (const b of B) {
       b.held = b === last && this._hold === 'bend';
       if (!b.held) b.life -= dt * this.timeAt((b.ax + b.bx) / 2, (b.az + b.bz) / 2).scale;
+      if (player) {
+        const where = this.bendWhere(b, player.x, player.z);
+        if (where > 0 || (!b.held && where < 0)) { b.life = 0; if (b.held) this._hold = 'bendDone'; }
+      }
       b.g = Math.min(1, (b.g || 0) + dt / BEND.grow);
-      b.on = b.g * clamp(b.life / BEND.tail, 0, 1);
+      b.on = b.life > 0 ? b.g : 0;
     }
     for (let k = B.length - 1; k >= 0; k--) if (B[k].life <= 0) B.splice(k, 1);
+  }
+  // Where (x, z) is in a bend: 0 in it, 1 come out at its far end, -1 out of it any other way (behind where it was
+  // cast, or beside it).
+  bendWhere(b, x, z) {
+    const ex = b.bx - b.ax, ez = b.bz - b.az, L = hyp(ex, ez);
+    if (L < 1) return -1;
+    const ux = ex / L, uz = ez / L, rx = x - b.ax, rz = z - b.az, t = rx * ux + rz * uz, s = Math.abs(rx * uz - rz * ux);
+    if (s >= b.w) return -1;
+    return t >= L ? 1 : t > -BEND.back ? 0 : -1;
   }
   // What the bends do to a move at (x, z): every metre of it along u (ux, uz) covers m metres (1: none; the strongest
   // bend there): one over the length a metre there is drawn (game/bendwarp.js), so that a step drawn as a metre is a
@@ -1655,6 +1673,9 @@ export class Powers {
         else if (hasDir) { this.form = 'Fast forward'; mode = 1; s = 7 * ch; }
         else { this.form = 'Slow time'; mode = 0; s = 0.45 + 0.5 * ch; }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
+      } else if (i === SPACE && this._hold === 'bendDone') {
+        // (come out at the far end of the bend while still holding: it is gone, and no other is made until let go)
+        this._clear(0); this.form = 'Through';
       } else if (i === SPACE) {
         // the Bend: a lane from where the player stood when it began to the aim. Slid toward the eye it stretches
         // (as Time's rewind is the slide toward you); held still, or slid any other way, it folds
@@ -1880,7 +1901,7 @@ export class Powers {
     // the portals open and close (none are made now: see BEND); the bends come on and fade; bolts fade fast (slowly
     // where time is slow); the mist drifts and thins away
     this._portals(dt);
-    this._bends(dt);
+    this._bends(dt, player);
     for (const bt of this._bolts) bt.age += dt / 0.3 * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter(bt => bt.age < 1);
     this.bolts.fill(0); this._bolts.forEach((bt, k) => this.bolts.set([bt.x, bt.y, bt.z, Math.max(bt.age, 0.001)], k * 4));

@@ -15,8 +15,16 @@ Hold Space with an aim: a lane runs from where the player stood to the aimed spo
   further than 1200 m off (a 300 m lane stretches four times at most). A step along it carries a tenth. The hint
   reads "Stretch · N times as far".
 
-One bend stands at a time; a new one ends the last. It lasts 40 s after the hold ends and fades over the last 4 s.
-Stopped time slows a bend's clock like everything else.
+One bend stands at a time; a new one ends the last.
+
+**Only while it is used (build 929).** The owner, on build 928: "I want the space to just bend temporarily when im
+using the bending space almost like fast travel with so its only active while im using it not a second after it
+disappears the second I come out the other end". So a bend holds while the pad is held. Let go, it lasts while the
+player is in it (from 3 m behind where it was cast to its far end, within its half width; 40 s at most, a clock that
+stopped time slows), and it is gone at once, without fading, the moment they come out of it: at the far end, out of
+a side, or back behind where it was cast. Coming out at the far end ends it even while the pad is still held; the
+hint then reads "Through", and no other bend is made until the pad is let go. (Until build 928 a bend stood 40 s
+after the hold, wherever the player went, and faded over its last 4 s.)
 
 ## How it is drawn (build 925)
 
@@ -63,7 +71,7 @@ or it would run away from the eye as the fold grows.
 ## Settings
 
 `BEND` in `src/game/powers.js`: fold 10, stretch 10, far 1200 m · wide 0.6, lane 0.35, least 4, mostW 80 · step 8 m ·
-life 40 s, tail 4 s, grow 0.6 s · most 1.
+life 40 s (the most once let go), back 3 m, grow 0.6 s · most 1.
 
 `BENDW` in `src/game/bendwarp.js`: edge 0.65 (the share of the half width it eases over), knee 6 m, run 1.5, kneeF 0.25.
 
@@ -74,8 +82,9 @@ The frame carries the lane in slots 424..431 (a.x, a.z, u.x, u.z | length, k, ha
 - `tools/tests/bendwarp.test.mjs`: the aim drawn near or far; nothing behind the cast or beside the lane; the land
   keeps its order along the lane and a metre is drawn as long as the drawing says, for folds and stretches long and
   short; a place drawn and found again.
-- `tools/tests/powers.test.mjs`: strengths and hints, a step along and across, the 8 m bound, past the aim, life and
-  fade, one at a time, the player running along a fold, reset, stopped time.
+- `tools/tests/powers.test.mjs`: strengths and hints, a step along and across, the 8 m bound, past the aim; let go it
+  holds while the player is in it and is gone the moment they come out (far end, side, behind; the far end even
+  while held); one at a time, the player running along a fold, reset, stopped time.
 - `tools/tests/bend-world.js`: pictures of a fold from behind, from inside it and from beside it, and of a stretch.
 
 The portal code is still in `powers.js` but nothing casts a portal any more.
