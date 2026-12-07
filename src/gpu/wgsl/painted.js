@@ -1401,8 +1401,13 @@ fn grassPatch(p : vec2f) -> vec3f {
       let n = textureSampleLevel(tNoise, sTri, wuv(xz, 9.0) + vec2f(0.29, 0.83), log2(max(px * 256.0 / 9.0, 1.0)));
       if (e.w < 2.0) {
         col = mix(col, vec3f(0.05, 0.045, 0.042), smoothstep(0.35, 0.72, n.g) * smoothstep(0.1, 0.6, lv) * 0.8);
-        let cr = (1.0 - smoothstep(0.0, 0.035 + px * 0.08, abs(n.r - 0.5))) * smoothstep(0.25, 0.65, lv);
-        col = mix(col, vec3f(0.025), cr * 0.75);
+        // (the cracks wander: the line through a sum of two sizes of noise, not of one, which showed as a honeycomb;
+        // and finer dark cracks between them, without the glow)
+        let n2 = textureSampleLevel(tNoise, sTri, wuv(xz, 3.7) + vec2f(0.61, 0.17), log2(max(px * 256.0 / 3.7, 1.0)));
+        let q = n.r + 0.6 * (n2.g - 0.5);
+        let cr = (1.0 - smoothstep(0.0, 0.03 + px * 0.08, abs(q - 0.5))) * smoothstep(0.25, 0.65, lv);
+        let cr2 = (1.0 - smoothstep(0.0, 0.022 + px * 0.12, abs(n2.r - 0.5))) * smoothstep(0.45, 0.85, lv);
+        col = mix(col, vec3f(0.025), max(cr * 0.75, cr2 * 0.5));
         col += vec3f(3.0, 0.85, 0.12) * cr * smoothstep(0.6, 1.0, lv) * (0.55 + 0.45 * sin(F.cam.w * 2.7 + n.b * 23.0));
       } else {
         col = mix(col, vec3f(0.09, 0.19, 0.05), smoothstep(0.42, 0.72, n.g) * smoothstep(0.1, 0.7, lv) * 0.6);

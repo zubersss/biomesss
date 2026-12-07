@@ -17,7 +17,15 @@ const cast = async (x, z, dir, ms, at = -1, shot = '') => {
   const aim = { x, y: g.map.solidAt(x, z), z };
   for (let t = 0; t <= ms; t += 33.3) {
     input.cast.heldMs = t; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); input.cast.pressed = false; await h.run(1);
-    if (at >= 0 && Math.abs(t - at) < 17) { out[shot] = { form: P.form, era: +(P.eraF[3] % 1).toFixed(2) }; await h.shot(shot); }
+    if (at >= 0 && Math.abs(t - at) < 17) {
+      out[shot] = { form: P.form, era: +(P.eraF[3] % 1).toFixed(2) };
+      // (h.shot lets the game run two frames on its own, with nothing held, which would drop the area being held from
+      // what is drawn: it is kept as it is for the picture, and taken back after)
+      const live = P.eraF[3] > 0 ? { x: P.eraF[0], z: P.eraF[1], r: P.eraF[2], what: Math.floor(P.eraF[3]), level: P.eraF[3] % 1 } : null;
+      if (live) P.eras.push(live);
+      await h.shot(shot);
+      if (live) P.eras.splice(P.eras.indexOf(live), 1);
+    }
   }
   input.cast.down = false; input.cast.released = true; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size);
 };
