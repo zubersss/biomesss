@@ -1,4 +1,4 @@
-import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP } from './common.js';
+import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP, DITHER } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
@@ -253,6 +253,7 @@ ${MARK}
 ${CLOUD_SAMPLE}
 ${FLORA}
 ${FAR_LIGHT_READ}
+${DITHER}
 // The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
 // valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
 // land's own shapes carry this and it fades out, so the near light stays as it was.
@@ -1389,6 +1390,8 @@ fn grassPatch(p : vec2f) -> vec3f {
   // the mark of the chosen power
   let mark = groundMark(xz, px);
   col = mix(col, mark.rgb, mark.a);
-  return vec4f(col, 1.0);
+  // (dithered against banding: the picture holds some six bits a channel, and haze, mist and dark water showed them as
+  // contours; picDitherHdr in common.js)
+  return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `;

@@ -5,6 +5,12 @@ export const FRAME_FLOATS = 476;
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 const CRISP = (() => { const v = QS && QS.get('cl_crisp'); return (v !== null && v !== '' && isFinite(+v) ? +v : 1).toFixed(3); })();
+// Whether the picture is dithered against banding (DITHER, below): 1 in the game; ?dither=0 turns it off, so that two
+// pictures can be compared.
+const DITHER_K = (() => { const v = QS && QS.get('dither'); return (v !== null && v !== '' && isFinite(+v) ? +v : 1) > 0 ? '1.0' : '0.0'; })();
+// The clouds' shadow map's texels a side (SHADOW_N in wgsl/clouds.js, which imports this file, so the number is written
+// again here: keep the two the same). cloudShadow keeps its reads within them.
+const SHADOW_N = 256;
 // How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
 // readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
 // it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
@@ -184,6 +190,23 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
 }
 `;
 
+// A dither against banding: a storm's grey sky, mist, haze, the undersides of clouds and dark water fall so gently
+// that the steps between the levels a picture can hold showed as contours. picDither: a number -1..1 for a pixel (px:
+// its place on the picture, @builtin(position)), most often near 0 (two numbers 0..1 from an integer hash of the
+// pixel, summed, less 1: a triangle); the same every frame, so a still picture stays the same and nothing crawls.
+// picDitherHdr: the factor for a colour about to be stored in the picture (rg11b10: six bits after the point for red
+// and green, five for blue, so a step is 1/128 to 1/64 of the value, twice that for blue): half a step to a step each
+// way at most. The last pass adds its own of one level each way (POST). (Both nothing with ?dither=0.)
+export const DITHER = /* wgsl */`
+fn picDither(px : vec2f) -> f32 {
+  let p = vec2u(max(px, vec2f(0.0)));
+  var h = p.x + (p.y << 16u);
+  h = (h ^ (h >> 16u)) * 2146121005u; h = (h ^ (h >> 15u)) * 2221713035u; h = h ^ (h >> 16u);
+  return ((f32(h & 0xffffu) + f32(h >> 16u)) / 65535.0 - 1.0) * ${DITHER_K};
+}
+fn picDitherHdr(px : vec2f) -> vec3f { return 1.0 + picDither(px) * vec3f(1.0 / 128.0, 1.0 / 128.0, 1.0 / 64.0); }
+`;
+
 // Sky colour for a view direction: a soft gradient from the place's three colours, the glow round the sun, and when
 // the sun is low a warm band along the horizon under it and the earth's cool shadow rising opposite. Shared by the
 // sky, the water and the air.
@@ -347,12 +370,41 @@ fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
   let c = cloudsBetween(world, dist);
   return col * (1.0 - c.a) + c.rgb;
 }
-// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
-fn cloudShadow(world : vec3f) -> f32 {
+// Where the sun's ray up from a point meets the floor of the band the clouds stand in, on the clouds' shadow map (uv
+// of the picture's layer 2; the map is its first SHADOW_N texels each way).
+fn cloudShadowUV(world : vec3f) -> vec2f {
   let sd = F.sunDir.xyz;
   let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
-  let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
-  let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
+  return (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+}
+// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
+// (Read smoothly: a cubic B-spline from four reads over the map's 90 m texels, as the sky reads the clouds' picture,
+// skyPicSmooth. One plain read drew each shadow's rim in straight facets, a checker of diamonds on the land seen from
+// the air. A broad shadow is as dark as before and stands where it stood. Each read is kept within the map's own
+// texels, so a rim at its edge does not take in the cleared layer beyond it; past its edge the sky is clear, over the
+// same texel as one plain read faded it.)
+fn cloudShadow(world : vec3f) -> f32 {
+  let far = smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz));
+  if (far >= 1.0) { return 1.0; }
+  let size = vec2f(textureDimensions(tSkyPic).xy);
+  let x = cloudShadowUV(world) * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let lo = 0.5 / size; let hi = (${SHADOW_N}.0 - 0.5) / size;
+  let a = clamp((i + w1 / g0 - 0.5) / size, lo, hi); let b = clamp((i + 1.5 + w3 / g1) / size, lo, hi);
+  let s = (textureSampleLevel(tSkyPic, sSkyPic, a, 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), 2, 0.0).r * g1.x) * g0.y
+        + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, 2, 0.0).r * g1.x) * g1.y;
+  // (how far past the middle of the map's edge texels, in texels: 0 inside, 1 a texel out)
+  let past = max(max(-x.x, x.x - ${SHADOW_N - 1}.0), max(-x.y, x.y - ${SHADOW_N - 1}.0));
+  return mix(mix(s, 1.0, clamp(past, 0.0, 1.0)), 1.0, far);
+}
+// The same from one plain read, for what is lit corner by corner (the trees, people and the figure, in airBetween):
+// their corners are metres apart, finer than the map's texels, and four reads at every corner of every tree would cost
+// more than the smoothness could show.
+fn cloudShadowQuick(world : vec3f) -> f32 {
+  let s = textureSampleLevel(tSkyPic, sSkyPic, cloudShadowUV(world), 2, 0.0).r;
   return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
 }
 // The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
@@ -368,7 +420,7 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   var col = col0;
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
-  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
+  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadowQuick(world)); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
