@@ -420,7 +420,7 @@ press(TIME, M14, [1, 0]); keep(1000);
 letGo(); check('... let go, it eases back too', pulses().some(b => b.kind === 16 && b.mode === 1), pulses()); idle(40);
 r = hold(TIME, M14, 1000, [0, 1], 0.5); check('time sent away, half way: fast forward at four and a half times the pace', r.form === 'Fast forward' && r.b.mode === 1 && near(r.b.s, 3.5, 0.05), r);
 idle(40);
-press(TIME, M14, [0, -1], 0.5); keep(1500);
+press(TIME, M14, [0, -1], 0.5); keep(900);      // (within its first second: held on longer it speeds up, see RUSH)
 { const b = B(0), t = P.timeAt(500, 470); check('time slid toward the eye: rewind, drawn back with 0.2 + 0.8 x how far it slid', P.form.startsWith('Rewind') && b.kind === 16 && b.mode === 2 && near(b.s, 0.6, 0.01) && near(t.rewind, b.s, 0.001) && t.scale === 1, { b, t }); }
 letGo(); check('... let go, it eases off over half a second (no pop over a wide area), and nothing lingers after', pulses().some(b => b.kind === 16 && b.mode === 2), pulses());
 idle(24); check('... (gone)', !pulses().some(b => b.kind === 16), pulses());
@@ -765,31 +765,23 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   check('... double tapped and let go at once: a ball there at once, drifting off', hq === 'Ball lightning' && P.orb.on && !P.orb.held, { hq, on: P.orb.on });
   P.reset(); P.windAt = () => [0, 0]; }
 
-// ---- time made more (the owner on build 933: "if I keep holding forward it goes even faster and it shows what it
-// would look like in the future and same for the past and actually show that even after the time ability is gone
-// wherever was the circle was ... the future should be more doom and bombs")
-{ const { RUSH, ERA } = await import('../../src/game/powers.js');
+// ---- time made more (the owner on build 933: "if I keep holding forward it goes even faster"; on build 946: "get rid
+// of the future and past look though just make it speed or reverse things")
+{ const { RUSH } = await import('../../src/game/powers.js');
   P.setMap(flat); P.reset(); at(500, 470);
   const A50 = WHOLE * Math.log(50 / 4) / Math.log(1500 / 4);
   press(TIME, A50, [1, 0]); keep(1000); const s1 = B(0).s;
-  let bombs = 0, fires = 0, s5 = 0, lv5 = 0;
-  for (let t = 0; t < 8000; t += 33.3) { input.cast.heldMs += 33.3; step(); bombs += P.thunder.length; if (pulses().some(b => b.kind === 2)) fires++; if (Math.abs(t - 4000) < 17) { s5 = B(0).s; lv5 = P.eraF[3] % 1; } }
-  const b = B(0), live = Array.from(P.eraF.slice(0, 4));
+  let s5 = 0, booms = 0, fires = 0;
+  for (let t = 0; t < 8000; t += 33.3) { input.cast.heldMs += 33.3; step(); booms += P.thunder.length; if (pulses().some(b => b.kind === 2)) fires++; if (Math.abs(t - 4000) < 17) s5 = B(0).s; }
+  const b = B(0);
   check('fast forward held on keeps speeding up: 8 times at first, then doubling, to ' + RUSH.most + ' times (the simulation itself at most ' + RUSH.sim + ')',
     s1 < 8 && s5 > 30 && b.s + 1 === RUSH.most && P.form === 'Fast forward ×512' && near(P.timeAt(500, 470).scale, RUSH.sim, 1e-6), { s1, s5, s: b.s, form: P.form });
-  check('... the area comes to look like the future, ever more (shown as it is held)', live[0] === 500 && live[2] > 49 && Math.floor(live[3]) === 1 && live[3] % 1 > 0.99 && lv5 > 0.3 && lv5 < 0.8, { live, lv5 });
-  check('... and far enough ahead bombs fall in it: flame, booms', bombs >= 4 && fires >= 4, { bombs, fires });
+  check('... and only that: no bombs, no flames, nothing kept of it', booms === 0 && fires === 0 && P.eras === undefined && P.eraF === undefined, { booms, fires });
   letGo(); idle(60);
-  const e = P.eras[0], kept = Array.from(P.eraF.slice(0, 4));
-  check('let go, the area keeps the future\'s look where the circle was (and time runs as usual again)', P.eras.length === 1 && e.what === 1 && e.level > 0.99 && near(e.r, 50, 0.5) && kept[0] === 500 && Math.floor(kept[3]) === 1 && !pulses().some(b => b.kind === 16), { eras: P.eras, kept });
-  idle(30 * 60); check('... still there a minute on', P.eras.length === 1 && P.eraF[3] > 1.9, Array.from(P.eraF.slice(0, 4)));
-  press(TIME, A50, [0, -1]); keep(2000); const undone = P.eras.length ? P.eras[0].level : 0;
-  check('a rewind held over it takes it back toward now', undone < 0.8 && undone > 0, { undone });
-  keep(6000); letGo(); idle(30);
-  check('... and held on, past now into the past: the area keeps the past\'s look', P.eras.length === 1 && P.eras[0].what === 2 && P.eras[0].level > 0.3 && Math.floor(P.eraF[3]) === 2, { eras: P.eras });
-  P.reset(); check('reset clears what was kept', P.eras.length === 0 && P.eraF.every(v => v === 0), P.eras.length);
-  P.reset(); press(TIME, A50, [1, 0]); keep(600); letGo(); idle(5);
-  check('a short fast forward keeps nothing', P.eras.length === 0, P.eras);
+  check('let go, time runs as usual again', !pulses().some(q => q.kind === 16) && near(P.timeAt(500, 470).scale, 1, 1e-6), pulses().map(q => q.kind));
+  press(TIME, A50, [0, -1]); keep(1000); const r1 = B(0).s, f1 = P.form;
+  keep(5000); const r6 = B(0).s, f6 = P.form, tm = P.timeAt(500, 470);
+  check('a rewind held on goes back ever faster too (to ' + RUSH.back + ' times as fast as at first)', f1 === 'Rewind' && r1 <= 1 && r6 > 8 && r6 <= RUSH.back && /^Rewind ×(16|8)$/.test(f6) && tm.rewind === 1 && tm.back > 8, { r1, r6, f1, f6, back: tm.back });
   P.reset(); }
 
 console.log('sizes along the slider:', [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1].map(a => a + ': ' + sizeLabel(a)).join('  '));

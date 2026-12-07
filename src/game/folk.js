@@ -1011,7 +1011,7 @@ export class Folk {
     if (a >= 0) { const iceH = d[a + 2]; if (iceH > 0.03 && iceH > (h.iceWas || 0) + 0.0004) h.ice = Math.min(1, h.ice + dt * 1.5); h.iceWas = iceH; }
     // time turned back over it: it stands again
     const tm = ctx.powers.timeAt(h.x, h.z);
-    if (tm.rewind > 0.05) { h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4); h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4); h.char = Math.min(h.char, h.burnt); }
+    if (tm.rewind > 0.05) { const k = Math.max(tm.rewind, tm.back || 0) * dt * 0.4; h.damage = Math.max(0, h.damage - k); h.burnt = Math.max(0, h.burnt - k); h.char = Math.min(h.char, h.burnt); }
     // what befalls a house frightens its village, and angers it when it holds the player to blame
     // (a fire is the player's only if the village already held them to blame when it caught: one that started
     // before anyone knew does not become theirs as it goes on burning)

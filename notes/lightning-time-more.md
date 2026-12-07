@@ -1,4 +1,4 @@
-# Lightning and time made more (build 937)
+# Lightning and time made more (build 937; time put back to speed alone in build 947)
 
 The owner, on build 933: "make some the lightning branch out onto the highest things and by its self like natural
 lightning before it comes down also add lightning ball that floats doesnt kill but stuns and electries everything near
@@ -29,19 +29,17 @@ the circle was at least and the future should be more doom and bombs less tech".
 The drawing (`src/gpu/wgsl/streaks.js`) has 58 instances now: eight bolts of six ribbons, the old portal rims, and the
 ball's core, glow, arc and crackle. The frame's uniforms grew by `bolts2`, `boltx`, `orb` (slots 476..595).
 
-## Time (`RUSH`, `ERA`)
+## Time (`RUSH`)
 
 - **Held on, ever faster**: fast forward runs as before for its first second (up to 8 times), then doubles every
   1.2 s, to 512 times; the line under the aim says how fast ('Fast forward ×64'). The simulation itself runs at most
   12 times as fast (its steps would be too long to hold together beyond that); the world's clock at most 24.
-- **Shows what it comes to**: the area comes to look like the future, ever more as it is held (all of it 8 s in): the
-  colour drained to ash and soot, then a smoky red-brown cast; on the ground soot, cracks, and far ahead embers glowing
-  in them; over a wide area the sky goes to red-brown smoke. From 0.35 of the way on, **bombs** fall in it (within
-  120 m of the aim), one every second or so, more often further ahead: a burst of flame, a crater, a ring of force, a
-  boom. A rewind held on goes back the same way into the past: the wild land before anyone, deeper and greener, in a
-  warm light, moss over the ground.
-- **Kept after**: let go, the area keeps the look of what it came to (`Powers.eras`, six at most), until the game is
-  reset. A rewind held over one ahead takes it back toward now and past it, into the past; fast forward the other way.
+- **The rewind too** (build 947): held on past its first second it goes back faster, doubling every 1.2 s, to 16
+  times as fast as at first ('Rewind ×8'): the land, the water, the snow, houses mended, all drawn back sooner.
+- Build 937 also showed what the area came to (a doom ahead, with bombs falling, and a wild past) and kept that look
+  after the thumb was lifted. The owner on build 946: "get rid of the future and past look though just make it speed
+  or reverse things": gone in build 947 (`ERA`, `Powers.eras`, the bombs, the frame's `eras` slots, the looks in
+  `timeTint`, the painted ground and the sky).
 
 Tests: `tools/tests/powers.test.mjs` (lightning, more; time made more), `tools/tests/folk-blame.test.mjs` (ball
-lightning stuns, never hurts). Pictures: `tools/tests/lightning-views.js`, `tools/tests/time-views.js`.
+lightning stuns, never hurts). Pictures: `tools/tests/lightning-views.js`.

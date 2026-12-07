@@ -321,7 +321,7 @@ fn timeAt(q : vec2f) -> vec2f {
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
     else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + min(b.d.z, ${RUSH.sim - 1}.0) * f); }   // hurried (held on, further than the steps can follow: powers.js RUSH)
-    else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
+    else { o.y = max(o.y, min(b.d.z, ${RUSH.back}.0) * f); }                    // rewound (held on, faster: powers.js RUSH)
   }
   return o;
 }

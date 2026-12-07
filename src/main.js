@@ -116,7 +116,7 @@ powers.waterAt = (x, z) => {
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
 let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
-const fx = { bolts: powers.bolts, bolts2: powers.bolts2, boltx: powers.boltx, orb: powers.orbF, eras: powers.eraF, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
+const fx = { bolts: powers.bolts, bolts2: powers.bolts2, boltx: powers.boltx, orb: powers.orbF, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 let portalWait = 0;           // a moment after passing through a doorway of space before it can take the player again
 // The player's side of each doorway (m in front of it; NaN: not known yet), and of the camera's eye; the doorways'
 // count when they were taken. camVia: the doorway the player has gone through while the camera, behind them, has not
@@ -639,7 +639,7 @@ function frame(t, interval) {
   portalPassage(dt);
   // what the newer powers show: bolts, mist (and the height of its floors: the ground, or as high as the lift has
   // carried it), a bolt's flash, the holes of space; and what is heard of them
-  fx.bolts = powers.bolts; fx.bolts2 = powers.bolts2; fx.boltx = powers.boltx; fx.orb = powers.orbF; fx.eras = powers.eraF; fx.fogs = powers.fogs; fx.flash = powers.flash;
+  fx.bolts = powers.bolts; fx.bolts2 = powers.bolts2; fx.boltx = powers.boltx; fx.orb = powers.orbF; fx.fogs = powers.fogs; fx.flash = powers.flash;
   world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals; world.bends = powers.bends;
   const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
   for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }

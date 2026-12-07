@@ -283,25 +283,15 @@ export const VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
 // its flash lights the land.
 export const ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
 // TIME MADE MORE (the owner on build 933: "make time more over powered make it so if I keep holding forward it goes
-// even faster and it shows what it would look like in the future and same for the past and actually show that even
-// after the time ability is gone wherever was the circle was at least and the future should be more doom and bombs
-// less tech").
+// even faster").
 // RUSH: Fast forward held on keeps speeding up: as before for its first `after` s (up to 8 times the usual pace),
 // then doubling every `double` s, to `most` times. The simulation runs at most `sim` times as fast (its steps would
 // be too long to hold together beyond that), the world's one clock (the sway, the waves, the weather) at most `sky`
-// times; what lies beyond is the look: the area comes to look like what it is coming to, ever more as the thumb is
-// held on (its ERA, below: all of it `full` s in). A rewind held on goes back the same way, into the past.
-// Far enough ahead, bombs fall in the area: one every `bomb` s or so (more often further ahead), from `bombsFrom` of
-// the way on, within `bombR` m of the aim: a burst of flame, a crater, a ring of force, a boom.
-export const RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, full: 8, bombsFrom: 0.35, bomb: 0.9, bombR: 120 };
-// ERA: where time was run far ahead or far back, the land keeps the look of what it came to after the power is gone
-// (Powers.eras: x, z, radius, what (1 ahead, 2 back), how far 0..1), `most` of them (one more ends the oldest; one
-// over much the same circle is that one, taken further, or back the other way). Ahead is a war's doom: ash and soot,
-// craters, embers in the cracks, a sky of red-brown smoke. Back is the wild land before anyone: deeper green, a warm
-// golden light. A rewind held over one ahead takes it back toward now (`undo` of it a second), and fast forward one
-// back. `least`: how far it must have come to be kept.
-export const ERA = { most: 6, undo: 0.35, least: 0.05 };
-const RUSH_LABEL = [8, 16, 32, 64, 128, 256, 512].map(v => ['Fast forward ×' + v, 'Rewind ×' + v]);
+// times. A rewind held on goes back faster the same way: doubling every `double` s after `after`, to `back` times as
+// fast as at first. (Build 937 also showed what the area came to, a doom ahead and a wild past, and kept it after;
+// the owner on build 946: "get rid of the future and past look though just make it speed or reverse things".)
+export const RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 16 };
+const RUSH_LABEL = v => '×' + Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2)))));
 const GIANT_HOW = 'giant', QUIET = 'quiet';     // (how a bolt is struck: see _strike)
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
 const DRAWN = 40;                                // a bolt is drawn to a gather being held this near, m
@@ -452,10 +442,8 @@ export class Powers {
     // x, y, z, how bright 0..1 | the arc's x, y, z, how bright 0..1
     this.orb = { on: false, x: 0, y: 0, z: 0, age: 0, vx: 0, vz: 0, held: false, seed: 0, arcT: 0, ax: 0, ay: 0, az: 0, arcK: 1, near: null, nearAt: { x: 0, y: 0, z: 0 } };
     this.orbF = new Float32Array(8);
-    // time run far ahead or back (see RUSH, ERA): the areas that keep its look; as drawn (eight: the one being held,
-    // then the kept ones, newest first: x, z, radius, what + how far (0.999 at most)); how long fast forward and the
-    // rewind have been held on (s), the last one's speed, how far it has come 0..1; the next bomb (s)
-    this.eras = []; this.eraF = new Float32Array(32); this._ffT = 0; this._rwT = 0; this._rush = 1; this._eraNow = 0; this._bombT = 0;
+    // how long fast forward and the rewind have been held on (s; see RUSH)
+    this._ffT = 0; this._rwT = 0;
     this.thunder = [];                        // bolts that struck this frame (the game plays thunder for them): { x, z, power }
     // puffs of mist (x, z, radius, how thick 0..1; 0: none) and how high each has been lifted off the ground (m)
     this.fogs = new Float32Array(FOG.most * 4); this.fogRise = new Float32Array(FOG.most); this._fogs = [];
@@ -512,7 +500,6 @@ export class Powers {
     this.hole.x -= dx; this.hole.z -= dz; this.watch.x -= dx; this.watch.z -= dz;
     for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; this.bolts2[i * 4] -= dx; this.bolts2[i * 4 + 2] -= dz; }
     for (const bt of this._bolts) { bt.s[0] -= dx; bt.s[2] -= dz; bt.s[4] -= dx; bt.s[6] -= dz; }
-    for (const e of this.eras) { e.x -= dx; e.z -= dz; }
     { const o = this.orb; o.x -= dx; o.z -= dz; o.ax -= dx; o.az -= dz; if (o.near) o.near = null; if (this._volley) { this._volley.x -= dx; this._volley.z -= dz; } }
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
@@ -530,7 +517,7 @@ export class Powers {
   }
   reset() {
     this.b.fill(0); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
-    this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0; this._volley = null; this.orb.on = false; this.orb.near = null; this.eras.length = 0; this.eraF.fill(0); this._ffT = this._rwT = 0; this._rush = 1; this._eraNow = 0;
+    this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0; this._volley = null; this.orb.on = false; this.orb.near = null; this._ffT = this._rwT = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
@@ -625,7 +612,8 @@ export class Powers {
       else scale *= 1 - s * f;
     }
     // (one object, written afresh on each call: no garbage per frame; read it before the next call)
-    const t = this._time || (this._time = { scale: 1, rewind: 0 }); t.scale = scale; t.rewind = Math.min(1, rewind);
+    // (back: how fast it goes back, past 1 for a rewind held on: see RUSH)
+    const t = this._time || (this._time = { scale: 1, rewind: 0, back: 0 }); t.scale = scale; t.rewind = Math.min(1, rewind); t.back = Math.min(RUSH.back, rewind);
     return t;
   }
   // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
@@ -695,14 +683,6 @@ export class Powers {
       // (the sky takes the look of the one that holds the eye most, as strongly as the ground inside it is tinted)
       const shown = timeShown(s, mode, b[o + 2], b[o + 11]) * f;
       if (shown > most) { most = shown; look = (mode === 3 ? 4 : mode + 1) + Math.min(0.999, shown); }
-    }
-    // (an area run far ahead or back, held or kept, over a wide enough area: its sky, 5 the doom ahead, 6 the wild
-    // land back, as strongly as it has come; it wins over the plain look)
-    const E = this.eraF;
-    for (let k = 0; k < 8; k++) {
-      const o = k * 4; if (E[o + 3] <= 0) continue;
-      const f = areaOf(hyp(x - E[o], z - E[o + 1]), E[o + 2]) * smoothstep(WIDE_CLOCK[0], WIDE_CLOCK[1], E[o + 2]), lv = (E[o + 3] % 1) * f;
-      if (lv > 0.05 && lv + 1 > most) { most = lv + 1; look = (E[o + 3] < 2 ? 5 : 6) + Math.min(0.999, lv); }
     }
     // (a stop and a rewind over the same spot: the rewind wins, never faster backward than its own -1.5)
     this.clock.pace = clamp(Math.min(scale, RUSH.sky) * (1 - rewind) - 1.5 * rewind, -1.5, RUSH.sky); this.clock.look = look;
@@ -825,62 +805,6 @@ export class Powers {
     o.near = null;
     F[0] = o.x; F[1] = o.y; F[2] = o.z; F[3] = Math.max(fade, 0.001);
     F[4] = o.ax; F[5] = o.ay; F[6] = o.az; F[7] = o.arcK < 1 ? (1 - o.arcK) * fade : 0;
-  }
-  // Fast forward or a rewind held on (see RUSH, ERA): how far the area has come (heldS: how long it has been held on;
-  // s: the brush's strength, the speed less one), named under the aim with its speed; the kept areas of the other
-  // way under it are taken back toward now; far enough ahead, bombs fall.
-  _eraHeld(x, z, R, mode, heldS, s, dt) {
-    const ahead = mode === 1, lv = smoothstep(RUSH.after * 0.5, RUSH.full, heldS);
-    this._eraNow = lv; this._rush = ahead ? 1 + s : 1 + 7 * Math.max(0, heldS - RUSH.after);
-    const sp = Math.min(RUSH.most, ahead ? 1 + s : 8 * Math.pow(2, Math.max(0, heldS - RUSH.after) / RUSH.double));
-    if (heldS > RUSH.after) this.form = RUSH_LABEL[clamp(Math.round(Math.log2(Math.max(sp, 8))) - 3, 0, 6)][ahead ? 0 : 1];
-    for (const e of this.eras) {
-      if (e.what === mode) continue;
-      const f = areaOf(hyp(e.x - x, e.z - z), Math.max(R, e.r));
-      if (f > 0) e.level -= dt * ERA.undo * f;
-    }
-    for (let k = this.eras.length - 1; k >= 0; k--) if (this.eras[k].level <= 0) this.eras.splice(k, 1);
-    if (ahead && lv >= RUSH.bombsFrom) {
-      this._bombT -= dt;
-      if (this._bombT <= 0) {
-        const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * Math.min(R, RUSH.bombR);
-        this._bomb(x + Math.cos(a) * d, z + Math.sin(a) * d);
-        this._bombT = RUSH.bomb * (0.4 + 1.2 * rnd()) * (1.6 - lv);
-      }
-    }
-  }
-  // A bomb of the doom ahead: a burst of flame, a crater pressed in, a ring of force, a boom
-  _bomb(x, z) {
-    const y = this._height(x, z);
-    this._pulse(0.5, x, z, 7, 2, 0, 0, 9000, 0, y, 1);
-    this._pulse(0.4, x, z, 5, 4, 0, 0, 5.5, 1, y, 0);
-    this._pulse(30 / RING_SPEED + 0.25, x, z, 30, 15, 0, 0, 0.6, 0, y, 0, undefined, undefined, RING_SPEED);
-    this.flash = Math.max(this.flash, 0.35);
-    this.thunder.push({ x, z, power: 0.8, roll: 1.6 });
-  }
-  // The area keeps the look of what it came to (see ERA)
-  _keepEra(x, z, r, what, level) {
-    for (const e of this.eras) {
-      if (hyp(e.x - x, e.z - z) < 0.5 * Math.max(e.r, r) && r < 2 * e.r && e.r < 2 * r) {
-        if (e.what === what) e.level = Math.max(e.level, level);
-        else { e.level -= level; if (e.level < 0) { e.what = what; e.level = -e.level; } }
-        e.x = x; e.z = z; e.r = r;
-        if (e.level < ERA.least) this.eras.splice(this.eras.indexOf(e), 1);
-        return;
-      }
-    }
-    if (this.eras.length >= ERA.most) this.eras.shift();
-    this.eras.push({ x, z, r, what, level });
-  }
-  // As drawn: the one being held first, then the kept ones, newest first
-  _erasOut() {
-    const F = this.eraF; F.fill(0); let n = 0;
-    const b = this.b;
-    if (this.active === TIME && this._eraNow > 0.001 && b[3] === 16 && b[6] > 0) {
-      const what = Math.round(b[7]) === 2 ? 2 : 1;
-      F[0] = b[0]; F[1] = b[1]; F[2] = b[2]; F[3] = what + Math.min(0.999, this._eraNow); n = 1;
-    }
-    for (let k = this.eras.length - 1; k >= 0 && n < 8; k--, n++) { const e = this.eras[k], o = n * 4; F[o] = e.x; F[o + 1] = e.z; F[o + 2] = e.r; F[o + 3] = e.what + Math.min(0.999, Math.max(e.level, 0.001)); }
   }
   // A volley coming down (see VOLLEY): its next bolts, at random over its area
   _volleyStep(dt, mapSize) {
@@ -1676,7 +1600,7 @@ export class Powers {
       // does not light a flame first, nor one for a gravity field slam the ground)
       if (dbl > 0) for (const p of this.pulses) if (p.t > 0 && p.no > this._tapNo && p.no <= this._tapEnd) { p.t = 0; p.tag = ''; this._clear(p.slot); }
       if (dbl > 0) this._volley = null;
-      this._ffT = this._rwT = 0; this._eraNow = 0; this._rush = 1; this._bombT = RUSH.bomb;
+      this._ffT = this._rwT = 0;
       this._holed = false; this._ball = null; this._wbOut = null; this._dirSeen = false; this._sending = false; this._sendCh = 0;
     }
     // (held still for SEND_MS and then slid: the 'send' ability takes over from the power's own self, with the
@@ -1938,11 +1862,17 @@ export class Powers {
         // (held on, fast forward and the rewind go further: see RUSH)
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         let mode, s;
-        if (back) { this.form = 'Rewind'; mode = 2; s = 0.2 + 0.8 * ch; this._rwT += dt; this._ffT = 0; }
-        else if (hasDir) { this.form = 'Fast forward'; mode = 1; this._ffT += dt; this._rwT = 0; s = Math.min(RUSH.most, (1 + 7 * ch) * Math.pow(2, Math.max(0, this._ffT - RUSH.after) / RUSH.double)) - 1; }
+        if (back) {
+          this._rwT += dt; this._ffT = 0; mode = 2;
+          const m = Math.min(RUSH.back, Math.pow(2, Math.max(0, this._rwT - RUSH.after) / RUSH.double)); s = (0.2 + 0.8 * ch) * m;
+          this.form = m >= 1.5 ? 'Rewind ' + RUSH_LABEL(m) : 'Rewind';
+        } else if (hasDir) {
+          this._ffT += dt; this._rwT = 0; mode = 1;
+          s = Math.min(RUSH.most, (1 + 7 * ch) * Math.pow(2, Math.max(0, this._ffT - RUSH.after) / RUSH.double)) - 1;
+          this.form = this._ffT > RUSH.after ? 'Fast forward ' + RUSH_LABEL(Math.max(8, 1 + s)) : 'Fast forward';
+        }
         else { this.form = 'Slow time'; mode = 0; s = 0.45 + 0.5 * ch; this._ffT = this._rwT = 0; }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
-        if (mode > 0) this._eraHeld(mx, mz, R, mode, mode === 1 ? this._ffT : this._rwT, s, dt);
       } else if (i === SPACE && this._hold === 'bendDone') {
         // (come out at the far end of the bend while still holding: it is gone, and no other is made until let go)
         this._clear(0); this.form = 'Through';
@@ -2104,12 +2034,6 @@ export class Powers {
       } else if (i === WATER && this.form === 'Rain' && this.charge > 0.15) {
         // a rain let go does not stop dead: it eases off over three seconds
         this._pulse(3.0, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
-      } else if (i === TIME && this._eraNow >= ERA.least && (this.form.startsWith('Fast forward') || this.form.startsWith('Rewind'))) {
-        // run far ahead or back: the area keeps the look of what it came to (see ERA), and comes back to the usual pace
-        // over a second, or eases off its rewind
-        const ahead = this.form.startsWith('Fast'); this._keepEra(mx, mz, R, ahead ? 1 : 2, this._eraNow);
-        if (ahead) this._pulse(1.0, mx, mz, R, 16, 0, 0, 7 * this.charge, 1, ay, 0.25 + 0.75 * this.charge);
-        else this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       } else if (i === TIME && (this.form === 'Slow time' || this.form.startsWith('Fast forward'))) {
         // slow or fast time let go comes back to the usual pace over a second
         const slow = this.form === 'Slow time', s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;     // (from as fast as at first)
@@ -2209,8 +2133,6 @@ export class Powers {
     this._bends(dt, player);
     this._volleyStep(dt, mapSize);
     this._orbStep(dt);
-    if (this.active !== TIME || !c.down) this._eraNow = 0;
-    this._erasOut();
     for (const bt of this._bolts) bt.age += dt / BOLT.life * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter(bt => bt.age < 1);
     // (the newest first: the first four light the land and the clouds)
