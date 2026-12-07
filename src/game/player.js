@@ -2,6 +2,7 @@
 // It does not own the world: each frame it is told what is under and around it (the "surroundings",
 // read back from the GPU fields a frame or two ago) and answers with where it now stands.
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
+const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
 
@@ -64,6 +65,13 @@ export class Player {
   //   shockX, shockZ   the push of a ring of force running past: which way, by how hard (about 0..1; 0 if none)
   //   heightAt(x, z)   the solid surface anywhere (for flying: the ground under where the flight has just taken them)
   //   top     the highest a flyer may go, m
+  //   bends   what bends space here (the powers: Powers.bendMove), or none
+  // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
+  _move(around, dt) {
+    let mx = this.vx * dt, mz = this.vz * dt;
+    if (around.bends) { const o = around.bends.bendMove(this.x, this.z, mx, mz, MV); mx = o[0]; mz = o[1]; }
+    this.x += mx; this.y += this.vy * dt; this.z += mz;
+  }
   update(dt, input, camYaw, around, camPitch = 0) {
     // (the fly button: take off; in flight, fast flight; in fast flight, land)
     if (input.flyPressed) { if (!this.flying) this.takeOff(); else if (!this.fast) this.fast = true; else this.stopFlying(); }
@@ -131,7 +139,7 @@ export class Player {
     }
     this.vy = clamp(this.vy, -55, 40);
 
-    this.x += this.vx * dt; this.y += this.vy * dt; this.z += this.vz * dt;
+    this._move(around, dt);
     this.landed = 0;
     const floor = around.solid;
     if (this.y <= floor) {
@@ -190,7 +198,7 @@ export class Player {
     const vh = 150 * fast, vv = 120 * Math.sqrt(fast);
     this.vx = clamp(this.vx, -vh, vh); this.vy = clamp(this.vy, -vv, vv); this.vz = clamp(this.vz, -vh, vh);
 
-    this.x += this.vx * dt; this.y += this.vy * dt; this.z += this.vz * dt;
+    this._move(around, dt);
     // skim the ground: what would take the flyer into it is taken off, so a slope flown into is slid up or along
     const solid = around.heightAt ? around.heightAt(this.x, this.z) : around.solid, floor = solid + FLY.low;
     if (this.y < floor) {

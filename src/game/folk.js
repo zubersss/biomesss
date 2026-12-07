@@ -66,6 +66,7 @@ import { planErrand, ALT, REACH } from './errands.js';
 import { FIRE, WATER, GRAVITY, ICE, BANK, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
+const BM = [0, 0];                    // (a move through the Space power's bends: one array, rewritten)
 import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -354,6 +355,7 @@ export class Folk {
     this.hits.length = 0; this.news.length = 0;
     if (!this.enabled) return;
     const { player, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
+    this._pw = ctx.powers;                                 // (the bends of space carry every move made here: _go)
     // the world as it was again (the menu's reset): everything is put back
     if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
@@ -1024,6 +1026,13 @@ export class Folk {
   }
 
   // ---- a creature
+  // A move (mx, mz) of a creature or a thrown thing, as the Space power's bends carry it (Powers.bendMove): through a
+  // fold a deer runs ten strides in one, an arrow crosses a stretch at a crawl.
+  _go(o, mx, mz) {
+    const p = this._pw;
+    if (p && p.bends && p.bends.length) { p.bendMove(o.x, o.z, mx, mz, BM); mx = BM[0]; mz = BM[1]; }
+    o.x += mx; o.z += mz;
+  }
   _creature(c, dt0, ctx) {
     const { player, powers, sim } = ctx, K = c.K, map = this.map;
     // time where it is: slow, fast, stopped (stopped: nothing about it moves, not even its fall)
@@ -1103,7 +1112,7 @@ export class Folk {
       const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
       c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt; c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
       if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (fx - c.vx) * cr * dt; c.vz += (fz - c.vz) * cr * dt; }
-      c.x += c.vx * dt; c.z += c.vz * dt;
+      this._go(c, c.vx * dt, c.vz * dt);
       // inside a cleft's walls and short of its closed ends, BEFORE it is set on the ground at its new place: at its
       // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim
       if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }
@@ -1234,7 +1243,7 @@ export class Folk {
     c.vy += (-G * f.g + f.py) * dt; c.vy *= Math.exp(-dt * 0.15);
     // (no higher than 45 m over the land: the lift's own ceiling is lower)
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
-    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    this._go(c, c.vx * dt, c.vz * dt); c.y += c.vy * dt;
     c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
@@ -1309,7 +1318,7 @@ export class Folk {
       flap = 1; flare = -1 + smoothstep(2, 10, above);
       if (above > 10) c.bmode = 'fly';
     }
-    c.x += c.vx * dt; c.y += c.vy * dt; c.z += c.vz * dt;
+    this._go(c, c.vx * dt, c.vz * dt); c.y += c.vy * dt;
     if (c.bmode === 'ground') c.y = this.map.solidAt(c.x, c.z);
     else c.y = Math.max(this.map.solidAt(c.x, c.z) + (c.bmode === 'fly' ? 3 : 0), c.y);
     const sp = hyp(c.vx, c.vz); if (sp > 0.5 && c.bmode !== 'ground') c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 4));
@@ -1789,7 +1798,7 @@ export class Folk {
     const drag = s.kind === 0 || s.kind === 3 ? 0.18 : s.kind === 1 ? 0.08 : 0.04;
     const ox = s.x, oy = s.y, oz = s.z;
     s.vx += (wx - s.vx) * drag * dt; s.vz += (wz - s.vz) * drag * dt; s.vy += (-G + wpy) * dt;
-    s.x += s.vx * dt; s.y += s.vy * dt; s.z += s.vz * dt;
+    this._go(s, s.vx * dt, s.vz * dt); s.y += s.vy * dt;
     // the player: nearest approach of this step to their body (a stick from the knees to the head)
     const bx = player.x, bz = player.z, by0 = player.y + 0.3, by1 = player.y + 1.7;
     const sx = s.x - ox, sy = s.y - oy, sz = s.z - oz, L2 = sx * sx + sy * sy + sz * sz || 1e-6;

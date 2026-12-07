@@ -91,12 +91,14 @@ export class Cuts {
     const fu = this.facesU.data;
     fu[2] = 1.5; fu.set([1.0, 0.835, 0.416, 1], 4); fu.set([0.91, 0.94, 1.0, 1], 8);
     const lF = layout(device, 'cut faces', [L.buf(0, 'vf', true), L.buf(1, 'v', true), L.ubo(2, 'vf'), L.tex(3, 'vf', U), L.tex(4, 'vf', U),
-      L.tex(5, 'f', U), L.tex(6, 'f', U), L.tex(7, 'f', U), L.tex(8, 'f', U), L.tex(9, 'f', U), L.tex(10, 'f', U)]);
+      L.tex(5, 'vf', U), L.tex(6, 'f', U), L.tex(7, 'f', U), L.tex(8, 'f', U), L.tex(9, 'f', U), L.tex(10, 'f', U)]);
     this.bgF = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgF.push(bindGroup(device, `cut faces ${k}.${c}`, lF,
       [this.recBuf, this.pieceBuf, this.facesU, sim.viewAt('H', c, k), sim.viewAt('D', c, k), sim.viewAt('L', c, k), sim.viewAt('V', c, k),
         sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('E', c, k), sim.tGround.view]));
     const e = this.engine;
+    // (the loose layers, binding 5, are read by the vertex stage too: a narrow slot fills with the sand or snow on its
+    // lips. Until build 920 they were the fragment stage's only, and every lines' form was refused, on every GPU)
     // (a phone's driver can refuse a pipeline every other GPU builds: build 763 on the owner's Adreno 740 failed on 'cut
     // lids' with VK_ERROR_UNKNOWN. A refused face pipeline is left out, not fatal: the cuts still carve the ground. Which
     // one, and whether its vertex or its fragment stage alone is refused, goes to engine.gpuNotes, shown to the player)

@@ -103,6 +103,12 @@ fn highLayers(r : ptr<function, Ray>) {
 // few frames, not thirty. Cloud lit by lightning (layer 1 .z, from the march) follows
 // the march faster, so that a flash lights all four pixels of a block together, not one in four (a checker). Also: the clouds' shadow on the land, made fresh
 // each frame in layer 2.
+// The history's guards against grain (the owner, build 916: a gathered cloud overhead "still looks static", its
+// underside speckled a march pixel across): where the history counts for little (a gathered cloud, which moves on its
+// own; a fast turn; a fresh view), the new march is read under a wider blur, up to two march pixels (GRAIN: 0 none, 1
+// all of it where the march is taken at a half or more); a gathered cloud's history takes the new march at DYN_K at
+// least (0.35 until build 920). ?cl_kmin=k: the march taken at k at least everywhere, to see the worst of the grain.
+const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0);
 export const CLOUD_RESOLVE = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tMarch : texture_2d_array<f32>;
@@ -160,7 +166,12 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, 0.5), cLo, cHi) / msz, 1, 0.0)
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, 0.5), cLo, cHi) / msz, 1, 0.0));
-  o.light = cur; o.depth = vec4f(curD.xyz, 1.0);
+  // (the wider blur, for where the history can do little: a tent two march pixels out each way over the same nine)
+  let ex = select(1.0 + w.x, 2.0 - w.x, w.x >= 0.5); let ey = select(1.0 + w.y, 2.0 - w.y, w.y >= 0.5);
+  var vx = vec3f(2.0 - w.x, 1.0 + w.x, 2.0 - ex); vx = vx / (vx.x + vx.y + vx.z);
+  var vy = vec3f(2.0 - w.y, 1.0 + w.y, 2.0 - ey); vy = vy / (vy.x + vy.y + vy.z);
+  let wide = (a00 * vx.x + a10 * vx.y + b0 * vx.z) * vy.x + (a01 * vx.x + a11 * vx.y + b1 * vx.z) * vy.y + (b2 * vx.x + b3 * vx.y + b4 * vx.z) * vy.z;
+  o.light = mix(cur, wide, ${GRAIN}); o.depth = vec4f(curD.xyz, 1.0);
   // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
   // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
@@ -187,8 +198,8 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   let dyn = curD.z;
-  let k = clamp(max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn) + moved * 0.02, 0.0, 1.0);
-  o.light = mix(h, cur, k);
+  let k = clamp(max(max(max(R.shift.z, 1.0 / (n + 1.0)), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
+  o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
   o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
   return o;
 }

@@ -10,6 +10,7 @@
 // Drawn by gpu/waterball.js. All places in the window's metres (the game's), y the height (m).
 
 // The ball's size by the clouds in it (n; a fair cloud is 1): first + per x cube root of n, never over most (m).
+const WBM = [0, 0];                // (a move through the bends: one array, rewritten)
 export const WATER_BALL = { r: [6, 10, 40], follow: 3.5, grow: 0.6, speed: [35, 80], toss: 6, fall: 9.8, steer: 2.5, life: 30, wobble: [0.35, 1.0] };
 // Its burst: water poured over a disc `wide` times its radius (within the two figures, m) for `secs` seconds at `rate`
 // + `per` a cloud in it, m a second (at most `most`), and a ring of force `ring` strong.
@@ -57,7 +58,8 @@ export class WaterBalls {
 
   // One step. aim: where the held one hangs ({ x, y, z } or null: it stays); ground(x, z): the height of the land or
   // the water there; size: the window's width (a ball that leaves it bursts at its rim).
-  update(dt, aim, ground, size = 0) {
+  // (bends: the powers, whose bends of space carry a ball in flight: Powers.bendMove)
+  update(dt, aim, ground, size = 0, bends = null) {
     this.bursts.length = 0;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const b = this.list[i];
@@ -77,7 +79,8 @@ export class WaterBalls {
       // flying: steered while the thumb stays down, falling in an arc
       if (b.steer) { const k = Math.min(1, dt * WATER_BALL.steer); b.vx += (b.steer.dx * b.steer.v - b.vx) * k; b.vz += (b.steer.dz * b.steer.v - b.vz) * k; }
       b.vy -= WATER_BALL.fall * dt;
-      b.x += b.vx * dt; b.y += b.vy * dt; b.z += b.vz * dt;
+      if (bends) { bends.bendMove(b.x, b.z, b.vx * dt, b.vz * dt, WBM); b.x += WBM[0]; b.z += WBM[1]; } else { b.x += b.vx * dt; b.z += b.vz * dt; }
+      b.y += b.vy * dt;
       const g = ground(b.x, b.z), out = size > 0 && (b.x < 0 || b.z < 0 || b.x > size || b.z > size);
       if (b.y - 0.5 * b.r <= g || out || b.age > WATER_BALL.life) {
         const bu = { x: clamp(b.x, 1, size > 0 ? size - 1 : 1e9), z: clamp(b.z, 1, size > 0 ? size - 1 : 1e9), y: g, r: b.r, n: b.n };

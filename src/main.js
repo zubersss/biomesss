@@ -96,6 +96,7 @@ function newsFor(sel) {
   newsTold.add(sel); return newsLine(sel);
 }
 camera.portals = powers.portals;     // (the camera keeps in front of a doorway just come out of: see FollowCamera.wallK)
+around.bends = powers;              // (the Space power's bends carry the player's moves: Player._move)
 // the storms the storm power has made, for the simulation (their rain) and the sky (their cloud): the powers' own
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
@@ -371,7 +372,7 @@ async function play(placeId) {
     // (once, as play starts where there is a city: that it is there, and which way)
     if (!bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
-    if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 30000); }
+    if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 12000); }
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);
     pacer.start(frame);
   } catch (e) { problem(e); }
@@ -631,7 +632,7 @@ function frame(t, interval) {
   // what the newer powers show: bolts, mist (and the height of its floors: the ground, or as high as the lift has
   // carried it), a bolt's flash, the holes of space; and what is heard of them
   fx.bolts = powers.bolts; fx.fogs = powers.fogs; fx.flash = powers.flash;
-  world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals;
+  world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals; world.bends = powers.bends;
   const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
   for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
   // (mist over a wide area: banks of fog, drawn as a blanket over the ground; and time bent wide, for the sky's look)

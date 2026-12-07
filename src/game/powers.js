@@ -20,10 +20,12 @@
 //   Bloom    everything grows back, even burnt trees growth runs out that way                         a burst of bloom
 //   Time     time runs slow over the area            away or sideways: fast forward                   time stops there
 //                                                    toward you: rewind (drawn back to how it was)    for three seconds
-//   Space    a doorway stands up at the aim, facing  a pair of doorways: the way in faces you, the    a blink: you are
-//            you (the next one held is its exit:     way out stands that far off and faces on that    at the aim at once
-//            in at the front of one, out of the      way (walk straight in, walk straight on out)
-//            front of the other)
+//   Space    the Bend: the land between you and the  toward you: the Stretch (the land between you    a blink: you are
+//            aim folds, every step along it covers   and the aim drawn out, every step along it       at the aim at once
+//            more (up to ten times: see BEND)        covers less, down to a tenth); away or
+//                                                    sideways: the Fold, by how far it slid
+//            (Until build 917 Space made doorways, portals; the owner: "get rid of the portals for space and make it
+//            a bending ability where you shrink the distance between two areas or you can increase it".)
 //
 // Batch 2 (2026-12-06, notes/powers-new.md): the table above is every power's one button, and stays as it is.
 // Each power also has ABILITIES (see ABILITIES below): separate, named things of its element, reached from the
@@ -76,6 +78,7 @@ import { Sword } from './sword.js';
 import { WaterBalls, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
+const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
 
 export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9, SWORD = 10;
 export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space', 'Sword'];     // (5: LIGHTNING inside the code; the player sees Storm)
@@ -265,6 +268,18 @@ const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mi
 // the square: a thin mist over the whole map does not put every fire out).
 export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, tap: 0.75, rim: 0.35, rimMost: 250, rimSent: 100, front: 1.5, lead: 150,
   clears: 2, open: 2, shut: 0.15, dense: 0.066, denser: 0.154, deep: [15, 30], felt: 0.3 };
+// THE BEND (Space). A bend is a lane of space from where the player stood when it was cast (a) to where it is aimed
+// (b: the aim, followed while the pad is held), `wide` times the area chosen across (within `least` and `mostW` m
+// either side of its line). Along it distances are changed: FOLDED, a metre gone along the lane covers up to `fold`
+// metres (held still: more the longer it is held; slid away or sideways: by how far the thumb slid); STRETCHED (slid
+// toward you), it covers as little as 1/`stretch` of a metre. Only the part of a move along the lane is changed:
+// across it a step is a step, and it comes on over its last `edge` of its half width and over `ends` m at its ends,
+// so nothing jumps where it goes in. It reaches the player, the villagers and the animals, what they throw, the
+// fireballs and the water balls; a move is never carried more than `step` m in one frame by it. It holds while the
+// pad is held and `life` s once let go (at the pace time runs at its middle), fading over its last `tail` s; it comes
+// on over `grow` s; `most` at once (one more ends the oldest). The picture shows it bent: the land along it pulled in
+// (folded) or pushed out (stretched), by the last pass (gpu/wgsl/post.js; engine._bendLens).
+export const BEND = { fold: 10, stretch: 10, wide: 0.6, least: 4, mostW: 30, edge: 0.3, ends: 6, step: 8, life: 40, tail: 4, grow: 0.6, most: 2 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
 // A portal is an upright doorway: an oval TALL x its half-width high, standing on the ground under its middle with
 // SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
@@ -295,6 +310,7 @@ export const ICE_SNOW = { from: 50, full: 200, fall: 0.0011 };
 export const STORM_RAIN = [0.35, 1];
 export const stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
 export const GUST = 0.25;                        // the mode of a storm's wind brush (see the brushes above)
+const BEND_HINT = {};                            // the bend's line: its name and how far it has gone, made once each
 const WHOLE_HINT = {};                           // a form's name with ' · whole map', made once each
 const WIDE_CLOCK = [40, 250];                    // bent time this wide (m) begins to turn the world's one clock too, and to show less strongly; this wide, in full
 const rnd = () => Math.random();
@@ -373,6 +389,9 @@ export class Powers {
     this.portals = new Float32Array(12); this.portalCells = [0, 0]; this.portalGen = 0;
     this._carry = { x: 0, y: 0, z: 0, vx: 0, vz: 0, turn: 0, dy: 0 };     // (portalCarry's answer: one object, rewritten)
     this._ends = []; this._pr = 0; this._plife = 0; this._hold = null;      // (the ends, oldest first: [0] the entrance)
+    // the bends (see BEND), oldest first: { ax, az, ay, bx, bz, by (its ends and the ground under them), w (half width, m), k (what a metre along it covers), on
+    // (0..1, coming on and fading; g: how far it has come on), life (s left once let go), held }; bendAt's answer (one object, rewritten)
+    this.bends = []; this._bendOut = { m: 1, ux: 1, uz: 0 };
     this.blink = null;                        // where the player blinks to, on the frame of the tap: { x, z }
     this._next = 0;                           // seconds until the next puff of mist
     // the storms (see STORM): as the sky and the simulation are told them; the storms themselves, oldest first; the
@@ -414,6 +433,7 @@ export class Powers {
     if (this._aside) { this._aside.st.x -= dx; this._aside.st.z -= dz; }
     if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
+    for (const b of this.bends) { b.ax -= dx; b.az -= dz; b.bx -= dx; b.bz -= dz; }
     for (const b of this.wb.list) { b.x -= dx; b.z -= dz; }
     this.sword.shift(dx, dz);
   }
@@ -423,7 +443,7 @@ export class Powers {
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
-    this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
+    this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null; this.bends.length = 0;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset(); this.wb.reset(); this._wbOut = null;
     this.clock.pace = 1; this.clock.look = 0;
@@ -766,7 +786,7 @@ export class Powers {
     if (wb.hand && !(i === GRAVITY && c.down && !this._wbOut)) wb.release();
     if (!wb.list.length) { wb.bursts.length = 0; return; }
     const ground = (x, z) => this._height(x, z) + (this.waterAt(x, z) || 0);
-    wb.update(dt, wb.hand ? { x: ax, y: ay, z: az } : null, ground, mapSize);
+    wb.update(dt, wb.hand ? { x: ax, y: ay, z: az } : null, ground, mapSize, this);
     for (const u of wb.bursts) {
       const B = WATER_BURST, R = clamp(B.wide * u.r, B.r[0], B.r[1]);
       this._pulse(B.secs, u.x, u.z, R, 3, 0, 0, Math.min(B.most, B.rate + B.per * u.n), 0, u.y, 1);
@@ -1097,6 +1117,47 @@ export class Powers {
     e.di = snap(from.x, x); e.dj = snap(from.z, z);
     e.x = from.x + e.di * cell; e.z = from.z + e.dj * cell;
   }
+  // The bends (see BEND): each held one follows the hand (set in update); once let go each lives its time at the
+  // pace time runs at its middle, and fades.
+  _bends(dt) {
+    const B = this.bends, last = B[B.length - 1];
+    for (const b of B) {
+      b.held = b === last && this._hold === 'bend';
+      if (!b.held) b.life -= dt * this.timeAt((b.ax + b.bx) / 2, (b.az + b.bz) / 2).scale;
+      b.g = Math.min(1, (b.g || 0) + dt / BEND.grow);
+      b.on = b.g * clamp(b.life / BEND.tail, 0, 1);
+    }
+    for (let k = B.length - 1; k >= 0; k--) if (B[k].life <= 0) B.splice(k, 1);
+  }
+  // What the bends do to a move at (x, z): every metre of it along u (ux, uz) covers m metres (1: none; the strongest
+  // bend there). One object, rewritten each call.
+  bendAt(x, z) {
+    const o = this._bendOut; o.m = 1; o.ux = 1; o.uz = 0;
+    let best = 0;
+    for (const b of this.bends) {
+      if (b.on <= 0) continue;
+      const ex = b.bx - b.ax, ez = b.bz - b.az, L = hyp(ex, ez);
+      if (L < 1) continue;
+      const ux = ex / L, uz = ez / L, rx = x - b.ax, rz = z - b.az;
+      const t = rx * ux + rz * uz, d = Math.abs(rx * uz - rz * ux);
+      if (d >= b.w || t <= -BEND.ends || t >= L + BEND.ends) continue;
+      const inK = (1 - smoothstep(b.w * (1 - BEND.edge), b.w, d)) * smoothstep(-BEND.ends, 0, t) * (1 - smoothstep(L, L + BEND.ends, t)) * b.on;
+      // (a fold's strength and a stretch's are compared by how many times they change a metre)
+      const m = 1 + (b.k - 1) * inK, how = Math.abs(Math.log(m));
+      if (how > best) { best = how; o.m = m; o.ux = ux; o.uz = uz; }
+    }
+    return o;
+  }
+  // A move (mx, mz) made at (x, z), as the bends there carry it: written into out[0], out[1] (no more than BEND.step m
+  // more than the move itself).
+  bendMove(x, z, mx, mz, out) {
+    const b = this.bendAt(x, z);
+    out[0] = mx; out[1] = mz;
+    if (b.m === 1) return out;
+    const a = mx * b.ux + mz * b.uz, add = clamp(a * (b.m - 1), -BEND.step, BEND.step);
+    out[0] += add * b.ux; out[1] += add * b.uz;
+    return out;
+  }
   // The portals open, last their time once let go (at the pace time runs at the way in), close over their last
   // moments, and are written out.
   _portals(dt) {
@@ -1194,7 +1255,7 @@ export class Powers {
           bl.caught = 0;
           this.pullAt(bl.x, bl.z, g); bl.vx += g[0] * d; bl.vz += g[1] * d;
           bl.vy -= 9.8 * this.weightAt(bl.x, bl.z) * d;
-          bl.x += bl.vx * d; bl.y += bl.vy * d; bl.z += bl.vz * d;
+          this.bendMove(bl.x, bl.z, bl.vx * d, bl.vz * d, BMV); bl.x += BMV[0]; bl.y += bl.vy * d; bl.z += BMV[1];      // (through a bend: see BEND)
         }
         // a black hole it reaches swallows it whole
         if (hole.on && hyp(bl.x - hole.x, bl.z - hole.z) < hole.eventR + bl.r + 2 && Math.abs(bl.y - hole.y) < hole.eventR + bl.r + 4) { this._endBall(bl); continue; }
@@ -1594,28 +1655,22 @@ export class Powers {
         else { this.form = 'Slow time'; mode = 0; s = 0.45 + 0.5 * ch; }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
       } else if (i === SPACE) {
+        // the Bend: a lane from where the player stood when it began to the aim. Slid toward the eye it stretches
+        // (as Time's rewind is the slide toward you); held still, or slid any other way, it folds
         this._clear(0);
-        if (hasDir) {
-          // a pair: the entrance at the aim, facing the eye; the exit that far off the way it is sent (15 m to 150 m),
-          // facing on that way (so that walking straight in at the front of one walks straight on out of the other)
-          this.form = 'Portal pair';
-          if (this._hold !== 'pair') { this._ends = [{ x: mx, z: mz, open: 0, yaw: 0 }, { x: mx, z: mz, open: 0, yaw: 0 }]; this._hold = 'pair'; this.portalGen++; }
-          const a = this._ends[0], far = 15 + 135 * ch;
-          a.x = mx; a.z = mz; a.yaw = camYaw + Math.PI; this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
-          this._ends[1].yaw = Math.atan2(dx, -dz);
-          this._pr = Math.min(R, PORTAL.most);
-        } else {
-          // one portal opens at the aim, wider the longer it is held. The next one held is its exit; after that
-          // each new one takes the place of the older of the two
-          this.form = 'Portal';
-          // (each faces the eye as it stands while it is made: its front toward the player)
-          if (this._hold !== 'one') { if (this._ends.length >= 2) this._ends.shift(); this._ends.push({ x: mx, z: mz, open: 0, yaw: 0 }); this._hold = 'one'; this.portalGen++; }
-          const e = this._ends[this._ends.length - 1]; e.yaw = camYaw + Math.PI;
-          if (this._ends.length === 2) this._exit(e, this._ends[0], mx, mz, mapSize); else { e.x = mx; e.z = mz; }
-          this._pr = Math.min(R, PORTAL.most) * (0.4 + 0.6 * ch);
-          ringR = this._pr;
+        const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
+        if (this._hold !== 'bend') {
+          if (this.bends.length >= BEND.most) this.bends.shift();
+          this.bends.push({ ax: player.x, az: player.z, ay: this._height(player.x, player.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true });
+          this._hold = 'bend';
         }
-        this._plife = PORTAL.life;
+        const b = this.bends[this.bends.length - 1];
+        b.bx = mx; b.bz = mz; b.by = this._height(mx, mz); b.w = clamp(R * BEND.wide, BEND.least, BEND.mostW); b.held = true; b.life = BEND.life;
+        b.k = back ? 1 / (1 + (BEND.stretch - 1) * ch) : 1 + (BEND.fold - 1) * ch;
+        ringR = b.w;
+        // (the line under the aim names it and how far it has gone: "Fold · 4 times as near"; made once each)
+        const x = Math.max(1, Math.round(back ? 1 / b.k : b.k));
+        this.form = BEND_HINT[(back ? 's' : 'f') + x] ??= (back ? 'Stretch · ' + x + ' times as far' : 'Fold · ' + x + ' times as near');
       }
       hint = whole && (i === TIME || i === MIST) ? (WHOLE_HINT[this.form] ??= this.form + ' · whole map') : this.form;   // (made once each)
     }
@@ -1820,8 +1875,10 @@ export class Powers {
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';
     }
-    // the portals open and close; bolts fade fast (slowly where time is slow); the mist drifts and thins away
+    // the portals open and close (none are made now: see BEND); the bends come on and fade; bolts fade fast (slowly
+    // where time is slow); the mist drifts and thins away
     this._portals(dt);
+    this._bends(dt);
     for (const bt of this._bolts) bt.age += dt / 0.3 * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter(bt => bt.age < 1);
     this.bolts.fill(0); this._bolts.forEach((bt, k) => this.bolts.set([bt.x, bt.y, bt.z, Math.max(bt.age, 0.001)], k * 4));
@@ -1829,9 +1886,10 @@ export class Powers {
     this._mist(dt);
     this._clock(player.x, player.z);
     // the mark on the ground: always there faintly for the chosen power, bright while it is cast
-    // (a portal's mark is the portal's size; time has no way to point, so it shows no arrow)
+    // (time has no way to point, so it shows no arrow)
     const m = this.reticle, shown = i >= 0 ? i : sel;
-    if (shown === SPACE && this._hold !== 'one') ringR = Math.min(R, PORTAL.most);
+    // (the bend's mark: its width; the lane itself the picture shows)
+    if (shown === SPACE && this._hold !== 'bend') ringR = clamp(R * BEND.wide, BEND.least, BEND.mostW);
     m.x = ax; m.z = az; m.r = ringR; m.kind = shown + 1;
     const showDir = hasDir && shown !== TIME && !(shown === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
     m.dx = dx; m.dz = dz; m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;

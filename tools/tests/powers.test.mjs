@@ -432,54 +432,37 @@ check('a bolt struck where time is stopped hangs there', P.bolts[3] > 0 && P.bol
 P.reset(); tap(LIGHTNING); idle(15);
 check('... where it is not, it is gone in a third of a second', P.bolts[3] === 0, Array.from(P.bolts.slice(0, 4)));
 
-// space
+// space: the Bend (see BEND in powers.js; until build 917 doorways)
 P.setMap({ cell: 3, n: 1024, size: 3072, solidAt: () => 0, soil: new Float32Array(1024 * 1024 * 4) });
 P.reset(); at(500, 470);
 press(SPACE, 0.5); keep(3000);
-{ const p = Array.from(P.portals); check('space held still: a doorway opens at the aim, 12 m across held long, facing the eye, on its own (not linked)', P.form === 'Portal' && p[0] === 500 && p[1] === 470 && p[2] > 11.5 && p[2] <= 12 && p[3] > 0.99 && p[7] === 0 && p[6] === 45 && P.portalPoint(500, 470) === null && !P.portalOpen(0) && near(p[8], Math.PI, 1e-6) && near(P.reticle.r, p[2], 1e-4) && P.reticle.kind === SPACE + 1 && B(0).kind === 0, { p, reticle: P.reticle }); }
+{ const b = P.bends[0], m = { ...P.bendAt(500, 485) }, o = [...P.bendMove(500, 485, 0, -0.5, [0, 0])], side = [...P.bendMove(500, 485, 1, 0, [0, 0])];
+  check('space held still: a Fold from where you stand to the aim, ten times as near when held long, its mark as wide as the lane', P.bends.length === 1 && b.ax === 500 && b.az === 500 && b.bx === 500 && b.bz === 470 && near(b.k, 10, 0.01) && P.form === 'Fold · 10 times as near' && near(P.reticle.r, b.w, 1e-6) && P.reticle.kind === SPACE + 1 && B(0).kind === 0 && P.portals.every(v => v === 0), { b, form: P.form, r: P.reticle.r });
+  check('... a step along it covers ten (north, the way it runs), a step across it one', near(m.m, 10, 0.01) && near(m.uz, -1, 1e-6) && near(o[0], 0, 1e-6) && near(o[1], -5, 0.01) && near(side[0], 1, 1e-6) && near(side[1], 0, 1e-6), { m, o, side });
+  const far = [...P.bendMove(500, 485, 0, -2, [0, 0])], back = [...P.bendMove(500, 485, 0, 0.5, [0, 0])];
+  check('... never carried more than 8 m further in a frame; a step back along it covers as much the other way', near(far[1], -10, 1e-4) && near(back[1], 5, 0.01), { far, back });
+  check('... nothing beside it, behind you or past the aim', P.bendAt(500 + b.w + 0.5, 485).m === 1 && P.bendAt(500, 500 + 7).m === 1 && P.bendAt(500, 470 - 7).m === 1 && P.bendAt(500, 500).m > 1, b.w); }
+letGo(); idle(30 * 30);
+{ const b = P.bends[0]; check('let go, it holds: 40 s, coming down at its own pace', b && near(b.life, 10, 0.2) && b.on === 1 && P.bendAt(500, 485).m > 9.9, b); }
+idle(30 * 8);
+{ const b = P.bends[0]; check('... fading over its last 4 s', b && b.on > 0.4 && b.on < 0.6 && P.bendAt(500, 485).m < 9, b); }
+idle(30 * 3);
+check('... then gone', P.bends.length === 0 && P.bendAt(500, 485).m === 1, P.bends);
+P.reset(); at(500, 470); press(SPACE, 0.5, [0, -1], 0.5); keep(1000);
+{ const b = P.bends[0], o = [...P.bendMove(500, 485, 0, -1, [0, 0])];
+  check('slid toward you: a Stretch, a step along it covering under a fifth of one (by how far the thumb slid)', b && near(b.k, 1 / 5.5, 1e-3) && P.form.startsWith('Stretch · ') && near(o[1], -1 / 5.5, 1e-3), { b, form: P.form, o }); }
 letGo();
-at(531.7, 455.2); press(SPACE, 0.5); keep(400);
-{ const p = Array.from(P.portals), cells = [...P.portalCells];
-  check('a second held: its exit, linked, a whole number of map cells from the entrance', p[7] === 1 && p[0] === 500 && p[1] === 470 && near(p[4], 531.7, 1.5) && near(p[5], 455.2, 1.5) && cells[0] === 11 && cells[1] === -5 && near(p[4] - p[0], cells[0] * 3, 1e-3) && near(p[5] - p[1], cells[1] * 3, 1e-3), { p, cells });
-  check('... sized by the newest (small, held briefly), facing the eye too, nothing through until it is half open and let go', p[2] < 6 && p[3] < 0.5 && near(p[9], Math.PI, 1e-6) && !P.portalOpen(0), p); }
-letGo(); idle(20);
-{ const p = Array.from(P.portals), r = p[2], g0 = P.portalGen;
-  // (the way in at 500, 470 faces +z, toward the eye; the way out at 533, 455 faces +z too: the turn is half a circle)
-  const s0 = P.portalSide(0, 503, 471.5), s1 = P.portalSide(0, 503, 469.5), x = P.portalCross(0, s0, s1, 503, 1, 469.5);
-  const c = P.portalCarry(0, 503, 1, 469.5, 0, -2), out = { ...c };
-  check('a walker crossing the way in from its front, inside the oval, goes through: out of the front of the way out, turned by the pair, its speed kept', p[3] > 0.99 && x && near(s0, 1.5, 1e-5) && near(out.x, 530, 1e-4) && near(out.z, 455.5, 1e-4) && near(out.vx, 0, 1e-5) && near(out.vz, 2, 1e-5) && near(out.turn, Math.PI, 1e-6) && P.portalSide(1, out.x, out.z) > 0, { p, s0, s1, x, out });
-  check('... not beside the oval, nor over its top, nor from behind', !P.portalCross(0, s0, s1, 500 + r + 0.5, 1, 469.5) && !P.portalCross(0, s0, s1, 503, 2.0 * r + 0.5, 469.5) && !P.portalCross(0, -s0, -s1, 503, 1, 470.5), r);
-  check('... nor by a jump across its plane (a blink 20 m past it), nor through the back at its foot (a bolt 1 m behind)', !P.portalCross(0, 40, -20, 503, 1, 450) && P.portalPoint(503, 471) !== null && P.portalPoint(503, 469) === null);
-  const back = P.portalCarry(1, out.x, out.y, out.z, out.vx, out.vz);
-  check('... and the way back out of the way out returns it where it went in (the pair is one turn and its undoing)', near(back.x, 503, 1e-4) && near(back.z, 469.5, 1e-4) && near(back.vz, -2, 1e-5) && back === c, back);
-  check('... no new doorway, no new count (readers keep their sides)', P.portalGen === g0, g0); }
-at(480, 420); press(SPACE, 0.5); keep(1000);
-{ const p = Array.from(P.portals), cells = [...P.portalCells];
-  check('a third held: the older is gone, the other is now the entrance and the new one its exit', p[7] === 1 && p[0] === 533 && p[1] === 455 && near(p[4], 480, 1.5) && near(p[5], 420, 1.5) && cells[0] === -18 && cells[1] === -12 && near(p[4] - p[0], -54, 1e-3), { p, cells }); }
-letGo(); idle(30);
-{ const life = P.portals[6]; check('let go, they last 45 s', life > 43.9 && life < 45, life); }
-idle(1283);
-{ const p = Array.from(P.portals); check('... closing over their last second and a half', p[7] === 1 && p[3] > 0.7 && p[3] < 0.9 && near(p[6], 1.2, 0.05), p); }
-idle(45);
-check('... then gone', P.portals.every(v => v === 0) && P.portalCells[0] === 0 && P.portalCells[1] === 0, Array.from(P.portals));
-P.reset(); at(500, 470); press(SPACE, 0.5, [0, 1], 0.6); keep(1000);
-{ const p = Array.from(P.portals), d = Math.hypot(p[4] - p[0], p[5] - p[1]);
-  check('space sent away: a pair, the exit 96 m off (15 m + 135 m x 0.6) the way it was sent, on whole cells', P.form === 'Portal pair' && p[7] === 1 && p[0] === 500 && p[1] === 470 && near(d, 96, 2.5) && p[5] < 470 && near(p[4], 500, 1e-3) && P.portalCells[1] === Math.round((p[5] - p[1]) / 3) && p[6] === 45 && near(p[2], 12, 0.01) && p[3] > 0.99, { p, d, form: P.form });
-  check('... the way in faces the eye, the way out faces on the way it was sent: straight in, straight on out (no turn)', near(p[8], Math.PI, 1e-6) && near(p[9], 0, 1e-6) && near(P.portalCarry(0, 500, 0, 469, 0, -3).vz, -3, 1e-5) && near(P._carry.vx, 0, 1e-5), p); }
-letGo(); idle(2);
-{ const o = P.portalPoint(500, 470), want = o && { x: o.x, z: o.z }; tap(LIGHTNING); const t = lastBolt();
-  check('a bolt that falls at the foot of the way in strikes out of the way out, a little in front of it', t && want && t.x === want.x && t.z === want.z && t.z < P.portals[5], { t, want }); }
-{ P._puff(500, 472, 4, 0.9, 30, 0, -3); idle(30); const f = puffs();
-  check('a puff of mist drifting through the way in drifts on out of the way out', f.length === 1 && near(f[0].x, 500, 0.5) && f[0].z < P.portals[5], { f, p: Array.from(P.portals) }); }
-P.reset(); at(500, 470); press(SPACE, 0.5, [1, 0], 0.6); keep(1000);
-{ const p = Array.from(P.portals), c = P.portalCarry(0, 500, 0, 469, 0, -3);
-  check('sent to the right: the way out faces right (east), so a walker going in northward comes out eastward', near(p[9], Math.PI / 2, 1e-6) && near(c.vx, 3, 1e-6) && near(c.vz, 0, 1e-6) && near(c.turn, Math.PI / 2, 1e-6), { p, c: { ...c } }); }
-letGo();
-P.reset(); player.z = 100; at(500, 70); press(SPACE, 0.5, [0, 1], 1); keep(1000);
-{ const p = Array.from(P.portals), n = (p[5] - p[1]) / 3;
-  check('... sent toward the map\'s edge: the exit kept 10 m inside it, still on whole cells', p[7] === 1 && p[5] >= 10 && p[5] < 13 && near(n, Math.round(n), 1e-4), p);
-  check('... while held, nothing goes through it (a doorway dragged about sweeps nothing along)', !P.portalOpen(0), p); }
-letGo(); player.z = 500; at(500, 470);
+press(SPACE, 0.5, [0, 1], 0.5); keep(1000); letGo();
+{ const b = P.bends[1]; check('slid away: a Fold, by how far it slid; two at once', P.bends.length === 2 && near(b.k, 5.5, 0.01), P.bends); }
+at(520, 470); press(SPACE, 0.5); keep(500); letGo();
+check('a third: the oldest is gone', P.bends.length === 2 && P.bends[1].bx === 520 && P.bends[0].k > 5, P.bends);
+at(500, 470);
+{ const P2 = new Powers(new Float32Array(96)); P2.reset(); P2.bends.push({ ax: 0, az: 0, bx: 0, bz: -60, w: 10, k: 10, on: 1, life: 40, held: false });
+  const pl = new Player(); pl.x = 0; pl.z = -10; pl.y = 0; pl.vx = 0; pl.vz = -4; pl.onGround = true;
+  const ar = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0, heightAt: () => 0, top: 1400, bends: P2 };
+  const inp = { moveX: 0, moveY: 1, run: true, sprint: false, jump: false, flyPressed: false };
+  const z0 = pl.z; for (let i = 0; i < 30; i++) pl.update(1 / 30, inp, 0, ar, 0);
+  check('the player running along a fold goes several times as far in a second as off it', z0 - pl.z > 20, { z0, z: pl.z }); }
 P.reset();
 { const h = tap(SPACE), ring = pulses().find(b => b.kind === 15);
   check('space tapped: a blink to the aim, with a small ring of force where you arrive', h === 'Blink' && P.tapped === SPACE && P.blink && P.blink.x === 500 && P.blink.z === 470 && ring && ring.r === 6 && near(ring.s, 0.5, 0.01) && ring.x === 500 && ring.z === 470 && P.portals[7] === 0, { blink: P.blink, ring });
@@ -487,9 +470,9 @@ P.reset();
   at(500, 100); tap(SPACE); check('... and never further than 150 m', P.blink && P.blink.x === 500 && near(P.blink.z, 350, 1e-6), P.blink); at(500, 470); }
 // reset clears it all
 press(SPACE, 0.5); keep(1000); letGo(); tap(MIST); tap(LIGHTNING); tap(SPACE);
-{ const before = P.portals[2] > 0 && P.fogs[3] > 0 && P.bolts[3] > 0 && P.blink !== null;
+{ const before = P.bends.length > 0 && P.fogs[3] > 0 && P.bolts[3] > 0 && P.blink !== null;
   P.reset();
-  check('reset clears portals, the blink, mist and bolts', before && P.portals.every(v => v === 0) && P.portalCells[0] === 0 && P.blink === null && P.fogs.every(v => v === 0) && P.fogRise.every(v => v === 0) && P.bolts.every(v => v === 0), { before }); }
+  check('reset clears the bends, the blink, mist and bolts', before && P.bends.length === 0 && P.blink === null && P.fogs.every(v => v === 0) && P.fogRise.every(v => v === 0) && P.bolts.every(v => v === 0), { before }); }
 
 // ---- the finer physics: gusts travel, whirls let go drift, more pushes send rings, bolts seek the tallest thing,
 // the storm's wind, mist that drains downhill and thins as it spreads, and time reaching what runs here
@@ -602,9 +585,10 @@ P.reset(); press(GRAVITY, 0); keep(2800); letGo();
 { const on = P.hole.on; idle(5); const a0 = P.hole.age; tap(TIME); idle(30); const a1 = P.hole.age; idle(90); const a2 = P.hole.age;
   check('the black hole\'s life stands still where time is stopped, and runs on after (the stop lasts three seconds)', on && P.hole.on && a1 - a0 < 0.1 && a2 - a1 > 0.9 && a2 - a1 < 1.2, { a0, a1, a2 }); }
 idle(300);
-P.reset(); press(SPACE, 0.5, [0, 1], 0.6); keep(1000); letGo(); idle(2);
-{ const l0 = P.portals[6]; tap(TIME); idle(30); const l1 = P.portals[6];
-  check('the portals\' time runs out slowly where time is stopped at the way in', l0 - l1 < 0.1 && l1 > 40, { l0, l1 }); }
+P.reset(); at(500, 470); press(SPACE, 0.5); keep(1000); letGo(); idle(2); at(500, 485);
+{ const l0 = P.bends[0].life; tap(TIME); idle(30); const l1 = P.bends[0].life;
+  check('a bend\'s time runs out slowly where time is stopped at its middle', l0 - l1 < 0.1 && l1 > 38, { l0, l1 }); }
+at(500, 470);
 P.reset(); P._pulse(5, 500, 470, 40, 16, 0, 0, 0.95, 0, 3, 1, undefined, undefined, 0, true); tap(WIND, 0.2);       // (slow time held steady over it)
 { const g = B(slotOf(1)); idle(10); const g1 = B(slotOf(1));
   check('a gust in slow time runs slow (a twentieth of the pace)', g1 && near((g.z - g1.z) * 3, 45 * (1 - 0.95), 0.6), { g, g1 }); }
