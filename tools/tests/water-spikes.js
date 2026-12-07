@@ -7,6 +7,7 @@
 // node tools/phys.cjs tools/tests/water-spikes.js --url "?place=prairie&nogov&nofolk" --out shots/ws.png --w 1204 --h 540
 //   ?casts=  how many of the list (default all)    ?shots=1 pictures after the run (15 m and 80 m up)
 //   (LIVE=1 before node prints each row as it comes: the whole run takes the slow test machine an hour)
+//   ?why=1 also the first few spikes of each row: where (m from the middle), the ground and the water there and round it
 const prm = new URLSearchParams(location.search);
 const P = g.powers, n = g.map.n, cell = g.map.cell, out = { rows: [] };
 const st = g.stream, home = g.map.meta.home || [0, 0];
@@ -31,7 +32,7 @@ const R = 110;
 const look = async () => {
   const H = await h.read('H'), D = await h.read('D'), L = await h.read('L');
   const i0 = Math.max(1, Math.floor((X - R) / cell)), i1 = Math.min(n - 2, Math.floor((X + R) / cell)), j0 = Math.max(1, Math.floor((Z - R) / cell)), j1 = Math.min(n - 2, Math.floor((Z + R) / cell));
-  let wet = 0, spikes = 0, spike = 0, step = 0, top = -1e9, vol = 0, ice = 0, sand = 0, bad = 0, sum = 0;
+  let wet = 0, spikes = 0, spike = 0, step = 0, top = -1e9, vol = 0, ice = 0, sand = 0, bad = 0, sum = 0; const why = [];
   const S = k => H[k] + D[k];
   for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
     const k = j * n + i; if (!Number.isFinite(H[k]) || !Number.isFinite(D[k])) { bad++; continue; }
@@ -41,13 +42,14 @@ const look = async () => {
     const s = S(k), nb = [k - 1, k + 1, k - n, k + n].filter(q => D[q] > 0.05);
     if (nb.length === 4) {
       const m = Math.max(...nb.map(S)), mean = nb.reduce((a, q) => a + S(q), 0) / 4;
-      if (s - m > 0.5) spikes++;
+      if (s - m > 0.5) { spikes++; if (why.length < 6) why.push({ at: [Math.round((i + 0.5) * cell - X), Math.round((j + 0.5) * cell - Z)], H: +H[k].toFixed(2), D: +D[k].toFixed(2), nH: [k - 1, k + 1, k - n, k + n].map(q => +H[q].toFixed(2)), nD: [k - 1, k + 1, k - n, k + n].map(q => +D[q].toFixed(2)) }); }
       spike = Math.max(spike, s - mean);
     }
     for (const q of nb) step = Math.max(step, Math.abs(s - S(q)));
     top = Math.max(top, s);
   }
   const mean = sum / Math.max(wet, 1);
+  if (prm.get('why') && why.length) console.log('row ' + JSON.stringify({ why }));
   return { wet, vol: Math.round(vol * cell * cell), spikes, spike: +spike.toFixed(2), step: +step.toFixed(2), over: +(top - mean).toFixed(2), ice: Math.round(ice * cell * cell), sand: Math.round(sand * cell * cell), bad };
 };
 g.pause(true); await h.run(10);
