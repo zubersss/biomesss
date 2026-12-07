@@ -152,7 +152,7 @@ ${PART_CARD}
 @group(1) @binding(1) var tNoise : texture_2d<f32>;
 @group(1) @binding(2) var sTri : sampler;
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) own : f32 }
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32 }
 
 // (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
@@ -160,12 +160,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   let rise = cards[ii].rise;
   if (rise.w > 0.5) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   let side = cards[ii].side;
-  let pt = parts[ii];
+  let p = parts[ii].pos;
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
-  o.pos = toClip(pt.pos + side.xyz * corner.x + rise.xyz * corner.y);
+  o.pos = toClip(p + side.xyz * corner.x + rise.xyz * corner.y);
   o.uv = corner;
   o.color = cards[ii].color;
-  o.shape = side.w; o.own = fract(pt.kind);
+  o.shape = side.w;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {

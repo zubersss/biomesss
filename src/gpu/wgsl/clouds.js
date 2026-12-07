@@ -1,4 +1,4 @@
-import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './common.js';
+import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP, SHADOW_N } from './common.js';
 import { VOL_COMMON, LIGHT_THIN, knob, CB } from './cloudbody.js';
 // The clouds (clouds-new, notes/clouds-new.md): the cloud body, a simulated volume in the low sky (wgsl/cloudbody.js),
 // marched along each line of sight at a quarter of the picture's size (VOL_MARCH, below), then settled over frames
@@ -29,7 +29,8 @@ import { VOL_COMMON, LIGHT_THIN, knob, CB } from './cloudbody.js';
 // (1, more where the clouds' picture is capped: RES_STEPS[2]), the top of the band the far sky's clouds stand in (m;
 // its floor is slab.z: the band of every seed in the sky, where `band` is that of the clouds near the window); shd: the Sword's cuts' half widths and how open (below); vol, vol2,
 // band, rain, cut: the cloud body's (below).
-export const SHADOW_N = 256, SHADOW_TEXEL = 90;      // the clouds' shadow map: texels a side, metres a texel
+export const SHADOW_TEXEL = 90;      // the clouds' shadow map: metres a texel (its texels a side: SHADOW_N, common.js)
+export { SHADOW_N };
 export const SHADE_FLOOR = 0.34;                     // the share of the sun's light left under the thickest cloud
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)

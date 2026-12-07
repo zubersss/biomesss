@@ -3956,3 +3956,23 @@ Record: `notes/clouds-small.md`, "Step A2"; test `tools/tests/cloud-gather.js`.
 - **Lesson for tests of the marks.** The engine counts a thirtieth of a second for the marks per DRAWN frame
   (`world.dt`), and a test that draws one frame in six steps stamps and heals at a sixth of the game's pace:
   `cloud-gather.js` makes each drawn frame count for the steps since the last.
+
+## The owner's batch after build 933 (2026-12-07)
+
+The owner, on build 933: the storm's cloud "blotchy and the top of them are weak not enough high storm cloud", and a
+batch: the body pushing people and animals by speed, those close enough carried through the Bend, time "more over
+powered" (held on ever faster, the future and the past shown and kept where the circle was, the future "more doom and
+bombs less tech"), Iaido to 500 m, natural branching lightning, ball lightning, a giant strike under 5 m, a dense
+volley at 100 m, snow easier to see and a gradual freeze, the glass of heated sand its own colour, and "3 performance
+and quality upgrades".
+
+Where each is written up:
+- the storm's cumulonimbus: `notes/storm-cloud.md`;
+- lightning and time: `notes/lightning-time-more.md`;
+- the Bend carrying people and animals, the body's push, Iaido, snow, the freeze and the glass: the comments by
+  `BEND` (powers.js), `TOUCH` (folk.js), `IAIDO_REACH` (sword.js), `FREEZE_SPREAD` (powers.js) and `GLASS_GRIT`
+  (wgsl/sim.js), and their tests;
+- the three upgrades (built on their own branches, reviewed, merged): `notes/particles-look.md` (each particle's look
+  worked out once, not at every corner; soft rims on leaves and petals), `notes/lean-passes.md` (the clouds' marks
+  painted half as often for the same effect; the sharpen worked on brightness alone), `notes/picture-clean.md` (dither
+  against banding; smooth cloud shadows; clouds kept sharp while turning).

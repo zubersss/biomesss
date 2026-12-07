@@ -11,7 +11,8 @@ about 295 x 295 texels, each looping over up to 12 stamps with two value noises)
 one reader, the cloud body stage, sets each cell afresh only every fourth frame (four slabs), so half of those
 paintings were never seen on their own.
 
-- **Now 0.12 s (`EDIT_EVERY`): every fourth frame at 30 fps, every eighth at 60.** The cap on the seconds one
+- **Now 0.12 s (`EDIT_EVERY`): every fourth drawn frame** (the game counts 1/30 s a drawn frame, whatever the
+  frame rate: `world.dt` in main.js; was every other). The cap on the seconds one
   painting stands for stays 0.2 s (`EDIT_MOST`, above `EDIT_EVERY`, so a power held still is always painted).
 - **Per second the same.** Checked: the stamps' burn, gather and heal are multiplied by the seconds painted (`acc`)
   before the upload, and so are the engine's bounds (`sb * a`, `sg * a`) and the whole-map heal (`sh * a`). Only
@@ -27,8 +28,7 @@ paintings were never seen on their own.
 - One to watch: the Sword's sky stamps take turns, 4 a painting, each made as strong as its share of the turns. A
   long cut with many stamps (up to 64) now goes round in about 2.1 s against the stamps' 2 s life, so a stamp may be
   painted once where it was painted twice (a painting at that strength burns its middle through anyway).
-- **Saving:** half the paintings while a power marks the clouds (15 to 7.5 a second at 30 fps; at 60 fps it was
-  already every fourth frame, now every eighth): half the passes over the box of everything stamped since the map
+- **Saving:** half the paintings while a power marks the clouds (15 to 7.5 a second at 30 fps): half the passes over the box of everything stamped since the map
   was last empty (one 40 m heat mark: 29 x 29 texels; storms, the Gather or a power moved about: up to ~295 x 295)
   and half the copies, and on a tiled GPU half the stores of the 512 x 512 scratch target, which a clear-and-store
   pass may write whole. Nothing at idle (no powers: no painting before or after but the fade tick). Not measured

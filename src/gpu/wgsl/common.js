@@ -8,9 +8,8 @@ const CRISP = (() => { const v = QS && QS.get('cl_crisp'); return (v !== null &&
 // Whether the picture is dithered against banding (DITHER, below): 1 in the game; ?dither=0 turns it off, so that two
 // pictures can be compared.
 const DITHER_K = (() => { const v = QS && QS.get('dither'); return (v !== null && v !== '' && isFinite(+v) ? +v : 1) > 0 ? '1.0' : '0.0'; })();
-// The clouds' shadow map's texels a side (SHADOW_N in wgsl/clouds.js, which imports this file, so the number is written
-// again here: keep the two the same). cloudShadow keeps its reads within them.
-const SHADOW_N = 256;
+// The clouds' shadow map's texels a side (wgsl/clouds.js passes it on to the engine). cloudShadow keeps its reads within them.
+export const SHADOW_N = 256;
 // How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
 // readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
 // it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
