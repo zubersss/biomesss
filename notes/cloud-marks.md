@@ -127,7 +127,9 @@ Time held fast forward over a mark ages it faster; time rewound heals it (below)
 
 **Who stamps what** (`_cloudEdits`, once a drawn frame; at most 12 stamps a frame; a stamp is x, z, radius R,
 burn, gather, heal per second at its middle, falling to nothing between 0.3 R and R (R stretched 0.75-1.25 by the
-lumpy-rim noise); painted every other frame, rates times the seconds since the last painting, capped at 0.2 s):
+lumpy-rim noise); painted once 0.12 s of stamping has gathered (every fourth frame at 30 fps; every other frame until
+perf-lean, notes/lean-passes.md), rates times the seconds since the last painting, capped at 0.2 s; a hold's last
+unpainted frames are painted on the frame after it ends):
 | power (brush kind, mode) | stamp | R (m) | rate /s at the middle |
 |---|---|---|---|
 | wind, driven (1, mode < 0.5), strength s > 25 | burn (a gale tears it thin) | 1.5 r, 400-1600 (the whole map's: over the eye) | 0.01 (s - 25) |

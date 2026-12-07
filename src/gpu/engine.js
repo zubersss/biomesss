@@ -56,6 +56,12 @@ const ss = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
 // sum of their rates times the seconds painted: 1 - (1 - b)(1 - add) is never under what any texel gets), rounded
 // down to the 2048ths the map is stored in (a hair over, for the GPU's own rounding). It is 0 only when the map is.
 const EDIT_TAU = 300, EDIT_LIN = 1200, EDIT_TICK = 2;
+// While the powers stamp, the map is painted once EDIT_EVERY seconds of stamping have gathered (every fourth frame at
+// 30 fps: its one reader, the cloud body, sets each cell afresh only every fourth frame, in four slabs), the stamps'
+// rates times those seconds, so the marks grow per second as they did when it was painted every other frame. One
+// painting stands for EDIT_MOST seconds at the most (a hitch does not land as one big jump); it must stay above
+// EDIT_EVERY, or a power held still would never be painted. (tools/tests/cloud-box.test.mjs)
+export const EDIT_EVERY = 0.12, EDIT_MOST = 0.2;
 // The Gather and the clouds (2026-12-06, the owner: "the clouds get pulled all over the sky by the gravity one rn fix
 // that"; notes/clouds-small.md, step A2). Its mark was cloud gathered over 350 + 9 r metres, up to 800 m: at the
 // full, in five seconds, one mass 840 m tall and 1.6 km wide over the player, which then stood for five minutes.
@@ -976,12 +982,14 @@ export class Engine {
   }
 
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
-  // over it this frame, and whether the map is painted this frame: every other frame while a power is at it (what the
-  // stamps add), every EDIT_TICK seconds while it holds anything (what fades), never while it is empty. Returns
-  // whether the clouds read it this frame. Rates are per second at a stamp's middle, made per painting by the
-  // seconds since the last one.
+  // over it this frame, and whether the map is painted this frame: once EDIT_EVERY seconds of stamping have gathered
+  // while a power is at it (what the stamps add; every fourth frame at 30 fps), every EDIT_TICK seconds while it holds
+  // anything (what fades), never while it is empty. Returns whether the clouds read it this frame. Rates are per
+  // second at a stamp's middle, made per painting by the seconds since the last one.
   _cloudEdits(scene, u, wx, wz) {
     const ed = this.cloudEdit, d = this.editUBO.data, b = scene.world.brushes;
+    // (the last frame's stamps, still in the uniforms if they were not painted: see the end)
+    const pn = ed.n, psb = ed.sb, psg = ed.sg, psh = ed.sh;
     ed.n = 0; ed.sb = 0; ed.sg = 0; ed.sh = 0; ed.run = false;
     if (!this.parts.clouds) return ed.live;
     // (a stamp's place in the map: window metres + the window's corner - the drift, as the clouds read it)
@@ -1070,11 +1078,16 @@ export class Engine {
       this._swordStamps = m; this._swordN = nS;
     }
     const dt = scene.world.dt || 1 / 30;
+    // (every power let go before its last seconds were painted: the last frame's stamps are still in the uniforms,
+    // as nothing stamped since, and are painted now for the seconds they were held, so a stamp held for less than
+    // EDIT_EVERY still lands, and the end of a hold is not lost)
+    const late = ed.n === 0 && pn > 0 && ed.acc > 0;
+    if (late) { ed.n = pn; ed.sb = psb; ed.sg = psg; ed.sh = psh; }
     if (!ed.live && ed.sb + ed.sg <= 0) { ed.acc = 0; ed.fade = 0; ed.has = false; return false; }      // (empty, and nothing adds to it)
     // (the stamps' clock runs only while there are any: a power's first painting is not given the idle time before it)
-    ed.acc = ed.n ? Math.min(ed.acc + dt, 0.2) : 0; ed.fade = Math.min(ed.fade + dt, 4 * EDIT_TICK);
+    ed.acc = ed.n ? (late ? ed.acc : Math.min(ed.acc + dt, EDIT_MOST)) : 0; ed.fade = Math.min(ed.fade + dt, 4 * EDIT_TICK);
     const tick = ed.fade >= EDIT_TICK;
-    if (!tick && ed.acc < 0.06) return ed.live;
+    if (!tick && !late && ed.acc < EDIT_EVERY) return ed.live;
     // paint: what fades (on its ticks only), what the stamps add; and the same steps to the bounds on the largest
     // burn and gather in the map, see editBound
     const a = ed.acc, keep = tick ? Math.exp(-ed.fade / EDIT_TAU) : 1, lose = tick ? ed.fade / EDIT_LIN : 0;
