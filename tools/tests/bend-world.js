@@ -2,7 +2,7 @@
 // to a spot ahead, seen from behind the player; the player inside it (some way along the lane); the lane seen from
 // beside it; then a Stretch, from behind and from inside.
 // node tools/phys.cjs tools/tests/bend-world.js --url "?place=prairie&nogov&dist=150" --out shots/bw.png --w 1204 --h 540
-// &dist= how far ahead the aim is (m)   &yaw= the way the player looks (default the start's)   &pitch= (default 0.1)
+// &only=fold|stretch   &dist= how far ahead the aim is (m)   &yaw= the way the player looks (default the start's)   &pitch= (default 0.1)
 const prm = new URLSearchParams(location.search);
 const P = g.powers, SPACE = 9, out = {};
 const [sx, sz] = g.map.meta.start;
@@ -32,12 +32,16 @@ async function at(t, s, turn = 0, p = pitch) {
 g.pause(true); g.world.bends = P.bends; await h.run(12);
 await h.stand(sx, sz, yaw, pitch, 7);
 await h.shot('none');
-out.fold = await cast(90);
-await h.show(6); await h.shot('fold');
-await at(dist * 0.45, 0); await h.shot('fold-in');
-out.foldIn = { m: +P.bendAt(g.player.x, g.player.z).m.toFixed(2) };
-await at(dist * 0.5, -(P.bends[0].w + 25), Math.PI / 2, 0.2); await h.shot('fold-side');
-P.reset(); await h.stand(sx, sz, yaw, pitch, 7);
+const only = prm.get('only');          // (&only=fold or &only=stretch: one of the two; the whole run is slow)
+if (only !== 'stretch') {
+  out.fold = await cast(90);
+  await h.show(6); await h.shot('fold');
+  await at(dist * 0.45, 0); await h.shot('fold-in');
+  out.foldIn = { m: +P.bendAt(g.player.x, g.player.z).m.toFixed(2) };
+  await at(dist * 0.5, -(P.bends[0].w + 25), Math.PI / 2, 0.2); await h.shot('fold-side');
+  P.reset(); await h.stand(sx, sz, yaw, pitch, 7);
+}
+if (only === 'fold') return out;
 out.stretch = await cast(60, [0, -1], 1);
 await h.show(6); await h.shot('stretch');
 await at(dist * 0.3, 0); await h.shot('stretch-in');
