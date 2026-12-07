@@ -134,6 +134,10 @@ const surgeOf = (R, ch) => 1 + (0.15 + 0.3 * ch - 1) * smoothstep(LIMIT, 200, R)
 const iceTall = R => (!beyond(R) ? clamp(R * 0.45, 1.2, 9) : Math.max(0.04, 9 * Math.pow(LIMIT / R, 2.2)));
 const beyond = R => R > LIMIT + 0.01;      // wider than 50 m (a slider place worked out for 50 m may give a hair more)
 const WALL = { most: 1500, thick: 15 };   // a wide ice wall: longest (m), half as thick as this is wide (m)
+// A held freeze spreads from the aim: from `least` of its area to all of it over `s0` s + 1 s for every `per` m of its
+// radius (`most` s at the longest), and its ice builds at `slow` of the old rate (it froze all of it at once).
+export const FREEZE_SPREAD = { least: 0.12, s0: 1.6, per: 90, most: 9, slow: 0.45 };
+export const freezeSpread = R => Math.min(FREEZE_SPREAD.most, FREEZE_SPREAD.s0 + R / FREEZE_SPREAD.per);
 // how long a wide tap lasts: a small one 0.6 s, as ever; from 400 m on `most` seconds (a cloudburst, a cold snap)
 const tapOf = (Rs, most) => 0.6 + (most - 0.6) * smoothstep(LIMIT, 400, Rs);
 
@@ -326,8 +330,10 @@ export const STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, 
 export const STORM_FLOATS = 12, STORM_SLOTS = 4;
 // The snow that falls in a wide freeze (the ice power held still or tapped): none in a freeze of `from` m and under,
 // all of it from `full` m on; `fall`: m of water a second at full strength (it lies as three times as much snow:
-// about 10 cm in half a minute). It falls through slot 3 as the Water's rain does (see _skyFall).
-export const ICE_SNOW = { from: 50, full: 200, fall: 0.0011 };
+// about 20 cm in half a minute). It falls through slot 3 as the Water's rain does (see _skyFall).
+// (from: 50, full: 200, fall: 0.0011 until build 937: the owner, "make the snow ability more seeable I can barley see
+// the snow for the ice")
+export const ICE_SNOW = { from: 30, full: 150, fall: 0.0024 };
 // a storm's rain by its size: a few metres a shower (the first figure), from 300 m up all of it (the second)
 export const STORM_RAIN = [0.35, 1];
 export const stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
@@ -1628,7 +1634,13 @@ export class Powers {
           const far = beyond(R), len = far ? Math.min(Rs, WALL.most) : Math.min(R * 3, LIMIT), wide = far ? WALL.thick : Math.max(4.5, R * 0.3);
           const up = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Math.min(Rs, LIMIT))) * 1.6;
           this.form = 'Ice wall'; this._set(0, ax + dx * len, az + dz * len, wide, 5, dx, dz, up, ch, ax, az, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
-        } else { this.form = 'Freeze'; this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, iceTall(R) * tall); }
+        } else {
+          // (the frost spreads out from the aim over FREEZE_SPREAD s and more the wider it is, not all of the area at
+          // once: the owner on build 933, "slow down the freeze it freezes everything make it a gradual thing")
+          const held = Math.max(0, (c.heldMs - TAP_MS) / 1000), go = Math.min(1, held / freezeSpread(R));
+          const Rf = Math.max(Math.min(R, 3), R * (FREEZE_SPREAD.least + (1 - FREEZE_SPREAD.least) * (1 - (1 - go) * (1 - go))));
+          this.form = go < 1 ? 'Freeze: spreading' : 'Freeze'; this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow, ch, mx, mz, ay, iceTall(R) * tall);
+        }
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {

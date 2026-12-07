@@ -123,6 +123,12 @@ const KINDS = {
 const SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, peek: 30, crowns: 9, canopy: 0.6, wood: 3 };
 const PROOF = { off: 1.5, notice: 1, held: 0.5, far: 35, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
 const WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
+// The player's body against the folk (_touch): its reach round the player (m) and its height; closing slower than
+// `nudge` m/s only shoulders aside; how far up the push throws (m/s a m/s); past `knock` m/s (less the heft) knocked
+// down, past `hurt` hurt a little.
+// Who goes with the player through a bend of space (_carry): within `near` m of them and `tall` m of their height.
+export const CARRY = { near: 9, tall: 6 };
+export const TOUCH = { body: 0.42, tall: 1.8, nudge: 1.0, up: 0.32, knock: 3.2, hurt: 7 };
 const BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
 const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
@@ -371,6 +377,7 @@ export class Folk {
     this._bodies(dt);
     for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player);
+    this._carry(player);
     // (the city's crowd is stepped its own cheap way: city.js)
     for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } if (c.crowd) city.walk(c, dt, ctx); else this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
     for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; if (!s.gone) this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
@@ -1026,11 +1033,29 @@ export class Folk {
   }
 
   // ---- a creature
+  // Those close to the player go with them through a bend of space (the owner on build 933: "let them be able to come
+  // with me through the space portals I make if there close enough not if there just in the circle"): within
+  // CARRY.near m of the player (and CARRY.tall of their height), each is carried as far as the bend carried the
+  // player this frame (Player.bentX, bentZ), and keeps its place beside them. Walking about in a bend's lane, one far
+  // from the player is not carried by it (_go: only what flies through the air is).
+  _carry(player) {
+    const bx = player.bentX || 0, bz = player.bentZ || 0;
+    if (bx * bx + bz * bz < 1e-4) return;
+    const ox = player.x - bx, oz = player.z - bz, n2 = CARRY.near * CARRY.near;
+    for (const c of this.creatures) {
+      if (c.gone || c.hidden || c.inside || c.crowd) continue;
+      const dx = c.x - ox, dz = c.z - oz;
+      if (dx * dx + dz * dz > n2 || Math.abs(c.y - player.y) > CARRY.tall) continue;
+      c.x += bx; c.z += bz;
+      if (!c.air) c.y = this._ground(c, c.x, c.z);
+      if (c.climb) c.climb = null;
+    }
+  }
   // A move (mx, mz) of a creature or a thrown thing, as the Space power's bends carry it (Powers.bendMove): through a
   // fold a deer runs ten strides in one, an arrow crosses a stretch at a crawl.
-  _go(o, mx, mz) {
+  _go(o, mx, mz, bent = true) {
     const p = this._pw;
-    if (p && p.bends && p.bends.length) { p.bendMove(o.x, o.z, mx, mz, BM); mx = BM[0]; mz = BM[1]; }
+    if (bent && p && p.bends && p.bends.length) { p.bendMove(o.x, o.z, mx, mz, BM); mx = BM[0]; mz = BM[1]; }
     o.x += mx; o.z += mz;
   }
   _creature(c, dt0, ctx) {
@@ -1063,7 +1088,8 @@ export class Folk {
     // glacier, whose ice does not grow)
     if (a >= 0) { if (ice > c.iceWas + 0.0004) c.iceGrowT = 1.2; else c.iceGrowT = Math.max(0, c.iceGrowT - dt0); c.iceWas = ice; }
     const iced = temp < -28 || (ice > 0.03 && c.iceGrowT > 0);
-    if (iced) { if (c.frozen < 0.5) { c.action = 0; c.state = 'frozen'; } c.frozen = Math.min(1, c.frozen + dt * 2); }
+    // (over a second and a half or so: the frost creeps up them, as it spreads over the land)
+    if (iced) { c.frozen = Math.min(1, c.frozen + dt * 0.7); if (c.frozen >= 0.45 && c.state !== 'frozen') { c.action = 0; c.state = 'frozen'; } }
     else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
     // ---- the black hole: drawn in, and gone
     if (this._hole) { const h = this._hole, dd = hyp(h.x - c.x, h.z - c.z); if (dd < 3 + 2 * h.pull) { this._swallowed(c); return; } }
@@ -1087,6 +1113,7 @@ export class Folk {
     }
     // ---- the player near it (what it makes of the powers: _react, before this)
     this._nearPlayer(c, player);
+    this._touch(c, player);
     // ---- thrown, knocked down, flattened
     const frozenHard = c.frozen > 0.6;
     if (!K.bird) {
@@ -1112,7 +1139,7 @@ export class Folk {
       const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
       c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt; c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
       if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (fx - c.vx) * cr * dt; c.vz += (fz - c.vz) * cr * dt; }
-      this._go(c, c.vx * dt, c.vz * dt);
+      this._go(c, c.vx * dt, c.vz * dt, false);
       // inside a cleft's walls and short of its closed ends, BEFORE it is set on the ground at its new place: at its
       // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim
       if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }
@@ -1182,6 +1209,34 @@ export class Folk {
     if (v && v.angry > 0 && (K.armed || c.brave) && c.state !== 'down' && c.state !== 'frozen' && pd < 110 && (c.sawT < BLAME.lost || v.seesT < BLAME.memory)) this._anger(c, 20);
     // a herd that bolts bolts together
     if (c.herd && c.herd.scared > 0 && c.state === 'calm') this._alarm(c, c.herd.tx ?? c.herd.x * 2 - c.herd.gx, c.herd.tz ?? c.herd.z * 2 - c.herd.gz, 0.5);
+  }
+  // The player's body against it (the owner on build 933: "make it so my phsycibody interacts with the animals and
+  // people through touch so if I run into them they'll get pushed based on my speed"). Overlapping the player's body
+  // (TOUCH.body m round them, TOUCH.tall high) it is put out of it at once; coming at it faster than TOUCH.nudge m/s
+  // the player gives it that much of their speed again, less as it is heavier (its heft: the wind that knocks it
+  // down, against a villager's): a stagger at a walk, knocked off its feet at a run, thrown at a sprint or in flight
+  // (hurt a little past TOUCH.hurt m/s). It is shoved along too by the player's own way.
+  _touch(c, player) {
+    const K = c.K;
+    if (c.gone || c.hidden || c.inside || (K.bird && c.air)) return;
+    const rad = (K.person ? 0.3 : clamp(0.42 * K.h, 0.25, 1.1)) * c.scale, R = rad + TOUCH.body;
+    const dx = c.x - player.x, dz = c.z - player.z;
+    if (dx > R || dx < -R || dz > R || dz < -R) return;
+    const d = hyp(dx, dz);
+    if (d >= R || player.y > c.y + K.h * c.scale || player.y + TOUCH.tall < c.y) return;
+    const pvx = player.vx || 0, pvz = player.vz || 0, ps = hyp(pvx, pvz);
+    // (straight on, it goes the way the player was going; else away from the player's middle)
+    const nx = d > 0.05 ? dx / d : ps > 0.1 ? pvx / ps : 1, nz = d > 0.05 ? dz / d : ps > 0.1 ? pvz / ps : 0;
+    const out = R - d; this._go(c, nx * out, nz * out, false);
+    const vin = pvx * nx + pvz * nz;
+    if (vin <= TOUCH.nudge || c.air) return;
+    const heft = clamp(K.knock / 20, 0.5, 2.5), hit = (vin - TOUCH.nudge) / heft;
+    c.vx = nx * hit * 1.15 + pvx * 0.25 / heft; c.vz = nz * hit * 1.15 + pvz * 0.25 / heft;
+    c.air = true; c.vy = Math.max(c.vy, 0.6 + hit * TOUCH.up); c.spin = (rnd() - 0.5) * hit * 1.2;
+    if (c.climb) c.climb = null;
+    if (hit > TOUCH.hurt) this._hurt(c, (hit - TOUCH.hurt) * 0.04, true);
+    if (hit > TOUCH.knock && c.state !== 'down') this._knock(c, 0);
+    else if (!K.person) this._alarm(c, player.x, player.z, 0.6);
   }
   _alarm(c, x, z, how) {
     if (c.state === 'down' || c.state === 'frozen' || c.state === 'hostile') return;

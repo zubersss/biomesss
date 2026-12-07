@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { PARTICLE_STRUCT } from './sim.js';
+import { PARTICLE_STRUCT, GLASS_GRIT } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
 export const PARTICLE_DRAW = /* wgsl */`
@@ -20,7 +20,13 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0; }            // (dust is the colour of the place's storms)
+    case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
+             // glass grit (broken glass the wind carries, sim.js GLASS_GRIT): clear sea-green flakes, tumbling, each
+             // flashing white now and then as a face turns to the sun
+             if (own > ${GLASS_GRIT}) {
+               let tw = pow(max(sin(F.cam.w * (7.0 + own * 40.0) + own * 300.0), 0.0), 12.0);
+               col = vec4f(mix(vec3f(0.36, 0.78, 0.70), vec3f(0.62, 0.95, 0.90), fract(own * 37.0)) * (1.0 + 3.5 * tw) + vec3f(1.6) * tw, 0.85); shape = 1.0;
+             } }
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
@@ -55,6 +61,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
   var lk = particleLook(kind, pt.life);
+  if (kind == 1 && own > ${GLASS_GRIT}) { lk.size = vec2f(0.05, 0.065); lk.minPx = 2.0; }
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
   let centre = toClip(pt.pos);
@@ -66,7 +73,8 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
-  if (kind == 2) { fade *= mix(1.0, 0.1, smoothstep(8.0, 35.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
+  // (to a third by 50 m since build 937, flakes a half larger: the owner could barely see a freeze's snow)
+  if (kind == 2) { fade *= mix(1.0, 0.33, smoothstep(12.0, 50.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;

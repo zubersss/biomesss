@@ -27,9 +27,10 @@ export const ABILITY_NAMES = [
 // The size slider for each ability: what it sets, from lo to hi metres (each step multiplies), the whole map from
 // SWORD_WHOLE up where `whole`, and the default.
 export const SWORD_WHOLE = 0.95;
+export const IAIDO_REACH = 500;            // (the Iaido Dash's longest: its slider's top, and how far its aim reaches)
 export const SLIDERS = [
   [{ what: 'depth', lo: 2, hi: 40, def: 12 }, { what: 'radius', lo: 2, hi: 30, def: 8 }, { what: 'depth', lo: 2, hi: 40, def: 6 },
-   { what: 'dash', lo: 6, hi: 300, def: 40 }, { what: 'radius', lo: 3, hi: 12, def: 6 }],
+   { what: 'dash', lo: 6, hi: IAIDO_REACH, def: 40 }, { what: 'radius', lo: 3, hi: 12, def: 6 }],
   [{ what: 'length', lo: 4, hi: 1500, whole: true, def: 600 }, { what: 'radius', lo: 10, hi: 1500, whole: true, def: 60 },
    { what: 'depth', lo: 4, hi: 60, def: 12 }, { what: 'length', lo: 40, hi: 600, def: 120 },
    { what: 'reach', lo: 50, hi: 1500, whole: true, def: Infinity }]];
@@ -150,6 +151,9 @@ import { smoothstep } from '../core/math.js';
 
 const TAP_MS = 240;                        // as powers.js: released sooner, a tap
 const REACH1 = 150;                        // realm I: both ends within this of the player, along the ground (m)
+// (but the Iaido Dash's aim: the owner on build 933, "the laido dash stops at 145m make it up to 500 meters". Its aim
+// was held within REACH1, whatever its slider said; an aim at the sky, past the land the aim meets, lies along the
+// view's bearing as far as the slider reaches)
 // (1 s in both realms: it was 3 and 20. The place has to answer a cut while the player still looks at it: a second
 // after the strike the sand and snow at a cut's lips give way and what runs into it shows in its bottom)
 const HOLD = [1, 1];                       // from the strike to the release, realm I and II (s)
@@ -209,7 +213,7 @@ export class Sword {
     this.pose = new Float32Array([0, 0, 0, 1]); this.post = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]);
     this.cam = new Float32Array([1, 0, 0, 0]); this.ward = new Float32Array(4); this.push = new Float32Array(2);
     this._t = { scale: 1, rewind: 0 };
-    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(2); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5; this._cutDepth = CUT_DEPTH.def;
+    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(2); this._aq = new Float64Array(3); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5; this._cutDepth = CUT_DEPTH.def;
     // ---- what main.js reads besides the interface: the stroke's meter, sounds this frame, the dash, the rift
     this.meter = '';                                   // the meter above the pad while drawing ('38 m', 'beyond the line')
     this.sounds = Array.from({ length: 8 }, () => ({ what: '', power: 0 })); this.nSounds = 0;
@@ -567,9 +571,10 @@ export class Sword {
     if (!this.held) this.meter = '';
     // the aim, kept within reach in realm I
     let ax = aim.x, az = aim.z, ay = aim.y;
-    if (realm === 1) { const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz); if (d > REACH1) { ax = player.x + dx / d * REACH1; az = player.z + dz / d * REACH1; ay = this.floorAt(ax, az, this._ground(ax, az), true); } }
-    // (an aim that meets nothing, the sky: on the ground under the point it gives, never in the air: review spec-2)
     const miss = aim.hit === false;
+    if (realm === 1 && ab === 3) { this._dashAim(ax, ay, az, player, value, miss); const q = this._aq; ax = q[0]; ay = q[1]; az = q[2]; }
+    else if (realm === 1) { const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz); if (d > REACH1) { ax = player.x + dx / d * REACH1; az = player.z + dz / d * REACH1; ay = this.floorAt(ax, az, this._ground(ax, az), true); } }
+    // (an aim that meets nothing, the sky: on the ground under the point it gives, never in the air: review spec-2)
     if (miss) ay = this.floorAt(ax, az, this._ground(ax, az), true);
     this._far = miss && realm === 2;
     this._ax = ax; this._az = az; this._px = player.x; this._pz = player.z;     // (for the mark: the Sword's own aim, and the feet)
@@ -1370,6 +1375,15 @@ export class Sword {
 
   // The refined aim (3.7): the camera's ray over carved ground, folk, houses and trees. One object, made once.
   // The ground along the camera's ray (cuts included): the distance to it, and whether it was met (this._hit)
+  // The Iaido Dash's aim (x, y, z into this._aq): within the slider's reach (at most IAIDO_REACH), and an aim at the
+  // sky as far as that along its bearing. (Its own small call: in cast, this grew the frame's code past what the
+  // engine optimises whole, and a number a frame was boxed.)
+  _dashAim(ax, ay, az, player, value, miss) {
+    const q = this._aq, reach = value < IAIDO_REACH ? value : IAIDO_REACH;
+    const dx = ax - player.x, dz = az - player.z, d = hyp(dx, dz);
+    q[0] = ax; q[1] = ay; q[2] = az;
+    if (d > reach || (miss && d > 1)) { q[0] = player.x + dx / d * reach; q[2] = player.z + dz / d * reach; q[1] = this.floorAt(q[0], q[2], this._ground(q[0], q[2]), true); }
+  }
   _march(cam, map) {
     const ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
     // (out to 4 km on foot too: a realm-II cut aimed at a far mountain lands on it, review spec-2; about 90 tries)

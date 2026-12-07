@@ -869,7 +869,7 @@ fn depthCell(id : vec3u) -> bool {
     // (it grows highest in the middle of the area and lower toward its rim: a mound or a ridge, not a box)
     // (water there freezes first, where it lies: a pond turns to ice at its own level; then ice grows on)
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z); if (f > 0.0) {
-      let fzw = min(d, b.d.z * dt * f * 3.0); d -= fzw; ice += fzw;
+      let fzw = min(d, b.d.z * dt * f * 1.2); d -= fzw; ice += fzw;
       let cap = b.e.w * f; ice += b.d.z * dt * f * (1.0 - smoothstep(cap * 0.7, cap, ice)) * (1.0 - smoothstep(0.0, 0.05, d)); } }
   }
   }
@@ -1364,7 +1364,7 @@ fn groundCell(id : vec3u) -> u32 {
     }
     // the ice power: deep cold over its area, and no fire lives in it
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
-    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
+    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (0.45 + 1.1 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
   }
   // the sun warms what it falls on, most on slopes that face it; the land's shadow, cloud and snow keep it cool
   let nrm = normalize(vec3f((hN4.x - hN4.y) / (2.0 * cell), 1.0, (hN4.z - hN4.w) / (2.0 * cell)));
@@ -1439,7 +1439,7 @@ fn groundCell(id : vec3u) -> u32 {
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
-  var hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + glass * 4.0;
+  var hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
 
   // ---- gravity made heavy bears down. Soft ground is pressed into a hollow, deeper the harder and longer it is
   // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
@@ -1454,8 +1454,17 @@ fn groundCell(id : vec3u) -> u32 {
   if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
   else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
   // glass breaks under the weight and is sand again (and in a ring of force)
-  let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
-  glass -= broke; hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + glass * 4.0;
+  let fused = max(glass, 0.0);
+  let broke = min(fused, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
+  glass -= broke;
+  // (broken through, it lies as shards among the sand: the field under nought, how many. The owner, on build 933: "make
+  // the glass the gets broken from the heated up sand a different color so when it gets taken in the wind it looks
+  // better": the wind lifts them with the sand as glinting sea-green grit (the particles: blown sand whose own number
+  // is over GLASS_GRIT); they thin as it carries them off, and over some minutes the sand buries the rest. Heat fuses
+  // them again.)
+  if (broke > 0.0 && glass < 0.15) { glass = -min(0.4 + 0.6 * fused, 1.0); }
+  else if (glass < 0.0) { glass = min(glass + dt * (0.004 + 0.03 * smoothstep(7.0, 20.0, u)), 0.0); }
+  hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
   // the lift heaves the ground a little (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
@@ -1712,6 +1721,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 // kind: 1 sand 2 snow 3 leaf 4 rain 5 ember 6 spray 7 lifted water 8 flame 9 smoke 10 steam 11 petal 12 spark or mote
 // 13 a chunk of rock (hot or cold) 14 a drop thrown high (a geyser's)   (fraction = its own random number;
 // a petal's says which of the place's three flower colours it is)
+// (blown sand whose own number is over this is glass grit, from broken glass: drawn sea-green and glinting)
+export const GLASS_GRIT = 0.9;
 export const PARTICLE_STRUCT = /* wgsl */`
 struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
 // How big a particle of each kind is: half-size in metres, the fewest pixels it may be drawn at, and the most,
@@ -1721,7 +1732,7 @@ struct Look { size : vec2f, minPx : f32, maxFrac : f32 }
 fn particleLook(kind : i32, life : f32) -> Look {
   switch kind {
     case 1 { return Look(vec2f(0.035), 1.6, 0.010); }
-    case 2 { return Look(vec2f(0.035), 1.4, 0.010); }
+    case 2 { return Look(vec2f(0.052), 1.7, 0.012); }
     case 3 { return Look(vec2f(0.10, 0.14), 2.5, 0.03); }
     case 4 { return Look(vec2f(0.018, 0.40), 1.2, 0.05); }
     case 5 { return Look(vec2f(0.05), 1.6, 0.012); }
@@ -2069,6 +2080,8 @@ fn fieldAt(q : vec2f) -> f32 {
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
+        // (blown sand off broken glass is glass grit: its own number over GLASS_GRIT, the more of it the more shards lie there)
+        if (kind == 1) { own = select(r6 * ${GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
         if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }

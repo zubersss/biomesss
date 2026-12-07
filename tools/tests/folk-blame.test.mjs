@@ -513,5 +513,21 @@ const OX = 1300, OZ = 1500;
   w.brush(0, { kind: 0, x: 0, z: 0, s: 0 });
 }
 
+{
+  // touch: the player's body (the owner on build 933: "if I run into them they'll get pushed based on my speed")
+  const w = world(), { F, player } = w;
+  const near = (sp, kind = VILLAGER) => {
+    w.stand(OX, OZ); player.vx = 0; player.vz = sp;
+    const c = w.put(kind, OX, OZ + 0.45, 0, { free: true, wild: kind !== VILLAGER }); c.vx = c.vz = 0;
+    w.run(1 / 30); const r = { air: c.air, vz: c.vz, vy: c.vy, d: Math.hypot(c.x - OX, c.z - OZ), st: c.state };
+    c.gone = true; return r;
+  };
+  const still = near(0), walk = near(1.9), run = near(4.8), sprint = near(8), bison = near(8, BISON);
+  player.vz = 0;
+  check('touch: standing, it is only put out of the body; walking into it, it staggers away; running, it is knocked down; sprinting, thrown harder; a bison, heavier, less',
+    !still.air && still.d > 0.7 && walk.air && walk.vz > 0.5 && run.air && run.st === 'down' && sprint.vz > run.vz + 2 && sprint.vy > run.vy && bison.vz < sprint.vz * 0.7,
+    { still, walk, run, sprint, bison });
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);

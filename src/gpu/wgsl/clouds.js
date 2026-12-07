@@ -305,43 +305,14 @@ fn volAt(p : vec3f) -> vec4f {
   return textureSampleLevel(tV, sRep, uv, 0.0);
 }
 fn boxFar(p : vec2f) -> f32 { let d = abs(p - vec2f(R.vol2.w)); return smoothstep(NEAR_IN, NEAR_OUT, max(d.x, d.y)); }
-// The storms' thunderclouds in the far sky (the body grows the same near: CB, cbInside), as farAt gives a spot: the
-// densest of them there, its depth from above the tower over the spot, toward the sun the shorter of the way out
-// through its side (a chord of a round tower about as wide) and up through its top. No bulges: from afar they are
-// finer than the far sky's few steps.
-fn farCb(p : vec3f) -> vec4f {
-  var o = vec4f(0.0);
-  let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
-  let sL = R.vol.w * ${LIGHT_THIN};
-  let sd = F.sunDir.xyz; let sl = max(length(sd.xz), 0.05); let sh = sd.xz / sl;
-  for (var i = 0; i < 3; i++) {
-    let st = R.cb[i];
-    if (st.z <= 0.0) { continue; }
-    let q = p.xz - st.xy; let Rt = cbRadius(st.z);
-    if (length(q) > cbReach(Rt)) { continue; }
-    let hy = p.y - R.vol2.z; let hn = hy / max(st.w, 1.0);
-    let si = cbInside(q, hn, st.w, Rt, wd);
-    if (si < -0.05) { continue; }
-    let f = cbCloud(si, 0.0) * cbWater(hn);
-    if (f <= o.x) { continue; }
-    let up = max(st.w * 1.05 - hy, 0.0);
-    let Rw = Rt * mix(0.85, ${CB.anvil}, cbAnvil(hn));
-    let qs = dot(q, sh);
-    let chord = max(-qs + sqrt(max(Rw * Rw - dot(q, q) + qs * qs, 0.0)), 0.0) / sl;
-    o = vec4f(f, min(min(chord, up / max(sd.y, 0.05)) * sL, OD_MAX), min(up * sL, OD_MAX), clamp(hn, 0.0, 1.0));
-  }
-  return o;
-}
 // The far sky at a spot: x how dense, y optical depth toward the sun, z from above, w how high in its cloud 0..1.
 fn farAt(p : vec3f) -> vec4f {
-  let cb = farCb(p);
   let m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
   let base = R.vol2.z + m.y; let top = base + m.z;
-  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return cb; }
+  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
   let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
   let above = (top - p.y) * min(m.x, 2.0) * R.vol.w * ${LIGHT_THIN};
   // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
-  if (cb.x > d) { return cb; }
   return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
 }
 `;
@@ -641,6 +612,124 @@ fn squareOut(ro : vec3f, rd : vec3f, h : f32) -> f32 {
   let tf = max(ta, tb);
   return max(min(tf.x, tf.y), 0.0);
 }
+// The storms' thunderclouds (CB in cloudbody.js), drawn by the march on their own, near or far: a storm's slot
+// (window m: its middle, its radius, the tower's height), the wind aloft, the tower's radius, the middle and radius
+// of the upright cylinder that holds it all.
+struct Cb { c : vec2f, H : f32, Rt : f32, wd : vec2f, mid : vec2f, reach : f32 }
+fn cbAt(i : i32) -> Cb {
+  let st = R.cb[i];
+  var o : Cb;
+  o.c = st.xy; o.H = max(st.w, 1.0); o.Rt = cbRadius(st.z, st.w);
+  o.wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+  o.mid = cbMid(o.c, o.Rt, o.wd); o.reach = cbReach(o.Rt);
+  return o;
+}
+// (where a ray meets that cylinder: x in, y out; out under in if it misses)
+fn cbBox(ro : vec3f, rd : vec3f, k : Cb, maxd : f32) -> vec2f {
+  let oq = ro.xz - k.mid; let dq = rd.xz;
+  let A = max(dot(dq, dq), 1e-8); let B = dot(oq, dq); let C = dot(oq, oq) - k.reach * k.reach;
+  let disc = B * B - A * C;
+  if (disc <= 0.0) { return vec2f(1.0, -1.0); }
+  let sq = sqrt(disc);
+  let sl = slabT(ro, rd, R.vol2.z - 10.0, R.vol2.z + k.H * 1.12, maxd);
+  return vec2f(max(max((-B - sq) / A, sl.x), 0.0), min((-B + sq) / A, sl.y));
+}
+fn cbField(k : Cb, p : vec3f) -> f32 { return cbInside(p.xz - k.c, (p.y - R.vol2.z) / k.H, k.H, k.Rt, k.wd); }
+// Where along the ray its skin may begin (1e9: the ray misses it): from where the ray enters the cylinder, by
+// strides as long as the way to the skin less the bulges' reach (cbInside is about the distance to the skin).
+fn cbTrace(ro : vec3f, rd : vec3f, k : Cb, maxd : f32) -> f32 {
+  let bx = cbBox(ro, rd, k, maxd);
+  if (bx.y <= bx.x) { return 1e9; }
+  var t = bx.x;
+  for (var j = 0; j < 28; j++) {
+    let s = cbField(k, ro + rd * t);
+    if (s > -CB_SKIN) { return t; }
+    t += max((-s - CB_SKIN) * k.Rt * 0.85, 10.0);
+    if (t > bx.y) { return 1e9; }
+  }
+  return 1e9;
+}
+// Its bulges at a spot, -0.75..0.75: big billows a third of the tower's radius across and smaller ones on them,
+// rising through it (the cells' updrafts), fewer and softer in the anvil; as fine as the picture holds there.
+fn cbBump(k : Cb, p : vec3f, foot : f32, hn : f32) -> f32 {
+  let q = p.xz - k.c;
+  let c = vec3f(q.x, p.y - R.vol2.z - F.cam.w * 7.0, q.y);
+  let s1 = 1.5 * k.Rt; let s2 = 0.55 * k.Rt;
+  let n1 = textureSampleLevel(tShape, sRep, c / s1, log2(max(foot * 64.0 / s1, 1.0))).r;
+  let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), log2(max(foot * 32.0 / s2, 1.0))).r;
+  return ((n1 - 0.5) * 1.1 + 0.45 * (n2 - 0.5)) * (1.0 - 0.65 * cbAnvil(hn));
+}
+// (how far toward the sun from q, sideways, to the rim of a round column of radius Rw whose middle is q0: xz metres)
+fn cbChord(q : vec2f, q0 : vec2f, Rw : f32, sh : vec2f) -> f32 {
+  let v = q - q0; let qs = dot(v, sh);
+  return max(-qs + sqrt(max(Rw * Rw - dot(v, v) + qs * qs, 0.0)), 0.0);
+}
+// The march through one: from its skin on, steps of a few dozen metres growing as they go (the ray is mostly spent
+// within the first hundred metres of so dense a cloud), stepping over clear air in strides. Each sample is lit from
+// the shape itself: toward the sun the way out through the tower's side (or the anvil's) or up through its top, from
+// above the cloud up to the top; its flanks see the sky beside them.
+fn cbMarch(r : ptr<function, Ray>, k : Cb, tIn : f32, jit : f32, maxd : f32) {
+  let bx = cbBox((*r).o, (*r).d, k, maxd);
+  let tEnd = bx.y;
+  let sL = R.vol.w * ${LIGHT_THIN};
+  let sd = F.sunDir.xyz; let sl = max(length(sd.xz), 0.05); let sh = sd.xz / sl; let sy = max(sd.y, 0.05);
+  var ds = clamp(k.Rt * 0.03, 16.0, 60.0);
+  var t = tIn;
+  for (var j = 0; j < 16; j++) {
+    let tt = t + ds * jit;
+    if (tt > tEnd || (*r).T < 0.01) { break; }
+    let p = (*r).o + (*r).d * tt;
+    let q = p.xz - k.c; let hy = p.y - R.vol2.z; let hn = hy / k.H;
+    let si = cbInside(q, hn, k.H, k.Rt, k.wd);
+    if (si < -CB_SKIN) { t += max((-si - CB_SKIN) * k.Rt * 0.85, ds); continue; }
+    var bump = 0.0;
+    if (si < CB_SKIN) { bump = cbBump(k, p, tt * (*r).pix, hn); }
+    var f = cbCloud(si, bump);
+    if (R.shd.y + R.shd.w > 0.0) { f *= lanes(p.xz); }
+    if (f > 0.002) {
+      let water = cbWater(hn); let heavy = smoothstep(1.05, 1.8, water);
+      let d = f * min(0.55 + 0.45 * water, 1.4);
+      let aK = cbAnvil(hn);
+      let ct = k.c + k.wd * (${CB.lean} * k.Rt * hn);
+      let Rw = k.Rt * (1.12 - 0.22 * smoothstep(0.0, 0.5, hn));
+      let ca = k.c + k.wd * ((${CB.lean} + 0.5 * (${CB.far} - ${CB.back})) * k.Rt);
+      let side = mix(cbChord(p.xz, ct, Rw, sh), cbChord(p.xz, ca, 1.5 * k.Rt, sh), aK) / sl;
+      let up = max(k.H * 1.04 - hy, 0.0);
+      // (a bulge's own shade: the cloud a little way toward the sun of it, when the spot is near the skin)
+      var own = 0.0;
+      if (si < CB_SKIN) {
+        let ps = p + sd * (0.12 * k.Rt);
+        let hs = (ps.y - R.vol2.z) / k.H;
+        own = cbCloud(cbInside(ps.xz - k.c, hs, k.H, k.Rt, k.wd), cbBump(k, ps, tt * (*r).pix, hs)) * 0.12 * k.Rt;
+      }
+      let odS = min((min(side, up / sy) * 0.6 + own) * sL, OD_MAX) + 4.0 * heavy;
+      let odK = min(up * sL, OD_MAX) + 6.0 * heavy;
+      skyOpen = 0.85 * (1.0 - smoothstep(0.0, 0.25, si + 0.28 * bump));
+      heavyK = heavy;
+      let first = skinF < 0.0 && f > 0.5;
+      if (first) { skinP = p; skinF = tt * (*r).pix; }
+      skinOn = select(0.0, 1.0, si < 0.15);
+      shade(r, p, tt, ds, d * R.vol.w * nearThin(tt), 0.0, odS, odK);
+      skinOn = 0.0; heavyK = 0.0;
+    }
+    t += ds;
+    ds = min(ds * 1.3, 0.25 * k.Rt);
+  }
+}
+// The thunderclouds a ray meets, where each one's skin may begin along it (1e9: none, or already drawn): each is
+// drawn when the other steps reach it (cbFlush), so a cloud in front of it is drawn in front, one behind, behind.
+var<private> cbT : array<f32, 3> = array<f32, 3>(1e9, 1e9, 1e9);
+var<private> cbJit : f32 = 0.0;
+var<private> cbMaxd : f32 = 0.0;
+fn cbFlush(r : ptr<function, Ray>, tLim : f32) {
+  for (var n = 0; n < 3; n++) {
+    var best = -1; var bt = tLim;
+    for (var i = 0; i < 3; i++) { if (cbT[i] < bt) { bt = cbT[i]; best = i; } }
+    if (best < 0) { return; }
+    cbT[best] = 1e9;
+    if ((*r).T > 0.01) { cbMarch(r, cbAt(best), bt, cbJit, cbMaxd); }
+  }
+}
 // The storms' rain: for each shaft (a round column under the storm, from the ground up to its base), one sample where
 // the ray passes nearest its middle, covering the whole stretch of the ray inside it, near or far (out to maxd), as
 // grey curtains in streaks.
@@ -718,6 +807,9 @@ const MAXD = 46000.0;
   let nearEnd = squareOut(ro, rd, NEAR_OUT);
   let farStart = squareOut(ro, rd, NEAR_IN);
   let N = i32(F.sky[3].w);
+  // the storms' thunderclouds: where along the ray each may begin
+  cbJit = jit; cbMaxd = maxd;
+  for (var i = 0; i < 3; i++) { if (R.cb[i].z > 0.0 && R.cb[i].w > 1.0) { cbT[i] = cbTrace(ro, rd, cbAt(i), maxd); } }
   // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
   let murkFirst = ro.y < lo;
   if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
@@ -748,6 +840,7 @@ const MAXD = 46000.0;
         let xf = (f32(i) + 1.0) / f32(nB);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
+        cbFlush(&r, prev + ds * jit);
         bandStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
         if (r.T < 0.01) { break; }
@@ -785,12 +878,14 @@ const MAXD = 46000.0;
         let xf = (f32(i) + 1.0) / f32(nf);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
+        cbFlush(&r, prev + ds * jit);
         farStep(&r, prev + ds * jit, ds);
         prev = tn;
         if (r.T < 0.01) { break; }
       }
     }
   }
+  cbFlush(&r, 1e9);
   if (r.T > 0.01) { highLayers(&r); }
   let A = 1.0 - r.T;
   var o : MOut;
@@ -836,6 +931,24 @@ struct ShOut { @location(2) shade : vec4f }
     let sd = F.sunDir.xyz;
     let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
     od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
+  }
+  // the storms' thunderclouds (CB): the sun's ray up from the floor through each, read at six heights
+  {
+    let sd = F.sunDir.xyz; let sy = max(sd.y, 0.12);
+    let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+    let sL = R.vol.w * ${LIGHT_THIN};
+    for (var i = 0; i < 3; i++) {
+      let st = R.cb[i];
+      if (st.z <= 0.0 || st.w <= 1.0) { continue; }
+      let Rt = cbRadius(st.z, st.w);
+      var sum = 0.0;
+      for (var j = 0; j < 6; j++) {
+        let hn = (f32(j) + 0.5) / 6.0 * 1.05;
+        let q = p + sd * ((R.vol2.z + hn * st.w - hp) / sy);
+        sum += cbCloud(cbInside(q.xz - st.xy, hn, st.w, Rt, wd), 0.0) * cbWater(hn);
+      }
+      od += sum * st.w * (1.05 / 6.0) / sy * sL;
+    }
   }
   // (a cloud lets a share of the light through, scattered: under a sky that is mostly cloud the land in shade keeps a
   // soft light with a direction to it, and the patches of sun move over it; black shade made the whole land flat grey)

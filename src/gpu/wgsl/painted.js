@@ -859,6 +859,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0));                                         // char
   let glass = clamp(X.z, 0.0, 1.0) * sandCover;
   c = mix(c, mix(vec3f(0.07, 0.15, 0.13), vec3f(0.24, 0.30, 0.19), nMid.a), glass);                    // sand fused to glass: dark, green-brown
+  // (broken glass, X.z under nought: shards strewn in the sand, sea-green specks that glint; the wind carries them off
+  // as glass grit, sim.js GLASS_GRIT)
+  let shards = clamp(-X.z, 0.0, 1.0) * sandCover;
+  c = mix(c, mix(vec3f(0.20, 0.42, 0.38), vec3f(0.42, 0.62, 0.55), nNear.g), shards * 0.55 * smoothstep(0.35, 0.75, nNear.b));
   c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
@@ -1194,6 +1198,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
   col += sunC * lit * max(sandCover * (1.0 - wet), snow) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
   // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
   var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
   // (the sky in it worked out only where something shines: on dry ground both would add exactly nothing, and the sky

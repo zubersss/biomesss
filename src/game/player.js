@@ -27,6 +27,7 @@ export class Player {
   constructor() {
     this.x = 0; this.y = 0; this.z = 0;
     this.vx = 0; this.vy = 0; this.vz = 0;
+    this.bentX = 0; this.bentZ = 0;
     this.yaw = 0;                 // facing, radians (0 looks toward -z)
     this.onGround = true;
     this.speed = 0;               // horizontal speed, m/s
@@ -67,9 +68,11 @@ export class Player {
   //   top     the highest a flyer may go, m
   //   bends   what bends space here (the powers: Powers.bendMove), or none
   // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
+  // (bentX, bentZ: how much further than its own move the bends carried this frame's, m: the folk near by go with it)
   _move(around, dt) {
     let mx = this.vx * dt, mz = this.vz * dt;
-    if (around.bends) { const o = around.bends.bendMove(this.x, this.z, mx, mz, MV); mx = o[0]; mz = o[1]; }
+    this.bentX = 0; this.bentZ = 0;
+    if (around.bends) { const o = around.bends.bendMove(this.x, this.z, mx, mz, MV); this.bentX = o[0] - mx; this.bentZ = o[1] - mz; mx = o[0]; mz = o[1]; }
     this.x += mx; this.y += this.vy * dt; this.z += mz;
   }
   update(dt, input, camYaw, around, camPitch = 0) {

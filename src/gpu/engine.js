@@ -926,15 +926,15 @@ export class Engine {
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
     // the storms' thunderclouds (CB in wgsl/cloudbody.js): each of the Storm power's (not the whole map's, nor the
-    // Water's rain) stands one over its middle, as tall as the volume holds (a small one's, or one let go early, lower),
-    // grown from CB.least of that over CB.grow s of its age, and sinking to it again as the storm weakens at its end.
-    // The march's far sky draws the same (_cloudUniforms: RU.cb).
-    const fs = this.skyFx.storms, room = (y0 + VOL_H - 60 - base) / 1.13;      // (its domed top stands 12 % over it)
+    // Water's rain) stands one over its middle, CB.hMin to CB.hMax m tall by the storm's size and strength, grown from
+    // CB.least of that over CB.grow s of its age, and sinking to it again as the storm weakens at its end. The march
+    // draws them (_cloudUniforms: RU.cb, clouds.js cbMarch); the body lowers its deck round them.
+    const fs = this.skyFx.storms;
     for (let k = 0; k < 3; k++) {
       const j = k * STORM_FLOATS, o = 40 + k * 4, st = fs[j + 3];
       if (!(st > 0.02) || fs[j + 9] > 0 || fs[j + 11] > 0) { cp[o] = cp[o + 1] = cp[o + 2] = cp[o + 3] = 0; continue; }
       const r = Math.max(fs[j + 2], 4), grown = Math.max(fs[j + 4], st, 0.05), size = 0.35 + 0.65 * Math.min(1, Math.max(0, (r - 4) / 296));
-      const full = room * (0.3 + 0.7 * size * grown), now = Math.max(CB.least, Math.min(ss(0, CB.grow, fs[j + 5]), st / grown));
+      const full = CB.hMin + (CB.hMax - CB.hMin) * size * grown, now = Math.max(CB.least, Math.min(ss(0, CB.grow, fs[j + 5]), st / grown));
       cp[o] = fs[j] - wx; cp[o + 1] = fs[j + 1] - wz; cp[o + 2] = r; cp[o + 3] = full * now;
     }
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);

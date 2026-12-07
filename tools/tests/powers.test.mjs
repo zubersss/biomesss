@@ -1,6 +1,6 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide, GATHER, gatherReach, BEND } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide, GATHER, gatherReach, BEND, freezeSpread, FREEZE_SPREAD } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 import { BENDW, bendSide } from '../../src/game/bendwarp.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
@@ -68,12 +68,17 @@ r = hold(0, 0.2, 2600, [1, 0]);                                   // a wind east
   for (let i = 0; i < 300; i++) P.update(1 / 30, input, player, aim, yaw, 3072);
 }
 // ice
-r = hold(4, 0.2, 2600); check('ice, thumb still: it grows over the area, to a set height', r.form === 'Freeze' && r.b.kind === 5 && r.b.s > 1 && r.b.last > 1, r);
+r = hold(4, 0.2, 2600); check('ice, thumb still: it grows over the area, to a set height (at FREEZE_SPREAD.slow of the old rate)', r.form === 'Freeze' && r.b.kind === 5 && r.b.s > 0.5 && r.b.last > 1, r);
+// (a freeze spreads from the aim: the owner on build 933, "slow down the freeze it freezes everything make it a gradual thing")
+{ const rs = []; input.sel = 4; input.area = areaFor(300, 4); const c = input.cast; for (let k = 0; k < 30; k++) P.update(1 / 30, input, player, aim, yaw, 3072); c.down = true; c.pressed = true; c.hasDir = false; c.dx = c.dy = 0; c.mag = c.peak = 1;
+  for (let f = 0; f <= 180; f++) { c.heldMs = f * 33.3; P.update(1 / 30, input, player, aim, yaw, 3072); c.pressed = false; if (f === 15 || (f % 30 === 0 && f > 0)) rs.push(+B(0).r.toFixed(1)); }
+  c.down = false; c.released = true; P.update(1 / 30, input, player, aim, yaw, 3072); c.released = false;
+  check('a 300 m freeze spreads from the aim: under a quarter of it in its first half second, all of it by about 5 s, never shrinking', rs[0] < 75 && rs[1] > rs[0] && rs[2] > rs[1] && rs[4] < 295 && Math.abs(rs[6] - 300) < 1 && rs.every((v, k) => k === 0 || v >= rs[k - 1]) && near(freezeSpread(300), 1.6 + 300 / 90, 1e-6), rs); }
 r = hold(4, 0.4, 2600, [1, 0]); check('ice sent right: a wall east of the aim', r.form === 'Ice wall' && r.b.kind === 5 && r.b.x > 520 && Math.abs(r.b.z - 470) < 0.5 && r.b.r < radiusOf(0.4, 4), r);
 // ice beyond 50 m: thin on the land, the whole map at the top of the slider, a long wall, a cold snap
 r = hold(4, areaFor(LIMIT, 4), 2600); check('ice at 50 m: a mound up to 9 m, as before it was wide', r.form === 'Freeze' && r.b.kind === 5 && Math.abs(r.b.r - LIMIT) < 0.1 && near(r.b.last, 9, 0.05) && r.b.x === 500, r);
-r = hold(4, areaFor(300, 4), 2600); check('ice at 300 m: the land takes under a fifth of a metre of ice, the deep cold all of it', r.form === 'Freeze' && r.b.kind === 5 && Math.abs(r.b.r - 300) < 1 && r.b.last > 0.1 && r.b.last < 0.2 && r.b.mode > 0.95 && r.b.s > 0.2, r);
-r = hold(4, 1.0, 2600); check('ice over the whole map: about its middle, a glaze of a few centimetres on the land, no ring', r.form === 'Freeze' && r.b.kind === 5 && r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.b.last > 0.03 && r.b.last <= 0.05 && r.b.s > 0.1 && r.reticle.r === 0, r);
+r = hold(4, areaFor(300, 4), 6000); check('ice at 300 m: the land takes under a fifth of a metre of ice, the deep cold all of it', r.form === 'Freeze' && r.b.kind === 5 && Math.abs(r.b.r - 300) < 1 && r.b.last > 0.1 && r.b.last < 0.2 && r.b.mode > 0.95 && r.b.s > 0.2 * FREEZE_SPREAD.slow, r);
+r = hold(4, 1.0, 9600); check('ice over the whole map: about its middle, a glaze of a few centimetres on the land, no ring', r.form === 'Freeze' && r.b.kind === 5 && r.b.x === 1536 && r.b.z === 1536 && r.b.r > 5000 && r.b.last > 0.03 && r.b.last <= 0.05 && r.b.s > 0.1 * FREEZE_SPREAD.slow && r.reticle.r === 0, r);
 { const caps = [50, 70, 100, 200, 400, 800, 1500].map(m => hold(4, areaFor(m, 4) - 1e-6, 2600).b.last);
   check('the ice a freeze may grow sinks steadily with its size beyond 50 m, with no jump', caps.every((v, k) => !k || (v < caps[k - 1] + 1e-6 && v > 0.15 * caps[k - 1])) && caps[0] > 8.9, caps); }
 r = hold(4, areaFor(300, 4), 2600, [1, 0]); check('an ice wall at 300 m: 300 m long from the aim, 30 m thick, 12 m high, growing as fast as one of 50 m', r.form === 'Ice wall' && near(r.b.x, 800, 0.5) && Math.abs(r.b.z - 470) < 0.5 && near(r.b.r, 15, 0.01) && near(r.b.last, 12, 0.05) && near(brushes[8], 500, 1e-3) && near(r.b.s, hold(4, areaFor(LIMIT, 4), 2600, [1, 0]).b.s, 1e-3), r);

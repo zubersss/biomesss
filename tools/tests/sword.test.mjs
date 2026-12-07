@@ -55,7 +55,7 @@ check('record and event layout', REC === 16 && EV === 24 && MAX_RECORDS === 512 
 check('endsOf: segment, whole line, ray', endsOf(0) === 0 && endsOf(F_INFINITE) === 1 && endsOf(F_RAY) === 2 && endsOf(F_RAY | F_REALM2) === 2, null);
 { const L = (r, a, x) => swordSlider(r, a, x).label;
   check('slider labels at the ends and the middle', L(1, 0, 0) === 'depth 2 m' && L(1, 0, 1) === 'depth 40 m' && L(1, 1, 0) === 'radius 2 m' && L(1, 1, 1) === 'radius 30 m' &&
-    L(1, 3, 1) === 'dash 300 m' && L(2, 0, 0) === 'length 4 m' && L(2, 2, 1) === 'depth 60 m' && L(2, 3, 0) === 'length 40 m' && L(2, 3, 1) === 'length 600 m',
+    L(1, 3, 1) === 'dash 500 m' && L(2, 0, 0) === 'length 4 m' && L(2, 2, 1) === 'depth 60 m' && L(2, 3, 0) === 'length 40 m' && L(2, 3, 1) === 'length 600 m',
     [L(1, 0, 0), L(1, 0, 0.5), L(1, 0, 1), L(2, 0, 0.5), L(2, 3, 1)]);
   check('whole map from 0.95: Heaven Splitter, the Leveller and the Time Cut, and only they',
     [0, 1, 4].every(a => L(2, a, SWORD_WHOLE) === 'whole map' && L(2, a, 0.94) !== 'whole map') && [2, 3].every(a => L(2, a, 1) !== 'whole map') && [0, 1, 2, 3, 4].every(a => L(1, a, 1) !== 'whole map'),
@@ -391,6 +391,16 @@ fresh();
   const around = () => ({ solid: heightAt(pl.x, pl.z), water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0, heightAt, top: 1400 });
   let lowest = 1e9; for (let k = 0; k < 300; k++) { pl.update(1 / 30, { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: true }, 0, around(), -0.6); lowest = Math.min(lowest, pl.y); }
   check('core-06: main.js gives flight the cut floor, and a flyer comes down onto a levelled hill\'s plain (10 m), well below its old top (102 m: a flyer over the old floor never comes under 102.6)', wired && lowest < 60, { wired, lowest: +lowest.toFixed(1), flying: pl.flying }); }
+
+// ---- Iaido: as far as 500 m (last: its long strokes ahead of the allocation check above left it a number a frame; the owner on build 933: "the laido dash stops at 145m make it up to 500 meters")
+fresh();
+{ stroke(1, 3, swordAreaFor(1, 3, 500), [1000, 990], [1000, 550]);
+  const D = S.dash, L1 = Math.hypot(D.x1 - D.x0, D.z1 - D.z0);
+  fresh(); aim.hit = false; stroke(1, 3, swordAreaFor(1, 3, 500), [1000, 990], [1090, 880]); aim.hit = true;
+  const L2 = Math.hypot(S.dash.x1 - S.dash.x0, S.dash.z1 - S.dash.z0);
+  fresh(); stroke(1, 3, swordAreaFor(1, 3, 100), [1000, 990], [1000, 550]);
+  const L3 = Math.hypot(S.dash.x1 - S.dash.x0, S.dash.z1 - S.dash.z0);
+  check('Iaido: aimed at the ground 450 m off it dashes 450 m; at the sky as far as the slider (500 m); the slider at 100 m holds it there', near(L1, 450, 2) && near(L2, 500, 3) && near(L3, 100, 3), { L1, L2, L3 }); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);
