@@ -87,7 +87,8 @@ export function generate(v, seed = 7, progress, info) {
       veg[k * 5 + 4] = water > 0 ? 0 : Math.round(255 * open * smooth(-0.6, 0.1, t + 0.3));
       soil[k * 4] = water > 0 ? 0 : 0.55 + 0.35 * wood;                  // fuel: thick, but wet
       soil[k * 4 + 2] = water > 0 ? 1 : 0.7 + 0.25 * wet;                 // moisture: it seldom burns well
-      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, trees * 0.95 + palm * 0.7);
+      // (a palm alone at a glade's edge keeps a living crown, 0.34, and still leaves the spot open enough to build on)
+      soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(trees * 0.95 + palm * 0.7, smooth(0.02, 0.15, palm) * 0.34));
       layers[k * 4 + 2] = water > 0 ? 0 : 0.05 * wood;                   // fallen leaves under the trees
       paint[k * 4 + 3] = Math.round(255 * (0.78 + 0.18 * t));
       tall[k] = water > 0 ? 0 : Math.round(255 * Math.min(1, 0.25 + 0.75 * open) * smooth(-0.7, 0.2, t + 0.2));
@@ -107,12 +108,16 @@ export function generate(v, seed = 7, progress, info) {
     const keep = 1 - rock; for (let c = 0; c < 5; c++) veg[k * 5 + c] = Math.round(veg[k * 5 + c] * keep);
     soil[k * 4 + 3] *= keep; tall[k] = Math.round(tall[k] * keep);
   }
+  const live = k => smooth(0.26, 0.3, soil[k * 4 + 3]);
   const plants = coarse ? null : scatter(v, [
-    { name: 'broadleaf', spacing: 8, of: k => veg[k * 5] / 255 * 0.85, size: [0.75, 1.4], seed: seed + 201 },
-    { name: 'kapok', spacing: 46, of: k => veg[k * 5 + 1] / 255 * 0.75, size: [0.8, 1.25], seed: seed + 203 },
-    { name: 'fern', spacing: 6, of: k => veg[k * 5 + 2] / 255 * 0.55, size: [0.7, 1.3], seed: seed + 205 },
-    { name: 'banana', spacing: 9, of: k => veg[k * 5 + 2] / 255 * 0.22, size: [0.8, 1.2], seed: seed + 207 },
-    { name: 'palm', spacing: 8, of: k => veg[k * 5 + 3] / 255 * 0.65, size: [0.8, 1.3], seed: seed + 209 },
+    // (a plant with a crown only where the canopy keeps one alive: the plants' shader draws a crown by the canopy
+    // under it, and under 0.29 shrinks and browns it as a dying tree's: the few trees the weights put at a glade's edge
+    // stood there dead)
+    { name: 'broadleaf', spacing: 8, of: k => live(k) * veg[k * 5] / 255 * 0.85, size: [0.75, 1.4], seed: seed + 201 },
+    { name: 'kapok', spacing: 46, of: k => live(k) * veg[k * 5 + 1] / 255 * 0.75, size: [0.8, 1.25], seed: seed + 203 },
+    { name: 'fern', spacing: 6, of: k => live(k) * veg[k * 5 + 2] / 255 * 0.55, size: [0.7, 1.3], seed: seed + 205 },
+    { name: 'banana', spacing: 9, of: k => live(k) * veg[k * 5 + 2] / 255 * 0.22, size: [0.8, 1.2], seed: seed + 207 },
+    { name: 'palm', spacing: 8, of: k => live(k) * veg[k * 5 + 3] / 255 * 0.65, size: [0.8, 1.3], seed: seed + 209 },
     { name: 'scrub', spacing: 3.6, of: k => veg[k * 5 + 2] / 255 * 0.42, size: [0.8, 1.7], seed: seed + 211 },
     { name: 'grass', spacing: 1.6, of: k => veg[k * 5 + 4] / 255 * 0.6, size: [0.7, 1.3], seed: seed + 213 },
   ]);
