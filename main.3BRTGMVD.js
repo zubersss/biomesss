@@ -14119,6 +14119,7 @@ fn highLayers(r : ptr<function, Ray>) {
 var GRAIN = knob("grain", 1);
 var DYN_K = knob("dyn", 0.2);
 var K_MIN = knob("kmin", 0);
+var SPK = knob("spk", 1);
 var CLOUD_RESOLVE = (
   /* wgsl */
   `
@@ -14141,25 +14142,43 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // pixel's place among them)
   let f = (vec2f(hp) - R.sub.xy) * 0.5;
   let q0 = vec2i(floor(f)); let w = f - floor(f);
-  let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
-  let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
-  let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
-  let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
+  var a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
+  var a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
+  var a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
+  var a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
   var o : ROut;
   let msz = vec2f(textureDimensions(tMarch).xy);
-  if (R.shift.w < 0.5) {
-    // (no history yet: the march alone, read smoothly between its four nearest samples)
-    o.light = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
-    o.depth = vec4f(textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0).xyz, 1.0);
-    return o;
-  }
   // the ring beyond the four nearest samples on the side the pixel is nearer to: nine samples in all, three by three
   let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
-  let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
-  let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
-  let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
-  let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
-  let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  var b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
+  var b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
+  var b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
+  var b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
+  var b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  // (a lone sample far brighter or darker than all eight round it is the march's grain, not the cloud: a ray that
+  // happened to start in a gap, or deep in a fold, and lit or shaded alone. Each of the nine is held between the
+  // second least and the second greatest of them, so a single one out of line comes back in line and an edge, made of
+  // several samples on each side, is not touched. The owner's "static", build 916: white and dark specks a march
+  // pixel across over a cloud's body, which no blur takes out. ?cl_spk=0: without.)
+  if (${SPK} > 0.5) {
+    var hi1 = max(a00, a10); var hi2 = min(a00, a10); var lo1 = hi2; var lo2 = hi1;
+    hi2 = max(hi2, min(hi1, a01)); hi1 = max(hi1, a01); lo2 = min(lo2, max(lo1, a01)); lo1 = min(lo1, a01);
+    hi2 = max(hi2, min(hi1, a11)); hi1 = max(hi1, a11); lo2 = min(lo2, max(lo1, a11)); lo1 = min(lo1, a11);
+    hi2 = max(hi2, min(hi1, b0)); hi1 = max(hi1, b0); lo2 = min(lo2, max(lo1, b0)); lo1 = min(lo1, b0);
+    hi2 = max(hi2, min(hi1, b1)); hi1 = max(hi1, b1); lo2 = min(lo2, max(lo1, b1)); lo1 = min(lo1, b1);
+    hi2 = max(hi2, min(hi1, b2)); hi1 = max(hi1, b2); lo2 = min(lo2, max(lo1, b2)); lo1 = min(lo1, b2);
+    hi2 = max(hi2, min(hi1, b3)); hi1 = max(hi1, b3); lo2 = min(lo2, max(lo1, b3)); lo1 = min(lo1, b3);
+    hi2 = max(hi2, min(hi1, b4)); hi1 = max(hi1, b4); lo2 = min(lo2, max(lo1, b4)); lo1 = min(lo1, b4);
+    a00 = clamp(a00, lo2, hi2);
+    a10 = clamp(a10, lo2, hi2);
+    a01 = clamp(a01, lo2, hi2);
+    a11 = clamp(a11, lo2, hi2);
+    b0 = clamp(b0, lo2, hi2);
+    b1 = clamp(b1, lo2, hi2);
+    b2 = clamp(b2, lo2, hi2);
+    b3 = clamp(b3, lo2, hi2);
+    b4 = clamp(b4, lo2, hi2);
+  }
   // What this frame's march gives the pixel: the nine samples under a small blur (each way: a half for a sample within
   // half a march pixel, falling to nothing at one and a half), not the nearest four alone. A march of few steps is
   // grainy from one pixel to the next (each ray starts at another point of its first step), and the grain is all in
@@ -14184,6 +14203,9 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   var vy = vec3f(2.0 - w.y, 1.0 + w.y, 2.0 - ey); vy = vy / (vy.x + vy.y + vy.z);
   let wide = (a00 * vx.x + a10 * vx.y + b0 * vx.z) * vy.x + (a01 * vx.x + a11 * vx.y + b1 * vx.z) * vy.y + (b2 * vx.x + b3 * vx.y + b4 * vx.z) * vy.z;
   o.light = mix(cur, wide, ${GRAIN}); o.depth = vec4f(curD.xyz, 1.0);
+  // (no history yet: the march alone, under the same guards and blur. Until build 921 the first frame after a jump took
+  // the four nearest samples as they were, specks and all, and they faded only as 1/n over the frames after)
+  if (R.shift.w < 0.5) { return o; }
   // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
   // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
@@ -18628,61 +18650,71 @@ function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
     m.tri(b, c, d);
   }
   m.trunk = m.idx.length;
+  const arch = seg >= 7;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
     const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
+    const mid = m.v.length / 8;
+    if (arch) for (let i = 0; i < seg; i++) {
+      const a = (i + 0.5) / seg * Math.PI * 2 + tw, r = rad * 0.55;
+      m.vert(Math.cos(a) * r, y0 + (y1 - y0) * 0.38, Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 0.45 + 0.55 * u, 5 + 0.35 + 0.3 * ((i * 0.53 + t * 0.17) % 1));
+    }
     const first = m.v.length / 8;
     for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2 + tw, r = rad * (i % 2 ? 0.86 : 1);
-      m.vert(Math.cos(a) * r, y0 - 0.35 * (i % 2 ? 0 : 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.83, Math.sin(a) * 0.55, 0.5 + 0.5 * u, 5 + 0.55 + 0.4 * ((i * 0.37 + t * 0.21) % 1));
+      const a = i / seg * Math.PI * 2 + tw, r = rad * (i % 2 ? 0.84 : 1) * (arch ? 1 + 0.14 * jit(t * 7 + i, 5) : 1);
+      m.vert(Math.cos(a) * r, y0 - (arch ? 0.5 + 0.2 * jit(i, t) : 0.35) * (i % 2 ? 0.4 : 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.83, Math.sin(a) * 0.55, 0.5 + 0.5 * u, 5 + 0.55 + 0.4 * ((i * 0.37 + t * 0.21) % 1));
     }
-    for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+    if (!arch) {
+      for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+      continue;
+    }
+    for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg;
+      m.tri(tip, mid + i, mid + (i + seg - 1) % seg);
+      m.tri(mid + i, first + i, first + j);
+      m.tri(mid + i, mid + (i + seg - 1) % seg, first + i);
+    }
   }
   return m;
 }
-function thorn() {
+function thorn(far = false) {
   const m = meshBuilder();
-  const sides = 5, fork = [0.35, 2.5, 0.1];
-  const ring = (c, r, wind, tone) => {
-    const first = m.v.length / 8;
-    for (let i = 0; i < sides; i++) {
-      const a = i / sides * Math.PI * 2;
-      m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), wind, 6 + tone);
-    }
-    return first;
-  };
-  const tube3 = (a, b) => {
-    for (let i = 0; i < sides; i++) m.quad(a + i, b + i, b + (i + 1) % sides, a + (i + 1) % sides);
-  };
-  const r0 = ring([0, 0, 0], 0.26, 0, 0.3), r1 = ring(fork, 0.17, 0.12, 0.6);
-  tube3(r0, r1);
-  for (let r = 0; r < 5; r++) {
-    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 6.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 6.1);
-    const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 6.1), d = m.vert(ca * 1.1, -1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 6.1);
-    m.tri(a, b, c);
-    m.tri(a, c, d);
-    m.tri(b, c, d);
-  }
+  const fork = [0.35, 2.3, 0.1];
+  tube(m, [[0, 0, 0, 0.28], [0.12, 1.1, 0.04, 0.24], [fork[0], fork[1], fork[2], 0.2]], far ? 4 : 6, 6, (t) => 0.1 * t * t);
+  if (!far) roots5(m, 6, 0.9);
   m.trunk = m.idx.length;
-  const limbs = [[-1.5, 4.5, 0.5], [1.7, 4.7, -0.6], [0.3, 4.9, 1.6]];
-  for (const e of limbs) {
-    const tip = m.vert(e[0], e[1], e[2], 0, 1, 0, 0.4, 6.75);
-    for (let i = 0; i < sides; i++) m.tri(r1 + i, tip, r1 + (i + 1) % sides);
+  const L3 = [[0.4, 2.7, 4.5], [1.7, 2.2, 4.85], [2.9, 2.85, 4.4], [4.2, 2, 4.95], [5.3, 2.5, 4.65]];
+  for (const [az, out, y] of L3) {
+    const ca = Math.cos(az), sa = Math.sin(az);
+    const mid = [fork[0] + ca * out * 0.38, fork[1] + (y - fork[1]) * 0.62, fork[2] + sa * out * 0.38];
+    const end = [ca * out, y, sa * out];
+    if (far) {
+      limb(m, fork, end, 0.13, 6, 0.12, 0.42);
+      continue;
+    }
+    tube(m, [[fork[0], fork[1], fork[2], 0.15], [mid[0], mid[1], mid[2], 0.1], [end[0], end[1], end[2], 0.065]], 4, 6, (t) => 0.12 + 0.3 * t);
+    if (!far) for (const tw of [-0.55, 0.5]) {
+      const ta = az + tw;
+      limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
+    }
   }
-  const tops = [[-1.2, 4.6, 0.4, 2.3], [1.4, 4.8, -0.5, 2.5], [0.2, 5.4, 1, 2.9]];
-  tops.forEach((c, t) => {
-    const seg = 8, top = m.vert(c[0], c[1] + 0.55, c[2], 0, 1, 0, 0.6, 7.2 + 0.1 * t), under = m.vert(c[0], c[1] - 0.15, c[2], 0, -1, 0, 0.5, 7.05);
-    const first = m.v.length / 8;
-    for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2 + t * 0.5, r = c[3] * (i % 2 ? 0.8 : 1);
-      m.vert(c[0] + Math.cos(a) * r, c[1] + (i % 2 ? 0.12 : -0.05), c[2] + Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 1, 7 + 0.5 + 0.45 * ((i * 0.37 + t * 0.29) % 1));
+  const rings = far ? 1 : 2, seg = far ? 5 : 7;
+  if (far) {
+    for (let i = 0; i < 5; i++) {
+      const az = i / 5 * Math.PI * 2 + 0.25;
+      clump(m, [Math.cos(az) * 2.6, 5.15, Math.sin(az) * 2.6], 2.2, 0.66, 7, 0.9, 1, 6, i * 2.3 + 1);
     }
-    for (let i = 0; i < seg; i++) {
-      m.tri(top, first + i, first + (i + 1) % seg);
-      m.tri(under, first + (i + 1) % seg, first + i);
-    }
-  });
+    clump(m, [0, 5.55, 0], 2.3, 0.72, 7, 0.75, 1, 6, 20);
+    return m;
+  }
+  for (let i = 0; i < 7; i++) {
+    const az = i / 7 * Math.PI * 2 + 0.25, r = 2.75 + 0.35 * jit(41 + i, 1);
+    clump(m, [Math.cos(az) * r, 5.15 + 0.15 * jit(43 + i, 2), Math.sin(az) * r], 1.8 + 0.2 * jit(47 + i, 3), 0.62, 7, 0.85 + 0.1 * (i % 3) / 2, rings, seg, i * 2.3 + 1);
+  }
+  for (let i = 0; i < 3; i++) {
+    const az = i / 3 * Math.PI * 2 + 1;
+    clump(m, [Math.cos(az) * 1.05, 5.55, Math.sin(az) * 1.05], 1.85, 0.7, 7, 0.75, rings, seg, i * 3.7 + 20);
+  }
   return m;
 }
 function aloe() {
@@ -18910,9 +18942,10 @@ function banana(leaves = 8, segs = 4) {
   }
   return m;
 }
-var BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
+var BUILD = { palm, scrub, grass, pine: () => pine(6, 7, 9), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
 var FAR = {
   palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 },
+  thorn: { build: () => thorn(true), beyond: 110 },
   pine: { build: () => pine(3, 3, 5, false), beyond: 200 },
   broadleaf: { build: () => broadleaf(4, 1, 5, false), beyond: 150 },
   kapok: { build: () => kapok(5, 1, 6, false), beyond: 260 },
@@ -18938,7 +18971,7 @@ ${FRAME}
 @group(1) @binding(9) var tM : texture_2d<f32>;         // z: how high what has been lifted hangs here (m)
 ${FIELD_READ}
 ${SKY}
-struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
 // (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
@@ -19017,11 +19050,18 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
   // the forest, thick as it is now, does not fill the picture with a single tree)
   if ((pine || jt) && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
+  // (heat wilts a crown before it burns: its leaves hang, the outer ones most, and it spreads a little as it sags)
+  if (kind == 1) {
+    let wilt = smoothstep(40.0, 110.0, S.y) * alive;
+    p = vec3f(p.x * (1.0 + 0.12 * wilt * a.x), p.y - wilt * a.x * a.x * 0.9, p.z * (1.0 + 0.12 * wilt * a.x));
+  }
   // (small plants shrink away over the last of their reach; trees and small plants alike as they are let go)
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
   // (a jungle tree is a little taller and slimmer or shorter and wider than the next, and leans its own way a little:
   // planted all alike, the forest read as an orchard)
-  if (jt) {
+  // (and so does a thorn tree: a crown pushed out to one side as if grown toward the light, taller and narrower or
+  // lower and spread)
+  if (jt || part == 6 || part == 7) {
     let hv = 0.84 + 0.36 * fract(own * 13.71);
     let wv = 1.0 / sqrt(hv);
     let lk = (fract(own * 29.31) - 0.5) * 0.18;
@@ -19111,6 +19151,13 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   }
   else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
   else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
+  // what the weather and the powers do to a crown's leaves, short of burning it: heat scorches them brown, cold rimes
+  // them white (more on their upper sides; the pines and junipers carry their own snow), rain darkens them
+  if (kind == 1) {
+    c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.8 + 0.3 * own), smoothstep(45.0, 120.0, S.y) * 0.85);
+    if (!pine) { c = mix(c, vec3f(0.86, 0.90, 0.95), (1.0 - smoothstep(-7.0, -0.5, S.y)) * (0.45 + 0.4 * clamp(n0.y, 0.0, 1.0)) * alive); }
+    c *= 1.0 - 0.2 * clamp(S.x, 0.0, 1.0);
+  }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
   c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
 
@@ -19126,9 +19173,27 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  // (the leaves of a thorn tree's, a pine's or a jungle tree's crown, drawn leaf by leaf in the fragment stage near
+  // enough to see them: their place, and how much of the pattern to show)
+  o.leaf = vec4f(world, select(0.0, 1.0 - smoothstep(35.0, 140.0, toCam), straight && kind == 1) * alive);
   return o;
 }
-@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+// (a value noise on the plane, the height folded in: cheap, four hashes)
+fn lh(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn ln2(p : vec2f) -> f32 {
+  let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(lh(i), lh(i + vec2f(1.0, 0.0)), u.x), mix(lh(i + vec2f(0.0, 1.0)), lh(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+// A crown near the eye is leaves: clusters of them, some catching the light, with dark gaps between where one sees
+// into the crown (two scales that do not line up, so neither shows as a lattice). Far off the crown is its colour alone.
+fn leafC(c : vec3f, l : vec4f) -> vec3f {
+  if (l.w <= 0.01) { return c; }
+  let q = l.xz + vec2f(l.y * 0.73, -l.y * 0.41);
+  let a = ln2(q * 2.3); let b = ln2(q * 5.9 + 17.0);
+  let k = mix(0.62, 1.22, smoothstep(0.25, 0.75, a * 0.6 + b * 0.4)) * mix(1.0, 0.55, smoothstep(0.30, 0.12, b));
+  return c * mix(1.0, k, l.w);
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }
 `
 );
 var GROVE_CHUNK = 3072;
@@ -19281,8 +19346,8 @@ function mustP(text, from, to) {
 function plantsCut(t) {
   t = mustP(
     t,
-    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }`,
-    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) cutp : vec3f, @location(2) @interpolate(flat) cut : vec4f,
+    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }`,
+    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(7) leaf : vec4f, @location(1) cutp : vec3f, @location(2) @interpolate(flat) cut : vec4f,
   @location(3) @interpolate(flat) cut2 : vec4f, @location(4) @interpolate(flat) ring : vec4f, @location(5) face : f32, @location(6) @interpolate(flat) cutN : vec3f }`
   );
   t = mustP(t, `@location(3) inst : vec4f) -> VOut {`, `@location(3) inst : vec4f, @location(4) cutA : vec4f, @location(5) fallA : vec4f, @location(6) cutB : vec4f, @location(7) moreA : vec4f) -> VOut {`);
@@ -19307,7 +19372,7 @@ function plantsCut(t) {
   o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
 
   // ---- colour`);
-  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
   let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
   let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, dot(v.cut2, v.cut2) > 0.0);
   if (cd1 > 0.0 || cd2 > 0.0) { discard; }
@@ -19321,7 +19386,7 @@ function plantsCut(t) {
     let col = c * (sunC * clamp(dot(N, F.sunDir.xyz) * 0.8 + 0.2, 0.0, 1.0) + (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y));
     return vec4f(col, 1.0);
   }
-  return vec4f(v.color, 1.0);
+  return vec4f(leafC(v.color, v.leaf), 1.0);
 }`);
   return t;
 }
