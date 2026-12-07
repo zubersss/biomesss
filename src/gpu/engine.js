@@ -1,6 +1,6 @@
 // The engine: owns every GPU resource, steps the simulation and draws the picture.
 // Everything is created in load(); a frame creates no resources and compiles nothing.
-import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline } from './util.js';
+import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { PortalView } from './portal.js';
@@ -21,7 +21,7 @@ import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure
 import { SwordFx } from './swordfx.js';
 import { WaterBallView } from './waterball.js';
 import { FolkDraw } from './folk.js';
-import { PARTICLE_DRAW } from './wgsl/particles.js';
+import { PARTICLE_DRAW, PARTICLE_LOOK, PART_CARD_BYTES } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
@@ -363,12 +363,21 @@ export class Engine {
     this.cuts = new Cuts(this); await this.cuts.load(this.hdrFormat, depthState);
 
     // ---- particles
-    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f')]);
-    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri]);
+    // (each particle's card: its look worked out once per particle by PARTICLE_LOOK, read by the drawing's corners)
+    this.partCards = device.createBuffer({ label: 'particle cards', size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
+    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f'), L.buf(3, 'v', true)]);
+    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri, this.partCards]);
     this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], PARTICLE_DRAW, {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+    // the particles' look (PARTICLE_LOOK), run after the clouds' picture of the frame is made: its own layouts (seen by
+    // compute), a frame group per cloud history picture, and the particles read, the cards written
+    this.lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
+    this.lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c')]);
+    this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], PARTICLE_LOOK);
+    this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, 'particles air frame ' + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
+    this.bgPartAir = bindGroup(device, 'particles air', this.lPartAir, [this.sim.particleBuf, this.partCards]);
 
     // ---- dust devils
     this.lDevil = layout(device, 'devils', [L.tex(0, 'f'), L.samp(1, 'f')]);
@@ -418,7 +427,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -429,6 +438,7 @@ export class Engine {
       this._tEdit = nS + 7; this.timer.attach(this._editPass, nS + 7);   // (the powers' marks on the clouds: only while there are any)
       this._tCuts = nS + 8;              // (the Sword's carve pass: only on frames with cut work)
       this._tPortal = nS + 9; this.timer.attach(this.portal._pass, nS + 9);   // (the view through a doorway: only while one is drawn)
+      this._tPartAir = nS + 10;          // (the particles' look, once per particle: only on frames they are drawn)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -617,6 +627,13 @@ export class Engine {
     this.bgFrame = this.bgFrames[cur]; this.cloudCur = prev;
     // ---- the air in front of the flowers and grass, once per instance, from this frame's cloud picture
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount)) this.flowers.encodeAir(enc, cur, this.parts, timer ? (this._airDesc ??= () => this.timer.compute(this._tAir)) : undefined);
+    // ---- the look of every particle (its colour, lit and through the air, and its card's size and facing), once per
+    // particle instead of once per corner, from this frame's cloud picture and the particles' step (the drawing's gate)
+    if (this.parts.particles && this.parts.sim) {
+      const ap = enc.beginComputePass(timer ? timer.compute(this._tPartAir) : undefined);
+      ap.setPipeline(this.pPartAir); ap.setBindGroup(0, this.bgPartAirFrame[cur]); ap.setBindGroup(1, this.bgPartAir);
+      ap.dispatchWorkgroups(Math.ceil(this.sim.particleCount / 64)); ap.end();
+    }
 
     // ---- the view through a doorway of space (from the eye carried through it), before the picture that shows it
     this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
