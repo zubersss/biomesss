@@ -122,51 +122,74 @@ function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
   m.trunk = m.idx.length;
+  // the tiers of boughs: near (seg 7 or more) each arches out from the trunk and droops at its tips, a ring of bough
+  // ends each its own length; far, a plain cone
+  const arch = seg >= 7;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
     const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
+    const mid = m.v.length / 8;
+    if (arch) for (let i = 0; i < seg; i++) {
+      const a = (i + 0.5) / seg * Math.PI * 2 + tw, r = rad * 0.55;
+      m.vert(Math.cos(a) * r, y0 + (y1 - y0) * 0.38, Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 0.45 + 0.55 * u, 5 + 0.35 + 0.3 * ((i * 0.53 + t * 0.17) % 1));
+    }
     const first = m.v.length / 8;
     for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2 + tw, r = rad * (i % 2 ? 0.86 : 1.0);
-      m.vert(Math.cos(a) * r, y0 - 0.35 * (i % 2 ? 0 : 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.83, Math.sin(a) * 0.55, 0.5 + 0.5 * u, 5 + 0.55 + 0.4 * ((i * 0.37 + t * 0.21) % 1));
+      const a = i / seg * Math.PI * 2 + tw, r = rad * (i % 2 ? 0.84 : 1.0) * (arch ? 1.0 + 0.14 * jit(t * 7 + i, 5) : 1.0);
+      m.vert(Math.cos(a) * r, y0 - (arch ? 0.5 + 0.2 * jit(i, t) : 0.35) * (i % 2 ? 0.4 : 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.83, Math.sin(a) * 0.55, 0.5 + 0.5 * u, 5 + 0.55 + 0.4 * ((i * 0.37 + t * 0.21) % 1));
     }
-    for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+    if (!arch) { for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg); continue; }
+    for (let i = 0; i < seg; i++) {
+      const j = (i + 1) % seg;
+      m.tri(tip, mid + i, mid + (i + seg - 1) % seg);
+      m.tri(mid + i, first + i, first + j);
+      m.tri(mid + i, mid + (i + seg - 1) % seg, first + i);
+    }
   }
   return m;
 }
 
-// A thorn tree (an acacia): a leaning trunk that forks into three limbs under a wide flat crown in layers.
-// Parts 6 (trunk and limbs) and 7 (crown): they behave as a pine's do, with their own shape and colours.
-function thorn() {
+// A thorn tree (an acacia, the umbrella thorn): a leaning trunk that forks low into five limbs, each rising and
+// spreading, splitting into twigs, under a wide flat-topped crown of lumpy leaf clusters, some 9 m across at size 1,
+// thick enough to close over when seen from above. (Until build 920 the crown was three flat cones 5 m across, thin
+// and sparse from the air: the owner's pictures of the wadi.) Part 6 the wood, 7 the leaves. `far`: the same outline
+// with fewer, plainer clusters and no twigs or roots, for those a long way off.
+function thorn(far = false) {
   const m = meshBuilder();
-  const sides = 5, fork = [0.35, 2.5, 0.1];
-  const ring = (c, r, wind, tone) => { const first = m.v.length / 8; for (let i = 0; i < sides; i++) { const a = i / sides * Math.PI * 2; m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), wind, 6 + tone); } return first; };
-  const tube = (a, b) => { for (let i = 0; i < sides; i++) m.quad(a + i, b + i, b + (i + 1) % sides, a + (i + 1) % sides); };
-  const r0 = ring([0, 0, 0], 0.26, 0, 0.3), r1 = ring(fork, 0.17, 0.12, 0.6);
-  tube(r0, r1);
-  for (let r = 0; r < 5; r++) {            // roots
-    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 6.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 6.1);
-    const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 6.1), d = m.vert(ca * 1.1, -1.0 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 6.1);
-    m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
-  }
+  const fork = [0.35, 2.3, 0.1];
+  tube(m, [[0, 0, 0, 0.28], [0.12, 1.1, 0.04, 0.24], [fork[0], fork[1], fork[2], 0.2]], far ? 4 : 6, 6, t => 0.1 * t * t);
+  if (!far) roots5(m, 6, 0.9);
   m.trunk = m.idx.length;
-  const limbs = [[-1.5, 4.5, 0.5], [1.7, 4.7, -0.6], [0.3, 4.9, 1.6]];
-  for (const e of limbs) {
-    const tip = m.vert(e[0], e[1], e[2], 0, 1, 0, 0.4, 6.75);
-    for (let i = 0; i < sides; i++) m.tri(r1 + i, tip, r1 + (i + 1) % sides);
-  }
-  // the crown: three flat umbrellas, each a shallow cone of ragged edge, over the limbs and one above them all
-  const tops = [[-1.2, 4.6, 0.4, 2.3], [1.4, 4.8, -0.5, 2.5], [0.2, 5.4, 1.0, 2.9]];
-  tops.forEach((c, t) => {
-    const seg = 8, top = m.vert(c[0], c[1] + 0.55, c[2], 0, 1, 0, 0.6, 7.2 + 0.1 * t), under = m.vert(c[0], c[1] - 0.15, c[2], 0, -1, 0, 0.5, 7.05);
-    const first = m.v.length / 8;
-    for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2 + t * 0.5, r = c[3] * (i % 2 ? 0.80 : 1.0);
-      m.vert(c[0] + Math.cos(a) * r, c[1] + (i % 2 ? 0.12 : -0.05), c[2] + Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 1.0, 7 + 0.5 + 0.45 * ((i * 0.37 + t * 0.29) % 1));
+  // the limbs: up, then out, each to its own height under the crown; two twigs from each limb's end
+  const L = [[0.4, 2.7, 4.5], [1.7, 2.2, 4.85], [2.9, 2.85, 4.4], [4.2, 2.0, 4.95], [5.3, 2.5, 4.65]];
+  for (const [az, out, y] of L) {
+    const ca = Math.cos(az), sa = Math.sin(az);
+    const mid = [fork[0] + ca * out * 0.38, fork[1] + (y - fork[1]) * 0.62, fork[2] + sa * out * 0.38];
+    const end = [ca * out, y, sa * out];
+    if (far) { limb(m, fork, end, 0.13, 6, 0.12, 0.42); continue; }
+    tube(m, [[fork[0], fork[1], fork[2], 0.15], [mid[0], mid[1], mid[2], 0.1], [end[0], end[1], end[2], 0.065]], 4, 6, t => 0.12 + 0.3 * t);
+    if (!far) for (const tw of [-0.55, 0.5]) {
+      const ta = az + tw;
+      limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
-    for (let i = 0; i < seg; i++) { m.tri(top, first + i, first + (i + 1) % seg); m.tri(under, first + (i + 1) % seg, first + i); }
-  });
+  }
+  // the crown: a ring of flattened clusters over the limbs' ends and three higher in the middle, their tops level
+  // (an umbrella's), their undersides flatter still
+  const rings = far ? 1 : 2, seg = far ? 5 : 7;
+  if (far) {
+    // (far: five broad clusters round one over the middle, the same outline)
+    for (let i = 0; i < 5; i++) { const az = i / 5 * Math.PI * 2 + 0.25; clump(m, [Math.cos(az) * 2.6, 5.15, Math.sin(az) * 2.6], 2.2, 0.66, 7, 0.9, 1, 6, i * 2.3 + 1); }
+    clump(m, [0, 5.55, 0], 2.3, 0.72, 7, 0.75, 1, 6, 20);
+    return m;
+  }
+  for (let i = 0; i < 7; i++) {
+    const az = i / 7 * Math.PI * 2 + 0.25, r = 2.75 + 0.35 * jit(41 + i, 1);
+    clump(m, [Math.cos(az) * r, 5.15 + 0.15 * jit(43 + i, 2), Math.sin(az) * r], 1.8 + 0.2 * jit(47 + i, 3), 0.62, 7, 0.85 + 0.1 * (i % 3) / 2, rings, seg, i * 2.3 + 1);
+  }
+  for (let i = 0; i < 3; i++) {
+    const az = i / 3 * Math.PI * 2 + 1.0;
+    clump(m, [Math.cos(az) * 1.05, 5.55, Math.sin(az) * 1.05], 1.85, 0.7, 7, 0.75, rings, seg, i * 3.7 + 20);
+  }
   return m;
 }
 
@@ -386,9 +409,9 @@ function banana(leaves = 8, segs = 4) {
   return m;
 }
 
-const BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
+const BUILD = { palm, scrub, grass, pine: () => pine(6, 7, 9), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
 // Trees are many now: beyond a set distance a chunk of them is drawn with a plainer mesh of the same outline.
-const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 },
+const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, thorn: { build: () => thorn(true), beyond: 110 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 },
   broadleaf: { build: () => broadleaf(4, 1, 5, false), beyond: 150 }, kapok: { build: () => kapok(5, 1, 6, false), beyond: 260 },
   fern: { build: () => fern(6, 2), beyond: 60 }, banana: { build: () => banana(5, 2), beyond: 60 } };
 // How far each kind is drawn (m). Small plants shrink away over the last quarter, so nothing pops.
@@ -413,7 +436,7 @@ ${FRAME}
 @group(1) @binding(9) var tM : texture_2d<f32>;         // z: how high what has been lifted hangs here (m)
 ${FIELD_READ}
 ${SKY}
-struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
 // (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
@@ -492,11 +515,18 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
   // the forest, thick as it is now, does not fill the picture with a single tree)
   if ((pine || jt) && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
+  // (heat wilts a crown before it burns: its leaves hang, the outer ones most, and it spreads a little as it sags)
+  if (kind == 1) {
+    let wilt = smoothstep(40.0, 110.0, S.y) * alive;
+    p = vec3f(p.x * (1.0 + 0.12 * wilt * a.x), p.y - wilt * a.x * a.x * 0.9, p.z * (1.0 + 0.12 * wilt * a.x));
+  }
   // (small plants shrink away over the last of their reach; trees and small plants alike as they are let go)
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
   // (a jungle tree is a little taller and slimmer or shorter and wider than the next, and leans its own way a little:
   // planted all alike, the forest read as an orchard)
-  if (jt) {
+  // (and so does a thorn tree: a crown pushed out to one side as if grown toward the light, taller and narrower or
+  // lower and spread)
+  if (jt || part == 6 || part == 7) {
     let hv = 0.84 + 0.36 * fract(own * 13.71);
     let wv = 1.0 / sqrt(hv);
     let lk = (fract(own * 29.31) - 0.5) * 0.18;
@@ -586,6 +616,13 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   }
   else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
   else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
+  // what the weather and the powers do to a crown's leaves, short of burning it: heat scorches them brown, cold rimes
+  // them white (more on their upper sides; the pines and junipers carry their own snow), rain darkens them
+  if (kind == 1) {
+    c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.8 + 0.3 * own), smoothstep(45.0, 120.0, S.y) * 0.85);
+    if (!pine) { c = mix(c, vec3f(0.86, 0.90, 0.95), (1.0 - smoothstep(-7.0, -0.5, S.y)) * (0.45 + 0.4 * clamp(n0.y, 0.0, 1.0)) * alive); }
+    c *= 1.0 - 0.2 * clamp(S.x, 0.0, 1.0);
+  }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
   c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
 
@@ -601,9 +638,27 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  // (the leaves of a thorn tree's, a pine's or a jungle tree's crown, drawn leaf by leaf in the fragment stage near
+  // enough to see them: their place, and how much of the pattern to show)
+  o.leaf = vec4f(world, select(0.0, 1.0 - smoothstep(35.0, 140.0, toCam), straight && kind == 1) * alive);
   return o;
 }
-@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }
+// (a value noise on the plane, the height folded in: cheap, four hashes)
+fn lh(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+fn ln2(p : vec2f) -> f32 {
+  let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(lh(i), lh(i + vec2f(1.0, 0.0)), u.x), mix(lh(i + vec2f(0.0, 1.0)), lh(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+// A crown near the eye is leaves: clusters of them, some catching the light, with dark gaps between where one sees
+// into the crown (two scales that do not line up, so neither shows as a lattice). Far off the crown is its colour alone.
+fn leafC(c : vec3f, l : vec4f) -> vec3f {
+  if (l.w <= 0.01) { return c; }
+  let q = l.xz + vec2f(l.y * 0.73, -l.y * 0.41);
+  let a = ln2(q * 2.3); let b = ln2(q * 5.9 + 17.0);
+  let k = mix(0.62, 1.22, smoothstep(0.25, 0.75, a * 0.6 + b * 0.4)) * mix(1.0, 0.55, smoothstep(0.30, 0.12, b));
+  return c * mix(1.0, k, l.w);
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }
 `;
 
 // ---- Far groves: the silhouettes of forests far off.
@@ -758,8 +813,8 @@ function mustP(text, from, to) {
   return text.replace(from, () => to);
 }
 function plantsCut(t) {
-  t = mustP(t, `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }`,
-    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) cutp : vec3f, @location(2) @interpolate(flat) cut : vec4f,
+  t = mustP(t, `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }`,
+    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(7) leaf : vec4f, @location(1) cutp : vec3f, @location(2) @interpolate(flat) cut : vec4f,
   @location(3) @interpolate(flat) cut2 : vec4f, @location(4) @interpolate(flat) ring : vec4f, @location(5) face : f32, @location(6) @interpolate(flat) cutN : vec3f }`);
   t = mustP(t, `@location(3) inst : vec4f) -> VOut {`, `@location(3) inst : vec4f, @location(4) cutA : vec4f, @location(5) fallA : vec4f, @location(6) cutB : vec4f, @location(7) moreA : vec4f) -> VOut {`);
   t = mustP(t, `    alive = clamp(X.y * 3.5, 0.0, 1.0);`, `    alive = moreA.x;`);
@@ -778,7 +833,7 @@ function plantsCut(t) {
   o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
 
   // ---- colour`);
-  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(v.color, 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
   let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
   let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, dot(v.cut2, v.cut2) > 0.0);
   if (cd1 > 0.0 || cd2 > 0.0) { discard; }
@@ -792,7 +847,7 @@ function plantsCut(t) {
     let col = c * (sunC * clamp(dot(N, F.sunDir.xyz) * 0.8 + 0.2, 0.0, 1.0) + (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y));
     return vec4f(col, 1.0);
   }
-  return vec4f(v.color, 1.0);
+  return vec4f(leafC(v.color, v.leaf), 1.0);
 }`);
   return t;
 }

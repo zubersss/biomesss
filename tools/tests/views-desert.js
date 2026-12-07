@@ -7,6 +7,8 @@ const views = {
   dunes: [1620, 1380, 1.15, 0.08, 6.2],          // on a crest, looking along the dune field to the great dune
   sunward: [1750, 1500, -1.15, 0.04, 6.2],       // into the low sun
   wadi: [1010, 1560, 2.75, 0.14, 6.2],           // down the dry riverbed
+  wadiair: [1010, 1560, 2.75, 0.55, 30],         // the riverbed's thorn trees from some 20 m up (the owner's pictures, build 916)
+  wadihigh: [1010, 1560, 2.75, 1.0, 120],        // and from about 100 m up, their crowns from above
   canyon: [470, 735, -1.05, -0.05, 6.2],         // up into the canyon mouth and the cliffs
   playa: [2290, 2400, -0.75, 0.06, 6.2],         // across the cracked pan
   pool: [958, 2118, -0.95, 0.20, 6.2],           // at the water's edge

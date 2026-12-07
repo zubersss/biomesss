@@ -108,7 +108,7 @@ fn highLayers(r : ptr<function, Ray>) {
 // own; a fast turn; a fresh view), the new march is read under a wider blur, up to two march pixels (GRAIN: 0 none, 1
 // all of it where the march is taken at a half or more); a gathered cloud's history takes the new march at DYN_K at
 // least (0.35 until build 920). ?cl_kmin=k: the march taken at k at least everywhere, to see the worst of the grain.
-const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0);
+const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0), SPK = knob('spk', 1);
 export const CLOUD_RESOLVE = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tMarch : texture_2d_array<f32>;
@@ -129,25 +129,43 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // pixel's place among them)
   let f = (vec2f(hp) - R.sub.xy) * 0.5;
   let q0 = vec2i(floor(f)); let w = f - floor(f);
-  let a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
-  let a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
-  let a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
-  let a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
+  var a00 = textureLoad(tMarch, clamp(q0, vec2i(0), mx), 0, 0);
+  var a10 = textureLoad(tMarch, clamp(q0 + vec2i(1, 0), vec2i(0), mx), 0, 0);
+  var a01 = textureLoad(tMarch, clamp(q0 + vec2i(0, 1), vec2i(0), mx), 0, 0);
+  var a11 = textureLoad(tMarch, clamp(q0 + vec2i(1, 1), vec2i(0), mx), 0, 0);
   var o : ROut;
   let msz = vec2f(textureDimensions(tMarch).xy);
-  if (R.shift.w < 0.5) {
-    // (no history yet: the march alone, read smoothly between its four nearest samples)
-    o.light = mix(mix(a00, a10, w.x), mix(a01, a11, w.x), w.y);
-    o.depth = vec4f(textureSampleLevel(tMarch, sSkyPic, clamp(f + 0.5, vec2f(0.5), R.size.zw - 0.5) / msz, 1, 0.0).xyz, 1.0);
-    return o;
-  }
   // the ring beyond the four nearest samples on the side the pixel is nearer to: nine samples in all, three by three
   let qo = q0 + vec2i(select(-1, 2, w.x >= 0.5), select(-1, 2, w.y >= 0.5));
-  let b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
-  let b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
-  let b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
-  let b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
-  let b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  var b0 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y), vec2i(0), mx), 0, 0);
+  var b1 = textureLoad(tMarch, clamp(vec2i(qo.x, q0.y + 1), vec2i(0), mx), 0, 0);
+  var b2 = textureLoad(tMarch, clamp(vec2i(q0.x, qo.y), vec2i(0), mx), 0, 0);
+  var b3 = textureLoad(tMarch, clamp(vec2i(q0.x + 1, qo.y), vec2i(0), mx), 0, 0);
+  var b4 = textureLoad(tMarch, clamp(qo, vec2i(0), mx), 0, 0);
+  // (a lone sample far brighter or darker than all eight round it is the march's grain, not the cloud: a ray that
+  // happened to start in a gap, or deep in a fold, and lit or shaded alone. Each of the nine is held between the
+  // second least and the second greatest of them, so a single one out of line comes back in line and an edge, made of
+  // several samples on each side, is not touched. The owner's "static", build 916: white and dark specks a march
+  // pixel across over a cloud's body, which no blur takes out. ?cl_spk=0: without.)
+  if (${SPK} > 0.5) {
+    var hi1 = max(a00, a10); var hi2 = min(a00, a10); var lo1 = hi2; var lo2 = hi1;
+    hi2 = max(hi2, min(hi1, a01)); hi1 = max(hi1, a01); lo2 = min(lo2, max(lo1, a01)); lo1 = min(lo1, a01);
+    hi2 = max(hi2, min(hi1, a11)); hi1 = max(hi1, a11); lo2 = min(lo2, max(lo1, a11)); lo1 = min(lo1, a11);
+    hi2 = max(hi2, min(hi1, b0)); hi1 = max(hi1, b0); lo2 = min(lo2, max(lo1, b0)); lo1 = min(lo1, b0);
+    hi2 = max(hi2, min(hi1, b1)); hi1 = max(hi1, b1); lo2 = min(lo2, max(lo1, b1)); lo1 = min(lo1, b1);
+    hi2 = max(hi2, min(hi1, b2)); hi1 = max(hi1, b2); lo2 = min(lo2, max(lo1, b2)); lo1 = min(lo1, b2);
+    hi2 = max(hi2, min(hi1, b3)); hi1 = max(hi1, b3); lo2 = min(lo2, max(lo1, b3)); lo1 = min(lo1, b3);
+    hi2 = max(hi2, min(hi1, b4)); hi1 = max(hi1, b4); lo2 = min(lo2, max(lo1, b4)); lo1 = min(lo1, b4);
+    a00 = clamp(a00, lo2, hi2);
+    a10 = clamp(a10, lo2, hi2);
+    a01 = clamp(a01, lo2, hi2);
+    a11 = clamp(a11, lo2, hi2);
+    b0 = clamp(b0, lo2, hi2);
+    b1 = clamp(b1, lo2, hi2);
+    b2 = clamp(b2, lo2, hi2);
+    b3 = clamp(b3, lo2, hi2);
+    b4 = clamp(b4, lo2, hi2);
+  }
   // What this frame's march gives the pixel: the nine samples under a small blur (each way: a half for a sample within
   // half a march pixel, falling to nothing at one and a half), not the nearest four alone. A march of few steps is
   // grainy from one pixel to the next (each ray starts at another point of its first step), and the grain is all in
@@ -172,6 +190,9 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   var vy = vec3f(2.0 - w.y, 1.0 + w.y, 2.0 - ey); vy = vy / (vy.x + vy.y + vy.z);
   let wide = (a00 * vx.x + a10 * vx.y + b0 * vx.z) * vy.x + (a01 * vx.x + a11 * vx.y + b1 * vx.z) * vy.y + (b2 * vx.x + b3 * vx.y + b4 * vx.z) * vy.z;
   o.light = mix(cur, wide, ${GRAIN}); o.depth = vec4f(curD.xyz, 1.0);
+  // (no history yet: the march alone, under the same guards and blur. Until build 921 the first frame after a jump took
+  // the four nearest samples as they were, specks and all, and they faded only as 1/n over the frames after)
+  if (R.shift.w < 0.5) { return o; }
   // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
   // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
