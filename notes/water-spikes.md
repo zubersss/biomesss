@@ -52,11 +52,20 @@ The mountains were the gather's; the spikes the crush's and the slam's.
    gravity the water feels is held under (0.6 cell / step)^2 / depth. Normal gravity is under it in water up to some
    70 m deep when the water runs every other frame.
 3. **A crush or a slam presses water out no harder than a third of its weight's way** (the push held under 0.35 g d
-   a cell): it drove a thin sheet out at some 50 m/s2 a metre of depth, more than a step can carry. Measured in its
-   own run below.
+   a cell). A bound only: in the measure it never came into play (the crush's rows came out the same to the last
+   figure with it and without), so it is there for harder casts than the test's.
 4. **Reversed gravity no longer makes water run uphill.** Under a lift the water ran toward the highest water round
    it, which feeds every bump from its neighbours, the smallest fastest. The lift takes the water up into the air
    fast enough that it never showed in the measure, but it is the same instability; now the water keeps a tenth of
    its weight and stays one sheet.
 
 The black hole pulls water through the same bounded pull as the gather: it still drags a pond in, more slowly.
+
+## What is left: the crush's rim
+
+The few lone spikes after a crush or a slam (four to six, 1.4 m at most) stand at its rim, some 25 m out
+(`?why=1`): columns of 1.6 to 2.5 m of water on cells whose neighbours hold a tenth to half a metre, over ground that
+the crush itself has pressed down and heaved up by half a metre to a metre round its edge. The water pressed out of
+the middle meets the heaved rim and the gravity falling back to normal there (water runs from heavy gravity to light),
+and stands in a broken ring for a moment. They are gone within the ten seconds after (the rested row: none). Not
+changed here: a smoother ring would want the heave of the ground and the heavy gravity's edge eased together.
