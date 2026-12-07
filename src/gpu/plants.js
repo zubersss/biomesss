@@ -529,8 +529,15 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   if (jt || part == 6 || part == 7) {
     let hv = 0.84 + 0.36 * fract(own * 13.71);
     let wv = 1.0 / sqrt(hv);
-    let lk = (fract(own * 29.31) - 0.5) * 0.18;
+    let lk = (fract(own * 29.31) - 0.5) * select(0.18, 0.34, part < 10);
     p = vec3f(p.x * wv + p.y * hv * lk, p.y * hv, p.z * wv);
+  }
+  // (and a thorn tree's trunk has its own bend under the fork: a bow one way, or an S, in two directions, so that no
+  // two stand alike; the crown above the fork is not moved)
+  if (part == 6 || part == 7) {
+    let tf = clamp(p0.y / 2.3, 0.0, 1.0);
+    let b1 = (fract(own * 5.13) - 0.5) * 0.9; let b2 = (fract(own * 8.71) - 0.5) * 0.7;
+    p = vec3f(p.x + b1 * sin(tf * 3.1416) * size, p.y, p.z + b2 * sin(tf * 6.2832) * size);
   }
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
@@ -569,6 +576,24 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // gravity changed by a power: made lighter they float up, heavier they sag, and a sideways pull drags them over
   let give = limp * a.x * a.x;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
+  // a power's blast: a ring of force sweeping past throws a plant outward and it shakes back; a bolt striking near jolts
+  // the trees round it, hardest as it strikes
+  var shove = vec2f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let rg = F.rings[i]; if (rg.w <= 0.0) { continue; }
+    let d = base - rg.xy; let dl = length(d); let at = dl - rg.z;
+    shove += d / max(dl, 0.5) * exp(-at * at / 40.0) * rg.w * select(0.6, 1.0, at < 0.0);
+  }
+  for (var i = 0; i < 4; i++) {
+    let bo = F.bolts[i]; if (bo.w <= 0.0) { continue; }
+    let d = base - bo.xz; let dl = length(d);
+    shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * 0.8;
+  }
+  if (dot(shove, shove) > 1e-6) {
+    let wob = 1.0 + 0.6 * sin(t * 16.0 + own * 40.0 + dot(base, vec2f(0.3, 0.2)));
+    let sv = shove * limp * a.x * a.x * 1.4 * wob;
+    p = vec3f(p.x + sv.x, max(p.y - dot(sv, sv) * 0.15, 0.02 * a.x), p.z + sv.y);
+  }
 
   var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8 + own * 30.0) * 0.25 * afloat, h + p.y + hang, base.y + p.z + cos(F.cam.w * 0.7 + own * 17.0) * 0.25 * afloat);
   // torn out by a black hole: it is drawn toward the hole, thinning as it goes, and does not come back

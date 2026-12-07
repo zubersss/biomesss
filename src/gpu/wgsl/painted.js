@@ -650,8 +650,15 @@ fn grassPatch(p : vec2f) -> vec3f {
   // packed earth
   var c = mix(F.pal[3].rgb, F.pal[4].rgb, nMid.a) * (0.9 + 0.2 * grain);
   // gravel of the riverbed: pale and dark stones
-  let pebble = smoothstep(0.42, 0.62, nNear.b) * (1.0 - smoothstep(0.02, 0.12, px));
-  let gravel = mix(F.pal[7].rgb, F.pal[8].rgb, nMid.r) * (0.80 + 0.45 * pebble + 0.12 * (nNear.g - 0.5));
+  // (stones the size of stones, a noise of its own 1.3 m a tile, read only on gravel near enough to see them: until
+  // build 923 they came from the 4.7 m noise and lay as blotches a metre or two across, pale and dark, a camouflage
+  // over the wadi's floor; the owner's pictures of build 916)
+  var pebble = 0.0;
+  if (P.g > 0.01 && px < 0.1) {
+    let nP = textureSampleLevel(tNoise, sTri, wuv(xz, 1.3) + vec2f(0.61, 0.17), log2(max(px * 256.0 / 1.3, 1.0)));
+    pebble = smoothstep(0.44, 0.64, nP.b) * (1.0 - smoothstep(0.03, 0.1, px));
+  }
+  let gravel = mix(F.pal[7].rgb, F.pal[8].rgb, nMid.r) * (0.84 + 0.36 * pebble + 0.08 * (nNear.g - 0.5));
   c = mix(c, gravel, P.g);
   // the playa: pale mud dried into plates, with dark cracks between
   if (P.b > 0.01) {
@@ -719,7 +726,11 @@ fn grassPatch(p : vec2f) -> vec3f {
   c = mix(c, turf, clamp(S.z * 1.3, 0.0, 1.0) * (0.5 + 0.5 * P.a) * (1.0 - rockAmt));
 
   // ---- sand
-  let sandCover = smoothstep(0.015, 0.20, L.x);
+  // (its edge read through a little noise, where there is some sand to speak of: a thin drift over the wadi's floor,
+  // its depth held cell by cell and cut at a set depth, lay in blotches with stepped, checkered edges, the owner's
+  // pictures of build 916. Bare ground stays bare.)
+  let sandEdge = ((nNear.r - 0.5) * 0.10 + (nNear.a - 0.5) * 0.06) * smoothstep(0.004, 0.03, L.x) * (1.0 - smoothstep(0.14, 0.35, L.x));
+  let sandCover = smoothstep(0.015, 0.20, L.x + sandEdge);
   // (from afar thin snow is a grey-white blend, mottled: a hard edge at a set depth turned the 3 m cells into specks)
   let farK = smoothstep(0.6, 2.5, px);
   // (and its edge is mottled, so that the 3 m cells under it do not show as steps where it thins out)
