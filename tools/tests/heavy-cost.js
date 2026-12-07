@@ -15,6 +15,7 @@ await h.stand(sx, sz, yaw, 0.05, 7);
 const aim = { x: sx + Math.sin(yaw) * 60, y: 0, z: sz - Math.cos(yaw) * 60, hit: true }; aim.y = g.map.solidAt(aim.x, aim.z);
 const input = { sel: 5, area: 0, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
 const step = () => { if (P.air) P.air.on = false; P.update(1 / 30, input, g.player, aim, g.camera.yaw, g.map.size); };
+if (P.air) P.air.on = false;
 // (the page's parts, timed by wrapping them: the game's own loop calls these)
 const parts = { powers: [P, 'update'], folk: [g.folk, 'update'], folkFill: [g.folk, 'fill'], frame: [E, 'frame'] };
 const pt = {};
@@ -48,7 +49,8 @@ const measure = async () => {
 const hold = async (sel, area, ms, dir) => {
   input.sel = sel; input.area = area; const c = input.cast; c.down = true; c.pressed = true;
   c.dx = dir ? dir[0] : 0; c.dy = dir ? dir[1] : 0; c.hasDir = !!dir;
-  for (let t = 0; t <= ms; t += 33.3) { c.heldMs = t; step(); c.pressed = false; await h.run(1); }
+  // (held in big steps, the simulation not stepped meanwhile: the test's GPU is a slow software one)
+  for (let t = 0; t <= ms; t += 250) { c.heldMs = t; if (P.air) P.air.on = false; P.update(0.25, input, g.player, aim, g.camera.yaw, g.map.size); c.pressed = false; }
   c.down = false; c.released = true; step(); c.released = false;
   input.sel = -1; step();
 };
@@ -63,7 +65,7 @@ console.log('row none ' + JSON.stringify(out.none));       // (each step as it c
 for (const [name, sel, area, ms, dir] of STEPS) {
   if (only && !only.includes(name)) continue;
   await hold(sel, area, ms, dir);
-  await h.run(10);
+  await h.run(2);
   out['+' + name] = await measure();
   console.log('row +' + name + ' ' + JSON.stringify(out['+' + name]));
 }
