@@ -26,7 +26,7 @@ import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHAD
 import { makeCloudNoise } from './cloudnoise.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
 import { CloudBodies, FORCE_FLOATS, FORCE_MAX } from './cloudbodies.js';
-import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH, HOLE_CLOUDS } from './wgsl/cloudbody.js';
+import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH, HOLE_CLOUDS, CB } from './wgsl/cloudbody.js';
 import { makeCloudGround, CLOUD_GROUND_EASE } from './cloudground.js';
 import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
@@ -846,6 +846,8 @@ export class Engine {
       r[68 + k * 4] = sl[o] - wx; r[69 + k * 4] = sl[o + 1] - wz; r[70 + k * 4] = Math.min(Math.max(sl[o + 2], sl[o + 11] > 0 ? 60 : 200), 1e5); r[71 + k * 4] = rn; any = 1; } }
     else if (fx.storm[3] > 0.05) { r[68] = fx.storm[0] - wx; r[69] = fx.storm[1] - wz; r[70] = fx.storm[2] * 0.4; r[71] = fx.storm[3]; any = 1; }
     r[67] = any;
+    // the storms' thunderclouds, for the far sky: as the body has them (_cloudBody)
+    for (let k = 0; k < 12; k++) r[92 + k] = cp[40 + k];
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
     const cuts = this.cloudCuts;
     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -923,6 +925,18 @@ export class Engine {
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);     // (the bodies: how many the seed map looks at; + a half while the body follows fast)
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
+    // the storms' thunderclouds (CB in wgsl/cloudbody.js): each of the Storm power's (not the whole map's, nor the
+    // Water's rain) stands one over its middle, as tall as the volume holds (a small one's, or one let go early, lower),
+    // grown from CB.least of that over CB.grow s of its age, and sinking to it again as the storm weakens at its end.
+    // The march's far sky draws the same (_cloudUniforms: RU.cb).
+    const fs = this.skyFx.storms, room = (y0 + VOL_H - 60 - base) / 1.13;      // (its domed top stands 12 % over it)
+    for (let k = 0; k < 3; k++) {
+      const j = k * STORM_FLOATS, o = 40 + k * 4, st = fs[j + 3];
+      if (!(st > 0.02) || fs[j + 9] > 0 || fs[j + 11] > 0) { cp[o] = cp[o + 1] = cp[o + 2] = cp[o + 3] = 0; continue; }
+      const r = Math.max(fs[j + 2], 4), grown = Math.max(fs[j + 4], st, 0.05), size = 0.35 + 0.65 * Math.min(1, Math.max(0, (r - 4) / 296));
+      const full = room * (0.3 + 0.7 * size * grown), now = Math.max(CB.least, Math.min(ss(0, CB.grow, fs[j + 5]), st / grown));
+      cp[o] = fs[j] - wx; cp[o + 1] = fs[j + 1] - wz; cp[o + 2] = r; cp[o + 3] = full * now;
+    }
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     // (the band's top: the seeds' highest, or the most a gathering mark heaps up (see the body), or the whole volume
     // while a storm or called rain loads the air with cloud up high)

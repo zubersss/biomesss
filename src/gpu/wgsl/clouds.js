@@ -1,5 +1,5 @@
 import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP } from './common.js';
-import { VOL_COMMON, LIGHT_THIN, knob } from './cloudbody.js';
+import { VOL_COMMON, LIGHT_THIN, knob, CB } from './cloudbody.js';
 // The clouds (clouds-new, notes/clouds-new.md): the cloud body, a simulated volume in the low sky (wgsl/cloudbody.js),
 // marched along each line of sight at a quarter of the picture's size (VOL_MARCH, below), then settled over frames
 // into a history at half its size (CLOUD_RESOLVE: each frame's march takes one of the four half-size pixels under each
@@ -34,13 +34,14 @@ export const SHADE_FLOOR = 0.34;                     // the share of the sun's l
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2> }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3> }
 `;
-export const CLOUD_RU_FLOATS = 92;
+export const CLOUD_RU_FLOATS = 104;
 // (vol, vol2, band, rain: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's
 // base, the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor,
 // 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1 | the Sword's two cuts:
-// x0, z0, x1, z1 (window m) each; their half widths and how open they are 0..1 in shd: hw0, open0, hw1, open1)
+// x0, z0, x1, z1 (window m) each; their half widths and how open they are 0..1 in shd: hw0, open0, hw1, open1;
+// cb: the storms' thunderclouds, as the cloud body has them (CloudP.cb in wgsl/cloudbody.js), for the far sky)
 
 export const CLOUD_SAMPLE = /* wgsl */`
 const BOX_TOP = 1920.0;
@@ -304,14 +305,43 @@ fn volAt(p : vec3f) -> vec4f {
   return textureSampleLevel(tV, sRep, uv, 0.0);
 }
 fn boxFar(p : vec2f) -> f32 { let d = abs(p - vec2f(R.vol2.w)); return smoothstep(NEAR_IN, NEAR_OUT, max(d.x, d.y)); }
+// The storms' thunderclouds in the far sky (the body grows the same near: CB, cbInside), as farAt gives a spot: the
+// densest of them there, its depth from above the tower over the spot, toward the sun the shorter of the way out
+// through its side (a chord of a round tower about as wide) and up through its top. No bulges: from afar they are
+// finer than the far sky's few steps.
+fn farCb(p : vec3f) -> vec4f {
+  var o = vec4f(0.0);
+  let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+  let sL = R.vol.w * ${LIGHT_THIN};
+  let sd = F.sunDir.xyz; let sl = max(length(sd.xz), 0.05); let sh = sd.xz / sl;
+  for (var i = 0; i < 3; i++) {
+    let st = R.cb[i];
+    if (st.z <= 0.0) { continue; }
+    let q = p.xz - st.xy; let Rt = cbRadius(st.z);
+    if (length(q) > cbReach(Rt)) { continue; }
+    let hy = p.y - R.vol2.z; let hn = hy / max(st.w, 1.0);
+    let si = cbInside(q, hn, st.w, Rt, wd);
+    if (si < -0.05) { continue; }
+    let f = cbCloud(si, 0.0) * cbWater(hn);
+    if (f <= o.x) { continue; }
+    let up = max(st.w * 1.05 - hy, 0.0);
+    let Rw = Rt * mix(0.85, ${CB.anvil}, smoothstep(${CB.under}, ${CB.under} + 0.22, hn));
+    let qs = dot(q, sh);
+    let chord = max(-qs + sqrt(max(Rw * Rw - dot(q, q) + qs * qs, 0.0)), 0.0) / sl;
+    o = vec4f(f, min(min(chord, up / max(sd.y, 0.05)) * sL, OD_MAX), min(up * sL, OD_MAX), clamp(hn, 0.0, 1.0));
+  }
+  return o;
+}
 // The far sky at a spot: x how dense, y optical depth toward the sun, z from above, w how high in its cloud 0..1.
 fn farAt(p : vec3f) -> vec4f {
+  let cb = farCb(p);
   let m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
   let base = R.vol2.z + m.y; let top = base + m.z;
-  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
+  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return cb; }
   let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
   let above = (top - p.y) * min(m.x, 2.0) * R.vol.w * ${LIGHT_THIN};
   // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
+  if (cb.x > d) { return cb; }
   return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
 }
 `;

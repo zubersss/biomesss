@@ -27,8 +27,10 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 //      width (m), how hard it burns now (per second; 0: none), -, - (cutK[0].z, .w: the lowest base less 60 m and the
 //      top of the tallest heap near the window, window y: no lumps are worked out below and above them; cutK[1].z:
 //      how far the volume's floor lies under the clouds' ground, m)
+//   cb[k]: the storms' thunderclouds (CB, cbInside, cbCloud): the storm's middle x, z (window m), its radius (m; 0: none), how
+//      tall its tower stands now (m over the layer's base)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
-export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 40, CUTS = 2;
+export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 52, CUTS = 2;
 // How far from the black hole the clouds are wound in and swallowed, m (the engine's mark of it is as wide). It was
 // 2400 m of winding and a burn 1600 m wide: the whole near sky dragged round and emptied (the owner, 2026-12-06:
 // "the clouds get pulled all over the sky by the gravity one"). Cloud beyond this is not touched.
@@ -69,6 +71,18 @@ export const CLOUD_NEAR = 0.5;
 // to its neighbours, long banks again; 80 m keeps each its own body, lumpy all the same)
 export const LUMP_WARP = 80, LUMP_TOP = '0.9', LUMP_HIGH = 1.22;
 
+// A storm's thundercloud (the owner on build 933, of a storm in the desert: "The clouds still look bad and blotchy and
+// the top of them are weak not enough high storm cloud colunimbus"; until then a storm's cloud was the gathered mark
+// alone, a disc up to 6 km wide lifted a flat 620 m: a grey lens). Each storm of the Storm power stands a cumulonimbus
+// over its middle (cbInside, cbCloud): a tower `r0` m + `r` of the storm's radius wide (`rMin` to `rMax`), as tall as the volume
+// holds over the clouds' base (a small or weak storm's lower: the engine's _cloudBody), narrowing a little as it rises
+// and leaning downwind; its top domed over the middle (the overshooting top); and from `under` of its height up an
+// anvil that flares out to `anvil` times the tower's width, leaning downwind `lean` of the tower's radius at its top.
+// It grows up over `grow` s of the storm's age from `least` of its height, and sinks again as the storm weakens. Its
+// lower part is heavy cloud (dark: water over 1), its top and anvil fair. Round it the gathered mark's lift is
+// lowered (`deck`: the share taken off), so the tower stands out of the storm's dark deck.
+export const CB = { r0: 200, r: 0.5, rMin: 300, rMax: 900, anvil: 2.6, lean: 0.9, under: 0.62, grow: 30, least: 0.3, deck: 0.7 };
+
 export const VOL_COMMON = /* wgsl */`
 const VOL_N = ${VOL_N}.0; const VOL_L = ${VOL_L}.0; const VOL_CELL = ${VOL_CELL}.0; const VOL_SPAN = ${VOL_SPAN}.0; const VOL_H = ${VOL_H}.0;
 const OD_MAX = ${OD_MAX}.0;
@@ -79,10 +93,43 @@ fn volY(w : f32, y0 : f32) -> f32 { return y0 + VOL_H * (0.3 * w + 0.7 * w * w);
 fn volDz(w : f32) -> f32 { return VOL_H * (0.3 + 1.4 * w) / VOL_L; }
 // (v wrapped into [-P/2, P/2))
 fn wrapC(v : f32, P : f32) -> f32 { return v - P * floor(v / P + 0.5); }
+// A storm's thundercloud (CB): its tower's radius (m) for the storm's radius r (m)
+fn cbRadius(r : f32) -> f32 { return clamp(${CB.r0}.0 + ${CB.r} * r, ${CB.rMin}.0, ${CB.rMax}.0); }
+// how far from its middle it may reach at all (m: the anvil, leaning downwind)
+fn cbReach(Rt : f32) -> f32 { return Rt * (${CB.anvil} + ${CB.lean} + 0.25); }
+// How far a spot is inside the thundercloud's skin (under 0: outside), in the tower's radius, sideways and up alike
+// (heights counted times H / Rt, so its skin is as firm at the top as at the sides). q: the spot's offset from the
+// storm's middle (m); hn: its height over the clouds' base as a share of the tower's height H; Rt: the tower's radius;
+// wd: the way the wind aloft blows (a unit).
+fn cbInside(q : vec2f, hn : f32, H : f32, Rt : f32, wd : vec2f) -> f32 {
+  if (hn < -0.05 || hn > 1.2) { return -1.0; }
+  let up = H / Rt;
+  let anv = smoothstep(${CB.under}, ${CB.under} + 0.22, hn);
+  // (leaning downwind as it rises, the anvil most)
+  let d = length(q - wd * (${CB.lean} * Rt) * (0.25 * smoothstep(0.0, 0.7, hn) + 0.75 * anv));
+  // the tower, a fifth narrower by the anvil
+  let Rw = Rt * (1.0 - 0.2 * smoothstep(0.0, ${CB.under}, hn));
+  var s = (Rw - d) / Rt;
+  // the anvil: its underside rises from where it leaves the tower to its rim, which is a little lower than its top
+  let Ra = Rt * ${CB.anvil};
+  let rr = clamp((d - Rw) / max(Ra - Rw, 1.0), 0.0, 1.0);
+  s = max(s, min((Ra - d) / Rt, (hn - (${CB.under} + 0.04 + 0.2 * rr)) * up));
+  // the top: flat over the anvil, falling a little to its rim, and domed over the middle
+  let dm = clamp(1.0 - d * d / (0.22 * Rt * Rt), 0.0, 1.0);
+  s = min(s, (1.0 - 0.05 * rr * rr + 0.12 * sqrt(dm) - hn) * up);
+  // the base, firm
+  return min(s, (hn + 0.02) * up);
+}
+// How much of the spot is cloud, 0..1, from cbInside and a lump -0.5..0.5 (its bulges, the cauliflower; 0 none: they
+// move its skin by up to 0.16 of the tower's radius, so a spot further than CB_SKIN from it needs none)
+const CB_SKIN = 0.22;
+fn cbCloud(s : f32, bump : f32) -> f32 { return smoothstep(-0.05, 0.05, s + 0.32 * bump); }
+// how much water the thundercloud holds at height hn (heavy, dark, low down; fair at its top and in the anvil)
+fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.5, hn)), 0.85, smoothstep(${CB.under}, ${CB.under} + 0.22, hn)); }
 `;
 
 const CP_STRUCT = /* wgsl */`
-struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2> }
+struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3> }
 `;
 
 // The seed map, worked out afresh over 4 frames from the seeds (9 round each texel), a quarter of it each frame.
@@ -259,9 +306,32 @@ fn lumpAt(q : vec3f) -> vec2f {
   // the powers' marks: cloud burnt or cleared away, and cloud gathered (rising air: what stands heaps up taller, and
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
-  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y;
+  // the storms' thunderclouds (CB, cbInside, cbCloud): the most of the cell any of them wants, and its water; and how near the
+  // cell is to a storm's dark deck (the gathered mark round it, as wide as the storm stamps it: engine _cloudEdits)
+  var cbT = 0.0; var cbF = 0.0; var nearCb = 0.0;
+  let wd = normalize(U.wind.xy + vec2f(1e-4, 0.0));
+  for (var i = 0; i < 3; i++) {
+    let st = CP.cb[i];
+    if (st.z <= 0.0) { continue; }
+    let q = p - st.xy; let dq = length(q);
+    let Rs = min(3000.0, 600.0 + st.z);
+    nearCb = max(nearCb, 1.0 - smoothstep(Rs, Rs + 600.0, dq));
+    let Rt = cbRadius(st.z);
+    let hn = (y - CP.b.y) / max(st.w, 1.0);
+    if (dq > cbReach(Rt) || hn < -0.05 || hn > 1.2) { continue; }
+    let si = cbInside(q, hn, st.w, Rt, wd);
+    if (si < -CB_SKIN) { continue; }
+    // (its bulges, some 170 m across and 140 m high, travelling with the drifting frame: the tower seethes; worked out
+    // only near its skin)
+    var bump = 0.0;
+    if (si < CB_SKIN) { bump = lumpAt(vec3f((p + CP.a.zw) / 170.0, (y - CP.b.y) / 140.0)).x - 0.5; }
+    let k = cbCloud(si, bump);
+    if (k > cbT) { cbT = k; cbF = cbWater(hn); }
+  }
+  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y * (1.0 - ${CB.deck} * nearCb);
   // (a firm base and a firm top: a small heap 70 to 130 m thick that faded over 34 m below and 50 m above was a haze)
   var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 12.0, y) * (1.0 - smoothstep(top - 26.0, top + 4.0, y)) * (1.0 - ed.x);
+  t = max(t, cbT * cbF * (1.0 - ed.x));
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
@@ -327,6 +397,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   let heal = 1.0 + 6.0 * tm.y;
   let adt = abs(dt);
   var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  // (a thundercloud builds within seconds, so that its tower is seen to rise as it grows taller)
+  if (t > f) { rate = max(rate, cbT * (1.0 - exp(-adt / 3.0))); }
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
