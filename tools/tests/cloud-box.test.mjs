@@ -1,9 +1,12 @@
 // The powers' marks on the clouds: the box the engine paints in (Engine._editStampAt) and its texel spans
 // (Engine._editSpans), on a stub, in node: the box grows round each stamp by the most its rim reaches, stays one
 // unwrapped stretch across the map's wrap (32768 m), and its spans (a texel's margin round it) split where the map wraps
-// into pieces that cover exactly the box's texels and the margin, never more than the map.
+// into pieces that cover exactly the box's texels and the margin, never more than the map. And the pace of the
+// paintings (Engine._cloudEdits, perf-lean): once EDIT_EVERY seconds of stamping (every fourth frame at 30 fps),
+// the stamps' rates times the seconds painted, so a power marks the clouds as much a second at any frame rate, and a
+// stamp shorter than EDIT_EVERY, or a hold's last frames, still land.
 // node tools/tests/cloud-box.test.mjs
-import { Engine } from '../../src/gpu/engine.js';
+import { Engine, EDIT_EVERY, EDIT_MOST, STORMS, STORM_FLOATS } from '../../src/gpu/engine.js';
 import { EDIT_N, EDIT_TEXEL, EDIT_FLOATS } from '../../src/gpu/wgsl/clouds.js';
 const T = EDIT_N * EDIT_TEXEL;
 let fails = 0;
@@ -49,5 +52,39 @@ const boxSpans = e => {
   for (let k = 0; k < 8; k++) { stamp(e, 5000 + 700 * k, 9000, 200, 0.5, 0, 0); const w = e.cloudEdit.box[2] - e.cloudEdit.box[0]; if (w < prev) grew = false; prev = w; e.cloudEdit.n = 0; }
   check('growth: never shrinks, ends at the row and its reaches', grew && Math.abs(prev - (700 * 7 + 500)) < 1e-6, { w: prev });
 }
+// The pace of the paintings: a heat brush (kind 2, 34 m, full: a burn of 0.6 a second at its middle) held for some
+// frames over a stub engine, then let go. Returns the frames painted on and the burn painted in all (the stamp's
+// rate times the seconds each painting stood for).
+const paintStub = () => {
+  const e = stub();
+  Object.assign(e.cloudEdit, { bx: 0, by: 0, acc: 0, fade: 0, run: false, live: false, sh: 0 });
+  e.parts = { clouds: true }; e._editStamp = Engine.prototype._editStampAt.bind(e); e._editSpans = Engine.prototype._editSpans;
+  e._gath = { on: false, hole: false, heal: [0, 1, 2, 3].map(() => ({ mx: 0, mz: 0, R: 0, left: 0, wait: 0 })), next: 0 };
+  e.skyFx = { storms: new Float32Array(STORMS * STORM_FLOATS) }; e.device = { queue: { writeBuffer() {} } };
+  return e;
+};
+const hold = (frames, dt) => {
+  const e = paintStub(), brushes = new Float32Array(96), u = new Float32Array(400);
+  const scene = { world: { brushes, dt, skyB: null, sky: null, sword: null }, hole: null };
+  const painted = []; let burn = 0;
+  for (let f = 0; f < frames + 3; f++) {
+    brushes.fill(0);
+    if (f < frames) brushes.set([3000, 3000, 34, 2, 0, 0, 1, 0, 0, 0, 0, 1], 0);
+    Engine.prototype._cloudEdits.call(e, scene, u, 0, 0);
+    if (e.cloudEdit.run) { painted.push(f); burn += e.editUBO.data[8]; }
+  }
+  return { painted, burn };
+};
+check('pace: painted once 0.12 s of stamping has gathered, and one painting never stands for more than EDIT_MOST, which stays above it', EDIT_EVERY === 0.12 && EDIT_MOST > EDIT_EVERY, { EDIT_EVERY, EDIT_MOST });
+{ const h = hold(90, 1 / 30);
+  check('pace, 30 fps: every fourth frame (not every other), and the burn painted is the rate times the 3 s held', h.painted.slice(0, 5).join() === '3,7,11,15,19' && h.painted.length <= 25 && Math.abs(h.burn - 0.6 * 3) < 1e-4, { painted: h.painted, burn: h.burn }); }
+{ const h = hold(180, 1 / 60);
+  check('pace, 60 fps: every eighth frame, the same burn a second', h.painted.slice(0, 3).join() === '7,15,23' && Math.abs(h.burn - 0.6 * 3) < 1e-4, { painted: h.painted.slice(0, 6), burn: h.burn }); }
+{ const h = hold(20, 0.1);
+  check('pace, 10 fps: every other frame (0.2 s each), the same burn a second', h.painted.slice(0, 3).join() === '1,3,5' && Math.abs(h.burn - 0.6 * 2) < 1e-4, { painted: h.painted.slice(0, 6), burn: h.burn }); }
+{ const h = hold(2, 1 / 30);
+  check('pace: a stamp held two frames (under 0.12 s) lands on the frame after, for the seconds it was held', h.painted.join() === '2' && Math.abs(h.burn - 0.6 * 2 / 30) < 1e-5, h); }
+{ const h = hold(5, 1 / 30);
+  check('pace: a hold\'s last frames past its last painting land on the frame after it ends', h.painted.join() === '3,5' && Math.abs(h.burn - 0.6 * 5 / 30) < 1e-5, h); }
 console.log(fails ? `${fails} FAILED` : 'all passed');
 process.exit(fails ? 1 : 0);

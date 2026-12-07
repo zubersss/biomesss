@@ -231,7 +231,7 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
 // idea only, written anew here): a map one tile of the weather map across (EDIT_N texels of EDIT_TEXEL m), laid in
 // world metres after the clouds' drift, so a mark drifts away with the clouds it was made in. x: how much of the cloud
 // has been burnt or cleared away, y: how much cloud has been gathered (both 0..1). The engine paints it while it holds
-// anything (every other frame while a power is at it, every two seconds while it only fades; see
+// anything (every fourth frame while a power is at it, every two seconds while it only fades; see
 // Engine._cloudEdits): each texel fades (EU.k: x the share kept, y a further amount taken, 1 and 0 but on the fading's
 // own ticks: a mark at its fullest is down to a fifth five minutes after the power stops and gone in eight, so that
 // a hole burnt overhead has the time to drift out where it is seen; z the number of stamps) and takes what the
