@@ -559,12 +559,13 @@ var ABILITY_NAMES = [
   ["Heaven Splitter", "Mountain Leveller", "Ten-Thousand Swords", "Space Cut", "Time Cut"]
 ];
 var SWORD_WHOLE = 0.95;
+var IAIDO_REACH = 500;
 var SLIDERS = [
   [
     { what: "depth", lo: 2, hi: 40, def: 12 },
     { what: "radius", lo: 2, hi: 30, def: 8 },
     { what: "depth", lo: 2, hi: 40, def: 6 },
-    { what: "dash", lo: 6, hi: 300, def: 40 },
+    { what: "dash", lo: 6, hi: IAIDO_REACH, def: 40 },
     { what: "radius", lo: 3, hi: 12, def: 6 }
   ],
   [
@@ -785,6 +786,7 @@ var Sword = class {
     this._lo = 0;
     this._hi = 0;
     this._tm = new Float64Array(2);
+    this._aq = new Float64Array(3);
     this._meterQ = -1;
     this._meterS = "";
     this._areaNow = 0.5;
@@ -1392,7 +1394,14 @@ var Sword = class {
     let hint = "";
     if (!this.held) this.meter = "";
     let ax = aim.x, az = aim.z, ay = aim.y;
-    if (realm === 1) {
+    const miss = aim.hit === false;
+    if (realm === 1 && ab === 3) {
+      this._dashAim(ax, ay, az, player2, value, miss);
+      const q = this._aq;
+      ax = q[0];
+      ay = q[1];
+      az = q[2];
+    } else if (realm === 1) {
       const dx = ax - player2.x, dz = az - player2.z, d = hyp(dx, dz);
       if (d > REACH1) {
         ax = player2.x + dx / d * REACH1;
@@ -1400,7 +1409,6 @@ var Sword = class {
         ay = this.floorAt(ax, az, this._ground(ax, az), true);
       }
     }
-    const miss = aim.hit === false;
     if (miss) ay = this.floorAt(ax, az, this._ground(ax, az), true);
     this._far = miss && realm === 2;
     this._ax = ax;
@@ -2757,6 +2765,21 @@ var Sword = class {
   }
   // The refined aim (3.7): the camera's ray over carved ground, folk, houses and trees. One object, made once.
   // The ground along the camera's ray (cuts included): the distance to it, and whether it was met (this._hit)
+  // The Iaido Dash's aim (x, y, z into this._aq): within the slider's reach (at most IAIDO_REACH), and an aim at the
+  // sky as far as that along its bearing. (Its own small call: in cast, this grew the frame's code past what the
+  // engine optimises whole, and a number a frame was boxed.)
+  _dashAim(ax, ay, az, player2, value, miss) {
+    const q = this._aq, reach = value < IAIDO_REACH ? value : IAIDO_REACH;
+    const dx = ax - player2.x, dz = az - player2.z, d = hyp(dx, dz);
+    q[0] = ax;
+    q[1] = ay;
+    q[2] = az;
+    if (d > reach || miss && d > 1) {
+      q[0] = player2.x + dx / d * reach;
+      q[2] = player2.z + dz / d * reach;
+      q[1] = this.floorAt(q[0], q[2], this._ground(q[0], q[2]), true);
+    }
+  }
   _march(cam, map2) {
     const ox = cam.x, oy = cam.y, oz = cam.z, dx = cam.dx, dy = cam.dy, dz = cam.dz;
     const reach = 4e3, tries = 110, halve = 9;
@@ -3100,6 +3123,8 @@ var surgeOf = (R, ch) => 1 + (0.15 + 0.3 * ch - 1) * smoothstep(LIMIT, 200, R);
 var iceTall = (R) => !beyond(R) ? clamp(R * 0.45, 1.2, 9) : Math.max(0.04, 9 * Math.pow(LIMIT / R, 2.2));
 var beyond = (R) => R > LIMIT + 0.01;
 var WALL = { most: 1500, thick: 15 };
+var FREEZE_SPREAD = { least: 0.12, s0: 1.6, per: 90, most: 9, slow: 0.45 };
+var freezeSpread = (R) => Math.min(FREEZE_SPREAD.most, FREEZE_SPREAD.s0 + R / FREEZE_SPREAD.per);
 var tapOf = (Rs, most) => 0.6 + (most - 0.6) * smoothstep(LIMIT, 400, Rs);
 function radiusOf(area, power = 0) {
   return WIDE[power] ? R_MIN * Math.pow(R_MAX / R_MIN, clamp(area / WHOLE, 0, 1)) : R_MIN * Math.pow(LIMIT / R_MIN, clamp(area, 0, 1));
@@ -3133,7 +3158,7 @@ var ABILITIES = [
     { key: "fields", name: "Gravity field", on: "double", tip: "double tap and hold: gravity fields" }
   ],
   [{ key: "", name: "Ice" }],
-  [{ key: "", name: "Storm" }],
+  [{ key: "", name: "Storm" }, { key: "orb", name: "Ball lightning", on: "double", tip: "double tap and hold: ball lightning" }],
   [{ key: "", name: "Mist" }],
   [{ key: "", name: "Bloom" }],
   [{ key: "", name: "Time" }],
@@ -3182,6 +3207,15 @@ var FIREOUT = { wide: 2, life: 4 };
 var LASTING_MOST = 4;
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
+var BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, rise: 2, share: 0.45, most: 8 };
+var GIANT = { under: 5, size: 3.5, top: 320, heat: 9, hold: 0.45, ring: 48, push: 1, roll: 4.5 };
+var VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
+var ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
+var RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, full: 8, bombsFrom: 0.35, bomb: 0.9, bombR: 120 };
+var ERA = { most: 6, undo: 0.35, least: 0.05 };
+var RUSH_LABEL = [8, 16, 32, 64, 128, 256, 512].map((v) => ["Fast forward \xD7" + v, "Rewind \xD7" + v]);
+var GIANT_HOW = "giant";
+var QUIET = "quiet";
 var RING_SPEED2 = 42;
 var DRAWN = 40;
 var FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };
@@ -3232,7 +3266,7 @@ var PORTAL_DISK = 0.6;
 var STORM = { most: 3, low: 0.2, build: 5, life: [45, 120], fade: 0.4, near: 220, drift: 0.3 };
 var STORM_FLOATS = 12;
 var STORM_SLOTS = 4;
-var ICE_SNOW = { from: 50, full: 200, fall: 11e-4 };
+var ICE_SNOW = { from: 30, full: 150, fall: 24e-4 };
 var STORM_RAIN = [0.35, 1];
 var stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
 var GUST = 0.25;
@@ -3292,6 +3326,18 @@ var Powers = class {
     this.bolts = new Float32Array(16);
     this.flash = 0;
     this._bolts = [];
+    this.bolts2 = new Float32Array(16);
+    this.boltx = new Float32Array(BOLT.most * 12);
+    this._volley = null;
+    this.orb = { on: false, x: 0, y: 0, z: 0, age: 0, vx: 0, vz: 0, held: false, seed: 0, arcT: 0, ax: 0, ay: 0, az: 0, arcK: 1, near: null, nearAt: { x: 0, y: 0, z: 0 } };
+    this.orbF = new Float32Array(8);
+    this.eras = [];
+    this.eraF = new Float32Array(32);
+    this._ffT = 0;
+    this._rwT = 0;
+    this._rush = 1;
+    this._eraNow = 0;
+    this._bombT = 0;
     this.thunder = [];
     this.fogs = new Float32Array(FOG.most * 4);
     this.fogRise = new Float32Array(FOG.most);
@@ -3372,6 +3418,30 @@ var Powers = class {
     for (let i = 0; i < 4; i++) {
       this.bolts[i * 4] -= dx;
       this.bolts[i * 4 + 2] -= dz;
+      this.bolts2[i * 4] -= dx;
+      this.bolts2[i * 4 + 2] -= dz;
+    }
+    for (const bt of this._bolts) {
+      bt.s[0] -= dx;
+      bt.s[2] -= dz;
+      bt.s[4] -= dx;
+      bt.s[6] -= dz;
+    }
+    for (const e of this.eras) {
+      e.x -= dx;
+      e.z -= dz;
+    }
+    {
+      const o = this.orb;
+      o.x -= dx;
+      o.z -= dz;
+      o.ax -= dx;
+      o.az -= dz;
+      if (o.near) o.near = null;
+      if (this._volley) {
+        this._volley.x -= dx;
+        this._volley.z -= dz;
+      }
     }
     for (let i = 0; i < this.fogs.length / 4; i++) {
       this.fogs[i * 4] -= dx;
@@ -3448,6 +3518,14 @@ var Powers = class {
     this._fogs.length = 0;
     this._chain = null;
     this.flash = 0;
+    this._volley = null;
+    this.orb.on = false;
+    this.orb.near = null;
+    this.eras.length = 0;
+    this.eraF.fill(0);
+    this._ffT = this._rwT = 0;
+    this._rush = 1;
+    this._eraNow = 0;
     this._banks.length = 0;
     this._bank = null;
     this._slot.fill(null);
@@ -3473,6 +3551,9 @@ var Powers = class {
     this.blink = null;
     this.bends.length = 0;
     this.bolts.fill(0);
+    this.bolts2.fill(0);
+    this.boltx.fill(0);
+    this.orbF.fill(0);
     this.fogs.fill(0);
     this.fogRise.fill(0);
     this.portals.fill(0);
@@ -3639,7 +3720,7 @@ var Powers = class {
       const f = areaOf2(hyp2(x - b[o], z - b[o + 1]), b[o + 2]) * timeSide(b, o, x, z);
       if (f <= 0) continue;
       const mode = Math.round(b[o + 7]);
-      if (mode === 1) scale = Math.max(scale, 1 + s * f);
+      if (mode === 1) scale = Math.max(scale, 1 + Math.min(s, RUSH.sim - 1) * f);
       else if (mode === 2) rewind = Math.max(rewind, s * f);
       else scale *= 1 - s * f;
     }
@@ -3725,14 +3806,26 @@ var Powers = class {
         look = (mode === 3 ? 4 : mode + 1) + Math.min(0.999, shown);
       }
     }
-    this.clock.pace = clamp(scale * (1 - rewind) - 1.5 * rewind, -1.5, 8);
+    const E = this.eraF;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 4;
+      if (E[o + 3] <= 0) continue;
+      const f = areaOf2(hyp2(x - E[o], z - E[o + 1]), E[o + 2]) * smoothstep(WIDE_CLOCK[0], WIDE_CLOCK[1], E[o + 2]), lv = E[o + 3] % 1 * f;
+      if (lv > 0.05 && lv + 1 > most) {
+        most = lv + 1;
+        look = (E[o + 3] < 2 ? 5 : 6) + Math.min(0.999, lv);
+      }
+    }
+    this.clock.pace = clamp(Math.min(scale, RUSH.sky) * (1 - rewind) - 1.5 * rewind, -1.5, RUSH.sky);
     this.clock.look = look;
   }
   // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  _strike(x, z, power, look = 6, lit = 1) {
+  // how: none for a plain bolt; GIANT_HOW for the giant one; QUIET for one of a volley (no ring of force, nothing
+  // branched onto: two dozen of them would take every slot of the brushes)
+  _strike(x, z, power, look = 6, lit = 1, how = null) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -3775,15 +3868,234 @@ var Powers = class {
       bx = out.x;
       bz = out.z;
     }
-    const y = this._height(bx, bz);
-    this._pulse(STRIKE_S, bx, bz, 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
-    this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, void 0, void 0, RING_SPEED2);
-    this._bolts.push({ x: bx, y, z: bz, age: 0 });
-    if (this._bolts.length > 4) this._bolts.shift();
-    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit);
-    this.thunder.push({ x: bx, z: bz, power });
+    const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
+    this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
+    if (giant) this._pulse(GIANT.ring / RING_SPEED2 + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push, 0, y, 0, void 0, void 0, RING_SPEED2);
+    else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, void 0, void 0, RING_SPEED2);
+    const bt = { x: bx, y, z: bz, age: 0, size: giant ? GIANT.size : 1, top: giant ? GIANT.top : BOLT.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
+    if (this.map && !quiet && (giant || rnd() < BOLT.side)) this._sides(bt, look, power, giant);
+    this._bolts.push(bt);
+    if (this._bolts.length > BOLT.most) this._bolts.shift();
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? 1.6 : 1));
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : void 0 });
     for (const p of this._fogs) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);
+  }
+  // A bolt's branches find the tallest things round where it struck (see BOLT): up to two, apart from each other,
+  // each struck too (heat, and a strike that hurts what stands there), as its own thing in the bolt's drawing (bt.s:
+  // x, y, z, - of each, y at the top of what it struck: a crown's top).
+  _sides(bt, look, power, giant) {
+    const m = this.map, R = Math.max(12, look * BOLT.reach) * (giant ? 1.6 : 1), a0 = rnd() * 6.2832;
+    let h1 = -1e9, x1 = 0, z1 = 0, h2 = -1e9, x2 = 0, z2 = 0;
+    for (let k = 0; k < 40; k++) {
+      const d = 3 + Math.sqrt((k + 0.5) / 40) * (R - 3), a = a0 + k * 2.39996, px = bt.x + Math.cos(a) * d, pz = bt.z + Math.sin(a) * d;
+      const h = m.solidAt(px, pz) + 9 * this._crown(px, pz) - 0.04 * d;
+      if (h < bt.y + BOLT.rise) continue;
+      if (h > h1) {
+        if (hyp2(px - x1, pz - z1) > 5) {
+          h2 = h1;
+          x2 = x1;
+          z2 = z1;
+        }
+        h1 = h;
+        x1 = px;
+        z1 = pz;
+      } else if (h > h2 && hyp2(px - x1, pz - z1) > 5) {
+        h2 = h;
+        x2 = px;
+        z2 = pz;
+      }
+    }
+    const hits = [[h1, x1, z1], [h2, x2, z2]];
+    for (const [h, px, pz] of hits) {
+      if (h < -1e8) continue;
+      const gy = this._height(px, pz), o = bt.n * 4;
+      bt.s[o] = px;
+      bt.s[o + 1] = gy + 9 * this._crown(px, pz);
+      bt.s[o + 2] = pz;
+      bt.n++;
+      this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
+      this.thunder.push({ x: px, z: pz, power: power * BOLT.share });
+    }
+  }
+  // Ball lightning (see ORB): made where it is aimed if there is none, else the one there is led toward the aim
+  _orbAt(x, z, gy, dt, held) {
+    const o = this.orb;
+    if (!o.on) {
+      o.on = true;
+      o.x = x;
+      o.z = z;
+      o.y = gy + ORB.hover;
+      o.age = 0;
+      o.vx = 0;
+      o.vz = 0;
+      o.seed = rnd() * 100;
+      o.arcT = 0;
+      o.arcK = 1;
+      o.near = null;
+    }
+    if (held) {
+      const ex = x - o.x, ez = z - o.z, d = hyp2(ex, ez), mv = Math.min(d, ORB.led * dt);
+      if (d > 1e-6) {
+        o.x += ex / d * mv;
+        o.z += ez / d * mv;
+        o.vx = ex / d * mv / Math.max(dt, 1e-3);
+        o.vz = ez / d * mv / Math.max(dt, 1e-3);
+      }
+      o.age = Math.min(o.age, ORB.life - ORB.tail - 4);
+    }
+    o.held = held;
+  }
+  // Each frame: it drifts (let go) with the wind and wanders, bobs over the ground, crackles, and fades at its end;
+  // written out for the drawing (orbF)
+  _orbStep(dt) {
+    const o = this.orb, F = this.orbF;
+    if (!o.on) {
+      F.fill(0);
+      return;
+    }
+    const t = dt * this.timeAt(o.x, o.z).scale;
+    if (!o.held) {
+      o.age += t;
+      const w = this.windAt(o.x, o.z, this._w) || this._w, k = Math.min(1, t * 0.6);
+      const wx = (w[0] || 0) * ORB.drift + Math.sin(o.age * 0.7 + o.seed) * 0.8, wz = (w[1] || 0) * ORB.drift + Math.cos(o.age * 0.9 + o.seed * 1.3) * 0.8;
+      o.vx += (wx - o.vx) * k;
+      o.vz += (wz - o.vz) * k;
+      o.x += o.vx * t;
+      o.z += o.vz * t;
+    }
+    const want = this._height(o.x, o.z) + ORB.hover + 0.4 * Math.sin(o.age * 2.3 + o.seed);
+    o.y += (want - o.y) * Math.min(1, t * 3);
+    if (o.age >= ORB.life) {
+      o.on = false;
+      o.near = null;
+      F.fill(0);
+      return;
+    }
+    o.arcT -= t;
+    o.arcK += t / 0.12;
+    if (o.arcT <= 0) {
+      o.arcT = ORB.arc * (0.4 + 1.2 * rnd());
+      o.arcK = 0;
+      if (o.near && rnd() < 0.6) {
+        o.ax = o.near.x;
+        o.ay = o.near.y;
+        o.az = o.near.z;
+      } else {
+        let best = -1e9;
+        for (let k = 0; k < 4; k++) {
+          const a = rnd() * 6.2832, d = 1.5 + rnd() * (ORB.stun * 0.6), px = o.x + Math.cos(a) * d, pz = o.z + Math.sin(a) * d;
+          const h = (this.map ? this.map.solidAt(px, pz) : 0) + 6 * this._crown(px, pz);
+          if (h > best) {
+            best = h;
+            o.ax = px;
+            o.az = pz;
+            o.ay = Math.min(h, o.y + 4);
+          }
+        }
+      }
+    }
+    const fade = clamp((ORB.life - o.age) / ORB.tail, 0, 1) * clamp(o.age / 0.25 + 0.3, 0, 1);
+    o.near = null;
+    F[0] = o.x;
+    F[1] = o.y;
+    F[2] = o.z;
+    F[3] = Math.max(fade, 1e-3);
+    F[4] = o.ax;
+    F[5] = o.ay;
+    F[6] = o.az;
+    F[7] = o.arcK < 1 ? (1 - o.arcK) * fade : 0;
+  }
+  // Fast forward or a rewind held on (see RUSH, ERA): how far the area has come (heldS: how long it has been held on;
+  // s: the brush's strength, the speed less one), named under the aim with its speed; the kept areas of the other
+  // way under it are taken back toward now; far enough ahead, bombs fall.
+  _eraHeld(x, z, R, mode, heldS, s, dt) {
+    const ahead = mode === 1, lv = smoothstep(RUSH.after * 0.5, RUSH.full, heldS);
+    this._eraNow = lv;
+    this._rush = ahead ? 1 + s : 1 + 7 * Math.max(0, heldS - RUSH.after);
+    const sp = Math.min(RUSH.most, ahead ? 1 + s : 8 * Math.pow(2, Math.max(0, heldS - RUSH.after) / RUSH.double));
+    if (heldS > RUSH.after) this.form = RUSH_LABEL[clamp(Math.round(Math.log2(Math.max(sp, 8))) - 3, 0, 6)][ahead ? 0 : 1];
+    for (const e of this.eras) {
+      if (e.what === mode) continue;
+      const f = areaOf2(hyp2(e.x - x, e.z - z), Math.max(R, e.r));
+      if (f > 0) e.level -= dt * ERA.undo * f;
+    }
+    for (let k = this.eras.length - 1; k >= 0; k--) if (this.eras[k].level <= 0) this.eras.splice(k, 1);
+    if (ahead && lv >= RUSH.bombsFrom) {
+      this._bombT -= dt;
+      if (this._bombT <= 0) {
+        const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * Math.min(R, RUSH.bombR);
+        this._bomb(x + Math.cos(a) * d, z + Math.sin(a) * d);
+        this._bombT = RUSH.bomb * (0.4 + 1.2 * rnd()) * (1.6 - lv);
+      }
+    }
+  }
+  // A bomb of the doom ahead: a burst of flame, a crater pressed in, a ring of force, a boom
+  _bomb(x, z) {
+    const y = this._height(x, z);
+    this._pulse(0.5, x, z, 7, 2, 0, 0, 9e3, 0, y, 1);
+    this._pulse(0.4, x, z, 5, 4, 0, 0, 5.5, 1, y, 0);
+    this._pulse(30 / RING_SPEED2 + 0.25, x, z, 30, 15, 0, 0, 0.6, 0, y, 0, void 0, void 0, RING_SPEED2);
+    this.flash = Math.max(this.flash, 0.35);
+    this.thunder.push({ x, z, power: 0.8, roll: 1.6 });
+  }
+  // The area keeps the look of what it came to (see ERA)
+  _keepEra(x, z, r, what, level) {
+    for (const e of this.eras) {
+      if (hyp2(e.x - x, e.z - z) < 0.5 * Math.max(e.r, r) && r < 2 * e.r && e.r < 2 * r) {
+        if (e.what === what) e.level = Math.max(e.level, level);
+        else {
+          e.level -= level;
+          if (e.level < 0) {
+            e.what = what;
+            e.level = -e.level;
+          }
+        }
+        e.x = x;
+        e.z = z;
+        e.r = r;
+        if (e.level < ERA.least) this.eras.splice(this.eras.indexOf(e), 1);
+        return;
+      }
+    }
+    if (this.eras.length >= ERA.most) this.eras.shift();
+    this.eras.push({ x, z, r, what, level });
+  }
+  // As drawn: the one being held first, then the kept ones, newest first
+  _erasOut() {
+    const F = this.eraF;
+    F.fill(0);
+    let n = 0;
+    const b = this.b;
+    if (this.active === TIME && this._eraNow > 1e-3 && b[3] === 16 && b[6] > 0) {
+      const what = Math.round(b[7]) === 2 ? 2 : 1;
+      F[0] = b[0];
+      F[1] = b[1];
+      F[2] = b[2];
+      F[3] = what + Math.min(0.999, this._eraNow);
+      n = 1;
+    }
+    for (let k = this.eras.length - 1; k >= 0 && n < 8; k--, n++) {
+      const e = this.eras[k], o = n * 4;
+      F[o] = e.x;
+      F[o + 1] = e.z;
+      F[o + 2] = e.r;
+      F[o + 3] = e.what + Math.min(0.999, Math.max(e.level, 1e-3));
+    }
+  }
+  // A volley coming down (see VOLLEY): its next bolts, at random over its area
+  _volleyStep(dt, mapSize) {
+    const v = this._volley;
+    if (!v) return;
+    v.wait -= dt;
+    while (v.wait <= 0 && v.left > 0) {
+      const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * v.R;
+      const px = clamp(v.x + Math.cos(a) * d, 8, mapSize - 8), pz = clamp(v.z + Math.sin(a) * d, 8, mapSize - 8);
+      this._strike(px, pz, v.power * (0.7 + 0.3 * rnd()), VOLLEY.look, 1, QUIET);
+      v.left--;
+      v.wait += v.every * (0.3 + 1.4 * rnd());
+    }
+    if (v.left <= 0) this._volley = null;
   }
   // ---- storms
   // The storm the power takes hold of at (x, z): one of about that size already standing there (over the whole map:
@@ -4911,6 +5223,11 @@ var Powers = class {
           this._clear(p.slot);
         }
       }
+      if (dbl > 0) this._volley = null;
+      this._ffT = this._rwT = 0;
+      this._eraNow = 0;
+      this._rush = 1;
+      this._bombT = RUSH.bomb;
       this._holed = false;
       this._ball = null;
       this._wbOut = null;
@@ -5115,9 +5432,16 @@ var Powers = class {
           this.form = "Ice wall";
           this._set(0, ax + dx * len2, az + dz * len2, wide, 5, dx, dz, up, ch, ax, az, ay, Math.min(clamp(R * 0.6, 2.5, 12), wide * 1.5) * tall);
         } else {
-          this.form = "Freeze";
-          this._set(0, mx, mz, R, 5, 0, 0, grow, ch, mx, mz, ay, iceTall(R) * tall);
+          const held = Math.max(0, (c.heldMs - TAP_MS2) / 1e3), go = Math.min(1, held / freezeSpread(R));
+          const Rf = Math.max(Math.min(R, 3), R * (FREEZE_SPREAD.least + (1 - FREEZE_SPREAD.least) * (1 - (1 - go) * (1 - go))));
+          this.form = go < 1 ? "Freeze: spreading" : "Freeze";
+          this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow, ch, mx, mz, ay, iceTall(R) * tall);
         }
+      } else if (i === LIGHTNING && able === "orb") {
+        this._clear(0);
+        this.form = this.orb.on && hyp2(this.orb.x - mx, this.orb.z - mz) > 3 ? "Ball lightning: led" : "Ball lightning";
+        this._orbAt(mx, mz, ay, dt, true);
+        ringR = ORB.stun;
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {
@@ -5208,16 +5532,22 @@ var Powers = class {
           this.form = "Rewind";
           mode = 2;
           s = 0.2 + 0.8 * ch;
+          this._rwT += dt;
+          this._ffT = 0;
         } else if (hasDir) {
           this.form = "Fast forward";
           mode = 1;
-          s = 7 * ch;
+          this._ffT += dt;
+          this._rwT = 0;
+          s = Math.min(RUSH.most, (1 + 7 * ch) * Math.pow(2, Math.max(0, this._ffT - RUSH.after) / RUSH.double)) - 1;
         } else {
           this.form = "Slow time";
           mode = 0;
           s = 0.45 + 0.5 * ch;
+          this._ffT = this._rwT = 0;
         }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
+        if (mode > 0) this._eraHeld(mx, mz, R, mode, mode === 1 ? this._ffT : this._rwT, s, dt);
       } else if (i === SPACE && this._hold === "bendDone") {
         this._clear(0);
         this.form = "Through";
@@ -5337,6 +5667,22 @@ var Powers = class {
         } else if (i === ICE) {
           this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R));
           hint = beyond(R) ? "Cold snap" : "Ice burst";
+        } else if (i === LIGHTNING && able === "orb") {
+          this.orb.on = false;
+          this._orbAt(mx, mz, ay, 0, false);
+          if (hasDir) {
+            this.orb.vx = dx * ORB.flick;
+            this.orb.vz = dz * ORB.flick;
+          }
+          hint = "Ball lightning";
+        } else if (i === LIGHTNING && !whole && R < GIANT.under) {
+          this._strike(ax, az, 1, 6, 1, GIANT_HOW);
+          hint = "Giant bolt";
+          this.shake = Math.max(this.shake, clamp(1 - hyp2(ax - player2.x, az - player2.z) / 140, 0, 1));
+        } else if (i === LIGHTNING && !whole && R >= VOLLEY.from && R <= VOLLEY.to) {
+          this._volley = { x: mx, z: mz, R, left: VOLLEY.n, wait: 0, every: VOLLEY.over / VOLLEY.n, power: 0.3 + 0.7 * f };
+          this._volleyStep(0, mapSize);
+          hint = "Volley";
         } else if (i === LIGHTNING) {
           this._strike(ax, az, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25)));
           hint = "Bolt";
@@ -5376,6 +5722,15 @@ var Powers = class {
         this._ball = null;
       } else if (able === "out") {
         this._out(mx, mz, R * FIREOUT.wide, ay);
+      } else if (able === "orb") {
+        const o = this.orb;
+        if (o.on) {
+          o.held = false;
+          if (hasDir) {
+            o.vx = dx * ORB.flick;
+            o.vz = dz * ORB.flick;
+          }
+        }
       } else if (able === "tornado") {
         if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0);
       } else if (i === WIND && this.charge > 0.15) {
@@ -5396,10 +5751,15 @@ var Powers = class {
         p.want = 0;
       } else if (i === WATER && this.form === "Rain" && this.charge > 0.15) {
         this._pulse(3, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
-      } else if (i === TIME && (this.form === "Slow time" || this.form === "Fast forward")) {
+      } else if (i === TIME && this._eraNow >= ERA.least && (this.form.startsWith("Fast forward") || this.form.startsWith("Rewind"))) {
+        const ahead = this.form.startsWith("Fast");
+        this._keepEra(mx, mz, R, ahead ? 1 : 2, this._eraNow);
+        if (ahead) this._pulse(1, mx, mz, R, 16, 0, 0, 7 * this.charge, 1, ay, 0.25 + 0.75 * this.charge);
+        else this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
+      } else if (i === TIME && (this.form === "Slow time" || this.form.startsWith("Fast forward"))) {
         const slow = this.form === "Slow time", s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;
         if (s > 0.02) this._pulse(1, mx, mz, R, 16, 0, 0, s, slow ? 0 : 1, ay, 0.25 + 0.75 * this.charge);
-      } else if (i === TIME && this.form === "Rewind") {
+      } else if (i === TIME && this.form.startsWith("Rewind")) {
         this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       }
       this.active = -1;
@@ -5520,10 +5880,30 @@ var Powers = class {
     }
     this._portals(dt);
     this._bends(dt, player2);
-    for (const bt of this._bolts) bt.age += dt / 0.3 * this.timeAt(bt.x, bt.z).scale;
+    this._volleyStep(dt, mapSize);
+    this._orbStep(dt);
+    if (this.active !== TIME || !c.down) this._eraNow = 0;
+    this._erasOut();
+    for (const bt of this._bolts) bt.age += dt / BOLT.life * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter((bt) => bt.age < 1);
     this.bolts.fill(0);
-    this._bolts.forEach((bt, k) => this.bolts.set([bt.x, bt.y, bt.z, Math.max(bt.age, 1e-3)], k * 4));
+    this.bolts2.fill(0);
+    this.boltx.fill(0);
+    {
+      const L3 = this._bolts, X = this.boltx;
+      for (let k = 0; k < L3.length; k++) {
+        const bt = L3[L3.length - 1 - k], to = k < 4 ? this.bolts : this.bolts2, o = (k & 3) * 4, q = k * 12;
+        to[o] = bt.x;
+        to[o + 1] = bt.y;
+        to[o + 2] = bt.z;
+        to[o + 3] = Math.max(bt.age, 1e-3);
+        X[q] = bt.size;
+        X[q + 1] = bt.top;
+        X[q + 2] = bt.n;
+        X[q + 3] = bt.seed;
+        for (let j = 0; j < 8; j++) X[q + 4 + j] = bt.s[j];
+      }
+    }
     this.flash = Math.max(0, this.flash - dt * 4);
     this._mist(dt);
     this._clock(player2.x, player2.z);
@@ -8066,6 +8446,8 @@ var Player = class {
     this.vx = 0;
     this.vy = 0;
     this.vz = 0;
+    this.bentX = 0;
+    this.bentZ = 0;
     this.yaw = 0;
     this.onGround = true;
     this.speed = 0;
@@ -8122,10 +8504,15 @@ var Player = class {
   //   top     the highest a flyer may go, m
   //   bends   what bends space here (the powers: Powers.bendMove), or none
   // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
+  // (bentX, bentZ: how much further than its own move the bends carried this frame's, m: the folk near by go with it)
   _move(around2, dt) {
     let mx = this.vx * dt, mz = this.vz * dt;
+    this.bentX = 0;
+    this.bentZ = 0;
     if (around2.bends) {
       const o = around2.bends.bendMove(this.x, this.z, mx, mz, MV);
+      this.bentX = o[0] - mx;
+      this.bentZ = o[1] - mz;
       mx = o[0];
       mz = o[1];
     }
@@ -10453,12 +10840,17 @@ var TerrainLOD = class {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 476;
+var FRAME_FLOATS = 628;
 var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var CRISP = (() => {
   const v = QS && QS.get("cl_crisp");
   return (v !== null && v !== "" && isFinite(+v) ? +v : 1).toFixed(3);
 })();
+var DITHER_K = (() => {
+  const v = QS && QS.get("dither");
+  return (v !== null && v !== "" && isFinite(+v) ? +v : 1) > 0 ? "1.0" : "0.0";
+})();
+var SHADOW_N = 256;
 var CLOUD_DIP = 190;
 var CLOUD_STORM_DIP = 260;
 var CLOUD_HOLE_DIP = 160;
@@ -10549,6 +10941,16 @@ struct Frame {
   mist : array<vec4f, 7>,
   picVP : mat4x4f,           // the main eye's viewProj, through which the clouds' picture is read (slots 460..475): the
                              // same as viewProj, but in the picture seen through a doorway, drawn from another eye
+  // lightning, more (game/powers.js BOLT, ORB): bolts 4..7 as bolts (slots 476..491); for each of the eight, three:
+  // its size (1; the giant's more), how high over where it strikes it comes from (m), how many things it branches out
+  // onto (0..2), its seed | the first thing's x, y (its top), z, - | the second's (slots 492..587); ball lightning:
+  // x, y, z, how bright 0..1 (0: none) | its arc now: x, y, z where it leaps to, how bright 0..1 (slots 588..595)
+  bolts2 : array<vec4f, 4>,
+  boltx : array<vec4f, 24>,
+  orb : array<vec4f, 2>,
+  // time run far ahead or back (game/powers.js ERA), the one being held and the kept ones: x, z, radius, what (1 ahead,
+  // 2 back) + how far it has come (the part after the point; 0: none) (slots 596..627)
+  eras : array<vec4f, 8>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -10645,6 +11047,18 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
 }
 `
 );
+var DITHER = (
+  /* wgsl */
+  `
+fn picDither(px : vec2f) -> f32 {
+  let p = vec2u(max(px, vec2f(0.0)));
+  var h = p.x + (p.y << 16u);
+  h = (h ^ (h >> 16u)) * 2146121005u; h = (h ^ (h >> 15u)) * 2221713035u; h = h ^ (h >> 16u);
+  return ((f32(h & 0xffffu) + f32(h >> 16u)) / 65535.0 - 1.0) * ${DITHER_K};
+}
+fn picDitherHdr(px : vec2f) -> vec3f { return 1.0 + picDither(px) * vec3f(1.0 / 128.0, 1.0 / 128.0, 1.0 / 64.0); }
+`
+);
 var SKY = (
   /* wgsl */
   `
@@ -10705,6 +11119,23 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
     else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
     else if (what == 3) { c = mix(c, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
     else { c = mix(c, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9)); }
+  }
+  // (run far ahead or back, held or kept: game/powers.js ERA. Ahead, a war's doom: the colour drained to ash and soot,
+  // then a smoky red-brown cast, darker. Back, the wild land before anyone: deeper and greener, in a warm light)
+  for (var i = 0; i < 8; i++) {
+    let e = F.eras[i]; if (e.w <= 0.0) { continue; }
+    let d = distance(xz, e.xy) / max(e.z, 0.5);
+    if (d >= 1.0) { continue; }
+    let lv = fract(e.w) * (1.0 - smoothstep(0.75, 1.0, d));
+    let grey = dot(c, vec3f(0.30, 0.59, 0.11));
+    if (e.w < 2.0) {
+      c = mix(c, vec3f(grey) * vec3f(0.66, 0.60, 0.56), smoothstep(0.0, 0.5, lv) * 0.85);
+      c = mix(c, c * vec3f(1.18, 0.74, 0.55) * 0.8 + vec3f(0.035, 0.01, 0.0), smoothstep(0.3, 1.0, lv) * 0.8);
+    } else {
+      let lush = mix(vec3f(grey), c, 1.45) * vec3f(0.84, 1.16, 0.74);
+      c = mix(c, max(lush, vec3f(0.0)), smoothstep(0.0, 0.6, lv) * 0.75);
+      c = mix(c, c * vec3f(1.12, 1.02, 0.80), smoothstep(0.4, 1.0, lv) * 0.5);
+    }
   }
   return c;
 }
@@ -10807,12 +11238,41 @@ fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
   let c = cloudsBetween(world, dist);
   return col * (1.0 - c.a) + c.rgb;
 }
-// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
-fn cloudShadow(world : vec3f) -> f32 {
+// Where the sun's ray up from a point meets the floor of the band the clouds stand in, on the clouds' shadow map (uv
+// of the picture's layer 2; the map is its first SHADOW_N texels each way).
+fn cloudShadowUV(world : vec3f) -> vec2f {
   let sd = F.sunDir.xyz;
   let xz = world.xz + sd.xz / max(sd.y, 0.12) * max(F.sky[3].x - ${CLOUD_DIP}.0 - max(${CLOUD_STORM_DIP}.0 * F.sky[4].w, ${CLOUD_HOLE_DIP}.0 * F.hole.w) - world.y, 0.0);     // (where it meets the layer's floor)
-  let uv = (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
-  let s = textureSampleLevel(tSkyPic, sSkyPic, uv, 2, 0.0).r;
+  return (xz + F.world.xy - F.sky[1].xy) * F.sky[1].zw;
+}
+// Sunlight left at a point after the clouds above it toward the sun, 0..1 (from the clouds' shadow map).
+// (Read smoothly: a cubic B-spline from four reads over the map's 90 m texels, as the sky reads the clouds' picture,
+// skyPicSmooth. One plain read drew each shadow's rim in straight facets, a checker of diamonds on the land seen from
+// the air. A broad shadow is as dark as before and stands where it stood. Each read is kept within the map's own
+// texels, so a rim at its edge does not take in the cleared layer beyond it; past its edge the sky is clear, over the
+// same texel as one plain read faded it.)
+fn cloudShadow(world : vec3f) -> f32 {
+  let far = smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz));
+  if (far >= 1.0) { return 1.0; }
+  let size = vec2f(textureDimensions(tSkyPic).xy);
+  let x = cloudShadowUV(world) * size - 0.5; let i = floor(x); let f = x - i;
+  let f2 = f * f; let f3 = f2 * f;
+  let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
+  let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
+  let g0 = w0 + w1; let g1 = w2 + w3;
+  let lo = 0.5 / size; let hi = (${SHADOW_N}.0 - 0.5) / size;
+  let a = clamp((i + w1 / g0 - 0.5) / size, lo, hi); let b = clamp((i + 1.5 + w3 / g1) / size, lo, hi);
+  let s = (textureSampleLevel(tSkyPic, sSkyPic, a, 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), 2, 0.0).r * g1.x) * g0.y
+        + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), 2, 0.0).r * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, 2, 0.0).r * g1.x) * g1.y;
+  // (how far past the middle of the map's edge texels, in texels: 0 inside, 1 a texel out)
+  let past = max(max(-x.x, x.x - ${SHADOW_N - 1}.0), max(-x.y, x.y - ${SHADOW_N - 1}.0));
+  return mix(mix(s, 1.0, clamp(past, 0.0, 1.0)), 1.0, far);
+}
+// The same from one plain read, for what is lit corner by corner (the trees, people and the figure, in airBetween):
+// their corners are metres apart, finer than the map's texels, and four reads at every corner of every tree would cost
+// more than the smoothness could show.
+fn cloudShadowQuick(world : vec3f) -> f32 {
+  let s = textureSampleLevel(tSkyPic, sSkyPic, cloudShadowUV(world), 2, 0.0).r;
   return mix(s, 1.0, smoothstep(9500.0, 11000.0, distance(world.xz, F.cam.xz)));
 }
 // The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
@@ -10828,7 +11288,7 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   var col = col0;
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
-  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadow(world)); }
+  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadowQuick(world)); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
@@ -11216,7 +11676,7 @@ fn timeAt(q : vec2f) -> vec2f {
     let f = areaOf(distance(q, b.p.xy), b.p.z) * select(1.0, step(0.0, dot(q - b.p.xy, b.d.xy)), dot(b.d.xy, b.d.xy) > 0.0);
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
-    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + b.d.z * f); }                 // hurried
+    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + min(b.d.z, ${RUSH.sim - 1}.0) * f); }   // hurried (held on, further than the steps can follow: powers.js RUSH)
     else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
   }
   return o;
@@ -11754,7 +12214,7 @@ fn depthCell(id : vec3u) -> bool {
     // (it grows highest in the middle of the area and lower toward its rim: a mound or a ridge, not a box)
     // (water there freezes first, where it lies: a pond turns to ice at its own level; then ice grows on)
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z); if (f > 0.0) {
-      let fzw = min(d, b.d.z * dt * f * 3.0); d -= fzw; ice += fzw;
+      let fzw = min(d, b.d.z * dt * f * 1.2); d -= fzw; ice += fzw;
       let cap = b.e.w * f; ice += b.d.z * dt * f * (1.0 - smoothstep(cap * 0.7, cap, ice)) * (1.0 - smoothstep(0.0, 0.05, d)); } }
   }
   }
@@ -12247,7 +12707,7 @@ fn groundCell(id : vec3u) -> u32 {
     }
     // the ice power: deep cold over its area, and no fire lives in it
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
-    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (1.5 + 3.5 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
+    if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (0.45 + 1.1 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
   }
   // the sun warms what it falls on, most on slopes that face it; the land's shadow, cloud and snow keep it cool
   let nrm = normalize(vec3f((hN4.x - hN4.y) / (2.0 * cell), 1.0, (hN4.z - hN4.w) / (2.0 * cell)));
@@ -12322,7 +12782,7 @@ fn groundCell(id : vec3u) -> u32 {
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
-  var hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + glass * 4.0;
+  var hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
 
   // ---- gravity made heavy bears down. Soft ground is pressed into a hollow, deeper the harder and longer it is
   // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
@@ -12337,8 +12797,17 @@ fn groundCell(id : vec3u) -> u32 {
   if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
   else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
   // glass breaks under the weight and is sand again (and in a ring of force)
-  let broke = min(glass, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
-  glass -= broke; hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + glass * 4.0;
+  let fused = max(glass, 0.0);
+  let broke = min(fused, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
+  glass -= broke;
+  // (broken through, it lies as shards among the sand: the field under nought, how many. The owner, on build 933: "make
+  // the glass the gets broken from the heated up sand a different color so when it gets taken in the wind it looks
+  // better": the wind lifts them with the sand as glinting sea-green grit (the particles: blown sand whose own number
+  // is over GLASS_GRIT); they thin as it carries them off, and over some minutes the sand buries the rest. Heat fuses
+  // them again.)
+  if (broke > 0.0 && glass < 0.15) { glass = -min(0.4 + 0.6 * fused, 1.0); }
+  else if (glass < 0.0) { glass = min(glass + dt * (0.004 + 0.03 * smoothstep(7.0, 20.0, u)), 0.0); }
+  hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
   // the lift heaves the ground a little (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
@@ -12586,6 +13055,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 }
 `
 );
+var GLASS_GRIT = 0.9;
 var PARTICLE_STRUCT = (
   /* wgsl */
   `
@@ -12597,7 +13067,7 @@ struct Look { size : vec2f, minPx : f32, maxFrac : f32 }
 fn particleLook(kind : i32, life : f32) -> Look {
   switch kind {
     case 1 { return Look(vec2f(0.035), 1.6, 0.010); }
-    case 2 { return Look(vec2f(0.035), 1.4, 0.010); }
+    case 2 { return Look(vec2f(0.052), 1.7, 0.012); }
     case 3 { return Look(vec2f(0.10, 0.14), 2.5, 0.03); }
     case 4 { return Look(vec2f(0.018, 0.40), 1.2, 0.05); }
     case 5 { return Look(vec2f(0.05), 1.6, 0.012); }
@@ -12942,6 +13412,8 @@ fn fieldAt(q : vec2f) -> f32 {
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
+        // (blown sand off broken glass is glass grit: its own number over GLASS_GRIT, the more of it the more shards lie there)
+        if (kind == 1) { own = select(r6 * ${GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
         if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
@@ -13916,7 +14388,7 @@ var VOL_H = 1600;
 var VOL_UNDER = 120;
 var SEEDMAP_N = 256;
 var OD_MAX = 8;
-var CP_FLOATS = 40;
+var CP_FLOATS = 52;
 var HOLE_CLOUDS = 900;
 var CLOUD_BASE = 70;
 var CLOUD_EXT = 0.16;
@@ -13930,6 +14402,7 @@ var CLOUD_NEAR = 0.5;
 var LUMP_WARP = 80;
 var LUMP_TOP = "0.9";
 var LUMP_HIGH = 1.22;
+var CB = { hMin: 1800, hMax: 5200, wide: 0.27, r0: 200, r: 0.5, rMin: 300, rMax: 900, lean: 0.35, under: 0.74, back: 1.3, far: 4.2, half: 1.25, fan: 0.3, grow: 30, least: 0.3, deck: 0.7 };
 var VOL_COMMON = (
   /* wgsl */
   `
@@ -13942,12 +14415,49 @@ fn volY(w : f32, y0 : f32) -> f32 { return y0 + VOL_H * (0.3 * w + 0.7 * w * w);
 fn volDz(w : f32) -> f32 { return VOL_H * (0.3 + 1.4 * w) / VOL_L; }
 // (v wrapped into [-P/2, P/2))
 fn wrapC(v : f32, P : f32) -> f32 { return v - P * floor(v / P + 0.5); }
+// A storm's thundercloud (CB): its tower's radius (m) for the storm's radius r and the tower's height H (m)
+fn cbRadius(r : f32, H : f32) -> f32 { return max(clamp(${CB.r0}.0 + ${CB.r} * r, ${CB.rMin}.0, ${CB.rMax}.0), ${CB.wide} * H); }
+// (the middle of the circle that holds all of it, and that circle's radius, m: the anvil's reach downwind sets both)
+fn cbMid(c : vec2f, Rt : f32, wd : vec2f) -> vec2f { return c + wd * ((0.5 * (${CB.far} - ${CB.back}) + ${CB.lean}) * Rt); }
+fn cbReach(Rt : f32) -> f32 { return Rt * (0.5 * (${CB.far} + ${CB.back}) + 0.5); }
+// How far a spot is inside the thundercloud's skin (under 0: outside), in the tower's radius, sideways and up alike
+// (heights counted times H / Rt, so its skin is as firm at the top as at the sides: it is about the distance to the
+// skin, m / Rt). q: the spot's offset from the storm's middle (m); hn: its height over the clouds' base as a share of
+// the tower's height H; Rt: the tower's radius; wd: the way the wind aloft blows (a unit).
+fn cbInside(q : vec2f, hn : f32, H : f32, Rt : f32, wd : vec2f) -> f32 {
+  if (hn < -0.1 || hn > 1.2) { return -1.0; }
+  let up = H / Rt;
+  // the tower: leaning downwind as it rises, wider at its foot (where it meets the deck), up to the top and the dome
+  // over its middle (the overshooting top)
+  let lean = wd * (${CB.lean} * Rt * hn);
+  let dT = length(q - lean);
+  let Rw = Rt * (1.12 - 0.22 * smoothstep(0.0, 0.5, hn));
+  let dm = clamp(1.0 - dT * dT / (0.25 * Rt * Rt), 0.0, 1.0);
+  let s1 = min((Rw - dT) / Rt, (1.0 + 0.07 * sqrt(dm) - hn) * up);
+  // the anvil: from the tower's top, along the wind (a, radii) and across it (c), a flat top, its underside rising
+  // downwind, its upwind end and sides rounded off
+  let qa = q - wd * (${CB.lean} * Rt);
+  let a = dot(qa, wd) / Rt; let c = abs(qa.x * wd.y - qa.y * wd.x) / Rt;
+  let fa = clamp(a / ${CB.far}, 0.0, 1.0);
+  let hw = ${CB.half} + ${CB.fan} * max(a, 0.0) - 0.35 * fa * fa * ${CB.far};
+  let s2 = min(min(a + ${CB.back}, ${CB.far} - a), min(hw - c, min(hn - (${CB.under} + 0.17 * fa), 1.0 - 0.025 * fa - hn) * up));
+  // the base, firm
+  return min(max(s1, s2), (hn + 0.02) * up);
+}
+// (how much of a spot at height hn is the anvil's, 0..1: its skin is smoother than the tower's)
+fn cbAnvil(hn : f32) -> f32 { return smoothstep(${CB.under}, ${CB.under} + 0.12, hn); }
+// How much of the spot is cloud, 0..1, from cbInside and a bulge -0.75..0.75 (the cauliflower; 0 none: they move its
+// skin by up to CB_SKIN less a little of the tower's radius, so a spot further than CB_SKIN from it needs none)
+const CB_SKIN = 0.24;
+fn cbCloud(s : f32, bump : f32) -> f32 { return smoothstep(-0.03, 0.03, s + 0.28 * bump); }
+// how much water the thundercloud holds at height hn (heavy, dark, low down; fair at its top and in the anvil)
+fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.45, hn)), 0.85, cbAnvil(hn)); }
 `
 );
 var CP_STRUCT = (
   /* wgsl */
   `
-struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2> }
+struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3> }
 `
 );
 var CLOUD_SEEDS = (
@@ -14118,7 +14628,16 @@ fn lumpAt(q : vec3f) -> vec2f {
   // the powers' marks: cloud burnt or cleared away, and cloud gathered (rising air: what stands heaps up taller, and
   // cloud grows where there was none, from the base up, taller the more)
   let ed = clamp(textureSampleLevel(tEdit, sRep, (p + CP.d.xy) / 32768.0, 0.0).xy * (1.0 - smoothstep(13000.0, 15500.0, length(p - U.cam.xz))), vec2f(0.0), vec2f(1.0));
-  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y;
+  // how near the cell is to a storm's dark deck (the gathered mark round it, as wide as the storm stamps it: engine
+  // _cloudEdits); the storm's thundercloud itself is drawn by the march (CB)
+  var nearCb = 0.0;
+  for (var i = 0; i < 3; i++) {
+    let st = CP.cb[i];
+    if (st.z <= 0.0) { continue; }
+    let Rs = min(3000.0, 600.0 + st.z);
+    nearCb = max(nearCb, 1.0 - smoothstep(Rs, Rs + 600.0, length(p - st.xy)));
+  }
+  let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y * (1.0 - ${CB.deck} * nearCb);
   // (a firm base and a firm top: a small heap 70 to 130 m thick that faded over 34 m below and 50 m above was a haze)
   var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 12.0, y) * (1.0 - smoothstep(top - 26.0, top + 4.0, y)) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
@@ -14269,7 +14788,6 @@ fn lumpAt(q : vec3f) -> vec2f {
 );
 
 // src/gpu/wgsl/clouds.js
-var SHADOW_N = 256;
 var SHADOW_TEXEL = 90;
 var SHADE_FLOOR = 0.34;
 var EDIT_N = 512;
@@ -14279,10 +14797,10 @@ var EDIT_FLOATS = 4 + EDIT_STAMPS * 8;
 var CLOUD_RU = (
   /* wgsl */
   `
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2> }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3> }
 `
 );
-var CLOUD_RU_FLOATS = 92;
+var CLOUD_RU_FLOATS = 104;
 var CLOUD_SAMPLE = (
   /* wgsl */
   `
@@ -14346,6 +14864,7 @@ var GRAIN = knob("grain", 1);
 var DYN_K = knob("dyn", 0.2);
 var K_MIN = knob("kmin", 0);
 var SPK = knob("spk", 1);
+var HIST_CR = knob("histcr", 1);
 var CLOUD_RESOLVE = (
   /* wgsl */
   `
@@ -14449,7 +14968,32 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let uv = vec2f(pn.x * 0.5 + 0.5, 0.5 - pn.y * 0.5);
   if (any(uv < vec2f(0.0)) || any(uv > vec2f(1.0))) { return o; }
   let huv = min(uv * R.prevCU.xy, R.prevCU.zw);
-  let h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+  // (last frame's clouds read sharp: a Catmull-Rom spline over four by four of its pixels, from five smooth reads (the
+  // four corner ones left out, and the weights made to sum to one again). One plain read blurred the clouds a little
+  // more every frame the view moved, and after a turn the near heaps were soft. Each read is kept within last frame's
+  // part of the history, as the plain read was; the spline can overshoot its pixels a little, so the light is kept
+  // from going below nothing and the share let through within 0..1, and the box below holds the rest. The march's
+  // samples, their despeckle and their blurs are not touched. ?cl_histcr=0: one plain read.)
+  var h0 : vec4f;
+  if (${HIST_CR} > 0.5) {
+    let hsz = vec2f(textureDimensions(tSkyPic).xy);
+    let hx = huv * hsz; let t1 = floor(hx - 0.5) + 0.5; let g = hx - t1;
+    let c0 = g * (-0.5 + g * (1.0 - 0.5 * g)); let c1 = 1.0 + g * g * (-2.5 + 1.5 * g);
+    let c2 = g * (0.5 + g * (2.0 - 1.5 * g)); let c3 = g * g * (-0.5 + 0.5 * g);
+    let c12 = c1 + c2;
+    let p0 = clamp((t1 - 1.0) / hsz, vec2f(0.0), R.prevCU.zw);
+    let p12 = clamp((t1 + c2 / c12) / hsz, vec2f(0.0), R.prevCU.zw);
+    let p3 = clamp((t1 + 2.0) / hsz, vec2f(0.0), R.prevCU.zw);
+    let k0 = c12.x * c0.y; let k1 = c0.x * c12.y; let k2 = c12.x * c12.y; let k3 = c3.x * c12.y; let k4 = c12.x * c3.y;
+    let hc = (textureSampleLevel(tSkyPic, sSkyPic, vec2f(p12.x, p0.y), 0, 0.0) * k0
+            + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p0.x, p12.y), 0, 0.0) * k1
+            + textureSampleLevel(tSkyPic, sSkyPic, p12, 0, 0.0) * k2
+            + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p3.x, p12.y), 0, 0.0) * k3
+            + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p12.x, p3.y), 0, 0.0) * k4) / (k0 + k1 + k2 + k3 + k4);
+    h0 = vec4f(max(hc.rgb, vec3f(0.0)), clamp(hc.a, 0.0, 1.0));
+  } else {
+    h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+  }
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
   let h = clamp(h0, lo - pad, hi + pad);
   // (the frames the history holds, up to 16: a pixel with few takes the new one at 1/(n+1), a plain mean, so that
@@ -14830,6 +15374,124 @@ fn squareOut(ro : vec3f, rd : vec3f, h : f32) -> f32 {
   let tf = max(ta, tb);
   return max(min(tf.x, tf.y), 0.0);
 }
+// The storms' thunderclouds (CB in cloudbody.js), drawn by the march on their own, near or far: a storm's slot
+// (window m: its middle, its radius, the tower's height), the wind aloft, the tower's radius, the middle and radius
+// of the upright cylinder that holds it all.
+struct Cb { c : vec2f, H : f32, Rt : f32, wd : vec2f, mid : vec2f, reach : f32 }
+fn cbAt(i : i32) -> Cb {
+  let st = R.cb[i];
+  var o : Cb;
+  o.c = st.xy; o.H = max(st.w, 1.0); o.Rt = cbRadius(st.z, st.w);
+  o.wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+  o.mid = cbMid(o.c, o.Rt, o.wd); o.reach = cbReach(o.Rt);
+  return o;
+}
+// (where a ray meets that cylinder: x in, y out; out under in if it misses)
+fn cbBox(ro : vec3f, rd : vec3f, k : Cb, maxd : f32) -> vec2f {
+  let oq = ro.xz - k.mid; let dq = rd.xz;
+  let A = max(dot(dq, dq), 1e-8); let B = dot(oq, dq); let C = dot(oq, oq) - k.reach * k.reach;
+  let disc = B * B - A * C;
+  if (disc <= 0.0) { return vec2f(1.0, -1.0); }
+  let sq = sqrt(disc);
+  let sl = slabT(ro, rd, R.vol2.z - 10.0, R.vol2.z + k.H * 1.12, maxd);
+  return vec2f(max(max((-B - sq) / A, sl.x), 0.0), min((-B + sq) / A, sl.y));
+}
+fn cbField(k : Cb, p : vec3f) -> f32 { return cbInside(p.xz - k.c, (p.y - R.vol2.z) / k.H, k.H, k.Rt, k.wd); }
+// Where along the ray its skin may begin (1e9: the ray misses it): from where the ray enters the cylinder, by
+// strides as long as the way to the skin less the bulges' reach (cbInside is about the distance to the skin).
+fn cbTrace(ro : vec3f, rd : vec3f, k : Cb, maxd : f32) -> f32 {
+  let bx = cbBox(ro, rd, k, maxd);
+  if (bx.y <= bx.x) { return 1e9; }
+  var t = bx.x;
+  for (var j = 0; j < 28; j++) {
+    let s = cbField(k, ro + rd * t);
+    if (s > -CB_SKIN) { return t; }
+    t += max((-s - CB_SKIN) * k.Rt * 0.85, 10.0);
+    if (t > bx.y) { return 1e9; }
+  }
+  return 1e9;
+}
+// Its bulges at a spot, -0.75..0.75: big billows a third of the tower's radius across and smaller ones on them,
+// rising through it (the cells' updrafts), fewer and softer in the anvil; as fine as the picture holds there.
+fn cbBump(k : Cb, p : vec3f, foot : f32, hn : f32) -> f32 {
+  let q = p.xz - k.c;
+  let c = vec3f(q.x, p.y - R.vol2.z - F.cam.w * 7.0, q.y);
+  let s1 = 1.5 * k.Rt; let s2 = 0.55 * k.Rt;
+  let n1 = textureSampleLevel(tShape, sRep, c / s1, log2(max(foot * 64.0 / s1, 1.0))).r;
+  let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), log2(max(foot * 32.0 / s2, 1.0))).r;
+  return ((n1 - 0.5) * 1.15 + 0.22 * (n2 - 0.5)) * (1.0 - 0.45 * cbAnvil(hn));
+}
+// (how far toward the sun from q, sideways, to the rim of a round column of radius Rw whose middle is q0: xz metres)
+fn cbChord(q : vec2f, q0 : vec2f, Rw : f32, sh : vec2f) -> f32 {
+  let v = q - q0; let qs = dot(v, sh);
+  return max(-qs + sqrt(max(Rw * Rw - dot(v, v) + qs * qs, 0.0)), 0.0);
+}
+// The march through one: from its skin on, steps of a few dozen metres growing as they go (the ray is mostly spent
+// within the first hundred metres of so dense a cloud), stepping over clear air in strides. Each sample is lit from
+// the shape itself: toward the sun the way out through the tower's side (or the anvil's) or up through its top, from
+// above the cloud up to the top; its flanks see the sky beside them.
+fn cbMarch(r : ptr<function, Ray>, k : Cb, tIn : f32, jit : f32, maxd : f32) {
+  let bx = cbBox((*r).o, (*r).d, k, maxd);
+  let tEnd = bx.y;
+  let sL = R.vol.w * ${LIGHT_THIN};
+  let sd = F.sunDir.xyz; let sl = max(length(sd.xz), 0.05); let sh = sd.xz / sl; let sy = max(sd.y, 0.05);
+  var ds = clamp(k.Rt * 0.03, 16.0, 60.0);
+  var t = tIn;
+  for (var j = 0; j < 16; j++) {
+    let tt = t + ds * jit;
+    if (tt > tEnd || (*r).T < 0.01) { break; }
+    let p = (*r).o + (*r).d * tt;
+    let q = p.xz - k.c; let hy = p.y - R.vol2.z; let hn = hy / k.H;
+    let si = cbInside(q, hn, k.H, k.Rt, k.wd);
+    if (si < -CB_SKIN) { t += max((-si - CB_SKIN) * k.Rt * 0.85, ds); continue; }
+    var bump = 0.0;
+    if (si < CB_SKIN) { bump = cbBump(k, p, tt * (*r).pix, hn); }
+    var f = cbCloud(si, bump);
+    if (R.shd.y + R.shd.w > 0.0) { f *= lanes(p.xz); }
+    if (f > 0.002) {
+      let water = cbWater(hn); let heavy = smoothstep(1.05, 1.8, water);
+      let d = f * min(0.55 + 0.45 * water, 1.4);
+      let aK = cbAnvil(hn);
+      let ct = k.c + k.wd * (${CB.lean} * k.Rt * hn);
+      let Rw = k.Rt * (1.12 - 0.22 * smoothstep(0.0, 0.5, hn));
+      let ca = k.c + k.wd * ((${CB.lean} + 0.5 * (${CB.far} - ${CB.back})) * k.Rt);
+      let side = mix(cbChord(p.xz, ct, Rw, sh), cbChord(p.xz, ca, 1.5 * k.Rt, sh), aK) / sl;
+      let up = max(k.H * 1.04 - hy, 0.0);
+      // (a bulge's own shade: the cloud a little way toward the sun of it, when the spot is near the skin)
+      var own = 0.0;
+      if (si < CB_SKIN) {
+        let ps = p + sd * (0.1 * k.Rt);
+        let hs = (ps.y - R.vol2.z) / k.H;
+        own = cbCloud(cbInside(ps.xz - k.c, hs, k.H, k.Rt, k.wd), cbBump(k, ps, tt * (*r).pix, hs)) * 0.05 * k.Rt;
+      }
+      let odS = min((min(side, up / sy) * 0.5 + own) * sL, OD_MAX) + 2.5 * heavy;
+      let odK = min(up * sL, OD_MAX) + 6.0 * heavy;
+      skyOpen = 0.85 * (1.0 - smoothstep(0.0, 0.25, si + 0.28 * bump));
+      heavyK = heavy;
+      let first = skinF < 0.0 && f > 0.5;
+      if (first) { skinP = p; skinF = tt * (*r).pix; }
+      skinOn = select(0.0, 1.0, si < 0.15);
+      shade(r, p, tt, ds, d * R.vol.w * nearThin(tt), 0.0, odS, odK);
+      skinOn = 0.0; heavyK = 0.0;
+    }
+    t += ds;
+    ds = min(ds * 1.25, 0.08 * k.Rt);
+  }
+}
+// The thunderclouds a ray meets, where each one's skin may begin along it (1e9: none, or already drawn): each is
+// drawn when the other steps reach it (cbFlush), so a cloud in front of it is drawn in front, one behind, behind.
+var<private> cbT : array<f32, 3> = array<f32, 3>(1e9, 1e9, 1e9);
+var<private> cbJit : f32 = 0.0;
+var<private> cbMaxd : f32 = 0.0;
+fn cbFlush(r : ptr<function, Ray>, tLim : f32) {
+  for (var n = 0; n < 3; n++) {
+    var best = -1; var bt = tLim;
+    for (var i = 0; i < 3; i++) { if (cbT[i] < bt) { bt = cbT[i]; best = i; } }
+    if (best < 0) { return; }
+    cbT[best] = 1e9;
+    if ((*r).T > 0.01) { cbMarch(r, cbAt(best), bt, cbJit, cbMaxd); }
+  }
+}
 // The storms' rain: for each shaft (a round column under the storm, from the ground up to its base), one sample where
 // the ray passes nearest its middle, covering the whole stretch of the ray inside it, near or far (out to maxd), as
 // grey curtains in streaks.
@@ -14907,6 +15569,9 @@ const MAXD = 46000.0;
   let nearEnd = squareOut(ro, rd, NEAR_OUT);
   let farStart = squareOut(ro, rd, NEAR_IN);
   let N = i32(F.sky[3].w);
+  // the storms' thunderclouds: where along the ray each may begin
+  cbJit = jit; cbMaxd = maxd;
+  for (var i = 0; i < 3; i++) { if (R.cb[i].z > 0.0 && R.cb[i].w > 1.0) { cbT[i] = cbTrace(ro, rd, cbAt(i), maxd); } }
   // the stretches in the order the ray meets them: from under the band, the murk first; from in or over it, the band
   let murkFirst = ro.y < lo;
   if (murkFirst) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
@@ -14937,6 +15602,7 @@ const MAXD = 46000.0;
         let xf = (f32(i) + 1.0) / f32(nB);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
+        cbFlush(&r, prev + ds * jit);
         bandStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
         if (r.T < 0.01) { break; }
@@ -14974,12 +15640,14 @@ const MAXD = 46000.0;
         let xf = (f32(i) + 1.0) / f32(nf);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
+        cbFlush(&r, prev + ds * jit);
         farStep(&r, prev + ds * jit, ds);
         prev = tn;
         if (r.T < 0.01) { break; }
       }
     }
   }
+  cbFlush(&r, 1e9);
   if (r.T > 0.01) { highLayers(&r); }
   let A = 1.0 - r.T;
   var o : MOut;
@@ -15024,6 +15692,24 @@ struct ShOut { @location(2) shade : vec4f }
     let sd = F.sunDir.xyz;
     let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
     od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
+  }
+  // the storms' thunderclouds (CB): the sun's ray up from the floor through each, read at six heights
+  {
+    let sd = F.sunDir.xyz; let sy = max(sd.y, 0.12);
+    let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+    let sL = R.vol.w * ${LIGHT_THIN};
+    for (var i = 0; i < 3; i++) {
+      let st = R.cb[i];
+      if (st.z <= 0.0 || st.w <= 1.0) { continue; }
+      let Rt = cbRadius(st.z, st.w);
+      var sum = 0.0;
+      for (var j = 0; j < 6; j++) {
+        let hn = (f32(j) + 0.5) / 6.0 * 1.05;
+        let q = p + sd * ((R.vol2.z + hn * st.w - hp) / sy);
+        sum += cbCloud(cbInside(q.xz - st.xy, hn, st.w, Rt, wd), 0.0) * cbWater(hn);
+      }
+      od += sum * st.w * (1.05 / 6.0) / sy * sL;
+    }
   }
   // (a cloud lets a share of the light through, scattered: under a sky that is mostly cloud the land in shade keeps a
   // soft light with a direction to it, and the patches of sun move over it; black shade made the whole land flat grey)
@@ -15169,6 +15855,7 @@ var SKY_PASS = (
   `
 ${FRAME}
 ${SKY}
+${DITHER}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -15185,6 +15872,9 @@ fn timeSky(col : vec3f) -> vec3f {
   if (what == 1) { return mix(col, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
   if (what == 2) { return mix(col, col * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
   if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
+  // (run far ahead: a sky of red-brown smoke, darker the further; far back: clear, deep and golden (game/powers.js ERA))
+  if (what == 5) { return mix(col, grey * vec3f(0.78, 0.46, 0.30) * (1.0 - 0.45 * shown) + vec3f(0.05, 0.012, 0.0), smoothstep(0.0, 0.7, shown) * 0.9); }
+  if (what == 6) { return mix(col, col * vec3f(1.12, 1.04, 0.86), shown * 0.6); }
   return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
 }
 // The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
@@ -15199,7 +15889,10 @@ fn timeSky(col : vec3f) -> vec3f {
   if (A > 0.003) { cl = cloudCrisp(cl, textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0).x / A * 1000.0); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
-  return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
+  let col = fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0);
+  // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
+  // contours; picDitherHdr in common.js)
+  return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `
 );
@@ -17584,6 +18277,7 @@ ${MARK}
 ${CLOUD_SAMPLE}
 ${FLORA}
 ${FAR_LIGHT_READ}
+${DITHER}
 // The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
 // valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
 // land's own shapes carry this and it fades out, so the near light stays as it was.
@@ -18190,6 +18884,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   c = mix(c, vec3f(0.045, 0.04, 0.038), clamp(X.x, 0.0, 1.0));                                         // char
   let glass = clamp(X.z, 0.0, 1.0) * sandCover;
   c = mix(c, mix(vec3f(0.07, 0.15, 0.13), vec3f(0.24, 0.30, 0.19), nMid.a), glass);                    // sand fused to glass: dark, green-brown
+  // (broken glass, X.z under nought: shards strewn in the sand, sea-green specks that glint; the wind carries them off
+  // as glass grit, sim.js GLASS_GRIT)
+  let shards = clamp(-X.z, 0.0, 1.0) * sandCover;
+  c = mix(c, mix(vec3f(0.20, 0.42, 0.38), vec3f(0.42, 0.62, 0.55), nNear.g), shards * 0.55 * smoothstep(0.35, 0.75, nNear.b));
   c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
@@ -18525,6 +19223,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
   col += sunC * lit * max(sandCover * (1.0 - wet), snow) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
   // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
   var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
   // (the sky in it worked out only where something shines: on dry ground both would add exactly nothing, and the sky
@@ -18690,7 +19389,11 @@ fn grassPatch(p : vec2f) -> vec3f {
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
+  // (the giant's as much more as it is bigger, and further; nothing yet while its leader is coming down)
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > ${BOLT.lead.toFixed(3)} && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
+  { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
+    let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }
 
   // ---- time bent: shown on the ground it lies on (the doorways of space stand upright: drawn by their own pass)
   if (F.fx.w > 0.0) {
@@ -18710,12 +19413,39 @@ fn grassPatch(p : vec2f) -> vec3f {
     }
   }
 
+  // ---- time run far ahead or back (game/powers.js ERA), held or kept: ahead, the ground goes to soot and ash and
+  // cracks, and far ahead embers glow in its cracks (the craters are the bombs' own); back, moss and young green
+  if (F.fx.w > 0.0) {
+    for (var i = 0; i < 8; i++) {
+      let e = F.eras[i]; if (e.w <= 0.0) { continue; }
+      let d = distance(xz, e.xy) / max(e.z, 0.5);
+      if (d >= 1.0) { continue; }
+      let lv = fract(e.w) * (1.0 - smoothstep(0.75, 1.0, d));
+      let n = textureSampleLevel(tNoise, sTri, wuv(xz, 9.0) + vec2f(0.29, 0.83), log2(max(px * 256.0 / 9.0, 1.0)));
+      if (e.w < 2.0) {
+        col = mix(col, vec3f(0.05, 0.045, 0.042), smoothstep(0.35, 0.72, n.g) * smoothstep(0.1, 0.6, lv) * 0.8);
+        // (the cracks wander: the line through a sum of two sizes of noise, not of one, which showed as a honeycomb;
+        // and finer dark cracks between them, without the glow)
+        let n2 = textureSampleLevel(tNoise, sTri, wuv(xz, 3.7) + vec2f(0.61, 0.17), log2(max(px * 256.0 / 3.7, 1.0)));
+        let q = n.r + 0.6 * (n2.g - 0.5);
+        let cr = (1.0 - smoothstep(0.0, 0.03 + px * 0.08, abs(q - 0.5))) * smoothstep(0.25, 0.65, lv);
+        let cr2 = (1.0 - smoothstep(0.0, 0.022 + px * 0.12, abs(n2.r - 0.5))) * smoothstep(0.45, 0.85, lv);
+        col = mix(col, vec3f(0.025), max(cr * 0.75, cr2 * 0.5));
+        col += vec3f(3.0, 0.85, 0.12) * cr * smoothstep(0.6, 1.0, lv) * (0.55 + 0.45 * sin(F.cam.w * 2.7 + n.b * 23.0));
+      } else {
+        col = mix(col, vec3f(0.09, 0.19, 0.05), smoothstep(0.42, 0.72, n.g) * smoothstep(0.1, 0.7, lv) * 0.6);
+      }
+    }
+  }
+
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
   // the mark of the chosen power
   let mark = groundMark(xz, px);
   col = mix(col, mark.rgb, mark.a);
-  return vec4f(col, 1.0);
+  // (dithered against banding: the picture holds some six bits a channel, and haze, mist and dark water showed them as
+  // contours; picDitherHdr in common.js)
+  return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `
 );
@@ -20751,19 +21481,19 @@ var Plants = class {
 
 // src/gpu/flowers.js
 var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
-var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
+var GIANT2 = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 var GIANT_UP = [25, 45];
 var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
 var RINGS = [
   { ...GRASS_FAR[0], ahead: 16, back: 12, reach: 46, mesh: 5, up0: 30, up1: 70, bridge: 4 },
   { ...GRASS_FAR[1], ahead: 40, back: 30, reach: 180, mesh: 6, up0: 70, up1: 150, bridge: 6 }
 ];
-for (const q of [SMALL, GIANT, GRASS, ...RINGS]) {
+for (const q of [SMALL, GIANT2, GRASS, ...RINGS]) {
   q.tileM = q.tile * q.cell;
   q.tiles = q.grid / q.tile;
   q.half = q.tiles * q.tileM / 2;
 }
-var AIR_SETS = [SMALL, GIANT, GRASS, ...RINGS];
+var AIR_SETS = [SMALL, GIANT2, GRASS, ...RINGS];
 var SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_LAST = [0, 3, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_BITS = [1, 14, 1 << GRASS_KIND, 1 << GRASS_KIND, 1 << GRASS_KIND];
@@ -21161,7 +21891,7 @@ var Flowers = class {
     this.mid = [0, 0];
     this.fade = SMALL.half;
     this.mid2 = [0, 0];
-    this.fade2 = GIANT.half;
+    this.fade2 = GIANT2.half;
     this.mid3 = [0, 0];
     this.fade3 = GRASS.half;
     this.count3 = 0;
@@ -21227,7 +21957,7 @@ var Flowers = class {
     this.airBuf = qs.map((q, k) => device.createBuffer({ label: "flowers air " + k, size: q.grid * q.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
     this.bgAir = qs.map((q, k) => bindGroup(device, "flowers air " + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2);
-    this.list2 = new Int32Array(GIANT.tiles * GIANT.tiles * 2 * 3);
+    this.list2 = new Int32Array(GIANT2.tiles * GIANT2.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
     this.listF = RINGS.map((q) => new Int32Array(q.tiles * q.tiles * 2));
     const most = Math.max(this.list.length, this.list2.length, this.list3.length, ...this.listF.map((l) => l.length));
@@ -21460,10 +22190,10 @@ var Flowers = class {
   _near(cam, look, planes, reach, lowG = 1, rG = reach) {
     const sim = this.engine.sim;
     this.fade = SMALL.half * reach;
-    this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
+    this.fade2 = lowG > 0 ? GIANT2.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
     this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
     if (reach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
-    if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
+    if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT2, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     if (!(this.fade2 > 2)) this.fade2 = 0;
     sim.floraOn = this.count > 0;
@@ -21568,7 +22298,7 @@ var Flowers = class {
     pass.setVertexBuffer(0, this.vb);
     pass.setIndexBuffer(this.ib, "uint16");
     const sim = this.engine.sim;
-    const sets = this._sets || (this._sets = [[0, this.list, sim.flowerBuf, SMALL, 0], [0, this.list2, sim.giantBuf, GIANT, 1], [0, this.list3, sim.grassBuf, GRASS, 2], [0, this.listF[0], sim.farBuf[0], RINGS[0], 3], [0, this.listF[1], sim.farBuf[1], RINGS[1], 4]]);
+    const sets = this._sets || (this._sets = [[0, this.list, sim.flowerBuf, SMALL, 0], [0, this.list2, sim.giantBuf, GIANT2, 1], [0, this.list3, sim.grassBuf, GRASS, 2], [0, this.listF[0], sim.farBuf[0], RINGS[0], 3], [0, this.listF[1], sim.farBuf[1], RINGS[1], 4]]);
     sets[0][0] = this.count;
     sets[1][0] = this.count2;
     sets[2][0] = this.count3;
@@ -21695,6 +22425,7 @@ const SPAN = 7.0;                              // the card is this many radii of
 
 // src/gpu/wgsl/streaks.js
 var STREAK_SEG = 28;
+var STREAK_N = 58;
 var STREAKS = (
   /* wgsl */
   `
@@ -21702,34 +22433,118 @@ ${FRAME}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) across : f32 }
 const SEG = ${STREAK_SEG};
+const LEAD = ${BOLT.lead.toFixed(3)};
 fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
+fn boltAt(i : u32) -> vec4f { if (i < 4u) { return F.bolts[i]; } return F.bolts2[i - 4u]; }
+// the kinks of a channel at its n-th corner (whole numbers, so that each corner and its neighbour agree), sideways
+fn kinkAt(seed : f32, n : f32) -> vec2f { return vec2f(h1(seed + n * 3.71) - 0.5, h1(seed + n * 5.13 + 9.0) - 0.5); }
+// a channel from top to end at corner n (0..SEG, whole): jagged at every corner and wandering every fourth, its kinks
+// as large as it is long, none at its two ends
+fn chanN(top : vec3f, end : vec3f, seed : f32, n : f32, amp : f32) -> vec3f {
+  let k = n / f32(SEG);
+  let c = n * 0.25; let c0 = floor(c);
+  let wander = mix(kinkAt(seed + 50.0, c0), kinkAt(seed + 50.0, c0 + 1.0), c - c0);
+  let L = distance(top, end);
+  let off = (kinkAt(seed, n) * 0.55 + wander * 1.3) * L * amp * (1.0 - 0.6 * k);
+  // (and up and down: nothing much on a bolt, which runs that way, but an arc running level is jagged too)
+  let up = (h1(seed + n * 2.39 + 31.0) - 0.5) * L * amp * 0.9;
+  let e = select(1.0, 0.0, n < 0.5 || n > f32(SEG) - 0.5);
+  return mix(top, end, k) + vec3f(off.x, up, off.y) * e;
+}
+// and between corners (x: 0..SEG, any)
+fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
+  let n0 = min(floor(x), f32(SEG) - 1.0);
+  return mix(chanN(top, end, seed, n0, amp), chanN(top, end, seed, n0 + 1.0, amp), clamp(x - n0, 0.0, 1.0));
+}
 
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
   var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0); o.color = vec3f(0.0); o.across = 0.0;
   let k = f32(vi / 2u) / f32(SEG);                       // 0 at the top (or a meteor's head), 1 at the ground (or its tail's end)
   let side = f32(vi & 1u) * 2.0 - 1.0;
   var p = vec3f(0.0); var tang = vec3f(0.0, -1.0, 0.0); var width = 0.0; var col = vec3f(0.0);
-  if (ii < 8u) {
-    let b = F.bolts[ii % 4u];
+  if (ii < 48u) {
+    let bi = ii / 6u; let part = ii % 6u;
+    let b = boltAt(bi);
     if (b.w <= 0.0 || b.w >= 1.0) { return o; }
-    // a jagged path from a cloud a hundred and forty metres up down to where it strikes; the kinks are its own
-    let seed = b.x * 0.137 + b.z * 0.311;
-    let top = vec3f(b.x + (h1(seed) - 0.5) * 30.0, b.y + 140.0, b.z + (h1(seed + 1.0) - 0.5) * 30.0);
-    let base = vec3f(b.x, b.y, b.z);
-    let kink = (1.0 - k * 0.8) * 9.0;
-    let jit = vec3f(h1(seed + k * 37.0) - 0.5, 0.0, h1(seed + k * 53.0 + 9.0) - 0.5) * kink * step(0.01, k) * step(k, 0.99);
-    p = mix(top, base, k) + jit;
-    let kn = min(k + 1.0 / f32(SEG), 1.0);
-    let jn = vec3f(h1(seed + kn * 37.0) - 0.5, 0.0, h1(seed + kn * 53.0 + 9.0) - 0.5) * (1.0 - kn * 0.8) * 9.0 * step(kn, 0.99);
-    tang = normalize(mix(top, base, kn) + jn - p + vec3f(0.0, -0.01, 0.0));
-    // it flickers: bright, dim, bright again, then gone
-    let flick = (1.0 - b.w) * (0.55 + 0.45 * step(0.5, fract(b.w * 6.0 + 0.2)));
-    if (ii < 4u) { width = 0.35; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick; }
-    else { width = 3.2; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick; }
+    let X0 = F.boltx[bi * 3u];
+    let size = max(X0.x, 1.0); let seed = X0.w * 0.173 + f32(bi) * 0.031;
+    let top = vec3f(b.x + (h1(seed) - 0.5) * 0.2 * X0.y, b.y + X0.y, b.z + (h1(seed + 1.0) - 0.5) * 0.2 * X0.y);
+    let base = b.xyz;
+    // the leader comes down (front: how far, 0..1), then the stroke (s: how far through it)
+    let front = clamp(b.w / LEAD, 0.0, 1.0);
+    let s = clamp((b.w - LEAD) / (1.0 - LEAD), 0.0, 1.0);
+    let struck = b.w >= LEAD;
+    // it flickers: bright, dim, bright again, then gone (the giant's strokes come again and again)
+    let flick = (1.0 - s) * (0.55 + 0.45 * step(0.5, fract(s * select(3.0, 5.0, size > 1.5) + 0.2)));
+    var x = 0.0; var xn = 0.0; var a = vec3f(0.0); var e = vec3f(0.0); var sd = 0.0; var amp = 0.07; var bright = 0.0;
+    let n = f32(vi / 2u);
+    if (part < 2u) {
+      // the channel, down as far as the leader has come
+      a = top; e = base; sd = seed; x = min(n, front * f32(SEG)); xn = min(n + 1.0, front * f32(SEG) + 0.01);
+      bright = select(0.22 * (0.5 + 0.5 * front), flick, struck);
+      if (part == 0u) { width = 0.35 * size; col = vec3f(2.4, 2.5, 3.0) * 6.0 * bright * (1.0 + 0.4 * (size - 1.0)); }
+      else { width = 3.2 * size; col = vec3f(0.55, 0.65, 1.3) * 1.6 * bright * (1.0 + 0.3 * (size - 1.0)); }
+    } else {
+      // a branch: off the channel at some way down, forking out and down; the first two end on the things it
+      // branched out onto, if it did (struck with the stroke, as bright as it), the rest die out in the air
+      let j = part - 2u;
+      let onto = f32(j) < X0.z;
+      let at = 0.12 + 0.5 * h1(seed + f32(j) * 7.7 + 3.0);
+      if (front < at) { return o; }
+      let L = distance(top, base);
+      a = chanN(top, base, seed, round(at * f32(SEG)), 0.07);
+      if (onto) { let Xs = F.boltx[bi * 3u + 1u + j]; e = Xs.xyz; }
+      else {
+        let ang = h1(seed + f32(j) * 3.3 + 5.0) * 6.2831853; let len = L * (1.0 - at) * (0.25 + 0.3 * h1(seed + f32(j) * 1.9));
+        e = a + vec3f(cos(ang) * 0.75, -1.0, sin(ang) * 0.75) * len;
+        e.y = max(e.y, base.y + 0.35 * (a.y - base.y));
+      }
+      sd = seed + 17.0 + f32(j) * 23.0; amp = 0.09;
+      // (it grows as the leader comes on past where it forks off)
+      let bf = clamp((front - at) / max(1.0 - at, 0.05) * 1.5, 0.0, 1.0);
+      x = min(n, bf * f32(SEG)); xn = min(n + 1.0, bf * f32(SEG) + 0.01);
+      if (onto) { bright = select(0.16, flick * 0.85, struck); width = 0.3 * size; }
+      else { bright = select(0.16, 0.5 * (1.0 - s) * (1.0 - s), struck); width = 0.25 * size * (1.0 - 0.7 * k); }
+      col = vec3f(1.9, 2.1, 3.0) * 4.0 * bright;
+    }
+    p = chan(a, e, sd, x, amp);
+    tang = normalize(chan(a, e, sd, xn, amp) - p + vec3f(0.0, -0.01, 0.0));
   } else {
     // a doorway of space: a ring of light round its upright oval (its foot sunk a little into the ground), turning
     // slowly, brighter where it is linked to the other
-    let w = ii - 8u; let h = F.portals[w % 2u];
+    if (ii >= 52u) {
+      // ball lightning: a disc that faces the eye (its middle corner, then the rim, round), its core white and
+      // trembling, its glow wide and violet-blue; then its arc, and the crackle that plays round it
+      let ob = F.orb[0];
+      if (ob.w <= 0.0) { return o; }
+      let q = ii - 52u; let t = F.cam.w;
+      if (q < 2u) {
+        let ang = k * 6.2831853; let tremble = 1.0 + 0.18 * sin(t * 37.0 + ang * 3.0) * h1(floor(t * 20.0) + f32(q));
+        let rad = select(${(ORB.r * 4.5).toFixed(3)}, ${(ORB.r * 0.85).toFixed(3)}, q == 0u) * tremble;
+        let rim = (F.camRight.xyz * cos(ang) + F.camUp.xyz * sin(ang)) * rad;
+        p = ob.xyz + select(vec3f(0.0), rim, side > 0.0);
+        col = select(vec3f(0.6, 0.7, 1.9) * 2.2, vec3f(2.6, 2.8, 3.6) * 7.0, q == 0u) * ob.w * (0.8 + 0.2 * sin(t * 23.0));
+        o.pos = F.viewProj * vec4f(p, 1.0);
+        let cb = cloudsBetween(p, distance(F.cam.xyz, p));
+        o.color = col * (1.0 - cb.a); o.across = select(0.0, 1.0, side > 0.0);
+        return o;
+      }
+      var a = ob.xyz; var e = F.orb[1].xyz; var bright = F.orb[1].w; var sd = floor(t * 25.0) * 0.37;
+      if (q > 2u) {
+        // the crackle: short forks off its skin, a new one every few hundredths of a second
+        sd = floor(t * 18.0 + f32(q) * 0.33) * 1.37 + f32(q) * 11.0;
+        let dir = normalize(vec3f(h1(sd) - 0.5, h1(sd + 1.0) - 0.5, h1(sd + 2.0) - 0.5) + vec3f(0.0, 0.0001, 0.0));
+        a = ob.xyz + dir * ${(ORB.r * 0.5).toFixed(3)}; e = a + dir * (0.8 + 1.8 * h1(sd + 3.0));
+        bright = ob.w * step(0.35, h1(sd + 4.0));
+      }
+      if (bright <= 0.0) { return o; }
+      let n = f32(vi / 2u);
+      p = chan(a, e, sd, n, 0.2);
+      tang = normalize(chan(a, e, sd, min(n + 1.0, f32(SEG)), 0.2) - p + vec3f(0.0, -0.001, 0.0));
+      width = select(0.08, 0.11, q == 2u) * (1.0 - 0.6 * k);
+      col = vec3f(1.9, 2.1, 3.4) * 5.0 * bright;
+    } else {
+    let w = ii - 48u; let h = F.portals[w % 2u];
     if (h.w <= 0.0) { return o; }
     let yaw = select(F.worldx[1].x, F.worldx[1].y, (w % 2u) == 1u);
     let across0 = vec3f(cos(yaw), 0.0, sin(yaw)); let H = ${PORTAL_TALL} * h.w;
@@ -21742,6 +22557,7 @@ fn h1(n : f32) -> f32 { return fract(sin(n * 127.1 + 311.7) * 43758.5453); }
     let hue = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), (w % 2u) == 1u);
     if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }
     else { width = 1.6; col = hue * 0.9 * linked; }
+    }
   }
   let toEye = normalize(F.cam.xyz - p);
   let across = normalize(cross(tang, toEye));
@@ -21763,6 +22579,7 @@ var POST = (
   /* wgsl */
   `
 ${FULLSCREEN_VS}
+${DITHER}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
 // along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
@@ -21776,6 +22593,13 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
   let b = x * (2.43 * x + 0.59) + 0.14;
   return pow(clamp(a / b, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
 }
+// the same curve on one number (the sharpen's lumas: one pow, not three)
+fn tonemap1(x : f32) -> f32 {
+  let a = x * (2.51 * x + 0.03);
+  let b = x * (2.43 * x + 0.59) + 0.14;
+  return pow(clamp(a / b, 0.0, 1.0), 1.0 / 2.2);
+}
+const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   // the Sword's seam (DESIGN.md 8.3; all 0 without the Sword, and then this is the picture as before): s across its
   // line, t along it; beyond the line, between the rift's ends and inside its band, the picture slides along it
@@ -21787,26 +22611,38 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
   let shear = side * U.seam.w * (1.0 - smoothstep(0.7, 1.0, abs(s) / max(U.band.z, 1e-4))) * (1.0 - smoothstep(0.0, 0.05, past));
   let suv = v.uv + shear * tg;
   let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
-  var o = tonemap(textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x);
+  let c0 = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
+  var o = tonemap(c0);
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
-  // (CAS), worked on the tonemapped values so the sun and the bright sky cannot halo.
+  // (CAS), worked on tonemapped values so the sun and the bright sky cannot halo. Worked on the luma alone (each tap's
+  // luma put through the curve, one pow instead of three; the centre's luma the same way, so a flat patch of any
+  // colour gets no lobe) and given to the centre's full colour as a ratio, which keeps its hue. Against the colour
+  // form it replaced the luma of the result is within 2/255 (notes/lean-passes.md); only the colour dots (flowers on
+  // grass) lose a touch of the extra saturation each channel's own lobe gave them.
   if (U.grade.z > 0.0) {
     let d = 1.0 / vec2f(textureDimensions(tColor));
-    let n = tonemap(textureSampleLevel(tColor, sLin, min(uv - vec2f(0.0, d.y), U.scale.zw), 0.0).rgb * U.grade.x);
-    let s = tonemap(textureSampleLevel(tColor, sLin, min(uv + vec2f(0.0, d.y), U.scale.zw), 0.0).rgb * U.grade.x);
-    let w = tonemap(textureSampleLevel(tColor, sLin, min(uv - vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb * U.grade.x);
-    let e = tonemap(textureSampleLevel(tColor, sLin, min(uv + vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb * U.grade.x);
-    let mn = min(o, min(min(n, s), min(w, e)));
-    let mx = max(o, max(max(n, s), max(w, e)));
-    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, vec3f(1e-4)), vec3f(0.0), vec3f(1.0)));
+    let lo = tonemap1(dot(c0, LUMA));
+    let n = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv - vec2f(0.0, d.y), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let s = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv + vec2f(0.0, d.y), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let w = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv - vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let e = tonemap1(dot(textureSampleLevel(tColor, sLin, min(uv + vec2f(d.x, 0.0), U.scale.zw), 0.0).rgb, LUMA) * U.grade.x);
+    let mn = min(lo, min(min(n, s), min(w, e)));
+    let mx = max(lo, max(max(n, s), max(w, e)));
+    let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
     let k = -amp * U.grade.z;
-    o = clamp((o + k * (n + s + w + e)) / (1.0 + 4.0 * k), vec3f(0.0), vec3f(1.0));
+    // (the sharpened luma over the centre's: (lo + k (n + s + w + e)) / (1 + 4k) / lo. Near black amp is near 0 as
+    // well, so the floor on lo only keeps the division finite; a ratio under 0 is black, as the colour form clamped)
+    let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
+    o = clamp(o * max(r, 0.0), vec3f(0.0), vec3f(1.0));
   }
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
-  return vec4f(mix(o, vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75), 1.0);
+  let shown = mix(o, vec3f(0.72, 0.06, 0.04), U.grade.y * rim * 0.75);
+  // (a dither of one level each way, the same every frame: the screen holds 256 levels a channel, and a storm's sky,
+  // mist, haze and dark water fall so gently that their steps showed as contours; picDither in common.js)
+  return vec4f(shown + picDither(v.pos.xy) / 255.0, 1.0);
 }
 `
 );
@@ -23073,6 +23909,9 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
   let hurt = clamp(v.fx2.x, 0.0, 1.0);
   glow += hurt * vec3f(2.2, 0.22, 0.14);
   a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
+  // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
+  let zap = clamp(-v.fx2.x, 0.0, 1.0);
+  glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
   return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
 }
 `
@@ -23374,7 +24213,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   o.world = wpos; o.nrm = wn; o.loc = select(p0, q, part == 7 || part == 17);
   o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
   o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
-  o.fx2 = vec4f(clamp(i2.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.fx2 = vec4f(clamp(i2.z, -1.0, 1.0), gloss, seed, f32(part));
   o.dress = vec4f(f32(pat), f32(face), far, f32(biome));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
@@ -23422,6 +24261,9 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   let hurt = clamp(v.fx2.x, 0.0, 1.0);
   glow += hurt * vec3f(2.2, 0.22, 0.14);
   a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
+  // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
+  let zap = clamp(-v.fx2.x, 0.0, 1.0);
+  glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
   return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
 }
 `
@@ -23864,7 +24706,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
   // (a big cat's rosettes are drawn in the fragment: told by its gloss put 10 lower, near enough to make them out)
   let spots = mark == 9 && dist < 160.0 && part != 5 && part != 6;
-  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss - select(0.0, 10.0, spots), seed, f32(part));
+  o.fx2 = vec4f(clamp(c4.z, -1.0, 1.0), gloss - select(0.0, 10.0, spots), seed, f32(part));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
@@ -24056,7 +24898,7 @@ ${CREATURE_OUT}
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA; o.colB = cB; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
-  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.fx2 = vec4f(clamp(c4.z, -1.0, 1.0), gloss, seed, f32(part));
   o.lu = vec2f(landLit(wpos), 0.6);
   return o;
 }
@@ -28014,27 +28856,39 @@ var FolkDraw = class {
 };
 
 // src/gpu/wgsl/particles.js
-var PARTICLE_DRAW = (
+var PART_CARD_BYTES = 48;
+var PART_CARD = (
+  /* wgsl */
+  `
+struct PartCard { side : vec4f, rise : vec4f, color : vec4f }
+`
+);
+var PARTICLE_LOOK = (
   /* wgsl */
   `
 ${FRAME}
 ${PARTICLE_STRUCT}
 ${SKY}
+${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
-@group(1) @binding(1) var tNoise : texture_2d<f32>;
-@group(1) @binding(2) var sTri : sampler;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) own : f32 }
-
-@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+@group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let ii = gid.x;
+  if (ii >= arrayLength(&parts)) { return; }
   let pt = parts[ii];
-  var o : VOut;
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
-  if (pt.life <= 0.0 || kind < 1) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
+  if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
-    case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0; }            // (dust is the colour of the place's storms)
+    case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
+             // glass grit (broken glass the wind carries, sim.js GLASS_GRIT): clear sea-green flakes, tumbling, each
+             // flashing white now and then as a face turns to the sun
+             if (own > ${GLASS_GRIT}) {
+               let tw = pow(max(sin(F.cam.w * (7.0 + own * 40.0) + own * 300.0), 0.0), 12.0);
+               col = vec4f(mix(vec3f(0.36, 0.78, 0.70), vec3f(0.62, 0.95, 0.90), fract(own * 37.0)) * (1.0 + 3.5 * tw) + vec3f(1.6) * tw, 0.85); shape = 1.0;
+             } }
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
     case 3 { shape = 1.0;
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
@@ -28069,6 +28923,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
   var lk = particleLook(kind, pt.life);
+  if (kind == 1 && own > ${GLASS_GRIT}) { lk.size = vec2f(0.05, 0.065); lk.minPx = 2.0; }
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
   let centre = toClip(pt.pos);
@@ -28080,9 +28935,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
-  if (kind == 2) { fade *= mix(1.0, 0.1, smoothstep(8.0, 35.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
+  // (to a third by 50 m since build 937, flakes a half larger: the owner could barely see a freeze's snow)
+  if (kind == 2) { fade *= mix(1.0, 0.33, smoothstep(12.0, 50.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
-  if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
   if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
@@ -28094,24 +28950,21 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
     }
     shape = 0.0;
-  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles
+  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles (with time and its own number: the same at every corner)
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
   }
-  let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
-  o.pos = toClip(world);
-  o.uv = corner;
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
-  o.color = vec4f(col.rgb * light, col.a);
+  var shown = vec4f(col.rgb * light, col.a);
   // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
   // behind it; a glow only dims)
   let toEye = F.cam.xyz - pt.pos; let de = max(length(toEye), 0.01);
   if (de > 60.0) {
-    if (lit < 0.5) { o.color = vec4f(o.color.rgb * hazeThrough(airTau(pt.pos.y, de)), o.color.a); }
-    else { o.color = vec4f(hazeOver(o.color.rgb, pt.pos, toEye / de, de), o.color.a); }
+    if (lit < 0.5) { shown = vec4f(shown.rgb * hazeThrough(airTau(pt.pos.y, de)), shown.a); }
+    else { shown = vec4f(hazeOver(shown.rgb, pt.pos, toEye / de, de), shown.a); }
   }
   // and the mist's fog between (puffs and banks): a lit one goes the fog's colour as the land behind it does, a glow
   // only dims (one call: what the fog adds over black is its colour times how much it hides)
@@ -28119,7 +28972,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
     let over = fogBanks(vec3f(0.0), toEye / de, de);
     let left = clamp(1.0 - dot(over, vec3f(1.0)) / max(dot(fogC, vec3f(1.0)), 1e-3), 0.0, 1.0);
-    o.color = vec4f(select(o.color.rgb * left, o.color.rgb * left + over, lit >= 0.5), o.color.a);
+    shown = vec4f(select(shown.rgb * left, shown.rgb * left + over, lit >= 0.5), shown.a);
   }
   // and the clouds between: seen from over a deck or from inside a cloud, smoke and sparks below are hidden as much
   // as the land behind them (the picture there already carries the cloud's own light). A lit particle has its
@@ -28127,22 +28980,60 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // is dropped: at see-through 0 it would read as a glow.)
   let cb = cloudsBetween(pt.pos, de);
   if (cb.a > 0.0) {
-    if (lit < 0.5) { o.color = vec4f(o.color.rgb * (1.0 - cb.a), 0.0); }
+    if (lit < 0.5) { shown = vec4f(shown.rgb * (1.0 - cb.a), 0.0); }
     else {
-      let ca = o.color.a * (1.0 - cb.a);
-      if (ca < 0.002) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-      o.color.a = ca;
+      let ca = shown.a * (1.0 - cb.a);
+      if (ca < 0.002) { cards[ii].rise = hidden; return; }
+      shown.a = ca;
     }
   }
-  o.shape = shape; o.own = own;
+  cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, 0.0), shown);
+}
+`
+);
+var PARTICLE_DRAW = (
+  /* wgsl */
+  `
+${FRAME}
+${PARTICLE_STRUCT}
+${PART_CARD}
+@group(1) @binding(0) var<storage, read> parts : array<Particle>;
+@group(1) @binding(1) var tNoise : texture_2d<f32>;
+@group(1) @binding(2) var sTri : sampler;
+@group(1) @binding(3) var<storage, read> cards : array<PartCard>;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32 }
+
+// (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  var o : VOut;
+  let rise = cards[ii].rise;
+  if (rise.w > 0.5) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let side = cards[ii].side;
+  let p = parts[ii].pos;
+  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  o.pos = toClip(p + side.xyz * corner.x + rise.xyz * corner.y);
+  o.uv = corner;
+  o.color = cards[ii].color;
+  o.shape = side.w;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
+  // how far the card's own coordinates move across one pixel, taken first, while every pixel of the card still runs
+  // together: the hard rims of the leaf and the petal are blended over about a pixel of it, not cut with a step
+  // (a small leaf or petal tumbling across the pixel grid twinkled as whole pixels came and went at its edge)
+  let fw = fwidth(v.uv);
   var a = 1.0;
   let r = length(v.uv);
   let sh = i32(v.shape + 0.5);
-  if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
-  else if (sh == 5) { a = step(v.uv.x * v.uv.x + v.uv.y * v.uv.y * (0.75 + 0.5 * step(0.0, v.uv.y)), 1.0); }       // a petal: broad at one end
+  if (sh == 1) {                                // a leaf, a blade or a chunk: a diamond
+    let d = 1.5 * abs(v.uv.x) + abs(v.uv.y);
+    a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
+  }
+  else if (sh == 5) {                           // a petal: broad at one end
+    let k = 0.75 + 0.5 * step(0.0, v.uv.y);
+    let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;
+    a = clamp((1.0 - q) / max(2.0 * (abs(v.uv.x) * fw.x + abs(v.uv.y) * k * fw.y), 1e-4) + 0.5, 0.0, 1.0);
+  }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
   else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
@@ -30347,6 +31238,8 @@ var ss4 = (a, b, x) => {
 var EDIT_TAU = 300;
 var EDIT_LIN = 1200;
 var EDIT_TICK = 2;
+var EDIT_EVERY = 0.12;
+var EDIT_MOST = 0.2;
 var GATHER_REACH = [260, 3.5, 300, 800];
 var GATHER_CLUMP = 320;
 var GATHER_FULL = 0.5;
@@ -30756,13 +31649,19 @@ var Engine = class {
     this.swordDetail = 0;
     this.cuts = new Cuts(this);
     await this.cuts.load(this.hdrFormat, depthState);
-    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f"), L.samp(2, "f")]);
-    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri]);
+    this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f"), L.samp(2, "f"), L.buf(3, "v", true)]);
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri, this.partCards]);
     this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], PARTICLE_DRAW, {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
+    this.lPartAirFrame = layout(device, "particles air frame", [L.ubo(0, "c"), L.tex(1, "c", "float", "2d-array"), L.samp(2, "c")]);
+    this.lPartAir = layout(device, "particles air", [L.buf(0, "c", true), L.buf(1, "c")]);
+    this.pPartAir = await computePipeline(device, "particles air", [this.lPartAirFrame, this.lPartAir], PARTICLE_LOOK);
+    this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, "particles air frame " + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
+    this.bgPartAir = bindGroup(device, "particles air", this.lPartAir, [this.sim.particleBuf, this.partCards]);
     this.lDevil = layout(device, "devils", [L.tex(0, "f"), L.samp(1, "f")]);
     this.bgDevil = bindGroup(device, "devils", this.lDevil, [this.noiseTex.view, this.sTri]);
     this.pDevil = await renderPipeline(device, "devils", [this.lFrame, this.lDevil], DEVILS, {
@@ -30813,7 +31712,7 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view", "pass: particles air"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
@@ -30832,6 +31731,7 @@ var Engine = class {
       this._tCuts = nS + 8;
       this._tPortal = nS + 9;
       this.timer.attach(this.portal._pass, nS + 9);
+      this._tPartAir = nS + 10;
       this.clockSlot = names.indexOf("sim: light");
     }
     progress(1, "Ready");
@@ -31012,6 +31912,12 @@ var Engine = class {
       u[420] = fx2.portalYaw ? fx2.portalYaw[0] : 0;
       u[421] = fx2.portalYaw ? fx2.portalYaw[1] : 0;
       if (fx2.mist) u.set(fx2.mist, 432);
+      if (fx2.bolts2) {
+        u.set(fx2.bolts2, 476);
+        u.set(fx2.boltx, 492);
+        u.set(fx2.orb, 588);
+      }
+      if (fx2.eras) u.set(fx2.eras, 596);
     }
     {
       const r = this._rings, t = this._times, b = scene2.world.brushes;
@@ -31037,7 +31943,7 @@ var Engine = class {
       }
       u.set(r, 324);
       u.set(t, 348);
-      u[323] = m > 0 ? 1 : 0;
+      u[323] = m > 0 || fx2 && fx2.eras && fx2.eras[3] > 0 ? 1 : 0;
     }
     u.set(this.flora, 224);
     u[244] = this.flowers.mid[0];
@@ -31182,6 +32088,14 @@ var Engine = class {
     this.bgFrame = this.bgFrames[cur];
     this.cloudCur = prev;
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount)) this.flowers.encodeAir(enc, cur, this.parts, timer ? this._airDesc ??= () => this.timer.compute(this._tAir) : void 0);
+    if (this.parts.particles && this.parts.sim) {
+      const ap = enc.beginComputePass(timer ? timer.compute(this._tPartAir) : void 0);
+      ap.setPipeline(this.pPartAir);
+      ap.setBindGroup(0, this.bgPartAirFrame[cur]);
+      ap.setBindGroup(1, this.bgPartAir);
+      ap.dispatchWorkgroups(Math.ceil(this.sim.particleCount / 64));
+      ap.end();
+    }
     this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
     if (this.cuts) this.cuts.prepare(cam, scene2.world.sword, w, h);
     this.plants.cutTrees?.(scene2.world.sword, this.map);
@@ -31246,9 +32160,9 @@ var Engine = class {
     }
     if (scene2.fx && scene2.fx.streaks) {
       mp.setPipeline(this.pStreaks);
-      mp.draw(2 * (STREAK_SEG + 1), 12);
+      mp.draw(2 * (STREAK_SEG + 1), STREAK_N);
       c.draws++;
-      c.tris += 12 * STREAK_SEG * 2;
+      c.tris += STREAK_N * STREAK_SEG * 2;
     }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
     if (scene2.hole && scene2.hole[3] > 0) {
@@ -31561,6 +32475,7 @@ var Engine = class {
       any = 1;
     }
     r[67] = any;
+    for (let k2 = 0; k2 < 12; k2++) r[92 + k2] = cp[40 + k2];
     const cuts = this.cloudCuts;
     for (let k2 = 0; k2 < 2; k2++) {
       const o = k2 * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -31671,6 +32586,20 @@ var Engine = class {
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);
     cp[34] = base + nb[0] - 60;
     cp[35] = base + nb[1] * LUMP_HIGH + 60;
+    const fs = this.skyFx.storms;
+    for (let k = 0; k < 3; k++) {
+      const j = k * STORM_FLOATS3, o = 40 + k * 4, st = fs[j + 3];
+      if (!(st > 0.02) || fs[j + 9] > 0 || fs[j + 11] > 0) {
+        cp[o] = cp[o + 1] = cp[o + 2] = cp[o + 3] = 0;
+        continue;
+      }
+      const r = Math.max(fs[j + 2], 4), grown = Math.max(fs[j + 4], st, 0.05), size = 0.35 + 0.65 * Math.min(1, Math.max(0, (r - 4) / 296));
+      const full = CB.hMin + (CB.hMax - CB.hMin) * size * grown, now = Math.max(CB.least, Math.min(ss4(0, CB.grow, fs[j + 5]), st / grown));
+      cp[o] = fs[j] - wx;
+      cp[o + 1] = fs[j + 1] - wz;
+      cp[o + 2] = r;
+      cp[o + 3] = full * now;
+    }
     q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     let stormy = (wsky.rainCall || 0) > 0 || fx2.storm[3] > 0.01;
     if (fx2.storms) {
@@ -31725,12 +32654,13 @@ var Engine = class {
     this.cloudCuts.fill(0);
   }
   // The powers' marks on the clouds (see CLOUD_EDIT in wgsl/clouds.js): a stamp for each power reaching the clouds
-  // over it this frame, and whether the map is painted this frame: every other frame while a power is at it (what the
-  // stamps add), every EDIT_TICK seconds while it holds anything (what fades), never while it is empty. Returns
-  // whether the clouds read it this frame. Rates are per second at a stamp's middle, made per painting by the
-  // seconds since the last one.
+  // over it this frame, and whether the map is painted this frame: once EDIT_EVERY seconds of stamping have gathered
+  // while a power is at it (what the stamps add; every fourth frame at 30 fps), every EDIT_TICK seconds while it holds
+  // anything (what fades), never while it is empty. Returns whether the clouds read it this frame. Rates are per
+  // second at a stamp's middle, made per painting by the seconds since the last one.
   _cloudEdits(scene2, u, wx, wz) {
     const ed = this.cloudEdit, d = this.editUBO.data, b = scene2.world.brushes;
+    const pn = ed.n, psb = ed.sb, psg = ed.sg, psh = ed.sh;
     ed.n = 0;
     ed.sb = 0;
     ed.sg = 0;
@@ -31849,16 +32779,23 @@ var Engine = class {
       this._swordN = nS;
     }
     const dt = scene2.world.dt || 1 / 30;
+    const late = ed.n === 0 && pn > 0 && ed.acc > 0;
+    if (late) {
+      ed.n = pn;
+      ed.sb = psb;
+      ed.sg = psg;
+      ed.sh = psh;
+    }
     if (!ed.live && ed.sb + ed.sg <= 0) {
       ed.acc = 0;
       ed.fade = 0;
       ed.has = false;
       return false;
     }
-    ed.acc = ed.n ? Math.min(ed.acc + dt, 0.2) : 0;
+    ed.acc = ed.n ? late ? ed.acc : Math.min(ed.acc + dt, EDIT_MOST) : 0;
     ed.fade = Math.min(ed.fade + dt, 4 * EDIT_TICK);
     const tick = ed.fade >= EDIT_TICK;
-    if (!tick && ed.acc < 0.06) return ed.live;
+    if (!tick && !late && ed.acc < EDIT_EVERY) return ed.live;
     const a = ed.acc, keep = tick ? Math.exp(-ed.fade / EDIT_TAU) : 1, lose = tick ? ed.fade / EDIT_LIN : 0;
     d[0] = keep;
     d[1] = lose;
@@ -33329,7 +34266,7 @@ var FIRE2 = 1;
 var WATER2 = 2;
 var GRAV = 3;
 var ICE3 = 4;
-var BOLT = 5;
+var BOLT2 = 5;
 var MIST2 = 6;
 var GROW = 7;
 var TIME2 = 8;
@@ -33667,7 +34604,7 @@ function checkScript(place = "test") {
       yaw: 3.14,
       face: 3.14,
       casts: [
-        { t: 1, power: BOLT, hold: 5, pitch: 0.1, area: 0.8 },
+        { t: 1, power: BOLT2, hold: 5, pitch: 0.1, area: 0.8 },
         { t: 6.5, power: MIST2, hold: 4, pitch: 0.1, area: 0.8 },
         { t: 11.5, power: WIND3, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
         { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 },
@@ -33784,7 +34721,7 @@ var HEAVY_CASTS = [
   [15.5, TIME2, 2, 1, 0],
   [18.5, WIND3, 3, 1, 0, [1, 0]],
   [22.5, WATER2, 4, 1, 0],
-  [27.5, BOLT, 5.3, 1, 0]
+  [27.5, BOLT2, 5.3, 1, 0]
 ];
 var COST_SPOTS = {
   prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
@@ -36876,6 +37813,8 @@ var KINDS = {
 var SENSE = { near: 220, flyer: 1.6, mist: 0.9, rain: 0.5, burning: 0.3, muffled: 0.5, peek: 30, crowns: 9, canopy: 0.6, wood: 3 };
 var PROOF = { off: 1.5, notice: 1, held: 0.5, far: 35, near: 12, rim: 4, most: 18, widest: 60, charge: 0.15 };
 var WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
+var CARRY = { near: 9, tall: 6 };
+var TOUCH = { body: 0.42, tall: 1.8, nudge: 1, up: 0.32, knock: 3.2, hurt: 7 };
 var BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
 var WEATHER = { wide: 60, whole: 400 };
 var SAW = {
@@ -37240,6 +38179,7 @@ var Folk = class {
     this._bodies(dt);
     for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player2);
+    this._carry(player2);
     for (let i = this.creatures.length - 1; i >= 0; i--) {
       const c = this.creatures[i];
       if (c.gone) {
@@ -38136,6 +39076,7 @@ var Folk = class {
       frozen: 0,
       wet: 0,
       hurt: 0,
+      zap: 0,
       tilt: 0,
       tumble: 0,
       spin: 0,
@@ -38333,11 +39274,30 @@ var Folk = class {
     }
   }
   // ---- a creature
+  // Those close to the player go with them through a bend of space (the owner on build 933: "let them be able to come
+  // with me through the space portals I make if there close enough not if there just in the circle"): within
+  // CARRY.near m of the player (and CARRY.tall of their height), each is carried as far as the bend carried the
+  // player this frame (Player.bentX, bentZ), and keeps its place beside them. Walking about in a bend's lane, one far
+  // from the player is not carried by it (_go: only what flies through the air is).
+  _carry(player2) {
+    const bx = player2.bentX || 0, bz = player2.bentZ || 0;
+    if (bx * bx + bz * bz < 1e-4) return;
+    const ox = player2.x - bx, oz = player2.z - bz, n2 = CARRY.near * CARRY.near;
+    for (const c of this.creatures) {
+      if (c.gone || c.hidden || c.inside || c.crowd) continue;
+      const dx = c.x - ox, dz = c.z - oz;
+      if (dx * dx + dz * dz > n2 || Math.abs(c.y - player2.y) > CARRY.tall) continue;
+      c.x += bx;
+      c.z += bz;
+      if (!c.air) c.y = this._ground(c, c.x, c.z);
+      if (c.climb) c.climb = null;
+    }
+  }
   // A move (mx, mz) of a creature or a thrown thing, as the Space power's bends carry it (Powers.bendMove): through a
   // fold a deer runs ten strides in one, an arrow crosses a stretch at a crawl.
-  _go(o, mx, mz) {
+  _go(o, mx, mz, bent = true) {
     const p = this._pw;
-    if (p && p.bends && p.bends.length) {
+    if (bent && p && p.bends && p.bends.length) {
       p.bendMove(o.x, o.z, mx, mz, BM);
       mx = BM[0];
       mz = BM[1];
@@ -38405,11 +39365,11 @@ var Folk = class {
     }
     const iced = temp < -28 || ice > 0.03 && c.iceGrowT > 0;
     if (iced) {
-      if (c.frozen < 0.5) {
+      c.frozen = Math.min(1, c.frozen + dt * 0.7);
+      if (c.frozen >= 0.45 && c.state !== "frozen") {
         c.action = 0;
         c.state = "frozen";
       }
-      c.frozen = Math.min(1, c.frozen + dt * 2);
     } else if (c.frozen > 0) c.frozen = Math.max(0, c.frozen - dt * (temp > 15 ? 0.3 : 0.07) - c.heat * dt);
     if (this._hole) {
       const h = this._hole, dd = hyp6(h.x - c.x, h.z - c.z);
@@ -38445,6 +39405,8 @@ var Folk = class {
       }
     }
     this._nearPlayer(c, player2);
+    this._touch(c, player2);
+    this._zap(c, powers2, dt);
     const frozenHard = c.frozen > 0.6;
     if (!K.bird) {
       const lift = py - G4 * (g - 1);
@@ -38487,7 +39449,7 @@ var Folk = class {
         c.vx += (fx2 - c.vx) * cr * dt;
         c.vz += (fz - c.vz) * cr * dt;
       }
-      this._go(c, c.vx * dt, c.vz * dt);
+      this._go(c, c.vx * dt, c.vz * dt, false);
       if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) {
         c.x += this._sw.push[0];
         c.z += this._sw.push[1];
@@ -38592,6 +39554,69 @@ var Folk = class {
     }
     if (v && v.angry > 0 && (K.armed || c.brave) && c.state !== "down" && c.state !== "frozen" && pd < 110 && (c.sawT < BLAME.lost || v.seesT < BLAME.memory)) this._anger(c, 20);
     if (c.herd && c.herd.scared > 0 && c.state === "calm") this._alarm(c, c.herd.tx ?? c.herd.x * 2 - c.herd.gx, c.herd.tz ?? c.herd.z * 2 - c.herd.gz, 0.5);
+  }
+  // The player's body against it (the owner on build 933: "make it so my phsycibody interacts with the animals and
+  // people through touch so if I run into them they'll get pushed based on my speed"). Overlapping the player's body
+  // (TOUCH.body m round them, TOUCH.tall high) it is put out of it at once; coming at it faster than TOUCH.nudge m/s
+  // the player gives it that much of their speed again, less as it is heavier (its heft: the wind that knocks it
+  // down, against a villager's): a stagger at a walk, knocked off its feet at a run, thrown at a sprint or in flight
+  // (hurt a little past TOUCH.hurt m/s). It is shoved along too by the player's own way.
+  // Ball lightning (powers.js ORB) kills nothing: what is within its reach is stunned. It drops where it stands (out
+  // of the air, out of a tree), and lies twitching while the ball stays near and ORB.stunS s after; its body crackles
+  // (c.zap, drawn). The ball's next arc may leap to it (powers.orb.near, read once and dropped).
+  _zap(c, powers2, dt) {
+    if (c.zap > 0) {
+      c.zap = Math.max(0, c.zap - dt / ORB.stunS);
+      if (c.state === "down" && c.zap > 0.2) c.yaw += (rnd3() - 0.5) * 0.12;
+    }
+    const o = powers2.orb;
+    if (!o || !o.on || c.state === "frozen") return;
+    const dx = c.x - o.x, dz = c.z - o.z, dy = c.y + 0.8 - o.y;
+    if (dx * dx + dz * dz + dy * dy > ORB.stun * ORB.stun) return;
+    if (c.state !== "down") this._knock(c, 0);
+    if (c.action === 5) {
+      c.action = 0;
+      c.actionT = 0;
+    }
+    c.t = Math.max(c.t, ORB.stunS);
+    c.zap = 1;
+    c.climb = null;
+    if (!c.air && (c.K.bird || c.y > this.map.solidAt(c.x, c.z) + 1)) {
+      c.air = true;
+      c.vy = 0;
+    }
+    if (!o.near || rnd3() < 0.15) {
+      const n = o.nearAt;
+      n.x = c.x;
+      n.y = c.y + 0.9;
+      n.z = c.z;
+      o.near = n;
+    }
+  }
+  _touch(c, player2) {
+    const K = c.K;
+    if (c.gone || c.hidden || c.inside || K.bird && c.air) return;
+    const rad = (K.person ? 0.3 : clamp(0.42 * K.h, 0.25, 1.1)) * c.scale, R = rad + TOUCH.body;
+    const dx = c.x - player2.x, dz = c.z - player2.z;
+    if (dx > R || dx < -R || dz > R || dz < -R) return;
+    const d = hyp6(dx, dz);
+    if (d >= R || player2.y > c.y + K.h * c.scale || player2.y + TOUCH.tall < c.y) return;
+    const pvx = player2.vx || 0, pvz = player2.vz || 0, ps = hyp6(pvx, pvz);
+    const nx = d > 0.05 ? dx / d : ps > 0.1 ? pvx / ps : 1, nz = d > 0.05 ? dz / d : ps > 0.1 ? pvz / ps : 0;
+    const out = R - d;
+    this._go(c, nx * out, nz * out, false);
+    const vin = pvx * nx + pvz * nz;
+    if (vin <= TOUCH.nudge || c.air) return;
+    const heft = clamp(K.knock / 20, 0.5, 2.5), hit = (vin - TOUCH.nudge) / heft;
+    c.vx = nx * hit * 1.15 + pvx * 0.25 / heft;
+    c.vz = nz * hit * 1.15 + pvz * 0.25 / heft;
+    c.air = true;
+    c.vy = Math.max(c.vy, 0.6 + hit * TOUCH.up);
+    c.spin = (rnd3() - 0.5) * hit * 1.2;
+    if (c.climb) c.climb = null;
+    if (hit > TOUCH.hurt) this._hurt(c, (hit - TOUCH.hurt) * 0.04, true);
+    if (hit > TOUCH.knock && c.state !== "down") this._knock(c, 0);
+    else if (!K.person) this._alarm(c, player2.x, player2.z, 0.6);
   }
   _alarm(c, x, z, how) {
     if (c.state === "down" || c.state === "frozen" || c.state === "hostile") return;
@@ -39771,7 +40796,7 @@ var Folk = class {
       C2[o + 15] = 0;
       C2[o + 16] = c.frozen;
       C2[o + 17] = c.wet;
-      C2[o + 18] = c.hurt;
+      C2[o + 18] = c.zap > 0 && c.hurt < 0.3 ? -c.zap : c.hurt;
       C2[o + 19] = c.mark;
       C2[o + 20] = c.scale;
       C2[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
@@ -40301,7 +41326,7 @@ powers.waterAt = (x, z) => {
 };
 var bankSeen = 0;
 var bankWhat = { x: 0, z: 0, r: 0, kind: "mist", harm: 0, fromPlayer: false };
-var fx = { bolts: powers.bolts, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
+var fx = { bolts: powers.bolts, bolts2: powers.bolts2, boltx: powers.boltx, orb: powers.orbF, eras: powers.eraF, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 var portalWait = 0;
 var portalSide = [NaN, NaN];
 var camSide = [NaN, NaN];
@@ -41043,6 +42068,10 @@ function frame(t, interval) {
   portalWait = Math.max(0, portalWait - dt);
   portalPassage(dt);
   fx.bolts = powers.bolts;
+  fx.bolts2 = powers.bolts2;
+  fx.boltx = powers.boltx;
+  fx.orb = powers.orbF;
+  fx.eras = powers.eraF;
   fx.fogs = powers.fogs;
   fx.flash = powers.flash;
   world.fogs = powers.fogs;
@@ -41078,8 +42107,8 @@ function frame(t, interval) {
     }
     fx.linked = pt && pt[7] > 0 ? 1 : 0;
   }
-  fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] > 0;
-  for (const t2 of powers.thunder) sound.thunder(Math.hypot(t2.x - player.x, t2.z - player.z), t2.power);
+  fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] + powers.orbF[3] > 0;
+  for (const t2 of powers.thunder) sound.thunder(Math.hypot(t2.x - player.x, t2.z - player.z), t2.power, t2.roll);
   const stepNo = Math.floor(player.stride / 0.72);
   const side2 = stepNo & 1 ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
   world.footX = player.x + cy * side2;
