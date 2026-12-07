@@ -2868,6 +2868,7 @@ var Sword = class {
 };
 
 // src/game/waterball.js
+var WBM = [0, 0];
 var WATER_BALL = { r: [6, 10, 40], follow: 3.5, grow: 0.6, speed: [35, 80], toss: 6, fall: 9.8, steer: 2.5, life: 30, wobble: [0.35, 1] };
 var WATER_BURST = { wide: 2.2, r: [25, 80], secs: 1.6, rate: 0.9, per: 0.12, most: 5, ring: 0.6 };
 var clamp2 = (x, a, b) => x < a ? a : x > b ? b : x;
@@ -2938,7 +2939,8 @@ var WaterBalls = class {
   }
   // One step. aim: where the held one hangs ({ x, y, z } or null: it stays); ground(x, z): the height of the land or
   // the water there; size: the window's width (a ball that leaves it bursts at its rim).
-  update(dt, aim, ground, size = 0) {
+  // (bends: the powers, whose bends of space carry a ball in flight: Powers.bendMove)
+  update(dt, aim, ground, size = 0, bends = null) {
     this.bursts.length = 0;
     for (let i = this.list.length - 1; i >= 0; i--) {
       const b = this.list[i];
@@ -2964,9 +2966,15 @@ var WaterBalls = class {
         b.vz += (b.steer.dz * b.steer.v - b.vz) * k;
       }
       b.vy -= WATER_BALL.fall * dt;
-      b.x += b.vx * dt;
+      if (bends) {
+        bends.bendMove(b.x, b.z, b.vx * dt, b.vz * dt, WBM);
+        b.x += WBM[0];
+        b.z += WBM[1];
+      } else {
+        b.x += b.vx * dt;
+        b.z += b.vz * dt;
+      }
       b.y += b.vy * dt;
-      b.z += b.vz * dt;
       const g = ground(b.x, b.z), out = size > 0 && (b.x < 0 || b.z < 0 || b.x > size || b.z > size);
       if (b.y - 0.5 * b.r <= g || out || b.age > WATER_BALL.life) {
         const bu = { x: clamp2(b.x, 1, size > 0 ? size - 1 : 1e9), z: clamp2(b.z, 1, size > 0 ? size - 1 : 1e9), y: g, r: b.r, n: b.n };
@@ -2980,6 +2988,7 @@ var WaterBalls = class {
 
 // src/game/powers.js
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
+var BMV = [0, 0];
 var WIND = 0;
 var FIRE = 1;
 var WATER = 2;
@@ -3118,6 +3127,7 @@ var BANK = {
   deep: [15, 30],
   felt: 0.3
 };
+var BEND = { fold: 10, stretch: 10, wide: 0.6, least: 4, mostW: 30, edge: 0.3, ends: 6, step: 8, life: 40, tail: 4, grow: 0.6, most: 2 };
 var PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };
 var PORTAL_STEP = 6;
 var PORTAL_TALL = 2.2;
@@ -3130,6 +3140,7 @@ var ICE_SNOW = { from: 50, full: 200, fall: 11e-4 };
 var STORM_RAIN = [0.35, 1];
 var stormRain = (r, s) => s * (STORM_RAIN[0] + (STORM_RAIN[1] - STORM_RAIN[0]) * clamp((r - 4) / 296, 0, 1));
 var GUST = 0.25;
+var BEND_HINT = {};
 var WHOLE_HINT = {};
 var WIDE_CLOCK = [40, 250];
 var rnd = () => Math.random();
@@ -3211,6 +3222,8 @@ var Powers = class {
     this._pr = 0;
     this._plife = 0;
     this._hold = null;
+    this.bends = [];
+    this._bendOut = { m: 1, ux: 1, uz: 0 };
     this.blink = null;
     this._next = 0;
     this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS);
@@ -3302,6 +3315,12 @@ var Powers = class {
       this.blink.x -= dx;
       this.blink.z -= dz;
     }
+    for (const b2 of this.bends) {
+      b2.ax -= dx;
+      b2.az -= dz;
+      b2.bx -= dx;
+      b2.bz -= dz;
+    }
     for (const b2 of this.wb.list) {
       b2.x -= dx;
       b2.z -= dz;
@@ -3354,6 +3373,7 @@ var Powers = class {
     this._plife = 0;
     this._hold = null;
     this.blink = null;
+    this.bends.length = 0;
     this.bolts.fill(0);
     this.fogs.fill(0);
     this.fogRise.fill(0);
@@ -3855,7 +3875,7 @@ var Powers = class {
       return;
     }
     const ground = (x, z) => this._height(x, z) + (this.waterAt(x, z) || 0);
-    wb.update(dt, wb.hand ? { x: ax, y: ay, z: az } : null, ground, mapSize);
+    wb.update(dt, wb.hand ? { x: ax, y: ay, z: az } : null, ground, mapSize, this);
     for (const u of wb.bursts) {
       const B2 = WATER_BURST, R = clamp(B2.wide * u.r, B2.r[0], B2.r[1]);
       this._pulse(B2.secs, u.x, u.z, R, 3, 0, 0, Math.min(B2.most, B2.rate + B2.per * u.n), 0, u.y, 1);
@@ -4345,6 +4365,56 @@ var Powers = class {
     e.x = from.x + e.di * cell;
     e.z = from.z + e.dj * cell;
   }
+  // The bends (see BEND): each held one follows the hand (set in update); once let go each lives its time at the
+  // pace time runs at its middle, and fades.
+  _bends(dt) {
+    const B2 = this.bends, last = B2[B2.length - 1];
+    for (const b of B2) {
+      b.held = b === last && this._hold === "bend";
+      if (!b.held) b.life -= dt * this.timeAt((b.ax + b.bx) / 2, (b.az + b.bz) / 2).scale;
+      b.g = Math.min(1, (b.g || 0) + dt / BEND.grow);
+      b.on = b.g * clamp(b.life / BEND.tail, 0, 1);
+    }
+    for (let k = B2.length - 1; k >= 0; k--) if (B2[k].life <= 0) B2.splice(k, 1);
+  }
+  // What the bends do to a move at (x, z): every metre of it along u (ux, uz) covers m metres (1: none; the strongest
+  // bend there). One object, rewritten each call.
+  bendAt(x, z) {
+    const o = this._bendOut;
+    o.m = 1;
+    o.ux = 1;
+    o.uz = 0;
+    let best = 0;
+    for (const b of this.bends) {
+      if (b.on <= 0) continue;
+      const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = hyp2(ex, ez);
+      if (L3 < 1) continue;
+      const ux = ex / L3, uz = ez / L3, rx = x - b.ax, rz = z - b.az;
+      const t = rx * ux + rz * uz, d = Math.abs(rx * uz - rz * ux);
+      if (d >= b.w || t <= -BEND.ends || t >= L3 + BEND.ends) continue;
+      const inK = (1 - smoothstep(b.w * (1 - BEND.edge), b.w, d)) * smoothstep(-BEND.ends, 0, t) * (1 - smoothstep(L3, L3 + BEND.ends, t)) * b.on;
+      const m = 1 + (b.k - 1) * inK, how = Math.abs(Math.log(m));
+      if (how > best) {
+        best = how;
+        o.m = m;
+        o.ux = ux;
+        o.uz = uz;
+      }
+    }
+    return o;
+  }
+  // A move (mx, mz) made at (x, z), as the bends there carry it: written into out[0], out[1] (no more than BEND.step m
+  // more than the move itself).
+  bendMove(x, z, mx, mz, out) {
+    const b = this.bendAt(x, z);
+    out[0] = mx;
+    out[1] = mz;
+    if (b.m === 1) return out;
+    const a = mx * b.ux + mz * b.uz, add3 = clamp(a * (b.m - 1), -BEND.step, BEND.step);
+    out[0] += add3 * b.ux;
+    out[1] += add3 * b.uz;
+    return out;
+  }
   // The portals open, last their time once let go (at the pace time runs at the way in), close over their last
   // moments, and are written out.
   _portals(dt) {
@@ -4490,9 +4560,10 @@ var Powers = class {
           bl.vx += g[0] * d;
           bl.vz += g[1] * d;
           bl.vy -= 9.8 * this.weightAt(bl.x, bl.z) * d;
-          bl.x += bl.vx * d;
+          this.bendMove(bl.x, bl.z, bl.vx * d, bl.vz * d, BMV);
+          bl.x += BMV[0];
           bl.y += bl.vy * d;
-          bl.z += bl.vz * d;
+          bl.z += BMV[1];
         }
         if (hole.on && hyp2(bl.x - hole.x, bl.z - hole.z) < hole.eventR + bl.r + 2 && Math.abs(bl.y - hole.y) < hole.eventR + bl.r + 4) {
           this._endBall(bl);
@@ -5009,39 +5080,23 @@ var Powers = class {
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
       } else if (i === SPACE) {
         this._clear(0);
-        if (hasDir) {
-          this.form = "Portal pair";
-          if (this._hold !== "pair") {
-            this._ends = [{ x: mx, z: mz, open: 0, yaw: 0 }, { x: mx, z: mz, open: 0, yaw: 0 }];
-            this._hold = "pair";
-            this.portalGen++;
-          }
-          const a = this._ends[0], far = 15 + 135 * ch;
-          a.x = mx;
-          a.z = mz;
-          a.yaw = camYaw + Math.PI;
-          this._exit(this._ends[1], a, mx + dx * far, mz + dz * far, mapSize);
-          this._ends[1].yaw = Math.atan2(dx, -dz);
-          this._pr = Math.min(R, PORTAL.most);
-        } else {
-          this.form = "Portal";
-          if (this._hold !== "one") {
-            if (this._ends.length >= 2) this._ends.shift();
-            this._ends.push({ x: mx, z: mz, open: 0, yaw: 0 });
-            this._hold = "one";
-            this.portalGen++;
-          }
-          const e = this._ends[this._ends.length - 1];
-          e.yaw = camYaw + Math.PI;
-          if (this._ends.length === 2) this._exit(e, this._ends[0], mx, mz, mapSize);
-          else {
-            e.x = mx;
-            e.z = mz;
-          }
-          this._pr = Math.min(R, PORTAL.most) * (0.4 + 0.6 * ch);
-          ringR = this._pr;
+        const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
+        if (this._hold !== "bend") {
+          if (this.bends.length >= BEND.most) this.bends.shift();
+          this.bends.push({ ax: player2.x, az: player2.z, ay: this._height(player2.x, player2.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true });
+          this._hold = "bend";
         }
-        this._plife = PORTAL.life;
+        const b2 = this.bends[this.bends.length - 1];
+        b2.bx = mx;
+        b2.bz = mz;
+        b2.by = this._height(mx, mz);
+        b2.w = clamp(R * BEND.wide, BEND.least, BEND.mostW);
+        b2.held = true;
+        b2.life = BEND.life;
+        b2.k = back ? 1 / (1 + (BEND.stretch - 1) * ch) : 1 + (BEND.fold - 1) * ch;
+        ringR = b2.w;
+        const x = Math.max(1, Math.round(back ? 1 / b2.k : b2.k));
+        this.form = BEND_HINT[(back ? "s" : "f") + x] ??= back ? "Stretch \xB7 " + x + " times as far" : "Fold \xB7 " + x + " times as near";
       }
       hint = whole && (i === TIME || i === MIST) ? WHOLE_HINT[this.form] ??= this.form + " \xB7 whole map" : this.form;
     }
@@ -5295,6 +5350,7 @@ var Powers = class {
       if (!hint) hint = "Black hole";
     }
     this._portals(dt);
+    this._bends(dt);
     for (const bt of this._bolts) bt.age += dt / 0.3 * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter((bt) => bt.age < 1);
     this.bolts.fill(0);
@@ -5303,7 +5359,7 @@ var Powers = class {
     this._mist(dt);
     this._clock(player2.x, player2.z);
     const m = this.reticle, shown = i >= 0 ? i : sel;
-    if (shown === SPACE && this._hold !== "one") ringR = Math.min(R, PORTAL.most);
+    if (shown === SPACE && this._hold !== "bend") ringR = clamp(R * BEND.wide, BEND.least, BEND.mostW);
     m.x = ax;
     m.z = az;
     m.r = ringR;
@@ -7802,6 +7858,7 @@ function loadMap(id, onProgress, corner = null) {
 }
 
 // src/game/player.js
+var MV = [0, 0];
 var WALK = 1.9;
 var RUN = 4.8;
 var SPRINT = 8;
@@ -7894,6 +7951,19 @@ var Player = class {
   //   shockX, shockZ   the push of a ring of force running past: which way, by how hard (about 0..1; 0 if none)
   //   heightAt(x, z)   the solid surface anywhere (for flying: the ground under where the flight has just taken them)
   //   top     the highest a flyer may go, m
+  //   bends   what bends space here (the powers: Powers.bendMove), or none
+  // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
+  _move(around2, dt) {
+    let mx = this.vx * dt, mz = this.vz * dt;
+    if (around2.bends) {
+      const o = around2.bends.bendMove(this.x, this.z, mx, mz, MV);
+      mx = o[0];
+      mz = o[1];
+    }
+    this.x += mx;
+    this.y += this.vy * dt;
+    this.z += mz;
+  }
   update(dt, input, camYaw, around2, camPitch = 0) {
     if (input.flyPressed) {
       if (!this.flying) this.takeOff();
@@ -7970,9 +8040,7 @@ var Player = class {
       this.vy = damp(this.vy, (surface - this.y) * 4, 6, dt);
     }
     this.vy = clamp(this.vy, -55, 40);
-    this.x += this.vx * dt;
-    this.y += this.vy * dt;
-    this.z += this.vz * dt;
+    this._move(around2, dt);
     this.landed = 0;
     const floor = around2.solid;
     if (this.y <= floor) {
@@ -8043,9 +8111,7 @@ var Player = class {
     this.vx = clamp(this.vx, -vh, vh);
     this.vy = clamp(this.vy, -vv, vv);
     this.vz = clamp(this.vz, -vh, vh);
-    this.x += this.vx * dt;
-    this.y += this.vy * dt;
-    this.z += this.vz * dt;
+    this._move(around2, dt);
     const solid = around2.heightAt ? around2.heightAt(this.x, this.z) : around2.solid, floor = solid + FLY.low;
     if (this.y < floor) {
       this.y = floor;
@@ -10194,6 +10260,11 @@ var TerrainLOD = class {
 
 // src/gpu/wgsl/common.js
 var FRAME_FLOATS = 476;
+var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+var CRISP = (() => {
+  const v = QS && QS.get("cl_crisp");
+  return (v !== null && v !== "" && isFinite(+v) ? +v : 1).toFixed(3);
+})();
 var CLOUD_DIP = 190;
 var CLOUD_STORM_DIP = 260;
 var CLOUD_HOLE_DIP = 160;
@@ -10472,22 +10543,39 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
   return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
        + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
 }
+// The clouds' picture made crisper where it is read (c: light, share let through; d0: where the cloud starts, m).
+// A heap's outline in the picture is soft over two or three of the march's pixels (the march is a quarter of the
+// picture's size, and blurred a little to settle its grain), and read so it was a fuzzy fringe round every cloud: the
+// owner found them "not dense enough" and "glitchy and patchy". So the share a cloud hides is put through a curve
+// that steepens the middle of a rim and fills the last of a body: an outline as smooth, but narrower, and a body that
+// is solid. Only the near clouds, the heaps within some kilometres: the far sky's veils and the cirrus keep their
+// soft shares. (?cl_crisp= sets how much, 0 none.)
+fn cloudCrisp(c : vec4f, d0 : f32) -> vec4f {
+  let A = 1.0 - c.a;
+  let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0));
+  let A2 = mix(A, smoothstep(0.08, 0.72, A), k);
+  return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
+}
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
 // lies; a point in front of the cloud gets none, one behind all of it, one inside it a part.
+// (Read smoothly, as the sky reads it (skyPicSmooth): with one plain read the picture's pixels showed as soft squares
+// along every cloud's edge laid over the land, which from 250 m up, looking down on the heaps, was most of their
+// outline: the owner's "glitchy and patchy". The distances only where there is cloud.)
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   let clip = F.picVP * vec4f(world, 1.0);
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
   if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
-  let c = textureSampleLevel(tSkyPic, sSkyPic, uv, 0, 0.0);
-  let A = 1.0 - c.a;
-  if (A < 0.003) { return vec4f(0.0); }
-  let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0);
-  let d0 = d.x / A * 1000.0; let d1 = max(d.y / A * 1000.0, d0);
+  let c0 = skyPicSmooth(uv, 0);
+  let A0 = 1.0 - c0.a;
+  if (A0 < 0.003) { return vec4f(0.0); }
+  let d = skyPicSmooth(uv, 1);
+  let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
+  let c = cloudCrisp(c0, d0);
   let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
-  return vec4f(c.rgb * f, A * f);
+  return vec4f(c.rgb * f, (1.0 - c.a) * f);
 }
 fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
   let c = cloudsBetween(world, dist);
@@ -14028,6 +14116,9 @@ fn highLayers(r : ptr<function, Ray>) {
 
 `
 );
+var GRAIN = knob("grain", 1);
+var DYN_K = knob("dyn", 0.2);
+var K_MIN = knob("kmin", 0);
 var CLOUD_RESOLVE = (
   /* wgsl */
   `
@@ -14087,7 +14178,12 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, 0.5), cLo, cHi) / msz, 1, 0.0)
                    + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, 0.5), cLo, cHi) / msz, 1, 0.0));
-  o.light = cur; o.depth = vec4f(curD.xyz, 1.0);
+  // (the wider blur, for where the history can do little: a tent two march pixels out each way over the same nine)
+  let ex = select(1.0 + w.x, 2.0 - w.x, w.x >= 0.5); let ey = select(1.0 + w.y, 2.0 - w.y, w.y >= 0.5);
+  var vx = vec3f(2.0 - w.x, 1.0 + w.x, 2.0 - ex); vx = vx / (vx.x + vx.y + vx.z);
+  var vy = vec3f(2.0 - w.y, 1.0 + w.y, 2.0 - ey); vy = vy / (vy.x + vy.y + vy.z);
+  let wide = (a00 * vx.x + a10 * vx.y + b0 * vx.z) * vy.x + (a01 * vx.x + a11 * vx.y + b1 * vx.z) * vy.y + (b2 * vx.x + b3 * vx.y + b4 * vx.z) * vy.z;
+  o.light = mix(cur, wide, ${GRAIN}); o.depth = vec4f(curD.xyz, 1.0);
   // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
   // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
@@ -14114,8 +14210,8 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   let dyn = curD.z;
-  let k = clamp(max(max(R.shift.z, 1.0 / (n + 1.0)), 0.35 * dyn) + moved * 0.02, 0.0, 1.0);
-  o.light = mix(h, cur, k);
+  let k = clamp(max(max(max(R.shift.z, 1.0 / (n + 1.0)), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
+  o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
   o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
   return o;
 }
@@ -14849,7 +14945,10 @@ fn timeSky(col : vec3f) -> vec3f {
   let b = F.invViewProj * vec4f(v.ndc, 0.25, 1.0);
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
-  let cl = skyPicSmooth(uv, 0);
+  var cl = skyPicSmooth(uv, 0);
+  // (the near heaps' outlines crisper, as over the land: cloudCrisp; where the cloud starts, from one plain read)
+  let A = 1.0 - cl.a;
+  if (A > 0.003) { cl = cloudCrisp(cl, textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0).x / A * 1000.0); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   return vec4f(fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0), 1.0);
@@ -17519,7 +17618,9 @@ fn grassPatch(p : vec2f) -> vec3f {
     X = textureSampleLevel(tX, sLin, uv, 0.0);
     P = textureSampleLevel(tPaint, sLin, uv, 0.0);
     if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
-    Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+    // (read a metre or so off at random: the trees' shadows are held cell by cell, 3 m squares, and read in place a
+    // sparse wood's shade lay on the ground as a checkerboard; the owner's pictures of the wadi, build 916)
+    Sh = textureSampleLevel(tSh, sLin, uv + (nNear.gb - 0.5) * (2.6 / F.map.x), 0.0);
     E = textureSampleLevel(tE, sLin, uv, 0.0);
   }
   // (the sky map covers twice the window: read beyond it too)
@@ -17765,7 +17866,19 @@ fn grassPatch(p : vec2f) -> vec3f {
       let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
       // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
-      if (px > 0.15) { gc *= mix(vec3f(1.0), grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0), smoothstep(0.15, 0.8, px)); }
+      // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)
+      if (px > 0.15) { gc *= vec3f(1.0) + (grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0) - 1.0) * 1.6 * smoothstep(0.15, 0.8, px); }
+      // Seen from the air, 50 to 300 m up, a sward is not a felt: clumps a metre or two across with darker hollows
+      // between them (the grass's own shade), and drifts some metres across where it stands thicker or thinner. Near
+      // the feet the blades themselves show this; it comes in as a pixel grows past a few centimetres and goes again
+      // before a pixel is wide enough for it to flicker (the clumps by 0.9 m a pixel, the drifts by 3.5 m).
+      if (px > 0.04 && px < 3.5) {
+        let cl1 = (flNoise(gw / 1.6, 62u) - 0.5) * (1.0 - smoothstep(0.35, 0.9, px));
+        let cl2 = (flNoise(gw / 6.0, 63u) - 0.5) * (1.0 - smoothstep(1.4, 3.5, px));
+        let mot = (cl1 * 0.8 + cl2) * smoothstep(0.04, 0.2, px);
+        // (the hollows a little bluer, as shade is; the tops a little straw)
+        gc *= vec3f(1.0) + mot * vec3f(0.42, 0.38, 0.30);
+      }
       let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
       gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
       // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
@@ -21326,7 +21439,10 @@ ${FULLSCREEN_VS}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
 // along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f }
+// | the Space power's bend (engine._bendLens): the middle of its lens on the screen (uv: the aim), - | the lens's radius
+// (uv, across the height), -, how much it draws larger (over 1: folded; under 1: stretched), the screen's width over
+// its height | how far it is on 0..1, the time (s)
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, bendA : vec4f, bendB : vec4f, bendC : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -21344,8 +21460,31 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
   let side = select(step(0.0, s), 1.0, dot(U.seam.xy, U.seam.xy) == 0.0);
   let past = max(max(U.band.x - t, t - U.band.y), 0.0);
   let shear = side * U.seam.w * (1.0 - smoothstep(0.7, 1.0, abs(s) / max(U.band.z, 1e-4))) * (1.0 - smoothstep(0.0, 0.05, past));
-  let uv = min((v.uv + shear * tg) * U.scale.xy, U.scale.zw);
+  var suv = v.uv + shear * tg;
+  // The Space power's bend: round the far end of its lane (the aim) the picture is a lens. Folded, that place is
+  // drawn larger, as if brought near (the distance to it shrunk); stretched, smaller, as if pushed away. It fades out
+  // over the lens's rim, where a shimmer of violet light runs round; inside the light is a little violet.
+  var bendGlow = 0.0; var bendIn = 0.0;
+  if (U.bendC.x > 0.0) {
+    let asp = vec2f(U.bendB.w, 1.0);
+    let q = (v.uv - U.bendA.xy) * asp;
+    let r = U.bendB.x; let d = length(q);
+    if (d < r * 1.3) {
+      let M = U.bendB.z;
+      bendIn = (1.0 - smoothstep(0.55 * r, r, d)) * U.bendC.x;
+      // (the lens's power falls off toward its rim, so the picture runs on unbroken into what is round it)
+      let Me = mix(1.0, M, bendIn);
+      suv = U.bendA.xy + q / Me / asp;
+      let ang = atan2(q.y, q.x);
+      let rim = exp(-pow((d - 0.92 * r) / max(0.07 * r, 1e-4), 2.0));
+      bendGlow = rim * (0.55 + 0.45 * sin(ang * 9.0 + U.bendC.y * 3.0 * sign(M - 1.0))) * U.bendC.x;
+      // (and a faint second ring further in, turning the other way: the space inside is drawn in)
+      bendGlow += exp(-pow((d - 0.6 * r) / max(0.05 * r, 1e-4), 2.0)) * (0.5 + 0.5 * sin(-ang * 6.0 + U.bendC.y * 2.0 * sign(M - 1.0))) * 0.45 * U.bendC.x;
+    }
+  }
+  let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
   var o = tonemap(textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x);
+  o = mix(o, o * vec3f(0.86, 0.80, 1.16) + vec3f(0.03, 0.0, 0.07), bendIn * 0.7) + vec3f(0.62, 0.42, 1.0) * bendGlow * 0.75;
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on the tonemapped values so the sun and the bright sky cannot halo.
@@ -24553,7 +24692,7 @@ var PYAW = 7;
 var PROLL = 8;
 var LEAN = 9;
 var TWIST = 10;
-var BEND = 11;
+var BEND2 = 11;
 var SHRUG = 12;
 var HY = 13;
 var HP = 14;
@@ -24633,16 +24772,16 @@ function pelvisInv(P, q) {
   return add(P0, rY(rZ(sub(q, [P[SWAY], 0.92 - P[DROP], 0]), -P[PROLL]), -P[PYAW]));
 }
 function chestDir(P, d) {
-  return pelvisDir(P, rX(rZ(rY(d, P[TWIST]), P[BEND]), -P[LEAN]));
+  return pelvisDir(P, rX(rZ(rY(d, P[TWIST]), P[BEND2]), -P[LEAN]));
 }
 function chestPt(P, p) {
-  return pelvisPt(P, add(SP, rX(rZ(rY(sub(p, SP), P[TWIST]), P[BEND]), -P[LEAN])));
+  return pelvisPt(P, add(SP, rX(rZ(rY(sub(p, SP), P[TWIST]), P[BEND2]), -P[LEAN])));
 }
 function chestInv(P, q) {
-  return add(SP, rY(rZ(rX(sub(pelvisInv(P, q), SP), P[LEAN]), -P[BEND]), -P[TWIST]));
+  return add(SP, rY(rZ(rX(sub(pelvisInv(P, q), SP), P[LEAN]), -P[BEND2]), -P[TWIST]));
 }
 function chestInvDir(P, d) {
-  return rY(rZ(rX(rY(rZ(d, -P[PROLL]), -P[PYAW]), P[LEAN]), -P[BEND]), -P[TWIST]);
+  return rY(rZ(rX(rY(rZ(d, -P[PROLL]), -P[PYAW]), P[LEAN]), -P[BEND2]), -P[TWIST]);
 }
 function headPt(P, p) {
   return chestPt(P, add(NECK, rX(rZ(rY(sub(p, NECK), P[HY]), P[HR]), -P[HP])));
@@ -24751,14 +24890,14 @@ function gait(P, o) {
   P[PYAW] = -mv * mix(0.13, 0.2, run) * Math.cos(ph) + idle * 0.05 * ws;
   P[PROLL] = -mv * mix(0.06, 0.04, run) * Math.cos(cyc) + idle * 0.05 * ws;
   P[TWIST] = mv * mix(0.24, 0.42, run) * Math.cos(ph) - idle * 0.04 * ws;
-  P[BEND] = -P[PROLL] * 0.6;
+  P[BEND2] = -P[PROLL] * 0.6;
   P[LEAN] = mv * mix(0.05, 0.24, run) + idle * 0.02;
   const br = Math.sin(t * mix(1.6, 4.5, o.puff) + seed * 9);
   P[SHRUG] = 7e-3 * br * (1 + 2 * o.puff);
   P[LEAN] += 8e-3 * br * idle;
   P[HY] = -(P[PYAW] + P[TWIST]) * 0.75;
   P[HP] = -P[LEAN] * 0.55 + mv * 0.03 * Math.cos(2 * cyc);
-  P[HR] = -P[BEND] * 0.5 - P[PROLL] * 0.3;
+  P[HR] = -P[BEND2] * 0.5 - P[PROLL] * 0.3;
   const wide = mix(0.11, 0.075, run);
   for (const side2 of [-1, 1]) {
     const u = ((ph / (2 * PI) + (side2 > 0 ? 0.5 : 0)) % 1 + 1) % 1;
@@ -24828,7 +24967,7 @@ function act(P, a, o) {
         P[RA + 2] = 1.1 + 0.8 * Math.sin(f2 * 1.2 + 1);
         P[RA + 3] = 0.5;
         P[TWIST] += 0.45 * Math.sin(f2 * 0.61) * live;
-        P[BEND] += 0.18 * Math.sin(f2 * 0.9);
+        P[BEND2] += 0.18 * Math.sin(f2 * 0.9);
         P[HY] = 0.6 * Math.sin(f2 * 0.7) * live;
         P[HP] = -0.3 + 0.2 * Math.sin(f2 * 1.1);
         P[HR] = 0.2 * Math.sin(f2 * 0.5);
@@ -24866,7 +25005,7 @@ function act(P, a, o) {
       P[PYAW] = 0;
       P[PROLL] = 0;
       P[TWIST] = 0;
-      P[BEND] = 0;
+      P[BEND2] = 0;
       P[LEAN] = 0.75 + 0.03 * Math.sin(t * 29) * live;
       P[HP] = 0.45;
       P[HY] = 0.15 * Math.sin(t * 0.9 + seed * 5);
@@ -24917,7 +25056,7 @@ function attack(P, o) {
   const at = o.at, w = o.weapon;
   P[SWAY] = 0;
   P[PROLL] = 0;
-  P[BEND] = 0;
+  P[BEND2] = 0;
   if (w === 2) {
     const up = smooth2(0, 0.16, at), down = smooth2(0.84, 1, at);
     const side2 = up * (1 - down);
@@ -25010,7 +25149,7 @@ function chore(P, o) {
     P[HP] = 0.35 * hit + 0.1;
     P[SWAY] = 0;
     P[PROLL] = 0;
-    P[BEND] = 0;
+    P[BEND2] = 0;
     stance(P, 0.22, -0.12, 0.15);
     const up = k === CHORE.HOE ? [0.18, 1.62, 0.05] : [0.1, 1.82, 0.08];
     const down = k === CHORE.HOE ? [0.05, 1, -0.42] : [0.03, 0.95, -0.5];
@@ -25035,7 +25174,7 @@ function chore(P, o) {
     P[HY] *= 0.3;
     P[SWAY] = 0;
     P[PROLL] = 0;
-    P[BEND] = 0;
+    P[BEND2] = 0;
     P[TWIST] = 0.1 * bend;
     P[PYAW] = 0;
     stance(P, 0.1, -0.08, 0.15);
@@ -25099,13 +25238,13 @@ function load(P, o) {
     P[RA] *= 0.35;
     P[RA + 1] = 0.2;
     P[RA + 2] = 0.06;
-    P[BEND] -= 0.06;
+    P[BEND2] -= 0.06;
     P[LA + 1] += 0.15;
     o.prop = PROP_BUCKET;
   } else if (k === CHORE.LOGS) {
     armIK(P, 1, chestPt(P, [0.2, 1.53, -0.12]), [1, -0.6, -0.1]);
     P[HR] -= 0.06;
-    P[BEND] += 0.05;
+    P[BEND2] += 0.05;
     o.prop = PROP_LOGS;
   }
 }
@@ -25272,7 +25411,7 @@ function airborne(P, o, k) {
   Q3[PYAW] = 0;
   Q3[PROLL] = 0;
   Q3[TWIST] = 0.15 * Math.sin(f * 0.5);
-  Q3[BEND] = 0;
+  Q3[BEND2] = 0;
   for (let i = 0; i < 5; i++) Q3[i] = P[i];
   const P02 = P.slice();
   P.set(Q3);
@@ -25436,7 +25575,7 @@ var PeoplePoser = class {
       P[HY] += -clamp6(ctx.look, -1, 1) * 1 + (1 - mvx) * 0.35 * Math.sin(t * 0.31 + seed * 50) * Math.sin(t * 0.17 + seed * 3);
       if (Math.abs(turn) > 0.05) {
         P[HY] += clamp6(turn * 0.22, -0.5, 0.5);
-        P[BEND] += clamp6(-turn * spd * 0.03, -0.18, 0.18);
+        P[BEND2] += clamp6(-turn * spd * 0.03, -0.18, 0.18);
       }
       carry(P, ctx);
       if (a === 0 || a === 6) load(P, ctx);
@@ -25513,7 +25652,7 @@ var PeoplePoser = class {
     W[o + 19] = P[PROLL];
     W[o + 20] = P[LEAN];
     W[o + 21] = P[TWIST];
-    W[o + 22] = P[BEND];
+    W[o + 22] = P[BEND2];
     W[o + 23] = P[SHRUG];
     W[o + 24] = P[HY];
     W[o + 25] = P[HP];
@@ -29017,7 +29156,7 @@ var Cuts = class {
       L.ubo(2, "vf"),
       L.tex(3, "vf", U),
       L.tex(4, "vf", U),
-      L.tex(5, "f", U),
+      L.tex(5, "vf", U),
       L.tex(6, "f", U),
       L.tex(7, "f", U),
       L.tex(8, "f", U),
@@ -30355,7 +30494,7 @@ var Engine = class {
     });
     this.portal = new PortalView(this);
     await this.portal.load(map2, W, this._lodHeights);
-    this.postUBO = uniformBuffer(device, "post", 16);
+    this.postUBO = uniformBuffer(device, "post", 28);
     this.lPost = layout(device, "post", [L.ubo(0, "f"), L.tex(1, "f"), L.samp(2, "f")]);
     this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
@@ -30615,6 +30754,7 @@ var Engine = class {
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss3(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
+    this._bendLens(scene2.world.bends, cam, p, w / h, scene2.world.time || 0);
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -30889,6 +31029,37 @@ var Engine = class {
   // line (post[2..5] at height post[7], window m) as a line n.uv = c on the screen, its far side (away from the
   // player) at n.uv >= c; for a rift (shift post[6] > 0) its two ends as t0, t1 along it and the half-width of its
   // band (the 40 m sheet's height, projected). All 0 without the Sword: the picture as before.
+  // The Space power's bend for the last pass (post[16..27], see P in wgsl/post.js): the strongest bend's lens, round
+  // the far end of its lane (the aim) a few metres over the ground: its middle on the screen, its radius (the lane's
+  // half width seen from the eye there, 1.6 times over, within a tenth and two fifths of the screen's height), how much larger it
+  // draws (a fold of k: 1 + 0.32 ln k, ten times: 1.74; a stretch of 1/k the inverse). None behind the eye.
+  _bendLens(bends, cam, p, aspect, time) {
+    p.fill(0, 16, 28);
+    if (!bends || !bends.length) return;
+    let b = null, best = 0.01;
+    for (const q of bends) {
+      const s2 = Math.abs(Math.log(q.k)) * q.on;
+      if (s2 > best) {
+        best = s2;
+        b = q;
+      }
+    }
+    if (!b) return;
+    const M = cam.viewProj, s = this._bendTmp ??= new Float64Array(16);
+    const y = b.by + Math.min(3, b.w * 0.3);
+    if (!(s[12] = b.bx, s[13] = y, s[14] = b.bz, seamUV(M, s, 0))) return;
+    const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = Math.sqrt(ex * ex + ez * ez) || 1;
+    if (!(s[12] = b.bx - ez / L3 * b.w, s[13] = y, s[14] = b.bz + ex / L3 * b.w, seamUV(M, s, 2))) return;
+    const r = Math.sqrt(((s[2] - s[0]) * aspect) ** 2 + (s[3] - s[1]) ** 2);
+    const g = 1 + 0.32 * Math.abs(Math.log(b.k));
+    p[16] = s[0];
+    p[17] = s[1];
+    p[20] = Math.min(Math.max(r * 1.6, 0.1), 0.4);
+    p[22] = b.k >= 1 ? g : 1 / g;
+    p[23] = aspect;
+    p[24] = b.on;
+    p[25] = time % 1e3;
+  }
   _swordSeam(sw, cam, pl, p) {
     p[7] = 0;
     p[8] = 0;
@@ -36350,6 +36521,7 @@ var CityLife = class {
 };
 
 // src/game/folk.js
+var BM = [0, 0];
 var hyp6 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp33 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 var MAX_CREATURES2 = 256;
@@ -36737,6 +36909,7 @@ var Folk = class {
     this.news.length = 0;
     if (!this.enabled) return;
     const { player: player2, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
+    this._pw = ctx.powers;
     if (sim.resetGen !== this._resetGen) {
       if (this._resetGen !== -1) this._clearAll(true);
       this._resetGen = sim.resetGen;
@@ -37852,6 +38025,18 @@ var Folk = class {
     }
   }
   // ---- a creature
+  // A move (mx, mz) of a creature or a thrown thing, as the Space power's bends carry it (Powers.bendMove): through a
+  // fold a deer runs ten strides in one, an arrow crosses a stretch at a crawl.
+  _go(o, mx, mz) {
+    const p = this._pw;
+    if (p && p.bends && p.bends.length) {
+      p.bendMove(o.x, o.z, mx, mz, BM);
+      mx = BM[0];
+      mz = BM[1];
+    }
+    o.x += mx;
+    o.z += mz;
+  }
   _creature(c, dt0, ctx) {
     const { player: player2, powers: powers2, sim } = ctx, K = c.K, map2 = this.map;
     const tm = powers2.timeAt(c.x, c.z);
@@ -37994,8 +38179,7 @@ var Folk = class {
         c.vx += (fx2 - c.vx) * cr * dt;
         c.vz += (fz - c.vz) * cr * dt;
       }
-      c.x += c.vx * dt;
-      c.z += c.vz * dt;
+      this._go(c, c.vx * dt, c.vz * dt);
       if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) {
         c.x += this._sw.push[0];
         c.z += this._sw.push[1];
@@ -38208,9 +38392,8 @@ var Folk = class {
     c.vy += (-G4 * f.g + f.py) * dt;
     c.vy *= Math.exp(-dt * 0.15);
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
-    c.x += c.vx * dt;
+    this._go(c, c.vx * dt, c.vz * dt);
     c.y += c.vy * dt;
-    c.z += c.vz * dt;
     c.tumble += c.spin * dt;
     c.spin += (rnd3() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
@@ -38334,9 +38517,8 @@ var Folk = class {
       flare = -1 + smoothstep(2, 10, above);
       if (above > 10) c.bmode = "fly";
     }
-    c.x += c.vx * dt;
+    this._go(c, c.vx * dt, c.vz * dt);
     c.y += c.vy * dt;
-    c.z += c.vz * dt;
     if (c.bmode === "ground") c.y = this.map.solidAt(c.x, c.z);
     else c.y = Math.max(this.map.solidAt(c.x, c.z) + (c.bmode === "fly" ? 3 : 0), c.y);
     const sp = hyp6(c.vx, c.vz);
@@ -39110,9 +39292,8 @@ var Folk = class {
     s.vx += (wx - s.vx) * drag * dt;
     s.vz += (wz - s.vz) * drag * dt;
     s.vy += (-G4 + wpy) * dt;
-    s.x += s.vx * dt;
+    this._go(s, s.vx * dt, s.vz * dt);
     s.y += s.vy * dt;
-    s.z += s.vz * dt;
     const bx = player2.x, bz = player2.z, by0 = player2.y + 0.3, by1 = player2.y + 1.7;
     const sx = s.x - ox, sy = s.y - oy, sz = s.z - oz, L22 = sx * sx + sy * sy + sz * sz || 1e-6;
     let t = ((bx - ox) * sx + (clamp(oy, by0, by1) - oy) * sy + (bz - oz) * sz) / L22;
@@ -39791,6 +39972,7 @@ function newsFor(sel) {
   return newsLine(sel);
 }
 camera.portals = powers.portals;
+around.bends = powers;
 world.sky.storms = powers.storms;
 world.sky.falls = powers.falls;
 powers.skyWind = () => world.wind;
@@ -40150,7 +40332,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     if (engine.gpuNotes && engine.gpuNotes.length) {
       console.warn("gpu notes:", engine.gpuNotes);
-      shell.toast("This phone refused some Sword graphics: " + engine.gpuNotes.join(" | ") + " \xB7 build " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"), 3e4);
+      shell.toast("This phone refused some Sword graphics: " + engine.gpuNotes.join(" | ") + " \xB7 build " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"), 12e3);
     }
     playing = true;
     paused = false;
@@ -40554,6 +40736,7 @@ function frame(t, interval) {
   world.fogs = powers.fogs;
   world.fogRise = powers.fogRise;
   world.portals = powers.portals;
+  world.bends = powers.bends;
   const fgs = powers.fogs, rise = powers.fogRise;
   fx.anyFog = 0;
   for (let i = 0; i < 8; i++) {
