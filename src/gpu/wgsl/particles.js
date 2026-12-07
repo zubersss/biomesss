@@ -2,21 +2,36 @@ import { FRAME, SKY } from './common.js';
 import { PARTICLE_STRUCT, GLASS_GRIT } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
-export const PARTICLE_DRAW = /* wgsl */`
+// The look of each card (its colour, lit and seen through the air, its size and the way it faces) does not depend on
+// which corner is drawn, so it is worked out once per particle (PARTICLE_LOOK, a compute pass after the clouds'
+// picture of the frame and the particles' step) and left in a buffer of cards; the drawing only places the corners.
+// In a whole-map storm the pool is full, and each of the four corners used to run the whole look: the kind's colour,
+// the haze, the mist's banks and the clouds between (four and more texture reads).
+
+// One particle's card, as the look leaves it for the drawing (PART_CARD_BYTES each, indexed like the particles):
+// side: the card's half-width as a vector in the world (the way it faces, tumbles or streaks, times its size), and
+// the shape the pixel stage cuts from it; rise: its half-height the same way, and 1 when it is not drawn at all (dead,
+// faded out, or wholly behind cloud; the drawing then reads nothing else of it); color: its colour with the light and
+// the air between it and the eye laid over (alpha 0: a glow, as above).
+export const PART_CARD_BYTES = 48;
+const PART_CARD = /* wgsl */`
+struct PartCard { side : vec4f, rise : vec4f, color : vec4f }
+`;
+
+export const PARTICLE_LOOK = /* wgsl */`
 ${FRAME}
 ${PARTICLE_STRUCT}
 ${SKY}
+${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
-@group(1) @binding(1) var tNoise : texture_2d<f32>;
-@group(1) @binding(2) var sTri : sampler;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) own : f32 }
-
-@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+@group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let ii = gid.x;
+  if (ii >= arrayLength(&parts)) { return; }
   let pt = parts[ii];
-  var o : VOut;
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
-  if (pt.life <= 0.0 || kind < 1) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
+  if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
@@ -76,7 +91,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // (to a third by 50 m since build 937, flakes a half larger: the owner could barely see a freeze's snow)
   if (kind == 2) { fade *= mix(1.0, 0.33, smoothstep(12.0, 50.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
-  if (fade <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
   if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
@@ -88,24 +103,21 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
     }
     shape = 0.0;
-  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles
+  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles (with time and its own number: the same at every corner)
     let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
     let c = cos(a); let s = sin(a);
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
   }
-  let world = pt.pos + right * corner.x * size.x + up * corner.y * size.y;
-  o.pos = toClip(world);
-  o.uv = corner;
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
-  o.color = vec4f(col.rgb * light, col.a);
+  var shown = vec4f(col.rgb * light, col.a);
   // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
   // behind it; a glow only dims)
   let toEye = F.cam.xyz - pt.pos; let de = max(length(toEye), 0.01);
   if (de > 60.0) {
-    if (lit < 0.5) { o.color = vec4f(o.color.rgb * hazeThrough(airTau(pt.pos.y, de)), o.color.a); }
-    else { o.color = vec4f(hazeOver(o.color.rgb, pt.pos, toEye / de, de), o.color.a); }
+    if (lit < 0.5) { shown = vec4f(shown.rgb * hazeThrough(airTau(pt.pos.y, de)), shown.a); }
+    else { shown = vec4f(hazeOver(shown.rgb, pt.pos, toEye / de, de), shown.a); }
   }
   // and the mist's fog between (puffs and banks): a lit one goes the fog's colour as the land behind it does, a glow
   // only dims (one call: what the fog adds over black is its colour times how much it hides)
@@ -113,7 +125,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
     let over = fogBanks(vec3f(0.0), toEye / de, de);
     let left = clamp(1.0 - dot(over, vec3f(1.0)) / max(dot(fogC, vec3f(1.0)), 1e-3), 0.0, 1.0);
-    o.color = vec4f(select(o.color.rgb * left, o.color.rgb * left + over, lit >= 0.5), o.color.a);
+    shown = vec4f(select(shown.rgb * left, shown.rgb * left + over, lit >= 0.5), shown.a);
   }
   // and the clouds between: seen from over a deck or from inside a cloud, smoke and sparks below are hidden as much
   // as the land behind them (the picture there already carries the cloud's own light). A lit particle has its
@@ -121,22 +133,58 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // is dropped: at see-through 0 it would read as a glow.)
   let cb = cloudsBetween(pt.pos, de);
   if (cb.a > 0.0) {
-    if (lit < 0.5) { o.color = vec4f(o.color.rgb * (1.0 - cb.a), 0.0); }
+    if (lit < 0.5) { shown = vec4f(shown.rgb * (1.0 - cb.a), 0.0); }
     else {
-      let ca = o.color.a * (1.0 - cb.a);
-      if (ca < 0.002) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-      o.color.a = ca;
+      let ca = shown.a * (1.0 - cb.a);
+      if (ca < 0.002) { cards[ii].rise = hidden; return; }
+      shown.a = ca;
     }
   }
-  o.shape = shape; o.own = own;
+  cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, 0.0), shown);
+}
+`;
+
+export const PARTICLE_DRAW = /* wgsl */`
+${FRAME}
+${PARTICLE_STRUCT}
+${PART_CARD}
+@group(1) @binding(0) var<storage, read> parts : array<Particle>;
+@group(1) @binding(1) var tNoise : texture_2d<f32>;
+@group(1) @binding(2) var sTri : sampler;
+@group(1) @binding(3) var<storage, read> cards : array<PartCard>;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) own : f32 }
+
+// (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  var o : VOut;
+  let rise = cards[ii].rise;
+  if (rise.w > 0.5) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
+  let side = cards[ii].side;
+  let pt = parts[ii];
+  let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
+  o.pos = toClip(pt.pos + side.xyz * corner.x + rise.xyz * corner.y);
+  o.uv = corner;
+  o.color = cards[ii].color;
+  o.shape = side.w; o.own = fract(pt.kind);
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
+  // how far the card's own coordinates move across one pixel, taken first, while every pixel of the card still runs
+  // together: the hard rims of the leaf and the petal are blended over about a pixel of it, not cut with a step
+  // (a small leaf or petal tumbling across the pixel grid twinkled as whole pixels came and went at its edge)
+  let fw = fwidth(v.uv);
   var a = 1.0;
   let r = length(v.uv);
   let sh = i32(v.shape + 0.5);
-  if (sh == 1) { a = step(abs(v.uv.x) * 1.5 + abs(v.uv.y), 1.0); }
-  else if (sh == 5) { a = step(v.uv.x * v.uv.x + v.uv.y * v.uv.y * (0.75 + 0.5 * step(0.0, v.uv.y)), 1.0); }       // a petal: broad at one end
+  if (sh == 1) {                                // a leaf, a blade or a chunk: a diamond
+    let d = 1.5 * abs(v.uv.x) + abs(v.uv.y);
+    a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
+  }
+  else if (sh == 5) {                           // a petal: broad at one end
+    let k = 0.75 + 0.5 * step(0.0, v.uv.y);
+    let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;
+    a = clamp((1.0 - q) / max(2.0 * (abs(v.uv.x) * fw.x + abs(v.uv.y) * k * fw.y), 1e-4) + 0.5, 0.0, 1.0);
+  }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
   else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
