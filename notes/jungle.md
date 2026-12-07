@@ -3,8 +3,9 @@
 The owner: "add different trees of different shapes have monkeys that climb some of the trees call this biome the
 jungle with a lot of trees of different kinds and animals and natives as well".
 
-Pictures: `notes/jungle/`. The test that takes them: `tools/tests/jungle-look.js` (from the start toward the lake,
-inside the forest looking out and up, the home village, from 60 m and 250 m up).
+Pictures: `notes/jungle/` (`start.jpg` the clearing at the start, `village.jpg` the home village, `up250.jpg` from
+250 m up, `monkeys.jpg` a troop at a broadleaf). The test that takes them: `tools/tests/jungle-look.js` (from the start
+toward the lake, inside the forest looking out and up, the home village, the monkeys, from 60 m and 250 m up).
 
 ## The land (`src/world/places/jungle.js`)
 
@@ -27,7 +28,7 @@ What grows (`scatter` kinds, spacing in metres):
 | fern (tree fern, 5 m) | 6 | the understorey, glade edges |
 | banana | 9 | the understorey |
 | palm | 8 | lake shores, glade edges |
-| scrub | 3.2 | the understorey |
+| scrub | 3.6 | the understorey |
 | grass | 1.6 | glades and meadows |
 
 The ground is dark leaf litter on red earth under the trees, wet dark rock on the steep faces. The sky is hazy and

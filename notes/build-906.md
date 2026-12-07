@@ -32,7 +32,8 @@ where im 6x faster to do it I have to press the flight button again".
 - A landing crouches it as deep as the fall was hard; it is up again within a second. In flight it banks into turns.
 - Fast flight (`src/game/player.js`, `FLY.fast` 6): the fly button in flight makes it six times as fast; pressed again
   it lands. In fast flight the arms sweep back along the sides, the legs together, the robe streams.
-- Test: `tools/tests/robe.test.mjs`; pictures `tools/tests/robe-look.js`.
+- Test: `tools/tests/robe.test.mjs`; pictures `tools/tests/robe-look.js`, in `notes/robe/` (front: the face black under
+  the hood; side: the hem blown aside by a 9 m/s wind; land: the crouch; fly, bank, fast).
 
 ## The Sword's cuts: a depth to choose, and they fill
 
