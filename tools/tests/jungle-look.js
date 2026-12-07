@@ -58,9 +58,10 @@ if (sets.includes('monkeys')) {
     const jg = F.spawn(11, best.x + Math.cos(a) * 6 - Math.sin(a) * 3, best.z + Math.sin(a) * 6 + Math.cos(a) * 3); if (jg) jg.t = 30;
     g.pause(false); await h.show(8); g.pause(true);
     const ex = best.x + Math.cos(a) * 9, ez = best.z + Math.sin(a) * 9;
-    g.engine.parts.figure = false;
-    await view('monkeys', ex, ez, Math.atan2(best.x - ex, -(best.z - ez)), -0.25, 4);
-    g.engine.parts.figure = true;
+    // (the figure and the glade's tall grass hidden, the eye 2 m up: from the ground the grass hid the tree)
+    g.engine.parts.figure = false; g.engine.parts.grass = false;
+    await view('monkeys', ex, ez, Math.atan2(best.x - ex, -(best.z - ez)), -0.2, 4, 2);
+    g.engine.parts.figure = true; g.engine.parts.grass = true;
     out.monkeys = { ...out.monkeys, tree: [Math.round(best.x), Math.round(best.z), +best.s.toFixed(2)], climbers: F.creatures.filter(c => c.kind === 20).map(c => ({ mode: c.climb ? c.climb.mode : 'ground', y: +(c.y - g.map.solidAt(c.x, c.z)).toFixed(1) })) };
   } else out.monkeys = 'no tree';
 }
