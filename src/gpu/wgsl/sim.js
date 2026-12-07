@@ -635,7 +635,12 @@ fn fluxCell(id : vec3u) {
   // toward the highest water round it, as it once did: that fed every bump from its neighbours, the smallest bumps
   // fastest, and a lifted pond broke into one-cell spires. A tenth of its weight is kept, so that it stays one smooth
   // sheet while it goes)
-  let g = G0 * max(grav.x, 0.1);
+  // (and no heavier than the step can carry: a wave on water d deep runs at sqrt(g d), and one that crosses much more
+  // than half a cell a step overshoots, each cell over and under its neighbours in turn; a crush's heavy gravity broke
+  // a pond into lone spikes so (tools/tests/water-spikes.js). Normal gravity is under this bound in water up to some
+  // 70 m deep when the water runs every other frame, 300 m when every frame)
+  let dDeep = max(d0, max(max(dn.x, dn.y), max(dn.z, dn.w)));
+  let g = min(G0 * max(grav.x, 0.1), pow(0.6 * cell / max(dt, 1e-4), 2.0) / max(dDeep, 0.05));
   let dh = vec4f(h0) - (sn + dn);
   // the part of this column that stands above the lip toward each neighbour
   let dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
