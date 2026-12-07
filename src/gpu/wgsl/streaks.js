@@ -26,9 +26,12 @@ fn chanN(top : vec3f, end : vec3f, seed : f32, n : f32, amp : f32) -> vec3f {
   let k = n / f32(SEG);
   let c = n * 0.25; let c0 = floor(c);
   let wander = mix(kinkAt(seed + 50.0, c0), kinkAt(seed + 50.0, c0 + 1.0), c - c0);
-  let off = (kinkAt(seed, n) * 0.55 + wander * 1.3) * distance(top, end) * amp * (1.0 - 0.6 * k);
+  let L = distance(top, end);
+  let off = (kinkAt(seed, n) * 0.55 + wander * 1.3) * L * amp * (1.0 - 0.6 * k);
+  // (and up and down: nothing much on a bolt, which runs that way, but an arc running level is jagged too)
+  let up = (h1(seed + n * 2.39 + 31.0) - 0.5) * L * amp * 0.9;
   let e = select(1.0, 0.0, n < 0.5 || n > f32(SEG) - 0.5);
-  return mix(top, end, k) + vec3f(off.x, 0.0, off.y) * e;
+  return mix(top, end, k) + vec3f(off.x, up, off.y) * e;
 }
 // and between corners (x: 0..SEG, any)
 fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
@@ -99,10 +102,10 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
       let q = ii - 52u; let t = F.cam.w;
       if (q < 2u) {
         let ang = k * 6.2831853; let tremble = 1.0 + 0.18 * sin(t * 37.0 + ang * 3.0) * h1(floor(t * 20.0) + f32(q));
-        let rad = select(${(ORB.r * 3.2).toFixed(3)}, ${(ORB.r * 0.62).toFixed(3)}, q == 0u) * tremble;
+        let rad = select(${(ORB.r * 4.5).toFixed(3)}, ${(ORB.r * 0.85).toFixed(3)}, q == 0u) * tremble;
         let rim = (F.camRight.xyz * cos(ang) + F.camUp.xyz * sin(ang)) * rad;
         p = ob.xyz + select(vec3f(0.0), rim, side > 0.0);
-        col = select(vec3f(0.6, 0.7, 1.9) * 1.4, vec3f(2.6, 2.8, 3.6) * 5.0, q == 0u) * ob.w * (0.8 + 0.2 * sin(t * 23.0));
+        col = select(vec3f(0.6, 0.7, 1.9) * 2.2, vec3f(2.6, 2.8, 3.6) * 7.0, q == 0u) * ob.w * (0.8 + 0.2 * sin(t * 23.0));
         o.pos = F.viewProj * vec4f(p, 1.0);
         let cb = cloudsBetween(p, distance(F.cam.xyz, p));
         o.color = col * (1.0 - cb.a); o.across = select(0.0, 1.0, side > 0.0);
@@ -118,9 +121,9 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
       }
       if (bright <= 0.0) { return o; }
       let n = f32(vi / 2u);
-      p = chan(a, e, sd, n, 0.16);
-      tang = normalize(chan(a, e, sd, min(n + 1.0, f32(SEG)), 0.16) - p + vec3f(0.0, -0.001, 0.0));
-      width = select(0.07, 0.16, q == 2u) * (1.0 - 0.6 * k);
+      p = chan(a, e, sd, n, 0.2);
+      tang = normalize(chan(a, e, sd, min(n + 1.0, f32(SEG)), 0.2) - p + vec3f(0.0, -0.001, 0.0));
+      width = select(0.08, 0.11, q == 2u) * (1.0 - 0.6 * k);
       col = vec3f(1.9, 2.1, 3.4) * 5.0 * bright;
     } else {
     let w = ii - 48u; let h = F.portals[w % 2u];
