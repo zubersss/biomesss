@@ -393,7 +393,11 @@ function invert(out, m) {
 // src/game/bendwarp.js
 var BENDW = {
   edge: 0.65,
-  // the share of the half width over which it eases out across the lane
+  // the share of the half width over which it eases out across the lane (at least)
+  side: 0.6,
+  // ... and out to at least this many times the most it moves the land, from the whole part
+  sideMost: 700,
+  // m: but no further than this from the whole part
   knee: 6,
   // m: how far round the knees at a and b are rounded (no more than a quarter of the lane)
   run: 1.5,
@@ -425,12 +429,12 @@ function bendAtPoint(p, x, z, res) {
   res[1] = 1;
   res[2] = 0;
   const rx = x - p[0], rz = z - p[1], t = rx * p[2] + rz * p[3], s = Math.abs(rx * p[3] - rz * p[2]);
-  const w = p[6];
-  if (s >= w) return res;
-  const L3 = p[4], k = p[5], r = 1 / k - 1, D = L3 * r, F = Math.max(L3, BENDW.run * Math.abs(D)), q = D / F;
+  const L3 = p[4], k = p[5], r = 1 / k - 1, D = L3 * r, w0 = p[6] * (1 - BENDW.edge), w1 = bendSide(p[6], D);
+  if (s >= w1) return res;
+  const F = Math.max(L3, BENDW.run * Math.abs(D)), q = D / F;
   const e = Math.min(BENDW.knee, 0.25 * L3), eF = BENDW.kneeF * F;
   if (t <= -e || t >= L3 + F + eF) return res;
-  const G5 = (1 - ss(w * (1 - BENDW.edge), w, s)) * p[7];
+  const G5 = (1 - ss(w0, w1, s)) * p[7];
   const o = r * hk(t, e) - (r + q) * hk(t - L3, e) + q * hk(t - L3 - F, eF);
   const d = r * hd(t, e) - (r + q) * hd(t - L3, e) + q * hd(t - L3 - F, eF);
   res[0] = G5 * o;
@@ -456,6 +460,9 @@ function bendUnwarp(p, px, pz, x, z, out) {
   out[0] = bx + ux * t;
   out[1] = bz + uz * t;
   return out;
+}
+function bendSide(w, D) {
+  return Math.max(w, w * (1 - BENDW.edge) + Math.min(BENDW.sideMost, BENDW.side * Math.abs(D)));
 }
 function bendMost(p) {
   return p ? Math.abs(p[4] * (1 / p[5] - 1)) * p[7] : 0;
@@ -3198,7 +3205,25 @@ var BANK = {
   deep: [15, 30],
   felt: 0.3
 };
-var BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, back: 3, grow: 0.6, most: 1 };
+var BEND = {
+  fold: 10,
+  stretch: 10,
+  far: 1200,
+  wide: 0.6,
+  lane: 0.35,
+  least: 4,
+  mostW: 80,
+  step: 30,
+  life: 40,
+  back: 3,
+  grow: 0.6,
+  most: 1,
+  near: 40,
+  foldMost: 400,
+  rim: 300,
+  spring: 0.35,
+  ease: 0.12
+};
 var PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };
 var PORTAL_STEP = 6;
 var PORTAL_TALL = 2.2;
@@ -4441,22 +4466,45 @@ var Powers = class {
   // The bends (see BEND): each held one follows the hand (set in update); once let go each lasts while the player is
   // in it (at most its life, at the pace time runs at its middle), and is gone at once when they come out of it;
   // coming out at the far end ends it even while held.
+  // (one that is gone springs back over BEND.spring s: drawn fading, carrying nothing)
   _bends(dt, player2) {
     const B2 = this.bends, last = B2[B2.length - 1];
     for (const b of B2) {
+      if (b.life <= 0) {
+        b.spring = Math.max(0, (b.spring ?? BEND.spring) - dt);
+        b.on = (b.g || 0) * b.spring / BEND.spring;
+        continue;
+      }
       b.held = b === last && this._hold === "bend";
       if (!b.held) b.life -= dt * this.timeAt((b.ax + b.bx) / 2, (b.az + b.bz) / 2).scale;
       if (player2) {
+        this._bendFollow(b, player2.x, player2.z);
         const where = this.bendWhere(b, player2.x, player2.z);
-        if (where > 0 || !b.held && where < 0) {
+        if (where > 0) {
           b.life = 0;
+          b.spring = 0;
           if (b.held) this._hold = "bendDone";
-        }
+        } else if (!b.held && where < 0) b.life = 0;
       }
       b.g = Math.min(1, (b.g || 0) + dt / BEND.grow);
-      b.on = b.life > 0 ? b.g : 0;
+      b.on = b.life > 0 ? b.g : b.spring === 0 ? 0 : b.g;
+      if (b.life <= 0 && b.spring === void 0) b.spring = BEND.spring;
     }
-    for (let k = B2.length - 1; k >= 0; k--) if (B2[k].life <= 0) B2.splice(k, 1);
+    for (let k = B2.length - 1; k >= 0; k--) if (B2[k].life <= 0 && !(B2[k].spring > 0)) B2.splice(k, 1);
+  }
+  // The lane's start follows the player along it: kept the knee's length behind them (or a third of what is left of
+  // the lane, nearer its end), never moved back. So the player is always at the start of what is still bent: the
+  // land behind them is drawn as it is, the bend holds only what lies ahead, and at the far end nothing is left.
+  _bendFollow(b, x, z) {
+    const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = hyp2(ex, ez);
+    if (L3 < 1) return;
+    const ux = ex / L3, uz = ez / L3, rx = x - b.ax, rz = z - b.az, t = rx * ux + rz * uz;
+    if (t <= 0 || t >= L3 || Math.abs(rx * uz - rz * ux) >= b.w) return;
+    const t0 = t - Math.min(BENDW.knee, (L3 - t) / 3);
+    if (t0 > 0) {
+      b.ax += ux * t0;
+      b.az += uz * t0;
+    }
   }
   // Where (x, z) is in a bend: 0 in it, 1 come out at its far end, -1 out of it any other way (behind where it was
   // cast, or beside it).
@@ -4477,10 +4525,11 @@ var Powers = class {
     o.uz = 0;
     let best = 0;
     for (const b of this.bends) {
+      if (b.life <= 0) continue;
       const p = bendParams(b, BEND_P);
       if (!p) continue;
       const dl = bendAtPoint(p, x, z, BEND_R)[1];
-      const m = 1 / Math.max(dl, 0.02), how = Math.abs(Math.log(m));
+      const m = 1 / Math.max(dl, 1 / BEND.foldMost), how = Math.abs(Math.log(m));
       if (how > best) {
         best = how;
         o.m = m;
@@ -4802,17 +4851,21 @@ var Powers = class {
     const whole = WIDE[pw] && area >= WHOLE;
     let ax = aim.x, az = aim.z;
     const ddx = ax - player2.x, ddz = az - player2.z, dist = hyp2(ddx, ddz);
-    const air = this.air, sky = !!(air && air.on && pw !== SWORD && !whole);
+    const air = this.air, sky = !!(air && air.on && pw !== SWORD && pw !== SPACE && !whole);
     this._sky = sky && (pw === WIND || pw === FIRE || pw === GRAVITY || pw === TIME || pw === MIST);
     this.skyB[6] = 0;
     if (sky) {
       ax = air.x;
       az = air.z;
+    } else if (pw === SPACE) {
+      const wd = this.map && this.map.world, x0 = wd ? -wd.x0 : 0, z0 = wd ? -wd.z0 : 0, sz = wd ? wd.size : mapSize, m2 = BEND.rim;
+      ax = clamp(ax, x0 + m2, x0 + sz - m2);
+      az = clamp(az, z0 + m2, z0 + sz - m2);
     } else if (dist > REACH) {
       ax = player2.x + ddx / dist * REACH;
       az = player2.z + ddz / dist * REACH;
     }
-    const ay = sky ? this._sky || pw === SPACE ? air.y : this._height(ax, az) : player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
+    const ay = sky ? this._sky ? air.y : this._height(ax, az) : player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -5173,18 +5226,35 @@ var Powers = class {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         if (this._hold !== "bend") {
           if (this.bends.length >= BEND.most) this.bends.shift();
-          this.bends.push({ ax: player2.x, az: player2.z, ay: this._height(player2.x, player2.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true });
+          this.bends.push({ ax: player2.x, az: player2.z, ay: this._height(player2.x, player2.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
           this._hold = "bend";
         }
         const b2 = this.bends[this.bends.length - 1];
-        const L3 = hyp2(mx - b2.ax, mz - b2.az);
-        b2.bx = mx;
-        b2.bz = mz;
-        b2.by = this._height(mx, mz);
+        if (b2.fresh) {
+          const fx2 = mx - b2.ax, fz = mz - b2.az, fl = hyp2(fx2, fz);
+          if (fl > 1) {
+            const e = Math.min(BENDW.knee, 0.25 * fl);
+            b2.ax -= fx2 / fl * e;
+            b2.az -= fz / fl * e;
+          }
+          b2.bx = mx;
+          b2.bz = mz;
+          b2.fresh = false;
+        } else {
+          const f = 1 - Math.exp(-dt / BEND.ease);
+          b2.bx += (mx - b2.bx) * f;
+          b2.bz += (mz - b2.bz) * f;
+          if (Math.abs(mx - b2.bx) + Math.abs(mz - b2.bz) < 0.05) {
+            b2.bx = mx;
+            b2.bz = mz;
+          }
+        }
+        const L3 = hyp2(b2.bx - b2.ax, b2.bz - b2.az);
+        b2.by = this._height(b2.bx, b2.bz);
         b2.w = clamp(Math.max(R * BEND.wide, L3 * BEND.lane), BEND.least, BEND.mostW);
         b2.held = true;
         b2.life = BEND.life;
-        b2.k = back ? Math.max(1 / (1 + (BEND.stretch - 1) * ch), Math.min(1, L3 / BEND.far)) : 1 + (BEND.fold - 1) * ch;
+        b2.k = back ? Math.max(1 / (1 + (BEND.stretch - 1) * ch), Math.min(1, L3 / BEND.far)) : Math.pow(clamp(L3 / BEND.near, BEND.fold, BEND.foldMost), ch);
         ringR = b2.w;
         const x = Math.max(1, Math.round(back ? 1 / b2.k : b2.k));
         this.form = BEND_HINT[(back ? "s" : "f") + x] ??= back ? "Stretch \xB7 " + x + " times as far" : "Fold \xB7 " + x + " times as near";
@@ -5287,8 +5357,16 @@ var Powers = class {
           this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, void 0, void 0, 0, true);
           hint = "Stop time";
         } else if (i === SPACE) {
-          this.blink = { x: ax, z: az, y: sky ? ay : void 0 };
-          this._pulse(6 / RING_SPEED2 + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, void 0, void 0, RING_SPEED2);
+          const up = this.air && this.air.on && !whole ? this.air : null;
+          let bx = up ? up.x : ax, bz = up ? up.z : az, by = up ? up.y : ay;
+          const bd = hyp2(bx - player2.x, bz - player2.z);
+          if (!up && bd > REACH) {
+            bx = player2.x + (bx - player2.x) / bd * REACH;
+            bz = player2.z + (bz - player2.z) / bd * REACH;
+            by = this._height(bx, bz);
+          }
+          this.blink = { x: bx, z: bz, y: up ? by : void 0 };
+          this._pulse(6 / RING_SPEED2 + 0.25, bx, bz, 6, 15, 0, 0, 0.5, 0, by, 0, void 0, void 0, RING_SPEED2);
           hint = "Blink";
         }
         this.tapped = able ? -1 : i;
@@ -8271,6 +8349,7 @@ var Player = class {
 var PITCH_DOWN = 1.25;
 var PITCH_DOWN_FLYING = 1.55;
 var PITCH_UP = -1.05;
+var FAR_AIM = 12e3;
 var FollowCamera = class {
   constructor() {
     this.yaw = 0;
@@ -8303,6 +8382,7 @@ var FollowCamera = class {
     this._level = 0;
     this.fovScale = 1;
     this.pull = 0;
+    this.farAim = false;
   }
   // The window moved through the world: the eye and what it looks at move with everything else.
   shift(dx, dz) {
@@ -8430,8 +8510,8 @@ var FollowCamera = class {
   // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks
   // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
   _findAim(heightAt2, high = 0) {
-    const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz;
-    const reach = high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
+    const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz, far = this.farAim;
+    const reach = far ? FAR_AIM : high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
     let t = this._d + 0.5, prev = t, step = 0.75;
     a.hit = false;
     for (let i = 0; i < tries && t < reach; i++) {
@@ -8451,7 +8531,7 @@ var FollowCamera = class {
       t += step;
       step *= 1.07;
     }
-    if (!a.hit) t = Math.min(t, 160);
+    if (!a.hit) t = far ? Math.min(t, reach) : Math.min(t, 160);
     a.dist = t;
     a.x = ox + dx * t;
     a.y = oy + dy * t;
@@ -10386,6 +10466,8 @@ var BENDW_EDGE = BENDW.edge.toFixed(4);
 var BENDW_KNEE = BENDW.knee.toFixed(4);
 var BENDW_RUN = BENDW.run.toFixed(4);
 var BENDW_KNEEF = BENDW.kneeF.toFixed(4);
+var BENDW_SIDE = BENDW.side.toFixed(4);
+var BENDW_SIDEMOST = BENDW.sideMost.toFixed(4);
 var FRAME = (
   /* wgsl */
   `
@@ -10478,12 +10560,13 @@ fn bendH(x : f32, e : f32) -> f32 { return select(select((x + e) * (x + e) / (4.
 fn bendRaw(xz : vec2f) -> vec2f {
   let A = F.worldx[2]; let B = F.worldx[3];
   let r2 = xz - A.xy; let t = dot(r2, A.zw); let s = abs(r2.x * A.w - r2.y * A.z);
-  let L = B.x; let w = B.z;
-  if (s >= w) { return vec2f(0.0); }
-  let r = 1.0 / B.y - 1.0; let D = L * r; let Fr = max(L, ${BENDW_RUN} * abs(D)); let q = D / Fr;
+  let L = B.x; let r = 1.0 / B.y - 1.0; let D = L * r;
+  let w0 = B.z * (1.0 - ${BENDW_EDGE}); let w1 = max(B.z, w0 + min(${BENDW_SIDEMOST}, ${BENDW_SIDE} * abs(D)));
+  if (s >= w1) { return vec2f(0.0); }
+  let Fr = max(L, ${BENDW_RUN} * abs(D)); let q = D / Fr;
   let e = min(${BENDW_KNEE}, 0.25 * L); let eF = ${BENDW_KNEEF} * Fr;
   if (t <= -e || t >= L + Fr + eF) { return vec2f(0.0); }
-  let G = (1.0 - smoothstep(w * (1.0 - ${BENDW_EDGE}), w, s)) * B.w;
+  let G = (1.0 - smoothstep(w0, w1, s)) * B.w;
   let o = r * bendH(t, e) - (r + q) * bendH(t - L, e) + q * bendH(t - L - Fr, eF);
   return A.zw * (G * o);
 }
@@ -40819,6 +40902,7 @@ function frame(t, interval) {
   camera.pull = sword.cam[1];
   camera.bendP = powers.bends.length && bendParams(powers.bends[0], BEND_P2) ? BEND_P2 : null;
   camera.bendAim = powers._hold !== "bend";
+  camera.farAim = input.sel === SPACE && !input.sword;
   camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   {
     const a = camera.aim, wp = engine.worldPos, dr = engine.cloudDrift;
