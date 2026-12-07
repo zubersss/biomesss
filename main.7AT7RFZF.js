@@ -3208,7 +3208,8 @@ var LASTING_MOST = 4;
 var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
 var BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, rise: 2, share: 0.45, most: 8 };
-var GIANT = { under: 5, size: 3.5, top: 320, heat: 9, hold: 0.45, ring: 48, push: 1, roll: 4.5 };
+var PLAIN = { life: 0.3, top: 140 };
+var GIANT = { under: 5, size: 3.5, top: 320, life: 0.6, heat: 16, burn: 3, hold: 0.9, ring: 144, push: 3, shake: 420, flash: 2.2, roll: 12, hit: 12 };
 var VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
 var ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
 var RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 16 };
@@ -3800,8 +3801,8 @@ var Powers = class {
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  // how: none for a plain bolt; GIANT_HOW for the giant one; QUIET for one of a volley (no ring of force, nothing
-  // branched onto: two dozen of them would take every slot of the brushes)
+  // how: none for a plain bolt (the old look, PLAIN); GIANT_HOW for the giant one (the old look, GIANT); QUIET for one
+  // of a volley (the new look, BOLT; no ring of force: two dozen of them would take every slot of the brushes)
   _strike(x, z, power, look = 6, lit = 1, how = null) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
@@ -3846,23 +3847,36 @@ var Powers = class {
       bz = out.z;
     }
     const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
-    this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
-    if (giant) this._pulse(GIANT.ring / RING_SPEED2 + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push, 0, y, 0, void 0, void 0, RING_SPEED2);
+    this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, giant ? GIANT.burn * power : power, 0, y, 1);
+    if (giant) this._pulse(GIANT.ring / RING_SPEED2 + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, void 0, void 0, RING_SPEED2);
     else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, void 0, void 0, RING_SPEED2);
-    const bt = { x: bx, y, z: bz, age: 0, size: giant ? GIANT.size : 1, top: giant ? GIANT.top : BOLT.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
-    if (this.map && !quiet && (giant || rnd() < BOLT.side)) this._sides(bt, look, power, giant);
+    const bt = {
+      x: bx,
+      y,
+      z: bz,
+      age: 0,
+      nu: quiet,
+      life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life,
+      size: giant ? GIANT.size : 1,
+      top: quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top,
+      n: 0,
+      s: [0, 0, 0, 0, 0, 0, 0, 0],
+      seed: Math.floor(rnd() * 997)
+    };
+    if (this.map && quiet && rnd() < BOLT.side) this._sides(bt, look, power);
     this._bolts.push(bt);
     if (this._bolts.length > BOLT.most) this._bolts.shift();
-    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? 1.6 : 1));
-    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : void 0 });
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? GIANT.flash : 1));
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : void 0, hit: giant ? GIANT.hit : void 0 });
     for (const p of this._fogs) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);
   }
   // A bolt's branches find the tallest things round where it struck (see BOLT): up to two, apart from each other,
-  // each struck too (heat, and a strike that hurts what stands there), as its own thing in the bolt's drawing (bt.s:
-  // x, y, z, - of each, y at the top of what it struck: a crown's top).
-  _sides(bt, look, power, giant) {
-    const m = this.map, R = Math.max(12, look * BOLT.reach) * (giant ? 1.6 : 1), a0 = rnd() * 6.2832;
+  // each struck too (a strike that hurts what stands there, and heat while a brush is free: two dozen bolts of a
+  // volley would take every brush), as its own thing in the bolt's drawing (bt.s: x, y, z, - of each, y at the top
+  // of what it struck: a crown's top).
+  _sides(bt, look, power) {
+    const m = this.map, R = Math.max(12, look * BOLT.reach), a0 = rnd() * 6.2832;
     let h1 = -1e9, x1 = 0, z1 = 0, h2 = -1e9, x2 = 0, z2 = 0;
     for (let k = 0; k < 40; k++) {
       const d = 3 + Math.sqrt((k + 0.5) / 40) * (R - 3), a = a0 + k * 2.39996, px = bt.x + Math.cos(a) * d, pz = bt.z + Math.sin(a) * d;
@@ -3891,7 +3905,7 @@ var Powers = class {
       bt.s[o + 1] = gy + 9 * this._crown(px, pz);
       bt.s[o + 2] = pz;
       bt.n++;
-      this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
+      if (this.pulses.some((q) => q.t <= 0)) this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
       this.thunder.push({ x: px, z: pz, power: power * BOLT.share });
     }
   }
@@ -5575,7 +5589,7 @@ var Powers = class {
         } else if (i === LIGHTNING && !whole && R < GIANT.under) {
           this._strike(ax, az, 1, 6, 1, GIANT_HOW);
           hint = "Giant bolt";
-          this.shake = Math.max(this.shake, clamp(1 - hyp2(ax - player2.x, az - player2.z) / 140, 0, 1));
+          this.shake = Math.max(this.shake, clamp(1 - hyp2(ax - player2.x, az - player2.z) / GIANT.shake, 0, 1));
         } else if (i === LIGHTNING && !whole && R >= VOLLEY.from && R <= VOLLEY.to) {
           this._volley = { x: mx, z: mz, R, left: VOLLEY.n, wait: 0, every: VOLLEY.over / VOLLEY.n, power: 0.3 + 0.7 * f };
           this._volleyStep(0, mapSize);
@@ -5774,7 +5788,7 @@ var Powers = class {
     this._bends(dt, player2);
     this._volleyStep(dt, mapSize);
     this._orbStep(dt);
-    for (const bt of this._bolts) bt.age += dt / BOLT.life * this.timeAt(bt.x, bt.z).scale;
+    for (const bt of this._bolts) bt.age += dt / bt.life * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter((bt) => bt.age < 1);
     this.bolts.fill(0);
     this.bolts2.fill(0);
@@ -5792,6 +5806,7 @@ var Powers = class {
         X[q + 2] = bt.n;
         X[q + 3] = bt.seed;
         for (let j = 0; j < 8; j++) X[q + 4 + j] = bt.s[j];
+        X[q + 7] = bt.nu ? 1 : 0;
       }
     }
     this.flash = Math.max(0, this.flash - dt * 4);
@@ -19320,8 +19335,8 @@ fn grassPatch(p : vec2f) -> vec3f {
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
-  // (the giant's as much more as it is bigger, and further; nothing yet while its leader is coming down)
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > ${BOLT.lead.toFixed(3)} && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down)
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
   // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
   { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
     let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }
@@ -22374,6 +22389,23 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     if (b.w <= 0.0 || b.w >= 1.0) { return o; }
     let X0 = F.boltx[bi * 3u];
     let size = max(X0.x, 1.0); let seed = X0.w * 0.173 + f32(bi) * 0.031;
+    if (F.boltx[bi * 3u + 1u].w < 0.5) {
+      // the old look (as before build 937): a jagged line from a cloud straight down to where it strikes, there at
+      // once, flickering out (bright, dim, bright again, then gone); its kinks and how far its top stands off grow
+      // with how high it comes from (the giant's)
+      if (part >= 2u) { return o; }
+      let H = max(X0.y, 1.0); let sc = H / ${PLAIN.top.toFixed(1)};
+      let top = vec3f(b.x + (h1(seed) - 0.5) * 30.0 * sc, b.y + H, b.z + (h1(seed + 1.0) - 0.5) * 30.0 * sc);
+      let kink = (1.0 - k * 0.8) * 9.0 * sc;
+      let jit = vec3f(h1(seed + k * 37.0) - 0.5, 0.0, h1(seed + k * 53.0 + 9.0) - 0.5) * kink * step(0.01, k) * step(k, 0.99);
+      p = mix(top, b.xyz, k) + jit;
+      let kn = min(k + 1.0 / f32(SEG), 1.0);
+      let jn = vec3f(h1(seed + kn * 37.0) - 0.5, 0.0, h1(seed + kn * 53.0 + 9.0) - 0.5) * (1.0 - kn * 0.8) * 9.0 * sc * step(kn, 0.99);
+      tang = normalize(mix(top, b.xyz, kn) + jn - p + vec3f(0.0, -0.01, 0.0));
+      let flick = (1.0 - b.w) * (0.55 + 0.45 * step(0.5, fract(b.w * 6.0 + 0.2)));
+      if (part == 0u) { width = 0.35 * size; col = vec3f(2.4, 2.5, 3.0) * 6.0 * flick * (1.0 + 0.4 * (size - 1.0)); }
+      else { width = 3.2 * size; col = vec3f(0.55, 0.65, 1.3) * 1.6 * flick * (1.0 + 0.3 * (size - 1.0)); }
+    } else {
     let top = vec3f(b.x + (h1(seed) - 0.5) * 0.2 * X0.y, b.y + X0.y, b.z + (h1(seed + 1.0) - 0.5) * 0.2 * X0.y);
     let base = b.xyz;
     // the leader comes down (front: how far, 0..1), then the stroke (s: how far through it)
@@ -22415,6 +22447,7 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     }
     p = chan(a, e, sd, x, amp);
     tang = normalize(chan(a, e, sd, xn, amp) - p + vec3f(0.0, -0.01, 0.0));
+    }
   } else {
     // a doorway of space: a ring of light round its upright oval (its foot sunk a little into the ground), turning
     // slowly, brighter where it is linked to the other
@@ -38526,7 +38559,7 @@ var Folk = class {
         qz = e.z0 + sz * t;
       }
       const dd = hyp6(qx - c.x, qz - c.z);
-      if (e.strike && dd < 4.5 && c.slow >= 0.05) {
+      if (e.strike && dd < 0.75 * e.r && c.slow >= 0.05) {
         this._hurt(c, 0.6, true);
         if (rnd3() < 0.6) {
           if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c);
@@ -38678,7 +38711,7 @@ var Folk = class {
     }
     const th = powers2.thunder;
     for (let i = 0; i < th.length; i++) {
-      const e = this._ev(th[i].x, th[i].z, 6, 6, 1, 1);
+      const e = this._ev(th[i].x, th[i].z, th[i].hit ? th[i].hit / 0.75 : 6, 6, 1, 1);
       if (e) {
         e.strike = true;
         e.bolt = true;
@@ -39207,7 +39240,7 @@ var Folk = class {
     }
     for (let k = 0; k < this._nEv; k++) {
       const e = this._evs[k], dd = hyp6(e.x - h.x, e.z - h.z);
-      if (e.strike && dd < h.rad + 3) h.damage = Math.min(1, h.damage + 0.2);
+      if (e.strike && dd < h.rad + e.r * 0.5) h.damage = Math.min(1, h.damage + 0.2 * Math.max(1, e.r / 6));
     }
     if (a >= 0) {
       const iceH = d[a + 2];
