@@ -178,7 +178,8 @@ export const ABILITIES = [
   [{ key: '', name: 'Gather' }, { key: 'throw', name: 'Throw', on: 'send', tip: 'hold, then slide: throw it' },
     { key: 'hole', name: 'Black hole', on: 'small', tip: 'smallest size, hold: a black hole you lead' },
     { key: 'fields', name: 'Gravity field', on: 'double', tip: 'double tap and hold: gravity fields' }],
-  [{ key: '', name: 'Ice' }], [{ key: '', name: 'Storm' }], [{ key: '', name: 'Mist' }], [{ key: '', name: 'Bloom' }], [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
+  [{ key: '', name: 'Ice' }],
+  [{ key: '', name: 'Storm' }, { key: 'orb', name: 'Ball lightning', on: 'double', tip: 'double tap and hold: ball lightning' }], [{ key: '', name: 'Mist' }], [{ key: '', name: 'Bloom' }], [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
   [{ key: '', name: 'Sword' }]];
 // The entry of a power's row that a gesture reaches ('send', 'double', 'small'), and its place; -1 if none.
 export function abilityOn(power, on) { const a = ABILITIES[power]; if (!a) return -1; for (let k = 1; k < a.length; k++) if (a[k].on === on) return k; return -1; }
@@ -257,6 +258,51 @@ export const FIREOUT = { wide: 2, life: 4 };
 const LASTING_MOST = 4;
 const PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];      // brush slots for taps, strikes, rings and winds let go (slot 0 is the held power)
 const STRIKE_S = 0.2;                            // how long a lightning strike heats the ground, s
+// LIGHTNING, MORE OF IT. The owner on build 933: "make some the lightning branch out onto the highest things and by
+// its self like natural lightning before it comes down also add lightning ball that floats doesnt kill but stuns and
+// electries everything near make a giant lightning strike of its under 5 and a volley of lighting like dense if its
+// only at 100 meters though".
+// BOLT: every bolt is drawn for `life` s. Over the first `lead` of that a leader feels its way down from the cloud,
+// forking as it comes, faint; then the stroke, bright, flickering out. `side` of the bolts (every giant one) branch out
+// onto the tallest things round where they strike and strike those too: up to two, from 3 m out to `reach` times the
+// bolt's own reach (12 m at least), each standing `rise` m or more over the ground the bolt struck, each struck with
+// `share` of its power. `top`: how high over where it strikes a bolt comes from (m); `most` are drawn at once.
+export const BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, rise: 2, share: 0.45, most: 8 };
+// GIANT: a bolt tapped with the area under `under` m (the slider's very bottom): `size` times as thick and bright,
+// from `top` m up, heating `heat` m round for `hold` s, its ring of force `ring` m out at `push` (a plain bolt's is
+// 7 m at a third of its power), and the thunder rolls on for `roll` s.
+export const GIANT = { under: 5, size: 3.5, top: 320, heat: 9, hold: 0.45, ring: 48, push: 1, roll: 4.5 };
+// VOLLEY: a bolt tapped with the area from `from` to `to` m (about 100 m): `n` bolts come down over `over` s, all over
+// the area, each at the tallest thing within `look` m of where it falls.
+export const VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
+// ORB, ball lightning (the Storm's double tap, held): a ball of light `r` m across floats `hover` m over the ground
+// where it is aimed, led by the aim while the thumb is down (at up to `led` m/s); let go, it drifts on with the wind
+// (`drift` of its speed; flicked, `flick` m/s that way) and wanders for `life` s, fading over the last `tail`. It
+// kills nothing: every person and animal within `stun` m is stunned (falls, and lies twitching `stunS` s after it
+// has gone), and it crackles: an arc leaps from it every `arc` s or so to what is near (a stunned body first), and
+// its flash lights the land.
+export const ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
+// TIME MADE MORE (the owner on build 933: "make time more over powered make it so if I keep holding forward it goes
+// even faster and it shows what it would look like in the future and same for the past and actually show that even
+// after the time ability is gone wherever was the circle was at least and the future should be more doom and bombs
+// less tech").
+// RUSH: Fast forward held on keeps speeding up: as before for its first `after` s (up to 8 times the usual pace),
+// then doubling every `double` s, to `most` times. The simulation runs at most `sim` times as fast (its steps would
+// be too long to hold together beyond that), the world's one clock (the sway, the waves, the weather) at most `sky`
+// times; what lies beyond is the look: the area comes to look like what it is coming to, ever more as the thumb is
+// held on (its ERA, below: all of it `full` s in). A rewind held on goes back the same way, into the past.
+// Far enough ahead, bombs fall in the area: one every `bomb` s or so (more often further ahead), from `bombsFrom` of
+// the way on, within `bombR` m of the aim: a burst of flame, a crater, a ring of force, a boom.
+export const RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, full: 8, bombsFrom: 0.35, bomb: 0.9, bombR: 120 };
+// ERA: where time was run far ahead or far back, the land keeps the look of what it came to after the power is gone
+// (Powers.eras: x, z, radius, what (1 ahead, 2 back), how far 0..1), `most` of them (one more ends the oldest; one
+// over much the same circle is that one, taken further, or back the other way). Ahead is a war's doom: ash and soot,
+// craters, embers in the cracks, a sky of red-brown smoke. Back is the wild land before anyone: deeper green, a warm
+// golden light. A rewind held over one ahead takes it back toward now (`undo` of it a second), and fast forward one
+// back. `least`: how far it must have come to be kept.
+export const ERA = { most: 6, undo: 0.35, least: 0.05 };
+const RUSH_LABEL = [8, 16, 32, 64, 128, 256, 512].map(v => ['Fast forward ×' + v, 'Rewind ×' + v]);
+const GIANT_HOW = 'giant', QUIET = 'quiet';     // (how a bolt is struck: see _strike)
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
 const DRAWN = 40;                                // a bolt is drawn to a gather being held this near, m
 const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mist: puffs at most, one every (s) while held, how long they last (s), widest (m)
@@ -397,6 +443,19 @@ export class Powers {
     this.shake = 0;                           // how hard the ground is being shaken near the player, 0..1
     // bolts as drawn (x, y, z, age 0..1; age 0: none), and the flash of the last bolt 0..1
     this.bolts = new Float32Array(16); this.flash = 0; this._bolts = [];
+    // (bolts 4..7 as bolts; and for each of the eight, three times four: its size, how high it comes from, how many
+    // things it branches out onto, its seed | the first thing's x, y, z, - | the second's)
+    this.bolts2 = new Float32Array(16); this.boltx = new Float32Array(BOLT.most * 12);
+    this._volley = null;                      // a volley coming down (see VOLLEY)
+    // ball lightning (see ORB): where it is, how far through its life (s), its drift, whether it is led; its arc now
+    // (x, y, z, how far through 0..1); near: a body it has stunned, for the next arc (folk.js sets it). orbF: as drawn,
+    // x, y, z, how bright 0..1 | the arc's x, y, z, how bright 0..1
+    this.orb = { on: false, x: 0, y: 0, z: 0, age: 0, vx: 0, vz: 0, held: false, seed: 0, arcT: 0, ax: 0, ay: 0, az: 0, arcK: 1, near: null, nearAt: { x: 0, y: 0, z: 0 } };
+    this.orbF = new Float32Array(8);
+    // time run far ahead or back (see RUSH, ERA): the areas that keep its look; as drawn (eight: the one being held,
+    // then the kept ones, newest first: x, z, radius, what + how far (0.999 at most)); how long fast forward and the
+    // rewind have been held on (s), the last one's speed, how far it has come 0..1; the next bomb (s)
+    this.eras = []; this.eraF = new Float32Array(32); this._ffT = 0; this._rwT = 0; this._rush = 1; this._eraNow = 0; this._bombT = 0;
     this.thunder = [];                        // bolts that struck this frame (the game plays thunder for them): { x, z, power }
     // puffs of mist (x, z, radius, how thick 0..1; 0: none) and how high each has been lifted off the ground (m)
     this.fogs = new Float32Array(FOG.most * 4); this.fogRise = new Float32Array(FOG.most); this._fogs = [];
@@ -451,7 +510,10 @@ export class Powers {
     for (const p of this.pulses) { p.args[0] -= dx; p.args[1] -= dz; p.args[10] -= dx; p.args[11] -= dz; }
     this.sky.rainX -= dx; this.sky.rainZ -= dz; this.reticle.x -= dx; this.reticle.z -= dz;
     this.hole.x -= dx; this.hole.z -= dz; this.watch.x -= dx; this.watch.z -= dz;
-    for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; }
+    for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; this.bolts2[i * 4] -= dx; this.bolts2[i * 4 + 2] -= dz; }
+    for (const bt of this._bolts) { bt.s[0] -= dx; bt.s[2] -= dz; bt.s[4] -= dx; bt.s[6] -= dz; }
+    for (const e of this.eras) { e.x -= dx; e.z -= dz; }
+    { const o = this.orb; o.x -= dx; o.z -= dz; o.ax -= dx; o.az -= dz; if (o.near) o.near = null; if (this._volley) { this._volley.x -= dx; this._volley.z -= dz; } }
     for (let i = 0; i < this.fogs.length / 4; i++) { this.fogs[i * 4] -= dx; this.fogs[i * 4 + 1] -= dz; }
     this.portals[0] -= dx; this.portals[1] -= dz; this.portals[4] -= dx; this.portals[5] -= dz;
     for (const o of this._fogs) { o.px -= dx; o.pz -= dz; }
@@ -468,12 +530,12 @@ export class Powers {
   }
   reset() {
     this.b.fill(0); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
-    this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0;
+    this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0; this._volley = null; this.orb.on = false; this.orb.near = null; this.eras.length = 0; this.eraF.fill(0); this._ffT = this._rwT = 0; this._rush = 1; this._eraNow = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null; this.bends.length = 0;
-    this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
+    this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset(); this.wb.reset(); this._wbOut = null;
     this.clock.pace = 1; this.clock.look = 0;
   }
@@ -558,7 +620,7 @@ export class Powers {
       const f = areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]) * timeSide(b, o, x, z);
       if (f <= 0) continue;
       const mode = Math.round(b[o + 7]);
-      if (mode === 1) scale = Math.max(scale, 1 + s * f);
+      if (mode === 1) scale = Math.max(scale, 1 + Math.min(s, RUSH.sim - 1) * f);
       else if (mode === 2) rewind = Math.max(rewind, s * f);
       else scale *= 1 - s * f;
     }
@@ -634,15 +696,25 @@ export class Powers {
       const shown = timeShown(s, mode, b[o + 2], b[o + 11]) * f;
       if (shown > most) { most = shown; look = (mode === 3 ? 4 : mode + 1) + Math.min(0.999, shown); }
     }
+    // (an area run far ahead or back, held or kept, over a wide enough area: its sky, 5 the doom ahead, 6 the wild
+    // land back, as strongly as it has come; it wins over the plain look)
+    const E = this.eraF;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 4; if (E[o + 3] <= 0) continue;
+      const f = areaOf(hyp(x - E[o], z - E[o + 1]), E[o + 2]) * smoothstep(WIDE_CLOCK[0], WIDE_CLOCK[1], E[o + 2]), lv = (E[o + 3] % 1) * f;
+      if (lv > 0.05 && lv + 1 > most) { most = lv + 1; look = (E[o + 3] < 2 ? 5 : 6) + Math.min(0.999, lv); }
+    }
     // (a stop and a rewind over the same spot: the rewind wins, never faster backward than its own -1.5)
-    this.clock.pace = clamp(scale * (1 - rewind) - 1.5 * rewind, -1.5, 8); this.clock.look = look;
+    this.clock.pace = clamp(Math.min(scale, RUSH.sky) * (1 - rewind) - 1.5 * rewind, -1.5, RUSH.sky); this.clock.look = look;
   }
 
   // ---- lightning: a bolt strikes the tallest thing within `look` m of where it is aimed (a crown, a crest, a
   // rock). Forty spots are looked at, spread evenly over the reach (a spiral out from the aim), and a few more round
   // the best of them. Each counts by its height, a crown 9 m more, less a little for being further off (5 m off
   // costs a third of a metre, 20 m off nearly six).
-  _strike(x, z, power, look = 6, lit = 1) {
+  // how: none for a plain bolt; GIANT_HOW for the giant one; QUIET for one of a volley (no ring of force, nothing
+  // branched onto: two dozen of them would take every slot of the brushes)
+  _strike(x, z, power, look = 6, lit = 1, how = null) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -670,17 +742,157 @@ export class Powers {
     if (hole.on && hyp(hole.x - bx, hole.z - bz) < hole.reach) { bx = hole.x; bz = hole.z; }
     // one that falls in a portal strikes out of the other
     const out = this.portalPoint(bx, bz); if (out) { bx = out.x; bz = out.z; }
-    const y = this._height(bx, bz);
-    this._pulse(STRIKE_S, bx, bz, 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
-    // and a small ring of force runs out from where it struck
-    this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
-    this._bolts.push({ x: bx, y, z: bz, age: 0 });
-    if (this._bolts.length > 4) this._bolts.shift();
-    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit);      // (lit: how much of its flash reaches the eye, see _stormsStep)
-    this.thunder.push({ x: bx, z: bz, power });
+    const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
+    this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, power, 0, y, 1);
+    // and a ring of force runs out from where it struck: a small one (the giant's: a blast)
+    if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push, 0, y, 0, undefined, undefined, RING_SPEED);
+    else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
+    const bt = { x: bx, y, z: bz, age: 0, size: giant ? GIANT.size : 1, top: giant ? GIANT.top : BOLT.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
+    if (this.map && !quiet && (giant || rnd() < BOLT.side)) this._sides(bt, look, power, giant);
+    this._bolts.push(bt);
+    if (this._bolts.length > BOLT.most) this._bolts.shift();
+    this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? 1.6 : 1));      // (lit: how much of its flash reaches the eye, see _stormsStep)
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined });
     // the mist it strikes through is thinned
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);     // (a bank: by how little of it a bolt reaches)
+  }
+
+  // A bolt's branches find the tallest things round where it struck (see BOLT): up to two, apart from each other,
+  // each struck too (heat, and a strike that hurts what stands there), as its own thing in the bolt's drawing (bt.s:
+  // x, y, z, - of each, y at the top of what it struck: a crown's top).
+  _sides(bt, look, power, giant) {
+    const m = this.map, R = Math.max(12, look * BOLT.reach) * (giant ? 1.6 : 1), a0 = rnd() * 6.2832;
+    let h1 = -1e9, x1 = 0, z1 = 0, h2 = -1e9, x2 = 0, z2 = 0;
+    for (let k = 0; k < 40; k++) {
+      const d = 3 + Math.sqrt((k + 0.5) / 40) * (R - 3), a = a0 + k * 2.39996, px = bt.x + Math.cos(a) * d, pz = bt.z + Math.sin(a) * d;
+      const h = m.solidAt(px, pz) + 9 * this._crown(px, pz) - 0.04 * d;
+      if (h < bt.y + BOLT.rise) continue;
+      if (h > h1) { if (hyp(px - x1, pz - z1) > 5) { h2 = h1; x2 = x1; z2 = z1; } h1 = h; x1 = px; z1 = pz; }
+      else if (h > h2 && hyp(px - x1, pz - z1) > 5) { h2 = h; x2 = px; z2 = pz; }
+    }
+    const hits = [[h1, x1, z1], [h2, x2, z2]];
+    for (const [h, px, pz] of hits) {
+      if (h < -1e8) continue;
+      const gy = this._height(px, pz), o = bt.n * 4;
+      bt.s[o] = px; bt.s[o + 1] = gy + 9 * this._crown(px, pz); bt.s[o + 2] = pz; bt.n++;
+      this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
+      this.thunder.push({ x: px, z: pz, power: power * BOLT.share });
+    }
+  }
+  // Ball lightning (see ORB): made where it is aimed if there is none, else the one there is led toward the aim
+  _orbAt(x, z, gy, dt, held) {
+    const o = this.orb;
+    if (!o.on) { o.on = true; o.x = x; o.z = z; o.y = gy + ORB.hover; o.age = 0; o.vx = 0; o.vz = 0; o.seed = rnd() * 100; o.arcT = 0; o.arcK = 1; o.near = null; }
+    if (held) {
+      const ex = x - o.x, ez = z - o.z, d = hyp(ex, ez), mv = Math.min(d, ORB.led * dt);
+      if (d > 1e-6) { o.x += ex / d * mv; o.z += ez / d * mv; o.vx = ex / d * mv / Math.max(dt, 1e-3); o.vz = ez / d * mv / Math.max(dt, 1e-3); }
+      o.age = Math.min(o.age, ORB.life - ORB.tail - 4);     // (held, it does not near its end)
+    }
+    o.held = held;
+  }
+  // Each frame: it drifts (let go) with the wind and wanders, bobs over the ground, crackles, and fades at its end;
+  // written out for the drawing (orbF)
+  _orbStep(dt) {
+    const o = this.orb, F = this.orbF;
+    if (!o.on) { F.fill(0); return; }
+    const t = dt * this.timeAt(o.x, o.z).scale;
+    if (!o.held) {
+      o.age += t;
+      const w = this.windAt(o.x, o.z, this._w) || this._w, k = Math.min(1, t * 0.6);
+      const wx = (w[0] || 0) * ORB.drift + Math.sin(o.age * 0.7 + o.seed) * 0.8, wz = (w[1] || 0) * ORB.drift + Math.cos(o.age * 0.9 + o.seed * 1.3) * 0.8;
+      o.vx += (wx - o.vx) * k; o.vz += (wz - o.vz) * k;
+      o.x += o.vx * t; o.z += o.vz * t;
+    }
+    const want = this._height(o.x, o.z) + ORB.hover + 0.4 * Math.sin(o.age * 2.3 + o.seed);
+    o.y += (want - o.y) * Math.min(1, t * 3);
+    if (o.age >= ORB.life) { o.on = false; o.near = null; F.fill(0); return; }
+    // (an arc: to a body it has stunned, if there is one, every other time; else to the tallest of a few spots near)
+    o.arcT -= t; o.arcK += t / 0.12;
+    if (o.arcT <= 0) {
+      o.arcT = ORB.arc * (0.4 + 1.2 * rnd()); o.arcK = 0;
+      if (o.near && rnd() < 0.6) { o.ax = o.near.x; o.ay = o.near.y; o.az = o.near.z; }
+      else {
+        let best = -1e9;
+        for (let k = 0; k < 4; k++) {
+          const a = rnd() * 6.2832, d = 1.5 + rnd() * (ORB.stun * 0.6), px = o.x + Math.cos(a) * d, pz = o.z + Math.sin(a) * d;
+          const h = (this.map ? this.map.solidAt(px, pz) : 0) + 6 * this._crown(px, pz);
+          if (h > best) { best = h; o.ax = px; o.az = pz; o.ay = Math.min(h, o.y + 4); }
+        }
+      }
+    }
+    const fade = clamp((ORB.life - o.age) / ORB.tail, 0, 1) * clamp(o.age / 0.25 + 0.3, 0, 1);
+    o.near = null;
+    F[0] = o.x; F[1] = o.y; F[2] = o.z; F[3] = Math.max(fade, 0.001);
+    F[4] = o.ax; F[5] = o.ay; F[6] = o.az; F[7] = o.arcK < 1 ? (1 - o.arcK) * fade : 0;
+  }
+  // Fast forward or a rewind held on (see RUSH, ERA): how far the area has come (heldS: how long it has been held on;
+  // s: the brush's strength, the speed less one), named under the aim with its speed; the kept areas of the other
+  // way under it are taken back toward now; far enough ahead, bombs fall.
+  _eraHeld(x, z, R, mode, heldS, s, dt) {
+    const ahead = mode === 1, lv = smoothstep(RUSH.after * 0.5, RUSH.full, heldS);
+    this._eraNow = lv; this._rush = ahead ? 1 + s : 1 + 7 * Math.max(0, heldS - RUSH.after);
+    const sp = Math.min(RUSH.most, ahead ? 1 + s : 8 * Math.pow(2, Math.max(0, heldS - RUSH.after) / RUSH.double));
+    if (heldS > RUSH.after) this.form = RUSH_LABEL[clamp(Math.round(Math.log2(Math.max(sp, 8))) - 3, 0, 6)][ahead ? 0 : 1];
+    for (const e of this.eras) {
+      if (e.what === mode) continue;
+      const f = areaOf(hyp(e.x - x, e.z - z), Math.max(R, e.r));
+      if (f > 0) e.level -= dt * ERA.undo * f;
+    }
+    for (let k = this.eras.length - 1; k >= 0; k--) if (this.eras[k].level <= 0) this.eras.splice(k, 1);
+    if (ahead && lv >= RUSH.bombsFrom) {
+      this._bombT -= dt;
+      if (this._bombT <= 0) {
+        const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * Math.min(R, RUSH.bombR);
+        this._bomb(x + Math.cos(a) * d, z + Math.sin(a) * d);
+        this._bombT = RUSH.bomb * (0.4 + 1.2 * rnd()) * (1.6 - lv);
+      }
+    }
+  }
+  // A bomb of the doom ahead: a burst of flame, a crater pressed in, a ring of force, a boom
+  _bomb(x, z) {
+    const y = this._height(x, z);
+    this._pulse(0.5, x, z, 7, 2, 0, 0, 9000, 0, y, 1);
+    this._pulse(0.4, x, z, 5, 4, 0, 0, 5.5, 1, y, 0);
+    this._pulse(30 / RING_SPEED + 0.25, x, z, 30, 15, 0, 0, 0.6, 0, y, 0, undefined, undefined, RING_SPEED);
+    this.flash = Math.max(this.flash, 0.35);
+    this.thunder.push({ x, z, power: 0.8, roll: 1.6 });
+  }
+  // The area keeps the look of what it came to (see ERA)
+  _keepEra(x, z, r, what, level) {
+    for (const e of this.eras) {
+      if (hyp(e.x - x, e.z - z) < 0.5 * Math.max(e.r, r) && r < 2 * e.r && e.r < 2 * r) {
+        if (e.what === what) e.level = Math.max(e.level, level);
+        else { e.level -= level; if (e.level < 0) { e.what = what; e.level = -e.level; } }
+        e.x = x; e.z = z; e.r = r;
+        if (e.level < ERA.least) this.eras.splice(this.eras.indexOf(e), 1);
+        return;
+      }
+    }
+    if (this.eras.length >= ERA.most) this.eras.shift();
+    this.eras.push({ x, z, r, what, level });
+  }
+  // As drawn: the one being held first, then the kept ones, newest first
+  _erasOut() {
+    const F = this.eraF; F.fill(0); let n = 0;
+    const b = this.b;
+    if (this.active === TIME && this._eraNow > 0.001 && b[3] === 16 && b[6] > 0) {
+      const what = Math.round(b[7]) === 2 ? 2 : 1;
+      F[0] = b[0]; F[1] = b[1]; F[2] = b[2]; F[3] = what + Math.min(0.999, this._eraNow); n = 1;
+    }
+    for (let k = this.eras.length - 1; k >= 0 && n < 8; k--, n++) { const e = this.eras[k], o = n * 4; F[o] = e.x; F[o + 1] = e.z; F[o + 2] = e.r; F[o + 3] = e.what + Math.min(0.999, Math.max(e.level, 0.001)); }
+  }
+  // A volley coming down (see VOLLEY): its next bolts, at random over its area
+  _volleyStep(dt, mapSize) {
+    const v = this._volley; if (!v) return;
+    v.wait -= dt;
+    while (v.wait <= 0 && v.left > 0) {
+      const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * v.R;
+      const px = clamp(v.x + Math.cos(a) * d, 8, mapSize - 8), pz = clamp(v.z + Math.sin(a) * d, 8, mapSize - 8);
+      this._strike(px, pz, v.power * (0.7 + 0.3 * rnd()), VOLLEY.look, 1, QUIET);
+      v.left--; v.wait += v.every * (0.3 + 1.4 * rnd());
+    }
+    if (v.left <= 0) this._volley = null;
   }
 
   // ---- storms
@@ -1463,6 +1675,8 @@ export class Powers {
       // (the first tap of a double tap is taken back: what it began is ended, so that a double tap for fire out
       // does not light a flame first, nor one for a gravity field slam the ground)
       if (dbl > 0) for (const p of this.pulses) if (p.t > 0 && p.no > this._tapNo && p.no <= this._tapEnd) { p.t = 0; p.tag = ''; this._clear(p.slot); }
+      if (dbl > 0) this._volley = null;
+      this._ffT = this._rwT = 0; this._eraNow = 0; this._rush = 1; this._bombT = RUSH.bomb;
       this._holed = false; this._ball = null; this._wbOut = null; this._dirSeen = false; this._sending = false; this._sendCh = 0;
     }
     // (held still for SEND_MS and then slid: the 'send' ability takes over from the power's own self, with the
@@ -1641,6 +1855,10 @@ export class Powers {
           const Rf = Math.max(Math.min(R, 3), R * (FREEZE_SPREAD.least + (1 - FREEZE_SPREAD.least) * (1 - (1 - go) * (1 - go))));
           this.form = go < 1 ? 'Freeze: spreading' : 'Freeze'; this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow, ch, mx, mz, ay, iceTall(R) * tall);
         }
+      } else if (i === LIGHTNING && able === 'orb') {
+        // Ball lightning (see ORB): there at the aim, led by it while held
+        this._clear(0); this.form = this.orb.on && hyp(this.orb.x - mx, this.orb.z - mz) > 3 ? 'Ball lightning: led' : 'Ball lightning';
+        this._orbAt(mx, mz, ay, dt, true); ringR = ORB.stun;
       } else if (i === LIGHTNING) {
         this._clear(0);
         if (hasDir) {
@@ -1717,12 +1935,14 @@ export class Powers {
         // a bubble of changed time over the area. Held still it runs slow (at full strength a twentieth of the
         // usual pace); slid toward the eye it runs backward (the area is drawn back to how it was); slid any other
         // way it runs fast (up to eight times)
+        // (held on, fast forward and the rewind go further: see RUSH)
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         let mode, s;
-        if (back) { this.form = 'Rewind'; mode = 2; s = 0.2 + 0.8 * ch; }
-        else if (hasDir) { this.form = 'Fast forward'; mode = 1; s = 7 * ch; }
-        else { this.form = 'Slow time'; mode = 0; s = 0.45 + 0.5 * ch; }
+        if (back) { this.form = 'Rewind'; mode = 2; s = 0.2 + 0.8 * ch; this._rwT += dt; this._ffT = 0; }
+        else if (hasDir) { this.form = 'Fast forward'; mode = 1; this._ffT += dt; this._rwT = 0; s = Math.min(RUSH.most, (1 + 7 * ch) * Math.pow(2, Math.max(0, this._ffT - RUSH.after) / RUSH.double)) - 1; }
+        else { this.form = 'Slow time'; mode = 0; s = 0.45 + 0.5 * ch; this._ffT = this._rwT = 0; }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
+        if (mode > 0) this._eraHeld(mx, mz, R, mode, mode === 1 ? this._ffT : this._rwT, s, dt);
       } else if (i === SPACE && this._hold === 'bendDone') {
         // (come out at the far end of the bend while still holding: it is gone, and no other is made until let go)
         this._clear(0); this.form = 'Through';
@@ -1817,6 +2037,20 @@ export class Powers {
         }
         // (wide, a cold snap of a couple of seconds: water skins over, the land frosts, a flurry of snow)
         else if (i === ICE) { this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R)); hint = beyond(R) ? 'Cold snap' : 'Ice burst'; }
+        else if (i === LIGHTNING && able === 'orb') {
+          // a ball there at once, drifting off (flicked: that way)
+          this.orb.on = false; this._orbAt(mx, mz, ay, 0, false); if (hasDir) { this.orb.vx = dx * ORB.flick; this.orb.vz = dz * ORB.flick; } hint = 'Ball lightning';
+        }
+        else if (i === LIGHTNING && !whole && R < GIANT.under) {
+          // the giant bolt (see GIANT): the ground shakes for a hundred metres round
+          this._strike(ax, az, 1, 6, 1, GIANT_HOW); hint = 'Giant bolt';
+          this.shake = Math.max(this.shake, clamp(1 - hyp(ax - player.x, az - player.z) / 140, 0, 1));
+        }
+        else if (i === LIGHTNING && !whole && R >= VOLLEY.from && R <= VOLLEY.to) {
+          // a volley (see VOLLEY): the first of it at once
+          this._volley = { x: mx, z: mz, R, left: VOLLEY.n, wait: 0, every: VOLLEY.over / VOLLEY.n, power: 0.3 + 0.7 * f };
+          this._volleyStep(0, mapSize); hint = 'Volley';
+        }
         else if (i === LIGHTNING) { this._strike(ax, az, 0.3 + 0.7 * f, Math.max(8, Math.min(R, 25))); hint = 'Bolt'; }
         else if (i === MIST && R > LIMIT) {
           // over a wide area: a fog that comes within a second and is gone again in ten (flicked: it drifts that way)
@@ -1845,6 +2079,9 @@ export class Powers {
         this._ball = null;
       } else if (able === 'out') {
         this._out(mx, mz, R * FIREOUT.wide, ay);
+      } else if (able === 'orb') {
+        // let go, the ball drifts on by itself (slid as it is let go: off that way)
+        const o = this.orb; if (o.on) { o.held = false; if (hasDir) { o.vx = dx * ORB.flick; o.vz = dz * ORB.flick; } }
       } else if (able === 'tornado') {
         // a tornado let go where it stands lives on there as it was spun up, and wanders with the wind
         if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0);
@@ -1867,11 +2104,17 @@ export class Powers {
       } else if (i === WATER && this.form === 'Rain' && this.charge > 0.15) {
         // a rain let go does not stop dead: it eases off over three seconds
         this._pulse(3.0, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
-      } else if (i === TIME && (this.form === 'Slow time' || this.form === 'Fast forward')) {
+      } else if (i === TIME && this._eraNow >= ERA.least && (this.form.startsWith('Fast forward') || this.form.startsWith('Rewind'))) {
+        // run far ahead or back: the area keeps the look of what it came to (see ERA), and comes back to the usual pace
+        // over a second, or eases off its rewind
+        const ahead = this.form.startsWith('Fast'); this._keepEra(mx, mz, R, ahead ? 1 : 2, this._eraNow);
+        if (ahead) this._pulse(1.0, mx, mz, R, 16, 0, 0, 7 * this.charge, 1, ay, 0.25 + 0.75 * this.charge);
+        else this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
+      } else if (i === TIME && (this.form === 'Slow time' || this.form.startsWith('Fast forward'))) {
         // slow or fast time let go comes back to the usual pace over a second
-        const slow = this.form === 'Slow time', s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;
+        const slow = this.form === 'Slow time', s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;     // (from as fast as at first)
         if (s > 0.02) this._pulse(1.0, mx, mz, R, 16, 0, 0, s, slow ? 0 : 1, ay, 0.25 + 0.75 * this.charge);
-      } else if (i === TIME && this.form === 'Rewind') {
+      } else if (i === TIME && this.form.startsWith('Rewind')) {
         // a rewind let go eases off over half a second (over a wide area its look would otherwise be gone at a blow)
         this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       }
@@ -1964,9 +2207,21 @@ export class Powers {
     // where time is slow); the mist drifts and thins away
     this._portals(dt);
     this._bends(dt, player);
-    for (const bt of this._bolts) bt.age += dt / 0.3 * this.timeAt(bt.x, bt.z).scale;
+    this._volleyStep(dt, mapSize);
+    this._orbStep(dt);
+    if (this.active !== TIME || !c.down) this._eraNow = 0;
+    this._erasOut();
+    for (const bt of this._bolts) bt.age += dt / BOLT.life * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter(bt => bt.age < 1);
-    this.bolts.fill(0); this._bolts.forEach((bt, k) => this.bolts.set([bt.x, bt.y, bt.z, Math.max(bt.age, 0.001)], k * 4));
+    // (the newest first: the first four light the land and the clouds)
+    this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0);
+    { const L = this._bolts, X = this.boltx;
+      for (let k = 0; k < L.length; k++) {
+        const bt = L[L.length - 1 - k], to = k < 4 ? this.bolts : this.bolts2, o = (k & 3) * 4, q = k * 12;
+        to[o] = bt.x; to[o + 1] = bt.y; to[o + 2] = bt.z; to[o + 3] = Math.max(bt.age, 0.001);
+        X[q] = bt.size; X[q + 1] = bt.top; X[q + 2] = bt.n; X[q + 3] = bt.seed;
+        for (let j = 0; j < 8; j++) X[q + 4 + j] = bt.s[j];
+      } }
     this.flash = Math.max(0, this.flash - dt * 4);
     this._mist(dt);
     this._clock(player.x, player.z);

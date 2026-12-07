@@ -415,16 +415,16 @@ letGo();
 { const p = pulses().find(b => b.kind === 16); check('... let go, it comes back to the usual pace over a second', p && p.mode === 0 && p.s > 0.9, pulses());
   idle(24); const q = pulses().find(b => b.kind === 16); check('... (fading: the pace nearly back)', q && q.s < 0.5 && P.timeAt(500, 470).scale > 0.5, q);
   idle(8); check('... (gone)', !pulses().some(b => b.kind === 16), pulses()); }
-press(TIME, M14, [1, 0]); keep(1500);
-{ const b = B(0); check('time sent sideways: fast forward, up to eight times the pace, and no arrow on the ground', P.form === 'Fast forward' && b.kind === 16 && b.mode === 1 && b.s > 6.9 && near(P.timeAt(500, 470).scale, 1 + b.s, 0.01) && P.reticle.arrow === 0, { b, reticle: P.reticle }); }
+press(TIME, M14, [1, 0]); keep(1000);
+{ const b = B(0); check('time sent sideways: fast forward, up to eight times the pace (its first second), and no arrow on the ground', P.form === 'Fast forward' && b.kind === 16 && b.mode === 1 && b.s > 6.9 && near(P.timeAt(500, 470).scale, 1 + b.s, 0.01) && P.reticle.arrow === 0, { b, reticle: P.reticle }); }
 letGo(); check('... let go, it eases back too', pulses().some(b => b.kind === 16 && b.mode === 1), pulses()); idle(40);
-r = hold(TIME, M14, 1500, [0, 1], 0.5); check('time sent away, half way: fast forward at four and a half times the pace', r.form === 'Fast forward' && r.b.mode === 1 && near(r.b.s, 3.5, 0.05), r);
+r = hold(TIME, M14, 1000, [0, 1], 0.5); check('time sent away, half way: fast forward at four and a half times the pace', r.form === 'Fast forward' && r.b.mode === 1 && near(r.b.s, 3.5, 0.05), r);
 idle(40);
 press(TIME, M14, [0, -1], 0.5); keep(1500);
-{ const b = B(0), t = P.timeAt(500, 470); check('time slid toward the eye: rewind, drawn back with 0.2 + 0.8 x how far it slid', P.form === 'Rewind' && b.kind === 16 && b.mode === 2 && near(b.s, 0.6, 0.01) && near(t.rewind, b.s, 0.001) && t.scale === 1, { b, t }); }
+{ const b = B(0), t = P.timeAt(500, 470); check('time slid toward the eye: rewind, drawn back with 0.2 + 0.8 x how far it slid', P.form.startsWith('Rewind') && b.kind === 16 && b.mode === 2 && near(b.s, 0.6, 0.01) && near(t.rewind, b.s, 0.001) && t.scale === 1, { b, t }); }
 letGo(); check('... let go, it eases off over half a second (no pop over a wide area), and nothing lingers after', pulses().some(b => b.kind === 16 && b.mode === 2), pulses());
 idle(24); check('... (gone)', !pulses().some(b => b.kind === 16), pulses());
-r = hold(TIME, M14, 1500, [1, -0.5]); check('slid down but more sideways: fast forward, not rewind', r.form === 'Fast forward', r);
+r = hold(TIME, M14, 1500, [1, -0.5]); check('slid down but more sideways: fast forward, not rewind', r.form.startsWith('Fast forward'), r);
 idle(40);
 { const h = tap(TIME), s = pulses().find(b => b.kind === 16), R = radiusOf(M14, TIME);
 // (timeAt hands back one object it rewrites on every call: copy what is kept)
@@ -684,7 +684,7 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   { const b = B(0), far = P.timeAt(3000, 3000); check('time held over the whole map: slow time everywhere, the world\'s clock slowed with it, the hint says so', P.form === 'Slow time' && b.kind === 16 && b.r >= 1e5 && near(far.scale, 1 - b.s, 0.01) && near(P.clock.pace, 1 - b.s, 0.02) && /whole map/.test(P.hint || ''), { b, far, clock: P.clock, hint: P.hint }); }
   letGo(); idle(60);
   press(TIME, 1.0, [0, -1]); keep(1500);
-  { const b = B(0); check('time turned back over the whole map: the clock runs backward', P.form === 'Rewind' && b.mode === 2 && P.clock.pace < 0 && P.timeAt(10, 10).rewind > 0.5, { b, clock: P.clock }); }
+  { const b = B(0); check('time turned back over the whole map: the clock runs backward', P.form.startsWith('Rewind') && b.mode === 2 && P.clock.pace < 0 && P.timeAt(10, 10).rewind > 0.5, { b, clock: P.clock }); }
   letGo(); idle(60);
   check('... let go, the world clock is back at the usual pace', near(P.clock.pace, 1, 0.01), P.clock);
   const h = tap(TIME, 1.0); idle(150);
@@ -711,6 +711,86 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   check('a time brush with a direction acts only on its side (timeSide)', timeSide(hb, 0, 150, 100) === 1 && timeSide(hb, 0, 50, 100) === 0 && timeSide(new Float32Array(12), 0, 5, 5) === 1, [timeSide(hb, 0, 150, 100), timeSide(hb, 0, 50, 100)]);
   P.reset(); brushes.fill(0); brushes.set(hb, 0); const tA = { ...P.timeAt(400, 100) }, tB = { ...P.timeAt(-200, 100) };     // (timeAt hands back one reused object: copied at once)
   check('... and Powers.timeAt follows the side: stopped beyond, running behind', tA.scale < 0.05 && tB.scale === 1, [tA, tB]); brushes.fill(0); P.reset(); }
+
+// ---- lightning, more (the owner on build 933: "make some the lightning branch out onto the highest things ... add
+// lightning ball that floats doesnt kill but stuns ... a giant lightning strike of its under 5 and a volley of lighting
+// like dense if its only at 100 meters")
+{ const { BOLT, GIANT, VOLLEY, ORB } = await import('../../src/game/powers.js');
+  P.setMap(flat); P.windAt = () => [0, 0]; at(500, 470); soil.fill(0);
+  // 1. branches onto the tallest things: tree crowns every 9 m round where it strikes
+  for (let j = 145; j <= 170; j += 3) for (let i = 155; i <= 180; i += 3) soil[(j * 1024 + i) * 4 + 3] = 1;
+  let some = 0, onTrees = true, within = true, apart = true, last = true, extra = true;
+  for (let k = 0; k < 60; k++) {
+    P.reset(); P._strike(500, 470, 1, 20); const th = P.thunder.slice(); idle(1); const heats = pulses().filter(b => b.kind === 6).length;
+    const X = P.boltx, n = X[2], bx = P.bolts[0], bz = P.bolts[2];
+    if (n > 0) some++;
+    if (th.length !== n + 1 || heats !== n + 1) extra = false;
+    if (Math.abs(th[th.length - 1].x - bx) > 1e-3 || Math.abs(th[th.length - 1].z - bz) > 1e-3) last = false;
+    for (let q = 0; q < n; q++) { const sx = X[4 + q * 4], sy = X[5 + q * 4], sz = X[6 + q * 4]; if (sy < 8.9) onTrees = false; if (Math.hypot(sx - bx, sz - bz) > Math.max(12, 20 * BOLT.reach) + 0.01) within = false; }
+    if (n === 2 && Math.hypot(X[4] - X[8], X[6] - X[10]) <= 5) apart = false;
+  }
+  check('a bolt branches out onto the tallest things round it about ' + BOLT.side + ' of the time: up to two tree tops (apart), each struck too, the bolt\'s own strike told last',
+    some > 60 * BOLT.side * 0.6 && some < 60 * Math.min(1, BOLT.side * 1.4) && onTrees && within && apart && last && extra, { some, onTrees, within, apart, last, extra });
+  soil.fill(0); P.reset(); P._strike(500, 470, 1, 20); idle(1);
+  check('... on flat open ground there is nothing to branch onto', P.boltx[2] === 0 && P.thunder.length === 0, Array.from(P.boltx.slice(0, 4)));
+  // 2. the giant bolt
+  P.reset(); const hg = tap(LIGHTNING, 0), ring = pulses().find(b => b.kind === 15), heat = pulses().find(b => b.kind === 6);
+  check('tapped at the smallest size (4 m, under ' + GIANT.under + ' m): the giant bolt, thick, from high up, a blast of force ' + GIANT.ring + ' m out, a long roll of thunder',
+    hg === 'Giant bolt' && P.boltx[0] === GIANT.size && P.boltx[1] === GIANT.top && ring && ring.r === GIANT.ring && near(ring.s, GIANT.push, 1e-6) && heat && heat.r === GIANT.heat && P.thunder.some(t => t.roll === GIANT.roll) && P.flash >= 1, { hg, ring, heat, x: Array.from(P.boltx.slice(0, 4)) });
+  // 3. the volley
+  P.reset(); const A100 = areaFor(100, LIGHTNING), hv = tap(LIGHTNING, A100);
+  let total = P.thunder.length, most = 0, far = 0, rings = 0; const all = [...P.thunder];
+  for (let f = 0; f < 75; f++) {
+    step(); total += P.thunder.length; all.push(...P.thunder);
+    let drawn = 0; for (let q = 0; q < 4; q++) { if (P.bolts[q * 4 + 3] > 0) drawn++; if (P.bolts2[q * 4 + 3] > 0) drawn++; }
+    most = Math.max(most, drawn); if (pulses().some(b => b.kind === 15)) rings++;
+  }
+  for (const t of all) far = Math.max(far, Math.hypot(t.x - 500, t.z - 470));
+  check('tapped at 100 m: a volley, ' + VOLLEY.n + ' bolts over ' + VOLLEY.over + ' s all over the area, up to eight drawn at once, no rings of force',
+    hv === 'Volley' && total === VOLLEY.n && far <= 100 + VOLLEY.look + 0.01 && far > 50 && most > 4 && most <= 8 && rings === 0, { hv, total, far, most, rings });
+  P.reset(); const h14 = tap(LIGHTNING, M14), h300 = (P.reset(), tap(LIGHTNING, areaFor(300, LIGHTNING)));
+  check('... at 14 m and at 300 m a tap is still one bolt', h14 === 'Bolt' && h300 === 'Bolt', { h14, h300 });
+  // 4. ball lightning
+  P.reset(); at(500, 470); tap(LIGHTNING, M14); press(LIGHTNING, M14); keep(600);
+  const o = P.orb, y0 = o.y;
+  check('the storm double tapped and held: ball lightning floats at the aim, ' + ORB.hover + ' m up, and is drawn', P.ability === 'orb' && o.on && o.held && P.form === 'Ball lightning' && near(o.x, 500, 0.01) && y0 > ORB.hover - 0.6 && y0 < ORB.hover + 1.6 && P.orbF[3] > 0, { ab: P.ability, form: P.form, o: { ...o } });
+  at(530, 470); keep(1000);
+  check('... led by the aim, at up to ' + ORB.led + ' m/s', o.x > 500 + ORB.led * 0.8 && o.x <= 500 + ORB.led * 1.05 && P.form === 'Ball lightning: led', { x: o.x, form: P.form });
+  letGo(); P.windAt = () => [5, 0]; const x1 = o.x; let arcs = 0;
+  for (let f = 0; f < 90; f++) { step(); if (P.orbF[7] > 0) arcs++; }
+  check('... let go, it drifts with the wind and crackles (arcs leap from it)', !o.held && o.on && o.x > x1 + 1 && arcs > 10, { x1, x: o.x, arcs });
+  idle(ORB.life * 30 + 10);
+  check('... and is gone after ' + ORB.life + ' s', !o.on && P.orbF.every(v => v === 0), { on: o.on, age: o.age });
+  P.reset(); tap(LIGHTNING, M14); const hq = tap(LIGHTNING, M14);
+  check('... double tapped and let go at once: a ball there at once, drifting off', hq === 'Ball lightning' && P.orb.on && !P.orb.held, { hq, on: P.orb.on });
+  P.reset(); P.windAt = () => [0, 0]; }
+
+// ---- time made more (the owner on build 933: "if I keep holding forward it goes even faster and it shows what it
+// would look like in the future and same for the past and actually show that even after the time ability is gone
+// wherever was the circle was ... the future should be more doom and bombs")
+{ const { RUSH, ERA } = await import('../../src/game/powers.js');
+  P.setMap(flat); P.reset(); at(500, 470);
+  const A50 = WHOLE * Math.log(50 / 4) / Math.log(1500 / 4);
+  press(TIME, A50, [1, 0]); keep(1000); const s1 = B(0).s;
+  let bombs = 0, fires = 0, s5 = 0, lv5 = 0;
+  for (let t = 0; t < 8000; t += 33.3) { input.cast.heldMs += 33.3; step(); bombs += P.thunder.length; if (pulses().some(b => b.kind === 2)) fires++; if (Math.abs(t - 4000) < 17) { s5 = B(0).s; lv5 = P.eraF[3] % 1; } }
+  const b = B(0), live = Array.from(P.eraF.slice(0, 4));
+  check('fast forward held on keeps speeding up: 8 times at first, then doubling, to ' + RUSH.most + ' times (the simulation itself at most ' + RUSH.sim + ')',
+    s1 < 8 && s5 > 30 && b.s + 1 === RUSH.most && P.form === 'Fast forward ×512' && near(P.timeAt(500, 470).scale, RUSH.sim, 1e-6), { s1, s5, s: b.s, form: P.form });
+  check('... the area comes to look like the future, ever more (shown as it is held)', live[0] === 500 && live[2] > 49 && Math.floor(live[3]) === 1 && live[3] % 1 > 0.99 && lv5 > 0.3 && lv5 < 0.8, { live, lv5 });
+  check('... and far enough ahead bombs fall in it: flame, booms', bombs >= 4 && fires >= 4, { bombs, fires });
+  letGo(); idle(60);
+  const e = P.eras[0], kept = Array.from(P.eraF.slice(0, 4));
+  check('let go, the area keeps the future\'s look where the circle was (and time runs as usual again)', P.eras.length === 1 && e.what === 1 && e.level > 0.99 && near(e.r, 50, 0.5) && kept[0] === 500 && Math.floor(kept[3]) === 1 && !pulses().some(b => b.kind === 16), { eras: P.eras, kept });
+  idle(30 * 60); check('... still there a minute on', P.eras.length === 1 && P.eraF[3] > 1.9, Array.from(P.eraF.slice(0, 4)));
+  press(TIME, A50, [0, -1]); keep(2000); const undone = P.eras.length ? P.eras[0].level : 0;
+  check('a rewind held over it takes it back toward now', undone < 0.8 && undone > 0, { undone });
+  keep(6000); letGo(); idle(30);
+  check('... and held on, past now into the past: the area keeps the past\'s look', P.eras.length === 1 && P.eras[0].what === 2 && P.eras[0].level > 0.3 && Math.floor(P.eraF[3]) === 2, { eras: P.eras });
+  P.reset(); check('reset clears what was kept', P.eras.length === 0 && P.eraF.every(v => v === 0), P.eras.length);
+  P.reset(); press(TIME, A50, [1, 0]); keep(600); letGo(); idle(5);
+  check('a short fast forward keeps nothing', P.eras.length === 0, P.eras);
+  P.reset(); }
 
 console.log('sizes along the slider:', [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1].map(a => a + ': ' + sizeLabel(a)).join('  '));
 console.log(ok ? 'all passed' : 'SOME FAILED');

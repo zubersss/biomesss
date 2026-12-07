@@ -84,6 +84,9 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
   let hurt = clamp(v.fx2.x, 0.0, 1.0);
   glow += hurt * vec3f(2.2, 0.22, 0.14);
   a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
+  // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
+  let zap = clamp(-v.fx2.x, 0.0, 1.0);
+  glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
   return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
 }
 `;
@@ -398,7 +401,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   o.world = wpos; o.nrm = wn; o.loc = select(p0, q, part == 7 || part == 17);
   o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
   o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
-  o.fx2 = vec4f(clamp(i2.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.fx2 = vec4f(clamp(i2.z, -1.0, 1.0), gloss, seed, f32(part));
   o.dress = vec4f(f32(pat), f32(face), far, f32(biome));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
@@ -446,6 +449,9 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   let hurt = clamp(v.fx2.x, 0.0, 1.0);
   glow += hurt * vec3f(2.2, 0.22, 0.14);
   a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
+  // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
+  let zap = clamp(-v.fx2.x, 0.0, 1.0);
+  glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
   return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
 }
 `;
@@ -895,7 +901,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
   // (a big cat's rosettes are drawn in the fragment: told by its gloss put 10 lower, near enough to make them out)
   let spots = mark == 9 && dist < 160.0 && part != 5 && part != 6;
-  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss - select(0.0, 10.0, spots), seed, f32(part));
+  o.fx2 = vec4f(clamp(c4.z, -1.0, 1.0), gloss - select(0.0, 10.0, spots), seed, f32(part));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
@@ -1088,7 +1094,7 @@ ${CREATURE_OUT}
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA; o.colB = cB; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
-  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  o.fx2 = vec4f(clamp(c4.z, -1.0, 1.0), gloss, seed, f32(part));
   o.lu = vec2f(landLit(wpos), 0.6);
   return o;
 }

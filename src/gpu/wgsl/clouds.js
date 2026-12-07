@@ -657,7 +657,7 @@ fn cbBump(k : Cb, p : vec3f, foot : f32, hn : f32) -> f32 {
   let s1 = 1.5 * k.Rt; let s2 = 0.55 * k.Rt;
   let n1 = textureSampleLevel(tShape, sRep, c / s1, log2(max(foot * 64.0 / s1, 1.0))).r;
   let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), log2(max(foot * 32.0 / s2, 1.0))).r;
-  return ((n1 - 0.5) * 1.1 + 0.45 * (n2 - 0.5)) * (1.0 - 0.65 * cbAnvil(hn));
+  return ((n1 - 0.5) * 1.15 + 0.22 * (n2 - 0.5)) * (1.0 - 0.45 * cbAnvil(hn));
 }
 // (how far toward the sun from q, sideways, to the rim of a round column of radius Rw whose middle is q0: xz metres)
 fn cbChord(q : vec2f, q0 : vec2f, Rw : f32, sh : vec2f) -> f32 {
@@ -698,11 +698,11 @@ fn cbMarch(r : ptr<function, Ray>, k : Cb, tIn : f32, jit : f32, maxd : f32) {
       // (a bulge's own shade: the cloud a little way toward the sun of it, when the spot is near the skin)
       var own = 0.0;
       if (si < CB_SKIN) {
-        let ps = p + sd * (0.12 * k.Rt);
+        let ps = p + sd * (0.1 * k.Rt);
         let hs = (ps.y - R.vol2.z) / k.H;
-        own = cbCloud(cbInside(ps.xz - k.c, hs, k.H, k.Rt, k.wd), cbBump(k, ps, tt * (*r).pix, hs)) * 0.12 * k.Rt;
+        own = cbCloud(cbInside(ps.xz - k.c, hs, k.H, k.Rt, k.wd), cbBump(k, ps, tt * (*r).pix, hs)) * 0.05 * k.Rt;
       }
-      let odS = min((min(side, up / sy) * 0.6 + own) * sL, OD_MAX) + 4.0 * heavy;
+      let odS = min((min(side, up / sy) * 0.5 + own) * sL, OD_MAX) + 2.5 * heavy;
       let odK = min(up * sL, OD_MAX) + 6.0 * heavy;
       skyOpen = 0.85 * (1.0 - smoothstep(0.0, 0.25, si + 0.28 * bump));
       heavyK = heavy;
@@ -713,7 +713,7 @@ fn cbMarch(r : ptr<function, Ray>, k : Cb, tIn : f32, jit : f32, maxd : f32) {
       skinOn = 0.0; heavyK = 0.0;
     }
     t += ds;
-    ds = min(ds * 1.3, 0.25 * k.Rt);
+    ds = min(ds * 1.25, 0.08 * k.Rt);
   }
 }
 // The thunderclouds a ray meets, where each one's skin may begin along it (1e9: none, or already drawn): each is

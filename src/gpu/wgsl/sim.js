@@ -1,4 +1,4 @@
-import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
+import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH } from '../../game/powers.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -320,7 +320,7 @@ fn timeAt(q : vec2f) -> vec2f {
     let f = areaOf(distance(q, b.p.xy), b.p.z) * select(1.0, step(0.0, dot(q - b.p.xy, b.d.xy)), dot(b.d.xy, b.d.xy) > 0.0);
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
-    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + b.d.z * f); }                 // hurried
+    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + min(b.d.z, ${RUSH.sim - 1}.0) * f); }   // hurried (held on, further than the steps can follow: powers.js RUSH)
     else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
   }
   return o;

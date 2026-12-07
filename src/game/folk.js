@@ -63,7 +63,7 @@ import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN, F_WHEAT, F_GREEN, F_PLOUGH, F_OASIS } from './villages.js';
 import { planErrand, ALT, REACH } from './errands.js';
-import { FIRE, WATER, GRAVITY, ICE, BANK, gatherReach } from './powers.js';
+import { FIRE, WATER, GRAVITY, ICE, BANK, ORB, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
 const BM = [0, 0];                    // (a move through the Space power's bends: one array, rewritten)
@@ -944,7 +944,7 @@ export class Folk {
     const c = { kind, K, x, y, z, vx: 0, vy: 0, vz: 0, yaw: rnd() * 6.283, phase: rnd() * 6.283, speed: 0, seed: rnd(), scale: kind === CHILD ? 0.65 : 0.9 + rnd() * 0.22,
       village: o.village || null, herd: o.herd || null, stock: !!o.stock, brave: !!o.brave,
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
-      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, hurt: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
+      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
       qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
@@ -1114,6 +1114,7 @@ export class Folk {
     // ---- the player near it (what it makes of the powers: _react, before this)
     this._nearPlayer(c, player);
     this._touch(c, player);
+    this._zap(c, powers, dt);
     // ---- thrown, knocked down, flattened
     const frozenHard = c.frozen > 0.6;
     if (!K.bird) {
@@ -1216,6 +1217,20 @@ export class Folk {
   // the player gives it that much of their speed again, less as it is heavier (its heft: the wind that knocks it
   // down, against a villager's): a stagger at a walk, knocked off its feet at a run, thrown at a sprint or in flight
   // (hurt a little past TOUCH.hurt m/s). It is shoved along too by the player's own way.
+  // Ball lightning (powers.js ORB) kills nothing: what is within its reach is stunned. It drops where it stands (out
+  // of the air, out of a tree), and lies twitching while the ball stays near and ORB.stunS s after; its body crackles
+  // (c.zap, drawn). The ball's next arc may leap to it (powers.orb.near, read once and dropped).
+  _zap(c, powers, dt) {
+    if (c.zap > 0) { c.zap = Math.max(0, c.zap - dt / ORB.stunS); if (c.state === 'down' && c.zap > 0.2) c.yaw += (rnd() - 0.5) * 0.12; }
+    const o = powers.orb; if (!o || !o.on || c.state === 'frozen') return;
+    const dx = c.x - o.x, dz = c.z - o.z, dy = c.y + 0.8 - o.y;
+    if (dx * dx + dz * dz + dy * dy > ORB.stun * ORB.stun) return;
+    if (c.state !== 'down') this._knock(c, 0);
+    if (c.action === 5) { c.action = 0; c.actionT = 0; }
+    c.t = Math.max(c.t, ORB.stunS); c.zap = 1; c.climb = null;
+    if (!c.air && (c.K.bird || c.y > this.map.solidAt(c.x, c.z) + 1)) { c.air = true; c.vy = 0; }
+    if (!o.near || rnd() < 0.15) { const n = o.nearAt; n.x = c.x; n.y = c.y + 0.9; n.z = c.z; o.near = n; }
+  }
   _touch(c, player) {
     const K = c.K;
     if (c.gone || c.hidden || c.inside || (K.bird && c.air)) return;
@@ -1929,7 +1944,7 @@ export class Folk {
       C[o + 4] = c.city ? c.kind + 0.25 : c.kind; C[o + 5] = c.phase; C[o + 6] = c.speed; C[o + 7] = c.seed;
       C[o + 8] = c.tilt; C[o + 9] = c.tumble; C[o + 10] = c.action; C[o + 11] = c.actionT;
       C[o + 12] = c.look; C[o + 13] = clamp(c.heat, 0, 1); C[o + 14] = c.char; C[o + 15] = 0;
-      C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
+      C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.zap > 0 && c.hurt < 0.3 ? -c.zap : c.hurt; C[o + 19] = c.mark;
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
       // (the ground under it: for one up a tree too, so that its shadow fades as it climbs; BEASTS knows a climbing
       // monkey by its pose, not by its height)

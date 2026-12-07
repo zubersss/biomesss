@@ -3,6 +3,7 @@ import { CLOUD_SAMPLE } from './clouds.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
+import { BOLT, ORB } from '../../game/powers.js';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -1364,7 +1365,11 @@ fn grassPatch(p : vec2f) -> vec3f {
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > 0.0 && bt.w < 1.0) { let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 / (1.0 + d2 / 40.0); } }
+  // (the giant's as much more as it is bigger, and further; nothing yet while its leader is coming down)
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > ${BOLT.lead.toFixed(3)} && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
+  { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
+    let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }
 
   // ---- time bent: shown on the ground it lies on (the doorways of space stand upright: drawn by their own pass)
   if (F.fx.w > 0.0) {
@@ -1380,6 +1385,26 @@ fn grassPatch(p : vec2f) -> vec3f {
         let ang = atan2(xz.y - t.y, xz.x - t.x) * 1.9098593;
         let tick = 0.45 + 0.55 * (1.0 - smoothstep(0.08, 0.16, abs(fract(ang) - 0.5)));
         col += hue * (1.0 - smoothstep(0.0, 0.006 + 1.2 * px / t.z, abs(d - 1.0))) * tick * 1.1;
+      }
+    }
+  }
+
+  // ---- time run far ahead or back (game/powers.js ERA), held or kept: ahead, the ground goes to soot and ash and
+  // cracks, and far ahead embers glow in its cracks (the craters are the bombs' own); back, moss and young green
+  if (F.fx.w > 0.0) {
+    for (var i = 0; i < 8; i++) {
+      let e = F.eras[i]; if (e.w <= 0.0) { continue; }
+      let d = distance(xz, e.xy) / max(e.z, 0.5);
+      if (d >= 1.0) { continue; }
+      let lv = fract(e.w) * (1.0 - smoothstep(0.75, 1.0, d));
+      let n = textureSampleLevel(tNoise, sTri, wuv(xz, 9.0) + vec2f(0.29, 0.83), log2(max(px * 256.0 / 9.0, 1.0)));
+      if (e.w < 2.0) {
+        col = mix(col, vec3f(0.05, 0.045, 0.042), smoothstep(0.35, 0.72, n.g) * smoothstep(0.1, 0.6, lv) * 0.8);
+        let cr = (1.0 - smoothstep(0.0, 0.035 + px * 0.08, abs(n.r - 0.5))) * smoothstep(0.25, 0.65, lv);
+        col = mix(col, vec3f(0.025), cr * 0.75);
+        col += vec3f(3.0, 0.85, 0.12) * cr * smoothstep(0.6, 1.0, lv) * (0.55 + 0.45 * sin(F.cam.w * 2.7 + n.b * 23.0));
+      } else {
+        col = mix(col, vec3f(0.09, 0.19, 0.05), smoothstep(0.42, 0.72, n.g) * smoothstep(0.1, 0.7, lv) * 0.6);
       }
     }
   }

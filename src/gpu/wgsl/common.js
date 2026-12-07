@@ -1,6 +1,6 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-export const FRAME_FLOATS = 476;
+export const FRAME_FLOATS = 628;
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -91,6 +91,16 @@ struct Frame {
   mist : array<vec4f, 7>,
   picVP : mat4x4f,           // the main eye's viewProj, through which the clouds' picture is read (slots 460..475): the
                              // same as viewProj, but in the picture seen through a doorway, drawn from another eye
+  // lightning, more (game/powers.js BOLT, ORB): bolts 4..7 as bolts (slots 476..491); for each of the eight, three:
+  // its size (1; the giant's more), how high over where it strikes it comes from (m), how many things it branches out
+  // onto (0..2), its seed | the first thing's x, y (its top), z, - | the second's (slots 492..587); ball lightning:
+  // x, y, z, how bright 0..1 (0: none) | its arc now: x, y, z where it leaps to, how bright 0..1 (slots 588..595)
+  bolts2 : array<vec4f, 4>,
+  boltx : array<vec4f, 24>,
+  orb : array<vec4f, 2>,
+  // time run far ahead or back (game/powers.js ERA), the one being held and the kept ones: x, z, radius, what (1 ahead,
+  // 2 back) + how far it has come (the part after the point; 0: none) (slots 596..627)
+  eras : array<vec4f, 8>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -245,6 +255,23 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
     else if (what == 2) { c = mix(c, c * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
     else if (what == 3) { c = mix(c, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
     else { c = mix(c, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9)); }
+  }
+  // (run far ahead or back, held or kept: game/powers.js ERA. Ahead, a war's doom: the colour drained to ash and soot,
+  // then a smoky red-brown cast, darker. Back, the wild land before anyone: deeper and greener, in a warm light)
+  for (var i = 0; i < 8; i++) {
+    let e = F.eras[i]; if (e.w <= 0.0) { continue; }
+    let d = distance(xz, e.xy) / max(e.z, 0.5);
+    if (d >= 1.0) { continue; }
+    let lv = fract(e.w) * (1.0 - smoothstep(0.75, 1.0, d));
+    let grey = dot(c, vec3f(0.30, 0.59, 0.11));
+    if (e.w < 2.0) {
+      c = mix(c, vec3f(grey) * vec3f(0.66, 0.60, 0.56), smoothstep(0.0, 0.5, lv) * 0.85);
+      c = mix(c, c * vec3f(1.18, 0.74, 0.55) * 0.8 + vec3f(0.035, 0.01, 0.0), smoothstep(0.3, 1.0, lv) * 0.8);
+    } else {
+      let lush = mix(vec3f(grey), c, 1.45) * vec3f(0.84, 1.16, 0.74);
+      c = mix(c, max(lush, vec3f(0.0)), smoothstep(0.0, 0.6, lv) * 0.75);
+      c = mix(c, c * vec3f(1.12, 1.02, 0.80), smoothstep(0.4, 1.0, lv) * 0.5);
+    }
   }
   return c;
 }

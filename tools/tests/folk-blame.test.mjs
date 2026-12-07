@@ -519,14 +519,29 @@ const OX = 1300, OZ = 1500;
   const near = (sp, kind = VILLAGER) => {
     w.stand(OX, OZ); player.vx = 0; player.vz = sp;
     const c = w.put(kind, OX, OZ + 0.45, 0, { free: true, wild: kind !== VILLAGER }); c.vx = c.vz = 0;
-    w.run(1 / 30); const r = { air: c.air, vz: c.vz, vy: c.vy, d: Math.hypot(c.x - OX, c.z - OZ), st: c.state };
+    w.run(1 / 30); const r = { air: c.air, vz: c.vz, vy: c.vy, d: Math.hypot(c.x - OX, c.z - OZ), st: c.state, sc: c.scale };
     c.gone = true; return r;
   };
   const still = near(0), walk = near(1.9), run = near(4.8), sprint = near(8), bison = near(8, BISON);
   player.vz = 0;
   check('touch: standing, it is only put out of the body; walking into it, it staggers away; running, it is knocked down; sprinting, thrown harder; a bison, heavier, less',
-    !still.air && still.d > 0.7 && walk.air && walk.vz > 0.5 && run.air && run.st === 'down' && sprint.vz > run.vz + 2 && sprint.vy > run.vy && bison.vz < sprint.vz * 0.7,
+    !still.air && still.d > 0.42 + 0.3 * still.sc - 0.01 && walk.air && walk.vz > 0.5 && run.air && run.st === 'down' && sprint.vz > run.vz + 2 && sprint.vy > run.vy && bison.vz < sprint.vz * 0.7,
     { still, walk, run, sprint, bison });
+}
+
+{
+  // ball lightning (game/powers.js ORB; the owner on build 933: "lightning ball that floats doesnt kill but stuns and
+  // electries everything near")
+  const { ORB } = await import('../../src/game/powers.js');
+  const w = world(), { F, P } = w;
+  w.stand(OX - 60, OZ);
+  const a = w.put(VILLAGER, OX + 4, OZ, 0, { free: true }), b = w.put(VILLAGER, OX + 30, OZ, 0, { free: true }), hp0 = a.hp;
+  P.orb = { on: true, x: OX, y: a.y + 2.4, z: OZ, near: null, nearAt: { x: 0, y: 0, z: 0 } };
+  w.run(1);
+  check('ball lightning: a person within ' + ORB.stun + ' m of it is stunned (down, crackling), not hurt, and its arc may leap to them; one 30 m off is not',
+    a.state === 'down' && a.zap > 0.5 && a.hp === hp0 && b.state !== 'down' && !b.zap && P.orb.near && Math.abs(P.orb.near.x - a.x) < 0.01, { a: [a.state, a.zap, a.hp, hp0], b: [b.state, b.zap], near: P.orb.near });
+  P.orb.on = false; P.orb.near = null; w.run(ORB.stunS + 8);
+  check('... once it has gone, they get up', a.state !== 'down' && a.hp === hp0, [a.state, a.hp]);
 }
 
 console.log(ok ? '\nall passed' : '\nFAILED');

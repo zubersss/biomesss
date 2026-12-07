@@ -147,6 +147,9 @@ fn timeSky(col : vec3f) -> vec3f {
   if (what == 1) { return mix(col, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
   if (what == 2) { return mix(col, col * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
   if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
+  // (run far ahead: a sky of red-brown smoke, darker the further; far back: clear, deep and golden (game/powers.js ERA))
+  if (what == 5) { return mix(col, grey * vec3f(0.78, 0.46, 0.30) * (1.0 - 0.45 * shown) + vec3f(0.05, 0.012, 0.0), smoothstep(0.0, 0.7, shown) * 0.9); }
+  if (what == 6) { return mix(col, col * vec3f(1.12, 1.04, 0.86), shown * 0.6); }
   return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
 }
 // The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).

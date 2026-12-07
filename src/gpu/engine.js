@@ -15,7 +15,7 @@ import { makeNoise } from './noisetex.js';
 import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
 import { DEVILS, HOLE } from './wgsl/devils.js';
-import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
+import { STREAKS, STREAK_SEG, STREAK_N } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
 import { SwordFx } from './swordfx.js';
@@ -516,7 +516,9 @@ export class Engine {
     // the newer powers: bolts, mist and the height of its floors, a bolt's flash, rings of force and time bent (from
     // the brushes), the holes of space
     const fx = scene.fx;
-    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); u[420] = fx.portalYaw ? fx.portalYaw[0] : 0; u[421] = fx.portalYaw ? fx.portalYaw[1] : 0; if (fx.mist) u.set(fx.mist, 432); }
+    if (fx) { u.set(fx.bolts, 264); u.set(fx.fogs, 280); u.set(fx.fogY, 312); u[320] = fx.flash; u[321] = fx.linked || 0; u[322] = fx.anyFog || 0; u.set(fx.portals, 340); u[420] = fx.portalYaw ? fx.portalYaw[0] : 0; u[421] = fx.portalYaw ? fx.portalYaw[1] : 0; if (fx.mist) u.set(fx.mist, 432);
+      if (fx.bolts2) { u.set(fx.bolts2, 476); u.set(fx.boltx, 492); u.set(fx.orb, 588); }
+      if (fx.eras) u.set(fx.eras, 596); }
     { const r = this._rings, t = this._times, b = scene.world.brushes; r.fill(0); t.fill(0); let n = 0, m = 0;
       for (let i = 0; i < 8; i++) {
         const k = i * 12;
@@ -528,7 +530,7 @@ export class Engine {
         }
       }
       u.set(r, 324); u.set(t, 348);
-      u[323] = m > 0 ? 1 : 0; }
+      u[323] = m > 0 || (fx && fx.eras && fx.eras[3] > 0) ? 1 : 0; }
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
@@ -654,7 +656,7 @@ export class Engine {
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
     }
-    if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), 12); c.draws++; c.tris += 12 * STREAK_SEG * 2; }
+    if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), STREAK_N); c.draws++; c.tris += STREAK_N * STREAK_SEG * 2; }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
