@@ -3198,7 +3198,7 @@ var BANK = {
   deep: [15, 30],
   felt: 0.3
 };
-var BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, tail: 4, grow: 0.6, most: 1 };
+var BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, back: 3, grow: 0.6, most: 1 };
 var PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };
 var PORTAL_STEP = 6;
 var PORTAL_TALL = 2.2;
@@ -4438,17 +4438,34 @@ var Powers = class {
     e.x = from.x + e.di * cell;
     e.z = from.z + e.dj * cell;
   }
-  // The bends (see BEND): each held one follows the hand (set in update); once let go each lives its time at the
-  // pace time runs at its middle, and fades.
-  _bends(dt) {
+  // The bends (see BEND): each held one follows the hand (set in update); once let go each lasts while the player is
+  // in it (at most its life, at the pace time runs at its middle), and is gone at once when they come out of it;
+  // coming out at the far end ends it even while held.
+  _bends(dt, player2) {
     const B2 = this.bends, last = B2[B2.length - 1];
     for (const b of B2) {
       b.held = b === last && this._hold === "bend";
       if (!b.held) b.life -= dt * this.timeAt((b.ax + b.bx) / 2, (b.az + b.bz) / 2).scale;
+      if (player2) {
+        const where = this.bendWhere(b, player2.x, player2.z);
+        if (where > 0 || !b.held && where < 0) {
+          b.life = 0;
+          if (b.held) this._hold = "bendDone";
+        }
+      }
       b.g = Math.min(1, (b.g || 0) + dt / BEND.grow);
-      b.on = b.g * clamp(b.life / BEND.tail, 0, 1);
+      b.on = b.life > 0 ? b.g : 0;
     }
     for (let k = B2.length - 1; k >= 0; k--) if (B2[k].life <= 0) B2.splice(k, 1);
+  }
+  // Where (x, z) is in a bend: 0 in it, 1 come out at its far end, -1 out of it any other way (behind where it was
+  // cast, or beside it).
+  bendWhere(b, x, z) {
+    const ex = b.bx - b.ax, ez = b.bz - b.az, L3 = hyp2(ex, ez);
+    if (L3 < 1) return -1;
+    const ux = ex / L3, uz = ez / L3, rx = x - b.ax, rz = z - b.az, t = rx * ux + rz * uz, s = Math.abs(rx * uz - rz * ux);
+    if (s >= b.w) return -1;
+    return t >= L3 ? 1 : t > -BEND.back ? 0 : -1;
   }
   // What the bends do to a move at (x, z): every metre of it along u (ux, uz) covers m metres (1: none; the strongest
   // bend there): one over the length a metre there is drawn (game/bendwarp.js), so that a step drawn as a metre is a
@@ -5148,6 +5165,9 @@ var Powers = class {
           s = 0.45 + 0.5 * ch;
         }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
+      } else if (i === SPACE && this._hold === "bendDone") {
+        this._clear(0);
+        this.form = "Through";
       } else if (i === SPACE) {
         this._clear(0);
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
@@ -5421,7 +5441,7 @@ var Powers = class {
       if (!hint) hint = "Black hole";
     }
     this._portals(dt);
-    this._bends(dt);
+    this._bends(dt, player2);
     for (const bt of this._bolts) bt.age += dt / 0.3 * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter((bt) => bt.age < 1);
     this.bolts.fill(0);
