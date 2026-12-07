@@ -11,6 +11,7 @@ const CRISP = (() => { const v = QS && QS.get('cl_crisp'); return (v !== null &&
 export const CLOUD_DIP = 190, CLOUD_STORM_DIP = 260, CLOUD_HOLE_DIP = 160;
 // The Space power's bend's shape (game/bendwarp.js), written into bendRaw below.
 const BENDW_EDGE = BENDW.edge.toFixed(4), BENDW_KNEE = BENDW.knee.toFixed(4), BENDW_RUN = BENDW.run.toFixed(4), BENDW_KNEEF = BENDW.kneeF.toFixed(4);
+const BENDW_SIDE = BENDW.side.toFixed(4), BENDW_SIDEMOST = BENDW.sideMost.toFixed(4);
 export const FRAME = /* wgsl */`
 struct Frame {
   viewProj : mat4x4f,
@@ -101,12 +102,13 @@ fn bendH(x : f32, e : f32) -> f32 { return select(select((x + e) * (x + e) / (4.
 fn bendRaw(xz : vec2f) -> vec2f {
   let A = F.worldx[2]; let B = F.worldx[3];
   let r2 = xz - A.xy; let t = dot(r2, A.zw); let s = abs(r2.x * A.w - r2.y * A.z);
-  let L = B.x; let w = B.z;
-  if (s >= w) { return vec2f(0.0); }
-  let r = 1.0 / B.y - 1.0; let D = L * r; let Fr = max(L, ${BENDW_RUN} * abs(D)); let q = D / Fr;
+  let L = B.x; let r = 1.0 / B.y - 1.0; let D = L * r;
+  let w0 = B.z * (1.0 - ${BENDW_EDGE}); let w1 = max(B.z, w0 + min(${BENDW_SIDEMOST}, ${BENDW_SIDE} * abs(D)));
+  if (s >= w1) { return vec2f(0.0); }
+  let Fr = max(L, ${BENDW_RUN} * abs(D)); let q = D / Fr;
   let e = min(${BENDW_KNEE}, 0.25 * L); let eF = ${BENDW_KNEEF} * Fr;
   if (t <= -e || t >= L + Fr + eF) { return vec2f(0.0); }
-  let G = (1.0 - smoothstep(w * (1.0 - ${BENDW_EDGE}), w, s)) * B.w;
+  let G = (1.0 - smoothstep(w0, w1, s)) * B.w;
   let o = r * bendH(t, e) - (r + q) * bendH(t - L, e) + q * bendH(t - L - Fr, eF);
   return A.zw * (G * o);
 }

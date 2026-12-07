@@ -1,6 +1,6 @@
 // The Space power's bend's shape (src/game/bendwarp.js): where the land along a lane is drawn, and how long a metre
 // of it is drawn (what the moves through it go by).
-import { bendParams, bendAtPoint, bendMost, bendUnwarp, bendWarpXZ, BENDW } from '../../src/game/bendwarp.js';
+import { bendSide, bendParams, bendAtPoint, bendMost, bendUnwarp, bendWarpXZ, BENDW } from '../../src/game/bendwarp.js';
 
 let failed = 0;
 const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : '  ' + JSON.stringify(info))); if (!ok) failed++; };
@@ -15,7 +15,29 @@ check('... a metre along the middle of the lane is drawn as a tenth', near(at(50
 check('... behind where it was cast, nothing', at(-10).o === 0 && at(-10).dl === 1, at(-10));
 const F = Math.max(100, BENDW.run * 90), end = 100 + F * (1 + BENDW.kneeF);
 check('... beyond the aim the land gives it back, and past that run nothing', at(end + 1).o === 0 && at(150).dl > 1 && at(150).o < 0, { end, at150: at(150) });
-check('... across the lane: whole in the middle, nothing at the half width', near(at(50, 5).o, at(50).o, 1e-4) && at(50, 30).o === 0 && Math.abs(at(50, 25).o) < Math.abs(at(50).o), { mid: at(50, 25) });
+// (across: whole in the middle; beside a strong bend the land curves into it over a wide band, out to SIDE times the
+// most it moves the land from the whole part, where it was torn along the lane's own edge until build 932)
+const sideW = bendSide(30, 90);
+check('... across the lane: whole in the middle, easing out over a wide band beside it, nothing past that', near(sideW, 30 * (1 - BENDW.edge) + BENDW.side * 90, 1e-3) &&
+  near(at(50, 5).o, at(50).o, 1e-4) && at(50, sideW + 0.5).o === 0 && Math.abs(at(50, 30).o) < Math.abs(at(50).o) && Math.abs(at(50, 30).o) > 0 &&
+  Math.abs(at(50, 0.5 * (30 + sideW)).o) < Math.abs(at(50, 30).o), { sideW, mid: at(50, 30) });
+{ // the band's slope across: never steeper than the most the land is moved over the band's width (x 1.5, smoothstep's
+  // steepest), and so, until the band reaches SIDE_MOST, no steeper than 1.5 / SIDE: the land curves, it is not torn
+  let worst = 0, worstWeak = 0;
+  for (const [L, k] of [[100, 10], [300, 10], [1500, 37.5], [6000, 150], [40, 3]]) {
+    lane(L, k); const D = Math.abs(L * (1 / k - 1)), s0 = 30 * (1 - BENDW.edge), w1 = bendSide(30, D);
+    for (let t = 0; t <= L; t += L / 20) for (let s = s0; s < w1 - 0.02; s += (w1 - s0) / 40) {
+      const sl = Math.abs(at(t, s + 0.01).o - at(t, s).o) / 0.01;
+      worst = Math.max(worst, sl / (1.5 * D / (w1 - s0)));
+      if (BENDW.side * D <= BENDW.sideMost) worstWeak = Math.max(worstWeak, sl);
+    }
+  }
+  check('... the band beside it shears the land no more steeply than the most it moves it over the band (1.5 x), at most 1.5 / SIDE', worst <= 1.001 && worstWeak <= 1.5 / BENDW.side + 1e-2, { worst, worstWeak });
+}
+{ // a weak bend keeps the lane's own edge
+  lane(100, 1.2); check('... a weak bend eases out at the half width, as before', near(bendSide(30, 100 * (1 / 1.2 - 1)), 30, 1e-4) && at(50, 30).o === 0, at(50, 29));
+}
+lane(100, 10);
 check('... the most anything is moved: 90 m', near(bendMost(P), 90, 1e-3), bendMost(P));
 
 function walk(L, k) {

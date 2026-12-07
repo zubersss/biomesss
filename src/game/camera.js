@@ -6,6 +6,7 @@ import { clamp, damp, smoothstep, lookAt, perspectiveZO, perspectiveNO, mul, inv
 import { bendUnwarp } from './bendwarp.js';
 
 const PITCH_DOWN = 1.25, PITCH_DOWN_FLYING = 1.55, PITCH_UP = -1.05;
+export const FAR_AIM = 12000;          // m: how far a far aim looks (see farAim)
 
 export class FollowCamera {
   constructor() {
@@ -26,6 +27,9 @@ export class FollowCamera {
     this._flying = false; this._level = 0;
     this.fovScale = 1;                         // the field of view is multiplied by this (the Sword's steadier aim and punch)
     this.pull = 0;                             // and the eye pulled this much further back, m (the Sword's realm-II intent)
+    // the aim reaches the land as far as the eye looks (up to FAR_AIM m), not the few hundred metres the powers use:
+    // while the Space power is chosen (main.js), so that a bend can be cast to anywhere in sight
+    this.farAim = false;
   }
   // The window moved through the world: the eye and what it looks at move with everything else.
   shift(dx, dz) {
@@ -115,8 +119,9 @@ export class FollowCamera {
   // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks
   // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
   _findAim(heightAt, high = 0) {
-    const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz;
-    const reach = high > 0 ? Math.min(4000, high * 3 + 420) : 420, tries = high > 0 ? 110 : 72, halve = high > 0 ? 9 : 6;
+    const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz, far = this.farAim;
+    // (far: steps growing to some 800 m by 12 km, found to under a metre by halving)
+    const reach = far ? FAR_AIM : high > 0 ? Math.min(4000, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
     let t = this._d + 0.5, prev = t, step = 0.75;
     a.hit = false;
     for (let i = 0; i < tries && t < reach; i++) {
@@ -128,7 +133,9 @@ export class FollowCamera {
       }
       prev = t; t += step; step *= 1.07;
     }
-    if (!a.hit) t = Math.min(t, 160);
+    // (meeting nothing: a point 160 m along the view; looking for a far aim, as far as it looked: a bend then runs as
+    // far as the eye can see that way)
+    if (!a.hit) t = far ? Math.min(t, reach) : Math.min(t, 160);
     a.dist = t; a.x = ox + dx * t; a.y = oy + dy * t; a.z = oz + dz * t;
   }
 }

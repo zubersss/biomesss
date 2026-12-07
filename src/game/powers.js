@@ -22,7 +22,8 @@
 //                                                    toward you: rewind (drawn back to how it was)    for three seconds
 //   Space    the Bend: the land between you and the  toward you: the Stretch (the land between you    a blink: you are
 //            aim folds, every step along it covers   and the aim drawn out, every step along it       at the aim at once
-//            more (up to ten times: see BEND)        covers less, down to a tenth); away or
+//            more (ten times, or the aim drawn 40 m  covers less, down to a tenth); away or           (150 m at most)
+//            off: see BEND); anywhere in the world
 //                                                    sideways: the Fold, by how far it slid
 //            (Until build 917 Space made doorways, portals; the owner: "get rid of the portals for space and make it
 //            a bending ability where you shrink the distance between two areas or you can increase it".)
@@ -74,7 +75,7 @@
 // faster, less one; rewind: how hard the area is drawn back to how it was; stopped: 0.98), the mode which:
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
-import { bendParams, bendAtPoint } from './bendwarp.js';
+import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { WaterBalls, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -286,7 +287,21 @@ export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, ta
 // middle), and it is gone the moment they come out of it, at the far end or anywhere else. Coming out at the far
 // end ends it even while the pad is held, and no other is made until the pad is let go. It comes on over `grow` s;
 // `most` at once (a new one ends the last).
-export const BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 8, life: 40, back: 3, grow: 0.6, most: 1 };
+// Build 933 (the owner on build 929: "refine it further to make it look less glitchey and more space being and also
+// find a way to let me bend to anywhere not use 50 meters thr whole map when it comes to distance traveled not just
+// the circle size keep that the same"):
+//   - ANYWHERE: the Bend's aim is not held within REACH: the eye's aim reaches the land as far as it looks (camera
+//     farAim: up to FAR_AIM m), anywhere in the world but its rim (`rim` m). A long lane folds more: held to the
+//     full, the aimed spot is drawn `near` m off (at least `fold` times as near, at most `foldMost`), and the fold
+//     grows by the same share every moment of the hold (k = most^charge: a steady zoom). A move is carried up to
+//     `step` m a frame (900 m/s, as fast flight; the window the world is built in holds the player until it has
+//     caught up, as it does a fast flyer). The width is the area's, as before.
+//   - NOTHING JUMPS: the lane's start follows the player along it (it keeps the knee behind them), so the bend only
+//     ever holds the land still ahead; at its far end nothing is left bent. Gone any other way, space springs back
+//     over `spring` s (the picture only: nothing is carried meanwhile), where it was gone in one frame.
+//     While held, its far end eases after the aim over `ease` s (a far aim jumps as the eye crosses a ridge).
+export const BEND = { fold: 10, stretch: 10, far: 1200, wide: 0.6, lane: 0.35, least: 4, mostW: 80, step: 30, life: 40, back: 3, grow: 0.6, most: 1,
+  near: 40, foldMost: 400, rim: 300, spring: 0.35, ease: 0.12 };
 const PORTAL = { most: 12, open: 0.6, life: 45, close: 1.5, edge: 10 };   // space: widest portal (m), seconds to open, to last once let go, to close; kept this far inside the map (m)
 // A portal is an upright doorway: an oval TALL x its half-width high, standing on the ground under its middle with
 // SINK of its height below the ground (so that its foot is a good part of its width wide: one can walk through it),
@@ -1128,19 +1143,36 @@ export class Powers {
   // The bends (see BEND): each held one follows the hand (set in update); once let go each lasts while the player is
   // in it (at most its life, at the pace time runs at its middle), and is gone at once when they come out of it;
   // coming out at the far end ends it even while held.
+  // (one that is gone springs back over BEND.spring s: drawn fading, carrying nothing)
   _bends(dt, player) {
     const B = this.bends, last = B[B.length - 1];
     for (const b of B) {
+      if (b.life <= 0) { b.spring = Math.max(0, (b.spring ?? BEND.spring) - dt); b.on = (b.g || 0) * b.spring / BEND.spring; continue; }
       b.held = b === last && this._hold === 'bend';
       if (!b.held) b.life -= dt * this.timeAt((b.ax + b.bx) / 2, (b.az + b.bz) / 2).scale;
       if (player) {
+        this._bendFollow(b, player.x, player.z);
         const where = this.bendWhere(b, player.x, player.z);
-        if (where > 0 || (!b.held && where < 0)) { b.life = 0; if (b.held) this._hold = 'bendDone'; }
+        // (come out at the far end: nothing is left bent there, see _bendFollow; it goes at once)
+        if (where > 0) { b.life = 0; b.spring = 0; if (b.held) this._hold = 'bendDone'; }
+        else if (!b.held && where < 0) b.life = 0;
       }
       b.g = Math.min(1, (b.g || 0) + dt / BEND.grow);
-      b.on = b.life > 0 ? b.g : 0;
+      b.on = b.life > 0 ? b.g : b.spring === 0 ? 0 : b.g;
+      if (b.life <= 0 && b.spring === undefined) b.spring = BEND.spring;
     }
-    for (let k = B.length - 1; k >= 0; k--) if (B[k].life <= 0) B.splice(k, 1);
+    for (let k = B.length - 1; k >= 0; k--) if (B[k].life <= 0 && !(B[k].spring > 0)) B.splice(k, 1);
+  }
+  // The lane's start follows the player along it: kept the knee's length behind them (or a third of what is left of
+  // the lane, nearer its end), never moved back. So the player is always at the start of what is still bent: the
+  // land behind them is drawn as it is, the bend holds only what lies ahead, and at the far end nothing is left.
+  _bendFollow(b, x, z) {
+    const ex = b.bx - b.ax, ez = b.bz - b.az, L = hyp(ex, ez);
+    if (L < 1) return;
+    const ux = ex / L, uz = ez / L, rx = x - b.ax, rz = z - b.az, t = rx * ux + rz * uz;
+    if (t <= 0 || t >= L || Math.abs(rx * uz - rz * ux) >= b.w) return;
+    const t0 = t - Math.min(BENDW.knee, (L - t) / 3);
+    if (t0 > 0) { b.ax += ux * t0; b.az += uz * t0; }
   }
   // Where (x, z) is in a bend: 0 in it, 1 come out at its far end, -1 out of it any other way (behind where it was
   // cast, or beside it).
@@ -1158,11 +1190,12 @@ export class Powers {
     const o = this._bendOut; o.m = 1; o.ux = 1; o.uz = 0;
     let best = 0;
     for (const b of this.bends) {
+      if (b.life <= 0) continue;                 // (springing back: drawn only)
       const p = bendParams(b, BEND_P);
       if (!p) continue;
       const dl = bendAtPoint(p, x, z, BEND_R)[1];
       // (a fold's strength and a stretch's are compared by how many times they change a metre)
-      const m = 1 / Math.max(dl, 0.02), how = Math.abs(Math.log(m));
+      const m = 1 / Math.max(dl, 1 / BEND.foldMost), how = Math.abs(Math.log(m));
       if (how > best) { best = how; o.m = m; o.ux = p[2]; o.uz = p[3]; }
     }
     return o;
@@ -1388,13 +1421,18 @@ export class Powers {
     // and mist act on the clouds there (their held brush is the sky brush, which only the clouds read: engine
     // _cloudEdits), the black hole forms there and a blink goes there; water and ice fall from there onto the ground
     // under it, and lightning and growth act on that ground
-    const air = this.air, sky = !!(air && air.on && pw !== SWORD && !whole);
+    const air = this.air, sky = !!(air && air.on && pw !== SWORD && pw !== SPACE && !whole);
     this._sky = sky && (pw === WIND || pw === FIRE || pw === GRAVITY || pw === TIME || pw === MIST);
     this.skyB[6] = 0;
     if (sky) { ax = air.x; az = air.z; }
+    else if (pw === SPACE) {
+      // (the Bend reaches as far as the eye: anywhere in the world but its rim; see BEND)
+      const wd = this.map && this.map.world, x0 = wd ? -wd.x0 : 0, z0 = wd ? -wd.z0 : 0, sz = wd ? wd.size : mapSize, m = BEND.rim;
+      ax = clamp(ax, x0 + m, x0 + sz - m); az = clamp(az, z0 + m, z0 + sz - m);
+    }
     else if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
     // (flying, an aim at the open sky that meets nothing acts on the ground under it)
-    const ay = sky ? (this._sky || pw === SPACE ? air.y : this._height(ax, az)) : player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
+    const ay = sky ? (this._sky ? air.y : this._height(ax, az)) : player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
     const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     // which way: the pad's slide turned to the way the camera looks
@@ -1683,13 +1721,20 @@ export class Powers {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         if (this._hold !== 'bend') {
           if (this.bends.length >= BEND.most) this.bends.shift();
-          this.bends.push({ ax: player.x, az: player.z, ay: this._height(player.x, player.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true });
+          this.bends.push({ ax: player.x, az: player.z, ay: this._height(player.x, player.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
           this._hold = 'bend';
         }
         const b = this.bends[this.bends.length - 1];
-        const L = hyp(mx - b.ax, mz - b.az);
-        b.bx = mx; b.bz = mz; b.by = this._height(mx, mz); b.w = clamp(Math.max(R * BEND.wide, L * BEND.lane), BEND.least, BEND.mostW); b.held = true; b.life = BEND.life;
-        b.k = back ? Math.max(1 / (1 + (BEND.stretch - 1) * ch), Math.min(1, L / BEND.far)) : 1 + (BEND.fold - 1) * ch;
+        // (new: its start a knee's length behind the player, so that they stand where it is whole)
+        if (b.fresh) { const fx = mx - b.ax, fz = mz - b.az, fl = hyp(fx, fz); if (fl > 1) { const e = Math.min(BENDW.knee, 0.25 * fl); b.ax -= fx / fl * e; b.az -= fz / fl * e; } b.bx = mx; b.bz = mz; b.fresh = false; }
+        else {
+          // (its end eases after the aim: a far aim that jumps across a ridge slides there over `ease` s, not at once)
+          const f = 1 - Math.exp(-dt / BEND.ease); b.bx += (mx - b.bx) * f; b.bz += (mz - b.bz) * f;
+          if (Math.abs(mx - b.bx) + Math.abs(mz - b.bz) < 0.05) { b.bx = mx; b.bz = mz; }
+        }
+        const L = hyp(b.bx - b.ax, b.bz - b.az);
+        b.by = this._height(b.bx, b.bz); b.w = clamp(Math.max(R * BEND.wide, L * BEND.lane), BEND.least, BEND.mostW); b.held = true; b.life = BEND.life;
+        b.k = back ? Math.max(1 / (1 + (BEND.stretch - 1) * ch), Math.min(1, L / BEND.far)) : Math.pow(clamp(L / BEND.near, BEND.fold, BEND.foldMost), ch);
         ringR = b.w;
         // (the line under the aim names it and how far it has gone: "Fold · 4 times as near"; made once each)
         const x = Math.max(1, Math.round(back ? 1 / b.k : b.k));
@@ -1772,9 +1817,14 @@ export class Powers {
         // is there to be walked through)
         else if (i === TIME) { this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
         else if (i === SPACE) {
-          // a blink: the player is at the aim at once, and a small ring of force runs out from where they arrive
-          this.blink = { x: ax, z: az, y: sky ? ay : undefined };      // (aimed in the air: there, in the air)
-          this._pulse(6 / RING_SPEED + 0.25, ax, az, 6, 15, 0, 0, 0.5, 0, ay, 0, undefined, undefined, RING_SPEED); hint = 'Blink';
+          // a blink: the player is at the aim at once, and a small ring of force runs out from where they arrive.
+          // Aimed in the air: there, in the air; on the land, within REACH (only the Bend reaches as far as the eye)
+          const up = this.air && this.air.on && !whole ? this.air : null;
+          let bx = up ? up.x : ax, bz = up ? up.z : az, by = up ? up.y : ay;
+          const bd = hyp(bx - player.x, bz - player.z);
+          if (!up && bd > REACH) { bx = player.x + (bx - player.x) / bd * REACH; bz = player.z + (bz - player.z) / bd * REACH; by = this._height(bx, bz); }
+          this.blink = { x: bx, z: bz, y: up ? by : undefined };
+          this._pulse(6 / RING_SPEED + 0.25, bx, bz, 6, 15, 0, 0, 0.5, 0, by, 0, undefined, undefined, RING_SPEED); hint = 'Blink';
         }
         this.tapped = able ? -1 : i;                       // (an ability's tap is not the power's own tap: the clouds and the sounds answer that one)
       } else if (able === 'fireball') {

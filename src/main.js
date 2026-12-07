@@ -10,7 +10,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST } from './game/powers.js';
+import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
@@ -556,6 +556,8 @@ function frame(t, interval) {
   // (the Space power's bend: the eye keeps clear of the ground as it is drawn, and aims at it, except while the bend
   // itself is being cast; see camera.js)
   camera.bendP = powers.bends.length && bendParams(powers.bends[0], BEND_P) ? BEND_P : null; camera.bendAim = powers._hold !== 'bend';
+  // (with the Space power chosen the aim looks as far as the eye does: a bend can be cast to anywhere in sight)
+  camera.farAim = input.sel === SPACE && !input.sword;
   camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   // the aim in the air beside the ground aim: a cloud the middle of the picture meets (nearer than the ground), or,
   // looking up at open sky, the clouds' base (game/airaim.js; the drawn clouds' seeds, their drift and the window)

@@ -1,7 +1,8 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide, GATHER, gatherReach } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide, GATHER, gatherReach, BEND } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
+import { BENDW, bendSide } from '../../src/game/bendwarp.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, z: 500 }, aim = { x: 500, y: 3, z: 470 }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -436,25 +437,33 @@ check('... where it is not, it is gone in a third of a second', P.bolts[3] === 0
 P.setMap({ cell: 3, n: 1024, size: 3072, solidAt: () => 0, soil: new Float32Array(1024 * 1024 * 4) });
 P.reset(); at(500, 470);
 press(SPACE, 0.5); keep(3000);
+// (build 933: its start is a knee's length behind where the player stood, so that they stand where it is whole: the
+// lane runs from 506 to the aim at 470, 36 m)
 { const b = P.bends[0], m = { ...P.bendAt(500, 485) }, o = [...P.bendMove(500, 485, 0, -0.5, [0, 0])], side = [...P.bendMove(500, 485, 1, 0, [0, 0])];
-  check('space held still: a Fold from where you stand to the aim, ten times as near when held long, its mark as wide as the lane', P.bends.length === 1 && b.ax === 500 && b.az === 500 && b.bx === 500 && b.bz === 470 && near(b.k, 10, 0.01) && P.form === 'Fold · 10 times as near' && near(P.reticle.r, b.w, 1e-6) && P.reticle.kind === SPACE + 1 && B(0).kind === 0 && P.portals.every(v => v === 0), { b, form: P.form, r: P.reticle.r });
+  check('space held still: a Fold from a knee behind where you stand to the aim, ten times as near when held long, its mark as wide as the lane', P.bends.length === 1 && b.ax === 500 && near(b.az, 500 + BENDW.knee, 1e-9) && b.bx === 500 && b.bz === 470 && near(b.k, 10, 0.01) && P.form === 'Fold · 10 times as near' && near(P.reticle.r, b.w, 1e-6) && P.reticle.kind === SPACE + 1 && B(0).kind === 0 && P.portals.every(v => v === 0), { b, form: P.form, r: P.reticle.r });
   check('... a step along it covers ten (north, the way it runs), a step across it one', near(m.m, 10, 0.01) && near(m.uz, -1, 1e-6) && near(o[0], 0, 1e-6) && near(o[1], -5, 0.01) && near(side[0], 1, 1e-6) && near(side[1], 0, 1e-6), { m, o, side });
-  const far = [...P.bendMove(500, 485, 0, -2, [0, 0])], back = [...P.bendMove(500, 485, 0, 0.5, [0, 0])];
-  check('... never carried more than 8 m further in a frame; a step back along it covers as much the other way', near(far[1], -10, 1e-4) && near(back[1], 5, 0.01), { far, back });
-  check('... nothing beside it or behind you; past the aim the land gives it back (a step there covers less), and beyond that nothing', P.bendAt(500 + b.w + 0.5, 485).m === 1 && P.bendAt(500, 500 + 7).m === 1 && P.bendAt(500, 470 - 7).m < 0.7 && P.bendAt(500, 470 - 7).m > 0.5 && P.bendAt(500, 500 - 85).m === 1 && P.bendAt(500, 500).m > 1, { w: b.w, past: P.bendAt(500, 470 - 7).m }); }
+  const far = [...P.bendMove(500, 485, 0, -2, [0, 0])], farther = [...P.bendMove(500, 485, 0, -4, [0, 0])], back = [...P.bendMove(500, 485, 0, 0.5, [0, 0])];
+  check('... never carried more than 30 m further in a frame (900 m/s, as fast flight); a step back along it covers as much the other way', near(far[1], -20, 0.01) && near(farther[1], -34, 1e-4) && near(back[1], 5, 0.01), { far, farther, back });
+  const L = 36, D = L * (1 / b.k - 1), F = Math.max(L, 1.5 * Math.abs(D)), wide = bendSide(b.w, D), endZ = b.az - L - F - BENDW.kneeF * F, mid = P.bendAt(500 + b.w + 0.5, 485).m;
+  check('... beside it space eases back over a wide band (no tear at its side), and beyond that nothing; nothing behind its start; past the aim the land gives it back (a step there covers less), and beyond that nothing', wide > b.w + 5 && mid > 1.05 && mid < 9.9 && P.bendAt(500 + wide + 0.5, 485).m === 1 && P.bendAt(500, b.az + BENDW.knee + 1).m === 1 && P.bendAt(500, 470 - 7).m < 0.7 && P.bendAt(500, 470 - 7).m > 0.5 && P.bendAt(500, endZ - 1).m === 1 && P.bendAt(500, 500).m > 1, { w: b.w, wide, mid, past: P.bendAt(500, 470 - 7).m, endZ }); }
 letGo(); idle(30 * 30);
 { const b = P.bends[0]; check('let go, it holds while you are in it (standing where it was cast), 40 s at most', b && near(b.life, 10, 0.2) && b.on === 1 && P.bendAt(500, 485).m > 9.9, b); }
-idle(30 * 11);
-check('... then gone at once, without fading', P.bends.length === 0 && P.bendAt(500, 485).m === 1, P.bends);
+idle(30 * 10 + 3);
+{ const b = P.bends[0]; check('... then it springs back over a third of a second (drawn easing back, carrying nothing)', b && b.life <= 0 && b.on > 0 && b.on < 1 && P.bendAt(500, 485).m === 1, b); }
+idle(10);
+check('... and is gone', P.bends.length === 0 && P.bendAt(500, 485).m === 1, P.bends);
 // (only while it is used: the owner, build 928)
 press(SPACE, 0.5); keep(1000); letGo(); idle(5);
 player.z = 480; idle(1);
-{ const b = P.bends[0]; check('... walked along it: still there', b && b.on === 1, b); }
+{ const b = P.bends[0]; check('... walked along it: still there, its start following you (a knee behind, or a third of what is left near its end): the land behind you is as it was', b && b.on === 1 && near(b.az, 480 + 10 / 3, 1e-6) && b.bz === 470 && P.bendAt(500, 490).m === 1 && P.bendAt(500, 476).m > 1.5, b);
+  player.z = 474; idle(1); check('... nearer the end, nearer still (it never moves back)', b.on === 1 && near(b.az, 474 + 4 / 3, 1e-6), b);
+  player.z = 478; idle(1); check('... (stepped back: it stays)', near(b.az, 474 + 4 / 3, 1e-6) && P.bends.length === 1, b); }
 player.z = 469; idle(1);
-check('... come out at the far end: gone that frame', P.bends.length === 0, P.bends);
+check('... come out at the far end: gone that frame, nothing left bent', P.bends.length === 0 && P.bendAt(500, 471).m === 1, P.bends);
 player.z = 500; press(SPACE, 0.5); keep(1000); letGo(); idle(5);
 player.x = 500 + P.bends[0].w + 1; player.z = 490; idle(1);
-check('... stepped out of its side: gone', P.bends.length === 0, P.bends);
+{ const b = P.bends[0]; check('... stepped out of its side: over (it springs back, carrying nothing)', b && b.life <= 0 && P.bendAt(500, 485).m === 1 && P.bendMove(500, 485, 0, -1, [0, 0])[1] === -1, b); }
+idle(11); check('... (gone)', P.bends.length === 0, P.bends);
 player.x = 500; player.z = 500; press(SPACE, 0.5); keep(500); idle(0);
 { const c = input.cast; player.z = 469; c.heldMs += 33; P.update(1 / 30, input, player, aim, yaw, 3072); const gone = P.bends.length === 0;
   c.heldMs += 33; P.update(1 / 30, input, player, aim, yaw, 3072);
@@ -462,14 +471,31 @@ player.x = 500; player.z = 500; press(SPACE, 0.5); keep(500); idle(0);
 letGo(); player.x = 500; player.z = 500;
 P.reset(); at(500, 470); press(SPACE, 0.5); keep(500); letGo();
 player.z = 503; idle(1);
-check('... let go and stepped back behind where it was cast: gone', P.bends.length === 0, P.bends);
-player.z = 500;
+check('... let go and stepped back a little (still on its start): still there', P.bends.length === 1 && P.bends[0].life > 0, P.bends);
+player.z = 506 + BEND.back + 1; idle(1);
+{ const b = P.bends[0]; check('... stepped back behind its start: over', b && b.life <= 0 && P.bendAt(500, 485).m === 1, P.bends); }
+idle(11); player.z = 500;
 P.reset(); at(500, 470); press(SPACE, 0.5, [0, -1], 0.5); keep(1000);
 { const b = P.bends[0], o = [...P.bendMove(500, 485, 0, -1, [0, 0])];
   check('slid toward you: a Stretch, a step along it covering under a fifth of one (by how far the thumb slid)', b && near(b.k, 1 / 5.5, 1e-3) && P.form.startsWith('Stretch · ') && near(o[1], -1 / 5.5, 1e-3), { b, form: P.form, o }); }
 letGo();
 press(SPACE, 0.5, [0, 1], 0.5); keep(1000); letGo();
-{ const b = P.bends[0]; check('slid away: a Fold, by how far it slid; one at a time (it ends the last)', P.bends.length === 1 && near(b.k, 5.5, 0.01), P.bends); }
+{ const b = P.bends[0]; check('slid away: a Fold, by how far it slid (half way: the square root of ten, a steady zoom); one at a time (it ends the last)', P.bends.length === 1 && near(b.k, Math.sqrt(10), 0.01), P.bends); }
+// (build 933: anywhere the eye reaches, not 150 m)
+P.reset(); at(500, 2500); press(SPACE, 0.5); keep(3000);
+{ const b = P.bends[0], L = Math.hypot(b.bx - b.ax, b.bz - b.az);
+  check('space aimed 2 km off: the lane reaches it, and held long it is drawn 40 m off (fifty times as near)', b && b.bx === 500 && b.bz === 2500 && near(b.k, L / BEND.near, 0.01) && P.form === 'Fold · 50 times as near' && near(P.bendAt(500, 1500).m, b.k, 0.01), { b, form: P.form });
+  const o = [...P.bendMove(500, 1500, 0, 1, [0, 0])];
+  check('... a step along it carried 30 m (as fast flight)', near(o[1], 31, 1e-6), o); }
+letGo(); P.reset(); at(500, 470); press(SPACE, 0.5); keep(300); at(500, -1500); keep(40);
+{ const b = P.bends[0], z1 = b.bz; keep(1000);
+  check('... held, its end eases after the aim (an aim that jumps across a ridge: slid there, not jumped)', z1 < 470 && z1 > BEND.rim + 20 && b.bz === BEND.rim, { z1, z: b.bz }); }
+letGo(); P.reset(); at(-400, 9000); press(SPACE, 0.5); keep(300);
+{ const b = P.bends[0]; check('... aimed past the world: held a rim inside it', b && b.bx === BEND.rim && b.bz === 3072 - BEND.rim, b); }
+letGo(); P.reset();
+P.map.world = { size: 21504, x0: 9000, z0: 4000 }; at(-12000, 30000); press(SPACE, 0.5); keep(300);
+{ const b = P.bends[0]; check('... in a big world, its rim (the window sits at 9000, 4000 in it)', b && b.bx === -9000 + BEND.rim && b.bz === -4000 + 21504 - BEND.rim, b); }
+letGo(); P.reset(); P.map.world = null; at(500, 470);
 at(520, 470); press(SPACE, 0.5); keep(500); letGo();
 check('another: the last is gone', P.bends.length === 1 && P.bends[0].bx === 520, P.bends);
 at(500, 470);

@@ -8,7 +8,12 @@
 //     squeezed, until it meets the land beyond in its own place;
 //   - behind a, and beyond the run, nothing is moved.
 // The knees (at a, at b, at the run's end) are rounded, so the land bends there and does not break. Across the lane
-// the move is whole up to (1 - EDGE) of the half width and eases out to nothing at the half width.
+// the move is whole up to (1 - EDGE) of the half width and eases out to nothing at the half width, or, for a bend
+// that moves the land a long way, further out (SIDE times the most it moves, up to SIDE_MOST m from its line): the
+// land beside a strong bend curves into it smoothly over a wide band, where it would be torn along a narrow one
+// (build 933; the owner on build 929: "make it look less glitchey and more space being").
+// While the bend is used the player keeps to its first stretch (Powers._bends moves a up behind them), so the move
+// the player's own spot is given stays small, and at the far end nothing is left bent: nothing jumps as it goes.
 //
 // The picture moves everything by this (gpu/wgsl/common.js: bendWarp), less what it moves the player by, so that
 // the player and the eye stay where they are and the world is bent round them. A creature, the player or a tree
@@ -19,7 +24,9 @@
 // The same numbers go to the GPU in the frame (slots 424..431: a.x, a.z, u.x, u.z | L, k, half width, on).
 
 export const BENDW = {
-  edge: 0.65,      // the share of the half width over which it eases out across the lane
+  edge: 0.65,      // the share of the half width over which it eases out across the lane (at least)
+  side: 0.6,       // ... and out to at least this many times the most it moves the land, from the whole part
+  sideMost: 700,   // m: but no further than this from the whole part
   knee: 6,         // m: how far round the knees at a and b are rounded (no more than a quarter of the lane)
   run: 1.5,        // the run beyond b, in times the difference it gives back (at least the lane's own length)
   kneeF: 0.25,     // the knee at the run's end, as a share of the run
@@ -42,12 +49,12 @@ export function bendParams(b, out) {
 export function bendAtPoint(p, x, z, res) {
   res[0] = 0; res[1] = 1; res[2] = 0;
   const rx = x - p[0], rz = z - p[1], t = rx * p[2] + rz * p[3], s = Math.abs(rx * p[3] - rz * p[2]);
-  const w = p[6];
-  if (s >= w) return res;
-  const L = p[4], k = p[5], r = 1 / k - 1, D = L * r, F = Math.max(L, BENDW.run * Math.abs(D)), q = D / F;
+  const L = p[4], k = p[5], r = 1 / k - 1, D = L * r, w0 = p[6] * (1 - BENDW.edge), w1 = bendSide(p[6], D);
+  if (s >= w1) return res;
+  const F = Math.max(L, BENDW.run * Math.abs(D)), q = D / F;
   const e = Math.min(BENDW.knee, 0.25 * L), eF = BENDW.kneeF * F;
   if (t <= -e || t >= L + F + eF) return res;
-  const G = (1 - ss(w * (1 - BENDW.edge), w, s)) * p[7];
+  const G = (1 - ss(w0, w1, s)) * p[7];
   const o = r * hk(t, e) - (r + q) * hk(t - L, e) + q * hk(t - L - F, eF);
   const d = r * hd(t, e) - (r + q) * hd(t - L, e) + q * hd(t - L - F, eF);
   res[0] = G * o; res[1] = 1 + G * d; res[2] = G;
@@ -81,5 +88,7 @@ export function bendWarpXZ(p, px, pz, x, z, out) {
   return out;
 }
 
+// How far from its line a lane of half width w that moves the land by up to |D| m reaches (m): see BENDW.
+export function bendSide(w, D) { return Math.max(w, w * (1 - BENDW.edge) + Math.min(BENDW.sideMost, BENDW.side * Math.abs(D))); }
 // The most any point is drawn moved by a lane (m): the difference given back at b.
 export function bendMost(p) { return p ? Math.abs(p[4] * (1 / p[5] - 1)) * p[7] : 0; }
