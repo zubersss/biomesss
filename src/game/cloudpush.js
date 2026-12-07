@@ -7,7 +7,7 @@
 // Powers.falls[3], as the Water's rain does, and only while that slot is free), its bolts are the powers' own strikes
 // (Powers._strike: the bolt, its light and its thunder), and the ball of water it is squeezed into is handed to the
 // powers' balls (Powers.wb, game/waterball.js), and one of those let go is handed back as clouds.
-import { FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_PRESS, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT } from '../gpu/cloudbodies.js';
+import { FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_PRESS, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT, F_HEAT, F_BODY } from '../gpu/cloudbodies.js';
 import { SEED_PERIOD, SEED_COUNT, SEED_FLOATS } from '../gpu/cloudseeds.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -18,6 +18,11 @@ const WHOLE = 5e4;
 // Storm clouds (charged by a storm held over them: CHARGE in gpu/cloudbodies.js) flash: a bolt from one of them
 // every `every` seconds (a random share of it more or less) while any is charged past `least`.
 export const STORM_CLOUD = { every: [2.5, 6], least: 0.5 };
+// The player's own body flying through the clouds (the owner on build 946: the clouds should react "through touch"
+// as the people and animals do): flying faster than `least` m/s, between `low` and `high` m over the ground, it
+// shoves the clouds it is in aside (gpu/cloudbodies.js F_BODY); `r` m: how wide it takes hold.
+export const BODY_CLOUD = { least: 6, low: 35, high: 280, r: 30 };
+const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 // (a place of the clouds' drifting frame, WORLD m modulo the seeds' period, as the window's metres nearest the eye)
 const nearWin = (v, w, c) => { const d = v - w - c; return c + d - SEED_PERIOD * Math.round(d / SEED_PERIOD); };
 
@@ -31,8 +36,8 @@ export class CloudPush {
 
   // powers; world (the black hole as the game hands it over: world.hole = x, z, reach, pull, -, y); engine; camera
   // (a whole-map cast acts round the eye); mistIs: the number of the Mist among the powers (its sky brush is a
-  // gather's, and breeds cloud: not a pull).
-  update(dt, powers, world, engine, camera, mistIs = -1) {
+  // gather's, and breeds cloud: not a pull); player: the player (flying through the clouds shoves them aside).
+  update(dt, powers, world, engine, camera, mistIs = -1, player = null) {
     if (!engine || !engine.cloudForces) return;
     const F = engine.cloudForces, P = powers; let n = 0;
     const wp = engine.worldPos, wx = wp ? wp[0] : 0, wz = wp ? wp[1] : 0;
@@ -53,7 +58,13 @@ export class CloudPush {
           put(kind === 5 ? F_COLD : F_WET, B[o], B[o + 1], Math.min(B[o + 2], 600), kind === 5 ? clamp(B[o + 7], 0.4, 1) : clamp(B[o + 11], 0.4, 1));
           continue;
         }
-        if (kind === 16) { if (B[o + 4] === 0 && B[o + 5] === 0 && B[o + 2] < WHOLE) put(F_TIME, B[o], B[o + 1], Math.min(B[o + 2], 500), clamp(str, 0, 3), 0, 0, Math.round(B[o + 7])); continue; }
+        if (kind === 16) { if (B[o + 4] === 0 && B[o + 5] === 0 && B[o + 2] < WHOLE) put(F_TIME, B[o], B[o + 1], Math.min(B[o + 2], 500), clamp(str, 0, 11), 0, 0, Math.round(B[o + 7])); continue; }
+        // (heat and flame: the clouds over them boil up, as hot as the fire is wide and has burnt, as its mark does)
+        if (kind === 2) {
+          const r0 = B[o + 2], all = r0 >= WHOLE, k = ss(0.05, 0.5, B[o + 11]) * (0.4 + 0.6 * clamp((r0 - 4) / 30, 0, 1));
+          if (k > 0.05) put(F_HEAT, all && camera ? camera.x : B[o], all && camera ? camera.z : B[o + 1], all ? 700 : Math.min(r0, 600), k);
+          continue;
+        }
         if (kind !== 1 && kind !== 4) continue;
         const mode = B[o + 7], whole = B[o + 2] >= WHOLE, last = B[o + 11];
         const x = whole && camera ? camera.x : B[o], z = whole && camera ? camera.z : B[o + 1], r = whole ? 700 : Math.min(B[o + 2], 600);
@@ -72,6 +83,12 @@ export class CloudPush {
           else if (last < -0.05) put(F_LIFT, x, z, r, k * clamp(-last, 0.3, 1));
           else if (l > 1e-3) put(F_STREAM, x, z, r, 0.6 * k, B[o + 4] / l, B[o + 5] / l);
         } else if (mode === 1 && s > 0) put(F_BURST, x, z, r, clamp(str / 5.5, 0.3, 1));
+      }
+      // (the player flying through the clouds: see BODY_CLOUD)
+      if (player && player.flying) {
+        const sp = Math.hypot(player.vx || 0, player.vz || 0), above = player.y - (P._height ? P._height(player.x, player.z) : 0);
+        if (sp > BODY_CLOUD.least && above > BODY_CLOUD.low && above < BODY_CLOUD.high)
+          put(F_BODY, player.x, player.z, BODY_CLOUD.r, clamp(sp / 40, 0, 1), player.vx / sp, player.vz / sp, sp);
       }
       const wh = world && world.hole;
       if (wh && wh[3] > 0.01) put(F_HOLE, wh[0], wh[1], 20, clamp(wh[3], 0, 1), 0, 0, (wh[5] || 0) - (engine.cloudBaseHere || 0));

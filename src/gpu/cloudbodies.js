@@ -23,6 +23,15 @@ export const F_STREAM = 1, F_WHIRL = 2, F_GATHER = 3, F_HOLE = 4, F_BURST = 5, F
 // (and: water poured into them, ice, bent time (m: its mode, 0 slow, 1 fast, 2 rewound, 3 stopped), a Sword's cut (x, z
 // its start, dx, dz its way, r its length, m its half width; k 1 while the cut is fresh))
 export const F_WET = 9, F_COLD = 10, F_TIME = 11, F_CUT = 12;
+// (and heat under them (k how hot 0..1), and the player's own body flying through them (dx, dz the way it flies, k its
+// speed over 40 m/s, m its speed, m/s))
+export const F_HEAT = 13, F_BODY = 14;
+// HOW FAR, HOW HARD (the owner on build 946: the clouds "aren't reacting as well as I like to the powers while also
+// reacting where they only need to be"). Until build 946 every force took hold of the clouds hundreds of metres round
+// it whatever its size (a stream 150 m and more, a whirl 350, a Slam 300, bent time 300, a storm 250: a power 10 m
+// wide stirred the whole sky round it, a little), and moved them gently. Now each takes hold of the clouds over its
+// own circle and a margin (`margin` m, the least `least` m), and moves them hard: the speeds below.
+export const REACH = { margin: 30, least: 40 };
 // The thunderhead, ONE cloud of all the Gather has brought in (the owner, 2026-12-06 19:15: "it should gather better
 // and closer ... gathering clouds with gravity till it becomes a ball of water"). Its radius and height by how many
 // clouds it holds (n; a fair cloud is 1): first + per * sqrt(n) (radius) or per * n (height), never over the last;
@@ -67,20 +76,20 @@ const wrap = d => d - SEED_PERIOD * Math.round(d / SEED_PERIOD);
 
 // How far from its middle (or its line) a force takes hold of clouds, m.
 export function reachOf(F, o) {
-  const kind = F[o], r = F[o + 3], k = F[o + 4];
-  if (kind === F_STREAM) return Math.max(2.2 * r, 150);
-  if (kind === F_WHIRL) return clamp(4 * r, 350, 900) * (0.6 + 0.4 * Math.min(k, 1));
+  const kind = F[o], r = F[o + 3], k = F[o + 4], own = Math.max(r + REACH.margin, REACH.least);
+  if (kind === F_STREAM) return Math.max(1.2 * r, REACH.least);
+  if (kind === F_WHIRL) return clamp(1.4 * r + REACH.margin, REACH.least, 900);
   if (kind === F_GATHER) return Math.max(r, 60);      // (its ring: game/powers.js SKY_GATHER)
   if (kind === F_HOLE) return 300 + 1100 * k;
-  if (kind === F_BURST) return Math.max(3 * r, 300);
-  if (kind === F_CHARGE) return clamp(r + 150, 250, 1800);
-  if (kind === F_WET || kind === F_COLD) return clamp(1.5 * r + 120, 200, 900);
-  if (kind === F_TIME) return clamp(3 * r, 300, 1500);
+  if (kind === F_BURST) return Math.max(1.3 * r + REACH.margin, REACH.least);
+  if (kind === F_CHARGE) return clamp(r + REACH.margin, 80, 1800);
+  if (kind === F_WET || kind === F_COLD || kind === F_TIME || kind === F_HEAT) return clamp(own, REACH.least, 1500);
   if (kind === F_CUT) return F[o + 7] + 60;
-  return Math.max(2.5 * r, 250);
+  if (kind === F_BODY) return r;
+  return own;
 }
-// How far down its way a stream carries what it has taken hold of, m.
-const streamLen = k => 250 + 550 * Math.min(k, 1);
+// How far down its way a stream carries what it has taken hold of, m (no further than a few times its own width).
+const streamLen = (k, r) => Math.min(250 + 550 * Math.min(k, 1), 3 * r + 60);
 
 export class CloudBodies {
   constructor(seeds) {
@@ -102,6 +111,7 @@ export class CloudBodies {
     this.ballHeld = false;            // a ball of water is held at the Gather's point (game/cloudpush.js): what it brings in swells that
     this.fed = 0;                     // clouds brought in to it since game/cloudpush.js last looked (a fair cloud is 1)
     this.quick = 0;                   // seconds the volume is still to follow fast
+    this.driftV = null;               // the sky's drift, m/s (the engine's: bent time moves a body against it)
     this.moved = false;               // any body's numbers changed this step (the engine sends them)
     // the thunderhead: on, its slot, how many clouds it holds (a fair cloud is 1), where (drifting frame), whether
     // the Gather still holds it, the seconds it has left once let go and how long that was at the start
@@ -166,7 +176,7 @@ export class CloudBodies {
       const o = i * FORCE_FLOATS, kind = F[o], fx = mod(F[o + 1] - sd.drift[0], SEED_PERIOD), fz = mod(F[o + 2] - sd.drift[1], SEED_PERIOD), rc = reachOf(F, o);
       this._fx[i] = fx; this._fz[i] = fz; this._rc[i] = rc;
       if (kind === F_GATHER && gather < 0) gather = i;
-      const L = kind === F_STREAM ? streamLen(F[o + 4]) : kind === F_CUT ? F[o + 3] : 0, ex = fx + F[o + 5] * L, ez = fz + F[o + 6] * L;
+      const L = kind === F_STREAM ? streamLen(F[o + 4], F[o + 3]) : kind === F_CUT ? F[o + 3] : 0, ex = fx + F[o + 5] * L, ez = fz + F[o + 6] * L;
       if (kind === F_CUT && !(F[o + 4] > 0)) continue;      // (an old cut takes no more clouds)
       const i0 = Math.floor((Math.min(fx, ex) - rc - C) / C), i1 = Math.floor((Math.max(fx, ex) + rc + C) / C), j0 = Math.floor((Math.min(fz, ez) - rc - C) / C), j1 = Math.floor((Math.max(fz, ez) + rc + C) / C);
       if ((i1 - i0 + 1) * (j1 - j0 + 1) > 1600) continue;
@@ -195,14 +205,14 @@ export class CloudBodies {
         const bx = wrap(x - this._fx[i]), bz = wrap(z - this._fz[i]), dist = Math.hypot(bx, bz), nx = dist > 1 ? bx / dist : 1, nz = dist > 1 ? bz / dist : 0;
         if (kind === F_STREAM) {
           // a stream: what stands in it, and down its way from it, is carried along
-          const L = streamLen(kk), t = clamp(bx * F[o + 5] + bz * F[o + 6], 0, L), dd = Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t);
+          const L = streamLen(kk, r), t = clamp(bx * F[o + 5] + bz * F[o + 6], 0, L), dd = Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t);
           const g = (1 - ss(0.55, 1, dd / (rc + 0.5 * r0))) * (1 - 0.6 * ss(0.5 * L, L, t));
-          if (g > 0) { const V = 28 + 62 * Math.min(kk, 1.2); tx += F[o + 5] * V * g; tz += F[o + 6] * V * g; w += g; if (kk >= 0.6 && g * kk > tearG) { tearG = g * kk; tux = F[o + 5]; tuz = F[o + 6]; } }
+          if (g > 0) { const V = 45 + 90 * Math.min(kk, 1.2); tx += F[o + 5] * V * g; tz += F[o + 6] * V * g; w += g; if (kk >= 0.6 && g * kk > tearG) { tearG = g * kk; tux = F[o + 5]; tuz = F[o + 6]; } }
         } else if (kind === F_WHIRL) {
           // a whirl: round it, and in to a ring; a tornado (over 1) ropes the cloud down to the ground besides
           const g = 1 - ss(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
-            const ring = clamp(1.3 * r, 120, 320), Vt = (22 + 38 * Math.min(kk, 1.4)) * Math.min(1, dist / ring), Vr = clamp((ring - dist) * 0.5, -45, 25);
+            const ring = clamp(1.3 * r, 60, 320), Vt = (35 + 55 * Math.min(kk, 1.4)) * Math.min(1, dist / ring), Vr = clamp((ring - dist) * 0.5, -45, 25);
             tx += (-nz * Vt + nx * Vr) * g; tz += (nx * Vt + nz * Vr) * g; w += g;
             const rope = ss(1.0, 1.3, kk) * (1 - ss(1.2 * ring, 2.6 * ring, dist));
             if (rope > 0) { yT -= 60 * rope; yw += rope; tallT = Math.max(tallT, rope); }
@@ -228,7 +238,7 @@ export class CloudBodies {
         } else if (kind === F_BURST || kind === F_PRESS) {
           // a Slam, a Crush: outward and down
           const g = 1 - ss(0.5, 1, dist / (rc + 0.5 * r0));
-          if (g > 0) { const V = (kind === F_BURST ? 75 : 32) * kk; tx += nx * V * g; tz += nz * V * g; w += g; yT -= 45 * kk * g; yw += g; }
+          if (g > 0) { const V = (kind === F_BURST ? 110 : 50) * kk; tx += nx * V * g; tz += nz * V * g; w += g; yT -= 55 * kk * g; yw += g; }
         } else if (kind === F_CHARGE) {
           // lightning poured in (a storm held over them): drawn slowly together under it, and charged
           const g = 1 - ss(0.6, 1, dist / (rc + 0.5 * r0));
@@ -240,14 +250,29 @@ export class CloudBodies {
         } else if (kind === F_TIME) {
           // bent time: the cloud's own clock (stopped, slowed, hurried); rewound, it goes back to its place
           const g = 1 - ss(0.6, 1, dist / (rc + 0.5 * r0)), m = Math.round(F[o + 7]);
-          if (g > 0) { if (m === 3) tf = Math.min(tf, 1 - 0.98 * g); else if (m === 0) tf = Math.min(tf, 1 - Math.min(kk, 0.95) * g); else if (m === 1) tf = Math.max(tf, 1 + Math.min(kk, 3) * g); else if (g > 0.5) back = true; }
+          if (g > 0) { if (m === 3) tf = Math.min(tf, 1 - 0.98 * g); else if (m === 0) tf = Math.min(tf, 1 - Math.min(kk, 0.95) * g); else if (m === 1) tf = Math.max(tf, 1 + Math.min(kk, 11) * g); else if (g > 0.5) back = true; }
         } else if (kind === F_CUT) {
           // a Sword's cut through it: two halves either side of the line
           const L = F[o + 3], t = clamp(bx * F[o + 5] + bz * F[o + 6], 0, L), dd = Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t);
           if (kk > 0 && dd < 0.6 * r0 + F[o + 7]) { cut = true; cux = F[o + 5]; cuz = F[o + 6]; }
         } else if (kind === F_LIFT) {
           const g = 1 - ss(0.5, 1, dist / (rc + 0.5 * r0));
-          if (g > 0) { tx += nx * 8 * kk * g + vx * g; tz += nz * 8 * kk * g + vz * g; w += g; yT += 190 * kk * g; yw += g; tallT = Math.max(tallT, 0.5 * kk * g); }
+          if (g > 0) { tx += nx * 8 * kk * g + vx * g; tz += nz * 8 * kk * g + vz * g; w += g; yT += 240 * kk * g; yw += g; tallT = Math.max(tallT, 0.6 * kk * g); }
+        } else if (kind === F_HEAT) {
+          // heat under it: the hot air rises through it, so it boils up, taller, drawn in a little at its foot (and the
+          // heat burns it through from below: its mark, gpu/engine.js _cloudEdits)
+          const g = 1 - ss(0.5, 1, dist / (rc + 0.5 * r0));
+          if (g > 0) { tx -= nx * 6 * kk * g; tz -= nz * 6 * kk * g; w += 0.5 * g; yT += 110 * kk * g; yw += g; tallT = Math.max(tallT, 0.7 * kk * g); }
+        } else if (kind === F_BODY) {
+          // the player flying through it: shoved aside, off the line of flight, and dragged a little along it; fast and
+          // deep in, it splits in two along that line
+          const ux = F[o + 5], uz = F[o + 6], sp = F[o + 7], along = bx * ux + bz * uz, sx = bx - ux * along, sz = bz - uz * along, sd2 = Math.hypot(sx, sz);
+          const g = 1 - ss(0.4, 1, dist / (rc + 0.6 * r0));
+          if (g > 0) {
+            const px = sd2 > 1 ? sx / sd2 : -uz, pz = sd2 > 1 ? sz / sd2 : ux, V = 0.6 * sp;
+            tx += (px * V + ux * 0.3 * sp) * g; tz += (pz * V + uz * 0.3 * sp) * g; w += g;
+            if (sp > 22 && dist < 0.5 * r0) { cut = true; cux = ux; cuz = uz; }
+          }
         }
       }
       if (eat && this.out[k] <= 0) {
@@ -287,6 +312,9 @@ export class CloudBodies {
         if (vx * vx + vz * vz < 2.5) this.rest[k] += dk; else this.rest[k] = 0;
       }
       x = mod(x + vx * dk, SEED_PERIOD); z = mod(z + vz * dk, SEED_PERIOD);
+      // (and bent time moves it against the sky, which drifts on at the usual pace: hurried it races on ahead of the
+      // others, slowed it lags behind, stopped it stands still over the land while they drift past)
+      if (tf !== 1 && this.driftV) { x = mod(x + (tf - 1) * this.driftV[0] * dt, SEED_PERIOD); z = mod(z + (tf - 1) * this.driftV[1] * dt, SEED_PERIOD); this.rest[k] = 0; }
       // (up and down: fast while a force holds it there, back to its own level slowly when let go; never into the land)
       let y = this.y[k]; y += ((yw > 0 ? yT / yw : 0) - y) * (1 - Math.exp(-dk * (yw > 0 ? 1.6 : 0.2)));
       const floor = sd.floorAt ? sd.floorAt(x, z) - this.b0[k] : -1e9; if (y < floor) y = floor;
@@ -299,7 +327,7 @@ export class CloudBodies {
       if (this.out[k] >= 1) { this._remove(k); any = true; continue; }
       const keep = 1 - ss(0, 1, this.out[k]), tl = this.tall[k], c = this.ch[k], we = this.wet[k];
       this.vx[k] = vx; this.vz[k] = vz;
-      if (vx * vx + vz * vz > 1 || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0
+      if (vx * vx + vz * vz > 1 || (tf !== 1 && this.driftV) || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0
         || (c > 0 && this.chT[k] > CHARGE.keep) || (we > 0 && this.wetT[k] > WET.keep) || (iceK > 0 && this.iceT[k] > ICE.keep)) any = true;
       // (charged: wider, far taller, and heavy, which the march shades dark grey through; swollen with water: wider,
       // grey and heavy; frozen: a wide flat sheet, thin and pale)

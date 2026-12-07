@@ -93,10 +93,12 @@ function seamUV(M, s, o) {
   const x = s[12], y = s[13], z = s[14], w = M[3] * x + M[7] * y + M[11] * z + M[15]; if (w < SEAM_EPS) return false;
   s[o] = (M[0] * x + M[4] * y + M[8] * z + M[12]) / w * 0.5 + 0.5; s[o + 1] = 0.5 - (M[1] * x + M[5] * y + M[9] * z + M[13]) / w * 0.5; return true;
 }
-// How far a wide power's mark on the clouds reaches (m): `k0 + k1 r` up to 50 m, as it always was; beyond, a little
-// past the power's own area and not ten times it (a mark is full over the inner third of its reach: 1.7 r + 300 puts
-// that over the power's inner half); the whole map's (r = 100 km) covers the window and the sky seen from it.
-const markReach = (k0, k1, r) => Math.min(k0 + k1 * r, Math.max(k0 + k1 * 50, Math.min(1.7 * r + 300, 7500)));
+// How far a power's mark on the clouds reaches (m): over its own circle and a little past it (a mark is full over the
+// inner third of its reach), never under `least`; the whole map's (r = 100 km) covers the window and the sky seen from
+// it. (Until build 946 every mark reached 300 to 400 m and more past a power whatever its size: a fire 10 m wide burnt
+// a hole 390 m round in the clouds; the owner: the clouds should react "where they only need to be".)
+const MARK = { k: 1.6, margin: 40, least: 70, most: 7500 };
+const markReach = r => Math.min(MARK.most, Math.max(MARK.least, MARK.k * r + MARK.margin));
 
 export class Engine {
   constructor(gpu) {
@@ -906,7 +908,7 @@ export class Engine {
     sd.setStorms(fx.storms, fx.storm);
     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
     // (the clouds the powers push about: stepped here, on the CPU; nothing when no force acts and none is out)
-    const bd = sd.bodies; sd.baseM = this.cloudBaseM;
+    const bd = sd.bodies; sd.baseM = this.cloudBaseM; bd.driftV = this._driftV;
     bd.step((scene.dt || 1 / 30) * Math.min(scene.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
@@ -1029,26 +1031,26 @@ export class Engine {
       if (kind === 1) {
         // a gale tears the cloud over it thin (the whole map's: over the eye); a great whirl's rising air gathers it
         // at its middle (not a dust devil: as for the turn it gives the clouds, see cloudMove)
-        if (md < 0.5) { if (s > 25) { const all = r > 1600; stamp(all ? u[32] : x, all ? u[34] : z, Math.min(1600, Math.max(400, 1.5 * r)), 0.01 * (s - 25), 0, 0); } }
-        else { const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500)); if (wk > 0.2) stamp(x, z, Math.min(1200, Math.max(400, 1.2 * r)), 0, 0.15 * wk, 0); }
+        if (md < 0.5) { if (s > 25) { const all = r > 1600; stamp(all ? u[32] : x, all ? u[34] : z, all ? 1600 : Math.min(1600, markReach(r)), 0.01 * (s - 25), 0, 0); } }
+        else { const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500)); if (wk > 0.2) stamp(x, z, Math.min(1200, markReach(r)), 0, 0.15 * wk, 0); }
       }
       // heat and flame burn the cloud over them away, a wide fire faster than an ember (a touch of heat hardly: as
       // it burns off the mist)
-      else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
+      else if (kind === 2) stamp(x, z, markReach(r), 0.6 * ss(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
       else if (kind === 4) {
         if (md > 2.5) { if (bodies) continue; if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0); else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0); }  // a crush's sinking air clears it, a lift gathers it
         // (the Mist aimed at the sky breeds cloud there, wide, as a gather did; the Gather itself: below)
-        else if (md > 1.5) { if (i === 8 && scene.world.skyMist) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 0.006 * s), 0); else { gOn = true; gx = x; gz = z; gr = r; gs = s; gm = Math.min(1, Math.max(0, last)); } }
+        else if (md > 1.5) { if (i === 8 && scene.world.skyMist) stamp(x, z, markReach(r), 0, Math.min(0.2, 0.006 * s), 0); else { gOn = true; gx = x; gz = z; gr = r; gs = s; gm = Math.min(1, Math.max(0, last)); } }
         else if (md > 0.5 && !bodies) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);       // a slam
       }
       // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
       // beyond 50 m it is rain from the sky (kind 7), and the cloud gathers the same way
-      else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(400, 10, r), 0, 0.25 * Math.min(1, last), 0);
+      else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
       // a wide freeze seeds the cloud over it with ice, which falls out of it: a hole, slowly (the brush's mode is
       // how much of the power is used)
-      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
+      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(r), 0.15 * Math.min(1, md), 0, 0);
       // time turned back heals the marks; where it runs fast they age faster
-      else if (kind === 16 && still) { const m = Math.round(md); if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s); else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90); }
+      else if (kind === 16 && still) { const m = Math.round(md); if (m === 2) stamp(x, z, markReach(r), 0, 0, 0.6 * Math.min(s, 16)); else if (m === 1) stamp(x, z, markReach(r), 0, 0, Math.min(s, 11) / 90); }
     }
     // the black hole swallows the clouds it winds in; every storm leaves its sky cloudier (cloud gathers over it,
     // as wide as its tower: the whole map's over the eye), and so does the sky's one rain call
