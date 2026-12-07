@@ -59,11 +59,13 @@ const STEPS = [
 const only = prm.get('only') ? prm.get('only').split(',') : null;
 await h.show(6);
 out.none = await measure();
+console.log('row none ' + JSON.stringify(out.none));       // (each step as it comes: the whole run is slow)
 for (const [name, sel, area, ms, dir] of STEPS) {
   if (only && !only.includes(name)) continue;
   await hold(sel, area, ms, dir);
   await h.run(10);
   out['+' + name] = await measure();
+  console.log('row +' + name + ' ' + JSON.stringify(out['+' + name]));
 }
 out.hint = P.hint;
 out.governor = g.governor ? { level: g.governor.level ?? null } : null;
