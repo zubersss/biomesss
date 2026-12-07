@@ -45,7 +45,10 @@ make the cut infinitely deep let me decide from 1 meter to 100 meters".
 - A cut too narrow to carve fills with what lies most beside it (`src/gpu/wgsl/cuts.js`): water standing near runs in
   up to its own level, else sand or snow lying on its lips slides in over 4 s. A wide cut fills from the simulation
   as before (water flows in where there is water).
-- Pictures: `tools/tests/sword-cut-look.js`.
+- Pictures: `tools/tests/sword-cut-look.js` (`&scn=split&on=water`), in `notes/sword-depth/`: a 600 m Heaven Splitter
+  from dry land into the prairie's pond, depth 30 m. Its floor measured 30 m under the rim (46.6 m ground, 16 m
+  floor). In the few seconds the test waits, no water had yet run into the stretch it measures (70 m short of the
+  pond); the fill of a narrow cut is not yet seen in a picture.
 
 ## Animals
 

@@ -4,7 +4,8 @@ The owner: "add different trees of different shapes have monkeys that climb some
 jungle with a lot of trees of different kinds and animals and natives as well".
 
 Pictures: `notes/jungle/` (`start.jpg` the clearing at the start, `village.jpg` the home village, `up250.jpg` from
-250 m up, `monkeys.jpg` a troop at a broadleaf). The test that takes them: `tools/tests/jungle-look.js` (from the start
+250 m up, `monkeys-first.jpg` a troop at a broadleaf: one on the trunk, one out on a bough, one on the ground, the
+jaguar at the left; that tree was drawn dying, see below). The test that takes them: `tools/tests/jungle-look.js` (from the start
 toward the lake, inside the forest looking out and up, the home village, the monkeys, from 60 m and 250 m up).
 
 ## The land (`src/world/places/jungle.js`)
@@ -51,6 +52,12 @@ Villages of round thatched huts (house style 6: mud walls, a thatch cone, a gras
 gardens, no well (they fetch water from the lake in jars). Their clothes: the men a wrap to the knee with a sash, the
 women a dress, long or braided hair, a headband on some and on the guards. Their day is the errands every villager
 now has (see `notes/villager-day.md`).
+
+Trees with crowns (broadleaf, kapok, fern, banana, palm) stand only where the canopy field keeps a crown alive
+(`live` in `jungle.js`): the plants' shader draws a crown by the canopy under it, and under 0.29 shrinks and browns it
+as a dying tree's. Following the weights straight, the few trees at a glade's edge stood there dead (the first monkey
+picture). A palm alone at a glade's edge gives its spot a canopy of 0.34, so its crown lives and the spot stays open
+enough to build on.
 
 ## The animals
 
