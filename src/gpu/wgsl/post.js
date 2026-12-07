@@ -44,11 +44,13 @@ fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display
       let ang = atan2(q.y, q.x);
       let rim = exp(-pow((d - 0.92 * r) / max(0.07 * r, 1e-4), 2.0));
       bendGlow = rim * (0.55 + 0.45 * sin(ang * 9.0 + U.bendC.y * 3.0 * sign(M - 1.0))) * U.bendC.x;
+      // (and a faint second ring further in, turning the other way: the space inside is drawn in)
+      bendGlow += exp(-pow((d - 0.6 * r) / max(0.05 * r, 1e-4), 2.0)) * (0.5 + 0.5 * sin(-ang * 6.0 + U.bendC.y * 2.0 * sign(M - 1.0))) * 0.45 * U.bendC.x;
     }
   }
   let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
   var o = tonemap(textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x);
-  o = mix(o, o * vec3f(0.90, 0.86, 1.10) + vec3f(0.02, 0.0, 0.05), bendIn * 0.6) + vec3f(0.55, 0.45, 1.0) * bendGlow * 0.35;
+  o = mix(o, o * vec3f(0.86, 0.80, 1.16) + vec3f(0.03, 0.0, 0.07), bendIn * 0.7) + vec3f(0.62, 0.42, 1.0) * bendGlow * 0.75;
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on the tonemapped values so the sun and the bright sky cannot halo.

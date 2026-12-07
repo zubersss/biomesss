@@ -717,7 +717,7 @@ export class Engine {
   // band (the 40 m sheet's height, projected). All 0 without the Sword: the picture as before.
   // The Space power's bend for the last pass (post[16..27], see P in wgsl/post.js): the strongest bend's lens, round
   // the far end of its lane (the aim) a few metres over the ground: its middle on the screen, its radius (the lane's
-  // half width seen from the eye there, within a twentieth and two fifths of the screen's height), how much larger it
+  // half width seen from the eye there, 1.6 times over, within a tenth and two fifths of the screen's height), how much larger it
   // draws (a fold of k: 1 + 0.32 ln k, ten times: 1.74; a stretch of 1/k the inverse). None behind the eye.
   _bendLens(bends, cam, p, aspect, time) {
     p.fill(0, 16, 28);
@@ -733,7 +733,7 @@ export class Engine {
     const r = Math.sqrt(((s[2] - s[0]) * aspect) ** 2 + (s[3] - s[1]) ** 2);
     const g = 1 + 0.32 * Math.abs(Math.log(b.k));
     p[16] = s[0]; p[17] = s[1];
-    p[20] = Math.min(Math.max(r, 0.05), 0.4); p[22] = b.k >= 1 ? g : 1 / g; p[23] = aspect;
+    p[20] = Math.min(Math.max(r * 1.6, 0.1), 0.4); p[22] = b.k >= 1 ? g : 1 / g; p[23] = aspect;
     p[24] = b.on; p[25] = time % 1000;
   }
   _swordSeam(sw, cam, pl, p) {

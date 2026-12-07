@@ -535,7 +535,9 @@ fn grassPatch(p : vec2f) -> vec3f {
     X = textureSampleLevel(tX, sLin, uv, 0.0);
     P = textureSampleLevel(tPaint, sLin, uv, 0.0);
     if (F.farLand.z > 0.0) { P = mix(P, vec4f(0.0, 0.0, 0.0, P.a), smoothstep(-80.0, 40.0, outsideBy(xz))); }
-    Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+    // (read a metre or so off at random: the trees' shadows are held cell by cell, 3 m squares, and read in place a
+    // sparse wood's shade lay on the ground as a checkerboard; the owner's pictures of the wadi, build 916)
+    Sh = textureSampleLevel(tSh, sLin, uv + (nNear.gb - 0.5) * (2.6 / F.map.x), 0.0);
     E = textureSampleLevel(tE, sLin, uv, 0.0);
   }
   // (the sky map covers twice the window: read beyond it too)
