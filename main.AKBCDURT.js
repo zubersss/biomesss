@@ -3211,9 +3211,8 @@ var BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, rise: 2, sh
 var GIANT = { under: 5, size: 3.5, top: 320, heat: 9, hold: 0.45, ring: 48, push: 1, roll: 4.5 };
 var VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
 var ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
-var RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, full: 8, bombsFrom: 0.35, bomb: 0.9, bombR: 120 };
-var ERA = { most: 6, undo: 0.35, least: 0.05 };
-var RUSH_LABEL = [8, 16, 32, 64, 128, 256, 512].map((v) => ["Fast forward \xD7" + v, "Rewind \xD7" + v]);
+var RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 16 };
+var RUSH_LABEL = (v) => "\xD7" + Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2)))));
 var GIANT_HOW = "giant";
 var QUIET = "quiet";
 var RING_SPEED2 = 42;
@@ -3331,13 +3330,8 @@ var Powers = class {
     this._volley = null;
     this.orb = { on: false, x: 0, y: 0, z: 0, age: 0, vx: 0, vz: 0, held: false, seed: 0, arcT: 0, ax: 0, ay: 0, az: 0, arcK: 1, near: null, nearAt: { x: 0, y: 0, z: 0 } };
     this.orbF = new Float32Array(8);
-    this.eras = [];
-    this.eraF = new Float32Array(32);
     this._ffT = 0;
     this._rwT = 0;
-    this._rush = 1;
-    this._eraNow = 0;
-    this._bombT = 0;
     this.thunder = [];
     this.fogs = new Float32Array(FOG.most * 4);
     this.fogRise = new Float32Array(FOG.most);
@@ -3426,10 +3420,6 @@ var Powers = class {
       bt.s[2] -= dz;
       bt.s[4] -= dx;
       bt.s[6] -= dz;
-    }
-    for (const e of this.eras) {
-      e.x -= dx;
-      e.z -= dz;
     }
     {
       const o = this.orb;
@@ -3521,11 +3511,7 @@ var Powers = class {
     this._volley = null;
     this.orb.on = false;
     this.orb.near = null;
-    this.eras.length = 0;
-    this.eraF.fill(0);
     this._ffT = this._rwT = 0;
-    this._rush = 1;
-    this._eraNow = 0;
     this._banks.length = 0;
     this._bank = null;
     this._slot.fill(null);
@@ -3724,9 +3710,10 @@ var Powers = class {
       else if (mode === 2) rewind = Math.max(rewind, s * f);
       else scale *= 1 - s * f;
     }
-    const t = this._time || (this._time = { scale: 1, rewind: 0 });
+    const t = this._time || (this._time = { scale: 1, rewind: 0, back: 0 });
     t.scale = scale;
     t.rewind = Math.min(1, rewind);
+    t.back = Math.min(RUSH.back, rewind);
     return t;
   }
   // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
@@ -3804,16 +3791,6 @@ var Powers = class {
       if (shown > most) {
         most = shown;
         look = (mode === 3 ? 4 : mode + 1) + Math.min(0.999, shown);
-      }
-    }
-    const E = this.eraF;
-    for (let k = 0; k < 8; k++) {
-      const o = k * 4;
-      if (E[o + 3] <= 0) continue;
-      const f = areaOf2(hyp2(x - E[o], z - E[o + 1]), E[o + 2]) * smoothstep(WIDE_CLOCK[0], WIDE_CLOCK[1], E[o + 2]), lv = E[o + 3] % 1 * f;
-      if (lv > 0.05 && lv + 1 > most) {
-        most = lv + 1;
-        look = (E[o + 3] < 2 ? 5 : 6) + Math.min(0.999, lv);
       }
     }
     this.clock.pace = clamp(Math.min(scale, RUSH.sky) * (1 - rewind) - 1.5 * rewind, -1.5, RUSH.sky);
@@ -4005,83 +3982,6 @@ var Powers = class {
     F[5] = o.ay;
     F[6] = o.az;
     F[7] = o.arcK < 1 ? (1 - o.arcK) * fade : 0;
-  }
-  // Fast forward or a rewind held on (see RUSH, ERA): how far the area has come (heldS: how long it has been held on;
-  // s: the brush's strength, the speed less one), named under the aim with its speed; the kept areas of the other
-  // way under it are taken back toward now; far enough ahead, bombs fall.
-  _eraHeld(x, z, R, mode, heldS, s, dt) {
-    const ahead = mode === 1, lv = smoothstep(RUSH.after * 0.5, RUSH.full, heldS);
-    this._eraNow = lv;
-    this._rush = ahead ? 1 + s : 1 + 7 * Math.max(0, heldS - RUSH.after);
-    const sp = Math.min(RUSH.most, ahead ? 1 + s : 8 * Math.pow(2, Math.max(0, heldS - RUSH.after) / RUSH.double));
-    if (heldS > RUSH.after) this.form = RUSH_LABEL[clamp(Math.round(Math.log2(Math.max(sp, 8))) - 3, 0, 6)][ahead ? 0 : 1];
-    for (const e of this.eras) {
-      if (e.what === mode) continue;
-      const f = areaOf2(hyp2(e.x - x, e.z - z), Math.max(R, e.r));
-      if (f > 0) e.level -= dt * ERA.undo * f;
-    }
-    for (let k = this.eras.length - 1; k >= 0; k--) if (this.eras[k].level <= 0) this.eras.splice(k, 1);
-    if (ahead && lv >= RUSH.bombsFrom) {
-      this._bombT -= dt;
-      if (this._bombT <= 0) {
-        const a = rnd() * 6.2832, d = Math.sqrt(rnd()) * Math.min(R, RUSH.bombR);
-        this._bomb(x + Math.cos(a) * d, z + Math.sin(a) * d);
-        this._bombT = RUSH.bomb * (0.4 + 1.2 * rnd()) * (1.6 - lv);
-      }
-    }
-  }
-  // A bomb of the doom ahead: a burst of flame, a crater pressed in, a ring of force, a boom
-  _bomb(x, z) {
-    const y = this._height(x, z);
-    this._pulse(0.5, x, z, 7, 2, 0, 0, 9e3, 0, y, 1);
-    this._pulse(0.4, x, z, 5, 4, 0, 0, 5.5, 1, y, 0);
-    this._pulse(30 / RING_SPEED2 + 0.25, x, z, 30, 15, 0, 0, 0.6, 0, y, 0, void 0, void 0, RING_SPEED2);
-    this.flash = Math.max(this.flash, 0.35);
-    this.thunder.push({ x, z, power: 0.8, roll: 1.6 });
-  }
-  // The area keeps the look of what it came to (see ERA)
-  _keepEra(x, z, r, what, level) {
-    for (const e of this.eras) {
-      if (hyp2(e.x - x, e.z - z) < 0.5 * Math.max(e.r, r) && r < 2 * e.r && e.r < 2 * r) {
-        if (e.what === what) e.level = Math.max(e.level, level);
-        else {
-          e.level -= level;
-          if (e.level < 0) {
-            e.what = what;
-            e.level = -e.level;
-          }
-        }
-        e.x = x;
-        e.z = z;
-        e.r = r;
-        if (e.level < ERA.least) this.eras.splice(this.eras.indexOf(e), 1);
-        return;
-      }
-    }
-    if (this.eras.length >= ERA.most) this.eras.shift();
-    this.eras.push({ x, z, r, what, level });
-  }
-  // As drawn: the one being held first, then the kept ones, newest first
-  _erasOut() {
-    const F = this.eraF;
-    F.fill(0);
-    let n = 0;
-    const b = this.b;
-    if (this.active === TIME && this._eraNow > 1e-3 && b[3] === 16 && b[6] > 0) {
-      const what = Math.round(b[7]) === 2 ? 2 : 1;
-      F[0] = b[0];
-      F[1] = b[1];
-      F[2] = b[2];
-      F[3] = what + Math.min(0.999, this._eraNow);
-      n = 1;
-    }
-    for (let k = this.eras.length - 1; k >= 0 && n < 8; k--, n++) {
-      const e = this.eras[k], o = n * 4;
-      F[o] = e.x;
-      F[o + 1] = e.z;
-      F[o + 2] = e.r;
-      F[o + 3] = e.what + Math.min(0.999, Math.max(e.level, 1e-3));
-    }
   }
   // A volley coming down (see VOLLEY): its next bolts, at random over its area
   _volleyStep(dt, mapSize) {
@@ -5225,9 +5125,6 @@ var Powers = class {
       }
       if (dbl > 0) this._volley = null;
       this._ffT = this._rwT = 0;
-      this._eraNow = 0;
-      this._rush = 1;
-      this._bombT = RUSH.bomb;
       this._holed = false;
       this._ball = null;
       this._wbOut = null;
@@ -5529,17 +5426,18 @@ var Powers = class {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         let mode, s;
         if (back) {
-          this.form = "Rewind";
-          mode = 2;
-          s = 0.2 + 0.8 * ch;
           this._rwT += dt;
           this._ffT = 0;
+          mode = 2;
+          const m2 = Math.min(RUSH.back, Math.pow(2, Math.max(0, this._rwT - RUSH.after) / RUSH.double));
+          s = (0.2 + 0.8 * ch) * m2;
+          this.form = m2 >= 1.5 ? "Rewind " + RUSH_LABEL(m2) : "Rewind";
         } else if (hasDir) {
-          this.form = "Fast forward";
-          mode = 1;
           this._ffT += dt;
           this._rwT = 0;
+          mode = 1;
           s = Math.min(RUSH.most, (1 + 7 * ch) * Math.pow(2, Math.max(0, this._ffT - RUSH.after) / RUSH.double)) - 1;
+          this.form = this._ffT > RUSH.after ? "Fast forward " + RUSH_LABEL(Math.max(8, 1 + s)) : "Fast forward";
         } else {
           this.form = "Slow time";
           mode = 0;
@@ -5547,7 +5445,6 @@ var Powers = class {
           this._ffT = this._rwT = 0;
         }
         this._set(0, mx, mz, R, 16, 0, 0, s, mode, mx, mz, ay, 0.25 + 0.75 * ch);
-        if (mode > 0) this._eraHeld(mx, mz, R, mode, mode === 1 ? this._ffT : this._rwT, s, dt);
       } else if (i === SPACE && this._hold === "bendDone") {
         this._clear(0);
         this.form = "Through";
@@ -5751,11 +5648,6 @@ var Powers = class {
         p.want = 0;
       } else if (i === WATER && this.form === "Rain" && this.charge > 0.15) {
         this._pulse(3, mx, mz, R, 7, 0, 0, (0.02 + 1.33 * Math.pow(this.charge, 1.5)) * fallOf(Rs), 0, ay, 0.7 * this.charge);
-      } else if (i === TIME && this._eraNow >= ERA.least && (this.form.startsWith("Fast forward") || this.form.startsWith("Rewind"))) {
-        const ahead = this.form.startsWith("Fast");
-        this._keepEra(mx, mz, R, ahead ? 1 : 2, this._eraNow);
-        if (ahead) this._pulse(1, mx, mz, R, 16, 0, 0, 7 * this.charge, 1, ay, 0.25 + 0.75 * this.charge);
-        else this._pulse(0.6, mx, mz, R, 16, 0, 0, 0.2 + 0.8 * this.charge, 2, ay, 0.25 + 0.75 * this.charge);
       } else if (i === TIME && (this.form === "Slow time" || this.form.startsWith("Fast forward"))) {
         const slow = this.form === "Slow time", s = slow ? 0.45 + 0.5 * this.charge : 7 * this.charge;
         if (s > 0.02) this._pulse(1, mx, mz, R, 16, 0, 0, s, slow ? 0 : 1, ay, 0.25 + 0.75 * this.charge);
@@ -5882,8 +5774,6 @@ var Powers = class {
     this._bends(dt, player2);
     this._volleyStep(dt, mapSize);
     this._orbStep(dt);
-    if (this.active !== TIME || !c.down) this._eraNow = 0;
-    this._erasOut();
     for (const bt of this._bolts) bt.age += dt / BOLT.life * this.timeAt(bt.x, bt.z).scale;
     this._bolts = this._bolts.filter((bt) => bt.age < 1);
     this.bolts.fill(0);
@@ -7169,9 +7059,9 @@ var Governor = class {
       n++;
     }
     const m = sum / n;
-    let ss5 = 0;
-    for (const v of b) if (v <= cut) ss5 += (v - m) * (v - m);
-    return m + SE_K * Math.sqrt(ss5 / Math.max(1, n - 1) / n);
+    let ss6 = 0;
+    for (const v of b) if (v <= cut) ss6 += (v - m) * (v - m);
+    return m + SE_K * Math.sqrt(ss6 / Math.max(1, n - 1) / n);
   }
   // Call when the GPU's stopwatch reports a frame: how long it worked, and how long the reference stage took (0 if it did not run).
   // (The reference stage may run only every other frame; its last reading stands in between.)
@@ -9352,6 +9242,9 @@ var F_WET = 9;
 var F_COLD = 10;
 var F_TIME = 11;
 var F_CUT = 12;
+var F_HEAT = 13;
+var F_BODY = 14;
+var REACH2 = { margin: 30, least: 40 };
 var HEAD = { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 1, idle: 1.2, full: 12, wait: 5, squeeze: 3 };
 var EXPAND = { most: 8, speed: 42 };
 var TEAR = { least: 80, every: 1.1, push: 22 };
@@ -9371,19 +9264,19 @@ var ss3 = (a, b, x) => {
 var mod2 = (a, m) => a - Math.floor(a / m) * m;
 var wrap2 = (d) => d - SEED_PERIOD * Math.round(d / SEED_PERIOD);
 function reachOf(F, o) {
-  const kind = F[o], r = F[o + 3], k = F[o + 4];
-  if (kind === F_STREAM) return Math.max(2.2 * r, 150);
-  if (kind === F_WHIRL) return clamp4(4 * r, 350, 900) * (0.6 + 0.4 * Math.min(k, 1));
+  const kind = F[o], r = F[o + 3], k = F[o + 4], own = Math.max(r + REACH2.margin, REACH2.least);
+  if (kind === F_STREAM) return Math.max(1.2 * r, REACH2.least);
+  if (kind === F_WHIRL) return clamp4(1.4 * r + REACH2.margin, REACH2.least, 900);
   if (kind === F_GATHER) return Math.max(r, 60);
   if (kind === F_HOLE) return 300 + 1100 * k;
-  if (kind === F_BURST) return Math.max(3 * r, 300);
-  if (kind === F_CHARGE) return clamp4(r + 150, 250, 1800);
-  if (kind === F_WET || kind === F_COLD) return clamp4(1.5 * r + 120, 200, 900);
-  if (kind === F_TIME) return clamp4(3 * r, 300, 1500);
+  if (kind === F_BURST) return Math.max(1.3 * r + REACH2.margin, REACH2.least);
+  if (kind === F_CHARGE) return clamp4(r + REACH2.margin, 80, 1800);
+  if (kind === F_WET || kind === F_COLD || kind === F_TIME || kind === F_HEAT) return clamp4(own, REACH2.least, 1500);
   if (kind === F_CUT) return F[o + 7] + 60;
-  return Math.max(2.5 * r, 250);
+  if (kind === F_BODY) return r;
+  return own;
 }
-var streamLen = (k) => 250 + 550 * Math.min(k, 1);
+var streamLen = (k, r) => Math.min(250 + 550 * Math.min(k, 1), 3 * r + 60);
 var CloudBodies = class {
   constructor(seeds) {
     this.seeds = seeds;
@@ -9418,6 +9311,7 @@ var CloudBodies = class {
     this.ballHeld = false;
     this.fed = 0;
     this.quick = 0;
+    this.driftV = null;
     this.moved = false;
     this.head = { on: false, k: -1, n: 0, x: 0, z: 0, held: false, left: 0, T: 0, took: 0, idle: 0, sq: 0 };
     this._fx = new Float32Array(FORCE_MAX);
@@ -9560,7 +9454,7 @@ var CloudBodies = class {
       this._fz[i] = fz;
       this._rc[i] = rc;
       if (kind === F_GATHER && gather < 0) gather = i;
-      const L3 = kind === F_STREAM ? streamLen(F[o + 4]) : kind === F_CUT ? F[o + 3] : 0, ex = fx2 + F[o + 5] * L3, ez = fz + F[o + 6] * L3;
+      const L3 = kind === F_STREAM ? streamLen(F[o + 4], F[o + 3]) : kind === F_CUT ? F[o + 3] : 0, ex = fx2 + F[o + 5] * L3, ez = fz + F[o + 6] * L3;
       if (kind === F_CUT && !(F[o + 4] > 0)) continue;
       const i0 = Math.floor((Math.min(fx2, ex) - rc - C2) / C2), i1 = Math.floor((Math.max(fx2, ex) + rc + C2) / C2), j0 = Math.floor((Math.min(fz, ez) - rc - C2) / C2), j1 = Math.floor((Math.max(fz, ez) + rc + C2) / C2);
       if ((i1 - i0 + 1) * (j1 - j0 + 1) > 1600) continue;
@@ -9596,10 +9490,10 @@ var CloudBodies = class {
         const o = i * FORCE_FLOATS, kind = F[o], r = F[o + 3], kk = F[o + 4], rc = this._rc[i];
         const bx = wrap2(x - this._fx[i]), bz = wrap2(z - this._fz[i]), dist = Math.hypot(bx, bz), nx = dist > 1 ? bx / dist : 1, nz = dist > 1 ? bz / dist : 0;
         if (kind === F_STREAM) {
-          const L3 = streamLen(kk), t = clamp4(bx * F[o + 5] + bz * F[o + 6], 0, L3), dd = Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t);
+          const L3 = streamLen(kk, r), t = clamp4(bx * F[o + 5] + bz * F[o + 6], 0, L3), dd = Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t);
           const g = (1 - ss3(0.55, 1, dd / (rc + 0.5 * r0))) * (1 - 0.6 * ss3(0.5 * L3, L3, t));
           if (g > 0) {
-            const V = 28 + 62 * Math.min(kk, 1.2);
+            const V = 45 + 90 * Math.min(kk, 1.2);
             tx += F[o + 5] * V * g;
             tz += F[o + 6] * V * g;
             w += g;
@@ -9612,7 +9506,7 @@ var CloudBodies = class {
         } else if (kind === F_WHIRL) {
           const g = 1 - ss3(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
-            const ring = clamp4(1.3 * r, 120, 320), Vt = (22 + 38 * Math.min(kk, 1.4)) * Math.min(1, dist / ring), Vr = clamp4((ring - dist) * 0.5, -45, 25);
+            const ring = clamp4(1.3 * r, 60, 320), Vt = (35 + 55 * Math.min(kk, 1.4)) * Math.min(1, dist / ring), Vr = clamp4((ring - dist) * 0.5, -45, 25);
             tx += (-nz * Vt + nx * Vr) * g;
             tz += (nx * Vt + nz * Vr) * g;
             w += g;
@@ -9652,11 +9546,11 @@ var CloudBodies = class {
         } else if (kind === F_BURST || kind === F_PRESS) {
           const g = 1 - ss3(0.5, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
-            const V = (kind === F_BURST ? 75 : 32) * kk;
+            const V = (kind === F_BURST ? 110 : 50) * kk;
             tx += nx * V * g;
             tz += nz * V * g;
             w += g;
-            yT -= 45 * kk * g;
+            yT -= 55 * kk * g;
             yw += g;
           }
         } else if (kind === F_CHARGE) {
@@ -9682,7 +9576,7 @@ var CloudBodies = class {
           if (g > 0) {
             if (m === 3) tf = Math.min(tf, 1 - 0.98 * g);
             else if (m === 0) tf = Math.min(tf, 1 - Math.min(kk, 0.95) * g);
-            else if (m === 1) tf = Math.max(tf, 1 + Math.min(kk, 3) * g);
+            else if (m === 1) tf = Math.max(tf, 1 + Math.min(kk, 11) * g);
             else if (g > 0.5) back = true;
           }
         } else if (kind === F_CUT) {
@@ -9698,9 +9592,33 @@ var CloudBodies = class {
             tx += nx * 8 * kk * g + vx * g;
             tz += nz * 8 * kk * g + vz * g;
             w += g;
-            yT += 190 * kk * g;
+            yT += 240 * kk * g;
             yw += g;
-            tallT = Math.max(tallT, 0.5 * kk * g);
+            tallT = Math.max(tallT, 0.6 * kk * g);
+          }
+        } else if (kind === F_HEAT) {
+          const g = 1 - ss3(0.5, 1, dist / (rc + 0.5 * r0));
+          if (g > 0) {
+            tx -= nx * 6 * kk * g;
+            tz -= nz * 6 * kk * g;
+            w += 0.5 * g;
+            yT += 110 * kk * g;
+            yw += g;
+            tallT = Math.max(tallT, 0.7 * kk * g);
+          }
+        } else if (kind === F_BODY) {
+          const ux = F[o + 5], uz = F[o + 6], sp = F[o + 7], along = bx * ux + bz * uz, sx = bx - ux * along, sz = bz - uz * along, sd2 = Math.hypot(sx, sz);
+          const g = 1 - ss3(0.4, 1, dist / (rc + 0.6 * r0));
+          if (g > 0) {
+            const px = sd2 > 1 ? sx / sd2 : -uz, pz = sd2 > 1 ? sz / sd2 : ux, V = 0.6 * sp;
+            tx += (px * V + ux * 0.3 * sp) * g;
+            tz += (pz * V + uz * 0.3 * sp) * g;
+            w += g;
+            if (sp > 22 && dist < 0.5 * r0) {
+              cut = true;
+              cux = ux;
+              cuz = uz;
+            }
           }
         }
       }
@@ -9785,6 +9703,11 @@ var CloudBodies = class {
       }
       x = mod2(x + vx * dk, SEED_PERIOD);
       z = mod2(z + vz * dk, SEED_PERIOD);
+      if (tf !== 1 && this.driftV) {
+        x = mod2(x + (tf - 1) * this.driftV[0] * dt, SEED_PERIOD);
+        z = mod2(z + (tf - 1) * this.driftV[1] * dt, SEED_PERIOD);
+        this.rest[k] = 0;
+      }
       let y = this.y[k];
       y += ((yw > 0 ? yT / yw : 0) - y) * (1 - Math.exp(-dk * (yw > 0 ? 1.6 : 0.2)));
       const floor = sd.floorAt ? sd.floorAt(x, z) - this.b0[k] : -1e9;
@@ -9801,7 +9724,7 @@ var CloudBodies = class {
       const keep = 1 - ss3(0, 1, this.out[k]), tl = this.tall[k], c = this.ch[k], we = this.wet[k];
       this.vx[k] = vx;
       this.vz[k] = vz;
-      if (vx * vx + vz * vz > 1 || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0 || c > 0 && this.chT[k] > CHARGE.keep || we > 0 && this.wetT[k] > WET.keep || iceK > 0 && this.iceT[k] > ICE2.keep) any = true;
+      if (vx * vx + vz * vz > 1 || tf !== 1 && this.driftV || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0 || c > 0 && this.chT[k] > CHARGE.keep || we > 0 && this.wetT[k] > WET.keep || iceK > 0 && this.iceT[k] > ICE2.keep) any = true;
       d[f] = x;
       d[f + 1] = z;
       d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + 0.2 * c + 0.25 * we + 0.35 * iceK);
@@ -10077,6 +10000,11 @@ var CloudBodies = class {
 var clamp5 = (x, a, b) => x < a ? a : x > b ? b : x;
 var WHOLE2 = 5e4;
 var STORM_CLOUD = { every: [2.5, 6], least: 0.5 };
+var BODY_CLOUD = { least: 6, low: 35, high: 280, r: 30 };
+var ss4 = (a, b, x) => {
+  const t = clamp5((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
 var nearWin = (v, w, c) => {
   const d = v - w - c;
   return c + d - SEED_PERIOD * Math.round(d / SEED_PERIOD);
@@ -10101,8 +10029,8 @@ var CloudPush = class {
   }
   // powers; world (the black hole as the game hands it over: world.hole = x, z, reach, pull, -, y); engine; camera
   // (a whole-map cast acts round the eye); mistIs: the number of the Mist among the powers (its sky brush is a
-  // gather's, and breeds cloud: not a pull).
-  update(dt, powers2, world2, engine2, camera2, mistIs = -1) {
+  // gather's, and breeds cloud: not a pull); player: the player (flying through the clouds shoves them aside).
+  update(dt, powers2, world2, engine2, camera2, mistIs = -1, player2 = null) {
     if (!engine2 || !engine2.cloudForces) return;
     const F = engine2.cloudForces, P = powers2;
     let n = 0;
@@ -10130,7 +10058,12 @@ var CloudPush = class {
           continue;
         }
         if (kind === 16) {
-          if (B2[o2 + 4] === 0 && B2[o2 + 5] === 0 && B2[o2 + 2] < WHOLE2) put(F_TIME, B2[o2], B2[o2 + 1], Math.min(B2[o2 + 2], 500), clamp5(str, 0, 3), 0, 0, Math.round(B2[o2 + 7]));
+          if (B2[o2 + 4] === 0 && B2[o2 + 5] === 0 && B2[o2 + 2] < WHOLE2) put(F_TIME, B2[o2], B2[o2 + 1], Math.min(B2[o2 + 2], 500), clamp5(str, 0, 11), 0, 0, Math.round(B2[o2 + 7]));
+          continue;
+        }
+        if (kind === 2) {
+          const r0 = B2[o2 + 2], all2 = r0 >= WHOLE2, k = ss4(0.05, 0.5, B2[o2 + 11]) * (0.4 + 0.6 * clamp5((r0 - 4) / 30, 0, 1));
+          if (k > 0.05) put(F_HEAT, all2 && camera2 ? camera2.x : B2[o2], all2 && camera2 ? camera2.z : B2[o2 + 1], all2 ? 700 : Math.min(r0, 600), k);
           continue;
         }
         if (kind !== 1 && kind !== 4) continue;
@@ -10151,6 +10084,11 @@ var CloudPush = class {
           else if (last < -0.05) put(F_LIFT, x, z, r, k * clamp5(-last, 0.3, 1));
           else if (l > 1e-3) put(F_STREAM, x, z, r, 0.6 * k, B2[o2 + 4] / l, B2[o2 + 5] / l);
         } else if (mode === 1 && s > 0) put(F_BURST, x, z, r, clamp5(str / 5.5, 0.3, 1));
+      }
+      if (player2 && player2.flying) {
+        const sp = Math.hypot(player2.vx || 0, player2.vz || 0), above = player2.y - (P._height ? P._height(player2.x, player2.z) : 0);
+        if (sp > BODY_CLOUD.least && above > BODY_CLOUD.low && above < BODY_CLOUD.high)
+          put(F_BODY, player2.x, player2.z, BODY_CLOUD.r, clamp5(sp / 40, 0, 1), player2.vx / sp, player2.vz / sp, sp);
       }
       const wh = world2 && world2.hole;
       if (wh && wh[3] > 0.01) put(F_HOLE, wh[0], wh[1], 20, clamp5(wh[3], 0, 1), 0, 0, (wh[5] || 0) - (engine2.cloudBaseHere || 0));
@@ -10488,7 +10426,7 @@ var GRID = 16;
 var LEAF = 16;
 var LEVELS = 11;
 var MAX_INST = 3072;
-var REACH2 = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.7, 0.6, 0.5];
+var REACH3 = [1, 1, 1, 1, 1, 1, 1, 1, 1, 0.85, 0.7, 0.6, 0.5];
 var LOD_CUTS = 8;
 var LOD_NEAR = 0.25;
 var LOD_CUT_K = 1;
@@ -10511,8 +10449,8 @@ fn lodDist(xz : vec2f) -> f32 {
   return min(d, d * LC[0].y + LC[0].z * dc);
 }
 fn lodReach(l : f32) -> f32 {
-  let r = array<f32, ${REACH2.length}>(${REACH2.map((x) => x.toFixed(3)).join(", ")});
-  return F.lod.x * exp2(l) * r[min(u32(l), ${REACH2.length - 1}u)];
+  let r = array<f32, ${REACH3.length}>(${REACH3.map((x) => x.toFixed(3)).join(", ")});
+  return F.lod.x * exp2(l) * r[min(u32(l), ${REACH3.length - 1}u)];
 }
 // How far a vertex of a piece slides onto the coarser grid (0..1): grid is its place in the mesh (0..${GRID}), inst the
 // piece (x0, z0, cell, level + edges / 16), xz where it is. An edge whose neighbour is finer (edges: 1 west, 2 east,
@@ -10701,7 +10639,7 @@ var TerrainLOD = class {
     return h > 0 ? h : 0;
   }
   rangeOf(level) {
-    return this.range0 * (1 << level) * REACH2[Math.min(level, REACH2.length - 1)];
+    return this.range0 * (1 << level) * REACH3[Math.min(level, REACH3.length - 1)];
   }
   _setPlanes(m) {
     const p = this._planes;
@@ -10840,7 +10778,7 @@ var TerrainLOD = class {
 };
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = 628;
+var FRAME_FLOATS = 596;
 var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var CRISP = (() => {
   const v = QS && QS.get("cl_crisp");
@@ -10948,9 +10886,6 @@ struct Frame {
   bolts2 : array<vec4f, 4>,
   boltx : array<vec4f, 24>,
   orb : array<vec4f, 2>,
-  // time run far ahead or back (game/powers.js ERA), the one being held and the kept ones: x, z, radius, what (1 ahead,
-  // 2 back) + how far it has come (the part after the point; 0: none) (slots 596..627)
-  eras : array<vec4f, 8>,
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -11120,23 +11055,6 @@ fn timeTint(col : vec3f, xz : vec2f) -> vec3f {
     else if (what == 3) { c = mix(c, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
     else { c = mix(c, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9)); }
   }
-  // (run far ahead or back, held or kept: game/powers.js ERA. Ahead, a war's doom: the colour drained to ash and soot,
-  // then a smoky red-brown cast, darker. Back, the wild land before anyone: deeper and greener, in a warm light)
-  for (var i = 0; i < 8; i++) {
-    let e = F.eras[i]; if (e.w <= 0.0) { continue; }
-    let d = distance(xz, e.xy) / max(e.z, 0.5);
-    if (d >= 1.0) { continue; }
-    let lv = fract(e.w) * (1.0 - smoothstep(0.75, 1.0, d));
-    let grey = dot(c, vec3f(0.30, 0.59, 0.11));
-    if (e.w < 2.0) {
-      c = mix(c, vec3f(grey) * vec3f(0.66, 0.60, 0.56), smoothstep(0.0, 0.5, lv) * 0.85);
-      c = mix(c, c * vec3f(1.18, 0.74, 0.55) * 0.8 + vec3f(0.035, 0.01, 0.0), smoothstep(0.3, 1.0, lv) * 0.8);
-    } else {
-      let lush = mix(vec3f(grey), c, 1.45) * vec3f(0.84, 1.16, 0.74);
-      c = mix(c, max(lush, vec3f(0.0)), smoothstep(0.0, 0.6, lv) * 0.75);
-      c = mix(c, c * vec3f(1.12, 1.02, 0.80), smoothstep(0.4, 1.0, lv) * 0.5);
-    }
-  }
   return c;
 }
 // The haze of the air over a stretch of the given length ending at height y: 0..1. Two parts: the haze lying low
@@ -11207,10 +11125,16 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // that steepens the middle of a rim and fills the last of a body: an outline as smooth, but narrower, and a body that
 // is solid. Only the near clouds, the heaps within some kilometres: the far sky's veils and the cirrus keep their
 // soft shares. (?cl_crisp= sets how much, 0 none.)
-fn cloudCrisp(c : vec4f, d0 : f32) -> vec4f {
+// (Only where the picture there is settled: the curve steepens whatever the rim holds, so where the history is young
+// (a turn, a fresh view: d.w, the frames it holds) or the cloud moves on its own (a pushed body: d.z), the march's
+// grain and its pixels' steps came out as see-through holes and solid specks along every edge. The owner's pictures
+// of builds 933 and 946: "the clouds still look patchy". There the rim keeps its soft share. Nor does the curve take
+// a thin rim to nothing any more (0.08 until build 949): a wisp fades, it is not punched out.)
+fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0));
-  let A2 = mix(A, smoothstep(0.08, 0.72, A), k);
+  let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z));
+  let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
+  let A2 = mix(A, smoothstep(0.0, 0.72, A), k);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
 }
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
@@ -11230,7 +11154,7 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudCrisp(c0, d0);
+  let c = cloudCrisp(c0, d0, d);
   let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
   return vec4f(c.rgb * f, (1.0 - c.a) * f);
 }
@@ -11677,7 +11601,7 @@ fn timeAt(q : vec2f) -> vec2f {
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
     else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + min(b.d.z, ${RUSH.sim - 1}.0) * f); }   // hurried (held on, further than the steps can follow: powers.js RUSH)
-    else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
+    else { o.y = max(o.y, min(b.d.z, ${RUSH.back}.0) * f); }                    // rewound (held on, faster: powers.js RUSH)
   }
   return o;
 }
@@ -14532,12 +14456,13 @@ ${VOL_COMMON}
 @group(1) @binding(10) var<storage, read_write> CP : CloudP;
 const SP = 21504.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
-// The clouds feel a power's wind, whirl and bent time far wider than the ground does: seen from below a push or a
-// turn the size of a field does not show on a cloud a few hundred metres across. So the reaches are the old clouds'
-// (build 583's warp): a driven wind over 1.5 times its area and at least 600 m (all of it within 0.4 of that), a
-// whirl strong enough to reach the clouds over 2.5 times its area and at least 900 m, bent time over 6 times its
-// area and at least 320 m.
-fn cloudPush(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.4, 1.0, d / max(r * 1.5, 600.0)); }
+// The clouds feel a power's wind, whirl and bent time over the power's own circle, as the clouds' bodies do (REACH in
+// gpu/cloudbodies.js): a driven wind over 1.2 times its area (all of it within 0.4 of that), a whirl strong enough
+// to reach the clouds over 1.4 times its area and 30 m more, bent time over its area and 30 m more; at least 40 m
+// each. (Until build 948 they were the old clouds' reaches, a driven wind at least 600 m round, a whirl 900 m, bent
+// time 320 m and six times its area: a power the size of a field moved the sky over the whole view. The owner on
+// build 946: the clouds should react "where they only need to be".)
+fn cloudPush(d : f32, r : f32) -> f32 { return 1.0 - smoothstep(0.4, 1.0, d / max(r * 1.2, 40.0)); }
 fn cloudTimeAt(q : vec2f) -> vec2f {
   var o = vec2f(1.0, 0.0);
   if (U.more.x <= 0.0) { return o; }
@@ -14545,10 +14470,14 @@ fn cloudTimeAt(q : vec2f) -> vec2f {
     let b = U.brushes[i];
     // (a half-plane time brush, the Sword's Time Cut, has its way in d.xy: not a bubble, the clouds keep their clock)
     if (b.p.w != 16.0 || b.d.z <= 0.0 || b.d.x != 0.0 || b.d.y != 0.0) { continue; }
-    let f = 1.0 - smoothstep(0.35, 1.0, distance(q, b.p.xy) / max(b.p.z * 6.0, 320.0));
+    let f = 1.0 - smoothstep(0.35, 1.0, distance(q, b.p.xy) / min(max(b.p.z + 30.0, 40.0), 1500.0));
     if (f <= 0.0) { continue; }
     if (b.d.w < 0.5 || b.d.w > 2.5) { o.x *= 1.0 - min(b.d.z, 0.99) * f; }      // slowed, or stopped
-    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + b.d.z * f); }                 // hurried
+    // hurried: no more than the ground's (RUSH.sim). Uncapped until build 948, so a fast forward held on (to x512)
+    // ran the cells over it 512 times as fast: each round dragged cloud in from hundreds of metres off, and the clouds
+    // came out torn into holes and specks that took a minute or more to heal (the owner's pictures of build 946, Time
+    // in hand: "the clouds still look patchy")
+    else if (b.d.w < 1.5) { o.x = max(o.x, 1.0 + min(b.d.z, ${RUSH.sim - 1}.0) * f); }
     else { o.y = max(o.y, min(b.d.z, 1.0) * f); }                              // rewound
   }
   return o;
@@ -14563,7 +14492,7 @@ fn cloudWhirl(q : vec2f) -> vec2f {
     let k = clamp((w.w * w.z - 400.0) / 2500.0, 0.0, 1.0);
     if (k < 0.01) { continue; }
     let d = distance(q, w.xy);
-    v += oneWhirl(q, w.xy, max(w.z * 2.5, 900.0), w.w * k, 1.0).xy * (1.0 - areaOf(d, w.z));
+    v += oneWhirl(q, w.xy, clamp(w.z * 1.4 + 30.0, 40.0, 900.0), w.w * k, 1.0).xy * (1.0 - areaOf(d, w.z));
   }
   return v;
 }
@@ -14694,7 +14623,10 @@ fn lumpAt(q : vec3f) -> vec2f {
   }
   // (time rewound runs the air back)
   let back = select(1.0, -1.0, tm.y > 0.5);
-  let mv = (horiz * TS * back - CP.c.yz) * baseDt();
+  var mv = (horiz * TS * back - CP.c.yz) * baseDt();
+  // (no cell takes its cloud from more than two cells off in one round: winds, a whirl and hurried time over each
+  // other could add up to hundreds of metres, and cloud read from that far tears the body into specks)
+  mv *= min(1.0, 2.0 * VOL_CELL / max(length(mv), 1e-3));
   let bw = volW(y - rise * TS * back * baseDt(), y0);
   let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
   var f = a0.r * 2.0;
@@ -14724,7 +14656,8 @@ fn lumpAt(q : vec3f) -> vec2f {
     if (b.d.z <= 0.0) { continue; }
     let d = distance(p, b.p.xy);
     if (b.p.w == 2.0) {
-      let k = areaOf(d, max(b.p.z * 3.0, 140.0)) * min(b.d.z / 60.0, 1.0) * select(1.0 - smoothstep(600.0, 1100.0, hag), 1.0, b.d.z > 200.0);
+      // (over the heat's own circle and 30 m more: three times it and at least 140 m until build 948)
+      let k = areaOf(d, max(b.p.z + 30.0, 40.0)) * min(b.d.z / 60.0, 1.0) * select(1.0 - smoothstep(600.0, 1100.0, hag), 1.0, b.d.z > 200.0);
       sink += 1.6 * k;
     } else if (b.p.w == 5.0 && b.p.z >= 12.0) {
       sink += 0.5 * areaOf(d, b.p.z * 1.3) * min(b.d.z, 1.0) * step(CP.b.y - 40.0, y);
@@ -15872,9 +15805,6 @@ fn timeSky(col : vec3f) -> vec3f {
   if (what == 1) { return mix(col, grey * vec3f(0.80, 0.94, 1.20), shown * 0.6); }
   if (what == 2) { return mix(col, col * vec3f(1.20, 1.04, 0.76), shown * 0.6); }
   if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
-  // (run far ahead: a sky of red-brown smoke, darker the further; far back: clear, deep and golden (game/powers.js ERA))
-  if (what == 5) { return mix(col, grey * vec3f(0.78, 0.46, 0.30) * (1.0 - 0.45 * shown) + vec3f(0.05, 0.012, 0.0), smoothstep(0.0, 0.7, shown) * 0.9); }
-  if (what == 6) { return mix(col, col * vec3f(1.12, 1.04, 0.86), shown * 0.6); }
   return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
 }
 // The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
@@ -15884,9 +15814,10 @@ fn timeSky(col : vec3f) -> vec3f {
   let dir = normalize(b.xyz / b.w - a.xyz / a.w);
   let uv = min(vec2f(v.ndc.x * 0.5 + 0.5, 0.5 - v.ndc.y * 0.5) * F.sky[0].xy, F.sky[0].zw);
   var cl = skyPicSmooth(uv, 0);
-  // (the near heaps' outlines crisper, as over the land: cloudCrisp; where the cloud starts, from one plain read)
+  // (the near heaps' outlines crisper, as over the land: cloudCrisp; where the cloud starts, how settled the history is
+  // and how much of it moves on its own, from one plain read)
   let A = 1.0 - cl.a;
-  if (A > 0.003) { cl = cloudCrisp(cl, textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0).x / A * 1000.0); }
+  if (A > 0.003) { let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0); cl = cloudCrisp(cl, d.x / A * 1000.0, d); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   let col = fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0);
@@ -19413,31 +19344,6 @@ fn grassPatch(p : vec2f) -> vec3f {
     }
   }
 
-  // ---- time run far ahead or back (game/powers.js ERA), held or kept: ahead, the ground goes to soot and ash and
-  // cracks, and far ahead embers glow in its cracks (the craters are the bombs' own); back, moss and young green
-  if (F.fx.w > 0.0) {
-    for (var i = 0; i < 8; i++) {
-      let e = F.eras[i]; if (e.w <= 0.0) { continue; }
-      let d = distance(xz, e.xy) / max(e.z, 0.5);
-      if (d >= 1.0) { continue; }
-      let lv = fract(e.w) * (1.0 - smoothstep(0.75, 1.0, d));
-      let n = textureSampleLevel(tNoise, sTri, wuv(xz, 9.0) + vec2f(0.29, 0.83), log2(max(px * 256.0 / 9.0, 1.0)));
-      if (e.w < 2.0) {
-        col = mix(col, vec3f(0.05, 0.045, 0.042), smoothstep(0.35, 0.72, n.g) * smoothstep(0.1, 0.6, lv) * 0.8);
-        // (the cracks wander: the line through a sum of two sizes of noise, not of one, which showed as a honeycomb;
-        // and finer dark cracks between them, without the glow)
-        let n2 = textureSampleLevel(tNoise, sTri, wuv(xz, 3.7) + vec2f(0.61, 0.17), log2(max(px * 256.0 / 3.7, 1.0)));
-        let q = n.r + 0.6 * (n2.g - 0.5);
-        let cr = (1.0 - smoothstep(0.0, 0.03 + px * 0.08, abs(q - 0.5))) * smoothstep(0.25, 0.65, lv);
-        let cr2 = (1.0 - smoothstep(0.0, 0.022 + px * 0.12, abs(n2.r - 0.5))) * smoothstep(0.45, 0.85, lv);
-        col = mix(col, vec3f(0.025), max(cr * 0.75, cr2 * 0.5));
-        col += vec3f(3.0, 0.85, 0.12) * cr * smoothstep(0.6, 1.0, lv) * (0.55 + 0.45 * sin(F.cam.w * 2.7 + n.b * 23.0));
-      } else {
-        col = mix(col, vec3f(0.09, 0.19, 0.05), smoothstep(0.42, 0.72, n.g) * smoothstep(0.1, 0.7, lv) * 0.6);
-      }
-    }
-  }
-
   // ---- the air in between
   col = airBetween(col, v.world, view, dist);
   // the mark of the chosen power
@@ -19919,7 +19825,7 @@ var FAR = {
   fern: { build: () => fern(6, 2), beyond: 60 },
   banana: { build: () => banana(5, 2), beyond: 60 }
 };
-var REACH3 = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430, broadleaf: 3200, kapok: 3200, fern: 3200, banana: 3200 };
+var REACH4 = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430, broadleaf: 3200, kapok: 3200, fern: 3200, banana: 3200 };
 var CROWN_STYLE = { snow: 1, prairie: 2, desert: 3, jungle: 2 };
 var TREE_TALL = { kapok: 28, broadleaf: 14, fern: 5, banana: 4 };
 var PLANTS = (
@@ -19960,7 +19866,7 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // (how far it is from the eye, height and all: seen from high up a plant is far away however near it stands below)
   let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   var reach = 1.0e9;
-  if (kind >= 2) { reach = select(${REACH3.scrub.toFixed(1)}, ${REACH3.grass.toFixed(1)}, kind == 3) * F.air.w; }
+  if (kind >= 2) { reach = select(${REACH4.scrub.toFixed(1)}, ${REACH4.grass.toFixed(1)}, kind == 3) * F.air.w; }
   // (a tree too small to see as a tree, a few pixels across, is let go: the ground's painting shows the forest's crowns
   // from there, soft, where the tiny trees would only flicker into a crosshatch; the governor lets trees go sooner by
   // F.fine.w, 1 or more, and the painting takes them over as much sooner: see wgsl/painted.js)
@@ -20520,7 +20426,7 @@ var Plants = class {
     for (const k of pl.kinds) {
       const m = BUILD[k.name]();
       if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH3[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7 };
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH4[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7 };
       this.kinds.push(kind);
       for (const x of m.v) verts.push(x);
       for (const i of m.idx) idx.push(i);
@@ -31231,7 +31137,7 @@ var CLOUD_DRIFT = 0.3;
 var VOL_FRESH = 20;
 var SUB_ORDER = [[0, 0], [1, 1], [1, 0], [0, 1]];
 var mod3 = (a, m) => a - Math.floor(a / m) * m;
-var ss4 = (a, b, x) => {
+var ss5 = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -31262,7 +31168,8 @@ function seamUV(M, s, o) {
   s[o + 1] = 0.5 - (M[1] * x + M[5] * y + M[9] * z + M[13]) / w * 0.5;
   return true;
 }
-var markReach = (k0, k1, r) => Math.min(k0 + k1 * r, Math.max(k0 + k1 * 50, Math.min(1.7 * r + 300, 7500)));
+var MARK2 = { k: 1.6, margin: 40, least: 70, most: 7500 };
+var markReach = (r) => Math.min(MARK2.most, Math.max(MARK2.least, MARK2.k * r + MARK2.margin));
 var Engine = class {
   constructor(gpu2) {
     this.gpu = gpu2;
@@ -31304,15 +31211,15 @@ var Engine = class {
     this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N);
     this.histH = Math.max(this.halfH, SHADOW_N);
-    const layered = (label, w, h, n) => {
-      const t = device.createTexture({ label, size: [w, h, n], format: "rgba16float", usage: USE.target | (gpu2.readback ? GPUTextureUsage.COPY_SRC : 0) });
+    const layered = (label, w, h, n, out = false) => {
+      const t = device.createTexture({ label, size: [w, h, n], format: "rgba16float", usage: USE.target | (gpu2.readback || out ? GPUTextureUsage.COPY_SRC : 0) });
       t.layers = [];
       for (let l = 0; l < n; l++) t.layers.push(t.createView({ dimension: "2d", baseArrayLayer: l, arrayLayerCount: 1 }));
       t.view = t.createView({ dimension: "2d-array" });
       return t;
     };
     this.cloudMarch = layered("cloud march", this.cloudW, this.cloudH, 2);
-    this.cloudHist = [layered("clouds a", this.histW, this.histH, 3), layered("clouds b", this.histW, this.histH, 3)];
+    this.cloudHist = [layered("clouds a", this.histW, this.histH, 3, true), layered("clouds b", this.histW, this.histH, 3, true)];
     this.cloudCur = 0;
     this.cloudPrev = null;
     this.cloudQuality = 0;
@@ -31917,7 +31824,6 @@ var Engine = class {
         u.set(fx2.boltx, 492);
         u.set(fx2.orb, 588);
       }
-      if (fx2.eras) u.set(fx2.eras, 596);
     }
     {
       const r = this._rings, t = this._times, b = scene2.world.brushes;
@@ -31943,7 +31849,7 @@ var Engine = class {
       }
       u.set(r, 324);
       u.set(t, 348);
-      u[323] = m > 0 || fx2 && fx2.eras && fx2.eras[3] > 0 ? 1 : 0;
+      u[323] = m > 0 ? 1 : 0;
     }
     u.set(this.flora, 224);
     u[244] = this.flowers.mid[0];
@@ -31976,7 +31882,7 @@ var Engine = class {
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
-    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss4(0.9, 0.5, w / this.cw) : 0;
+    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
@@ -32529,6 +32435,7 @@ var Engine = class {
     sd.step(scene2.dt || 1 / 30, dr[0], dr[1]);
     const bd = sd.bodies;
     sd.baseM = this.cloudBaseM;
+    bd.driftV = this._driftV;
     bd.step((scene2.dt || 1 / 30) * Math.min(scene2.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
@@ -32594,7 +32501,7 @@ var Engine = class {
         continue;
       }
       const r = Math.max(fs[j + 2], 4), grown = Math.max(fs[j + 4], st, 0.05), size = 0.35 + 0.65 * Math.min(1, Math.max(0, (r - 4) / 296));
-      const full = CB.hMin + (CB.hMax - CB.hMin) * size * grown, now = Math.max(CB.least, Math.min(ss4(0, CB.grow, fs[j + 5]), st / grown));
+      const full = CB.hMin + (CB.hMax - CB.hMin) * size * grown, now = Math.max(CB.least, Math.min(ss5(0, CB.grow, fs[j + 5]), st / grown));
       cp[o] = fs[j] - wx;
       cp[o + 1] = fs[j + 1] - wz;
       cp[o + 2] = r;
@@ -32683,20 +32590,20 @@ var Engine = class {
         if (md < 0.5) {
           if (s > 25) {
             const all2 = r > 1600;
-            stamp(all2 ? u[32] : x, all2 ? u[34] : z, Math.min(1600, Math.max(400, 1.5 * r)), 0.01 * (s - 25), 0, 0);
+            stamp(all2 ? u[32] : x, all2 ? u[34] : z, all2 ? 1600 : Math.min(1600, markReach(r)), 0.01 * (s - 25), 0, 0);
           }
         } else {
           const wk = Math.min(1, Math.max(0, (s * r - 400) / 2500));
-          if (wk > 0.2) stamp(x, z, Math.min(1200, Math.max(400, 1.2 * r)), 0, 0.15 * wk, 0);
+          if (wk > 0.2) stamp(x, z, Math.min(1200, markReach(r)), 0, 0.15 * wk, 0);
         }
-      } else if (kind === 2) stamp(x, z, 300 + 9 * r, 0.6 * ss4(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
+      } else if (kind === 2) stamp(x, z, markReach(r), 0.6 * ss5(0.05, 0.5, last) * (0.4 + 0.6 * Math.min(1, Math.max(0, (r - 4) / 30))), 0, 0);
       else if (kind === 4) {
         if (md > 2.5) {
           if (bodies) continue;
           if (last > 0.05) stamp(x, z, 400 + 10 * r, 0.12 * s * last, 0, 0);
           else if (last < -0.05) stamp(x, z, 350 + 9 * r, 0, 0.12 * s * -last, 0);
         } else if (md > 1.5) {
-          if (i === 8 && scene2.world.skyMist) stamp(x, z, 350 + 9 * r, 0, Math.min(0.2, 6e-3 * s), 0);
+          if (i === 8 && scene2.world.skyMist) stamp(x, z, markReach(r), 0, Math.min(0.2, 6e-3 * s), 0);
           else {
             gOn = true;
             gx = x;
@@ -32706,12 +32613,12 @@ var Engine = class {
             gm = Math.min(1, Math.max(0, last));
           }
         } else if (md > 0.5 && !bodies) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);
-      } else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(400, 10, r), 0, 0.25 * Math.min(1, last), 0);
-      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(300, 8, r), 0.15 * Math.min(1, md), 0, 0);
+      } else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
+      else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(r), 0.15 * Math.min(1, md), 0, 0);
       else if (kind === 16 && still) {
         const m = Math.round(md);
-        if (m === 2) stamp(x, z, 300 + 10 * r, 0, 0, 0.6 * s);
-        else if (m === 1) stamp(x, z, 300 + 10 * r, 0, 0, s / 90);
+        if (m === 2) stamp(x, z, markReach(r), 0, 0, 0.6 * Math.min(s, 16));
+        else if (m === 1) stamp(x, z, markReach(r), 0, 0, Math.min(s, 11) / 90);
       }
     }
     if (gOn && !bodies) {
@@ -32942,7 +32849,7 @@ var Engine = class {
         tx = all2 && cam ? cam.x + wx : fs[j];
         tz = all2 && cam ? cam.z + wz : fs[j + 1];
         tr = all2 ? 2600 : 1e3 + 1.6 * r;
-        ts = all2 ? 0.6 * s : s * (0.5 + 0.5 * ss4(4, 300, r));
+        ts = all2 ? 0.6 * s : s * (0.5 + 0.5 * ss5(4, 300, r));
         wholeT = all2;
       }
     }
@@ -32972,6 +32879,46 @@ var Engine = class {
     st[3] = st[3] < want ? Math.min(want, st[3] + dt * 0.12) : Math.max(want, st[3] - dt * (far ? 0.5 : 1 / 40));
   }
   // Runs the simulation alone, without drawing (tests, and settling a map while loading).
+  // The clouds' history as the last frame left it, for the Costs run's check of it on the phone itself (bench.js
+  // cloudCheck): every other pixel of the part in use, each its light's brightness, how much of the sky shows through
+  // it (0..1) and how many frames it holds (up to 16; see CLOUD_RESOLVE). The owner's pictures show the march's grain
+  // that the history takes out on the test rig: this says whether it does on the phone. Resolves to null if the read
+  // fails (the GPU lost, a size changed under it).
+  async cloudProbe() {
+    const dev = this.device, t = this.cloudHist[1 - this.cloudCur], W = this.histW, H = this.histH;
+    const hw = Math.max(1, Math.min(W, Math.round(this.frameUBO.data[384] * W))), hh = Math.max(1, Math.min(H, Math.round(this.frameUBO.data[385] * H)));
+    const bpr = Math.ceil(hw * 8 / 256) * 256;
+    const bufs = [0, 1].map(() => dev.createBuffer({ size: bpr * hh, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }));
+    try {
+      const enc = dev.createCommandEncoder();
+      for (let l = 0; l < 2; l++) enc.copyTextureToBuffer({ texture: t, origin: [0, 0, l] }, { buffer: bufs[l], bytesPerRow: bpr }, [hw, hh, 1]);
+      dev.queue.submit([enc.finish()]);
+      await Promise.all(bufs.map((b) => b.mapAsync(GPUMapMode.READ)));
+      const a = new Uint16Array(bufs[0].getMappedRange()), d = new Uint16Array(bufs[1].getMappedRange());
+      const half = (x) => {
+        const e = x >> 10 & 31, m = x & 1023, v = e === 0 ? m / 1024 * 2 ** -14 : e === 31 ? 0 : (1 + m / 1024) * 2 ** (e - 15);
+        return x >> 15 ? -v : v;
+      };
+      const nx = Math.ceil(hw / 2), ny = Math.ceil(hh / 2), lum = new Float32Array(nx * ny), see = new Float32Array(nx * ny), held = new Float32Array(nx * ny);
+      for (let y = 0, i = 0; y < hh; y += 2) for (let x = 0; x < hw; x += 2, i++) {
+        const o = y * bpr / 2 + x * 4;
+        lum[i] = 0.3 * half(a[o]) + 0.59 * half(a[o + 1]) + 0.11 * half(a[o + 2]);
+        see[i] = half(a[o + 3]);
+        held[i] = half(d[o + 3]);
+      }
+      return { w: nx, h: ny, lum, see, held };
+    } catch (e) {
+      return null;
+    } finally {
+      for (const b of bufs) {
+        try {
+          b.unmap();
+        } catch (e) {
+        }
+        b.destroy();
+      }
+    }
+  }
   async simulate(steps, world2) {
     for (let i = 0; i < steps; i++) {
       const enc = this.device.createCommandEncoder();
@@ -33027,6 +32974,23 @@ var SETTLE_F = 45;
 var SWEEP_F = 60;
 var SWEEP_DROP = 20;
 var PROBE2 = 8;
+var CLOUD_GAP = 8;
+function cloudCheck(a, b) {
+  if (!a || !b || a.w !== b.w || a.h !== b.h) return null;
+  let n = 0, held = 0, sum = 0, dif = 0;
+  for (let i = 0; i < b.lum.length; i++) {
+    if (!(b.see[i] < 0.9 && a.see[i] < 0.9)) continue;
+    n++;
+    if (b.held[i] >= 12) held++;
+    sum += b.lum[i];
+    dif += Math.abs(b.lum[i] - a.lum[i]);
+  }
+  if (!n) return { cloud: 0, held: 0, change: 0, specks: 0 };
+  const mean = sum / n;
+  let specks = 0;
+  for (let i = 0; i < b.lum.length; i++) if (b.see[i] < 0.9 && a.see[i] < 0.9 && Math.abs(b.lum[i] - a.lum[i]) > 0.25 * mean) specks++;
+  return { cloud: n / b.lum.length, held: held / n, change: mean > 0 ? dif / n / mean : 0, specks: specks / n };
+}
 var LEGS = 4;
 var PARTS_MAX = 16;
 var LEVELS_MAX = 8;
@@ -33452,6 +33416,19 @@ var Benchmark = class {
         }
         return;
       case "settle":
+        if (!c.resume && !c.clouds && this.h.cloudProbe && c.f === SETTLE_F - CLOUD_GAP - 2) {
+          const leg = this.legs[c.leg];
+          c.clouds = this.h.cloudProbe();
+          leg.cloudsA = c.clouds;
+        }
+        if (!c.resume && c.clouds && c.f === SETTLE_F - 2) {
+          const leg = this.legs[c.leg], A = leg.cloudsA;
+          leg.cloudsA = null;
+          Promise.all([A, this.h.cloudProbe()]).then(([a, b]) => {
+            leg.clouds = cloudCheck(a, b);
+          }, () => {
+          });
+        }
         if (++c.f >= SETTLE_F) {
           c.phase = c.resume || "parts";
           c.resume = null;
@@ -33844,6 +33821,8 @@ Benchmark.prototype.costsReport = function() {
   for (let g = 0; g < this.legs.length; g++) {
     const t = this.costTable(g);
     L3.push(`-- ${t.name}, from ${mmss(t.at)}; everything on: ${f2(t.on)} ms of work --`);
+    const cl = this.legs[g].clouds;
+    if (cl) L3.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L3.push(`  ${info.partNames && info.partNames[r.part] || r.part}: ${f2(r.ms)} \xB1 ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ""}`);
     const sw = this.sweepTable(g);
     if (sw.length) {
@@ -35204,7 +35183,7 @@ var ERRAND_W = {
   armed: { watch: 5, talk: 2, home: 1 }
 };
 var ALT = 2.6;
-var REACH4 = { water: 140, tree: 80, mate: 45 };
+var REACH5 = { water: 140, tree: 80, mate: 45 };
 var pickW = (w, r) => {
   let t = 0;
   for (const k in w) t += w[k];
@@ -39237,8 +39216,9 @@ var Folk = class {
     }
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) {
-      h.damage = Math.max(0, h.damage - tm.rewind * dt * 0.4);
-      h.burnt = Math.max(0, h.burnt - tm.rewind * dt * 0.4);
+      const k = Math.max(tm.rewind, tm.back || 0) * dt * 0.4;
+      h.damage = Math.max(0, h.damage - k);
+      h.burnt = Math.max(0, h.burnt - k);
       h.char = Math.min(h.char, h.burnt);
     }
     if (h.fire > 0.3) h.outT = 0;
@@ -40389,7 +40369,7 @@ var Folk = class {
     for (const p of v.people) {
       if (p === c || p.gone) continue;
       if (p.stock) stock.push(p);
-      else if (p.K.person && hyp6(p.x - c.x, p.z - c.z) < REACH4.mate) mates.push(p);
+      else if (p.K.person && hyp6(p.x - c.x, p.z - c.z) < REACH5.mate) mates.push(p);
     }
     return {
       v,
@@ -40421,7 +40401,7 @@ var Folk = class {
   // the nearest open water within REACH.water m: a spot on its bank and one in it, or null
   _waterNear(x, z) {
     const m = this.map;
-    for (const rad of [15, 30, 50, 75, 105, REACH4.water]) for (let k = 0; k < 16; k++) {
+    for (const rad of [15, 30, 50, 75, 105, REACH5.water]) for (let k = 0; k < 16; k++) {
       const a = k * 0.3927 + rad * 0.013, px = x + Math.cos(a) * rad, pz = z + Math.sin(a) * rad;
       if (!m.inside(px, pz, 10) || this._water(px, pz) < 0.2) continue;
       let bx = px, bz = pz;
@@ -40436,7 +40416,7 @@ var Folk = class {
   // a tree within REACH.tree m (a spot under dense crowns), or null
   _treeNear(x, z) {
     const m = this.map;
-    for (const rad of [8, 16, 28, 45, 62, REACH4.tree]) for (let k = 0; k < 12; k++) {
+    for (const rad of [8, 16, 28, 45, 62, REACH5.tree]) for (let k = 0; k < 12; k++) {
       const a = k * 0.5236 + rad * 0.017, px = x + Math.cos(a) * rad, pz = z + Math.sin(a) * rad;
       if (m.inside(px, pz, 10) && m._bilinear(m.soil, px, pz, 4, 3) > 0.55 && this._water(px, pz) < 0.05) return [px, pz];
     }
@@ -41326,7 +41306,7 @@ powers.waterAt = (x, z) => {
 };
 var bankSeen = 0;
 var bankWhat = { x: 0, z: 0, r: 0, kind: "mist", harm: 0, fromPlayer: false };
-var fx = { bolts: powers.bolts, bolts2: powers.bolts2, boltx: powers.boltx, orb: powers.orbF, eras: powers.eraF, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
+var fx = { bolts: powers.bolts, bolts2: powers.bolts2, boltx: powers.boltx, orb: powers.orbF, fogs: powers.fogs, flash: 0, fogY: new Float32Array(8), portals: new Float32Array(8), portalYaw: new Float32Array(2), linked: 0, anyFog: 0, streaks: false, mist: new Float32Array(28) };
 var portalWait = 0;
 var portalSide = [NaN, NaN];
 var camSide = [NaN, NaN];
@@ -41951,7 +41931,7 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
-  cloudPush.update(dt, powers, world, engine, camera, MIST);
+  cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   if (input.sel === SWORD) touch.setSwordMeter(sword.meter);
@@ -42071,7 +42051,6 @@ function frame(t, interval) {
   fx.bolts2 = powers.bolts2;
   fx.boltx = powers.boltx;
   fx.orb = powers.orbF;
-  fx.eras = powers.eraF;
   fx.fogs = powers.fogs;
   fx.flash = powers.flash;
   world.fogs = powers.fogs;
@@ -42308,6 +42287,7 @@ async function startBenchmark(kind) {
         if ("rest" in engine.sim) engine.sim.rest = on;
       } else engine.parts[name] = on;
     },
+    cloudProbe: () => engine.cloudProbe(),
     ready: (seg) => !seg.fly || !!(pilot && pilot.seg === seg && pilot.holding),
     resLevels: RES_STEPS.length,
     setRes: (l) => {
