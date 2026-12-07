@@ -9,6 +9,10 @@ export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
 export const FLY = {
   takeOff: 7.5,      // the leap up into flight, m/s (it slows to a hover about four metres up)
   boost: 1.6,        // the stick pushed to its rim (or sprint) flies this many times faster
+  // the fly button pressed again in flight: fast flight, this many times faster (the owner, 2026-12-07: "let me have a
+  // faster flight option where im 6x faster to do it I have to press the flight button again"), answering this many
+  // times as hard; a third press lands
+  fast: 6, fastAccel: 4,
   respond: 1.6,      // how quickly the flight answers the stick (the speed wanted is reached in a second or two)
   accel: 28,         // ... but never changing speed by more than this, m/s each second
   low: 0.6,          // the feet skim no lower than this over the ground, m
@@ -33,18 +37,19 @@ export class Player {
     this.landed = 0;              // > 0 on the frame of landing: fall speed
     this.flying = false;          // in flight (the fly button): no gravity, the stick flies where the camera looks
     this.flyBlend = 0;            // 0..1: eases in over half a second after taking off and out after stopping (for the pose)
+    this.fast = false;            // fast flight (the fly button pressed again in flight: FLY.fast)
     this.altitude = 0;            // height of the feet over the land or the water under them, m
     this.airSpeed = 0;            // speed in any direction, m/s (speed above is along the ground only)
   }
-  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.altitude = 0; }
+  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.fast = false; this.altitude = 0; }
 
   // Takes off: a leap up into flight (from the ground, from the water, or in mid-air).
   takeOff() {
-    this.flying = true; this.onGround = false; this.swimming = false; this.airTime = 0;
+    this.flying = true; this.fast = false; this.onGround = false; this.swimming = false; this.airTime = 0;
     this.vy = Math.max(this.vy, FLY.takeOff);
   }
   // Stops flying: the player falls as from a jump, keeping the way they were going.
-  stopFlying() { this.flying = false; this.airTime = 0; }
+  stopFlying() { this.flying = false; this.fast = false; this.airTime = 0; }
 
   // input: { moveX, moveY, sprint, jumpPressed, jumpHeld, flyPressed, descend }     camYaw: direction the camera looks
   // camPitch: how far it looks down (radians; below 0 looks up). Only flying uses it.
@@ -60,8 +65,10 @@ export class Player {
   //   heightAt(x, z)   the solid surface anywhere (for flying: the ground under where the flight has just taken them)
   //   top     the highest a flyer may go, m
   update(dt, input, camYaw, around, camPitch = 0) {
-    if (input.flyPressed) { if (this.flying) this.stopFlying(); else this.takeOff(); }
+    // (the fly button: take off; in flight, fast flight; in fast flight, land)
+    if (input.flyPressed) { if (!this.flying) this.takeOff(); else if (!this.fast) this.fast = true; else this.stopFlying(); }
     this.flyBlend = clamp(this.flyBlend + (this.flying ? dt : -dt) * 2, 0, 1);
+    this.windX = around.windX || 0; this.windZ = around.windZ || 0;    // (the air round them: the robe is blown by it, gpu/figure.js Robe)
     if (this.flying) { this._fly(dt, input, camYaw, camPitch, around); return; }
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
@@ -157,7 +164,8 @@ export class Player {
     const sy = Math.sin(camYaw), cy = Math.cos(camYaw), sp = Math.sin(p), cp = Math.cos(p);
     const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
     const mx = clamp(input.moveX || 0, -1, 1), my = clamp(input.moveY || 0, -1, 1), mag = Math.hypot(mx, my), k = mag > 1 ? 1 / mag : 1;
-    const go = cruise * (input.sprint ? FLY.boost : 1) * k;
+    const fast = this.fast ? FLY.fast : 1;
+    const go = cruise * (input.sprint ? FLY.boost : 1) * k * fast;
     let wx = (my * fx + mx * rx) * go, wy = my * fy * go, wz = (my * fz + mx * rz) * go;
     const climb = Math.max(5, 0.6 * cruise);
     if (input.jumpHeld) wy += climb;
@@ -170,7 +178,7 @@ export class Player {
     // the flight answers smoothly, and never with a jolt
     const a = 1 - Math.exp(-FLY.respond * dt);
     let ax = (wx - this.vx) * a, ay = (wy - this.vy) * a, az = (wz - this.vz) * a;
-    const al = Math.hypot(ax, ay, az), lim = FLY.accel * dt;
+    const al = Math.hypot(ax, ay, az), lim = FLY.accel * (this.fast ? FLY.fastAccel : 1) * dt;
     if (al > lim) { ax *= lim / al; ay *= lim / al; az *= lim / al; }
     this.vx += ax; this.vy += ay; this.vz += az;
     // the powers' gravity (beyond the ordinary pull, which a flyer does not feel), a gravity point's pull sideways,
@@ -179,7 +187,8 @@ export class Player {
     const near = 1 - smoothstep(30, 60, h);
     this.vx += (around.pullX + 20 * (around.shockX || 0)) * near * dt; this.vz += (around.pullZ + 20 * (around.shockZ || 0)) * near * dt;
     this.vy += (-G * (around.gravity - 1) + around.pullY) * near * dt;
-    this.vx = clamp(this.vx, -150, 150); this.vy = clamp(this.vy, -120, 120); this.vz = clamp(this.vz, -150, 150);
+    const vh = 150 * fast, vv = 120 * Math.sqrt(fast);
+    this.vx = clamp(this.vx, -vh, vh); this.vy = clamp(this.vy, -vv, vv); this.vz = clamp(this.vz, -vh, vh);
 
     this.x += this.vx * dt; this.y += this.vy * dt; this.z += this.vz * dt;
     // skim the ground: what would take the flyer into it is taken off, so a slope flown into is slid up or along

@@ -13,7 +13,7 @@ import {
   REC, EV, MAX_RECORDS, K_LINE, K_LEVEL, K_SHAFT, K_VOID, F_CARVED, F_RELEASED, F_REALM2, F_INFINITE, F_PENDING, F_JOIN_A, F_JOIN_B,
   F_SEAM, F_RAY, F_FOLDED, E_CUT, E_RELEASE, E_SEAL, E_THING, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN,
   R_HOLD, R_A0, R_A1, R_GOLD, R_HEAL, R_ID, V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_REACH, V_PX, V_PY, V_PZ,
-  V_DELAY, V_NX, V_NY, V_NZ, V_A0, V_A1, V_FLAGS, SWORD_WHOLE, swordSlider, swordAreaFor, endsOf, eventHits, eventPlane, ABILITY_NAMES,
+  V_DELAY, V_NX, V_NY, V_NZ, V_A0, V_A1, V_FLAGS, SWORD_WHOLE, swordSlider, swordAreaFor, CUT_DEPTH, cutDepthAt, cutDepthArea, endsOf, eventHits, eventPlane, ABILITY_NAMES,
   taperAt } from '../../src/game/sword.js';
 
 let ok = true;
@@ -97,8 +97,8 @@ fresh();
   fresh(); stroke(1, 0, 0.5, A, B, 600, true);
   check('a cancelled release never cuts', S.count === 0, S.count);
   fresh(); stroke(2, 0, 0.6, A, [1400.4, 700.9]); idle(15); const h = rec(0), L = Math.hypot(1400.4 - A[0], 700.9 - A[1]);
-  check('Heaven Splitter: exactly A -> B, no stretch, kerf |AB| / 10, floor cap the lowest ground - 20 m, gold, realm II, 1 s hold', S.count === 1 && near(h.x0, A[0]) && near(h.z0, A[1]) && near(h.x1, 1400.4) && near(h.z1, 700.9) &&
-    near(h.half, Math.min(15, L / 10) / 2) && h.depth === 60 && h.y === 1e4 && h.gold === 1 && (h.flags & F_REALM2) && h.hold === 1 && near(h.a0, map.solidAt(A[0], A[1]) - 20, 0.6) && !(h.flags & (F_INFINITE | F_RAY)), h);
+  check('Heaven Splitter: exactly A -> B, no stretch, kerf |AB| / 10, the chosen depth (none given: CUT_DEPTH.def) and no cap, gold, realm II, 1 s hold', S.count === 1 && near(h.x0, A[0]) && near(h.z0, A[1]) && near(h.x1, 1400.4) && near(h.z1, 700.9) &&
+    near(h.half, Math.min(15, L / 10) / 2) && h.depth === CUT_DEPTH.def && h.y === 1e4 && h.gold === 1 && (h.flags & F_REALM2) && h.hold === 1 && h.a0 === 1e4 && !(h.flags & (F_INFINITE | F_RAY)), h);
   fresh(); stroke(2, 3, 0.5, A, B); idle(15); const v = rec(0);
   check('Space Cut: a VOID exactly A -> B, half 2.5, bottomless, after its intent', S.count === 1 && v.kind === K_VOID && near(v.x0, A[0]) && near(v.z0, A[1]) && near(v.x1, B[0]) && near(v.z1, B[1]) && v.half === 2.5 && v.depth === 1e4, v);
   check('... its two ends become the portal pair', P._ends.length === 2 && near(P._ends[0].x, A[0]) && P._plife > 5, P._ends);
@@ -131,11 +131,14 @@ fresh();
   fresh(); stroke(2, 0, 1, [960, 900], [1040, 900]); idle(15); const d = !(rec(0).flags & F_INFINITE);
   check('never under the feet: a tap, a whole-map tap (a ray), a whole-map drag aimed through the feet (a ray from the near end)', !a && !b && !c && !d, [a, b, c, d, rec(0)]); }
 
-// ---- the floor's cap
-{ ridge = true; fresh(); stroke(2, 0, 0.6, [1300, 1000], [2100, 1000]); idle(15); const r = rec(0);
-  let lo = Infinity; for (let x = 1300; x <= 2100; x += 1) lo = Math.min(lo, map.solidAt(x, 1000));
+// ---- the depth (the owner, 2026-12-07: "dont make the cut infinitely deep let me decide from 1 meter to 100 meters")
+{ ridge = true; input.cutDepth = 7; fresh(); stroke(2, 0, 0.6, [1300, 1000], [2100, 1000]); idle(15); const r = rec(0);
   const fl = S.floorAt(1700, 1000, map.solidAt(1700, 1000), true);
-  check('a mountain on the line: the floor\'s cap is the lowest ground on the line - 20 m, and floorAt there gives it', near(r.a0, lo - 20, 0.7) && near(fl, Math.min(map.solidAt(1700, 1000) - 60, r.a0), 0.01), { a0: r.a0, lo, fl });
+  check('a mountain on the line: the cut is the chosen depth under the ground there too (7 m), not down to the lowest ground on the line', r.depth === 7 && r.a0 === 1e4 && near(fl, map.solidAt(1700, 1000) - 7, 0.01), { a0: r.a0, depth: r.depth, fl });
+  input.cutDepth = 500; fresh(); stroke(2, 0, 0.6, [1300, 1000], [2100, 1000]); idle(15);
+  check('never deeper than 100 m, nor shallower than 1 m', rec(0).depth === 100 && (input.cutDepth = 0.2, fresh(), stroke(2, 0, 0.6, [1300, 1000], [2100, 1000]), idle(15), rec(0).depth === 1), rec(0).depth);
+  check('the slider: 1 m at the bottom, 100 m at the top, its default in between', near(cutDepthAt(0), 1, 1e-9) && near(cutDepthAt(1), 100, 1e-6) && near(cutDepthAt(cutDepthArea(CUT_DEPTH.def)), CUT_DEPTH.def, 1e-6));
+  delete input.cutDepth;
   ridge = false; }
 
 // ---- floorAt and pushOut

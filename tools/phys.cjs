@@ -10,7 +10,7 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
   const ctx = await b.newContext({ viewport: { width: +arg('w', 802), height: +arg('h', 319) }, deviceScaleFactor: +arg('dpr', 1), hasTouch: true });
   const p = await ctx.newPage();
   const logs = [];
-  p.on('console', m => { const t = m.text(); if (!/GPU stall due to ReadPixels/.test(t)) logs.push('[' + m.type() + '] ' + t.slice(0, 800)); });
+  p.on('console', m => { const t = m.text(); if (!/GPU stall due to ReadPixels/.test(t)) logs.push('[' + m.type() + '] ' + t.slice(0, 800)); if (process.env.LIVE && /^row /.test(t)) console.log(t); });
   p.on('pageerror', e => logs.push('[pageerror] ' + e.message));
   await p.goto('http://localhost:' + arg('port', '8080') + '/' + arg('url', '?place=test&nogov'));
   const state = await p.waitForFunction(() => {

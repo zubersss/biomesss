@@ -6,6 +6,7 @@ export const PLACES = [
   { id: 'desert', name: 'Dune desert', line: 'Sand, wind, a dry river, an oasis', cls: 'c-desert' },
   { id: 'snow', name: 'Snow mountain', line: 'Drifts, cornices, avalanches, a frozen lake', cls: 'c-snow' },
   { id: 'prairie', name: 'Prairie', line: 'Tall grass, wild flowers, giant blooms', cls: 'c-prairie' },
+  { id: 'jungle', name: 'Jungle', line: 'Giant trees, lakes, monkeys, the natives\' villages', cls: 'c-jungle' },
   { id: 'forest', name: 'Autumn forest', line: 'Leaves, swaying crowns, a brook', cls: 'c-forest' },
   { id: 'coast', name: 'Tropical coast', line: 'Surf, a waterfall, a lagoon, sudden rain', cls: 'c-coast' },
   { id: 'test', name: 'Test ground', line: 'Bare grey land for trying the physics', cls: 'c-test' },

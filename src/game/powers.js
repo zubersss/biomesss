@@ -73,6 +73,7 @@
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
 import { Sword } from './sword.js';
+import { WaterBalls, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -108,6 +109,12 @@ const HOLE = { under: 5.2, after: 2.2, life: 9, long: 14, reach: 320, deep: 20, 
 export const GATHER = { build: 7, pull: 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
 // How far a gather on an area of radius R pulls from, m (the simulation's gatherReach is the same rule).
 export function gatherReach(R, might = 0) { return R * (GATHER.reach + GATHER.more * clamp(might, 0, 1)); }
+// The Gather aimed at the clouds: its ring there is `wide` times the area's radius (within the two figures, m), wider
+// by `more` at its full might, and it draws in the clouds inside that ring and no others (the owner, 2026-12-07: "rn
+// the entire sky gets filled with clouds not just the area im collecting"; until build 905 it reached up to a
+// kilometre round the aim whatever the ring showed, and gathered clouds from a gather on the ground too).
+export const SKY_GATHER = { wide: 5, r: [100, 300], more: 0.6 };
+export const skyGatherR = (R, might = 0) => clamp(R * SKY_GATHER.wide, SKY_GATHER.r[0], SKY_GATHER.r[1]) * (1 + SKY_GATHER.more * clamp(might, 0, 1));
 // Water: how much falls on each square metre, as a share of what a pour of 10 m and under gives. Up to 50 m it
 // thins fast with the size, as it always did (a pour). Beyond 50 m it is rain from the sky, and eases off slowly:
 // at full about 25 mm a second over 300 m and 6 mm a second over 1500 m and the whole map, a cloudburst that fills
@@ -319,6 +326,7 @@ export class Powers {
     this._mine = null;                        // (the lasting thing this cast keeps up while it is held: a gravity field)
     this.balls = []; this._ball = null; this._ballNo = 0;      // fireballs in the hand and in the air (see FIREBALL); the one this cast holds
     this.lastBurst = null;                    // where the last fireball burst: { x, y, z, r, water, whirl, no }
+    this.wb = new WaterBalls(); this._wbOut = null;     // the balls of water the Gather makes of the clouds (game/waterball.js); the one this cast sent
     this.waterAt = () => 0;                   // the water standing at a spot, m (the game sets this, from the simulation's coarse report)
     this._no = 0;
     this.active = -1;                         // the power being held, or -1
@@ -406,6 +414,7 @@ export class Powers {
     if (this._aside) { this._aside.st.x -= dx; this._aside.st.z -= dz; }
     if (this._chain) { this._chain.x -= dx; this._chain.z -= dz; }
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
+    for (const b of this.wb.list) { b.x -= dx; b.z -= dz; }
     this.sword.shift(dx, dz);
   }
   reset() {
@@ -416,7 +425,7 @@ export class Powers {
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null;
     this.bolts.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
-    this.sword.reset();
+    this.sword.reset(); this.wb.reset(); this._wbOut = null;
     this.clock.pace = 1; this.clock.look = 0;
   }
 
@@ -746,6 +755,23 @@ export class Powers {
       o[j] = st.x; o[j + 1] = st.z; o[j + 2] = st.r; o[j + 3] = st.s; o[j + 4] = st.held ? st.s : st.top; o[j + 5] = st.age;
       o[j + 6] = st.held ? 1 : clamp(st.left / st.T, 0, 1); o[j + 7] = st.held ? stormLife(st.s) : Math.max(0, st.left);
       o[j + 8] = st.held ? 1 : 0; o[j + 9] = st.whole ? 1 : 0; o[j + 10] = stormRain(st.r, st.s); o[j + 11] = 0;
+    }
+  }
+
+  // The balls of water (game/waterball.js): the one in the hand hangs at the aim while the Gather is held and is let go
+  // back into clouds when it is not (game/cloudpush.js turns it into clouds); those sent fly and burst where they come
+  // down: a flood over a disc and a ring of force out of it.
+  _waterBalls(dt, i, c, ax, ay, az, mapSize) {
+    const wb = this.wb;
+    if (wb.hand && !(i === GRAVITY && c.down && !this._wbOut)) wb.release();
+    if (!wb.list.length) { wb.bursts.length = 0; return; }
+    const ground = (x, z) => this._height(x, z) + (this.waterAt(x, z) || 0);
+    wb.update(dt, wb.hand ? { x: ax, y: ay, z: az } : null, ground, mapSize);
+    for (const u of wb.bursts) {
+      const B = WATER_BURST, R = clamp(B.wide * u.r, B.r[0], B.r[1]);
+      this._pulse(B.secs, u.x, u.z, R, 3, 0, 0, Math.min(B.most, B.rate + B.per * u.n), 0, u.y, 1);
+      this._pulse(R * 2.2 / RING_SPEED + 0.25, u.x, u.z, R * 2.2, 15, 0, 0, B.ring, R * 0.3, u.y, 0, undefined, undefined, RING_SPEED);
+      this._found('water ball');
     }
   }
 
@@ -1313,7 +1339,7 @@ export class Powers {
       // (the first tap of a double tap is taken back: what it began is ended, so that a double tap for fire out
       // does not light a flame first, nor one for a gravity field slam the ground)
       if (dbl > 0) for (const p of this.pulses) if (p.t > 0 && p.no > this._tapNo && p.no <= this._tapEnd) { p.t = 0; p.tag = ''; this._clear(p.slot); }
-      this._holed = false; this._ball = null; this._dirSeen = false; this._sending = false; this._sendCh = 0;
+      this._holed = false; this._ball = null; this._wbOut = null; this._dirSeen = false; this._sending = false; this._sendCh = 0;
     }
     // (held still for SEND_MS and then slid: the 'send' ability takes over from the power's own self, with the
     // strength the hold built; slid at once, it stays the power's own slid form. Held still at the smallest size:
@@ -1416,6 +1442,12 @@ export class Powers {
           this._clear(0); this.form = 'Black hole';
           if (!hole.on && !this._holed) { this._holed = true; this._open(mx, mz, ay, HOLE.long); }
           if (hole.on && this._lead(mx, mz, dt)) this.form = 'Black hole: led';
+        } else if (this._wbOut || (this.wb.hand && hasDir && !hole.on)) {
+          // The ball of water the Gather made of the clouds (game/waterball.js): slid, it leaves the hand and flies
+          // that way, steered while the thumb stays down and slid
+          if (!this._wbOut) { this._wbOut = this.wb.send(dx, dz, slid); this.sent = true; }
+          this.form = 'Water ball: sent'; this._clear(0);
+          if (this.wb.list.includes(this._wbOut)) this.wb.steer(this._wbOut, hasDir ? dx : null, dz, slid);
         } else if (able === 'throw' && (this.sent || hasDir) && !hole.on) {
           // The Throw (see THROW): slid, the gather leaves the hand with what it holds (slid at once, it grabs what
           // is there and throws that) and flies by itself (two pulses: itself and its wind); the thumb, while it
@@ -1451,9 +1483,12 @@ export class Powers {
           if (ch > 0.95 && R > HOLE.under) this.might = Math.min(1, this.might + dt / GATHER.build);
           const mt = this.might, reach = gatherReach(R, mt);
           if (mt >= GATHER.great) this.form = mt >= 1 ? 'Great gather: full' : 'Great gather';
-          this._set(0, mx, mz, R, 4, 0, 0, (4 + 30 * ch) * (1 + GATHER.pull * mt), 2, mx, mz, ay, mt);
+          // (aimed at the clouds: its ring there, wider, is what it draws in: see SKY_GATHER)
+          const Rg = this._sky ? skyGatherR(R, mt) : R;
+          this._set(0, mx, mz, Rg, 4, 0, 0, (4 + 30 * ch) * (1 + GATHER.pull * mt), 2, mx, mz, ay, mt);
           // the mark on the ground grows with its reach, and the ground near it trembles, harder as it builds
-          ringR = R * (1 + (GATHER.reach + GATHER.more - 1) * mt);
+          ringR = this._sky ? Rg : R * (1 + (GATHER.reach + GATHER.more - 1) * mt);
+          if (this._sky) this.form = this.wb.hand ? 'Water ball: slide to send, let go to free' : 'Gather: clouds';
           this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (reach + 30), 0, 1) * ch * (0.1 + 0.5 * mt);
           // held on the smallest area it falls in on itself (the gather's own; one armed to be thrown does not)
           if (R <= HOLE.under && able !== 'throw') {
@@ -1769,6 +1804,8 @@ export class Powers {
       for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5 && (!w.on || p.tag === 'tornado')) { w.on = true; w.x = p.args[0]; w.z = p.args[1]; w.tag = p.tag; } }
     this._skyFall(dt);
     this._balls(dt);
+    this._waterBalls(dt, i, c, ax, ay, az, mapSize);
+    if (!hint && this.wb.list.some(q => q.sent)) hint = 'Water ball';
     if (!hint && this.balls.length && !this.balls[0].inHand) hint = this.balls.some(q => q.caught > 0) ? 'Fireball: caught' : 'Fireball';
     if (!hint && this.pulses.some(q => q.t > 0 && q.tag === 'burst' && q.ride)) hint = 'Fire whirl';
     // the black hole runs its course whatever the thumbs do: it opens, draws everything in, and is gone in a flash

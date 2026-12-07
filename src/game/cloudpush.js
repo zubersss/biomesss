@@ -2,10 +2,11 @@
 // the record). Once a frame, right after the powers' own update, this READS what they are doing, the brushes (kind,
 // mode, strength, place: the held one, the sky brush when the power is aimed at the clouds, and the pulses) and the
 // black hole, and hands the engine a short list of forces for the clouds: a stream of wind, a whirl, the Gather, a
-// Slam, a Crush, a Lift, the hole. Nothing of the powers' is changed but two things the Gather's thunderhead needs,
-// both through what the powers already have: its rain falls through their wide-weather slot (slot 3 of
-// Powers.storms with Powers.falls[3], as the Water's rain does, and only while that slot is free), and its bolts
-// are the powers' own strikes (Powers._strike: the bolt, its light and its thunder).
+// Slam, a Crush, a Lift, the hole. Nothing of the powers' is changed but what the Gather's thunderhead needs, through
+// what the powers already have: its rain falls through their wide-weather slot (slot 3 of Powers.storms with
+// Powers.falls[3], as the Water's rain does, and only while that slot is free), its bolts are the powers' own strikes
+// (Powers._strike: the bolt, its light and its thunder), and the ball of water it is squeezed into is handed to the
+// powers' balls (Powers.wb, game/waterball.js), and one of those let go is handed back as clouds.
 import { FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_PRESS, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT } from '../gpu/cloudbodies.js';
 import { SEED_PERIOD, SEED_COUNT, SEED_FLOATS } from '../gpu/cloudseeds.js';
 
@@ -14,11 +15,6 @@ const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 // clouds; gravity's mode 1 a Slam's pulse, 2 a gather, 3 sent one way, its last number then up -1 .. down +1; a
 // gather's strength (4 + 30 x charge) x (1 + 1.2 x might) and its last number the might)
 const WHOLE = 5e4;
-// A ball of water the Gather squeezed out of the clouds (gpu/cloudbodies.js HEAD) bursts on the land: water poured
-// over a disc (radius: a share of the ball's, within the two figures, m) for `secs` seconds at `rate` + `per` a cloud
-// in it metres a second (at most `most`): a ball of some thirty clouds lays some four metres of water over a disc 50 m
-// across, which runs off as a flood; and a ring of force bursts out from it (`ring`, its strength).
-export const BALL = { r: [0.5, 30, 60], secs: 1.4, rate: 0.8, per: 0.08, most: 4.5, ring: 0.5 };
 // Storm clouds (charged by a storm held over them: CHARGE in gpu/cloudbodies.js) flash: a bolt from one of them
 // every `every` seconds (a random share of it more or less) while any is charged past `least`.
 export const STORM_CLOUD = { every: [2.5, 6], least: 0.5 };
@@ -66,7 +62,9 @@ export class CloudPush {
           if (mode < 0.5) { const l = Math.hypot(B[o + 4], B[o + 5]); if (l > 1e-3) put(F_STREAM, x, z, r, clamp(str / 30, 0.25, 1.2), B[o + 4] / l, B[o + 5] / l); }
           else put(F_WHIRL, x, z, r, clamp(str / 50, 0.25, 1.4));
         } else if (mode === 2) {
-          if (s === 0 && P.active === mistIs) continue;
+          // (the Gather takes clouds only when it is aimed at them, and only those inside its ring there: a gather on
+          // the ground leaves the sky alone)
+          if (!sky || (s === 0 && P.active === mistIs)) continue;
           put(F_GATHER, x, z, r, clamp((str / (1 + 1.2 * clamp(last, 0, 1)) - 4) / 30, 0, 1), 0, 0, clamp(last, 0, 1));
         } else if (mode === 3) {
           const l = Math.hypot(B[o + 4], B[o + 5]), k = clamp(str / 20, 0.3, 1);
@@ -98,16 +96,20 @@ export class CloudPush {
     const sd = engine.cloudSeeds, bd = sd && sd.bodies, H = this.head;
     if (!bd) { H.on = false; return; }
     const cx = camera ? camera.x : 0, cz = camera ? camera.z : 0;
-    // (a ball of water has burst: a flood where it came down, and a ring of force out of it)
-    if (bd.bursts.length && P && typeof P._pulse === 'function') {
-      for (const u of bd.bursts) {
-        const x = nearWin(u.x, wx, cx), z = nearWin(u.z, wz, cz), R = clamp(BALL.r[0] * u.r, BALL.r[1], BALL.r[2]), y = P._height ? P._height(x, z) : 0;
-        P._pulse(BALL.secs, x, z, R, 3, 0, 0, Math.min(BALL.most, BALL.rate + BALL.per * u.n), 0, y, 1);
-        P._pulse(R * 2.2 / 42 + 0.25, x, z, R * 2.2, 15, 0, 0, BALL.ring, R * 0.3, y, 0, undefined, undefined, 42);
-        this.lastBurst = { x, z, r: R, n: u.n };
+    // (the thunderhead squeezed into a ball of water: the powers' from now on, at the aim; what the Gather still brings
+    // in swells it; one let go is clouds again)
+    const wb = P && P.wb;
+    if (wb) {
+      for (const u of bd.formed) {
+        const x = nearWin(u.x, wx, cx), z = nearWin(u.z, wz, cz), y = P.air && P.air.on ? P.air.y : (engine.cloudBaseHere || 600);
+        wb.form(x, y, z, u.n); this.lastBall = { x, y, z, n: u.n };
       }
-      bd.bursts.length = 0;
+      if (bd.fed > 0) wb.feed(bd.fed);
+      for (const u of wb.expands) bd.expand(u.x + wx, u.z + wz, u.n);
+      wb.expands.length = 0;
+      bd.ballHeld = !!wb.hand;
     }
+    bd.formed.length = 0; bd.fed = 0;
     // (storm clouds flash, one bolt from under one of them now and then)
     this._stormBolt = (this._stormBolt ?? 1) - dt;
     if (this._stormBolt <= 0 && P && typeof P._strike === 'function') {
@@ -125,7 +127,7 @@ export class CloudPush {
     const o = P.storms, j = 36;
     if (!(P.falls[3] > 0) && !(o[j + 3] > 0)) {
       this._fallAge += dt;
-      o[j] = nearWin(H.x, wx, cx); o[j + 1] = nearWin(H.z, wz, cz); o[j + 2] = Math.max(0.8 * H.r, 100); o[j + 3] = 0.01; o[j + 4] = 0.01; o[j + 5] = this._fallAge;
+      o[j] = nearWin(H.x, wx, cx); o[j + 1] = nearWin(H.z, wz, cz); o[j + 2] = Math.max(0.8 * H.r, 60); o[j + 3] = 0.01; o[j + 4] = 0.01; o[j + 5] = this._fallAge;
       o[j + 6] = 1; o[j + 7] = 0; o[j + 8] = H.held ? 1 : 0; o[j + 9] = 0; o[j + 10] = 0.2 + 0.7 * H.k; o[j + 11] = 1;
       P.falls[3] = 0.0012 * H.k;
     }

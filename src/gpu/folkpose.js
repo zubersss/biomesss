@@ -588,6 +588,13 @@ export function outfit(biome, kind, seed) {
     else hat = h6 < 0.38 ? 15 : h2 < 0.85 ? 10 : 0;
     if (guard) { hat = kind === 3 ? 13 : 15; pat = 16 + 2; }
     face = !fem && !child && h3 < 0.5 ? 1 + 4 : 0;
+  } else if (biome === 3) {
+    // the jungle's natives: the men bare above a wrap to the knee, a sash; the women in a wrap from the breast to the
+    // shins; long hair or braids; some in a headband (the head cloth with its cord)
+    robe = fem ? (child ? ROBE.child : ROBE.dress) : child ? ROBE.none : ROBE.coat; pat = 16;
+    hair = fem ? (h6 < 0.5 ? 1 : 3) : h6 < 0.4 ? 1 : 0;
+    hat = !child && h2 < (fem ? 0.2 : 0.45) ? 10 : 0;
+    if (guard) { hat = 10; pat = 16; hair = 1; }
   } else if (biome === 2) {
     // the snow: fur-trimmed coats to the knee, fur hats (flaps down or up) or hoods, scarves, rosy cheeks
     robe = child ? ROBE.coatChild : h1 < 0.4 ? ROBE.longCoat : ROBE.coat;
@@ -613,7 +620,7 @@ export function outfit(biome, kind, seed) {
     if (kind === 2) { hat = 12; pat = 1 + 2; } if (kind === 3) { hat = 13; pat = 1; }
   }
   if (child && hat !== 11 && h2 >= 0.25) hat = 0;
-  if (hat >= 10 && hat !== 14 && hat !== 15) hair = 0;
+  if (hat >= 10 && hat !== 14 && hat !== 15 && biome !== 3) hair = 0;
   if (hat === 15 && hair === 1) hair = 0;
   return hat | hair << 5 | scarf << 7 | flaps << 8 | (fem ? 1 : 0) << 9 | face << 10 | pat << 13 | robe << 19;
 }

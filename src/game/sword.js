@@ -44,6 +44,13 @@ export function swordSlider(realm, ability, area) {
   _slider.value = v; _slider.short = metres(v); _slider.label = s.what + ' ' + _slider.short;
   return _slider;
 }
+// How deep the Heaven Splitter cuts (the owner, 2026-12-07: "dont make the cut infinitely deep let me decide from 1
+// meter to 100 meters"): its own slider beside the length's (ui/touch.js), lo to hi m (each step multiplies), the
+// cut that deep under the ground along all its length (it was 60 m, and down to 20 m under the lowest ground on the
+// line, so that through a hill it went down hundreds of metres).
+export const CUT_DEPTH = { lo: 1, hi: 100, def: 30 };
+export const cutDepthAt = a => CUT_DEPTH.lo * Math.pow(CUT_DEPTH.hi / CUT_DEPTH.lo, clamp(a, 0, 1));
+export const cutDepthArea = v => clamp(Math.log(clamp(v, CUT_DEPTH.lo, CUT_DEPTH.hi) / CUT_DEPTH.lo) / Math.log(CUT_DEPTH.hi / CUT_DEPTH.lo), 0, 1);
 // The place on the slider that gives a value (m): the inverse of swordSlider (Infinity: the whole map).
 export function swordAreaFor(realm, ability, value) {
   const s = SLIDERS[realm - 1][ability];
@@ -202,7 +209,7 @@ export class Sword {
     this.pose = new Float32Array([0, 0, 0, 1]); this.post = new Float32Array([1, 0, 0, 0, 0, 0, 0, 0]);
     this.cam = new Float32Array([1, 0, 0, 0]); this.ward = new Float32Array(4); this.push = new Float32Array(2);
     this._t = { scale: 1, rewind: 0 };
-    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(2); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5;
+    this._sliderV = 0; this._slR = 0; this._slA = -1; this._slX = -1; this._pendThing = new Float32Array(4 * EV); this._nPendThing = 0; this._lo = 0; this._hi = 0; this._tm = new Float64Array(2); this._meterQ = -1; this._meterS = ''; this._areaNow = 0.5; this._cutDepth = CUT_DEPTH.def;
     // ---- what main.js reads besides the interface: the stroke's meter, sounds this frame, the dash, the rift
     this.meter = '';                                   // the meter above the pad while drawing ('38 m', 'beyond the line')
     this.sounds = Array.from({ length: 8 }, () => ({ what: '', power: 0 })); this.nSounds = 0;
@@ -555,6 +562,7 @@ export class Sword {
     const area = input.area === undefined ? 0.5 : input.area;
     if (realm !== this._slR || ab !== this._slA || area !== this._slX) { this._slR = realm; this._slA = ab; this._slX = area; this._sliderV = swordSlider(realm, ab, area).value; }
     const value = this._sliderV, sl = null;
+    if (!this.held) this._cutDepth = input.cutDepth > 0 ? clamp(input.cutDepth, CUT_DEPTH.lo, CUT_DEPTH.hi) : CUT_DEPTH.def;
     let hint = '';
     if (!this.held) this.meter = '';
     // the aim, kept within reach in realm I
@@ -896,9 +904,9 @@ export class Sword {
       }
     }
     const ends = endsOf(flags);
-    const top = 1e4, low = this._lowest(ax, az, bx, bz, ends);
-    // the floor: min(rim - 60 m, the lowest ground on the line - 20 m): depth 60 below the rim, capped by R_A0
-    const i = this._line(ax, az, bx, bz, half, 60, top, flags, HOLD[1], low - 20, GOLD, ox, oz);
+    const top = 1e4;
+    // the floor: the chosen depth under the rim all along (no cap: R_A0 1e4)
+    const i = this._line(ax, az, bx, bz, half, this._cutDepth || CUT_DEPTH.def, top, flags, HOLD[1], 1e4, GOLD, ox, oz);
     const gy = this._ground((ax + bx) / 2, (az + bz) / 2);
     let x0 = ax, z0 = az, x1 = bx, z1 = bz;
     if (ends && this._clipLine(ax, az, bx, bz, ends)) { const c = this._clip; x0 = c[0]; z0 = c[1]; x1 = c[2]; z1 = c[3]; }

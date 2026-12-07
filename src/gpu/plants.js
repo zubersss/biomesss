@@ -226,13 +226,178 @@ function shrub() {
   return m;
 }
 
-const BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub };
+// ---- The jungle's trees (the owner, 2026-12-07: "add different trees of different shapes ... call this biome the
+// jungle with a lot of trees of different kinds"). Parts 10 to 17, in pairs: an even part is the wood (trunk, limbs,
+// stem), the odd one after it the leaves. In the shader they behave as a pine's or a thorn tree's trunk and crown do
+// (part 10 + 2 s is a trunk, 11 + 2 s a crown), each with its own colours.
+// (a deterministic jitter, -1..1, so that every tree of a kind is the same mesh)
+const jit = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return (s - Math.floor(s)) * 2 - 1; };
+// a tube of `sides` round a path of points [x, y, z, r], each ring with its wind share and tone
+function tube(m, pts, sides, part, wind) {
+  const first = m.v.length / 8;
+  pts.forEach((p, j) => {
+    for (let i = 0; i < sides; i++) {
+      const a = i / sides * Math.PI * 2 + j * 0.4;
+      m.vert(p[0] + Math.cos(a) * p[3], p[1], p[2] + Math.sin(a) * p[3], Math.cos(a), 0.12, Math.sin(a), wind(j / Math.max(pts.length - 1, 1)), part + ((j & 1) ? 0.7 : 0.3));
+    }
+  });
+  for (let j = 0; j < pts.length - 1; j++) for (let i = 0; i < sides; i++) {
+    const a = first + j * sides + i, b = first + j * sides + (i + 1) % sides;
+    m.quad(a, a + sides, b + sides, b);
+  }
+  return first;
+}
+// a limb: a tapering spike from a ring's middle out to a tip
+function limb(m, from, to, r, part, w0, w1) {
+  const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2], l = Math.hypot(dx, dy, dz) || 1;
+  // (two directions across the limb)
+  let ax = -dz, az = dx; const al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
+  const bx = dy * az / l, by = (dz * ax - dx * az) / l, bz = -dy * ax / l;
+  const first = m.v.length / 8, s = 4;
+  for (let i = 0; i < s; i++) {
+    const a = i / s * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+    m.vert(from[0] + (ax * c + bx * sn) * r, from[1] + by * sn * r, from[2] + (az * c + bz * sn) * r, ax * c + bx * sn, by * sn + 0.2, az * c + bz * sn, w0, part + 0.6);
+  }
+  const tip = m.vert(to[0], to[1], to[2], dx / l, dy / l, dz / l, w1, part + 0.8);
+  for (let i = 0; i < s; i++) m.tri(first + i, tip, first + (i + 1) % s);
+}
+// a clump of leaves: a lumpy ball (rings x seg, its points pushed in and out), lit as if round
+function clump(m, c, rx, ry, part, wind, rings, seg, salt) {
+  const top = m.vert(c[0], c[1] + ry, c[2], 0, 1, 0, wind, part + 0.85);
+  const first = m.v.length / 8;
+  for (let j = 1; j <= rings; j++) {
+    const v = j / (rings + 1), el = Math.PI * (0.5 - v), cy = Math.sin(el), cr = Math.cos(el);
+    for (let i = 0; i < seg; i++) {
+      const a = (i + 0.5 * (j & 1)) / seg * Math.PI * 2, k = 1 + 0.22 * jit(salt + i, j);
+      const nx = Math.cos(a) * cr, nz = Math.sin(a) * cr;
+      // (the underside flatter: a crown hangs over its shade)
+      const y = cy < 0 ? cy * 0.55 : cy;
+      m.vert(c[0] + nx * rx * k, c[1] + y * ry * k, c[2] + nz * rx * k, nx, cy * 1.2 + 0.2, nz, wind * (0.7 + 0.3 * k), part + 0.15 + 0.8 * ((i * 0.37 + j * 0.23 + salt * 0.11) % 1));
+    }
+  }
+  const bot = m.vert(c[0], c[1] - ry * 0.5, c[2], 0, -1, 0, wind * 0.8, part + 0.1);
+  for (let i = 0; i < seg; i++) m.tri(top, first + i, first + (i + 1) % seg);
+  for (let j = 0; j < rings - 1; j++) for (let i = 0; i < seg; i++) {
+    const a = first + j * seg + i, b = first + j * seg + (i + 1) % seg;
+    m.quad(a, a + seg, b + seg, b);
+  }
+  const last = first + (rings - 1) * seg;
+  for (let i = 0; i < seg; i++) m.tri(bot, last + (i + 1) % seg, last + i);
+}
+const roots5 = (m, part, spread = 1) => {
+  for (let r = 0; r < 5; r++) {
+    const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    const a = m.vert(ca * 0.15 + sx * 0.12, 0.15, sa * 0.15 + sz * 0.12, ca, 0.3, sa, 0, part + 0.1), b = m.vert(ca * 0.15 - sx * 0.12, 0.15, sa * 0.15 - sz * 0.12, ca, 0.3, sa, 0, part + 0.1);
+    const c = m.vert(ca * 0.7 * spread, -0.5, sa * 0.7 * spread, ca, 0.3, sa, 0, part + 0.1), d = m.vert(ca * 1.2 * spread, -1.1 - 0.2 * (r % 3), sa * 1.2 * spread, ca, 0.3, sa, 0, part + 0.1);
+    m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
+  }
+};
+// The canopy tree: a straight grey trunk to 7 m that forks into four limbs under a crown of lumpy clumps, the
+// jungle's roof (some 14 m at size 1). Parts 10 and 11.
+function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
+  const m = meshBuilder();
+  tube(m, [[0, 0, 0, 0.42], [0.1, 3.5, 0.05, 0.33], [0.2, 7.0, 0.1, 0.27]], sides, 10, t => 0.15 * t * t);
+  if (roots) roots5(m, 10);
+  m.trunk = m.idx.length;
+  const fork = [0.2, 6.8, 0.1];
+  const tips = [[3.4, 10.2, 0.6], [-2.6, 10.6, 2.0], [-1.4, 10.0, -3.0], [1.6, 11.4, -1.2]];
+  tips.forEach(t => limb(m, fork, t, 0.2, 10, 0.15, 0.45));
+  // the crown: a clump over each limb, one over them all and two between
+  // (and two lower down, under the limbs: a deep crown, the forest's roof closed overhead)
+  const cl = [[3.2, 11.2, 0.6, 3.0, 2.0], [-2.5, 11.5, 2.0, 3.1, 2.1], [-1.3, 11.0, -2.9, 2.9, 2.0], [1.5, 12.2, -1.2, 2.8, 2.0],
+    [0.3, 13.2, 0.2, 3.3, 2.2], [0.6, 11.0, 2.6, 2.4, 1.7], [-3.2, 10.6, -0.5, 2.3, 1.6], [2.2, 9.3, -2.4, 2.3, 1.4], [-1.6, 9.1, 3.2, 2.2, 1.4]];
+  cl.slice(0, rings < 3 ? 4 : cl.length).forEach((c, i) => clump(m, c, c[3] * (rings < 3 ? 1.25 : 1), c[4] * (rings < 3 ? 1.2 : 1), 11, 0.7 + 0.08 * i, rings, seg, i * 3.1));
+  // lianas: woody vines hanging from the limbs, swaying (near only)
+  if (roots) for (const [x, y, z, l] of [[2.6, 9.4, 0.5, 6.5], [-2.0, 9.6, 1.6, 7.6], [-0.9, 9.2, -2.3, 5.2], [1.2, 10.0, -1.0, 8.2]]) {
+    const pts = [];
+    for (let k = 0; k <= 4; k++) { const t = k / 4; pts.push([x + 0.25 * Math.sin(t * 5 + x), y - l * t, z + 0.25 * Math.cos(t * 4 + z), 0.05 * (1 - 0.4 * t)]); }
+    tube(m, pts, 3, 10, t => 0.35 + 0.6 * t);
+  }
+  return m;
+}
+// The emergent (a kapok): a pale trunk rising straight to 26 m out of five buttress fins, limbs that spread level near
+// its top and a wide, flat crown in layers standing over the jungle's roof. Parts 12 and 13.
+function kapok(sides = 7, rings = 2, seg = 8, roots = true) {
+  const m = meshBuilder();
+  tube(m, [[0, 0, 0, 0.75], [0, 2.5, 0, 0.55], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, t => 0.08 * t * t);
+  // the buttresses: thin fins running out from the trunk's foot, each a triangle each side
+  for (let b = 0; b < (roots ? 5 : 0); b++) {
+    const az = b / 5 * Math.PI * 2 + 0.5, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.09, sz = ca * 0.09;
+    const top = [ca * 0.5, 4.2 + 0.5 * (b % 2), sa * 0.5], out = [ca * (2.6 + 0.4 * (b % 3)), -0.2, sa * (2.6 + 0.4 * (b % 3))], foot = [ca * 0.4, -0.3, sa * 0.4];
+    const p = [top, out, foot].map(q => [m.vert(q[0] + sx, q[1], q[2] + sz, -sa, 0.2, ca, 0, 12.2), m.vert(q[0] - sx, q[1], q[2] - sz, sa, 0.2, -ca, 0, 12.4)]);
+    m.tri(p[0][0], p[1][0], p[2][0]); m.tri(p[0][1], p[2][1], p[1][1]);
+    m.quad(p[0][0], p[0][1], p[1][1], p[1][0]);
+  }
+  m.trunk = m.idx.length;
+  const fork = [0.3, 23.5, 0.1];
+  const tips = [[6.5, 25.2, 1.0], [-5.0, 25.6, 4.4], [-3.0, 25.0, -5.8], [3.8, 26.2, -4.5], [0.5, 27.0, 5.5]];
+  tips.forEach(t => limb(m, fork, t, 0.3, 12, 0.08, 0.3));
+  // the crown: wide, flat clumps at the limbs' ends and one over the middle
+  const cl = [[6.2, 26.0, 1.0, 4.2, 1.6], [-4.8, 26.4, 4.3, 4.4, 1.7], [-2.9, 25.8, -5.6, 4.0, 1.6], [3.6, 27.0, -4.4, 4.1, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0.0, 5.2, 1.9]];
+  cl.forEach((c, i) => clump(m, c, c[3], c[4], 13, 0.6 + 0.06 * i, rings, seg, 7 + i * 2.3));
+  return m;
+}
+// A tree fern: a thin dark stem 3.5 m tall under a crown of long arching fronds, the jungle's understorey. Parts 14
+// and 15.
+function fern(fronds = 9, segs = 4) {
+  const m = meshBuilder();
+  tube(m, [[0, 0, 0, 0.16], [0.08, 1.8, 0, 0.13], [0.15, 3.5, 0.05, 0.12]], 5, 14, t => 0.25 * t * t);
+  m.trunk = m.idx.length;
+  const cx = 0.15, cy = 3.5, cz = 0.05;
+  for (let f = 0; f < fronds; f++) {
+    const az = f / fronds * Math.PI * 2 + (f % 2) * 0.25, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    let pitch = f % 3 === 0 ? 1.0 : 0.65; const len = 2.4 + 0.4 * (f % 3);
+    let px = cx, py = cy, pz = cz;
+    const first = m.v.length / 8;
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs, half = 0.45 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.02, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * ((f * 0.37) % 1);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
+      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part);
+      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part);
+      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part);
+      const st = len / segs; px += cp * ca * st; py += sp * st; pz += cp * sa * st;
+      pitch -= 1.9 / segs * (0.5 + u);
+    }
+    for (let s = 0; s < segs; s++) { const a = first + s * 3; m.quad(a, a + 3, a + 4, a + 1); m.quad(a + 1, a + 4, a + 5, a + 2); }
+  }
+  return m;
+}
+// A banana plant: a green stem 2.5 m tall and eight great paddle leaves, some torn. Parts 16 and 17.
+function banana(leaves = 8, segs = 4) {
+  const m = meshBuilder();
+  tube(m, [[0, 0, 0, 0.17], [0, 1.4, 0, 0.14], [0.03, 2.5, 0, 0.11]], 5, 16, t => 0.2 * t);
+  m.trunk = m.idx.length;
+  for (let f = 0; f < leaves; f++) {
+    const az = f / leaves * Math.PI * 2 * 1.618, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
+    let pitch = 1.25 - 0.08 * (f % 4); const len = 2.2 + 0.25 * (f % 3);
+    let px = 0.03, py = 2.3 + 0.08 * (f % 3), pz = 0;
+    const first = m.v.length / 8;
+    for (let s = 0; s <= segs; s++) {
+      const u = s / segs, half = (0.05 + 0.42 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.6 : 1);
+      const w = 0.2 + 0.8 * u, part = 17 + 0.1 + 0.8 * ((f * 0.29) % 1), cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
+      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part);
+      m.vert(px, py, pz, ux, uy, uz, w, part);
+      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part);
+      const st = len / segs; px += cp * ca * st; py += sp * st; pz += cp * sa * st;
+      pitch -= 1.35 / segs * (0.4 + u);
+    }
+    for (let s = 0; s < segs; s++) { const a = first + s * 3; m.quad(a, a + 3, a + 4, a + 1); m.quad(a + 1, a + 4, a + 5, a + 2); }
+  }
+  return m;
+}
+
+const BUILD = { palm, scrub, grass, pine, thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
 // Trees are many now: beyond a set distance a chunk of them is drawn with a plainer mesh of the same outline.
-const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 } };
+const FAR = { palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 },
+  broadleaf: { build: () => broadleaf(4, 1, 5, false), beyond: 150 }, kapok: { build: () => kapok(5, 1, 6, false), beyond: 260 },
+  fern: { build: () => fern(6, 2), beyond: 60 }, banana: { build: () => banana(5, 2), beyond: 60 } };
 // How far each kind is drawn (m). Small plants shrink away over the last quarter, so nothing pops.
-const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430 };
+const REACH = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430, broadleaf: 3200, kapok: 3200, fern: 3200, banana: 3200 };
 // What a place's forests are, seen from afar (the ground paints their crowns: see wgsl/painted.js)
-const CROWN_STYLE = { snow: 1, prairie: 2, desert: 3 };
+const CROWN_STYLE = { snow: 1, prairie: 2, desert: 3, jungle: 2 };
+// (how tall each tree kind stands at size 1, m: how big it is on the screen, for letting it go when it is too small to
+// see; the pine's and the palm's 7 m by default)
+export const TREE_TALL = { kapok: 28, broadleaf: 14, fern: 5, banana: 4 };
 
 export const PLANTS = /* wgsl */`
 ${FRAME}
@@ -251,13 +416,18 @@ ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
+// (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
+fn jsel(sp : i32, a0 : vec3f, a1 : vec3f, a2 : vec3f, a3 : vec3f) -> vec3f { return select(select(select(a3, a2, sp == 2), a1, sp == 1), a0, sp <= 0); }
+fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, part < 16), ${TREE_TALL.kapok.toFixed(1)}, part < 14), ${TREE_TALL.broadleaf.toFixed(1)}, part < 12); }
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
   let base = inst.xy; let size = inst.z; let own = inst.w;
   // (a pine's trunk and needles, parts 4 and 5, behave as a palm's trunk and fronds, parts 0 and 1)
   let part = i32(floor(a.y)); let tone = fract(a.y);
   // (a thorn tree's trunk and crown, parts 6 and 7, likewise; aloes and shrubs, parts 8 and 9, behave as scrub, part 2)
-  let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7; let straight = pine || thorn;
-  var kind = part; if (pine) { kind = part - 4; } else if (thorn) { kind = part - 6; } else if (part >= 8) { kind = 2; }
+  // (the jungle's trees, parts 10 to 17, likewise: an even part a trunk, an odd one a crown)
+  let jt = part >= 10;
+  let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7 || jt; let straight = pine || thorn;
+  var kind = part; if (pine) { kind = part - 4; } else if (jt) { kind = part % 2; } else if (thorn) { kind = part - 6; } else if (part >= 8) { kind = 2; }
   let uv = base / F.map.x;
   // (first what costs one read to know: how far it is and how big on the screen, so that a tree too far or too small
   // to be drawn is let go before the other fields are read)
@@ -269,7 +439,9 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   // (a tree too small to see as a tree, a few pixels across, is let go: the ground's painting shows the forest's crowns
   // from there, soft, where the tiny trees would only flicker into a crosshatch; the governor lets trees go sooner by
   // F.fine.w, 1 or more, and the painting takes them over as much sooner: see wgsl/painted.js)
-  let pxSize = select(1.2, 7.0, kind <= 1) * size / max(toCam * F.misc.w * select(1.0, max(F.fine.w, 1.0), kind <= 1), 1e-4);
+  // (a jungle tree's own height: the canopy tree's 14 m, the emergent's 28 m, a fern's or a banana's 4 or 5)
+  let tallK = select(7.0, jtTall(part), jt);
+  let pxSize = select(1.2, tallK, kind <= 1) * size / max(toCam * F.misc.w * select(1.0, max(F.fine.w, 1.0), kind <= 1), 1e-4);
   let shown = smoothstep(2.5, 5.0, pxSize);
   if (toCam > reach || shown <= 0.0) { var gone : VOut; gone.pos = vec4f(2.0, 2.0, 2.0, 1.0); return gone; }
   let S = textureSampleLevel(tS, sLin, uv, 0.0);
@@ -319,9 +491,17 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
   }
   // (a pine's boughs come down to head height: one that the eye is right under or inside draws its boughs in, so that
   // the forest, thick as it is now, does not fill the picture with a single tree)
-  if (pine && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
+  if ((pine || jt) && kind == 1) { let open = smoothstep(2.5, 6.5, toCam); p = vec3f(p.x * open, p.y, p.z * open); }
   // (small plants shrink away over the last of their reach; trees and small plants alike as they are let go)
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
+  // (a jungle tree is a little taller and slimmer or shorter and wider than the next, and leans its own way a little:
+  // planted all alike, the forest read as an orchard)
+  if (jt) {
+    let hv = 0.84 + 0.36 * fract(own * 13.71);
+    let wv = 1.0 / sqrt(hv);
+    let lk = (fract(own * 29.31) - 0.5) * 0.18;
+    p = vec3f(p.x * wv + p.y * hv * lk, p.y * hv, p.z * wv);
+  }
   // each stands turned its own way
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
@@ -380,6 +560,16 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
       c = mix(mix(vec3f(0.035, 0.085, 0.045), vec3f(0.08, 0.15, 0.07), tone), vec3f(0.30, 0.20, 0.10), 1.0 - alive) * (0.8 + 0.3 * own);
       c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.86, 1.08, tone + n0.y * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.8);
     }
+  }
+  else if (jt) {
+    // the jungle's: smooth grey bark, the emergent's pale, a fern's dark and shaggy, a banana's green; the canopy deep
+    // and glossy, the emergent's lighter, a fern's and a banana's bright
+    let spc = (part - 10) / 2;
+    if (kind == 0) { c = mix(jsel(spc, vec3f(0.11, 0.10, 0.07), vec3f(0.30, 0.29, 0.24), vec3f(0.10, 0.07, 0.05), vec3f(0.22, 0.30, 0.10)),
+                             jsel(spc, vec3f(0.22, 0.22, 0.14), vec3f(0.44, 0.42, 0.35), vec3f(0.18, 0.13, 0.08), vec3f(0.34, 0.40, 0.15)), tone); }
+    else { c = mix(mix(jsel(spc, vec3f(0.025, 0.10, 0.025), vec3f(0.08, 0.17, 0.035), vec3f(0.07, 0.20, 0.04), vec3f(0.12, 0.27, 0.05)),
+                       jsel(spc, vec3f(0.09, 0.21, 0.05), vec3f(0.20, 0.30, 0.07), vec3f(0.17, 0.33, 0.07), vec3f(0.26, 0.40, 0.09)), tone),
+                   vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.72 + 0.38 * clamp(n0.y, 0.0, 1.0)); }
   }
   else if (thorn) {
     if (kind == 0) { c = mix(vec3f(0.20, 0.15, 0.11), vec3f(0.36, 0.28, 0.20), tone); }
@@ -690,7 +880,7 @@ export class Plants {
     const verts = [], idx = [];
     for (const k of pl.kinds) {
       const m = BUILD[k.name](); if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null };
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7 };
       this.kinds.push(kind);
       for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
       if (FAR[k.name]) {
@@ -775,7 +965,7 @@ export class Plants {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
         // (height counts too: from high up the small plants below are far away)
         if (d2 + (tree ? 0 : above * above) > far * far) continue;
-        if (tree && big) { const g = big[c] * letGo + half * 1.42; if (d2 > g * g) continue; }
+        if (tree && big) { const g = big[c] * letGo * k.tall + half * 1.42; if (d2 > g * g) continue; }
         if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
         const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
         if (count && m === run && ch[i] === first + count) count += ch[i + 1];

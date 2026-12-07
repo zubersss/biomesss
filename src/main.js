@@ -35,7 +35,7 @@ const events = new EventLog();
 const player = new Player();
 const camera = new FollowCamera();
 
-const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
+const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'jungle', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null, stream = null;
 let playing = false, paused = false, lastHint = '', lastSaid = '', lastStep = 0;
 let bench = null;
@@ -82,6 +82,7 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
 const powers = new Powers(brushes);
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
+world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
 const sword = powers.sword;
 // the first three uses of each of the Sword's ten abilities show a hint (counted across visits)
 const swordHints = (() => { try { const a = JSON.parse(localStorage.getItem('swordHints') || '[]'); return Array.from({ length: 10 }, (_, i) => +a[i] || 0); } catch (e) { return new Array(10).fill(0); } })();
@@ -149,6 +150,8 @@ const CLOUDS = {
   desert: { cover: 0.34, coverK: 0.9, type: 0.42, base: 1275, thick: 650, bounce: 0.45, follow: [80, 300] },
   prairie: { cover: 0.44, coverK: 0.9, type: 0.58, base: 1150, thick: 1250, bounce: 0.3, follow: [80, 300], clock0: 1050 },
   snow: { cover: 0.42, coverK: 0.9, type: 0.30, base: 1050, thick: 750, bounce: 0.75, follow: [300, 150], under: 340 },
+  // (the jungle's: wet air, low heaped cloud over much of the sky, dark green land under it)
+  jungle: { cover: 0.5, coverK: 0.9, type: 0.62, base: 1100, thick: 1100, bounce: 0.22, follow: [80, 300], clock0: 1050 },
   plain: { cover: 0.36, coverK: 0.9, type: 0.5, base: 1150, thick: 900, bounce: 0.3, follow: [0, 0] },
 };
 { const add = +params.get('cloudcover') || 0; if (add) for (const k in CLOUDS) CLOUDS[k].cover += add; }
@@ -527,9 +530,10 @@ function frame(t, interval) {
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
   if (player.flying !== wasFlying) {
     events.mark(player.flying ? 'take off' : 'stop flying');
-    if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing to land', 6000); }
+    if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing again to fly 6x faster', 6000); }
   }
-  touch.setFlying(player.flying);
+  if (player.fast !== frame.fast) { frame.fast = player.fast; if (player.fast && !bench) { events.mark('fast flight'); shell.toast('Fast flight · 6x · tap the wing again to land', 3500); } }
+  touch.setFlying(player.flying, player.fast);
   // standing houses are solid
   if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
   // and inside a cut, its walls

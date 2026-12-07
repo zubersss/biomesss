@@ -11,8 +11,8 @@ ${FRAME}
 ${SKY}
 ${FIELD_READ}
 // info: x the place (0 prairie, 1 desert, 2 snow), y how big its birds are, z, w -
-// pal: the people's colours for this place (see PEOPLE_PALETTE in ../folk.js); kinds: 16 rows per animal kind 10..19
-struct FolkU { info : vec4f, pal : array<vec4f, 40>, kinds : array<vec4f, 160> }
+// pal: the people's colours for this place (see PEOPLE_PALETTE in ../folk.js); kinds: 16 rows per animal kind 10..20
+struct FolkU { info : vec4f, pal : array<vec4f, 40>, kinds : array<vec4f, 176> }
 @group(1) @binding(0) var<uniform> U : FolkU;
 @group(1) @binding(1) var tSh : texture_2d<f32>;      // the land's shadow (and the shade under crowns)
 @group(1) @binding(2) var sLin : sampler;
@@ -345,7 +345,9 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   if (kind == 3) { top = U.pal[31].rgb; bottom = U.pal[29].rgb; }
   top *= 0.9 + 0.2 * h4;
   let dressC = U.pal[10 + i32(h4 * 3.99)].rgb;
-  var robeC = select(top, dressC, biome == 0 || (biome == 1 && fem));
+  // (the jungle's natives, biome 3: a wrap from the waist (to the shins for the women, over the breast too), bare
+  // above it for the men: their top colour is a skin tone or a body paint, see PEOPLE_PALETTE.jungle)
+  var robeC = select(top, dressC, biome == 0 || (biome == 1 && fem) || biome == 3);
   var hatC = U.pal[14 + i32(h1 * 3.99)].rgb;
   if (hat == 1) { hatC = U.pal[38].rgb; } else if (hat == 11) { hatC = U.pal[39].rgb * mix(0.45, 1.0, h1 * h1); } else if (hat == 12) { hatC = U.pal[36].rgb; }
   else if (hat == 13) { hatC = select(U.pal[32].rgb, top * 0.85, biome == 2 && kind != 3); } else if (hat == 14) { hatC = U.pal[17].rgb; }
@@ -357,10 +359,10 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   // the third colour: a vest or braces (prairie), the sash (desert), fur (snow); an apron's is cream
   var cC = select(select(U.pal[30].rgb, scarfC, biome == 1), fur, biome == 2);
   if ((pat & 4) != 0) { cC = vec3f(0.12, 0.09, 0.07); }
-  let sleeve = select(top, robeC, robe > 0.0 && biome != 0);
+  let sleeve = select(select(top, robeC, robe > 0.0 && biome != 0), skin, biome == 3);
    var cA = top; var cB = top; var sp = -1.0; var gloss = 0.04;
   switch (part) {
-    case 0: { cA = select(top, robeC, (robe > 0.0 && biome != 0) || (fem && biome == 0)); cB = select(bottom, robeC, robe > 0.0); sp = 0.955 - p0.y;
+    case 0: { cA = select(top, robeC, ((robe > 0.0 && biome != 0 && biome != 3) || (fem && biome == 0)) || (fem && biome == 3)); cB = select(bottom, robeC, robe > 0.0); sp = 0.955 - p0.y;
               if (fem && biome == 0) { cA = dressC; cB = dressC; } }
     case 1: { cA = skin; cB = hairC; sp = dot(p0 - vec3f(0.0, 1.628, 0.0), normalize(vec3f(0.0, 0.62, 0.78))) - 0.028 - select(0.0, 0.03, h2 > 0.93 && !fem && !child); }
     case 2, 3: { cA = select(bottom, U.pal[6].rgb, biome == 1); cB = boots; sp = select(0.15 - p0.y, 0.4 - p0.y, biome == 2); if (biome == 1) { cB = vec3f(0.3, 0.2, 0.12); sp = 0.025 - p0.y; cA = select(cA, skin, p0.y < 0.17); } }
@@ -495,7 +497,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   let part = i32(pw.x + 0.5); let wgt = pw.y;
   let kind = i32(c1.x + 0.5);
   let dist = distance(F.cam.xyz, c0.xyz);
-  if (kind < 10 || kind > 19 || kind == 16 || kind == 18 || dist > 1300.0) { o.pos = hidden(); return o; }
+  if (kind < 10 || kind > 20 || kind == 16 || kind == 18 || dist > 1300.0) { o.pos = hidden(); return o; }
   let B = K(kind, 0);    // body: length, height, width, height of its middle
   let C = K(kind, 1);    // forequarters: z, y (from the body's middle), size (of the body's girth), length
   let NK = K(kind, 2);   // neck: base z, base y (from the body's middle), length, radius
@@ -637,7 +639,8 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   tailUp += wG * mv * select(select(0.4, 0.9, kind == 15), 1.2, kind == 10);
   let lie = smoothstep(0.2, 0.9, tilt);
   let above = c0.y - c5.z;
-  let air = smoothstep(0.3, 1.2, above) * live;                 // thrown: kicking, or limp
+  // thrown: kicking, or limp (not a monkey up a tree: climbing, or sitting out on a bough)
+  let air = smoothstep(0.3, 1.2, above) * live * select(1.0, 0.0, kind == 20 && (act == 5 || act == 6));
   // the folded body lies low: front and back each lowered by how folded its legs are
   {
     let low = -(B.w - B.y * 0.55);
@@ -806,6 +809,9 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
   lp.y -= (B.w - B.z * 0.5) * (1.0 - cos(fall));
   lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);
+  // a monkey on a trunk: turned nose up about where its feet stand, so that they grip the trunk's face before it
+  // (game/monkeys.js puts it there; its time: how upright)
+  if (act == 6) { let upr = at * 1.5708; lp = rotX(lp, upr); ln = rotX(ln, upr); }
   // far off it is drawn a little bigger, so that a herd still reads as animals from the air and across the plain
   let grow = clamp(dist * F.misc.w * 7.0 / (max(B.x, B.w) * scale), 1.0, 3.2);
   var wpos = c0.xyz + toWorld(lp * scale * grow, c0.w);
@@ -854,6 +860,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     cB = dark; sp = -(q.z + 0.42);
     if (kind == 13 || kind == 10) { cB = mix(coat, dark, 0.6); }
     if (mark == 2) { cB = second; sp = -(q.y + 0.02); if (q.z < -0.44) { cA = dark; } }      // a pale muzzle and cheeks
+    if (mark == 8) { cB = vec3f(0.74, 0.56, 0.46); sp = -(q.z + 0.1); if (q.z < -0.47) { cB = dark; } }   // a monkey's bare face
     if (mark == 7) { cB = mix(coat, second, 0.8); sp = -(q.z + 0.3); }
     if (mark == 3 && h2 < 0.55) { cB = vec3f(0.92, 0.91, 0.88); sp = min(0.11 - abs(q.x), q.y + 0.05) * 3.0; }   // a blaze
     if (mark == 5 && kind == 12 && h4 > 0.5 && h4 < 0.72) { cA = dark; }
@@ -886,7 +893,9 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA * deep; o.colB = cB * deep; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
-  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss, seed, f32(part));
+  // (a big cat's rosettes are drawn in the fragment: told by its gloss put 10 lower, near enough to make them out)
+  let spots = mark == 9 && dist < 160.0 && part != 5 && part != 6;
+  o.fx2 = vec4f(clamp(c4.z, 0.0, 1.0), gloss - select(0.0, 10.0, spots), seed, f32(part));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
@@ -896,7 +905,28 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
     if (dot(e, e) < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) { base = vec3f(0.03, 0.025, 0.02); }
   }
-  return creatureShade(v, base);
+  var w = v;
+  if (v.fx2.y < -5.0) {
+    // a jaguar's coat: rosettes (dark rings round a middle a shade darker than the coat) on its body and neck, solid
+    // spots on its head, legs and tail (cells of jittered points in the part's own unit frame; the nearest point's
+    // distance, of the eight cells round it)
+    w.fx2.y += 10.0;
+    let solid = (v.fx2.w > 3.5 && v.fx2.w < 13.5 && !(v.fx2.w > 11.5 && v.fx2.w < 12.5)) || v.fx2.w > 19.5;
+    let P = v.loc * select(vec3f(9.0, 9.0, 5.5), vec3f(7.0, 7.0, 7.0), solid) + vec3f(v.fx2.z * 13.0);
+    let b0 = floor(P - 0.5); var best = 9.0;
+    for (var k = 0; k < 8; k++) {
+      let c = b0 + vec3f(f32(k & 1), f32((k >> 1) & 1), f32((k >> 2) & 1));
+      let j = c + 0.5 + (vec3f(hash3(c), hash3(c + 7.1), hash3(c + 3.7)) - 0.5) * 0.6;
+      best = min(best, distance(P, j));
+    }
+    let pale = v.split > 0.0;                      // (the pale belly and throat: fewer, smaller marks)
+    var dark = 0.0;
+    if (solid) { dark = 1.0 - smoothstep(0.17, 0.21, best); }
+    else { dark = smoothstep(0.15, 0.18, best) * (1.0 - smoothstep(0.28, 0.31, best)); if (best < 0.16) { base *= 0.82; } }
+    if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
+    base = mix(base, base * 0.12, dark);
+  }
+  return creatureShade(w, base);
 }
 `;
 
@@ -982,12 +1012,19 @@ ${CREATURE_OUT}
     var body = vec3f(0.07, 0.07, 0.085); var head = body; gloss = 0.35;
     if (biome == 1) { body = vec3f(0.30, 0.22, 0.16); head = vec3f(0.78, 0.60, 0.52); gloss = 0.05; }
     if (hawk) { body = vec3f(0.42, 0.28, 0.16); head = vec3f(0.48, 0.34, 0.20); gloss = 0.05; }
+    // (the jungle's: parrots, scarlet with yellow and blue in the wings, or green with a yellow head, or blue and gold)
+    if (biome == 3) {
+      gloss = 0.25;
+      if (h2 < 0.4) { body = vec3f(0.78, 0.08, 0.06); head = vec3f(0.85, 0.10, 0.07); }
+      else if (h2 < 0.75) { body = vec3f(0.08, 0.50, 0.12); head = vec3f(0.92, 0.80, 0.12); }
+      else { body = vec3f(0.10, 0.30, 0.78); head = vec3f(0.95, 0.72, 0.12); }
+    }
     cA = body;
     if (part == 1) { cA = head; }
     else if (part == 2) { cA = select(vec3f(0.12, 0.11, 0.1), vec3f(0.80, 0.70, 0.25), hawk || biome == 1); }
     else if (part == 6) { cA = select(vec3f(0.12, 0.11, 0.1), vec3f(0.75, 0.65, 0.30), hawk); }
     else if (part == 0 && hawk) { cB = vec3f(0.85, 0.78, 0.66); sp = -(q.y - 0.15); }
-    else if (part == 5) { cB = body * 0.5; sp = abs(q.x) - 0.37; }
+    else if (part == 5) { cB = select(body * 0.5, select(vec3f(0.10, 0.28, 0.80), vec3f(0.95, 0.80, 0.15), h2 >= 0.4), biome == 3); sp = abs(q.x) - 0.37; }
     else if (part == 3 && hawk) { cA = vec3f(0.62, 0.30, 0.16); }
   } else {
     // a rabbit bounds (one bound a cycle): the hind legs push off and it flies stretched out, lands on its fore feet
@@ -1090,6 +1127,7 @@ fn canon(style : i32) -> vec3f {
     case 2: { return vec3f(7.0, 5.5, 2.8); }
     case 3: { return vec3f(9.0, 12.0, 4.0); }
     case 4: { return vec3f(1.8, 1.8, 0.8); }
+    case 6: { return vec3f(5.0, 5.0, 1.5); }
     default: { return vec3f(5.5, 5.5, 1.7); }
   }
 }
@@ -1253,6 +1291,17 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     base = stone;
     if (part == 7) { base = vec3f(0.04, 0.08, 0.10); gloss = 0.8; }
     if (part == 3) { base = vec3f(0.40, 0.27, 0.16); }
+  } else if (style == 6) {
+    // the jungle's hut: walls of wattle daubed with red-brown clay, a cone of thatch in ragged rows, a knot of grass at
+    // the top, a dark doorway
+    let mud = vec3f(0.46, 0.30, 0.19) * (0.85 + 0.25 * hash3(floor(L * vec3f(3.0, 6.0, 3.0))));
+    base = mud;
+    if (part == 0 && L.y < 0.25) { base = mud * 0.7; }
+    let thatch = vec3f(0.55, 0.44, 0.24) * (0.8 + 0.25 * step(0.5, fract(L.y * 3.2 + 0.3 * sin(atan2(L.z, L.x) * 9.0)))) * (0.9 + 0.2 * h1);
+    if (part == 1) { base = thatch; }
+    if (part == 2) { base = thatch * 0.55; }
+    if (part == 12) { base = thatch * 0.75; }
+    if (part == 6) { base = vec3f(0.08, 0.06, 0.05); }
   } else {
     // tent or yurt: felt (white in the snow, dark goat hair in the desert, canvas elsewhere), a bright band, ropes
     let place = i32(U.info.x + 0.5);
@@ -1267,7 +1316,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     if (part == 12) { base = vec3f(0.42, 0.28, 0.17); }
   }
   // roofs: rows of shingles or boards
-  if ((part == 1 || part == 2) && style != 0 && style != 5 && style != 4) {
+  if ((part == 1 || part == 2) && style != 0 && style != 5 && style != 4 && style != 6) {
     var rc = vec3f(0.34, 0.22, 0.17);
     if (style == 1) { rc = vec3f(0.30, 0.25, 0.21); } else if (style == 2 && h2 > 0.5) { rc = vec3f(0.33, 0.33, 0.35); }
     if (style != 3) { base = rc * (0.85 + 0.15 * step(0.12, fract(L.y / 0.2))); }
@@ -1653,6 +1702,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
   // the place's trodden earth (in the snow: snow trodden grey and brown)
   var earth = vec3f(0.50, 0.41, 0.29);
   if (place == 1) { earth = vec3f(0.55, 0.41, 0.29); } else if (place == 2) { earth = vec3f(0.56, 0.53, 0.50); }
+  else if (place == 3) { earth = vec3f(0.36, 0.20, 0.11); }       // (the jungle's: red earth, trodden dark)
   let wl = v.world.xz + F.world.xy;                 // (patterns stay put in the world)
   let mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4;
   var col = earth; var edge = 0.0;

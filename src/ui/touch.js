@@ -21,7 +21,7 @@
 //                the other; let go: strike; rest the thumb on the lit Sword button and let go there: cancel).
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
 import { sizeLabel, ABILITIES } from '../game/powers.js';
-import { swordSlider, swordAreaFor, SLIDERS } from '../game/sword.js';
+import { swordSlider, swordAreaFor, SLIDERS, CUT_DEPTH, cutDepthAt, cutDepthArea } from '../game/sword.js';
 export const SWORD = 10;
 
 export const FULL = 1.35;          // the slide, in pad radii from where the thumb landed, that uses all of a power
@@ -78,7 +78,7 @@ const CANCEL_REST_MS = 300;        // the drawing thumb resting this long on the
 const EDGE_TURN = 0.698;           // the edge turn: 40 degrees a second at the edge (radians)
 
 const MAX_POINTERS = 6;
-const ROLE_NONE = 0, ROLE_STICK = 1, ROLE_LOOK = 2, ROLE_BUTTON = 3, ROLE_CAST = 4, ROLE_SIZE = 5;
+const ROLE_NONE = 0, ROLE_STICK = 1, ROLE_LOOK = 2, ROLE_BUTTON = 3, ROLE_CAST = 4, ROLE_SIZE = 5, ROLE_DEPTH = 6;
 
 export class TouchControls {
   constructor(root) {
@@ -107,6 +107,8 @@ export class TouchControls {
     this.swordAreas = new Float32Array(10);
     for (let r = 0; r < 2; r++) for (let a = 0; a < 5; a++) this.swordAreas[r * 5 + a] = swordAreaFor(r + 1, a, SLIDERS[r][a].def);
     this._lastSel = 0; this._lastPage = 0; this._lastArea = 0.2; this.swordBusy = false;
+    // the Heaven Splitter's depth: its own slider beside the size slider, shown with it (game/sword.js CUT_DEPTH)
+    this.depthArea = cutDepthArea(CUT_DEPTH.def); this.cutDepth = CUT_DEPTH.def;
     this._castSlot = -1; this._castPX = 0; this._castPY = 0; this._castT = 0; this._overSword = 0; this._cancelArmed = false; this._takeT = 0;
     this.sizeChangedAt = -1e9;           // when the size or the power was last changed (the ring on the ground lights up)
     this._castX = 0; this._castY = 0;
@@ -160,6 +162,8 @@ export class TouchControls {
     this.elMeter = mk('tc-meter');
     this.elSize = mk('tc-size', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elSizeFill = this.elSize.children[0]; this.elSizeKnob = this.elSize.children[1]; this.elSizeLabel = this.elSize.children[2];
+    this.elDepth = mk('tc-size tc-depth', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
+    this.elDepthFill = this.elDepth.children[0]; this.elDepthKnob = this.elDepth.children[1]; this.elDepthLabel = this.elDepth.children[2];
     this._icons = POWERS.map(p => svg(p));
     this._subIcons = {};
     this._abIcons = ABILITY_ICONS.map(row => row.map(n => svg(n)));
@@ -214,6 +218,11 @@ export class TouchControls {
     const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
     this.size = { x: W - iR - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style; e.left = this.size.x + 'px'; e.top = this.size.y + 'px'; e.width = this.size.w + 'px'; e.height = this.size.h + 'px';
+    // the depth slider: just left of it, a little narrower and shorter (its label to its left, under the size's)
+    const dw = 26 * s, dh = Math.max(50 * s, this.size.h * 0.72);
+    this.depth = { x: this.size.x - dw - 16 * s, y: this.size.y + this.size.h - dh, w: dw, h: dh };
+    const ed = this.elDepth.style; ed.left = this.depth.x + 'px'; ed.top = this.depth.y + 'px'; ed.width = dw + 'px'; ed.height = dh + 'px';
+    this.elDepth._q = -1;
     this.stickR = 58 * s;
     this.elStick.style.width = this.elStick.style.height = (this.stickR * 2) + 'px';
     this._showSel(); this._showSize();
@@ -343,7 +352,24 @@ export class TouchControls {
     this.elPadKnob.innerHTML = this._abIcons[R - 1][this.ability];
     this.elSize.classList.toggle('tc-r1', R === 1); this.elSize.classList.toggle('tc-r2', R === 2);
   }
+  // the depth slider: shown only while the Heaven Splitter is chosen
+  _depthShown() { return this.sword && this.realm === 2 && this.ability === 0; }
+  _showDepth() {
+    const on = this._depthShown();
+    if (this.elDepth._on !== on) { this.elDepth._on = on; this.elDepth.style.display = on ? '' : 'none'; }
+    if (!on || !this.depth) return;
+    const a = this.depthArea, q = Math.round(a * 200);
+    if (this.elDepth._q === q) return; this.elDepth._q = q;
+    this.elDepthFill.style.height = (4 + a * 96) + '%';
+    this.elDepthKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.depth.w).toFixed(1)}px)`;
+    const v = this.cutDepth, label = 'depth ' + (v < 10 ? v.toFixed(0) : String(Math.round(v / 5) * 5)) + ' m';
+    if (this.elDepthLabel.textContent !== label) this.elDepthLabel.textContent = label;
+  }
+  setDepth(a) { a = Math.max(0, Math.min(1, a)); if (a === this.depthArea) return; this.depthArea = a; this.cutDepth = cutDepthAt(a); this.sizeChangedAt = performance.now(); this._showDepth(); }
+  _inDepth(x, y) { const z = this.depth; return !!z && this._depthShown() && x > z.x - 12 && x < z.x + z.w + 6 && y > z.y - 10 && y < z.y + z.h + 10; }
+  _depthFrom(y) { const z = this.depth, pad = z.w / 2; this.setDepth(1 - (y - z.y - pad) / Math.max(1, z.h - 2 * pad)); }
   _showSize() {
+    this._showDepth();
     const a = this.area, q = Math.round(a * 200);
     if (this.elSize._q === q) return; this.elSize._q = q;
     this.elSizeFill.style.height = (4 + a * 96) + '%';
@@ -355,7 +381,11 @@ export class TouchControls {
 
   setEnabled(on) { this.enabled = on; this.root.style.visibility = on ? 'visible' : 'hidden'; if (!on) this.releaseAll(); }
   // The game says whether the player is flying: the fly button is lit while they are.
-  setFlying(on) { on = !!on; if (on === this.flying) return; this.flying = on; this.elFly.classList.toggle('flying', on); if (this._keys.size) this._keyMoves(); }
+  setFlying(on, fast = false) {
+    on = !!on; fast = on && !!fast;
+    if (fast !== this.flyFast) { this.flyFast = fast; this.elFly.classList.toggle('fast', fast); }
+    if (on === this.flying) return; this.flying = on; this.elFly.classList.toggle('flying', on); if (this._keys.size) this._keyMoves();
+  }
 
   releaseAll() {
     if (this.cast.down) this.cast.cancelled = true;          // (a menu, a blur: a stroke being drawn never strikes)
@@ -471,6 +501,8 @@ export class TouchControls {
       else if (this.sub) this.setSub(b.kind + 1);
       else if (this.sword) this.setAbility(b.kind);
       else this.setSel(this.page * PER_PAGE + b.kind);
+    } else if (this._inDepth(x, y)) {
+      this._role[s] = ROLE_DEPTH; this._depthFrom(y);
     } else if (this._inSize(x, y)) {
       this._role[s] = ROLE_SIZE; this._sizeFrom(y);
     } else if (x < this.W * 0.42 && !this._hasRole(ROLE_STICK)) {
@@ -508,6 +540,8 @@ export class TouchControls {
       this._castMove(x, y);
     } else if (role === ROLE_SIZE) {
       this._sizeFrom(y);
+    } else if (role === ROLE_DEPTH) {
+      this._depthFrom(y);
     }
   }
 
@@ -565,6 +599,7 @@ export class TouchControls {
     else if (k >= '1' && k <= '5') { if (down) { if (this.sub) this.setSub(+k); else if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
     else if (k === 'tab' || k === 'p') { if (down && !this.sub) { if (this.sword) this.setAbility(SWORD_KEPT.findIndex(q => q[0] !== this.realm || q[1] !== this.ability)); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
+    else if (k === ',' || k === '.') { if (down && this._depthShown()) this.setDepth(this.depthArea + (k === '.' ? 0.05 : -0.05)); }
     else if (k === 'e') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }
     else if (k === 'f') { if (down) this.flyPressed = true; }
     if (k >= '6' && k <= '9' && down) this._keyMag = (+k - 5) / 4;           // (keyboard: 6..9 set how far the thumb is slid)

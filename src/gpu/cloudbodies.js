@@ -30,10 +30,16 @@ export const F_WET = 9, F_COLD = 10, F_TIME = 11, F_CUT = 12;
 // the whole near sky, which went white; at 560 m wide and 420 m tall (a first try, never published) it still filled the sky
 // from the ground, and a few clouds in it were too few to darken it. Now a dozen clouds make a dark tower some 250 m
 // across. Once it has `least` clouds and the Gather has had nothing new for `idle`
-// seconds, or once it has `full` clouds whatever still comes, the Gather held on squeezes it (over `squeeze` seconds) into a dark ball a third as wide; squeezed all the
-// way it is a ball of water: it drops, faster and faster (m/s, m/s2), and bursts on the land as a flood (`bursts`,
-// which game/cloudpush.js hands the powers). Let go before then it swells back.
-export const HEAD = { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 3, idle: 1.0, full: 12, squeeze: 4.5, fall: [6, 30] };
+// seconds, or once it has `full` clouds, or once it has been held `wait` seconds, whatever still comes (the clouds of a
+// wide ring went on streaming in for half a minute and more: it never became a ball while the owner held on), the
+// Gather held on squeezes it (over `squeeze` seconds)
+// into a dark ball a third as wide; squeezed all the way it is a ball of water, handed to the game (`formed`, which
+// game/cloudpush.js hands the powers: game/waterball.js): held at the aim, sent flying, or let go back into clouds
+// (expand). (Until build 905 it dropped by itself and burst on the land.) Let go before then it swells back.
+export const HEAD = { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 1, idle: 1.2, full: 12, wait: 5, squeeze: 3 };
+// A ball of water let go turns back into clouds (the owner: "expand back into clouds"): `most` at most, each as much
+// water as its share, flung out from where it was at `speed` m/s.
+export const EXPAND = { most: 8, speed: 42 };
 // The wind pulls clouds apart (the owner: "I want to be able to pull the clouds apart with wind"): a strong stream
 // tears a cloud it carries wider than `least` m into two that fly apart (each with half its water: a radius 0.72 of
 // it), at most once in `every` seconds a cloud, down to `least`.
@@ -64,7 +70,7 @@ export function reachOf(F, o) {
   const kind = F[o], r = F[o + 3], k = F[o + 4];
   if (kind === F_STREAM) return Math.max(2.2 * r, 150);
   if (kind === F_WHIRL) return clamp(4 * r, 350, 900) * (0.6 + 0.4 * Math.min(k, 1));
-  if (kind === F_GATHER) return 220 + 780 * k * (0.35 + 0.65 * F[o + 7]);
+  if (kind === F_GATHER) return Math.max(r, 60);      // (its ring: game/powers.js SKY_GATHER)
   if (kind === F_HOLE) return 300 + 1100 * k;
   if (kind === F_BURST) return Math.max(3 * r, 300);
   if (kind === F_CHARGE) return clamp(r + 150, 250, 1800);
@@ -92,19 +98,21 @@ export class CloudBodies {
     this.torn = f();                  // seconds since the wind last tore it (TEAR)
     this.wet = f(); this.wetT = f(); this.ice = f(); this.iceT = f(); this.fl0 = f();
     this.life = f(); this.shedT = f(); this.isP = new Uint8Array(N);   // a puff's seconds left (0: a whole cloud); seconds since a cloud last shed one   // swollen with water, frozen 0..1; seconds since; its own flatness
-    this.bursts = [];                 // the balls of water that have burst this step: { x, z (WORLD m), r, n } (game/cloudpush.js empties it)
+    this.formed = [];                 // the thunderhead squeezed into a ball of water this step: { x, z (WORLD m), n } (game/cloudpush.js empties it)
+    this.ballHeld = false;            // a ball of water is held at the Gather's point (game/cloudpush.js): what it brings in swells that
+    this.fed = 0;                     // clouds brought in to it since game/cloudpush.js last looked (a fair cloud is 1)
     this.quick = 0;                   // seconds the volume is still to follow fast
     this.moved = false;               // any body's numbers changed this step (the engine sends them)
     // the thunderhead: on, its slot, how many clouds it holds (a fair cloud is 1), where (drifting frame), whether
     // the Gather still holds it, the seconds it has left once let go and how long that was at the start
-    this.head = { on: false, k: -1, n: 0, x: 0, z: 0, held: false, left: 0, T: 0, took: 0, idle: 0, sq: 0, fallV: 0 };
+    this.head = { on: false, k: -1, n: 0, x: 0, z: 0, held: false, left: 0, T: 0, took: 0, idle: 0, sq: 0 };
     this._fx = new Float32Array(FORCE_MAX); this._fz = new Float32Array(FORCE_MAX); this._rc = new Float32Array(FORCE_MAX);
   }
   reset() {
     const sd = this.seeds;
     for (let k = 0; k < this.n; k++) if (this.home[k] >= 0) sd.freed[this.home[k]] = 0;
     sd.data.fill(0, SEED_COUNT * SEED_FLOATS); this.n = 0; sd.nFree = 0; this.quick = 0; this.moved = true;
-    const H = this.head; H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; H.fallV = 0; this.bursts.length = 0;
+    const H = this.head; H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; this.formed.length = 0; this.fed = 0;
   }
 
   // Takes the cloud of cell q off the grid: a body from now on. Its slot, or -1 (no cloud there, or no room).
@@ -130,7 +138,7 @@ export class CloudBodies {
   _remove(k) {
     const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head;
     if (q >= 0) { sd.freed[q] = 0; sd.emptied(q); }
-    if (H.k === k) { H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; H.fallV = 0; }
+    if (H.k === k) { H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; }
     if (k !== last) {
       const a = (SEED_COUNT + k) * SEED_FLOATS, b = (SEED_COUNT + last) * SEED_FLOATS;
       for (let i = 0; i < SEED_FLOATS; i++) d[a + i] = d[b + i];
@@ -245,7 +253,8 @@ export class CloudBodies {
       if (eat && this.out[k] <= 0) {
         // (taken by the thunderhead: a fair cloud counts 1)
         const mass = clamp((r0 / 125) * (r0 / 125) * (this.h0[k] / 90), 0.4, 2.5);
-        if (!H.on) { this._remove(k); this._headNew(mass, this._fx[gather], this._fz[gather]); } else { H.n += mass; H.took++; H.idle = 0; this._remove(k); }
+        if (this.ballHeld && !H.on) { this.fed += mass; this._remove(k); }
+        else if (!H.on) { this._remove(k); this._headNew(mass, this._fx[gather], this._fz[gather]); } else { H.n += mass; H.took++; H.idle = 0; this._remove(k); }
         any = true; continue;
       }
       if (back && this.home[k] >= 0 && k !== H.k) { this._home(k); any = true; continue; }
@@ -352,7 +361,7 @@ export class CloudBodies {
     const H = this.head; if (this.n >= FREE_MAX) return;
     const k = this.n++; this.home[k] = -1; this.vx[k] = 0; this.vz[k] = 0; this.y[k] = 0; this.tall[k] = 0; this.rest[k] = 0; this.out[k] = 0; this.fw[k] = 1; this.shed[k] = 0;
     this.r0[k] = 0; this.h0[k] = 0; this.s0[k] = 1; this.b0[k] = 0;
-    H.on = true; H.k = k; H.n = mass; H.x = x; H.z = z; H.held = true; H.left = 0; H.T = 0; H.took = 1; H.idle = 0; H.sq = 0; H.fallV = 0;
+    H.on = true; H.k = k; H.n = mass; H.x = x; H.z = z; H.held = true; H.left = 0; H.T = 0; H.took = 1; H.idle = 0; H.sq = 0; H.age = 0;
     this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = 0; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0;
     this.seeds.nFree = this.n;
   }
@@ -361,24 +370,13 @@ export class CloudBodies {
   _headStep(dt) {
     const H = this.head; if (!H.on) return;
     const sd = this.seeds, d = sd.data, k = H.k, f = (SEED_COUNT + k) * SEED_FLOATS;
-    if (H.fallV > 0) {
-      // a ball of water: it drops, faster and faster, and bursts on the land (world metres for the powers)
-      H.fallV += HEAD.fall[1] * dt; this.b0[k] -= H.fallV * dt;
-      const fl = sd.floorAt ? sd.floorAt(H.x, H.z) : NaN, ground = (Number.isFinite(fl) ? fl : 14 - (sd.baseM || 70)) - 14;
-      if (this.b0[k] <= ground) {
-        this.bursts.push({ x: mod(H.x + sd.drift[0], SEED_PERIOD), z: mod(H.z + sd.drift[1], SEED_PERIOD), r: d[f + 2], n: H.n });
-        this._remove(k); return;
-      }
-      d[f] = H.x; d[f + 1] = H.z; d[f + 5] = this.b0[k];
-      return;
-    }
     if (!H.held) {
       H.left -= dt; H.sq = Math.max(0, H.sq - dt / 3);
       if (H.left <= 0 && this.out[k] <= 0) this.out[k] = 1e-3;
       if (this.out[k] > 0) { this.out[k] += dt / 14; if (this.out[k] >= 1) { this._remove(k); return; } }
     } else {
-      this.out[k] = 0; H.idle += dt;
-      if (H.n >= HEAD.least && (H.idle > HEAD.idle || H.n >= HEAD.full)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
+      this.out[k] = 0; H.idle += dt; H.age = (H.age || 0) + dt;
+      if (H.n >= HEAD.least && (H.idle > HEAD.idle || H.n >= HEAD.full || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
     }
     this.fw[k] = H.held ? 1 : 0;
     const n = H.n, keep = 1 - ss(0, 1, this.out[k]), sq = H.sq;
@@ -393,8 +391,30 @@ export class CloudBodies {
     this.b0[k] = lift + low + 0.3 * (hN - h) * sq;
     d[f] = H.x; d[f + 1] = H.z; d[f + 2] = this.r0[k] * (0.5 + 0.5 * keep); d[f + 3] = this.h0[k] * (0.5 + 0.5 * keep); d[f + 4] = this.s0[k] * ss(0, 0.2, keep);
     d[f + 5] = this.b0[k]; d[f + 6] = 0; d[f + 7] = 0.37;
-    // (squeezed all the way while the Gather holds it: it is water, and falls)
-    if (sq >= 1 && H.held) H.fallV = HEAD.fall[0];
+    // (squeezed all the way while the Gather holds it: it is water, the game's from now on)
+    if (sq >= 1 && H.held) {
+      this.formed.push({ x: mod(H.x + sd.drift[0], SEED_PERIOD), z: mod(H.z + sd.drift[1], SEED_PERIOD), n: H.n });
+      this._remove(k);
+    }
+  }
+  // A ball of water of n clouds let go at x, z (WORLD m): clouds again, flung out round it (EXPAND), at the clouds'
+  // own height there; they coast, stand and thin out as any body does.
+  expand(x, z, n) {
+    const sd = this.seeds, d = sd.data, fx = mod(x - sd.drift[0], SEED_PERIOD), fz = mod(z - sd.drift[1], SEED_PERIOD);
+    const m = Math.min(EXPAND.most, FREE_MAX - this.n, Math.max(2, Math.round(1.2 * n)));
+    if (m <= 0) return 0;
+    const each = n / m, lift = sd.liftAt ? sd.liftAt(fx, fz) : 0;
+    for (let i = 0; i < m; i++) {
+      const k = this.n++, f = (SEED_COUNT + k) * SEED_FLOATS, a = 6.2832 * (i + 0.37 * ((i * 0.618) % 1)) / m;
+      const r = clamp(125 * Math.sqrt(each), 60, 200), h = clamp(90 * each / ((r / 125) * (r / 125)), 50, 260), sp = EXPAND.speed * (0.8 + 0.4 * ((i * 0.381) % 1));
+      this.home[k] = -1; this.vx[k] = Math.cos(a) * sp; this.vz[k] = Math.sin(a) * sp; this.y[k] = 0; this.tall[k] = 0; this.fw[k] = 0; this.shed[k] = 0;
+      this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0.4; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = 0.1; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0;
+      this.r0[k] = r; this.h0[k] = h; this.s0[k] = 1; this.b0[k] = lift; this.rest[k] = 0; this.out[k] = 0;
+      d[f] = mod(fx + Math.cos(a) * 0.25 * r, SEED_PERIOD); d[f + 1] = mod(fz + Math.sin(a) * 0.25 * r, SEED_PERIOD);
+      d[f + 2] = 0.45 * r; d[f + 3] = 0.6 * h; d[f + 4] = 1; d[f + 5] = lift; d[f + 6] = 0.1; d[f + 7] = (i * 0.618 + 0.21) % 1;
+    }
+    sd.nFree = this.n; this.moved = true; this.quick = QUICK;
+    return m;
   }
   // How dark and loaded the thunderhead is, 0..1 (rain and lightning follow it), and where (WORLD metres into out).
   headAt(out) {
@@ -403,7 +423,7 @@ export class CloudBodies {
     out.on = true; out.x = mod(H.x + sd.drift[0], SEED_PERIOD); out.z = mod(H.z + sd.drift[1], SEED_PERIOD);
     out.r = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 2]; out.h = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 3];
     out.k = clamp((H.n - 2) / HEAD.heavy, 0, 1) * (1 - ss(0, 1, this.out[H.k])); out.n = H.n; out.held = H.held; out.left = H.left; out.T = H.T;
-    out.sq = H.sq; out.fall = H.fallV > 0; out.base = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 5];
+    out.sq = H.sq; out.base = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 5];
     return out;
   }
 }

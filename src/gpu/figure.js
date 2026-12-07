@@ -1,7 +1,11 @@
-// A stand-in figure for the player until the owner's own model arrives: a few capsules and a sphere, with a
-// walking swing done in the vertex shader. Vertex: position (3), normal (3), part (1).
+// The player's figure: a few capsules in a long hooded robe of dark blue (the owner, 2026-12-07: "give me a flowly
+// robe make it dark blue make sure it sways in the wind and cover my characters head make it hard to see the facial
+// features because of the ominous robe"), with its walk, its flight, its landings and the robe's sway done in the
+// vertex shader. Vertex: position (3), normal (3), part (1).
 //   part 0 body, 1 head, 2 left leg, 3 right leg, 4 left arm, 5 right arm, 6 the Sword's blade (6.0 along its spine,
-//   6.8 at its edges: the shader reads the edge from it), 7 its guard and grip
+//   6.8 at its edges: the shader reads the edge from it), 7 its guard and grip, 8 the robe's skirt, 9 the hood; the
+//   cloth (the skirt, the hood, the sleeves: 4 and 5 past their integer) carries how far along it is from where it
+//   hangs, 0..1, as 0.4 times that after the part's number (clothT): the further, the freer it sways
 // The Sword (DESIGN.md 8.1): Fig.sword = drawn 0..1, swing phase 0..1, swing kind (SWING_* in game/sword.js), realm.
 // Each swing is a row of keys at the phases KEY_PH, eased between: the right arm's turn forward (a), out to the side
 // (b) and about the shoulder (c), the wrist's pitch (w) and roll (r), the trunk's twist (tw), the left arm's a, b, c,
@@ -54,14 +58,80 @@ function blade(out, idx) {
   }
 }
 
+// A cone of cloth about a vertical axis at (cx, cz): rings from (y0, r0) to (y1, r1), open at both ends; its part
+// carries how far along from y0 each ring is (part + 0.4 t). fr(t): how much wider (or narrower) it bells there.
+function cone(out, idx, cx, cz, y0, y1, r0, r1, part, seg, rows, fr = () => 1) {
+  const base = out.length / 7;
+  for (let j = 0; j <= rows; j++) {
+    const t = j / rows, y = y0 + (y1 - y0) * t, r = (r0 + (r1 - r0) * t) * fr(t);
+    const slope = (r1 - r0) / (y0 - y1);      // (the normal leans up where the cone widens downward)
+    for (let i = 0; i <= seg; i++) {
+      const a = i / seg * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a), l = Math.hypot(1, slope);
+      out.push(cx + c * r, y, cz + sn * r, c / l, slope / l, sn / l, part + 0.4 * t);
+    }
+  }
+  for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
+    const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+}
+// The hood: a shell over the head, peaked at the back, its rim brought forward over the face, open in front where
+// the face is (seen into, the face lies in its shadow), falling at the back and sides into a cowl over the
+// shoulders. Its part carries how far down it is (9 + 0.4 v).
+function hood(out, idx) {
+  const rows = 12, seg = 24, cy = 1.655, R = 0.2, P = [];
+  for (let j = 0; j <= rows; j++) {
+    const v = j / rows;
+    for (let i = 0; i <= seg; i++) {
+      const a = i / seg * Math.PI * 2, sx = Math.sin(a), sz = -Math.cos(a), back = 0.5 - 0.5 * Math.cos(a);   // (a 0: the front, -z)
+      let x, y, z;
+      if (v <= 0.6) {
+        const ph = v / 0.6 * Math.PI * 0.56, rr = R * Math.sin(ph);
+        x = sx * rr * 0.97; z = sz * rr * 1.06; y = cy + R * 1.04 * Math.cos(ph);
+        // (peaked at the back of the crown; the rim over the brow brought forward)
+        z += 0.08 * Math.max(0, 1 - v / 0.32) ** 2 * (0.4 + 0.6 * back);
+        z -= 0.045 * (1 - back) * Math.max(0, Math.sin(ph));
+      } else {
+        // the cowl: from under the shell down to the shoulders, widening over them
+        const u = (v - 0.6) / 0.4, y0 = cy + R * 1.04 * Math.cos(Math.PI * 0.56), rr0 = R * Math.sin(Math.PI * 0.56);
+        const rr = rr0 + (0.27 - rr0) * u * u;
+        x = sx * rr * (0.97 + 0.25 * u); z = sz * rr * 1.06 - 0.045 * (1 - back) * (1 - u) + 0.02 * u * back; y = y0 + (1.37 - y0) * u;
+      }
+      P.push([x, y, z, v, back]);
+    }
+  }
+  const base = out.length / 7, at = (i, j) => P[j * (seg + 1) + i];
+  for (let j = 0; j <= rows; j++) for (let i = 0; i <= seg; i++) {
+    const p = at(i, j), pi0 = at(Math.max(0, i - 1), j), pi1 = at(Math.min(seg, i + 1), j), pj0 = at(i, Math.max(0, j - 1)), pj1 = at(i, Math.min(rows, j + 1));
+    const ux = pi1[0] - pi0[0], uy = pi1[1] - pi0[1], uz = pi1[2] - pi0[2], wx = pj1[0] - pj0[0], wy = pj1[1] - pj0[1], wz = pj1[2] - pj0[2];
+    let nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+    const l = Math.hypot(nx, ny, nz) || 1; nx /= l; ny /= l; nz /= l;
+    if (nx * p[0] + ny * (p[1] - cy + 0.1) + nz * p[2] < 0) { nx = -nx; ny = -ny; nz = -nz; }
+    if (j === 0) { nx = 0; ny = 1; nz = 0; }
+    out.push(p[0], p[1], p[2], nx, ny, nz, 9 + 0.4 * p[3]);
+  }
+  // (the face's opening: no cloth in front from the brow down to the chin, nor down the front of the cowl)
+  for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
+    const p = at(i, j), q = at(i + 1, j + 1), front = Math.min(p[4], q[4], at(i + 1, j)[4], at(i, j + 1)[4]);
+    if (front < 0.16 && p[3] >= 0.3) continue;
+    const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
+    idx.push(a, b, c, b, d, c);
+  }
+}
+
 export function buildFigure() {
   const v = [], idx = [];
-  capsule(v, idx, 0, 0.98, 1.36, 0, 0.19, 0.23, 0);            // body
-  capsule(v, idx, 0, 1.63, 1.66, 0, 0.14, 0.14, 1, 10, 4);     // head
+  capsule(v, idx, 0, 0.98, 1.36, 0, 0.19, 0.23, 0);            // body (the robe's top)
+  capsule(v, idx, 0, 1.63, 1.66, 0, 0.14, 0.14, 1, 10, 4);     // head (in the hood's shadow)
   capsule(v, idx, -0.11, 0.10, 0.88, 0, 0.075, 0.10, 2, 8, 2); // legs
   capsule(v, idx, 0.11, 0.10, 0.88, 0, 0.075, 0.10, 3, 8, 2);
   capsule(v, idx, -0.31, 0.86, 1.38, 0, 0.055, 0.07, 4, 8, 2); // arms
   capsule(v, idx, 0.31, 0.86, 1.38, 0, 0.055, 0.07, 5, 8, 2);
+  // the robe: its skirt from the waist to the ankles, belling out toward the hem; wide sleeves, open at the wrist; the hood
+  cone(v, idx, 0, 0.0, 1.10, 0.05, 0.215, 0.40, 8, 20, 9, t => 1 + 0.06 * Math.sin(t * Math.PI));
+  cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.14, 4, 10, 4);
+  cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.14, 5, 10, 4);
+  hood(v, idx);
   blade(v, idx);                                                // the Sword: 12 triangles of blade,
   box(v, idx, -0.022, 0.022, BLADE_TOP, -0.05, -0.095, 0.095, 7);   // 12 of guard
   box(v, idx, -0.015, 0.015, -0.05, 0.11, -0.015, 0.015, 7);       // and 12 of grip, in the fist
@@ -105,12 +175,42 @@ export const SWING_KEYS_VEC4 = Math.ceil(SWING_KEYS.length / 4);
 export const FIGURE = /* wgsl */`
 ${FRAME}
 ${SKY}
-struct Fig { pos : vec4f, anim : vec4f, sword : vec4f }      // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, flying 0..1 ; the Sword: drawn, swing phase, swing kind, realm
+// xyz + facing ; stride (m), speed (m/s), off the ground 0..1, flying 0..1 ; the Sword: drawn, swing phase, swing
+// kind, realm ; the robe: how far its hem is carried (x, y, z m, the figure's own axes: x right, z back), how hard it
+// flutters ; x how far the figure is crouched by a landing 0..1, y how fast it flies over its cruise (fast flight)
+struct Fig { pos : vec4f, anim : vec4f, sword : vec4f, cloth : vec4f, more : vec4f }
 @group(1) @binding(0) var<uniform> O : Fig;
 @group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
 @group(1) @binding(2) var sLin : sampler;
 struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @location(1) nrm : vec3f, @location(2) part : f32 }
 
+// the cloth: how far along from where it hangs, 0..1 (see buildFigure); which cloth
+fn clothT(part : f32) -> f32 { return clamp((part - floor(part + 0.5)) / 0.4, 0.0, 1.0); }
+fn isSkirt(part : f32) -> bool { return part > 7.5 && part < 8.5; }
+fn isHood(part : f32) -> bool { return part > 8.5; }
+fn isSleeve(part : f32) -> bool { return part > 3.5 && part < 5.5 && part - floor(part + 0.5) > 0.0001; }
+// The skirt, in the figure's own axes before it leans: the legs push it as they swing, a landing flares it out, and
+// waves run round its hem (harder the harder it flutters: the wind, the speed)
+fn skirtVs(p : vec3f, t : f32, legA : f32) -> vec3f {
+  var q = p;
+  let r = max(length(p.xz), 1e-3); let xn = p.x / r; let w = t * t;
+  q.z += (p.y - 0.92) * sin(legA) * (-xn) * 0.7 * smoothstep(0.92, 0.6, p.y);
+  let fl = 1.0 + 0.32 * O.more.x * t;
+  q = vec3f(q.x * fl, q.y + 0.06 * O.more.x * w, q.z * fl);
+  let a = atan2(p.z, p.x); let tm = F.cam.w;
+  let wave = sin(a * 5.0 + tm * 7.0 + t * 2.5) * 0.6 + sin(a * 3.0 - tm * 4.3 + 1.7) * 0.4;
+  let k = wave * (0.012 + 0.05 * O.cloth.w) * w;
+  q.x += xn * k; q.z += (p.z / r) * k;
+  return q;
+}
+// how freely a cloth part is carried by the air (the hem of the skirt most, the hood's cowl a little)
+fn clothFree(part : f32) -> f32 {
+  let t = clothT(part);
+  if (isSkirt(part)) { return t * t; }
+  if (isHood(part)) { return 0.18 * t * t; }
+  if (isSleeve(part)) { return 0.35 * t * t; }
+  return 0.0;
+}
 fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
   let c = cos(a); let s = sin(a); let y = p.y - pivotY;
   return vec3f(p.x, pivotY + y * c - p.z * s, y * s + p.z * c);
@@ -146,7 +246,7 @@ fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f
   let spin = select(0.0, q * 6.2831853, kind == 6u);
   let S = vec3f(0.31, 1.40, 0.0); let H = vec3f(0.31, 0.80, 0.0);
   var w = p; var n = nrm;
-  if (part > 5.5) {
+  if (part > 5.5 && part < 7.5) {
     // the blade: out of the guard as far as it is drawn; in the hand (the arm's turn) or floating at the shoulder
     var vis = sw.x;
     if (!two && kind == 7u) { vis = 0.0; }                        // (realm I's guide: the sword itself is flying)
@@ -165,22 +265,38 @@ fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f
     let r = mix(rF, rH, hand); let lr = length(r);
     w = mix(gF, gH, hand) + select(r, r * (length(d) / lr), lr > 1e-5);
     n = normalize(mix(nF, nH, hand) + vec3f(1e-5));
-  } else if (part > 4.5) {
+  } else if (part > 4.5 && part < 5.5) {
     let Ma = my(cR) * mz(bR) * mx(aR);
     w = Ma * (p - S) + S; n = Ma * n;
-  } else if (part > 3.5) {
+  } else if (part > 3.5 && part < 4.5) {
     let L = vec3f(-0.31, 1.40, 0.0); let Ma = my(cL) * mz(bL) * mx(aL);
     w = Ma * (p - L) + L; n = Ma * n;
   }
-  // the legs are as the walk sets them (see vs); the trunk, head, arms and blade twist with the swing
-  if (part < 1.5 || part > 3.5) { let Mt = my(tw); w = Mt * w; n = Mt * n; }
+  // the legs are as the walk sets them (see vs); the trunk, head, arms, robe and blade twist with the swing (the
+  // skirt by half: it hangs from the hips)
+  if (part < 1.5 || part > 3.5) { let Mt = my(tw * select(1.0, 0.5, isSkirt(part))); w = Mt * w; n = Mt * n; }
   let Ms = my(spin); w = Ms * w; n = Ms * n;
   return finishVs(w, n, part, lean, go, ph);
 }
-fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean : f32, go : f32, ph : f32) -> VOut {
+fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32) -> VOut {
   let fly = clamp(O.anim.w, 0.0, 1.0);
-  var q = rotX(q0, 0.95 * fly, lean); let nn = rotX(nn0, 0.0, lean);
+  // (a landing crouches it: lower, leaning into it, then up again)
+  let land = O.more.x;
+  let lean = lean0 - 0.30 * land;
+  var q0c = q0; q0c.y *= 1.0 - 0.13 * land;
+  var q = rotX(q0c, 0.95 * fly, lean); var nn = rotX(nn0, 0.0, lean);
   q.y += abs(sin(ph)) * 0.05 * go;
+  // (hovering it bobs gently)
+  let spd = clamp(O.anim.y / 30.0, 0.0, 1.0) * fly;
+  q.y += sin(F.cam.w * 2.2) * 0.035 * fly * (1.0 - spd);
+  // the robe carried by the air: its hem trails, and rises as it does
+  let free = clothFree(part);
+  if (free > 0.0) { let tr = O.cloth.xyz; q += tr * free; q.y += 0.55 * dot(tr.xz, tr.xz) * free; }
+  // (banked into a turn in flight, about the way it goes)
+  let r = O.more.z * fly; let cr = cos(r); let sr = sin(r);
+  let rq = vec3f(q.x * cr + (q.y - 0.95) * sr, 0.95 - q.x * sr + (q.y - 0.95) * cr, q.z);
+  let rn = vec3f(nn.x * cr + nn.y * sr, -nn.x * sr + nn.y * cr, nn.z);
+  q = rq; nn = rn;
   let c = cos(O.pos.w); let s = sin(O.pos.w);
   let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
   var o : VOut;
@@ -197,36 +313,37 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean : f32, go : f32, ph : f32)
   // it goes with the arms reaching ahead and the legs trailing (anim.y is then the speed through the air)
   let spd = clamp(O.anim.y / 30.0, 0.0, 1.0) * fly;
   let drift = sin(F.cam.w * 3.1) * 0.10 * fly;
-  let legA = mix(swing, drift, fly); let armA = mix(-swing * 0.8, mix(0.45, 2.75, spd) + drift * 0.5, fly);
+  // (in fast flight the arms are swept back along the sides instead, the legs together)
+  let legA = mix(swing, drift, fly) * (1.0 - 0.8 * O.more.y);
+  let armA = mix(-swing * 0.8, mix(mix(0.45, 2.75, spd), -0.25, O.more.y) + drift * 0.5, fly);
   // the Sword drawn or swinging: its own arms, blade and twist (the legs walk as below)
   if (O.sword.x > 0.0 || O.sword.z > 0.5) {
     let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0) * (1.0 - fly) - mix(0.12, 1.35, spd) * fly;
     var pl = p; var nl = nrm;
     if (part > 1.5 && part < 2.5) { pl = rotX(p, 0.92, legA); nl = rotX(nrm, 0.0, legA); }
     else if (part > 2.5 && part < 3.5) { pl = rotX(p, 0.92, -legA * mix(1.0, 0.6, fly)); nl = rotX(nrm, 0.0, -legA * mix(1.0, 0.6, fly)); }
+    else if (isSkirt(part)) { pl = skirtVs(p, clothT(part), legA); }
     return swordVs(pl, nl, part, armA, mix(swing * 0.8, armA, fly), lean, go, ph);
   }
-  if (part > 5.5) { var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0); o.world = vec3f(0.0); o.nrm = vec3f(0.0, 1.0, 0.0); o.part = part; return o; }   // (no Sword: no blade)
+  if (part > 5.5 && part < 7.5) { var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0); o.world = vec3f(0.0); o.nrm = vec3f(0.0, 1.0, 0.0); o.part = part; return o; }   // (no Sword: no blade)
   var q = p; var nn = nrm;
   if (part > 1.5 && part < 2.5) { q = rotX(q, 0.92, legA); nn = rotX(nn, 0.0, legA); }
   else if (part > 2.5 && part < 3.5) { q = rotX(q, 0.92, -legA * mix(1.0, 0.6, fly)); nn = rotX(nn, 0.0, -legA * mix(1.0, 0.6, fly)); }
-  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, armA); nn = rotX(nn, 0.0, armA); }
-  else if (part > 4.5) { let a = mix(swing * 0.8, armA, fly); q = rotX(q, 1.40, a); nn = rotX(nn, 0.0, a); }
+  else if (part > 3.5 && part < 4.5) { q = rotX(q, 1.40, armA + 0.5 * O.more.x); nn = rotX(nn, 0.0, armA + 0.5 * O.more.x); }
+  else if (part > 4.5 && part < 5.5) { let a = mix(swing * 0.8, armA, fly) + 0.5 * O.more.x; q = rotX(q, 1.40, a); nn = rotX(nn, 0.0, a); }
+  else if (isSkirt(part)) { q = skirtVs(p, clothT(part), legA); }
   // lean into the run, bob with the steps (in flight: lie along the way it goes, about the hips)
   let lean = -0.16 * clamp(O.anim.y / 8.0, 0.0, 1.0) * (1.0 - fly) - mix(0.12, 1.35, spd) * fly;
-  q = rotX(q, 0.95 * fly, lean); nn = rotX(nn, 0.0, lean);
-  q.y += abs(sin(ph)) * 0.05 * go;
-  let c = cos(O.pos.w); let s = sin(O.pos.w);
-  let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
-  var o : VOut;
-  o.world = w; o.nrm = vec3f(c * nn.x - s * nn.z, nn.y, s * nn.x + c * nn.z); o.part = part;
-  o.pos = F.viewProj * vec4f(w, 1.0);
-  return o;
+  return finishVs(q, nn, part, lean, go, ph);
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
-  let n = normalize(v.nrm);
+  var n = normalize(v.nrm);
   let toEye = F.cam.xyz - v.world; let dist = length(toEye); let view = toEye / dist;
-  if (v.part > 5.5) {
+  // (the cloth is a single sheet: seen from within, up the skirt or into the hood, it is its inner side, in shadow)
+  let cloth = isSkirt(v.part) || isHood(v.part) || isSleeve(v.part);
+  let inner = cloth && dot(n, view) < 0.0;
+  if (inner) { n = -n; }
+  if (v.part > 5.5 && v.part < 7.5) {
     // the Sword: polished steel (gold in realm II) that glows, brightest along its edges; the guard and grip dark
     let gold = O.sword.w > 1.5;
     let hue = select(vec3f(0.80, 0.86, 1.0), vec3f(1.0, 0.70, 0.26), gold);
@@ -237,15 +354,42 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean : f32, go : f32, ph : f32)
     col += hue * select(0.0, (0.7 + 3.3 * edge * edge * edge) * select(1.0, 1.7, gold), v.part < 6.9);
     return vec4f(airBetween(col, v.world, view, dist), 1.0);
   }
-  var c = vec3f(0.78, 0.30, 0.16);                        // jacket
-  if (v.part > 0.5 && v.part < 1.5) { c = vec3f(0.86, 0.66, 0.52); }      // head
-  else if (v.part > 1.5 && v.part < 3.5) { c = vec3f(0.16, 0.19, 0.26); } // legs
+  // the robe: a deep blue, with a band of paler blue at its hem, its cuffs and round the hood's opening, and a dark
+  // sash at the waist; the face in the hood's shadow, hardly seen; the legs and boots dark
+  let robe = vec3f(0.030, 0.052, 0.155);
+  let trim = vec3f(0.17, 0.22, 0.40);
+  var c = robe;
+  var nf = n;
+  let t = clothT(v.part);
+  let lp = v.world - O.pos.xyz;
+  if (v.part > 0.5 && v.part < 1.5) { c = vec3f(0.016, 0.014, 0.018); }                    // the face, in shadow
+  else if (v.part > 1.5 && v.part < 3.5) { c = vec3f(0.028, 0.030, 0.042); }               // legs, boots
+  else if (v.part < 0.5) { c = mix(robe, vec3f(0.012, 0.014, 0.03), smoothstep(0.012, 0.0, abs(lp.y / (1.0 - 0.13 * O.more.x) - 1.02) - 0.035)); }   // the sash
+  else if (isSkirt(v.part)) {
+    c = mix(robe, trim, smoothstep(0.90, 0.94, t));
+    // (folds running down it, deeper toward the hem)
+    let a = atan2(lp.z, lp.x) - O.pos.w;
+    let tg = vec3f(-sin(a + O.pos.w), 0.0, cos(a + O.pos.w));
+    nf = normalize(n + tg * sin(a * 11.0 + t * 1.5) * (0.15 + 0.35 * t));
+  }
+  else if (isSleeve(v.part)) { c = mix(robe, trim, smoothstep(0.86, 0.92, t)); }
+  else if (isHood(v.part)) {
+    // (its rim round the face, where the cloth turns: the trim)
+    let fwd = vec2f(sin(O.pos.w), -cos(O.pos.w));
+    let toward = dot(normalize(lp.xz + vec2f(1e-4)), fwd);
+    c = mix(robe, trim, smoothstep(0.6, 0.8, toward) * smoothstep(0.24, 0.30, t) * 0.8);
+  }
   // in the land's shadow or under the palms, the sun does not reach
   let Sh = textureSampleLevel(tSh, sLin, v.world.xz / F.map.x, 0.0);
   let lit = (1.0 - smoothstep(0.0, 1.2, Sh.x - v.world.y)) * (1.0 - 0.55 * smoothstep(0.0, 2.0, Sh.w - v.world.y));
-  let sun = max(dot(n, F.sunDir.xyz), 0.0) * lit;
-  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.5);
-  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.25;   // a little rim light so it reads against anything
+  // (inside the hood, the face takes hardly any light at all)
+  let hoodShade = select(1.0, 0.15, v.part > 0.5 && v.part < 1.5) * select(1.0, select(0.3, 0.12, isHood(v.part)), inner);
+  let sun = max(dot(nf, F.sunDir.xyz), 0.0) * lit * hoodShade;
+  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * nf.y) * 0.5 * hoodShade);
+  // the cloth's sheen at grazing angles (a soft blue), and a little rim light so it reads against anything
+  let graze = pow(1.0 - abs(dot(nf, view)), 3.0);
+  col += select(vec3f(0.0), vec3f(0.05, 0.08, 0.20) * (0.4 + 0.6 * lit) * graze * (F.sunColor.a * 0.25 + 0.5) * hoodShade, v.part > 3.5 || v.part < 0.5);
+  col += F.skyHorizon.rgb * graze * 0.12 * hoodShade;
   return vec4f(airBetween(col, v.world, view, dist), 1.0);
 }
 `;
@@ -275,6 +419,47 @@ function keys(row, i) {            // the row's ten keys at segment i, eased by 
   const t = _ang[0];
   for (let prm = 0; prm < NP; prm++) { const k = (row * NP + prm) * NK + i; _p[prm] = SWING_KEYS[k] + (SWING_KEYS[k + 1] - SWING_KEYS[k]) * t; }
 }
+// The robe's hang and the figure's landings and banks, for the shader's Fig.cloth and Fig.more (fu[12..19]): the hem
+// swings like a pendulum (about 3 rad/s, lightly damped) toward where the air carries it, back from the way the
+// figure goes through the air (the wind counted), more the faster, never more than ROBE.most; a landing crouches it
+// for a moment, as deep as the fall was hard; a turn in flight banks it, as a bird banks.
+export const ROBE = { w: 3.2, damp: 0.35, per: 0.035, most: 0.75, up: 0.25, flutter: 12, land: [3, 14], landIn: 0.07, landOut: 5.5, bank: 0.75, bankEase: 4 };
+export class Robe {
+  constructor() { this.x = 0; this.y = 0; this.z = 0; this.vx = 0; this.vy = 0; this.vz = 0; this.land = 0; this.landT = 9; this.bank = 0; this.yaw = null; this.fast = 0; }
+  // dt s; pl: the player (x, y, z, vx, vy, vz, yaw, flying, fast, landed, windX, windZ); writes fu[12..19]
+  step(dt, pl, fu) {
+    dt = Math.min(Math.max(dt || 0, 0), 0.1);
+    const c = Math.cos(pl.yaw), s = Math.sin(pl.yaw);
+    // the air past them (their own way less the wind's), in their own axes (x right, z back)
+    const rx = (pl.vx || 0) - (pl.windX || 0), rz = (pl.vz || 0) - (pl.windZ || 0), ry = pl.vy || 0;
+    const lx = c * rx + s * rz, lz = -s * rx + c * rz, sp = Math.hypot(lx, lz, ry);
+    const sat = sp > 1e-3 ? ROBE.most * (1 - Math.exp(-sp * ROBE.per / ROBE.most)) / sp : ROBE.per;
+    const tx = -lx * sat, tz = -lz * sat, ty = Math.max(0, -ry) * ROBE.up * sat / ROBE.per * 0.02;
+    const w = ROBE.w, k = w * w, d = 2 * ROBE.damp * w;
+    this.vx += (k * (tx - this.x) - d * this.vx) * dt; this.x += this.vx * dt;
+    this.vz += (k * (tz - this.z) - d * this.vz) * dt; this.z += this.vz * dt;
+    this.vy += (k * (Math.min(ty, 0.3) - this.y) - d * this.vy) * dt; this.y += this.vy * dt;
+    const L = Math.hypot(this.x, this.z); if (L > ROBE.most * 1.2) { const f = ROBE.most * 1.2 / L; this.x *= f; this.z *= f; }
+    // a landing: down within landIn s, then up again
+    if (pl.landed > 0) { const a = Math.min(1, Math.max(0, (pl.landed - ROBE.land[0]) / (ROBE.land[1] - ROBE.land[0]))); if (a > 0.05) { this.land = Math.max(0.3, a); this.landT = 0; } }
+    this.landT += dt;
+    const t = this.landT, crouch = t < ROBE.landIn ? this.land * (t / ROBE.landIn) ** 2 * (3 - 2 * t / ROBE.landIn) : this.land * Math.exp(-(t - ROBE.landIn) * ROBE.landOut);
+    // a bank into a turn in flight: as a bird's, by the speed times how fast it turns (eased)
+    let want = 0;
+    if (this.yaw !== null && pl.flying && dt > 0) {
+      let dy = pl.yaw - this.yaw; dy -= Math.round(dy / (2 * Math.PI)) * 2 * Math.PI;
+      const v = Math.hypot(pl.vx || 0, pl.vz || 0);
+      want = Math.max(-ROBE.bank, Math.min(ROBE.bank, Math.atan(v * (dy / dt) / 9.8)));
+    }
+    this.yaw = pl.yaw;
+    this.bank += (want - this.bank) * Math.min(1, dt * ROBE.bankEase);
+    this.fast += ((pl.flying && pl.fast ? 1 : 0) - this.fast) * Math.min(1, dt * 2);
+    fu[12] = this.x; fu[13] = this.y; fu[14] = this.z; fu[15] = Math.min(1.5, sp / ROBE.flutter);
+    fu[16] = crouch; fu[17] = this.fast; fu[18] = this.bank; fu[19] = 0;
+    return fu;
+  }
+}
+
 export function figTip(fu, clock, out, frac = 1) {
   const time = clock[0];
   const drawn = fu[8], kind = Math.round(Math.min(10, Math.max(0, fu[10]))), two = fu[11] > 1.5;
@@ -284,7 +469,7 @@ export function figTip(fu, clock, out, frac = 1) {
   const fly = Math.min(1, Math.max(0, fu[7])), go = Math.min(1, Math.max(0, fu[5] / 3)) * (1 - fly), ph = fu[4] * 2.4;
   const swing = Math.sin(ph) * (0.35 + 0.45 * Math.min(1, Math.max(0, fu[5] / 8))) * go + fu[6] * 0.25 * (1 - fly);
   const spd = Math.min(1, Math.max(0, fu[5] / 30)) * fly, drift = Math.sin(time * 3.1) * 0.10 * fly;
-  const armA = (-swing * 0.8) + ((0.45 + (2.75 - 0.45) * spd) + drift * 0.5 - (-swing * 0.8)) * fly;
+  const fa = 0.45 + (2.75 - 0.45) * spd, ff = fu[17] || 0, armA = (-swing * 0.8) + ((fa + (-0.25 - fa) * ff) + drift * 0.5 - (-swing * 0.8)) * fly;
   const rArm = swing * 0.8 + (armA - swing * 0.8) * fly;
   const lean0 = -0.16 * Math.min(1, Math.max(0, fu[5] / 8)) * (1 - fly) - (0.12 + (1.35 - 0.12) * spd) * fly;
   let row = kind;
@@ -318,8 +503,11 @@ export function figTip(fu, clock, out, frac = 1) {
   const lr = Math.sqrt(rx * rx + ry * ry + rz * rz); if (lr > 1e-5) { const k = Math.abs(dy) / lr; rx *= k; ry *= k; rz *= k; }
   const w = _v; w[0] = gFx + (gHx - gFx) * hand + rx; w[1] = gFy + (gHy - gFy) * hand + ry; w[2] = gFz + (gHz - gFz) * hand + rz;
   _ang[0] = tw; rot(1, _a); apply(_a, w); _ang[0] = spin; rot(1, _a); apply(_a, w);
-  { const pv = 0.95 * fly, c = Math.cos(lean), s = Math.sin(lean), y = w[1] - pv, z = w[2]; w[1] = pv + y * c - z * s; w[2] = y * s + z * c; }
+  { const land = fu[16] || 0, ln = lean - 0.30 * land; w[1] *= 1 - 0.13 * land;
+    const pv = 0.95 * fly, c = Math.cos(ln), s = Math.sin(ln), y = w[1] - pv, z = w[2]; w[1] = pv + y * c - z * s; w[2] = y * s + z * c; }
   w[1] += Math.abs(Math.sin(ph)) * 0.05 * go;
+  w[1] += Math.sin(time * 2.2) * 0.035 * fly * (1 - spd);
+  { const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = w[0], y = w[1] - 0.95; w[0] = x * cr + y * sr; w[1] = 0.95 - x * sr + y * cr; }
   const c = Math.cos(fu[3]), s = Math.sin(fu[3]);
   out[0] = c * w[0] - s * w[2] + fu[0]; out[1] = w[1] + fu[1]; out[2] = s * w[0] + c * w[2] + fu[2];
   return true;

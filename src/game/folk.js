@@ -61,10 +61,12 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
-import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN } from './villages.js';
+import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN, F_WHEAT, F_GREEN, F_PLOUGH, F_OASIS } from './villages.js';
+import { planErrand, ALT, REACH } from './errands.js';
 import { FIRE, WATER, GRAVITY, ICE, BANK, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
+import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
@@ -74,7 +76,7 @@ export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 160, HOUSE_
 const SLOT_HOUSE = MAX_CREATURES, SLOT_SHOT = MAX_CREATURES + MAX_HOUSES;      // probe slots: creatures, houses, shots
 
 export const VILLAGER = 0, CHILD = 1, SPEAR = 2, ARCHER = 3;
-export const DEER = 10, WOLF = 11, GOAT = 12, CAMEL = 13, BISON = 14, HORSE = 15, RABBIT = 16, BEAR = 17, BIRD = 18, SHEEP = 19;
+export const DEER = 10, WOLF = 11, GOAT = 12, CAMEL = 13, BISON = 14, HORSE = 15, RABBIT = 16, BEAR = 17, BIRD = 18, SHEEP = 19, MONKEY = 20;
 // h: height (m); walk, run: m/s; knock: the wind (m/s) that knocks it down (half as much again throws it); hp: how
 // much it takes; react: what it does when hurt (flee, fight: comes at the player, charge: a short charge then flees);
 // shy: how near the player may come before it moves off (m; 0: it does not mind); reach: of a bite or a thrust (m);
@@ -95,6 +97,8 @@ const KINDS = {
   [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: 'fight', shy: 0, reach: 2.3, bite: 9, hunter: 7, see: 60, arc: -0.17, hear: 26 },
   [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: 'flee', shy: 25, bird: true, see: 110, arc: -1.01, hear: 12 },
   [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: 'flee', shy: 9, see: 50, arc: -0.87, hear: 12 },
+  // (a monkey: up a tree when it can, see monkeys.js)
+  [MONKEY]: { h: 0.55, walk: 1.1, run: 6.5, knock: 10, hp: 0.45, react: 'flee', shy: 14, see: 70, arc: -0.5, hear: 20, climber: true },
 };
 // Awareness, proof and blame, in figures (the header says what they are for).
 // SENSE: creatures further from the player than `near` m are not asked; a flyer shows `flyer` times as far as a
@@ -132,11 +136,13 @@ const BEAST = {
   [GOAT]: { accel: 5, rest: 0.18, alert: 2 }, [CAMEL]: { accel: 2.5, rest: 0.35, alert: 2 }, [BISON]: { accel: 3, rest: 0.3, alert: 2.5 },
   [HORSE]: { accel: 4, rest: 0.08, startle: 'rear', alert: 2.2 }, [RABBIT]: { accel: 10, rest: 0, alert: 1.6 },
   [BEAR]: { accel: 4, rest: 0.25, startle: 'rear', alert: 0 }, [BIRD]: { accel: 4, rest: 0, alert: 0 }, [SHEEP]: { accel: 4, rest: 0.35, alert: 2 },
+  [MONKEY]: { accel: 7, rest: 0.25, startle: 'rear', alert: 1.4 },
 };
 // house styles: 0 adobe, 1 log cabin, 2 timber house, 3 barn, 4 well, 5 tent or yurt. [w, d, h] and fuel
 const HOUSE = { 0: { w: [5, 7], d: [4, 6], h: [2.6, 3.2], fuel: 0.35 }, 1: { w: [5, 7], d: [4.5, 6], h: [2.5, 2.9], fuel: 1 },
   2: { w: [5.5, 7.5], d: [4.5, 6], h: [2.8, 3.3], fuel: 1 }, 3: { w: [9, 11], d: [6.5, 8], h: [4.2, 5], fuel: 1 },
-  4: { w: [2.2, 2.4], d: [2.2, 2.4], h: [1, 1.1], fuel: 0 }, 5: { w: [4, 5], d: [4, 5], h: [2.4, 2.9], fuel: 0.8 } };
+  4: { w: [2.2, 2.4], d: [2.2, 2.4], h: [1, 1.1], fuel: 0 }, 5: { w: [4, 5], d: [4, 5], h: [2.4, 2.9], fuel: 0.8 },
+  6: { w: [4.4, 5.6], d: [4.4, 5.6], h: [1.6, 2.0], fuel: 1 } };
 // what each place has: villages (share of world cells that hold one), houses (styles, chosen in turn), livestock,
 // and the herds that roam it: [kind, fewest, most, weight]
 const PLACES = {
@@ -144,6 +150,10 @@ const PLACES = {
     herds: [[CAMEL, 3, 6, 3], [GOAT, 4, 8, 3], [RABBIT, 2, 4, 2], [WOLF, 3, 5, 2], [BIRD, 3, 6, 2]] },
   snow: { villages: 0.26, houses: [1, 1, 5, 1, 1, 5, 1], stock: [SHEEP], snow: 1,
     herds: [[DEER, 4, 8, 3], [GOAT, 3, 6, 2], [WOLF, 3, 6, 2], [BEAR, 1, 1, 1], [RABBIT, 2, 4, 2], [BIRD, 3, 6, 2]] },
+  // (the jungle's natives: thatched huts; goats; deer, wild pigs (the goat's kin), birds (parrots), rabbits, a big cat
+  // (the wolf's place) now and then; the monkeys are the trees': see game/monkeys.js)
+  jungle: { villages: 0.36, houses: [6, 6, 6, 6, 6, 6], stock: [GOAT, GOAT], snow: 0,
+    herds: [[MONKEY, 4, 8, 5], [DEER, 2, 5, 2], [GOAT, 3, 6, 2], [BIRD, 6, 12, 4], [RABBIT, 2, 4, 2], [WOLF, 1, 2, 1]] },
   prairie: { villages: 0.4, houses: [4, 2, 3, 2, 2, 2, 2], stock: [SHEEP, SHEEP, HORSE], snow: 0,
     herds: [[BISON, 6, 12, 3], [HORSE, 4, 8, 2], [DEER, 3, 6, 2], [RABBIT, 3, 6, 2], [WOLF, 2, 4, 2], [BIRD, 4, 8, 2]] },
 };
@@ -158,8 +168,13 @@ const CHORES = {
   prairie: { work: [HOE, HOE, GATHER, FOLD, HIPS, BACK, 0, 0], carry: BUCKET },
   desert: { work: [GATHER, GATHER, FOLD, BACK, HIPS, 0, 0], carry: JAR },
   snow: { work: [CHOP, CHOP, GATHER, FOLD, BACK, 0, 0], carry: LOGS },
+  jungle: { work: [GATHER, GATHER, CHOP, HOE, FOLD, HIPS, 0], carry: JAR },
 };
 const G = 9.8;
+// a villager's day (game/errands.js): the poses it uses, the field kinds that are hoed, what water is fetched in
+const DAY_POSES = { HOE, CHOP, GATHER, FOLD, HIPS, BACK, WAVE, HOP };
+const HOED = new Set([F_WHEAT, F_GREEN, F_PLOUGH, F_GARDEN, F_OASIS]);
+const FETCH = { prairie: BUCKET, desert: JAR, snow: BUCKET, jungle: JAR };
 
 const hash = (a, b, c) => { let h = Math.imul(a | 0, 374761393) ^ Math.imul(b | 0, 668265263) ^ Math.imul(c | 0, 2246822519); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16; return (h >>> 0) / 4294967296; };
 const rngOf = seed => { let s = (seed >>> 0) || 1; return () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; };
@@ -801,7 +816,7 @@ export class Folk {
     for (const k of kinds) {
       const h = v.houses.length ? pick(v.houses, r) : null, a = r() * 6.3, rr = h ? h.rad + 2 + r() * 5 : r() * 20;
       const c = this._spawn(k, (h ? h.x : x) + Math.cos(a) * rr, (h ? h.z : z) + Math.sin(a) * rr, { village: v, brave: k === VILLAGER && r() < 0.3 });
-      if (c) { c.knows = v.knows; v.people.push(c); }
+      if (c) { c.knows = v.knows; v.people.push(c); c.home = h && h.style !== 4 ? h : v.houses.find(q => q.style !== 4) || null; }
     }
     if (st.pop === null) st.pop = want;
     // (its livestock in its pasture or paddock, if it has one)
@@ -849,13 +864,19 @@ export class Folk {
     let w = rnd() * tot, H = P.herds[0]; for (const h of P.herds) { w -= h[3]; if (w <= 0) { H = h; break; } }
     for (let t = 0; t < 10; t++) {
       const a = rnd() * 6.283, r = HERD_NEAR[0] + rnd() * (HERD_NEAR[1] - HERD_NEAR[0]), x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
-      if (!this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
+      if (H[0] === MONKEY ? !(map.inside(x, z, 60) && map._bilinear(map.soil, x, z, 4, 3) > 0.45 && this._water(x, z) < 0.05) : !this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
       if (H[0] === BIRD && !map.inside(x, z, 120)) continue;
       // not on top of a village, nor in the city or its fields
       if (this.villages.some(v => v.on && hyp(v.lx - x, v.lz - z) < 90) || (this.city && this.city.near(x, z, 430))) continue;
       const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
       const n = H[1] + Math.floor(rnd() * (H[2] - H[1] + 1));
-      for (let k = 0; k < n; k++) { const c = this._spawn(H[0], x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (c) g.members.push(c); }
+      for (let k = 0; k < n; k++) {
+        const c = this._spawn(H[0], x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (!c) continue;
+        // (some of a herd are young: small, each keeping close to its mother; not among birds, nor the hunters)
+        const ad = g.members.filter(m => !m.mother);
+        if (k >= 2 && ad.length && H[0] !== BIRD && H[0] !== WOLF && H[0] !== BEAR && rnd() < 0.35) { c.mother = ad[Math.floor(rnd() * ad.length)]; c.scale = 0.5 + rnd() * 0.12; c.x = c.mother.x + 1.5; c.z = c.mother.z; }
+        g.members.push(c);
+      }
       this.herds.push(g);
       return;
     }
@@ -889,7 +910,10 @@ export class Folk {
       if (d < 8 || g.t <= 0 || g.scared > 0) { g.mode = 'graze'; g.t = 25 + rnd() * 45; g.gx = g.x; g.gz = g.z; }
     } else if (g.t <= 0 || hyp(g.gx - g.x, g.gz - g.z) < 4) {
       if (g.mode === 'graze' && g.t <= 0 && g.scared <= 0) {
-        const a = rnd() * 6.283, r = 60 + rnd() * 110, gx = g.x + Math.cos(a) * r, gz = g.z + Math.sin(a) * r;
+        let a = rnd() * 6.283, r = 60 + rnd() * 110, gx = g.x + Math.cos(a) * r, gz = g.z + Math.sin(a) * r;
+        // (now and then to the nearest water instead, to drink: they graze at its edge, heads down to it)
+        const wn = g.kind !== MONKEY && rnd() < 0.35 ? this._waterNear(g.x, g.z) : null;
+        if (wn) { const dx = wn.bank[0] - g.x, dz = wn.bank[1] - g.z, d = hyp(dx, dz); if (d > 15) { gx = wn.bank[0] - dx / d * 4; gz = wn.bank[1] - dz / d * 4; r = d; a = Math.atan2(dz, dx); g.drink = true; } }
         if (this.map.inside(gx, gz, 100) && this._water(gx, gz) < 0.05 && this._water((gx + g.x) / 2, (gz + g.z) / 2) < 0.05) {
           g.mode = 'travel'; g.t = r / 0.8 + 20; g.gx = gx; g.gz = gz; g.dirX = Math.cos(a); g.dirZ = Math.sin(a);
           const K = KINDS[g.kind]; g.pace = K.walk * ((g.kind === HORSE || g.kind === DEER) && rnd() < 0.35 ? 2.4 : 1.05);
@@ -1065,7 +1089,11 @@ export class Folk {
       if (flat > 0.35 || g > 2.4) { this._hurt(c, (Math.max(flat, (g - 2.4) / 2)) * dt * 3, true); if (c.state !== 'down') this._knock(c, 0.2); }
     }
     // ---- moving
+    // (a monkey up a tree that is thrown, or knocked down, falls out of it)
+    const up = c.climb && c.climb.mode !== 'to';
+    if (up && (c.air || c.state === 'down' || c.heat > 0.3)) { c.climb = null; if (!c.air) { c.air = true; c.vy = 0; c.spin = (rnd() - 0.5) * 4; } }
     if (c.air) this._fly(c, dt, { ground, surface, wx, wz, g, px, py, pz, sx, sz, depth });
+    else if (c.climb && c.climb.mode !== 'to') { if (!frozenHard) climbStep(c, dt, this.map.solidAt(c.climb.x, c.climb.z), rnd); else c.climbSp = 0; }
     else {
       const want = frozenHard ? [0, 0] : this._think(c, dt, player, ground);
       // ground under its feet: grip, less on ice; snow slows
@@ -1090,9 +1118,10 @@ export class Folk {
     // (again after the house push, and for one in the air; on the floor it is already inside, a cheap no-op)
     if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }   // (inside a trench's walls)
     // ---- the body's look
-    const sp = hyp(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
+    const climbing = !!c.climb && c.climb.mode !== 'to';
+    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
     if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
-    if (sp > 0.25 && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
+    if (sp > 0.25 && !climbing && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     // (lying while down; getting up, the body comes up off the ground over the action's course)
     const lying = c.state === 'down' ? (c.action === 5 ? 1 - smoothstep(0.15, 0.8, c.actionT) : 1) : 0;
     // (a person goes over like a felled tree: slowly at first, then fast)
@@ -1299,6 +1328,7 @@ export class Folk {
   // What it wants to do now, as a velocity along the ground (m/s)
   _think(c, dt, player, ground) {
     const K = c.K; c.t -= dt; c.cool -= dt;
+    if (c.plan && c.state !== 'calm') { c.plan = null; c.talking = false; }       // (anything that frightens them drops what they were about)
     const run = K.run * (c.heat > 0 ? 1.1 : 1) * (c.hp < 0.3 ? 0.6 : 1), walk = K.walk;
     const toward = (x, z, v) => { const dx = x - c.x, dz = z - c.z, d = hyp(dx, dz); return d < 0.3 ? [0, 0] : [dx / d * v, dz / d * v]; };
     if (c.state === 'down' || c.state === 'frozen') return this._still(c, dt);
@@ -1382,6 +1412,8 @@ export class Folk {
       if (pd2 > 900) c.greeted = false;
     }
     if (c.village && c.village.fear > 0 && K.person) { const v = c.village; this._alarm(c, v.shelter ? c.x : v.fx || c.threatX, v.shelter ? c.z : v.fz || c.threatZ, 0.5); return [0, 0]; }
+    // (a villager going about its day: one errand after another, game/errands.js)
+    if (!c.walk && c.village && !c.stock && K.person && c.village.on) return this._day(c, dt, walk, run, toward);
     // (one of the city's people, awake: it goes on along its street instead of pottering about a village's middle)
     if (c.walk) {
       if (c.walk.pause > 0) c.walk.pause -= dt; else if (c.t <= 0 || hyp(c.gx - c.x, c.gz - c.z) < 2) this.city.goal(c);
@@ -1410,6 +1442,7 @@ export class Folk {
   // starts when frightened, keeps its place in its herd as the herd moves on, and bolts with it
   _beast(c, dt, player, run, walk, toward) {
     const K = c.K, B = BEAST[c.kind], g = c.herd && c.herd.alive > 1 ? c.herd : null;
+    if (K.climber) { const w = this._monkey(c, dt, run, walk); if (w) return w; }
     if (c.state === 'flee') {
       if (c.startle > 0) {
         c.startle -= dt; c.action = 3; c.actionT = clamp(1 - c.startle / (c.startleOf || 1), 0, 1);
@@ -1417,6 +1450,8 @@ export class Folk {
         else if (B.startle === 'rear') return [0, 0];         // (up on its hind legs where it stood)
       } else { c.action = 0; c.actionT = (c.actionT + dt * 3) % 1; }
       if (c.t <= 0) { c.state = 'calm'; c.t = 2 + rnd() * 3; c.action = 0; c.alert = 1.5 + rnd() * 2; c.ax = c.threatX; c.az = c.threatZ; return [0, 0]; }
+      // (a young one runs at its mother's side)
+      { const w = this._young(c, run, true); if (w) return w; }
       // away from the danger; a herd runs one way together, each keeping near the others
       let ax = c.x - c.threatX, az = c.z - c.threatZ, al = hyp(ax, az) || 1; ax /= al; az /= al;
       let sp = run * (0.93 + 0.12 * c.seed);
@@ -1439,6 +1474,8 @@ export class Folk {
       const [px, pz] = this._apart(c);
       return [ax * sp + px, az * sp + pz];
     }
+    // a young one that has strayed from its mother goes back to her side
+    { const w = this._young(c, run, false); if (w) return w; }
     // ---- calm
     c.look *= Math.exp(-dt * 2);
     // the herd has seen something: one after another they lift their heads to look
@@ -1490,6 +1527,38 @@ export class Folk {
     const v = toward(c.gx, c.gz, walk * (dd > 25 ? 1.6 : 1));
     return [v[0] + px, v[1] + pz];
   }
+  // A young animal (c.mother): at its mother's side, a little behind her shoulder. Fleeing, it runs with her; calm,
+  // it comes back when it has strayed more than 3.5 m. The way it wants to go, or null.
+  _young(c, run, fleeing) {
+    const mo = c.mother && !c.mother.gone && !c.mother.air ? c.mother : null; if (!mo) return null;
+    const side = c.seed < 0.5 ? 1 : -1, fx = Math.sin(mo.yaw), fz = -Math.cos(mo.yaw);
+    const tx = mo.x - fz * side * 1.1 - fx * 0.3, tz = mo.z + fx * side * 1.1 - fz * 0.3, d = hyp(tx - c.x, tz - c.z);
+    if (!fleeing && hyp(mo.x - c.x, mo.z - c.z) < 3.5) return null;
+    c.action = 0; c.alert = 0;
+    if (d < 0.3) return [mo.vx || 0, mo.vz || 0];
+    const sp = Math.min(run * 1.1, hyp(mo.vx || 0, mo.vz || 0) + d * 0.9 + 0.4);
+    return [(tx - c.x) / d * sp, (tz - c.z) / d * sp];
+  }
+  // A monkey (monkeys.js): on its way to a tree it goes on to it; frightened, it makes for a tree near if there is
+  // one (once it has reared up to look); calm, now and then it goes up one. The way it wants to go, or null for an
+  // animal's usual ways.
+  _monkey(c, dt, run, walk) {
+    if (c.climb && c.climb.mode === 'to') {
+      if (c.state === 'flee') c.climb.scared = true;
+      return towardTree(c, dt, run, walk);
+    }
+    const plants = this.map.plants;
+    if (c.state === 'flee') {
+      if (c.startle > 0) return null;
+      c.treeT = (c.treeT || 0) - dt;
+      if (c.treeT <= 0) { c.treeT = 1.5; if (makeFor(c, plants, CLIMB.flee, true)) { c.action = 0; c.actionT = 0; return towardTree(c, dt, run, walk); } }
+      return null;
+    }
+    if (c.state === 'calm' && c.t <= 0 && c.alert <= 0 && !(c.herd && c.herd.mode === 'travel') && rnd() < CLIMB.every) {
+      if (makeFor(c, plants, CLIMB.reach, false)) { c.action = 0; c.actionT = 0; c.t = 30; return towardTree(c, dt, run, walk); }
+    }
+    return null;
+  }
   // What an animal is seen doing (c.dAct, c.dAt, for the drawing) follows what it does (c.action, c.actionT) without
   // jumps: the pose it holds (grazing, staring, lying to rest) is eased out before the next begins, and eased in
   // (BEASTS eases a pose in over the first 0.08 of its time and out over the last).
@@ -1529,6 +1598,79 @@ export class Folk {
       if (d2 < R * R && d2 > 1e-6) { const d = Math.sqrt(d2), k = (R - d) / R; out[0] += dx / d * k * 1.5; out[1] += dz / d * k * 1.5; }
     }
     return out;
+  }
+
+  // ---- a villager's day (game/errands.js): to each step's place, carrying what it carries on the way, and there at
+  // the step's work for its time, facing what it works at; a step it cannot reach in good time is given up
+  _day(c, dt, walk, run, toward) {
+    // (between errands it stands a little while at whatever it was doing: c.t, as before)
+    if (c.plan && c.planI >= c.plan.steps.length) { c.plan = null; c.talking = false; c.t = 1 + rnd() * 4; }
+    if (!c.plan && c.t > 0) return [0, 0];
+    if (!c.plan) { c.plan = planErrand(c, this._dayOf(c), rnd); c.planI = 0; c.stepT = -1; c.stuckT = 0; }
+    const s = c.plan.steps[c.planI];
+    c.talking = !!s.talk;
+    const next = () => { c.planI++; c.stepT = -1; c.stuckT = 0; };
+    if (s.follow) {
+      const m = s.follow;
+      if (m.gone || m.state !== 'calm' || !this.creatures.includes(m)) { next(); return [0, 0]; }
+      if (c.stepT < 0) c.stepT = s.dur;
+      c.stepT -= dt; if (c.stepT <= 0) next();
+      const x = m.x + s.ox, z = m.z + s.oz, d = hyp(x - c.x, z - c.z);
+      c.chore = 0; c.action = 0;
+      if (d > 1.2) return toward(x, z, d > 6 ? run * 0.55 : walk);
+      c.yaw = lerpA(c.yaw, yawTo(m.x - c.x, m.z - c.z), Math.min(1, dt * 3));
+      return [0, 0];
+    }
+    const d = hyp(s.x - c.x, s.z - c.z);
+    if (c.stepT < 0) {
+      if (d > (s.near || 0.8)) {
+        c.chore = s.carry || 0; c.action = 0; c.gx = s.x; c.gz = s.z;
+        c.stuckT += dt; if (c.stuckT > 20 + d / Math.max(walk, 0.5)) { next(); return [0, 0]; }
+        return toward(s.x, s.z, s.run ? run * 0.6 : walk * (d > 25 ? 1.4 : 1));
+      }
+      c.stepT = s.dur; c.stuckT = 0;
+    }
+    c.stepT -= dt;
+    const work = s.alt ? s.alt[Math.floor((s.dur - Math.max(c.stepT, 0)) / ALT) % s.alt.length] : s.work;
+    c.chore = work || 0; c.action = work ? 6 : 0;
+    if (s.fx !== undefined) c.yaw = lerpA(c.yaw, yawTo(s.fx - c.x, s.fz - c.z), Math.min(1, dt * 3));
+    if (c.stepT <= 0) next();
+    return [0, 0];
+  }
+  // what a villager knows of its village, for planning an errand (game/errands.js planErrand)
+  _dayOf(c) {
+    const v = c.village, lay = layout(v, this.map.meta.id), id = this.map.meta.id, ch = CHORES[id] || CHORES.prairie;
+    let R = 12; for (const h of v.houses) R = Math.max(R, hyp(h.x - v.lx, h.z - v.lz) + h.rad);
+    const mates = [], stock = [];
+    for (const p of v.people) { if (p === c || p.gone) continue; if (p.stock) stock.push(p); else if (p.K.person && hyp(p.x - c.x, p.z - c.z) < REACH.mate) mates.push(p); }
+    return {
+      v, R, home: c.home && v.houses.includes(c.home) ? c.home : null, houses: v.houses, well: v.houses.find(h => h.style === 4 && h.damage < 0.4) || null,
+      fields: (lay.fields || []).map(f => ({ x: v.lx + f.x, z: v.lz + f.z, yaw: f.yaw || 0, hl: f.hl, hw: f.hw, kind: f.kind })),
+      stock, mates, child: c.kind === CHILD, armed: !!c.K.armed, P: DAY_POSES, carry: FETCH[id] || BUCKET, logs: LOGS, hoe: HOED,
+      wet: (x, z) => this._water(x, z), waterNear: (x, z) => this._waterNear(x, z), treeNear: (x, z) => this._treeNear(x, z),
+      give: (m, steps) => { m.plan = { kind: 'talk', steps }; m.planI = 0; m.stepT = -1; m.stuckT = 0; m.talking = true; },
+    };
+  }
+  // the nearest open water within REACH.water m: a spot on its bank and one in it, or null
+  _waterNear(x, z) {
+    const m = this.map;
+    for (const rad of [15, 30, 50, 75, 105, REACH.water]) for (let k = 0; k < 16; k++) {
+      const a = k * 0.3927 + rad * 0.013, px = x + Math.cos(a) * rad, pz = z + Math.sin(a) * rad;
+      if (!m.inside(px, pz, 10) || this._water(px, pz) < 0.2) continue;
+      let bx = px, bz = pz;
+      for (let st = 0; st < 30 && this._water(bx, bz) > 0.03; st++) { bx -= Math.cos(a) * 1.2; bz -= Math.sin(a) * 1.2; }
+      return { bank: [bx, bz], water: [px, pz] };
+    }
+    return null;
+  }
+  // a tree within REACH.tree m (a spot under dense crowns), or null
+  _treeNear(x, z) {
+    const m = this.map;
+    for (const rad of [8, 16, 28, 45, 62, REACH.tree]) for (let k = 0; k < 12; k++) {
+      const a = k * 0.5236 + rad * 0.017, px = x + Math.cos(a) * rad, pz = z + Math.sin(a) * rad;
+      if (m.inside(px, pz, 10) && m._bilinear(m.soil, px, pz, 4, 3) > 0.55 && this._water(px, pz) < 0.05) return [px, pz];
+    }
+    return null;
   }
 
   // what a person does standing about in its village (see CHORES)
@@ -1694,7 +1836,11 @@ export class Folk {
 
   // The window moved by (dx, dz) metres: everything here moves with it
   shift(dx, dz) {
-    for (const c of this.creatures) { c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.lastX -= dx; c.lastZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq; }
+    for (const c of this.creatures) {
+      c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.lastX -= dx; c.lastZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq;
+      if (c.plan) for (const s of c.plan.steps) { s.x -= dx; s.z -= dz; if (s.fx !== undefined) { s.fx -= dx; s.fz -= dz; } }
+      if (c.climb) { c.climb.x -= dx; c.climb.z -= dz; }
+    }
     for (const h of this.houses) { h.x -= dx; h.z -= dz; h.since = this._seq; }
     for (const s of this.shots) { s.x -= dx; s.z -= dz; s.since = this._seq; }
     this._cut.shift(dx, dz);
@@ -1721,12 +1867,15 @@ export class Folk {
       C[o + 12] = c.look; C[o + 13] = clamp(c.heat, 0, 1); C[o + 14] = c.char; C[o + 15] = 0;
       C[o + 16] = c.frozen; C[o + 17] = c.wet; C[o + 18] = c.hurt; C[o + 19] = c.mark;
       C[o + 20] = c.scale; C[o + 21] = c.kind === SPEAR ? 1 : c.kind === ARCHER ? 2 : 0;
-      C[o + 22] = c.air || c.K.bird ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
+      // (the ground under it: for one up a tree too, so that its shadow fades as it climbs; BEASTS knows a climbing
+      // monkey by its pose, not by its height)
+      C[o + 22] = c.air || c.K.bird || c.climb ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
       // (people: what they are at, a chore or a throw, and their slot, by which the drawing remembers their pose)
       if (c.K.person) { C[o + 15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === SPEAR ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[o + 23] = c.slot + 1 + Math.min(c.slow, 7.99) / 16; }    // (and how fast time runs where it stands, for its pose clock)
       if (!c.K.person) {
         C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0;
         if (!c.K.bird && c.dAct !== undefined) { C[o + 10] = c.dAct; C[o + 11] = c.dAt; }
+        if (c.climb && c.climb.mode !== 'to') { const [act, at] = climbPose(c); C[o + 10] = act; C[o + 11] = at; }
       }
     }
     draw.nCreatures = n;

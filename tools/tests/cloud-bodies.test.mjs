@@ -61,52 +61,80 @@ const X = 8000, Z = 9000;
   ok(clean, 'no numbers left after the grid');
 }
 
-// ---- the Gather: clouds from far round come in and down, and merge into one thunderhead
+// ---- the Gather: the clouds inside its ring (and no others) come in and down, and merge into one thunderhead
 {
   const { sd, bd } = make();
-  put(0, F_GATHER, X, Z, 50, 1, 0, 0, 1);
-  ok(Math.abs(reachOf(F, 0) - 1000) < 1, 'gather: a kilometre of reach at full charge and might');
-  put(0, F_GATHER, X, Z, 50, 0.3, 0, 0, 0);
-  ok(reachOf(F, 0) < 320, 'gather: a short reach when weak');
-  put(0, F_GATHER, X, Z, 50, 1, 0, 0, 1);
+  put(0, F_GATHER, X, Z, 400, 1, 0, 0, 1);
+  ok(Math.abs(reachOf(F, 0) - 400) < 1, 'gather: it reaches its ring and no further (' + reachOf(F, 0) + ')');
+  put(0, F_GATHER, X, Z, 20, 0.3, 0, 0, 0);
+  ok(reachOf(F, 0) <= 60, 'gather: a small ring reaches little');
+  put(0, F_GATHER, X, Z, 400, 1, 0, 0, 1);
   run(bd, 2, 1);
-  ok(bd.n >= 8, 'gather: many clouds on their way (' + bd.n + ')');
+  ok(bd.n >= 4, 'gather: the clouds in its ring on their way (' + bd.n + ')');
+  let far = 0; for (let k = 0; k < bd.n; k++) if (bd.home[k] >= 0) { const q = bd.home[k], o = q * SEED_FLOATS, i = q % 96, j = (q / 96) | 0; const dx = (i + 0.5) * SEED_CELL - X, dz = (j + 0.5) * SEED_CELL - Z; if (Math.hypot(dx, dz) > 400 + 1.5 * SEED_CELL) far++; }
+  ok(far === 0, 'gather: none taken from beyond its ring (' + far + ')');
   let down = 0; for (let k = 0; k < bd.n; k++) if (bd.y[k] < -10) down++;
-  ok(down >= 4, 'gather: they come down (' + down + ')');
-  run(bd, 4, 1);
+  ok(down >= 2, 'gather: they come down (' + down + ')');
+  run(bd, 2.5, 1);
   const H = bd.head, o = {};
-  ok(H.on && H.n >= 4, 'gather: a thunderhead of several clouds (' + H.n.toFixed(1) + ')');
+  ok(H.on && H.n >= 2, 'gather: a thunderhead of several clouds (' + H.n.toFixed(1) + ')');
   let t = body(sd, H.k);
-  ok(t.r > 80 && t.r <= HEAD.r[2] && t.h > 120 && t.h <= HEAD.h[2] && t.s > 1.6, 'thunderhead: compact, tall and heavy, and no wider than ' + HEAD.r[2] + ' m (r ' + t.r.toFixed(0) + ', h ' + t.h.toFixed(0) + ', s ' + t.s.toFixed(2) + ')');
+  ok(t.r > 70 && t.r <= HEAD.r[2] && t.h > 100 && t.h <= HEAD.h[2] && t.s > 1.4, 'thunderhead: compact, tall and heavy, and no wider than ' + HEAD.r[2] + ' m (r ' + t.r.toFixed(0) + ', h ' + t.h.toFixed(0) + ', s ' + t.s.toFixed(2) + ')');
   bd.headAt(o);
-  ok(o.on && o.k > 0.2 && Math.hypot(o.x - X, o.z - Z) < 30, 'thunderhead: dark, over the point (' + o.k.toFixed(2) + ')');
+  ok(o.on && o.k > 0.05 && Math.hypot(o.x - X, o.z - Z) < 30, 'thunderhead: dark, over the point (' + o.k.toFixed(2) + ')');
   ok(bd.n <= FREE_MAX, 'never more bodies than there is room for');
-  // held on with nothing new coming: squeezed into a ball, which falls and bursts as water
-  let squeezed = null, fell = false, sec = 0;
+  // held on with nothing new coming: squeezed into a ball, handed over as a ball of water
+  let squeezed = null, sec = 0, n0 = H.n;
   for (; sec < 25 && H.on; sec += 1 / 30) {
     bd.step(1 / 30, F, 1); bd.headAt(o);
     if (o.on && o.sq > 0.95 && !squeezed) squeezed = { ...body(sd, H.k) };
-    if (o.on && o.fall) fell = true;
   }
   ok(squeezed && squeezed.r < 0.55 * HEAD.r[2] && squeezed.r < t.r && squeezed.s > 1.9, 'held on: squeezed into a dark ball (r ' + (squeezed ? squeezed.r.toFixed(0) : '-') + ' of ' + t.r.toFixed(0) + ')');
-  ok(fell && !H.on && bd.bursts.length === 1, 'squeezed all the way it falls and bursts (' + sec.toFixed(1) + ' s, ' + bd.bursts.length + ' burst)');
-  const bu = bd.bursts[0] || {};
-  ok(Math.hypot(bu.x - X, bu.z - Z) < 40 && bu.n >= 4, 'the burst is under the point, all of it (' + (bu.n || 0).toFixed(1) + ' clouds)');
+  ok(!H.on && bd.formed.length === 1, 'squeezed all the way it is handed over as water (' + sec.toFixed(1) + ' s)');
+  const fo = bd.formed[0] || {};
+  ok(Math.hypot(fo.x - X, fo.z - Z) < 40 && fo.n >= n0, 'the ball is at the point, all of it (' + (fo.n || 0).toFixed(1) + ' clouds)');
+  // the ball held: what the Gather still brings in swells it, no new thunderhead
+  bd.formed.length = 0; bd.ballHeld = true;
+  put(0, F_GATHER, X, Z, 400, 1, 0, 0, 1);
+  const m0 = bd.n;
+  run(bd, 6, 1);
+  ok(!H.on, 'while a ball is held no new thunderhead forms');
+  // let go: it is clouds again, flung out round where it was
+  bd.ballHeld = false; const nb = bd.n, made = bd.expand(X, Z, 4);
+  ok(made >= 3 && bd.n === nb + made, 'let go: the ball is clouds again (' + made + ')');
+  run(bd, 2, 0);
+  let out = 0; for (let k = nb; k < bd.n; k++) { const b = body(sd, k); if (Math.hypot(b.x - X, b.z - Z) > 50 && b.s > 0.9) out++; }
+  ok(out >= 3, 'they are flung out round it, solid clouds (' + out + ')');
 }
+// ---- a wide ring keeps clouds coming for a long while: the head is squeezed into a ball all the same, within a few
+// seconds of the held time (HEAD.wait), not only once nothing new comes (the owner held it and it never became one)
+{
+  const { sd, bd } = make();
+  put(0, F_GATHER, X, Z, 600, 1, 0, 0, 1);
+  const H = bd.head; let sec = 0, came = 0, formedAt = -1, n0 = 0;
+  for (; sec < HEAD.wait + HEAD.squeeze + 8; sec += 1 / 30) {
+    n0 = bd.n; bd.step(1 / 30, F, 1);
+    if (H.on && H.idle < 0.1 && H.age > 1) came++;
+    if (bd.formed.length && formedAt < 0) { formedAt = sec; break; }
+  }
+  ok(came > 0, 'wide ring: clouds still coming in while it is held (' + came + ' steps with a new one)');
+  ok(formedAt > 0 && formedAt < HEAD.wait + HEAD.squeeze + 5, 'wide ring: a ball of water all the same, after ' + formedAt.toFixed(1) + ' s');
+}
+
 // ---- let go before it is squeezed all the way: it swells back, lives on, then goes
 {
   const { sd, bd } = make(), H = bd.head;
-  put(0, F_GATHER, X, Z, 50, 1, 0, 0, 1);
-  run(bd, 6, 1);
+  put(0, F_GATHER, X, Z, 400, 1, 0, 0, 1);
+  for (let t = 0; t < 15 && !(H.on && H.sq > 0.2); t += 1 / 30) bd.step(1 / 30, F, 1);
   const sq = H.sq;
   run(bd, 1, 0);
   ok(sq > 0.1 && H.on && !H.held && H.left > 25, 'let go: it lives on (' + H.left.toFixed(0) + ' s, squeezed ' + sq.toFixed(2) + ')');
   run(bd, 5, 0);
-  ok(H.sq === 0 && H.fallV === 0, 'let go: it swells back, nothing falls');
+  ok(H.sq === 0 && bd.formed.length === 0, 'let go: it swells back, no ball');
   run(bd, 20, 0, 1 / 10);
   ok(H.on && body(sd, H.k).s > 1.2, 'twenty seconds on: still dark');
   run(bd, 250, 0, 1 / 10);
-  ok(!H.on && bd.n === 0 && bd.bursts.length === 0, 'in the end it is gone, and every body with it (' + bd.n + ')');
+  ok(!H.on && bd.n === 0, 'in the end it is gone, and every body with it (' + bd.n + ')');
 }
 
 // ---- a strong wind tears clouds in two, which fly apart

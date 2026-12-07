@@ -629,12 +629,14 @@ fn fluxCell(id : vec3u) {
   let uv = (vec2f(p) + 0.5) / f32(n);
   let grav = gravityAt(cellPos(p), textureSampleLevel(tGrav, sLin, uv, 0.0));
   let wnd = powerWind(cellPos(p), textureSampleLevel(tWind, sLin, uv, 0.0).xy).v + whirlAt(cellPos(p), 1.0).xy;
-  // (reversed gravity only gently mounds the water up; most of the lifting is water taken into the air)
-  let g = G0 * select(grav.x * 0.2, grav.x, grav.x >= 0.0);
+  // (reversed gravity: the water floats, and is taken up into the air (liftOf, next stage). It does not run uphill
+  // toward the highest water round it, as it once did: that fed every bump from its neighbours, the smallest bumps
+  // fastest, and a lifted pond broke into one-cell spires. A tenth of its weight is kept, so that it stays one smooth
+  // sheet while it goes)
+  let g = G0 * max(grav.x, 0.1);
   let dh = vec4f(h0) - (sn + dn);
-  // the part of this column that stands above the lip toward each neighbour (all of it when gravity is reversed)
-  var dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
-  if (g < 0.0) { dflow = vec4f(d0); }
+  // the part of this column that stands above the lip toward each neighbour
+  let dflow = clamp(vec4f(h0) - max(vec4f(s0), sn), vec4f(0.0), vec4f(d0));
   // sideways pushes: the pull of a gravity point on the whole column, and the wind dragging on the surface
   var side = grav.yw * d0 + wnd * length(wnd) * 0.006;
   // the water power sends what it pours (and what is already there) the way it is pointed

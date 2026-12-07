@@ -30,6 +30,8 @@ const BUILD = {
   prairie: { homes: [2], well: true, barn: 3, fields: 'crops', need: 1.55 },
   desert: { homes: [0, 0, 5], well: true, barn: -1, fields: 'gardens', need: 1.6 },
   snow: { homes: [1, 1, 5], well: false, barn: -1, fields: 'paddock', need: 1.7 },
+  // (the jungle's natives: huts round a trodden yard, gardens where the forest was cleared, water from the lake)
+  jungle: { homes: [6, 6, 6, 6], well: false, barn: -1, fields: 'gardens', need: 1.5 },
 };
 // field kinds (drawn by FIELDS in gpu/wgsl/folk.js): 1 wheat, 2 green crop, 3 ploughed, 4 pasture (fenced),
 // 5 kitchen garden (fenced), 6 trodden yard (round), 7 paddock in the snow (fenced), 8 irrigated garden (desert)
@@ -177,11 +179,12 @@ export function planRoads(W, vs, seed) {
 // house's own frame, or null); fields: [{ x, z, yaw, hl, hw, kind, seed }] (half length along yaw's x, half width);
 // paths: [{ ax, az, bx, bz, w }]; fences: [{ ax, az, bx, bz }]
 const SIZES = { 0: { w: [5, 7], d: [4, 6], h: [2.6, 3.2] }, 1: { w: [5, 7], d: [4.5, 6], h: [2.5, 2.9] }, 2: { w: [5.5, 7.5], d: [4.5, 6], h: [2.8, 3.3] },
-  3: { w: [9, 11], d: [6.5, 8], h: [4.2, 5] }, 4: { w: [2.2, 2.4], d: [2.2, 2.4], h: [1, 1.1] }, 5: { w: [4, 5], d: [4, 5], h: [2.4, 2.9] } };
+  3: { w: [9, 11], d: [6.5, 8], h: [4.2, 5] }, 4: { w: [2.2, 2.4], d: [2.2, 2.4], h: [1, 1.1] }, 5: { w: [4, 5], d: [4, 5], h: [2.4, 2.9] },
+  6: { w: [4.4, 5.6], d: [4.4, 5.6], h: [1.6, 2.0] } };
 // where each style's chimney (or smoke hole) is, at its own size (see buildHouses in gpu/folk.js): [x, top y, z];
 // the y is above the walls' top, in the style's roof (stretched with the house)
-const CHIMNEY = { 0: [1.4, 0.3, 1.0], 1: [3.32, 3.35, 0], 2: [-1.62, 2.55, 0.82], 5: [0, 1.62, 0] };
-const CANON = { 0: [6, 5, 3], 1: [6, 5, 2.4], 2: [7, 5.5, 2.8], 3: [9, 12, 4], 4: [1.8, 1.8, 0.8], 5: [5.5, 5.5, 1.7] };
+const CHIMNEY = { 0: [1.4, 0.3, 1.0], 1: [3.32, 3.35, 0], 2: [-1.62, 2.55, 0.82], 5: [0, 1.62, 0], 6: [0, 3.15, 0] };
+const CANON = { 0: [6, 5, 3], 1: [6, 5, 2.4], 2: [7, 5.5, 2.8], 3: [9, 12, 4], 4: [1.8, 1.8, 0.8], 5: [5.5, 5.5, 1.7], 6: [5, 5, 1.5] };
 const yawTo = (dx, dz) => Math.atan2(dx, -dz);
 
 export function layout(v, place) {
@@ -200,7 +203,7 @@ export function layout(v, place) {
     const C = CHIMNEY[style], cn = CANON[style];
     const h = { x, z, yaw: yawTo(faceX - x, faceZ - z) + spin, style, w, d, hh, seed, rad, smoke: null };
     if (C && (style !== 0 || seed > 0.55)) {
-      const rf = style === 1 || style === 2 ? w / cn[0] : style === 5 ? w / cn[0] : 1;   // (roofs keep their pitch: stretched with the width)
+      const rf = style === 1 || style === 2 ? w / cn[0] : style === 5 || style === 6 ? w / cn[0] : 1;   // (roofs keep their pitch: stretched with the width)
       h.smoke = [C[0] * w / cn[0], hh + C[1] * rf, C[2] * d / cn[1]];
     }
     houses.push(h); return h;

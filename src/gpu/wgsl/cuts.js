@@ -251,11 +251,14 @@ struct VOut {
   @location(3) axis : vec2f,                         // the record's middle line here (the heal and fill tests)
   @location(4) top : f32,                            // the height of the lip above this point
   @location(5) @interpolate(flat) id : vec4f,        // record, what (W_*), piece kind, half as drawn
+  @location(6) @interpolate(flat) fill : f32,        // what a narrow slot has filled with: 0 nothing, 1 water, 2 snow, 3 sand
 }
 
 fn cellOf(xz : vec2f) -> vec2i { return clamp(vec2i(floor(xz / F.map.y)), vec2i(0), vec2i(i32(F.map.z) - 1)); }
 fn surf(xz : vec2f) -> f32 { return fieldBilinear(tH, xz).r + fieldBilinear(tD, xz).r; }      // ground or water at the lip
 fn rec(i : i32, k : i32) -> vec4f { return recs[i * 4 + k]; }
+// the level of the water standing at a spot, if there is any to speak of (-1e9: none)
+fn wetLevel(xz : vec2f) -> f32 { let c = cellOf(xz); let d = textureLoad(tD, c, 0).r; return select(-1e9, textureLoad(tH, c, 0).r + d, d > 0.1); }
 
 // ---- the vertex stage
 var<private> vo : VOut;
@@ -319,7 +322,7 @@ const FACES_VS = lid => /* wgsl */`
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
   let pc = pieces[ii]; let ri = i32(pc.a.x + 0.5); let pk = i32(pc.a.w + 0.5);
   let kind = pk & 15; let hair = (pk & 256) != 0; let q = i32(vi / 6u); let c = vi % 6u;
-  vo.nrm = vec3f(0.0, 1.0, 0.0); vo.lip = vec2f(0.0); vo.axis = vec2f(0.0); vo.top = 0.0;
+  vo.nrm = vec3f(0.0, 1.0, 0.0); vo.lip = vec2f(0.0); vo.axis = vec2f(0.0); vo.top = 0.0; vo.fill = 0.0;
   vo.id = vec4f(f32(ri), f32(W_NONE), f32(kind), 0.0);
   vo.pos = NOWHERE; vo.world = vec3f(0.0);
   if (kind == P_WARM) { if (q == 0) { vo.id.y = f32(W_HAIR); vo.pos = vec4f(vec2f(f32(c & 1u), f32(c >> 1u)) * 0.001, 0.5, 1.0); } return vo; }
@@ -399,6 +402,23 @@ const FACES_VS = lid => /* wgsl */`
       let hN = textureLoad(tH, cc, 0).r; let dN = textureLoad(tD, cc, 0).r;
       if (hN < lo - 0.25 * (lo - ap)) { ap = min(ap, hN); yf = max(ap, hN + dN); }
     }
+    // a slot too narrow to be carved into the ground fills with what lies most beside it (the owner, 2026-12-07: "if a
+    // place is near water it should fill up with water or whatever element is most abundant thats near it"): water
+    // standing within 12 m of either lip runs in over 3 s, up to its own level (never over the lower rim); else the
+    // sand or snow lying loose on its lips slides in over 4 s, up to the rim.
+    var fillK = 0.0;
+    if (!o.carved && !o.void_) {
+      let agef = FU[0].x - r2.y;
+      let wl = max(max(max(wetLevel(P(o, u, hv + 1.5)), wetLevel(P(o, u, -hv - 1.5))), max(wetLevel(P(o, u, hv + 6.0)), wetLevel(P(o, u, -hv - 6.0)))),
+        max(wetLevel(P(o, u, hv + 12.0)), wetLevel(P(o, u, -hv - 12.0))));
+      if (wl > ap + 0.05) { yf = mix(ap, min(wl, lo), smoothstep(0.3, 3.0, agef)); fillK = 1.0; }
+      else {
+        let lm = textureLoad(tL, cellOf(P(o, u, -hv - 1.5)), 0); let lq = textureLoad(tL, cellOf(P(o, u, hv + 1.5)), 0);
+        let sand = lm.x + lq.x; let snow = lm.y + lq.y;
+        if (sand + snow > 0.6) { yf = mix(ap, lo - 0.03, smoothstep(0.5, 4.0, agef)); fillK = select(3.0, 2.0, snow > sand); }
+      }
+    }
+    vo.fill = fillK;
     var y = lidY;                                     // (the lid, a hairline, the opening from below)
     if (face == W_WALL) {
       vo.top = rimS; y = rimS;
@@ -588,6 +608,17 @@ fn standing(v : VOut) -> f32 {
     // water closes over a drawn slot after 1 s (realm I) or 1.5 s (realm II), over 1 s: it runs in while one looks
     let hw = select(1.0, 1.5, (flags & F_REALM2) != 0u);
     if (textureLoad(tD, ca, 0).r > 0.05) { a = min(a, 1.0 - clamp(age - hw, 0.0, 1.0)); }
+    // filled to the brim with what ran in from beside it (the vertex stage's fill): water up to the rim, sand or snow
+    // (they rise to the rim in 4 s), gone a second after
+    if (kind == P_LINE && v.fill > 0.5) {
+      let o = lineOf(ri);
+      let rimLo = min(textureLoad(tH, cellOf(v.axis + o.l * (v.id.w + 1.5)), 0).r, textureLoad(tH, cellOf(v.axis - o.l * (v.id.w + 1.5)), 0).r);
+      if (v.fill > 1.5) { a = min(a, 1.0 - clamp(age - 4.5, 0.0, 1.0)); }
+      else {
+        let wl = max(wetLevel(v.axis + o.l * (v.id.w + 1.5)), wetLevel(v.axis - o.l * (v.id.w + 1.5)));
+        if (wl >= rimLo - 0.05) { a = min(a, 1.0 - clamp(age - 3.5, 0.0, 1.0)); }
+      }
+    }
     // filled: sand, snow or a heave piled into it above the higher rim
     if (kind == P_LINE) {
       let o = lineOf(ri);
@@ -749,8 +780,14 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
     let fl = v.world.y;
     if (what == W_FLOOR) {
       let ca = cellOf(v.axis); let Dc = textureLoad(tD, ca, 0).r; let Lc = textureLoad(tL, ca, 0);
-      if (Dc > 0.05) { c = vec3f(0.04, 0.16, 0.19); }
-      else if (Lc.y > 0.05) { c = vec3f(0.90, 0.93, 0.97); } else if (Lc.x > 0.05) { c = F.pal[6].rgb; }
+      let fk = i32(v.fill + 0.5);
+      if (Dc > 0.05 || fk == 1) {
+        // water: its deep blue-green, with the sky in it at a grazing look
+        c = vec3f(0.04, 0.16, 0.19);
+        let fr = 0.02 + 0.98 * pow(1.0 - max(view.y, 0.0), 5.0);
+        c = mix(c, skyBase(reflect(-view, vec3f(0.0, 1.0, 0.0))) * 0.8, fr);
+      }
+      else if (Lc.y > 0.05 || fk == 2) { c = vec3f(0.90, 0.93, 0.97); } else if (Lc.x > 0.05 || fk == 3) { c = F.pal[6].rgb; }
       else { c = rockAt(fl); }
       c *= exp(-max(v.top - fl, 0.0) / (4.0 * half + 2.0));
     } else {

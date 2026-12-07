@@ -10,6 +10,7 @@
 //   ahead=<m>      how far ahead the aim is (300)          air=0: the aim on the ground instead
 //   up=<rad>       the play camera's pitch for the pictures (-0.12)
 //   rest=1         the stages of the simulation the sky does not read rest (a run in a third of the time)
+//   send=1         a held cast is slid away from the eye for a moment before it is let go (the Gather's ball of water is sent)
 // Returns, a cast: at each picture the bodies (how many, the fastest, how far the first has gone), the thunderhead,
 // the forces read; and whether the GPU reported an error.
 const prm = new URLSearchParams(location.search);
@@ -64,8 +65,10 @@ const state = () => {
   const H = bd.head; if (H.on) o.head = { n: +H.n.toFixed(1), r: Math.round(sd.data[(sd.data.length / 8 - 48 + H.k) * 8 + 2]), h: Math.round(sd.data[(sd.data.length / 8 - 48 + H.k) * 8 + 3]), s: +sd.data[(sd.data.length / 8 - 48 + H.k) * 8 + 4].toFixed(2), held: H.held, left: Math.round(H.left) };
   o.fall = +P.falls[3].toFixed(5); o.bolts = P.thunder.length; o.hint = P.form || '';
   let torn = 0, charged = 0, puffs = 0; for (let k = 0; k < bd.n; k++) { if (bd.isP[k]) puffs++; else if (bd.home[k] < 0 && k !== bd.head.k) torn++; if (bd.ch[k] > 0.5) charged++; }
-  o.torn = torn; o.charged = charged; o.puffs = puffs; if (bd.head.on) { o.sq = +bd.head.sq.toFixed(2); o.falling = bd.head.fallV > 0; }
-  if (C.lastBurst) o.burst = { x: Math.round(C.lastBurst.x), z: Math.round(C.lastBurst.z), r: Math.round(C.lastBurst.r), n: +C.lastBurst.n.toFixed(1) };
+  o.torn = torn; o.charged = charged; o.puffs = puffs; if (bd.head.on) o.sq = +bd.head.sq.toFixed(2);
+  // (the ball of water: game/waterball.js)
+  const wb = P.wb; if (wb.list.length) o.balls = wb.list.map(b => ({ x: Math.round(b.x), y: Math.round(b.y), z: Math.round(b.z), r: +b.r.toFixed(1), n: +b.n.toFixed(1), held: b.held, sent: b.sent }));
+  if (wb.last) o.burst = { x: Math.round(wb.last.x), z: Math.round(wb.last.z), r: Math.round(wb.last.r), n: +wb.last.n.toFixed(1) };
   return o;
 };
 const fly = (x, z, H, yw, pitch) => {
@@ -102,6 +105,7 @@ for (const name of rows) {
   } else {
     if (c.hole) { for (let i = 0; i < 400 && !P.hole.on; i++) await hold(); r.born = +(held / 1000).toFixed(1); }
     for (const T of AT) { for (; t < T; t += 1 / 30) await hold(); r['at' + T] = await pics(name, String(T).replace('.', '_')); }
+    if (prm.get('send') === '1') { input.cast.hasDir = true; input.cast.dx = 0; input.cast.dy = 1; input.cast.mag = 0.6; for (let i = 0; i < 8; i++) await hold(); r.sent = state(); }
     await letGo();
     t = 0; for (const T of AFTER) { for (; t < T; t += 1 / 30) await free(); r['after' + T] = await pics(name, 'r' + String(T).replace('.', '_')); }
   }

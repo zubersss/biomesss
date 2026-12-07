@@ -7,9 +7,10 @@ import * as lab from '../world/places/lab.js';
 import * as desert from '../world/places/desert.js';
 import * as snow from '../world/places/snow.js';
 import * as prairie from '../world/places/prairie.js';
+import * as jungle from '../world/places/jungle.js';
 import * as proto from '../world/places/proto.js';
 import { buildView } from '../world/build.js';
-const places = { test, lab, desert, snow, prairie, proto };
+const places = { test, lab, desert, snow, prairie, proto, jungle };
 
 self.onmessage = e => {
   const { id, seed = 7, view = null, coarse = false, tag = null } = e.data;

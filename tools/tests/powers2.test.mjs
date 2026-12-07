@@ -270,5 +270,35 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   check('the plain heat on ground past three thousand degrees: "Heat: white hot" (the brush is the heat it always was)', hint === 'Heat: white hot' && B(0).kind === 2 && B(0).mode === 1 && P.sub === 0, { hint, b: B(0) });
   letGo(); idle(30); fresh(); }
 
+// ---- the Gather aimed at the clouds (game/waterball.js): its ring there is what it draws in; the ball of water the
+// clouds are squeezed into hangs at the aim, is sent flying by a slide and bursts where it lands, and let go is clouds again
+{ fresh();
+  P.air = { on: true, cloud: true, x: 500, y: 900, z: 2600, dist: 300 };
+  press(GRAVITY, 0.8, 400);
+  const sb = P.skyB;
+  check('the Gather at the clouds: the sky brush, a ring wider than the area (' + sb[2].toFixed(0) + ' m)', P._sky && sb[3] === 4 && sb[7] === 2 && sb[2] >= 100 && sb[2] <= 300 && near(P.reticle.r, sb[2], 0.5), { r: sb[2], ring: P.reticle.r });
+  P.wb.form(500, 900, 2600, 4);
+  keep(600, null);
+  const b = P.wb.hand;
+  check('the ball of water hangs at the aim while held', b && near(b.x, 500, 2) && near(b.z, 2600, 2) && b.y > 800 && b.r > 15, b);
+  P.air.x = 560; keep(1500, null);
+  check('... and follows it', b && near(b.x, 560, 3), b);
+  keep(66, [0, 1], 1);
+  check('slid: it leaves the hand and flies away from the eye', !P.wb.hand && b.sent && b.vz < -30 && hint.startsWith('Water ball'), { b, hint });
+  letGo();
+  let t = 0; while (P.wb.list.length && t < 40) { step(); t += 1 / 30; }
+  step();
+  const L = P.wb.last;
+  check('it falls in an arc and bursts where it comes down: a flood and a ring of force', L && L.z < 2600 - 500 && L.z > 5 && pulses().some(q => q.kind === 3) && pulses().some(q => q.kind === 15), { L, t });
+  idle(90); fresh();
+  P.air = { on: true, cloud: true, x: 500, y: 900, z: 200, dist: 300 };
+  press(GRAVITY, 0.8, 400); P.wb.form(500, 900, 200, 3); keep(300, null);
+  letGo();
+  check('let go: the ball is gone from the hand, to be clouds again', !P.wb.hand && P.wb.list.length === 0 && P.wb.expands.length === 1 && near(P.wb.expands[0].n, 3, 0.01), P.wb.expands);
+  P.wb.expands.length = 0;
+  P.air = null; press(GRAVITY, 0.8, 400);
+  check('the Gather on the ground: no sky brush, its own size', !P._sky && !(P.skyB[6] > 0) && B(0).kind === 4 && B(0).r < 60, B(0));
+  letGo(); idle(30); P.air = null; fresh(); }
+
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

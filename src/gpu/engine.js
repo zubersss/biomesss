@@ -16,8 +16,9 @@ import { Flowers } from './flowers.js';
 import { DEVILS, HOLE } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
-import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4 } from './figure.js';
+import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
 import { SwordFx } from './swordfx.js';
+import { WaterBallView } from './waterball.js';
 import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
@@ -183,7 +184,7 @@ export class Engine {
     // the mean of the map's rim, so that the hills beyond rise out of it)
     this.farView = new Float32Array(12);
     // (per place: crown colour; the hills beyond: how high, how wide, how sharp; what lies on them: sand, snow, growth, forest)
-    { const id = map.meta.id, kinds = { desert: [[0.17, 0.27, 0.08], 70, 750, 0.25, [2.0, 0, 0, 0]], snow: [[0.05, 0.10, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 45, 900, 0, [0, 0, 0.8, 1]] }, kd = kinds[id];
+    { const id = map.meta.id, kinds = { desert: [[0.17, 0.27, 0.08], 70, 750, 0.25, [2.0, 0, 0, 0]], snow: [[0.05, 0.10, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 45, 900, 0, [0, 0, 0.8, 1]], jungle: [[0.05, 0.15, 0.04], 60, 900, 0, [0, 0, 0.95, 1]] }, kd = kinds[id];
       if (kd) {
         const n = map.n, g = map.ground, ly = map.layers, band = Math.max(2, Math.round(n * 0.02)); let sum = 0, cnt = 0;
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i < band || j < band || i >= n - band || j >= n - band) { const k = j * n + i; sum += g[k] + ly[k * 4] + ly[k * 4 + 1]; cnt++; }
@@ -344,14 +345,15 @@ export class Engine {
     this.figIB = device.createBuffer({ label: 'figure index', size: Math.ceil(fig.indices.byteLength / 4) * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
-    this.figUBO = uniformBuffer(device, 'figure', 12);         // (8..11: the Sword's pose, sword.pose)
+    this.figUBO = uniformBuffer(device, 'figure', 20);         // (8..11: the Sword's pose, sword.pose; 12..19: the robe, Robe)
+    this.robe = new Robe();
     this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);   // (the Sword's swings, figure.js: written once)
     this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v')]);
     this.bgFig = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin, this.figKeys]));
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
-      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'back' });
+      targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });   // (the robe is a single sheet, seen from both sides)
     // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
     this.folk = new FolkDraw(this);
     await this.folk.load(map, this.hdrFormat, depthState);
@@ -385,6 +387,10 @@ export class Engine {
     this.swordfx = new SwordFx(this);
     try { await this.swordfx.load(this.hdrFormat, depthState); }
     catch (err) { (this.gpuNotes ||= []).push('sword light left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.swordfx = null; }
+    // ---- the balls of water the Gather makes of the clouds (waterball.js): one pipeline, drawn only while one is out
+    this.waterBalls = new WaterBallView(this);
+    try { await this.waterBalls.load(this.hdrFormat, depthState); }
+    catch (err) { (this.gpuNotes ||= []).push('water balls left out (' + String(err && err.message || err).split('\n')[0].slice(0, 90) + ')'); this.waterBalls = null; }
 
     // ---- the black hole: one card that faces the eye
     this.pHole = await renderPipeline(device, 'black hole', [this.lFrame, this.lDevil], HOLE, {
@@ -538,8 +544,10 @@ export class Engine {
     const pl = scene.player, fu = this.figUBO.data;
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     const sw = scene.world.sword; if (sw) fu.set(sw.pose, 8); else { fu[8] = 0; fu[9] = 0; fu[10] = 0; fu[11] = 0; }
+    this.robe.step(scene.dt || 1 / 30, pl, fu);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene.player);
+    this.waterBalls?.prepare(scene.world.waterBalls);
     if (this.parts.folk) this.folk.prepare(cam, h);
     pm[1] = performance.now();
 
@@ -623,6 +631,7 @@ export class Engine {
       mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
     }
     if (this.cuts) this.cuts.draw(mp, c);
+    this.waterBalls?.draw(mp, c);
     if (nInst) {
       mp.setPipeline(this.pTerrain); mp.setBindGroup(1, this.bgTerrain[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
       mp.setVertexBuffer(0, this.gridVB); mp.setVertexBuffer(1, this.instVB); mp.setIndexBuffer(this.gridIB, 'uint16');
@@ -823,7 +832,7 @@ export class Engine {
     // (the rain shafts: from the storm power's list (engine.skyFx.storms, world m), or the one tower without one)
     let any = 0; const sl = fx.storms; r.fill(0, 68, 84);
     if (sl) { for (let k = 0; k < 4 && (k + 1) * 12 <= sl.length; k++) { const o = k * 12, rn = sl[o + 10]; if (!(sl[o + 3] > 0) || !(rn > 0)) continue;
-      r[68 + k * 4] = sl[o] - wx; r[69 + k * 4] = sl[o + 1] - wz; r[70 + k * 4] = Math.min(Math.max(sl[o + 2], 200), 1e5); r[71 + k * 4] = rn; any = 1; } }
+      r[68 + k * 4] = sl[o] - wx; r[69 + k * 4] = sl[o + 1] - wz; r[70 + k * 4] = Math.min(Math.max(sl[o + 2], sl[o + 11] > 0 ? 60 : 200), 1e5); r[71 + k * 4] = rn; any = 1; } }
     else if (fx.storm[3] > 0.05) { r[68] = fx.storm[0] - wx; r[69] = fx.storm[1] - wz; r[70] = fx.storm[2] * 0.4; r[71] = fx.storm[3]; any = 1; }
     r[67] = any;
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
@@ -1180,7 +1189,7 @@ export class Engine {
   }
 
   destroy() {
-    this.cuts?.destroy(); this.swordfx?.destroy?.(); this.cuts = this.swordfx = null;
+    this.cuts?.destroy(); this.swordfx?.destroy?.(); this.waterBalls?.destroy(); this.cuts = this.swordfx = this.waterBalls = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy(); this.portal?.destroy();
     // (the clouds' histories are an array, their noise an object: not caught by the sweep below)

@@ -84,7 +84,7 @@ export class FlightPilot {
     const next = step => { this.step = step; this.since = 0; };
     let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
     // (one press of the fly button at a time: a second is only tried if the first did nothing for a second)
-    const tap = () => { if (t - this.pressedAt > 1) { press = true; this.pressedAt = t; } };
+    const tap = (gap = 1) => { if (t - this.pressedAt > gap) { press = true; this.pressedAt = t; } };
     switch (this.step) {
       case 'take off':
         if (!player.flying && this.since > 0.3) tap();
@@ -119,7 +119,8 @@ export class FlightPilot {
         break;
       default:                // stop flying: a fall to the ground, then standing
         yaw = camera.yaw; pitch = 0.2;
-        if (player.flying) tap();
+        // (the button's second press is fast flight, its third lands: pressed again at once)
+        if (player.flying) tap(player.fast ? 0.05 : 1);
     }
     input.moveX = 0; input.moveY = moveY; input.sprint = sprint; input.jumpHeld = rise; input.jumpPressed = false;
     input.flyPressed = press; input.descend = false;

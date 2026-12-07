@@ -66,6 +66,18 @@ export const PEOPLE_PALETTE = {
     C(0.18, 0.24, 0.56), C(0.74, 0.22, 0.16), C(0.86, 0.66, 0.24), C(0.20, 0.44, 0.44),
     C(0.18, 0.22, 0.50), C(0.80, 0.74, 0.60), C(0.5, 0.5, 0.5), C(0.80, 0.68, 0.48), C(0.72, 0.62, 0.45),
     C(0.30, 0.20, 0.12), C(0.52, 0.35, 0.20), C(0.52, 0.38, 0.24), C(0.42, 0.42, 0.44), C(0.46, 0.28, 0.14), C(0.86, 0.74, 0.44), C(0.66, 0.54, 0.40)],
+  // the jungle's natives: the men bare above the waist (their `top`: skin tones, red ochre and white clay paint), wraps
+  // of bark cloth, red, yellow and indigo, feathered headbands, bright sashes
+  jungle: [
+    C(0.40, 0.25, 0.16), C(0.34, 0.21, 0.13), C(0.46, 0.29, 0.18), C(0.52, 0.20, 0.12), C(0.38, 0.24, 0.15), C(0.70, 0.64, 0.56),
+    C(0.56, 0.44, 0.30), C(0.50, 0.18, 0.12), C(0.30, 0.22, 0.14), C(0.62, 0.50, 0.22),
+    C(0.70, 0.20, 0.14), C(0.86, 0.64, 0.16), C(0.20, 0.24, 0.48), C(0.58, 0.46, 0.30),
+    C(0.78, 0.18, 0.12), C(0.16, 0.42, 0.24), C(0.90, 0.72, 0.18), C(0.22, 0.30, 0.62),
+    C(0.46, 0.29, 0.18), C(0.28, 0.17, 0.10),
+    C(0.06, 0.05, 0.04), C(0.10, 0.07, 0.05), C(0.08, 0.06, 0.05), C(0.16, 0.10, 0.06),
+    C(0.82, 0.16, 0.12), C(0.94, 0.70, 0.12), C(0.14, 0.50, 0.30), C(0.20, 0.30, 0.70),
+    C(0.52, 0.20, 0.12), C(0.40, 0.30, 0.18), C(0.5, 0.5, 0.5), C(0.44, 0.27, 0.16), C(0.30, 0.42, 0.20),
+    C(0.32, 0.20, 0.13), C(0.40, 0.27, 0.16), C(0.46, 0.33, 0.20), C(0.40, 0.40, 0.42), C(0.44, 0.27, 0.14), C(0.80, 0.68, 0.40), C(0.48, 0.36, 0.24)],
   snow: [
     C(0.32, 0.23, 0.16), C(0.24, 0.24, 0.26), C(0.48, 0.15, 0.12), C(0.17, 0.21, 0.34), C(0.58, 0.44, 0.29), C(0.21, 0.30, 0.23),
     C(0.20, 0.18, 0.16), C(0.30, 0.23, 0.16), C(0.16, 0.16, 0.18), C(0.34, 0.29, 0.24),
@@ -113,10 +125,13 @@ const ANIMALS = {
     body: [0.94, 0.38, 0.28, 0.62], chest: [-0.23, 0.03, 1.18, 0.50], neck: [-0.38, 0.08, 0.28, 0.13], neckA: [0.95, 1.25, 0.095, 0],
     head: [0.33, 0.092, 0.38, 0.08], legs: [-0.31, 0.32, 0.085, 0.039], legs2: [0.0, 0.02, 0.14, 1], tail: [0.46, 0.06, 1.0, 1.15],
     ears: [0.14, 0.085, 0.14, 0.0], horns: [0, 0, 0, 0], misc: [0.9, 0, 0, 0],
-    coat: { snow: [0.55, 0.55, 0.55], desert: [0.76, 0.57, 0.34], prairie: [0.64, 0.51, 0.37] }, trot: 2.5,
-    second: { snow: [0.88, 0.87, 0.85], desert: [0.92, 0.84, 0.68], prairie: [0.88, 0.81, 0.68] }, pattern: 1,
-    dark: { snow: [0.16, 0.15, 0.15], desert: [0.30, 0.22, 0.15], prairie: [0.22, 0.18, 0.15] }, hump: 0,
-    shape: [0.18, 0.34, 0.08, -0.04], gait: [1, 2.2, 2, 0] },
+    coat: { snow: [0.55, 0.55, 0.55], desert: [0.76, 0.57, 0.34], prairie: [0.64, 0.51, 0.37], jungle: [0.80, 0.56, 0.22] }, trot: 2.5,
+    second: { snow: [0.88, 0.87, 0.85], desert: [0.92, 0.84, 0.68], prairie: [0.88, 0.81, 0.68], jungle: [0.93, 0.86, 0.70] }, pattern: 1,
+    dark: { snow: [0.16, 0.15, 0.15], desert: [0.30, 0.22, 0.15], prairie: [0.22, 0.18, 0.15], jungle: [0.07, 0.05, 0.04] }, hump: 0,
+    shape: [0.18, 0.34, 0.08, -0.04], gait: [1, 2.2, { all: 2, jungle: 9 }, 0],
+    // (in the jungle the hunter is a big cat, a jaguar: a rounder head, small round ears, a long thin tail with its
+    // end turned up, a golden coat with dark rosettes (markings 9))
+    by: { jungle: { head: [0.27, 0.11, 0.72, 0.05], ears: [0.085, 0.075, 0.45, 0.15], tail: [0.78, 0.045, 1.05, 0.55], misc: [0.0, 0, 0, 0], body: [1.02, 0.36, 0.30, 0.56] } } },
   12: { // goat
     body: [0.86, 0.43, 0.33, 0.52], chest: [-0.20, 0.03, 1.08, 0.45], neck: [-0.36, 0.09, 0.28, 0.085], neckA: [0.55, 0.45, 0.065, 0],
     head: [0.26, 0.082, 0.58, 0.75], legs: [-0.28, 0.29, 0.085, 0.040], legs2: [-0.02, 0.02, 0.10, 0], tail: [0.10, 0.03, -0.4, 0.1],
@@ -156,14 +171,20 @@ const ANIMALS = {
     ears: [0.08, 0.045, 1.4, 0.2], horns: [4, 0.22, 0, 0], misc: [0, 0, 1, 0],
     coat: { all: [0.90, 0.87, 0.78] }, trot: 1.8, second: [0.12, 0.11, 0.10], pattern: 4, dark: [0.10, 0.09, 0.08], hump: 0,
     shape: [0.04, 0.02, 0.04, 0.04], gait: [0, 1.3, 5, 0] },
+  20: { // monkey (the jungle's; game/monkeys.js has it up the trees): small, long in the arm, its tail curled up
+    body: [0.46, 0.25, 0.21, 0.34], chest: [-0.10, 0.03, 1.08, 0.26], neck: [-0.20, 0.07, 0.08, 0.075], neckA: [0.35, 0.55, 0.065, 0],
+    head: [0.17, 0.088, 0.66, 0.05], legs: [-0.16, 0.17, 0.085, 0.030], legs2: [0.07, -0.03, 0.0, 2], tail: [0.62, 0.022, 0.25, -1.25],
+    ears: [0.05, 0.05, 1.35, 0.0], horns: [0, 0, 0, 0], misc: [0, 0, 0, 1],
+    coat: { all: [0.33, 0.23, 0.14] }, trot: 1.5, second: [0.80, 0.66, 0.52], pattern: 1, dark: [0.11, 0.08, 0.07], hump: 0,
+    shape: [0.02, 0.08, 0.03, 0.0], gait: [1, 1.5, 8, 0] },
 };
-const PLACES = ['prairie', 'desert', 'snow'];
+const PLACES = ['prairie', 'desert', 'snow', 'jungle'];
 const byPlace = (v, place) => (Array.isArray(v) || typeof v !== 'object') ? v : (v[place] ?? v.all ?? v.prairie);
 
 function animalTable(place) {
-  const t = new Float32Array(160 * 4);
+  const t = new Float32Array(176 * 4);
   for (const k in ANIMALS) {
-    const a = ANIMALS[k], o = (k - 10) * 64;
+    const a0 = ANIMALS[k], o = (k - 10) * 64, a = { ...a0, ...(a0.by && a0.by[place] || {}) };
     const rows = [a.body, a.chest, a.neck, a.neckA, a.head, a.legs, a.legs2, a.tail, a.ears,
       [a.horns[0], a.hornLen ? byPlace(a.hornLen, place) : a.horns[1], 0, 0],
       [...byPlace(a.coat, place), a.trot], [...byPlace(a.second, place), byPlace(a.pattern, place)], [...byPlace(a.dark, place), a.hump], a.misc,
@@ -663,6 +684,24 @@ function buildHouses() {
     for (let i = 1; i < 5; i++) h.tri(ct[0], ct[i], ct[i + 1]);
     // the door's frame, standing out from the wall
     h.box(-0.48, 0.48, 0, 1.45, -R - 0.22, -R + 0.25, 6, 1, 0); }
+  // ---- 6 the jungle's hut (5 across, its wall of wattle and daub 1.5 high, a tall cone of thatch rising 2.8 more
+  // over a wide eave, a knot of grass at the top): a dark doorway
+  h.style = 6;
+  { const H = 1.5, R = 2.5, n = 9, Ro = 3.3;
+    const ang = i => (i + 0.5) / n * 2 * Math.PI;
+    const fp = []; for (let i = 0; i < n; i++) fp.push([Math.cos(ang(i)) * R, Math.sin(ang(i)) * R]);
+    h.walls(fp, H, 0, () => 1);
+    const apex = h.vert([0, H + 2.8, 0], 1, 3, 1), mid = [], rim = [], rimB = [], wallTop = [];
+    for (let i = 0; i < n; i++) { const c = Math.cos(ang(i)), s = Math.sin(ang(i)), rag = 1 + 0.05 * Math.sin(i * 2.7);
+      mid.push(h.vert([c * Ro * 0.55, H + 1.5, s * Ro * 0.55], 1, 3, 1));
+      rim.push(h.vert([c * Ro * rag, H - 0.3, s * Ro * rag], 1, 3, 1)); rimB.push(h.vert([c * Ro * rag, H - 0.3, s * Ro * rag], 2, 3)); wallTop.push(h.vert([c * R * 0.96, H + 0.15, s * R * 0.96], 2, 3)); }
+    for (let i = 0; i < n; i++) { const j = (i + 1) % n; h.tri(apex, mid[i], mid[j]); h.quad(mid[i], rim[i], rim[j], mid[j]); h.quad(rimB[i], rimB[j], wallTop[j], wallTop[i]); }
+    // the knot of grass at the top
+    const kr = []; for (let i = 0; i < 6; i++) { const a = i / 6 * 2 * Math.PI; kr.push(h.vert([Math.cos(a) * 0.28, H + 2.55, Math.sin(a) * 0.28], 12, 3)); }
+    const kt = h.vert([0, H + 3.15, 0], 12, 3, 1);
+    for (let i = 0; i < 6; i++) h.tri(kt, kr[i], kr[(i + 1) % 6]);
+    // the doorway
+    h.box(-0.42, 0.42, 0, 1.25, -R - 0.12, -R + 0.15, 6, 1, 0); }
   // ---- the rubble every house becomes (-1): a heap, broken planks lying on it, a few posts still standing
   h.style = -1;
   { const N = 3, hv = [];
@@ -722,7 +761,7 @@ const POSE_HALF = 150;                     // (m: people further off than this a
 // and while more people are in view than the game's poseMost (a city's valve: 0 none), those further off than
 // POSE_NEAR take turns at being posed afresh, that many a frame, and keep their last pose in between as the far do.
 const COARSE_PEOPLE = 45, POSE_NEAR = 25;
-const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 19) ? FAMILY_BEASTS : -1;
+const familyOf = k => (k >= 0 && k <= 3) ? FAMILY_PEOPLE : (k === 16 || k === 18) ? FAMILY_SMALL : (k >= 10 && k <= 20) ? FAMILY_BEASTS : -1;
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const SHADOW_MAX = MAX_CREATURES + MAX_HOUSES;
 // What lies on the land, as drawn: each of the game's ground rows (GROUND_FLOATS) gets a third part, the stretch along
@@ -736,7 +775,7 @@ const DRAW_FLOATS = 12, NEAR_FIELD = 1500, PATH_PIECE = 24, PATH_GROW = 0.06, PA
 // A roof's rise over the walls (m) for each house style at its canonical size (adobe, log cabin, timber house, barn,
 // well, tent), and what it is stretched with: 1 the house's depth over the canonical 5 / 5 / 5.5, 2 the width over 9,
 // 0 nothing (as HOUSES stretches its roof)
-const ROOF_RISE = [0.4, 2.8, 2.1, 3.3, 1.6, 1.5], ROOF_BY = [1, 1, 1, 2, 0, 1], CANON_D = [5, 5, 5.5, 12, 1.8, 5.5];
+const ROOF_RISE = [0.4, 2.8, 2.1, 3.3, 1.6, 1.5, 3.15], ROOF_BY = [1, 1, 1, 2, 0, 1, 1], CANON_D = [5, 5, 5.5, 12, 1.8, 5.5, 5];
 // Whether a box (x0..x1, y0..y1, z0..z1) is at least partly inside the 4 side planes of the view (as
 // TerrainLOD._visible tests its squares: the corner furthest along each plane's normal)
 function boxSeen(p, x0, y0, z0, x1, y1, z1) {
@@ -775,8 +814,8 @@ export class FolkDraw {
     this._nShadows = 0; this._nMarks = 0; this._nHouses = 0; this._nShots = 0;
     // (the houses in view this frame, and which creatures are; how tall each kind stands and how long it is, for size 1)
     this._houseRows = new Float32Array(MAX_HOUSES * HOUSE_FLOATS); this._seen = new Uint8Array(MAX_CREATURES);
-    this._bodyH = new Float32Array(20); this._bodyL = new Float32Array(20);
-    for (let k = 0; k < 20; k++) { const b = folkBody(k); this._bodyH[k] = b.height; this._bodyL[k] = Math.max(b.length, b.width); }
+    this._bodyH = new Float32Array(21); this._bodyL = new Float32Array(21);
+    for (let k = 0; k < 21; k++) { const b = folkBody(k); this._bodyH[k] = b.height; this._bodyL[k] = Math.max(b.length, b.width); }
     // what lies on the land as drawn this frame: far rows (and near paths' pieces) on the coarse grid, near fields on
     // the fine one
     this._gFar = new Float32Array(MAX_GROUND_DRAW * DRAW_FLOATS); this._gNear = new Float32Array(MAX_NEAR_FIELDS * DRAW_FLOATS); this._nNear = 0;
@@ -812,12 +851,12 @@ export class FolkDraw {
   async load(map, hdrFormat, depthState) {
     const { device, engine } = this, sim = engine.sim;
     const id = map.meta && map.meta.id;
-    const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : 0, place = PLACES[placeIx];
+    const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : id === 'jungle' ? 3 : 0, place = PLACES[placeIx];
     // the place, its clothes and its animals
-    this.ubo = uniformBuffer(device, 'folk', 4 + 160 + 640);
+    this.ubo = uniformBuffer(device, 'folk', 4 + 160 + 704);
     this.poser.biome = placeIx;
     const u = this.ubo.data;
-    u[0] = placeIx; u[1] = [1, 1.8, 1.3][placeIx];
+    u[0] = placeIx; u[1] = [1, 1.8, 1.3, 0.9][placeIx];
     PEOPLE_PALETTE[place].forEach((c, i) => u.set(c, 4 + i * 4));
     u.set(animalTable(place), 4 + 160);
     device.queue.writeBuffer(this.ubo, 0, u);
@@ -954,7 +993,7 @@ export class FolkDraw {
         let R, top;
         if (f === FAMILY_PEOPLE) { const gr = 1 + smooth(0.06, 0.55, pxm) + 0.35 * smooth(0.55, 1, pxm); R = 2 * sc * gr; top = 2 * sc * gr; }
         else if (f === FAMILY_SMALL) { const big = kind === 18 ? this.ubo.data[1] : 1; R = 1.2 * sc * big; top = R; }
-        else { const L = Math.max(this._bodyL[kind], this._bodyH[kind]) * sc, grow = Math.min(3.2, Math.max(1, pxm * 7 / L)); R = L * grow; top = this._bodyH[kind] * sc * grow; }
+        else { const L = Math.max(this._bodyL[kind], this._bodyH[kind]) * sc, grow = Math.min(3.2, Math.max(1, pxm * 7 / L)); R = L * grow; top = this._bodyH[kind] * sc * grow; if (kind === 20) top = Math.max(top, R); }    // (a monkey stands up a trunk)
         // (and the mark over its head, up to about 2.5 m over the head)
         if (Cr[o + 19] > 0.01 && d2 < 150 * 150) top += 2.5;
         if (!boxSeen(P, x - R - 0.5, y - 1, z - R - 0.5, x + R + 0.5, y + top + 0.5, z + R + 0.5)) { st.culledCreatures++; seen[i] = 2; continue; }
@@ -1033,7 +1072,7 @@ export class FolkDraw {
     const H = this.houses, HR = this._houseRows, nh = Math.min(Math.max(this.nHouses | 0, 0), MAX_HOUSES);
     let nhv = 0;
     for (let i = 0; i < nh; i++) {
-      const o = i * HOUSE_FLOATS, style = Math.min(5, Math.max(0, Math.round(H[o + 7]))), x = H[o], y = H[o + 1], z = H[o + 2];
+      const o = i * HOUSE_FLOATS, style = Math.min(6, Math.max(0, Math.round(H[o + 7]))), x = H[o], y = H[o + 1], z = H[o + 2];
       const W = H[o + 4], D = H[o + 5], by = ROOF_BY[style];
       const tall = Math.max(H[o + 6], 0.3) + ROOF_RISE[style] * (by === 1 ? D / CANON_D[style] : by === 2 ? W / 9 : 1);
       const half = 0.5 * hyp(W, D) + 0.8;
@@ -1045,7 +1084,7 @@ export class FolkDraw {
       if (ns >= SHADOW_MAX) continue;
       const cast = castK * tall, Rs = half + cast + 0.5;
       if (P && !boxSeen(P, x - Rs, y - cast - 3, z - Rs, x + Rs, y + cast + 3, z + Rs)) { st.culledShadows++; continue; }
-      const s = ns++ * 8, round = style === 4 || style === 5;
+      const s = ns++ * 8, round = style === 4 || style === 5 || style === 6;
       Sd[s] = x; Sd[s + 1] = z; Sd[s + 2] = tall; Sd[s + 3] = H[o + 3];
       Sd[s + 4] = D / 2 + (round ? 0.5 : 0.7); Sd[s + 5] = W / 2 + (round ? 0.5 : 0.7); Sd[s + 6] = 0.34; Sd[s + 7] = round ? 0 : 1;
     }

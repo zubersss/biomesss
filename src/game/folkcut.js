@@ -85,7 +85,7 @@ export class FolkCut {
     this._doorS = { kind: 'sword', fromPlayer: true, harm: 0, hurt: null, x: 0, z: 0, r: 0 };   // (one without a start: a disc)
     this._pl = new Float64Array(4); this._pl2 = new Float64Array(4); this._M = new Float64Array(9); this._M2 = new Float64Array(9); this._v = new Float64Array(3);
     // each kind's size at 1 (folkBody), worked out once
-    this._body = []; for (let k = 0; k < 20; k++) this._body.push(folkBody(k));
+    this._body = []; for (let k = 0; k < 21; k++) this._body.push(folkBody(k));
     this.stats = { cut: 0, houses: 0, shots: 0, knocked: 0, doors: 0, wardDoors: 0, asleep: 0 };
     this.calls = [];                                    // (for tests: what the door was told, when folk.cutLog is set)
   }

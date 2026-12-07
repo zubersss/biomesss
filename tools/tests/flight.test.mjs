@@ -91,9 +91,14 @@ const takeOff = (p, o = {}) => { const input = thumbs({ flyPressed: true }); fly
 { // stopping: a fall, and a landing as from a jump, from high up too
   const p = new Player(); p.place(500, 10, 500); const input = takeOff(p); fly(p, 1, input);
   input.jumpHeld = true; fly(p, 20, input); input.jumpHeld = false; const high = p.y - 10;
+  input.flyPressed = true; fly(p, 0.05, input);
+  check('the fly button again in flight: fast flight', p.flying && p.fast, { flying: p.flying, fast: p.fast });
+  input.moveY = 1; fly(p, 8, input, { pitch: 0.02 });
+  const fastV = p.speed; input.moveY = 0; fly(p, 6, input);
+  check('... six times as fast as the cruise there (' + Math.round(fastV) + ' m/s at ' + Math.round(p.altitude) + ' m)', fastV > 5 * flySpeed(p.altitude) && fastV < 7 * flySpeed(p.altitude) * 1.6, { fastV });
   input.flyPressed = true; let landedAt = -1, fall = 0;
   const s = fly(p, 20, input, { each: (q, i) => { if (q.landed > 0 && landedAt < 0) { landedAt = i / 30; fall = q.landed; } } });
-  check('the fly button again: flight stops, the player falls and lands once, and stays on the ground (no bounce)', high > 100 && !p.flying && p.onGround && s.landings === 1 && near(p.y, 10, 1e-9) && p.vy === 0 && fall > 30 && fall <= 55, { high, landedAt, fall, landings: s.landings, y: p.y });
+  check('the fly button a third time: flight stops, the player falls and lands once, and stays on the ground (no bounce)', high > 100 && !p.flying && p.onGround && s.landings === 1 && near(p.y, 10, 1e-9) && p.vy === 0 && fall > 30 && fall <= 55, { high, landedAt, fall, landings: s.landings, y: p.y });
   check('... the pose eases out, and the feet are on the ground again', p.flyBlend === 0 && p.altitude === 0 && p.airTime === 0, { blend: p.flyBlend, alt: p.altitude });
 }
 { // water: over it is fine; down into it is a swim; from a swim the fly button takes off out of it
