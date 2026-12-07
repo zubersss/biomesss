@@ -651,7 +651,7 @@ fn fluxCell(id : vec3u) {
   let gpl = length(grav.yw);
   var side = grav.yw * (min(1.0, WATER_PULL / max(gpl, 1e-4)) * d0) + wnd * length(wnd) * 0.006;
   // the water power sends what it pours (and what is already there) the way it is pointed
-  let q = cellPos(p);
+  let q = cellPos(p); var hpush = vec2f(0.0);
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) > 0.01) { side += b.d.xy * 24.0 * min(d0, 1.5) * areaOf(strokeDist(b, q), b.p.z * 1.6); }
@@ -660,8 +660,12 @@ fn fluxCell(id : vec3u) {
     if (b.p.w == 3.0 && dot(b.d.xy, b.d.xy) <= 0.01) { let r = q - b.p.xy; let dr = length(r);
       side += r / max(dr, 0.5) * 9.0 * clamp(b.e.w, 0.3, 1.0) * min(d0, 1.0) * areaOf(dr, b.p.z * 1.3) * smoothstep(0.0, 0.4 * b.p.z, dr); }
     // heavy gravity presses the water out from under it
-    if (b.p.w == 4.0 && ((b.d.w > 0.5 && b.d.w < 1.5) || (b.d.w > 2.5 && b.e.w > 0.0))) { let r = q - b.p.xy; side += r / max(length(r), 0.5) * b.d.z * 2.5 * min(d0, 1.5) * areaOf(length(r), b.p.z); }
+    if (b.p.w == 4.0 && ((b.d.w > 0.5 && b.d.w < 1.5) || (b.d.w > 2.5 && b.e.w > 0.0))) { let r = q - b.p.xy; hpush += r / max(length(r), 0.5) * b.d.z * 2.5 * min(d0, 1.5) * areaOf(length(r), b.p.z); }
   }
+  // (no harder than leans the water a third of its own weight's way: a crush or a slam drove a thin sheet out at some
+  // 50 m/s2 a metre of depth, more than a step can carry, and it broke into lone spikes (tools/tests/water-spikes.js);
+  // so bounded it still presses a hollow into the water, as deep as the pond is over a few metres of its middle)
+  side += hpush * min(1.0, 0.35 * g * d0 / max(length(hpush), 1e-4));
   if (U.portal[0].w > 0.0) {
     let ex = U.portal[0].xy + U.portal[1].zw * U.a.z; let r = q - ex; let dr = length(r);
     side += r / max(dr, 0.5) * 6.0 * U.portal[0].w * min(d0, 1.0) * (1.0 - smoothstep(0.6, 1.2, dr / max(U.portal[0].z, 0.5))) * smoothstep(0.0, 0.3, dr / max(U.portal[0].z, 0.5));
