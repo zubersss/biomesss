@@ -450,14 +450,20 @@ function updateWhirls(dt) {
     scene.whirlOn[0] = held0 ? onAim : onWatch; scene.whirlOn[3] = held1 ? onAim : onWatch;
   }
   // how much cloud hangs over each of the wind power's whirls, 0..1 (a Tornado reaches up to it only there: devils.js).
-  // From the seeds the clouds are drawn from (airaim.js inCloud): a point over the whirl within 205 m above the base,
-  // tried at four heights; eased over a second or so as a cloud drifts over or away. (Round 2's review: under a clear
-  // sky the funnel flared out into the blue.) Two whirls, at most eight looks at nine seeds each: nothing to speak of.
+  // From the seeds the clouds are drawn from (airaim.js inCloud): the share of five points 60 m above the base, over
+  // the whirl and 0.8 of its reach to each side (about where its widened top would meet the cloud), that lie in a
+  // cloud; eased over a second or so as a cloud drifts over or away. (Round 2's review: under a clear sky the funnel
+  // flared out into the blue. A seed's dome is wider than the cloud drawn in it, so one point over the middle still
+  // said "cloud" beside a small heap, and the top flared out next to it on the rig.) Two whirls, at most ten looks at
+  // nine seeds each a frame, no garbage.
   { const seeds = engine.cloudSeeds, wp = engine.worldPos, dr = engine.cloudDrift, by = engine.cloudBaseHere || 0, rf = scene.whirlRoof;
     const ox = (dr ? dr[0] : 0) - (wp ? wp[0] : 0), oz = (dr ? dr[1] : 0) - (wp ? wp[1] : 0);
     for (let q = 0; q < 2; q++) {
-      const o = q * 12; let over = 0;
-      if (seeds && by > 0 && sd[o + 3] > 0) for (let k = 0; k < 4 && !over; k++) if (inCloud(seeds, engine.cloudBase, ox, oz, sd[o], by + 25 + 60 * k, sd[o + 1])) over = 1;
+      const o = q * 12, R = 0.8 * Math.min(sd[o + 2], 400); let over = 0;
+      if (seeds && by > 0 && sd[o + 3] > 0) for (let k = 0; k < 5; k++) {
+        const dx = k === 1 ? R : k === 2 ? -R : 0, dz = k === 3 ? R : k === 4 ? -R : 0;
+        if (inCloud(seeds, engine.cloudBase, ox, oz, sd[o] + dx, by + 60, sd[o + 1] + dz)) over += 0.2;
+      }
       rf[q * 3] += (over - rf[q * 3]) * Math.min(1, dt * 1.5);
     } }
   // a whirl standing on a fire draws the flames into itself and becomes a fire whirl: tighter and faster (from the
