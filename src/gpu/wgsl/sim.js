@@ -1373,8 +1373,11 @@ fn groundCell(id : vec3u) -> u32 {
   let Tsun = Tamb - 1.5 + 16.0 * sunOn * mix(0.8 - 0.4 * wet, 0.15, max(snowy, step(0.02, v0.z))) * (1.0 - 0.7 * underWater);
   // cooling toward the air (water keeps its heat far longer); water boils off heat, snow soaks it up while it melts
   T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater)));
-  // (a spring's water comes out of the ground at about four degrees, whatever the air)
-  for (var i = 0; i < 4; i++) { let sp = U.sources[i]; if (sp.w > 0.0) { T = max(T, 4.0 * falloff(distance(q, sp.xy), sp.w * 1.5)); } }
+  // (a spring's water comes out of the ground at about four degrees, whatever the air: it warms its own ring only.
+  // Until round 2 this was T = max(T, 4 * falloff), which outside every ring is max(T, 0): on every map with springs
+  // no ground could be colder than 0, so snow never blew (the lift below needs it under -1.5) and the Ice power's
+  // cold was undone in the same step)
+  for (var i = 0; i < 4; i++) { let sp = U.sources[i]; if (sp.w > 0.0) { T = mix(T, max(T, 4.0), falloff(distance(q, sp.xy), sp.w * 1.5)); } }
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
