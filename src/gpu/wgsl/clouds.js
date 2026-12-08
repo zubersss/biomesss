@@ -668,7 +668,10 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // (the outline's softness by the distance, as the carve (ds / 1600 until build 950, a step being about half the
     // distance at the phone's 8); and a little softer where the noise carves, so a dent fades over some metres, not at
     // a march pixel's hard edge)
-    let wd = clamp(t / 3200.0, 0.0, 0.22) + ${knob('soft', 0.06)} * cs;
+    // (at most 0.16 from 512 m on; 0.22 until build 981, reached at 704 m: past it outlines spread over 9 to 25 picture
+    // points at 800 m, a fuzzy fringe round every far heap (the investigator "clouds", round 2). Nearer, as it was: a
+    // sharper near outline, tried on the rig, opened brown holes along a heap's base seen from 50 m.)
+    let wd = clamp(t / 3200.0, 0.0, ${knob('softmax', 0.16)}) + ${knob('soft', 0.06)} * cs;
     // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
     d = smoothstep(${knob('edge0', 0.28)} - wd, ${knob('edge1', 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
