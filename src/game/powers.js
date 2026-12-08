@@ -765,7 +765,8 @@ export class Powers {
     this._bolts.push(bt);
     if (this._bolts.length > BOLT.most) this._bolts.shift();
     this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? GIANT.flash : 1));      // (lit: how much of its flash reaches the eye, see _stormsStep)
-    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined, hit: giant ? GIANT.hit : undefined });
+    // (wet: it struck standing water, which carries it to whoever is in the water: folk.js WET_BOLT)
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : undefined, hit: giant ? GIANT.hit : undefined, wet: (this.waterAt(bx, bz) || 0) > 0.3 });
     // the mist it strikes through is thinned
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);     // (a bank: by how little of it a bolt reaches)

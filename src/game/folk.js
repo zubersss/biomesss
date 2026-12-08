@@ -134,7 +134,12 @@ const WEATHER = { wide: 60, whole: 400 };
 // what the game says when a village comes to know, by what its people first saw
 const SAW = { fly: 'They saw you fly.', blink: 'They saw you vanish into thin air.', portal: 'They saw you step through a doorway in the air.',
   cast: 'They saw it come from your hands.', sword: 'They saw your blade cut.', act: 'They saw what you did.' };
-const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
+const newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, wet: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: 'act' });
+// A bolt into water (round 2): the current spreads through it, so whoever is in the water is struck from much further
+// off than on land: swimming, within `swim` m; wading, within `wade` m (in water `wadeD` m deep or more); by
+// (1 - d / reach)^2: at the full within a few metres, stunned out to about two thirds of the reach. On land it is
+// 4.5 m as it was (0.75 of the strike's 6 m event). Real lightning in a lake is dangerous out to tens of metres.
+export const WET_BOLT = { swim: 25, wade: 12, wadeD: 0.1, hurt: 0.6, stun: 0.12 };
 // the animals' ways: accel (how quickly it gets up to speed, 1/s), rest (how often it lies down to rest, standing
 // about), startle (what it does when frightened: rear up, spring away, or toss its head and go), alert (how far off,
 // in times its shyness, it stops to stare at someone coming)
@@ -630,7 +635,7 @@ export class Folk {
     e.harm = what.harm > 0 ? what.harm : 0; e.fromPlayer = !!what.fromPlayer; e.hurt = what.hurt && what.hurt.length ? what.hurt : null;
     e.x0 = Number.isFinite(what.x0) ? what.x0 : what.x; e.z0 = Number.isFinite(what.z0) ? what.z0 : what.z;
     if (!(e.r < 1e7)) e.r = 0;
-    e.dx = 0; e.dz = 0; e.strike = false; e.bolt = false; e.weather = false; e.rain = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
+    e.dx = 0; e.dz = 0; e.strike = false; e.bolt = false; e.wet = false; e.weather = false; e.rain = false; e.inside = false; e.why = e.kind === 'sword' ? 'sword' : 'act';
     return this._react(e);
   }
   // What every creature makes of a happening (the door's, and each of this frame's from the powers)
@@ -651,6 +656,15 @@ export class Folk {
       const dd = hyp(qx - c.x, qz - c.z);
       // (a bolt hurts whoever it falls on, whether they see it coming or not: within 4.5 m, the giant's further)
       if (e.strike && dd < 0.75 * e.r && c.slow >= 0.05) { this._hurt(c, 0.6, true); if (rnd() < 0.6) { if (c.heat < 0.5) c.burnBlamed = this._blamesFire(c); c.heat = 1; } this._knock(c, 0); }
+      // (into water: whoever is in it is struck from much further off, see WET_BOLT)
+      else if (e.strike && e.wet && c.slow >= 0.05 && !c.air && (c.swim || c.depth >= WET_BOLT.wadeD)) {
+        const reach = c.swim ? WET_BOLT.swim : WET_BOLT.wade;
+        if (dd < reach) {
+          const k = (1 - dd / reach) * (1 - dd / reach);
+          this._hurt(c, WET_BOLT.hurt * k, true);
+          if (k > WET_BOLT.stun) { this._knock(c, 0); c.zap = Math.max(c.zap, Math.min(1, 0.4 + k)); }
+        }
+      }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
       // (one of the city's crowd: an aimed thing at hand wakes it, and it answers as a villager from here on, if
       // there is room among the awake; else, and under weather, it only hurries on its way)
@@ -721,7 +735,7 @@ export class Folk {
     if (this._nEv >= this._evs.length) return null;
     const e = this._evs[this._nEv++];
     e.x = e.x0 = x; e.z = e.z0 = z; e.r = r; e.kind = kind; e.s = s; e.harm = harm;
-    e.fromPlayer = false; e.strike = false; e.bolt = false; e.weather = false; e.rain = false; e.inside = false; e.hurt = null; e.dx = 0; e.dz = 0; e.why = 'cast';
+    e.fromPlayer = false; e.strike = false; e.bolt = false; e.wet = false; e.weather = false; e.rain = false; e.inside = false; e.hurt = null; e.dx = 0; e.dz = 0; e.why = 'cast';
     return e;
   }
   _boltAt(b, x, z) { for (let j = 0; j < 8; j++) { const o = j * 12; if (b[o + 3] === 6 && b[o + 6] > 0 && Math.abs(b[o] - x) < 0.5 && Math.abs(b[o + 1] - z) < 0.5) return true; } return false; }
@@ -742,7 +756,7 @@ export class Folk {
       if (e && kind === 7) { e.weather = true; e.rain = true; }
       if (e && dir) { const l = hyp(b[o + 4], b[o + 5]); e.dx = b[o + 4] / l; e.dz = b[o + 5] / l; }
     }
-    const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, th[i].hit ? th[i].hit / 0.75 : 6, 6, 1, 1); if (e) { e.strike = true; e.bolt = true; } }
+    const th = powers.thunder; for (let i = 0; i < th.length; i++) { const e = this._ev(th[i].x, th[i].z, th[i].hit ? th[i].hit / 0.75 : 6, 6, 1, 1); if (e) { e.strike = true; e.bolt = true; e.wet = !!th[i].wet; } }
     const fg = powers.fogs; for (let i = 0; i < fg.length / 4; i++) if (fg[i * 4 + 3] > 0) { const e = this._ev(fg[i * 4], fg[i * 4 + 1], fg[i * 4 + 2], 'mist', fg[i * 4 + 3], 0); if (e) e.inside = true; }
     const pt = powers.portals; if (pt[3] > 0) { this._ev(pt[0], pt[1], pt[2] + 5, 'portal', 1, 0); if (pt[7] > 0) this._ev(pt[4], pt[5], pt[2] + 5, 'portal', 1, 0); }
     const hole = powers.hole;
@@ -944,7 +958,7 @@ export class Folk {
     const c = { kind, K, x, y, z, vx: 0, vy: 0, vz: 0, yaw: rnd() * 6.283, phase: rnd() * 6.283, speed: 0, seed: rnd(), scale: kind === CHILD ? 0.65 : 0.9 + rnd() * 0.22,
       village: o.village || null, herd: o.herd || null, stock: !!o.stock, brave: !!o.brave,
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
-      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
+      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, depth: 0, swim: false, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
       qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
@@ -1071,6 +1085,7 @@ export class Folk {
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
     if (a >= 0) {
       depth = d[a + 1]; ice = d[a + 2]; fire = d[a + 3]; temp = d[a + 4]; wx = d[a + 6]; wz = d[a + 7]; g = d[a + 8]; px = d[a + 9]; py = d[a + 10]; pz = d[a + 11];
+      c.depth = depth;       // (the water it stands in: a bolt into the water reaches a wader, WET_BOLT)
       flat = d[a + 13]; fx = d[a + 14]; fz = d[a + 15]; sx = d[a + 16]; sz = d[a + 17]; snow = d[a + 18];
       // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
       c.fix += ((d[a] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;

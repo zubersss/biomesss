@@ -544,5 +544,23 @@ const OX = 1300, OZ = 1500;
   check('... once it has gone, they get up', a.state !== 'down' && a.hp === hp0, [a.state, a.hp]);
 }
 
+{
+  // a bolt into water (round 2, folk.js WET_BOLT): the water carries it to whoever swims or wades in it, far beyond the
+  // 4.5 m a bolt on land reaches; one on dry land as far off is not touched
+  const { WET_BOLT } = await import('../../src/game/folk.js');
+  const w = world(), { F, P } = w;
+  w.stand(OX - 80, OZ);
+  const swimmer = w.put(VILLAGER, OX + 15, OZ, 0, { free: true }), dry = w.put(VILLAGER, OX - 15, OZ, 0, { free: true }), far = w.put(VILLAGER, OX, OZ + 30, 0, { free: true });
+  const wet = () => { swimmer.swim = true; far.swim = true; };
+  P.thunder.push({ x: OX, z: OZ, power: 1, wet: true }); w.run(0.3, wet);
+  check('a bolt into water: a swimmer 15 m off is struck (down, hurt); a person on dry land 15 m off is not; a swimmer ' + (WET_BOLT.swim + 5) + ' m off is not',
+    swimmer.state === 'down' && swimmer.hp < 1 && dry.state !== 'down' && dry.hp === 1 && far.state !== 'down' && far.hp === 1,
+    { swimmer: [swimmer.state, swimmer.hp], dry: [dry.state, dry.hp], far: [far.state, far.hp] });
+  const w2 = world();
+  const sw2 = w2.put(VILLAGER, OX + 15, OZ, 0, { free: true });
+  w2.P.thunder.push({ x: OX, z: OZ, power: 1 }); w2.run(0.3, () => { sw2.swim = true; });
+  check('... a bolt on land as far from a swimmer does nothing to it', sw2.state !== 'down' && sw2.hp === 1, [sw2.state, sw2.hp]);
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);
