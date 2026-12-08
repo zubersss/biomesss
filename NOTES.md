@@ -4010,3 +4010,30 @@ the future and past look ... just make it speed or reverse things".
   refuses the first form of the Sword's cut lines and builds the second (`cuts.js`, the chain of plainer forms), which
   draws the same lines. A form that builds is no longer shown to the player (`engine.gpuQuiet`, the console only); a
   part left out still is.
+
+## Round 1 of 5: clouds steady and natural, storms dark and raining (2026-12-08, the owner on build 950; build 952)
+The owner's whole message is quoted in notes/clouds-natural.md; three teams worked it, each wrote its own note:
+- notes/clouds-steady.md: the clouds changed shape as he flew round them because his own body's push (F_BODY, build
+  949) took every cloud within 30 m and half its radius of his track at any height, shoved it at 0.6 x his speed with
+  no limit, split it and shed puffs, and set the whole 6 km box relaxing to its seeds for the flight plus 3 s. Now only
+  a cloud he is really in, gently (capped at 40 m/s), once split at most, no puffs, gliding home over 15 s; the fast
+  follow only round the clouds that move (CP.qk, two circles). The carve no longer depends on the march's step length
+  (one cloud was carved 0.43 deep at one heading and 0.15 at another), and thin cloud is no longer holed (CARVE_CAP).
+- notes/clouds-natural.md: bases 100 m over the land counted half way to its crests, and no cloud under 80 m over the
+  ground right under it unless a power pulls it down (530 of 1117 cloudy columns were under 80 m, the lowest 12 m;
+  now none, the lowest 86 m); heat boils a heap up and out on its own base (was a spire lifted 110 m); whole-map rain
+  soaks the seeds into heavier, taller heaps and no longer fills the box with one slab up to 1.4 km (CLOUD_BODY took
+  ALL the box's cloud above the base since it was written: the square slab); storms dark slate with sunlit flanks,
+  and a grey-teal green deep in a big storm the rain has fed (engine fx.green, R.look).
+- notes/storms-rain-gather.md: storms and rain clouds (clouds the Water soaked) rain out of their bases and strike out
+  of the cloud, with flashes inside it between strikes; the Gather makes a dark raining, striking storm first and only
+  holding on makes the ball (brew 5 s, squeeze after); its pull reaches the ring plus at most 200 m; the Water draws
+  clouds together only where it falls; far land under whole-map rain darkens naturally instead of turning to a mirror
+  with stripes (painted.js farK); far bolts keep a pixel floor so they show from afar.
+- Reviews fixed: the floor came down round any cloud a power touched (now only one pulled down); a rewound cloud's
+  home did not follow fast; the new timers ran away under rewound time; a null cloud base read as 0 (flashes on the
+  ground); flashes outside the storm; plants shoved by flashes; the giant bolt's far core drawn as glow.
+- Left for later rounds (SCRATCH r2/round1.md lists them): close-up shapes still rather flat-sided; dark specks at
+  some edges; the Gather's young thunderhead drawn pale at clouds=3; the rain call's own cloud from 350 m (sim.js) can
+  float over a young thunderhead; a little box cloud under 80 m after whole-map rain; the older body relaxations under
+  a wide rewind; flashes make no rumble.
