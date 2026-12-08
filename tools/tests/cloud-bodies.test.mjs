@@ -351,5 +351,20 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   const lag = body(s2.sd, 0).x - b0.x;
   ok(lag < -5, 'stopped: it falls behind the drifting sky, standing over the land (' + lag.toFixed(1) + ' m against the frame)');
 }
+{
+  // the Water's rain over the whole map soaks the weather's clouds (cloudseeds.js SOAK; the owner on build 950: "when I
+  // fill the clouds with rain and fly high above it the whole sky is a square of cloud make it natural cloud shapes"):
+  // taller, heavier heaps, a few more of them, not every seed stacked into one ceiling as a storm does; a rain over a
+  // circle soaks only the clouds over it; the soaking fades after the rain
+  const stats = sd => { let n = 0, h = 0, s = 0; for (let q = 0; q < SEED_COUNT; q++) { const o = q * SEED_FLOATS, w = sd.data[o + 4]; if (w > 0.05) { n++; h += sd.data[o + 3]; s += w; } } return { n, h: h / Math.max(n, 1), s: s / Math.max(n, 1) }; };
+  const rainOver = (x, z, r, s) => { const L = new Float32Array(4 * 12), o = 36; L[o] = x; L[o + 1] = z; L[o + 2] = r; L[o + 3] = s; L[o + 9] = r >= 5e4 ? 1 : 0; L[o + 11] = 1; return L; };
+  const { sd } = make(), a = stats(sd);
+  sd.setStorms(rainOver(0, 0, 1e5, 0.8)); sd.all(); const b = stats(sd);
+  ok(b.h > 1.6 * a.h && b.h < 480 && b.s > 1.3 * a.s && b.n > a.n && b.n < 1.25 * a.n, 'rain over the whole map: heaps taller (' + a.h.toFixed(0) + ' to ' + b.h.toFixed(0) + ' m, under 480) and heavier (' + a.s.toFixed(2) + ' to ' + b.s.toFixed(2) + '), a few more of them (' + a.n + ' to ' + b.n + ')');
+  const c = make().sd, c0 = Array.from(c.data); c.setStorms(rainOver(5000, 5000, 600, 1)); c.all();
+  let inside = 0, outside = 0;
+  for (let q = 0; q < SEED_COUNT; q++) { const o = q * SEED_FLOATS; if (c.data[o + 3] === c0[o + 3]) continue; const d = Math.hypot(c.data[o] - 5000, c.data[o + 1] - 5000); if (d < 600 + 250 + SEED_CELL) inside++; else outside++; }
+  ok(inside > 10 && outside === 0, 'rain over a circle 600 m wide soaks only the clouds over it (' + inside + ' changed in it, ' + outside + ' outside)');
+}
 console.log(fails ? fails + ' FAILED' : 'all passed');
 process.exit(fails ? 1 : 0);

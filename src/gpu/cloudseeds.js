@@ -50,7 +50,7 @@ const MARK_TAU = 240, REGION_T = 900, REGION_L = 4, BREAK_T = 1200;
 // `tall` more of their height (no taller than `top` m), `heavy` more of their weight (heavy, dark grey) and their
 // bases `low` m lower: heaps and towers with gaps between them, near and far alike, staying soaked for minutes after
 // the rain stops (`tau` s to a third). Full within the rain's radius, none `edge` m past it.
-const SOAK = { more: 0.2, wide: 0.35, most: 0.8, tall: 1.2, top: 480, heavy: 0.6, low: 5, tau: 240, edge: 250 };
+const SOAK = { more: 0.12, wide: 0.25, most: 0.8, tall: 1.2, top: 480, heavy: 0.6, low: 5, tau: 240, edge: 250 };
 // How many seeds are worked out afresh each step of the simulation (all of them in SEED_COUNT / ROUND steps).
 const ROUND = 128;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
