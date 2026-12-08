@@ -20,9 +20,10 @@
 //   6 flat     its shape: 0 a heap (a dome over a flat base) .. 1 a deck (flat-topped, the same thickness to its rim)
 //   7 lump     a number 0..1 of its own, for whatever draws it to make it unlike its neighbours
 // Storms (`storms`, STORM_FLOATS numbers each, up to STORM_MAX): 0 x, 1 z (WORLD metres, not drifting), 2 the radius of
-// its cloud (m), 3 how strong 0..1 (0: none), 4..7 spare: made by setStorms from the storm power's list
-// (engine.skyFx.storms, notes/storm.md "Interface for the clouds"). A storm gathers the seeds under it, stacks them and
-// makes them heavy (in the list above).
+// its cloud (m), 3 how strong 0..1 (0: none), 4 1 if it is the Water's rain (or a freeze's snow), not a storm, 5..7
+// spare: made by setStorms from the storm power's list (engine.skyFx.storms, notes/storm.md "Interface for the
+// clouds"). A storm gathers the seeds under it, stacks them and makes them heavy (in the list above); rain soaks
+// them (SOAK).
 // Everything follows the weather's clock and the powers alone: the same play gives the same sky.
 // (96 cells of 224 m since 2026-12-06, the owner on build 885: "the clouds are too large and massive": small clouds
 // need more of them, 9216 for the 1024 there were at 32 cells of 672 m; nothing dearer on the GPU, whose seed map
@@ -39,6 +40,17 @@ const LIST_FLOATS = 12;
 // How long a mark of the powers on a seed lasts (s: down to a third after this long), and how fast the sky's own
 // weather systems change (s per step of the slow noise).
 const MARK_TAU = 240, REGION_T = 900, REGION_L = 4, BREAK_T = 1200;
+// Rain the Water calls over a wide area (the storm list's slot with its rain flag, o + 11) soaks the clouds under it
+// (the owner on build 950: "when I fill the clouds with rain and fly high above it the whole sky is a square of cloud
+// make it natural cloud shapes"; and "where the water touches the clouds should be much more denser"). Until then it
+// counted as a storm (every seed stacked into one flat ceiling 820 m deep while it fell, the far sky's too, and the
+// near volume filled from its base to 840 m by the rain's mark for five minutes: a slab with a square edge). Now each
+// seed under it takes up water: wetter, `on` of the cells' clouds stand at least (a few more where the weather had
+// none: `more` of the cells besides its own share), `wide` more of their radius (no wider than `most` of a cell),
+// `tall` more of their height (no taller than `top` m), `heavy` more of their weight (heavy, dark grey) and their
+// bases `low` m lower: heaps and towers with gaps between them, near and far alike, staying soaked for minutes after
+// the rain stops (`tau` s to a third). Full within the rain's radius, none `edge` m past it.
+const SOAK = { more: 0.2, wide: 0.35, most: 0.8, tall: 1.2, top: 480, heavy: 0.6, low: 5, tau: 240, edge: 250 };
 // How many seeds are worked out afresh each step of the simulation (all of them in SEED_COUNT / ROUND steps).
 const ROUND = 128;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
@@ -67,6 +79,7 @@ export class CloudSeeds {
     this.clock = place.clock0 || 0;
     this.burn = new Float32Array(SEED_COUNT);    // the powers' marks: how much of each seed is burnt or cleared away 0..1
     this.gather = new Float32Array(SEED_COUNT);  // and how much cloud has been gathered on it 0..1
+    this.wet = new Float32Array(SEED_COUNT);     // how soaked it is by the Water's rain 0..1 (SOAK)
     this.marked = 0;                             // seeds that hold a mark (a count kept as they are worked out)
     this._at = new Float32Array(SEED_COUNT);     // when each seed's marks were last faded (the sky's clock)
     this._next = 0;
@@ -207,16 +220,23 @@ export class CloudSeeds {
     const cx = (i + 0.5) * C, cz = (j + 0.5) * C, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
     let cov = clamp((P.cover === undefined ? 0.1 : P.cover) + env.cloudiness * (P.coverK || 0.8) + (reg - 0.5) * this.swing, 0, 1.2);
     let kind = clamp((P.type === undefined ? 0.5 : P.type) + 0.45 * env.squall + (kreg - 0.5) * 0.8, 0, 1);
-    // the storms: under one the sky clouds over, the seeds are drawn toward its middle, stacked and made heavy
-    let storm = 0, px = 0, pz = 0;
+    // the storms: under one the sky clouds over, the seeds are drawn toward its middle, stacked and made heavy; under
+    // the Water's rain they are soaked (SOAK)
+    let storm = 0, wetNow = 0, px = 0, pz = 0;
     const st = this.storms;
     for (let k = 0; k < STORM_MAX; k++) {
       const s = st[k * STORM_FLOATS + 3]; if (s <= 0.002) continue;
       let dx = st[k * STORM_FLOATS] - this.drift[0] - cx, dz = st[k * STORM_FLOATS + 1] - this.drift[1] - cz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD); dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const R = Math.max(st[k * STORM_FLOATS + 2], 1), f = s * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R));
+      const R = Math.max(st[k * STORM_FLOATS + 2], 1);
+      if (st[k * STORM_FLOATS + 4] > 0) { wetNow = Math.max(wetNow, s * (1 - ss(R, R + SOAK.edge, Math.hypot(dx, dz)))); continue; }
+      const f = s * (1 - ss(0.45, 1.25, Math.hypot(dx, dz) / R));
       if (f > storm) { storm = f; const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C); px = dx * pull; pz = dz * pull; }
     }
+    // (the seed's soaking: what the rain gives now, or what is left of what it took, fading)
+    const dtm = this.clock - this._at[q]; this._at[q] = this.clock;
+    let wet = Math.max(this.wet[q] * Math.exp(-dtm / SOAK.tau), wetNow); if (wet < 0.01) wet = 0;
+    this.wet[q] = wet;
     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
     // What stands in the cell. Nearly every cell holds a cloud, and each is one of three kinds, by its own number and
     // the weather over it: a low flat patch of deck (commoner where it is cloudier and the air is not building), a
@@ -229,7 +249,7 @@ export class CloudSeeds {
     const mass = Math.max(ss(-70, 70, edge), Math.min(1, storm * 2));
     const deck = ss(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick) * (1 - ss(0.5, 0.9, storm)) * mass;
     const towers = ss(0.55, 1.0, kind);
-    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
+    const on = Math.max(ss(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass) + SOAK.more * wet), Math.min(1, storm * 2));
     // (a deck's seeds stand nearer the middles of their cells and reach into each other: one sheet with a few holes)
     jx += (0.5 - jx) * 0.6 * deck; jz += (0.5 - jz) * 0.6 * deck;
     // (sizes far apart: small heaps, and big ones that reach into their neighbours, bigger in the cloudier systems;
@@ -254,10 +274,11 @@ export class CloudSeeds {
     // (and no wider than the seed map can draw whole: a column looks for its cloud in its own cell and the eight round it)
     r = Math.min(r, C * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
     h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
-    // (stacked by the storm: wide, as tall as the cloud volume holds, and heavy)
+    // (soaked by rain: wider and taller, a heap grown into a tower; stacked by the storm: wide, as tall as the cloud
+    // volume holds, and heavy)
+    if (wet > 0) { r = Math.max(r, Math.min(r * (1 + SOAK.wide * wet), C * SOAK.most)); h = Math.max(h, Math.min(h * (1 + SOAK.tall * wet), SOAK.top)); }
     r = r + (C * 0.95 - r) * Math.min(1, storm * 1.3); h = h + (820 - h) * Math.min(1, storm * 1.2);
     // the powers' marks, faded since they were last looked at
-    const dtm = this.clock - this._at[q]; this._at[q] = this.clock;
     let b = this.burn[q], g = this.gather[q];
     if (b > 0 || g > 0) {
       const keep = Math.exp(-dtm / MARK_TAU), lose = dtm / (4 * MARK_TAU);
@@ -270,7 +291,7 @@ export class CloudSeeds {
     r *= 0.6 + 0.4 * life; h *= 0.65 + 0.35 * life;
     s = (s + g * (1 - s)) * (1 - b);                       // gathered cloud stands where the weather had none; what is burnt goes
     if (g > 0) { h = Math.max(h, 260 + 420 * g); r = Math.max(r, C * (0.75 + 0.4 * g)); }
-    s *= 1 + storm;                                        // (heavy: over 1)
+    s *= (1 + storm) * (1 + SOAK.heavy * wet);              // (heavy: over 1)
     d[o] = (i + clamp(jx + px / C, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C, 0.02, 0.98)) * C;
     d[o + 2] = r; d[o + 3] = h; d[o + 4] = s;
     // (its own base against the layer's: a little lower in the cloudier systems and under a storm, each cloud's a few
@@ -292,7 +313,7 @@ export class CloudSeeds {
     // (with the layer's base 100 m over the land, CLOUD_BASE: each cloud's own base 90 to 110 m over its own land, a
     // storm's 5 m lower: 10 lower until build 950, when the layer stood at 70 m and a storm's base came down to 50 m;
     // the owner on 950: "make them be above 80 meters")
-    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 5 * storm + 12 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
+    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 5 * storm - SOAK.low * wet + 12 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
     if (this.freed[q]) d[o + 4] = 0;                       // (its cloud is off as a body: cloudbodies.js)
   }
 
@@ -358,8 +379,11 @@ export class CloudSeeds {
     const st = this.storms; st.fill(0);
     if (list) {
       for (let k = 0; k < STORM_MAX && (k + 1) * LIST_FLOATS <= list.length; k++) {
-        const o = k * LIST_FLOATS, s = list[o + 3], r = list[o + 2]; if (!(s > 0)) continue;
+        // (a slot as faint as the thunderhead's own rain, 0.01, is none: game/cloudpush.js)
+        const o = k * LIST_FLOATS, s = list[o + 3], r = list[o + 2]; if (!(s > 0.02)) continue;
         st[k * STORM_FLOATS] = list[o]; st[k * STORM_FLOATS + 1] = list[o + 1];
+        // (the Water's rain, or a freeze's snow, its flag o + 11: it soaks the clouds over its own circle, SOAK)
+        if (list[o + 11] > 0) { st[k * STORM_FLOATS + 2] = r >= 5e4 ? 1e5 : r; st[k * STORM_FLOATS + 3] = Math.min(s, 1); st[k * STORM_FLOATS + 4] = 1; continue; }
         st[k * STORM_FLOATS + 2] = r >= 5e4 ? 1e5 : 1000 + 1.6 * r; st[k * STORM_FLOATS + 3] = s * (0.5 + 0.5 * ss(4, 300, r));
       }
     } else if (tower && tower[3] > 0) { st[0] = tower[0]; st[1] = tower[1]; st[2] = tower[2]; st[3] = tower[3]; }
@@ -397,5 +421,5 @@ export class CloudSeeds {
   }
 
   // The menu's Reset: the powers' marks and the storms go; the weather is as its clock has it.
-  reset() { if (this.bodies) this.bodies.reset(); this.freed.fill(0); this.burn.fill(0); this.gather.fill(0); this.marked = 0; this.storms.fill(0); this.all(); }
+  reset() { if (this.bodies) this.bodies.reset(); this.freed.fill(0); this.burn.fill(0); this.gather.fill(0); this.wet.fill(0); this.marked = 0; this.storms.fill(0); this.all(); }
 }

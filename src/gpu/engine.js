@@ -1050,7 +1050,13 @@ export class Engine {
       }
       // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
       // beyond 50 m it is rain from the sky (kind 7), and the cloud gathers the same way
-      else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
+      // (not the rain from the sky, kind 7: its mark, 1.6 times as wide as the rain and 7.5 km for the whole map's,
+      // filled every cell under it from the base to 840 m for five minutes, and the far sky, drawn from the seeds
+      // alone, had none of it: one grey slab ending in a straight square edge 2.6 to 3 km out (the owner on build
+      // 950: "when I fill the clouds with rain and fly high above it the whole sky is a square of cloud make it
+      // natural cloud shapes"). It soaks the weather's own clouds instead, over its own circle, near and far alike
+      // (cloudseeds.js SOAK): heavier, wider, taller heaps with gaps between them.)
+      else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
       // a wide freeze seeds the cloud over it with ice, which falls out of it: a hole, slowly (the brush's mode is
       // how much of the power is used)
       else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(r), 0.15 * Math.min(1, md), 0, 0);

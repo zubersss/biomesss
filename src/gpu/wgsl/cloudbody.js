@@ -441,7 +441,9 @@ fn lumpAt(q : vec3f) -> vec2f {
   // grows inside a seed (fast), fades outside it (slower; faster where the air is dry); rewound time heals
   let heal = 1.0 + 6.0 * tm.y;
   let adt = abs(dt);
-  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  // (heavy cloud, a storm's or one the rain has soaked (cloudseeds.js SOAK), fills in within some seconds: the rain's
+  // own mark did, and the soaked seeds took 18 s, too slow to see the water take hold where the owner pours it)
+  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 5.0, smoothstep(1.0, 1.4, t))), t > f);
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
