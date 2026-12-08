@@ -422,6 +422,17 @@ fn fogAt(q : vec2f) -> f32 {
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
 fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt()); }
+// How much faster a fire's heat crosses to a neighbour with the wind blowing along m/s from the burning cell toward
+// it (below nought: against the wind), in a wind of u m/s. Straight down the wind (1 + 0.07 u)^2, at most 6 times,
+// falling off as the eighth power of the cosine away from it (so a corner, at 45 degrees, gets a sixteenth of the
+// extra: the fire runs out as a long tongue, not a fat blob); against the wind 1 / (1 + 0.1 u cos) (the back of a
+// wind-driven grass fire only creeps). The ground stage's fire spread, round 2. (A CPU copy of the rule, 12 s from a
+// small fire: at 22 m/s 45 m ahead, 3 behind, 6 to each side, 4 times as long as wide; at 16 m/s 2.2 times.)
+fn fireWind(along : f32, u : f32) -> f32 {
+  if (along < 0.0) { return 1.0 / (1.0 - 0.1 * along); }
+  let k = 1.0 + 0.07 * u; let c = along / max(u, 0.1); let c2 = c * c; let c4 = c2 * c2;
+  return 1.0 + (min(k * k, 6.0) - 1.0) * c4 * c4;
+}
 // Water that soaks into the ground this step (m).
 fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
   let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
@@ -1298,15 +1309,27 @@ fn groundCell(id : vec3u) -> u32 {
     lap += sn[i].y - T;
     let toMe = -E[i];
     let hn = hN4[i];
-    let climb = max((h0 - hn) / cell, 0.0);
-    heatIn += sn[i].w * (140.0 + 16.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
+    // (round 2: a real grass fire in a strong wind is a long narrow tongue, 3 to 8 times as long as it is wide, and
+    // its back only creeps; up a slope it runs about twice as fast for every ten degrees. Until then this was
+    // 140 + 16 x the wind down the line + 160 x the climb: at 22 m/s the head ran only 3.5 times the calm rate, the
+    // back as fast as in a calm (a fat blob, 2.1 long to 1 wide on the rig), and a 20 degree slope gave x1.4.
+    // Now: downwind up to 6 times, against the wind a third at 22 m/s (fireWind); uphill 2^(5.7 x rise per metre),
+    // x2 at 10 degrees and at most 8; downhill 2^(-2.9 x fall), never under a third.
+    // The base went from 140 to 125 so that the calm spread stays about as it was.)
+    let wf = fireWind(dot(toMe, wnd.xy), u);
+    let dh = (h0 - hn) / cell;
+    let slopeF = clamp(exp2(select(2.9, 5.7, dh > 0.0) * dh), 0.33, 8.0);
+    heatIn += sn[i].w * 125.0 * wf * slopeF;
   }
   // (fuel and damp differ from spot to spot, so a front runs on ragged, not as a diamond with straight edges; and
-  // beside a front the corners catch too)
-  heatIn *= 0.6 + 0.8 * hash21(vec2f(p) * 0.618 + 17.0);
+  // beside a front the corners catch too. The spread of it was 0.6..1.4 until round 2: narrowed to 0.75..1.25 so
+  // that the wind's and the slope's shape reads through it)
+  heatIn *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);
+  // (the corners as the sides: down the wind more, against it less, else a fire's back went on creeping through them)
   if (T > Tamb + 15.0) {
-    heatIn += 45.0 * (textureLoad(tS, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).w + textureLoad(tS, clamp(p + vec2i(1, -1), vec2i(0), m), 0).w
-                    + textureLoad(tS, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).w + textureLoad(tS, clamp(p + vec2i(1, 1), vec2i(0), m), 0).w);
+    let wd = wnd.xy * 0.7071;
+    heatIn += 45.0 * (textureLoad(tS, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).w * fireWind(wd.x + wd.y, u) + textureLoad(tS, clamp(p + vec2i(1, -1), vec2i(0), m), 0).w * fireWind(wd.y - wd.x, u)
+                    + textureLoad(tS, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).w * fireWind(wd.x - wd.y, u) + textureLoad(tS, clamp(p + vec2i(1, 1), vec2i(0), m), 0).w * fireWind(-wd.x - wd.y, u));
   }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / (950.0 + 280.0 * min(fan, 1.25)), 0.0, 1.0);
