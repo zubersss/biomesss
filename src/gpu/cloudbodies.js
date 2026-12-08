@@ -66,9 +66,48 @@ export const CHARGE = { take: 4, keep: 90 };
 // Water poured into clouds swells them, grey and heavy (full in `take` s; kept `keep` s after); ice freezes them into
 // flat still sheets (full in `take` s; kept `keep` s after); each lets go over `fade` s.
 export const WET = { take: 3, keep: 60, fade: 20 }, ICE = { take: 2.5, keep: 60, fade: 20 };
+// The player's own body flying through a cloud (F_BODY; the owner on build 946: the clouds should react "through
+// touch"). On build 950 the owner: "they dont keep a consistent shape whenever im flying around them they change shape
+// by themselves not the natural changing of clouds keep that always this just changes rapidly like a glitch". Until
+// then every cloud whose middle stood within 30 m and half its radius of the flight's track, at ANY height from 35 to
+// 280 m over the ground, was taken and shoved aside at 0.6 times the flying speed with no limit (150 to 400 m/s in fast
+// flight: a cloud flung 150 to 380 m), dragged along at 0.3 times it, split, and shed puffs (a CPU run of build 950's
+// own code: a cloud 142 m wide, flown through at 40 m/s, moved 145 m and came apart into 3 halves and 8 puffs; on the
+// rig, flying 35 m OVER a cloud's top changed a fifth of it in 2 s). Now only a cloud the flyer is really in: at its
+// height (from `below` m under its base to `above` m over its top) and within its width at that height; shoved by
+// `side` and dragged by `drag` times the flying speed, that speed counted to `most` m/s at most and less for a big
+// cloud (a cloud `big` m wide and wider takes it at big / its radius, down to `least` of it); split in two only flown
+// straight through its middle (faster than `split` m/s), once, the halves parting at `push` m/s (the wind's tear
+// throws them apart at TEAR.push); and no puffs (they come from the winds).
+export const FLYER = { below: 20, above: 25, most: 40, side: 0.35, drag: 0.15, big: 125, least: 0.4, split: 22, push: 8 };
+// Heat under a cloud (F_HEAT) boils it up (the owner on build 950: "when I raise a cloud with heat it should still form
+// a natural cloud shape not a direct line going up"). Until then it lifted the cloud's base 110 m and drew it 1.84
+// times as tall and 0.825 times as narrow (with `tall`, as a whirl's rope): a heap 300 m tall and 150 m in radius stood
+// as a spire 550 m tall and 175 m wide over its neighbours, and the volume carried cloud on up the fire's updraft over
+// its top into a pole (CLOUD_BODY). Now it grows as a cumulus does over a fire: its base where it was (`lift` m at the
+// most), `wide` and `tall` more of its radius and height at full heat (`most`: the share a full heat gives), never
+// taller than `top` m unless it was already, growing over `grow` s (tau) and settling back over `fall` s once the heat
+// is gone.
+export const BOIL = { lift: 20, most: 0.7, wide: 0.3, tall: 1.1, top: 560, grow: 3, fall: 20 };
 // How long a body left alone coasts (s to a third of its speed), how long it then stands before it thins out (s),
 // how long the thinning takes (s), and how long the cloud volume goes on following fast after the last motion (s).
 const COAST = 2.2, STAND = 75, THIN = 9, QUICK = 3;
+// Where the volume follows fast: round each body that moved in the last QUICK seconds, `margin` m past its radius
+// and `ahead` seconds of its speed, gathered into at most two circles (HOT; their middles in the drifting frame, m),
+// none wider than `most` m. Until build 950 it followed fast EVERYWHERE while any body moved: a power on one cloud,
+// or the flyer touching one, set every cloud of the 6 km box relaxing to its seed's smooth shape in 0.6 s instead of
+// 18 to 70 s (the investigator "stable" on build 950: an untouched cloud 2.5 km from the one moving changed a twentieth
+// of its cells in half a second), the clouds "changing shape by themselves". A circle round a cloud a power pulls DOWN
+// (the Gather, a tornado's rope, a Slam, a Crush, a black hole drawing it lower: its height under its own level, or
+// held there) also lets the clouds there come down under the floor (FLOOR_PULLED, wgsl/cloudbody.js: "unless I pull
+// the clouds down"); one round a cloud the wind, heat or the flyer moves does not (hotP). (Until the review of this
+// round every power's circle let the floor down: heat boiling a heap up let the clouds round it sink to 61 m over the
+// dunes on the rig, and its underside dropped over their crests and rose again as the circle came and went.)
+export const HOT = { margin: 150, ahead: 3, most: 5000 };
+// A cloud only the flyer has moved (FLYER) drifts back to the cell it left once it stands still, over `glide` s (tau),
+// and is the grid's own cloud again within `home` m of it: it does not stand 75 s and thin out, leaving its cell empty
+// for minutes, as a cloud the powers have moved does.
+const GLIDE = { tau: 15, home: 6 };
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const mod = (a, m) => a - Math.floor(a / m) * m;
@@ -90,6 +129,16 @@ export function reachOf(F, o) {
 }
 // How far down its way a stream carries what it has taken hold of, m (no further than a few times its own width).
 const streamLen = (k, r) => Math.min(250 + 550 * Math.min(k, 1), 3 * r + 60);
+// How far from a cloud's middle the flyer takes hold of it (FLYER), m, at the flyer's height y over the layer's base
+// (NaN: not known, as in the tests: every height), the cloud's base b (against the layer's), height h and radius r;
+// rc the flyer's own reach (BODY_CLOUD.r), k the share of the radius (0.5 to take it, 0.6 to push it). 0: the flyer
+// is under or over it. The cloud is a dome (the seed map's): its width at a height falls as a circle's does.
+export function flyReach(y, b, h, r, rc, k) {
+  if (!(y === y)) return rc + k * r;
+  const u = (y - b) / Math.max(h, 1);
+  if (y < b - FLYER.below || y > b + h + FLYER.above) return 0;
+  return rc + k * r * Math.sqrt(Math.max(0, 1 - Math.min(Math.max(u, 0), 1) ** 2));
+}
 
 export class CloudBodies {
   constructor(seeds) {
@@ -102,16 +151,22 @@ export class CloudBodies {
     this.r0 = f(); this.h0 = f(); this.s0 = f(); this.b0 = f();     // as it was when it was taken off its cell
     this.rest = f(); this.out = f();  // seconds standing still; how far thinned out, 0..1
     this.tall = f();                  // how far drawn out upward or downward (a rope, a spout), 0..1
+    this.boil = f();                  // how far heat under it has boiled it up into a tower (BOIL), 0..1
     this.fw = f(); this.shed = f();   // how firmly a force holds it this step 0..1; the wisps it sheds a second (cloudwisps.js)
     this.ch = f(); this.chT = f();    // its charge (a storm cloud: CHARGE) 0..1; seconds since it was last charged
     this.torn = f();                  // seconds since the wind last tore it (TEAR)
     this.wet = f(); this.wetT = f(); this.ice = f(); this.iceT = f(); this.fl0 = f();
+    this.onlyF = new Uint8Array(N);   // 1 while only the flyer has moved it (FLYER, GLIDE)
+    this.splitF = new Uint8Array(N);  // 1 once the flyer has split it (or it is a half of one the flyer split): not again
+    this.hot = new Float32Array(8);   // the two circles where the volume follows fast: x, z (drifting frame), radius (m), seconds left (HOT)
+    this.hotP = new Float32Array(2);  // and the seconds each still holds a cloud a power pulls down: there the clouds' floor comes down (HOT)
     this.life = f(); this.shedT = f(); this.isP = new Uint8Array(N);   // a puff's seconds left (0: a whole cloud); seconds since a cloud last shed one   // swollen with water, frozen 0..1; seconds since; its own flatness
     this.formed = [];                 // the thunderhead squeezed into a ball of water this step: { x, z (WORLD m), n } (game/cloudpush.js empties it)
     this.ballHeld = false;            // a ball of water is held at the Gather's point (game/cloudpush.js): what it brings in swells that
     this.fed = 0;                     // clouds brought in to it since game/cloudpush.js last looked (a fair cloud is 1)
     this.quick = 0;                   // seconds the volume is still to follow fast
     this.driftV = null;               // the sky's drift, m/s (the engine's: bent time moves a body against it)
+    this.flyY = NaN;                  // the flyer's height over the layer's base, m (the engine's; NaN: not known)
     this.moved = false;               // any body's numbers changed this step (the engine sends them)
     // the thunderhead: on, its slot, how many clouds it holds (a fair cloud is 1), where (drifting frame), whether
     // the Gather still holds it, the seconds it has left once let go and how long that was at the start
@@ -121,7 +176,7 @@ export class CloudBodies {
   reset() {
     const sd = this.seeds;
     for (let k = 0; k < this.n; k++) if (this.home[k] >= 0) sd.freed[this.home[k]] = 0;
-    sd.data.fill(0, SEED_COUNT * SEED_FLOATS); this.n = 0; sd.nFree = 0; this.quick = 0; this.moved = true;
+    sd.data.fill(0, SEED_COUNT * SEED_FLOATS); this.n = 0; sd.nFree = 0; this.quick = 0; this.moved = true; this.hot.fill(0); this.hotP.fill(0);
     const H = this.head; H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; this.formed.length = 0; this.fed = 0;
   }
 
@@ -132,7 +187,7 @@ export class CloudBodies {
     if (this.n >= FREE_MAX) { this._makeRoom(); return -1; }
     const k = this.n++, f = (SEED_COUNT + k) * SEED_FLOATS;
     for (let i = 0; i < SEED_FLOATS; i++) d[f + i] = d[o + i];
-    this.home[k] = q; this.vx[k] = 0; this.vz[k] = 0; this.y[k] = 0; this.tall[k] = 0; this.fw[k] = 0; this.shed[k] = 0; this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = d[o + 6]; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0;
+    this.home[k] = q; this.vx[k] = 0; this.vz[k] = 0; this.y[k] = 0; this.tall[k] = 0; this.boil[k] = 0; this.fw[k] = 0; this.shed[k] = 0; this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = d[o + 6]; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0; this.onlyF[k] = 0; this.splitF[k] = 0;
     this.r0[k] = d[o + 2]; this.h0[k] = d[o + 3]; this.s0[k] = Math.min(d[o + 4], 1); this.b0[k] = d[o + 5]; this.rest[k] = 0; this.out[k] = 0;
     sd.freed[q] = k + 1; d[o + 4] = 0; sd.touch(q); sd.nFree = this.n; this.moved = true;
     return k;
@@ -145,16 +200,18 @@ export class CloudBodies {
   }
   // A body goes: the cell it left stands empty for some minutes (as a burnt one does), then the weather's own cloud
   // grows there. The last body takes its slot.
-  _remove(k) {
-    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head;
+  _remove(k, heat = true) {
+    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
+    // (the volume follows fast where it was: its cloud goes)
+    if (heat) this._heat(d[f0], d[f0 + 1], d[f0 + 2] + HOT.margin, this.y[k] < -2);
     if (q >= 0) { sd.freed[q] = 0; sd.emptied(q); }
     if (H.k === k) { H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; }
     if (k !== last) {
       const a = (SEED_COUNT + k) * SEED_FLOATS, b = (SEED_COUNT + last) * SEED_FLOATS;
       for (let i = 0; i < SEED_FLOATS; i++) d[a + i] = d[b + i];
-      this.home[k] = this.home[last]; this.vx[k] = this.vx[last]; this.vz[k] = this.vz[last]; this.y[k] = this.y[last]; this.tall[k] = this.tall[last]; this.fw[k] = this.fw[last]; this.shed[k] = this.shed[last];
+      this.home[k] = this.home[last]; this.vx[k] = this.vx[last]; this.vz[k] = this.vz[last]; this.y[k] = this.y[last]; this.tall[k] = this.tall[last]; this.boil[k] = this.boil[last]; this.fw[k] = this.fw[last]; this.shed[k] = this.shed[last];
       this.ch[k] = this.ch[last]; this.chT[k] = this.chT[last]; this.torn[k] = this.torn[last];
-      this.wet[k] = this.wet[last]; this.wetT[k] = this.wetT[last]; this.ice[k] = this.ice[last]; this.iceT[k] = this.iceT[last]; this.fl0[k] = this.fl0[last]; this.life[k] = this.life[last]; this.shedT[k] = this.shedT[last]; this.isP[k] = this.isP[last];
+      this.wet[k] = this.wet[last]; this.wetT[k] = this.wetT[last]; this.ice[k] = this.ice[last]; this.iceT[k] = this.iceT[last]; this.fl0[k] = this.fl0[last]; this.life[k] = this.life[last]; this.shedT[k] = this.shedT[last]; this.isP[k] = this.isP[last]; this.onlyF[k] = this.onlyF[last]; this.splitF[k] = this.splitF[last];
       this.r0[k] = this.r0[last]; this.h0[k] = this.h0[last]; this.s0[k] = this.s0[last]; this.b0[k] = this.b0[last]; this.rest[k] = this.rest[last]; this.out[k] = this.out[last];
       if (this.home[k] >= 0) sd.freed[this.home[k]] = k + 1;
       if (H.k === last) H.k = k;
@@ -168,7 +225,10 @@ export class CloudBodies {
   step(dt, F, nF) {
     const sd = this.seeds, d = sd.data, G = SEED_GRID, C = SEED_CELL, H = this.head;
     this.moved = false;
-    if (!nF && !this.n) { this.quick = 0; return; }
+    // (the circles cool by the seconds that pass either way: under rewound time the step's are under 0, and they
+    // grew instead, holding the volume fast and the floor down for as long again once the rewind ended)
+    this._cool(Math.abs(dt));
+    if (!nF && !this.n) { this.quick = this._hotLeft(); return; }
     if (dt > 0.1) dt = 0.1;
     // ---- the clouds each force reaches leave the grid
     let gather = -1;
@@ -185,7 +245,9 @@ export class CloudBodies {
         if (sd.freed[q] || d[s + 4] < 0.3) continue;
         const bx = wrap(d[s] - fx), bz = wrap(d[s + 1] - fz);
         const t = L > 0 ? clamp(bx * F[o + 5] + bz * F[o + 6], 0, L) : 0;
-        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < rc + 0.5 * d[s + 2]) this.wake(q);
+        // (the flyer takes only a cloud it is in: at its height and inside its width there, FLYER)
+        const reach = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
+        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach) { const k = this.wake(q); if (k >= 0) this.onlyF[k] = kind === F_BODY ? 1 : 0; }
       }
     }
     // ---- the thunderhead: it stands at the Gather's point while that is held, and has a life of its own after
@@ -194,12 +256,12 @@ export class CloudBodies {
       if (H.on) { const a = 1 - Math.exp(-dt * 2); H.x = mod(H.x + wrap(gx - H.x) * a, SEED_PERIOD); H.z = mod(H.z + wrap(gz - H.z) * a, SEED_PERIOD); H.held = true; H.left = 0; }
     } else if (H.on && H.held) { H.held = false; H.T = H.left = clamp(25 + 3 * H.n, 30, 110); }
     // ---- each body: pushed, carried, coasting, standing, thinning
-    let any = false;
+    let any = false, glide = false;
     this._puffs = 0; for (let k = 0; k < this.n; k++) this._puffs += this.isP[k];
     for (let k = this.n - 1; k >= 0; k--) {
       if (k === H.k) continue;
       const f = (SEED_COUNT + k) * SEED_FLOATS, r0 = this.r0[k];
-      let x = d[f], z = d[f + 1], vx = this.vx[k], vz = this.vz[k], tx = 0, tz = 0, w = 0, yT = 0, yw = 0, tallT = 0, eat = 0, gone = false, chg = 0, tearG = 0, tux = 0, tuz = 0, wt = 0, ic = 0, tf = 1, back = false, cut = false, cux = 0, cuz = 0;
+      let x = d[f], z = d[f + 1], vx = this.vx[k], vz = this.vz[k], tx = 0, tz = 0, w = 0, wB = 0, yT = 0, yw = 0, tallT = 0, boilT = 0, eat = 0, gone = false, chg = 0, tearG = 0, tux = 0, tuz = 0, wt = 0, ic = 0, tf = 1, back = false, cut = false, cutB = false, cux = 0, cuz = 0;
       for (let i = 0; i < nF; i++) {
         const o = i * FORCE_FLOATS, kind = F[o], r = F[o + 3], kk = F[o + 4], rc = this._rc[i];
         const bx = wrap(x - this._fx[i]), bz = wrap(z - this._fz[i]), dist = Math.hypot(bx, bz), nx = dist > 1 ? bx / dist : 1, nz = dist > 1 ? bz / dist : 0;
@@ -259,19 +321,21 @@ export class CloudBodies {
           const g = 1 - ss(0.5, 1, dist / (rc + 0.5 * r0));
           if (g > 0) { tx += nx * 8 * kk * g + vx * g; tz += nz * 8 * kk * g + vz * g; w += g; yT += 240 * kk * g; yw += g; tallT = Math.max(tallT, 0.6 * kk * g); }
         } else if (kind === F_HEAT) {
-          // heat under it: the hot air rises through it, so it boils up, taller, drawn in a little at its foot (and the
-          // heat burns it through from below: its mark, gpu/engine.js _cloudEdits)
+          // heat under it: the hot air rises through it, so it boils up into a tower (BOIL), drawn in a little at its
+          // foot, its base hardly raised (and the heat burns it through from below: its mark, gpu/engine.js _cloudEdits)
           const g = 1 - ss(0.5, 1, dist / (rc + 0.5 * r0));
-          if (g > 0) { tx -= nx * 6 * kk * g; tz -= nz * 6 * kk * g; w += 0.5 * g; yT += 110 * kk * g; yw += g; tallT = Math.max(tallT, 0.7 * kk * g); }
+          if (g > 0) { tx -= nx * 6 * kk * g; tz -= nz * 6 * kk * g; w += 0.5 * g; yT += BOIL.lift * kk * g; yw += g; boilT = Math.max(boilT, BOIL.most * kk * g); }
         } else if (kind === F_BODY) {
-          // the player flying through it: shoved aside, off the line of flight, and dragged a little along it; fast and
-          // deep in, it splits in two along that line
+          // the player flying through it (only when in it: FLYER): shoved gently aside, off the line of flight, and
+          // dragged a little along it; fast and straight through its middle, it splits in two along that line
           const ux = F[o + 5], uz = F[o + 6], sp = F[o + 7], along = bx * ux + bz * uz, sx = bx - ux * along, sz = bz - uz * along, sd2 = Math.hypot(sx, sz);
-          const g = 1 - ss(0.4, 1, dist / (rc + 0.6 * r0));
+          const ins = flyReach(this.flyY, d[f + 5], d[f + 3], r0, rc, 0.6);
+          const g = ins > 0 ? 1 - ss(0.4, 1, dist / ins) : 0;
           if (g > 0) {
-            const px = sd2 > 1 ? sx / sd2 : -uz, pz = sd2 > 1 ? sz / sd2 : ux, V = 0.6 * sp;
-            tx += (px * V + ux * 0.3 * sp) * g; tz += (pz * V + uz * 0.3 * sp) * g; w += g;
-            if (sp > 22 && dist < 0.5 * r0) { cut = true; cux = ux; cuz = uz; }
+            const sc = Math.min(sp, FLYER.most) * clamp(FLYER.big / Math.max(r0, 1), FLYER.least, 1);
+            const px = sd2 > 1 ? sx / sd2 : -uz, pz = sd2 > 1 ? sz / sd2 : ux, V = FLYER.side * sc;
+            tx += (px * V + ux * FLYER.drag * sc) * g; tz += (pz * V + uz * FLYER.drag * sc) * g; w += g; wB += g;
+            if (sp > FLYER.split && dist < 0.5 * ins) { cutB = true; cux = ux; cuz = uz; }
           }
         }
       }
@@ -284,6 +348,8 @@ export class CloudBodies {
       }
       if (back && this.home[k] >= 0 && k !== H.k) { this._home(k); any = true; continue; }
       this.fw[k] = Math.min(w, 1);
+      // (anything but the flyer: it is the powers' from now on)
+      if (w - wB > 0.01 || yw > 0 || chg > 0 || wt > 0 || ic > 0 || tf !== 1) this.onlyF[k] = 0;
       // (its own clock: what bent time makes of this step)
       const dk = dt * tf;
       // (swollen, frozen: taken while the power is on it, kept a while, then let go)
@@ -296,10 +362,16 @@ export class CloudBodies {
       else if (this.ch[k] > 0) { this.chT[k] += dk; if (this.chT[k] > CHARGE.keep) this.ch[k] = Math.max(0, this.ch[k] - dk / 20); }
       // (torn by a strong wind: two that fly apart; the other half is the newest body)
       this.torn[k] += dk;
-      if (((tearG > 0.45 && this.torn[k] > TEAR.every) || (cut && this.torn[k] > 2)) && this.r0[k] > TEAR.least && this.out[k] <= 0 && this._tear(k, cut ? cux : tux, cut ? cuz : tuz)) { vx = this.vx[k]; vz = this.vz[k]; x = d[f]; z = d[f + 1]; any = true; }
+      // (the flyer splits a cloud once as it flies through, not its halves again while still in one of them)
+      const flySplit = cutB && !cut && !this.splitF[k];
+      if (flySplit) cut = true;
+      if (((tearG > 0.45 && this.torn[k] > TEAR.every) || (cut && this.torn[k] > 2)) && this.r0[k] > TEAR.least && this.out[k] <= 0 && this._tear(k, cut ? cux : tux, cut ? cuz : tuz, flySplit ? FLYER.push : TEAR.push)) {
+        vx = this.vx[k]; vz = this.vz[k]; x = d[f]; z = d[f + 1]; any = true; this.onlyF[k] = 0;
+        if (flySplit) this.splitF[k] = this.splitF[this.n - 1] = 1;
+      }
       // (driven fast: it sheds a puff, which trails behind)
       this.shedT[k] += dk;
-      if (w > 0 && !this.isP[k] && this._puffs < PUFF.most && this.shedT[k] > PUFF.every && vx * vx + vz * vz > PUFF.speed * PUFF.speed && this.n < FREE_MAX - PUFF.room && this.out[k] <= 0) { this._puff(k); any = true; }
+      if (w - wB > 0.01 && !this.isP[k] && this._puffs < PUFF.most && this.shedT[k] > PUFF.every && vx * vx + vz * vz > PUFF.speed * PUFF.speed && this.n < FREE_MAX - PUFF.room && this.out[k] <= 0) { this._puff(k); any = true; }
       // (a puff's life runs out: it thins away)
       if (this.life[k] > 0) { this.life[k] -= dk; if (this.life[k] <= 0 && this.out[k] <= 0) this.out[k] = 1e-3; }
       // (frozen: a brake on it, whatever else holds it)
@@ -312,6 +384,17 @@ export class CloudBodies {
         if (vx * vx + vz * vz < 2.5) this.rest[k] += dk; else this.rest[k] = 0;
       }
       x = mod(x + vx * dk, SEED_PERIOD); z = mod(z + vz * dk, SEED_PERIOD);
+      // (moved only by the flyer, and standing: back to the cell it left, slowly (GLIDE), and the grid's own cloud again
+      // once there, as it was)
+      if (this.onlyF[k] && w <= 0 && this.home[k] >= 0 && this.out[k] <= 0 && vx * vx + vz * vz < 2.5) {
+        const q = this.home[k] * SEED_FLOATS, ex = wrap(d[q] - x), ez = wrap(d[q + 1] - z);
+        if (ex * ex + ez * ez < GLIDE.home * GLIDE.home) { this.vx[k] = vx; this.vz[k] = vz; d[f] = x; d[f + 1] = z; this._homeQuiet(k); continue; }
+        // (by the seconds that pass either way: under rewound time, dk under 0, it drifted away from its cell instead)
+        const a = 1 - Math.exp(-Math.abs(dk) / GLIDE.tau);
+        x = mod(x + ex * a, SEED_PERIOD); z = mod(z + ez * a, SEED_PERIOD); glide = true;
+        // (and takes on the numbers the weather has grown there since, so nothing jumps when it is the cell's again)
+        this.r0[k] += (d[q + 2] - this.r0[k]) * a; this.h0[k] += (d[q + 3] - this.h0[k]) * a; this.b0[k] += (d[q + 5] - this.b0[k]) * a;
+      }
       // (and bent time moves it against the sky, which drifts on at the usual pace: hurried it races on ahead of the
       // others, slowed it lags behind, stopped it stands still over the land while they drift past)
       if (tf !== 1 && this.driftV) { x = mod(x + (tf - 1) * this.driftV[0] * dt, SEED_PERIOD); z = mod(z + (tf - 1) * this.driftV[1] * dt, SEED_PERIOD); this.rest[k] = 0; }
@@ -320,28 +403,60 @@ export class CloudBodies {
       const floor = sd.floorAt ? sd.floorAt(x, z) - this.b0[k] : -1e9; if (y < floor) y = floor;
       this.y[k] = y;
       this.tall[k] += (tallT - this.tall[k]) * (1 - Math.exp(-dk * 1.5));
+      // (by the seconds that pass either way: under rewound time, dk under 0, a boiled cloud's boil grew without end
+      // once the heat was gone, and its width, which nothing caps, with it)
+      this.boil[k] += (boilT - this.boil[k]) * (1 - Math.exp(-Math.abs(dk) / (boilT > this.boil[k] ? BOIL.grow : BOIL.fall)));
       // (standing: a while, then it thins out: a smaller solid cloud, not a faint one; not while it holds a charge, water
       // or ice)
       if (this.rest[k] > STAND && this.out[k] <= 0 && this.ch[k] < 0.05 && this.wet[k] < 0.05 && this.ice[k] < 0.05) this.out[k] = 1e-3;
       if (this.out[k] > 0) this.out[k] += dk / (this.out[k] >= 0.7 ? 1.2 : this.isP[k] ? PUFF.thin : THIN);
       if (this.out[k] >= 1) { this._remove(k); any = true; continue; }
-      const keep = 1 - ss(0, 1, this.out[k]), tl = this.tall[k], c = this.ch[k], we = this.wet[k];
+      const keep = 1 - ss(0, 1, this.out[k]), tl = this.tall[k], bo = this.boil[k], c = this.ch[k], we = this.wet[k];
       this.vx[k] = vx; this.vz[k] = vz;
-      if (vx * vx + vz * vz > 1 || (tf !== 1 && this.driftV) || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0
-        || (c > 0 && this.chT[k] > CHARGE.keep) || (we > 0 && this.wetT[k] > WET.keep) || (iceK > 0 && this.iceT[k] > ICE.keep)) any = true;
+      const mv = vx * vx + vz * vz > 1 || (tf !== 1 && this.driftV) || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || bo > 0.01 || chg > 0 || wt > 0 || ic > 0
+        || (c > 0 && this.chT[k] > CHARGE.keep) || (we > 0 && this.wetT[k] > WET.keep) || (iceK > 0 && this.iceT[k] > ICE.keep);
+      if (mv) any = true;
       // (charged: wider, far taller, and heavy, which the march shades dark grey through; swollen with water: wider,
       // grey and heavy; frozen: a wide flat sheet, thin and pale)
       d[f] = x; d[f + 1] = z;
-      d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + 0.2 * c + 0.25 * we + 0.35 * iceK);
-      d[f + 3] = this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we) * (1 - 0.6 * iceK);
+      // (boiled up by heat: wider AND taller, a cauliflower tower on its own base (BOIL; the seed map draws a heap
+      // taller than it is wide with fuller sides and turrets round its crown))
+      d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + BOIL.wide * bo) * (1 + 0.2 * c + 0.25 * we + 0.35 * iceK);
+      d[f + 3] = Math.min(this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we) * (1 - 0.6 * iceK) * (1 + BOIL.tall * bo), Math.max(this.h0[k] * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we), BOIL.top));
       d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 0.55 * we) * (1 - 0.35 * iceK)) * ss(0, 0.2, keep); d[f + 5] = this.b0[k] + y;
       d[f + 6] = this.fl0[k] + (0.9 - this.fl0[k]) * iceK;
+      // (the volume follows fast round it, and as far as it will coast in a moment: HOT; the floor comes down there only
+      // round a cloud a power pulls down, or holds under its own level)
+      if (mv) this._heat(x, z, d[f + 2] + HOT.margin + HOT.ahead * Math.hypot(vx, vz), (yw > 0 && yT < 0) || y < -2);
     }
     this._headStep(dt);
-    if (H.on) any = any || H.held || H.left > 0;
-    if (any) { this.quick = QUICK; this.moved = true; } else if (this.quick > 0) this.quick = Math.max(0, this.quick - dt);
+    if (H.on && (H.held || H.left > 0)) { any = true; this._heat(H.x, H.z, d[(SEED_COUNT + H.k) * SEED_FLOATS + 2] + HOT.margin); }
+    if (any || glide) this.moved = true;
+    this.quick = this._hotLeft();
     sd.nFree = this.n;
   }
+  // The volume is to follow fast round x, z (the drifting frame) out to R m for the next QUICK seconds: taken into the
+  // nearer of the two circles (HOT) that already holds or nearly touches it, which grows to hold both; else a free one;
+  // else the nearer. pull: a power pulls the cloud there down (the volume's floor comes down in that circle,
+  // wgsl/cloudbody.js FLOOR_PULLED); not for one the wind, heat or the flyer (FLYER) moves, which keeps the floor: a
+  // cloud flown through over a dune's crest had its base drop to 20 m over the crest for the few seconds the circle
+  // held, and rise to 80 m again after, its shape changing as he flew through it.
+  _heat(x, z, R, pull = true) {
+    const c = this.hot; let best = -1, bd = 1e9, free = -1;
+    for (let i = 0; i < 2; i++) {
+      const o = i * 4; if (c[o + 3] <= 0) { if (free < 0) free = i; continue; }
+      const dd = Math.hypot(wrap(x - c[o]), wrap(z - c[o + 1])) - c[o + 2] - R; if (dd < bd) { bd = dd; best = i; }
+    }
+    if (best < 0 || (bd > 300 && free >= 0)) { const o = free * 4; c[o] = x; c[o + 1] = z; c[o + 2] = Math.min(R, HOT.most); c[o + 3] = QUICK; this.hotP[free] = pull ? QUICK : 0; return; }
+    const o = best * 4, ex = wrap(x - c[o]), ez = wrap(z - c[o + 1]), dd = Math.hypot(ex, ez), r1 = c[o + 2];
+    c[o + 3] = QUICK; if (pull) this.hotP[best] = QUICK;
+    if (dd + R <= r1) return;
+    if (dd + r1 <= R) { c[o] = x; c[o + 1] = z; c[o + 2] = Math.min(R, HOT.most); return; }
+    const Rn = 0.5 * (dd + r1 + R), m = (Rn - r1) / Math.max(dd, 1e-3);
+    c[o] = mod(c[o] + ex * m, SEED_PERIOD); c[o + 1] = mod(c[o + 1] + ez * m, SEED_PERIOD); c[o + 2] = Math.min(Rn, HOT.most);
+  }
+  _cool(dt) { const c = this.hot, p = this.hotP; for (let i = 0; i < 2; i++) { const o = i * 4 + 3; if (c[o] > 0) c[o] = Math.max(0, c[o] - dt); p[i] = c[o] > 0 ? Math.max(0, p[i] - dt) : 0; } }
+  _hotLeft() { return Math.max(this.hot[3], this.hot[7]); }
 
   // Body k sheds a puff of itself (PUFF): behind it, slower, short-lived.
   _puff(k) {
@@ -350,32 +465,42 @@ export class CloudBodies {
     const v = Math.hypot(this.vx[k], this.vz[k]) || 1, ux = this.vx[k] / v, uz = this.vz[k] / v, r = Math.max(PUFF.least, this.r0[k] * PUFF.size);
     const side = ((this.n * 0.618) % 1) - 0.5, off = this.r0[k] * 0.8;
     d[g] = mod(d[f] - ux * off - uz * side * off, SEED_PERIOD); d[g + 1] = mod(d[f + 1] - uz * off + ux * side * off, SEED_PERIOD); d[g + 7] = (d[f + 7] + 0.61) % 1;
-    this.home[j] = -1; this.y[j] = this.y[k] + 10 * side; this.tall[j] = 0; this.fw[j] = 0; this.shed[j] = 0;
+    this.home[j] = -1; this.y[j] = this.y[k] + 10 * side; this.tall[j] = 0; this.boil[j] = 0; this.fw[j] = 0; this.shed[j] = 0;
     this.ch[j] = this.ch[k]; this.chT[j] = this.chT[k]; this.torn[j] = 0; this.wet[j] = this.wet[k]; this.wetT[j] = this.wetT[k]; this.ice[j] = 0; this.iceT[j] = 0; this.fl0[j] = this.fl0[k];
     this.r0[j] = r; this.h0[j] = Math.max(30, this.h0[k] * 0.45); this.s0[j] = this.s0[k] * 0.9; this.b0[j] = this.b0[k]; this.rest[j] = 0; this.out[j] = 0;
-    this.vx[j] = this.vx[k] * PUFF.drag; this.vz[j] = this.vz[k] * PUFF.drag; this.life[j] = PUFF.life * (0.7 + 0.6 * ((this.n * 0.381) % 1)); this.shedT[j] = 0; this.isP[j] = 1; this._puffs++;
+    this.vx[j] = this.vx[k] * PUFF.drag; this.vz[j] = this.vz[k] * PUFF.drag; this.life[j] = PUFF.life * (0.7 + 0.6 * ((this.n * 0.381) % 1)); this.shedT[j] = 0; this.isP[j] = 1; this.onlyF[j] = 0; this.splitF[j] = this.splitF[k]; this._puffs++;
     this.r0[k] *= 1 - PUFF.loss; this.shedT[k] = 0;
     sd.nFree = this.n; this.moved = true;
   }
-  // Rewound: body k is back in the cell it left, as it was (no cell left empty), at once.
-  _home(k) {
+  // Body k, standing where the cell it left would have its cloud, is that cell's cloud again: nothing changes in the
+  // sky (GLIDE).
+  _homeQuiet(k) {
     const sd = this.seeds, q = this.home[k];
     this.home[k] = -1; sd.freed[q] = 0; sd.one(q); sd.touch(q);
+    this._remove(k, false); this.moved = true;
+  }
+  // Rewound: body k is back in the cell it left, as it was (no cell left empty), at once.
+  // (the volume follows fast there too, where the cloud is back: until build 950 the whole box followed fast while any
+  // body moved; since then only round the bodies (HOT), and _remove marks only where this one was)
+  _home(k) {
+    const sd = this.seeds, q = this.home[k], o = q * SEED_FLOATS, d = sd.data;
+    this.home[k] = -1; sd.freed[q] = 0; sd.one(q); sd.touch(q);
+    this._heat(d[o], d[o + 1], d[o + 2] + HOT.margin, false);
     this.out[k] = 1; this._remove(k);
   }
   // The wind tears body k in two across its way (ux, uz: a unit): each half as much water (a radius 0.72 of it), side
   // by side across the wind, flying apart. The new half is the newest body; it has no cell of its own to go back to.
-  _tear(k, ux, uz) {
+  _tear(k, ux, uz, push = TEAR.push) {
     if (this.n >= FREE_MAX || k === this.head.k) return false;
     const sd = this.seeds, d = sd.data, j = this.n++, f = (SEED_COUNT + k) * SEED_FLOATS, g = (SEED_COUNT + j) * SEED_FLOATS;
     for (let i = 0; i < SEED_FLOATS; i++) d[g + i] = d[f + i];
-    const r = this.r0[k] * 0.72, px = -uz, pz = ux, off = 0.5 * r, sp = TEAR.push;
+    const r = this.r0[k] * 0.72, px = -uz, pz = ux, off = 0.5 * r, sp = push;
     this.r0[k] = r; this.h0[k] *= 0.92; this.torn[k] = 0;
     d[f] = mod(d[f] - px * off, SEED_PERIOD); d[f + 1] = mod(d[f + 1] - pz * off, SEED_PERIOD);
     d[g] = mod(d[g] + px * off, SEED_PERIOD); d[g + 1] = mod(d[g + 1] + pz * off, SEED_PERIOD); d[g + 7] = (d[f + 7] + 0.37) % 1;
-    this.home[j] = -1; this.y[j] = this.y[k]; this.tall[j] = this.tall[k]; this.fw[j] = this.fw[k]; this.shed[j] = 0;
+    this.home[j] = -1; this.y[j] = this.y[k]; this.tall[j] = this.tall[k]; this.boil[j] = this.boil[k]; this.fw[j] = this.fw[k]; this.shed[j] = 0;
     this.ch[j] = this.ch[k]; this.chT[j] = this.chT[k]; this.torn[j] = 0;
-    this.wet[j] = this.wet[k]; this.wetT[j] = this.wetT[k]; this.ice[j] = this.ice[k]; this.iceT[j] = this.iceT[k]; this.fl0[j] = this.fl0[k]; this.life[j] = this.life[k]; this.shedT[j] = 0; this.isP[j] = this.isP[k];
+    this.wet[j] = this.wet[k]; this.wetT[j] = this.wetT[k]; this.ice[j] = this.ice[k]; this.iceT[j] = this.iceT[k]; this.fl0[j] = this.fl0[k]; this.life[j] = this.life[k]; this.shedT[j] = 0; this.isP[j] = this.isP[k]; this.onlyF[j] = 0; this.splitF[j] = this.splitF[k];
     this.r0[j] = r; this.h0[j] = this.h0[k]; this.s0[j] = this.s0[k]; this.b0[j] = this.b0[k]; this.rest[j] = 0; this.out[j] = 0;
     // (the half ahead runs on faster, the one behind lags: they part along the wind as well as across it)
     this.vx[j] = this.vx[k] + (px * 0.6 + ux * 0.5) * sp; this.vz[j] = this.vz[k] + (pz * 0.6 + uz * 0.5) * sp;
@@ -387,10 +512,10 @@ export class CloudBodies {
   // ---- the thunderhead
   _headNew(mass, x, z) {
     const H = this.head; if (this.n >= FREE_MAX) return;
-    const k = this.n++; this.home[k] = -1; this.vx[k] = 0; this.vz[k] = 0; this.y[k] = 0; this.tall[k] = 0; this.rest[k] = 0; this.out[k] = 0; this.fw[k] = 1; this.shed[k] = 0;
+    const k = this.n++; this.home[k] = -1; this.vx[k] = 0; this.vz[k] = 0; this.y[k] = 0; this.tall[k] = 0; this.boil[k] = 0; this.rest[k] = 0; this.out[k] = 0; this.fw[k] = 1; this.shed[k] = 0;
     this.r0[k] = 0; this.h0[k] = 0; this.s0[k] = 1; this.b0[k] = 0;
     H.on = true; H.k = k; H.n = mass; H.x = x; H.z = z; H.held = true; H.left = 0; H.T = 0; H.took = 1; H.idle = 0; H.sq = 0; H.age = 0;
-    this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = 0; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0;
+    this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = 0; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0; this.onlyF[k] = 0; this.splitF[k] = 0;
     this.seeds.nFree = this.n;
   }
   // Its size by what it holds: wider, taller, heavier (darker: the march shades heavy cloud as a far deeper one),
@@ -435,13 +560,13 @@ export class CloudBodies {
     for (let i = 0; i < m; i++) {
       const k = this.n++, f = (SEED_COUNT + k) * SEED_FLOATS, a = 6.2832 * (i + 0.37 * ((i * 0.618) % 1)) / m;
       const r = clamp(125 * Math.sqrt(each), 60, 200), h = clamp(90 * each / ((r / 125) * (r / 125)), 50, 260), sp = EXPAND.speed * (0.8 + 0.4 * ((i * 0.381) % 1));
-      this.home[k] = -1; this.vx[k] = Math.cos(a) * sp; this.vz[k] = Math.sin(a) * sp; this.y[k] = 0; this.tall[k] = 0; this.fw[k] = 0; this.shed[k] = 0;
-      this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0.4; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = 0.1; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0;
+      this.home[k] = -1; this.vx[k] = Math.cos(a) * sp; this.vz[k] = Math.sin(a) * sp; this.y[k] = 0; this.tall[k] = 0; this.boil[k] = 0; this.fw[k] = 0; this.shed[k] = 0;
+      this.ch[k] = 0; this.chT[k] = 0; this.torn[k] = 0; this.wet[k] = 0.4; this.wetT[k] = 0; this.ice[k] = 0; this.iceT[k] = 0; this.fl0[k] = 0.1; this.life[k] = 0; this.shedT[k] = 0; this.isP[k] = 0; this.onlyF[k] = 0; this.splitF[k] = 0;
       this.r0[k] = r; this.h0[k] = h; this.s0[k] = 1; this.b0[k] = lift; this.rest[k] = 0; this.out[k] = 0;
       d[f] = mod(fx + Math.cos(a) * 0.25 * r, SEED_PERIOD); d[f + 1] = mod(fz + Math.sin(a) * 0.25 * r, SEED_PERIOD);
       d[f + 2] = 0.45 * r; d[f + 3] = 0.6 * h; d[f + 4] = 1; d[f + 5] = lift; d[f + 6] = 0.1; d[f + 7] = (i * 0.618 + 0.21) % 1;
     }
-    sd.nFree = this.n; this.moved = true; this.quick = QUICK;
+    sd.nFree = this.n; this.moved = true; this._heat(fx, fz, 300); this.quick = this._hotLeft();
     return m;
   }
   // How dark and loaded the thunderhead is, 0..1 (rain and lightning follow it), and where (WORLD metres into out).

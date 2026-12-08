@@ -143,7 +143,7 @@ const PLAIN_WEATHER = { cloudiness: 0.55, humidity: 0.72, gust: 0.3 };
 // (2026-12-06, the owner on build 872: "still horrible, make them denser and closer to the ground": the cover is up
 // again, the prairie's to 0.44 (0.06 until build 859, 0.24 until 874), and the seeds fill the sky far more for the
 // same figure, see gpu/cloudseeds.js; ?cloudcover=x adds x more to all of them, for tools/tests/cloud-sweep.js)
-// base: the layer's base against CLOUD_BASE (40 m over the land), 0.08 m per unit over 1150: the desert's 10 m higher.
+// base: the layer's base against CLOUD_BASE (100 m over the land; 70 until build 950), 0.08 m per unit over 1150: the desert's 10 m higher.
 // bounce: how brightly the land lights the clouds' undersides (its own brightness: grass, sand, snow).
 // follow: how far a cloud's own base follows the land under it below and above the clouds' ground (m; over land
 // higher still no cloud stands). In the snow world down into the valleys (its start lies 300 m under the mean of its

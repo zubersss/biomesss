@@ -30,8 +30,12 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 //      how far the volume's floor lies under the clouds' ground, m)
 //   cb[k]: the storms' thunderclouds (CB, cbInside, cbCloud): the storm's middle x, z (window m), its radius (m; 0: none), how
 //      tall its tower stands now (m over the layer's base)
+//   qk[k]: where the body follows the seed map fast while the powers move clouds about (gpu/cloudbodies.js HOT): a
+//      circle's middle x, z (the drifting frame, m, as the seeds'), its radius (m), 2 while it holds a cloud a power
+//      pulls down (the floor comes down there: FLOOR_PULLED), 1 while it holds only ones the wind, heat or the flyer
+//      move (0: none)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
-export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 52, CUTS = 2;
+export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 60, CUTS = 2;
 // How far from the black hole the clouds are wound in and swallowed, m (the engine's mark of it is as wide). It was
 // 2400 m of winding and a burn 1600 m wide: the whole near sky dragged round and emptied (the owner, 2026-12-06:
 // "the clouds get pulled all over the sky by the gravity one"). Cloud beyond this is not touched.
@@ -44,7 +48,16 @@ export const HOLE_CLOUDS = 900;
 // cloudseeds.js.)
 // (40 until build 885: "too large and massive ... make them fly 80 meters to 60 meters off the ground": 70 again, and
 // each cloud's own base within 10 m of it.)
-export const CLOUD_BASE = 70;
+// (70 until build 950: the owner on 950, "some of the clouds are way too low make them be above 80 meters unless I
+// pull the clouds down". At 70 over a land mean some 700 m across, the clouds over its dune crests and rims stood 12
+// to 60 m over them: on the rig 47 % of the cloudy columns of the desert's window had their lowest cloud under 80 m,
+// some at 12 m, walls standing on the dunes (his shot2). Now 100, each cloud's own base 90 to 110 m over its land,
+// which counts its crests (cloudground.js), and the body keeps every cloud FLOOR m over the ground under it, unless a
+// power pulls it down (CLOUD_BODY).)
+export const CLOUD_BASE = 100;
+// The least height of any cloud's base over the ground right under it (m), and how far a power pulling clouds down
+// (heavier gravity, the clouds a power pulls down: CP.qk) may bring them under it.
+export const FLOOR = 80, FLOOR_PULLED = 60;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
 // see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside; 0.10 since
 // build 860 (denser again: a rim 30 m deep is already solid). The body's light toward the sun and the march both use it.
@@ -135,11 +148,16 @@ fn cbAnvil(hn : f32) -> f32 { return smoothstep(${CB.under}, ${CB.under} + 0.12,
 const CB_SKIN = 0.24;
 fn cbCloud(s : f32, bump : f32) -> f32 { return smoothstep(-0.03, 0.03, s + 0.28 * bump); }
 // how much water the thundercloud holds at height hn (heavy, dark, low down; fair at its top and in the anvil)
-fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.45, hn)), 0.85, cbAnvil(hn)); }
+// (1.38 at its foot easing to 0.98 by 0.45 of its height until build 950: heavy (over 1.05) in its lowest few hundred
+// metres only, and only 0.41 of that, so the 5 km tower stood as fair cream cloud; the owner on 950: "the storm
+// clouds should be darker ... make the storm clouds darker like actually storm clouds and give them that hues from
+// the sun". Now heavy through its lower 60 %, dark slate, and fair at its top and in its anvil, which take the sun's
+// own colour: investigator "storm", round 1)
+fn cbWater(hn : f32) -> f32 { return mix(mix(1.95, 1.12, smoothstep(0.08, 0.62, hn)), 0.85, cbAnvil(hn)); }
 `;
 
 const CP_STRUCT = /* wgsl */`
-struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3> }
+struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3>, qk : array<vec4f, 2> }
 `;
 
 // The seed map, worked out afresh over 4 frames from the seeds (9 round each texel), a quarter of it each frame.
@@ -173,13 +191,18 @@ const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
       // a heap is a cluster of domes over one flat base: a tall one in the middle and three lower shoulders round it
       // (placed and sized by the seed's own number), so its outline is lumpy; a deck the same thickness nearly to its
       // rim
-      var dome = sqrt(max(1.0 - d * d * 2.0, 0.0));
+      // (a heap taller than it is wide is a tower, a cumulus grown up (heat under it, cloudbodies.js BOIL): its sides
+      // fuller (a flatter curve to its dome) and its shoulders higher and drawn in, turrets round its crown, a
+      // cauliflower; until build 950 every heap had the same half-ellipsoid and low shoulders, and one boiled up by
+      // heat stood as a smooth spire)
+      let tower = clamp((s0.w / max(s0.z, 1.0) - 1.2) * 1.5, 0.0, 1.0) * (1.0 - s1.z);
+      var dome = sqrt(max(1.0 - pow(max(d * 1.4142, 1e-4), mix(2.0, 1.6, tower)), 0.0));
       for (var k = 0; k < 3; k++) {
         let an = s1.w * 6.2832 + f32(k) * 2.0944 + 0.6 * sin(s1.w * 17.0 + f32(k) * 3.1);
         let hk = fract(s1.w * 7.31 + f32(k) * 0.37);
-        let ck = vec2f(cos(an), sin(an)) * (0.42 + 0.12 * hk);
+        let ck = vec2f(cos(an), sin(an)) * (mix(0.42, 0.34, tower) + 0.12 * hk);
         let dk = length(d2 / max(s0.z, 1.0) + ck) / (0.5 + 0.12 * hk);
-        dome = max(dome, (0.5 + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
+        dome = max(dome, (mix(0.5, 0.68, tower) + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
       }
       // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
       // between them)
@@ -340,7 +363,33 @@ fn lumpAt(q : vec3f) -> vec2f {
   // the cells move by what differs from the drifting frame's own motion (CP.c.yz)
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
-  // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
+  // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w), the circles round the clouds
+  // that move (CP.qk, HOT): there the body follows the seed map fast, below)
+  // (qp: those of them round a cloud a power pulls down, w 2: the floor comes down there, below; round one the wind,
+  // heat or the flyer moves, w 1, it does not)
+  var qk = 0.0; var qp = 0.0;
+  if (fract(CP.cutK[1].w) > 0.25) {
+    let sq = p + CP.a.zw;
+    for (var i = 0; i < 2; i++) {
+      let hc = CP.qk[i];
+      if (hc.w <= 0.0) { continue; }
+      let dq = vec2f(wrapC(sq.x - hc.x, SP), wrapC(sq.y - hc.y, SP));
+      let qi = 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq));
+      qk = max(qk, qi); qp = max(qp, qi * step(1.5, hc.w));
+    }
+  }
+  // No cloud under FLOOR m over the ground right under it (the owner on build 950: "some of the clouds are way too low
+  // make them be above 80 meters unless I pull the clouds down"): a dune's crest or a rim under a cloud whose base
+  // follows the land's mean dents its base, it does not stand in it. A power pulling clouds down (heavier gravity, a
+  // Slam, a Crush, a whirl's rope, the Gather: the clouds it pulls down, CP.qk w 2) brings them down to FLOOR -
+  // FLOOR_PULLED.
+  let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qp);
+  // (counted at the cell's bottom, half a layer under its middle: the layers there are 30 to 35 m apart and the march
+  // reads between them, so a cell held clear by its middle still showed cloud down to 63 m over the ground)
+  let fl = ground + ${FLOOR}.0 - ${FLOOR_PULLED}.0 * pulled;
+  let flK = smoothstep(fl - 5.0, fl + 15.0, y - 0.5 * dz);
+  t *= flK;
+  // (how high "aloft" starts follows the layer's base: with the base 100 m up (70 until build 950), cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
   let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
@@ -378,7 +427,11 @@ fn lumpAt(q : vec3f) -> vec2f {
   }
   let old = textureLoad(tV, cell, 0);
   let lifted = lightAt(p).x;
-  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
+  // (the hot ground's updraft lifts cloud only inside its heap, up to its top: the heap grows taller through its seed
+  // (cloudbodies.js BOIL). It lifted cloud past the top with nothing to stop it, at up to 26 m/s while the sand stayed
+  // hot, a tube as wide as the fire: the owner on build 950, "not a direct line going up")
+  let upK = 1.0 - smoothstep(top - 40.0, top + 60.0, y);
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) * upK + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
     - (gr.x - 1.0) * 3.0 * inMap + wh.z + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   let hl = length(horiz);
   if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
@@ -391,7 +444,9 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (no cell takes its cloud from more than two cells off in one round: winds, a whirl and hurried time over each
   // other could add up to hundreds of metres, and cloud read from that far tears the body into specks)
   mv *= min(1.0, 2.0 * VOL_CELL / max(length(mv), 1e-3));
-  let bw = volW(y - rise * TS * back * baseDt(), y0);
+  // (and none from more than two layers over or under it: a power's updraft under hurried time carried cloud up or
+  // down past the heaps' tops and bases in one round, a pole or a curtain)
+  let bw = volW(y - clamp(rise * TS * back * baseDt(), -2.0 * dz, 2.0 * dz), y0);
   let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
   var f = a0.r * 2.0;
   // a cell come in at the rim of the box (or after Reset, or at the start) takes what the weather wants at once;
@@ -400,12 +455,26 @@ fn lumpAt(q : vec3f) -> vec2f {
   // grows inside a seed (fast), fades outside it (slower; faster where the air is dry); rewound time heals
   let heal = 1.0 + 6.0 * tm.y;
   let adt = abs(dt);
-  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  // (heavy cloud, a storm's or one the rain has soaked (cloudseeds.js SOAK), fills in within some seconds: the rain's
+  // own mark did, and the soaked seeds took 18 s, too slow to see the water take hold where the owner pours it)
+  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 5.0, smoothstep(1.0, 1.4, t))), t > f);
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
-  // within a second: real cloud is where a pushed cloud is, and gone from where it was)
-  rate = max(rate, step(0.25, fract(CP.cutK[1].w)) * (1.0 - exp(-adt / 0.6)));
+  // within a second: real cloud is where a pushed cloud is, and gone from where it was. Only round the clouds that
+  // move (CP.qk, HOT): until build 950 it was everywhere in the box, and a power on one cloud, or the flyer touching
+  // one, set every cloud in view relaxing to its seed's smooth shape: "they change shape by themselves")
+  rate = max(rate, qk * (1.0 - exp(-adt / 0.6)));
+  // (cloud under the floor, or carried under its heap's base (down a lee slope, by a power's wind), clears within
+  // seconds, as sinking air warms and dries it: it faded over 40 to 70 s, a curtain reaching down to the ground)
+  if (t < f) {
+    let under = max(1.0 - flK, (1.0 - smoothstep(base - 25.0, base - 8.0, y)) * (1.0 - pulled));
+    rate = max(rate, under * (1.0 - exp(-adt / 4.0)));
+    // (and a turret the updraft over a fire has carried over its heap's top mixes with the dry air round it and is
+    // gone within seconds: it lingered 40 to 70 s, a pole)
+    let over = smoothstep(top + 20.0, top + 60.0, y) * smoothstep(0.5, 3.0, wnd.w * inMap);
+    rate = max(rate, over * (1.0 - exp(-adt / 6.0)));
+  }
   f += (t - f) * rate;
   // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
   let sh = CP.d.zw;
@@ -439,13 +508,21 @@ fn lumpAt(q : vec3f) -> vec2f {
   let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
   sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, distance(vec3f(p.x, y, p.y), eye))) * step(0.5, CP.c.w);
   f *= exp(-adt * sink);
-  // the air box's steam and cloud: all of it under the clouds' base (steam, fog, a lift's cloud), above it only what
-  // it holds beyond the weather's own (its coarse cells condense at their own heights)
+  // the air box's steam and cloud: under the clouds' base what it holds beyond the weather's own (steam, fog, a lift's
+  // cloud), above it that too, and no higher than a little over the heap standing there (its coarse cells condense at
+  // their own heights)
+  // (until build 950 the two were the wrong way round to what this said, since the body was first written: all of the
+  // box's cloud above the base was taken. Rain over the whole map loads the box's air, 6 km square, with cloud up to
+  // 1.4 km, and all of it stood in the sky: on the rig every column of the window cloudy from 220 m up to the volume's
+  // top at 1.4 km, a flat slab with the box's straight square edge (the owner on build 950, "the whole sky is a square
+  // of cloud"); and the steam over boiling water rose 1.1 to 1.7 km in 64 m cells, a pole a cell or two wide over the
+  // lake ("not a direct line going up"). Now it joins the clouds standing there, denser where the water touches them,
+  // or stands as a low puff where there is none.)
   // (the box's cloud is drawn, but casts no shade in the body's light: its shadow on the ground is the box's own (K.y,
   // which the ground's warming and drying read too), so it is not counted twice)
   let fL = f;
   let cb = min(1.6 * c.y, 1.5);
-  f = max(f, select(cb, max(cb - t - 0.3, 0.0), y < CP.b.y));
+  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + 20.0, top + 120.0, y), 1.0, y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);

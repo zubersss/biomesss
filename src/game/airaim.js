@@ -15,7 +15,7 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD, SEED_FLOATS, SEED_COUNT } from '../g
 export const AIR_REACH = 2500;       // m along the ray: how far an aim in the air may be
 // An aim in the air nearer than this is none (m), and the eye inside a seed's cloud aims at no cloud at all. The seeds
 // know nothing of the land, and their domes are wider than the cloud the body grows in them: standing on high ground
-// or flying low among the clouds (they stand 70 m over the land now), the eye is "in a cloud" where none shows, the
+// or flying low among the clouds (they stand 100 m over the land now, 70 until build 950), the eye is "in a cloud" where none shows, the
 // point came out on the eye itself, and the held powers then went to the sky alone and no longer reached the ground.
 export const AIR_NEAR = 40;
 const MIN_S = 0.1, STEP = 30;        // a seed counts as cloud where this much of it stands; the march's step (m)

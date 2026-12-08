@@ -344,7 +344,7 @@ export class Engine {
     this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
-    this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS) };
+    this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
     this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0];
     this.cloudDrift = [0, 0]; this._driftV = [0, 0];
 
@@ -875,6 +875,8 @@ export class Engine {
     r[67] = any;
     // the storms' thunderclouds, for the far sky: as the body has them (_cloudBody)
     for (let k = 0; k < 12; k++) r[92 + k] = cp[40 + k];
+    // the green of a big storm the rain has fed (_skyPowers, fx.green): its middle in window m, its reach, how green
+    const gn = fx.green; r[104] = gn[0] - wx; r[105] = gn[1] - wz; r[106] = gn[2]; r[107] = gn[3];
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
     const cuts = this.cloudCuts;
     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -910,6 +912,8 @@ export class Engine {
     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
     // (the clouds the powers push about: stepped here, on the CPU; nothing when no force acts and none is out)
     const bd = sd.bodies; sd.baseM = this.cloudBaseM; bd.driftV = this._driftV;
+    // (the flyer's height over the layer's base: the flyer moves only a cloud it is in, at its height: FLYER)
+    bd.flyY = scene.player ? scene.player.y - (this.groundMean + this.cloudBaseM) : NaN;
     bd.step((scene.dt || 1 / 30) * Math.min(scene.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
@@ -950,6 +954,9 @@ export class Engine {
     this.cloudBaseHere = base + sd.liftHere;
     cp[38] = under;
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);     // (the bodies: how many the seed map looks at; + a half while the body follows fast)
+    // (and where it follows fast: round the bodies that moved, CloudBodies.hot; 2 where a power pulls one down, which
+    // lets the clouds there under the floor, 1 where only the wind, heat or the flyer moves them)
+    for (let k = 0; k < 2; k++) { const o = k * 4; cp[52 + o] = bd.hot[o]; cp[53 + o] = bd.hot[o + 1]; cp[54 + o] = bd.hot[o + 2]; cp[55 + o] = bd.hot[o + 3] > 0 ? (bd.hotP[k] > 0 ? 2 : 1) : 0; }
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
     // the storms' thunderclouds (CB in wgsl/cloudbody.js): each of the Storm power's (not the whole map's, nor the
@@ -991,9 +998,9 @@ export class Engine {
   // grain for a few frames, while the old storm left in it fades within about four; tools/tests/reset-storm.js.)
   // The storms gone at once from the sky (the benchmark ends the powers' storms): their tower and list, not the
   // marks they left (those fade as they would).
-  endStorms() { this.skyFx.storm.fill(0); this.skyFx.storms.fill(0); }
+  endStorms() { this.skyFx.storm.fill(0); this.skyFx.storms.fill(0); if (this.skyFx.green) this.skyFx.green.fill(0); }
   resetSky() {
-    const fx = this.skyFx; fx.storm.fill(0); fx.storms.fill(0);
+    const fx = this.skyFx; fx.storm.fill(0); fx.storms.fill(0); if (fx.green) fx.green.fill(0);
     const ed = this.cloudEdit; ed.bx = ed.by = ed.acc = ed.fade = 0; ed.clear = true; ed.run = false; ed.live = false; ed.has = false;
     const G = this._gath; G.on = false; G.hole = false; for (const m of G.heal) m.left = 0;
     // (the cloud body: the weather's seeds worked out afresh, every cell set to what they want over the next 4 frames)
@@ -1046,7 +1053,13 @@ export class Engine {
       }
       // water poured still over a wide area is rain: a cloud gathers over it (the held power: a splash is no rain);
       // beyond 50 m it is rain from the sky (kind 7), and the cloud gathers the same way
-      else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
+      // (not the rain from the sky, kind 7: its mark, 1.6 times as wide as the rain and 7.5 km for the whole map's,
+      // filled every cell under it from the base to 840 m for five minutes, and the far sky, drawn from the seeds
+      // alone, had none of it: one grey slab ending in a straight square edge 2.6 to 3 km out (the owner on build
+      // 950: "when I fill the clouds with rain and fly high above it the whole sky is a square of cloud make it
+      // natural cloud shapes"). It soaks the weather's own clouds instead, over its own circle, near and far alike
+      // (cloudseeds.js SOAK): heavier, wider, taller heaps with gaps between them.)
+      else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
       // a wide freeze seeds the cloud over it with ice, which falls out of it: a hole, slowly (the brush's mode is
       // how much of the power is used)
       else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(r), 0.15 * Math.min(1, md), 0, 0);
@@ -1082,7 +1095,7 @@ export class Engine {
     }
     const fs = this.skyFx.storms;
     for (let i = 0; i < STORMS; i++) {
-      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (the Water's rain and a freeze's snow mark the clouds by their brush, above)
+      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (a freeze's snow marks the clouds by its brush, above; the Water's rain soaks the weather's seeds instead, cloudseeds.js SOAK)
       const all = fs[j + 9] > 0;
       stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3000 : Math.min(3000, 600 + fs[j + 2]), 0, 0.25 * s, 0);
     }
@@ -1222,6 +1235,24 @@ export class Engine {
       // cloud; the sky-wide dark is the dimmed light, the rain and the marks')
       if (sc > score) { score = sc; tx = all && cam ? cam.x + wx : fs[j]; tz = all && cam ? cam.z + wz : fs[j + 1]; tr = all ? 2600 : 1000 + 1.6 * r; ts = all ? 0.6 * s : s * (0.5 + 0.5 * ss(4, 300, r)); wholeT = all; }
     }
+    // (the green deep in a big storm the Water's rain has fed: the owner on build 950, "or that green hue when its a big
+    // storm thats been infused with the storm and rain". A storm of 150 m radius or more that the Water's rain falls
+    // on (a slot of kind over 0 reaching it, or over the whole map) greens over half a minute while it is fed and
+    // loses it over two minutes once the rain stops; fx.green: its middle x, z (world m), its radius, how green 0..1,
+    // drawn deep in its heavy belly only (clouds.js shadeR, R.look))
+    const gr = fx.green || (fx.green = new Float32Array(4)); let gb = -1, gsc = 0;
+    for (let i = 0; i < STORMS; i++) { const j = i * STORM_FLOATS; if (!(fs[j + 3] > 0.02) || fs[j + 11] > 0 || !(fs[j + 2] >= 150)) continue;
+      for (let k = 0; k < STORMS; k++) { const q = k * STORM_FLOATS; if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;
+        const reach = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
+        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach && fs[j + 3] * fs[j + 2] > gsc) { gsc = fs[j + 3] * fs[j + 2]; gb = j; } } }
+    // (at the clock's pace either way: rewound time, pace down to -1.5, turned the greening round, a fed storm's green
+    // sinking to 0 and under it, and a fading one's growing without end, past 1 within half a minute and its red
+    // under nothing within three)
+    const gp = Math.abs(pace);
+    if (gb >= 0) { const k = Math.min(1, dt * gp / 30); gr[3] += (Math.min(1, fs[gb + 3] * 1.5) - gr[3]) * k;
+      if (gr[3] < 0.02) { gr[0] = fs[gb]; gr[1] = fs[gb + 1]; gr[2] = fs[gb + 2]; }
+      else { const m = Math.min(1, dt * 0.5); gr[0] += (fs[gb] - gr[0]) * m; gr[1] += (fs[gb + 1] - gr[1]) * m; gr[2] += (fs[gb + 2] - gr[2]) * m; } }
+    else gr[3] = gr[3] > 0.002 ? gr[3] * Math.exp(-dt * gp / 120) : 0;
     const rc = sk.rainCall || 0;
     if (rc > 0 && 2 * rc > score) { tx = (sk.rainX || 0) + wx; tz = (sk.rainZ || 0) + wz; tr = 2600; ts = rc; }
     // (far: the storm to show is not where the tower stands, or of quite another width)
