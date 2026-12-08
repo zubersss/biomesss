@@ -255,10 +255,21 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // the half-size grid, and taken at a fifth it faded over several frames: big square blocks in the storm cloud the
   // moment a flash lit it, every 0.8 to 3 s in a storm (the coordinator's gh-at11; the investigator "clouds", round 2:
   // at the phone's pace they show one frame after a sheet flash, and are gone with the new march taken whole).)
+  // (Only where the light has jumped against what the history held: on a storm's dark belly a bolt's faint light some
+  // hundreds of metres off is a large share of the little light it has, and taking the new march whole there left the
+  // whole storm in the march's raw grain while any bolt lived, dark squares speckled into its white (the rig, round 2:
+  // the Gather's storm 1 s after letting go). The blurred new march against the history as read, before its box: a
+  // few operations a pixel at half size.)
+  // (The history's record of the bolt light (hd.z) fades by at least half each frame, so it catches the frame after
+  // and no more: taken at the history's own share, a twentieth a frame where it had settled, it lingered for a second
+  // after the bolt, and a cloud that thinned in that second came out in the march's squares (the rig, round 2: the
+  // call's cloud 1 s after letting go of the Gather). One max.)
   let dyn = max(curD.z, hd.z);
-  let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn)), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
+  let lw = dot(wide.rgb, vec3f(0.30, 0.59, 0.11)); let lh = dot(h0.rgb, vec3f(0.30, 0.59, 0.11));
+  let jump = smoothstep(0.15, 0.4, abs(lw - lh) / max(max(lw, lh), 0.03));
+  let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn) * jump), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
   o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
-  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
+  o.depth = vec4f(mix(hd.xyz, curD.xyz, vec3f(k, k, max(k, 0.5))), min(n + 1.0, 16.0));
   return o;
 }
 `;
