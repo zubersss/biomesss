@@ -1230,7 +1230,15 @@ fn grassPatch(p : vec2f) -> vec3f {
     let pe = 0.015 + px * 0.6;
     let pud = 1.0 - smoothstep(thr - pe, thr + pe, microH);
     let still = (1.0 - smoothstep(0.10, 0.30, slope)) * (1.0 - smoothstep(0.4, 1.2, speed)) * (1.0 - smoothstep(0.25, 1.0, px)) * (1.0 - smoothstep(0.08, 0.35, S.z));
-    let wAmt = mix(smoothstep(0.002, 0.025, depth), pud, still);
+    // (far off, a film of rain is wet land, not water: the owner on build 950, "when I use rain on the whole map
+    // things really far away look horrible wet like the mountains and hills". After a minute of the whole map's rain
+    // some 3 cm of water lies on nearly every cell; 2.5 cm counted as all water, so every far pixel was a mirror of the
+    // sky, and on the far mountains' coarse steep faces the ledges' pools drew stripes. Now, from a quarter of a metre
+    // a pixel to 2 m, it takes from 4 cm to 30 cm of water to count as water, and a steep face far off (from 0.35 to
+    // 0.8 of slope) is never water at all: wet dark rock and sand, the darkening of wet ground above. Until build 950
+    // it was 2 mm to 2.5 cm everywhere. A far lake or river is deeper and looks as it did.)
+    let farK = smoothstep(0.25, 2.0, px);
+    let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 + flow * 0.6;
@@ -1272,7 +1280,8 @@ fn grassPatch(p : vec2f) -> vec3f {
     let nv = max(dot(wn, view), 0.0);
     // (from far off the water must still read as water: a thin stream's shallows, a pixel across, are given a little
     // of the colour of deeper water)
-    let dLook = max(depth, smoothstep(0.15, 1.2, px) * 0.7 * smoothstep(0.002, 0.04, depth));
+    // (and a far film is not given the deep colour: from 4 cm to 25 cm far off, 2 mm to 4 cm until build 950)
+    let dLook = max(depth, smoothstep(0.15, 1.2, px) * 0.7 * smoothstep(mix(0.002, 0.04, farK), mix(0.04, 0.25, farK), depth));
     let through = exp(-dLook * vec3f(1.6, 0.42, 0.30));
     // (a pond's few metres are green-blue; a lake deeper than that is dark blue, seen from the air)
     let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
@@ -1366,8 +1375,9 @@ fn grassPatch(p : vec2f) -> vec3f {
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
-  // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down)
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down;
+  // nothing under a flash inside a cloud, game/powers.js SHEET, whose top is 0)
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0 && F.boltx[i * 3].y > 0.5) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
   // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
   { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
     let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }
