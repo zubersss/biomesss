@@ -159,7 +159,7 @@ export class CloudPush {
       }
     }
     engine.cloudForceN = n;
-    // ---- the thunderhead: its rain and its bolts
+    // ---- the thunderhead's ball of water
     const sd = engine.cloudSeeds, bd = sd && sd.bodies, H = this.head;
     if (!bd) { H.on = false; return; }
     const cx = camera ? camera.x : 0, cz = camera ? camera.z : 0;
@@ -238,7 +238,6 @@ export class CloudPush {
     if (!P || typeof P._strike !== 'function') return;
     // (the storm clouds and the soaked ones flash: one bolt out of the base of one of them now and then, and flashes
     // inside them between)
-    const lit = (x, z) => 1 - ss(300, 2500, Math.hypot(x - cx, z - cz));
     this._stormBolt = (this._stormBolt ?? 1) - dt; this._cloudSheet = (this._cloudSheet ?? 1) - dt;
     if (nb > 0 && (this._stormBolt <= 0 || this._cloudSheet <= 0)) {
       let k = -1, c = 0;
@@ -247,8 +246,10 @@ export class CloudPush {
         const f = (SEED_COUNT + k) * SEED_FLOATS, a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.6 * d[f + 2];
         const x = nearWin((d[f] + sd.drift[0]) % SEED_PERIOD, wx, cx) + Math.cos(a) * dd, z = nearWin((d[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz) + Math.sin(a) * dd;
         const pw = 0.4 + 0.5 * Math.max(bd.ch[k], bd.wet[k]);
-        if (this._stormBolt <= 0) P._strike(x, z, pw, 6, lit(x, z), null, P.cloudTop(x, z, base ? base + d[f + 5] : null));
-        else P._sheet(x, z, pw, lit(x, z));
+        // (one far off lights the sky less, as a storm's: from all of it within 300 m to none at 2.5 km)
+        const lit = 1 - ss(300, 2500, Math.hypot(x - cx, z - cz));
+        if (this._stormBolt <= 0) P._strike(x, z, pw, 6, lit, null, P.cloudTop(x, z, base ? base + d[f + 5] : null));
+        else P._sheet(x, z, pw, lit);
       }
     }
     if (this._stormBolt <= 0) this._stormBolt = STORM_CLOUD.every[0] + (STORM_CLOUD.every[1] - STORM_CLOUD.every[0]) * this._rnd();
