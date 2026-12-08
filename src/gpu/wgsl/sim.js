@@ -1533,7 +1533,7 @@ fn groundCell(id : vec3u) -> u32 {
     fire *= 1.0 - k; char *= 1.0 - k; glass *= 1.0 - k; T = mix(T, Tamb, k);
     fuel = mix(fuel, orig.x, k); canopy = mix(canopy, orig.y, k);
   }
-  textureStore(oS, p, vec4f(clamp(wet, 0.0, 1.0), T, fuel, fire));
+  textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
   // (lava set hard is rock: it is part of the ground now)
   if (!marksRest) {
@@ -1708,8 +1708,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     water += length(w.xy) * step(0.03, w.w) * near;
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
-  outBuf[12] = vec4f(fire, water, slide, storm) / 8.0;
-  outBuf[13] = vec4f(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, boil / 8.0, 0.0, 0.0);
+  outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
+  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
 }
 `;
@@ -2780,7 +2780,9 @@ ${CLOUD_COMMON}
     through += (s.y * 1.6 + s.z * 0.8) * step(sp.y, LAYER * LAYERS);
   }
   let light = exp(-through * 0.9);
-  textureStore(oC, p, vec4f(max(vap, 0.0), clamp(cloud, 0.0, 4.0), clamp(smoke, 0.0, 6.0), light));
+  // (a value that is not a number is never kept: the box feeds on itself, so one would stay for good and spread
+  // through the sky, the rain on the ground and the sound of it; build 950 on the owner's S23)
+  textureStore(oC, p, vec4f(max(finiteOr(vap, 0.0), 0.0), clamp(finiteOr(cloud, 0.0), 0.0, 4.0), clamp(finiteOr(smoke, 0.0), 0.0, 6.0), clamp(finiteOr(light, 1.0), 0.0, 1.0)));
 }
 `;
 
@@ -2818,7 +2820,9 @@ ${CLOUD_COMMON}
   let s0 = U.storms[0]; let s1 = U.storms[1]; let s2 = U.storms[2]; let s3 = U.storms[3];
   let fall = U.falls.x * areaOf(distance(pos, s0.xy), s0.z) + U.falls.y * areaOf(distance(pos, s1.xy), s1.z)
            + U.falls.z * areaOf(distance(pos, s2.xy), s2.z) + U.falls.w * areaOf(distance(pos, s3.xy), s3.z);
-  textureStore(oK, p, vec4f(rain * 0.00016 + fall, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
+  // (nothing that is not a number reaches the ground's wetness, the land's look or the sound: see the box above)
+  textureStore(oK, p, vec4f(max(finiteOr(rain * 0.00016 + fall, 0.0), 0.0), clamp(finiteOr(exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), 1.0), 0.0, 1.0),
+    max(finiteOr(cloud, 0.0), 0.0), max(finiteOr(smoke, 0.0), 0.0)));
 }
 `;
 

@@ -762,13 +762,14 @@ export class Sim {
     const u = this.ubo.data, m = this.map.meta;
     u[0] = world.dt; u[1] = world.time; u[2] = this.map.cell; u[3] = this.n;
     u[4] = m.seaLevel; u[5] = m.airTemp; u[6] = this.lapse; u[7] = this.steps;
-    u[8] = world.wind[0]; u[9] = world.wind[1]; u[10] = world.gust || 0; u[11] = world.rain || 0;
+    u[8] = world.wind[0]; u[9] = world.wind[1]; u[10] = world.gust || 0; u[11] = Number.isFinite(world.rain) ? world.rain : 0;
     u[12] = world.sunDir[0]; u[13] = world.sunDir[1]; u[14] = world.sunDir[2];
     u[16] = world.sea.tide; u[17] = world.sea.swell; u[18] = world.sea.period; u[19] = world.sea.dir;
     const cam = world.cam;
     u[20] = cam.x; u[21] = cam.y; u[22] = cam.z; u[24] = cam.dx; u[25] = cam.dy; u[26] = cam.dz;
-    u[28] = world.sky.cloudiness; u[29] = world.sky.humidity; u[30] = world.sky.rainCall; u[31] = world.sky.rainRadius;
-    u[32] = world.sky.rainX; u[33] = world.sky.rainZ;
+    const fin = (x, d) => Number.isFinite(x) ? x : d;
+    u[28] = fin(world.sky.cloudiness, 0); u[29] = fin(world.sky.humidity, 0); u[30] = fin(world.sky.rainCall, 0); u[31] = fin(world.sky.rainRadius, 90);
+    u[32] = fin(world.sky.rainX, 0); u[33] = fin(world.sky.rainZ, 0);
     // the storms and the Water's wide rain (world.sky.storms, see Powers.storms): where each calls rain down, and how
     // much (its rain, field 10), and what falls straight down besides (world.sky.falls, m/s). Its call is no narrower
     // than the air's columns can hold (one and a half of them: the nearest column is then inside its full inner half,
@@ -776,9 +777,13 @@ export class Sim {
     // that as much water comes down as was asked for
     const sts = world.sky.storms, fl = world.sky.falls, rmin = 1.5 * this._fieldCell(this.fields.C);
     for (let i = 0; i < STORM_SLOTS; i++) {
-      const o = SIM_STORMS + i * 4, j = i * STORM_FLOATS, on = sts && sts.length >= j + STORM_FLOATS && sts[j + 3] > 0, r = on ? sts[j + 2] : 0, rr = Math.max(r, rmin);
+      // (a slot whose place, size or rain is not a number is left off: one such number in these uniforms makes every
+      // cell of the sky not a number, through areaOf; a fall that is not a number falls as none)
+      const o = SIM_STORMS + i * 4, j = i * STORM_FLOATS, on = sts && sts.length >= j + STORM_FLOATS && sts[j + 3] > 0
+        && Number.isFinite(sts[j]) && Number.isFinite(sts[j + 1]) && Number.isFinite(sts[j + 2]) && Number.isFinite(sts[j + 10]);
+      const r = on ? Math.max(sts[j + 2], 0) : 0, rr = Math.max(r, rmin), fi = on && fl ? fl[i] : 0;
       u[o] = on ? sts[j] : 0; u[o + 1] = on ? sts[j + 1] : 0; u[o + 2] = rr; u[o + 3] = on ? sts[j + 10] : 0;
-      u[SIM_FALLS + i] = on && fl ? fl[i] * (r / rr) * (r / rr) : 0;
+      u[SIM_FALLS + i] = Number.isFinite(fi) ? fi * (r / rr) * (r / rr) : 0;
     }
     // the fine window keeps the player in its middle
     const pl = world.player;

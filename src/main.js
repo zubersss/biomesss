@@ -103,6 +103,7 @@ around.bends = powers;              // (the Space power's bends carry the player
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
 const sound = new Sound();
+let soundErr = false;
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
 powers.windAt = (x, z, out = [0, 0]) => { if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out); out[0] = world.wind[0]; out[1] = world.wind[1]; return out; };
@@ -374,6 +375,7 @@ async function play(placeId) {
     // (once, as play starts where there is a city: that it is there, and which way)
     if (!bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
+    if (engine.gpuQuiet && engine.gpuQuiet.length) console.info('gpu forms kept:', engine.gpuQuiet);
     if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 12000); }
     playing = true; paused = false; stat.frames = 0; stat.late = 0; sound.swordQuiet(); sound.pause(false);
     pacer.start(frame);
@@ -655,7 +657,7 @@ function frame(t, interval) {
     }
     fx.linked = pt && pt[7] > 0 ? 1 : 0; }
   fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] + powers.orbF[3] > 0;
-  for (const t of powers.thunder) sound.thunder(Math.hypot(t.x - player.x, t.z - player.z), t.power, t.roll);
+  try { for (const t of powers.thunder) sound.thunder(Math.hypot(t.x - player.x, t.z - player.z), t.power, t.roll); } catch (err) { if (!soundErr) { soundErr = true; console.warn('sound:', err); } }
   // feet: a print each time one comes down, and a stir when wading
   const stepNo = Math.floor(player.stride / 0.72);
   const side = (stepNo & 1) ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
@@ -674,9 +676,12 @@ function frame(t, interval) {
     heard.might = powers.active === 3 ? powers.might : 0;
     heard.over = powers.active === 0 && powers.ability === 'tornado' ? powers.charge : 0;          // (a tornado spun up in the hand roars lower than a whirl)
     if (powers.hole.on) { heard.held[3] = Math.max(heard.held[3], powers.hole.pull); heard.forms[3] = 'Gather'; heard.might = Math.max(heard.might, powers.hole.pull); }
-    if (powers.tapped >= 0) sound.tap(powers.tapped);
-    sound.update(heard);
-    if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
+    // (the sound must never stop the game: an error in it is written to the console once and the frame goes on)
+    try {
+      if (powers.tapped >= 0) sound.tap(powers.tapped);
+      sound.update(heard);
+      if (world.footDown) sound.footstep(pr[1] > 0.04 ? 'water' : pr[13] > 0.03 ? 'snow' : pr[14] > 0.01 ? 'leaves' : pr[12] > 0.05 ? 'sand' : pr[7] > 0.5 ? 'wet' : 'ground', player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
+    } catch (err) { if (!soundErr) { soundErr = true; console.warn('sound:', err); } }
   }
   input.take(t0);
   if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)

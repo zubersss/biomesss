@@ -90,8 +90,11 @@ export class Sound {
     this.swordLoop = '';
   }
 
-  _g(name, value, tc = 0.12) { this.v[name].g.gain.setTargetAtTime(value, this.ctx.currentTime, tc); }
-  _f(name, hz, tc = 0.15) { this.v[name].f.frequency.setTargetAtTime(hz, this.ctx.currentTime, tc); }
+  // (a value that is not a number is skipped, not passed on: the browser's audio throws on one, and a bad reading of
+  // the surroundings (build 950 on the owner's S23: the rain near the player) stopped the whole game)
+  _g(name, value, tc = 0.12) { if (Number.isFinite(value)) this.v[name].g.gain.setTargetAtTime(value, this.ctx.currentTime, tc); }
+  _f(name, hz, tc = 0.15) { if (Number.isFinite(hz)) this.v[name].f.frequency.setTargetAtTime(hz, this.ctx.currentTime, tc); }
+  _to(param, value, tc) { if (Number.isFinite(value)) param.setTargetAtTime(value, this.ctx.currentTime, tc); }
 
   // s: { wind (m/s), fire, water, slide, storm, rain, boil, held: [charge or 0 x4], forms: [name x4] }
   update(s) {
@@ -111,12 +114,11 @@ export class Sound {
     this._g('pWind', h[0] > 0 ? 0.15 + 0.35 * h[0] + 0.25 * ov : 0, 0.08); this._f('pWind', (500 + 900 * h[0]) * (1 - 0.55 * ov));
     this._g('pFire', h[1] > 0 ? 0.08 + 0.14 * h[1] : 0, 0.08);
     this._g('pWater', h[2] > 0 ? 0.12 + 0.28 * h[2] : 0, 0.08); this._f('pWater', 600 + 500 * h[2]);
-    const t = this.ctx.currentTime;
     // (a gather hums low, and lower and louder the longer it is held: s.might 0..1; a great gather is a gather too)
     const mt = s.might || 0, gather = (s.forms[3] || '').includes('ather');
-    this.hum.gain.setTargetAtTime(h[3] > 0 ? 0.25 + 0.3 * h[3] + 0.3 * mt : 0, t, 0.1);
+    this._to(this.hum.gain, h[3] > 0 ? 0.25 + 0.3 * h[3] + 0.3 * mt : 0, 0.1);
     const lift = gather ? 0.75 - 0.22 * mt : 1 + 0.5 * h[3];
-    this.humOsc[0].frequency.setTargetAtTime(55 * lift, t, 0.2); this.humOsc[1].frequency.setTargetAtTime(57.4 * lift, t, 0.2); this.humOsc[2].frequency.setTargetAtTime(110.6 * lift, t, 0.2);
+    this._to(this.humOsc[0].frequency, 55 * lift, 0.2); this._to(this.humOsc[1].frequency, 57.4 * lift, 0.2); this._to(this.humOsc[2].frequency, 110.6 * lift, 0.2);
   }
 
   _hit(name, hz, q, peak, dur) {
@@ -128,6 +130,7 @@ export class Sound {
   // A foot comes down on: 'sand' | 'snow' | 'leaves' | 'water' | 'wet' | 'ground'
   footstep(material, strength = 1) {
     if (!this.ctx || this.ctx.state !== 'running') return;
+    if (!Number.isFinite(strength)) strength = 1;
     this.stepFlip = !this.stepFlip;
     const name = this.stepFlip ? 'stepA' : 'stepB', k = (0.35 + 0.65 * strength) * 0.45;
     if (material === 'snow') this._hit(name, 1900, 2.2, 0.30 * k, 0.16);
@@ -144,6 +147,7 @@ export class Sound {
   // short and not be heard under it).
   thunder(dist, power = 1, roll = 2.4) {
     if (!this.ctx || this.ctx.state !== 'running' || !this.v.boom) return;
+    if (!Number.isFinite(dist) || !Number.isFinite(power) || !Number.isFinite(roll)) return;
     const far = Math.max(0, Math.min(1, (dist - 900) / 2100));
     const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900)) * (1 - 0.8 * far);
     const end = t + roll * (0.6 + 0.6 * (1 - near));
@@ -181,7 +185,7 @@ export class Sound {
   // stops them); 'rift', 'seal', 'stop', 'resume'. Nothing is made: the voices built in start are struck again.
   sword(what, power = 1) {
     if (!this.ctx || this.ctx.state !== 'running' || !this.bell) return;
-    const t = this.ctx.currentTime, p = Math.max(0, Math.min(1.5, power));
+    const t = this.ctx.currentTime, p = Math.max(0, Math.min(1.5, power || 0));
     if (what === 'draw') this._ring(this.ring2, 2400, 0.08 * p, 0.25);
     else if (what === 'cut') { this._bell(1250, 0.22 * p, 0.9); this._hit('tap', 3200, 0.9, 0.5 * p, 0.18); }
     else if (what === 'heavy') { this._bell(392, 0.4 * p, 3.2); this._ring(this.sub, 41, 0.6 * p, 2.0); this.thunder(0, p, 1); }
@@ -209,6 +213,7 @@ export class Sound {
   whoosh(strength = 1) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const v = this.v.tap, t = this.ctx.currentTime;
+    if (!Number.isFinite(strength)) strength = 0.7;
     v.f.frequency.cancelScheduledValues(t); v.f.frequency.setValueAtTime(260, t); v.f.frequency.exponentialRampToValueAtTime(2600, t + 0.38); v.f.Q.setValueAtTime(1.4, t);
     v.g.gain.cancelScheduledValues(t); v.g.gain.setValueAtTime(0.0001, t); v.g.gain.linearRampToValueAtTime(0.7 * strength, t + 0.12); v.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55);
   }

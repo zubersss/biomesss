@@ -135,7 +135,12 @@ export class Cuts {
       if (tried !== ' L0+') lineNotes[w.lid ? 1 : 0] = (w.lid ? 'lids:' : 'lines faces:') + tried;
       if (this.lineForm[w.lid ? 1 : 0] < 0) refused.push(w.name + ' (no form built)');
     }));
-    if (lineNotes.length && !(line0 > 0 && !refuse)) (this.engine.gpuNotes ||= []).push(lineNotes.filter(Boolean).join(' | '));
+    // (a plainer form that built draws the same lines: the player is not told of it, only the console and the Costs
+    // report are (engine.gpuQuiet); the owner's S23 builds L1 for both and saw a warning at every start, build 950)
+    if (lineNotes.length && !(line0 > 0 && !refuse)) {
+      const kept = this.lineForm[0] >= 0 && this.lineForm[1] >= 0;
+      (kept ? (this.engine.gpuQuiet ||= []) : (this.engine.gpuNotes ||= [])).push(lineNotes.filter(Boolean).join(' | '));
+    }
     this.groupFirst = new Uint32Array(GROUPS.length); this.groupCount = new Uint32Array(GROUPS.length);
     this.sorted = new Float32Array(MAX_PIECES * 8);
     if (refused.length) await this._diagnose(device, refused, [e.lFrame, lF], depthState, hdrFormat);

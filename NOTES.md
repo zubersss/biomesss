@@ -3993,3 +3993,20 @@ the future and past look ... just make it speed or reverse things".
   strike in the old look again (a jagged line, at once, no leader, no branches); the volley alone keeps the new one
   (leaders that fork, branches onto the tallest things); the giant bolt is in the old look at about three times its
   power (heat, blast 144 m out, shaking 420 m round, a 12 s roll). `notes/lightning-time-more.md`, "Two looks".
+
+## The sound stopped the game (2026-12-08, the owner on build 950, S23: "Failed to execute 'setTargetAtTime' on 'AudioParam': The provided float value is non-finite")
+- The crash: the sound's rain voice (`Sound._g('rain', ...)`) was handed "not a number" from the rain near the player
+  (the probe's `pr[52]`: the sky map K's rain plus the whole-map rain), and the browser's audio throws on one; the
+  throw was uncaught and stopped the game. Where the not-a-number came from is not known (no repro on the rig); the
+  sky map is fed by the air box, which feeds on itself, so one bad cell would have stayed there for good.
+- Fixed at every layer: `sound.js` skips a value that is not a number (every gain and pitch, thunder, footsteps, the
+  Sword, the whoosh); `main.js` catches any error from the sound (written to the console once; the frame goes on);
+  the air box, the sky map K and the ground's wetness keep no not-a-number (`finiteOr`, in `wgsl/sim.js`); the probe's
+  sums for the sound are guarded; `sim.js` leaves a storm slot off whose place, size or rain is not a number (one such
+  uniform made every cell of the sky not a number, through `areaOf`) and the sky's rain call likewise.
+- `tools/tests/sound.test.mjs`: a stand-in for the browser's audio that throws as it does; build 950's sound.js
+  fails it (the owner's exact error), this passes.
+- The banner "This phone refused some Sword graphics: lines faces: L0- L1+ | lids: L0- L1+" on the S23: the phone
+  refuses the first form of the Sword's cut lines and builds the second (`cuts.js`, the chain of plainer forms), which
+  draws the same lines. A form that builds is no longer shown to the player (`engine.gpuQuiet`, the console only); a
+  part left out still is.
