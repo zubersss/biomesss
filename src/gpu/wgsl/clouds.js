@@ -438,12 +438,17 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // count a cloud heavy only under some depth of cloud from above (bandStep), so a soaked deck's or a storm's sunlit
   // top is lit as fair cloud is, over a dark body: investigator "storm", round 1.)
   // (0.26 on the first try: a storm's flank 3 km off stood near black, smoke more than cloud)
-  let slate = mix(vec3f(1.0), vec3f(${knob('slate', 0.34)}, ${knob('slate', 0.34)} + 0.03, ${knob('slate', 0.34)} + 0.09), heavyK);
   // (the light deep in it, scattered many times, and the sky's and the land's light on it lose their colour there: in
   // the desert the sand's warm light under a slate tint made the first try of this a muddy brown, not a storm)
-  let sunIn = exp(-0.35 * odS);
-  let sunT = mix(slate, vec3f(1.0), sunIn);
-  let ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
+  // (fair cloud, heavyK 0, skips this: the same light either way, a dozen operations and an exp fewer for each of its
+  // lit samples, which are nearly all of them)
+  var sunT = vec3f(1.0); var ambH = amb; var sunIn = 1.0;
+  if (heavyK > 0.0) {
+    let slate = mix(vec3f(1.0), vec3f(${knob('slate', 0.34)}, ${knob('slate', 0.34)} + 0.03, ${knob('slate', 0.34)} + 0.09), heavyK);
+    sunIn = exp(-0.35 * odS);
+    sunT = mix(slate, vec3f(1.0), sunIn);
+    ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
+  }
   var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
   Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
   // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
@@ -457,7 +462,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // tower seen from afar olive; the third, full only to 200 m over the base, gone by 1 km, at most 0.85, and only as
   // far as the sun does not reach, left a trace no eye would see. Now: full to 300 m over the base, gone by 1.3 km, at
   // most 0.9 of (0.70, 0.96, 0.88), six tenths of it gone where the sun reaches its skin whole)
-  if (R.look.w > 0.0) {
+  if (R.look.w > 0.0 && heavyK > 0.0) {
     let gR = R.look.z + 1600.0;
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     Lc *= mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
@@ -471,7 +476,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
       let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
       let dxz = distance(p.xz, bo.xz);
       // (full from just under the layer's base: it grew over the 300 m above the strike while the base stood that
-      // high; with the base 70 m up a storm's belly, 35 to 150 m over the strike, would get a tenth of the flash)
+      // high; with the base 100 m up (70 until build 950) a storm's belly, 65 to 180 m over the strike, would get little of the flash)
       Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
     Lc += Lb;
@@ -879,7 +884,7 @@ const MAXD = 46000.0;
   r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
   r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), 0.7) * 0.42 + F.fog.rgb * 0.05;
   // (the land's own light on the undersides, more the brighter the land: R.shadow.w, the place's figure (bounce in
-  // main.js CLOUDS). The clouds stand 70 m over it now: over snow their bellies are pale, over grass grey.)
+  // main.js CLOUDS). The clouds stand 100 m over it now (70 until build 950): over snow their bellies are pale, over grass grey.)
   r.ambLow += (F.sunColor.rgb * (F.sunColor.a * 0.5 * max(F.sunDir.y, 0.0)) + F.skyMid.rgb * 0.4) * R.shadow.w;
   r.ambSide = (F.skyHorizon.rgb + F.skyMid.rgb) * 0.5;
   let bq = vec2i(floor(v.pos.xy)) & vec2i(63);

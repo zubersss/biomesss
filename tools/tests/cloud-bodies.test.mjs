@@ -240,6 +240,19 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
     ok(sd.freed[home] === 0 && sd.data[home * SEED_FLOATS + 4] > 0.3, 'time rewound: the cloud is back in its place');
   }
   {
+    // a cloud blown far off and left standing, then rewound: the volume follows fast where it is put back, not only
+    // where the body stood (HOT; until build 950 the whole box followed fast while any body moved)
+    const { sd, bd } = make();
+    put(0, F_STREAM, X, Z, 60, 1.2, 1, 0); bd.step(1 / 30, F, 1);
+    const home = bd.home[0], ho = home * SEED_FLOATS;
+    for (let t = 0; t < 12; t += 1 / 30) { const k = sd.freed[home] - 1; if (k < 0) break; const b = body(sd, k); put(0, F_STREAM, b.x - 40, b.z, 60, 1.2, 1, 0); bd.step(1 / 30, F, 1); }
+    run(bd, 20, 0);
+    const b = body(sd, sd.freed[home] - 1), far = Math.hypot(b.x - sd.data[ho], b.z - sd.data[ho + 1]);
+    put(0, F_TIME, b.x, b.z, 200, 1, 0, 0, 2); run(bd, 0.2, 1);
+    const live = [0, 1].filter(i => bd.hot[i * 4 + 3] > 0);
+    ok(far > 800 && sd.freed[home] === 0 && live.some(i => Math.hypot(sd.data[ho] - bd.hot[i * 4], sd.data[ho + 1] - bd.hot[i * 4 + 1]) < bd.hot[i * 4 + 2]), 'blown ' + far.toFixed(0) + ' m off, left and rewound: back in its cell, and the volume follows fast there');
+  }
+  {
     const { sd, bd } = make();
     put(0, F_CUT, X - 400, Z, 800, 1, 1, 0, 6); bd.step(1 / 30, F, 1);
     const n0 = bd.n; run(bd, 3, 1);
@@ -337,8 +350,15 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   const c = bd.hot, live = [0, 1].filter(i => c[i * 4 + 3] > 0), inC = (x, z) => live.some(i => Math.hypot(x - c[i * 4], z - c[i * 4 + 1]) < c[i * 4 + 2]);
   ok(bd.quick > 0 && live.length >= 1 && inC(cx, cz), 'a stream on a cloud: the volume follows fast round it');
   ok(!inC(cx + 2500, cz) && !inC(cx, cz + 2500), 'and not 2.5 km off (' + live.map(i => c[i * 4 + 2].toFixed(0)).join(', ') + ' m round)');
+  ok(live.some(i => bd.hotP[i] > 0), 'a cloud a power moves: the floor may come down round it');
   run(bd, 30, 0, 1 / 10);
-  ok(bd.quick === 0 && bd.hot[3] === 0 && bd.hot[7] === 0, 'at rest: nowhere');
+  ok(bd.quick === 0 && bd.hot[3] === 0 && bd.hot[7] === 0 && bd.hotP[0] === 0 && bd.hotP[1] === 0, 'at rest: nowhere');
+  // (a cloud only the flyer has nudged: the volume follows it fast, but its floor stays (FLOOR): its base over a
+  // crest did not drop for the few seconds he was in it)
+  const m = make(), [fx, fz] = onCloud(m.sd, X, Z); m.bd.flyY = NaN;
+  put(0, F_BODY, fx - 10, fz + 20, 30, 1, 1, 0, 30); run(m.bd, 0.5, 1);
+  const fl = [0, 1].filter(i => m.bd.hot[i * 4 + 3] > 0);
+  ok(m.bd.n >= 1 && fl.length >= 1 && m.bd.hotP[0] === 0 && m.bd.hotP[1] === 0, 'the flyer in a cloud: the volume follows fast round it (' + fl.length + ' circles) but the floor stays');
 }
 {
   // fast forward over a cloud: it races on ahead of the sky's drift; stopped, it stands still over the land

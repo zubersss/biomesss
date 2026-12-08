@@ -954,8 +954,9 @@ export class Engine {
     this.cloudBaseHere = base + sd.liftHere;
     cp[38] = under;
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);     // (the bodies: how many the seed map looks at; + a half while the body follows fast)
-    // (and where it follows fast: round the bodies that moved, CloudBodies.hot)
-    for (let k = 0; k < 2; k++) { const o = k * 4; cp[52 + o] = bd.hot[o]; cp[53 + o] = bd.hot[o + 1]; cp[54 + o] = bd.hot[o + 2]; cp[55 + o] = bd.hot[o + 3] > 0 ? 1 : 0; }
+    // (and where it follows fast: round the bodies that moved, CloudBodies.hot; 2 where a power moves one, which may
+    // pull the clouds there under the floor, 1 where only the flyer has nudged one)
+    for (let k = 0; k < 2; k++) { const o = k * 4; cp[52 + o] = bd.hot[o]; cp[53 + o] = bd.hot[o + 1]; cp[54 + o] = bd.hot[o + 2]; cp[55 + o] = bd.hot[o + 3] > 0 ? (bd.hotP[k] > 0 ? 2 : 1) : 0; }
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
     // the storms' thunderclouds (CB in wgsl/cloudbody.js): each of the Storm power's (not the whole map's, nor the
@@ -1094,7 +1095,7 @@ export class Engine {
     }
     const fs = this.skyFx.storms;
     for (let i = 0; i < STORMS; i++) {
-      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (the Water's rain and a freeze's snow mark the clouds by their brush, above)
+      const j = i * STORM_FLOATS, s = fs[j + 3]; if (s <= 0.05 || fs[j + 11] > 0) continue;      // (a freeze's snow marks the clouds by its brush, above; the Water's rain soaks the weather's seeds instead, cloudseeds.js SOAK)
       const all = fs[j + 9] > 0;
       stamp(all ? u[32] : fs[j] - wx, all ? u[34] : fs[j + 1] - wz, all ? 3000 : Math.min(3000, 600 + fs[j + 2]), 0, 0.25 * s, 0);
     }

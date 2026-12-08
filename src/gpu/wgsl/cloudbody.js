@@ -31,7 +31,8 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 //   cb[k]: the storms' thunderclouds (CB, cbInside, cbCloud): the storm's middle x, z (window m), its radius (m; 0: none), how
 //      tall its tower stands now (m over the layer's base)
 //   qk[k]: where the body follows the seed map fast while the powers move clouds about (gpu/cloudbodies.js HOT): a
-//      circle's middle x, z (the drifting frame, m, as the seeds'), its radius (m), 1 while it holds (0: none)
+//      circle's middle x, z (the drifting frame, m, as the seeds'), its radius (m), 2 while it holds a cloud a power
+//      moves (the floor comes down there: FLOOR_PULLED), 1 while it holds only one the flyer has nudged (0: none)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 60, CUTS = 2;
 // How far from the black hole the clouds are wound in and swallowed, m (the engine's mark of it is as wide). It was
@@ -363,27 +364,30 @@ fn lumpAt(q : vec3f) -> vec2f {
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w), the circles round the clouds
   // that move (CP.qk, HOT): there the body follows the seed map fast, below)
-  var qk = 0.0;
+  // (qp: those of them round a cloud a POWER moves, w 2: the floor comes down there, below; round one only the flyer
+  // has nudged, w 1, it does not)
+  var qk = 0.0; var qp = 0.0;
   if (fract(CP.cutK[1].w) > 0.25) {
     let sq = p + CP.a.zw;
     for (var i = 0; i < 2; i++) {
       let hc = CP.qk[i];
       if (hc.w <= 0.0) { continue; }
       let dq = vec2f(wrapC(sq.x - hc.x, SP), wrapC(sq.y - hc.y, SP));
-      qk = max(qk, 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq)));
+      let qi = 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq));
+      qk = max(qk, qi); qp = max(qp, qi * step(1.5, hc.w));
     }
   }
   // No cloud under FLOOR m over the ground right under it (the owner on build 950: "some of the clouds are way too low
   // make them be above 80 meters unless I pull the clouds down"): a dune's crest or a rim under a cloud whose base
   // follows the land's mean dents its base, it does not stand in it. A power pulling clouds down (heavier gravity, a
   // Slam, a Crush, a whirl's rope, the Gather: the clouds it moves) brings them down to FLOOR - FLOOR_PULLED.
-  let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qk);
+  let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qp);
   // (counted at the cell's bottom, half a layer under its middle: the layers there are 30 to 35 m apart and the march
   // reads between them, so a cell held clear by its middle still showed cloud down to 63 m over the ground)
   let fl = ground + ${FLOOR}.0 - ${FLOOR_PULLED}.0 * pulled;
   let flK = smoothstep(fl - 5.0, fl + 15.0, y - 0.5 * dz);
   t *= flK;
-  // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
+  // (how high "aloft" starts follows the layer's base: with the base 100 m up (70 until build 950), cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
   let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);

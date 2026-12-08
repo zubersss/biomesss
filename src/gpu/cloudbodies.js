@@ -97,7 +97,9 @@ const COAST = 2.2, STAND = 75, THIN = 9, QUICK = 3;
 // none wider than `most` m. Until build 950 it followed fast EVERYWHERE while any body moved: a power on one cloud,
 // or the flyer touching one, set every cloud of the 6 km box relaxing to its seed's smooth shape in 0.6 s instead of
 // 18 to 70 s (the investigator "stable" on build 950: an untouched cloud 2.5 km from the one moving changed a twentieth
-// of its cells in half a second), the clouds "changing shape by themselves".
+// of its cells in half a second), the clouds "changing shape by themselves". A circle round a cloud a power moves also
+// lets the clouds there come down under the floor (FLOOR_PULLED, wgsl/cloudbody.js: "unless I pull the clouds down");
+// one round a cloud only the flyer has nudged does not (hotP).
 export const HOT = { margin: 150, ahead: 3, most: 5000 };
 // A cloud only the flyer has moved (FLYER) drifts back to the cell it left once it stands still, over `glide` s (tau),
 // and is the grid's own cloud again within `home` m of it: it does not stand 75 s and thin out, leaving its cell empty
@@ -154,6 +156,7 @@ export class CloudBodies {
     this.onlyF = new Uint8Array(N);   // 1 while only the flyer has moved it (FLYER, GLIDE)
     this.splitF = new Uint8Array(N);  // 1 once the flyer has split it (or it is a half of one the flyer split): not again
     this.hot = new Float32Array(8);   // the two circles where the volume follows fast: x, z (drifting frame), radius (m), seconds left (HOT)
+    this.hotP = new Float32Array(2);  // and the seconds each still holds a cloud a POWER moves (not the flyer alone): there the clouds' floor comes down (HOT)
     this.life = f(); this.shedT = f(); this.isP = new Uint8Array(N);   // a puff's seconds left (0: a whole cloud); seconds since a cloud last shed one   // swollen with water, frozen 0..1; seconds since; its own flatness
     this.formed = [];                 // the thunderhead squeezed into a ball of water this step: { x, z (WORLD m), n } (game/cloudpush.js empties it)
     this.ballHeld = false;            // a ball of water is held at the Gather's point (game/cloudpush.js): what it brings in swells that
@@ -170,7 +173,7 @@ export class CloudBodies {
   reset() {
     const sd = this.seeds;
     for (let k = 0; k < this.n; k++) if (this.home[k] >= 0) sd.freed[this.home[k]] = 0;
-    sd.data.fill(0, SEED_COUNT * SEED_FLOATS); this.n = 0; sd.nFree = 0; this.quick = 0; this.moved = true; this.hot.fill(0);
+    sd.data.fill(0, SEED_COUNT * SEED_FLOATS); this.n = 0; sd.nFree = 0; this.quick = 0; this.moved = true; this.hot.fill(0); this.hotP.fill(0);
     const H = this.head; H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; this.formed.length = 0; this.fed = 0;
   }
 
@@ -197,7 +200,7 @@ export class CloudBodies {
   _remove(k, heat = true) {
     const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
     // (the volume follows fast where it was: its cloud goes)
-    if (heat) this._heat(d[f0], d[f0 + 1], d[f0 + 2] + HOT.margin);
+    if (heat) this._heat(d[f0], d[f0 + 1], d[f0 + 2] + HOT.margin, !this.onlyF[k]);
     if (q >= 0) { sd.freed[q] = 0; sd.emptied(q); }
     if (H.k === k) { H.on = false; H.k = -1; H.n = 0; H.held = false; H.left = 0; H.sq = 0; }
     if (k !== last) {
@@ -414,8 +417,9 @@ export class CloudBodies {
       d[f + 3] = Math.min(this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we) * (1 - 0.6 * iceK) * (1 + BOIL.tall * bo), Math.max(this.h0[k] * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we), BOIL.top));
       d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 0.55 * we) * (1 - 0.35 * iceK)) * ss(0, 0.2, keep); d[f + 5] = this.b0[k] + y;
       d[f + 6] = this.fl0[k] + (0.9 - this.fl0[k]) * iceK;
-      // (the volume follows fast round it, and as far as it will coast in a moment: HOT)
-      if (mv) this._heat(x, z, d[f + 2] + HOT.margin + HOT.ahead * Math.hypot(vx, vz));
+      // (the volume follows fast round it, and as far as it will coast in a moment: HOT; the floor comes down there only
+      // for a cloud a power moves, not one only the flyer has nudged)
+      if (mv) this._heat(x, z, d[f + 2] + HOT.margin + HOT.ahead * Math.hypot(vx, vz), !this.onlyF[k]);
     }
     this._headStep(dt);
     if (H.on && (H.held || H.left > 0)) { any = true; this._heat(H.x, H.z, d[(SEED_COUNT + H.k) * SEED_FLOATS + 2] + HOT.margin); }
@@ -425,22 +429,25 @@ export class CloudBodies {
   }
   // The volume is to follow fast round x, z (the drifting frame) out to R m for the next QUICK seconds: taken into the
   // nearer of the two circles (HOT) that already holds or nearly touches it, which grows to hold both; else a free one;
-  // else the nearer.
-  _heat(x, z, R) {
+  // else the nearer. pull: the cloud there is a power's (it may be pulled down: the volume's floor comes down in that
+  // circle, wgsl/cloudbody.js FLOOR_PULLED), not one only the flyer has nudged (FLYER), which keeps the floor: a cloud
+  // flown through over a dune's crest had its base drop to 20 m over the crest for the few seconds the circle held,
+  // and rise to 80 m again after, its shape changing as he flew through it.
+  _heat(x, z, R, pull = true) {
     const c = this.hot; let best = -1, bd = 1e9, free = -1;
     for (let i = 0; i < 2; i++) {
       const o = i * 4; if (c[o + 3] <= 0) { if (free < 0) free = i; continue; }
       const dd = Math.hypot(wrap(x - c[o]), wrap(z - c[o + 1])) - c[o + 2] - R; if (dd < bd) { bd = dd; best = i; }
     }
-    if (best < 0 || (bd > 300 && free >= 0)) { const o = free * 4; c[o] = x; c[o + 1] = z; c[o + 2] = Math.min(R, HOT.most); c[o + 3] = QUICK; return; }
+    if (best < 0 || (bd > 300 && free >= 0)) { const o = free * 4; c[o] = x; c[o + 1] = z; c[o + 2] = Math.min(R, HOT.most); c[o + 3] = QUICK; this.hotP[free] = pull ? QUICK : 0; return; }
     const o = best * 4, ex = wrap(x - c[o]), ez = wrap(z - c[o + 1]), dd = Math.hypot(ex, ez), r1 = c[o + 2];
-    c[o + 3] = QUICK;
+    c[o + 3] = QUICK; if (pull) this.hotP[best] = QUICK;
     if (dd + R <= r1) return;
     if (dd + r1 <= R) { c[o] = x; c[o + 1] = z; c[o + 2] = Math.min(R, HOT.most); return; }
     const Rn = 0.5 * (dd + r1 + R), m = (Rn - r1) / Math.max(dd, 1e-3);
     c[o] = mod(c[o] + ex * m, SEED_PERIOD); c[o + 1] = mod(c[o + 1] + ez * m, SEED_PERIOD); c[o + 2] = Math.min(Rn, HOT.most);
   }
-  _cool(dt) { const c = this.hot; for (let o = 3; o < 8; o += 4) if (c[o] > 0) c[o] = Math.max(0, c[o] - dt); }
+  _cool(dt) { const c = this.hot, p = this.hotP; for (let i = 0; i < 2; i++) { const o = i * 4 + 3; if (c[o] > 0) c[o] = Math.max(0, c[o] - dt); p[i] = c[o] > 0 ? Math.max(0, p[i] - dt) : 0; } }
   _hotLeft() { return Math.max(this.hot[3], this.hot[7]); }
 
   // Body k sheds a puff of itself (PUFF): behind it, slower, short-lived.
@@ -465,9 +472,12 @@ export class CloudBodies {
     this._remove(k, false); this.moved = true;
   }
   // Rewound: body k is back in the cell it left, as it was (no cell left empty), at once.
+  // (the volume follows fast there too, where the cloud is back: until build 950 the whole box followed fast while any
+  // body moved; since then only round the bodies (HOT), and _remove marks only where this one was)
   _home(k) {
-    const sd = this.seeds, q = this.home[k];
+    const sd = this.seeds, q = this.home[k], o = q * SEED_FLOATS, d = sd.data;
     this.home[k] = -1; sd.freed[q] = 0; sd.one(q); sd.touch(q);
+    this._heat(d[o], d[o + 1], d[o + 2] + HOT.margin);
     this.out[k] = 1; this._remove(k);
   }
   // The wind tears body k in two across its way (ux, uz: a unit): each half as much water (a radius 0.72 of it), side
