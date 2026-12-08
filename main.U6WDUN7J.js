@@ -12815,7 +12815,7 @@ fn groundCell(id : vec3u) -> u32 {
     fire *= 1.0 - k; char *= 1.0 - k; glass *= 1.0 - k; T = mix(T, Tamb, k);
     fuel = mix(fuel, orig.x, k); canopy = mix(canopy, orig.y, k);
   }
-  textureStore(oS, p, vec4f(clamp(wet, 0.0, 1.0), T, fuel, fire));
+  textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
   // (lava set hard is rock: it is part of the ground now)
   if (!marksRest) {
@@ -12988,8 +12988,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     water += length(w.xy) * step(0.03, w.w) * near;
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
-  outBuf[12] = vec4f(fire, water, slide, storm) / 8.0;
-  outBuf[13] = vec4f(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, boil / 8.0, 0.0, 0.0);
+  outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
+  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
 }
 `
@@ -14029,7 +14029,9 @@ ${CLOUD_COMMON}
     through += (s.y * 1.6 + s.z * 0.8) * step(sp.y, LAYER * LAYERS);
   }
   let light = exp(-through * 0.9);
-  textureStore(oC, p, vec4f(max(vap, 0.0), clamp(cloud, 0.0, 4.0), clamp(smoke, 0.0, 6.0), light));
+  // (a value that is not a number is never kept: the box feeds on itself, so one would stay for good and spread
+  // through the sky, the rain on the ground and the sound of it; build 950 on the owner's S23)
+  textureStore(oC, p, vec4f(max(finiteOr(vap, 0.0), 0.0), clamp(finiteOr(cloud, 0.0), 0.0, 4.0), clamp(finiteOr(smoke, 0.0), 0.0, 6.0), clamp(finiteOr(light, 1.0), 0.0, 1.0)));
 }
 `
 );
@@ -14066,7 +14068,9 @@ ${CLOUD_COMMON}
   let s0 = U.storms[0]; let s1 = U.storms[1]; let s2 = U.storms[2]; let s3 = U.storms[3];
   let fall = U.falls.x * areaOf(distance(pos, s0.xy), s0.z) + U.falls.y * areaOf(distance(pos, s1.xy), s1.z)
            + U.falls.z * areaOf(distance(pos, s2.xy), s2.z) + U.falls.w * areaOf(distance(pos, s3.xy), s3.z);
-  textureStore(oK, p, vec4f(rain * 0.00016 + fall, exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), cloud, smoke));
+  // (nothing that is not a number reaches the ground's wetness, the land's look or the sound: see the box above)
+  textureStore(oK, p, vec4f(max(finiteOr(rain * 0.00016 + fall, 0.0), 0.0), clamp(finiteOr(exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), 1.0), 0.0, 1.0),
+    max(finiteOr(cloud, 0.0), 0.0), max(finiteOr(smoke, 0.0), 0.0)));
 }
 `
 );
@@ -16927,7 +16931,7 @@ var Sim = class _Sim {
     u[8] = world2.wind[0];
     u[9] = world2.wind[1];
     u[10] = world2.gust || 0;
-    u[11] = world2.rain || 0;
+    u[11] = Number.isFinite(world2.rain) ? world2.rain : 0;
     u[12] = world2.sunDir[0];
     u[13] = world2.sunDir[1];
     u[14] = world2.sunDir[2];
@@ -16942,20 +16946,22 @@ var Sim = class _Sim {
     u[24] = cam.dx;
     u[25] = cam.dy;
     u[26] = cam.dz;
-    u[28] = world2.sky.cloudiness;
-    u[29] = world2.sky.humidity;
-    u[30] = world2.sky.rainCall;
-    u[31] = world2.sky.rainRadius;
-    u[32] = world2.sky.rainX;
-    u[33] = world2.sky.rainZ;
+    const fin = (x, d) => Number.isFinite(x) ? x : d;
+    u[28] = fin(world2.sky.cloudiness, 0);
+    u[29] = fin(world2.sky.humidity, 0);
+    u[30] = fin(world2.sky.rainCall, 0);
+    u[31] = fin(world2.sky.rainRadius, 90);
+    u[32] = fin(world2.sky.rainX, 0);
+    u[33] = fin(world2.sky.rainZ, 0);
     const sts = world2.sky.storms, fl = world2.sky.falls, rmin = 1.5 * this._fieldCell(this.fields.C);
     for (let i = 0; i < STORM_SLOTS2; i++) {
-      const o = SIM_STORMS + i * 4, j = i * STORM_FLOATS3, on = sts && sts.length >= j + STORM_FLOATS3 && sts[j + 3] > 0, r = on ? sts[j + 2] : 0, rr2 = Math.max(r, rmin);
+      const o = SIM_STORMS + i * 4, j = i * STORM_FLOATS3, on = sts && sts.length >= j + STORM_FLOATS3 && sts[j + 3] > 0 && Number.isFinite(sts[j]) && Number.isFinite(sts[j + 1]) && Number.isFinite(sts[j + 2]) && Number.isFinite(sts[j + 10]);
+      const r = on ? Math.max(sts[j + 2], 0) : 0, rr2 = Math.max(r, rmin), fi = on && fl ? fl[i] : 0;
       u[o] = on ? sts[j] : 0;
       u[o + 1] = on ? sts[j + 1] : 0;
       u[o + 2] = rr2;
       u[o + 3] = on ? sts[j + 10] : 0;
-      u[SIM_FALLS + i] = on && fl ? fl[i] * (r / rr2) * (r / rr2) : 0;
+      u[SIM_FALLS + i] = Number.isFinite(fi) ? fi * (r / rr2) * (r / rr2) : 0;
     }
     const pl = world2.player;
     this.finePrev[0] = this.fineOrigin[0];
@@ -30354,7 +30360,10 @@ var Cuts = class {
       if (tried !== " L0+") lineNotes[w.lid ? 1 : 0] = (w.lid ? "lids:" : "lines faces:") + tried;
       if (this.lineForm[w.lid ? 1 : 0] < 0) refused.push(w.name + " (no form built)");
     }));
-    if (lineNotes.length && !(line0 > 0 && !refuse)) (this.engine.gpuNotes ||= []).push(lineNotes.filter(Boolean).join(" | "));
+    if (lineNotes.length && !(line0 > 0 && !refuse)) {
+      const kept = this.lineForm[0] >= 0 && this.lineForm[1] >= 0;
+      (kept ? this.engine.gpuQuiet ||= [] : this.engine.gpuNotes ||= []).push(lineNotes.filter(Boolean).join(" | "));
+    }
     this.groupFirst = new Uint32Array(GROUPS.length);
     this.groupCount = new Uint32Array(GROUPS.length);
     this.sorted = new Float32Array(MAX_PIECES * 8);
@@ -34061,11 +34070,16 @@ var Sound = class {
     }
     this.swordLoop = "";
   }
+  // (a value that is not a number is skipped, not passed on: the browser's audio throws on one, and a bad reading of
+  // the surroundings (build 950 on the owner's S23: the rain near the player) stopped the whole game)
   _g(name, value, tc = 0.12) {
-    this.v[name].g.gain.setTargetAtTime(value, this.ctx.currentTime, tc);
+    if (Number.isFinite(value)) this.v[name].g.gain.setTargetAtTime(value, this.ctx.currentTime, tc);
   }
   _f(name, hz, tc = 0.15) {
-    this.v[name].f.frequency.setTargetAtTime(hz, this.ctx.currentTime, tc);
+    if (Number.isFinite(hz)) this.v[name].f.frequency.setTargetAtTime(hz, this.ctx.currentTime, tc);
+  }
+  _to(param, value, tc) {
+    if (Number.isFinite(value)) param.setTargetAtTime(value, this.ctx.currentTime, tc);
   }
   // s: { wind (m/s), fire, water, slide, storm, rain, boil, held: [charge or 0 x4], forms: [name x4] }
   update(s) {
@@ -34089,13 +34103,12 @@ var Sound = class {
     this._g("pFire", h[1] > 0 ? 0.08 + 0.14 * h[1] : 0, 0.08);
     this._g("pWater", h[2] > 0 ? 0.12 + 0.28 * h[2] : 0, 0.08);
     this._f("pWater", 600 + 500 * h[2]);
-    const t = this.ctx.currentTime;
     const mt = s.might || 0, gather = (s.forms[3] || "").includes("ather");
-    this.hum.gain.setTargetAtTime(h[3] > 0 ? 0.25 + 0.3 * h[3] + 0.3 * mt : 0, t, 0.1);
+    this._to(this.hum.gain, h[3] > 0 ? 0.25 + 0.3 * h[3] + 0.3 * mt : 0, 0.1);
     const lift = gather ? 0.75 - 0.22 * mt : 1 + 0.5 * h[3];
-    this.humOsc[0].frequency.setTargetAtTime(55 * lift, t, 0.2);
-    this.humOsc[1].frequency.setTargetAtTime(57.4 * lift, t, 0.2);
-    this.humOsc[2].frequency.setTargetAtTime(110.6 * lift, t, 0.2);
+    this._to(this.humOsc[0].frequency, 55 * lift, 0.2);
+    this._to(this.humOsc[1].frequency, 57.4 * lift, 0.2);
+    this._to(this.humOsc[2].frequency, 110.6 * lift, 0.2);
   }
   _hit(name, hz, q, peak, dur) {
     const v = this.v[name], t = this.ctx.currentTime;
@@ -34109,6 +34122,7 @@ var Sound = class {
   // A foot comes down on: 'sand' | 'snow' | 'leaves' | 'water' | 'wet' | 'ground'
   footstep(material, strength = 1) {
     if (!this.ctx || this.ctx.state !== "running") return;
+    if (!Number.isFinite(strength)) strength = 1;
     this.stepFlip = !this.stepFlip;
     const name = this.stepFlip ? "stepA" : "stepB", k = (0.35 + 0.65 * strength) * 0.45;
     if (material === "snow") this._hit(name, 1900, 2.2, 0.3 * k, 0.16);
@@ -34125,6 +34139,7 @@ var Sound = class {
   // short and not be heard under it).
   thunder(dist, power = 1, roll = 2.4) {
     if (!this.ctx || this.ctx.state !== "running" || !this.v.boom) return;
+    if (!Number.isFinite(dist) || !Number.isFinite(power) || !Number.isFinite(roll)) return;
     const far = Math.max(0, Math.min(1, (dist - 900) / 2100));
     const t = this.ctx.currentTime + Math.min(dist / 340, 3), near = Math.max(0, 1 - dist / 220), k = Math.min(1, power) * (0.35 + 0.65 * Math.max(0.15, 1 - dist / 900)) * (1 - 0.8 * far);
     const end = t + roll * (0.6 + 0.6 * (1 - near));
@@ -34195,7 +34210,7 @@ var Sound = class {
   // stops them); 'rift', 'seal', 'stop', 'resume'. Nothing is made: the voices built in start are struck again.
   sword(what, power = 1) {
     if (!this.ctx || this.ctx.state !== "running" || !this.bell) return;
-    const t = this.ctx.currentTime, p = Math.max(0, Math.min(1.5, power));
+    const t = this.ctx.currentTime, p = Math.max(0, Math.min(1.5, power || 0));
     if (what === "draw") this._ring(this.ring2, 2400, 0.08 * p, 0.25);
     else if (what === "cut") {
       this._bell(1250, 0.22 * p, 0.9);
@@ -34261,6 +34276,7 @@ var Sound = class {
   whoosh(strength = 1) {
     if (!this.ctx || this.ctx.state !== "running") return;
     const v = this.v.tap, t = this.ctx.currentTime;
+    if (!Number.isFinite(strength)) strength = 0.7;
     v.f.frequency.cancelScheduledValues(t);
     v.f.frequency.setValueAtTime(260, t);
     v.f.frequency.exponentialRampToValueAtTime(2600, t + 0.38);
@@ -41324,6 +41340,7 @@ world.sky.storms = powers.storms;
 world.sky.falls = powers.falls;
 powers.skyWind = () => world.wind;
 var sound = new Sound();
+var soundErr = false;
 var heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ["", "", "", ""] };
 powers.windAt = (x, z, out = [0, 0]) => {
   if (engine && engine.sim && engine.sim.coverWind) return engine.sim.windAt(x, z, out);
@@ -41677,6 +41694,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
         if (playing) shell.toast("A city lies 4 km down the creek, to the south", 7e3);
       }, 9e3);
     }
+    if (engine.gpuQuiet && engine.gpuQuiet.length) console.info("gpu forms kept:", engine.gpuQuiet);
     if (engine.gpuNotes && engine.gpuNotes.length) {
       console.warn("gpu notes:", engine.gpuNotes);
       shell.toast("This phone refused some Sword graphics: " + engine.gpuNotes.join(" | ") + " \xB7 build " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"), 12e3);
@@ -42120,7 +42138,14 @@ function frame(t, interval) {
     fx.linked = pt && pt[7] > 0 ? 1 : 0;
   }
   fx.streaks = powers.bolts[3] + powers.bolts[7] + powers.bolts[11] + powers.bolts[15] + fx.portals[3] + powers.orbF[3] > 0;
-  for (const t2 of powers.thunder) sound.thunder(Math.hypot(t2.x - player.x, t2.z - player.z), t2.power, t2.roll);
+  try {
+    for (const t2 of powers.thunder) sound.thunder(Math.hypot(t2.x - player.x, t2.z - player.z), t2.power, t2.roll);
+  } catch (err) {
+    if (!soundErr) {
+      soundErr = true;
+      console.warn("sound:", err);
+    }
+  }
   const stepNo = Math.floor(player.stride / 0.72);
   const side2 = stepNo & 1 ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
   world.footX = player.x + cy * side2;
@@ -42153,9 +42178,16 @@ function frame(t, interval) {
       heard.forms[3] = "Gather";
       heard.might = Math.max(heard.might, powers.hole.pull);
     }
-    if (powers.tapped >= 0) sound.tap(powers.tapped);
-    sound.update(heard);
-    if (world.footDown) sound.footstep(pr[1] > 0.04 ? "water" : pr[13] > 0.03 ? "snow" : pr[14] > 0.01 ? "leaves" : pr[12] > 0.05 ? "sand" : pr[7] > 0.5 ? "wet" : "ground", player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
+    try {
+      if (powers.tapped >= 0) sound.tap(powers.tapped);
+      sound.update(heard);
+      if (world.footDown) sound.footstep(pr[1] > 0.04 ? "water" : pr[13] > 0.03 ? "snow" : pr[14] > 0.01 ? "leaves" : pr[12] > 0.05 ? "sand" : pr[7] > 0.5 ? "wet" : "ground", player.landed > 0 ? 1 : Math.min(1, player.speed / 6));
+    } catch (err) {
+      if (!soundErr) {
+        soundErr = true;
+        console.warn("sound:", err);
+      }
+    }
   }
   input.take(t0);
   if (input !== touch) input.flyPressed = false;
