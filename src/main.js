@@ -382,6 +382,9 @@ async function play(placeId) {
   } catch (e) { problem(e); }
 }
 
+// What a whirl stands on, from the probe that starts at o (wgsl/sim.js PROBE: depth 1, ice 2, heat 3, fire 11, sand 12,
+// snow 13): 2 fire, 1 water, 3 snow or ice, 0 sand, 4 other ground (earth, grass, rock). (devils.js colours it so.)
+function whirlGround(pr, o) { return pr[o + 11] > 0.15 || pr[o + 3] > 300 ? 2 : pr[o + 1] > 0.05 ? 1 : pr[o + 13] > 0.03 || pr[o + 2] > 0.05 ? 3 : pr[o + 12] > 0.1 ? 0 : 4; }
 // Dust devils: small whirls that come up on open sand ahead of the player, wander with the wind, swell and die away.
 // They are a push on the wind field like any other (so they lift sand, bend plants and fan flames); the column
 // that shows them from afar is drawn from the same numbers.
@@ -429,11 +432,12 @@ function updateWhirls(dt) {
     }
   }
   if (forced.whirl) { const w = forced.whirl; sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = map.solidAt(w.x, w.z); held0 = true; }     // (tests may hold a whirl in place)
-  // what each whirl stands on: water, fire, or dry ground. The one held: from what the simulation reports at the aim;
-  // one that walks by itself: from what it reports at that whirl (powers.watch, the third spot asked about)
+  // what each whirl stands on: water, fire, snow or ice, sand, or other ground (earth, grass, rock). The one held: from
+  // what the simulation reports at the aim; one that walks by itself: from what it reports at that whirl (powers.watch,
+  // the third spot asked about). (Round 2 added snow, 3, and earth, 4: a whirl on the snow was drawn tan as sand.)
   const pr = engine.sim.probe;
   if (engine.sim.probeReady) {
-    const onAim = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0, onWatch = pr[43] > 0.15 || pr[35] > 300 ? 2 : pr[33] > 0.05 ? 1 : 0;
+    const onAim = whirlGround(pr, 16), onWatch = whirlGround(pr, 32);
     scene.whirlOn[0] = held0 ? onAim : onWatch; scene.whirlOn[3] = held1 ? onAim : onWatch;
   }
   // a whirl standing on a fire draws the flames into itself and becomes a fire whirl: tighter and faster (from the

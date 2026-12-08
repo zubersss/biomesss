@@ -7,43 +7,73 @@ ${FRAME}
 ${SKY}
 @group(1) @binding(0) var tNoise : texture_2d<f32>;
 @group(1) @binding(1) var sTri : sampler;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32 }
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32, @location(4) tall : vec2f }
 const LEVELS = 13u;
+// A TORNADO (round 2): a whirl of 40 m/s and more is not a dust devil but a funnel hanging from the cloud. The owner's
+// Tornado was a short faint tan strip that stopped at about a hundred metres, under clouds 120 to 250 m up, and was tan
+// on the snow. Now its column reaches the cloud base over it (F.sky[3].z, the base near the eye; at most 700 m up), as a
+// real funnel hangs from the base of its cloud, widening into it; a debris cloud skirts its foot (the levels are
+// packed toward the ground so that the skirt is drawn); the upper part takes the grey of the condensation funnel; and
+// it is coloured by what it stands on (main.js whirlGround): tan over sand, white over snow, brown-grey over earth.
+// A slower whirl (a dust devil, a light whirl) is drawn as it was. Same 13 levels: the cost is the pixels it covers.
+fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
   let d = F.whirls[ii];                       // x, z, radius, speed of its air
   var o : VOut;
   if (d.w <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   let str = clamp(d.w / 30.0, 0.0, 1.5);
   let R = min(d.z, 400.0);
-  let t = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
-  let height = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
-  // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward
-  let width = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
+  let on = F.whirlOn[ii];
+  // (a fire whirl keeps its own look: its flames climb it, see the fragment stage)
+  let tw = twister(d.w) * (1.0 - step(1.5, on) * step(on, 2.5));
+  let k = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
+  // (a tornado's levels are packed toward the ground: its skirt and foot are drawn, its long upper column needs few)
+  let t = mix(k, pow(k, 1.6), tw);
+  let devilH = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
+  let toCloud = select(0.0, F.sky[3].z - F.whirlY[ii] + 15.0, F.sky[3].z > 0.0);
+  let height = mix(devilH, clamp(toCloud, devilH, 700.0), tw);
+  // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward; a tornado's
+  // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
+  let rope = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
+  let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
+  let width = mix(rope, funnelW, tw);
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
   let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
   let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
   o.pos = toClip(world);
-  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = F.whirlOn[ii];
+  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = on; o.tall = vec2f(tw, height);
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let time = F.cam.w;
+  let tw = v.tall.x;
   // a turning column seen from the side: what is on its near face slides across, quickest in the middle
+  // (along its height the pattern keeps about the size it had on a dust devil's: a tall funnel is not one long smear)
   let ang = asin(clamp(v.uv.x, -0.999, 0.999)) / 3.1416;
-  let n1 = textureSample(tNoise, sTri, vec2f(ang * 0.8 + time * 0.30, v.uv.y * 1.3 - time * 0.16)).r;
-  let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, v.uv.y * 2.9 - time * 0.30)).g;
+  let vy = v.uv.y * mix(1.0, max(v.tall.y / 110.0, 1.0), tw);
+  let n1 = textureSample(tNoise, sTri, vec2f(ang * 0.8 + time * 0.30, vy * 1.3 - time * 0.16)).r;
+  let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, vy * 2.9 - time * 0.30)).g;
   let body = 1.0 - v.uv.x * v.uv.x;
   var a = body * (0.20 + 1.9 * n1 * n2);
-  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(0.5, 1.0, v.uv.y));
-  a = clamp(a * v.str * 0.8, 0.0, 0.6);
+  // (a dust devil thins away over its upper half; a tornado only where it meets the cloud, and its skirt is thinner)
+  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, tw), 1.0, v.uv.y));
+  a *= 1.0 - 0.4 * tw * (1.0 - smoothstep(0.03, 0.12, v.uv.y));
+  a = clamp(a * v.str * 0.8, 0.0, mix(0.6, 0.8, tw));
   let toEye = F.cam.xyz - v.world; let dist = length(toEye);
   let sunC = F.sunColor.rgb * F.sunColor.a;
-  // dust over dry ground, white spray over water, and over fire the column itself glows
+  // dust over dry ground, white spray over water, powder over snow, brown-grey earth, and over fire the column glows
   let light = sunC * (0.35 + 0.35 * n1) + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25;
-  var col = mix(vec3f(0.78, 0.54, 0.32), vec3f(0.80, 0.86, 0.92), clamp(v.on, 0.0, 1.0)) * light;
-  col = mix(col, vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7), clamp(v.on - 1.0, 0.0, 1.0));
+  let kind = i32(v.on + 0.5);
+  var stuff = vec3f(0.78, 0.54, 0.32);
+  if (kind == 1) { stuff = vec3f(0.80, 0.86, 0.92); }
+  else if (kind == 3) { stuff = vec3f(0.90, 0.93, 0.98); }
+  else if (kind == 4) { stuff = vec3f(0.46, 0.40, 0.33); }
+  // (a tornado's upper part is the cloud's own water: the grey of a condensation funnel)
+  stuff = mix(stuff, vec3f(0.60, 0.62, 0.66), tw * smoothstep(0.35, 0.85, v.uv.y));
+  var col = stuff * light;
+  if (kind == 2) { col = vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7); }
   col = airBetween(col, v.world, toEye / dist, dist);
   return vec4f(col * a, a);
 }

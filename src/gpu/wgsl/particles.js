@@ -85,6 +85,9 @@ ${PART_CARD}
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
+  // (blown sand far off is a haze of grains, as falling snow is, below: round 2, the sand round the Tornado's foot read
+  // as large flakes; to a half by 60 m, glass grit as it was)
+  if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w)); }
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
@@ -100,7 +103,7 @@ ${PART_CARD}
     let sp = length(pt.vel);
     if (sp > 1.5) {
       up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
-      size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
+      size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles (with time and its own number: the same at every corner)
