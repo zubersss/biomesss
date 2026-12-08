@@ -1235,10 +1235,10 @@ export class Engine {
       if (sc > score) { score = sc; tx = all && cam ? cam.x + wx : fs[j]; tz = all && cam ? cam.z + wz : fs[j + 1]; tr = all ? 2600 : 1000 + 1.6 * r; ts = all ? 0.6 * s : s * (0.5 + 0.5 * ss(4, 300, r)); wholeT = all; }
     }
     // (the green deep in a big storm the Water's rain has fed: the owner on build 950, "or that green hue when its a big
-    // storm thats been infused with the storm and rain". A storm 150 m wide or more that the Water's rain falls on (a
-    // slot of kind over 0 reaching it, or over the whole map) greens over half a minute while it is fed and loses it
-    // over two minutes once the rain stops; fx.green: its middle x, z (world m), its reach, how green 0..1, drawn
-    // deep in its heavy belly only (clouds.js shadeR, R.look))
+    // storm thats been infused with the storm and rain". A storm of 150 m radius or more that the Water's rain falls
+    // on (a slot of kind over 0 reaching it, or over the whole map) greens over half a minute while it is fed and
+    // loses it over two minutes once the rain stops; fx.green: its middle x, z (world m), its radius, how green 0..1,
+    // drawn deep in its heavy belly only (clouds.js shadeR, R.look))
     const gr = fx.green || (fx.green = new Float32Array(4)); let gb = -1, gsc = 0;
     for (let i = 0; i < STORMS; i++) { const j = i * STORM_FLOATS; if (!(fs[j + 3] > 0.02) || fs[j + 11] > 0 || !(fs[j + 2] >= 150)) continue;
       for (let k = 0; k < STORMS; k++) { const q = k * STORM_FLOATS; if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;

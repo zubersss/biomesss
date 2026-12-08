@@ -43,7 +43,7 @@ export const CLOUD_RU_FLOATS = 108;
 // 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1 | the Sword's two cuts:
 // x0, z0, x1, z1 (window m) each; their half widths and how open they are 0..1 in shd: hw0, open0, hw1, open1;
 // cb: the storms' thunderclouds, as the cloud body has them (CloudP.cb in wgsl/cloudbody.js), for the far sky;
-// look: the green of a big storm the rain has fed: its middle x, z (window m), its reach (m), how green 0..1)
+// look: the green of a big storm the rain has fed: its middle x, z (window m), its radius (m), how green 0..1)
 
 export const CLOUD_SAMPLE = /* wgsl */`
 const BOX_TOP = 1920.0;
@@ -446,11 +446,15 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
   Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
   // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
-  // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its reach, how
+  // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its radius, how
   // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and base, the lowest 1.5 km, not its sunlit top;
   // on its slate a teal-green, not olive)
+  // (over the storm's own circle and the thundercloud's flanks round it: full to 1.6 km past its circle, none 1.5 km
+  // further. The first try faded it out from the storm's own circle, which lies inside the tower's skin: the tower
+  // stands 1.4 km round at its foot (cbRadius, a 5 km tower), so from outside no green showed at all)
   if (R.look.w > 0.0) {
-    let gk = R.look.w * (1.0 - smoothstep(R.look.z, R.look.z + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1500.0, p.y));
+    let gR = R.look.z + 1600.0;
+    let gk = R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1500.0, p.y));
     Lc *= mix(vec3f(1.0), vec3f(0.72, 1.0, 0.80), gk);
   }
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
