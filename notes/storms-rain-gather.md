@@ -92,7 +92,7 @@ The desert, `&clouds=3` (the phone's lowest cloud level), build 950 above, this 
   prototype, the middle strip of the second picture).
 - `gather-before-after.jpg`: the Gather held at a cloud 800 m off for 4 s of the clouds' time. 950: 5.8 clouds in
   1.7 s, darkness 0.63, its rain's call 0.64 (0.76 mm/s), one bolt from 140 m; now darkness 1.00 from the first
-  second, call 1.00 (2 mm/s), 270 m tall going on 380 (113 going on 172), three bolts from 195 to 235 m up (out of
+  second, call 1.00 (2 mm/s), 258 m tall, 383 by the end (113 and 172), three bolts from 195 to 235 m up (out of
   its base) and four flashes inside it; let go, it rains and strikes on. Neither is squeezed in that time (this rig
   draws the clouds a thirtieth of a second a frame; the ball's timing is the unit test's: 8.5 s). The thunderhead is
   drawn white in both: how dark a heavy cloud is drawn is the march's (see below).
