@@ -298,11 +298,11 @@ export class CloudSeeds {
     // metres off its neighbours', and a patch of deck on the upper level (deckUp). With the layer's base 100 m over
     // the ground (CLOUD_BASE; 40 m when this was written, 70 until build 950): fair heaps' bases from about 90 to
     // 110 m, a storm's a few metres lower, below)
-    // (and it follows the land under it: the layer's base is one height for the whole world, 40 m over the ground
-    // where the place starts, but a quarter of the prairie's world lies more than 60 m higher than that and would
-    // stand in the cloud, and the snow world's start valley lies 300 m under its clouds' ground. So each cloud stands
-    // as far over ITS land (a mean some 700 m across, where it drifts now) as the layer does over the start's, within
-    // what the place allows below and above: `follow`.)
+    // (and it follows the land under it: the layer's base is one height for the whole world, 100 m over the ground
+    // where the place starts (40 when this was written), but a quarter of the prairie's world lies more than 60 m
+    // higher than that and would stand in the cloud, and the snow world's start valley lies 300 m under its clouds'
+    // ground. So each cloud stands as far over ITS land (a mean some 700 m across, where it drifts now) as the layer
+    // does over the start's, within what the place allows below and above: `follow`.)
     // (Over land higher than it may follow, a mountain, no cloud stands: the peaks are clear.)
     let lift = 0;
     if (this.landAt) {
