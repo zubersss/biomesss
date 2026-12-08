@@ -954,8 +954,8 @@ export class Engine {
     this.cloudBaseHere = base + sd.liftHere;
     cp[38] = under;
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);     // (the bodies: how many the seed map looks at; + a half while the body follows fast)
-    // (and where it follows fast: round the bodies that moved, CloudBodies.hot; 2 where a power moves one, which may
-    // pull the clouds there under the floor, 1 where only the flyer has nudged one)
+    // (and where it follows fast: round the bodies that moved, CloudBodies.hot; 2 where a power pulls one down, which
+    // lets the clouds there under the floor, 1 where only the wind, heat or the flyer moves them)
     for (let k = 0; k < 2; k++) { const o = k * 4; cp[52 + o] = bd.hot[o]; cp[53 + o] = bd.hot[o + 1]; cp[54 + o] = bd.hot[o + 2]; cp[55 + o] = bd.hot[o + 3] > 0 ? (bd.hotP[k] > 0 ? 2 : 1) : 0; }
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)

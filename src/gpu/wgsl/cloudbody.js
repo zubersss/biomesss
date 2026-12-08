@@ -32,7 +32,8 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 //      tall its tower stands now (m over the layer's base)
 //   qk[k]: where the body follows the seed map fast while the powers move clouds about (gpu/cloudbodies.js HOT): a
 //      circle's middle x, z (the drifting frame, m, as the seeds'), its radius (m), 2 while it holds a cloud a power
-//      moves (the floor comes down there: FLOOR_PULLED), 1 while it holds only one the flyer has nudged (0: none)
+//      pulls down (the floor comes down there: FLOOR_PULLED), 1 while it holds only ones the wind, heat or the flyer
+//      move (0: none)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
 export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 60, CUTS = 2;
 // How far from the black hole the clouds are wound in and swallowed, m (the engine's mark of it is as wide). It was
@@ -55,7 +56,7 @@ export const HOLE_CLOUDS = 900;
 // power pulls it down (CLOUD_BODY).)
 export const CLOUD_BASE = 100;
 // The least height of any cloud's base over the ground right under it (m), and how far a power pulling clouds down
-// (heavier gravity, the clouds a power moves: CP.qk) may bring them under it.
+// (heavier gravity, the clouds a power pulls down: CP.qk) may bring them under it.
 export const FLOOR = 80, FLOOR_PULLED = 60;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
 // see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside; 0.10 since
@@ -364,8 +365,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w), the circles round the clouds
   // that move (CP.qk, HOT): there the body follows the seed map fast, below)
-  // (qp: those of them round a cloud a POWER moves, w 2: the floor comes down there, below; round one only the flyer
-  // has nudged, w 1, it does not)
+  // (qp: those of them round a cloud a power pulls down, w 2: the floor comes down there, below; round one the wind,
+  // heat or the flyer moves, w 1, it does not)
   var qk = 0.0; var qp = 0.0;
   if (fract(CP.cutK[1].w) > 0.25) {
     let sq = p + CP.a.zw;
@@ -380,7 +381,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   // No cloud under FLOOR m over the ground right under it (the owner on build 950: "some of the clouds are way too low
   // make them be above 80 meters unless I pull the clouds down"): a dune's crest or a rim under a cloud whose base
   // follows the land's mean dents its base, it does not stand in it. A power pulling clouds down (heavier gravity, a
-  // Slam, a Crush, a whirl's rope, the Gather: the clouds it moves) brings them down to FLOOR - FLOOR_PULLED.
+  // Slam, a Crush, a whirl's rope, the Gather: the clouds it pulls down, CP.qk w 2) brings them down to FLOOR -
+  // FLOOR_PULLED.
   let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qp);
   // (counted at the cell's bottom, half a layer under its middle: the layers there are 30 to 35 m apart and the march
   // reads between them, so a cell held clear by its middle still showed cloud down to 63 m over the ground)

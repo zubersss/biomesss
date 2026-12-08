@@ -353,7 +353,7 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   const c = bd.hot, live = [0, 1].filter(i => c[i * 4 + 3] > 0), inC = (x, z) => live.some(i => Math.hypot(x - c[i * 4], z - c[i * 4 + 1]) < c[i * 4 + 2]);
   ok(bd.quick > 0 && live.length >= 1 && inC(cx, cz), 'a stream on a cloud: the volume follows fast round it');
   ok(!inC(cx + 2500, cz) && !inC(cx, cz + 2500), 'and not 2.5 km off (' + live.map(i => c[i * 4 + 2].toFixed(0)).join(', ') + ' m round)');
-  ok(live.some(i => bd.hotP[i] > 0), 'a cloud a power moves: the floor may come down round it');
+  ok(bd.hotP[0] === 0 && bd.hotP[1] === 0, 'a cloud the wind moves: the floor stays round it (it is not pulled down)');
   run(bd, 30, 0, 1 / 10);
   ok(bd.quick === 0 && bd.hot[3] === 0 && bd.hot[7] === 0 && bd.hotP[0] === 0 && bd.hotP[1] === 0, 'at rest: nowhere');
   // (a cloud only the flyer has nudged: the volume follows it fast, but its floor stays (FLOOR): its base over a
@@ -362,6 +362,14 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   put(0, F_BODY, fx - 10, fz + 20, 30, 1, 1, 0, 30); run(m.bd, 0.5, 1);
   const fl = [0, 1].filter(i => m.bd.hot[i * 4 + 3] > 0);
   ok(m.bd.n >= 1 && fl.length >= 1 && m.bd.hotP[0] === 0 && m.bd.hotP[1] === 0, 'the flyer in a cloud: the volume follows fast round it (' + fl.length + ' circles) but the floor stays');
+  // (the floor comes down only round a cloud a power pulls DOWN: "unless I pull the clouds down", the owner on build
+  // 950: a Slam's, yes; heat boiling one up, no)
+  const sl = make(), [sx2, sz2] = onCloud(sl.sd, X, Z);
+  put(0, F_BURST, sx2 + 30, sz2, 60, 1); run(sl.bd, 0.5, 1);
+  ok(sl.bd.n >= 1 && (sl.bd.hotP[0] > 0 || sl.bd.hotP[1] > 0), 'a Slam on a cloud: it is pulled down, the floor comes down round it');
+  const ht = make(), [hx, hz] = onCloud(ht.sd, X, Z);
+  put(0, F_HEAT, hx, hz, 60, 1); run(ht.bd, 2, 1);
+  ok(ht.bd.n >= 1 && ht.bd.hot[3] + ht.bd.hot[7] > 0 && ht.bd.hotP[0] === 0 && ht.bd.hotP[1] === 0, 'heat boiling a cloud up: the volume follows fast round it, the floor stays');
   // (and under rewound time, the step's seconds under 0: the circles still cool, and are gone QUICK s after)
   const r = make(); r.bd._heat(500, 500, 300);
   for (let i = 0; i < 120; i++) r.bd.step(-1 / 30, F, 0);
