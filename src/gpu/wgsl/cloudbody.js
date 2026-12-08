@@ -497,16 +497,21 @@ fn lumpAt(q : vec3f) -> vec2f {
   let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
   sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, distance(vec3f(p.x, y, p.y), eye))) * step(0.5, CP.c.w);
   f *= exp(-adt * sink);
-  // the air box's steam and cloud: all of it under the clouds' base (steam, fog, a lift's cloud), above it only what
-  // it holds beyond the weather's own (its coarse cells condense at their own heights)
+  // the air box's steam and cloud: under the clouds' base what it holds beyond the weather's own (steam, fog, a lift's
+  // cloud), above it that too, and no higher than a little over the heap standing there (its coarse cells condense at
+  // their own heights)
+  // (until build 950 the two were the wrong way round to what this said, since the body was first written: all of the
+  // box's cloud above the base was taken. Rain over the whole map loads the box's air, 6 km square, with cloud up to
+  // 1.4 km, and all of it stood in the sky: on the rig every column of the window cloudy from 220 m up to the volume's
+  // top at 1.4 km, a flat slab with the box's straight square edge (the owner on build 950, "the whole sky is a square
+  // of cloud"); and the steam over boiling water rose 1.1 to 1.7 km in 64 m cells, a pole a cell or two wide over the
+  // lake ("not a direct line going up"). Now it joins the clouds standing there, denser where the water touches them,
+  // or stands as a low puff where there is none.)
   // (the box's cloud is drawn, but casts no shade in the body's light: its shadow on the ground is the box's own (K.y,
   // which the ground's warming and drying read too), so it is not counted twice)
   let fL = f;
   let cb = min(1.6 * c.y, 1.5);
-  // (above the base no higher than a little over the heap standing there: the box's steam over boiling water lifts
-  // itself 1.1 to 1.7 km in 64 m cells, a pole a cell or two wide over the lake (the owner on build 950, "not a direct
-  // line going up"); now it joins the cloud over it, or stands as a low puff where there is none)
-  f = max(f, select(cb, max(cb - t - 0.3, 0.0) * (1.0 - smoothstep(top + 20.0, top + 120.0, y)), y < CP.b.y));
+  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + 20.0, top + 120.0, y), 1.0, y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
