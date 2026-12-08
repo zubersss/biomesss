@@ -2035,6 +2035,9 @@ fn fieldAt(q : vec2f) -> f32 {
         w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         w[1] += dusty * 0.5 * (1.0 - onWater) * few;
+        // (the wind power over frozen ground throws up powder, not the place's dust: as a gather does, below. Round 2:
+        // a hard wind on the snow raised tan dust)
+        if (windy > 0.0 && cold > 0.5) { w[2] += windy * 0.5 * (1.0 - onWater) * few; w[1] -= windy * 0.5 * (1.0 - onWater) * few; }
         // (in a gather's reach the sand runs and the air carries dust everywhere at once. A mote lives a few seconds,
         // so a chance of even a tenth a step fills every place there is with dust, and the land it runs over is
         // hidden under one pale sheet: there, a mote of dust or powder is born at most once in some eighty steps,
