@@ -145,3 +145,18 @@ far-wet.js).
   and that cloud can stand high: a band cut short would clip it. The march's steps grow with the band's length only
   for rays that cross more of it (at most N, as under any storm), so the cost is a storm's for that minute.
 
+
+## What the review saw in the rig (desert, clouds=3, build 958 against 950)
+
+- The Gather held at a cloud 800 m off, the clouds' time kept to the powers' (each rig frame steps the bodies a
+  further fifteenth of a second): 3 s in, 950's thunderhead is at darkness 0.35, 118 m tall, no bolt yet; now 1.00,
+  249 m, raining (call 1.00, 2 mm/s) and one bolt out of it from 192 m (its base 62 m over the land). 11 s in, 950's
+  was squeezed away; now it is still a storm (squeezed 0.44, two bolts and three flashes) and, let go, swells back and
+  strikes on (195 m). A heap from just past the ring is on its way in by then.
+- The rain call's own cloud: wgsl/sim.js grows the call's cloud from 350 m up to 1500 m, whatever stands under it. Over
+  a storm that is the storm's tower; over the thunderhead in its first seconds (a small white heap as the march draws
+  it) it floats as a separate white column, joined to the heap only once the heap has grown (by 11 s). The march's
+  (and sim.js's) to change: start the call's cloud at the slot's cloud top, or at the layer's base, not at 350 m.
+- The Water poured at one cloud (some 270 m wide) for 3 s: on 950 as now, its own rain's call leaves the sky over and
+  round it grey for a good while after. Now the soaked heaps rain on out of their bases besides (slots 0 and 1, 400 and
+  87 m wide, call 0.9, 0.8 mm/s, a bolt from 213 m and three flashes in the 15 s after letting go); on 950 none did.
