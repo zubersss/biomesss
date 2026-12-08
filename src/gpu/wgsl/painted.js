@@ -1160,7 +1160,12 @@ fn grassPatch(p : vec2f) -> vec3f {
   let sunC = F.sunColor.rgb * F.sunColor.a;
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
-  lit *= 0.25 + 0.75 * skyMap.y;
+  // (under a storm the cloud's shadow goes below a fair heap's (STORM_FLOOR in wgsl/clouds.js): the land's own floor of
+  // a quarter of the sun goes with it, so a storm's land is in its gloom, not half in sunshine. Until build 981 the
+  // quarter always stood: under the darkest storm the land kept half the sun. A fair heap's shade, at 0.34 or more,
+  // is as it was.)
+  let gloom = 1.0 - smoothstep(0.08, 0.34, skyMap.y);
+  lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
   let farL4 = farLightAt(xz);
@@ -1190,8 +1195,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   }
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
-  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
+  // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
+  // land round about, in the same gloom, throws little back)
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom);
+  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
   var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x);

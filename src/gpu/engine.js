@@ -83,6 +83,14 @@ const editBound = (b, keep, lose, add) => {
   return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
 };
 const MAX_CANVAS_PIXELS = 3.0e6;
+// The sky's colours under a storm's full gloom (_stormGloom): grey-blue, as a share of the open sky's brightness (its
+// top, the band over the horizon, and the horizon and the haze). A real storm's underside lets through a few
+// hundredths of the sun and a fraction of the open sky's light; these keep the land and the sky beyond readable on the
+// phone. (Grey, not the open sky's own colours dimmed: the desert's orange horizon and haze, dimmed, made the gloom
+// under a storm brown; the rig, round 2.)
+const GLOOM_TOP = [0.36, 0.40, 0.50], GLOOM_MID = [0.40, 0.43, 0.52], GLOOM_LOW = [0.50, 0.53, 0.60];
+const lumOf = (u, o) => 0.2126 * u[o] + 0.7152 * u[o + 1] + 0.0722 * u[o + 2];
+const toGloom = (u, o, G, k) => { const l = lumOf(u, o); for (let c = 0; c < 3; c++) u[o + c] += (l * G[c] - u[o + c]) * k; };
 
 // The Sword's seam (Engine._swordSeam): w of a point under viewProj M, and its screen uv (0, 0 top left) into
 // s[o], s[o + 1] (false behind the eye). Plain functions: nothing made per frame.
@@ -346,7 +354,7 @@ export class Engine {
     // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
     this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
     this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0];
-    this.cloudDrift = [0, 0]; this._driftV = [0, 0];
+    this.cloudDrift = [0, 0]; this._driftV = [0, 0]; this.gloom = 0;
 
     // ---- the player's figure
     const fig = buildFigure();
@@ -813,6 +821,7 @@ export class Engine {
     // texels: still). (`base` is that band's floor + CLOUD_DIP: what the readers take off again, see cloudShadow.)
     this._skyPowers(scene.world);
     this._cloudBody(scene, cl, wsky, wx, wz);
+    this._stormGloom(u, scene, wx, wz);
     const base = this.cloudBand[0] + CLOUD_DIP, sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
@@ -886,6 +895,37 @@ export class Engine {
     this._prevVP.set(cam.viewProj); this._prevCU[0] = u[384]; this._prevCU[1] = u[385]; this._prevCU[2] = u[386]; this._prevCU[3] = u[387];
     this._prevWorld[0] = wx; this._prevWorld[1] = wz; this._prevCam[0] = cam.x; this._prevCam[1] = cam.y; this._prevCam[2] = cam.z;
     this.cloudPrev = true;
+  }
+
+  // How deep in a storm's gloom the eye stands, 0..1, and the sky's colours dimmed by it (round 2: the coordinator's
+  // sb-under, under a storm in its rain, was a bright haze, the land in sunshine; build 950 the same). Under a storm's
+  // tower (the Storm power's, as the body has them: _cloudBody), under any storm over the whole map, or under heavy cloud
+  // (a soaked or charged cloud, the Gather's thunderhead: the seeds' water over 1, CloudSeeds.heavyOver) and not over
+  // its top, the light of the sky is the storm's dark grey-blue underside: the sky's colours (which light the land, the
+  // clouds' shaded sides and the haze, and are the sky seen past them) go down to about two fifths, grey-blue, and the dust
+  // the storm's gusts raise is grey-brown, not sunlit (F.skyTop.w, airColor in wgsl/common.js). The land's own shade
+  // is the clouds' shadow map's (wgsl/clouds.js STORM_FLOOR). Some multiplies a frame on the CPU, nothing on the GPU.
+  _stormGloom(u, scene, wx, wz) {
+    const cam = scene.camera, cp = this._cpData, fs = this.skyFx.storms, sd = this.cloudSeeds, base = this.cloudBase;
+    let g = 0;
+    for (let k = 0; k < 3; k++) {
+      const o = 40 + k * 4, H = cp[o + 3];
+      if (!(cp[o + 2] > 0) || !(H > 1)) continue;
+      const Rt = Math.max(Math.min(Math.max(CB.r0 + CB.r * cp[o + 2], CB.rMin), CB.rMax), CB.wide * H);
+      g = Math.max(g, Math.min(1, H / 1200) * (1 - ss(0.6 * Rt, Rt + 900, Math.hypot(cam.x - cp[o], cam.z - cp[o + 1]))) * (1 - ss(base + 0.8 * H, base + H, cam.y)));
+    }
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS;
+      if (fs[j + 3] > 0 && fs[j + 9] > 0 && !(fs[j + 11] > 0)) g = Math.max(g, 0.8 * Math.min(1, fs[j + 3] * 1.5) * (1 - ss(base + 1200, base + 2500, cam.y)));
+    }
+    if (sd) {
+      const hs = sd.heavyOver(mod(cam.x + wx - this.cloudDrift[0], SEED_PERIOD), mod(cam.z + wz - this.cloudDrift[1], SEED_PERIOD), 250);
+      if (hs > 1.05) g = Math.max(g, ss(1.05, 1.5, hs) * (1 - ss(base + sd.overTop - 60, base + sd.overTop + 80, cam.y)));
+    }
+    this.gloom += (g - this.gloom) * Math.min(1, (scene.dt || 1 / 30) / 0.7);
+    const k = this.gloom > 0.002 ? this.gloom : 0;
+    if (k > 0) { toGloom(u, 44, GLOOM_TOP, k); toGloom(u, 96, GLOOM_MID, k); toGloom(u, 48, GLOOM_LOW, k); toGloom(u, 52, GLOOM_LOW, k); }
+    u[47] = k;
   }
 
   // The cloud body's numbers for this frame (see wgsl/cloudbody.js): the weather's seeds stepped and their changes sent

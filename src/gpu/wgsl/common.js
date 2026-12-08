@@ -24,7 +24,7 @@ struct Frame {
   cam : vec4f,          // eye xyz, time
   sunDir : vec4f,       // toward the sun
   sunColor : vec4f,     // rgb, strength
-  skyTop : vec4f,
+  skyTop : vec4f,       // rgb; w: how deep in a storm's gloom the eye stands 0..1 (engine.js _stormGloom)
   skyHorizon : vec4f,
   fog : vec4f,          // rgb, density per metre
   map : vec4f,          // size m, cell m, cells per side, sea level
@@ -308,8 +308,10 @@ fn airAmt(y : f32, dist : f32) -> f32 {
 }
 // The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
 // the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
+// (the dust a storm's gusts raise: lit by the sun and the sky, and under a storm's own gloom (F.skyTop.w, engine.js
+// _stormGloom) a grey-brown, not sunlit: until build 981 it turned the gloom under a storm a pale sunlit brown)
 fn airColor(view : vec3f) -> vec3f {
-  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
   return mix(skyBase(-view), dust, F.air.x);
 }
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
@@ -431,8 +433,9 @@ fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
 fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   var col = col0;
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
-  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadowQuick(world)); }
+  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone; in a storm's gloom (its
+  // shadow under SHADE_FLOOR, see wgsl/clouds.js STORM_FLOOR) most of the sky's too, as the land's (painted.js))
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);

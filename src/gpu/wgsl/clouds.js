@@ -32,6 +32,7 @@ import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N } from './cloudbody.js';
 export const SHADOW_TEXEL = 90;      // the clouds' shadow map: metres a texel (its texels a side: SHADOW_N, common.js)
 export { SHADOW_N };
 export const SHADE_FLOOR = 0.34;                     // the share of the sun's light left under the thickest cloud
+export const STORM_FLOOR = 0.06;                     // and under the thickest heavy cloud: a storm's (see volShadow)
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
@@ -503,7 +504,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
   }
   let Ls = (sunL * 0.35 * e2 * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
-  let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
+  // rain: grey curtains (lit as under the cloud that rains them: until build 981 as open to the sky, amb * 0.75, and
+  // under a storm they were pale veils, not the grey of rain)
+  let Lr = amb * 0.6 + sunL * 0.04 * up;
   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
   let tf = t / 50000.0;
   let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
@@ -928,7 +931,8 @@ fn rainShafts(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
     let rk = rs.w * (1.0 - smoothstep(0.35, 0.8, dc / max(rs.z, 1.0)));
     let sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014;
     skyOpen = 0.0;
-    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);
+    // (under its cloud: as deep from above as the storm is hard; 0, 0 until build 981, the open sky's light)
+    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, OD_MAX * 0.5, OD_MAX * rs.w);
   }
 }
 // Under the band: the murk (smoke, steam, fog) in the volume, 4 steps.
@@ -1100,13 +1104,23 @@ struct ShOut { @location(2) shade : vec4f }
   let k = boxFar(xz);
   var od = 0.0;
   if (k < 1.0) { od = volAt(p).b * OD_MAX * (1.0 - k); }
+  // (the column some way toward the sun, where the sun's ray from the floor goes through the clouds)
+  let sd0 = F.sunDir.xyz;
+  let q = p + sd0 * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd0.y, 0.12));
   if (k > 0.0) {
-    // (the far columns: the sun's ray from the floor meets the column some way toward the sun; read there)
-    let sd = F.sunDir.xyz;
-    let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
+    // (the far columns: read there)
     od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
   }
+  // (how heavy the cloud the sun's ray goes through is: a storm's, a soaked or charged cloud's, the Gather's
+  // thunderhead (the seed map's water over 1, see heavyCol in the march), or a thunderhead of the Storm power (cbk,
+  // below): under it the land is in a storm's gloom, not a fair heap's shade)
+  var heavySh = smoothstep(1.05, 1.4, textureSampleLevel(tM, sRep, (q.xz + R.vol2.xy) / SPM, 0.0).x);
   // the storms' thunderclouds (CB): the sun's ray up from the floor through each, read at six heights
+  // (closer together low down, where the ray is still under the tower: (j + 0.5) / 6 squared of its height, each read
+  // counted for the height it stands for. Until build 981 they were even, the first 9 % up the tower: with the desert's
+  // low sun (23 degrees) the ray is 1.1 km on toward the sun by then, so all of the land under the tower's sunward
+  // half stood in sunshine under the storm, a bright band between the shaded land at the eye's feet and the storm's
+  // far side (the rig, under the Storm power's tower, round 2). The same six reads.)
   {
     let sd = F.sunDir.xyz; let sy = max(sd.y, 0.12);
     let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
@@ -1117,17 +1131,24 @@ struct ShOut { @location(2) shade : vec4f }
       let Rt = cbRadius(st.z, st.w);
       var sum = 0.0;
       for (var j = 0; j < 6; j++) {
-        let hn = (f32(j) + 0.5) / 6.0 * 1.05;
+        let u = (f32(j) + 0.5) / 6.0;
+        let hn = u * u * 1.05;
         let q = p + sd * ((R.vol2.z + hn * st.w - hp) / sy);
-        sum += cbCloud(cbInside(q.xz - st.xy, hn, st.w, Rt, wd), 0.0) * cbWater(hn);
+        sum += cbCloud(cbInside(q.xz - st.xy, hn, st.w, Rt, wd), 0.0) * cbWater(hn) * (2.0 * u);
       }
       od += sum * st.w * (1.05 / 6.0) / sy * sL;
+      heavySh = max(heavySh, smoothstep(0.3, 1.2, sum * 0.5));
     }
   }
   // (a cloud lets a share of the light through, scattered: under a sky that is mostly cloud the land in shade keeps a
   // soft light with a direction to it, and the patches of sun move over it; black shade made the whole land flat grey)
   // (the stored depth is the light's own, thinner than the cloud looks: see LIGHT_THIN)
-  let T = mix(${SHADE_FLOOR}, 1.0, exp(-1.4 * od));
+  // (under heavy cloud the floor is a storm's, STORM_FLOOR: until build 981 every cloud, the darkest storm's too, left
+  // the land SHADE_FLOOR of the sun, and the ground took a quarter more on top of that (painted.js), so under a storm
+  // the land stood half in sunshine (the investigator "clouds", round 2: the ground beside the figure under a storm
+  // 186, 152, 116, as in the open; a real storm leaves the land a few hundredths of the sun). A fair heap's shade is
+  // as it was.)
+  let T = mix(mix(${SHADE_FLOOR}, ${STORM_FLOOR}, heavySh), 1.0, exp(-1.4 * od));
   o.shade = vec4f(T, T, T, 1.0);
   return o;
 }
