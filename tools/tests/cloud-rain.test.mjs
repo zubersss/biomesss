@@ -7,7 +7,7 @@ const root = process.env.CLOUD_ROOT || new URL('../../', import.meta.url).pathna
 const { CloudSeeds, SEED_COUNT, SEED_FLOATS } = await import(root + 'src/gpu/cloudseeds.js');
 const { CloudBodies, FORCE_FLOATS, FORCE_MAX, F_WET, F_GATHER } = await import(root + 'src/gpu/cloudbodies.js');
 const { CloudPush, RAIN_CLOUD, HEAD_SKY } = await import(root + 'src/game/cloudpush.js');
-const { CLOUD_BOLT } = await import(root + 'src/game/powers.js');
+const { CLOUD_BOLT, PLAIN, Powers } = await import(root + 'src/game/powers.js');
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); } else if (process.env.V) console.log('PASS ' + m); };
@@ -21,7 +21,7 @@ const powers = () => {
   P._strike = (x, z, power, look, lit, how, top) => P.strikes.push({ x, z, top });
   P._sheet = (x, z) => P.sheets.push({ x, z });
   P._height = () => GROUND;
-  P.cloudTop = (x, z, base = null) => { const b = base ?? (P.cloudBaseAt ? P.cloudBaseAt(x, z) : null); return b > -1e6 ? Math.min(Math.max(b - GROUND + CLOUD_BOLT.into, 140), CLOUD_BOLT.most) : 140; };
+  P.cloudTop = (x, z, base = null) => Powers.prototype.cloudTop.call(P, x, z, base);      // (the powers' own)
   return P;
 };
 const setup = () => {
@@ -37,6 +37,22 @@ const frame = (s, n, storms = null, dt = 1 / 30) => {
   s.cp.update(dt, s.P, {}, s.E, s.cam);
 };
 const slots = P => [0, 1, 2, 3].filter(i => P.storms[i * 12 + 3] > 0 && P.storms[i * 12 + 11] === 1);
+
+// ---- where a bolt out of a cloud starts (Powers.cloudTop) and where a flash inside one stands (Powers._sheet), with
+// the clouds' base known and before the clouds are out (cloudpush's base is null then: no number, though null > -1e6
+// holds in JS)
+{
+  const Q = { _height: () => 40, cloudBaseAt: () => 130, _bolts: [], flash: 0 };
+  ok(Powers.prototype.cloudTop.call(Q, 0, 0) === 130 - 40 + CLOUD_BOLT.into, 'cloudTop: ' + CLOUD_BOLT.into + ' m into the cloud over its base (' + Powers.prototype.cloudTop.call(Q, 0, 0) + ')');
+  ok(Powers.prototype.cloudTop.call(Q, 0, 0, 2000) === CLOUD_BOLT.most, 'cloudTop: never over ' + CLOUD_BOLT.most + ' m');
+  Q.cloudBaseAt = () => null;
+  ok(Powers.prototype.cloudTop.call(Q, 0, 0) === PLAIN.top, 'cloudTop: no clouds yet, the plain height (' + Powers.prototype.cloudTop.call(Q, 0, 0) + ')');
+  Powers.prototype._sheet.call(Q, 0, 0, 1, 1);
+  const bt = Q._bolts[0];
+  ok(bt && bt.top === 0 && Math.abs(bt.y - (40 + PLAIN.top - 60)) < 1e-6, 'sheet: no clouds yet, it stands where a plain bolt would come from (' + (bt && bt.y) + ')');
+  Q.cloudBaseAt = () => 130; Powers.prototype._sheet.call(Q, 0, 0, 1, 1);
+  ok(Math.abs(Q._bolts[1].y - 70) < 1e-6, 'sheet: 60 m under the clouds\' base (' + Q._bolts[1].y + ')');
+}
 
 // ---- nothing loaded: nothing rains, nothing strikes
 {

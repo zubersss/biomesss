@@ -162,14 +162,15 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     else { width = 1.6; col = hue * 0.9 * linked; }
     }
   }
-  // (a bolt far off is no thinner than 0.9 pixel for its core and 2.6 for its glow, half widths, dimmed by the
-  // square root of how much wider that is than it is: the owner on build 950 ("actually lighting coming out of them"),
-  // when a storm a kilometre or two off drew its 0.35 m core at a fifth of a pixel, and its glow at under two, so its
-  // bolts were near enough unseen. Until build 950 they kept their metres whatever the distance. No more corners
-  // nor fragments to speak of: the same two strips, a pixel or two wider far off)
+  // (a bolt far off is no thinner than 0.9 pixel for its core and branches and 2.6 for its glow, half widths, dimmed
+  // by the square root of how much wider that is than it is: the owner on build 950 ("actually lighting coming out of
+  // them"), when a storm a kilometre or two off drew its 0.35 m core at a fifth of a pixel, and its glow at under two,
+  // so its bolts were near enough unseen. Until build 950 they kept their metres whatever the distance. No more
+  // corners nor fragments to speak of: the same two strips, a pixel or two wider far off. A core is 0.35 m times the
+  // bolt's size, the giant's 1.2 m; a glow 3.2 m times it at least: 2 m tells them apart)
   if (ii < 48u) {
     let pxW = distance(F.cam.xyz, p) * F.misc.w; let w0 = width;
-    width = max(w0, select(2.6, 0.9, w0 < 1.0) * pxW);
+    width = max(w0, select(2.6, 0.9, w0 < 2.0) * pxW);
     col *= sqrt(w0 / max(width, 1e-4));
   }
   let toEye = normalize(F.cam.xyz - p);

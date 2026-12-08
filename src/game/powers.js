@@ -293,7 +293,7 @@ export const SHEET = { life: 0.45, flash: 0.3, every: [1.0, 3.0], near: 1200 };
 // `fill` s of the Water's wide rain over it (whole-map rain counts), kept `keep` s (an e-fold) once it stops; its green
 // is that times its strength, from storms `big[0]` m wide to all of it at `big[1]` m (the whole map's: all). The
 // greenest is Powers.stormGreen (x, z window m, radius m, green 0..1), for the clouds' march to tint its base, belly
-// and rain with (the engine hands it over: notes/storms-rain-gather.md).
+// and rain with. Nothing reads it yet: what the march and the engine would need is in notes/storms-rain-gather.md.
 export const STORM_GREEN = { fill: 6, keep: 120, big: [150, 600] };
 // GIANT: a bolt tapped with the area under `under` m (the slider's very bottom), in the old look, `size` times as
 // thick and bright, from `top` m up, drawn for `life` s. About three times what it was in build 937 (heat 9 m round at
@@ -773,17 +773,18 @@ export class Powers {
 
   // How high over the land at (x, z) a bolt out of the cloud there starts (see CLOUD_BOLT): `into` m over the clouds'
   // base there (base: that base, window y, when the caller knows it; else the clouds' own, cloudBaseAt), at least
-  // PLAIN.top m; PLAIN.top where the clouds are not known (tests).
+  // PLAIN.top m; PLAIN.top where the clouds are not known (tests; the first frames, before the clouds are out: null,
+  // which is not a number to compare, since null > -1e6 holds in JS).
   cloudTop(x, z, base = null) {
     const b = base ?? (this.cloudBaseAt ? this.cloudBaseAt(x, z) : null);
-    if (!(b > -1e6)) return PLAIN.top;
+    if (b == null || !(b > -1e6)) return PLAIN.top;
     return clamp(b - this._height(x, z) + CLOUD_BOLT.into, PLAIN.top, CLOUD_BOLT.most);
   }
   // A flash inside the cloud over (x, z) (see SHEET): a bolt with no channel (top 0: wgsl/streaks.js draws none, the
   // land is not lit under it), standing 60 m under the clouds' base there, so that the clouds' march, which lights
   // them from every bolt from its foot up to the layer's base, lights only the cloud.
   _sheet(x, z, power, lit = 1) {
-    const g = this._height(x, z), cb = this.cloudBaseAt ? this.cloudBaseAt(x, z) : null, y = cb > -1e6 ? Math.max(g, cb - 60) : g + PLAIN.top - 60;
+    const g = this._height(x, z), cb = this.cloudBaseAt ? this.cloudBaseAt(x, z) : null, y = cb != null && cb > -1e6 ? Math.max(g, cb - 60) : g + PLAIN.top - 60;
     const bt = { x, y, z, age: 0, nu: false, life: SHEET.life, size: 1, top: 0, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
     this._bolts.push(bt);
     if (this._bolts.length > BOLT.most) this._bolts.shift();
@@ -976,12 +977,14 @@ export class Powers {
         st.next = st.held ? 2.4 - 2.0 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
       }
       // and between its strikes it flashes inside its cloud (see SHEET): anywhere in it (over a player under it,
-      // within SHEET.near m of them), lighting the sky as much less as it is further off
+      // within SHEET.near m of them, and still inside the storm's own cloud when they stand near its rim), lighting
+      // the sky as much less as it is further off
       st.sheet = (st.sheet ?? rnd() * SHEET.every[0]) - dt * pace;
       if (st.sheet <= 0) {
         const a = rnd() * 6.2832, q = Math.sqrt(rnd()), under = st.whole || hyp(player.x - st.x, player.z - st.z) < st.r;
         const d = under ? q * Math.min(st.whole ? SHEET.near : st.r, SHEET.near) : q * st.r * 0.9, cx = under ? player.x : st.x, cz = under ? player.z : st.z;
-        const sx = cx + Math.cos(a) * d, sz = cz + Math.sin(a) * d;
+        let sx = cx + Math.cos(a) * d, sz = cz + Math.sin(a) * d;
+        if (!st.whole) { const ox = sx - st.x, oz = sz - st.z, ol = hyp(ox, oz), m = 0.9 * st.r; if (ol > m) { sx = st.x + ox * m / ol; sz = st.z + oz * m / ol; } }
         if ((st.held || st.s >= 0.12) && sx > 8 && sz > 8 && sx < mapSize - 8 && sz < mapSize - 8) this._sheet(sx, sz, 0.4 + 0.6 * st.s, 1 - smoothstep(600, 4000, hyp(sx - player.x, sz - player.z)));
         st.sheet = (SHEET.every[0] + (SHEET.every[1] - SHEET.every[0]) * (1 - st.s)) * (0.4 + 1.2 * rnd());
       }

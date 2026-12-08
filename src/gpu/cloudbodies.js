@@ -42,11 +42,11 @@ export const REACH = { margin: 30, least: 40 };
 // A STORM FIRST (the owner on build 950: "the clouds I gather should first make a storm cloud since im gathering them
 // before becoming a waterball holding it is what makes it"): what the Gather brings together brews as a storm cloud,
 // dark, raining out of its base and throwing lightning (game/cloudpush.js), whatever it holds: its storminess comes
-// with the seconds it is held, full in `dark` s (or with what it holds: full at `heavy` clouds), and it stands so for
-// at least `brew` s. Only then does holding on make the ball: once it has `least` clouds and the Gather has had
-// nothing new for `idle` seconds, or once it has `full` clouds, or once it has been held `wait` seconds, whatever
-// still comes (the clouds of a wide ring went on streaming in for half a minute and more: it never became a ball while
-// the owner held on), the Gather held on squeezes it (over `squeeze` seconds)
+// with the seconds it is held, full in `dark` s (or with what it holds: full at half a cloud over `heavy`), and it
+// stands so for at least `brew` s. Only then does holding on make the ball: once it has `least` clouds and the
+// Gather has had nothing new for `idle` seconds, or once it has `full` clouds, or once it has been held `wait`
+// seconds, whatever still comes (the clouds of a wide ring went on streaming in for half a minute and more: it never
+// became a ball while the owner held on), the Gather held on squeezes it (over `squeeze` seconds)
 // into a dark ball a third as wide; squeezed all the way it is a ball of water, handed to the game (`formed`, which
 // game/cloudpush.js hands the powers: game/waterball.js): held at the aim, sent flying, or let go back into clouds
 // (expand). (Until build 905 it dropped by itself and burst on the land.) Let go before then it swells back, and
