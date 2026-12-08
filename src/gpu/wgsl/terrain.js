@@ -114,8 +114,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
     wc += vec3f(0.9) * smoothstep(1.5, 5.0, speed) * 0.35;           // fast water shows white
     col = mix(col, wc, smoothstep(0.002, 0.03, depth));
   }
-  // fire glows
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  // fire glows (orange-red, as wgsl/painted.js: (4.0, 1.3, 0.25) until round 2, a flat yellow-white sheet)
+  col += vec3f(2.8, 0.7, 0.1) * clamp(S.w, 0.0, 2.0) * 0.9;
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
   col += vec3f(2.6, 2.0, 1.1) * smoothstep(2500.0, 9000.0, S.y);         // white-hot ground (the fire power held at full: sim.js, the heat's ceiling)
 

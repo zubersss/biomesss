@@ -1771,13 +1771,13 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 6 { return Look(vec2f(0.20), 1.6, 0.05); }
     case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
-    case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
+    case 9 { return Look(vec2f(clamp(5.0 - life * 0.45, 1.0, 5.0)), 1.6, 0.11); }       // (4.6 - 0.65 life until round 2, for lives of 3..6 s)
     case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
     case 12 { return Look(vec2f(0.035), 1.6, 0.008); }
     case 13 { return Look(vec2f(0.11), 2.0, 0.02); }
     case 14 { return Look(vec2f(0.13), 1.6, 0.03); }
     case 15 { return Look(vec2f(0.022, 0.20), 1.4, 0.03); }
-    default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
+    default { return Look(vec2f(clamp(4.0 - life * 0.5, 0.8, 4.0)), 1.6, 0.10); }       // (3.4 - 0.7 life until round 2, for lives of 2..4 s)
   }
 }
 `;
@@ -2026,9 +2026,12 @@ fn fieldAt(q : vec2f) -> f32 {
         w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; 
         // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
         // (and from what Fire out has just put out: the charred ground under it smokes while it lies there)
-        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07 + snuff * smoothstep(0.03, 0.3, xx.x) * 0.5) * gate;
+        // (round 2: s.w x 0.3, was 0.12: a grass fire's smoke was a few blobs, not a column)
+        w[9] = (s.w * 0.3 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07 + snuff * smoothstep(0.03, 0.3, xx.x) * 0.5) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
-        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
+        // (steam: round 2 doubled it, boiling 2, simmering 0.3 and heat on ice 1.5 until then: a full fire held on a
+        // frozen pond made some 90 puffs, a thin few, where real water boiling under a flame throws up a white plume)
+        w[10] = (boiling * 4.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.6 + flamyAll * step(0.05, iceHere) * 3.0) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
@@ -2095,8 +2098,11 @@ fn fieldAt(q : vec2f) -> f32 {
           case 7 { hgt = max(mm.z, 0.3) * (0.3 + 0.9 * r5); life = 1.2 + 1.5 * r1; v = vec3f(0.0); }
           // flames: most at the ground, some higher where the fire is fierce (what burns has height); they lean with the wind
           // (mostly at the ground; some higher where it is fierce; and up in the crown where a tree is burning)
-          case 8 { hgt = 0.05 + r5 * 0.5 + step(0.8, r4) * r5 * 1.5 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 1.6 + 2.2 * r5, wnd.y * 0.45); }
-          case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
+          // (round 2: a third taller and quicker up, 0.05..0.55 m and 1.6..3.8 m/s until then: a grass fire's flames
+          // stand a metre or two, and the low ones lay a flat sheet)
+          case 8 { hgt = 0.08 + r5 * 0.75 + step(0.8, r4) * r5 * 1.8 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 2.1 + 2.5 * r5, wnd.y * 0.45); }
+          // (smoke lives 5..9 s, 3..6 until round 2, so that it climbs into a column that leans with the wind)
+          case 9 { hgt = 1.5 + r5 * 2.0; life = 5.0 + 4.0 * r1; v.y += 2.5; }
           // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
           // (from the head of a giant flower they start as high as it stands; a dandelion's seeds drift for longer)
           case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = ${GIANT_TALL[1]} * (0.85 + 0.3 * r5); } else if (fkind == 2) { head = ${GIANT_TALL[2]} * (0.85 + 0.25 * r5); } else if (fkind == 3) { head = ${GIANT_TALL[3]} * (0.85 + 0.25 * r5); }
@@ -2107,7 +2113,8 @@ fn fieldAt(q : vec2f) -> f32 {
                     else { hgt = 0.1 + r5 * 0.8; life = 2.0 + 2.0 * r1; v = vec3f(wnd.x * 0.2, 0.5 + 0.8 * r5, wnd.y * 0.2); } }
           // a blade of grass torn off by the wind: it flies off low and tumbles
           case 15 { hgt = 0.2 + r5 * 0.8; life = 4.0 + 4.0 * r1; v = vec3f(wnd.x * 0.6, 0.8 + 1.6 * r2, wnd.y * 0.6); }
-          default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
+          // (steam: 4..7 s and 3 m/s up, 2..4 s and 1.5 until round 2: it rose a little and was gone)
+          default { hgt = 0.3 + r5 * 0.6; life = 4.0 + 3.0 * r1; v.y += 3.0; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         // (born of a gather or a black hole: already on its way in, a little off the ground, and living long enough to arrive)
@@ -2121,6 +2128,8 @@ fn fieldAt(q : vec2f) -> f32 {
         if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         // (a spark's own number says what made it: under a third a bolt, a third to two thirds bloom, above that a portal)
+        // (smoke's own number: 0.5 and over where the crowns burn, dark; under, a grass fire's white-grey smoke)
+        if (kind == 9) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, xx.y > 0.2 && s.w > 0.5); }
         if (kind == 12) { let pk = r2 * w[12]; own = select(select(0.67 + r6 * 0.32, 0.34 + r6 * 0.3, pk < (sparks + motes) * U.rainAt.z), r6 * 0.32, pk < sparks * U.rainAt.z); }
         pt.life = life; pt.kind = f32(kind) + own;
       }
@@ -2153,7 +2162,7 @@ fn fieldAt(q : vec2f) -> f32 {
     case 6 { drag = 0.6; fall = 0.0; gusty = 0.0; }
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
-    case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
+    case 9 { drag = 1.5; fall = -2.6; gusty = 0.5; }          // (-1.7 until round 2: the hot smoke rises faster)
     case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
     case 12 { drag = select(1.2, 0.8, own < 0.33); fall = select(select(-0.3, -1.0, own > 0.66), 1.5, own < 0.33); gusty = 0.6; }
     case 13 { drag = 0.15; fall = 0.0; gusty = 0.0; }

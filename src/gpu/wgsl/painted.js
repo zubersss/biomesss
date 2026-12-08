@@ -1371,8 +1371,11 @@ fn grassPatch(p : vec2f) -> vec3f {
     col = mix(col, wc, wAmt * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too
-  // (the glow of the fire on the ground flickers)
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
+  // (the glow of the fire on the ground flickers. Round 2: burning ground glows orange-red in patches, as embers and
+  // burning stems do, and the flames over it are the bright yellow part. Until then it was (4.0, 1.3, 0.25) x 0.72..1.22,
+  // which the picture's tone curve turned into one flat yellow-white sheet over the whole of a grass fire)
+  let ember = 0.45 + 0.9 * smoothstep(0.3, 0.75, nNear.r);
+  col += vec3f(2.8, 0.7, 0.1) * clamp(S.w, 0.0, 2.0) * ember * (0.75 + 0.25 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down;

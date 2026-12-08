@@ -50,11 +50,18 @@ ${PART_CARD}
     case 5 { col = vec4f(1.6, 0.34, 0.03, 0.0); lit = 0.0; }
     case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }
     case 7 { col = vec4f(0.30, 0.52, 0.66, 0.75); shape = 3.0; }
-    // a flame is a plain small glow: yellow-white when new, orange, then red as it dies (many together make the fire)
+    // a flame is a plain small glow: yellow when new, orange, then red as it dies (many together make the fire)
+    // (round 2: yellow-white (2.0, 1.0, 0.22) new and 0.16 of it until then: a crowd of them added up to one flat
+    // yellow-white sheet over a grass fire. Now orange-yellow new and 0.13 of it, so that the crowd reads orange with
+    // a yellow heart where it is thickest)
     case 8 { let age = clamp(pt.life / 0.8, 0.0, 1.0);
-             col = vec4f(mix(mix(vec3f(1.05, 0.10, 0.008), vec3f(1.9, 0.55, 0.045), smoothstep(0.1, 0.45, age)), vec3f(2.0, 1.0, 0.22), smoothstep(0.55, 0.98, age)) * 0.16, 0.0); lit = 0.0;
+             col = vec4f(mix(mix(vec3f(0.95, 0.10, 0.008), vec3f(1.7, 0.45, 0.04), smoothstep(0.1, 0.45, age)), vec3f(1.95, 0.78, 0.15), smoothstep(0.55, 0.98, age)) * 0.13, 0.0); lit = 0.0;
              fade = smoothstep(0.0, 0.15, pt.life); }
-    case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
+    // smoke: a grass or brush fire's is white to grey (it is mostly steam and fine ash); only a crown fire's, where whole
+    // trees burn, is dark (its own number, 0.5 and over; sim.js PARTICLES). (Near black for every fire until round 2:
+    // (0.05, 0.05, 0.055) read as black blobs over a grass fire.)
+    case 9 { col = select(vec4f(0.56, 0.56, 0.55, 0.42), vec4f(0.17, 0.16, 0.16, 0.45), own >= 0.5);
+             col = vec4f(col.rgb * (0.9 + 0.2 * fract(own * 7.7)), col.a); }
     // a petal: one of the place's three flower colours (its own number says which), a little lighter or darker each
     case 11 { shape = 5.0; let ci = i32(floor(own * 6.0)); let r = fract(own * 6.0);
               var pc = F.flora[min(ci, 2)].rgb;
