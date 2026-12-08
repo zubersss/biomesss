@@ -7,7 +7,7 @@ ${FRAME}
 ${SKY}
 @group(1) @binding(0) var tNoise : texture_2d<f32>;
 @group(1) @binding(1) var sTri : sampler;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32, @location(4) tall : vec2f }
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32, @location(4) tall : vec3f }
 const LEVELS = 13u;
 // A TORNADO (round 2): a whirl of 40 m/s and more is not a dust devil but a funnel hanging from the cloud. The owner's
 // Tornado was a short faint tan strip that stopped at about a hundred metres, under clouds 120 to 250 m up, and was tan
@@ -31,11 +31,16 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let t = mix(k, pow(k, 1.6), tw);
   let devilH = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
   let toCloud = select(0.0, F.sky[3].z - F.whirlY[ii] + 15.0, F.sky[3].z > 0.0);
-  let height = mix(devilH, clamp(toCloud, devilH, 700.0), tw);
+  // (only where there is cloud over it to hang from: the clouds' shadow map read where the column would meet the
+  // base, one read a vertex. Round 2's review: under a clear sky the funnel flared out into the blue at the clouds'
+  // height; there it is drawn to a dust devil's height and thins away over its upper half, as before)
+  let roof = select(0.0, smoothstep(0.2, 0.6, 1.0 - cloudShadowQuick(vec3f(d.x, F.sky[3].z, d.y))), F.sky[3].z > 0.0);
+  let hang = tw * roof;
+  let height = mix(devilH, clamp(toCloud, devilH, 700.0), hang);
   // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward; a tornado's
   // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
   let rope = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
-  let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
+  let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * roof * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
   let width = mix(rope, funnelW, tw);
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
@@ -43,7 +48,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
   let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
   o.pos = toClip(world);
-  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = on; o.tall = vec2f(tw, height);
+  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = on; o.tall = vec3f(tw, height, hang);
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
@@ -57,8 +62,9 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, vy * 2.9 - time * 0.30)).g;
   let body = 1.0 - v.uv.x * v.uv.x;
   var a = body * (0.20 + 1.9 * n1 * n2);
-  // (a dust devil thins away over its upper half; a tornado only where it meets the cloud, and its skirt is thinner)
-  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, tw), 1.0, v.uv.y));
+  // (a dust devil thins away over its upper half; a tornado hanging from a cloud only where it meets the cloud, and
+  // a tornado's skirt is thinner)
+  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));
   a *= 1.0 - 0.4 * tw * (1.0 - smoothstep(0.03, 0.12, v.uv.y));
   a = clamp(a * v.str * 0.8, 0.0, mix(0.6, 0.8, tw));
   let toEye = F.cam.xyz - v.world; let dist = length(toEye);
@@ -71,7 +77,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   else if (kind == 3) { stuff = vec3f(0.90, 0.93, 0.98); }
   else if (kind == 4) { stuff = vec3f(0.46, 0.40, 0.33); }
   // (a tornado's upper part is the cloud's own water: the grey of a condensation funnel)
-  stuff = mix(stuff, vec3f(0.60, 0.62, 0.66), tw * smoothstep(0.35, 0.85, v.uv.y));
+  stuff = mix(stuff, vec3f(0.60, 0.62, 0.66), v.tall.z * smoothstep(0.35, 0.85, v.uv.y));
   var col = stuff * light;
   if (kind == 2) { col = vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7); }
   col = airBetween(col, v.world, toEye / dist, dist);
