@@ -368,6 +368,9 @@ export class Sword {
     const o = k * EV, type = ev[o + V_TYPE];
     if (type !== E_CUT && type !== E_THING) return;
     // mist: a puff whose disc the cut crosses becomes two, each 0.7 x as wide, drifting apart at 2 m/s
+    // (the new half keeps the height and the steam of the one cut: round 2's review. Steam now rises off heated water
+    // as a plume, and the new half was born on the ground as plain mist, half the plume dropping 6 m or more at once
+    // and then burnt off by the heat; the ward's split below likewise)
     const fogs = P._fogs;
     if (fogs) for (let n = fogs.length - 1; n >= 0; n--) {
       const p = fogs[n];
@@ -375,7 +378,7 @@ export class Sword {
       this._normalAt(ev, k, p.x, p.z);
       const nx = this._n0, nz = this._n1;
       p.r *= 0.7; p._cutAt = this._frame; p.vx += nx * 2; p.vz += nz * 2;
-      if (P._puff) { P._puff(p.x - nx * p.r * 0.5, p.z - nz * p.r * 0.5, p.r, p.d, p.life, p.vx - nx * 4, p.vz - nz * 4); const q = fogs[fogs.length - 1]; if (q) q._cutAt = this._frame; }
+      if (P._puff) { P._puff(p.x - nx * p.r * 0.5, p.z - nz * p.r * 0.5, p.r, p.d, p.life, p.vx - nx * 4, p.vz - nz * 4); const q = fogs[fogs.length - 1]; if (q) { q._cutAt = this._frame; q.rise = p.rise; q.steam = p.steam; } }
       p.x += nx * p.r * 0.5; p.z += nz * p.r * 0.5;
     }
     // bolts within 3 m are snuffed
@@ -1113,7 +1116,7 @@ export class Sword {
     const P = this.powers; if (!P) return;
     if (P._fogs) for (const p of P._fogs) if (p._cutAt !== this._frame && p._warded !== true && hyp(p.x - player.x, p.z - player.z) < r + p.r) {
       p._warded = true; const nx = (p.x - player.x) / (hyp(p.x - player.x, p.z - player.z) || 1), nz = (p.z - player.z) / (hyp(p.x - player.x, p.z - player.z) || 1);
-      p.r *= 0.7; p.vx += -nz * 2; p.vz += nx * 2; if (P._puff) { P._puff(p.x, p.z, p.r, p.d, p.life, p.vx + nz * 4, p.vz - nx * 4); const q = P._fogs[P._fogs.length - 1]; if (q) q._warded = true; }
+      p.r *= 0.7; p.vx += -nz * 2; p.vz += nx * 2; if (P._puff) { P._puff(p.x, p.z, p.r, p.d, p.life, p.vx + nz * 4, p.vz - nx * 4); const q = P._fogs[P._fogs.length - 1]; if (q) { q._warded = true; q.rise = p.rise; q.steam = p.steam; } }
     }
     if (P._bolts) for (const bt of P._bolts) if (hyp(bt.x - player.x, bt.z - player.z) < r) bt.age = 1;
     // its three blades and its rim
