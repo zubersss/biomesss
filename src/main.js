@@ -22,7 +22,7 @@ import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSe
 import { Folk } from './game/folk.js';
 import { cityStart } from './game/city.js';
 import { HazeFloor } from './game/air.js';
-import { airAim } from './game/airaim.js';
+import { airAim, inCloud } from './game/airaim.js';
 import { bendParams } from './game/bendwarp.js';
 const BEND_P = new Float32Array(8);
 import { FX_RING } from './game/sword.js';
@@ -131,7 +131,7 @@ const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpe
 // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
 const leap = { how: '', x: 0, y: 0, z: 0 };
 const scene = {
-  camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
+  camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), whirlRoof: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
 };
 // The light and weather of a place that names none (the test grounds).
@@ -449,6 +449,17 @@ function updateWhirls(dt) {
     const onAim = whirlAimWas = whirlGround(pr, 16, whirlAimWas), onWatch = whirlWatchWas = whirlGround(pr, 32, whirlWatchWas);
     scene.whirlOn[0] = held0 ? onAim : onWatch; scene.whirlOn[3] = held1 ? onAim : onWatch;
   }
+  // how much cloud hangs over each of the wind power's whirls, 0..1 (a Tornado reaches up to it only there: devils.js).
+  // From the seeds the clouds are drawn from (airaim.js inCloud): a point over the whirl within 205 m above the base,
+  // tried at four heights; eased over a second or so as a cloud drifts over or away. (Round 2's review: under a clear
+  // sky the funnel flared out into the blue.) Two whirls, at most eight looks at nine seeds each: nothing to speak of.
+  { const seeds = engine.cloudSeeds, wp = engine.worldPos, dr = engine.cloudDrift, by = engine.cloudBaseHere || 0, rf = scene.whirlRoof;
+    const ox = (dr ? dr[0] : 0) - (wp ? wp[0] : 0), oz = (dr ? dr[1] : 0) - (wp ? wp[1] : 0);
+    for (let q = 0; q < 2; q++) {
+      const o = q * 12; let over = 0;
+      if (seeds && by > 0 && sd[o + 3] > 0) for (let k = 0; k < 4 && !over; k++) if (inCloud(seeds, engine.cloudBase, ox, oz, sd[o], by + 25 + 60 * k, sd[o + 1])) over = 1;
+      rf[q * 3] += (over - rf[q * 3]) * Math.min(1, dt * 1.5);
+    } }
   // a whirl standing on a fire draws the flames into itself and becomes a fire whirl: tighter and faster (from the
   // brush's own size and speed, set afresh above each frame, so it does not grow frame on frame; a whirl as wide as a
   // storm is not drawn into one fire; a tornado already faster than a fire whirl's 60 m/s keeps its speed)

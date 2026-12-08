@@ -11,9 +11,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 const LEVELS = 13u;
 // A TORNADO (round 2): a whirl of 40 m/s and more is not a dust devil but a funnel hanging from the cloud. The owner's
 // Tornado was a short faint tan strip that stopped at about a hundred metres, under clouds 120 to 250 m up, and was tan
-// on the snow. Now its column reaches the cloud base over it (F.sky[3].z, the base near the eye; at most 700 m up), as a
-// real funnel hangs from the base of its cloud, widening into it; a debris cloud skirts its foot (the levels are
-// packed toward the ground so that the skirt is drawn); the upper part takes the grey of the condensation funnel; and
+// on the snow. Now, where a cloud hangs over it (main.js whirlRoof, from the review), its column reaches the cloud base
+// (F.sky[3].z, the base near the eye; at most 700 m up), as a real funnel hangs from the base of its cloud, widening
+// into it; a debris cloud skirts its foot (the levels are packed toward the ground so that the skirt is drawn); the
+// upper part takes the grey of the condensation funnel; and
 // it is coloured by what it stands on (main.js whirlGround): tan over sand, white over snow, brown-grey over earth.
 // A slower whirl (a dust devil, a light whirl) is drawn as it was. Same 13 levels: the cost is the pixels it covers.
 fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
@@ -23,7 +24,10 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   if (d.w <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   let str = clamp(d.w / 30.0, 0.0, 1.5);
   let R = min(d.z, 400.0);
-  let on = F.whirlOn[ii];
+  // (what it stands on, the whole part; and a quarter of how much cloud hangs over it, the fraction: engine.js packs
+  // main.js whirlRoof in at upload)
+  let on = floor(F.whirlOn[ii] + 0.001);
+  let roof = clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0);
   // (a fire whirl keeps its own look: its flames climb it, see the fragment stage)
   let tw = twister(d.w) * (1.0 - step(1.5, on) * step(on, 2.5));
   let k = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
@@ -31,10 +35,11 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let t = mix(k, pow(k, 1.6), tw);
   let devilH = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
   let toCloud = select(0.0, F.sky[3].z - F.whirlY[ii] + 15.0, F.sky[3].z > 0.0);
-  // (only where there is cloud over it to hang from: the clouds' shadow map read where the column would meet the
-  // base, one read a vertex. Round 2's review: under a clear sky the funnel flared out into the blue at the clouds'
-  // height; there it is drawn to a dust devil's height and thins away over its upper half, as before)
-  let roof = select(0.0, smoothstep(0.2, 0.6, 1.0 - cloudShadowQuick(vec3f(d.x, F.sky[3].z, d.y))), F.sky[3].z > 0.0);
+  // (only where there is cloud over it to hang from, the roof. Round 2's review: under a clear sky the funnel flared out
+  // flat-topped into the blue at the clouds' height; there it is drawn to a dust devil's height and thins away over its
+  // upper half, as before. The clouds' shadow map was tried first and would not do: it tells whether the sun's ray is
+  // shaded, which a cloud off toward the sun does as well, and over the desert's broken cumulus it said "cloud" for a
+  // whirl under open sky)
   let hang = tw * roof;
   let height = mix(devilH, clamp(toCloud, devilH, 700.0), hang);
   // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward; a tornado's
