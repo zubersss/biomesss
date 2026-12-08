@@ -1318,7 +1318,9 @@ fn groundCell(id : vec3u) -> u32 {
     // The base went from 140 to 125 so that the calm spread stays about as it was.)
     let wf = fireWind(dot(toMe, wnd.xy), u);
     let dh = (h0 - hn) / cell;
-    let slopeF = clamp(exp2(select(2.9, 5.7, dh > 0.0) * dh), 0.33, 8.0);
+    // (clamped before the power, not after: a cell beside a cliff, tens of metres a cell, would raise 2 past what a
+    // float holds; 2^3 = 8, 2^-1.6 = 0.33)
+    let slopeF = exp2(clamp(select(2.9, 5.7, dh > 0.0) * dh, -1.6, 3.0));
     heatIn += sn[i].w * 125.0 * wf * slopeF;
   }
   // (fuel and damp differ from spot to spot, so a front runs on ragged, not as a diamond with straight edges; and

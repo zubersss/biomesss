@@ -42,7 +42,7 @@ struct Frame {
   reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
   reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
   whirlY : vec4f,       // height of the ground under each whirl
-  whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
+  whirlOn : vec4f,      // what each whirl stands on: 0 sand (dust), 1 water (spray), 2 fire, 3 snow or ice, 4 other ground
   leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
   streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)

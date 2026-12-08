@@ -1085,11 +1085,13 @@ export class Folk {
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
     if (a >= 0) {
       depth = d[a + 1]; ice = d[a + 2]; fire = d[a + 3]; temp = d[a + 4]; wx = d[a + 6]; wz = d[a + 7]; g = d[a + 8]; px = d[a + 9]; py = d[a + 10]; pz = d[a + 11];
-      c.depth = depth;       // (the water it stands in: a bolt into the water reaches a wader, WET_BOLT)
       flat = d[a + 13]; fx = d[a + 14]; fz = d[a + 15]; sx = d[a + 16]; sz = d[a + 17]; snow = d[a + 18];
       // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
       c.fix += ((d[a] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
     }
+    // (the water it stands in, as `swim` below takes it: 0 where the simulation has no answer for it; a bolt into the
+    // water reaches a wader, WET_BOLT)
+    c.depth = depth;
     const ground = this._ground(c, c.x, c.z), surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp(wx, wz), shock = hyp(sx, sz);
     // ---- fire, water and ice on the body

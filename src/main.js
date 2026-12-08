@@ -384,7 +384,16 @@ async function play(placeId) {
 
 // What a whirl stands on, from the probe that starts at o (wgsl/sim.js PROBE: depth 1, ice 2, heat 3, fire 11, sand 12,
 // snow 13): 2 fire, 1 water, 3 snow or ice, 0 sand, 4 other ground (earth, grass, rock). (devils.js colours it so.)
-function whirlGround(pr, o) { return pr[o + 11] > 0.15 || pr[o + 3] > 300 ? 2 : pr[o + 1] > 0.05 ? 1 : pr[o + 13] > 0.03 || pr[o + 2] > 0.05 ? 3 : pr[o + 12] > 0.1 ? 0 : 4; }
+// `was`: what it stood on last frame. Snow or sand under it stays so until hardly any is left: the Tornado scours its
+// own foot bare, and what it whirls up is still the snow or sand round it (without it the column would flick between
+// white or tan and brown-grey whenever what lies under the aim hovers at the threshold; round 2's review).
+function whirlGround(pr, o, was) {
+  if (pr[o + 11] > 0.15 || pr[o + 3] > 300) return 2;
+  if (pr[o + 1] > 0.05) return 1;
+  if (pr[o + 13] > (was === 3 ? 0.005 : 0.03) || pr[o + 2] > 0.05) return 3;
+  return pr[o + 12] > (was === 0 ? 0.02 : 0.1) ? 0 : 4;
+}
+let whirlAimWas = 4, whirlWatchWas = 4;       // (4: no leaning either way yet)
 // Dust devils: small whirls that come up on open sand ahead of the player, wander with the wind, swell and die away.
 // They are a push on the wind field like any other (so they lift sand, bend plants and fan flames); the column
 // that shows them from afar is drawn from the same numbers.
@@ -437,7 +446,7 @@ function updateWhirls(dt) {
   // the third spot asked about). (Round 2 added snow, 3, and earth, 4: a whirl on the snow was drawn tan as sand.)
   const pr = engine.sim.probe;
   if (engine.sim.probeReady) {
-    const onAim = whirlGround(pr, 16), onWatch = whirlGround(pr, 32);
+    const onAim = whirlAimWas = whirlGround(pr, 16, whirlAimWas), onWatch = whirlWatchWas = whirlGround(pr, 32, whirlWatchWas);
     scene.whirlOn[0] = held0 ? onAim : onWatch; scene.whirlOn[3] = held1 ? onAim : onWatch;
   }
   // a whirl standing on a fire draws the flames into itself and becomes a fire whirl: tighter and faster (from the
