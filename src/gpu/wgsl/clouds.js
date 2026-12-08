@@ -495,17 +495,40 @@ var<private> pLit : f32 = 1.0;
 var<private> heavyK : f32 = 0.0;
 // The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
 // of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
-// flying through one passes lumps and gaps. Faded to nothing where a step (ds) is far longer than the lumps: carved by
-// a few far-apart samples, a rim would only sparkle from frame to frame. y: how much is carved there.
-fn carved(f : f32, odK : f32, n : f32, ds : f32, nearEye : f32) -> vec2f {
+// flying through one passes lumps and gaps. Faded out with the distance t: far off, carved by a few far-apart
+// samples, a rim would only sparkle from frame to frame. y: how much is carved there.
+// (Faded by the distance since build 950, full to about 250 m and none past 900 m, about what the phone's 8 steps gave
+// on the whole. Until then by the step's length (1 - smoothstep(90, 420, ds)); but the steps are laid over the ray's
+// stretch through the near box, which changes with the heading, with the eye's place in the window and at each of its
+// moves, and with the quality knob, so the same cloud at the same distance was carved deeper or not at all as one
+// turned or flew on: the investigator "stable" on build 950 found 0.43 of the carve on a cloud 550 m off at one
+// heading, 0.15 at another: its outline changed as the owner flew round it, "they change shape by themselves".)
+// (And never through: until build 950 the noise could eat up to 0.68 of a cell's cloud anywhere but deep inside a
+// body, so thin cloud (a small heap, one forming or thinning, the cells at a body's rim) came out holed wherever the
+// noise dipped, each hole a square march pixel on the phone: the owner on build 950, "its also still pretty blotchy
+// and static looking" (his shot1: thin heaps holed like lace). Now the cut takes at most CARVE_CAP of what the cloud
+// holds over the skin (SKIN), and CARVE_RIM more: cloud at 0.8 is dipped, not holed; a body's outline, under the
+// skin, is still dented by up to CARVE_RIM. The shape investigator's cap, on thin cloud too: shot1's holes are in thin
+// cloud. (CARVE_RIM 0.14 from the rig, desert, 35 m over a heap: at 0.06 the outlines went smooth and the thinnest
+// fringes came out as lace; at 0.14 those fringes are gone or whole and the outlines keep some dents.)
+const CARVE_CAP = ${knob('cap', 0.7)}; const CARVE_RIM = ${knob('rimcut', 0.14)};
+fn carved(f : f32, odK : f32, n : f32, t : f32, nearEye : f32) -> vec2f {
   // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
   // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
   let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
   let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
   // (more at the tops, where the light from above is least dimmed: cauliflower)
-  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds)) * ${knob('erode', 1)};
-  return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - er * (1.0 - n), er);
+  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(250.0, 900.0, t)) * ${knob('erode', 1)};
+  let cut = min(er * (1.0 - n), max(CARVE_CAP * (f - SKIN), 0.0) + CARVE_RIM);
+  return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - cut, er);
 }
+// How wide a spot the fine noise is read over at distance t, m: what a step of the phone's march spans there on the
+// whole (STEP_SPAN of the distance), or a picture point if wider. Until build 950 the step's own length: the noise got
+// finer or coarser with the heading and the window's place, as the carve did (see carved), and looking down on low
+// heaps from above, where the stretch through the band is short and its steps a few tens of metres, it was at its
+// finest: the pinholes of the owner's shot1.
+const STEP_SPAN = ${knob('span', 0.4)};
+fn noiseFoot(t : f32, pix : f32) -> f32 { return max(STEP_SPAN * t, t * pix); }
 fn lanes(q : vec2f) -> f32 { return cutLane(q, R.cut[0], R.shd.xy) * cutLane(q, R.cut[1], R.shd.zw); }
 // One step in the band: the volume, carved at its rims. (tStart: where along the ray the step began, m)
 fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
@@ -524,23 +547,26 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   // (the Sword's cuts: a clean slit along each, while it lives)
   let cut = R.shd.y + R.shd.w > 0.0;
   if (f >= 0.01) {
-    let er = carved(f, odK, 0.5, ds, 0.0).y;
+    let er = carved(f, odK, 0.5, t, 0.0).y;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
-      let foot = max(ds, t * (*r).pix);
+      let foot = noiseFoot(t, (*r).pix);
       // (round an eye inside a cloud the lumps are big and soft: fine ones, met by a few samples, were a wall of dots)
       let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)) + 1.5 * nearEye);
       n = dn.r * 0.6 + dn.g * 0.4;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
-    g = carved(f, odK, n, ds, nearEye).x;
+    g = carved(f, odK, n, t, nearEye).x;
     if (cut) { g *= lanes(p.xz); }
-    let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
-    d = smoothstep(${knob('edge0', 0.28)} - wd, ${knob('edge1', 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
     cs = smoothstep(0.0, 0.5, er) * 0.5;
+    // (the outline's softness by the distance, as the carve (ds / 1600 until build 950, a step being about half the
+    // distance at the phone's 8); and a little softer where the noise carves, so a dent fades over some metres, not at
+    // a march pixel's hard edge)
+    let wd = clamp(t / 3200.0, 0.0, 0.22) + ${knob('soft', 0.06)} * cs;
+    // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
+    d = smoothstep(${knob('edge0', 0.28)} - wd, ${knob('edge1', 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
@@ -565,7 +591,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
         let vm = volAt(pm);
         let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);
         let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
-        var gm = carved(fm, om.y, n, ds, nearEye).x;
+        var gm = carved(fm, om.y, n, tm, nearEye).x;
         if (cut) { gm *= lanes(pm.xz); }
         if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
       }
