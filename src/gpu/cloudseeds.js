@@ -58,7 +58,7 @@ export class CloudSeeds {
     this.data = new Float32Array((SEED_COUNT + FREE_MAX) * SEED_FLOATS);
     // (the bodies: how many there are now; the cells whose cloud is off as one (its slot + 1); the seeds changed out
     // of turn, for the engine to send; the layer's base over the land, m)
-    this.nFree = 0; this.freed = new Int16Array(SEED_COUNT); this.touched = []; this.bodies = null; this.baseM = 70;
+    this.nFree = 0; this.freed = new Int16Array(SEED_COUNT); this.touched = []; this.bodies = null; this.baseM = 100;
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS);
     this.drift = [0, 0];                         // how far the drifting frame has moved (m, wrapped at SEED_PERIOD)
     // the sky's own clock (s). It opens at the place's `clock0`: an hour whose weather shows the place well where the
@@ -289,8 +289,10 @@ export class CloudSeeds {
       d[o + 4] *= 1 - ss(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));      // (a storm's own cloud stands anywhere)
     }
     const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
-    // (with the layer's base 70 m over the land, CLOUD_BASE: each cloud's own base 60 to 80 m over its own land)
-    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 12 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
+    // (with the layer's base 100 m over the land, CLOUD_BASE: each cloud's own base 90 to 110 m over its own land, a
+    // storm's 5 m lower: 10 lower until build 950, when the layer stood at 70 m and a storm's base came down to 50 m;
+    // the owner on 950: "make them be above 80 meters")
+    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 5 * storm + 12 * (lump - 0.5) + lift; d[o + 6] = deck; d[o + 7] = lump;
     if (this.freed[q]) d[o + 4] = 0;                       // (its cloud is off as a body: cloudbodies.js)
   }
 

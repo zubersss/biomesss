@@ -1,4 +1,4 @@
-// The ground the clouds stand over (the layer's base is this + CLOUD_BASE, wgsl/cloudbody.js, 40 m over it), and the
+// The ground the clouds stand over (the layer's base is this + CLOUD_BASE, wgsl/cloudbody.js, 100 m over it), and the
 // land under each cloud, which its own base follows (landAt, below; cloudseeds.js).
 // Clouds belong to the world, not to the window that follows the player: their base must not rise and sink as the
 // window moves (it used to ease to the window's mean ground, so in the snow world every cloud in the sky moved up and
@@ -19,9 +19,12 @@ export function makeCloudGround(W, meta, windowMean) {
   const WIN = meta.size || 3072;            // (the window's side, m)
   const n = W.coarse.n, f = new Float32Array(W.coarse.data.buffer, W.coarse.data.byteOffset, n * n * 4), size = W.size;
   const sea = meta.seaLevel || 0, bs = n / B, bm = size / B;
-  const blk = new Float64Array(B * B);
+  const blk = new Float64Array(B * B), top = new Float64Array(B * B).fill(-1e9);
   // (every other cell each way: a quarter of the work while loading, the same means within a metre or two)
-  for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) blk[((j / bs) | 0) * B + ((i / bs) | 0)] += Math.max(f[(j * n + i) * 4], sea);
+  for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) {
+    const b = ((j / bs) | 0) * B + ((i / bs) | 0), v = Math.max(f[(j * n + i) * 4], sea);
+    blk[b] += v; if (v > top[b]) top[b] = v;
+  }
   for (let k = 0; k < B * B; k++) blk[k] /= Math.max(1, Math.ceil(bs / 2) * Math.ceil(bs / 2));
   const box = (cx, cz) => {
     let s = 0, w = 0; const hw = WIN / 2;
@@ -52,11 +55,16 @@ export function makeCloudGround(W, meta, windowMean) {
   const sx = home[0] + hw2, sz = home[1] + hw2;
   if (W.cloudG0 === undefined) W.cloudG0 = W.x0 === home[0] && W.z0 === home[1] ? windowMean : box(sx, sz);
   const g0 = W.cloudG0, w0 = wide(sx, sz);
-  // the land under a cloud (world x, z; the world repeats): the blocks' means read smoothly between the four nearest,
-  // each then half-blended with its neighbours, so a cloud's base follows the land some 700 m across (cloudseeds.js)
+  // the land under a cloud (world x, z; the world repeats): the blocks' heights read smoothly between the four nearest,
+  // each then half-blended with its neighbours, so a cloud's base follows the land some 700 m across (cloudseeds.js).
+  // A block's height is half way from its mean to its highest ground (its mean alone until build 950: the clouds over
+  // the dunes' crests, the rims and the mesas, 20 to 60 m over that mean, stood 10 to 50 m over them; the owner on
+  // 950: "some of the clouds are way too low make them be above 80 meters")
+  const hi = new Float64Array(B * B);
+  for (let k = 0; k < B * B; k++) hi[k] = top[k] > -1e8 ? 0.5 * (blk[k] + top[k]) : blk[k];
   const soft = new Float32Array(B * B), wr = v => ((v % B) + B) % B;
   for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
-    soft[j * B + i] = 0.5 * blk[j * B + i] + 0.125 * (blk[j * B + wr(i - 1)] + blk[j * B + wr(i + 1)] + blk[wr(j - 1) * B + i] + blk[wr(j + 1) * B + i]);
+    soft[j * B + i] = 0.5 * hi[j * B + i] + 0.125 * (hi[j * B + wr(i - 1)] + hi[j * B + wr(i + 1)] + hi[wr(j - 1) * B + i] + hi[wr(j + 1) * B + i]);
   }
   const landAt = (x, z) => {
     const fx = x / bm - 0.5, fz = z / bm - 0.5, i = Math.floor(fx), j = Math.floor(fz), u = fx - i, v = fz - j;

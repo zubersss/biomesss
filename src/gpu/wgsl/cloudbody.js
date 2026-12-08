@@ -46,7 +46,16 @@ export const HOLE_CLOUDS = 900;
 // cloudseeds.js.)
 // (40 until build 885: "too large and massive ... make them fly 80 meters to 60 meters off the ground": 70 again, and
 // each cloud's own base within 10 m of it.)
-export const CLOUD_BASE = 70;
+// (70 until build 950: the owner on 950, "some of the clouds are way too low make them be above 80 meters unless I
+// pull the clouds down". At 70 over a land mean some 700 m across, the clouds over its dune crests and rims stood 12
+// to 60 m over them: on the rig 47 % of the cloudy columns of the desert's window had their lowest cloud under 80 m,
+// some at 12 m, walls standing on the dunes (his shot2). Now 100, each cloud's own base 90 to 110 m over its land,
+// which counts its crests (cloudground.js), and the body keeps every cloud FLOOR m over the ground under it, unless a
+// power pulls it down (CLOUD_BODY).)
+export const CLOUD_BASE = 100;
+// The least height of any cloud's base over the ground right under it (m), and how far a power pulling clouds down
+// (heavier gravity, the clouds a power moves: CP.qk) may bring them under it.
+export const FLOOR = 80, FLOOR_PULLED = 60;
 // How much light a metre of full cloud takes out (extinction per metre). 0.03 until build 810; the owner found the clouds
 // see-through ("they need to be more dense"): at 0.07 a heap overhead is a solid body with a shaded underside; 0.10 since
 // build 860 (denser again: a rim 30 m deep is already solid). The body's light toward the sun and the march both use it.
@@ -342,6 +351,25 @@ fn lumpAt(q : vec3f) -> vec2f {
   // the cells move by what differs from the drifting frame's own motion (CP.c.yz)
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
+  // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w), the circles round the clouds
+  // that move (CP.qk, HOT): there the body follows the seed map fast, below)
+  var qk = 0.0;
+  if (fract(CP.cutK[1].w) > 0.25) {
+    let sq = p + CP.a.zw;
+    for (var i = 0; i < 2; i++) {
+      let hc = CP.qk[i];
+      if (hc.w <= 0.0) { continue; }
+      let dq = vec2f(wrapC(sq.x - hc.x, SP), wrapC(sq.y - hc.y, SP));
+      qk = max(qk, 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq)));
+    }
+  }
+  // No cloud under FLOOR m over the ground right under it (the owner on build 950: "some of the clouds are way too low
+  // make them be above 80 meters unless I pull the clouds down"): a dune's crest or a rim under a cloud whose base
+  // follows the land's mean dents its base, it does not stand in it. A power pulling clouds down (heavier gravity, a
+  // Slam, a Crush, a whirl's rope, the Gather: the clouds it moves) brings them down to FLOOR - FLOOR_PULLED.
+  let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qk);
+  let fl = ground + ${FLOOR}.0 - ${FLOOR_PULLED}.0 * pulled;
+  t *= smoothstep(fl - 10.0, fl + 10.0, y);
   // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
@@ -409,16 +437,12 @@ fn lumpAt(q : vec3f) -> vec2f {
   // within a second: real cloud is where a pushed cloud is, and gone from where it was. Only round the clouds that
   // move (CP.qk, HOT): until build 950 it was everywhere in the box, and a power on one cloud, or the flyer touching
   // one, set every cloud in view relaxing to its seed's smooth shape: "they change shape by themselves")
-  if (fract(CP.cutK[1].w) > 0.25) {
-    let sq = p + CP.a.zw;
-    var qk = 0.0;
-    for (var i = 0; i < 2; i++) {
-      let hc = CP.qk[i];
-      if (hc.w <= 0.0) { continue; }
-      let dq = vec2f(wrapC(sq.x - hc.x, SP), wrapC(sq.y - hc.y, SP));
-      qk = max(qk, 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq)));
-    }
-    rate = max(rate, qk * (1.0 - exp(-adt / 0.6)));
+  rate = max(rate, qk * (1.0 - exp(-adt / 0.6)));
+  // (cloud under the floor, or carried under its heap's base (down a lee slope, by a power's wind), clears within
+  // seconds, as sinking air warms and dries it: it faded over 40 to 70 s, a curtain reaching down to the ground)
+  if (t < f) {
+    let under = max(1.0 - smoothstep(fl - 10.0, fl + 10.0, y), (1.0 - smoothstep(base - 25.0, base - 8.0, y)) * (1.0 - pulled));
+    rate = max(rate, under * (1.0 - exp(-adt / 4.0)));
   }
   f += (t - f) * rate;
   // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
