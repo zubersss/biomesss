@@ -441,21 +441,26 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let slate = mix(vec3f(1.0), vec3f(${knob('slate', 0.34)}, ${knob('slate', 0.34)} + 0.03, ${knob('slate', 0.34)} + 0.09), heavyK);
   // (the light deep in it, scattered many times, and the sky's and the land's light on it lose their colour there: in
   // the desert the sand's warm light under a slate tint made the first try of this a muddy brown, not a storm)
-  let sunT = mix(slate, vec3f(1.0), exp(-0.35 * odS));
+  let sunIn = exp(-0.35 * odS);
+  let sunT = mix(slate, vec3f(1.0), sunIn);
   let ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
   var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
   Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
   // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
   // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its radius, how
-  // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and base, the lowest 1.5 km, not its sunlit top;
-  // on its slate a teal-green, not olive)
+  // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and lower body, less where the sun reaches,
+  // not its top; on its slate a grey teal-green, not olive)
   // (over the storm's own circle and the thundercloud's flanks round it: full to 1.6 km past its circle, none 1.5 km
   // further. The first try faded it out from the storm's own circle, which lies inside the tower's skin: the tower
-  // stands 1.4 km round at its foot (cbRadius, a 5 km tower), so from outside no green showed at all)
+  // stands 1.4 km round at its foot (cbRadius, a 5 km tower), so from outside no green showed at all. The second, full
+  // up to 300 m over the base and gone by 1.5 km, at (0.72, 1.0, 0.80) and on its sunlit side too, turned the whole
+  // tower seen from afar olive; the third, full only to 200 m over the base, gone by 1 km, at most 0.85, and only as
+  // far as the sun does not reach, left a trace no eye would see. Now: full to 300 m over the base, gone by 1.3 km, at
+  // most 0.9 of (0.70, 0.96, 0.88), six tenths of it gone where the sun reaches its skin whole)
   if (R.look.w > 0.0) {
     let gR = R.look.z + 1600.0;
-    let gk = R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1500.0, p.y));
-    Lc *= mix(vec3f(1.0), vec3f(0.72, 1.0, 0.80), gk);
+    let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
+    Lc *= mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
