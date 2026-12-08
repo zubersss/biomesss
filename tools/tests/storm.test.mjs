@@ -82,5 +82,22 @@ press(A(50)); keep(3000); letGo(); idle(30);
   check('the benchmark\'s end of the storms clears the tower and the list at once', before > 0.1 && fx.storm.every(v => v === 0) && fx.storms.every(v => v === 0), { before }); }
 P.reset();
 
+// the green deep in a big storm the Water's rain has fed (the owner on build 950: "that green hue when its a big storm
+// thats been infused with the storm and rain"): a storm 400 m wide under the Water's rain greens over half a minute,
+// keeps it a while once the rain stops and loses it over two minutes; a storm the rain does not reach, none
+{ const fxG = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
+  const EG = { skyFx: fxG, worldPos: [9000, 7000, 0], cloudDrift: [0, 0] }, list = new Float32Array(STORMS * STORM_FLOATS);
+  const wG = { brushes, dt: 1 / 30, wind: [5, 1], windBase: [5, 1], whirls: null, cam: { x: 1500, z: 1500 }, sky: { rainCall: 0, storms: list } };
+  const set = (k, x, z, r, s, rain) => { const o = k * STORM_FLOATS; list.fill(0, o, o + STORM_FLOATS); list[o] = x; list[o + 1] = z; list[o + 2] = r; list[o + 3] = s; list[o + 6] = 1; list[o + 11] = rain ? 1 : 0; };
+  const run = secs => { for (let t = 0; t < secs; t += 1 / 30) Engine.prototype._skyPowers.call(EG, wG); };
+  set(0, 1500, 1500, 400, 1, false); set(3, 3800, 1500, 300, 0.8, true); run(30);
+  const apart = fxG.green[3];
+  set(3, 1600, 1450, 300, 0.8, true); run(30);
+  const fed = fxG.green[3], where = [fxG.green[0], fxG.green[1], fxG.green[2]];
+  set(3, 0, 0, 0, 0, true); run(20); const after20 = fxG.green[3]; run(120); const after140 = fxG.green[3];
+  check('a big storm the Water\'s rain falls on greens over half a minute, over the storm, and loses it slowly once the rain stops; one the rain does not reach stays as it was',
+    apart === 0 && fed > 0.55 && fed < 0.75 && near(where[0], 10500, 1) && near(where[1], 8500, 1) && near(where[2], 400, 1) && after20 > 0.8 * fed && after140 < 0.35 * fed && after140 > 0,
+    { apart, fed, where, after20, after140 }); }
+
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

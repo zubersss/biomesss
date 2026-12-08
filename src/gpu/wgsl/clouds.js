@@ -35,14 +35,15 @@ export const SHADE_FLOOR = 0.34;                     // the share of the sun's l
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3> }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3>, look : vec4f }
 `;
-export const CLOUD_RU_FLOATS = 104;
+export const CLOUD_RU_FLOATS = 108;
 // (vol, vol2, band, rain: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's
 // base, the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor,
 // 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1 | the Sword's two cuts:
 // x0, z0, x1, z1 (window m) each; their half widths and how open they are 0..1 in shd: hw0, open0, hw1, open1;
-// cb: the storms' thunderclouds, as the cloud body has them (CloudP.cb in wgsl/cloudbody.js), for the far sky)
+// cb: the storms' thunderclouds, as the cloud body has them (CloudP.cb in wgsl/cloudbody.js), for the far sky;
+// look: the green of a big storm the rain has fed: its middle x, z (window m), its reach (m), how green 0..1)
 
 export const CLOUD_SAMPLE = /* wgsl */`
 const BOX_TOP = 1920.0;
@@ -428,11 +429,30 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
   // from above is past what a fair heap can reach, is darker below)
   let amb = (mix((*r).ambLow * 0.8, (*r).ambTop * 0.62, up) + (*r).ambSide * (1.2 * side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK)) * ${knob('amb', 1)};
-  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
-  // (heavy cloud, a storm's, one the Water has soaked, the thunderhead the Gather squeezes, is dark slate through,
-  // its sunny side too: shaded only by its depth, its flanks took the sky's light and it stood white (the owner,
-  // 2026-12-06: "pouring lighting into a cloud to create a storm cloud"))
-  Lc *= mix(vec3f(1.0), vec3f(0.36, 0.38, 0.44), heavyK);
+  // (heavy cloud, a storm's, one the Water has soaked, the thunderhead the Gather squeezes, is dark slate through:
+  // shaded only by its depth, its flanks took the sky's light and it stood white (the owner, 2026-12-06: "pouring
+  // lighting into a cloud to create a storm cloud"). Its depths, its belly and the light of the sky on it are slate,
+  // and its belly darker still; the sun's own light where it reaches the skin keeps the sun's colour (the owner on
+  // build 950: "make the storm clouds darker like actually storm clouds and give them that hues from the sun"). Until
+  // build 950 all of its light was one flat slate (0.36, 0.38, 0.44), its sunny side the same as its depths. The steps
+  // count a cloud heavy only under some depth of cloud from above (bandStep), so a soaked deck's or a storm's sunlit
+  // top is lit as fair cloud is, over a dark body: investigator "storm", round 1.)
+  // (0.26 on the first try: a storm's flank 3 km off stood near black, smoke more than cloud)
+  let slate = mix(vec3f(1.0), vec3f(${knob('slate', 0.34)}, ${knob('slate', 0.34)} + 0.03, ${knob('slate', 0.34)} + 0.09), heavyK);
+  // (the light deep in it, scattered many times, and the sky's and the land's light on it lose their colour there: in
+  // the desert the sand's warm light under a slate tint made the first try of this a muddy brown, not a storm)
+  let sunT = mix(slate, vec3f(1.0), exp(-0.35 * odS));
+  let ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
+  var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
+  Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
+  // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
+  // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its reach, how
+  // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and base, the lowest 1.5 km, not its sunlit top;
+  // on its slate a teal-green, not olive)
+  if (R.look.w > 0.0) {
+    let gk = R.look.w * (1.0 - smoothstep(R.look.z, R.look.z + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1500.0, p.y));
+    Lc *= mix(vec3f(1.0), vec3f(0.72, 1.0, 0.80), gk);
+  }
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
@@ -539,8 +559,10 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
-  // dark grey through, its base near black)
-  let heavy = smoothstep(1.05, 1.8, f);
+  // dark grey through, its base near black; but only under some depth of cloud from above: its top skin, seen from
+  // above or from afar, is lit as fair cloud is, the sun's colour on it (until build 950 a soaked deck's top was as
+  // dark slate as its base))
+  let heavy = smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, v.a * OD_MAX);
   var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
   var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
   let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
@@ -589,7 +611,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
         let tm = 0.5 * (tA + tB);
         let pm = (*r).o + (*r).d * tm;
         let vm = volAt(pm);
-        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);
+        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm) * smoothstep(0.4, 2.5, vm.a * OD_MAX);
         let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
         var gm = carved(fm, om.y, n, tm, nearEye).x;
         if (cut) { gm *= lanes(pm.xz); }
@@ -639,7 +661,7 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
+  let heavy = smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z);      // (a storm's: dark, as near, its top lit)
   // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
   skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
   // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded

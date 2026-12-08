@@ -146,7 +146,12 @@ fn cbAnvil(hn : f32) -> f32 { return smoothstep(${CB.under}, ${CB.under} + 0.12,
 const CB_SKIN = 0.24;
 fn cbCloud(s : f32, bump : f32) -> f32 { return smoothstep(-0.03, 0.03, s + 0.28 * bump); }
 // how much water the thundercloud holds at height hn (heavy, dark, low down; fair at its top and in the anvil)
-fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.45, hn)), 0.85, cbAnvil(hn)); }
+// (1.38 at its foot easing to 0.98 by 0.45 of its height until build 950: heavy (over 1.05) in its lowest few hundred
+// metres only, and only 0.41 of that, so the 5 km tower stood as fair cream cloud; the owner on 950: "the storm
+// clouds should be darker ... make the storm clouds darker like actually storm clouds and give them that hues from
+// the sun". Now heavy through its lower 60 %, dark slate, and fair at its top and in its anvil, which take the sun's
+// own colour: investigator "storm", round 1)
+fn cbWater(hn : f32) -> f32 { return mix(mix(1.95, 1.12, smoothstep(0.08, 0.62, hn)), 0.85, cbAnvil(hn)); }
 `;
 
 const CP_STRUCT = /* wgsl */`
