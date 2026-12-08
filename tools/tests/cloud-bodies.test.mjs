@@ -2,10 +2,10 @@
 // the Gather's thunderhead; nothing at all when no force acts.   node tools/tests/cloud-bodies.test.mjs
 const root = process.env.CLOUD_ROOT || new URL('../../', import.meta.url).pathname;
 const { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD, SEED_CELL, FREE_MAX } = await import(root + 'src/gpu/cloudseeds.js');
-const { CloudBodies, FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT, F_HEAT, F_BODY, REACH, HEAD, reachOf } = await import(root + 'src/gpu/cloudbodies.js');
+const { CloudBodies, FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT, F_HEAT, F_BODY, REACH, HEAD, GATHER_OUT, reachOf } = await import(root + 'src/gpu/cloudbodies.js');
 
 let fails = 0;
-const ok = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); } };
+const ok = (c, m) => { if (!c) { fails++; console.log("FAIL: " + m); } else if (process.env.V) console.log("PASS " + m); };
 const make = () => { const sd = new CloudSeeds({ cover: 0.44, type: 0.58 }); sd.all(); return { sd, bd: new CloudBodies(sd) }; };
 const F = new Float32Array(FORCE_MAX * FORCE_FLOATS);
 const put = (i, kind, x, z, r, k, dx = 0, dz = 0, m = 0) => { const o = i * FORCE_FLOATS; F[o] = kind; F[o + 1] = x; F[o + 2] = z; F[o + 3] = r; F[o + 4] = k; F[o + 5] = dx; F[o + 6] = dz; F[o + 7] = m; };
@@ -64,18 +64,22 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   ok(clean, 'no numbers left after the grid');
 }
 
-// ---- the Gather: the clouds inside its ring (and no others) come in and down, and merge into one thunderhead
+// ---- the Gather: the clouds inside its ring, and a few a little past it (no others), come in and down, and merge into
+// one thunderhead (until build 950 its ring and no further: the owner on 950, "unless its something powerful like
+// gravity then some clouds a little bit further away can also be pulled in not the whole map just a little bit")
 {
   const { sd, bd } = make();
   put(0, F_GATHER, X, Z, 400, 1, 0, 0, 1);
-  ok(Math.abs(reachOf(F, 0) - 400) < 1, 'gather: it reaches its ring and no further (' + reachOf(F, 0) + ')');
+  const R = reachOf(F, 0);
+  ok(R > 400 + 60 && R <= 400 + GATHER_OUT.most, 'gather: it reaches a little past its ring, no further (' + R + ' m for a ring of 400)');
   put(0, F_GATHER, X, Z, 20, 0.3, 0, 0, 0);
-  ok(reachOf(F, 0) <= 60, 'gather: a small ring reaches little');
+  ok(reachOf(F, 0) <= 150, 'gather: a small ring reaches little (' + reachOf(F, 0) + ')');
   put(0, F_GATHER, X, Z, 400, 1, 0, 0, 1);
   run(bd, 2, 1);
   ok(bd.n >= 4, 'gather: the clouds in its ring on their way (' + bd.n + ')');
-  let far = 0; for (let k = 0; k < bd.n; k++) if (bd.home[k] >= 0) { const q = bd.home[k], o = q * SEED_FLOATS, i = q % 96, j = (q / 96) | 0; const dx = (i + 0.5) * SEED_CELL - X, dz = (j + 0.5) * SEED_CELL - Z; if (Math.hypot(dx, dz) > 400 + 1.5 * SEED_CELL) far++; }
-  ok(far === 0, 'gather: none taken from beyond its ring (' + far + ')');
+  let far = 0, past = 0; for (let k = 0; k < bd.n; k++) if (bd.home[k] >= 0) { const q = bd.home[k], o = q * SEED_FLOATS, i = q % 96, j = (q / 96) | 0; const dx = (i + 0.5) * SEED_CELL - X, dz = (j + 0.5) * SEED_CELL - Z, dd = Math.hypot(dx, dz); if (dd > R + 1.5 * SEED_CELL) far++; if (dd > 400 + 0.75 * SEED_CELL) past++; }
+  ok(far === 0, 'gather: none taken from beyond its reach (' + far + ')');
+  ok(past >= 1, 'gather: some taken from a little past its ring (' + past + ')');
   let down = 0; for (let k = 0; k < bd.n; k++) if (bd.y[k] < -10) down++;
   ok(down >= 2, 'gather: they come down (' + down + ')');
   run(bd, 2.5, 1);
@@ -122,6 +126,31 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   }
   ok(came > 0, 'wide ring: clouds still coming in while it is held (' + came + ' steps with a new one)');
   ok(formedAt > 0 && formedAt < HEAD.wait + HEAD.squeeze + 5, 'wide ring: a ball of water all the same, after ' + formedAt.toFixed(1) + ' s');
+}
+
+// ---- a storm first (the owner on build 950: "the clouds I gather should first make a storm cloud since im gathering
+// them before becoming a waterball holding it is what makes it"): dark within a few seconds of the hold whatever it
+// holds, not squeezed for HEAD.brew s; only holding on past that makes the ball
+{
+  const { sd, bd } = make(), H = bd.head, o = {};
+  put(0, F_GATHER, X, Z, 300, 1, 0, 0, 0);
+  let t = 0, k3 = 0, n3 = 0, sq5 = 1, formedAt = -1, first = -1;
+  for (; t < HEAD.wait + HEAD.squeeze + 4; t += 1 / 30) {
+    bd.step(1 / 30, F, 1); bd.headAt(o);
+    if (H.on && first < 0) first = t;
+    if (first >= 0 && t - first < 3.05 && t - first > 2.95) { k3 = o.k; n3 = H.n; }
+    if (first >= 0 && t - first < 4.9) sq5 = Math.min(sq5, 1 - (o.sq || 0));
+    if (bd.formed.length && formedAt < 0) { formedAt = t - first; break; }
+  }
+  ok(first >= 0 && k3 >= 0.9, 'storm first: 3 s into the hold the thunderhead is a full storm cloud (k ' + k3.toFixed(2) + ', it holds ' + n3.toFixed(1) + ' clouds)');
+  ok(sq5 === 1, 'storm first: not squeezed at all for its first ' + HEAD.brew + ' s');
+  ok(formedAt >= HEAD.brew + HEAD.squeeze - 0.1 && formedAt <= HEAD.wait + HEAD.squeeze + 2, 'held on: a ball of water after ' + formedAt.toFixed(1) + ' s');
+  // let go while it brews: it stays a storm cloud, and is no ball
+  const b2 = make(), H2 = b2.bd.head;
+  put(0, F_GATHER, X, Z, 300, 1, 0, 0, 0);
+  for (let s = 0; s < 4.5; s += 1 / 30) b2.bd.step(1 / 30, F, 1);
+  run(b2.bd, 8, 0); b2.bd.headAt(o);
+  ok(H2.on && !H2.held && o.k > 0.9 && H2.sq === 0 && b2.bd.formed.length === 0, 'let go while it brews: a storm cloud that lives on (k ' + (o.k || 0).toFixed(2) + ')');
 }
 
 // ---- let go before it is squeezed all the way: it swells back, lives on, then goes
@@ -220,6 +249,10 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
     run(bd, 4, 1);
     const b = body(sd, sd.freed[home] - 1);
     ok(b.s > 1.4 && b.r > 1.15 * a.r, 'water: the cloud swells, heavy (s ' + b.s.toFixed(2) + ', r ' + a.r.toFixed(0) + ' to ' + b.r.toFixed(0) + ')');
+    // (the owner on build 950: "where the water touches the clouds should be much more denser"): heavy as a storm's in
+    // two seconds, and drawn in toward where the water falls
+    ok(b.s >= 1.9, 'water: soaked as heavy as a storm cloud (s ' + b.s.toFixed(2) + ')');
+    ok(Math.hypot(b.x - X, b.z - Z) < Math.hypot(a.x - X, a.z - Z) - 5 || Math.hypot(a.x - X, a.z - Z) < 15, 'water: drawn in toward where it falls (' + Math.hypot(a.x - X, a.z - Z).toFixed(0) + ' to ' + Math.hypot(b.x - X, b.z - Z).toFixed(0) + ' m)');
   }
   {
     const { sd, bd } = make();
