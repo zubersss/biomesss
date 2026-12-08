@@ -309,9 +309,11 @@ fn airAmt(y : f32, dist : f32) -> f32 {
 // The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
 // the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
 // (the dust a storm's gusts raise: lit by the sun and the sky, and under a storm's own gloom (F.skyTop.w, engine.js
-// _stormGloom) a grey-brown, not sunlit: until build 981 it turned the gloom under a storm a pale sunlit brown)
+// _stormGloom) grey, not sunlit, its sand's colour mostly gone: until build 981 the full sun and the sand's own colour,
+// and the gloom under a storm was a pale sunlit brown. One dot product more for each haze colour.)
 fn airColor(view : vec3f) -> vec3f {
-  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
+  let sand = mix(F.pal[11].rgb, vec3f(dot(F.pal[11].rgb, vec3f(0.30, 0.59, 0.11))), 0.6 * F.skyTop.w);
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * sand;
   return mix(skyBase(-view), dust, F.air.x);
 }
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
