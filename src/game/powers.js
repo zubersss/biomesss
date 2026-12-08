@@ -340,7 +340,8 @@ const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mi
 // what stands 500 m off). deep: how deep the fog lies over the ground, a fifth of the bank's radius, between these
 // (m). felt: how much of a puff's damp, cold and rime the ground under a bank at its thickest gets (it too goes by
 // the square: a thin mist over the whole map does not put every fire out); feltNear: as much for a bank laid over a
-// small area (50 m across or so), easing to `felt` by 400 m (round 2: a Mist laid on a fire checks it).
+// small area (50 m round or so), easing to `felt` by 1200 m round; the bank over the whole map keeps `felt` (round 2: a
+// Mist laid on a fire checks it. The Mist at three quarters of its area lays a bank some 430 m round).
 export const BANK = { most: 2, quick: 0.5, first: 0.3, grow: 0.13, come: 0.8, tap: 0.75, rim: 0.35, rimMost: 250, rimSent: 100, front: 1.5, lead: 150,
   clears: 2, open: 2, shut: 0.15, dense: 0.066, denser: 0.154, deep: [15, 30], felt: 0.3, feltNear: 0.7 };
 // THE BEND (Space). A bend is a lane of space from where the player stood when it was cast (a) to where it is aimed
@@ -1200,12 +1201,12 @@ export class Powers {
     // for the simulation: a bank wets, cools and rimes the ground under it less than a puff does; a clearing takes
     // out what the banks have at its middle
     const W = this.wide; W.fill(0);
-    // (round 2: a bank laid over a small area, a fire's, is felt nearly as a puff is, up to feltNear, easing to `felt`
-    // by 400 m; the whole map's keeps `felt`. Until then every bank was felt at 0.3 at the most, so a full Mist laid
-    // over a grass fire hardly checked it: 171 to 252 m2 burning on the rig while it was held)
+    // (round 2: a bank laid over less than the whole map is felt more nearly as a puff is, up to feltNear, easing to
+    // `felt` by 1200 m round; the whole map's keeps `felt`. Until then every bank was felt at 0.3 at the most, so a full
+    // Mist laid over a grass fire hardly checked it: 171 to 252 m2 burning on the rig while it was held)
     for (let k = 0; k < BANK.most; k++) {
       const o = k * 4; if (!(B[o + 3] > 0)) continue;
-      const p = slot[k], felt = p && !p.whole ? BANK.felt + (BANK.feltNear - BANK.felt) * (1 - smoothstep(LIMIT, 400, B[o + 2])) : BANK.felt;
+      const p = slot[k], felt = p && !p.whole ? BANK.felt + (BANK.feltNear - BANK.felt) * (1 - smoothstep(LIMIT, 1200, B[o + 2])) : BANK.felt;
       W[o] = B[o]; W[o + 1] = B[o + 1]; W[o + 2] = B[o + 2]; W[o + 3] = felt * B[o + 3] * B[o + 3];
     }
     for (let k = 0; k < BANK.clears; k++) {

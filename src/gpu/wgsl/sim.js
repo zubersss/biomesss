@@ -1423,9 +1423,10 @@ fn groundCell(id : vec3u) -> u32 {
     // fog: everything it lies on is damp and cool, and fires gutter in it
     // (round 2: a full Mist over a grass fire hardly checked it, 171 to 252 m2 burning on the rig while it was held:
     // the damp came at 0.35 a second and the flames died at 1.2 a second, and a front needs some 1.5 s of damp before
-    // it fails to catch. Thick fog (a puff, or a bank laid over a small area: game/powers.js BANK.feltNear) now
-    // soaks at up to 0.9 and quenches at up to 2.5, so a full Mist checks a grass fire within two or three seconds;
-    // thin fog, as the whole map's bank is at most, is as it was)
+    // it fails to catch. Thick fog (a puff, or a bank laid over less than the whole map: game/powers.js BANK.feltNear) now
+    // soaks at up to 0.9 and quenches at up to 2.5: on the rig a Mist held on a grass fire (a bank 430 m round) stops
+    // its spread after about three seconds, 126 m2 burning at 3 s and still at 5 s, where it went on to 225 m2. Thin
+    // fog, as the whole map's bank is at most, is as it was)
     let thickFog = smoothstep(0.3, 0.65, fogHere);
     wet += (1.0 - wet) * fogHere * dt * mix(0.35, 0.9, thickFog);
     T = mix(T, min(T, Tamb - 3.0), fogHere * min(1.0, dt * 0.3));
