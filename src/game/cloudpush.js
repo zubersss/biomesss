@@ -26,12 +26,13 @@ export const STORM_CLOUD = { every: [2.5, 6], least: 0.5, sheet: [0.8, 2.5] };
 // out of them same for the rain ones"). A cloud the Water filled (gpu/cloudbodies.js WET: soaked past `wet[0]`, all
 // of it at `wet[1]`) or a storm cloud (charged past `charge[0]`, all of it at `charge[1]`) rains out of its base. Up to
 // `most` of them at once, the most loaded first (of those alike, the nearest the eye), each in a slot of Powers.storms
-// the storms leave free, as rain only (kind 1, strength `least`: no thundercloud is stood on it and the seeds round it
-// are not stacked), over `width` of the cloud's width (at least 60 m; the loaded clouds of a heap touching it rain
-// into the same slot, which widens to take them, up to `wide` m). Its call, `call[0]` .. `call[1]`, loads the air over
-// it (the sky's cloud field gathers, darkens and rains out there, as under a storm; the clouds' march draws a rain
-// shaft under it), and `fall` m of water a second at the fullest comes down besides. (Until build 950 a soaked cloud
-// only swelled and greyed, and a storm cloud only struck: no rain came out of either.)
+// the storms leave free, as rain only (kind 1, strength `least`: no thundercloud is stood on it, and the seeds round it
+// are stacked next to nothing: gpu/cloudseeds.js setStorms), over `width` of the cloud's width (at least 60 m; the
+// loaded clouds of a heap touching it rain into the same slot, which widens to take them, up to `wide` m). Its call,
+// `call[0]` .. `call[1]`, loads the air over it (the sky's cloud field gathers, darkens and rains out there, as under
+// a storm; the clouds' march draws a rain shaft under it), and `fall` m of water a second at the fullest comes down
+// besides. (Until build 950 a soaked cloud only swelled and greyed, and a storm cloud only struck: no rain came out
+// of either.)
 export const RAIN_CLOUD = { wet: [0.35, 0.8], charge: [0.5, 0.9], most: 3, least: 0.01, width: 0.8, wide: 400, call: [0.3, 0.9], fall: 0.0008, bolt: 0.75 };
 // The thunderhead's weather, by how dark and loaded it is (k 0..1, gpu/cloudbodies.js headAt: a storm from the first
 // seconds of the Gather, HEAD.dark). It rains from k `least`: its call `call[0]` + `call[1]` k, and `fall` k m of

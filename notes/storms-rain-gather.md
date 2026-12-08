@@ -117,13 +117,31 @@ far-wet.js).
 
 ## For the clouds' drawing (not changed here)
 
-- engine.js `stormy` puts the march's band to the whole volume when any storm slot has strength over 0: a rain-only
-  slot (kind 1, strength 0.01: the thunderhead's rain since 950, a rain cloud's now) should not.
+- engine.js `stormy` puts the march's band to the whole volume when any storm slot has strength over 0, a rain-only
+  slot too (kind 1, strength 0.01: the thunderhead's rain since 950, a rain cloud's now). The review keeps it so: a
+  slot's call grows the air box's cloud from 350 to 1500 m up (wgsl/sim.js, the call), which a shorter band would cut
+  off (see the review's fixes below).
 - cloudseeds.setStorms: skip slots of strength 0.02 and under (it stacks by strength, so 0.01 does next to nothing).
 - Powers.stormGreen for the green under a big soaked storm; the rain clouds' darkness is the bodies' own weight
   (d[f+4], up to 2) as before. In the rig (clouds=3) the thunderhead, weight 2, is drawn white, on 950 as now: the
   march's heavy slate does not reach it.
-- plants.js shoves plants round every bolt within 24 m: a flash inside a cloud (boltx top 0) should be skipped there
-  as painted.js now does.
+- plants.js shoved plants round every bolt within 24 m, a flash inside a cloud too: it skips those (boltx top 0) now,
+  as painted.js does (the review's fix, below).
 - Flashes inside a cloud make no thunder (Powers.thunder feeds the folk as strikes); a far rumble could be played for
   them in main.js.
+
+## The review's fixes (commit "Review fixes: ...")
+
+- A flash inside a cloud before the clouds are out (cloudpush hands the powers a null base then) stood on the ground
+  and lit the whole column: null > -1e6 holds in JS, so null passed for a number in Powers.cloudTop and _sheet. Both
+  take null as "not known" now; cloud-rain.test.mjs checks it and calls the powers' own cloudTop.
+- A storm's flash, for a player near the rim of a storm, could land outside it (a disc round the player, up to twice
+  the storm's radius from its middle); it is kept within 0.9 of the storm's radius.
+- streaks.js told a core from a glow by 1 m, so the giant's core (0.35 x 3.5 = 1.2 m) took the glow's 2.6-pixel floor
+  far off; 2 m now (a glow is 3.2 m at least).
+- plants.js: flashes inside a cloud no longer shove plants (see above).
+- Left as it is, and why: engine.js `stormy` still puts the march's band to the whole volume while a rain cloud
+  rains (some 60 to 80 s after the Water soaks one). A rain slot's call loads the air box with cloud as a storm's does,
+  and that cloud can stand high: a band cut short would clip it. The march's steps grow with the band's length only
+  for rays that cross more of it (at most N, as under any storm), so the cost is a storm's for that minute.
+
