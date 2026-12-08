@@ -197,7 +197,10 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
 { fresh(); const R = radiusOf(0.5, FIRE);
   P.aimIs.water = 0.5; press(FIRE, 0.5, 2600);
   { const f = fogs();
-    check('heat held on water: steam, puffs of fog just outside the heated area', hint === 'Heat: steam' && f.length >= 2 && f.every(q => Math.hypot(q.x - 500, q.z - 470) > R), { hint, f }); }
+    // (round 2 changed this, as the owner asked the powers' meetings made more natural: the steam rises off the heated
+    // water as a plume, where until then it was born just outside the heated area and crept outward along the ground)
+    const rise = Array.from(P.fogRise.slice(0, f.length));
+    check('heat held on water: steam, puffs of fog over the heated water, rising off it', hint === 'Heat: steam' && f.length >= 2 && f.every(q => Math.hypot(q.x - 500, q.z - 470) <= STEAM.at * R + 0.01) && rise.every(v => v > STEAM.rise0), { hint, f, rise }); }
   letGo(); idle(60);
   fresh(); P.aimIs.water = 0.5; press(FIRE, 0.5, 100); keep(1500, [1, 0], 0.3);
   check('weak or driven heat on water makes no steam', fogs().length === 0, fogs());

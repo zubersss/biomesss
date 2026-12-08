@@ -221,9 +221,13 @@ export const FIELD = { life: 30, tail: 3, most: 3, far: 0.6,
 // Which level the thumb asks for: not slid, Light; slid up (or level), the lighter two; slid down, the heavier two.
 export function fieldLevel(hasDir, dy, mag) { return !hasDir ? 1 : dy >= 0 ? (mag >= FIELD.far ? 0 : 1) : (mag >= FIELD.far ? 3 : 2); }
 // Steam: strong heat (`from` of the power or more) held on water (`water` m deep or more at the aim) boils fog off
-// it: a puff every `every` s just outside the heated area (inside it the heat burns mist off), drifting outward at
-// `drift` m/s, up to `thick` thick, lasting `life` s. Fog like any other: it hides, wets and chills.
-export const STEAM = { from: 0.5, water: 0.1, every: 0.7, drift: 1.5, thick: 0.75, life: 14 };
+// it: a puff every `every` s over the heated water (within `at` of its radius of the middle), born `rise0` m up and
+// rising at `rise` m/s, carried down wind as any fog, up to `thick` thick, lasting `life` s. The heat does not burn it
+// off. Fog like any other: it hides, and where it still touches the ground it wets and chills.
+// (Until round 2 the puffs were born just outside the heated area and crept outward along the ground at 1.5 m/s for
+// 14 s, as mist sinks: a few low banks spreading out, where boiling water throws up a white plume that rises and leans
+// with the wind.)
+export const STEAM = { from: 0.5, water: 0.1, every: 0.7, at: 0.4, rise0: 6, rise: 3, thick: 0.75, life: 9 };
 // FIRE'S SUB-ABILITIES. The owner: "for fire make it the regular heat but make it get 10x hotter, and fireball and
 // a fire out ability".
 // Ten times hotter is the simulation's doing: the ground the heat is held on may now reach 16 000 degrees, not
@@ -1063,8 +1067,9 @@ export class Powers {
   }
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
-  _puff(x, z, r, thick, life, vx, vz) {
-    this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: 0 });
+  // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
+  _puff(x, z, r, thick, life, vx, vz, steam = false) {
+    this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: steam ? STEAM.rise0 : 0, steam });
     if (this._fogs.length > FOG.most) this._fogs.shift();
   }
   // ---- mist over a wide area: a bank of fog. The one a cast feeds: the bank already lying over much the same area
@@ -1285,7 +1290,7 @@ export class Powers {
           }
         } else if (kind === 2) {
           if (b[o + 4] || b[o + 5]) { wx += b[o + 4] * 6 * at; wz += b[o + 5] * 6 * at; }   // the draft of a driven fire
-          if (s > 200) thin += 1.5 * over;                                                   // strong heat burns it off
+          if (s > 200 && !p.steam) thin += 1.5 * over;                                       // strong heat burns it off (not its own steam)
         } else if (kind === 4) {
           const mode = b[o + 7], up = b[o + 11];
           // a gather draws it in, from as far as it pulls, and faster the longer it has been held (6 to 15 m/s)
@@ -1329,6 +1334,7 @@ export class Powers {
       const grow = (0.4 * Math.max(0, p.d) + spread) * dt * pace, r1 = Math.min(FOG.widest, p.r + grow);
       if (r1 > p.r) { p.d *= (p.r / r1) ** 2; p.r = r1; }
       p.d -= dt * (thin * pace + (fast > 1 ? 0.05 * fast : 0) + 0.6 * t.rewind);
+      if (p.steam) lift += STEAM.rise;                                                     // (steam rises of itself)
       if (lift > 0) p.rise += lift * sdt; else p.rise = Math.max(0, p.rise - sdt);      // (it sinks back at 1 m/s)
       if (press > 0) p.rise = Math.max(0, p.rise - press * sdt);
       p.life -= dt * pace;
@@ -1752,8 +1758,8 @@ export class Powers {
           if (ch >= STEAM.from && on.water >= STEAM.water) {
             this.form = 'Heat: steam'; this._next -= dt;
             if (this._next <= 0) {
-              const a = rnd() * 6.2832, pr = Math.max(4, R * 0.5), d = R + 0.5 * pr + 1;
-              this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pr, STEAM.thick * ch, STEAM.life, Math.cos(a) * STEAM.drift, Math.sin(a) * STEAM.drift);
+              const a = rnd() * 6.2832, pr = Math.max(4, R * 0.5), d = rnd() * STEAM.at * R;
+              this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pr, STEAM.thick * ch, STEAM.life, 0, 0, true);
               this._next = STEAM.every; this._found('steam');
             }
           }
