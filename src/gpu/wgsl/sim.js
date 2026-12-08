@@ -1316,12 +1316,17 @@ fn groundCell(id : vec3u) -> u32 {
     // Now: downwind up to 6 times, against the wind a third at 22 m/s (fireWind); uphill 2^(5.7 x rise per metre),
     // x2 at 10 degrees and at most 8; downhill 2^(-2.9 x fall), never under a third.
     // The base went from 140 to 125 so that the calm spread stays about as it was.)
-    let wf = fireWind(dot(toMe, wnd.xy), u);
-    let dh = (h0 - hn) / cell;
-    // (clamped before the power, not after: a cell beside a cliff, tens of metres a cell, would raise 2 past what a
-    // float holds; 2^3 = 8, 2^-1.6 = 0.33)
-    let slopeF = exp2(clamp(select(2.9, 5.7, dh > 0.0) * dh, -1.6, 3.0));
-    heatIn += sn[i].w * 125.0 * wf * slopeF;
+    // (worked out only beside a burning neighbour: everywhere else it adds nought, and this loop runs for every cell
+    // of the window each step, so the phone skips it there. Review of round 2: unbranched, it cost every cell four
+    // fireWinds and four exp2s)
+    if (sn[i].w > 0.0) {
+      let wf = fireWind(dot(toMe, wnd.xy), u);
+      let dh = (h0 - hn) / cell;
+      // (clamped before the power, not after: a cell beside a cliff, tens of metres a cell, would raise 2 past what a
+      // float holds; 2^3 = 8, 2^-1.6 = 0.33)
+      let slopeF = exp2(clamp(select(2.9, 5.7, dh > 0.0) * dh, -1.6, 3.0));
+      heatIn += sn[i].w * 125.0 * wf * slopeF;
+    }
   }
   // (fuel and damp differ from spot to spot, so a front runs on ragged, not as a diamond with straight edges; and
   // beside a front the corners catch too. The spread of it was 0.6..1.4 until round 2: narrowed to 0.75..1.25 so
