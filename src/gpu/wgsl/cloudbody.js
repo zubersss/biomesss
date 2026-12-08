@@ -373,8 +373,11 @@ fn lumpAt(q : vec3f) -> vec2f {
   // follows the land's mean dents its base, it does not stand in it. A power pulling clouds down (heavier gravity, a
   // Slam, a Crush, a whirl's rope, the Gather: the clouds it moves) brings them down to FLOOR - FLOOR_PULLED.
   let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qk);
+  // (counted at the cell's bottom, half a layer under its middle: the layers there are 30 to 35 m apart and the march
+  // reads between them, so a cell held clear by its middle still showed cloud down to 63 m over the ground)
   let fl = ground + ${FLOOR}.0 - ${FLOOR_PULLED}.0 * pulled;
-  t *= smoothstep(fl - 10.0, fl + 10.0, y);
+  let flK = smoothstep(fl - 5.0, fl + 15.0, y - 0.5 * dz);
+  t *= flK;
   // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
@@ -454,7 +457,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (cloud under the floor, or carried under its heap's base (down a lee slope, by a power's wind), clears within
   // seconds, as sinking air warms and dries it: it faded over 40 to 70 s, a curtain reaching down to the ground)
   if (t < f) {
-    let under = max(1.0 - smoothstep(fl - 10.0, fl + 10.0, y), (1.0 - smoothstep(base - 25.0, base - 8.0, y)) * (1.0 - pulled));
+    let under = max(1.0 - flK, (1.0 - smoothstep(base - 25.0, base - 8.0, y)) * (1.0 - pulled));
     rate = max(rate, under * (1.0 - exp(-adt / 4.0)));
     // (and a turret the updraft over a fire has carried over its heap's top mixes with the dry air round it and is
     // gone within seconds: it lingered 40 to 70 s, a pole)
