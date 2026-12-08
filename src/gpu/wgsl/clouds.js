@@ -248,8 +248,14 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let n = hd.w;
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
-  let dyn = curD.z;
-  let k = clamp(max(max(max(R.shift.z, 1.0 / (n + 1.0)), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
+  // (cloud lit by a bolt: the new march outright, while the flash lights it and the frame after, which the history's
+  // own record of it (hd.z) catches. Until build 981 it took DYN_K of each new one, and the frame's alone: when the
+  // light jumped, the history held in the box of the nine samples round it was a copy of the last frame squared off on
+  // the half-size grid, and taken at a fifth it faded over several frames: big square blocks in the storm cloud the
+  // moment a flash lit it, every 0.8 to 3 s in a storm (the coordinator's gh-at11; the investigator "clouds", round 2:
+  // at the phone's pace they show one frame after a sheet flash, and are gone with the new march taken whole).)
+  let dyn = max(curD.z, hd.z);
+  let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn)), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
   o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
   o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
   return o;
@@ -468,17 +474,28 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     Lc *= mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
+  // (Until build 981: 9 times the light, falling to a third at 220 m, and a strobe of six square jumps of 45 % over
+  // the flash, falling off in a straight line. Against a storm's dark belly, whose own light is a tenth of that, it
+  // was thirty times over: the whole underside overhead white for most of a second (the investigator "clouds", round
+  // 2, at the phone's pace under a storm: 88, 82, 90 before a sheet flash, 213, 213, 220 two frames after it, 238 after
+  // a strike, still pale 20 frames later; the coordinator's sb-under). And each jump of the strobe was a new jump of
+  // the light the history had to follow: the blocks (see CLOUD_RESOLVE). Now 4 times, falling to a third at 160 m,
+  // dying away as the square of what is left of the flash, with a soft flicker of a quarter; and seen in a storm's
+  // belly from under it, less again (the cloud between the channel and the skin): the cloud glows round the bolt, it
+  // is not whited out. The bolt's own stroke (streaks.js) carries the flash.)
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
     for (var i = 0; i < 4; i++) {
       let bo = F.bolts[i];
       if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
-      let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
+      let fl = 1.0 - bo.w;
+      let flick = fl * fl * (0.75 + 0.25 * sin(bo.w * 40.0));
       let dxz = distance(p.xz, bo.xz);
       // (full from just under the layer's base: it grew over the 300 m above the strike while the base stood that
       // high; with the base 100 m up (70 until build 950) a storm's belly, 65 to 180 m over the strike, would get little of the flash)
-      Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
+      Lb += vec3f(0.75, 0.80, 1.0) * ${knob('boltgain', 4)} * flick * exp(-dxz / 160.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
+    Lb *= mix(1.0, 0.45, heavyK * (1.0 - up));
     Lc += Lb;
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
   }
