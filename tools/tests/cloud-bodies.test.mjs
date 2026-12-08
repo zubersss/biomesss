@@ -274,11 +274,15 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   ok(reachOf(F, 0) <= 10 + REACH.margin + 1, 'its reach is its own circle and a margin (' + reachOf((put(0, F_TIME, 0, 0, 10, 1), F), 0) + ' m)');
 }
 {
-  // heat under a cloud: it boils up, taller
+  // heat under a cloud: it boils up, taller and wider, its base barely lifted
+  // (until build 950 its base had to rise over 40 m (it rose 110 m, and narrowed to a spire): the owner on build 950
+  // asked for "a natural cumulus tower, not a straight column"; a heap the heat feeds keeps its flat base and swells
+  // up and out, see BOIL in cloudbodies.js)
   const { sd, bd } = make(), [cx, cz] = onCloud(sd, X, Z);
   put(0, F_HEAT, cx, cz, 60, 1); bd.step(1 / 30, F, 1);
-  const k = 0, h0 = bd.h0[k]; run(bd, 4, 1);
-  ok(bd.n >= 1 && bd.y[k] > 40 && body(sd, k).h > 1.4 * h0, 'heat under a cloud: it rises (' + bd.y[k].toFixed(0) + ' m) and boils up taller (' + h0.toFixed(0) + ' to ' + body(sd, k).h.toFixed(0) + ' m)');
+  const k = 0, h0 = bd.h0[k], r0 = body(sd, k).r; run(bd, 4, 1);
+  const b = body(sd, k);
+  ok(bd.n >= 1 && bd.y[k] > 5 && bd.y[k] < 60 && b.h > 1.4 * h0 && b.r > 1.05 * r0, 'heat under a cloud: its base lifts a little (' + bd.y[k].toFixed(0) + ' m), it boils up taller (' + h0.toFixed(0) + ' to ' + b.h.toFixed(0) + ' m) and wider (' + r0.toFixed(0) + ' to ' + b.r.toFixed(0) + ' m)');
 }
 {
   // flying through a cloud: shoved aside; fast and through its middle, split in two

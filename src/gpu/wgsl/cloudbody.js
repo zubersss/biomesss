@@ -184,13 +184,18 @@ const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
       // a heap is a cluster of domes over one flat base: a tall one in the middle and three lower shoulders round it
       // (placed and sized by the seed's own number), so its outline is lumpy; a deck the same thickness nearly to its
       // rim
-      var dome = sqrt(max(1.0 - d * d * 2.0, 0.0));
+      // (a heap taller than it is wide is a tower, a cumulus grown up (heat under it, cloudbodies.js BOIL): its sides
+      // fuller (a flatter curve to its dome) and its shoulders higher and drawn in, turrets round its crown, a
+      // cauliflower; until build 950 every heap had the same half-ellipsoid and low shoulders, and one boiled up by
+      // heat stood as a smooth spire)
+      let tower = clamp((s0.w / max(s0.z, 1.0) - 1.2) * 1.5, 0.0, 1.0) * (1.0 - s1.z);
+      var dome = sqrt(max(1.0 - pow(max(d * 1.4142, 1e-4), mix(2.0, 1.6, tower)), 0.0));
       for (var k = 0; k < 3; k++) {
         let an = s1.w * 6.2832 + f32(k) * 2.0944 + 0.6 * sin(s1.w * 17.0 + f32(k) * 3.1);
         let hk = fract(s1.w * 7.31 + f32(k) * 0.37);
-        let ck = vec2f(cos(an), sin(an)) * (0.42 + 0.12 * hk);
+        let ck = vec2f(cos(an), sin(an)) * (mix(0.42, 0.34, tower) + 0.12 * hk);
         let dk = length(d2 / max(s0.z, 1.0) + ck) / (0.5 + 0.12 * hk);
-        dome = max(dome, (0.5 + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
+        dome = max(dome, (mix(0.5, 0.68, tower) + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
       }
       // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
       // between them)
@@ -408,7 +413,11 @@ fn lumpAt(q : vec3f) -> vec2f {
   }
   let old = textureLoad(tV, cell, 0);
   let lifted = lightAt(p).x;
-  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
+  // (the hot ground's updraft lifts cloud only inside its heap, up to its top: the heap grows taller through its seed
+  // (cloudbodies.js BOIL). It lifted cloud past the top with nothing to stop it, at up to 26 m/s while the sand stayed
+  // hot, a tube as wide as the fire: the owner on build 950, "not a direct line going up")
+  let upK = 1.0 - smoothstep(top - 40.0, top + 60.0, y);
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) * upK + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
     - (gr.x - 1.0) * 3.0 * inMap + wh.z + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   let hl = length(horiz);
   if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
@@ -421,7 +430,9 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (no cell takes its cloud from more than two cells off in one round: winds, a whirl and hurried time over each
   // other could add up to hundreds of metres, and cloud read from that far tears the body into specks)
   mv *= min(1.0, 2.0 * VOL_CELL / max(length(mv), 1e-3));
-  let bw = volW(y - rise * TS * back * baseDt(), y0);
+  // (and none from more than two layers over or under it: a power's updraft under hurried time carried cloud up or
+  // down past the heaps' tops and bases in one round, a pole or a curtain)
+  let bw = volW(y - clamp(rise * TS * back * baseDt(), -2.0 * dz, 2.0 * dz), y0);
   let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
   var f = a0.r * 2.0;
   // a cell come in at the rim of the box (or after Reset, or at the start) takes what the weather wants at once;
@@ -443,6 +454,10 @@ fn lumpAt(q : vec3f) -> vec2f {
   if (t < f) {
     let under = max(1.0 - smoothstep(fl - 10.0, fl + 10.0, y), (1.0 - smoothstep(base - 25.0, base - 8.0, y)) * (1.0 - pulled));
     rate = max(rate, under * (1.0 - exp(-adt / 4.0)));
+    // (and a turret the updraft over a fire has carried over its heap's top mixes with the dry air round it and is
+    // gone within seconds: it lingered 40 to 70 s, a pole)
+    let over = smoothstep(top + 20.0, top + 60.0, y) * smoothstep(0.5, 3.0, wnd.w * inMap);
+    rate = max(rate, over * (1.0 - exp(-adt / 6.0)));
   }
   f += (t - f) * rate;
   // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
@@ -483,7 +498,10 @@ fn lumpAt(q : vec3f) -> vec2f {
   // which the ground's warming and drying read too), so it is not counted twice)
   let fL = f;
   let cb = min(1.6 * c.y, 1.5);
-  f = max(f, select(cb, max(cb - t - 0.3, 0.0), y < CP.b.y));
+  // (above the base no higher than a little over the heap standing there: the box's steam over boiling water lifts
+  // itself 1.1 to 1.7 km in 64 m cells, a pole a cell or two wide over the lake (the owner on build 950, "not a direct
+  // line going up"); now it joins the cloud over it, or stands as a low puff where there is none)
+  f = max(f, select(cb, max(cb - t - 0.3, 0.0) * (1.0 - smoothstep(top + 20.0, top + 120.0, y)), y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
