@@ -38,14 +38,25 @@ export const REACH = { margin: 30, least: 40 };
 // full weight (darkest) at `heavy` clouds. Kept small: at 430 m wide and 800 m tall (until build 903) one stood over
 // the whole near sky, which went white; at 560 m wide and 420 m tall (a first try, never published) it still filled the sky
 // from the ground, and a few clouds in it were too few to darken it. Now a dozen clouds make a dark tower some 250 m
-// across. Once it has `least` clouds and the Gather has had nothing new for `idle`
-// seconds, or once it has `full` clouds, or once it has been held `wait` seconds, whatever still comes (the clouds of a
-// wide ring went on streaming in for half a minute and more: it never became a ball while the owner held on), the
-// Gather held on squeezes it (over `squeeze` seconds)
+// across.
+// A STORM FIRST (the owner on build 950: "the clouds I gather should first make a storm cloud since im gathering them
+// before becoming a waterball holding it is what makes it"): what the Gather brings together brews as a storm cloud,
+// dark, raining out of its base and throwing lightning (game/cloudpush.js), whatever it holds: its storminess comes
+// with the seconds it is held, full in `dark` s (or with what it holds: full at half a cloud over `heavy`), and it
+// stands so for at least `brew` s. Only then does holding on make the ball: once it has `least` clouds and the
+// Gather has had nothing new for `idle` seconds, or once it has `full` clouds, or once it has been held `wait`
+// seconds, whatever still comes (the clouds of a wide ring went on streaming in for half a minute and more: it never
+// became a ball while the owner held on), the Gather held on squeezes it (over `squeeze` seconds)
 // into a dark ball a third as wide; squeezed all the way it is a ball of water, handed to the game (`formed`, which
 // game/cloudpush.js hands the powers: game/waterball.js): held at the aim, sent flying, or let go back into clouds
-// (expand). (Until build 905 it dropped by itself and burst on the land.) Let go before then it swells back.
-export const HEAD = { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 1, idle: 1.2, full: 12, wait: 5, squeeze: 3 };
+// (expand). (Until build 905 it dropped by itself and burst on the land.) Let go before then it swells back, and
+// lives on as the storm cloud it was. A tower now, taller than it is wide, up to `h[2]` m.
+// (Until build 950: { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 1, idle: 1.2, full: 12, wait: 5,
+// squeeze: 3 }, no `dark` nor `brew`: it was squeezed as soon as nothing new had come for 1.2 s, a ball within about
+// 4 s, and a gather of fewer than four clouds was never dark enough to rain or strike.)
+export const HEAD = { r: [80, 18, 180], h: [150, 30, 420], heavy: 3, dark: 2.5, least: 1, idle: 1.2, full: 12, brew: 5, wait: 11, squeeze: 3.5 };
+// How stormy the thunderhead is, 0..1 (dark, raining, striking): by the seconds it has been held, or by what it holds.
+const headK = H => Math.max(clamp((H.n - 0.5) / HEAD.heavy, 0, 1), ss(0, HEAD.dark, H.age || 0));
 // A ball of water let go turns back into clouds (the owner: "expand back into clouds"): `most` at most, each as much
 // water as its share, flung out from where it was at `speed` m/s.
 export const EXPAND = { most: 8, speed: 42 };
@@ -64,8 +75,13 @@ export const PUFF = { speed: 22, every: 1.0, size: 0.32, least: 32, loss: 0.02, 
 // (heavy: dark grey through; it flashes and rains: game/cloudpush.js).
 export const CHARGE = { take: 4, keep: 90 };
 // Water poured into clouds swells them, grey and heavy (full in `take` s; kept `keep` s after); ice freezes them into
-// flat still sheets (full in `take` s; kept `keep` s after); each lets go over `fade` s.
-export const WET = { take: 3, keep: 60, fade: 20 }, ICE = { take: 2.5, keep: 60, fade: 20 };
+// flat still sheets (full in `take` s; kept `keep` s after); each lets go over `fade` s. Water draws them gently
+// together toward where it falls besides (at `draw[0]` of their distance a second, at most `draw[1]` m/s), so they
+// bunch into one denser, darker heap there, and a soaked one rains and flashes (game/cloudpush.js RAIN_CLOUD): the
+// owner on build 950, "where the water touches the clouds should be much more denser and interactive though but only
+// at the places I initiate with" (its reach stays its own circle and a margin, REACH). (take 3 and no draw until
+// build 950: a cloud swelled a quarter wider and half as heavy again, grey, and never rained.)
+export const WET = { take: 1.5, keep: 60, fade: 20, draw: [0.3, 8] }, ICE = { take: 2.5, keep: 60, fade: 20 };
 // The player's own body flying through a cloud (F_BODY; the owner on build 946: the clouds should react "through
 // touch"). On build 950 the owner: "they dont keep a consistent shape whenever im flying around them they change shape
 // by themselves not the natural changing of clouds keep that always this just changes rapidly like a glitch". Until
@@ -89,6 +105,12 @@ export const FLYER = { below: 20, above: 25, most: 40, side: 0.35, drag: 0.15, b
 // taller than `top` m unless it was already, growing over `grow` s (tau) and settling back over `fall` s once the heat
 // is gone.
 export const BOIL = { lift: 20, most: 0.7, wide: 0.3, tall: 1.1, top: 560, grow: 3, fall: 20 };
+// The Gather (gravity) reaches a little past its ring (the owner on build 950: "unless its something powerful like
+// gravity then some clouds a little bit further away can also be pulled in not the whole map just a little bit"):
+// `share` of the ring's radius and `plus` m more, at most `most` m more (a ring of 100 m reaches 165 m, one of 300 m
+// 415 m, the widest, 480 m, 640 m), pulling there at `pull` of its pull, less and less out to that edge. (Until
+// build 950 it took the clouds inside its ring and no others; the black hole reaches further, as it did.)
+export const GATHER_OUT = { share: 0.25, plus: 40, most: 200, pull: 0.45 };
 // How long a body left alone coasts (s to a third of its speed), how long it then stands before it thins out (s),
 // how long the thinning takes (s), and how long the cloud volume goes on following fast after the last motion (s).
 const COAST = 2.2, STAND = 75, THIN = 9, QUICK = 3;
@@ -118,7 +140,7 @@ export function reachOf(F, o) {
   const kind = F[o], r = F[o + 3], k = F[o + 4], own = Math.max(r + REACH.margin, REACH.least);
   if (kind === F_STREAM) return Math.max(1.2 * r, REACH.least);
   if (kind === F_WHIRL) return clamp(1.4 * r + REACH.margin, REACH.least, 900);
-  if (kind === F_GATHER) return Math.max(r, 60);      // (its ring: game/powers.js SKY_GATHER)
+  if (kind === F_GATHER) { const ring = Math.max(r, 60); return ring + Math.min(GATHER_OUT.share * ring + GATHER_OUT.plus, GATHER_OUT.most); }      // (its ring, game/powers.js SKY_GATHER, and a little more)
   if (kind === F_HOLE) return 300 + 1100 * k;
   if (kind === F_BURST) return Math.max(1.3 * r + REACH.margin, REACH.least);
   if (kind === F_CHARGE) return clamp(r + REACH.margin, 80, 1800);
@@ -280,8 +302,9 @@ export class CloudBodies {
             if (rope > 0) { yT -= 60 * rope; yw += rope; tallT = Math.max(tallT, rope); }
           }
         } else if (kind === F_GATHER) {
-          // the Gather: in to its point, and down; what arrives is the thunderhead's
-          const g = 1 - ss(0.75, 1, dist / (rc + 0.5 * r0));
+          // the Gather: in to its point, and down; what arrives is the thunderhead's (in full inside its ring, a little
+          // past it at GATHER_OUT.pull and less, out to its reach)
+          const ring = Math.max(r, 60), g = Math.max(1 - ss(0.75, 1, dist / (ring + 0.5 * r0)), GATHER_OUT.pull * (1 - ss(ring, rc + 0.5 * r0, dist)));
           if (g > 0) {
             const V = Math.min(dist * 1.5, 20 + 50 * kk + 30 * F[o + 7]);
             tx -= nx * V * g; tz -= nz * V * g; w += g; yT -= 28 * kk * g; yw += g;
@@ -306,9 +329,13 @@ export class CloudBodies {
           const g = 1 - ss(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) { const V = Math.min(dist * 0.3, 8 * kk); tx -= nx * V * g; tz -= nz * V * g; w += g; chg = Math.max(chg, Math.min(kk, 1) * g); }
         } else if (kind === F_WET || kind === F_COLD) {
-          // water poured in: it swells; ice: it freezes still (no pull, a brake)
+          // water poured in: it swells, and is drawn gently in toward where the water falls (WET.draw); ice: it freezes
+          // still (no pull, a brake)
           const g = 1 - ss(0.6, 1, dist / (rc + 0.5 * r0));
-          if (g > 0) { if (kind === F_WET) wt = Math.max(wt, Math.min(kk, 1) * g); else { ic = Math.max(ic, Math.min(kk, 1) * g); w += g; } }
+          if (g > 0) {
+            if (kind === F_WET) { wt = Math.max(wt, Math.min(kk, 1) * g); const V = Math.min(dist * WET.draw[0], WET.draw[1] * Math.min(kk, 1)); tx -= nx * V * g; tz -= nz * V * g; w += g; }
+            else { ic = Math.max(ic, Math.min(kk, 1) * g); w += g; }
+          }
         } else if (kind === F_TIME) {
           // bent time: the cloud's own clock (stopped, slowed, hurried); rewound, it goes back to its place
           const g = 1 - ss(0.6, 1, dist / (rc + 0.5 * r0)), m = Math.round(F[o + 7]);
@@ -417,13 +444,14 @@ export class CloudBodies {
         || (c > 0 && this.chT[k] > CHARGE.keep) || (we > 0 && this.wetT[k] > WET.keep) || (iceK > 0 && this.iceT[k] > ICE.keep);
       if (mv) any = true;
       // (charged: wider, far taller, and heavy, which the march shades dark grey through; swollen with water: wider,
-      // grey and heavy; frozen: a wide flat sheet, thin and pale)
+      // taller and twice as heavy, dark as a storm's (0.25, 0.3, 0.55 of r, h, s until build 950: a pale grey that never
+      // read as a rain cloud); frozen: a wide flat sheet, thin and pale)
       d[f] = x; d[f + 1] = z;
       // (boiled up by heat: wider AND taller, a cauliflower tower on its own base (BOIL; the seed map draws a heap
       // taller than it is wide with fuller sides and turrets round its crown))
-      d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + BOIL.wide * bo) * (1 + 0.2 * c + 0.25 * we + 0.35 * iceK);
-      d[f + 3] = Math.min(this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we) * (1 - 0.6 * iceK) * (1 + BOIL.tall * bo), Math.max(this.h0[k] * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we), BOIL.top));
-      d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 0.55 * we) * (1 - 0.35 * iceK)) * ss(0, 0.2, keep); d[f + 5] = this.b0[k] + y;
+      d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + BOIL.wide * bo) * (1 + 0.2 * c + 0.3 * we + 0.35 * iceK);
+      d[f + 3] = Math.min(this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.45 * we) * (1 - 0.6 * iceK) * (1 + BOIL.tall * bo), Math.max(this.h0[k] * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.45 * we), BOIL.top));
+      d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 1.0 * we) * (1 - 0.35 * iceK)) * ss(0, 0.2, keep); d[f + 5] = this.b0[k] + y;
       d[f + 6] = this.fl0[k] + (0.9 - this.fl0[k]) * iceK;
       // (the volume follows fast round it, and as far as it will coast in a moment: HOT; the floor comes down there only
       // round a cloud a power pulls down, or holds under its own level)
@@ -529,11 +557,12 @@ export class CloudBodies {
       if (this.out[k] > 0) { this.out[k] += dt / 14; if (this.out[k] >= 1) { this._remove(k); return; } }
     } else {
       this.out[k] = 0; H.idle += dt; H.age = (H.age || 0) + dt;
-      if (H.n >= HEAD.least && (H.idle > HEAD.idle || H.n >= HEAD.full || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
+      // (a storm first, for `brew` s at least: then the hold squeezes it)
+      if (H.n >= HEAD.least && ((H.age > HEAD.brew && (H.idle > HEAD.idle || H.n >= HEAD.full)) || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
     }
     this.fw[k] = H.held ? 1 : 0;
     const n = H.n, keep = 1 - ss(0, 1, this.out[k]), sq = H.sq;
-    const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = clamp((n - 2) / HEAD.heavy, 0, 1);
+    const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = headK(H);
     // (squeezed: narrower, and as tall as it is wide, a ball; heavier, darker; it hangs at the height of the cloud's
     // middle, where it was squeezed to)
     const r = rN * (1 - 0.66 * sq), h = hN + (1.7 * r - hN) * sq;
@@ -575,7 +604,7 @@ export class CloudBodies {
     if (!H.on) { out.on = false; out.k = 0; return out; }
     out.on = true; out.x = mod(H.x + sd.drift[0], SEED_PERIOD); out.z = mod(H.z + sd.drift[1], SEED_PERIOD);
     out.r = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 2]; out.h = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 3];
-    out.k = clamp((H.n - 2) / HEAD.heavy, 0, 1) * (1 - ss(0, 1, this.out[H.k])); out.n = H.n; out.held = H.held; out.left = H.left; out.T = H.T;
+    out.k = headK(H) * (1 - ss(0, 1, this.out[H.k])); out.n = H.n; out.held = H.held; out.left = H.left; out.T = H.T;
     out.sq = H.sq; out.base = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 5];
     return out;
   }

@@ -50,6 +50,8 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     let b = boltAt(bi);
     if (b.w <= 0.0 || b.w >= 1.0) { return o; }
     let X0 = F.boltx[bi * 3u];
+    // (a flash inside a cloud, game/powers.js SHEET, has no channel: its top is 0; the clouds' march lights it)
+    if (X0.y < 0.5) { return o; }
     let size = max(X0.x, 1.0); let seed = X0.w * 0.173 + f32(bi) * 0.031;
     if (F.boltx[bi * 3u + 1u].w < 0.5) {
       // the old look (as before build 937): a jagged line from a cloud straight down to where it strikes, there at
@@ -159,6 +161,17 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }
     else { width = 1.6; col = hue * 0.9 * linked; }
     }
+  }
+  // (a bolt far off is no thinner than 0.9 pixel for its core and branches and 2.6 for its glow, half widths, dimmed
+  // by the square root of how much wider that is than it is: the owner on build 950 ("actually lighting coming out of
+  // them"), when a storm a kilometre or two off drew its 0.35 m core at a fifth of a pixel, and its glow at under two,
+  // so its bolts were near enough unseen. Until build 950 they kept their metres whatever the distance. No more
+  // corners nor fragments to speak of: the same two strips, a pixel or two wider far off. A core is 0.35 m times the
+  // bolt's size, the giant's 1.2 m; a glow 3.2 m times it at least: 2 m tells them apart)
+  if (ii < 48u) {
+    let pxW = distance(F.cam.xyz, p) * F.misc.w; let w0 = width;
+    width = max(w0, select(2.6, 0.9, w0 < 2.0) * pxW);
+    col *= sqrt(w0 / max(width, 1e-4));
   }
   let toEye = normalize(F.cam.xyz - p);
   let across = normalize(cross(tang, toEye));

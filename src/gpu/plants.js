@@ -585,7 +585,8 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     shove += d / max(dl, 0.5) * exp(-at * at / 40.0) * rg.w * select(0.6, 1.0, at < 0.0);
   }
   for (var i = 0; i < 4; i++) {
-    let bo = F.bolts[i]; if (bo.w <= 0.0) { continue; }
+    // (not a flash inside a cloud, game/powers.js SHEET: its top is 0, and nothing comes down)
+    let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
     let d = base - bo.xz; let dl = length(d);
     shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * 0.8;
   }
