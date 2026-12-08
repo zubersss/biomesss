@@ -910,6 +910,8 @@ export class Engine {
     sd.step(scene.dt || 1 / 30, dr[0], dr[1]);
     // (the clouds the powers push about: stepped here, on the CPU; nothing when no force acts and none is out)
     const bd = sd.bodies; sd.baseM = this.cloudBaseM; bd.driftV = this._driftV;
+    // (the flyer's height over the layer's base: the flyer moves only a cloud it is in, at its height: FLYER)
+    bd.flyY = scene.player ? scene.player.y - (this.groundMean + this.cloudBaseM) : NaN;
     bd.step((scene.dt || 1 / 30) * Math.min(scene.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
@@ -950,6 +952,8 @@ export class Engine {
     this.cloudBaseHere = base + sd.liftHere;
     cp[38] = under;
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);     // (the bodies: how many the seed map looks at; + a half while the body follows fast)
+    // (and where it follows fast: round the bodies that moved, CloudBodies.hot)
+    for (let k = 0; k < 2; k++) { const o = k * 4; cp[52 + o] = bd.hot[o]; cp[53 + o] = bd.hot[o + 1]; cp[54 + o] = bd.hot[o + 2]; cp[55 + o] = bd.hot[o + 3] > 0 ? 1 : 0; }
     cp[34] = base + nb[0] - 60;                 // (the lowest base near the window, and)
     cp[35] = base + nb[1] * LUMP_HIGH + 60;     // (the top of the tallest heap there with its lumps: the body works no lumps out below and above them)
     // the storms' thunderclouds (CB in wgsl/cloudbody.js): each of the Storm power's (not the whole map's, nor the

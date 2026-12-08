@@ -2,7 +2,7 @@
 // the Gather's thunderhead; nothing at all when no force acts.   node tools/tests/cloud-bodies.test.mjs
 const root = process.env.CLOUD_ROOT || new URL('../../', import.meta.url).pathname;
 const { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD, SEED_CELL, FREE_MAX } = await import(root + 'src/gpu/cloudseeds.js');
-const { CloudBodies, FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT, F_HEAT, F_BODY, REACH, HEAD, reachOf } = await import(root + 'src/gpu/cloudbodies.js');
+const { CloudBodies, FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT, F_HEAT, F_BODY, REACH, HEAD, FLYER, reachOf } = await import(root + 'src/gpu/cloudbodies.js');
 
 let fails = 0;
 const ok = (c, m) => { if (!c) { fails++; console.log('FAIL: ' + m); } };
@@ -282,14 +282,59 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
 }
 {
   // flying through a cloud: shoved aside; fast and through its middle, split in two
+  // (gently since build 950, the owner: "they dont keep a consistent shape whenever im flying around them": at 12 m/s
+  // it was shoved over 3 m in a second at over 5 m/s; now at a third of the flying speed, see FLYER)
   const { sd, bd } = make(), [cx, cz] = onCloud(sd, X, Z);
   put(0, F_BODY, cx - 20, cz + 15, 30, 0.3, 1, 0, 12); bd.step(1 / 30, F, 1); run(bd, 1, 1);
   const k = 0, side = body(sd, k).z - cz;
-  ok(bd.n === 1 && side < -3 && Math.hypot(bd.vx[k], bd.vz[k]) > 5, 'flown through slowly, off its middle (the flyer on its +z side): it is shoved aside, away from the line of flight (' + side.toFixed(1) + ' m)');
+  ok(bd.n === 1 && side < -1.2 && Math.hypot(bd.vx[k], bd.vz[k]) > 2, 'flown through slowly, off its middle (the flyer on its +z side): it is shoved aside, away from the line of flight (' + side.toFixed(1) + ' m)');
   const b2 = make(), [ex, ez] = onCloud(b2.sd, X, Z);
   put(0, F_BODY, ex - 10, ez, 30, 1, 1, 0, 40); b2.bd.step(1 / 30, F, 1); run(b2.bd, 2.5, 1);
   let halves = 0; for (let j = 0; j < b2.bd.n; j++) if (b2.bd.home[j] < 0 && !b2.bd.isP[j]) halves++;
   ok(halves >= 1, 'flown straight through at 40 m/s: it splits in two (' + halves + ' torn off)');
+  let puffs = 0; for (let j = 0; j < b2.bd.n; j++) puffs += b2.bd.isP[j];
+  ok(puffs === 0 && halves <= 1, 'the flyer sheds no puffs, and splits a cloud once (' + puffs + ' puffs, ' + halves + ' halves)');
+}
+{
+  // the owner on build 950: "they dont keep a consistent shape whenever im flying around them they change shape by
+  // themselves". The flyer moves only a cloud it is IN: at its height, inside its width there; never one it flies
+  // over or under; and never faster than FLYER.most counts.
+  const seedNear = (sd, x, z) => { let best = 1e9, q0 = -1; for (let q = 0; q < SEED_COUNT; q++) { const o = q * SEED_FLOATS; if (sd.data[o + 4] < 0.3) continue; const d = Math.hypot(sd.data[o] - x, sd.data[o + 1] - z); if (d < best) { best = d; q0 = q; } } return q0 * SEED_FLOATS; };
+  const pass = (y, sp, off = 0) => {
+    const m = make(), o = seedNear(m.sd, X, Z), cx = m.sd.data[o], cz = m.sd.data[o + 1];
+    m.bd.flyY = y(m.sd.data[o + 5], m.sd.data[o + 3]);
+    let x = cx - 500, n = 0, fast = 0;
+    for (let t = 0; t < 1000 / sp + 6; t += 1 / 30) {
+      const on = x < cx + 500; if (on) { put(0, F_BODY, x, cz + off, 30, Math.min(sp / 40, 1), 1, 0, sp); x += sp / 30; }
+      m.bd.step(1 / 30, F, on ? 1 : 0); n = Math.max(n, m.bd.n);
+      for (let j = 0; j < m.bd.n; j++) fast = Math.max(fast, Math.hypot(m.bd.vx[j], m.bd.vz[j]));
+    }
+    let puffs = 0; for (let j = 0; j < m.bd.n; j++) puffs += m.bd.isP[j];
+    return { n, fast, puffs, bd: m.bd, sd: m.sd, o };
+  };
+  const over = pass((b, h) => b + h + 60, 40), under = pass((b, h) => b - 40, 40), mid = pass((b, h) => b + 0.5 * h, 40);
+  ok(over.n === 0, 'flown 60 m over its top at 40 m/s: the cloud is not touched (' + over.n + ' bodies)');
+  ok(under.n === 0, 'flown 40 m under its base at 40 m/s: the cloud is not touched (' + under.n + ' bodies)');
+  const most = FLYER.side * FLYER.most + FLYER.push + 1;
+  ok(mid.n >= 1 && mid.fast <= most && mid.puffs === 0, 'flown through it at its height at 40 m/s: it is moved, no faster than ' + most + ' m/s (' + mid.fast.toFixed(1) + '), no puffs (' + mid.puffs + ')');
+  const fast = pass((b, h) => b + 0.5 * h, 250);
+  ok(fast.fast <= most && fast.puffs === 0, 'fast flight (250 m/s) through it: counted as ' + FLYER.most + ' m/s at most (' + fast.fast.toFixed(1) + ' m/s), no puffs');
+  // (and once the flyer has gone, a cloud only the flyer moved drifts back to the cell it left and is the grid's own
+  // cloud again: it does not stand and thin out, leaving its cell empty for minutes)
+  const g2 = pass((b, h) => b + 0.5 * h, 12, 50), before = g2.bd.n;
+  run(g2.bd, 90, 0, 1 / 10);
+  ok(before >= 1 && g2.bd.n === 0 && !(g2.sd.burn[g2.o / SEED_FLOATS] > 0) && g2.sd.data[g2.o + 4] >= 0.3, 'nudged by the flyer and left: back on the grid within 90 s, its cell not emptied (' + before + ' to ' + g2.bd.n + ' bodies)');
+}
+{
+  // the volume follows fast only round the bodies that move (HOT), not over the whole sky (the investigator "stable"
+  // on build 950: one moving cloud set every cloud of the 6 km box relaxing to its seed's shape in 0.6 s)
+  const { sd, bd } = make(), [cx, cz] = onCloud(sd, X, Z);
+  put(0, F_STREAM, cx - 40, cz, 60, 0.55, 1, 0); run(bd, 1, 1);
+  const c = bd.hot, live = [0, 1].filter(i => c[i * 4 + 3] > 0), inC = (x, z) => live.some(i => Math.hypot(x - c[i * 4], z - c[i * 4 + 1]) < c[i * 4 + 2]);
+  ok(bd.quick > 0 && live.length >= 1 && inC(cx, cz), 'a stream on a cloud: the volume follows fast round it');
+  ok(!inC(cx + 2500, cz) && !inC(cx, cz + 2500), 'and not 2.5 km off (' + live.map(i => c[i * 4 + 2].toFixed(0)).join(', ') + ' m round)');
+  run(bd, 30, 0, 1 / 10);
+  ok(bd.quick === 0 && bd.hot[3] === 0 && bd.hot[7] === 0, 'at rest: nowhere');
 }
 {
   // fast forward over a cloud: it races on ahead of the sky's drift; stopped, it stands still over the land

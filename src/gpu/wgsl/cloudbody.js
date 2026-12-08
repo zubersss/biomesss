@@ -30,8 +30,10 @@ import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 //      how far the volume's floor lies under the clouds' ground, m)
 //   cb[k]: the storms' thunderclouds (CB, cbInside, cbCloud): the storm's middle x, z (window m), its radius (m; 0: none), how
 //      tall its tower stands now (m over the layer's base)
+//   qk[k]: where the body follows the seed map fast while the powers move clouds about (gpu/cloudbodies.js HOT): a
+//      circle's middle x, z (the drifting frame, m, as the seeds'), its radius (m), 1 while it holds (0: none)
 export const VOL_N = 128, VOL_L = 32, VOL_CELL = 48, VOL_SPAN = VOL_N * VOL_CELL, VOL_H = 1600, VOL_UNDER = 120;
-export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 52, CUTS = 2;
+export const SEEDMAP_N = 256, OD_MAX = 8, CP_FLOATS = 60, CUTS = 2;
 // How far from the black hole the clouds are wound in and swallowed, m (the engine's mark of it is as wide). It was
 // 2400 m of winding and a burn 1600 m wide: the whole near sky dragged round and emptied (the owner, 2026-12-06:
 // "the clouds get pulled all over the sky by the gravity one"). Cloud beyond this is not touched.
@@ -139,7 +141,7 @@ fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.45, 
 `;
 
 const CP_STRUCT = /* wgsl */`
-struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3> }
+struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3>, qk : array<vec4f, 2> }
 `;
 
 // The seed map, worked out afresh over 4 frames from the seeds (9 round each texel), a quarter of it each frame.
@@ -404,8 +406,20 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
-  // within a second: real cloud is where a pushed cloud is, and gone from where it was)
-  rate = max(rate, step(0.25, fract(CP.cutK[1].w)) * (1.0 - exp(-adt / 0.6)));
+  // within a second: real cloud is where a pushed cloud is, and gone from where it was. Only round the clouds that
+  // move (CP.qk, HOT): until build 950 it was everywhere in the box, and a power on one cloud, or the flyer touching
+  // one, set every cloud in view relaxing to its seed's smooth shape: "they change shape by themselves")
+  if (fract(CP.cutK[1].w) > 0.25) {
+    let sq = p + CP.a.zw;
+    var qk = 0.0;
+    for (var i = 0; i < 2; i++) {
+      let hc = CP.qk[i];
+      if (hc.w <= 0.0) { continue; }
+      let dq = vec2f(wrapC(sq.x - hc.x, SP), wrapC(sq.y - hc.y, SP));
+      qk = max(qk, 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq)));
+    }
+    rate = max(rate, qk * (1.0 - exp(-adt / 0.6)));
+  }
   f += (t - f) * rate;
   // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
   let sh = CP.d.zw;
