@@ -563,7 +563,10 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   // above or from afar, is lit as fair cloud is, the sun's colour on it (until build 950 a soaked deck's top was as
   // dark slate as its base))
   let heavy = smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, v.a * OD_MAX);
-  var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
+  // (and toward the sun only a little deeper: 4 until build 950, which left even its sunlit flank a twentieth of the
+  // sun, charcoal on the sun's side too; at 2 that flank takes the sun's own colour over its dark depths, "give them
+  // that hues from the sun")
+  var odS = v.b * OD_MAX + 2.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
   var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
   let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
   // (the Sword's cuts: a clean slit along each, while it lives)
@@ -612,7 +615,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
         let pm = (*r).o + (*r).d * tm;
         let vm = volAt(pm);
         let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm) * smoothstep(0.4, 2.5, vm.a * OD_MAX);
-        let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+        let om = vec2f(vm.b * OD_MAX + 2.0 * hm, vm.a * OD_MAX + 6.0 * hm);
         var gm = carved(fm, om.y, n, tm, nearEye).x;
         if (cut) { gm *= lanes(pm.xz); }
         if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
@@ -668,7 +671,7 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
   heavyK = heavy;
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 4.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
   heavyK = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -778,7 +781,7 @@ fn cbMarch(r : ptr<function, Ray>, k : Cb, tIn : f32, jit : f32, maxd : f32) {
         let hs = (ps.y - R.vol2.z) / k.H;
         own = cbCloud(cbInside(ps.xz - k.c, hs, k.H, k.Rt, k.wd), cbBump(k, ps, tt * (*r).pix, hs)) * 0.05 * k.Rt;
       }
-      let odS = min((min(side, up / sy) * 0.5 + own) * sL, OD_MAX) + 2.5 * heavy;
+      let odS = min((min(side, up / sy) * 0.5 + own) * sL, OD_MAX) + 1.5 * heavy;      // (2.5 until build 950: see bandStep)
       let odK = min(up * sL, OD_MAX) + 6.0 * heavy;
       skyOpen = 0.85 * (1.0 - smoothstep(0.0, 0.25, si + 0.28 * bump));
       heavyK = heavy;
