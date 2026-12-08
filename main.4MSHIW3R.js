@@ -3209,6 +3209,9 @@ var PULSE_SLOTS = [1, 2, 3, 4, 5, 6, 7];
 var STRIKE_S = 0.2;
 var BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, rise: 2, share: 0.45, most: 8 };
 var PLAIN = { life: 0.3, top: 140 };
+var CLOUD_BOLT = { into: 130, most: 700 };
+var SHEET = { life: 0.45, flash: 0.3, every: [1, 3], near: 1200 };
+var STORM_GREEN = { fill: 6, keep: 120, big: [150, 600] };
 var GIANT = { under: 5, size: 3.5, top: 320, life: 0.6, heat: 16, burn: 3, hold: 0.9, ring: 144, push: 3, shake: 420, flash: 2.2, roll: 12, hit: 12 };
 var VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
 var ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
@@ -3369,6 +3372,7 @@ var Powers = class {
     this._storms = [];
     this._held = null;
     this._aside = null;
+    this.stormGreen = new Float32Array(4);
     this.falls = new Float32Array(STORM_SLOTS);
     this._fallAge = 0;
     this.skyWind = null;
@@ -3803,7 +3807,9 @@ var Powers = class {
   // costs a third of a metre, 20 m off nearly six).
   // how: none for a plain bolt (the old look, PLAIN); GIANT_HOW for the giant one (the old look, GIANT); QUIET for one
   // of a volley (the new look, BOLT; no ring of force: two dozen of them would take every slot of the brushes)
-  _strike(x, z, power, look = 6, lit = 1, how = null) {
+  // top: how high over where it strikes it comes from (m; none: its look's own, PLAIN.top for a plain one); a bolt out
+  // of a cloud gives its own (see CLOUD_BOLT)
+  _strike(x, z, power, look = 6, lit = 1, how = null, top = null) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -3858,7 +3864,7 @@ var Powers = class {
       nu: quiet,
       life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life,
       size: giant ? GIANT.size : 1,
-      top: quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top,
+      top: top > 0 ? top : quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top,
       n: 0,
       s: [0, 0, 0, 0, 0, 0, 0, 0],
       seed: Math.floor(rnd() * 997)
@@ -3870,6 +3876,25 @@ var Powers = class {
     this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : void 0, hit: giant ? GIANT.hit : void 0 });
     for (const p of this._fogs) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);
+  }
+  // How high over the land at (x, z) a bolt out of the cloud there starts (see CLOUD_BOLT): `into` m over the clouds'
+  // base there (base: that base, window y, when the caller knows it; else the clouds' own, cloudBaseAt), at least
+  // PLAIN.top m; PLAIN.top where the clouds are not known (tests; the first frames, before the clouds are out: null,
+  // which is not a number to compare, since null > -1e6 holds in JS).
+  cloudTop(x, z, base = null) {
+    const b = base ?? (this.cloudBaseAt ? this.cloudBaseAt(x, z) : null);
+    if (b == null || !(b > -1e6)) return PLAIN.top;
+    return clamp(b - this._height(x, z) + CLOUD_BOLT.into, PLAIN.top, CLOUD_BOLT.most);
+  }
+  // A flash inside the cloud over (x, z) (see SHEET): a bolt with no channel (top 0: wgsl/streaks.js draws none, the
+  // land is not lit under it), standing 60 m under the clouds' base there, so that the clouds' march, which lights
+  // them from every bolt from its foot up to the layer's base, lights only the cloud.
+  _sheet(x, z, power, lit = 1) {
+    const g = this._height(x, z), cb = this.cloudBaseAt ? this.cloudBaseAt(x, z) : null, y = cb != null && cb > -1e6 ? Math.max(g, cb - 60) : g + PLAIN.top - 60;
+    const bt = { x, y, z, age: 0, nu: false, life: SHEET.life, size: 1, top: 0, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
+    this._bolts.push(bt);
+    if (this._bolts.length > BOLT.most) this._bolts.shift();
+    this.flash = Math.max(this.flash, SHEET.flash * (0.4 + 0.6 * power) * lit);
   }
   // A bolt's branches find the tallest things round where it struck (see BOLT): up to two, apart from each other,
   // each struck too (a strike that hurts what stands there, and heat while a brush is free: two dozen bolts of a
@@ -4087,7 +4112,7 @@ var Powers = class {
       }
       const px = st.whole ? player2.x : st.x, pz = st.whole ? player2.z : st.z, size = st.whole ? R_MAX : Math.max(st.r, 1);
       const tm = this.timeAt(px, pz), pace = tm.scale;
-      let wear = 0, feed = 0, wx = 0, wz = 0;
+      let wear = 0, feed = 0, wx = 0, wz = 0, soak = 0;
       for (let k = 0; k < 8; k++) {
         const o2 = k * 12, kind = b[o2 + 3], s = b[o2 + 6];
         if (!kind || s <= 0) continue;
@@ -4112,8 +4137,10 @@ var Powers = class {
             else if (last < -0.05) feed += s * -last * over;
           } else if (md > 1.5) feed += Math.min(1.6, 0.05 * s) * over;
           else if (md > 0.5) wear += Math.min(10, 1.6 * s) * over;
-        } else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) feed += 2 * Math.min(1, last) * over;
-        else if (kind === 5 && still && r >= 12) wear += 3 * Math.min(1, md) * over;
+        } else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) {
+          feed += 2 * Math.min(1, last) * over;
+          soak += Math.min(1, last) * over;
+        } else if (kind === 5 && still && r >= 12) wear += 3 * Math.min(1, md) * over;
       }
       if (hole.on && hyp2(hole.x - px, hole.z - pz) < 1600 + size) wear += 15 * hole.pull * Math.min(1, (1600 / size) ** 2);
       const sky = this.skyWind ? this.skyWind() : this.windAt(px, pz, this._w), ax = (sky && sky[0] || 0) + wx, az = (sky && sky[1] || 0) + wz;
@@ -4133,6 +4160,7 @@ var Powers = class {
         }
       }
       st.age += dt * pace;
+      st.soak = soak > 0 ? Math.min(1, (st.soak || 0) + dt * Math.max(pace, 0) * Math.min(soak, 1) / STORM_GREEN.fill) : (st.soak || 0) * Math.exp(-dt * Math.abs(pace) / STORM_GREEN.keep);
       st.next -= dt * pace;
       if (st.next <= 0) {
         const pw = 0.4 + 0.6 * st.s, a = rnd() * 6.2832, q = Math.sqrt(rnd());
@@ -4148,8 +4176,23 @@ var Powers = class {
           bz = st.z + Math.sin(a) * d;
         }
         const lit = st.held ? 1 : 1 - smoothstep(300, 2500, hyp2(bx - player2.x, bz - player2.z));
-        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit);
+        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit, null, this.cloudTop(bx, bz));
         st.next = st.held ? 2.4 - 2 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
+      }
+      st.sheet = (st.sheet ?? rnd() * SHEET.every[0]) - dt * pace;
+      if (st.sheet <= 0) {
+        const a = rnd() * 6.2832, q = Math.sqrt(rnd()), under = st.whole || hyp2(player2.x - st.x, player2.z - st.z) < st.r;
+        const d = under ? q * Math.min(st.whole ? SHEET.near : st.r, SHEET.near) : q * st.r * 0.9, cx = under ? player2.x : st.x, cz = under ? player2.z : st.z;
+        let sx = cx + Math.cos(a) * d, sz = cz + Math.sin(a) * d;
+        if (!st.whole) {
+          const ox = sx - st.x, oz = sz - st.z, ol = hyp2(ox, oz), m = 0.9 * st.r;
+          if (ol > m) {
+            sx = st.x + ox * m / ol;
+            sz = st.z + oz * m / ol;
+          }
+        }
+        if ((st.held || st.s >= 0.12) && sx > 8 && sz > 8 && sx < mapSize - 8 && sz < mapSize - 8) this._sheet(sx, sz, 0.4 + 0.6 * st.s, 1 - smoothstep(600, 4e3, hyp2(sx - player2.x, sz - player2.z)));
+        st.sheet = (SHEET.every[0] + (SHEET.every[1] - SHEET.every[0]) * (1 - st.s)) * (0.4 + 1.2 * rnd());
       }
       st.t += dt * pace;
       const wl = hyp2(ax, az), ux = wl > 0.3 ? ax / wl : 1, uz = wl > 0.3 ? az / wl : 0;
@@ -4172,6 +4215,17 @@ var Powers = class {
     }
     const o = this.storms;
     o.fill(0);
+    const G5 = this.stormGreen;
+    G5[3] = 0;
+    for (const st of L3) {
+      const gk = (st.soak || 0) * st.s * (st.whole ? 1 : smoothstep(STORM_GREEN.big[0], STORM_GREEN.big[1], st.r));
+      if (gk > G5[3]) {
+        G5[0] = st.whole ? player2.x : st.x;
+        G5[1] = st.whole ? player2.z : st.z;
+        G5[2] = st.r;
+        G5[3] = gk;
+      }
+    }
     for (let k = 0; k < L3.length; k++) {
       const st = L3[k], j = k * STORM_FLOATS;
       o[j] = st.x;
@@ -8845,6 +8899,7 @@ var MARK_TAU = 240;
 var REGION_T = 900;
 var REGION_L = 4;
 var BREAK_T = 1200;
+var SOAK = { more: 0.12, wide: 0.25, most: 0.8, tall: 1.2, top: 480, heavy: 0.6, low: 5, tau: 240, edge: 250 };
 var ROUND = 128;
 var clamp3 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ss2 = (a, b, x) => {
@@ -8870,12 +8925,13 @@ var CloudSeeds = class {
     this.freed = new Int16Array(SEED_COUNT);
     this.touched = [];
     this.bodies = null;
-    this.baseM = 70;
+    this.baseM = 100;
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS2);
     this.drift = [0, 0];
     this.clock = place.clock0 || 0;
     this.burn = new Float32Array(SEED_COUNT);
     this.gather = new Float32Array(SEED_COUNT);
+    this.wet = new Float32Array(SEED_COUNT);
     this.marked = 0;
     this._at = new Float32Array(SEED_COUNT);
     this._next = 0;
@@ -8999,7 +9055,7 @@ var CloudSeeds = class {
     const cx = (i + 0.5) * C2, cz = (j + 0.5) * C2, reg = this.region(cx, cz, 0), kreg = this.region(cx, cz, 1);
     let cov = clamp3((P.cover === void 0 ? 0.1 : P.cover) + env.cloudiness * (P.coverK || 0.8) + (reg - 0.5) * this.swing, 0, 1.2);
     let kind = clamp3((P.type === void 0 ? 0.5 : P.type) + 0.45 * env.squall + (kreg - 0.5) * 0.8, 0, 1);
-    let storm = 0, px = 0, pz = 0;
+    let storm = 0, wetNow = 0, px = 0, pz = 0;
     const st = this.storms;
     for (let k = 0; k < STORM_MAX; k++) {
       const s2 = st[k * STORM_FLOATS2 + 3];
@@ -9007,7 +9063,12 @@ var CloudSeeds = class {
       let dx = st[k * STORM_FLOATS2] - this.drift[0] - cx, dz = st[k * STORM_FLOATS2 + 1] - this.drift[1] - cz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      const R = Math.max(st[k * STORM_FLOATS2 + 2], 1), f = s2 * (1 - ss2(0.45, 1.25, Math.hypot(dx, dz) / R));
+      const R = Math.max(st[k * STORM_FLOATS2 + 2], 1);
+      if (st[k * STORM_FLOATS2 + 4] > 0) {
+        wetNow = Math.max(wetNow, s2 * (1 - ss2(R, R + SOAK.edge, Math.hypot(dx, dz))));
+        continue;
+      }
+      const f = s2 * (1 - ss2(0.45, 1.25, Math.hypot(dx, dz) / R));
       if (f > storm) {
         storm = f;
         const pull = 0.3 * f / Math.max(Math.hypot(dx, dz), C2);
@@ -9015,6 +9076,11 @@ var CloudSeeds = class {
         pz = dz * pull;
       }
     }
+    const dtm = this.clock - this._at[q];
+    this._at[q] = this.clock;
+    let wet = Math.max(this.wet[q] * Math.exp(-dtm / SOAK.tau), wetNow);
+    if (wet < 0.01) wet = 0;
+    this.wet[q] = wet;
     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
     const pick3 = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
     const build = ss2(0.35, 0.85, kind);
@@ -9022,7 +9088,7 @@ var CloudSeeds = class {
     const mass = Math.max(ss2(-70, 70, edge), Math.min(1, storm * 2));
     const deck = ss2(-0.12, 0.12, this.deckShare[0] + this.deckShare[1] * (cov - 0.7) - 0.5 * build - pick3) * (1 - ss2(0.5, 0.9, storm)) * mass;
     const towers = ss2(0.55, 1, kind);
-    const on = Math.max(ss2(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass)), Math.min(1, storm * 2));
+    const on = Math.max(ss2(rank - 0.07, rank + 0.07, Math.min(this.least + this.fill * cov, this.heapMax) * (this.openShare + (1 - this.openShare) * mass) + SOAK.more * wet), Math.min(1, storm * 2));
     jx += (0.5 - jx) * 0.6 * deck;
     jz += (0.5 - jz) * 0.6 * deck;
     const sort = seedHash(i, j, gen, 14) < this.puffs ? this.small : this.big;
@@ -9040,10 +9106,12 @@ var CloudSeeds = class {
     }
     r = Math.min(r, C2 * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
     h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss2(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
+    if (wet > 0) {
+      r = Math.max(r, Math.min(r * (1 + SOAK.wide * wet), C2 * SOAK.most));
+      h = Math.max(h, Math.min(h * (1 + SOAK.tall * wet), SOAK.top));
+    }
     r = r + (C2 * 0.95 - r) * Math.min(1, storm * 1.3);
     h = h + (820 - h) * Math.min(1, storm * 1.2);
-    const dtm = this.clock - this._at[q];
-    this._at[q] = this.clock;
     let b = this.burn[q], g = this.gather[q];
     if (b > 0 || g > 0) {
       const keep = Math.exp(-dtm / MARK_TAU), lose = dtm / (4 * MARK_TAU);
@@ -9061,7 +9129,7 @@ var CloudSeeds = class {
       h = Math.max(h, 260 + 420 * g);
       r = Math.max(r, C2 * (0.75 + 0.4 * g));
     }
-    s *= 1 + storm;
+    s *= (1 + storm) * (1 + SOAK.heavy * wet);
     d[o] = (i + clamp3(jx + px / C2, 0.02, 0.98)) * C2;
     d[o + 1] = (j + clamp3(jz + pz / C2, 0.02, 0.98)) * C2;
     d[o + 2] = r;
@@ -9074,7 +9142,7 @@ var CloudSeeds = class {
       d[o + 4] *= 1 - ss2(this.follow[1] + 20, this.follow[1] + 170, over) * (1 - Math.min(1, storm * 2));
     }
     const upper = Math.max(deck, seedHash(i, j, gen, 12) < this.highShare ? 1 : 0) * (1 - Math.min(1, storm * 2));
-    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 10 * storm + 12 * (lump - 0.5) + lift;
+    d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 5 * storm - SOAK.low * wet + 12 * (lump - 0.5) + lift;
     d[o + 6] = deck;
     d[o + 7] = lump;
     if (this.freed[q]) d[o + 4] = 0;
@@ -9175,9 +9243,15 @@ var CloudSeeds = class {
     if (list) {
       for (let k = 0; k < STORM_MAX && (k + 1) * LIST_FLOATS <= list.length; k++) {
         const o = k * LIST_FLOATS, s = list[o + 3], r = list[o + 2];
-        if (!(s > 0)) continue;
+        if (!(s > 0.02)) continue;
         st[k * STORM_FLOATS2] = list[o];
         st[k * STORM_FLOATS2 + 1] = list[o + 1];
+        if (list[o + 11] > 0) {
+          st[k * STORM_FLOATS2 + 2] = r >= 5e4 ? 1e5 : r;
+          st[k * STORM_FLOATS2 + 3] = Math.min(s, 1);
+          st[k * STORM_FLOATS2 + 4] = 1;
+          continue;
+        }
         st[k * STORM_FLOATS2 + 2] = r >= 5e4 ? 1e5 : 1e3 + 1.6 * r;
         st[k * STORM_FLOATS2 + 3] = s * (0.5 + 0.5 * ss2(4, 300, r));
       }
@@ -9236,6 +9310,7 @@ var CloudSeeds = class {
     this.freed.fill(0);
     this.burn.fill(0);
     this.gather.fill(0);
+    this.wet.fill(0);
     this.marked = 0;
     this.storms.fill(0);
     this.all();
@@ -9260,17 +9335,23 @@ var F_CUT = 12;
 var F_HEAT = 13;
 var F_BODY = 14;
 var REACH2 = { margin: 30, least: 40 };
-var HEAD = { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 1, idle: 1.2, full: 12, wait: 5, squeeze: 3 };
+var HEAD = { r: [80, 18, 180], h: [150, 30, 420], heavy: 3, dark: 2.5, least: 1, idle: 1.2, full: 12, brew: 5, wait: 11, squeeze: 3.5 };
+var headK = (H) => Math.max(clamp4((H.n - 0.5) / HEAD.heavy, 0, 1), ss3(0, HEAD.dark, H.age || 0));
 var EXPAND = { most: 8, speed: 42 };
 var TEAR = { least: 80, every: 1.1, push: 22 };
 var PUFF = { speed: 22, every: 1, size: 0.32, least: 32, loss: 0.02, drag: 0.45, life: 6, most: 14, room: 10, thin: 2.5 };
 var CHARGE = { take: 4, keep: 90 };
-var WET = { take: 3, keep: 60, fade: 20 };
+var WET = { take: 1.5, keep: 60, fade: 20, draw: [0.3, 8] };
 var ICE2 = { take: 2.5, keep: 60, fade: 20 };
+var FLYER = { below: 20, above: 25, most: 40, side: 0.35, drag: 0.15, big: 125, least: 0.4, split: 22, push: 8 };
+var BOIL = { lift: 20, most: 0.7, wide: 0.3, tall: 1.1, top: 560, grow: 3, fall: 20 };
+var GATHER_OUT = { share: 0.25, plus: 40, most: 200, pull: 0.45 };
 var COAST = 2.2;
 var STAND = 75;
 var THIN = 9;
 var QUICK = 3;
+var HOT2 = { margin: 150, ahead: 3, most: 5e3 };
+var GLIDE = { tau: 15, home: 6 };
 var clamp4 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ss3 = (a, b, x) => {
   const t = clamp4((x - a) / (b - a), 0, 1);
@@ -9282,7 +9363,10 @@ function reachOf(F, o) {
   const kind = F[o], r = F[o + 3], k = F[o + 4], own = Math.max(r + REACH2.margin, REACH2.least);
   if (kind === F_STREAM) return Math.max(1.2 * r, REACH2.least);
   if (kind === F_WHIRL) return clamp4(1.4 * r + REACH2.margin, REACH2.least, 900);
-  if (kind === F_GATHER) return Math.max(r, 60);
+  if (kind === F_GATHER) {
+    const ring = Math.max(r, 60);
+    return ring + Math.min(GATHER_OUT.share * ring + GATHER_OUT.plus, GATHER_OUT.most);
+  }
   if (kind === F_HOLE) return 300 + 1100 * k;
   if (kind === F_BURST) return Math.max(1.3 * r + REACH2.margin, REACH2.least);
   if (kind === F_CHARGE) return clamp4(r + REACH2.margin, 80, 1800);
@@ -9292,6 +9376,12 @@ function reachOf(F, o) {
   return own;
 }
 var streamLen = (k, r) => Math.min(250 + 550 * Math.min(k, 1), 3 * r + 60);
+function flyReach(y, b, h, r, rc, k) {
+  if (!(y === y)) return rc + k * r;
+  const u = (y - b) / Math.max(h, 1);
+  if (y < b - FLYER.below || y > b + h + FLYER.above) return 0;
+  return rc + k * r * Math.sqrt(Math.max(0, 1 - Math.min(Math.max(u, 0), 1) ** 2));
+}
 var CloudBodies = class {
   constructor(seeds) {
     this.seeds = seeds;
@@ -9309,6 +9399,7 @@ var CloudBodies = class {
     this.rest = f();
     this.out = f();
     this.tall = f();
+    this.boil = f();
     this.fw = f();
     this.shed = f();
     this.ch = f();
@@ -9319,6 +9410,10 @@ var CloudBodies = class {
     this.ice = f();
     this.iceT = f();
     this.fl0 = f();
+    this.onlyF = new Uint8Array(N3);
+    this.splitF = new Uint8Array(N3);
+    this.hot = new Float32Array(8);
+    this.hotP = new Float32Array(2);
     this.life = f();
     this.shedT = f();
     this.isP = new Uint8Array(N3);
@@ -9327,6 +9422,7 @@ var CloudBodies = class {
     this.fed = 0;
     this.quick = 0;
     this.driftV = null;
+    this.flyY = NaN;
     this.moved = false;
     this.head = { on: false, k: -1, n: 0, x: 0, z: 0, held: false, left: 0, T: 0, took: 0, idle: 0, sq: 0 };
     this._fx = new Float32Array(FORCE_MAX);
@@ -9341,6 +9437,8 @@ var CloudBodies = class {
     sd.nFree = 0;
     this.quick = 0;
     this.moved = true;
+    this.hot.fill(0);
+    this.hotP.fill(0);
     const H = this.head;
     H.on = false;
     H.k = -1;
@@ -9366,6 +9464,7 @@ var CloudBodies = class {
     this.vz[k] = 0;
     this.y[k] = 0;
     this.tall[k] = 0;
+    this.boil[k] = 0;
     this.fw[k] = 0;
     this.shed[k] = 0;
     this.ch[k] = 0;
@@ -9379,6 +9478,8 @@ var CloudBodies = class {
     this.life[k] = 0;
     this.shedT[k] = 0;
     this.isP[k] = 0;
+    this.onlyF[k] = 0;
+    this.splitF[k] = 0;
     this.r0[k] = d[o + 2];
     this.h0[k] = d[o + 3];
     this.s0[k] = Math.min(d[o + 4], 1);
@@ -9403,8 +9504,9 @@ var CloudBodies = class {
   }
   // A body goes: the cell it left stands empty for some minutes (as a burnt one does), then the weather's own cloud
   // grows there. The last body takes its slot.
-  _remove(k) {
-    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head;
+  _remove(k, heat = true) {
+    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
+    if (heat) this._heat(d[f0], d[f0 + 1], d[f0 + 2] + HOT2.margin, this.y[k] < -2);
     if (q >= 0) {
       sd.freed[q] = 0;
       sd.emptied(q);
@@ -9425,6 +9527,7 @@ var CloudBodies = class {
       this.vz[k] = this.vz[last];
       this.y[k] = this.y[last];
       this.tall[k] = this.tall[last];
+      this.boil[k] = this.boil[last];
       this.fw[k] = this.fw[last];
       this.shed[k] = this.shed[last];
       this.ch[k] = this.ch[last];
@@ -9438,6 +9541,8 @@ var CloudBodies = class {
       this.life[k] = this.life[last];
       this.shedT[k] = this.shedT[last];
       this.isP[k] = this.isP[last];
+      this.onlyF[k] = this.onlyF[last];
+      this.splitF[k] = this.splitF[last];
       this.r0[k] = this.r0[last];
       this.h0[k] = this.h0[last];
       this.s0[k] = this.s0[last];
@@ -9457,8 +9562,9 @@ var CloudBodies = class {
   step(dt, F, nF) {
     const sd = this.seeds, d = sd.data, G5 = SEED_GRID, C2 = SEED_CELL, H = this.head;
     this.moved = false;
+    this._cool(Math.abs(dt));
     if (!nF && !this.n) {
-      this.quick = 0;
+      this.quick = this._hotLeft();
       return;
     }
     if (dt > 0.1) dt = 0.1;
@@ -9478,7 +9584,11 @@ var CloudBodies = class {
         if (sd.freed[q] || d[s + 4] < 0.3) continue;
         const bx = wrap2(d[s] - fx2), bz = wrap2(d[s + 1] - fz);
         const t = L3 > 0 ? clamp4(bx * F[o + 5] + bz * F[o + 6], 0, L3) : 0;
-        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < rc + 0.5 * d[s + 2]) this.wake(q);
+        const reach = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
+        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach) {
+          const k = this.wake(q);
+          if (k >= 0) this.onlyF[k] = kind === F_BODY ? 1 : 0;
+        }
       }
     }
     if (gather >= 0) {
@@ -9494,13 +9604,13 @@ var CloudBodies = class {
       H.held = false;
       H.T = H.left = clamp4(25 + 3 * H.n, 30, 110);
     }
-    let any = false;
+    let any = false, glide = false;
     this._puffs = 0;
     for (let k = 0; k < this.n; k++) this._puffs += this.isP[k];
     for (let k = this.n - 1; k >= 0; k--) {
       if (k === H.k) continue;
       const f = (SEED_COUNT + k) * SEED_FLOATS, r0 = this.r0[k];
-      let x = d[f], z = d[f + 1], vx = this.vx[k], vz = this.vz[k], tx = 0, tz = 0, w = 0, yT = 0, yw = 0, tallT = 0, eat = 0, gone = false, chg = 0, tearG = 0, tux = 0, tuz = 0, wt = 0, ic = 0, tf = 1, back = false, cut = false, cux = 0, cuz = 0;
+      let x = d[f], z = d[f + 1], vx = this.vx[k], vz = this.vz[k], tx = 0, tz = 0, w = 0, wB = 0, yT = 0, yw = 0, tallT = 0, boilT = 0, eat = 0, gone = false, chg = 0, tearG = 0, tux = 0, tuz = 0, wt = 0, ic = 0, tf = 1, back = false, cut = false, cutB = false, cux = 0, cuz = 0;
       for (let i = 0; i < nF; i++) {
         const o = i * FORCE_FLOATS, kind = F[o], r = F[o + 3], kk = F[o + 4], rc = this._rc[i];
         const bx = wrap2(x - this._fx[i]), bz = wrap2(z - this._fz[i]), dist = Math.hypot(bx, bz), nx = dist > 1 ? bx / dist : 1, nz = dist > 1 ? bz / dist : 0;
@@ -9533,7 +9643,7 @@ var CloudBodies = class {
             }
           }
         } else if (kind === F_GATHER) {
-          const g = 1 - ss3(0.75, 1, dist / (rc + 0.5 * r0));
+          const ring = Math.max(r, 60), g = Math.max(1 - ss3(0.75, 1, dist / (ring + 0.5 * r0)), GATHER_OUT.pull * (1 - ss3(ring, rc + 0.5 * r0, dist)));
           if (g > 0) {
             const V = Math.min(dist * 1.5, 20 + 50 * kk + 30 * F[o + 7]);
             tx -= nx * V * g;
@@ -9580,8 +9690,13 @@ var CloudBodies = class {
         } else if (kind === F_WET || kind === F_COLD) {
           const g = 1 - ss3(0.6, 1, dist / (rc + 0.5 * r0));
           if (g > 0) {
-            if (kind === F_WET) wt = Math.max(wt, Math.min(kk, 1) * g);
-            else {
+            if (kind === F_WET) {
+              wt = Math.max(wt, Math.min(kk, 1) * g);
+              const V = Math.min(dist * WET.draw[0], WET.draw[1] * Math.min(kk, 1));
+              tx -= nx * V * g;
+              tz -= nz * V * g;
+              w += g;
+            } else {
               ic = Math.max(ic, Math.min(kk, 1) * g);
               w += g;
             }
@@ -9617,20 +9732,23 @@ var CloudBodies = class {
             tx -= nx * 6 * kk * g;
             tz -= nz * 6 * kk * g;
             w += 0.5 * g;
-            yT += 110 * kk * g;
+            yT += BOIL.lift * kk * g;
             yw += g;
-            tallT = Math.max(tallT, 0.7 * kk * g);
+            boilT = Math.max(boilT, BOIL.most * kk * g);
           }
         } else if (kind === F_BODY) {
           const ux = F[o + 5], uz = F[o + 6], sp = F[o + 7], along = bx * ux + bz * uz, sx = bx - ux * along, sz = bz - uz * along, sd2 = Math.hypot(sx, sz);
-          const g = 1 - ss3(0.4, 1, dist / (rc + 0.6 * r0));
+          const ins = flyReach(this.flyY, d[f + 5], d[f + 3], r0, rc, 0.6);
+          const g = ins > 0 ? 1 - ss3(0.4, 1, dist / ins) : 0;
           if (g > 0) {
-            const px = sd2 > 1 ? sx / sd2 : -uz, pz = sd2 > 1 ? sz / sd2 : ux, V = 0.6 * sp;
-            tx += (px * V + ux * 0.3 * sp) * g;
-            tz += (pz * V + uz * 0.3 * sp) * g;
+            const sc = Math.min(sp, FLYER.most) * clamp4(FLYER.big / Math.max(r0, 1), FLYER.least, 1);
+            const px = sd2 > 1 ? sx / sd2 : -uz, pz = sd2 > 1 ? sz / sd2 : ux, V = FLYER.side * sc;
+            tx += (px * V + ux * FLYER.drag * sc) * g;
+            tz += (pz * V + uz * FLYER.drag * sc) * g;
             w += g;
-            if (sp > 22 && dist < 0.5 * r0) {
-              cut = true;
+            wB += g;
+            if (sp > FLYER.split && dist < 0.5 * ins) {
+              cutB = true;
               cux = ux;
               cuz = uz;
             }
@@ -9660,6 +9778,7 @@ var CloudBodies = class {
         continue;
       }
       this.fw[k] = Math.min(w, 1);
+      if (w - wB > 0.01 || yw > 0 || chg > 0 || wt > 0 || ic > 0 || tf !== 1) this.onlyF[k] = 0;
       const dk = dt * tf;
       if (wt > 0) {
         this.wet[k] = Math.min(1, this.wet[k] + dk * wt / WET.take);
@@ -9683,15 +9802,19 @@ var CloudBodies = class {
         if (this.chT[k] > CHARGE.keep) this.ch[k] = Math.max(0, this.ch[k] - dk / 20);
       }
       this.torn[k] += dk;
-      if ((tearG > 0.45 && this.torn[k] > TEAR.every || cut && this.torn[k] > 2) && this.r0[k] > TEAR.least && this.out[k] <= 0 && this._tear(k, cut ? cux : tux, cut ? cuz : tuz)) {
+      const flySplit = cutB && !cut && !this.splitF[k];
+      if (flySplit) cut = true;
+      if ((tearG > 0.45 && this.torn[k] > TEAR.every || cut && this.torn[k] > 2) && this.r0[k] > TEAR.least && this.out[k] <= 0 && this._tear(k, cut ? cux : tux, cut ? cuz : tuz, flySplit ? FLYER.push : TEAR.push)) {
         vx = this.vx[k];
         vz = this.vz[k];
         x = d[f];
         z = d[f + 1];
         any = true;
+        this.onlyF[k] = 0;
+        if (flySplit) this.splitF[k] = this.splitF[this.n - 1] = 1;
       }
       this.shedT[k] += dk;
-      if (w > 0 && !this.isP[k] && this._puffs < PUFF.most && this.shedT[k] > PUFF.every && vx * vx + vz * vz > PUFF.speed * PUFF.speed && this.n < FREE_MAX - PUFF.room && this.out[k] <= 0) {
+      if (w - wB > 0.01 && !this.isP[k] && this._puffs < PUFF.most && this.shedT[k] > PUFF.every && vx * vx + vz * vz > PUFF.speed * PUFF.speed && this.n < FREE_MAX - PUFF.room && this.out[k] <= 0) {
         this._puff(k);
         any = true;
       }
@@ -9718,6 +9841,24 @@ var CloudBodies = class {
       }
       x = mod2(x + vx * dk, SEED_PERIOD);
       z = mod2(z + vz * dk, SEED_PERIOD);
+      if (this.onlyF[k] && w <= 0 && this.home[k] >= 0 && this.out[k] <= 0 && vx * vx + vz * vz < 2.5) {
+        const q = this.home[k] * SEED_FLOATS, ex = wrap2(d[q] - x), ez = wrap2(d[q + 1] - z);
+        if (ex * ex + ez * ez < GLIDE.home * GLIDE.home) {
+          this.vx[k] = vx;
+          this.vz[k] = vz;
+          d[f] = x;
+          d[f + 1] = z;
+          this._homeQuiet(k);
+          continue;
+        }
+        const a = 1 - Math.exp(-Math.abs(dk) / GLIDE.tau);
+        x = mod2(x + ex * a, SEED_PERIOD);
+        z = mod2(z + ez * a, SEED_PERIOD);
+        glide = true;
+        this.r0[k] += (d[q + 2] - this.r0[k]) * a;
+        this.h0[k] += (d[q + 3] - this.h0[k]) * a;
+        this.b0[k] += (d[q + 5] - this.b0[k]) * a;
+      }
       if (tf !== 1 && this.driftV) {
         x = mod2(x + (tf - 1) * this.driftV[0] * dt, SEED_PERIOD);
         z = mod2(z + (tf - 1) * this.driftV[1] * dt, SEED_PERIOD);
@@ -9729,6 +9870,7 @@ var CloudBodies = class {
       if (y < floor) y = floor;
       this.y[k] = y;
       this.tall[k] += (tallT - this.tall[k]) * (1 - Math.exp(-dk * 1.5));
+      this.boil[k] += (boilT - this.boil[k]) * (1 - Math.exp(-Math.abs(dk) / (boilT > this.boil[k] ? BOIL.grow : BOIL.fall)));
       if (this.rest[k] > STAND && this.out[k] <= 0 && this.ch[k] < 0.05 && this.wet[k] < 0.05 && this.ice[k] < 0.05) this.out[k] = 1e-3;
       if (this.out[k] > 0) this.out[k] += dk / (this.out[k] >= 0.7 ? 1.2 : this.isP[k] ? PUFF.thin : THIN);
       if (this.out[k] >= 1) {
@@ -9736,25 +9878,84 @@ var CloudBodies = class {
         any = true;
         continue;
       }
-      const keep = 1 - ss3(0, 1, this.out[k]), tl = this.tall[k], c = this.ch[k], we = this.wet[k];
+      const keep = 1 - ss3(0, 1, this.out[k]), tl = this.tall[k], bo = this.boil[k], c = this.ch[k], we = this.wet[k];
       this.vx[k] = vx;
       this.vz[k] = vz;
-      if (vx * vx + vz * vz > 1 || tf !== 1 && this.driftV || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || chg > 0 || wt > 0 || ic > 0 || c > 0 && this.chT[k] > CHARGE.keep || we > 0 && this.wetT[k] > WET.keep || iceK > 0 && this.iceT[k] > ICE2.keep) any = true;
+      const mv = vx * vx + vz * vz > 1 || tf !== 1 && this.driftV || Math.abs(y - (d[f + 5] - this.b0[k])) > 0.02 || this.out[k] > 0 || tl > 0.01 || bo > 0.01 || chg > 0 || wt > 0 || ic > 0 || c > 0 && this.chT[k] > CHARGE.keep || we > 0 && this.wetT[k] > WET.keep || iceK > 0 && this.iceT[k] > ICE2.keep;
+      if (mv) any = true;
       d[f] = x;
       d[f + 1] = z;
-      d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + 0.2 * c + 0.25 * we + 0.35 * iceK);
-      d[f + 3] = this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.3 * we) * (1 - 0.6 * iceK);
-      d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 0.55 * we) * (1 - 0.35 * iceK)) * ss3(0, 0.2, keep);
+      d[f + 2] = this.r0[k] * (0.45 + 0.55 * keep) * (1 - 0.25 * tl) * (1 + BOIL.wide * bo) * (1 + 0.2 * c + 0.3 * we + 0.35 * iceK);
+      d[f + 3] = Math.min(this.h0[k] * (0.6 + 0.4 * keep) * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.45 * we) * (1 - 0.6 * iceK) * (1 + BOIL.tall * bo), Math.max(this.h0[k] * (1 + 1.2 * tl) * (1 + 1.4 * c + 0.45 * we), BOIL.top));
+      d[f + 4] = Math.min(2, this.s0[k] * (1 + 0.85 * c + 1 * we) * (1 - 0.35 * iceK)) * ss3(0, 0.2, keep);
       d[f + 5] = this.b0[k] + y;
       d[f + 6] = this.fl0[k] + (0.9 - this.fl0[k]) * iceK;
+      if (mv) this._heat(x, z, d[f + 2] + HOT2.margin + HOT2.ahead * Math.hypot(vx, vz), yw > 0 && yT < 0 || y < -2);
     }
     this._headStep(dt);
-    if (H.on) any = any || H.held || H.left > 0;
-    if (any) {
-      this.quick = QUICK;
-      this.moved = true;
-    } else if (this.quick > 0) this.quick = Math.max(0, this.quick - dt);
+    if (H.on && (H.held || H.left > 0)) {
+      any = true;
+      this._heat(H.x, H.z, d[(SEED_COUNT + H.k) * SEED_FLOATS + 2] + HOT2.margin);
+    }
+    if (any || glide) this.moved = true;
+    this.quick = this._hotLeft();
     sd.nFree = this.n;
+  }
+  // The volume is to follow fast round x, z (the drifting frame) out to R m for the next QUICK seconds: taken into the
+  // nearer of the two circles (HOT) that already holds or nearly touches it, which grows to hold both; else a free one;
+  // else the nearer. pull: a power pulls the cloud there down (the volume's floor comes down in that circle,
+  // wgsl/cloudbody.js FLOOR_PULLED); not for one the wind, heat or the flyer (FLYER) moves, which keeps the floor: a
+  // cloud flown through over a dune's crest had its base drop to 20 m over the crest for the few seconds the circle
+  // held, and rise to 80 m again after, its shape changing as he flew through it.
+  _heat(x, z, R, pull = true) {
+    const c = this.hot;
+    let best = -1, bd = 1e9, free = -1;
+    for (let i = 0; i < 2; i++) {
+      const o2 = i * 4;
+      if (c[o2 + 3] <= 0) {
+        if (free < 0) free = i;
+        continue;
+      }
+      const dd2 = Math.hypot(wrap2(x - c[o2]), wrap2(z - c[o2 + 1])) - c[o2 + 2] - R;
+      if (dd2 < bd) {
+        bd = dd2;
+        best = i;
+      }
+    }
+    if (best < 0 || bd > 300 && free >= 0) {
+      const o2 = free * 4;
+      c[o2] = x;
+      c[o2 + 1] = z;
+      c[o2 + 2] = Math.min(R, HOT2.most);
+      c[o2 + 3] = QUICK;
+      this.hotP[free] = pull ? QUICK : 0;
+      return;
+    }
+    const o = best * 4, ex = wrap2(x - c[o]), ez = wrap2(z - c[o + 1]), dd = Math.hypot(ex, ez), r1 = c[o + 2];
+    c[o + 3] = QUICK;
+    if (pull) this.hotP[best] = QUICK;
+    if (dd + R <= r1) return;
+    if (dd + r1 <= R) {
+      c[o] = x;
+      c[o + 1] = z;
+      c[o + 2] = Math.min(R, HOT2.most);
+      return;
+    }
+    const Rn = 0.5 * (dd + r1 + R), m = (Rn - r1) / Math.max(dd, 1e-3);
+    c[o] = mod2(c[o] + ex * m, SEED_PERIOD);
+    c[o + 1] = mod2(c[o + 1] + ez * m, SEED_PERIOD);
+    c[o + 2] = Math.min(Rn, HOT2.most);
+  }
+  _cool(dt) {
+    const c = this.hot, p = this.hotP;
+    for (let i = 0; i < 2; i++) {
+      const o = i * 4 + 3;
+      if (c[o] > 0) c[o] = Math.max(0, c[o] - dt);
+      p[i] = c[o] > 0 ? Math.max(0, p[i] - dt) : 0;
+    }
+  }
+  _hotLeft() {
+    return Math.max(this.hot[3], this.hot[7]);
   }
   // Body k sheds a puff of itself (PUFF): behind it, slower, short-lived.
   _puff(k) {
@@ -9768,6 +9969,7 @@ var CloudBodies = class {
     this.home[j] = -1;
     this.y[j] = this.y[k] + 10 * side2;
     this.tall[j] = 0;
+    this.boil[j] = 0;
     this.fw[j] = 0;
     this.shed[j] = 0;
     this.ch[j] = this.ch[k];
@@ -9789,29 +9991,45 @@ var CloudBodies = class {
     this.life[j] = PUFF.life * (0.7 + 0.6 * (this.n * 0.381 % 1));
     this.shedT[j] = 0;
     this.isP[j] = 1;
+    this.onlyF[j] = 0;
+    this.splitF[j] = this.splitF[k];
     this._puffs++;
     this.r0[k] *= 1 - PUFF.loss;
     this.shedT[k] = 0;
     sd.nFree = this.n;
     this.moved = true;
   }
-  // Rewound: body k is back in the cell it left, as it was (no cell left empty), at once.
-  _home(k) {
+  // Body k, standing where the cell it left would have its cloud, is that cell's cloud again: nothing changes in the
+  // sky (GLIDE).
+  _homeQuiet(k) {
     const sd = this.seeds, q = this.home[k];
     this.home[k] = -1;
     sd.freed[q] = 0;
     sd.one(q);
     sd.touch(q);
+    this._remove(k, false);
+    this.moved = true;
+  }
+  // Rewound: body k is back in the cell it left, as it was (no cell left empty), at once.
+  // (the volume follows fast there too, where the cloud is back: until build 950 the whole box followed fast while any
+  // body moved; since then only round the bodies (HOT), and _remove marks only where this one was)
+  _home(k) {
+    const sd = this.seeds, q = this.home[k], o = q * SEED_FLOATS, d = sd.data;
+    this.home[k] = -1;
+    sd.freed[q] = 0;
+    sd.one(q);
+    sd.touch(q);
+    this._heat(d[o], d[o + 1], d[o + 2] + HOT2.margin, false);
     this.out[k] = 1;
     this._remove(k);
   }
   // The wind tears body k in two across its way (ux, uz: a unit): each half as much water (a radius 0.72 of it), side
   // by side across the wind, flying apart. The new half is the newest body; it has no cell of its own to go back to.
-  _tear(k, ux, uz) {
+  _tear(k, ux, uz, push = TEAR.push) {
     if (this.n >= FREE_MAX || k === this.head.k) return false;
     const sd = this.seeds, d = sd.data, j = this.n++, f = (SEED_COUNT + k) * SEED_FLOATS, g = (SEED_COUNT + j) * SEED_FLOATS;
     for (let i = 0; i < SEED_FLOATS; i++) d[g + i] = d[f + i];
-    const r = this.r0[k] * 0.72, px = -uz, pz = ux, off = 0.5 * r, sp = TEAR.push;
+    const r = this.r0[k] * 0.72, px = -uz, pz = ux, off = 0.5 * r, sp = push;
     this.r0[k] = r;
     this.h0[k] *= 0.92;
     this.torn[k] = 0;
@@ -9823,6 +10041,7 @@ var CloudBodies = class {
     this.home[j] = -1;
     this.y[j] = this.y[k];
     this.tall[j] = this.tall[k];
+    this.boil[j] = this.boil[k];
     this.fw[j] = this.fw[k];
     this.shed[j] = 0;
     this.ch[j] = this.ch[k];
@@ -9836,6 +10055,8 @@ var CloudBodies = class {
     this.life[j] = this.life[k];
     this.shedT[j] = 0;
     this.isP[j] = this.isP[k];
+    this.onlyF[j] = 0;
+    this.splitF[j] = this.splitF[k];
     this.r0[j] = r;
     this.h0[j] = this.h0[k];
     this.s0[j] = this.s0[k];
@@ -9860,6 +10081,7 @@ var CloudBodies = class {
     this.vz[k] = 0;
     this.y[k] = 0;
     this.tall[k] = 0;
+    this.boil[k] = 0;
     this.rest[k] = 0;
     this.out[k] = 0;
     this.fw[k] = 1;
@@ -9891,6 +10113,8 @@ var CloudBodies = class {
     this.life[k] = 0;
     this.shedT[k] = 0;
     this.isP[k] = 0;
+    this.onlyF[k] = 0;
+    this.splitF[k] = 0;
     this.seeds.nFree = this.n;
   }
   // Its size by what it holds: wider, taller, heavier (darker: the march shades heavy cloud as a far deeper one),
@@ -9914,11 +10138,11 @@ var CloudBodies = class {
       this.out[k] = 0;
       H.idle += dt;
       H.age = (H.age || 0) + dt;
-      if (H.n >= HEAD.least && (H.idle > HEAD.idle || H.n >= HEAD.full || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
+      if (H.n >= HEAD.least && (H.age > HEAD.brew && (H.idle > HEAD.idle || H.n >= HEAD.full) || H.age > HEAD.wait)) H.sq = Math.min(1, H.sq + dt / HEAD.squeeze);
     }
     this.fw[k] = H.held ? 1 : 0;
     const n = H.n, keep = 1 - ss3(0, 1, this.out[k]), sq = H.sq;
-    const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = clamp4((n - 2) / HEAD.heavy, 0, 1);
+    const rN = Math.min(HEAD.r[0] + HEAD.r[1] * Math.sqrt(n), HEAD.r[2]), hN = Math.min(HEAD.h[0] + HEAD.h[1] * n, HEAD.h[2]), heavy = headK(H);
     const r = rN * (1 - 0.66 * sq), h = hN + (1.7 * r - hN) * sq;
     const a = 1 - Math.exp(-dt * (1.2 + 2 * sq));
     this.r0[k] += (r - this.r0[k]) * a;
@@ -9954,6 +10178,7 @@ var CloudBodies = class {
       this.vz[k] = Math.sin(a) * sp;
       this.y[k] = 0;
       this.tall[k] = 0;
+      this.boil[k] = 0;
       this.fw[k] = 0;
       this.shed[k] = 0;
       this.ch[k] = 0;
@@ -9967,6 +10192,8 @@ var CloudBodies = class {
       this.life[k] = 0;
       this.shedT[k] = 0;
       this.isP[k] = 0;
+      this.onlyF[k] = 0;
+      this.splitF[k] = 0;
       this.r0[k] = r;
       this.h0[k] = h;
       this.s0[k] = 1;
@@ -9984,7 +10211,8 @@ var CloudBodies = class {
     }
     sd.nFree = this.n;
     this.moved = true;
-    this.quick = QUICK;
+    this._heat(fx2, fz, 300);
+    this.quick = this._hotLeft();
     return m;
   }
   // How dark and loaded the thunderhead is, 0..1 (rain and lightning follow it), and where (WORLD metres into out).
@@ -10000,7 +10228,7 @@ var CloudBodies = class {
     out.z = mod2(H.z + sd.drift[1], SEED_PERIOD);
     out.r = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 2];
     out.h = sd.data[(SEED_COUNT + H.k) * SEED_FLOATS + 3];
-    out.k = clamp4((H.n - 2) / HEAD.heavy, 0, 1) * (1 - ss3(0, 1, this.out[H.k]));
+    out.k = headK(H) * (1 - ss3(0, 1, this.out[H.k]));
     out.n = H.n;
     out.held = H.held;
     out.left = H.left;
@@ -10014,7 +10242,9 @@ var CloudBodies = class {
 // src/game/cloudpush.js
 var clamp5 = (x, a, b) => x < a ? a : x > b ? b : x;
 var WHOLE2 = 5e4;
-var STORM_CLOUD = { every: [2.5, 6], least: 0.5 };
+var STORM_CLOUD = { every: [2.5, 6], least: 0.5, sheet: [0.8, 2.5] };
+var RAIN_CLOUD = { wet: [0.35, 0.8], charge: [0.5, 0.9], most: 3, least: 0.01, width: 0.8, wide: 400, call: [0.3, 0.9], fall: 8e-4, bolt: 0.75 };
+var HEAD_SKY = { least: 0.12, fall: 2e-3, call: [0.3, 0.7], bolt: 0.45, every: [4.5, 3], sheet: [0.8, 2.2] };
 var BODY_CLOUD = { least: 6, low: 35, high: 280, r: 30 };
 var ss4 = (a, b, x) => {
   const t = clamp5((x - a) / (b - a), 0, 1);
@@ -10029,8 +10259,50 @@ var CloudPush = class {
     this.on = true;
     this.head = { on: false, k: 0 };
     this._bolt = 1;
+    this._sheet = 1;
     this._fallAge = 0;
     this._seed = 12345;
+    this._lx = new Float32Array(FREE_MAX);
+    this._lz = new Float32Array(FREE_MAX);
+    this._lr = new Float32Array(FREE_MAX);
+    this._lk = new Float32Array(FREE_MAX);
+    this._rain = new Float32Array(RAIN_CLOUD.most * 4);
+    this._rainAge = 0;
+    this._eng = null;
+    this._baseFn = (x, z) => this._baseAt(x, z);
+  }
+  // The clouds' base over a spot (window m), window y: the layer's, lifted over high land as the seeds are there
+  // (CloudSeeds.liftAt); null before the clouds are out. The powers' bolts out of a cloud start over it (Powers.cloudTop).
+  _baseAt(x, z) {
+    const e = this._eng, sd = e && e.cloudSeeds;
+    if (!sd || !e.cloudBase) return null;
+    const wp = e.worldPos, fx2 = x + (wp ? wp[0] : 0) - sd.drift[0], fz = z + (wp ? wp[1] : 0) - sd.drift[1];
+    return e.cloudBase + (sd.liftAt ? sd.liftAt(fx2 - SEED_PERIOD * Math.floor(fx2 / SEED_PERIOD), fz - SEED_PERIOD * Math.floor(fz / SEED_PERIOD)) : 0);
+  }
+  // A free slot of Powers.storms (none taken by a storm, the Water's rain or a cloud's rain this frame), from `from` on; -1: none
+  _free(P, from = 0) {
+    const o = P.storms;
+    for (let i = from; i < 4; i++) if (!(o[i * 12 + 3] > 0) && !(P.falls[i] > 0)) return i;
+    return -1;
+  }
+  // Rain only, in slot i (see RAIN_CLOUD): x, z (window m), radius, its call, m of water a second besides, held (never
+  // now: a held slot counts first for the sky's one storm tower, engine._skyPowers, and the thunderhead's rain, held
+  // until build 950, took it from a real storm let go)
+  _rainIn(P, i, x, z, r, call, fall, age, held) {
+    const o = P.storms, j = i * 12;
+    o[j] = x;
+    o[j + 1] = z;
+    o[j + 2] = r;
+    o[j + 3] = RAIN_CLOUD.least;
+    o[j + 4] = RAIN_CLOUD.least;
+    o[j + 5] = age;
+    o[j + 6] = 1;
+    o[j + 7] = 0;
+    o[j + 8] = held ? 1 : 0;
+    o[j + 9] = 0;
+    o[j + 10] = call;
+    o[j + 11] = 1;
+    P.falls[i] = fall;
   }
   _rnd() {
     let s = this._seed;
@@ -10050,54 +10322,54 @@ var CloudPush = class {
     const F = engine2.cloudForces, P = powers2;
     let n = 0;
     const wp = engine2.worldPos, wx = wp ? wp[0] : 0, wz = wp ? wp[1] : 0;
-    const put = (kind, x, z, r, k, dx = 0, dz = 0, m = 0) => {
+    const put = (kind, x, z, r, k, dx = 0, dz = 0, m2 = 0) => {
       if (n >= FORCE_MAX) return;
-      const o2 = n++ * FORCE_FLOATS;
-      F[o2] = kind;
-      F[o2 + 1] = x + wx;
-      F[o2 + 2] = z + wz;
-      F[o2 + 3] = r;
-      F[o2 + 4] = k;
-      F[o2 + 5] = dx;
-      F[o2 + 6] = dz;
-      F[o2 + 7] = m;
+      const o = n++ * FORCE_FLOATS;
+      F[o] = kind;
+      F[o + 1] = x + wx;
+      F[o + 2] = z + wz;
+      F[o + 3] = r;
+      F[o + 4] = k;
+      F[o + 5] = dx;
+      F[o + 6] = dz;
+      F[o + 7] = m2;
     };
     if (this.on && P && P.b) {
       const b = P.b;
       for (let s = 0; s < 8; s++) {
-        const sky = s === 0 && P._sky && P.skyB && P.skyB[6] > 0, B2 = sky ? P.skyB : b, o2 = sky ? 0 : s * 12;
-        const kind = B2[o2 + 3], str = B2[o2 + 6];
+        const sky = s === 0 && P._sky && P.skyB && P.skyB[6] > 0, B2 = sky ? P.skyB : b, o = sky ? 0 : s * 12;
+        const kind = B2[o + 3], str = B2[o + 6];
         if (!(str > 0)) continue;
         if (s === 0 && P.air && P.air.on && (kind === 3 || kind === 7 || kind === 5)) {
-          put(kind === 5 ? F_COLD : F_WET, B2[o2], B2[o2 + 1], Math.min(B2[o2 + 2], 600), kind === 5 ? clamp5(B2[o2 + 7], 0.4, 1) : clamp5(B2[o2 + 11], 0.4, 1));
+          put(kind === 5 ? F_COLD : F_WET, B2[o], B2[o + 1], Math.min(B2[o + 2], 600), kind === 5 ? clamp5(B2[o + 7], 0.4, 1) : clamp5(B2[o + 11], 0.4, 1));
           continue;
         }
         if (kind === 16) {
-          if (B2[o2 + 4] === 0 && B2[o2 + 5] === 0 && B2[o2 + 2] < WHOLE2) put(F_TIME, B2[o2], B2[o2 + 1], Math.min(B2[o2 + 2], 500), clamp5(str, 0, 11), 0, 0, Math.round(B2[o2 + 7]));
+          if (B2[o + 4] === 0 && B2[o + 5] === 0 && B2[o + 2] < WHOLE2) put(F_TIME, B2[o], B2[o + 1], Math.min(B2[o + 2], 500), clamp5(str, 0, 11), 0, 0, Math.round(B2[o + 7]));
           continue;
         }
         if (kind === 2) {
-          const r0 = B2[o2 + 2], all2 = r0 >= WHOLE2, k = ss4(0.05, 0.5, B2[o2 + 11]) * (0.4 + 0.6 * clamp5((r0 - 4) / 30, 0, 1));
-          if (k > 0.05) put(F_HEAT, all2 && camera2 ? camera2.x : B2[o2], all2 && camera2 ? camera2.z : B2[o2 + 1], all2 ? 700 : Math.min(r0, 600), k);
+          const r0 = B2[o + 2], all2 = r0 >= WHOLE2, k = ss4(0.05, 0.5, B2[o + 11]) * (0.4 + 0.6 * clamp5((r0 - 4) / 30, 0, 1));
+          if (k > 0.05) put(F_HEAT, all2 && camera2 ? camera2.x : B2[o], all2 && camera2 ? camera2.z : B2[o + 1], all2 ? 700 : Math.min(r0, 600), k);
           continue;
         }
         if (kind !== 1 && kind !== 4) continue;
-        const mode = B2[o2 + 7], whole = B2[o2 + 2] >= WHOLE2, last = B2[o2 + 11];
-        const x = whole && camera2 ? camera2.x : B2[o2], z = whole && camera2 ? camera2.z : B2[o2 + 1], r = whole ? 700 : Math.min(B2[o2 + 2], 600);
+        const mode = B2[o + 7], whole = B2[o + 2] >= WHOLE2, last = B2[o + 11];
+        const x = whole && camera2 ? camera2.x : B2[o], z = whole && camera2 ? camera2.z : B2[o + 1], r = whole ? 700 : Math.min(B2[o + 2], 600);
         if (kind === 1) {
           if (mode > 0.2 && mode < 0.3) continue;
           if (mode < 0.5) {
-            const l = Math.hypot(B2[o2 + 4], B2[o2 + 5]);
-            if (l > 1e-3) put(F_STREAM, x, z, r, clamp5(str / 30, 0.25, 1.2), B2[o2 + 4] / l, B2[o2 + 5] / l);
+            const l = Math.hypot(B2[o + 4], B2[o + 5]);
+            if (l > 1e-3) put(F_STREAM, x, z, r, clamp5(str / 30, 0.25, 1.2), B2[o + 4] / l, B2[o + 5] / l);
           } else put(F_WHIRL, x, z, r, clamp5(str / 50, 0.25, 1.4));
         } else if (mode === 2) {
           if (!sky || s === 0 && P.active === mistIs) continue;
           put(F_GATHER, x, z, r, clamp5((str / (1 + 1.2 * clamp5(last, 0, 1)) - 4) / 30, 0, 1), 0, 0, clamp5(last, 0, 1));
         } else if (mode === 3) {
-          const l = Math.hypot(B2[o2 + 4], B2[o2 + 5]), k = clamp5(str / 20, 0.3, 1);
+          const l = Math.hypot(B2[o + 4], B2[o + 5]), k = clamp5(str / 20, 0.3, 1);
           if (last > 0.05) put(F_PRESS, x, z, r, k * clamp5(last, 0.3, 1));
           else if (last < -0.05) put(F_LIFT, x, z, r, k * clamp5(-last, 0.3, 1));
-          else if (l > 1e-3) put(F_STREAM, x, z, r, 0.6 * k, B2[o2 + 4] / l, B2[o2 + 5] / l);
+          else if (l > 1e-3) put(F_STREAM, x, z, r, 0.6 * k, B2[o + 4] / l, B2[o + 5] / l);
         } else if (mode === 1 && s > 0) put(F_BURST, x, z, r, clamp5(str / 5.5, 0.3, 1));
       }
       if (player2 && player2.flying) {
@@ -10109,18 +10381,18 @@ var CloudPush = class {
       if (wh && wh[3] > 0.01) put(F_HOLE, wh[0], wh[1], 20, clamp5(wh[3], 0, 1), 0, 0, (wh[5] || 0) - (engine2.cloudBaseHere || 0));
       const cc = engine2.cloudCuts;
       if (cc) for (let i = 0; i < 2; i++) {
-        const j2 = i * 8;
-        if (!(cc[j2 + 6] > 0)) continue;
-        const ux = cc[j2 + 2] - cc[j2], uz = cc[j2 + 3] - cc[j2 + 1], L3 = Math.hypot(ux, uz);
+        const j = i * 8;
+        if (!(cc[j + 6] > 0)) continue;
+        const ux = cc[j + 2] - cc[j], uz = cc[j + 3] - cc[j + 1], L3 = Math.hypot(ux, uz);
         if (L3 < 1) continue;
-        put(F_CUT, cc[j2] - wx, cc[j2 + 1] - wz, L3, cc[j2 + 7] - cc[j2 + 6] < 1.5 ? 1 : 0, ux / L3, uz / L3, cc[j2 + 4]);
+        put(F_CUT, cc[j] - wx, cc[j + 1] - wz, L3, cc[j + 7] - cc[j + 6] < 1.5 ? 1 : 0, ux / L3, uz / L3, cc[j + 4]);
       }
       const so = P.storms;
       if (so) for (let i = 0; i < 3; i++) {
-        const j2 = i * 12;
-        if (!(so[j2 + 3] > 0.05) || so[j2 + 11] > 0.5) continue;
-        const all2 = so[j2 + 9] > 0.5;
-        put(F_CHARGE, all2 && camera2 ? camera2.x : so[j2], all2 && camera2 ? camera2.z : so[j2 + 1], all2 ? 1500 : so[j2 + 2], clamp5(so[j2 + 3], 0, 1));
+        const j = i * 12;
+        if (!(so[j + 3] > 0.05) || so[j + 11] > 0.5) continue;
+        const all2 = so[j + 9] > 0.5;
+        put(F_CHARGE, all2 && camera2 ? camera2.x : so[j], all2 && camera2 ? camera2.z : so[j + 1], all2 ? 1500 : so[j + 2], clamp5(so[j + 3], 0, 1));
       }
     }
     engine2.cloudForceN = n;
@@ -10144,49 +10416,120 @@ var CloudPush = class {
     }
     bd.formed.length = 0;
     bd.fed = 0;
+    if (P && P.storms) {
+      if (P.cloudBaseAt !== this._baseFn) P.cloudBaseAt = this._baseFn;
+      this._eng = engine2;
+      P.falls[0] = P.falls[1] = P.falls[2] = 0;
+    }
+    const RC = RAIN_CLOUD, d = sd.data, base = engine2.cloudBase || 0;
+    let nl = 0, nb = 0;
+    for (let i = 0; i < bd.n; i++) {
+      if (bd.isP[i] || bd.head.on && i === bd.head.k) continue;
+      const lk = Math.max(ss4(RC.wet[0], RC.wet[1], bd.wet[i]), ss4(RC.charge[0], RC.charge[1], bd.ch[i])) * (1 - ss4(0, 1, bd.out[i]));
+      if (bd.ch[i] > STORM_CLOUD.least || bd.wet[i] > RC.bolt) nb++;
+      if (lk < 0.05) {
+        this._lk[i] = 0;
+        continue;
+      }
+      const f = (SEED_COUNT + i) * SEED_FLOATS;
+      this._lx[i] = nearWin((d[f] + sd.drift[0]) % SEED_PERIOD, wx, cx);
+      this._lz[i] = nearWin((d[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz);
+      this._lr[i] = d[f + 2];
+      this._lk[i] = lk;
+      nl++;
+    }
+    const R = this._rain;
+    let m = 0;
+    for (let pass = 0; pass < RC.most && nl > 0; pass++) {
+      let best = -1, bs = 0;
+      for (let i = 0; i < bd.n; i++) {
+        const lk = this._lk[i];
+        if (lk <= 0 || bd.isP[i] || bd.head.on && i === bd.head.k) continue;
+        let near = false;
+        for (let q2 = 0; q2 < m; q2++) if (Math.hypot(this._lx[i] - R[q2 * 4], this._lz[i] - R[q2 * 4 + 1]) < R[q2 * 4 + 2] + 0.5 * this._lr[i]) {
+          near = true;
+          break;
+        }
+        if (near) continue;
+        const sc = lk / (1 + Math.hypot(this._lx[i] - cx, this._lz[i] - cz) / 3e3);
+        if (sc > bs) {
+          bs = sc;
+          best = i;
+        }
+      }
+      if (best < 0) break;
+      const q = m++ * 4;
+      R[q] = this._lx[best];
+      R[q + 1] = this._lz[best];
+      R[q + 2] = Math.max(RC.width * this._lr[best], 60);
+      R[q + 3] = this._lk[best];
+    }
+    for (let i = 0; i < bd.n && m > 0; i++) {
+      const lk = this._lk[i];
+      if (lk <= 0 || bd.isP[i] || bd.head.on && i === bd.head.k) continue;
+      for (let q = 0; q < m * 4; q += 4) {
+        const dd = Math.hypot(this._lx[i] - R[q], this._lz[i] - R[q + 1]);
+        if (dd < R[q + 2] + 0.5 * this._lr[i]) {
+          R[q + 2] = Math.min(Math.max(R[q + 2], dd + RC.width * this._lr[i]), RC.wide);
+          R[q + 3] = Math.max(R[q + 3], lk);
+          break;
+        }
+      }
+    }
+    bd.headAt(H);
+    const T = HEAD_SKY, headOn = H.on && H.k >= T.least && P && P.storms;
+    let headSlot = -1;
+    if (headOn) {
+      headSlot = this._free(P, 3);
+      if (headSlot < 0) headSlot = this._free(P, 0);
+      if (headSlot >= 0) {
+        this._fallAge += dt;
+        this._rainIn(P, headSlot, nearWin(H.x, wx, cx), nearWin(H.z, wz, cz), Math.max(0.8 * H.r, 60), T.call[0] + T.call[1] * H.k, T.fall * H.k * (1 - 0.5 * (H.sq || 0)), this._fallAge, false);
+      }
+    } else this._fallAge = 0;
+    if (m > 0 && P && P.storms) {
+      this._rainAge += dt;
+      for (let q = 0; q < m * 4; q += 4) {
+        const i = this._free(P, 0);
+        if (i < 0) break;
+        this._rainIn(P, i, R[q], R[q + 1], R[q + 2], RC.call[0] + (RC.call[1] - RC.call[0]) * R[q + 3], RC.fall * R[q + 3], this._rainAge, false);
+      }
+    } else this._rainAge = 0;
+    if (!P || typeof P._strike !== "function") return;
     this._stormBolt = (this._stormBolt ?? 1) - dt;
-    if (this._stormBolt <= 0 && P && typeof P._strike === "function") {
+    this._cloudSheet = (this._cloudSheet ?? 1) - dt;
+    if (nb > 0 && (this._stormBolt <= 0 || this._cloudSheet <= 0)) {
       let k = -1, c = 0;
-      for (let i = 0; i < bd.n; i++) if (bd.ch[i] > STORM_CLOUD.least && i !== bd.head.k) {
+      for (let i = 0; i < bd.n; i++) if ((bd.ch[i] > STORM_CLOUD.least || bd.wet[i] > RC.bolt) && !bd.isP[i] && !(bd.head.on && i === bd.head.k)) {
         c++;
         if (this._rnd() * c < 1) k = i;
       }
       if (k >= 0) {
-        const f = (SEED_COUNT + k) * SEED_FLOATS, a = this._rnd() * 6.2832, d = Math.sqrt(this._rnd()) * 0.6 * sd.data[f + 2];
-        const x = nearWin((sd.data[f] + sd.drift[0]) % SEED_PERIOD, wx, cx) + Math.cos(a) * d, z = nearWin((sd.data[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz) + Math.sin(a) * d;
-        P._strike(x, z, 0.4 + 0.5 * bd.ch[k], 6);
+        const f = (SEED_COUNT + k) * SEED_FLOATS, a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.6 * d[f + 2];
+        const x = nearWin((d[f] + sd.drift[0]) % SEED_PERIOD, wx, cx) + Math.cos(a) * dd, z = nearWin((d[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz) + Math.sin(a) * dd;
+        const pw = 0.4 + 0.5 * Math.max(bd.ch[k], bd.wet[k]);
+        const lit = 1 - ss4(300, 2500, Math.hypot(x - cx, z - cz));
+        if (this._stormBolt <= 0) P._strike(x, z, pw, 6, lit, null, P.cloudTop(x, z, base ? base + d[f + 5] : null));
+        else P._sheet(x, z, pw, lit);
       }
-      this._stormBolt = STORM_CLOUD.every[0] + (STORM_CLOUD.every[1] - STORM_CLOUD.every[0]) * this._rnd();
     }
-    bd.headAt(H);
-    if (!H.on || H.k < 0.12 || !P || !P.storms) {
-      this._fallAge = 0;
+    if (this._stormBolt <= 0) this._stormBolt = STORM_CLOUD.every[0] + (STORM_CLOUD.every[1] - STORM_CLOUD.every[0]) * this._rnd();
+    if (this._cloudSheet <= 0) this._cloudSheet = STORM_CLOUD.sheet[0] + (STORM_CLOUD.sheet[1] - STORM_CLOUD.sheet[0]) * this._rnd();
+    if (!headOn) {
       this._bolt = 0.6;
+      this._sheet = 0.3;
       return;
     }
-    const o = P.storms, j = 36;
-    if (!(P.falls[3] > 0) && !(o[j + 3] > 0)) {
-      this._fallAge += dt;
-      o[j] = nearWin(H.x, wx, cx);
-      o[j + 1] = nearWin(H.z, wz, cz);
-      o[j + 2] = Math.max(0.8 * H.r, 60);
-      o[j + 3] = 0.01;
-      o[j + 4] = 0.01;
-      o[j + 5] = this._fallAge;
-      o[j + 6] = 1;
-      o[j + 7] = 0;
-      o[j + 8] = H.held ? 1 : 0;
-      o[j + 9] = 0;
-      o[j + 10] = 0.2 + 0.7 * H.k;
-      o[j + 11] = 1;
-      P.falls[3] = 12e-4 * H.k;
-    }
     this._bolt -= dt;
-    if (this._bolt <= 0 && H.k > 0.3 && typeof P._strike === "function") {
-      const a = this._rnd() * 6.2832, d = Math.sqrt(this._rnd()) * 0.7 * H.r;
-      P._strike(nearWin(H.x, wx, cx) + Math.cos(a) * d, nearWin(H.z, wz, cz) + Math.sin(a) * d, 0.45 + 0.55 * H.k, 6);
-      this._bolt = (5 - 3.6 * H.k) * (0.5 + this._rnd());
+    this._sheet -= dt;
+    if ((this._bolt <= 0 || this._sheet <= 0) && H.k > T.bolt) {
+      const a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.7 * H.r, x = nearWin(H.x, wx, cx) + Math.cos(a) * dd, z = nearWin(H.z, wz, cz) + Math.sin(a) * dd;
+      if (this._bolt <= 0) {
+        P._strike(x, z, 0.45 + 0.55 * H.k, 6, 1, null, P.cloudTop(x, z, base ? base + (H.base || 0) : null));
+        this._bolt = (T.every[0] - T.every[1] * H.k) * (0.6 + 0.8 * this._rnd()) * (H.sq > 0 ? 0.6 : 1);
+      } else P._sheet(x, z, 0.4 + 0.6 * H.k, 1);
     }
+    if (this._sheet <= 0) this._sheet = T.sheet[0] + (T.sheet[1] - T.sheet[0]) * this._rnd();
   }
 };
 
@@ -14331,9 +14674,11 @@ var VOL_H = 1600;
 var VOL_UNDER = 120;
 var SEEDMAP_N = 256;
 var OD_MAX = 8;
-var CP_FLOATS = 52;
+var CP_FLOATS = 60;
 var HOLE_CLOUDS = 900;
-var CLOUD_BASE = 70;
+var CLOUD_BASE = 100;
+var FLOOR = 80;
+var FLOOR_PULLED = 60;
 var CLOUD_EXT = 0.16;
 var Q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var knob = (k, d) => {
@@ -14394,13 +14739,18 @@ fn cbAnvil(hn : f32) -> f32 { return smoothstep(${CB.under}, ${CB.under} + 0.12,
 const CB_SKIN = 0.24;
 fn cbCloud(s : f32, bump : f32) -> f32 { return smoothstep(-0.03, 0.03, s + 0.28 * bump); }
 // how much water the thundercloud holds at height hn (heavy, dark, low down; fair at its top and in the anvil)
-fn cbWater(hn : f32) -> f32 { return mix(mix(1.38, 0.98, smoothstep(0.05, 0.45, hn)), 0.85, cbAnvil(hn)); }
+// (1.38 at its foot easing to 0.98 by 0.45 of its height until build 950: heavy (over 1.05) in its lowest few hundred
+// metres only, and only 0.41 of that, so the 5 km tower stood as fair cream cloud; the owner on 950: "the storm
+// clouds should be darker ... make the storm clouds darker like actually storm clouds and give them that hues from
+// the sun". Now heavy through its lower 60 %, dark slate, and fair at its top and in its anvil, which take the sun's
+// own colour: investigator "storm", round 1)
+fn cbWater(hn : f32) -> f32 { return mix(mix(1.95, 1.12, smoothstep(0.08, 0.62, hn)), 0.85, cbAnvil(hn)); }
 `
 );
 var CP_STRUCT = (
   /* wgsl */
   `
-struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3> }
+struct CloudP { a : vec4f, b : vec4f, c : vec4f, d : vec4f, cut : array<vec4f, 4>, cutK : array<vec4f, 2>, cb : array<vec4f, 3>, qk : array<vec4f, 2> }
 `
 );
 var CLOUD_SEEDS = (
@@ -14435,13 +14785,18 @@ const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
       // a heap is a cluster of domes over one flat base: a tall one in the middle and three lower shoulders round it
       // (placed and sized by the seed's own number), so its outline is lumpy; a deck the same thickness nearly to its
       // rim
-      var dome = sqrt(max(1.0 - d * d * 2.0, 0.0));
+      // (a heap taller than it is wide is a tower, a cumulus grown up (heat under it, cloudbodies.js BOIL): its sides
+      // fuller (a flatter curve to its dome) and its shoulders higher and drawn in, turrets round its crown, a
+      // cauliflower; until build 950 every heap had the same half-ellipsoid and low shoulders, and one boiled up by
+      // heat stood as a smooth spire)
+      let tower = clamp((s0.w / max(s0.z, 1.0) - 1.2) * 1.5, 0.0, 1.0) * (1.0 - s1.z);
+      var dome = sqrt(max(1.0 - pow(max(d * 1.4142, 1e-4), mix(2.0, 1.6, tower)), 0.0));
       for (var k = 0; k < 3; k++) {
         let an = s1.w * 6.2832 + f32(k) * 2.0944 + 0.6 * sin(s1.w * 17.0 + f32(k) * 3.1);
         let hk = fract(s1.w * 7.31 + f32(k) * 0.37);
-        let ck = vec2f(cos(an), sin(an)) * (0.42 + 0.12 * hk);
+        let ck = vec2f(cos(an), sin(an)) * (mix(0.42, 0.34, tower) + 0.12 * hk);
         let dk = length(d2 / max(s0.z, 1.0) + ck) / (0.5 + 0.12 * hk);
-        dome = max(dome, (0.5 + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
+        dome = max(dome, (mix(0.5, 0.68, tower) + 0.3 * hk) * sqrt(max(1.0 - dk * dk, 0.0)));
       }
       // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
       // between them)
@@ -14595,7 +14950,33 @@ fn lumpAt(q : vec3f) -> vec2f {
   // the cells move by what differs from the drifting frame's own motion (CP.c.yz)
   let wnd = textureSampleLevel(tWind, sLin, uvm, 0.0);
   let gr = textureSampleLevel(tGrav, sLin, uvm, 0.0);
-  // (how high "aloft" starts follows the layer's base: with the base 70 m up, cloud from the base upward rides the
+  // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w), the circles round the clouds
+  // that move (CP.qk, HOT): there the body follows the seed map fast, below)
+  // (qp: those of them round a cloud a power pulls down, w 2: the floor comes down there, below; round one the wind,
+  // heat or the flyer moves, w 1, it does not)
+  var qk = 0.0; var qp = 0.0;
+  if (fract(CP.cutK[1].w) > 0.25) {
+    let sq = p + CP.a.zw;
+    for (var i = 0; i < 2; i++) {
+      let hc = CP.qk[i];
+      if (hc.w <= 0.0) { continue; }
+      let dq = vec2f(wrapC(sq.x - hc.x, SP), wrapC(sq.y - hc.y, SP));
+      let qi = 1.0 - smoothstep(hc.z, hc.z + 200.0, length(dq));
+      qk = max(qk, qi); qp = max(qp, qi * step(1.5, hc.w));
+    }
+  }
+  // No cloud under FLOOR m over the ground right under it (the owner on build 950: "some of the clouds are way too low
+  // make them be above 80 meters unless I pull the clouds down"): a dune's crest or a rim under a cloud whose base
+  // follows the land's mean dents its base, it does not stand in it. A power pulling clouds down (heavier gravity, a
+  // Slam, a Crush, a whirl's rope, the Gather: the clouds it pulls down, CP.qk w 2) brings them down to FLOOR -
+  // FLOOR_PULLED.
+  let pulled = max(clamp((gr.x - 1.0) * 20.0, 0.0, 1.0), qp);
+  // (counted at the cell's bottom, half a layer under its middle: the layers there are 30 to 35 m apart and the march
+  // reads between them, so a cell held clear by its middle still showed cloud down to 63 m over the ground)
+  let fl = ground + ${FLOOR}.0 - ${FLOOR_PULLED}.0 * pulled;
+  let flK = smoothstep(fl - 5.0, fl + 15.0, y - 0.5 * dz);
+  t *= flK;
+  // (how high "aloft" starts follows the layer's base: with the base 100 m up (70 until build 950), cloud from the base upward rides the
   // frame. It was fixed at 150 to 900 m: all of a low cloud then rode the ground's wind against the frame and was
   // sampled afresh every round, which smeared it into a soft lens)
   let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
@@ -14633,7 +15014,11 @@ fn lumpAt(q : vec3f) -> vec2f {
   }
   let old = textureLoad(tV, cell, 0);
   let lifted = lightAt(p).x;
-  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
+  // (the hot ground's updraft lifts cloud only inside its heap, up to its top: the heap grows taller through its seed
+  // (cloudbodies.js BOIL). It lifted cloud past the top with nothing to stop it, at up to 26 m/s while the sand stayed
+  // hot, a tube as wide as the fire: the owner on build 950, "not a direct line going up")
+  let upK = 1.0 - smoothstep(top - 40.0, top + 60.0, y);
+  var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) * upK + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
     - (gr.x - 1.0) * 3.0 * inMap + wh.z + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   let hl = length(horiz);
   if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
@@ -14646,7 +15031,9 @@ fn lumpAt(q : vec3f) -> vec2f {
   // (no cell takes its cloud from more than two cells off in one round: winds, a whirl and hurried time over each
   // other could add up to hundreds of metres, and cloud read from that far tears the body into specks)
   mv *= min(1.0, 2.0 * VOL_CELL / max(length(mv), 1e-3));
-  let bw = volW(y - rise * TS * back * baseDt(), y0);
+  // (and none from more than two layers over or under it: a power's updraft under hurried time carried cloud up or
+  // down past the heaps' tops and bases in one round, a pole or a curtain)
+  let bw = volW(y - clamp(rise * TS * back * baseDt(), -2.0 * dz, 2.0 * dz), y0);
   let a0 = textureSampleLevel(tV, sRep, vec3f((ax - mv) / VOL_SPAN, clamp(bw, 0.5 / VOL_L, 1.0 - 0.5 / VOL_L)), 0.0);
   var f = a0.r * 2.0;
   // a cell come in at the rim of the box (or after Reset, or at the start) takes what the weather wants at once;
@@ -14655,12 +15042,26 @@ fn lumpAt(q : vec3f) -> vec2f {
   // grows inside a seed (fast), fades outside it (slower; faster where the air is dry); rewound time heals
   let heal = 1.0 + 6.0 * tm.y;
   let adt = abs(dt);
-  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / 18.0), t > f);
+  // (heavy cloud, a storm's or one the rain has soaked (cloudseeds.js SOAK), fills in within some seconds: the rain's
+  // own mark did, and the soaked seeds took 18 s, too slow to see the water take hold where the owner pours it)
+  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 5.0, smoothstep(1.0, 1.4, t))), t > f);
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
-  // within a second: real cloud is where a pushed cloud is, and gone from where it was)
-  rate = max(rate, step(0.25, fract(CP.cutK[1].w)) * (1.0 - exp(-adt / 0.6)));
+  // within a second: real cloud is where a pushed cloud is, and gone from where it was. Only round the clouds that
+  // move (CP.qk, HOT): until build 950 it was everywhere in the box, and a power on one cloud, or the flyer touching
+  // one, set every cloud in view relaxing to its seed's smooth shape: "they change shape by themselves")
+  rate = max(rate, qk * (1.0 - exp(-adt / 0.6)));
+  // (cloud under the floor, or carried under its heap's base (down a lee slope, by a power's wind), clears within
+  // seconds, as sinking air warms and dries it: it faded over 40 to 70 s, a curtain reaching down to the ground)
+  if (t < f) {
+    let under = max(1.0 - flK, (1.0 - smoothstep(base - 25.0, base - 8.0, y)) * (1.0 - pulled));
+    rate = max(rate, under * (1.0 - exp(-adt / 4.0)));
+    // (and a turret the updraft over a fire has carried over its heap's top mixes with the dry air round it and is
+    // gone within seconds: it lingered 40 to 70 s, a pole)
+    let over = smoothstep(top + 20.0, top + 60.0, y) * smoothstep(0.5, 3.0, wnd.w * inMap);
+    rate = max(rate, over * (1.0 - exp(-adt / 6.0)));
+  }
   f += (t - f) * rate;
   // (cells the window's last move brought in hold what wrapped round from the far side: they take the target)
   let sh = CP.d.zw;
@@ -14694,13 +15095,21 @@ fn lumpAt(q : vec3f) -> vec2f {
   let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
   sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, distance(vec3f(p.x, y, p.y), eye))) * step(0.5, CP.c.w);
   f *= exp(-adt * sink);
-  // the air box's steam and cloud: all of it under the clouds' base (steam, fog, a lift's cloud), above it only what
-  // it holds beyond the weather's own (its coarse cells condense at their own heights)
+  // the air box's steam and cloud: under the clouds' base what it holds beyond the weather's own (steam, fog, a lift's
+  // cloud), above it that too, and no higher than a little over the heap standing there (its coarse cells condense at
+  // their own heights)
+  // (until build 950 the two were the wrong way round to what this said, since the body was first written: all of the
+  // box's cloud above the base was taken. Rain over the whole map loads the box's air, 6 km square, with cloud up to
+  // 1.4 km, and all of it stood in the sky: on the rig every column of the window cloudy from 220 m up to the volume's
+  // top at 1.4 km, a flat slab with the box's straight square edge (the owner on build 950, "the whole sky is a square
+  // of cloud"); and the steam over boiling water rose 1.1 to 1.7 km in 64 m cells, a pole a cell or two wide over the
+  // lake ("not a direct line going up"). Now it joins the clouds standing there, denser where the water touches them,
+  // or stands as a low puff where there is none.)
   // (the box's cloud is drawn, but casts no shade in the body's light: its shadow on the ground is the box's own (K.y,
   // which the ground's warming and drying read too), so it is not counted twice)
   let fL = f;
   let cb = min(1.6 * c.y, 1.5);
-  f = max(f, select(cb, max(cb - t - 0.3, 0.0), y < CP.b.y));
+  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + 20.0, top + 120.0, y), 1.0, y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
@@ -14749,10 +15158,10 @@ var EDIT_FLOATS = 4 + EDIT_STAMPS * 8;
 var CLOUD_RU = (
   /* wgsl */
   `
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3> }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3>, look : vec4f }
 `
 );
-var CLOUD_RU_FLOATS = 104;
+var CLOUD_RU_FLOATS = 108;
 var CLOUD_SAMPLE = (
   /* wgsl */
   `
@@ -15114,11 +15523,44 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // deep-scattered light, which in a golden light made it a beige mound; and a storm's heavy cloud, whose depth
   // from above is past what a fair heap can reach, is darker below)
   let amb = (mix((*r).ambLow * 0.8, (*r).ambTop * 0.62, up) + (*r).ambSide * (1.2 * side * (1.0 - up))) * (0.62 + 0.38 * exp(-sigC * 40.0)) * (1.0 - 0.45 * smoothstep(8.5, 12.0, odK)) * ${knob("amb", 1)};
-  var Lc = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5) * sunD + amb) * (0.95 * skinLit) * mix(${knob("belly", 0.7)}, 1.0, exp(-${knob("bellyk", 0.4)} * odK));
-  // (heavy cloud, a storm's, one the Water has soaked, the thunderhead the Gather squeezes, is dark slate through,
-  // its sunny side too: shaded only by its depth, its flanks took the sky's light and it stood white (the owner,
-  // 2026-12-06: "pouring lighting into a cloud to create a storm cloud"))
-  Lc *= mix(vec3f(1.0), vec3f(0.36, 0.38, 0.44), heavyK);
+  // (heavy cloud, a storm's, one the Water has soaked, the thunderhead the Gather squeezes, is dark slate through:
+  // shaded only by its depth, its flanks took the sky's light and it stood white (the owner, 2026-12-06: "pouring
+  // lighting into a cloud to create a storm cloud"). Its depths, its belly and the light of the sky on it are slate,
+  // and its belly darker still; the sun's own light where it reaches the skin keeps the sun's colour (the owner on
+  // build 950: "make the storm clouds darker like actually storm clouds and give them that hues from the sun"). Until
+  // build 950 all of its light was one flat slate (0.36, 0.38, 0.44), its sunny side the same as its depths. The steps
+  // count a cloud heavy only under some depth of cloud from above (bandStep), so a soaked deck's or a storm's sunlit
+  // top is lit as fair cloud is, over a dark body: investigator "storm", round 1.)
+  // (0.26 on the first try: a storm's flank 3 km off stood near black, smoke more than cloud)
+  // (the light deep in it, scattered many times, and the sky's and the land's light on it lose their colour there: in
+  // the desert the sand's warm light under a slate tint made the first try of this a muddy brown, not a storm)
+  // (fair cloud, heavyK 0, skips this: the same light either way, a dozen operations and an exp fewer for each of its
+  // lit samples, which are nearly all of them)
+  var sunT = vec3f(1.0); var ambH = amb; var sunIn = 1.0;
+  if (heavyK > 0.0) {
+    let slate = mix(vec3f(1.0), vec3f(${knob("slate", 0.34)}, ${knob("slate", 0.34)} + 0.03, ${knob("slate", 0.34)} + 0.09), heavyK);
+    sunIn = exp(-0.35 * odS);
+    sunT = mix(slate, vec3f(1.0), sunIn);
+    ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
+  }
+  var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob("belly", 0.7)}, 1.0, exp(-${knob("bellyk", 0.4)} * odK));
+  Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
+  // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
+  // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its radius, how
+  // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and lower body, less where the sun reaches,
+  // not its top; on its slate a grey teal-green, not olive)
+  // (over the storm's own circle and the thundercloud's flanks round it: full to 1.6 km past its circle, none 1.5 km
+  // further. The first try faded it out from the storm's own circle, which lies inside the tower's skin: the tower
+  // stands 1.4 km round at its foot (cbRadius, a 5 km tower), so from outside no green showed at all. The second, full
+  // up to 300 m over the base and gone by 1.5 km, at (0.72, 1.0, 0.80) and on its sunlit side too, turned the whole
+  // tower seen from afar olive; the third, full only to 200 m over the base, gone by 1 km, at most 0.85, and only as
+  // far as the sun does not reach, left a trace no eye would see. Now: full to 300 m over the base, gone by 1.3 km, at
+  // most 0.9 of (0.70, 0.96, 0.88), six tenths of it gone where the sun reaches its skin whole)
+  if (R.look.w > 0.0 && heavyK > 0.0) {
+    let gR = R.look.z + 1600.0;
+    let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
+    Lc *= mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
+  }
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
@@ -15128,7 +15570,7 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
       let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
       let dxz = distance(p.xz, bo.xz);
       // (full from just under the layer's base: it grew over the 300 m above the strike while the base stood that
-      // high; with the base 70 m up a storm's belly, 35 to 150 m over the strike, would get a tenth of the flash)
+      // high; with the base 100 m up (70 until build 950) a storm's belly, 65 to 180 m over the strike, would get little of the flash)
       Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
     Lc += Lb;
@@ -15181,17 +15623,40 @@ var<private> pLit : f32 = 1.0;
 var<private> heavyK : f32 = 0.0;
 // The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
 // of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
-// flying through one passes lumps and gaps. Faded to nothing where a step (ds) is far longer than the lumps: carved by
-// a few far-apart samples, a rim would only sparkle from frame to frame. y: how much is carved there.
-fn carved(f : f32, odK : f32, n : f32, ds : f32, nearEye : f32) -> vec2f {
+// flying through one passes lumps and gaps. Faded out with the distance t: far off, carved by a few far-apart
+// samples, a rim would only sparkle from frame to frame. y: how much is carved there.
+// (Faded by the distance since build 950, full to about 250 m and none past 900 m, about what the phone's 8 steps gave
+// on the whole. Until then by the step's length (1 - smoothstep(90, 420, ds)); but the steps are laid over the ray's
+// stretch through the near box, which changes with the heading, with the eye's place in the window and at each of its
+// moves, and with the quality knob, so the same cloud at the same distance was carved deeper or not at all as one
+// turned or flew on: the investigator "stable" on build 950 found 0.43 of the carve on a cloud 550 m off at one
+// heading, 0.15 at another: its outline changed as the owner flew round it, "they change shape by themselves".)
+// (And never through: until build 950 the noise could eat up to 0.68 of a cell's cloud anywhere but deep inside a
+// body, so thin cloud (a small heap, one forming or thinning, the cells at a body's rim) came out holed wherever the
+// noise dipped, each hole a square march pixel on the phone: the owner on build 950, "its also still pretty blotchy
+// and static looking" (his shot1: thin heaps holed like lace). Now the cut takes at most CARVE_CAP of what the cloud
+// holds over the skin (SKIN), and CARVE_RIM more: cloud at 0.8 is dipped, not holed; a body's outline, under the
+// skin, is still dented by up to CARVE_RIM. The shape investigator's cap, on thin cloud too: shot1's holes are in thin
+// cloud. (CARVE_RIM 0.14 from the rig, desert, 35 m over a heap: at 0.06 the outlines went smooth and the thinnest
+// fringes came out as lace; at 0.14 those fringes are gone or whole and the outlines keep some dents.)
+const CARVE_CAP = ${knob("cap", 0.7)}; const CARVE_RIM = ${knob("rimcut", 0.14)};
+fn carved(f : f32, odK : f32, n : f32, t : f32, nearEye : f32) -> vec2f {
   // how deep in the body the spot is: under a top (light from above already dimmed) or well inside (full)
   // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
   let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
   let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
   // (more at the tops, where the light from above is least dimmed: cauliflower)
-  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(90.0, 420.0, ds)) * ${knob("erode", 1)};
-  return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - er * (1.0 - n), er);
+  let er = (1.0 - body) * mix(0.42, 0.68, exp(-0.8 * odE)) * (1.0 - smoothstep(250.0, 900.0, t)) * ${knob("erode", 1)};
+  let cut = min(er * (1.0 - n), max(CARVE_CAP * (f - SKIN), 0.0) + CARVE_RIM);
+  return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) - cut, er);
 }
+// How wide a spot the fine noise is read over at distance t, m: what a step of the phone's march spans there on the
+// whole (STEP_SPAN of the distance), or a picture point if wider. Until build 950 the step's own length: the noise got
+// finer or coarser with the heading and the window's place, as the carve did (see carved), and looking down on low
+// heaps from above, where the stretch through the band is short and its steps a few tens of metres, it was at its
+// finest: the pinholes of the owner's shot1.
+const STEP_SPAN = ${knob("span", 0.4)};
+fn noiseFoot(t : f32, pix : f32) -> f32 { return max(STEP_SPAN * t, t * pix); }
 fn lanes(q : vec2f) -> f32 { return cutLane(q, R.cut[0], R.shd.xy) * cutLane(q, R.cut[1], R.shd.zw); }
 // One step in the band: the volume, carved at its rims. (tStart: where along the ray the step began, m)
 fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
@@ -15202,31 +15667,39 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
-  // dark grey through, its base near black)
-  let heavy = smoothstep(1.05, 1.8, f);
-  var odS = v.b * OD_MAX + 4.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
+  // dark grey through, its base near black; but only under some depth of cloud from above: its top skin, seen from
+  // above or from afar, is lit as fair cloud is, the sun's colour on it (until build 950 a soaked deck's top was as
+  // dark slate as its base))
+  let heavy = smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, v.a * OD_MAX);
+  // (and toward the sun only a little deeper: 4 until build 950, which left even its sunlit flank a twentieth of the
+  // sun, charcoal on the sun's side too; at 2 that flank takes the sun's own colour over its dark depths, "give them
+  // that hues from the sun")
+  var odS = v.b * OD_MAX + 2.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
   var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
   let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
   // (the Sword's cuts: a clean slit along each, while it lives)
   let cut = R.shd.y + R.shd.w > 0.0;
   if (f >= 0.01) {
-    let er = carved(f, odK, 0.5, ds, 0.0).y;
+    let er = carved(f, odK, 0.5, t, 0.0).y;
     if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: the lumps travel with the cloud; their tile, 768 m, divides the frame's wrap, 6144 m)
-      let foot = max(ds, t * (*r).pix);
+      let foot = noiseFoot(t, (*r).pix);
       // (round an eye inside a cloud the lumps are big and soft: fine ones, met by a few samples, were a wall of dots)
       let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot / 24.0, 1.0)) + 1.5 * nearEye);
       n = dn.r * 0.6 + dn.g * 0.4;
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
-    g = carved(f, odK, n, ds, nearEye).x;
+    g = carved(f, odK, n, t, nearEye).x;
     if (cut) { g *= lanes(p.xz); }
-    let wd = clamp(ds / 1600.0, 0.0, 0.22);
-    // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
-    d = smoothstep(${knob("edge0", 0.28)} - wd, ${knob("edge1", 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
     // (where the noise carves a rim the light gets in: its depths shallower, so carved rims stay bright, not grey)
     cs = smoothstep(0.0, 0.5, er) * 0.5;
+    // (the outline's softness by the distance, as the carve (ds / 1600 until build 950, a step being about half the
+    // distance at the phone's 8); and a little softer where the noise carves, so a dent fades over some metres, not at
+    // a march pixel's hard edge)
+    let wd = clamp(t / 3200.0, 0.0, 0.22) + ${knob("soft", 0.06)} * cs;
+    // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
+    d = smoothstep(${knob("edge0", 0.28)} - wd, ${knob("edge1", 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
@@ -15249,9 +15722,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
         let tm = 0.5 * (tA + tB);
         let pm = (*r).o + (*r).d * tm;
         let vm = volAt(pm);
-        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm);
-        let om = vec2f(vm.b * OD_MAX + 4.0 * hm, vm.a * OD_MAX + 6.0 * hm);
-        var gm = carved(fm, om.y, n, ds, nearEye).x;
+        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm) * smoothstep(0.4, 2.5, vm.a * OD_MAX);
+        let om = vec2f(vm.b * OD_MAX + 2.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+        var gm = carved(fm, om.y, n, tm, nearEye).x;
         if (cut) { gm *= lanes(pm.xz); }
         if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
       }
@@ -15299,14 +15772,14 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  let heavy = smoothstep(1.05, 1.8, c.x);      // (a storm's: dark, as near)
+  let heavy = smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z);      // (a storm's: dark, as near, its top lit)
   // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
   skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
   // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
   heavyK = heavy;
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 4.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
   heavyK = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -15416,7 +15889,7 @@ fn cbMarch(r : ptr<function, Ray>, k : Cb, tIn : f32, jit : f32, maxd : f32) {
         let hs = (ps.y - R.vol2.z) / k.H;
         own = cbCloud(cbInside(ps.xz - k.c, hs, k.H, k.Rt, k.wd), cbBump(k, ps, tt * (*r).pix, hs)) * 0.05 * k.Rt;
       }
-      let odS = min((min(side, up / sy) * 0.5 + own) * sL, OD_MAX) + 2.5 * heavy;
+      let odS = min((min(side, up / sy) * 0.5 + own) * sL, OD_MAX) + 1.5 * heavy;      // (2.5 until build 950: see bandStep)
       let odK = min(up * sL, OD_MAX) + 6.0 * heavy;
       skyOpen = 0.85 * (1.0 - smoothstep(0.0, 0.25, si + 0.28 * bump));
       heavyK = heavy;
@@ -15505,7 +15978,7 @@ const MAXD = 46000.0;
   r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
   r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), 0.7) * 0.42 + F.fog.rgb * 0.05;
   // (the land's own light on the undersides, more the brighter the land: R.shadow.w, the place's figure (bounce in
-  // main.js CLOUDS). The clouds stand 70 m over it now: over snow their bellies are pale, over grass grey.)
+  // main.js CLOUDS). The clouds stand 100 m over it now (70 until build 950): over snow their bellies are pale, over grass grey.)
   r.ambLow += (F.sunColor.rgb * (F.sunColor.a * 0.5 * max(F.sunDir.y, 0.0)) + F.skyMid.rgb * 0.4) * R.shadow.w;
   r.ambSide = (F.skyHorizon.rgb + F.skyMid.rgb) * 0.5;
   let bq = vec2i(floor(v.pos.xy)) & vec2i(63);
@@ -19205,7 +19678,15 @@ fn grassPatch(p : vec2f) -> vec3f {
     let pe = 0.015 + px * 0.6;
     let pud = 1.0 - smoothstep(thr - pe, thr + pe, microH);
     let still = (1.0 - smoothstep(0.10, 0.30, slope)) * (1.0 - smoothstep(0.4, 1.2, speed)) * (1.0 - smoothstep(0.25, 1.0, px)) * (1.0 - smoothstep(0.08, 0.35, S.z));
-    let wAmt = mix(smoothstep(0.002, 0.025, depth), pud, still);
+    // (far off, a film of rain is wet land, not water: the owner on build 950, "when I use rain on the whole map
+    // things really far away look horrible wet like the mountains and hills". After a minute of the whole map's rain
+    // some 3 cm of water lies on nearly every cell; 2.5 cm counted as all water, so every far pixel was a mirror of the
+    // sky, and on the far mountains' coarse steep faces the ledges' pools drew stripes. Now, from a quarter of a metre
+    // a pixel to 2 m, it takes from 4 cm to 30 cm of water to count as water, and a steep face far off (from 0.35 to
+    // 0.8 of slope) is never water at all: wet dark rock and sand, the darkening of wet ground above. Until build 950
+    // it was 2 mm to 2.5 cm everywhere. A far lake or river is deeper and looks as it did.)
+    let farK = smoothstep(0.25, 2.0, px);
+    let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 + flow * 0.6;
@@ -19247,7 +19728,8 @@ fn grassPatch(p : vec2f) -> vec3f {
     let nv = max(dot(wn, view), 0.0);
     // (from far off the water must still read as water: a thin stream's shallows, a pixel across, are given a little
     // of the colour of deeper water)
-    let dLook = max(depth, smoothstep(0.15, 1.2, px) * 0.7 * smoothstep(0.002, 0.04, depth));
+    // (and a far film is not given the deep colour: from 4 cm to 25 cm far off, 2 mm to 4 cm until build 950)
+    let dLook = max(depth, smoothstep(0.15, 1.2, px) * 0.7 * smoothstep(mix(0.002, 0.04, farK), mix(0.04, 0.25, farK), depth));
     let through = exp(-dLook * vec3f(1.6, 0.42, 0.30));
     // (a pond's few metres are green-blue; a lake deeper than that is dark blue, seen from the air)
     let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
@@ -19341,8 +19823,9 @@ fn grassPatch(p : vec2f) -> vec3f {
   col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
-  // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down)
-  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
+  // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down;
+  // nothing under a flash inside a cloud, game/powers.js SHEET, whose top is 0)
+  for (var i = 0; i < 4; i++) { let bt = F.bolts[i]; if (bt.w > select(0.0, ${BOLT.lead.toFixed(3)}, F.boltx[i * 3 + 1].w > 0.5) && bt.w < 1.0 && F.boltx[i * 3].y > 0.5) { let sz = max(F.boltx[i * 3].x, 1.0); let d2 = dot(xz - bt.xz, xz - bt.xz); col += c * vec3f(2.2, 2.4, 3.2) * (1.0 - bt.w) * (1.0 - bt.w) * 14.0 * sz / (1.0 + d2 / (40.0 * sz * sz)); } }
   // ball lightning lights the land under it, violet-blue, and each arc it throws flashes where it lands
   { let ob = F.orb[0]; if (ob.w > 0.0) { let d2 = dot(xz - ob.xz, xz - ob.xz) + ${(ORB.hover * ORB.hover).toFixed(2)}; col += c * vec3f(1.1, 1.3, 3.0) * ob.w * 4.0 / (1.0 + d2 / 10.0);
     let ar = F.orb[1]; if (ar.w > 0.0) { let e2 = dot(xz - ar.xz, xz - ar.xz); col += c * vec3f(2.0, 2.2, 3.2) * ar.w * 5.0 / (1.0 + e2 / 3.0); } } }
@@ -20014,7 +20497,8 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     shove += d / max(dl, 0.5) * exp(-at * at / 40.0) * rg.w * select(0.6, 1.0, at < 0.0);
   }
   for (var i = 0; i < 4; i++) {
-    let bo = F.bolts[i]; if (bo.w <= 0.0) { continue; }
+    // (not a flash inside a cloud, game/powers.js SHEET: its top is 0, and nothing comes down)
+    let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
     let d = base - bo.xz; let dl = length(d);
     shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * 0.8;
   }
@@ -22394,6 +22878,8 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     let b = boltAt(bi);
     if (b.w <= 0.0 || b.w >= 1.0) { return o; }
     let X0 = F.boltx[bi * 3u];
+    // (a flash inside a cloud, game/powers.js SHEET, has no channel: its top is 0; the clouds' march lights it)
+    if (X0.y < 0.5) { return o; }
     let size = max(X0.x, 1.0); let seed = X0.w * 0.173 + f32(bi) * 0.031;
     if (F.boltx[bi * 3u + 1u].w < 0.5) {
       // the old look (as before build 937): a jagged line from a cloud straight down to where it strikes, there at
@@ -22503,6 +22989,17 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }
     else { width = 1.6; col = hue * 0.9 * linked; }
     }
+  }
+  // (a bolt far off is no thinner than 0.9 pixel for its core and branches and 2.6 for its glow, half widths, dimmed
+  // by the square root of how much wider that is than it is: the owner on build 950 ("actually lighting coming out of
+  // them"), when a storm a kilometre or two off drew its 0.35 m core at a fifth of a pixel, and its glow at under two,
+  // so its bolts were near enough unseen. Until build 950 they kept their metres whatever the distance. No more
+  // corners nor fragments to speak of: the same two strips, a pixel or two wider far off. A core is 0.35 m times the
+  // bolt's size, the giant's 1.2 m; a glow 3.2 m times it at least: 2 m tells them apart)
+  if (ii < 48u) {
+    let pxW = distance(F.cam.xyz, p) * F.misc.w; let w0 = width;
+    width = max(w0, select(2.6, 0.9, w0 < 2.0) * pxW);
+    col *= sqrt(w0 / max(width, 1e-4));
   }
   let toEye = normalize(F.cam.xyz - p);
   let across = normalize(cross(tang, toEye));
@@ -29177,8 +29674,12 @@ function makeCloudGround(W, meta, windowMean) {
   const WIN = meta.size || 3072;
   const n = W.coarse.n, f = new Float32Array(W.coarse.data.buffer, W.coarse.data.byteOffset, n * n * 4), size = W.size;
   const sea = meta.seaLevel || 0, bs = n / B, bm = size / B;
-  const blk = new Float64Array(B * B);
-  for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) blk[(j / bs | 0) * B + (i / bs | 0)] += Math.max(f[(j * n + i) * 4], sea);
+  const blk = new Float64Array(B * B), top = new Float64Array(B * B).fill(-1e9);
+  for (let j = 0; j < n; j += 2) for (let i = 0; i < n; i += 2) {
+    const b = (j / bs | 0) * B + (i / bs | 0), v = Math.max(f[(j * n + i) * 4], sea);
+    blk[b] += v;
+    if (v > top[b]) top[b] = v;
+  }
   for (let k2 = 0; k2 < B * B; k2++) blk[k2] /= Math.max(1, Math.ceil(bs / 2) * Math.ceil(bs / 2));
   const box2 = (cx, cz) => {
     let s = 0, w = 0;
@@ -29216,9 +29717,11 @@ function makeCloudGround(W, meta, windowMean) {
   const sx = home[0] + hw2, sz = home[1] + hw2;
   if (W.cloudG0 === void 0) W.cloudG0 = W.x0 === home[0] && W.z0 === home[1] ? windowMean : box2(sx, sz);
   const g0 = W.cloudG0, w0 = wide(sx, sz);
+  const hi = new Float64Array(B * B);
+  for (let k2 = 0; k2 < B * B; k2++) hi[k2] = top[k2] > -1e8 ? 0.5 * (blk[k2] + top[k2]) : blk[k2];
   const soft = new Float32Array(B * B), wr = (v) => (v % B + B) % B;
   for (let j = 0; j < B; j++) for (let i = 0; i < B; i++) {
-    soft[j * B + i] = 0.5 * blk[j * B + i] + 0.125 * (blk[j * B + wr(i - 1)] + blk[j * B + wr(i + 1)] + blk[wr(j - 1) * B + i] + blk[wr(j + 1) * B + i]);
+    soft[j * B + i] = 0.5 * hi[j * B + i] + 0.125 * (hi[j * B + wr(i - 1)] + hi[j * B + wr(i + 1)] + hi[wr(j - 1) * B + i] + hi[wr(j + 1) * B + i]);
   }
   const landAt = (x, z) => {
     const fx2 = x / bm - 0.5, fz = z / bm - 0.5, i = Math.floor(fx2), j = Math.floor(fz), u = fx2 - i, v = fz - j;
@@ -31566,7 +32069,7 @@ var Engine = class {
     this._volShift = [0, 0, 0];
     this._cloudPass = { label: "clouds", colorAttachments: this.cloudMarch.layers.map((v) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: [0, 0, 0, 1] })) };
     this._resolvePass = this.cloudHist.map((t) => ({ label: "cloud history", colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: "clear", storeOp: "store", clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
-    this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS3) };
+    this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS3), green: new Float32Array(4) };
     this._prevVP = new Float32Array(16);
     this._prevCU = new Float32Array(4);
     this._prevWorld = [0, 0];
@@ -32424,6 +32927,11 @@ var Engine = class {
     }
     r[67] = any;
     for (let k2 = 0; k2 < 12; k2++) r[92 + k2] = cp[40 + k2];
+    const gn = fx2.green;
+    r[104] = gn[0] - wx;
+    r[105] = gn[1] - wz;
+    r[106] = gn[2];
+    r[107] = gn[3];
     const cuts = this.cloudCuts;
     for (let k2 = 0; k2 < 2; k2++) {
       const o = k2 * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -32478,6 +32986,7 @@ var Engine = class {
     const bd = sd.bodies;
     sd.baseM = this.cloudBaseM;
     bd.driftV = this._driftV;
+    bd.flyY = scene2.player ? scene2.player.y - (this.groundMean + this.cloudBaseM) : NaN;
     bd.step((scene2.dt || 1 / 30) * Math.min(scene2.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
     const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
@@ -32533,6 +33042,13 @@ var Engine = class {
     this.cloudBaseHere = base + sd.liftHere;
     cp[38] = under;
     cp[39] = bd.n + (bd.quick > 0 ? 0.5 : 0);
+    for (let k = 0; k < 2; k++) {
+      const o = k * 4;
+      cp[52 + o] = bd.hot[o];
+      cp[53 + o] = bd.hot[o + 1];
+      cp[54 + o] = bd.hot[o + 2];
+      cp[55 + o] = bd.hot[o + 3] > 0 ? bd.hotP[k] > 0 ? 2 : 1 : 0;
+    }
     cp[34] = base + nb[0] - 60;
     cp[35] = base + nb[1] * LUMP_HIGH + 60;
     const fs = this.skyFx.storms;
@@ -32583,11 +33099,13 @@ var Engine = class {
   endStorms() {
     this.skyFx.storm.fill(0);
     this.skyFx.storms.fill(0);
+    if (this.skyFx.green) this.skyFx.green.fill(0);
   }
   resetSky() {
     const fx2 = this.skyFx;
     fx2.storm.fill(0);
     fx2.storms.fill(0);
+    if (fx2.green) fx2.green.fill(0);
     const ed = this.cloudEdit;
     ed.bx = ed.by = ed.acc = ed.fade = 0;
     ed.clear = true;
@@ -32655,7 +33173,7 @@ var Engine = class {
             gm = Math.min(1, Math.max(0, last));
           }
         } else if (md > 0.5 && !bodies) stamp(x, z, 400 + 10 * r, Math.min(0.5, 0.08 * s), 0, 0);
-      } else if ((kind === 3 || kind === 7) && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
+      } else if (kind === 3 && i === 0 && md < 0.5 && still && r >= 12) stamp(x, z, markReach(r), 0, 0.25 * Math.min(1, last), 0);
       else if (kind === 5 && still && r >= 12) stamp(x, z, markReach(r), 0.15 * Math.min(1, md), 0, 0);
       else if (kind === 16 && still) {
         const m = Math.round(md);
@@ -32895,6 +33413,36 @@ var Engine = class {
         wholeT = all2;
       }
     }
+    const gr = fx2.green || (fx2.green = new Float32Array(4));
+    let gb = -1, gsc = 0;
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS3;
+      if (!(fs[j + 3] > 0.02) || fs[j + 11] > 0 || !(fs[j + 2] >= 150)) continue;
+      for (let k = 0; k < STORMS; k++) {
+        const q = k * STORM_FLOATS3;
+        if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;
+        const reach = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
+        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach && fs[j + 3] * fs[j + 2] > gsc) {
+          gsc = fs[j + 3] * fs[j + 2];
+          gb = j;
+        }
+      }
+    }
+    const gp = Math.abs(pace);
+    if (gb >= 0) {
+      const k = Math.min(1, dt * gp / 30);
+      gr[3] += (Math.min(1, fs[gb + 3] * 1.5) - gr[3]) * k;
+      if (gr[3] < 0.02) {
+        gr[0] = fs[gb];
+        gr[1] = fs[gb + 1];
+        gr[2] = fs[gb + 2];
+      } else {
+        const m = Math.min(1, dt * 0.5);
+        gr[0] += (fs[gb] - gr[0]) * m;
+        gr[1] += (fs[gb + 1] - gr[1]) * m;
+        gr[2] += (fs[gb + 2] - gr[2]) * m;
+      }
+    } else gr[3] = gr[3] > 2e-3 ? gr[3] * Math.exp(-dt * gp / 120) : 0;
     const rc = sk.rainCall || 0;
     if (rc > 0 && 2 * rc > score) {
       tx = (sk.rainX || 0) + wx;
