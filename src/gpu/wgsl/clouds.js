@@ -1,5 +1,5 @@
 import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP, SHADOW_N } from './common.js';
-import { VOL_COMMON, LIGHT_THIN, knob, CB } from './cloudbody.js';
+import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N } from './cloudbody.js';
 // The clouds (clouds-new, notes/clouds-new.md): the cloud body, a simulated volume in the low sky (wgsl/cloudbody.js),
 // marched along each line of sight at a quarter of the picture's size (VOL_MARCH, below), then settled over frames
 // into a history at half its size (CLOUD_RESOLVE: each frame's march takes one of the four half-size pixels under each
@@ -453,10 +453,13 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let slate = mix(vec3f(1.0), vec3f(${knob('slate', 0.34)}, ${knob('slate', 0.34)} + 0.03, ${knob('slate', 0.34)} + 0.09), heavyK);
     sunIn = exp(-0.35 * odS);
     sunT = mix(slate, vec3f(1.0), sunIn);
-    ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
+    // (the sky's light on a heavy cloud's shaded parts less again, the deeper it lies: a storm's belly takes little of
+    // the sky's light, its crown all of it (round 2: until build 981 the slate alone, and the Gather's storm stood pale))
+    ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate * mix(1.0, 0.6, heavyK * (1.0 - up));
   }
   var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob('belly', 0.7)}, 1.0, exp(-${knob('bellyk', 0.4)} * odK));
-  Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
+  // (0.35 until build 981)
+  Lc *= 1.0 - ${knob('hbelly', 0.5)} * heavyK * (1.0 - up);
   // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
   // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its radius, how
   // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and lower body, less where the sun reaches,
@@ -544,6 +547,45 @@ var<private> skinLit : f32 = 1.0;
 var<private> pLit : f32 = 1.0;
 // (how heavy the cloud being lit is, 0..1: set by the steps for the one sample they shade)
 var<private> heavyK : f32 = 0.0;
+// (and how heavy the skin the band last found is: what is left of the ray inside it takes the same)
+var<private> pHv : f32 = 0.0;
+// How heavy a skin is, from its column in the seed map (x: the water the weather or a power asks for there; a fair
+// heap holds 1 at most, a storm's, a soaked or charged cloud's or the Gather's thunderhead's up to 2: cloudseeds.js),
+// and how high up its column the spot stands. Until build 981 a cloud counted heavy only where the volume held it
+// heavy under some depth of cloud from above; but a heap in the volume is a height field (a dome over a flat base), so
+// every flank the eye sees is a top with next to nothing over it, and the Gather's storm (dark, raining, striking:
+// k 1.00) stood WHITE (the coordinator's gh-at3, gh-at11; the owner on build 950, "the clouds I gather should first
+// make a storm cloud"): the investigator "clouds", round 2, held a heap at water 2 and drew it with its slate at 0.34
+// and at 0.02, and only 1315 pixels of it changed. Now the whole of a heavy column is heavy, its flanks too, its top
+// third less (to 0.55 at its crown: the sun's own colour on a storm's crown). Its lower part, to some 0.6 of its height
+// over its base, is shaded as under a deep body whatever stands over the skin: a storm's dark belly and base, its
+// sunlit flanks still taking the sun's own light (sunS), its shaded ones slate. x: how heavy, y: how much of a deep
+// body's shade from above (0..1).
+// (The seed map's texels are 84 m: at a heap's rim, where the eye meets its skin, one filtered read is half way
+// between its core and the clear air round it, about 1 for a storm's as for a fair heap's middle. So the most of the
+// four texels round the skin is taken (one gather, the cost of one read), each counted in full while it carries a
+// quarter of the filter's weight and fading to none where the filter leaves it: a heavy column reaches some 60 m past
+// its texels, and its edge is as smooth as a filtered read's, not the 84 m squares a plain most of four would draw.)
+// (The two reads are kept for the next 120 m of the ray (hcT, hcC): its skin and the thin cloud round it, the
+// fringe under a storm's base too, take the same column, and the fringe is as dark as the base beside it: until
+// build 981 the thin cloud under a heavy base was shaded as fair, lighter squares of the march in a dark belly. A few
+// pairs of reads a ray, where it meets cloud.)
+var<private> hcT : f32 = -1e9;
+var<private> hcC : vec3f = vec3f(0.0);      // (the column's heaviness, its base (window y) and its height, m)
+fn heavyCol(p : vec3f, t : f32) -> vec2f {
+  if (abs(t - hcT) > 120.0) {
+    hcT = t;
+    let uv = (p.xz + R.vol2.xy) / SPM;
+    let m = textureSampleLevel(tM, sRep, uv, 0.0);
+    let gq = textureGather(0, tM, sRep, uv);
+    let fw = fract(uv * ${SEEDMAP_N}.0 - 0.5);
+    let gw = min(vec4f((1.0 - fw.x) * fw.y, fw.x * fw.y, fw.x * (1.0 - fw.y), (1.0 - fw.x) * (1.0 - fw.y)) * 4.0, vec4f(1.0)) * gq;
+    hcC = vec3f(smoothstep(1.1, 1.5, max(max(gw.x, gw.y), max(gw.z, gw.w))), R.vol2.z + m.y, max(m.z, 60.0));
+  }
+  if (hcC.x <= 0.0) { return vec2f(0.0); }
+  let hn = (p.y - hcC.y) / hcC.z;
+  return hcC.x * vec2f(mix(1.0, 0.55, smoothstep(0.65, 1.0, hn)), 1.0 - smoothstep(0.12, 0.6, hn));
+}
 // The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
 // of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
 // flying through one passes lumps and gaps. Faded out with the distance t: far off, carved by a few far-apart
@@ -593,11 +635,14 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   // dark grey through, its base near black; but only under some depth of cloud from above: its top skin, seen from
   // above or from afar, is lit as fair cloud is, the sun's colour on it (until build 950 a soaked deck's top was as
   // dark slate as its base))
-  let heavy = smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, v.a * OD_MAX);
+  // (smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, depth from above) until build 981: see heavyCol, which a skin
+  // takes; this is for the thin cloud and the samples past a skin)
+  let heavy = smoothstep(1.05, 1.6, f) * smoothstep(0.15, 1.2, v.a * OD_MAX);
   // (and toward the sun only a little deeper: 4 until build 950, which left even its sunlit flank a twentieth of the
   // sun, charcoal on the sun's side too; at 2 that flank takes the sun's own colour over its dark depths, "give them
   // that hues from the sun")
   var odS = v.b * OD_MAX + 2.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
+  var hv = heavy;
   var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
   let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
   // (the Sword's cuts: a clean slit along each, while it lives)
@@ -630,12 +675,13 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.0025 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
   var tS = t; var dsS = ds;
-  let rawOd = vec2f(odS, odK);
+  // (the depths as the volume stores them, without the heavy cloud's own: a skin works its heaviness out afresh)
+  let rawOd = vec2f(v.b * OD_MAX, v.a * OD_MAX);
   if (g >= SKIN && sigC * ds > 1.2) {
     // a solid body: lit at its skin (see SKIN)
     if (pG >= SKIN && pT >= 0.0) {
       // (the sample before was inside it already: what is left of the ray takes the same skin's light)
-      tS = pT; odS = pOd.x; odK = pOd.y; skinLit = pLit;
+      tS = pT; odS = pOd.x; odK = pOd.y; skinLit = pLit; hv = pHv;
     } else if ((*r).T > 0.08) {
       var tA = pT; var gA = pG; var odA = pOd; var fA = pF; var known = pT >= 0.0;
       if (!known) { tA = tStart; gA = 0.0; }
@@ -645,8 +691,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
         let tm = 0.5 * (tA + tB);
         let pm = (*r).o + (*r).d * tm;
         let vm = volAt(pm);
-        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm) * smoothstep(0.4, 2.5, vm.a * OD_MAX);
-        let om = vec2f(vm.b * OD_MAX + 2.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+        let fm = vm.r * 2.0;
+        let om = vec2f(vm.b * OD_MAX, vm.a * OD_MAX);
         var gm = carved(fm, om.y, n, tm, nearEye).x;
         if (cut) { gm *= lanes(pm.xz); }
         if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
@@ -660,12 +706,19 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       let fK = min(mix(select(fB, fA, known), fB, sk), 1.0);
       let sL = R.vol.w * ${LIGHT_THIN};
       odS = max(od.x - 0.45 * sL * 72.0 * fK, 0.0); odK = max(od.y - 0.5 * sL * 34.0 * fK, 0.0);
+      // (heavy: by its column, see heavyCol; deeper toward the sun and from above by as much as the skin already lies
+      // in it, so a face turned to the sun keeps the sun's light and one open to the sky stays a little open. Until
+      // build 981 the +2 and +6 were added whatever the depth, at the step's sample, before the bisection)
+      let hk = heavyCol((*r).o + (*r).d * tS, tS);
+      hv = max(hk.x, heavy);
+      odS += 2.0 * hv * smoothstep(0.5, 3.0, odS);
+      odK = max(odK + 6.0 * hv * smoothstep(0.3, 2.5, odK), OD_MAX * hk.y);
       // (the fine lumps of the surface are drawn on after the steps: here the skin takes their mean light and depth)
       if (skinF < 0.0) { skinP = (*r).o + (*r).d * tS; skinF = tS * (*r).pix; }
       skinLit = 0.89;
       odS += 0.72; odK += 0.28;
     }
-    pT = tS; pG = SKIN; pOd = vec2f(odS, odK); pLit = skinLit;
+    pT = tS; pG = SKIN; pOd = vec2f(odS, odK); pLit = skinLit; pHv = hv;
     dsS = max(ds, 60.0);
     skinOn = 1.0;
   } else {
@@ -676,12 +729,18 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // outline of a heap seen against the sky)
     let thin = max(0.8 * eyeIn * (1.0 - smoothstep(250.0, 900.0, t)), 0.6 * (1.0 - smoothstep(0.15, 0.6, d)));
     odS *= 1.0 - thin; odK *= 1.0 - thin;
+    // (thin cloud of a heavy column: as heavy as its skin, its wisps less so)
+    if (f >= 0.01) {
+      let hk = heavyCol(p, t);
+      hv = max(heavy, hk.x * (1.0 - thin));
+      odK = max(odK, OD_MAX * hk.y * (1.0 - thin));
+    }
   }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
   skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
-  heavyK = heavy;
+  heavyK = hv;
   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
   skinLit = 1.0; skinOn = 0.0; heavyK = 0.0;
 }
@@ -695,14 +754,19 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  let heavy = smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z);      // (a storm's: dark, as near, its top lit)
+  // (a storm's: dark, as near, by the same rules as heavyCol: heavy up its column, its top third less; its lower part
+  // shaded as under a deep body. smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z) until build 981: a far heavy
+  // heap's upper half fair)
+  let hc = smoothstep(1.1, 1.5, c.x);
+  let heavy = hc * mix(1.0, 0.55, smoothstep(0.65, 1.0, c.w));
+  let hLow = hc * (1.0 - smoothstep(0.12, 0.6, c.w));
   // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
   skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
   // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
   heavyK = heavy;
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
   heavyK = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -945,7 +1009,7 @@ const MAXD = 46000.0;
       if (rd.y < 0.0 && ro.y < F.sky[3].z - 10.0) { nB = min(nB, max(N / 3, 4)); }
       let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
       var prev = t0;
-      pT = -1.0;
+      pT = -1.0; hcT = -1e9;
       for (var i = 0; i < nB; i++) {
         let xf = (f32(i) + 1.0) / f32(nB);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
