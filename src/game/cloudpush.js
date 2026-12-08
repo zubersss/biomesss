@@ -4,20 +4,43 @@
 // black hole, and hands the engine a short list of forces for the clouds: a stream of wind, a whirl, the Gather, a
 // Slam, a Crush, a Lift, the hole. Nothing of the powers' is changed but what the Gather's thunderhead needs, through
 // what the powers already have: its rain falls through their wide-weather slot (slot 3 of Powers.storms with
-// Powers.falls[3], as the Water's rain does, and only while that slot is free), its bolts are the powers' own strikes
-// (Powers._strike: the bolt, its light and its thunder), and the ball of water it is squeezed into is handed to the
-// powers' balls (Powers.wb, game/waterball.js), and one of those let go is handed back as clouds.
+// Powers.falls[3], as the Water's rain does, while that slot is free; else a slot the storms leave free), its bolts
+// are the powers' own strikes (Powers._strike: the bolt, its light and its thunder), and the ball of water it is
+// squeezed into is handed to the powers' balls (Powers.wb, game/waterball.js), and one of those let go is handed back
+// as clouds. The rain clouds and the storm clouds rain and strike the same way (RAIN_CLOUD), and every bolt out of a
+// cloud starts in it (Powers.cloudTop, from the clouds' base this hands the powers: Powers.cloudBaseAt).
 import { FORCE_FLOATS, FORCE_MAX, F_STREAM, F_WHIRL, F_GATHER, F_HOLE, F_BURST, F_PRESS, F_LIFT, F_CHARGE, F_WET, F_COLD, F_TIME, F_CUT, F_HEAT, F_BODY } from '../gpu/cloudbodies.js';
-import { SEED_PERIOD, SEED_COUNT, SEED_FLOATS } from '../gpu/cloudseeds.js';
+import { SEED_PERIOD, SEED_COUNT, SEED_FLOATS, FREE_MAX } from '../gpu/cloudseeds.js';
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 // (the powers' numbers this reads: a wind's mode 0 a stream, 1 a whirl, 0.25 a storm's gusts, which do not push the
 // clouds; gravity's mode 1 a Slam's pulse, 2 a gather, 3 sent one way, its last number then up -1 .. down +1; a
 // gather's strength (4 + 30 x charge) x (1 + 1.2 x might) and its last number the might)
 const WHOLE = 5e4;
-// Storm clouds (charged by a storm held over them: CHARGE in gpu/cloudbodies.js) flash: a bolt from one of them
-// every `every` seconds (a random share of it more or less) while any is charged past `least`.
-export const STORM_CLOUD = { every: [2.5, 6], least: 0.5 };
+// Storm clouds (charged by a storm held over them: CHARGE in gpu/cloudbodies.js) and rain clouds soaked past
+// RAIN_CLOUD.bolt flash: a bolt out of the base of one of them every `every` seconds (a random share of it more or
+// less) while any is charged past `least`, and a flash inside one of them (Powers._sheet) every `sheet` s between.
+// (Until build 950 only the charged ones struck, and from 140 m over the ground whatever their base; none flashed.)
+export const STORM_CLOUD = { every: [2.5, 6], least: 0.5, sheet: [0.8, 2.5] };
+// RAIN CLOUDS (the owner on build 950: "the storm clouds should be darker and have rain and actually lighting coming
+// out of them same for the rain ones"). A cloud the Water filled (gpu/cloudbodies.js WET: soaked past `wet[0]`, all
+// of it at `wet[1]`) or a storm cloud (charged past `charge[0]`, all of it at `charge[1]`) rains out of its base. Up to
+// `most` of them at once, the most loaded first (of those alike, the nearest the eye), each in a slot of Powers.storms
+// the storms leave free, as rain only (kind 1, strength `least`: no thundercloud is stood on it and the seeds round it
+// are not stacked), over `width` of the cloud's width (at least 60 m; the loaded clouds of a heap touching it rain
+// into the same slot, which widens to take them, up to `wide` m). Its call, `call[0]` .. `call[1]`, loads the air over
+// it (the sky's cloud field gathers, darkens and rains out there, as under a storm; the clouds' march draws a rain
+// shaft under it), and `fall` m of water a second at the fullest comes down besides. (Until build 950 a soaked cloud
+// only swelled and greyed, and a storm cloud only struck: no rain came out of either.)
+export const RAIN_CLOUD = { wet: [0.35, 0.8], charge: [0.5, 0.9], most: 3, least: 0.01, width: 0.8, wide: 400, call: [0.3, 0.9], fall: 0.0008, bolt: 0.75 };
+// The thunderhead's weather, by how dark and loaded it is (k 0..1, gpu/cloudbodies.js headAt: a storm from the first
+// seconds of the Gather, HEAD.dark). It rains from k `least`: its call `call[0]` + `call[1]` k, and `fall` k m of
+// water a second besides (half that once it is squeezed: the water goes into the ball). Lightning comes out of its base
+// from k `bolt`: a strike every (`every[0]` - `every[1]` k) s (a random share more or less; 0.6 of that while it is
+// squeezed), and a flash inside it every `sheet` s between. (Until build 950: rain at 0.0012 k, its call 0.2 + 0.7 k;
+// bolts from k 0.3 every (5 - 3.6 k) s, from 140 m over the ground; but k grew only with the clouds it held, so a
+// small gather was squeezed into a ball before it ever struck.)
+export const HEAD_SKY = { least: 0.12, fall: 0.002, call: [0.3, 0.7], bolt: 0.45, every: [4.5, 3], sheet: [0.8, 2.2] };
 // The player's own body flying through the clouds (the owner on build 946: the clouds should react "through touch"
 // as the people and animals do): flying faster than `least` m/s, between `low` and `high` m over the ground, it
 // shoves the clouds it is in aside (gpu/cloudbodies.js F_BODY); `r` m: how wide it takes hold.
@@ -30,7 +53,34 @@ export class CloudPush {
   constructor() {
     this.on = true;              // (false: the clouds are left alone; tests)
     this.head = { on: false, k: 0 };
-    this._bolt = 1; this._fallAge = 0; this._seed = 12345;
+    this._bolt = 1; this._sheet = 1; this._fallAge = 0; this._seed = 12345;
+    // (the loaded clouds this frame, window m: x, z, radius, how loaded; and the slots they rain into: x, z, r, k)
+    this._lx = new Float32Array(FREE_MAX); this._lz = new Float32Array(FREE_MAX); this._lr = new Float32Array(FREE_MAX); this._lk = new Float32Array(FREE_MAX);
+    this._rain = new Float32Array(RAIN_CLOUD.most * 4); this._rainAge = 0;
+    this._eng = null; this._baseFn = (x, z) => this._baseAt(x, z);
+  }
+  // The clouds' base over a spot (window m), window y: the layer's, lifted over high land as the seeds are there
+  // (CloudSeeds.liftAt); null before the clouds are out. The powers' bolts out of a cloud start over it (Powers.cloudTop).
+  _baseAt(x, z) {
+    const e = this._eng, sd = e && e.cloudSeeds;
+    if (!sd || !e.cloudBase) return null;
+    const wp = e.worldPos, fx = x + (wp ? wp[0] : 0) - sd.drift[0], fz = z + (wp ? wp[1] : 0) - sd.drift[1];
+    return e.cloudBase + (sd.liftAt ? sd.liftAt(fx - SEED_PERIOD * Math.floor(fx / SEED_PERIOD), fz - SEED_PERIOD * Math.floor(fz / SEED_PERIOD)) : 0);
+  }
+  // A free slot of Powers.storms (none taken by a storm, the Water's rain or a cloud's rain this frame), from `from` on; -1: none
+  _free(P, from = 0) {
+    const o = P.storms;
+    for (let i = from; i < 4; i++) if (!(o[i * 12 + 3] > 0) && !(P.falls[i] > 0)) return i;
+    return -1;
+  }
+  // Rain only, in slot i (see RAIN_CLOUD): x, z (window m), radius, its call, m of water a second besides, held (never
+  // now: a held slot counts first for the sky's one storm tower, engine._skyPowers, and the thunderhead's rain, held
+  // until build 950, took it from a real storm let go)
+  _rainIn(P, i, x, z, r, call, fall, age, held) {
+    const o = P.storms, j = i * 12;
+    o[j] = x; o[j + 1] = z; o[j + 2] = r; o[j + 3] = RAIN_CLOUD.least; o[j + 4] = RAIN_CLOUD.least; o[j + 5] = age;
+    o[j + 6] = 1; o[j + 7] = 0; o[j + 8] = held ? 1 : 0; o[j + 9] = 0; o[j + 10] = call; o[j + 11] = 1;
+    P.falls[i] = fall;
   }
   _rnd() { let s = this._seed; s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; this._seed = s; return s / 4294967296; }
 
@@ -127,32 +177,91 @@ export class CloudPush {
       bd.ballHeld = !!wb.hand;
     }
     bd.formed.length = 0; bd.fed = 0;
-    // (storm clouds flash, one bolt from under one of them now and then)
-    this._stormBolt = (this._stormBolt ?? 1) - dt;
-    if (this._stormBolt <= 0 && P && typeof P._strike === 'function') {
-      let k = -1, c = 0;
-      for (let i = 0; i < bd.n; i++) if (bd.ch[i] > STORM_CLOUD.least && i !== bd.head.k) { c++; if (this._rnd() * c < 1) k = i; }
-      if (k >= 0) {
-        const f = (SEED_COUNT + k) * SEED_FLOATS, a = this._rnd() * 6.2832, d = Math.sqrt(this._rnd()) * 0.6 * sd.data[f + 2];
-        const x = nearWin((sd.data[f] + sd.drift[0]) % SEED_PERIOD, wx, cx) + Math.cos(a) * d, z = nearWin((sd.data[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz) + Math.sin(a) * d;
-        P._strike(x, z, 0.4 + 0.5 * bd.ch[k], 6);
+    // ---- the rain clouds and the storm clouds (RAIN_CLOUD): their rain, their bolts and their flashes
+    if (P && P.storms) {
+      if (P.cloudBaseAt !== this._baseFn) P.cloudBaseAt = this._baseFn;
+      this._eng = engine;
+      // (slots 0..2 are the storms'; what fell from them besides is this frame's to say)
+      P.falls[0] = P.falls[1] = P.falls[2] = 0;
+    }
+    const RC = RAIN_CLOUD, d = sd.data, base = engine.cloudBase || 0;
+    let nl = 0, nb = 0;
+    for (let i = 0; i < bd.n; i++) {
+      if (bd.isP[i] || (bd.head.on && i === bd.head.k)) continue;
+      const lk = Math.max(ss(RC.wet[0], RC.wet[1], bd.wet[i]), ss(RC.charge[0], RC.charge[1], bd.ch[i])) * (1 - ss(0, 1, bd.out[i]));
+      if (bd.ch[i] > STORM_CLOUD.least || bd.wet[i] > RC.bolt) nb++;
+      if (lk < 0.05) { this._lk[i] = 0; continue; }
+      const f = (SEED_COUNT + i) * SEED_FLOATS;
+      this._lx[i] = nearWin((d[f] + sd.drift[0]) % SEED_PERIOD, wx, cx); this._lz[i] = nearWin((d[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz);
+      this._lr[i] = d[f + 2]; this._lk[i] = lk; nl++;
+    }
+    // (the most loaded first, of those alike the nearest; a loaded cloud touching one already raining rains into it)
+    const R = this._rain; let m = 0;
+    for (let pass = 0; pass < RC.most && nl > 0; pass++) {
+      let best = -1, bs = 0;
+      for (let i = 0; i < bd.n; i++) {
+        const lk = this._lk[i]; if (lk <= 0 || bd.isP[i] || (bd.head.on && i === bd.head.k)) continue;
+        let near = false;
+        for (let q = 0; q < m; q++) if (Math.hypot(this._lx[i] - R[q * 4], this._lz[i] - R[q * 4 + 1]) < R[q * 4 + 2] + 0.5 * this._lr[i]) { near = true; break; }
+        if (near) continue;
+        const sc = lk / (1 + Math.hypot(this._lx[i] - cx, this._lz[i] - cz) / 3000);
+        if (sc > bs) { bs = sc; best = i; }
       }
-      this._stormBolt = STORM_CLOUD.every[0] + (STORM_CLOUD.every[1] - STORM_CLOUD.every[0]) * this._rnd();
+      if (best < 0) break;
+      const q = m++ * 4; R[q] = this._lx[best]; R[q + 1] = this._lz[best]; R[q + 2] = Math.max(RC.width * this._lr[best], 60); R[q + 3] = this._lk[best];
     }
+    for (let i = 0; i < bd.n && m > 0; i++) {
+      const lk = this._lk[i]; if (lk <= 0 || bd.isP[i] || (bd.head.on && i === bd.head.k)) continue;
+      for (let q = 0; q < m * 4; q += 4) {
+        const dd = Math.hypot(this._lx[i] - R[q], this._lz[i] - R[q + 1]);
+        if (dd < R[q + 2] + 0.5 * this._lr[i]) { R[q + 2] = Math.min(Math.max(R[q + 2], dd + RC.width * this._lr[i]), RC.wide); R[q + 3] = Math.max(R[q + 3], lk); break; }
+      }
+    }
+    // ---- the thunderhead: its rain, its bolts and its flashes (HEAD_SKY)
     bd.headAt(H);
-    if (!H.on || H.k < 0.12 || !P || !P.storms) { this._fallAge = 0; this._bolt = 0.6; return; }
-    const o = P.storms, j = 36;
-    if (!(P.falls[3] > 0) && !(o[j + 3] > 0)) {
-      this._fallAge += dt;
-      o[j] = nearWin(H.x, wx, cx); o[j + 1] = nearWin(H.z, wz, cz); o[j + 2] = Math.max(0.8 * H.r, 60); o[j + 3] = 0.01; o[j + 4] = 0.01; o[j + 5] = this._fallAge;
-      o[j + 6] = 1; o[j + 7] = 0; o[j + 8] = H.held ? 1 : 0; o[j + 9] = 0; o[j + 10] = 0.2 + 0.7 * H.k; o[j + 11] = 1;
-      P.falls[3] = 0.0012 * H.k;
+    const T = HEAD_SKY, headOn = H.on && H.k >= T.least && P && P.storms;
+    let headSlot = -1;
+    if (headOn) {
+      headSlot = this._free(P, 3); if (headSlot < 0) headSlot = this._free(P, 0);
+      if (headSlot >= 0) {
+        this._fallAge += dt;
+        this._rainIn(P, headSlot, nearWin(H.x, wx, cx), nearWin(H.z, wz, cz), Math.max(0.8 * H.r, 60), T.call[0] + T.call[1] * H.k, T.fall * H.k * (1 - 0.5 * (H.sq || 0)), this._fallAge, false);
+      }
+    } else this._fallAge = 0;
+    if (m > 0 && P && P.storms) {
+      this._rainAge += dt;
+      for (let q = 0; q < m * 4; q += 4) {
+        const i = this._free(P, 0); if (i < 0) break;
+        this._rainIn(P, i, R[q], R[q + 1], R[q + 2], RC.call[0] + (RC.call[1] - RC.call[0]) * R[q + 3], RC.fall * R[q + 3], this._rainAge, false);
+      }
+    } else this._rainAge = 0;
+    if (!P || typeof P._strike !== 'function') return;
+    // (the storm clouds and the soaked ones flash: one bolt out of the base of one of them now and then, and flashes
+    // inside them between)
+    const lit = (x, z) => 1 - ss(300, 2500, Math.hypot(x - cx, z - cz));
+    this._stormBolt = (this._stormBolt ?? 1) - dt; this._cloudSheet = (this._cloudSheet ?? 1) - dt;
+    if (nb > 0 && (this._stormBolt <= 0 || this._cloudSheet <= 0)) {
+      let k = -1, c = 0;
+      for (let i = 0; i < bd.n; i++) if ((bd.ch[i] > STORM_CLOUD.least || bd.wet[i] > RC.bolt) && !bd.isP[i] && !(bd.head.on && i === bd.head.k)) { c++; if (this._rnd() * c < 1) k = i; }
+      if (k >= 0) {
+        const f = (SEED_COUNT + k) * SEED_FLOATS, a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.6 * d[f + 2];
+        const x = nearWin((d[f] + sd.drift[0]) % SEED_PERIOD, wx, cx) + Math.cos(a) * dd, z = nearWin((d[f + 1] + sd.drift[1]) % SEED_PERIOD, wz, cz) + Math.sin(a) * dd;
+        const pw = 0.4 + 0.5 * Math.max(bd.ch[k], bd.wet[k]);
+        if (this._stormBolt <= 0) P._strike(x, z, pw, 6, lit(x, z), null, P.cloudTop(x, z, base ? base + d[f + 5] : null));
+        else P._sheet(x, z, pw, lit(x, z));
+      }
     }
-    this._bolt -= dt;
-    if (this._bolt <= 0 && H.k > 0.3 && typeof P._strike === 'function') {
-      const a = this._rnd() * 6.2832, d = Math.sqrt(this._rnd()) * 0.7 * H.r;
-      P._strike(nearWin(H.x, wx, cx) + Math.cos(a) * d, nearWin(H.z, wz, cz) + Math.sin(a) * d, 0.45 + 0.55 * H.k, 6);
-      this._bolt = (5 - 3.6 * H.k) * (0.5 + this._rnd());
+    if (this._stormBolt <= 0) this._stormBolt = STORM_CLOUD.every[0] + (STORM_CLOUD.every[1] - STORM_CLOUD.every[0]) * this._rnd();
+    if (this._cloudSheet <= 0) this._cloudSheet = STORM_CLOUD.sheet[0] + (STORM_CLOUD.sheet[1] - STORM_CLOUD.sheet[0]) * this._rnd();
+    if (!headOn) { this._bolt = 0.6; this._sheet = 0.3; return; }
+    this._bolt -= dt; this._sheet -= dt;
+    if ((this._bolt <= 0 || this._sheet <= 0) && H.k > T.bolt) {
+      const a = this._rnd() * 6.2832, dd = Math.sqrt(this._rnd()) * 0.7 * H.r, x = nearWin(H.x, wx, cx) + Math.cos(a) * dd, z = nearWin(H.z, wz, cz) + Math.sin(a) * dd;
+      if (this._bolt <= 0) {
+        P._strike(x, z, 0.45 + 0.55 * H.k, 6, 1, null, P.cloudTop(x, z, base ? base + (H.base || 0) : null));
+        this._bolt = (T.every[0] - T.every[1] * H.k) * (0.6 + 0.8 * this._rnd()) * (H.sq > 0 ? 0.6 : 1);
+      } else P._sheet(x, z, 0.4 + 0.6 * H.k, 1);
     }
+    if (this._sheet <= 0) this._sheet = T.sheet[0] + (T.sheet[1] - T.sheet[0]) * this._rnd();
   }
 }

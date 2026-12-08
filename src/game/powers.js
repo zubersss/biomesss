@@ -274,6 +274,27 @@ export const BOLT = { life: 0.42, lead: 0.3, top: 150, side: 0.6, reach: 2.5, ri
 // PLAIN, the old look (as before build 937), every other bolt (a tap, the Chain, a storm's): it strikes at once, a
 // jagged line from a cloud `top` m up, drawn for `life` s, flickering out; no leader, no branches.
 export const PLAIN = { life: 0.3, top: 140 };
+// OUT OF THE CLOUD (the owner on build 950: "the storm clouds should be darker and have rain and actually lighting
+// coming out of them same for the rain ones"). A storm's bolt, a storm cloud's, a rain cloud's and the thunderhead's
+// start inside the cloud they come from, `into` m over its base where they strike (the base as the clouds have it
+// there: cloudBaseAt, which game/cloudpush.js gives the powers), and so come out of its base, however high that
+// stands; never from under PLAIN.top m, nor over `most` m. (Until build 950 every one came from PLAIN.top m over
+// where it struck, whatever the cloud: with the clouds' bases 56 m over the land under a storm, 84 m of each bolt was
+// in the cloud and only a stub showed under it; with higher bases one would start in the clear air under them.)
+export const CLOUD_BOLT = { into: 130, most: 700 };
+// SHEET: a flash inside a storm cloud, between its strikes (lightning that never leaves the cloud): no channel, nothing
+// struck, no thunder's crack; the cloud is lit from inside for `life` s (wgsl/clouds.js, the bolts' light), and the
+// eye's light flickers by `flash` of a bolt's. So a storm far off flickers, as real ones do, not only when it strikes.
+// Every storm throws one every `every` s (a random share more or less; the first figure at full strength, the second
+// for the weakest), anywhere in it (one standing over the player: within `near` m of them).
+export const SHEET = { life: 0.45, flash: 0.3, every: [1.0, 3.0], near: 1200 };
+// A big storm fed with rain turns green under (the owner on build 950: "or that green hue when its a big storm thats
+// been infused with the storm and rain"): each storm keeps how much rain has fallen into it, `soak` 0..1, full after
+// `fill` s of the Water's wide rain over it (whole-map rain counts), kept `keep` s (an e-fold) once it stops; its green
+// is that times its strength, from storms `big[0]` m wide to all of it at `big[1]` m (the whole map's: all). The
+// greenest is Powers.stormGreen (x, z window m, radius m, green 0..1), for the clouds' march to tint its base, belly
+// and rain with (the engine hands it over: notes/storms-rain-gather.md).
+export const STORM_GREEN = { fill: 6, keep: 120, big: [150, 600] };
 // GIANT: a bolt tapped with the area under `under` m (the slider's very bottom), in the old look, `size` times as
 // thick and bright, from `top` m up, drawn for `life` s. About three times what it was in build 937 (heat 9 m round at
 // 1, its ring of force 48 m out at 1, the ground shaken 140 m round, the thunder rolling 4.5 s): it heats `heat` m
@@ -480,6 +501,7 @@ export class Powers {
     // the storms (see STORM): as the sky and the simulation are told them; the storms themselves, oldest first; the
     // one being held
     this.storms = new Float32Array(STORM_SLOTS * STORM_FLOATS); this._storms = []; this._held = null; this._aside = null;
+    this.stormGreen = new Float32Array(4);      // the greenest storm (see STORM_GREEN): x, z (window m), radius (m), green 0..1
     // what falls straight from the sky in each slot besides the rain its call wrings out of the air, m of water a
     // second (only slot 3, the Water's rain or a wide freeze's snow, has any; see _skyFall)
     this.falls = new Float32Array(STORM_SLOTS); this._fallAge = 0;
@@ -701,7 +723,9 @@ export class Powers {
   // costs a third of a metre, 20 m off nearly six).
   // how: none for a plain bolt (the old look, PLAIN); GIANT_HOW for the giant one (the old look, GIANT); QUIET for one
   // of a volley (the new look, BOLT; no ring of force: two dozen of them would take every slot of the brushes)
-  _strike(x, z, power, look = 6, lit = 1, how = null) {
+  // top: how high over where it strikes it comes from (m; none: its look's own, PLAIN.top for a plain one); a bolt out
+  // of a cloud gives its own (see CLOUD_BOLT)
+  _strike(x, z, power, look = 6, lit = 1, how = null, top = null) {
     let bx = x, bz = z;
     if (this.map && look > 0) {
       const m = this.map, score = (px, pz) => m.solidAt(px, pz) + 9 * this._crown(px, pz) - ((px - x) ** 2 + (pz - z) ** 2) / 70;
@@ -736,7 +760,7 @@ export class Powers {
     else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
     // (the volley's bolts in the new look, every other in the old: see BOLT, PLAIN)
     const bt = { x: bx, y, z: bz, age: 0, nu: quiet, life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life, size: giant ? GIANT.size : 1,
-      top: quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
+      top: top > 0 ? top : quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
     if (this.map && quiet && rnd() < BOLT.side) this._sides(bt, look, power);
     this._bolts.push(bt);
     if (this._bolts.length > BOLT.most) this._bolts.shift();
@@ -745,6 +769,25 @@ export class Powers {
     // the mist it strikes through is thinned
     for (const p of this._fogs) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);     // (a bank: by how little of it a bolt reaches)
+  }
+
+  // How high over the land at (x, z) a bolt out of the cloud there starts (see CLOUD_BOLT): `into` m over the clouds'
+  // base there (base: that base, window y, when the caller knows it; else the clouds' own, cloudBaseAt), at least
+  // PLAIN.top m; PLAIN.top where the clouds are not known (tests).
+  cloudTop(x, z, base = null) {
+    const b = base ?? (this.cloudBaseAt ? this.cloudBaseAt(x, z) : null);
+    if (!(b > -1e6)) return PLAIN.top;
+    return clamp(b - this._height(x, z) + CLOUD_BOLT.into, PLAIN.top, CLOUD_BOLT.most);
+  }
+  // A flash inside the cloud over (x, z) (see SHEET): a bolt with no channel (top 0: wgsl/streaks.js draws none, the
+  // land is not lit under it), standing 60 m under the clouds' base there, so that the clouds' march, which lights
+  // them from every bolt from its foot up to the layer's base, lights only the cloud.
+  _sheet(x, z, power, lit = 1) {
+    const g = this._height(x, z), cb = this.cloudBaseAt ? this.cloudBaseAt(x, z) : null, y = cb > -1e6 ? Math.max(g, cb - 60) : g + PLAIN.top - 60;
+    const bt = { x, y, z, age: 0, nu: false, life: SHEET.life, size: 1, top: 0, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
+    this._bolts.push(bt);
+    if (this._bolts.length > BOLT.most) this._bolts.shift();
+    this.flash = Math.max(this.flash, SHEET.flash * (0.4 + 0.6 * power) * lit);
   }
 
   // A bolt's branches find the tallest things round where it struck (see BOLT): up to two, apart from each other,
@@ -880,7 +923,7 @@ export class Powers {
       const px = st.whole ? player.x : st.x, pz = st.whole ? player.z : st.z, size = st.whole ? R_MAX : Math.max(st.r, 1);
       const tm = this.timeAt(px, pz), pace = tm.scale;
       // what the powers are doing to it: wear and feed (seconds of its life a second), and the winds driven over it
-      let wear = 0, feed = 0, wx = 0, wz = 0;
+      let wear = 0, feed = 0, wx = 0, wz = 0, soak = 0;
       for (let k = 0; k < 8; k++) {
         const o = k * 12, kind = b[o + 3], s = b[o + 6];
         if (!kind || s <= 0) continue;
@@ -900,7 +943,7 @@ export class Powers {
           else if (md > 1.5) feed += Math.min(1.6, 0.05 * s) * over;                                                                      // a gather
           else if (md > 0.5) wear += Math.min(10, 1.6 * s) * over;                                                                        // a slam
         }
-        else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) feed += 2 * Math.min(1, last) * over;            // wide rain (beyond 50 m the Water's rain is kind 7)
+        else if ((kind === 3 || kind === 7) && k === 0 && md < 0.5 && still && r >= 12) { feed += 2 * Math.min(1, last) * over; soak += Math.min(1, last) * over; }      // wide rain (beyond 50 m the Water's rain is kind 7)
         else if (kind === 5 && still && r >= 12) wear += 3 * Math.min(1, md) * over;                                                      // a wide freeze
       }
       // the black hole swallows a storm within the reach it clears the sky in
@@ -915,6 +958,8 @@ export class Powers {
         if (!st.whole) { const k = STORM.drift * clamp(st.r / 60, 0.15, 1) * dt * Math.min(1, pace); st.x += ax * k; st.z += az * k; }
       }
       st.age += dt * pace;
+      // (the rain that has fallen into it: see STORM_GREEN)
+      st.soak = soak > 0 ? Math.min(1, (st.soak || 0) + dt * Math.max(pace, 0) * Math.min(soak, 1) / STORM_GREEN.fill) : (st.soak || 0) * Math.exp(-dt * Math.abs(pace) / STORM_GREEN.keep);
       // bolts: more often the stronger it is (held, as the power builds it: one every half second at full strength)
       st.next -= dt * pace;
       if (st.next <= 0) {
@@ -927,8 +972,18 @@ export class Powers {
         else { const d = q * st.r * 0.9; bx = st.x + Math.cos(a) * d; bz = st.z + Math.sin(a) * d; }
         // (a storm let go far off lights the sky less: from full within 300 m to nothing at 2.5 km; the one held flashes in full)
         const lit = st.held ? 1 : 1 - smoothstep(300, 2500, hyp(bx - player.x, bz - player.z));
-        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit);
+        if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit, null, this.cloudTop(bx, bz));
         st.next = st.held ? 2.4 - 2.0 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
+      }
+      // and between its strikes it flashes inside its cloud (see SHEET): anywhere in it (over a player under it,
+      // within SHEET.near m of them), lighting the sky as much less as it is further off
+      st.sheet = (st.sheet ?? rnd() * SHEET.every[0]) - dt * pace;
+      if (st.sheet <= 0) {
+        const a = rnd() * 6.2832, q = Math.sqrt(rnd()), under = st.whole || hyp(player.x - st.x, player.z - st.z) < st.r;
+        const d = under ? q * Math.min(st.whole ? SHEET.near : st.r, SHEET.near) : q * st.r * 0.9, cx = under ? player.x : st.x, cz = under ? player.z : st.z;
+        const sx = cx + Math.cos(a) * d, sz = cz + Math.sin(a) * d;
+        if ((st.held || st.s >= 0.12) && sx > 8 && sz > 8 && sx < mapSize - 8 && sz < mapSize - 8) this._sheet(sx, sz, 0.4 + 0.6 * st.s, 1 - smoothstep(600, 4000, hyp(sx - player.x, sz - player.z)));
+        st.sheet = (SHEET.every[0] + (SHEET.every[1] - SHEET.every[0]) * (1 - st.s)) * (0.4 + 1.2 * rnd());
       }
       // its gusts: the brush of the power while it is held, a pulse of its own after (fading out over its last seconds)
       st.t += dt * pace;
@@ -945,6 +1000,11 @@ export class Powers {
       }
     }
     const o = this.storms; o.fill(0);
+    const G = this.stormGreen; G[3] = 0;
+    for (const st of L) {
+      const gk = (st.soak || 0) * st.s * (st.whole ? 1 : smoothstep(STORM_GREEN.big[0], STORM_GREEN.big[1], st.r));
+      if (gk > G[3]) { G[0] = st.whole ? player.x : st.x; G[1] = st.whole ? player.z : st.z; G[2] = st.r; G[3] = gk; }
+    }
     for (let k = 0; k < L.length; k++) {
       const st = L[k], j = k * STORM_FLOATS;
       o[j] = st.x; o[j + 1] = st.z; o[j + 2] = st.r; o[j + 3] = st.s; o[j + 4] = st.held ? st.s : st.top; o[j + 5] = st.age;
