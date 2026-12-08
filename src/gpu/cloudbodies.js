@@ -222,7 +222,9 @@ export class CloudBodies {
   step(dt, F, nF) {
     const sd = this.seeds, d = sd.data, G = SEED_GRID, C = SEED_CELL, H = this.head;
     this.moved = false;
-    this._cool(dt);
+    // (the circles cool by the seconds that pass either way: under rewound time the step's are under 0, and they
+    // grew instead, holding the volume fast and the floor down for as long again once the rewind ended)
+    this._cool(Math.abs(dt));
     if (!nF && !this.n) { this.quick = this._hotLeft(); return; }
     if (dt > 0.1) dt = 0.1;
     // ---- the clouds each force reaches leave the grid
@@ -384,7 +386,8 @@ export class CloudBodies {
       if (this.onlyF[k] && w <= 0 && this.home[k] >= 0 && this.out[k] <= 0 && vx * vx + vz * vz < 2.5) {
         const q = this.home[k] * SEED_FLOATS, ex = wrap(d[q] - x), ez = wrap(d[q + 1] - z);
         if (ex * ex + ez * ez < GLIDE.home * GLIDE.home) { this.vx[k] = vx; this.vz[k] = vz; d[f] = x; d[f + 1] = z; this._homeQuiet(k); continue; }
-        const a = 1 - Math.exp(-dk / GLIDE.tau);
+        // (by the seconds that pass either way: under rewound time, dk under 0, it drifted away from its cell instead)
+        const a = 1 - Math.exp(-Math.abs(dk) / GLIDE.tau);
         x = mod(x + ex * a, SEED_PERIOD); z = mod(z + ez * a, SEED_PERIOD); glide = true;
         // (and takes on the numbers the weather has grown there since, so nothing jumps when it is the cell's again)
         this.r0[k] += (d[q + 2] - this.r0[k]) * a; this.h0[k] += (d[q + 3] - this.h0[k]) * a; this.b0[k] += (d[q + 5] - this.b0[k]) * a;
@@ -397,7 +400,9 @@ export class CloudBodies {
       const floor = sd.floorAt ? sd.floorAt(x, z) - this.b0[k] : -1e9; if (y < floor) y = floor;
       this.y[k] = y;
       this.tall[k] += (tallT - this.tall[k]) * (1 - Math.exp(-dk * 1.5));
-      this.boil[k] += (boilT - this.boil[k]) * (1 - Math.exp(-dk / (boilT > this.boil[k] ? BOIL.grow : BOIL.fall)));
+      // (by the seconds that pass either way: under rewound time, dk under 0, a boiled cloud's boil grew without end
+      // once the heat was gone, and its width, which nothing caps, with it)
+      this.boil[k] += (boilT - this.boil[k]) * (1 - Math.exp(-Math.abs(dk) / (boilT > this.boil[k] ? BOIL.grow : BOIL.fall)));
       // (standing: a while, then it thins out: a smaller solid cloud, not a faint one; not while it holds a charge, water
       // or ice)
       if (this.rest[k] > STAND && this.out[k] <= 0 && this.ch[k] < 0.05 && this.wet[k] < 0.05 && this.ice[k] < 0.05) this.out[k] = 1e-3;

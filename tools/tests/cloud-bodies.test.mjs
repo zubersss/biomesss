@@ -296,6 +296,9 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   const k = 0, h0 = bd.h0[k], r0 = body(sd, k).r; run(bd, 4, 1);
   const b = body(sd, k);
   ok(bd.n >= 1 && bd.y[k] > 5 && bd.y[k] < 60 && b.h > 1.4 * h0 && b.r > 1.05 * r0, 'heat under a cloud: its base lifts a little (' + bd.y[k].toFixed(0) + ' m), it boils up taller (' + h0.toFixed(0) + ' to ' + b.h.toFixed(0) + ' m) and wider (' + r0.toFixed(0) + ' to ' + b.r.toFixed(0) + ' m)');
+  // (and the heat gone under rewound time, the step's seconds under 0: it settles as it would, it does not swell on)
+  const boiled = bd.boil[k]; for (let i = 0; i < 150; i++) bd.step(-1 / 30, F, 0);
+  ok(bd.n === 0 || (bd.boil[k] < boiled && body(sd, k).r <= b.r), 'heat gone under rewound time: it settles (boil ' + boiled.toFixed(2) + ' to ' + (bd.n ? bd.boil[k].toFixed(2) : '-') + ')');
 }
 {
   // flying through a cloud: shoved aside; fast and through its middle, split in two
@@ -359,6 +362,10 @@ const onCloud = (sd, x, z) => { let bx = x, bz = z, best = 1e9; for (let q = 0; 
   put(0, F_BODY, fx - 10, fz + 20, 30, 1, 1, 0, 30); run(m.bd, 0.5, 1);
   const fl = [0, 1].filter(i => m.bd.hot[i * 4 + 3] > 0);
   ok(m.bd.n >= 1 && fl.length >= 1 && m.bd.hotP[0] === 0 && m.bd.hotP[1] === 0, 'the flyer in a cloud: the volume follows fast round it (' + fl.length + ' circles) but the floor stays');
+  // (and under rewound time, the step's seconds under 0: the circles still cool, and are gone QUICK s after)
+  const r = make(); r.bd._heat(500, 500, 300);
+  for (let i = 0; i < 120; i++) r.bd.step(-1 / 30, F, 0);
+  ok(r.bd.hot[3] === 0 && r.bd.hot[7] === 0 && r.bd.hotP[0] === 0 && r.bd.quick === 0, 'rewound time: the circles still cool (' + r.bd.hot[3].toFixed(1) + ' s left)');
 }
 {
   // fast forward over a cloud: it races on ahead of the sky's drift; stopped, it stands still over the land

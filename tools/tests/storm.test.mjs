@@ -98,6 +98,18 @@ P.reset();
   check('a big storm the Water\'s rain falls on greens over half a minute, over the storm, and loses it slowly once the rain stops; one the rain does not reach stays as it was',
     apart === 0 && fed > 0.55 && fed < 0.75 && near(where[0], 10500, 1) && near(where[1], 8500, 1) && near(where[2], 400, 1) && after20 > 0.8 * fed && after140 < 0.35 * fed && after140 > 0,
     { apart, fed, where, after20, after140 }); }
+// (and under rewound time, the clock's pace at -1.5: the green fades and grows as it does forward, never past 1 nor
+// under 0; it sank toward 0 while fed and grew without end once the rain stopped, past 1 within half a minute)
+{ const fxG = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
+  const EG = { skyFx: fxG, worldPos: [9000, 7000, 0], cloudDrift: [0, 0] }, list = new Float32Array(STORMS * STORM_FLOATS);
+  const wG = { brushes, dt: 1 / 30, pace: 1, wind: [5, 1], windBase: [5, 1], whirls: null, cam: { x: 1500, z: 1500 }, sky: { rainCall: 0, storms: list } };
+  const set = (k, x, z, r, s, rain) => { const o = k * STORM_FLOATS; list.fill(0, o, o + STORM_FLOATS); list[o] = x; list[o + 1] = z; list[o + 2] = r; list[o + 3] = s; list[o + 6] = 1; list[o + 11] = rain ? 1 : 0; };
+  let lo = 1, hi = 0; const run = secs => { for (let t = 0; t < secs; t += 1 / 30) { Engine.prototype._skyPowers.call(EG, wG); lo = Math.min(lo, fxG.green[3]); hi = Math.max(hi, fxG.green[3]); } };
+  set(0, 1500, 1500, 400, 1, false); set(3, 1600, 1450, 300, 0.8, true); run(30); const fed = fxG.green[3];
+  wG.pace = -1.5; run(20); const fedBack = fxG.green[3];
+  set(3, 0, 0, 0, 0, true); run(120); const goneBack = fxG.green[3];
+  check('under rewound time the storm\'s green still grows while the rain feeds it and fades once it stops, within 0 and 1',
+    fed > 0.5 && fedBack >= fed && goneBack < 0.5 * fedBack && lo >= 0 && hi <= 1, { fed, fedBack, goneBack, lo, hi }); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);

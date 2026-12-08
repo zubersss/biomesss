@@ -295,8 +295,9 @@ export class CloudSeeds {
     d[o] = (i + clamp(jx + px / C, 0.02, 0.98)) * C; d[o + 1] = (j + clamp(jz + pz / C, 0.02, 0.98)) * C;
     d[o + 2] = r; d[o + 3] = h; d[o + 4] = s;
     // (its own base against the layer's: a little lower in the cloudier systems and under a storm, each cloud's a few
-    // metres off its neighbours', and a patch of deck on the upper level (deckUp). With the layer's base 40 m over
-    // the ground (CLOUD_BASE): fair heaps' bases from about 25 to 50 m, a storm's still 15 m clear of the ground)
+    // metres off its neighbours', and a patch of deck on the upper level (deckUp). With the layer's base 100 m over
+    // the ground (CLOUD_BASE; 40 m when this was written, 70 until build 950): fair heaps' bases from about 90 to
+    // 110 m, a storm's a few metres lower, below)
     // (and it follows the land under it: the layer's base is one height for the whole world, 40 m over the ground
     // where the place starts, but a quarter of the prairie's world lies more than 60 m higher than that and would
     // stand in the cloud, and the snow world's start valley lies 300 m under its clouds' ground. So each cloud stands

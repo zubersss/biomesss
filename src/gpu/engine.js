@@ -1245,10 +1245,14 @@ export class Engine {
       for (let k = 0; k < STORMS; k++) { const q = k * STORM_FLOATS; if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;
         const reach = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
         if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach && fs[j + 3] * fs[j + 2] > gsc) { gsc = fs[j + 3] * fs[j + 2]; gb = j; } } }
-    if (gb >= 0) { const k = Math.min(1, dt * pace / 30); gr[3] += (Math.min(1, fs[gb + 3] * 1.5) - gr[3]) * k;
+    // (at the clock's pace either way: rewound time, pace down to -1.5, turned the greening round, a fed storm's green
+    // sinking to 0 and under it, and a fading one's growing without end, past 1 within half a minute and its red
+    // under nothing within three)
+    const gp = Math.abs(pace);
+    if (gb >= 0) { const k = Math.min(1, dt * gp / 30); gr[3] += (Math.min(1, fs[gb + 3] * 1.5) - gr[3]) * k;
       if (gr[3] < 0.02) { gr[0] = fs[gb]; gr[1] = fs[gb + 1]; gr[2] = fs[gb + 2]; }
       else { const m = Math.min(1, dt * 0.5); gr[0] += (fs[gb] - gr[0]) * m; gr[1] += (fs[gb + 1] - gr[1]) * m; gr[2] += (fs[gb + 2] - gr[2]) * m; } }
-    else gr[3] = gr[3] > 0.002 ? gr[3] * Math.exp(-dt * pace / 120) : 0;
+    else gr[3] = gr[3] > 0.002 ? gr[3] * Math.exp(-dt * gp / 120) : 0;
     const rc = sk.rainCall || 0;
     if (rc > 0 && 2 * rc > score) { tx = (sk.rainX || 0) + wx; tz = (sk.rainZ || 0) + wz; tr = 2600; ts = rc; }
     // (far: the storm to show is not where the tower stands, or of quite another width)
