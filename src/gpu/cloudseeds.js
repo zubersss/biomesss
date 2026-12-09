@@ -70,7 +70,7 @@ export class CloudSeeds {
     this.data = new Float32Array((SEED_COUNT + FREE_MAX) * SEED_FLOATS);
     // (the bodies: how many there are now; the cells whose cloud is off as one (its slot + 1); the seeds changed out
     // of turn, for the engine to send; the layer's base over the land, m)
-    this.nFree = 0; this.freed = new Int16Array(SEED_COUNT); this.touched = []; this.bodies = null; this.baseM = 100; this._hvBest = 0; this.overTop = 0;
+    this.nFree = 0; this.freed = new Int16Array(SEED_COUNT); this.touched = []; this.bodies = null; this.baseM = 100; this._hvBest = 0; this.overTop = 0; this.heavyNear = 2;
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS);
     this.drift = [0, 0];                         // how far the drifting frame has moved (m, wrapped at SEED_PERIOD)
     // the sky's own clock (s). It opens at the place's `clock0`: an hour whose weather shows the place well where the
@@ -358,20 +358,23 @@ export class CloudSeeds {
   }
   // The band of the clouds near a spot (x, z in the drifting frame, within R metres), against the layer's base, into
   // out = [lowest base, highest top]: what the march steps through near the eye. (With the bases following the land
-  // the whole sky's band is as deep as the world's relief; the near one is not.)
+  // the whole sky's band is as deep as the world's relief; the near one is not.) And the most water any of them asks
+  // for into this.heavyNear (over 1: heavy cloud stands near; the march reads heavy columns only then, see heavyCol in
+  // wgsl/clouds.js).
   bandNear(x, z, R, out) {
-    const d = this.data, G = SEED_GRID, C = SEED_CELL; let lo = 0, hi = 0;
+    const d = this.data, G = SEED_GRID, C = SEED_CELL; let lo = 0, hi = 0, hv = 0;
     const i0 = Math.floor((x - R) / C), i1 = Math.floor((x + R) / C), j0 = Math.floor((z - R) / C), j1 = Math.floor((z + R) / C);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const o = (mod(j, G) * G + mod(i, G)) * SEED_FLOATS;
-      if (d[o + 4] > 0.004) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
+      if (d[o + 4] > 0.004) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); if (d[o + 4] > hv) hv = d[o + 4]; }
     }
     // (and the bodies within reach)
     for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) {
       if (d[o + 4] <= 0.004) continue;
       let dx = d[o] - x, dz = d[o + 1] - z; dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD); dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-      if (Math.max(Math.abs(dx), Math.abs(dz)) < R + d[o + 2]) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); }
+      if (Math.max(Math.abs(dx), Math.abs(dz)) < R + d[o + 2]) { lo = Math.min(lo, d[o + 5]); hi = Math.max(hi, d[o + 5] + d[o + 3]); if (d[o + 4] > hv) hv = d[o + 4]; }
     }
+    this.heavyNear = hv;
     out[0] = lo; out[1] = hi; return out;
   }
   // How heavy the cloud over a spot is (x, z in the drifting frame): the most water a seed or a body over it asks for

@@ -354,7 +354,7 @@ export class Engine {
     // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
     this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
     this._prevVP = new Float32Array(16); this._prevCU = new Float32Array(4); this._prevWorld = [0, 0]; this._prevCam = [0, 0, 0];
-    this.cloudDrift = [0, 0]; this._driftV = [0, 0]; this.gloom = 0;
+    this.cloudDrift = [0, 0]; this._driftV = [0, 0]; this.gloom = 0; this._heavyT = -1e9;
 
     // ---- the player's figure
     const fig = buildFigure();
@@ -886,6 +886,10 @@ export class Engine {
     for (let k = 0; k < 12; k++) r[92 + k] = cp[40 + k];
     // the green of a big storm the rain has fed (_skyPowers, fx.green): its middle in window m, its reach, how green
     const gn = fx.green; r[104] = gn[0] - wx; r[105] = gn[1] - wz; r[106] = gn[2]; r[107] = gn[3];
+    // (hv: 1 while a heavy seed or body stands near the window (CloudSeeds.bandNear, over 1.08: the march's heavy columns
+    // start at 1.1), and for 3 s after, while the seed map, made from them over a few frames, may still hold it)
+    if (this.cloudSeeds && this.cloudSeeds.heavyNear > 1.08) this._heavyT = this.time;
+    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = r[110] = r[111] = 0;
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
     const cuts = this.cloudCuts;
     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -922,7 +926,9 @@ export class Engine {
       const hs = sd.heavyOver(mod(cam.x + wx - this.cloudDrift[0], SEED_PERIOD), mod(cam.z + wz - this.cloudDrift[1], SEED_PERIOD), 250);
       if (hs > 1.05) g = Math.max(g, ss(1.05, 1.5, hs) * (1 - ss(base + sd.overTop - 60, base + sd.overTop + 80, cam.y)));
     }
-    this.gloom += (g - this.gloom) * Math.min(1, (scene.dt || 1 / 30) / 0.7);
+    // (a reading that is not a number (a seed or a storm gone wrong) counts as none: kept, it would stay in the eased
+    // gloom for good)
+    this.gloom += ((g > 0 ? Math.min(g, 1) : 0) - this.gloom) * Math.min(1, (scene.dt || 1 / 30) / 0.7);
     const k = this.gloom > 0.002 ? this.gloom : 0;
     if (k > 0) { toGloom(u, 44, GLOOM_TOP, k); toGloom(u, 96, GLOOM_MID, k); toGloom(u, 48, GLOOM_LOW, k); toGloom(u, 52, GLOOM_LOW, k); }
     u[47] = k;

@@ -36,15 +36,17 @@ export const STORM_FLOOR = 0.06;                     // and under the thickest h
 export const EDIT_N = 512, EDIT_TEXEL = 64;          // the powers' marks on the clouds: texels a side, metres a texel
 export const EDIT_STAMPS = 12, EDIT_FLOATS = 4 + EDIT_STAMPS * 8;   // (and the uniforms of the pass that paints them)
 export const CLOUD_RU = /* wgsl */`
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3>, look : vec4f }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3>, look : vec4f, hv : vec4f }
 `;
-export const CLOUD_RU_FLOATS = 108;
+export const CLOUD_RU_FLOATS = 112;
 // (vol, vol2, band, rain: the cloud body's, see VOL_MARCH: offV x, z, Y0, extinction per metre | offM x, z, the layer's
 // base, the box's middle (window m) | the band the clouds stand in: lowest base, highest top (m), sun's height factor,
 // 1 while any rain falls | the storms' rain shafts: x, z (window m), radius (m), how hard 0..1 | the Sword's two cuts:
 // x0, z0, x1, z1 (window m) each; their half widths and how open they are 0..1 in shd: hw0, open0, hw1, open1;
 // cb: the storms' thunderclouds, as the cloud body has them (CloudP.cb in wgsl/cloudbody.js), for the far sky;
-// look: the green of a big storm the rain has fed: its middle x, z (window m), its radius (m), how green 0..1)
+// look: the green of a big storm the rain has fed: its middle x, z (window m), its radius (m), how green 0..1;
+// hv: x 1 while heavy cloud stands near the window, or did in the last 3 s (a seed or a body over 1: a storm's, a soaked
+// or charged cloud's, the Gather's thunderhead; engine.js), 0 otherwise: the march reads a heavy column only then)
 
 export const CLOUD_SAMPLE = /* wgsl */`
 const BOX_TOP = 1920.0;
@@ -453,8 +455,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // and its belly darker still; the sun's own light where it reaches the skin keeps the sun's colour (the owner on
   // build 950: "make the storm clouds darker like actually storm clouds and give them that hues from the sun"). Until
   // build 950 all of its light was one flat slate (0.36, 0.38, 0.44), its sunny side the same as its depths. The steps
-  // count a cloud heavy only under some depth of cloud from above (bandStep), so a soaked deck's or a storm's sunlit
-  // top is lit as fair cloud is, over a dark body: investigator "storm", round 1.)
+  // count a cloud heavy by its column, heavyCol, its top third less, so a storm's sunlit crown keeps the sun's colour
+  // over a dark body; until build 981 only under some depth of cloud from above, investigator "storm", round 1.)
   // (0.26 on the first try: a storm's flank 3 km off stood near black, smoke more than cloud)
   // (the light deep in it, scattered many times, and the sky's and the land's light on it lose their colour there: in
   // the desert the sand's warm light under a slate tint made the first try of this a muddy brown, not a storm)
@@ -587,6 +589,11 @@ var<private> pHv : f32 = 0.0;
 var<private> hcT : f32 = -1e9;
 var<private> hcC : vec3f = vec3f(0.0);      // (the column's heaviness, its base (window y) and its height, m)
 fn heavyCol(p : vec3f, t : f32) -> vec2f {
+  // (none near the window (R.hv.x, engine.js): no column is heavy, and the two reads are skipped. In fair weather, most
+  // of the time, they were two reads more for most of the steps that meet cloud at the phone's 8, for nothing: the
+  // seed map's water is over 1 only where a seed or a body is, so none over 1.08 near the window leaves every column
+  // fair (review, round 2))
+  if (R.hv.x < 0.5) { return vec2f(0.0); }
   if (abs(t - hcT) > 120.0) {
     hcT = t;
     let uv = (p.xz + R.vol2.xy) / SPM;
