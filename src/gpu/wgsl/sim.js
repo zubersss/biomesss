@@ -1912,9 +1912,9 @@ fn gatherDraw(q : vec2f) -> vec4f {
   }
   return o;
 }
-// Where in the ball a gather holds up what flies, for a thing of its own number own: x, z how fast it is drawn (m/s)
-// toward its own distance from the middle, y how high it is held there (m; 0 outside the still middle), w the share
-// of the still middle it is in. The ball some 0.3 of the area across and as tall as the hang (clamp(R/2, 3, 16) m),
+// Where in the ball a gather holds up what flies, for a thing of its own number own: .xy how fast it is drawn along
+// the world's x and z (m/s) toward its own distance from the middle, .z how high it is held there (m; 0 outside the
+// still middle), .w the share of the still middle it is in. The ball some 0.3 of the area across and as tall as the hang (clamp(R/2, 3, 16) m),
 // its middle a little over half way up; each thing its own place in it (its distance out from the middle and its
 // height in the ball's chord there, from its own number), denser toward the middle. Until build 1016 everything that
 // came in circled at the one distance where the inward pull died, at heights spread evenly up to the same top: a
