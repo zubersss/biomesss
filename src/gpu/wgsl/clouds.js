@@ -383,6 +383,9 @@ fn farAt(p : vec3f) -> vec4f {
 // (where a body's outline begins and ends in its carved field; and how much a fringe just outside a skin is lit as that
 // skin, 1 in the game: see bandStep. ?cl_fringe=0 for the build 1016 light, to compare)
 const EDGE0 = knob('edge0', 0.28), EDGE1 = knob('edge1', 0.42), FRINGE = knob('fringe', 1);
+// (the least depth toward the sun of a heavy column's lower part, its belly and base: see heavyCol and bandStep's skin.
+// 0 until build 1016, ?cl_hsun=0 to compare)
+const HSUN = knob('hsun', 3);
 const volMarch = () => /* wgsl */`
 ${FRAME}
 ${SKY}
@@ -756,6 +759,12 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       hv = max(hk.x, heavy);
       odS += 2.0 * hv * smoothstep(0.5, 3.0, odS);
       odK = max(odK + 6.0 * hv * smoothstep(0.3, 2.5, odK), OD_MAX * hk.y);
+      // (and its lower part, belly and base, deep toward the sun as well: under a storm's own body the sun does not
+      // reach it, whichever way its face turns. Until build 1016 only from above (hk.y on odK): a skin turned to the
+      // sun was lit in full down to the base, and the Gather's storm at 3 s of holding, 800 m off, stood as white
+      // puffs once its fringe was lit as its skin (the rig, this round). 3 leaves the base a twentieth of the sun,
+      // half of it at half the column's height, its upper flanks and crown the sun's own colour.)
+      odS = max(odS, ${HSUN} * hk.y);
       // (the fine lumps of the surface are drawn on after the steps: here the skin takes their mean light and depth)
       if (skinF < 0.0) { skinP = (*r).o + (*r).d * tS; skinF = tS * (*r).pix; }
       skinLit = 0.89;
@@ -784,6 +793,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // (round an eye inside a heavy cloud its mist as light as before: flown through, a storm is dark enough)
     hv = max(heavy, hk.x * (1.0 - eyeThin));
     odK = max(odK, OD_MAX * hk.y * (1.0 - eyeThin));
+    odS = max(odS, ${HSUN} * hk.y * (1.0 - eyeThin));
     // The fringe just outside a body's skin lit as the skin it stands on, the nearer to being skin the more. A ray
     // whose sample fell in the fringe (a band some metres thick round every skin) was lit by the cell's raw depths,
     // darker toward the sun and lighter on the shaded side, and that sample, standing for up to RIM_LEN of the ray,
@@ -795,10 +805,12 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // light of its lumps), worked from the cell's depths; not round an eye inside a cloud, whose mist stays light.
     // (About ten operations a fringe sample, no read.)
     if (f >= 0.01 && ${FRINGE} > 0.0) {
-      let sf = smoothstep(${EDGE0} - 0.06, SKIN, g) * (1.0 - eyeThin * 1.25) * ${FRINGE};
+      // (a heavy column's whole fringe so: its outer part taken at its raw depths, the depth of the body behind it,
+      // stood as dark crumbs over a storm tower's sunlit face, seen on the rig with the first form of this change)
+      let sf = max(smoothstep(${EDGE0} - 0.06, SKIN, g), hk.x) * (1.0 - eyeThin * 1.25) * ${FRINGE};
       let sL = R.vol.w * ${LIGHT_THIN}; let fK = min(f, 1.0);
       var sS = max(rawOd.x - 0.45 * sL * 72.0 * fK, 0.0); var sK = max(rawOd.y - 0.5 * sL * 34.0 * fK, 0.0);
-      sS += 2.0 * hv * smoothstep(0.5, 3.0, sS); sK = max(sK + 6.0 * hv * smoothstep(0.3, 2.5, sK), OD_MAX * hk.y);
+      sS = max(sS + 2.0 * hv * smoothstep(0.5, 3.0, sS), ${HSUN} * hk.y); sK = max(sK + 6.0 * hv * smoothstep(0.3, 2.5, sK), OD_MAX * hk.y);
       odS = mix(odS, sS + 0.72, sf); odK = mix(odK, sK + 0.28, sf); skinLit = mix(1.0, 0.89, sf);
     }
   }
@@ -832,7 +844,8 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
   heavyK = heavy;
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
+  // (its lower part deep toward the sun too, as near (HSUN); until build 1016 only from above)
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
   heavyK = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
