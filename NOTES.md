@@ -4063,3 +4063,33 @@ Run while the owner slept (they asked for round 2 straight after round 1). Two t
 - Left for round 3 on (SCRATCH r2/final.json): the Gather's storm white at 3 s and light grey from 800 m; the heavy
   belly's edge shows the march's pixel steps (a jagged edge where a low white cloud stands before a dark storm);
   close-up shapes unchanged; the rain call's cloud over open sky can still spire.
+
+## Round 3 of 5: smooth clouds while turning, the Gravity power, Bloom's abilities, Time, the Bend, the Sword (2026-12-09, build 1043)
+The owner on build 1016 (SCRATCH r3/owner/owner-1016.md: four recordings and the Costs report): "the clouds are still
+patchy abd static like and glitches make them smoother and better looking". The recordings showed it only while the
+view turns or flies (the rig and the Costs check look at a still view): a dot pattern over lit faces, square blocks at
+rims, flat cut walls, a straight-sided hole in a storm deck. Two teams, each wrote its own note:
+- notes/gravity-r3.md (team A, clouds and Gravity): the history no longer throws its averaging away while the view
+  moves (CLOUD_RESOLVE's motion share 0.004 a pixel, 0.08 at most; was 0.02, 0.4); a rim's fringe lit by the skin's
+  own rule (the dots); cloudCrisp off while the view moves (the view's motion in F.lod.w, u[67]: keep that lane free);
+  heaps and decks come down to nothing at their rim (no cut walls, no star holes); the Gather's storm dark from 3 s at
+  400 m and the ball at about 12 s of holding (HEAD brew 8 s, squeeze 4 s); the Gather holds a round ball of dust, not
+  a box; the black hole swallows loose sand; the Throw lands as a blow; the held ball of water hangs 3 s when another
+  power is chosen, Ice freezes it, Fire boils it, Wind pushes it. Rig: snow, under a heap, turning: dots 1.4% to 0.7%,
+  grain 2.78 to 2.07. A smooth history box was tried (?cl_vbox=1) and left off: it made still heaps grainier.
+- notes/bloom-time-space-sword.md (team B): Bloom's three pad abilities: Overgrowth (hold, then slide: a front of tall
+  dark grass up to +2.6 m that runs 7 s), Revive (double tap: the knocked out, the black hole's lost, cut people, burnt
+  houses, felled trees), Giant trees (smallest size, held on trees: toward 3 times their size); plain Bloom spreads over
+  seconds. Time: a rewound fire stays out; a hard rewind revives; people run at the land's pace. The Bend moves bodies
+  whole (toClipWhole). The Sword: Side Slash (the third button, a 200-degree fan, reach to 150 m); wide cuts fill with
+  water within 20 m of their lips; no black V by a pond; deep cuts darker.
+- Integration (the coordinator): fast forward's number climbs to x512 again (team B had capped it at x24; the owner
+  asked that holding forward "keeps speeding up"; the world itself runs at most x12 on the land and x24 in the sky).
+- Checked on the merged build: all unit tests; bare device errors 0; bench-dry errors none, no hitches; the clouds
+  turning under a heap and from 250 m, build 1016 against this one.
+- Left (r3/final.json): the +3 ms from 300 m not taken back (the larger cloud share and the band's top over a 300 m
+  flyer); small square steps on dark rims against the sky while turning, and where a growing storm's dark meets lit
+  cloud (fewer than at 1016); the Gather's storm pale from 800 m (haze); a tower crown's still grain; gravity fields
+  leave no mark; the rain call's spire; close-up shapes; a cut run head-on into a pond still black on its land side; a
+  circle seam where the canes end seen from the air; cut halves still sheared in a fold; giant trees not in the far
+  groves.

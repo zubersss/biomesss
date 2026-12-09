@@ -368,11 +368,12 @@ export const ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14,
 // times. A rewind held on goes back faster the same way: doubling every `double` s after `after`, to `back` times as
 // fast as at first. (Build 937 also showed what the area came to, a doom ahead and a wild past, and kept it after;
 // the owner on build 946: "get rid of the future and past look though just make it speed or reverse things".)
-// (Round 3: `most` was 512, and the line under the aim climbed x16, x32 ... x512 while the land stopped hurrying at
-// x12 and the sky at x24: a number nothing in the world kept. It now climbs to the sky's x24 and stops there, and the
-// people run at the land's pace, x12, where they ran at most x8 beside a fire running x12.)
-export const RUSH = { after: 1, double: 1.2, most: 24, sim: 12, sky: 24, back: 16 };
-const RUSH_LABEL = v => '×' + (v >= RUSH.most - 0.5 ? RUSH.most : Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2))))));
+// (The line under the aim climbs x16, x32 ... x512 as the owner asked ("holding forward keeps speeding up"), while
+// the land hurries at most x12 and the sky x24. Round 3 capped it at x24 and the coordinator put it back: the owner
+// had not asked for it. Since round 3 the people run at the land's pace, x12, where they ran at most x8 beside a fire
+// running x12.)
+export const RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 16 };
+const RUSH_LABEL = v => '×' + Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2)))));
 const GIANT_HOW = 'giant', QUIET = 'quiet';     // (how a bolt is struck: see _strike)
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
 const DRAWN = 40;                                // a bolt is drawn to a gather being held this near, m

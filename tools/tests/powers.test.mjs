@@ -790,8 +790,7 @@ P.reset(); P.setMap(flat); P.windAt = () => [0, 0];
   for (let t = 0; t < 8000; t += 33.3) { input.cast.heldMs += 33.3; step(); booms += P.thunder.length; if (pulses().some(b => b.kind === 2)) fires++; if (Math.abs(t - 4000) < 17) s5 = B(0).s; }
   const b = B(0);
   check('fast forward held on keeps speeding up: 8 times at first, then doubling, to ' + RUSH.most + ' times (the simulation itself at most ' + RUSH.sim + ')',
-    // (round 3: to the sky's x24, where the label used to climb on to x512 while nothing in the world went past x24)
-    s1 < 8 && s5 >= RUSH.most - 1 - 1e-6 && b.s + 1 === RUSH.most && P.form === 'Fast forward ×' + RUSH.most && near(P.timeAt(500, 470).scale, RUSH.sim, 1e-6), { s1, s5, s: b.s, form: P.form });
+    s1 < 8 && s5 > 30 && b.s + 1 === RUSH.most && P.form === 'Fast forward ×512' && near(P.timeAt(500, 470).scale, RUSH.sim, 1e-6), { s1, s5, s: b.s, form: P.form });
   check('... and only that: no bombs, no flames, nothing kept of it', booms === 0 && fires === 0 && P.eras === undefined && P.eraF === undefined, { booms, fires });
   letGo(); idle(60);
   check('let go, time runs as usual again', !pulses().some(q => q.kind === 16) && near(P.timeAt(500, 470).scale, 1, 1e-6), pulses().map(q => q.kind));

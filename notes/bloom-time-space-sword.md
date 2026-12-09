@@ -41,9 +41,10 @@ size of the area).
   on cells still being rewound. Burnt grass comes back under rewind. On the rig (A-t pictures): a ring of fire 40 m
   ahead, fast forward held 1.5 s, rewind held 2 s: the flames are gone with only smoke left, and 1.5 s after letting go
   there is still no flame (the 4 s picture and the field numbers were lost: that run hit the rig's 900 s limit).
-- **Fast forward's number.** The label climbed x16, x32 ... x512 while the land never ran faster than x12 and the sky
-  x24. It now climbs to x24 and stops (RUSH.most 512 -> 24). People and animals ran at most x8 beside a fire running
-  x12: they now run at the land's pace, x12 (folk.js, folkcut.js).
+- **Fast forward's number.** The label climbs x16, x32 ... x512 while the land never runs faster than x12 and the sky
+  x24. This round capped it at x24 (RUSH.most 512 -> 24); the coordinator put it back at the merge, because the owner
+  asked that holding forward "keeps speeding up" and had not asked for the cap. People and animals ran at most x8
+  beside a fire running x12: they now run at the land's pace, x12 (folk.js, folkcut.js).
 - **Rewind and the fallen.** A hard rewind (0.5 or more) revives as Revive does (people, cut halves, houses, trees).
   Until now a rewind faded cut halves away, the opposite of undoing.
 
