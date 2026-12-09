@@ -20,8 +20,10 @@ export const FX_SLASH = 0, FX_PHANTOM = 1, FX_RING = 2, FX_FLYING = 3, FX_RIFT =
 // the figure's swing kinds (sword.pose[2]); realm II plays 1, 2, 3 and 7 at 1.5 x; 9 and 10 are realm II's own
 export const SWING_NONE = 0, SWING_CHOP = 1, SWING_SWEEP = 2, SWING_THRUST = 3, SWING_DASH = 4, SWING_SHEATHE = 5,
   SWING_GUARD = 6, SWING_GUIDE = 7, SWING_FLOAT = 8, SWING_TEAR = 9, SWING_STILL = 10;
+// (realm I's second, the Crescent, is the Side Slash since round 3: the owner, "a side slash ability that cuts
+// everything"; it was hidden with the rest when the owner kept only the Iaido Dash and the Heaven Splitter)
 export const ABILITY_NAMES = [
-  ['One Line', 'Crescent', 'Flying Sword', 'Iaido Dash', 'Sword Ward'],
+  ['One Line', 'Side Slash', 'Flying Sword', 'Iaido Dash', 'Sword Ward'],
   ['Heaven Splitter', 'Mountain Leveller', 'Ten-Thousand Swords', 'Space Cut', 'Time Cut']];
 
 // The size slider for each ability: what it sets, from lo to hi metres (each step multiplies), the whole map from
@@ -29,7 +31,8 @@ export const ABILITY_NAMES = [
 export const SWORD_WHOLE = 0.95;
 export const IAIDO_REACH = 500;            // (the Iaido Dash's longest: its slider's top, and how far its aim reaches)
 export const SLIDERS = [
-  [{ what: 'depth', lo: 2, hi: 40, def: 12 }, { what: 'radius', lo: 2, hi: 30, def: 8 }, { what: 'depth', lo: 2, hi: 40, def: 6 },
+  // (the Side Slash reaches 3 to 150 m round the player: the Crescent's radius was 2 to 30 m)
+  [{ what: 'depth', lo: 2, hi: 40, def: 12 }, { what: 'reach', lo: 3, hi: 150, def: 25 }, { what: 'depth', lo: 2, hi: 40, def: 6 },
    { what: 'dash', lo: 6, hi: IAIDO_REACH, def: 40 }, { what: 'radius', lo: 3, hi: 12, def: 6 }],
   [{ what: 'length', lo: 4, hi: 1500, whole: true, def: 600 }, { what: 'radius', lo: 10, hi: 1500, whole: true, def: 60 },
    { what: 'depth', lo: 4, hi: 60, def: 12 }, { what: 'length', lo: 40, hi: 600, def: 120 },
@@ -167,6 +170,8 @@ const FOLD_AT = MAX_RECORDS - 16;          // from here the oldest records are f
 const RESCUE = 12;                         // how far a body that got into solid ground beside a kerf is put back (m)
 const SAME = F_RELEASED | F_CARVED | F_REALM2 | F_SEAM;     // (flags two records must share to be merged)
 const TAU = 6.283185307179586;
+// The Side Slash tapped: a fan this wide (200 degrees) in front of the eye (round 3)
+const SIDE_FAN = 3.49;
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const wrap = a => { a = (a + Math.PI) % TAU; if (a < 0) a += TAU; return a - Math.PI; };
 
@@ -770,7 +775,9 @@ export class Sword {
     } else if (ab === 1) {                             // ---- I-2 Crescent, II-2 Mountain Leveller
       const R = d.value === Infinity ? 1e5 : d.value, y = d.ay;
       let a0 = d.bear0, sw = d.sweep;
-      if (d.tap) { a0 = 0; sw = TAU; }
+      // (tapped: realm I's Side Slash sweeps a fan of SIDE_FAN in front of the eye, level at chest height, through
+      // everything in it out to its reach; the Leveller, a full circle as before)
+      if (d.tap) { if (realm === 1) { sw = SIDE_FAN; a0 = Math.atan2(d.vz, d.vx) - sw / 2; } else { a0 = 0; sw = TAU; } }
       else if (Math.abs(sw) < 0.05) { a0 = d.bear0 - 0.0873; sw = 0.1745; }      // (a drag straight in or out: a narrow 10-degree sector through A, not a full circle: review spec-6)
       this._level(d.px, d.pz, R, y, a0, sw, f2, gold, ox, oz);
       const fr = Math.min(R, 1500);
@@ -924,8 +931,10 @@ export class Sword {
     this._stampLine(ax, az, bx, bz, ends);
     this._blow(SWING_CHOP, 0.45);
     // (the wake sets out a little ahead of the feet: where the cut has opened, and not onto the one who made it)
+    // (round 3: strength 25, was 40. At 40 a 300 m Splitter through the prairie by a pond laid a sheet of torn grass
+    // and petals over the pond wider than the cut, and it floated there: a yellow pond in the picture, not the cut.)
     const wr = half + 5, wl = hyp(x1 - x0, z1 - z0);
-    if (wl > wr + 8) this._wake(x0 + (x1 - x0) / wl * (wr + 3), z0 + (z1 - z0) / wl * (wr + 3), x1, z1, wr, 40);
+    if (wl > wr + 8) this._wake(x0 + (x1 - x0) / wl * (wr + 3), z0 + (z1 - z0) / wl * (wr + 3), x1, z1, wr, 25);
   }
   // The blade's wake: the air it parted rushes along the cut after it, from the near end toward the far one. It is a
   // gust of the Wind's own kind (a body of wind that travels, with a small fan of force where it sets out), so

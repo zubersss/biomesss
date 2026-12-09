@@ -406,16 +406,27 @@ const FACES_VS = lid => /* wgsl */`
     // place is near water it should fill up with water or whatever element is most abundant thats near it"): water
     // standing within 12 m of either lip runs in over 3 s, up to its own level (never over the lower rim); else the
     // sand or snow lying loose on its lips slides in over 4 s, up to the rim.
+    // Round 3: a carved cut too (build 1016, a Splitter across a pond: the V by the water stayed a black slot while the
+    // pond's own water ran into the carved cells far off). Within 20 m of a lip, water at least 0.3 m deep runs in over
+    // 4 s up to its level, and never lower than what the sim's own water already stands at in the cut (yf above).
     var fillK = 0.0;
-    if (!o.carved && !o.void_) {
+    if (!o.void_) {
       let agef = FU[0].x - r2.y;
-      let wl = max(max(max(wetLevel(P(o, u, hv + 1.5)), wetLevel(P(o, u, -hv - 1.5))), max(wetLevel(P(o, u, hv + 6.0)), wetLevel(P(o, u, -hv - 6.0)))),
+      var wl = max(max(max(wetLevel(P(o, u, hv + 1.5)), wetLevel(P(o, u, -hv - 1.5))), max(wetLevel(P(o, u, hv + 6.0)), wetLevel(P(o, u, -hv - 6.0)))),
         max(wetLevel(P(o, u, hv + 12.0)), wetLevel(P(o, u, -hv - 12.0))));
-      if (wl > ap + 0.05) { yf = mix(ap, min(wl, lo), smoothstep(0.3, 3.0, agef)); fillK = 1.0; }
+      if (o.carved) { wl = max(wl, max(wetLevel(P(o, u, hv + 20.0)), wetLevel(P(o, u, -hv - 20.0)))); }
+      let wetMin = select(0.05, 0.3, o.carved);
+      if (wl > ap + wetMin) { yf = max(yf, mix(ap, min(wl, lo), smoothstep(0.3, select(3.0, 4.0, o.carved), agef))); fillK = 1.0; }
       else {
+        // (a carved cut, round 3 (the round's list, after the owner's words above: wide cuts fill as narrow ones do):
+        // its lips' sand or snow slides in over 8 s and buries the bottom of the V, two fifths of the way up; a wide
+        // cut filled to the brim would be gone)
         let lm = textureLoad(tL, cellOf(P(o, u, -hv - 1.5)), 0); let lq = textureLoad(tL, cellOf(P(o, u, hv + 1.5)), 0);
         let sand = lm.x + lq.x; let snow = lm.y + lq.y;
-        if (sand + snow > 0.6) { yf = mix(ap, lo - 0.03, smoothstep(0.5, 4.0, agef)); fillK = select(3.0, 2.0, snow > sand); }
+        if (sand + snow > 0.6) {
+          let up = select(lo - 0.03, mix(ap, lo, 0.4), o.carved);
+          yf = max(yf, mix(ap, up, smoothstep(0.5, select(4.0, 8.0, o.carved), agef))); fillK = select(3.0, 2.0, snow > sand);
+        }
       }
     }
     vo.fill = fillK;
@@ -720,8 +731,11 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
   let D = textureLoad(tD, c, 0).r; let Lr = fieldBilinear(tL, lip); let Vr = textureLoad(tV, c, 0); let Xr = textureLoad(tX, c, 0);
   let g = fieldBilinear(tGround, lip).r;
   var d = top - y;
-  if (d < D) { return mix(vec3f(0.05, 0.20, 0.22), vec3f(0.02, 0.07, 0.10), clamp(d / 3.0, 0.0, 1.0)); }
-  d -= D;
+  // (water: only a wet line at the top of a face, 0.4 m. Until round 3 the whole depth of the water at the lip, down
+  // to 3 m nearly black: a cut by a pond drew a black V. Under that line the face shows what it is cut through; where
+  // the cut has filled, its water hides the face anyway. The layers under the water start at its bed.)
+  if (d < min(D, 0.4)) { return mix(vec3f(0.05, 0.20, 0.22), vec3f(0.03, 0.12, 0.15), clamp(d / 0.4, 0.0, 1.0)); }
+  d = max(d - D, 0.0);
   // (cut snow: white at its surface, the packed snow under it blue, as a fresh face of it is)
   if (d < Lr.y) { return mix(vec3f(0.90, 0.93, 0.97), vec3f(0.50, 0.70, 0.94), smoothstep(0.1, 1.4, d)); }
   d -= Lr.y;

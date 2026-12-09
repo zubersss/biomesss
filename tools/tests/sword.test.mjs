@@ -54,7 +54,7 @@ const collect = () => { for (let k = 0; k < S.nEvents; k++) sawEvents.push(S.eve
 check('record and event layout', REC === 16 && EV === 24 && MAX_RECORDS === 512 && R_ID === 15 && V_FLAGS === 23 && F_RAY === 256 && F_FOLDED === 512, null);
 check('endsOf: segment, whole line, ray', endsOf(0) === 0 && endsOf(F_INFINITE) === 1 && endsOf(F_RAY) === 2 && endsOf(F_RAY | F_REALM2) === 2, null);
 { const L = (r, a, x) => swordSlider(r, a, x).label;
-  check('slider labels at the ends and the middle', L(1, 0, 0) === 'depth 2 m' && L(1, 0, 1) === 'depth 40 m' && L(1, 1, 0) === 'radius 2 m' && L(1, 1, 1) === 'radius 30 m' &&
+  check('slider labels at the ends and the middle', L(1, 0, 0) === 'depth 2 m' && L(1, 0, 1) === 'depth 40 m' && L(1, 1, 0) === 'reach 3 m' && L(1, 1, 1) === 'reach 150 m' &&
     L(1, 3, 1) === 'dash 500 m' && L(2, 0, 0) === 'length 4 m' && L(2, 2, 1) === 'depth 60 m' && L(2, 3, 0) === 'length 40 m' && L(2, 3, 1) === 'length 600 m',
     [L(1, 0, 0), L(1, 0, 0.5), L(1, 0, 1), L(2, 0, 0.5), L(2, 3, 1)]);
   check('whole map from 0.95: Heaven Splitter, the Leveller and the Time Cut, and only they',

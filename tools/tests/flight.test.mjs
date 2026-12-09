@@ -253,14 +253,16 @@ const { TouchControls } = await import('../../src/ui/touch.js');
     check('the Sword button: on every page tried, at least 2 px clear of every button and off the slider', sb.length === 0, sb); }
   { const el = new El(); el.clientWidth = 802; el.clientHeight = 319; const t = new TouchControls(el);
     t.setSel(3); t.setPage(0); t.setSword(true);
-    const shown = t.elSel.map(e => !e._off).join(), inSword = t.sword && t.sel === 10 && shown === 'true,true,false,false,false' && t.elPage._off === true
+    // (round 3: three buttons, the owner asked for "a side slash ability that cuts everything": SWORD_KEPT)
+    const shown = t.elSel.map(e => !e._off).join(), inSword = t.sword && t.sel === 10 && shown === 'true,true,true,false,false' && t.elPage._off === true
       && t.realm === 1 && t.ability === 3 && t.elSel[0].className.includes('tc-r1') && t.elSel[0].className.includes(' sel') && t.elSel[1].className.includes('tc-r2') && t.elSel[1].className.includes('tc-super');
     const hidHit = t.buttons.filter(b => b.el && b.el._off).every(b => t._hit(b.cx, b.cy) !== t.buttons.indexOf(b));
-    const none = !t.setAbility(2) && !t.setAbility(4) && t.realm === 1 && t.ability === 3;
+    const none = !t.setAbility(3) && !t.setAbility(4) && t.realm === 1 && t.ability === 3;
+    const side = t.setAbility(2) && t.realm === 1 && t.ability === 1 && t.elSel[2].className.includes(' sel');
     const hs = t.setAbility(1) && t.realm === 2 && t.ability === 0 && t.elSel[1].className.includes(' sel') && !t.elSel[0].className.includes(' sel');
     t._castBegin(0, 0, 0); const refused = !t.setAbility(0) && t.realm === 2; t._castEnd(100);
     t.setSword(false); const back = !t.sword && t.sel === 3 && t.elPage.innerHTML.includes('tc-dots') && !t.elPage._off && t.elSel.every(e => !e._off);
-    check('the Sword chosen: two ability buttons (Iaido Dash, Heaven Splitter), the rest and the page button hidden and untouchable, refused mid-cast; leaving brings the power back', inSword && hidHit && none && hs && refused && back, { inSword, hidHit, none, hs, refused, back }); }
+    check('the Sword chosen: three ability buttons (Iaido Dash, Heaven Splitter, Side Slash), the rest and the page button hidden and untouchable, refused mid-cast; leaving brings the power back', inSword && hidHit && none && side && hs && refused && back, { inSword, hidHit, none, side, hs, refused, back }); }
 
   const el = new El(); el.clientWidth = 802; el.clientHeight = 319; globalThis.innerWidth = 802; globalThis.innerHeight = 319;
   const t = new TouchControls(el), f = t.buttons.find(b => b.kind === 'fly');
