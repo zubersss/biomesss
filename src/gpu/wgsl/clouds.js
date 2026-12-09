@@ -115,6 +115,17 @@ fn highLayers(r : ptr<function, Ray>) {
 // all of it where the march is taken at a half or more); a gathered cloud's history takes the new march at DYN_K at
 // least (0.35 until build 920). ?cl_kmin=k: the march taken at k at least everywhere, to see the worst of the grain.
 const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0), SPK = knob('spk', 1);
+// How much more of the new march a pixel takes while the view moves across it: MOV a half-size pixel moved, MOV_MAX at
+// most (0.02 and 0.4 until build 1016: a turn of 20 or more half-size pixels a frame, which the owner's turns are,
+// took half of every new march, so the picture WAS the raw march, two frames' mean; its dither changes every frame,
+// so it was not averaged at all: the dense dark dots over the sunlit faces, the grain on the grey bellies and the
+// crumbly rims of the owner's recordings of build 1016 ("the clouds are still patchy abd static like"), which calmed
+// the moment he stopped. A turn of the camera is reprojected exactly (prevViewProj, the Catmull-Rom read below) and
+// the box of the nine samples round the pixel keeps a ghost from trailing, so the motion share bought nothing but the
+// grain. Now a 25 px turn takes 0.18: about a five-frame mean. The investigator "gravity and clouds", round 3, on
+// the rig: the same views held still with ?cl_kmin=0.5 showed exactly the moving look.) And how far past the box's
+// span the history may lie while the view moves (PAD still, PAD_MV moving: see the box below).
+const MOV = knob('mov', 0.004), MOV_MAX = knob('movmax', 0.08), PAD = knob('pad', 0.2), PAD_MV = knob('padmv', 0.2);
 // Last frame's clouds read sharp (a Catmull-Rom spline, below): ?cl_histcr=0 for one plain read, to compare.
 const HIST_CR = knob('histcr', 1);
 export const CLOUD_RESOLVE = /* wgsl */`
@@ -205,7 +216,6 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
   let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
   let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
-  let pad = (hi - lo) * 0.2 + 0.004;
   // where this pixel's cloud was seen last frame
   let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
   let rd = normalize(v.b.xyz / v.b.w - v.a.xyz / v.a.w);
@@ -245,12 +255,16 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
     h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
   }
   let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
+  // (how far, in half-size pixels, this pixel's cloud moved across the picture since the last frame)
+  let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
+  // (the box is the same for the two by two half-size pixels between four march samples and jumps at their edge: a
+  // history clamped to it comes out in squares a march pixel across, which while the view moves (the history outside
+  // the box somewhere, always) showed as blocks along the rims. Moving, a little more room past the box's span.)
+  let pad = (hi - lo) * mix(${PAD}, ${PAD_MV}, smoothstep(3.0, 12.0, moved)) + 0.004;
   let h = clamp(h0, lo - pad, hi + pad);
   // (the frames the history holds, up to 16: a pixel with few takes the new one at 1/(n+1), a plain mean, so that
   // after a turn or a jump the clouds are settled in a few frames)
   let n = hd.w;
-  // (moving fast across the picture, the history counts for less)
-  let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   // (cloud lit by a bolt: the new march outright, while the flash lights it and the frame after, which the history's
   // own record of it (hd.z) catches. Until build 981 it took DYN_K of each new one, and the frame's alone: when the
   // light jumped, the history held in the box of the nine samples round it was a copy of the last frame squared off on
@@ -269,7 +283,8 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let dyn = max(curD.z, hd.z);
   let lw = dot(wide.rgb, vec3f(0.30, 0.59, 0.11)); let lh = dot(h0.rgb, vec3f(0.30, 0.59, 0.11));
   let jump = smoothstep(0.15, 0.4, abs(lw - lh) / max(max(lw, lh), 0.03));
-  let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn) * jump), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
+  // (moving fast across the picture, the history counts for a little less: MOV, above)
+  let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn) * jump), ${DYN_K} * dyn) + min(moved * ${MOV}, ${MOV_MAX}), ${K_MIN}), 0.0, 1.0);
   o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
   o.depth = vec4f(mix(hd.xyz, curD.xyz, vec3f(k, k, max(k, 0.5))), min(n + 1.0, 16.0));
   return o;
@@ -365,6 +380,9 @@ fn farAt(p : vec3f) -> vec4f {
   return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
 }
 `;
+// (where a body's outline begins and ends in its carved field; and how much a fringe just outside a skin is lit as that
+// skin, 1 in the game: see bandStep. ?cl_fringe=0 for the build 1016 light, to compare)
+const EDGE0 = knob('edge0', 0.28), EDGE1 = knob('edge1', 0.42), FRINGE = knob('fringe', 1);
 const volMarch = () => /* wgsl */`
 ${FRAME}
 ${SKY}
@@ -692,7 +710,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // sharper near outline, tried on the rig, opened brown holes along a heap's base seen from 50 m.)
     let wd = clamp(t / 3200.0, 0.0, ${knob('softmax', 0.16)}) + ${knob('soft', 0.06)} * cs;
     // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
-    d = smoothstep(${knob('edge0', 0.28)} - wd, ${knob('edge1', 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
+    d = smoothstep(${EDGE0} - wd, ${EDGE1} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
   // (inside a cloud, a storm's heavy one above all, the near few hundred metres are capped thin: about 300 m of lit and
   // shaded cloud to see through, never a grey screen)
@@ -749,16 +767,39 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   } else {
     pT = t; pG = g; pF = f; pOd = rawOd;
     if (g < SKIN) { dsS = min(ds, RIM_LEN); }
+    // (thin cloud of a heavy column: as heavy as its skin. Until build 1016 its wisps less so, by the share they are
+    // thinned below: at 800 m the outline's softness is 0.16, so the outer half of every outline is such a fringe, and
+    // a storm's rim, and every fringe sample the march's dither scatters into its belly, came out near white: the
+    // Gather's storm a grey core in a white see-through haze from 400 to 800 m (round 2's "light grey, not dark
+    // slate"), light squares in a heavy heap's dark belly (the investigator "gravity and clouds", round 3, in the
+    // march's debug colours). The same read, taken first.)
+    var hk = vec2f(0.0);
+    if (f >= 0.01) { hk = heavyCol(p, t); }
     // (the thinned cloud round an eye inside one lets the light in: white-grey mist, not the dark of a deep body)
     // (and so does a wisp at a body's rim: it took the depth of the body behind it, and stood as a dark crumb on the
-    // outline of a heap seen against the sky)
-    let thin = max(0.8 * eyeIn * (1.0 - smoothstep(250.0, 900.0, t)), 0.6 * (1.0 - smoothstep(0.15, 0.6, d)));
+    // outline of a heap seen against the sky; not a heavy column's: a storm's rim is not a pale wisp)
+    let eyeThin = 0.8 * eyeIn * (1.0 - smoothstep(250.0, 900.0, t));
+    let thin = max(eyeThin, 0.6 * (1.0 - smoothstep(0.15, 0.6, d)) * (1.0 - hk.x));
     odS *= 1.0 - thin; odK *= 1.0 - thin;
-    // (thin cloud of a heavy column: as heavy as its skin, its wisps less so)
-    if (f >= 0.01) {
-      let hk = heavyCol(p, t);
-      hv = max(heavy, hk.x * (1.0 - thin));
-      odK = max(odK, OD_MAX * hk.y * (1.0 - thin));
+    // (round an eye inside a heavy cloud its mist as light as before: flown through, a storm is dark enough)
+    hv = max(heavy, hk.x * (1.0 - eyeThin));
+    odK = max(odK, OD_MAX * hk.y * (1.0 - eyeThin));
+    // The fringe just outside a body's skin lit as the skin it stands on, the nearer to being skin the more. A ray
+    // whose sample fell in the fringe (a band some metres thick round every skin) was lit by the cell's raw depths,
+    // darker toward the sun and lighter on the shaded side, and that sample, standing for up to RIM_LEN of the ray,
+    // used the ray up: the skin behind it was never found. Which of the two lights a ray got was its jitter's luck, so
+    // the picture was a fine mix of the two: dark dots over the sunlit faces, light specks over the shaded ones, rims
+    // that end in crumbs (the owner on build 1016: "patchy abd static like"; the investigator "gravity and clouds",
+    // round 3, coloured each kind of sample on the rig: every rim a speckled mix of the two; lit as here, the grain
+    // of a grey belly 1.94 to 1.39). The skin's own rule (the cell's own share taken off, its heaviness, the mean
+    // light of its lumps), worked from the cell's depths; not round an eye inside a cloud, whose mist stays light.
+    // (About ten operations a fringe sample, no read.)
+    if (f >= 0.01 && ${FRINGE} > 0.0) {
+      let sf = smoothstep(${EDGE0} - 0.06, SKIN, g) * (1.0 - eyeThin * 1.25) * ${FRINGE};
+      let sL = R.vol.w * ${LIGHT_THIN}; let fK = min(f, 1.0);
+      var sS = max(rawOd.x - 0.45 * sL * 72.0 * fK, 0.0); var sK = max(rawOd.y - 0.5 * sL * 34.0 * fK, 0.0);
+      sS += 2.0 * hv * smoothstep(0.5, 3.0, sS); sK = max(sK + 6.0 * hv * smoothstep(0.3, 2.5, sK), OD_MAX * hk.y);
+      odS = mix(odS, sS + 0.72, sf); odK = mix(odK, sK + 0.28, sf); skinLit = mix(1.0, 0.89, sf);
     }
   }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
