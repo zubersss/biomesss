@@ -292,11 +292,16 @@ fn shatterOf(q : vec2f, ice : f32) -> f32 {
   let hit = heavyAt(q).x - 0.8 + 3.0 * shockAt(q).z + 2.0 * strikeAt(q) + 0.5 * lightAt(q).x;
   return ice * clamp(hit * stepDt() * 2.5, 0.0, 0.6);
 }
-// The black hole: the share of whatever lies or stands at a spot that it swallows this step.
-fn swallowOf(q : vec2f) -> f32 {
+// The black hole: the share of whatever lies or stands at a spot that it swallows this step. Water within three
+// times its heart and 3 m; loose stuff (sand, snow, leaves, ash, what hangs in the air) within four times and 6 m, and
+// faster: its pull drags the sand of the land round it in faster than the old reach swallowed it, so it piled up in a
+// ring round the pit (the investigator "gravity and clouds", round 3: 10 s on the dunes, the sand within 50 m 22995 ->
+// 40157 m3, within 100 m 90435 -> 105774; nothing went; the owner: "make the blackhole more powerful alot more").
+// (Water as it was: by the sea a wider mouth would drain it as fast as it ran in.)
+fn swallowOf(q : vec2f, loose : bool) -> f32 {
   let h = U.extra[0]; if (h.w <= 0.0) { return 0.0; }
-  let r = U.extra[1].x * 3.0 + 3.0;
-  return clamp(stepDt() * 5.0 * h.w * (1.0 - distance(q, h.xy) / r), 0.0, 0.5);
+  let r = select(U.extra[1].x * 3.0 + 3.0, U.extra[1].x * 4.0 + 6.0, loose);
+  return clamp(stepDt() * select(5.0, 9.0, loose) * h.w * (1.0 - distance(q, h.xy) / r), 0.0, 0.5);
 }
 // The black hole: how hard it tears out what grows at a spot, 0..1. Over its life it tears out everything within
 // a little over half its reach (some 75 m), and thins what stands further off.
@@ -891,7 +896,7 @@ fn depthCell(id : vec3u) -> bool {
     ice -= melt; d += melt;
     ice -= shatterOf(q, v0.z);
   }
-  let eaten = swallowOf(q);
+  let eaten = swallowOf(q, false);
   d *= 1.0 - eaten; ice *= 1.0 - eaten;
   // rewind: the water and the ice go back to how they were when the map was made
   if (tq.y > 0.0) { let k = min(1.0, baseDt() * tq.y * 1.2); let l0 = textureLoad(tL0, p, 0); d = mix(d, l0.z, k); ice = mix(ice, l0.w, k);
@@ -1215,7 +1220,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     sand = mix(sand, l0.x, k); snow = mix(snow, l0.y, k); leaves *= 1.0 - k; ash *= 1.0 - k; air *= 1.0 - k; wair *= 1.0 - k; loft *= 1.0 - k;
   }
   // ---- the black hole swallows what lies near it, and what hangs in the air there
-  let eaten = swallowOf(qc);
+  let eaten = swallowOf(qc, true);
   if (eaten > 0.0) { sand *= 1.0 - eaten; snow *= 1.0 - eaten; leaves *= 1.0 - eaten; ash *= 1.0 - eaten; air *= 1.0 - eaten; wair *= 1.0 - eaten; }
   // ---- more than twenty metres hanging over one cell cannot stay up (and would not fit the 16-bit store): it comes down
   let spill = max(air.xyz - vec3f(20000.0), vec3f(0.0));
@@ -1905,6 +1910,34 @@ fn gatherDraw(q : vec2f) -> vec4f {
   }
   return o;
 }
+// Where in the ball a gather holds up what flies, for a thing of its own number own: x, z how fast it is drawn (m/s)
+// toward its own distance from the middle, y how high it is held there (m; 0 outside the still middle), w the share
+// of the still middle it is in. The ball some 0.3 of the area across and as tall as the hang (clamp(R/2, 3, 16) m),
+// its middle a little over half way up; each thing its own place in it (its distance out from the middle and its
+// height in the ball's chord there, from its own number), denser toward the middle. Until build 1016 everything that
+// came in circled at the one distance where the inward pull died, at heights spread evenly up to the same top: a
+// shell of even density seen from the side, a tan box with straight sides and a flat top, sand-coloured with a blue
+// rim of spray, from 3 s of any gather on sand or water and for a second after letting go (the investigator "gravity
+// and clouds", round 3: it kept its colour with the clouds in their debug colours). A few operations a particle.
+fn gatherBall(q : vec2f, own : f32) -> vec4f {
+  var o = vec4f(0.0);
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
+    let r = b.p.xy - q; let d = length(r);
+    let mid = 1.0 - smoothstep(0.1, 0.5, d / max(b.p.z, 0.5));       // (the still middle, as gatherCore has it)
+    if (mid <= o.w) { continue; }
+    let H = clamp(b.p.z * 0.5, 3.0, 16.0);
+    let Rb = min(b.p.z * 0.3, 1.2 * H);
+    let u1 = fract(own * 7.31 + 0.13); let u2 = fract(own * 13.7 + 0.71);
+    let rho = Rb * u1;
+    let hgt = H * (0.55 + 0.45 * (2.0 * u2 - 1.0) * sqrt(max(1.0 - u1 * u1, 0.0)));
+    let rn = r / max(d, 0.5);
+    let to = rn * clamp((d - rho) * 0.9, -6.0, 6.0) * smoothstep(0.0, 0.4, mid);
+    o = vec4f(to, hgt * smoothstep(0.0, 0.5, mid), mid);
+  }
+  return o;
+}
 // A gravity FIELD's doing on what flies (powers.js FIELD; a slam's too, for its second): how much heavier (above
 // nought) or lighter (below) the brushes of gravity made heavier or lighter make this spot, in g.
 fn fieldAt(q : vec2f) -> f32 {
@@ -2214,9 +2247,13 @@ fn fieldAt(q : vec2f) -> f32 {
   // middle what arrives hangs from the first, as a ball of its own, and ages a third as fast: the ball grows dense)
   var age = 1.0;
   if (U.sun.w > 1.5) {
-    let gd = gatherDraw(q); let gc = gatherCore(q);
+    let gd = gatherDraw(q);
     want += vec3f(gd.x, 0.0, gd.y);
-    let hang = max(gc.y * (0.5 + 0.5 * own), gd.w * (0.3 + 0.7 * own));
+    // (each to its own place in the ball: gatherBall. The hang max(gc.y (0.5 + 0.5 own), gd.w (0.3 + 0.7 own)) until
+    // build 1016: a slab with a flat top)
+    let gb = gatherBall(q, own);
+    want += vec3f(gb.x, 0.0, gb.y);
+    let hang = gb.z;
     if (hang > 0.0) { want.y += clamp((hang - hag) * 1.5, -3.0, 7.0) + pullDown; age = 0.34; }
   }
   // a gravity field: made heavy, what flies is dragged down out of the air (twice the weight: 7 m/s; five times:

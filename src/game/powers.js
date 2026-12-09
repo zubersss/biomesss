@@ -200,7 +200,8 @@ export const TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], li
 // gather let go. What hangs in the air drifts with the wind, so a wind of the throw's own speed goes with it (`wind`
 // times it, over `wide` times its area): without it the gather would fly on and leave what it held behind. Slid at
 // once, or tapped, it grabs what is there with a might of `least` and throws that.
-export const THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.3 };
+// (least 0.3 until build 1016: thrown at once it carried too little to be seen land)
+export const THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.5 };
 // GRAVITY FIELDS (Gravity's fourth button). The owner: "give gravity the ability to change different levels of
 // gravity in different fields". The player lays fields, each with its own level of gravity, in different places at
 // once. The thumb chooses the level as the field is laid: held still, Light; slid up, lighter (`far` of the way to
@@ -2171,11 +2172,17 @@ export class Powers {
     }
     // a throw that has flown its course: what it held comes down there (the simulation's doing, as when a gather is
     // let go), a ring of force runs out from the heap and the ground shakes, by how far it had built
+    // (Until build 1016 the ring a let-go gather sends, 0.1 + 0.2 of the might over 1.3 times the area, and nothing
+    // else: a gather thrown on the dunes came down 87 m off with no mark one could see (the investigator "gravity and
+    // clouds", round 3). Now what it carried lands as a blow: for half a second the ground there weighs four times
+    // as much (a slam: a dint, what stands knocked down, the dust slapped out of the air), and the ring runs out
+    // harder and wider, as from something that fell.)
     if (landed) {
-      const a = landed.args, mt = clamp(a[9], 0, 1);
+      const a = landed.args, mt = clamp(a[9], 0, 1), k = Math.max(mt, THROW.least);
       this._clear(landed.slot);
-      this._pulse(a[2] * 1.3 / RING_SPEED + 0.25, a[0], a[1], a[2] * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, a[2] * 0.25, a[8], 0, undefined, undefined, RING_SPEED);
-      this.shake = Math.max(this.shake, clamp(1 - hyp(a[0] - player.x, a[1] - player.z) / (gatherReach(a[2], mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
+      this._pulse(0.5, a[0], a[1], a[2] * 0.7, 4, 0, 0, 3 * k, 1, a[8], 0);
+      this._pulse(a[2] * 1.6 / RING_SPEED + 0.25, a[0], a[1], a[2] * 1.6, 15, 0, 0, 0.25 + 0.35 * k, a[2] * 0.25, a[8], 0, undefined, undefined, RING_SPEED);
+      this.shake = Math.max(this.shake, clamp(1 - hyp(a[0] - player.x, a[1] - player.z) / (gatherReach(a[2], mt) + 30), 0, 1) * (0.45 + 0.55 * k));
     }
     // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off
     const b = this.b;
