@@ -63,7 +63,7 @@ import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN, F_WHEAT, F_GREEN, F_PLOUGH, F_OASIS } from './villages.js';
 import { planErrand, ALT, REACH } from './errands.js';
-import { FIRE, WATER, GRAVITY, ICE, BANK, ORB, gatherReach } from './powers.js';
+import { FIRE, WATER, GRAVITY, ICE, BANK, ORB, REVIVE, RUSH, gatherReach } from './powers.js';
 import { MAX_FAR, FAR_FLOATS, MAX_GROUND, GROUND_FLOATS, MAX_FENCES, FENCE_FLOATS, MAX_SMOKE, SMOKE_FLOATS } from '../gpu/folk.js';
 import { FolkCut } from './folkcut.js';
 const BM = [0, 0];                    // (a move through the Space power's bends: one array, rewritten)
@@ -382,6 +382,7 @@ export class Folk {
     this._bodies(dt);
     for (const h of this.houses) this._house(h, dt, ctx);
     for (const g of this.herds) this._herd(g, dt, player);
+    this._reviveLost(ctx, dt);
     this._carry(player);
     // (the city's crowd is stepped its own cheap way: city.js)
     for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } if (c.crowd) city.walk(c, dt, ctx); else this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
@@ -867,6 +868,7 @@ export class Folk {
     for (const v of this.villages) if (v.on) this._sleep(v);
     for (const c of this.creatures) c.gone = true;
     for (let i = this.creatures.length - 1; i >= 0; i--) this._remove(this.creatures[i], i);
+    if (this.lost) for (const e of this.lost) e.on = false;
     for (const s of this.shots) this.shotSlots.push(s.slot);
     this.shots.length = 0; this.herds.length = 0; this.fuelDue.length = 0; this._told.length = 0;
     this._cut.clear(); if (this.city) this.city.clear();
@@ -1026,6 +1028,11 @@ export class Folk {
     // time turned back over it: it stands again
     const tm = ctx.powers.timeAt(h.x, h.z);
     if (tm.rewind > 0.05) { const k = Math.max(tm.rewind, tm.back || 0) * dt * 0.4; h.damage = Math.max(0, h.damage - k); h.burnt = Math.max(0, h.burnt - k); h.char = Math.min(h.char, h.burnt); }
+    // Bloom's Revive over it: it mends as under rewind, whole in some four seconds (see REVIVE); the fire in it goes out
+    else if (!h.cut && (h.damage > 0 || h.burnt > 0 || h.fire > 0)) {
+      const rv = ctx.powers.reviveAt ? ctx.powers.reviveAt(h.x, h.z) : 0;
+      if (rv > 0) { const k = rv * dt * REVIVE.house; h.damage = Math.max(0, h.damage - k); h.burnt = Math.max(0, h.burnt - k); h.char = Math.min(h.char, h.burnt); h.fire = Math.max(0, h.fire - dt * 2); }
+    }
     // what befalls a house frightens its village, and angers it when it holds the player to blame
     // (a fire is the player's only if the village already held them to blame when it caught: one that started
     // before anyone knew does not become theirs as it goes on burning)
@@ -1075,11 +1082,14 @@ export class Folk {
   _creature(c, dt0, ctx) {
     const { player, powers, sim } = ctx, K = c.K, map = this.map;
     // time where it is: slow, fast, stopped (stopped: nothing about it moves, not even its fall)
-    const tm = powers.timeAt(c.x, c.z); c.slow = clamp(tm.scale, 0, 8);
+    // (at the land's own pace at most, RUSH.sim: until round 3 at most 8 times, beside a fire running 12 times)
+    const tm = powers.timeAt(c.x, c.z); c.slow = clamp(tm.scale, 0, RUSH.sim);
     const dt = dt0 * c.slow;
     if (c.hidden) { this._hidden(c, dt0, player); return; }
     c.hurt = Math.max(0, c.hurt - dt0 * 2.5);
     if (dt < 1e-4) { c.speed = 0; return; }
+    // Bloom's Revive, or time turned back, over it: it is healed and stands (see REVIVE)
+    if (powers.reviveAt) { const rv = powers.reviveAt(c.x, c.z); if (rv > 0) this._mend(c, rv, dt0); }
     // ---- what the simulation says is here
     const a = this._answer(c, sim), d = sim.folkData;
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
@@ -1318,6 +1328,65 @@ export class Folk {
   _swallowed(c) {
     c.gone = true;
     if (c.village && !c.stock) { const st = this.state.get(c.village.id); if (st && st.pop > 0) st.pop--; }
+    this._lose(c);
+  }
+  // ---- Revive (Bloom's third ability, game/powers.js REVIVE; and time turned back)
+  // One being revived: its burns, frost and hurt go, and one knocked out stands within REVIVE.wake s. Its village's
+  // anger at what was done falls (it forgives what is mended; the wrong it was done it still remembers).
+  _mend(c, rv, dt) {
+    const K = c.K, was = c.hp;
+    c.heat = 0; c.char = Math.max(0, c.char - dt * 0.8); c.frozen = Math.max(0, c.frozen - dt * 0.8);
+    c.hp = Math.min(K.hp, c.hp + K.hp * REVIVE.heal * rv * dt);
+    if (c.out > 0) { c.out = Math.min(c.out, REVIVE.wake); c.t = Math.min(c.t, REVIVE.wake); c.downBlamed = false; c.revived = true; }
+    else if (c.state === 'down') c.t = Math.min(c.t, REVIVE.wake);
+    if (c.hp > was && c.village && c.village.angry > 0) c.village.angry = Math.max(0, c.village.angry - 4 * dt);
+  }
+  // What was taken out of the world (swallowed by the black hole, cut by the Sword, lost in a rift, a bird that fell) is
+  // remembered, the last REVIVE.lost of them, in the world's metres: what it was, its village, herd and home
+  _lose(c) {
+    const L = this.lost || (this.lost = []), [ox, oz] = this.origin;
+    let e;
+    if (L.length < REVIVE.lost) { e = {}; L.push(e); } else { e = L[this._lostHead | 0]; this._lostHead = ((this._lostHead | 0) + 1) % REVIVE.lost; }
+    e.on = true; e.id = this._lostSeq = (this._lostSeq | 0) + 1; e.kind = c.kind; e.v = c.village || null; e.herd = c.herd || null; e.stock = !!c.stock; e.brave = !!c.brave;
+    e.home = c.home || null; e.wx = c.x + ox; e.wz = c.z + oz;
+    c.lostId = e.id;
+  }
+  // One of the lost stands again at (x, z) (window m): back in its village and its herd, if they are still about.
+  // id: its record (the halves of one the Sword cut carry it); kind: what it was, if its record has gone.
+  revive(id, x, z, kind) {
+    let e = null; if (this.lost && id > 0) for (const q of this.lost) if (q.on && q.id === id) { e = q; break; }
+    if (e) e.on = false;
+    const v = e && e.v && e.v.on ? e.v : null, herd = e && e.herd && this.herds.includes(e.herd) ? e.herd : null;
+    const c = this._spawn(e ? e.kind : kind, x, z, { village: v, herd, stock: e ? e.stock : false, brave: e ? e.brave : false });
+    if (!c) return null;
+    if (v) { v.people.push(c); c.knows = v.knows; c.home = e.home && v.houses.includes(e.home) ? e.home : null; }
+    if (herd) herd.members.push(c);
+    c.state = 'confused'; c.t = 2 + Math.random() * 1.5; c.revived = true;
+    this.revivedN = (this.revivedN | 0) + 1;
+    return c;
+  }
+  // While Bloom's Revive is held, the lost come back, one every REVIVE.every s: the nearest of them to it (within its
+  // area and REVIVE.reach m beyond), at its own spot if that is inside the area, else at the area's edge nearest it,
+  // walking in. One whose body the Sword left lying comes back by its halves instead (game/folkcut.js), and one whose
+  // village is away waits until it is about again.
+  _reviveLost(ctx, dt) {
+    const L = this.lost; if (!L || !L.length || !ctx.powers.reviveSpot) return;
+    const s = ctx.powers.reviveSpot(); if (!s) { this._lostT = 0; return; }
+    this._lostT = (this._lostT || 0) - dt; if (this._lostT > 0) return;
+    this._lostT = REVIVE.every;
+    const [ox, oz] = this.origin;
+    let best = null, bd = Infinity;
+    for (const e of L) {
+      if (!e.on || (e.v && !e.v.on)) continue;
+      const d = hyp(e.wx - ox - s.x, e.wz - oz - s.z);
+      if (d > s.r + REVIVE.reach || d >= bd || this._cut.hasBody(e.id)) continue;
+      best = e; bd = d;
+    }
+    if (!best) return;
+    let x = best.wx - ox, z = best.wz - oz;
+    if (bd > s.r * 0.9) { const k = s.r * 0.9 / bd; x = s.x + (x - s.x) * k; z = s.z + (z - s.z) * k; }
+    const c = this.revive(best.id, x, z, best.kind);
+    if (c && !c.K.bird) { c.gx = s.x; c.gz = s.z; }
   }
 
   // In the air: thrown by a storm, carried by a lift, falling. It tumbles; landing hard hurts.
@@ -1418,7 +1487,7 @@ export class Folk {
     } else c.glide = 0;
     c.flare = flare;
     if (c.state !== 'calm') { c.t -= dt; if (c.t <= 0) c.state = 'calm'; }
-    if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; }
+    if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; if (c.gone) this._lose(c); }
   }
 
   // What it wants to do now, as a velocity along the ground (m/s)

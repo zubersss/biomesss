@@ -21,6 +21,7 @@
 import { EV, E_CUT, E_THING, K_LEVEL, K_SHAFT, F_PENDING, endsOf,
   V_TYPE, V_REC, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_DELAY, V_A0, V_A1, V_FLAGS, eventHits, eventPlane } from './sword.js';
 import { layout } from './villages.js';
+import { REVIVE, RUSH } from './powers.js';
 import { folkBody, MAX_HALVES, CUT_FLOATS, MAX_HOUSE_HALVES, HOUSE_CUT_FLOATS, MAX_SHOT_HALVES, SHOT_CUT_FLOATS } from '../gpu/folk.js';
 
 export const MAX_BODIES = 24;
@@ -59,7 +60,7 @@ function newHalf() {
     pl: new Float64Array(4), pl2: new Float64Array(4), P0: new Float64Array(3), M0: new Float64Array(9), P: new Float64Array(3), M: new Float64Array(9),
     al: new Float64Array(3), A0: new Float64Array(3), mode: 0, delay: 0, t: 0, dx: 0, dz: 0, edge: 0.3, restH: 0.2, y0: 0,
     ax: 0, az: 0, px: 0, py: 0, pz: 0, lean: LEAN, wait: 0, sink: 0, sinkV: 0, fell: 0, sx: 0, sz: 0,
-    kt: -1, kx: 0, kz: 0, spin: 0, fade: 1, age: 0, rest: false, restDt: 0 };
+    kt: -1, kx: 0, kz: 0, spin: 0, fade: 1, age: 0, rest: false, restDt: 0, lost: 0, rv: 0, going: false };
 }
 function newHouseHalf() {
   return { on: false, born: 0, h: null, row: new Float32Array(16), pl: new Float64Array(4), pl2: new Float64Array(4),
@@ -130,6 +131,9 @@ export class FolkCut {
     for (let i = 0; i < 45; i++) { this.bodies(1 / 30, sw); if (i === 20) this._knockPieces(ev, 0, Infinity); }
     this.hurt.length = 0;
     for (const c of made) if (c) c.gone = true;
+    // (the warm-up's two are not among the lost: Revive must not bring them back)
+    if (F.lost) for (const e of F.lost) for (const c of made) if (c && c.lostId === e.id) e.on = false;
+    for (const q of this.halves) q.lost = 0;
     Object.assign(this.stats, stats);
   }
   clearWarm() {
@@ -303,6 +307,7 @@ export class FolkCut {
       q.pl2.fill(0);
       this._settle(q, -nx, -ny, -nz, dx, dz, delay, c.y);
       if (lying) { q.mode = 5; q.kt = 0; q.kx = -nx * 0.35; q.kz = -nz * 0.35; q.spin = 0; }   // (already down: the halves only part)
+      q.lost = c.lostId || 0; q.rv = 0; q.going = false;           // (its record among the lost: Revive brings it back by its halves)
     }
   }
 
@@ -504,6 +509,17 @@ export class FolkCut {
     o.mode = q.mode; o.delay = q.delay; o.t = q.t; o.dx = q.dx; o.dz = q.dz; o.edge = q.edge; o.restH = q.restH; o.y0 = q.y0;
     o.ax = q.ax; o.az = q.az; o.px = q.px; o.py = q.py; o.pz = q.pz; o.sx = q.sx; o.sz = q.sz; o.lean = q.lean; o.wait = q.wait; o.sink = q.sink; o.sinkV = q.sinkV; o.fell = q.fell;
     o.kt = q.kt; o.kx = q.kx; o.kz = q.kz; o.spin = q.spin; o.fade = q.fade; o.age = q.age; o.rest = false; o.restDt = 0;
+    o.lost = q.lost; o.rv = q.rv; o.going = q.going;
+  }
+  // Whether the halves of the lost one `id` still lie somewhere (it comes back by them, not from nowhere)
+  hasBody(id) { if (!(id > 0)) return false; for (const q of this.halves) if (q.on && !q.going && q.lost === id) return true; return false; }
+  // Bloom's Revive (or a rewind) has held over half q long enough: its halves fade, and the one they were stands up whole
+  // between them, back in its village (Folk.revive)
+  _rejoin(q) {
+    let x = this._anchorX(q), z = this._anchorZ(q), n = 1;
+    if (q.lost > 0) for (const o of this.halves) if (o !== q && o.on && !o.going && o.lost === q.lost) { o.going = true; x += this._anchorX(o); z += this._anchorZ(o); n++; }
+    q.going = true;
+    this.folk.revive(q.lost, x / n, z / n, q.kind);
   }
   // the second plane, from the world plane pl (sg: which side it keeps), in the half's frame as it is now
   _secondPlane(q, pl, sg) {
@@ -697,8 +713,12 @@ export class FolkCut {
 
   _half(q, dt0, sw, map) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp(tm.scale, 0, 8) : 1;
-    if (tm && tm.rewind >= 0.5) { q.fade -= dt0; if (q.fade <= 0) { q.on = false; return; } }
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp(tm.scale, 0, RUSH.sim) : 1;
+    // Bloom's Revive, or time turned back hard, over it for REVIVE.rejoin s: it and its other half fade in a third of a
+    // second and the one they were stands up whole (until round 3 a rewind only faded the halves away: the owner's
+    // "reverse" took the dead away rather than undoing the death)
+    if (q.going) { q.fade -= dt0 / 0.35; if (q.fade <= 0) { q.on = false; return; } }
+    else { const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(ax0, az0) : 0; q.rv = rv > 0 ? q.rv + dt0 : 0; if (q.rv >= REVIVE.rejoin) this._rejoin(q); }
     q.age += dt0; if (q.age > LIFE) { q.on = false; return; }
     const dt = dt0 * scale;
     if (dt <= 0) return;
@@ -771,8 +791,12 @@ export class FolkCut {
     const h = q.h;
     // (its house put away with its village, or its pool place wanted)
     if (!h || !h.v || !h.v.on) { q.on = false; if (h) h.cut = false; return; }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp(tm.scale, 0, 8) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
+    // (Bloom's Revive or a rewind over it: the halves are put away at once and the house stands as rubble, which the
+    // mending then builds back up: game/folk.js _house)
+    { const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
+      if (rv > 0) { h.cut = false; h.damage = Math.max(h.damage, 1); for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false; return; } }
     if (this._drag(sw, q.x0, q.z0, dt)) { q.x0 += this._g2[0]; q.z0 += this._g2[1]; }      // (dragged by a gather, as the body halves are)
     const tau = q.t - q.delay;
     let x = q.x0, y = q.y0, z = q.z0;
