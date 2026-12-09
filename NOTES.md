@@ -4039,7 +4039,7 @@ The owner's whole message is quoted in notes/clouds-natural.md; three teams work
   a wide rewind; flashes make no rumble.
 
 ## Round 2 of 5: storms dark overhead, and the elements on the land and on each other (2026-12-09, build 1016)
-Run while the owner slept (he asked for round 2 straight after round 1). Two teams, each wrote its own note:
+Run while the owner slept (they asked for round 2 straight after round 1). Two teams, each wrote its own note:
 - notes/clouds-close.md (team A, the clouds): no more square blocks or white-out when a bolt lights a cloud (the
   history takes the new march outright where a flash has made the light jump; the bolt's light dies away smoothly, 4x
   falling to a third at 160 m, not a six-step strobe); heavy cloud (storms, soaked and charged clouds, the Gather's
@@ -4057,7 +4057,7 @@ Run while the owner slept (he asked for round 2 straight after round 1). Two tea
   no longer lit by full sun (wgsl/particles.js PARTICLE_LOOK, one shadow read per lit particle).
 - Checked on the merged build: all unit tests; bare device errors 0; bench-dry check no errors; steam on the oasis
   pond white and rising, the bolt into it marked wet; under a storm rain, bolts, gloom.
-  (Rig note: rv.js's `stand` sometimes leaves the player where he was; the aim is then clamped to the reach and a bolt
+  (Rig note: rv.js's `stand` sometimes leaves the player where they were; the aim is then clamped to the reach and a bolt
   meant for the pond lands 360 m off. A rig flake, not the game: check the camera's place in the strike before
   blaming a build.)
 - Left for round 3 on (SCRATCH r2/final.json): the Gather's storm white at 3 s and light grey from 800 m; the heavy
