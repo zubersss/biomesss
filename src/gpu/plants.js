@@ -1337,7 +1337,9 @@ export class Plants {
     for (const T of this.cutTreesList) {
       if (!T.on || T.still) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
-      const sc = bent ? Math.max(0, Math.min(8, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
+      // (at the land's pace at most, x12: game/powers.js RUSH.sim, as the people and their cut halves since round 3;
+      // x8 until then, and a cut tree fell at two thirds the pace of the cut halves beside it)
+      const sc = bent ? Math.max(0, Math.min(12, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
       const before = T.t; T.t += d;
       let moving = false;
       for (let p = 0; p < 2; p++) {
