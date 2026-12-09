@@ -38,7 +38,9 @@ size of the area).
 - **A rewound fire lit again.** The ground stage put the fuel back as it rewound while the ground was still hot, and
   the hot ground set the fuel alight the moment the rewind let go. Rewind now cools the ground, puts the fire out four
   times as fast as it takes back char, and gives fuel back only as the ground cools under ignition; nothing new lights
-  on cells still being rewound. Burnt grass comes back under rewind.
+  on cells still being rewound. Burnt grass comes back under rewind. On the rig (A-t pictures): a ring of fire 40 m
+  ahead, fast forward held 1.5 s, rewind held 2 s: the flames are gone with only smoke left, and 1.5 s after letting go
+  there is still no flame (the 4 s picture and the field numbers were lost: that run hit the rig's 900 s limit).
 - **Fast forward's number.** The label climbed x16, x32 ... x512 while the land never ran faster than x12 and the sky
   x24. It now climbs to x24 and stops (RUSH.most 512 -> 24). People and animals ran at most x8 beside a fire running
   x12: they now run at the land's pace, x12 (folk.js, folkcut.js).
@@ -51,12 +53,18 @@ In a fold of 10 the player's own figure, standing on the bend's knee, was drawn 
 flat dark blob), and trees, people and houses were sheared across it. Bodies are now moved whole by the bend at their
 root (wgsl/common.js toClipWhole): the player, people, animals, birds, thrown things, houses, trees and the far
 groves. The land, fields, fences and smoke still bend point by point. No cost: the same sums, taken at the root.
+On the rig (a Fold of 10 times, 62 m wide and 176 m long, across a pond; A-bs-b* beside the investigator's
+inv-b/bend2-*): from the side, the acacia in the middle of the fold leaned over with its crown dragged out sideways on
+build 1016; now it stands up straight with a round crown. The grass blades are still drawn point by point, so near the
+camera inside a fold they are stretched wide (grass.js is not ours; left as it was).
 
 ## The Sword
 
 - **Side Slash** (the owner: "a side slash ability that cuts everything"): realm I's second ability (the Crescent's
   place) is back on the pad as the third Sword button. A tap sweeps a 200 degree fan, ahead and to both sides, at chest
-  height, through everything in it out to its reach; its reach runs 3 to 150 m (it was 25 m at most).
+  height, through everything in it out to its reach; its reach runs 3 to 150 m (it was 25 m at most). On the rig
+  (A-bs-s0, s1: the third button, slider at 0.75 = reach 55 m, one tap on the pad): one cut, a 55 m fan round the
+  player, its line seen across the whole view ahead and the ground carved in a crescent from above.
 - **Wide cuts fill as narrow ones do** (the owner, 2026-12-07: "if a place is near water it should fill up with water
   or whatever element is most abundant thats near it"). A carved cut now fills with water standing within 20 m of its
   lips, over 4 s, up to that water's level (never over the lower rim); with the sand or snow on its lips, two fifths of
