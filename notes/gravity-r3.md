@@ -69,6 +69,10 @@ from 0.6 of it up (`?cl_hsun=`, 0 until build 1016), so the crown and upper flan
 the far steps past the near box. One max a sample. At 3 s, 800 m: the column's mean 160 (164 before), its lower
 belly 154,148,143 (158,153,150), a dark base, no white puffs (zoom-st012-at3.png: build 1016, the first form, now).
 From 800 m in the desert the haze holds every cloud near 150 (round 2 measured a dark storm there at 158,161,168).
+At 400 m (glook2.js dmin=330 dmax=480, 3 s of holding, zoom-n4-at3.png: build 1016 above, now below) the storm
+is a dark slate mass where build 1016 had a dark band along its base: its belly beside the figure 98,95,94 (133,126,119
+at build 1016). Where its dark meets the lit heap round it, its top, the march's squares show more than before (the
+contrast is higher): see section 10.
 
 ## 6. The storm before the ball (src/gpu/cloudbodies.js, HEAD)
 
@@ -100,6 +104,20 @@ middle slowed to a tenth (was a half), the ball's own slow roll. A few operation
 - The black hole swallowed only within its event radius x 3 + 3 m at 5 a second; the sand and dust it pulled in piled
   up in a ring round the pit. Loose stuff (sand, dust in the air) is now swallowed within x 4 + 6 m at 9 a second
   (`swallowOf(q, loose)`); the water's reach is unchanged.
+
+## 10. A smooth box for the history, tried, left off (clouds.js, CLOUD_RESOLVE, ?cl_vbox=1)
+
+The squares along the growing storm's top at 400 m are the history's box (the investigator "speck", cause C): the
+least and greatest of the nine march samples round a pixel, the same over two by two half-size pixels and jumping at
+their edge, so a history held in it while the picture changes under it (a storm growing, a turn) comes out in squares
+a march pixel across. Tried: a box from the mean and spread of the same samples under the light's own blur (smooth
+from pixel to pixel), 1.5 spreads each way. The growing storm at 400 m: dots 3.5% to 3.0%, the squares along its top
+gone by eye (zoom-n4abc-at3.png: build 1016, now, the smooth box). But under a fair heap held still (sm.js views=u,
+the same framing each run): dots 0.4% to 0.7%, spread 1.71 to 2.09 (moving 0.7% / 2.09 to 0.6% / 2.20), the same with
+2.5 spreads: the spread of a few samples is narrower than their range and holds the history tighter to the new
+march. The owner's first complaint is grain on fair cloud, so it stays off (`?cl_vbox=1`, `?cl_vboxg=` to try it);
+costs nothing while off, about twenty operations a half-size pixel on. Next: take the smooth box only where the
+history lies outside the plain one (the clamp's own test), so a still heap keeps the plain box.
 
 ## Measures (BEFORE build 1016 on the rig's port 8122, AFTER this round on 8131 and 8133)
 
@@ -161,7 +179,8 @@ sq.js, the desert, clouds=3: hv, a fair heap 600 to 1100 m off made heavy; st, a
 - The +3 ms at 300 m (the band's top over a 300 m flyer): see the end.
 - Fields leave no mark on the ground and do not flatten plants (needs the ground's mark and the plants' stage, not
   this round's files).
-- Small square steps along a dark rim against the sky while turning: fewer than at build 1016, not gone.
+- Small square steps along a dark rim against the sky while turning: fewer than at build 1016, not gone; and the
+  squares where a growing storm's dark meets lit cloud (section 10: a fix tried, left off).
 - The Gather's storm from 800 m in the desert is as grey as the haze lets any cloud be (about 150); darker would mean
   a lighter haze in front of heavy cloud, the sky's code.
 - round2.md item 4 (the rain call's spire over open sky) and item 3 (natural shapes up close): not reached.
