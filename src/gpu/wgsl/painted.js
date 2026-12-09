@@ -1168,9 +1168,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   // engine.js _stormGloom): the sky map's sunlight is dimmed by smoke and steam too, and read alone, a fair heap's
   // shade over a fire's smoke went half way to a storm's gloom, the land near black and lit grey-blue. Under a storm,
   // and under any rain called down, the call halves the sky map's sunlight (sim.js, the K map): a storm's own dark
-  // where its cloud's shadow, cast along a low sun, misses the land under it. By the layer's shadow alone the land in
-  // front of the figure under the Storm power's storm came out at 164, 131, 96 where it was 136, 104, 78 (review,
-  // round 2).)
+  // where its cloud's shadow, cast along a low sun, misses the land under it. On the rig's views under the Storm
+  // power's storm the land in front of the figure is 103, 75, 55 (storm-bolt) and 158, 124, 89 (flash2, where the
+  // shadow misses it) by this rule, and 103, 75, 55 and 154, 119, 86 with the sky map's sunlight read everywhere;
+  // build 981: 200, 166, 132 and 189, 159, 130 (review, round 2).)
   let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
   let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
   lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;

@@ -203,7 +203,8 @@ round a far heap is narrower. Near heaps are as they were.
 - Flash: nothing more in the march (fewer operations: no strobe); in the history, two dot products and a smoothstep a
   pixel at half size (the light's jump).
 - Shadow under a storm: one read of the seed map for each of the 256 by 256 shadow texels a frame.
-- Gloom: a few multiplies a frame on the CPU (one walk over 25 seed cells and the bodies, no allocation).
+- Gloom: a few multiplies a frame on the CPU (one walk over 25 seed cells and the bodies, no allocation); on the
+  ground, a smoothstep and two max more a pixel for where it applies (the review).
 - Shapes: nothing (what cost something was undone).
 
 ## Numbers kept
@@ -225,3 +226,57 @@ round a far heap is narrower. Near heaps are as they were.
 | rain curtains | amb 0.75 | amb 0.6 |
 | storm dust's colour under the gloom | the sand's | 0.6 of the way to its grey |
 | far outline | to 0.22 | to 0.16 |
+
+## Review (round 2)
+
+The reviewer's pictures are in the round's scratch folder (review-r2-a): "before" build 981 on its own port, "after"
+this branch, through the same rig scripts and the same views.
+
+**Changed.**
+
+- The march reads the heavy columns only while heavy cloud stands near the window (RU.hv, see "What it costs").
+- The ground's gloom under a storm (painted.js) read the sky map's sunlight, which smoke and steam dim as well as
+  cloud: a fair heap's shade over a fire's smoke, dry and in fair weather, went toward a storm's gloom (the land's floor
+  down to 0.03, its sky light grey-blue). It now reads the same sunlight only where the cloud layer's own shadow is a
+  storm's (under a fair heap's 0.34, fully by 0.2), where rain falls (the sky map's rain), or while the eye stands in a
+  storm's gloom. Under the Storm power's storm the cloud's shadow, cast along the desert's low sun, can miss the land
+  in front of the eye; there the rain the storm calls (which halves the sky map's sunlight) is what darkens it, so the
+  rain counts. The land in front of the figure, the same views and the same history on this code:
+
+  | under the Storm power's storm | build 981 | sunlight read everywhere (the implementer's rule) | after |
+  |---|---|---|---|
+  | storm-bolt, under, before the bolt | 200, 166, 132 | 103, 75, 55 (the same rule there: the layer's shadow is a storm's) | 103, 75, 55 |
+  | flash2 uflash, before any flash | 189, 159, 130 | 154, 119, 86 | 158, 124, 89 |
+  | flash2 uflash, 10 frames after a flash | 187, 153, 118 | 147, 110, 73 | 150, 113, 75 |
+
+  (The 136, 104, 78 of the implementer's own flash2 run was its build 987, a working tree before its last commits;
+  the rule read on this code gives 154, 119, 86. The first tries here, the layer's shadow alone and the eye's gloom,
+  were compared against that number at first, wrongly: the rule's own cost is the 4 above.)
+- Comments: the heavy column's height is the seed map's top there, a dome's (so a flank's skin takes the crown's
+  lighter slate and the deep shade falls on the base and the belly); the shadow pass's heavy share; old values the
+  house way.
+
+**Checked, as it was.** Flying through a heap and back (rv-fly2): the view 4 to 12 frames after, change 6.1, specks
+1.8, cover flips 5.5 (build 981 6.1, 1.8, 5.3). Bases (nat.js, case base): none under 80 m over the land, the lowest
+86 m. The Storm power's tower from 1.5 km: darker (the upper picture 38, 42, 51; build 981 63, 69, 82). Whole-map rain
+from 450 m up: natural heaps, a little greyer (the picture 154, 145, 138; build 981 167, 158, 151).
+
+**Left.**
+
+- The Gather's storm at 3 s of holding is a white heap, as at build 981. The seeds count the head heavy within about
+  half a second of its life (its water passes 1.5 of 2), so the column's slate is there; what shows white is most
+  likely its young skin turned to the sun, which a heavy cloud keeps in the sun's colour (sunT). A patch of its face:
+  183, 187, 192 (build 981 196, 197, 200). At 11 s and 1 s after letting go it is light grey seen from 800 m
+  through the desert's haze (11 s: 201, 208, 217; after: 163, 171, 184 high up, 167, 165, 165 low; build 981 214, 219,
+  225 and 180, 186, 196, 194, 190, 187), with a bolt and no big squares. It is dark slate only from nearer (the
+  implementer's 400 m: belly 75, 74, 76).
+- A heavy heap's dark belly 800 m off (flash2 heavy2, and the same in f1 and f5) shows the march's own pixels as
+  squares, lighter ones in the dark. They are faint at build 981 and plain now because the belly is darker. Neither
+  the deep shade from the column (knob hdeep 0) nor the wisps' lighter share (knob hthin 0) takes them away; the
+  heavy column's cache is not it either (a read every step: the same). Next: find which samples light those march
+  pixels (a skin met past T 0.08 keeps the volume's own heaviness; a carved gap shows the lighter cloud behind).
+- Whole-map rain seen from 60 m up and from the ground (rainhigh mid, ground): the soaked heaps now have dark grey
+  bellies and the land under them a storm's dark shadow; the dotted fringe round every heap is as at build 981, but
+  the darker bellies show the march's pixels as above.
+- Shapes flown round at 50 to 300 m (fly.js n50, u150, t300, o300) are as at build 981: flat-sided walls and a crumbly
+  fringe of holes at the base. Nothing kept from this round touches them.
