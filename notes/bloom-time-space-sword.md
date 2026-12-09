@@ -28,6 +28,8 @@ powers' are (game/powers.js ABILITIES, BLOOM_GROW, OVERGROW, REVIVE, GIANTS):
   nearest the aim most, a quarter of their size a second at full strength (on the rig an acacia went from 0.81 to 1.43 in 4 s of the hold). The grove is remembered by
   its place and stays when you walk away and back; rewind shrinks it. Only the trees' sizes change, so their shapes,
   shadows, sway and the Sword's cut pieces follow with no new drawing work. (gpu/plants.js _giantTick, _giantWrite.)
+  (Fixed after build 1043: each move of the window grew the giants 3x again, see NOTES.md; the map's size of a tree
+  standing at other than it is now kept by its place, _keep.)
 
 The plain Bloom also spreads now: held, its growth runs out from a fifth of the area to all of it over 1.6 s (it greened
 the whole disc at once); a tap rolls out from a third of the area to 2.2 times it over 1.5 s (it was a 0.7 s puff the

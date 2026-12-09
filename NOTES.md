@@ -4093,3 +4093,13 @@ rims, flat cut walls, a straight-sided hole in a storm deck. Two teams, each wro
   leave no mark; the rain call's spire; close-up shapes; a cut run head-on into a pond still black on its land side; a
   circle seam where the canes end seen from the air; cut halves still sheared in a fold; giant trees not in the far
   groves.
+
+## Fix after round 3: the giant trees kept growing (2026-12-09)
+The owner on build 1043: "the tree keeps on growing fix that". Held still, Giant trees stop at 3x and stay there (rig:
+held 24 s, let go 16 s, held again: 2.99x at most throughout). The cause was the window's moves: movePlants carries
+the plants' sizes as they stand into the new places, _shadow took them for the map's own, and the giants' sizes,
+written afresh after a move, were 3x that: on build 1043 a palm went 3x, 9x, 27x, 81x, 242x, 726x, 2179x over six
+moves (SCRATCH r3/fix-tree/m.log; its picture is a brown wall). Now gpu/plants.js keeps the map's size of each tree
+standing at other than it (grown giant, or growing back: _keep, by its place in the world) and puts it back after a
+move; a cut giant's stump keeps the map's size too (_stumpSize0), so one grown back is not grown 3x again. Rig on the
+fix: 2.99x at most after all six moves (SCRATCH r3/fix-tree/g3.js, f.log).
