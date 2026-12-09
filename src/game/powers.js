@@ -2182,9 +2182,9 @@ export class Powers {
     // let go), a ring of force runs out from the heap and the ground shakes, by how far it had built
     // (Until build 1016 the ring a let-go gather sends, 0.1 + 0.2 of the might over 1.3 times the area, and nothing
     // else: a gather thrown on the dunes came down 87 m off with no mark one could see (the investigator "gravity and
-    // clouds", round 3). Now what it carried lands as a blow: for half a second the ground there weighs four times
-    // as much (a slam: a dint, what stands knocked down, the dust slapped out of the air), and the ring runs out
-    // harder and wider, as from something that fell.)
+    // clouds", round 3). Now what it carried lands as a blow: for half a second the ground there weighs 1 + 3 k times
+    // as much (k its might, THROW.least at the least: 2.5 to 4 times; a slam: a dint, what stands knocked down, the
+    // dust slapped out of the air), and the ring runs out harder and wider, as from something that fell.)
     if (landed) {
       const a = landed.args, mt = clamp(a[9], 0, 1), k = Math.max(mt, THROW.least);
       this._clear(landed.slot);

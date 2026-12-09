@@ -845,14 +845,18 @@ export class Engine {
     const moved = Math.hypot(cam.x - this._prevCam[0], cam.y - this._prevCam[1], cam.z - this._prevCam[2]);
     const shiftX = wx - this._prevWorld[0], shiftZ = wz - this._prevWorld[1];
     const fresh = !this.cloudPrev || moved > 400 + Math.hypot(shiftX, shiftZ);
-    // (how far the view moved this frame, in half-size pixels of the history: the eye's turn, and its travel as seen at
-    // 500 m; eased down over a few frames once it stops. F.lod.w: the crisp outline curve is let off while the view
-    // moves, cloudCrisp in wgsl/common.js)
-    { const vw = cam.view, pf = this._prevFwd, fx = -vw[2], fy = -vw[6], fz = -vw[10];
-      const pxA = Math.max(u[75] * 2 * (this._cloudPix || 1), 1e-5), ca = fx * pf[0] + fy * pf[1] + fz * pf[2];
-      const now = fresh ? 0 : Math.acos(Math.min(1, Math.max(-1, ca))) / pxA + moved / (500 * pxA);
+    // (how far the view moved this frame, in half-size pixels of the history: the eye's turn, and its travel through
+    // the world as seen at 500 m; eased down over a few frames once it stops. F.lod.w: the crisp outline curve is let
+    // off while the view moves, cloudCrisp in wgsl/common.js. The travel is the world's, the window's own move taken
+    // back out: `moved` above is in window metres, and on the frame the window follows the player the eye jumps back
+    // by its whole step there, which read as a turn of a hundred pixels and more and let the outlines go soft and come
+    // back over a third of a second at every move of the window, a walker's too.)
+    { const vw = cam.view, pf = this._prevFwd, ex = -vw[2], ey = -vw[6], ez = -vw[10];
+      const pxA = Math.max(u[75] * 2 * (this._cloudPix || 1), 1e-5), ca = ex * pf[0] + ey * pf[1] + ez * pf[2];
+      const went = Math.hypot(cam.x + shiftX - this._prevCam[0], cam.y - this._prevCam[1], cam.z + shiftZ - this._prevCam[2]);
+      const now = fresh ? 0 : Math.acos(Math.min(1, Math.max(-1, ca))) / pxA + went / (500 * pxA);
       this._viewMove = Math.max(Number.isFinite(now) ? Math.min(now, 1000) : 0, this._viewMove * 0.6);
-      pf[0] = fx; pf[1] = fy; pf[2] = fz; u[67] = this._viewMove; }
+      pf[0] = ex; pf[1] = ey; pf[2] = ez; u[67] = this._viewMove; }
     r.set(this._prevVP, 0); r.set(this._prevCU, 16);
     // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
     // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)

@@ -5,7 +5,7 @@
 //
 // A seed's cloud is taken as the seed map paints it (gpu/wgsl/cloudbody.js CLOUD_SEEDS): over its base a cluster of
 // domes, a tall one in the middle (thickness h there, out to 0.71 of the radius r) and three lower shoulders round it
-// (a deck: nearly the same thickness out to its rim, with holes between its domes), standing where s > MIN_S. Its base is the layer's
+// (a deck: nearly the same thickness out to half its radius, with holes between its domes; both thin to nothing at the rim), standing where s > MIN_S. Its base is the layer's
 // (engine.cloudBase, window y) plus the seed's own offset. (Until 2026-12-06 it was one dome as wide as r: with the
 // sky fuller of seeds those domes reach into each other, and a flyer in clear air between two heaps counted as inside
 // a cloud.) Seeds live in a frame that drifts with the wind aloft: a seed at x in that frame is at
@@ -55,9 +55,15 @@ export function inCloud(seeds, base, ox, oz, x, y, z) {
     if (fl > 0.5 || y > y0 + h * dome) dome = Math.max(dome, shoulders(dx / r, dz / r, d[o + 7]));
     // (a deck is cloud where one of its domes stands and thins to gaps between them and toward its rim: as the seed map
     // has it, a patch of deck holds under half its cloud there, which the body draws as a hole)
-    if (fl > 0.5) { const dd = Math.sqrt(q), e = Math.min(1, Math.max(0, (dd - 0.7) / 0.3)), u = Math.min(1, Math.max(0, (dome - 0.05) / 0.35));
+    // (its cover fades from 0.6 of its radius: 0.7 until build 1016, as the seed map's)
+    const dd = Math.sqrt(q);
+    if (fl > 0.5) { const e = Math.min(1, Math.max(0, (dd - 0.6) / 0.4)), u = Math.min(1, Math.max(0, (dome - 0.05) / 0.35));
       if (d[o + 4] * (1 - e * e * (3 - 2 * e)) * (0.35 + 0.65 * u * u * (3 - 2 * u)) < DECK_MIN) continue; }
-    const th = h * ((1 - fl) * dome + fl * (0.55 + 0.45 * Math.min(dome * 1.4, 1)) * (1 - 0.3 * q * q));
+    // (heap and deck alike come down to nothing at the rim, rounded as a pillow's edge, from 0.55 of the radius on a
+    // heap and 0.5 on a deck: the seed map's rimH. Until build 1016 a deck kept 1 - 0.3 q^2 of its thickness there and a
+    // heap its full dome: the aim met cloud the seed map no longer draws)
+    const e0 = 0.55 - 0.05 * fl, rs = Math.min(1, Math.max(0, (dd - e0) / (1 - e0))), rimH = Math.sqrt(1 - rs * rs * (3 - 2 * rs));
+    const th = h * ((1 - fl) * dome + fl * (0.55 + 0.45 * Math.min(dome * 1.4, 1))) * rimH;
     if (th >= MIN_TH && y <= y0 + th) return true;
   }
   return false;

@@ -124,7 +124,7 @@ const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0
 // the box of the nine samples round the pixel keeps a ghost from trailing, so the motion share bought nothing but the
 // grain. Now a 25 px turn takes 0.18: about a five-frame mean. The investigator "gravity and clouds", round 3, on
 // the rig: the same views held still with ?cl_kmin=0.5 showed exactly the moving look.) And how far past the box's
-// span the history may lie while the view moves (PAD still, PAD_MV moving: see the box below).
+// span the history may lie, still (PAD) and while the view moves (PAD_MV; the same in the game, see the box below).
 const MOV = knob('mov', 0.004), MOV_MAX = knob('movmax', 0.08), PAD = knob('pad', 0.2), PAD_MV = knob('padmv', 0.2);
 // The history's box from the spread of this frame's samples round the pixel, under the same blur as the light it
 // takes, VBOX_G spreads each way (?cl_vbox=1; see the box below). OFF in the game: tried on the rig this round, it took
@@ -279,7 +279,9 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   // (the box is the same for the two by two half-size pixels between four march samples and jumps at their edge: a
   // history clamped to it comes out in squares a march pixel across, which while the view moves (the history outside
-  // the box somewhere, always) showed as blocks along the rims. Moving, a little more room past the box's span.)
+  // the box somewhere, always) showed as blocks along the rims. Room past the box's span: PAD, and PAD_MV while
+  // moving, the same 0.2 in the game: more room while moving (?cl_padmv=0.5, tried on the rig this round) hung a row
+  // of blocks from the rim instead.)
   let pad = (hi - lo) * mix(${PAD}, ${PAD_MV}, smoothstep(3.0, 12.0, moved)) + 0.004;
   let h = clamp(h0, lo - pad, hi + pad);
   // (the frames the history holds, up to 16: a pixel with few takes the new one at 1/(n+1), a plain mean, so that

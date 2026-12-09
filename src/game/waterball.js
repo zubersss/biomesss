@@ -17,7 +17,7 @@ export const WATER_BALL = { r: [6, 10, 40], follow: 3.5, grow: 0.6, speed: [35, 
 // one go at once, and one in flight read only the bends of space). Chosen another power, the held one hangs where it
 // is for `keep` s (then it is let go as before; Gravity held again takes it back), so it can be worked on. Within an
 // Ice brush it freezes, through in `freeze` s at full charge (white, still: let go, it falls as a block of ice and
-// lands as ice, not a flood); within Fire it thaws first, then boils away `boil` of itself a second at full heat, the
+// lands as ice: its flood with an Ice burst over the middle of it, game/powers.js _waterBalls); within Fire it thaws first, then boils away `boil` of itself a second at full heat, the
 // steam a cloud again (a puff each `puff` of a cloud boiled off); in a driven Wind it is carried, `blow` of the
 // wind's speed a second.
 // Its burst: water poured over a disc `wide` times its radius (within the two figures, m) for `secs` seconds at `rate`
@@ -26,6 +26,25 @@ export const WATER_BURST = { wide: 2.2, r: [25, 80], secs: 1.6, rate: 0.9, per: 
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const ballRadius = n => Math.min(WATER_BALL.r[0] + WATER_BALL.r[1] * Math.cbrt(Math.max(n, 0.1)), WATER_BALL.r[2]);
+// One brush (the 12 numbers of q from k) on a ball: Ice freezes it, Fire thaws then boils it, a driven Wind carries it.
+// (Math.hypot builds an arguments list on every call: plain roots here, on the per-frame path)
+function brushOn(b, dt, q, k) {
+  const kind = q[k + 3], s = q[k + 6], mode = q[k + 7];
+  if (!(s > 0) || (kind !== 1 && kind !== 2 && kind !== 5)) return;
+  const ox = q[k] - b.x, oz = q[k + 1] - b.z, reach = q[k + 2] + b.r;
+  if (ox * ox + oz * oz > reach * reach) return;
+  if (kind === 5) b.ice = Math.min(1, b.ice + dt * (0.4 + 0.6 * clamp(mode, 0, 1)) / WATER_BALL.freeze);
+  else if (kind === 2 && mode < 2.5) {
+    // (Fire's strength is its heat rate, 40 to 3500: a tenth of the way is a fair flame)
+    const f = clamp(0.25 + s / 1500, 0, 1);
+    if (b.ice > 0) b.ice = Math.max(0, b.ice - dt * 1.5 * f);
+    else { const n = Math.min(b.n, WATER_BALL.boil * b.n * dt * f); b.n -= n; b.boiled += n; }
+  } else if (kind === 1 && mode < 0.5) {
+    const dx = q[k + 4], dz = q[k + 5], L = Math.sqrt(dx * dx + dz * dz); if (L < 1e-3) return;
+    const a = WATER_BALL.blow * s * dt / L;
+    if (b.held) { b.x += dx * a * 0.5; b.z += dz * a * 0.5; } else { b.vx += dx * a; b.vz += dz * a; }
+  }
+}
 
 export class WaterBalls {
   constructor() {
@@ -66,25 +85,10 @@ export class WaterBalls {
   // The powers' brushes on one ball (P: the powers; P.b, the eight brushes and lasting things, 12 numbers each: x, z,
   // radius, kind, dx, dz, strength, mode ..., as wgsl/sim.js reads them; P.skyB the one aimed at the air). A brush
   // stands as a column: the ball is in it when its middle is within the brush's radius and its own across.
+  // (brushOn, below, a plain function: no closure made for each ball each frame)
   _powersOn(b, dt, P) {
-    const one = (q, k) => {
-      const kind = q[k + 3], s = q[k + 6], mode = q[k + 7];
-      if (!(s > 0) || (kind !== 1 && kind !== 2 && kind !== 5)) return;
-      if (Math.hypot(q[k] - b.x, q[k + 1] - b.z) > q[k + 2] + b.r) return;
-      if (kind === 5) b.ice = Math.min(1, b.ice + dt * (0.4 + 0.6 * clamp(mode, 0, 1)) / WATER_BALL.freeze);
-      else if (kind === 2 && mode < 2.5) {
-        // (Fire's strength is its heat rate, 40 to 3500: a tenth of the way is a fair flame)
-        const f = clamp(0.25 + s / 1500, 0, 1);
-        if (b.ice > 0) b.ice = Math.max(0, b.ice - dt * 1.5 * f);
-        else { const n = Math.min(b.n, WATER_BALL.boil * b.n * dt * f); b.n -= n; b.boiled += n; }
-      } else if (kind === 1 && mode < 0.5) {
-        const dx = q[k + 4], dz = q[k + 5], L = Math.hypot(dx, dz); if (L < 1e-3) return;
-        const a = WATER_BALL.blow * s * dt / L;
-        if (b.held) { b.x += dx * a * 0.5; b.z += dz * a * 0.5; } else { b.vx += dx * a; b.vz += dz * a; }
-      }
-    };
-    if (P.b) for (let k = 0; k + 11 < P.b.length; k += 12) one(P.b, k);
-    if (P.skyB) one(P.skyB, 0);
+    if (P.b) for (let k = 0; k + 11 < P.b.length; k += 12) brushOn(b, dt, P.b, k);
+    if (P.skyB) brushOn(b, dt, P.skyB, 0);
     if (b.boiled >= WATER_BALL.puff || (b.boiled > 0 && b.n < 0.05)) { this.expands.push({ x: b.x, y: b.y + b.r, z: b.z, n: b.boiled }); b.boiled = 0; }
   }
   _drop(b) { const k = this.list.indexOf(b); if (k >= 0) this.list.splice(k, 1); if (this.hand === b) this.hand = null; }

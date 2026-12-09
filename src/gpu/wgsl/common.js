@@ -31,7 +31,7 @@ struct Frame {
   fog : vec4f,          // rgb, density per metre
   map : vec4f,          // size m, cell m, cells per side, sea level
   viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
-  lod : vec4f,          // range of finest level, morph start fraction, -, how far the view moved this frame (half-size pixels of the clouds' history, eased: cloudCrisp)
+  lod : vec4f,          // range of finest level, morph start fraction, the height the levels are chosen by (terrainlod.js), how far the view moved this frame (half-size pixels of the clouds' history, eased: cloudCrisp)
   player : vec4f,       // xyz, facing
   misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
   camRight : vec4f,
