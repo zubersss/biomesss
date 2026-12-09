@@ -604,7 +604,8 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
-  o.pos = toClip(world);
+  // (moved whole by the Space power's bend at its foot, not sheared across it: wgsl/common.js toClipWhole)
+  o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
 
   // ---- colour
   var c = vec3f(0.5);
@@ -805,7 +806,7 @@ fn gHash(i : u32) -> vec4f {
   // facing the eye, on its own spot
   let fwd = normalize(vec2f(toEye.x, toEye.z) + vec2f(1e-4, 0.0)); let right = vec2f(-fwd.y, fwd.x);
   let world = vec3f(base.x + right.x * u * width, ground + y * tall * k, base.y + right.y * u * width);
-  o.pos = toClip(world);
+  o.pos = toClipWhole(world, vec3f(base.x, ground, base.y));
   // colour: the crowns' as painted, the sunny side lit, the shaded side and the feet dark; snow on cold pines' tops
   let n = normalize(vec3f(right.x * nx, ny, right.y * nx) + vec3f(fwd.x, 0.0, fwd.y) * 0.35);
   var leaf = F.crown.rgb * (0.80 + 0.40 * hs.w) * shade;
@@ -854,7 +855,7 @@ function plantsCut(t) {
   n = n * fc + cross(fax, n) * fs + fax * dot(fax, n) * (1.0 - fc);
   let cn = cutA.xyz * fc + cross(fax, cutA.xyz) * fs + fax * dot(fax, cutA.xyz) * (1.0 - fc);
   var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8`);
-  t = mustP(t, `  o.pos = toClip(world);\n\n  // ---- colour`, `  o.pos = toClip(world);
+  t = mustP(t, `  o.pos = toClipWhole(world, vec3f(base.x, h, base.y));\n\n  // ---- colour`, `  o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
   o.cutp = cutp; o.cut = cutA; o.cut2 = cutB; o.ring = vec4f(size, f32(kind), 0.0, 0.0);
   o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
 
