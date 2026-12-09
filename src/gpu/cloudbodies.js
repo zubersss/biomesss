@@ -54,7 +54,11 @@ export const REACH = { margin: 30, least: 40 };
 // (Until build 950: { r: [70, 16, 150], h: [80, 12, 240], heavy: 6, least: 1, idle: 1.2, full: 12, wait: 5,
 // squeeze: 3 }, no `dark` nor `brew`: it was squeezed as soon as nothing new had come for 1.2 s, a ball within about
 // 4 s, and a gather of fewer than four clouds was never dark enough to rain or strike.)
-export const HEAD = { r: [80, 18, 180], h: [150, 30, 420], heavy: 3, dark: 2.5, least: 1, idle: 1.2, full: 12, brew: 5, wait: 11, squeeze: 3.5 };
+// (brew 5, idle 1.2 and squeeze 3.5 until build 1016: with three to five clouds gathered the ball was made by about
+// 8.5 s, while the cloud was still filling, and from 800 m it never stood as a storm: a thin white tower at 3 s of
+// holding, at 11 s only a small ball hard to see (round 2's reviewers; the investigator "gravity and clouds", round 3).
+// Now the storm stands dark for some 8 s and holding on makes the ball by about 12 s.)
+export const HEAD = { r: [80, 18, 180], h: [150, 30, 420], heavy: 3, dark: 2.5, least: 1, idle: 2.5, full: 12, brew: 8, wait: 11, squeeze: 4 };
 // How stormy the thunderhead is, 0..1 (dark, raining, striking): by the seconds it has been held, or by what it holds.
 const headK = H => Math.max(clamp((H.n - 0.5) / HEAD.heavy, 0, 1), ss(0, HEAD.dark, H.age || 0));
 // A ball of water let go turns back into clouds (the owner: "expand back into clouds"): `most` at most, each as much
