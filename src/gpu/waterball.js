@@ -14,15 +14,16 @@ const LAT = 20, LON = 36;         // the sphere's rings and segments
 const WATERBALL = /* wgsl */`
 ${FRAME}
 ${SKY}
-struct Balls { b : array<vec4f, ${WB_MAX * 2}> }
+struct Balls { b : array<vec4f, ${WB_MAX * 3}> }
 @group(1) @binding(0) var<uniform> B : Balls;
 const LAT = ${LAT}u;
 const LON = ${LON}u;
 struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @location(1) n : vec3f, @location(2) @interpolate(flat) k : u32 }
 
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
-  // (P: x, y, z, radius; Q: how hard it wobbles, how far formed 0..1, its velocity x, z (m/s); a radius of 0: none)
-  let P = B.b[ii * 2u]; let Q = B.b[ii * 2u + 1u];
+  // (P: x, y, z, radius; Q: how hard it wobbles, how far formed 0..1, its velocity x, z (m/s); a radius of 0: none;
+  // B.b[ii * 3u + 2u].x how frozen it is, 0..1: game/waterball.js)
+  let P = B.b[ii * 3u]; let Q = B.b[ii * 3u + 1u];
   var o : VOut; o.k = ii; o.world = vec3f(0.0); o.n = vec3f(0.0, 1.0, 0.0);
   if (P.w <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   let quad = vi / 6u; let c = vi % 6u;
@@ -51,7 +52,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @locat
 }
 
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
-  let P = B.b[v.k * 2u];
+  let P = B.b[v.k * 3u]; let ice = clamp(B.b[v.k * 3u + 2u].x, 0.0, 1.0);
   let toP = v.world - F.cam.xyz; let dist = length(toP); let view = toP / max(dist, 1e-3);
   // (the normal from the ball's middle, nudged by the surface's waves: smooth whatever the mesh)
   let t = F.cam.w + f32(v.k) * 7.3;
@@ -81,6 +82,10 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) world : vec3f, @locat
   // the sun's glint
   let h = normalize(sun - view);
   col += sc * (pow(clamp(dot(N, h), 0.0, 1.0), 600.0) * 18.0 + pow(clamp(dot(N, h), 0.0, 1.0), 60.0) * 0.25);
+  // frozen (Ice on it): white-blue ice, the light scattered through it and a dull sheen, not the clear water's look
+  // (the waves are stilled on the game's side: its wobble goes with the water). A mix, no read.
+  let frost = (sc * (0.45 + 0.5 * lit) + F.skyTop.rgb * 0.5) * vec3f(0.78, 0.88, 0.97) * (0.55 + 0.45 * lit) + refl * fres * 0.5;
+  col = mix(col, frost, ice * 0.9);
   return vec4f(airBetween(col, v.world, view, dist), 1.0);
 }
 `;
@@ -90,14 +95,14 @@ export class WaterBallView {
   destroy() { this.ubo?.destroy(); this.ubo = null; this.bg = null; this.pipe = null; }
   async load(hdrFormat, depthState) {
     const device = this.e.device;
-    this.ubo = uniformBuffer(device, 'water balls', WB_MAX * 8);
+    this.ubo = uniformBuffer(device, 'water balls', WB_MAX * 12);
     this.lay = layout(device, 'water balls', [L.ubo(0, 'vf')]);
     this.bg = bindGroup(device, 'water balls', this.lay, [this.ubo]);
     this.pipe = await renderPipeline(device, 'water balls', [this.e.lFrame, this.lay], WATERBALL, {
       targets: [{ format: hdrFormat }], cullMode: 'back',
       depth: { format: depthState.format, depthWriteEnabled: true, depthCompare: 'greater' } });
   }
-  // balls: the game's list (game/waterball.js WaterBalls.list: { x, y, z, r, wob, form, vx, vz }), in the window's metres
+  // balls: the game's list (game/waterball.js WaterBalls.list: { x, y, z, r, wob, form, vx, vz, ice }), in the window's metres
   prepare(balls) {
     this.count = 0;
     if (!this.pipe || !balls || !balls.length) return;
@@ -105,8 +110,8 @@ export class WaterBallView {
     let n = 0;
     for (const b of balls) {
       if (n >= WB_MAX || !(b.r > 0)) continue;
-      const o = n * 8; d[o] = b.x; d[o + 1] = b.y; d[o + 2] = b.z; d[o + 3] = b.r;
-      d[o + 4] = b.wob; d[o + 5] = b.form; d[o + 6] = b.vx; d[o + 7] = b.vz; n++;
+      const o = n * 12, ice = b.ice || 0; d[o] = b.x; d[o + 1] = b.y; d[o + 2] = b.z; d[o + 3] = b.r;
+      d[o + 4] = b.wob * (1 - ice); d[o + 5] = b.form; d[o + 6] = b.vx; d[o + 7] = b.vz; d[o + 8] = ice; n++;
     }
     if (!n) return;
     this.e.device.queue.writeBuffer(this.ubo, 0, d);

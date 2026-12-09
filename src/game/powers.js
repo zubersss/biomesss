@@ -77,7 +77,7 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
-import { WaterBalls, WATER_BURST } from './waterball.js';
+import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
@@ -442,7 +442,7 @@ export class Powers {
     this._mine = null;                        // (the lasting thing this cast keeps up while it is held: a gravity field)
     this.balls = []; this._ball = null; this._ballNo = 0;      // fireballs in the hand and in the air (see FIREBALL); the one this cast holds
     this.lastBurst = null;                    // where the last fireball burst: { x, y, z, r, water, whirl, no }
-    this.wb = new WaterBalls(); this._wbOut = null;     // the balls of water the Gather makes of the clouds (game/waterball.js); the one this cast sent
+    this.wb = new WaterBalls(); this._wbOut = null; this._wbKeep = 0;     // the balls of water the Gather makes of the clouds (game/waterball.js); the one this cast sent
     this.waterAt = () => 0;                   // the water standing at a spot, m (the game sets this, from the simulation's coarse report)
     this._no = 0;
     this.active = -1;                         // the power being held, or -1
@@ -559,7 +559,7 @@ export class Powers {
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null; this.bends.length = 0;
     this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
-    this.sword.reset(); this.wb.reset(); this._wbOut = null;
+    this.sword.reset(); this.wb.reset(); this._wbOut = null; this._wbKeep = 0;
     this.clock.pace = 1; this.clock.look = 0;
   }
 
@@ -1027,15 +1027,23 @@ export class Powers {
   // The balls of water (game/waterball.js): the one in the hand hangs at the aim while the Gather is held and is let go
   // back into clouds when it is not (game/cloudpush.js turns it into clouds); those sent fly and burst where they come
   // down: a flood over a disc and a ring of force out of it.
-  _waterBalls(dt, i, c, ax, ay, az, mapSize) {
-    const wb = this.wb;
-    if (wb.hand && !(i === GRAVITY && c.down && !this._wbOut)) wb.release();
+  // (sel: the power chosen now. Another power chosen while the ball was held and the Gather then let go, the ball hangs
+  // where it is for WATER_BALL.keep s, so that power can be cast on it: Ice freezes it, Fire boils it away, a Wind
+  // blows it (game/waterball.js); then it is let go as before, and the Gather held again takes it back. Until build
+  // 1016 it was let go the moment the Gather was, whatever was chosen: nothing could act on it.)
+  _waterBalls(dt, i, c, ax, ay, az, mapSize, sel = GRAVITY) {
+    const wb = this.wb, held = i === GRAVITY && c.down && !this._wbOut;
+    if (!wb.hand || held) this._wbKeep = 0;
+    else if (sel !== GRAVITY && this._wbKeep < WATER_BALL.keep) this._wbKeep += dt;
+    else { wb.release(); this._wbKeep = 0; }
     if (!wb.list.length) { wb.bursts.length = 0; return; }
     const ground = (x, z) => this._height(x, z) + (this.waterAt(x, z) || 0);
-    wb.update(dt, wb.hand ? { x: ax, y: ay, z: az } : null, ground, mapSize, this);
+    wb.update(dt, wb.hand && held ? { x: ax, y: ay, z: az } : null, ground, mapSize, this);
     for (const u of wb.bursts) {
       const B = WATER_BURST, R = clamp(B.wide * u.r, B.r[0], B.r[1]);
       this._pulse(B.secs, u.x, u.z, R, 3, 0, 0, Math.min(B.most, B.rate + B.per * u.n), 0, u.y, 1);
+      // (a frozen one lands as ice: an Ice burst at full charge over 0.6 of the flood, as a tap of Ice lays it)
+      if (u.ice >= 0.5) { const Ri = R * 0.6; this._pulse(B.secs + 1, u.x, u.z, Ri, 5, 0, 0, 3 * Math.min(1, Math.sqrt(12 / Ri)), 1, u.y, iceTall(Ri)); }
       this._pulse(R * 2.2 / RING_SPEED + 0.25, u.x, u.z, R * 2.2, 15, 0, 0, B.ring, R * 0.3, u.y, 0, undefined, undefined, RING_SPEED);
       this._found('water ball');
     }
@@ -2207,7 +2215,7 @@ export class Powers {
       for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5 && (!w.on || p.tag === 'tornado')) { w.on = true; w.x = p.args[0]; w.z = p.args[1]; w.tag = p.tag; } }
     this._skyFall(dt);
     this._balls(dt);
-    this._waterBalls(dt, i, c, ax, ay, az, mapSize);
+    this._waterBalls(dt, i, c, ax, ay, az, mapSize, sel);
     if (!hint && this.wb.list.some(q => q.sent)) hint = 'Water ball';
     if (!hint && this.balls.length && !this.balls[0].inHand) hint = this.balls.some(q => q.caught > 0) ? 'Fireball: caught' : 'Fireball';
     if (!hint && this.pulses.some(q => q.t > 0 && q.tag === 'burst' && q.ride)) hint = 'Fire whirl';
