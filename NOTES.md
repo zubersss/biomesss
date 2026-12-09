@@ -4037,3 +4037,29 @@ The owner's whole message is quoted in notes/clouds-natural.md; three teams work
   some edges; the Gather's young thunderhead drawn pale at clouds=3; the rain call's own cloud from 350 m (sim.js) can
   float over a young thunderhead; a little box cloud under 80 m after whole-map rain; the older body relaxations under
   a wide rewind; flashes make no rumble.
+
+## Round 2 of 5: storms dark overhead, and the elements on the land and on each other (2026-12-09, build 1016)
+Run while the owner slept (he asked for round 2 straight after round 1). Two teams, each wrote its own note:
+- notes/clouds-close.md (team A, the clouds): no more square blocks or white-out when a bolt lights a cloud (the
+  history takes the new march outright where a flash has made the light jump; the bolt's light dies away smoothly, 4x
+  falling to a third at 160 m, not a six-step strobe); heavy cloud (storms, soaked and charged clouds, the Gather's
+  thunderhead) read as its own column in the march, gated by RU.hv so fair weather pays nothing; the rain call's
+  white spire capped (cloudbody.js lumpAt: a box cloud no more than 15 m over a heap); under a storm the land in its
+  shadow and a grey-blue gloom (STORM_FLOOR, engine _stormGloom into u[47], painted.js, common.js airBetween);
+  far outlines capped at 0.16.
+- notes/elements.md (team B, Wind, Fire, Water, Ice, Storm, Mist): the spring rule in the ground step kept every map
+  from going below 0 degrees (now only inside a spring's own ring): snow blows, the Ice's cold lasts, boughs carry
+  snow; the Tornado hangs from the cloud base under cloud and takes the ground's colour; Fire orange-red with grey-white
+  smoke, runs downwind (x6) and up slopes; steam off the Fire held on water rises as a plume; a bolt into water hurts
+  swimmers within 25 m and waders within 12 m (folk.js WET_BOLT); Mist checks a fire; wind blows powder off snow.
+- Integration (the coordinator, after the merge): steam banks drawn white-grey, not in the place's dust colour (the
+  fog banks' floor carries a STEAM_TAG, common.js fogBanks); blown sand and dust in a cloud's shadow or a storm's gloom
+  no longer lit by full sun (wgsl/particles.js PARTICLE_LOOK, one shadow read per lit particle).
+- Checked on the merged build: all unit tests; bare device errors 0; bench-dry check no errors; steam on the oasis
+  pond white and rising, the bolt into it marked wet; under a storm rain, bolts, gloom.
+  (Rig note: rv.js's `stand` sometimes leaves the player where he was; the aim is then clamped to the reach and a bolt
+  meant for the pond lands 360 m off. A rig flake, not the game: check the camera's place in the strike before
+  blaming a build.)
+- Left for round 3 on (SCRATCH r2/final.json): the Gather's storm white at 3 s and light grey from 800 m; the heavy
+  belly's edge shows the march's pixel steps (a jagged edge where a low white cloud stands before a dark storm);
+  close-up shapes unchanged; the rain call's cloud over open sky can still spire.

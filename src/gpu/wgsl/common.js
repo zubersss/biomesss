@@ -10,6 +10,8 @@ const CRISP = (() => { const v = QS && QS.get('cl_crisp'); return (v !== null &&
 const DITHER_K = (() => { const v = QS && QS.get('dither'); return (v !== null && v !== '' && isFinite(+v) ? +v : 1) > 0 ? '1.0' : '0.0'; })();
 // The clouds' shadow map's texels a side (wgsl/clouds.js passes it on to the engine). cloudShadow keeps its reads within them.
 export const SHADOW_N = 256;
+// (a puff of fog that is steam has this added to its floor height in the frame's fogY, main.js; fogBanks draws it white)
+export const STEAM_TAG = 65536;
 // How high the clouds stand is CLOUD_BASE in wgsl/cloudbody.js (over the ground they stand over, cloudground.js). The
 // readers of the clouds' shadow find the floor of the band they stand in as F.sky[3].x less CLOUD_DIP (the engine adds
 // it), less more under the middle of the storm's one tower (CLOUD_STORM_DIP) and round a black hole (CLOUD_HOLE_DIP).
@@ -466,7 +468,7 @@ fn bankPath(oc : vec2f, d : vec2f, a : f32, r : f32, ta : f32, tb : f32) -> f32 
 fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.z <= 0.0) { return col; }
   let ro = F.cam.xyz; let rd = -view;
-  var tau = 0.0;
+  var tau = 0.0; var tauS = 0.0;
   for (var i = 0; i < 8; i++) {
     let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
     let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
@@ -474,14 +476,17 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
     if (t1 <= t0) { continue; }
     // a puff on the ground is a bank about fifteen metres deep; one the lift has carried up is a cloud with a floor
-    let floor = F.fogY[i / 4][i % 4];
+    // (a puff of steam carries ${STEAM_TAG} on its floor: main.js)
+    let fy = F.fogY[i / 4][i % 4]; let isSteam = step(${STEAM_TAG / 2}.0, fy);
+    let floor = fy - ${STEAM_TAG}.0 * isSteam;
     let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - floor;
     // thickest in its middle, thinning to nothing at its rim (so that it has no hard edge): the thickness
     // 1 - (distance from the middle / radius)^2, summed along the part of the ray inside it
     let tc = -b / a; let r2 = f.z * f.z; let h2 = max(dot(oc, oc) - b * b / a, 0.0);
     let e0 = t0 - tc; let e1 = t1 - tc;
     let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
-    tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+    let tp = max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+    tau += tp; tauS += tp * isSteam;
   }
   // Mist over a wide area (F.mist): a blanket of fog some tens of metres deep that follows the ground. The line of
   // sight is taken to come down evenly from the eye's height over the ground to the ground where it ends, so the fog
@@ -518,6 +523,9 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     tau += max(wide, 0.0);
   }
   let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
-  return mix(fogC, col, exp(-tau));
+  // (steam is white as a cloud is, a touch cool, as bright as the mist would be: in the mist's colour, which takes the
+  // horizon's, it stood tan over a desert pond (round 2, team B's notes))
+  let steamC = vec3f(dot(fogC, vec3f(0.30, 0.59, 0.11))) * vec3f(1.04, 1.06, 1.10);
+  return mix(mix(fogC, steamC, tauS / max(tau, 1e-5)), col, exp(-tau));
 }
 `;

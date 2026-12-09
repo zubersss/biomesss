@@ -480,7 +480,7 @@ export class Powers {
     this._ffT = 0; this._rwT = 0;
     this.thunder = [];                        // bolts that struck this frame (the game plays thunder for them): { x, z, power }
     // puffs of mist (x, z, radius, how thick 0..1; 0: none) and how high each has been lifted off the ground (m)
-    this.fogs = new Float32Array(FOG.most * 4); this.fogRise = new Float32Array(FOG.most); this._fogs = [];
+    this.fogs = new Float32Array(FOG.most * 4); this.fogRise = new Float32Array(FOG.most); this.fogSteam = new Uint8Array(FOG.most); this._fogs = [];
     // banks of fog (mist over a wide area): x, z, radius, how thick 0..1 (0: none) | the radius inside which each is
     // at its thickest (m); and the clearings the other powers make in them: x, z, radius, how far open 0..1 (0: none)
     this.banks = new Float32Array(BANK.most * 4); this.bankIn = new Float32Array(BANK.most); this.clears = new Float32Array(BANK.clears * 4);
@@ -557,7 +557,7 @@ export class Powers {
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
     this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); this.falls.fill(0); this._fallAge = 0;
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null; this.bends.length = 0;
-    this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
+    this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset(); this.wb.reset(); this._wbOut = null;
     this.clock.pace = 1; this.clock.look = 0;
   }
@@ -1349,12 +1349,12 @@ export class Powers {
       p.px = p.x; p.pz = p.z;
     }
     this._fogs = this._fogs.filter(p => p.d > 0.005 && p.life > 0);
-    this.fogs.fill(0); this.fogRise.fill(0);
+    this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0);
     this._fogs.forEach((p, k) => {
       const o = k * 4;
       this.fogs[o] = p.x; this.fogs[o + 1] = p.z; this.fogs[o + 2] = p.r;
       this.fogs[o + 3] = Math.max(0.001, clamp(p.d, 0, 1) * Math.min(1, p.life / (p.T * 0.4)));   // (it fades over the last 40 % of its life)
-      this.fogRise[k] = p.rise;
+      this.fogRise[k] = p.rise; this.fogSteam[k] = p.steam ? 1 : 0;
     });
   }
 

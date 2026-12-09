@@ -16,6 +16,7 @@ import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
+import { STEAM_TAG } from './gpu/wgsl/common.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
 import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSegment } from './game/benchscript.js';
@@ -674,7 +675,10 @@ function frame(t, interval) {
   fx.bolts = powers.bolts; fx.bolts2 = powers.bolts2; fx.boltx = powers.boltx; fx.orb = powers.orbF; fx.fogs = powers.fogs; fx.flash = powers.flash;
   world.fogs = powers.fogs; world.fogRise = powers.fogRise; world.portals = powers.portals; world.bends = powers.bends;
   const fgs = powers.fogs, rise = powers.fogRise; fx.anyFog = 0;
-  for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0; if (on) fx.anyFog = 1; }
+  // (a puff of steam has STEAM_TAG added to its floor, which the shader takes off again: it is drawn white, not in the
+  // mist's colour, wgsl/common.js fogBanks)
+  const stm = powers.fogSteam;
+  for (let i = 0; i < 8; i++) { const on = fgs[i * 4 + 3] > 0; fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) + (stm && stm[i] ? STEAM_TAG : 0) : 0; if (on) fx.anyFog = 1; }
   // (mist over a wide area: banks of fog, drawn as a blanket over the ground; and time bent wide, for the sky's look)
   world.fogWide = powers.wide;
   if (powers.wideFog(fx.mist, camera.x, camera.y, camera.z, heightAt, dt)) fx.anyFog = 1;
