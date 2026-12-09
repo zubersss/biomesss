@@ -206,8 +206,16 @@ const SG = ${SEED_GRID}; const SC = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
       }
       // (a deck's top is lumpy too, rolls where its domes stand, and it thins toward its rim and breaks into gaps
       // between them)
-      let tp = mix(s0.w * dome, s0.w * (0.55 + 0.45 * min(dome * 1.4, 1.0)) * (1.0 - 0.3 * d * d * d * d), s1.z);
-      let w = s1.x * (1.0 - smoothstep(mix(0.85, 0.7, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
+      // (Both come down to nothing at their rim, rounded as a pillow's edge: from 0.55 of the radius a heap, from 0.5 a
+      // deck. Until build 1016 a heap's shoulders stood near full height almost to its rim, where its cover faded and
+      // cut them off: a top that fell 55 m within the last twentieth of a fair heap's radius, 107 m of a tower's, a
+      // flat grey wall, "a heap sliced like a cake" in the owner's recording of build 1016; and a deck kept 0.39 of its
+      // thickness at its rim (1 - 0.3 d^4): a disc with an upright edge, and where four or five did not overlap, the
+      // gap between their arcs was a star with straight sides and sharp points, the owner's star-shaped hole in the
+      // storm's deck (the investigators "speck" and "gravity and clouds", round 3). The seed map's pass only.)
+      let rimH = sqrt(1.0 - smoothstep(mix(${knob('rimh', 0.55)}, ${knob('rimd', 0.5)}, s1.z), 1.0, d));
+      let tp = mix(s0.w * dome, s0.w * (0.55 + 0.45 * min(dome * 1.4, 1.0)), s1.z) * rimH;
+      let w = s1.x * (1.0 - smoothstep(mix(0.85, ${knob('rimw', 0.6)}, s1.z), 1.0, d)) * select(mix(1.0, 0.35 + 0.65 * smoothstep(0.05, 0.4, dome), s1.z), smoothstep(0.0, 0.05, dome), s1.z < 0.5);
       S = max(S, w); top = max(top, tp * smoothstep(0.0, 0.08, w));
       wsum += w; base += w * s1.y; flat += w * s1.z;
     }

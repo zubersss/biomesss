@@ -31,7 +31,7 @@ struct Frame {
   fog : vec4f,          // rgb, density per metre
   map : vec4f,          // size m, cell m, cells per side, sea level
   viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
-  lod : vec4f,          // range of finest level, morph start fraction, -, -
+  lod : vec4f,          // range of finest level, morph start fraction, the height the levels are chosen by (terrainlod.js), how far the view moved this frame (half-size pixels of the clouds' history, eased: cloudCrisp)
   player : vec4f,       // xyz, facing
   misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
   camRight : vec4f,
@@ -361,9 +361,14 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // grain and its pixels' steps came out as see-through holes and solid specks along every edge. The owner's pictures
 // of builds 933 and 946: "the clouds still look patchy". There the rim keeps its soft share. Nor does the curve take
 // a thin rim to nothing any more (0.08 until build 949): a wisp fades, it is not punched out.)
+// (Nor while the view moves (F.lod.w: half-size pixels a frame, engine.js _skyUniforms): the frames a pixel holds
+// count up through a turn or a flight, so until build 1016 the curve ran on the moving picture, whose history holds
+// fewer frames' worth of the march, and punched its rims' grain into blocks a march pixel across, the crumbly rims of
+// the owner's recordings, "patchy abd static like" (the investigator "gravity and clouds", round 3: with the curve off
+// while turning, the rim on the rig was clean and soft). Back within a few frames of stopping.)
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z));
+  let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z)) * (1.0 - smoothstep(3.0, 10.0, F.lod.w));
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
   let A2 = mix(A, smoothstep(0.0, 0.72, A), k);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);

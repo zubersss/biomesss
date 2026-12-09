@@ -11,13 +11,40 @@
 
 // The ball's size by the clouds in it (n; a fair cloud is 1): first + per x cube root of n, never over most (m).
 const WBM = [0, 0];                // (a move through the bends: one array, rewritten)
-export const WATER_BALL = { r: [6, 10, 40], follow: 3.5, grow: 0.6, speed: [35, 80], toss: 6, fall: 9.8, steer: 2.5, life: 30, wobble: [0.35, 1.0] };
+export const WATER_BALL = { r: [6, 10, 40], follow: 3.5, grow: 0.6, speed: [35, 80], toss: 6, fall: 9.8, steer: 2.5, life: 30, wobble: [0.35, 1.0],
+  keep: 3, freeze: 1, boil: 0.3, puff: 0.3, blow: 0.5 };
+// What the other powers do to a ball (round 3; until build 1016 nothing could: choosing another power let the held
+// one go at once, and one in flight read only the bends of space). Chosen another power, the held one hangs where it
+// is for `keep` s (then it is let go as before; Gravity held again takes it back), so it can be worked on. Within an
+// Ice brush it freezes, through in `freeze` s at full charge (white, still: let go, it falls as a block of ice and
+// lands as ice: its flood with an Ice burst over the middle of it, game/powers.js _waterBalls); within Fire it thaws first, then boils away `boil` of itself a second at full heat, the
+// steam a cloud again (a puff each `puff` of a cloud boiled off); in a driven Wind it is carried, `blow` of the
+// wind's speed a second.
 // Its burst: water poured over a disc `wide` times its radius (within the two figures, m) for `secs` seconds at `rate`
 // + `per` a cloud in it, m a second (at most `most`), and a ring of force `ring` strong.
 export const WATER_BURST = { wide: 2.2, r: [25, 80], secs: 1.6, rate: 0.9, per: 0.12, most: 5, ring: 0.6 };
 
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
 export const ballRadius = n => Math.min(WATER_BALL.r[0] + WATER_BALL.r[1] * Math.cbrt(Math.max(n, 0.1)), WATER_BALL.r[2]);
+// One brush (the 12 numbers of q from k) on a ball: Ice freezes it, Fire thaws then boils it, a driven Wind carries it.
+// (Math.hypot builds an arguments list on every call: plain roots here, on the per-frame path)
+function brushOn(b, dt, q, k) {
+  const kind = q[k + 3], s = q[k + 6], mode = q[k + 7];
+  if (!(s > 0) || (kind !== 1 && kind !== 2 && kind !== 5)) return;
+  const ox = q[k] - b.x, oz = q[k + 1] - b.z, reach = q[k + 2] + b.r;
+  if (ox * ox + oz * oz > reach * reach) return;
+  if (kind === 5) b.ice = Math.min(1, b.ice + dt * (0.4 + 0.6 * clamp(mode, 0, 1)) / WATER_BALL.freeze);
+  else if (kind === 2 && mode < 2.5) {
+    // (Fire's strength is its heat rate, 40 to 3500: a tenth of the way is a fair flame)
+    const f = clamp(0.25 + s / 1500, 0, 1);
+    if (b.ice > 0) b.ice = Math.max(0, b.ice - dt * 1.5 * f);
+    else { const n = Math.min(b.n, WATER_BALL.boil * b.n * dt * f); b.n -= n; b.boiled += n; }
+  } else if (kind === 1 && mode < 0.5) {
+    const dx = q[k + 4], dz = q[k + 5], L = Math.sqrt(dx * dx + dz * dz); if (L < 1e-3) return;
+    const a = WATER_BALL.blow * s * dt / L;
+    if (b.held) { b.x += dx * a * 0.5; b.z += dz * a * 0.5; } else { b.vx += dx * a; b.vz += dz * a; }
+  }
+}
 
 export class WaterBalls {
   constructor() {
@@ -32,7 +59,7 @@ export class WaterBalls {
   // A ball squeezed out of the clouds at x, y, z, of n clouds: in the hand (one at a time: a second joins the first).
   form(x, y, z, n) {
     if (this.hand) { this.hand.n += n; return this.hand; }
-    const b = { x, y, z, r: ballRadius(n), n, wob: WATER_BALL.wobble[1], form: 0, vx: 0, vy: 0, vz: 0, held: true, sent: false, age: 0, steer: null };
+    const b = { x, y, z, r: ballRadius(n), n, wob: WATER_BALL.wobble[1], form: 0, vx: 0, vy: 0, vz: 0, held: true, sent: false, age: 0, steer: null, ice: 0, boiled: 0 };
     this.list.push(b); this.hand = b;
     return b;
   }
@@ -48,11 +75,21 @@ export class WaterBalls {
   }
   // While the thumb stays down after a send: the way it is steered (null: left to fly).
   steer(b, dx, dz, slid) { if (b) b.steer = dx === null ? null : { dx, dz, v: WATER_BALL.speed[0] + (WATER_BALL.speed[1] - WATER_BALL.speed[0]) * clamp(slid, 0, 1) }; }
-  // The held one let go: back into clouds.
+  // The held one let go: back into clouds. (Frozen: it falls where it hangs, a block of ice, and bursts as ice.)
   release() {
     const b = this.hand; if (!b) return;
+    if (b.ice >= 0.5) { b.held = false; b.sent = true; b.vx = b.vz = b.vy = 0; b.steer = null; this.hand = null; return; }
     this.expands.push({ x: b.x, y: b.y, z: b.z, n: b.n });
     this._drop(b);
+  }
+  // The powers' brushes on one ball (P: the powers; P.b, the eight brushes and lasting things, 12 numbers each: x, z,
+  // radius, kind, dx, dz, strength, mode ..., as wgsl/sim.js reads them; P.skyB the one aimed at the air). A brush
+  // stands as a column: the ball is in it when its middle is within the brush's radius and its own across.
+  // (brushOn, below, a plain function: no closure made for each ball each frame)
+  _powersOn(b, dt, P) {
+    if (P.b) for (let k = 0; k + 11 < P.b.length; k += 12) brushOn(b, dt, P.b, k);
+    if (P.skyB) brushOn(b, dt, P.skyB, 0);
+    if (b.boiled >= WATER_BALL.puff || (b.boiled > 0 && b.n < 0.05)) { this.expands.push({ x: b.x, y: b.y + b.r, z: b.z, n: b.boiled }); b.boiled = 0; }
   }
   _drop(b) { const k = this.list.indexOf(b); if (k >= 0) this.list.splice(k, 1); if (this.hand === b) this.hand = null; }
 
@@ -67,6 +104,7 @@ export class WaterBalls {
       b.form = Math.min(1, b.form + dt / WATER_BALL.grow);
       const R = ballRadius(b.n); b.r += (R - b.r) * Math.min(1, dt * 2);
       b.wob += (WATER_BALL.wobble[b.sent ? 1 : 0] * (b.sent ? 0.8 : 1) - b.wob) * Math.min(1, dt * 1.2);
+      if (bends) { this._powersOn(b, dt, bends); if (b.n < 0.05) { this.expands.push({ x: b.x, y: b.y + b.r, z: b.z, n: b.n }); this._drop(b); continue; } }
       if (b.held) {
         // (hanging at the aim: it follows it, never into the land)
         if (aim) {
@@ -83,7 +121,7 @@ export class WaterBalls {
       b.y += b.vy * dt;
       const g = ground(b.x, b.z), out = size > 0 && (b.x < 0 || b.z < 0 || b.x > size || b.z > size);
       if (b.y - 0.5 * b.r <= g || out || b.age > WATER_BALL.life) {
-        const bu = { x: clamp(b.x, 1, size > 0 ? size - 1 : 1e9), z: clamp(b.z, 1, size > 0 ? size - 1 : 1e9), y: g, r: b.r, n: b.n };
+        const bu = { x: clamp(b.x, 1, size > 0 ? size - 1 : 1e9), z: clamp(b.z, 1, size > 0 ? size - 1 : 1e9), y: g, r: b.r, n: b.n, ice: b.ice };
         this.bursts.push(bu); this.last = bu;
         this._drop(b);
       }
