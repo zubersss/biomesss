@@ -573,10 +573,12 @@ var<private> pHv : f32 = 0.0;
 // k 1.00) stood WHITE (the coordinator's gh-at3, gh-at11; the owner on build 950, "the clouds I gather should first
 // make a storm cloud"): the investigator "clouds", round 2, held a heap at water 2 and drew it with its slate at 0.34
 // and at 0.02, and only 1315 pixels of it changed. Now the whole of a heavy column is heavy, its flanks too, its top
-// third less (to 0.55 at its crown: the sun's own colour on a storm's crown). Its lower part, to some 0.6 of its height
-// over its base, is shaded as under a deep body whatever stands over the skin: a storm's dark belly and base, its
-// sunlit flanks still taking the sun's own light (sunS), its shaded ones slate. x: how heavy, y: how much of a deep
-// body's shade from above (0..1).
+// third less (to 0.55 at its crown: the sun's own colour on a storm's crown). Its lower part, to some 0.6 of the height
+// its heap reaches over that spot, is shaded as under a deep body whatever stands over the skin: a storm's dark belly
+// and base, its sunlit flanks still taking the sun's own light (sunS), its shaded ones slate. (That height is the seed
+// map's top there, a dome's: a flank's skin stands near its own top and takes the crown's lighter slate, and the deep
+// shade falls on the flat base and the belly over it.) x: how heavy, y: how much of a deep body's shade from above
+// (0..1).
 // (The seed map's texels are 84 m: at a heap's rim, where the eye meets its skin, one filtered read is half way
 // between its core and the clear air round it, about 1 for a storm's as for a fair heap's middle. So the most of the
 // four texels round the skin is taken (one gather, the cost of one read), each counted in full while it carries a
@@ -587,7 +589,7 @@ var<private> pHv : f32 = 0.0;
 // build 981 the thin cloud under a heavy base was shaded as fair, lighter squares of the march in a dark belly. A few
 // pairs of reads a ray, where it meets cloud.)
 var<private> hcT : f32 = -1e9;
-var<private> hcC : vec3f = vec3f(0.0);      // (the column's heaviness, its base (window y) and its height, m)
+var<private> hcC : vec3f = vec3f(0.0);      // (the column's heaviness, its base (window y) and its height there, m)
 fn heavyCol(p : vec3f, t : f32) -> vec2f {
   // (none near the window (R.hv.x, engine.js): no column is heavy, and the two reads are skipped. In fair weather, most
   // of the time, they were two reads more for most of the steps that meet cloud at the phone's 8, for nothing: the
@@ -653,11 +655,10 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
-  // dark grey through, its base near black; but only under some depth of cloud from above: its top skin, seen from
-  // above or from afar, is lit as fair cloud is, the sun's colour on it (until build 950 a soaked deck's top was as
-  // dark slate as its base))
-  // (smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, depth from above) until build 981: see heavyCol, which a skin
-  // takes; this is for the thin cloud and the samples past a skin)
+  // dark grey through, its base near black. Here as the volume holds it, under some depth of cloud from above: for
+  // the thin cloud and the samples past a skin. A skin takes its column's (heavyCol), whose crown keeps the sun's
+  // colour (until build 950 a soaked deck's top was as dark slate as its base))
+  // (smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, depth from above) until build 981, for the skin too)
   let heavy = smoothstep(1.05, 1.6, f) * smoothstep(0.15, 1.2, v.a * OD_MAX);
   // (and toward the sun only a little deeper: 4 until build 950, which left even its sunlit flank a twentieth of the
   // sun, charcoal on the sun's side too; at 2 that flank takes the sun's own colour over its dark depths, "give them
@@ -1133,8 +1134,8 @@ struct ShOut { @location(2) shade : vec4f }
     od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
   }
   // (how heavy the cloud the sun's ray goes through is: a storm's, a soaked or charged cloud's, the Gather's
-  // thunderhead (the seed map's water over 1, see heavyCol in the march), or a thunderhead of the Storm power (cbk,
-  // below): under it the land is in a storm's gloom, not a fair heap's shade)
+  // thunderhead (the seed map's water over 1, see heavyCol in the march), or a thunderhead of the Storm power (its
+  // six reads' sum, below): under it the land is in a storm's gloom, not a fair heap's shade)
   var heavySh = smoothstep(1.05, 1.4, textureSampleLevel(tM, sRep, (q.xz + R.vol2.xy) / SPM, 0.0).x);
   // the storms' thunderclouds (CB): the sun's ray up from the floor through each, read at six heights
   // (closer together low down, where the ray is still under the tower: (j + 0.5) / 6 squared of its height, each read
