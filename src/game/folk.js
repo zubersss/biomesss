@@ -2036,7 +2036,7 @@ export class Folk {
       // monkey by its pose, not by its height)
       C[o + 22] = c.air || c.K.bird || c.climb ? this.map.solidAt(c.x, c.z) : c.y; C[o + 23] = 0;
       // (people: what they are at, a chore or a throw, and their slot, by which the drawing remembers their pose)
-      if (c.K.person) { C[o + 15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === SPEAR ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[o + 23] = c.slot + 1 + Math.min(c.slow, 7.99) / 16; }    // (and how fast time runs where it stands, for its pose clock)
+      if (c.K.person) { C[o + 15] = c.swim && !c.air ? 20 : c.action === 2 ? (c.throwNow && c.kind === SPEAR ? 1 : 0) : c.state === 'calm' ? c.chore : 0; C[o + 23] = c.slot + 1 + Math.min(c.slow, 15.9) / 16; }    // (and how fast time runs where it stands, for its pose clock: up to the land's x12 since round 3, as the body moves; at most 7.99 until then, and the legs walked at x8 under a body running x12)
       if (!c.K.person) {
         C[o + 15] = c.K.bird ? c.glide || 0 : c.rise || 0; C[o + 23] = c.K.bird ? c.flare || 0 : c.limp || 0;
         if (!c.K.bird && c.dAct !== undefined) { C[o + 10] = c.dAct; C[o + 11] = c.dAt; }

@@ -272,9 +272,10 @@ export const FIREOUT = { wide: 2, life: 4 };
 // of it), a front one can watch, where it greened the whole disc at once. The tap rolls out: it starts at `tap[0]` of
 // the area and its edge runs out to `tap[1]` times it in `tapS` s (it was a 0.7 s puff the size of the area).
 export const BLOOM_GROW = { spread: 1.6, from: 0.2, tap: [0.35, 2.2], tapS: 1.5 };
-// OVERGROWTH (Bloom's second button: hold, then slide). What the hold grew leaves the hand as a front `wide` times the
-// area across (`least` to `most` m) and runs the way the thumb went at `speed` m/s (by how far the thumb is slid;
-// steered while it stays down) for `life` s, fading over the last `tail`, `trail` times its width long. Behind it the
+// OVERGROWTH (Bloom's second button: hold, then slide). What the hold grew leaves the hand at the aim as a front whose
+// half-width is `wide` times the area's radius (`least` to `most` m: 16 to 72 m across) and runs the way the thumb went
+// at `speed` m/s (by how far the thumb is slid; steered while it stays down) for `life` s, fading over the last `tail`,
+// its back `trail` times its half-width behind it (a stroke: _overgrowStep). Behind it the
 // grass rises past anything a map grows: canes some 4 m tall in two seconds, thick, dark green, without the pale seed
 // heads (the simulation keeps it in the grass field's second number, Gr.y: the flowers and grass stages); a grass
 // fire it runs over is smothered. It stays until it is burnt, mown, torn out, bitten by frost or rewound.
@@ -1536,7 +1537,7 @@ export class Powers {
     p.tag = 'tornado'; p.tail = TORNADO.tail; p.vx = dx * v; p.vz = dz * v;
     return p;
   }
-  // The Overgrowth leaves the hand at (x, z), w wide, as strong as the hold that built it (ch): a thing that lasts by
+  // The Overgrowth leaves the hand at (x, z), w its half-width, as strong as the hold that built it (ch): a thing that lasts by
   // itself and runs the way (dx, dz) by how far the thumb is slid (mag). See OVERGROW. One runs at a time.
   _overgrow(x, z, w, y, dx, dz, mag, ch) {
     const old = this._tagged('overgrow'); if (old) old.t = 0;
@@ -2027,8 +2028,10 @@ export class Powers {
       } else if (i === BLOOM && able === 'grow') {
         // Overgrowth (see OVERGROW): slid after a hold, the front leaves the hand where it is aimed and runs that way,
         // steered while the thumb stays down
+        // (at the whole map's size it leaves from the aim too, as the Tornado does: from the map's middle, kilometres off,
+        // nothing of it was seen)
         const w = clamp(R * OVERGROW.wide, OVERGROW.least, OVERGROW.most);
-        if (hasDir && !this.sent) { this._overgrow(mx, mz, w, ay, dx, dz, Math.max(slid, 0.01), this._sendCh); this.sent = true; }
+        if (hasDir && !this.sent) { this._overgrow(ax, az, w, ay, dx, dz, Math.max(slid, 0.01), this._sendCh); this.sent = true; }
         this._clear(0); this.form = 'Overgrowth';
         const p = this._tagged('overgrow');
         if (p && hasDir) { const v = OVERGROW.speed[0] + (OVERGROW.speed[1] - OVERGROW.speed[0]) * slid; p.vx = dx * v; p.vz = dz * v; }

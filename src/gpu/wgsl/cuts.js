@@ -407,8 +407,9 @@ const FACES_VS = lid => /* wgsl */`
     // standing within 12 m of either lip runs in over 3 s, up to its own level (never over the lower rim); else the
     // sand or snow lying loose on its lips slides in over 4 s, up to the rim.
     // Round 3: a carved cut too (build 1016, a Splitter across a pond: the V by the water stayed a black slot while the
-    // pond's own water ran into the carved cells far off). Within 20 m of a lip, water at least 0.3 m deep runs in over
-    // 4 s up to its level, and never lower than what the sim's own water already stands at in the cut (yf above).
+    // pond's own water ran into the carved cells far off). Water standing (over 0.1 m deep: wetLevel) within 20 m of a
+    // lip, its level at least 0.3 m over the cut's bottom, runs in over 4 s up to that level, and never lower than what
+    // the sim's own water already stands at in the cut (yf above).
     var fillK = 0.0;
     if (!o.void_) {
       let agef = FU[0].x - r2.y;

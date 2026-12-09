@@ -820,7 +820,7 @@ export class FolkCut {
   }
 
   _shotHalf(q, dt0, sw, map) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp(tm.scale, 0, 8) : 1);
+    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp(tm.scale, 0, RUSH.sim) : 1);     // (x8 at most until round 3, as the bodies' halves were)
     q.life += dt;
     if (q.life > 10) { R[7] = Math.max(0, 1 - (q.life - 10) / 1.5); if (R[7] < 0.05) { q.on = false; return; } }
     if (q.stuck || dt <= 0) return;
