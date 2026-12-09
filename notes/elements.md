@@ -217,3 +217,73 @@ The fire stops spreading after about three seconds and dies down under the fog
 - Snow drift on the snow world: more powder particles in a hard wind (inside the small particles' gate); the
   prevailing wind now smokes snow off the ridges, as the notes always said it should.
 - CPU: one water lookup per bolt; a few distance checks per bolt in the water; one smoothstep per bank per frame.
+
+## Review (round 2, team B)
+
+The review read every change since 3d7558d and ran the desert, the snow world and the prairie on the rig against
+build 981. It fixed these in this worktree:
+
+- The Tornado flared out into a clear sky. Its column reached the cloud base wherever the whirl was, and with no cloud
+  over it the top stood flat and wide in the blue (SCRATCH/r2/review-r2-b/A-d-dt-2-tornado-up.png). main.js now asks
+  the cloud seeds (airaim.js inCloud, as the aim in the air does) whether five points 60 m above the base, over the
+  whirl and 0.8 of its reach to each side (about where the widened top meets the cloud), lie in a cloud; the share of
+  them, eased over a second or so, is scene.whirlRoof, which engine.js packs into the fraction of whirlOn at upload (a
+  quarter of it: the frame's layout is unchanged, and scene.whirlOn stays the whole number that the fire whirl and the
+  tests read). The funnel hangs from the base and widens into it only as far as there is cloud; under a clear sky it
+  is drawn to a dust devil's height and thins away over its upper half, as before. Two tries came first: the clouds'
+  shadow map read in the vertex stage (it tells whether the sun's ray is shaded, which a cloud off toward the sun does
+  too; build 995 drew the same flare), and one seed point over the middle (a seed's dome is wider than the cloud drawn
+  in it; beside a small heap the top still flared out, A-dc-dc-2-tornado-under-cloud-up.png). Held in the same spot
+  beside a small heap, the one point read a roof of 0.86 and the five read 0.52: the column now stands about half way
+  up and does not spread out at the top (cmp-dc-2.png). It still stands taller than a dust devil there, in blue sky
+  just off the heap, because the seed domes are wider than the drawn clouds; a later round could test a smaller
+  dome. Cost: at most ten looks at nine seeds a frame on the CPU, no garbage; nothing on the GPU.
+- The fire spread's new wind and slope work ran for every ground cell, not only beside a fire, as the cost note
+  said. It is now inside the branch on a burning neighbour (sim.js), so the note's figure holds.
+- The slope factor's exp2 could overflow on a cliff. It is now clamped before the power: between 0.33x and 8x.
+- The Tornado's colour (main.js whirlGround) could flicker between sand and other ground while it scoured its foot
+  down to bare rock. The thresholds now hold on to the last answer (sand 0.02 to 0.1 m, snow 0.005 to 0.03 m).
+- A wader's water depth (folk.js c.depth, read by WET_BOLT) was set only where the simulation had an answer, so it
+  went stale. It is now set every frame, 0 where there is no answer.
+- A steam puff cut by the Sword (or split by its ward) gave a new half born on the ground as plain mist, which then
+  dropped 6 m or more at once and was burnt off by the heat. The new half now keeps the height and the steam flag.
+- A stale comment on F.whirlOn (common.js) now lists the five kinds it carries.
+
+Side effects seen and left as they are (they follow from the physics asked for):
+
+- The spring rule lets ground above about 70 m on the snow world stay below freezing, so lakes up there freeze,
+  pines carry snow, and Bloom on frozen ground dies back.
+- The far fade on blown sand applies to all blown sand, the Wind's included, not only the Tornado's.
+- A burning house's smoke is white-grey like a grass fire's (only a crown fire's is dark).
+- A grass fire in a near calm spreads about a seventh slower than before; in a wind or up a slope it runs faster.
+- Steam is drawn tan; its colour is team A's part.
+- BANK.feltNear also wets and rimes more under a Mist laid over a small area, not only on a fire.
+
+On the rig (BEFORE build 981 on 8121, AFTER this worktree on 8132; SCRATCH/r2/review-r2-b, script rv.js):
+
+- Snow world (B-EL-1, 2): the ground's temperature now falls with height (about 1 degree at 0-100 m, -5 at 100-200 m,
+  -28 at 400-500 m, on average; BEFORE nothing was below 0 anywhere, and every band from 100 m up read 0 to 0.6); the
+  Wind moved 1483 m3 of snow (0 BEFORE) and raised 51 000 powder grains (BEFORE 12 000 tan dust motes); the Tornado
+  stands on snow (whirlOn 3; 0, sand, BEFORE) and is drawn white where it was tan (cmp-snow-tornado-3.png); the Ice's
+  cold reads -26.7 degrees when let go and -17.8 1.5 s later (0 and 0 BEFORE).
+- Desert (B-EL-2, 4, 6): under a clear sky the Tornado is now a narrow streaked column thinning away at a dust
+  devil's height (cmp-d3-dt-2.png), where the round's first build flared it out flat-topped into the blue
+  (cmp-d-dt-2.png); the final build reads a roof of 0 there and draws it the same (cmp-d5-dt-2.png, beside BEFORE);
+  the sand it lifts is the same (44 806 grains in view, both builds). Steam off the Fire held on
+  the oasis pond is born over the water (3 and 7 m from the middle; 11 and 17 m BEFORE) and climbs (9.2 and 7 m up,
+  11 and 8.8 m after letting go; 0 BEFORE) (cmp-d-dp-1.png, cmp-d-dp-2.png). A bolt tapped into the pond is marked
+  wet (water 3.2 m).
+- The lab regression (tools/tests/lab-powers3.js, run in three parts to fit the rig's time limit: lp3.js): Bloom,
+  the Wind's mowing, stopped time, rewind, fast-forward, the portals and the Mist pass alike on both builds. Two
+  checks fail on both builds with the same numbers (Bloom's tall grass 0.48 against 0.6 wanted; mist on ground the
+  Ice has touched does not snow, the lab's ground staying at 0.4 degrees), so they are older than this round. The
+  calm fire in the lab burnt 40 cells (49 BEFORE) and 31 (40) in the Mist part; under the Mist 0 (4 BEFORE), and the
+  Mist wets the ground to 0.98 (0.88).
+- Prairie (B-EL-3, 5, 7): two grass fires lit alike. In a near calm the fire is a seventh or so slower (189 m2
+  burning at 3.5 s against 216) and reads orange-red with patches where it was a flat yellow-white sheet
+  (cmp-p-fx-2.png). Under an east wind it runs down wind and hardly backs: 24 m east and 4 m west of where it was lit
+  (21 and 7 BEFORE). A Mist laid on the calm fire checks it: it grew by 81 m2 in the next 2.5 s (171 BEFORE), and the
+  black smoke blobs in the fog are gone (cmp-p-fx-3.png).
+- Desert Ice (B-EL-1): the Ice's cold reads -15.5 degrees when let go (0 BEFORE: the old spring rule held every
+  cell at 0 or over); the desert sun takes it back to 1.5 degrees in 1.5 s (2.6 BEFORE).
+  The oasis has no grass fuel round the pond to light, so the fire's look was judged in the prairie and the lab.
