@@ -1164,12 +1164,15 @@ fn grassPatch(p : vec2f) -> vec3f {
   // a quarter of the sun goes with it, so a storm's land is in its gloom, not half in sunshine. Until build 981 the
   // quarter always stood: under the darkest storm the land kept half the sun. A fair heap's shade, at 0.34 or more,
   // is as it was.) (Only where the cloud layer's own shadow (layerShade, common.js) is a storm's, under a fair heap's
-  // 0.34, or while the eye stands in a storm's gloom (F.skyTop.w, engine.js _stormGloom): the sky map's sunlight is
-  // dimmed by smoke and steam too, and read alone, a fair heap's shade over a fire's smoke went half way to a storm's
-  // gloom, the land near black and lit grey-blue. Under a storm the rain it calls halves the sky map's sunlight (sim.js,
-  // the K map) and that deepens the gloom as before: by the layer's shadow alone the land in front of the figure under
-  // the Storm power's storm came out at 164, 131, 96 where it was 136, 104, 78 (review, round 2).)
-  let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * max(1.0 - smoothstep(0.2, 0.34, layerShade), F.skyTop.w);
+  // 0.34, where rain falls (the sky map's rain, skyMap.x), or while the eye stands in a storm's gloom (F.skyTop.w,
+  // engine.js _stormGloom): the sky map's sunlight is dimmed by smoke and steam too, and read alone, a fair heap's
+  // shade over a fire's smoke went half way to a storm's gloom, the land near black and lit grey-blue. Under a storm,
+  // and under any rain called down, the call halves the sky map's sunlight (sim.js, the K map): a storm's own dark
+  // where its cloud's shadow, cast along a low sun, misses the land under it. By the layer's shadow alone the land in
+  // front of the figure under the Storm power's storm came out at 164, 131, 96 where it was 136, 104, 78 (review,
+  // round 2).)
+  let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
+  let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
   lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)

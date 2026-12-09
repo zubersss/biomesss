@@ -428,7 +428,8 @@ fn cloudShadowQuick(world : vec3f) -> f32 {
 var<private> skyShadeDone : bool = false;
 // (and the cloud layer's shadow alone, as cloudSky last found it: under SHADE_FLOOR, down to STORM_FLOOR, only beneath
 // a storm (see wgsl/clouds.js), where the sky map's sunlight is dimmed by smoke and steam too; the ground's gloom comes
-// only where this one says a storm stands over it, or while the eye stands in a storm's gloom, painted.js)
+// only where this one says a storm stands over it, where rain falls, or while the eye stands in a storm's gloom,
+// painted.js)
 var<private> layerShade : f32 = 1.0;
 fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
   skyShadeDone = true;
