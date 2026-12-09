@@ -68,7 +68,11 @@ camera inside a fold they are stretched wide (grass.js is not ours; left as it w
 - **Wide cuts fill as narrow ones do** (the owner, 2026-12-07: "if a place is near water it should fill up with water
   or whatever element is most abundant thats near it"). A carved cut now fills with water standing within 20 m of its
   lips, over 4 s, up to that water's level (never over the lower rim); with the sand or snow on its lips, two fifths of
-  the way up over 8 s (a wide cut filled to the brim would be gone). Narrow cuts are as before.
+  the way up over 8 s (a wide cut filled to the brim would be gone). Narrow cuts are as before. On the rig (a 300 m
+  Splitter, 30 m deep, across a pond; A-cutw-1-up-* beside inv-b/cutw-1-up-*): on build 1016 the cut ran through the
+  pond as a dry grey road with a black V at its near end; 6 s after the cut, the stretch by the pond and the V are
+  full of water to the pond's level, and the cut away from the pond stays a dry road. The water stops at a straight
+  edge about 20 m past the shore rather than running on down the trench (the fill is judged from the lips; see below).
 - **The black V by a pond.** A cut face painted the whole depth of the water at its lip as water, nearly black down to
   3 m. It now shows only a 0.4 m wet line; below, the face shows what it is cut through.
 - **Deep is dark.** From 30 m up a 30 m deep Splitter read as a flat dark road, its floor as lit as the land. A cut's
@@ -89,5 +93,20 @@ camera inside a fold they are stretched wide (grass.js is not ours; left as it w
 
 ## Pictures
 
-BEFORE (build 1016) and AFTER pictures are in SCRATCH/r3/impl-r3-b (B-* and A-*): bloom (o: overgrowth, g: giant trees,
-r: revive), tb (t: time, b: bend, s: side slash), cutw (a Splitter across a pond).
+BEFORE (build 1016) and AFTER pictures are in SCRATCH/r3/impl-r3-b (B-* and A-*): A-o-* and B-bloom-o* (overgrowth),
+A-gr-* and B-gr-* (g: giant trees, r: revive), A-t-* (time on a grass fire), A-bs-* (b: the bend, s: the side slash),
+A-cutw-* (a Splitter across a pond). The BEFORE pictures of the bend and the pond cut are the investigator's, in
+SCRATCH/r3/inv-b (bend2-*, cutw-*).
+
+## Left for later
+
+- **Water down the whole trench.** A wide cut by a pond fills only where water stands within 20 m of its lips; the
+  rest of the trench, though as deep, stays dry, and the water ends at a straight edge. Running it on down the trench
+  needs the fill carried along the cut (a number per cut, worked out once when it is made), not judged at each vertex.
+- **Iaido's mark** (a cut line left where the dash went) was not added: the dash already cuts what it passes, and a
+  second cut along the same line risks cutting twice.
+- **Fast forward and the water.** Giving the water the land's faster pace under fast forward (more water steps a
+  frame, as the investigator suggested) was not done: it is a cost on the phone every frame fast forward is held.
+- **A patch of tall clumps round the player** in the overgrowth picture from high up (A-o-o4-high) was not traced: most
+  likely the plain Bloom's short hold at the start of the run raising the grass, not the overgrowth front.
+
