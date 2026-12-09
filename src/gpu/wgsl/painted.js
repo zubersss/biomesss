@@ -1160,7 +1160,21 @@ fn grassPatch(p : vec2f) -> vec3f {
   let sunC = F.sunColor.rgb * F.sunColor.a;
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
-  lit *= 0.25 + 0.75 * skyMap.y;
+  // (under a storm the cloud's shadow goes below a fair heap's (STORM_FLOOR in wgsl/clouds.js): the land's own floor of
+  // a quarter of the sun goes with it, so a storm's land is in its gloom, not half in sunshine. Until build 981 the
+  // quarter always stood: under the darkest storm the land kept half the sun. A fair heap's shade, at 0.34 or more,
+  // is as it was.) (Only where the cloud layer's own shadow (layerShade, common.js) is a storm's, under a fair heap's
+  // 0.34, where rain falls (the sky map's rain, skyMap.x), or while the eye stands in a storm's gloom (F.skyTop.w,
+  // engine.js _stormGloom): the sky map's sunlight is dimmed by smoke and steam too, and read alone, a fair heap's
+  // shade over a fire's smoke went half way to a storm's gloom, the land near black and lit grey-blue. Under a storm,
+  // and under any rain called down, the call halves the sky map's sunlight (sim.js, the K map): a storm's own dark
+  // where its cloud's shadow, cast along a low sun, misses the land under it. On the rig's views under the Storm
+  // power's storm the land in front of the figure is 103, 75, 55 (storm-bolt) and 158, 124, 89 (flash2, where the
+  // shadow misses it) by this rule, and 103, 75, 55 and 154, 119, 86 with the sky map's sunlight read everywhere;
+  // build 981: 200, 166, 132 and 189, 159, 130 (review, round 2).)
+  let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
+  let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
+  lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
   let farL4 = farLightAt(xz);
@@ -1190,8 +1204,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   }
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
-  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
+  // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
+  // land round about, in the same gloom, throws little back)
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom);
+  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
   var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x);

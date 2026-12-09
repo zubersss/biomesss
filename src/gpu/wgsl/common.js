@@ -24,7 +24,7 @@ struct Frame {
   cam : vec4f,          // eye xyz, time
   sunDir : vec4f,       // toward the sun
   sunColor : vec4f,     // rgb, strength
-  skyTop : vec4f,
+  skyTop : vec4f,       // rgb; w: how deep in a storm's gloom the eye stands 0..1 (engine.js _stormGloom)
   skyHorizon : vec4f,
   fog : vec4f,          // rgb, density per metre
   map : vec4f,          // size m, cell m, cells per side, sea level
@@ -308,8 +308,12 @@ fn airAmt(y : f32, dist : f32) -> f32 {
 }
 // The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
 // the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
+// (the dust a storm's gusts raise: lit by the sun and the sky, and under a storm's own gloom (F.skyTop.w, engine.js
+// _stormGloom) grey, not sunlit, its sand's colour mostly gone: until build 981 the full sun and the sand's own colour,
+// and the gloom under a storm was a pale sunlit brown. One dot product more for each haze colour.)
 fn airColor(view : vec3f) -> vec3f {
-  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
+  let sand = mix(F.pal[11].rgb, vec3f(dot(F.pal[11].rgb, vec3f(0.30, 0.59, 0.11))), 0.6 * F.skyTop.w);
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * sand;
   return mix(skyBase(-view), dust, F.air.x);
 }
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
@@ -422,17 +426,24 @@ fn cloudShadowQuick(world : vec3f) -> f32 {
 // The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
 // (Anything that lights itself this way is not darkened again by airBetween.)
 var<private> skyShadeDone : bool = false;
+// (and the cloud layer's shadow alone, as cloudSky last found it: under SHADE_FLOOR, down to STORM_FLOOR, only beneath
+// a storm (see wgsl/clouds.js), where the sky map's sunlight is dimmed by smoke and steam too; the ground's gloom comes
+// only where this one says a storm stands over it, where rain falls, or while the eye stands in a storm's gloom,
+// painted.js)
+var<private> layerShade : f32 = 1.0;
 fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
   skyShadeDone = true;
   let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
   let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));
-  return vec4f(k.x, select(1.0, k.y, inBox) * cloudShadow(world), k.z, k.w);
+  layerShade = cloudShadow(world);
+  return vec4f(k.x, select(1.0, k.y, inBox) * layerShade, k.z, k.w);
 }
 fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   var col = col0;
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
-  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadowQuick(world)); }
+  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone; in a storm's gloom (its
+  // shadow under SHADE_FLOOR, see wgsl/clouds.js STORM_FLOOR) most of the sky's too, as the land's (painted.js))
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);

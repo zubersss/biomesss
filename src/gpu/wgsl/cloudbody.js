@@ -457,7 +457,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   let adt = abs(dt);
   // (heavy cloud, a storm's or one the rain has soaked (cloudseeds.js SOAK), fills in within some seconds: the rain's
   // own mark did, and the soaked seeds took 18 s, too slow to see the water take hold where the owner pours it)
-  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 5.0, smoothstep(1.0, 1.4, t))), t > f);
+  // (3 s; 5 until build 981: the Gather's storm is dark within its first 2.5 s, cloudbodies.js HEAD.dark)
+  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 3.0, smoothstep(1.0, 1.4, t))), t > f);
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
@@ -520,9 +521,16 @@ fn lumpAt(q : vec3f) -> vec2f {
   // or stands as a low puff where there is none.)
   // (the box's cloud is drawn, but casts no shade in the body's light: its shadow on the ground is the box's own (K.y,
   // which the ground's warming and drying read too), so it is not counted twice)
+  // (Over a heap 30 m or more tall the box's cloud stops 15 m over its top: until build 981 it stood up to 120 m over
+  // every column's top. Rain called over the Gather's young thunderhead loads the box with cloud from 350 m up
+  // (wgsl/sim.js, the call band), which showed only over the head's highest columns, so it stood on the peak as a
+  // narrow white spire, lit as thin fair cloud (the coordinator's gh-at11, gh-after1; the investigator "clouds", round
+  // 2). Now the call's cloud shows only inside the head, as part of it, and over open sky the box's cloud stands as
+  // before: up to 120 m over the base.)
   let fL = f;
   let cb = min(1.6 * c.y, 1.5);
-  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + 20.0, top + 120.0, y), 1.0, y < CP.b.y));
+  let hk = smoothstep(30.0, 80.0, m.z);
+  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + mix(20.0, -10.0, hk), top + mix(120.0, 15.0, hk), y), 1.0, y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
