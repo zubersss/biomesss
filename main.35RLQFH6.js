@@ -21433,6 +21433,7 @@ var G_MOST = 3;
 var G_RATE = 0.25;
 var G_SHRINK = 0.5;
 var G_WRITES = 48;
+var KEEP_MOST2 = 8192;
 var SEARCH_MS = 0.5;
 var TAKE_MS = 0.4;
 var SEARCH_MOST = 1500;
@@ -21723,6 +21724,7 @@ var Plants = class {
     this.nStumps = 0;
     this._stumpHead = 0;
     this._stumpSize = new Float32Array(MAX_STUMPS);
+    this._stumpSize0 = new Float32Array(MAX_STUMPS);
     this._hidAbs = new Float64Array(MAX_HIDDEN * 2);
     this._hidKi = new Int16Array(MAX_HIDDEN);
     this._hidI = new Int32Array(MAX_HIDDEN);
@@ -21764,6 +21766,9 @@ var Plants = class {
     const n4 = pl.data.length >> 2;
     if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
     for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    if (!this._keptAt || this._keptAt.length < n4) this._keptAt = new Uint32Array(n4);
+    else this._keptAt.fill(0);
+    if (!this._kept) this._kept = [];
     let n = 0;
     for (const k of this.kinds) {
       k.chunkBase = n;
@@ -22129,6 +22134,7 @@ var Plants = class {
     this._stumpT[s * 2] = 0;
     this._stumpT[s * 2 + 1] = 0;
     this._stumpSize[s] = T.size;
+    this._stumpSize0[s] = T.size0 || T.size;
     this._rowOf(T, 0, this._stumpRow, s * PIECE, 0, 0);
     this._stumpsDirty = true;
   }
@@ -22366,6 +22372,7 @@ var Plants = class {
       const c = this._chunkAt(ki, x, z);
       if (c < 0) return;
       this._size0[i] = size0;
+      if (secs > 0 || Math.abs(size - size0) > 5e-3 * size0) this._keep(ki, i);
       if (secs > 0 && this._regrowAdd(ki, i, ax, az, size, secs)) this._setSize(ki, c, i, size * 0.12);
       else this._setSize(ki, c, i, size);
     }
@@ -22489,6 +22496,7 @@ var Plants = class {
           const u = Math.min(1, Math.max(0, (G_R - d) / (0.6 * G_R))), w = u * u * (3 - 2 * u), want = S0[i] * (1 + (g.f - 1) * w);
           if (Math.abs(now - want) <= 0.01 * want) continue;
           if (budget <= 0) return 0;
+          this._keep(ki, i);
           this._setSize(ki, c, i, want);
           budget--;
           if (K.big && want > K.big[c]) K.big[c] = want;
@@ -22497,8 +22505,30 @@ var Plants = class {
     }
     return budget;
   }
+  // A tree about to stand at other than the map's size (grown giant, or growing back) has that size kept by its place
+  // in the world, once: a move of the window carries the sizes as they stand into the new places, and reapplyCuts
+  // puts the kept one back as the tree's own. Let go when the tree leaves the window or stands at its own size again.
+  _keep(ki, i) {
+    if (this._keptAt[i]) return;
+    const L3 = this._kept, D = this._data;
+    if (L3.length >= KEEP_MOST2) {
+      const A = this._keptAt;
+      let n = 0;
+      for (const r of L3) {
+        A[r.i] = 0;
+        if (Math.abs(D[r.i * 4 + 2] - r.s0) <= 5e-3 * r.s0) continue;
+        L3[n++] = r;
+        A[r.i] = n;
+      }
+      L3.length = n;
+      if (n >= KEEP_MOST2) return;
+    }
+    const wp = this.engine.worldPos || [0, 0];
+    L3.push({ ki, i, ax: D[i * 4] + wp[0], az: D[i * 4 + 1] + wp[1], s0: this._size0[i] });
+    this._keptAt[i] = L3.length;
+  }
   _restoreStump(s, secs = 0) {
-    if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], this._stumpSize[s], secs);
+    if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], this._stumpSize0[s] || this._stumpSize[s], secs);
     this._stumpKi[s] = -1;
     this._stumpsDirty = true;
   }
@@ -22615,9 +22645,22 @@ var Plants = class {
     if (!this.pCut || !this._pl) return;
     this._shadow(this._pl);
     const wp = this.engine.worldPos || [0, 0];
+    if (this._kept.length) {
+      const L3 = this._kept, D2 = this._data;
+      let n = 0;
+      for (const r of L3) {
+        const i = this._find(r.ki, r.ax - wp[0], r.az - wp[1]);
+        if (i < 0 || Math.abs(D2[i * 4 + 2] - r.s0) <= 5e-3 * r.s0) continue;
+        this._size0[i] = r.s0;
+        r.i = i;
+        L3[n++] = r;
+        this._keptAt[i] = n;
+      }
+      L3.length = n;
+    }
     if (this._giants) for (const g of this._giants) g.fw = 0;
     for (const T of this.cutTreesList) if (T.on) T.i = this._again(T.ki, T.ax, T.az, T.size0 || T.size, wp);
-    for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], wp);
+    for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize0[s] || this._stumpSize[s], wp);
     for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = this._again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h], wp);
     const D = this._data, q = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) {
@@ -22655,6 +22698,8 @@ var Plants = class {
     this._qHead = 0;
     for (const S of this._scans) S.on = false;
     for (let i = 0, n = this._data.length >> 2; i < n; i++) this._data[i * 4 + 2] = this._size0[i];
+    this._kept.length = 0;
+    this._keptAt.fill(0);
     if (this._pl.data.byteLength) this.engine.device.queue.writeBuffer(this.inst, 0, this._pl.data);
     for (let j = 0; j < this._nDirty; j++) this._dirtyLo[this._dirtyList[j]] = -1;
     this._nDirty = 0;
