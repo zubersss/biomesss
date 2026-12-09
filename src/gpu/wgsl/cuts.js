@@ -827,6 +827,10 @@ fn strataAt(lip : vec2f, top : f32, y : f32) -> vec3f {
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
   var col = c * (F.sunColor.rgb * (sun * lit + bounce) * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  // (round 3: deep is dark. From 30 m up a 30 m deep Splitter read as a flat dark road, its floor as lit as the land:
+  // less of the sky reaches down a deep slot. From 2 m below the rim to 40 m, down to 0.45 of the light; shallow cuts
+  // as they were. A few operations a cut pixel.)
+  if (what == W_WALL || what == W_FLOOR || what == W_END || what == W_LWALL) { col *= mix(1.0, 0.45, smoothstep(2.0, 40.0, v.top - v.world.y)); }
   // a fresh cut glows where the blade went through and cools: its faces in the blade's own light (gold in realm II),
   // most at the lips, gone in a second and a half. (Only while it is that young: nothing is worked out later.)
   if (age < 1.5 && (what == W_WALL || what == W_FLOOR)) {

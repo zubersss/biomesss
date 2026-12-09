@@ -1,0 +1,80 @@
+# Bloom, Time, Space and the Sword: round 3 (team B, from build 1016)
+
+What the owner asked, in their words, and what was done for it. Old numbers are kept so any of it can be put back.
+
+## Bloom: three new abilities on the pad
+
+The owner: "make the grass growing ability more powerful make it be able to revive the dead and grow trees beyond
+normal height and taller grass". The round's goal added: growth that spreads over seconds, not a switch.
+
+Bloom had no abilities of its own (its row in ABILITIES held only itself). It now has three, reached the way the other
+powers' are (game/powers.js ABILITIES, BLOOM_GROW, OVERGROW, REVIVE, GIANTS):
+
+- **Overgrowth** (hold still at least 0.45 s, then slide): a front leaves the hand and runs the way the thumb went, at
+  6 m/s (a short slide) to 14 m/s (a long one), for 7 s, steered while the thumb stays down. It is 0.6 times the area
+  across (8 to 36 m). Behind it the grass rises past anything a map grows: a new number in the grass field (Gr.y,
+  "overgrowth", 0 to 1) adds up to 2.6 to the grass's height (the tallest prairie grass is 1.65), thickens it, makes it
+  dark green and takes away the pale seed heads. A grass fire it runs over is smothered; burnt ground greens. It stays
+  until it is burnt, mown, frozen or rewound. (gpu/wgsl/sim.js: overAt, the ground, flowers and grass stages.)
+- **Revive** (double tap, then hold; a double tap let go is a 1.5 s pulse): over the area the knocked out stand within
+  0.6 s and heal; burns and frost go; the halves of one the Sword cut fade after 1.2 s and the one they were stands up
+  whole between them; those the black hole swallowed, birds that fell and those lost in a rift walk back in, one every
+  half second, from where they were lost or from the edge of the area (the game remembers the last 64); they return to
+  their village or herd. A burnt or broken house mends in about four seconds. A cut tree grows back out of its stump
+  over 1.5 s, twice as soon as before (it used to pop up whole). (game/folk.js _mend, _lose, revive, _reviveLost;
+  game/folkcut.js _rejoin; gpu/plants.js _restore, _regrowTick.)
+- **Giant trees** (smallest size, held on trees): the trees within 14 m grow toward three times their size, those
+  nearest the aim most, a quarter of their size a second (three times in eight seconds). The grove is remembered by
+  its place and stays when you walk away and back; rewind shrinks it. Only the trees' sizes change, so their shapes,
+  shadows, sway and the Sword's cut pieces follow with no new drawing work. (gpu/plants.js _giantTick, _giantWrite.)
+
+The plain Bloom also spreads now: held, its growth runs out from a fifth of the area to all of it over 1.6 s (it greened
+the whole disc at once); a tap rolls out from a third of the area to 2.2 times it over 1.5 s (it was a 0.7 s puff the
+size of the area).
+
+## Time
+
+- **A rewound fire lit again.** The ground stage put the fuel back as it rewound while the ground was still hot, and
+  the hot ground set the fuel alight the moment the rewind let go. Rewind now cools the ground, puts the fire out four
+  times as fast as it takes back char, and gives fuel back only as the ground cools under ignition; nothing new lights
+  on cells still being rewound. Burnt grass comes back under rewind.
+- **Fast forward's number.** The label climbed x16, x32 ... x512 while the land never ran faster than x12 and the sky
+  x24. It now climbs to x24 and stops (RUSH.most 512 -> 24). People and animals ran at most x8 beside a fire running
+  x12: they now run at the land's pace, x12 (folk.js, folkcut.js).
+- **Rewind and the fallen.** A hard rewind (0.5 or more) revives as Revive does (people, cut halves, houses, trees).
+  Until now a rewind faded cut halves away, the opposite of undoing.
+
+## Space: the Bend
+
+In a fold of 10 the player's own figure, standing on the bend's knee, was drawn a tenth as thick along the lane (a
+flat dark blob), and trees, people and houses were sheared across it. Bodies are now moved whole by the bend at their
+root (wgsl/common.js toClipWhole): the player, people, animals, birds, thrown things, houses, trees and the far
+groves. The land, fields, fences and smoke still bend point by point. No cost: the same sums, taken at the root.
+
+## The Sword
+
+- **Side Slash** (the owner: "a side slash ability that cuts everything"): realm I's second ability (the Crescent's
+  place) is back on the pad as the third Sword button. A tap sweeps a 200 degree fan, ahead and to both sides, at chest
+  height, through everything in it out to its reach; its reach runs 3 to 150 m (it was 25 m at most).
+- **Wide cuts fill as narrow ones do** (the owner, 2026-12-07: "if a place is near water it should fill up with water
+  or whatever element is most abundant thats near it"). A carved cut now fills with water standing within 20 m of its
+  lips, over 4 s, up to that water's level (never over the lower rim); with the sand or snow on its lips, two fifths of
+  the way up over 8 s (a wide cut filled to the brim would be gone). Narrow cuts are as before.
+- **The black V by a pond.** A cut face painted the whole depth of the water at its lip as water, nearly black down to
+  3 m. It now shows only a 0.4 m wet line; below, the face shows what it is cut through.
+- **The Splitter's wake** is 25 (was 40): at 40 a 300 m Splitter by a pond laid a sheet of torn grass and petals over
+  the water.
+
+## Cost on the phone
+
+- Overgrowth: one more number in the grass field (it had a spare channel: no new texture), a few more operations in the
+  flowers and grass stages per cell, read from the sample the grass already took. No new pass.
+- Giant trees: up to 48 instance writes a frame while held, uploaded with the chunk writes already made. No GPU work.
+- Revive: per creature and per cut half, eight brushes looked at each frame; nothing made in the frame.
+- Bend whole: no cost (the same two bend sums per vertex).
+- Wide cut fill: 2 more water reads per cut vertex; the cuts' vertex count is small.
+
+## Pictures
+
+BEFORE (build 1016) and AFTER pictures are in SCRATCH/r3/impl-r3-b (B-* and A-*): bloom (o: overgrowth, g: giant trees,
+r: revive), tb (t: time, b: bend, s: side slash), cutw (a Splitter across a pond).

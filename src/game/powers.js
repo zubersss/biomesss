@@ -289,7 +289,8 @@ export const OVERGROW = { speed: [6, 14], life: 7, tail: 2, wide: 0.6, least: 8,
 // - a burnt, broken or cut house mends `house` of the way a second (whole in four);
 // - a cut tree grows back out of its stump over `grow` s (rewind: `rewound` s) where it popped up whole.
 // Time turned back over them (a rewind of 0.5 or more) does the same for the fallen and the cut: rewind no longer
-// fades the halves away (the owner: "reverse" should undo, not erase).
+// fades the halves away (the owner on build 946: "just make it speed or reverse things": a reverse undoes a cut, it
+// does not wipe its pieces off the world).
 export const REVIVE = { tap: 1.5, wake: 0.6, heal: 0.8, rejoin: 1.2, every: 0.5, reach: 60, lost: 64, house: 0.25, grow: 1.5, rewound: 0.6 };
 // GIANT TREES (Bloom's fourth button: at the smallest size, held on trees). Trees within `r` m of the aim grow,
 // those nearest the aim most, toward `most` times their size, `rate` of their size a second while it is held (a tree
