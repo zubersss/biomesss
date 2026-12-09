@@ -1897,7 +1897,9 @@ fn gatherDraw(q : vec2f) -> vec4f {
     let m = clamp(b.e.w, 0.0, 1.0); let rn = r / max(d, 0.5); let k = 1.0 - d / far;
     let s = clamp(b.d.z / 34.0, 0.0, 2.2);
     let mid = 1.0 - smoothstep(0.1, 0.5, d / max(b.p.z, 0.5));       // (the still middle, as gatherCore has it)
-    let turn = vec2f(rn.y, -rn.x) * (0.5 + 0.2 * m) * (1.0 - 0.5 * mid);
+    // (in the still middle the turning slows to a tenth, the ball's own slow roll: at half, until build 1016, what
+    // arrived was flung out by its own turning to where the inward pull held it, a ring, and stood as a wall)
+    let turn = vec2f(rn.y, -rn.x) * (0.5 + 0.2 * m) * (1.0 - 0.9 * mid);
     o = vec4f(o.xy + (rn * (1.0 - mid) + turn) * (8.0 + 24.0 * k * k) * s, max(o.z, s * (0.3 + 0.7 * k)), max(o.w, mid * clamp(b.p.z * 0.5, 3.0, 16.0)));
   }
   let bh = U.extra[0];
@@ -1933,7 +1935,7 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
     let rho = Rb * u1;
     let hgt = H * (0.55 + 0.45 * (2.0 * u2 - 1.0) * sqrt(max(1.0 - u1 * u1, 0.0)));
     let rn = r / max(d, 0.5);
-    let to = rn * clamp((d - rho) * 0.9, -6.0, 6.0) * smoothstep(0.0, 0.4, mid);
+    let to = rn * clamp((d - rho) * 2.0, -10.0, 10.0) * smoothstep(0.0, 0.4, mid);
     o = vec4f(to, hgt * smoothstep(0.0, 0.5, mid), mid);
   }
   return o;
