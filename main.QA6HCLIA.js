@@ -1065,7 +1065,11 @@ var Sword = class {
       if (P._puff) {
         P._puff(p.x - nx * p.r * 0.5, p.z - nz * p.r * 0.5, p.r, p.d, p.life, p.vx - nx * 4, p.vz - nz * 4);
         const q = fogs[fogs.length - 1];
-        if (q) q._cutAt = this._frame;
+        if (q) {
+          q._cutAt = this._frame;
+          q.rise = p.rise;
+          q.steam = p.steam;
+        }
       }
       p.x += nx * p.r * 0.5;
       p.z += nz * p.r * 0.5;
@@ -2301,7 +2305,11 @@ var Sword = class {
         if (P._puff) {
           P._puff(p.x, p.z, p.r, p.d, p.life, p.vx + nz * 4, p.vz - nx * 4);
           const q = P._fogs[P._fogs.length - 1];
-          if (q) q._warded = true;
+          if (q) {
+            q._warded = true;
+            q.rise = p.rise;
+            q.steam = p.steam;
+          }
         }
       }
     }
@@ -3187,7 +3195,7 @@ var FIELD = {
 function fieldLevel(hasDir, dy, mag) {
   return !hasDir ? 1 : dy >= 0 ? mag >= FIELD.far ? 0 : 1 : mag >= FIELD.far ? 3 : 2;
 }
-var STEAM = { from: 0.5, water: 0.1, every: 0.7, drift: 1.5, thick: 0.75, life: 14 };
+var STEAM = { from: 0.5, water: 0.1, every: 0.7, at: 0.4, rise0: 6, rise: 3, thick: 0.75, life: 9 };
 var HOT = { white: 3e3 };
 var FIREBALL = {
   size: [0.8, 3.2],
@@ -3240,7 +3248,8 @@ var BANK = {
   dense: 0.066,
   denser: 0.154,
   deep: [15, 30],
-  felt: 0.3
+  felt: 0.3,
+  feltNear: 0.7
 };
 var BEND = {
   fold: 10,
@@ -3339,6 +3348,7 @@ var Powers = class {
     this.thunder = [];
     this.fogs = new Float32Array(FOG.most * 4);
     this.fogRise = new Float32Array(FOG.most);
+    this.fogSteam = new Uint8Array(FOG.most);
     this._fogs = [];
     this.banks = new Float32Array(BANK.most * 4);
     this.bankIn = new Float32Array(BANK.most);
@@ -3547,6 +3557,7 @@ var Powers = class {
     this.orbF.fill(0);
     this.fogs.fill(0);
     this.fogRise.fill(0);
+    this.fogSteam.fill(0);
     this.portals.fill(0);
     this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset();
@@ -3873,7 +3884,7 @@ var Powers = class {
     this._bolts.push(bt);
     if (this._bolts.length > BOLT.most) this._bolts.shift();
     this.flash = Math.max(this.flash, (0.4 + 0.6 * power) * lit * (giant ? GIANT.flash : 1));
-    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : void 0, hit: giant ? GIANT.hit : void 0 });
+    this.thunder.push({ x: bx, z: bz, power, roll: giant ? GIANT.roll : void 0, hit: giant ? GIANT.hit : void 0, wet: (this.waterAt(bx, bz) || 0) > 0.3 });
     for (const p of this._fogs) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1;
     for (const p of this._banks) if (hyp2(p.x - bx, p.z - bz) < p.r) p.d -= 0.1 * Math.min(1, (20 / p.r) ** 2);
   }
@@ -4311,8 +4322,9 @@ var Powers = class {
     this.falls[3] = fall;
   }
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
-  _puff(x, z, r, thick, life, vx, vz) {
-    this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: 0 });
+  // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
+  _puff(x, z, r, thick, life, vx, vz, steam = false) {
+    this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: steam ? STEAM.rise0 : 0, steam });
     if (this._fogs.length > FOG.most) this._fogs.shift();
   }
   // ---- mist over a wide area: a bank of fog. The one a cast feeds: the bank already lying over much the same area
@@ -4527,12 +4539,12 @@ var Powers = class {
     W.fill(0);
     for (let k = 0; k < BANK.most; k++) {
       const o = k * 4;
-      if (B2[o + 3] > 0) {
-        W[o] = B2[o];
-        W[o + 1] = B2[o + 1];
-        W[o + 2] = B2[o + 2];
-        W[o + 3] = BANK.felt * B2[o + 3] * B2[o + 3];
-      }
+      if (!(B2[o + 3] > 0)) continue;
+      const p = slot[k], felt = p && !p.whole ? BANK.felt + (BANK.feltNear - BANK.felt) * (1 - smoothstep(LIMIT, 1200, B2[o + 2])) : BANK.felt;
+      W[o] = B2[o];
+      W[o + 1] = B2[o + 1];
+      W[o + 2] = B2[o + 2];
+      W[o + 3] = felt * B2[o + 3] * B2[o + 3];
     }
     for (let k = 0; k < BANK.clears; k++) {
       const o = k * 4, q = (BANK.most + k) * 4;
@@ -4641,7 +4653,7 @@ var Powers = class {
             wx += b[o + 4] * 6 * at;
             wz += b[o + 5] * 6 * at;
           }
-          if (s > 200) thin += 1.5 * over;
+          if (s > 200 && !p.steam) thin += 1.5 * over;
         } else if (kind === 4) {
           const mode = b[o + 7], up = b[o + 11];
           if (mode === 2) {
@@ -4698,6 +4710,7 @@ var Powers = class {
         p.r = r1;
       }
       p.d -= dt * (thin * pace + (fast > 1 ? 0.05 * fast : 0) + 0.6 * t.rewind);
+      if (p.steam) lift += STEAM.rise;
       if (lift > 0) p.rise += lift * sdt;
       else p.rise = Math.max(0, p.rise - sdt);
       if (press > 0) p.rise = Math.max(0, p.rise - press * sdt);
@@ -4719,6 +4732,7 @@ var Powers = class {
     this._fogs = this._fogs.filter((p) => p.d > 5e-3 && p.life > 0);
     this.fogs.fill(0);
     this.fogRise.fill(0);
+    this.fogSteam.fill(0);
     this._fogs.forEach((p, k) => {
       const o = k * 4;
       this.fogs[o] = p.x;
@@ -4726,6 +4740,7 @@ var Powers = class {
       this.fogs[o + 2] = p.r;
       this.fogs[o + 3] = Math.max(1e-3, clamp(p.d, 0, 1) * Math.min(1, p.life / (p.T * 0.4)));
       this.fogRise[k] = p.rise;
+      this.fogSteam[k] = p.steam ? 1 : 0;
     });
   }
   // ---- space: an end of a portal pair placed at (x, z) as near as can be on a whole number of map cells from
@@ -5281,8 +5296,8 @@ var Powers = class {
             this.form = "Heat: steam";
             this._next -= dt;
             if (this._next <= 0) {
-              const a = rnd() * 6.2832, pr = Math.max(4, R * 0.5), d = R + 0.5 * pr + 1;
-              this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pr, STEAM.thick * ch, STEAM.life, Math.cos(a) * STEAM.drift, Math.sin(a) * STEAM.drift);
+              const a = rnd() * 6.2832, pr = Math.max(4, R * 0.5), d = rnd() * STEAM.at * R;
+              this._puff(mx + Math.cos(a) * d, mz + Math.sin(a) * d, pr, STEAM.thick * ch, STEAM.life, 0, 0, true);
               this._next = STEAM.every;
               this._found("steam");
             }
@@ -8926,6 +8941,9 @@ var CloudSeeds = class {
     this.touched = [];
     this.bodies = null;
     this.baseM = 100;
+    this._hvBest = 0;
+    this.overTop = 0;
+    this.heavyNear = 2;
     this.storms = new Float32Array(STORM_MAX * STORM_FLOATS2);
     this.drift = [0, 0];
     this.clock = place.clock0 || 0;
@@ -9209,16 +9227,19 @@ var CloudSeeds = class {
   }
   // The band of the clouds near a spot (x, z in the drifting frame, within R metres), against the layer's base, into
   // out = [lowest base, highest top]: what the march steps through near the eye. (With the bases following the land
-  // the whole sky's band is as deep as the world's relief; the near one is not.)
+  // the whole sky's band is as deep as the world's relief; the near one is not.) And the most water any of them asks
+  // for into this.heavyNear (over 1: heavy cloud stands near; the march reads heavy columns only then, see heavyCol in
+  // wgsl/clouds.js).
   bandNear(x, z, R, out) {
     const d = this.data, G5 = SEED_GRID, C2 = SEED_CELL;
-    let lo = 0, hi = 0;
+    let lo = 0, hi = 0, hv = 0;
     const i0 = Math.floor((x - R) / C2), i1 = Math.floor((x + R) / C2), j0 = Math.floor((z - R) / C2), j1 = Math.floor((z + R) / C2);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const o = (mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS;
       if (d[o + 4] > 4e-3) {
         lo = Math.min(lo, d[o + 5]);
         hi = Math.max(hi, d[o + 5] + d[o + 3]);
+        if (d[o + 4] > hv) hv = d[o + 4];
       }
     }
     for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) {
@@ -9229,11 +9250,37 @@ var CloudSeeds = class {
       if (Math.max(Math.abs(dx), Math.abs(dz)) < R + d[o + 2]) {
         lo = Math.min(lo, d[o + 5]);
         hi = Math.max(hi, d[o + 5] + d[o + 3]);
+        if (d[o + 4] > hv) hv = d[o + 4];
       }
     }
+    this.heavyNear = hv;
     out[0] = lo;
     out[1] = hi;
     return out;
+  }
+  // How heavy the cloud over a spot is (x, z in the drifting frame): the most water a seed or a body over it asks for
+  // (a fair heap 1 at most; a storm's, a soaked or charged cloud's, the Gather's thunderhead up to 2), counted out to
+  // `reach` m past its rim; and that cloud's top against the layer's base into this.overTop (m). For the gloom under a
+  // storm (engine.js _stormGloom): the seed map's own sum (wgsl/cloudbody.js CLOUD_SEEDS) for one spot, on the CPU.
+  heavyOver(x, z, reach) {
+    const G5 = SEED_GRID, C2 = SEED_CELL, i0 = Math.floor(x / C2) - 2, j0 = Math.floor(z / C2) - 2;
+    this._hvBest = 0;
+    this.overTop = 0;
+    for (let j = j0; j <= j0 + 4; j++) for (let i = i0; i <= i0 + 4; i++) this._heavyOne((mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS, x, z, reach);
+    for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) this._heavyOne(o, x, z, reach);
+    return this._hvBest;
+  }
+  _heavyOne(o, x, z, reach) {
+    const d = this.data;
+    if (!(d[o + 4] > 1)) return;
+    let dx = d[o] - x, dz = d[o + 1] - z;
+    dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
+    dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
+    const r = d[o + 2], w = d[o + 4] * (1 - ss2(0.7 * r, r + reach, Math.sqrt(dx * dx + dz * dz)));
+    if (w > this._hvBest) {
+      this._hvBest = w;
+      this.overTop = d[o + 5] + d[o + 3];
+    }
   }
   // The storms from the storm power's list (engine.skyFx.storms: STORM_MAX slots of LIST_FLOATS, world metres), or,
   // without one, from the one tower the sky draws (engine.skyFx.storm: x, z, radius, grown).
@@ -11147,6 +11194,7 @@ var DITHER_K = (() => {
   return (v !== null && v !== "" && isFinite(+v) ? +v : 1) > 0 ? "1.0" : "0.0";
 })();
 var SHADOW_N = 256;
+var STEAM_TAG = 65536;
 var CLOUD_DIP = 190;
 var CLOUD_STORM_DIP = 260;
 var CLOUD_HOLE_DIP = 160;
@@ -11165,7 +11213,7 @@ struct Frame {
   cam : vec4f,          // eye xyz, time
   sunDir : vec4f,       // toward the sun
   sunColor : vec4f,     // rgb, strength
-  skyTop : vec4f,
+  skyTop : vec4f,       // rgb; w: how deep in a storm's gloom the eye stands 0..1 (engine.js _stormGloom)
   skyHorizon : vec4f,
   fog : vec4f,          // rgb, density per metre
   map : vec4f,          // size m, cell m, cells per side, sea level
@@ -11183,7 +11231,7 @@ struct Frame {
   reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
   reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
   whirlY : vec4f,       // height of the ground under each whirl
-  whirlOn : vec4f,      // what each whirl stands on: 0 dry ground (dust), 1 water (spray), 2 fire
+  whirlOn : vec4f,      // what each whirl stands on: 0 sand (dust), 1 water (spray), 2 fire, 3 snow or ice, 4 other ground; plus a quarter of the cloud over it (0..1)
   leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
   streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
@@ -11446,8 +11494,12 @@ fn airAmt(y : f32, dist : f32) -> f32 {
 }
 // The colour of that haze when it hides everything behind it, seen along a direction (view: from the point back toward
 // the eye): the sky's own colour there, so that the far land and the sky beyond it are one.
+// (the dust a storm's gusts raise: lit by the sun and the sky, and under a storm's own gloom (F.skyTop.w, engine.js
+// _stormGloom) grey, not sunlit, its sand's colour mostly gone: until build 981 the full sun and the sand's own colour,
+// and the gloom under a storm was a pale sunlit brown. One dot product more for each haze colour.)
 fn airColor(view : vec3f) -> vec3f {
-  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 + F.skyHorizon.rgb * 0.5) * F.pal[11].rgb;
+  let sand = mix(F.pal[11].rgb, vec3f(dot(F.pal[11].rgb, vec3f(0.30, 0.59, 0.11))), 0.6 * F.skyTop.w);
+  let dust = (F.sunColor.rgb * F.sunColor.a * 0.5 * (1.0 - 0.7 * F.skyTop.w) + F.skyHorizon.rgb * 0.5) * sand;
   return mix(skyBase(-view), dust, F.air.x);
 }
 // The colour of a given amount (a) of it: a thin veil is the blue of the sky scattered toward the eye, given the hue
@@ -11560,17 +11612,24 @@ fn cloudShadowQuick(world : vec3f) -> f32 {
 // The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
 // (Anything that lights itself this way is not darkened again by airBetween.)
 var<private> skyShadeDone : bool = false;
+// (and the cloud layer's shadow alone, as cloudSky last found it: under SHADE_FLOOR, down to STORM_FLOOR, only beneath
+// a storm (see wgsl/clouds.js), where the sky map's sunlight is dimmed by smoke and steam too; the ground's gloom comes
+// only where this one says a storm stands over it, where rain falls, or while the eye stands in a storm's gloom,
+// painted.js)
+var<private> layerShade : f32 = 1.0;
 fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
   skyShadeDone = true;
   let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
   let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));
-  return vec4f(k.x, select(1.0, k.y, inBox) * cloudShadow(world), k.z, k.w);
+  layerShade = cloudShadow(world);
+  return vec4f(k.x, select(1.0, k.y, inBox) * layerShade, k.z, k.w);
 }
 fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   var col = col0;
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone)
-  if (!skyShadeDone) { col *= mix(0.48, 1.0, cloudShadowQuick(world)); }
+  // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone; in a storm's gloom (its
+  // shadow under SHADE_FLOOR, see wgsl/clouds.js STORM_FLOOR) most of the sky's too, as the land's (painted.js))
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
@@ -11593,7 +11652,7 @@ fn bankPath(oc : vec2f, d : vec2f, a : f32, r : f32, ta : f32, tb : f32) -> f32 
 fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.z <= 0.0) { return col; }
   let ro = F.cam.xyz; let rd = -view;
-  var tau = 0.0;
+  var tau = 0.0; var tauS = 0.0;
   for (var i = 0; i < 8; i++) {
     let f = F.fogs[i]; if (f.w <= 0.0) { continue; }
     let oc = ro.xz - f.xy; let a = max(dot(rd.xz, rd.xz), 1e-5); let b = dot(oc, rd.xz); let c = dot(oc, oc) - f.z * f.z;
@@ -11601,14 +11660,17 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     let sq = sqrt(disc); let t0 = max((-b - sq) / a, 0.0); let t1 = min((-b + sq) / a, dist);
     if (t1 <= t0) { continue; }
     // a puff on the ground is a bank about fifteen metres deep; one the lift has carried up is a cloud with a floor
-    let floor = F.fogY[i / 4][i % 4];
+    // (a puff of steam carries ${STEAM_TAG} on its floor: main.js)
+    let fy = F.fogY[i / 4][i % 4]; let isSteam = step(${STEAM_TAG / 2}.0, fy);
+    let floor = fy - ${STEAM_TAG}.0 * isSteam;
     let ymid = ro.y + rd.y * 0.5 * (t0 + t1) - floor;
     // thickest in its middle, thinning to nothing at its rim (so that it has no hard edge): the thickness
     // 1 - (distance from the middle / radius)^2, summed along the part of the ray inside it
     let tc = -b / a; let r2 = f.z * f.z; let h2 = max(dot(oc, oc) - b * b / a, 0.0);
     let e0 = t0 - tc; let e1 = t1 - tc;
     let along = (1.0 - h2 / r2) * (t1 - t0) - a * (e1 * e1 * e1 - e0 * e0 * e0) / (3.0 * r2);
-    tau += max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+    let tp = max(along, 0.0) * f.w * 0.22 * (1.0 - smoothstep(6.0, 20.0, ymid)) * smoothstep(-10.0, -2.0, ymid);
+    tau += tp; tauS += tp * isSteam;
   }
   // Mist over a wide area (F.mist): a blanket of fog some tens of metres deep that follows the ground. The line of
   // sight is taken to come down evenly from the eye's height over the ground to the ground where it ends, so the fog
@@ -11645,7 +11707,10 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
     tau += max(wide, 0.0);
   }
   let fogC = F.sunColor.rgb * F.sunColor.a * 0.30 + F.skyHorizon.rgb * 0.55 + F.skyTop.rgb * 0.15;
-  return mix(fogC, col, exp(-tau));
+  // (steam is white as a cloud is, a touch cool, as bright as the mist would be: in the mist's colour, which takes the
+  // horizon's, it stood tan over a desert pond (round 2, team B's notes))
+  let steamC = vec3f(dot(fogC, vec3f(0.30, 0.59, 0.11))) * vec3f(1.04, 1.06, 1.10);
+  return mix(mix(fogC, steamC, tauS / max(tau, 1e-5)), col, exp(-tau));
 }
 `
 );
@@ -12060,6 +12125,17 @@ fn fogAt(q : vec2f) -> f32 {
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
 fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt()); }
+// How much faster a fire's heat crosses to a neighbour with the wind blowing along m/s from the burning cell toward
+// it (below nought: against the wind), in a wind of u m/s. Straight down the wind (1 + 0.07 u)^2, at most 6 times,
+// falling off as the eighth power of the cosine away from it (so a corner, at 45 degrees, gets a sixteenth of the
+// extra: the fire runs out as a long tongue, not a fat blob); against the wind 1 / (1 + 0.1 u cos) (the back of a
+// wind-driven grass fire only creeps). The ground stage's fire spread, round 2. (A CPU copy of the rule, 12 s from a
+// small fire: at 22 m/s 45 m ahead, 3 behind, 6 to each side, 4 times as long as wide; at 16 m/s 2.2 times.)
+fn fireWind(along : f32, u : f32) -> f32 {
+  if (along < 0.0) { return 1.0 / (1.0 - 0.1 * along); }
+  let k = 1.0 + 0.07 * u; let c = along / max(u, 0.1); let c2 = c * c; let c4 = c2 * c2;
+  return 1.0 + (min(k * k, 6.0) - 1.0) * c4 * c4;
+}
 // Water that soaks into the ground this step (m).
 fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
   let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
@@ -12923,15 +12999,34 @@ fn groundCell(id : vec3u) -> u32 {
     lap += sn[i].y - T;
     let toMe = -E[i];
     let hn = hN4[i];
-    let climb = max((h0 - hn) / cell, 0.0);
-    heatIn += sn[i].w * (140.0 + 16.0 * max(dot(toMe, wnd.xy), 0.0) + 160.0 * climb);
+    // (round 2: a real grass fire in a strong wind is a long narrow tongue, 3 to 8 times as long as it is wide, and
+    // its back only creeps; up a slope it runs about twice as fast for every ten degrees. Until then this was
+    // 140 + 16 x the wind down the line + 160 x the climb: at 22 m/s the head ran only 3.5 times the calm rate, the
+    // back as fast as in a calm (a fat blob, 2.1 long to 1 wide on the rig), and a 20 degree slope gave x1.4.
+    // Now: downwind up to 6 times, against the wind a third at 22 m/s (fireWind); uphill 2^(5.7 x rise per metre),
+    // x2 at 10 degrees and at most 8; downhill 2^(-2.9 x fall), never under a third.
+    // The base went from 140 to 125 so that the calm spread stays about as it was.)
+    // (worked out only beside a burning neighbour: everywhere else it adds nought, and this loop runs for every cell
+    // of the window each step, so the phone skips it there. Review of round 2: unbranched, it cost every cell four
+    // fireWinds and four exp2s)
+    if (sn[i].w > 0.0) {
+      let wf = fireWind(dot(toMe, wnd.xy), u);
+      let dh = (h0 - hn) / cell;
+      // (clamped before the power, not after: a cell beside a cliff, tens of metres a cell, would raise 2 past what a
+      // float holds; 2^3 = 8, 2^-1.6 = 0.33)
+      let slopeF = exp2(clamp(select(2.9, 5.7, dh > 0.0) * dh, -1.6, 3.0));
+      heatIn += sn[i].w * 125.0 * wf * slopeF;
+    }
   }
   // (fuel and damp differ from spot to spot, so a front runs on ragged, not as a diamond with straight edges; and
-  // beside a front the corners catch too)
-  heatIn *= 0.6 + 0.8 * hash21(vec2f(p) * 0.618 + 17.0);
+  // beside a front the corners catch too. The spread of it was 0.6..1.4 until round 2: narrowed to 0.75..1.25 so
+  // that the wind's and the slope's shape reads through it)
+  heatIn *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);
+  // (the corners as the sides: down the wind more, against it less, else a fire's back went on creeping through them)
   if (T > Tamb + 15.0) {
-    heatIn += 45.0 * (textureLoad(tS, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).w + textureLoad(tS, clamp(p + vec2i(1, -1), vec2i(0), m), 0).w
-                    + textureLoad(tS, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).w + textureLoad(tS, clamp(p + vec2i(1, 1), vec2i(0), m), 0).w);
+    let wd = wnd.xy * 0.7071;
+    heatIn += 45.0 * (textureLoad(tS, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).w * fireWind(wd.x + wd.y, u) + textureLoad(tS, clamp(p + vec2i(1, -1), vec2i(0), m), 0).w * fireWind(wd.y - wd.x, u)
+                    + textureLoad(tS, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).w * fireWind(wd.x - wd.y, u) + textureLoad(tS, clamp(p + vec2i(1, 1), vec2i(0), m), 0).w * fireWind(-wd.x - wd.y, u));
   }
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / (950.0 + 280.0 * min(fan, 1.25)), 0.0, 1.0);
@@ -12998,8 +13093,11 @@ fn groundCell(id : vec3u) -> u32 {
   let Tsun = Tamb - 1.5 + 16.0 * sunOn * mix(0.8 - 0.4 * wet, 0.15, max(snowy, step(0.02, v0.z))) * (1.0 - 0.7 * underWater);
   // cooling toward the air (water keeps its heat far longer); water boils off heat, snow soaks it up while it melts
   T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater)));
-  // (a spring's water comes out of the ground at about four degrees, whatever the air)
-  for (var i = 0; i < 4; i++) { let sp = U.sources[i]; if (sp.w > 0.0) { T = max(T, 4.0 * falloff(distance(q, sp.xy), sp.w * 1.5)); } }
+  // (a spring's water comes out of the ground at about four degrees, whatever the air: it warms its own ring only.
+  // Until round 2 this was T = max(T, 4 * falloff), which outside every ring is max(T, 0): on every map with springs
+  // no ground could be colder than 0, so snow never blew (the lift below needs it under -1.5) and the Ice power's
+  // cold was undone in the same step)
+  for (var i = 0; i < 4; i++) { let sp = U.sources[i]; if (sp.w > 0.0) { T = mix(T, max(T, 4.0), falloff(distance(q, sp.xy), sp.w * 1.5)); } }
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
@@ -13020,9 +13118,16 @@ fn groundCell(id : vec3u) -> u32 {
     fire = max(fire - fire * shock * dt * 7.0 * (1.0 - smoothstep(0.5, 0.9, fire)), 0.0);
     canopy = max(canopy - canopy * min(shock * dt * 5.0, 1.0), 0.0);
     // fog: everything it lies on is damp and cool, and fires gutter in it
-    wet += (1.0 - wet) * fogHere * dt * 0.35;
+    // (round 2: a full Mist over a grass fire hardly checked it, 171 to 252 m2 burning on the rig while it was held:
+    // the damp came at 0.35 a second and the flames died at 1.2 a second, and a front needs some 1.5 s of damp before
+    // it fails to catch. Thick fog (a puff, or a bank laid over less than the whole map: game/powers.js BANK.feltNear) now
+    // soaks at up to 0.9 and quenches at up to 2.5: on the rig a Mist held on a grass fire (a bank 430 m round) stops
+    // its spread after about three seconds, 126 m2 burning at 3 s and still at 5 s, where it went on to 225 m2. Thin
+    // fog, as the whole map's bank is at most, is as it was)
+    let thickFog = smoothstep(0.3, 0.65, fogHere);
+    wet += (1.0 - wet) * fogHere * dt * mix(0.35, 0.9, thickFog);
     T = mix(T, min(T, Tamb - 3.0), fogHere * min(1.0, dt * 0.3));
-    fire = max(fire - fire * fogHere * dt * 1.2, 0.0);
+    fire = max(fire - fire * fogHere * dt * mix(1.2, 2.5, thickFog), 0.0);
     // bloom: what grew here grows back, the crowns of burnt trees too, and char and soot weather away; the soil is
     // made rich (fuel: grass and flowers), wherever it is not under water or ice
     if (grow > 0.0) {
@@ -13356,13 +13461,13 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 6 { return Look(vec2f(0.20), 1.6, 0.05); }
     case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
-    case 9 { return Look(vec2f(clamp(4.6 - life * 0.65, 1.0, 4.6)), 1.6, 0.11); }
+    case 9 { return Look(vec2f(clamp(5.0 - life * 0.45, 1.0, 5.0)), 1.6, 0.11); }       // (4.6 - 0.65 life until round 2, for lives of 3..6 s)
     case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
     case 12 { return Look(vec2f(0.035), 1.6, 0.008); }
     case 13 { return Look(vec2f(0.11), 2.0, 0.02); }
     case 14 { return Look(vec2f(0.13), 1.6, 0.03); }
     case 15 { return Look(vec2f(0.022, 0.20), 1.4, 0.03); }
-    default { return Look(vec2f(clamp(3.4 - life * 0.7, 0.8, 3.4)), 1.6, 0.10); }
+    default { return Look(vec2f(clamp(4.0 - life * 0.5, 0.8, 4.0)), 1.6, 0.10); }       // (3.4 - 0.7 life until round 2, for lives of 2..4 s)
   }
 }
 `
@@ -13608,15 +13713,21 @@ fn fieldAt(q : vec2f) -> f32 {
         w[6] = (fast + splash * 0.35 + gale * 0.5 * step(0.05, sf.y)) * gate; 
         // smoke from what burns, and a thinner smoke from what is hot enough to smoulder but has not caught
         // (and from what Fire out has just put out: the charred ground under it smokes while it lies there)
-        w[9] = (s.w * 0.12 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07 + snuff * smoothstep(0.03, 0.3, xx.x) * 0.5) * gate;
+        // (round 2: s.w x 0.3, was 0.12: a grass fire's smoke was a few blobs, not a column)
+        w[9] = (s.w * 0.3 + smoothstep(110.0, 250.0, s.y) * step(0.03, s.z) * (1.0 - step(0.02, s.w)) * (1.0 - step(0.01, sf.y)) * 0.07 + snuff * smoothstep(0.03, 0.3, xx.x) * 0.5) * gate;
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
-        w[10] = (boiling * 2.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.3 + flamyAll * step(0.05, iceHere) * 1.5) * gate;
+        // (steam: round 2 doubled it, boiling 2, simmering 0.3 and heat on ice 1.5 until then: a full fire held on a
+        // frozen pond made some 90 puffs, a thin few, where real water boiling under a flame throws up a white plume)
+        w[10] = (boiling * 4.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.6 + flamyAll * step(0.05, iceHere) * 3.0) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
         w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few; w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, textureSampleLevel(tV, sLin, uv, 0.0).z) + step(0.3, xx.z)) * 2.0) * few; w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         w[1] += dusty * 0.5 * (1.0 - onWater) * few;
+        // (the wind power over frozen ground throws up powder, not the place's dust: as a gather does, below. Round 2:
+        // a hard wind on the snow raised tan dust)
+        if (windy > 0.0 && cold > 0.5) { w[2] += windy * 0.5 * (1.0 - onWater) * few; w[1] -= windy * 0.5 * (1.0 - onWater) * few; }
         // (in a gather's reach the sand runs and the air carries dust everywhere at once. A mote lives a few seconds,
         // so a chance of even a tenth a step fills every place there is with dust, and the land it runs over is
         // hidden under one pale sheet: there, a mote of dust or powder is born at most once in some eighty steps,
@@ -13674,8 +13785,11 @@ fn fieldAt(q : vec2f) -> f32 {
           case 7 { hgt = max(mm.z, 0.3) * (0.3 + 0.9 * r5); life = 1.2 + 1.5 * r1; v = vec3f(0.0); }
           // flames: most at the ground, some higher where the fire is fierce (what burns has height); they lean with the wind
           // (mostly at the ground; some higher where it is fierce; and up in the crown where a tree is burning)
-          case 8 { hgt = 0.05 + r5 * 0.5 + step(0.8, r4) * r5 * 1.5 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 1.6 + 2.2 * r5, wnd.y * 0.45); }
-          case 9 { hgt = 1.5 + r5 * 2.0; life = 3.0 + 3.0 * r1; v.y += 2.0; }
+          // (round 2: a third taller and quicker up, 0.05..0.55 m and 1.6..3.8 m/s until then: a grass fire's flames
+          // stand a metre or two, and the low ones lay a flat sheet)
+          case 8 { hgt = 0.08 + r5 * 0.75 + step(0.8, r4) * r5 * 1.8 * clamp(s.w, 0.0, 1.0) + step(0.55, r2) * xx.y * r5 * 8.0; life = 0.4 + 0.5 * r1; v = vec3f(wnd.x * 0.45, 2.1 + 2.5 * r5, wnd.y * 0.45); }
+          // (smoke lives 5..9 s, 3..6 until round 2, so that it climbs into a column that leans with the wind)
+          case 9 { hgt = 1.5 + r5 * 2.0; life = 5.0 + 4.0 * r1; v.y += 2.5; }
           // a petal leaves the flower's head and scatters: every one its own way to begin with, then with the wind
           // (from the head of a giant flower they start as high as it stands; a dandelion's seeds drift for longer)
           case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = ${GIANT_TALL[1]} * (0.85 + 0.3 * r5); } else if (fkind == 2) { head = ${GIANT_TALL[2]} * (0.85 + 0.25 * r5); } else if (fkind == 3) { head = ${GIANT_TALL[3]} * (0.85 + 0.25 * r5); }
@@ -13686,7 +13800,8 @@ fn fieldAt(q : vec2f) -> f32 {
                     else { hgt = 0.1 + r5 * 0.8; life = 2.0 + 2.0 * r1; v = vec3f(wnd.x * 0.2, 0.5 + 0.8 * r5, wnd.y * 0.2); } }
           // a blade of grass torn off by the wind: it flies off low and tumbles
           case 15 { hgt = 0.2 + r5 * 0.8; life = 4.0 + 4.0 * r1; v = vec3f(wnd.x * 0.6, 0.8 + 1.6 * r2, wnd.y * 0.6); }
-          default { hgt = 0.2; life = 2.0 + 2.0 * r1; v.y += 1.5; }
+          // (steam: 4..7 s and 3 m/s up, 2..4 s and 1.5 until round 2: it rose a little and was gone)
+          default { hgt = 0.3 + r5 * 0.6; life = 4.0 + 3.0 * r1; v.y += 3.0; }
         }
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         // (born of a gather or a black hole: already on its way in, a little off the ground, and living long enough to arrive)
@@ -13700,6 +13815,8 @@ fn fieldAt(q : vec2f) -> f32 {
         if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         // (a spark's own number says what made it: under a third a bolt, a third to two thirds bloom, above that a portal)
+        // (smoke's own number: 0.5 and over where the crowns burn, dark; under, a grass fire's white-grey smoke)
+        if (kind == 9) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, xx.y > 0.2 && s.w > 0.5); }
         if (kind == 12) { let pk = r2 * w[12]; own = select(select(0.67 + r6 * 0.32, 0.34 + r6 * 0.3, pk < (sparks + motes) * U.rainAt.z), r6 * 0.32, pk < sparks * U.rainAt.z); }
         pt.life = life; pt.kind = f32(kind) + own;
       }
@@ -13732,7 +13849,7 @@ fn fieldAt(q : vec2f) -> f32 {
     case 6 { drag = 0.6; fall = 0.0; gusty = 0.0; }
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
-    case 9 { drag = 1.5; fall = -1.7; gusty = 0.5; }
+    case 9 { drag = 1.5; fall = -2.6; gusty = 0.5; }          // (-1.7 until round 2: the hot smoke rises faster)
     case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
     case 12 { drag = select(1.2, 0.8, own < 0.33); fall = select(select(-0.3, -1.0, own > 0.66), 1.5, own < 0.33); gusty = 0.6; }
     case 13 { drag = 0.15; fall = 0.0; gusty = 0.0; }
@@ -15044,7 +15161,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   let adt = abs(dt);
   // (heavy cloud, a storm's or one the rain has soaked (cloudseeds.js SOAK), fills in within some seconds: the rain's
   // own mark did, and the soaked seeds took 18 s, too slow to see the water take hold where the owner pours it)
-  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 5.0, smoothstep(1.0, 1.4, t))), t > f);
+  // (3 s; 5 until build 981: the Gather's storm is dark within its first 2.5 s, cloudbodies.js HEAD.dark)
+  var rate = select(1.0 - exp(-adt * heal / (40.0 + 30.0 * U.sky.y)), 1.0 - exp(-adt * heal / mix(18.0, 3.0, smoothstep(1.0, 1.4, t))), t > f);
   // (a power's mark bites within a second or two: the mark sets the target, so it still heals as slowly as it fades)
   rate = max(rate, min(ed.x + ed.y, 1.0) * (1.0 - exp(-adt / 1.5)));
   // (while the powers move clouds about (gpu/cloudbodies.js: the half in CP.cutK[1].w) the body follows the seed map
@@ -15107,9 +15225,16 @@ fn lumpAt(q : vec3f) -> vec2f {
   // or stands as a low puff where there is none.)
   // (the box's cloud is drawn, but casts no shade in the body's light: its shadow on the ground is the box's own (K.y,
   // which the ground's warming and drying read too), so it is not counted twice)
+  // (Over a heap 30 m or more tall the box's cloud stops 15 m over its top: until build 981 it stood up to 120 m over
+  // every column's top. Rain called over the Gather's young thunderhead loads the box with cloud from 350 m up
+  // (wgsl/sim.js, the call band), which showed only over the head's highest columns, so it stood on the peak as a
+  // narrow white spire, lit as thin fair cloud (the coordinator's gh-at11, gh-after1; the investigator "clouds", round
+  // 2). Now the call's cloud shows only inside the head, as part of it, and over open sky the box's cloud stands as
+  // before: up to 120 m over the base.)
   let fL = f;
   let cb = min(1.6 * c.y, 1.5);
-  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + 20.0, top + 120.0, y), 1.0, y < CP.b.y));
+  let hk = smoothstep(30.0, 80.0, m.z);
+  f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + mix(20.0, -10.0, hk), top + mix(120.0, 15.0, hk), y), 1.0, y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
   var murk = clamp(c.z / 6.0, 0.0, 1.0);
@@ -15151,6 +15276,7 @@ fn lumpAt(q : vec3f) -> vec2f {
 // src/gpu/wgsl/clouds.js
 var SHADOW_TEXEL = 90;
 var SHADE_FLOOR = 0.34;
+var STORM_FLOOR = 0.06;
 var EDIT_N = 512;
 var EDIT_TEXEL = 64;
 var EDIT_STAMPS = 12;
@@ -15158,10 +15284,10 @@ var EDIT_FLOATS = 4 + EDIT_STAMPS * 8;
 var CLOUD_RU = (
   /* wgsl */
   `
-struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3>, look : vec4f }
+struct RU { prevViewProj : mat4x4f, prevCU : vec4f, shift : vec4f, size : vec4f, shadow : vec4f, sub : vec4f, slab : vec4f, drA : vec4f, drB : vec4f, drC : vec4f, shd : vec4f, vol : vec4f, vol2 : vec4f, band : vec4f, rain : array<vec4f, 4>, cut : array<vec4f, 2>, cb : array<vec4f, 3>, look : vec4f, hv : vec4f }
 `
 );
-var CLOUD_RU_FLOATS = 108;
+var CLOUD_RU_FLOATS = 112;
 var CLOUD_SAMPLE = (
   /* wgsl */
   `
@@ -15362,10 +15488,27 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let n = hd.w;
   // (moving fast across the picture, the history counts for less)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
-  let dyn = curD.z;
-  let k = clamp(max(max(max(R.shift.z, 1.0 / (n + 1.0)), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
+  // (cloud lit by a bolt: the new march outright, while the flash lights it and the frame after, which the history's
+  // own record of it (hd.z) catches. Until build 981 it took DYN_K of each new one, and the frame's alone: when the
+  // light jumped, the history held in the box of the nine samples round it was a copy of the last frame squared off on
+  // the half-size grid, and taken at a fifth it faded over several frames: big square blocks in the storm cloud the
+  // moment a flash lit it, every 0.8 to 3 s in a storm (the coordinator's gh-at11; the investigator "clouds", round 2:
+  // at the phone's pace they show one frame after a sheet flash, and are gone with the new march taken whole).)
+  // (Only where the light has jumped against what the history held: on a storm's dark belly a bolt's faint light some
+  // hundreds of metres off is a large share of the little light it has, and taking the new march whole there left the
+  // whole storm in the march's raw grain while any bolt lived, dark squares speckled into its white (the rig, round 2:
+  // the Gather's storm 1 s after letting go). The blurred new march against the history as read, before its box: a
+  // few operations a pixel at half size.)
+  // (The history's record of the bolt light (hd.z) fades by at least half each frame, so it catches the frame after
+  // and no more: taken at the history's own share, a twentieth a frame where it had settled, it lingered for a second
+  // after the bolt, and a cloud that thinned in that second came out in the march's squares (the rig, round 2: the
+  // call's cloud 1 s after letting go of the Gather). One max.)
+  let dyn = max(curD.z, hd.z);
+  let lw = dot(wide.rgb, vec3f(0.30, 0.59, 0.11)); let lh = dot(h0.rgb, vec3f(0.30, 0.59, 0.11));
+  let jump = smoothstep(0.15, 0.4, abs(lw - lh) / max(max(lw, lh), 0.03));
+  let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn) * jump), ${DYN_K} * dyn) + min(moved * 0.02, 0.4), ${K_MIN}), 0.0, 1.0);
   o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
-  o.depth = vec4f(mix(hd.xyz, curD.xyz, k), min(n + 1.0, 16.0));
+  o.depth = vec4f(mix(hd.xyz, curD.xyz, vec3f(k, k, max(k, 0.5))), min(n + 1.0, 16.0));
   return o;
 }
 `
@@ -15529,8 +15672,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   // and its belly darker still; the sun's own light where it reaches the skin keeps the sun's colour (the owner on
   // build 950: "make the storm clouds darker like actually storm clouds and give them that hues from the sun"). Until
   // build 950 all of its light was one flat slate (0.36, 0.38, 0.44), its sunny side the same as its depths. The steps
-  // count a cloud heavy only under some depth of cloud from above (bandStep), so a soaked deck's or a storm's sunlit
-  // top is lit as fair cloud is, over a dark body: investigator "storm", round 1.)
+  // count a cloud heavy by its column, heavyCol, its top third less, so a storm's sunlit crown keeps the sun's colour
+  // over a dark body; until build 981 only under some depth of cloud from above, investigator "storm", round 1.)
   // (0.26 on the first try: a storm's flank 3 km off stood near black, smoke more than cloud)
   // (the light deep in it, scattered many times, and the sky's and the land's light on it lose their colour there: in
   // the desert the sand's warm light under a slate tint made the first try of this a muddy brown, not a storm)
@@ -15541,10 +15684,13 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let slate = mix(vec3f(1.0), vec3f(${knob("slate", 0.34)}, ${knob("slate", 0.34)} + 0.03, ${knob("slate", 0.34)} + 0.09), heavyK);
     sunIn = exp(-0.35 * odS);
     sunT = mix(slate, vec3f(1.0), sunIn);
-    ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate;
+    // (the sky's light on a heavy cloud's shaded parts less again, the deeper it lies: a storm's belly takes little of
+    // the sky's light, its crown all of it (round 2: until build 981 the slate alone, and the Gather's storm stood pale))
+    ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate * mix(1.0, 0.6, heavyK * (1.0 - up));
   }
   var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob("belly", 0.7)}, 1.0, exp(-${knob("bellyk", 0.4)} * odK));
-  Lc *= 1.0 - 0.35 * heavyK * (1.0 - up);
+  // (0.35 until build 981)
+  Lc *= 1.0 - ${knob("hbelly", 0.5)} * heavyK * (1.0 - up);
   // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
   // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its radius, how
   // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and lower body, less where the sun reaches,
@@ -15562,22 +15708,35 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     Lc *= mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
+  // (Until build 981: 9 times the light, falling to a third at 220 m, and a strobe of six square jumps of 45 % over
+  // the flash, falling off in a straight line. Against a storm's dark belly, whose own light is a tenth of that, it
+  // was thirty times over: the whole underside overhead white for most of a second (the investigator "clouds", round
+  // 2, at the phone's pace under a storm: 88, 82, 90 before a sheet flash, 213, 213, 220 two frames after it, 238 after
+  // a strike, still pale 20 frames later; the coordinator's sb-under). And each jump of the strobe was a new jump of
+  // the light the history had to follow: the blocks (see CLOUD_RESOLVE). Now 4 times, falling to a third at 160 m,
+  // dying away as the square of what is left of the flash, with a soft flicker of a quarter; and seen in a storm's
+  // belly from under it, less again (the cloud between the channel and the skin): the cloud glows round the bolt, it
+  // is not whited out. The bolt's own stroke (streaks.js) carries the flash.)
   if (R.slab.w > 0.5) {
     var Lb = vec3f(0.0);
     for (var i = 0; i < 4; i++) {
       let bo = F.bolts[i];
       if (bo.w <= 0.0 || bo.w >= 1.0) { continue; }
-      let flick = (1.0 - bo.w) * (0.55 + 0.45 * step(0.5, fract(bo.w * 6.0 + 0.2)));
+      let fl = 1.0 - bo.w;
+      let flick = fl * fl * (0.75 + 0.25 * sin(bo.w * 40.0));
       let dxz = distance(p.xz, bo.xz);
       // (full from just under the layer's base: it grew over the 300 m above the strike while the base stood that
       // high; with the base 100 m up (70 until build 950) a storm's belly, 65 to 180 m over the strike, would get little of the flash)
-      Lb += vec3f(0.75, 0.80, 1.0) * 9.0 * flick * exp(-dxz / 220.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
+      Lb += vec3f(0.75, 0.80, 1.0) * ${knob("boltgain", 4)} * flick * exp(-dxz / 160.0) * smoothstep(bo.y, max(R.vol2.z - 40.0, bo.y + 30.0), p.y) * exp(-max(p.y - bo.y - 900.0, 0.0) / 500.0);
     }
+    Lb *= mix(1.0, 0.45, heavyK * (1.0 - up));
     Lc += Lb;
     (*r).dyn += (*r).T * (1.0 - exp(-sig * ds)) * clamp(lum3(Lb) / max(lum3(Lc), 1e-4), 0.0, 1.0) * sigC / sig;
   }
   let Ls = (sunL * 0.35 * e2 * (0.3 + 0.7 * (*r).smokePh) + amb * 0.5) * vec3f(0.46, 0.42, 0.38);     // smoke: dark, brownish
-  let Lr = amb * 0.75 + sunL * 0.04;      // rain: grey curtains
+  // rain: grey curtains (lit as under the cloud that rains them: until build 981 as open to the sky, amb * 0.75, and
+  // under a storm they were pale veils, not the grey of rain)
+  let Lr = amb * 0.6 + sunL * 0.04 * up;
   let Lin = (Lc * sigC + Ls * sigS + Lr * sigR) / sig;
   let tf = t / 50000.0;
   let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
@@ -15621,6 +15780,52 @@ var<private> skinLit : f32 = 1.0;
 var<private> pLit : f32 = 1.0;
 // (how heavy the cloud being lit is, 0..1: set by the steps for the one sample they shade)
 var<private> heavyK : f32 = 0.0;
+// (and how heavy the skin the band last found is: what is left of the ray inside it takes the same)
+var<private> pHv : f32 = 0.0;
+// How heavy a skin is, from its column in the seed map (x: the water the weather or a power asks for there; a fair
+// heap holds 1 at most, a storm's, a soaked or charged cloud's or the Gather's thunderhead's up to 2: cloudseeds.js),
+// and how high up its column the spot stands. Until build 981 a cloud counted heavy only where the volume held it
+// heavy under some depth of cloud from above; but a heap in the volume is a height field (a dome over a flat base), so
+// every flank the eye sees is a top with next to nothing over it, and the Gather's storm (dark, raining, striking:
+// k 1.00) stood WHITE (the coordinator's gh-at3, gh-at11; the owner on build 950, "the clouds I gather should first
+// make a storm cloud"): the investigator "clouds", round 2, held a heap at water 2 and drew it with its slate at 0.34
+// and at 0.02, and only 1315 pixels of it changed. Now the whole of a heavy column is heavy, its flanks too, its top
+// third less (to 0.55 at its crown: the sun's own colour on a storm's crown). Its lower part, to some 0.6 of the height
+// its heap reaches over that spot, is shaded as under a deep body whatever stands over the skin: a storm's dark belly
+// and base, its sunlit flanks still taking the sun's own light (sunS), its shaded ones slate. (That height is the seed
+// map's top there, a dome's: a flank's skin stands near its own top and takes the crown's lighter slate, and the deep
+// shade falls on the flat base and the belly over it.) x: how heavy, y: how much of a deep body's shade from above
+// (0..1).
+// (The seed map's texels are 84 m: at a heap's rim, where the eye meets its skin, one filtered read is half way
+// between its core and the clear air round it, about 1 for a storm's as for a fair heap's middle. So the most of the
+// four texels round the skin is taken (one gather, the cost of one read), each counted in full while it carries a
+// quarter of the filter's weight and fading to none where the filter leaves it: a heavy column reaches some 60 m past
+// its texels, and its edge is as smooth as a filtered read's, not the 84 m squares a plain most of four would draw.)
+// (The two reads are kept for the next 120 m of the ray (hcT, hcC): its skin and the thin cloud round it, the
+// fringe under a storm's base too, take the same column, and the fringe is as dark as the base beside it: until
+// build 981 the thin cloud under a heavy base was shaded as fair, lighter squares of the march in a dark belly. A few
+// pairs of reads a ray, where it meets cloud.)
+var<private> hcT : f32 = -1e9;
+var<private> hcC : vec3f = vec3f(0.0);      // (the column's heaviness, its base (window y) and its height there, m)
+fn heavyCol(p : vec3f, t : f32) -> vec2f {
+  // (none near the window (R.hv.x, engine.js): no column is heavy, and the two reads are skipped. In fair weather, most
+  // of the time, they were two reads more for most of the steps that meet cloud at the phone's 8, for nothing: the
+  // seed map's water is over 1 only where a seed or a body is, so none over 1.08 near the window leaves every column
+  // fair (review, round 2))
+  if (R.hv.x < 0.5) { return vec2f(0.0); }
+  if (abs(t - hcT) > 120.0) {
+    hcT = t;
+    let uv = (p.xz + R.vol2.xy) / SPM;
+    let m = textureSampleLevel(tM, sRep, uv, 0.0);
+    let gq = textureGather(0, tM, sRep, uv);
+    let fw = fract(uv * ${SEEDMAP_N}.0 - 0.5);
+    let gw = min(vec4f((1.0 - fw.x) * fw.y, fw.x * fw.y, fw.x * (1.0 - fw.y), (1.0 - fw.x) * (1.0 - fw.y)) * 4.0, vec4f(1.0)) * gq;
+    hcC = vec3f(smoothstep(1.1, 1.5, max(max(gw.x, gw.y), max(gw.z, gw.w))), R.vol2.z + m.y, max(m.z, 60.0));
+  }
+  if (hcC.x <= 0.0) { return vec2f(0.0); }
+  let hn = (p.y - hcC.y) / hcC.z;
+  return hcC.x * vec2f(mix(1.0, 0.55, smoothstep(0.65, 1.0, hn)), 1.0 - smoothstep(0.12, 0.6, hn));
+}
 // The carved field at a spot, from a read of the volume: the cell's share that is cloud, less what the noise (n) eats
 // of its rim: much at the tops and sides, nothing deep inside or along the base; round the eye more (nearEye), so that
 // flying through one passes lumps and gaps. Faded out with the distance t: far off, carved by a few far-apart
@@ -15667,14 +15872,16 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
-  // dark grey through, its base near black; but only under some depth of cloud from above: its top skin, seen from
-  // above or from afar, is lit as fair cloud is, the sun's colour on it (until build 950 a soaked deck's top was as
-  // dark slate as its base))
-  let heavy = smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, v.a * OD_MAX);
+  // dark grey through, its base near black. Here as the volume holds it, under some depth of cloud from above: for
+  // the thin cloud and the samples past a skin. A skin takes its column's (heavyCol), whose crown keeps the sun's
+  // colour (until build 950 a soaked deck's top was as dark slate as its base))
+  // (smoothstep(1.05, 1.8, f) * smoothstep(0.4, 2.5, depth from above) until build 981, for the skin too)
+  let heavy = smoothstep(1.05, 1.6, f) * smoothstep(0.15, 1.2, v.a * OD_MAX);
   // (and toward the sun only a little deeper: 4 until build 950, which left even its sunlit flank a twentieth of the
   // sun, charcoal on the sun's side too; at 2 that flank takes the sun's own colour over its dark depths, "give them
   // that hues from the sun")
   var odS = v.b * OD_MAX + 2.0 * heavy; var odK = v.a * OD_MAX + 6.0 * heavy;
+  var hv = heavy;
   var d = 0.0; var cs = 0.0; var g = 0.0; var n = 0.5;
   let nearEye = eyeIn * (1.0 - smoothstep(150.0, 600.0, t));
   // (the Sword's cuts: a clean slit along each, while it lives)
@@ -15697,7 +15904,10 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // (the outline's softness by the distance, as the carve (ds / 1600 until build 950, a step being about half the
     // distance at the phone's 8); and a little softer where the noise carves, so a dent fades over some metres, not at
     // a march pixel's hard edge)
-    let wd = clamp(t / 3200.0, 0.0, 0.22) + ${knob("soft", 0.06)} * cs;
+    // (at most 0.16 from 512 m on; 0.22 until build 981, reached at 704 m: past it outlines spread over 9 to 25 picture
+    // points at 800 m, a fuzzy fringe round every far heap (the investigator "clouds", round 2). Nearer, as it was: a
+    // sharper near outline, tried on the rig, opened brown holes along a heap's base seen from 50 m.)
+    let wd = clamp(t / 3200.0, 0.0, ${knob("softmax", 0.16)}) + ${knob("soft", 0.06)} * cs;
     // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
     d = smoothstep(${knob("edge0", 0.28)} - wd, ${knob("edge1", 0.42)} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
@@ -15707,12 +15917,13 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let sigC = min(d * R.vol.w * near * nearThin(t), mix(1.0, (0.0025 + 0.06 * smoothstep(250.0, 900.0, t)) / max(1.0 - clamp(R.slab.y, 0.0, 1.0), 0.02), eyeIn));
   let sigS = murk * murk * 0.03 * near;
   var tS = t; var dsS = ds;
-  let rawOd = vec2f(odS, odK);
+  // (the depths as the volume stores them, without the heavy cloud's own: a skin works its heaviness out afresh)
+  let rawOd = vec2f(v.b * OD_MAX, v.a * OD_MAX);
   if (g >= SKIN && sigC * ds > 1.2) {
     // a solid body: lit at its skin (see SKIN)
     if (pG >= SKIN && pT >= 0.0) {
       // (the sample before was inside it already: what is left of the ray takes the same skin's light)
-      tS = pT; odS = pOd.x; odK = pOd.y; skinLit = pLit;
+      tS = pT; odS = pOd.x; odK = pOd.y; skinLit = pLit; hv = pHv;
     } else if ((*r).T > 0.08) {
       var tA = pT; var gA = pG; var odA = pOd; var fA = pF; var known = pT >= 0.0;
       if (!known) { tA = tStart; gA = 0.0; }
@@ -15722,8 +15933,8 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
         let tm = 0.5 * (tA + tB);
         let pm = (*r).o + (*r).d * tm;
         let vm = volAt(pm);
-        let fm = vm.r * 2.0; let hm = smoothstep(1.05, 1.8, fm) * smoothstep(0.4, 2.5, vm.a * OD_MAX);
-        let om = vec2f(vm.b * OD_MAX + 2.0 * hm, vm.a * OD_MAX + 6.0 * hm);
+        let fm = vm.r * 2.0;
+        let om = vec2f(vm.b * OD_MAX, vm.a * OD_MAX);
         var gm = carved(fm, om.y, n, tm, nearEye).x;
         if (cut) { gm *= lanes(pm.xz); }
         if (gm >= SKIN) { tB = tm; gB = gm; odB = om; fB = fm; } else { tA = tm; gA = gm; odA = om; fA = fm; known = true; }
@@ -15737,12 +15948,19 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       let fK = min(mix(select(fB, fA, known), fB, sk), 1.0);
       let sL = R.vol.w * ${LIGHT_THIN};
       odS = max(od.x - 0.45 * sL * 72.0 * fK, 0.0); odK = max(od.y - 0.5 * sL * 34.0 * fK, 0.0);
+      // (heavy: by its column, see heavyCol; deeper toward the sun and from above by as much as the skin already lies
+      // in it, so a face turned to the sun keeps the sun's light and one open to the sky stays a little open. Until
+      // build 981 the +2 and +6 were added whatever the depth, at the step's sample, before the bisection)
+      let hk = heavyCol((*r).o + (*r).d * tS, tS);
+      hv = max(hk.x, heavy);
+      odS += 2.0 * hv * smoothstep(0.5, 3.0, odS);
+      odK = max(odK + 6.0 * hv * smoothstep(0.3, 2.5, odK), OD_MAX * hk.y);
       // (the fine lumps of the surface are drawn on after the steps: here the skin takes their mean light and depth)
       if (skinF < 0.0) { skinP = (*r).o + (*r).d * tS; skinF = tS * (*r).pix; }
       skinLit = 0.89;
       odS += 0.72; odK += 0.28;
     }
-    pT = tS; pG = SKIN; pOd = vec2f(odS, odK); pLit = skinLit;
+    pT = tS; pG = SKIN; pOd = vec2f(odS, odK); pLit = skinLit; pHv = hv;
     dsS = max(ds, 60.0);
     skinOn = 1.0;
   } else {
@@ -15753,12 +15971,18 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // outline of a heap seen against the sky)
     let thin = max(0.8 * eyeIn * (1.0 - smoothstep(250.0, 900.0, t)), 0.6 * (1.0 - smoothstep(0.15, 0.6, d)));
     odS *= 1.0 - thin; odK *= 1.0 - thin;
+    // (thin cloud of a heavy column: as heavy as its skin, its wisps less so)
+    if (f >= 0.01) {
+      let hk = heavyCol(p, t);
+      hv = max(heavy, hk.x * (1.0 - thin));
+      odK = max(odK, OD_MAX * hk.y * (1.0 - thin));
+    }
   }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
   skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
-  heavyK = heavy;
+  heavyK = hv;
   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
   skinLit = 1.0; skinOn = 0.0; heavyK = 0.0;
 }
@@ -15772,14 +15996,19 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
-  let heavy = smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z);      // (a storm's: dark, as near, its top lit)
+  // (a storm's: dark, as near, by the same rules as heavyCol: heavy up its column, its top third less; its lower part
+  // shaded as under a deep body. smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z) until build 981: a far heavy
+  // heap's upper half fair)
+  let hc = smoothstep(1.1, 1.5, c.x);
+  let heavy = hc * mix(1.0, 0.55, smoothstep(0.65, 1.0, c.w));
+  let hLow = hc * (1.0 - smoothstep(0.12, 0.6, c.w));
   // (a far heap is seen from its side: the same side light as a near flank gets, on the whole)
   skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
   // (and its light is its skin's, as near: looking away from the sun one sees the lit sides, toward it the shaded
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
   heavyK = heavy;
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, min(c.z, 3.5) + 6.0 * heavy);
+  shade(r, p, t, ds, d * R.vol.w * k, 0.0, min(c.y, face) + 2.0 * heavy, max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
   heavyK = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -15941,7 +16170,8 @@ fn rainShafts(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, maxd : f32) {
     let rk = rs.w * (1.0 - smoothstep(0.35, 0.8, dc / max(rs.z, 1.0)));
     let sigR = rk * (0.25 + 0.75 * smoothstep(0.35, 0.7, n.r)) * 0.0014;
     skyOpen = 0.0;
-    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, 0.0, 0.0);
+    // (under its cloud: as deep from above as the storm is hard; 0, 0 until build 981, the open sky's light)
+    shadeR(r, p, t, t1 - t0, 0.0, 0.0, sigR, OD_MAX * 0.5, OD_MAX * rs.w);
   }
 }
 // Under the band: the murk (smoke, steam, fog) in the volume, 4 steps.
@@ -16022,7 +16252,7 @@ const MAXD = 46000.0;
       if (rd.y < 0.0 && ro.y < F.sky[3].z - 10.0) { nB = min(nB, max(N / 3, 4)); }
       let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
       var prev = t0;
-      pT = -1.0;
+      pT = -1.0; hcT = -1e9;
       for (var i = 0; i < nB; i++) {
         let xf = (f32(i) + 1.0) / f32(nB);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
@@ -16112,13 +16342,23 @@ struct ShOut { @location(2) shade : vec4f }
   let k = boxFar(xz);
   var od = 0.0;
   if (k < 1.0) { od = volAt(p).b * OD_MAX * (1.0 - k); }
+  // (the column some way toward the sun, where the sun's ray from the floor goes through the clouds)
+  let sd0 = F.sunDir.xyz;
+  let q = p + sd0 * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd0.y, 0.12));
   if (k > 0.0) {
-    // (the far columns: the sun's ray from the floor meets the column some way toward the sun; read there)
-    let sd = F.sunDir.xyz;
-    let q = p + sd * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd.y, 0.12));
+    // (the far columns: read there)
     od += farAt(vec3f(q.x, R.vol2.z + 30.0, q.z)).y * k;
   }
+  // (how heavy the cloud the sun's ray goes through is: a storm's, a soaked or charged cloud's, the Gather's
+  // thunderhead (the seed map's water over 1, see heavyCol in the march), or a thunderhead of the Storm power (its
+  // six reads' sum, below): under it the land is in a storm's gloom, not a fair heap's shade)
+  var heavySh = smoothstep(1.05, 1.4, textureSampleLevel(tM, sRep, (q.xz + R.vol2.xy) / SPM, 0.0).x);
   // the storms' thunderclouds (CB): the sun's ray up from the floor through each, read at six heights
+  // (closer together low down, where the ray is still under the tower: (j + 0.5) / 6 squared of its height, each read
+  // counted for the height it stands for. Until build 981 they were even, the first 9 % up the tower: with the desert's
+  // low sun (23 degrees) the ray is 1.1 km on toward the sun by then, so all of the land under the tower's sunward
+  // half stood in sunshine under the storm, a bright band between the shaded land at the eye's feet and the storm's
+  // far side (the rig, under the Storm power's tower, round 2). The same six reads.)
   {
     let sd = F.sunDir.xyz; let sy = max(sd.y, 0.12);
     let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0));
@@ -16129,17 +16369,24 @@ struct ShOut { @location(2) shade : vec4f }
       let Rt = cbRadius(st.z, st.w);
       var sum = 0.0;
       for (var j = 0; j < 6; j++) {
-        let hn = (f32(j) + 0.5) / 6.0 * 1.05;
+        let u = (f32(j) + 0.5) / 6.0;
+        let hn = u * u * 1.05;
         let q = p + sd * ((R.vol2.z + hn * st.w - hp) / sy);
-        sum += cbCloud(cbInside(q.xz - st.xy, hn, st.w, Rt, wd), 0.0) * cbWater(hn);
+        sum += cbCloud(cbInside(q.xz - st.xy, hn, st.w, Rt, wd), 0.0) * cbWater(hn) * (2.0 * u);
       }
       od += sum * st.w * (1.05 / 6.0) / sy * sL;
+      heavySh = max(heavySh, smoothstep(0.3, 1.2, sum * 0.5));
     }
   }
   // (a cloud lets a share of the light through, scattered: under a sky that is mostly cloud the land in shade keeps a
   // soft light with a direction to it, and the patches of sun move over it; black shade made the whole land flat grey)
   // (the stored depth is the light's own, thinner than the cloud looks: see LIGHT_THIN)
-  let T = mix(${SHADE_FLOOR}, 1.0, exp(-1.4 * od));
+  // (under heavy cloud the floor is a storm's, STORM_FLOOR: until build 981 every cloud, the darkest storm's too, left
+  // the land SHADE_FLOOR of the sun, and the ground took a quarter more on top of that (painted.js), so under a storm
+  // the land stood half in sunshine (the investigator "clouds", round 2: the ground beside the figure under a storm
+  // 186, 152, 116, as in the open; a real storm leaves the land a few hundredths of the sun). A fair heap's shade is
+  // as it was.)
+  let T = mix(mix(${SHADE_FLOOR}, ${STORM_FLOOR}, heavySh), 1.0, exp(-1.4 * od));
   o.shade = vec4f(T, T, T, 1.0);
   return o;
 }
@@ -16261,8 +16508,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
     wc += vec3f(0.9) * smoothstep(1.5, 5.0, speed) * 0.35;           // fast water shows white
     col = mix(col, wc, smoothstep(0.002, 0.03, depth));
   }
-  // fire glows
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0);
+  // fire glows (orange-red, as wgsl/painted.js: (4.0, 1.3, 0.25) until round 2, a flat yellow-white sheet)
+  col += vec3f(2.8, 0.7, 0.1) * clamp(S.w, 0.0, 2.0) * 0.9;
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;   // hot ground
   col += vec3f(2.6, 2.0, 1.1) * smoothstep(2500.0, 9000.0, S.y);         // white-hot ground (the fire power held at full: sim.js, the heat's ceiling)
 
@@ -19608,7 +19855,21 @@ fn grassPatch(p : vec2f) -> vec3f {
   let sunC = F.sunColor.rgb * F.sunColor.a;
   // the land's own shadow, the clouds', and the player's
   var lit = 1.0 - smoothstep(0.08, 1.5, Sh.y);
-  lit *= 0.25 + 0.75 * skyMap.y;
+  // (under a storm the cloud's shadow goes below a fair heap's (STORM_FLOOR in wgsl/clouds.js): the land's own floor of
+  // a quarter of the sun goes with it, so a storm's land is in its gloom, not half in sunshine. Until build 981 the
+  // quarter always stood: under the darkest storm the land kept half the sun. A fair heap's shade, at 0.34 or more,
+  // is as it was.) (Only where the cloud layer's own shadow (layerShade, common.js) is a storm's, under a fair heap's
+  // 0.34, where rain falls (the sky map's rain, skyMap.x), or while the eye stands in a storm's gloom (F.skyTop.w,
+  // engine.js _stormGloom): the sky map's sunlight is dimmed by smoke and steam too, and read alone, a fair heap's
+  // shade over a fire's smoke went half way to a storm's gloom, the land near black and lit grey-blue. Under a storm,
+  // and under any rain called down, the call halves the sky map's sunlight (sim.js, the K map): a storm's own dark
+  // where its cloud's shadow, cast along a low sun, misses the land under it. On the rig's views under the Storm
+  // power's storm the land in front of the figure is 103, 75, 55 (storm-bolt) and 158, 124, 89 (flash2, where the
+  // shadow misses it) by this rule, and 103, 75, 55 and 154, 119, 86 with the sky map's sunlight read everywhere;
+  // build 981: 200, 166, 132 and 189, 159, 130 (review, round 2).)
+  let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
+  let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
+  lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
   let farL4 = farLightAt(xz);
@@ -19638,8 +19899,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   }
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y);
-  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y);
+  // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
+  // land round about, in the same gloom, throws little back)
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom);
+  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
   var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x);
@@ -19819,8 +20082,11 @@ fn grassPatch(p : vec2f) -> vec3f {
     col = mix(col, wc, wAmt * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too
-  // (the glow of the fire on the ground flickers)
-  col += vec3f(4.0, 1.3, 0.25) * clamp(S.w, 0.0, 2.0) * (0.72 + 0.5 * nNear.r * (0.6 + 0.4 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3)));
+  // (the glow of the fire on the ground flickers. Round 2: burning ground glows orange-red in patches, as embers and
+  // burning stems do, and the flames over it are the bright yellow part. Until then it was (4.0, 1.3, 0.25) x 0.72..1.22,
+  // which the picture's tone curve turned into one flat yellow-white sheet over the whole of a grass fire)
+  let ember = 0.45 + 0.9 * smoothstep(0.3, 0.75, nNear.r);
+  col += vec3f(2.8, 0.7, 0.1) * clamp(S.w, 0.0, 2.0) * ember * (0.75 + 0.25 * sin(F.cam.w * 13.0 + xz.x * 1.7 + xz.y * 1.3));
   col += vec3f(1.2, 0.25, 0.05) * smoothstep(250.0, 900.0, S.y) * 0.6;
   // a bolt lights the ground round where it strikes, blue-white, for its moment
   // (the giant's as much more as it is bigger, and further; nothing yet while a volley bolt's leader is coming down;
@@ -22759,43 +23025,84 @@ ${FRAME}
 ${SKY}
 @group(1) @binding(0) var tNoise : texture_2d<f32>;
 @group(1) @binding(1) var sTri : sampler;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32 }
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32, @location(4) tall : vec3f }
 const LEVELS = 13u;
+// A TORNADO (round 2): a whirl of 40 m/s and more is not a dust devil but a funnel hanging from the cloud. The owner's
+// Tornado was a short faint tan strip that stopped at about a hundred metres, under clouds 120 to 250 m up, and was tan
+// on the snow. Now, where a cloud hangs over it (main.js whirlRoof, from the review), its column reaches the cloud base
+// (F.sky[3].z, the base near the eye; at most 700 m up), as a real funnel hangs from the base of its cloud, widening
+// into it; a debris cloud skirts its foot (the levels are packed toward the ground so that the skirt is drawn); the
+// upper part takes the grey of the condensation funnel; and
+// it is coloured by what it stands on (main.js whirlGround): tan over sand, white over snow, brown-grey over earth.
+// A slower whirl (a dust devil, a light whirl) is drawn as it was. Same 13 levels: the cost is the pixels it covers.
+fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
   let d = F.whirls[ii];                       // x, z, radius, speed of its air
   var o : VOut;
   if (d.w <= 0.0) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   let str = clamp(d.w / 30.0, 0.0, 1.5);
   let R = min(d.z, 400.0);
-  let t = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
-  let height = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
-  // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward
-  let width = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
+  // (what it stands on, the whole part; and a quarter of how much cloud hangs over it, the fraction: engine.js packs
+  // main.js whirlRoof in at upload)
+  let on = floor(F.whirlOn[ii] + 0.001);
+  let roof = clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0);
+  // (a fire whirl keeps its own look: its flames climb it, see the fragment stage)
+  let tw = twister(d.w) * (1.0 - step(1.5, on) * step(on, 2.5));
+  let k = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
+  // (a tornado's levels are packed toward the ground: its skirt and foot are drawn, its long upper column needs few)
+  let t = mix(k, pow(k, 1.6), tw);
+  let devilH = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
+  let toCloud = select(0.0, F.sky[3].z - F.whirlY[ii] + 15.0, F.sky[3].z > 0.0);
+  // (only where there is cloud over it to hang from, the roof. Round 2's review: under a clear sky the funnel flared out
+  // flat-topped into the blue at the clouds' height; there it is drawn to a dust devil's height and thins away over its
+  // upper half, as before. The clouds' shadow map was tried first and would not do: it tells whether the sun's ray is
+  // shaded, which a cloud off toward the sun does as well, and over the desert's broken cumulus it said "cloud" for a
+  // whirl under open sky)
+  let hang = tw * roof;
+  let height = mix(devilH, clamp(toCloud, devilH, 700.0), hang);
+  // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward; a tornado's
+  // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
+  let rope = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
+  let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * roof * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
+  let width = mix(rope, funnelW, tw);
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
   let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
   let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
   o.pos = toClip(world);
-  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = F.whirlOn[ii];
+  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = on; o.tall = vec3f(tw, height, hang);
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let time = F.cam.w;
+  let tw = v.tall.x;
   // a turning column seen from the side: what is on its near face slides across, quickest in the middle
+  // (along its height the pattern keeps about the size it had on a dust devil's: a tall funnel is not one long smear)
   let ang = asin(clamp(v.uv.x, -0.999, 0.999)) / 3.1416;
-  let n1 = textureSample(tNoise, sTri, vec2f(ang * 0.8 + time * 0.30, v.uv.y * 1.3 - time * 0.16)).r;
-  let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, v.uv.y * 2.9 - time * 0.30)).g;
+  let vy = v.uv.y * mix(1.0, max(v.tall.y / 110.0, 1.0), tw);
+  let n1 = textureSample(tNoise, sTri, vec2f(ang * 0.8 + time * 0.30, vy * 1.3 - time * 0.16)).r;
+  let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, vy * 2.9 - time * 0.30)).g;
   let body = 1.0 - v.uv.x * v.uv.x;
   var a = body * (0.20 + 1.9 * n1 * n2);
-  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(0.5, 1.0, v.uv.y));
-  a = clamp(a * v.str * 0.8, 0.0, 0.6);
+  // (a dust devil thins away over its upper half; a tornado hanging from a cloud only where it meets the cloud, and
+  // a tornado's skirt is thinner)
+  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));
+  a *= 1.0 - 0.4 * tw * (1.0 - smoothstep(0.03, 0.12, v.uv.y));
+  a = clamp(a * v.str * 0.8, 0.0, mix(0.6, 0.8, tw));
   let toEye = F.cam.xyz - v.world; let dist = length(toEye);
   let sunC = F.sunColor.rgb * F.sunColor.a;
-  // dust over dry ground, white spray over water, and over fire the column itself glows
+  // dust over dry ground, white spray over water, powder over snow, brown-grey earth, and over fire the column glows
   let light = sunC * (0.35 + 0.35 * n1) + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25;
-  var col = mix(vec3f(0.78, 0.54, 0.32), vec3f(0.80, 0.86, 0.92), clamp(v.on, 0.0, 1.0)) * light;
-  col = mix(col, vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7), clamp(v.on - 1.0, 0.0, 1.0));
+  let kind = i32(v.on + 0.5);
+  var stuff = vec3f(0.78, 0.54, 0.32);
+  if (kind == 1) { stuff = vec3f(0.80, 0.86, 0.92); }
+  else if (kind == 3) { stuff = vec3f(0.90, 0.93, 0.98); }
+  else if (kind == 4) { stuff = vec3f(0.46, 0.40, 0.33); }
+  // (a tornado's upper part is the cloud's own water: the grey of a condensation funnel)
+  stuff = mix(stuff, vec3f(0.60, 0.62, 0.66), v.tall.z * smoothstep(0.35, 0.85, v.uv.y));
+  var col = stuff * light;
+  if (kind == 2) { col = vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7); }
   col = airBetween(col, v.world, toEye / dist, dist);
   return vec4f(col * a, a);
 }
@@ -29339,11 +29646,18 @@ ${PART_CARD}
     case 5 { col = vec4f(1.6, 0.34, 0.03, 0.0); lit = 0.0; }
     case 6 { col = vec4f(0.85, 0.88, 0.92, 0.30); }
     case 7 { col = vec4f(0.30, 0.52, 0.66, 0.75); shape = 3.0; }
-    // a flame is a plain small glow: yellow-white when new, orange, then red as it dies (many together make the fire)
+    // a flame is a plain small glow: yellow when new, orange, then red as it dies (many together make the fire)
+    // (round 2: yellow-white (2.0, 1.0, 0.22) new and 0.16 of it until then: a crowd of them added up to one flat
+    // yellow-white sheet over a grass fire. Now orange-yellow new and 0.13 of it, so that the crowd reads orange with
+    // a yellow heart where it is thickest)
     case 8 { let age = clamp(pt.life / 0.8, 0.0, 1.0);
-             col = vec4f(mix(mix(vec3f(1.05, 0.10, 0.008), vec3f(1.9, 0.55, 0.045), smoothstep(0.1, 0.45, age)), vec3f(2.0, 1.0, 0.22), smoothstep(0.55, 0.98, age)) * 0.16, 0.0); lit = 0.0;
+             col = vec4f(mix(mix(vec3f(0.95, 0.10, 0.008), vec3f(1.7, 0.45, 0.04), smoothstep(0.1, 0.45, age)), vec3f(1.95, 0.78, 0.15), smoothstep(0.55, 0.98, age)) * 0.13, 0.0); lit = 0.0;
              fade = smoothstep(0.0, 0.15, pt.life); }
-    case 9 { col = vec4f(0.05, 0.05, 0.055, 0.30); }
+    // smoke: a grass or brush fire's is white to grey (it is mostly steam and fine ash); only a crown fire's, where whole
+    // trees burn, is dark (its own number, 0.5 and over; sim.js PARTICLES). (Near black for every fire until round 2:
+    // (0.05, 0.05, 0.055) read as black blobs over a grass fire.)
+    case 9 { col = select(vec4f(0.56, 0.56, 0.55, 0.42), vec4f(0.17, 0.16, 0.16, 0.45), own >= 0.5);
+             col = vec4f(col.rgb * (0.9 + 0.2 * fract(own * 7.7)), col.a); }
     // a petal: one of the place's three flower colours (its own number says which), a little lighter or darker each
     case 11 { shape = 5.0; let ci = i32(floor(own * 6.0)); let r = fract(own * 6.0);
               var pc = F.flora[min(ci, 2)].rgb;
@@ -29374,6 +29688,9 @@ ${PART_CARD}
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
+  // (blown sand far off is a haze of grains, as falling snow is, below: round 2, the sand round the Tornado's foot read
+  // as large flakes; to a half by 60 m, glass grit as it was)
+  if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w)); }
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
@@ -29389,7 +29706,7 @@ ${PART_CARD}
     let sp = length(pt.vel);
     if (sp > 1.5) {
       up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
-      size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.035);
+      size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles (with time and its own number: the same at every corner)
@@ -29399,6 +29716,10 @@ ${PART_CARD}
   }
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
+  // (in a cloud's shadow the sun's share of a lit one's light is gone, and in a storm's gloom most of the sky's too, as
+  // for the plants and the figure (airBetween): until round 2 a storm's gusts blew sand that stood out as sunlit specks
+  // on the storm-dark ground. One read of the shadow map, once per lit particle, in this pass.)
+  if (lit > 0.5) { let cs = cloudShadowQuick(pt.pos); light *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, cs)), 1.0, cs); }
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
   var shown = vec4f(col.rgb * light, col.a);
   // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
@@ -31704,6 +32025,14 @@ var editBound = (b, keep, lose, add3) => {
   return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
 };
 var MAX_CANVAS_PIXELS = 3e6;
+var GLOOM_TOP = [0.36, 0.4, 0.5];
+var GLOOM_MID = [0.4, 0.43, 0.52];
+var GLOOM_LOW = [0.5, 0.53, 0.6];
+var lumOf = (u, o) => 0.2126 * u[o] + 0.7152 * u[o + 1] + 0.0722 * u[o + 2];
+var toGloom = (u, o, G5, k) => {
+  const l = lumOf(u, o);
+  for (let c = 0; c < 3; c++) u[o + c] += (l * G5[c] - u[o + c]) * k;
+};
 var SEAM_EPS = 0.05;
 var seamW = (M, s) => M[3] * s[12] + M[7] * s[13] + M[11] * s[14] + M[15];
 function seamUV(M, s, o) {
@@ -32076,6 +32405,8 @@ var Engine = class {
     this._prevCam = [0, 0, 0];
     this.cloudDrift = [0, 0];
     this._driftV = [0, 0];
+    this.gloom = 0;
+    this._heavyT = -1e9;
     const fig = buildFigure();
     this.figVB = device.createBuffer({ label: "figure", size: fig.vertices.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figVB, 0, fig.vertices);
@@ -32341,7 +32672,8 @@ var Engine = class {
     if (scene2.whirls) {
       u.set(scene2.whirls, 100);
       u.set(scene2.whirlY, 124);
-      u.set(scene2.whirlOn, 128);
+      const on = scene2.whirlOn, rf = scene2.whirlRoof;
+      for (let i = 0; i < 4; i++) u[128 + i] = on[i] + (rf ? 0.25 * Math.min(1, Math.max(0, rf[i] || 0)) : 0);
     }
     if (scene2.reticle) u.set(scene2.reticle, 116);
     const lf = sky.leaf || [0.8, 0.4, 0.08, 1];
@@ -32824,6 +33156,7 @@ var Engine = class {
     u[387] = (hhv - 0.5) / H;
     this._skyPowers(scene2.world);
     this._cloudBody(scene2, cl, wsky, wx, wz);
+    this._stormGloom(u, scene2, wx, wz);
     const base = this.cloudBand[0] + CLOUD_DIP, sd = sky.sunDir, k = Math.max(base - CLOUD_DIP - cam.y, 0) / Math.max(sd[1], 0.12);
     const half = SHADOW_N * SHADOW_TEXEL / 2;
     const ox = Math.floor((cam.x + wx + sd[0] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL, oz = Math.floor((cam.z + wz + sd[2] * k - half) / SHADOW_TEXEL) * SHADOW_TEXEL;
@@ -32932,6 +33265,9 @@ var Engine = class {
     r[105] = gn[1] - wz;
     r[106] = gn[2];
     r[107] = gn[3];
+    if (this.cloudSeeds && this.cloudSeeds.heavyNear > 1.08) this._heavyT = this.time;
+    r[108] = this.time - this._heavyT < 3 ? 1 : 0;
+    r[109] = r[110] = r[111] = 0;
     const cuts = this.cloudCuts;
     for (let k2 = 0; k2 < 2; k2++) {
       const o = k2 * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -32954,6 +33290,41 @@ var Engine = class {
     this._prevCam[1] = cam.y;
     this._prevCam[2] = cam.z;
     this.cloudPrev = true;
+  }
+  // How deep in a storm's gloom the eye stands, 0..1, and the sky's colours dimmed by it (round 2: the coordinator's
+  // sb-under, under a storm in its rain, was a bright haze, the land in sunshine; build 950 the same). Under a storm's
+  // tower (the Storm power's, as the body has them: _cloudBody), under any storm over the whole map, or under heavy cloud
+  // (a soaked or charged cloud, the Gather's thunderhead: the seeds' water over 1, CloudSeeds.heavyOver) and not over
+  // its top, the light of the sky is the storm's dark grey-blue underside: the sky's colours (which light the land, the
+  // clouds' shaded sides and the haze, and are the sky seen past them) go down to about two fifths, grey-blue, and the dust
+  // the storm's gusts raise is grey-brown, not sunlit (F.skyTop.w, airColor in wgsl/common.js). The land's own shade
+  // is the clouds' shadow map's (wgsl/clouds.js STORM_FLOOR). Some multiplies a frame on the CPU, nothing on the GPU.
+  _stormGloom(u, scene2, wx, wz) {
+    const cam = scene2.camera, cp = this._cpData, fs = this.skyFx.storms, sd = this.cloudSeeds, base = this.cloudBase;
+    let g = 0;
+    for (let k2 = 0; k2 < 3; k2++) {
+      const o = 40 + k2 * 4, H = cp[o + 3];
+      if (!(cp[o + 2] > 0) || !(H > 1)) continue;
+      const Rt = Math.max(Math.min(Math.max(CB.r0 + CB.r * cp[o + 2], CB.rMin), CB.rMax), CB.wide * H);
+      g = Math.max(g, Math.min(1, H / 1200) * (1 - ss5(0.6 * Rt, Rt + 900, Math.hypot(cam.x - cp[o], cam.z - cp[o + 1]))) * (1 - ss5(base + 0.8 * H, base + H, cam.y)));
+    }
+    for (let i = 0; i < STORMS; i++) {
+      const j = i * STORM_FLOATS3;
+      if (fs[j + 3] > 0 && fs[j + 9] > 0 && !(fs[j + 11] > 0)) g = Math.max(g, 0.8 * Math.min(1, fs[j + 3] * 1.5) * (1 - ss5(base + 1200, base + 2500, cam.y)));
+    }
+    if (sd) {
+      const hs = sd.heavyOver(mod3(cam.x + wx - this.cloudDrift[0], SEED_PERIOD), mod3(cam.z + wz - this.cloudDrift[1], SEED_PERIOD), 250);
+      if (hs > 1.05) g = Math.max(g, ss5(1.05, 1.5, hs) * (1 - ss5(base + sd.overTop - 60, base + sd.overTop + 80, cam.y)));
+    }
+    this.gloom += ((g > 0 ? Math.min(g, 1) : 0) - this.gloom) * Math.min(1, (scene2.dt || 1 / 30) / 0.7);
+    const k = this.gloom > 2e-3 ? this.gloom : 0;
+    if (k > 0) {
+      toGloom(u, 44, GLOOM_TOP, k);
+      toGloom(u, 96, GLOOM_MID, k);
+      toGloom(u, 48, GLOOM_LOW, k);
+      toGloom(u, 52, GLOOM_LOW, k);
+    }
+    u[47] = k;
   }
   // The cloud body's numbers for this frame (see wgsl/cloudbody.js): the weather's seeds stepped and their changes sent
   // to the GPU, the volume's place (its drifting frame, its floor), the band the clouds stand in.
@@ -38401,7 +38772,8 @@ var SAW = {
   sword: "They saw your blade cut.",
   act: "They saw what you did."
 };
-var newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: "act" });
+var newEvent = () => ({ x: 0, z: 0, r: 0, kind: 0, s: 0, harm: 0, fromPlayer: false, strike: false, bolt: false, wet: false, weather: false, rain: false, inside: false, hurt: null, x0: 0, z0: 0, dx: 0, dz: 0, why: "act" });
+var WET_BOLT = { swim: 25, wade: 12, wadeD: 0.1, hurt: 0.6, stun: 0.12 };
 var BEAST = {
   [DEER]: { accel: 6, rest: 0.12, startle: "spring", alert: 2.5 },
   [WOLF]: { accel: 6, rest: 0.3, alert: 0 },
@@ -39091,6 +39463,7 @@ var Folk = class {
     e.dz = 0;
     e.strike = false;
     e.bolt = false;
+    e.wet = false;
     e.weather = false;
     e.rain = false;
     e.inside = false;
@@ -39130,6 +39503,16 @@ var Folk = class {
           c.heat = 1;
         }
         this._knock(c, 0);
+      } else if (e.strike && e.wet && c.slow >= 0.05 && !c.air && (c.swim || c.depth >= WET_BOLT.wadeD)) {
+        const reach = c.swim ? WET_BOLT.swim : WET_BOLT.wade;
+        if (dd < reach) {
+          const k = (1 - dd / reach) * (1 - dd / reach);
+          this._hurt(c, WET_BOLT.hurt * k, true);
+          if (k > WET_BOLT.stun) {
+            this._knock(c, 0);
+            c.zap = Math.max(c.zap, Math.min(1, 0.4 + k));
+          }
+        }
       }
       if (dd > e.r + (K.person ? 55 : Math.max(35, K.shy + 20))) continue;
       if (c.crowd) {
@@ -39236,6 +39619,7 @@ var Folk = class {
     e.fromPlayer = false;
     e.strike = false;
     e.bolt = false;
+    e.wet = false;
     e.weather = false;
     e.rain = false;
     e.inside = false;
@@ -39279,6 +39663,7 @@ var Folk = class {
       if (e) {
         e.strike = true;
         e.bolt = true;
+        e.wet = !!th[i].wet;
       }
     }
     const fg = powers2.fogs;
@@ -39651,6 +40036,8 @@ var Folk = class {
       char: 0,
       frozen: 0,
       wet: 0,
+      depth: 0,
+      swim: false,
       hurt: 0,
       zap: 0,
       tilt: 0,
@@ -39917,6 +40304,7 @@ var Folk = class {
       snow = d[a + 18];
       c.fix += (d[a] - map2.solidAt(c.qx, c.qz) - c.fix) * 0.3;
     }
+    c.depth = depth;
     const ground = this._ground(c, c.x, c.z), surface = ground + (depth > 0.02 ? depth : 0);
     const wind = hyp6(wx, wz), shock = hyp6(sx, sz);
     if (fire > 0.22 || temp > 75) {
@@ -41926,6 +42314,7 @@ var scene = {
   whirls: world.whirls,
   whirlY: new Float32Array(4),
   whirlOn: new Float32Array(4),
+  whirlRoof: new Float32Array(4),
   hole: new Float32Array(8),
   reticle: new Float32Array(8),
   sky: null
@@ -42258,6 +42647,14 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     problem(e);
   }
 }
+function whirlGround(pr, o, was) {
+  if (pr[o + 11] > 0.15 || pr[o + 3] > 300) return 2;
+  if (pr[o + 1] > 0.05) return 1;
+  if (pr[o + 13] > (was === 3 ? 5e-3 : 0.03) || pr[o + 2] > 0.05) return 3;
+  return pr[o + 12] > (was === 0 ? 0.02 : 0.1) ? 0 : 4;
+}
+var whirlAimWas = 4;
+var whirlWatchWas = 4;
 function updateWhirls(dt) {
   const on = !!map.meta.devils, sd = world.whirls, vy = scene.whirlY;
   for (let i = 0; i < 2; i++) {
@@ -42326,9 +42723,22 @@ function updateWhirls(dt) {
   }
   const pr = engine.sim.probe;
   if (engine.sim.probeReady) {
-    const onAim = pr[27] > 0.15 || pr[19] > 300 ? 2 : pr[17] > 0.05 ? 1 : 0, onWatch = pr[43] > 0.15 || pr[35] > 300 ? 2 : pr[33] > 0.05 ? 1 : 0;
+    const onAim = whirlAimWas = whirlGround(pr, 16, whirlAimWas), onWatch = whirlWatchWas = whirlGround(pr, 32, whirlWatchWas);
     scene.whirlOn[0] = held0 ? onAim : onWatch;
     scene.whirlOn[3] = held1 ? onAim : onWatch;
+  }
+  {
+    const seeds = engine.cloudSeeds, wp = engine.worldPos, dr = engine.cloudDrift, by = engine.cloudBaseHere || 0, rf = scene.whirlRoof;
+    const ox = (dr ? dr[0] : 0) - (wp ? wp[0] : 0), oz = (dr ? dr[1] : 0) - (wp ? wp[1] : 0);
+    for (let q = 0; q < 2; q++) {
+      const o = q * 12, R = 0.8 * Math.min(sd[o + 2], 400);
+      let over = 0;
+      if (seeds && by > 0 && sd[o + 3] > 0) for (let k = 0; k < 5; k++) {
+        const dx = k === 1 ? R : k === 2 ? -R : 0, dz = k === 3 ? R : k === 4 ? -R : 0;
+        if (inCloud(seeds, engine.cloudBase, ox, oz, sd[o] + dx, by + 60, sd[o + 1] + dz)) over += 0.2;
+      }
+      rf[q * 3] += (over - rf[q * 3]) * Math.min(1, dt * 1.5);
+    }
   }
   if (!forced.whirl) for (let q = 0; q < 2; q++) {
     const o = q * 12;
@@ -42658,9 +43068,10 @@ function frame(t, interval) {
   world.bends = powers.bends;
   const fgs = powers.fogs, rise = powers.fogRise;
   fx.anyFog = 0;
+  const stm = powers.fogSteam;
   for (let i = 0; i < 8; i++) {
     const on = fgs[i * 4 + 3] > 0;
-    fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) : 0;
+    fx.fogY[i] = on ? map.solidAt(fgs[i * 4], fgs[i * 4 + 1]) + (rise ? rise[i] : 0) + (stm && stm[i] ? STEAM_TAG : 0) : 0;
     if (on) fx.anyFog = 1;
   }
   world.fogWide = powers.wide;
