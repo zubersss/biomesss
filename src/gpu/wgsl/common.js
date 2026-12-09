@@ -426,8 +426,9 @@ fn cloudShadowQuick(world : vec3f) -> f32 {
 // The sky map's sunlight (box clouds) with the shadow of the cloud layer worked in, for the ground's own lighting.
 // (Anything that lights itself this way is not darkened again by airBetween.)
 var<private> skyShadeDone : bool = false;
-// (and the cloud layer's shadow alone, as cloudSky last found it: under STORM_FLOOR's dark only beneath a storm (see
-// wgsl/clouds.js), where the sky map's sunlight is dimmed by smoke and steam too; the ground's gloom reads this one)
+// (and the cloud layer's shadow alone, as cloudSky last found it: under SHADE_FLOOR, down to STORM_FLOOR, only beneath
+// a storm (see wgsl/clouds.js), where the sky map's sunlight is dimmed by smoke and steam too; the ground's gloom comes
+// only where this one says a storm stands over it)
 var<private> layerShade : f32 = 1.0;
 fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
   skyShadeDone = true;
