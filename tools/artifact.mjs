@@ -11,7 +11,8 @@ import path from 'node:path';
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 const dist = path.join(root, 'dist'), out = path.resolve(process.argv[2] || path.join(root, 'artifact'));
 const TITLE = 'Biomes Physics Sandbox';
-const SEARCH = 'A 3D physics sandbox game: pick one of five places and play with ten powers such as wind, fire, water, ' +
+const SEARCH = 'A 3D physics sandbox game: pick a place such as a dune desert, snow mountain, prairie or jungle and play with ' +
+  'powers such as wind, fire, water, ' +
   'ice, lightning, bloom and time, and everything in the world reacts: sand, water, clouds, trees, people and animals. ' +
   'A dark start screen of place cards, then a full-screen 3D world with touch controls. A god game or a 3D powder toy.';
 
