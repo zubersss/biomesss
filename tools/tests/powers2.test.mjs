@@ -2,7 +2,7 @@
 // Run: node tools/tests/powers2.test.mjs
 // Every ability is reached from the one pad by its gesture (game/powers.js ABILITIES, `on`): 'send' = held still
 // SEND_MS then slid; 'double' = a tap and the thumb back down at once; 'small' = the smallest size, held.
-import { Powers, radiusOf, areaFor, NAMES, ABILITIES, SEND_MS, DOUBLE_S, abilityOn, newsLine, TORNADO, THROW, FIELD, fieldLevel, STEAM, FIREBALL, FIREOUT, HOT, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, NAMES, ABILITIES, SEND_MS, DOUBLE_S, abilityOn, newsLine, TORNADO, THROW, FIELD, fieldLevel, STEAM, FIREBALL, FIREOUT, HOT, OVERGROW, REVIVE, GIANTS, BLOOM_GROW, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD } from '../../src/game/powers.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, y: 3, z: 500, inWater: 0 }, aim = { x: 500, y: 3, z: 470, hit: true }, yaw = 0;       // looking north (-z)
 const input = { sel: 0, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -302,6 +302,55 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   P.air = null; press(GRAVITY, 0.8, 400);
   check('the Gather on the ground: no sky brush, its own size', !P._sky && !(P.skyB[6] > 0) && B(0).kind === 4 && B(0).r < 60, B(0));
   letGo(); idle(30); P.air = null; fresh(); }
+
+// ---- BLOOM (round 3): Overgrowth (held still, then slid), Revive (double tap and hold), Giant trees (smallest size,
+// held); the plain Bloom spreads over seconds. (Review of round 3: none of it was tested without the game.)
+{ fresh();
+  const R = radiusOf(0.4, BLOOM), w = Math.min(OVERGROW.most, Math.max(OVERGROW.least, R * OVERGROW.wide));
+  const over = () => pulses().filter(b => b.kind === 9 && b.mode === 3);
+  press(BLOOM, 0.4, 0, 1); keep(400, [1, 0], 1);
+  const o1 = over()[0];
+  check('held still, then slid right: an Overgrowth front leaves the aim, half the width chosen, running right', hint === 'Overgrowth' && P.ability === 'grow' && over().length === 1 && near(o1.r, w, 0.1) && o1.x > 500 && near(o1.z, 470, 0.5) && B(0).s === 0, { hint, a: P.ability, p: pulses() });
+  letGo(); idle(30);
+  const o2 = over()[0];
+  check('... let go, it runs on by itself (some 14 m in a second, its back a stroke behind it)', o2 && o2.x > o1.x + 10 && o2.s > 0.5, { o1, o2 });
+  idle(OVERGROW.life * 30);
+  check('... and is gone after its life', over().length === 0, pulses());
+  fresh();
+  press(BLOOM, 1, 0, 1); keep(200, [1, 0], 1);
+  check('sent at the whole map\'s size: it leaves from the aim, not the map\'s middle', over().length === 1 && Math.abs(over()[0].x - 500) < 20 && near(over()[0].z, 470, 1), pulses());
+  letGo(); idle(30); fresh();
+
+  // Revive: a double tap and hold; the double tap's first tap (a burst of bloom) is taken back
+  const Rr = radiusOf(0.3, BLOOM);
+  press(BLOOM, 0.3, 600, 2);
+  check('double tap and hold: Revive over the area (a bloom brush of mode 4), and the first tap\'s burst taken back', hint === 'Revive' && P.ability === 'revive' && B(0).kind === 9 && B(0).mode === 4 && near(B(0).r, Rr, 0.1) && B(0).s > 0.3 && !pulses().some(b => b.kind === 9 && b.mode === 2), { hint, b: B(0), p: pulses() });
+  const sp = P.reviveSpot();
+  check('... the fallen are brought back inside it and not outside; reviveSpot says where', P.reviveAt(500, 470) > 0.3 && P.reviveAt(500 + Rr + 5, 470) === 0 && sp && near(sp.x, 500, 0.1) && near(sp.z, 470, 0.1) && near(sp.r, Rr, 0.1), { at: P.reviveAt(500, 470), sp });
+  letGo(); idle(10);
+  check('... let go, it is over', P.reviveAt(500, 470) === 0 && P.reviveSpot() === null, B(0));
+  tap(BLOOM, 0.3, 2);
+  check('a double tap let go at once: a Revive pulse of REVIVE.tap s', pulses().filter(b => b.kind === 9 && b.mode === 4).length === 1 && P.reviveAt(500, 470) > 0, pulses());
+  idle(60); fresh();
+  // time turned back hard brings them back too
+  press(TIME, 0.3, 0); keep(1500, [0, -1], 1);
+  check('a rewind held on (0.5 and more): the fallen are brought back there as by Revive', P.timeAt(500, 470).rewind >= 0.5 && P.reviveAt(500, 470) === 1, { t: { ...P.timeAt(500, 470) } });
+  letGo(); idle(60); fresh();
+
+  // Giant trees: the smallest size, held
+  press(BLOOM, 0, 800, 3);
+  check('the smallest size, held: Giant trees round the aim (a bloom brush of mode 5, GIANTS.r round)', hint === 'Giant trees' && P.ability === 'giant' && B(0).kind === 9 && B(0).mode === 5 && near(B(0).r, GIANTS.r, 0.01) && near(B(0).x, 500, 0.1) && near(B(0).z, 470, 0.1), { hint, b: B(0) });
+  letGo(); idle(10); fresh();
+
+  // the plain Bloom spreads out over seconds; its tap rolls out
+  press(BLOOM, 0.4, 300);
+  const r0 = B(0).r; keep(BLOOM_GROW.spread * 1000 + 300, null); const r1 = B(0).r;
+  check('the plain Bloom held: from a fifth of the area to all of it over BLOOM_GROW.spread s', hint === 'Bloom' && r0 < R * 0.25 && near(r1, R, 0.1), { r0, r1, R });
+  letGo(); idle(10); fresh();
+  tap(BLOOM, 0.4);
+  const t0 = pulses().find(b => b.kind === 9 && b.mode === 2); idle(30); const t1 = pulses().find(b => b.kind === 9 && b.mode === 2);
+  check('a tap rolls out: from a third of the area to past it within a second', t0 && t1 && t0.r >= R * BLOOM_GROW.tap[0] - 0.5 && t0.r < R * BLOOM_GROW.tap[0] + 3 && t1.r > R * 1.3, { t0, t1, R });
+  idle(60); fresh(); }
 
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exit(ok ? 0 : 1);
