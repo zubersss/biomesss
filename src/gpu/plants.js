@@ -888,6 +888,9 @@ const MAX_CUT_TREES = 1024, MAX_STUMPS = 4096, MAX_HIDDEN = 8192, NEW_A_FRAME = 
 // sizes are written a frame.
 const REGROW_S = 1.5, REWOUND_S = 0.6, REGROW_MOST = 64, REVIVE_FAST = 2;
 const G_PLACES = 32, G_R = 14, G_MOST = 3, G_RATE = 0.25, G_SHRINK = 0.5, G_WRITES = 48;
+// (at most this many trees standing at other than the map's size have that size kept by their place in the world:
+// see _keep)
+const KEEP_MOST = 8192;
 // (the plants' search and the hits taken get at most these milliseconds a frame between them; the rest waits)
 const SEARCH_MS = 0.5, TAKE_MS = 0.4;
 // (and at most this many plants tested and chunks passed over a frame, whatever the clock says: a first run, before
@@ -1083,7 +1086,7 @@ export class Plants {
     this._stage = new Float32Array((MAX_CUT_TREES * 2 + MAX_STUMPS + 1) * PIECE);
     this.cutTreesList = []; for (let i = 0; i < MAX_CUT_TREES; i++) this.cutTreesList.push(newCutTree());
     this._stumpAbs = new Float64Array(MAX_STUMPS * 2); this._stumpRow = new Float32Array(MAX_STUMPS * PIECE); this._stumpKi = new Int16Array(MAX_STUMPS); this._stumpI = new Int32Array(MAX_STUMPS);
-    this._stumpT = new Float32Array(MAX_STUMPS * 2); this.nStumps = 0; this._stumpHead = 0; this._stumpSize = new Float32Array(MAX_STUMPS);
+    this._stumpT = new Float32Array(MAX_STUMPS * 2); this.nStumps = 0; this._stumpHead = 0; this._stumpSize = new Float32Array(MAX_STUMPS); this._stumpSize0 = new Float32Array(MAX_STUMPS);
     this._hidAbs = new Float64Array(MAX_HIDDEN * 2); this._hidKi = new Int16Array(MAX_HIDDEN); this._hidI = new Int32Array(MAX_HIDDEN); this._hidT = new Float32Array(MAX_HIDDEN * 2);
     this.nHidden = 0; this._hidHead = 0; this._hidSize = new Float32Array(MAX_HIDDEN);
     this._queue = new Float32Array(QUEUE * Q); this._qHead = 0; this._qN = 0;
@@ -1102,6 +1105,9 @@ export class Plants {
     this._data = pl.data; const n4 = pl.data.length >> 2;
     if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
     for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    // (which places have their map size kept by _keep: none yet, in these new places)
+    if (!this._keptAt || this._keptAt.length < n4) this._keptAt = new Uint32Array(n4); else this._keptAt.fill(0);
+    if (!this._kept) this._kept = [];
     let n = 0; for (const k of this.kinds) { k.chunkBase = n; n += k.chunks.length / 4; }
     this._dirtyLo = new Int32Array(n).fill(-1); this._dirtyHi = new Int32Array(n); this._dirtyList = new Int32Array(n); this._nDirty = 0;
     this._chunkStep = pl.chunk || 64;
@@ -1313,7 +1319,7 @@ export class Plants {
   _addStump(T) {
     const s = this._stumpHead; this._stumpHead = (s + 1) % MAX_STUMPS;
     if (this.nStumps < MAX_STUMPS) this.nStumps++;              // (full: the oldest stump's row goes; its tree stays cut)
-    this._stumpAbs[s * 2] = T.ax; this._stumpAbs[s * 2 + 1] = T.az; this._stumpKi[s] = T.ki; this._stumpI[s] = T.i; this._stumpT[s * 2] = 0; this._stumpT[s * 2 + 1] = 0; this._stumpSize[s] = T.size;
+    this._stumpAbs[s * 2] = T.ax; this._stumpAbs[s * 2 + 1] = T.az; this._stumpKi[s] = T.ki; this._stumpI[s] = T.i; this._stumpT[s * 2] = 0; this._stumpT[s * 2 + 1] = 0; this._stumpSize[s] = T.size; this._stumpSize0[s] = T.size0 || T.size;
     this._rowOf(T, 0, this._stumpRow, s * PIECE, 0, 0);
     this._stumpsDirty = true;
   }
@@ -1458,6 +1464,7 @@ export class Plants {
     if (i >= 0 && i * 4 + 2 < D.length && Math.abs(D[i * 4] - x) < 0.5 && Math.abs(D[i * 4 + 1] - z) < 0.5) {
       const c = this._chunkAt(ki, x, z); if (c < 0) return;
       this._size0[i] = size0;
+      if (secs > 0 || Math.abs(size - size0) > 0.005 * size0) this._keep(ki, i);
       if (secs > 0 && this._regrowAdd(ki, i, ax, az, size, secs)) this._setSize(ki, c, i, size * 0.12);
       else this._setSize(ki, c, i, size);
     }
@@ -1529,14 +1536,29 @@ export class Plants {
           const u = Math.min(1, Math.max(0, (G_R - d) / (0.6 * G_R))), w = u * u * (3 - 2 * u), want = S0[i] * (1 + (g.f - 1) * w);
           if (Math.abs(now - want) <= 0.01 * want) continue;
           if (budget <= 0) return 0;
-          this._setSize(ki, c, i, want); budget--;
+          this._keep(ki, i); this._setSize(ki, c, i, want); budget--;
           if (K.big && want > K.big[c]) K.big[c] = want;      // (the chunk's biggest, by which a whole far chunk is let go)
         }
       }
     }
     return budget;
   }
-  _restoreStump(s, secs = 0) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], this._stumpSize[s], secs); this._stumpKi[s] = -1; this._stumpsDirty = true; }
+  // A tree about to stand at other than the map's size (grown giant, or growing back) has that size kept by its place
+  // in the world, once: a move of the window carries the sizes as they stand into the new places, and reapplyCuts
+  // puts the kept one back as the tree's own. Let go when the tree leaves the window or stands at its own size again.
+  _keep(ki, i) {
+    if (this._keptAt[i]) return;
+    const L = this._kept, D = this._data;
+    if (L.length >= KEEP_MOST) {
+      // (full: those standing at their own size again are let go first)
+      const A = this._keptAt; let n = 0;
+      for (const r of L) { A[r.i] = 0; if (Math.abs(D[r.i * 4 + 2] - r.s0) <= 0.005 * r.s0) continue; L[n++] = r; A[r.i] = n; }
+      L.length = n; if (n >= KEEP_MOST) return;
+    }
+    const wp = this.engine.worldPos || [0, 0];
+    L.push({ ki, i, ax: D[i * 4] + wp[0], az: D[i * 4 + 1] + wp[1], s0: this._size0[i] }); this._keptAt[i] = L.length;
+  }
+  _restoreStump(s, secs = 0) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], this._stumpSize0[s] || this._stumpSize[s], secs); this._stumpKi[s] = -1; this._stumpsDirty = true; }
   _restoreHidden(h) { if (this._hidKi[h] >= 0) this._restore(this._hidKi[h], this._hidI[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h]); this._hidKi[h] = -1; }
 
   // the pieces' rows, by kind (one draw per kind), when anything about them changed; one discarded while warming up
@@ -1610,11 +1632,24 @@ export class Plants {
     if (!this.pCut || !this._pl) return;
     this._shadow(this._pl);
     const wp = this.engine.worldPos || [0, 0];
+    // (the new places came over with the sizes as they stand, which _shadow took for the map's own: where a tree's
+    // own was kept (a giant, or one growing back), it is put back. Without this, every move of the window grew the
+    // giants 3x again from the size they had: the owner's "the tree keeps on growing", build 1043.)
+    if (this._kept.length) {
+      const L = this._kept, D = this._data; let n = 0;
+      for (const r of L) {
+        const i = this._find(r.ki, r.ax - wp[0], r.az - wp[1]);
+        // (gone from the window (it comes back as the map has it), or standing at its own size again: let go)
+        if (i < 0 || Math.abs(D[i * 4 + 2] - r.s0) <= 0.005 * r.s0) continue;
+        this._size0[i] = r.s0; r.i = i; L[n++] = r; this._keptAt[i] = n;
+      }
+      L.length = n;
+    }
     if (this._giants) for (const g of this._giants) g.fw = 0;      // (the giants' sizes are written afresh into the new places)
     // (the new places carry the zeroes over from the old: each record keeps the size it had as built, and gives it
     // back to the sizes kept aside, for Reset and rewind)
     for (const T of this.cutTreesList) if (T.on) T.i = this._again(T.ki, T.ax, T.az, T.size0 || T.size, wp);
-    for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], wp);
+    for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize0[s] || this._stumpSize[s], wp);
     for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = this._again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h], wp);
     // (queued hits keep their places in the world and are found again when taken; searches move with the window)
     const D = this._data, q = this.engine.device.queue;
@@ -1634,6 +1669,7 @@ export class Plants {
     for (const T of this.cutTreesList) T.on = false;
     this.nStumps = 0; this._stumpHead = 0; this._stumpKi.fill(-1); this.nHidden = 0; this._hidHead = 0; this._hidKi.fill(-1); this._qN = 0; this._qHead = 0; for (const S of this._scans) S.on = false;
     for (let i = 0, n = this._data.length >> 2; i < n; i++) this._data[i * 4 + 2] = this._size0[i];
+    this._kept.length = 0; this._keptAt.fill(0);
     if (this._pl.data.byteLength) this.engine.device.queue.writeBuffer(this.inst, 0, this._pl.data);
     for (let j = 0; j < this._nDirty; j++) this._dirtyLo[this._dirtyList[j]] = -1;
     this._nDirty = 0; this._stageDirty = true; this._stumpsDirty = true;
