@@ -4103,3 +4103,13 @@ moves (SCRATCH r3/fix-tree/m.log; its picture is a brown wall). Now gpu/plants.j
 standing at other than it (grown giant, or growing back: _keep, by its place in the world) and puts it back after a
 move; a cut giant's stump keeps the map's size too (_stumpSize0), so one grown back is not grown 3x again. Rig on the
 fix: 2.99x at most after all six moves (SCRATCH r3/fix-tree/g3.js, f.log).
+
+## The game as a Claude artifact (2026-12-09, build 1047)
+The owner: "Turn this into an app now with the new claude feature". The game is published as a private Claude artifact,
+https://claude.ai/artifact/QTpxpdoUxsY5BbyiU3JmKe ("Biomes Physics Sandbox"), beside the web site (which stays as it
+is). `node tools/build.mjs && node tools/artifact.mjs OUT` makes its files (OUT/files.json lists the bundle and the
+map builder's worker to publish beside OUT/index.html); to update it, publish OUT/index.html again to that URL with
+those files. The page drops what only a web site uses (the manifest, the newer-build reload, the probe's link); the
+governor no longer throws where a sandbox refuses localStorage. Checked in the artifact viewer: the start screen and
+its seven places with no errors; the 3D world itself could not be checked there (no graphics chip in that browser; the
+game's own "graphics chip was not offered" message showed). The viewer refuses the screen wake lock (logged, harmless).
