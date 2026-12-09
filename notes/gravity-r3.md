@@ -21,8 +21,9 @@ march, two frames' mean, which is the grain. The turn itself is reprojected exac
 Catmull-Rom spline) and the box of the nine samples round each pixel keeps a ghost from trailing, so the extra share
 bought nothing.
 
-- Now 0.004 a half-size pixel, 0.08 at most (`?cl_mov=`, `?cl_movmax=`): a 25 px turn takes about 0.18, a mean of
-  some five frames.
+- Now 0.004 a half-size pixel, 0.08 at most (`?cl_mov=`, `?cl_movmax=`): a 25 px turn takes 0.08 more than a pixel
+  held still, about 0.14 in all once its history is full (1/17 + 0.08), a mean of some seven frames (0.18 and five
+  frames, said here until the review: the 0.08 cap was missed).
 - The box's room past its span (`pad`, 0.2 of the span) can grow while moving (`?cl_pad=`, `?cl_padmv=`); left at 0.2
   in the game.
 

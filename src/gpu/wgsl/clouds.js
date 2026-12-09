@@ -122,8 +122,10 @@ const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0
 // crumbly rims of the owner's recordings of build 1016 ("the clouds are still patchy abd static like"), which calmed
 // the moment he stopped. A turn of the camera is reprojected exactly (prevViewProj, the Catmull-Rom read below) and
 // the box of the nine samples round the pixel keeps a ghost from trailing, so the motion share bought nothing but the
-// grain. Now a 25 px turn takes 0.18: about a five-frame mean. The investigator "gravity and clouds", round 3, on
-// the rig: the same views held still with ?cl_kmin=0.5 showed exactly the moving look.) And how far past the box's
+// grain. Now a 25 px turn takes 0.08 more than a pixel held still, 0.14 in all once its history is full (1/17 + 0.08):
+// about a seven-frame mean (0.18 and five frames, said here until the review: the cap was missed). The investigator
+// "gravity and clouds", round 3, on the rig: the same views held still with ?cl_kmin=0.5 showed exactly the moving
+// look.) And how far past the box's
 // span the history may lie, still (PAD) and while the view moves (PAD_MV; the same in the game, see the box below).
 const MOV = knob('mov', 0.004), MOV_MAX = knob('movmax', 0.08), PAD = knob('pad', 0.2), PAD_MV = knob('padmv', 0.2);
 // The history's box from the spread of this frame's samples round the pixel, under the same blur as the light it
