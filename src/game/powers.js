@@ -281,7 +281,8 @@ export const BLOOM_GROW = { spread: 1.6, from: 0.2, tap: [0.35, 2.2], tapS: 1.5 
 export const OVERGROW = { speed: [6, 14], life: 7, tail: 2, wide: 0.6, least: 8, most: 36, trail: 1.5 };
 // REVIVE (Bloom's third button: double tap and hold; a double tap let go at once is a `tap` s pulse). Over the area
 // the fallen come back (game/folk.js, game/folkcut.js, gpu/plants.js):
-// - one knocked out stands within `wake` s, healed at `heal` of its health a second, its burns and frost gone;
+// - one knocked out comes to within `wake` s and gets up as anyone does (on the rig, on its feet within 3 s of the
+//   double tap), healed at `heal` of its health a second, its burns and frost gone;
 // - the halves of one the Sword cut fade after `rejoin` s under it, and it stands up whole between them;
 // - those the black hole swallowed, the birds that fell, those lost in a rift: one every `every` s walks (or flies)
 //   back in from its own spot, or from the edge of the area if it was further (up to `reach` m beyond it); the game
@@ -294,7 +295,8 @@ export const OVERGROW = { speed: [6, 14], life: 7, tail: 2, wide: 0.6, least: 8,
 export const REVIVE = { tap: 1.5, wake: 0.6, heal: 0.8, rejoin: 1.2, every: 0.5, reach: 60, lost: 64, house: 0.25, grow: 1.5, rewound: 0.6 };
 // GIANT TREES (Bloom's fourth button: at the smallest size, held on trees). Trees within `r` m of the aim grow,
 // those nearest the aim most, toward `most` times their size, `rate` of their size a second while it is held (a tree
-// is three times its height in eight seconds). A grove of giants is remembered by its places (at most `places`, in the
+// is three times its height in some nine seconds, the hold's strength building over the first two: on the rig
+// 0.81 to 1.43 in four). A grove of giants is remembered by its places (at most `places`, in the
 // world's metres) and stays when the player walks away and back; rewind takes it back down at `shrink` a second.
 // gpu/plants.js sets the trees' own sizes (no new drawing work: the shapes, shadows, the lean in the wind and the
 // Sword's cut pieces all follow the size), at most `writes` a frame.

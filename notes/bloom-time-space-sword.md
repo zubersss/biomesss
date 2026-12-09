@@ -16,15 +16,16 @@ powers' are (game/powers.js ABILITIES, BLOOM_GROW, OVERGROW, REVIVE, GIANTS):
   "overgrowth", 0 to 1) adds up to 2.6 to the grass's height (the tallest prairie grass is 1.65), thickens it, makes it
   dark green and takes away the pale seed heads. A grass fire it runs over is smothered; burnt ground greens. It stays
   until it is burnt, mown, frozen or rewound. (gpu/wgsl/sim.js: overAt, the ground, flowers and grass stages.)
-- **Revive** (double tap, then hold; a double tap let go is a 1.5 s pulse): over the area the knocked out stand within
-  0.6 s and heal; burns and frost go; the halves of one the Sword cut fade after 1.2 s and the one they were stands up
+- **Revive** (double tap, then hold; a double tap let go is a 1.5 s pulse): over the area the knocked out come to within
+  0.6 s and get up as anyone does (on their feet within 3 s of the double tap, on the rig) and heal; burns and frost go; the halves of one the Sword cut fade after 1.2 s and the one they were stands up
   whole between them; those the black hole swallowed, birds that fell and those lost in a rift walk back in, one every
   half second, from where they were lost or from the edge of the area (the game remembers the last 64); they return to
-  their village or herd. A burnt or broken house mends in about four seconds. A cut tree grows back out of its stump
+  their village or herd. A burnt or broken house mends a quarter of the way a second at full strength (on the rig: from wrecked to a third
+  mended in 3 s of the hold, as the hold's strength builds). A cut tree grows back out of its stump
   over 1.5 s, twice as soon as before (it used to pop up whole). (game/folk.js _mend, _lose, revive, _reviveLost;
   game/folkcut.js _rejoin; gpu/plants.js _restore, _regrowTick.)
 - **Giant trees** (smallest size, held on trees): the trees within 14 m grow toward three times their size, those
-  nearest the aim most, a quarter of their size a second (three times in eight seconds). The grove is remembered by
+  nearest the aim most, a quarter of their size a second at full strength (on the rig an acacia went from 0.81 to 1.43 in 4 s of the hold). The grove is remembered by
   its place and stays when you walk away and back; rewind shrinks it. Only the trees' sizes change, so their shapes,
   shadows, sway and the Sword's cut pieces follow with no new drawing work. (gpu/plants.js _giantTick, _giantWrite.)
 
@@ -62,6 +63,9 @@ groves. The land, fields, fences and smoke still bend point by point. No cost: t
   the way up over 8 s (a wide cut filled to the brim would be gone). Narrow cuts are as before.
 - **The black V by a pond.** A cut face painted the whole depth of the water at its lip as water, nearly black down to
   3 m. It now shows only a 0.4 m wet line; below, the face shows what it is cut through.
+- **Deep is dark.** From 30 m up a 30 m deep Splitter read as a flat dark road, its floor as lit as the land. A cut's
+  walls and floor now get less light the deeper they are below the rim: from 2 m down to 40 m, to 0.45 of it (shallow
+  cuts as they were; on top of the darkening the faces already had).
 - **The Splitter's wake** is 25 (was 40): at 40 a 300 m Splitter by a pond laid a sheet of torn grass and petals over
   the water.
 
@@ -72,7 +76,8 @@ groves. The land, fields, fences and smoke still bend point by point. No cost: t
 - Giant trees: up to 48 instance writes a frame while held, uploaded with the chunk writes already made. No GPU work.
 - Revive: per creature and per cut half, eight brushes looked at each frame; nothing made in the frame.
 - Bend whole: no cost (the same two bend sums per vertex).
-- Wide cut fill: 2 more water reads per cut vertex; the cuts' vertex count is small.
+- Wide cut fill: 2 more water reads per cut vertex; the cuts' vertex count is small. Deep darkening: a few
+  operations a cut pixel.
 
 ## Pictures
 
