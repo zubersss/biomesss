@@ -196,7 +196,10 @@ round a far heap is narrower. Near heaps are as they were.
 ## What it costs on the phone
 
 - Heavy columns: a pair of texture reads (one read, one gather of the seed map) where a ray meets cloud, kept for the
-  next 120 m of the ray: a few a ray, on a march of 8 to 24 steps that each read the volume and the noise.
+  next 120 m of the ray. At the phone's 8 steps a step is longer than that, so it is a pair for most steps that meet
+  cloud, on a march whose steps each read the volume and the noise. Only while heavy cloud stands near the window (the
+  review's gate: RU.hv, set by the engine from CloudSeeds.bandNear, held 3 s): in fair weather, most of the time,
+  nothing.
 - Flash: nothing more in the march (fewer operations: no strobe); in the history, two dot products and a smoothstep a
   pixel at half size (the light's jump).
 - Shadow under a storm: one read of the seed map for each of the 256 by 256 shadow texels a frame.
