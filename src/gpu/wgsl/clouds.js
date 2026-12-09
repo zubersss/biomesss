@@ -126,6 +126,12 @@ const GRAIN = knob('grain', 1), DYN_K = knob('dyn', 0.2), K_MIN = knob('kmin', 0
 // the rig: the same views held still with ?cl_kmin=0.5 showed exactly the moving look.) And how far past the box's
 // span the history may lie while the view moves (PAD still, PAD_MV moving: see the box below).
 const MOV = knob('mov', 0.004), MOV_MAX = knob('movmax', 0.08), PAD = knob('pad', 0.2), PAD_MV = knob('padmv', 0.2);
+// The history's box from the spread of this frame's samples round the pixel, under the same blur as the light it
+// takes, VBOX_G spreads each way (?cl_vbox=1; see the box below). OFF in the game: tried on the rig this round, it took
+// most of the squares out of the Gather's growing storm at 400 m (dots 3.5% to 3.0%, the squares along its top gone
+// by eye) but put grain back on a still fair heap seen from under it (dots 0.4% to 0.7%, spread 1.71 to 2.09, the
+// same at 1.5 and 2.5 spreads): a few samples' spread is narrower than their range, and the history is held tighter.
+const VBOX = knob('vbox', 0), VBOX_G = knob('vboxg', 1.5);
 // Last frame's clouds read sharp (a Catmull-Rom spline, below): ?cl_histcr=0 for one plain read, to compare.
 const HIST_CR = knob('histcr', 1);
 export const CLOUD_RESOLVE = /* wgsl */`
@@ -214,8 +220,22 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   if (R.shift.w < 0.5) { return o; }
   // (the box the history is held in: the least and greatest of the nine march samples round the pixel, a plain box: a
   // rim's history does not collapse onto one frame's grain when its few nearest samples happen to agree)
-  let lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
-  let hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
+  // (?cl_vbox=1, to try: the mean and the spread of the same samples under the blur the light takes (cur's weights,
+  // which change smoothly from one half-size pixel to the next and give the ring nothing where the nine switch sides),
+  // VBOX_G spreads each way. The least and greatest of the nine are the same for the two by two half-size pixels
+  // between four march samples and jump at their edge: a history held in that box comes out in squares a march pixel
+  // across wherever the picture changes under it, as the Gather's storm does while it grows, dark squares along its
+  // top against the lit heap round it at 400 m (the rig, this round), and along the rims while the view moves. About
+  // twenty operations a half-size pixel, no read; off, none.)
+  var lo : vec4f; var hi : vec4f;
+  if (${VBOX} > 0.5) {
+    let m2 = (a00 * a00 * wx.x + a10 * a10 * wx.y + b0 * b0 * wx.z) * wy.x + (a01 * a01 * wx.x + a11 * a11 * wx.y + b1 * b1 * wx.z) * wy.y + (b2 * b2 * wx.x + b3 * b3 * wx.y + b4 * b4 * wx.z) * wy.z;
+    let sd = sqrt(max(m2 - cur * cur, vec4f(0.0)));
+    lo = cur - ${VBOX_G} * sd; hi = cur + ${VBOX_G} * sd;
+  } else {
+    lo = min(min(min(a00, a10), min(a01, a11)), min(min(b0, b1), min(min(b2, b3), b4)));
+    hi = max(max(max(a00, a10), max(a01, a11)), max(max(b0, b1), max(max(b2, b3), b4)));
+  }
   // where this pixel's cloud was seen last frame
   let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
   let rd = normalize(v.b.xyz / v.b.w - v.a.xyz / v.a.w);
