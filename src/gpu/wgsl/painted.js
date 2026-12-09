@@ -1163,8 +1163,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   // (under a storm the cloud's shadow goes below a fair heap's (STORM_FLOOR in wgsl/clouds.js): the land's own floor of
   // a quarter of the sun goes with it, so a storm's land is in its gloom, not half in sunshine. Until build 981 the
   // quarter always stood: under the darkest storm the land kept half the sun. A fair heap's shade, at 0.34 or more,
-  // is as it was.)
-  let gloom = 1.0 - smoothstep(0.08, 0.34, skyMap.y);
+  // is as it was.) (By the cloud layer's shadow alone (layerShade, common.js), not the sky map's sunlight, which smoke,
+  // steam and the air box's own cloud dim too: read from that, a fair heap's shade over a fire's smoke went half way
+  // to a storm's gloom, the land near black and lit grey-blue (review, round 2).)
+  let gloom = 1.0 - smoothstep(0.08, 0.34, layerShade);
   lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
