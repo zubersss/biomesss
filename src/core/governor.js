@@ -123,7 +123,9 @@ export class Governor {
     // ---- levels remembered per place
     this.memory = !!opt.memory;               // main decides (off under ?nogov, ?res, ?sched, software GPU; on with ?govmem=1)
     this.version = opt.version || 0;
-    this.storage = opt.storage !== undefined ? opt.storage : (typeof localStorage !== 'undefined' ? localStorage : null);
+    // (a page in a sandbox, such as the Claude artifact, may refuse storage outright: then nothing is remembered)
+    let st = null; try { st = typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { st = null; }
+    this.storage = opt.storage !== undefined ? opt.storage : st;
     this.benching = false;                    // a benchmark is running: nothing is remembered or loaded
     this.place = '';
     this._dirty = false; this._savedAt = 0;
