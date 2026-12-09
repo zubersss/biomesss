@@ -562,5 +562,26 @@ const OX = 1300, OZ = 1500;
   check('... a bolt on land as far from a swimmer does nothing to it', sw2.state !== 'down' && sw2.hp === 1, [sw2.state, sw2.hp]);
 }
 
+// ---------------------------------------------------------------- Bloom's Revive (round 3: game/powers.js REVIVE)
+{
+  const revive = on => {
+    const w = world(), { F, P } = w;
+    P.reviveAt = Powers.prototype.reviveAt; P.reviveSpot = Powers.prototype.reviveSpot;     // (the game's own, on the made-up brushes)
+    w.stand(OX - 40, OZ);
+    const down = w.put(VILLAGER, OX, OZ, 0, { free: true }), gone = w.put(VILLAGER, OX + 6, OZ + 4, 0, { free: true });
+    F._hurt(down, 99, false); F._swallowed(gone);
+    w.run(0.5);
+    const was = { down: down.state === 'down' && down.out > 0, lost: (F.lost || []).filter(e => e.on).length };
+    if (on) w.brush(0, { x: OX, z: OZ, r: 30, kind: 9, mode: 4, s: 1 });
+    w.run(3.5);
+    const back = F.creatures.filter(c => !c.gone && c.revived && c !== down && c.kind === VILLAGER);
+    return { was, up: down.state !== 'down' && !(down.out > 0) && down.hp > 0, back: back.length, inVillage: back.length > 0 && w.v.people.includes(back[0]), lost: (F.lost || []).filter(e => e.on).length };
+  };
+  const a = revive(true), b = revive(false);
+  check('Revive held over a knocked-out villager and one the black hole took: within 3.5 s the one is up and the other walks back into its village',
+    a.was.down && a.was.lost === 1 && a.up && a.back === 1 && a.inVillage && a.lost === 0, a);
+  check('... without it the one stays down and the other stays lost', b.was.down && !b.up && b.back === 0 && b.lost === 1, b);
+}
+
 console.log(ok ? '\nall passed' : '\nFAILED');
 process.exit(ok ? 0 : 1);

@@ -16,7 +16,7 @@
 //   Fly        : the round button beside the jump button: tap to take off, tap again to stop flying (it is lit
 //                while flying). In flight the stick flies where the camera looks and the jump button held rises.
 //   Sword      : the eleventh power has its own button (beside the page button). While it is chosen the first buttons
-//                are its abilities (SWORD_KEPT: the Iaido Dash and the Heaven Splitter; the other buttons and the page
+//                are its abilities (SWORD_KEPT: the Iaido Dash, the Heaven Splitter and the Side Slash; the other buttons and the page
 //                button are hidden), the slider sets each ability's own size, and the pad's thumb turns the view while a cut is drawn (press: one end; turn:
 //                the other; let go: strike; rest the thumb on the lit Sword button and let go there: cancel).
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
@@ -72,8 +72,9 @@ const ICONS = {
 const ABILITY_ICONS = [['oneline', 'crescent', 'flying', 'iaido', 'ward'], ['oneline', 'crescent', 'flying', 'spacecut', 'timecut']];
 // The abilities the Sword's buttons offer, [realm, ability] per button: the owner kept only the Iaido Dash and the Heaven
 // Splitter ("get rid of everything besides laido and the heaven splitter"); the other buttons are hidden, and with them
-// the realm switch.
-export const SWORD_KEPT = [[1, 3], [2, 0]];
+// the realm switch. Round 3 adds the Side Slash (realm I's second, the Crescent that was: the owner, "a side slash
+// ability that cuts everything"), third, so that the first two stay where the thumb knows them.
+export const SWORD_KEPT = [[1, 3], [2, 0], [1, 1]];
 const CANCEL_REST_MS = 300;        // the drawing thumb resting this long on the lit Sword button: letting go there cancels
 const EDGE_TURN = 0.698;           // the edge turn: 40 degrees a second at the edge (radians)
 
@@ -597,7 +598,7 @@ export class TouchControls {
     else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
     else if (k === 'g') { if (down && !this.sub) this.setSword(!this.sword); }
     else if (k >= '1' && k <= '5') { if (down) { if (this.sub) this.setSub(+k); else if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
-    else if (k === 'tab' || k === 'p') { if (down && !this.sub) { if (this.sword) this.setAbility(SWORD_KEPT.findIndex(q => q[0] !== this.realm || q[1] !== this.ability)); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
+    else if (k === 'tab' || k === 'p') { if (down && !this.sub) { if (this.sword) this.setAbility((SWORD_KEPT.findIndex(q => q[0] === this.realm && q[1] === this.ability) + 1) % SWORD_KEPT.length); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }
     else if (k === ',' || k === '.') { if (down && this._depthShown()) this.setDepth(this.depthArea + (k === '.' ? 0.05 : -0.05)); }
     else if (k === 'e') { if (down) this._castBegin(now, 0, 0); else this._castEnd(now); }

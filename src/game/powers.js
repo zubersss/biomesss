@@ -179,7 +179,13 @@ export const ABILITIES = [
     { key: 'hole', name: 'Black hole', on: 'small', tip: 'smallest size, hold: a black hole you lead' },
     { key: 'fields', name: 'Gravity field', on: 'double', tip: 'double tap and hold: gravity fields' }],
   [{ key: '', name: 'Ice' }],
-  [{ key: '', name: 'Storm' }, { key: 'orb', name: 'Ball lightning', on: 'double', tip: 'double tap and hold: ball lightning' }], [{ key: '', name: 'Mist' }], [{ key: '', name: 'Bloom' }], [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
+  [{ key: '', name: 'Storm' }, { key: 'orb', name: 'Ball lightning', on: 'double', tip: 'double tap and hold: ball lightning' }], [{ key: '', name: 'Mist' }],
+  // (Bloom's three, round 3: the owner, "make the grass growing ability more powerful make it be able to revive the
+  // dead and grow trees beyond normal height and taller grass"; see OVERGROW, REVIVE and GIANTS)
+  [{ key: '', name: 'Bloom' }, { key: 'grow', name: 'Overgrowth', on: 'send', tip: 'hold, then slide: overgrowth runs that way' },
+    { key: 'revive', name: 'Revive', on: 'double', tip: 'double tap and hold: revive the fallen' },
+    { key: 'giant', name: 'Giant trees', on: 'small', tip: 'smallest size, hold on trees: giant trees' }],
+  [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
   [{ key: '', name: 'Sword' }]];
 // The entry of a power's row that a gesture reaches ('send', 'double', 'small'), and its place; -1 if none.
 export function abilityOn(power, on) { const a = ABILITIES[power]; if (!a) return -1; for (let k = 1; k < a.length; k++) if (a[k].on === on) return k; return -1; }
@@ -257,6 +263,45 @@ export const FIREBALL = { size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110],
 // burning). It ends fireballs in the air there and the patches they left burning; where it meets fire, heat or
 // water it leaves a puff of steam.
 export const FIREOUT = { wide: 2, life: 4 };
+// BLOOM'S ABILITIES (round 3). The owner (builds 906 to 950): "make the grass growing ability more powerful make it be
+// able to revive the dead and grow trees beyond normal height and taller grass", and the round's goal: growth that
+// spreads over seconds, not a switch. The bloom brush (kind 9) carries which it is in its mode: 0 held, 1 the slid
+// strip, 2 a tap's burst, 3 overgrowth, 4 revive, 5 giant trees (the simulation counts every one of them as growth;
+// gpu/wgsl/sim.js overAt reads 3, game/folk.js and gpu/plants.js read 4 and 5).
+// The held Bloom itself now spreads: its growth runs out from the aim over `spread` s (from `from` of the area to all
+// of it), a front one can watch, where it greened the whole disc at once. The tap rolls out: it starts at `tap[0]` of
+// the area and its edge runs out to `tap[1]` times it in `tapS` s (it was a 0.7 s puff the size of the area).
+export const BLOOM_GROW = { spread: 1.6, from: 0.2, tap: [0.35, 2.2], tapS: 1.5 };
+// OVERGROWTH (Bloom's second button: hold, then slide). What the hold grew leaves the hand at the aim as a front whose
+// half-width is `wide` times the area's radius (`least` to `most` m: 16 to 72 m across) and runs the way the thumb went
+// at `speed` m/s (by how far the thumb is slid; steered while it stays down) for `life` s, fading over the last `tail`,
+// its back `trail` times its half-width behind it (a stroke: _overgrowStep). Behind it the
+// grass rises past anything a map grows: canes some 4 m tall in two seconds, thick, dark green, without the pale seed
+// heads (the simulation keeps it in the grass field's second number, Gr.y: the flowers and grass stages); a grass
+// fire it runs over is smothered. It stays until it is burnt, mown, torn out, bitten by frost or rewound.
+export const OVERGROW = { speed: [6, 14], life: 7, tail: 2, wide: 0.6, least: 8, most: 36, trail: 1.5 };
+// REVIVE (Bloom's third button: double tap and hold; a double tap let go at once is a `tap` s pulse). Over the area
+// the fallen come back (game/folk.js, game/folkcut.js, gpu/plants.js):
+// - one knocked out comes to within `wake` s and gets up as anyone does (on the rig, on its feet within 3 s of the
+//   double tap), healed at `heal` of its health a second, its burns and frost gone;
+// - the halves of one the Sword cut fade after `rejoin` s under it, and it stands up whole between them;
+// - those the black hole swallowed, the birds that fell, those lost in a rift: one every `every` s walks (or flies)
+//   back in from its own spot, or from the edge of the area if it was further (up to `reach` m beyond it); the game
+//   remembers the last `lost` of them. They come back to their village and their herd;
+// - a burnt, broken or cut house mends `house` of the way a second (whole in four);
+// - a cut tree grows back out of its stump over `grow` s (rewind: `rewound` s) where it popped up whole.
+// Time turned back over them (a rewind of 0.5 or more) does the same for the fallen and the cut: rewind no longer
+// fades the halves away (the owner on build 946: "just make it speed or reverse things": a reverse undoes a cut, it
+// does not wipe its pieces off the world).
+export const REVIVE = { tap: 1.5, wake: 0.6, heal: 0.8, rejoin: 1.2, every: 0.5, reach: 60, lost: 64, house: 0.25, grow: 1.5, rewound: 0.6 };
+// GIANT TREES (Bloom's fourth button: at the smallest size, held on trees). Trees within `r` m of the aim grow,
+// those nearest the aim most, toward `most` times their size, `rate` of their size a second while it is held (a tree
+// is three times its height in some nine seconds, the hold's strength building over the first two: on the rig
+// 0.81 to 1.43 in four). A grove of giants is remembered by its places (at most `places`, in the
+// world's metres) and stays when the player walks away and back; rewind takes it back down at `shrink` a second.
+// gpu/plants.js sets the trees' own sizes (no new drawing work: the shapes, shadows, the lean in the wind and the
+// Sword's cut pieces all follow the size), at most `writes` a frame.
+export const GIANTS = { r: 14, most: 3, rate: 0.25, places: 32, writes: 48, shrink: 0.5 };
 // Of the seven pulse slots, at most this many hold things that last (a storm's gusts, and what lingers by itself: a
 // wind let go, a walking tornado, ...): the rest are always there for taps, strikes and rings. See _pulse.
 const LASTING_MOST = 4;
@@ -322,8 +367,11 @@ export const ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14,
 // times. A rewind held on goes back faster the same way: doubling every `double` s after `after`, to `back` times as
 // fast as at first. (Build 937 also showed what the area came to, a doom ahead and a wild past, and kept it after;
 // the owner on build 946: "get rid of the future and past look though just make it speed or reverse things".)
-export const RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 16 };
-const RUSH_LABEL = v => '×' + Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2)))));
+// (Round 3: `most` was 512, and the line under the aim climbed x16, x32 ... x512 while the land stopped hurrying at
+// x12 and the sky at x24: a number nothing in the world kept. It now climbs to the sky's x24 and stops there, and the
+// people run at the land's pace, x12, where they ran at most x8 beside a fire running x12.)
+export const RUSH = { after: 1, double: 1.2, most: 24, sim: 12, sky: 24, back: 16 };
+const RUSH_LABEL = v => '×' + (v >= RUSH.most - 0.5 ? RUSH.most : Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2))))));
 const GIANT_HOW = 'giant', QUIET = 'quiet';     // (how a bolt is struck: see _strike)
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
 const DRAWN = 40;                                // a bolt is drawn to a gather being held this near, m
@@ -595,7 +643,7 @@ export class Powers {
     else p = free || (soon && soon.t < 0.5 ? soon : oldest) || soon;
     if (!p) { p = L[0]; for (const q of L) if (q.t < p.t) p = q; }      // (every slot a storm's gusts: cannot be, there are three storms at most)
     p.t = seconds; p.T = seconds; p.grow = grow; p.keep = keep; p.vx = 0; p.vz = 0; p.wob = rnd() * 6.2832;
-    p.linger = linger; p.gust = high; p.no = ++this._no; p.tag = ''; p.tail = 0; p.age = 0; p.held = false;
+    p.linger = linger; p.gust = high; p.no = ++this._no; p.tag = ''; p.tail = 0; p.age = 0; p.held = false; p.spread = 0;
     const a = p.args; a[0] = x; a[1] = z; a[2] = r; a[3] = kind; a[4] = dx; a[5] = dz; a[6] = s; a[7] = mode; a[8] = y; a[9] = last;
     a[10] = x0 === undefined ? x : x0; a[11] = z0 === undefined ? z : z0;
     return p;
@@ -650,6 +698,28 @@ export class Powers {
     // (back: how fast it goes back, past 1 for a rewind held on: see RUSH)
     const t = this._time || (this._time = { scale: 1, rewind: 0, back: 0 }); t.scale = scale; t.rewind = Math.min(1, rewind); t.back = Math.min(RUSH.back, rewind);
     return t;
+  }
+  // How hard the fallen are brought back at a spot (see REVIVE): Bloom's Revive there (its strength 0..1), or 1 where
+  // time is turned back hard (a rewind of 0.5 or more). 0: nothing brings them back here. (Read per creature and per
+  // cut half each frame: eight brushes looked at, nothing made.)
+  reviveAt(x, z) {
+    const b = this.b; let s = 0;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12, v = b[o + 6]; if (v <= 0) continue;
+      const kind = b[o + 3];
+      if (kind === 9 && Math.round(b[o + 7]) === 4) { if (hyp(x - b[o], z - b[o + 1]) < b[o + 2]) s = Math.max(s, Math.min(1, v)); }
+      else if (kind === 16 && Math.round(b[o + 7]) === 2 && v * areaOf(hyp(x - b[o], z - b[o + 1]), b[o + 2]) * timeSide(b, o, x, z) >= 0.5) s = 1;
+    }
+    return s;
+  }
+  // Where Bloom's Revive is cast now (the strongest), for bringing back the lost: { x, z, r, s } (one object, written
+  // afresh each call), or null
+  reviveSpot() {
+    const b = this.b; let best = -1;
+    for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && Math.round(b[o + 7]) === 4 && b[o + 6] > 0 && (best < 0 || b[o + 6] > b[best * 12 + 6])) best = k; }
+    if (best < 0) return null;
+    const o = best * 12, q = this._rvSpot || (this._rvSpot = { x: 0, z: 0, r: 0, s: 0 }); q.x = b[o]; q.z = b[o + 1]; q.r = b[o + 2]; q.s = b[o + 6];
+    return q;
   }
   // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
   // How far (m) a spot lies in front of portal k (behind: below 0). Unchanged by a window move.
@@ -1467,6 +1537,21 @@ export class Powers {
     p.tag = 'tornado'; p.tail = TORNADO.tail; p.vx = dx * v; p.vz = dz * v;
     return p;
   }
+  // The Overgrowth leaves the hand at (x, z), w its half-width, as strong as the hold that built it (ch): a thing that lasts by
+  // itself and runs the way (dx, dz) by how far the thumb is slid (mag). See OVERGROW. One runs at a time.
+  _overgrow(x, z, w, y, dx, dz, mag, ch) {
+    const old = this._tagged('overgrow'); if (old) old.t = 0;
+    const p = this._pulse(OVERGROW.life, x, z, w, 9, dx, dz, 0.55 + 0.45 * ch, 3, y, 1, undefined, undefined, 0, true, false, true);
+    const v = OVERGROW.speed[0] + (OVERGROW.speed[1] - OVERGROW.speed[0]) * mag;
+    p.tag = 'overgrow'; p.tail = OVERGROW.tail; p.vx = dx * v; p.vz = dz * v;
+    return p;
+  }
+  // (the front is a stroke from where it was to where it is, OVERGROW.trail times its width long: its back follows it)
+  _overgrowStep() {
+    const p = this._tagged('overgrow'); if (!p) return;
+    const a = p.args, ex = a[0] - a[10], ez = a[1] - a[11], l = hyp(ex, ez), most = a[2] * OVERGROW.trail;
+    if (l > most) { a[10] = a[0] - ex / l * most; a[11] = a[1] - ez / l * most; }
+  }
   // The throw: a gather at (x, z), r wide, pulling at s with a might of mt (its last number: it goes on bearing up
   // what hangs in it), now flying the way (dx, dz), and the wind that carries what it holds along with it (see
   // THROW). One flies at a time.
@@ -1940,10 +2025,29 @@ export class Powers {
           this._next = FOG.every;
         }
         }
+      } else if (i === BLOOM && able === 'grow') {
+        // Overgrowth (see OVERGROW): slid after a hold, the front leaves the hand where it is aimed and runs that way,
+        // steered while the thumb stays down
+        // (at the whole map's size it leaves from the aim too, as the Tornado does: from the map's middle, kilometres off,
+        // nothing of it was seen)
+        const w = clamp(R * OVERGROW.wide, OVERGROW.least, OVERGROW.most);
+        if (hasDir && !this.sent) { this._overgrow(ax, az, w, ay, dx, dz, Math.max(slid, 0.01), this._sendCh); this.sent = true; }
+        this._clear(0); this.form = 'Overgrowth';
+        const p = this._tagged('overgrow');
+        if (p && hasDir) { const v = OVERGROW.speed[0] + (OVERGROW.speed[1] - OVERGROW.speed[0]) * slid; p.vx = dx * v; p.vz = dz * v; }
+        ringR = w;
+      } else if (i === BLOOM && able === 'revive') {
+        // Revive (see REVIVE): over the area the fallen stand, the cut rejoin, the lost come back, houses mend
+        this.form = 'Revive'; this._set(0, mx, mz, R, 9, 0, 0, 0.3 + 0.7 * ch, 4, mx, mz, ay, show);
+      } else if (i === BLOOM && able === 'giant') {
+        // Giant trees (see GIANTS): the trees round the aim grow past their size while it is held (gpu/plants.js)
+        this.form = 'Giant trees'; this._set(0, ax, az, GIANTS.r, 9, 0, 0, 0.3 + 0.7 * ch, 5, ax, az, ay, show); ringR = GIANTS.r;
       } else if (i === BLOOM) {
         // (bloom reaches the whole map: a strip of wild growth runs out twice the area's size, as far as the map is wide)
+        // (held, it spreads out from the aim over BLOOM_GROW.spread s; the ring shows where it will reach)
+        const sp = whole ? 1 : BLOOM_GROW.from + (1 - BLOOM_GROW.from) * smoothstep(0, 1, (c.heldMs - TAP_MS) / 1000 / BLOOM_GROW.spread);
         if (hasDir) { const len = Math.min(R * 2, whole ? mapSize : 2 * R_MAX); this.form = 'Wild growth'; this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show); }
-        else { this.form = 'Bloom'; this._set(0, mx, mz, R, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show); }
+        else { this.form = 'Bloom'; this._set(0, mx, mz, R * sp, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show); }
       } else if (i === TIME) {
         // a bubble of changed time over the area. Held still it runs slow (at full strength a twentieth of the
         // usual pace); slid toward the eye it runs backward (the area is drawn back to how it was); slid any other
@@ -2077,7 +2181,12 @@ export class Powers {
           p.want = Math.max(p.want, BANK.tap * f); p.rate = BANK.come; p.vx = dx * v; p.vz = dz * v; hint = 'Fog';
         }
         else if (i === MIST) { this._puff(mx, mz, Math.max(4, R * 0.6), 0.9 * f, FOG.tapLife, hasDir ? dx * 3 : 0, hasDir ? dz * 3 : 0); hint = 'Puff of mist'; }
-        else if (i === BLOOM) { this._pulse(0.7, mx, mz, R, 9, 0, 0, f, 2, ay, 1); hint = 'Burst of bloom'; }
+        else if (i === BLOOM && able === 'revive') { this._pulse(REVIVE.tap, mx, mz, R, 9, 0, 0, 1, 4, ay, 1); hint = 'Revive'; }
+        // (a burst rolls out: see BLOOM_GROW; it was a 0.7 s puff the size of the area until round 3)
+        else if (i === BLOOM) {
+          const T = BLOOM_GROW, r0 = whole ? R : R * T.tap[0], p = this._pulse(T.tapS, mx, mz, r0, 9, 0, 0, f, 2, ay, 1);
+          p.spread = whole ? 0 : (R * T.tap[1] - r0) / T.tapS; hint = 'Burst of bloom';
+        }
         // (time stops for three seconds over a small area, for up to eight over a wide one: a world standing still
         // is there to be walked through)
         else if (i === TIME) { this._pulse(3 + 5 * smoothstep(LIMIT, R_MAX, Rs), mx, mz, R, 16, 0, 0, 0.98, 3, ay, 1, undefined, undefined, 0, true); hint = 'Stop time'; }
@@ -2146,6 +2255,7 @@ export class Powers {
       } else this._letGo(st);
     }
     this._stormsStep(dt, player, mapSize);
+    this._overgrowStep();
     // taps, strikes, rings and winds let go ring on and fade, at the pace time runs where each is (a stop of time
     // itself always runs its three seconds). A gust travels (its start, x0 z0, stays where it set out); a whirl let
     // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
@@ -2160,6 +2270,7 @@ export class Powers {
           a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
         }
         a[7] += p.grow * sdt;
+        if (p.spread) a[2] += p.spread * sdt;            // (its area grows as it runs: a burst of bloom rolling out)
         // (heavy gravity presses a whirl that goes by itself flat: under twice the weight it turns half as fast,
         // and so lifts half as much half as high; under five times it is a breeze)
         const press = a[3] === 1 && a[7] >= 0.5 ? 1 / Math.max(1, this.weightAt(a[0], a[1])) : 1;

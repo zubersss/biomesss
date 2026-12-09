@@ -243,7 +243,7 @@ ${FRAME}
 @group(1) @binding(15) var tWind : texture_2d<f32>;    // the wind near the ground: x, z (m/s)
 @group(1) @binding(16) var tE : texture_2d<f32>;       // marks: cracked 0..1, pressed down (m), flattened 0..1
 @group(1) @binding(17) var tB : texture_2d<f32>;       // flowers: how thickly they grow, petals left, scorched, frosted
-@group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: how tall it stands now 0..1 (grown, mowed by the wind, burnt)
+@group(1) @binding(19) var tGr : texture_2d<f32>;      // grass: x how tall it stands now 0..1 (grown, mowed by the wind, burnt); y how overgrown (Bloom's Overgrowth)
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 @group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
@@ -771,9 +771,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
   {
-    var gr = 0.0;
+    var gr = 0.0; var ovg = 0.0;
     if (winRead) {
-      gr = textureSampleLevel(tGr, sLin, uv, 0.0).x;
+      // (and how overgrown, from the same sample: round 3)
+      let gS = textureSampleLevel(tGr, sLin, uv, 0.0); gr = gS.x; ovg = gS.y;
       // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
       // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
       if (gr > 0.02) {
@@ -793,7 +794,11 @@ fn grassPatch(p : vec2f) -> vec3f {
       // patchwork)
       var fine7 = 0.0;
       if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }
-      let dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
+      var dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
+      // (overgrown, the ground is the canes' own dark green, as the grass stage paints them (wgsl/sim.js, its mean): until
+      // round 3 it stayed the meadow's straw and green, so from the air the canes stood on golden ground and the patch
+      // ended at the edge of the drawn clumps. One mix; the sample above already read it)
+      dry = mix(dry, 0.12, 0.85 * ovg);
       var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
       // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
       // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)

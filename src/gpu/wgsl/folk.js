@@ -397,7 +397,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   }
   // (far off, colours a little stronger, so a figure stands out from the ground it is on)
   let pop = 1.0 + 0.25 * far;
-  o.pos = toClip(wpos);
+  o.pos = toClipWhole(wpos, i0.xyz);              // (moved whole by the bend: common.js)
   o.world = wpos; o.nrm = wn; o.loc = select(p0, q, part == 7 || part == 17);
   o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
   o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
@@ -895,7 +895,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   }
   // far off a little darker than it is, so the herd stands out from the hazed grass as dark shapes do
   let deep = mix(1.0, 0.62, smoothstep(120.0, 600.0, dist));
-  o.pos = toClip(wpos);
+  o.pos = toClipWhole(wpos, c0.xyz);
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA * deep; o.colB = cB * deep; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
@@ -1090,7 +1090,7 @@ ${CREATURE_OUT}
   if (heat > 0.02) { wpos.y += heat * 0.06 * scale * max(wn.y, 0.0) * (0.5 + 0.5 * sin(t * 13.0 + hash3(p0) * 40.0)); }
   // (far off a bird is drawn at least a few pixels across, so a flock still shows)
   if (bird) { let grow = max(1.0, dist * F.misc.w * 6.0 / (0.9 * scale)); wpos = c0.xyz + (wpos - c0.xyz) * grow; }
-  o.pos = toClip(wpos);
+  o.pos = toClipWhole(wpos, c0.xyz);
   o.world = wpos; o.nrm = wn; o.loc = q;
   o.colA = cA; o.colB = cB; o.split = sp;
   o.fx = vec4f(heat, clamp(c3.z, 0.0, 1.0), frozen, clamp(c4.y, 0.0, 1.0));
@@ -1185,7 +1185,7 @@ fn canon(style : i32) -> vec3f {
     }
   }
   let wpos = h0.xyz + toWorld(q, h0.w);
-  o.pos = toClip(wpos);
+  o.pos = toClipWhole(wpos, h0.xyz);
   o.world = wpos; o.loc = loc;
   o.info = vec4f(f32(style), f32(part), seed, dmg);
   o.fx = vec4f(clamp(h2.z, 0.0, 1.0), clamp(h2.w, 0.0, 1.0), clamp(h3.x, 0.0, 1.0), clamp(h3.y, 0.0, 1.0));
@@ -1395,7 +1395,7 @@ struct SOut {
   let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(Y.y) > 0.95);
   let X = normalize(cross(Y, up)); let Z = cross(X, Y);
   let wpos = s0.xyz + X * q.x + Y * q.y + Z * q.z;
-  o.pos = toClip(wpos);
+  o.pos = toClipWhole(wpos, s0.xyz);
   o.world = wpos; o.nrm = X * n0.x + Y * n0.y + Z * n0.z;
   o.col = col; o.vis = s1.w;
   return o;
@@ -1594,7 +1594,7 @@ struct FOut {
   } else { q = vec3f(h3.x + a.x * 0.3, mix(Hw * 0.7, h3.z, a.y), h3.y + a.z * 0.3); }
   q *= grow;
   let wpos = vec3f(h0.x, gy, h0.z) + toWorld(q, yaw);
-  o.pos = toClip(wpos);
+  o.pos = toClipWhole(wpos, vec3f(h0.x, gy, h0.z));
   o.world = wpos;
   // the colours (as HOUSES paints them, without the small things)
   let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);

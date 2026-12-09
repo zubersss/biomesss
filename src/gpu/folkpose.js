@@ -642,7 +642,7 @@ export class PeoplePoser {
   // `row`) at time `now` (s).
   pose(row, r, out, o, now) {
     const kind = Math.round(row[r + 4]), seed = row[r + 7], slot = Math.floor(row[r + 23]);
-    // (row 23 holds slot + 1 and, in sixteenths, how fast time runs where it stands: 0 stopped, 1 as ever, up to 8)
+    // (row 23 holds slot + 1 and, in sixteenths, how fast time runs where it stands: 0 stopped, 1 as ever, up to the land's x12: game/powers.js RUSH.sim; 8 until round 3)
     const slow = (row[r + 23] - slot) * 16;
     const scale = row[r + 20] > 0 ? row[r + 20] : 1;
     let a = Math.round(row[r + 10]); const at = clamp(row[r + 11], 0, 1);

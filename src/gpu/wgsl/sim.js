@@ -410,6 +410,14 @@ fn growAt(q : vec2f) -> f32 {
   for (var i = 0; i < 8; i++) { let b = U.brushes[i]; if (b.p.w == 9.0) { o += b.d.z * areaOf(strokeDist(b, q), b.p.z); } }
   return min(o, 1.0);
 }
+// How hard Bloom's Overgrowth works here 0..1: its front (a bloom brush of mode 3, game/powers.js OVERGROW) raises
+// the grass past anything a map grows (Gr.y: the flowers stage) and smothers a grass fire it runs over (the ground stage).
+fn overAt(q : vec2f) -> f32 {
+  var o = 0.0;
+  if (U.more.z <= 0.0) { return o; }
+  for (var i = 0; i < 8; i++) { let b = U.brushes[i]; if (b.p.w == 9.0 && abs(b.d.w - 3.0) < 0.5) { o += b.d.z * areaOf(strokeDist(b, q), b.p.z); } }
+  return min(o, 1.0);
+}
 // How thick the fog the mist power laid is here 0..1. (An entry below nought is a clearing another power has made
 // in a bank of fog: it takes out what the bank has there.)
 fn fogAt(q : vec2f) -> f32 {
@@ -1345,7 +1353,9 @@ fn groundCell(id : vec3u) -> u32 {
   let litter = min(l0.z * 8.0, 1.0);
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
   let Tign = 280.0 + 600.0 * wet;
-  if (T > Tign && burnable > 0.01) { fire += dt * 1.3 * (1.0 + 0.9 * fan) * (1.0 - fire) * min(burnable * 4.0, 1.0); }
+  // (not where time is being turned back: until round 3 the rewind gave the grass back while the ground was still
+  // hotter than this, and the burnt ring blazed again under REWIND x2)
+  if (T > Tign && burnable > 0.01 && tq.y < 0.05) { fire += dt * 1.3 * (1.0 + 0.9 * fan) * (1.0 - fire) * min(burnable * 4.0, 1.0); }
   // (a hard wind blows a small flame out, but only makes a big one roar)
   fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.25 * max(u - 22.0, 0.0) * (1.0 - smoothstep(0.2, 0.55, fire)));
   fire = clamp(fire, 0.0, 1.0);
@@ -1444,7 +1454,11 @@ fn groundCell(id : vec3u) -> u32 {
       let orig = textureLoad(tOrig, p, 0);
       // (as the flowers stage: anywhere but under water, whatever the cold or the heat)
       let soil = 1.0 - underWater;
-      let thrive = (1.0 + 0.6 * wet) * (1.0 - smoothstep(0.02, 0.1, fire));
+      // Overgrowth's front smothers a grass fire it runs over: the flames go out and the ground cools in a second or
+      // two, and the green beats the burning (round 3; any other bloom is held back wherever it burns)
+      let ov = overAt(q);
+      if (ov > 0.0) { fire = max(fire - fire * min(1.0, dt * 2.5 * ov), 0.0); T = mix(T, min(T, Tamb), min(1.0, dt * 1.5 * ov)); }
+      let thrive = (1.0 + 0.6 * wet) * (1.0 - smoothstep(0.02, 0.1, fire) * (1.0 - smoothstep(0.3, 0.7, ov)));
       fuel = max(fuel, mix(fuel, max(orig.x, 0.7 * soil), min(1.0, dt * grow * 3.0 * thrive)));
       canopy = max(canopy, mix(canopy, orig.y, min(1.0, dt * grow * 1.6) * (1.0 - step(0.1, fire))));
       char = char * (1.0 - min(1.0, dt * grow * 0.9));
@@ -1570,8 +1584,13 @@ fn groundCell(id : vec3u) -> u32 {
   if (tq.y > 0.0) {
     let k = min(1.0, baseDt() * tq.y * 1.2); let orig = textureLoad(tOrig, p, 0);
     crack *= 1.0 - k; down *= 1.0 - k; flat *= 1.0 - k; taken *= 1.0 - k;
-    fire *= 1.0 - k; char *= 1.0 - k; glass *= 1.0 - k; T = mix(T, Tamb, k);
-    fuel = mix(fuel, orig.x, k); canopy = mix(canopy, orig.y, k);
+    char *= 1.0 - k; glass *= 1.0 - k;
+    // (the flames go first and the heat after them, and the grass comes back only once the ground is below half its
+    // heat of catching: until round 3 all three came back at one rate, the grass returned to ground still hot enough
+    // to light, and the burnt ring blazed again while it was being rewound)
+    fire *= 1.0 - min(1.0, 4.0 * k); T = mix(T, Tamb, min(1.0, 3.0 * k));
+    let back = k * (1.0 - smoothstep(0.5 * Tign, Tign, T));
+    fuel = mix(fuel, orig.x, back); canopy = mix(canopy, orig.y, back);
   }
   textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
@@ -2299,7 +2318,7 @@ ${FLORA}
 @group(1) @binding(5) var tH : texture_2d<f32>;
 @group(1) @binding(6) var tKind : texture_2d<f32>;       // which kind of flower grows here (from the map)
 @group(1) @binding(7) var tOrig : texture_2d<f32>;       // as the map was built: z how thickly flowers grew, w how tall the grass grew
-@group(1) @binding(8) var tGr : texture_2d<f32>;         // grass: x how tall it stands now 0..1
+@group(1) @binding(8) var tGr : texture_2d<f32>;         // grass: x how tall it stands now 0..1; y how overgrown 0..1 (Bloom's Overgrowth)
 @group(1) @binding(9) var sLin : sampler;
 @group(1) @binding(10) var oB : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(11) var oGr : texture_storage_2d<rgba16float, write>;
@@ -2309,7 +2328,7 @@ ${FLORA}
   if (p.x >= n || p.y >= n) { return; }
   let q = cellPos(p);
   let b0 = textureLoad(tB, p, 0);
-  let g0 = textureLoad(tGr, p, 0).x;
+  let g0v = textureLoad(tGr, p, 0); let g0 = g0v.x; let ov0 = g0v.y;
   let orig = textureLoad(tOrig, p, 0);
   // bloom grows flowers and grass wherever it is cast, on any ground but open water (sand, rock, snow, ice, a dry lake,
   // burnt ground, a street); its rim wanders (a noise some 20 m across lets it in further here, less there)
@@ -2319,7 +2338,7 @@ ${FLORA}
   if (U.more.z > 0.0) { bloom = growAt(q); if (bloom > 0.0) { bloom *= smoothstep(0.0, 0.3, bloom + (flNoise(wq / 19.0, 33u) - 0.5) * 0.45); } }
   let tq = timeAt(q); TS = tq.x;
   // (most of the map grows neither flowers nor grass, and nothing is making them grow there: nothing to work out)
-  if (b0.x <= 0.004 && g0 <= 0.004 && bloom <= 0.0 && orig.w <= 0.0 && orig.z <= 0.0 && tq.y <= 0.0) { textureStore(oB, p, vec4f(0.0)); textureStore(oGr, p, vec4f(0.0)); return; }
+  if (b0.x <= 0.004 && g0 <= 0.004 && ov0 <= 0.004 && bloom <= 0.0 && orig.w <= 0.0 && orig.z <= 0.0 && tq.y <= 0.0) { textureStore(oB, p, vec4f(0.0)); textureStore(oGr, p, vec4f(0.0)); return; }
   let dt = stepDt(); let uv = (vec2f(p) + 0.5) / f32(n);
   let s = textureLoad(tS, p, 0);            // wetness, temperature, fuel, fire
   let v = textureLoad(tV, p, 0);            // water velocity x, z, ice, depth
@@ -2327,7 +2346,7 @@ ${FLORA}
   let pw = powerWind(q, wF.xy); let wh = whirlAt(q, 1.0);
   let u = length(pw.v + wh.xy);
   let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
-  var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w; var grass = g0;
+  var grow = b0.x; var petals = b0.y; var scorch = b0.z; var frost = b0.w; var grass = g0; var over = ov0;
   if (grow <= 0.004) { petals = 1.0; scorch = 0.0; frost = 0.0; }
 
   // ---- what tears petals off (share of a full head per second)
@@ -2364,7 +2383,10 @@ ${FLORA}
   // ---- grass: as tall as the map grew it, and it grows back toward that (slowly) when nothing is at it; a hard
   // wind mows it (the blades fly), fire burns it down, and the black hole tears it out
   let soil = (1.0 - smoothstep(0.05, 0.3, v.w + v.z)) * step(0.02, s.z + orig.w + bloom);
-  grass -= (max(u - 15.0, 0.0) * 0.008 * (1.0 - 0.5 * s.x) + s.w * 0.6 + rip * 1.5 + dragged) * dt;
+  let gLoss = (max(u - 15.0, 0.0) * 0.008 * (1.0 - 0.5 * s.x) + s.w * 0.6 + rip * 1.5 + dragged) * dt;
+  grass -= gLoss;
+  // (overgrowth goes with the grass that carries it, twice as fast: what is mown, burnt or torn out regrows ordinary)
+  over = max(over - gLoss * 2.0, 0.0);
   grass += (orig.w - grass) * step(grass, orig.w) * calm * soil * dt / 150.0;
   // (and the flowers the map grew come back too, as slowly)
   grow += (orig.z - grow) * step(grow, orig.z) * calm * soil * dt / 150.0;
@@ -2385,6 +2407,14 @@ ${FLORA}
     // ground as a wall the flowers were lost in)
     grass = mix(grass, max(grass, 0.28 + 0.34 * smoothstep(0.15, 0.8, 1.0 - pn * 0.7 - flNoise(wq / 5.0, 32u) * 0.3)), k * 0.8);
     petals = mix(petals, 1.0, k); scorch = scorch * (1.0 - k); frost = frost * (1.0 - k);
+    // Overgrowth (round 3: the owner, "taller grass"): under its front the grass rises past anything a map grows, full
+    // in under two seconds (the grass stage makes canes of it up to some 4 m), thickest where the meadow's own noise
+    // is; not on open water, and not while it still burns
+    let ov = overAt(q) * open * (1.0 - smoothstep(0.02, 0.1, s.w));
+    if (ov > 0.0) {
+      over = min(1.0, over + dt * ov * (0.45 + 0.35 * pn));
+      grass = mix(grass, 1.0, min(1.0, dt * ov * 2.0));
+    }
   }
   // ---- what bloom grew past the map's own, in ground below freezing, once bloom has let go: the frost takes it
   // (a snowfield's flowers are bitten within half a minute and die back over a few minutes to what the map had)
@@ -2393,15 +2423,19 @@ ${FLORA}
     // the climate's own bite, as a snowfield's is: else the frost sat at 0.007 and the flowers stayed for good)
     frost = min(frost + dt * (0.05 + 0.07 * smoothstep(bite, bite + 4.0, s.y)), 1.0);
     grow -= (grow - orig.z) * dt * 0.01 * frost; grass -= max(grass - orig.w, 0.0) * dt * 0.01 * frost;
+    over -= over * dt * 0.01 * frost;
   }
   // ---- rewind: flowers and grass go back to how they were when the map was made
   if (tq.y > 0.0) {
     let k = min(1.0, baseDt() * tq.y * 1.2);
-    grow = mix(grow, orig.z, k); grass = mix(grass, orig.w, k);
+    // (and only where nothing burns now: grass given back to a burning cell was fuel for the flames it was undoing)
+    let kg = k * (1.0 - smoothstep(0.01, 0.05, s.w));
+    grow = mix(grow, orig.z, kg); grass = mix(grass, orig.w, kg); over *= 1.0 - k;
     petals = mix(petals, 1.0, k); scorch *= 1.0 - k; frost *= 1.0 - k;
   }
   grass = clamp(grass, 0.0, 1.0);
-  textureStore(oGr, p, vec4f(dither16(grass, cellRand(p, 64u)), 0.0, 0.0, 0.0));
+  over = clamp(min(over, grass * 4.0), 0.0, 1.0);
+  textureStore(oGr, p, vec4f(dither16(grass, cellRand(p, 64u)), dither16(over, cellRand(p, 65u)), 0.0, 0.0));
   if (grow <= 0.004) { textureStore(oB, p, vec4f(0.0)); return; }
   textureStore(oB, p, vec4f(dither16(grow, cellRand(p, 60u)), dither16(petals, cellRand(p, 61u)), dither16(scorch, cellRand(p, 62u)), dither16(frost, cellRand(p, 63u))));
 }
@@ -2611,9 +2645,12 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // pastures are grazed short
   let vil = villageAt(q);
   if (vil.x >= 0.999) { grass[slot] = o; return; }
-  let tallHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;            // (the grass as it stands now: grown, mowed, burnt)
-  // (thin only where it is very short: everywhere else every cell has its clump)
-  if (max(smoothstep(0.02, 0.10, tallHere), vil.y) <= r3) { grass[slot] = o; return; }
+  let gS = textureSampleLevel(tGr, sLin, uv, 0.0);
+  let tallHere = gS.x;            // (the grass as it stands now: grown, mowed, burnt)
+  let over = gS.y;                // (how far Bloom's Overgrowth has raised it past the map's own: canes up to some 4 m)
+  // (thin only where it is very short: everywhere else every cell has its clump. Overgrown, a third of the clumps go:
+  // each cane covers some five times the pixels of a meadow's blade, and the phone pays for the pixels)
+  if (max(smoothstep(0.02, 0.10, tallHere), vil.y) <= r3 || r3 < 0.32 * smoothstep(0.35, 0.9, over)) { grass[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let x = textureSampleLevel(tX, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
@@ -2636,7 +2673,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let grow = smoothstep(0.5, ${far ? '50.0' : '22.0'}, rim) * (1.0 - smoothstep(${far ? '4.0, 22.0' : '2.0, 9.0'}, rimIn)) * ${R.lift};`}
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
-  var tall = mix(0.20 + 1.45 * tallHere, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * grow;
+  var tall = mix(0.20 + 1.45 * tallHere + 2.6 * over, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * grow;
   tall *= (1.0 - vil.x) * (1.0 - 0.85 * vil.z);
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice
@@ -2651,7 +2688,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   var lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * 0.9 + pullLean(gr);
 ${near ? `  // round the player's feet it is pushed aside and trodden down a little
   let away = q - U.foot.xy; let da = length(away);
-  if (da < 1.25) { let k = 1.0 - da / 1.25; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
+  // (wider in overgrowth: the player walks in a green lane through canes over their head)
+  let part = 1.25 + 1.1 * over;
+  if (da < part) { let k = 1.0 - da / part; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
   // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
   // both sides: the slope of the brushed value points across the trail, so each clump leans away from the middle, as it
   // was pushed when the player went by (the idea from Bonkahe/DetailEnviromentInteractions, MIT; no code taken).
@@ -2677,11 +2716,12 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
   // (golden on the crests, green down in the swales where the damp gathers)
   let gq = q + U.world.xy;
   var dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
+  dry = mix(dry, 0.06 + 0.12 * r3, 0.85 * over);           // (overgrowth is lush and dark green)
   dry = mix(dry, 0.9 + 0.1 * r3, vil.y);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(1.0, clamp(x.x, 0.0, 1.0), 0.0, s.w);
-  o.d = vec4f(dry, max(smoothstep(0.55, 0.95, tallHere), vil.y), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  o.d = vec4f(dry, max(smoothstep(0.55, 0.95, tallHere) * (1.0 - over), vil.y), ${GRASS_KIND}.0 + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));      // (no pale seed heads on overgrowth)
   grass[slot] = o;
 }
 `;

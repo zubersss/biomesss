@@ -604,7 +604,8 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     world = mix(world, vec3f(base.x, h, base.y), step(F.hole.w, 0.001) * step(0.999, taken));
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
-  o.pos = toClip(world);
+  // (moved whole by the Space power's bend at its foot, not sheared across it: wgsl/common.js toClipWhole)
+  o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
 
   // ---- colour
   var c = vec3f(0.5);
@@ -805,7 +806,7 @@ fn gHash(i : u32) -> vec4f {
   // facing the eye, on its own spot
   let fwd = normalize(vec2f(toEye.x, toEye.z) + vec2f(1e-4, 0.0)); let right = vec2f(-fwd.y, fwd.x);
   let world = vec3f(base.x + right.x * u * width, ground + y * tall * k, base.y + right.y * u * width);
-  o.pos = toClip(world);
+  o.pos = toClipWhole(world, vec3f(base.x, ground, base.y));
   // colour: the crowns' as painted, the sunny side lit, the shaded side and the feet dark; snow on cold pines' tops
   let n = normalize(vec3f(right.x * nx, ny, right.y * nx) + vec3f(fwd.x, 0.0, fwd.y) * 0.35);
   var leaf = F.crown.rgb * (0.80 + 0.40 * hs.w) * shade;
@@ -854,7 +855,7 @@ function plantsCut(t) {
   n = n * fc + cross(fax, n) * fs + fax * dot(fax, n) * (1.0 - fc);
   let cn = cutA.xyz * fc + cross(fax, cutA.xyz) * fs + fax * dot(fax, cutA.xyz) * (1.0 - fc);
   var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8`);
-  t = mustP(t, `  o.pos = toClip(world);\n\n  // ---- colour`, `  o.pos = toClip(world);
+  t = mustP(t, `  o.pos = toClipWhole(world, vec3f(base.x, h, base.y));\n\n  // ---- colour`, `  o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
   o.cutp = cutp; o.cut = cutA; o.cut2 = cutB; o.ring = vec4f(size, f32(kind), 0.0, 0.0);
   o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
 
@@ -879,6 +880,14 @@ function plantsCut(t) {
 }
 export const PLANTS_CUT = plantsCut(PLANTS);
 const MAX_CUT_TREES = 1024, MAX_STUMPS = 4096, MAX_HIDDEN = 8192, NEW_A_FRAME = 256, QUEUE = 16384, Q = 14, PIECE = 20;
+// Bloom (round 3; the numbers are game/powers.js REVIVE and GIANTS, copied: this file does not reach the game's).
+// A cut tree brought back grows out of its stump over REGROW_S s (bloom) or REWOUND_S s (rewind), where it popped up
+// whole until round 3; REGROW_MOST at once. Giant trees: GIANT places (world metres) where a Giant trees brush (a bloom
+// brush of mode 5) has been held, each with how far its trees have grown (f: 1 as the map made them, up to G_MOST);
+// the trees within G_R m of it are G_MOST times their size nearest the middle, less toward its rim; at most G_WRITES
+// sizes are written a frame.
+const REGROW_S = 1.5, REWOUND_S = 0.6, REGROW_MOST = 64, REVIVE_FAST = 2;
+const G_PLACES = 32, G_R = 14, G_MOST = 3, G_RATE = 0.25, G_SHRINK = 0.5, G_WRITES = 48;
 // (the plants' search and the hits taken get at most these milliseconds a frame between them; the rest waits)
 const SEARCH_MS = 0.5, TAKE_MS = 0.4;
 // (and at most this many plants tested and chunks passed over a frame, whatever the clock says: a first run, before
@@ -1154,6 +1163,8 @@ export class Plants {
     if (searchOnly) return;                 // (tests: only the search, so that hits wait in the queue)
     this._takeQueue(map);
     if (sword) this._comeBack(sword, dt);
+    this._regrowTick(dt);
+    if (sword) this._giantTick(sword, dt);
     this._fall(sword, dt);
     // (one writeBuffer per changed chunk)
     const D = this._data, q = this.engine.device.queue;
@@ -1262,6 +1273,7 @@ export class Plants {
       // (every cut tree still falling: this hit waits in the queue for one to come to rest)
       if (!T) { this._qHead = (this._qHead + QUEUE - 1) % QUEUE; this._qN++; taken--; break; }
       T.on = true; T.born = ++this._serial; T.ki = ki; T.i = i; T.ax = x + wp[0]; T.az = z + wp[1]; T.y = Qu[j + 11]; T.size = size; T.own = D[i * 4 + 3];
+      T.size0 = this._size0[i] || size;            // (as the map made it: a giant is cut as a giant, and stands again as itself)
       T.alive = map.soil && map.inside(x, z) ? Math.min(1, Math.max(0.2, map._bilinear(map.soil, x, z, 4, 3) * 3.5)) : 1;
       let nx = Qu[j + 4], ny = Qu[j + 5], nz = Qu[j + 6], d = Qu[j + 7];
       if (ny < 0) { nx = -nx; ny = -ny; nz = -nz; d = -d; }          // (the top on the side the normal points to)
@@ -1325,7 +1337,9 @@ export class Plants {
     for (const T of this.cutTreesList) {
       if (!T.on || T.still) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
-      const sc = bent ? Math.max(0, Math.min(8, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
+      // (at the land's pace at most, x12: game/powers.js RUSH.sim, as the people and their cut halves since round 3;
+      // x8 until then, and a cut tree fell at two thirds the pace of the cut halves beside it)
+      const sc = bent ? Math.max(0, Math.min(12, sw.timeAt(x, z).scale)) : 1, d = dt * sc;
       const before = T.t; T.t += d;
       let moving = false;
       for (let p = 0; p < 2; p++) {
@@ -1396,7 +1410,7 @@ export class Plants {
   }
   _freeTree() { for (const T of this.cutTreesList) if (!T.on) return T; return null; }
   _copyTree(N, T) {
-    N.on = true; N.ki = T.ki; N.i = T.i; N.ax = T.ax; N.az = T.az; N.y = T.y; N.size = T.size; N.own = T.own; N.alive = T.alive; N.mask = T.mask;
+    N.on = true; N.ki = T.ki; N.i = T.i; N.ax = T.ax; N.az = T.az; N.y = T.y; N.size = T.size; N.size0 = T.size0; N.own = T.own; N.alive = T.alive; N.mask = T.mask;
     N.pl.set(T.pl); N.pl2[0].set(T.pl2[0]); N.pl2[1].set(T.pl2[1]); N.fa.set(T.fa); N.yp.set(T.yp); N.t = T.t; N.delay = T.delay;
     N.tx.set(T.tx); N.tz.set(T.tz); N.kt.set(T.kt); N.kx.set(T.kx); N.kz.set(T.kz); N.falls.set(T.falls); N.drop.set(T.drop); N.rw = 0; N.bl = 0; N.still = false;
   }
@@ -1411,31 +1425,118 @@ export class Plants {
     for (const T of this.cutTreesList) {
       if (!T.on) continue;
       const x = T.ax - wp[0], z = T.az - wp[1];
-      T.rw = rw && sw.timeAt(x, z).rewind >= 0.5 ? T.rw + dt : 0; T.bl = bl && this._bloomAt(b, x, z) ? T.bl + dt : 0;
-      if (T.rw >= 1 || T.bl >= 2) { this._restore(T.ki, T.i, T.ax, T.az, T.size); T.on = false; this._stageDirty = true; this.cutStats.restored++; }
+      const tb = bl ? this._bloomAt(b, x, z) : 0;
+      T.rw = rw && sw.timeAt(x, z).rewind >= 0.5 ? T.rw + dt : 0; T.bl = tb > 0 ? T.bl + dt * tb : 0;
+      if (T.rw >= 1 || T.bl >= 2) { this._restore(T.ki, T.i, T.ax, T.az, T.size0 || T.size, T.size0 || T.size, T.rw >= 1 ? REWOUND_S : REGROW_S); T.on = false; this._stageDirty = true; this.cutStats.restored++; }
     }
     for (let s = 0; s < this.nStumps; s++) {
       if (this._stumpKi[s] < 0) continue;
       const x = this._stumpAbs[s * 2] - wp[0], z = this._stumpAbs[s * 2 + 1] - wp[1];
-      this._stumpT[s * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._stumpT[s * 2] + dt : 0; this._stumpT[s * 2 + 1] = bl && this._bloomAt(b, x, z) ? this._stumpT[s * 2 + 1] + dt : 0;
-      if (this._stumpT[s * 2] >= 1 || this._stumpT[s * 2 + 1] >= 2) { this._restoreStump(s); this._stageDirty = true; }
+      const sb = bl ? this._bloomAt(b, x, z) : 0;
+      this._stumpT[s * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._stumpT[s * 2] + dt : 0; this._stumpT[s * 2 + 1] = sb > 0 ? this._stumpT[s * 2 + 1] + dt * sb : 0;
+      if (this._stumpT[s * 2] >= 1 || this._stumpT[s * 2 + 1] >= 2) { this._restoreStump(s, this._stumpT[s * 2] >= 1 ? REWOUND_S : REGROW_S); this._stageDirty = true; }
     }
     for (let h = 0; h < this.nHidden; h++) {
       if (this._hidKi[h] < 0) continue;
       const x = this._hidAbs[h * 2] - wp[0], z = this._hidAbs[h * 2 + 1] - wp[1];
-      this._hidT[h * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._hidT[h * 2] + dt : 0; this._hidT[h * 2 + 1] = bl && this._bloomAt(b, x, z) ? this._hidT[h * 2 + 1] + dt : 0;
+      const hb = bl ? this._bloomAt(b, x, z) : 0;
+      this._hidT[h * 2] = rw && sw.timeAt(x, z).rewind >= 0.5 ? this._hidT[h * 2] + dt : 0; this._hidT[h * 2 + 1] = hb > 0 ? this._hidT[h * 2 + 1] + dt * hb : 0;
       if (this._hidT[h * 2] >= 1 || this._hidT[h * 2 + 1] >= 2) this._restoreHidden(h);
     }
   }
-  _bloomAt(b, x, z) { for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && b[o + 6] > 0 && hypP(x - b[o], z - b[o + 1]) < b[o + 2]) return true; } return false; }
-  // its size back, as the map has it (by its place in the world: the window may have moved since)
-  _restore(ki, i, ax, az, size) {
+  // how fast bloom at (x, z) brings a cut tree back: 0 none, 1 any bloom (two seconds), REVIVE_FAST Bloom's Revive
+  // (mode 4: one second)
+  _bloomAt(b, x, z) {
+    let f = 0;
+    for (let k = 0; k < 8; k++) { const o = k * 12; if (b[o + 3] === 9 && b[o + 6] > 0 && hypP(x - b[o], z - b[o + 1]) < b[o + 2]) f = Math.max(f, Math.round(b[o + 7]) === 4 ? REVIVE_FAST : 1); }
+    return f;
+  }
+  // its size back, as the map has it (by its place in the world: the window may have moved since); size0: its size as
+  // the map made it (a giant's own); secs: grown back over so long (0: at once)
+  _restore(ki, i, ax, az, size, size0 = size, secs = 0) {
     const wp = this.engine.worldPos || [0, 0], x = ax - wp[0], z = az - wp[1], D = this._data;
     if (i >= 0 && i * 4 + 2 < D.length && Math.abs(D[i * 4] - x) < 0.5 && Math.abs(D[i * 4 + 1] - z) < 0.5) {
-      const c = this._chunkAt(ki, x, z); if (c >= 0) { this._setSize(ki, c, i, size); this._size0[i] = size; }
+      const c = this._chunkAt(ki, x, z); if (c < 0) return;
+      this._size0[i] = size0;
+      if (secs > 0 && this._regrowAdd(ki, i, ax, az, size, secs)) this._setSize(ki, c, i, size * 0.12);
+      else this._setSize(ki, c, i, size);
     }
   }
-  _restoreStump(s) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s]); this._stumpKi[s] = -1; this._stumpsDirty = true; }
+  // ---- a tree growing back out of its stump (Bloom, rewind): its size rises to `size` over `secs` s, eased
+  _regrowAdd(ki, i, ax, az, size, secs) {
+    const L = this._regrow || (this._regrow = []);
+    let e = null; for (const q of L) if (!q.on) { e = q; break; }
+    if (!e) { if (L.length >= REGROW_MOST) return false; e = {}; L.push(e); }
+    e.on = true; e.ki = ki; e.i = i; e.ax = ax; e.az = az; e.size = size; e.t = 0; e.T = secs; this._regrowing = true;
+    return true;
+  }
+  _regrowTick(dt) {
+    if (!this._regrowing) return;
+    const wp = this.engine.worldPos || [0, 0], D = this._data; let any = false;
+    for (const e of this._regrow) {
+      if (!e.on) continue;
+      e.t += dt; const k = Math.min(1, e.t / e.T), f = 0.12 + 0.88 * k * k * (3 - 2 * k);
+      const x = e.ax - wp[0], z = e.az - wp[1];
+      let i = e.i, c;
+      if (i < 0 || i * 4 + 2 >= D.length || Math.abs(D[i * 4] - x) > 0.5 || Math.abs(D[i * 4 + 1] - z) > 0.5) { i = e.i = this._find(e.ki, x, z); c = this._foundC; } else c = this._chunkAt(e.ki, x, z);
+      if (i < 0 || c < 0) { e.on = false; continue; }
+      this._setSize(e.ki, c, i, e.size * f);
+      if (k >= 1) e.on = false; else any = true;
+    }
+    this._regrowing = any;
+  }
+  // ---- giant trees (Bloom's fourth ability: game/powers.js GIANTS). A Giant trees brush (bloom, mode 5) held grows
+  // the place under it (one within 8 m of it, or a new one); rewind (0.5 or more) over a place takes it back down.
+  // A place whose growth has changed since its sizes were last written has them written again: each tree within G_R
+  // of it is its own size (as the map made it) times 1 + (f - 1) w, w 1 within 0.4 G_R of the middle, easing to 0
+  // at G_R. Trees cut (size 0) are left alone. At most G_WRITES a frame; what is left waits for the next.
+  _giantTick(sw, dt) {
+    const b = sw.powers && sw.powers.b; if (!b) return;
+    const G = this._giants || (this._giants = []), wp = this.engine.worldPos || [0, 0];
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12; if (b[o + 3] !== 9 || b[o + 6] <= 0 || Math.round(b[o + 7]) !== 5) continue;
+      const ax = b[o] + wp[0], az = b[o + 1] + wp[1];
+      let g = null; for (const q of G) if (q.on && hypP(q.ax - ax, q.az - az) < 8) { g = q; break; }
+      if (!g) {
+        for (const q of G) if (!q.on) { g = q; break; }
+        if (!g && G.length < G_PLACES) { g = {}; G.push(g); }
+        if (!g) { g = G[0]; for (const q of G) if (q.t0 < g.t0) g = q; }        // (all taken: the oldest gives way)
+        g.on = true; g.ax = ax; g.az = az; g.f = 1; g.fw = 0; g.t0 = this.engine.time || 0;
+      }
+      g.f = Math.min(G_MOST, g.f + dt * G_RATE * Math.min(1, b[o + 6]));
+    }
+    let budget = G_WRITES;
+    for (const g of G) {
+      if (!g.on) continue;
+      const x = g.ax - wp[0], z = g.az - wp[1];
+      if (sw.timeAt && sw.timeAt(x, z).rewind >= 0.5) g.f = Math.max(1, g.f - dt * G_SHRINK);
+      if (Math.abs(g.f - g.fw) < 0.01 || budget <= 0) continue;
+      budget = this._giantWrite(g, x, z, budget);
+      if (budget > 0) { g.fw = g.f; if (g.f <= 1.0001) g.on = false; }
+    }
+  }
+  _giantWrite(g, x, z, budget) {
+    const D = this._data, S0 = this._size0, st = this._chunkStep;
+    for (let ki = 0; ki < this.kinds.length; ki++) {
+      const K = this.kinds[ki]; if (K.reach <= 1000) continue;
+      const ch = K.chunks;
+      for (let cz = Math.floor((z - G_R) / st); cz <= Math.floor((z + G_R) / st); cz++) for (let cx = Math.floor((x - G_R) / st); cx <= Math.floor((x + G_R) / st); cx++) {
+        const c = this._chunkAt(ki, cx * st + 1, cz * st + 1); if (c < 0) continue;
+        const a = ch[c * 4], e = a + ch[c * 4 + 1];
+        for (let i = a; i < e; i++) {
+          const d = hypP(D[i * 4] - x, D[i * 4 + 1] - z); if (d >= G_R) continue;
+          const now = D[i * 4 + 2]; if (now <= 0) continue;
+          const u = Math.min(1, Math.max(0, (G_R - d) / (0.6 * G_R))), w = u * u * (3 - 2 * u), want = S0[i] * (1 + (g.f - 1) * w);
+          if (Math.abs(now - want) <= 0.01 * want) continue;
+          if (budget <= 0) return 0;
+          this._setSize(ki, c, i, want); budget--;
+          if (K.big && want > K.big[c]) K.big[c] = want;      // (the chunk's biggest, by which a whole far chunk is let go)
+        }
+      }
+    }
+    return budget;
+  }
+  _restoreStump(s, secs = 0) { if (this._stumpKi[s] >= 0) this._restore(this._stumpKi[s], this._stumpI[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], this._stumpSize[s], secs); this._stumpKi[s] = -1; this._stumpsDirty = true; }
   _restoreHidden(h) { if (this._hidKi[h] >= 0) this._restore(this._hidKi[h], this._hidI[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h]); this._hidKi[h] = -1; }
 
   // the pieces' rows, by kind (one draw per kind), when anything about them changed; one discarded while warming up
@@ -1509,9 +1610,10 @@ export class Plants {
     if (!this.pCut || !this._pl) return;
     this._shadow(this._pl);
     const wp = this.engine.worldPos || [0, 0];
+    if (this._giants) for (const g of this._giants) g.fw = 0;      // (the giants' sizes are written afresh into the new places)
     // (the new places carry the zeroes over from the old: each record keeps the size it had as built, and gives it
     // back to the sizes kept aside, for Reset and rewind)
-    for (const T of this.cutTreesList) if (T.on) T.i = this._again(T.ki, T.ax, T.az, T.size, wp);
+    for (const T of this.cutTreesList) if (T.on) T.i = this._again(T.ki, T.ax, T.az, T.size0 || T.size, wp);
     for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize[s], wp);
     for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = this._again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h], wp);
     // (queued hits keep their places in the world and are found again when taken; searches move with the window)
@@ -1524,8 +1626,10 @@ export class Plants {
   clearCuts() {
     if (!this.pCut || !this._pl) return;
     // (each record's own size first, where its plant still is: the sizes kept aside may have come zeroed with a move)
-    for (const T of this.cutTreesList) if (T.on) this._restore(T.ki, T.i, T.ax, T.az, T.size);
+    for (const T of this.cutTreesList) if (T.on) this._restore(T.ki, T.i, T.ax, T.az, T.size0 || T.size);
     for (let s = 0; s < this.nStumps; s++) this._restoreStump(s);
+    if (this._regrow) for (const e of this._regrow) e.on = false;
+    if (this._giants) for (const g of this._giants) g.on = false;
     for (let h = 0; h < this.nHidden; h++) this._restoreHidden(h);
     for (const T of this.cutTreesList) T.on = false;
     this.nStumps = 0; this._stumpHead = 0; this._stumpKi.fill(-1); this.nHidden = 0; this._hidHead = 0; this._hidKi.fill(-1); this._qN = 0; this._qHead = 0; for (const S of this._scans) S.on = false;

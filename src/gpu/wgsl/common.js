@@ -132,6 +132,11 @@ fn bendWarp(p : vec3f) -> vec3f {
   return vec3f(p.x + o.x, p.y, p.z + o.y);
 }
 fn toClip(p : vec3f) -> vec4f { return F.viewProj * vec4f(bendWarp(p), 1.0); }
+// toClipWhole: a body small beside the bend (the player, a person, an animal, a house, a tree) is moved whole by the
+// bend at its root, not bent point by point. (Round 3: in a fold of 10 the player's own figure, standing on the bend's
+// knee, was drawn a tenth as thick along the lane, a flat dark blob, and trees and people were sheared across it.
+// The same two bendRaw sums a vertex as toClip, only at the root: no cost.)
+fn toClipWhole(p : vec3f, root : vec3f) -> vec4f { return F.viewProj * vec4f(p + bendWarp(root) - root, 1.0); }
 // The clouds' picture, made before the main picture (see wgsl/clouds.js), at a quarter of its size: layer 0 the light
 // the clouds add (rgb) and how much of what is behind them still shows (a); layer 1 how far off they are (where they
 // start, their mean distance, km, both times how much they hide); layer 2 their shadow on the land (a map round the eye).
