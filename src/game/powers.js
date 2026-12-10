@@ -251,6 +251,12 @@ export function fieldLevel(hasDir, dy, mag) { return !hasDir ? 1 : dy >= 0 ? (ma
 // 14 s, as mist sinks: a few low banks spreading out, where boiling water throws up a white plume that rises and leans
 // with the wind.)
 export const STEAM = { from: 0.5, water: 0.1, every: 0.7, at: 0.4, rise0: 6, rise: 3, thick: 0.75, life: 9 };
+// Quenching (from build 1051): the Ice held or tapped on fire, or on ground hotter than `hot` degrees, puts it out
+// (the simulation's doing, as ever) and flashes the water in it to steam: a puff as heat held on water throws up
+// (STEAM: as often, born as high, rising as fast), as thick as the fire and the heat under the aim are (from `least`
+// of STEAM.thick), for as long as there is fire or heat left there to quench. The simulation adds its own small puffs
+// wherever any cold brush meets fire or hot ground.
+export const QUENCH = { hot: 120, least: 0.35 };
 // FIRE'S SUB-ABILITIES. The owner: "for fire make it the regular heat but make it get 10x hotter, and fireball and
 // a fire out ability".
 // Ten times hotter is the simulation's doing: the ground the heat is held on may now reach 16 000 degrees, not
@@ -383,7 +389,10 @@ export const VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
 // kills nothing: every person and animal within `stun` m is stunned (falls, and lies twitching `stunS` s after it
 // has gone), and it crackles: an arc leaps from it every `arc` s or so to what is near (a stunned body first), and
 // its flash lights the land.
-export const ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
+export const ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14, ease: 0.15, settle: 0.3 };
+// (led, from build 1051, it gathers speed and slows: its speed eases toward the speed it wants over `ease` s, and that
+// is `led` m/s until it is within `settle` s of the aim at it, then less, so it comes to rest there; until then it
+// went off at full speed in a frame and stopped dead, a jerk each time the aim moved)
 // TIME MADE MORE (the owner on build 933: "make time more over powered make it so if I keep holding forward it goes
 // even faster").
 // RUSH: Fast forward held on keeps speeding up: as before for its first `after` s (up to 8 times the usual pace),
@@ -943,8 +952,14 @@ export class Powers {
     const o = this.orb;
     if (!o.on) { o.on = true; o.x = x; o.z = z; o.y = gy + ORB.hover; o.age = 0; o.vx = 0; o.vz = 0; o.seed = rnd() * 100; o.arcT = 0; o.arcK = 1; o.near = null; }
     if (held) {
-      const ex = x - o.x, ez = z - o.z, d = hyp(ex, ez), mv = Math.min(d, ORB.led * dt);
-      if (d > 1e-6) { o.x += ex / d * mv; o.z += ez / d * mv; o.vx = ex / d * mv / Math.max(dt, 1e-3); o.vz = ez / d * mv / Math.max(dt, 1e-3); }
+      const ex = x - o.x, ez = z - o.z, d = hyp(ex, ez);
+      if (d > 1e-6 && dt > 0) {
+        const want = Math.min(ORB.led, d / ORB.settle), e = 1 - Math.exp(-dt / ORB.ease);
+        o.vx += (ex / d * want - o.vx) * e; o.vz += (ez / d * want - o.vz) * e;
+        // (never past the aim: it stops there)
+        const mx = o.vx * dt, mz = o.vz * dt;
+        if (mx * ex + mz * ez >= d * d) { o.x = x; o.z = z; o.vx = o.vz = 0; } else { o.x += mx; o.z += mz; }
+      } else if (dt > 0) { const e = 1 - Math.exp(-dt / ORB.ease); o.vx -= o.vx * e; o.vz -= o.vz * e; }
       o.age = Math.min(o.age, ORB.life - ORB.tail - 4);     // (held, it does not near its end)
     }
     o.held = held;
@@ -1194,6 +1209,15 @@ export class Powers {
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
   // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
+  // The Ice on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
+  _quench(x, z, r, ch, dt) {
+    const on = this.aimIs;
+    if (!(on.fire > 0.05 || on.heat > QUENCH.hot)) return;
+    this._next -= dt; if (this._next > 0) return;
+    const a = rnd() * 6.2832, d = rnd() * STEAM.at * r, k = clamp(QUENCH.least + on.fire + (on.heat - QUENCH.hot) / 600, QUENCH.least, 1);
+    this._puff(x + Math.cos(a) * d, z + Math.sin(a) * d, Math.max(4, r * 0.5), STEAM.thick * k * (0.5 + 0.5 * clamp(ch, 0, 1)), STEAM.life, 0, 0, true);
+    this._next = STEAM.every; this._found('quench');
+  }
   _puff(x, z, r, thick, life, vx, vz, steam = false) {
     this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: steam ? STEAM.rise0 : 0, steam });
     if (this._fogs.length > FOG.most) this._fogs.shift();
@@ -1427,7 +1451,7 @@ export class Powers {
             else if (up > 0) press += 6 * s * Math.min(1, up) * over;                                  // a crush presses it down
             gx += b[o + 4] * 0.3 * over; gz += b[o + 5] * 0.3 * over;                                  // a sideways pull drags it
           }
-        } else if (kind === 5) thin += 0.6 * over;                                                     // ice freezes it out
+        } else if (kind === 5) thin += (p.steam ? 0.15 : 0.6) * over;                                  // ice freezes it out (its own steam of a quench, slowly)
       }
       // the black hole draws it in from far, and tears it apart close in
       if (hole.on) {
@@ -2051,7 +2075,11 @@ export class Powers {
           // once: the owner on build 933, "slow down the freeze it freezes everything make it a gradual thing")
           const held = Math.max(0, (c.heldMs - TAP_MS) / 1000), go = Math.min(1, held / freezeSpread(R));
           const Rf = Math.max(Math.min(R, 3), R * (FREEZE_SPREAD.least + (1 - FREEZE_SPREAD.least) * (1 - (1 - go) * (1 - go))));
-          this.form = go < 1 ? 'Freeze: spreading' : 'Freeze'; this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow, ch, mx, mz, ay, iceTall(R) * tall);
+          // (swept: the frost is laid along the way the aim came this frame, as the held fire and water are, see _stroke)
+          const st = this._stroke(mx, mz, Rf, whole);
+          this.form = go < 1 ? 'Freeze: spreading' : 'Freeze'; this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow * st.k, ch, st.x0, st.z0, ay, iceTall(R) * tall);
+          // held on fire or hot ground it quenches it, and steam flashes off (see QUENCH)
+          if (!this._sky) this._quench(mx, mz, Rf, ch, dt);
         }
       } else if (i === LIGHTNING && able === 'orb') {
         // Ball lightning (see ORB): there at the aim, led by it while held
@@ -2147,7 +2175,7 @@ export class Powers {
         // (held, it spreads out from the aim over BLOOM_GROW.spread s; the ring shows where it will reach)
         const sp = whole ? 1 : BLOOM_GROW.from + (1 - BLOOM_GROW.from) * smoothstep(0, 1, (c.heldMs - TAP_MS) / 1000 / BLOOM_GROW.spread);
         if (hasDir) { const len = Math.min(R * 2, whole ? mapSize : 2 * R_MAX); this.form = 'Wild growth'; this._set(0, mx + dx * len, mz + dz * len, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show); }
-        else { this.form = 'Bloom'; this._set(0, mx, mz, R * sp, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show); }
+        else { const st = this._stroke(mx, mz, R * sp, whole); this.form = 'Bloom'; this._set(0, mx, mz, R * sp, 9, 0, 0, (0.1 + 0.9 * ch) * st.k, 0, st.x0, st.z0, ay, show); }
       } else if (i === TIME) {
         // a bubble of changed time over the area. Held still it runs slow (at full strength a twentieth of the
         // usual pace); slid toward the eye it runs backward (the area is drawn back to how it was); slid any other
@@ -2259,7 +2287,8 @@ export class Powers {
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
         }
         // (wide, a cold snap of a couple of seconds: water skins over, the land frosts, a flurry of snow)
-        else if (i === ICE) { this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R)); hint = beyond(R) ? 'Cold snap' : 'Ice burst'; }
+        else if (i === ICE) { this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R)); hint = beyond(R) ? 'Cold snap' : 'Ice burst';
+          if (!beyond(R) && !this._sky) { this._next = 0; this._quench(mx, mz, R, f, 0); } }
         else if (i === LIGHTNING && able === 'orb') {
           // a ball there at once, drifting off (flicked: that way)
           this.orb.on = false; this._orbAt(mx, mz, ay, 0, false); if (hasDir) { this.orb.vx = dx * ORB.flick; this.orb.vz = dz * ORB.flick; } hint = 'Ball lightning';

@@ -4155,3 +4155,19 @@ to leave to me. Round 1 is how fast things look at 30 frames a second:
 - Checked: naga 31 validates every sim module (31) and the particle look and drawing; all 22 unit tests pass,
   feel.test.mjs has the stroke. Not checked here: no browser or graphics chip, so not seen; the cost is a few
   operations a particle in the look pass and none in the sim.
+
+## Smoother powers, round 2 of 3: the elements meet, and what the aim leads follows it (2026-12-10, build 1051)
+- The Ice quenches fire with steam (gpu/wgsl/sim.js PARTICLES; powers.js QUENCH, _quench). Fire on ice and water on hot
+  ground already made steam; the Ice laid on a fire or on hot ground put it out in silence. Now the simulation adds big
+  steam puffs wherever any cold brush lies over fire or ground hotter than about 90 to 300 degrees (frosty times heat
+  and fire), and the Freeze held, or the Ice tapped, on fire or on ground hotter than QUENCH.hot (120) throws up a
+  plume of steam as heat held on water does (STEAM: one every 0.7 s, as thick as the fire and heat under the aim), for
+  as long as there is any left. The Ice's own brush thins that steam at a quarter of the rate it freezes a mist out.
+- The Freeze and the Bloom held lay lanes when swept, as the held fire and water have since build 1049 (_stroke): a
+  frost or a strip of growth from where the aim was a frame ago, as much in all. Their walls and strips sent one way are
+  as they were.
+- Ball lightning led by the aim gathers speed and slows (ORB.ease 0.15 s, ORB.settle 0.3 s): until now it left at
+  9 m/s in one frame and stopped dead at the aim. Same top speed; it comes to rest at the aim without passing it, and
+  let go it keeps the speed it had for its first moment of drifting.
+- Checked: naga validates every sim module; all 22 unit tests pass, feel.test.mjs has the lanes, the quench (none on
+  cool ground) and the orb's start and stop. Not checked here: no browser or graphics chip, so not seen.

@@ -1,7 +1,7 @@
 // The feel pass of build 1049 (NOTES.md, "Smoother powers"), without the game: the camera's rumble, the strokes the
 // held fire and water lay down, the things the thumb steers, and what winds and rain do to a fireball in the air.
 // Run: node tools/tests/feel.test.mjs
-import { Powers, FOLLOW, STEER, SEND_MS, WIND, FIRE, WATER } from '../../src/game/powers.js';
+import { Powers, FOLLOW, STEER, SEND_MS, WIND, FIRE, WATER, ICE, BLOOM, LIGHTNING, ORB, QUENCH } from '../../src/game/powers.js';
 import { FollowCamera, QUAKE, quakeAt } from '../../src/game/camera.js';
 
 let ok = true;
@@ -110,6 +110,33 @@ const fly = () => { let n = 0; while (P.balls.length && n < 300) { step(); n++; 
   if (bl) { bl.x += 200; step(); }
   check('... a jump (a doorway or a bend) starts it afresh: no stroke across the map', a && Math.hypot(a[0] - a[10], a[1] - a[11]) < 2.5, { a: a && Array.from(a) });
   fly();
+}
+
+// ---- round 2 (build 1051): the frost and the bloom follow the aim; the Ice on fire flashes to steam; ball lightning
+// gathers speed and comes to rest
+const tap = (sel, area) => { press(sel, area, 0); letGo(); };
+{ fresh(); press(ICE, 0.1, 2600); const f0 = B(0);
+  aim.x += 3; step(); const f1 = B(0), want = f0.s * FOLLOW.chord * f1.r / (FOLLOW.chord * f1.r + 3);
+  check('the Freeze held still is round; carried 3 m in a frame it lays frost along the way, as much in all', f0.kind === 5 && f0.x0 === f0.x && f1.kind === 5 && near(f1.x0, 500, 1e-3) && near(f1.x, 503, 1e-3) && near(f1.s, want, want * 0.02), { f0, f1, want });
+  letGo(); idle(60);
+  fresh(); press(BLOOM, 0.1, 2600); const g0 = B(0);
+  aim.z -= 3; step(); const g1 = B(0);
+  check('... and so does the Bloom', g0.kind === 9 && g0.x0 === g0.x && g1.kind === 9 && near(g1.z0, 470, 1e-3) && near(g1.z, 467, 1e-3) && g1.s < g0.s && g1.s > g0.s * 0.5, { g0, g1 });
+  letGo(); idle(60);
+  const steams = () => P._fogs.filter(f => f.steam).length;
+  fresh(); press(ICE, 0.1, 3000); const cold = steams(); letGo(); idle(30);
+  fresh(); P.aimIs.fire = 0.6; press(ICE, 0.1, 3000); const onFire = steams(); letGo(); idle(30);
+  fresh(); P.aimIs.heat = QUENCH.hot + 200; press(ICE, 0.1, 3000); const onHot = steams(); letGo(); idle(30);
+  check('the Freeze held on cool ground throws up no steam; held on fire or on hot ground it quenches it in puffs of steam', cold === 0 && onFire >= 2 && onHot >= 2, { cold, onFire, onHot });
+  fresh(); P.aimIs.fire = 0.6; tap(ICE, 0.1); const tapped = steams();
+  check('... and a tap of the Ice on fire flashes a puff of steam at once', tapped === 1, { tapped });
+  fresh(); idle(30);
+  fresh(); tap(LIGHTNING, 0.1); press(LIGHTNING, 0.1, 600); const o = P.orb;
+  aim.x = 530; step(); const v1 = Math.hypot(o.vx, o.vz);
+  check('ball lightning led off: in the first frame it is still gathering speed (it no longer leaps off at full)', o.on && o.held && v1 > 0.5 && v1 < ORB.led * 0.4, { v1 });
+  let past = 0; for (let k = 0; k < 180; k++) { step(); past = Math.max(past, o.x - 530); }
+  check('... and it comes to rest at the aim, never past it', near(o.x, 530, 0.05) && Math.hypot(o.vx, o.vz) < 0.2 && past <= 1e-6, { x: o.x, vx: o.vx, past });
+  letGo(); idle(30);
 }
 
 console.log(ok ? '\nall passed' : '\nSOME FAILED');
