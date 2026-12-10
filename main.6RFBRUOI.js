@@ -21113,6 +21113,7 @@ var FAR = {
 var REACH4 = { palm: 3200, scrub: 430, grass: 125, pine: 3200, thorn: 3200, aloe: 430, reed: 125, shrub: 430, broadleaf: 3200, kapok: 3200, fern: 3200, banana: 3200 };
 var CROWN_STYLE = { snow: 1, prairie: 2, desert: 3, jungle: 2 };
 var TREE_TALL = { kapok: 28, broadleaf: 14, fern: 5, banana: 4 };
+var SHADOW_SP = { palm: 0, pine: 1, thorn: 2, broadleaf: 3, kapok: 4, fern: 5, banana: 6 };
 var PLANTS = (
   /* wgsl */
   `
@@ -21134,6 +21135,30 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
 // (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
 fn jsel(sp : i32, a0 : vec3f, a1 : vec3f, a2 : vec3f, a3 : vec3f) -> vec3f { return select(select(select(a3, a2, sp == 2), a1, sp == 1), a0, sp <= 0); }
+// The whole crown's shape, for lighting it as one from a way off (see the vertex shader): q a point of the mesh (size
+// 1, before it is turned). xyz the shape's outward direction there (the crown's own frame), w how much light reaches
+// that point through the rest of the crown (1 on its sunlit skin, less low down and deep inside). A crown is a
+// flattened ball over its middle (a thorn tree's an umbrella, the emergent's a wide flat layer, a palm's fronds round
+// where they spring from); a pine's is a cone from its lowest boughs to its tip.
+fn crownForm(part : i32, q : vec3f) -> vec4f {
+  if (part == 5) {
+    let r = length(q.xz); let dir = q.xz / max(r, 1e-3);
+    let u = clamp((q.y - 1.2) / 7.9, 0.0, 1.0);
+    let inside = 1.0 - clamp(r / max(2.4 * (1.0 - u) + 0.1, 0.1), 0.0, 1.0);
+    let rad = dir * 0.86 * smoothstep(0.0, 0.5, r);
+    return vec4f(rad.x, 0.52, rad.y, (1.0 - 0.45 * inside) * mix(0.78, 1.0, u));
+  }
+  var c = vec3f(0.3, 11.6, 0.0); var R = 5.6; var ry = 2.7;                // the canopy tree
+  if (part == 1) { c = vec3f(${CROWN[0].toFixed(2)}, ${(CROWN[1] - 0.8).toFixed(2)}, 0.0); R = 3.6; ry = 1.7; }     // a palm
+  else if (part == 7) { c = vec3f(0.0, 5.25, 0.0); R = 4.6; ry = 0.95; }   // a thorn tree
+  else if (part == 13) { c = vec3f(0.3, 27.0, 0.0); R = 9.6; ry = 2.1; }  // the emergent
+  else if (part == 15) { c = vec3f(0.15, 3.0, 0.05); R = 2.8; ry = 1.4; } // a tree fern
+  else if (part == 17) { c = vec3f(0.03, 2.6, 0.0); R = 2.4; ry = 1.6; }  // a banana
+  let d = q - c;
+  let e = length(vec3f(d.x / R, d.y / ry, d.z / R));
+  let nf = vec3f(d.x / (R * R), d.y / (ry * ry), d.z / (R * R));
+  return vec4f(nf / max(length(nf), 1e-6), mix(0.55, 1.0, smoothstep(0.3, 1.0, e)) * mix(0.72, 1.0, smoothstep(-1.0, 0.5, d.y / ry)));
+}
 fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, part < 16), ${TREE_TALL.kapok.toFixed(1)}, part < 14), ${TREE_TALL.broadleaf.toFixed(1)}, part < 12); }
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
   let base = inst.xy; let size = inst.z; let own = inst.w;
@@ -21253,6 +21278,17 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     } else { p = vec3f(p.x * (1.0 + 0.6 * flat), p.y * (1.0 - 0.9 * flat), p.z * (1.0 + 0.6 * flat)); }
   }
   var n = vec3f(ca * n0.x - sa * n0.z, n0.y, sa * n0.x + ca * n0.z);
+  // (a crown seen from a way off is lit as one round shape, as a whole tree is: its sunward side bright, the side away
+  // in shade, low down and deep inside darker still; near, each clump of leaves is lit as its own, as before. Until
+  // build 1053 every crown was lit alike on both sides at any distance: from high up a wood was one flat green.)
+  var formK = 0.0; var formAO = 1.0;
+  if (kind == 1 && (straight || part == 1)) {
+    let cf = crownForm(part, p0);
+    formK = smoothstep(0.025, 0.14, toCam * F.misc.w);
+    let nf = vec3f(ca * cf.x - sa * cf.z, cf.y, sa * cf.x + ca * cf.z);
+    n = mix(n, nf * max(length(n), 0.5), formK);
+    formAO = mix(1.0, cf.w, formK);
+  }
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
   let sp = length(wnd);
@@ -21343,6 +21379,9 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     if (!pine) { c = mix(c, vec3f(0.86, 0.90, 0.95), (1.0 - smoothstep(-7.0, -0.5, S.y)) * (0.45 + 0.4 * clamp(n0.y, 0.0, 1.0)) * alive); }
     c *= 1.0 - 0.2 * clamp(S.x, 0.0, 1.0);
   }
+  // (no two trees quite the same green: one a little yellower, the next a little bluer, so that from above a wood is
+  // many trees, not one colour)
+  if (kind == 1 && (straight || part == 1)) { let hu = fract(own * 7.31) - 0.5; c *= vec3f(1.0 + 0.22 * hu, 1.0 + 0.05 * hu, 1.0 - 0.24 * hu); }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
   c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
 
@@ -21350,12 +21389,12 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   let view = normalize(F.cam.xyz - world);
   var nl = dot(n, sunDir);
-  if (kind >= 1) { nl = abs(nl) * 0.7 + 0.3; } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
+  if (kind >= 1) { nl = mix(abs(nl) * 0.7 + 0.3, clamp(dot(normalize(n), sunDir) * 0.64 + 0.40, 0.05, 1.0), formK); } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
   var lit = 1.0 - smoothstep(0.0, 1.4, Sh.x - world.y);
   if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }          // in the shade of the palms
   let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
   // (the leaves of a thorn tree's, a pine's or a jungle tree's crown, drawn leaf by leaf in the fragment stage near
@@ -21379,6 +21418,125 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
   return c * mix(1.0, k, l.w);
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }
+`
+);
+var TREE_SHADOWS = (
+  /* wgsl */
+  `
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(4) var tSh : texture_2d<f32>;
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(8) var tE : texture_2d<f32>;
+${FIELD_READ}
+${SKY}
+struct TOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,
+  @location(1) @interpolate(flat) c : vec4f,      // the crown's shadow: where its near and far ends fall (from the foot, m)
+  @location(2) @interpolate(flat) r : vec4f,      // its half-widths at those ends; the trunk's half-width; how dark
+  @location(3) @interpolate(flat) t : vec4f,      // where the trunk's shadow ends (from the foot); how soft (m); fronds
+  @location(4) @interpolate(flat) s : vec4f }     // the fronds' turn; how solid the crown is
+// Per kind, for a tree of size 1 (metres): trunk top, trunk half-width, crown bottom, crown top | crown half-width at
+// the bottom, at the top, fronds (0: a closed crown), how solid. Palm, pine, thorn, canopy tree, emergent, tree fern,
+// banana (as BUILD makes them: a palm's crown leans out over CROWN, a pine is a cone from its lowest boughs to its tip).
+const SP = array<vec4f, 14>(
+  vec4f(8.2, 0.15, 7.4, 8.8), vec4f(3.4, 3.2, 11.0, 0.62),
+  vec4f(1.3, 0.14, 1.2, 9.1), vec4f(2.3, 0.10, 0.0, 0.88),
+  vec4f(4.7, 0.17, 4.5, 6.3), vec4f(4.5, 4.3, 0.0, 0.80),
+  vec4f(8.6, 0.30, 8.4, 14.0), vec4f(5.0, 4.4, 0.0, 0.88),
+  vec4f(24.3, 0.45, 24.4, 29.8), vec4f(9.2, 8.4, 0.0, 0.82),
+  vec4f(3.4, 0.10, 3.1, 4.4), vec4f(2.7, 2.5, 9.0, 0.60),
+  vec4f(2.4, 0.12, 2.3, 4.3), vec4f(2.4, 2.1, 8.0, 0.66));
+const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${TREE_TALL.kapok.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, ${TREE_TALL.banana.toFixed(1)});
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> TOut {
+  var o : TOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+  let sp = min(i32(vid / 6u), 6); let cr = vid % 6u;
+  let base = inst.xy; let size = inst.z; let own = inst.w;
+  let sd = F.sunDir.xyz;
+  let sunUp = smoothstep(0.04, 0.22, sd.y);
+  if (sunUp <= 0.0 || size <= 0.0) { return o; }
+  let h = fieldBilinear(tH, base).r;
+  let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
+  let mpp = toCam * F.misc.w * max(F.fine.w, 1.0);
+  let shown = smoothstep(2.5, 5.0, TALL[sp] * size / max(mpp, 1e-4));
+  if (shown <= 0.0) { return o; }
+  let uv = base / F.map.x;
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let marks = textureSampleLevel(tE, sLin, uv, 0.0);
+  if (marks.w > 0.01) { return o; }                       // being torn out by a black hole
+  let standing = 1.0 - smoothstep(0.05, 0.5, marks.z);    // felled flat: it lies on the ground, no shadow of its own
+  let alive = clamp(X.y * 3.5, 0.0, 1.0);
+  let burnt = smoothstep(0.7, 1.0, X.x) * (1.0 - clamp(X.y * 6.0, 0.0, 1.0));
+  let A = SP[sp * 2]; let B = SP[sp * 2 + 1];
+  // (a thorn tree and the jungle's stand taller or lower, wider or narrower, and lean, as PLANTS makes them)
+  var hv = 1.0; var lk = 0.0;
+  if (sp >= 2) { hv = 0.84 + 0.36 * fract(own * 13.71); lk = (fract(own * 29.31) - 0.5) * select(0.18, 0.34, sp == 2); }
+  let wv = 1.0 / sqrt(hv);
+  let ys = size * hv * mix(1.0, 0.10, burnt);
+  let cw = size * wv * mix(0.30, 1.0, alive) * (1.0 - burnt);
+  let ang = own * 6.2832; let ax = vec2f(cos(ang), sin(ang));     // its own +x, turned as the tree is
+  // where a point on the tree's middle at height y (size 1) stands over the ground, and where its shadow falls
+  let hl = length(sd.xz); let away = select(vec2f(1.0, 0.0), -sd.xz / max(hl, 1e-4), hl > 1e-3);
+  let cot = min(hl / max(sd.y, 0.05), 2.6);
+  let pal = select(0.0, ${CROWN[0].toFixed(2)} / (${CROWN[1].toFixed(2)} * ${CROWN[1].toFixed(2)}), sp == 0);
+  let yT = A.x * ys; let y0 = A.z * ys; let y1 = A.w * ys;
+  let T1 = ax * (yT * hv * lk + pal * A.x * A.x * size) + away * yT * cot;
+  let C0 = ax * (y0 * hv * lk + pal * A.z * A.z * size) + away * y0 * cot;
+  let C1 = ax * (y1 * hv * lk + pal * A.w * A.w * size) + away * y1 * cot;
+  let r0 = B.x * cw; let r1 = B.y * cw; let wt = A.y * size * wv;
+  // (soft: leaves let light through at the rim, and the farther the shadow falls from what casts it, the softer)
+  let soft = 0.18 + 0.05 * (y0 + y1) * 0.5 * (1.0 + cot);
+  // the quad: what the trunk's and the crown's shadows cover, in the frame of the sun's way along the ground
+  let side = vec2f(-away.y, away.x);
+  let rm = max(r0, r1) + soft;
+  let u0 = min(min(0.0, dot(T1, away)) - wt, min(dot(C0, away), dot(C1, away)) - rm) - soft;
+  let u1 = max(max(0.0, dot(T1, away)) + wt, max(dot(C0, away), dot(C1, away)) + rm) + soft;
+  let v0 = min(min(0.0, dot(T1, side)) - wt, min(dot(C0, side), dot(C1, side)) - rm) - soft;
+  let v1 = max(max(0.0, dot(T1, side)) + wt, max(dot(C0, side), dot(C1, side)) + rm) + soft;
+  // how dark: not where the land's or a cloud's shadow already lies, nor under a closed wood's dappled shade near by
+  let mid = base + (C0 + C1) * 0.5;
+  let Sh = textureSampleLevel(tSh, sLin, mid / F.map.x, 0.0);
+  let g = Sh.x - Sh.y;
+  let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
+  let dark = 0.52 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(vec3f(mid.x, g, mid.y)) * (1.0 - leafy);
+  if (dark < 0.01) { return o; }
+  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  let k = off[cr];
+  let rel = away * mix(u0, u1, k.x) + side * mix(v0, v1, k.y);
+  let xz = base + rel;
+  // (laid on the ground at each corner, lifted a little more the wider it is, so a hump between corners does not cut it)
+  let span = max(u1 - u0, v1 - v0);
+  o.pos = toClip(vec3f(xz.x, fieldBilinear(tH, xz).r + 0.06 + 0.012 * span, xz.y));
+  o.pos.z *= 1.004;
+  o.q = rel; o.c = vec4f(C0, C1); o.r = vec4f(r0, r1, wt, dark); o.t = vec4f(T1, soft, B.z * alive * (1.0 - burnt)); o.s = vec4f(own * 6.2832, B.w * mix(0.55, 1.0, alive), 0.0, 0.0);
+  return o;
+}
+fn capsule(q : vec2f, a : vec2f, b : vec2f, ra : f32, rb : f32) -> f32 {
+  let ba = b - a; let t = clamp(dot(q - a, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  return length(q - a - ba * t) - mix(ra, rb, t);
+}
+@fragment fn fs(v : TOut) -> @location(0) vec4f {
+  let px = max(length(fwidth(v.q)), 0.01);
+  let soft = v.t.z + px;
+  var dc = capsule(v.q, v.c.xy, v.c.zw, v.r.x, v.r.y);
+  if (v.t.w > 0.5) {
+    // fronds: a star of them, each a lobe (a palm's, a fern's, a banana's), turned as the plant is
+    let m = (v.c.xy + v.c.zw) * 0.5; let L = v.c.zw - v.c.xy; let ll = length(L);
+    var d = v.q - m;
+    if (ll > 1e-3) { let dl = L / ll; let al = dot(d, dl); d -= dl * al * (ll * 0.5 / (v.r.x + ll * 0.5)); }
+    let th = atan2(d.y, d.x) - v.s.x;
+    let lobe = pow(abs(cos(th * v.t.w * 0.5)), 1.6);
+    // (the fronds blur into a round patch where a pixel covers more than a frond is wide)
+    let k = mix(0.38 + 0.62 * lobe, 0.8, smoothstep(0.15, 0.6, px / max(v.r.x, 0.1) * 4.0));
+    dc = length(d) - v.r.x * k;
+  }
+  let kc = (1.0 - smoothstep(-soft, soft, dc)) * v.s.y;
+  // the trunk: a thin line, faded out where it is thinner than a pixel (it would only flicker)
+  let dt = capsule(v.q, vec2f(0.0), v.t.xy, v.r.z, v.r.z * 0.6);
+  let kt = (1.0 - smoothstep(-px * 0.5, px * 0.5 + 0.04, dt)) * clamp(v.r.z * 2.5 / px, 0.0, 1.0) * 0.85;
+  let a = v.r.w * max(kc, kt);
+  return vec4f(0.0, 0.0, 0.0, a);
+}
 `
 );
 var GROVE_CHUNK = 3072;
@@ -21724,7 +21882,7 @@ var Plants = class {
     for (const k of pl.kinds) {
       const m = BUILD[k.name]();
       if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH4[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7 };
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH4[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
       this.kinds.push(kind);
       for (const x of m.v) verts.push(x);
       for (const i of m.idx) idx.push(i);
@@ -21772,6 +21930,15 @@ var Plants = class {
       depth: depthState,
       cullMode: "none"
     });
+    const darken = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
+    this.pShadow = await renderPipeline(device, "tree shadows", [lFrame, this.layout], TREE_SHADOWS, {
+      buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
+      targets: [{ format: hdrFormat, blend: darken }],
+      depth: { ...depthState, depthWriteEnabled: false },
+      cullMode: "none"
+    });
+    this._shadowRuns = new Int32Array(3 * 4096);
+    this._nShadowRuns = 0;
     this._loadCuts(pl);
     await this.loadGroves(map2, hdrFormat, depthState);
     return true;
@@ -21823,6 +21990,20 @@ var Plants = class {
     pass.setVertexBuffer(1, this.inst);
     pass.setIndexBuffer(this.ib, "uint16");
     let draws = 0, tris = 0;
+    const sr = this._shadowRuns;
+    let ns = 0;
+    const note = (k, first, count) => {
+      if (k.shadow === void 0 || !sr) return;
+      if (ns && sr[ns * 3 - 3] === k.shadow && sr[ns * 3 - 2] + sr[ns * 3 - 1] === first) {
+        sr[ns * 3 - 1] += count;
+        return;
+      }
+      if (ns * 3 + 3 > sr.length) return;
+      sr[ns * 3] = k.shadow;
+      sr[ns * 3 + 1] = first;
+      sr[ns * 3 + 2] = count;
+      ns++;
+    };
     for (const k of this.kinds) {
       const tree = k.reach > 1e3;
       if (tree && noTrees) continue;
@@ -21842,6 +22023,7 @@ var Plants = class {
           if (count) {
             pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first);
             draws++;
+            if (tree) note(k, first, count);
           }
           run = m;
           first = ch[i];
@@ -21852,11 +22034,31 @@ var Plants = class {
       if (count) {
         pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first);
         draws++;
+        if (tree) note(k, first, count);
       }
     }
     this.draws = draws;
     this.tris = tris;
+    this._nShadowRuns = ns;
     if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
+  }
+  // The trees' shadows (after the land, before the sky): one quad per tree drawn this frame, kind by kind (the first
+  // vertex picks the kind's shape: 6 x its number in TREE_SHADOWS' table).
+  drawShadows(pass, c) {
+    const n = this._nShadowRuns;
+    if (!this.pShadow || !n) return;
+    const sim = this.engine.sim, sr = this._shadowRuns;
+    pass.setPipeline(this.pShadow);
+    pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, this.inst);
+    let trees = 0;
+    for (let i = 0; i < n; i++) {
+      pass.draw(6, sr[i * 3 + 2], sr[i * 3] * 6, sr[i * 3 + 1]);
+      trees += sr[i * 3 + 2];
+    }
+    c.draws += n;
+    c.tris += trees * 2;
+    this.shadowTrees = trees;
   }
   destroy() {
     this.vb?.destroy();
@@ -26459,15 +26661,26 @@ fn canon(style : i32) -> vec3f {
   o.lit = landLit(wpos);
   return o;
 }
-// a window: a dark pane in a frame (u across the wall, y up; centre, half width, sill, top); 1 frame, 2 glass
+// (how many metres of wall one pixel spans here, set at the top of fs: stripes, seams and frames finer than about two
+// pixels are drawn as their average shade, not as a flicker. Seen from high up the shingles, logs and boards were
+// finer than the pixels and crawled in moire bands over every roof as the eye moved; build 1053.)
+var<private> pwG : f32 = 0.0;
+// a stripe across x, period long, the first share of it (duty) dark: 0 there, 1 elsewhere, and its average where the
+// stripes are too fine to draw
+fn stripe(x : f32, period : f32, duty : f32) -> f32 {
+  return mix(step(duty, fract(x / period)), 1.0 - duty, smoothstep(0.28, 0.65, pwG / period));
+}
+// a window: a dark pane in a frame (u across the wall, y up; centre, half width, sill, top); 1 frame, 2 glass (the
+// frame left out where it is under a pixel)
 fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   let du = abs(u - cu); if (du > hw || y < y0 || y > y1) { return 0.0; }
-  if (du > hw - 0.07 || y < y0 + 0.07 || y > y1 - 0.07) { return 1.0; }
+  if (pwG < 0.06 && (du > hw - 0.07 || y < y0 + 0.07 || y > y1 - 0.07)) { return 1.0; }
   return 2.0;
 }
 @fragment fn fs(v : HOut) -> @location(0) vec4f {
   // the face's own (flat) normal, toward the eye
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  pwG = max(length(fwidth(v.loc)), 1e-4);
   let toEye = F.cam.xyz - v.world;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let style = i32(v.info.x + 0.5); let part = i32(v.info.y + 0.5); let seed = v.info.z; let dmg = v.info.w;
@@ -26484,7 +26697,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   var base = vec3f(0.6); var glowAt = 0.0; var gloss = 0.03;
   let doorU = select((h2 - 0.5) * W * 0.25, 0.0, style == 2);     // (the timber house's porch is over the middle)
   var win = 0.0;
-  let stone = vec3f(0.47, 0.45, 0.42) * (0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0));
+  let stone = vec3f(0.47, 0.45, 0.42) * mix(0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0), 1.0, smoothstep(0.08, 0.16, pwG));
   if (part == 8 || part == 9 || part == 10) {
     // rubble: earth, broken planks, posts; embers glow in it while it burns
     var heap = vec3f(0.34, 0.27, 0.21);
@@ -26513,6 +26726,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let f = fract(L.y / 0.27);
     base = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * h1) * (0.78 + 0.22 * sin(f * PI));
     if (f < 0.08) { base = vec3f(0.18, 0.12, 0.08); }
+    base = mix(base, vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * h1) * 0.88, smoothstep(0.08, 0.18, pwG));
     if (part == 0 && wallish) {
       if (front && abs(u - doorU) < 0.45 && L.y < 1.9) { base = vec3f(0.34, 0.21, 0.12) * (0.85 + 0.15 * step(0.5, fract(u * 4.0))); glowAt = 0.6; }
       win = select(pane(u, L.y, 0.0, 0.35, 0.95, 1.6), max(pane(u, L.y, doorU - 1.3, 0.32, 0.95, 1.6), pane(u, L.y, doorU + 1.3, 0.32, 0.95, 1.6)), front);
@@ -26524,7 +26738,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     var paint = vec3f(0.86, 0.84, 0.78);
     let pk = i32(h1 * 3.99);
     if (pk == 1) { paint = vec3f(0.60, 0.68, 0.72); } else if (pk == 2) { paint = vec3f(0.84, 0.74, 0.46); } else if (pk == 3) { paint = vec3f(0.62, 0.30, 0.22); }
-    base = paint * (0.9 + 0.1 * step(0.08, fract(L.y / 0.2)));
+    base = paint * (0.9 + 0.1 * stripe(L.y, 0.2, 0.08));
     if (part == 0 && wallish) {
       if (L.y < 0.35) { base = stone; }
       if (abs(u) > select(D, W, frontish) * 0.5 - 0.14) { base = vec3f(0.92, 0.91, 0.88); }
@@ -26534,12 +26748,12 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
       if (win > 0.0) { base = select(vec3f(0.92, 0.91, 0.88), vec3f(0.10, 0.13, 0.17), win > 1.5); gloss = select(0.03, 0.5, win > 1.5); glowAt = 1.0; }
     }
     if (part == 5) { base = paint; win = pane(u, L.y, 0.0, 0.3, Hw + 0.5, Hw + 1.05); if (win > 0.0) { base = select(vec3f(0.92, 0.91, 0.88), vec3f(0.1, 0.12, 0.16), win > 1.5); glowAt = 1.0; } }
-    if (part == 4) { base = vec3f(0.55, 0.26, 0.18) * (0.85 + 0.15 * step(0.12, fract(L.y / 0.18))); }
+    if (part == 4) { base = vec3f(0.55, 0.26, 0.18) * (0.85 + 0.15 * stripe(L.y, 0.18, 0.12)); }
     if (part == 3) { base = vec3f(0.42, 0.28, 0.17); }
   } else if (style == 3) {
     // barn: red (or brown) upright boards, white trim, big doors with crossed braces, a loft door; dark roof
     let red = select(vec3f(0.62, 0.17, 0.12), vec3f(0.42, 0.27, 0.16), h1 > 0.7);
-    base = red * (0.88 + 0.12 * step(0.06, fract(u / 0.3)));
+    base = red * (0.88 + 0.12 * stripe(u, 0.3, 0.06));
     let white = vec3f(0.92, 0.90, 0.86);
     if ((part == 0 || part == 5) && wallish) {
       if (abs(u) > select(D, W, frontish) * 0.5 - 0.2) { base = white; }
@@ -26550,6 +26764,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
           let x = du / dw; let y = ry / dh;
           let brace = min(abs(fract(x * 0.5 + 0.0) * 2.0 - y), abs(1.0 - fract(x * 0.5) * 2.0 - y));
           base = select(red * 0.85, white, du > dw - 0.15 || ry > dh - 0.15 || du < 0.05 || brace < 0.06);
+          base = mix(base, mix(red * 0.85, white, 0.3), smoothstep(0.08, 0.2, pwG));
           glowAt = 0.7;
         }
         let ly = Hw + 0.4;
@@ -26569,7 +26784,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let mud = vec3f(0.46, 0.30, 0.19) * (0.85 + 0.25 * hash3(floor(L * vec3f(3.0, 6.0, 3.0))));
     base = mud;
     if (part == 0 && L.y < 0.25) { base = mud * 0.7; }
-    let thatch = vec3f(0.55, 0.44, 0.24) * (0.8 + 0.25 * step(0.5, fract(L.y * 3.2 + 0.3 * sin(atan2(L.z, L.x) * 9.0)))) * (0.9 + 0.2 * h1);
+    let thatch = vec3f(0.55, 0.44, 0.24) * (0.8 + 0.25 * stripe(L.y + 0.094 * sin(atan2(L.z, L.x) * 9.0), 0.3125, 0.5)) * (0.9 + 0.2 * h1);
     if (part == 1) { base = thatch; }
     if (part == 2) { base = thatch * 0.55; }
     if (part == 12) { base = thatch * 0.75; }
@@ -26578,23 +26793,32 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     // tent or yurt: felt (white in the snow, dark goat hair in the desert, canvas elsewhere), a bright band, ropes
     let place = i32(U.info.x + 0.5);
     var felt = vec3f(0.82, 0.78, 0.66);
-    if (place == 2) { felt = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { felt = vec3f(0.22, 0.17, 0.14) * (1.0 + 0.25 * step(0.5, fract(L.y * 2.2))); }
+    if (place == 2) { felt = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { felt = vec3f(0.22, 0.17, 0.14) * (1.0 + 0.25 * stripe(L.y, 0.4545, 0.5)); }
     base = felt;
     let band = select(vec3f(0.62, 0.12, 0.10), vec3f(0.12, 0.22, 0.50), h1 > 0.5);
     if (part == 0 && abs(L.y - Hw * 0.55) < 0.14) { base = band; }
-    if (part == 0 && (abs(L.y - Hw * 0.2) < 0.025 || abs(L.y - Hw * 0.85) < 0.025)) { base = felt * 0.45; }
-    if (part == 1 && fract(atan2(L.z, L.x) * 1.273) < 0.06) { base = felt * 0.55; }
-    if (part == 6) { base = vec3f(0.75, 0.28, 0.10) * (0.9 + 0.1 * step(0.5, fract(L.y * 5.0))); glowAt = 0.6; }
+    let fine = 1.0 - smoothstep(0.03, 0.08, pwG);           // (ropes and seams: gone where under a pixel)
+    if (part == 0 && (abs(L.y - Hw * 0.2) < 0.025 || abs(L.y - Hw * 0.85) < 0.025)) { base = mix(felt, felt * 0.45, fine); }
+    if (part == 1 && fract(atan2(L.z, L.x) * 1.273) < 0.06) { base = mix(felt, felt * 0.55, fine); }
+    if (part == 6) { base = vec3f(0.75, 0.28, 0.10) * (0.9 + 0.1 * stripe(L.y, 0.2, 0.5)); glowAt = 0.6; }
     if (part == 12) { base = vec3f(0.42, 0.28, 0.17); }
   }
   // roofs: rows of shingles or boards
   if ((part == 1 || part == 2) && style != 0 && style != 5 && style != 4 && style != 6) {
     var rc = vec3f(0.34, 0.22, 0.17);
     if (style == 1) { rc = vec3f(0.30, 0.25, 0.21); } else if (style == 2 && h2 > 0.5) { rc = vec3f(0.33, 0.33, 0.35); }
-    if (style != 3) { base = rc * (0.85 + 0.15 * step(0.12, fract(L.y / 0.2))); }
+    // (each roof weathered its own way, darker or paler, and patched with moss and old shingles in broad patches: from
+    // above a village's roofs were one colour, alike as tiles)
+    rc *= 0.86 + 0.28 * hash1(seed * 3.31 + 0.7);
+    let mossy = smoothstep(0.55, 0.85, sin(v.world.x * 1.7 + seed * 11.0) * sin(v.world.z * 1.3 - seed * 7.0) * 0.5 + 0.5 + 0.2 * sin(v.world.x * 4.1 + v.world.z * 3.3));
+    rc = mix(rc, rc * vec3f(0.78, 0.86, 0.70), mossy * 0.6);
+    if (style != 3) { base = rc * (0.85 + 0.15 * stripe(L.y, 0.2, 0.12)); }
     if (part == 2) { base *= 0.7; }
   }
-  if (style == 4 && part == 1) { base = vec3f(0.38, 0.27, 0.18) * (0.85 + 0.15 * step(0.12, fract(L.y / 0.15))); }
+  if (style == 4 && part == 1) { base = vec3f(0.38, 0.27, 0.18) * (0.85 + 0.15 * stripe(L.y, 0.15, 0.12)); }
+  // (a wall darkens toward its foot, where the ground and the eaves keep the light from it: from above a house then
+  // stands on the land rather than floating on it)
+  if (part == 0 && wallish) { base *= mix(0.72, 1.0, smoothstep(0.0, 0.9, L.y)); }
   // cracks in a damaged wall
   let d1 = smoothstep(0.05, 0.6, dmg);
   if (d1 > 0.0 && part != 8 && part != 9 && part != 10) {
@@ -26868,6 +27092,8 @@ struct FOut {
     if (place == 2) { wall = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { wall = vec3f(0.22, 0.17, 0.14); }
     roof = wall * 0.95;
   }
+  // (each roof weathered its own way, as HOUSES has it)
+  if (style == 1 || style == 2) { roof *= 0.86 + 0.28 * hash1(seed * 3.31 + 0.7); }
   o.col = select(select(wall, roof, part == 1), vec3f(0.47, 0.45, 0.42), part == 2);
   o.info = vec4f(f32(part), clamp(h2.y, 0.0, 1.0), clamp(h2.z, 0.0, 1.0), vLit(wpos));
   return o;
@@ -33703,6 +33929,7 @@ var Engine = class {
     }
     if (this.parts.folk) this.folk.drawGround(mp, c);
     if (this.parts.folk) this.folk.drawShadows(mp, c);
+    if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false) this.plants.drawShadows(mp, c);
     if (this.parts.sky) {
       mp.setPipeline(this.pSky);
       mp.draw(3);
