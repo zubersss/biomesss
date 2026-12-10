@@ -8019,14 +8019,14 @@ var Governor = class {
     this._changed("jump", JUMP_SETTLE);
     return true;
   }
-  _begin(knob2, to, dir, why, before, mode = "") {
-    const from = knob2.level, c = this.ctx;
-    if (dir > 0 && knob2.jumpedFrom >= 0 && to <= knob2.jumpedFrom) knob2.jumpedFrom = -1;
-    knob2.level = to;
-    knob2.apply(to);
-    if (dir > 0) knob2.lastUp = this.frame;
+  _begin(knob3, to, dir, why, before, mode = "") {
+    const from = knob3.level, c = this.ctx;
+    if (dir > 0 && knob3.jumpedFrom >= 0 && to <= knob3.jumpedFrom) knob3.jumpedFrom = -1;
+    knob3.level = to;
+    knob3.apply(to);
+    if (dir > 0) knob3.lastUp = this.frame;
     this.trial = {
-      knob: knob2,
+      knob: knob3,
       from,
       to,
       dir,
@@ -8054,7 +8054,7 @@ var Governor = class {
     this.changes++;
     this._dirty = true;
     this._changed(dir > 0 ? "up" : "down");
-    this.onChange(knob2, from, to, why, null);
+    this.onChange(knob3, from, to, why, null);
   }
   describe() {
     return this.knobs.map((k) => `${k.name}=${k.level}`).join(" ");
@@ -11723,16 +11723,6 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   let Rf = max(R, 20.0);
   a *= 1.0 - smoothstep(min(0.06 * Rf, 30.0), min(0.2 * Rf, 120.0), px);
   return vec4f(c * (0.9 + 0.9 * glow), a * (0.10 + 0.90 * glow));
-}
-`
-);
-var FULLSCREEN_VS = (
-  /* wgsl */
-  `
-struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f }
-@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y));
 }
 `
 );
@@ -19246,6 +19236,7 @@ var FarLight = class {
 };
 
 // src/gpu/wgsl/painted.js
+var NEAR_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("near") === "0" ? "0.0" : "1.0";
 var LAND_WGSL = (
   /* wgsl */
   `
@@ -20396,6 +20387,20 @@ fn grassPatch(p : vec2f) -> vec3f {
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   c *= farTone;
+  // ---- the ground close by, finer than any noise above: grains and clods of earth a shade paler or darker, small
+  // stones, the dimples of trodden sand and snow; and the same lumps tilting the ground a little, so a low sun picks
+  // each one out. One read of the noise 0.83 m a tile, only within the last few tens of metres (a pixel under 8 cm),
+  // eased out before its texels could shimmer. (Build 1053: until then the finest was the 4.7 m noise, and close by
+  // the bare ground lay smooth as felt between the grass.) ?near=0 leaves it off.
+  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K};
+  if (nearK > 0.0) {
+    let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
+    let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);           // (sand and snow are fine and even)
+    let rough = (1.0 - smoothG) * (1.0 - canopy);
+    let clod = (nF.r - 0.5) * mix(0.10, 0.24, rough) + smoothstep(0.72, 0.86, nF.b) * 0.12 * rough - smoothstep(0.70, 0.84, 1.0 - nF.b) * 0.06 * rough;
+    c *= 1.0 + clod * nearK;
+    n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
+  }
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;
@@ -24290,19 +24295,54 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
 );
 
 // src/gpu/wgsl/post.js
+var QS2 = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+var knob2 = (name, def) => {
+  const v = QS2 && QS2.get(name);
+  return v !== null && v !== "" && isFinite(+v) ? +v : def;
+};
+var GRADE = knob2("grade", 1) > 0;
+var VIB = (GRADE ? knob2("vib", 0.3) : 0).toFixed(4);
+var CON = (GRADE ? knob2("con", 0.14) : 0).toFixed(4);
+var TONE = (GRADE ? knob2("tone", 1) : 0).toFixed(4);
+var VIG = (GRADE ? knob2("vig", 0.18) : 0).toFixed(4);
+var GLARE = (GRADE ? knob2("glare", 1) : 0).toFixed(4);
 var POST = (
   /* wgsl */
   `
-${FULLSCREEN_VS}
 ${DITHER}
 // uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
 // time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
 // along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
 // (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f }
+// | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
+// eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
+// the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), unused
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
+struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
+// The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
+// reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
+// or a cloud in front of the sun takes its share away). Nine reads a frame, not nine a pixel.
+@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  var vis = 0.0;
+  if (U.sun.z > 0.0 && U.sun.w > 0.0 && ${GLARE} > 0.0) {
+    let used = vec2f(textureDimensions(tColor)) * U.scale.xy;
+    let c = U.sun.xy * used;
+    let r = U.misc.x;
+    for (var a = -1; a <= 1; a++) {
+      for (var b = -1; b <= 1; b++) {
+        let q = clamp(c + vec2f(f32(a), f32(b)) * r, vec2f(0.0), used - 1.0);
+        let l = dot(textureLoad(tColor, vec2i(q), 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
+        vis += smoothstep(0.18, 0.65, l / U.sun.w);
+      }
+    }
+    vis *= U.sun.z / 9.0;
+  }
+  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
+}
 fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display gamma
   let a = x * (2.51 * x + 0.03);
   let b = x * (2.43 * x + 0.59) + 0.14;
@@ -24315,6 +24355,28 @@ fn tonemap1(x : f32) -> f32 {
   return pow(clamp(a / b, 0.0, 1.0), 1.0 / 2.2);
 }
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
+// The look, on the tone-mapped colour (0..1, as the screen shows it). Worked out on the phone at a few dozen sums a
+// pixel, under the cost of reading the picture this pass already pays.
+fn look(o : vec3f, uv : vec2f) -> vec3f {
+  let l = dot(o, LUMA);
+  // vibrance: a dull colour gets up to VIB more of its own colour, a vivid one hardly any (no neon), black and near
+  // black none (no coloured noise in the dark)
+  let mx = max(o.r, max(o.g, o.b)); let mn = min(o.r, min(o.g, o.b));
+  let sat = (mx - mn) / max(mx, 1e-4);
+  var c = clamp(vec3f(l) + (o - vec3f(l)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.02, 0.25, l)), vec3f(0.0), vec3f(1.0));
+  // contrast: a gentle S about the middle (black stays black, white stays white)
+  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
+  // the shade a little cooler and the lit a little warmer: the painter's warm light and coloured shade. The brightest
+  // (snow, cloud tops, the sun) are left white, not cream.
+  let l2 = dot(c, LUMA);
+  let shade = 1.0 - smoothstep(0.0, 0.5, l2);
+  let light = smoothstep(0.42, 0.75, l2) * (1.0 - smoothstep(0.82, 0.98, l2));
+  c *= 1.0 + ${TONE} * (shade * vec3f(-0.035, -0.005, 0.045) + light * vec3f(0.035, 0.008, -0.04));
+  // the corners a little darker (on the screen's own shape: a wide oval)
+  let d = uv - 0.5;
+  c *= 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  return clamp(c, vec3f(0.0), vec3f(1.0));
+}
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   // the Sword's seam (DESIGN.md 8.3; all 0 without the Sword, and then this is the picture as before): s across its
   // line, t along it; beyond the line, between the rift's ends and inside its band, the picture slides along it
@@ -24326,7 +24388,14 @@ const LUMA = vec3f(0.2126, 0.7152, 0.0722);
   let shear = side * U.seam.w * (1.0 - smoothstep(0.7, 1.0, abs(s) / max(U.band.z, 1e-4))) * (1.0 - smoothstep(0.0, 0.05, past));
   let suv = v.uv + shear * tg;
   let uv = clamp(suv * U.scale.xy, vec2f(0.0), U.scale.zw);
-  let c0 = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
+  var c0 = textureSampleLevel(tColor, sLin, uv, 0.0).rgb * U.grade.x;
+  // the sun's glare where it shows: a bright core round its disc and a wide soft veil, both in its colour, laid over
+  // whatever stands near it on the screen (light scattered in the eye and the air close by), before the tone curve
+  if (v.sunVis > 0.001) {
+    let ds = (v.uv - U.sun.xy) * vec2f(U.sunC.w, 1.0);
+    let r2 = dot(ds, ds);
+    c0 += U.sunC.rgb * v.sunVis * ${GLARE} * U.grade.x * (0.45 / (1.0 + r2 * 300.0) + 0.10 * exp(-sqrt(r2) * 2.6));
+  }
   var o = tonemap(c0);
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
@@ -24351,6 +24420,7 @@ const LUMA = vec3f(0.2126, 0.7152, 0.0722);
     let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
     o = clamp(o * max(r, 0.0), vec3f(0.0), vec3f(1.0));
   }
+  o = look(o, v.uv);
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
@@ -33533,8 +33603,8 @@ var Engine = class {
     });
     this.portal = new PortalView(this);
     await this.portal.load(map2, W, this._lodHeights);
-    this.postUBO = uniformBuffer(device, "post", 16);
-    this.lPost = layout(device, "post", [L.ubo(0, "f"), L.tex(1, "f"), L.samp(2, "f")]);
+    this.postUBO = uniformBuffer(device, "post", 28);
+    this.lPost = layout(device, "post", [L.ubo(0, "vf"), L.tex(1, "vf"), L.samp(2, "f")]);
     this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
     this._mainPass = {
@@ -33814,6 +33884,7 @@ var Engine = class {
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
+    this._sunGlare(sky, cam, w, h, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -34092,6 +34163,36 @@ var Engine = class {
       ms[2] = now + 8;
     }
     this.cuts?.shift(dx, dz);
+  }
+  // The sun on the screen, for its glare in the last pass (wgsl/post.js): post[16..17] its place (uv, down the
+  // screen), post[18] how far inside the screen it is (0 behind the eye or off the screen, eased in over the last 4 %
+  // of the screen's height at the edges, so the glare comes and goes smoothly), post[19] its disc's light in the
+  // picture unhidden (skyColor in common.js: 34 x the sun's colour at its middle); post[20..22] the glare's colour,
+  // post[23] the screen's width over its height; post[24] the reach of the nine reads over the disc, in picture texels
+  // (half the disc's radius, 1.09 degrees). No allocation.
+  _sunGlare(sky, cam, w, h, p) {
+    const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
+    const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
+    p[16] = 0;
+    p[17] = 0;
+    p[18] = 0;
+    p[19] = 0;
+    if (cw > 1e-4 && d[1] > -0.02) {
+      const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, m = 0.04, a = h / w;
+      const inside = Math.min(u / (m * a), (1 - u) / (m * a), v / m, (1 - v) / m);
+      if (inside > 0) {
+        p[16] = u;
+        p[17] = v;
+        p[18] = Math.min(1, inside) * Math.min(1, (d[1] + 0.02) / 0.06);
+        p[19] = 34 * (0.2126 * sc[0] + 0.7152 * sc[1] + 0.0722 * sc[2]);
+      }
+    }
+    const k = 0.6 * (sc[3] || 1);
+    p[20] = sc[0] * k;
+    p[21] = sc[1] * k;
+    p[22] = sc[2] * k;
+    p[23] = w / Math.max(h, 1);
+    p[24] = Math.max(1, 0.55 * 0.019 * h / (2 * Math.tan(cam.fov * (cam.fovScale || 1) / 2)));
   }
   // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam
   // line (post[2..5] at height post[7], window m) as a line n.uv = c on the screen, its far side (away from the
