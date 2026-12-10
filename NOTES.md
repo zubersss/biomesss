@@ -4182,3 +4182,28 @@ to leave to me. Round 1 is how fast things look at 30 frames a second:
 - The three rounds together (builds 1050 to 1052): fast sparks, embers and drops drawn as streaks; one stream of fire
   behind a fireball; the Ice and the Water quench fire and hot ground with steam; the Freeze and the Bloom follow a
   moving aim in lanes; ball lightning gathers speed and comes to rest.
+
+## Trees, houses and people from high up, round 1 (2026-12-10)
+- Asked for: trees, houses and people that look clearly better seen from high up, toward the clouds (and, widened the
+  same evening, trees with leaves and barked trunks, better plants, all drawn well far up and up close).
+- Trees cast their own shadows (plants.js TREE_SHADOWS, Plants.drawShadows): every tree drawn one by one lays a soft
+  patch on the ground after the land is drawn, as the villagers' shadows are laid (wgsl/folk.js SHADOWS): its crown's
+  shadow thrown away from the sun by its height (a tapered capsule: a cone for a pine, a flattened ball for the
+  others, a star of fronds for palms, ferns and bananas, blurring round where a pixel is wider than a frond), and a
+  thin line for its trunk (gone where thinner than a pixel). One quad (six corners) per tree, the kind picked by the
+  draw's first vertex (6 x its row in SP); the trees drawn are noted as Plants.draw draws them, so the shadows cost no
+  culling of their own. None where the land or a cloud already shades that ground, nor under a closed wood near by
+  (none where the crowns' dappled shade lies: painted.js leafy), less as a crown burns, none once felled or torn out; they
+  fade with the tree as it is let go. Until now a wood seen from above stood on the land with no shade under it, and a
+  lone thorn tree on the prairie was a green dot.
+- Crowns lit as one round shape from a way off (crownForm): past about 25 to 120 m (by pixel size, toCam x misc.w
+  0.025 to 0.14) a crown's light comes from the whole crown's shape (a flattened ball, an umbrella for a thorn tree,
+  a wide layer for the emergent, a cone for a pine, a dome over a palm's fronds), its sunward side bright, the side
+  away in shade, low down and deep inside darker; near, each clump is lit as before (abs: both sides alike). And no two
+  crowns quite the same green (own: yellower or bluer). Until now every crown at every distance was lit alike on both
+  sides, and a wood from high up was one flat green.
+- Houses: the shingles, logs, boards, thatch and felt stripes, the window frames, the barn doors' braces and the stone
+  blocks are drawn as their average shade where they are finer than about two pixels (pwG: metres a pixel spans,
+  fwidth of the house's own coordinates); from high up they crawled in moire bands over every roof as the eye moved.
+  Each roof weathers its own way (darker or paler, broad mossy patches), near and far alike; walls darken toward
+  their foot.

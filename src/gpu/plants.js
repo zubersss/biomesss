@@ -421,6 +421,8 @@ const CROWN_STYLE = { snow: 1, prairie: 2, desert: 3, jungle: 2 };
 // (how tall each tree kind stands at size 1, m: how big it is on the screen, for letting it go when it is too small to
 // see; the pine's and the palm's 7 m by default)
 export const TREE_TALL = { kapok: 28, broadleaf: 14, fern: 5, banana: 4 };
+// (which shape in TREE_SHADOWS' table each kind of tree casts; small plants cast none)
+const SHADOW_SP = { palm: 0, pine: 1, thorn: 2, broadleaf: 3, kapok: 4, fern: 5, banana: 6 };
 
 export const PLANTS = /* wgsl */`
 ${FRAME}
@@ -441,6 +443,30 @@ const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 
 // (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
 fn jsel(sp : i32, a0 : vec3f, a1 : vec3f, a2 : vec3f, a3 : vec3f) -> vec3f { return select(select(select(a3, a2, sp == 2), a1, sp == 1), a0, sp <= 0); }
+// The whole crown's shape, for lighting it as one from a way off (see the vertex shader): q a point of the mesh (size
+// 1, before it is turned). xyz the shape's outward direction there (the crown's own frame), w how much light reaches
+// that point through the rest of the crown (1 on its sunlit skin, less low down and deep inside). A crown is a
+// flattened ball over its middle (a thorn tree's an umbrella, the emergent's a wide flat layer, a palm's fronds round
+// where they spring from); a pine's is a cone from its lowest boughs to its tip.
+fn crownForm(part : i32, q : vec3f) -> vec4f {
+  if (part == 5) {
+    let r = length(q.xz); let dir = q.xz / max(r, 1e-3);
+    let u = clamp((q.y - 1.2) / 7.9, 0.0, 1.0);
+    let inside = 1.0 - clamp(r / max(2.4 * (1.0 - u) + 0.1, 0.1), 0.0, 1.0);
+    let rad = dir * 0.86 * smoothstep(0.0, 0.5, r);
+    return vec4f(rad.x, 0.52, rad.y, (1.0 - 0.45 * inside) * mix(0.78, 1.0, u));
+  }
+  var c = vec3f(0.3, 11.6, 0.0); var R = 5.6; var ry = 2.7;                // the canopy tree
+  if (part == 1) { c = vec3f(${CROWN[0].toFixed(2)}, ${(CROWN[1] - 0.8).toFixed(2)}, 0.0); R = 3.6; ry = 1.7; }     // a palm
+  else if (part == 7) { c = vec3f(0.0, 5.25, 0.0); R = 4.6; ry = 0.95; }   // a thorn tree
+  else if (part == 13) { c = vec3f(0.3, 27.0, 0.0); R = 9.6; ry = 2.1; }  // the emergent
+  else if (part == 15) { c = vec3f(0.15, 3.0, 0.05); R = 2.8; ry = 1.4; } // a tree fern
+  else if (part == 17) { c = vec3f(0.03, 2.6, 0.0); R = 2.4; ry = 1.6; }  // a banana
+  let d = q - c;
+  let e = length(vec3f(d.x / R, d.y / ry, d.z / R));
+  let nf = vec3f(d.x / (R * R), d.y / (ry * ry), d.z / (R * R));
+  return vec4f(nf / max(length(nf), 1e-6), mix(0.55, 1.0, smoothstep(0.3, 1.0, e)) * mix(0.72, 1.0, smoothstep(-1.0, 0.5, d.y / ry)));
+}
 fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, part < 16), ${TREE_TALL.kapok.toFixed(1)}, part < 14), ${TREE_TALL.broadleaf.toFixed(1)}, part < 12); }
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
   let base = inst.xy; let size = inst.z; let own = inst.w;
@@ -560,6 +586,17 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     } else { p = vec3f(p.x * (1.0 + 0.6 * flat), p.y * (1.0 - 0.9 * flat), p.z * (1.0 + 0.6 * flat)); }
   }
   var n = vec3f(ca * n0.x - sa * n0.z, n0.y, sa * n0.x + ca * n0.z);
+  // (a crown seen from a way off is lit as one round shape, as a whole tree is: its sunward side bright, the side away
+  // in shade, low down and deep inside darker still; near, each clump of leaves is lit as its own, as before. Until
+  // build 1053 every crown was lit alike on both sides at any distance: from high up a wood was one flat green.)
+  var formK = 0.0; var formAO = 1.0;
+  if (kind == 1 && (straight || part == 1)) {
+    let cf = crownForm(part, p0);
+    formK = smoothstep(0.025, 0.14, toCam * F.misc.w);
+    let nf = vec3f(ca * cf.x - sa * cf.z, cf.y, sa * cf.x + ca * cf.z);
+    n = mix(n, nf * max(length(n), 0.5), formK);
+    formAO = mix(1.0, cf.w, formK);
+  }
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
   let sp = length(wnd);
@@ -650,6 +687,9 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     if (!pine) { c = mix(c, vec3f(0.86, 0.90, 0.95), (1.0 - smoothstep(-7.0, -0.5, S.y)) * (0.45 + 0.4 * clamp(n0.y, 0.0, 1.0)) * alive); }
     c *= 1.0 - 0.2 * clamp(S.x, 0.0, 1.0);
   }
+  // (no two trees quite the same green: one a little yellower, the next a little bluer, so that from above a wood is
+  // many trees, not one colour)
+  if (kind == 1 && (straight || part == 1)) { let hu = fract(own * 7.31) - 0.5; c *= vec3f(1.0 + 0.22 * hu, 1.0 + 0.05 * hu, 1.0 - 0.24 * hu); }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
   c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
 
@@ -657,12 +697,12 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   let view = normalize(F.cam.xyz - world);
   var nl = dot(n, sunDir);
-  if (kind >= 1) { nl = abs(nl) * 0.7 + 0.3; } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
+  if (kind >= 1) { nl = mix(abs(nl) * 0.7 + 0.3, clamp(dot(normalize(n), sunDir) * 0.64 + 0.40, 0.05, 1.0), formK); } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
   var lit = 1.0 - smoothstep(0.0, 1.4, Sh.x - world.y);
   if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }          // in the shade of the palms
   let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
   // (the leaves of a thorn tree's, a pine's or a jungle tree's crown, drawn leaf by leaf in the fragment stage near
@@ -686,6 +726,132 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
   return c * mix(1.0, k, l.w);
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }
+`;
+
+// ---- Trees' shadows on the ground.
+// Seen from high up a wood without shadows is flat: crowns pasted on the land. Each tree drawn one by one casts its own
+// shadow, a soft patch laid on the ground after the land is drawn (as the villagers' are, wgsl/folk.js SHADOWS): the
+// crown's, thrown away from the sun by its height, and a thin line for the trunk joining it to the foot. One flat quad
+// per tree, six corners, its kind picked by which six corners are drawn (first vertex = 6 x its kind; the shape table
+// SP). Shown only while the tree itself is (the same let-go as PLANTS), not where the land or a cloud already shades
+// that ground, and none where the crowns' own dappled shade already lies (near, under a closed wood: they would only
+// darken it twice, and cost the most there). Burnt crowns cast
+// less and stumps only a stub; felled or torn out, nothing.
+export const TREE_SHADOWS = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(4) var tSh : texture_2d<f32>;
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(8) var tE : texture_2d<f32>;
+${FIELD_READ}
+${SKY}
+struct TOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,
+  @location(1) @interpolate(flat) c : vec4f,      // the crown's shadow: where its near and far ends fall (from the foot, m)
+  @location(2) @interpolate(flat) r : vec4f,      // its half-widths at those ends; the trunk's half-width; how dark
+  @location(3) @interpolate(flat) t : vec4f,      // where the trunk's shadow ends (from the foot); how soft (m); fronds
+  @location(4) @interpolate(flat) s : vec4f }     // the fronds' turn; how solid the crown is
+// Per kind, for a tree of size 1 (metres): trunk top, trunk half-width, crown bottom, crown top | crown half-width at
+// the bottom, at the top, fronds (0: a closed crown), how solid. Palm, pine, thorn, canopy tree, emergent, tree fern,
+// banana (as BUILD makes them: a palm's crown leans out over CROWN, a pine is a cone from its lowest boughs to its tip).
+const SP = array<vec4f, 14>(
+  vec4f(8.2, 0.15, 7.4, 8.8), vec4f(3.4, 3.2, 11.0, 0.62),
+  vec4f(1.3, 0.14, 1.2, 9.1), vec4f(2.3, 0.10, 0.0, 0.88),
+  vec4f(4.7, 0.17, 4.5, 6.3), vec4f(4.5, 4.3, 0.0, 0.80),
+  vec4f(8.6, 0.30, 8.4, 14.0), vec4f(5.0, 4.4, 0.0, 0.88),
+  vec4f(24.3, 0.45, 24.4, 29.8), vec4f(9.2, 8.4, 0.0, 0.82),
+  vec4f(3.4, 0.10, 3.1, 4.4), vec4f(2.7, 2.5, 9.0, 0.60),
+  vec4f(2.4, 0.12, 2.3, 4.3), vec4f(2.4, 2.1, 8.0, 0.66));
+const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${TREE_TALL.kapok.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, ${TREE_TALL.banana.toFixed(1)});
+@vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> TOut {
+  var o : TOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
+  let sp = min(i32(vid / 6u), 6); let cr = vid % 6u;
+  let base = inst.xy; let size = inst.z; let own = inst.w;
+  let sd = F.sunDir.xyz;
+  let sunUp = smoothstep(0.04, 0.22, sd.y);
+  if (sunUp <= 0.0 || size <= 0.0) { return o; }
+  let h = fieldBilinear(tH, base).r;
+  let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
+  let mpp = toCam * F.misc.w * max(F.fine.w, 1.0);
+  let shown = smoothstep(2.5, 5.0, TALL[sp] * size / max(mpp, 1e-4));
+  if (shown <= 0.0) { return o; }
+  let uv = base / F.map.x;
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let marks = textureSampleLevel(tE, sLin, uv, 0.0);
+  if (marks.w > 0.01) { return o; }                       // being torn out by a black hole
+  let standing = 1.0 - smoothstep(0.05, 0.5, marks.z);    // felled flat: it lies on the ground, no shadow of its own
+  let alive = clamp(X.y * 3.5, 0.0, 1.0);
+  let burnt = smoothstep(0.7, 1.0, X.x) * (1.0 - clamp(X.y * 6.0, 0.0, 1.0));
+  let A = SP[sp * 2]; let B = SP[sp * 2 + 1];
+  // (a thorn tree and the jungle's stand taller or lower, wider or narrower, and lean, as PLANTS makes them)
+  var hv = 1.0; var lk = 0.0;
+  if (sp >= 2) { hv = 0.84 + 0.36 * fract(own * 13.71); lk = (fract(own * 29.31) - 0.5) * select(0.18, 0.34, sp == 2); }
+  let wv = 1.0 / sqrt(hv);
+  let ys = size * hv * mix(1.0, 0.10, burnt);
+  let cw = size * wv * mix(0.30, 1.0, alive) * (1.0 - burnt);
+  let ang = own * 6.2832; let ax = vec2f(cos(ang), sin(ang));     // its own +x, turned as the tree is
+  // where a point on the tree's middle at height y (size 1) stands over the ground, and where its shadow falls
+  let hl = length(sd.xz); let away = select(vec2f(1.0, 0.0), -sd.xz / max(hl, 1e-4), hl > 1e-3);
+  let cot = min(hl / max(sd.y, 0.05), 2.6);
+  let pal = select(0.0, ${CROWN[0].toFixed(2)} / (${CROWN[1].toFixed(2)} * ${CROWN[1].toFixed(2)}), sp == 0);
+  let yT = A.x * ys; let y0 = A.z * ys; let y1 = A.w * ys;
+  let T1 = ax * (yT * hv * lk + pal * A.x * A.x * size) + away * yT * cot;
+  let C0 = ax * (y0 * hv * lk + pal * A.z * A.z * size) + away * y0 * cot;
+  let C1 = ax * (y1 * hv * lk + pal * A.w * A.w * size) + away * y1 * cot;
+  let r0 = B.x * cw; let r1 = B.y * cw; let wt = A.y * size * wv;
+  // (soft: leaves let light through at the rim, and the farther the shadow falls from what casts it, the softer)
+  let soft = 0.18 + 0.05 * (y0 + y1) * 0.5 * (1.0 + cot);
+  // the quad: what the trunk's and the crown's shadows cover, in the frame of the sun's way along the ground
+  let side = vec2f(-away.y, away.x);
+  let rm = max(r0, r1) + soft;
+  let u0 = min(min(0.0, dot(T1, away)) - wt, min(dot(C0, away), dot(C1, away)) - rm) - soft;
+  let u1 = max(max(0.0, dot(T1, away)) + wt, max(dot(C0, away), dot(C1, away)) + rm) + soft;
+  let v0 = min(min(0.0, dot(T1, side)) - wt, min(dot(C0, side), dot(C1, side)) - rm) - soft;
+  let v1 = max(max(0.0, dot(T1, side)) + wt, max(dot(C0, side), dot(C1, side)) + rm) + soft;
+  // how dark: not where the land's or a cloud's shadow already lies, nor under a closed wood's dappled shade near by
+  let mid = base + (C0 + C1) * 0.5;
+  let Sh = textureSampleLevel(tSh, sLin, mid / F.map.x, 0.0);
+  let g = Sh.x - Sh.y;
+  let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
+  let dark = 0.52 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(vec3f(mid.x, g, mid.y)) * (1.0 - leafy);
+  if (dark < 0.01) { return o; }
+  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  let k = off[cr];
+  let rel = away * mix(u0, u1, k.x) + side * mix(v0, v1, k.y);
+  let xz = base + rel;
+  // (laid on the ground at each corner, lifted a little more the wider it is, so a hump between corners does not cut it)
+  let span = max(u1 - u0, v1 - v0);
+  o.pos = toClip(vec3f(xz.x, fieldBilinear(tH, xz).r + 0.06 + 0.012 * span, xz.y));
+  o.pos.z *= 1.004;
+  o.q = rel; o.c = vec4f(C0, C1); o.r = vec4f(r0, r1, wt, dark); o.t = vec4f(T1, soft, B.z * alive * (1.0 - burnt)); o.s = vec4f(own * 6.2832, B.w * mix(0.55, 1.0, alive), 0.0, 0.0);
+  return o;
+}
+fn capsule(q : vec2f, a : vec2f, b : vec2f, ra : f32, rb : f32) -> f32 {
+  let ba = b - a; let t = clamp(dot(q - a, ba) / max(dot(ba, ba), 1e-6), 0.0, 1.0);
+  return length(q - a - ba * t) - mix(ra, rb, t);
+}
+@fragment fn fs(v : TOut) -> @location(0) vec4f {
+  let px = max(length(fwidth(v.q)), 0.01);
+  let soft = v.t.z + px;
+  var dc = capsule(v.q, v.c.xy, v.c.zw, v.r.x, v.r.y);
+  if (v.t.w > 0.5) {
+    // fronds: a star of them, each a lobe (a palm's, a fern's, a banana's), turned as the plant is
+    let m = (v.c.xy + v.c.zw) * 0.5; let L = v.c.zw - v.c.xy; let ll = length(L);
+    var d = v.q - m;
+    if (ll > 1e-3) { let dl = L / ll; let al = dot(d, dl); d -= dl * al * (ll * 0.5 / (v.r.x + ll * 0.5)); }
+    let th = atan2(d.y, d.x) - v.s.x;
+    let lobe = pow(abs(cos(th * v.t.w * 0.5)), 1.6);
+    // (the fronds blur into a round patch where a pixel covers more than a frond is wide)
+    let k = mix(0.38 + 0.62 * lobe, 0.8, smoothstep(0.15, 0.6, px / max(v.r.x, 0.1) * 4.0));
+    dc = length(d) - v.r.x * k;
+  }
+  let kc = (1.0 - smoothstep(-soft, soft, dc)) * v.s.y;
+  // the trunk: a thin line, faded out where it is thinner than a pixel (it would only flicker)
+  let dt = capsule(v.q, vec2f(0.0), v.t.xy, v.r.z, v.r.z * 0.6);
+  let kt = (1.0 - smoothstep(-px * 0.5, px * 0.5 + 0.04, dt)) * clamp(v.r.z * 2.5 / px, 0.0, 1.0) * 0.85;
+  let a = v.r.w * max(kc, kt);
+  return vec4f(0.0, 0.0, 0.0, a);
+}
 `;
 
 // ---- Far groves: the silhouettes of forests far off.
@@ -973,7 +1139,7 @@ export class Plants {
     const verts = [], idx = [];
     for (const k of pl.kinds) {
       const m = BUILD[k.name](); if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7 };
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
       this.kinds.push(kind);
       for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
       if (FAR[k.name]) {
@@ -1001,6 +1167,12 @@ export class Plants {
         { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
         { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    // (the trees' shadows: laid over the land after it is drawn, darkening it; they write no depth)
+    const darken = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+    this.pShadow = await renderPipeline(device, 'tree shadows', [lFrame, this.layout], TREE_SHADOWS, {
+      buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
+      targets: [{ format: hdrFormat, blend: darken }], depth: { ...depthState, depthWriteEnabled: false }, cullMode: 'none' });
+    this._shadowRuns = new Int32Array(3 * 4096); this._nShadowRuns = 0;
     this._loadCuts(pl);
     await this.loadGroves(map, hdrFormat, depthState);
     return true;
@@ -1050,6 +1222,14 @@ export class Plants {
     pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
     let draws = 0, tris = 0;
+    // (the trees drawn are noted, kind by kind, for their shadows: drawShadows, after the land)
+    const sr = this._shadowRuns; let ns = 0;
+    const note = (k, first, count) => {
+      if (k.shadow === undefined || !sr) return;
+      if (ns && sr[ns * 3 - 3] === k.shadow && sr[ns * 3 - 2] + sr[ns * 3 - 1] === first) { sr[ns * 3 - 1] += count; return; }
+      if (ns * 3 + 3 > sr.length) return;
+      sr[ns * 3] = k.shadow; sr[ns * 3 + 1] = first; sr[ns * 3 + 2] = count; ns++;
+    };
     for (const k of this.kinds) {
       const tree = k.reach > 1000; if (tree && noTrees) continue;
       const ch = k.chunks, far = k.reach * (tree ? 1 : scale) + half * 1.42, big = k.big;
@@ -1063,15 +1243,27 @@ export class Plants {
         const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
         if (count && m === run && ch[i] === first + count) count += ch[i + 1];
         else {
-          if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; }
+          if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; if (tree) note(k, first, count); }
           run = m; first = ch[i]; count = ch[i + 1];
         }
         tris += m.indexCount / 3 * ch[i + 1];
       }
-      if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; }
+      if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; if (tree) note(k, first, count); }
     }
-    this.draws = draws; this.tris = tris;
+    this.draws = draws; this.tris = tris; this._nShadowRuns = ns;
     if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
+  }
+
+  // The trees' shadows (after the land, before the sky): one quad per tree drawn this frame, kind by kind (the first
+  // vertex picks the kind's shape: 6 x its number in TREE_SHADOWS' table).
+  drawShadows(pass, c) {
+    const n = this._nShadowRuns; if (!this.pShadow || !n) return;
+    const sim = this.engine.sim, sr = this._shadowRuns;
+    pass.setPipeline(this.pShadow); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, this.inst);
+    let trees = 0;
+    for (let i = 0; i < n; i++) { pass.draw(6, sr[i * 3 + 2], sr[i * 3] * 6, sr[i * 3 + 1]); trees += sr[i * 3 + 2]; }
+    c.draws += n; c.tris += trees * 2; this.shadowTrees = trees;
   }
 
   destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); this.cutBuf?.destroy(); }

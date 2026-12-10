@@ -1193,15 +1193,26 @@ fn canon(style : i32) -> vec3f {
   o.lit = landLit(wpos);
   return o;
 }
-// a window: a dark pane in a frame (u across the wall, y up; centre, half width, sill, top); 1 frame, 2 glass
+// (how many metres of wall one pixel spans here, set at the top of fs: stripes, seams and frames finer than about two
+// pixels are drawn as their average shade, not as a flicker. Seen from high up the shingles, logs and boards were
+// finer than the pixels and crawled in moire bands over every roof as the eye moved; build 1053.)
+var<private> pwG : f32 = 0.0;
+// a stripe across x, period long, the first share of it (duty) dark: 0 there, 1 elsewhere, and its average where the
+// stripes are too fine to draw
+fn stripe(x : f32, period : f32, duty : f32) -> f32 {
+  return mix(step(duty, fract(x / period)), 1.0 - duty, smoothstep(0.28, 0.65, pwG / period));
+}
+// a window: a dark pane in a frame (u across the wall, y up; centre, half width, sill, top); 1 frame, 2 glass (the
+// frame left out where it is under a pixel)
 fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   let du = abs(u - cu); if (du > hw || y < y0 || y > y1) { return 0.0; }
-  if (du > hw - 0.07 || y < y0 + 0.07 || y > y1 - 0.07) { return 1.0; }
+  if (pwG < 0.06 && (du > hw - 0.07 || y < y0 + 0.07 || y > y1 - 0.07)) { return 1.0; }
   return 2.0;
 }
 @fragment fn fs(v : HOut) -> @location(0) vec4f {
   // the face's own (flat) normal, toward the eye
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
+  pwG = max(length(fwidth(v.loc)), 1e-4);
   let toEye = F.cam.xyz - v.world;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let style = i32(v.info.x + 0.5); let part = i32(v.info.y + 0.5); let seed = v.info.z; let dmg = v.info.w;
@@ -1218,7 +1229,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   var base = vec3f(0.6); var glowAt = 0.0; var gloss = 0.03;
   let doorU = select((h2 - 0.5) * W * 0.25, 0.0, style == 2);     // (the timber house's porch is over the middle)
   var win = 0.0;
-  let stone = vec3f(0.47, 0.45, 0.42) * (0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0));
+  let stone = vec3f(0.47, 0.45, 0.42) * mix(0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0), 1.0, smoothstep(0.08, 0.16, pwG));
   if (part == 8 || part == 9 || part == 10) {
     // rubble: earth, broken planks, posts; embers glow in it while it burns
     var heap = vec3f(0.34, 0.27, 0.21);
@@ -1247,6 +1258,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let f = fract(L.y / 0.27);
     base = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * h1) * (0.78 + 0.22 * sin(f * PI));
     if (f < 0.08) { base = vec3f(0.18, 0.12, 0.08); }
+    base = mix(base, vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * h1) * 0.88, smoothstep(0.08, 0.18, pwG));
     if (part == 0 && wallish) {
       if (front && abs(u - doorU) < 0.45 && L.y < 1.9) { base = vec3f(0.34, 0.21, 0.12) * (0.85 + 0.15 * step(0.5, fract(u * 4.0))); glowAt = 0.6; }
       win = select(pane(u, L.y, 0.0, 0.35, 0.95, 1.6), max(pane(u, L.y, doorU - 1.3, 0.32, 0.95, 1.6), pane(u, L.y, doorU + 1.3, 0.32, 0.95, 1.6)), front);
@@ -1258,7 +1270,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     var paint = vec3f(0.86, 0.84, 0.78);
     let pk = i32(h1 * 3.99);
     if (pk == 1) { paint = vec3f(0.60, 0.68, 0.72); } else if (pk == 2) { paint = vec3f(0.84, 0.74, 0.46); } else if (pk == 3) { paint = vec3f(0.62, 0.30, 0.22); }
-    base = paint * (0.9 + 0.1 * step(0.08, fract(L.y / 0.2)));
+    base = paint * (0.9 + 0.1 * stripe(L.y, 0.2, 0.08));
     if (part == 0 && wallish) {
       if (L.y < 0.35) { base = stone; }
       if (abs(u) > select(D, W, frontish) * 0.5 - 0.14) { base = vec3f(0.92, 0.91, 0.88); }
@@ -1268,12 +1280,12 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
       if (win > 0.0) { base = select(vec3f(0.92, 0.91, 0.88), vec3f(0.10, 0.13, 0.17), win > 1.5); gloss = select(0.03, 0.5, win > 1.5); glowAt = 1.0; }
     }
     if (part == 5) { base = paint; win = pane(u, L.y, 0.0, 0.3, Hw + 0.5, Hw + 1.05); if (win > 0.0) { base = select(vec3f(0.92, 0.91, 0.88), vec3f(0.1, 0.12, 0.16), win > 1.5); glowAt = 1.0; } }
-    if (part == 4) { base = vec3f(0.55, 0.26, 0.18) * (0.85 + 0.15 * step(0.12, fract(L.y / 0.18))); }
+    if (part == 4) { base = vec3f(0.55, 0.26, 0.18) * (0.85 + 0.15 * stripe(L.y, 0.18, 0.12)); }
     if (part == 3) { base = vec3f(0.42, 0.28, 0.17); }
   } else if (style == 3) {
     // barn: red (or brown) upright boards, white trim, big doors with crossed braces, a loft door; dark roof
     let red = select(vec3f(0.62, 0.17, 0.12), vec3f(0.42, 0.27, 0.16), h1 > 0.7);
-    base = red * (0.88 + 0.12 * step(0.06, fract(u / 0.3)));
+    base = red * (0.88 + 0.12 * stripe(u, 0.3, 0.06));
     let white = vec3f(0.92, 0.90, 0.86);
     if ((part == 0 || part == 5) && wallish) {
       if (abs(u) > select(D, W, frontish) * 0.5 - 0.2) { base = white; }
@@ -1284,6 +1296,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
           let x = du / dw; let y = ry / dh;
           let brace = min(abs(fract(x * 0.5 + 0.0) * 2.0 - y), abs(1.0 - fract(x * 0.5) * 2.0 - y));
           base = select(red * 0.85, white, du > dw - 0.15 || ry > dh - 0.15 || du < 0.05 || brace < 0.06);
+          base = mix(base, mix(red * 0.85, white, 0.3), smoothstep(0.08, 0.2, pwG));
           glowAt = 0.7;
         }
         let ly = Hw + 0.4;
@@ -1303,7 +1316,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let mud = vec3f(0.46, 0.30, 0.19) * (0.85 + 0.25 * hash3(floor(L * vec3f(3.0, 6.0, 3.0))));
     base = mud;
     if (part == 0 && L.y < 0.25) { base = mud * 0.7; }
-    let thatch = vec3f(0.55, 0.44, 0.24) * (0.8 + 0.25 * step(0.5, fract(L.y * 3.2 + 0.3 * sin(atan2(L.z, L.x) * 9.0)))) * (0.9 + 0.2 * h1);
+    let thatch = vec3f(0.55, 0.44, 0.24) * (0.8 + 0.25 * stripe(L.y + 0.094 * sin(atan2(L.z, L.x) * 9.0), 0.3125, 0.5)) * (0.9 + 0.2 * h1);
     if (part == 1) { base = thatch; }
     if (part == 2) { base = thatch * 0.55; }
     if (part == 12) { base = thatch * 0.75; }
@@ -1312,23 +1325,32 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     // tent or yurt: felt (white in the snow, dark goat hair in the desert, canvas elsewhere), a bright band, ropes
     let place = i32(U.info.x + 0.5);
     var felt = vec3f(0.82, 0.78, 0.66);
-    if (place == 2) { felt = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { felt = vec3f(0.22, 0.17, 0.14) * (1.0 + 0.25 * step(0.5, fract(L.y * 2.2))); }
+    if (place == 2) { felt = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { felt = vec3f(0.22, 0.17, 0.14) * (1.0 + 0.25 * stripe(L.y, 0.4545, 0.5)); }
     base = felt;
     let band = select(vec3f(0.62, 0.12, 0.10), vec3f(0.12, 0.22, 0.50), h1 > 0.5);
     if (part == 0 && abs(L.y - Hw * 0.55) < 0.14) { base = band; }
-    if (part == 0 && (abs(L.y - Hw * 0.2) < 0.025 || abs(L.y - Hw * 0.85) < 0.025)) { base = felt * 0.45; }
-    if (part == 1 && fract(atan2(L.z, L.x) * 1.273) < 0.06) { base = felt * 0.55; }
-    if (part == 6) { base = vec3f(0.75, 0.28, 0.10) * (0.9 + 0.1 * step(0.5, fract(L.y * 5.0))); glowAt = 0.6; }
+    let fine = 1.0 - smoothstep(0.03, 0.08, pwG);           // (ropes and seams: gone where under a pixel)
+    if (part == 0 && (abs(L.y - Hw * 0.2) < 0.025 || abs(L.y - Hw * 0.85) < 0.025)) { base = mix(felt, felt * 0.45, fine); }
+    if (part == 1 && fract(atan2(L.z, L.x) * 1.273) < 0.06) { base = mix(felt, felt * 0.55, fine); }
+    if (part == 6) { base = vec3f(0.75, 0.28, 0.10) * (0.9 + 0.1 * stripe(L.y, 0.2, 0.5)); glowAt = 0.6; }
     if (part == 12) { base = vec3f(0.42, 0.28, 0.17); }
   }
   // roofs: rows of shingles or boards
   if ((part == 1 || part == 2) && style != 0 && style != 5 && style != 4 && style != 6) {
     var rc = vec3f(0.34, 0.22, 0.17);
     if (style == 1) { rc = vec3f(0.30, 0.25, 0.21); } else if (style == 2 && h2 > 0.5) { rc = vec3f(0.33, 0.33, 0.35); }
-    if (style != 3) { base = rc * (0.85 + 0.15 * step(0.12, fract(L.y / 0.2))); }
+    // (each roof weathered its own way, darker or paler, and patched with moss and old shingles in broad patches: from
+    // above a village's roofs were one colour, alike as tiles)
+    rc *= 0.86 + 0.28 * hash1(seed * 3.31 + 0.7);
+    let mossy = smoothstep(0.55, 0.85, sin(v.world.x * 1.7 + seed * 11.0) * sin(v.world.z * 1.3 - seed * 7.0) * 0.5 + 0.5 + 0.2 * sin(v.world.x * 4.1 + v.world.z * 3.3));
+    rc = mix(rc, rc * vec3f(0.78, 0.86, 0.70), mossy * 0.6);
+    if (style != 3) { base = rc * (0.85 + 0.15 * stripe(L.y, 0.2, 0.12)); }
     if (part == 2) { base *= 0.7; }
   }
-  if (style == 4 && part == 1) { base = vec3f(0.38, 0.27, 0.18) * (0.85 + 0.15 * step(0.12, fract(L.y / 0.15))); }
+  if (style == 4 && part == 1) { base = vec3f(0.38, 0.27, 0.18) * (0.85 + 0.15 * stripe(L.y, 0.15, 0.12)); }
+  // (a wall darkens toward its foot, where the ground and the eaves keep the light from it: from above a house then
+  // stands on the land rather than floating on it)
+  if (part == 0 && wallish) { base *= mix(0.72, 1.0, smoothstep(0.0, 0.9, L.y)); }
   // cracks in a damaged wall
   let d1 = smoothstep(0.05, 0.6, dmg);
   if (d1 > 0.0 && part != 8 && part != 9 && part != 10) {
@@ -1616,6 +1638,8 @@ struct FOut {
     if (place == 2) { wall = vec3f(0.88, 0.86, 0.80); } else if (place == 1) { wall = vec3f(0.22, 0.17, 0.14); }
     roof = wall * 0.95;
   }
+  // (each roof weathered its own way, as HOUSES has it)
+  if (style == 1 || style == 2) { roof *= 0.86 + 0.28 * hash1(seed * 3.31 + 0.7); }
   o.col = select(select(wall, roof, part == 1), vec3f(0.47, 0.45, 0.42), part == 2);
   o.info = vec4f(f32(part), clamp(h2.y, 0.0, 1.0), clamp(h2.z, 0.0, 1.0), vLit(wpos));
   return o;
