@@ -90,15 +90,20 @@ function scrub() {
   return m;
 }
 
+// (a blade's or a leaf's way round the plant, 0..1, kept in its tone: the shader works out from it which way is across
+// the blade; and how far its edges' normals are tilted out across it, so that the shader knows how far across it a
+// pixel is, and the blade is lit as a little rounded or folded)
+const turn = az => ((az / (Math.PI * 2)) % 1 + 1) % 1;
+const EDGE = 0.35;
 function grass() {
   // a clump of thin blades, each a single sliver that leans outward
   const m = meshBuilder();
   const blades = 9;
   for (let b = 0; b < blades; b++) {
     const az = b / blades * Math.PI * 2 + (b % 2) * 0.6, out = 0.05 + ((b * 5) % 4) * 0.045, len = 0.22 + ((b * 3) % 5) * 0.055;
-    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + ((b * 7) % 3) * 0.006, tone = 3 + ((b * 0.31) % 1) * 0.99;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + ((b * 7) % 3) * 0.006, tone = 3 + turn(az) * 0.99;
     const bx = dx * (0.03 + ((b * 11) % 5) * 0.03), bz = dz * (0.03 + ((b * 11) % 5) * 0.03);
-    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
     const t = m.vert(bx + dx * out * 2.2, len, bz + dz * out * 2.2, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
     m.tri(a, bb, t);
   }
@@ -200,10 +205,10 @@ function aloe() {
   for (let b = 0; b < leaves; b++) {
     const az = b / leaves * Math.PI * 2 + (b % 2) * 0.3, el = 0.45 + ((b * 7) % 5) * 0.2, len = 0.42 + ((b * 3) % 4) * 0.08;
     const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
-    const tone = 8 + ((b * 0.29) % 1) * 0.99, w0 = 0.05, w1 = 0.07;
-    const a = m.vert(-sx * w0, 0, -sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone);
+    const tone = 8 + turn(az) * 0.99, w0 = 0.05, w1 = 0.07;
+    const a = m.vert(-sx * w0, 0, -sz * w0, -dx * 0.3 - sx * EDGE, 0.8, -dz * 0.3 - sz * EDGE, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, -dx * 0.3 + sx * EDGE, 0.8, -dz * 0.3 + sz * EDGE, 0, tone);
     const mx = dx * len * 0.45, my = dy * len * 0.45, mz = dz * len * 0.45;
-    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone);
+    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4 + sx * EDGE, 0.8, -dz * 0.4 + sz * EDGE, 0.15, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4 - sx * EDGE, 0.8, -dz * 0.4 - sz * EDGE, 0.15, tone);
     const t = m.vert(dx * len, dy * len * 1.05, dz * len, 0, 1, 0, 0.4, tone);
     m.quad(a, bq, c, d); m.tri(d, c, t);
   }
@@ -216,13 +221,13 @@ function reed() {
   const blades = 8;
   for (let b = 0; b < blades; b++) {
     const az = b / blades * Math.PI * 2 + (b % 2) * 0.5, len = 0.95 + ((b * 3) % 5) * 0.16, out = 0.05 + ((b * 5) % 4) * 0.035;
-    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.022, tone = 3 + ((b * 0.31) % 1) * 0.99;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.022, tone = 3 + turn(az) * 0.99;
     const bx = dx * (0.04 + ((b * 11) % 5) * 0.045), bz = dz * (0.04 + ((b * 11) % 5) * 0.045);
-    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
     const tx = bx + dx * out * len * 2.4, tz = bz + dz * out * len * 2.4;
     const t = m.vert(tx, len, tz, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
     m.tri(a, bb, t);
-    if (b % 3 === 0) {                     // a seed head near the top
+    if (b % 3 === 0) {                     // a seed head near the top (its normal straight up: the shader knows it by that)
       const hx = bx + dx * out * len * 2.0, hz = bz + dz * out * len * 2.0, hy = len * 0.86;
       const p = m.vert(hx - sx * 0.035, hy, hz - sz * 0.035, 0, 1, 0, 0.9, 3.05), q = m.vert(hx + sx * 0.035, hy, hz + sz * 0.035, 0, 1, 0, 0.9, 3.05);
       m.tri(p, q, m.vert(hx, hy + 0.2, hz, 0, 1, 0, 1, 3.05)); m.tri(q, p, m.vert(hx, hy - 0.1, hz, 0, 1, 0, 0.85, 3.05));
@@ -709,15 +714,35 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // ---- colour
   var c = vec3f(0.5);
   let foot = 0.55 + 0.45 * a.x;                           // darker low down, where less light gets in
+  // (the small plants: each one its own, a little greener or drier, bluer or yellower, than the next: hu; a grass
+  // blade's, a reed's or an aloe leaf's own shade from its tone, which holds its way round the plant: th)
+  let hu = fract(own * 7.31) - 0.5; let th = fract(tone * 7.77 + 0.13);
   if (part <= 1 || straight) { c = treeAlbedo(part, kind, tone, n0.y, a.x, own, alive, S, X); }
-  else if (part == 8) { c = mix(vec3f(0.16, 0.30, 0.20), vec3f(0.34, 0.47, 0.30), tone) * (0.7 + 0.3 * a.x + 0.25 * foot) * (0.85 + 0.3 * own); }        // an aloe: blue-green
+  else if (part == 8) {
+    // an aloe: blue-green, some plants flushed red-brown as aloes in strong sun are, the outer leaves most
+    c = mix(vec3f(0.16, 0.30, 0.20), vec3f(0.34, 0.47, 0.30), th) * (0.7 + 0.3 * a.x + 0.25 * foot) * (0.85 + 0.3 * own);
+    c = mix(c, vec3f(0.40, 0.23, 0.15) * (0.8 + 0.3 * th), smoothstep(0.55, 0.95, fract(own * 5.37)) * (0.2 + 0.55 * smoothstep(0.1, 0.4, a.x)));
+  }
   else if (part == 9) {
-    // a juniper: dark, and snow lies on it where it is cold
+    // a juniper: dark, some bluer and some yellower, and snow lies on it where it is cold
     c = mix(vec3f(0.04, 0.09, 0.05), vec3f(0.10, 0.17, 0.08), tone) * (0.8 + 0.3 * own) * foot;
+    c *= vec3f(1.0 + 0.12 * hu, 1.0 + 0.02 * hu, 1.0 - 0.06 * hu + 0.20 * max(-hu, 0.0));
     c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.80, 1.05, tone + n0.y * 0.25) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.85);
   }
-  else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
-  else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
+  else if (kind == 2) {
+    // scrub: its leafy tips green where the land is and dry where it is not, each bush its own; its stems woody low down
+    c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), clamp(P.a * 0.6 + hu * 0.3, 0.0, 1.0)) * foot;
+    c *= vec3f(1.0 + 0.08 * hu, 1.0, 1.0 - 0.12 * hu) * (0.9 + 0.2 * fract(own * 3.71));
+    c = mix(vec3f(0.17, 0.12, 0.08) * (0.8 + 0.4 * tone), c, smoothstep(0.08, 0.42, a.x));
+  }
+  else {
+    // grass and reeds: green where the land is, dry where it is not, each tuft its own; the tips paler and drier (more
+    // where the land is dry), the foot dark; a reed's seed head brown
+    c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15 + hu * 0.3, 0.0, 1.0)) * (0.78 + 0.44 * th) * foot;
+    c *= vec3f(1.0 + 0.10 * hu, 1.0 + 0.03 * hu, 1.0 - 0.14 * hu);
+    c = mix(c, vec3f(0.66, 0.57, 0.33) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
+    if (n0.y > 0.99) { c = mix(vec3f(0.20, 0.12, 0.06), vec3f(0.34, 0.22, 0.12), th) * (0.85 + 0.3 * own); }
+  }
   // (char, and the rain's darkening of small plants; the trees have had theirs in treeAlbedo)
   if (!(part <= 1 || straight)) {
     c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0));
@@ -758,6 +783,19 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     lf = vec4f(q, f32(spc) * 2.0 + sh * 0.98);
   } else if (spc >= 0 && kind == 0) {
     lf = vec4f(n0.x, n0.z, p0.y * size, -(f32(spc) * 2.0 + 0.01 + (1.0 - smoothstep(18.0, 55.0, toCam)) * 0.98));
+  } else if (part == 3 || part == 8) {
+    // (a blade of grass or a reed's (8), an aloe's leaf (9): along it 0..1, from the wind's weight that grows along it;
+    // across it, from its edges' normals, tilted out across it, against the way it points from the plant's middle (kept
+    // in its tone); a number of the plant's own; a reed's seed head, its normal straight up, has no pattern)
+    let az = fract(a.y) / 0.99 * 6.2832; let sd = vec3f(-sin(az), 0.0, cos(az));
+    let near = select(vec2f(5.0, 16.0), vec2f(7.0, 24.0), part == 8);
+    let sh = (1.0 - smoothstep(near.x, near.y, toCam)) * alive * step(n0.y, 0.99);
+    lf = vec4f(select(a.x, a.x / 0.4, part == 8), dot(n0, sd) / ${EDGE.toFixed(2)}, fract(own * 13.1) * 9.0 + 0.1 * size, select(16.0, 18.0, part == 8) + sh * 0.98);
+  } else if (part == 2 || part == 9) {
+    // (a scrub's twigs (7), a juniper's sprays (10): where on the plant, in its own metres, as on a crown; a scrub's
+    // leaves only out along its twigs, not on the woody stems)
+    let sh = (1.0 - smoothstep(9.0, 32.0, toCam)) * alive * select(smoothstep(0.1, 0.45, a.x), 1.0, part == 9);
+    lf = vec4f(p0 * size, select(14.0, 20.0, part == 9) + sh * 0.98);
   }
   o.leaf = lf;
   return o;
@@ -799,6 +837,8 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
   if (abs(l.w) < 0.005) { return c; }
   if (l.w < 0.0) { return barkC(c, l, dX, dY); }
   let spc = i32(floor(l.w * 0.5 + 0.001)); let s = clamp((l.w - 2.0 * f32(spc)) / 0.98, 0.0, 1.0);
+  if (s <= 0.0) { return c; }
+  if (spc >= 7) { return smallC(c, l, dX, dY, spc, s); }
   if (spc == 0 || spc == 6) { return frondC(c, l, dX, dY, spc, s); }
   let px = max(length(dX), length(dY));          // metres a pixel spans on the crown
   let q = l.xz + vec2f(l.y * 0.73, -l.y * 0.41);
@@ -827,6 +867,56 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
     if (fl > 0.002) { k *= mix(1.0, broadLeaves(pq, sz), fl); }
   }
   return c * mix(1.0, k, s);
+}
+// The small plants near the eye (l: see the vertex shader). A blade of grass or a reed's: a pale keel down its middle,
+// darker edges and fine veins along it, its tip dry; an aloe's thick leaf: pale flecks in broken bands across it, pale
+// teeth along its edges, its tip dry and brown; a scrub's twigs: small leaves with the shade between them; a
+// juniper's sprays: fine scales, and here and there a dusty blue berry. What is finer than about two pixels fades
+// into the shade it averages to.
+fn smallC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> vec3f {
+  if (spc == 8 || spc == 9) {
+    let al = l.x;
+    // (across it, -1..1 edge to edge: its edges' tilt runs out to nothing at the tip, so divided by what is left of
+    // it there; an aloe's leaf narrows only past its middle, 0.375 along)
+    let rest = max(select(1.0 - al, 1.0 - clamp((al - 0.375) / 0.625, 0.0, 1.0), spc == 9), 0.05);
+    let ac = clamp(abs(l.y) / rest, 0.0, 1.0);
+    let fine = 1.0 - smoothstep(0.25, 0.6, (abs(dX.y) + abs(dY.y)) / rest);
+    var col = c;
+    if (spc == 8) {
+      let keel = 1.0 - smoothstep(0.0, 0.22, ac);
+      let vein = 0.94 + 0.06 * smoothstep(0.3, 0.7, abs(fract(ac * 2.5 + 0.25) - 0.5) * 2.0);
+      col = c * mix(1.0, (1.0 + 0.14 * keel) * (1.0 - 0.18 * smoothstep(0.7, 1.0, ac)) * vein, fine);
+      col = mix(col, c * vec3f(1.25, 1.15, 0.8) + vec3f(0.05, 0.04, 0.02), smoothstep(0.86, 1.0, al) * 0.55);
+    } else {
+      // (the flecks: on a grid along the leaf and across it, a pale one in most cells, each set off its cell's middle its
+      // own way, in bands that come and go along the leaf)
+      let g = vec2f(al * 15.0 + 0.5 * ln2(vec2f(ac * 3.0, l.z)), ac * 3.2 + step(0.0, l.y) * 7.0 + l.z);
+      let h = h22(floor(g) + vec2f(l.z * 3.1, 0.0)); let d = fract(g) - 0.5 - (h - 0.5) * 0.4;
+      let band = smoothstep(0.35, 0.6, ln2(vec2f(al * 6.0, l.z * 2.0)));
+      let fleck = (1.0 - smoothstep(0.18, 0.3, length(d * vec2f(1.0, 1.6)))) * step(0.3, h.x) * band;
+      let dA = max(abs(dX.x), abs(dY.x));
+      col = mix(c, c * 1.35 + vec3f(0.07, 0.08, 0.06), fleck * (1.0 - smoothstep(0.02, 0.05, dA)) * fine * 0.8);
+      let tooth = smoothstep(0.84, 0.93, ac) * step(fract(al * 24.0 + h.y * 0.3), 0.35) * (1.0 - smoothstep(0.012, 0.03, dA));
+      col = mix(col, vec3f(0.62, 0.55, 0.36), tooth * 0.7);
+      col = mix(col, vec3f(0.36, 0.24, 0.14), smoothstep(0.80, 0.97, al) * 0.85);
+    }
+    return mix(c, col, s);
+  }
+  // (a scrub's, a juniper's: the leaves laid on the face of the twigs they are on, as on a crown)
+  let px = max(length(dX), length(dY));
+  let sz = select(0.06, 0.035, spc == 10);
+  let fl = 1.0 - smoothstep(sz * 0.22, sz * 0.5, px);
+  if (fl <= 0.002) { return c; }
+  let ng = abs(normalize(cross(dX, dY) + vec3f(0.0, 1e-6, 0.0)));
+  let pq = select(select(l.xy, l.zy, ng.x > ng.z), l.xz, ng.y > 0.6);
+  var col = c * mix(1.0, broadLeaves(pq, sz), fl);
+  if (spc == 10) {
+    // a berry here and there: one cell in some seven of a coarser grid holds a small round dusty blue one
+    let g = pq / 0.11; let h = h22(floor(g) + 31.0);
+    let bd = length(fract(g) - 0.5 - (h - 0.5) * 0.5);
+    col = mix(col, vec3f(0.20, 0.25, 0.36) * (0.9 + 0.3 * h.y), (1.0 - smoothstep(0.17, 0.24, bd)) * step(0.86, h.x) * fl);
+  }
+  return mix(c, col, s);
 }
 // A palm's frond, a banana's leaf (l: along it 0..1, across it -1..1, the plant's size). A palm's: a row of narrow
 // leaflets each side of the rib, slanting out toward the tip, with dark gaps between (where the eye sees through to

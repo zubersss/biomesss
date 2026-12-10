@@ -4370,3 +4370,27 @@ thorn trees, 7 m tall, were already half their size or gone, and the far mesh ea
 - The ground's side (painted.js, the graphics work, build 1065, ec6009e): a fair heap's shade had left the land
   0.25 + 0.75 x 0.34 of the sun, a shadow 15 to 18 % darker on screen than the sunlit land, hard to see from 2 km; it
   now leaves a tenth of the sun. SHADE_FLOOR stays 0.34: painted.js tells a storm's shade from a fair heap's by it.
+
+## The small plants up close: blades, aloe leaves, scrub and juniper, round 4 (2026-12-10)
+
+The owner (2026-12-10): "i want leaves on the trees snd trunks with lines and differences everywhere specially the
+plants I want them to look good from far up and up close". Round 2 gave the trees their leaves and bark; the small
+plants (src/gpu/plants.js: scrub, grass tufts, reeds, aloes, junipers) were still each one flat colour, every tuft of a
+kind the same shade.
+
+- Each small plant is now its own (from its own number): a little greener or drier, bluer or yellower than the next.
+  Grass and reed tips are paler and drier, more where the land is dry; a reed's seed head is brown; scrub has woody brown
+  stems under its leafy tips; some aloes are flushed red-brown, the outer leaves most; some junipers are bluer.
+  These show from as far as the plants are drawn.
+- Near the eye (leafC hands small plants to smallC; leaf.w: 14 scrub, 16 grass and reed blades, 18 aloe, 20 juniper,
+  plus how much to show x 0.98): a blade has a pale keel down its middle, darker edges, faint veins along it and a dry
+  tip (within 5 to 16 m); an aloe leaf pale flecks in broken bands across it, pale teeth along its edges and a dry brown
+  tip (7 to 24 m); scrub twigs small leaves with shade between them (broadLeaves at 6 cm, as on a crown) and a juniper
+  fine scales with here and there a dusty blue berry (9 to 32 m). Detail finer than about two pixels fades into its
+  average.
+- How: a blade's or an aloe leaf's way round its plant is now kept in its tone (turn(az)), and its edges' normals are
+  tilted out across it (EDGE 0.35): the vertex shader works out from the two how far across the blade a point is. The
+  tilt also lights a blade as a little rounded. Their colour shades come from a hash of the tone (th). No vertices added.
+- leafC now returns at once where the pattern is faded out (s 0): far trees and plants no longer work out noise they
+  then throw away.
+- Not seen on a screen here; shaders checked with naga.
