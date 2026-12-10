@@ -1693,8 +1693,12 @@ export class Powers {
         if (bl.y - bl.r * 0.4 <= this._height(bl.x, bl.z) + water || bl.age > FIREBALL.life || bl.caught > FIREBALL.carry) { this._burst(bl, water > 0.05); continue; }
       }
       // its brush: where it is and how big, its height; it heats the ground only when it skims it
+      // (and where it was a frame ago, as the start of its stroke: its tail of flames is born all along the way it
+      // flew this frame, not in one clump a frame's flight apart. A jump, through a bend or a doorway, starts afresh)
       const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
-      a[0] = bl.x; a[1] = bl.z; a[2] = bl.r; a[8] = bl.y; a[9] = 0; a[10] = bl.x; a[11] = bl.z;
+      const fresh = bl.px === undefined || hyp(bl.x - bl.px, bl.z - bl.pz) > FOLLOW.longest;
+      a[0] = bl.x; a[1] = bl.z; a[2] = bl.r; a[8] = bl.y; a[9] = 0; a[10] = fresh ? bl.x : bl.px; a[11] = fresh ? bl.z : bl.pz;
+      bl.px = bl.x; bl.pz = bl.z;
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;
     }

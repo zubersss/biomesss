@@ -101,6 +101,15 @@ const fly = () => { let n = 0; while (P.balls.length && n < 300) { step(); n++; 
   check('thrown into heavy rain: it goes out in the air with a puff of steam (no burst, no burning patch)', P.lastBurst === null && P.balls.length === 0 && r0 > 0, { last: P.lastBurst, r0 });
   fresh(); P._pulse(6, 500, 445, 30, 7, 0, 0, 0.12, 0, 3, 1, 500, 445, 0, true); throwBall(0.474); const big = P.balls[0].burstR; fly();
   check('... a drizzle only shrinks it: it bursts, smaller than it would have', P.lastBurst && P.lastBurst.r < big * 0.97 && P.lastBurst.r > big * 0.3, { last: P.lastBurst, big });
+  // (build 1050: its brush is a stroke from where it was a frame ago, so that its tail of flames is born all along)
+  fresh(); throwBall(0.474); step(); step();
+  const bl = P.balls[0], fb = bl && bl.p, a = fb && fb.args;
+  const was = a && { x: a[0], z: a[1] }; step();
+  const run = a && Math.hypot(a[0] - a[10], a[1] - a[11]);
+  check('a fireball in flight: its brush runs from where it was a frame ago to where it is', a && near(a[10], was.x, 1e-3) && near(a[11], was.z, 1e-3) && run > 0.2 && run < 2 && near(a[0], bl.x, 1e-3) && near(a[1], bl.z, 1e-3), { a: a && Array.from(a), was, run });
+  if (bl) { bl.x += 200; step(); }
+  check('... a jump (a doorway or a bend) starts it afresh: no stroke across the map', a && Math.hypot(a[0] - a[10], a[1] - a[11]) < 2.5, { a: a && Array.from(a) });
+  fly();
 }
 
 console.log(ok ? '\nall passed' : '\nSOME FAILED');

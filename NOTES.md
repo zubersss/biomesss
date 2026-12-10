@@ -4135,3 +4135,23 @@ code (no shader changed, so nothing new for the phone's graphics chip to compile
 - tools/tests/feel.test.mjs checks all of it; every other unit test passes unchanged.
 - Not checked here: no browser or graphics chip in this session, so the build was not run; the look of the rumble and
   of the lanes on the S23 is for the owner to judge.
+
+## Smoother powers, round 1 of 3: fast things drawn as motion (2026-12-10, build 1050)
+The owner, after build 1049: "Keep improving after 3 rounds of improvement then come back". The choice of what was his
+to leave to me. Round 1 is how fast things look at 30 frames a second:
+- Fast sparks, embers and drops are streaks along their path (gpu/wgsl/particles.js, PARTICLE_LOOK): a bolt's spark
+  (4-11 m/s), an ember, a splash or a geyser's drop. Each card turns along its speed across the view and grows to half
+  a frame's travel each way (F.misc.y, the frame's step), at most a twentieth of the picture and 2.5 m each way; its
+  light (a glow) or its cover (a drop) is shared over the longer card by the square root. Slow ones are round as before,
+  and the turn eases in as the card starts to stretch, so there is no jump from dot to streak; a drop keeps its glint
+  on its upper side. In the Time power's slowed or stopped bubbles the streak shrinks with the time there (paceAt),
+  since a particle keeps its speed while it hangs. Before, every one was a round dot that jumped up to sixteen times its
+  own size from frame to frame.
+- A fireball's tail is one stream of fire (powers.js _balls, gpu/wgsl/sim.js PARTICLES): its brush is a stroke from
+  where it was a frame ago, and its flames and sparks are born anywhere along it, as many as before. A ball at 50 m/s
+  crosses 1.7 m a frame, and its tail was a row of clumps that far apart. Its heat on ground it skims follows the
+  stroke too. A jump of more than 60 m (a doorway, a bend) starts afresh. (The births take the ball's height now; on a
+  steep fall a frame's drop is within the ball's own size.)
+- Checked: naga 31 validates every sim module (31) and the particle look and drawing; all 22 unit tests pass,
+  feel.test.mjs has the stroke. Not checked here: no browser or graphics chip, so not seen; the cost is a few
+  operations a particle in the look pass and none in the sim.

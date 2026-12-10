@@ -25,6 +25,18 @@ ${SKY}
 ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
+// How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
+// stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
+fn paceAt(xz : vec2f) -> f32 {
+  var p = 1.0;
+  for (var i = 0; i < 4; i++) {
+    let t = F.times[i]; if (t.w <= 0.0) { continue; }
+    let d = distance(xz, t.xy) / max(t.z, 0.5);
+    let what = i32(floor(t.w));
+    if (d < 1.0 && (what == 1 || what == 4)) { p *= 1.0 - fract(t.w) * (1.0 - smoothstep(0.6, 1.0, d)); }
+  }
+  return clamp(p, 0.0, 1.0);
+}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
   let ii = gid.x;
   if (ii >= arrayLength(&parts)) { return; }
@@ -103,7 +115,31 @@ ${PART_CARD}
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
-  if (shape == 2.0) {                           // a streak along the way it falls
+  // A fast spark, ember or drop is drawn as long as the way it goes in one frame across the view: a streak along its
+  // path, not a dot that jumps from frame to frame (at 30 frames a second a bolt's spark crosses 0.8 m a frame, sixteen
+  // times its size). Its card turns along its path and grows to half of one frame's travel each way; the light (a glow)
+  // or the cover (a drop) is shared over the longer card by the square root, so a streak reads as bright as the dot,
+  // not as its whole travel's worth. Slow ones are round, so the change from dot to streak is smooth. At most a twentieth
+  // of the picture and 2.5 m each way. (From build 1050; before, every one was a round dot whatever its speed.)
+  var streak = 0.0;
+  if (kind == 5 || kind == 12 || kind == 7 || kind == 14) {
+    let te = F.cam.xyz - pt.pos; let tl = length(te);
+    let vd = pt.vel - dot(pt.vel, te) / max(tl * tl, 1e-4) * te;     // its speed across the view
+    let sp = length(vd);
+    if (tl > 0.05 && sp > 0.05) {
+      let half = 0.5 * sp * clamp(F.misc.y, 0.0, 0.05) * paceAt(pt.pos.xz);
+      streak = max(size.y, min(half, min(px * F.viewport.y * 0.05, 2.5)));
+      // (turned along its path as it starts to stretch, its upper side kept up, so that a drop's glint stays where
+      // the light falls on it)
+      let path = vd / sp * select(1.0, -1.0, dot(vd, F.camUp.xyz) < 0.0);
+      up = normalize(mix(F.camUp.xyz, path, smoothstep(1.0, 1.6, streak / size.y))); right = normalize(cross(up, te));
+      let k = sqrt(size.y / streak);
+      if (lit < 0.5) { col = vec4f(col.rgb * k, 0.0); } else { col.a *= k; }
+      size.y = streak;
+    }
+  }
+  if (streak > 0.0) {                          // (turned and stretched above)
+  } else if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
     right = normalize(cross(up, F.cam.xyz - pt.pos));
   } else if (shape == 4.0) {                    // blown sand: a short streak along the way it flies, longer the faster

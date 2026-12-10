@@ -2007,7 +2007,9 @@ fn fieldAt(q : vec2f) -> f32 {
     pt.life = 0.0; pt.kind = 0.0;
     // A FIREBALL (powers.js FIREBALL: a heat brush of mode 2 whose height is the ball's): a few of the dead small
     // particles are born IN it, as flames, and one in eight as a spark it sheds. It flies on and they stay behind
-    // for their moment, so it draws a tail of fire; the bigger the ball, the more of them.
+    // for their moment, so it draws a tail of fire; the bigger the ball, the more of them. (From build 1050, anywhere
+    // along the way it flew this frame, its stroke: a fast ball crosses a metre and more a frame, and the tail was a
+    // row of clumps that far apart. As many as before; the height is the ball's now, within a frame's fall of it.)
     if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.3 && r6 < 0.32) {
       let k0 = i32(r5 * 8.0);
       for (var kk = 0; kk < 8; kk++) {
@@ -2017,7 +2019,8 @@ fn fieldAt(q : vec2f) -> f32 {
           let az = r1 * 6.2832; let cz = r2 * 2.0 - 1.0; let sz = sqrt(max(1.0 - cz * cz, 0.0));
           let dir3 = vec3f(cos(az) * sz, cz, sin(az) * sz);
           let spark = (r6 - 0.3) < 0.0025;
-          pt.pos = vec3f(b.p.x, b.e.z, b.p.y) + dir3 * b.p.z * sqrt(r4);
+          seed = pcg(seed); let along = mix(b.e.xy, b.p.xy, f32(seed) / 4294967296.0);
+          pt.pos = vec3f(along.x, b.e.z, along.y) + dir3 * b.p.z * sqrt(r4);
           pt.vel = dir3 * select(1.2, 5.0, spark) + vec3f(0.0, select(0.8, 2.0, spark), 0.0);
           pt.life = select(0.45 + 0.55 * r5, 1.2 + 1.6 * r5, spark);
           pt.kind = select(8.0, 5.0, spark) + r5 * 0.98;
