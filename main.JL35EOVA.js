@@ -14254,12 +14254,19 @@ fn fieldAt(q : vec2f) -> f32 {
         // (blown sand off broken glass is glass grit: its own number over GLASS_GRIT, the more of it the more shards lie there)
         if (kind == 1) { own = select(r6 * ${GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
-        if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(total, 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(total, 1e-6) < tone.y) { ci = 1.0; }
+        if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(min(total, 0.5), 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(min(total, 0.5), 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
         // (a spark's own number says what made it: under a third a bolt, a third to two thirds bloom, above that a portal)
         // (smoke's own number: 0.5 and over where the crowns burn, dark; under, a grass fire's white-grey smoke)
         if (kind == 9) { own = select(r6 * 0.49, 0.5 + r6 * 0.49, xx.y > 0.2 && s.w > 0.5); }
         if (kind == 12) { let pk = r2 * w[12]; own = select(select(0.67 + r6 * 0.32, 0.34 + r6 * 0.3, pk < (sparks + motes) * U.rainAt.z), r6 * 0.32, pk < sparks * U.rainAt.z); }
+        // (a strike, a bolt's or a fireball's burst, on bare ground throws up clods with its sparks (from build 1062): a
+        // fifth of them there are clods of earth and stones, one in five still glowing, flung up and out; they fall back,
+        // bounce and lie a moment. Until then a strike threw up only sparks, as if it struck nothing)
+        if (kind == 12 && own < 0.33 && sf.y < 0.02 && r1 < 0.22) {
+          kind = 13; own = select(r6 * 0.49, 0.5 + r6 * 0.49, r5 < 0.2); life = 2.0 + r4;
+          pt.vel = vec3f(cos(r5 * 6.28) * (2.0 + 4.0 * r2), 4.0 + 5.0 * r4, sin(r5 * 6.28) * (2.0 + 4.0 * r2));
+        }
         pt.life = life; pt.kind = f32(kind) + own;
       }
     }
@@ -14404,6 +14411,13 @@ fn fieldAt(q : vec2f) -> f32 {
     // a spark of a bolt that comes down hard skips off the ground, slower each time, and dies glowing where it lies
     // (until build 1058 it slid along it at whatever speed it struck)
     else if (kind == 12 && own < 0.33 && v.y < -1.0) { pos.y = sf.x + 0.03; v = vec3f(v.x * 0.55, -v.y * 0.4, v.z * 0.55); }
+    // a clod a strike threw up (from build 1062): it sinks in water; on the land it bounces lower and drags more than a
+    // spark, then lies a moment where it stopped and is gone
+    else if (kind == 13) {
+      if (sf.y > 0.02) { life = 0.0; }
+      else if (v.y < -1.5) { pos.y = sf.x + 0.03; v = vec3f(v.x * 0.45, -v.y * 0.3, v.z * 0.45); }
+      else { pos.y = sf.x + 0.03; v = vec3f(0.0); life = min(life, 0.7); }
+    }
     else if (kind == 14) { life = 0.0; }               // (a splash falls back and is gone)
     else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
     else { life = 0.0; }
@@ -40627,6 +40641,16 @@ function funnelAir(wh, x, z, hag, o) {
   return o;
 }
 var FW = [0, 0, 0, 0];
+var LAND = { grab: 0.55, mu: 0.7, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.2, snow: 1.5, water: 2 };
+function skid(c, dt, ice, snow, depth) {
+  const sp = hyp6(c.vx, c.vz);
+  if (sp < 1e-6) return 0;
+  const mu = LAND.mu * (ice > 0.04 ? LAND.ice : 1) * (1 + Math.min(snow, 1) * LAND.snow) + (depth > 0.15 ? Math.min(depth, 1) * LAND.water : 0);
+  const k = Math.max(0, sp - mu * G4 * dt) / sp;
+  c.vx *= k;
+  c.vz *= k;
+  return sp * k;
+}
 var MAX_CREATURES2 = 256;
 var CREATURE_FLOATS2 = 24;
 var MAX_HOUSES2 = 160;
@@ -41958,6 +41982,7 @@ var Folk = class {
       tumble: 0,
       spin: 0,
       air: false,
+      skid: false,
       hidden: false,
       inside: null,
       threatX: x,
@@ -42331,8 +42356,13 @@ var Folk = class {
     } else {
       const want = frozenHard ? [0, 0] : this._think(c, dt, player2, ground);
       const grip = ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
-      c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt);
-      c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
+      if (c.skid && c.state === "down") {
+        if (skid(c, dt, ice, snow, depth) < 0.3) c.skid = false;
+      } else {
+        c.skid = false;
+        c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt);
+        c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
+      }
       const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
       c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt;
       c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
@@ -42361,8 +42391,8 @@ var Folk = class {
     }
     const climbing = !!c.climb && c.climb.mode !== "to";
     const sp = climbing ? c.climbSp || 0 : hyp6(c.vx, c.vz);
-    c.speed = c.air && !K.bird ? 0 : sp;
-    if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
+    c.speed = (c.air || c.skid) && !K.bird ? 0 : sp;
+    if (!frozenHard && !K.bird && !c.skid) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !climbing && !c.air && c.state !== "down" && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo4(c.vx, c.vz), Math.min(1, dt * 6));
     const lying2 = c.state === "down" ? c.action === 5 ? 1 - smoothstep(0.15, 0.8, c.actionT) : 1 : 0;
     if (K.person && lying2 === 1 && c.tilt < 1) c.tilt = Math.min(1, c.tilt + dt * (0.9 + 2.6 * Math.sqrt(1 - Math.cos(c.tilt * 1.5708))));
@@ -42740,21 +42770,36 @@ var Folk = class {
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
       const hit = -c.vy;
-      c.y = floor;
-      c.air = false;
-      c.vy = 0;
       if (f.depth > 0.5) {
         c.y = water - K.h * 0.55 * c.scale;
+        c.air = false;
+        c.vy = 0;
         c.wet = 1;
         c.heat = 0;
         this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
-      } else if (hit > 7) {
-        this._knock(c, (hit - 7) * 0.08);
-      } else {
-        this._alarm(c, c.threatX, c.threatZ, 0.5);
+        c.vx *= 0.3;
+        c.vz *= 0.3;
+        return;
       }
-      c.vx *= 0.3;
-      c.vz *= 0.3;
+      const h = hyp6(c.vx, c.vz), cut = Math.min(h, LAND.grab * (1 + LAND.bounce) * Math.max(hit, 0)), k = h > 1e-6 ? (h - cut) / h : 0;
+      c.vx *= k;
+      c.vz *= k;
+      c.y = floor;
+      if (hit > 7) this._knock(c, (hit - 7) * 0.08);
+      if (hit * LAND.bounce > LAND.hop) {
+        c.vy = hit * LAND.bounce;
+        c.spin = c.spin * 0.7 + (rnd3() - 0.5) * 3;
+        return;
+      }
+      c.air = false;
+      c.vy = 0;
+      if (h - cut > LAND.feet && c.state !== "down") this._knock(c, 0);
+      if (c.state === "down") c.skid = h - cut > 0.4;
+      else {
+        this._alarm(c, c.threatX, c.threatZ, 0.5);
+        c.vx *= 0.3;
+        c.vz *= 0.3;
+      }
     }
   }
   // A bird: it circles with its flock over the flock's ground, keeping a little apart from the others and flying the
