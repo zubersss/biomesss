@@ -16,7 +16,7 @@ import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
 import { DEVILS, HOLE, DEVIL_VERTS } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG, STREAK_N } from './wgsl/streaks.js';
-import { POST, SHAFTS, SHAFTS_ON } from './wgsl/post.js';
+import { POST, GLOW, BLUR, SHAFTS_ON, GLOW_ON } from './wgsl/post.js';
 import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
 import { SwordFx } from './swordfx.js';
 import { WaterBallView } from './waterball.js';
@@ -429,20 +429,27 @@ export class Engine {
     this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
 
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 28);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..24: the sun's glare, see _sunGlare; 25..27: its beams, see _sunShafts)
-    // ---- the sun's beams through the air (SHAFTS in wgsl/post.js): a picture a quarter of the main one's size each
-    // way, worked out after the main picture on frames the sun is on the screen or near it, and laid over it by the last
-    // pass (?shafts=0 off, ?shafts=2 twice as strong)
+    this.postUBO = uniformBuffer(device, 'post', 32);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..24: the sun's glare, see _sunGlare; 25..31: the glow and the sun's beams, see _glowAndBeams)
+    // ---- the glow round bright light and the sun's beams through the air (GLOW and BLUR in wgsl/post.js): a picture
+    // a quarter of the main one's size each way (the bright light, and the beams on frames the sun is on the screen or
+    // near it) and one an eighth (the bright light spread wider), worked out after the main picture in one pass of two
+    // steps, and laid over it by the last pass (?glow=0, ?shafts=0 off; 2: twice as strong)
+    const SU = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     this.shaftW = Math.ceil(this.cw / 4); this.shaftH = Math.ceil(this.ch / 4);
-    this.shaftTex = texture2D(device, 'sun shafts', this.shaftW, this.shaftH, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
-    this.shaftUBO = uniformBuffer(device, 'sun shafts', 28);
-    this.lShaft = layout(device, 'sun shafts', [L.ubo(0, 'c'), L.tex(1, 'c'), L.samp(2, 'c'), L.store(3, 'rgba16float')]);
-    this.bgShaft = bindGroup(device, 'sun shafts', this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
-    this.pShaft = await computePipeline(device, 'sun shafts', [this.lShaft], SHAFTS);
-    this.parts.shafts = SHAFTS_ON; this._shaftOn = false;
+    this.shaftTex = texture2D(device, 'glow and sun beams', this.shaftW, this.shaftH, 'rgba16float', SU);
+    this.glowW = Math.ceil(this.cw / 8); this.glowH = Math.ceil(this.ch / 8);
+    this.glowTex = texture2D(device, 'glow spread', this.glowW, this.glowH, 'rgba16float', SU);
+    this.shaftUBO = uniformBuffer(device, 'glow and sun beams', 32);
+    this.blurUBO = uniformBuffer(device, 'glow spread', 8);
+    this.lShaft = layout(device, 'glow and sun beams', [L.ubo(0, 'c'), L.tex(1, 'c'), L.samp(2, 'c'), L.store(3, 'rgba16float')]);
+    this.bgShaft = bindGroup(device, 'glow and sun beams', this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this.pShaft = await computePipeline(device, 'glow and sun beams', [this.lShaft], GLOW);
+    this.bgBlur = bindGroup(device, 'glow spread', this.lShaft, [this.blurUBO, this.shaftTex.view, this.sLin, this.glowTex.view]);
+    this.pBlur = await computePipeline(device, 'glow spread', [this.lShaft], BLUR);
+    this.parts.shafts = SHAFTS_ON; this.parts.glow = GLOW_ON; this._shaftOn = false; this._glowOn = false;
     // (the vertex stage reads the picture too: nine reads at the sun's disc, once a frame, for whether the sun shows)
-    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f')]);
-    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f'), L.tex(4, 'f')]);
+    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
 
     // pass descriptors, reused every frame
@@ -455,7 +462,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air', 'pass: sun shafts'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air', 'pass: glow and sun beams'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -467,7 +474,7 @@ export class Engine {
       this._tCuts = nS + 8;              // (the Sword's carve pass: only on frames with cut work)
       this._tPortal = nS + 9; this.timer.attach(this.portal._pass, nS + 9);   // (the view through a doorway: only while one is drawn)
       this._tPartAir = nS + 10;          // (the particles' look, once per particle: only on frames they are drawn)
-      this._tShaft = nS + 11;            // (the sun's beams: only on frames the sun is on the screen or near it)
+      this._tShaft = nS + 11;            // (the glow round bright light, every frame (?glow=0 off), and the sun's beams when it is near the screen)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -593,7 +600,7 @@ export class Engine {
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
     this._swordSeam(scene.world.sword, cam, scene.player, p);
     this._sunGlare(sky, cam, w, h, p);
-    this._sunShafts(sky, cam, w, h, p);
+    this._glowAndBeams(sky, cam, w, h, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -716,11 +723,14 @@ export class Engine {
     if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
 
-    // ---- the sun's beams, from the picture (only on frames the sun is on the screen or near it)
-    if (this._shaftOn) {
+    // ---- the glow round bright light and the sun's beams, from the picture (the beams only on frames the sun is on the
+    // screen or near it)
+    if (this._glowOn || this._shaftOn) {
       const sp = enc.beginComputePass(timer ? timer.compute(this._tShaft) : undefined); c.passes++;
       sp.setPipeline(this.pShaft); sp.setBindGroup(0, this.bgShaft);
-      sp.dispatchWorkgroups(Math.ceil(this.shaftUBO.data[20] / 8), Math.ceil(this.shaftUBO.data[21] / 8)); sp.end();
+      sp.dispatchWorkgroups(Math.ceil(this.shaftUBO.data[20] / 8), Math.ceil(this.shaftUBO.data[21] / 8));
+      if (this._glowOn) { sp.setPipeline(this.pBlur); sp.setBindGroup(0, this.bgBlur); sp.dispatchWorkgroups(Math.ceil(this.blurUBO.data[0] / 8), Math.ceil(this.blurUBO.data[1] / 8)); }
+      sp.end();
     }
 
     // ---- to the screen
@@ -804,32 +814,49 @@ export class Engine {
     p[24] = Math.max(1, 0.55 * 0.019 * h / (2 * Math.tan(cam.fov * (cam.fovScale || 1) / 2)));
   }
 
-  // The sun's beams (SHAFTS in wgsl/post.js): whether to work them out this frame (this._shaftOn), and their uniforms:
-  // the eye's inverse view-projection, the sun's place on the screen (uv, off it too: beams reach in from a sun just
-  // past the edge), the sky's light round the sun to measure the picture against (the place's horizon and mid-sky
-  // with a quarter of the sun's colour: the sky a few degrees off the sun, before the exposure), the part of the
-  // beams' picture in use. post[25..26] where the last pass reads them, post[27] their strength: 0.5, eased out as the
-  // sun sinks below the horizon or goes off the screen by more than a third of its height (gone at 0.9), and behind the
-  // eye. No allocation.
-  _sunShafts(sky, cam, w, h, p) {
-    p[25] = 0; p[26] = 0; p[27] = 0; this._shaftOn = false;
-    if (!this.parts.shafts) return;
-    const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
-    const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
-    if (!(cw > 1e-4) || d[1] < -0.02) return;
-    const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
-    const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);          // (how far off the screen, in screen heights)
-    const k = 0.5 * (1 - ss(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
-    if (k <= 0.002) return;
+  // The glow round bright light and the sun's beams (GLOW and BLUR in wgsl/post.js): whether to work each out this
+  // frame (this._glowOn: every frame unless ?glow=0; this._shaftOn: below), and their uniforms. The glow: it starts
+  // where the light, after the exposure, passes 1 (the tone curve's near-white), eased in over 0.35 below that, and is
+  // held to 4 (the sun's disc and a speck of its glitter glow, not blaze); post[28..29] where the last pass reads its
+  // eighth-size picture, post[30] its strength (0.12). The beams: the eye's inverse view-projection, the sun's place
+  // on the screen (uv, off it too: beams reach in from a sun just past the edge), the sky's light round the sun to
+  // measure the picture against (the place's horizon and mid-sky with a quarter of the sun's colour: the sky a few
+  // degrees off the sun, before the exposure); post[27] their strength: 0.5, eased out as the sun sinks below the
+  // horizon or goes off the screen by more than a third of its height (gone at 0.9), and behind the eye. post[25..26]
+  // where the last pass reads the quarter-size picture (both). No allocation.
+  _glowAndBeams(sky, cam, w, h, p) {
+    p[25] = 0; p[26] = 0; p[27] = 0; p[28] = 0; p[29] = 0; p[30] = 0; p[31] = 0;
+    this._shaftOn = false; this._glowOn = !!this.parts.glow;
+    let k = 0;
+    if (this.parts.shafts) {
+      const M = cam.viewProj, d = sky.sunDir;
+      const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
+      if (cw > 1e-4 && d[1] >= -0.02) {
+        const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
+        const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);          // (how far off the screen, in screen heights)
+        k = 0.5 * (1 - ss(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
+        if (k > 0.002) { this.shaftUBO.data[16] = u; this.shaftUBO.data[17] = v; } else k = 0;
+      }
+    }
+    this._shaftOn = k > 0;
+    if (!this._shaftOn && !this._glowOn) return;
     const sw = Math.max(1, Math.ceil(w / 4)), sh = Math.max(1, Math.ceil(h / 4));
-    const q = this.shaftUBO.data, H = sky.skyHorizon, Mi = sky.skyMid || H;
+    const q = this.shaftUBO.data, sc = sky.sunColor, H = sky.skyHorizon, Mi = sky.skyMid || H;
     const lum = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     q.set(cam.invViewProj, 0);
-    q[16] = u; q[17] = v; q[18] = 0; q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
+    q[18] = this._shaftOn ? 1 : 0; q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
     q[20] = sw; q[21] = sh; q[22] = 1 / sw; q[23] = 1 / sh;
     q[24] = p[0]; q[25] = p[1]; q[26] = p[2]; q[27] = p[3];
+    q[28] = p[4]; q[29] = 1.0; q[30] = 0.35; q[31] = 4.0;
     this.device.queue.writeBuffer(this.shaftUBO, 0, q);
-    p[25] = sw / this.shaftW; p[26] = sh / this.shaftH; p[27] = k; this._shaftOn = true;
+    p[25] = sw / this.shaftW; p[26] = sh / this.shaftH; p[27] = k;
+    if (this._glowOn) {
+      const ew = Math.max(1, Math.ceil(sw / 2)), eh = Math.max(1, Math.ceil(sh / 2)), b = this.blurUBO.data;
+      b[0] = ew; b[1] = eh; b[2] = 1 / ew; b[3] = 1 / eh;
+      b[4] = sw / this.shaftW; b[5] = sh / this.shaftH; b[6] = (sw - 0.5) / this.shaftW; b[7] = (sh - 0.5) / this.shaftH;
+      this.device.queue.writeBuffer(this.blurUBO, 0, b);
+      p[28] = ew / this.glowW; p[29] = eh / this.glowH; p[30] = 0.12;
+    }
   }
 
   // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam

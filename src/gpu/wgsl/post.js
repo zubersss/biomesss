@@ -11,6 +11,10 @@ const TONE = (GRADE ? knob('tone', 1) : 0).toFixed(4), VIG = (GRADE ? knob('vig'
 const GLARE = (GRADE ? knob('glare', 1) : 0).toFixed(4);
 export const SHAFTS_ON = GRADE && knob('shafts', 1) > 0;
 const SHAFT_K = knob('shafts', 1).toFixed(4);
+// the glow round bright light (fire, lava, lightning, the Sword's blade, the sun and its glitter on water): ?glow=0
+// off, ?glow=2 twice as strong
+export const GLOW_ON = GRADE && knob('glow', 1) > 0;
+const GLOW_K = knob('glow', 1).toFixed(4);
 // The last pass: stretches the picture to the screen, and maps bright light into what a screen can show.
 export const POST = /* wgsl */`
 ${DITHER}
@@ -21,12 +25,14 @@ ${DITHER}
 // | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
 // eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
 // the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
-// part of the shafts' picture in use (uv), and their strength (0: not worked out this frame)
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f }
+// part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
+// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
-@group(0) @binding(3) var tShaft : texture_2d<f32>;
+@group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
+@group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
 struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
 // The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
 // reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
@@ -102,19 +108,30 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let r2 = dot(ds, ds);
     c0 += U.sunC.rgb * v.sunVis * ${GLARE} * U.grade.x * (0.45 / (1.0 + r2 * 300.0) + 0.10 * exp(-sqrt(r2) * 2.6));
   }
-  // the light falling through the air from the sun, cut into beams by what stands against the bright sky round it
-  // (SHAFTS, below: a sixteenth of the pixels, read here smoothly)
-  if (U.misc.w > 0.0) {
-    // (four smooth reads half a texel apart, a little softer: each texel's reads start at a different point, which
-    // would show as a fine grain)
+  // the glow round bright light and the light falling through the air from the sun, cut into beams by what stands
+  // against the bright sky round it (GLOW and BLUR, below: a sixteenth and a sixty-fourth of the pixels, read here
+  // smoothly: four reads half a texel apart in each, a little softer, which also evens out the beams' grain, each of
+  // the quarter-size texels' reads starting at a different point)
+  if (U.misc.w > 0.0 || U.glow.z > 0.0) {
     let ts = 1.0 / vec2f(textureDimensions(tShaft));
     let lo = 0.5 * ts; let hi = U.misc.yz - 0.5 * ts;
     let su = v.uv * U.misc.yz;
-    let sh = 0.25 * (textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, -0.5) * ts, lo, hi), 0.0).r
-                   + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, -0.5) * ts, lo, hi), 0.0).r
-                   + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, 0.5) * ts, lo, hi), 0.0).r
-                   + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, 0.5) * ts, lo, hi), 0.0).r);
-    c0 += U.sunC.rgb * sh * U.misc.w * ${SHAFT_K} * U.grade.x;
+    let q = 0.25 * (textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, -0.5) * ts, lo, hi), 0.0)
+                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, -0.5) * ts, lo, hi), 0.0)
+                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, 0.5) * ts, lo, hi), 0.0)
+                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, 0.5) * ts, lo, hi), 0.0));
+    c0 += U.sunC.rgb * q.a * U.misc.w * ${SHAFT_K} * U.grade.x;
+    if (U.glow.z > 0.0) {
+      let te = 1.0 / vec2f(textureDimensions(tGlow));
+      let le = 0.5 * te; let he = U.glow.xy - 0.5 * te;
+      let se = v.uv * U.glow.xy;
+      let wide = 0.25 * (textureSampleLevel(tGlow, sLin, clamp(se + vec2f(-0.5, -0.5) * te, le, he), 0.0).rgb
+                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(0.5, -0.5) * te, le, he), 0.0).rgb
+                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(-0.5, 0.5) * te, le, he), 0.0).rgb
+                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(0.5, 0.5) * te, le, he), 0.0).rgb);
+      // (a tight halo and a wide one: the light's own colour, so fire glows orange and lightning white-blue)
+      c0 += (q.rgb * 0.35 + wide * 0.65) * U.glow.z * ${GLOW_K} * U.grade.x;
+    }
   }
   var o = tonemap(c0);
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
@@ -151,17 +168,19 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
 }
 `;
 
-// The sun's beams through the air (screen-space light shafts, after Mitchell, GPU Gems 3 ch. 13; no code taken), on a
-// picture a quarter of the main picture's size each way, only on frames the sun is on the screen or near it. From each
+// The glow's bright light and the sun's beams through the air, on a picture a quarter of the main picture's size each
+// way, worked out after the main picture. The bright light (rgb): see bright() below. The beams (a; screen-space light
+// shafts, after Mitchell, GPU Gems 3 ch. 13; no code taken), only on frames the sun is on the screen or near it. From each
 // of its texels, 24 reads of the main picture are taken along the line toward the sun: each lets light through as far
 // as it is open sky (above the horizon, the eye's own ray), bright as the sky round the sun is, and near the sun;
 // anything darker in front of the bright sky (a crown, a ridge, a cloud's dark belly, the land) holds it back. Nearer
 // reads count more than further ones. Read by the last pass and laid over the picture in the sun's colour.
-export const SHAFTS = /* wgsl */`
-struct S { inv : mat4x4f, sun : vec4f, size : vec4f, scale : vec4f }
-// inv: the eye's inverse view-projection | sun: its place on the screen (uv, may be off it), unused, the sky's light
-// round the sun (to measure against) | size: the shafts' picture in use (texels), one over that | scale: the main
-// picture's uv in use (x, y) and its last texel's (z, w)
+export const GLOW = /* wgsl */`
+struct S { inv : mat4x4f, sun : vec4f, size : vec4f, scale : vec4f, glow : vec4f }
+// inv: the eye's inverse view-projection | sun: its place on the screen (uv, may be off it), beams worked out (1) or
+// not (0), the sky's light round the sun (to measure against) | size: the quarter-size picture in use (texels), one
+// over that | scale: the main picture's uv in use (x, y) and its last texel's (z, w) | glow: the exposure, the light
+// (after it) where the glow starts and how softly, the brightest a texel's glow may be (after it)
 @group(0) @binding(0) var<uniform> U : S;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -172,9 +191,29 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
   let b = U.inv * vec4f(ndc, 0.25, 1.0);
   return normalize(b.xyz / b.w - a.xyz / a.w).y;
 }
+// The bright light in a quarter-size texel's 4 x 4 pixels: their mean (four smooth reads, each the mean of 2 x 2), the
+// part of it over the glow's start (eased in over its softness: no edge where the glow begins), held to the brightest
+// a texel may glow (a speck of the sun's glitter on water would flicker as a big blot), in the picture's own light.
+fn bright(uv : vec2f) -> vec3f {
+  let d = 1.0 / vec2f(textureDimensions(tColor));
+  let c = U.scale.xy * uv;
+  var m = vec3f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let o = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * d;
+    m += textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
+  }
+  m *= 0.25;
+  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
+  let k = U.glow.z;
+  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
+  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
+  return m * (min(over, U.glow.w) / max(x, 1e-4));
+}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }
   let uv = (vec2f(id.xy) + 0.5) * U.size.zw;
+  let glow = bright(uv);
+  if (U.sun.z <= 0.0) { textureStore(outS, vec2i(id.xy), vec4f(glow, 0.0)); return; }
   let toSun = U.sun.xy - uv;
   let asp = U.size.x / U.size.y;
   let len = length(toSun * vec2f(asp, 1.0));                          // (in screen heights)
@@ -203,6 +242,30 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
     let e = smoothstep(0.55, 1.15, l / U.sun.w) * open * exp(-dS * 2.4);
     acc += e * wgt; wsum += wgt; wgt *= 0.93;
   }
-  textureStore(outS, vec2i(id.xy), vec4f(acc / wsum, 0.0, 0.0, 1.0));
+  textureStore(outS, vec2i(id.xy), vec4f(glow, acc / wsum));
+}
+`;
+// The glow spread wider: the quarter-size bright light (GLOW's rgb) taken down to an eighth size, each texel the
+// weighted mean of 13 smooth reads over the 6 x 6 quarter-size texels round it (the downsampling of Jimenez's bloom,
+// SIGGRAPH 2014; no code taken): wide and soft, and a single bright speck does not flicker as it moves.
+export const BLUR = /* wgsl */`
+struct B { size : vec4f, src : vec4f }
+// size: the eighth-size picture in use (texels), one over that | src: the quarter-size picture's uv in use (x, y) and
+// its last texel's (z, w)
+@group(0) @binding(0) var<uniform> U : B;
+@group(0) @binding(1) var tQ : texture_2d<f32>;
+@group(0) @binding(2) var sLin : sampler;
+@group(0) @binding(3) var outE : texture_storage_2d<rgba16float, write>;
+fn rd(c : vec2f, o : vec2f, d : vec2f) -> vec3f { return textureSampleLevel(tQ, sLin, min(c + o * d, U.src.zw), 0.0).rgb; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }
+  let c = (vec2f(id.xy) + 0.5) * U.size.zw * U.src.xy;
+  let d = 1.0 / vec2f(textureDimensions(tQ));
+  let mid = rd(c, vec2f(0.0), d);
+  let inner = rd(c, vec2f(-1.0, -1.0), d) + rd(c, vec2f(1.0, -1.0), d) + rd(c, vec2f(-1.0, 1.0), d) + rd(c, vec2f(1.0, 1.0), d);
+  let edges = rd(c, vec2f(-2.0, 0.0), d) + rd(c, vec2f(2.0, 0.0), d) + rd(c, vec2f(0.0, -2.0), d) + rd(c, vec2f(0.0, 2.0), d);
+  let corners = rd(c, vec2f(-2.0, -2.0), d) + rd(c, vec2f(2.0, -2.0), d) + rd(c, vec2f(-2.0, 2.0), d) + rd(c, vec2f(2.0, 2.0), d);
+  let e = mid * 0.125 + inner * 0.125 + edges * 0.0625 + corners * 0.03125;
+  textureStore(outE, vec2i(id.xy), vec4f(e, 1.0));
 }
 `;
