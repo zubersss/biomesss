@@ -16,7 +16,7 @@ import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
 import { DEVILS, HOLE, DEVIL_VERTS } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG, STREAK_N } from './wgsl/streaks.js';
-import { POST } from './wgsl/post.js';
+import { POST, SHAFTS, SHAFTS_ON } from './wgsl/post.js';
 import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
 import { SwordFx } from './swordfx.js';
 import { WaterBallView } from './waterball.js';
@@ -429,10 +429,20 @@ export class Engine {
     this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
 
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 28);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..27: the sun's glare, see _sunGlare)
+    this.postUBO = uniformBuffer(device, 'post', 28);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..24: the sun's glare, see _sunGlare; 25..27: its beams, see _sunShafts)
+    // ---- the sun's beams through the air (SHAFTS in wgsl/post.js): a picture a quarter of the main one's size each
+    // way, worked out after the main picture on frames the sun is on the screen or near it, and laid over it by the last
+    // pass (?shafts=0 off, ?shafts=2 twice as strong)
+    this.shaftW = Math.ceil(this.cw / 4); this.shaftH = Math.ceil(this.ch / 4);
+    this.shaftTex = texture2D(device, 'sun shafts', this.shaftW, this.shaftH, 'rgba16float', GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
+    this.shaftUBO = uniformBuffer(device, 'sun shafts', 28);
+    this.lShaft = layout(device, 'sun shafts', [L.ubo(0, 'c'), L.tex(1, 'c'), L.samp(2, 'c'), L.store(3, 'rgba16float')]);
+    this.bgShaft = bindGroup(device, 'sun shafts', this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this.pShaft = await computePipeline(device, 'sun shafts', [this.lShaft], SHAFTS);
+    this.parts.shafts = SHAFTS_ON; this._shaftOn = false;
     // (the vertex stage reads the picture too: nine reads at the sun's disc, once a frame, for whether the sun shows)
-    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f')]);
-    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin]);
+    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f')]);
+    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
 
     // pass descriptors, reused every frame
@@ -445,7 +455,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air', 'pass: sun shafts'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -457,6 +467,7 @@ export class Engine {
       this._tCuts = nS + 8;              // (the Sword's carve pass: only on frames with cut work)
       this._tPortal = nS + 9; this.timer.attach(this.portal._pass, nS + 9);   // (the view through a doorway: only while one is drawn)
       this._tPartAir = nS + 10;          // (the particles' look, once per particle: only on frames they are drawn)
+      this._tShaft = nS + 11;            // (the sun's beams: only on frames the sun is on the screen or near it)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -582,6 +593,7 @@ export class Engine {
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
     this._swordSeam(scene.world.sword, cam, scene.player, p);
     this._sunGlare(sky, cam, w, h, p);
+    this._sunShafts(sky, cam, w, h, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -704,6 +716,13 @@ export class Engine {
     if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
 
+    // ---- the sun's beams, from the picture (only on frames the sun is on the screen or near it)
+    if (this._shaftOn) {
+      const sp = enc.beginComputePass(timer ? timer.compute(this._tShaft) : undefined); c.passes++;
+      sp.setPipeline(this.pShaft); sp.setBindGroup(0, this.bgShaft);
+      sp.dispatchWorkgroups(Math.ceil(this.shaftUBO.data[20] / 8), Math.ceil(this.shaftUBO.data[21] / 8)); sp.end();
+    }
+
     // ---- to the screen
     let after = null;
     pm[2] = performance.now();
@@ -783,6 +802,34 @@ export class Engine {
     const k = 0.6 * (sc[3] || 1);
     p[20] = sc[0] * k; p[21] = sc[1] * k; p[22] = sc[2] * k; p[23] = w / Math.max(h, 1);
     p[24] = Math.max(1, 0.55 * 0.019 * h / (2 * Math.tan(cam.fov * (cam.fovScale || 1) / 2)));
+  }
+
+  // The sun's beams (SHAFTS in wgsl/post.js): whether to work them out this frame (this._shaftOn), and their uniforms:
+  // the eye's inverse view-projection, the sun's place on the screen (uv, off it too: beams reach in from a sun just
+  // past the edge), the sky's light round the sun to measure the picture against (the place's horizon and mid-sky
+  // with a quarter of the sun's colour: the sky a few degrees off the sun, before the exposure), the part of the
+  // beams' picture in use. post[25..26] where the last pass reads them, post[27] their strength: 0.5, eased out as the
+  // sun sinks below the horizon or goes off the screen by more than a third of its height (gone at 0.9), and behind the
+  // eye. No allocation.
+  _sunShafts(sky, cam, w, h, p) {
+    p[25] = 0; p[26] = 0; p[27] = 0; this._shaftOn = false;
+    if (!this.parts.shafts) return;
+    const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
+    const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
+    if (!(cw > 1e-4) || d[1] < -0.02) return;
+    const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
+    const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);          // (how far off the screen, in screen heights)
+    const k = 0.5 * (1 - ss(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
+    if (k <= 0.002) return;
+    const sw = Math.max(1, Math.ceil(w / 4)), sh = Math.max(1, Math.ceil(h / 4));
+    const q = this.shaftUBO.data, H = sky.skyHorizon, Mi = sky.skyMid || H;
+    const lum = c => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+    q.set(cam.invViewProj, 0);
+    q[16] = u; q[17] = v; q[18] = 0; q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
+    q[20] = sw; q[21] = sh; q[22] = 1 / sw; q[23] = 1 / sh;
+    q[24] = p[0]; q[25] = p[1]; q[26] = p[2]; q[27] = p[3];
+    this.device.queue.writeBuffer(this.shaftUBO, 0, q);
+    p[25] = sw / this.shaftW; p[26] = sh / this.shaftH; p[27] = k; this._shaftOn = true;
   }
 
   // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam
