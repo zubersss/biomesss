@@ -12005,7 +12005,8 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone; in a storm's gloom (its
   // shadow under SHADE_FLOOR, see wgsl/clouds.js STORM_FLOOR) most of the sky's too, as the land's (painted.js))
-  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
+  // (a fair heap's shade at 0.38 of the light, not 0.48 as until build 1064: as dark as the land's under it, painted.js)
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
@@ -16213,6 +16214,15 @@ ${HIGH_LAYERS}
 var<private> skinP : vec3f = vec3f(0.0);
 var<private> skinF : f32 = -1.0;
 var<private> skinAcc : vec3f = vec3f(0.0);
+// (the light the band's cloud gave the ray, in two parts: what came from the sun (its single and double scattering) and
+// from the sky; and where along the ray it came from, weighted, relT / relW. The relief drawn on after the steps turns
+// these by the slope of the body there, see fs. relOn: 1 while a step of the band (the near volume) is lit; not the
+// far sky's, a storm's tower's, the murk's or the rain's)
+var<private> relDir : vec3f = vec3f(0.0);
+var<private> relAmb : vec3f = vec3f(0.0);
+var<private> relT : f32 = 0.0;
+var<private> relW : f32 = 0.0;
+var<private> relOn : f32 = 0.0;
 var<private> skinOn : f32 = 0.0;
 var<private> eyeIn : f32 = 0.0;      // (how deep in cloud the eye is 0..1)
 var<private> eyeK : f32 = 0.0;       // (eyeIn, less the share of the near thinning taken back: R.slab.y, see CLOUD_NEAR)
@@ -16282,9 +16292,11 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     // the sky's light, its crown all of it (round 2: until build 981 the slate alone, and the Gather's storm stood pale))
     ambH = mix(amb, vec3f(lum3(amb)), heavyK) * slate * mix(1.0, 0.6, heavyK * (1.0 - up));
   }
-  var Lc = ((sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT + ambH) * (0.95 * skinLit) * mix(${knob("belly", 0.7)}, 1.0, exp(-${knob("bellyk", 0.4)} * odK));
-  // (0.35 until build 981)
-  Lc *= 1.0 - ${knob("hbelly", 0.5)} * heavyK * (1.0 - up);
+  // (kM: the skin's share, the belly's darkening; kG below: a big storm's green. Kept apart so that the part of the
+  // light straight from the sun and the part from the sky can be told apart for the relief: skinDir, skinAmb)
+  // (0.35 until build 981: hbelly)
+  let kM = (0.95 * skinLit) * mix(${knob("belly", 0.7)}, 1.0, exp(-${knob("bellyk", 0.4)} * odK)) * (1.0 - ${knob("hbelly", 0.5)} * heavyK * (1.0 - up));
+  var kG = vec3f(1.0);
   // (and deep in a big storm the Water's rain has fed, a green cast: the owner on build 950, "or that green hue when
   // its a big storm thats been infused with the storm and rain". R.look: the storm's middle (window m), its radius, how
   // green 0..1 (engine.js _skyPowers, fx.green); only in its heavy belly and lower body, less where the sun reaches,
@@ -16299,8 +16311,11 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   if (R.look.w > 0.0 && heavyK > 0.0) {
     let gR = R.look.z + 1600.0;
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
-    Lc *= mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
+    kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
+  let Ldir = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD) * sunT * kM * kG;
+  let Lamb = ambH * kM * kG;
+  var Lc = Ldir + Lamb;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
   // (Until build 981: 9 times the light, falling to a third at 220 m, and a strobe of six square jumps of 45 % over
   // the flash, falling off in a straight line. Against a storm's dark belly, whose own light is a tenth of that, it
@@ -16336,7 +16351,10 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let amt = max(airAmt(p.y, t), 1.0 - exp(-tf * sqrt(tf)));
   let dA = (*r).T * (1.0 - Ts);
   (*r).C += dA * mix(Lin, (*r).air, amt);
-  skinAcc += (skinOn * dA * (1.0 - amt) * sigC / sig) * Lc;
+  let wC = dA * (1.0 - amt) * sigC / sig;
+  skinAcc += skinOn * wC * Lc;
+  let wR = relOn * wC;
+  relDir += wR * Ldir; relAmb += wR * Lamb; relT += wR * t; relW += wR;
   if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
   (*r).dsum += t * dA; (*r).wsum += dA;
   (*r).T *= Ts;
@@ -16608,9 +16626,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
   skyOpen = 0.9 * (1.0 - eyeIn) * smoothstep(20.0, 90.0, pS.y - R.vol2.z);
-  heavyK = hv;
+  heavyK = hv; relOn = 1.0;
   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
-  skinLit = 1.0; skinOn = 0.0; heavyK = 0.0;
+  skinLit = 1.0; skinOn = 0.0; heavyK = 0.0; relOn = 0.0;
 }
 // One step of the far sky: the seed map's column.
 fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
@@ -16906,6 +16924,47 @@ const MAXD = 46000.0;
     // skin's place not being the same from frame to frame)
     r.C += skinAcc * (mix(${knob("bump0", 0.84)}, ${knob("bump1", 1.2)}, bump) - 1.0);
   }
+  // The slope of the body (clouds round 1 of 3 from above and below). The light the band's cloud gave the
+  // ray came from depths toward the sun and from above, which are the same over a heap's sunlit and shaded flanks alike:
+  // from above (flying at 500 m, at 2 km) every heap stood as a flat white cut-out laid on the land, no side turned from
+  // the sun, no crown; from below its belly as light as its flanks. Here that light is turned by the slope of the body
+  // where the ray met it (its weighted place along the ray, relT / relW): the sun's part by how the slope faces the sun,
+  // the sky's by how it faces up. The body's slope from the volume round that place (6 reads, 64 m and 40 m apart: the
+  // cells are 48 m), and the lumps' from 4 reads of the fine noise there, as coarse as the bump's. Every ray that met
+  // the band's cloud is turned alike, skin or not: turned only at a skin, the rays that found none beside those that
+  // did were a speckle of light dots in a shaded belly (the rig, this round). Not a storm's tower: it has no volume
+  // round it here (relOn).
+  if (relW > 1e-4) {
+    let tR = relT / relW;
+    let pR = ro + rd * tR;
+    let ev = ${knob("relev", 64)}; let ey = ${knob("reley", 40)};
+    let gb = vec3f(volAt(pR + vec3f(ev, 0.0, 0.0)).r - volAt(pR - vec3f(ev, 0.0, 0.0)).r,
+                   (volAt(pR + vec3f(0.0, ey, 0.0)).r - volAt(pR - vec3f(0.0, ey, 0.0)).r) * (ev / ey),
+                   volAt(pR + vec3f(0.0, 0.0, ev)).r - volAt(pR - vec3f(0.0, 0.0, ev)).r);
+    let gl = length(gb);
+    // (where the body gives no slope, deep in a wide heap or on a broad flat top: facing up)
+    let Nb = normalize(-gb + vec3f(0.0, 0.004, 0.0) * (1.0 - smoothstep(0.002, 0.01, gl)));
+    let lv = max(log2(max(tR * r.pix / 12.0, 1.0)) + 0.7, ${knob("rellv", 2)});
+    let e = 9.0 * exp2(lv);
+    let wq = pR.xz + R.vol.xy;
+    let q0 = vec3f(wq.x, pR.y * 1.2, wq.y) / 384.0;
+    let a0 = textureSampleLevel(tDetail, sRep, q0, lv);
+    let ax = textureSampleLevel(tDetail, sRep, q0 + vec3f(e, 0.0, 0.0) / 384.0, lv);
+    let ay = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, e * 1.2, 0.0) / 384.0, lv);
+    let az = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, 0.0, e) / 384.0, lv);
+    let n0 = a0.r * 0.6 + a0.g * 0.4;
+    let gn = (vec3f(ax.r * 0.6 + ax.g * 0.4, ay.r * 0.6 + ay.g * 0.4, az.r * 0.6 + az.g * 0.4) - vec3f(n0)) / e;
+    // (the lumps' slope along the body's face only: a lump turns the face, it does not turn it inside out; less on a
+    // far body, whose lumps the picture no longer holds)
+    let A = ${knob("relief", 28)} * (1.0 - 0.6 * smoothstep(1500.0, 3000.0, tR));
+    let N = normalize(Nb - A * (gn - Nb * dot(gn, Nb)));
+    let ndl = dot(N, F.sunDir.xyz);
+    let sunFac = mix(${knob("relsh", 0.42)}, ${knob("rellit", 1.22)}, smoothstep(-0.5, 0.75, ndl));
+    let skyFac = 1.0 + ${knob("relsky", 0.22)} * N.y;
+    // (none for an eye inside a cloud: what it sees is the mist round it)
+    let k = 1.0 - eyeIn;
+    r.C += k * (relDir * (sunFac - 1.0) + relAmb * (skyFac - 1.0));
+  }
   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
   // beyond the volume: the far sky from the seed map, 3-6 steps (the knob)
@@ -16941,6 +17000,7 @@ const MAXD = 46000.0;
 }
 `
 );
+var SHADOW_STEPS = Math.round(knob("shsteps", 10));
 var volShadow = () => (
   /* wgsl */
   `
@@ -16968,9 +17028,26 @@ struct ShOut { @location(2) shade : vec4f }
   let p = vec3f(xz.x, hp, xz.y);
   let k = boxFar(xz);
   var od = 0.0;
-  if (k < 1.0) { od = volAt(p).b * OD_MAX * (1.0 - k); }
-  // (the column some way toward the sun, where the sun's ray from the floor goes through the clouds)
   let sd0 = F.sunDir.xyz;
+  if (k < 1.0) {
+    // (the sun's ray up from the floor through the band, its cloud read straight from the volume at SHADOW_STEPS heights,
+    // each read faded out where the ray leaves the near box. Until build 1065 one read of the volume's own depth toward
+    // the sun at the floor: that depth is carried 72 m a step from cell to cell (cloudbody.js), so it spreads as it goes,
+    // and under a heap 100 m thick the land took a soft smudge with no outline, hardly darker than the sun beside it:
+    // from 500 m and 2 km up no cloud's shadow could be told on the land (the rig, clouds round 1 of 3 from above and
+    // below). The heap's own outline, the edge the march draws (EDGE0, EDGE1), now casts it.)
+    let sy = max(sd0.y, 0.12); let lo = max(R.band.x, hp); let hi = max(R.band.y, lo + 1.0);
+    let len = (hi - lo) / (f32(${SHADOW_STEPS}) * sy);
+    var odN = 0.0;
+    for (var j = 0; j < ${SHADOW_STEPS}; j++) {
+      let qj = p + sd0 * ((mix(lo, hi, (f32(j) + 0.5) / f32(${SHADOW_STEPS})) - hp) / sy);
+      let vj = volAt(qj); let f = vj.r * 2.0;
+      let d = smoothstep(${EDGE0}, ${EDGE1}, f) * min(0.55 + 0.45 * f, 1.4) * R.vol.w * ${LIGHT_THIN} + vj.g * vj.g * 0.03;
+      odN += d * (1.0 - boxFar(qj.xz));
+    }
+    od = odN * len * (1.0 - k);
+  }
+  // (the column some way toward the sun, where the sun's ray from the floor goes through the clouds)
   let q = p + sd0 * (max(R.vol2.z + 150.0 - hp, 0.0) / max(sd0.y, 0.12));
   if (k > 0.0) {
     // (the far columns: read there)
@@ -19336,6 +19413,10 @@ var FarLight = class {
 // src/gpu/wgsl/painted.js
 var NEAR_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("near") === "0" ? "0.0" : "1.0";
 var HOT_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("hot") === "0" ? "0.0" : "1.0";
+var CSHADE_OLD = typeof location !== "undefined" && new URLSearchParams(location.search).get("cshade") === "0";
+var FAIR_FLOOR = CSHADE_OLD ? "0.25" : "0.10";
+var FAIR_SLOPE = CSHADE_OLD ? "0.75" : "0.90";
+var FAIR_SKY = CSHADE_OLD ? "1.0" : "0.75";
 var LAND_WGSL = (
   /* wgsl */
   `
@@ -20519,7 +20600,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   // build 981: 200, 166, 132 and 189, 159, 130 (review, round 2).)
   let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
   let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
-  lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
+  // (under a fair heap the land keeps a tenth of the sun and the sun let through it, not a quarter as until build 1064:
+  // a cloud's shadow then reads from the air as the cloud's own shape, a quarter darker on the screen than the sunlit
+  // land beside it, not a sixth; under a storm's gloom it is as it was)
+  lit *= mix(${FAIR_FLOOR}, 0.03, gloom) + mix(${FAIR_SLOPE}, 0.75, gloom) * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
   let farL4 = farLightAt(xz);
@@ -20558,7 +20642,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
   // land round about, in the same gloom, throws little back)
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom);
+  // (and under a fair heap the middle of the sky overhead, its brightest part, is the cloud's grey underside: the sky's
+  // light there is three quarters of the open sky's)
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom)
+           * mix(mix(${FAIR_SKY}, 1.0, smoothstep(0.34, 1.0, layerShade)), 1.0, gloom);
   let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
