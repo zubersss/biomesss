@@ -86,8 +86,8 @@ fn paceAt(xz : vec2f) -> f32 {
               if (own > 0.66) { col = vec4f(1.0, 0.55, 2.2, 0.0) * 0.6; } fade = smoothstep(0.0, 0.25, pt.life); }
     // a chunk of rock; a red-hot one glows, darker as it cools
     case 13 { shape = 1.0; if (own < 0.5) { col = vec4f(0.20, 0.18, 0.16, 1.0); } else { lit = 0.0; col = vec4f(mix(vec3f(0.6, 0.08, 0.01), vec3f(2.2, 0.7, 0.12), clamp(pt.life / 3.0, 0.0, 1.0)), 0.0) * 0.7; } }
-    // a drop of a geyser's jet
-    case 14 { col = vec4f(0.62, 0.76, 0.88, 0.7); shape = 3.0; }
+    // a droplet of a raindrop's splash (from build 1058; a geyser's drop until then, which nothing made any more)
+    case 14 { col = vec4f(0.80, 0.86, 0.92, 0.6); shape = 3.0; }
     // a blade of grass the wind has torn loose: the place's grass, green or straw, tumbling
     case 15 { shape = 1.0; col = vec4f(mix(F.grass[0].rgb, F.grass[1].rgb, fract(own * 5.7)) * (0.8 + 0.4 * fract(own * 13.1)), 1.0); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }

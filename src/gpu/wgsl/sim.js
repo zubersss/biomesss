@@ -1779,11 +1779,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 `;
 
 // Particles: what can be seen of the air. They carry no matter of their own; the matter is in the fields. Each
-// dead particle looks at a random spot near the player every frame and may be born there as whatever the fields
+// dead particle looks at a random spot near the player every other frame and may be born there as whatever the fields
 // say is in the air at that spot: blown sand, drifting snow, leaves, rain, embers, flames, smoke, steam, spray,
 // or water held up by reversed gravity. Alive, it rides the same wind and gravity fields as everything else.
 // kind: 1 sand 2 snow 3 leaf 4 rain 5 ember 6 spray 7 lifted water 8 flame 9 smoke 10 steam 11 petal 12 spark or mote
-// 13 a chunk of rock (hot or cold) 14 a drop thrown high (a geyser's)   (fraction = its own random number;
+// 13 a chunk of rock (hot or cold; none made now) 14 a droplet of a raindrop's splash   (fraction = its own random number;
 // a petal's says which of the place's three flower colours it is)
 // (blown sand whose own number is over this is glass grit, from broken glass: drawn sea-green and glinting)
 export const GLASS_GRIT = 0.9;
@@ -1807,7 +1807,7 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
     case 12 { return Look(vec2f(0.035), 1.6, 0.008); }
     case 13 { return Look(vec2f(0.11), 2.0, 0.02); }
-    case 14 { return Look(vec2f(0.13), 1.6, 0.03); }
+    case 14 { return Look(vec2f(0.016), 1.1, 0.006); }       // (a splash's droplet, from build 1058: a geyser's drop until then, never born)
     case 15 { return Look(vec2f(0.022, 0.20), 1.4, 0.03); }
     default { return Look(vec2f(clamp(4.0 - life * 0.5, 0.8, 4.0)), 1.6, 0.10); }       // (3.4 - 0.7 life until round 2, for lives of 2..4 s)
   }
@@ -1980,8 +1980,13 @@ fn fieldAt(q : vec2f) -> f32 {
 
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
+    // (from build 1058 half the dead look on a frame, a whole group of 64 together, and each that looks has twice the
+    // chance: r3 below is half its draw. As many are born a second as before (one waits a frame longer at most where
+    // everything is born at once, as in a downpour), and the looks, a dozen texture reads and the powers' loops
+    // apiece, cost half. A group of 64 runs as one on the GPU: lanes that skipped one by one would save nothing.)
+    if ((((i >> 6u) + u32(U.b.w)) & 1u) != 0u) { return; }
     seed = pcg(seed); let r1 = f32(seed) / 4294967296.0; seed = pcg(seed); let r2 = f32(seed) / 4294967296.0;
-    seed = pcg(seed); let r3 = f32(seed) / 4294967296.0; seed = pcg(seed); let r4 = f32(seed) / 4294967296.0;
+    seed = pcg(seed); let r3 = f32(seed) / 4294967296.0 * 0.5; seed = pcg(seed); let r4 = f32(seed) / 4294967296.0;
     seed = pcg(seed); let r5 = f32(seed) / 4294967296.0; seed = pcg(seed); let r6 = f32(seed) / 4294967296.0;
     let nearby = r6 < 0.35;                                   // some look close to the eye, the rest further ahead
     var centre = cam.xz + U.camDir.xz * 26.0; var radius = 64.0;
@@ -2143,7 +2148,8 @@ fn fieldAt(q : vec2f) -> f32 {
           if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
         }
         w[12] = (sparks + motes + glints) * few;
-        if (i >= 20000u) { w[15] = blades * few; }
+        // (added to the gather's own blades above: until build 1058 this line came after them and wrote over them)
+        if (i >= 20000u) { w[15] += blades * few; }
         // ... and the looks a whirl called for are born thickly, along two arms that wind in to its foot and turn with
         // it: dust off dry ground, powder off snow, leaves from under trees, blades off the grass, water off water
         // (a waterspout), flames off a fire (a fire whirl). The stronger it turns, the more it lifts; when much else
@@ -2160,7 +2166,8 @@ fn fieldAt(q : vec2f) -> f32 {
         }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
-        w[8] = (s.w * 0.4 + flamy * 0.3) * few;
+        // (added to a fire whirl's own flames above: build 1054 wrote over them here)
+        w[8] += (s.w * 0.4 + flamy * 0.3) * few;
         // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
         // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
         // field in a storm cannot use up every particle there is.
@@ -2359,7 +2366,24 @@ fn fieldAt(q : vec2f) -> f32 {
     if (kind == 3 || kind == 11 || kind == 15) {      // a leaf, a petal or a blade lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
       if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
-    } else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
+    }
+    // A raindrop that lands bursts (from build 1058; until then it simply went out): on water about half of them,
+    // on the ground a third, throw up a splash, a droplet that leaps a hand's breadth or two and falls back
+    // (kind 14), so that rain is seen striking the pond and the land and not just ending above them. Not when time
+    // runs back, when the rain rises to the sky.
+    else if (kind == 4) {
+      seed = pcg(seed ^ 0x9e3779b9u); let rs = f32(seed) / 4294967296.0;
+      seed = pcg(seed); let ra = f32(seed) / 4294967296.0 * 6.2832; seed = pcg(seed); let rv = f32(seed) / 4294967296.0;
+      if (tp.y <= 0.3 && rs < select(0.33, 0.55, sf.y > 0.02)) {
+        pos.y = sf.x + 0.03; life = 0.6; pt.kind = 14.0 + own;
+        v = vec3f(cos(ra) * (0.3 + 0.7 * rv) + v.x * 0.1, 1.2 + 1.7 * rv, sin(ra) * (0.3 + 0.7 * rv) + v.z * 0.1);
+      } else { life = 0.0; }
+    }
+    // a spark of a bolt that comes down hard skips off the ground, slower each time, and dies glowing where it lies
+    // (until build 1058 it slid along it at whatever speed it struck)
+    else if (kind == 12 && own < 0.33 && v.y < -1.0) { pos.y = sf.x + 0.03; v = vec3f(v.x * 0.55, -v.y * 0.4, v.z * 0.55); }
+    else if (kind == 14) { life = 0.0; }               // (a splash falls back and is gone)
+    else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
     else { life = 0.0; }
   }
   if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }

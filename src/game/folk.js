@@ -71,6 +71,32 @@ import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
+// A WHIRL and one it has thrown (from build 1058): how the air of a whirl's funnel carries it, as the particles feel it
+// (funnel in gpu/wgsl/sim.js, the same numbers): round the funnel's wall, which is narrow at the foot and widens with
+// height, drawn in to that wall from outside and out to it from inside, and up, less near the funnel's top. Until
+// then one thrown by a whirl felt only the whirl's air at the foot, as a wind it took on at an eighth a second, so it
+// flew straight out of the side of the funnel and fell: a whirl threw things, it did not whirl them. side, up: how
+// fast (a second) a grown villager (knocked over by a 20 m/s wind: man) takes on the funnel's air; a child or a rabbit
+// more readily, a bison less.
+// wh: the whirls as main.js keeps them (world.whirls: x, z, radius, speed of the air, four of them); o: four numbers
+// out, the air's x, z and up (m/s) and how far inside a funnel it is (0 outside).
+export const WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
+export function funnelAir(wh, x, z, hag, o) {
+  o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
+  if (!wh) return o;
+  for (let i = 0; i < 4; i++) {
+    const s = wh[i * 4 + 3]; if (!(s > 0)) continue;
+    const rx = x - wh[i * 4], rz = z - wh[i * 4 + 1], d = hyp(rx, rz), R = wh[i * 4 + 2];
+    const f = 1 - smoothstep(0.5, 1, d / Math.max(R * 1.15, 0.01)); if (f <= 0) continue;
+    const t = clamp(hag / clamp(R * 2.6, 16, 260), 0, 1.2), ring = R * 0.33 * (0.5 + 2.1 * t);
+    const nx = rx / Math.max(d, 0.2), nz = rz / Math.max(d, 0.2);
+    const round = s * Math.min(d / Math.max(ring, 0.3), ring / Math.max(d, 0.3)), inout = clamp((ring - d) * 3, -s * 0.7, s * 0.7);
+    const rise = s * 0.42 * (1 - 0.75 * smoothstep(0.7, 1.15, t));
+    o[0] += (-nz * round + nx * inout) * f; o[1] += (nx * round + nz * inout) * f; o[2] += rise * f; o[3] += f;
+  }
+  return o;
+}
+const FW = [0, 0, 0, 0];             // (funnelAir's numbers for the one being moved: one array, rewritten)
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 160, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;      // (houses: 160 since the city, whose quarters hold 123 pieces between them)
@@ -367,6 +393,7 @@ export class Folk {
     if (!this.enabled) return;
     const { player, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     this._pw = ctx.powers;                                 // (the bends of space carry every move made here: _go)
+    this._whirls = (ctx.world && ctx.world.whirls) || null;   // (the whirls: what one of them throws, it carries round: _fly)
     // the world as it was again (the menu's reset): everything is put back
     if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
@@ -1394,9 +1421,21 @@ export class Folk {
     const K = c.K;
     if (K.bird) { this._bird(c, dt, f); return; }
     const drag = 0.12 + (K.knock < 12 ? 0.2 : 0);
+    // caught in a whirl's funnel: carried round it and up it (WHIRL_HOLD), a heavy beast less than a light one. Inside
+    // it the funnel's own air bears it up (a share of its weight, the lighter the more), in place of the whirl's lift
+    // at the foot, which threw it (that alone shot it straight up to the ceiling below, round nothing)
+    const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW);
+    const inF = wf[3] > 0.02 ? Math.min(wf[3], 1) : 0, light = clamp(WHIRL_HOLD.man / Math.max(K.knock, 1), 0.4, 1.6);
+    const borne = Math.min(WHIRL_HOLD.bear * inF * light, 0.95);
     c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;
     c.vz += ((f.wz - c.vz) * drag + f.pz + f.sz * 20) * dt;
-    c.vy += (-G * f.g + f.py) * dt; c.vy *= Math.exp(-dt * 0.15);
+    c.vy += (-G * f.g * (1 - borne) + f.py * (1 - inF * WHIRL_HOLD.foot)) * dt; c.vy *= Math.exp(-dt * 0.15);
+    if (inF > 0) {
+      const k = inF * light;
+      c.vx += (wf[0] - c.vx) * Math.min(1, WHIRL_HOLD.side * k * dt); c.vz += (wf[1] - c.vz) * Math.min(1, WHIRL_HOLD.side * k * dt);
+      c.vy += (wf[2] - c.vy) * Math.min(1, WHIRL_HOLD.up * k * dt);
+      if (inF > 0.3 && Math.abs(c.spin) < 6) c.spin += 3 * dt * Math.sign(c.spin || 1);     // (and tumbles faster)
+    }
     // (no higher than 45 m over the land: the lift's own ceiling is lower)
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
     this._go(c, c.vx * dt, c.vz * dt); c.y += c.vy * dt;

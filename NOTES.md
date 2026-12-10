@@ -4227,6 +4227,7 @@ The owner: "the whirl looks horrible especially when alot of stuff is happening 
   live long enough to climb it.
 - Checked: naga validates every sim module and the column; all unit tests pass. Not checked here: no browser or
   graphics chip, so not seen.
+
 ## Trees up close: leaves, needles, fronds and bark, round 2 (2026-12-10)
 
 Near enough to see them (a crown within about 140 m, a palm's or banana's within 70 m, a trunk within 55 m), every tree
@@ -4248,3 +4249,34 @@ averages to, so nothing shimmers as the eye draws back.
 - Trunks now vary tree to tree in shade and warmth, as crowns did in round 1.
 - Cost: none past 140 m (the work is skipped); near, a crown pixel does four leaf tests (no sines past the hash), a
   trunk pixel two or three noises. Not measured on a phone.
+
+## Performance and physics, round 1: cheaper births, rain that splashes, sparks that skip, whirls that carry (2026-12-10, build 1058)
+The owner: "keep on working on the performance of the game and the physics those last 2 are the most important
+specially the physics". Not measured on the phone (no browser or GPU in the container): the cost below is reckoned.
+- **Births at half the cost** (PARTICLES, the dead branch). Every dead particle looked at a random spot every frame:
+  a dozen texture reads, the powers' loops (brushes, whirls, streams, gravity) and the fifteen kinds' weights, and
+  then most of them were not born. Now half of them look on a frame, a whole group of 64 together (so a GPU wave
+  skips the work as one; lanes skipping one by one would save nothing), and each that looks has twice the chance
+  (`r3` is half its draw, which keeps `r3 < total` and the petals' colour pick, `r3 / total`, as they were). As many
+  are born a second; where everything is born at once (a downpour) one waits at most a frame longer. The phone's
+  stopwatch put the whole particles stage at 0.28-0.32 ms (build 426), most of it this branch in a calm scene.
+- **Two weights that were written over** (bug fixes): the gather's grass blades (`w[15] +=` in the gather's block)
+  were replaced by the wind's mowing a few lines on, since the gather landed (2026-12-06); and the fire whirl's
+  flames (`w[8]`, build 1054) by the plain fire's. Both now add.
+- **Rain splashes.** A raindrop that reaches water (about half) or the ground (a third) becomes a splash droplet,
+  kind 14 (a geyser's drop until now, which nothing made since the geysers went): it leaps 1.2-2.9 m/s, about a
+  hand's breadth or two, and is gone when it falls back (or after 0.6 s). Small (1.6 cm, `particleLook`), pale, drawn
+  as a streak when fast like the other drops. No particle slots are used: the drop itself becomes the splash. Not
+  while time runs back.
+- **Bolt sparks skip.** A bolt's spark (kind 12, own under a third) that comes down faster than 1 m/s bounces at
+  0.4 of its fall and 0.55 of its sideways speed; until now it slid along the ground at whatever speed it struck.
+- **What a whirl throws, it whirls** (folk.js `funnelAir`, `WHIRL_HOLD`; test `whirl-carry.test.mjs`). A person or an
+  animal thrown by a whirl felt only the whirl's air at its foot (the folk probe), taken on at an eighth a second,
+  with the foot's lift: it went straight up to the 45 m ceiling and round nothing (0.46 turns in 4 s). Now, in the air
+  inside a funnel, it takes on the funnel's own air as the particles do (round the wall, drawn to it, up; the same
+  numbers as `funnel` in sim.js), the funnel bears up a share of its weight in place of the foot's lift, and it tumbles
+  faster: a villager circles about once in 4 s while it rises to some 28 m, a rabbit higher, a bison (knocked over only
+  by a 40 m/s wind) stays low. How readily: `WHIRL_HOLD.man / knock` (a grown villager 1).
+- Not done, looked at: the sand and snow stage is still the simulation's largest cost on the phone (5 ms a run at
+  build 222, 30 at 426 before it was put back); a change of shape there cost six times on the phone's compiler and
+  nothing here shows it, so it is left until a Quick check can be run on the phone.
