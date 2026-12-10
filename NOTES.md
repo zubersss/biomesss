@@ -4394,3 +4394,9 @@ kind the same shade.
 - leafC now returns at once where the pattern is faded out (s 0): far trees and plants no longer work out noise they
   then throw away.
 - Not seen on a screen here; shaders checked with naga.
+
+## Dust and smoke under a fair cloud as dark as the land (2026-12-10)
+
+Build 1065 made a fair heap's shade on the land, plants, folk and the figure 0.38 of the light (it was 0.48). Lit
+particles (dust, sand, smoke, spray) took 0.48 still, so a cloud of dust under a cloud stood out brighter than the
+ground it blew over. particles.js now uses 0.38 too. A storm's gloom (0.18) is as it was.

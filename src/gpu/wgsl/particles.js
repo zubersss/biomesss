@@ -159,7 +159,8 @@ fn paceAt(xz : vec2f) -> f32 {
   // (in a cloud's shadow the sun's share of a lit one's light is gone, and in a storm's gloom most of the sky's too, as
   // for the plants and the figure (airBetween): until round 2 a storm's gusts blew sand that stood out as sunlit specks
   // on the storm-dark ground. One read of the shadow map, once per lit particle, in this pass.)
-  if (lit > 0.5) { let cs = cloudShadowQuick(pt.pos); light *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, cs)), 1.0, cs); }
+  // (a fair heap's shade at 0.38 of the light, as the land and plants under it since build 1065, common.js airBetween)
+  if (lit > 0.5) { let cs = cloudShadowQuick(pt.pos); light *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, cs)), 1.0, cs); }
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
   var shown = vec4f(col.rgb * light, col.a);
   // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
