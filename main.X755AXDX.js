@@ -5218,13 +5218,16 @@ var Powers = class {
         }
       }
       const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
+      const fresh = bl.px === void 0 || hyp2(bl.x - bl.px, bl.z - bl.pz) > FOLLOW.longest;
       a[0] = bl.x;
       a[1] = bl.z;
       a[2] = bl.r;
       a[8] = bl.y;
       a[9] = 0;
-      a[10] = bl.x;
-      a[11] = bl.z;
+      a[10] = fresh ? bl.x : bl.px;
+      a[11] = fresh ? bl.z : bl.pz;
+      bl.px = bl.x;
+      bl.pz = bl.z;
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;
     }
@@ -13999,7 +14002,9 @@ fn fieldAt(q : vec2f) -> f32 {
     pt.life = 0.0; pt.kind = 0.0;
     // A FIREBALL (powers.js FIREBALL: a heat brush of mode 2 whose height is the ball's): a few of the dead small
     // particles are born IN it, as flames, and one in eight as a spark it sheds. It flies on and they stay behind
-    // for their moment, so it draws a tail of fire; the bigger the ball, the more of them.
+    // for their moment, so it draws a tail of fire; the bigger the ball, the more of them. (From build 1050, anywhere
+    // along the way it flew this frame, its stroke: a fast ball crosses a metre and more a frame, and the tail was a
+    // row of clumps that far apart. As many as before; the height is the ball's now, within a frame's fall of it.)
     if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.3 && r6 < 0.32) {
       let k0 = i32(r5 * 8.0);
       for (var kk = 0; kk < 8; kk++) {
@@ -14009,7 +14014,8 @@ fn fieldAt(q : vec2f) -> f32 {
           let az = r1 * 6.2832; let cz = r2 * 2.0 - 1.0; let sz = sqrt(max(1.0 - cz * cz, 0.0));
           let dir3 = vec3f(cos(az) * sz, cz, sin(az) * sz);
           let spark = (r6 - 0.3) < 0.0025;
-          pt.pos = vec3f(b.p.x, b.e.z, b.p.y) + dir3 * b.p.z * sqrt(r4);
+          seed = pcg(seed); let along = mix(b.e.xy, b.p.xy, f32(seed) / 4294967296.0);
+          pt.pos = vec3f(along.x, b.e.z, along.y) + dir3 * b.p.z * sqrt(r4);
           pt.vel = dir3 * select(1.2, 5.0, spark) + vec3f(0.0, select(0.8, 2.0, spark), 0.0);
           pt.life = select(0.45 + 0.55 * r5, 1.2 + 1.6 * r5, spark);
           pt.kind = select(8.0, 5.0, spark) + r5 * 0.98;
@@ -30292,6 +30298,18 @@ ${SKY}
 ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
+// How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
+// stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
+fn paceAt(xz : vec2f) -> f32 {
+  var p = 1.0;
+  for (var i = 0; i < 4; i++) {
+    let t = F.times[i]; if (t.w <= 0.0) { continue; }
+    let d = distance(xz, t.xy) / max(t.z, 0.5);
+    let what = i32(floor(t.w));
+    if (d < 1.0 && (what == 1 || what == 4)) { p *= 1.0 - fract(t.w) * (1.0 - smoothstep(0.6, 1.0, d)); }
+  }
+  return clamp(p, 0.0, 1.0);
+}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
   let ii = gid.x;
   if (ii >= arrayLength(&parts)) { return; }
@@ -30370,7 +30388,31 @@ ${PART_CARD}
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
-  if (shape == 2.0) {                           // a streak along the way it falls
+  // A fast spark, ember or drop is drawn as long as the way it goes in one frame across the view: a streak along its
+  // path, not a dot that jumps from frame to frame (at 30 frames a second a bolt's spark crosses 0.8 m a frame, sixteen
+  // times its size). Its card turns along its path and grows to half of one frame's travel each way; the light (a glow)
+  // or the cover (a drop) is shared over the longer card by the square root, so a streak reads as bright as the dot,
+  // not as its whole travel's worth. Slow ones are round, so the change from dot to streak is smooth. At most a twentieth
+  // of the picture and 2.5 m each way. (From build 1050; before, every one was a round dot whatever its speed.)
+  var streak = 0.0;
+  if (kind == 5 || kind == 12 || kind == 7 || kind == 14) {
+    let te = F.cam.xyz - pt.pos; let tl = length(te);
+    let vd = pt.vel - dot(pt.vel, te) / max(tl * tl, 1e-4) * te;     // its speed across the view
+    let sp = length(vd);
+    if (tl > 0.05 && sp > 0.05) {
+      let half = 0.5 * sp * clamp(F.misc.y, 0.0, 0.05) * paceAt(pt.pos.xz);
+      streak = max(size.y, min(half, min(px * F.viewport.y * 0.05, 2.5)));
+      // (turned along its path as it starts to stretch, its upper side kept up, so that a drop's glint stays where
+      // the light falls on it)
+      let path = vd / sp * select(1.0, -1.0, dot(vd, F.camUp.xyz) < 0.0);
+      up = normalize(mix(F.camUp.xyz, path, smoothstep(1.0, 1.6, streak / size.y))); right = normalize(cross(up, te));
+      let k = sqrt(size.y / streak);
+      if (lit < 0.5) { col = vec4f(col.rgb * k, 0.0); } else { col.a *= k; }
+      size.y = streak;
+    }
+  }
+  if (streak > 0.0) {                          // (turned and stretched above)
+  } else if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
     right = normalize(cross(up, F.cam.xyz - pt.pos));
   } else if (shape == 4.0) {                    // blown sand: a short streak along the way it flies, longer the faster
