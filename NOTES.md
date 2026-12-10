@@ -4171,3 +4171,14 @@ to leave to me. Round 1 is how fast things look at 30 frames a second:
   let go it keeps the speed it had for its first moment of drifting.
 - Checked: naga validates every sim module; all 22 unit tests pass, feel.test.mjs has the lanes, the quench (none on
   cool ground) and the orb's start and stop. Not checked here: no browser or graphics chip, so not seen.
+
+## Smoother powers, round 3 of 3: water quenches fire with steam (2026-12-10, build 1052)
+- The Water does what the Ice does since build 1051 (QUENCH, _quench; gpu/wgsl/sim.js PARTICLES): a pour or a surge
+  held, or a burst tapped, on fire or on ground hotter than QUENCH.hot hisses up a plume of steam as it puts it out,
+  and the simulation's steam births count a pour over fire or hot ground as they count frost (until now a pour only
+  steamed once the water stood a centimetre deep on ground over 60 degrees). A wide rain throws up none of its own.
+- Checked: naga validates all 31 sim modules; all 22 unit tests pass, feel.test.mjs has the pour on cool ground (no
+  steam), on fire (puffs) and the burst. Not checked here: no browser or graphics chip, so not seen.
+- The three rounds together (builds 1050 to 1052): fast sparks, embers and drops drawn as streaks; one stream of fire
+  behind a fireball; the Ice and the Water quench fire and hot ground with steam; the Freeze and the Bloom follow a
+  moving aim in lanes; ball lightning gathers speed and comes to rest.

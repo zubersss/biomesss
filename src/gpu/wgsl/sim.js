@@ -2097,8 +2097,9 @@ fn fieldAt(q : vec2f) -> f32 {
         // (steam: round 2 doubled it, boiling 2, simmering 0.3 and heat on ice 1.5 until then: a full fire held on a
         // frozen pond made some 90 puffs, a thin few, where real water boiling under a flame throws up a white plume)
         // (and the other way round, from build 1051: the Ice laid on fire or on hot ground quenches it, and the water in
-        // it flashes to steam while there is fire or heat left there; until then the frost put a fire out with none)
-        let quench = frosty * (smoothstep(90.0, 300.0, s.y) + min(s.w * 4.0, 1.0)) * 2.0;
+        // it flashes to steam while there is fire or heat left there; until then the frost put a fire out with none.
+        // From build 1052 a pour or surge does too, before the water stands deep enough to boil)
+        let quench = (frosty + pouring) * (smoothstep(90.0, 300.0, s.y) + min(s.w * 4.0, 1.0)) * 2.0;
         w[10] = (boiling * 4.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.6 + flamyAll * step(0.05, iceHere) * 3.0 + quench) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth

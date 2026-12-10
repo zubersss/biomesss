@@ -255,7 +255,8 @@ export const STEAM = { from: 0.5, water: 0.1, every: 0.7, at: 0.4, rise0: 6, ris
 // (the simulation's doing, as ever) and flashes the water in it to steam: a puff as heat held on water throws up
 // (STEAM: as often, born as high, rising as fast), as thick as the fire and the heat under the aim are (from `least`
 // of STEAM.thick), for as long as there is fire or heat left there to quench. The simulation adds its own small puffs
-// wherever any cold brush meets fire or hot ground.
+// wherever any cold brush meets fire or hot ground. (From build 1052 the Water does the same: a pour or a surge held,
+// or a burst tapped, on fire or hot ground hisses up steam as it puts it out.)
 export const QUENCH = { hot: 120, least: 0.35 };
 // FIRE'S SUB-ABILITIES. The owner: "for fire make it the regular heat but make it get 10x hotter, and fireball and
 // a fire out ability".
@@ -1209,7 +1210,7 @@ export class Powers {
 
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
   // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
-  // The Ice on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
+  // The Ice or the Water on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
   _quench(x, z, r, ch, dt) {
     const on = this.aimIs;
     if (!(on.fire > 0.05 || on.heat > QUENCH.hot)) return;
@@ -1974,6 +1975,7 @@ export class Powers {
           const push = surgeOf(R, ch);
           const st = this._stroke(mx, mz, R, whole);
           this.form = 'Surge'; this._set(0, mx, mz, R, 3, dx * push, dz * push, rate * st.k, 0, st.x0, st.z0, ay, show);
+          if (!this._sky) this._quench(mx, mz, R, ch, dt);
         } else if (beyond(R)) {
           // rain from the sky over the area (a brush of kind 7: the simulation lets it fall as the weather's rain
           // does: water where the ground is warm, snow where it is cold; a drizzle only wets)
@@ -1982,6 +1984,8 @@ export class Powers {
           // (a pour carried across the land leaves a wet trail, not a row of puddles: the same water, laid along the way)
           const st = this._stroke(mx, mz, R, whole);
           this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate * st.k, 0, st.x0, st.z0, ay, show);
+          // (on fire or hot ground it hisses up steam as it puts it out: see QUENCH)
+          if (!this._sky) this._quench(mx, mz, R, ch, dt);
         }
       } else if (i === GRAVITY) {
         const s = ch;
@@ -2279,6 +2283,7 @@ export class Powers {
             this._pulse(tapOf(Rs, 4), mx, mz, R, 7, 0, 0, 2.5 * f * fallOf(Rs), 0, ay, 1); hint = 'Cloudburst';
           } else {
             this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * fallOf(Rs), 0, ay, 1); hint = 'Burst';
+            if (!this._sky) { this._next = 0; this._quench(mx, mz, R, f, 0); }
             this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
           }
         } else if (i === GRAVITY) {

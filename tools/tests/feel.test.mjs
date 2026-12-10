@@ -130,6 +130,11 @@ const tap = (sel, area) => { press(sel, area, 0); letGo(); };
   check('the Freeze held on cool ground throws up no steam; held on fire or on hot ground it quenches it in puffs of steam', cold === 0 && onFire >= 2 && onHot >= 2, { cold, onFire, onHot });
   fresh(); P.aimIs.fire = 0.6; tap(ICE, 0.1); const tapped = steams();
   check('... and a tap of the Ice on fire flashes a puff of steam at once', tapped === 1, { tapped });
+  // (build 1052: the Water too)
+  fresh(); press(WATER, 0.1, 3000); const dry = steams(); letGo(); idle(30);
+  fresh(); P.aimIs.fire = 0.6; press(WATER, 0.1, 3000); const doused = steams(); letGo(); idle(30);
+  fresh(); P.aimIs.fire = 0.6; tap(WATER, 0.1); const burst = steams();
+  check('a pour held on cool ground throws up no steam; held on fire it hisses up puffs of steam, and a burst tapped on it one at once', dry === 0 && doused >= 2 && burst === 1, { dry, doused, burst });
   fresh(); idle(30);
   fresh(); tap(LIGHTNING, 0.1); press(LIGHTNING, 0.1, 600); const o = P.orb;
   aim.x = 530; step(); const v1 = Math.hypot(o.vx, o.vz);
