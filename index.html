@@ -224,7 +224,7 @@
     <button class="pill" id="costsBtn">Costs (6 min)</button>
     <button class="pill" id="benchBtn">Full benchmark (10 min)</button>
     <a class="pill" href="probe/" style="text-decoration:none">Phone probe</a>
-    <span id="startVer">build 1063 · 8c348aa · 2026-12-10 23:50</span>
+    <span id="startVer">build 1064 · 67dd7d2 · 2026-12-10 23:54</span>
     <div id="fsTip"></div>
   </div>
 </div>
@@ -242,7 +242,7 @@
 
 <script>
 // Anything that goes wrong is shown in plain words, never a blank screen.
-window.BUILD = { build: '1063', sha: '8c348aa', date: '2026-12-10 23:50' };
+window.BUILD = { build: '1064', sha: '67dd7d2', date: '2026-12-10 23:54' };
 window.showProblem = function (title, text, detail) {
   var m = document.getElementById('message'); m.style.display = 'flex'; m.style.zIndex = 60;
   document.getElementById('msgTitle').textContent = title;
@@ -253,7 +253,7 @@ window.showProblem = function (title, text, detail) {
 // (the whole message, with the phone's own description, ready to paste into the chat)
 document.getElementById('msgCopy').onclick = function () {
   var text = document.getElementById('msgTitle').textContent + '\n' + document.getElementById('msgText').textContent + '\n' + document.getElementById('msgDetail').textContent +
-    '\nbuild 1063 8c348aa\n' + navigator.userAgent + '\npage ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio + (navigator.standalone ? ' home-screen app' : '');
+    '\nbuild 1064 67dd7d2\n' + navigator.userAgent + '\npage ' + innerWidth + 'x' + innerHeight + ' dpr ' + devicePixelRatio + (navigator.standalone ? ' home-screen app' : '');
   var btn = this, done = function () { btn.textContent = 'Copied. Paste it into the chat.'; };
   var old = function () { try { var t = document.createElement('textarea'); t.value = text; t.style.position = 'fixed'; t.style.opacity = '0'; document.body.appendChild(t); t.focus(); t.select(); t.setSelectionRange(0, text.length); document.execCommand('copy'); document.body.removeChild(t); done(); } catch (e) { btn.textContent = 'Press and hold the text to copy it'; } };
   try { navigator.clipboard.writeText(text).then(done, old); } catch (e) { old(); }
@@ -261,12 +261,12 @@ document.getElementById('msgCopy').onclick = function () {
 document.getElementById('msgBtn').onclick = function () { location.reload(); };
 window.addEventListener('error', function (e) {
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 1063 8c348aa' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
+    (e.message || 'error') + '\n' + (e.filename || '').split('/').pop() + ':' + e.lineno + '\nbuild 1064 67dd7d2' + (e.error && e.error.stack ? '\n' + e.error.stack : ''));
 });
 window.addEventListener('unhandledrejection', function (e) {
   var r = e.reason || {};
   window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
-    (r.message || String(r)) + '\nbuild 1063 8c348aa' + (r.stack ? '\n' + r.stack : ''));
+    (r.message || String(r)) + '\nbuild 1064 67dd7d2' + (r.stack ? '\n' + r.stack : ''));
 });
 // The page is never zoomed or dragged by the browser (Safari on the iPhone ignores the viewport's "no zoom"): a pinch
 // and a double tap are swallowed, and so is a drag anywhere but in the few things that scroll (the start screen, the
@@ -287,6 +287,6 @@ fetch('version.json?t=' + Date.now(), { cache: 'no-store' }).then(function (r) {
   }
 }).catch(function () {});
 </script>
-<script type="module" src="main.JL35EOVA.js"></script>
+<script type="module" src="main.CDOLC5YL.js"></script>
 </body>
 </html>

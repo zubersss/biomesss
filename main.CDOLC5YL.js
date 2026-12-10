@@ -10923,6 +10923,39 @@ var CloudPush = class {
   }
 };
 
+// src/game/splash.js
+var SPLASH = { slots: 2, fade: 3, least: 3, most: 1.2 };
+var clamp6 = (x, a, b) => x < a ? a : x > b ? b : x;
+var Splashes = class {
+  constructor() {
+    this.a = new Float32Array(SPLASH.slots * 4);
+  }
+  // something of `size` (a grown villager 1, a rabbit some 0.3, a bison some 1.6) struck water at (x, z) coming
+  // down at `hit` m/s: in the slot of the fainter of the two
+  add(x, z, hit, size) {
+    if (!(hit > SPLASH.least) || !(size > 0) || !Number.isFinite(x) || !Number.isFinite(z)) return;
+    const a = this.a;
+    let k = 0;
+    for (let j = 4; j < a.length; j += 4) if (a[j + 2] < a[k + 2]) k = j;
+    a[k] = x;
+    a[k + 1] = z;
+    a[k + 2] = Math.min(SPLASH.most, clamp6((hit - 2) / 10, 0.2, 1) * size);
+    a[k + 3] = 0.5 + 0.6 * Math.sqrt(Math.min(size, 2));
+  }
+  step(dt) {
+    const a = this.a;
+    for (let k = 2; k < a.length; k += 4) a[k] = Math.max(0, a[k] - dt * SPLASH.fade);
+  }
+  // the window the world is held through moved by (dx, dz)
+  shift(dx, dz) {
+    const a = this.a;
+    for (let k = 0; k < a.length; k += 4) {
+      a[k] -= dx;
+      a[k + 1] -= dz;
+    }
+  }
+};
+
 // src/gpu/util.js
 var TU = () => GPUTextureUsage;
 var BU = () => GPUBufferUsage;
@@ -12063,7 +12096,8 @@ var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
 var SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
-var SIM_FLOATS = SIM_FAR + 16;
+var SIM_SPLASH = SIM_FAR + 16;
+var SIM_FLOATS = SIM_SPLASH + 8;
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
 var SIM_PORTAL = SIM_MORE + 4;
@@ -12137,6 +12171,8 @@ struct Sim {
                                  // x, z (m) | the middle of the finer grass inside it x, z (m), the radius that one fades out
                                  // within (0: none inside), the radius the ring itself fades out within (m).
                                  // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
+  splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
+                                 // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -14071,6 +14107,25 @@ fn fieldAt(q : vec2f) -> f32 {
         break;
       }
     }
+    // A SPLASH (game/splash.js, from build 1064): where one thrown into water, or the player plunging in, struck it,
+    // a few of the dead small particles are born as drops of spray in a crown round the spot, flying up and out, and
+    // fall back into the water (kind 14, as a raindrop's splash); the bigger the splash, the more and the higher.
+    // (About three hundred for a grown villager striking at 12 m/s; fewer while the governor holds the small ones back)
+    if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.57 && r6 < 0.6) {
+      for (var k = 0; k < 2; k++) {
+        let sp = U.splash[k];
+        if (sp.z <= 0.0 || r3 > 0.05 * sp.z * U.rainAt.z || distance(sp.xy, cam.xz) > 115.0) { continue; }
+        let ra = r1 * 6.2832; let at = sp.xy + vec2f(cos(ra), sin(ra)) * sqrt(r2) * sp.w;
+        let sw = surface(at);
+        if (sw.y < 0.05) { break; }
+        let out = 0.8 + 2.5 * r4 * min(sp.z, 1.0);
+        pt.pos = vec3f(at.x, sw.x + 0.05, at.y);
+        pt.vel = vec3f(cos(ra) * out + sw.z * 0.5, (2.5 + 4.5 * r5) * sqrt(sp.z), sin(ra) * out + sw.w * 0.5);
+        pt.life = 1.6; pt.kind = 14.0 + r5 * 0.98;
+        parts[i] = pt;
+        return;
+      }
+    }
     if (q.x > 0.0 && q.y > 0.0 && q.x < size && q.y < size) {
       let uv = q / size;
       let a = textureSampleLevel(tA, sLin, uv, 0.0);
@@ -15072,6 +15127,9 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
     vel *= exp(-dt * 1.1);
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
+    // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
+    // there: game/splash.js, from build 1064)
+    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) { vel -= sp.z * falloff(distance(q, sp.xy), sp.w) * dt * 9.0; } }
     // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean
@@ -18337,6 +18395,8 @@ var Sim = class _Sim {
     u.set(this.flora2, SIM_FLORA + 4);
     u.set(this.flora3, SIM_FLORA + 8);
     u.set(this.flora4, SIM_FAR);
+    if (world2.splashes) u.set(world2.splashes.a, SIM_SPLASH);
+    else u.fill(0, SIM_SPLASH, SIM_SPLASH + 8);
     const fg = world2.fogs, fr = world2.fogRise;
     let anyFog = 0;
     for (let i = 0; i < 8; i++) {
@@ -28247,9 +28307,9 @@ var PULL = 34;
 var LIFT = 35;
 var N = 36;
 var PI = Math.PI;
-var clamp6 = (x, a, b) => x < a ? a : x > b ? b : x;
+var clamp7 = (x, a, b) => x < a ? a : x > b ? b : x;
 var smooth2 = (a, b, x) => {
-  const t = clamp6((x - a) / (b - a), 0, 1);
+  const t = clamp7((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
 var mix = (a, b, t) => a + (b - a) * t;
@@ -28288,7 +28348,7 @@ var limb2 = (v, sw, ro, tw, side2) => rX(rZ(rY(v, tw * side2), ro * side2), sw);
 var limbInv = (v, sw, ro, tw, side2) => rY(rZ(rX(v, -sw), -ro * side2), -tw * side2);
 var lerp3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
 function slerp(a0, b0, t) {
-  const a = nrm(a0), b = nrm(b0), d = clamp6(dot(a, b), -1, 1);
+  const a = nrm(a0), b = nrm(b0), d = clamp7(dot(a, b), -1, 1);
   if (d > 0.9995) return nrm(lerp3(a, b, t));
   let w = sub(b, mul3(a, d));
   if (d < -0.995) {
@@ -28342,12 +28402,12 @@ function armIK(P, side2, target, pole) {
   let d = sub(T, S);
   let D = len(d);
   const dn = D > 1e-5 ? mul3(d, 1 / D) : [0, -1, 0];
-  D = clamp6(D, 0.06, L1 + L2 - 2e-3);
+  D = clamp7(D, 0.06, L1 + L2 - 2e-3);
   const pl = chestInvDir(P, pole);
   let pn = sub(pl, mul3(dn, dot(pl, dn)));
   if (len(pn) < 1e-4) pn = Math.abs(dn[1]) < 0.9 ? [0, 1, 0] : [0, 0, 1];
   pn = nrm(pn);
-  const cA = clamp6((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), sA = Math.sqrt(1 - cA * cA);
+  const cA = clamp7((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), sA = Math.sqrt(1 - cA * cA);
   const u = nrm(add(mul3(dn, cA), mul3(pn, sA)));
   armFrom(P, side2, u, sub(add(S, mul3(dn, D)), add(S, mul3(u, L1))), mul3(pn, -1));
 }
@@ -28359,7 +28419,7 @@ function armFrom(P, side2, u, f0, hint) {
   if (len(n) < 1e-4) n = Math.abs(u[2]) < 0.9 ? [0, 0, -1] : [0, 1, 0];
   n = nrm(sub(n, mul3(u, dot(n, u))));
   const x = cross(u, n);
-  const b = Math.asin(clamp6(u[0], -1, 1)), a = Math.atan2(-u[2], -u[1]), c = Math.atan2(-n[0], x[0]);
+  const b = Math.asin(clamp7(u[0], -1, 1)), a = Math.atan2(-u[2], -u[1]), c = Math.atan2(-n[0], x[0]);
   P[A] = a;
   P[A + 1] = b * side2;
   P[A + 3] = c * side2;
@@ -28390,7 +28450,7 @@ function wristFor(P, side2, dir) {
   const g = rY(f, -pr);
   return pack2(wrap3(Math.atan2(g[1], -g[2])), pr);
 }
-var pack2 = (a, b) => Math.floor(clamp6(a + 4, 0, 7.996) * 256) * 2048 + Math.floor(clamp6(b + 4, 0, 7.996) * 256);
+var pack2 = (a, b) => Math.floor(clamp7(a + 4, 0, 7.996) * 256) * 2048 + Math.floor(clamp7(b + 4, 0, 7.996) * 256);
 var WRIST0 = pack2(0, 0);
 var THIGH = 0.42;
 var SHIN = 0.42;
@@ -28398,10 +28458,10 @@ function legIK(P, side2, target, foot) {
   const G5 = side2 < 0 ? LL : RL;
   const hip = pelvisPt(P, [0.095 * side2, 0.92, 0]);
   const d = rY(rZ(sub(target, hip), -P[PROLL]), -P[PYAW]);
-  const D = clamp6(len(d), 0.2, THIGH + SHIN - 1e-3);
-  const kn = -(PI - Math.acos(clamp6((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
+  const D = clamp7(len(d), 0.2, THIGH + SHIN - 1e-3);
+  const kn = -(PI - Math.acos(clamp7((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
   const ey = -THIGH - SHIN * Math.cos(kn), ez = -SHIN * Math.sin(kn);
-  const b = Math.asin(clamp6(d[0] / -ey, -0.9, 0.9));
+  const b = Math.asin(clamp7(d[0] / -ey, -0.9, 0.9));
   const sw = wrap3(Math.atan2(d[2], d[1]) - Math.atan2(ez, ey * Math.cos(b)));
   P[G5] = sw;
   P[G5 + 1] = b * side2;
@@ -28833,7 +28893,7 @@ function lying(P, o, k) {
   Q3[HY] = hash(s * 23) > 0.5 ? 0.7 : -0.7;
   Q3[HP] = -0.1;
   Q3[SHRUG] = 0.01 * Math.sin(o.t * 1.4 + s * 9);
-  const fall = smooth2(0, 1, k), mid = Math.sin(PI * clamp6(k, 0, 1));
+  const fall = smooth2(0, 1, k), mid = Math.sin(PI * clamp7(k, 0, 1));
   Q3[WL] = P[WL];
   Q3[WR] = P[WR];
   const P02 = P.slice();
@@ -28865,7 +28925,7 @@ function rootPelvis(P, pitch, at) {
   P[OZ] = at[2] - r[2];
 }
 function getUp(P, o) {
-  const g = clamp6(o.at, 0, 1), s = o.seed;
+  const g = clamp7(o.at, 0, 1), s = o.seed;
   const a = smooth2(0, 0.38, g), b = smooth2(0.34, 0.66, g), c = smooth2(0.62, 1, g);
   const Q3 = new Float32Array(N);
   lying(Q3, o, 1);
@@ -28924,7 +28984,7 @@ function getUp(P, o) {
   P.set(out);
 }
 function airborne(P, o, k) {
-  const { t, seed } = o, sp = clamp6(Math.abs(o.spin) / 6, 0, 1);
+  const { t, seed } = o, sp = clamp7(Math.abs(o.spin) / 6, 0, 1);
   const Q3 = P.slice();
   const f = t * 6 + seed * 30;
   Q3[LA] = 1.5 + 0.5 * Math.sin(f) * (0.4 + sp);
@@ -29061,11 +29121,11 @@ var PeoplePoser = class {
     const slow = (row[r + 23] - slot) * 16;
     const scale = row[r + 20] > 0 ? row[r + 20] : 1;
     let a = Math.round(row[r + 10]);
-    const at = clamp6(row[r + 11], 0, 1);
-    const heat = clamp6(row[r + 13], 0, 1), frozen = clamp6(row[r + 16], 0, 1);
+    const at = clamp7(row[r + 11], 0, 1);
+    const heat = clamp7(row[r + 13], 0, 1), frozen = clamp7(row[r + 16], 0, 1);
     const extra = Math.round(row[r + 15]);
     const weapon = Math.round(row[r + 21]);
-    const tilt = clamp6(row[r + 8], 0, 1), tumble = row[r + 9];
+    const tilt = clamp7(row[r + 8], 0, 1), tumble = row[r + 9];
     const up = row[r + 1] - row[r + 22];
     const m = slot > 0 && slot < this.minds.length ? this.minds[slot] : null;
     if (m && m.seed !== seed) {
@@ -29074,7 +29134,7 @@ var PeoplePoser = class {
     }
     let dt = 0;
     if (m) {
-      dt = m.t0 < 0 ? 0 : clamp6(now - m.t0, 0, 0.2) * slow;
+      dt = m.t0 < 0 ? 0 : clamp7(now - m.t0, 0, 0.2) * slow;
       m.t0 = now;
     }
     const live = 1 - smooth2(0.1, 0.6, frozen);
@@ -29085,12 +29145,12 @@ var PeoplePoser = class {
     if (m) {
       m.spd += (spdRaw - m.spd) * Math.min(1, dt * 8);
       spd = m.spd;
-      m.puff = clamp6(m.puff + (spd > 3 ? dt * 0.25 : -dt * 0.05), 0, 1);
+      m.puff = clamp7(m.puff + (spd > 3 ? dt * 0.25 : -dt * 0.05), 0, 1);
     }
     const yaw = row[r + 3];
     if (m) {
       const rate = m.yaw === null || dt <= 0 ? 0 : wrap3(yaw - m.yaw) / dt;
-      m.turn += (clamp6(rate, -6, 6) - m.turn) * Math.min(1, dt * 6);
+      m.turn += (clamp7(rate, -6, 6) - m.turn) * Math.min(1, dt * 6);
       m.yaw = yaw;
       if (dt > 0) {
         const ds = wrap3(tumble - m.lastTumble) / dt;
@@ -29112,10 +29172,10 @@ var PeoplePoser = class {
       P.set(m.shown);
     } else {
       gait(P, ctx);
-      P[HY] += -clamp6(ctx.look, -1, 1) * 1 + (1 - mvx) * 0.35 * Math.sin(t * 0.31 + seed * 50) * Math.sin(t * 0.17 + seed * 3);
+      P[HY] += -clamp7(ctx.look, -1, 1) * 1 + (1 - mvx) * 0.35 * Math.sin(t * 0.31 + seed * 50) * Math.sin(t * 0.17 + seed * 3);
       if (Math.abs(turn) > 0.05) {
-        P[HY] += clamp6(turn * 0.22, -0.5, 0.5);
-        P[BEND2] += clamp6(-turn * spd * 0.03, -0.18, 0.18);
+        P[HY] += clamp7(turn * 0.22, -0.5, 0.5);
+        P[BEND2] += clamp7(-turn * spd * 0.03, -0.18, 0.18);
       }
       carry(P, ctx);
       if (a === 0 || a === 6) load(P, ctx);
@@ -29141,7 +29201,7 @@ var PeoplePoser = class {
         if (m.blend < 1) blendPose(B2, P, smooth2(0, 1, m.blend));
       } else act(P, a, ctx);
       if (extra === 20 && a !== 5) swim(P, ctx);
-      const hurt = clamp6(row[r + 18], 0, 1);
+      const hurt = clamp7(row[r + 18], 0, 1);
       if (hurt > 0) {
         P[LEAN] -= 0.25 * hurt;
         P[HP] -= 0.3 * hurt;
@@ -29177,10 +29237,10 @@ var PeoplePoser = class {
     W[o + 4] = scale;
     W[o + 5] = seed;
     W[o + 6] = heat;
-    W[o + 7] = clamp6(row[r + 14], 0, 1);
+    W[o + 7] = clamp7(row[r + 14], 0, 1);
     W[o + 8] = frozen;
-    W[o + 9] = clamp6(row[r + 17], 0, 1);
-    W[o + 10] = clamp6(row[r + 18], 0, 1);
+    W[o + 9] = clamp7(row[r + 17], 0, 1);
+    W[o + 10] = clamp7(row[r + 18], 0, 1);
     W[o + 11] = kind + 4 * (hideWeapon ? 0 : weapon) + 16 * prop;
     W[o + 12] = P[RP];
     W[o + 13] = P[RR];
@@ -38130,9 +38190,9 @@ var LIFE = 600;
 var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp4 = (a, b) => Math.sqrt(a * a + b * b);
-var clamp7 = (x, a, b) => x < a ? a : x > b ? b : x;
+var clamp8 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ease = (t) => {
-  const k = clamp7(t, 0, 1);
+  const k = clamp8(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
 function setYaw(M, yaw) {
@@ -38702,7 +38762,7 @@ var FolkCut = class {
     C2[10] = c.action;
     C2[11] = c.actionT;
     C2[12] = c.look;
-    C2[13] = clamp7(c.heat, 0, 1);
+    C2[13] = clamp8(c.heat, 0, 1);
     C2[14] = c.char;
     C2[15] = 0;
     C2[16] = c.frozen;
@@ -39288,7 +39348,7 @@ var FolkCut = class {
         if (c.gone) continue;
         let qx = x, qz = z;
         if (has && s2 > 0.01) {
-          const t = clamp7(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
+          const t = clamp8(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
           qx = x0 + sx * t;
           qz = z0 + sz * t;
         }
@@ -39377,7 +39437,7 @@ var FolkCut = class {
   }
   _half(q, dt0, sw, map2) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp7(tm.scale, 0, RUSH.sim) : 1;
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp8(tm.scale, 0, RUSH.sim) : 1;
     if (q.going) {
       q.fade -= dt0 / 0.35;
       if (q.fade <= 0) {
@@ -39515,7 +39575,7 @@ var FolkCut = class {
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp7(tm.scale, 0, RUSH.sim) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp8(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
     {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
@@ -39562,7 +39622,7 @@ var FolkCut = class {
     }
   }
   _shotHalf(q, dt0, sw, map2) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp7(tm.scale, 0, RUSH.sim) : 1);
+    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp8(tm.scale, 0, RUSH.sim) : 1);
     q.life += dt;
     if (q.life > 10) {
       R[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
@@ -41041,6 +41101,7 @@ var Folk = class {
     const { player: player2, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     this._pw = ctx.powers;
     this._whirls = ctx.world && ctx.world.whirls || null;
+    this._spl = ctx.world && ctx.world.splashes || null;
     if (sim.resetGen !== this._resetGen) {
       if (this._resetGen !== -1) this._clearAll(true);
       this._resetGen = sim.resetGen;
@@ -42771,6 +42832,7 @@ var Folk = class {
     if (c.y <= water) {
       const hit = -c.vy;
       if (f.depth > 0.5) {
+        if (this._spl) this._spl.add(c.x, c.z, hit, clamp(K.knock / WHIRL_HOLD.man, 0.3, 1.6) * c.scale);
         c.y = water - K.h * 0.55 * c.scale;
         c.air = false;
         c.vy = 0;
@@ -44255,6 +44317,8 @@ var paused = false;
 var lastHint = "";
 var lastSaid = "";
 var lastStep = 0;
+var plungeIn = 0;
+var plungeVy = 0;
 var bench = null;
 var gpuErrors = [];
 var calibration = { ref: 0, unit: 0 };
@@ -44339,6 +44403,7 @@ var world = {
   sea: { tide: 0, swell: 0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 }
 };
+world.splashes = new Splashes();
 var powers = new Powers(brushes);
 var cloudPush = new CloudPush();
 world.sword = powers.sword;
@@ -44905,6 +44970,7 @@ function followWindow() {
     world.whirls[i * 4] -= dx;
     world.whirls[i * 4 + 1] -= dz;
   }
+  world.splashes.shift(dx, dz);
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
 }
 function frame(t, interval) {
@@ -44963,6 +45029,10 @@ function frame(t, interval) {
   }
   const wasFlying = player.flying;
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
+  world.splashes.step(dt);
+  if (player.inWater > 0.05 && plungeIn <= 0.05 && plungeVy < -3) world.splashes.add(player.x, player.z, -plungeVy, 1);
+  plungeIn = player.inWater;
+  plungeVy = player.vy;
   if (player.flying !== wasFlying) {
     events.mark(player.flying ? "take off" : "stop flying");
     if (player.flying && !flown && !bench) {
