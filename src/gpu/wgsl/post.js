@@ -109,26 +109,26 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     c0 += U.sunC.rgb * v.sunVis * ${GLARE} * U.grade.x * (0.45 / (1.0 + r2 * 300.0) + 0.10 * exp(-sqrt(r2) * 2.6));
   }
   // the glow round bright light and the light falling through the air from the sun, cut into beams by what stands
-  // against the bright sky round it (GLOW and BLUR, below: a sixteenth and a sixty-fourth of the pixels, read here
-  // smoothly: four reads half a texel apart in each, a little softer, which also evens out the beams' grain, each of
-  // the quarter-size texels' reads starting at a different point)
+  // against the bright sky round it (GLOW and BLUR, below: a sixteenth and a sixty-fourth of the pixels, each read
+  // here smoothly, once a pixel; while there are beams, four reads half a texel apart instead of one, a little softer,
+  // which evens out their grain: each quarter-size texel's reads start at a different point)
   if (U.misc.w > 0.0 || U.glow.z > 0.0) {
     let ts = 1.0 / vec2f(textureDimensions(tShaft));
     let lo = 0.5 * ts; let hi = U.misc.yz - 0.5 * ts;
     let su = v.uv * U.misc.yz;
-    let q = 0.25 * (textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, -0.5) * ts, lo, hi), 0.0)
-                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, -0.5) * ts, lo, hi), 0.0)
-                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, 0.5) * ts, lo, hi), 0.0)
-                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, 0.5) * ts, lo, hi), 0.0));
-    c0 += U.sunC.rgb * q.a * U.misc.w * ${SHAFT_K} * U.grade.x;
+    var q : vec4f;
+    if (U.misc.w > 0.0) {
+      q = 0.25 * (textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, -0.5) * ts, lo, hi), 0.0)
+                + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, -0.5) * ts, lo, hi), 0.0)
+                + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, 0.5) * ts, lo, hi), 0.0)
+                + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, 0.5) * ts, lo, hi), 0.0));
+      c0 += U.sunC.rgb * q.a * U.misc.w * ${SHAFT_K} * U.grade.x;
+    } else {
+      q = textureSampleLevel(tShaft, sLin, clamp(su, lo, hi), 0.0);
+    }
     if (U.glow.z > 0.0) {
       let te = 1.0 / vec2f(textureDimensions(tGlow));
-      let le = 0.5 * te; let he = U.glow.xy - 0.5 * te;
-      let se = v.uv * U.glow.xy;
-      let wide = 0.25 * (textureSampleLevel(tGlow, sLin, clamp(se + vec2f(-0.5, -0.5) * te, le, he), 0.0).rgb
-                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(0.5, -0.5) * te, le, he), 0.0).rgb
-                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(-0.5, 0.5) * te, le, he), 0.0).rgb
-                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(0.5, 0.5) * te, le, he), 0.0).rgb);
+      let wide = textureSampleLevel(tGlow, sLin, clamp(v.uv * U.glow.xy, 0.5 * te, U.glow.xy - 0.5 * te), 0.0).rgb;
       // (a tight halo and a wide one: the light's own colour, so fire glows orange and lightning white-blue)
       c0 += (q.rgb * 0.35 + wide * 0.65) * U.glow.z * ${GLOW_K} * U.grade.x;
     }
