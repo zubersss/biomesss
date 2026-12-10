@@ -4510,7 +4510,7 @@ var Powers = class {
   }
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
   // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
-  // The Ice on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
+  // The Ice or the Water on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
   _quench(x, z, r, ch, dt) {
     const on = this.aimIs;
     if (!(on.fire > 0.05 || on.heat > QUENCH.hot)) return;
@@ -5583,6 +5583,7 @@ var Powers = class {
           const st = this._stroke(mx, mz, R, whole);
           this.form = "Surge";
           this._set(0, mx, mz, R, 3, dx * push, dz * push, rate * st.k, 0, st.x0, st.z0, ay, show2);
+          if (!this._sky) this._quench(mx, mz, R, ch, dt);
         } else if (beyond(R)) {
           this.form = "Rain";
           this._set(0, mx, mz, R, 7, 0, 0, rate, 0, mx, mz, ay, show2);
@@ -5590,6 +5591,7 @@ var Powers = class {
           const st = this._stroke(mx, mz, R, whole);
           this.form = "Pour";
           this._set(0, mx, mz, R, 3, 0, 0, rate * st.k, 0, st.x0, st.z0, ay, show2);
+          if (!this._sky) this._quench(mx, mz, R, ch, dt);
         }
       } else if (i === GRAVITY) {
         const s = ch;
@@ -5936,6 +5938,10 @@ var Powers = class {
           } else {
             this._pulse(0.6, mx, mz, R, 3, hasDir ? dx : 0, hasDir ? dz : 0, 2.5 * f * fallOf(Rs), 0, ay, 1);
             hint = "Burst";
+            if (!this._sky) {
+              this._next = 0;
+              this._quench(mx, mz, R, f, 0);
+            }
             this._pulse(R * 1.3 / RING_SPEED2 + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, void 0, void 0, RING_SPEED2);
           }
         } else if (i === GRAVITY) {
@@ -14123,8 +14129,9 @@ fn fieldAt(q : vec2f) -> f32 {
         // (steam: round 2 doubled it, boiling 2, simmering 0.3 and heat on ice 1.5 until then: a full fire held on a
         // frozen pond made some 90 puffs, a thin few, where real water boiling under a flame throws up a white plume)
         // (and the other way round, from build 1051: the Ice laid on fire or on hot ground quenches it, and the water in
-        // it flashes to steam while there is fire or heat left there; until then the frost put a fire out with none)
-        let quench = frosty * (smoothstep(90.0, 300.0, s.y) + min(s.w * 4.0, 1.0)) * 2.0;
+        // it flashes to steam while there is fire or heat left there; until then the frost put a fire out with none.
+        // From build 1052 a pour or surge does too, before the water stands deep enough to boil)
+        let quench = (frosty + pouring) * (smoothstep(90.0, 300.0, s.y) + min(s.w * 4.0, 1.0)) * 2.0;
         w[10] = (boiling * 4.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.6 + flamyAll * step(0.05, iceHere) * 3.0 + quench) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
