@@ -21418,6 +21418,8 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // (no two trees quite the same green: one a little yellower, the next a little bluer, so that from above a wood is
   // many trees, not one colour)
   if (kind == 1 && (straight || part == 1)) { let hu = fract(own * 7.31) - 0.5; c *= vec3f(1.0 + 0.22 * hu, 1.0 + 0.05 * hu, 1.0 - 0.24 * hu); }
+  // (nor two trunks: one a shade darker or redder than the next)
+  if (kind == 0 && (straight || part == 0)) { let tv = fract(own * 3.71); c *= (0.84 + 0.32 * tv) * vec3f(1.0 + 0.08 * (tv - 0.5), 1.0, 1.0 - 0.08 * (tv - 0.5)); }
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * a.x * alive, kind == 1));
   c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
 
@@ -21433,9 +21435,30 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
-  // (the leaves of a thorn tree's, a pine's or a jungle tree's crown, drawn leaf by leaf in the fragment stage near
-  // enough to see them: their place, and how much of the pattern to show)
-  o.leaf = vec4f(world, select(0.0, 1.0 - smoothstep(35.0, 140.0, toCam), straight && kind == 1) * alive);
+  // What the fragment stage draws on a tree near enough to see it (leafC): on a crown its leaves (a pine's needles, a
+  // palm's and a banana's fronds, a thorn tree's tiny leaves, the jungle's broad ones), on a trunk its bark. w: the
+  // tree's kind (0 palm, 1 pine, 2 thorn tree, 3 canopy tree, 4 emergent, 5 tree fern, 6 banana) x 2, plus how much
+  // of the pattern to show x 0.98; less than 0 for a trunk. xyz: where on the crown (the mesh's own metres, so the
+  // leaves move with it in the wind: until build 1054 they were laid in the world's metres and slid over a swaying
+  // crown), along and across a frond (0..1, -1..1), or round and up a trunk (its outward direction, metres up).
+  var spc = -1;
+  if (part <= 1) { spc = 0; } else if (pine) { spc = 1; } else if (part == 6 || part == 7) { spc = 2; } else if (jt) { spc = 3 + (part - 10) / 2; }
+  var lf = vec4f(0.0);
+  if (spc >= 0 && kind == 1) {
+    var q = p0 * size; var sh = (1.0 - smoothstep(35.0, 140.0, toCam)) * alive;
+    if (spc == 0 || spc == 6) {
+      // (a frond: how far along it, from the wind's weight that grows along it; which side of its rib, from the normal
+      // its folded halves are given, against the way it points from where the fronds spring)
+      let cc = select(vec3f(0.03, 2.35, 0.0), CROWN, spc == 0);
+      let az = atan2(p0.z - cc.z + 1e-4, p0.x - cc.x + 1e-4); let sd = vec3f(-sin(az), 0.0, cos(az));
+      q = vec3f(select((a.x - 0.2) / 0.8, (a.x - 0.3) / 0.7, spc == 0), clamp(dot(n0, sd) * select(3.3, 2.0, spc == 0), -1.0, 1.0), size);
+      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive;
+    }
+    lf = vec4f(q, f32(spc) * 2.0 + sh * 0.98);
+  } else if (spc >= 0 && kind == 0) {
+    lf = vec4f(n0.x, n0.z, p0.y * size, -(f32(spc) * 2.0 + 0.01 + (1.0 - smoothstep(18.0, 55.0, toCam)) * 0.98));
+  }
+  o.leaf = lf;
   return o;
 }
 // (a value noise on the plane, the height folded in: cheap, four hashes)
@@ -21444,14 +21467,145 @@ fn ln2(p : vec2f) -> f32 {
   let i = floor(p); let f = fract(p); let u = f * f * (3.0 - 2.0 * f);
   return mix(mix(lh(i), lh(i + vec2f(1.0, 0.0)), u.x), mix(lh(i + vec2f(0.0, 1.0)), lh(i + vec2f(1.0, 1.0)), u.x), u.y);
 }
+fn h22(p : vec2f) -> vec2f { return fract(sin(vec2f(dot(p, vec2f(127.1, 311.7)), dot(p, vec2f(269.5, 183.3)))) * 43758.5453); }
+// Broad leaves, each its own: on a grid of cells (sz metres), each holds one leaf, pointed at both ends, turned and set
+// off its cell's middle its own way, a little longer than a cell so that they overlap; of the four nearest the one on
+// top is seen (its own shade, a side folded toward the light, a pale midrib), and between them a gap into the crown.
+fn broadLeaves(q : vec2f, sz : f32) -> f32 {
+  let g = q / sz; let b = floor(g - 0.5);
+  var top = -1.0; var sh = 0.45;
+  for (var j = 0; j < 4; j++) {
+    let cc = b + vec2f(f32(j & 1), f32(j >> 1u));
+    let h = h22(cc);
+    let d = g - (cc + 0.5 + (h - 0.5) * 0.6);
+    let dv = normalize(fract(h * vec2f(7.13, 3.71)) - 0.5 + vec2f(1e-3, 0.0)); let cs = dv.x; let sn = dv.y;
+    let r = vec2f(cs * d.x + sn * d.y, -sn * d.x + cs * d.y);
+    let al = r.x / 0.8; let half = 0.38 * (1.0 - al * al);
+    if (abs(al) < 1.0 && abs(r.y) < half && h.y > top) {
+      top = h.y;
+      sh = (0.74 + 0.5 * h.y) * (0.92 + 0.18 * r.y / max(half, 0.02)) * (1.0 + 0.18 * (1.0 - smoothstep(0.0, 0.05, abs(r.y))));
+    }
+  }
+  return sh;
+}
 // A crown near the eye is leaves: clusters of them, some catching the light, with dark gaps between where one sees
-// into the crown (two scales that do not line up, so neither shows as a lattice). Far off the crown is its colour alone.
+// into the crown (two scales that do not line up, so neither shows as a lattice), and nearer still each leaf, needle or
+// leaflet; a trunk is its bark. Each is drawn only where it is more than about two pixels across, and fades into the
+// shade it averages to (see the vertex shader for what l holds). Far off the crown is its colour alone.
 fn leafC(c : vec3f, l : vec4f) -> vec3f {
-  if (l.w <= 0.01) { return c; }
+  // (the derivatives first, while every pixel runs: WGSL allows them only there)
+  let dX = dpdx(l.xyz); let dY = dpdy(l.xyz);
+  if (abs(l.w) < 0.005) { return c; }
+  if (l.w < 0.0) { return barkC(c, l, dX, dY); }
+  let spc = i32(floor(l.w * 0.5 + 0.001)); let s = clamp((l.w - 2.0 * f32(spc)) / 0.98, 0.0, 1.0);
+  if (spc == 0 || spc == 6) { return frondC(c, l, dX, dY, spc, s); }
+  let px = max(length(dX), length(dY));          // metres a pixel spans on the crown
   let q = l.xz + vec2f(l.y * 0.73, -l.y * 0.41);
   let a = ln2(q * 2.3); let b = ln2(q * 5.9 + 17.0);
-  let k = mix(0.62, 1.22, smoothstep(0.25, 0.75, a * 0.6 + b * 0.4)) * mix(1.0, 0.55, smoothstep(0.30, 0.12, b));
-  return c * mix(1.0, k, l.w);
+  var k = mix(0.62, 1.22, smoothstep(0.25, 0.75, a * 0.6 + b * 0.4)) * mix(1.0, 0.55, smoothstep(0.30, 0.12, b));
+  // each leaf: laid on the face of the crown it is on (looked at from above, or from whichever side the face turns to)
+  var sz = 0.2;
+  if (spc == 2) { sz = 0.085; } else if (spc == 4) { sz = 0.16; } else if (spc == 5) { sz = 0.075; }
+  let ng = abs(normalize(cross(dX, dY) + vec3f(0.0, 1e-6, 0.0)));
+  let pq = select(select(l.xy, l.zy, ng.x > ng.z), l.xz, ng.y > 0.6);
+  if (spc == 1) {
+    // a pine's needles: fine streaks running out along the boughs, in tufts
+    let fn0 = 1.0 - smoothstep(0.022, 0.05, px);
+    if (fn0 > 0.002) {
+      // (the angle round the trunk wraps once: near where it does the needles of both sides are blended, so no seam)
+      let rr = length(l.xz); let th = atan2(l.z, l.x) + 3.1416; let wv = smoothstep(0.85, 1.0, th / 6.2832);
+      let wob = 2.2 * ln2(vec2f(rr * 5.0, l.y * 5.0));
+      let nd0 = abs(fract(th * rr / 0.045 + wob) - 0.5) * 2.0;
+      let nd1 = abs(fract((th - 6.2832) * rr / 0.045 + wob) - 0.5) * 2.0;
+      let nd = mix(nd0, nd1, wv);
+      let tuft = 0.82 + 0.36 * ln2(l.xz * 4.0 + l.y * 1.7);
+      k *= mix(1.0, mix(0.62, 1.16, smoothstep(0.15, 0.75, nd)) * tuft, fn0);
+    }
+  } else {
+    let fl = 1.0 - smoothstep(sz * 0.22, sz * 0.5, px);
+    if (fl > 0.002) { k *= mix(1.0, broadLeaves(pq, sz), fl); }
+  }
+  return c * mix(1.0, k, s);
+}
+// A palm's frond, a banana's leaf (l: along it 0..1, across it -1..1, the plant's size). A palm's: a row of narrow
+// leaflets each side of the rib, slanting out toward the tip, with dark gaps between (where the eye sees through to
+// the shade under it) and ragged ends; a banana's: one broad blade, its veins slanting out from a pale midrib, torn
+// here and there between them.
+fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> vec3f {
+  let ac = abs(l.y);
+  if (spc == 0) {
+    let t = l.x * 46.0 + ac * 1.4;
+    let dt = 46.0 * max(abs(dX.x), abs(dY.x)) + 1.4 * max(abs(dX.y), abs(dY.y));
+    let f = fract(t);
+    let rag = ln2(vec2f(floor(t) * 0.71, 3.0 + l.z * 13.0 + step(0.0, l.y) * 5.0));
+    var k = select(0.38, 0.88 + 0.28 * sin(f * 3.1416) + 0.1 * (rag - 0.5), f > 0.28 && ac < 0.92 - 0.25 * rag * smoothstep(0.5, 1.0, l.x));
+    k *= 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.06, ac));            // the rib, paler
+    k = mix(k, 0.80, smoothstep(0.35, 0.8, dt));
+    return c * mix(1.0, k, s);
+  }
+  let v = l.x * 34.0 + ac * 1.1;
+  let dv = 34.0 * max(abs(dX.x), abs(dY.x)) + 1.1 * max(abs(dX.y), abs(dY.y));
+  let vein = 1.0 - 0.10 * (1.0 - smoothstep(0.0, 0.18, abs(fract(v) - 0.5) * 2.0 - 0.75)) * (1.0 - smoothstep(0.3, 0.7, dv));
+  let tear = step(0.72, ln2(vec2f(floor(v) * 0.53, l.z * 7.0))) * step(0.25, ac) * step(fract(v), 0.12);
+  var col = c * vein * (0.95 + 0.12 * ac);
+  col = mix(col, c * vec3f(1.35, 1.35, 0.85), 1.0 - smoothstep(0.03, 0.08, ac));   // the midrib
+  col = mix(col, c * 0.35, tear * (1.0 - smoothstep(0.3, 0.7, dv)));
+  return mix(c, col, s);
+}
+// Bark (l: the trunk's outward direction there, x and z; metres up it). Round the trunk the pattern repeats a set number
+// of times (furrows, streaks), so it stays put on the bark whatever the trunk's girth; dx, dy: how far one pixel moves
+// round and up, so that what is finer than about two pixels fades into its average.
+// (a noise round the trunk and up it that closes on itself: uu runs 0..n round it, and near where it wraps the noise
+// of both ends is blended)
+fn rn(uu : f32, n : f32, k : f32, y : f32) -> f32 {
+  return mix(ln2(vec2f(uu * k, y)), ln2(vec2f((uu - n) * k, y)), smoothstep(0.8, 1.0, uu / n));
+}
+fn barkC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
+  let w = -l.w; let spc = i32(floor(w * 0.5 + 0.001)); let s = clamp((w - 0.01 - 2.0 * f32(spc)) / 0.98, 0.0, 1.0);
+  if (s <= 0.0) { return c; }
+  let r2 = max(dot(l.xy, l.xy), 1e-4);
+  // (how fast the angle round the trunk changes across a pixel: from the outward direction's own change)
+  let dA = (abs(l.x * dX.y - l.y * dX.x) + abs(l.x * dY.y - l.y * dY.x)) / r2;
+  let dH = abs(dX.z) + abs(dY.z);
+  let u01 = atan2(l.y, l.x) / 6.2832 + 0.5; let y = l.z;
+  var N = 9.0;
+  if (spc == 0) { N = 6.0; } else if (spc == 2) { N = 7.0; } else if (spc == 3) { N = 5.0; } else if (spc == 4) { N = 12.0; } else if (spc == 5) { N = 5.0; } else if (spc == 6) { N = 12.0; }
+  let uu = u01 * N; let du = dA / 6.2832 * N;
+  let fineU = 1.0 - smoothstep(0.25, 0.55, du); let fineY = 1.0 - smoothstep(0.08, 0.2, dH);
+  var col = c;
+  if (spc == 0) {
+    // a palm's trunk: rings where old fronds fell, close together, a little wavy, and fibres between
+    let r = abs(fract(y / 0.21 + 0.06 * sin(uu * 6.2832)) - 0.5) * 2.0;
+    let fib = 0.94 + 0.12 * rn(uu, N, 3.0, y * 9.0);
+    col = c * mix(1.0, mix(0.62, 1.1, smoothstep(0.12, 0.5, r)), fineY) * mix(1.0, fib, fineU);
+  } else if (spc == 1 || spc == 2) {
+    // a pine's: deep furrows between long plates, the plates broken across, and orange higher up the trunk; a thorn
+    // tree's: rougher, fissured close
+    let sh = select(1.3, 2.4, spc == 2);
+    let fu = abs(fract(uu + 0.4 * rn(uu, N, 0.6, y * sh)) - 0.5) * 2.0;
+    let plates = rn(uu, N, 1.2, y * 2.6 * sh);
+    let fk = mix(0.42, 1.14, smoothstep(0.15, 0.55, fu)) * (0.86 + 0.28 * plates);
+    col = c * mix(1.0, fk, fineU * mix(0.6, 1.0, fineY));
+    if (spc == 1) { col = mix(col, col * vec3f(1.45, 1.05, 0.72), smoothstep(3.0, 7.5, y) * 0.8); }
+  } else if (spc == 3 || spc == 4) {
+    // the jungle's: smooth, pale grey, blotched with lichen, faint rings of pores across it; the canopy tree's mossy low
+    // down; the emergent's streaked up and down
+    let bl = rn(uu, N, 0.9, y * 1.1);
+    col = mix(c, vec3f(0.58, 0.60, 0.52), smoothstep(0.6, 0.82, bl) * 0.55 * fineU);
+    let pores = 1.0 - 0.12 * (1.0 - smoothstep(0.0, 0.25, abs(fract(y * 5.0 + 0.4 * bl) - 0.5) * 2.0 - 0.6)) * fineY;
+    col *= pores;
+    if (spc == 3) { let moss = (1.0 - smoothstep(0.4, 3.5, y)) * smoothstep(0.35, 0.65, rn(uu, N, 0.6, y * 0.9 + 3.0)); col = mix(col, vec3f(0.10, 0.17, 0.05), moss * 0.75); }
+    else { col *= mix(1.0, 0.86 + 0.28 * rn(uu, N, 3.0, y * 0.22), fineU); }
+  } else if (spc == 5) {
+    // a tree fern's: shaggy, the scars of old fronds in a lattice of diamonds
+    let dd = abs(fract(uu + y * 2.4) - 0.5) + abs(fract(uu - y * 2.4) - 0.5);
+    col = c * mix(1.0, mix(0.5, 1.18, smoothstep(0.25, 0.6, dd)), fineU * fineY);
+  } else {
+    // a banana's stem: the sheaths' fibres up and down it, green, with dry brown patches
+    col = c * mix(1.0, 0.86 + 0.28 * rn(uu, N, 2.5, y * 0.35), fineU);
+    col = mix(col, vec3f(0.30, 0.22, 0.12), smoothstep(0.66, 0.86, rn(uu, N, 0.7, y * 1.6)) * 0.7);
+  }
+  return mix(c, col, s);
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }
 `
@@ -21752,6 +21906,8 @@ function plantsCut(t) {
 
   // ---- colour`);
   t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  // (the leaves and bark first: their derivatives must be taken before any pixel leaves)
+  let lc = leafC(v.color, v.leaf);
   let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
   let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, dot(v.cut2, v.cut2) > 0.0);
   if (cd1 > 0.0 || cd2 > 0.0) { discard; }
@@ -21765,7 +21921,7 @@ function plantsCut(t) {
     let col = c * (sunC * clamp(dot(N, F.sunDir.xyz) * 0.8 + 0.2, 0.0, 1.0) + (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y));
     return vec4f(col, 1.0);
   }
-  return vec4f(leafC(v.color, v.leaf), 1.0);
+  return vec4f(lc, 1.0);
 }`);
   return t;
 }
