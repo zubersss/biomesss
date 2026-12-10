@@ -455,7 +455,8 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone; in a storm's gloom (its
   // shadow under SHADE_FLOOR, see wgsl/clouds.js STORM_FLOOR) most of the sky's too, as the land's (painted.js))
-  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
+  // (a fair heap's shade at 0.38 of the light, not 0.48 as until build 1064: as dark as the land's under it, painted.js)
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);

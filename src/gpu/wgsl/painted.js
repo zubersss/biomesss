@@ -7,6 +7,9 @@ import { BOLT, ORB } from '../../game/powers.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
+// a fair cloud's shadow on the land (?cshade=0: as before build 1065): the sun's share kept under it, and the sky's
+const CSHADE_OLD = typeof location !== 'undefined' && new URLSearchParams(location.search).get('cshade') === '0';
+const FAIR_FLOOR = CSHADE_OLD ? '0.25' : '0.10', FAIR_SLOPE = CSHADE_OLD ? '0.75' : '0.90', FAIR_SKY = CSHADE_OLD ? '1.0' : '0.75';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -1196,7 +1199,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   // build 981: 200, 166, 132 and 189, 159, 130 (review, round 2).)
   let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
   let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
-  lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
+  // (under a fair heap the land keeps a tenth of the sun and the sun let through it, not a quarter as until build 1064:
+  // a cloud's shadow then reads from the air as the cloud's own shape, a quarter darker on the screen than the sunlit
+  // land beside it, not a sixth; under a storm's gloom it is as it was)
+  lit *= mix(${FAIR_FLOOR}, 0.03, gloom) + mix(${FAIR_SLOPE}, 0.75, gloom) * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
   let farL4 = farLightAt(xz);
@@ -1235,7 +1241,10 @@ fn grassPatch(p : vec2f) -> vec3f {
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
   // land round about, in the same gloom, throws little back)
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom);
+  // (and under a fair heap the middle of the sky overhead, its brightest part, is the cloud's grey underside: the sky's
+  // light there is three quarters of the open sky's)
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom)
+           * mix(mix(${FAIR_SKY}, 1.0, smoothstep(0.34, 1.0, layerShade)), 1.0, gloom);
   let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
