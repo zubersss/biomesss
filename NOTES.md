@@ -4207,3 +4207,23 @@ to leave to me. Round 1 is how fast things look at 30 frames a second:
   fwidth of the house's own coordinates); from high up they crawled in moire bands over every roof as the eye moved.
   Each roof weathers its own way (darker or paler, broad mossy patches), near and far alike; walls darken toward
   their foot.
+
+## The Wind's whirl redone (2026-12-10, build 1054)
+The owner: "the whirl looks horrible especially when alot of stuff is happening it doesnt whirl anything".
+- Its column (gpu/wgsl/devils.js) is a tube now, DEVIL_SEG (14) faces round by 13 levels, near and far walls both
+  drawn (triangle-list, DEVIL_VERTS a column), where it was one upright strip turned to the eye: flat from above or at a
+  slant, its pattern sliding sideways as on a screen. The dust on the near wall crosses one way and on the far wall the
+  other; it turns at the air's speed over the funnel's girth there (eased, 0.05 to 0.6 turns a second), so faster where
+  it is narrow; bands wind up it; its wall wobbles in and out a little; the side toward the sun is lit and the far wall
+  is in shade; from above it shows as a ring round its eye. Each wall takes 0.55 of what the strip drew, faded toward
+  its outline when seen from the side. Same funnel shape, heights, tornado and fire-whirl looks as before.
+- It lifts things again (gpu/wgsl/sim.js PARTICLES): a quarter of the dead small particles (r6 0.32 to 0.57; not
+  while a gather or the black hole draws them) look for their place under one of the wind power's whirls (slots 0 and
+  3) within sight, all over its reach, as they do round a gather. Until now they were born only round the eye, so a
+  whirl 15 m wide got about a twentieth of them, and next to none when much else was going on. There they are born
+  thickly along two arms that wind in and turn with it: dust off dry ground, powder off snow, leaves under trees,
+  blades off grass, water off water (a waterspout), flames off a fire, the more the faster it turns (from 6 m/s), held
+  back by the square root of the gate that holds back everything else. Some are born up the column already, and they
+  live long enough to climb it.
+- Checked: naga validates every sim module and the column; all unit tests pass. Not checked here: no browser or
+  graphics chip, so not seen.

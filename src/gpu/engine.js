@@ -14,7 +14,7 @@ import { TERRAIN_PAINTED } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
 import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
-import { DEVILS, HOLE } from './wgsl/devils.js';
+import { DEVILS, HOLE, DEVIL_VERTS } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG, STREAK_N } from './wgsl/streaks.js';
 import { POST } from './wgsl/post.js';
 import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
@@ -400,7 +400,7 @@ export class Engine {
     this.lDevil = layout(device, 'devils', [L.tex(0, 'f'), L.samp(1, 'f')]);
     this.bgDevil = bindGroup(device, 'devils', this.lDevil, [this.noiseTex.view, this.sTri]);
     this.pDevil = await renderPipeline(device, 'devils', [this.lFrame, this.lDevil], DEVILS, {
-      topology: 'triangle-strip',
+      topology: 'triangle-list',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
 
@@ -697,7 +697,7 @@ export class Engine {
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
-    if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(26, 4); c.draws++; c.tris += 96; }
+    if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(DEVIL_VERTS, 4); c.draws++; c.tris += DEVIL_VERTS / 3 * 4; }
     if (this.parts.folk) this.folk.drawSmoke(mp, c);        // (chimney smoke)
     if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();

@@ -2004,6 +2004,20 @@ fn fieldAt(q : vec2f) -> f32 {
       }
       if (gAt) { q = gMid + vec2f(cos(ang), sin(ang)) * (0.04 + 0.96 * r2) * gFar; }
     }
+    // A WHIRL of the wind power's (from build 1054; whirls slots 0 and 3) within sight (particles live within 120 m of
+    // the eye) draws a share of them likewise: a quarter of the dead small ones look for their place under it, all
+    // over its reach. Until then they were born only round the eye, so one whirl 15 m wide in the eye's 64 m circle
+    // got a twentieth of them, and when much else was going on, next to none: the owner, "the whirl looks horrible
+    // especially when a lot of stuff is happening, it doesn't whirl anything". (What each look may become: below.)
+    var wAt = false; var wMid = vec2f(0.0); var wR = 0.0; var wS = 0.0;
+    if (!gAt && i >= ${BIG_POOL}u && r6 >= 0.32 && r6 < 0.57 && U.extra[3].y > 0.0) {
+      var w = U.whirls[0]; let w3 = U.whirls[3];
+      if (w3.w > 0.0 && (w.w <= 0.0 || fract(r6 * 40.0) < 0.5)) { w = w3; }
+      if (w.w > 6.0 && w.z > 1.0 && distance(w.xy, cam.xz) < 110.0 + w.z) {
+        wAt = true; wMid = w.xy; wR = min(w.z, 120.0); wS = w.w;
+        q = wMid + vec2f(cos(ang), sin(ang)) * sqrt(r2) * wR;
+      }
+    }
     pt.life = 0.0; pt.kind = 0.0;
     // A FIREBALL (powers.js FIREBALL: a heat brush of mode 2 whose height is the ball's): a few of the dead small
     // particles are born IN it, as flames, and one in eight as a spark it sheds. It flies on and they stay behind
@@ -2084,6 +2098,7 @@ fn fieldAt(q : vec2f) -> f32 {
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       var gd = vec4f(0.0); if (gAt) { gd = gatherDraw(q); }
+      var wl = 0.0;                // (how hard a whirl lifts here, for one born under it: see below)
       if (i < ${512}u) {
         // one of the few that may become a big soft puff, and nothing else; the gate closes as the picture fills with them
         let gate = U.c1.z * 0.3;
@@ -2129,6 +2144,20 @@ fn fieldAt(q : vec2f) -> f32 {
         }
         w[12] = (sparks + motes + glints) * few;
         if (i >= 20000u) { w[15] = blades * few; }
+        // ... and the looks a whirl called for are born thickly, along two arms that wind in to its foot and turn with
+        // it: dust off dry ground, powder off snow, leaves from under trees, blades off the grass, water off water
+        // (a waterspout), flames off a fire (a fire whirl). The stronger it turns, the more it lifts; when much else
+        // is going on it still lifts some (the square root of the gate that holds everything else back).
+        if (wAt) {
+          let rel = q - wMid; let dn = length(rel) / max(wR, 1.0);
+          let arm = smoothstep(0.1, 0.9, sin(atan2(rel.y, rel.x) * 2.0 - dn * 6.0 - time * clamp(wS / max(wR, 4.0), 0.3, 3.0)));
+          wl = clamp((wS - 6.0) / 24.0, 0.0, 1.5) * areaOf(length(rel), wR) * (0.3 + 0.7 * arm) * sqrt(few);
+          w[1] = max(w[1], wl * 0.02 * (1.0 - onWater) * (1.0 - cold) * (0.4 + 0.6 * clamp(a.x * 3.0, 0.0, 1.0)));
+          w[2] = max(w[2], wl * 0.02 * (1.0 - onWater) * cold);
+          w[3] += wl * 0.01 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
+          if (i >= 20000u) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
+          w[8] += wl * 0.03 * clamp(s.w, 0.0, 1.0);
+        }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
         w[8] = (s.w * 0.4 + flamy * 0.3) * few;
@@ -2147,7 +2176,7 @@ fn fieldAt(q : vec2f) -> f32 {
             w[11] = bloom * (tearP * 1.6 + 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
           }
         }
-        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few; }
+        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few + wl * 0.03 * onWater; }
       }
       var total = 0.0;
       for (var k = 1; k < 16; k++) { total += w[k]; }
@@ -2188,6 +2217,8 @@ fn fieldAt(q : vec2f) -> f32 {
         if (wh0.w > 0.0 && (kind == 8 || kind == 5)) { life *= 2.6; }      // caught in a whirl, fire lives long enough to climb it
         // (born of a gather or a black hole: already on its way in, a little off the ground, and living long enough to arrive)
         if (gAt && gd.z > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 15)) { hgt += r4 * r4 * 4.0; life = max(life, 2.6 + 2.4 * r1); v = vec3f(gd.x, 0.8 + 2.5 * r5, gd.y); }
+        // (born of a whirl: some already up its column, so that it fills at once, and living long enough to climb it)
+        if (wl > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 15)) { hgt += r4 * r4 * min(wR * 0.8, 24.0); life = max(life, 3.0 + 3.0 * r1); }
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;

@@ -1,14 +1,25 @@
 import { FRAME, SKY } from './common.js';
-// A whirl seen from afar (the wind power's, or a dust devil): a column of turning dust, drawn as one upright
-// strip that faces the eye. What the whirl really lifts is there as particles turning in its air. This is a
-// see-through layer: four columns at most, each a strip, so they add little to the count.
+// A whirl seen from afar (the wind power's, or a dust devil): a column of turning dust round the funnel the
+// particles ride. What the whirl really lifts is there as particles turning in its air. This is a see-through layer:
+// four columns at most.
+// (From build 1054 the column is a tube, SEG faces round by LEVELS high, its near and far walls both drawn, where it
+// was one upright strip turned to face the eye. The owner: "the whirl looks horrible". The strip was flat: seen from
+// above or at a slant it was a ribbon, its pattern slid sideways as on a screen, and its foot was a straight edge.
+// Now the dust on its near wall goes one way and on its far wall the other, as a turning column's does; it turns
+// faster where it is narrow, as the air does (the funnel's own speed); bands of it wind up it; the side toward the sun
+// is lit; and from above it is a ring of dust round its eye. Each wall takes about half of what the strip drew, so the
+// two together are as thick as it was through the middle and fade softly at its sides.)
+export const DEVIL_SEG = 14;
+const DEVIL_LEVELS = 13;
+export const DEVIL_VERTS = DEVIL_SEG * (DEVIL_LEVELS - 1) * 6;
 export const DEVILS = /* wgsl */`
 ${FRAME}
 ${SKY}
 @group(1) @binding(0) var tNoise : texture_2d<f32>;
 @group(1) @binding(1) var sTri : sampler;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32, @location(4) tall : vec3f }
-const LEVELS = 13u;
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) world : vec3f, @location(2) str : f32, @location(3) on : f32, @location(4) tall : vec3f, @location(5) nrm : vec2f, @location(6) spin : f32 }
+const LEVELS = ${DEVIL_LEVELS}u;
+const SEG = ${DEVIL_SEG}u;
 // A TORNADO (round 2): a whirl of 40 m/s and more is not a dust devil but a funnel hanging from the cloud. The owner's
 // Tornado was a short faint tan strip that stopped at about a hundred metres, under clouds 120 to 250 m up, and was tan
 // on the snow. Now, where a cloud hangs over it (main.js whirlRoof, from the review), its column reaches the cloud base
@@ -30,7 +41,11 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let roof = clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0);
   // (a fire whirl keeps its own look: its flames climb it, see the fragment stage)
   let tw = twister(d.w) * (1.0 - step(1.5, on) * step(on, 2.5));
-  let k = f32(vi / 2u) / f32(LEVELS - 1u); let side = f32(vi & 1u) * 2.0 - 1.0;
+  // which face of the tube, and which corner of it: two triangles a face, SEG faces round, LEVELS - 1 bands up
+  let quad = vi / 6u; let c = vi % 6u;
+  let da = select(0u, 1u, c == 1u || c == 4u || c == 5u); let dl = select(0u, 1u, c == 2u || c == 3u || c == 5u);
+  let a = quad % SEG + da; let lv = quad / SEG + dl;
+  let k = f32(lv) / f32(LEVELS - 1u); let u = f32(a) / f32(SEG);
   // (a tornado's levels are packed toward the ground: its skirt and foot are drawn, its long upper column needs few)
   let t = mix(k, pow(k, 1.6), tw);
   let devilH = clamp(R * 2.6, 16.0, 260.0) * (0.6 + 0.4 * min(str, 1.0));
@@ -50,32 +65,45 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
-  let toEye = normalize(vec2f(F.cam.x - centre.x, F.cam.z - centre.z));
-  let world = centre + vec3f(-toEye.y, 0.0, toEye.x) * side * width;
+  let th = u * 6.2832; let out = vec2f(cos(th), sin(th));
+  // (its wall wobbles a little in and out round it, turning with it, so that its outline is not a lathe's)
+  let wob = 1.0 + 0.10 * sin(th * 3.0 - time * 1.3 + t * 5.0 + f32(ii)) * (0.4 + 0.6 * t);
+  let world = centre + vec3f(out.x, 0.0, out.y) * width * wob;
   o.pos = toClip(world);
-  o.uv = vec2f(side, t); o.world = world; o.str = str; o.on = on; o.tall = vec3f(tw, height, hang);
+  o.uv = vec2f(u, t); o.world = world; o.str = str; o.on = on; o.tall = vec3f(tw, height, hang); o.nrm = out;
+  // how fast its dust goes round (turns a second): the air's speed over the funnel's girth there, eased (the eye
+  // cannot follow a pattern that turns many times a second; the particles show that speed)
+  o.spin = clamp(d.w / max(6.2832 * width, 1.0), 0.05, 0.6);
   return o;
 }
-@fragment fn fs(v : VOut) -> @location(0) vec4f {
+@fragment fn fs(v : VOut, @builtin(front_facing) front : bool) -> @location(0) vec4f {
   let time = F.cam.w;
   let tw = v.tall.x;
-  // a turning column seen from the side: what is on its near face slides across, quickest in the middle
-  // (along its height the pattern keeps about the size it had on a dust devil's: a tall funnel is not one long smear)
-  let ang = asin(clamp(v.uv.x, -0.999, 0.999)) / 3.1416;
+  let toEye = F.cam.xyz - v.world; let dist = length(toEye); let V = toEye / dist;
+  let N = vec3f(v.nrm.x, 0.0, v.nrm.y) / max(length(v.nrm), 1e-4);
+  // its dust, carried round it (its near wall one way across the picture, its far wall the other) and up it
+  let u = v.uv.x - time * v.spin;
   let vy = v.uv.y * mix(1.0, max(v.tall.y / 110.0, 1.0), tw);
-  let n1 = textureSample(tNoise, sTri, vec2f(ang * 0.8 + time * 0.30, vy * 1.3 - time * 0.16)).r;
-  let n2 = textureSample(tNoise, sTri, vec2f(ang * 1.9 + time * 0.47 + 0.3, vy * 2.9 - time * 0.30)).g;
-  let body = 1.0 - v.uv.x * v.uv.x;
-  var a = body * (0.20 + 1.9 * n1 * n2);
+  let n1 = textureSample(tNoise, sTri, vec2f(u * 3.0, vy * 1.3 - time * 0.16)).r;
+  let n2 = textureSample(tNoise, sTri, vec2f(u * 6.0 + 0.3, vy * 2.9 - time * 0.30)).g;
+  // bands that wind up it (a whirl's dust climbs in a spiral), broken by the noise
+  let band = 0.5 + 0.5 * sin(6.2832 * (u * 4.0 + vy * 2.2 - time * 0.25) + n1 * 3.0);
+  // seen from the side its walls fade toward its outline (the eye looks through little dust there); seen from above
+  // there is no such outline, and its whole ring shows
+  let side = length(V.xz);
+  let face = abs(dot(N, V));
+  let soft = mix(1.0, smoothstep(0.0, 0.5, face) * (0.75 + 0.25 * face), side);
+  var a = soft * (0.12 + 1.0 * n1 * n2 + 0.35 * band * n2) * 0.55;
   // (a dust devil thins away over its upper half; a tornado hanging from a cloud only where it meets the cloud, and
-  // a tornado's skirt is thinner)
-  a *= smoothstep(0.0, 0.05, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));
+  // a tornado's skirt is thinner; the foot fades into the ground's own dust, not a straight edge)
+  a *= smoothstep(0.0, 0.06, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));
   a *= 1.0 - 0.4 * tw * (1.0 - smoothstep(0.03, 0.12, v.uv.y));
-  a = clamp(a * v.str * 0.8, 0.0, mix(0.6, 0.8, tw));
-  let toEye = F.cam.xyz - v.world; let dist = length(toEye);
+  a = clamp(a * v.str * 0.8, 0.0, mix(0.42, 0.55, tw));
   let sunC = F.sunColor.rgb * F.sunColor.a;
-  // dust over dry ground, white spray over water, powder over snow, brown-grey earth, and over fire the column glows
-  let light = sunC * (0.35 + 0.35 * n1) + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25;
+  // dust over dry ground, white spray over water, powder over snow, brown-grey earth, and over fire the column glows;
+  // lit on its side toward the sun, its far wall seen through the near in its own shade
+  let lit = 0.25 + 0.3 * n1 + 0.45 * max(dot(N, F.sunDir.xyz), 0.0) * select(0.45, 1.0, front);
+  let light = sunC * lit + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25;
   let kind = i32(v.on + 0.5);
   var stuff = vec3f(0.78, 0.54, 0.32);
   if (kind == 1) { stuff = vec3f(0.80, 0.86, 0.92); }
@@ -83,9 +111,9 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   else if (kind == 4) { stuff = vec3f(0.46, 0.40, 0.33); }
   // (a tornado's upper part is the cloud's own water: the grey of a condensation funnel)
   stuff = mix(stuff, vec3f(0.60, 0.62, 0.66), v.tall.z * smoothstep(0.35, 0.85, v.uv.y));
-  var col = stuff * light;
+  var col = stuff * light * select(0.85, 1.0, front);
   if (kind == 2) { col = vec3f(3.2, 1.1, 0.2) * (0.5 + n2) * (1.0 - v.uv.y * 0.7); }
-  col = airBetween(col, v.world, toEye / dist, dist);
+  col = airBetween(col, v.world, V, dist);
   return vec4f(col * a, a);
 }
 `;
