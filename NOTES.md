@@ -4348,3 +4348,25 @@ thorn trees, 7 m tall, were already half their size or gone, and the far mesh ea
   check of the tail updated to match).
 - Checked: naga on all 31 simulation modules and both particle shaders; every tools/tests/*.test.mjs; city-life.
   Not seen on a screen: there is no browser or GPU here.
+
+## Clouds from far up and from below, round 1 of 3: sides that face the sun and shadows with outlines (2026-12-10, build 1066)
+- Asked for: the clouds looking clearly better from far up (flying, 500 m to 2 km) and from below.
+- Pictured on a software GPU (Deno's WebGPU on Mesa's lavapipe, the game's readback path, views-clouds.js views
+  horizon, up, high500, high2000): before this round, from 500 m and 2 km every heap was a flat white cut-out laid on
+  the land, and from below its belly was nearly as light as its flanks. Not measured on the phone (no fps here).
+- The slope of the body turns the band's light (clouds.js, the march's fs after the skin bump): bandStep's shade
+  keeps the band cloud's sun light (relDir) and sky light (relAmb) apart, with their opacity-weighted place along the
+  ray (relT / relW); the body's slope there from 6 volume reads (64 m across, 40 m up) and the lumps' from 4 reads of
+  the fine noise (as coarse as the skin's bump) turn the sun's part by how the face meets the sun (0.42 turned away to
+  1.22 full on) and the sky's by how it faces up (+-22 %). Every band ray alike: turned only where a skin was found, the
+  rays without one were light dots in a shaded belly. Knobs: cl_relsh, cl_rellit, cl_relsky, cl_relief (28),
+  cl_rellv (2), cl_relev, cl_reley. Storm towers (cbMarch) are not turned (no volume round them here); none for an eye
+  inside a cloud.
+- The shadow on the land (volShadow) reads the cloud straight along the sun's ray from the band's floor, SHADOW_STEPS
+  (10, cl_shsteps) reads through the band with the march's own outline (EDGE0, EDGE1) and the murk, each faded out
+  where the ray leaves the near box. It was one read of the volume's carried depth toward the sun, which spreads 72 m
+  a step from cell to cell: a smudge with no outline. The map stays 256 texels of 90 m (512 of 45 m was tried: as
+  soft on the land, from the band's height along a sloping sun, for four times the texels).
+- The ground's side (painted.js, the graphics work, build 1065, ec6009e): a fair heap's shade had left the land
+  0.25 + 0.75 x 0.34 of the sun, a shadow 15 to 18 % darker on screen than the sunlit land, hard to see from 2 km; it
+  now leaves a tenth of the sun. SHADE_FLOOR stays 0.34: painted.js tells a storm's shade from a fair heap's by it.
