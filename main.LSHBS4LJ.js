@@ -3192,6 +3192,7 @@ var GROW_S = 2.2;
 var REACH = 150;
 var R_MIN = 4;
 var R_MAX = 1500;
+var FOLLOW = { chord: 1.5, longest: 60 };
 var LIMIT = 50;
 var WHOLE = 0.95;
 var WIDE = [true, false, true, false, true, true, true, true, true, false, false];
@@ -3269,6 +3270,7 @@ function newsLine(power) {
 }
 var TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
 var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.5 };
+var STEER = { tornado: 0.12, throw: 0.15, grow: 0.2 };
 var FIELD = {
   life: 30,
   tail: 3,
@@ -3293,7 +3295,10 @@ var FIREBALL = {
   whirl: 8,
   ring: 0.4,
   carry: 14,
-  hand: 1.5
+  hand: 1.5,
+  drift: [0.6, 50],
+  wet: 0.7,
+  fizzle: 0.5
 };
 var FIREOUT = { wide: 2, life: 4 };
 var BLOOM_GROW = { spread: 1.6, from: 0.2, tap: [0.35, 2.2], tapS: 1.5 };
@@ -3484,6 +3489,8 @@ var Powers = class {
     this.clock = { pace: 1, look: 0 };
     this.bankNo = 0;
     this.bankNew = null;
+    this._fol = { on: false, sky: false, x: 0, z: 0, px: 0, pz: 0 };
+    this._st = { x0: 0, z0: 0, k: 1 };
   }
   setMap(map2) {
     this.map = map2;
@@ -3587,6 +3594,13 @@ var Powers = class {
       b2.x -= dx;
       b2.z -= dz;
     }
+    {
+      const f = this._fol;
+      f.x -= dx;
+      f.z -= dz;
+      f.px -= dx;
+      f.pz -= dz;
+    }
     this.sword.shift(dx, dz);
   }
   reset() {
@@ -3655,6 +3669,29 @@ var Powers = class {
     this._wbKeep = 0;
     this.clock.pace = 1;
     this.clock.look = 0;
+    this._fol.on = false;
+  }
+  // The held power's stroke this frame (see FOLLOW): it starts where its middle was a frame ago (x0, z0) and each spot
+  // of it takes k of the strength. A power not being followed, over the whole map or aimed at the clouds, or one that
+  // jumped further than a stroke may run, is a round area as before (x0, z0 its middle, k 1).
+  _stroke(mx, mz, R, whole) {
+    const f = this._fol, S = this._st;
+    S.x0 = mx;
+    S.z0 = mz;
+    S.k = 1;
+    if (!f.on || whole || this._sky) return S;
+    const L3 = hyp2(mx - f.px, mz - f.pz);
+    if (L3 < 1e-3 || L3 > FOLLOW.longest) return S;
+    S.x0 = f.px;
+    S.z0 = f.pz;
+    S.k = FOLLOW.chord * R / (FOLLOW.chord * R + L3);
+    return S;
+  }
+  // A thing the thumb steers eases to the speed it is asked for (see STEER)
+  _steer(p, vx, vz, tau, dt) {
+    const e = 1 - Math.exp(-Math.max(dt, 0) / tau);
+    p.vx += (vx - p.vx) * e;
+    p.vz += (vz - p.vz) * e;
   }
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
     if (slot === 0 && this._sky) {
@@ -5147,6 +5184,11 @@ var Powers = class {
         }
         if (!held) {
           bl.caught = 0;
+          if (this._ballAir(bl, d)) {
+            this._puff(bl.x, bl.z, Math.max(4, bl.r * 3), 0.5, 6, 0, 0);
+            this._endBall(bl);
+            continue;
+          }
           this.pullAt(bl.x, bl.z, g);
           bl.vx += g[0] * d;
           bl.vz += g[1] * d;
@@ -5186,6 +5228,34 @@ var Powers = class {
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;
     }
+  }
+  // What the other powers' weather does to a fireball in the air over d s (see FIREBALL): true when it has gone out
+  _ballAir(bl, d) {
+    const b = this.b, up = bl.y - this._height(bl.x, bl.z);
+    let wet = 0;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12, kind = b[o + 3], s = b[o + 6];
+      if (s <= 0 || kind !== 1 && kind !== 3 && kind !== 7) continue;
+      const R = Math.max(b[o + 2], 1), f = 1 - smoothstep(0.5, 1, hyp2(b[o] - bl.x, b[o + 1] - bl.z) / R);
+      if (f <= 0) continue;
+      if (kind === 1) {
+        if (b[o + 7] >= 0.5 || up > Math.max(R, 20)) continue;
+        const ux = b[o + 4], uz = b[o + 5], ul = hyp2(ux, uz);
+        if (ul < 0.5) continue;
+        const v = Math.min(s, FIREBALL.drift[1]), along = (bl.vx * ux + bl.vz * uz) / ul;
+        if (along < v) {
+          const dv = (v - along) * (1 - Math.exp(-d * FIREBALL.drift[0] * f));
+          bl.vx += ux / ul * dv;
+          bl.vz += uz / ul * dv;
+        }
+      } else if (kind === 7 || up < Math.max(R, 30)) wet = Math.max(wet, f * Math.min(1, s * 2));
+    }
+    if (wet <= 0) return false;
+    const e = Math.exp(-d * FIREBALL.wet * wet);
+    bl.r *= e;
+    bl.burstR *= e;
+    bl.power *= e;
+    return bl.r < FIREBALL.size[0] * FIREBALL.fizzle;
   }
   _endBall(bl) {
     const k = this.balls.indexOf(bl);
@@ -5322,7 +5392,6 @@ var Powers = class {
     }
     const ay = sky ? this._sky ? air.y : this._height(ax, az) : player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;
-    const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     let dx = sin, dz = -cos;
     const hasDir = !!c.hasDir;
@@ -5331,6 +5400,23 @@ var Powers = class {
       dx = wx / l;
       dz = wz / l;
     }
+    {
+      const fol = this._fol;
+      if ((c.pressed ? sel : this.active) >= 0 && pw !== SPACE && pw !== SWORD) {
+        if (c.pressed || !fol.on || fol.sky !== sky) {
+          fol.x = fol.px = ax;
+          fol.z = fol.pz = az;
+          fol.on = true;
+          fol.sky = sky;
+        } else {
+          fol.px = fol.x;
+          fol.pz = fol.z;
+          fol.x = ax;
+          fol.z = az;
+        }
+      } else fol.on = false;
+    }
+    const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     let hint = "", ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1;
@@ -5414,8 +5500,7 @@ var Powers = class {
           const p = this._tagged("tornado");
           if (p && hasDir) {
             const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid;
-            p.vx = dx * v;
-            p.vz = dz * v;
+            this._steer(p, dx * v, dz * v, STEER.tornado, dt);
           }
         } else {
           const wgt = Math.max(1, this.weightAt(ax, az));
@@ -5449,7 +5534,8 @@ var Powers = class {
       } else if (i === FIRE) {
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? "Driven fire" : this.aimIs.heat >= HOT.white ? "Heat: white hot" : "Heat";
-        this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show2);
+        const st = this._stroke(mx, mz, R, whole);
+        this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate * st.k, 1, st.x0, st.z0, ay, show2);
         if (!hasDir && !this._sky) {
           const on = this.aimIs;
           if (ch >= STEAM.from && on.water >= STEAM.water) {
@@ -5467,14 +5553,16 @@ var Powers = class {
         const rate = (0.02 + 1.33 * Math.pow(ch, 1.5)) * fallOf(Rs);
         if (hasDir) {
           const push = surgeOf(R, ch);
+          const st = this._stroke(mx, mz, R, whole);
           this.form = "Surge";
-          this._set(0, mx, mz, R, 3, dx * push, dz * push, rate, 0, mx, mz, ay, show2);
+          this._set(0, mx, mz, R, 3, dx * push, dz * push, rate * st.k, 0, st.x0, st.z0, ay, show2);
         } else if (beyond(R)) {
           this.form = "Rain";
           this._set(0, mx, mz, R, 7, 0, 0, rate, 0, mx, mz, ay, show2);
         } else {
+          const st = this._stroke(mx, mz, R, whole);
           this.form = "Pour";
-          this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show2);
+          this._set(0, mx, mz, R, 3, 0, 0, rate * st.k, 0, st.x0, st.z0, ay, show2);
         }
       } else if (i === GRAVITY) {
         const s = ch;
@@ -5522,14 +5610,14 @@ var Powers = class {
           const p = this._tagged("throw"), w = this._tagged("throwWind");
           if (p && hasDir) {
             const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * slid;
-            p.vx = dx * v;
-            p.vz = dz * v;
+            this._steer(p, dx * v, dz * v, STEER.throw, dt);
+            const u = hyp2(p.vx, p.vz) || 1;
             if (w) {
               w.vx = p.vx;
               w.vz = p.vz;
-              w.args[4] = dx;
-              w.args[5] = dz;
-              w.args[6] = v * THROW.wind;
+              w.args[4] = p.vx / u;
+              w.args[5] = p.vz / u;
+              w.args[6] = u * THROW.wind;
             }
           }
         } else if (hasDir) {
@@ -5667,8 +5755,7 @@ var Powers = class {
         const p = this._tagged("overgrow");
         if (p && hasDir) {
           const v = OVERGROW.speed[0] + (OVERGROW.speed[1] - OVERGROW.speed[0]) * slid;
-          p.vx = dx * v;
-          p.vz = dz * v;
+          this._steer(p, dx * v, dz * v, STEER.grow, dt);
         }
         ringR = w;
       } else if (i === BLOOM && able === "revive") {
@@ -7241,7 +7328,13 @@ var Governor = class {
     this._ctxFn = null;
     this.memory = !!opt.memory;
     this.version = opt.version || 0;
-    this.storage = opt.storage !== void 0 ? opt.storage : typeof localStorage !== "undefined" ? localStorage : null;
+    let st = null;
+    try {
+      st = typeof localStorage !== "undefined" ? localStorage : null;
+    } catch (e) {
+      st = null;
+    }
+    this.storage = opt.storage !== void 0 ? opt.storage : st;
     this.benching = false;
     this.place = "";
     this._dirty = false;
@@ -8901,6 +8994,13 @@ var PITCH_DOWN = 1.25;
 var PITCH_DOWN_FLYING = 1.55;
 var PITCH_UP = -1.05;
 var FAR_AIM = 12e3;
+var QUAKE = { fade: 3.2, curve: 1.5, turn: 0.0125 };
+function quakeAt(t, out = [0, 0]) {
+  const P = 6.2832;
+  out[0] = 0.55 * Math.sin(P * 4.7 * t + 1.3) + 0.3 * Math.sin(P * 11.3 * t + 0.4) + 0.15 * Math.sin(P * 17.9 * t + 2.2);
+  out[1] = 0.55 * Math.sin(P * 5.9 * t + 0.2) + 0.3 * Math.sin(P * 13.7 * t + 2.9) + 0.15 * Math.sin(P * 16.3 * t + 1.1);
+  return out;
+}
 var FollowCamera = class {
   constructor() {
     this.yaw = 0;
@@ -9008,7 +9108,7 @@ var FollowCamera = class {
     this._fx = damp(this._fx, player2.x, follow, dt);
     this._fz = damp(this._fz, player2.z, follow, dt);
     this._fy = damp(this._fy, player2.y, 9 + 31 * this.fly, dt);
-    const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
+    const { jy, jp } = this._quakeStep(dt);
     const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
     const fx2 = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
     this.dx = fx2;
@@ -9057,6 +9157,19 @@ var FollowCamera = class {
       a.x = this._bt[0];
       a.z = this._bt[1];
     }
+  }
+  // The shake this frame (see QUAKE): the level, raised to what the game asks for and dying away, and the turn it
+  // gives the view, yaw and pitch (radians; one object, rewritten).
+  _quakeStep(dt) {
+    const want = clamp(this.shake || 0, 0, 1.5);
+    this.quake = Math.max(want, (this.quake || 0) * Math.exp(-QUAKE.fade * dt));
+    if (this.quake < 1e-3) this.quake = 0;
+    this._qt = (this._qt || 0) + dt;
+    const o = this._qo || (this._qo = { jy: 0, jp: 0 }), n = quakeAt(this._qt, this._qn || (this._qn = [0, 0]));
+    const k = QUAKE.turn * Math.pow(this.quake, QUAKE.curve);
+    o.jy = n[0] * k;
+    o.jp = n[1] * k;
+    return o;
   }
   // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks
   // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
