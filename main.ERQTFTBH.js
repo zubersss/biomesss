@@ -24488,6 +24488,8 @@ var VIG = (GRADE ? knob2("vig", 0.18) : 0).toFixed(4);
 var GLARE = (GRADE ? knob2("glare", 1) : 0).toFixed(4);
 var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
+var GLOW_ON = GRADE && knob2("glow", 1) > 0;
+var GLOW_K = knob2("glow", 1).toFixed(4);
 var POST = (
   /* wgsl */
   `
@@ -24499,12 +24501,14 @@ ${DITHER}
 // | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
 // eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
 // the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
-// part of the shafts' picture in use (uv), and their strength (0: not worked out this frame)
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f }
+// part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
+// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
-@group(0) @binding(3) var tShaft : texture_2d<f32>;
+@group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
+@group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
 struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
 // The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
 // reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
@@ -24580,19 +24584,30 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let r2 = dot(ds, ds);
     c0 += U.sunC.rgb * v.sunVis * ${GLARE} * U.grade.x * (0.45 / (1.0 + r2 * 300.0) + 0.10 * exp(-sqrt(r2) * 2.6));
   }
-  // the light falling through the air from the sun, cut into beams by what stands against the bright sky round it
-  // (SHAFTS, below: a sixteenth of the pixels, read here smoothly)
-  if (U.misc.w > 0.0) {
-    // (four smooth reads half a texel apart, a little softer: each texel's reads start at a different point, which
-    // would show as a fine grain)
+  // the glow round bright light and the light falling through the air from the sun, cut into beams by what stands
+  // against the bright sky round it (GLOW and BLUR, below: a sixteenth and a sixty-fourth of the pixels, read here
+  // smoothly: four reads half a texel apart in each, a little softer, which also evens out the beams' grain, each of
+  // the quarter-size texels' reads starting at a different point)
+  if (U.misc.w > 0.0 || U.glow.z > 0.0) {
     let ts = 1.0 / vec2f(textureDimensions(tShaft));
     let lo = 0.5 * ts; let hi = U.misc.yz - 0.5 * ts;
     let su = v.uv * U.misc.yz;
-    let sh = 0.25 * (textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, -0.5) * ts, lo, hi), 0.0).r
-                   + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, -0.5) * ts, lo, hi), 0.0).r
-                   + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, 0.5) * ts, lo, hi), 0.0).r
-                   + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, 0.5) * ts, lo, hi), 0.0).r);
-    c0 += U.sunC.rgb * sh * U.misc.w * ${SHAFT_K} * U.grade.x;
+    let q = 0.25 * (textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, -0.5) * ts, lo, hi), 0.0)
+                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, -0.5) * ts, lo, hi), 0.0)
+                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(-0.5, 0.5) * ts, lo, hi), 0.0)
+                  + textureSampleLevel(tShaft, sLin, clamp(su + vec2f(0.5, 0.5) * ts, lo, hi), 0.0));
+    c0 += U.sunC.rgb * q.a * U.misc.w * ${SHAFT_K} * U.grade.x;
+    if (U.glow.z > 0.0) {
+      let te = 1.0 / vec2f(textureDimensions(tGlow));
+      let le = 0.5 * te; let he = U.glow.xy - 0.5 * te;
+      let se = v.uv * U.glow.xy;
+      let wide = 0.25 * (textureSampleLevel(tGlow, sLin, clamp(se + vec2f(-0.5, -0.5) * te, le, he), 0.0).rgb
+                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(0.5, -0.5) * te, le, he), 0.0).rgb
+                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(-0.5, 0.5) * te, le, he), 0.0).rgb
+                       + textureSampleLevel(tGlow, sLin, clamp(se + vec2f(0.5, 0.5) * te, le, he), 0.0).rgb);
+      // (a tight halo and a wide one: the light's own colour, so fire glows orange and lightning white-blue)
+      c0 += (q.rgb * 0.35 + wide * 0.65) * U.glow.z * ${GLOW_K} * U.grade.x;
+    }
   }
   var o = tonemap(c0);
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
@@ -24629,13 +24644,14 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
 }
 `
 );
-var SHAFTS = (
+var GLOW = (
   /* wgsl */
   `
-struct S { inv : mat4x4f, sun : vec4f, size : vec4f, scale : vec4f }
-// inv: the eye's inverse view-projection | sun: its place on the screen (uv, may be off it), unused, the sky's light
-// round the sun (to measure against) | size: the shafts' picture in use (texels), one over that | scale: the main
-// picture's uv in use (x, y) and its last texel's (z, w)
+struct S { inv : mat4x4f, sun : vec4f, size : vec4f, scale : vec4f, glow : vec4f }
+// inv: the eye's inverse view-projection | sun: its place on the screen (uv, may be off it), beams worked out (1) or
+// not (0), the sky's light round the sun (to measure against) | size: the quarter-size picture in use (texels), one
+// over that | scale: the main picture's uv in use (x, y) and its last texel's (z, w) | glow: the exposure, the light
+// (after it) where the glow starts and how softly, the brightest a texel's glow may be (after it)
 @group(0) @binding(0) var<uniform> U : S;
 @group(0) @binding(1) var tColor : texture_2d<f32>;
 @group(0) @binding(2) var sLin : sampler;
@@ -24646,9 +24662,29 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
   let b = U.inv * vec4f(ndc, 0.25, 1.0);
   return normalize(b.xyz / b.w - a.xyz / a.w).y;
 }
+// The bright light in a quarter-size texel's 4 x 4 pixels: their mean (four smooth reads, each the mean of 2 x 2), the
+// part of it over the glow's start (eased in over its softness: no edge where the glow begins), held to the brightest
+// a texel may glow (a speck of the sun's glitter on water would flicker as a big blot), in the picture's own light.
+fn bright(uv : vec2f) -> vec3f {
+  let d = 1.0 / vec2f(textureDimensions(tColor));
+  let c = U.scale.xy * uv;
+  var m = vec3f(0.0);
+  for (var i = 0; i < 4; i++) {
+    let o = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * d;
+    m += textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
+  }
+  m *= 0.25;
+  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
+  let k = U.glow.z;
+  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
+  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
+  return m * (min(over, U.glow.w) / max(x, 1e-4));
+}
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }
   let uv = (vec2f(id.xy) + 0.5) * U.size.zw;
+  let glow = bright(uv);
+  if (U.sun.z <= 0.0) { textureStore(outS, vec2i(id.xy), vec4f(glow, 0.0)); return; }
   let toSun = U.sun.xy - uv;
   let asp = U.size.x / U.size.y;
   let len = length(toSun * vec2f(asp, 1.0));                          // (in screen heights)
@@ -24677,7 +24713,31 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
     let e = smoothstep(0.55, 1.15, l / U.sun.w) * open * exp(-dS * 2.4);
     acc += e * wgt; wsum += wgt; wgt *= 0.93;
   }
-  textureStore(outS, vec2i(id.xy), vec4f(acc / wsum, 0.0, 0.0, 1.0));
+  textureStore(outS, vec2i(id.xy), vec4f(glow, acc / wsum));
+}
+`
+);
+var BLUR = (
+  /* wgsl */
+  `
+struct B { size : vec4f, src : vec4f }
+// size: the eighth-size picture in use (texels), one over that | src: the quarter-size picture's uv in use (x, y) and
+// its last texel's (z, w)
+@group(0) @binding(0) var<uniform> U : B;
+@group(0) @binding(1) var tQ : texture_2d<f32>;
+@group(0) @binding(2) var sLin : sampler;
+@group(0) @binding(3) var outE : texture_storage_2d<rgba16float, write>;
+fn rd(c : vec2f, o : vec2f, d : vec2f) -> vec3f { return textureSampleLevel(tQ, sLin, min(c + o * d, U.src.zw), 0.0).rgb; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }
+  let c = (vec2f(id.xy) + 0.5) * U.size.zw * U.src.xy;
+  let d = 1.0 / vec2f(textureDimensions(tQ));
+  let mid = rd(c, vec2f(0.0), d);
+  let inner = rd(c, vec2f(-1.0, -1.0), d) + rd(c, vec2f(1.0, -1.0), d) + rd(c, vec2f(-1.0, 1.0), d) + rd(c, vec2f(1.0, 1.0), d);
+  let edges = rd(c, vec2f(-2.0, 0.0), d) + rd(c, vec2f(2.0, 0.0), d) + rd(c, vec2f(0.0, -2.0), d) + rd(c, vec2f(0.0, 2.0), d);
+  let corners = rd(c, vec2f(-2.0, -2.0), d) + rd(c, vec2f(2.0, -2.0), d) + rd(c, vec2f(-2.0, 2.0), d) + rd(c, vec2f(2.0, 2.0), d);
+  let e = mid * 0.125 + inner * 0.125 + edges * 0.0625 + corners * 0.03125;
+  textureStore(outE, vec2i(id.xy), vec4f(e, 1.0));
 }
 `
 );
@@ -33853,18 +33913,27 @@ var Engine = class {
     });
     this.portal = new PortalView(this);
     await this.portal.load(map2, W, this._lodHeights);
-    this.postUBO = uniformBuffer(device, "post", 28);
+    this.postUBO = uniformBuffer(device, "post", 32);
+    const SU = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
     this.shaftW = Math.ceil(this.cw / 4);
     this.shaftH = Math.ceil(this.ch / 4);
-    this.shaftTex = texture2D(device, "sun shafts", this.shaftW, this.shaftH, "rgba16float", GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING);
-    this.shaftUBO = uniformBuffer(device, "sun shafts", 28);
-    this.lShaft = layout(device, "sun shafts", [L.ubo(0, "c"), L.tex(1, "c"), L.samp(2, "c"), L.store(3, "rgba16float")]);
-    this.bgShaft = bindGroup(device, "sun shafts", this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
-    this.pShaft = await computePipeline(device, "sun shafts", [this.lShaft], SHAFTS);
+    this.shaftTex = texture2D(device, "glow and sun beams", this.shaftW, this.shaftH, "rgba16float", SU);
+    this.glowW = Math.ceil(this.cw / 8);
+    this.glowH = Math.ceil(this.ch / 8);
+    this.glowTex = texture2D(device, "glow spread", this.glowW, this.glowH, "rgba16float", SU);
+    this.shaftUBO = uniformBuffer(device, "glow and sun beams", 32);
+    this.blurUBO = uniformBuffer(device, "glow spread", 8);
+    this.lShaft = layout(device, "glow and sun beams", [L.ubo(0, "c"), L.tex(1, "c"), L.samp(2, "c"), L.store(3, "rgba16float")]);
+    this.bgShaft = bindGroup(device, "glow and sun beams", this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this.pShaft = await computePipeline(device, "glow and sun beams", [this.lShaft], GLOW);
+    this.bgBlur = bindGroup(device, "glow spread", this.lShaft, [this.blurUBO, this.shaftTex.view, this.sLin, this.glowTex.view]);
+    this.pBlur = await computePipeline(device, "glow spread", [this.lShaft], BLUR);
     this.parts.shafts = SHAFTS_ON;
+    this.parts.glow = GLOW_ON;
     this._shaftOn = false;
-    this.lPost = layout(device, "post", [L.ubo(0, "vf"), L.tex(1, "vf"), L.samp(2, "f"), L.tex(3, "f")]);
-    this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this._glowOn = false;
+    this.lPost = layout(device, "post", [L.ubo(0, "vf"), L.tex(1, "vf"), L.samp(2, "f"), L.tex(3, "f"), L.tex(4, "f")]);
+    this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view]);
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
     this._mainPass = {
       label: "picture",
@@ -33877,7 +33946,7 @@ var Engine = class {
     this.loadUnits = 0;
     this.timer = null;
     if (gpu2.features.has("timestamp-query") && !this.noTimer) {
-      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view", "pass: particles air", "pass: sun shafts"];
+      const names = [...this.sim.stages.map((st) => "sim: " + st.name), "pass: clouds", "pass: picture", "pass: to screen", "load units", "pass: cloud history", "pass: far light", "pass: flowers air", "pass: cloud edits", "pass: sword cuts", "pass: portal view", "pass: particles air", "pass: glow and sun beams"];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS);
@@ -34145,7 +34214,7 @@ var Engine = class {
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
     this._sunGlare(sky, cam, w, h, p);
-    this._sunShafts(sky, cam, w, h, p);
+    this._glowAndBeams(sky, cam, w, h, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
     const pl = scene2.player, fu = this.figUBO.data;
     fu[0] = pl.x;
@@ -34352,12 +34421,17 @@ var Engine = class {
     if (this.parts.folk) this.folk.drawSmoke(mp, c);
     if (this.parts.folk) this.folk.drawMarks(mp, c);
     mp.end();
-    if (this._shaftOn) {
+    if (this._glowOn || this._shaftOn) {
       const sp = enc.beginComputePass(timer ? timer.compute(this._tShaft) : void 0);
       c.passes++;
       sp.setPipeline(this.pShaft);
       sp.setBindGroup(0, this.bgShaft);
       sp.dispatchWorkgroups(Math.ceil(this.shaftUBO.data[20] / 8), Math.ceil(this.shaftUBO.data[21] / 8));
+      if (this._glowOn) {
+        sp.setPipeline(this.pBlur);
+        sp.setBindGroup(0, this.bgBlur);
+        sp.dispatchWorkgroups(Math.ceil(this.blurUBO.data[0] / 8), Math.ceil(this.blurUBO.data[1] / 8));
+      }
       sp.end();
     }
     let after = null;
@@ -34463,33 +34537,47 @@ var Engine = class {
     p[23] = w / Math.max(h, 1);
     p[24] = Math.max(1, 0.55 * 0.019 * h / (2 * Math.tan(cam.fov * (cam.fovScale || 1) / 2)));
   }
-  // The sun's beams (SHAFTS in wgsl/post.js): whether to work them out this frame (this._shaftOn), and their uniforms:
-  // the eye's inverse view-projection, the sun's place on the screen (uv, off it too: beams reach in from a sun just
-  // past the edge), the sky's light round the sun to measure the picture against (the place's horizon and mid-sky
-  // with a quarter of the sun's colour: the sky a few degrees off the sun, before the exposure), the part of the
-  // beams' picture in use. post[25..26] where the last pass reads them, post[27] their strength: 0.5, eased out as the
-  // sun sinks below the horizon or goes off the screen by more than a third of its height (gone at 0.9), and behind the
-  // eye. No allocation.
-  _sunShafts(sky, cam, w, h, p) {
+  // The glow round bright light and the sun's beams (GLOW and BLUR in wgsl/post.js): whether to work each out this
+  // frame (this._glowOn: every frame unless ?glow=0; this._shaftOn: below), and their uniforms. The glow: it starts
+  // where the light, after the exposure, passes 1 (the tone curve's near-white), eased in over 0.35 below that, and is
+  // held to 4 (the sun's disc and a speck of its glitter glow, not blaze); post[28..29] where the last pass reads its
+  // eighth-size picture, post[30] its strength (0.12). The beams: the eye's inverse view-projection, the sun's place
+  // on the screen (uv, off it too: beams reach in from a sun just past the edge), the sky's light round the sun to
+  // measure the picture against (the place's horizon and mid-sky with a quarter of the sun's colour: the sky a few
+  // degrees off the sun, before the exposure); post[27] their strength: 0.5, eased out as the sun sinks below the
+  // horizon or goes off the screen by more than a third of its height (gone at 0.9), and behind the eye. post[25..26]
+  // where the last pass reads the quarter-size picture (both). No allocation.
+  _glowAndBeams(sky, cam, w, h, p) {
     p[25] = 0;
     p[26] = 0;
     p[27] = 0;
+    p[28] = 0;
+    p[29] = 0;
+    p[30] = 0;
+    p[31] = 0;
     this._shaftOn = false;
-    if (!this.parts.shafts) return;
-    const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
-    const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
-    if (!(cw > 1e-4) || d[1] < -0.02) return;
-    const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
-    const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);
-    const k = 0.5 * (1 - ss5(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
-    if (k <= 2e-3) return;
+    this._glowOn = !!this.parts.glow;
+    let k = 0;
+    if (this.parts.shafts) {
+      const M = cam.viewProj, d = sky.sunDir;
+      const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
+      if (cw > 1e-4 && d[1] >= -0.02) {
+        const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, a = w / Math.max(h, 1);
+        const off = Math.max(0, -u * a, (u - 1) * a, -v, v - 1);
+        k = 0.5 * (1 - ss5(0.33, 0.9, off)) * Math.min(1, (d[1] + 0.02) / 0.08);
+        if (k > 2e-3) {
+          this.shaftUBO.data[16] = u;
+          this.shaftUBO.data[17] = v;
+        } else k = 0;
+      }
+    }
+    this._shaftOn = k > 0;
+    if (!this._shaftOn && !this._glowOn) return;
     const sw = Math.max(1, Math.ceil(w / 4)), sh = Math.max(1, Math.ceil(h / 4));
-    const q = this.shaftUBO.data, H = sky.skyHorizon, Mi = sky.skyMid || H;
+    const q = this.shaftUBO.data, sc = sky.sunColor, H = sky.skyHorizon, Mi = sky.skyMid || H;
     const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
     q.set(cam.invViewProj, 0);
-    q[16] = u;
-    q[17] = v;
-    q[18] = 0;
+    q[18] = this._shaftOn ? 1 : 0;
     q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
     q[20] = sw;
     q[21] = sh;
@@ -34499,11 +34587,29 @@ var Engine = class {
     q[25] = p[1];
     q[26] = p[2];
     q[27] = p[3];
+    q[28] = p[4];
+    q[29] = 1;
+    q[30] = 0.35;
+    q[31] = 4;
     this.device.queue.writeBuffer(this.shaftUBO, 0, q);
     p[25] = sw / this.shaftW;
     p[26] = sh / this.shaftH;
     p[27] = k;
-    this._shaftOn = true;
+    if (this._glowOn) {
+      const ew = Math.max(1, Math.ceil(sw / 2)), eh = Math.max(1, Math.ceil(sh / 2)), b = this.blurUBO.data;
+      b[0] = ew;
+      b[1] = eh;
+      b[2] = 1 / ew;
+      b[3] = 1 / eh;
+      b[4] = sw / this.shaftW;
+      b[5] = sh / this.shaftH;
+      b[6] = (sw - 0.5) / this.shaftW;
+      b[7] = (sh - 0.5) / this.shaftH;
+      this.device.queue.writeBuffer(this.blurUBO, 0, b);
+      p[28] = ew / this.glowW;
+      p[29] = eh / this.glowH;
+      p[30] = 0.12;
+    }
   }
   // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam
   // line (post[2..5] at height post[7], window m) as a line n.uv = c on the screen, its far side (away from the
