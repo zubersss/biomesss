@@ -4329,3 +4329,22 @@ thorn trees, 7 m tall, were already half their size or gone, and the far mesh ea
   off and brings the old let-go back, to compare.
 - Not seen on a screen here: the outlines were checked on the CPU with a copy of the card's sums (a palm, a pine and a
   canopy tree, from the side and from above), and the shaders with naga.
+
+## Performance and physics, round 3: what comes down into water splashes (2026-12-10, build 1064)
+- **Splashes** (new game/splash.js; U.splash, two slots at the end of the simulation's uniforms, SIM_SPLASH): a
+  villager or an animal the powers threw into a pond, or the player plunging in from a jump, a fall or a dive in
+  flight, went in without a drop thrown up or a ring on the water. Now each makes a splash where it struck, sized by
+  what struck (a grown villager 1, by the wind it takes to throw it: K.knock / WHIRL_HOLD.man) and how fast (12 m/s
+  makes a full one, under 3 none), dying away over a third of a second. While it lasts:
+  - PARTICLES: three in a hundred of the dead small particles (r6 0.57..0.6, a range nothing else took) look at the
+    two slots and may be born as drops of spray in a crown round the spot, up 2.5 to 7 m/s and out 1 to 3, falling
+    back into the water (kind 14, the raindrop splash's drop): some three hundred for a full one, fewer while the
+    governor holds the small particles back (U.rainAt.z).
+  - FINE: the ripples near the player are pushed down there, so a ring runs out over the water.
+  - The player's plunge is seen in main.js (the depth at the feet crossing 5 cm while falling faster than 3 m/s a
+    frame before); the folk's in folk.js _fly (the deep-water landing). main.js shifts the slots with the window.
+- tools/tests/splash.test.mjs: the slots; a villager thrown into a pond splashes; and the uniforms laid out from the
+  shader's own struct text as WGSL lays them out, against SIM_HEAD, SIM_FAR, SIM_SPLASH and SIM_FLOATS (the storm test's
+  check of the tail updated to match).
+- Checked: naga on all 31 simulation modules and both particle shaders; every tools/tests/*.test.mjs; city-life.
+  Not seen on a screen: there is no browser or GPU here.

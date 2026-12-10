@@ -20,7 +20,8 @@ export const SIM_HEAD = 48;
 export const FINE_N = 512, FINE_CELL = 0.25;
 // (the far grass's four lanes, `flora4`, come last: SIM_FAR is where they start)
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
-export const SIM_FLOATS = SIM_FAR + 16;
+export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
+export const SIM_FLOATS = SIM_SPLASH + 8;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -91,6 +92,8 @@ struct Sim {
                                  // x, z (m) | the middle of the finer grass inside it x, z (m), the radius that one fades out
                                  // within (0: none inside), the radius the ring itself fades out within (m).
                                  // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
+  splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
+                                 // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 
@@ -2049,6 +2052,25 @@ fn fieldAt(q : vec2f) -> f32 {
         break;
       }
     }
+    // A SPLASH (game/splash.js, from build 1064): where one thrown into water, or the player plunging in, struck it,
+    // a few of the dead small particles are born as drops of spray in a crown round the spot, flying up and out, and
+    // fall back into the water (kind 14, as a raindrop's splash); the bigger the splash, the more and the higher.
+    // (About three hundred for a grown villager striking at 12 m/s; fewer while the governor holds the small ones back)
+    if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.57 && r6 < 0.6) {
+      for (var k = 0; k < 2; k++) {
+        let sp = U.splash[k];
+        if (sp.z <= 0.0 || r3 > 0.05 * sp.z * U.rainAt.z || distance(sp.xy, cam.xz) > 115.0) { continue; }
+        let ra = r1 * 6.2832; let at = sp.xy + vec2f(cos(ra), sin(ra)) * sqrt(r2) * sp.w;
+        let sw = surface(at);
+        if (sw.y < 0.05) { break; }
+        let out = 0.8 + 2.5 * r4 * min(sp.z, 1.0);
+        pt.pos = vec3f(at.x, sw.x + 0.05, at.y);
+        pt.vel = vec3f(cos(ra) * out + sw.z * 0.5, (2.5 + 4.5 * r5) * sqrt(sp.z), sin(ra) * out + sw.w * 0.5);
+        pt.life = 1.6; pt.kind = 14.0 + r5 * 0.98;
+        parts[i] = pt;
+        return;
+      }
+    }
     if (q.x > 0.0 && q.y > 0.0 && q.x < size && q.y < size) {
       let uv = q / size;
       let a = textureSampleLevel(tA, sLin, uv, 0.0);
@@ -3075,6 +3097,9 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
     vel *= exp(-dt * 1.1);
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
+    // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
+    // there: game/splash.js, from build 1064)
+    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) { vel -= sp.z * falloff(distance(q, sp.xy), sp.w) * dt * 9.0; } }
     // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean

@@ -12,6 +12,7 @@ import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
+import { Splashes } from './game/splash.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
@@ -41,6 +42,7 @@ const camera = new FollowCamera();
 const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'jungle', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null, stream = null;
 let playing = false, paused = false, lastHint = '', lastSaid = '', lastStep = 0;
+let plungeIn = 0, plungeVy = 0;          // (the player's depth in water and fall speed a frame ago: a plunge splashes)
 let bench = null;
 const gpuErrors = [];
 const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
@@ -82,6 +84,7 @@ const forced = { whirl: null, hole: null };
 const brushes = new Float32Array(8 * 12);
 const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
+world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
@@ -519,6 +522,7 @@ function followWindow() {
   if (bench) bench.shift(dx, dz);
   if (folk) folk.shift(dx, dz);
   for (let i = 0; i < 4; i++) { world.whirls[i * 4] -= dx; world.whirls[i * 4 + 1] -= dz; }
+  world.splashes.shift(dx, dz);
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
 }
 function frame(t, interval) {
@@ -564,6 +568,10 @@ function frame(t, interval) {
   // (while the camera is still on the far side of a doorway the player has gone through, the stick works the way
   // the camera looks carried through the doorway)
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
+  // a plunge into water from a jump, a fall or a dive in flight: a splash where the player went in (game/splash.js)
+  world.splashes.step(dt);
+  if (player.inWater > 0.05 && plungeIn <= 0.05 && plungeVy < -3) world.splashes.add(player.x, player.z, -plungeVy, 1);
+  plungeIn = player.inWater; plungeVy = player.vy;
   if (player.flying !== wasFlying) {
     events.mark(player.flying ? 'take off' : 'stop flying');
     if (player.flying && !flown && !bench) { flown = true; shell.toast('Flying · the stick goes where you look · hold jump to rise · tap the wing again to fly 6x faster', 6000); }

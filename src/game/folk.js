@@ -408,6 +408,7 @@ export class Folk {
     const { player, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     this._pw = ctx.powers;                                 // (the bends of space carry every move made here: _go)
     this._whirls = (ctx.world && ctx.world.whirls) || null;   // (the whirls: what one of them throws, it carries round: _fly)
+    this._spl = (ctx.world && ctx.world.splashes) || null;   // (one thrown into water splashes: _fly, game/splash.js)
     // the world as it was again (the menu's reset): everything is put back
     if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
@@ -1461,6 +1462,8 @@ export class Folk {
     if (c.y <= water) {
       const hit = -c.vy;
       if (f.depth > 0.5) {
+        // (it splashes: the bigger and the faster, the more; a grown villager is 1, by how hard a wind must blow to throw it)
+        if (this._spl) this._spl.add(c.x, c.z, hit, clamp(K.knock / WHIRL_HOLD.man, 0.3, 1.6) * c.scale);
         c.y = water - K.h * 0.55 * c.scale; c.air = false; c.vy = 0; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
         c.vx *= 0.3; c.vz *= 0.3; return;
       }
