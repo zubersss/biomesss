@@ -97,6 +97,20 @@ export function funnelAir(wh, x, z, hag, o) {
   return o;
 }
 const FW = [0, 0, 0, 0];             // (funnelAir's numbers for the one being moved: one array, rewritten)
+// How a thrown body meets the ground (from build 1062; until then it stopped dead where it fell, keeping a third of its
+// speed for a moment). The hit's friction takes off its way along the ground at most `grab` times the hit's own speed
+// (bounce included: Coulomb, the impulse law; `grab`, less than the skid's mu, as a tumbling body turns part of it into
+// its roll); hard enough, it bounces up again, `bounce` of the speed it hit with, and tumbles on; once down it skids to
+// a stop, losing mu g a second (a fifth of that on ice, more in snow and water), so a
+// villager the wind flings at 20 m/s goes over and over for some metres. One that comes down on its feet catches
+// itself, unless it still goes faster than `feet`: then it goes over and skids too. (tools/tests/land-skid.test.mjs)
+export const LAND = { grab: 0.55, mu: 0.7, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.2, snow: 1.5, water: 2 };
+// The skid of one that lies on the ground after a hard landing over dt s: its speed left
+export function skid(c, dt, ice, snow, depth) {
+  const sp = hyp(c.vx, c.vz); if (sp < 1e-6) return 0;
+  const mu = LAND.mu * (ice > 0.04 ? LAND.ice : 1) * (1 + Math.min(snow, 1) * LAND.snow) + (depth > 0.15 ? Math.min(depth, 1) * LAND.water : 0);
+  const k = Math.max(0, sp - mu * G * dt) / sp; c.vx *= k; c.vz *= k; return sp * k;
+}
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 160, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;      // (houses: 160 since the city, whose quarters hold 123 pieces between them)
@@ -987,7 +1001,7 @@ export class Folk {
     const c = { kind, K, x, y, z, vx: 0, vy: 0, vz: 0, yaw: rnd() * 6.283, phase: rnd() * 6.283, speed: 0, seed: rnd(), scale: kind === CHILD ? 0.65 : 0.9 + rnd() * 0.22,
       village: o.village || null, herd: o.herd || null, stock: !!o.stock, brave: !!o.brave,
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
-      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, depth: 0, swim: false, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, hidden: false, inside: null,
+      hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, depth: 0, swim: false, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, skid: false, hidden: false, inside: null,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
       qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
@@ -1189,7 +1203,9 @@ export class Folk {
       const want = frozenHard ? [0, 0] : this._think(c, dt, player, ground);
       // ground under its feet: grip, less on ice; snow slows
       const grip = ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
-      c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt); c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
+      // (just come down hard: it skids on, friction its only brake, LAND; then lies still as before)
+      if (c.skid && c.state === 'down') { if (skid(c, dt, ice, snow, depth) < 0.3) c.skid = false; }
+      else { c.skid = false; c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt); c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt); }
       // the wind, a current and a ring of force push it; a gather pulls
       const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
       c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt; c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
@@ -1210,8 +1226,8 @@ export class Folk {
     if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }   // (inside a trench's walls)
     // ---- the body's look
     const climbing = !!c.climb && c.climb.mode !== 'to';
-    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = c.air && !K.bird ? 0 : sp;
-    if (!frozenHard && !K.bird) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
+    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = (c.air || c.skid) && !K.bird ? 0 : sp;     // (skidding on its side it does not run)
+    if (!frozenHard && !K.bird && !c.skid) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !climbing && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     // (lying while down; getting up, the body comes up off the ground over the action's course)
     const lying = c.state === 'down' ? (c.action === 5 ? 1 - smoothstep(0.15, 0.8, c.actionT) : 1) : 0;
@@ -1444,11 +1460,19 @@ export class Folk {
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
       const hit = -c.vy;
-      c.y = floor; c.air = false; c.vy = 0;
-      if (f.depth > 0.5) { c.y = water - K.h * 0.55 * c.scale; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1); }
-      else if (hit > 7) { this._knock(c, (hit - 7) * 0.08); }
-      else { this._alarm(c, c.threatX, c.threatZ, 0.5); }
-      c.vx *= 0.3; c.vz *= 0.3;
+      if (f.depth > 0.5) {
+        c.y = water - K.h * 0.55 * c.scale; c.air = false; c.vy = 0; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
+        c.vx *= 0.3; c.vz *= 0.3; return;
+      }
+      // on the land (LAND): the hit's friction, then a bounce if it was hard enough, else down (or on its feet)
+      const h = hyp(c.vx, c.vz), cut = Math.min(h, LAND.grab * (1 + LAND.bounce) * Math.max(hit, 0)), k = h > 1e-6 ? (h - cut) / h : 0;
+      c.vx *= k; c.vz *= k; c.y = floor;
+      if (hit > 7) this._knock(c, (hit - 7) * 0.08);
+      if (hit * LAND.bounce > LAND.hop) { c.vy = hit * LAND.bounce; c.spin = c.spin * 0.7 + (rnd() - 0.5) * 3; return; }
+      c.air = false; c.vy = 0;
+      if (h - cut > LAND.feet && c.state !== 'down') this._knock(c, 0);
+      if (c.state === 'down') c.skid = h - cut > 0.4;
+      else { this._alarm(c, c.threatX, c.threatZ, 0.5); c.vx *= 0.3; c.vz *= 0.3; }
     }
   }
   // A bird: it circles with its flock over the flock's ground, keeping a little apart from the others and flying the

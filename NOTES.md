@@ -4280,3 +4280,27 @@ specially the physics". Not measured on the phone (no browser or GPU in the cont
 - Not done, looked at: the sand and snow stage is still the simulation's largest cost on the phone (5 ms a run at
   build 222, 30 at 426 before it was put back); a change of shape there cost six times on the phone's compiler and
   nothing here shows it, so it is left until a Quick check can be run on the phone.
+
+## Performance and physics, round 2: bodies that bounce and skid, strikes that throw clods (2026-12-10, build 1062)
+The owner: "keep on working on the performance of the game and the physics those last 2 are the most important
+specially the physics".
+- **Landing** (folk.js LAND, skid): one thrown by a whirl, a storm, a burst or a gravity slam stopped dead where it
+  came down (it kept a third of its speed for a moment, then the feet's grip took the rest in a step or two). Now the
+  hit's friction takes off at most `grab` (0.55) times the hit's own speed (the impulse law, bounce included), a hard
+  hit bounces it up a fifth of the speed it struck with, and once down it skids to a stop on friction alone (0.7 g on
+  earth, a fifth of that on ice, more in snow and water). A villager flung at 20 m/s from 8 m bounces once and comes
+  to rest some 8 m on (about 1 m before); on ice some 24 m. A gentle drop still lands on its feet; one that comes in
+  low but too fast to run it off goes over and skids. A body skidding on its side does not run (its walk is still).
+  tools/tests/land-skid.test.mjs.
+- **Strikes throw clods** (sim.js births, kind 13): a bolt's strike and a fireball's burst on bare ground threw up
+  only sparks. A fifth of the strike's sparks there are now clods and stones, one in five still glowing, flung up 4 to
+  9 m/s and out; they sink in water, bounce lower and drag more than a spark on land, then lie a moment and go. Kind 13
+  (the meteors' rubble once) had its look and its fall all along and was never born.
+- **Fix**: the petal colours over thick flowers. Since build 1058 the birth draw r3 is half its old range, and the
+  petal's colour pick divided it by the total weight: where that weight was over a half the first colour took more
+  than its share. It divides by the weight capped at a half now, which is the draw's own range.
+- Performance: nothing new this round. The page's own work (folk 0.11 ms, powers under 0.03 ms a frame in node) is
+  far under the picture's cost; the GPU passes are where the phone's time goes, and the ones that are this task's
+  (the simulation's stages) give no saving that can be shown without the phone's own stopwatch (see round 1).
+- Checked: naga on all 31 simulation modules and both particle shaders; every tools/tests/*.test.mjs; city-life;
+  folk-cost 0.114 / 0.142 ms. Not seen on a screen: there is no browser or GPU here.
