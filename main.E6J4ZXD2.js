@@ -3282,6 +3282,7 @@ function fieldLevel(hasDir, dy, mag) {
   return !hasDir ? 1 : dy >= 0 ? mag >= FIELD.far ? 0 : 1 : mag >= FIELD.far ? 3 : 2;
 }
 var STEAM = { from: 0.5, water: 0.1, every: 0.7, at: 0.4, rise0: 6, rise: 3, thick: 0.75, life: 9 };
+var QUENCH = { hot: 120, least: 0.35 };
 var HOT = { white: 3e3 };
 var FIREBALL = {
   size: [0.8, 3.2],
@@ -3315,7 +3316,7 @@ var SHEET = { life: 0.45, flash: 0.3, every: [1, 3], near: 1200 };
 var STORM_GREEN = { fill: 6, keep: 120, big: [150, 600] };
 var GIANT = { under: 5, size: 3.5, top: 320, life: 0.6, heat: 16, burn: 3, hold: 0.9, ring: 144, push: 3, shake: 420, flash: 2.2, roll: 12, hit: 12 };
 var VOLLEY = { from: 70, to: 150, n: 24, over: 1.6, look: 10 };
-var ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14 };
+var ORB = { r: 0.8, hover: 2.4, led: 9, drift: 0.6, flick: 4, life: 14, tail: 2.5, stun: 9, stunS: 3.5, arc: 0.14, ease: 0.15, settle: 0.3 };
 var RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 16 };
 var RUSH_LABEL = (v) => "\xD7" + Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2)))));
 var GIANT_HOW = "giant";
@@ -4123,12 +4124,24 @@ var Powers = class {
       o.near = null;
     }
     if (held) {
-      const ex = x - o.x, ez = z - o.z, d = hyp2(ex, ez), mv = Math.min(d, ORB.led * dt);
-      if (d > 1e-6) {
-        o.x += ex / d * mv;
-        o.z += ez / d * mv;
-        o.vx = ex / d * mv / Math.max(dt, 1e-3);
-        o.vz = ez / d * mv / Math.max(dt, 1e-3);
+      const ex = x - o.x, ez = z - o.z, d = hyp2(ex, ez);
+      if (d > 1e-6 && dt > 0) {
+        const want = Math.min(ORB.led, d / ORB.settle), e = 1 - Math.exp(-dt / ORB.ease);
+        o.vx += (ex / d * want - o.vx) * e;
+        o.vz += (ez / d * want - o.vz) * e;
+        const mx = o.vx * dt, mz = o.vz * dt;
+        if (mx * ex + mz * ez >= d * d) {
+          o.x = x;
+          o.z = z;
+          o.vx = o.vz = 0;
+        } else {
+          o.x += mx;
+          o.z += mz;
+        }
+      } else if (dt > 0) {
+        const e = 1 - Math.exp(-dt / ORB.ease);
+        o.vx -= o.vx * e;
+        o.vz -= o.vz * e;
       }
       o.age = Math.min(o.age, ORB.life - ORB.tail - 4);
     }
@@ -4497,6 +4510,17 @@ var Powers = class {
   }
   // ---- mist: a puff of fog (vx, vz: its own drift, m/s); a new one past the eighth takes the place of the oldest
   // (steam: it rises by itself, STEAM, and the heat that makes it does not burn it off)
+  // The Ice on fire or hot ground under the aim (see QUENCH): a puff of steam every STEAM.every s while there is any
+  _quench(x, z, r, ch, dt) {
+    const on = this.aimIs;
+    if (!(on.fire > 0.05 || on.heat > QUENCH.hot)) return;
+    this._next -= dt;
+    if (this._next > 0) return;
+    const a = rnd() * 6.2832, d = rnd() * STEAM.at * r, k = clamp(QUENCH.least + on.fire + (on.heat - QUENCH.hot) / 600, QUENCH.least, 1);
+    this._puff(x + Math.cos(a) * d, z + Math.sin(a) * d, Math.max(4, r * 0.5), STEAM.thick * k * (0.5 + 0.5 * clamp(ch, 0, 1)), STEAM.life, 0, 0, true);
+    this._next = STEAM.every;
+    this._found("quench");
+  }
   _puff(x, z, r, thick, life, vx, vz, steam = false) {
     this._fogs.push({ x, z, r, d: thick, vx, vz, life, T: life, rise: steam ? STEAM.rise0 : 0, steam });
     if (this._fogs.length > FOG.most) this._fogs.shift();
@@ -4845,7 +4869,7 @@ var Powers = class {
             gx += b[o + 4] * 0.3 * over;
             gz += b[o + 5] * 0.3 * over;
           }
-        } else if (kind === 5) thin += 0.6 * over;
+        } else if (kind === 5) thin += (p.steam ? 0.15 : 0.6) * over;
       }
       if (hole.on) {
         const ox = hole.x - p.x, oz = hole.z - p.z, d = hyp2(ox, oz);
@@ -5665,8 +5689,10 @@ var Powers = class {
         } else {
           const held = Math.max(0, (c.heldMs - TAP_MS2) / 1e3), go = Math.min(1, held / freezeSpread(R));
           const Rf = Math.max(Math.min(R, 3), R * (FREEZE_SPREAD.least + (1 - FREEZE_SPREAD.least) * (1 - (1 - go) * (1 - go))));
+          const st = this._stroke(mx, mz, Rf, whole);
           this.form = go < 1 ? "Freeze: spreading" : "Freeze";
-          this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow, ch, mx, mz, ay, iceTall(R) * tall);
+          this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow * st.k, ch, st.x0, st.z0, ay, iceTall(R) * tall);
+          if (!this._sky) this._quench(mx, mz, Rf, ch, dt);
         }
       } else if (i === LIGHTNING && able === "orb") {
         this._clear(0);
@@ -5775,8 +5801,9 @@ var Powers = class {
           this.form = "Wild growth";
           this._set(0, mx + dx * len2, mz + dz * len2, Math.max(2, R * 0.35), 9, dx, dz, 0.1 + 0.9 * ch, 1, mx, mz, ay, show2);
         } else {
+          const st = this._stroke(mx, mz, R * sp, whole);
           this.form = "Bloom";
-          this._set(0, mx, mz, R * sp, 9, 0, 0, 0.1 + 0.9 * ch, 0, mx, mz, ay, show2);
+          this._set(0, mx, mz, R * sp, 9, 0, 0, (0.1 + 0.9 * ch) * st.k, 0, st.x0, st.z0, ay, show2);
         }
       } else if (i === TIME) {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
@@ -5920,6 +5947,10 @@ var Powers = class {
         } else if (i === ICE) {
           this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R));
           hint = beyond(R) ? "Cold snap" : "Ice burst";
+          if (!beyond(R) && !this._sky) {
+            this._next = 0;
+            this._quench(mx, mz, R, f, 0);
+          }
         } else if (i === LIGHTNING && able === "orb") {
           this.orb.on = false;
           this._orbAt(mx, mz, ay, 0, false);
@@ -14091,7 +14122,10 @@ fn fieldAt(q : vec2f) -> f32 {
         let iceHere = textureSampleLevel(tV, sLin, uv, 0.0).z;
         // (steam: round 2 doubled it, boiling 2, simmering 0.3 and heat on ice 1.5 until then: a full fire held on a
         // frozen pond made some 90 puffs, a thin few, where real water boiling under a flame throws up a white plume)
-        w[10] = (boiling * 4.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.6 + flamyAll * step(0.05, iceHere) * 3.0) * gate;
+        // (and the other way round, from build 1051: the Ice laid on fire or on hot ground quenches it, and the water in
+        // it flashes to steam while there is fire or heat left there; until then the frost put a fire out with none)
+        let quench = frosty * (smoothstep(90.0, 300.0, s.y) + min(s.w * 4.0, 1.0)) * 2.0;
+        w[10] = (boiling * 4.0 + smoothstep(60.0, 100.0, s.y) * step(0.01, sf.y) * 0.6 + flamyAll * step(0.05, iceHere) * 3.0 + quench) * gate;
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
