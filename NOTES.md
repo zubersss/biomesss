@@ -4113,3 +4113,25 @@ those files. The page drops what only a web site uses (the manifest, the newer-b
 governor no longer throws where a sandbox refuses localStorage. Checked in the artifact viewer: the start screen and
 its seven places with no errors; the 3D world itself could not be checked there (no graphics chip in that browser; the
 game's own "graphics chip was not offered" message showed). The viewer refuses the screen wake lock (logged, harmless).
+
+## Smoother powers: the feel pass (2026-12-10, build 1049)
+The owner: "make the physics of the game better for everything especially the main elements ... make sure every power
+runs smoother and looks better and the physics side especially". This pass is the part that runs in the game's own
+code (no shader changed, so nothing new for the phone's graphics chip to compile and no frame cost):
+- The view's shake is a rumble (camera.js QUAKE): a level that rises to what the game asks and dies away at 3.2 a
+  second, turning the view by a smooth 4-18 Hz noise. Before it was a new random turn each frame, and a slam, a giant
+  bolt or a thrown gather landing shook for one frame only.
+- The held Fire and Water lay strokes (powers.js FOLLOW, _stroke): each frame's brush runs from where the aim was a
+  frame ago to where it is, each spot taking its share, so a flame or a pour swept across the land burns or wets a lane
+  instead of a string of round marks, with the same heat and water in all. A jump of more than 60 m is not a stroke.
+  (An easing of the aim and of the thumb's way was tried first and taken out: the tests hold that the power is where it
+  is aimed and that a flick goes the way it was flicked.)
+- What the thumb steers once it has left the hand eases to the speed asked (STEER): the walking Tornado (0.12 s), the
+  Throw (0.15 s, its wind turning with it) and the Overgrowth front (0.2 s), so a trembling thumb no longer zigzags them.
+  (0.12 s for the Tornado: powers2's "steered north" check allows it 4 m sideways in a second.)
+- A fireball in the air meets the other powers' weather (FIREBALL.drift, wet, fizzle): the player's own wind (a held
+  stream, a gust, a wind let go; not a whirl, which takes it in as before) blows it downwind; rain or a pour it flies
+  through shrinks it, and heavy rain puts it out in a puff of steam.
+- tools/tests/feel.test.mjs checks all of it; every other unit test passes unchanged.
+- Not checked here: no browser or graphics chip in this session, so the build was not run; the look of the rumble and
+  of the lanes on the S23 is for the owner to judge.

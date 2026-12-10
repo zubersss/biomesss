@@ -7,6 +7,22 @@ import { bendUnwarp } from './bendwarp.js';
 
 const PITCH_DOWN = 1.25, PITCH_DOWN_FLYING = 1.55, PITCH_UP = -1.05;
 export const FAR_AIM = 12000;          // m: how far a far aim looks (see farAim)
+// The view's shake is a rumble, not a buzz. Until build 1045 it was a new random turn every frame (up to 0.4 degrees at
+// a shake of 1), and it lived only while the game asked for it: a slam, a giant bolt or a thrown gather landing asked
+// for one frame, so the picture flicked once and stood still. Now what is asked for raises a level that dies away by
+// `fade` a second (a blow is felt for half a second or so, and what goes on shaking, a gather held, holds it up), and the
+// view turns by a smooth noise: a sway of 4-6 Hz and a tremor of 11-18 Hz, as the ground's own rumble would, sized by
+// the level to the power `curve` (a faint tremor stays faint, a blow is a blow). `turn`: the most it turns, radians
+// (about the old shake's size: its spread was 0.014 at a shake of 1).
+export const QUAKE = { fade: 3.2, curve: 1.5, turn: 0.0125 };
+// The two smooth noises at time t (s), each between -1 and 1: [yaw, pitch]. (Sums of waves whose rates share no
+// common beat, so the pattern does not repeat in any time one would notice.)
+export function quakeAt(t, out = [0, 0]) {
+  const P = 6.2832;
+  out[0] = 0.55 * Math.sin(P * 4.7 * t + 1.3) + 0.3 * Math.sin(P * 11.3 * t + 0.4) + 0.15 * Math.sin(P * 17.9 * t + 2.2);
+  out[1] = 0.55 * Math.sin(P * 5.9 * t + 0.2) + 0.3 * Math.sin(P * 13.7 * t + 2.9) + 0.15 * Math.sin(P * 16.3 * t + 1.1);
+  return out;
+}
 
 export class FollowCamera {
   constructor() {
@@ -74,8 +90,8 @@ export class FollowCamera {
     if (this._fx === undefined) { this._fx = player.x; this._fy = player.y; this._fz = player.z; }
     const follow = 18 + 22 * this.fly;
     this._fx = damp(this._fx, player.x, follow, dt); this._fz = damp(this._fz, player.z, follow, dt); this._fy = damp(this._fy, player.y, 9 + 31 * this.fly, dt);
-    // (a shake, when the ground nearby is being crushed: the view trembles, the aim does not wander)
-    const k = (this.shake || 0) * 0.014, jy = (Math.random() - 0.5) * k, jp = (Math.random() - 0.5) * k;
+    // (a shake, when the ground nearby is being crushed: the view trembles; see QUAKE)
+    const { jy, jp } = this._quakeStep(dt);
     const sy = Math.sin(this.yaw + jy), cy = Math.cos(this.yaw + jy), sp = Math.sin(this.pitch + jp), cp = Math.cos(this.pitch + jp);
     // forward (view direction), right
     const fx = sy * cp, fy = -sp, fz = -cy * cp, rx = cy, rz = sy;
@@ -114,6 +130,19 @@ export class FollowCamera {
     invert(this.invViewProj, this.viewProj);
     this._findAim(bent && !this.bendAim ? heightAt0 : heightAt, flying ? this.altitude : 0);
     if (bent && this.bendAim) { const a = this.aim; bendUnwarp(this.bendP, player.x, player.z, a.x, a.z, this._bt); a.x = this._bt[0]; a.z = this._bt[1]; }
+  }
+
+  // The shake this frame (see QUAKE): the level, raised to what the game asks for and dying away, and the turn it
+  // gives the view, yaw and pitch (radians; one object, rewritten).
+  _quakeStep(dt) {
+    const want = clamp(this.shake || 0, 0, 1.5);
+    this.quake = Math.max(want, (this.quake || 0) * Math.exp(-QUAKE.fade * dt));
+    if (this.quake < 1e-3) this.quake = 0;
+    this._qt = (this._qt || 0) + dt;
+    const o = this._qo || (this._qo = { jy: 0, jp: 0 }), n = quakeAt(this._qt, this._qn || (this._qn = [0, 0]));
+    const k = QUAKE.turn * Math.pow(this.quake, QUAKE.curve);
+    o.jy = n[0] * k; o.jp = n[1] * k;
+    return o;
   }
 
   // Where the middle of the picture meets the ground (or a point in the air if it meets none). Flying high, it looks

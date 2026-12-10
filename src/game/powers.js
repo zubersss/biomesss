@@ -88,6 +88,16 @@ const TAP_MS = 240;          // released sooner than this: a tap
 const GROW_S = 2.2;          // seconds for a held power to reach full strength
 const REACH = 150;           // how far the aim may be from the player, m
 const R_MIN = 4, R_MAX = 1500;
+// The held fire and water lay down a stroke, not a round mark (the owner on build 1045: "make sure every power runs
+// smoother"). Until then each frame put the power's round area wherever the aim was that frame, so a power swept
+// across the land left a string of beads: a small flame drawn quickly over a slope burned as dots, a pour carried along
+// a lane wet it as puddles. Now each frame's brush runs from where the aim was a frame ago to where it is (the
+// simulation draws a brush as that stroke) and each spot of it takes the share of the strength that the time the power
+// spends over it calls for (`chord` times the radius, over that plus the stroke's length), so a power swept fast lays
+// down as much in all as one held still, no more, and spread along its way. The aim still goes where it is put the
+// moment it is put there: a jump longer than `longest` m (the aim thrown onto a far slope at once) is not a stroke, and
+// the power is simply there.
+export const FOLLOW = { chord: 1.5, longest: 60 };
 export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: its whole slider runs from 4 m to that
 export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
 // Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
@@ -208,6 +218,12 @@ export const TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], li
 // once, or tapped, it grabs what is there with a might of `least` and throws that.
 // (least 0.3 until build 1016: thrown at once it carried too little to be seen land)
 export const THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.5 };
+// What the thumb steers once it has left the hand (the walking Tornado, the Throw, the Overgrowth front) turns and
+// speeds up as a thing with weight does: its speed eases to the one the thumb asks for over about `tornado` (`throw`,
+// `grow`) s instead of being that speed the very frame the thumb moves. Until build 1045 it was, and a thumb that is
+// never quite still on a phone's pad made it zigzag; now it runs in curves. (The water ball has always eased so:
+// WATER_BALL.steer.)
+export const STEER = { tornado: 0.12, throw: 0.15, grow: 0.2 };
 // GRAVITY FIELDS (Gravity's fourth button). The owner: "give gravity the ability to change different levels of
 // gravity in different fields". The player lays fields, each with its own level of gravity, in different places at
 // once. The thumb chooses the level as the field is laid: held still, Light; slid up, lighter (`far` of the way to
@@ -255,8 +271,16 @@ export const HOT = { white: 3000 };
 // down it BURSTS: the ground within `burst` m (by the area chosen and how
 // long it was held) is heated at `heat` degrees a second for `burn` s (what can burn, burns; sand fuses; ice and
 // snow go), a ring of force runs out, sparks fly; on water, steam.
+// In the AIR it meets the other powers' weather (from build 1049): the player's own WIND, a held stream or a gust
+// (not a whirl, which takes it in), blows it along: its speed the way the wind blows eases toward the wind's own, at
+// most `drift[1]` m/s, `drift[0]` of the way a second at the wind's middle (less toward its rim; only within the
+// wind's own size of the ground, at least 20 m), so a fireball thrown across a gust curves downwind as a thrown
+// thing does; and RAIN or a POUR it flies through puts it out bit by bit: it shrinks by `wet` of itself a second in
+// the thick of it (by how hard it rains), burns and bursts the smaller for it, and gone below `fizzle` of the
+// smallest size it goes out in a puff of steam.
 export const FIREBALL = { size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
-  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5 };
+  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5,
+  drift: [0.6, 50], wet: 0.7, fizzle: 0.5 };
 // Fire out (Fire's third button): every flame and hot spot within `wide` times the area chosen goes out and
 // cools, for as long as the pad is held and `life` s after a tap or letting go (long enough for the embers still
 // in the air to die, so that it does not light again from them): a fire's master can end it. It is
@@ -573,6 +597,10 @@ export class Powers {
     this.sword = new Sword(this);             // the Sword (game/sword.js): its records, events and abilities
     this.clock = { pace: 1, look: 0 };        // how time runs for the world's one clock, and the sky's look (see _clock)
     this.bankNo = 0; this.bankNew = null;     // how many banks casts have made, and the newest (for the folk: main.js)
+    // the held power's aim this frame (x, z) and a frame ago (px, pz), whether a cast is being followed and whether it
+    // is aimed in the air (see FOLLOW); _st: _stroke's answer (rewritten each time)
+    this._fol = { on: false, sky: false, x: 0, z: 0, px: 0, pz: 0 };
+    this._st = { x0: 0, z0: 0, k: 1 };
   }
   setMap(map) { this.map = map; }
   // The window the simulation holds has moved through the world by (dx, dz) m: everything held in its coordinates
@@ -598,6 +626,7 @@ export class Powers {
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
     for (const b of this.bends) { b.ax -= dx; b.az -= dz; b.bx -= dx; b.bz -= dz; }
     for (const b of this.wb.list) { b.x -= dx; b.z -= dz; }
+    { const f = this._fol; f.x -= dx; f.z -= dz; f.px -= dx; f.pz -= dz; }
     this.sword.shift(dx, dz);
   }
   reset() {
@@ -610,7 +639,23 @@ export class Powers {
     this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset(); this.wb.reset(); this._wbOut = null; this._wbKeep = 0;
     this.clock.pace = 1; this.clock.look = 0;
+    this._fol.on = false;
   }
+  // The held power's stroke this frame (see FOLLOW): it starts where its middle was a frame ago (x0, z0) and each spot
+  // of it takes k of the strength. A power not being followed, over the whole map or aimed at the clouds, or one that
+  // jumped further than a stroke may run, is a round area as before (x0, z0 its middle, k 1).
+  _stroke(mx, mz, R, whole) {
+    const f = this._fol, S = this._st;
+    S.x0 = mx; S.z0 = mz; S.k = 1;
+    if (!f.on || whole || this._sky) return S;
+    const L = hyp(mx - f.px, mz - f.pz);
+    if (L < 1e-3 || L > FOLLOW.longest) return S;
+    S.x0 = f.px; S.z0 = f.pz; S.k = FOLLOW.chord * R / (FOLLOW.chord * R + L);
+    return S;
+  }
+
+  // A thing the thumb steers eases to the speed it is asked for (see STEER)
+  _steer(p, vx, vz, tau, dt) { const e = 1 - Math.exp(-Math.max(dt, 0) / tau); p.vx += (vx - p.vx) * e; p.vz += (vz - p.vz) * e; }
 
   _set(slot, x, z, r, kind, dx, dz, s, mode, x0, z0, y, last) {
     // (the held power aimed at the clouds: into the sky brush, not onto the ground)
@@ -1631,6 +1676,8 @@ export class Powers {
         if (!held) {
           // (let go by the gather, it falls from where it hung)
           bl.caught = 0;
+          // the powers' winds blow it along, and rain or a pour puts it out (see FIREBALL)
+          if (this._ballAir(bl, d)) { this._puff(bl.x, bl.z, Math.max(4, bl.r * 3), 0.5, 6, 0, 0); this._endBall(bl); continue; }
           this.pullAt(bl.x, bl.z, g); bl.vx += g[0] * d; bl.vz += g[1] * d;
           bl.vy -= 9.8 * this.weightAt(bl.x, bl.z) * d;
           this.bendMove(bl.x, bl.z, bl.vx * d, bl.vz * d, BMV); bl.x += BMV[0]; bl.y += bl.vy * d; bl.z += BMV[1];      // (through a bend: see BEND)
@@ -1651,6 +1698,27 @@ export class Powers {
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;
     }
+  }
+  // What the other powers' weather does to a fireball in the air over d s (see FIREBALL): true when it has gone out
+  _ballAir(bl, d) {
+    const b = this.b, up = bl.y - this._height(bl.x, bl.z);
+    let wet = 0;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12, kind = b[o + 3], s = b[o + 6];
+      if (s <= 0 || (kind !== 1 && kind !== 3 && kind !== 7)) continue;
+      const R = Math.max(b[o + 2], 1), f = 1 - smoothstep(0.5, 1, hyp(b[o] - bl.x, b[o + 1] - bl.z) / R);
+      if (f <= 0) continue;
+      if (kind === 1) {
+        if (b[o + 7] >= 0.5 || up > Math.max(R, 20)) continue;
+        const ux = b[o + 4], uz = b[o + 5], ul = hyp(ux, uz); if (ul < 0.5) continue;
+        const v = Math.min(s, FIREBALL.drift[1]), along = (bl.vx * ux + bl.vz * uz) / ul;
+        if (along < v) { const dv = (v - along) * (1 - Math.exp(-d * FIREBALL.drift[0] * f)); bl.vx += ux / ul * dv; bl.vz += uz / ul * dv; }
+      } else if (kind === 7 || up < Math.max(R, 30)) wet = Math.max(wet, f * Math.min(1, s * 2));
+    }
+    if (wet <= 0) return false;
+    const e = Math.exp(-d * FIREBALL.wet * wet);
+    bl.r *= e; bl.burstR *= e; bl.power *= e;
+    return bl.r < FIREBALL.size[0] * FIREBALL.fizzle;
   }
   _endBall(bl) {
     const k = this.balls.indexOf(bl); if (k >= 0) this.balls.splice(k, 1);
@@ -1760,12 +1828,21 @@ export class Powers {
     // (flying, an aim at the open sky that meets nothing acts on the ground under it)
     const ay = sky ? (this._sky ? air.y : this._height(ax, az)) : player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
-    const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     // which way: the pad's slide turned to the way the camera looks
     const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
     let dx = sin, dz = -cos;                                                   // away from the eye, if no way is given
     const hasDir = !!c.hasDir;
     if (hasDir) { const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = hyp(wx, wz) || 1; dx = wx / l; dz = wz / l; }
+    // (a power being held: where it was aimed the frame before, from the press through the frame it is let go on, for
+    // the stroke its brush sweeps between the two: see _stroke)
+    {
+      const fol = this._fol;
+      if ((c.pressed ? sel : this.active) >= 0 && pw !== SPACE && pw !== SWORD) {
+        if (c.pressed || !fol.on || fol.sky !== sky) { fol.x = fol.px = ax; fol.z = fol.pz = az; fol.on = true; fol.sky = sky; }
+        else { fol.px = fol.x; fol.pz = fol.z; fol.x = ax; fol.z = az; }
+      } else fol.on = false;
+    }
+    const mx = whole ? mapSize / 2 : ax, mz = whole ? mapSize / 2 : az;
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; hole.held = false; this.blink = null;
@@ -1820,7 +1897,7 @@ export class Powers {
         if (this.sent) {
           this._clear(0); this.form = 'Tornado: walking';
           const p = this._tagged('tornado');
-          if (p && hasDir) { const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid; p.vx = dx * v; p.vz = dz * v; }
+          if (p && hasDir) { const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid; this._steer(p, dx * v, dz * v, STEER.tornado, dt); }
         } else {
           // (heavy gravity presses it flat, as it does one that walks: see the pulses below)
           const wgt = Math.max(1, this.weightAt(ax, az));
@@ -1847,7 +1924,9 @@ export class Powers {
         // (at the low end the ground only warms and what can burn only smokes; it takes about a tenth to set light to it)
         const rate = (40 + 3460 * ch * ch) * Math.min(1, Math.sqrt(12 / Rs));
         this.form = hasDir ? 'Driven fire' : this.aimIs.heat >= HOT.white ? 'Heat: white hot' : 'Heat';
-        this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate, 1, mx, mz, ay, show);
+        // (swept: the heat is laid along the way the aim came this frame, the same heat in all, see _stroke)
+        const st = this._stroke(mx, mz, R, whole);
+        this._set(0, mx, mz, R, 2, hasDir ? dx : 0, hasDir ? dz : 0, rate * st.k, 1, st.x0, st.z0, ay, show);
         if (!hasDir && !this._sky) {
           const on = this.aimIs;
           // on water it boils steam off (see STEAM)
@@ -1865,12 +1944,17 @@ export class Powers {
         if (hasDir) {
           // what pours is driven the way it is sent; beyond 50 m all the water of the area with it: a flood
           const push = surgeOf(R, ch);
-          this.form = 'Surge'; this._set(0, mx, mz, R, 3, dx * push, dz * push, rate, 0, mx, mz, ay, show);
+          const st = this._stroke(mx, mz, R, whole);
+          this.form = 'Surge'; this._set(0, mx, mz, R, 3, dx * push, dz * push, rate * st.k, 0, st.x0, st.z0, ay, show);
         } else if (beyond(R)) {
           // rain from the sky over the area (a brush of kind 7: the simulation lets it fall as the weather's rain
           // does: water where the ground is warm, snow where it is cold; a drizzle only wets)
           this.form = 'Rain'; this._set(0, mx, mz, R, 7, 0, 0, rate, 0, mx, mz, ay, show);
-        } else { this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate, 0, mx, mz, ay, show); }
+        } else {
+          // (a pour carried across the land leaves a wet trail, not a row of puddles: the same water, laid along the way)
+          const st = this._stroke(mx, mz, R, whole);
+          this.form = 'Pour'; this._set(0, mx, mz, R, 3, 0, 0, rate * st.k, 0, st.x0, st.z0, ay, show);
+        }
       } else if (i === GRAVITY) {
         const s = ch;
         if (able === 'fields') {
@@ -1906,8 +1990,10 @@ export class Powers {
           const p = this._tagged('throw'), w = this._tagged('throwWind');
           if (p && hasDir) {
             const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * slid;
-            p.vx = dx * v; p.vz = dz * v;
-            if (w) { w.vx = p.vx; w.vz = p.vz; w.args[4] = dx; w.args[5] = dz; w.args[6] = v * THROW.wind; }
+            this._steer(p, dx * v, dz * v, STEER.throw, dt);
+            // (its wind goes with it, the way it is going now)
+            const u = hyp(p.vx, p.vz) || 1;
+            if (w) { w.vx = p.vx; w.vz = p.vz; w.args[4] = p.vx / u; w.args[5] = p.vz / u; w.args[6] = u * THROW.wind; }
           }
         } else if (hasDir) {
           // up and down on the pad are up and down; left and right pull sideways as the camera sees it
@@ -2044,7 +2130,7 @@ export class Powers {
         if (hasDir && !this.sent) { this._overgrow(ax, az, w, ay, dx, dz, Math.max(slid, 0.01), this._sendCh); this.sent = true; }
         this._clear(0); this.form = 'Overgrowth';
         const p = this._tagged('overgrow');
-        if (p && hasDir) { const v = OVERGROW.speed[0] + (OVERGROW.speed[1] - OVERGROW.speed[0]) * slid; p.vx = dx * v; p.vz = dz * v; }
+        if (p && hasDir) { const v = OVERGROW.speed[0] + (OVERGROW.speed[1] - OVERGROW.speed[0]) * slid; this._steer(p, dx * v, dz * v, STEER.grow, dt); }
         ringR = w;
       } else if (i === BLOOM && able === 'revive') {
         // Revive (see REVIVE): over the area the fallen stand, the cut rejoin, the lost come back, houses mend
