@@ -4,6 +4,8 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js'
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
+// ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
+const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -1160,6 +1162,20 @@ fn grassPatch(p : vec2f) -> vec3f {
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   c *= farTone;
+  // ---- the ground close by, finer than any noise above: grains and clods of earth a shade paler or darker, small
+  // stones, the dimples of trodden sand and snow; and the same lumps tilting the ground a little, so a low sun picks
+  // each one out. One read of the noise 0.83 m a tile, only within the last few tens of metres (a pixel under 8 cm),
+  // eased out before its texels could shimmer. (Build 1053: until then the finest was the 4.7 m noise, and close by
+  // the bare ground lay smooth as felt between the grass.) ?near=0 leaves it off.
+  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K};
+  if (nearK > 0.0) {
+    let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
+    let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);           // (sand and snow are fine and even)
+    let rough = (1.0 - smoothG) * (1.0 - canopy);
+    let clod = (nF.r - 0.5) * mix(0.10, 0.24, rough) + smoothstep(0.72, 0.86, nF.b) * 0.12 * rough - smoothstep(0.70, 0.84, 1.0 - nF.b) * 0.06 * rough;
+    c *= 1.0 + clod * nearK;
+    n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
+  }
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;

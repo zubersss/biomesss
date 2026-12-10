@@ -429,8 +429,9 @@ export class Engine {
     this.portal = new PortalView(this); await this.portal.load(map, W, this._lodHeights);
 
     // ---- final pass
-    this.postUBO = uniformBuffer(device, 'post', 16);           // (7: grey, 8..15: the Sword's seam, see _swordSeam)
-    this.lPost = layout(device, 'post', [L.ubo(0, 'f'), L.tex(1, 'f'), L.samp(2, 'f')]);
+    this.postUBO = uniformBuffer(device, 'post', 28);           // (7: grey, 8..15: the Sword's seam, see _swordSeam; 16..27: the sun's glare, see _sunGlare)
+    // (the vertex stage reads the picture too: nine reads at the sun's disc, once a frame, for whether the sun shows)
+    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f')]);
     this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
 
@@ -580,6 +581,7 @@ export class Engine {
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;   // sharpen (?sharpen=0 off): only at levels 5-6, where the browser stretches
     this._swordSeam(scene.world.sword, cam, scene.player, p);
+    this._sunGlare(sky, cam, w, h, p);
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;
@@ -758,6 +760,29 @@ export class Engine {
     // and 8 write both its copies; for fewer the wrapped clouds of the box's far side still showed at its near rim)
     if (this._volShift) { const ms = this._volShift, now = this.sim.steps; if (now < ms[2] && ms[2] - now <= 8) { ms[0] += dx; ms[1] += dz; } else { ms[0] = dx; ms[1] = dz; } ms[2] = now + 8; }
     this.cuts?.shift(dx, dz);
+  }
+
+  // The sun on the screen, for its glare in the last pass (wgsl/post.js): post[16..17] its place (uv, down the
+  // screen), post[18] how far inside the screen it is (0 behind the eye or off the screen, eased in over the last 4 %
+  // of the screen's height at the edges, so the glare comes and goes smoothly), post[19] its disc's light in the
+  // picture unhidden (skyColor in common.js: 34 x the sun's colour at its middle); post[20..22] the glare's colour,
+  // post[23] the screen's width over its height; post[24] the reach of the nine reads over the disc, in picture texels
+  // (half the disc's radius, 1.09 degrees). No allocation.
+  _sunGlare(sky, cam, w, h, p) {
+    const M = cam.viewProj, d = sky.sunDir, sc = sky.sunColor;
+    const cx = M[0] * d[0] + M[4] * d[1] + M[8] * d[2], cy = M[1] * d[0] + M[5] * d[1] + M[9] * d[2], cw = M[3] * d[0] + M[7] * d[1] + M[11] * d[2];
+    p[16] = 0; p[17] = 0; p[18] = 0; p[19] = 0;
+    if (cw > 1e-4 && d[1] > -0.02) {
+      const u = cx / cw * 0.5 + 0.5, v = 0.5 - cy / cw * 0.5, m = 0.04, a = h / w;
+      const inside = Math.min(u / (m * a), (1 - u) / (m * a), v / m, (1 - v) / m);
+      if (inside > 0) {
+        p[16] = u; p[17] = v; p[18] = Math.min(1, inside) * Math.min(1, (d[1] + 0.02) / 0.06);
+        p[19] = 34 * (0.2126 * sc[0] + 0.7152 * sc[1] + 0.0722 * sc[2]);
+      }
+    }
+    const k = 0.6 * (sc[3] || 1);
+    p[20] = sc[0] * k; p[21] = sc[1] * k; p[22] = sc[2] * k; p[23] = w / Math.max(h, 1);
+    p[24] = Math.max(1, 0.55 * 0.019 * h / (2 * Math.tan(cam.fov * (cam.fovScale || 1) / 2)));
   }
 
   // The Sword's post seam (DESIGN.md 8.3) into the post uniform p: exposure x post[0], the grey post[1], and the seam
