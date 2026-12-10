@@ -1007,7 +1007,7 @@ var Sword = class {
   _join(i, j) {
     const r = this.records, o = i * REC, q = j * REC;
     const a1 = Math.atan2(r[o + R_Z1] - r[o + R_Z0], r[o + R_X1] - r[o + R_X0]), a2 = Math.atan2(r[q + R_Z1] - r[q + R_Z0], r[q + R_X1] - r[q + R_X0]);
-    const turn = -wrap(a2 - a1), m = Math.tan(turn / 2);
+    const turn2 = -wrap(a2 - a1), m = Math.tan(turn2 / 2);
     r[o + R_FLAGS] = r[o + R_FLAGS] | 0 | F_JOIN_B;
     r[q + R_FLAGS] = r[q + R_FLAGS] | 0 | F_JOIN_A;
     this.mitre[i * 2 + 1] = m;
@@ -3920,15 +3920,15 @@ var Powers = class {
   // by the pair (turned by turn = the other's facing - this one's + pi, the height by the grounds' difference), its
   // way turned as much, its speed kept. Writes this._carry and returns it (no garbage).
   portalCarry(k, x, y, z, vx, vz) {
-    const p = this.portals, a = k * 4, b = (1 - k) * 4, turn = p[9 - k] - p[8 + k] + Math.PI;
-    const c = Math.cos(turn), s = Math.sin(turn), ox = x - p[a], oz = z - p[a + 1], o = this._carry;
+    const p = this.portals, a = k * 4, b = (1 - k) * 4, turn2 = p[9 - k] - p[8 + k] + Math.PI;
+    const c = Math.cos(turn2), s = Math.sin(turn2), ox = x - p[a], oz = z - p[a + 1], o = this._carry;
     o.x = p[b] + ox * c - oz * s;
     o.z = p[b + 1] + ox * s + oz * c;
     o.dy = p[11 - k] - p[10 + k];
     o.y = y + o.dy;
     o.vx = vx * c - vz * s;
     o.vz = vx * s + vz * c;
-    o.turn = turn;
+    o.turn = turn2;
     return o;
   }
   // A point aimed at the foot of either doorway (a bolt striking, a puff drifting in): where it comes out (a little
@@ -9097,8 +9097,8 @@ var FollowCamera = class {
   // Carried through a doorway of space: turned by turn, the point it follows put where the doorway carries it (fx, fy,
   // fz); how far back it hangs, its pitch and its flight are kept, so the picture goes on as it was (the game calls
   // update(0, ...) right after, to rebuild the eye and the matrices for this frame).
-  carry(turn, fx2, fy, fz) {
-    this.yaw += turn;
+  carry(turn2, fx2, fy, fz) {
+    this.yaw += turn2;
     this._fx = fx2;
     this._fy = fy;
     this._fz = fz;
@@ -12005,8 +12005,7 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   // (plants, flowers, the figure: in a cloud's shadow the sun's share of their light is gone; in a storm's gloom (its
   // shadow under SHADE_FLOOR, see wgsl/clouds.js STORM_FLOOR) most of the sky's too, as the land's (painted.js))
-  // (a fair heap's shade at 0.38 of the light, not 0.48 as until build 1064: as dark as the land's under it, painted.js)
-  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.48, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
   col = hazeOver(col, world, view, dist);
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
@@ -18942,7 +18941,7 @@ var PortalView = class {
     M[14] = pt[ia + 1] - (bx * s + bz * c);
     M[13] = pt[10 + k] - pt[11 - k];
     mul(this._V, cam.view, M);
-    const turn = -back, ct = Math.cos(turn), st = Math.sin(turn), ex = cam.x - pt[ia], ez = cam.z - pt[ia + 1], eye = this._eye;
+    const turn2 = -back, ct = Math.cos(turn2), st = Math.sin(turn2), ex = cam.x - pt[ia], ez = cam.z - pt[ia + 1], eye = this._eye;
     eye[0] = bx + ex * ct - ez * st;
     eye[2] = bz + ex * st + ez * ct;
     eye[1] = cam.y + pt[11 - k] - pt[10 + k];
@@ -19337,10 +19336,6 @@ var FarLight = class {
 // src/gpu/wgsl/painted.js
 var NEAR_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("near") === "0" ? "0.0" : "1.0";
 var HOT_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("hot") === "0" ? "0.0" : "1.0";
-var CSHADE_OLD = typeof location !== "undefined" && new URLSearchParams(location.search).get("cshade") === "0";
-var FAIR_FLOOR = CSHADE_OLD ? "0.25" : "0.10";
-var FAIR_SLOPE = CSHADE_OLD ? "0.75" : "0.90";
-var FAIR_SKY = CSHADE_OLD ? "1.0" : "0.75";
 var LAND_WGSL = (
   /* wgsl */
   `
@@ -20524,10 +20519,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   // build 981: 200, 166, 132 and 189, 159, 130 (review, round 2).)
   let stormy = max(max(1.0 - smoothstep(0.2, 0.34, layerShade), smoothstep(5e-6, 5e-5, skyMap.x)), F.skyTop.w);
   let gloom = (1.0 - smoothstep(0.08, 0.34, skyMap.y)) * stormy;
-  // (under a fair heap the land keeps a tenth of the sun and the sun let through it, not a quarter as until build 1064:
-  // a cloud's shadow then reads from the air as the cloud's own shape, a quarter darker on the screen than the sunlit
-  // land beside it, not a sixth; under a storm's gloom it is as it was)
-  lit *= mix(${FAIR_FLOOR}, 0.03, gloom) + mix(${FAIR_SLOPE}, 0.75, gloom) * skyMap.y;
+  lit *= mix(0.25, 0.03, gloom) + 0.75 * skyMap.y;
   // (the shadows the whole world's land casts, from farlight.js: inside the window only those of the land beyond it,
   // whose own shadows the light field above draws; beyond the window all of them)
   let farL4 = farLightAt(xz);
@@ -20566,10 +20558,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
   // land round about, in the same gloom, throws little back)
-  // (and under a fair heap the middle of the sky overhead, its brightest part, is the cloud's grey underside: the sky's
-  // light there is three quarters of the open sky's)
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom)
-           * mix(mix(${FAIR_SKY}, 1.0, smoothstep(0.34, 1.0, layerShade)), 1.0, gloom);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom);
   let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
@@ -20931,14 +20920,16 @@ function scrub() {
   }
   return m;
 }
+var turn = (az) => (az / (Math.PI * 2) % 1 + 1) % 1;
+var EDGE = 0.35;
 function grass() {
   const m = meshBuilder();
   const blades = 9;
   for (let b = 0; b < blades; b++) {
     const az = b / blades * Math.PI * 2 + b % 2 * 0.6, out = 0.05 + b * 5 % 4 * 0.045, len2 = 0.22 + b * 3 % 5 * 0.055;
-    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + b * 7 % 3 * 6e-3, tone = 3 + b * 0.31 % 1 * 0.99;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + b * 7 % 3 * 6e-3, tone = 3 + turn(az) * 0.99;
     const bx = dx * (0.03 + b * 11 % 5 * 0.03), bz = dz * (0.03 + b * 11 % 5 * 0.03);
-    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
     const t = m.vert(bx + dx * out * 2.2, len2, bz + dz * out * 2.2, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
     m.tri(a, bb, t);
   }
@@ -21034,10 +21025,10 @@ function aloe() {
   for (let b = 0; b < leaves; b++) {
     const az = b / leaves * Math.PI * 2 + b % 2 * 0.3, el = 0.45 + b * 7 % 5 * 0.2, len2 = 0.42 + b * 3 % 4 * 0.08;
     const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
-    const tone = 8 + b * 0.29 % 1 * 0.99, w0 = 0.05, w1 = 0.07;
-    const a = m.vert(-sx * w0, 0, -sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, -dx * 0.3, 0.8, -dz * 0.3, 0, tone);
+    const tone = 8 + turn(az) * 0.99, w0 = 0.05, w1 = 0.07;
+    const a = m.vert(-sx * w0, 0, -sz * w0, -dx * 0.3 - sx * EDGE, 0.8, -dz * 0.3 - sz * EDGE, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, -dx * 0.3 + sx * EDGE, 0.8, -dz * 0.3 + sz * EDGE, 0, tone);
     const mx = dx * len2 * 0.45, my = dy * len2 * 0.45, mz = dz * len2 * 0.45;
-    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.8, -dz * 0.4, 0.15, tone);
+    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4 + sx * EDGE, 0.8, -dz * 0.4 + sz * EDGE, 0.15, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4 - sx * EDGE, 0.8, -dz * 0.4 - sz * EDGE, 0.15, tone);
     const t = m.vert(dx * len2, dy * len2 * 1.05, dz * len2, 0, 1, 0, 0.4, tone);
     m.quad(a, bq, c, d);
     m.tri(d, c, t);
@@ -21049,9 +21040,9 @@ function reed() {
   const blades = 8;
   for (let b = 0; b < blades; b++) {
     const az = b / blades * Math.PI * 2 + b % 2 * 0.5, len2 = 0.95 + b * 3 % 5 * 0.16, out = 0.05 + b * 5 % 4 * 0.035;
-    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.022, tone = 3 + b * 0.31 % 1 * 0.99;
+    const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.022, tone = 3 + turn(az) * 0.99;
     const bx = dx * (0.04 + b * 11 % 5 * 0.045), bz = dz * (0.04 + b * 11 % 5 * 0.045);
-    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3, 0.9, -dz * 0.3, 0, tone);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
     const tx = bx + dx * out * len2 * 2.4, tz = bz + dz * out * len2 * 2.4;
     const t = m.vert(tx, len2, tz, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
     m.tri(a, bb, t);
@@ -21551,15 +21542,35 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // ---- colour
   var c = vec3f(0.5);
   let foot = 0.55 + 0.45 * a.x;                           // darker low down, where less light gets in
+  // (the small plants: each one its own, a little greener or drier, bluer or yellower, than the next: hu; a grass
+  // blade's, a reed's or an aloe leaf's own shade from its tone, which holds its way round the plant: th)
+  let hu = fract(own * 7.31) - 0.5; let th = fract(tone * 7.77 + 0.13);
   if (part <= 1 || straight) { c = treeAlbedo(part, kind, tone, n0.y, a.x, own, alive, S, X); }
-  else if (part == 8) { c = mix(vec3f(0.16, 0.30, 0.20), vec3f(0.34, 0.47, 0.30), tone) * (0.7 + 0.3 * a.x + 0.25 * foot) * (0.85 + 0.3 * own); }        // an aloe: blue-green
+  else if (part == 8) {
+    // an aloe: blue-green, some plants flushed red-brown as aloes in strong sun are, the outer leaves most
+    c = mix(vec3f(0.16, 0.30, 0.20), vec3f(0.34, 0.47, 0.30), th) * (0.7 + 0.3 * a.x + 0.25 * foot) * (0.85 + 0.3 * own);
+    c = mix(c, vec3f(0.40, 0.23, 0.15) * (0.8 + 0.3 * th), smoothstep(0.55, 0.95, fract(own * 5.37)) * (0.2 + 0.55 * smoothstep(0.1, 0.4, a.x)));
+  }
   else if (part == 9) {
-    // a juniper: dark, and snow lies on it where it is cold
+    // a juniper: dark, some bluer and some yellower, and snow lies on it where it is cold
     c = mix(vec3f(0.04, 0.09, 0.05), vec3f(0.10, 0.17, 0.08), tone) * (0.8 + 0.3 * own) * foot;
+    c *= vec3f(1.0 + 0.12 * hu, 1.0 + 0.02 * hu, 1.0 - 0.06 * hu + 0.20 * max(-hu, 0.0));
     c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.80, 1.05, tone + n0.y * 0.25) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.85);
   }
-  else if (kind == 2) { c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), P.a * 0.6) * foot; }
-  else { c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15, 0.0, 1.0)) * (0.78 + 0.44 * tone) * foot; }
+  else if (kind == 2) {
+    // scrub: its leafy tips green where the land is and dry where it is not, each bush its own; its stems woody low down
+    c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), clamp(P.a * 0.6 + hu * 0.3, 0.0, 1.0)) * foot;
+    c *= vec3f(1.0 + 0.08 * hu, 1.0, 1.0 - 0.12 * hu) * (0.9 + 0.2 * fract(own * 3.71));
+    c = mix(vec3f(0.17, 0.12, 0.08) * (0.8 + 0.4 * tone), c, smoothstep(0.08, 0.42, a.x));
+  }
+  else {
+    // grass and reeds: green where the land is, dry where it is not, each tuft its own; the tips paler and drier (more
+    // where the land is dry), the foot dark; a reed's seed head brown
+    c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15 + hu * 0.3, 0.0, 1.0)) * (0.78 + 0.44 * th) * foot;
+    c *= vec3f(1.0 + 0.10 * hu, 1.0 + 0.03 * hu, 1.0 - 0.14 * hu);
+    c = mix(c, vec3f(0.66, 0.57, 0.33) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
+    if (n0.y > 0.99) { c = mix(vec3f(0.20, 0.12, 0.06), vec3f(0.34, 0.22, 0.12), th) * (0.85 + 0.3 * own); }
+  }
   // (char, and the rain's darkening of small plants; the trees have had theirs in treeAlbedo)
   if (!(part <= 1 || straight)) {
     c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0));
@@ -21600,6 +21611,19 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     lf = vec4f(q, f32(spc) * 2.0 + sh * 0.98);
   } else if (spc >= 0 && kind == 0) {
     lf = vec4f(n0.x, n0.z, p0.y * size, -(f32(spc) * 2.0 + 0.01 + (1.0 - smoothstep(18.0, 55.0, toCam)) * 0.98));
+  } else if (part == 3 || part == 8) {
+    // (a blade of grass or a reed's (8), an aloe's leaf (9): along it 0..1, from the wind's weight that grows along it;
+    // across it, from its edges' normals, tilted out across it, against the way it points from the plant's middle (kept
+    // in its tone); a number of the plant's own; a reed's seed head, its normal straight up, has no pattern)
+    let az = fract(a.y) / 0.99 * 6.2832; let sd = vec3f(-sin(az), 0.0, cos(az));
+    let near = select(vec2f(5.0, 16.0), vec2f(7.0, 24.0), part == 8);
+    let sh = (1.0 - smoothstep(near.x, near.y, toCam)) * alive * step(n0.y, 0.99);
+    lf = vec4f(select(a.x, a.x / 0.4, part == 8), dot(n0, sd) / ${EDGE.toFixed(2)}, fract(own * 13.1) * 9.0 + 0.1 * size, select(16.0, 18.0, part == 8) + sh * 0.98);
+  } else if (part == 2 || part == 9) {
+    // (a scrub's twigs (7), a juniper's sprays (10): where on the plant, in its own metres, as on a crown; a scrub's
+    // leaves only out along its twigs, not on the woody stems)
+    let sh = (1.0 - smoothstep(9.0, 32.0, toCam)) * alive * select(smoothstep(0.1, 0.45, a.x), 1.0, part == 9);
+    lf = vec4f(p0 * size, select(14.0, 20.0, part == 9) + sh * 0.98);
   }
   o.leaf = lf;
   return o;
@@ -21641,6 +21665,8 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
   if (abs(l.w) < 0.005) { return c; }
   if (l.w < 0.0) { return barkC(c, l, dX, dY); }
   let spc = i32(floor(l.w * 0.5 + 0.001)); let s = clamp((l.w - 2.0 * f32(spc)) / 0.98, 0.0, 1.0);
+  if (s <= 0.0) { return c; }
+  if (spc >= 7) { return smallC(c, l, dX, dY, spc, s); }
   if (spc == 0 || spc == 6) { return frondC(c, l, dX, dY, spc, s); }
   let px = max(length(dX), length(dY));          // metres a pixel spans on the crown
   let q = l.xz + vec2f(l.y * 0.73, -l.y * 0.41);
@@ -21669,6 +21695,56 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
     if (fl > 0.002) { k *= mix(1.0, broadLeaves(pq, sz), fl); }
   }
   return c * mix(1.0, k, s);
+}
+// The small plants near the eye (l: see the vertex shader). A blade of grass or a reed's: a pale keel down its middle,
+// darker edges and fine veins along it, its tip dry; an aloe's thick leaf: pale flecks in broken bands across it, pale
+// teeth along its edges, its tip dry and brown; a scrub's twigs: small leaves with the shade between them; a
+// juniper's sprays: fine scales, and here and there a dusty blue berry. What is finer than about two pixels fades
+// into the shade it averages to.
+fn smallC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> vec3f {
+  if (spc == 8 || spc == 9) {
+    let al = l.x;
+    // (across it, -1..1 edge to edge: its edges' tilt runs out to nothing at the tip, so divided by what is left of
+    // it there; an aloe's leaf narrows only past its middle, 0.375 along)
+    let rest = max(select(1.0 - al, 1.0 - clamp((al - 0.375) / 0.625, 0.0, 1.0), spc == 9), 0.05);
+    let ac = clamp(abs(l.y) / rest, 0.0, 1.0);
+    let fine = 1.0 - smoothstep(0.25, 0.6, (abs(dX.y) + abs(dY.y)) / rest);
+    var col = c;
+    if (spc == 8) {
+      let keel = 1.0 - smoothstep(0.0, 0.22, ac);
+      let vein = 0.94 + 0.06 * smoothstep(0.3, 0.7, abs(fract(ac * 2.5 + 0.25) - 0.5) * 2.0);
+      col = c * mix(1.0, (1.0 + 0.14 * keel) * (1.0 - 0.18 * smoothstep(0.7, 1.0, ac)) * vein, fine);
+      col = mix(col, c * vec3f(1.25, 1.15, 0.8) + vec3f(0.05, 0.04, 0.02), smoothstep(0.86, 1.0, al) * 0.55);
+    } else {
+      // (the flecks: on a grid along the leaf and across it, a pale one in most cells, each set off its cell's middle its
+      // own way, in bands that come and go along the leaf)
+      let g = vec2f(al * 15.0 + 0.5 * ln2(vec2f(ac * 3.0, l.z)), ac * 3.2 + step(0.0, l.y) * 7.0 + l.z);
+      let h = h22(floor(g) + vec2f(l.z * 3.1, 0.0)); let d = fract(g) - 0.5 - (h - 0.5) * 0.4;
+      let band = smoothstep(0.35, 0.6, ln2(vec2f(al * 6.0, l.z * 2.0)));
+      let fleck = (1.0 - smoothstep(0.18, 0.3, length(d * vec2f(1.0, 1.6)))) * step(0.3, h.x) * band;
+      let dA = max(abs(dX.x), abs(dY.x));
+      col = mix(c, c * 1.35 + vec3f(0.07, 0.08, 0.06), fleck * (1.0 - smoothstep(0.02, 0.05, dA)) * fine * 0.8);
+      let tooth = smoothstep(0.84, 0.93, ac) * step(fract(al * 24.0 + h.y * 0.3), 0.35) * (1.0 - smoothstep(0.012, 0.03, dA));
+      col = mix(col, vec3f(0.62, 0.55, 0.36), tooth * 0.7);
+      col = mix(col, vec3f(0.36, 0.24, 0.14), smoothstep(0.80, 0.97, al) * 0.85);
+    }
+    return mix(c, col, s);
+  }
+  // (a scrub's, a juniper's: the leaves laid on the face of the twigs they are on, as on a crown)
+  let px = max(length(dX), length(dY));
+  let sz = select(0.06, 0.035, spc == 10);
+  let fl = 1.0 - smoothstep(sz * 0.22, sz * 0.5, px);
+  if (fl <= 0.002) { return c; }
+  let ng = abs(normalize(cross(dX, dY) + vec3f(0.0, 1e-6, 0.0)));
+  let pq = select(select(l.xy, l.zy, ng.x > ng.z), l.xz, ng.y > 0.6);
+  var col = c * mix(1.0, broadLeaves(pq, sz), fl);
+  if (spc == 10) {
+    // a berry here and there: one cell in some seven of a coarser grid holds a small round dusty blue one
+    let g = pq / 0.11; let h = h22(floor(g) + 31.0);
+    let bd = length(fract(g) - 0.5 - (h - 0.5) * 0.5);
+    col = mix(col, vec3f(0.20, 0.25, 0.36) * (0.9 + 0.3 * h.y), (1.0 - smoothstep(0.17, 0.24, bd)) * step(0.86, h.x) * fl);
+  }
+  return mix(c, col, s);
 }
 // A palm's frond, a banana's leaf (l: along it 0..1, across it -1..1, the plant's size). A palm's: a row of narrow
 // leaflets each side of the rib, slanting out toward the tip, with dark gaps between (where the eye sees through to
@@ -28202,7 +28278,7 @@ function cutCreatures(text, label, people) {
   } else {
     t = must(t, `@location(8) c5 : vec4f) -> CVOut {`, `@location(8) c5 : vec4f, @location(9) cutA : vec4f, @location(10) cutB : vec4f) -> CVOut {`, label);
     t = must(t, `  let tilt = clamp(c2.x, 0.0, 1.0);`, `  let tilt = 0.0;`, label);
-    const turn = label === "animals" ? `  // knocked over: onto its side (the spine stays over its place); tumbling: about its middle
+    const turn2 = label === "animals" ? `  // knocked over: onto its side (the spine stays over its place); tumbling: about its middle
   let mid = vec3f(0.0, B.w, 0.0);
   let fall = tilt * 1.5708 * select(1.0, -1.0, h5 < 0.5);
   lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
@@ -28212,7 +28288,7 @@ function cutCreatures(text, label, people) {
   lp = mid + rotZ(lp - mid, fall); ln = rotZ(ln, fall);
   lp.y -= (mid.y - 0.07) * (1.0 - cos(fall));
   lp = mid + rotX(rotZ(lp - mid, c2.y), c2.y * 0.5); ln = rotX(rotZ(ln, c2.y), c2.y * 0.5);`;
-    t = must(t, turn, `  o.cutp = lp; o.cut = cutA; o.cut2 = cutB;
+    t = must(t, turn2, `  o.cutp = lp; o.cut = cutA; o.cut2 = cutB;
   o.cutN = toWorld(rotX(rotZ(cutA.xyz, c2.x), c2.y), c0.w); o.cutN2 = toWorld(rotX(rotZ(cutB.xyz, c2.x), c2.y), c0.w);
   // (a half: rolled by the row's 8 and pitched by its 9, radians, about its middle)
   ${label === "animals" ? "let mid = vec3f(0.0, B.w, 0.0);\n  " : ""}lp = mid + rotX(rotZ(lp - mid, c2.x), c2.y); ln = rotX(rotZ(ln, c2.x), c2.y);`, label);
@@ -29169,12 +29245,12 @@ var PeoplePoser = class {
       }
       m.lastTumble = tumble;
     }
-    const turn = m ? m.turn : 0;
+    const turn2 = m ? m.turn : 0;
     const mv = smooth2(0.05, 0.6, spd), run = smooth2(2.3, 3.6, spd);
     let ph = row[r + 5];
     let mvx = mv;
-    if (mv < 0.5 && Math.abs(turn) > 0.6) {
-      mvx = Math.max(mv, 0.35 * smooth2(0.6, 2, Math.abs(turn)));
+    if (mv < 0.5 && Math.abs(turn2) > 0.6) {
+      mvx = Math.max(mv, 0.35 * smooth2(0.6, 2, Math.abs(turn2)));
       ph = t * 7;
     }
     const ctx = { t, seed, live, mv: mvx, run, ph, spd: Math.max(spd, mvx * 0.6), weapon, heat, at, look: row[r + 12], chore: extra, throw: a === 2 && extra === 1, prop: 0, puff: m ? m.puff : 0, spin: m ? m.spin : 0 };
@@ -29184,9 +29260,9 @@ var PeoplePoser = class {
     } else {
       gait(P, ctx);
       P[HY] += -clamp7(ctx.look, -1, 1) * 1 + (1 - mvx) * 0.35 * Math.sin(t * 0.31 + seed * 50) * Math.sin(t * 0.17 + seed * 3);
-      if (Math.abs(turn) > 0.05) {
-        P[HY] += clamp7(turn * 0.22, -0.5, 0.5);
-        P[BEND2] += clamp7(-turn * spd * 0.03, -0.18, 0.18);
+      if (Math.abs(turn2) > 0.05) {
+        P[HY] += clamp7(turn2 * 0.22, -0.5, 0.5);
+        P[BEND2] += clamp7(-turn2 * spd * 0.03, -0.18, 0.18);
       }
       carry(P, ctx);
       if (a === 0 || a === 6) load(P, ctx);
@@ -39160,21 +39236,21 @@ var FolkCut = class {
     if (q.kt < 0) return;
     const e = ease(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
     const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
-    const turn = (x, z, out) => {
+    const turn2 = (x, z, out) => {
       out[0] = c * x + sn * z;
       out[1] = -sn * x + c * z;
     };
     const t = this._t2 || (this._t2 = new Float64Array(2));
-    turn(q.px + mx - ax, q.pz + mz - az, t);
+    turn2(q.px + mx - ax, q.pz + mz - az, t);
     q.px = ax + t[0];
     q.pz = az + t[1];
-    turn(q.ax, q.az, t);
+    turn2(q.ax, q.az, t);
     q.ax = t[0];
     q.az = t[1];
-    turn(q.dx, q.dz, t);
+    turn2(q.dx, q.dz, t);
     q.dx = t[0];
     q.dz = t[1];
-    turn(q.sx, q.sz, t);
+    turn2(q.sx, q.sz, t);
     q.sx = t[0];
     q.sz = t[1];
     setAxis(this._M2, 0, 1, 0, th);
@@ -44359,7 +44435,7 @@ var around = {
   top: 1400
 };
 var lifted = { gravity: 1, up: 0 };
-var EDGE = 150;
+var EDGE2 = 150;
 var SKY2 = 1400;
 var pilot = null;
 var flown = false;
@@ -44374,8 +44450,8 @@ function turnWeather(dt) {
   const t = W.clock;
   const ph = (t - 200) % 300, sq = t < 200 ? 0 : ph < 8 ? ph / 8 : ph < 33 ? 1 : ph < 48 ? 1 - (ph - 33) / 15 : 0;
   const f = 1 + 0.15 * Math.sin(t / 47 + 1.1) + 0.08 * Math.sin(t / 17.3 + 4) + 0.25 * sq;
-  const turn = 0.2 * Math.sin(t / 83 + 0.4) + 0.06 * Math.sin(t / 29) + 0.25 * sq;
-  const b = world.windBase || world.wind, c = Math.cos(turn), s = Math.sin(turn);
+  const turn2 = 0.2 * Math.sin(t / 83 + 0.4) + 0.06 * Math.sin(t / 29) + 0.25 * sq;
+  const b = world.windBase || world.wind, c = Math.cos(turn2), s = Math.sin(turn2);
   world.wind[0] = (b[0] * c - b[1] * s) * f;
   world.wind[1] = (b[0] * s + b[1] * c) * f;
   world.gust = W.gust * (1 + 0.6 * sq);
@@ -45074,7 +45150,7 @@ function frame(t, interval) {
   const tWin = performance.now();
   if (stream) followWindow();
   pageW[0] = performance.now() - tWin;
-  const edge = player.stormWall(dt, map.size, EDGE, stream ? [-stream.x0, -stream.z0, WORLD - stream.x0, WORLD - stream.z0] : null);
+  const edge = player.stormWall(dt, map.size, EDGE2, stream ? [-stream.x0, -stream.z0, WORLD - stream.x0, WORLD - stream.z0] : null);
   if (stream && !map.inside(player.x, player.z, 160)) {
     player.x = Math.max(160, Math.min(map.size - 160, player.x));
     player.z = Math.max(160, Math.min(map.size - 160, player.z));
