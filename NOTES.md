@@ -4227,3 +4227,24 @@ The owner: "the whirl looks horrible especially when alot of stuff is happening 
   live long enough to climb it.
 - Checked: naga validates every sim module and the column; all unit tests pass. Not checked here: no browser or
   graphics chip, so not seen.
+## Trees up close: leaves, needles, fronds and bark, round 2 (2026-12-10)
+
+Near enough to see them (a crown within about 140 m, a palm's or banana's within 70 m, a trunk within 55 m), every tree
+is drawn leaf by leaf and its trunk with its bark, in the fragment stage (src/gpu/plants.js leafC, broadLeaves, frondC,
+barkC). Each pattern is drawn only where its detail is more than about two pixels across and fades into the shade it
+averages to, so nothing shimmers as the eye draws back.
+
+- Crowns: the jungle's canopy and emergent trees, the tree fern and the thorn tree show single overlapping leaves (each
+  pointed at both ends, turned its own way, a side folded to the light, a pale midrib, dark gaps between), laid on the
+  face of the crown they sit on; pines show fine needle streaks running out along the boughs in tufts; palms show their
+  fronds as rows of slanting leaflets each side of a pale rib with gaps and ragged ends; bananas a broad blade with
+  slanting veins, a pale midrib and tears. Under the leaves stays the older two-scale cluster pattern.
+- The crown patterns are laid in the mesh's own metres (size included), not the world's, so they sway with the crown;
+  until now they were laid in the world's metres and slid over a crown moving in the wind.
+- Bark: palms ringed where old fronds fell, with fibres; pines deeply furrowed into long plates, orange higher up; thorn
+  trees fissured close; the canopy tree smooth grey with lichen and moss low down; the emergent pale and streaked; a tree
+  fern's stem a lattice of old frond scars; a banana's stem green sheaths with dry brown patches. The pattern repeats a
+  whole number of times round the trunk, and the noise closes on itself where the angle wraps, so there is no seam.
+- Trunks now vary tree to tree in shade and warmth, as crowns did in round 1.
+- Cost: none past 140 m (the work is skipped); near, a crown pixel does four leaf tests (no sines past the hash), a
+  trunk pixel two or three noises. Not measured on a phone.
