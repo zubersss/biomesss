@@ -4304,3 +4304,28 @@ specially the physics".
   (the simulation's stages) give no saving that can be shown without the phone's own stopwatch (see round 1).
 - Checked: naga on all 31 simulation modules and both particle shaders; every tools/tests/*.test.mjs; city-life;
   folk-cost 0.114 / 0.142 ms. Not seen on a screen: there is no browser or GPU here.
+
+## Trees from afar: one lit shape a tree, round 3 (2026-12-10)
+
+Until now a tree a few pixels tall was shrunk away between 5 and 2.5 pixels (its height on the screen) and let go,
+the ground's painting taking the wood over; flying high, near the clouds (1400 m over the sea at most), pines, palms and
+thorn trees, 7 m tall, were already half their size or gone, and the far mesh each kept until then cost 24 (pine) to 112
+(palm) vertices, each running the whole plant vertex shader.
+
+- Now each tree hands its mesh over to TREE_FAR (src/gpu/plants.js) at a height of its own between 5.5 and 8.5 pixels
+  (FAR_PX; so a wood does not change all at once), and is drawn as one lit shape on a card facing the eye: the crown's
+  outline as the eye sees it (a ball flattened or drawn out as the kind's crown is, from the side or from above; a
+  pine's a cone with its tip), lit per pixel as PLANTS lights a crown from a way off (the sunward side bright, the side
+  away and the underside darker: the same sums as crownForm), and its trunk below where it is a good part of a pixel
+  wide. Its size, lean, height and width, and colour (treeAlbedo, now shared with PLANTS) are the mesh's own. It is let
+  go at 1.4 pixels (shrinking a little over its last pixel), so from the highest a flyer goes the trees still stand one by
+  one over the painted wood.
+- The trees' shadows (TREE_SHADOWS) are drawn for them too, down to the same 1.4 pixels; the far groves' cards inside the
+  window come in where the far trees are let go (1.2 to 2.4 pixels for a 7 m tree), no longer at 3 to 6.
+- Cost: 6 vertices a tree where its far mesh had 24 to 112. The governor's let-go scale (F.fine.w) scales both hand-overs
+  as it did the old one. Chunks are let go on the CPU at the far shapes' reach, and drawn as shapes only where some tree in
+  them can be under 8.5 pixels (each chunk's smallest tree is now kept as its biggest was). Not measured on a phone.
+- A cut tree's pieces (PLANTS_CUT) keep the old shrinking let-go: they have no far shape. ?treefar=0 turns the far shapes
+  off and brings the old let-go back, to compare.
+- Not seen on a screen here: the outlines were checked on the CPU with a copy of the card's sums (a palm, a pine and a
+  canopy tree, from the side and from above), and the shaders with naga.
