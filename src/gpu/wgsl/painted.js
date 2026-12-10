@@ -6,6 +6,7 @@ import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
+const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
 //   - the lie of the land comes from the heights around each vertex (smooth shading, crisp crests)
@@ -1223,6 +1224,13 @@ fn grassPatch(p : vec2f) -> vec3f {
     direct = mix(direct, (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * lit * 0.8, canopy);
     skyShare = mix(1.0, 0.45, canopy);
   }
+  // the hot spot: with the sun at the eye's back, every blade, leaf, clod and grain hides its own shadow behind itself,
+  // and the land round the point straight away from the sun (round the eye's own shadow) stands brighter, a few degrees
+  // across with a wide soft skirt (the opposition effect: strongest on grass, leaves and sand, weak on snow, none on
+  // glass, ice or a wet sheen). Only on what the sun lights.
+  let opp = max(dot(view, sunDir), 0.0);
+  let opp2 = opp * opp; let opp6 = opp2 * opp2 * opp2; let opp48 = pow(opp, 48.0);
+  direct *= 1.0 + (opp48 * 0.30 + opp6 * 0.07) * clamp(1.0 - 0.75 * snow - glass - ice - 0.6 * wet, 0.0, 1.0) * ${HOT_K};
   // open sky above, and warm light thrown back by sunlit ground around (strongest on sides and in hollows)
   let open = clamp(1.0 + hollow * 0.045, 0.55, 1.12);
   // (under a storm's gloom the sky's light too is the storm's: its dark grey-blue underside, not the open sky; and the
