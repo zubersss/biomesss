@@ -13832,7 +13832,7 @@ fn particleLook(kind : i32, life : f32) -> Look {
     case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
     case 12 { return Look(vec2f(0.035), 1.6, 0.008); }
     case 13 { return Look(vec2f(0.11), 2.0, 0.02); }
-    case 14 { return Look(vec2f(0.13), 1.6, 0.03); }
+    case 14 { return Look(vec2f(0.016), 1.1, 0.006); }       // (a splash's droplet, from build 1058: a geyser's drop until then, never born)
     case 15 { return Look(vec2f(0.022, 0.20), 1.4, 0.03); }
     default { return Look(vec2f(clamp(4.0 - life * 0.5, 0.8, 4.0)), 1.6, 0.10); }       // (3.4 - 0.7 life until round 2, for lives of 2..4 s)
   }
@@ -14002,8 +14002,13 @@ fn fieldAt(q : vec2f) -> f32 {
 
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
+    // (from build 1058 half the dead look on a frame, a whole group of 64 together, and each that looks has twice the
+    // chance: r3 below is half its draw. As many are born a second as before (one waits a frame longer at most where
+    // everything is born at once, as in a downpour), and the looks, a dozen texture reads and the powers' loops
+    // apiece, cost half. A group of 64 runs as one on the GPU: lanes that skipped one by one would save nothing.)
+    if ((((i >> 6u) + u32(U.b.w)) & 1u) != 0u) { return; }
     seed = pcg(seed); let r1 = f32(seed) / 4294967296.0; seed = pcg(seed); let r2 = f32(seed) / 4294967296.0;
-    seed = pcg(seed); let r3 = f32(seed) / 4294967296.0; seed = pcg(seed); let r4 = f32(seed) / 4294967296.0;
+    seed = pcg(seed); let r3 = f32(seed) / 4294967296.0 * 0.5; seed = pcg(seed); let r4 = f32(seed) / 4294967296.0;
     seed = pcg(seed); let r5 = f32(seed) / 4294967296.0; seed = pcg(seed); let r6 = f32(seed) / 4294967296.0;
     let nearby = r6 < 0.35;                                   // some look close to the eye, the rest further ahead
     var centre = cam.xz + U.camDir.xz * 26.0; var radius = 64.0;
@@ -14165,7 +14170,8 @@ fn fieldAt(q : vec2f) -> f32 {
           if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
         }
         w[12] = (sparks + motes + glints) * few;
-        if (i >= 20000u) { w[15] = blades * few; }
+        // (added to the gather's own blades above: until build 1058 this line came after them and wrote over them)
+        if (i >= 20000u) { w[15] += blades * few; }
         // ... and the looks a whirl called for are born thickly, along two arms that wind in to its foot and turn with
         // it: dust off dry ground, powder off snow, leaves from under trees, blades off the grass, water off water
         // (a waterspout), flames off a fire (a fire whirl). The stronger it turns, the more it lifts; when much else
@@ -14182,7 +14188,8 @@ fn fieldAt(q : vec2f) -> f32 {
         }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
         // flames are small plain particles, and there are many of them
-        w[8] = (s.w * 0.4 + flamy * 0.3) * few;
+        // (added to a fire whirl's own flames above: build 1054 wrote over them here)
+        w[8] += (s.w * 0.4 + flamy * 0.3) * few;
         // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
         // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
         // field in a storm cannot use up every particle there is.
@@ -14381,7 +14388,24 @@ fn fieldAt(q : vec2f) -> f32 {
     if (kind == 3 || kind == 11 || kind == 15) {      // a leaf, a petal or a blade lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
       if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
-    } else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
+    }
+    // A raindrop that lands bursts (from build 1058; until then it simply went out): on water about half of them,
+    // on the ground a third, throw up a splash, a droplet that leaps a hand's breadth or two and falls back
+    // (kind 14), so that rain is seen striking the pond and the land and not just ending above them. Not when time
+    // runs back, when the rain rises to the sky.
+    else if (kind == 4) {
+      seed = pcg(seed ^ 0x9e3779b9u); let rs = f32(seed) / 4294967296.0;
+      seed = pcg(seed); let ra = f32(seed) / 4294967296.0 * 6.2832; seed = pcg(seed); let rv = f32(seed) / 4294967296.0;
+      if (tp.y <= 0.3 && rs < select(0.33, 0.55, sf.y > 0.02)) {
+        pos.y = sf.x + 0.03; life = 0.6; pt.kind = 14.0 + own;
+        v = vec3f(cos(ra) * (0.3 + 0.7 * rv) + v.x * 0.1, 1.2 + 1.7 * rv, sin(ra) * (0.3 + 0.7 * rv) + v.z * 0.1);
+      } else { life = 0.0; }
+    }
+    // a spark of a bolt that comes down hard skips off the ground, slower each time, and dies glowing where it lies
+    // (until build 1058 it slid along it at whatever speed it struck)
+    else if (kind == 12 && own < 0.33 && v.y < -1.0) { pos.y = sf.x + 0.03; v = vec3f(v.x * 0.55, -v.y * 0.4, v.z * 0.55); }
+    else if (kind == 14) { life = 0.0; }               // (a splash falls back and is gone)
+    else if (kind == 7 || kind >= 8 || kind == 5) { pos.y = sf.x + 0.03; v.y = max(v.y, 0.0); }
     else { life = 0.0; }
   }
   if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }
@@ -30974,8 +30998,8 @@ fn paceAt(xz : vec2f) -> f32 {
               if (own > 0.66) { col = vec4f(1.0, 0.55, 2.2, 0.0) * 0.6; } fade = smoothstep(0.0, 0.25, pt.life); }
     // a chunk of rock; a red-hot one glows, darker as it cools
     case 13 { shape = 1.0; if (own < 0.5) { col = vec4f(0.20, 0.18, 0.16, 1.0); } else { lit = 0.0; col = vec4f(mix(vec3f(0.6, 0.08, 0.01), vec3f(2.2, 0.7, 0.12), clamp(pt.life / 3.0, 0.0, 1.0)), 0.0) * 0.7; } }
-    // a drop of a geyser's jet
-    case 14 { col = vec4f(0.62, 0.76, 0.88, 0.7); shape = 3.0; }
+    // a droplet of a raindrop's splash (from build 1058; a geyser's drop until then, which nothing made any more)
+    case 14 { col = vec4f(0.80, 0.86, 0.92, 0.6); shape = 3.0; }
     // a blade of grass the wind has torn loose: the place's grass, green or straw, tumbling
     case 15 { shape = 1.0; col = vec4f(mix(F.grass[0].rgb, F.grass[1].rgb, fract(own * 5.7)) * (0.8 + 0.4 * fract(own * 13.1)), 1.0); }
     default { col = vec4f(0.80, 0.82, 0.86, 0.24); }
@@ -40216,6 +40240,31 @@ var CityLife = class {
 var BM = [0, 0];
 var hyp6 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp33 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
+var WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
+function funnelAir(wh, x, z, hag, o) {
+  o[0] = 0;
+  o[1] = 0;
+  o[2] = 0;
+  o[3] = 0;
+  if (!wh) return o;
+  for (let i = 0; i < 4; i++) {
+    const s = wh[i * 4 + 3];
+    if (!(s > 0)) continue;
+    const rx = x - wh[i * 4], rz = z - wh[i * 4 + 1], d = hyp6(rx, rz), R = wh[i * 4 + 2];
+    const f = 1 - smoothstep(0.5, 1, d / Math.max(R * 1.15, 0.01));
+    if (f <= 0) continue;
+    const t = clamp(hag / clamp(R * 2.6, 16, 260), 0, 1.2), ring = R * 0.33 * (0.5 + 2.1 * t);
+    const nx = rx / Math.max(d, 0.2), nz = rz / Math.max(d, 0.2);
+    const round = s * Math.min(d / Math.max(ring, 0.3), ring / Math.max(d, 0.3)), inout = clamp((ring - d) * 3, -s * 0.7, s * 0.7);
+    const rise = s * 0.42 * (1 - 0.75 * smoothstep(0.7, 1.15, t));
+    o[0] += (-nz * round + nx * inout) * f;
+    o[1] += (nx * round + nz * inout) * f;
+    o[2] += rise * f;
+    o[3] += f;
+  }
+  return o;
+}
+var FW = [0, 0, 0, 0];
 var MAX_CREATURES2 = 256;
 var CREATURE_FLOATS2 = 24;
 var MAX_HOUSES2 = 160;
@@ -40605,6 +40654,7 @@ var Folk = class {
     if (!this.enabled) return;
     const { player: player2, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     this._pw = ctx.powers;
+    this._whirls = ctx.world && ctx.world.whirls || null;
     if (sim.resetGen !== this._resetGen) {
       if (this._resetGen !== -1) this._clearAll(true);
       this._resetGen = sim.resetGen;
@@ -42305,10 +42355,20 @@ var Folk = class {
       return;
     }
     const drag = 0.12 + (K.knock < 12 ? 0.2 : 0);
+    const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW);
+    const inF = wf[3] > 0.02 ? Math.min(wf[3], 1) : 0, light = clamp(WHIRL_HOLD.man / Math.max(K.knock, 1), 0.4, 1.6);
+    const borne = Math.min(WHIRL_HOLD.bear * inF * light, 0.95);
     c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;
     c.vz += ((f.wz - c.vz) * drag + f.pz + f.sz * 20) * dt;
-    c.vy += (-G4 * f.g + f.py) * dt;
+    c.vy += (-G4 * f.g * (1 - borne) + f.py * (1 - inF * WHIRL_HOLD.foot)) * dt;
     c.vy *= Math.exp(-dt * 0.15);
+    if (inF > 0) {
+      const k = inF * light;
+      c.vx += (wf[0] - c.vx) * Math.min(1, WHIRL_HOLD.side * k * dt);
+      c.vz += (wf[1] - c.vz) * Math.min(1, WHIRL_HOLD.side * k * dt);
+      c.vy += (wf[2] - c.vy) * Math.min(1, WHIRL_HOLD.up * k * dt);
+      if (inF > 0.3 && Math.abs(c.spin) < 6) c.spin += 3 * dt * Math.sign(c.spin || 1);
+    }
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
     this._go(c, c.vx * dt, c.vz * dt);
     c.y += c.vy * dt;
