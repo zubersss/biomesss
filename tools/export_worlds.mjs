@@ -14,8 +14,8 @@ const { WORLD, view } = await imp('src/world/region.js');
 const { buildView } = await imp('src/world/build.js');
 
 const BIOMES = ['desert', 'prairie', 'snow', 'jungle'];
-const N = 512;
-const CELL = WORLD / N; // 42 m per cell across 21504 m world
+const N = Number(process.argv[2]) || 1024;
+const CELL = WORLD / N; // 21 m per cell at 1024 across 21504 m world (exact match with farLight coarse world!)
 
 const clamp01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
 const mix3 = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
@@ -108,6 +108,7 @@ hdr.writeUInt32LE(jsonBuf.length, 4);
 const raw = Buffer.concat([hdr, jsonBuf, ...chunks]);
 const gz = zlib.gzipSync(raw, { level: 9 });
 
-const outPath = path.join(ROOT, 'tools/colab/world_inputs.bin.gz');
+const outName = N === 512 ? 'world_inputs.bin.gz' : `world_inputs_${N}.bin.gz`;
+const outPath = path.join(ROOT, 'tools/colab', outName);
 fs.writeFileSync(outPath, gz);
 console.log(`Wrote ${outPath} | raw=${(raw.length / 1e6).toFixed(2)} MB -> gz=${(gz.length / 1e6).toFixed(2)} MB`);
