@@ -118,7 +118,7 @@ export class CloudSeeds {
     // figures of the two-level sky stay as fields, set to nothing: deckShare under any pick, highShare 0.)
     this.heapMax = 0.75; this.least = 0.65; this.fill = 0.1; this.deckShare = [-1, 0]; this.wide = [1.1, 0.1]; this.swing = 0.35;
     this.deckUp = 110; this.deckThick = [60, 60]; this.deckWide = [0.84, 0.2]; this.highShare = 0;
-    this.puffs = 0.45; this.small = [80, 20]; this.big = [110, 60]; this.low = [90, 230]; this.tallK = [0.85, 0.45, 0.3];
+    this.puffs = 0.45; this.small = [80, 22]; this.big = [114, 72]; this.low = [90, 320]; this.tallK = [0.95, 0.62, 0.38];
     // (low, tallK: [60, 130] and [0.55, 0.3, 0.2] until build 903. The owner (2026-12-06): "make the clouds alot
     // denser ... its pale". Heaps as tall as they are wide read as solid bodies from the ground and from the air)
     // (the tests may set the heaps' heights from the page's address to compare two looks: ?cl_low=a,b&cl_tallk=a,b,c)
@@ -273,7 +273,7 @@ export class CloudSeeds {
     }
     // (and no wider than the seed map can draw whole: a column looks for its cloud in its own cell and the eight round it)
     r = Math.min(r, C * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
-    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
+    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.65));
     // (soaked by rain: wider and taller, a heap grown into a tower; stacked by the storm: wide, as tall as the cloud
     // volume holds, and heavy)
     if (wet > 0) { r = Math.max(r, Math.min(r * (1 + SOAK.wide * wet), C * SOAK.most)); h = Math.max(h, Math.min(h * (1 + SOAK.tall * wet), SOAK.top)); }

@@ -47,7 +47,7 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   }
   return new Uint8Array(dst.buffer);
 }
-const PACK_URLS = ['./assets/clouds/cloudpack_v3.bin.gz', './assets/clouds/cloudpack.bin.gz'];
+const PACK_URLS = ['./assets/clouds/cloudpack_v4.bin.gz', './assets/clouds/cloudpack_v3.bin.gz', './assets/clouds/cloudpack.bin.gz'];
 const PACK_MAGIC = 0x4C434D42; // 'BMCL' little-endian
 
 const GEN = /* wgsl */`
@@ -244,7 +244,7 @@ async function loadCloudPack() {
       if (buf.byteLength < 64) continue;
       const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
       const ver = dv.getUint32(4, true);
-      if (dv.getUint32(0, true) !== PACK_MAGIC || (ver !== 1 && ver !== 2 && ver !== 3)) continue;
+      if (dv.getUint32(0, true) !== PACK_MAGIC || (ver !== 1 && ver !== 2 && ver !== 3 && ver !== 4)) continue;
       const flags = dv.getUint32(8, true);
       const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
       const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);

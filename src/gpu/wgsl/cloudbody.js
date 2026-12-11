@@ -420,34 +420,51 @@ fn lumpAt(q : vec3f) -> vec2f {
       let r2 = dot(d2, d2) / (rEff * rEff);
       if (r2 >= 1.15) { continue; }
       let altBit = select(0u, 1u, fract(s1.w * 7.31) > 0.5);
+      let alt4 = u32(floor(fract(s1.w * 11.73) * 4.0)) & 3u;
+      let isV4 = textureDimensions(tAtlas).z >= 200u;
       let aspect = hS / rEff;
-      if (s1.z > 0.55 && s1.x <= 1.25) { continue; }                                    // Keep flat decks lush via tRaw + tShape
-      var arch : u32 = altBit;                                                          // 0,1: Cumulus Humilis (measured y=[0.14..0.55])
+      if (s1.z > 0.55 && s1.x <= 1.25 && !isV4) { continue; }
+      var arch : u32 = altBit;
       var v0 = 0.13; var v1 = 0.56;
-      if (s1.x > 1.25 || hS > 420.0) { arch = 7u; v0 = 0.10; v1 = 0.82; }               // 7: Supercell Anvil (measured y=[0.11..0.81])
-      else if (aspect > 1.15 || hS > 210.0) { arch = 4u + altBit; v0 = 0.12; v1 = 0.86; } // 4,5: Cumulus Congestus (y=[0.13..0.86])
-      else if (hS > 125.0) { arch = 2u + altBit; v0 = 0.12; v1 = 0.74; }                // 2,3: Cumulus Mediocris (y=[0.13..0.73])
-      // Align storm anvils downwind; rotate fair cumulus freely for endless natural variety
-      let ang = select(s1.w * 6.283185, windAng + (s1.w - 0.5) * 0.45, arch == 7u);
+      if (isV4) {
+        // Cloud v4 16-Archetype A100 Moist-Air Fluid Library (4x4 of 64^3):
+        //   0..3: Cumulus Humilis | 4..7: Cumulus Mediocris | 8..11: Towering Congestus
+        //   12..13: Sculpted Stratocumulus / Lenticular Banks | 14..15: Supercell Anvil Thunderheads
+        if (s1.x > 1.25 || hS > 420.0) { arch = 14u + (alt4 & 1u); v0 = 0.08; v1 = 0.88; }
+        else if (s1.z > 0.55) { arch = 12u + (alt4 & 1u); v0 = 0.10; v1 = 0.68; }
+        else if (aspect > 1.12 || hS > 225.0) { arch = 8u + alt4; v0 = 0.08; v1 = 0.90; }
+        else if (hS > 135.0) { arch = 4u + alt4; v0 = 0.09; v1 = 0.82; }
+        else { arch = alt4; v0 = 0.10; v1 = 0.66; }
+      } else {
+        if (s1.x > 1.25 || hS > 420.0) { arch = 7u; v0 = 0.10; v1 = 0.82; }
+        else if (aspect > 1.15 || hS > 210.0) { arch = 4u + altBit; v0 = 0.12; v1 = 0.86; }
+        else if (hS > 125.0) { arch = 2u + altBit; v0 = 0.12; v1 = 0.74; }
+      }
+      let isAnvil = select(arch == 7u, arch >= 14u, isV4);
+      // Align storm anvils & wind banks downwind; rotate fair cumulus freely for endless natural variety
+      let ang = select(s1.w * 6.283185, windAng + (s1.w - 0.5) * 0.45, isAnvil || (isV4 && arch >= 12u));
       let ca = cos(ang); let sa = sin(ang);
       let qLoc = d2 / (rEff * 0.96);
-      let flipX = select(1.0, -1.0, arch != 7u && fract(s1.w * 13.73) > 0.5);
+      let flipX = select(1.0, -1.0, !isAnvil && fract(s1.w * 13.73) > 0.5);
       let rx = (qLoc.x * ca + qLoc.y * sa) * flipX;
       let rz = -qLoc.x * sa + qLoc.y * ca;
       if (max(abs(rx), abs(rz)) >= 0.96) { continue; }
       let hnS = (y - baseS) / hS;
+      let zRows = select(2.0, 4.0, isV4);
       let uA = (f32(arch & 3u) + clamp(rx * 0.5 + 0.5, 0.025, 0.975)) * 0.25;
       let vA = clamp(mix(v0, v1, hnS), 0.015, 0.985);
-      let wA = (f32(arch >> 2u) + clamp(rz * 0.5 + 0.5, 0.025, 0.975)) * 0.50;
+      let wA = (f32(arch >> 2u) + clamp(rz * 0.5 + 0.5, 0.025, 0.975)) / zRows;
       let hv = textureSampleLevel(tAtlas, sLin, vec3f(uA, vA, wA), 0.0);
       let vCap = smoothstep(-0.08, 0.06, hnS) * (1.0 - smoothstep(0.94, 1.12, hnS));
-      let hd = smoothstep(0.04, 0.58, hv.r) * 1.18 * s1.x * vCap;
+      let hd = smoothstep(0.04, 0.54, hv.r) * 1.24 * s1.x * vCap;
       if (hd > heroT) { heroT = hd; hCoreAcc = hv.a; }
     }
     let heroFade = 1.0 - smoothstep(2050.0, 2700.0, offMid);
-    // Grounded flat condensation base (tRaw) + real 3D moist-air convective crowns, overhanging billows & downwind anvils (heroT)!
-    let crownK = smoothstep(0.24, 0.65, hn) * (1.0 - 0.75 * m.w);
-    let heroMerged = max(tRaw * mix(1.0, 0.70, crownK), heroT);
+    // Let A100 3D fluid sculptures genuinely OWN the cloud silhouette (grounded flat base + overhanging convective
+    // turrets & carved bays instead of burying them inside the generic analytic egg tRaw)!
+    let floorAnchor = (1.0 - smoothstep(0.06, 0.26, hn)) * 0.72;
+    let crownK = smoothstep(0.22, 0.62, hn) * (1.0 - 0.75 * m.w);
+    let heroMerged = select(max(tRaw * floorAnchor, heroT), max(tRaw * mix(1.0, 0.65, crownK), heroT), m.w > 0.55);
     tBase = mix(tRaw, heroMerged, heroFade);
     heroCore = mix(0.5, max(hCoreAcc, 0.35 * smoothstep(0.2, 0.8, tRaw)), heroFade);
   }

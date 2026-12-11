@@ -372,7 +372,7 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
   // Dense cloud cores (>= 55% opaque) seal fully to 100% opaque even while flying/turning so houses, trees & roads
   // below never ghost through solid clouds, while soft outer rims (< 50%) stay smooth and anti-aliased.
-  let solidCore = smoothstep(0.50, 0.84, A);
+  let solidCore = smoothstep(0.44, 0.78, A);
   let A2 = max(mix(A, smoothstep(0.0, 0.72, A), k), solidCore);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
 }
