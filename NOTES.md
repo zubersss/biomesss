@@ -4466,3 +4466,34 @@ sharpness, 0.75 MP, all the time and the simulation in turns of 4 on 98 % of fra
 - Test: `tools/tests/unroll.test.mjs` (each copy is the loop's body with its counter fixed; nothing outside the loops
   changes; what the writer cannot be sure of is refused) and `tools/tests/shader-forms.test.mjs` (against a mock
   GPU: the forms take turns, each time goes to the form that ran, the faster is kept, a 5 % gain is not taken).
+
+## The ground near and from the air: dried mud, rock, the lie of the land, bounce light (2026-12-11, build 1080, after the owner's pictures of build 1076)
+The owner's pictures: cracked ground that looked "horrible", and from high up one flat red-brown plain. All in
+`src/gpu/wgsl/painted.js`, no new textures (the ground shader is at the phone's 24 sampled textures) and no new passes.
+- **Why it looked bad:** the playa's cracks were the contour lines of the tiling noise at 1.9 m and 7.3 m, and level
+  rock's joints the same at 6 m: an even lattice of worms that read as paving or cloth, everywhere alike. The start
+  area is a shelf of level rock (paint r), so its "cracked earth" was the rock lattice. And from the air most of what
+  shows is outside the window or in its outer band (wkM = 1), where the only variation was weak.
+- **`crazed()`:** a small Voronoi over 3x3 cells hashed with `crownHash`, in world-anchored cells (`wuv` plus the
+  window's cell offset, so nothing slides when the window moves): distance to the nearest border in cells, a value
+  per plate, the direction across the border. Width of a line eased by the pixel's size, so thin cracks fade to
+  their share of the pixel, not a pixel-wide line.
+- **Playa (paint b):** plates 0.55 m (px < 0.1, curled pale rims), slabs 3.1 m (px < 0.7), great polygons 23 m with
+  low ridges that show from the air (px < 7). Salt (pale) and damp (dark, hardly cracked) patches from the noise. The
+  plates and polygons only where the mud is deep (P.b over 0.3 to 0.6): two of the three searches are most of the cost.
+  Cracks darken the sky's and the land's light in them (`cav`) and tilt the normal at the rims.
+- **Rock:** joints from `crazed` in 4.4 x 2.6 m cells, only in stretches, faint; each block its own shade. Level rock
+  also takes desert varnish (dark, where `pave`) and skims of blown sand, both ragged at every size.
+- **Desert pavement:** level, bare, hard ground darkened to gravel in patches tens to hundreds of metres across
+  (`pave`, from m1 plus the three near noises), inside the window too.
+- **The lie of the land:** m1 (the 2600 m tile) is now read everywhere, not only where wkM > 0. A broad tone (mT) and
+  warm/cool (mH) patchwork over all bare ground, and relief normals from nFar, m1 and nMid on bare ground, so that from
+  600 to 2000 m up the land has light and shade at every size.
+- **Light:** the bounce from the ground takes the ground's own colour (normalised, so dark ground does not darken it
+  to nothing), cracks and joints shade (`cav`), damp-free mud and salt take a little of the sand's sheen.
+- **Cost, lavapipe, picture pass, old/new, two runs each (noise about 10 %):** start-near 82-96/87-98,
+  start-150 95-100/95-97, start-600 110-114/110-112, rock-near 89-95/92, rock-60 101-104/108, playa-near 94-100/96-101,
+  playa-40 91-111/97-119, playa-250 95-105/100-111. Same within the noise away from the playa; on the playa up to
+  about 7 % of the picture pass here, where lavapipe overstates arithmetic. On the owner's phone the picture pass was
+  2.6 ms of 24.6, so at most a few tenths of a millisecond, and only over a playa. Not timed on the phone.
+- Checks: naga and Dawn (Chrome's compiler) pass; pictures from the rig (Dawn + lavapipe), not seen on a phone.
