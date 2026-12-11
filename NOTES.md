@@ -4406,3 +4406,16 @@ ground it blew over. particles.js now uses 0.38 too. A storm's gloom (0.18) is a
   stands up to 30 % brighter, a 7 % skirt round it) now lights the plants drawn one by one, the trees from afar
   (TREE_FAR) and the far groves too, on their sunlit share (hotSpot, plants.js HOT_WGSL; the same sums). Until now,
   near the eye's shadow, tufts and crowns stood darker than the ground between them. ?hot=0 turns both off.
+
+## Clouds from far up and from below, round 2 of 3: a crown brighter than its foot, crisper heaps far off (2026-12-11, build 1070)
+- Pictured on the software GPU rig (see round 1). A new view, high1000 (views-clouds.js): flying at 1 km, looking
+  down with the sun at the eye's back, then into it, and the sun's height in the output (sunElev: 23 degrees on the
+  prairie's start). With the sun behind, every heap was one even white sheet in a soft fringe: a fog patch on the land.
+- How high in its heap the light falls, and how deep in a hollow (clouds.js, after the slope's turn from round 1): the
+  seed map's base and thickness at the ray's weighted place give its height in the heap (0 at the base, 1 at 0.85 of
+  the thickness, cl_aotop), and the fine noise there how deep in a hollow (low where the carve bites). The sky's light
+  there goes down to 0.55 at the foot (cl_aolo) and 0.75 in a hollow (cl_cavlo), the sun's by 0.7 of that (cl_aod);
+  not on a face turned down (the belly has its own grey, kM), half as much past 2 km (cl_aofar). One more read of the
+  seed map a march pixel. From the ground the big heaps stand on a grey foot under a white crown.
+- Outlines far off: the outline's softness by the distance stops at 0.08 (from 256 m), not 0.16 (from 512 m;
+  cl_softmax). Flying at 1 to 2 km every heap is that far off, and each stood in a fuzzy fringe.

@@ -752,7 +752,9 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // (at most 0.16 from 512 m on; 0.22 until build 981, reached at 704 m: past it outlines spread over 9 to 25 picture
     // points at 800 m, a fuzzy fringe round every far heap (the investigator "clouds", round 2). Nearer, as it was: a
     // sharper near outline, tried on the rig, opened brown holes along a heap's base seen from 50 m.)
-    let wd = clamp(t / 3200.0, 0.0, ${knob('softmax', 0.16)}) + ${knob('soft', 0.06)} * cs;
+    // (at most 0.08 from 256 m on since clouds round 2: flying at 1 to 2 km every heap is that far off, and at 0.16 each
+    // stood in a soft fringe, a fog patch on the land more than a cloud (the rig's high1000); the near outline as was)
+    let wd = clamp(t / 3200.0, 0.0, ${knob('softmax', 0.08)}) + ${knob('soft', 0.06)} * cs;
     // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
     d = smoothstep(${EDGE0} - wd, ${EDGE1} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
@@ -1195,8 +1197,18 @@ const MAXD = 46000.0;
     let sunFac = mix(${knob('relsh', 0.42)}, ${knob('rellit', 1.22)}, smoothstep(-0.5, 0.75, ndl));
     let skyFac = 1.0 + ${knob('relsky', 0.22)} * N.y;
     // (none for an eye inside a cloud: what it sees is the mist round it)
+    // (clouds round 2: how high in its heap the place stands, from the seed map's base and thickness there, and how deep
+    // in a hollow between the lumps (the fine noise low, where the carve bites): the flanks low down and the hollows
+    // are shut in by the heap's own crown and lumps, the sky's light on them 0.55 and 0.75 of the crown's, the sun's
+    // seven tenths of that cut. Without it, from 1 km with the sun at the eye's back, every heap was one even white
+    // sheet, its crown no brighter than its foot (the rig's high1000); from the ground the big heaps now stand on a
+    // grey foot. Not for a face turned down, a belly, which has its own grey (kM); half as much past 2 km.)
+    let ms = textureSampleLevel(tM, sRep, (pR.xz + R.vol2.xy) / SPM, 0.0);
+    let hf = clamp((pR.y - (R.vol2.z + ms.y)) / max(ms.z, 20.0), 0.0, 1.0);
+    let aoW = smoothstep(-0.45, 0.15, N.y) * (1.0 - smoothstep(2000.0, 3000.0, tR) * ${knob('aofar', 0.5)});
+    let ao = 1.0 - aoW * (1.0 - mix(${knob('aolo', 0.55)}, 1.0, smoothstep(0.0, ${knob('aotop', 0.85)}, hf)) * mix(${knob('cavlo', 0.75)}, 1.0, smoothstep(0.25, 0.75, n0)));
     let k = 1.0 - eyeIn;
-    r.C += k * (relDir * (sunFac - 1.0) + relAmb * (skyFac - 1.0));
+    r.C += k * ((relDir * sunFac * mix(1.0, ao, ${knob('aod', 0.7)}) + relAmb * skyFac * ao) - relDir - relAmb);
   }
   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }

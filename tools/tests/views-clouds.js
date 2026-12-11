@@ -1,6 +1,6 @@
 // Pictures of the sky and the clouds, from the ground and from the air, and with the powers that act on them.
 // node tools/phys.cjs tools/tests/views-clouds.js --url "?place=prairie&nogov&views=horizon,sunward" --out shots/clouds.png --w 1204 --h 540
-// views: horizon (the start, looking out), sunward (toward the sun), up (looking up), high500, high2000 (flying),
+// views: horizon (the start, looking out), sunward (toward the sun), up (looking up), high500, high1000, high2000 (flying),
 // storm (the storm power held at 50 m, then let go: it lives on), fire (a grass fire and its smoke), hole (the black
 // hole), whirl (a whirl of wind held), lift (gravity lifting a lake's air), sunset (the sun low; ?sun=elevation in
 // degrees), stormflick (five pictures a few frames apart under a storm, for its sparkle)
@@ -45,6 +45,8 @@ const views = {
   async sunward() { await stand(sx, sz, sunYaw + 0.35, -0.08); await still('sunward'); },
   async up() { await stand(sx, sz, yaw0 + 1.2, -0.75); await still('up'); },
   async high500() { await fly(sx, sz, 500, yaw0, 0.12); await still('high500'); await fly(sx, sz, 500, sunYaw + 0.4, 0.2); await still('high500-sun'); },
+  // (from 1 km, looking down with the sun at the eye's back and then into it: the heaps' sunlit and shaded sides)
+  async high1000() { out.sunElev = +(Math.asin(sd[1]) * 180 / Math.PI).toFixed(1); await fly(sx, sz, 1000, sunYaw + Math.PI, 0.55); await still('high1000'); await fly(sx, sz, 1000, sunYaw, 0.45); await still('high1000-sun'); },
   async high2000() { await fly(sx, sz, 2000, yaw0, 0.25); await still('high2000'); await fly(sx, sz, 2000, yaw0, 0.9); await still('high2000-down'); },
   // the storm held over a spot a little way off, seen from the ground
   // (then, let go and living on by itself, seen from 1.5 km off, and from under it looking up)
