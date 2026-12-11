@@ -16654,9 +16654,11 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // ones; the column's own depth from its top would make its lower half black, which no heap seen from the side is)
   let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
   heavyK = heavy;
+  // (its light turned by its slope as the band's is, see relief() after the far sky in fs: clouds round 3)
+  relOn = ${knob("relfar", 1)};
   // (its lower part deep toward the sun too, as near (HSUN); until build 1016 only from above)
   shade(r, p, t, ds, d * R.vol.w * k, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
-  heavyK = 0.0;
+  heavyK = 0.0; relOn = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -16840,6 +16842,82 @@ fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd
       }
     }
 }
+fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
+  if (relW <= 1e-4) { return; }
+  let tR = relT / relW;
+  let pR = ro + rd * tR;
+  let kF = boxFar(pR.xz);
+  var gb = vec3f(0.0);
+  if (kF < 1.0) {
+    let ev = ${knob("relev", 64)}; let ey = ${knob("reley", 40)};
+    gb = vec3f(volAt(pR + vec3f(ev, 0.0, 0.0)).r - volAt(pR - vec3f(ev, 0.0, 0.0)).r,
+               (volAt(pR + vec3f(0.0, ey, 0.0)).r - volAt(pR - vec3f(0.0, ey, 0.0)).r) * (ev / ey),
+               volAt(pR + vec3f(0.0, 0.0, ev)).r - volAt(pR - vec3f(0.0, 0.0, ev)).r);
+  }
+  let gl = length(gb);
+  // (where the body gives no slope, deep in a wide heap or on a broad flat top: facing up)
+  var Nb = normalize(-gb + vec3f(0.0, 0.004, 0.0) * (1.0 - smoothstep(0.002, 0.01, gl)));
+  // (how high in its heap the place stands: the seed map's base and thickness there; see the hollows below)
+  let ms = textureSampleLevel(tM, sRep, (pR.xz + R.vol2.xy) / SPM, 0.0);
+  let hf = clamp((pR.y - (R.vol2.z + ms.y)) / max(ms.z, 20.0), 0.0, 1.0);
+  // (clouds round 3: the far sky's heaps, past the volume, drawn from the seed map's columns (farStep): their slope
+  // from the seed map, a dome on an upright side, facing out from the heap's middle (where its cover falls) low down
+  // and up at its crown. Until now the far sky had no slope: from 1 or 2 km up, past about 3 km every heap was
+  // flat white again, and seen across the land from the ground the far ones were pale flat lumps.)
+  if (kF > 0.0) {
+    let eF = 120.0;
+    let mx = textureSampleLevel(tM, sRep, (pR.xz + vec2f(eF, 0.0) + R.vol2.xy) / SPM, 0.0).x;
+    let mz = textureSampleLevel(tM, sRep, (pR.xz + vec2f(0.0, eF) + R.vol2.xy) / SPM, 0.0).x;
+    let g2 = vec2f(mx - ms.x, mz - ms.x);
+    let hd = -g2 / max(length(g2), 1e-5) * smoothstep(0.004, 0.03, length(g2));
+    let NbF = normalize(vec3f(hd.x, 0.0, hd.y) * sqrt(max(1.0 - hf * hf, 0.0)) + vec3f(0.0, max(hf, 0.15), 0.0));
+    Nb = normalize(mix(Nb, NbF, kF));
+  }
+  let lv = max(log2(max(tR * (*r).pix / 12.0, 1.0)) + 0.7, ${knob("rellv", 2)});
+  let e = 9.0 * exp2(lv);
+  let wq = pR.xz + R.vol.xy;
+  let q0 = vec3f(wq.x, pR.y * 1.2, wq.y) / 384.0;
+  let a0 = textureSampleLevel(tDetail, sRep, q0, lv);
+  let ax = textureSampleLevel(tDetail, sRep, q0 + vec3f(e, 0.0, 0.0) / 384.0, lv);
+  let ay = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, e * 1.2, 0.0) / 384.0, lv);
+  let az = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, 0.0, e) / 384.0, lv);
+  let n0 = a0.r * 0.6 + a0.g * 0.4;
+  let gn = (vec3f(ax.r * 0.6 + ax.g * 0.4, ay.r * 0.6 + ay.g * 0.4, az.r * 0.6 + az.g * 0.4) - vec3f(n0)) / e;
+  // (the lumps' slope along the body's face only: a lump turns the face, it does not turn it inside out; less on a
+  // far body, whose lumps the picture no longer holds)
+  let A = ${knob("relief", 28)} * (1.0 - 0.6 * smoothstep(1500.0, 3000.0, tR));
+  // (clouds round 3: the billows, 60 to 150 m across, from 4 reads of the coarse noise (tShape, 64 cells over BS m),
+  // as coarse as the picture holds. The fine noise's lumps above are 20 to 50 m: from 300 m over a low heap or from
+  // under it, the fine noise's smaller copies they are read from are all but even, so a heap's top was one flat
+  // white sheet and its belly one flat grey (the rig's layer300, up). These turn its top into round billows, each
+  // lit on the sun's side and grey on the far side, and mottle a belly.)
+  let BS = ${knob("relbs", 560)};
+  let lb = max(log2(max(tR * (*r).pix * 64.0 / BS, 1.0)) + 0.5, ${knob("rellb", 1)});
+  let eb = BS / 64.0 * exp2(lb);
+  let qb = vec3f(wq.x, pR.y * 1.3, wq.y) / BS + vec3f(0.29, 0.63, 0.17);
+  let b0 = textureSampleLevel(tShape, sRep, qb, lb).r;
+  let gbig = (vec3f(textureSampleLevel(tShape, sRep, qb + vec3f(eb, 0.0, 0.0) / BS, lb).r,
+                    textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.3, 0.0) / BS, lb).r,
+                    textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
+  let AB = ${knob("relbig", 220)} * (1.0 - 0.5 * smoothstep(2000.0, 3500.0, tR));
+  let N = normalize(Nb - A * (gn - Nb * dot(gn, Nb)) - AB * (gbig - Nb * dot(gbig, Nb)));
+  let ndl = dot(N, F.sunDir.xyz);
+  // (a face turned from the sun keeps 0.28 of the sun's part, 0.42 until round 3: with the billows, a sunlit top
+  // stands at the bright end of the picture's range, where 0.42 of it was still all but white)
+  let sunFac = mix(${knob("relsh", 0.28)}, ${knob("rellit", 1.22)}, smoothstep(-0.5, 0.75, ndl));
+  let skyFac = 1.0 + ${knob("relsky", 0.22)} * N.y;
+  // (none for an eye inside a cloud: what it sees is the mist round it)
+  // (clouds round 2: how high in its heap the place stands, from the seed map's base and thickness there, and how deep
+  // in a hollow between the lumps (the fine noise low, where the carve bites): the flanks low down and the hollows
+  // are shut in by the heap's own crown and lumps, the sky's light on them 0.55 and 0.75 of the crown's, the sun's
+  // seven tenths of that cut. Without it, from 1 km with the sun at the eye's back, every heap was one even white
+  // sheet, its crown no brighter than its foot (the rig's high1000); from the ground the big heaps now stand on a
+  // grey foot. Not for a face turned down, a belly, which has its own grey (kM); half as much past 2 km.)
+  let aoW = smoothstep(-0.45, 0.15, N.y) * (1.0 - smoothstep(2000.0, 3000.0, tR) * ${knob("aofar", 0.5)});
+  let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.55)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.85)}, hf)) * mix(${knob("cavlo", 0.75)}, 1.0, smoothstep(0.25, 0.75, mix(n0, b0, ${knob("cavb", 0.5)}))));
+  let k = 1.0 - eyeIn;
+  (*r).C += k * ((relDir * sunFac * mix(1.0, ao, ${knob("aod", 0.7)}) + relAmb * skyFac * ao) - relDir - relAmb);
+}
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
   let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
@@ -16935,48 +17013,10 @@ const MAXD = 46000.0;
   // cells are 48 m), and the lumps' from 4 reads of the fine noise there, as coarse as the bump's. Every ray that met
   // the band's cloud is turned alike, skin or not: turned only at a skin, the rays that found none beside those that
   // did were a speckle of light dots in a shaded belly (the rig, this round). Not a storm's tower: it has no volume
-  // round it here (relOn).
-  if (relW > 1e-4) {
-    let tR = relT / relW;
-    let pR = ro + rd * tR;
-    let ev = ${knob("relev", 64)}; let ey = ${knob("reley", 40)};
-    let gb = vec3f(volAt(pR + vec3f(ev, 0.0, 0.0)).r - volAt(pR - vec3f(ev, 0.0, 0.0)).r,
-                   (volAt(pR + vec3f(0.0, ey, 0.0)).r - volAt(pR - vec3f(0.0, ey, 0.0)).r) * (ev / ey),
-                   volAt(pR + vec3f(0.0, 0.0, ev)).r - volAt(pR - vec3f(0.0, 0.0, ev)).r);
-    let gl = length(gb);
-    // (where the body gives no slope, deep in a wide heap or on a broad flat top: facing up)
-    let Nb = normalize(-gb + vec3f(0.0, 0.004, 0.0) * (1.0 - smoothstep(0.002, 0.01, gl)));
-    let lv = max(log2(max(tR * r.pix / 12.0, 1.0)) + 0.7, ${knob("rellv", 2)});
-    let e = 9.0 * exp2(lv);
-    let wq = pR.xz + R.vol.xy;
-    let q0 = vec3f(wq.x, pR.y * 1.2, wq.y) / 384.0;
-    let a0 = textureSampleLevel(tDetail, sRep, q0, lv);
-    let ax = textureSampleLevel(tDetail, sRep, q0 + vec3f(e, 0.0, 0.0) / 384.0, lv);
-    let ay = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, e * 1.2, 0.0) / 384.0, lv);
-    let az = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, 0.0, e) / 384.0, lv);
-    let n0 = a0.r * 0.6 + a0.g * 0.4;
-    let gn = (vec3f(ax.r * 0.6 + ax.g * 0.4, ay.r * 0.6 + ay.g * 0.4, az.r * 0.6 + az.g * 0.4) - vec3f(n0)) / e;
-    // (the lumps' slope along the body's face only: a lump turns the face, it does not turn it inside out; less on a
-    // far body, whose lumps the picture no longer holds)
-    let A = ${knob("relief", 28)} * (1.0 - 0.6 * smoothstep(1500.0, 3000.0, tR));
-    let N = normalize(Nb - A * (gn - Nb * dot(gn, Nb)));
-    let ndl = dot(N, F.sunDir.xyz);
-    let sunFac = mix(${knob("relsh", 0.42)}, ${knob("rellit", 1.22)}, smoothstep(-0.5, 0.75, ndl));
-    let skyFac = 1.0 + ${knob("relsky", 0.22)} * N.y;
-    // (none for an eye inside a cloud: what it sees is the mist round it)
-    // (clouds round 2: how high in its heap the place stands, from the seed map's base and thickness there, and how deep
-    // in a hollow between the lumps (the fine noise low, where the carve bites): the flanks low down and the hollows
-    // are shut in by the heap's own crown and lumps, the sky's light on them 0.55 and 0.75 of the crown's, the sun's
-    // seven tenths of that cut. Without it, from 1 km with the sun at the eye's back, every heap was one even white
-    // sheet, its crown no brighter than its foot (the rig's high1000); from the ground the big heaps now stand on a
-    // grey foot. Not for a face turned down, a belly, which has its own grey (kM); half as much past 2 km.)
-    let ms = textureSampleLevel(tM, sRep, (pR.xz + R.vol2.xy) / SPM, 0.0);
-    let hf = clamp((pR.y - (R.vol2.z + ms.y)) / max(ms.z, 20.0), 0.0, 1.0);
-    let aoW = smoothstep(-0.45, 0.15, N.y) * (1.0 - smoothstep(2000.0, 3000.0, tR) * ${knob("aofar", 0.5)});
-    let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.55)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.85)}, hf)) * mix(${knob("cavlo", 0.75)}, 1.0, smoothstep(0.25, 0.75, n0)));
-    let k = 1.0 - eyeIn;
-    r.C += k * ((relDir * sunFac * mix(1.0, ao, ${knob("aod", 0.7)}) + relAmb * skyFac * ao) - relDir - relAmb);
-  }
+  // round it here (relOn). (clouds round 3: done in relief(), once for the near volume here and once for the far sky
+  // after it, each from its own sums, as the near and the far places along a ray are far apart.)
+  relief(&r, ro, rd);
+  relDir = vec3f(0.0); relAmb = vec3f(0.0); relT = 0.0; relW = 0.0;
   if (!murkFirst && r.T > 0.01) { murkStretch(&r, ro, rd, lo, nearEnd, jit); }
   if (!rainFirst && R.band.w > 0.5 && r.T > 0.01) { rainShafts(&r, ro, rd, maxd); }
   // beyond the volume: the far sky from the seed map, 3-6 steps (the knob)
@@ -17000,6 +17040,8 @@ const MAXD = 46000.0;
       }
     }
   }
+  // (the far sky's heaps turned by their slope, as the near ones above)
+  relief(&r, ro, rd);
   cbFlush(&r, 1e9);
   if (r.T > 0.01) { highLayers(&r); }
   let A = 1.0 - r.T;
