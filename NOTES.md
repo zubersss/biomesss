@@ -4400,3 +4400,9 @@ kind the same shade.
 Build 1065 made a fair heap's shade on the land, plants, folk and the figure 0.38 of the light (it was 0.48). Lit
 particles (dust, sand, smoke, spray) took 0.48 still, so a cloud of dust under a cloud stood out brighter than the
 ground it blew over. particles.js now uses 0.38 too. A storm's gloom (0.18) is as it was.
+
+## Plants and trees take the land's hot spot (2026-12-11)
+- The land's hot spot (painted.js, build 1060: with the sun at the eye's back the ground round the eye's own shadow
+  stands up to 30 % brighter, a 7 % skirt round it) now lights the plants drawn one by one, the trees from afar
+  (TREE_FAR) and the far groves too, on their sunlit share (hotSpot, plants.js HOT_WGSL; the same sums). Until now,
+  near the eye's shadow, tufts and crowns stood darker than the ground between them. ?hot=0 turns both off.
