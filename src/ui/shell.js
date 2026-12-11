@@ -82,8 +82,11 @@ export class Shell {
     $('reportCopy').addEventListener('click', () => this._copy());
     $('reportClose').addEventListener('click', () => { show('report', false); this.onMenu && this.onMenu('quit'); });
     const b = window.BUILD || {};
-    $('ver').textContent = `build ${b.build} · ${b.sha}`;
+    this._verBase = `build ${b.build} · ${b.sha}`;
+    $('ver').textContent = this._verBase;
   }
+
+  setVersionTag(tag) { $('ver').textContent = tag ? `${this._verBase} · ${tag}` : this._verBase; }
 
   // available: set of place ids that can be opened now.
   showStart(available) {
