@@ -20501,7 +20501,7 @@ ${FRAME}
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 @group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
 @group(1) @binding(23) var<storage, read> farGI : array<vec2u>;  // Colab AAA 1024^2: .x=(4-bounce GI sqrt RGB, SkyAO), .y=(BentNormal XYZ, Cavity)
-@group(1) @binding(24) var<storage, read> pbrAtlas : array<u32>; // Colab AAA 4x512^2: Photogrammetry PBR (Desert/Prairie/Snow/Jungle: h, nx, nz, ao)
+@group(1) @binding(24) var<storage, read> pbrAtlas : array<vec2u>; // Colab AI 8x(512^2+mips): .x=(Albedo RGB, Roughness), .y=(AI Normal XZ, Height, AO)
 @group(1) @binding(25) var<storage, read> waterPack : array<u32>;// Colab AAA 32x128^2: JONSWAP FFT wave normals (xy), crest foam (z), photon caustics (w)
 ${FIELD_READ}
 ${LOD_WGSL}
@@ -20544,17 +20544,29 @@ fn farGIAt(xz : vec2f) -> FarGI {
   o.cav = b.a;
   return o;
 }
-// Colab AAA Photogrammetry-Grade Physically Simulated Terrain PBR lookup (4 x 512^2 tiled storage buffer, 0 texture slots!)
-fn pbrTileAt(tile : u32, uvIn : vec2f) -> vec4f {
-  let g = fract(uvIn) * 512.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
-  let x0 = u32(i.x & 511); let x1 = (x0 + 1u) & 511u;
-  let y0 = u32(i.y & 511); let y1 = (y0 + 1u) & 511u;
-  let base = tile * 262144u;
-  let c00 = unpack4x8unorm(pbrAtlas[base + (y0 << 9u) + x0]);
-  let c10 = unpack4x8unorm(pbrAtlas[base + (y0 << 9u) + x1]);
-  let c01 = unpack4x8unorm(pbrAtlas[base + (y1 << 9u) + x0]);
-  let c11 = unpack4x8unorm(pbrAtlas[base + (y1 << 9u) + x1]);
-  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+// Colab AI Photorealistic 8-Material Mipmapped Terrain PBR lookup (SDXL + Marigold AI Normals/Roughness/AO, 0 texture slots!)
+struct PbrTap { alb : vec3f, rough : f32, nrm : vec2f, h : f32, ao : f32 }
+fn pbrMipTap(tile : u32, uvIn : vec2f, lodIn : f32) -> PbrTap {
+  let is1k = arrayLength(&pbrAtlas) >= 10000000u;
+  let baseN = select(512u, 1024u, is1k);
+  let tileStride = select(349184u, 1396736u, is1k);
+  let m = u32(clamp(round(lodIn), 0.0, 4.0));
+  var mOff = tile * tileStride;
+  var sz = baseN;
+  if (m >= 1u) { mOff += sz * sz; sz >>= 1u; }
+  if (m >= 2u) { mOff += sz * sz; sz >>= 1u; }
+  if (m >= 3u) { mOff += sz * sz; sz >>= 1u; }
+  if (m >= 4u) { mOff += sz * sz; sz >>= 1u; }
+  let mask = sz - 1u;
+  let g = fract(uvIn) * f32(sz) - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+  let x0 = u32(i.x) & mask; let x1 = (x0 + 1u) & mask;
+  let y0 = u32(i.y) & mask; let y1 = (y0 + 1u) & mask;
+  let row0 = mOff + y0 * sz; let row1 = mOff + y1 * sz;
+  let t00 = pbrAtlas[row0 + x0]; let t10 = pbrAtlas[row0 + x1];
+  let t01 = pbrAtlas[row1 + x0]; let t11 = pbrAtlas[row1 + x1];
+  let a = mix(mix(unpack4x8unorm(t00.x), unpack4x8unorm(t10.x), f.x), mix(unpack4x8unorm(t01.x), unpack4x8unorm(t11.x), f.x), f.y);
+  let b = mix(mix(unpack4x8unorm(t00.y), unpack4x8unorm(t10.y), f.x), mix(unpack4x8unorm(t01.y), unpack4x8unorm(t11.y), f.x), f.y);
+  return PbrTap(a.rgb, a.a, b.xy * 2.0 - 1.0, b.z, b.w);
 }
 // Colab AAA JONSWAP FFT Spectral Water Waves + 134M-Photon Refractive Caustics (32 x 128^2 seamless 8 s loop!)
 fn waterFrameAt(fr : u32, uvIn : vec2f) -> vec4f {
@@ -21602,25 +21614,60 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     c *= 1.0 + clod * nearK;
     n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
   }
-  // ---- Colab AAA Photogrammetry-Grade Physically Simulated Surface PBR (wind ripples, snow sastrugi + crystal facets, volcanic rock, turf clods)
-  var pbrGlint = 0.0;
-  let pbrK = (1.0 - smoothstep(0.035, 0.16, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.75 * canopy) * ${NEAR_K};
-  if (pbrK > 0.005 && arrayLength(&pbrAtlas) >= 262144u) {
-    var pTile = 1u; var pScale = 2.1; var pStrength = 0.34;
+  // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
+  // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Turf & Earth,
+  //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Jungle Floor
+  var pbrGlint = 0.0; var pbrSpec = 0.0;
+  let pbrK = (1.0 - smoothstep(0.65, 2.2, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
+  if (pbrK > 0.005 && arrayLength(&pbrAtlas) >= 2000000u) {
+    var pTile = 3u; var pScale = 2.4; var pNrmW = 0.34; var pAlbW = 0.38;
+    let isDesert = F.crown.w > 2.5;
+    let isJungle = F.crown.w > 1.5 && F.crown.w < 2.5;
     var pCoord = xz + F.world.xy;
-    if (snow > 0.45) { pTile = 2u; pScale = 2.8; pStrength = 0.26; }
-    else if (sandCover > 0.45) {
-      pTile = 0u; pScale = 2.0; pStrength = 0.32 * (1.0 - 0.5 * tread);
-      // Orient GPU-simulated Aeolian sand ripples perpendicular to the local wind!
+    var wallMode = false;
+    if (snow > 0.42) {
+      pTile = 5u; pScale = 3.8; pNrmW = 0.42; pAlbW = 0.65;
+    } else if (mudK > 0.34) {
+      pTile = 2u; pScale = 2.6; pNrmW = 0.56; pAlbW = 0.85;
+    } else if (sandCover > 0.42) {
+      pTile = 0u; pScale = 2.5; pNrmW = 0.54 * (1.0 - 0.55 * tread); pAlbW = 0.80;
+      // Orient AI wind-sculpted sand ripples perpendicular to the local wind!
       pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
-    } else if (rockAmt > 0.38 || slope > 0.52) { pTile = 3u; pScale = 3.0; pStrength = 0.48; }
-    let pb = pbrTileAt(pTile, pCoord / pScale);
-    let pNx = (pb.y * 2.0 - 1.0) * pStrength * pbrK;
-    let pNz = (pb.z * 2.0 - 1.0) * pStrength * pbrK;
+    } else if (rockAmt > 0.34 || slope > 0.48) {
+      pTile = select(select(4u, 6u, isJungle), 1u, isDesert);
+      pScale = 4.4; pNrmW = 0.68; pAlbW = 0.88;
+      wallMode = slope > 0.55;
+    } else if (isJungle) {
+      pTile = 7u; pScale = 4.2; pNrmW = 0.50; pAlbW = 0.78;
+    }
+    // Triplanar cliff projection eliminates vertical UV stretch on steep canyon & mountain walls!
+    let warpAmt = select(0.42, 0.16, pTile == 0u);
+    var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
+    if (wallMode) {
+      let wallX = select(pCoord.x, pCoord.y, abs(n.x) > abs(n.z));
+      pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
+    }
+    let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
+    let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
+    let pb = pbrMipTap(pTile, pUv, lodP);
+    // Exposure-locked photorealistic AI albedo transfer (preserves biome map harmony while injecting real SDXL detail!)
+    let pbrLin = pb.alb * pb.alb;
+    let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+    let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+    let pbrMatch = pbrLin * (cLum * 4.0);
+    let pbrTint = c * clamp(pbrLuma * 4.0, 0.35, 1.95);
+    c = mix(c, mix(pbrTint, pbrMatch, 0.58), pbrK * pAlbW);
+    // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
+    let pNx = pb.nrm.x * pNrmW * pbrK;
+    let pNz = pb.nrm.y * pNrmW * pbrK;
     let pTilt = select(vec2f(pNx, pNz), wd * pNx + vec2f(-wd.y, wd.x) * pNz, pTile == 0u);
     n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));
-    c *= mix(1.0, (0.84 + 0.32 * pb.x) * (0.86 + 0.22 * pb.w), pbrK * 0.78);
-    if (pTile == 2u) { pbrGlint = smoothstep(0.72, 0.96, pb.w) * pbrK; }
+    // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, ripples, and cracks
+    cav *= mix(1.0, 0.48 + 0.62 * pb.ao, pbrK * 0.82);
+    // Marigold AI roughness drives physical specular sheen & crystalline micro-glint
+    let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
+    pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.22, 0.45, pTile == 5u || pTile == 6u);
+    if (pTile == 5u || pTile == 0u) { pbrGlint = smoothstep(0.62, 0.95, smoothSurf * 0.65 + pb.h * 0.35) * pbrK; }
   }
   // ---- light
   let sunDir = F.sunDir.xyz;
@@ -21715,9 +21762,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
-  let glint = max(smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist)), pbrGlint * pow(nh, 18.0) * 1.4);
-  // (and off the playa's smooth crust, salt most of all)
+  let glint = max(smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist)), pbrGlint * pow(nh, 20.0) * 1.6);
+  // (and off the playa's smooth crust, salt most of all; plus Marigold AI roughness micro-specular on wet rock/snow/sand)
   col += sunC * lit * max(max(sandCover * (1.0 - wet), snow), mudK * (0.35 + 0.65 * salt) * (1.0 - wet)) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  if (pbrSpec > 0.005) { col += sunC * lit * pbrSpec * pow(nh, 36.0) * 0.55 * max(nl, 0.0); }
   col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
   // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
   var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
@@ -33154,18 +33202,23 @@ var _cache = /* @__PURE__ */ new Map();
 function aaaDisabled() {
   return typeof location !== "undefined" && new URLSearchParams(location.search).get("aaa") === "0";
 }
+function pbrRequestedSize() {
+  if (typeof location === "undefined") return 512;
+  const v = +(new URLSearchParams(location.search).get("pbr") || 0);
+  return v === 1024 ? 1024 : 512;
+}
 function undeltaRGBA(a) {
   for (let i = 4, n = a.length; i < n; i++) a[i] = a[i] + a[i - 4] & 255;
   return a;
 }
-async function fetchGz(url) {
+async function fetchBin(url, gunzip = true) {
   if (typeof fetch !== "function") return null;
   if (_cache.has(url)) return _cache.get(url);
   try {
     const res = await fetch(url);
     if (!res.ok) return null;
     let buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
+    if (gunzip && buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
       if (typeof DecompressionStream !== "function") return null;
       const ds = new DecompressionStream("gzip");
       buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
@@ -33216,17 +33269,100 @@ function parseWorldPack(buf) {
   }
   return { giN, windN, windLayers, lutN, worldSize, giGain, windMax, upMax, giInterleaved, windRaw, lutRaw };
 }
-function parsePbrPack(buf) {
-  if (!buf || buf.byteLength < 64) return null;
+async function decodeWebpRGBA(bytes, dstN) {
+  const blob2 = new Blob([bytes], { type: "image/webp" });
+  const bmp = await createImageBitmap(blob2, { resizeWidth: dstN, resizeHeight: dstN, resizeQuality: "high" });
+  let canvas2, ctx;
+  if (typeof OffscreenCanvas !== "undefined") {
+    canvas2 = new OffscreenCanvas(dstN, dstN);
+    ctx = canvas2.getContext("2d", { willReadFrequently: true });
+  } else {
+    canvas2 = document.createElement("canvas");
+    canvas2.width = dstN;
+    canvas2.height = dstN;
+    ctx = canvas2.getContext("2d", { willReadFrequently: true });
+  }
+  ctx.drawImage(bmp, 0, 0, dstN, dstN);
+  bmp.close();
+  return ctx.getImageData(0, 0, dstN, dstN).data;
+}
+function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
+  const n0 = baseN * baseN * 4;
+  let curA = new Uint8ClampedArray(n0);
+  let curN = new Uint8ClampedArray(n0);
+  for (let i = 0; i < n0; i += 4) {
+    curA[i] = alb0[i];
+    curA[i + 1] = alb0[i + 1];
+    curA[i + 2] = alb0[i + 2];
+    curA[i + 3] = aux0[i + 1];
+    curN[i] = nrm0[i];
+    curN[i + 1] = nrm0[i + 1];
+    curN[i + 2] = aux0[i];
+    curN[i + 3] = nrm0[i + 2];
+  }
+  let sz = baseN, dst = tileBaseU32;
+  for (let m = 0; m < 5; m++) {
+    const cnt = sz * sz;
+    for (let i = 0; i < cnt; i++) {
+      const o = i << 2;
+      outU32[dst++] = (curA[o] | curA[o + 1] << 8 | curA[o + 2] << 16 | curA[o + 3] << 24) >>> 0;
+      outU32[dst++] = (curN[o] | curN[o + 1] << 8 | curN[o + 2] << 16 | curN[o + 3] << 24) >>> 0;
+    }
+    if (m === 4) break;
+    const hsz = sz >> 1;
+    const nxtA = new Uint8ClampedArray(hsz * hsz * 4);
+    const nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+    for (let y = 0; y < hsz; y++) {
+      const y0 = (y << 1) * sz, y1 = y0 + sz;
+      for (let x = 0; x < hsz; x++) {
+        const x0 = x << 1, x1 = x0 + 1;
+        const i00 = y0 + x0 << 2, i10 = y0 + x1 << 2, i01 = y1 + x0 << 2, i11 = y1 + x1 << 2;
+        const d = y * hsz + x << 2;
+        for (let c = 0; c < 4; c++) {
+          nxtA[d + c] = curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2 >> 2;
+          nxtN[d + c] = curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2 >> 2;
+        }
+      }
+    }
+    curA = nxtA;
+    curN = nxtN;
+    sz = hsz;
+  }
+}
+async function parsePbrPackV2(buf, maxBindBytes) {
+  if (!buf || buf.byteLength < 64 || typeof createImageBitmap !== "function") return null;
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (dv.getUint32(0, true) !== MAGIC_PB || dv.getUint32(4, true) !== 1) return null;
-  const flags = dv.getUint32(8, true);
-  const pbrN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-  const bytes = count * pbrN * pbrN * 4;
-  if (buf.byteLength < 64 + bytes) return null;
-  const data = new Uint8Array(buf.subarray(64, 64 + bytes));
-  if (flags & 1) undeltaRGBA(data);
-  return { pbrN, count, data };
+  if (dv.getUint32(0, true) !== MAGIC_PB || dv.getUint32(4, true) !== 2) return null;
+  const srcN = dv.getUint32(12, true);
+  const count = dv.getUint32(16, true);
+  if (count < 1 || count > 16 || srcN < 64) return null;
+  let dstN = Math.min(pbrRequestedSize(), srcN);
+  const tileTexels = dstN * dstN * 341 / 256;
+  if (dstN === 1024 && count * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 12e7)) dstN = 512;
+  const strideTexels = dstN * dstN * 341 / 256;
+  const dirBytes = count * 12;
+  if (buf.byteLength < 64 + dirBytes) return null;
+  let off = 64 + dirBytes;
+  const jobs = [];
+  for (let t = 0; t < count; t++) {
+    const lenA = dv.getUint32(64 + t * 12, true);
+    const lenB = dv.getUint32(64 + t * 12 + 4, true);
+    const lenC = dv.getUint32(64 + t * 12 + 8, true);
+    if (off + lenA + lenB + lenC > buf.byteLength) return null;
+    const bA = buf.subarray(off, off + lenA);
+    off += lenA;
+    const bB = buf.subarray(off, off + lenB);
+    off += lenB;
+    const bC = buf.subarray(off, off + lenC);
+    off += lenC;
+    jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+  }
+  const decoded = await Promise.all(jobs);
+  const packed = new Uint32Array(count * strideTexels * 2);
+  for (let t = 0; t < count; t++) {
+    buildPbrMipTile(decoded[t][0], decoded[t][1], decoded[t][2], dstN, packed, t * strideTexels * 2);
+  }
+  return { dstN, count, strideTexels, data: packed };
 }
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
@@ -33251,16 +33387,16 @@ async function loadAAAPacks(device, biomeId) {
   const off = aaaDisabled();
   const validBiome = biomeId === "desert" || biomeId === "prairie" || biomeId === "snow" || biomeId === "jungle";
   const [wpBuf, pbBuf, wtBuf] = off ? [null, null, null] : await Promise.all([
-    validBiome ? fetchGz(`./assets/aaa/worldpack_${biomeId}.bin.gz`) : Promise.resolve(null),
-    fetchGz("./assets/aaa/pbrpack_v1.bin.gz"),
-    fetchGz("./assets/aaa/waterpack_v1.bin.gz")
+    validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
+    fetchBin("./assets/aaa/pbrpack_v2.bin", false),
+    fetchBin("./assets/aaa/waterpack_v1.bin.gz", true)
   ]);
   const wp = parseWorldPack(wpBuf);
-  const pb = parsePbrPack(pbBuf);
+  const pb = pbBuf ? await parsePbrPackV2(pbBuf, device.limits?.maxStorageBufferBindingSize) : null;
   const wt = parseWaterPack(wtBuf);
   const giBuf = makeBuf(device, "aaa far GI + bent normals", wp ? wp.giInterleaved : new Uint32Array([4278190080, 2164228224]));
   const windBuf = makeBuf(device, "aaa 3d cfd wind", wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
-  const pbrBuf = makeBuf(device, "aaa terrain pbr", pb ? new Uint32Array(pb.data.buffer, pb.data.byteOffset, pb.data.byteLength >> 2) : new Uint32Array([4286611584]));
+  const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb ? pb.data : new Uint32Array([3229646976, 4286611584]));
   const waterBuf = makeBuf(device, "aaa fft water + caustics", wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([2147516544]));
   const lN = wp ? wp.lutN : 1;
   const lutTex = device.createTexture({
@@ -33293,6 +33429,7 @@ async function loadAAAPacks(device, biomeId) {
     activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
+    pbrN: pb ? pb.dstN : 1,
     worldSize: wp ? wp.worldSize : 21504,
     destroy() {
       giBuf.destroy();
@@ -46409,7 +46546,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
-    const aTag = engine.aaaPacksLoaded ? "part2" : "";
+    const aTag = engine.aaaPacks?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
