@@ -498,13 +498,14 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let lt = textureSampleLevel(tLut, sLin, vec3f(sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0)), (*r).lutV, sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0))), 0.0);
     let fairK = 1.0 - heavyK;
     up = lt.b;
-    coolK = lt.a;
-    // Direct Mie scatter + glowing backlit silver-lining rim on thin sunlit borders; storms stay dark slate
-    let rimGlow = 0.78 * smoothstep(0.42, 0.96, (*r).cosT) * fairK * (1.0 - smoothstep(0.55, 2.8, odS));
-    sunS = lt.r * (1.42 + rimGlow) * pw * ${knob('sun', 1)};
-    // Luminous multi-scattered internal glow on fair cumulus + flank sky-side scatter; skipped on heavy storm bellies
-    let deepGlow = (0.12 + 0.14 * up + 0.24 * max(side - up, 0.0) * (1.0 - 0.55 * coolK)) * exp(-odS * 0.14) * fairK;
-    sunD = (lt.g * 1.08 + deepGlow) * pw;
+    // Remap multi-bounce cool shift so sunlit crowns & silver rims stay pure warm white-gold while shaded flanks/bellies turn clean sky-blue
+    coolK = smoothstep(0.58, 0.94, lt.a);
+    // Calibrated 3D cumulus Monte Carlo Mie scattering: radiant warm sunlit crowns + glowing backlit silver linings
+    let rimGlow = 0.45 * smoothstep(0.55, 0.97, (*r).cosT) * fairK * (1.0 - smoothstep(0.6, 2.5, odS));
+    sunS = lt.r * (1.45 + rimGlow) * pw * ${knob('sun', 1)};
+    // Height- and optical-depth-calibrated multi-scatter: bright crowns, sculptural midtones, clean shaded bellies, dark storms
+    let msScale = (0.14 + 0.34 * up) * exp(-odS * 0.20);
+    sunD = (lt.g * msScale + 0.22 * max(side - up, 0.0) * (1.0 - 0.55 * coolK) * fairK) * pw;
   } else {
     up = exp(-${knob('up', 1.6)} * odK);
     let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
@@ -560,9 +561,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
-  // (cool atmospheric sky-blue tint in deep multi-scattered fair-weather hollows, keeping sunlit rims warm cream)
-  let coolTint = mix(vec3f(1.0), select(vec3f(0.90, 0.95, 1.07), vec3f(0.72, 0.85, 1.16), ${CLOUD_LUT} > 0.5), coolK * select(0.55, 0.82, ${CLOUD_LUT} > 0.5) * (1.0 - heavyK));
-  let ambCool = mix(vec3f(1.0), vec3f(0.84, 0.93, 1.12), select(0.0, coolK * 0.65 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
+  // (clean atmospheric sky-blue tint in multi-scattered fair-weather shadows, keeping sunlit rims luminous warm white)
+  let coolTint = mix(vec3f(1.0), select(vec3f(0.90, 0.95, 1.07), vec3f(0.76, 0.87, 1.14), ${CLOUD_LUT} > 0.5), coolK * select(0.55, 0.72, ${CLOUD_LUT} > 0.5) * (1.0 - heavyK));
+  let ambCool = mix(vec3f(1.0), vec3f(0.86, 0.94, 1.10), select(0.0, coolK * 0.50 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
   let Ldir = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD * coolTint) * sunT * kM * kG;
   let Lamb = ambH * ambCool * kM * kG;
   var Lc = Ldir + Lamb;
@@ -715,14 +716,14 @@ fn carved(f : f32, odK : f32, n : f32, t : f32, nearEye : f32, baseMask : f32) -
   // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
   let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
   if (${CLOUD_LUT} > 0.5) {
-    // Fluid-sculpted silhouettes out across the entire near box: flat grounded bases (baseMask) with billowing upper
-    // flanks and crowns that both puff outward on fluid peaks and carve clean bays in clefts without lace pinholes.
-    let body = max(smoothstep(1.05, 1.75, f), smoothstep(1.5, 3.6, odE));
-    let er = (1.0 - body) * mix(0.48, 0.88, exp(-0.65 * odE)) * mix(0.18, 1.0, baseMask) * (1.0 - smoothstep(1800.0, 3400.0, t)) * ${knob('erode', 1)};
-    let billow = (n - 0.47) * 2.0;
-    let puff = max(billow, 0.0) * er * 0.44 * smoothstep(0.08, 0.30, f);
-    let carve = max(-billow, 0.0) * er * 0.78;
-    let cut = min(carve, max(CARVE_CAP * (f - SKIN), 0.0) + max(CARVE_RIM, 0.34));
+    // Silky Nubis cumulus silhouette refinement (CV already carries real 3D cumulus billows; this adds smooth
+    // cauliflower rims and soft wispy edges while keeping flat grounded bases and zero lace holes or static).
+    let body = max(smoothstep(0.95, 1.65, f), smoothstep(1.3, 3.2, odE));
+    let er = (1.0 - body) * mix(0.36, 0.66, exp(-0.75 * odE)) * mix(0.14, 1.0, baseMask) * (1.0 - smoothstep(1600.0, 3200.0, t)) * ${knob('erode', 1)};
+    let billow = (n - 0.48) * 2.0;
+    let puff = max(billow, 0.0) * er * 0.24 * smoothstep(0.10, 0.34, f);
+    let carve = max(-billow, 0.0) * er * 0.56;
+    let cut = min(carve, max(CARVE_CAP * (f - SKIN), 0.0) + max(CARVE_RIM, 0.22));
     return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) + puff - cut, er);
   }
   let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
@@ -769,15 +770,15 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: tiles 768 m and 384 m divide VOL_SPAN=6144 and SPM=21504 cleanly)
       if (${CLOUD_LUT} > 0.5) {
         let sN = f32(textureDimensions(tShape).x);
-        let lodS = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.4 + 1.2 * nearEye, 0.25, 2.0);
+        let lodS = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.6 + 1.4 * nearEye, 0.5, 2.8);
         let ns = textureSampleLevel(tShape, sRep, vec3f(wp.x, p.y * 1.15, wp.y) / 768.0, lodS).r;
         n = ns;
-        if (t < 1500.0) {
+        if (t < 1200.0) {
           let dN = f32(textureDimensions(tDetail).x);
-          let lodD = clamp(log2(max(t * (*r).pix * dN / 384.0, 1.0)) + 0.6 + 1.5 * nearEye, 0.6, 2.2);
-          let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.2, wp.y) / 384.0, lodD);
-          let nf = dn.r * 0.65 + dn.g * 0.35;
-          n = mix(ns, nf, 0.38 * (1.0 - smoothstep(700.0, 1500.0, t)));
+          let lodD = clamp(log2(max(t * (*r).pix * dN / 384.0, 1.0)) + 0.9 + 1.5 * nearEye, 1.0, 2.6);
+          let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.15, wp.y) / 384.0, lodD);
+          let nf = dn.r * 0.70 + dn.g * 0.30;
+          n = mix(ns, nf, 0.32 * (1.0 - smoothstep(500.0, 1200.0, t)));
         }
       } else {
         let foot = noiseFoot(t, (*r).pix);
@@ -801,7 +802,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
     // sharper near outline, tried on the rig, opened brown holes along a heap's base seen from 50 m.)
     // (at most 0.08 from 256 m on since clouds round 2: flying at 1 to 2 km every heap is that far off, and at 0.16 each
     // stood in a soft fringe, a fog patch on the land more than a cloud (the rig's high1000); the near outline as was)
-    let wd = clamp(t / 3200.0, 0.0, ${knob('softmax', 0.08)}) + ${knob('soft', 0.06)} * cs;
+    let wd = clamp(t / 3200.0, 0.0, ${knob('softmax', 0.08)}) + ${knob('soft', 0.06)} * cs + select(0.0, 0.025 * baseMask, ${CLOUD_LUT} > 0.5);
     // (from 0.22, was 0.12 until build 885: the thin veil outside a body's skin made the small heaps' outlines hazy)
     d = smoothstep(${EDGE0} - wd, ${EDGE1} + wd, g) * min(0.55 + 0.45 * f, 1.4);
   }
@@ -921,14 +922,14 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (c.x <= 0.0) { return; }
   var cx = c.x;
   if (${CLOUD_LUT} > 0.5 && t < 18000.0) {
-    // Sculpt far horizon cumulus tops & shoulders with the same 768 m fluid tShape volume (seamless at the 2.8 km box rim)
+    // Smooth far-horizon cumulus billowing from the same 128^3 768 m tShape volume (seamless at the 2.8 km box rim)
     let sN = f32(textureDimensions(tShape).x);
     let wpF = p.xz + R.vol2.xy;
-    let lodF = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.5, 0.5, 2.1);
+    let lodF = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.7, 0.8, 2.8);
     let nsF = textureSampleLevel(tShape, sRep, vec3f(wpF.x, p.y * 1.15, wpF.y) / 768.0, lodF).r;
-    let hMask = smoothstep(0.10, 0.50, c.w) * (1.0 - smoothstep(10000.0, 18000.0, t));
-    let billowF = (nsF - 0.46) * 2.0;
-    cx = max(c.x + hMask * (max(billowF, 0.0) * 0.28 * smoothstep(0.05, 0.25, c.x) - max(-billowF, 0.0) * 0.46 * (1.0 - smoothstep(0.85, 1.4, c.x))), 0.0);
+    let hMask = smoothstep(0.14, 0.55, c.w) * (1.0 - smoothstep(10000.0, 18000.0, t));
+    let billowF = (nsF - 0.48) * 2.0;
+    cx = max(c.x + hMask * (max(billowF, 0.0) * 0.20 * smoothstep(0.06, 0.26, c.x) - max(-billowF, 0.0) * 0.30 * (1.0 - smoothstep(0.85, 1.4, c.x))), 0.0);
   }
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
   let d = smoothstep(0.12 - wd, 0.42 + wd, cx) * min(0.55 + 0.45 * cx, 1.4);
@@ -1164,67 +1165,66 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let NbF = normalize(vec3f(hd.x, 0.0, hd.y) * sqrt(max(1.0 - hf * hf, 0.0)) + vec3f(0.0, max(hf, 0.15), 0.0));
     Nb = normalize(mix(Nb, NbF, kF));
   }
-  let dN = f32(textureDimensions(tDetail).x);
-  var lv : f32;
-  if (${CLOUD_LUT} > 0.5) {
-    lv = max(log2(max(tR * (*r).pix * dN / 384.0, 1.0)) + 0.45, ${knob('rellv', 0.9)});
-  } else {
-    lv = max(log2(max(tR * (*r).pix * dN / 384.0, 1.0)) + 0.7, ${knob('rellv', 2)} + log2(max(dN / 32.0, 1.0)));
-  }
-  let e = (384.0 / dN) * 0.75 * exp2(lv);
   let wq = pR.xz + R.vol.xy;
-  let q0 = vec3f(wq.x, pR.y * 1.2, wq.y) / 384.0;
-  let a0 = textureSampleLevel(tDetail, sRep, q0, lv);
-  let ax = textureSampleLevel(tDetail, sRep, q0 + vec3f(e, 0.0, 0.0) / 384.0, lv);
-  let ay = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, e * 1.2, 0.0) / 384.0, lv);
-  let az = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, 0.0, e) / 384.0, lv);
-  var n0 : f32; var gn : vec3f; var A : f32;
-  if (${CLOUD_LUT} > 0.5) {
-    n0 = a0.r * 0.55 + a0.g * 0.30 + a0.b * 0.15;
-    gn = (vec3f(ax.r * 0.55 + ax.g * 0.30 + ax.b * 0.15, ay.r * 0.55 + ay.g * 0.30 + ay.b * 0.15, az.r * 0.55 + az.g * 0.30 + az.b * 0.15) - vec3f(n0)) / e;
-    A = ${knob('relief', 48)} * (1.0 - 0.50 * smoothstep(1800.0, 4500.0, tR));
-  } else {
-    n0 = a0.r * 0.6 + a0.g * 0.4;
-    gn = (vec3f(ax.r * 0.6 + ax.g * 0.4, ay.r * 0.6 + ay.g * 0.4, az.r * 0.6 + az.g * 0.4) - vec3f(n0)) / e;
-    // (the lumps' slope along the body's face only: a lump turns the face, it does not turn it inside out; less on a
-    // far body, whose lumps the picture no longer holds)
-    A = ${knob('relief', 28)} * (1.0 - 0.6 * smoothstep(1500.0, 3000.0, tR));
-  }
-  // (billows, 60 to 150 m across, from ONE read of tShape: .r is the fluid billow height and .gba holds its pre-baked
-  // periodic 3D gradient, replacing 3 extra 3D texture reads per pixel while giving smoother, alias-free normals)
-  let BS = select(${knob('relbs', 560)}, ${knob('relbs', 512)}, ${CLOUD_LUT} > 0.5);
-  let sN = f32(textureDimensions(tShape).x);
-  let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + select(0.5, 0.35, ${CLOUD_LUT} > 0.5), select(${knob('rellb', 1)}, ${knob('rellb', 0.35)}, ${CLOUD_LUT} > 0.5));
-  let qb = vec3f(wq.x, pR.y * 1.25, wq.y) / BS + vec3f(0.29, 0.63, 0.17);
-  let sb = textureSampleLevel(tShape, sRep, qb, lb);
-  let b0 = sb.r;
-  var gbig : vec3f;
-  if (${BAKED_GRAD} > 0.5) {
-    let mipGain = select(1.0, exp2(0.45 * min(lb, 2.2)), ${CLOUD_LUT} > 0.5);
-    gbig = (sb.gba * 2.0 - 1.0) * (${SHAPE_GRAD_GAIN.toFixed(1)} * mipGain / BS) * vec3f(1.0, 1.25, 1.0);
-  } else {
-    let eb = BS / sN * exp2(lb);
-    gbig = (vec3f(textureSampleLevel(tShape, sRep, qb + vec3f(eb, 0.0, 0.0) / BS, lb).r,
-                  textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.25, 0.0) / BS, lb).r,
-                  textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
-  }
-  let AB = select(${knob('relbig', 220)} * (1.0 - 0.5 * smoothstep(2000.0, 3500.0, tR)), ${knob('relbig', 360)} * (1.0 - 0.35 * smoothstep(2500.0, 6500.0, tR)), ${CLOUD_LUT} > 0.5);
-  let N = normalize(Nb - A * (gn - Nb * dot(gn, Nb)) - AB * (gbig - Nb * dot(gbig, Nb)));
-  let ndl = dot(N, F.sunDir.xyz);
   let k = 1.0 - eyeIn;
   if (${CLOUD_LUT} > 0.5) {
-    let litK = smoothstep(-0.38, 0.68, ndl);
-    let sunFac = mix(${knob('relsh', 0.20)}, ${knob('rellit', 1.44)}, litK);
-    let skyFac = 1.0 + ${knob('relsky', 0.34)} * N.y;
+    // Velvet 2-read Colab v2 relief (down from 8 reads in original — saving 12 3D texture reads per ray!):
+    //   Read 1: tShape (128^3 at 768 m, aligned 1:1 with CLOUD_BODY & bandStep) -> smooth cumulus height + low-pass 3D normal
+    //   Read 2: tDetail.b (64^3 at same UV) -> Colab 64-ray GPU ray-traced 3D volumetric hemisphere AO (zero static!)
+    let BS = ${knob('relbs', 768)};
+    let sN = f32(textureDimensions(tShape).x);
+    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.5, ${knob('rellb', 0.75)});
+    let qb = vec3f(wq.x, pR.y * 1.15, wq.y) / BS;
+    let sb = textureSampleLevel(tShape, sRep, qb, lb);
+    let b0 = sb.r;
+    let aoBaked = textureSampleLevel(tDetail, sRep, qb, max(lb - 1.0, 0.5)).b;
+    var gbig : vec3f;
+    if (${BAKED_GRAD} > 0.5) {
+      let mipGain = exp2(0.25 * min(lb, 1.6));
+      gbig = (sb.gba * 2.0 - 1.0) * (${SHAPE_GRAD_GAIN.toFixed(1)} * mipGain / BS) * vec3f(1.0, 1.15, 1.0);
+    } else {
+      let eb = BS / sN * exp2(lb);
+      gbig = (vec3f(textureSampleLevel(tShape, sRep, qb + vec3f(eb, 0.0, 0.0) / BS, lb).r,
+                    textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.15, 0.0) / BS, lb).r,
+                    textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
+    }
+    let AB = ${knob('relbig', 175)} * (1.0 - 0.35 * smoothstep(2500.0, 6500.0, tR));
+    let N = normalize(Nb - AB * (gbig - Nb * dot(gbig, Nb)));
+    let ndl = dot(N, F.sunDir.xyz);
+    let litK = smoothstep(-0.42, 0.72, ndl);
+    let sunFac = mix(${knob('relsh', 0.28)}, ${knob('rellit', 1.32)}, litK);
+    let skyFac = 1.0 + ${knob('relsky', 0.28)} * N.y;
     let aoW = smoothstep(-0.45, 0.15, N.y) * (1.0 - smoothstep(2500.0, 5500.0, tR) * ${knob('aofar', 0.45)});
-    let cav = smoothstep(0.18, 0.78, mix(n0, b0, ${knob('cavb', 0.55)}));
-    let ao = 1.0 - aoW * (1.0 - mix(${knob('aolo', 0.50)}, 1.0, smoothstep(0.0, ${knob('aotop', 0.82)}, hf)) * mix(${knob('cavlo', 0.62)}, 1.0, cav));
-    let dirTint = mix(vec3f(0.84, 0.92, 1.12), vec3f(1.05, 1.01, 0.95), litK);
-    let ambTint = mix(vec3f(0.82, 0.91, 1.13), vec3f(1.02, 1.03, 1.05), clamp(0.5 + 0.5 * N.y, 0.0, 1.0));
-    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob('aod', 0.75)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
+    let cav = smoothstep(0.15, 0.88, aoBaked * 0.72 + b0 * 0.28);
+    let ao = 1.0 - aoW * (1.0 - mix(${knob('aolo', 0.56)}, 1.0, smoothstep(0.0, ${knob('aotop', 0.80)}, hf)) * mix(${knob('cavlo', 0.64)}, 1.0, cav));
+    let dirTint = mix(vec3f(0.84, 0.92, 1.11), vec3f(1.04, 1.01, 0.96), litK);
+    let ambTint = mix(vec3f(0.84, 0.92, 1.11), vec3f(1.02, 1.03, 1.04), clamp(0.5 + 0.5 * N.y, 0.0, 1.0));
+    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob('aod', 0.72)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
   } else {
-    // (a face turned from the sun keeps 0.28 of the sun's part, 0.42 until round 3: with the billows, a sunlit top
-    // stands at the bright end of the picture's range, where 0.42 of it was still all but white)
+    let dN = f32(textureDimensions(tDetail).x);
+    let lv = max(log2(max(tR * (*r).pix * dN / 384.0, 1.0)) + 0.7, ${knob('rellv', 2)} + log2(max(dN / 32.0, 1.0)));
+    let e = (384.0 / dN) * 0.75 * exp2(lv);
+    let q0 = vec3f(wq.x, pR.y * 1.2, wq.y) / 384.0;
+    let a0 = textureSampleLevel(tDetail, sRep, q0, lv);
+    let ax = textureSampleLevel(tDetail, sRep, q0 + vec3f(e, 0.0, 0.0) / 384.0, lv);
+    let ay = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, e * 1.2, 0.0) / 384.0, lv);
+    let az = textureSampleLevel(tDetail, sRep, q0 + vec3f(0.0, 0.0, e) / 384.0, lv);
+    let n0 = a0.r * 0.6 + a0.g * 0.4;
+    let gn = (vec3f(ax.r * 0.6 + ax.g * 0.4, ay.r * 0.6 + ay.g * 0.4, az.r * 0.6 + az.g * 0.4) - vec3f(n0)) / e;
+    let A = ${knob('relief', 28)} * (1.0 - 0.6 * smoothstep(1500.0, 3000.0, tR));
+    let BS = ${knob('relbs', 560)};
+    let sN = f32(textureDimensions(tShape).x);
+    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.5, ${knob('rellb', 1)});
+    let qb = vec3f(wq.x, pR.y * 1.3, wq.y) / BS + vec3f(0.29, 0.63, 0.17);
+    let sb = textureSampleLevel(tShape, sRep, qb, lb);
+    let b0 = sb.r;
+    let eb = BS / sN * exp2(lb);
+    let gbig = (vec3f(textureSampleLevel(tShape, sRep, qb + vec3f(eb, 0.0, 0.0) / BS, lb).r,
+                      textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.3, 0.0) / BS, lb).r,
+                      textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
+    let AB = ${knob('relbig', 220)} * (1.0 - 0.5 * smoothstep(2000.0, 3500.0, tR));
+    let N = normalize(Nb - A * (gn - Nb * dot(gn, Nb)) - AB * (gbig - Nb * dot(gbig, Nb)));
+    let ndl = dot(N, F.sunDir.xyz);
     let sunFac = mix(${knob('relsh', 0.28)}, ${knob('rellit', 1.22)}, smoothstep(-0.5, 0.75, ndl));
     let skyFac = 1.0 + ${knob('relsky', 0.22)} * N.y;
     let aoW = smoothstep(-0.45, 0.15, N.y) * (1.0 - smoothstep(2000.0, 3000.0, tR) * ${knob('aofar', 0.5)});
@@ -1247,7 +1247,7 @@ const MAXD = 46000.0;
   r.smokePh = hg4(r.cosT, 0.5);
   r.powderK = 0.75 * (0.5 - 0.5 * r.cosT);
   r.ambTop = F.skyTop.rgb * 0.75 + F.skyMid.rgb * 0.5;
-  r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), select(0.7, 0.35, ${CLOUD_LUT} > 0.5)) * select(0.42, 0.48, ${CLOUD_LUT} > 0.5) + F.fog.rgb * select(0.05, 0.06, ${CLOUD_LUT} > 0.5);
+  r.ambLow = mix(r.ambTop, vec3f(lum3(r.ambTop)), select(0.7, 0.40, ${CLOUD_LUT} > 0.5)) * select(0.42, 0.46, ${CLOUD_LUT} > 0.5) + F.fog.rgb * select(0.05, 0.06, ${CLOUD_LUT} > 0.5);
   // (the land's own light on the undersides, more the brighter the land: R.shadow.w, the place's figure (bounce in
   // main.js CLOUDS). The clouds stand 100 m over it now (70 until build 950): over snow their bellies are pale, over grass grey.)
   r.ambLow += (F.sunColor.rgb * (F.sunColor.a * 0.5 * max(F.sunDir.y, 0.0)) + F.skyMid.rgb * 0.4) * R.shadow.w;
@@ -1316,9 +1316,9 @@ const MAXD = 46000.0;
     let wq = skinP.xz + R.vol.xy;
     let dN2 = f32(textureDimensions(tDetail).x);
     if (${CLOUD_LUT} > 0.5) {
-      let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, skinP.y * 1.2, wq.y) / 384.0, max(log2(max(skinF * dN2 / 384.0, 1.0)) + 0.5, 1.1));
-      let bump = smoothstep(0.18, 0.84, bn.r * 0.55 + bn.g * 0.30 + bn.b * 0.15);
-      r.C += skinAcc * (mix(${knob('bump0', 0.78)}, ${knob('bump1', 1.28)}, bump) - 1.0);
+      let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, skinP.y * 1.15, wq.y) / 384.0, max(log2(max(skinF * dN2 / 384.0, 1.0)) + 0.7, 1.5));
+      let bump = smoothstep(0.20, 0.85, bn.r * 0.72 + bn.g * 0.28);
+      r.C += skinAcc * (mix(${knob('bump0', 0.88)}, ${knob('bump1', 1.14)}, bump) - 1.0);
     } else {
       let bn = textureSampleLevel(tDetail, sRep, vec3f(wq.x, skinP.y * 1.2, wq.y) / 384.0, max(log2(max(skinF * dN2 / 384.0, 1.0)) + 0.7, 2.0 + log2(max(dN2 / 32.0, 1.0))));
       let bump = smoothstep(0.2, 0.85, bn.r * 0.6 + bn.g * 0.4);

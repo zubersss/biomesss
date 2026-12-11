@@ -245,10 +245,11 @@ ${VOL_COMMON}
 @group(1) @binding(4) var tWind : texture_2d<f32>;
 @group(1) @binding(5) var tGrav : texture_2d<f32>;
 @group(1) @binding(6) var tEdit : texture_2d<f32>;
-@group(1) @binding(7) var sLin : sampler;
-@group(1) @binding(8) var sRep : sampler;
-@group(1) @binding(9) var oV : texture_storage_3d<rgba8unorm, write>;
-@group(1) @binding(10) var<storage, read_write> CP : CloudP;
+@group(1) @binding(7) var tShape : texture_3d<f32>;
+@group(1) @binding(8) var sLin : sampler;
+@group(1) @binding(9) var sRep : sampler;
+@group(1) @binding(10) var oV : texture_storage_3d<rgba8unorm, write>;
+@group(1) @binding(11) var<storage, read_write> CP : CloudP;
 const SP = 21504.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
 // The clouds feel a power's wind, whirl and bent time over the power's own circle, as the clouds' bodies do (REACH in
@@ -362,8 +363,22 @@ fn lumpAt(q : vec3f) -> vec2f {
     nearCb = max(nearCb, 1.0 - smoothstep(Rs, Rs + 600.0, length(p - st.xy)));
   }
   let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y * (1.0 - ${CB.deck} * nearCb);
-  // (a firm base and a firm top: a small heap 70 to 130 m thick that faded over 34 m below and 50 m above was a haze)
-  var t = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 12.0, y) * (1.0 - smoothstep(top - 26.0, top + 4.0, y)) * (1.0 - ed.x);
+  // Real 3D volumetric cumulus billow sculpting & fluid curl from the Colab 128^3 smooth shape volume:
+  // flat condensation base (hn < 0.16) with billowing rounded cumulus shoulders, overhanging turrets, and clefts
+  // sculpted directly inside CV so the volume's own sun/sky propagation casts genuine 3D volumetric self-shadows!
+  let hasShape = f32(textureDimensions(tShape).x) > 2.0;
+  let hn = clamp((y - base) / max(top - base, 40.0), 0.0, 1.0);
+  var shS = vec4f(0.5);
+  if (hasShape && offMid < 2750.0 && y > base - 30.0 && y < top + 90.0) {
+    let qS = p + CP.a.zw;
+    shS = textureSampleLevel(tShape, sRep, vec3f(qS.x, y * 1.15, qS.y) / 768.0, 0.0);
+  }
+  let shG = shS.gba * 2.0 - 1.0;
+  let sW = select(0.0, smoothstep(0.14, 0.68, hn) * (1.0 - 0.65 * m.w) * (1.0 - smoothstep(1900.0, 2650.0, offMid)), hasShape);
+  let shBillow = (shS.r - 0.45) * 2.0;
+  // (a firm base and a rounded billowing top: small heaps keep solid cores while upper flanks billow in 3D)
+  let tRaw = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 14.0, y) * (1.0 - smoothstep(top - 34.0, top + 10.0, y));
+  var t = max(tRaw + sW * (shBillow * 0.32 * smoothstep(0.08, 0.36, tRaw) - max(-shBillow, 0.0) * 0.20 * smoothstep(0.15, 0.65, tRaw)), 0.0) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
@@ -402,12 +417,15 @@ fn lumpAt(q : vec3f) -> vec2f {
   // sampled afresh every round, which smeared it into a soft lens)
   let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
   let aloft = smoothstep(0.35 * hb, 1.2 * hb, hag);
-  // (aloft: the drifting frame's own motion, so the clouds up there are carried by the frame alone, not resampled)
+  // (aloft: the drifting frame's own motion + altitude wind shear so cumulus crowns lean and gently billow with the wind)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
+  let shearH = smoothstep(0.16, 0.95, hn) * (1.0 - 0.6 * m.w);
+  let curlV = vec2f(-shG.z, shG.x) * 3.0 * shearH * select(0.0, 1.0, hasShape);
+  horiz += CP.c.yz * (0.16 * shearH * aloft) + curlV * aloft;
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);
   // the powers' driven winds (not a storm's gusts, which blow for minutes under it: their spare slot is 1, see
-  // Sim.writeUniforms); a power's wind carries the clouds harder than it blows at the ground: at a kilometre a wind of
-  // 15 m/s barely seems to move them; three times over, a push shows within a second or two
+  // Sim.writeUniforms); a power's wind carries and shears clouds with volumetric curl eddies
+  var streamF = 0.0;
   if (U.extra[3].z > 0.0) {
     var S = vec2f(0.0); var F = 0.0;
     for (var i = 0; i < 4; i++) {
@@ -416,7 +434,8 @@ fn lumpAt(q : vec3f) -> vec2f {
       let fa = cloudPush(distance(p, a.xy), a.z);
       S += dw.xy * a.w * fa; F += fa;
     }
-    if (F > 0.0) { horiz = mix(horiz, (S / F) * (1.0 + 2.0 * aloft), min(F, 1.0) * low); }
+    streamF = min(F, 1.0);
+    if (F > 0.0) { horiz = mix(horiz, (S / F) * (1.0 + 2.0 * aloft) + curlV * 2.5, streamF * low); }
   }
   let wh = whirlAt(p, 1.0);
   horiz += (wh.xy + cloudWhirl(p)) * mix(0.5, 1.0, low) * (1.0 + 1.5 * aloft);
@@ -429,22 +448,45 @@ fn lumpAt(q : vec3f) -> vec2f {
       let fh = 1.0 - dd / R; let f2 = fh * fh * (3.0 - 2.0 * fh);
       let k = bh.w * smoothstep(0.0, 0.2, U.extra[1].z);
       let rn = rr / max(dd, 1.0);
-      horiz += (vec2f(-rn.y, rn.x) * 16.0 - rn * 14.0) * f2 * k;
+      horiz += (vec2f(-rn.y, rn.x) * 18.0 - rn * 15.0) * f2 * k;
       holeK = k * (1.0 - smoothstep(120.0, 600.0, dd));
     }
   }
   let old = textureLoad(tV, cell, 0);
   let lifted = lightAt(p).x;
-  // (the hot ground's updraft lifts cloud only inside its heap, up to its top: the heap grows taller through its seed
-  // (cloudbodies.js BOIL). It lifted cloud past the top with nothing to stop it, at up to 26 m/s while the sand stayed
-  // hot, a tube as wide as the fire: the owner on build 950, "not a direct line going up")
+  // (the hot ground's updraft lifts cloud inside its heap and mushrooms outward into natural billowing cumulus crowns)
   let upK = 1.0 - smoothstep(top - 40.0, top + 60.0, y);
+  let heatUp = max(wnd.w * inMap, 0.0);
   var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) * upK + old.r * 2.0 * 1.5 * (1.0 - smoothstep(top - 150.0, top, y))
-    - (gr.x - 1.0) * 3.0 * inMap + wh.z + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
+    - (gr.x - 1.0) * 3.4 * inMap + wh.z + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0)
+    + shG.y * 1.1 * smoothstep(0.10, 0.80, hn) * (1.0 - smoothstep(0.82, 1.05, hn)) * select(0.0, 1.0, hasShape)
+    + streamF * (shS.r - 0.40) * 5.0 * low;
+  // Thermal anvil/cauliflower outward billowing over fire/heat so heated clouds mushroom naturally instead of forming poles
+  if (heatUp > 0.5 && hasShape) {
+    horiz += shG.xz * min(heatUp, 6.0) * 1.3 * smoothstep(0.45, 0.95, hn) * low;
+  }
+  // Real orographic mountain / dune lift: wind blowing up ridges lifts and condenses billowing cap clouds;
+  // leeward downdrafts gently warm and dry cloud trails behind peaks.
   let hl = length(horiz);
+  var orogDry = 0.0;
   if (inMap > 0.5 && hl > 0.5 && hag < 900.0) {
     let upc = clamp(vec2i((p - horiz / hl * 64.0) / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
-    rise += hl * clamp((ground - max(textureLoad(tH, upc, 0).r, U.b.x)) / 64.0, -0.5, 0.5) * exp(-max(hag, 0.0) / 350.0);
+    let orogSlope = clamp((ground - max(textureLoad(tH, upc, 0).r, U.b.x)) / 64.0, -0.5, 0.5);
+    rise += hl * orogSlope * 1.65 * exp(-max(hag, 0.0) / 380.0);
+    let orogCond = smoothstep(0.08, 0.36, orogSlope) * smoothstep(2.5, 12.0, hl) * 0.42 * smoothstep(75.0, 145.0, hag) * (1.0 - smoothstep(260.0, 480.0, hag)) * (0.45 + 0.55 * shS.r) * flK;
+    t = max(t, min(t + orogCond, 1.15));
+    orogDry = smoothstep(0.10, 0.38, -orogSlope) * smoothstep(3.0, 14.0, hl) * 0.12 * exp(-max(hag, 0.0) / 340.0);
+  }
+  // Flyer 3D volumetric wake: flying through a cloud parts and swirls vapor outward around your body!
+  let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
+  let toCell = vec3f(p.x, y, p.y) - eye;
+  let dEye = length(toCell);
+  if (CP.c.w > 0.5 && dEye < 140.0) {
+    let wakeK = 1.0 - smoothstep(16.0, 135.0, dEye);
+    let rHor = max(length(toCell.xz), 4.0);
+    let outDir = toCell.xz / rHor;
+    horiz += (outDir * 16.0 + vec2f(-outDir.y, outDir.x) * 9.0) * wakeK;
+    rise += (toCell.y / max(dEye, 8.0)) * 7.0 * wakeK;
   }
   // (time rewound runs the air back)
   let back = select(1.0, -1.0, tm.y > 0.5);
@@ -492,7 +534,7 @@ fn lumpAt(q : vec3f) -> vec2f {
   f = mix(f, t, max(max(rim, CP.b.w), select(0.0, 1.0, fresh)));
   // the powers that take cloud away where they stand: heat and flame burn the column over them (strong heat all of
   // it), a wide freeze seeds it so it falls out, the black hole swallows what it winds in, the flyer parts it
-  var sink = holeK * 2.5;
+  var sink = holeK * 2.5 + orogDry;
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.d.z <= 0.0) { continue; }
@@ -514,8 +556,7 @@ fn lumpAt(q : vec3f) -> vec2f {
     let tt = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-3), 0.0, 1.0);
     sink += ck.y * (1.0 - smoothstep(ck.x, ck.x + VOL_CELL * 0.6, distance(p, a + ab * tt)));
   }
-  let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);
-  sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, distance(vec3f(p.x, y, p.y), eye))) * step(0.5, CP.c.w);
+  sink += 1.2 * (1.0 - smoothstep(20.0, 70.0, dEye)) * step(0.5, CP.c.w);
   f *= exp(-adt * sink);
   // the air box's steam and cloud: under the clouds' base what it holds beyond the weather's own (steam, fog, a lift's
   // cloud), above it that too, and no higher than a little over the heap standing there (its coarse cells condense at

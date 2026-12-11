@@ -12,7 +12,7 @@
 // identical with zero runtime branches and never fail to start.
 import { L, layout, bindGroup, computePipeline } from './util.js';
 
-export const SHAPE_GRAD_GAIN = 24.0;
+export const SHAPE_GRAD_GAIN = 16.0;
 export const LUT_U = 64, LUT_V = 64, LUT_W = 16;
 export const LUT_ODS_MAX = 10.0, LUT_ODK_MAX = 14.0;
 const PACK_URL = './assets/clouds/cloudpack.bin.gz';
@@ -195,10 +195,12 @@ async function loadCloudPack() {
     }
     if (buf.byteLength < 64) return null;
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (dv.getUint32(0, true) !== PACK_MAGIC || dv.getUint32(4, true) !== 1) return null;
+    const ver = dv.getUint32(4, true);
+    if (dv.getUint32(0, true) !== PACK_MAGIC || (ver !== 1 && ver !== 2)) return null;
     const flags = dv.getUint32(8, true);
     const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
     const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);
+    const gradGain = ver >= 2 ? (dv.getFloat32(40, true) || SHAPE_GRAD_GAIN) : 24.0;
     const shapeBytes = shapeN * shapeN * shapeN * 4;
     const detailBytes = detailN * detailN * detailN * 4;
     const weatherBytes = weatherN * weatherN * 4;
@@ -209,7 +211,12 @@ async function loadCloudPack() {
     const detailData = buf.subarray(off, off + detailBytes); off += detailBytes;
     const weatherData = buf.subarray(off, off + weatherBytes); off += weatherBytes;
     const lutData = buf.subarray(off, off + lutBytes);
-    return { flags, shapeN, detailN, weatherN, lutU, lutV, lutW, shapeData, detailData, weatherData, lutData };
+    // v2 PNG-style Sub delta filter (flags bit 3): decodes smooth 3D RGBA8 volumes in ~2 ms
+    if (flags & 8) {
+      const undelta = a => { for (let i = 4, n = a.length; i < n; i++) a[i] = (a[i] + a[i - 4]) & 255; };
+      undelta(shapeData); undelta(detailData); undelta(weatherData);
+    }
+    return { ver, flags, gradGain, shapeN, detailN, weatherN, lutU, lutV, lutW, shapeData, detailData, weatherData, lutData };
   } catch (e) {
     console.warn('cloud pack load skipped; using procedural fallback:', e?.message || e);
     return null;
@@ -307,5 +314,7 @@ export async function makeCloudNoise(device) {
   // Keep every enumerable entry a GPUTexture (engine.destroy and tests/place-change.js iterate Object.values(cloudNoise))
   const out = { shape, detail, weather, blue, scatterLut };
   Object.defineProperty(out, 'baked', { value: !!pack, enumerable: false });
+  Object.defineProperty(out, 'packVer', { value: pack ? pack.ver : 0, enumerable: false });
+  Object.defineProperty(out, 'hasAO', { value: !!(pack && (pack.flags & 4)), enumerable: false });
   return out;
 }

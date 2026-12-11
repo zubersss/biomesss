@@ -147,7 +147,7 @@ export class Sim {
     let done = 0;
     for (const sp of this.specs) {
       const entries = []; let b = 0;
-      for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.f.depth > 1 ? '3d' : '2d'));
+      for (const i of sp.inputs) entries.push(L.tex(b++, 'c', i.type || (i.f.format === F16 ? 'float' : UNF), i.dim || (i.f.depth > 1 ? '3d' : '2d')));
       for (let k = 0; k < sp.samplers + sp.reps; k++) entries.push(L.samp(b++, 'c'));
       for (const o of sp.outputs) entries.push(L.store(b++, o.format, o.depth > 1 ? '3d' : '2d'));
       for (const bf of sp.buffers) entries.push(L.buf(b++, 'c'));
@@ -224,6 +224,8 @@ export class Sim {
     CV.wraps = CM.wraps = true;
     // (the powers' marks on the clouds: the engine's map, made before the simulation; standing alone, an empty one)
     if (!this.cloudEditTex) { const t = this.cloudEditTex = device.createTexture({ label: 'cloud marks (none)', size: [1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); this._ownEdit = t; }
+    // (the 3D cumulus billow volume: passed in from engine.cloudNoise.shape so CLOUD_BODY sculpts real 3D billows & curl)
+    if (!this.cloudShapeTex) { const t = this.cloudShapeTex = device.createTexture({ label: 'cloud shape (none)', size: [1, 1, 1], dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); this._ownShape = t; }
     this.cloudSeedBuf = device.createBuffer({ label: 'cloud seeds', size: (SEED_COUNT + FREE_MAX) * SEED_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.cloudParamBuf = device.createBuffer({ label: 'cloud numbers', size: CP_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const Fi = this.field('Fi', FINE_N, F16);        // the fine window that follows the player
@@ -322,7 +324,7 @@ export class Sim {
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
-    this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf] });
+    this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }, { f: this.cloudShapeTex, type: 'float', dim: '3d' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf] });
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });

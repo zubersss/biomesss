@@ -163,11 +163,13 @@ export class Engine {
 
     // ---- the simulation and its fields
     this.sim = new Sim(gpu);
-    // the powers' marks on the clouds (see CLOUD_EDIT): the map the clouds read, and the one each painting is made in
-    // (made before the simulation: its cloud body reads the map)
+    // the powers' marks on the clouds (see CLOUD_EDIT) and 3D cumulus shape volume (cloudnoise.js):
+    // loaded before the simulation so CLOUD_BODY can sculpt real 3D billowing clouds and fluid curl physics
     const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
     this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
+    this.cloudNoise = await makeCloudNoise(device);
     this.sim.cloudEditTex = this.editTex;
+    this.sim.cloudShapeTex = this.cloudNoise.shape;
     await this.sim.load(map, (f, text) => progress(0.05 + f * 0.5, text));
     progress(0.6, 'Preparing the picture');
 
@@ -290,8 +292,7 @@ export class Engine {
     progress(0.8, 'Preparing the sky');
     this.pSky = await renderPipeline(device, 'sky', [this.lFrame], SKY_PASS, {
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
-    // ---- clouds: the noise they are made of, the march, the settling into the history, their shadow
-    this.cloudNoise = await makeCloudNoise(device);
+    // ---- clouds: the noise (loaded before sim), the march, the settling into the history, their shadow
     // (the ground the clouds' base stands over: fixed in the world, or in a world of high ranges and low valleys a weak
     // share of a very wide mean of the land, eased over 40 s: never the window's own mean, see cloudground.js)
     this.cloudGround = makeCloudGround(W, map.meta, this._windowGround());
