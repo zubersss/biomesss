@@ -857,7 +857,8 @@ async function startBenchmark(kind) {
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
       census: (c => (c ? (c.looks !== undefined ? `water tiles at rest ${Math.round(c.dryShare * 100)} % on average over ${c.looks} looks (the last: ${c.waterDry} of ${c.waterTiles}); water depth worked every tile on ${c.waterRuns ? Math.round(c.waterFull / c.waterRuns * 100) : 0} % of its ${c.waterRuns} runs (powers, window moves); ground marks rested on ${c.groundRuns ? Math.round(c.marksRested / c.groundRuns * 100) : 0} % of ${c.groundRuns} runs` : `water tiles dry ${c.waterDry} of ${c.waterTiles}, ground marks quiet for ${c.marksQuiet} runs`) : 'no resting tiles in this build') +
-        `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}`)(engine.sim.tileCensus?.()),
+        `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}` +
+        (engine.sim.altText ? '; ' + engine.sim.altText() : ''))(engine.sim.tileCensus?.()),
       quality: governor.describe(), qualityFrom,
       partNames: PART_NAMES,
     }),

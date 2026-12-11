@@ -11,6 +11,7 @@ import { CLOUD_SEEDS, CLOUD_BODY, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS } from './w
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
+import { unrollAll } from './unroll.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -62,6 +63,8 @@ export const SCHEDULES = [
   { ...ALWAYS, 'sand and snow': [4, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [4, 2] },
 ];
 const SLABS = { 'clouds': 4, 'cloud body': 4, 'cloud seeds': 4 };      // stages that do a part of their field each frame instead of all of it on their turn
+const ALT_RUNS = 8;                  // runs of each form timed before a stage's form is chosen (see Sim._altRead)
+const median = a => { const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
 
 class Field {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
@@ -113,6 +116,13 @@ export class Sim {
     // (and what the census has seen since loading: see tileCensus)
     this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0, looks: 0, dryShare: 0, waterRuns: 0, waterFull: 0, groundRuns: 0, marksRested: 0 };
     this._drySum = 0;
+    // Stages with a second form of their shader, the same work with its neighbour loop written out (gpu/unroll.js):
+    // while the game loads, the two take turns and the GPU's own stopwatch times each; the faster is kept (_altRead).
+    // ?unroll=0 keeps the loops, ?unroll=1 the written-out forms, without a trial.
+    const um = typeof location !== 'undefined' ? /[?&]unroll=([01])(&|$)/.exec(location.search || '') : null;
+    this.altForce = um ? (um[1] === '1' ? 'b' : 'a') : null;
+    this.alts = new Map();         // stage name -> { slot, bit, a: [ms], b: [ms], next, use, why }
+    this._altFrame = -1;
   }
 
   get rest() { return this._rest; }
@@ -124,8 +134,9 @@ export class Sim {
   // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
   // words: list of { w: Words, out?: bool, fresh?: bool } (read-only unless out; out binds the copy this run writes).
   // (reps: repeating samplers, bound after the clamping ones)
-  declare(name, code, inputs, outputs, { samplers = 0, reps = 0, buffers = [], words = [] } = {}) {
-    this.specs.push({ name, code, inputs, outputs, samplers, reps, buffers, words });
+  // (alt: a second form of the same shader, the faster of the two kept on this GPU: see alts)
+  declare(name, code, inputs, outputs, { samplers = 0, reps = 0, buffers = [], words = [], alt = null } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, reps, buffers, words, alt });
   }
 
   // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
@@ -146,6 +157,13 @@ export class Sim {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
         if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + ' x' + period, [this.lU, sp.layout],
           sp.code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
+        // (the second form: if this GPU refuses it, the stage keeps its one form)
+        if (sp.alt && !pipes.has(key + '|b')) {
+          try {
+            pipes.set(key + '|b', await computePipeline(this.device, sp.name + ' x' + period + ' written out', [this.lU, sp.layout],
+              sp.alt.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
+          } catch (e) { console.warn('sim: the written-out form of ' + sp.name + ' was refused; the loop is kept', e); sp.alt = null; }
+        }
       }
       progress(++done / this.specs.length, 'Preparing the world: ' + sp.name);
     }
@@ -165,12 +183,19 @@ export class Sim {
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
-        set.push({ name: sp.name, pipeline: pipes.get(sp.name + '|' + period + '|' + phase), groups, outputs: sp.outputs, words: sp.words.filter(w => w.out).map(w => w.w), period, phase, slabs,
+        const pkey = sp.name + '|' + period + '|' + phase;
+        set.push({ name: sp.name, pipeline: pipes.get(pkey), pipelineB: sp.alt ? pipes.get(pkey + '|b') : null, groups, outputs: sp.outputs, words: sp.words.filter(w => w.out).map(w => w.w), period, phase, slabs,
           dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8 / (slabs || 1)), 1] });
       }
       this.sets.push(set);
     }
     this.stages = this.sets[0];
+    // (a stage's second form is used only where every schedule has it)
+    let bit = 0;
+    for (const sp of this.specs) {
+      if (!sp.alt || !this.sets.every(set => set.find(st => st.name === sp.name).pipelineB)) continue;
+      this.alts.set(sp.name, { slot: this.sets[0].findIndex(st => st.name === sp.name), bit: 1 << bit++, a: [], b: [], next: 'a', use: this.altForce, why: this.altForce ? 'asked for' : '' });
+    }
     this.particleStageName = 'particles';
     // per schedule: the stage of each name (for writeUniforms: which of the stages that rest run this step)
     this.stageOf = this.sets.map(set => Object.fromEntries(set.map(st => [st.name, st])));
@@ -289,8 +314,11 @@ export class Sim {
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
     this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
-    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
+    const alt = (code, loops) => this.altForce === 'a' ? null : unrollAll(code, loops);
+    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1,
+      alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
+    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }],
+      alt: alt(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]) });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
@@ -882,6 +910,27 @@ export class Sim {
     this.device.queue.writeBuffer(this.ubo, 0, u);
   }
 
+  // The trial of a stage's two forms (see alts): each run's time from the frame's stopwatch goes to the form that ran
+  // (the stopwatch's note says which); once each form has ALT_RUNS, the one with the smaller middle time is kept, the
+  // written-out one only if it saves at least a tenth. They take turns run by run, so a GPU clocking up or down
+  // weighs on both alike. (While the game loads the clock is held at full by the calibration's burst of load.)
+  _altRead(timer) {
+    for (const [name, t] of this.alts) {
+      if (t.use || !timer.ranDone[t.slot] || !(timer.ms[t.slot] > 0)) continue;
+      (timer.noteDone & t.bit ? t.b : t.a).push(timer.ms[t.slot]);
+      if (t.a.length >= ALT_RUNS && t.b.length >= ALT_RUNS) {
+        t.ma = median(t.a); t.mb = median(t.b); t.use = t.mb < t.ma * 0.9 ? 'b' : 'a'; t.why = 'timed';
+        console.info(`sim: ${name}: a run with the loop ${t.ma.toFixed(2)} ms, written out ${t.mb.toFixed(2)} ms; kept: ${t.use === 'b' ? 'written out' : 'the loop'}`);
+      }
+    }
+  }
+  // For the benchmark's report: which form of each such stage runs, and why.
+  altText() {
+    if (!this.alts.size) return 'shader forms: one each';
+    return 'shader forms: ' + [...this.alts].map(([name, t]) => name + ' ' + (t.use === 'b' ? 'loop written out' : t.use === 'a' ? 'loop' : 'loop (not timed yet)') +
+      (t.why === 'timed' ? ` (a run: loop ${t.ma.toFixed(2)} ms, written out ${t.mb.toFixed(2)} ms, as timed while loading)` : t.why ? ` (${t.why})` : '')).join('; ');
+  }
+
   // Adds one step of the simulation to the frame's commands. Each stage is its own compute pass (a compute pass
   // costs nothing by itself, and this way the GPU can time each stage): timer.compute(i) gives its descriptor.
   step(enc, world, timer = null) {
@@ -895,6 +944,7 @@ export class Sim {
       + 16 * ((this.coverGen || 0) + 4096 * (this.restored || 0));
     if (seen !== this._restSeen) { this._restSeen = seen; this.wake(); }
     this.writeUniforms(world);
+    if (timer && this.alts.size && timer.frame !== this._altFrame) { this._altFrame = timer.frame; this._altRead(timer); }
     const k = this.schedule;
     let n = 0;
     for (let i = 0; i < this.stages.length; i++) {
@@ -917,7 +967,15 @@ export class Sim {
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);
-      pass.setPipeline(st.pipeline); pass.setBindGroup(1, st.groups[c]);
+      // (a stage with two forms: on trial they take turns on the frames the stopwatch times; then the one kept)
+      const alt = st.pipelineB ? this.alts.get(st.name) : null;
+      let useB = false;
+      if (alt) {
+        useB = alt.use ? alt.use === 'b' : !!timer && alt.next === 'b';
+        if (!alt.use && timer) alt.next = alt.next === 'a' ? 'b' : 'a';
+        if (timer && useB) timer.note |= alt.bit;
+      }
+      pass.setPipeline(useB ? st.pipelineB : st.pipeline); pass.setBindGroup(1, st.groups[c]);
       if (st.name === 'particles') pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
       else if (st.name === 'flowers near') pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === 'giants near') pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);

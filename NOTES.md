@@ -4444,3 +4444,25 @@ ground it blew over. particles.js now uses 0.38 too. A storm's gloom (0.18) is a
 ## Chrome wants a return after a discard (2026-12-11)
 - Builds 1063 to 1071 did not start on the owner's phone (Chrome 158, Android): "shader "trees from afar": missing return at end of function". Chrome's shader compiler (Tint) does not count `discard;` as the end of a function, so a fragment shader that ends in `discard;` still needs a `return` after it. naga lets it pass, so the naga check alone does not catch this. Fixed in build 1072.
 - To check a shader the way Chrome does without a browser: Dawn for Node (npm `webgpu`, `create(['backend=null'])`) compiles WGSL with Tint and validates pipelines; createShaderModule + getCompilationInfo gives Chrome's messages. All 70 exported shaders of src/gpu passed this at build 1072.
+
+## The sand and snow stage, two forms, the phone keeps the faster (2026-12-11, after the owner's benchmark of build 1076)
+The owner's benchmark (Adreno 7xx, 30 fps held, the GPU over 33.2 ms on 62 % of frames, the governor at its lowest
+sharpness, 0.75 MP, all the time and the simulation in turns of 4 on 98 % of frames) puts 'sim: sand and snow' at
+8.63 ms of work at full clock **a run** (2.19 a frame), more than the rest of the simulation together; ground state
+2.59 a run; water depth 1.40.
+- **Why, most likely:** the slides run over the four neighbours in a loop that indexes small arrays (`gnd`, `lay`,
+  `mob`, `hold`, `gF`, `keep`, `P`, `E`) by its counter. A compiler that does not unroll it (the note in GRANULAR,
+  "reads inside a loop cost far more on the phone", says the phone's does not) must keep those arrays in scratch
+  memory, not registers. Written out with fixed indices (`src/gpu/unroll.js`, made from GRANULAR's own text at load,
+  so later edits to the loop carry over) the arithmetic is the same, in the same order.
+- **Not trusted blind:** a change of shape cost six times on the phone once (build 426) and nothing here shows it. So
+  the stage keeps both forms; while the game loads (the calibration's burst holds the clock at full) they take turns
+  run by run on the GPU's own stopwatch (`GpuTimer.note` says which form a frame ran), and after 8 runs each the one
+  with the smaller middle time is kept, the written-out one only if it saves a tenth (`Sim._altRead`). The ground
+  state's fire loop has a written-out form too, on the same terms. Without a stopwatch, or if the GPU refuses the
+  written-out form, the loop runs as before.
+- **To read on the next benchmark:** the census line ends with `shader forms: ...`: which form each stage kept and
+  both times from the trial. `?unroll=0` keeps the loops without a trial, `?unroll=1` the written-out forms.
+- Test: `tools/tests/unroll.test.mjs` (each copy is the loop's body with its counter fixed; nothing outside the loops
+  changes; what the writer cannot be sure of is refused) and `tools/tests/shader-forms.test.mjs` (against a mock
+  GPU: the forms take turns, each time goes to the form that ran, the faster is kept, a 5 % gain is not taken).
