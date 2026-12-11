@@ -21227,7 +21227,7 @@ function thorn(far = false) {
       limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
   }
-  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1));
+  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1, far ? 0.22 : 0.4));
   return m;
 }
 function aloe() {
@@ -21310,13 +21310,13 @@ function limb(m, from, to, r, part, w0, w1) {
   const tip = m.vert(to[0], to[1], to[2], dx / l, dy / l, dz / l, w1, part + 0.8);
   for (let i = 0; i < s; i++) m.tri(first + i, tip, first + (i + 1) % s);
 }
-function clump(m, c, rx, ry, part, wind, rings, seg, salt) {
+function clump(m, c, rx, ry, part, wind, rings, seg, salt, rag = 0.22) {
   const top = m.vert(c[0], c[1] + ry, c[2], 0, 1, 0, wind, part + 0.85);
   const first = m.v.length / 8;
   for (let j = 1; j <= rings; j++) {
     const v = j / (rings + 1), el = Math.PI * (0.5 - v), cy = Math.sin(el), cr = Math.cos(el);
     for (let i = 0; i < seg; i++) {
-      const a = (i + 0.5 * (j & 1)) / seg * Math.PI * 2, k = 1 + 0.22 * jit(salt + i, j);
+      const a = (i + 0.5 * (j & 1)) / seg * Math.PI * 2, k = 1 + rag * jit(salt + i, j);
       const nx = Math.cos(a) * cr, nz = Math.sin(a) * cr;
       const y = cy < 0 ? cy * 0.55 : cy;
       m.vert(c[0] + nx * rx * k, c[1] + y * ry * k, c[2] + nz * rx * k, nx, cy * 1.2 + 0.2, nz, wind * (0.7 + 0.3 * k), part + 0.15 + 0.8 * ((i * 0.37 + j * 0.23 + salt * 0.11) % 1));
