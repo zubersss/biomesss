@@ -1449,18 +1449,20 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   var farS = farShade(farL4, dist);
   var skyLUse = skyL;
-  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 384-Ray Directional Bent Normals & Cavity (0 texture slots!)
+  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 576-Ray Directional Bent Normals & Cavity (0 texture slots!)
   if (F.world.z > 0.0 && arrayLength(&farGI) >= 65536u) {
     let fgi = farGIAt(xz);
-    let dynSky = (0.35 + 0.65 * skyMap.y) * (1.0 - 0.82 * gloom);
-    // Directional Bent Normal bends ambient sky illumination naturally into canyons, cliffs, and valleys
-    let bnSky = clamp(dot(n, fgi.bn) * 0.55 + 0.45 * fgi.bn.y, 0.15, 1.15);
-    skyLUse = skyL * mix(1.0, (0.38 + 0.72 * bnSky) * (0.35 + 0.65 * fgi.ao), 0.65);
-    // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, glowing snow valleys, lush jungle fill!)
-    bounce = mix(bounce, fgi.gi * dynSky * 0.68, 0.78);
-    // Multi-scale terrain cavity subtly accentuates gullies & sunlit crests at all distances
-    let giCav = 1.0 + (fgi.cav - 0.5) * 0.42;
-    farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.35));
+    let dynSky = (0.38 + 0.62 * skyMap.y) * (1.0 - 0.80 * gloom);
+    // 576-Ray Directional Bent Normal + Deep Sky AO sculpts ambient sky light dramatically into canyons, cliffs & valleys
+    let bnSky = clamp(dot(n, fgi.bn) * 0.62 + 0.38 * fgi.bn.y, 0.10, 1.18);
+    let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * fgi.ao);
+    skyLUse = skyL * mix(1.0, skySculpt, 0.88);
+    // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, icy azure snow bowls, lush jungle fill!)
+    let giCol = fgi.gi * dynSky * (1.05 + 0.55 * (1.0 - direct));
+    bounce = mix(bounce, giCol, 0.90);
+    // Multi-scale terrain cavity sharpens sunlit ridges & deepens gullies at all distances
+    let giCav = 1.0 + (fgi.cav - 0.5) * 0.66;
+    farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
   }
   var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
