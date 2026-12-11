@@ -22258,6 +22258,8 @@ const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's 
   let dt = length(q - v.tr.xy - ba * tt);
   if (wt > 0.2 * px && dt < max(wt * mix(1.0, 0.6, tt), 0.5 * px)) { return vec4f(v.tc.rgb, 1.0); }
   discard;
+  // (Chrome's compiler wants a return at the end even after a discard: until build 1072 the game would not start there)
+  return vec4f(0.0);
 }
 `
 );
