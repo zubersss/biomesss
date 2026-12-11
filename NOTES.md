@@ -4419,3 +4419,24 @@ ground it blew over. particles.js now uses 0.38 too. A storm's gloom (0.18) is a
   seed map a march pixel. From the ground the big heaps stand on a grey foot under a white crown.
 - Outlines far off: the outline's softness by the distance stops at 0.08 (from 256 m), not 0.16 (from 512 m;
   cl_softmax). Flying at 1 to 2 km every heap is that far off, and each stood in a fuzzy fringe.
+
+## Clouds from far up and from below, round 3 of 3: billows on the tops and bellies, the far sky shaded too (2026-12-11, build 1071)
+- Pictured on the software GPU rig (see round 1). A new view, layer (views-clouds.js): flying at 160 m and at 300 m
+  over the low heaps. From 300 m a low heap's top was one flat white sheet and from the ground its belly one flat grey:
+  the lumps of round 1 are read from the fine noise (tDetail, 32 cells over 384 m), whose smaller copies at the sizes
+  the picture holds there are all but even.
+- Billows (clouds.js relief()): 4 reads of the coarse noise (tShape, 64 cells over 560 m, cl_relbs) at the ray's
+  weighted place, as coarse as the picture holds (cl_rellb, from its first smaller copy), turn the slope by 220 times
+  their slope (cl_relbig; half past 2 to 3.5 km). Billows 60 to 150 m across, each lit on the sun's side and grey on
+  the other, on the tops from above and mottling the bellies from below. Their low spots join the fine noise's for the
+  hollows' grey of round 2 (cl_cavb 0.5). A face turned from the sun keeps 0.28 of the sun's part, not 0.42 (cl_relsh):
+  a sunlit top sits at the picture's bright end, where 0.42 of it still read as white.
+- The far sky (past about 2.8 km, farStep) is turned by its slope too. Until now it had none: from 1 or 2 km up the
+  heaps past 3 km were flat white again. The turn is now a function, relief(), done after the near volume and again
+  after the far sky, each from its own sums (done once, before the far sky is marched, the far sums came too late). The far heaps' slope comes from the
+  seed map (a dome on an upright side: out from the heap's middle low down, up at its crown; 2 more reads of it).
+  cl_relfar=0 turns the far turn off.
+- Cost: 4 reads of a small texture more on each march pixel that met cloud, and the turn's reads again on those that
+  met far cloud; the march runs on a quarter of the half-size pixels each frame. Not timed on a phone.
+- Seen on the rig: from the ground the heaps stand rounder, in billows; toward the sun they are darker grey with bright
+  rims; from 300 m, 1 km and 2 km the heaps are no longer flat white cut-outs. The storm and sunset views are as before.
