@@ -24,6 +24,7 @@ import { FolkDraw } from './folk.js';
 import { PARTICLE_DRAW, PARTICLE_LOOK, PART_CARD_BYTES } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
+import { loadAAAPacks } from './aaapacks.js';
 import { CloudSeeds, SEED_COUNT, SEED_FLOATS, SEED_PERIOD } from './cloudseeds.js';
 import { CloudBodies, FORCE_FLOATS, FORCE_MAX } from './cloudbodies.js';
 import { VOL_SPAN, VOL_H, VOL_UNDER, CP_FLOATS, CLOUD_BASE, CLOUD_EXT, CLOUD_NEAR, LUMP_HIGH, HOLE_CLOUDS, CB } from './wgsl/cloudbody.js';
@@ -167,10 +168,14 @@ export class Engine {
     // loaded before the simulation so CLOUD_BODY can sculpt real 3D billowing clouds and fluid curl physics
     const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
     this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
-    this.cloudNoise = await makeCloudNoise(device);
+    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map.meta.id)]);
+    this.cloudNoise = cloudNoise;
+    this.aaa = aaa;
+    this.aaaPacksLoaded = aaa.activeCount > 0;
     this.sim.cloudEditTex = this.editTex;
     this.sim.cloudShapeTex = this.cloudNoise.shape;
     this.sim.cloudAtlasTex = this.cloudNoise.heroAtlas;
+    this.sim.windCfdBuf = this.aaa.windBuf;
     await this.sim.load(map, (f, text) => progress(0.05 + f * 0.5, text));
     progress(0.6, 'Preparing the picture');
 
@@ -268,8 +273,10 @@ export class Engine {
     this.lTerrain = layout(device, 'terrain fields', [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
-      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true), L.ubo(22, 'v')]);
+      L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true), L.ubo(22, 'v'),
+      L.buf(23, 'f', true), L.buf(24, 'f', true), L.buf(25, 'f', true)]);
     // (22: the land's detail over the Sword's carved cuts, see LOD_WGSL in terrainlod.js; all zero while there are none)
+    // (23..25: Colab AAA 4-bounce World GI + Bent Normals, Photogrammetry PBR Atlas, and JONSWAP FFT Water + Photon Caustics: 0 extra texture slots!)
     this.lodCutBuf = uniformBuffer(device, 'land over cuts', 4 + 8 * 8);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
@@ -277,7 +284,8 @@ export class Engine {
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(device, `terrain fields ${k}.${c}`, this.lTerrain,
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
-        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf]));
+        this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf,
+        this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
     this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
       buffers: [
@@ -454,8 +462,8 @@ export class Engine {
     this.pBlur = await computePipeline(device, 'glow spread', [this.lShaft], BLUR);
     this.parts.shafts = SHAFTS_ON; this.parts.glow = GLOW_ON; this._shaftOn = false; this._glowOn = false;
     // (the vertex stage reads the picture too: nine reads at the sun's disc, once a frame, for whether the sun shows)
-    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f'), L.tex(4, 'f')]);
-    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view]);
+    this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f'), L.tex(4, 'f'), L.tex(5, 'f', 'float', '3d')]);
+    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view, this.aaa.lutTex.view]);
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
 
     // pass descriptors, reused every frame
@@ -1474,7 +1482,7 @@ export class Engine {
   destroy() {
     this.cuts?.destroy(); this.swordfx?.destroy?.(); this.waterBalls?.destroy(); this.cuts = this.swordfx = this.waterBalls = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
-    this.farLight?.destroy(); this.portal?.destroy();
+    this.farLight?.destroy(); this.portal?.destroy(); this.aaa?.destroy(); this.aaa = null;
     // (the clouds' histories are an array, their noise an object: not caught by the sweep below)
     for (const t of this.cloudHist || []) t.destroy();
     for (const t of Object.values(this.cloudNoise || {})) t?.destroy?.();

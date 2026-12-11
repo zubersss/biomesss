@@ -253,6 +253,9 @@ ${FRAME}
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 @group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
+@group(1) @binding(23) var<storage, read> farGI : array<vec2u>;  // Colab AAA 1024^2: .x=(4-bounce GI sqrt RGB, SkyAO), .y=(BentNormal XYZ, Cavity)
+@group(1) @binding(24) var<storage, read> pbrAtlas : array<u32>; // Colab AAA 4x512^2: Photogrammetry PBR (Desert/Prairie/Snow/Jungle: h, nx, nz, ao)
+@group(1) @binding(25) var<storage, read> waterPack : array<u32>;// Colab AAA 32x128^2: JONSWAP FFT wave normals (xy), crest foam (z), photon caustics (w)
 ${FIELD_READ}
 ${LOD_WGSL}
 ${SKY}
@@ -268,6 +271,60 @@ fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
   let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
   return vec2f(mix(1.0, 0.15 + 0.85 * fl.z * fl.z, w) * ridge, ridge);
+}
+// Colab AAA 4-Bounce World GI + 384-Ray Sky AO + Directional Bent Normal + Multi-Scale Cavity (0 texture slots!)
+struct FarGI { gi : vec3f, ao : f32, bn : vec3f, cav : f32 }
+fn farGICell(i : vec2i, n : i32) -> vec2u {
+  var c = i;
+  if (any(i < vec2i(0)) || any(i >= vec2i(n))) {
+    let p = 2 * n;
+    c = ((i % vec2i(p)) + vec2i(p)) % vec2i(p);
+    c = select(c, vec2i(p - 1) - c, c >= vec2i(n));
+  }
+  return farGI[c.y * n + c.x];
+}
+fn farGIAt(xz : vec2f) -> FarGI {
+  let n = i32(sqrt(f32(arrayLength(&farGI))) + 0.5);
+  let f = (xz + F.world.xy) / (F.world.z / f32(n)) - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let w00 = farGICell(i, n); let w10 = farGICell(i + vec2i(1, 0), n);
+  let w01 = farGICell(i + vec2i(0, 1), n); let w11 = farGICell(i + vec2i(1, 1), n);
+  let a = mix(mix(unpack4x8unorm(w00.x), unpack4x8unorm(w10.x), u.x), mix(unpack4x8unorm(w01.x), unpack4x8unorm(w11.x), u.x), u.y);
+  let b = mix(mix(unpack4x8unorm(w00.y), unpack4x8unorm(w10.y), u.x), mix(unpack4x8unorm(w01.y), unpack4x8unorm(w11.y), u.x), u.y);
+  var o : FarGI;
+  o.gi = min(a.rgb * a.rgb * 2.0, vec3f(1.8));
+  o.ao = a.a;
+  o.bn = normalize(b.rgb * 2.0 - 1.0 + vec3f(0.0, 1e-4, 0.0));
+  o.cav = b.a;
+  return o;
+}
+// Colab AAA Photogrammetry-Grade Physically Simulated Terrain PBR lookup (4 x 512^2 tiled storage buffer, 0 texture slots!)
+fn pbrTileAt(tile : u32, uvIn : vec2f) -> vec4f {
+  let g = fract(uvIn) * 512.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+  let x0 = u32(i.x & 511); let x1 = (x0 + 1u) & 511u;
+  let y0 = u32(i.y & 511); let y1 = (y0 + 1u) & 511u;
+  let base = tile * 262144u;
+  let c00 = unpack4x8unorm(pbrAtlas[base + (y0 << 9u) + x0]);
+  let c10 = unpack4x8unorm(pbrAtlas[base + (y0 << 9u) + x1]);
+  let c01 = unpack4x8unorm(pbrAtlas[base + (y1 << 9u) + x0]);
+  let c11 = unpack4x8unorm(pbrAtlas[base + (y1 << 9u) + x1]);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+// Colab AAA JONSWAP FFT Spectral Water Waves + 134M-Photon Refractive Caustics (32 x 128^2 seamless 8 s loop!)
+fn waterFrameAt(fr : u32, uvIn : vec2f) -> vec4f {
+  let g = fract(uvIn) * 128.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+  let x0 = u32(i.x & 127); let x1 = (x0 + 1u) & 127u;
+  let y0 = u32(i.y & 127); let y1 = (y0 + 1u) & 127u;
+  let base = fr * 16384u;
+  let c00 = unpack4x8unorm(waterPack[base + (y0 << 7u) + x0]);
+  let c10 = unpack4x8unorm(waterPack[base + (y0 << 7u) + x1]);
+  let c01 = unpack4x8unorm(waterPack[base + (y1 << 7u) + x0]);
+  let c11 = unpack4x8unorm(waterPack[base + (y1 << 7u) + x1]);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+fn waterPackAt(uvIn : vec2f, tSec : f32) -> vec4f {
+  let ft = fract(tSec * 0.125) * 32.0;
+  let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
+  return mix(waterFrameAt(f0, uvIn), waterFrameAt(f1, uvIn), fract(ft));
 }
 // The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
 // plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
@@ -1298,6 +1355,26 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     c *= 1.0 + clod * nearK;
     n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
   }
+  // ---- Colab AAA Photogrammetry-Grade Physically Simulated Surface PBR (wind ripples, snow sastrugi + crystal facets, volcanic rock, turf clods)
+  var pbrGlint = 0.0;
+  let pbrK = (1.0 - smoothstep(0.035, 0.16, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.75 * canopy) * ${NEAR_K};
+  if (pbrK > 0.005 && arrayLength(&pbrAtlas) >= 262144u) {
+    var pTile = 1u; var pScale = 2.1; var pStrength = 0.34;
+    var pCoord = xz + F.world.xy;
+    if (snow > 0.45) { pTile = 2u; pScale = 2.8; pStrength = 0.26; }
+    else if (sandCover > 0.45) {
+      pTile = 0u; pScale = 2.0; pStrength = 0.32 * (1.0 - 0.5 * tread);
+      // Orient GPU-simulated Aeolian sand ripples perpendicular to the local wind!
+      pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
+    } else if (rockAmt > 0.38 || slope > 0.52) { pTile = 3u; pScale = 3.0; pStrength = 0.48; }
+    let pb = pbrTileAt(pTile, pCoord / pScale);
+    let pNx = (pb.y * 2.0 - 1.0) * pStrength * pbrK;
+    let pNz = (pb.z * 2.0 - 1.0) * pStrength * pbrK;
+    let pTilt = select(vec2f(pNx, pNz), wd * pNx + vec2f(-wd.y, wd.x) * pNz, pTile == 0u);
+    n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));
+    c *= mix(1.0, (0.84 + 0.32 * pb.x) * (0.86 + 0.22 * pb.w), pbrK * 0.78);
+    if (pTile == 2u) { pbrGlint = smoothstep(0.72, 0.96, pb.w) * pbrK; }
+  }
   // ---- light
   let sunDir = F.sunDir.xyz;
   let sunC = F.sunColor.rgb * F.sunColor.a;
@@ -1368,14 +1445,28 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // 1080 it was always the desert's orange, at a desert's strength.)
   let alb = max(dot(c, vec3f(0.3333)), 0.03);
   let bTint = mix(vec3f(0.80, 0.46, 0.24), c * (0.5 / alb) * clamp(alb / 0.40, 0.55, 1.8), 0.75);
-  let bounce = sunC * bTint * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
+  var bounce = sunC * bTint * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
-  let farS = farShade(farL4, dist);
-  var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x * cav);
+  var farS = farShade(farL4, dist);
+  var skyLUse = skyL;
+  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 384-Ray Directional Bent Normals & Cavity (0 texture slots!)
+  if (F.world.z > 0.0 && arrayLength(&farGI) >= 65536u) {
+    let fgi = farGIAt(xz);
+    let dynSky = (0.35 + 0.65 * skyMap.y) * (1.0 - 0.82 * gloom);
+    // Directional Bent Normal bends ambient sky illumination naturally into canyons, cliffs, and valleys
+    let bnSky = clamp(dot(n, fgi.bn) * 0.55 + 0.45 * fgi.bn.y, 0.15, 1.15);
+    skyLUse = skyL * mix(1.0, (0.38 + 0.72 * bnSky) * (0.35 + 0.65 * fgi.ao), 0.65);
+    // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, glowing snow valleys, lush jungle fill!)
+    bounce = mix(bounce, fgi.gi * dynSky * 0.68, 0.78);
+    // Multi-scale terrain cavity subtly accentuates gullies & sunlit crests at all distances
+    let giCav = 1.0 + (fgi.cav - 0.5) * 0.42;
+    farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.35));
+  }
+  var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
-  let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
+  let glint = max(smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist)), pbrGlint * pow(nh, 18.0) * 1.4);
   // (and off the playa's smooth crust, salt most of all)
   col += sunC * lit * max(max(sandCover * (1.0 - wet), snow), mudK * (0.35 + 0.65 * salt) * (1.0 - wet)) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
   col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
@@ -1451,6 +1542,16 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let rf = (0.35 + 1.25 * gust) * (0.75 + 0.25 * F.wind.w);
     let rough = (0.05 + 0.04 * F.wind.z * 0.2) * mix(1.0, rf, 0.6) + 0.13 * smoothstep(0.5, 5.0, speed);
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
+    // ---- Colab AAA JONSWAP FFT Spectral Water Waves & Crest Foam (seamless 8 s loop, 0 texture slots!)
+    let hasWaterP = arrayLength(&waterPack) >= 65536u;
+    var wpData = vec4f(0.5, 0.5, 0.0, 0.42);
+    let wpFade = 1.0 - smoothstep(0.18, 0.95, px);
+    if (hasWaterP && wpFade > 0.01) {
+      let wpUV = (xz + F.world.xy - drift * t * 0.14) / 14.0;
+      wpData = waterPackAt(wpUV, t);
+      let fftSlope = (wpData.xy * 2.0 - 1.0) * (0.42 * rf + 0.18 * smoothstep(0.4, 4.0, speed)) * wpFade * smoothstep(0.02, 0.18, depth);
+      wn = normalize(wn + vec3f(fftSlope.x, 0.0, fftSlope.y));
+    }
     // the slope the ripples have that is too fine to be drawn at this distance (read away by the noise's smaller
     // copies): it widens the sun's glitter and blurs the sky in the water instead
     let unres = smoothstep(2.5, 6.5, lodW);
@@ -1475,22 +1576,32 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     var bed = col;
     let cK = (1.0 - unres) * smoothstep(0.02, 0.08, depth) * exp(-depth / 3.0) * (1.0 - snow) * smoothstep(0.3, 0.9, lit);
     if (cK * direct > 0.001) {
-      let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
-      let gd = (1.0 - sunDir.y / (1.333 * ct)) / ct * depth;
-      let rk = clamp(rough * 8.0, 0.5, 1.5);
-      var lapN = 0.0; var sx = 0.0;
-      let pxK = 1.0 - smoothstep(0.015, 0.06, px);
-      if (pxK > 0.0) {
-        let lc = log2(max(px * 256.0 / 1.7, 1.0));
-        let cdr = F.drift.zw * 0.05;                                         // (drifting at a twentieth of the wind)
-        let na = textureSampleLevel(tNoise, sTri, xz / 1.7 + fract((F.world.xy - cdr) / 1.7) + vec2f(0.13, 0.57), lc).a;
-        let nb = textureSampleLevel(tNoise, sTri, xz / 1.1 + fract((F.world.xy + cdr * 0.7) / 1.1) + vec2f(0.71, 0.29), lc + 0.63).a;
-        lapN = (na + nb - 1.0) * 8.0 * rk * pxK;                             // (curvature, per m)
-        sx = gd * 1.9 * rk * pxK;                                            // (its spread: 0.237 x 8)
+      if (hasWaterP && wpFade > 0.01) {
+        // 134M-Photon Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
+        let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;
+        let cUV = (xz + F.world.xy + refShift - drift * t * 0.14) / 11.0;
+        let pc = waterPackAt(cUV, t).w;
+        let pc2 = waterPackAt(cUV * 1.63 + vec2f(0.37, 0.71), t * 1.15).w;
+        let brightP = clamp(pow(pc * 0.72 + pc2 * 0.28, 1.25) * 2.65, 0.28, 2.85);
+        bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;
+      } else {
+        let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
+        let gd = (1.0 - sunDir.y / (1.333 * ct)) / ct * depth;
+        let rk = clamp(rough * 8.0, 0.5, 1.5);
+        var lapN = 0.0; var sx = 0.0;
+        let pxK = 1.0 - smoothstep(0.015, 0.06, px);
+        if (pxK > 0.0) {
+          let lc = log2(max(px * 256.0 / 1.7, 1.0));
+          let cdr = F.drift.zw * 0.05;                                         // (drifting at a twentieth of the wind)
+          let na = textureSampleLevel(tNoise, sTri, xz / 1.7 + fract((F.world.xy - cdr) / 1.7) + vec2f(0.13, 0.57), lc).a;
+          let nb = textureSampleLevel(tNoise, sTri, xz / 1.1 + fract((F.world.xy + cdr * 0.7) / 1.1) + vec2f(0.71, 0.29), lc + 0.63).a;
+          lapN = (na + nb - 1.0) * 8.0 * rk * pxK;                             // (curvature, per m)
+          sx = gd * 1.9 * rk * pxK;                                            // (its spread: 0.237 x 8)
+        }
+        let focus = gd * (waveLap * 1.5 * (1.0 - smoothstep(5e-6, 5e-5, skyMap.x)) + lapN);
+        let bright = clamp(1.0 / max(abs(1.0 + focus), 0.33), 0.3, 3.0) / (1.0 + min(1.1 * sx * sx, 0.33));
+        bed += c * sunC * direct * farS.y * (bright - 1.0) * cK;
       }
-      let focus = gd * (waveLap * 1.5 * (1.0 - smoothstep(5e-6, 5e-5, skyMap.x)) + lapN);
-      let bright = clamp(1.0 / max(abs(1.0 + focus), 0.33), 0.3, 3.0) / (1.0 + min(1.1 * sx * sx, 0.33));
-      bed += c * sunC * direct * farS.y * (bright - 1.0) * cK;
     }
     var wc = bed * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
     // the sky in it, and the clouds: where the reflected ray meets the clouds' floor, how much cloud the clouds'
@@ -1541,7 +1652,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
     let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
-    let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed);
+    let fftFoam = select(0.0, smoothstep(0.28, 0.78, wpData.z) * 0.38 * smoothstep(6.0, 18.0, F.wind.z) * wpFade * smoothstep(0.2, 1.0, depth), hasWaterP);
+    let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed) + fftFoam;
     // boiling: the surface seethes white
     var seethe = 0.0;
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }

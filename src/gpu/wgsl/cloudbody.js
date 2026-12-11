@@ -252,7 +252,19 @@ ${VOL_COMMON}
 @group(1) @binding(11) var oV : texture_storage_3d<rgba8unorm, write>;
 @group(1) @binding(12) var<storage, read_write> CP : CloudP;
 @group(1) @binding(13) var<storage, read_write> seeds : array<vec4f>;
+@group(1) @binding(14) var<storage, read> windCfd : array<u32>; // Colab AAA 4x512^2 3D Multi-Altitude Terrain CFD Wind
 const SG_B = ${SEED_GRID}; const SC_B = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
+fn cfdLayerAt(layer : u32, worldXZ : vec2f, worldSize : f32) -> vec4f {
+  let g = fract(worldXZ / worldSize) * 512.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+  let x0 = u32(i.x & 511); let x1 = (x0 + 1u) & 511u;
+  let y0 = u32(i.y & 511); let y1 = (y0 + 1u) & 511u;
+  let base = layer * 262144u;
+  let c00 = unpack4x8unorm(windCfd[base + (y0 << 9u) + x0]);
+  let c10 = unpack4x8unorm(windCfd[base + (y0 << 9u) + x1]);
+  let c01 = unpack4x8unorm(windCfd[base + (y1 << 9u) + x0]);
+  let c11 = unpack4x8unorm(windCfd[base + (y1 << 9u) + x1]);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
 // The clouds feel a power's wind, whirl and bent time over the power's own circle, as the clouds' bodies do (REACH in
 // gpu/cloudbodies.js): a driven wind over 1.2 times its area (all of it within 0.4 of that), a whirl strong enough
@@ -540,6 +552,22 @@ fn lumpAt(q : vec3f) -> vec2f {
     let orogCond = smoothstep(0.08, 0.36, orogSlope) * smoothstep(2.5, 12.0, hl) * 0.42 * smoothstep(75.0, 145.0, hag) * (1.0 - smoothstep(260.0, 480.0, hag)) * (0.45 + 0.55 * shS.r) * flK;
     t = max(t, min(t + orogCond, 1.15));
     orogDry = smoothstep(0.10, 0.38, -orogSlope) * smoothstep(3.0, 14.0, hl) * 0.12 * exp(-max(hag, 0.0) / 340.0);
+  }
+  // ---- Colab AAA 3D Multi-Altitude Navier-Stokes Terrain CFD Wind (Layers 1..3: real mountain-wave updrafts, lenticular cap condensation & leeward rain-shadow slots!)
+  if (U.world.z > 0.0 && hag > 40.0 && hag < 1200.0 && arrayLength(&windCfd) >= 1048576u) {
+    let wXZ = p + U.world.xy;
+    let cfLo = cfdLayerAt(select(1u, 2u, hag > 250.0), wXZ, U.world.z);
+    let cfHi = cfdLayerAt(select(2u, 3u, hag > 250.0), wXZ, U.world.z);
+    let lBlend = select(clamp((hag - 60.0) / 190.0, 0.0, 1.0), clamp((hag - 250.0) / 500.0, 0.0, 1.0), hag > 250.0);
+    let cf = mix(cfLo, cfHi, lBlend);
+    let cfdH = (cf.xy * 2.0 - 1.0) * 24.0;
+    let cfdW = (cf.z * 2.0 - 1.0) * 10.0;
+    let cfdK = (1.0 - smoothstep(500.0, 1150.0, hag));
+    horiz += (cfdH - CP.c.yz) * 0.28 * cfdK;
+    rise += cfdW * 1.10 * cfdK;
+    let waveCond = smoothstep(0.85, 3.2, cfdW) * 0.48 * smoothstep(85.0, 180.0, hag) * (1.0 - smoothstep(380.0, 720.0, hag)) * (0.45 + 0.55 * shS.r) * flK;
+    t = max(t, min(t + waveCond, 1.20));
+    orogDry += smoothstep(0.95, 3.5, -cfdW) * 0.14 * cfdK;
   }
   // Flyer 3D volumetric wake: flying through a cloud parts and swirls vapor outward around your body!
   let eye = vec3f(U.cam.x, U.cam.y, U.cam.z);

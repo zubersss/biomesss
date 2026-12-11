@@ -33,6 +33,7 @@ struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f
 @group(0) @binding(2) var sLin : sampler;
 @group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
 @group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
+@group(0) @binding(5) var tLut3D : texture_3d<f32>;     // (Colab AAA 32^3 Biome Cinema 3D Color Grading LUT)
 struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
 // The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
 // reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
@@ -70,6 +71,14 @@ const LUMA = vec3f(0.2126, 0.7152, 0.0722);
 // The look, on the tone-mapped colour (0..1, as the screen shows it). Worked out on the phone at a few dozen sums a
 // pixel, under the cost of reading the picture this pass already pays.
 fn look(o : vec3f, uv : vec2f) -> vec3f {
+  // Colab AAA Biome Cinema 3D Color Grading LUT (1 hardware-trilinear fetch replacing ~35 ALU ops per full-res pixel!)
+  let d = uv - 0.5;
+  let vig = 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  if (${GRADE ? '1.0' : '0.0'} > 0.5 && textureDimensions(tLut3D).x >= 16u) {
+    let lutN = f32(textureDimensions(tLut3D).x);
+    let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
+    return clamp(textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb * vig, vec3f(0.0), vec3f(1.0));
+  }
   let l = dot(o, LUMA);
   // vibrance: a dull colour gets up to VIB more of its own colour, a vivid one hardly any (no neon), black and near
   // black none (no coloured noise in the dark)
@@ -85,8 +94,7 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
   let light = smoothstep(0.42, 0.75, l2) * (1.0 - smoothstep(0.82, 0.98, l2));
   c *= 1.0 + ${TONE} * (shade * vec3f(-0.035, -0.005, 0.045) + light * vec3f(0.035, 0.008, -0.04));
   // the corners a little darker (on the screen's own shape: a wide oval)
-  let d = uv - 0.5;
-  c *= 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  c *= vig;
   return clamp(c, vec3f(0.0), vec3f(1.0));
 }
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {

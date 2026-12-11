@@ -29,7 +29,78 @@ function crackleBuffer(ctx, seconds) {
 }
 
 export class Sound {
-  constructor() { this.ctx = null; this.enabled = true; this.v = {}; this._boomEnd = 0; this._boomK = 0; }      // (_boom: when the thunder now rolling ends, and how loud it began)
+  constructor() { this.ctx = null; this.enabled = true; this.v = {}; this._boomEnd = 0; this._boomK = 0; this._biome = 'desert'; this._aaa = null; this._aaaLoading = false; }      // (_boom: when the thunder now rolling ends, and how loud it began)
+
+  setBiome(id) {
+    this._biome = id || 'desert';
+    this._applyBiomeReverb();
+  }
+
+  _applyBiomeReverb() {
+    if (!this.ctx || !this.reverb || !this._aaa) return;
+    const idx = { desert: 0, prairie: 1, snow: 2, jungle: 3 }[this._biome];
+    if (idx === undefined || !this._aaa.irs[idx]) { this.revWet.gain.setTargetAtTime(0, this.ctx.currentTime, 0.2); return; }
+    try {
+      this.reverb.buffer = this._aaa.irs[idx];
+      const wet = { desert: 0.28, prairie: 0.16, snow: 0.30, jungle: 0.22 }[this._biome] || 0.2;
+      this.revWet.gain.setTargetAtTime(wet, this.ctx.currentTime, 0.25);
+    } catch (e) {}
+  }
+
+  async _loadAudioPack() {
+    if (this._aaa || this._aaaLoading || typeof fetch !== 'function') return;
+    if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('aaa') === '0') return;
+    this._aaaLoading = true;
+    try {
+      const res = await fetch('./assets/aaa/audiopack_v1.bin.gz');
+      if (!res.ok) return;
+      let buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+        if (typeof DecompressionStream !== 'function') return;
+        const ds = new DecompressionStream('gzip');
+        buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
+      }
+      if (buf.byteLength < 64) return;
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      if (dv.getUint32(0, true) !== 0x55414D42 || dv.getUint32(4, true) !== 1) return; // 'BMAU' v1
+      const sr = dv.getUint32(12, true), irLen = dv.getUint32(16, true), irCount = dv.getUint32(20, true);
+      const loopLen = dv.getUint32(24, true), loopCount = dv.getUint32(28, true);
+      const irBytes = irCount * irLen * 4, loopBytes = loopCount * loopLen * 2;
+      if (buf.byteLength < 64 + irBytes + loopBytes || !this.ctx) return;
+      const ctx = this.ctx;
+      let off = 64;
+      const irs = [];
+      for (let k = 0; k < irCount; k++) {
+        const ab = ctx.createBuffer(2, irLen, sr);
+        const L = ab.getChannelData(0), R = ab.getChannelData(1);
+        const pcm = new Int16Array(buf.buffer, buf.byteOffset + off, irLen * 2); off += irLen * 4;
+        for (let i = 0; i < irLen; i++) { L[i] = pcm[i * 2] / 32768; R[i] = pcm[i * 2 + 1] / 32768; }
+        irs.push(ab);
+      }
+      const loops = [];
+      for (let k = 0; k < loopCount; k++) {
+        const ab = ctx.createBuffer(1, loopLen, sr);
+        const ch = ab.getChannelData(0);
+        const pcm = new Int16Array(buf.buffer, buf.byteOffset + off, loopLen); off += loopLen * 2;
+        for (let i = 0; i < loopLen; i++) ch[i] = pcm[i] / 32768;
+        loops.push(ab);
+      }
+      this._aaa = { irs, thunder: loops[0] || null, wind: loops[1] || null, water: loops[2] || null };
+      this._applyBiomeReverb();
+      // Hot-swap wind & rushing creek water voices to the Colab physically synthesized audio beds!
+      const swapLoop = (name, audioBuf) => {
+        const v = this.v[name]; if (!v || !audioBuf) return;
+        const src = ctx.createBufferSource(); src.buffer = audioBuf; src.loop = true;
+        src.connect(v.f); src.start();
+        try { v.src.stop(); v.src.disconnect(); } catch (e) {}
+        v.src = src;
+      };
+      swapLoop('wind', this._aaa.wind);
+      swapLoop('water', this._aaa.water);
+    } catch (e) {
+      console.warn('audio pack skipped:', e?.message || e);
+    }
+  }
 
   // Must be called from a tap (browsers only let sound start from a touch).
   start() {
@@ -38,7 +109,13 @@ export class Sound {
     const ctx = this.ctx = new AC({ latencyHint: 'interactive' });
     const out = ctx.createDynamicsCompressor(); out.threshold.value = -14; out.ratio.value = 6; out.attack.value = 0.005; out.release.value = 0.25;
     this.master = ctx.createGain(); this.master.gain.value = 0.7;
+    this._out = out;
     out.connect(this.master); this.master.connect(ctx.destination);
+    // Parallel hardware-accelerated stereo Convolution Reverb (fed by Colab 3D terrain ray-traced biome IRs!)
+    this.reverb = ctx.createConvolver();
+    this.revWet = ctx.createGain(); this.revWet.gain.value = 0;
+    out.connect(this.reverb); this.reverb.connect(this.revWet); this.revWet.connect(this.master);
+    this._loadAudioPack();
     const bufs = { white: noiseBuffer(ctx, 3, 'white'), pink: noiseBuffer(ctx, 4, 'pink'), brown: noiseBuffer(ctx, 4, 'brown'), crackle: crackleBuffer(ctx, 4) };
     // a voice: looping source -> filter -> gain -> out
     const voice = (name, buf, type, freq, q) => {
@@ -156,6 +233,16 @@ export class Sound {
     const b = this.v.boom; b.f.frequency.setValueAtTime(90 + 260 * near, t); b.g.gain.cancelScheduledValues(t); b.g.gain.setValueAtTime(0.0001, t);
     b.g.gain.linearRampToValueAtTime(1.1 * k, t + 0.03 + 0.15 * (1 - near)); b.g.gain.exponentialRampToValueAtTime(0.0001, end);
     if (near > 0.2) { const c = this.v.crack; c.g.gain.cancelScheduledValues(t); c.g.gain.setValueAtTime(0.0001, t); c.g.gain.linearRampToValueAtTime(0.8 * near * k, t + 0.004); c.g.gain.exponentialRampToValueAtTime(0.0001, t + 0.18); }
+    // Layer physically modeled multi-path canyon thunder shockwave when Colab audio pack is loaded!
+    if (this._aaa && this._aaa.thunder && this._out) {
+      try {
+        const src = this.ctx.createBufferSource(); src.buffer = this._aaa.thunder;
+        src.playbackRate.value = 0.88 + Math.random() * 0.22;
+        const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 280 + 1800 * near;
+        const g = this.ctx.createGain(); g.gain.value = 0.78 * k;
+        src.connect(lp); lp.connect(g); g.connect(this._out); src.start(t);
+      } catch (e) {}
+    }
   }
   // The quick form of a power: 0 wind, 1 fire, 2 water, 3 gravity, 4 ice, 5 storm (a bolt), 6 mist, 7 bloom, 8 time, 9 space,
   // 10 the Sword

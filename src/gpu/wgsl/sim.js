@@ -1622,6 +1622,18 @@ ${SIM_COMMON}
 @group(1) @binding(3) var tX : texture_2d<f32>;
 @group(1) @binding(4) var sLin : sampler;
 @group(1) @binding(5) var oWind : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(6) var<storage, read> windCfd : array<u32>; // Colab AAA 4x512^2 3D Navier-Stokes Terrain CFD Wind (0 texture slots!)
+
+fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
+  let g = fract(worldXZ / worldSize) * 512.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+  let x0 = u32(i.x & 511); let x1 = (x0 + 1u) & 511u;
+  let y0 = u32(i.y & 511); let y1 = (y0 + 1u) & 511u;
+  let c00 = unpack4x8unorm(windCfd[(y0 << 9u) + x0]);
+  let c10 = unpack4x8unorm(windCfd[(y0 << 9u) + x1]);
+  let c01 = unpack4x8unorm(windCfd[(y1 << 9u) + x0]);
+  let c11 = unpack4x8unorm(windCfd[(y1 << 9u) + x1]);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
 
 const C2 = 2500.0;      // square of the speed at which pressure evens out (m2/s2)
 fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest cell)
@@ -1673,7 +1685,17 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   // (faster up a hillside and over its crest, but against a cliff it stalls: it does not race up the face)
   let riseW = dot(wd, grad);
   let speedup = clamp(1.0 + 2.0 * riseW - 3.5 * max(riseW - 0.4, 0.0), 0.45, 1.6);
-  let want = wd * bl * gust * speedup * (1.0 - 0.88 * lee);
+  var want = wd * bl * gust * speedup * (1.0 - 0.88 * lee);
+  var cfdUp = 0.0;
+  // ---- Colab AAA 3D Navier-Stokes Terrain CFD Wind (Layer 0 ground: Venturi canyon jets, peak acceleration, lee shelter, LES turbulence!)
+  if (U.world.z > 0.0 && arrayLength(&windCfd) >= 1048576u) {
+    let cf = cfdGroundAt(q + U.world.xy, U.world.z);
+    let cfdV = (cf.xy * 2.0 - 1.0) * 24.0;
+    cfdUp = (cf.z * 2.0 - 1.0) * 10.0;
+    let cfdTurb = cf.w;
+    let gustMod = clamp(0.72 + 0.36 * gust + 0.28 * cfdTurb * (vnoise(gq * 3.7 + vec2f(4.3, 1.9)) - 0.35), 0.35, 1.9);
+    want = mix(want, cfdV * gustMod, 0.72);
+  }
   v += (want - v) * (1.0 - exp(-dt / 2.5));
   // trees slow the air
   let canopy = textureSampleLevel(tX, sLin, uv, 0.0).y;
@@ -1685,7 +1707,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
                  textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   // (over white-hot ground harder still: up to 26 m/s)
-  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2);
+  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
