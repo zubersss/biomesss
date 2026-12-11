@@ -347,7 +347,7 @@ function buildPeople(fine = true) {
       { p: [0, 1.36, 0.0], r: [0.192, 0.116], w: 1 }, { p: [0, 1.48, 0.0], r: [0.07, 0.06], w: 1 }, { p: [0, 1.57, 0.0], r: 0, w: 1 }]),
     S(8, 5), { ref: [1, 0, 0], phase: Math.PI / S(8, 5) });
   // 1 head: round, the jaw a little narrower, the chin forward
-  blob(m, 1, [0, 1.628, -0.004], [0.104, 0.124, 0.114], S(8, 5), S(5, 2), { phase: Math.PI / 2, squash: al => al < 0 ? 1 - 0.16 * al * al : 1 });
+  blob(m, 1, [0, 1.628, -0.004], [0.104, 0.124, 0.114], S(12, 5), S(6, 2), { phase: Math.PI / 2, squash: al => al < 0 ? 1 - 0.16 * al * al : 1 });
   // 18 nose: a small wedge
   if (fine) { const tip = [0, 1.607, -0.142], b = [[-0.021, 1.632, -0.108], [0.021, 1.632, -0.108], [0, 1.592, -0.112]];
     m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 18), m.vert(b[1], [0.6, 0.3, -0.7], 18), m.vert(tip, [0, 0.4, -1], 18));
@@ -365,7 +365,7 @@ function buildPeople(fine = true) {
     tube(m, part, S([{ p: [x, 1.0, 0], r: 0.075, w: 0 }, { p: [x, 0.86, 0], r: 0.082, w: 0 }, { p: [x, 0.68, 0.0], r: 0.07, w: 0 },
       { p: [x, 0.50, 0.0], r: 0.056, w: 0.5 }, { p: [x, 0.36, 0.008], r: 0.057, w: 1 }, { p: [x, 0.17, 0.004], r: 0.044, w: 1 },
       { p: [x, 0.09, 0.0], r: 0.046, w: 1.5 }],
-      [{ p: [x, 1.0, 0], r: 0.08, w: 0 }, { p: [x, 0.50, 0.0], r: 0.062, w: 0.5 }, { p: [x, 0.09, 0.0], r: 0.05, w: 1.5 }]), S(6, 4), { ref: [1, 0, 0] });
+      [{ p: [x, 1.0, 0], r: 0.08, w: 0 }, { p: [x, 0.50, 0.0], r: 0.062, w: 0.5 }, { p: [x, 0.09, 0.0], r: 0.05, w: 1.5 }]), S(8, 4), { ref: [1, 0, 0] });
     tube(m, part, S([{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.05, 0.062], r: [0.045, 0.05], w: 2 }, { p: [x, 0.055, -0.02], r: [0.052, 0.055], w: 2 },
       { p: [x, 0.04, -0.12], r: [0.048, 0.04], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }],
       [{ p: [x, 0.05, 0.075], r: 0, w: 2 }, { p: [x, 0.055, -0.02], r: [0.054, 0.056], w: 2 }, { p: [x, 0.035, -0.165], r: 0, w: 2 }]), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 6 });
@@ -376,7 +376,7 @@ function buildPeople(fine = true) {
       { p: [0.21 * s, 1.12, 0], r: 0.049, w: 0.5 }, { p: [0.21 * s, 1.0, -0.004], r: 0.047, w: 1 }, { p: [0.21 * s, 0.875, 0], r: 0.036, w: 1 },
       { p: [0.21 * s, 0.86, 0], r: 0, w: 1 }],
       [{ p: [0.205 * s, 1.465, 0], r: 0, w: 0 }, { p: [0.21 * s, 1.40, 0], r: 0.068, w: 0 }, { p: [0.21 * s, 1.12, 0], r: 0.053, w: 0.5 },
-        { p: [0.21 * s, 0.84, 0], r: 0.044, w: 1 }, { p: [0.21 * s, 0.78, 0], r: 0, w: 1 }]), S(6, 3), { ref: [1, 0, 0] });
+        { p: [0.21 * s, 0.84, 0], r: 0.044, w: 1 }, { p: [0.21 * s, 0.78, 0], r: 0, w: 1 }]), S(8, 3), { ref: [1, 0, 0] });
     if (fine) blob(m, part, [0.21 * s, 0.825, -0.006], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
   }
   // 6 a brimmed hat (straw or felt)
@@ -384,10 +384,10 @@ function buildPeople(fine = true) {
     { p: [0, 1.835, 0.0], r: 0.104 }, { p: [0, 1.845, 0.0], r: 0 }].filter((q, i) => fine || i !== 2), S(8, 5), { ref: [1, 0, 0] });
   // 7 a cover over the head (reshaped in the shader: head cloth, fur hat, helmet, hood, bonnet, turban)
   blob(m, 7, [0, 1.635, 0.004], [0.128, 0.13, 0.136], S(8, 5), S(4, 2), { phase: Math.PI / 2 });
-  // 8 skirt, robe or coat below the waist (its hem set in the shader)
-  tube(m, 8, [{ p: [0, 1.04, 0.0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0.0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.10, 0.0], r: [0.27, 0.22], w: 1 }], S(10, 6), { ref: [1, 0, 0], phase: Math.PI / S(10, 6) });
+  // 8 skirt, robe or coat below the waist (fuller flowing drape)
+  tube(m, 8, [{ p: [0, 1.04, 0.0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0.0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.48, 0.0], r: [0.23, 0.18], w: 0.65 }, { p: [0, 0.10, 0.0], r: [0.275, 0.225], w: 1 }], S(14, 6), { ref: [1, 0, 0], phase: Math.PI / S(14, 6) });
   // 9 scarf (or a collar)
-  tube(m, 9, [{ p: [0, 1.43, 0.0], r: [0.13, 0.095] }, { p: [0, 1.535, 0.0], r: [0.078, 0.072] }], S(8, 5), { ref: [1, 0, 0] });
+  tube(m, 9, [{ p: [0, 1.43, 0.0], r: [0.13, 0.095] }, { p: [0, 1.535, 0.0], r: [0.078, 0.072] }], S(10, 5), { ref: [1, 0, 0] });
   // 10 spear (in its own frame: y along it, the hand at 0)
   tube(m, 10, S([{ p: [0, -1.0, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }],
     [{ p: [0, -1.0, 0], r: 0.022 }, { p: [0, 1.36, 0], r: 0.034 }, { p: [0, 1.64, 0], r: 0 }]), 3);
@@ -431,12 +431,12 @@ function buildBeasts(fine = true) {
   // 0 body, 1 forequarters: a barrel 0.5 round, 1 long, its ends rounded (the shader gives each kind its outline)
   const barrel = (part, seg, zs) => tube(m, part, zs.map(z => { const r = 0.245 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(2 * z), 3)), 0.42); return { p: [0, 0, z], r: r < 1e-3 ? 0 : r }; }),
     seg, { ref: [1, 0, 0], phase: Math.PI / seg });
-  barrel(0, S(10, 6), S([-0.5, -0.475, -0.40, -0.27, -0.10, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
-  barrel(1, S(8, 5), S([-0.5, -0.45, -0.28, 0.0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
+  barrel(0, S(14, 6), S([-0.5, -0.475, -0.40, -0.27, -0.10, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
+  barrel(1, S(12, 5), S([-0.5, -0.45, -0.28, 0.0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
   // 2 hump
-  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(7, 5));
+  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(10, 5));
   // 3 neck (rings round the unit circle, from its base at 0 to its tip at 1)
-  tube(m, 3, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(y => ({ p: [0, y, 0], r: 1 })), S(7, 4), { ref: [1, 0, 0], phase: Math.PI / 7 });
+  tube(m, 3, S([0, 0.2, 0.4, 0.6, 0.8, 1.0], [0, 0.5, 1.0]).map(y => ({ p: [0, y, 0], r: 1 })), S(10, 4), { ref: [1, 0, 0], phase: Math.PI / 10 });
   // 12 mane: a thin crest along the neck
   { const rows = S([0, 0.33, 0.67, 1.0], [0, 1.0]).map(s => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
     const nrm = [[-1, 0, -0.3], [1, 0, -0.3], [1, 0, 0.6], [-1, 0, 0.6]];
@@ -446,11 +446,11 @@ function buildBeasts(fine = true) {
   tube(m, 4, S([{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.10, 0.44], r: [0.30, 0.30] }, { p: [0, 0.06, 0.30], r: [0.48, 0.46] }, { p: [0, 0.03, 0.06], r: [0.50, 0.48] },
     { p: [0, 0.02, -0.18], r: [0.46, 0.42] }, { p: [0, 0.03, -0.40], r: [0.44, 0.36] }, { p: [0, 0.0, -0.49], r: [0.24, 0.2] }, { p: [0, 0.0, -0.51], r: 0 }],
     [{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.04, 0.2], r: [0.5, 0.48] }, { p: [0, 0.03, -0.40], r: [0.44, 0.36] }, { p: [0, 0.0, -0.51], r: 0 }]),
-    S(7, 4), { ref: [1, 0, 0], phase: Math.PI / 2 });
-  if (fine) tube(m, 5, [{ p: [0, -0.20, 0.12], r: 0 }, { p: [0, -0.25, 0.0], r: [0.30, 0.11] }, { p: [0, -0.30, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 5, { ref: [1, 0, 0] });
+    S(10, 4), { ref: [1, 0, 0], phase: Math.PI / 2 });
+  if (fine) tube(m, 5, [{ p: [0, -0.20, 0.12], r: 0 }, { p: [0, -0.25, 0.0], r: [0.30, 0.11] }, { p: [0, -0.30, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 6, { ref: [1, 0, 0] });
   // 6 ears (weight: the side, -1 left, 1 right), built at the origin
   for (const s of [-1, 1]) tube(m, 6, S([{ p: [0, -0.05, 0], r: [0.30, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1.0, 0], r: 0, w: s }],
-    [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1.0, 0], r: 0, w: s }]), S(4, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+    [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1.0, 0], r: 0, w: s }]), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   // 7 antlers: a beam each side, with tines
   for (const s of [-1, 1]) {
     tube(m, 7, [{ p: [s * 0.10, -0.05, 0.02], r: 0.085 }, { p: [s * 0.36, 0.36, 0.12], r: 0.075 }, { p: [s * 0.54, 0.74, 0.06], r: 0.06 }, { p: [s * 0.56, 1.04, -0.10], r: 0.04 },
@@ -477,13 +477,13 @@ function buildBeasts(fine = true) {
   // 11 beard (in the head's frame)
   tube(m, 11, [{ p: [0, -0.30, -0.18], r: 0.10 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], S(4, 3));
   // 13 tail (rings round the unit circle along z, from its root at 0 to its tip at 1)
-  tube(m, 13, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(z => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(5, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  tube(m, 13, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(z => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(7, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   // 20..23 legs: left fore, right fore, left hind, right hind. Each is a jointed column the shader bends to put its
   // foot where the gait wants it: y runs from 0 at the hip down to -3 at the ground, a unit down each bone (the
   // upper leg, the cannon, the pastern and hoof, or the paw); the rings are unit circles the shader sizes.
   const legS = S([0, 0.35, 0.72, 1.0, 1.3, 1.7, 2.0, 2.3, 2.6, 2.84, 2.96, 3.0], [0, 1.0, 2.0, 2.8, 3.0]);
   for (let li = 0; li < 4; li++) {
-    tube(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / S(6, 3) });
+    tube(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(8, 3), { ref: [1, 0, 0], phase: Math.PI / S(8, 3) });
   }
   return m;
 }
@@ -491,25 +491,25 @@ function buildBeasts(fine = true) {
 // Birds and rabbits, in metres for a size of 1 (see SMALL in wgsl/folk.js).
 function buildSmall() {
   const m = mesh();
-  // ---- a bird (a crow's size; the shader grows ravens, hawks and vultures)
-  blob(m, 0, [0, 0.165, 0.0], [0.062, 0.058, 0.15], 6, 2, { axis: 'z', phase: Math.PI / 6 });
-  octa(m, 1, [0, 0.215, -0.165], 0.045);
-  tube(m, 2, [{ p: [0, 0.212, -0.20], r: 0.016 }, { p: [0, 0.205, -0.255], r: 0 }], 3, { ref: [1, 0, 0] });
-  m.face([[-0.05, 0.17, 0.12], [0.05, 0.17, 0.12], [0.07, 0.16, 0.27], [-0.07, 0.16, 0.27]], [0, 1, 0], 3, 0, true);
+  // ---- a sculpted bird (smooth aerodynamic body, swept tapered feathered wings & fanned tail)
+  blob(m, 0, [0, 0.165, 0.0], [0.064, 0.058, 0.155], 10, 4, { axis: 'z', phase: Math.PI / 10 });
+  blob(m, 1, [0, 0.215, -0.162], [0.042, 0.042, 0.052], 8, 3, { axis: 'z', phase: Math.PI / 8 });
+  tube(m, 2, [{ p: [0, 0.212, -0.198], r: 0.015 }, { p: [0, 0.202, -0.258], r: 0 }], 4, { ref: [1, 0, 0] });
+  m.face([[-0.048, 0.17, 0.12], [0.048, 0.17, 0.12], [0.082, 0.162, 0.275], [0, 0.158, 0.29], [-0.082, 0.162, 0.275]], [0, 1, 0], 3, 0, true);
   for (const s of [-1, 1]) {
-    m.face([[s * 0.04, 0.19, -0.065], [s * 0.25, 0.19, -0.06], [s * 0.25, 0.19, 0.075], [s * 0.04, 0.19, 0.09]], [0, 1, 0], 4, s, true);
-    m.face([[s * 0.25, 0.19, -0.06], [s * 0.44, 0.19, -0.005], [s * 0.45, 0.19, 0.045], [s * 0.25, 0.19, 0.075]], [0, 1, 0], 5, s, true);
+    m.face([[s * 0.04, 0.19, -0.068], [s * 0.25, 0.195, -0.055], [s * 0.25, 0.188, 0.082], [s * 0.04, 0.185, 0.09]], [0, 1, 0], 4, s, true);
+    m.face([[s * 0.25, 0.195, -0.055], [s * 0.45, 0.192, 0.008], [s * 0.47, 0.186, 0.048], [s * 0.36, 0.186, 0.082], [s * 0.25, 0.188, 0.082]], [0, 1, 0], 5, s, true);
     tube(m, 6, [{ p: [s * 0.025, 0.12, 0.01], r: 0.008, w: s }, { p: [s * 0.03, 0.0, 0.0], r: 0, w: s }], 3);
   }
-  // ---- a rabbit
-  blob(m, 10, [0, 0.13, 0.03], [0.072, 0.080, 0.135], 6, 2, { axis: 'z', phase: Math.PI / 6 });
-  blob(m, 11, [0, 0.22, -0.125], [0.046, 0.050, 0.062], 4, 2, { axis: 'z', phase: Math.PI / 4 });
+  // ---- a sculpted rabbit (smooth haunches, rounded head, long gracefully arched ears, fluffy cotton tail)
+  blob(m, 10, [0, 0.13, 0.03], [0.074, 0.082, 0.138], 10, 4, { axis: 'z', phase: Math.PI / 10 });
+  blob(m, 11, [0, 0.22, -0.125], [0.048, 0.052, 0.065], 8, 3, { axis: 'z', phase: Math.PI / 8 });
   for (const s of [-1, 1]) {
-    tube(m, 12, [{ p: [s * 0.022, 0.255, -0.12], r: [0.018, 0.009], w: s }, { p: [s * 0.028, 0.34, -0.12], r: [0.025, 0.010], w: s }, { p: [s * 0.032, 0.42, -0.115], r: 0, w: s }], 3, { ref: [1, 0, 0] });
-    tube(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 0.005, -0.10], r: 0 }], 3);
-    tube(m, 14, [{ p: [s * 0.05, 0.10, 0.10], r: 0.036 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 3);
+    tube(m, 12, [{ p: [s * 0.022, 0.255, -0.118], r: [0.018, 0.009], w: s }, { p: [s * 0.030, 0.335, -0.110], r: [0.026, 0.011], w: s }, { p: [s * 0.034, 0.425, -0.095], r: 0, w: s }], 5, { ref: [1, 0, 0] });
+    tube(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 0.005, -0.10], r: 0 }], 4);
+    tube(m, 14, [{ p: [s * 0.05, 0.10, 0.10], r: 0.038 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 5);
   }
-  octa(m, 15, [0, 0.15, 0.17], 0.032);
+  blob(m, 15, [0, 0.15, 0.172], [0.032, 0.032, 0.032], 6, 3);
   return m;
 }
 
@@ -890,11 +890,13 @@ export class FolkDraw {
     this.bShadows = device.createBuffer({ label: 'folk shadows', size: SHADOW_MAX * 32, usage: VB });
     this.bMarks = device.createBuffer({ label: 'folk marks', size: MAX_CREATURES * 32, usage: VB });
     this.bPeople = device.createBuffer({ label: 'folk people poses', size: MAX_CREATURES * PERSON_FLOATS * 4, usage: VB });
-    // what the shaders read: the uniforms, the land's shadow and its height, one set per step of the simulation
-    this.layout = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float')]);
+    // what the shaders read: uniforms, land shadow, height, plus Round 2 WorldArt 2D-array PBR textures!
+    this.layout = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'),
+      L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f')]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k)]));
+      this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k),
+        engine.aaa.artAlbTex.view, engine.aaa.artNrmTex.view, engine.sTri]));
     // pipelines
     const lay = [engine.lFrame, this.layout];
     const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] };

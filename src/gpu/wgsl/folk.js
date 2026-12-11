@@ -54,6 +54,33 @@ fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, gl
 }
 `;
 
+// Colab AI Round 2 WorldArt 12-layer hardware-mipmapped PBR textures (bound at 4,5,6 on folk.layout only — zero vLayout collision!)
+const ART_BIND = /* wgsl */`
+@group(1) @binding(4) var tArtAlb : texture_2d_array<f32>;
+@group(1) @binding(5) var tArtNrm : texture_2d_array<f32>;
+@group(1) @binding(6) var sArt : sampler;
+struct ArtOut { alb : vec3f, nrm : vec3f, gloss : f32 }
+fn artSurface(albedo : vec3f, n : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f32, glossIn : f32) -> ArtOut {
+  let dim = textureDimensions(tArtAlb).x;
+  if (dim < 32u) { return ArtOut(albedo, n, glossIn); }
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+  let ta = textureSampleLevel(tArtAlb, sArt, uv, layer, lod);
+  let tn = textureSampleLevel(tArtNrm, sArt, uv, layer, lod);
+  let aLin = ta.rgb * ta.rgb;
+  let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+  let cLum = max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+  let pTint = albedo * clamp(aLum * 4.0, 0.35, 1.85);
+  let pMatch = aLin * (cLum * 4.0);
+  let ao = mix(0.55, 1.06, tn.b);
+  let outAlb = mix(albedo, mix(pTint, pMatch, 0.34), albW) * ao;
+  let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.92);
+  let tg = normalize(cross(up, n)); let bt = cross(n, tg);
+  let outN = normalize(n + (tg * (tn.r * 2.0 - 1.0) + bt * (tn.g * 2.0 - 1.0)) * nrmW);
+  let outG = mix(glossIn, max(glossIn, clamp(1.0 - ta.a, 0.0, 1.0) * 0.40), 0.45);
+  return ArtOut(outAlb, outN, outG);
+}
+`;
+
 // What every creature hands its fragment shader.
 const CREATURE_OUT = /* wgsl */`
 struct CVOut {
@@ -69,7 +96,7 @@ struct CVOut {
   @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)
 }
 // Soot, wet, ice, fire and a struck flash over the part's own colour, then the light.
-fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
+fn creatureShadeN(v : CVOut, base : vec3f, nIn : vec3f, furSheen : f32) -> vec4f {
   var a = base;
   let ch = v.fx.y;
   a = mix(a, a * vec3f(0.50, 0.36, 0.24), smoothstep(0.0, 0.45, ch));
@@ -84,11 +111,17 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
   let hurt = clamp(v.fx2.x, 0.0, 1.0);
   glow += hurt * vec3f(2.2, 0.22, 0.14);
   a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
-  // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
   let zap = clamp(-v.fx2.x, 0.0, 1.0);
   glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
-  return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
+  // Soft velvet fur/feather rim scatter so wildlife silhouettes catch warm sunlight naturally
+  if (furSheen > 0.01) {
+    let view = normalize(F.cam.xyz - v.world);
+    let rim = pow(1.0 - max(dot(nIn, view), 0.0), 2.4) * furSheen * (0.35 + 0.65 * v.lu.x);
+    glow += a * (F.sunColor.rgb * 0.45 + F.skyHorizon.rgb * 0.35) * rim;
+  }
+  return vec4f(shadeLit(a, nIn, v.world, v.lu.x, gloss, glow), 1.0);
 }
+fn creatureShade(v : CVOut, base : vec3f) -> vec4f { return creatureShadeN(v, base, normalize(v.nrm), 0.0); }
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -108,6 +141,7 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
 // (kind + 4 * weapon + 16 * what is held: 0 nothing, 1 a stone, 2 a jar on the head, 3 a bucket, 4 firewood, 5 a hoe, 6 an axe)
 export const PEOPLE = /* wgsl */`
 ${HEAD}
+${ART_BIND}
 struct PVOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -435,14 +469,24 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     }
   }
   // soot, wet, ice, fire and a struck flash over the part's own colour, then the light
+  let pwArt = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
   var a = base;
+  var nP = normalize(v.nrm);
+  var gP = v.fx2.y;
+  let isClothP = part == 0 || (part >= 2 && part <= 9);
+  let isWoodP = part == 10 || part == 11 || part == 14 || part == 15 || part == 24;
+  if (isClothP || isWoodP) {
+    let pUv = vec2f(atan2(l.x, l.z + 1e-4) * 0.65 + l.x * 1.4, l.y * select(2.6, 3.2, isWoodP));
+    let ar = artSurface(a, nP, pUv, select(5, 7, isWoodP), pwArt * 2.8, select(0.76, 0.80, isWoodP), select(0.45, 0.48, isWoodP), gP);
+    a = ar.alb; nP = ar.nrm; gP = ar.gloss;
+  }
   let ch = v.fx.y;
   a = mix(a, a * vec3f(0.50, 0.36, 0.24), smoothstep(0.0, 0.45, ch));
   a = mix(a, vec3f(0.032, 0.03, 0.028), smoothstep(0.3, 1.0, ch) * 0.93);
   a *= 1.0 - 0.38 * v.fx.w;
   a = mix(a, a * vec3f(0.55, 0.32, 0.16), v.fx.x * 0.7);
   a = mix(a, vec3f(0.70, 0.85, 0.98), v.fx.z * 0.72);
-  let gloss = v.fx2.y + v.fx.w * 0.4 + v.fx.z * 1.1;
+  let gloss = gP + v.fx.w * 0.4 + v.fx.z * 1.1;
   let t = F.cam.w;
   let fl = 0.62 + 0.38 * sin(t * 19.0 + v.fx2.z * 50.0 + v.world.y * 7.0) * sin(t * 7.3 + v.fx2.z * 21.0 + v.world.x * 5.0);
   var glow = v.fx.x * vec3f(3.6, 1.2, 0.2) * (0.25 + 0.75 * v.lu.y) * fl;
@@ -452,7 +496,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
   let zap = clamp(-v.fx2.x, 0.0, 1.0);
   glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
-  return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
+  return vec4f(shadeLit(a, nP, v.world, v.lu.x, gloss, glow), 1.0);
 }
 `;
 
@@ -467,6 +511,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
 // hock that points back), so feet do not slide and the body can bob, pitch, crouch and lie down over them.
 export const BEASTS = /* wgsl */`
 ${HEAD}
+${ART_BIND}
 ${CREATURE_OUT}
 // the middle line of a neck bent evenly from angle a0 at its base to a1 at its tip (from upright toward forward)
 fn neckLine(a0 : f32, a1 : f32, s : f32, L : f32) -> vec3f {
@@ -932,7 +977,16 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
     base = mix(base, base * 0.12, dark);
   }
-  return creatureShade(w, base);
+  let pwF = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
+  var nB = normalize(v.nrm);
+  let bPart = i32(v.fx2.w + 0.5);
+  var furS = 0.0;
+  if (bPart < 7 || bPart > 10) {
+    let fUv = vec2f(v.loc.z * 2.8 + v.loc.x * 1.1, v.loc.y * 2.8);
+    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.76, 0.52, w.fx2.y);
+    base = ar.alb; nB = ar.nrm; furS = 0.34;
+  }
+  return creatureShadeN(w, base, nB, furS);
 }
 `;
 
@@ -941,6 +995,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
 // weight = side) and rabbits (10 body, 11 head, 12 ears (weight: side), 13 fore legs, 14 hind legs, 15 tail).
 export const SMALL = /* wgsl */`
 ${HEAD}
+${ART_BIND}
 ${CREATURE_OUT}
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
   @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
@@ -1104,7 +1159,16 @@ ${CREATURE_OUT}
     let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
     if (dot(e, e) < 0.00018 && v.loc.z > -0.2) { base = vec3f(0.03); }
   }
-  return creatureShade(v, base);
+  let pwS = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
+  var nS = normalize(v.nrm);
+  let sPart = i32(v.fx2.w + 0.5);
+  var furSm = 0.0;
+  if (sPart != 2 && sPart != 6) {
+    let sUv = vec2f(v.loc.z * 6.5 + v.loc.x * 2.5, v.loc.y * 6.5);
+    let ar = artSurface(base, nS, sUv, 4, pwS * 6.5, 0.72, 0.45, v.fx2.y);
+    base = ar.alb; nS = ar.nrm; furSm = 0.30;
+  }
+  return creatureShadeN(v, base, nS, furSm);
 }
 `;
 
@@ -1117,6 +1181,7 @@ ${CREATURE_OUT}
 // 5 gable, 6 door box, 7 water, 8 rubble heap, 9 rubble planks, 10 rubble posts, 11 well stone, 12 roof cap
 export const HOUSES = /* wgsl */`
 ${HEAD}
+${ART_BIND}
 struct HOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -1356,6 +1421,22 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   if (d1 > 0.0 && part != 8 && part != 9 && part != 10) {
     let cr = abs(sin(u * 2.3 + sin(L.y * 3.1 + seed * 20.0) * 1.4 + seed * 9.0));
     if (cr < 0.05 * d1 && fract(L.y * 0.7 + u * 0.13) < 0.7) { base *= 0.2; }
+  }
+  // Colab AI Round 2 WorldArt PBR for architecture (Adobe stucco, Cabin timber, Stone masonry, Roof shingles/thatch, Tent cloth!)
+  if (part != 7 && win < 1.5) {
+    var hLayer = 7; var hScale = 2.2; var hAlbW = 0.78; var hNrmW = 0.55;
+    if (style == 0) { hLayer = select(6, 7, part == 3); hScale = 2.4; }
+    else if (style == 4) { hLayer = select(select(8, 7, part == 3), 9, part == 1 || part == 2); hScale = 1.8; }
+    else if (style == 5) { hLayer = 5; hScale = 2.0; hNrmW = 0.42; }
+    else if (style == 6) { hLayer = select(6, 9, part == 1 || part == 2 || part == 12); hScale = 2.0; }
+    else {
+      if (part == 1 || part == 2 || part == 12) { hLayer = 9; hScale = 2.2; }
+      else if (part == 4 || (style == 2 && part == 0 && wallish && L.y < 0.35)) { hLayer = 8; hScale = 1.9; }
+      else { hLayer = 7; hScale = 2.4; }
+    }
+    let hUv = select(vec2f(L.x, L.z), vec2f(u, L.y), wallish) / hScale;
+    let arH = artSurface(base, n, hUv, hLayer, pwG / hScale, hAlbW, hNrmW, gloss);
+    base = arH.alb; n = arH.nrm; gloss = arH.gloss;
   }
   // soot (and a burning roof blackens), ice, snow on the roof
   let roofish = part == 1 || part == 2 || part == 12;

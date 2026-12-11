@@ -90,11 +90,11 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.30 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    for (let j = 0; j < 5; j++) {                                      // the head: five petals round a middle
-      const a = j / 5 * Math.PI * 2 + f * 0.7;
-      const at = (da, r, tone) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j / 5, f, tone);
-      if (plain) m.tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
-      else { const c = at(0, 0.05, 0), l = at(-0.38, 0.60, 0.55), t = at(0, 1.0, 1.0), r = at(0.38, 0.60, 0.55); m.tri(c, l, t); m.tri(c, t, r); }
+    for (let j = 0; j < 6; j++) {                                      // fuller 6-petal cupped blossom with drooping tips
+      const a = j / 6 * Math.PI * 2 + f * 0.7;
+      const at = (da, r, tone, y = 0) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j / 6, f, tone);
+      if (plain) m.tri(at(0, 0.06, 0.1, 0.02), at(-0.38, 0.96, 0.85, 0.04), at(0.38, 0.96, 0.85, 0.04));
+      else { const c = at(0, 0.05, 0, 0.02), l = at(-0.36, 0.62, 0.58, 0.09), t = at(0, 1.04, 1.0, 0.02), r = at(0.36, 0.62, 0.58, 0.09); m.tri(c, l, t); m.tri(c, t, r); }
     }
     if (plain) m.tri(m.vert(ox, hRel, oz, 0.30, 0.06, 0, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
     else {
@@ -133,13 +133,17 @@ function dandelion(detail) {
   return m;
 }
 
-// A flat head of ray petals round a middle, facing up (the shader turns it toward the sun).
+// A sculpted head of gracefully arched ray petals round a middle, facing up (the shader turns it toward the sun).
 function rays(m, count, inner, side, detail) {
   for (let j = 0; j < count; j++) {
     const a = j / count * Math.PI * 2, half = Math.PI / count;
+    const flutter = (j % 2 ? 0.035 : -0.025);
     const at = (da, r, tone, y = 0) => m.vert(0, 1, 0, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, (j * 0.618) % 1, 0, tone);
-    if (detail === 0) { const c = at(0, inner, 0.1, 0.02), l = at(-half * 0.82, side, 0.6), t = at(0, 1.0, 1.0, -0.03), r = at(half * 0.82, side, 0.6); m.tri(c, l, t); m.tri(c, t, r); }
-    else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.97, 0.85), at(half * 0.92, 0.97, 0.85));
+    if (detail === 0) {
+      const c = at(0, inner, 0.1, 0.02), l = at(-half * 0.85, side, 0.62, 0.07 + flutter);
+      const t = at(0, 1.04, 1.0, -0.06 + flutter), r = at(half * 0.85, side, 0.62, 0.07 + flutter);
+      m.tri(c, l, t); m.tri(c, t, r);
+    } else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.98, 0.85, 0.02), at(half * 0.92, 0.98, 0.85, 0.02));
   }
 }
 function disc(m, r, rise, sides) {
@@ -179,46 +183,66 @@ function sunflower(detail) {
   disc(m, 0.46, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
   return m;
 }
-// ---- tall grass: a clump of blades fanning out from one foot. Full: eight blades, each bent once; plainer: seven
-// straight slivers; plainest: four broad ones (far off, breadth stands in for number). The tone says how far up the
-// blade a corner is (the tips are paler, and carry the seed heads' colour where the grass is tallest).
+// ---- tall grass: a lush botanical clump of gracefully arching, tapered multi-segment blades fanning out on a
+// golden-angle spiral (full: 13 3-segment curving blades with natural droop; mid: 8 2-segment curved blades; far: 5).
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [9, 7, 4][detail], wide = [0.026, 0.032, 0.062][detail];
+  const blades = [13, 8, 5][detail], wide = [0.025, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
-    const az = b / blades * Math.PI * 2 + (b % 2) * 0.5, out = 0.13 + ((b * 5) % 4) * 0.07, len = 0.72 + ((b * 3) % 5) * 0.07;
+    const az = b * 2.39996 + 0.35 + (b % 3) * 0.12;
+    const out = 0.14 + ((b * 5) % 5) * 0.058, len = 0.62 + ((b * 7) % 6) * 0.105;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
-    const bx = dx * (0.03 + ((b * 11) % 5) * 0.03), bz = dz * (0.03 + ((b * 11) % 5) * 0.03);
-    const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
-    const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
+    const rad0 = 0.025 + Math.sqrt((b + 0.5) / blades) * 0.14;
+    const bx = dx * rad0, bz = dz * rad0;
+    const tw = (b % 2 ? 1 : -1) * 0.035;
+    const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0);
+    const c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
     if (detail === 0) {
-      const e = m.vert(bx + dx * out * 0.8 - sx * wide * 0.8, len * 0.55, bz + dz * out * 0.8 - sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55), f = m.vert(bx + dx * out * 0.8 + sx * wide * 0.8, len * 0.55, bz + dz * out * 0.8 + sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55);
+      // 3-segment graceful botanical arch (upright base -> curving mid -> arching tip with organic side twist!)
+      const m1x = bx + dx * out * 0.48 + sx * tw * 0.4, m1z = bz + dz * out * 0.48 + sz * tw * 0.4;
+      const m2x = bx + dx * out * 1.45 + sx * tw,       m2z = bz + dz * out * 1.45 + sz * tw;
+      const tx  = bx + dx * out * 2.75 + sx * tw * 1.6, tz  = bz + dz * out * 2.75 + sz * tw * 1.6;
+      const e1 = m.vert(m1x - sx * wide * 0.86, len * 0.38, m1z - sz * wide * 0.86, 0, 0, 0, 0, 0, b, 0.36);
+      const f1 = m.vert(m1x + sx * wide * 0.86, len * 0.38, m1z + sz * wide * 0.86, 0, 0, 0, 0, 0, b, 0.40);
+      const e2 = m.vert(m2x - sx * wide * 0.52, len * 0.78, m2z - sz * wide * 0.52, 0, 0, 0, 0, 0, b, 0.74);
+      const f2 = m.vert(m2x + sx * wide * 0.52, len * 0.78, m2z + sz * wide * 0.52, 0, 0, 0, 0, 0, b, 0.78);
+      const tip = m.vert(tx, len * 0.96, tz, 0, 0, 0, 0, 0, b, 1.0);
+      m.tri(a, c, f1); m.tri(a, f1, e1);
+      m.tri(e1, f1, f2); m.tri(e1, f2, e2);
+      m.tri(e2, f2, tip);
+    } else if (detail === 1) {
+      const m1x = bx + dx * out * 0.95, m1z = bz + dz * out * 0.95;
+      const e = m.vert(m1x - sx * wide * 0.72, len * 0.56, m1z - sz * wide * 0.72, 0, 0, 0, 0, 0, b, 0.56);
+      const f = m.vert(m1x + sx * wide * 0.72, len * 0.56, m1z + sz * wide * 0.72, 0, 0, 0, 0, 0, b, 0.56);
+      const tip = m.vert(bx + dx * out * 2.55, len * 0.96, bz + dz * out * 2.55, 0, 0, 0, 0, 0, b, 1.0);
       m.tri(a, c, f); m.tri(a, f, e); m.tri(e, f, tip);
-    } else m.tri(a, c, tip);
+    } else {
+      const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1.0);
+      m.tri(a, c, tip);
+    }
   }
   return m;
 }
-// ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3.84 m): broad blades spread over the cell,
-// since far off breadth stands in for number (a blade narrower than a pixel only flickers). Three meshes of fewer and
-// broader blades. Their corners are marked (the `order` number, which grass does not use otherwise: 1) so that the
-// drawing shades their feet less: these blades stand apart, and a broad dark foot showed as a dark tuft.
+// ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3.84 m): broad curving blades spread over the cell
 function tuft(span, wide, counts) {
   return detail => {
     const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
-      // (feet spread over the cell on a golden-angle spiral, every blade turned its own way and leaning out a little)
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
-      const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len = 0.74 + ((b * 3) % 5) * 0.065;
-      const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.10 + ((b * 5) % 4) * 0.05;
+      const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len = 0.70 + ((b * 3) % 5) * 0.085;
+      const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.14 + ((b * 5) % 4) * 0.06;
       const a = m.vert(bx - sx * w, 0, bz - sz * w, 0, 0, 0, 0, 1, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 0, 0, 0, 0, 1, b, 0);
-      m.tri(a, c, m.vert(bx - sz * out, len, bz + sx * out, 0, 0, 0, 0, 1, b, 1));
+      if (detail === 0) {
+        const e = m.vert(bx - sz * out * 0.45 - sx * w * 0.65, len * 0.55, bz + sx * out * 0.45 - sz * w * 0.65, 0, 0, 0, 0, 1, b, 0.55);
+        const f = m.vert(bx - sz * out * 0.45 + sx * w * 0.65, len * 0.55, bz + sx * out * 0.45 + sz * w * 0.65, 0, 0, 0, 0, 1, b, 0.55);
+        const tip = m.vert(bx - sz * out * 1.45, len, bz + sx * out * 1.45, 0, 0, 0, 0, 1, b, 1.0);
+        m.tri(a, c, f); m.tri(a, f, e); m.tri(e, f, tip);
+      } else m.tri(a, c, m.vert(bx - sz * out * 1.2, len, bz + sx * out * 1.2, 0, 0, 0, 0, 1, b, 1));
     }
     return m;
   };
 }
-// (the rings' tufts: 9 and 6 blades at full detail, 6 and 4 until build 903: the owner, 2026-12-06, "the grass
-// should be denser as well"; beyond the near clumps the tufts stood apart over bare ground)
-const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.08, [9, 6, 4]), tuft(RINGS[1].cell, 0.23, [8, 6, 4])];
+const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [11, 7, 5]), tuft(RINGS[1].cell, 0.22, [9, 6, 4])];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -339,11 +363,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  // (petals let the sun through, and grass blades too: against a low sun their tips glow gold)
-  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
-  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.0) * 0.9 * t * t; }
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
-  var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
+  // (petals let the sun through, and grass blades glow richly golden-emerald backlit against the sun!)
+  var through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.85 * f32(part == 1);
+  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 1.8) * 1.25 * t * t; }
+  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 14.0) * 0.22 * t, kind == ${GRASS_KIND});
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.72, kind == ${GRASS_KIND});
+  var col = c * (sunC * (0.52 + 0.38 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.55 + 0.28 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.09);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   // the air between it and the eye, worked out once per flower (FLOWER_AIR): the cloud's shadow, the haze and the
   // clouds in front act on the colour as col * M + A. Time bent (it mixes the channels) is done here, before it,

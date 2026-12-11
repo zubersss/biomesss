@@ -380,9 +380,9 @@ export class Engine {
     this.figUBO = uniformBuffer(device, 'figure', 20);         // (8..11: the Sword's pose, sword.pose; 12..19: the robe, Robe)
     this.robe = new Robe();
     this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);   // (the Sword's swings, figure.js: written once)
-    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v')]);
+    this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v'), L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f')]);
     this.bgFig = [];
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin, this.figKeys]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt('Sh', c, k), this.sLin, this.figKeys, this.aaa.artAlbTex.view, this.aaa.artNrmTex.view, this.sTri]));
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });   // (the robe is a single sheet, seen from both sides)

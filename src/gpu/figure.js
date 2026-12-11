@@ -79,7 +79,7 @@ function cone(out, idx, cx, cz, y0, y1, r0, r1, part, seg, rows, fr = () => 1) {
 // the face is (seen into, the face lies in its shadow), falling at the back and sides into a cowl over the
 // shoulders. Its part carries how far down it is (9 + 0.4 v).
 function hood(out, idx) {
-  const rows = 12, seg = 24, cy = 1.655, R = 0.2, P = [];
+  const rows = 16, seg = 32, cy = 1.655, R = 0.2, P = [];
   for (let j = 0; j <= rows; j++) {
     const v = j / rows;
     for (let i = 0; i <= seg; i++) {
@@ -127,10 +127,10 @@ export function buildFigure() {
   capsule(v, idx, 0.11, 0.10, 0.88, 0, 0.075, 0.10, 3, 8, 2);
   capsule(v, idx, -0.31, 0.86, 1.38, 0, 0.055, 0.07, 4, 8, 2); // arms
   capsule(v, idx, 0.31, 0.86, 1.38, 0, 0.055, 0.07, 5, 8, 2);
-  // the robe: its skirt from the waist to the ankles, belling out toward the hem; wide sleeves, open at the wrist; the hood
-  cone(v, idx, 0, 0.0, 1.10, 0.05, 0.215, 0.40, 8, 20, 9, t => 1 + 0.06 * Math.sin(t * Math.PI));
-  cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.14, 4, 10, 4);
-  cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.14, 5, 10, 4);
+  // the robe: higher-res sculpted flowing skirt with rich billowing drape, wide sleeves, ominous hood
+  cone(v, idx, 0, 0.0, 1.10, 0.05, 0.215, 0.42, 8, 36, 14, t => 1 + 0.07 * Math.sin(t * Math.PI));
+  cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.145, 4, 16, 7);
+  cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.145, 5, 16, 7);
   hood(v, idx);
   blade(v, idx);                                                // the Sword: 12 triangles of blade,
   box(v, idx, -0.022, 0.022, BLADE_TOP, -0.05, -0.095, 0.095, 7);   // 12 of guard
@@ -217,6 +217,9 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
 }
 // ---- the Sword's swings (figure.js: the table and its sums are the same on the CPU, figTip)
 @group(1) @binding(3) var<uniform> KEYS : array<vec4f, ${SWING_KEYS_VEC4}>;   // SWING_KEYS, 4 to a vec4
+@group(1) @binding(4) var tArtAlb : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Layer 10=Hero Cloak, 11=Damascus Steel)
+@group(1) @binding(5) var tArtNrm : texture_2d_array<f32>;
+@group(1) @binding(6) var sArt : sampler;
 fn mx(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 fn my(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 fn mz(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
@@ -344,13 +347,28 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
   let inner = cloth && dot(n, view) < 0.0;
   if (inner) { n = -n; }
   if (v.part > 5.5 && v.part < 7.5) {
-    // the Sword: polished steel (gold in realm II) that glows, brightest along its edges; the guard and grip dark
+    // the Sword: forged Damascus steel (gold in realm II) that glows along its edges; the guard and grip dark
     let gold = O.sword.w > 1.5;
     let hue = select(vec3f(0.80, 0.86, 1.0), vec3f(1.0, 0.70, 0.26), gold);
     let edge = select(clamp((v.part - 6.0) / 0.8, 0.0, 1.0), 0.0, v.part > 6.9);
-    let base = select(hue * 0.55, vec3f(0.10, 0.09, 0.08) + hue * 0.06, v.part > 6.9);
-    let spec = pow(max(dot(reflect(-F.sunDir.xyz, n), view), 0.0), 24.0) * F.sunColor.a;
-    var col = base * (F.sunColor.rgb * max(dot(n, F.sunDir.xyz), 0.0) * F.sunColor.a * 0.6 + F.skyTop.rgb * 0.5) + F.sunColor.rgb * spec * 0.8;
+    var base = select(hue * 0.55, vec3f(0.10, 0.09, 0.08) + hue * 0.06, v.part > 6.9);
+    var nSw = n;
+    let dimS = textureDimensions(tArtAlb).x;
+    if (dimS >= 32u && v.part < 6.9) {
+      let lpS = v.world - O.pos.xyz;
+      let sUv = vec2f(edge * 0.8, (lpS.y + lpS.z) * 2.8);
+      let lodS = clamp(log2(max(dist * F.misc.w * 2.8 * f32(dimS), 1.0)), 0.0, 8.0);
+      let taS = textureSampleLevel(tArtAlb, sArt, sUv, 11, lodS);
+      let tnS = textureSampleLevel(tArtNrm, sArt, sUv, 11, lodS);
+      let aLinS = taS.rgb * taS.rgb;
+      let aLumS = max(dot(aLinS, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+      base *= clamp(0.60 + 1.6 * aLumS, 0.55, 1.55) * mix(0.75, 1.08, tnS.b);
+      let upS = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(nSw.y) > 0.92);
+      let tgS = normalize(cross(upS, nSw)); let btS = cross(nSw, tgS);
+      nSw = normalize(nSw + (tgS * (tnS.r * 2.0 - 1.0) + btS * (tnS.g * 2.0 - 1.0)) * 0.35);
+    }
+    let spec = pow(max(dot(reflect(-F.sunDir.xyz, nSw), view), 0.0), 28.0) * F.sunColor.a;
+    var col = base * (F.sunColor.rgb * max(dot(nSw, F.sunDir.xyz), 0.0) * F.sunColor.a * 0.65 + F.skyTop.rgb * 0.55) + F.sunColor.rgb * spec * 0.95;
     col += hue * select(0.0, (0.7 + 3.3 * edge * edge * edge) * select(1.0, 1.7, gold), v.part < 6.9);
     return vec4f(airBetween(col, v.world, view, dist), 1.0);
   }
@@ -370,7 +388,7 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
     // (folds running down it, deeper toward the hem)
     let a = atan2(lp.z, lp.x) - O.pos.w;
     let tg = vec3f(-sin(a + O.pos.w), 0.0, cos(a + O.pos.w));
-    nf = normalize(n + tg * sin(a * 11.0 + t * 1.5) * (0.15 + 0.35 * t));
+    nf = normalize(n + tg * sin(a * 11.0 + t * 1.5) * (0.18 + 0.40 * t));
   }
   else if (isSleeve(v.part)) { c = mix(robe, trim, smoothstep(0.86, 0.92, t)); }
   else if (isHood(v.part)) {
@@ -378,6 +396,21 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
     let fwd = vec2f(sin(O.pos.w), -cos(O.pos.w));
     let toward = dot(normalize(lp.xz + vec2f(1e-4)), fwd);
     c = mix(robe, trim, smoothstep(0.6, 0.8, toward) * smoothstep(0.24, 0.30, t) * 0.8);
+  }
+  // Colab AI Round 2 WorldArt: Real SDXL + Marigold heavy woven royal cloak cloth micro-weave & normals!
+  let dimC = textureDimensions(tArtAlb).x;
+  if (dimC >= 32u && (cloth || v.part < 0.5)) {
+    let angC = atan2(lp.z, lp.x) - O.pos.w;
+    let cUv = vec2f(angC * 0.72, lp.y * 2.4);
+    let lodC = clamp(log2(max(dist * F.misc.w * 2.4 * f32(dimC), 1.0)), 0.0, 8.0);
+    let taC = textureSampleLevel(tArtAlb, sArt, cUv, 10, lodC);
+    let tnC = textureSampleLevel(tArtNrm, sArt, cUv, 10, lodC);
+    let aLinC = taC.rgb * taC.rgb;
+    let aLumC = max(dot(aLinC, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+    c *= clamp(0.45 + 2.2 * aLumC, 0.45, 1.65) * mix(0.62, 1.08, tnC.b);
+    let upC = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(nf.y) > 0.92);
+    let tgC = normalize(cross(upC, nf)); let btC = cross(nf, tgC);
+    nf = normalize(nf + (tgC * (tnC.r * 2.0 - 1.0) + btC * (tnC.g * 2.0 - 1.0)) * 0.42);
   }
   // in the land's shadow or under the palms, the sun does not reach
   let Sh = textureSampleLevel(tSh, sLin, v.world.xz / F.map.x, 0.0);

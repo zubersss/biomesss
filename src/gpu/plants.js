@@ -30,7 +30,7 @@ function meshBuilder() {
 // and down, and under them a skirt of dead ones hanging straw-brown against the trunk. Until build 1073 a palm had 11
 // broad fronds in three even tiers on a thin trunk: from the second row on, it read as a ball on a stick.
 const smooth01 = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
-const PALM_GREEN = 18, PALM_DEAD = 6;
+const PALM_GREEN = 22, PALM_DEAD = 7;
 const PALM_FRONDS = (() => {
   const f = [];
   for (let i = 0; i < PALM_GREEN; i++) {
@@ -69,7 +69,7 @@ const palmR = t => 0.27 - 0.05 * t + 0.20 * Math.pow(Math.max(0, 1 - t * 7), 2) 
 function palm(far = false) {
   const m = meshBuilder();
   const ts = far ? [0, 0.5, 1.02] : [0, 0.03, 0.08, 0.17, 0.32, 0.5, 0.68, 0.84, 0.94, 1.03];
-  const sides = far ? 4 : 8;
+  const sides = far ? 4 : 10;
   ts.forEach((t, j) => {
     const c = palmAt(Math.min(t, 1)), r = t > 1 ? 0.2 : palmR(t), y = t > 1 ? CROWN[1] * t : c[1];
     for (let i = 0; i < sides; i++) {
@@ -93,7 +93,7 @@ function palm(far = false) {
   // (tone: under 0.06 a dead frond, straw; 0.06..0.1 dates; above, a green frond's own shade: see treeAlbedo)
   const list = far ? PALM_FAR : PALM_FRONDS.map((_, i) => i);
   for (const fi of list) {
-    const fr = PALM_FRONDS[fi], segs = far ? (fr.dead ? 2 : 3) : (fr.dead ? 3 : 6);
+    const fr = PALM_FRONDS[fi], segs = far ? (fr.dead ? 2 : 3) : (fr.dead ? 4 : 8);
     const ca = Math.cos(fr.az), sa = Math.sin(fr.az), sx = -sa, sz = ca;
     const tone = fr.dead ? 0.02 + 0.03 * ((fi * 0.37) % 1) : 0.12 + 0.87 * ((fi * 0.61 + 0.2) % 1);
     // (far too, each frond folded down along its rib: until build 1076 a far frond was a flat ribbon, gone to a thread
@@ -128,7 +128,7 @@ const PALM_FAR = [...PALM_FRONDS.keys()].filter(i => PALM_FRONDS[i].dead ? (i - 
 
 function scrub() {
   const m = meshBuilder();
-  const branches = 9;
+  const branches = 11;
   for (let b = 0; b < branches; b++) {
     const az = b / branches * Math.PI * 2 + (b % 2) * 0.4, el = 0.55 + ((b * 7) % 5) * 0.16, len = 0.75 + ((b * 3) % 4) * 0.13;
     const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
@@ -148,30 +148,39 @@ function scrub() {
 const turn = az => ((az / (Math.PI * 2)) % 1 + 1) % 1;
 const EDGE = 0.35;
 function grass() {
-  // a clump of thin blades, each a single sliver that leans outward
+  // a lush clump of curved arching blades fanning outward
   const m = meshBuilder();
-  const blades = 9;
+  const blades = 13;
   for (let b = 0; b < blades; b++) {
-    const az = b / blades * Math.PI * 2 + (b % 2) * 0.6, out = 0.05 + ((b * 5) % 4) * 0.045, len = 0.22 + ((b * 3) % 5) * 0.055;
+    const az = b * 2.39996 + 0.3, out = 0.06 + ((b * 5) % 4) * 0.048, len = 0.22 + ((b * 3) % 5) * 0.06;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + ((b * 7) % 3) * 0.006, tone = 3 + turn(az) * 0.99;
-    const bx = dx * (0.03 + ((b * 11) % 5) * 0.03), bz = dz * (0.03 + ((b * 11) % 5) * 0.03);
-    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
-    const t = m.vert(bx + dx * out * 2.2, len, bz + dz * out * 2.2, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
-    m.tri(a, bb, t);
+    const bx = dx * (0.025 + ((b * 11) % 5) * 0.028), bz = dz * (0.025 + ((b * 11) % 5) * 0.028);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone);
+    const bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
+    const e = m.vert(bx + dx * out * 0.9 - sx * w * 0.65, len * 0.56, bz + dz * out * 0.9 - sz * w * 0.65, -dx * 0.45 - sx * EDGE, 0.86, -dz * 0.45 - sz * EDGE, 0.52, tone);
+    const f = m.vert(bx + dx * out * 0.9 + sx * w * 0.65, len * 0.56, bz + dz * out * 0.9 + sz * w * 0.65, -dx * 0.45 + sx * EDGE, 0.86, -dz * 0.45 + sz * EDGE, 0.52, tone);
+    const t = m.vert(bx + dx * out * 2.5, len * 0.96, bz + dz * out * 2.5, -dx * 0.65, 0.76, -dz * 0.65, 1, tone);
+    m.tri(a, bb, f); m.tri(a, f, e); m.tri(e, f, t);
   }
   return m;
 }
 
-// A pine: a straight trunk and five tiers of drooping boughs, each a cone. Parts 4 (trunk) and 5 (needles):
-// in the shader they behave as a palm's trunk and fronds do, with a pine's own shape and colour.
-function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
+// A sculpted alpine pine: tapered organic trunk with flared base and lush asymmetric drooping bough tiers. Parts 4 and 5.
+function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   const m = meshBuilder();
-  const H = 9.0;
-  for (let j = 0; j < 2; j++) for (let i = 0; i < sides; i++) {
-    const a = i / sides * Math.PI * 2, r = j ? 0.07 : 0.24, y = j ? H * 0.82 : 0;
-    m.vert(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), j ? 0.5 : 0, 4.3);
+  const H = 9.2;
+  const rings = sides >= 6 ? [[0, 0.30, 0], [0.22, 0.22, 0.08], [0.55, 0.15, 0.28], [0.85, 0.06, 0.55]] : [[0, 0.24, 0], [0.82, 0.07, 0.5]];
+  rings.forEach(([fr, r, w], j) => {
+    const cx = Math.sin(fr * 2.6) * 0.06, cz = Math.cos(fr * 2.1) * 0.05;
+    for (let i = 0; i < sides; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
+      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + ((j & 1) ? 0.5 : 0.25));
+    }
+  });
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
+    const a = j * sides + i, b = j * sides + (i + 1) % sides;
+    m.quad(a, a + sides, b + sides, b);
   }
-  for (let i = 0; i < sides; i++) m.quad(i, sides + i, sides + (i + 1) % sides, (i + 1) % sides);
   for (let r = 0; r < (roots ? 5 : 0); r++) {            // roots
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 4.1);
@@ -241,7 +250,7 @@ function thorn(far = false) {
     }
   }
   // the crown: the pads, their tops level-ish (an umbrella's), their undersides flatter still; far, plainer pads
-  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1, far ? 0.22 : 0.4));
+  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 10, i * 2.3 + 1, far ? 0.22 : 0.44));
   return m;
 }
 
@@ -287,7 +296,7 @@ function reed() {
 // carries snow where it is cold.
 function shrub() {
   const m = meshBuilder();
-  const tiers = 3, seg = 6;
+  const tiers = 4, seg = 8;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 0.02 + u * 0.28, y1 = y0 + 0.42 - u * 0.1, rad = 0.85 - u * 0.5, cx = (t - 1) * 0.12, cz = (t % 2) * 0.1;
     const tip = m.vert(cx, y1, cz, 0, 1, 0, 0.5 + 0.5 * u, 9 + 0.15 + 0.2 * (t % 2));
@@ -368,9 +377,9 @@ const roots5 = (m, part, spread = 1) => {
 };
 // The canopy tree: a straight grey trunk to 7 m that forks into four limbs under a crown of lumpy clumps, the
 // jungle's roof (some 14 m at size 1). Parts 10 and 11.
-function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
+function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   const m = meshBuilder();
-  tube(m, [[0, 0, 0, 0.42], [0.1, 3.5, 0.05, 0.33], [0.2, 7.0, 0.1, 0.27]], sides, 10, t => 0.15 * t * t);
+  tube(m, [[0, 0, 0, 0.50], [0.05, 1.4, 0.02, 0.39], [0.12, 3.8, 0.06, 0.33], [0.22, 7.0, 0.10, 0.27]], sides, 10, t => 0.15 * t * t);
   if (roots) roots5(m, 10);
   m.trunk = m.idx.length;
   const fork = [0.2, 6.8, 0.1];
@@ -380,7 +389,7 @@ function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
   // (and two lower down, under the limbs: a deep crown, the forest's roof closed overhead)
   const cl = [[3.2, 11.2, 0.6, 3.0, 2.0], [-2.5, 11.5, 2.0, 3.1, 2.1], [-1.3, 11.0, -2.9, 2.9, 2.0], [1.5, 12.2, -1.2, 2.8, 2.0],
     [0.3, 13.2, 0.2, 3.3, 2.2], [0.6, 11.0, 2.6, 2.4, 1.7], [-3.2, 10.6, -0.5, 2.3, 1.6], [2.2, 9.3, -2.4, 2.3, 1.4], [-1.6, 9.1, 3.2, 2.2, 1.4]];
-  cl.slice(0, rings < 3 ? 4 : cl.length).forEach((c, i) => clump(m, c, c[3] * (rings < 3 ? 1.25 : 1), c[4] * (rings < 3 ? 1.2 : 1), 11, 0.7 + 0.08 * i, rings, seg, i * 3.1));
+  cl.slice(0, rings < 3 ? 4 : cl.length).forEach((c, i) => clump(m, c, c[3] * (rings < 3 ? 1.25 : 1), c[4] * (rings < 3 ? 1.2 : 1), 11, 0.7 + 0.08 * i, rings, seg, i * 3.1, rings < 3 ? 0.22 : 0.34));
   // lianas: woody vines hanging from the limbs, swaying (near only)
   if (roots) for (const [x, y, z, l] of [[2.6, 9.4, 0.5, 6.5], [-2.0, 9.6, 1.6, 7.6], [-0.9, 9.2, -2.3, 5.2], [1.2, 10.0, -1.0, 8.2]]) {
     const pts = [];
@@ -391,7 +400,7 @@ function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
 }
 // The emergent (a kapok): a pale trunk rising straight to 26 m out of five buttress fins, limbs that spread level near
 // its top and a wide, flat crown in layers standing over the jungle's roof. Parts 12 and 13.
-function kapok(sides = 7, rings = 2, seg = 8, roots = true) {
+function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.75], [0, 2.5, 0, 0.55], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, t => 0.08 * t * t);
   // the buttresses: thin fins running out from the trunk's foot, each a triangle each side
@@ -408,12 +417,12 @@ function kapok(sides = 7, rings = 2, seg = 8, roots = true) {
   tips.forEach(t => limb(m, fork, t, 0.3, 12, 0.08, 0.3));
   // the crown: wide, flat clumps at the limbs' ends and one over the middle
   const cl = [[6.2, 26.0, 1.0, 4.2, 1.6], [-4.8, 26.4, 4.3, 4.4, 1.7], [-2.9, 25.8, -5.6, 4.0, 1.6], [3.6, 27.0, -4.4, 4.1, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0.0, 5.2, 1.9]];
-  cl.forEach((c, i) => clump(m, c, c[3], c[4], 13, 0.6 + 0.06 * i, rings, seg, 7 + i * 2.3));
+  cl.forEach((c, i) => clump(m, c, c[3], c[4], 13, 0.6 + 0.06 * i, rings, seg, 7 + i * 2.3, rings < 2 ? 0.22 : 0.34));
   return m;
 }
 // A tree fern: a thin dark stem 3.5 m tall under a crown of long arching fronds, the jungle's understorey. Parts 14
 // and 15.
-function fern(fronds = 9, segs = 4) {
+function fern(fronds = 12, segs = 6) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.16], [0.08, 1.8, 0, 0.13], [0.15, 3.5, 0.05, 0.12]], 5, 14, t => 0.25 * t * t);
   m.trunk = m.idx.length;
@@ -437,7 +446,7 @@ function fern(fronds = 9, segs = 4) {
   return m;
 }
 // A banana plant: a green stem 2.5 m tall and eight great paddle leaves, some torn. Parts 16 and 17.
-function banana(leaves = 8, segs = 4) {
+function banana(leaves = 10, segs = 5) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.17], [0, 1.4, 0, 0.14], [0.03, 2.5, 0, 0.11]], 5, 16, t => 0.2 * t);
   m.trunk = m.idx.length;
@@ -460,7 +469,7 @@ function banana(leaves = 8, segs = 4) {
   return m;
 }
 
-const BUILD = { palm, scrub, grass, pine: () => pine(6, 7, 9), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
+const BUILD = { palm, scrub, grass, pine: () => pine(8, 8, 10), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
 // Trees are many now: beyond a set distance a chunk of them is drawn with a plainer mesh of the same outline.
 const FAR = { palm: { build: () => palm(true), beyond: 90 }, thorn: { build: () => thorn(true), beyond: 110 }, pine: { build: () => pine(3, 3, 5, false), beyond: 200 },
   broadleaf: { build: () => broadleaf(4, 1, 5, false), beyond: 150 }, kapok: { build: () => kapok(5, 1, 6, false), beyond: 260 },
@@ -578,6 +587,9 @@ ${FRAME}
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
 @group(1) @binding(8) var tE : texture_2d<f32>;         // marks: cracked, pressed down, flattened 0..1
 @group(1) @binding(9) var tM : texture_2d<f32>;         // z: how high what has been lifted hangs here (m)
+@group(1) @binding(10) var tArtAlb : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Albedo RGB + Roughness)
+@group(1) @binding(11) var tArtNrm : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Marigold Normal XZ, AO, Height)
+@group(1) @binding(12) var sArt : sampler;                  // Repeating hardware trilinear sampler
 ${FIELD_READ}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }
@@ -955,6 +967,25 @@ fn broadLeaves(q : vec2f, sz : f32) -> f32 {
 // into the crown (two scales that do not line up, so neither shows as a lattice), and nearer still each leaf, needle or
 // leaflet; a trunk is its bark. Each is drawn only where it is more than about two pixels across, and fades into the
 // shade it averages to (see the vertex shader for what l holds). Far off the crown is its colour alone.
+// Colab AI Round 2 WorldArt hardware-mipmapped PBR shading for tree bark & foliage (0 uniformity issues via explicit LOD!)
+fn artPlant(c : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f32) -> vec3f {
+  let dim = textureDimensions(tArtAlb).x;
+  if (dim < 32u) { return c; }
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+  let ta = textureSampleLevel(tArtAlb, sArt, uv, layer, lod);
+  let tn = textureSampleLevel(tArtNrm, sArt, uv, layer, lod);
+  let aLin = ta.rgb * ta.rgb;
+  let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+  let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+  let pTint = c * clamp(aLum * 4.0, 0.35, 1.85);
+  let pMatch = aLin * (cLum * 4.0);
+  var out = mix(c, mix(pTint, pMatch, 0.45), albW);
+  let nx = (tn.r * 2.0 - 1.0); let nz = (tn.g * 2.0 - 1.0);
+  let sunKick = clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.8, 0.8) * nrmW;
+  let ao = mix(0.50, 1.08, tn.b);
+  out *= clamp((1.0 + sunKick) * ao, 0.35, 1.65);
+  return out;
+}
 fn leafC(c : vec3f, l : vec4f) -> vec3f {
   // (the derivatives first, while every pixel runs: WGSL allows them only there)
   let dX = dpdx(l.xyz); let dY = dpdy(l.xyz);
@@ -973,6 +1004,12 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
   if (spc == 2) { sz = 0.085; } else if (spc == 4) { sz = 0.16; } else if (spc == 5) { sz = 0.075; }
   let ng = abs(normalize(cross(dX, dY) + vec3f(0.0, 1e-6, 0.0)));
   let pq = select(select(l.xy, l.zy, ng.x > ng.z), l.xz, ng.y > 0.6);
+  if (textureDimensions(tArtAlb).x >= 32u) {
+    let artLayer = select(2, 3, spc == 1);
+    let artSpan = select(1.45, 1.25, spc == 1);
+    let artC = artPlant(c * mix(1.0, k, s * 0.55), pq / artSpan, artLayer, px / artSpan, s * 0.85, s * 0.42);
+    return artC;
+  }
   if (spc == 1) {
     // a pine's needles: fine streaks running out along the boughs, in tufts
     let fn0 = 1.0 - smoothstep(0.022, 0.05, px);
@@ -1048,6 +1085,7 @@ fn smallC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> v
 // here and there between them.
 fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> vec3f {
   let ac = abs(l.y);
+  let pxF = max(length(dX.xy), length(dY.xy));
   if (spc == 0) {
     let t = l.x * 46.0 + ac * 1.4;
     let dt = 46.0 * max(abs(dX.x), abs(dY.x)) + 1.4 * max(abs(dX.y), abs(dY.y));
@@ -1056,7 +1094,8 @@ fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> v
     var k = select(0.38, 0.88 + 0.28 * sin(f * 3.1416) + 0.1 * (rag - 0.5), f > 0.28 && ac < 0.92 - 0.25 * rag * smoothstep(0.5, 1.0, l.x));
     k *= 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.06, ac));            // the rib, paler
     k = mix(k, 0.80, smoothstep(0.35, 0.8, dt));
-    return c * mix(1.0, k, s);
+    let baseC = c * mix(1.0, k, s);
+    return artPlant(baseC, vec2f(l.x * 2.2, l.y * 0.85), 2, pxF * 1.5, s * 0.45, s * 0.28);
   }
   let v = l.x * 34.0 + ac * 1.1;
   let dv = 34.0 * max(abs(dX.x), abs(dY.x)) + 1.1 * max(abs(dX.y), abs(dY.y));
@@ -1065,7 +1104,7 @@ fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> v
   var col = c * vein * (0.95 + 0.12 * ac);
   col = mix(col, c * vec3f(1.35, 1.35, 0.85), 1.0 - smoothstep(0.03, 0.08, ac));   // the midrib
   col = mix(col, c * 0.35, tear * (1.0 - smoothstep(0.3, 0.7, dv)));
-  return mix(c, col, s);
+  return artPlant(mix(c, col, s), vec2f(l.x * 1.8, l.y * 0.9), 2, pxF * 1.4, s * 0.50, s * 0.30);
 }
 // Bark (l: the trunk's outward direction there, x and z; metres up it). Round the trunk the pattern repeats a set number
 // of times (furrows, streaks), so it stays put on the bark whatever the trunk's girth; dx, dy: how far one pixel moves
@@ -1083,6 +1122,15 @@ fn barkC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
   let dA = (abs(l.x * dX.y - l.y * dX.x) + abs(l.x * dY.y - l.y * dY.x)) / r2;
   let dH = abs(dX.z) + abs(dY.z);
   let u01 = atan2(l.y, l.x) / 6.2832 + 0.5; let y = l.z;
+  if (textureDimensions(tArtAlb).x >= 32u) {
+    let bLayer = select(0, 1, spc == 0 || spc == 5 || spc == 6);
+    let bUv = vec2f(u01 * select(2.0, 1.5, bLayer == 1), y * select(0.55, 0.65, bLayer == 1));
+    let pxB = max(dA / 3.1416, dH * 0.6);
+    var colA = artPlant(c, bUv, bLayer, pxB, s * 0.90, s * 0.55);
+    if (spc == 1) { colA = mix(colA, colA * vec3f(1.38, 1.05, 0.76), smoothstep(3.0, 7.5, y) * 0.70); }
+    if (spc == 3) { let moss = (1.0 - smoothstep(0.4, 3.5, y)) * 0.55; colA = mix(colA, vec3f(0.10, 0.17, 0.05), moss * s); }
+    return colA;
+  }
   var N = 9.0;
   if (spc == 0) { N = 6.0; } else if (spc == 2) { N = 7.0; } else if (spc == 3) { N = 5.0; } else if (spc == 4) { N = 12.0; } else if (spc == 5) { N = 5.0; } else if (spc == 6) { N = 12.0; }
   let uu = u01 * N; let du = dA / 6.2832 * N;
@@ -1915,10 +1963,10 @@ export class Plants {
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4; this.half = pl.chunk / 2; this._chunkSizes(pl.data);
-    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v')]);
+    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v'), L.tex(10, 'f', 'float', '2d-array'), L.tex(11, 'f', 'float', '2d-array'), L.samp(12, 'f')]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
-      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k)]));
+      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k), this.engine.aaa.artAlbTex.view, this.engine.aaa.artNrmTex.view, this.engine.sTri]));
     this.pipeline = await renderPipeline(device, 'plants', [lFrame, this.layout], PLANTS, {
       buffers: [
         { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },

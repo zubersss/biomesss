@@ -10,6 +10,7 @@
 
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
+const MAGIC_WA = 0x41574D42; // 'BMWA' (WorldArt: Flora, Fauna, Villages & Hero AI PBR 2D-Array!)
 const MAGIC_WT = 0x54574D42; // 'BMWT'
 
 const _cache = new Map();
@@ -21,6 +22,12 @@ function aaaDisabled() {
 function pbrRequestedSize() {
   if (typeof location === 'undefined') return 512;
   const v = +(new URLSearchParams(location.search).get('pbr') || 0);
+  return v === 1024 ? 1024 : 512;
+}
+
+function artRequestedSize() {
+  if (typeof location === 'undefined') return 512;
+  const v = +(new URLSearchParams(location.search).get('art') || 0);
   return v === 1024 ? 1024 : 512;
 }
 
@@ -195,16 +202,109 @@ function makeBuf(device, label, data) {
   return b;
 }
 
+async function parseWorldArtPack(device, buf) {
+  const LAYERS = 12;
+  let dstN = 1, mips = 1, layers = null;
+  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) === MAGIC_WA && dv.getUint32(4, true) === 1) {
+      const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
+      if (count >= 1 && count <= LAYERS && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
+        dstN = Math.min(artRequestedSize(), srcN);
+        mips = Math.floor(Math.log2(dstN)) + 1;
+        let off = 64 + count * 12;
+        const jobs = [];
+        let ok = true;
+        for (let t = 0; t < count; t++) {
+          const lenA = dv.getUint32(64 + t * 12, true);
+          const lenB = dv.getUint32(64 + t * 12 + 4, true);
+          const lenC = dv.getUint32(64 + t * 12 + 8, true);
+          if (off + lenA + lenB + lenC > buf.byteLength) { ok = false; break; }
+          const bA = buf.subarray(off, off + lenA); off += lenA;
+          const bB = buf.subarray(off, off + lenB); off += lenB;
+          const bC = buf.subarray(off, off + lenC); off += lenC;
+          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+        }
+        if (ok) layers = await Promise.all(jobs);
+      }
+    }
+  }
+  const hasArt = !!layers;
+  const aN = hasArt ? dstN : 1;
+  const aMips = hasArt ? mips : 1;
+  const artAlbTex = device.createTexture({
+    label: 'aaa worldart albedo+rough 2d-array',
+    size: [aN, aN, LAYERS],
+    mipLevelCount: aMips,
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  const artNrmTex = device.createTexture({
+    label: 'aaa worldart normal+ao+h 2d-array',
+    size: [aN, aN, LAYERS],
+    mipLevelCount: aMips,
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  if (hasArt) {
+    for (let t = 0; t < LAYERS; t++) {
+      const [alb0, nrm0, aux0] = layers[Math.min(t, layers.length - 1)];
+      const n0 = aN * aN * 4;
+      let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
+      for (let i = 0; i < n0; i += 4) {
+        curA[i] = alb0[i]; curA[i + 1] = alb0[i + 1]; curA[i + 2] = alb0[i + 2]; curA[i + 3] = aux0[i + 1];
+        curN[i] = nrm0[i]; curN[i + 1] = nrm0[i + 1]; curN[i + 2] = nrm0[i + 2]; curN[i + 3] = aux0[i];
+      }
+      let sz = aN;
+      for (let m = 0; m < aMips; m++) {
+        device.queue.writeTexture({ texture: artAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        device.queue.writeTexture({ texture: artNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        if (sz <= 1) break;
+        const hsz = sz >> 1;
+        const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+        for (let y = 0; y < hsz; y++) {
+          const y0 = (y << 1) * sz, y1 = y0 + sz;
+          for (let x = 0; x < hsz; x++) {
+            const x0 = x << 1, x1 = x0 + 1;
+            const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
+            const d = (y * hsz + x) << 2;
+            for (let c = 0; c < 4; c++) {
+              nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
+              nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+            }
+          }
+        }
+        curA = nxtA; curN = nxtN; sz = hsz;
+      }
+    }
+  } else {
+    const defA = new Uint8Array(LAYERS * 4), defN = new Uint8Array(LAYERS * 4);
+    for (let t = 0; t < LAYERS; t++) {
+      defA[t * 4] = 128; defA[t * 4 + 1] = 128; defA[t * 4 + 2] = 128; defA[t * 4 + 3] = 200;
+      defN[t * 4] = 128; defN[t * 4 + 1] = 128; defN[t * 4 + 2] = 255; defN[t * 4 + 3] = 128;
+    }
+    device.queue.writeTexture({ texture: artAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+    device.queue.writeTexture({ texture: artNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+  }
+  artAlbTex.view = artAlbTex.createView({ dimension: '2d-array' });
+  artNrmTex.view = artNrmTex.createView({ dimension: '2d-array' });
+  return { hasArt, artN: aN, artAlbTex, artNrmTex };
+}
+
 export async function loadAAAPacks(device, biomeId) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
-  const [wpBuf, pbBuf, wtBuf] = off ? [null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf, waBuf, wtBuf] = off ? [null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     fetchBin('./assets/aaa/pbrpack_v2.bin', false),
+    fetchBin('./assets/aaa/worldart_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
   ]);
   const wp = parseWorldPack(wpBuf);
-  const pb = pbBuf ? await parsePbrPackV2(pbBuf, device.limits?.maxStorageBufferBindingSize) : null;
+  const [pb, wa] = await Promise.all([
+    pbBuf ? parsePbrPackV2(pbBuf, device.limits?.maxStorageBufferBindingSize) : Promise.resolve(null),
+    parseWorldArtPack(device, waBuf),
+  ]);
   const wt = parseWaterPack(wtBuf);
 
   // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)
@@ -229,18 +329,21 @@ export async function loadAAAPacks(device, biomeId) {
   );
   lutTex.view = lutTex.createView();
 
-  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = !!pb, hasWater = !!wt;
-  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasWater ? 1 : 0);
+  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = !!pb, hasArt = wa.hasArt, hasWater = !!wt;
+  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasWater ? 1 : 0);
 
   return {
     giBuf, windBuf, pbrBuf, waterBuf, lutTex,
-    hasGI, hasWind, hasLut, hasPbr, hasWater, activeCount,
+    artAlbTex: wa.artAlbTex, artNrmTex: wa.artNrmTex,
+    hasGI, hasWind, hasLut, hasPbr, hasArt, hasWater, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
     pbrN: pb ? pb.dstN : 1,
+    artN: wa.artN,
     worldSize: wp ? wp.worldSize : 21504,
     destroy() {
       giBuf.destroy(); windBuf.destroy(); pbrBuf.destroy(); waterBuf.destroy(); lutTex.destroy();
+      wa.artAlbTex.destroy(); wa.artNrmTex.destroy();
     },
   };
 }
