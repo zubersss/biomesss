@@ -214,7 +214,8 @@ function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
 // The thorn tree's crown: flat-topped pads of leaves, each a flattened lumpy ball, set unevenly round the fork and at
 // a few heights (an umbrella's flat top from afar, ragged at its rim, with sky between the pads, and one lower tier
 // pushed out to a side), shared by its meshes near and far and its shape from afar (TREE_FAR). [x, y, z, half-width,
-// half-height] for a tree of size 1. Until build 1073 the crown was a ring of even clusters, from afar one flat disc.
+// half-height] for a tree of size 1. Until build 1073 the crown was a ring of even clusters, from afar one flat disc;
+// until build 1078 the near pads had even, octagonal rims (now ragged, as leaf clusters are, at no extra cost).
 const THORN_PADS = [
   [2.85, 5.05, 0.75, 1.75, 0.80], [0.95, 5.30, 2.55, 1.60, 0.85], [-1.55, 4.90, 2.45, 1.80, 0.75],
   [-2.75, 5.30, 0.15, 1.55, 0.85], [-1.40, 5.05, -2.40, 1.75, 0.80], [1.30, 5.40, -2.20, 1.60, 0.85],
@@ -240,7 +241,7 @@ function thorn(far = false) {
     }
   }
   // the crown: the pads, their tops level-ish (an umbrella's), their undersides flatter still; far, plainer pads
-  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1));
+  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1, far ? 0.22 : 0.4));
   return m;
 }
 
@@ -335,13 +336,13 @@ function limb(m, from, to, r, part, w0, w1) {
   for (let i = 0; i < s; i++) m.tri(first + i, tip, first + (i + 1) % s);
 }
 // a clump of leaves: a lumpy ball (rings x seg, its points pushed in and out), lit as if round
-function clump(m, c, rx, ry, part, wind, rings, seg, salt) {
+function clump(m, c, rx, ry, part, wind, rings, seg, salt, rag = 0.22) {
   const top = m.vert(c[0], c[1] + ry, c[2], 0, 1, 0, wind, part + 0.85);
   const first = m.v.length / 8;
   for (let j = 1; j <= rings; j++) {
     const v = j / (rings + 1), el = Math.PI * (0.5 - v), cy = Math.sin(el), cr = Math.cos(el);
     for (let i = 0; i < seg; i++) {
-      const a = (i + 0.5 * (j & 1)) / seg * Math.PI * 2, k = 1 + 0.22 * jit(salt + i, j);
+      const a = (i + 0.5 * (j & 1)) / seg * Math.PI * 2, k = 1 + rag * jit(salt + i, j);
       const nx = Math.cos(a) * cr, nz = Math.sin(a) * cr;
       // (the underside flatter: a crown hangs over its shade)
       const y = cy < 0 ? cy * 0.55 : cy;
