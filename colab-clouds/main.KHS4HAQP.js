@@ -27293,10 +27293,10 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
     let tnC = textureSampleLevel(tArtNrm, sArt, cUv, 10, lodC);
     let aLinC = taC.rgb * taC.rgb;
     let aLumC = max(dot(aLinC, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-    c *= clamp(0.45 + 2.2 * aLumC, 0.45, 1.65) * mix(0.62, 1.08, tnC.b);
+    c *= clamp(0.62 + 1.15 * aLumC, 0.62, 1.42) * mix(0.74, 1.06, tnC.b);
     let upC = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(nf.y) > 0.92);
     let tgC = normalize(cross(upC, nf)); let btC = cross(nf, tgC);
-    nf = normalize(nf + (tgC * (tnC.r * 2.0 - 1.0) + btC * (tnC.g * 2.0 - 1.0)) * 0.42);
+    nf = normalize(nf + (tgC * (tnC.r * 2.0 - 1.0) + btC * (tnC.g * 2.0 - 1.0)) * 0.40);
   }
   // in the land's shadow or under the palms, the sun does not reach
   let Sh = textureSampleLevel(tSh, sLin, v.world.xz / F.map.x, 0.0);
