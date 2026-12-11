@@ -103,7 +103,8 @@ fn highLayers(r : ptr<function, Ray>) {
   let dA = (*r).T * a;
   (*r).C += dA * mix(L, (*r).air, amt);
   if ((*r).d0 < 0.0) { (*r).d0 = t; }
-  (*r).dsum += t * dA; (*r).wsum += dA;
+  // Do not let 7 km high cirrus pull a thick low cloud's mean depth (dsum) kilometres away from the low cloud!
+  if ((*r).wsum < 0.30) { (*r).dsum += t * dA; (*r).wsum += dA; }
   (*r).T *= 1.0 - a;
 }
 
@@ -616,8 +617,11 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   skinAcc += skinOn * wC * Lc;
   let wR = relOn * wC;
   relDir += wR * Ldir; relAmb += wR * Lamb; relT += wR * t; relW += wR;
-  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
-  (*r).dsum += t * dA; (*r).wsum += dA;
+  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.05) { (*r).d0 = t; }
+  // Stop distant far-sky wisps from stretching a solid near cloud's occlusion depth once >65% opaque
+  if ((*r).wsum < 0.65 || (*r).d0 < 0.0 || t < (*r).d0 + 400.0) {
+    (*r).dsum += t * dA; (*r).wsum += dA;
+  }
   (*r).T *= Ts;
 }
 // (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;

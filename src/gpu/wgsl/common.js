@@ -370,7 +370,10 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
   let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z)) * (1.0 - smoothstep(3.0, 10.0, F.lod.w));
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
-  let A2 = mix(A, smoothstep(0.0, 0.72, A), k);
+  // Dense cloud cores (>= 55% opaque) seal fully to 100% opaque even while flying/turning so houses, trees & roads
+  // below never ghost through solid clouds, while soft outer rims (< 50%) stay smooth and anti-aliased.
+  let solidCore = smoothstep(0.50, 0.84, A);
+  let A2 = max(mix(A, smoothstep(0.0, 0.72, A), k), solidCore);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
 }
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
@@ -391,7 +394,10 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
   let c = cloudCrisp(c0, d0, d);
-  let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
+  // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
+  // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
+  let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);
+  let f = clamp((dist - d0) / span, 0.0, 1.0);
   return vec4f(c.rgb * f, (1.0 - c.a) * f);
 }
 fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {

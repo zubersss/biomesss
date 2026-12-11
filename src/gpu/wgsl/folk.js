@@ -1549,7 +1549,9 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     xz += sv * t;
   }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = toClip(vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y));
+  let sw = vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y);
+  dark *= 1.0 - cloudsBetween(sw, distance(F.cam.xyz, sw)).a;
+  o.pos = toClip(sw);
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
   o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
