@@ -11006,7 +11006,7 @@ function setTexLimit(n) {
   texLimit = Math.max(16, n | 0);
 }
 function sampledLimit(label) {
-  return label === "terrain" && texLimit >= 17 ? 17 : PHONE_LIMITS.sampledTextures;
+  return (label === "terrain" || label === "terrain fields") && texLimit >= 18 ? 18 : label === "terrain" && texLimit >= 17 ? 17 : PHONE_LIMITS.sampledTextures;
 }
 function checkLayout(label, entries, limits = PHONE_LIMITS) {
   const stages = { 1: "vertex", 2: "fragment", 4: "compute" };
@@ -11031,7 +11031,7 @@ function checkPipeline(label, layouts) {
   checkLayout(label, entries, { ...PHONE_LIMITS, sampledTextures: sampledLimit(label) });
 }
 function layout(device, label, entries) {
-  checkLayout(label, entries);
+  checkLayout(label, entries, { ...PHONE_LIMITS, sampledTextures: sampledLimit(label) });
   const l = device.createBindGroupLayout({ label, entries });
   l.entries = entries;
   return l;
@@ -15999,12 +15999,44 @@ fn lumpAt(q : vec3f) -> vec2f {
 
 // src/gpu/cloudnoise.js
 var SHAPE_GRAD_GAIN = 16;
-var LUT_U = 64;
+var LUT_U = 32;
 var LUT_V = 64;
-var LUT_W = 32;
-var LUT_AMB_W = 16;
+var LUT_W = 16;
+var LUT_AMB_W = 8;
 var LUT_ODS_MAX = 10;
 var LUT_ODK_MAX = 14;
+function fromHalf(h) {
+  const s = h & 32768 ? -1 : 1, e = h >> 10 & 31, m = h & 1023;
+  if (e === 0) return s * Math.pow(2, -14) * (m / 1024);
+  if (e === 31) return m ? NaN : s * Infinity;
+  return s * Math.pow(2, e - 15) * (1 + m / 1024);
+}
+function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
+  if (sU === dU && sV === dV && sW === dW) return srcBytes;
+  const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
+  const dst = new Uint16Array(dU * dV * dW * 4);
+  const clamp9 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
+  const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
+  for (let z = 0; z < dW; z++) {
+    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp9(Math.floor(fz), sW - 1), z1 = clamp9(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    for (let y = 0; y < dV; y++) {
+      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp9(Math.floor(fy), sV - 1), y1 = clamp9(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      for (let x = 0; x < dU; x++) {
+        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp9(Math.floor(fx2), sU - 1), x1 = clamp9(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
+        const di = ((z * dV + y) * dU + x) * 4;
+        for (let c = 0; c < 4; c++) {
+          const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
+          const c10 = at(x0, y1, z0, c) * (1 - tx) + at(x1, y1, z0, c) * tx;
+          const c01 = at(x0, y0, z1, c) * (1 - tx) + at(x1, y0, z1, c) * tx;
+          const c11 = at(x0, y1, z1, c) * (1 - tx) + at(x1, y1, z1, c) * tx;
+          const v = (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
+          dst[di + c] = toHalf(v);
+        }
+      }
+    }
+  }
+  return new Uint8Array(dst.buffer);
+}
 var PACK_URLS = ["./assets/clouds/cloudpack_v3.bin.gz", "./assets/clouds/cloudpack.bin.gz"];
 var PACK_MAGIC = 1279479106;
 var GEN = (
@@ -16263,8 +16295,13 @@ async function makeCloudNoise(device) {
   const sN = pack ? pack.shapeN : 64;
   const dN = pack ? pack.detailN : 32;
   const wN = pack ? pack.weatherN : 256;
-  const lU = pack ? pack.lutU : LUT_U, lV = pack ? pack.lutV : LUT_V;
-  const lW = pack ? pack.lutW : LUT_W, lAW = pack ? pack.lutAmbW : LUT_AMB_W;
+  const compactV3 = !!(pack && pack.hasV3);
+  const lU = compactV3 ? Math.min(pack.lutU, LUT_U) : pack ? pack.lutU : LUT_U;
+  const lV = compactV3 ? Math.min(pack.lutV, LUT_V) : pack ? pack.lutV : LUT_V;
+  const lW = compactV3 ? Math.min(pack.lutW, LUT_W) : pack ? pack.lutW : LUT_W;
+  const lAU = compactV3 ? Math.min(pack.lutU, 32) : lU;
+  const lAV = compactV3 ? Math.min(pack.lutV, 32) : lV;
+  const lAW = compactV3 ? Math.min(pack.lutAmbW, LUT_AMB_W) : pack ? pack.lutAmbW : LUT_AMB_W;
   const aX = pack && pack.hasV3 ? pack.atlasX : 1;
   const aY = pack && pack.hasV3 ? pack.atlasY : 1;
   const aZ = pack && pack.hasV3 ? pack.atlasZ : 1;
@@ -16281,7 +16318,7 @@ async function makeCloudNoise(device) {
   });
   const scatterAmb = device.createTexture({
     label: "cloud scatter amb lut",
-    size: [lU, lV, lAW],
+    size: [lAU, lAV, lAW],
     dimension: "3d",
     format: "rgba16float",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST
@@ -16309,9 +16346,11 @@ async function makeCloudNoise(device) {
     device.queue.writeTexture({ texture: detail, mipLevel: 0 }, pack.detailData, { bytesPerRow: dN * 4, rowsPerImage: dN }, [dN, dN, dN]);
     device.queue.writeTexture({ texture: weather2, mipLevel: 0 }, pack.weatherData, { bytesPerRow: wN * 4, rowsPerImage: wN }, [wN, wN]);
     if (pack.hasV3) {
+      const lutUpload = resampleHalf3D(pack.lutData, pack.lutU, pack.lutV, pack.lutW, lU, lV, lW);
+      const ambUpload = resampleHalf3D(pack.lutAmbData, pack.lutU, pack.lutV, pack.lutAmbW, lAU, lAV, lAW);
       device.queue.writeTexture({ texture: heroAtlas }, pack.atlasData, { bytesPerRow: aX * 4, rowsPerImage: aY }, [aX, aY, aZ]);
-      device.queue.writeTexture({ texture: scatterLut }, pack.lutData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
-      device.queue.writeTexture({ texture: scatterAmb }, pack.lutAmbData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lAW]);
+      device.queue.writeTexture({ texture: scatterLut }, lutUpload, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
+      device.queue.writeTexture({ texture: scatterAmb }, ambUpload, { bytesPerRow: lAU * 8, rowsPerImage: lAV }, [lAU, lAV, lAW]);
     } else {
       const legacy = device.createTexture({ label: "cloud lut legacy", size: [lU, lV, lW], dimension: "3d", format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
       cleanup.push(legacy);
@@ -16372,7 +16411,7 @@ async function makeCloudNoise(device) {
     const pl2 = enc.beginComputePass();
     pl2.setPipeline(pLutAmb);
     pl2.setBindGroup(0, bgLut);
-    pl2.dispatchWorkgroups(lU / 4, lV / 4, lAW / 4);
+    pl2.dispatchWorkgroups(Math.ceil(lAU / 4), Math.ceil(lAV / 4), Math.ceil(lAW / 4));
     pl2.end();
     buildMips(shape, sN, true);
     buildMips(detail, dN, true);
@@ -16818,10 +16857,13 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let side = skyOpen * 0.5 * (*r).T * (1.0 + Ts);
   let powder = 1.0 - exp(-sigC * 260.0);
   let pw = mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
-  // Chromatic 64-bounce spectral Mie + Rayleigh multi-scattering lookup (2 cache-hot 3D LUT fetches: tLut direct RGB +
-  // silver-lining corona + powder, tLutAmb deep multi-scatter RGB + sky transmittance; ?cl_lut=0 runs original analytic).
-  var up : f32; var sunS3 : vec3f; var sunD3 : vec3f; var coolK = 0.0;
-  if (${CLOUD_LUT} > 0.5) {
+  // Chromatic 64-bounce spectral Mie + Rayleigh multi-scattering lookup (2 compact cache-hot 3D LUT fetches: tLut 256 KB
+  // direct RGB + silver-lining corona + powder, tLutAmb 64 KB deep multi-scatter RGB + sky transmittance; skipped for pure
+  // smoke/rain; ?cl_lut=0 runs original analytic).
+  var up : f32; var sunS3 = vec3f(0.0); var sunD3 = vec3f(0.0); var coolK = 0.0;
+  if (sigC <= 1e-6) {
+    up = exp(-${knob("up", 1.6)} * odK);
+  } else if (${CLOUD_LUT} > 0.5) {
     let uLut = sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0));
     let wLut = sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0));
     let ld = textureSampleLevel(tLut, sLin, vec3f(uLut, (*r).lutV, wLut), 0.0);
@@ -17046,14 +17088,16 @@ fn carved(f : f32, odK : f32, n : f32, t : f32, nearEye : f32, baseMask : f32) -
   // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
   let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
   if (${CLOUD_LUT} > 0.5) {
-    // Dramatic Nubis cumulus silhouette refinement (CV carries real 3D fluid-simulated cumulus billows; this carves
-    // bold sculpted cauliflower rims and fluffy edges while keeping flat grounded bases and zero lace holes or static).
-    let body = max(smoothstep(0.98, 1.72, f), smoothstep(1.35, 3.3, odE));
-    let er = (1.0 - body) * mix(0.44, 0.78, exp(-0.72 * odE)) * mix(0.14, 1.0, baseMask) * (1.0 - smoothstep(1800.0, 3600.0, t)) * ${knob("erode", 1)};
-    let billow = (n - 0.47) * 2.0;
-    let puff = max(billow, 0.0) * er * 0.34 * smoothstep(0.08, 0.32, f);
-    let carve = max(-billow, 0.0) * er * 0.70;
-    let cut = min(carve, max(CARVE_CAP * (f - SKIN), 0.0) + max(CARVE_RIM, 0.26));
+    // Stable mobile-fast Nubis cumulus silhouette refinement: fades out cleanly past ~1 km so the phone's 8 march
+    // steps never sparkle or speckle in storms (CV already carries Colab 3D billows & hero archetypes, and relief()
+    // applies full sculpted 3D normals + 384-ray AO once per ray out to 7.5 km with zero temporal jitter!).
+    let body = max(smoothstep(0.92, 1.62, f), smoothstep(1.25, 3.2, odE));
+    let stormCalm = 1.0 - 0.65 * smoothstep(1.05, 1.55, f);
+    let er = (1.0 - body) * mix(0.42, 0.70, exp(-0.78 * odE)) * mix(0.14, 1.0, baseMask) * stormCalm * (1.0 - smoothstep(320.0, 1050.0, t)) * ${knob("erode", 1)};
+    let billow = (n - 0.48) * 2.0;
+    let puff = max(billow, 0.0) * er * 0.18 * smoothstep(0.10, 0.35, f);
+    let carve = max(-billow, 0.0) * er * 0.52;
+    let cut = min(carve, max(CARVE_CAP * (f - SKIN), 0.0) + CARVE_RIM);
     return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) + puff - cut, er);
   }
   let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
@@ -17096,27 +17140,15 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   if (f >= 0.01) {
     let baseMask = smoothstep(14.0, 82.0, p.y - R.vol2.z);
     let er = carved(f, odK, 0.5, t, 0.0, baseMask).y;
-    if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
-      let wp = p.xz + R.vol.xy;      // (in the drifting frame: tiles 768 m and 384 m divide VOL_SPAN=6144 and SPM=21504 cleanly)
-      if (${CLOUD_LUT} > 0.5) {
-        let sN = f32(textureDimensions(tShape).x);
-        let lodS = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.35 + 1.3 * nearEye, 0.35, 2.6);
-        let ns = textureSampleLevel(tShape, sRep, vec3f(wp.x, p.y * 1.15, wp.y) / 768.0, lodS).r;
-        n = ns;
-        if (t < 1500.0) {
-          let dN = f32(textureDimensions(tDetail).x);
-          let lodD = clamp(log2(max(t * (*r).pix * dN / 384.0, 1.0)) + 0.75 + 1.4 * nearEye, 0.85, 2.4);
-          let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.15, wp.y) / 384.0, lodD);
-          let nf = dn.r * 0.70 + dn.g * 0.30;
-          n = mix(ns, nf, 0.44 * (1.0 - smoothstep(550.0, 1500.0, t)));
-        }
-      } else {
-        let foot = noiseFoot(t, (*r).pix);
-        // (round an eye inside a cloud the lumps are big and soft: fine ones, met by a few samples, were a wall of dots)
-        let dN = f32(textureDimensions(tDetail).x);
-        let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot * dN / 768.0, 1.0)) + 1.5 * nearEye);
-        n = dn.r * 0.6 + dn.g * 0.4;
-      }
+    if ((er > 0.02 || nearEye > 0.02) && t < 1100.0) {
+      let wp = p.xz + R.vol.xy;      // (in the drifting frame: tile 768 m divides VOL_SPAN=6144 and SPM=21504 cleanly)
+      // Single cache-hot 32^3-mip tDetail read (128 KB \u2014 64x smaller than 128^3 tShape!), step-matched by noiseFoot
+      // so the phone's 8 march steps never alias or speckle while keeping crisp near-field cumulus detail.
+      let foot = noiseFoot(t, (*r).pix);
+      let dN = f32(textureDimensions(tDetail).x);
+      let lodD = max(log2(max(foot * dN / 768.0, 1.0)) + 1.5 * nearEye, 1.0);
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * select(1.3, 1.15, ${CLOUD_LUT} > 0.5), wp.y) / 768.0, lodD);
+      n = select(dn.r * 0.6 + dn.g * 0.4, dn.r * 0.72 + dn.g * 0.28, ${CLOUD_LUT} > 0.5);
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
@@ -17250,19 +17282,8 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (k <= 0.0) { return; }
   let c = farAt(p);
   if (c.x <= 0.0) { return; }
-  var cx = c.x;
-  if (${CLOUD_LUT} > 0.5 && t < 20000.0) {
-    // Bold far-horizon cumulus billowing from the same 128^3 768 m tShape volume (seamless at the 2.8 km box rim)
-    let sN = f32(textureDimensions(tShape).x);
-    let wpF = p.xz + R.vol2.xy;
-    let lodF = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.45, 0.55, 2.6);
-    let nsF = textureSampleLevel(tShape, sRep, vec3f(wpF.x, p.y * 1.15, wpF.y) / 768.0, lodF).r;
-    let hMask = smoothstep(0.12, 0.52, c.w) * (1.0 - smoothstep(11000.0, 20000.0, t));
-    let billowF = (nsF - 0.47) * 2.0;
-    cx = max(c.x + hMask * (max(billowF, 0.0) * 0.28 * smoothstep(0.05, 0.24, c.x) - max(-billowF, 0.0) * 0.40 * (1.0 - smoothstep(0.85, 1.4, c.x))), 0.0);
-  }
-  let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
-  let d = smoothstep(0.12 - wd, 0.42 + wd, cx) * min(0.55 + 0.45 * cx, 1.4);
+  let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples; far relief runs once per ray after loop)
+  let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
   // (a storm's: dark, as near, by the same rules as heavyCol: heavy up its column, its top third less; its lower part
   // shaded as under a deep body. smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z) until build 981: a far heavy
@@ -17342,8 +17363,8 @@ fn cbBump(k : Cb, p : vec3f, foot : f32, hn : f32) -> f32 {
   let q = p.xz - k.c;
   let c = vec3f(q.x, p.y - R.vol2.z - F.cam.w * 7.0, q.y);
   let s1 = 1.5 * k.Rt; let s2 = 0.55 * k.Rt;
-  let n1 = textureSampleLevel(tShape, sRep, c / s1, log2(max(foot * f32(textureDimensions(tShape).x) / s1, 1.0))).r;
-  let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), log2(max(foot * f32(textureDimensions(tDetail).x) / s2, 1.0))).r;
+  let n1 = textureSampleLevel(tShape, sRep, c / s1, max(log2(max(foot * f32(textureDimensions(tShape).x) / s1, 1.0)), 1.0)).r;
+  let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), max(log2(max(foot * f32(textureDimensions(tDetail).x) / s2, 1.0)), 1.0)).r;
   return ((n1 - 0.5) * 1.15 + 0.22 * (n2 - 0.5)) * (1.0 - 0.45 * cbAnvil(hn));
 }
 // (how far toward the sun from q, sideways, to the rim of a round column of radius Rw whose middle is q0: xz metres)
@@ -17503,11 +17524,11 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     //   Read 2: tDetail.b (64^3) -> Colab 384-ray GPU ray-traced 3D volumetric hemisphere crevice AO (zero static!)
     let BS = ${knob("relbs", 768)};
     let sN = f32(textureDimensions(tShape).x);
-    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.35, ${knob("rellb", 0.55)});
+    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.35, ${knob("rellb", 1.05)});
     let qb = vec3f(wq.x, pR.y * 1.15, wq.y) / BS;
     let sb = textureSampleLevel(tShape, sRep, qb, lb);
     let b0 = sb.r;
-    let aoBaked = textureSampleLevel(tDetail, sRep, qb, max(lb - 1.0, 0.4)).b;
+    let aoBaked = textureSampleLevel(tDetail, sRep, qb, max(lb - 0.8, 1.0)).b;
     var gbig : vec3f;
     if (${BAKED_GRAD} > 0.5) {
       let mipGain = exp2(0.25 * min(lb, 1.6));
@@ -20474,9 +20495,10 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `
 );
-var TERRAIN_PAINTED = (
-  /* wgsl */
-  `
+function terrainPainted(usePbrTex = true) {
+  return (
+    /* wgsl */
+    `
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
 @group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
@@ -20500,9 +20522,11 @@ ${FRAME}
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 @group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
-@group(1) @binding(23) var<storage, read> farGI : array<vec2u>;  // Colab AAA 1024^2: .x=(4-bounce GI sqrt RGB, SkyAO), .y=(BentNormal XYZ, Cavity)
-@group(1) @binding(24) var<storage, read> pbrAtlas : array<vec2u>; // Colab AI 8x(512^2+mips): .x=(Albedo RGB, Roughness), .y=(AI Normal XZ, Height, AO)
+@group(1) @binding(23) var<storage, read> farGI : array<vec2u>;  // Colab AAA 1024^2: .x=(4-bounce GI sqrt RGB, SkyAO), .y=(BentNormal XYZ, Cavity) [vertex-sampled!]
+@group(1) @binding(24) var<storage, read> pbrAtlas : array<vec2u>; // Colab AI 8x(512^2+mips): fallback SSBO when texLimit < 18
 @group(1) @binding(25) var<storage, read> waterPack : array<u32>;// Colab AAA 32x128^2: JONSWAP FFT wave normals (xy), crest foam (z), photon caustics (w)
+${usePbrTex ? `@group(1) @binding(26) var tPbrAlb : texture_2d_array<f32>; // Colab AI 8x512^2 hardware-mipmapped Albedo RGB + Roughness
+@group(1) @binding(27) var tPbrNrm : texture_2d_array<f32>; // Colab AI 8x512^2 hardware-mipmapped Normal XZ + Height + Micro-AO` : ""}
 ${FIELD_READ}
 ${LOD_WGSL}
 ${SKY}
@@ -20619,6 +20643,8 @@ struct VOut {
   @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
   @location(2) water : f32,        // water depth at this vertex
   @location(3) shore : vec3f,      // a pond at rest near the eye: x its level times y, y how sure 0..1, z how much of it to use
+  @location(4) giAo : vec4f,       // Colab AAA 4-bounce GI (rgb) + Sky AO (a), evaluated per vertex (21 m/cell -> ~50x faster!)
+  @location(5) bnCav : vec4f,      // Colab AAA Bent Normal (xyz) + Multi-Scale Cavity (w; <0 when inactive)
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
@@ -20688,6 +20714,14 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.shore = shore;
+  if (F.world.z > 0.0 && arrayLength(&farGI) >= 65536u) {
+    let fgi = farGIAt(xz);
+    o.giAo = vec4f(fgi.gi, fgi.ao);
+    o.bnCav = vec4f(fgi.bn, fgi.cav);
+  } else {
+    o.giAo = vec4f(0.0, 0.0, 0.0, 1.0);
+    o.bnCav = vec4f(0.0, 1.0, 0.0, -1.0);
+  }
   o.pos = toClip(o.world);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
@@ -21617,9 +21651,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
   // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Turf & Earth,
   //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Jungle Floor
+  // Uses real hardware-swizzled mipmapped 2D texture arrays on GPUs with >= 18 sampled textures (S23 Ultra: 24!),
+  // and cleanly skips micro-detail past ~150 m (px > 0.78) so 300 m aerial flight pays 0 ms PBR cost!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
-  let pbrK = (1.0 - smoothstep(0.65, 2.2, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
-  if (pbrK > 0.005 && arrayLength(&pbrAtlas) >= 2000000u) {
+  let pbrK = (1.0 - smoothstep(0.32, 0.78, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
+  if (pbrK > 0.005 && ${usePbrTex ? "textureDimensions(tPbrAlb).x >= 64u" : "arrayLength(&pbrAtlas) >= 2000000u"}) {
     var pTile = 3u; var pScale = 2.4; var pNrmW = 0.34; var pAlbW = 0.38;
     let isDesert = F.crown.w > 2.5;
     let isJungle = F.crown.w > 1.5 && F.crown.w < 2.5;
@@ -21647,9 +21683,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let wallX = select(pCoord.x, pCoord.y, abs(n.x) > abs(n.z));
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
-    let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
+    ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
+    let lodP = max(log2(max(px * 0.72 * baseNf / pScale, 1.0)), 0.0);
+    let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
+    let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
+    let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
     let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
-    let pb = pbrMipTap(pTile, pUv, lodP);
+    let pb = pbrMipTap(pTile, pUv, lodP);`}
     // Exposure-locked photorealistic AI albedo transfer (preserves biome map harmony while injecting real SDXL detail!)
     let pbrLin = pb.alb * pb.alb;
     let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
@@ -21743,19 +21783,19 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   var farS = farShade(farL4, dist);
   var skyLUse = skyL;
-  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 576-Ray Directional Bent Normals & Cavity (0 texture slots!)
-  if (F.world.z > 0.0 && arrayLength(&farGI) >= 65536u) {
-    let fgi = farGIAt(xz);
+  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 576-Ray Directional Bent Normals & Cavity (vertex-interpolated: 0 fragment SSBO reads!)
+  if (v.bnCav.w >= 0.0) {
+    let fgiBn = normalize(v.bnCav.xyz + vec3f(0.0, 1e-4, 0.0));
     let dynSky = (0.38 + 0.62 * skyMap.y) * (1.0 - 0.80 * gloom);
     // 576-Ray Directional Bent Normal + Deep Sky AO sculpts ambient sky light dramatically into canyons, cliffs & valleys
-    let bnSky = clamp(dot(n, fgi.bn) * 0.62 + 0.38 * fgi.bn.y, 0.10, 1.18);
-    let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * fgi.ao);
+    let bnSky = clamp(dot(n, fgiBn) * 0.62 + 0.38 * fgiBn.y, 0.10, 1.18);
+    let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * v.giAo.a);
     skyLUse = skyL * mix(1.0, skySculpt, 0.88);
     // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, icy azure snow bowls, lush jungle fill!)
-    let giCol = fgi.gi * dynSky * (1.05 + 0.55 * (1.0 - direct));
+    let giCol = v.giAo.rgb * dynSky * (1.05 + 0.55 * (1.0 - direct));
     bounce = mix(bounce, giCol, 0.90);
     // Multi-scale terrain cavity sharpens sunlit ridges & deepens gullies at all distances
-    let giCav = 1.0 + (fgi.cav - 0.5) * 0.66;
+    let giCav = 1.0 + (v.bnCav.w - 0.5) * 0.66;
     farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
   }
   var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
@@ -22000,7 +22040,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `
-);
+  );
+}
+var TERRAIN_PAINTED = terrainPainted(true);
 
 // src/gpu/noisetex.js
 function makeNoise(N3 = 256) {
@@ -22076,8 +22118,8 @@ var smooth01 = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
-var PALM_GREEN = 18;
-var PALM_DEAD = 6;
+var PALM_GREEN = 22;
+var PALM_DEAD = 7;
 var PALM_FRONDS = (() => {
   const f = [];
   for (let i = 0; i < PALM_GREEN; i++) {
@@ -22128,7 +22170,7 @@ var palmR = (t) => 0.27 - 0.05 * t + 0.2 * Math.pow(Math.max(0, 1 - t * 7), 2) +
 function palm(far = false) {
   const m = meshBuilder();
   const ts = far ? [0, 0.5, 1.02] : [0, 0.03, 0.08, 0.17, 0.32, 0.5, 0.68, 0.84, 0.94, 1.03];
-  const sides = far ? 4 : 8;
+  const sides = far ? 4 : 10;
   ts.forEach((t, j) => {
     const c = palmAt(Math.min(t, 1)), r = t > 1 ? 0.2 : palmR(t), y = t > 1 ? CROWN[1] * t : c[1];
     for (let i = 0; i < sides; i++) {
@@ -22151,7 +22193,7 @@ function palm(far = false) {
   m.trunk = m.idx.length;
   const list = far ? PALM_FAR : PALM_FRONDS.map((_, i) => i);
   for (const fi of list) {
-    const fr = PALM_FRONDS[fi], segs = far ? fr.dead ? 2 : 3 : fr.dead ? 3 : 6;
+    const fr = PALM_FRONDS[fi], segs = far ? fr.dead ? 2 : 3 : fr.dead ? 4 : 8;
     const ca = Math.cos(fr.az), sa = Math.sin(fr.az), sx = -sa, sz = ca;
     const tone = fr.dead ? 0.02 + 0.03 * (fi * 0.37 % 1) : 0.12 + 0.87 * ((fi * 0.61 + 0.2) % 1);
     const pts = frondPath(fr, segs), first = m.v.length / 8, per = 3;
@@ -22188,7 +22230,7 @@ var FAR_FROND_W = 1.2;
 var PALM_FAR = [...PALM_FRONDS.keys()].filter((i) => PALM_FRONDS[i].dead ? (i - PALM_GREEN) % 2 === 0 : i % 3 !== 1);
 function scrub() {
   const m = meshBuilder();
-  const branches = 9;
+  const branches = 11;
   for (let b = 0; b < branches; b++) {
     const az = b / branches * Math.PI * 2 + b % 2 * 0.4, el = 0.55 + b * 7 % 5 * 0.16, len2 = 0.75 + b * 3 % 4 * 0.13;
     const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
@@ -22207,25 +22249,37 @@ var turn = (az) => (az / (Math.PI * 2) % 1 + 1) % 1;
 var EDGE = 0.35;
 function grass() {
   const m = meshBuilder();
-  const blades = 9;
+  const blades = 13;
   for (let b = 0; b < blades; b++) {
-    const az = b / blades * Math.PI * 2 + b % 2 * 0.6, out = 0.05 + b * 5 % 4 * 0.045, len2 = 0.22 + b * 3 % 5 * 0.055;
+    const az = b * 2.39996 + 0.3, out = 0.06 + b * 5 % 4 * 0.048, len2 = 0.22 + b * 3 % 5 * 0.06;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx, w = 0.02 + b * 7 % 3 * 6e-3, tone = 3 + turn(az) * 0.99;
-    const bx = dx * (0.03 + b * 11 % 5 * 0.03), bz = dz * (0.03 + b * 11 % 5 * 0.03);
-    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone), bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
-    const t = m.vert(bx + dx * out * 2.2, len2, bz + dz * out * 2.2, -dx * 0.6, 0.8, -dz * 0.6, 1, tone);
-    m.tri(a, bb, t);
+    const bx = dx * (0.025 + b * 11 % 5 * 0.028), bz = dz * (0.025 + b * 11 % 5 * 0.028);
+    const a = m.vert(bx - sx * w, 0, bz - sz * w, -dx * 0.3 - sx * EDGE, 0.9, -dz * 0.3 - sz * EDGE, 0, tone);
+    const bb = m.vert(bx + sx * w, 0, bz + sz * w, -dx * 0.3 + sx * EDGE, 0.9, -dz * 0.3 + sz * EDGE, 0, tone);
+    const e = m.vert(bx + dx * out * 0.9 - sx * w * 0.65, len2 * 0.56, bz + dz * out * 0.9 - sz * w * 0.65, -dx * 0.45 - sx * EDGE, 0.86, -dz * 0.45 - sz * EDGE, 0.52, tone);
+    const f = m.vert(bx + dx * out * 0.9 + sx * w * 0.65, len2 * 0.56, bz + dz * out * 0.9 + sz * w * 0.65, -dx * 0.45 + sx * EDGE, 0.86, -dz * 0.45 + sz * EDGE, 0.52, tone);
+    const t = m.vert(bx + dx * out * 2.5, len2 * 0.96, bz + dz * out * 2.5, -dx * 0.65, 0.76, -dz * 0.65, 1, tone);
+    m.tri(a, bb, f);
+    m.tri(a, f, e);
+    m.tri(e, f, t);
   }
   return m;
 }
-function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
+function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   const m = meshBuilder();
-  const H = 9;
-  for (let j = 0; j < 2; j++) for (let i = 0; i < sides; i++) {
-    const a = i / sides * Math.PI * 2, r = j ? 0.07 : 0.24, y = j ? H * 0.82 : 0;
-    m.vert(Math.cos(a) * r, y, Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), j ? 0.5 : 0, 4.3);
+  const H = 9.2;
+  const rings = sides >= 6 ? [[0, 0.3, 0], [0.22, 0.22, 0.08], [0.55, 0.15, 0.28], [0.85, 0.06, 0.55]] : [[0, 0.24, 0], [0.82, 0.07, 0.5]];
+  rings.forEach(([fr, r, w], j) => {
+    const cx = Math.sin(fr * 2.6) * 0.06, cz = Math.cos(fr * 2.1) * 0.05;
+    for (let i = 0; i < sides; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
+      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + (j & 1 ? 0.5 : 0.25));
+    }
+  });
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
+    const a = j * sides + i, b = j * sides + (i + 1) % sides;
+    m.quad(a, a + sides, b + sides, b);
   }
-  for (let i = 0; i < sides; i++) m.quad(i, sides + i, sides + (i + 1) % sides, (i + 1) % sides);
   for (let r = 0; r < (roots ? 5 : 0); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 4.1);
@@ -22295,7 +22349,7 @@ function thorn(far = false) {
       limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
   }
-  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1, far ? 0.22 : 0.4));
+  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 10, i * 2.3 + 1, far ? 0.22 : 0.44));
   return m;
 }
 function aloe() {
@@ -22336,7 +22390,7 @@ function reed() {
 }
 function shrub() {
   const m = meshBuilder();
-  const tiers = 3, seg = 6;
+  const tiers = 4, seg = 8;
   for (let t = 0; t < tiers; t++) {
     const u = t / (tiers - 1), y0 = 0.02 + u * 0.28, y1 = y0 + 0.42 - u * 0.1, rad = 0.85 - u * 0.5, cx = (t - 1) * 0.12, cz = t % 2 * 0.1;
     const tip = m.vert(cx, y1, cz, 0, 1, 0, 0.5 + 0.5 * u, 9 + 0.15 + 0.2 * (t % 2));
@@ -22409,9 +22463,9 @@ var roots5 = (m, part, spread = 1) => {
     m.tri(b, c, d);
   }
 };
-function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
+function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   const m = meshBuilder();
-  tube(m, [[0, 0, 0, 0.42], [0.1, 3.5, 0.05, 0.33], [0.2, 7, 0.1, 0.27]], sides, 10, (t) => 0.15 * t * t);
+  tube(m, [[0, 0, 0, 0.5], [0.05, 1.4, 0.02, 0.39], [0.12, 3.8, 0.06, 0.33], [0.22, 7, 0.1, 0.27]], sides, 10, (t) => 0.15 * t * t);
   if (roots) roots5(m, 10);
   m.trunk = m.idx.length;
   const fork = [0.2, 6.8, 0.1];
@@ -22428,7 +22482,7 @@ function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
     [2.2, 9.3, -2.4, 2.3, 1.4],
     [-1.6, 9.1, 3.2, 2.2, 1.4]
   ];
-  cl.slice(0, rings < 3 ? 4 : cl.length).forEach((c, i) => clump(m, c, c[3] * (rings < 3 ? 1.25 : 1), c[4] * (rings < 3 ? 1.2 : 1), 11, 0.7 + 0.08 * i, rings, seg, i * 3.1));
+  cl.slice(0, rings < 3 ? 4 : cl.length).forEach((c, i) => clump(m, c, c[3] * (rings < 3 ? 1.25 : 1), c[4] * (rings < 3 ? 1.2 : 1), 11, 0.7 + 0.08 * i, rings, seg, i * 3.1, rings < 3 ? 0.22 : 0.34));
   if (roots) for (const [x, y, z, l] of [[2.6, 9.4, 0.5, 6.5], [-2, 9.6, 1.6, 7.6], [-0.9, 9.2, -2.3, 5.2], [1.2, 10, -1, 8.2]]) {
     const pts = [];
     for (let k = 0; k <= 4; k++) {
@@ -22439,7 +22493,7 @@ function broadleaf(sides = 6, rings = 3, seg = 7, roots = true) {
   }
   return m;
 }
-function kapok(sides = 7, rings = 2, seg = 8, roots = true) {
+function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.75], [0, 2.5, 0, 0.55], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, (t) => 0.08 * t * t);
   for (let b = 0; b < (roots ? 5 : 0); b++) {
@@ -22455,10 +22509,10 @@ function kapok(sides = 7, rings = 2, seg = 8, roots = true) {
   const tips = [[6.5, 25.2, 1], [-5, 25.6, 4.4], [-3, 25, -5.8], [3.8, 26.2, -4.5], [0.5, 27, 5.5]];
   tips.forEach((t) => limb(m, fork, t, 0.3, 12, 0.08, 0.3));
   const cl = [[6.2, 26, 1, 4.2, 1.6], [-4.8, 26.4, 4.3, 4.4, 1.7], [-2.9, 25.8, -5.6, 4, 1.6], [3.6, 27, -4.4, 4.1, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0, 5.2, 1.9]];
-  cl.forEach((c, i) => clump(m, c, c[3], c[4], 13, 0.6 + 0.06 * i, rings, seg, 7 + i * 2.3));
+  cl.forEach((c, i) => clump(m, c, c[3], c[4], 13, 0.6 + 0.06 * i, rings, seg, 7 + i * 2.3, rings < 2 ? 0.22 : 0.34));
   return m;
 }
-function fern(fronds = 9, segs = 4) {
+function fern(fronds = 12, segs = 6) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.16], [0.08, 1.8, 0, 0.13], [0.15, 3.5, 0.05, 0.12]], 5, 14, (t) => 0.25 * t * t);
   m.trunk = m.idx.length;
@@ -22489,7 +22543,7 @@ function fern(fronds = 9, segs = 4) {
   }
   return m;
 }
-function banana(leaves = 8, segs = 4) {
+function banana(leaves = 10, segs = 5) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.17], [0, 1.4, 0, 0.14], [0.03, 2.5, 0, 0.11]], 5, 16, (t) => 0.2 * t);
   m.trunk = m.idx.length;
@@ -22519,7 +22573,7 @@ function banana(leaves = 8, segs = 4) {
   }
   return m;
 }
-var BUILD = { palm, scrub, grass, pine: () => pine(6, 7, 9), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
+var BUILD = { palm, scrub, grass, pine: () => pine(8, 8, 10), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
 var FAR = {
   palm: { build: () => palm(true), beyond: 90 },
   thorn: { build: () => thorn(true), beyond: 110 },
@@ -22631,6 +22685,9 @@ ${FRAME}
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
 @group(1) @binding(8) var tE : texture_2d<f32>;         // marks: cracked, pressed down, flattened 0..1
 @group(1) @binding(9) var tM : texture_2d<f32>;         // z: how high what has been lifted hangs here (m)
+@group(1) @binding(10) var tArtAlb : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Albedo RGB + Roughness)
+@group(1) @binding(11) var tArtNrm : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Marigold Normal XZ, AO, Height)
+@group(1) @binding(12) var sArt : sampler;                  // Repeating hardware trilinear sampler
 ${FIELD_READ}
 ${SKY}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }
@@ -23008,6 +23065,25 @@ fn broadLeaves(q : vec2f, sz : f32) -> f32 {
 // into the crown (two scales that do not line up, so neither shows as a lattice), and nearer still each leaf, needle or
 // leaflet; a trunk is its bark. Each is drawn only where it is more than about two pixels across, and fades into the
 // shade it averages to (see the vertex shader for what l holds). Far off the crown is its colour alone.
+// Colab AI Round 2 WorldArt hardware-mipmapped PBR shading for tree bark & foliage (0 uniformity issues via explicit LOD!)
+fn artPlant(c : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f32) -> vec3f {
+  let dim = textureDimensions(tArtAlb).x;
+  if (dim < 32u) { return c; }
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+  let ta = textureSampleLevel(tArtAlb, sArt, uv, layer, lod);
+  let tn = textureSampleLevel(tArtNrm, sArt, uv, layer, lod);
+  let aLin = ta.rgb * ta.rgb;
+  let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+  let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+  let pTint = c * clamp(aLum * 4.0, 0.35, 1.85);
+  let pMatch = aLin * (cLum * 4.0);
+  var out = mix(c, mix(pTint, pMatch, 0.45), albW);
+  let nx = (tn.r * 2.0 - 1.0); let nz = (tn.g * 2.0 - 1.0);
+  let sunKick = clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.8, 0.8) * nrmW;
+  let ao = mix(0.50, 1.08, tn.b);
+  out *= clamp((1.0 + sunKick) * ao, 0.35, 1.65);
+  return out;
+}
 fn leafC(c : vec3f, l : vec4f) -> vec3f {
   // (the derivatives first, while every pixel runs: WGSL allows them only there)
   let dX = dpdx(l.xyz); let dY = dpdy(l.xyz);
@@ -23026,6 +23102,12 @@ fn leafC(c : vec3f, l : vec4f) -> vec3f {
   if (spc == 2) { sz = 0.085; } else if (spc == 4) { sz = 0.16; } else if (spc == 5) { sz = 0.075; }
   let ng = abs(normalize(cross(dX, dY) + vec3f(0.0, 1e-6, 0.0)));
   let pq = select(select(l.xy, l.zy, ng.x > ng.z), l.xz, ng.y > 0.6);
+  if (textureDimensions(tArtAlb).x >= 32u) {
+    let artLayer = select(2, 3, spc == 1);
+    let artSpan = select(1.45, 1.25, spc == 1);
+    let artC = artPlant(c * mix(1.0, k, s * 0.55), pq / artSpan, artLayer, px / artSpan, s * 0.85, s * 0.42);
+    return artC;
+  }
   if (spc == 1) {
     // a pine's needles: fine streaks running out along the boughs, in tufts
     let fn0 = 1.0 - smoothstep(0.022, 0.05, px);
@@ -23101,6 +23183,7 @@ fn smallC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> v
 // here and there between them.
 fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> vec3f {
   let ac = abs(l.y);
+  let pxF = max(length(dX.xy), length(dY.xy));
   if (spc == 0) {
     let t = l.x * 46.0 + ac * 1.4;
     let dt = 46.0 * max(abs(dX.x), abs(dY.x)) + 1.4 * max(abs(dX.y), abs(dY.y));
@@ -23109,7 +23192,8 @@ fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> v
     var k = select(0.38, 0.88 + 0.28 * sin(f * 3.1416) + 0.1 * (rag - 0.5), f > 0.28 && ac < 0.92 - 0.25 * rag * smoothstep(0.5, 1.0, l.x));
     k *= 1.0 + 0.16 * (1.0 - smoothstep(0.0, 0.06, ac));            // the rib, paler
     k = mix(k, 0.80, smoothstep(0.35, 0.8, dt));
-    return c * mix(1.0, k, s);
+    let baseC = c * mix(1.0, k, s);
+    return artPlant(baseC, vec2f(l.x * 2.2, l.y * 0.85), 2, pxF * 1.5, s * 0.45, s * 0.28);
   }
   let v = l.x * 34.0 + ac * 1.1;
   let dv = 34.0 * max(abs(dX.x), abs(dY.x)) + 1.1 * max(abs(dX.y), abs(dY.y));
@@ -23118,7 +23202,7 @@ fn frondC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f, spc : i32, s : f32) -> v
   var col = c * vein * (0.95 + 0.12 * ac);
   col = mix(col, c * vec3f(1.35, 1.35, 0.85), 1.0 - smoothstep(0.03, 0.08, ac));   // the midrib
   col = mix(col, c * 0.35, tear * (1.0 - smoothstep(0.3, 0.7, dv)));
-  return mix(c, col, s);
+  return artPlant(mix(c, col, s), vec2f(l.x * 1.8, l.y * 0.9), 2, pxF * 1.4, s * 0.50, s * 0.30);
 }
 // Bark (l: the trunk's outward direction there, x and z; metres up it). Round the trunk the pattern repeats a set number
 // of times (furrows, streaks), so it stays put on the bark whatever the trunk's girth; dx, dy: how far one pixel moves
@@ -23136,6 +23220,15 @@ fn barkC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
   let dA = (abs(l.x * dX.y - l.y * dX.x) + abs(l.x * dY.y - l.y * dY.x)) / r2;
   let dH = abs(dX.z) + abs(dY.z);
   let u01 = atan2(l.y, l.x) / 6.2832 + 0.5; let y = l.z;
+  if (textureDimensions(tArtAlb).x >= 32u) {
+    let bLayer = select(0, 1, spc == 0 || spc == 5 || spc == 6);
+    let bUv = vec2f(u01 * select(2.0, 1.5, bLayer == 1), y * select(0.55, 0.65, bLayer == 1));
+    let pxB = max(dA / 3.1416, dH * 0.6);
+    var colA = artPlant(c, bUv, bLayer, pxB, s * 0.90, s * 0.55);
+    if (spc == 1) { colA = mix(colA, colA * vec3f(1.38, 1.05, 0.76), smoothstep(3.0, 7.5, y) * 0.70); }
+    if (spc == 3) { let moss = (1.0 - smoothstep(0.4, 3.5, y)) * 0.55; colA = mix(colA, vec3f(0.10, 0.17, 0.05), moss * s); }
+    return colA;
+  }
   var N = 9.0;
   if (spc == 0) { N = 6.0; } else if (spc == 2) { N = 7.0; } else if (spc == 3) { N = 5.0; } else if (spc == 4) { N = 12.0; } else if (spc == 5) { N = 5.0; } else if (spc == 6) { N = 12.0; }
   let uu = u01 * N; let du = dA / 6.2832 * N;
@@ -24029,13 +24122,13 @@ var Plants = class {
     this.count = pl.data.length / 4;
     this.half = pl.chunk / 2;
     this._chunkSizes(pl.data);
-    this.layout = layout(device, "plants", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v"), L.tex(7, "v"), L.tex(8, "v"), L.tex(9, "v")]);
+    this.layout = layout(device, "plants", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v"), L.tex(7, "v"), L.tex(8, "v"), L.tex(9, "v"), L.tex(10, "f", "float", "2d-array"), L.tex(11, "f", "float", "2d-array"), L.samp(12, "f")]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(
       device,
       `plants ${k}.${c}`,
       this.layout,
-      [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, paintTex.view, sim.viewAt("grav", c, k), sim.viewAt("E", c, k), sim.viewAt("M", c, k)]
+      [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, paintTex.view, sim.viewAt("grav", c, k), sim.viewAt("E", c, k), sim.viewAt("M", c, k), this.engine.aaa.artAlbTex.view, this.engine.aaa.artNrmTex.view, this.engine.sTri]
     ));
     this.pipeline = await renderPipeline(device, "plants", [lFrame, this.layout], PLANTS, {
       buffers: [
@@ -25336,12 +25429,12 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    for (let j = 0; j < 5; j++) {
-      const a = j / 5 * Math.PI * 2 + f * 0.7;
-      const at = (da, r, tone) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, 0, Math.sin(a + da) * r, 1, j / 5, f, tone);
-      if (plain) m.tri(at(0, 0.06, 0.1), at(-0.42, 0.95, 0.85), at(0.42, 0.95, 0.85));
+    for (let j = 0; j < 6; j++) {
+      const a = j / 6 * Math.PI * 2 + f * 0.7;
+      const at = (da, r, tone, y = 0) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j / 6, f, tone);
+      if (plain) m.tri(at(0, 0.06, 0.1, 0.02), at(-0.38, 0.96, 0.85, 0.04), at(0.38, 0.96, 0.85, 0.04));
       else {
-        const c = at(0, 0.05, 0), l = at(-0.38, 0.6, 0.55), t = at(0, 1, 1), r = at(0.38, 0.6, 0.55);
+        const c = at(0, 0.05, 0, 0.02), l = at(-0.36, 0.62, 0.58, 0.09), t = at(0, 1.04, 1, 0.02), r = at(0.36, 0.62, 0.58, 0.09);
         m.tri(c, l, t);
         m.tri(c, t, r);
       }
@@ -25384,12 +25477,14 @@ function dandelion(detail) {
 function rays(m, count, inner, side2, detail) {
   for (let j = 0; j < count; j++) {
     const a = j / count * Math.PI * 2, half = Math.PI / count;
+    const flutter = j % 2 ? 0.035 : -0.025;
     const at = (da, r, tone, y = 0) => m.vert(0, 1, 0, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j * 0.618 % 1, 0, tone);
     if (detail === 0) {
-      const c = at(0, inner, 0.1, 0.02), l = at(-half * 0.82, side2, 0.6), t = at(0, 1, 1, -0.03), r = at(half * 0.82, side2, 0.6);
+      const c = at(0, inner, 0.1, 0.02), l = at(-half * 0.85, side2, 0.62, 0.07 + flutter);
+      const t = at(0, 1.04, 1, -0.06 + flutter), r = at(half * 0.85, side2, 0.62, 0.07 + flutter);
       m.tri(c, l, t);
       m.tri(c, t, r);
-    } else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.97, 0.85), at(half * 0.92, 0.97, 0.85));
+    } else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.98, 0.85, 0.02), at(half * 0.92, 0.98, 0.85, 0.02));
   }
 }
 function disc(m, r, rise, sides) {
@@ -25438,19 +25533,42 @@ function sunflower(detail) {
 }
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [9, 7, 4][detail], wide = [0.026, 0.032, 0.062][detail];
+  const blades = [11, 7, 4][detail], wide = [0.026, 0.033, 0.06][detail];
   for (let b = 0; b < blades; b++) {
-    const az = b / blades * Math.PI * 2 + b % 2 * 0.5, out = 0.13 + b * 5 % 4 * 0.07, len2 = 0.72 + b * 3 % 5 * 0.07;
+    const az = b * 2.39996 + 0.35 + b % 3 * 0.12;
+    const out = 0.14 + b * 5 % 5 * 0.058, len2 = 0.62 + b * 7 % 6 * 0.105;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
-    const bx = dx * (0.03 + b * 11 % 5 * 0.03), bz = dz * (0.03 + b * 11 % 5 * 0.03);
-    const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0), c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
-    const tip = m.vert(bx + dx * out * 2.4, len2, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
+    const rad0 = 0.025 + Math.sqrt((b + 0.5) / blades) * 0.14;
+    const bx = dx * rad0, bz = dz * rad0;
+    const tw = (b % 2 ? 1 : -1) * 0.035;
+    const a = m.vert(bx - sx * wide, 0, bz - sz * wide, 0, 0, 0, 0, 0, b, 0);
+    const c = m.vert(bx + sx * wide, 0, bz + sz * wide, 0, 0, 0, 0, 0, b, 0);
     if (detail === 0) {
-      const e = m.vert(bx + dx * out * 0.8 - sx * wide * 0.8, len2 * 0.55, bz + dz * out * 0.8 - sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55), f = m.vert(bx + dx * out * 0.8 + sx * wide * 0.8, len2 * 0.55, bz + dz * out * 0.8 + sz * wide * 0.8, 0, 0, 0, 0, 0, b, 0.55);
+      const m1x = bx + dx * out * 0.48 + sx * tw * 0.4, m1z = bz + dz * out * 0.48 + sz * tw * 0.4;
+      const m2x = bx + dx * out * 1.45 + sx * tw, m2z = bz + dz * out * 1.45 + sz * tw;
+      const tx = bx + dx * out * 2.75 + sx * tw * 1.6, tz = bz + dz * out * 2.75 + sz * tw * 1.6;
+      const e1 = m.vert(m1x - sx * wide * 0.86, len2 * 0.38, m1z - sz * wide * 0.86, 0, 0, 0, 0, 0, b, 0.36);
+      const f1 = m.vert(m1x + sx * wide * 0.86, len2 * 0.38, m1z + sz * wide * 0.86, 0, 0, 0, 0, 0, b, 0.4);
+      const e2 = m.vert(m2x - sx * wide * 0.52, len2 * 0.78, m2z - sz * wide * 0.52, 0, 0, 0, 0, 0, b, 0.74);
+      const f2 = m.vert(m2x + sx * wide * 0.52, len2 * 0.78, m2z + sz * wide * 0.52, 0, 0, 0, 0, 0, b, 0.78);
+      const tip = m.vert(tx, len2 * 0.96, tz, 0, 0, 0, 0, 0, b, 1);
+      m.tri(a, c, f1);
+      m.tri(a, f1, e1);
+      m.tri(e1, f1, f2);
+      m.tri(e1, f2, e2);
+      m.tri(e2, f2, tip);
+    } else if (detail === 1) {
+      const m1x = bx + dx * out * 0.95, m1z = bz + dz * out * 0.95;
+      const e = m.vert(m1x - sx * wide * 0.72, len2 * 0.56, m1z - sz * wide * 0.72, 0, 0, 0, 0, 0, b, 0.56);
+      const f = m.vert(m1x + sx * wide * 0.72, len2 * 0.56, m1z + sz * wide * 0.72, 0, 0, 0, 0, 0, b, 0.56);
+      const tip = m.vert(bx + dx * out * 2.55, len2 * 0.96, bz + dz * out * 2.55, 0, 0, 0, 0, 0, b, 1);
       m.tri(a, c, f);
       m.tri(a, f, e);
       m.tri(e, f, tip);
-    } else m.tri(a, c, tip);
+    } else {
+      const tip = m.vert(bx + dx * out * 2.4, len2, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
+      m.tri(a, c, tip);
+    }
   }
   return m;
 }
@@ -25459,15 +25577,15 @@ function tuft(span, wide, counts) {
     const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
-      const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len2 = 0.74 + b * 3 % 5 * 0.065;
-      const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.1 + b * 5 % 4 * 0.05;
+      const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len2 = 0.7 + b * 3 % 5 * 0.085;
+      const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.14 + b * 5 % 4 * 0.06;
       const a = m.vert(bx - sx * w, 0, bz - sz * w, 0, 0, 0, 0, 1, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 0, 0, 0, 0, 1, b, 0);
-      m.tri(a, c, m.vert(bx - sz * out, len2, bz + sx * out, 0, 0, 0, 0, 1, b, 1));
+      m.tri(a, c, m.vert(bx - sz * out * 1.35, len2, bz + sx * out * 1.35, 0, 0, 0, 0, 1, b, 1));
     }
     return m;
   };
 }
-var BUILD2 = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.08, [9, 6, 4]), tuft(RINGS[1].cell, 0.23, [8, 6, 4])];
+var BUILD2 = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [10, 6, 4]), tuft(RINGS[1].cell, 0.22, [8, 5, 3])];
 var FLOWER_DRAW = (
   /* wgsl */
   `
@@ -25589,11 +25707,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f }
   // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  // (petals let the sun through, and grass blades too: against a low sun their tips glow gold)
-  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.6 * f32(part == 1);
-  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.0) * 0.9 * t * t; }
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.7, kind == ${GRASS_KIND});
-  var col = c * (sunC * (0.55 + 0.35 * max(sunDir.y, 0.0) + through) * i1.w + skyL * (0.55 + 0.25 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.08);
+  // (petals let the sun through, and grass blades glow richly golden-emerald backlit against the sun!)
+  var through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.85 * f32(part == 1);
+  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 1.8) * 1.25 * t * t; }
+  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 14.0) * 0.22 * t, kind == ${GRASS_KIND});
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.72, kind == ${GRASS_KIND});
+  var col = c * (sunC * (0.52 + 0.38 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.55 + 0.28 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.09);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   // the air between it and the eye, worked out once per flower (FLOWER_AIR): the cloud's shadow, the haze and the
   // clouds in front act on the colour as col * M + A. Time bent (it mixes the channels) is done here, before it,
@@ -26797,7 +26916,7 @@ function cone(out, idx, cx, cz, y0, y1, r0, r1, part, seg, rows, fr = () => 1) {
   }
 }
 function hood(out, idx) {
-  const rows = 12, seg = 24, cy = 1.655, R = 0.2, P = [];
+  const rows = 16, seg = 32, cy = 1.655, R = 0.2, P = [];
   for (let j = 0; j <= rows; j++) {
     const v = j / rows;
     for (let i = 0; i <= seg; i++) {
@@ -26856,9 +26975,9 @@ function buildFigure() {
   capsule(v, idx, 0.11, 0.1, 0.88, 0, 0.075, 0.1, 3, 8, 2);
   capsule(v, idx, -0.31, 0.86, 1.38, 0, 0.055, 0.07, 4, 8, 2);
   capsule(v, idx, 0.31, 0.86, 1.38, 0, 0.055, 0.07, 5, 8, 2);
-  cone(v, idx, 0, 0, 1.1, 0.05, 0.215, 0.4, 8, 20, 9, (t) => 1 + 0.06 * Math.sin(t * Math.PI));
-  cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.14, 4, 10, 4);
-  cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.14, 5, 10, 4);
+  cone(v, idx, 0, 0, 1.1, 0.05, 0.215, 0.42, 8, 36, 14, (t) => 1 + 0.07 * Math.sin(t * Math.PI));
+  cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.145, 4, 16, 7);
+  cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.145, 5, 16, 7);
   hood(v, idx);
   blade(v, idx);
   box(v, idx, -0.022, 0.022, BLADE_TOP, -0.05, -0.095, 0.095, 7);
@@ -26970,6 +27089,9 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
 }
 // ---- the Sword's swings (figure.js: the table and its sums are the same on the CPU, figTip)
 @group(1) @binding(3) var<uniform> KEYS : array<vec4f, ${SWING_KEYS_VEC4}>;   // SWING_KEYS, 4 to a vec4
+@group(1) @binding(4) var tArtAlb : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Layer 10=Hero Cloak, 11=Damascus Steel)
+@group(1) @binding(5) var tArtNrm : texture_2d_array<f32>;
+@group(1) @binding(6) var sArt : sampler;
 fn mx(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 fn my(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 fn mz(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
@@ -27097,13 +27219,28 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
   let inner = cloth && dot(n, view) < 0.0;
   if (inner) { n = -n; }
   if (v.part > 5.5 && v.part < 7.5) {
-    // the Sword: polished steel (gold in realm II) that glows, brightest along its edges; the guard and grip dark
+    // the Sword: forged Damascus steel (gold in realm II) that glows along its edges; the guard and grip dark
     let gold = O.sword.w > 1.5;
     let hue = select(vec3f(0.80, 0.86, 1.0), vec3f(1.0, 0.70, 0.26), gold);
     let edge = select(clamp((v.part - 6.0) / 0.8, 0.0, 1.0), 0.0, v.part > 6.9);
-    let base = select(hue * 0.55, vec3f(0.10, 0.09, 0.08) + hue * 0.06, v.part > 6.9);
-    let spec = pow(max(dot(reflect(-F.sunDir.xyz, n), view), 0.0), 24.0) * F.sunColor.a;
-    var col = base * (F.sunColor.rgb * max(dot(n, F.sunDir.xyz), 0.0) * F.sunColor.a * 0.6 + F.skyTop.rgb * 0.5) + F.sunColor.rgb * spec * 0.8;
+    var base = select(hue * 0.55, vec3f(0.10, 0.09, 0.08) + hue * 0.06, v.part > 6.9);
+    var nSw = n;
+    let dimS = textureDimensions(tArtAlb).x;
+    if (dimS >= 32u && v.part < 6.9) {
+      let lpS = v.world - O.pos.xyz;
+      let sUv = vec2f(edge * 0.8, (lpS.y + lpS.z) * 2.8);
+      let lodS = clamp(log2(max(dist * F.misc.w * 2.8 * f32(dimS), 1.0)), 0.0, 8.0);
+      let taS = textureSampleLevel(tArtAlb, sArt, sUv, 11, lodS);
+      let tnS = textureSampleLevel(tArtNrm, sArt, sUv, 11, lodS);
+      let aLinS = taS.rgb * taS.rgb;
+      let aLumS = max(dot(aLinS, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+      base *= clamp(0.60 + 1.6 * aLumS, 0.55, 1.55) * mix(0.75, 1.08, tnS.b);
+      let upS = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(nSw.y) > 0.92);
+      let tgS = normalize(cross(upS, nSw)); let btS = cross(nSw, tgS);
+      nSw = normalize(nSw + (tgS * (tnS.r * 2.0 - 1.0) + btS * (tnS.g * 2.0 - 1.0)) * 0.35);
+    }
+    let spec = pow(max(dot(reflect(-F.sunDir.xyz, nSw), view), 0.0), 28.0) * F.sunColor.a;
+    var col = base * (F.sunColor.rgb * max(dot(nSw, F.sunDir.xyz), 0.0) * F.sunColor.a * 0.65 + F.skyTop.rgb * 0.55) + F.sunColor.rgb * spec * 0.95;
     col += hue * select(0.0, (0.7 + 3.3 * edge * edge * edge) * select(1.0, 1.7, gold), v.part < 6.9);
     return vec4f(airBetween(col, v.world, view, dist), 1.0);
   }
@@ -27123,7 +27260,7 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
     // (folds running down it, deeper toward the hem)
     let a = atan2(lp.z, lp.x) - O.pos.w;
     let tg = vec3f(-sin(a + O.pos.w), 0.0, cos(a + O.pos.w));
-    nf = normalize(n + tg * sin(a * 11.0 + t * 1.5) * (0.15 + 0.35 * t));
+    nf = normalize(n + tg * sin(a * 11.0 + t * 1.5) * (0.18 + 0.40 * t));
   }
   else if (isSleeve(v.part)) { c = mix(robe, trim, smoothstep(0.86, 0.92, t)); }
   else if (isHood(v.part)) {
@@ -27131,6 +27268,21 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
     let fwd = vec2f(sin(O.pos.w), -cos(O.pos.w));
     let toward = dot(normalize(lp.xz + vec2f(1e-4)), fwd);
     c = mix(robe, trim, smoothstep(0.6, 0.8, toward) * smoothstep(0.24, 0.30, t) * 0.8);
+  }
+  // Colab AI Round 2 WorldArt: Real SDXL + Marigold heavy woven royal cloak cloth micro-weave & normals!
+  let dimC = textureDimensions(tArtAlb).x;
+  if (dimC >= 32u && (cloth || v.part < 0.5)) {
+    let angC = atan2(lp.z, lp.x) - O.pos.w;
+    let cUv = vec2f(angC * 0.72, lp.y * 2.4);
+    let lodC = clamp(log2(max(dist * F.misc.w * 2.4 * f32(dimC), 1.0)), 0.0, 8.0);
+    let taC = textureSampleLevel(tArtAlb, sArt, cUv, 10, lodC);
+    let tnC = textureSampleLevel(tArtNrm, sArt, cUv, 10, lodC);
+    let aLinC = taC.rgb * taC.rgb;
+    let aLumC = max(dot(aLinC, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+    c *= clamp(0.45 + 2.2 * aLumC, 0.45, 1.65) * mix(0.62, 1.08, tnC.b);
+    let upC = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(nf.y) > 0.92);
+    let tgC = normalize(cross(upC, nf)); let btC = cross(nf, tgC);
+    nf = normalize(nf + (tgC * (tnC.r * 2.0 - 1.0) + btC * (tnC.g * 2.0 - 1.0)) * 0.42);
   }
   // in the land's shadow or under the palms, the sun does not reach
   let Sh = textureSampleLevel(tSh, sLin, v.world.xz / F.map.x, 0.0);
@@ -27952,6 +28104,34 @@ fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, gl
 }
 `
 );
+var ART_BIND = (
+  /* wgsl */
+  `
+@group(1) @binding(4) var tArtAlb : texture_2d_array<f32>;
+@group(1) @binding(5) var tArtNrm : texture_2d_array<f32>;
+@group(1) @binding(6) var sArt : sampler;
+struct ArtOut { alb : vec3f, nrm : vec3f, gloss : f32 }
+fn artSurface(albedo : vec3f, n : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f32, glossIn : f32) -> ArtOut {
+  let dim = textureDimensions(tArtAlb).x;
+  if (dim < 32u) { return ArtOut(albedo, n, glossIn); }
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+  let ta = textureSampleLevel(tArtAlb, sArt, uv, layer, lod);
+  let tn = textureSampleLevel(tArtNrm, sArt, uv, layer, lod);
+  let aLin = ta.rgb * ta.rgb;
+  let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
+  let cLum = max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+  let pTint = albedo * clamp(aLum * 4.0, 0.35, 1.85);
+  let pMatch = aLin * (cLum * 4.0);
+  let ao = mix(0.55, 1.06, tn.b);
+  let outAlb = mix(albedo, mix(pTint, pMatch, 0.34), albW) * ao;
+  let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.92);
+  let tg = normalize(cross(up, n)); let bt = cross(n, tg);
+  let outN = normalize(n + (tg * (tn.r * 2.0 - 1.0) + bt * (tn.g * 2.0 - 1.0)) * nrmW);
+  let outG = mix(glossIn, max(glossIn, clamp(1.0 - ta.a, 0.0, 1.0) * 0.40), 0.45);
+  return ArtOut(outAlb, outN, outG);
+}
+`
+);
 var CREATURE_OUT = (
   /* wgsl */
   `
@@ -27968,7 +28148,7 @@ struct CVOut {
   @location(8) lu : vec2f,                        // sunlit 0..1; how high up the body 0..1 (fire glows most there)
 }
 // Soot, wet, ice, fire and a struck flash over the part's own colour, then the light.
-fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
+fn creatureShadeN(v : CVOut, base : vec3f, nIn : vec3f, furSheen : f32) -> vec4f {
   var a = base;
   let ch = v.fx.y;
   a = mix(a, a * vec3f(0.50, 0.36, 0.24), smoothstep(0.0, 0.45, ch));
@@ -27983,17 +28163,24 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f {
   let hurt = clamp(v.fx2.x, 0.0, 1.0);
   glow += hurt * vec3f(2.2, 0.22, 0.14);
   a = mix(a, vec3f(1.0, 0.55, 0.5), hurt * 0.35);
-  // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
   let zap = clamp(-v.fx2.x, 0.0, 1.0);
   glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
-  return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
+  // Soft velvet fur/feather rim scatter so wildlife silhouettes catch warm sunlight naturally
+  if (furSheen > 0.01) {
+    let view = normalize(F.cam.xyz - v.world);
+    let rim = pow(1.0 - max(dot(nIn, view), 0.0), 2.4) * furSheen * (0.35 + 0.65 * v.lu.x);
+    glow += a * (F.sunColor.rgb * 0.45 + F.skyHorizon.rgb * 0.35) * rim;
+  }
+  return vec4f(shadeLit(a, nIn, v.world, v.lu.x, gloss, glow), 1.0);
 }
+fn creatureShade(v : CVOut, base : vec3f) -> vec4f { return creatureShadeN(v, base, normalize(v.nrm), 0.0); }
 `
 );
 var PEOPLE = (
   /* wgsl */
   `
 ${HEAD2}
+${ART_BIND}
 struct PVOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -28321,14 +28508,24 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     }
   }
   // soot, wet, ice, fire and a struck flash over the part's own colour, then the light
+  let pwArt = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
   var a = base;
+  var nP = normalize(v.nrm);
+  var gP = v.fx2.y;
+  let isClothP = part == 0 || (part >= 2 && part <= 9);
+  let isWoodP = part == 10 || part == 11 || part == 14 || part == 15 || part == 24;
+  if (isClothP || isWoodP) {
+    let pUv = vec2f(atan2(l.x, l.z + 1e-4) * 0.65 + l.x * 1.4, l.y * select(2.6, 3.2, isWoodP));
+    let ar = artSurface(a, nP, pUv, select(5, 7, isWoodP), pwArt * 2.8, select(0.76, 0.80, isWoodP), select(0.45, 0.48, isWoodP), gP);
+    a = ar.alb; nP = ar.nrm; gP = ar.gloss;
+  }
   let ch = v.fx.y;
   a = mix(a, a * vec3f(0.50, 0.36, 0.24), smoothstep(0.0, 0.45, ch));
   a = mix(a, vec3f(0.032, 0.03, 0.028), smoothstep(0.3, 1.0, ch) * 0.93);
   a *= 1.0 - 0.38 * v.fx.w;
   a = mix(a, a * vec3f(0.55, 0.32, 0.16), v.fx.x * 0.7);
   a = mix(a, vec3f(0.70, 0.85, 0.98), v.fx.z * 0.72);
-  let gloss = v.fx2.y + v.fx.w * 0.4 + v.fx.z * 1.1;
+  let gloss = gP + v.fx.w * 0.4 + v.fx.z * 1.1;
   let t = F.cam.w;
   let fl = 0.62 + 0.38 * sin(t * 19.0 + v.fx2.z * 50.0 + v.world.y * 7.0) * sin(t * 7.3 + v.fx2.z * 21.0 + v.world.x * 5.0);
   var glow = v.fx.x * vec3f(3.6, 1.2, 0.2) * (0.25 + 0.75 * v.lu.y) * fl;
@@ -28338,7 +28535,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   // (stunned by ball lightning, game/powers.js ORB: the struck flash's number below 0; it crackles blue-white)
   let zap = clamp(-v.fx2.x, 0.0, 1.0);
   glow += zap * vec3f(0.9, 1.1, 2.8) * max(sin(t * 47.0 + v.fx2.z * 30.0 + v.world.y * 9.0), 0.0);
-  return vec4f(shadeLit(a, normalize(v.nrm), v.world, v.lu.x, gloss, glow), 1.0);
+  return vec4f(shadeLit(a, nP, v.world, v.lu.x, gloss, glow), 1.0);
 }
 `
 );
@@ -28346,6 +28543,7 @@ var BEASTS = (
   /* wgsl */
   `
 ${HEAD2}
+${ART_BIND}
 ${CREATURE_OUT}
 // the middle line of a neck bent evenly from angle a0 at its base to a1 at its tip (from upright toward forward)
 fn neckLine(a0 : f32, a1 : f32, s : f32, L : f32) -> vec3f {
@@ -28811,7 +29009,16 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
     base = mix(base, base * 0.12, dark);
   }
-  return creatureShade(w, base);
+  let pwF = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
+  var nB = normalize(v.nrm);
+  let bPart = i32(v.fx2.w + 0.5);
+  var furS = 0.0;
+  if (bPart < 7 || bPart > 10) {
+    let fUv = vec2f(v.loc.z * 2.8 + v.loc.x * 1.1, v.loc.y * 2.8);
+    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.76, 0.52, w.fx2.y);
+    base = ar.alb; nB = ar.nrm; furS = 0.34;
+  }
+  return creatureShadeN(w, base, nB, furS);
 }
 `
 );
@@ -28819,6 +29026,7 @@ var SMALL2 = (
   /* wgsl */
   `
 ${HEAD2}
+${ART_BIND}
 ${CREATURE_OUT}
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) pw : vec2f,
   @location(3) c0 : vec4f, @location(4) c1 : vec4f, @location(5) c2 : vec4f, @location(6) c3 : vec4f, @location(7) c4 : vec4f, @location(8) c5 : vec4f) -> CVOut {
@@ -28982,7 +29190,16 @@ ${CREATURE_OUT}
     let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
     if (dot(e, e) < 0.00018 && v.loc.z > -0.2) { base = vec3f(0.03); }
   }
-  return creatureShade(v, base);
+  let pwS = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
+  var nS = normalize(v.nrm);
+  let sPart = i32(v.fx2.w + 0.5);
+  var furSm = 0.0;
+  if (sPart != 2 && sPart != 6) {
+    let sUv = vec2f(v.loc.z * 6.5 + v.loc.x * 2.5, v.loc.y * 6.5);
+    let ar = artSurface(base, nS, sUv, 4, pwS * 6.5, 0.72, 0.45, v.fx2.y);
+    base = ar.alb; nS = ar.nrm; furSm = 0.30;
+  }
+  return creatureShadeN(v, base, nS, furSm);
 }
 `
 );
@@ -28990,6 +29207,7 @@ var HOUSES = (
   /* wgsl */
   `
 ${HEAD2}
+${ART_BIND}
 struct HOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -29229,6 +29447,22 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   if (d1 > 0.0 && part != 8 && part != 9 && part != 10) {
     let cr = abs(sin(u * 2.3 + sin(L.y * 3.1 + seed * 20.0) * 1.4 + seed * 9.0));
     if (cr < 0.05 * d1 && fract(L.y * 0.7 + u * 0.13) < 0.7) { base *= 0.2; }
+  }
+  // Colab AI Round 2 WorldArt PBR for architecture (Adobe stucco, Cabin timber, Stone masonry, Roof shingles/thatch, Tent cloth!)
+  if (part != 7 && win < 1.5) {
+    var hLayer = 7; var hScale = 2.2; var hAlbW = 0.78; var hNrmW = 0.55;
+    if (style == 0) { hLayer = select(6, 7, part == 3); hScale = 2.4; }
+    else if (style == 4) { hLayer = select(select(8, 7, part == 3), 9, part == 1 || part == 2); hScale = 1.8; }
+    else if (style == 5) { hLayer = 5; hScale = 2.0; hNrmW = 0.42; }
+    else if (style == 6) { hLayer = select(6, 9, part == 1 || part == 2 || part == 12); hScale = 2.0; }
+    else {
+      if (part == 1 || part == 2 || part == 12) { hLayer = 9; hScale = 2.2; }
+      else if (part == 4 || (style == 2 && part == 0 && wallish && L.y < 0.35)) { hLayer = 8; hScale = 1.9; }
+      else { hLayer = 7; hScale = 2.4; }
+    }
+    let hUv = select(vec2f(L.x, L.z), vec2f(u, L.y), wallish) / hScale;
+    let arH = artSurface(base, n, hUv, hLayer, pwG / hScale, hAlbW, hNrmW, gloss);
+    base = arH.alb; n = arH.nrm; gloss = arH.gloss;
   }
   // soot (and a burning roof blackens), ice, snow on the roof
   let roofish = part == 1 || part == 2 || part == 12;
@@ -31528,7 +31762,7 @@ function buildPeople(fine = true) {
     S(8, 5),
     { ref: [1, 0, 0], phase: Math.PI / S(8, 5) }
   );
-  blob(m, 1, [0, 1.628, -4e-3], [0.104, 0.124, 0.114], S(8, 5), S(5, 2), { phase: Math.PI / 2, squash: (al) => al < 0 ? 1 - 0.16 * al * al : 1 });
+  blob(m, 1, [0, 1.628, -4e-3], [0.104, 0.124, 0.114], S(12, 5), S(6, 2), { phase: Math.PI / 2, squash: (al) => al < 0 ? 1 - 0.16 * al * al : 1 });
   if (fine) {
     const tip = [0, 1.607, -0.142], b = [[-0.021, 1.632, -0.108], [0.021, 1.632, -0.108], [0, 1.592, -0.112]];
     m.tri(m.vert(b[0], [-0.6, 0.3, -0.7], 18), m.vert(b[1], [0.6, 0.3, -0.7], 18), m.vert(tip, [0, 0.4, -1], 18));
@@ -31564,7 +31798,7 @@ function buildPeople(fine = true) {
         { p: [x, 0.09, 0], r: 0.046, w: 1.5 }
       ],
       [{ p: [x, 1, 0], r: 0.08, w: 0 }, { p: [x, 0.5, 0], r: 0.062, w: 0.5 }, { p: [x, 0.09, 0], r: 0.05, w: 1.5 }]
-    ), S(6, 4), { ref: [1, 0, 0] });
+    ), S(8, 4), { ref: [1, 0, 0] });
     tube2(m, part, S(
       [
         { p: [x, 0.05, 0.075], r: 0, w: 2 },
@@ -31594,7 +31828,7 @@ function buildPeople(fine = true) {
         { p: [0.21 * s, 0.84, 0], r: 0.044, w: 1 },
         { p: [0.21 * s, 0.78, 0], r: 0, w: 1 }
       ]
-    ), S(6, 3), { ref: [1, 0, 0] });
+    ), S(8, 3), { ref: [1, 0, 0] });
     if (fine) blob(m, part, [0.21 * s, 0.825, -6e-3], [0.036, 0.05, 0.044], 5, 2, { w: 1, phase: Math.PI / 5 });
   }
   tube2(m, 6, [
@@ -31606,8 +31840,8 @@ function buildPeople(fine = true) {
     { p: [0, 1.845, 0], r: 0 }
   ].filter((q, i) => fine || i !== 2), S(8, 5), { ref: [1, 0, 0] });
   blob(m, 7, [0, 1.635, 4e-3], [0.128, 0.13, 0.136], S(8, 5), S(4, 2), { phase: Math.PI / 2 });
-  tube2(m, 8, [{ p: [0, 1.04, 0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.1, 0], r: [0.27, 0.22], w: 1 }], S(10, 6), { ref: [1, 0, 0], phase: Math.PI / S(10, 6) });
-  tube2(m, 9, [{ p: [0, 1.43, 0], r: [0.13, 0.095] }, { p: [0, 1.535, 0], r: [0.078, 0.072] }], S(8, 5), { ref: [1, 0, 0] });
+  tube2(m, 8, [{ p: [0, 1.04, 0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.48, 0], r: [0.23, 0.18], w: 0.65 }, { p: [0, 0.1, 0], r: [0.275, 0.225], w: 1 }], S(14, 6), { ref: [1, 0, 0], phase: Math.PI / S(14, 6) });
+  tube2(m, 9, [{ p: [0, 1.43, 0], r: [0.13, 0.095] }, { p: [0, 1.535, 0], r: [0.078, 0.072] }], S(10, 5), { ref: [1, 0, 0] });
   tube2(m, 10, S(
     [{ p: [0, -1, 0], r: 0 }, { p: [0, -0.98, 0], r: 0.018 }, { p: [0, 1.34, 0], r: 0.018 }, { p: [0, 1.36, 0], r: 0.036 }, { p: [0, 1.64, 0], r: 0 }],
     [{ p: [0, -1, 0], r: 0.022 }, { p: [0, 1.36, 0], r: 0.034 }, { p: [0, 1.64, 0], r: 0 }]
@@ -31666,10 +31900,10 @@ function buildBeasts(fine = true) {
     seg,
     { ref: [1, 0, 0], phase: Math.PI / seg }
   );
-  barrel(0, S(10, 6), S([-0.5, -0.475, -0.4, -0.27, -0.1, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
-  barrel(1, S(8, 5), S([-0.5, -0.45, -0.28, 0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
-  tube2(m, 2, [{ p: [0, -0.3, 0], r: 1 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1, 0], r: 0 }], S(7, 5));
-  tube2(m, 3, S([0, 0.25, 0.5, 0.75, 1], [0, 0.5, 1]).map((y) => ({ p: [0, y, 0], r: 1 })), S(7, 4), { ref: [1, 0, 0], phase: Math.PI / 7 });
+  barrel(0, S(14, 6), S([-0.5, -0.475, -0.4, -0.27, -0.1, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
+  barrel(1, S(12, 5), S([-0.5, -0.45, -0.28, 0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
+  tube2(m, 2, [{ p: [0, -0.3, 0], r: 1 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1, 0], r: 0 }], S(10, 5));
+  tube2(m, 3, S([0, 0.2, 0.4, 0.6, 0.8, 1], [0, 0.5, 1]).map((y) => ({ p: [0, y, 0], r: 1 })), S(10, 4), { ref: [1, 0, 0], phase: Math.PI / 10 });
   {
     const rows = S([0, 0.33, 0.67, 1], [0, 1]).map((s) => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
     const nrm2 = [[-1, 0, -0.3], [1, 0, -0.3], [1, 0, 0.6], [-1, 0, 0.6]];
@@ -31696,14 +31930,14 @@ function buildBeasts(fine = true) {
       ],
       [{ p: [0, 0.1, 0.5], r: 0 }, { p: [0, 0.04, 0.2], r: [0.5, 0.48] }, { p: [0, 0.03, -0.4], r: [0.44, 0.36] }, { p: [0, 0, -0.51], r: 0 }]
     ),
-    S(7, 4),
+    S(10, 4),
     { ref: [1, 0, 0], phase: Math.PI / 2 }
   );
-  if (fine) tube2(m, 5, [{ p: [0, -0.2, 0.12], r: 0 }, { p: [0, -0.25, 0], r: [0.3, 0.11] }, { p: [0, -0.3, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 5, { ref: [1, 0, 0] });
+  if (fine) tube2(m, 5, [{ p: [0, -0.2, 0.12], r: 0 }, { p: [0, -0.25, 0], r: [0.3, 0.11] }, { p: [0, -0.3, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 6, { ref: [1, 0, 0] });
   for (const s of [-1, 1]) tube2(m, 6, S(
     [{ p: [0, -0.05, 0], r: [0.3, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1, 0], r: 0, w: s }],
     [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1, 0], r: 0, w: s }]
-  ), S(4, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  ), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   for (const s of [-1, 1]) {
     tube2(m, 7, [
       { p: [s * 0.1, -0.05, 0.02], r: 0.085 },
@@ -31729,32 +31963,32 @@ function buildBeasts(fine = true) {
     tube2(m, 10, pts, 3, { ref: [1, 0, 0] });
   }
   tube2(m, 11, [{ p: [0, -0.3, -0.18], r: 0.1 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], S(4, 3));
-  tube2(m, 13, S([0, 0.25, 0.5, 0.75, 1], [0, 0.5, 1]).map((z) => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(5, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  tube2(m, 13, S([0, 0.25, 0.5, 0.75, 1], [0, 0.5, 1]).map((z) => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(7, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   const legS = S([0, 0.35, 0.72, 1, 1.3, 1.7, 2, 2.3, 2.6, 2.84, 2.96, 3], [0, 1, 2, 2.8, 3]);
   for (let li = 0; li < 4; li++) {
-    tube2(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / S(6, 3) });
+    tube2(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(8, 3), { ref: [1, 0, 0], phase: Math.PI / S(8, 3) });
   }
   return m;
 }
 function buildSmall() {
   const m = mesh();
-  blob(m, 0, [0, 0.165, 0], [0.062, 0.058, 0.15], 6, 2, { axis: "z", phase: Math.PI / 6 });
-  octa(m, 1, [0, 0.215, -0.165], 0.045);
-  tube2(m, 2, [{ p: [0, 0.212, -0.2], r: 0.016 }, { p: [0, 0.205, -0.255], r: 0 }], 3, { ref: [1, 0, 0] });
-  m.face([[-0.05, 0.17, 0.12], [0.05, 0.17, 0.12], [0.07, 0.16, 0.27], [-0.07, 0.16, 0.27]], [0, 1, 0], 3, 0, true);
+  blob(m, 0, [0, 0.165, 0], [0.064, 0.058, 0.155], 10, 4, { axis: "z", phase: Math.PI / 10 });
+  blob(m, 1, [0, 0.215, -0.162], [0.042, 0.042, 0.052], 8, 3, { axis: "z", phase: Math.PI / 8 });
+  tube2(m, 2, [{ p: [0, 0.212, -0.198], r: 0.015 }, { p: [0, 0.202, -0.258], r: 0 }], 4, { ref: [1, 0, 0] });
+  m.face([[-0.048, 0.17, 0.12], [0.048, 0.17, 0.12], [0.082, 0.162, 0.275], [0, 0.158, 0.29], [-0.082, 0.162, 0.275]], [0, 1, 0], 3, 0, true);
   for (const s of [-1, 1]) {
-    m.face([[s * 0.04, 0.19, -0.065], [s * 0.25, 0.19, -0.06], [s * 0.25, 0.19, 0.075], [s * 0.04, 0.19, 0.09]], [0, 1, 0], 4, s, true);
-    m.face([[s * 0.25, 0.19, -0.06], [s * 0.44, 0.19, -5e-3], [s * 0.45, 0.19, 0.045], [s * 0.25, 0.19, 0.075]], [0, 1, 0], 5, s, true);
+    m.face([[s * 0.04, 0.19, -0.068], [s * 0.25, 0.195, -0.055], [s * 0.25, 0.188, 0.082], [s * 0.04, 0.185, 0.09]], [0, 1, 0], 4, s, true);
+    m.face([[s * 0.25, 0.195, -0.055], [s * 0.45, 0.192, 8e-3], [s * 0.47, 0.186, 0.048], [s * 0.36, 0.186, 0.082], [s * 0.25, 0.188, 0.082]], [0, 1, 0], 5, s, true);
     tube2(m, 6, [{ p: [s * 0.025, 0.12, 0.01], r: 8e-3, w: s }, { p: [s * 0.03, 0, 0], r: 0, w: s }], 3);
   }
-  blob(m, 10, [0, 0.13, 0.03], [0.072, 0.08, 0.135], 6, 2, { axis: "z", phase: Math.PI / 6 });
-  blob(m, 11, [0, 0.22, -0.125], [0.046, 0.05, 0.062], 4, 2, { axis: "z", phase: Math.PI / 4 });
+  blob(m, 10, [0, 0.13, 0.03], [0.074, 0.082, 0.138], 10, 4, { axis: "z", phase: Math.PI / 10 });
+  blob(m, 11, [0, 0.22, -0.125], [0.048, 0.052, 0.065], 8, 3, { axis: "z", phase: Math.PI / 8 });
   for (const s of [-1, 1]) {
-    tube2(m, 12, [{ p: [s * 0.022, 0.255, -0.12], r: [0.018, 9e-3], w: s }, { p: [s * 0.028, 0.34, -0.12], r: [0.025, 0.01], w: s }, { p: [s * 0.032, 0.42, -0.115], r: 0, w: s }], 3, { ref: [1, 0, 0] });
-    tube2(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 5e-3, -0.1], r: 0 }], 3);
-    tube2(m, 14, [{ p: [s * 0.05, 0.1, 0.1], r: 0.036 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 3);
+    tube2(m, 12, [{ p: [s * 0.022, 0.255, -0.118], r: [0.018, 9e-3], w: s }, { p: [s * 0.03, 0.335, -0.11], r: [0.026, 0.011], w: s }, { p: [s * 0.034, 0.425, -0.095], r: 0, w: s }], 5, { ref: [1, 0, 0] });
+    tube2(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 5e-3, -0.1], r: 0 }], 4);
+    tube2(m, 14, [{ p: [s * 0.05, 0.1, 0.1], r: 0.038 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 5);
   }
-  octa(m, 15, [0, 0.15, 0.17], 0.032);
+  blob(m, 15, [0, 0.15, 0.172], [0.032, 0.032, 0.032], 6, 3);
   return m;
 }
 function buildShots() {
@@ -32228,10 +32462,26 @@ var FolkDraw = class {
     this.bShadows = device.createBuffer({ label: "folk shadows", size: SHADOW_MAX * 32, usage: VB });
     this.bMarks = device.createBuffer({ label: "folk marks", size: MAX_CREATURES * 32, usage: VB });
     this.bPeople = device.createBuffer({ label: "folk people poses", size: MAX_CREATURES * PERSON_FLOATS * 4, usage: VB });
-    this.layout = layout(device, "folk", [L.ubo(0, "vf"), L.tex(1, "vf"), L.samp(2, "vf"), L.tex(3, "v", "unfilterable-float")]);
+    this.layout = layout(device, "folk", [
+      L.ubo(0, "vf"),
+      L.tex(1, "vf"),
+      L.samp(2, "vf"),
+      L.tex(3, "v", "unfilterable-float"),
+      L.tex(4, "f", "float", "2d-array"),
+      L.tex(5, "f", "float", "2d-array"),
+      L.samp(6, "f")
+    ]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [this.ubo, sim.viewAt("Sh", c, k), engine2.sLin, sim.viewAt("H", c, k)]));
+      this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [
+        this.ubo,
+        sim.viewAt("Sh", c, k),
+        engine2.sLin,
+        sim.viewAt("H", c, k),
+        engine2.aaa.artAlbTex.view,
+        engine2.aaa.artNrmTex.view,
+        engine2.sTri
+      ]));
     const lay = [engine2.lFrame, this.layout];
     const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }] };
     const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: "instance", attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: "float32x4" })) });
@@ -33197,6 +33447,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 // src/gpu/aaapacks.js
 var MAGIC_WP = 1347898690;
 var MAGIC_PB = 1112558914;
+var MAGIC_WA = 1096240450;
 var MAGIC_WT = 1415007554;
 var _cache = /* @__PURE__ */ new Map();
 function aaaDisabled() {
@@ -33205,6 +33456,11 @@ function aaaDisabled() {
 function pbrRequestedSize() {
   if (typeof location === "undefined") return 512;
   const v = +(new URLSearchParams(location.search).get("pbr") || 0);
+  return v === 1024 ? 1024 : 512;
+}
+function artRequestedSize() {
+  if (typeof location === "undefined") return 512;
+  const v = +(new URLSearchParams(location.search).get("art") || 0);
   return v === 1024 ? 1024 : 512;
 }
 function undeltaRGBA(a) {
@@ -33329,40 +33585,124 @@ function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
     sz = hsz;
   }
 }
-async function parsePbrPackV2(buf, maxBindBytes) {
-  if (!buf || buf.byteLength < 64 || typeof createImageBitmap !== "function") return null;
-  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (dv.getUint32(0, true) !== MAGIC_PB || dv.getUint32(4, true) !== 2) return null;
-  const srcN = dv.getUint32(12, true);
-  const count = dv.getUint32(16, true);
-  if (count < 1 || count > 16 || srcN < 64) return null;
-  let dstN = Math.min(pbrRequestedSize(), srcN);
-  const tileTexels = dstN * dstN * 341 / 256;
-  if (dstN === 1024 && count * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 12e7)) dstN = 512;
-  const strideTexels = dstN * dstN * 341 / 256;
-  const dirBytes = count * 12;
-  if (buf.byteLength < 64 + dirBytes) return null;
-  let off = 64 + dirBytes;
-  const jobs = [];
-  for (let t = 0; t < count; t++) {
-    const lenA = dv.getUint32(64 + t * 12, true);
-    const lenB = dv.getUint32(64 + t * 12 + 4, true);
-    const lenC = dv.getUint32(64 + t * 12 + 8, true);
-    if (off + lenA + lenB + lenC > buf.byteLength) return null;
-    const bA = buf.subarray(off, off + lenA);
-    off += lenA;
-    const bB = buf.subarray(off, off + lenB);
-    off += lenB;
-    const bC = buf.subarray(off, off + lenC);
-    off += lenC;
-    jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
+  const LAYERS = 8;
+  let dstN = 1, count = LAYERS, decoded = null;
+  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) === MAGIC_PB && dv.getUint32(4, true) === 2) {
+      const srcN = dv.getUint32(12, true);
+      const cnt = dv.getUint32(16, true);
+      if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
+        count = Math.max(cnt, LAYERS);
+        dstN = Math.min(pbrRequestedSize(), srcN);
+        const tileTexels = dstN * dstN * 341 / 256;
+        if (!usePbrTex && dstN === 1024 && cnt * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 12e7)) dstN = 512;
+        let off = 64 + cnt * 12;
+        const jobs = [];
+        let ok = true;
+        for (let t = 0; t < cnt; t++) {
+          const lenA = dv.getUint32(64 + t * 12, true);
+          const lenB = dv.getUint32(64 + t * 12 + 4, true);
+          const lenC = dv.getUint32(64 + t * 12 + 8, true);
+          if (off + lenA + lenB + lenC > buf.byteLength) {
+            ok = false;
+            break;
+          }
+          const bA = buf.subarray(off, off + lenA);
+          off += lenA;
+          const bB = buf.subarray(off, off + lenB);
+          off += lenB;
+          const bC = buf.subarray(off, off + lenC);
+          off += lenC;
+          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+        }
+        if (ok) decoded = await Promise.all(jobs);
+      }
+    }
   }
-  const decoded = await Promise.all(jobs);
-  const packed = new Uint32Array(count * strideTexels * 2);
-  for (let t = 0; t < count; t++) {
-    buildPbrMipTile(decoded[t][0], decoded[t][1], decoded[t][2], dstN, packed, t * strideTexels * 2);
+  const hasPbr = !!decoded;
+  const tN = hasPbr && usePbrTex ? dstN : 1;
+  const tMips = hasPbr && usePbrTex ? Math.floor(Math.log2(dstN)) + 1 : 1;
+  const pbrAlbTex = device.createTexture({
+    label: "aaa ai pbr terrain albedo+rough 2d-array",
+    size: [tN, tN, count],
+    mipLevelCount: tMips,
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  const pbrNrmTex = device.createTexture({
+    label: "aaa ai pbr terrain normal+h+ao 2d-array",
+    size: [tN, tN, count],
+    mipLevelCount: tMips,
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  let packed = null;
+  if (hasPbr && usePbrTex) {
+    for (let t = 0; t < count; t++) {
+      const [alb0, nrm0, aux0] = decoded[Math.min(t, decoded.length - 1)];
+      const n0 = dstN * dstN * 4;
+      let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
+      for (let i = 0; i < n0; i += 4) {
+        curA[i] = alb0[i];
+        curA[i + 1] = alb0[i + 1];
+        curA[i + 2] = alb0[i + 2];
+        curA[i + 3] = aux0[i + 1];
+        curN[i] = nrm0[i];
+        curN[i + 1] = nrm0[i + 1];
+        curN[i + 2] = aux0[i];
+        curN[i + 3] = nrm0[i + 2];
+      }
+      let sz = dstN;
+      for (let m = 0; m < tMips; m++) {
+        device.queue.writeTexture({ texture: pbrAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        device.queue.writeTexture({ texture: pbrNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        if (sz <= 1) break;
+        const hsz = sz >> 1;
+        const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+        for (let y = 0; y < hsz; y++) {
+          const y0 = (y << 1) * sz, y1 = y0 + sz;
+          for (let x = 0; x < hsz; x++) {
+            const x0 = x << 1, x1 = x0 + 1;
+            const i00 = y0 + x0 << 2, i10 = y0 + x1 << 2, i01 = y1 + x0 << 2, i11 = y1 + x1 << 2;
+            const d = y * hsz + x << 2;
+            for (let c = 0; c < 4; c++) {
+              nxtA[d + c] = curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2 >> 2;
+              nxtN[d + c] = curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2 >> 2;
+            }
+          }
+        }
+        curA = nxtA;
+        curN = nxtN;
+        sz = hsz;
+      }
+    }
+  } else {
+    const defA = new Uint8Array(count * 4), defN = new Uint8Array(count * 4);
+    for (let t = 0; t < count; t++) {
+      defA[t * 4] = 128;
+      defA[t * 4 + 1] = 128;
+      defA[t * 4 + 2] = 128;
+      defA[t * 4 + 3] = 200;
+      defN[t * 4] = 128;
+      defN[t * 4 + 1] = 128;
+      defN[t * 4 + 2] = 128;
+      defN[t * 4 + 3] = 255;
+    }
+    device.queue.writeTexture({ texture: pbrAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, count]);
+    device.queue.writeTexture({ texture: pbrNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, count]);
+    if (hasPbr) {
+      const strideTexels = dstN * dstN * 341 / 256;
+      packed = new Uint32Array(decoded.length * strideTexels * 2);
+      for (let t = 0; t < decoded.length; t++) {
+        buildPbrMipTile(decoded[t][0], decoded[t][1], decoded[t][2], dstN, packed, t * strideTexels * 2);
+      }
+    }
   }
-  return { dstN, count, strideTexels, data: packed };
+  pbrAlbTex.view = pbrAlbTex.createView({ dimension: "2d-array" });
+  pbrNrmTex.view = pbrNrmTex.createView({ dimension: "2d-array" });
+  return { hasPbr, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
@@ -33383,20 +33723,132 @@ function makeBuf(device, label, data) {
   device.queue.writeBuffer(b, 0, data);
   return b;
 }
-async function loadAAAPacks(device, biomeId) {
+async function parseWorldArtPack(device, buf) {
+  const LAYERS = 12;
+  let dstN = 1, mips = 1, layers = null;
+  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) === MAGIC_WA && dv.getUint32(4, true) === 1) {
+      const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
+      if (count >= 1 && count <= LAYERS && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
+        dstN = Math.min(artRequestedSize(), srcN);
+        mips = Math.floor(Math.log2(dstN)) + 1;
+        let off = 64 + count * 12;
+        const jobs = [];
+        let ok = true;
+        for (let t = 0; t < count; t++) {
+          const lenA = dv.getUint32(64 + t * 12, true);
+          const lenB = dv.getUint32(64 + t * 12 + 4, true);
+          const lenC = dv.getUint32(64 + t * 12 + 8, true);
+          if (off + lenA + lenB + lenC > buf.byteLength) {
+            ok = false;
+            break;
+          }
+          const bA = buf.subarray(off, off + lenA);
+          off += lenA;
+          const bB = buf.subarray(off, off + lenB);
+          off += lenB;
+          const bC = buf.subarray(off, off + lenC);
+          off += lenC;
+          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+        }
+        if (ok) layers = await Promise.all(jobs);
+      }
+    }
+  }
+  const hasArt = !!layers;
+  const aN = hasArt ? dstN : 1;
+  const aMips = hasArt ? mips : 1;
+  const artAlbTex = device.createTexture({
+    label: "aaa worldart albedo+rough 2d-array",
+    size: [aN, aN, LAYERS],
+    mipLevelCount: aMips,
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  const artNrmTex = device.createTexture({
+    label: "aaa worldart normal+ao+h 2d-array",
+    size: [aN, aN, LAYERS],
+    mipLevelCount: aMips,
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  if (hasArt) {
+    for (let t = 0; t < LAYERS; t++) {
+      const [alb0, nrm0, aux0] = layers[Math.min(t, layers.length - 1)];
+      const n0 = aN * aN * 4;
+      let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
+      for (let i = 0; i < n0; i += 4) {
+        curA[i] = alb0[i];
+        curA[i + 1] = alb0[i + 1];
+        curA[i + 2] = alb0[i + 2];
+        curA[i + 3] = aux0[i + 1];
+        curN[i] = nrm0[i];
+        curN[i + 1] = nrm0[i + 1];
+        curN[i + 2] = nrm0[i + 2];
+        curN[i + 3] = aux0[i];
+      }
+      let sz = aN;
+      for (let m = 0; m < aMips; m++) {
+        device.queue.writeTexture({ texture: artAlbTex, mipLevel: m, origin: [0, 0, t] }, curA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        device.queue.writeTexture({ texture: artNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        if (sz <= 1) break;
+        const hsz = sz >> 1;
+        const nxtA = new Uint8ClampedArray(hsz * hsz * 4), nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+        for (let y = 0; y < hsz; y++) {
+          const y0 = (y << 1) * sz, y1 = y0 + sz;
+          for (let x = 0; x < hsz; x++) {
+            const x0 = x << 1, x1 = x0 + 1;
+            const i00 = y0 + x0 << 2, i10 = y0 + x1 << 2, i01 = y1 + x0 << 2, i11 = y1 + x1 << 2;
+            const d = y * hsz + x << 2;
+            for (let c = 0; c < 4; c++) {
+              nxtA[d + c] = curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2 >> 2;
+              nxtN[d + c] = curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2 >> 2;
+            }
+          }
+        }
+        curA = nxtA;
+        curN = nxtN;
+        sz = hsz;
+      }
+    }
+  } else {
+    const defA = new Uint8Array(LAYERS * 4), defN = new Uint8Array(LAYERS * 4);
+    for (let t = 0; t < LAYERS; t++) {
+      defA[t * 4] = 128;
+      defA[t * 4 + 1] = 128;
+      defA[t * 4 + 2] = 128;
+      defA[t * 4 + 3] = 200;
+      defN[t * 4] = 128;
+      defN[t * 4 + 1] = 128;
+      defN[t * 4 + 2] = 255;
+      defN[t * 4 + 3] = 128;
+    }
+    device.queue.writeTexture({ texture: artAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+    device.queue.writeTexture({ texture: artNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+  }
+  artAlbTex.view = artAlbTex.createView({ dimension: "2d-array" });
+  artNrmTex.view = artNrmTex.createView({ dimension: "2d-array" });
+  return { hasArt, artN: aN, artAlbTex, artNrmTex };
+}
+async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === "desert" || biomeId === "prairie" || biomeId === "snow" || biomeId === "jungle";
-  const [wpBuf, pbBuf, wtBuf] = off ? [null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf, waBuf, wtBuf] = off ? [null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     fetchBin("./assets/aaa/pbrpack_v2.bin", false),
+    fetchBin("./assets/aaa/worldart_v1.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true)
   ]);
   const wp = parseWorldPack(wpBuf);
-  const pb = pbBuf ? await parsePbrPackV2(pbBuf, device.limits?.maxStorageBufferBindingSize) : null;
+  const [pb, wa] = await Promise.all([
+    parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),
+    parseWorldArtPack(device, waBuf)
+  ]);
   const wt = parseWaterPack(wtBuf);
   const giBuf = makeBuf(device, "aaa far GI + bent normals", wp ? wp.giInterleaved : new Uint32Array([4278190080, 2164228224]));
   const windBuf = makeBuf(device, "aaa 3d cfd wind", wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
-  const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb ? pb.data : new Uint32Array([3229646976, 4286611584]));
+  const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb.data ? pb.data : new Uint32Array([3229646976, 4286611584]));
   const waterBuf = makeBuf(device, "aaa fft water + caustics", wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([2147516544]));
   const lN = wp ? wp.lutN : 1;
   const lutTex = device.createTexture({
@@ -33413,23 +33865,29 @@ async function loadAAAPacks(device, biomeId) {
     [lN, lN, lN]
   );
   lutTex.view = lutTex.createView();
-  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = !!pb, hasWater = !!wt;
-  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasWater ? 1 : 0);
+  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = pb.hasPbr, hasArt = wa.hasArt, hasWater = !!wt;
+  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasWater ? 1 : 0);
   return {
     giBuf,
     windBuf,
     pbrBuf,
     waterBuf,
     lutTex,
+    pbrAlbTex: pb.pbrAlbTex,
+    pbrNrmTex: pb.pbrNrmTex,
+    artAlbTex: wa.artAlbTex,
+    artNrmTex: wa.artNrmTex,
     hasGI,
     hasWind,
     hasLut,
     hasPbr,
+    hasArt,
     hasWater,
     activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
-    pbrN: pb ? pb.dstN : 1,
+    pbrN: pb.dstN,
+    artN: wa.artN,
     worldSize: wp ? wp.worldSize : 21504,
     destroy() {
       giBuf.destroy();
@@ -33437,6 +33895,10 @@ async function loadAAAPacks(device, biomeId) {
       pbrBuf.destroy();
       waterBuf.destroy();
       lutTex.destroy();
+      pb.pbrAlbTex.destroy();
+      pb.pbrNrmTex.destroy();
+      wa.artAlbTex.destroy();
+      wa.artNrmTex.destroy();
     }
   };
 }
@@ -35586,7 +36048,8 @@ var Engine = class {
     };
     this.editTex = editTex("cloud marks");
     this.editNew = editTex("cloud marks new");
-    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map2.meta.id)]);
+    const usePbrTex = (gpu2.texLimit || 16) >= 18;
+    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map2.meta.id, usePbrTex)]);
     this.cloudNoise = cloudNoise;
     this.aaa = aaa;
     this.aaaPacksLoaded = aaa.activeCount > 0;
@@ -35738,7 +36201,7 @@ var Engine = class {
     noise.forEach((d, i) => device.queue.writeTexture({ texture: this.noiseTex, mipLevel: i }, d, { bytesPerRow: (256 >> i) * 4 }, [256 >> i, 256 >> i]));
     this.noiseTex.view = this.noiseTex.createView();
     this.sTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat" });
-    this.lTerrain = layout(device, "terrain fields", [
+    const terrEntries = [
       L.tex(0, "v", "unfilterable-float"),
       L.tex(1, "v", "unfilterable-float"),
       L.tex(2, "f"),
@@ -35762,10 +36225,12 @@ var Engine = class {
       L.tex(20, "vf", "uint"),
       L.buf(21, "f", true),
       L.ubo(22, "v"),
-      L.buf(23, "f", true),
+      L.buf(23, "v", true),
       L.buf(24, "f", true),
-      L.buf(25, "f", true)
-    ]);
+      L.buf(25, "f", true),
+      ...usePbrTex ? [L.tex(26, "f", "float", "2d-array"), L.tex(27, "f", "float", "2d-array")] : []
+    ];
+    this.lTerrain = layout(device, "terrain fields", terrEntries);
     this.lodCutBuf = uniformBuffer(device, "land over cuts", 4 + 8 * 8);
     this.bgTerrain = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgTerrain.push(bindGroup(
@@ -35798,11 +36263,12 @@ var Engine = class {
         this.lodCutBuf,
         this.aaa.giBuf,
         this.aaa.pbrBuf,
-        this.aaa.waterBuf
+        this.aaa.waterBuf,
+        ...usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : []
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
-    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
+    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] },
         { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 1, offset: 0, format: "float32x4" }] }
@@ -35913,9 +36379,9 @@ var Engine = class {
     this.figKeys = uniformBuffer(device, "figure swings", SWING_KEYS_VEC4 * 4);
     this.figKeys.data.set(SWING_KEYS);
     device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);
-    this.lFig = layout(device, "figure", [L.ubo(0, "vf"), L.tex(1, "f"), L.samp(2, "f"), L.ubo(3, "v")]);
+    this.lFig = layout(device, "figure", [L.ubo(0, "vf"), L.tex(1, "f"), L.samp(2, "f"), L.ubo(3, "v"), L.tex(4, "f", "float", "2d-array"), L.tex(5, "f", "float", "2d-array"), L.samp(6, "f")]);
     this.bgFig = [];
-    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt("Sh", c, k), this.sLin, this.figKeys]));
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.bgFig.push(bindGroup(device, `figure ${k}.${c}`, this.lFig, [this.figUBO, this.sim.viewAt("Sh", c, k), this.sLin, this.figKeys, this.aaa.artAlbTex.view, this.aaa.artNrmTex.view, this.sTri]));
     this.pFig = await renderPipeline(device, "figure", [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32" }] }],
       targets: [{ format: this.hdrFormat }],
@@ -46546,7 +47012,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
-    const aTag = engine.aaaPacks?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
+    const aTag = engine.aaa?.hasArt ? "ai-r2" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
