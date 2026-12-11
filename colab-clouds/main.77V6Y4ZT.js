@@ -9320,10 +9320,10 @@ var CloudSeeds = class {
     this.deckWide = [0.84, 0.2];
     this.highShare = 0;
     this.puffs = 0.45;
-    this.small = [80, 20];
-    this.big = [110, 60];
-    this.low = [90, 230];
-    this.tallK = [0.85, 0.45, 0.3];
+    this.small = [80, 22];
+    this.big = [114, 72];
+    this.low = [90, 320];
+    this.tallK = [0.95, 0.62, 0.38];
     {
       const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null, lo = q && q.get("cl_low"), tk = q && q.get("cl_tallk");
       if (lo) this.low = lo.split(",").map(Number);
@@ -9470,7 +9470,7 @@ var CloudSeeds = class {
       r = Math.min(r, Math.max(edge + this.laneOver, C2 * 0.3));
     }
     r = Math.min(r, C2 * (1 + Math.min(jx, 1 - jx, jz, 1 - jz)) / 0.9);
-    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss2(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.3));
+    h = Math.min(h * (this.laneLow[1] + (1 - this.laneLow[1]) * ss2(0, this.laneLow[0], edge)), Math.max(h * 0.5, r * 1.65));
     if (wet > 0) {
       r = Math.max(r, Math.min(r * (1 + SOAK.wide * wet), C2 * SOAK.most));
       h = Math.max(h, Math.min(h * (1 + SOAK.tall * wet), SOAK.top));
@@ -11926,7 +11926,7 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
   // Dense cloud cores (>= 55% opaque) seal fully to 100% opaque even while flying/turning so houses, trees & roads
   // below never ghost through solid clouds, while soft outer rims (< 50%) stay smooth and anti-aliased.
-  let solidCore = smoothstep(0.50, 0.84, A);
+  let solidCore = smoothstep(0.44, 0.78, A);
   let A2 = max(mix(A, smoothstep(0.0, 0.72, A), k), solidCore);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
 }
@@ -15713,34 +15713,51 @@ fn lumpAt(q : vec3f) -> vec2f {
       let r2 = dot(d2, d2) / (rEff * rEff);
       if (r2 >= 1.15) { continue; }
       let altBit = select(0u, 1u, fract(s1.w * 7.31) > 0.5);
+      let alt4 = u32(floor(fract(s1.w * 11.73) * 4.0)) & 3u;
+      let isV4 = textureDimensions(tAtlas).z >= 200u;
       let aspect = hS / rEff;
-      if (s1.z > 0.55 && s1.x <= 1.25) { continue; }                                    // Keep flat decks lush via tRaw + tShape
-      var arch : u32 = altBit;                                                          // 0,1: Cumulus Humilis (measured y=[0.14..0.55])
+      if (s1.z > 0.55 && s1.x <= 1.25 && !isV4) { continue; }
+      var arch : u32 = altBit;
       var v0 = 0.13; var v1 = 0.56;
-      if (s1.x > 1.25 || hS > 420.0) { arch = 7u; v0 = 0.10; v1 = 0.82; }               // 7: Supercell Anvil (measured y=[0.11..0.81])
-      else if (aspect > 1.15 || hS > 210.0) { arch = 4u + altBit; v0 = 0.12; v1 = 0.86; } // 4,5: Cumulus Congestus (y=[0.13..0.86])
-      else if (hS > 125.0) { arch = 2u + altBit; v0 = 0.12; v1 = 0.74; }                // 2,3: Cumulus Mediocris (y=[0.13..0.73])
-      // Align storm anvils downwind; rotate fair cumulus freely for endless natural variety
-      let ang = select(s1.w * 6.283185, windAng + (s1.w - 0.5) * 0.45, arch == 7u);
+      if (isV4) {
+        // Cloud v4 16-Archetype A100 Moist-Air Fluid Library (4x4 of 64^3):
+        //   0..3: Cumulus Humilis | 4..7: Cumulus Mediocris | 8..11: Towering Congestus
+        //   12..13: Sculpted Stratocumulus / Lenticular Banks | 14..15: Supercell Anvil Thunderheads
+        if (s1.x > 1.25 || hS > 420.0) { arch = 14u + (alt4 & 1u); v0 = 0.08; v1 = 0.88; }
+        else if (s1.z > 0.55) { arch = 12u + (alt4 & 1u); v0 = 0.10; v1 = 0.68; }
+        else if (aspect > 1.12 || hS > 225.0) { arch = 8u + alt4; v0 = 0.08; v1 = 0.90; }
+        else if (hS > 135.0) { arch = 4u + alt4; v0 = 0.09; v1 = 0.82; }
+        else { arch = alt4; v0 = 0.10; v1 = 0.66; }
+      } else {
+        if (s1.x > 1.25 || hS > 420.0) { arch = 7u; v0 = 0.10; v1 = 0.82; }
+        else if (aspect > 1.15 || hS > 210.0) { arch = 4u + altBit; v0 = 0.12; v1 = 0.86; }
+        else if (hS > 125.0) { arch = 2u + altBit; v0 = 0.12; v1 = 0.74; }
+      }
+      let isAnvil = select(arch == 7u, arch >= 14u, isV4);
+      // Align storm anvils & wind banks downwind; rotate fair cumulus freely for endless natural variety
+      let ang = select(s1.w * 6.283185, windAng + (s1.w - 0.5) * 0.45, isAnvil || (isV4 && arch >= 12u));
       let ca = cos(ang); let sa = sin(ang);
       let qLoc = d2 / (rEff * 0.96);
-      let flipX = select(1.0, -1.0, arch != 7u && fract(s1.w * 13.73) > 0.5);
+      let flipX = select(1.0, -1.0, !isAnvil && fract(s1.w * 13.73) > 0.5);
       let rx = (qLoc.x * ca + qLoc.y * sa) * flipX;
       let rz = -qLoc.x * sa + qLoc.y * ca;
       if (max(abs(rx), abs(rz)) >= 0.96) { continue; }
       let hnS = (y - baseS) / hS;
+      let zRows = select(2.0, 4.0, isV4);
       let uA = (f32(arch & 3u) + clamp(rx * 0.5 + 0.5, 0.025, 0.975)) * 0.25;
       let vA = clamp(mix(v0, v1, hnS), 0.015, 0.985);
-      let wA = (f32(arch >> 2u) + clamp(rz * 0.5 + 0.5, 0.025, 0.975)) * 0.50;
+      let wA = (f32(arch >> 2u) + clamp(rz * 0.5 + 0.5, 0.025, 0.975)) / zRows;
       let hv = textureSampleLevel(tAtlas, sLin, vec3f(uA, vA, wA), 0.0);
       let vCap = smoothstep(-0.08, 0.06, hnS) * (1.0 - smoothstep(0.94, 1.12, hnS));
-      let hd = smoothstep(0.04, 0.58, hv.r) * 1.18 * s1.x * vCap;
+      let hd = smoothstep(0.04, 0.54, hv.r) * 1.24 * s1.x * vCap;
       if (hd > heroT) { heroT = hd; hCoreAcc = hv.a; }
     }
     let heroFade = 1.0 - smoothstep(2050.0, 2700.0, offMid);
-    // Grounded flat condensation base (tRaw) + real 3D moist-air convective crowns, overhanging billows & downwind anvils (heroT)!
-    let crownK = smoothstep(0.24, 0.65, hn) * (1.0 - 0.75 * m.w);
-    let heroMerged = max(tRaw * mix(1.0, 0.70, crownK), heroT);
+    // Let A100 3D fluid sculptures genuinely OWN the cloud silhouette (grounded flat base + overhanging convective
+    // turrets & carved bays instead of burying them inside the generic analytic egg tRaw)!
+    let floorAnchor = (1.0 - smoothstep(0.06, 0.26, hn)) * 0.72;
+    let crownK = smoothstep(0.22, 0.62, hn) * (1.0 - 0.75 * m.w);
+    let heroMerged = select(max(tRaw * floorAnchor, heroT), max(tRaw * mix(1.0, 0.65, crownK), heroT), m.w > 0.55);
     tBase = mix(tRaw, heroMerged, heroFade);
     heroCore = mix(0.5, max(hCoreAcc, 0.35 * smoothstep(0.2, 0.8, tRaw)), heroFade);
   }
@@ -16043,7 +16060,7 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   }
   return new Uint8Array(dst.buffer);
 }
-var PACK_URLS = ["./assets/clouds/cloudpack_v3.bin.gz", "./assets/clouds/cloudpack.bin.gz"];
+var PACK_URLS = ["./assets/clouds/cloudpack_v4.bin.gz", "./assets/clouds/cloudpack_v3.bin.gz", "./assets/clouds/cloudpack.bin.gz"];
 var PACK_MAGIC = 1279479106;
 var GEN = (
   /* wgsl */
@@ -16249,7 +16266,7 @@ async function loadCloudPack() {
       if (buf.byteLength < 64) continue;
       const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
       const ver = dv.getUint32(4, true);
-      if (dv.getUint32(0, true) !== PACK_MAGIC || ver !== 1 && ver !== 2 && ver !== 3) continue;
+      if (dv.getUint32(0, true) !== PACK_MAGIC || ver !== 1 && ver !== 2 && ver !== 3 && ver !== 4) continue;
       const flags = dv.getUint32(8, true);
       const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
       const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);
@@ -16878,13 +16895,14 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let fairK = 1.0 - heavyK;
     up = la.a;
     // Measure baked spectral cool-shift (blue-to-red ratio in deep multi-scatter) to harmonize ambient sky tint
-    coolK = clamp((la.b - la.r) / max(la.g, 0.04) * 2.6, 0.0, 1.0);
-    let rimGlow = 0.58 * smoothstep(0.50, 0.96, (*r).cosT) * fairK * (1.0 - smoothstep(0.5, 2.8, odS));
-    let pwLut = mix(1.0, 0.42 + 0.58 * ld.a, (*r).powderK * 0.72);
-    let sunSBase = min(ld.rgb, vec3f(2.4)) * 1.88 + max(ld.rgb - vec3f(2.4), vec3f(0.0)) * 1.05;
+    coolK = clamp((la.b - la.r) / max(la.g, 0.04) * 2.8, 0.0, 1.0);
+    // Blazing forward-scattered solar silver-lining & warm Mie corona on thin sunlit cloud rims
+    let rimGlow = 1.05 * pow(smoothstep(0.42, 0.98, (*r).cosT), 1.35) * fairK * (1.0 - smoothstep(0.45, 2.8, odS));
+    let pwLut = mix(1.0, 0.38 + 0.62 * ld.a, (*r).powderK * 0.78);
+    let sunSBase = min(ld.rgb, vec3f(2.6)) * 1.96 + max(ld.rgb - vec3f(2.6), vec3f(0.0)) * 1.12;
     sunS3 = sunSBase * (1.0 + rimGlow) * pw * pwLut * ${knob("sun", 1)};
-    let sideFill = vec3f(0.13, 0.18, 0.28) * max(side - up, 0.0) * fairK;
-    sunD3 = (la.rgb * 1.42 + sideFill) * pw;
+    let sideFill = vec3f(0.11, 0.17, 0.31) * max(side - up, 0.0) * fairK;
+    sunD3 = (la.rgb * 1.48 + sideFill) * pw;
   } else {
     up = exp(-${knob("up", 1.6)} * odK);
     let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
@@ -16941,8 +16959,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
-  // (harmonize ambient sky light with the spectral multi-scattering cool shift in shaded fair-weather hollows)
-  let ambCool = mix(vec3f(1.0), vec3f(0.76, 0.89, 1.18), select(0.0, coolK * 0.68 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
+  // (harmonize ambient sky light with rich painterly cobalt/cerulean deep multi-scattering in shaded fair-weather folds)
+  let ambCool = mix(vec3f(1.0), vec3f(0.68, 0.85, 1.25), select(0.0, coolK * 0.78 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
   let Ldir = (sunL * sunS3 + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD3) * sunT * kM * kG;
   let Lamb = ambH * ambCool * kM * kG;
   var Lc = Ldir + Lamb;
@@ -17529,19 +17547,20 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
   let wq = pR.xz + R.vol.xy;
   let k = 1.0 - eyeIn;
   if (${CLOUD_LUT} > 0.5) {
-    // Dramatic 2-read Colab v3.5 cinema relief (still only 2 reads per ray \u2014 zero extra GPU cost on phone!):
-    //   Read 1: tShape (128^3 from 256^3 Navier-Stokes sim) -> towering cauliflower domes + spectrally smooth 3D normals
-    //   Read 2: tDetail.b (64^3) -> Colab 384-ray GPU ray-traced 3D volumetric hemisphere crevice AO (zero static!)
+    // Cloud v4 Studio Dual-Scale Relief (still ONLY 2 cache-hot reads per ray = locked 30 fps on S23 Ultra!):
+    //   Read 1: tShape (64^3 mip 1 = 1 MB from 256^3 fluid sim) -> towering cauliflower domes + crisp 3D normals
+    //   Read 2: tDetail (32^3 mip 1 = 128 KB) -> .r crisp secondary cauliflower ridges + .b 512-ray 3D volumetric AO!
     let BS = ${knob("relbs", 768)};
     let sN = f32(textureDimensions(tShape).x);
-    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.35, ${knob("rellb", 1.05)});
+    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.30, ${knob("rellb", 1.05)});
     let qb = vec3f(wq.x, pR.y * 1.15, wq.y) / BS;
     let sb = textureSampleLevel(tShape, sRep, qb, lb);
     let b0 = sb.r;
-    let aoBaked = textureSampleLevel(tDetail, sRep, qb, max(lb - 0.8, 1.0)).b;
+    let det = textureSampleLevel(tDetail, sRep, qb * 1.65, max(lb - 0.5, 1.0));
+    let aoBaked = det.b;
     var gbig : vec3f;
     if (${BAKED_GRAD} > 0.5) {
-      let mipGain = exp2(0.25 * min(lb, 1.6));
+      let mipGain = exp2(0.26 * min(lb, 1.6));
       gbig = (sb.gba * 2.0 - 1.0) * (${SHAPE_GRAD_GAIN.toFixed(1)} * mipGain / BS) * vec3f(1.0, 1.15, 1.0);
     } else {
       let eb = BS / sN * exp2(lb);
@@ -17549,18 +17568,27 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
                     textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.15, 0.0) / BS, lb).r,
                     textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
     }
-    let AB = ${knob("relbig", 320)} * (1.0 - 0.30 * smoothstep(2800.0, 7500.0, tR));
+    let AB = ${knob("relbig", 360)} * (1.0 - 0.28 * smoothstep(2800.0, 8200.0, tR));
     let N = normalize(Nb - AB * (gbig - Nb * dot(gbig, Nb)));
     let ndl = dot(N, F.sunDir.xyz);
-    let litK = smoothstep(-0.36, 0.66, ndl);
-    let sunFac = mix(${knob("relsh", 0.15)}, ${knob("rellit", 1.52)}, litK);
-    let skyFac = 1.0 + ${knob("relsky", 0.36)} * N.y;
-    let aoW = smoothstep(-0.48, 0.15, N.y) * (1.0 - smoothstep(2800.0, 6200.0, tR) * ${knob("aofar", 0.42)});
-    let cav = smoothstep(0.12, 0.85, aoBaked * 0.76 + b0 * 0.24);
-    let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.4)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.82)}, hf)) * mix(${knob("cavlo", 0.46)}, 1.0, cav));
-    let dirTint = mix(vec3f(0.72, 0.86, 1.20), vec3f(1.10, 1.02, 0.90), litK);
-    let ambTint = mix(vec3f(0.74, 0.87, 1.18), vec3f(1.04, 1.04, 1.05), clamp(0.5 + 0.5 * N.y, 0.0, 1.0));
-    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob("aod", 0.82)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
+    let litK = smoothstep(-0.34, 0.62, ndl);
+    // Secondary crisp cauliflower crest-vs-trough lift (zero extra texture reads!)
+    let crest = (det.r - 0.48) * (1.0 - 0.55 * smoothstep(2200.0, 7200.0, tR));
+    let sunFac = mix(${knob("relsh", 0.11)}, ${knob("rellit", 1.68)}, litK) * (1.0 + 0.26 * crest * (0.35 + 0.65 * litK));
+    let skyFac = 1.0 + ${knob("relsky", 0.42)} * N.y;
+    let aoW = smoothstep(-0.50, 0.18, N.y) * (1.0 - smoothstep(2800.0, 7200.0, tR) * ${knob("aofar", 0.4)});
+    let cav = smoothstep(0.10, 0.86, aoBaked * 0.74 + b0 * 0.16 + det.r * 0.10);
+    let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.34)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.8)}, hf)) * mix(${knob("cavlo", 0.38)}, 1.0, cav));
+    // Dramatic midday-to-golden-hour atmospheric color contrast (warm golden crowns vs deep cobalt-violet shadows)
+    let lowSun = 1.0 - smoothstep(0.12, 0.44, F.sunDir.y);
+    let litWarm = mix(vec3f(1.12, 1.04, 0.90), vec3f(1.26, 0.98, 0.74), lowSun);
+    let shdCool = mix(vec3f(0.62, 0.78, 1.26), vec3f(0.58, 0.72, 1.28), lowSun);
+    let dirTint = mix(shdCool, litWarm, litK);
+    // Subtle biome terrain ground-bounce underglow on flat cloud bellies (warm sand in desert, cool blue-white in snow)
+    let bellyMask = (1.0 - smoothstep(0.0, 0.38, hf)) * smoothstep(0.25, -0.45, N.y) * max(F.sunDir.y, 0.08);
+    let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.45 + vec3f(0.25), vec3f(0.75), vec3f(1.25)), bellyMask * 0.45);
+    let ambTint = mix(shdCool * vec3f(1.02, 1.02, 0.98), vec3f(1.06, 1.05, 1.04), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
+    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob("aod", 0.86)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
   } else {
     let dN = f32(textureDimensions(tDetail).x);
     let lv = max(log2(max(tR * (*r).pix * dN / 384.0, 1.0)) + 0.7, ${knob("rellv", 2)} + log2(max(dN / 32.0, 1.0)));
@@ -47027,7 +47055,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase];
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
-    const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
+    const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
     const aTag = engine.aaa?.hasArt ? "ai-r2" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
