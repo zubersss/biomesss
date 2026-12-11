@@ -499,6 +499,14 @@ const THORN_FORM = { cy: 5.3, R: 4.5, ry: 1.25 };
 // The trees' colours, shared by PLANTS and TREE_FAR
 const TREE_COLOUR = /* wgsl */`
 ${PALM_VARY}
+// Gusts: patches of stronger wind some 40 m across, carried over the land with the waves in the grass (F.drift), so
+// that a grove bows in waves as each gust runs through it, the grass under it bowing with it. 0..1, about a half.
+fn gustPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn gustHash(i : vec2i) -> f32 { return f32(gustPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u)) >> 8u) / 16777216.0; }
+fn gustNoise(q : vec2f) -> f32 {
+  let f = floor(q); let i = vec2i(f); let u0 = q - f; let u = u0 * u0 * (3.0 - 2.0 * u0);
+  return mix(mix(gustHash(i), gustHash(i + vec2i(1, 0)), u.x), mix(gustHash(i + vec2i(0, 1)), gustHash(i + vec2i(1, 1)), u.x), u.y);
+}
 // (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
 fn jsel(sp : i32, a0 : vec3f, a1 : vec3f, a2 : vec3f, a3 : vec3f) -> vec3f { return select(select(select(a3, a2, sp == 2), a1, sp == 1), a0, sp <= 0); }
 // A tree's colour before it is lit (its trunk, kind 0, or its crown, 1): its kind's own, how alive it is, what the
@@ -752,12 +760,40 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   let flutter = sin(t * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(t * 3.6 + own * 81.0) * 0.4 * (0.5 + 0.5 * smoothstep(2.0, 12.0, sp));
   var limp = 0.5;                                         // metres the tip can be pushed over
   if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (kind == 0) { limp = 1.1 * size; } else if (kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
-  let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;
+  // (a tree in a gust leans further and shakes harder, the trees round it in turn as the gust runs on; the crown
+  // answers a moment after the trunk, so a tall tree's top is still bowing as the gust leaves its foot. Until build
+  // 1075 the trees swayed each at its own pace and nothing ran through a grove.)
+  var gust = 1.0;
+  if (kind <= 1 || straight) {
+    let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
+    let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
+    gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));
+  }
+  let wf = (1.0 - exp(-sp * gust * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter * gust);
+  // (how far this point gives to a push, m: the tip most. A palm's trunk bows, most near its top, and its fronds go
+  // with the top as well as streaming out on their own: until build 1075 a palm's trunk hardly moved in a gale, nor in
+  // a blast, while its fronds blew about over it)
+  var bend = limp * a.x * a.x;
+  if (part == 0) { bend = size * clamp(a.x / 0.3, 0.0, 1.0); limp = size; }
+  if (part == 1) { bend = size + limp * max(a.x * a.x - 0.09, 0.0); }
+  let lean = wf * bend;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
-  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12) * a.x * size; }
+  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12 * gust) * a.x * size; }
+  // (a palm's fronds each toss on their own: the tip swings from side to side across its own frond and lifts, the
+  // windward ones thrown up and back over the crown, the leeward ones streaming out with the wind)
+  if (part == 1) {
+    let rel = p0.xz - CROWN.xz; let fd = rel / max(length(rel), 1e-3);
+    let fdw = vec2f(ca * fd.x - sa * fd.y, sa * fd.x + ca * fd.y);          // (the frond's way out, turned as the palm is)
+    let fside = vec2f(-fdw.y, fdw.x);
+    let ws = (1.0 - exp(-sp * gust * 0.07)) * a.x * a.x * size;
+    let toss = sin(t * (2.3 + 0.9 * fract(tone * 13.7)) + tone * 41.0 + own * 17.0) * (0.25 + 0.75 * gust);
+    let upw = max(-dot(fdw, dirW), 0.0);                                  // (how far it points into the wind)
+    let sw = fside * toss * 0.55 * ws;
+    p = vec3f(p.x + sw.x + dirW.x * upw * 0.9 * ws, p.y + (upw * 0.9 + 0.25 * toss) * ws, p.z + sw.y + dirW.y * upw * 0.9 * ws);
+  }
   // gravity changed by a power: made lighter they float up, heavier they sag, and a sideways pull drags them over
-  let give = limp * a.x * a.x;
+  let give = bend;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
   // a power's blast: a ring of force sweeping past throws a plant outward and it shakes back; a bolt striking near jolts
   // the trees round it, hardest as it strikes
@@ -765,17 +801,23 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   for (var i = 0; i < 4; i++) {
     let rg = F.rings[i]; if (rg.w <= 0.0) { continue; }
     let d = base - rg.xy; let dl = length(d); let at = dl - rg.z;
-    shove += d / max(dl, 0.5) * exp(-at * at / 40.0) * rg.w * select(0.6, 1.0, at < 0.0);
+    // (ahead of the ring it is pushed over as the ring nears; once the ring is past (bh m) it springs back, past
+    // upright and back again, each swing smaller: a palm in long slow swings, the stiffer trees in quick short ones.
+    // Until build 1075 it only eased back upright.)
+    let bh = max(-at, 0.0);
+    let ring = select(exp(-at * at / 40.0), exp(-bh / select(9.0, 14.0, part <= 1)) * cos(bh * select(0.5, 0.33, part <= 1)), at < 0.0);
+    shove += d / max(dl, 0.5) * ring * rg.w;
   }
   for (var i = 0; i < 4; i++) {
     // (not a flash inside a cloud, game/powers.js SHEET: its top is 0, and nothing comes down)
     let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
     let d = base - bo.xz; let dl = length(d);
-    shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * 0.8;
+    // (thrown out at the strike, then rocking back and forth as it settles)
+    shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * exp(-bo.w * 2.5) * cos(bo.w * select(19.0, 13.0, part <= 1)) * 0.95;
   }
   if (dot(shove, shove) > 1e-6) {
-    let wob = 1.0 + 0.6 * sin(t * 16.0 + own * 40.0 + dot(base, vec2f(0.3, 0.2)));
-    let sv = clamp(shove, vec2f(-1.5), vec2f(1.5)) * limp * a.x * a.x * 0.9 * wob;
+    let wob = 1.0 + 0.35 * sin(t * 16.0 + own * 40.0 + dot(base, vec2f(0.3, 0.2)));
+    let sv = clamp(shove, vec2f(-1.5), vec2f(1.5)) * bend * 0.9 * wob;
     p = vec3f(p.x + sv.x, max(p.y - dot(sv, sv) * 0.15, 0.02 * a.x), p.z + sv.y);
   }
 
@@ -1252,10 +1294,12 @@ const CARD_WGSL = /* wgsl */`
 // A palm's crown on its card: the fronds' ribs, seen from here. k: the point on the card, where the fronds spring
 // on it, the card's right and up and the way to the eye in the palm's own frame (right and up scaled to the crown's
 // size), a pixel, how much the fronds hang (palmVary)
-struct FCtx { q : vec2f, oq : vec2f, rl : vec3f, ul : vec3f, dl : vec3f, sc : f32, px : f32, dv : f32 }
+struct FCtx { q : vec2f, oq : vec2f, rl : vec3f, ul : vec3f, dl : vec3f, sc : f32, px : f32, dv : f32, wv : vec2f }
 struct FHit { z : f32, dir : vec3f, side : vec3f, u : f32, dead : f32, p : vec3f }
 fn ribSeg(h : ptr<function, FHit>, k : FCtx, a : vec4f, b : vec4f, wa : f32, wb : f32, ua : f32, ub : f32, side : vec3f, app : f32) {
-  let a3 = vec3f(a.x, a.y - k.dv * wa * wa, a.z); let b3 = vec3f(b.x, b.y - k.dv * wb * wb, b.z);
+  // (hanging as the palm's fronds hang, and streaming with the wind as they do, past what the trunk's top leans)
+  let ea = max(wa * wa - 0.09, 0.0); let eb = max(wb * wb - 0.09, 0.0);
+  let a3 = vec3f(a.x + k.wv.x * ea, a.y - k.dv * wa * wa, a.z + k.wv.y * ea); let b3 = vec3f(b.x + k.wv.x * eb, b.y - k.dv * wb * wb, b.z + k.wv.y * eb);
   let a2 = k.oq + vec2f(dot(a3, k.rl), dot(a3, k.ul)); let b2 = k.oq + vec2f(dot(b3, k.rl), dot(b3, k.ul));
   let ba = b2 - a2; let t = clamp(dot(k.q - a2, ba) / max(dot(ba, ba), 1e-10), 0.0, 1.0);
   let d = length(k.q - a2 - ba * t);
@@ -1269,7 +1313,7 @@ fn ribSeg(h : ptr<function, FHit>, k : FCtx, a : vec4f, b : vec4f, wa : f32, wb 
 fn frond(h : ptr<function, FHit>, k : FCtx, s2 : vec2f, ball : vec4f, p0 : vec4f, p1 : vec4f, p2 : vec4f, p3 : vec4f, p4 : vec4f) {
   // (most of the card is far from any one frond: one test against the ball round it before its four segments)
   let c2 = k.oq + vec2f(dot(ball.xyz, k.rl), dot(ball.xyz, k.ul));
-  if (distance(k.q, c2) > (ball.w + abs(k.dv)) * k.sc + k.px) { return; }
+  if (distance(k.q, c2) > (ball.w + abs(k.dv) + length(k.wv)) * k.sc + k.px) { return; }
   let side = vec3f(s2.x, 0.0, s2.y); let sd = dot(side, k.dl);
   let app = max(sqrt(max(1.0 - sd * sd, 0.0)), 0.35);
   let wk = select(1.0, 0.45, p0.w < 0.0);                   // (its wind weight along it, as the mesh's: a dead one's less)
@@ -1303,6 +1347,7 @@ ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tS : texture_2d<f32>;
 @group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
 @group(1) @binding(4) var tSh : texture_2d<f32>;
 @group(1) @binding(5) var sLin : sampler;
 @group(1) @binding(8) var tE : texture_2d<f32>;
@@ -1389,6 +1434,21 @@ const THORN_MID = vec3f(${f3(THORN_CARD.mid)});                    // (a thorn t
     T = foot + vec3f(ax.x * lean, tH0, ax.y * lean);
   }
   C = foot + vec3f(ax.x * Cl.x - ax.y * Cl.z, Cl.y, ax.y * Cl.x + ax.x * Cl.z);
+  // the wind: the crown leans with it and sways, in the gusts as PLANTS has them, so that a grove far off still bows in
+  // waves and a tree does not jump as it hands over (a palm's crown with its trunk's top; a thorn tree's more than its
+  // fork). Until build 1075 a far tree stood still in any wind.
+  let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wsp = length(wnd); let wdir = wnd / max(wsp, 0.01);
+  let gq = (base + F.world.xy - F.drift.xy - wdir * 4.8) / 38.0;
+  let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
+  let gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));
+  let tm = F.cam.w;
+  let flutter = sin(tm * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(tm * 3.6 + own * 81.0) * 0.4 * (0.5 + 0.5 * smoothstep(2.0, 12.0, wsp));
+  let wl = size * fade * (1.0 - exp(-wsp * gust * 0.05)) * (1.0 + 0.30 * flutter * gust);
+  let wC = wl * select(select(1.3, 0.85, sp == 2), 1.0, sp == 0);
+  let wT = wl * select(select(1.0, 0.45, sp == 2), 1.0, sp == 0);
+  // (a palm's fronds stream out further, each by its own reach: in its own frame, in the crown's own size)
+  let wvL = vec2f(ax.x * wdir.x + ax.y * wdir.y, -ax.y * wdir.x + ax.x * wdir.y) * 2.4 * wl / max(sc, 1e-3);
+  C += vec3f(wdir.x * wC, -0.05 * wC * wC, wdir.y * wC); T += vec3f(wdir.x * wT, -0.05 * wT * wT, wdir.y * wT);
   // the card: through the crown's middle, facing the eye (right: level; up: the world's up as the eye sees it)
   let D = normalize(F.cam.xyz - C);
   let R = normalize(vec3f(D.z + 1e-4, 0.0, -D.x));
@@ -1402,7 +1462,7 @@ const THORN_MID = vec3f(${f3(THORN_CARD.mid)});                    // (a thorn t
     // crown's own size)
     let kc = max(mix(0.30, 1.0, alive) * (1.0 - burnt), 0.05);
     pv.z = select(pv.z, pv.z + ((1.0 - alive) * 1.2 * (1.0 - burnt) + 0.9 * smoothstep(40.0, 110.0, S.y) * alive) / kc, sp == 0);
-    Rw = select(${THORN_CARD.rb.toFixed(3)} * max(cw, ys), (${PALM_CARD.rb.toFixed(3)} + abs(pv.z)) * sc, sp == 0); hu = Rw; hd = Rw;
+    Rw = select(${THORN_CARD.rb.toFixed(3)} * max(cw, ys) + wC, (${PALM_CARD.rb.toFixed(3)} + abs(pv.z) + 0.91 * length(wvL)) * sc, sp == 0); hu = Rw; hd = Rw;
   } else if (sp == 1) {
     ry = (A.w - A.y) * ys;
     let hor = sqrt(max(1.0 - U.y * U.y, 0.0));
@@ -1455,7 +1515,7 @@ const THORN_MID = vec3f(${f3(THORN_CARD.mid)});                    // (a thorn t
   let Sl = vec3f(ax.x * sunDir.x + ax.y * sunDir.z, sunDir.y, -ax.y * sunDir.x + ax.x * sunDir.z);
   if (sp == 0) {
     o.lR = vec4f(Rl * sc, t2.x); o.lU = vec4f(Ul * sc, t2.y); o.lD = vec4f(Dl, sc); o.lS = vec4f(Sl, pv.z);
-    o.cB = vec4f(treeAlbedo(1, 1, 0.03, 0.3, 0.3, own, alive, S, X), 0.0);
+    o.cB = vec4f(treeAlbedo(1, 1, 0.03, 0.3, 0.3, own, alive, S, X), wvL.x); o.tw.w = wvL.y;
   } else {
     o.lR = vec4f(Rl, 0.0); o.lU = vec4f(Ul, 0.0); o.lD = vec4f(Dl, cw); o.lS = vec4f(Sl, ys); o.cB = vec4f(Cl, lk);
   }
@@ -1481,7 +1541,7 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
   if (Rw > 0.0 && sp == 0) {
     // a palm: the nearest frond under this point; lit mostly as the whole crown is (as its far mesh is from here), a
     // little as the frond itself faces, darker toward the heart; a dead frond straw
-    var k : FCtx; k.q = q; k.oq = vec2f(v.lR.w, v.lU.w); k.rl = v.lR.xyz; k.ul = v.lU.xyz; k.dl = v.lD.xyz; k.sc = v.lD.w; k.px = px; k.dv = v.lS.w;
+    var k : FCtx; k.q = q; k.oq = vec2f(v.lR.w, v.lU.w); k.rl = v.lR.xyz; k.ul = v.lU.xyz; k.dl = v.lD.xyz; k.sc = v.lD.w; k.px = px; k.dv = v.lS.w; k.wv = vec2f(v.cB.w, v.tw.w);
     var hh : FHit; hh.z = -1e9;
     palmCrown(&hh, k);
     if (hh.z > -1e8) {
@@ -1708,7 +1768,8 @@ function plantsCut(t) {
   t = mustP(t, `    alive = clamp(X.y * 3.5, 0.0, 1.0);`, `    alive = moreA.x;`);
   t = mustP(t, `const HAND_FAR = ${FAR_ON};`, `const HAND_FAR = false;`);
   t = mustP(t, `  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);\n`, `  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);\n  let cutp = p;\n`);
-  t = mustP(t, `  let lean = limp * (1.0 - exp(-sp * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter) * a.x * a.x;`, `  let lean = 0.0;`);
+  t = mustP(t, `  let wf = (1.0 - exp(-sp * gust * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter * gust);`, `  let wf = 0.0;`);
+  t = mustP(t, `    let ws = (1.0 - exp(-sp * gust * 0.07)) * a.x * a.x * size;`, `    let ws = 0.0;`);
   t = mustP(t, `  var world = vec3f(base.x + p.x + sin(F.cam.w * 0.8`, `  // the piece's fall: turned about its pivot by the fall's angle, dropped and pushed
   let fax = vec3f(cos(fallA.x), 0.0, sin(fallA.x)); let ff = vec3f(-sin(fallA.x), 0.0, cos(fallA.x));
   let piv = ff * (0.16 * size) + vec3f(0.0, fallA.z, 0.0);
