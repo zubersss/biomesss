@@ -17425,6 +17425,61 @@ fn swirl(l : vec2f, which : f32, dim : f32) -> vec3f {
 `
 );
 
+// src/gpu/unroll.js
+var stripComments = (s) => s.replace(/\/\/[^\n]*/g, "");
+function unrollLoop(code, head, from = "") {
+  const m = /^for \(var (\w+) = (\d+); (\w+) < (\d+); (\w+)\+\+\) \{$/.exec(head);
+  if (!m || m[1] !== m[3] || m[1] !== m[5]) return null;
+  const v = m[1], lo = +m[2], hi = +m[4];
+  if (hi - lo < 1 || hi - lo > 16) return null;
+  const base = from ? code.indexOf(from) : 0;
+  if (base < 0 || from && code.indexOf(from, base + 1) >= 0) return null;
+  const at = code.indexOf(head, base);
+  if (at < 0) return null;
+  let depth = 1, i = at + head.length;
+  while (i < code.length && depth > 0) {
+    if (code[i] === "/" && code[i + 1] === "/") {
+      const nl = code.indexOf("\n", i);
+      i = nl < 0 ? code.length : nl;
+      continue;
+    }
+    if (code[i] === "{") depth++;
+    else if (code[i] === "}") depth--;
+    i++;
+  }
+  if (depth !== 0) return null;
+  const end = i;
+  let body = code.slice(at + head.length, end - 1);
+  let guard = null;
+  const g = /^\s*if \((.+)\) \{ continue; \}[ \t]*\n/.exec(body);
+  if (g) {
+    guard = g[1];
+    body = body.slice(g[0].length);
+  }
+  const bare = stripComments(body) + "\n" + (guard || "");
+  if (/\b(continue|break|return)\b/.test(bare)) return null;
+  const idx = new RegExp("\\[" + v + "\\]", "g"), anyUse = new RegExp("\\b" + v + "\\b");
+  if (anyUse.test(bare.replace(idx, "[]"))) return null;
+  let out = "";
+  for (let k = lo; k < hi; k++) {
+    const b = body.replace(idx, "[" + k + "]");
+    out += guard ? `if (!(${guard.replace(idx, "[" + k + "]")})) {      // (${v} = ${k})
+${b}  }
+  ` : `{      // (${v} = ${k})
+${b}  }
+  `;
+  }
+  return code.slice(0, at) + out.trimEnd() + code.slice(end);
+}
+function unrollAll(code, loops) {
+  let c = code;
+  for (const [head, from] of loops) {
+    c = unrollLoop(c, head, from);
+    if (c === null) return null;
+  }
+  return c;
+}
+
 // src/gpu/sim.js
 var F16 = "rgba16float";
 var R32 = "r32float";
@@ -17458,6 +17513,11 @@ var SCHEDULES = [
   { ...ALWAYS, "sand and snow": [4, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [4, 2] }
 ];
 var SLABS = { "clouds": 4, "cloud body": 4, "cloud seeds": 4 };
+var ALT_RUNS = 8;
+var median = (a) => {
+  const b = [...a].sort((x, y) => x - y), m = b.length >> 1;
+  return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2;
+};
 var Field = class {
   // n: cells per side; depth > 1 makes it a box (a 3D texture)
   constructor(device, name, n, format, depth = 1) {
@@ -17531,6 +17591,10 @@ var Sim = class _Sim {
     this._restSeen = -1;
     this._tiles = { waterDry: 0, waterTiles: 0, marksQuiet: 0, looks: 0, dryShare: 0, waterRuns: 0, waterFull: 0, groundRuns: 0, marksRested: 0 };
     this._drySum = 0;
+    const um = typeof location !== "undefined" ? /[?&]unroll=([01])(&|$)/.exec(location.search || "") : null;
+    this.altForce = um ? um[1] === "1" ? "b" : "a" : null;
+    this.alts = /* @__PURE__ */ new Map();
+    this._altFrame = -1;
   }
   get rest() {
     return this._rest;
@@ -17549,8 +17613,9 @@ var Sim = class _Sim {
   // "fresh" inputs are read as they are after this step (for stages that look at the result of others).
   // words: list of { w: Words, out?: bool, fresh?: bool } (read-only unless out; out binds the copy this run writes).
   // (reps: repeating samplers, bound after the clamping ones)
-  declare(name, code, inputs, outputs, { samplers = 0, reps = 0, buffers = [], words = [] } = {}) {
-    this.specs.push({ name, code, inputs, outputs, samplers, reps, buffers, words });
+  // (alt: a second form of the same shader, the faster of the two kept on this GPU: see alts)
+  declare(name, code, inputs, outputs, { samplers = 0, reps = 0, buffers = [], words = [], alt = null } = {}) {
+    this.specs.push({ name, code, inputs, outputs, samplers, reps, buffers, words, alt });
   }
   // Compiles the stages and makes the bind groups for every schedule and every step of the cycle.
   async build(progress) {
@@ -17575,6 +17640,19 @@ var Sim = class _Sim {
           [this.lU, sp.layout],
           sp.code.replaceAll("STAGE_PERIOD", period.toFixed(1)).replaceAll("STAGE_PHASE", String(phase))
         ));
+        if (sp.alt && !pipes.has(key + "|b")) {
+          try {
+            pipes.set(key + "|b", await computePipeline(
+              this.device,
+              sp.name + " x" + period + " written out",
+              [this.lU, sp.layout],
+              sp.alt.replaceAll("STAGE_PERIOD", period.toFixed(1)).replaceAll("STAGE_PHASE", String(phase))
+            ));
+          } catch (e) {
+            console.warn("sim: the written-out form of " + sp.name + " was refused; the loop is kept", e);
+            sp.alt = null;
+          }
+        }
       }
       progress(++done / this.specs.length, "Preparing the world: " + sp.name);
     }
@@ -17594,9 +17672,11 @@ var Sim = class _Sim {
           groups.push(bindGroup(this.device, `${sp.name} ${k}.${s}`, sp.layout, res));
         }
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
+        const pkey = sp.name + "|" + period + "|" + phase;
         set.push({
           name: sp.name,
-          pipeline: pipes.get(sp.name + "|" + period + "|" + phase),
+          pipeline: pipes.get(pkey),
+          pipelineB: sp.alt ? pipes.get(pkey + "|b") : null,
           groups,
           outputs: sp.outputs,
           words: sp.words.filter((w) => w.out).map((w) => w.w),
@@ -17609,6 +17689,11 @@ var Sim = class _Sim {
       this.sets.push(set);
     }
     this.stages = this.sets[0];
+    let bit = 0;
+    for (const sp of this.specs) {
+      if (!sp.alt || !this.sets.every((set) => set.find((st) => st.name === sp.name).pipelineB)) continue;
+      this.alts.set(sp.name, { slot: this.sets[0].findIndex((st) => st.name === sp.name), bit: 1 << bit++, a: [], b: [], next: "a", use: this.altForce, why: this.altForce ? "asked for" : "" });
+    }
     this.particleStageName = "particles";
     this.stageOf = this.sets.map((set) => Object.fromEntries(set.map((st) => [st.name, st])));
   }
@@ -17736,8 +17821,16 @@ var Sim = class _Sim {
     this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1 });
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
-    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1 });
-    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G5, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }] });
+    const alt = (code, loops) => this.altForce === "a" ? null : unrollAll(code, loops);
+    this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], {
+      samplers: 1,
+      alt: alt(GRANULAR, [["for (var j = 0; j < 5; j++) {", "fn main("], ["for (var i = 1; i < 5; i++) {", "fn main("]])
+    });
+    this.declare("ground state", GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G5, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], {
+      samplers: 1,
+      words: [{ w: wS, out: true }],
+      alt: alt(GROUND, [["for (var i = 0; i < 4; i++) {", "var heatIn = 0.0; var lap = 0.0;"]])
+    });
     this.declare("clouds", CLOUDS, [{ f: C2 }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C2], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C2 }], [K], { samplers: 1 });
     this.declare("cloud seeds", CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
@@ -18608,6 +18701,28 @@ var Sim = class _Sim {
     u[SIM_REST + 3] = anyWater + anyIce;
     this.device.queue.writeBuffer(this.ubo, 0, u);
   }
+  // The trial of a stage's two forms (see alts): each run's time from the frame's stopwatch goes to the form that ran
+  // (the stopwatch's note says which); once each form has ALT_RUNS, the one with the smaller middle time is kept, the
+  // written-out one only if it saves at least a tenth. They take turns run by run, so a GPU clocking up or down
+  // weighs on both alike. (While the game loads the clock is held at full by the calibration's burst of load.)
+  _altRead(timer) {
+    for (const [name, t] of this.alts) {
+      if (t.use || !timer.ranDone[t.slot] || !(timer.ms[t.slot] > 0)) continue;
+      (timer.noteDone & t.bit ? t.b : t.a).push(timer.ms[t.slot]);
+      if (t.a.length >= ALT_RUNS && t.b.length >= ALT_RUNS) {
+        t.ma = median(t.a);
+        t.mb = median(t.b);
+        t.use = t.mb < t.ma * 0.9 ? "b" : "a";
+        t.why = "timed";
+        console.info(`sim: ${name}: a run with the loop ${t.ma.toFixed(2)} ms, written out ${t.mb.toFixed(2)} ms; kept: ${t.use === "b" ? "written out" : "the loop"}`);
+      }
+    }
+  }
+  // For the benchmark's report: which form of each such stage runs, and why.
+  altText() {
+    if (!this.alts.size) return "shader forms: one each";
+    return "shader forms: " + [...this.alts].map(([name, t]) => name + " " + (t.use === "b" ? "loop written out" : t.use === "a" ? "loop" : "loop (not timed yet)") + (t.why === "timed" ? ` (a run: loop ${t.ma.toFixed(2)} ms, written out ${t.mb.toFixed(2)} ms, as timed while loading)` : t.why ? ` (${t.why})` : "")).join("; ");
+  }
   // Adds one step of the simulation to the frame's commands. Each stage is its own compute pass (a compute pass
   // costs nothing by itself, and this way the GPU can time each stage): timer.compute(i) gives its descriptor.
   step(enc, world2, timer = null) {
@@ -18624,6 +18739,10 @@ var Sim = class _Sim {
       this.wake();
     }
     this.writeUniforms(world2);
+    if (timer && this.alts.size && timer.frame !== this._altFrame) {
+      this._altFrame = timer.frame;
+      this._altRead(timer);
+    }
     const k = this.schedule;
     let n = 0;
     for (let i = 0; i < this.stages.length; i++) {
@@ -18654,7 +18773,14 @@ var Sim = class _Sim {
       }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : void 0);
       pass.setBindGroup(0, this.bgU);
-      pass.setPipeline(st.pipeline);
+      const alt = st.pipelineB ? this.alts.get(st.name) : null;
+      let useB = false;
+      if (alt) {
+        useB = alt.use ? alt.use === "b" : !!timer && alt.next === "b";
+        if (!alt.use && timer) alt.next = alt.next === "a" ? "b" : "a";
+        if (timer && useB) timer.note |= alt.bit;
+      }
+      pass.setPipeline(useB ? st.pipelineB : st.pipeline);
       pass.setBindGroup(1, st.groups[c]);
       if (st.name === "particles") pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
       else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
@@ -32369,13 +32495,15 @@ var GpuTimer = class {
     this.n = names.length;
     this.querySet = device.createQuerySet({ label: "pass times", type: "timestamp", count: this.n * 2 });
     this.resolveBuf = device.createBuffer({ label: "pass times", size: this.n * 16, usage: GPUBufferUsage.QUERY_RESOLVE | GPUBufferUsage.COPY_SRC });
-    this.read = [0, 1, 2].map(() => ({ buf: device.createBuffer({ size: this.n * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, ran: new Uint8Array(this.n), frame: 0 }));
+    this.read = [0, 1, 2].map(() => ({ buf: device.createBuffer({ size: this.n * 16, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, ran: new Uint8Array(this.n), frame: 0, note: 0 }));
     this.desc = names.map((_, i) => ({ timestampWrites: { querySet: this.querySet, beginningOfPassWriteIndex: i * 2, endOfPassWriteIndex: i * 2 + 1 } }));
     this.ran = new Uint8Array(this.n);
     this.ms = new Float32Array(this.n);
     this.busy = 0;
     this.frame = 0;
     this.ranDone = new Uint8Array(this.n);
+    this.note = 0;
+    this.noteDone = 0;
     this.onResult = null;
     this._pending = null;
     this.maxMs = 1e3;
@@ -32385,6 +32513,7 @@ var GpuTimer = class {
   }
   begin() {
     this.ran.fill(0);
+    this.note = 0;
   }
   // The descriptor for a compute pass in this slot (also marks the slot as used this frame).
   compute(i) {
@@ -32404,6 +32533,7 @@ var GpuTimer = class {
     for (const r of this.read) if (!r.busy) {
       enc.copyBufferToBuffer(this.resolveBuf, 0, r.buf, 0, this.n * 16);
       r.ran.set(this.ran);
+      r.note = this.note;
       r.frame = frameNo;
       this._pending = r;
       break;
@@ -32423,6 +32553,7 @@ var GpuTimer = class {
         sum += this.ms[i];
       }
       this.ranDone.set(r.ran);
+      this.noteDone = r.note;
       r.buf.unmap();
       r.busy = false;
       this.busy = sum;
@@ -36999,7 +37130,7 @@ var Benchmark = class {
     c.frames++;
     if (c.frames === COST_SETTLE) c.samples.length = 0;
     if (c.frames < COST_SETTLE + COST_MEASURE) return;
-    const med = median(c.samples);
+    const med = median2(c.samples);
     if (c.phase === "base") {
       c.base.push(med);
       c.idx++;
@@ -37020,7 +37151,7 @@ var Benchmark = class {
   _endCost() {
     const c = this.cost;
     const rows = c.rows.map((r, i) => ({ part: r.part, ms: (c.base[i] + c.base[i + 1]) / 2 - r.off }));
-    this.costRows.push({ label: c.label, at: this.elapsed, base: median(c.base), rows });
+    this.costRows.push({ label: c.label, at: this.elapsed, base: median2(c.base), rows });
     this.cost = null;
     this.h.fixQuality(false);
     this.segEnd = Math.min(this.segEnd, this.elapsed);
@@ -37185,7 +37316,7 @@ var Benchmark = class {
           if (this.unitMs[k] > 0 && r.units) u.push(this.unitMs[k] / r.units);
         }
         if (!a.length) continue;
-        const st = summarize(t), sb = summarize(bw), ck = clockOf(i0, r.i1), um = u.length ? median(u) : 0;
+        const st = summarize(t), sb = summarize(bw), ck = clockOf(i0, r.i1), um = u.length ? median2(u) : 0;
         L3.push(`  ${r.units} | ${um ? um.toFixed(3) : "-"} | ${ck ? pc(ck) : "-"} | ${f1(sb.mean)} (${pc(sb.mean / target)}) | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"} | ${f1(st.p50)}/${f1(st.p95)} | ${f1(100 * a.filter(isLate).length / a.length)} | ${f1(100 * t.filter((v) => v > target).length / Math.max(1, t.length))}`);
       }
       if (l.stopped) L3.push("  (stopped there: a third of the frames were late)");
@@ -37302,7 +37433,7 @@ function smallestStep(readings) {
   }
   return { step, distinct, n: a.length };
 }
-function median(a) {
+function median2(a) {
   if (!a.length) return 0;
   const b = Float64Array.from(a).sort();
   return b[b.length >> 1];
@@ -46112,7 +46243,7 @@ async function startBenchmark(kind) {
         folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
-      census: ((c) => (c ? c.looks !== void 0 ? `water tiles at rest ${Math.round(c.dryShare * 100)} % on average over ${c.looks} looks (the last: ${c.waterDry} of ${c.waterTiles}); water depth worked every tile on ${c.waterRuns ? Math.round(c.waterFull / c.waterRuns * 100) : 0} % of its ${c.waterRuns} runs (powers, window moves); ground marks rested on ${c.groundRuns ? Math.round(c.marksRested / c.groundRuns * 100) : 0} % of ${c.groundRuns} runs` : `water tiles dry ${c.waterDry} of ${c.waterTiles}, ground marks quiet for ${c.marksQuiet} runs` : "no resting tiles in this build") + `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}`)(engine.sim.tileCensus?.()),
+      census: ((c) => (c ? c.looks !== void 0 ? `water tiles at rest ${Math.round(c.dryShare * 100)} % on average over ${c.looks} looks (the last: ${c.waterDry} of ${c.waterTiles}); water depth worked every tile on ${c.waterRuns ? Math.round(c.waterFull / c.waterRuns * 100) : 0} % of its ${c.waterRuns} runs (powers, window moves); ground marks rested on ${c.groundRuns ? Math.round(c.marksRested / c.groundRuns * 100) : 0} % of ${c.groundRuns} runs` : `water tiles dry ${c.waterDry} of ${c.waterTiles}, ground marks quiet for ${c.marksQuiet} runs` : "no resting tiles in this build") + `; ground pieces ${engine.counts.instances}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k; textures per shader allowed ${engine.texLimit ?? gpu.device.limits.maxSampledTexturesPerShaderStage}` + (engine.sim.altText ? "; " + engine.sim.altText() : ""))(engine.sim.tileCensus?.()),
       quality: governor.describe(),
       qualityFrom,
       partNames: PART_NAMES
