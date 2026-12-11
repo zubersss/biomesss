@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.VLBO2CTC.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.AOMSTQXK.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -21073,25 +21073,22 @@ function palm(far = false) {
   m.trunk = m.idx.length;
   const list = far ? PALM_FAR : PALM_FRONDS.map((_, i) => i);
   for (const fi of list) {
-    const fr = PALM_FRONDS[fi], segs = far ? fr.dead ? 2 : 4 : fr.dead ? 3 : 6;
+    const fr = PALM_FRONDS[fi], segs = far ? fr.dead ? 2 : 3 : fr.dead ? 3 : 6;
     const ca = Math.cos(fr.az), sa = Math.sin(fr.az), sx = -sa, sz = ca;
     const tone = fr.dead ? 0.02 + 0.03 * (fi * 0.37 % 1) : 0.12 + 0.87 * ((fi * 0.61 + 0.2) % 1);
-    const pts = frondPath(fr, segs), first = m.v.length / 8, per = far ? 2 : 3;
+    const pts = frondPath(fr, segs), first = m.v.length / 8, per = 3;
     pts.forEach(([px, py, pz, pitch], s) => {
-      const u = s / segs, half = frondHalf(fr, u) * (s & 1 && !far ? 0.9 : 1), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const u = s / segs, half = frondHalf(fr, u) * (far ? FAR_FROND_W : s & 1 ? 0.9 : 1), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const ux = -sp * ca, uy = cp, uz = -sp * sa;
-      const fold = half * (fr.dead ? 0.7 : far ? 0.25 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
+      const fold = half * (fr.dead ? 0.7 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
       m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part);
-      if (!far) m.vert(px, py, pz, ux, uy, uz, w, part);
+      m.vert(px, py, pz, ux, uy, uz, w, part);
       m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part);
     });
     for (let s = 0; s < segs; s++) {
       const a = first + s * per;
-      if (far) m.quad(a, a + 2, a + 3, a + 1);
-      else {
-        m.quad(a, a + 3, a + 4, a + 1);
-        m.quad(a + 1, a + 4, a + 5, a + 2);
-      }
+      m.quad(a, a + 3, a + 4, a + 1);
+      m.quad(a + 1, a + 4, a + 5, a + 2);
     }
   }
   for (let k = 0; k < (far ? 0 : 3); k++) {
@@ -21109,6 +21106,7 @@ function palm(far = false) {
   }
   return m;
 }
+var FAR_FROND_W = 1.2;
 var PALM_FAR = [...PALM_FRONDS.keys()].filter((i) => PALM_FRONDS[i].dead ? (i - PALM_GREEN) % 2 === 0 : i % 3 !== 1);
 function scrub() {
   const m = meshBuilder();
@@ -22231,7 +22229,7 @@ var PALM_CARD = (() => {
     const fr = PALM_FRONDS[fi], pts = [];
     frondPath(fr, CARD_SEGS).forEach(([x, y, z], s) => {
       const p = [x - CROWN[0], y - CROWN[1], z - CROWN[2]];
-      pts.push([...p, frondHalf(fr, s / CARD_SEGS) * (fr.dead ? -1 : 1)]);
+      pts.push([...p, frondHalf(fr, s / CARD_SEGS) * FAR_FROND_W * (fr.dead ? -1 : 1)]);
       for (let k = 0; k < 3; k++) {
         lo[k] = Math.min(lo[k], p[k]);
         hi[k] = Math.max(hi[k], p[k]);
