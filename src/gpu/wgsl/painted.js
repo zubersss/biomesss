@@ -1373,25 +1373,25 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   var pbrGlint = 0.0; var pbrSpec = 0.0;
   let pbrK = (1.0 - smoothstep(0.65, 2.2, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
   if (pbrK > 0.005 && arrayLength(&pbrAtlas) >= 2000000u) {
-    var pTile = 3u; var pScale = 3.2; var pNrmW = 0.46; var pAlbW = 0.78;
+    var pTile = 3u; var pScale = 2.4; var pNrmW = 0.34; var pAlbW = 0.38;
     let isDesert = F.crown.w > 2.5;
     let isJungle = F.crown.w > 1.5 && F.crown.w < 2.5;
     var pCoord = xz + F.world.xy;
     var wallMode = false;
     if (snow > 0.42) {
-      pTile = 5u; pScale = 3.6; pNrmW = 0.36; pAlbW = 0.62;
+      pTile = 5u; pScale = 3.8; pNrmW = 0.42; pAlbW = 0.65;
     } else if (mudK > 0.34) {
-      pTile = 2u; pScale = 2.8; pNrmW = 0.50; pAlbW = 0.80;
+      pTile = 2u; pScale = 2.6; pNrmW = 0.56; pAlbW = 0.85;
     } else if (sandCover > 0.42) {
-      pTile = 0u; pScale = 2.6; pNrmW = 0.48 * (1.0 - 0.55 * tread); pAlbW = 0.76;
+      pTile = 0u; pScale = 2.5; pNrmW = 0.54 * (1.0 - 0.55 * tread); pAlbW = 0.80;
       // Orient AI wind-sculpted sand ripples perpendicular to the local wind!
       pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
     } else if (rockAmt > 0.34 || slope > 0.48) {
       pTile = select(select(4u, 6u, isJungle), 1u, isDesert);
-      pScale = 4.2; pNrmW = 0.64; pAlbW = 0.86;
+      pScale = 4.4; pNrmW = 0.68; pAlbW = 0.88;
       wallMode = slope > 0.55;
     } else if (isJungle) {
-      pTile = 7u; pScale = 3.0; pNrmW = 0.50; pAlbW = 0.82;
+      pTile = 7u; pScale = 4.2; pNrmW = 0.50; pAlbW = 0.78;
     }
     // Triplanar cliff projection eliminates vertical UV stretch on steep canyon & mountain walls!
     let warpAmt = select(0.42, 0.16, pTile == 0u);
