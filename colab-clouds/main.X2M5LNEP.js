@@ -15511,11 +15511,13 @@ ${VOL_COMMON}
 @group(1) @binding(5) var tGrav : texture_2d<f32>;
 @group(1) @binding(6) var tEdit : texture_2d<f32>;
 @group(1) @binding(7) var tShape : texture_3d<f32>;
-@group(1) @binding(8) var sLin : sampler;
-@group(1) @binding(9) var sRep : sampler;
-@group(1) @binding(10) var oV : texture_storage_3d<rgba8unorm, write>;
-@group(1) @binding(11) var<storage, read_write> CP : CloudP;
-const SP = 21504.0;
+@group(1) @binding(8) var tAtlas : texture_3d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var sRep : sampler;
+@group(1) @binding(11) var oV : texture_storage_3d<rgba8unorm, write>;
+@group(1) @binding(12) var<storage, read_write> CP : CloudP;
+@group(1) @binding(13) var<storage, read_write> seeds : array<vec4f>;
+const SG_B = ${SEED_GRID}; const SC_B = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
 // The clouds feel a power's wind, whirl and bent time over the power's own circle, as the clouds' bodies do (REACH in
 // gpu/cloudbodies.js): a driven wind over 1.2 times its area (all of it within 0.4 of that), a whirl strong enough
@@ -15628,10 +15630,14 @@ fn lumpAt(q : vec3f) -> vec2f {
     nearCb = max(nearCb, 1.0 - smoothstep(Rs, Rs + 600.0, length(p - st.xy)));
   }
   let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y * (1.0 - ${CB.deck} * nearCb);
-  // Real 3D volumetric cumulus billow sculpting & fluid curl from the Colab 128^3 smooth shape volume:
-  // flat condensation base (hn < 0.16) with billowing rounded cumulus shoulders, overhanging turrets, and clefts
-  // sculpted directly inside CV so the volume's own sun/sky propagation casts genuine 3D volumetric self-shadows!
+  // Real 3D volumetric cumulus sculpting:
+  //   1) When Colab v3 8-archetype Moist-Air Hero Cloud Atlas (tAtlas: 256x64x128) is loaded, stamp each seed's
+  //      real 3D fluid-simulated cloud shape directly into CV, dynamically morphing archetype (Humilis -> Mediocris
+  //      -> Towering Congestus -> Stratocumulus Wisp -> Supercell Anvil) from live physics & aligning shear downwind!
+  //   2) Sculpt upper shoulders & wind-driven edges with the 128^3 smooth cumulus billow volume (tShape) so every
+  //      cloud is unique and blends seamlessly into the far sky beyond 2.1 km.
   let hasShape = f32(textureDimensions(tShape).x) > 2.0;
+  let hasAtlas = textureDimensions(tAtlas).x >= 128u;
   let hn = clamp((y - base) / max(top - base, 40.0), 0.0, 1.0);
   var shS = vec4f(0.5);
   if (hasShape && offMid < 2750.0 && y > base - 30.0 && y < top + 90.0) {
@@ -15643,7 +15649,64 @@ fn lumpAt(q : vec3f) -> vec2f {
   let shBillow = (shS.r - 0.45) * 2.0;
   // (a firm base and a rounded billowing top: small heaps keep solid cores while upper flanks billow in 3D)
   let tRaw = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 14.0, y) * (1.0 - smoothstep(top - 34.0, top + 10.0, y));
-  var t = max(tRaw + sW * (shBillow * 0.32 * smoothstep(0.08, 0.36, tRaw) - max(-shBillow, 0.0) * 0.20 * smoothstep(0.15, 0.65, tRaw)), 0.0) * (1.0 - ed.x);
+  var heroCore = 0.5;
+  var tBase = tRaw;
+  if (hasAtlas && offMid < 2700.0 && y > CP.cutK[0].z - 20.0 && y < CP.cutK[0].w + 60.0 && (m.x > 0.004 || fract(CP.cutK[1].w) > 0.25)) {
+    let aRaw = p + CP.a.zw;
+    let aWrap = aRaw - SP * floor(aRaw / SP);
+    let cG = vec2i(floor(aWrap / SC_B));
+    let nB = i32(CP.cutK[1].w);
+    let windLen = length(CP.c.yz);
+    let windAng = select(0.0, atan2(CP.c.z, CP.c.y), windLen > 0.2);
+    var heroT = 0.0;
+    var hCoreAcc = 0.0;
+    for (var n = 0; n < 9 + nB; n++) {
+      var q = SG_B * SG_B + n - 9;
+      if (n < 9) { q = ((cG.y + n / 3 - 1 + SG_B) % SG_B) * SG_B + ((cG.x + n % 3 - 1 + SG_B) % SG_B); }
+      let s0 = seeds[q * 2]; let s1 = seeds[q * 2 + 1];      // x, z, r, h | s, base, flat, lump
+      if (s1.x <= 0.005 || s0.z < 10.0 || s0.w < 12.0) { continue; }
+      let baseS = CP.b.y + s1.y;
+      let hS = max(s0.w, 30.0);
+      if (y < baseS - 18.0 || y > baseS + hS * 1.15) { continue; }
+      let d2 = vec2f(wrapC(aWrap.x - s0.x, SP), wrapC(aWrap.y - s0.y, SP));
+      let rEff = max(s0.z, 20.0);
+      let r2 = dot(d2, d2) / (rEff * rEff);
+      if (r2 >= 1.15) { continue; }
+      let altBit = select(0u, 1u, fract(s1.w * 7.31) > 0.5);
+      let aspect = hS / rEff;
+      if (s1.z > 0.55 && s1.x <= 1.25) { continue; }                                    // Keep flat decks lush via tRaw + tShape
+      var arch : u32 = altBit;                                                          // 0,1: Cumulus Humilis (measured y=[0.14..0.55])
+      var v0 = 0.13; var v1 = 0.56;
+      if (s1.x > 1.25 || hS > 420.0) { arch = 7u; v0 = 0.10; v1 = 0.82; }               // 7: Supercell Anvil (measured y=[0.11..0.81])
+      else if (aspect > 1.15 || hS > 210.0) { arch = 4u + altBit; v0 = 0.12; v1 = 0.86; } // 4,5: Cumulus Congestus (y=[0.13..0.86])
+      else if (hS > 125.0) { arch = 2u + altBit; v0 = 0.12; v1 = 0.74; }                // 2,3: Cumulus Mediocris (y=[0.13..0.73])
+      // Align storm anvils downwind; rotate fair cumulus freely for endless natural variety
+      let ang = select(s1.w * 6.283185, windAng + (s1.w - 0.5) * 0.45, arch == 7u);
+      let ca = cos(ang); let sa = sin(ang);
+      let qLoc = d2 / (rEff * 0.96);
+      let flipX = select(1.0, -1.0, arch != 7u && fract(s1.w * 13.73) > 0.5);
+      let rx = (qLoc.x * ca + qLoc.y * sa) * flipX;
+      let rz = -qLoc.x * sa + qLoc.y * ca;
+      if (max(abs(rx), abs(rz)) >= 0.96) { continue; }
+      let hnS = (y - baseS) / hS;
+      let uA = (f32(arch & 3u) + clamp(rx * 0.5 + 0.5, 0.025, 0.975)) * 0.25;
+      let vA = clamp(mix(v0, v1, hnS), 0.015, 0.985);
+      let wA = (f32(arch >> 2u) + clamp(rz * 0.5 + 0.5, 0.025, 0.975)) * 0.50;
+      let hv = textureSampleLevel(tAtlas, sLin, vec3f(uA, vA, wA), 0.0);
+      let vCap = smoothstep(-0.08, 0.06, hnS) * (1.0 - smoothstep(0.94, 1.12, hnS));
+      let hd = smoothstep(0.04, 0.58, hv.r) * 1.18 * s1.x * vCap;
+      if (hd > heroT) { heroT = hd; hCoreAcc = hv.a; }
+    }
+    let heroFade = 1.0 - smoothstep(2050.0, 2700.0, offMid);
+    // Grounded flat condensation base (tRaw) + real 3D moist-air convective crowns, overhanging billows & downwind anvils (heroT)!
+    let crownK = smoothstep(0.24, 0.65, hn) * (1.0 - 0.75 * m.w);
+    let heroMerged = max(tRaw * mix(1.0, 0.70, crownK), heroT);
+    tBase = mix(tRaw, heroMerged, heroFade);
+    heroCore = mix(0.5, max(hCoreAcc, 0.35 * smoothstep(0.2, 0.8, tRaw)), heroFade);
+  }
+  // Macro 3D billowing from 256^3->128^3 tShape so every cloud crown & flank is plush, sculpted, and seamless into far sky
+  let billowScale = select(1.0, 0.78, hasAtlas);
+  var t = max(tBase + sW * billowScale * (shBillow * 0.32 * smoothstep(0.08, 0.36, tBase) - max(-shBillow, 0.0) * 0.20 * smoothstep(0.15, 0.65, tBase)), 0.0) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
@@ -15682,9 +15745,10 @@ fn lumpAt(q : vec3f) -> vec2f {
   // sampled afresh every round, which smeared it into a soft lens)
   let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
   let aloft = smoothstep(0.35 * hb, 1.2 * hb, hag);
-  // (aloft: the drifting frame's own motion + altitude wind shear so cumulus crowns lean and gently billow with the wind)
+  // (aloft: the drifting frame's own motion + altitude wind shear so wispy outer mantles shear & billow while dense cores stay grounded)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
-  let shearH = smoothstep(0.16, 0.95, hn) * (1.0 - 0.6 * m.w);
+  let mantleK = 1.15 - 0.55 * heroCore;
+  let shearH = smoothstep(0.16, 0.95, hn) * (1.0 - 0.6 * m.w) * mantleK;
   let curlV = vec2f(-shG.z, shG.x) * 3.0 * shearH * select(0.0, 1.0, hasShape);
   horiz += CP.c.yz * (0.16 * shearH * aloft) + curlV * aloft;
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);
@@ -15887,10 +15951,11 @@ fn lumpAt(q : vec3f) -> vec2f {
 var SHAPE_GRAD_GAIN = 16;
 var LUT_U = 64;
 var LUT_V = 64;
-var LUT_W = 16;
+var LUT_W = 32;
+var LUT_AMB_W = 16;
 var LUT_ODS_MAX = 10;
 var LUT_ODK_MAX = 14;
-var PACK_URL = "./assets/clouds/cloudpack.bin.gz";
+var PACK_URLS = ["./assets/clouds/cloudpack_v3.bin.gz", "./assets/clouds/cloudpack.bin.gz"];
 var PACK_MAGIC = 1279479106;
 var GEN = (
   /* wgsl */
@@ -15909,7 +15974,6 @@ fn pcg3(v0 : vec3u) -> vec3u {
 }
 fn hash3(c : vec3i, seed : u32) -> vec3f { return vec3f(pcg3(vec3u(c + 4096) + vec3u(seed, seed * 7u, seed * 13u)) & vec3u(0xffffu)) / 65535.0; }
 fn wrap(c : vec3i, n : i32) -> vec3i { return ((c % n) + n) % n; }
-// Worley: 1 - distance to the nearest of a point per cell (cells per side n, tiling), 0..1, high near the points.
 fn worley(p : vec3f, n : f32, seed : u32) -> f32 {
   let q = p * n; let id = vec3i(floor(q)); let f = fract(q);
   var md = 9.0;
@@ -15931,7 +15995,6 @@ fn worley2(p : vec2f, n : f32, seed : u32) -> f32 {
   } }
   return clamp(1.0 - sqrt(md), 0.0, 1.0);
 }
-// Gradient noise, tiling with period n cells, -1..1 roughly.
 fn grad(c : vec3i, n : i32, seed : u32) -> vec3f { return normalize(hash3(wrap(c, n), seed + 101u) * 2.0 - 1.0 + vec3f(1e-4)); }
 fn perlin(p : vec3f, n : f32, seed : u32) -> f32 {
   let q = p * n; let i = vec3i(floor(q)); let f = fract(q); let N = i32(n);
@@ -15950,7 +16013,6 @@ fn perlinFbm(p : vec3f, n : f32, seed : u32) -> f32 {
 fn worleyFbm(p : vec3f, n : f32, seed : u32) -> f32 {
   return worley(p, n, seed) * 0.625 + worley(p, n * 2.0, seed + 1u) * 0.25 + worley(p, n * 4.0, seed + 2u) * 0.125;
 }
-// (both spread over the whole 0..1 the texture holds: a sum of octaves keeps to the middle of it by itself)
 fn nP(x : f32) -> f32 { return clamp((x - 0.37) / 0.26, 0.0, 1.0); }
 fn nW(x : f32) -> f32 { return clamp((x - 0.28) / 0.40, 0.0, 1.0); }
 
@@ -15959,7 +16021,6 @@ fn nW(x : f32) -> f32 { return clamp((x - 0.28) / 0.40, 0.0, 1.0); }
   if (any(id >= n)) { return; }
   let p = (vec3f(id) + 0.5) / P.size.xyz;
   if (P.kind.x < 0.5) {
-    // the shape: Perlin's soft hills given the billows of Worley's cells
     let w = nW(worleyFbm(p, 4.0, 11u));
     let pf = nP(perlinFbm(p, 4.0, 3u));
     let pw = clamp(pf * 0.5 + w * 0.7 - 0.1, 0.0, 1.0);
@@ -15973,7 +16034,6 @@ fn nW(x : f32) -> f32 { return clamp((x - 0.28) / 0.40, 0.0, 1.0); }
   if (any(id.xy >= n)) { return; }
   let p = (vec2f(id.xy) + 0.5) / P.size.xy;
   let p3 = vec3f(p, 0.37);
-  // cells (one cloud each, roughly), of two sizes, bunched by slow noise
   let c1 = worley2(p, 24.0, 5u); let c2 = worley2(p + 0.31, 48.0, 9u);
   let slow = nP(perlinFbm(p3, 3.0, 17u));
   let cells = clamp(c1 * 0.75 + c2 * 0.35 - 0.05, 0.0, 1.0);
@@ -16003,26 +16063,58 @@ fn rd(c : vec3i, n : i32) -> f32 {
 }
 `
 );
-var FALLBACK_LUT = (
+var FALLBACK_LUTS = (
   /* wgsl */
   `
-@group(0) @binding(0) var dst : texture_storage_3d<rgba16float, write>;
+@group(0) @binding(0) var dstDir : texture_storage_3d<rgba16float, write>;
+@group(0) @binding(1) var dstAmb : texture_storage_3d<rgba16float, write>;
 fn hg4(c : f32, g : f32) -> f32 { let g2 = g * g; return (1.0 - g2) / pow(max(1.0 + g2 - 2.0 * g * c, 1e-4), 1.5); }
 fn sunPhase(c : f32, k : f32) -> f32 { return mix(hg4(c, -0.15 * k), hg4(c, 0.80 * k), 0.55); }
-@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
-  let dim = textureDimensions(dst);
+@compute @workgroup_size(4, 4, 4) fn mainDir(@builtin(global_invocation_id) id : vec3u) {
+  let dim = textureDimensions(dstDir);
   if (any(id >= dim)) { return; }
-  let u = (f32(id.x) + 0.5) / f32(dim.x);
-  let v = (f32(id.y) + 0.5) / f32(dim.y);
-  let w = (f32(id.z) + 0.5) / f32(dim.z);
+  let u = (f32(id.x) + 0.5) / f32(dim.x); let v = (f32(id.y) + 0.5) / f32(dim.y);
+  let odS = ${LUT_ODS_MAX.toFixed(1)} * u * u;
+  let cosT = 1.0 - 2.0 * (1.0 - v) * (1.0 - v);
+  let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
+  let sunS = e2 * e2 * sunPhase(cosT, 1.0) + 0.4 * e2 * sunPhase(cosT, 0.6);
+  let pw = clamp(1.0 - exp(-odS * 2.2), 0.18, 1.0);
+  textureStore(dstDir, id, vec4f(sunS, sunS, sunS, pw));
+}
+@compute @workgroup_size(4, 4, 4) fn mainAmb(@builtin(global_invocation_id) id : vec3u) {
+  let dim = textureDimensions(dstAmb);
+  if (any(id >= dim)) { return; }
+  let u = (f32(id.x) + 0.5) / f32(dim.x); let v = (f32(id.y) + 0.5) / f32(dim.y); let w = (f32(id.z) + 0.5) / f32(dim.z);
   let odS = ${LUT_ODS_MAX.toFixed(1)} * u * u;
   let cosT = 1.0 - 2.0 * (1.0 - v) * (1.0 - v);
   let odK = ${LUT_ODK_MAX.toFixed(1)} * w * w;
   let up = exp(-1.6 * odK);
-  let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
-  let sunS = e2 * e2 * sunPhase(cosT, 1.0) + 0.4 * e2 * sunPhase(cosT, 0.6);
+  let e4 = exp(-odS * 0.25);
   let sunD = 0.16 * e4 * sunPhase(cosT, 0.36) + 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * up) + 0.4 * max(up, 0.15) * exp(-odS * 0.1);
-  textureStore(dst, id, vec4f(sunS, sunD, up, 0.0));
+  textureStore(dstAmb, id, vec4f(sunD, sunD, sunD, up));
+}
+`
+);
+var SPLIT_LEGACY_LUT = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var src : texture_3d<f32>;
+@group(0) @binding(1) var dstDir : texture_storage_3d<rgba16float, write>;
+@group(0) @binding(2) var dstAmb : texture_storage_3d<rgba16float, write>;
+@compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let dim = textureDimensions(src);
+  if (any(id >= dim)) { return; }
+  let u = (f32(id.x) + 0.5) / f32(dim.x);
+  let odS = ${LUT_ODS_MAX.toFixed(1)} * u * u;
+  let lt = textureLoad(src, id, 0);
+  let coolK = smoothstep(0.58, 0.94, lt.a);
+  let sunS = lt.r * 1.35;
+  let msScale = (0.14 + 0.34 * lt.b) * exp(-odS * 0.20);
+  let coolTint = mix(vec3f(1.03, 1.01, 0.97), vec3f(0.76, 0.87, 1.14), coolK * 0.72);
+  let sunD = lt.g * msScale * coolTint;
+  let pw = clamp(1.0 - exp(-odS * 2.2), 0.18, 1.0);
+  textureStore(dstDir, id, vec4f(sunS, sunS, sunS, pw));
+  textureStore(dstAmb, id, vec4f(sunD, lt.b));
 }
 `
 );
@@ -16056,50 +16148,63 @@ var BLUE64 = "M+NF8CpaQiLepUeBvJ1y3ioNSdCPtE8UQHY1+VLkc8oYoEDnFbk6x4HRWmqgfNI8dE
 async function loadCloudPack() {
   if (typeof fetch !== "function") return null;
   if (typeof location !== "undefined" && new URLSearchParams(location.search).get("cl_pack") === "0") return null;
-  try {
-    const res = await fetch(PACK_URL);
-    if (!res.ok) return null;
-    let buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
-      if (typeof DecompressionStream !== "function") return null;
-      const ds = new DecompressionStream("gzip");
-      const stream2 = new Blob([buf]).stream().pipeThrough(ds);
-      buf = new Uint8Array(await new Response(stream2).arrayBuffer());
+  for (const url of PACK_URLS) {
+    try {
+      const res = await fetch(url);
+      if (!res.ok) continue;
+      let buf = new Uint8Array(await res.arrayBuffer());
+      if (buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
+        if (typeof DecompressionStream !== "function") return null;
+        const ds = new DecompressionStream("gzip");
+        buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
+      }
+      if (buf.byteLength < 64) continue;
+      const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+      const ver = dv.getUint32(4, true);
+      if (dv.getUint32(0, true) !== PACK_MAGIC || ver !== 1 && ver !== 2 && ver !== 3) continue;
+      const flags = dv.getUint32(8, true);
+      const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
+      const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);
+      const gradGain = ver >= 2 ? dv.getFloat32(40, true) || SHAPE_GRAD_GAIN : 24;
+      const hasV3 = ver >= 3 && !!(flags & 16);
+      const atlasX = hasV3 ? dv.getUint16(52, true) : 1;
+      const atlasY = hasV3 ? dv.getUint16(54, true) : 1;
+      const atlasZ = hasV3 ? dv.getUint16(56, true) : 1;
+      const lutAmbW = hasV3 ? dv.getUint16(58, true) : lutW;
+      const shapeBytes = shapeN * shapeN * shapeN * 4;
+      const detailBytes = detailN * detailN * detailN * 4;
+      const weatherBytes = weatherN * weatherN * 4;
+      const atlasBytes = hasV3 ? atlasX * atlasY * atlasZ * 4 : 0;
+      const lutBytes = lutU * lutV * lutW * 8;
+      const lutAmbBytes = hasV3 ? lutU * lutV * lutAmbW * 8 : 0;
+      if (buf.byteLength < 64 + shapeBytes + detailBytes + weatherBytes + atlasBytes + lutBytes + lutAmbBytes) continue;
+      let off = 64;
+      const shapeData = buf.subarray(off, off + shapeBytes);
+      off += shapeBytes;
+      const detailData = buf.subarray(off, off + detailBytes);
+      off += detailBytes;
+      const weatherData = buf.subarray(off, off + weatherBytes);
+      off += weatherBytes;
+      const atlasData = hasV3 ? buf.subarray(off, off + atlasBytes) : null;
+      off += atlasBytes;
+      const lutData = buf.subarray(off, off + lutBytes);
+      off += lutBytes;
+      const lutAmbData = hasV3 ? buf.subarray(off, off + lutAmbBytes) : null;
+      if (flags & 8) {
+        const undelta = (a) => {
+          for (let i = 4, n = a.length; i < n; i++) a[i] = a[i] + a[i - 4] & 255;
+        };
+        undelta(shapeData);
+        undelta(detailData);
+        undelta(weatherData);
+        if (atlasData) undelta(atlasData);
+      }
+      return { ver, flags, gradGain, hasV3, shapeN, detailN, weatherN, atlasX, atlasY, atlasZ, lutU, lutV, lutW, lutAmbW, shapeData, detailData, weatherData, atlasData, lutData, lutAmbData };
+    } catch (e) {
+      console.warn("cloud pack load skipped:", url, e?.message || e);
     }
-    if (buf.byteLength < 64) return null;
-    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    const ver = dv.getUint32(4, true);
-    if (dv.getUint32(0, true) !== PACK_MAGIC || ver !== 1 && ver !== 2) return null;
-    const flags = dv.getUint32(8, true);
-    const shapeN = dv.getUint32(12, true), detailN = dv.getUint32(16, true), weatherN = dv.getUint32(20, true);
-    const lutU = dv.getUint32(24, true), lutV = dv.getUint32(28, true), lutW = dv.getUint32(32, true);
-    const gradGain = ver >= 2 ? dv.getFloat32(40, true) || SHAPE_GRAD_GAIN : 24;
-    const shapeBytes = shapeN * shapeN * shapeN * 4;
-    const detailBytes = detailN * detailN * detailN * 4;
-    const weatherBytes = weatherN * weatherN * 4;
-    const lutBytes = lutU * lutV * lutW * 8;
-    if (buf.byteLength < 64 + shapeBytes + detailBytes + weatherBytes + lutBytes) return null;
-    let off = 64;
-    const shapeData = buf.subarray(off, off + shapeBytes);
-    off += shapeBytes;
-    const detailData = buf.subarray(off, off + detailBytes);
-    off += detailBytes;
-    const weatherData = buf.subarray(off, off + weatherBytes);
-    off += weatherBytes;
-    const lutData = buf.subarray(off, off + lutBytes);
-    if (flags & 8) {
-      const undelta = (a) => {
-        for (let i = 4, n = a.length; i < n; i++) a[i] = a[i] + a[i - 4] & 255;
-      };
-      undelta(shapeData);
-      undelta(detailData);
-      undelta(weatherData);
-    }
-    return { ver, flags, gradGain, shapeN, detailN, weatherN, lutU, lutV, lutW, shapeData, detailData, weatherData, lutData };
-  } catch (e) {
-    console.warn("cloud pack load skipped; using procedural fallback:", e?.message || e);
-    return null;
   }
+  return null;
 }
 async function makeCloudNoise(device) {
   const use = GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST;
@@ -16108,13 +16213,25 @@ async function makeCloudNoise(device) {
   const sN = pack ? pack.shapeN : 64;
   const dN = pack ? pack.detailN : 32;
   const wN = pack ? pack.weatherN : 256;
-  const lU = pack ? pack.lutU : LUT_U, lV = pack ? pack.lutV : LUT_V, lW = pack ? pack.lutW : LUT_W;
+  const lU = pack ? pack.lutU : LUT_U, lV = pack ? pack.lutV : LUT_V;
+  const lW = pack ? pack.lutW : LUT_W, lAW = pack ? pack.lutAmbW : LUT_AMB_W;
+  const aX = pack && pack.hasV3 ? pack.atlasX : 1;
+  const aY = pack && pack.hasV3 ? pack.atlasY : 1;
+  const aZ = pack && pack.hasV3 ? pack.atlasZ : 1;
   const shape = device.createTexture({ label: "cloud shape", size: [sN, sN, sN], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(sN), usage: use });
   const detail = device.createTexture({ label: "cloud detail", size: [dN, dN, dN], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(dN), usage: use });
   const weather2 = device.createTexture({ label: "cloud weather", size: [wN, wN], format: "rgba8unorm", mipLevelCount: mips(wN), usage: use });
+  const heroAtlas = device.createTexture({ label: "cloud hero atlas", size: [aX, aY, aZ], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const scatterLut = device.createTexture({
     label: "cloud scatter lut",
     size: [lU, lV, lW],
+    dimension: "3d",
+    format: "rgba16float",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  const scatterAmb = device.createTexture({
+    label: "cloud scatter amb lut",
+    size: [lU, lV, lAW],
     dimension: "3d",
     format: "rgba16float",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST
@@ -16141,7 +16258,22 @@ async function makeCloudNoise(device) {
     device.queue.writeTexture({ texture: shape, mipLevel: 0 }, pack.shapeData, { bytesPerRow: sN * 4, rowsPerImage: sN }, [sN, sN, sN]);
     device.queue.writeTexture({ texture: detail, mipLevel: 0 }, pack.detailData, { bytesPerRow: dN * 4, rowsPerImage: dN }, [dN, dN, dN]);
     device.queue.writeTexture({ texture: weather2, mipLevel: 0 }, pack.weatherData, { bytesPerRow: wN * 4, rowsPerImage: wN }, [wN, wN]);
-    device.queue.writeTexture({ texture: scatterLut }, pack.lutData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
+    if (pack.hasV3) {
+      device.queue.writeTexture({ texture: heroAtlas }, pack.atlasData, { bytesPerRow: aX * 4, rowsPerImage: aY }, [aX, aY, aZ]);
+      device.queue.writeTexture({ texture: scatterLut }, pack.lutData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
+      device.queue.writeTexture({ texture: scatterAmb }, pack.lutAmbData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lAW]);
+    } else {
+      const legacy = device.createTexture({ label: "cloud lut legacy", size: [lU, lV, lW], dimension: "3d", format: "rgba16float", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
+      cleanup.push(legacy);
+      device.queue.writeTexture({ texture: legacy }, pack.lutData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
+      const lSplit = layout(device, "cloud split lut", [L.tex(0, "c", "float", "3d"), L.store(1, "rgba16float", "3d"), L.store(2, "rgba16float", "3d")]);
+      const pSplit = await computePipeline(device, "cloud split lut", [lSplit], SPLIT_LEGACY_LUT);
+      const ps = enc.beginComputePass();
+      ps.setPipeline(pSplit);
+      ps.setBindGroup(0, bindGroup(device, "cloud split lut", lSplit, [legacy.createView(), scatterLut.createView(), scatterAmb.createView()]));
+      ps.dispatchWorkgroups(Math.ceil(lU / 4), Math.ceil(lV / 4), Math.ceil(lW / 4));
+      ps.end();
+    }
     buildMips(shape, sN, true);
     buildMips(detail, dN, true);
     buildMips(weather2, wN, false);
@@ -16152,12 +16284,13 @@ async function makeCloudNoise(device) {
     cleanup.push(shapeRaw, dummy3, dummy2);
     const lGen = layout(device, "cloud noise", [L.ubo(0, "c"), L.store(1, "rgba8unorm", "3d"), L.store(2, "rgba8unorm", "2d")]);
     const lGrad = layout(device, "cloud shape grad", [L.tex(0, "c", "float", "3d"), L.store(1, "rgba8unorm", "3d")]);
-    const lLut = layout(device, "cloud fallback lut", [L.store(0, "rgba16float", "3d")]);
-    const [p3, p2, pGrad, pLut] = await Promise.all([
+    const lLut = layout(device, "cloud fallback lut", [L.store(0, "rgba16float", "3d"), L.store(1, "rgba16float", "3d")]);
+    const [p3, p2, pGrad, pLutDir, pLutAmb] = await Promise.all([
       computePipeline(device, "cloud noise 3d", [lGen], GEN, "main3"),
       computePipeline(device, "cloud noise 2d", [lGen], GEN, "main2"),
       computePipeline(device, "cloud shape grad", [lGrad], SHAPE_GRAD),
-      computePipeline(device, "cloud fallback lut", [lLut], FALLBACK_LUT)
+      computePipeline(device, "cloud fallback lut dir", [lLut], FALLBACK_LUTS, "mainDir"),
+      computePipeline(device, "cloud fallback lut amb", [lLut], FALLBACK_LUTS, "mainAmb")
     ]);
     const gen = (tex, kind, n, is3) => {
       const u = device.createBuffer({ size: 32, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
@@ -16180,11 +16313,17 @@ async function makeCloudNoise(device) {
     pg.end();
     gen(detail, 1, dN, true);
     gen(weather2, 2, wN, false);
-    const pl = enc.beginComputePass();
-    pl.setPipeline(pLut);
-    pl.setBindGroup(0, bindGroup(device, "cloud fallback lut", lLut, [scatterLut.createView()]));
-    pl.dispatchWorkgroups(lU / 4, lV / 4, lW / 4);
-    pl.end();
+    const bgLut = bindGroup(device, "cloud fallback lut", lLut, [scatterLut.createView(), scatterAmb.createView()]);
+    const pl1 = enc.beginComputePass();
+    pl1.setPipeline(pLutDir);
+    pl1.setBindGroup(0, bgLut);
+    pl1.dispatchWorkgroups(lU / 4, lV / 4, lW / 4);
+    pl1.end();
+    const pl2 = enc.beginComputePass();
+    pl2.setPipeline(pLutAmb);
+    pl2.setBindGroup(0, bgLut);
+    pl2.dispatchWorkgroups(lU / 4, lV / 4, lAW / 4);
+    pl2.end();
     buildMips(shape, sN, true);
     buildMips(detail, dN, true);
     buildMips(weather2, wN, false);
@@ -16195,16 +16334,19 @@ async function makeCloudNoise(device) {
   shape.view = shape.createView();
   detail.view = detail.createView();
   weather2.view = weather2.createView();
+  heroAtlas.view = heroAtlas.createView();
   scatterLut.view = scatterLut.createView();
+  scatterAmb.view = scatterAmb.createView();
   const blue = device.createTexture({ label: "cloud blue noise", size: [64, 64], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const bb = atob(BLUE64), bn = new Uint8Array(bb.length);
   for (let i = 0; i < bb.length; i++) bn[i] = bb.charCodeAt(i);
   device.queue.writeTexture({ texture: blue }, bn, { bytesPerRow: 64 }, [64, 64]);
   blue.view = blue.createView();
-  const out = { shape, detail, weather: weather2, blue, scatterLut };
+  const out = { shape, detail, weather: weather2, blue, scatterLut, scatterAmb, heroAtlas };
   Object.defineProperty(out, "baked", { value: !!pack, enumerable: false });
   Object.defineProperty(out, "packVer", { value: pack ? pack.ver : 0, enumerable: false });
   Object.defineProperty(out, "hasAO", { value: !!(pack && pack.flags & 4), enumerable: false });
+  Object.defineProperty(out, "hasHero", { value: !!(pack && pack.hasV3), enumerable: false });
   return out;
 }
 
@@ -16565,6 +16707,7 @@ ${SKY}
 @group(1) @binding(6) var tBlue : texture_2d<f32>;
 @group(1) @binding(7) var tShape : texture_3d<f32>;
 @group(1) @binding(8) var tLut : texture_3d<f32>;
+@group(1) @binding(9) var tLutAmb : texture_3d<f32>;
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 const WTILE = 32768.0;
@@ -16625,26 +16768,30 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let side = skyOpen * 0.5 * (*r).T * (1.0 + Ts);
   let powder = 1.0 - exp(-sigC * 260.0);
   let pw = mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
-  // Multi-scattering solar + sky lookup (1 3D texture fetch from the Colab Monte Carlo Mie LUT, replacing 5 exps and
-  // 3 phase orders per sample; ?cl_lut=0 runs the original analytic formula for A/B comparison).
-  var up : f32; var sunS : f32; var sunD : f32; var coolK = 0.0;
+  // Chromatic 64-bounce spectral Mie + Rayleigh multi-scattering lookup (2 cache-hot 3D LUT fetches: tLut direct RGB +
+  // silver-lining corona + powder, tLutAmb deep multi-scatter RGB + sky transmittance; ?cl_lut=0 runs original analytic).
+  var up : f32; var sunS3 : vec3f; var sunD3 : vec3f; var coolK = 0.0;
   if (${CLOUD_LUT} > 0.5) {
-    let lt = textureSampleLevel(tLut, sLin, vec3f(sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0)), (*r).lutV, sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0))), 0.0);
+    let uLut = sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0));
+    let wLut = sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0));
+    let ld = textureSampleLevel(tLut, sLin, vec3f(uLut, (*r).lutV, wLut), 0.0);
+    let la = textureSampleLevel(tLutAmb, sLin, vec3f(uLut, (*r).lutV, wLut), 0.0);
     let fairK = 1.0 - heavyK;
-    up = lt.b;
-    // Remap multi-bounce cool shift so sunlit crowns & silver rims stay pure warm white-gold while shaded flanks/bellies turn clean sky-blue
-    coolK = smoothstep(0.58, 0.94, lt.a);
-    // Calibrated 3D cumulus Monte Carlo Mie scattering: radiant warm sunlit crowns + glowing backlit silver linings
-    let rimGlow = 0.45 * smoothstep(0.55, 0.97, (*r).cosT) * fairK * (1.0 - smoothstep(0.6, 2.5, odS));
-    sunS = lt.r * (1.45 + rimGlow) * pw * ${knob("sun", 1)};
-    // Height- and optical-depth-calibrated multi-scatter: bright crowns, sculptural midtones, clean shaded bellies, dark storms
-    let msScale = (0.14 + 0.34 * up) * exp(-odS * 0.20);
-    sunD = (lt.g * msScale + 0.22 * max(side - up, 0.0) * (1.0 - 0.55 * coolK) * fairK) * pw;
+    up = la.a;
+    // Measure baked spectral cool-shift (blue-to-red ratio in deep multi-scatter) to harmonize ambient sky tint
+    coolK = clamp((la.b - la.r) / max(la.g, 0.04) * 2.4, 0.0, 1.0);
+    let rimGlow = 0.25 * smoothstep(0.60, 0.97, (*r).cosT) * fairK * (1.0 - smoothstep(0.6, 2.5, odS));
+    let pwLut = mix(1.0, 0.55 + 0.45 * ld.a, (*r).powderK * 0.55);
+    let sunSBase = min(ld.rgb, vec3f(2.2)) * 1.72 + max(ld.rgb - vec3f(2.2), vec3f(0.0)) * 0.95;
+    sunS3 = sunSBase * (1.0 + rimGlow) * pw * pwLut * ${knob("sun", 1)};
+    let sideFill = vec3f(0.16, 0.19, 0.24) * max(side - up, 0.0) * fairK;
+    sunD3 = (la.rgb * 1.55 + sideFill) * pw;
   } else {
     up = exp(-${knob("up", 1.6)} * odK);
     let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
-    sunS = (e2 * e2 * (*r).ph.x + 0.4 * e2 * (*r).ph.y) * pw * ${knob("sun", 1)};
-    sunD = (0.16 * e4 * (*r).ph.z + 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, side)) + ${knob("down", 0.4)} * max(up, ${knob("downmin", 0.15)}) * exp(-odS * 0.1)) * pw;
+    let sunS = (e2 * e2 * (*r).ph.x + 0.4 * e2 * (*r).ph.y) * pw * ${knob("sun", 1)};
+    let sunD = (0.16 * e4 * (*r).ph.z + 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, side)) + ${knob("down", 0.4)} * max(up, ${knob("downmin", 0.15)}) * exp(-odS * 0.1)) * pw;
+    sunS3 = vec3f(sunS); sunD3 = vec3f(sunD);
   }
   // the sky's light: blue-white at the tops, a dark grey under a deep body
   // (a deep body's underside darker: the flat grey base that shows a cloud floats)
@@ -16695,10 +16842,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
-  // (clean atmospheric sky-blue tint in multi-scattered fair-weather shadows, keeping sunlit rims luminous warm white)
-  let coolTint = mix(vec3f(1.0), select(vec3f(0.90, 0.95, 1.07), vec3f(0.76, 0.87, 1.14), ${CLOUD_LUT} > 0.5), coolK * select(0.55, 0.72, ${CLOUD_LUT} > 0.5) * (1.0 - heavyK));
-  let ambCool = mix(vec3f(1.0), vec3f(0.86, 0.94, 1.10), select(0.0, coolK * 0.50 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
-  let Ldir = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD * coolTint) * sunT * kM * kG;
+  // (harmonize ambient sky light with the spectral multi-scattering cool shift in shaded fair-weather hollows)
+  let ambCool = mix(vec3f(1.0), vec3f(0.88, 0.95, 1.09), select(0.0, coolK * 0.45 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
+  let Ldir = (sunL * sunS3 + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD3) * sunT * kM * kG;
   let Lamb = ambH * ambCool * kM * kG;
   var Lc = Ldir + Lamb;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud
@@ -18184,6 +18330,11 @@ var Sim = class _Sim {
       t.view = t.createView();
       this._ownShape = t;
     }
+    if (!this.cloudAtlasTex) {
+      const t = this.cloudAtlasTex = device.createTexture({ label: "cloud hero atlas (none)", size: [1, 1, 1], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING });
+      t.view = t.createView();
+      this._ownAtlas = t;
+    }
     this.cloudSeedBuf = device.createBuffer({ label: "cloud seeds", size: (SEED_COUNT + FREE_MAX) * SEED_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.cloudParamBuf = device.createBuffer({ label: "cloud numbers", size: CP_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     const Fi = this.field("Fi", FINE_N, F16);
@@ -18294,7 +18445,7 @@ var Sim = class _Sim {
     this.declare("clouds", CLOUDS, [{ f: C2 }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C2], { samplers: 1 });
     this.declare("rain and shadow", SKY2D, [{ f: C2 }], [K], { samplers: 1 });
     this.declare("cloud seeds", CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
-    this.declare("cloud body", CLOUD_BODY, [{ f: CV, type: "float" }, { f: CM }, { f: C2 }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: "float" }, { f: this.cloudShapeTex, type: "float", dim: "3d" }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf] });
+    this.declare("cloud body", CLOUD_BODY, [{ f: CV, type: "float" }, { f: CM }, { f: C2 }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: "float" }, { f: this.cloudShapeTex, type: "float", dim: "3d" }, { f: this.cloudAtlasTex, type: "float", dim: "3d" }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf] });
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
@@ -34966,6 +35117,7 @@ var Engine = class {
     this.cloudNoise = await makeCloudNoise(device);
     this.sim.cloudEditTex = this.editTex;
     this.sim.cloudShapeTex = this.cloudNoise.shape;
+    this.sim.cloudAtlasTex = this.cloudNoise.heroAtlas;
     await this.sim.load(map2, (f, text) => progress(0.05 + f * 0.5, text));
     progress(0.6, "Preparing the picture");
     this.frameUBO = uniformBuffer(device, "frame", FRAME_FLOATS);
@@ -35230,10 +35382,10 @@ var Engine = class {
     this.lMarchSub = layout(device, "cloud march sub", [L.ubo(0, "vf")]);
     this.bgMarchSub = bindGroup(device, "cloud march sub", this.lMarchSub, [this.cloudUBO]);
     this.cloudPackBaked = !!cn.baked;
-    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d"), L.tex(8, "f", "float", "3d")]);
+    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d"), L.tex(8, "f", "float", "3d"), L.tex(9, "f", "float", "3d")]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view]));
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view]));
     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
       renderPipeline(device, "cloud history", [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, "cloud body march", [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
@@ -45796,7 +45948,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase];
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
-    shell.setVersionTag(engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 2 ? "colab v2" : "colab" : "");
+    shell.setVersionTag(engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 3 ? "colab v3" : engine.cloudNoise?.packVer >= 2 ? "colab v2" : "colab" : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
     engine.onGpuDone = (no, ms) => {
