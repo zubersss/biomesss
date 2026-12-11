@@ -4,8 +4,9 @@ import { build } from 'esbuild';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
-const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = process.env.DIST ? path.resolve(process.env.DIST) : path.join(root, 'dist');      // (DIST=dir builds elsewhere: a test running on dist/ keeps its files)
 const sh = c => execSync(c, { cwd: root }).toString().trim();
 

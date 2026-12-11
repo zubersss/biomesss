@@ -327,13 +327,15 @@ export class Engine {
     this.bgMarchSub = bindGroup(device, 'cloud march sub', this.lMarchSub, [this.cloudUBO]);
     // the clouds (clouds-new, notes/clouds-new.md): the march through the cloud body (wgsl/cloudbody.js), the history
     // it settles into, and the clouds' shadow on the land, drawn in the history's pass from the body's own light.
-    // (group 1, the march's and the shadow's own: 0 the body, 1 the seed map, 2 the fine noise, 3 the weather map and
-    // 7 the shape noise (the high layers), 4 a clamping and 5 a repeating sampler, 6 the march's blue noise)
+    // (group 1, the march's and the shadow's own: 0 the body, 1 the seed map, 2 the fine noise, 3 the weather map,
+    // 7 the shape noise (billows + pre-baked 3D gradients) and 8 the Monte Carlo multi-scattering LUT, 4 clamping and
+    // 5 repeating samplers, 6 the march's blue noise)
     // (the body and its sampler are read at the picture's corners too: how deep in cloud the eye is, see VOL_MARCH)
-    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d')]);
+    this.cloudPackBaked = !!cn.baked;
+    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d')]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view]));
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view]));
     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
       renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
