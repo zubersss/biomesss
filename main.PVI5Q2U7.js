@@ -20059,6 +20059,27 @@ fn grassPatch(p : vec2f) -> vec3f {
   return tint / max(wsum, 1e-4);
 }
 
+// ---- ground crazed into plates (helper for fs): the nearest of a scatter of points, one in each square of side 1,
+// the squares counted from the world's corner, so the plates stay put as the window moves and nowhere repeat. p: the
+// spot in squares from the window's corner (as wuv gives it), o: the square the window's corner is in, jit: how far a
+// point may stray in its square, salt: a different scatter. x: how far the spot is from the border with the next
+// plate (in squares), y: the plate's own random value 0..1, zw: the way across that border, out of this plate.
+// (One pass over the 3 x 3 squares round the spot; the border is the one between the nearest two points, which is
+// the true border everywhere but close by a corner where three plates meet.)
+fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
+  let ip = floor(p); let fp = p - ip;
+  let c0 = vec2i(ip) + o + vec2i(salt * 131, salt * 337);
+  var d1 = 9.0; var d2 = 9.0; var q1 = vec2f(0.0); var q2 = vec2f(1.0, 0.0); var t1 = 0.0;
+  for (var j = -1; j <= 1; j++) { for (var i = -1; i <= 1; i++) {
+    let h = crownHash(c0 + vec2i(i, j));
+    let q = vec2f(f32(i), f32(j)) + 0.5 + (h.xy - 0.5) * jit - fp;
+    let d = dot(q, q);
+    if (d < d1) { d2 = d1; q2 = q1; d1 = d; q1 = q; t1 = h.z; } else if (d < d2) { d2 = d; q2 = q; }
+  } }
+  let g = normalize(q2 - q1 + vec2f(1e-5, 0.0));
+  return vec4f(dot(0.5 * (q1 + q2), g), t1, g);
+}
+
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let xz = v.world.xz;
   let beyond = (F.farLand.z > 0.0 || F.world.z > 0.0) && outsideBy(xz) > 0.0;
@@ -20168,10 +20189,12 @@ fn grassPatch(p : vec2f) -> vec3f {
   // drier ground, and bare earth on steep and stony ground, where things grow; snow blown off the crests and sliding
   // off the steepest faces, kept in the hollows)
   var farTone = 1.0; var farDry = 0.0;
+  // (the broadest of them, patches of some hundreds of metres, are read inside the window too: see 'the lie of the
+  // land from the air', below)
+  let q = xz + F.world.xy;
+  let lv = log2(max(wpx, 1.0) / 10.2);                                     // (texel of a 2600 m tile: 10.2 m)
+  let m1 = textureSampleLevel(tNoise, sTri, q / 2600.0 + vec2f(0.11, 0.47), lv);
   if (wkM > 0.0) {
-    let q = xz + F.world.xy;
-    let lv = log2(max(wpx, 1.0) / 10.2);                                   // (texel of a 2600 m tile: 10.2 m)
-    let m1 = textureSampleLevel(tNoise, sTri, q / 2600.0 + vec2f(0.11, 0.47), lv);
     let m2 = textureSampleLevel(tNoise, sTri, q / 9100.0 + vec2f(0.73, 0.19), lv - 1.81);
     let ax = vec2f(dot(q, DUNE_DIR), dot(q, vec2f(-DUNE_DIR.y, DUNE_DIR.x)));
     var st = 0.0;
@@ -20194,6 +20217,14 @@ fn grassPatch(p : vec2f) -> vec3f {
     // (and the tone of it all, a little darker or paler in broad patches: weathered, varnished, washed)
     farTone = mix(1.0, (0.84 + 0.32 * (m1.a * 0.55 + m2.r * 0.45)) * (1.0 - 0.18 * smoothstep(0.55, 0.8, m1.r * 0.7 + m2.b * 0.3) * flat * bare), wkM);
   }
+  // desert pavement: stretches of level, bare, hard ground where the wind has taken the fine earth and left a skin of
+  // stones, dark with varnish; some tens to hundreds of metres across, their edges ragged at every size, in the
+  // window and beyond alike (close by, its stones are the gravel's; on level rock the same stretches are its varnish,
+  // below). From high up a patchwork with edges, where the land was one soft blur (build 1080).
+  let flatL = 1.0 - smoothstep(0.10, 0.40, slope);
+  let bareL = (1.0 - smoothstep(0.08, 0.4, L.x)) * (1.0 - smoothstep(0.1, 0.5, L.y)) * (1.0 - smoothstep(0.1, 0.4, S.z));
+  let pave = smoothstep(0.588, 0.642, m1.r * 0.62 + nFar.g * 0.22 + nMid.r * 0.10 + nNear.r * 0.06) * flatL * bareL;
+  P.g = max(P.g, pave * 0.75 * (1.0 - P.b) * (1.0 - P.r));
   // (the land beyond is too far off for its smaller hills to be drawn as shapes: they are given by the light, dunes
   // lying across the wind beyond the desert, broken ground elsewhere)
   if (bk > 0.0) {
@@ -20249,16 +20280,62 @@ fn grassPatch(p : vec2f) -> vec3f {
   }
   let gravel = mix(F.pal[7].rgb, F.pal[8].rgb, nMid.r) * (0.84 + 0.36 * pebble + 0.08 * (nNear.g - 0.5));
   c = mix(c, gravel, P.g);
-  // the playa: pale mud dried into plates, with dark cracks between
+  // the playa: pale mud dried and crazed into plates, with dark cracks between, at three sizes: plates a hand or two
+  // across under the feet, curled up and paler at their rims; slabs some metres across split by wider cracks; and
+  // the great polygons tens of metres across, with low ridges along their borders, that show from the air. Paler
+  // where salt has come up through it, darker and hardly cracked where it is still damp. Each size drawn only while a
+  // pixel is small enough to see it, eased out before it could shimmer. (Until build 1080 the cracks were the contour
+  // lines of the tiling noise at 1.9 m and 7.3 m: from the air an even lattice of worms that read as paving or cloth;
+  // the owner's pictures of build 1076.)
+  var cav = 1.0;                      // (down in a crack: the sky's light and the land's reach less of it)
+  var mudK = 0.0; var salt = 0.0;
   if (P.b > 0.01) {
-    let lodC = log2(max(px * 256.0 / 1.9, 1.0));
-    let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 1.9), lodC);
-    let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 7.3) + vec2f(0.5, 0.2), lodC - 1.9);
-    let crack = (1.0 - smoothstep(0.012, 0.05 + px * 0.25, abs(k1.r - k1.a))) * (1.0 - smoothstep(0.2, 0.6, px))
-              + (1.0 - smoothstep(0.008, 0.03 + px * 0.06, abs(k2.g - k2.r))) * 0.7;
-    var mud = mix(vec3f(0.66, 0.56, 0.44), vec3f(0.80, 0.72, 0.60), nMid.r) * (0.94 + 0.12 * k1.b);
-    mud *= 1.0 - 0.55 * clamp(crack, 0.0, 1.0);
+    salt = smoothstep(0.56, 0.72, nFar.g * 0.5 + nMid.b * 0.3 + m1.b * 0.2);
+    let damp = smoothstep(0.58, 0.74, nFar.a * 0.55 + nMid.g * 0.45) * (1.0 - salt);
+    var mud = mix(vec3f(0.69, 0.59, 0.46), vec3f(0.84, 0.75, 0.61), clamp(nMid.r * 0.55 + nFar.r * 0.45, 0.0, 1.0));
+    mud = mix(mud, vec3f(0.90, 0.88, 0.83), salt * 0.8);
+    mud = mix(mud, mud * vec3f(0.74, 0.68, 0.62), damp * 0.85);
+    let crisp = 1.0 - 0.6 * damp - 0.35 * salt;          // (damp mud has hardly cracked; a salt crust half fills them)
+    var crack = 0.0; var tilt = vec2f(0.0);
+    // (the great polygons and the hand-sized plates only on a true playa, not on a skin of mud over other ground:
+    // there neither forms, and the two searches they each take were most of what the cracks cost)
+    let deep = smoothstep(0.3, 0.6, P.b);
+    if (px < 7.0 && deep > 0.0) {
+      let s = 23.0;
+      let G = crazed(wuv(xz, s) + (nMid.rg - 0.5) * 0.30 + (nNear.rg - 0.5) * 0.02, vec2i(floor(F.world.xy / s)), 0.85, 17);
+      let k = (1.0 - smoothstep(3.0, 7.0, px)) * deep;
+      let w = 0.008 + 0.006 * nNear.a;
+      crack = max(crack, (1.0 - smoothstep(w, w + px / s * 1.2, G.x)) * k * 0.6 * crisp);
+      mud *= mix(1.0, 0.94 + 0.12 * G.y, (1.0 - smoothstep(5.0, 7.0, px)) * deep);
+      tilt += G.zw * (1.0 - smoothstep(0.0, 0.07, G.x)) * 0.22 * k;
+    }
+    if (px < 0.7) {
+      let s = 3.1;
+      let Sb = crazed(wuv(xz, s) + (nNear.rg - 0.5) * 0.22, vec2i(floor(F.world.xy / s)), 0.9, 5);
+      let k = 1.0 - smoothstep(0.25, 0.7, px);
+      // (narrower and fainter where only a skin of mud lies on the ground, and seen as their share of the pixel once
+      // they are thinner than one, not as a pixel-wide line)
+      let w = (0.004 + 0.014 * crisp) * (0.3 + 0.7 * deep); let aa = px / s;
+      crack = max(crack, (1.0 - smoothstep(w, w + aa, Sb.x)) * k * crisp * clamp(3.0 * w / (w + aa), 0.35, 1.0) * (0.35 + 0.65 * deep));
+      mud *= mix(1.0, 0.95 + 0.10 * Sb.y, k);
+      tilt += Sb.zw * (1.0 - smoothstep(0.0, 0.12, Sb.x)) * 0.30 * k * crisp;
+    }
+    if (px < 0.1 && deep > 0.0) {
+      let s = 0.55;
+      let Pl = crazed(wuv(xz, s) + (nNear.gr - 0.5) * 0.9, vec2i(floor(F.world.xy / s)), 0.9, 0);
+      let k = (1.0 - smoothstep(0.035, 0.1, px)) * deep;
+      let w = 0.01 + 0.035 * crisp;
+      let rim = smoothstep(w, w + 0.05, Pl.x) * (1.0 - smoothstep(w + 0.05, w + 0.2, Pl.x));
+      crack = max(crack, (1.0 - smoothstep(w, w + px / s, Pl.x)) * k * crisp);
+      mud *= mix(1.0, (0.93 + 0.14 * Pl.y) * (1.0 + 0.10 * rim * crisp), k);
+      tilt += Pl.zw * (1.0 - smoothstep(w, w + 0.25, Pl.x)) * 0.45 * k * crisp;
+    }
+    crack = clamp(crack, 0.0, 1.0);
+    mud *= 1.0 - 0.62 * crack;
+    cav = 1.0 - 0.5 * crack * P.b;
     c = mix(c, mud, P.b);
+    mudK = P.b;
+    n = normalize(n - vec3f(tilt.x, 0.0, tilt.y) * P.b);
   }
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
   // (and the ground the earth power drew up: fresh rock)
@@ -20295,11 +20372,26 @@ fn grassPatch(p : vec2f) -> vec3f {
     rock *= 1.0 - 0.40 * smoothstep(0.80, 0.94, bt) * smoothstep(1.0, 0.94, bt) * F.pal[0].w * bandSeen - 0.04 * (1.0 - bandSeen) * F.pal[0].w;
     // (level rock is not smooth either: weathered paler and darker in patches, split by joints, spotted with lichen;
     // plain, it read as poured concrete)
-    let lodJ = log2(max(px * 256.0 / 6.0, 1.0));
-    let kj = textureSampleLevel(tNoise, sTri, wuv(xz, 6.0) + vec2f(0.37, 0.11), lodJ);
-    let joint = (1.0 - smoothstep(0.004, 0.016 + px * 0.12, abs(kj.r - kj.g))) * (1.0 - smoothstep(0.2, 0.8, px)) * smoothstep(0.3, 0.6, kj.b);
-    var flatRock = mix(rockMid * 0.80, rockMid * 1.14, smoothstep(0.2, 0.8, nFar.a * 0.5 + nMid.a * 0.3 + nNear.g * 0.2)) * (0.90 + 0.2 * grain);
-    flatRock *= 1.0 - 0.32 * joint;
+    // (the joints split it into blocks some metres across, longer one way than the other, their lines wandering, and
+    // only in stretches of it; each block weathered a shade of its own. Until build 1080 they were the contour lines
+    // of the tiling noise at 6 m, an even lattice of worms over every level rock)
+    var joint = 0.0; var block = 1.0;
+    if (px < 0.8 && face < 0.99) {
+      let sj = vec2f(4.4, 2.6);
+      let J = crazed(xz / sj + fract(F.world.xy / sj) + (nNear.rg - 0.5) * 0.35, vec2i(floor(F.world.xy / sj)), 0.7, 11);
+      let k = 1.0 - smoothstep(0.3, 0.8, px);
+      let aa = px / 2.6;
+      joint = (1.0 - smoothstep(0.010, 0.010 + aa * 1.2, J.x)) * k * smoothstep(0.40, 0.62, nFar.g * 0.6 + nMid.a * 0.4) * clamp(0.025 / (0.010 + aa), 0.25, 1.0);
+      block = mix(1.0, 0.93 + 0.14 * J.y, k);
+      cav = min(cav, 1.0 - 0.35 * joint * rockAmt * (1.0 - face));
+    }
+    var flatRock = mix(rockMid * 0.80, rockMid * 1.14, smoothstep(0.2, 0.8, nFar.a * 0.5 + nMid.a * 0.3 + nNear.g * 0.2)) * (0.90 + 0.2 * grain) * block;
+    flatRock *= 1.0 - 0.30 * joint;
+    // (level rock from the air: stretches dark with varnish, and others under a skim of blown sand, both with ragged
+    // edges, some tens to hundreds of metres across; until build 1080 a mesa's top was one even red-brown)
+    flatRock *= mix(vec3f(1.0), vec3f(0.66, 0.60, 0.56), pave * 0.85);
+    let skim = smoothstep(0.60, 0.64, m1.b * 0.58 + nFar.a * 0.22 + nMid.g * 0.12 + nNear.a * 0.08) * flatL * (1.0 - pave);
+    flatRock = mix(flatRock, mix(F.pal[5].rgb, F.pal[6].rgb, 0.45 + 0.3 * nMid.r) * (0.95 + 0.1 * grain), skim * 0.8);
     let lichen = smoothstep(0.62, 0.74, nMid.b * 0.7 + nNear.r * 0.3) * (1.0 - joint);
     flatRock = mix(flatRock, flatRock * mix(vec3f(0.78, 0.80, 0.66), vec3f(1.12, 1.06, 0.84), nNear.a), lichen * 0.6);
     rock = mix(flatRock, rock, face);
@@ -20336,6 +20428,22 @@ fn grassPatch(p : vec2f) -> vec3f {
   let t1 = cos(ph1 * 6.2832) * (1.0 + 0.6 * r1); let t2 = cos(ph2 * 6.2832) * (1.0 + 0.6 * r2);
   sand *= 1.0 + (r1 * 0.035 * aa1 + r2 * 0.06 * aa2) * ripple + (grain - 0.5) * 0.10;
   c = mix(c, sand, sandCover);
+  // ---- the lie of the land from the air: the land varies in patches at every size from some metres to a kilometre
+  // across, a little darker or paler, redder or greyer (weathered, varnished, washed; sand fresher or older), so that
+  // from high up no stretch of it is one flat colour. (On the world's land beyond the window too, under its own
+  // broader farTone. Until build 1080 the window's ground varied only within 40 m or so, and from a few hundred metres
+  // up it and the land beyond read as one flat brown; the owner's pictures of build 1076.)
+  let mT = clamp((m1.a * 0.45 + nFar.r * 0.35 + nFar.a * 0.2 - 0.5) * 1.8 + 0.5, 0.0, 1.0);
+  let mH = smoothstep(0.30, 0.70, m1.g * 0.5 + nFar.g * 0.5);
+  c *= mix(vec3f(1.0), mix(vec3f(0.93, 0.98, 1.05), vec3f(1.07, 0.96, 0.87), mH) * (0.82 + 0.36 * mT), (1.0 - 0.5 * mudK) * (1.0 - 0.45 * sandCover) * (1.0 - 0.5 * clamp(S.z * 1.3, 0.0, 1.0)));
+  // (nor is the bare land dead level between the map's points: low swells and hollows from a few metres to some
+  // hundreds across, a few degrees of slope, for the sun to model from the air; rougher in some stretches than
+  // others. Seen from too far for them, the noise read for them is its own average and they go)
+  let bareR = (1.0 - 0.5 * rockAmt) * (1.0 - 0.4 * sandCover - 0.6 * smoothFace * sandCover) * (1.0 - mudK) * (1.0 - clamp(S.z * 1.3, 0.0, 1.0));
+  if (bareR > 0.01) {
+    let rough = 0.5 + 0.8 * smoothstep(0.3, 0.7, m1.b);
+    n = normalize(n + (vec3f(nFar.g - 0.5, 0.0, nFar.b - 0.5) * 0.30 + vec3f(m1.r - 0.5, 0.0, m1.g - 0.5) * 0.22 + vec3f(nMid.a - 0.5, 0.0, nMid.r - 0.5) * 0.14) * bareR * rough);
+  }
   // sand on the move: where the wind over open dry sand is strong enough to lift it, pale wisps of it skim the
   // ground the way the wind goes (two copies of the pattern take turns sliding, so it never has to jump back)
   let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
@@ -20766,7 +20874,7 @@ fn grassPatch(p : vec2f) -> vec3f {
   if (nearK > 0.0) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
     let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);           // (sand and snow are fine and even)
-    let rough = (1.0 - smoothG) * (1.0 - canopy);
+    let rough = (1.0 - smoothG) * (1.0 - canopy) * (1.0 - 0.7 * mudK);   // (the playa's own plates are its grain)
     let clod = (nF.r - 0.5) * mix(0.10, 0.24, rough) + smoothstep(0.72, 0.86, nF.b) * 0.12 * rough - smoothstep(0.70, 0.84, 1.0 - nF.b) * 0.06 * rough;
     c *= 1.0 + clod * nearK;
     n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
@@ -20836,15 +20944,21 @@ fn grassPatch(p : vec2f) -> vec3f {
   // light there is three quarters of the open sky's)
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.30 + 0.70 * n.y) * mix(vec3f(1.0), vec3f(0.40, 0.43, 0.50), gloom)
            * mix(mix(${FAIR_SKY}, 1.0, smoothstep(0.34, 1.0, layerShade)), 1.0, gloom);
-  let bounce = sunC * vec3f(0.80, 0.46, 0.24) * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
+  // (the light thrown back is the colour of the ground that throws it, taken as this ground's own: warm off sand and
+  // red earth, green off grass, near white off snow and salt; and as much of it as that ground is pale. Until build
+  // 1080 it was always the desert's orange, at a desert's strength.)
+  let alb = max(dot(c, vec3f(0.3333)), 0.03);
+  let bTint = mix(vec3f(0.80, 0.46, 0.24), c * (0.5 / alb) * clamp(alb / 0.40, 0.55, 1.8), 0.75);
+  let bounce = sunC * bTint * (0.05 + 0.13 * (1.0 - n.y)) * (0.4 + 0.6 * skyMap.y) * (1.0 - 0.8 * gloom);
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   let farS = farShade(farL4, dist);
-  var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x);
+  var col = c * (sunC * direct * farS.y + (skyL * skyShare + bounce) * open * farS.x * cav);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
   let glint = smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist));
-  col += sunC * lit * max(sandCover * (1.0 - wet), snow) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  // (and off the playa's smooth crust, salt most of all)
+  col += sunC * lit * max(max(sandCover * (1.0 - wet), snow), mudK * (0.35 + 0.65 * salt) * (1.0 - wet)) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
   col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
   // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
   var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
