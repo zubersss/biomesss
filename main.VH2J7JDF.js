@@ -21347,6 +21347,11 @@ var TREE_TALL = { kapok: 28, broadleaf: 14, fern: 5, banana: 4 };
 var SHADOW_SP = { palm: 0, pine: 1, thorn: 2, broadleaf: 3, kapok: 4, fern: 5, banana: 6 };
 var FAR_PX = { min: 1.4, lo: 5.5, hi: 8.5 };
 var FAR_ON = !(typeof location !== "undefined" && new URLSearchParams(location.search).get("treefar") === "0");
+var HOT_K2 = typeof location !== "undefined" && new URLSearchParams(location.search).get("hot") === "0" ? "0.0" : "1.0";
+var HOT_WGSL = (
+  /* wgsl */
+  `fn hotSpot(view : vec3f, sunDir : vec3f) -> f32 { let o = max(dot(view, sunDir), 0.0); let o2 = o * o; return 1.0 + (pow(o, 48.0) * 0.30 + o2 * o2 * o2 * 0.07) * ${HOT_K2}; }`
+);
 var TREE_COLOUR = (
   /* wgsl */
   `
@@ -21400,6 +21405,7 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
   c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0) * select(1.0, 1.0 - 0.6 * ax * alive, kind == 1));
   return c;
 }
+${HOT_WGSL}
 `
 );
 var PLANTS = (
@@ -21673,7 +21679,7 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }          // in the shade of the palms
   let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-  var col = c * (sunC * (nl + through) * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
+  var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
   // What the fragment stage draws on a tree near enough to see it (leafC): on a crown its leaves (a pine's needles, a
@@ -22144,8 +22150,9 @@ const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's 
   let dist = distance(F.cam.xyz, C);
   let hz0 = airBetween(vec3f(0.0), C, D, dist); let hz1 = airBetween(vec3f(1.0), C, D, dist) - hz0;
   let skyT = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * 0.55;
-  let trunkC = ct * (sunC * 0.55 * litT + skyT + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
-  o.cA = vec4f(cc, f32(sp)); o.sL = vec4f(sunC * litC, through);
+  let hot = hotSpot(D, sunDir);
+  let trunkC = ct * (sunC * 0.55 * litT * hot + skyT + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  o.cA = vec4f(cc, f32(sp)); o.sL = vec4f(sunC * litC * hot, through);
   o.fA = vec4f(hz0, select(Rw, 0.0, Rw < 0.02 * size)); o.fB = vec4f(hz1, ry);
   o.eD = vec4f(D, R.x); o.tr = vec4f(f2, t2); o.tw = vec4f(wt, R.z, pc, 0.0);
   o.tc = vec4f(hz0 + hz1 * trunkC, 0.0);
@@ -22264,6 +22271,7 @@ fn gHash(i : u32) -> vec4f {
   var h = i * 747796405u + 2891336453u; h = ((h >> ((h >> 28u) + 4u)) ^ h) * 277803737u; h = (h >> 22u) ^ h;
   return unpack4x8unorm(h);
 }
+${HOT_WGSL}
 @vertex fn vs(@builtin(vertex_index) vi : u32, @location(0) inst : vec4f) -> VOut {
   var o : VOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
   let base = inst.xy - F.world.xy;                       // in the window's metres
@@ -22335,8 +22343,8 @@ fn gHash(i : u32) -> vec4f {
   if (inside) { lit = 1.0 - smoothstep(0.0, 1.4, textureSampleLevel(tSh, sLin, base / F.map.x, 0.0).x - world.y); }
   let nl = max(dot(n, sunDir), 0.0) * 0.8 + 0.2;
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-  let col = leaf * (sunC * nl * lit + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
   let view = normalize(F.cam.xyz - world);
+  let col = leaf * (sunC * nl * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
   o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
   return o;
 }
