@@ -4440,3 +4440,7 @@ ground it blew over. particles.js now uses 0.38 too. A storm's gloom (0.18) is a
   met far cloud; the march runs on a quarter of the half-size pixels each frame. Not timed on a phone.
 - Seen on the rig: from the ground the heaps stand rounder, in billows; toward the sun they are darker grey with bright
   rims; from 300 m, 1 km and 2 km the heaps are no longer flat white cut-outs. The storm and sunset views are as before.
+
+## Chrome wants a return after a discard (2026-12-11)
+- Builds 1063 to 1071 did not start on the owner's phone (Chrome 158, Android): "shader "trees from afar": missing return at end of function". Chrome's shader compiler (Tint) does not count `discard;` as the end of a function, so a fragment shader that ends in `discard;` still needs a `return` after it. naga lets it pass, so the naga check alone does not catch this. Fixed in build 1072.
+- To check a shader the way Chrome does without a browser: Dawn for Node (npm `webgpu`, `create(['backend=null'])`) compiles WGSL with Tint and validates pipelines; createShaderModule + getCompilationInfo gives Chrome's messages. All 70 exported shaders of src/gpu passed this at build 1072.
