@@ -170,6 +170,7 @@ export class Engine {
     this.cloudNoise = await makeCloudNoise(device);
     this.sim.cloudEditTex = this.editTex;
     this.sim.cloudShapeTex = this.cloudNoise.shape;
+    this.sim.cloudAtlasTex = this.cloudNoise.heroAtlas;
     await this.sim.load(map, (f, text) => progress(0.05 + f * 0.5, text));
     progress(0.6, 'Preparing the picture');
 
@@ -333,10 +334,10 @@ export class Engine {
     // 5 repeating samplers, 6 the march's blue noise)
     // (the body and its sampler are read at the picture's corners too: how deep in cloud the eye is, see VOL_MARCH)
     this.cloudPackBaked = !!cn.baked;
-    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d')]);
+    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d'), L.tex(9, 'f', 'float', '3d')]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view]));
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view]));
     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
       renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),

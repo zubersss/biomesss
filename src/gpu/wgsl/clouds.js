@@ -431,6 +431,7 @@ ${SKY}
 @group(1) @binding(6) var tBlue : texture_2d<f32>;
 @group(1) @binding(7) var tShape : texture_3d<f32>;
 @group(1) @binding(8) var tLut : texture_3d<f32>;
+@group(1) @binding(9) var tLutAmb : texture_3d<f32>;
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 const WTILE = 32768.0;
@@ -491,26 +492,30 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let side = skyOpen * 0.5 * (*r).T * (1.0 + Ts);
   let powder = 1.0 - exp(-sigC * 260.0);
   let pw = mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
-  // Multi-scattering solar + sky lookup (1 3D texture fetch from the Colab Monte Carlo Mie LUT, replacing 5 exps and
-  // 3 phase orders per sample; ?cl_lut=0 runs the original analytic formula for A/B comparison).
-  var up : f32; var sunS : f32; var sunD : f32; var coolK = 0.0;
+  // Chromatic 64-bounce spectral Mie + Rayleigh multi-scattering lookup (2 cache-hot 3D LUT fetches: tLut direct RGB +
+  // silver-lining corona + powder, tLutAmb deep multi-scatter RGB + sky transmittance; ?cl_lut=0 runs original analytic).
+  var up : f32; var sunS3 : vec3f; var sunD3 : vec3f; var coolK = 0.0;
   if (${CLOUD_LUT} > 0.5) {
-    let lt = textureSampleLevel(tLut, sLin, vec3f(sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0)), (*r).lutV, sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0))), 0.0);
+    let uLut = sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0));
+    let wLut = sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0));
+    let ld = textureSampleLevel(tLut, sLin, vec3f(uLut, (*r).lutV, wLut), 0.0);
+    let la = textureSampleLevel(tLutAmb, sLin, vec3f(uLut, (*r).lutV, wLut), 0.0);
     let fairK = 1.0 - heavyK;
-    up = lt.b;
-    // Remap multi-bounce cool shift so sunlit crowns & silver rims stay pure warm white-gold while shaded flanks/bellies turn clean sky-blue
-    coolK = smoothstep(0.58, 0.94, lt.a);
-    // Calibrated 3D cumulus Monte Carlo Mie scattering: radiant warm sunlit crowns + glowing backlit silver linings
-    let rimGlow = 0.45 * smoothstep(0.55, 0.97, (*r).cosT) * fairK * (1.0 - smoothstep(0.6, 2.5, odS));
-    sunS = lt.r * (1.45 + rimGlow) * pw * ${knob('sun', 1)};
-    // Height- and optical-depth-calibrated multi-scatter: bright crowns, sculptural midtones, clean shaded bellies, dark storms
-    let msScale = (0.14 + 0.34 * up) * exp(-odS * 0.20);
-    sunD = (lt.g * msScale + 0.22 * max(side - up, 0.0) * (1.0 - 0.55 * coolK) * fairK) * pw;
+    up = la.a;
+    // Measure baked spectral cool-shift (blue-to-red ratio in deep multi-scatter) to harmonize ambient sky tint
+    coolK = clamp((la.b - la.r) / max(la.g, 0.04) * 2.4, 0.0, 1.0);
+    let rimGlow = 0.25 * smoothstep(0.60, 0.97, (*r).cosT) * fairK * (1.0 - smoothstep(0.6, 2.5, odS));
+    let pwLut = mix(1.0, 0.55 + 0.45 * ld.a, (*r).powderK * 0.55);
+    let sunSBase = min(ld.rgb, vec3f(2.2)) * 1.72 + max(ld.rgb - vec3f(2.2), vec3f(0.0)) * 0.95;
+    sunS3 = sunSBase * (1.0 + rimGlow) * pw * pwLut * ${knob('sun', 1)};
+    let sideFill = vec3f(0.16, 0.19, 0.24) * max(side - up, 0.0) * fairK;
+    sunD3 = (la.rgb * 1.55 + sideFill) * pw;
   } else {
     up = exp(-${knob('up', 1.6)} * odK);
     let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
-    sunS = (e2 * e2 * (*r).ph.x + 0.4 * e2 * (*r).ph.y) * pw * ${knob('sun', 1)};
-    sunD = (0.16 * e4 * (*r).ph.z + 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, side)) + ${knob('down', 0.4)} * max(up, ${knob('downmin', 0.15)}) * exp(-odS * 0.1)) * pw;
+    let sunS = (e2 * e2 * (*r).ph.x + 0.4 * e2 * (*r).ph.y) * pw * ${knob('sun', 1)};
+    let sunD = (0.16 * e4 * (*r).ph.z + 0.3 * exp(-odS * 0.22) * (0.3 + 0.7 * max(up, side)) + ${knob('down', 0.4)} * max(up, ${knob('downmin', 0.15)}) * exp(-odS * 0.1)) * pw;
+    sunS3 = vec3f(sunS); sunD3 = vec3f(sunD);
   }
   // the sky's light: blue-white at the tops, a dark grey under a deep body
   // (a deep body's underside darker: the flat grey base that shows a cloud floats)
@@ -561,10 +566,9 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
-  // (clean atmospheric sky-blue tint in multi-scattered fair-weather shadows, keeping sunlit rims luminous warm white)
-  let coolTint = mix(vec3f(1.0), select(vec3f(0.90, 0.95, 1.07), vec3f(0.76, 0.87, 1.14), ${CLOUD_LUT} > 0.5), coolK * select(0.55, 0.72, ${CLOUD_LUT} > 0.5) * (1.0 - heavyK));
-  let ambCool = mix(vec3f(1.0), vec3f(0.86, 0.94, 1.10), select(0.0, coolK * 0.50 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
-  let Ldir = (sunL * sunS + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD * coolTint) * sunT * kM * kG;
+  // (harmonize ambient sky light with the spectral multi-scattering cool shift in shaded fair-weather hollows)
+  let ambCool = mix(vec3f(1.0), vec3f(0.88, 0.95, 1.09), select(0.0, coolK * 0.45 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
+  let Ldir = (sunL * sunS3 + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD3) * sunT * kM * kG;
   let Lamb = ambH * ambCool * kM * kG;
   var Lc = Ldir + Lamb;
   // lightning lights the cloud from inside: each bolt a column of light from where it struck up into the cloud

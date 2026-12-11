@@ -246,11 +246,13 @@ ${VOL_COMMON}
 @group(1) @binding(5) var tGrav : texture_2d<f32>;
 @group(1) @binding(6) var tEdit : texture_2d<f32>;
 @group(1) @binding(7) var tShape : texture_3d<f32>;
-@group(1) @binding(8) var sLin : sampler;
-@group(1) @binding(9) var sRep : sampler;
-@group(1) @binding(10) var oV : texture_storage_3d<rgba8unorm, write>;
-@group(1) @binding(11) var<storage, read_write> CP : CloudP;
-const SP = 21504.0;
+@group(1) @binding(8) var tAtlas : texture_3d<f32>;
+@group(1) @binding(9) var sLin : sampler;
+@group(1) @binding(10) var sRep : sampler;
+@group(1) @binding(11) var oV : texture_storage_3d<rgba8unorm, write>;
+@group(1) @binding(12) var<storage, read_write> CP : CloudP;
+@group(1) @binding(13) var<storage, read_write> seeds : array<vec4f>;
+const SG_B = ${SEED_GRID}; const SC_B = ${SEED_CELL}.0; const SP = ${SEED_PERIOD}.0;
 fn ldV(p : vec3i) -> vec4f { if (p.z >= i32(VOL_L)) { return vec4f(0.0); } return textureLoad(tV, p, 0); }
 // The clouds feel a power's wind, whirl and bent time over the power's own circle, as the clouds' bodies do (REACH in
 // gpu/cloudbodies.js): a driven wind over 1.2 times its area (all of it within 0.4 of that), a whirl strong enough
@@ -363,10 +365,14 @@ fn lumpAt(q : vec3f) -> vec2f {
     nearCb = max(nearCb, 1.0 - smoothstep(Rs, Rs + 600.0, length(p - st.xy)));
   }
   let base = CP.b.y + m.y; let top = base + max(m.z, 220.0 * step(0.01, ed.y)) * (1.0 + clamp(${LUMP_TOP} * (lump.x - lump.y) * (1.0 - 0.6 * m.w), -0.3, 0.22)) + 620.0 * ed.y * (1.0 - ${CB.deck} * nearCb);
-  // Real 3D volumetric cumulus billow sculpting & fluid curl from the Colab 128^3 smooth shape volume:
-  // flat condensation base (hn < 0.16) with billowing rounded cumulus shoulders, overhanging turrets, and clefts
-  // sculpted directly inside CV so the volume's own sun/sky propagation casts genuine 3D volumetric self-shadows!
+  // Real 3D volumetric cumulus sculpting:
+  //   1) When Colab v3 8-archetype Moist-Air Hero Cloud Atlas (tAtlas: 256x64x128) is loaded, stamp each seed's
+  //      real 3D fluid-simulated cloud shape directly into CV, dynamically morphing archetype (Humilis -> Mediocris
+  //      -> Towering Congestus -> Stratocumulus Wisp -> Supercell Anvil) from live physics & aligning shear downwind!
+  //   2) Sculpt upper shoulders & wind-driven edges with the 128^3 smooth cumulus billow volume (tShape) so every
+  //      cloud is unique and blends seamlessly into the far sky beyond 2.1 km.
   let hasShape = f32(textureDimensions(tShape).x) > 2.0;
+  let hasAtlas = textureDimensions(tAtlas).x >= 128u;
   let hn = clamp((y - base) / max(top - base, 40.0), 0.0, 1.0);
   var shS = vec4f(0.5);
   if (hasShape && offMid < 2750.0 && y > base - 30.0 && y < top + 90.0) {
@@ -378,7 +384,64 @@ fn lumpAt(q : vec3f) -> vec2f {
   let shBillow = (shS.r - 0.45) * 2.0;
   // (a firm base and a rounded billowing top: small heaps keep solid cores while upper flanks billow in 3D)
   let tRaw = max(m.x, 0.95 * ed.y) * smoothstep(base - 8.0, base + 14.0, y) * (1.0 - smoothstep(top - 34.0, top + 10.0, y));
-  var t = max(tRaw + sW * (shBillow * 0.32 * smoothstep(0.08, 0.36, tRaw) - max(-shBillow, 0.0) * 0.20 * smoothstep(0.15, 0.65, tRaw)), 0.0) * (1.0 - ed.x);
+  var heroCore = 0.5;
+  var tBase = tRaw;
+  if (hasAtlas && offMid < 2700.0 && y > CP.cutK[0].z - 20.0 && y < CP.cutK[0].w + 60.0 && (m.x > 0.004 || fract(CP.cutK[1].w) > 0.25)) {
+    let aRaw = p + CP.a.zw;
+    let aWrap = aRaw - SP * floor(aRaw / SP);
+    let cG = vec2i(floor(aWrap / SC_B));
+    let nB = i32(CP.cutK[1].w);
+    let windLen = length(CP.c.yz);
+    let windAng = select(0.0, atan2(CP.c.z, CP.c.y), windLen > 0.2);
+    var heroT = 0.0;
+    var hCoreAcc = 0.0;
+    for (var n = 0; n < 9 + nB; n++) {
+      var q = SG_B * SG_B + n - 9;
+      if (n < 9) { q = ((cG.y + n / 3 - 1 + SG_B) % SG_B) * SG_B + ((cG.x + n % 3 - 1 + SG_B) % SG_B); }
+      let s0 = seeds[q * 2]; let s1 = seeds[q * 2 + 1];      // x, z, r, h | s, base, flat, lump
+      if (s1.x <= 0.005 || s0.z < 10.0 || s0.w < 12.0) { continue; }
+      let baseS = CP.b.y + s1.y;
+      let hS = max(s0.w, 30.0);
+      if (y < baseS - 18.0 || y > baseS + hS * 1.15) { continue; }
+      let d2 = vec2f(wrapC(aWrap.x - s0.x, SP), wrapC(aWrap.y - s0.y, SP));
+      let rEff = max(s0.z, 20.0);
+      let r2 = dot(d2, d2) / (rEff * rEff);
+      if (r2 >= 1.15) { continue; }
+      let altBit = select(0u, 1u, fract(s1.w * 7.31) > 0.5);
+      let aspect = hS / rEff;
+      if (s1.z > 0.55 && s1.x <= 1.25) { continue; }                                    // Keep flat decks lush via tRaw + tShape
+      var arch : u32 = altBit;                                                          // 0,1: Cumulus Humilis (measured y=[0.14..0.55])
+      var v0 = 0.13; var v1 = 0.56;
+      if (s1.x > 1.25 || hS > 420.0) { arch = 7u; v0 = 0.10; v1 = 0.82; }               // 7: Supercell Anvil (measured y=[0.11..0.81])
+      else if (aspect > 1.15 || hS > 210.0) { arch = 4u + altBit; v0 = 0.12; v1 = 0.86; } // 4,5: Cumulus Congestus (y=[0.13..0.86])
+      else if (hS > 125.0) { arch = 2u + altBit; v0 = 0.12; v1 = 0.74; }                // 2,3: Cumulus Mediocris (y=[0.13..0.73])
+      // Align storm anvils downwind; rotate fair cumulus freely for endless natural variety
+      let ang = select(s1.w * 6.283185, windAng + (s1.w - 0.5) * 0.45, arch == 7u);
+      let ca = cos(ang); let sa = sin(ang);
+      let qLoc = d2 / (rEff * 0.96);
+      let flipX = select(1.0, -1.0, arch != 7u && fract(s1.w * 13.73) > 0.5);
+      let rx = (qLoc.x * ca + qLoc.y * sa) * flipX;
+      let rz = -qLoc.x * sa + qLoc.y * ca;
+      if (max(abs(rx), abs(rz)) >= 0.96) { continue; }
+      let hnS = (y - baseS) / hS;
+      let uA = (f32(arch & 3u) + clamp(rx * 0.5 + 0.5, 0.025, 0.975)) * 0.25;
+      let vA = clamp(mix(v0, v1, hnS), 0.015, 0.985);
+      let wA = (f32(arch >> 2u) + clamp(rz * 0.5 + 0.5, 0.025, 0.975)) * 0.50;
+      let hv = textureSampleLevel(tAtlas, sLin, vec3f(uA, vA, wA), 0.0);
+      let vCap = smoothstep(-0.08, 0.06, hnS) * (1.0 - smoothstep(0.94, 1.12, hnS));
+      let hd = smoothstep(0.04, 0.58, hv.r) * 1.18 * s1.x * vCap;
+      if (hd > heroT) { heroT = hd; hCoreAcc = hv.a; }
+    }
+    let heroFade = 1.0 - smoothstep(2050.0, 2700.0, offMid);
+    // Grounded flat condensation base (tRaw) + real 3D moist-air convective crowns, overhanging billows & downwind anvils (heroT)!
+    let crownK = smoothstep(0.24, 0.65, hn) * (1.0 - 0.75 * m.w);
+    let heroMerged = max(tRaw * mix(1.0, 0.70, crownK), heroT);
+    tBase = mix(tRaw, heroMerged, heroFade);
+    heroCore = mix(0.5, max(hCoreAcc, 0.35 * smoothstep(0.2, 0.8, tRaw)), heroFade);
+  }
+  // Macro 3D billowing from 256^3->128^3 tShape so every cloud crown & flank is plush, sculpted, and seamless into far sky
+  let billowScale = select(1.0, 0.78, hasAtlas);
+  var t = max(tBase + sW * billowScale * (shBillow * 0.32 * smoothstep(0.08, 0.36, tBase) - max(-shBillow, 0.0) * 0.20 * smoothstep(0.15, 0.65, tBase)), 0.0) * (1.0 - ed.x);
   // what the air box holds: steam and cloud the land and the powers make, and smoke
   let bs = 2.0 * size;
   let c = textureSampleLevel(tC, sLin, vec3f((p.x + 0.5 * size) / bs, (p.y + 0.5 * size) / bs, y / 1920.0), 0.0);
@@ -417,9 +480,10 @@ fn lumpAt(q : vec3f) -> vec2f {
   // sampled afresh every round, which smeared it into a soft lens)
   let hb = max(CP.b.y - (CP.b.x + CP.cutK[1].z), 30.0);
   let aloft = smoothstep(0.35 * hb, 1.2 * hb, hag);
-  // (aloft: the drifting frame's own motion + altitude wind shear so cumulus crowns lean and gently billow with the wind)
+  // (aloft: the drifting frame's own motion + altitude wind shear so wispy outer mantles shear & billow while dense cores stay grounded)
   var horiz = mix(wnd.xy * inMap + U.wind.xy * (1.0 - inMap), CP.c.yz, aloft);
-  let shearH = smoothstep(0.16, 0.95, hn) * (1.0 - 0.6 * m.w);
+  let mantleK = 1.15 - 0.55 * heroCore;
+  let shearH = smoothstep(0.16, 0.95, hn) * (1.0 - 0.6 * m.w) * mantleK;
   let curlV = vec2f(-shG.z, shG.x) * 3.0 * shearH * select(0.0, 1.0, hasShape);
   horiz += CP.c.yz * (0.16 * shearH * aloft) + curlV * aloft;
   let low = 1.0 - smoothstep(300.0, 1400.0, hag);
