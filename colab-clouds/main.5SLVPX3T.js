@@ -11924,7 +11924,10 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
   let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z)) * (1.0 - smoothstep(3.0, 10.0, F.lod.w));
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
-  let A2 = mix(A, smoothstep(0.0, 0.72, A), k);
+  // Dense cloud cores (>= 55% opaque) seal fully to 100% opaque even while flying/turning so houses, trees & roads
+  // below never ghost through solid clouds, while soft outer rims (< 50%) stay smooth and anti-aliased.
+  let solidCore = smoothstep(0.50, 0.84, A);
+  let A2 = max(mix(A, smoothstep(0.0, 0.72, A), k), solidCore);
   return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
 }
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
@@ -11945,7 +11948,10 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
   let c = cloudCrisp(c0, d0, d);
-  let f = clamp((dist - d0) / max(2.0 * (d1 - d0), 30.0), 0.0, 1.0);
+  // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
+  // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
+  let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);
+  let f = clamp((dist - d0) / span, 0.0, 1.0);
   return vec4f(c.rgb * f, (1.0 - c.a) * f);
 }
 fn cloudsOver(col : vec3f, world : vec3f, dist : f32) -> vec3f {
@@ -16513,7 +16519,8 @@ fn highLayers(r : ptr<function, Ray>) {
   let dA = (*r).T * a;
   (*r).C += dA * mix(L, (*r).air, amt);
   if ((*r).d0 < 0.0) { (*r).d0 = t; }
-  (*r).dsum += t * dA; (*r).wsum += dA;
+  // Do not let 7 km high cirrus pull a thick low cloud's mean depth (dsum) kilometres away from the low cloud!
+  if ((*r).wsum < 0.30) { (*r).dsum += t * dA; (*r).wsum += dA; }
   (*r).T *= 1.0 - a;
 }
 
@@ -16981,8 +16988,11 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   skinAcc += skinOn * wC * Lc;
   let wR = relOn * wC;
   relDir += wR * Ldir; relAmb += wR * Lamb; relT += wR * t; relW += wR;
-  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.03) { (*r).d0 = t; }
-  (*r).dsum += t * dA; (*r).wsum += dA;
+  if ((*r).d0 < 0.0 && 1.0 - (*r).T * Ts > 0.05) { (*r).d0 = t; }
+  // Stop distant far-sky wisps from stretching a solid near cloud's occlusion depth once >65% opaque
+  if ((*r).wsum < 0.65 || (*r).d0 < 0.0 || t < (*r).d0 + 400.0) {
+    (*r).dsum += t * dA; (*r).wsum += dA;
+  }
   (*r).T *= Ts;
 }
 // (thinned round the eye: inside a cloud one sees some hundreds of metres of it, lit and shaded, not a grey screen;
@@ -22994,7 +23004,10 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
   var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
-  o.color = airBetween(col, world, view, distance(F.cam.xyz, world));
+  let distW = distance(F.cam.xyz, world);
+  o.color = airBetween(col, world, view, distW);
+  // Fade fragment bark/leaf contrast to 0 behind clouds so dark foliage/bark patterns never ghost onto white clouds!
+  let cloudVis = 1.0 - cloudsBetween(world, distW).a;
   // What the fragment stage draws on a tree near enough to see it (leafC): on a crown its leaves (a pine's needles, a
   // palm's and a banana's fronds, a thorn tree's tiny leaves, the jungle's broad ones), on a trunk its bark. w: the
   // tree's kind (0 palm, 1 pine, 2 thorn tree, 3 canopy tree, 4 emergent, 5 tree fern, 6 banana) x 2, plus how much
@@ -23005,30 +23018,30 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   if (part <= 1) { spc = 0; } else if (pine) { spc = 1; } else if (part == 6 || part == 7) { spc = 2; } else if (jt) { spc = 3 + (part - 10) / 2; }
   var lf = vec4f(0.0);
   if (spc >= 0 && kind == 1) {
-    var q = p0 * size; var sh = (1.0 - smoothstep(35.0, 140.0, toCam)) * alive;
+    var q = p0 * size; var sh = (1.0 - smoothstep(35.0, 140.0, toCam)) * alive * cloudVis;
     if (spc == 0 || spc == 6) {
       // (a frond: how far along it, from the wind's weight that grows along it; which side of its rib, from the normal
       // its folded halves are given, against the way it points from where the fronds spring)
       let cc = select(vec3f(0.03, 2.35, 0.0), CROWN, spc == 0);
       let az = atan2(p0.z - cc.z + 1e-4, p0.x - cc.x + 1e-4); let sd = vec3f(-sin(az), 0.0, cos(az));
       q = vec3f(select((a.x - 0.2) / 0.8, (a.x - 0.3) / 0.7, spc == 0), clamp(dot(n0, sd) * select(3.3, 2.0, spc == 0), -1.0, 1.0), size);
-      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive * select(1.0, 0.0, spc == 0 && tone >= 0.06 && tone < 0.1);    // (no leaflets on the dates)
+      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive * cloudVis * select(1.0, 0.0, spc == 0 && tone >= 0.06 && tone < 0.1);    // (no leaflets on the dates)
     }
     lf = vec4f(q, f32(spc) * 2.0 + sh * 0.98);
   } else if (spc >= 0 && kind == 0) {
-    lf = vec4f(n0.x, n0.z, p0.y * size, -(f32(spc) * 2.0 + 0.01 + (1.0 - smoothstep(18.0, 55.0, toCam)) * 0.98));
+    lf = vec4f(n0.x, n0.z, p0.y * size, -(f32(spc) * 2.0 + 0.01 + (1.0 - smoothstep(18.0, 55.0, toCam)) * cloudVis * 0.98));
   } else if (part == 3 || part == 8) {
     // (a blade of grass or a reed's (8), an aloe's leaf (9): along it 0..1, from the wind's weight that grows along it;
     // across it, from its edges' normals, tilted out across it, against the way it points from the plant's middle (kept
     // in its tone); a number of the plant's own; a reed's seed head, its normal straight up, has no pattern)
     let az = fract(a.y) / 0.99 * 6.2832; let sd = vec3f(-sin(az), 0.0, cos(az));
     let near = select(vec2f(5.0, 16.0), vec2f(7.0, 24.0), part == 8);
-    let sh = (1.0 - smoothstep(near.x, near.y, toCam)) * alive * step(n0.y, 0.99);
+    let sh = (1.0 - smoothstep(near.x, near.y, toCam)) * alive * cloudVis * step(n0.y, 0.99);
     lf = vec4f(select(a.x, a.x / 0.4, part == 8), dot(n0, sd) / ${EDGE.toFixed(2)}, fract(own * 13.1) * 9.0 + 0.1 * size, select(16.0, 18.0, part == 8) + sh * 0.98);
   } else if (part == 2 || part == 9) {
     // (a scrub's twigs (7), a juniper's sprays (10): where on the plant, in its own metres, as on a crown; a scrub's
     // leaves only out along its twigs, not on the woody stems)
-    let sh = (1.0 - smoothstep(9.0, 32.0, toCam)) * alive * select(smoothstep(0.1, 0.45, a.x), 1.0, part == 9);
+    let sh = (1.0 - smoothstep(9.0, 32.0, toCam)) * alive * cloudVis * select(smoothstep(0.1, 0.45, a.x), 1.0, part == 9);
     lf = vec4f(p0 * size, select(14.0, 20.0, part == 9) + sh * 0.98);
   }
   o.leaf = lf;
@@ -23352,7 +23365,8 @@ const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${T
   let Sh = textureSampleLevel(tSh, sLin, mid / F.map.x, 0.0);
   let g = Sh.x - Sh.y;
   let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
-  let dark = 0.52 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(vec3f(mid.x, g, mid.y)) * (1.0 - leafy);
+  let midPos = vec3f(mid.x, g, mid.y);
+  let dark = 0.52 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
   var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
@@ -29571,7 +29585,9 @@ struct BOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     xz += sv * t;
   }
   let gy = fieldBilinear(tH, xz).x;
-  o.pos = toClip(vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y));
+  let sw = vec3f(xz.x, gy + select(0.04, 0.06, thrown), xz.y);
+  dark *= 1.0 - cloudsBetween(sw, distance(F.cam.xyz, sw)).a;
+  o.pos = toClip(sw);
   o.pos.z *= 1.004;            // (a little toward the eye, so the land's own triangles do not cut it)
   o.uv = uv; o.k = vec4f(dark, s1.w, select(0.0, 1.0, thrown), 0.0); o.t = t;
   return o;
