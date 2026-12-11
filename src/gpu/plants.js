@@ -65,7 +65,7 @@ const frondHalf = (fr, u) => fr.half * (0.08 + 0.92 * smooth01(0.04, 0.24, u)) *
 // fronds' bases still clasp it)
 const palmAt = t => [CROWN[0] * t * t, CROWN[1] * t, 0];
 const palmR = t => 0.27 - 0.05 * t + 0.20 * Math.pow(Math.max(0, 1 - t * 7), 2) + 0.06 * smooth01(0.84, 1.0, t);
-// (Far: the same crown with fewer fronds, each a flat ribbon of a few segments, on a four-sided trunk, no roots or dates.)
+// (Far: the same crown with fewer fronds, each of a few segments, on a four-sided trunk, no roots or dates.)
 function palm(far = false) {
   const m = meshBuilder();
   const ts = far ? [0, 0.5, 1.02] : [0, 0.03, 0.08, 0.17, 0.32, 0.5, 0.68, 0.84, 0.94, 1.03];
@@ -93,22 +93,23 @@ function palm(far = false) {
   // (tone: under 0.06 a dead frond, straw; 0.06..0.1 dates; above, a green frond's own shade: see treeAlbedo)
   const list = far ? PALM_FAR : PALM_FRONDS.map((_, i) => i);
   for (const fi of list) {
-    const fr = PALM_FRONDS[fi], segs = far ? (fr.dead ? 2 : 4) : (fr.dead ? 3 : 6);
+    const fr = PALM_FRONDS[fi], segs = far ? (fr.dead ? 2 : 3) : (fr.dead ? 3 : 6);
     const ca = Math.cos(fr.az), sa = Math.sin(fr.az), sx = -sa, sz = ca;
     const tone = fr.dead ? 0.02 + 0.03 * ((fi * 0.37) % 1) : 0.12 + 0.87 * ((fi * 0.61 + 0.2) % 1);
-    const pts = frondPath(fr, segs), first = m.v.length / 8, per = far ? 2 : 3;
+    // (far too, each frond folded down along its rib: until build 1076 a far frond was a flat ribbon, gone to a thread
+    // seen edge on, and a palm from 90 m out read as a few sticks)
+    const pts = frondPath(fr, segs), first = m.v.length / 8, per = 3;
     pts.forEach(([px, py, pz, pitch], s) => {
-      const u = s / segs, half = frondHalf(fr, u) * (s & 1 && !far ? 0.9 : 1.0), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const u = s / segs, half = frondHalf(fr, u) * (far ? FAR_FROND_W : s & 1 ? 0.9 : 1.0), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const ux = -sp * ca, uy = cp, uz = -sp * sa;          // the rib's up here
-      const fold = half * (fr.dead ? 0.7 : far ? 0.25 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
+      const fold = half * (fr.dead ? 0.7 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
       m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part);
-      if (!far) m.vert(px, py, pz, ux, uy, uz, w, part);
+      m.vert(px, py, pz, ux, uy, uz, w, part);
       m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part);
     });
     for (let s = 0; s < segs; s++) {
       const a = first + s * per;
-      if (far) m.quad(a, a + 2, a + 3, a + 1);
-      else { m.quad(a, a + 3, a + 4, a + 1); m.quad(a + 1, a + 4, a + 5, a + 2); }
+      m.quad(a, a + 3, a + 4, a + 1); m.quad(a + 1, a + 4, a + 5, a + 2);
     }
   }
   // dates: a few bunches hanging under the crown on their stalks, amber-brown (near only)
@@ -122,6 +123,7 @@ function palm(far = false) {
   return m;
 }
 // (the fronds a palm keeps far off: every other green one, oldest and youngest alike, and three of the dead)
+const FAR_FROND_W = 1.2;            // (far, its fewer fronds each a little wider, so the crown is as full: the card's too)
 const PALM_FAR = [...PALM_FRONDS.keys()].filter(i => PALM_FRONDS[i].dead ? (i - PALM_GREEN) % 2 === 0 : i % 3 !== 1);
 
 function scrub() {
@@ -1269,7 +1271,7 @@ const PALM_CARD = (() => {
     const fr = PALM_FRONDS[fi], pts = [];
     frondPath(fr, CARD_SEGS).forEach(([x, y, z], s) => {
       const p = [x - CROWN[0], y - CROWN[1], z - CROWN[2]];
-      pts.push([...p, frondHalf(fr, s / CARD_SEGS) * (fr.dead ? -1 : 1)]);
+      pts.push([...p, frondHalf(fr, s / CARD_SEGS) * FAR_FROND_W * (fr.dead ? -1 : 1)]);
       for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
     });
     // (a ball round it all, so that a point of the card far from it skips it at the cost of one test)

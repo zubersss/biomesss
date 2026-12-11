@@ -265,10 +265,17 @@ function homePlants(S, q, x0, z0, o, t) {
 function homeMore(S, q, o, t) {
   const rf = S.rf, b = q * 7, patch = rf[b + 3], dWadi = t[0], sWadi = t[1], hw = t[2], od = t[4], h = o[0], rock = o[2];
   let palms = 0, grass = 0, reed = 0, lush = 0, water = 0, wet = 0;
-  if (od < 280) {
-    lush = SM(270, 120, od) * SM(48, 64, od);
+  if (od < 520) {
+    // (the grove's edge wanders in and out in broad lobes, so that from up high it isn't a ring drawn with compasses;
+    // past it, palms stand in ever thinner clumps out over the sand, each on its own scrap of green)
+    const odE = od - S.rs[q * 12 + 10] * 320;
+    lush = SM(270, 120, odE) * SM(48, 64, od);
     grass = lush * (0.55 + 0.45 * SM(-0.3, 0.3, patch));
-    palms = SM(52, 68, od) * SM(250, 120, od) * SM(-0.22, 0.14, rf[b + 5] + 0.08);
+    palms = SM(52, 68, od) * SM(250, 120, odE) * SM(-0.22, 0.14, rf[b + 5] + 0.08);
+    const clump = SM(0.02, 0.17, S.rs[q * 12 + 11]) * SM(450, 240, odE) * SM(150, 240, odE) * 0.6;
+    palms = Math.max(palms, clump * SM(-0.1, 0.25, rf[b + 5] + 0.05));
+    lush = Math.max(lush, clump * 0.7 * SM(-0.1, 0.3, patch));
+    grass = Math.max(grass, clump * 0.35);
     reed = SM(104, 86, od) * SM(56, 70, od) * (0.5 + 0.5 * SM(-0.3, 0.2, patch));
     // ---- water: the oasis pool, filled to the level its spring holds
     if (od < 110 && h < POOL) water = POOL - h;
