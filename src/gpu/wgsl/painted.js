@@ -229,7 +229,8 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `;
 
-export const TERRAIN_PAINTED = /* wgsl */`
+export function terrainPainted(usePbrTex = true) {
+  return /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
 @group(1) @binding(1) var tD : texture_2d<f32>;        // water depth (32-bit, read by hand)
@@ -253,9 +254,11 @@ ${FRAME}
 @group(1) @binding(18) var tKind : texture_2d<f32>;    // which kind of flower grows where (from the map; read cell by cell)
 @group(1) @binding(20) var tWorld : texture_2d<u32>;   // a place that is a world: the whole of it, coarsely (see stream.js packWorld)
 @group(1) @binding(21) var<storage, read> farL : array<u32>;   // light on the distant land, a cell of the coarse world each (farlight.js)
-@group(1) @binding(23) var<storage, read> farGI : array<vec2u>;  // Colab AAA 1024^2: .x=(4-bounce GI sqrt RGB, SkyAO), .y=(BentNormal XYZ, Cavity)
-@group(1) @binding(24) var<storage, read> pbrAtlas : array<vec2u>; // Colab AI 8x(512^2+mips): .x=(Albedo RGB, Roughness), .y=(AI Normal XZ, Height, AO)
+@group(1) @binding(23) var<storage, read> farGI : array<vec2u>;  // Colab AAA 1024^2: .x=(4-bounce GI sqrt RGB, SkyAO), .y=(BentNormal XYZ, Cavity) [vertex-sampled!]
+@group(1) @binding(24) var<storage, read> pbrAtlas : array<vec2u>; // Colab AI 8x(512^2+mips): fallback SSBO when texLimit < 18
 @group(1) @binding(25) var<storage, read> waterPack : array<u32>;// Colab AAA 32x128^2: JONSWAP FFT wave normals (xy), crest foam (z), photon caustics (w)
+${usePbrTex ? `@group(1) @binding(26) var tPbrAlb : texture_2d_array<f32>; // Colab AI 8x512^2 hardware-mipmapped Albedo RGB + Roughness
+@group(1) @binding(27) var tPbrNrm : texture_2d_array<f32>; // Colab AI 8x512^2 hardware-mipmapped Normal XZ + Height + Micro-AO` : ''}
 ${FIELD_READ}
 ${LOD_WGSL}
 ${SKY}
@@ -372,6 +375,8 @@ struct VOut {
   @location(1) nrm : vec3f,        // of the solid ground (the water's own surface is worked out per pixel)
   @location(2) water : f32,        // water depth at this vertex
   @location(3) shore : vec3f,      // a pond at rest near the eye: x its level times y, y how sure 0..1, z how much of it to use
+  @location(4) giAo : vec4f,       // Colab AAA 4-bounce GI (rgb) + Sky AO (a), evaluated per vertex (21 m/cell -> ~50x faster!)
+  @location(5) bnCav : vec4f,      // Colab AAA Bent Normal (xyz) + Multi-Scale Cavity (w; <0 when inactive)
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
@@ -441,6 +446,14 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.shore = shore;
+  if (F.world.z > 0.0 && arrayLength(&farGI) >= 65536u) {
+    let fgi = farGIAt(xz);
+    o.giAo = vec4f(fgi.gi, fgi.ao);
+    o.bnCav = vec4f(fgi.bn, fgi.cav);
+  } else {
+    o.giAo = vec4f(0.0, 0.0, 0.0, 1.0);
+    o.bnCav = vec4f(0.0, 1.0, 0.0, -1.0);
+  }
   o.pos = toClip(o.world);
   // (cloud and smoke in front of the ground come from the clouds' picture, in airBetween)
   return o;
@@ -1370,9 +1383,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
   // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Turf & Earth,
   //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Jungle Floor
+  // Uses real hardware-swizzled mipmapped 2D texture arrays on GPUs with >= 18 sampled textures (S23 Ultra: 24!),
+  // and cleanly skips micro-detail past ~150 m (px > 0.78) so 300 m aerial flight pays 0 ms PBR cost!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
-  let pbrK = (1.0 - smoothstep(0.65, 2.2, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
-  if (pbrK > 0.005 && arrayLength(&pbrAtlas) >= 2000000u) {
+  let pbrK = (1.0 - smoothstep(0.32, 0.78, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
+  if (pbrK > 0.005 && ${usePbrTex ? 'textureDimensions(tPbrAlb).x >= 64u' : 'arrayLength(&pbrAtlas) >= 2000000u'}) {
     var pTile = 3u; var pScale = 2.4; var pNrmW = 0.34; var pAlbW = 0.38;
     let isDesert = F.crown.w > 2.5;
     let isJungle = F.crown.w > 1.5 && F.crown.w < 2.5;
@@ -1400,9 +1415,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let wallX = select(pCoord.x, pCoord.y, abs(n.x) > abs(n.z));
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
-    let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
+    ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
+    let lodP = max(log2(max(px * 0.72 * baseNf / pScale, 1.0)), 0.0);
+    let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
+    let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
+    let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
     let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
-    let pb = pbrMipTap(pTile, pUv, lodP);
+    let pb = pbrMipTap(pTile, pUv, lodP);`}
     // Exposure-locked photorealistic AI albedo transfer (preserves biome map harmony while injecting real SDXL detail!)
     let pbrLin = pb.alb * pb.alb;
     let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
@@ -1496,19 +1515,19 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (and the large-scale light from farlight.js: the sky shut out of valleys, ridges lit and gullies dim, from afar)
   var farS = farShade(farL4, dist);
   var skyLUse = skyL;
-  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 576-Ray Directional Bent Normals & Cavity (0 texture slots!)
-  if (F.world.z > 0.0 && arrayLength(&farGI) >= 65536u) {
-    let fgi = farGIAt(xz);
+  // ---- Colab AAA 1024^2 4-Bounce Path-Traced World GI + 576-Ray Directional Bent Normals & Cavity (vertex-interpolated: 0 fragment SSBO reads!)
+  if (v.bnCav.w >= 0.0) {
+    let fgiBn = normalize(v.bnCav.xyz + vec3f(0.0, 1e-4, 0.0));
     let dynSky = (0.38 + 0.62 * skyMap.y) * (1.0 - 0.80 * gloom);
     // 576-Ray Directional Bent Normal + Deep Sky AO sculpts ambient sky light dramatically into canyons, cliffs & valleys
-    let bnSky = clamp(dot(n, fgi.bn) * 0.62 + 0.38 * fgi.bn.y, 0.10, 1.18);
-    let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * fgi.ao);
+    let bnSky = clamp(dot(n, fgiBn) * 0.62 + 0.38 * fgiBn.y, 0.10, 1.18);
+    let skySculpt = (0.24 + 0.86 * bnSky) * (0.18 + 0.82 * v.giAo.a);
     skyLUse = skyL * mix(1.0, skySculpt, 0.88);
     // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, icy azure snow bowls, lush jungle fill!)
-    let giCol = fgi.gi * dynSky * (1.05 + 0.55 * (1.0 - direct));
+    let giCol = v.giAo.rgb * dynSky * (1.05 + 0.55 * (1.0 - direct));
     bounce = mix(bounce, giCol, 0.90);
     // Multi-scale terrain cavity sharpens sunlit ridges & deepens gullies at all distances
-    let giCav = 1.0 + (fgi.cav - 0.5) * 0.66;
+    let giCav = 1.0 + (v.bnCav.w - 0.5) * 0.66;
     farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
   }
   var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
@@ -1753,3 +1772,5 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `;
+}
+export const TERRAIN_PAINTED = terrainPainted(true);

@@ -44,7 +44,11 @@ export const PHONE_LIMITS = { sampledTextures: 16, samplers: 16, storageTextures
 // draws nothing on the phone, silently): today no shader does, so every one is held to 16.
 let texLimit = 16;
 export function setTexLimit(n) { texLimit = Math.max(16, n | 0); }
-export function sampledLimit(label) { return label === 'terrain' && texLimit >= 17 ? 17 : PHONE_LIMITS.sampledTextures; }
+export function sampledLimit(label) {
+  return (label === 'terrain' || label === 'terrain fields') && texLimit >= 18 ? 18
+    : label === 'terrain' && texLimit >= 17 ? 17
+    : PHONE_LIMITS.sampledTextures;
+}
 
 export function checkLayout(label, entries, limits = PHONE_LIMITS) {
   const stages = { 1: 'vertex', 2: 'fragment', 4: 'compute' };
@@ -68,7 +72,7 @@ export function checkPipeline(label, layouts) {
 }
 
 export function layout(device, label, entries) {
-  checkLayout(label, entries);
+  checkLayout(label, entries, { ...PHONE_LIMITS, sampledTextures: sampledLimit(label) });
   const l = device.createBindGroupLayout({ label, entries });
   l.entries = entries;
   return l;

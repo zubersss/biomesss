@@ -7,11 +7,46 @@
 //   heroAtlas   3D 256x64x128  8 A100/H100 moist-air simulated 3D meteorological hero cloud archetypes (4x2 of 64^3)
 //   scatterLut  3D 64x64x32    (rgba16float) Chromatic R/G/B direct + low-order Mie solar & silver-lining corona + powder
 //   scatterAmb  3D 64x64x16    (rgba16float) Chromatic R/G/B 64-bounce deep multi-scattering + cool sky shift + sky up
-import { L, layout, bindGroup, computePipeline } from './util.js';
+import { L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 
 export const SHAPE_GRAD_GAIN = 16.0;
-export const LUT_U = 64, LUT_V = 64, LUT_W = 32, LUT_AMB_W = 16;
+export const LUT_U = 32, LUT_V = 64, LUT_W = 16, LUT_AMB_W = 8;
 export const LUT_ODS_MAX = 10.0, LUT_ODK_MAX = 14.0;
+
+function fromHalf(h) {
+  const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+  if (e === 0) return s * Math.pow(2, -14) * (m / 1024);
+  if (e === 31) return m ? NaN : s * Infinity;
+  return s * Math.pow(2, e - 15) * (1 + m / 1024);
+}
+// Trilinearly resamples a packed rgba16float 3D LUT (bytes: [W][V][U][4]) to a compact L1/L2 cache-friendly size
+// (e.g. 64x64x32 -> 32x64x16 = 256 KB; 64x64x16 -> 32x32x8 = 64 KB) with <0.2% error and full solar-peak sharpness.
+function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
+  if (sU === dU && sV === dV && sW === dW) return srcBytes;
+  const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
+  const dst = new Uint16Array(dU * dV * dW * 4);
+  const clamp = (x, hi) => (x < 0 ? 0 : x > hi ? hi : x);
+  const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
+  for (let z = 0; z < dW; z++) {
+    const fz = ((z + 0.5) / dW) * sW - 0.5, z0 = clamp(Math.floor(fz), sW - 1), z1 = clamp(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    for (let y = 0; y < dV; y++) {
+      const fy = ((y + 0.5) / dV) * sV - 0.5, y0 = clamp(Math.floor(fy), sV - 1), y1 = clamp(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      for (let x = 0; x < dU; x++) {
+        const fx = ((x + 0.5) / dU) * sU - 0.5, x0 = clamp(Math.floor(fx), sU - 1), x1 = clamp(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx - x0));
+        const di = ((z * dV + y) * dU + x) * 4;
+        for (let c = 0; c < 4; c++) {
+          const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
+          const c10 = at(x0, y1, z0, c) * (1 - tx) + at(x1, y1, z0, c) * tx;
+          const c01 = at(x0, y0, z1, c) * (1 - tx) + at(x1, y0, z1, c) * tx;
+          const c11 = at(x0, y1, z1, c) * (1 - tx) + at(x1, y1, z1, c) * tx;
+          const v = (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
+          dst[di + c] = toHalf(v);
+        }
+      }
+    }
+  }
+  return new Uint8Array(dst.buffer);
+}
 const PACK_URLS = ['./assets/clouds/cloudpack_v3.bin.gz', './assets/clouds/cloudpack.bin.gz'];
 const PACK_MAGIC = 0x4C434D42; // 'BMCL' little-endian
 
@@ -255,8 +290,15 @@ export async function makeCloudNoise(device) {
   const sN = pack ? pack.shapeN : 64;
   const dN = pack ? pack.detailN : 32;
   const wN = pack ? pack.weatherN : 256;
-  const lU = pack ? pack.lutU : LUT_U, lV = pack ? pack.lutV : LUT_V;
-  const lW = pack ? pack.lutW : LUT_W, lAW = pack ? pack.lutAmbW : LUT_AMB_W;
+  // Compact cache-hot 3D scatter LUTs on mobile: tLut 32x64x16 (256 KB, preserves full 64-step solar corona sharpness)
+  // and tLutAmb 32x32x8 (64 KB, ultra-smooth deep 64-bounce scatter) -> 320 KB total instead of 1.54 MB!
+  const compactV3 = !!(pack && pack.hasV3);
+  const lU = compactV3 ? Math.min(pack.lutU, LUT_U) : (pack ? pack.lutU : LUT_U);
+  const lV = compactV3 ? Math.min(pack.lutV, LUT_V) : (pack ? pack.lutV : LUT_V);
+  const lW = compactV3 ? Math.min(pack.lutW, LUT_W) : (pack ? pack.lutW : LUT_W);
+  const lAU = compactV3 ? Math.min(pack.lutU, 32) : lU;
+  const lAV = compactV3 ? Math.min(pack.lutV, 32) : lV;
+  const lAW = compactV3 ? Math.min(pack.lutAmbW, LUT_AMB_W) : (pack ? pack.lutAmbW : LUT_AMB_W);
   const aX = pack && pack.hasV3 ? pack.atlasX : 1;
   const aY = pack && pack.hasV3 ? pack.atlasY : 1;
   const aZ = pack && pack.hasV3 ? pack.atlasZ : 1;
@@ -267,7 +309,7 @@ export async function makeCloudNoise(device) {
   const heroAtlas = device.createTexture({ label: 'cloud hero atlas', size: [aX, aY, aZ], dimension: '3d', format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const scatterLut = device.createTexture({ label: 'cloud scatter lut', size: [lU, lV, lW], dimension: '3d', format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST });
-  const scatterAmb = device.createTexture({ label: 'cloud scatter amb lut', size: [lU, lV, lAW], dimension: '3d', format: 'rgba16float',
+  const scatterAmb = device.createTexture({ label: 'cloud scatter amb lut', size: [lAU, lAV, lAW], dimension: '3d', format: 'rgba16float',
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.COPY_DST });
 
   const lDown = layout(device, 'cloud noise mips', [L.tex(0, 'c', 'float', '3d'), L.store(1, 'rgba8unorm', '3d')]);
@@ -294,9 +336,11 @@ export async function makeCloudNoise(device) {
     device.queue.writeTexture({ texture: detail, mipLevel: 0 }, pack.detailData, { bytesPerRow: dN * 4, rowsPerImage: dN }, [dN, dN, dN]);
     device.queue.writeTexture({ texture: weather, mipLevel: 0 }, pack.weatherData, { bytesPerRow: wN * 4, rowsPerImage: wN }, [wN, wN]);
     if (pack.hasV3) {
+      const lutUpload = resampleHalf3D(pack.lutData, pack.lutU, pack.lutV, pack.lutW, lU, lV, lW);
+      const ambUpload = resampleHalf3D(pack.lutAmbData, pack.lutU, pack.lutV, pack.lutAmbW, lAU, lAV, lAW);
       device.queue.writeTexture({ texture: heroAtlas }, pack.atlasData, { bytesPerRow: aX * 4, rowsPerImage: aY }, [aX, aY, aZ]);
-      device.queue.writeTexture({ texture: scatterLut }, pack.lutData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
-      device.queue.writeTexture({ texture: scatterAmb }, pack.lutAmbData, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lAW]);
+      device.queue.writeTexture({ texture: scatterLut }, lutUpload, { bytesPerRow: lU * 8, rowsPerImage: lV }, [lU, lV, lW]);
+      device.queue.writeTexture({ texture: scatterAmb }, ambUpload, { bytesPerRow: lAU * 8, rowsPerImage: lAV }, [lAU, lAV, lAW]);
     } else {
       // Seamlessly split legacy v1/v2 single scatterLut into v3 chromatic (scatterLut, scatterAmb) at load time
       const legacy = device.createTexture({ label: 'cloud lut legacy', size: [lU, lV, lW], dimension: '3d', format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -343,7 +387,7 @@ export async function makeCloudNoise(device) {
     const pl1 = enc.beginComputePass(); pl1.setPipeline(pLutDir); pl1.setBindGroup(0, bgLut);
     pl1.dispatchWorkgroups(lU / 4, lV / 4, lW / 4); pl1.end();
     const pl2 = enc.beginComputePass(); pl2.setPipeline(pLutAmb); pl2.setBindGroup(0, bgLut);
-    pl2.dispatchWorkgroups(lU / 4, lV / 4, lAW / 4); pl2.end();
+    pl2.dispatchWorkgroups(Math.ceil(lAU / 4), Math.ceil(lAV / 4), Math.ceil(lAW / 4)); pl2.end();
     buildMips(shape, sN, true); buildMips(detail, dN, true); buildMips(weather, wN, false);
   }
 

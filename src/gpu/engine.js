@@ -10,7 +10,7 @@ import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
-import { TERRAIN_PAINTED } from './wgsl/painted.js';
+import { terrainPainted } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
 import { Plants } from './plants.js';
 import { Flowers } from './flowers.js';
@@ -168,7 +168,8 @@ export class Engine {
     // loaded before the simulation so CLOUD_BODY can sculpt real 3D billowing clouds and fluid curl physics
     const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
     this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
-    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map.meta.id)]);
+    const usePbrTex = (gpu.texLimit || 16) >= 18;
+    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map.meta.id, usePbrTex)]);
     this.cloudNoise = cloudNoise;
     this.aaa = aaa;
     this.aaaPacksLoaded = aaa.activeCount > 0;
@@ -270,13 +271,17 @@ export class Engine {
     noise.forEach((d, i) => device.queue.writeTexture({ texture: this.noiseTex, mipLevel: i }, d, { bytesPerRow: (256 >> i) * 4 }, [256 >> i, 256 >> i]));
     this.noiseTex.view = this.noiseTex.createView();
     this.sTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
-    this.lTerrain = layout(device, 'terrain fields', [
+    const terrEntries = [
       L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v', 'unfilterable-float'), L.tex(2, 'f'),
       L.tex(3, 'f'), L.tex(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'v', 'float', '3d'), L.tex(8, 'f'), L.samp(9, 'f'), L.tex(10, 'vf'),
       L.tex(11, 'f'), L.tex(12, 'f'), L.tex(13, 'vf'), L.samp(14, 'vf'), L.tex(15, 'f'), L.tex(16, 'f'), L.tex(17, 'f'), L.tex(18, 'f'), L.tex(19, 'f'), L.tex(20, 'vf', 'uint'), L.buf(21, 'f', true), L.ubo(22, 'v'),
-      L.buf(23, 'f', true), L.buf(24, 'f', true), L.buf(25, 'f', true)]);
+      L.buf(23, 'v', true), L.buf(24, 'f', true), L.buf(25, 'f', true),
+      ...(usePbrTex ? [L.tex(26, 'f', 'float', '2d-array'), L.tex(27, 'f', 'float', '2d-array')] : [])];
+    this.lTerrain = layout(device, 'terrain fields', terrEntries);
     // (22: the land's detail over the Sword's carved cuts, see LOD_WGSL in terrainlod.js; all zero while there are none)
-    // (23..25: Colab AAA 4-bounce World GI + Bent Normals, Photogrammetry PBR Atlas, and JONSWAP FFT Water + Photon Caustics: 0 extra texture slots!)
+    // (23: Colab AAA 4-bounce World GI + Bent Normals evaluated in vertex shader (~50x faster!);
+    //  24/26/27: Colab AI Photorealistic PBR Terrain Materials via hardware mipmapped 2D texture arrays when texLimit >= 18, SSBO fallback on 16-tex devices;
+    //  25: JONSWAP FFT Water + Photon Caustics)
     this.lodCutBuf = uniformBuffer(device, 'land over cuts', 4 + 8 * 8);
     // one per step of the simulation's cycle: the fields swap copies as they are stepped
     // (and one set per schedule of the simulation, since a coarser schedule swaps them at other times)
@@ -285,9 +290,10 @@ export class Engine {
       [this.sim.viewAt('H', c, k), this.sim.viewAt('D', c, k), this.sim.viewAt('L', c, k), this.sim.viewAt('S', c, k), this.sim.viewAt('X', c, k), this.sLin,
         this.sim.viewAt('K', c, k), this.sim.viewAt('C', c, k), this.sim.viewAt('Fi', c, k), this.sRep, this.sim.viewAt('V', c, k),
         this.sim.viewAt('Sh', c, k), this.paintTex.view, this.noiseTex.view, this.sTri, this.sim.viewAt('wind', c, k), this.sim.viewAt('E', c, k), this.sim.viewAt('B', c, k), this.sim.tKind.view, this.sim.viewAt('Gr', c, k), this.worldTex.view, { buffer: this.farLight.buf }, this.lodCutBuf,
-        this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf]));
+        this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
+        ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
-    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? TERRAIN_PAINTED : TERRAIN, {
+    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],

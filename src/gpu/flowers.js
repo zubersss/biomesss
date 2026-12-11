@@ -184,10 +184,10 @@ function sunflower(detail) {
   return m;
 }
 // ---- tall grass: a lush botanical clump of gracefully arching, tapered multi-segment blades fanning out on a
-// golden-angle spiral (full: 13 3-segment curving blades with natural droop; mid: 8 2-segment curved blades; far: 5).
+// golden-angle spiral (full: 11 3-segment curving blades with natural droop; mid: 7 2-segment curved blades; far: 4).
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [13, 8, 5][detail], wide = [0.025, 0.032, 0.056][detail];
+  const blades = [11, 7, 4][detail], wide = [0.026, 0.033, 0.060][detail];
   for (let b = 0; b < blades; b++) {
     const az = b * 2.39996 + 0.35 + (b % 3) * 0.12;
     const out = 0.14 + ((b * 5) % 5) * 0.058, len = 0.62 + ((b * 7) % 6) * 0.105;
@@ -232,17 +232,12 @@ function tuft(span, wide, counts) {
       const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len = 0.70 + ((b * 3) % 5) * 0.085;
       const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.14 + ((b * 5) % 4) * 0.06;
       const a = m.vert(bx - sx * w, 0, bz - sz * w, 0, 0, 0, 0, 1, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 0, 0, 0, 0, 1, b, 0);
-      if (detail === 0) {
-        const e = m.vert(bx - sz * out * 0.45 - sx * w * 0.65, len * 0.55, bz + sx * out * 0.45 - sz * w * 0.65, 0, 0, 0, 0, 1, b, 0.55);
-        const f = m.vert(bx - sz * out * 0.45 + sx * w * 0.65, len * 0.55, bz + sx * out * 0.45 + sz * w * 0.65, 0, 0, 0, 0, 1, b, 0.55);
-        const tip = m.vert(bx - sz * out * 1.45, len, bz + sx * out * 1.45, 0, 0, 0, 0, 1, b, 1.0);
-        m.tri(a, c, f); m.tri(a, f, e); m.tri(e, f, tip);
-      } else m.tri(a, c, m.vert(bx - sz * out * 1.2, len, bz + sx * out * 1.2, 0, 0, 0, 0, 1, b, 1));
+      m.tri(a, c, m.vert(bx - sz * out * 1.35, len, bz + sx * out * 1.35, 0, 0, 0, 0, 1, b, 1));
     }
     return m;
   };
 }
-const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [11, 7, 5]), tuft(RINGS[1].cell, 0.22, [9, 6, 4])];
+const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [10, 6, 4]), tuft(RINGS[1].cell, 0.22, [8, 5, 3])];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}

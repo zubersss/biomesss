@@ -492,10 +492,13 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
   let side = skyOpen * 0.5 * (*r).T * (1.0 + Ts);
   let powder = 1.0 - exp(-sigC * 260.0);
   let pw = mix(1.0, 0.35 + 0.65 * powder, (*r).powderK);
-  // Chromatic 64-bounce spectral Mie + Rayleigh multi-scattering lookup (2 cache-hot 3D LUT fetches: tLut direct RGB +
-  // silver-lining corona + powder, tLutAmb deep multi-scatter RGB + sky transmittance; ?cl_lut=0 runs original analytic).
-  var up : f32; var sunS3 : vec3f; var sunD3 : vec3f; var coolK = 0.0;
-  if (${CLOUD_LUT} > 0.5) {
+  // Chromatic 64-bounce spectral Mie + Rayleigh multi-scattering lookup (2 compact cache-hot 3D LUT fetches: tLut 256 KB
+  // direct RGB + silver-lining corona + powder, tLutAmb 64 KB deep multi-scatter RGB + sky transmittance; skipped for pure
+  // smoke/rain; ?cl_lut=0 runs original analytic).
+  var up : f32; var sunS3 = vec3f(0.0); var sunD3 = vec3f(0.0); var coolK = 0.0;
+  if (sigC <= 1e-6) {
+    up = exp(-${knob('up', 1.6)} * odK);
+  } else if (${CLOUD_LUT} > 0.5) {
     let uLut = sqrt(clamp(odS * ${(1 / LUT_ODS_MAX).toFixed(6)}, 0.0, 1.0));
     let wLut = sqrt(clamp(odK * ${(1 / LUT_ODK_MAX).toFixed(6)}, 0.0, 1.0));
     let ld = textureSampleLevel(tLut, sLin, vec3f(uLut, (*r).lutV, wLut), 0.0);
@@ -720,14 +723,16 @@ fn carved(f : f32, odK : f32, n : f32, t : f32, nearEye : f32, baseMask : f32) -
   // (measured as it was at an extinction of 0.07: a denser cloud keeps as deep a carved rim, or it turns smooth)
   let odE = odK * (0.07 / max(R.vol.w * ${LIGHT_THIN}, 0.001));
   if (${CLOUD_LUT} > 0.5) {
-    // Dramatic Nubis cumulus silhouette refinement (CV carries real 3D fluid-simulated cumulus billows; this carves
-    // bold sculpted cauliflower rims and fluffy edges while keeping flat grounded bases and zero lace holes or static).
-    let body = max(smoothstep(0.98, 1.72, f), smoothstep(1.35, 3.3, odE));
-    let er = (1.0 - body) * mix(0.44, 0.78, exp(-0.72 * odE)) * mix(0.14, 1.0, baseMask) * (1.0 - smoothstep(1800.0, 3600.0, t)) * ${knob('erode', 1)};
-    let billow = (n - 0.47) * 2.0;
-    let puff = max(billow, 0.0) * er * 0.34 * smoothstep(0.08, 0.32, f);
-    let carve = max(-billow, 0.0) * er * 0.70;
-    let cut = min(carve, max(CARVE_CAP * (f - SKIN), 0.0) + max(CARVE_RIM, 0.26));
+    // Stable mobile-fast Nubis cumulus silhouette refinement: fades out cleanly past ~1 km so the phone's 8 march
+    // steps never sparkle or speckle in storms (CV already carries Colab 3D billows & hero archetypes, and relief()
+    // applies full sculpted 3D normals + 384-ray AO once per ray out to 7.5 km with zero temporal jitter!).
+    let body = max(smoothstep(0.92, 1.62, f), smoothstep(1.25, 3.2, odE));
+    let stormCalm = 1.0 - 0.65 * smoothstep(1.05, 1.55, f);
+    let er = (1.0 - body) * mix(0.42, 0.70, exp(-0.78 * odE)) * mix(0.14, 1.0, baseMask) * stormCalm * (1.0 - smoothstep(320.0, 1050.0, t)) * ${knob('erode', 1)};
+    let billow = (n - 0.48) * 2.0;
+    let puff = max(billow, 0.0) * er * 0.18 * smoothstep(0.10, 0.35, f);
+    let carve = max(-billow, 0.0) * er * 0.52;
+    let cut = min(carve, max(CARVE_CAP * (f - SKIN), 0.0) + CARVE_RIM);
     return vec2f(f * (1.0 - 0.7 * nearEye * (1.0 - n)) + puff - cut, er);
   }
   let body = max(smoothstep(0.9, 1.6, f), smoothstep(1.2, 3.2, odE));
@@ -770,27 +775,15 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   if (f >= 0.01) {
     let baseMask = smoothstep(14.0, 82.0, p.y - R.vol2.z);
     let er = carved(f, odK, 0.5, t, 0.0, baseMask).y;
-    if ((er > 0.02 || nearEye > 0.02) && t < 6000.0) {
-      let wp = p.xz + R.vol.xy;      // (in the drifting frame: tiles 768 m and 384 m divide VOL_SPAN=6144 and SPM=21504 cleanly)
-      if (${CLOUD_LUT} > 0.5) {
-        let sN = f32(textureDimensions(tShape).x);
-        let lodS = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.35 + 1.3 * nearEye, 0.35, 2.6);
-        let ns = textureSampleLevel(tShape, sRep, vec3f(wp.x, p.y * 1.15, wp.y) / 768.0, lodS).r;
-        n = ns;
-        if (t < 1500.0) {
-          let dN = f32(textureDimensions(tDetail).x);
-          let lodD = clamp(log2(max(t * (*r).pix * dN / 384.0, 1.0)) + 0.75 + 1.4 * nearEye, 0.85, 2.4);
-          let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.15, wp.y) / 384.0, lodD);
-          let nf = dn.r * 0.70 + dn.g * 0.30;
-          n = mix(ns, nf, 0.44 * (1.0 - smoothstep(550.0, 1500.0, t)));
-        }
-      } else {
-        let foot = noiseFoot(t, (*r).pix);
-        // (round an eye inside a cloud the lumps are big and soft: fine ones, met by a few samples, were a wall of dots)
-        let dN = f32(textureDimensions(tDetail).x);
-        let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * 1.3, wp.y) / 768.0, log2(max(foot * dN / 768.0, 1.0)) + 1.5 * nearEye);
-        n = dn.r * 0.6 + dn.g * 0.4;
-      }
+    if ((er > 0.02 || nearEye > 0.02) && t < 1100.0) {
+      let wp = p.xz + R.vol.xy;      // (in the drifting frame: tile 768 m divides VOL_SPAN=6144 and SPM=21504 cleanly)
+      // Single cache-hot 32^3-mip tDetail read (128 KB — 64x smaller than 128^3 tShape!), step-matched by noiseFoot
+      // so the phone's 8 march steps never alias or speckle while keeping crisp near-field cumulus detail.
+      let foot = noiseFoot(t, (*r).pix);
+      let dN = f32(textureDimensions(tDetail).x);
+      let lodD = max(log2(max(foot * dN / 768.0, 1.0)) + 1.5 * nearEye, 1.0);
+      let dn = textureSampleLevel(tDetail, sRep, vec3f(wp.x, p.y * select(1.3, 1.15, ${CLOUD_LUT} > 0.5), wp.y) / 768.0, lodD);
+      n = select(dn.r * 0.6 + dn.g * 0.4, dn.r * 0.72 + dn.g * 0.28, ${CLOUD_LUT} > 0.5);
     }
     // the cell's share that is cloud, rounded into heaps (inset + smoothstep); round the eye inside a cloud the body
     // itself is carved into lumps and gaps
@@ -924,19 +917,8 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   if (k <= 0.0) { return; }
   let c = farAt(p);
   if (c.x <= 0.0) { return; }
-  var cx = c.x;
-  if (${CLOUD_LUT} > 0.5 && t < 20000.0) {
-    // Bold far-horizon cumulus billowing from the same 128^3 768 m tShape volume (seamless at the 2.8 km box rim)
-    let sN = f32(textureDimensions(tShape).x);
-    let wpF = p.xz + R.vol2.xy;
-    let lodF = clamp(log2(max(t * (*r).pix * sN / 768.0, 1.0)) + 0.45, 0.55, 2.6);
-    let nsF = textureSampleLevel(tShape, sRep, vec3f(wpF.x, p.y * 1.15, wpF.y) / 768.0, lodF).r;
-    let hMask = smoothstep(0.12, 0.52, c.w) * (1.0 - smoothstep(11000.0, 20000.0, t));
-    let billowF = (nsF - 0.47) * 2.0;
-    cx = max(c.x + hMask * (max(billowF, 0.0) * 0.28 * smoothstep(0.05, 0.24, c.x) - max(-billowF, 0.0) * 0.40 * (1.0 - smoothstep(0.85, 1.4, c.x))), 0.0);
-  }
-  let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples)
-  let d = smoothstep(0.12 - wd, 0.42 + wd, cx) * min(0.55 + 0.45 * cx, 1.4);
+  let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples; far relief runs once per ray after loop)
+  let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
   // (seen from far off a heap's sun side shows: its depths are taken less deep than the column's)
   // (a storm's: dark, as near, by the same rules as heavyCol: heavy up its column, its top third less; its lower part
   // shaded as under a deep body. smoothstep(1.05, 1.8, c.x) * smoothstep(0.4, 2.5, c.z) until build 981: a far heavy
@@ -1016,8 +998,8 @@ fn cbBump(k : Cb, p : vec3f, foot : f32, hn : f32) -> f32 {
   let q = p.xz - k.c;
   let c = vec3f(q.x, p.y - R.vol2.z - F.cam.w * 7.0, q.y);
   let s1 = 1.5 * k.Rt; let s2 = 0.55 * k.Rt;
-  let n1 = textureSampleLevel(tShape, sRep, c / s1, log2(max(foot * f32(textureDimensions(tShape).x) / s1, 1.0))).r;
-  let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), log2(max(foot * f32(textureDimensions(tDetail).x) / s2, 1.0))).r;
+  let n1 = textureSampleLevel(tShape, sRep, c / s1, max(log2(max(foot * f32(textureDimensions(tShape).x) / s1, 1.0)), 1.0)).r;
+  let n2 = textureSampleLevel(tDetail, sRep, c / s2 + vec3f(0.37, 0.11, 0.73), max(log2(max(foot * f32(textureDimensions(tDetail).x) / s2, 1.0)), 1.0)).r;
   return ((n1 - 0.5) * 1.15 + 0.22 * (n2 - 0.5)) * (1.0 - 0.45 * cbAnvil(hn));
 }
 // (how far toward the sun from q, sideways, to the rim of a round column of radius Rw whose middle is q0: xz metres)
@@ -1177,11 +1159,11 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     //   Read 2: tDetail.b (64^3) -> Colab 384-ray GPU ray-traced 3D volumetric hemisphere crevice AO (zero static!)
     let BS = ${knob('relbs', 768)};
     let sN = f32(textureDimensions(tShape).x);
-    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.35, ${knob('rellb', 0.55)});
+    let lb = max(log2(max(tR * (*r).pix * sN / BS, 1.0)) + 0.35, ${knob('rellb', 1.05)});
     let qb = vec3f(wq.x, pR.y * 1.15, wq.y) / BS;
     let sb = textureSampleLevel(tShape, sRep, qb, lb);
     let b0 = sb.r;
-    let aoBaked = textureSampleLevel(tDetail, sRep, qb, max(lb - 1.0, 0.4)).b;
+    let aoBaked = textureSampleLevel(tDetail, sRep, qb, max(lb - 0.8, 1.0)).b;
     var gbig : vec3f;
     if (${BAKED_GRAD} > 0.5) {
       let mipGain = exp2(0.25 * min(lb, 1.6));
