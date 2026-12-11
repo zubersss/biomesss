@@ -20972,6 +20972,10 @@ function makeNoise(N3 = 256) {
 
 // src/gpu/plants.js
 var CROWN = [0.9, 8.2, 0];
+var jit = (a, b) => {
+  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
+  return (s - Math.floor(s)) * 2 - 1;
+};
 function meshBuilder() {
   const v = [], idx = [];
   return {
@@ -20990,60 +20994,122 @@ function meshBuilder() {
     }
   };
 }
-function palm(rings = 7, sides = 6, fronds = 11, segs = 7, roots = true) {
-  const m = meshBuilder();
-  const at = (t) => [CROWN[0] * t * t, CROWN[1] * t, 0];
-  for (let j = 0; j < rings; j++) {
-    const t = j / (rings - 1), c = at(t), r = 0.25 - 0.1 * t + 0.1 * Math.max(0, 1 - t * 6);
-    for (let i = 0; i < sides; i++) {
-      const a = i / sides * Math.PI * 2;
-      m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), t * t * 0.3, 0 + (j & 1 ? 0.75 : 0.25));
-    }
+var smooth01 = (a, b, x) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+  return t * t * (3 - 2 * t);
+};
+var PALM_GREEN = 18;
+var PALM_DEAD = 6;
+var PALM_FRONDS = (() => {
+  const f = [];
+  for (let i = 0; i < PALM_GREEN; i++) {
+    const age = Math.pow(i / (PALM_GREEN - 1), 0.75);
+    f.push({
+      az: i * 2.39996 + 0.3,
+      age,
+      dead: false,
+      pitch: 1.02 - 1.45 * age + 0.1 * jit(i, 1),
+      // how steeply it springs (up from level)
+      droop: 0.45 + 1.05 * age + 0.15 * jit(i, 2),
+      // how much it bends down by its tip
+      len: 3.4 + 1.8 * smooth01(0, 0.5, age) + 0.25 * jit(i, 3),
+      half: 0.55 + 0.06 * jit(i, 4),
+      y: 0.3 - 0.75 * age
+    });
   }
-  for (let j = 0; j < rings - 1; j++) for (let i = 0; i < sides; i++) {
+  for (let i = 0; i < PALM_DEAD; i++) {
+    f.push({
+      az: i / PALM_DEAD * Math.PI * 2 + 0.7 + 0.3 * jit(i, 5),
+      age: 1,
+      dead: true,
+      pitch: -1.2 - 0.18 * jit(i, 6),
+      droop: 0.12,
+      len: 3 + 0.4 * jit(i, 7),
+      half: 0.3,
+      y: -0.55 - 0.15 * Math.abs(jit(i, 8))
+    });
+  }
+  return f;
+})();
+function frondPath(fr, segs) {
+  const ca = Math.cos(fr.az), sa = Math.sin(fr.az), pts = [];
+  let px = CROWN[0] + ca * 0.16, py = CROWN[1] + fr.y, pz = CROWN[2] + sa * 0.16, pitch = fr.pitch;
+  for (let s = 0; s <= segs; s++) {
+    pts.push([px, py, pz, pitch]);
+    const u = (s + 0.5) / segs, step = fr.len / segs, cp = Math.cos(pitch);
+    px += cp * ca * step;
+    py += Math.sin(pitch) * step;
+    pz += cp * sa * step;
+    pitch -= fr.droop / segs * (0.4 + 1.2 * u);
+  }
+  return pts;
+}
+var frondHalf = (fr, u) => fr.half * (0.08 + 0.92 * smooth01(0.04, 0.24, u)) * (1 - 0.88 * Math.pow(u, 1.7));
+var palmAt = (t) => [CROWN[0] * t * t, CROWN[1] * t, 0];
+var palmR = (t) => 0.27 - 0.05 * t + 0.2 * Math.pow(Math.max(0, 1 - t * 7), 2) + 0.06 * smooth01(0.84, 1, t);
+function palm(far = false) {
+  const m = meshBuilder();
+  const ts = far ? [0, 0.5, 1.02] : [0, 0.03, 0.08, 0.17, 0.32, 0.5, 0.68, 0.84, 0.94, 1.03];
+  const sides = far ? 4 : 8;
+  ts.forEach((t, j) => {
+    const c = palmAt(Math.min(t, 1)), r = t > 1 ? 0.2 : palmR(t), y = t > 1 ? CROWN[1] * t : c[1];
+    for (let i = 0; i < sides; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
+      m.vert(c[0] + Math.cos(a) * r, y, c[2] + Math.sin(a) * r, Math.cos(a), 0.15, Math.sin(a), Math.min(t, 1) ** 2 * 0.3, 0 + (j & 1 ? 0.65 : 0.35));
+    }
+  });
+  for (let j = 0; j < ts.length - 1; j++) for (let i = 0; i < sides; i++) {
     const a = j * sides + i, b = j * sides + (i + 1) % sides;
     m.quad(a, a + sides, b + sides, b);
   }
-  for (let r = 0; r < (roots ? 5 : 0); r++) {
+  for (let r = 0; r < (far ? 0 : 5); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    const a = m.vert(ca * 0.12 + sx * 0.1, 0.12, sa * 0.12 + sz * 0.1, ca, 0.3, sa, 0, 0.1), b = m.vert(ca * 0.12 - sx * 0.1, 0.12, sa * 0.12 - sz * 0.1, ca, 0.3, sa, 0, 0.1);
-    const c = m.vert(ca * 0.55, -0.55, sa * 0.55, ca, 0.3, sa, 0, 0.1), d = m.vert(ca * (0.95 + 0.2 * (r % 2)), -1.25 - 0.2 * (r % 3), sa * (0.95 + 0.2 * (r % 2)), ca, 0.3, sa, 0, 0.1);
+    const a = m.vert(ca * 0.16 + sx * 0.12, 0.12, sa * 0.16 + sz * 0.12, ca, 0.3, sa, 0, 0.1), b = m.vert(ca * 0.16 - sx * 0.12, 0.12, sa * 0.16 - sz * 0.12, ca, 0.3, sa, 0, 0.1);
+    const c = m.vert(ca * 0.6, -0.55, sa * 0.6, ca, 0.3, sa, 0, 0.1), d = m.vert(ca * (1 + 0.2 * (r % 2)), -1.25 - 0.2 * (r % 3), sa * (1 + 0.2 * (r % 2)), ca, 0.3, sa, 0, 0.1);
     m.tri(a, b, c);
     m.tri(a, c, d);
     m.tri(b, c, d);
   }
   m.trunk = m.idx.length;
-  for (let f = 0; f < fronds; f++) {
-    const az = f / fronds * Math.PI * 2 + f % 3 * 0.21;
-    const low = f % 3;
-    let pitch = [1.05, 0.5, 0.05][low];
-    const droop = [1.7, 1.75, 1.5][low], len2 = [3.5, 4, 3.6][low];
-    const ca = Math.cos(az), sa = Math.sin(az), tone = f * 0.37 % 1;
-    let px = CROWN[0], py = CROWN[1], pz = CROWN[2];
-    const first = m.v.length / 8;
-    for (let s = 0; s <= segs; s++) {
-      const u = s / segs;
-      const half = (0.06 + 0.6 * Math.pow(Math.sin(Math.PI * Math.pow(u, 0.62)), 0.85)) * (s & 1 ? 0.84 : 1) * (u > 0.999 ? 0.05 : 1);
-      const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const ux = -sp * ca, uy = cp, uz = -sp * sa, sx = -sa, sz = ca;
-      const fold = half * 0.42, w = 0.3 + 0.7 * u, part = 1 + tone * 0.99;
+  const list = far ? PALM_FAR : PALM_FRONDS.map((_, i) => i);
+  for (const fi of list) {
+    const fr = PALM_FRONDS[fi], segs = far ? fr.dead ? 2 : 4 : fr.dead ? 3 : 6;
+    const ca = Math.cos(fr.az), sa = Math.sin(fr.az), sx = -sa, sz = ca;
+    const tone = fr.dead ? 0.02 + 0.03 * (fi * 0.37 % 1) : 0.12 + 0.87 * ((fi * 0.61 + 0.2) % 1);
+    const pts = frondPath(fr, segs), first = m.v.length / 8, per = far ? 2 : 3;
+    pts.forEach(([px, py, pz, pitch], s) => {
+      const u = s / segs, half = frondHalf(fr, u) * (s & 1 && !far ? 0.9 : 1), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const ux = -sp * ca, uy = cp, uz = -sp * sa;
+      const fold = half * (fr.dead ? 0.7 : far ? 0.25 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
       m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part);
-      m.vert(px, py, pz, ux, uy, uz, w, part);
+      if (!far) m.vert(px, py, pz, ux, uy, uz, w, part);
       m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part);
-      const step = len2 / segs;
-      px += cp * ca * step;
-      py += sp * step;
-      pz += cp * sa * step;
-      pitch -= droop / segs * (0.6 + 0.8 * u);
-    }
+    });
     for (let s = 0; s < segs; s++) {
-      const a = first + s * 3;
-      m.quad(a, a + 3, a + 4, a + 1);
-      m.quad(a + 1, a + 4, a + 5, a + 2);
+      const a = first + s * per;
+      if (far) m.quad(a, a + 2, a + 3, a + 1);
+      else {
+        m.quad(a, a + 3, a + 4, a + 1);
+        m.quad(a + 1, a + 4, a + 5, a + 2);
+      }
+    }
+  }
+  for (let k = 0; k < (far ? 0 : 3); k++) {
+    const az = k * 2.1 + 1.1, ca = Math.cos(az), sa = Math.sin(az), cx = CROWN[0] + ca * 0.55, cz = CROWN[2] + sa * 0.55, y0 = CROWN[1] - 0.25;
+    const r = 0.15, top = m.vert(cx, y0, cz, 0, 1, 0, 0.35, 1 + 0.08 * 0.99), mid = m.v.length / 8;
+    for (let i = 0; i < 4; i++) {
+      const a = i / 4 * Math.PI * 2 + az;
+      m.vert(cx + ca * 0.15 + Math.cos(a) * r, y0 - 0.35, cz + sa * 0.18 + Math.sin(a) * r, Math.cos(a), -0.2, Math.sin(a), 0.4, 1 + 0.08 * 0.99);
+    }
+    const bot = m.vert(cx + ca * 0.25, y0 - 0.8, cz + sa * 0.3, 0, -1, 0, 0.45, 1 + 0.08 * 0.99);
+    for (let i = 0; i < 4; i++) {
+      m.tri(top, mid + (i + 1) % 4, mid + i);
+      m.tri(bot, mid + i, mid + (i + 1) % 4);
     }
   }
   return m;
 }
+var PALM_FAR = [...PALM_FRONDS.keys()].filter((i) => PALM_FRONDS[i].dead ? (i - PALM_GREEN) % 2 === 0 : i % 3 !== 1);
 function scrub() {
   const m = meshBuilder();
   const branches = 9;
@@ -21120,44 +21186,40 @@ function pine(sides = 6, tiers = 5, seg = 7, roots = true) {
   }
   return m;
 }
+var THORN_PADS = [
+  [2.85, 5.05, 0.75, 1.75, 0.8],
+  [0.95, 5.3, 2.55, 1.6, 0.85],
+  [-1.55, 4.9, 2.45, 1.8, 0.75],
+  [-2.75, 5.3, 0.15, 1.55, 0.85],
+  [-1.4, 5.05, -2.4, 1.75, 0.8],
+  [1.3, 5.4, -2.2, 1.6, 0.85],
+  [0.7, 5.7, 0.45, 1.85, 0.85],
+  [-0.8, 5.6, -0.35, 1.7, 0.8],
+  [1.9, 4.35, -0.95, 1.25, 0.55],
+  [-2.1, 4.45, 1.55, 1.1, 0.5]
+];
+var THORN_OUTER = 6;
 function thorn(far = false) {
   const m = meshBuilder();
   const fork = [0.35, 2.3, 0.1];
   tube(m, [[0, 0, 0, 0.28], [0.12, 1.1, 0.04, 0.24], [fork[0], fork[1], fork[2], 0.2]], far ? 4 : 6, 6, (t) => 0.1 * t * t);
   if (!far) roots5(m, 6, 0.9);
   m.trunk = m.idx.length;
-  const L3 = [[0.4, 2.7, 4.5], [1.7, 2.2, 4.85], [2.9, 2.85, 4.4], [4.2, 2, 4.95], [5.3, 2.5, 4.65]];
-  for (const [az, out, y] of L3) {
-    const ca = Math.cos(az), sa = Math.sin(az);
-    const mid = [fork[0] + ca * out * 0.38, fork[1] + (y - fork[1]) * 0.62, fork[2] + sa * out * 0.38];
-    const end = [ca * out, y, sa * out];
+  const L3 = THORN_PADS.filter((_, i) => i < THORN_OUTER || i >= 8).map(([x, y, z]) => [x * 0.78, y - 0.45, z * 0.78]);
+  for (const end of L3) {
+    const az = Math.atan2(end[2], end[0]);
+    const mid = [fork[0] + (end[0] - fork[0]) * 0.38, fork[1] + (end[1] - fork[1]) * 0.62, fork[2] + (end[2] - fork[2]) * 0.38];
     if (far) {
       limb(m, fork, end, 0.13, 6, 0.12, 0.42);
       continue;
     }
     tube(m, [[fork[0], fork[1], fork[2], 0.15], [mid[0], mid[1], mid[2], 0.1], [end[0], end[1], end[2], 0.065]], 4, 6, (t) => 0.12 + 0.3 * t);
-    if (!far) for (const tw of [-0.55, 0.5]) {
+    for (const tw of [-0.55, 0.5]) {
       const ta = az + tw;
       limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
   }
-  const rings = far ? 1 : 2, seg = far ? 5 : 7;
-  if (far) {
-    for (let i = 0; i < 5; i++) {
-      const az = i / 5 * Math.PI * 2 + 0.25;
-      clump(m, [Math.cos(az) * 2.6, 5.15, Math.sin(az) * 2.6], 2.2, 0.66, 7, 0.9, 1, 6, i * 2.3 + 1);
-    }
-    clump(m, [0, 5.55, 0], 2.3, 0.72, 7, 0.75, 1, 6, 20);
-    return m;
-  }
-  for (let i = 0; i < 7; i++) {
-    const az = i / 7 * Math.PI * 2 + 0.25, r = 2.75 + 0.35 * jit(41 + i, 1);
-    clump(m, [Math.cos(az) * r, 5.15 + 0.15 * jit(43 + i, 2), Math.sin(az) * r], 1.8 + 0.2 * jit(47 + i, 3), 0.62, 7, 0.85 + 0.1 * (i % 3) / 2, rings, seg, i * 2.3 + 1);
-  }
-  for (let i = 0; i < 3; i++) {
-    const az = i / 3 * Math.PI * 2 + 1;
-    clump(m, [Math.cos(az) * 1.05, 5.55, Math.sin(az) * 1.05], 1.85, 0.7, 7, 0.75, rings, seg, i * 3.7 + 20);
-  }
+  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 8, i * 2.3 + 1));
   return m;
 }
 function aloe() {
@@ -21211,10 +21273,6 @@ function shrub() {
   }
   return m;
 }
-var jit = (a, b) => {
-  const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453;
-  return (s - Math.floor(s)) * 2 - 1;
-};
 function tube(m, pts, sides, part, wind) {
   const first = m.v.length / 8;
   pts.forEach((p, j) => {
@@ -21387,7 +21445,7 @@ function banana(leaves = 8, segs = 4) {
 }
 var BUILD = { palm, scrub, grass, pine: () => pine(6, 7, 9), thorn, aloe, reed, shrub, broadleaf, kapok, fern, banana };
 var FAR = {
-  palm: { build: () => palm(4, 4, 8, 3, false), beyond: 90 },
+  palm: { build: () => palm(true), beyond: 90 },
   thorn: { build: () => thorn(true), beyond: 110 },
   pine: { build: () => pine(3, 3, 5, false), beyond: 200 },
   broadleaf: { build: () => broadleaf(4, 1, 5, false), beyond: 150 },
@@ -21406,9 +21464,18 @@ var HOT_WGSL = (
   /* wgsl */
   `fn hotSpot(view : vec3f, sunDir : vec3f) -> f32 { let o = max(dot(view, sunDir), 0.0); let o2 = o * o; return 1.0 + (pow(o, 48.0) * 0.30 + o2 * o2 * o2 * 0.07) * ${HOT_K2}; }`
 );
+var PALM_VARY = (
+  /* wgsl */
+  `
+fn palmVary(own : f32) -> vec3f { return vec3f(0.84 + 0.34 * fract(own * 13.71), 0.2 + 1.6 * fract(own * 29.31), (fract(own * 5.71) - 0.5) * 1.2); }
+`
+);
+var PALM_FORM = { cy: 7.6, R: 5, ry: 3.6 };
+var THORN_FORM = { cy: 5.3, R: 4.5, ry: 1.25 };
 var TREE_COLOUR = (
   /* wgsl */
   `
+${PALM_VARY}
 // (the jungle's trees: one of four by its species, 0 the canopy tree, 1 the emergent, 2 a tree fern, 3 a banana)
 fn jsel(sp : i32, a0 : vec3f, a1 : vec3f, a2 : vec3f, a3 : vec3f) -> vec3f { return select(select(select(a3, a2, sp == 2), a1, sp == 1), a0, sp <= 0); }
 // A tree's colour before it is lit (its trunk, kind 0, or its crown, 1): its kind's own, how alive it is, what the
@@ -21439,11 +21506,15 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
   }
   else if (thorn) {
     if (kind == 0) { c = mix(vec3f(0.20, 0.15, 0.11), vec3f(0.36, 0.28, 0.20), tone); }
-    // (a thorn tree's crown: olive and grey-green, paler on top)
-    else { c = mix(mix(vec3f(0.10, 0.16, 0.05), vec3f(0.26, 0.31, 0.11), tone), vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.75 + 0.35 * clamp(ny, 0.0, 1.0)); }
+    // (a thorn tree's crown: olive and grey-green, paler on top; until build 1073 a yellower olive)
+    else { c = mix(mix(vec3f(0.08, 0.14, 0.05), vec3f(0.21, 0.29, 0.11), tone), vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.75 + 0.35 * clamp(ny, 0.0, 1.0)); }
   }
   else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
-  else if (kind == 1) { c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * ax) * (0.85 + 0.3 * own); }
+  else if (kind == 1) {
+    c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * ax) * (0.85 + 0.3 * own);
+    // (a palm's dead fronds, hanging under its crown: straw, darker where they clasp the trunk; its dates: amber-brown)
+    if (tone < 0.1) { c = select(mix(vec3f(0.16, 0.12, 0.08), vec3f(0.33, 0.27, 0.17), ax * 2.0), vec3f(0.30, 0.15, 0.05), tone >= 0.06) * (0.85 + 0.3 * own); }
+  }
   // what the weather and the powers do to a crown's leaves, short of burning it: heat scorches them brown, cold rimes
   // them white (more on their upper sides; the pines and junipers carry their own snow), rain darkens them
   if (kind == 1) {
@@ -21497,8 +21568,8 @@ fn crownForm(part : i32, q : vec3f) -> vec4f {
     return vec4f(rad.x, 0.52, rad.y, (1.0 - 0.45 * inside) * mix(0.78, 1.0, u));
   }
   var c = vec3f(0.3, 11.6, 0.0); var R = 5.6; var ry = 2.7;                // the canopy tree
-  if (part == 1) { c = vec3f(${CROWN[0].toFixed(2)}, ${(CROWN[1] - 0.8).toFixed(2)}, 0.0); R = 3.6; ry = 1.7; }     // a palm
-  else if (part == 7) { c = vec3f(0.0, 5.25, 0.0); R = 4.6; ry = 0.95; }   // a thorn tree
+  if (part == 1) { c = vec3f(${CROWN[0].toFixed(2)}, ${PALM_FORM.cy.toFixed(2)}, 0.0); R = ${PALM_FORM.R.toFixed(2)}; ry = ${PALM_FORM.ry.toFixed(2)}; }     // a palm
+  else if (part == 7) { c = vec3f(0.0, ${THORN_FORM.cy.toFixed(2)}, 0.0); R = ${THORN_FORM.R.toFixed(2)}; ry = ${THORN_FORM.ry.toFixed(2)}; }   // a thorn tree
   else if (part == 13) { c = vec3f(0.3, 27.0, 0.0); R = 9.6; ry = 2.1; }  // the emergent
   else if (part == 15) { c = vec3f(0.15, 3.0, 0.05); R = 2.8; ry = 1.4; } // a tree fern
   else if (part == 17) { c = vec3f(0.03, 2.6, 0.0); R = 2.4; ry = 1.6; }  // a banana
@@ -21588,6 +21659,16 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     let wilt = smoothstep(40.0, 110.0, S.y) * alive;
     p = vec3f(p.x * (1.0 + 0.12 * wilt * a.x), p.y - wilt * a.x * a.x * 0.9, p.z * (1.0 + 0.12 * wilt * a.x));
   }
+  // (a palm is taller or shorter than the next, leans out more or less, its fronds hang more or less: palmVary)
+  if (part <= 1) {
+    let pv = palmVary(own); let mb = mix(1.0, 0.10, burnt);
+    if (part == 0) {
+      let tt = clamp(p0.y / CROWN.y, 0.0, 1.0);
+      p = vec3f(p.x + CROWN.x * (pv.y - 1.0) * tt * tt * (1.0 - burnt), p.y * pv.x, p.z);
+    } else {
+      p = vec3f(p.x + CROWN.x * (pv.y - 1.0) * (1.0 - burnt), p.y + (pv.x - 1.0) * CROWN.y * mb - pv.z * a.x * a.x * mix(0.30, 1.0, alive) * (1.0 - burnt), p.z);
+    }
+  }
   // (small plants shrink away over the last of their reach; trees and small plants alike as they are let go)
   p *= size * (1.0 - smoothstep(reach * 0.72, reach, toCam)) * shown;
   // (a jungle tree is a little taller and slimmer or shorter and wider than the next, and leans its own way a little:
@@ -21638,6 +21719,9 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     let nf = vec3f(ca * cf.x - sa * cf.z, cf.y, sa * cf.x + ca * cf.z);
     n = mix(n, nf * max(length(n), 0.5), formK);
     formAO = mix(1.0, cf.w, formK);
+    // (near, a thorn tree's pads are darker on their undersides, in their own shade: until build 1073 they were lit
+    // alike above and below, and the crown read as a flat slab)
+    if (part == 7) { formAO *= mix(mix(0.5, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
   }
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
@@ -21753,7 +21837,7 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
       let cc = select(vec3f(0.03, 2.35, 0.0), CROWN, spc == 0);
       let az = atan2(p0.z - cc.z + 1e-4, p0.x - cc.x + 1e-4); let sd = vec3f(-sin(az), 0.0, cos(az));
       q = vec3f(select((a.x - 0.2) / 0.8, (a.x - 0.3) / 0.7, spc == 0), clamp(dot(n0, sd) * select(3.3, 2.0, spc == 0), -1.0, 1.0), size);
-      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive;
+      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive * select(1.0, 0.0, spc == 0 && tone >= 0.06 && tone < 0.1);    // (no leaflets on the dates)
     }
     lf = vec4f(q, f32(spc) * 2.0 + sh * 0.98);
   } else if (spc >= 0 && kind == 0) {
@@ -21987,6 +22071,7 @@ ${FRAME}
 @group(1) @binding(8) var tE : texture_2d<f32>;
 ${FIELD_READ}
 ${SKY}
+${PALM_VARY}
 struct TOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,
   @location(1) @interpolate(flat) c : vec4f,      // the crown's shadow: where its near and far ends fall (from the foot, m)
   @location(2) @interpolate(flat) r : vec4f,      // its half-widths at those ends; the trunk's half-width; how dark
@@ -21996,9 +22081,9 @@ struct TOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,
 // the bottom, at the top, fronds (0: a closed crown), how solid. Palm, pine, thorn, canopy tree, emergent, tree fern,
 // banana (as BUILD makes them: a palm's crown leans out over CROWN, a pine is a cone from its lowest boughs to its tip).
 const SP = array<vec4f, 14>(
-  vec4f(8.2, 0.15, 7.4, 8.8), vec4f(3.4, 3.2, 11.0, 0.62),
+  vec4f(${CROWN[1].toFixed(2)}, 0.24, 6.6, 9.6), vec4f(4.6, 4.2, 14.0, 0.62),
   vec4f(1.3, 0.14, 1.2, 9.1), vec4f(2.3, 0.10, 0.0, 0.88),
-  vec4f(4.7, 0.17, 4.5, 6.3), vec4f(4.5, 4.3, 0.0, 0.80),
+  vec4f(4.7, 0.17, 4.4, 6.4), vec4f(4.4, 4.1, 0.0, 0.80),
   vec4f(8.6, 0.30, 8.4, 14.0), vec4f(5.0, 4.4, 0.0, 0.88),
   vec4f(24.3, 0.45, 24.4, 29.8), vec4f(9.2, 8.4, 0.0, 0.82),
   vec4f(3.4, 0.10, 3.1, 4.4), vec4f(2.7, 2.5, 9.0, 0.60),
@@ -22034,8 +22119,10 @@ const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${T
   // where a point on the tree's middle at height y (size 1) stands over the ground, and where its shadow falls
   let hl = length(sd.xz); let away = select(vec2f(1.0, 0.0), -sd.xz / max(hl, 1e-4), hl > 1e-3);
   let cot = min(hl / max(sd.y, 0.05), 2.6);
-  let pal = select(0.0, ${CROWN[0].toFixed(2)} / (${CROWN[1].toFixed(2)} * ${CROWN[1].toFixed(2)}), sp == 0);
-  let yT = A.x * ys; let y0 = A.z * ys; let y1 = A.w * ys;
+  // (a palm's crown leans out over CROWN, as far as its own build has it: palmVary)
+  var pv = vec3f(1.0); if (sp == 0) { pv = palmVary(own); }
+  let pal = select(0.0, ${CROWN[0].toFixed(2)} / (${CROWN[1].toFixed(2)} * ${CROWN[1].toFixed(2)}), sp == 0) * pv.y;
+  let yT = A.x * ys * pv.x; let y0 = A.z * ys * pv.x; let y1 = A.w * ys * pv.x;
   let T1 = ax * (yT * hv * lk + pal * A.x * A.x * size) + away * yT * cot;
   let C0 = ax * (y0 * hv * lk + pal * A.z * A.z * size) + away * y0 * cot;
   let C1 = ax * (y1 * hv * lk + pal * A.w * A.w * size) + away * y1 * cot;
@@ -22095,6 +22182,95 @@ fn capsule(q : vec2f, a : vec2f, b : vec2f, ra : f32, rb : f32) -> f32 {
 }
 `
 );
+var CARD_SEGS = 4;
+var PALM_CARD = (() => {
+  const fronds = [], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  for (const fi of PALM_FAR) {
+    const fr = PALM_FRONDS[fi], pts = [];
+    frondPath(fr, CARD_SEGS).forEach(([x, y, z], s) => {
+      const p = [x - CROWN[0], y - CROWN[1], z - CROWN[2]];
+      pts.push([...p, frondHalf(fr, s / CARD_SEGS) * (fr.dead ? -1 : 1)]);
+      for (let k = 0; k < 3; k++) {
+        lo[k] = Math.min(lo[k], p[k]);
+        hi[k] = Math.max(hi[k], p[k]);
+      }
+    });
+    const c = [0, 1, 2].map((k) => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2);
+    const r = Math.max(...pts.map((p) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) + Math.abs(p[3])));
+    fronds.push({ side: [-Math.sin(fr.az), Math.cos(fr.az)], pts, ball: [...c, r] });
+  }
+  const mid = lo.map((l, k) => (l + hi[k]) / 2);
+  const rb = Math.max(...fronds.flatMap((f) => f.pts.map((p) => Math.hypot(p[0] - mid[0], p[1] - mid[1], p[2] - mid[2]) + Math.abs(p[3]))));
+  return { fronds, mid, rb };
+})();
+var THORN_CARD = (() => {
+  const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+  const pads = THORN_PADS.map(([x, y, z, rx, ry]) => [x, y + 0.225 * ry, z, rx, 0.775 * ry]);
+  for (const [x, y, z, rx, ry] of pads) {
+    const r = [rx, ry, rx], c = [x, y, z];
+    for (let k = 0; k < 3; k++) {
+      lo[k] = Math.min(lo[k], c[k] - r[k]);
+      hi[k] = Math.max(hi[k], c[k] + r[k]);
+    }
+  }
+  const mid = lo.map((l, k) => (l + hi[k]) / 2);
+  const rb = Math.max(...pads.map(([x, y, z, rx, ry]) => Math.hypot(x - mid[0], y - mid[1], z - mid[2]) + Math.max(rx, ry)));
+  return { pads, mid, rb };
+})();
+var f3 = (v) => v.map((x) => x.toFixed(3)).join(", ");
+var CARD_WGSL = (
+  /* wgsl */
+  `
+// A palm's crown on its card: the fronds' ribs, seen from here. k: the point on the card, where the fronds spring
+// on it, the card's right and up and the way to the eye in the palm's own frame (right and up scaled to the crown's
+// size), a pixel, how much the fronds hang (palmVary)
+struct FCtx { q : vec2f, oq : vec2f, rl : vec3f, ul : vec3f, dl : vec3f, sc : f32, px : f32, dv : f32 }
+struct FHit { z : f32, dir : vec3f, side : vec3f, u : f32, dead : f32, p : vec3f }
+fn ribSeg(h : ptr<function, FHit>, k : FCtx, a : vec4f, b : vec4f, wa : f32, wb : f32, ua : f32, ub : f32, side : vec3f, app : f32) {
+  let a3 = vec3f(a.x, a.y - k.dv * wa * wa, a.z); let b3 = vec3f(b.x, b.y - k.dv * wb * wb, b.z);
+  let a2 = k.oq + vec2f(dot(a3, k.rl), dot(a3, k.ul)); let b2 = k.oq + vec2f(dot(b3, k.rl), dot(b3, k.ul));
+  let ba = b2 - a2; let t = clamp(dot(k.q - a2, ba) / max(dot(ba, ba), 1e-10), 0.0, 1.0);
+  let d = length(k.q - a2 - ba * t);
+  // (its leaflets' reach either side, as it is turned to the eye; never thinner than half a pixel, or it would flicker)
+  let hw = max(mix(abs(a.w), abs(b.w), t) * k.sc * app, 0.5 * k.px);
+  if (d >= hw) { return; }
+  let p = mix(a3, b3, t); let z = dot(p, k.dl);
+  if (z <= (*h).z) { return; }
+  (*h).z = z; (*h).dir = b3 - a3; (*h).side = side; (*h).u = mix(ua, ub, t); (*h).dead = select(0.0, 1.0, a.w < 0.0); (*h).p = p;
+}
+fn frond(h : ptr<function, FHit>, k : FCtx, s2 : vec2f, ball : vec4f, p0 : vec4f, p1 : vec4f, p2 : vec4f, p3 : vec4f, p4 : vec4f) {
+  // (most of the card is far from any one frond: one test against the ball round it before its four segments)
+  let c2 = k.oq + vec2f(dot(ball.xyz, k.rl), dot(ball.xyz, k.ul));
+  if (distance(k.q, c2) > (ball.w + abs(k.dv)) * k.sc + k.px) { return; }
+  let side = vec3f(s2.x, 0.0, s2.y); let sd = dot(side, k.dl);
+  let app = max(sqrt(max(1.0 - sd * sd, 0.0)), 0.35);
+  let wk = select(1.0, 0.45, p0.w < 0.0);                   // (its wind weight along it, as the mesh's: a dead one's less)
+  ribSeg(h, k, p0, p1, 0.3 * wk, 0.475 * wk, 0.0, 0.25, side, app);
+  ribSeg(h, k, p1, p2, 0.475 * wk, 0.65 * wk, 0.25, 0.5, side, app);
+  ribSeg(h, k, p2, p3, 0.65 * wk, 0.825 * wk, 0.5, 0.75, side, app);
+  ribSeg(h, k, p3, p4, 0.825 * wk, 1.0 * wk, 0.75, 1.0, side, app);
+}
+fn palmCrown(h : ptr<function, FHit>, k : FCtx) {
+${PALM_CARD.fronds.map((f) => `  frond(h, k, vec2f(${f.side.map((x) => x.toFixed(4)).join(", ")}), vec4f(${f3(f.ball)}), ${f.pts.map((p) => `vec4f(${f3(p)})`).join(", ")});`).join("\n")}
+}
+// A thorn tree's crown on its card: its pads (P: the point on the card in the tree's own frame, from its foot; d: the
+// way to the eye; sH, sV: the crown's size across and up; lk: its lean). t: how far toward the eye the nearest hit is.
+struct PHit { t : f32, n : vec3f }
+fn pad(h : ptr<function, PHit>, P : vec3f, d : vec3f, sH : f32, sV : f32, lk : f32, c : vec4f, ry : f32) {
+  let cen = vec3f(c.x * sH + c.y * sV * lk, c.y * sV, c.z * sH);
+  let rad = vec3f(c.w * sH, ry * sV, c.w * sH);
+  let a = (P - cen) / rad; let b = d / rad;
+  let bb = dot(b, b); let ab = dot(a, b); let disc = ab * ab - bb * (dot(a, a) - 1.0);
+  if (disc < 0.0) { return; }
+  let t = (-ab + sqrt(disc)) / bb;
+  if (t <= (*h).t) { return; }
+  (*h).t = t; (*h).n = normalize((a + b * t) / rad);
+}
+fn thornCrown(h : ptr<function, PHit>, P : vec3f, d : vec3f, sH : f32, sV : f32, lk : f32) {
+${THORN_CARD.pads.map(([x, y, z, rx, ry]) => `  pad(h, P, d, sH, sV, lk, vec4f(${f3([x, y, z, rx])}), ${ry.toFixed(3)});`).join("\n")}
+}
+`
+);
 var TREE_FAR = (
   /* wgsl */
   `
@@ -22108,6 +22284,7 @@ ${FRAME}
 ${FIELD_READ}
 ${SKY}
 ${TREE_COLOUR}
+${CARD_WGSL}
 struct FOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,     // where on the card (m, from the crown's middle)
   @location(1) @interpolate(flat) cA : vec4f,     // the crown's colour before light; its kind
   @location(2) @interpolate(flat) sL : vec4f,     // the sun's light that reaches it; light through the leaves to the eye
@@ -22116,19 +22293,28 @@ struct FOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,     // whe
   @location(5) @interpolate(flat) eD : vec4f,     // toward the eye; the card's right (x)
   @location(6) @interpolate(flat) tr : vec4f,     // the trunk's foot and top on the card
   @location(7) @interpolate(flat) tw : vec4f,     // the trunk's half-width; the card's right (z); a pine's ball (its middle on the card)
-  @location(8) @interpolate(flat) tc : vec4f }    // the trunk's colour, lit and hazed
+  @location(8) @interpolate(flat) tc : vec4f,     // the trunk's colour, lit and hazed
+  // (a palm and a thorn tree: the card's right, up and the way to the eye, and the sun, in the tree's own frame)
+  @location(9) @interpolate(flat) lR : vec4f,     // the card's right (a palm's: scaled to its crown); w: where its fronds spring (x)
+  @location(10) @interpolate(flat) lU : vec4f,    // the card's up (likewise); w: where its fronds spring (y)
+  @location(11) @interpolate(flat) lD : vec4f,    // toward the eye; w: a palm's crown's size, a thorn tree's across
+  @location(12) @interpolate(flat) lS : vec4f,    // the sun; w: how much a palm's fronds hang, a thorn tree's crown's size up
+  @location(13) @interpolate(flat) cB : vec4f }   // a palm's dead fronds' colour; a thorn tree's card's middle (its own frame), its lean
 // Per kind, for a tree of size 1 (m): the crown's middle (out from the trunk, up), half-width, half-height (a pine:
 // its cone's foot, its radius there, its tip) | the trunk's top, its half-width. As crownForm and BUILD make them.
+// (a palm's and a thorn tree's crowns are drawn as theirs are: PALM_CARD, THORN_CARD)
 const FT = array<vec4f, 14>(
-  vec4f(${CROWN[0].toFixed(2)}, ${(CROWN[1] - 0.8).toFixed(2)}, 3.6, 1.7), vec4f(8.2, 0.15, 0.0, 0.0),
+  vec4f(0.0, 0.0, 0.0, 0.0), vec4f(${CROWN[1].toFixed(2)}, 0.24, 0.0, 0.0),
   vec4f(0.0, 1.2, 2.3, 9.1), vec4f(1.3, 0.14, 0.0, 0.0),
-  vec4f(0.0, 5.25, 4.6, 0.95), vec4f(4.7, 0.17, 0.0, 0.0),
+  vec4f(0.0, 0.0, 0.0, 0.0), vec4f(4.7, 0.17, 0.0, 0.0),
   vec4f(0.3, 11.6, 5.6, 2.7), vec4f(8.6, 0.30, 0.0, 0.0),
   vec4f(0.3, 27.0, 9.6, 2.1), vec4f(24.3, 0.45, 0.0, 0.0),
   vec4f(0.15, 3.0, 2.8, 1.4), vec4f(3.4, 0.10, 0.0, 0.0),
   vec4f(0.03, 2.6, 2.4, 1.6), vec4f(2.4, 0.12, 0.0, 0.0));
 const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${TREE_TALL.kapok.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, ${TREE_TALL.banana.toFixed(1)});
 const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's trunk part; its crown is the next)
+const PALM_MID = vec3f(${f3(PALM_CARD.mid)});                      // (the middle of a palm's crown, from where its fronds spring)
+const THORN_MID = vec3f(${f3(THORN_CARD.mid)});                    // (a thorn tree's, from its foot)
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> FOut {
   var o : FOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
   let sp = min(i32(vid / 6u), 6); let cr = vid % 6u;
@@ -22148,26 +22334,51 @@ const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's 
   let alive = clamp(X.y * 3.5, 0.0, 1.0);
   let burnt = smoothstep(0.7, 1.0, X.x) * (1.0 - clamp(X.y * 6.0, 0.0, 1.0));
   let A = FT[sp * 2]; let B = FT[sp * 2 + 1];
-  // (a thorn tree and the jungle's stand taller or lower, wider or narrower, and lean, as PLANTS makes them)
-  var hv = 1.0; var lk = 0.0;
+  // (a thorn tree and the jungle's stand taller or lower, wider or narrower, and lean, as PLANTS makes them; a palm's
+  // trunk is taller or shorter and leans more or less: palmVary)
+  var hv = 1.0; var lk = 0.0; var pv = vec3f(1.0, 1.0, 0.0);
   if (sp >= 2) { hv = 0.84 + 0.36 * fract(own * 13.71); lk = (fract(own * 29.31) - 0.5) * select(0.18, 0.34, sp == 2); }
+  if (sp == 0) { pv = palmVary(own); }
   let wv = 1.0 / sqrt(hv);
-  let ys = size * hv * mix(1.0, 0.10, burnt) * fade;
+  let mb = mix(1.0, 0.10, burnt);
+  let ys = size * hv * mb * fade;
   let cw = size * wv * mix(0.30, 1.0, alive) * (1.0 - burnt) * fade;
   let ang = own * 6.2832; let ax = vec2f(cos(ang), sin(ang));     // its own +x, turned as the tree is
   let foot = vec3f(base.x, h, base.y);
-  let cy = A.y * ys;
-  let cx = A.x * size * wv * fade + cy * lk;
-  let C = foot + vec3f(ax.x * cx, cy, ax.y * cx);
+  var C = vec3f(0.0); var T = vec3f(0.0); var Cl = vec3f(0.0); var sc = 0.0;
+  let tH0 = B.x * ys * pv.x;
+  if (sp == 0) {
+    // a palm: its fronds spring from its trunk's top; its crown shrinks as it dies, as PLANTS has it
+    sc = mix(0.30, 1.0, alive) * (1.0 - burnt) * size * fade;
+    let Ol = vec3f(${CROWN[0].toFixed(2)} * pv.y * (1.0 - burnt) * size * fade, tH0, 0.0);
+    Cl = Ol + PALM_MID * sc;
+    T = foot + vec3f(ax.x * Ol.x, Ol.y, ax.y * Ol.x);
+  } else if (sp == 2) {
+    // a thorn tree: the middle of its pads
+    Cl = vec3f(THORN_MID.x * cw + THORN_MID.y * ys * lk, THORN_MID.y * ys, THORN_MID.z * cw);
+    T = foot + vec3f(ax.x * tH0 * lk, tH0, ax.y * tH0 * lk);
+  } else {
+    let cy = A.y * ys;
+    Cl = vec3f(A.x * size * wv * fade + cy * lk, cy, 0.0);
+    let lean = cy * lk / max(A.y * ys, 1e-3) * tH0;
+    T = foot + vec3f(ax.x * lean, tH0, ax.y * lean);
+  }
+  C = foot + vec3f(ax.x * Cl.x - ax.y * Cl.z, Cl.y, ax.y * Cl.x + ax.x * Cl.z);
   // the card: through the crown's middle, facing the eye (right: level; up: the world's up as the eye sees it)
   let D = normalize(F.cam.xyz - C);
   let R = normalize(vec3f(D.z + 1e-4, 0.0, -D.x));
   let U = cross(D, R);
   // the crown's outline on it
-  let Rw = A.z * cw;
+  var Rw = A.z * cw;
   var ry = A.w * ys; var hu = 0.0; var hd = 0.0;
   var pc = 0.0;                                              // (a pine: its ball's middle on the card, for its light)
-  if (sp == 1) {
+  if (sp == 0 || sp == 2) {
+    // (a palm's fronds hang lower as it dies or wilts in the heat, as PLANTS has them: their hang at the tips, in the
+    // crown's own size)
+    let kc = max(mix(0.30, 1.0, alive) * (1.0 - burnt), 0.05);
+    pv.z = select(pv.z, pv.z + ((1.0 - alive) * 1.2 * (1.0 - burnt) + 0.9 * smoothstep(40.0, 110.0, S.y) * alive) / kc, sp == 0);
+    Rw = select(${THORN_CARD.rb.toFixed(3)} * max(cw, ys), (${PALM_CARD.rb.toFixed(3)} + abs(pv.z)) * sc, sp == 0); hu = Rw; hd = Rw;
+  } else if (sp == 1) {
     ry = (A.w - A.y) * ys;
     let hor = sqrt(max(1.0 - U.y * U.y, 0.0));
     hu = max(ry * U.y, Rw * hor); hd = Rw * hor; pc = 0.42 * ry * U.y;
@@ -22176,9 +22387,6 @@ const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's 
     hu = e; hd = e;
   }
   // the trunk on it
-  let tH0 = B.x * ys;
-  let lean = select(cy * lk / max(A.y * ys, 1e-3) * tH0, ${CROWN[0].toFixed(2)} * size * fade, sp == 0);
-  let T = foot + vec3f(ax.x * lean, tH0, ax.y * lean);
   let f2 = vec2f(dot(foot - C, R), dot(foot - C, U)); let t2 = vec2f(dot(T - C, R), dot(T - C, U));
   let wt = B.y * size * wv * fade;
   let mpx = toCam * F.misc.w;                                // (m a pixel spans there)
@@ -22205,20 +22413,72 @@ const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's 
   let hz0 = airBetween(vec3f(0.0), C, D, dist); let hz1 = airBetween(vec3f(1.0), C, D, dist) - hz0;
   let skyT = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * 0.55;
   let hot = hotSpot(D, sunDir);
-  let trunkC = ct * (sunC * 0.55 * litT * hot + skyT + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
+  // (the trunk's half that faces the eye, lit as a round trunk is: bright where the sun is behind the eye, dark where it
+  // is behind the tree. Until build 1073 it was lit alike from every side, and a far trunk shone pale against the sand
+  // where the near one stood dark)
+  let sh2 = sunDir.xz; let dh2 = normalize(D.xz + vec2f(1e-5, 0.0));
+  let lamT = length(sh2) * (0.08 + 0.62 * smoothstep(-1.0, 1.0, dot(dh2, sh2 / max(length(sh2), 1e-4))));
+  let trunkC = ct * (sunC * lamT * litT * hot + skyT + sunC * vec3f(0.80, 0.46, 0.24) * 0.10);
   o.cA = vec4f(cc, f32(sp)); o.sL = vec4f(sunC * litC * hot, through);
   o.fA = vec4f(hz0, select(Rw, 0.0, Rw < 0.02 * size)); o.fB = vec4f(hz1, ry);
   o.eD = vec4f(D, R.x); o.tr = vec4f(f2, t2); o.tw = vec4f(wt, R.z, pc, 0.0);
   o.tc = vec4f(hz0 + hz1 * trunkC, 0.0);
+  // (in the tree's own frame: turned back by its own turn)
+  let Rl = vec3f(ax.x * R.x + ax.y * R.z, R.y, -ax.y * R.x + ax.x * R.z);
+  let Ul = vec3f(ax.x * U.x + ax.y * U.z, U.y, -ax.y * U.x + ax.x * U.z);
+  let Dl = vec3f(ax.x * D.x + ax.y * D.z, D.y, -ax.y * D.x + ax.x * D.z);
+  let Sl = vec3f(ax.x * sunDir.x + ax.y * sunDir.z, sunDir.y, -ax.y * sunDir.x + ax.x * sunDir.z);
+  if (sp == 0) {
+    o.lR = vec4f(Rl * sc, t2.x); o.lU = vec4f(Ul * sc, t2.y); o.lD = vec4f(Dl, sc); o.lS = vec4f(Sl, pv.z);
+    o.cB = vec4f(treeAlbedo(1, 1, 0.03, 0.3, 0.3, own, alive, S, X), 0.0);
+  } else {
+    o.lR = vec4f(Rl, 0.0); o.lU = vec4f(Ul, 0.0); o.lD = vec4f(Dl, cw); o.lS = vec4f(Sl, ys); o.cB = vec4f(Cl, lk);
+  }
   return o;
+}
+// (the whole crown's shape for its light, as crownForm: a palm's and a thorn tree's, in their own frames, from where a
+// palm's fronds spring and from a thorn tree's foot (size 1))
+fn formOf(sp : i32, p : vec3f) -> vec4f {
+  var c = vec3f(0.0, ${(PALM_FORM.cy - CROWN[1]).toFixed(2)}, 0.0); var Rr = ${PALM_FORM.R.toFixed(2)}; var rr = ${PALM_FORM.ry.toFixed(2)};
+  if (sp == 2) { c = vec3f(0.0, ${THORN_FORM.cy.toFixed(2)}, 0.0); Rr = ${THORN_FORM.R.toFixed(2)}; rr = ${THORN_FORM.ry.toFixed(2)}; }
+  let d = p - c;
+  let e = length(vec3f(d.x / Rr, d.y / rr, d.z / Rr));
+  let nf = vec3f(d.x / (Rr * Rr), d.y / (rr * rr), d.z / (Rr * Rr));
+  return vec4f(nf / max(length(nf), 1e-6), mix(0.55, 1.0, smoothstep(0.3, 1.0, e)) * mix(0.72, 1.0, smoothstep(-1.0, 0.5, d.y / rr)));
 }
 @fragment fn fs(v : FOut) -> @location(0) vec4f {
   let px = max(length(fwidth(v.q)), 1e-3);                  // (m a pixel spans on the card)
   let sp = i32(v.cA.w + 0.5);
   let D = v.eD.xyz; let R = vec3f(v.eD.w, 0.0, v.tw.y); let U = cross(D, R);
   let Rw = v.fA.w; let ry = v.fB.w; let q = v.q;
-  var inC = false; var n = vec3f(0.0, 1.0, 0.0); var ao = 1.0;
-  if (Rw > 0.0) {
+  var inC = false; var n = vec3f(0.0, 1.0, 0.0); var ao = 1.0; var alb = v.cA.rgb;
+  var sunL = F.sunDir.xyz;                                    // (the sun, in the frame n is in)
+  if (Rw > 0.0 && sp == 0) {
+    // a palm: the nearest frond under this point; lit mostly as the whole crown is (as its far mesh is from here), a
+    // little as the frond itself faces, darker toward the heart; a dead frond straw
+    var k : FCtx; k.q = q; k.oq = vec2f(v.lR.w, v.lU.w); k.rl = v.lR.xyz; k.ul = v.lU.xyz; k.dl = v.lD.xyz; k.sc = v.lD.w; k.px = px; k.dv = v.lS.w;
+    var hh : FHit; hh.z = -1e9;
+    palmCrown(&hh, k);
+    if (hh.z > -1e8) {
+      inC = true; sunL = v.lS.xyz;
+      var nr = normalize(cross(hh.side, hh.dir) + vec3f(0.0, 1e-4, 0.0));
+      nr = select(nr, -nr, dot(nr, k.dl) < 0.0);
+      let cf = formOf(0, hh.p);
+      n = normalize(mix(cf.xyz, nr, 0.3)); ao = cf.w * mix(0.78, 1.0, hh.u);
+      alb = select(v.cA.rgb * (0.79 + 0.21 * hh.u) * 1.22, v.cB.rgb, hh.dead > 0.5);
+    }
+  } else if (Rw > 0.0 && sp == 2) {
+    // a thorn tree: the nearest pad under this point; lit mostly as the whole crown is, a little as the pad is
+    let P = v.cB.xyz + v.lR.xyz * q.x + v.lU.xyz * q.y;
+    var hh : PHit; hh.t = -1e9;
+    thornCrown(&hh, P, v.lD.xyz, v.lD.w, v.lS.w, v.cB.w);
+    if (hh.t > -1e8) {
+      inC = true; sunL = v.lS.xyz;
+      let hp = P + v.lD.xyz * hh.t;
+      let cf = formOf(2, vec3f(hp.x / max(v.lD.w, 1e-3), hp.y / max(v.lS.w, 1e-3), hp.z / max(v.lD.w, 1e-3)));
+      n = normalize(mix(cf.xyz, hh.n, 0.3)); ao = cf.w * mix(0.7, 1.0, smoothstep(-0.6, 0.4, hh.n.y)) * 0.85;   // (0.85: as dark as its mesh's leaves, in their own shade, are on average)
+    }
+  } else if (Rw > 0.0) {
     // the line of sight through this point of the card, against the crown's ball (a pine's: a ball inside its cone)
     var rw = Rw; var rh = ry; var qc = q;
     if (sp == 1) { rw = Rw * 0.85; rh = ry * 0.55; qc = q - vec2f(0.0, v.tw.z); }
@@ -22245,10 +22505,10 @@ const TRUNK = array<i32, 7>(0, 4, 6, 10, 12, 14, 16);           // (each kind's 
     }
   }
   if (inC) {
-    let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
-    let nl = clamp(dot(n, sunDir) * 0.64 + 0.40, 0.05, 1.0);
+    let sunC = F.sunColor.rgb * F.sunColor.a;
+    let nl = clamp(dot(n, sunL) * 0.64 + 0.40, 0.05, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-    let col = v.cA.rgb * (v.sL.rgb * (nl + v.sL.w) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * ao;
+    let col = alb * (v.sL.rgb * (nl + v.sL.w) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * ao;
     return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);
   }
   // the trunk: where it is a good part of a pixel wide (drawn a pixel wide at the least; thinner, it would flicker)
