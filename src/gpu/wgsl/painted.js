@@ -1123,6 +1123,8 @@ fn grassPatch(p : vec2f) -> vec3f {
       var leaf = F.crown.rgb * (0.80 + 0.40 * cr.tone) * (0.88 + 0.24 * nMid.b);
       // (broad-leaved trees are not all one green: some yellower, some bluer)
       if (style > 1.5 && style < 2.5) { leaf *= mix(vec3f(1.15, 1.08, 0.78), vec3f(0.86, 1.0, 1.12), fract(cr.tone * 7.3)); }
+      // (nor are palms: grey-green, deep green, and here and there one yellowed by its dead fronds)
+      if (style > 2.5) { leaf *= mix(vec3f(1.22, 1.10, 0.72), vec3f(0.84, 0.98, 1.10), fract(cr.tone * 5.3)); }
       // snow on the boughs where it is cold (the snow's far land is all cold), most on the crowns' upper sides
       // (as the trees drawn one by one carry it: by the cold; beyond the window, where there is no temperature, by the
       // snow lying under them)
@@ -1132,21 +1134,29 @@ fn grassPatch(p : vec2f) -> vec3f {
       // beyond, more of them the lower the eye
       let aslant = 1.0 - smoothstep(0.2, 1.0, view.y);
       let thick = smoothstep(0.15, 0.55, kTop);
-      let gapC = mix(c * mix(1.0, 0.6, thick), F.crown.rgb * 0.75, aslant * 0.85 * thick);
+      // (under palms the floor lies in their shade more deeply: their crowns are wide umbrellas on bare stems)
+      let gapC = mix(c * mix(1.0, select(0.6, 0.45, style > 2.5), thick), F.crown.rgb * 0.75, aslant * 0.85 * thick);
       var topC = mix(gapC * (1.0 - 0.55 * cr.shadow * (1.0 - aslant * thick)), mix(leaf, vec3f(0.80, 0.84, 0.90), snowy * 0.75), cr.n.w);
       // (far off, the mean of crowns and gaps: as much ground shows between them as the crowns leave, the thinner
       // the forest the more)
       let covMean = select(select(0.62, 0.80, style > 1.5 && style < 2.5), 0.55, style < 1.5) * smoothstep(0.0, 0.6, kTop);
       let covMeanA = covMean + (1.0 - covMean) * aslant * smoothstep(0.1, 0.5, kTop);
-      var meanC = mix(gapC, mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * 0.12) * 0.85, covMeanA);
+      // (the ground between the crowns is partly in their shadows: as the crowns are too small to see, so are those)
+      var meanC = mix(gapC * (1.0 - 0.45 * covMean), mix(leaf, vec3f(0.80, 0.84, 0.90), cold * step(style, 1.5) * 0.12) * 0.85, covMeanA);
+      // (and further off still a wood is not one flat colour: broad patches lighter and darker, some tens to a few
+      // hundred metres across; read from the noise already at hand, filtered as it shrinks, so it cannot shimmer)
+      meanC *= mix(1.0, 0.80 + 0.40 * nMid.g * (0.6 + 0.8 * nFar.a), smoothstep(0.1, 0.45, kTop));
       var topN = normalize(mix(n, cr.n.xyz, detail * cr.n.w));
       // (further off, where single crowns are too small, the canopy still has a grain: clumps of crowns a few times as
       // wide, each lit on its sunny side, and darker hollows between them)
       if (detail < 1.0) {
         let cl = crownAt(q + vec2f(17.0, 5.0), s * 3.2, 2.0, max(kTop, 0.3) * 1.2, vec2f(0.0));
         let grain = 1.0 - smoothstep(1.6 * s, 4.5 * s, px);
-        meanC *= mix(1.0, mix(0.72, 1.0 + 0.25 * cl.tone, cl.n.w), grain);
-        topN = normalize(mix(topN, cl.n.xyz, (1.0 - detail) * grain * cl.n.w * 0.7));
+        // (only as thickly as the trees stand: over a thin scatter the clumps' bumps fell on the bare sand between
+        // the trees, and lit it as pale domes)
+        let clK = grain * smoothstep(0.1, 0.45, kTop);
+        meanC *= mix(1.0, mix(0.72, 1.0 + 0.25 * cl.tone, cl.n.w), clK);
+        topN = normalize(mix(topN, cl.n.xyz, (1.0 - detail) * clK * cl.n.w * 0.7));
       }
       topC = mix(meanC, topC, detail);
       // the wall: the crowns' sides facing the eye, and lower down the trunks in their shade
