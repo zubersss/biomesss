@@ -1,7 +1,8 @@
-// Unified loader for offline Colab-baked AAA studio asset packs (tools/colab/bake_all_aaa.ipynb):
-//   - worldpack_<biome>.bin.gz (BMWP v2): 1024^2 4-bounce World GI + Sky AO + 384-ray Bent Normals + Cavity,
+// Unified loader for offline Colab-baked AAA studio & AI asset packs:
+//   - worldpack_<biome>.bin.gz (BMWP v2): 1024^2 4-bounce World GI + Sky AO + 576-ray Bent Normals + Cavity,
 //                                         512x512x4 3D Navier-Stokes Terrain CFD Wind, and 32^3 Biome Cinema 3D LUT
-//   - pbrpack_v1.bin.gz        (BMPB v1): 4 x 512^2 Physically Simulated Terrain PBR Materials (Desert, Prairie, Snow, Jungle)
+//   - pbrpack_v2.bin           (BMPB v2): 8 x 1024^2 SDXL + Marigold AI Photorealistic PBR Terrain Materials
+//                                         (WebP-packed Albedo+Roughness & Normal+Height+AO -> mipmapped vec2u buffer!)
 //   - waterpack_v1.bin.gz      (BMWT v1): 128x128x32 Seamless JONSWAP FFT Spectral Water Waves + Photon-Mapped Caustics
 // All large terrain/water/wind packs bind as compact read-only storage buffers (0 extra sampled texture slots!),
 // keeping painted.js strictly inside the 16-texture mobile budget for locked 30 fps on Samsung Galaxy S23 Ultra.
@@ -17,19 +18,25 @@ function aaaDisabled() {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('aaa') === '0';
 }
 
+function pbrRequestedSize() {
+  if (typeof location === 'undefined') return 512;
+  const v = +(new URLSearchParams(location.search).get('pbr') || 0);
+  return v === 1024 ? 1024 : 512;
+}
+
 function undeltaRGBA(a) {
   for (let i = 4, n = a.length; i < n; i++) a[i] = (a[i] + a[i - 4]) & 255;
   return a;
 }
 
-async function fetchGz(url) {
+async function fetchBin(url, gunzip = true) {
   if (typeof fetch !== 'function') return null;
   if (_cache.has(url)) return _cache.get(url);
   try {
     const res = await fetch(url);
     if (!res.ok) return null;
     let buf = new Uint8Array(await res.arrayBuffer());
-    if (buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
+    if (gunzip && buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
       if (typeof DecompressionStream !== 'function') return null;
       const ds = new DecompressionStream('gzip');
       buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
@@ -66,7 +73,6 @@ function parseWorldPack(buf) {
   if (flags & 16) {
     undeltaRGBA(giRaw); undeltaRGBA(bnRaw); undeltaRGBA(windRaw); undeltaRGBA(lutRaw);
   }
-  // Interleave GI+AO and BentNormal+Cavity into vec2u (8 bytes/cell) for single cache-line GPU fetch!
   const giU32 = new Uint32Array(giRaw.buffer, giRaw.byteOffset, giN * giN);
   const bnU32 = new Uint32Array(bnRaw.buffer, bnRaw.byteOffset, giN * giN);
   const giInterleaved = new Uint32Array(giN * giN * 2);
@@ -77,17 +83,95 @@ function parseWorldPack(buf) {
   return { giN, windN, windLayers, lutN, worldSize, giGain, windMax, upMax, giInterleaved, windRaw, lutRaw };
 }
 
-function parsePbrPack(buf) {
-  if (!buf || buf.byteLength < 64) return null;
+async function decodeWebpRGBA(bytes, dstN) {
+  const blob = new Blob([bytes], { type: 'image/webp' });
+  const bmp = await createImageBitmap(blob, { resizeWidth: dstN, resizeHeight: dstN, resizeQuality: 'high' });
+  let canvas, ctx;
+  if (typeof OffscreenCanvas !== 'undefined') {
+    canvas = new OffscreenCanvas(dstN, dstN);
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  } else {
+    canvas = document.createElement('canvas');
+    canvas.width = dstN; canvas.height = dstN;
+    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  }
+  ctx.drawImage(bmp, 0, 0, dstN, dstN);
+  bmp.close();
+  return ctx.getImageData(0, 0, dstN, dstN).data;
+}
+
+// Builds a clean 5-level box-filtered mip pyramid (baseN -> baseN/16) interleaved as vec2u (8 bytes/texel)
+// Inputs are 100% opaque RGB images (zero Canvas2D alpha-premultiplication loss!):
+//   alb0: RGB = Albedo | nrm0: R = Normal.x, G = Normal.z, B = Micro-AO | aux0: R = Height, G = Roughness
+function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
+  const n0 = baseN * baseN * 4;
+  let curA = new Uint8ClampedArray(n0);
+  let curN = new Uint8ClampedArray(n0);
+  for (let i = 0; i < n0; i += 4) {
+    curA[i] = alb0[i]; curA[i + 1] = alb0[i + 1]; curA[i + 2] = alb0[i + 2]; curA[i + 3] = aux0[i + 1]; // Albedo RGB + Roughness
+    curN[i] = nrm0[i]; curN[i + 1] = nrm0[i + 1]; curN[i + 2] = aux0[i];     curN[i + 3] = nrm0[i + 2]; // Nx, Nz, Height, AO
+  }
+  let sz = baseN, dst = tileBaseU32;
+  for (let m = 0; m < 5; m++) {
+    const cnt = sz * sz;
+    for (let i = 0; i < cnt; i++) {
+      const o = i << 2;
+      outU32[dst++] = (curA[o] | (curA[o + 1] << 8) | (curA[o + 2] << 16) | (curA[o + 3] << 24)) >>> 0;
+      outU32[dst++] = (curN[o] | (curN[o + 1] << 8) | (curN[o + 2] << 16) | (curN[o + 3] << 24)) >>> 0;
+    }
+    if (m === 4) break;
+    const hsz = sz >> 1;
+    const nxtA = new Uint8ClampedArray(hsz * hsz * 4);
+    const nxtN = new Uint8ClampedArray(hsz * hsz * 4);
+    for (let y = 0; y < hsz; y++) {
+      const y0 = (y << 1) * sz, y1 = y0 + sz;
+      for (let x = 0; x < hsz; x++) {
+        const x0 = x << 1, x1 = x0 + 1;
+        const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
+        const d = (y * hsz + x) << 2;
+        for (let c = 0; c < 4; c++) {
+          nxtA[d + c] = (curA[i00 + c] + curA[i10 + c] + curA[i01 + c] + curA[i11 + c] + 2) >> 2;
+          nxtN[d + c] = (curN[i00 + c] + curN[i10 + c] + curN[i01 + c] + curN[i11 + c] + 2) >> 2;
+        }
+      }
+    }
+    curA = nxtA; curN = nxtN; sz = hsz;
+  }
+}
+
+async function parsePbrPackV2(buf, maxBindBytes) {
+  if (!buf || buf.byteLength < 64 || typeof createImageBitmap !== 'function') return null;
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-  if (dv.getUint32(0, true) !== MAGIC_PB || dv.getUint32(4, true) !== 1) return null;
-  const flags = dv.getUint32(8, true);
-  const pbrN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-  const bytes = count * pbrN * pbrN * 4;
-  if (buf.byteLength < 64 + bytes) return null;
-  const data = new Uint8Array(buf.subarray(64, 64 + bytes));
-  if (flags & 1) undeltaRGBA(data);
-  return { pbrN, count, data };
+  if (dv.getUint32(0, true) !== MAGIC_PB || dv.getUint32(4, true) !== 2) return null;
+  const srcN = dv.getUint32(12, true);
+  const count = dv.getUint32(16, true);
+  if (count < 1 || count > 16 || srcN < 64) return null;
+  let dstN = Math.min(pbrRequestedSize(), srcN);
+  // 5-level mip count per tile: sum_{m=0..4} (dstN>>m)^2 = dstN^2 * 341 / 256
+  const tileTexels = (dstN * dstN * 341) / 256;
+  if (dstN === 1024 && count * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 120000000)) dstN = 512;
+  const strideTexels = (dstN * dstN * 341) / 256;
+  const dirBytes = count * 12;
+  if (buf.byteLength < 64 + dirBytes) return null;
+
+  let off = 64 + dirBytes;
+  const jobs = [];
+  for (let t = 0; t < count; t++) {
+    const lenA = dv.getUint32(64 + t * 12, true);
+    const lenB = dv.getUint32(64 + t * 12 + 4, true);
+    const lenC = dv.getUint32(64 + t * 12 + 8, true);
+    if (off + lenA + lenB + lenC > buf.byteLength) return null;
+    const bA = buf.subarray(off, off + lenA); off += lenA;
+    const bB = buf.subarray(off, off + lenB); off += lenB;
+    const bC = buf.subarray(off, off + lenC); off += lenC;
+    jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+  }
+  const decoded = await Promise.all(jobs);
+  const packed = new Uint32Array(count * strideTexels * 2);
+  for (let t = 0; t < count; t++) {
+    buildPbrMipTile(decoded[t][0], decoded[t][1], decoded[t][2], dstN, packed, t * strideTexels * 2);
+  }
+  return { dstN, count, strideTexels, data: packed };
 }
 
 function parseWaterPack(buf) {
@@ -115,18 +199,18 @@ export async function loadAAAPacks(device, biomeId) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
   const [wpBuf, pbBuf, wtBuf] = off ? [null, null, null] : await Promise.all([
-    validBiome ? fetchGz(`./assets/aaa/worldpack_${biomeId}.bin.gz`) : Promise.resolve(null),
-    fetchGz('./assets/aaa/pbrpack_v1.bin.gz'),
-    fetchGz('./assets/aaa/waterpack_v1.bin.gz'),
+    validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
+    fetchBin('./assets/aaa/pbrpack_v2.bin', false),
+    fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
   ]);
   const wp = parseWorldPack(wpBuf);
-  const pb = parsePbrPack(pbBuf);
+  const pb = pbBuf ? await parsePbrPackV2(pbBuf, device.limits?.maxStorageBufferBindingSize) : null;
   const wt = parseWaterPack(wtBuf);
 
-  // Neutral fallback buffers (1 element; shaders check arrayLength(buf) > 16u to enable seamlessly!)
+  // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)
   const giBuf = makeBuf(device, 'aaa far GI + bent normals', wp ? wp.giInterleaved : new Uint32Array([0xff000000, 0x80ff8080]));
   const windBuf = makeBuf(device, 'aaa 3d cfd wind', wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([0x00808080]));
-  const pbrBuf = makeBuf(device, 'aaa terrain pbr', pb ? new Uint32Array(pb.data.buffer, pb.data.byteOffset, pb.data.byteLength >> 2) : new Uint32Array([0xff808080]));
+  const pbrBuf = makeBuf(device, 'aaa ai pbr terrain atlas', pb ? pb.data : new Uint32Array([0xc0808080, 0xff808080]));
   const waterBuf = makeBuf(device, 'aaa fft water + caustics', wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([0x80008080]));
 
   const lN = wp ? wp.lutN : 1;
@@ -153,6 +237,7 @@ export async function loadAAAPacks(device, biomeId) {
     hasGI, hasWind, hasLut, hasPbr, hasWater, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
+    pbrN: pb ? pb.dstN : 1,
     worldSize: wp ? wp.worldSize : 21504,
     destroy() {
       giBuf.destroy(); windBuf.destroy(); pbrBuf.destroy(); waterBuf.destroy(); lutTex.destroy();
