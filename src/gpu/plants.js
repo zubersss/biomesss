@@ -14,14 +14,78 @@ import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
 const CROWN = [0.9, 8.2, 0];           // where a palm's fronds spring from, for a palm of size 1
 
 const jit = (a, b) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return (s - Math.floor(s)) * 2 - 1; };
+// 10 floats/vert (40 B): pos(3), nrm(3), wind, part+tone, cardU (-1 = opaque solid, 0..1 = cutout base->tip), cardV (0..1 across)
 function meshBuilder() {
   const v = [], idx = [];
   return {
     v, idx,
-    vert(x, y, z, nx, ny, nz, wind, part) { const l = Math.hypot(nx, ny, nz) || 1; v.push(x, y, z, nx / l, ny / l, nz / l, wind, part); return v.length / 8 - 1; },
+    vert(x, y, z, nx, ny, nz, wind, part, u = -1, vv = 0) { const l = Math.hypot(nx, ny, nz) || 1; v.push(x, y, z, nx / l, ny / l, nz / l, wind, part, u, vv); return v.length / 10 - 1; },
     tri(a, b, c) { idx.push(a, b, c); },
     quad(a, b, c, d) { idx.push(a, b, c, a, c, d); },
   };
+}
+// SpeedTree / UE5 cupped 3D alpha-cutout branch spray card (7 verts, 6 tris): arched in length & cupped across width
+// so it NEVER reads as a flat paper plane from ground, side, or overhead; smooth transferred crown normals eliminate
+// flat card seams! `flipV` mirrors cardV for natural organic variety across neighboring branches.
+function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, wind0, wind1, roll = 0, flipV = false) {
+  let dl = Math.hypot(dir[0], dir[1], dir[2]) || 1;
+  const fx = dir[0] / dl, fy = dir[1] / dl, fz = dir[2] / dl;
+  // Build tangent frame (right = side, up = arch normal) with optional organic roll around the branch axis
+  let sx = -fz, sy = 0, sz = fx;
+  let sl = Math.hypot(sx, sz);
+  if (sl < 1e-4) { sx = 1; sy = 0; sz = 0; sl = 1; }
+  sx /= sl; sz /= sl;
+  let ux = sy * fz - sz * fy, uy = sz * fx - sx * fz, uz = sx * fy - sy * fx;
+  if (roll) {
+    const cr = Math.cos(roll), sr = Math.sin(roll);
+    const nsx = sx * cr + ux * sr, nsy = sy * cr + uy * sr, nsz = sz * cr + uz * sr;
+    const nux = ux * cr - sx * sr, nuy = uy * cr - sy * sr, nuz = uz * cr - sz * sr;
+    sx = nsx; sy = nsy; sz = nsz; ux = nux; uy = nuy; uz = nuz;
+  }
+  const v0 = flipV ? 1 : 0, v1 = flipV ? 0 : 1, hw = width * 0.5;
+  const cn = (px, py, pz) => {
+    const dx = (px - crownC[0]) / crownR[0], dy = (py - crownC[1]) / crownR[1], dz = (pz - crownC[2]) / crownR[2];
+    const cl = Math.hypot(dx, dy, dz) || 1;
+    // SpeedTree normal transfer: 76% smooth dome/cone crown normal + 24% branch arch normal -> ZERO flat card seams!
+    return [dx / cl * 0.76 + ux * 0.24, dy / cl * 0.76 + uy * 0.24 + 0.16, dz / cl * 0.76 + uz * 0.24];
+  };
+  const pt = (u, sNorm, archK, cupK, w) => {
+    const aOff = (archK * 4 * u * (1 - u) - droop * u * u) * len;
+    const cOff = cupK * cup * hw;
+    const px = root[0] + fx * (u * len) + sx * (sNorm * hw) + ux * (aOff + cOff);
+    const py = root[1] + fy * (u * len) + sy * (sNorm * hw) + uy * (aOff + cOff);
+    const pz = root[2] + fz * (u * len) + sz * (sNorm * hw) + uz * (aOff + cOff);
+    const n = cn(px, py, pz);
+    const vv = v0 + (v1 - v0) * (sNorm * 0.5 + 0.5);
+    return m.vert(px, py, pz, n[0], n[1], n[2], w, part, u, vv);
+  };
+  const wm = wind0 + (wind1 - wind0) * 0.52;
+  const bL = pt(0.0, -0.78, 0.08, -0.30, wind0);
+  const bR = pt(0.0,  0.78, 0.08, -0.30, wind0);
+  const mL = pt(0.52, -1.0, 0.14, -0.38, wm);
+  const mM = pt(0.52,  0.0, 0.14,  0.42, wm);
+  const mR = pt(0.52,  1.0, 0.14, -0.38, wm);
+  const tL = pt(1.0, -0.82, 0.04, -0.32, wind1);
+  const tR = pt(1.0,  0.82, 0.04, -0.32, wind1);
+  m.tri(bL, bR, mM); m.tri(bL, mM, mL); m.tri(bR, mR, mM);
+  m.tri(mL, mM, tL); m.tri(mM, mR, tR); m.tri(mM, tR, tL);
+}
+// Builds a lush volumetric SpeedTree foliage cluster of radiating cupped branch sprays around a limb tip `c`.
+function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt) {
+  for (let i = 0; i < count; i++) {
+    const az = i * 2.39996 + salt * 1.7 + 0.22 * jit(salt + i, 1);
+    const ca = Math.cos(az), sa = Math.sin(az);
+    const layer = i % 3; // 0: outer overhanging spray, 1: mid-angled lush spray, 2: upper/inner dome filler
+    const pitch = layer === 0 ? 0.08 + 0.24 * jit(i, salt + 2) : layer === 1 ? 0.42 + 0.22 * jit(i, salt + 3) : 0.78 + 0.28 * jit(i, salt + 4);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const rOff = (layer === 2 ? 0.12 : 0.26) * (0.7 + 0.45 * Math.abs(jit(i, salt + 5)));
+    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? -0.15 : layer === 0 ? -0.25 : 0.05) * ry, c[2] - sa * rx * rOff];
+    const len = rx * (layer === 2 ? 1.25 : 1.48) * (0.86 + 0.26 * Math.abs(jit(i, salt + 6)));
+    const w = rx * (layer === 2 ? 1.15 : 1.32) * (0.88 + 0.24 * Math.abs(jit(i, salt + 7)));
+    const roll = (layer === 1 ? (i % 2 ? 0.55 : -0.55) : 0.34 * jit(i, salt + 8));
+    const tone = part + 0.14 + 0.80 * ((i * 0.37 + salt * 0.19) % 1);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w, len, layer === 0 ? 0.28 : 0.16, 0.32, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1);
+  }
 }
 
 // A date palm (part 0 its trunk, 1 its fronds). Its crown is laid out once, here, and shared by its mesh near and far
@@ -98,14 +162,15 @@ function palm(far = false) {
     const tone = fr.dead ? 0.02 + 0.03 * ((fi * 0.37) % 1) : 0.12 + 0.87 * ((fi * 0.61 + 0.2) % 1);
     // (far too, each frond folded down along its rib: until build 1076 a far frond was a flat ribbon, gone to a thread
     // seen edge on, and a palm from 90 m out read as a few sticks)
-    const pts = frondPath(fr, segs), first = m.v.length / 8, per = 3;
+    const pts = frondPath(fr, segs), first = m.v.length / 10, per = 3;
+    const flipF = (fi & 1) === 1;
     pts.forEach(([px, py, pz, pitch], s) => {
-      const u = s / segs, half = frondHalf(fr, u) * (far ? FAR_FROND_W : s & 1 ? 0.9 : 1.0), cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const u = s / segs, half = frondHalf(fr, u) * (far ? FAR_FROND_W : s & 1 ? 0.94 : 1.05), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const ux = -sp * ca, uy = cp, uz = -sp * sa;          // the rib's up here
       const fold = half * (fr.dead ? 0.7 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
-      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part);
-      m.vert(px, py, pz, ux, uy, uz, w, part);
-      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part);
+      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part, u, flipF ? 1 : 0);
+      m.vert(px, py, pz, ux, uy, uz, w, part, u, 0.5);
+      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part, u, flipF ? 0 : 1);
     });
     for (let s = 0; s < segs; s++) {
       const a = first + s * per;
@@ -115,7 +180,7 @@ function palm(far = false) {
   // dates: a few bunches hanging under the crown on their stalks, amber-brown (near only)
   for (let k = 0; k < (far ? 0 : 3); k++) {
     const az = k * 2.1 + 1.1, ca = Math.cos(az), sa = Math.sin(az), cx = CROWN[0] + ca * 0.55, cz = CROWN[2] + sa * 0.55, y0 = CROWN[1] - 0.25;
-    const r = 0.15, top = m.vert(cx, y0, cz, 0, 1, 0, 0.35, 1 + 0.08 * 0.99), mid = m.v.length / 8;
+    const r = 0.15, top = m.vert(cx, y0, cz, 0, 1, 0, 0.35, 1 + 0.08 * 0.99), mid = m.v.length / 10;
     for (let i = 0; i < 4; i++) { const a = i / 4 * Math.PI * 2 + az; m.vert(cx + ca * 0.15 + Math.cos(a) * r, y0 - 0.35, cz + sa * 0.18 + Math.sin(a) * r, Math.cos(a), -0.2, Math.sin(a), 0.4, 1 + 0.08 * 0.99); }
     const bot = m.vert(cx + ca * 0.25, y0 - 0.8, cz + sa * 0.3, 0, -1, 0, 0.45, 1 + 0.08 * 0.99);
     for (let i = 0; i < 4; i++) { m.tri(top, mid + (i + 1) % 4, mid + i); m.tri(bot, mid + i, mid + (i + 1) % 4); }
@@ -126,18 +191,20 @@ function palm(far = false) {
 const FAR_FROND_W = 1.2;            // (far, its fewer fronds each a little wider, so the crown is as full: the card's too)
 const PALM_FAR = [...PALM_FRONDS.keys()].filter(i => PALM_FRONDS[i].dead ? (i - PALM_GREEN) % 2 === 0 : i % 3 !== 1);
 
+// Wild bush / scrub: organic woody branching twigs + radiating SpeedTree alpha-cutout leafy branch sprays (Part 2).
 function scrub() {
   const m = meshBuilder();
-  const branches = 11;
-  for (let b = 0; b < branches; b++) {
-    const az = b / branches * Math.PI * 2 + (b % 2) * 0.4, el = 0.55 + ((b * 7) % 5) * 0.16, len = 0.75 + ((b * 3) % 4) * 0.13;
-    const dx = Math.cos(az) * Math.cos(el), dy = Math.sin(el), dz = Math.sin(az) * Math.cos(el), sx = -Math.sin(az), sz = Math.cos(az);
-    const tone = 2 + ((b * 0.29) % 1) * 0.99, w0 = 0.035, w1 = 0.11;
-    const a = m.vert(-sx * w0, 0, -sz * w0, dx * -0.3 + sx * 0.2, 0.6, dz * -0.3 + sz * 0.2, 0, tone), bq = m.vert(sx * w0, 0, sz * w0, dx * -0.3 - sx * 0.2, 0.6, dz * -0.3 - sz * 0.2, 0, tone);
-    const mx = dx * len * 0.55, my = dy * len * 0.55, mz = dz * len * 0.55;
-    const c = m.vert(mx + sx * w1, my, mz + sz * w1, -dx * 0.4, 0.7, -dz * 0.4, 0.4, tone), d = m.vert(mx - sx * w1, my, mz - sz * w1, -dx * 0.4, 0.7, -dz * 0.4, 0.4, tone);
-    const t1 = m.vert(dx * len + sx * w1 * 1.6, dy * len * 0.92, dz * len + sz * w1 * 1.6, 0, 1, 0, 1, tone), t2 = m.vert(dx * len * 1.05 - sx * w1 * 1.2, dy * len, dz * len * 1.05 - sz * w1 * 1.2, 0, 1, 0, 1, tone);
-    m.quad(a, bq, c, d); m.tri(d, c, t1); m.tri(d, t1, t2);
+  const cC = [0, 0.48, 0], cR = [0.75, 0.55, 0.75];
+  for (let b = 0; b < 5; b++) {
+    const az = b * 1.2566 + 0.3 * (b % 2), el = 0.62 + 0.14 * (b % 3), len = 0.48 + 0.1 * (b % 2);
+    limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len, Math.sin(el) * len, Math.sin(az) * Math.cos(el) * len], 0.032, 2, 0.0, 0.35);
+  }
+  for (let b = 0; b < 8; b++) {
+    const az = b * 2.39996 + 0.2, pitch = 0.25 + 0.42 * ((b * 3) % 4) / 3, len = 0.78 + 0.16 * (b % 3);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const tone = 2 + ((b * 0.29 + 0.11) % 0.94);
+    branchCard(m, [Math.cos(az) * 0.06, 0.12 + 0.12 * (b % 3), Math.sin(az) * 0.06], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
+      0.72, len, 0.22, 0.28, cC, cR, tone, 0.12, 1.0, (b % 2 ? 0.35 : -0.35), (b & 1) === 1);
   }
   return m;
 }
@@ -165,16 +232,17 @@ function grass() {
   return m;
 }
 
-// A sculpted alpine pine: tapered organic trunk with flared base and lush asymmetric drooping bough tiers. Parts 4 and 5.
+// SpeedTree / UE5 Alpine Spruce & Pine: tapered root-flared trunk + visible woody bough stubs + 36 layered arching
+// drooping evergreen pine-needle bough spray cards arranged in organic golden-angle whorls (NO solid cones!). Parts 4 & 5.
 function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   const m = meshBuilder();
-  const H = 9.2;
-  const rings = sides >= 6 ? [[0, 0.30, 0], [0.22, 0.22, 0.08], [0.55, 0.15, 0.28], [0.85, 0.06, 0.55]] : [[0, 0.24, 0], [0.82, 0.07, 0.5]];
+  const H = 9.2, near = seg >= 7;
+  const rings = near ? [[0, 0.34, 0], [0.10, 0.27, 0.04], [0.28, 0.22, 0.12], [0.55, 0.15, 0.30], [0.80, 0.08, 0.52], [0.96, 0.025, 0.72]] : [[0, 0.26, 0], [0.5, 0.15, 0.25], [0.92, 0.04, 0.60]];
   rings.forEach(([fr, r, w], j) => {
-    const cx = Math.sin(fr * 2.6) * 0.06, cz = Math.cos(fr * 2.1) * 0.05;
+    const cx = Math.sin(fr * 2.8) * 0.07, cz = Math.cos(fr * 2.2) * 0.06;
     for (let i = 0; i < sides; i++) {
       const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
-      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + ((j & 1) ? 0.5 : 0.25));
+      m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + ((j & 1) ? 0.55 : 0.25));
     }
   });
   for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides; i++) {
@@ -183,34 +251,43 @@ function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   }
   for (let r = 0; r < (roots ? 5 : 0); r++) {            // roots
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    const a = m.vert(ca * 0.12 + sx * 0.10, 0.12, sa * 0.12 + sz * 0.10, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.12 - sx * 0.10, 0.12, sa * 0.12 - sz * 0.10, ca, 0.3, sa, 0, 4.1);
-    const c = m.vert(ca * 0.6, -0.5, sa * 0.6, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.1, -1.1 - 0.2 * (r % 3), sa * 1.1, ca, 0.3, sa, 0, 4.1);
+    const a = m.vert(ca * 0.14 + sx * 0.11, 0.16, sa * 0.14 + sz * 0.11, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.14 - sx * 0.11, 0.16, sa * 0.14 - sz * 0.11, ca, 0.3, sa, 0, 4.1);
+    const c = m.vert(ca * 0.65, -0.5, sa * 0.65, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.15, -1.1 - 0.2 * (r % 3), sa * 1.15, ca, 0.3, sa, 0, 4.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
   m.trunk = m.idx.length;
-  // the tiers of boughs: near (seg 7 or more) each arches out from the trunk and droops at its tips, a ring of bough
-  // ends each its own length; far, a plain cone
-  const arch = seg >= 7;
-  for (let t = 0; t < tiers; t++) {
-    const u = t / (tiers - 1), y0 = 1.5 + u * 5.4, y1 = y0 + 2.6 - u * 0.5, rad = 2.3 - u * 1.55, tw = t * 0.45;
-    const tip = m.vert(0, y1, 0, 0, 1, 0, 0.35 + 0.65 * u, 5 + 0.12 + 0.18 * (t % 2));
-    const mid = m.v.length / 8;
-    if (arch) for (let i = 0; i < seg; i++) {
-      const a = (i + 0.5) / seg * Math.PI * 2 + tw, r = rad * 0.55;
-      m.vert(Math.cos(a) * r, y0 + (y1 - y0) * 0.38, Math.sin(a) * r, Math.cos(a) * 0.4, 0.9, Math.sin(a) * 0.4, 0.45 + 0.55 * u, 5 + 0.35 + 0.3 * ((i * 0.53 + t * 0.17) % 1));
+  // Visible woody bough limbs protruding from the lower/mid trunk into the pine needle sprays (near only)
+  const cC = [0, 3.6, 0], cR = [2.4, 5.2, 2.4];
+  if (near) {
+    for (let k = 0; k < 10; k++) {
+      const u = k / 10, y = 1.8 + u * 4.8, az = k * 2.39996 + 0.4, rad = (1.65 - u * 1.15);
+      limb(m, [0, y, 0], [Math.cos(az) * rad, y - 0.22 * (1 - u), Math.sin(az) * rad], 0.055 * (1 - 0.4 * u), 4, 0.18 + 0.35 * u, 0.45 + 0.45 * u);
     }
-    const first = m.v.length / 8;
-    for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2 + tw, r = rad * (i % 2 ? 0.84 : 1.0) * (arch ? 1.0 + 0.14 * jit(t * 7 + i, 5) : 1.0);
-      m.vert(Math.cos(a) * r, y0 - (arch ? 0.5 + 0.2 * jit(i, t) : 0.35) * (i % 2 ? 0.4 : 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.83, Math.sin(a) * 0.55, 0.5 + 0.5 * u, 5 + 0.55 + 0.4 * ((i * 0.37 + t * 0.21) % 1));
+  }
+  // Layered whorls of arching, snow-catching SpeedTree pine needle bough sprays from low skirt to spire tip!
+  const nWhorls = near ? 7 : 4;
+  for (let t = 0; t < nWhorls; t++) {
+    const u = t / (nWhorls - 1);
+    const y0 = 1.55 + u * 6.45;
+    const rad = (2.55 - u * 1.72) * (near ? 1.0 : 1.15);
+    const perW = near ? Math.max(3, Math.round(6.2 - u * 2.8)) : Math.max(3, Math.round(4.2 - u * 1.5));
+    for (let i = 0; i < perW; i++) {
+      const az = i / perW * Math.PI * 2 + t * 1.18 + 0.22 * jit(t * 7 + i, 3);
+      const ca = Math.cos(az), sa = Math.sin(az);
+      // Lower boughs sweep gently downward & out; upper boughs reach upward toward the crown spire!
+      const pitch = (-0.28 + u * 0.72) + 0.12 * jit(i, t + 9);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const bLen = rad * (1.02 + 0.18 * jit(t * 5 + i, 2));
+      const bW = bLen * (near ? 0.92 : 1.12);
+      const tone = 5 + 0.18 + 0.78 * ((i * 0.37 + t * 0.23) % 1);
+      branchCard(m, [ca * 0.08, y0 + 0.15 * jit(i, t), sa * 0.08], [ca * cp, sp, sa * cp],
+        bW, bLen, 0.28 * (1 - 0.65 * u), 0.28, cC, cR, tone, 0.28 + 0.45 * u, 0.48 + 0.52 * u, 0.22 * jit(i, t + 4), ((i + t) & 1) === 1);
     }
-    if (!arch) { for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg); continue; }
-    for (let i = 0; i < seg; i++) {
-      const j = (i + 1) % seg;
-      m.tri(tip, mid + i, mid + (i + seg - 1) % seg);
-      m.tri(mid + i, first + i, first + j);
-      m.tri(mid + i, mid + (i + seg - 1) % seg, first + i);
-    }
+  }
+  // Crossed vertical evergreen leader-shoot sprays forming the natural jagged alpine spire tip!
+  for (let i = 0; i < (near ? 3 : 2); i++) {
+    const az = i / (near ? 3 : 2) * Math.PI + 0.3;
+    branchCard(m, [0, 7.65, 0], [Math.cos(az) * 0.18, 0.98, Math.sin(az) * 0.18], 1.18, 1.85, 0.04, 0.15, cC, cR, 5 + 0.72 + 0.08 * i, 0.75, 1.0, az, i === 1);
   }
   return m;
 }
@@ -249,8 +326,22 @@ function thorn(far = false) {
       limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
   }
-  // the crown: the pads, their tops level-ish (an umbrella's), their undersides flatter still; far, plainer pads
-  THORN_PADS.forEach(([x, y, z, rx, ry], i) => clump(m, [x, y, z], rx, ry, 7, i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9, far ? 1 : 2, far ? 6 : 10, i * 2.3 + 1, far ? 0.22 : 0.44));
+  // SpeedTree / UE5 flat-topped feathery savanna acacia leaf-spray layers (replaces solid pancake balls!)
+  const cC = [0, 5.1, 0], cR = [4.5, 1.35, 4.5];
+  THORN_PADS.forEach(([x, y, z, rx, ry], i) => {
+    const nCards = far ? (i < 8 ? 2 : 1) : (i >= 8 ? 3 : 4);
+    const wPad = i >= 8 ? 0.80 : i >= THORN_OUTER ? 0.75 : 0.90;
+    for (let k = 0; k < nCards; k++) {
+      const az = Math.atan2(z, x) + (k - (nCards - 1) * 0.5) * 1.15 + 0.25 * jit(i * 5 + k, 3);
+      const ca = Math.cos(az), sa = Math.sin(az);
+      const pitch = (k === nCards - 1 && !far) ? 0.36 : 0.04 + 0.14 * jit(k, i + 7);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const root = [x - ca * rx * 0.36, y - ry * 0.18 + (k % 2 ? 0.14 : -0.08) * ry, z - sa * rx * 0.36];
+      const tone = 7 + 0.18 + 0.76 * ((i * 0.29 + k * 0.41) % 1);
+      branchCard(m, root, [ca * cp, sp, sa * cp], rx * (far ? 1.65 : 1.50), rx * (far ? 1.65 : 1.48), 0.10, 0.22,
+        cC, cR, tone, wPad * 0.72, wPad, 0.24 * jit(i, k + 2), ((i + k) & 1) === 1);
+    }
+  });
   return m;
 }
 
@@ -292,20 +383,18 @@ function reed() {
   return m;
 }
 
-// A low shrub (juniper): a dark mound in three ragged tiers. Part 9: it behaves as scrub does, evergreen, and
-// carries snow where it is cold.
+// A low alpine juniper shrub: radiating SpeedTree evergreen bough sprays carrying snow where it is cold. Part 9.
 function shrub() {
   const m = meshBuilder();
-  const tiers = 4, seg = 8;
-  for (let t = 0; t < tiers; t++) {
-    const u = t / (tiers - 1), y0 = 0.02 + u * 0.28, y1 = y0 + 0.42 - u * 0.1, rad = 0.85 - u * 0.5, cx = (t - 1) * 0.12, cz = (t % 2) * 0.1;
-    const tip = m.vert(cx, y1, cz, 0, 1, 0, 0.5 + 0.5 * u, 9 + 0.15 + 0.2 * (t % 2));
-    const first = m.v.length / 8;
-    for (let i = 0; i < seg; i++) {
-      const a = i / seg * Math.PI * 2 + t * 0.6, r = rad * (i % 2 ? 0.78 : 1.0);
-      m.vert(cx + Math.cos(a) * r, y0 * (i % 2 ? 1 : 0.4), cz + Math.sin(a) * r, Math.cos(a) * 0.6, 0.8, Math.sin(a) * 0.6, 0.3 + 0.5 * u, 9 + 0.5 + 0.45 * ((i * 0.37 + t * 0.21) % 1));
-    }
-    for (let i = 0; i < seg; i++) m.tri(tip, first + i, first + (i + 1) % seg);
+  const cC = [0, 0.38, 0], cR = [0.9, 0.45, 0.9];
+  for (let i = 0; i < 9; i++) {
+    const tier = i < 5 ? 0 : 1;
+    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.14 + 0.12 * (i % 2) : 0.56 + 0.18 * (i % 2);
+    const cp = Math.cos(pitch), sp = Math.sin(pitch);
+    const len = tier === 0 ? 0.88 + 0.12 * (i % 3) : 0.58 + 0.10 * (i % 2);
+    const tone = 9 + 0.22 + 0.72 * ((i * 0.37) % 1);
+    branchCard(m, [Math.cos(az) * 0.05, 0.06 + tier * 0.20, Math.sin(az) * 0.05], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
+      len * 0.92, len, 0.20, 0.28, cC, cR, tone, 0.25 + tier * 0.2, 0.75 + tier * 0.25, 0.28 * jit(i, 5), (i & 1) === 1);
   }
   return m;
 }
@@ -317,7 +406,7 @@ function shrub() {
 // (a deterministic jitter, -1..1, so that every tree of a kind is the same mesh)
 // a tube of `sides` round a path of points [x, y, z, r], each ring with its wind share and tone
 function tube(m, pts, sides, part, wind) {
-  const first = m.v.length / 8;
+  const first = m.v.length / 10;
   pts.forEach((p, j) => {
     for (let i = 0; i < sides; i++) {
       const a = i / sides * Math.PI * 2 + j * 0.4;
@@ -336,7 +425,7 @@ function limb(m, from, to, r, part, w0, w1) {
   // (two directions across the limb)
   let ax = -dz, az = dx; const al = Math.hypot(ax, az) || 1; ax /= al; az /= al;
   const bx = dy * az / l, by = (dz * ax - dx * az) / l, bz = -dy * ax / l;
-  const first = m.v.length / 8, s = 4;
+  const first = m.v.length / 10, s = 4;
   for (let i = 0; i < s; i++) {
     const a = i / s * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
     m.vert(from[0] + (ax * c + bx * sn) * r, from[1] + by * sn * r, from[2] + (az * c + bz * sn) * r, ax * c + bx * sn, by * sn + 0.2, az * c + bz * sn, w0, part + 0.6);
@@ -344,10 +433,10 @@ function limb(m, from, to, r, part, w0, w1) {
   const tip = m.vert(to[0], to[1], to[2], dx / l, dy / l, dz / l, w1, part + 0.8);
   for (let i = 0; i < s; i++) m.tri(first + i, tip, first + (i + 1) % s);
 }
-// a clump of leaves: a lumpy ball (rings x seg, its points pushed in and out), lit as if round
+// a clump of leaves: kept as helper only if needed (primary canopies now use SpeedTree branchCard sprays!)
 function clump(m, c, rx, ry, part, wind, rings, seg, salt, rag = 0.22) {
   const top = m.vert(c[0], c[1] + ry, c[2], 0, 1, 0, wind, part + 0.85);
-  const first = m.v.length / 8;
+  const first = m.v.length / 10;
   for (let j = 1; j <= rings; j++) {
     const v = j / (rings + 1), el = Math.PI * (0.5 - v), cy = Math.sin(el), cr = Math.cos(el);
     for (let i = 0; i < seg; i++) {
@@ -375,21 +464,31 @@ const roots5 = (m, part, spread = 1) => {
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
 };
-// The canopy tree: a straight grey trunk to 7 m that forks into four limbs under a crown of lumpy clumps, the
-// jungle's roof (some 14 m at size 1). Parts 10 and 11.
+// SpeedTree / UE5 Broadleaf Canopy Tree: organic gnarled trunk + multi-fork woody limbs + secondary boughs +
+// 40 cupped alpha-cutout leafy branch sprays (replaces solid spheres with real airy UE5 canopy!). Parts 10 and 11.
 function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   const m = meshBuilder();
-  tube(m, [[0, 0, 0, 0.50], [0.05, 1.4, 0.02, 0.39], [0.12, 3.8, 0.06, 0.33], [0.22, 7.0, 0.10, 0.27]], sides, 10, t => 0.15 * t * t);
+  const near = rings >= 3;
+  tube(m, [[0, 0, 0, 0.56], [0.06, 1.3, 0.03, 0.40], [0.14, 3.8, 0.08, 0.33], [0.22, 7.0, 0.10, 0.27]], sides, 10, t => 0.15 * t * t);
   if (roots) roots5(m, 10);
   m.trunk = m.idx.length;
   const fork = [0.2, 6.8, 0.1];
   const tips = [[3.4, 10.2, 0.6], [-2.6, 10.6, 2.0], [-1.4, 10.0, -3.0], [1.6, 11.4, -1.2]];
-  tips.forEach(t => limb(m, fork, t, 0.2, 10, 0.15, 0.45));
-  // the crown: a clump over each limb, one over them all and two between
-  // (and two lower down, under the limbs: a deep crown, the forest's roof closed overhead)
-  const cl = [[3.2, 11.2, 0.6, 3.0, 2.0], [-2.5, 11.5, 2.0, 3.1, 2.1], [-1.3, 11.0, -2.9, 2.9, 2.0], [1.5, 12.2, -1.2, 2.8, 2.0],
-    [0.3, 13.2, 0.2, 3.3, 2.2], [0.6, 11.0, 2.6, 2.4, 1.7], [-3.2, 10.6, -0.5, 2.3, 1.6], [2.2, 9.3, -2.4, 2.3, 1.4], [-1.6, 9.1, 3.2, 2.2, 1.4]];
-  cl.slice(0, rings < 3 ? 4 : cl.length).forEach((c, i) => clump(m, c, c[3] * (rings < 3 ? 1.25 : 1), c[4] * (rings < 3 ? 1.2 : 1), 11, 0.7 + 0.08 * i, rings, seg, i * 3.1, rings < 3 ? 0.22 : 0.34));
+  tips.forEach((t, i) => {
+    const mid = [fork[0] + (t[0] - fork[0]) * 0.55, fork[1] + (t[1] - fork[1]) * 0.58, fork[2] + (t[2] - fork[2]) * 0.55];
+    if (near) {
+      tube(m, [[fork[0], fork[1], fork[2], 0.21], [mid[0], mid[1], mid[2], 0.15], [t[0], t[1], t[2], 0.09]], 4, 10, u => 0.15 + 0.30 * u);
+      const az = Math.atan2(t[2], t[0]);
+      for (const da of [-0.65, 0.62]) {
+        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.2, mid[1] + 1.55, mid[2] + Math.sin(az + da) * 2.2], 0.085, 10, 0.32, 0.55);
+      }
+    } else limb(m, fork, t, 0.2, 10, 0.15, 0.45);
+  });
+  const cC = [0.3, 11.4, 0.0], cR = [5.6, 2.9, 5.6];
+  const cl = [[3.2, 11.1, 0.6, 2.8, 1.9], [-2.5, 11.4, 2.0, 2.9, 2.0], [-1.3, 10.9, -2.9, 2.7, 1.9], [1.5, 12.1, -1.2, 2.7, 1.9],
+    [0.3, 13.0, 0.2, 3.0, 2.0], [0.6, 10.9, 2.6, 2.4, 1.6], [-3.2, 10.5, -0.5, 2.3, 1.5], [2.2, 9.4, -2.3, 2.2, 1.4], [-1.6, 9.2, 3.1, 2.2, 1.4]];
+  const list = near ? cl : cl.slice(0, 5);
+  list.forEach((c, i) => speedCluster(m, c, c[3] * (near ? 1.0 : 1.25), c[4] * (near ? 1.0 : 1.2), near ? (i < 5 ? 5 : 4) : 3, cC, cR, 11, 0.70 + 0.05 * i, i * 3.1 + 1.0));
   // lianas: woody vines hanging from the limbs, swaying (near only)
   if (roots) for (const [x, y, z, l] of [[2.6, 9.4, 0.5, 6.5], [-2.0, 9.6, 1.6, 7.6], [-0.9, 9.2, -2.3, 5.2], [1.2, 10.0, -1.0, 8.2]]) {
     const pts = [];
@@ -398,12 +497,12 @@ function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   }
   return m;
 }
-// The emergent (a kapok): a pale trunk rising straight to 26 m out of five buttress fins, limbs that spread level near
-// its top and a wide, flat crown in layers standing over the jungle's roof. Parts 12 and 13.
+// SpeedTree / UE5 Emergent Kapok: towering buttressed pale trunk + massive horizontal limbs + tiered airy SpeedTree
+// broadleaf canopy sprays floating above the jungle roof. Parts 12 and 13.
 function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const m = meshBuilder();
-  tube(m, [[0, 0, 0, 0.75], [0, 2.5, 0, 0.55], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, t => 0.08 * t * t);
-  // the buttresses: thin fins running out from the trunk's foot, each a triangle each side
+  const near = rings >= 2;
+  tube(m, [[0, 0, 0, 0.80], [0, 2.5, 0, 0.58], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, t => 0.08 * t * t);
   for (let b = 0; b < (roots ? 5 : 0); b++) {
     const az = b / 5 * Math.PI * 2 + 0.5, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.09, sz = ca * 0.09;
     const top = [ca * 0.5, 4.2 + 0.5 * (b % 2), sa * 0.5], out = [ca * (2.6 + 0.4 * (b % 3)), -0.2, sa * (2.6 + 0.4 * (b % 3))], foot = [ca * 0.4, -0.3, sa * 0.4];
@@ -414,14 +513,21 @@ function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   m.trunk = m.idx.length;
   const fork = [0.3, 23.5, 0.1];
   const tips = [[6.5, 25.2, 1.0], [-5.0, 25.6, 4.4], [-3.0, 25.0, -5.8], [3.8, 26.2, -4.5], [0.5, 27.0, 5.5]];
-  tips.forEach(t => limb(m, fork, t, 0.3, 12, 0.08, 0.3));
-  // the crown: wide, flat clumps at the limbs' ends and one over the middle
-  const cl = [[6.2, 26.0, 1.0, 4.2, 1.6], [-4.8, 26.4, 4.3, 4.4, 1.7], [-2.9, 25.8, -5.6, 4.0, 1.6], [3.6, 27.0, -4.4, 4.1, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0.0, 5.2, 1.9]];
-  cl.forEach((c, i) => clump(m, c, c[3], c[4], 13, 0.6 + 0.06 * i, rings, seg, 7 + i * 2.3, rings < 2 ? 0.22 : 0.34));
+  tips.forEach(t => {
+    limb(m, fork, t, 0.3, 12, 0.08, 0.3);
+    if (near) {
+      const mid = [fork[0] + (t[0] - fork[0]) * 0.6, fork[1] + (t[1] - fork[1]) * 0.6, fork[2] + (t[2] - fork[2]) * 0.6];
+      const az = Math.atan2(t[2], t[0]);
+      limb(m, mid, [mid[0] + Math.cos(az + 0.7) * 3.0, mid[1] + 1.2, mid[2] + Math.sin(az + 0.7) * 3.0], 0.14, 12, 0.22, 0.40);
+      limb(m, mid, [mid[0] + Math.cos(az - 0.7) * 3.0, mid[1] + 1.0, mid[2] + Math.sin(az - 0.7) * 3.0], 0.14, 12, 0.22, 0.40);
+    }
+  });
+  const cC = [0.3, 27.0, 0.0], cR = [9.6, 2.4, 9.6];
+  const cl = [[6.2, 26.0, 1.0, 4.1, 1.6], [-4.8, 26.4, 4.3, 4.3, 1.7], [-2.9, 25.8, -5.6, 3.9, 1.6], [3.6, 27.0, -4.4, 4.0, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0.0, 4.9, 1.9]];
+  cl.forEach((c, i) => speedCluster(m, c, c[3] * (near ? 1.0 : 1.15), c[4], near ? (i === 5 ? 9 : 7) : 3, cC, cR, 13, 0.60 + 0.05 * i, 7 + i * 2.3));
   return m;
 }
-// A tree fern: a thin dark stem 3.5 m tall under a crown of long arching fronds, the jungle's understorey. Parts 14
-// and 15.
+// A tree fern: shaggy dark stem under long arching alpha-cutout lacy fern fronds. Parts 14 and 15.
 function fern(fronds = 12, segs = 6) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.16], [0.08, 1.8, 0, 0.13], [0.15, 3.5, 0.05, 0.12]], 5, 14, t => 0.25 * t * t);
@@ -431,13 +537,13 @@ function fern(fronds = 12, segs = 6) {
     const az = f / fronds * Math.PI * 2 + (f % 2) * 0.25, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     let pitch = f % 3 === 0 ? 1.0 : 0.65; const len = 2.4 + 0.4 * (f % 3);
     let px = cx, py = cy, pz = cz;
-    const first = m.v.length / 8;
+    const first = m.v.length / 10, flipF = (f & 1) === 1;
     for (let s = 0; s <= segs; s++) {
-      const u = s / segs, half = 0.45 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.02, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * ((f * 0.37) % 1);
+      const u = s / segs, half = 0.56 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.05, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * ((f * 0.37) % 1);
       const cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
-      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part);
-      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part);
-      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part);
+      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part, u, flipF ? 1 : 0);
+      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part, u, 0.5);
+      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part, u, flipF ? 0 : 1);
       const st = len / segs; px += cp * ca * st; py += sp * st; pz += cp * sa * st;
       pitch -= 1.9 / segs * (0.5 + u);
     }
@@ -445,7 +551,7 @@ function fern(fronds = 12, segs = 6) {
   }
   return m;
 }
-// A banana plant: a green stem 2.5 m tall and eight great paddle leaves, some torn. Parts 16 and 17.
+// A banana plant: green stem and great arched alpha-cutout torn tropical paddle leaves. Parts 16 and 17.
 function banana(leaves = 10, segs = 5) {
   const m = meshBuilder();
   tube(m, [[0, 0, 0, 0.17], [0, 1.4, 0, 0.14], [0.03, 2.5, 0, 0.11]], 5, 16, t => 0.2 * t);
@@ -454,13 +560,13 @@ function banana(leaves = 10, segs = 5) {
     const az = f / leaves * Math.PI * 2 * 1.618, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
     let pitch = 1.25 - 0.08 * (f % 4); const len = 2.2 + 0.25 * (f % 3);
     let px = 0.03, py = 2.3 + 0.08 * (f % 3), pz = 0;
-    const first = m.v.length / 8;
+    const first = m.v.length / 10, flipF = (f & 1) === 1;
     for (let s = 0; s <= segs; s++) {
-      const u = s / segs, half = (0.05 + 0.42 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.6 : 1);
+      const u = s / segs, half = (0.06 + 0.48 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.72 : 1);
       const w = 0.2 + 0.8 * u, part = 17 + 0.1 + 0.8 * ((f * 0.29) % 1), cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
-      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part);
-      m.vert(px, py, pz, ux, uy, uz, w, part);
-      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part);
+      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part, u, flipF ? 1 : 0);
+      m.vert(px, py, pz, ux, uy, uz, w, part, u, 0.5);
+      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part, u, flipF ? 0 : 1);
       const st = len / segs; px += cp * ca * st; py += sp * st; pz += cp * sa * st;
       pitch -= 1.35 / segs * (0.4 + u);
     }
@@ -590,9 +696,12 @@ ${FRAME}
 @group(1) @binding(10) var tArtAlb : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Albedo RGB + Roughness)
 @group(1) @binding(11) var tArtNrm : texture_2d_array<f32>; // Colab AI Round 2 WorldArt (Marigold Normal XZ, AO, Height)
 @group(1) @binding(12) var sArt : sampler;                  // Repeating hardware trilinear sampler
+@group(1) @binding(13) var tFolAlb : texture_2d_array<f32>; // Colab UE5 SpeedTree Cutout Foliage (RGB + Cutout Alpha)
+@group(1) @binding(14) var tFolNrm : texture_2d_array<f32>; // Colab UE5 SpeedTree Cutout Foliage (Marigold Nx, Nz, AO, Translucency)
+@group(1) @binding(15) var sFol : sampler;                  // Clamp-to-edge hardware trilinear sampler
 ${FIELD_READ}
 ${SKY}
-struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }
+struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 const HAND_FAR = ${FAR_ON};
 
@@ -622,7 +731,7 @@ fn crownForm(part : i32, q : vec3f) -> vec4f {
   return vec4f(nf / max(length(nf), 1e-6), mix(0.55, 1.0, smoothstep(0.3, 1.0, e)) * mix(0.72, 1.0, smoothstep(-1.0, 0.5, d.y / ry)));
 }
 fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.toFixed(1)}, ${TREE_TALL.fern.toFixed(1)}, part < 16), ${TREE_TALL.kapok.toFixed(1)}, part < 14), ${TREE_TALL.broadleaf.toFixed(1)}, part < 12); }
-@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec2f, @location(3) inst : vec4f) -> VOut {
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec4f, @location(3) inst : vec4f) -> VOut {
   let base = inst.xy; let size = inst.z; let own = inst.w;
   // (a pine's trunk and needles, parts 4 and 5, behave as a palm's trunk and fronds, parts 0 and 1)
   let part = i32(floor(a.y)); let tone = fract(a.y);
@@ -756,15 +865,15 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   // in shade, low down and deep inside darker still; near, each clump of leaves is lit as its own, as before. Until
   // build 1053 every crown was lit alike on both sides at any distance: from high up a wood was one flat green.)
   var formK = 0.0; var formAO = 1.0;
+  let isCard = a.z >= -0.5;
   if (kind == 1 && (straight || part == 1)) {
     let cf = crownForm(part, p0);
     formK = smoothstep(0.025, 0.14, toCam * F.misc.w);
     let nf = vec3f(ca * cf.x - sa * cf.z, cf.y, sa * cf.x + ca * cf.z);
     n = mix(n, nf * max(length(n), 0.5), formK);
-    formAO = mix(1.0, cf.w, formK);
-    // (near, a thorn tree's pads are darker on their undersides, in their own shade: until build 1073 they were lit
-    // alike above and below, and the crown read as a flat slab)
-    if (part == 7) { formAO *= mix(mix(0.5, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
+    // SpeedTree inner-canopy depth shadowing: dark emerald core inside the crown, bright sunlit outer foliage!
+    formAO = mix(select(1.0, 0.56 + 0.44 * cf.w, isCard), cf.w, formK);
+    if (part == 7) { formAO *= mix(mix(0.62, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
   }
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
@@ -897,42 +1006,53 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
   var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);          // on fire
   let distW = distance(F.cam.xyz, world);
+  let cb = cloudsBetween(world, distW);
+  let cloudVis = 1.0 - cb.a;
+  let tau = airTau(world.y, distW);
+  let T = hazeThrough(tau);
+  let hz = airTint(view, 1.0 - exp(-(tau.x + tau.y + tau.z))) * (1.0 - T);
+  let cs = mix(0.48, 1.0, cloudShadowQuick(world));
+  o.wnrm = vec4f(normalize(n), lit);
+  o.airM = vec4f(cs * T * cloudVis, formAO);
+  o.airA = vec4f(hz * cloudVis + cb.rgb, distW);
+  o.wpos = world;
+
+  if (isCard) {
+    // SpeedTree / UE5 alpha-cutout branch card: carry unlit biome/weather albedo + UV + layer to per-pixel PBR fs!
+    var folL = 0;
+    if (part == 5 || part == 9) { folL = 1; }
+    else if (part == 1) { folL = 2; }
+    else if (part == 15) { folL = 3; }
+    else if (part == 7 || part == 2) { folL = 4; }
+    else if (part == 17) { folL = 5; }
+    let fireG = clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
+    o.color = c;
+    o.leaf = vec4f(a.z, a.w, f32(folL), 100.0 + fireG);
+    return o;
+  }
+
   o.color = airBetween(col, world, view, distW);
-  // Fade fragment bark/leaf contrast to 0 behind clouds so dark foliage/bark patterns never ghost onto white clouds!
-  let cloudVis = 1.0 - cloudsBetween(world, distW).a;
-  // What the fragment stage draws on a tree near enough to see it (leafC): on a crown its leaves (a pine's needles, a
-  // palm's and a banana's fronds, a thorn tree's tiny leaves, the jungle's broad ones), on a trunk its bark. w: the
-  // tree's kind (0 palm, 1 pine, 2 thorn tree, 3 canopy tree, 4 emergent, 5 tree fern, 6 banana) x 2, plus how much
-  // of the pattern to show x 0.98; less than 0 for a trunk. xyz: where on the crown (the mesh's own metres, so the
-  // leaves move with it in the wind: until build 1054 they were laid in the world's metres and slid over a swaying
-  // crown), along and across a frond (0..1, -1..1), or round and up a trunk (its outward direction, metres up).
+  // What the fragment stage draws on a tree near enough to see it (leafC): on a trunk its bark, on small blades veins.
   var spc = -1;
   if (part <= 1) { spc = 0; } else if (pine) { spc = 1; } else if (part == 6 || part == 7) { spc = 2; } else if (jt) { spc = 3 + (part - 10) / 2; }
   var lf = vec4f(0.0);
   if (spc >= 0 && kind == 1) {
     var q = p0 * size; var sh = (1.0 - smoothstep(35.0, 140.0, toCam)) * alive * cloudVis;
     if (spc == 0 || spc == 6) {
-      // (a frond: how far along it, from the wind's weight that grows along it; which side of its rib, from the normal
-      // its folded halves are given, against the way it points from where the fronds spring)
       let cc = select(vec3f(0.03, 2.35, 0.0), CROWN, spc == 0);
       let az = atan2(p0.z - cc.z + 1e-4, p0.x - cc.x + 1e-4); let sd = vec3f(-sin(az), 0.0, cos(az));
       q = vec3f(select((a.x - 0.2) / 0.8, (a.x - 0.3) / 0.7, spc == 0), clamp(dot(n0, sd) * select(3.3, 2.0, spc == 0), -1.0, 1.0), size);
-      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive * cloudVis * select(1.0, 0.0, spc == 0 && tone >= 0.06 && tone < 0.1);    // (no leaflets on the dates)
+      sh = (1.0 - smoothstep(25.0, 70.0, toCam)) * alive * cloudVis * select(1.0, 0.0, spc == 0 && tone >= 0.06 && tone < 0.1);
     }
     lf = vec4f(q, f32(spc) * 2.0 + sh * 0.98);
   } else if (spc >= 0 && kind == 0) {
     lf = vec4f(n0.x, n0.z, p0.y * size, -(f32(spc) * 2.0 + 0.01 + (1.0 - smoothstep(18.0, 55.0, toCam)) * cloudVis * 0.98));
   } else if (part == 3 || part == 8) {
-    // (a blade of grass or a reed's (8), an aloe's leaf (9): along it 0..1, from the wind's weight that grows along it;
-    // across it, from its edges' normals, tilted out across it, against the way it points from the plant's middle (kept
-    // in its tone); a number of the plant's own; a reed's seed head, its normal straight up, has no pattern)
     let az = fract(a.y) / 0.99 * 6.2832; let sd = vec3f(-sin(az), 0.0, cos(az));
     let near = select(vec2f(5.0, 16.0), vec2f(7.0, 24.0), part == 8);
     let sh = (1.0 - smoothstep(near.x, near.y, toCam)) * alive * cloudVis * step(n0.y, 0.99);
     lf = vec4f(select(a.x, a.x / 0.4, part == 8), dot(n0, sd) / ${EDGE.toFixed(2)}, fract(own * 13.1) * 9.0 + 0.1 * size, select(16.0, 18.0, part == 8) + sh * 0.98);
   } else if (part == 2 || part == 9) {
-    // (a scrub's twigs (7), a juniper's sprays (10): where on the plant, in its own metres, as on a crown; a scrub's
-    // leaves only out along its twigs, not on the woody stems)
     let sh = (1.0 - smoothstep(9.0, 32.0, toCam)) * alive * cloudVis * select(smoothstep(0.1, 0.45, a.x), 1.0, part == 9);
     lf = vec4f(p0 * size, select(14.0, 20.0, part == 9) + sh * 0.98);
   }
@@ -989,9 +1109,7 @@ fn artPlant(c : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f
   out *= clamp((1.0 + sunKick) * ao, 0.35, 1.65);
   return out;
 }
-fn leafC(c : vec3f, l : vec4f) -> vec3f {
-  // (the derivatives first, while every pixel runs: WGSL allows them only there)
-  let dX = dpdx(l.xyz); let dY = dpdy(l.xyz);
+fn leafC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
   if (abs(l.w) < 0.005) { return c; }
   if (l.w < 0.0) { return barkC(c, l, dX, dY); }
   let spc = i32(floor(l.w * 0.5 + 0.001)); let s = clamp((l.w - 2.0 * f32(spc)) / 0.98, 0.0, 1.0);
@@ -1173,7 +1291,187 @@ fn barkC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
   }
   return mix(c, col, s);
 }
-@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }
+// High-detail procedural SpeedTree botanical branch-card synthesizer (active instantly before foliage_v1.bin loads or ?aaa=0!)
+struct FolSample { rgb : vec3f, alpha : f32, nx : f32, nz : f32, ao : f32, sss : f32, twig : f32 }
+fn leafOval(p : vec2f, c : vec2f, dir : vec2f, len : f32, wid : f32) -> vec3f {
+  let d = p - c;
+  let u = dot(d, dir) / len;
+  let s = (d.x * -dir.y + d.y * dir.x) / wid;
+  if (u < 0.0 || u > 1.0) { return vec3f(0.0); }
+  let env = sin(u * 3.14159) * (0.82 + 0.30 * (1.0 - u));
+  let inside = smoothstep(env + 0.06, env - 0.06, abs(s));
+  let vein = 0.5 + 0.5 * sin((u * 8.0 - abs(s) * 2.4) * 3.14159);
+  return vec3f(inside, clamp(s / max(env, 0.08), -1.0, 1.0), vein);
+}
+fn procFolCard(uv : vec2f, layer : i32) -> FolSample {
+  let px = uv.x * 2.0 - 1.0; let py = 1.0 - uv.y; // px: -1..+1 across, py: 0 (base) -> 1 (tip)
+  let p = vec2f(px, py); let ax = abs(px);
+  var alpha = 0.0; var nx = 0.0; var nz = 0.0; var ao = 1.0; var sss = 0.72; var twig = 0.0; var tone = 1.0;
+  if (layer == 2) {
+    // Date palm feathered frond: crisp separated spiky leaflets slanting out from a pale arching rachis
+    let env = smoothstep(0.0, 0.14, py) * (1.0 - 0.85 * pow(py, 1.8));
+    let rib = smoothstep(0.055 * (1.0 - 0.55 * py), 0.025 * (1.0 - 0.55 * py), ax) * step(py, 0.96);
+    let t = py * 34.0 + ax * 1.55; let f = fract(t);
+    let rag = ln2(vec2f(floor(t) * 0.73, step(0.0, px) * 5.0 + 1.3));
+    let reach = env * (0.98 - 0.24 * rag);
+    let lf = smoothstep(0.24, 0.40, f) * smoothstep(0.96, 0.82, f) * smoothstep(reach + 0.04, reach - 0.04, ax);
+    alpha = max(rib, lf);
+    nx = (f - 0.5) * 0.9 * lf; nz = sign(px) * 0.35;
+    tone = select(0.84 + 0.32 * sin(f * 3.1416), 1.18, rib > 0.5);
+    ao = mix(0.72, 1.05, smoothstep(0.0, 0.55, ax)); sss = select(0.78, 0.15, rib > 0.5); twig = rib * 0.5;
+  } else if (layer == 3) {
+    // Tropical jungle tree fern: lacy feathered pinnae with scalloped sub-lobes & open sky gaps
+    let env = sin(pow(clamp(py, 0.0, 1.0), 0.72) * 3.14159);
+    let rib = smoothstep(0.040 * (1.0 - 0.65 * py), 0.018 * (1.0 - 0.65 * py), ax) * step(py, 0.96);
+    let t = py * 24.0 + ax * 1.15; let f = fract(t);
+    let sub = 0.62 + 0.38 * sin(ax * 26.0);
+    let pin = smoothstep(0.18, 0.34, f) * smoothstep(0.94, 0.78, f) * smoothstep(env * 0.96 + 0.04, env * 0.96 - 0.05, ax) * smoothstep(0.22, 0.55, sub + 0.35 * (1.0 - abs(f - 0.56) * 2.0));
+    alpha = max(rib, pin);
+    nx = (f - 0.5) * 0.8; nz = (sub - 0.5) * 0.5;
+    tone = 0.88 + 0.28 * sub; ao = 0.75 + 0.28 * py; sss = 0.88; twig = rib * 0.6;
+  } else if (layer == 5) {
+    // Tropical banana paddle blade: broad translucent lamina with lateral veins & natural wind-torn open slits
+    let env = 0.94 * pow(sin(clamp(py, 0.001, 0.999) * 3.14159), 0.58);
+    let blade = smoothstep(env + 0.04, env - 0.04, ax);
+    let rib = smoothstep(0.055, 0.02, ax);
+    let v = py * 28.0 + ax * 1.1; let fv = fract(v);
+    let tear = step(0.68, lh(vec2f(floor(v) * 1.37, step(0.0, px) * 7.0))) * step(0.20, ax) * smoothstep(0.24, 0.10, fv);
+    alpha = max(rib, blade * (1.0 - tear));
+    nx = sin(fv * 6.2832) * 0.35; nz = sign(px) * 0.25;
+    tone = select(0.92 + 0.14 * sin(fv * 6.2832), 1.30, rib > 0.5);
+    ao = 0.85 + 0.18 * ax; sss = select(0.85, 0.25, rib > 0.5);
+  } else if (layer == 1) {
+    // Alpine pine / spruce evergreen needle bough: dark woody shoot + dense radiating needle fans with sky gaps!
+    let stem = smoothstep(0.045 * (1.0 - 0.72 * py), 0.018 * (1.0 - 0.72 * py), ax) * step(py, 0.92);
+    let s1 = abs((px - 0.02) * 0.76 - (py - 0.28) * 0.65);
+    let s2 = abs((px + 0.02) * 0.76 + (py - 0.42) * 0.65);
+    let bough = max(stem, max(smoothstep(0.032, 0.012, s1) * step(0.25, py) * step(py, 0.78) * step(0.0, px),
+                              smoothstep(0.032, 0.012, s2) * step(0.38, py) * step(py, 0.88) * step(px, 0.0)));
+    let fanEnv = sin(clamp(py, 0.02, 0.98) * 3.14159) * (0.96 - 0.18 * py);
+    let nd1 = 0.5 + 0.5 * sin((py * 48.0 - ax * 18.0) * 3.14159);
+    let nd2 = 0.5 + 0.5 * sin((py * 31.0 - ax * 26.0 + 1.7) * 3.14159);
+    let nEdge = fanEnv * (0.68 + 0.34 * max(nd1, nd2));
+    let needles = smoothstep(nEdge + 0.06, nEdge - 0.06, ax) * smoothstep(0.18, 0.48, max(nd1, nd2) + 0.48 * (1.0 - ax / max(fanEnv, 0.1)));
+    alpha = max(bough, needles);
+    twig = bough * (1.0 - needles * 0.45);
+    nx = (nd1 - 0.5) * 0.95; nz = (nd2 - 0.5) * 0.75;
+    tone = 0.72 + 0.46 * max(nd1, nd2);
+    ao = mix(0.58, 1.08, clamp(ax / max(fanEnv, 0.12) * 0.65 + py * 0.35, 0.0, 1.0)); sss = 0.45 * (1.0 - twig);
+  } else if (layer == 4) {
+    // Savanna umbrella-thorn acacia / scrub: fine forked woody twigs + feathery bipinnate airy leaf sprays!
+    let t0 = smoothstep(0.028 * (1.0 - 0.6 * py), 0.010, ax) * step(py, 0.78);
+    let tL = smoothstep(0.022, 0.008, abs((px + 0.04) * 0.78 + (py - 0.24) * 0.62)) * step(0.22, py) * step(py, 0.82) * step(px, 0.02);
+    let tR = smoothstep(0.022, 0.008, abs((px - 0.04) * 0.78 - (py - 0.30) * 0.62)) * step(0.28, py) * step(py, 0.86) * step(-0.02, px);
+    twig = max(t0, max(tL, tR));
+    let env = smoothstep(0.08, 0.32, py) * smoothstep(1.0, 0.76, py) * smoothstep(0.98, 0.42, ax);
+    let cl1 = ln2(vec2f(px * 6.5, py * 7.5)); let cl2 = ln2(vec2f(px * 19.0 + 4.1, py * 21.0 - 2.3));
+    let pin = smoothstep(0.46, 0.60, cl1 * 0.55 + cl2 * 0.45 + env * 0.36 - 0.18);
+    alpha = max(twig, pin * smoothstep(0.04, 0.22, env));
+    nx = (cl2 - 0.5) * 1.1; nz = (cl1 - 0.5) * 0.9;
+    tone = 0.78 + 0.44 * cl2; ao = 0.68 + 0.38 * cl1; sss = 0.70 * (1.0 - twig);
+  } else {
+    // Broadleaf / Kapok (layer 0): sculpted woody twig + 11 layered pointed veined oval leaves with crisp sky gaps!
+    let stem = smoothstep(0.032 * (1.0 - 0.7 * py), 0.012, ax) * step(py, 0.85);
+    var lA = 0.0; var lV = 0.5; var lS = 0.0; var lT = 1.0; var lDepth = 0.6;
+    var LP = array<vec4f, 11>(
+      vec4f( 0.00, 0.66,  0.04, 0.99), vec4f(-0.06, 0.56, -0.58, 0.81), vec4f( 0.06, 0.58,  0.56, 0.82),
+      vec4f(-0.04, 0.36, -0.78, 0.62), vec4f( 0.04, 0.38,  0.76, 0.64), vec4f(-0.02, 0.18, -0.84, 0.52),
+      vec4f( 0.02, 0.20,  0.84, 0.52), vec4f(-0.26, 0.48, -0.35, 0.93), vec4f( 0.26, 0.50,  0.35, 0.93),
+      vec4f(-0.22, 0.26, -0.52, 0.85), vec4f( 0.22, 0.28,  0.52, 0.85)
+    );
+    for (var i = 0; i < 11; i++) {
+      let d4 = LP[i];
+      let len = select(0.36, 0.42, i < 5); let wid = select(0.18, 0.21, i < 5);
+      let hit = leafOval(p, d4.xy, normalize(d4.zw), len, wid);
+      if (hit.x > lA) {
+        lA = hit.x; lS = hit.y; lV = hit.z;
+        let fi = f32(i) / 11.0;
+        lT = 0.80 + 0.38 * fract(fi * 3.7 + 0.2);
+        lDepth = 0.62 + 0.42 * (1.0 - fi * 0.7);
+      }
+    }
+    alpha = max(stem, lA);
+    twig = stem * (1.0 - lA * 0.85);
+    nx = lS * 0.78 + (lV - 0.5) * 0.35; nz = (lV - 0.5) * 0.55;
+    tone = lT; ao = lDepth; sss = 0.80 * (1.0 - twig);
+  }
+  let baseTint = mix(vec3f(tone), vec3f(0.32, 0.22, 0.14), twig);
+  return FolSample(baseTint, alpha, nx, nz, ao, sss, twig);
+}
+
+// Per-pixel Unreal Engine 5 Two-Sided Foliage PBR + Alpha-Cutout + Marigold Normal Mapping + Golden Subsurface Glow!
+fn shadePlant(v : VOut) -> vec4f {
+  // Always compute screen-space derivatives in 100% uniform control flow BEFORE any branch or discard!
+  let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
+  let isCard = v.leaf.w >= 50.0;
+  if (!isCard) {
+    return vec4f(leafC(v.color, v.leaf, dX, dY), 1.0);
+  }
+  let cardUV = vec2f(v.leaf.x, 1.0 - v.leaf.y);
+  let layer = clamp(i32(v.leaf.z + 0.5), 0, 5);
+  let distW = v.airA.w;
+  let cut = mix(0.42, 0.28, smoothstep(55.0, 200.0, distW));
+  let dim = textureDimensions(tFolAlb).x;
+
+  var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.72;
+  if (dim >= 32u) {
+    let pxUV = max(length(dX.xy), length(dY.xy));
+    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+    let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
+    if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
+    let aLin = ta.rgb * ta.rgb;
+    let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
+    let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+    // Preserve dark woody twigs inside photographic branch cards while harmonizing green leaves with biome/snow/scorch!
+    let isLeaf = smoothstep(0.015, 0.13, ta.g - max(ta.r, ta.b) * 0.80);
+    let pMatch = aLin * clamp((cLum / aLum) * 0.75 + 0.45, 0.40, 2.10);
+    let leafAlb = mix(v.color * clamp(aLum * 4.2, 0.38, 1.85), pMatch, 0.65);
+    alb = mix(aLin * 1.15, leafAlb, isLeaf);
+    let snowish = smoothstep(0.55, 0.82, min(v.color.r, min(v.color.g, v.color.b)));
+    alb = mix(alb, v.color, snowish * 0.82);
+    nx = tn.r * 2.0 - 1.0; nz = tn.g * 2.0 - 1.0;
+    microAO = mix(0.46, 1.08, tn.b);
+    sssMask = tn.a * isLeaf;
+  } else {
+    let pf = procFolCard(cardUV, layer);
+    if (pf.alpha < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    alb = mix(v.color * pf.rgb, pf.rgb, pf.twig * 0.88);
+    nx = pf.nx; nz = pf.nz; microAO = pf.ao; sssMask = pf.sss;
+  }
+
+  // Tangent-space normal perturbation over SpeedTree smooth transferred crown normal (ZERO flat card seams!)
+  let wn0 = normalize(v.wnrm.xyz);
+  let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(wn0.y) > 0.92);
+  let tg = normalize(cross(refUp, wn0)); let bt = cross(wn0, tg);
+  let nrmFade = 1.0 - smoothstep(45.0, 150.0, distW);
+  let N = normalize(wn0 + (tg * nx + bt * nz) * 0.68 * nrmFade);
+
+  let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
+  let view = normalize(F.cam.xyz - v.wpos);
+  let lit = v.wnrm.w;
+  let formAO = v.airM.w;
+  let nl = clamp(dot(N, sunDir) * 0.68 + 0.34, 0.06, 1.0);
+  // Unreal Engine Two-Sided Foliage backlit golden-emerald subsurface scattering + waxy cuticle highlight
+  let back = pow(clamp(dot(-view, sunDir), 0.0, 1.0), 2.6) * 1.15 + max(dot(-N, sunDir), 0.0) * 0.32;
+  let sss = vec3f(1.22, 1.38, 0.48) * (back * sssMask * lit);
+  let H = normalize(sunDir + view);
+  let spec = pow(max(dot(N, H), 0.0), 26.0) * 0.24 * lit * (0.30 + 0.70 * sssMask) * nrmFade;
+  let skyL = mix(F.pal[5].rgb * 0.24 + F.skyHorizon.rgb * 0.16, F.skyTop.rgb * 0.96 + F.skyHorizon.rgb * 0.26, 0.5 + 0.5 * N.y);
+  let bounce = sunC * vec3f(0.80, 0.48, 0.24) * 0.10 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
+  var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
+  let fireG = max(v.leaf.w - 100.0, 0.0);
+  col += vec3f(3.2, 1.0, 0.18) * fireG;
+  if (F.fx.w > 0.0) { col = timeTint(col, v.wpos.xz); }
+  col = col * v.airM.rgb + v.airA.rgb;
+  if (F.fx.z > 0.0) { col = fogBanks(col, view, distW); }
+  return vec4f(col, 1.0);
+}
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let r = shadePlant(v);
+  if (r.a < 0.5) { discard; }
+  return vec4f(r.rgb, 1.0);
+}
 `;
 
 // ---- Trees' shadows on the ground.
@@ -1816,9 +2114,10 @@ function mustP(text, from, to) {
   return text.replace(from, () => to);
 }
 function plantsCut(t) {
-  t = mustP(t, `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }`,
-    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(7) leaf : vec4f, @location(1) cutp : vec3f, @location(2) @interpolate(flat) cut : vec4f,
-  @location(3) @interpolate(flat) cut2 : vec4f, @location(4) @interpolate(flat) ring : vec4f, @location(5) face : f32, @location(6) @interpolate(flat) cutN : vec3f }`);
+  t = mustP(t, `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`,
+    `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f,
+  @location(6) cutp : vec3f, @location(7) @interpolate(flat) cut : vec4f, @location(8) @interpolate(flat) cut2 : vec4f,
+  @location(9) @interpolate(flat) ring : vec4f, @location(10) face : f32, @location(11) @interpolate(flat) cutN : vec3f }`);
   t = mustP(t, `@location(3) inst : vec4f) -> VOut {`, `@location(3) inst : vec4f, @location(4) cutA : vec4f, @location(5) fallA : vec4f, @location(6) cutB : vec4f, @location(7) moreA : vec4f) -> VOut {`);
   t = mustP(t, `    alive = clamp(X.y * 3.5, 0.0, 1.0);`, `    alive = moreA.x;`);
   t = mustP(t, `const HAND_FAR = ${FAR_ON};`, `const HAND_FAR = false;`);
@@ -1838,23 +2137,27 @@ function plantsCut(t) {
   o.face = dot(n, F.cam.xyz - world); o.cutN = cn;
 
   // ---- colour`);
-  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f { return vec4f(leafC(v.color, v.leaf), 1.0); }`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  t = mustP(t, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let r = shadePlant(v);
+  if (r.a < 0.5) { discard; }
+  return vec4f(r.rgb, 1.0);
+}`, `@fragment fn fs(v : VOut) -> @location(0) vec4f {
   // (the leaves and bark first: their derivatives must be taken before any pixel leaves)
-  let lc = leafC(v.color, v.leaf);
+  let r = shadePlant(v);
   let cd1 = dot(v.cut.xyz, v.cutp) + v.cut.w;
   let cd2 = select(-1.0, dot(v.cut2.xyz, v.cutp) + v.cut2.w, dot(v.cut2, v.cut2) > 0.0);
-  if (cd1 > 0.0 || cd2 > 0.0) { discard; }
+  if (r.a < 0.5 || cd1 > 0.0 || cd2 > 0.0) { discard; }
   // the inside of a trunk, seen through the cut: the cut face (rings from the trunk's axis, bark at the rim)
   if (v.ring.y < 0.5 && v.face < 0.0) {
-    let r = length(v.cutp.xz) / max(0.24 * v.ring.x, 0.02);
-    var c = mix(vec3f(0.80, 0.66, 0.46), vec3f(0.66, 0.50, 0.32), 0.5 + 0.5 * sin(r * 26.0));
-    c = mix(c, vec3f(0.30, 0.21, 0.14), smoothstep(0.78, 0.92, r));
+    let rd = length(v.cutp.xz) / max(0.24 * v.ring.x, 0.02);
+    var c = mix(vec3f(0.80, 0.66, 0.46), vec3f(0.66, 0.50, 0.32), 0.5 + 0.5 * sin(rd * 26.0));
+    c = mix(c, vec3f(0.30, 0.21, 0.14), smoothstep(0.78, 0.92, rd));
     let N = normalize(v.cutN);
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let col = c * (sunC * clamp(dot(N, F.sunDir.xyz) * 0.8 + 0.2, 0.0, 1.0) + (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y));
     return vec4f(col, 1.0);
   }
-  return vec4f(lc, 1.0);
+  return vec4f(r.rgb, 1.0);
 }`);
   return t;
 }
@@ -1953,12 +2256,12 @@ export class Plants {
     const verts = [], idx = [];
     for (const k of pl.kinds) {
       const m = BUILD[k.name](); if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 8, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 10, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
       this.kinds.push(kind);
       for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
       if (FAR[k.name]) {
         const f = FAR[k.name].build();
-        kind.far = { firstIndex: idx.length, indexCount: f.idx.length, baseVertex: verts.length / 8, beyond: FAR[k.name].beyond };
+        kind.far = { firstIndex: idx.length, indexCount: f.idx.length, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
         for (const x of f.v) verts.push(x); for (const i of f.idx) idx.push(i);
       }
     }
@@ -1967,18 +2270,18 @@ export class Plants {
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
     this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4; this.half = pl.chunk / 2; this._chunkSizes(pl.data);
-    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v'), L.tex(10, 'f', 'float', '2d-array'), L.tex(11, 'f', 'float', '2d-array'), L.samp(12, 'f')]);
+    this.layout = layout(device, 'plants', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'v'), L.tex(8, 'v'), L.tex(9, 'v'), L.tex(10, 'f', 'float', '2d-array'), L.tex(11, 'f', 'float', '2d-array'), L.samp(12, 'f'), L.tex(13, 'f', 'float', '2d-array'), L.tex(14, 'f', 'float', '2d-array'), L.samp(15, 'f')]);
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
-      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k), this.engine.aaa.artAlbTex.view, this.engine.aaa.artNrmTex.view, this.engine.sTri]));
+      [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k), this.engine.aaa.artAlbTex.view, this.engine.aaa.artNrmTex.view, this.engine.sTri, this.engine.aaa.folAlbTex.view, this.engine.aaa.folNrmTex.view, this.engine.sFol]));
     this.pipeline = await renderPipeline(device, 'plants', [lFrame, this.layout], PLANTS, {
       buffers: [
-        { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
+        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
     this.pCut = await renderPipeline(device, 'plants cut', [lFrame, this.layout], PLANTS_CUT, {
       buffers: [
-        { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] },
+        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
         { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
       targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
     // (the trees' shadows: laid over the land after it is drawn, darkening it; they write no depth)

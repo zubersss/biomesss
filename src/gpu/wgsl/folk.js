@@ -952,11 +952,17 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
 }
 @fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
-  if (v.fx2.w > 3.5 && v.fx2.w < 4.5) {          // eyes
-    let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
-    if (dot(e, e) < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) { base = vec3f(0.03, 0.025, 0.02); }
-  }
   var w = v;
+  var isEye = false;
+  if (v.fx2.w > 3.5 && v.fx2.w < 4.5) {          // eyes with living specular catchlight
+    let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
+    let ed2 = dot(e, e);
+    if (ed2 < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) {
+      let glint = smoothstep(0.0014, 0.0002, dot(e - vec2f(0.018, 0.020), e - vec2f(0.018, 0.020)));
+      base = mix(vec3f(0.025, 0.020, 0.016), vec3f(0.95, 0.96, 1.0), glint * 0.85);
+      isEye = true;
+    }
+  }
   if (v.fx2.y < -5.0) {
     // a jaguar's coat: rosettes (dark rings round a middle a shade darker than the coat) on its body and neck, solid
     // spots on its head, legs and tail (cells of jittered points in the part's own unit frame; the nearest point's
@@ -977,14 +983,17 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
     base = mix(base, base * 0.12, dark);
   }
+  if (isEye) { w.fx2.y = 1.6; }
   let pwF = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
   var nB = normalize(v.nrm);
   let bPart = i32(v.fx2.w + 0.5);
   var furS = 0.0;
   if (bPart < 7 || bPart > 10) {
     let fUv = vec2f(v.loc.z * 2.8 + v.loc.x * 1.1, v.loc.y * 2.8);
-    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.76, 0.52, w.fx2.y);
-    base = ar.alb; nB = ar.nrm; furS = 0.34;
+    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.80, 0.56, w.fx2.y);
+    // Natural anatomical underbelly/chest shadow AO so animals sculpt richly in 3D instead of reading flat
+    let bellyAO = mix(0.72, 1.05, smoothstep(-0.48, 0.35, nB.y));
+    base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.44;
   }
   return creatureShadeN(w, base, nB, furS);
 }
@@ -1155,9 +1164,12 @@ ${CREATURE_OUT}
 }
 @fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
-  if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's eyes
+  if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's glossy eyes with catchlight
     let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
-    if (dot(e, e) < 0.00018 && v.loc.z > -0.2) { base = vec3f(0.03); }
+    if (dot(e, e) < 0.00018 && v.loc.z > -0.2) {
+      let glint = smoothstep(0.000045, 0.00001, dot(e - vec2f(0.003, 0.004), e - vec2f(0.003, 0.004)));
+      base = mix(vec3f(0.025), vec3f(0.95), glint * 0.85);
+    }
   }
   let pwS = max(distance(F.cam.xyz, v.world) * F.misc.w, 1e-4);
   var nS = normalize(v.nrm);
@@ -1165,8 +1177,8 @@ ${CREATURE_OUT}
   var furSm = 0.0;
   if (sPart != 2 && sPart != 6) {
     let sUv = vec2f(v.loc.z * 6.5 + v.loc.x * 2.5, v.loc.y * 6.5);
-    let ar = artSurface(base, nS, sUv, 4, pwS * 6.5, 0.72, 0.45, v.fx2.y);
-    base = ar.alb; nS = ar.nrm; furSm = 0.30;
+    let ar = artSurface(base, nS, sUv, 4, pwS * 6.5, 0.76, 0.48, v.fx2.y);
+    base = ar.alb * mix(0.76, 1.05, smoothstep(-0.45, 0.35, nS.y)); nS = ar.nrm; furSm = 0.38;
   }
   return creatureShadeN(v, base, nS, furSm);
 }
@@ -1413,9 +1425,16 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     if (part == 2) { base *= 0.7; }
   }
   if (style == 4 && part == 1) { base = vec3f(0.38, 0.27, 0.18) * (0.85 + 0.15 * stripe(L.y, 0.15, 0.12)); }
-  // (a wall darkens toward its foot, where the ground and the eaves keep the light from it: from above a house then
-  // stands on the land rather than floating on it)
-  if (part == 0 && wallish) { base *= mix(0.72, 1.0, smoothstep(0.0, 0.9, L.y)); }
+  // (a wall darkens toward its foot and softly under the roof eaves so architecture reads richly grounded & sculpted)
+  if (part == 0 && wallish) {
+    base *= mix(0.70, 1.0, smoothstep(0.0, 0.9, L.y)) * mix(0.72, 1.0, smoothstep(0.0, 0.52, max(Hw - L.y, 0.0)));
+  }
+  // Subtle sky reflection glint on dark glass window panes
+  if (win > 1.5 && part == 0 && wallish) {
+    let refl = reflect(-normalize(toEye), n);
+    base = mix(base, skyBase(refl) * 0.42 + base * 0.65, 0.55);
+    gloss = max(gloss, 0.85);
+  }
   // cracks in a damaged wall
   let d1 = smoothstep(0.05, 0.6, dmg);
   if (d1 > 0.0 && part != 8 && part != 9 && part != 10) {
