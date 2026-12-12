@@ -106,18 +106,18 @@ fn paceAt(xz : vec2f) -> f32 {
     lk.size *= vec2f(1.55, 1.85); lk.maxFrac = 0.045;
   } else if (kind == 9) {
     shape = 11.0;
-    fxPhase = clamp(1.0 - pt.life / 9.0, 0.0, 0.99);
-    col.a = min(col.a * 1.25, 0.62);
+    fxPhase = 0.22 + 0.77 * clamp(1.0 - pt.life / 9.0, 0.0, 1.0);
+    lk.size *= 1.35; col.a = min(col.a * 1.25, 0.62);
   } else if (kind == 1 && own < 0.22) {
     shape = 12.0;
-    fxPhase = clamp(1.0 - pt.life / 3.5, 0.0, 0.99);
-    lk.size = vec2f(0.24 + own * 1.35); lk.maxFrac = 0.038;
+    fxPhase = 0.20 + 0.79 * clamp(1.0 - pt.life / 3.5, 0.0, 1.0);
+    lk.size = vec2f(0.30 + own * 1.45); lk.maxFrac = 0.042;
     col.a = 0.34;
   } else if (kind == 6 || kind == 10 || kind > 15) {
     shape = 13.0;
-    fxPhase = select(clamp(1.0 - pt.life / 4.2, 0.0, 0.99), clamp(1.0 - pt.life / 1.2, 0.0, 0.99), kind == 6);
-    if (kind == 6) { lk.size *= 1.55; col.a = min(col.a * 1.35, 0.55); }
-    else { col.a = min(col.a * 1.25, 0.42); }
+    fxPhase = select(0.22 + 0.77 * clamp(1.0 - pt.life / 4.2, 0.0, 1.0), 0.12 + 0.87 * clamp(1.0 - pt.life / 1.2, 0.0, 1.0), kind == 6);
+    if (kind == 6) { lk.size *= 1.65; col.a = min(col.a * 1.35, 0.58); }
+    else { lk.size *= 1.35; col.a = min(col.a * 1.25, 0.44); }
   }` : ''}
   let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
