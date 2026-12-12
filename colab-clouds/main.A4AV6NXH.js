@@ -21952,12 +21952,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let cK = (1.0 - unres) * smoothstep(0.02, 0.08, depth) * exp(-depth / 3.0) * (1.0 - snow) * smoothstep(0.3, 0.9, lit);
     if (cK * direct > 0.001) {
       if (hasWaterP && wpFade > 0.01) {
-        // 134M-Photon Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
+        // 268M-Photon 3-cascade Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
         let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;
         let cUV = (xz + F.world.xy + refShift - drift * t * 0.14) / 11.0;
         let pc = waterPackAt(cUV, t).w;
-        let pc2 = waterPackAt(cUV * 1.63 + vec2f(0.37, 0.71), t * 1.15).w;
-        let brightP = clamp(pow(pc * 0.72 + pc2 * 0.28, 1.25) * 2.65, 0.28, 2.85);
+        let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
         bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;
       } else {
         let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
@@ -22027,7 +22026,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
     let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
-    let fftFoam = select(0.0, smoothstep(0.28, 0.78, wpData.z) * 0.38 * smoothstep(6.0, 18.0, F.wind.z) * wpFade * smoothstep(0.2, 1.0, depth), hasWaterP);
+    let fftFoam = select(0.0, smoothstep(0.24, 0.74, wpData.z) * 0.42 * smoothstep(3.5, 14.0, F.wind.z) * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed) + fftFoam;
     // boiling: the surface seethes white
     var seethe = 0.0;
@@ -34516,9 +34515,10 @@ var PART_CARD = (
 struct PartCard { side : vec4f, rise : vec4f, color : vec4f }
 `
 );
-var PARTICLE_LOOK = (
-  /* wgsl */
-  `
+function particleLookShader(hasFx = false) {
+  return (
+    /* wgsl */
+    `
 ${FRAME}
 ${PARTICLE_STRUCT}
 ${SKY}
@@ -34544,7 +34544,7 @@ fn paceAt(xz : vec2f) -> f32 {
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
-  var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
+  var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
     case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
@@ -34598,6 +34598,26 @@ fn paceAt(xz : vec2f) -> f32 {
   if (kind == 1 && own > ${GLASS_GRIT}) { lk.size = vec2f(0.05, 0.065); lk.minPx = 2.0; }
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
+  ${hasFx ? `// Colab 3D Navier-Stokes 64-Frame Volumetric Fluid Flipbooks (0:Fire, 1:Smoke, 2:Swirling Dust, 3:Splash/Steam)
+  if (kind == 8) {
+    shape = 10.0;
+    fxPhase = fract(clamp(1.0 - pt.life / 0.90, 0.0, 0.99) * 0.68 + own * 0.71);
+    lk.size *= vec2f(1.55, 1.85); lk.maxFrac = 0.045;
+  } else if (kind == 9) {
+    shape = 11.0;
+    fxPhase = 0.22 + 0.77 * clamp(1.0 - pt.life / 9.0, 0.0, 1.0);
+    lk.size *= 1.35; col.a = min(col.a * 1.25, 0.62);
+  } else if (kind == 1 && own < 0.22) {
+    shape = 12.0;
+    fxPhase = 0.20 + 0.79 * clamp(1.0 - pt.life / 3.5, 0.0, 1.0);
+    lk.size = vec2f(0.30 + own * 1.45); lk.maxFrac = 0.042;
+    col.a = 0.34;
+  } else if (kind == 6 || kind == 10 || kind > 15) {
+    shape = 13.0;
+    fxPhase = select(0.22 + 0.77 * clamp(1.0 - pt.life / 4.2, 0.0, 1.0), 0.12 + 0.87 * clamp(1.0 - pt.life / 1.2, 0.0, 1.0), kind == 6);
+    if (kind == 6) { lk.size *= 1.65; col.a = min(col.a * 1.35, 0.58); }
+    else { lk.size *= 1.35; col.a = min(col.a * 1.25, 0.44); }
+  }` : ""}
   let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
@@ -34691,21 +34711,24 @@ fn paceAt(xz : vec2f) -> f32 {
       shown.a = ca;
     }
   }
-  cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, 0.0), shown);
+  cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
 }
 `
-);
-var PARTICLE_DRAW = (
-  /* wgsl */
-  `
+  );
+}
+var PARTICLE_LOOK = particleLookShader(false);
+function particleDrawShader(hasFx = false) {
+  return (
+    /* wgsl */
+    `
 ${FRAME}
 ${PARTICLE_STRUCT}
 ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
-@group(1) @binding(1) var tNoise : texture_2d<f32>;
-@group(1) @binding(2) var sTri : sampler;
+@group(1) @binding(1) var tFluidFx : texture_2d_array<f32>;
+@group(1) @binding(2) var sFol : sampler;
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32 }
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
 // (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
@@ -34719,6 +34742,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   o.uv = corner;
   o.color = cards[ii].color;
   o.shape = side.w;
+  o.phase = -rise.w;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
@@ -34726,9 +34750,28 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // together: the hard rims of the leaf and the petal are blended over about a pixel of it, not cut with a step
   // (a small leaf or petal tumbling across the pixel grid twinkled as whole pixels came and went at its edge)
   let fw = fwidth(v.uv);
+  let sh = i32(v.shape + 0.5);
+  ${hasFx ? `if (sh >= 10) {
+    let layer = clamp(sh - 10, 0, 3);
+    let fr = u32(clamp(v.phase, 0.0, 0.999) * 63.99);
+    let c01 = v.uv * 0.5 + 0.5;
+    let uv = (vec2f(f32(fr & 7u), f32(fr >> 3u)) + clamp(vec2f(c01.x, 1.0 - c01.y), vec2f(0.015), vec2f(0.985))) * 0.125;
+    let dim = f32(textureDimensions(tFluidFx).x);
+    let lod = clamp(log2(max(max(fw.x, fw.y) * 0.0625 * dim, 1.0)), 0.0, 2.0);
+    let fx = textureSampleLevel(tFluidFx, sFol, uv, layer, lod);
+    if (layer == 0) {
+      let lum = max(v.color.r, max(v.color.g, v.color.b));
+      let fireC = (fx.rgb * fx.rgb * 1.45 + fx.rgb * 0.35) * (lum * 2.15);
+      return vec4f(fireC, 0.0);
+    }
+    let sR = dot(F.sunDir.xyz, F.camRight.xyz);
+    let sU = dot(F.sunDir.xyz, F.camUp.xyz);
+    let volShade = clamp(0.42 + 0.62 * fx.b + 0.65 * ((fx.r - 0.5) * 1.45 * sR + (fx.g - 0.5) * 1.45 * sU), 0.18, 1.45);
+    let fa = v.color.a * fx.a;
+    return vec4f(v.color.rgb * volShade * fa, fa);
+  }` : ""}
   var a = 1.0;
   let r = length(v.uv);
-  let sh = i32(v.shape + 0.5);
   if (sh == 1) {                                // a leaf, a blade or a chunk: a diamond
     let d = 1.5 * abs(v.uv.x) + abs(v.uv.y);
     a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
@@ -34747,7 +34790,9 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   return vec4f(v.color.rgb * v.color.a * a, v.color.a * a);
 }
 `
-);
+  );
+}
+var PARTICLE_DRAW = particleDrawShader(false);
 
 // src/gpu/aaapacks.js
 var MAGIC_WP = 1347898690;
@@ -34757,6 +34802,7 @@ var MAGIC_FG = 1195789634;
 var MAGIC_BK = 1262636354;
 var MAGIC_IM = 1296649538;
 var MAGIC_WT = 1415007554;
+var MAGIC_FX = 1481002306;
 var _cache = /* @__PURE__ */ new Map();
 function aaaDisabled() {
   return typeof location !== "undefined" && new URLSearchParams(location.search).get("aaa") === "0";
@@ -34784,6 +34830,11 @@ function barkRequestedSize() {
 function impRequestedSize() {
   if (typeof location === "undefined") return 512;
   const v = +(new URLSearchParams(location.search).get("imp") || 0);
+  return v === 1024 ? 1024 : 512;
+}
+function fxRequestedSize() {
+  if (typeof location === "undefined") return 512;
+  const v = +(new URLSearchParams(location.search).get("fx") || 0);
   return v === 1024 ? 1024 : 512;
 }
 function undeltaRGBA(a) {
@@ -35515,25 +35566,117 @@ async function parseImpostorPack(device, buf) {
   impNrmTex.view = impNrmTex.createView({ dimension: "2d-array" });
   return { hasImpostors, impN: iN, impAlbTex, impNrmTex };
 }
+async function parseFluidFxPack(device, buf) {
+  const LAYERS = 4;
+  let dstN = 1, mips = 1, layers = null;
+  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) === MAGIC_FX && dv.getUint32(4, true) === 1) {
+      const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
+      if (count >= 1 && count <= LAYERS && srcN >= 128 && buf.byteLength >= 64 + count * 8) {
+        dstN = Math.min(fxRequestedSize(), srcN);
+        mips = Math.min(3, Math.max(1, Math.floor(Math.log2(dstN / 8)) - 1));
+        let off = 64 + count * 8;
+        const jobs = [];
+        let ok = true;
+        for (let t = 0; t < count; t++) {
+          const lenR = dv.getUint32(64 + t * 8, true);
+          const lenA = dv.getUint32(64 + t * 8 + 4, true);
+          if (off + lenR + lenA > buf.byteLength) {
+            ok = false;
+            break;
+          }
+          const bR = buf.subarray(off, off + lenR);
+          off += lenR;
+          const bA = buf.subarray(off, off + lenA);
+          off += lenA;
+          jobs.push(Promise.all([decodeWebpRGBA(bR, dstN), decodeWebpRGBA(bA, dstN)]));
+        }
+        if (ok) layers = await Promise.all(jobs);
+      }
+    }
+  }
+  const hasFluidFx = !!layers;
+  const fN = hasFluidFx ? dstN : 1;
+  const fMips = hasFluidFx ? mips : 1;
+  const fluidFxTex = device.createTexture({
+    label: "aaa 3d navier-stokes fluid flipbooks 2d-array",
+    size: [fN, fN, LAYERS],
+    mipLevelCount: fMips,
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  if (hasFluidFx) {
+    for (let t = 0; t < LAYERS; t++) {
+      const [rgb0, alp0] = layers[Math.min(t, layers.length - 1)];
+      const n0 = fN * fN * 4;
+      let cur = new Uint8ClampedArray(n0);
+      for (let i = 0; i < n0; i += 4) {
+        cur[i] = rgb0[i];
+        cur[i + 1] = rgb0[i + 1];
+        cur[i + 2] = rgb0[i + 2];
+        cur[i + 3] = alp0[i];
+      }
+      let sz = fN;
+      for (let m = 0; m < fMips; m++) {
+        device.queue.writeTexture({ texture: fluidFxTex, mipLevel: m, origin: [0, 0, t] }, cur, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        if (m + 1 >= fMips || sz <= 16) break;
+        const hsz = sz >> 1;
+        const nxt = new Uint8ClampedArray(hsz * hsz * 4);
+        for (let y = 0; y < hsz; y++) {
+          const y0 = (y << 1) * sz, y1 = y0 + sz;
+          for (let x = 0; x < hsz; x++) {
+            const x0 = x << 1, x1 = x0 + 1;
+            const i00 = y0 + x0 << 2, i10 = y0 + x1 << 2, i01 = y1 + x0 << 2, i11 = y1 + x1 << 2;
+            const d = y * hsz + x << 2;
+            if (t === 0) {
+              for (let c = 0; c < 4; c++) nxt[d + c] = cur[i00 + c] + cur[i10 + c] + cur[i01 + c] + cur[i11 + c] + 2 >> 2;
+            } else {
+              const w00 = cur[i00 + 3] + 1, w10 = cur[i10 + 3] + 1, w01 = cur[i01 + 3] + 1, w11 = cur[i11 + 3] + 1;
+              const ws = w00 + w10 + w01 + w11;
+              for (let c = 0; c < 3; c++) nxt[d + c] = Math.round((cur[i00 + c] * w00 + cur[i10 + c] * w10 + cur[i01 + c] * w01 + cur[i11 + c] * w11) / ws);
+              nxt[d + 3] = cur[i00 + 3] + cur[i10 + 3] + cur[i01 + 3] + cur[i11 + 3] + 2 >> 2;
+            }
+          }
+        }
+        cur = nxt;
+        sz = hsz;
+      }
+    }
+  } else {
+    const def = new Uint8Array(LAYERS * 4);
+    for (let t = 0; t < LAYERS; t++) {
+      def[t * 4] = 128;
+      def[t * 4 + 1] = 128;
+      def[t * 4 + 2] = 255;
+      def[t * 4 + 3] = 0;
+    }
+    device.queue.writeTexture({ texture: fluidFxTex }, def, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+  }
+  fluidFxTex.view = fluidFxTex.createView({ dimension: "2d-array" });
+  return { hasFluidFx, fxN: fN, fluidFxTex };
+}
 async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === "desert" || biomeId === "prairie" || biomeId === "snow" || biomeId === "jungle";
   const fetchFirst = async (a, b) => await fetchBin(a, false) || await fetchBin(b, false);
-  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf] = off ? [null, null, null, null, null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     fetchFirst("./assets/aaa/pbrpack_v3.bin", "./assets/aaa/pbrpack_v2.bin"),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
     fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin"),
     fetchBin("./assets/aaa/forest_bark_v1.bin", false),
     fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
-    fetchBin("./assets/aaa/waterpack_v1.bin.gz", true)
+    fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
+    fetchBin("./assets/aaa/fluidfx_v1.bin", false)
   ]);
   const wp = parseWorldPack(wpBuf);
-  const [pb, wa, fg, im] = await Promise.all([
+  const [pb, wa, fg, im, fx2] = await Promise.all([
     parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf),
-    parseImpostorPack(device, imBuf)
+    parseImpostorPack(device, imBuf),
+    parseFluidFxPack(device, fxBuf)
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
@@ -35556,8 +35699,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     [lN, lN, lN]
   );
   lutTex.view = lutTex.createView();
-  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = pb.hasPbr, hasArt = wa.hasArt, hasFoliage = fg.hasFoliage, hasBark = bk.hasBark, hasImpostors = im.hasImpostors, hasWater = !!wt;
-  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasFoliage ? 1 : 0) + (hasBark ? 1 : 0) + (hasImpostors ? 1 : 0) + (hasWater ? 1 : 0);
+  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = pb.hasPbr, hasArt = wa.hasArt, hasFoliage = fg.hasFoliage, hasBark = bk.hasBark, hasImpostors = im.hasImpostors, hasWater = !!wt, hasFluidFx = fx2.hasFluidFx;
+  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasFoliage ? 1 : 0) + (hasBark ? 1 : 0) + (hasImpostors ? 1 : 0) + (hasWater ? 1 : 0) + (hasFluidFx ? 1 : 0);
   return {
     giBuf,
     windBuf,
@@ -35574,6 +35717,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex,
     impNrmTex: im.impNrmTex,
+    fluidFxTex: fx2.fluidFxTex,
     hasGI,
     hasWind,
     hasLut,
@@ -35585,6 +35729,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     hasBark,
     hasImpostors,
     hasWater,
+    hasFluidFx,
     activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
@@ -35593,6 +35738,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     folN: fg.folN,
     barkN: bk.barkN,
     impN: im.impN,
+    fxN: fx2.fxN,
     worldSize: wp ? wp.worldSize : 21504,
     destroy() {
       giBuf.destroy();
@@ -35612,6 +35758,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       }
       im.impAlbTex.destroy();
       im.impNrmTex.destroy();
+      fx2.fluidFxTex.destroy();
     }
   };
 }
@@ -38107,17 +38254,18 @@ var Engine = class {
     this.swordDetail = 0;
     this.cuts = new Cuts(this);
     await this.cuts.load(this.hdrFormat, depthState);
+    const hasFluidFx = !!this.aaa.hasFluidFx;
     this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
-    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f"), L.samp(2, "f"), L.buf(3, "v", true)]);
-    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri, this.partCards]);
-    this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], PARTICLE_DRAW, {
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true)]);
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
+    this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], particleDrawShader(hasFluidFx), {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
     this.lPartAirFrame = layout(device, "particles air frame", [L.ubo(0, "c"), L.tex(1, "c", "float", "2d-array"), L.samp(2, "c")]);
     this.lPartAir = layout(device, "particles air", [L.buf(0, "c", true), L.buf(1, "c")]);
-    this.pPartAir = await computePipeline(device, "particles air", [this.lPartAirFrame, this.lPartAir], PARTICLE_LOOK);
+    this.pPartAir = await computePipeline(device, "particles air", [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, "particles air frame " + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
     this.bgPartAir = bindGroup(device, "particles air", this.lPartAir, [this.sim.particleBuf, this.partCards]);
     this.lDevil = layout(device, "devils", [L.tex(0, "f"), L.samp(1, "f")]);
@@ -48727,7 +48875,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
-    const aTag = engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
+    const aTag = engine.aaa?.hasWater && engine.aaa?.hasFluidFx ? "phys+forest" : engine.aaa?.hasWater ? "water+forest" : engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
