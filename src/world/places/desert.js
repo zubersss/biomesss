@@ -57,7 +57,7 @@ export function generate(v, seed, progress, info) {
   const layers = new Float32Array(N * 4);     // sand, snow, leaves, water (depths in m)
   const soil = new Float32Array(N * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(N * 4);        // for the picture: rock, gravel, cracked mud, how green
-  const veg = fine ? new Uint8Array(N * 6) : null;   // how thickly plants stand: palms, scrub, grass, thorn trees, aloes, reeds
+  const veg = fine ? new Uint8Array(N * 7) : null;   // palms, scrub, grass, desert acacia(thorn), aloes, reeds, leaning oasis palms
   const damp = new Uint8Array(N);             // the water table: the least wetness each cell keeps (0..255 = 0..1)
   const bed01 = new Uint8Array(N);            // the home wadi's bed (1) and the playa it runs out onto (2)
   const wl = Math.hypot(meta.wind[0], meta.wind[1]), wx = meta.wind[0] / wl, wz = meta.wind[1] / wl;
@@ -175,10 +175,14 @@ export function generate(v, seed, progress, info) {
       soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palm, thorn * 0.55));
       if (veg) {
         const dry = water > 0 || rock > 0.4 ? 0 : 255;
-        veg[k * 6] = Math.round(Math.min(1, palm) * dry); veg[k * 6 + 1] = Math.round(Math.min(1, scrub * 1.4) * dry);
-        veg[k * 6 + 2] = Math.round(Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
-        veg[k * 6 + 3] = Math.round(Math.min(1, thorn) * dry); veg[k * 6 + 4] = Math.round(Math.min(1, aloe) * dry);
-        veg[k * 6 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
+        const leanP = palm * SM(0.24, 0.72, Math.max(wet, reed * 0.9));
+        veg[k * 7] = Math.round(Math.min(1, palm) * dry);
+        veg[k * 7 + 1] = Math.round(Math.min(1, scrub * 1.4) * dry);
+        veg[k * 7 + 2] = Math.round(Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+        veg[k * 7 + 3] = Math.round(Math.min(1, thorn) * dry);
+        veg[k * 7 + 4] = Math.round(Math.min(1, aloe) * dry);
+        veg[k * 7 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
+        veg[k * 7 + 6] = Math.round(Math.min(1, leanP * 1.15) * dry);
       }
       paint[k * 4] = Math.round(255 * Math.min(1, rock)); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
       paint[k * 4 + 2] = Math.round(255 * Math.min(1, mud)); paint[k * 4 + 3] = Math.round(255 * Math.min(1, green));
@@ -199,15 +203,19 @@ export function generate(v, seed, progress, info) {
   const spring = (x, z, level) => { if (x >= v.x0 && z >= v.z0 && x < x1 && z < z1) sources.push({ x: x - v.x0, z: z - v.z0, rate: 0.035, radius: 14, level }); };
   spring(HOME + OASIS[0], HOME + OASIS[1], POOL);
   for (const oa of OA) spring(oa.x, oa.z, oa.pool);
-  // Plants, placed by rule from how thickly each kind stands: x, z, size, a number of its own (0..1)
-  const SC = [0.85, 0.8, 1, 0.8, 0.85, 1], IX = [0, 3, 1, 4, 5, 2];
+  // Plants, placed by ecological rule: dense Oasis Palm brotherhoods, sweeping Leaning Oasis Palms along pools,
+  // gnarled multi-stem Desert Acacia families along wadis, plus Desert Scrub, Aloe, Reeds & Grass!
+  const SC = [0.88, 0.96, 0.82, 1, 0.8, 0.85, 1], IX = [0, 6, 3, 1, 4, 5, 2];
   const plants = fine ? scatterFast(v, [
-    { name: 'palm', spacing: 7, size: [0.6, 1.4], seed: seed + 101 },
-    { name: 'thorn', spacing: 15, size: [0.7, 1.35], seed: seed + 107 },
+    { name: 'palm', spacing: 6.4, size: [0.68, 1.38], seed: seed + 101,
+      siblings: { max: 1, radius: [2.8, 5.8], sizeScale: [0.58, 0.86], chance: 0.52 } },
+    { name: 'leanpalm', spacing: 7.0, size: [0.76, 1.30], seed: seed + 115 },
+    { name: 'thorn', spacing: 13.8, size: [0.72, 1.38], seed: seed + 107,
+      siblings: { max: 2, radius: [3.8, 8.8], sizeScale: [0.46, 0.76], chance: 0.56 } },
     { name: 'scrub', spacing: 3.4, size: [0.7, 1.6], seed: seed + 103 },
     { name: 'aloe', spacing: 3.6, size: [0.7, 1.7], seed: seed + 109 },
     { name: 'reed', spacing: 1.25, size: [0.9, 1.7], seed: seed + 111 },
     { name: 'grass', spacing: 1.25, size: [0.75, 1.5], seed: seed + 105 },
-  ], (q, k) => veg[k * 6 + IX[q]] / 255 * SC[q]) : null;
+  ], (q, k) => veg[k * 7 + IX[q]] / 255 * SC[q]) : null;
   return { ground, layers, soil, paint, sources, plants, damp };
 }

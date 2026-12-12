@@ -201,7 +201,7 @@ export function generate(v, seed, progress, info) {
   const soil = new Float32Array(N * 4);         // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(N * 4);          // for the picture: rock, scree, -, how green
   const ice = new Float32Array(N);              // ice lying on the ground as the place opens (lakes, glaciers, the frozen creek)
-  const veg = fine ? new Uint8Array(N * 3) : null;   // how thickly plants stand: pines, grass, low shrubs
+  const veg = fine ? new Uint8Array(N * 6) : null;   // pines(spruce), grass, juniper shrub, douglas fir, alpine larch, forest understorey
   const damp = new Uint8Array(N);               // the water table: the least wetness each cell keeps (0..255 = 0..1)
   const wl = Math.hypot(meta.wind[0], meta.wind[1]), wx = meta.wind[0] / wl, wz = meta.wind[1] / wl;
   const lapse = meta.airTemp / meta.snowLine;
@@ -364,8 +364,18 @@ export function generate(v, seed, progress, info) {
       soil[k * 4] = Math.min(1, grass * 0.8 + pines * 0.5 + shrub * 0.5 + turf) * (snow > 0.3 ? 0.4 : 1) * bare;
       soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = Math.min(1, pines);
       if (veg) {
-        veg[k * 3] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1)); veg[k * 3 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
-        veg[k * 3 + 2] = Math.round(255 * Math.min(1, shrub) * (rock > 0.4 ? 0 : 1));
+        const ok = rock > 0.4 ? 0 : 1;
+        const specN = M.gn(x / 170 + 19.3, z / 170 - 41.7);
+        const dougW = smooth(158, 78, h) * smooth(0.06, -0.24, specN);
+        const larchW = Math.max(smooth(86, 152, h) * 0.72 * smooth(-0.18, 0.14, specN), smooth(0.14, 0.36, specN));
+        const spruceW = Math.max(0.28, 1.0 - dougW * 0.80 - larchW * 0.74);
+        const pTot = Math.min(1, pines);
+        veg[k * 6] = Math.round(255 * Math.min(1, pTot * spruceW * 1.15) * ok);
+        veg[k * 6 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
+        veg[k * 6 + 2] = Math.round(255 * Math.min(1, shrub) * ok);
+        veg[k * 6 + 3] = Math.round(255 * Math.min(1, pTot * dougW * 1.35) * ok);
+        veg[k * 6 + 4] = Math.round(255 * Math.min(1, pTot * larchW * 1.30) * ok);
+        veg[k * 6 + 5] = Math.round(255 * Math.min(1, pTot * 0.85 + shrub * 0.45) * (rock > 0.4 || snow > 0.35 ? 0 : 1));
       }
       paint[k * 4] = Math.round(255 * rock); paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree)); paint[k * 4 + 3] = Math.round(255 * Math.min(1, Math.max(green, alpG)));
     }
@@ -394,9 +404,20 @@ export function generate(v, seed, progress, info) {
   // Water running in the beds from the springs down, as it will once the springs have filled them.
   for (let k = 0; k < N; k++) if (mark[k] === 1 && bedAlong[k] >= courses[bed[k] - 1].springS) layers[k * 4 + 3] = 0.08;
   const plants = scatter(v, [
-    { name: 'pine', spacing: 5.2, of: k => veg[k * 3] / 255 * 0.9, size: [0.4, 1.5], seed: seed + 101 },
-    { name: 'shrub', spacing: 3.3, of: k => veg[k * 3 + 2] / 255 * 0.8, size: [0.6, 1.5], seed: seed + 107 },
-    { name: 'grass', spacing: 1.5, of: k => veg[k * 3 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 },
+    // Alpine Norway Spruce: dense valley & flank forests + lone meadow spruces with young sibling saplings!
+    { name: 'pine', spacing: 5.4, of: k => veg[k * 6] / 255 * 0.90, size: [0.55, 1.48], seed: seed + 101,
+      siblings: { max: 2, radius: [3.0, 6.8], sizeScale: [0.46, 0.76], chance: 0.62, sparseMax: 0.42 } },
+    // Towering Redwood / Douglas Fir cathedral stands on sheltered lower & mid valley slopes!
+    { name: 'douglas', spacing: 7.4, of: k => veg[k * 6 + 3] / 255 * 0.86, size: [0.76, 1.36], seed: seed + 119,
+      siblings: { max: 1, radius: [3.6, 7.2], sizeScale: [0.55, 0.84], chance: 0.48 } },
+    // Feathery golden-green Alpine Mountain Larch groves on sunlit upper ridges & glade borders!
+    { name: 'larch', spacing: 6.4, of: k => veg[k * 6 + 4] / 255 * 0.86, size: [0.64, 1.38], seed: seed + 123,
+      siblings: { max: 1, radius: [3.0, 6.2], sizeScale: [0.54, 0.82], chance: 0.50 } },
+    // Undergrowth clustered under conifer canopies & timberline: Alpine Juniper, Forest Bushes, Sword Ferns & Grass
+    { name: 'shrub', spacing: 3.4, of: k => veg[k * 6 + 2] / 255 * 0.82, size: [0.65, 1.50], seed: seed + 107 },
+    { name: 'bush', spacing: 4.4, of: k => veg[k * 6 + 5] / 255 * 0.52, size: [0.65, 1.35], seed: seed + 127 },
+    { name: 'woodfern', spacing: 3.8, of: k => veg[k * 6 + 5] / 255 * 0.62, size: [0.72, 1.35], seed: seed + 131 },
+    { name: 'grass', spacing: 1.5, of: k => veg[k * 6 + 1] / 255 * 0.80, size: [0.70, 1.30], seed: seed + 105 },
   ]);
   if (progress) progress(0.99);
   // The springs: the melt water comes out of the scree where a valley floor is warm enough, about a cubic metre a

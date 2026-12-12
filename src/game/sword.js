@@ -1421,7 +1421,7 @@ export class Sword {
     if (folk && folk.creatures) this._aimFolk(cam, folk.creatures);
     if (folk && folk.houses) this._aimHouses(cam, folk.houses);
     const P = map && map.plants;
-    if (P && P.data && P.kinds) for (let ki = 0; ki < P.kinds.length; ki++) { const k = P.kinds[ki]; if (k.name === 'pine' || k.name === 'palm' || k.name === 'thorn') this._aimTrees(cam, map, P, k.chunks); }
+    if (P && P.data && P.kinds) for (let ki = 0; ki < P.kinds.length; ki++) { const k = P.kinds[ki]; if (k.name === 'pine' || k.name === 'palm' || k.name === 'thorn' || k.name === 'douglas' || k.name === 'larch' || k.name === 'birch' || k.name === 'oak' || k.name === 'ponderosa' || k.name === 'leanpalm' || k.name === 'junglepalm' || k.name === 'broadleaf' || k.name === 'kapok') this._aimTrees(cam, map, P, k.chunks); }
     const best = this._tm[0], what = this._what;
     a.hit = hit || what > 0; a.dist = best; a.what = what;
     a.x = cam.x + cam.dx * best; a.y = cam.y + cam.dy * best; a.z = cam.z + cam.dz * best;

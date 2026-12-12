@@ -110,16 +110,21 @@ export function generate(v, seed = 7, progress, info) {
   }
   const live = k => smooth(0.26, 0.3, soil[k * 4 + 3]);
   const plants = coarse ? null : scatter(v, [
-    // (a plant with a crown only where the canopy keeps one alive: the plants' shader draws a crown by the canopy
-    // under it, and under 0.29 shrinks and browns it as a dying tree's: the few trees the weights put at a glade's edge
-    // stood there dead)
-    { name: 'broadleaf', spacing: 8, of: k => live(k) * veg[k * 5] / 255 * 0.85, size: [0.75, 1.4], seed: seed + 201 },
-    { name: 'kapok', spacing: 46, of: k => live(k) * veg[k * 5 + 1] / 255 * 0.75, size: [0.8, 1.25], seed: seed + 203 },
-    { name: 'fern', spacing: 6, of: k => live(k) * veg[k * 5 + 2] / 255 * 0.55, size: [0.7, 1.3], seed: seed + 205 },
-    { name: 'banana', spacing: 9, of: k => live(k) * veg[k * 5 + 2] / 255 * 0.22, size: [0.8, 1.2], seed: seed + 207 },
-    { name: 'palm', spacing: 8, of: k => live(k) * veg[k * 5 + 3] / 255 * 0.65, size: [0.8, 1.3], seed: seed + 209 },
-    { name: 'scrub', spacing: 3.6, of: k => veg[k * 5 + 2] / 255 * 0.42, size: [0.8, 1.7], seed: seed + 211 },
-    { name: 'grass', spacing: 1.6, of: k => veg[k * 5 + 4] / 255 * 0.6, size: [0.7, 1.3], seed: seed + 213 },
+    // Dense unbroken shoulder-to-shoulder rainforest mahogany/fig canopy with hanging vines (locked-30fps budgeted!)
+    { name: 'broadleaf', spacing: 8.2, of: k => live(k) * veg[k * 5] / 255 * 0.85, size: [0.84, 1.48], seed: seed + 201,
+      siblings: { max: 1, radius: [3.2, 6.0], sizeScale: [0.58, 0.84], chance: 0.16 } },
+    // Colossal pale-barked Kapok emergents with fork epiphyte ferns & long draping leafy vines!
+    { name: 'kapok', spacing: 42, of: k => live(k) * veg[k * 5 + 1] / 255 * 0.78, size: [0.85, 1.30], seed: seed + 203 },
+    // Tall slender tropical rainforest palms framing lakeshores, glades & sunlit forest pockets
+    { name: 'junglepalm', spacing: 7.8, of: k => live(k) * veg[k * 5 + 3] / 255 * 0.72, size: [0.78, 1.34], seed: seed + 209,
+      siblings: { max: 1, radius: [2.8, 5.4], sizeScale: [0.60, 0.86], chance: 0.36 } },
+    // Rich tropical mid-understorey: giant tree ferns & banana groves
+    { name: 'fern', spacing: 6.8, of: k => live(k) * veg[k * 5 + 2] / 255 * 0.54, size: [0.78, 1.38], seed: seed + 205 },
+    { name: 'banana', spacing: 9.5, of: k => live(k) * veg[k * 5 + 2] / 255 * 0.24, size: [0.82, 1.28], seed: seed + 207 },
+    // Lush rainforest floor carpet: big tropical bushes & floor sword ferns budgeted for locked 30 fps!
+    { name: 'bush', spacing: 5.8, of: k => veg[k * 5 + 2] / 255 * 0.50, size: [0.95, 1.75], seed: seed + 211 },
+    { name: 'woodfern', spacing: 5.8, of: k => Math.min(1, veg[k * 5] / 255 * 0.52 + veg[k * 5 + 2] / 255 * 0.42), size: [1.05, 1.85], seed: seed + 215 },
+    { name: 'grass', spacing: 1.7, of: k => veg[k * 5 + 4] / 255 * 0.56, size: [0.70, 1.30], seed: seed + 213 },
   ]);
   if (progress) progress(1);
   return { ground, layers, soil, paint, sources: [], plants, bloom, bloomKind, tall, damp };

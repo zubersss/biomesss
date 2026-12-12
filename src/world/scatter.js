@@ -22,9 +22,30 @@ export function scatter(v, kinds) {
       const d = kind.of(k);
       if (d <= 0 || rand2(gi, gj, sd + 2) > d) continue;
       const own = rand2(gi, gj, sd + 3);
+      const sz = kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d);
       const c = Math.floor(z / CHUNK) * perRow + Math.floor(x / CHUNK);
       let b = buckets.get(c); if (!b) { b = []; buckets.set(c, b); }
-      b.push(x, z, kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d), own);
+      b.push(x, z, sz, own);
+      // Natural ecological grouping: spawn deterministic younger sibling companions around parent trees
+      // (brother/sister clusters in groves, or 1-2 smaller saplings beside solitary landmark trees!)
+      const sib = kind.siblings;
+      if (sib && (sib.sparseMax === undefined || d <= sib.sparseMax)) {
+        const minD = sib.minOf !== undefined ? sib.minOf : 0.02;
+        for (let s = 0; s < sib.max; s++) {
+          if (rand2(gi, gj, sd + 11 + s * 5) > sib.chance) continue;
+          const r = sib.radius[0] + (sib.radius[1] - sib.radius[0]) * rand2(gi, gj, sd + 12 + s * 5);
+          const ang = rand2(gi, gj, sd + 13 + s * 5) * Math.PI * 2;
+          const sx = x + Math.cos(ang) * r, sz2 = z + Math.sin(ang) * r;
+          if (sx < 0 || sz2 < 0 || sx >= size || sz2 >= size) continue;
+          const sk = Math.min(n - 1, Math.floor(sz2 / cell)) * n + Math.min(n - 1, Math.floor(sx / cell));
+          if (kind.of(sk) <= minD) continue;
+          const sScale = sib.sizeScale[0] + (sib.sizeScale[1] - sib.sizeScale[0]) * rand2(gi, gj, sd + 14 + s * 5);
+          const sOwn = rand2(gi, gj, sd + 15 + s * 5);
+          const sc = Math.floor(sz2 / CHUNK) * perRow + Math.floor(sx / CHUNK);
+          let sb = buckets.get(sc); if (!sb) { sb = []; buckets.set(sc, sb); }
+          sb.push(sx, sz2, Math.max(kind.size[0] * 0.72, sz * sScale), sOwn);
+        }
+      }
     }
     const chunks = [];
     for (const [c, b] of [...buckets.entries()].sort((a, b) => a[0] - b[0])) {

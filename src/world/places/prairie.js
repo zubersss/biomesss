@@ -77,7 +77,7 @@ export function generate(v, seed, progress, info) {
   const layers = new Float32Array(N * 4);     // sand, snow, leaves (here: dry grass lying loose), water (depths in m)
   const soil = new Float32Array(N * 4);       // fuel 0..1, rock 0..1, moisture 0..1, canopy 0..1
   const paint = new Uint8Array(N * 4);        // for the picture: rock, gravel, -, how green
-  const veg = new Uint8Array(N * 5);          // how thickly plants stand: thorn trees, reeds, shrubs, scrub, pines
+  const veg = new Uint8Array(N * 8);          // oak, reeds, shrubs, scrub, ponderosa, birch, woodland bushes, floor sword ferns
   const bloom = new Uint8Array(N);            // how thickly flowers grow
   const bloomKind = new Uint8Array(N);        // which kind: 0 the small flowers, 1 giant dandelions, 2 giant daisies, 3 sunflowers
   const tall = new Uint8Array(N);             // how tall the grass grows (0: none)
@@ -408,10 +408,32 @@ export function generate(v, seed, progress, info) {
       const green = Math.min(1, Math.max(0, 0.42 + 0.26 * sw - 0.16 * cr + 0.3 * wetN + 0.22 * vm + 0.1 * cv + 0.3 * marsh + 0.25 * Math.max(inBed, bankC) - 0.3 * e - 0.06 * esc + 0.12 * expanse - 0.14 * hill - 0.18 * bench + 0.25 * foot));
       layers[k * 4] = water > 0 ? 0 : sand; layers[k * 4 + 2] = litter; layers[k * 4 + 3] = water > 0 ? water : 0;
       damp[k] = Math.round(255 * Math.min(1, wet));
-      soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, pine * 0.6)) * (1 - inBed);
-      soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55 + pine * 0.6);
-      veg[k * 5] = Math.round(255 * Math.min(1, thorn)); veg[k * 5 + 1] = Math.round(255 * Math.min(1, reed));
-      veg[k * 5 + 2] = Math.round(255 * Math.min(1, shrub)); veg[k * 5 + 3] = Math.round(255 * Math.min(1, scrub)); veg[k * 5 + 4] = Math.round(255 * Math.min(1, pine));
+      // Natural ecological stand partitioning (ZERO desert thorn on Prairie!):
+      //   - Silver Birch/Aspen clonal brotherhoods along creeks, ponds, damp swales & cool woodland draws
+      //   - Woodland Oak dense hardwood groves & iconic solitary prairie oaks with nearby sibling saplings
+      //   - Ponderosa Pine stands anchoring rocky escarpments, river bluffs, knolls & sunlit upland ridges
+      //   - Woodland bushes & floor sword ferns tucked thickly around every grove & shaded creek bank!
+      const birchZone = Math.max(smooth(0.18, 0.62, wetN), smooth(0.08, 0.55, creekTrees), smooth(0.10, 0.55, riverTrees) * 0.78, smooth(-0.02, -0.32, mid[k]) * 0.90);
+      const groveWood = Math.max(0, thorn - lone * 0.95);
+      // Dry upland ridges & sunlit rolling crests also support native Ponderosa Pine stands right in the home prairie!
+      const ridgeZone = smooth(0.06, 0.40, cr) * (1.0 - birchZone);
+      const ridgePine = Math.max(groveWood * ridgeZone * 1.15, ridgeZone * smooth(0.02, 0.30, swl[k]) * 0.80) * open * off * (1 - 0.8 * marsh) * cityKeep;
+      const ponderosa = Math.min(1, Math.max(pine, ridgePine));
+      const birch = Math.min(1, groveWood * birchZone * 1.35 + (wetN > 0.2 ? thorn * birchZone * 0.85 : 0)) * cityKeep;
+      const oak = Math.min(1, Math.max(thorn * (1.0 - birchZone * 0.72) * (1.0 - ridgeZone * 0.65), lone * (1 - e) * (1 - 0.6 * vm) * open * off * (1 - 0.8 * marsh) * cityKeep));
+      const woodUnder = Math.min(1, (groveWood * 1.15 + ponderosa * 0.75 + wetN * 0.45) * open * off * (1 - 0.7 * marsh) * cityKeep);
+      const bush = Math.min(1, woodUnder * (0.55 + 0.45 * smooth(-0.2, 0.25, swl[k])) + about * 0.45 * off * cityKeep);
+      const wfern = Math.min(1, (birch * 0.90 + groveWood * 0.68 + ponderosa * 0.48) * (0.45 + 0.55 * smooth(-0.1, 0.3, wetN + 0.15)) * open * off * cityKeep);
+      soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, ponderosa * 0.6)) * (1 - inBed);
+      soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55 + ponderosa * 0.65);
+      veg[k * 8] = Math.round(255 * Math.min(1, oak));
+      veg[k * 8 + 1] = Math.round(255 * Math.min(1, reed));
+      veg[k * 8 + 2] = Math.round(255 * Math.min(1, shrub));
+      veg[k * 8 + 3] = Math.round(255 * Math.min(1, scrub));
+      veg[k * 8 + 4] = Math.round(255 * Math.min(1, ponderosa));
+      veg[k * 8 + 5] = Math.round(255 * Math.min(1, birch));
+      veg[k * 8 + 6] = Math.round(255 * Math.min(1, bush));
+      veg[k * 8 + 7] = Math.round(255 * Math.min(1, wfern));
       bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bl)); bloomKind[k] = giant > 0.02 ? gf[0] : 0;
       tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
       paint[k * 4] = Math.round(255 * Math.min(1, rock)); paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
@@ -437,11 +459,21 @@ export function generate(v, seed, progress, info) {
   const sources = W.springs.filter(inView).map(sp => ({ ...sp, x: sp.x - X0, z: sp.z - Z0, far: sp.home ? -1 : Math.hypot(sp.x - cx, sp.z - cz) }))
     .sort((a, b) => a.far - b.far).map(({ far, home, ...sp }) => sp);
   const plants = coarse ? null : scatter(v, [
-    { name: 'thorn', spacing: 17, of: k => veg[k * 5] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
-    { name: 'reed', spacing: 1.25, of: k => veg[k * 5 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
-    { name: 'shrub', spacing: 4, of: k => veg[k * 5 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
-    { name: 'scrub', spacing: 3.6, of: k => veg[k * 5 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 },
-    { name: 'pine', spacing: 8, of: k => veg[k * 5 + 4] / 255 * 0.8, size: [0.6, 1.4], seed: seed + 113 },
+    // Silver Birch / Quaking Aspen clonal groves along creeks, hollows & shaded woods (dense white-trunk brothers & sisters!)
+    { name: 'birch', spacing: 6.2, of: k => veg[k * 8 + 5] / 255 * 0.88, size: [0.68, 1.38], seed: seed + 121,
+      siblings: { max: 2, radius: [2.6, 6.2], sizeScale: [0.54, 0.86], chance: 0.64 } },
+    // Woodland Oak groves + iconic solitary Prairie Oaks with 1-2 smaller sibling oaks nearby!
+    { name: 'oak', spacing: 12.2, of: k => veg[k * 8] / 255 * 0.85, size: [0.76, 1.48], seed: seed + 107,
+      siblings: { max: 2, radius: [4.2, 9.2], sizeScale: [0.48, 0.78], chance: 0.68, sparseMax: 0.45 } },
+    // Prairie Ridge Ponderosa Pine stands anchoring rocky escarpments, river bluffs, knolls & hills!
+    { name: 'ponderosa', spacing: 7.6, of: k => veg[k * 8 + 4] / 255 * 0.86, size: [0.68, 1.42], seed: seed + 113,
+      siblings: { max: 1, radius: [3.2, 6.8], sizeScale: [0.55, 0.84], chance: 0.50 } },
+    // Rich woodland understorey clustered tightly beneath every grove & creek bank
+    { name: 'bush', spacing: 4.0, of: k => veg[k * 8 + 6] / 255 * 0.72, size: [0.72, 1.48], seed: seed + 125 },
+    { name: 'woodfern', spacing: 3.8, of: k => veg[k * 8 + 7] / 255 * 0.68, size: [0.75, 1.38], seed: seed + 129 },
+    { name: 'reed', spacing: 1.25, of: k => veg[k * 8 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
+    { name: 'shrub', spacing: 4.0, of: k => veg[k * 8 + 2] / 255 * 0.80, size: [0.7, 1.6], seed: seed + 109 },
+    { name: 'scrub', spacing: 3.8, of: k => veg[k * 8 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 },
   ]);
   prog(1);
   return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall, damp };
