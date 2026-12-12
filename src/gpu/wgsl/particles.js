@@ -99,25 +99,24 @@ fn paceAt(xz : vec2f) -> f32 {
   if (kind == 1 && own > ${GLASS_GRIT}) { lk.size = vec2f(0.05, 0.065); lk.minPx = 2.0; }
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
-  ${hasFx ? `// Colab 3D Navier-Stokes 64-Frame Volumetric Fluid Flipbooks (0:Fire, 1:Smoke, 2:Swirling Dust, 3:Splash/Steam)
+  // Keep water spray (kind 6) as crisp shimmering liquid spray droplets, NOT smoke puffs!
+  if (kind == 6) { shape = 3.0; lk.size = vec2f(0.07 + 0.05 * own); col = vec4f(0.86, 0.92, 0.97, 0.48); }
+  ${hasFx ? `// Colab 3D Navier-Stokes 64-Frame Volumetric Fluid Flipbooks:
+  //   - Layer 0: Turbulent blackbody wildfire flames (kind 8)
+  //   - Layer 1: Wispy feathered fire smoke plumes (kind 9)
+  //   - Layer 3: Airy translucent rising steam vapor (kind 10)
+  //   (Blown sand kind 1 and water spray kind 6 stay crisp physical particles — zero cotton-ball puffs!)
   if (kind == 8) {
     shape = 10.0;
     fxPhase = fract(clamp(1.0 - pt.life / 0.90, 0.0, 0.99) * 0.68 + own * 0.71);
     lk.size *= vec2f(1.55, 1.85); lk.maxFrac = 0.045;
   } else if (kind == 9) {
     shape = 11.0;
-    fxPhase = 0.22 + 0.77 * clamp(1.0 - pt.life / 9.0, 0.0, 1.0);
-    lk.size *= 1.35; col.a = min(col.a * 1.25, 0.62);
-  } else if (kind == 1 && own < 0.22) {
-    shape = 12.0;
-    fxPhase = 0.20 + 0.79 * clamp(1.0 - pt.life / 3.5, 0.0, 1.0);
-    lk.size = vec2f(0.30 + own * 1.45); lk.maxFrac = 0.042;
-    col.a = 0.34;
-  } else if (kind == 6 || kind == 10 || kind > 15) {
+    fxPhase = 0.25 + 0.74 * clamp(1.0 - pt.life / 9.0, 0.0, 1.0);
+  } else if (kind == 10 || kind > 15) {
     shape = 13.0;
-    fxPhase = select(0.22 + 0.77 * clamp(1.0 - pt.life / 4.2, 0.0, 1.0), 0.12 + 0.87 * clamp(1.0 - pt.life / 1.2, 0.0, 1.0), kind == 6);
-    if (kind == 6) { lk.size *= 1.65; col.a = min(col.a * 1.35, 0.58); }
-    else { lk.size *= 1.35; col.a = min(col.a * 1.25, 0.44); }
+    fxPhase = 0.25 + 0.74 * clamp(1.0 - pt.life / 5.5, 0.0, 1.0);
+    col.a *= 0.85;
   }` : ''}
   let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
@@ -143,7 +142,7 @@ fn paceAt(xz : vec2f) -> f32 {
   // not as its whole travel's worth. Slow ones are round, so the change from dot to streak is smooth. At most a twentieth
   // of the picture and 2.5 m each way. (From build 1050; before, every one was a round dot whatever its speed.)
   var streak = 0.0;
-  if (kind == 5 || kind == 12 || kind == 7 || kind == 14) {
+  if (kind == 5 || kind == 6 || kind == 12 || kind == 7 || kind == 14) {
     let te = F.cam.xyz - pt.pos; let tl = length(te);
     let vd = pt.vel - dot(pt.vel, te) / max(tl * tl, 1e-4) * te;     // its speed across the view
     let sp = length(vd);
@@ -265,8 +264,14 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     }
     let sR = dot(F.sunDir.xyz, F.camRight.xyz);
     let sU = dot(F.sunDir.xyz, F.camUp.xyz);
-    let volShade = clamp(0.42 + 0.62 * fx.b + 0.65 * ((fx.r - 0.5) * 1.45 * sR + (fx.g - 0.5) * 1.45 * sU), 0.18, 1.45);
-    let fa = v.color.a * fx.a;
+    let dirL = (fx.r - 0.5) * sR + (fx.g - 0.5) * sU;
+    let r2 = dot(v.uv, v.uv);
+    let feather = smoothstep(1.0, 0.08, r2);
+    let wisp = fx.a * sqrt(fx.a) * feather;
+    let shadeLo = select(0.58, 0.82, layer == 3);
+    let shadeMix = select(0.34, 0.16, layer == 3);
+    let volShade = clamp(shadeLo + (1.0 - shadeLo) * fx.b + dirL * shadeMix, shadeLo * 0.90, 1.18);
+    let fa = v.color.a * wisp;
     return vec4f(v.color.rgb * volShade * fa, fa);
   }` : ''}
   var a = 1.0;
