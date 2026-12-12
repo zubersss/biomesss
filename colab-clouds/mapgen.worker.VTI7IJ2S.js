@@ -428,13 +428,36 @@ function scatter(v, kinds) {
       const d = kind.of(k);
       if (d <= 0 || rand2(gi, gj, sd + 2) > d) continue;
       const own = rand2(gi, gj, sd + 3);
+      const sz = kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d);
       const c = Math.floor(z / CHUNK) * perRow + Math.floor(x / CHUNK);
       let b = buckets.get(c);
       if (!b) {
         b = [];
         buckets.set(c, b);
       }
-      b.push(x, z, kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d), own);
+      b.push(x, z, sz, own);
+      const sib = kind.siblings;
+      if (sib && (sib.sparseMax === void 0 || d <= sib.sparseMax)) {
+        const minD = sib.minOf !== void 0 ? sib.minOf : 0.02;
+        for (let s = 0; s < sib.max; s++) {
+          if (rand2(gi, gj, sd + 11 + s * 5) > sib.chance) continue;
+          const r = sib.radius[0] + (sib.radius[1] - sib.radius[0]) * rand2(gi, gj, sd + 12 + s * 5);
+          const ang = rand2(gi, gj, sd + 13 + s * 5) * Math.PI * 2;
+          const sx = x + Math.cos(ang) * r, sz2 = z + Math.sin(ang) * r;
+          if (sx < 0 || sz2 < 0 || sx >= size || sz2 >= size) continue;
+          const sk = Math.min(n - 1, Math.floor(sz2 / cell)) * n + Math.min(n - 1, Math.floor(sx / cell));
+          if (kind.of(sk) <= minD) continue;
+          const sScale = sib.sizeScale[0] + (sib.sizeScale[1] - sib.sizeScale[0]) * rand2(gi, gj, sd + 14 + s * 5);
+          const sOwn = rand2(gi, gj, sd + 15 + s * 5);
+          const sc = Math.floor(sz2 / CHUNK) * perRow + Math.floor(sx / CHUNK);
+          let sb = buckets.get(sc);
+          if (!sb) {
+            sb = [];
+            buckets.set(sc, sb);
+          }
+          sb.push(sx, sz2, Math.max(kind.size[0] * 0.72, sz * sScale), sOwn);
+        }
+      }
     }
     const chunks = [];
     for (const [c, b] of [...buckets.entries()].sort((a, b2) => a[0] - b2[0])) {
@@ -645,13 +668,36 @@ function scatterFast(v, kinds, dens) {
         const d = dens(q, k);
         if (d <= 0 || rand2(gi, gj, sd + 2) > d) continue;
         const own = rand2(gi, gj, sd + 3);
+        const sz = kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d);
         const c = Math.floor(z / CHUNK) * perRow + Math.floor(x / CHUNK);
         let b = buckets.get(c);
         if (!b) {
           b = [];
           buckets.set(c, b);
         }
-        b.push(x, z, kind.size[0] + (kind.size[1] - kind.size[0]) * rand2(gi, gj, sd + 4) * (0.5 + 0.5 * d), own);
+        b.push(x, z, sz, own);
+        const sib = kind.siblings;
+        if (sib && (sib.sparseMax === void 0 || d <= sib.sparseMax)) {
+          const minD = sib.minOf !== void 0 ? sib.minOf : 0.02;
+          for (let s = 0; s < sib.max; s++) {
+            if (rand2(gi, gj, sd + 11 + s * 5) > sib.chance) continue;
+            const r = sib.radius[0] + (sib.radius[1] - sib.radius[0]) * rand2(gi, gj, sd + 12 + s * 5);
+            const ang = rand2(gi, gj, sd + 13 + s * 5) * Math.PI * 2;
+            const sx = x + Math.cos(ang) * r, sz2 = z + Math.sin(ang) * r;
+            if (sx < 0 || sz2 < 0 || sx >= size || sz2 >= size) continue;
+            const sk = Math.min(n - 1, Math.floor(sz2 / cell)) * n + Math.min(n - 1, Math.floor(sx / cell));
+            if (dens(q, sk) <= minD) continue;
+            const sScale = sib.sizeScale[0] + (sib.sizeScale[1] - sib.sizeScale[0]) * rand2(gi, gj, sd + 14 + s * 5);
+            const sOwn = rand2(gi, gj, sd + 15 + s * 5);
+            const sc = Math.floor(sz2 / CHUNK) * perRow + Math.floor(sx / CHUNK);
+            let sb = buckets.get(sc);
+            if (!sb) {
+              sb = [];
+              buckets.set(sc, sb);
+            }
+            sb.push(sx, sz2, Math.max(kind.size[0] * 0.72, sz * sScale), sOwn);
+          }
+        }
       }
     }
     const chunks = [];
@@ -1645,7 +1691,7 @@ function generate3(v, seed, progress, info) {
   const layers = new Float32Array(N * 4);
   const soil = new Float32Array(N * 4);
   const paint = new Uint8Array(N * 4);
-  const veg = fine ? new Uint8Array(N * 6) : null;
+  const veg = fine ? new Uint8Array(N * 7) : null;
   const damp = new Uint8Array(N);
   const bed01 = new Uint8Array(N);
   const wl = Math.hypot(meta3.wind[0], meta3.wind[1]), wx = meta3.wind[0] / wl, wz = meta3.wind[1] / wl;
@@ -1777,12 +1823,14 @@ function generate3(v, seed, progress, info) {
       soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, Math.max(palm, thorn * 0.55));
       if (veg) {
         const dry = water > 0 || rock > 0.4 ? 0 : 255;
-        veg[k * 6] = Math.round(Math.min(1, palm) * dry);
-        veg[k * 6 + 1] = Math.round(Math.min(1, scrub * 1.4) * dry);
-        veg[k * 6 + 2] = Math.round(Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
-        veg[k * 6 + 3] = Math.round(Math.min(1, thorn) * dry);
-        veg[k * 6 + 4] = Math.round(Math.min(1, aloe) * dry);
-        veg[k * 6 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
+        const leanP = palm * SM3(0.24, 0.72, Math.max(wet, reed * 0.9));
+        veg[k * 7] = Math.round(Math.min(1, palm) * dry);
+        veg[k * 7 + 1] = Math.round(Math.min(1, scrub * 1.4) * dry);
+        veg[k * 7 + 2] = Math.round(Math.min(1, Math.max(grass * 0.9, tufts * 0.09)) * dry);
+        veg[k * 7 + 3] = Math.round(Math.min(1, thorn) * dry);
+        veg[k * 7 + 4] = Math.round(Math.min(1, aloe) * dry);
+        veg[k * 7 + 5] = Math.round(255 * Math.min(1, reed) * (water > 0.45 || rock > 0.4 ? 0 : 1));
+        veg[k * 7 + 6] = Math.round(Math.min(1, leanP * 1.15) * dry);
       }
       paint[k * 4] = Math.round(255 * Math.min(1, rock));
       paint[k * 4 + 1] = Math.round(255 * Math.min(1, gravel));
@@ -1802,15 +1850,28 @@ function generate3(v, seed, progress, info) {
   };
   spring(HOME + OASIS[0], HOME + OASIS[1], POOL);
   for (const oa of OA) spring(oa.x, oa.z, oa.pool);
-  const SC = [0.85, 0.8, 1, 0.8, 0.85, 1], IX = [0, 3, 1, 4, 5, 2];
+  const SC = [0.88, 0.96, 0.82, 1, 0.8, 0.85, 1], IX = [0, 6, 3, 1, 4, 5, 2];
   const plants = fine ? scatterFast(v, [
-    { name: "palm", spacing: 7, size: [0.6, 1.4], seed: seed + 101 },
-    { name: "thorn", spacing: 15, size: [0.7, 1.35], seed: seed + 107 },
+    {
+      name: "palm",
+      spacing: 6.4,
+      size: [0.68, 1.38],
+      seed: seed + 101,
+      siblings: { max: 1, radius: [2.8, 5.8], sizeScale: [0.58, 0.86], chance: 0.52 }
+    },
+    { name: "leanpalm", spacing: 7, size: [0.76, 1.3], seed: seed + 115 },
+    {
+      name: "thorn",
+      spacing: 13.8,
+      size: [0.72, 1.38],
+      seed: seed + 107,
+      siblings: { max: 2, radius: [3.8, 8.8], sizeScale: [0.46, 0.76], chance: 0.56 }
+    },
     { name: "scrub", spacing: 3.4, size: [0.7, 1.6], seed: seed + 103 },
     { name: "aloe", spacing: 3.6, size: [0.7, 1.7], seed: seed + 109 },
     { name: "reed", spacing: 1.25, size: [0.9, 1.7], seed: seed + 111 },
     { name: "grass", spacing: 1.25, size: [0.75, 1.5], seed: seed + 105 }
-  ], (q, k) => veg[k * 6 + IX[q]] / 255 * SC[q]) : null;
+  ], (q, k) => veg[k * 7 + IX[q]] / 255 * SC[q]) : null;
   return { ground, layers, soil, paint, sources, plants, damp };
 }
 
@@ -3090,7 +3151,7 @@ function generate4(v, seed, progress, info) {
   const soil = new Float32Array(N * 4);
   const paint = new Uint8Array(N * 4);
   const ice = new Float32Array(N);
-  const veg = fine ? new Uint8Array(N * 3) : null;
+  const veg = fine ? new Uint8Array(N * 6) : null;
   const damp = new Uint8Array(N);
   const wl = Math.hypot(meta4.wind[0], meta4.wind[1]), wx = meta4.wind[0] / wl, wz = meta4.wind[1] / wl;
   const lapse = meta4.airTemp / meta4.snowLine;
@@ -3248,9 +3309,18 @@ function generate4(v, seed, progress, info) {
       soil[k * 4 + 2] = damp[k] / 255;
       soil[k * 4 + 3] = Math.min(1, pines);
       if (veg) {
-        veg[k * 3] = Math.round(255 * Math.min(1, pines) * (rock > 0.4 ? 0 : 1));
-        veg[k * 3 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
-        veg[k * 3 + 2] = Math.round(255 * Math.min(1, shrub) * (rock > 0.4 ? 0 : 1));
+        const ok = rock > 0.4 ? 0 : 1;
+        const specN = M.gn(x / 170 + 19.3, z / 170 - 41.7);
+        const dougW = smooth2(158, 78, h) * smooth2(0.06, -0.24, specN);
+        const larchW = Math.max(smooth2(86, 152, h) * 0.72 * smooth2(-0.18, 0.14, specN), smooth2(0.14, 0.36, specN));
+        const spruceW = Math.max(0.28, 1 - dougW * 0.8 - larchW * 0.74);
+        const pTot = Math.min(1, pines);
+        veg[k * 6] = Math.round(255 * Math.min(1, pTot * spruceW * 1.15) * ok);
+        veg[k * 6 + 1] = Math.round(255 * Math.min(1, grass) * (rock > 0.4 || snow > 0.25 ? 0 : 1));
+        veg[k * 6 + 2] = Math.round(255 * Math.min(1, shrub) * ok);
+        veg[k * 6 + 3] = Math.round(255 * Math.min(1, pTot * dougW * 1.35) * ok);
+        veg[k * 6 + 4] = Math.round(255 * Math.min(1, pTot * larchW * 1.3) * ok);
+        veg[k * 6 + 5] = Math.round(255 * Math.min(1, pTot * 0.85 + shrub * 0.45) * (rock > 0.4 || snow > 0.35 ? 0 : 1));
       }
       paint[k * 4] = Math.round(255 * rock);
       paint[k * 4 + 1] = Math.round(255 * Math.min(1, scree));
@@ -3277,9 +3347,38 @@ function generate4(v, seed, progress, info) {
   if (progress) progress(0.95);
   for (let k = 0; k < N; k++) if (mark[k] === 1 && bedAlong[k] >= courses[bed[k] - 1].springS) layers[k * 4 + 3] = 0.08;
   const plants = scatter(v, [
-    { name: "pine", spacing: 5.2, of: (k) => veg[k * 3] / 255 * 0.9, size: [0.4, 1.5], seed: seed + 101 },
-    { name: "shrub", spacing: 3.3, of: (k) => veg[k * 3 + 2] / 255 * 0.8, size: [0.6, 1.5], seed: seed + 107 },
-    { name: "grass", spacing: 1.5, of: (k) => veg[k * 3 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 }
+    // Alpine Norway Spruce: dense valley & flank forests + lone meadow spruces with young sibling saplings!
+    {
+      name: "pine",
+      spacing: 5.4,
+      of: (k) => veg[k * 6] / 255 * 0.9,
+      size: [0.55, 1.48],
+      seed: seed + 101,
+      siblings: { max: 2, radius: [3, 6.8], sizeScale: [0.46, 0.76], chance: 0.62, sparseMax: 0.42 }
+    },
+    // Towering Redwood / Douglas Fir cathedral stands on sheltered lower & mid valley slopes!
+    {
+      name: "douglas",
+      spacing: 7.4,
+      of: (k) => veg[k * 6 + 3] / 255 * 0.86,
+      size: [0.76, 1.36],
+      seed: seed + 119,
+      siblings: { max: 1, radius: [3.6, 7.2], sizeScale: [0.55, 0.84], chance: 0.48 }
+    },
+    // Feathery golden-green Alpine Mountain Larch groves on sunlit upper ridges & glade borders!
+    {
+      name: "larch",
+      spacing: 6.4,
+      of: (k) => veg[k * 6 + 4] / 255 * 0.86,
+      size: [0.64, 1.38],
+      seed: seed + 123,
+      siblings: { max: 1, radius: [3, 6.2], sizeScale: [0.54, 0.82], chance: 0.5 }
+    },
+    // Undergrowth clustered under conifer canopies & timberline: Alpine Juniper, Forest Bushes, Sword Ferns & Grass
+    { name: "shrub", spacing: 3.4, of: (k) => veg[k * 6 + 2] / 255 * 0.82, size: [0.65, 1.5], seed: seed + 107 },
+    { name: "bush", spacing: 4.4, of: (k) => veg[k * 6 + 5] / 255 * 0.52, size: [0.65, 1.35], seed: seed + 127 },
+    { name: "woodfern", spacing: 3.8, of: (k) => veg[k * 6 + 5] / 255 * 0.62, size: [0.72, 1.35], seed: seed + 131 },
+    { name: "grass", spacing: 1.5, of: (k) => veg[k * 6 + 1] / 255 * 0.8, size: [0.7, 1.3], seed: seed + 105 }
   ]);
   if (progress) progress(0.99);
   const sources = [], inset = MARGIN * cell;
@@ -4524,7 +4623,7 @@ function generate5(v, seed, progress, info) {
   const layers = new Float32Array(N * 4);
   const soil = new Float32Array(N * 4);
   const paint = new Uint8Array(N * 4);
-  const veg = new Uint8Array(N * 5);
+  const veg = new Uint8Array(N * 8);
   const bloom = new Uint8Array(N);
   const bloomKind = new Uint8Array(N);
   const tall = new Uint8Array(N);
@@ -4928,15 +5027,28 @@ function generate5(v, seed, progress, info) {
     layers[k * 4 + 2] = litter;
     layers[k * 4 + 3] = water > 0 ? water : 0;
     damp[k] = Math.round(255 * Math.min(1, wet));
-    soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, pine * 0.6)) * (1 - inBed);
+    const birchZone = Math.max(smooth(0.18, 0.62, wetN), smooth(0.08, 0.55, creekTrees), smooth(0.1, 0.55, riverTrees) * 0.78, smooth(-0.02, -0.32, mid[k]) * 0.9);
+    const groveWood = Math.max(0, thorn - lone * 0.95);
+    const ridgeZone = smooth(0.06, 0.4, cr) * (1 - birchZone);
+    const ridgePine = Math.max(groveWood * ridgeZone * 1.15, ridgeZone * smooth(0.02, 0.3, swl[k]) * 0.8) * open * off * (1 - 0.8 * marsh) * cityKeep;
+    const ponderosa = Math.min(1, Math.max(pine, ridgePine));
+    const birch = Math.min(1, groveWood * birchZone * 1.35 + (wetN > 0.2 ? thorn * birchZone * 0.85 : 0)) * cityKeep;
+    const oak = Math.min(1, Math.max(thorn * (1 - birchZone * 0.72) * (1 - ridgeZone * 0.65), lone * (1 - e) * (1 - 0.6 * vm) * open * off * (1 - 0.8 * marsh) * cityKeep));
+    const woodUnder = Math.min(1, (groveWood * 1.15 + ponderosa * 0.75 + wetN * 0.45) * open * off * (1 - 0.7 * marsh) * cityKeep);
+    const bush = Math.min(1, woodUnder * (0.55 + 0.45 * smooth(-0.2, 0.25, swl[k])) + about * 0.45 * off * cityKeep);
+    const wfern = Math.min(1, (birch * 0.9 + groveWood * 0.68 + ponderosa * 0.48) * (0.45 + 0.55 * smooth(-0.1, 0.3, wetN + 0.15)) * open * off * cityKeep);
+    soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, ponderosa * 0.6)) * (1 - inBed);
     soil[k * 4 + 1] = rock;
     soil[k * 4 + 2] = damp[k] / 255;
-    soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55 + pine * 0.6);
-    veg[k * 5] = Math.round(255 * Math.min(1, thorn));
-    veg[k * 5 + 1] = Math.round(255 * Math.min(1, reed));
-    veg[k * 5 + 2] = Math.round(255 * Math.min(1, shrub));
-    veg[k * 5 + 3] = Math.round(255 * Math.min(1, scrub));
-    veg[k * 5 + 4] = Math.round(255 * Math.min(1, pine));
+    soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55 + ponderosa * 0.65);
+    veg[k * 8] = Math.round(255 * Math.min(1, oak));
+    veg[k * 8 + 1] = Math.round(255 * Math.min(1, reed));
+    veg[k * 8 + 2] = Math.round(255 * Math.min(1, shrub));
+    veg[k * 8 + 3] = Math.round(255 * Math.min(1, scrub));
+    veg[k * 8 + 4] = Math.round(255 * Math.min(1, ponderosa));
+    veg[k * 8 + 5] = Math.round(255 * Math.min(1, birch));
+    veg[k * 8 + 6] = Math.round(255 * Math.min(1, bush));
+    veg[k * 8 + 7] = Math.round(255 * Math.min(1, wfern));
     bloom[k] = Math.round(255 * (giant > 0.02 ? giant : bl));
     bloomKind[k] = giant > 0.02 ? gf[0] : 0;
     tall[k] = Math.round(255 * Math.min(1, Math.max(0, grass)));
@@ -4958,11 +5070,39 @@ function generate5(v, seed, progress, info) {
   const cx = X0 + size / 2, cz = Z0 + size / 2;
   const sources = W2.springs.filter(inView).map((sp) => ({ ...sp, x: sp.x - X0, z: sp.z - Z0, far: sp.home ? -1 : Math.hypot(sp.x - cx, sp.z - cz) })).sort((a, b) => a.far - b.far).map(({ far, home, ...sp }) => sp);
   const plants = coarse ? null : scatter(v, [
-    { name: "thorn", spacing: 17, of: (k) => veg[k * 5] / 255 * 0.8, size: [0.8, 1.6], seed: seed + 107 },
-    { name: "reed", spacing: 1.25, of: (k) => veg[k * 5 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
-    { name: "shrub", spacing: 4, of: (k) => veg[k * 5 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
-    { name: "scrub", spacing: 3.6, of: (k) => veg[k * 5 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 },
-    { name: "pine", spacing: 8, of: (k) => veg[k * 5 + 4] / 255 * 0.8, size: [0.6, 1.4], seed: seed + 113 }
+    // Silver Birch / Quaking Aspen clonal groves along creeks, hollows & shaded woods (dense white-trunk brothers & sisters!)
+    {
+      name: "birch",
+      spacing: 6.2,
+      of: (k) => veg[k * 8 + 5] / 255 * 0.88,
+      size: [0.68, 1.38],
+      seed: seed + 121,
+      siblings: { max: 2, radius: [2.6, 6.2], sizeScale: [0.54, 0.86], chance: 0.64 }
+    },
+    // Woodland Oak groves + iconic solitary Prairie Oaks with 1-2 smaller sibling oaks nearby!
+    {
+      name: "oak",
+      spacing: 12.2,
+      of: (k) => veg[k * 8] / 255 * 0.85,
+      size: [0.76, 1.48],
+      seed: seed + 107,
+      siblings: { max: 2, radius: [4.2, 9.2], sizeScale: [0.48, 0.78], chance: 0.68, sparseMax: 0.45 }
+    },
+    // Prairie Ridge Ponderosa Pine stands anchoring rocky escarpments, river bluffs, knolls & hills!
+    {
+      name: "ponderosa",
+      spacing: 7.6,
+      of: (k) => veg[k * 8 + 4] / 255 * 0.86,
+      size: [0.68, 1.42],
+      seed: seed + 113,
+      siblings: { max: 1, radius: [3.2, 6.8], sizeScale: [0.55, 0.84], chance: 0.5 }
+    },
+    // Rich woodland understorey clustered tightly beneath every grove & creek bank
+    { name: "bush", spacing: 4, of: (k) => veg[k * 8 + 6] / 255 * 0.72, size: [0.72, 1.48], seed: seed + 125 },
+    { name: "woodfern", spacing: 3.8, of: (k) => veg[k * 8 + 7] / 255 * 0.68, size: [0.75, 1.38], seed: seed + 129 },
+    { name: "reed", spacing: 1.25, of: (k) => veg[k * 8 + 1] / 255 * 0.85, size: [0.9, 1.7], seed: seed + 111 },
+    { name: "shrub", spacing: 4, of: (k) => veg[k * 8 + 2] / 255 * 0.8, size: [0.7, 1.6], seed: seed + 109 },
+    { name: "scrub", spacing: 3.8, of: (k) => veg[k * 8 + 3] / 255, size: [0.7, 1.5], seed: seed + 103 }
   ]);
   prog(1);
   return { ground, layers, soil, paint, sources, plants, bloom, bloomKind, tall, damp };
@@ -5107,16 +5247,33 @@ function generate6(v, seed = 7, progress, info) {
   }
   const live = (k) => smooth(0.26, 0.3, soil[k * 4 + 3]);
   const plants = coarse ? null : scatter(v, [
-    // (a plant with a crown only where the canopy keeps one alive: the plants' shader draws a crown by the canopy
-    // under it, and under 0.29 shrinks and browns it as a dying tree's: the few trees the weights put at a glade's edge
-    // stood there dead)
-    { name: "broadleaf", spacing: 8, of: (k) => live(k) * veg[k * 5] / 255 * 0.85, size: [0.75, 1.4], seed: seed + 201 },
-    { name: "kapok", spacing: 46, of: (k) => live(k) * veg[k * 5 + 1] / 255 * 0.75, size: [0.8, 1.25], seed: seed + 203 },
-    { name: "fern", spacing: 6, of: (k) => live(k) * veg[k * 5 + 2] / 255 * 0.55, size: [0.7, 1.3], seed: seed + 205 },
-    { name: "banana", spacing: 9, of: (k) => live(k) * veg[k * 5 + 2] / 255 * 0.22, size: [0.8, 1.2], seed: seed + 207 },
-    { name: "palm", spacing: 8, of: (k) => live(k) * veg[k * 5 + 3] / 255 * 0.65, size: [0.8, 1.3], seed: seed + 209 },
-    { name: "scrub", spacing: 3.6, of: (k) => veg[k * 5 + 2] / 255 * 0.42, size: [0.8, 1.7], seed: seed + 211 },
-    { name: "grass", spacing: 1.6, of: (k) => veg[k * 5 + 4] / 255 * 0.6, size: [0.7, 1.3], seed: seed + 213 }
+    // Dense unbroken shoulder-to-shoulder rainforest mahogany/fig canopy with hanging vines (locked-30fps budgeted!)
+    {
+      name: "broadleaf",
+      spacing: 8.2,
+      of: (k) => live(k) * veg[k * 5] / 255 * 0.85,
+      size: [0.84, 1.48],
+      seed: seed + 201,
+      siblings: { max: 1, radius: [3.2, 6], sizeScale: [0.58, 0.84], chance: 0.16 }
+    },
+    // Colossal pale-barked Kapok emergents with fork epiphyte ferns & long draping leafy vines!
+    { name: "kapok", spacing: 42, of: (k) => live(k) * veg[k * 5 + 1] / 255 * 0.78, size: [0.85, 1.3], seed: seed + 203 },
+    // Tall slender tropical rainforest palms framing lakeshores, glades & sunlit forest pockets
+    {
+      name: "junglepalm",
+      spacing: 7.8,
+      of: (k) => live(k) * veg[k * 5 + 3] / 255 * 0.72,
+      size: [0.78, 1.34],
+      seed: seed + 209,
+      siblings: { max: 1, radius: [2.8, 5.4], sizeScale: [0.6, 0.86], chance: 0.36 }
+    },
+    // Rich tropical mid-understorey: giant tree ferns & banana groves
+    { name: "fern", spacing: 6.8, of: (k) => live(k) * veg[k * 5 + 2] / 255 * 0.54, size: [0.78, 1.38], seed: seed + 205 },
+    { name: "banana", spacing: 9.5, of: (k) => live(k) * veg[k * 5 + 2] / 255 * 0.24, size: [0.82, 1.28], seed: seed + 207 },
+    // Lush rainforest floor carpet: big tropical bushes & floor sword ferns budgeted for locked 30 fps!
+    { name: "bush", spacing: 5.8, of: (k) => veg[k * 5 + 2] / 255 * 0.5, size: [0.95, 1.75], seed: seed + 211 },
+    { name: "woodfern", spacing: 5.8, of: (k) => Math.min(1, veg[k * 5] / 255 * 0.52 + veg[k * 5 + 2] / 255 * 0.42), size: [1.05, 1.85], seed: seed + 215 },
+    { name: "grass", spacing: 1.7, of: (k) => veg[k * 5 + 4] / 255 * 0.56, size: [0.7, 1.3], seed: seed + 213 }
   ]);
   if (progress) progress(1);
   return { ground, layers, soil, paint, sources: [], plants, bloom, bloomKind, tall, damp };
