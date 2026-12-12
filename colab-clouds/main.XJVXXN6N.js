@@ -23670,7 +23670,9 @@ fn shadePlant(v : VOut) -> vec4f {
   if (!isCard) {
     return vec4f(leafC(v.color, v.leaf, dX, dY), 1.0);
   }
-  let cardUV = vec2f(v.leaf.x, 1.0 - v.leaf.y);
+  // a.z = u (0 base -> 1 tip) -> v.leaf.x; a.w = vv (0 left -> 1 right) -> v.leaf.y.
+  // Align cardUV.x = across (left->right) and cardUV.y = 1 - u (1 at bottom stem -> 0 at top tip)!
+  let cardUV = vec2f(v.leaf.y, 1.0 - v.leaf.x);
   let layer = clamp(i32(v.leaf.z + 0.5), 0, 5);
   let distW = v.airA.w;
   let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
@@ -34073,7 +34075,8 @@ function parseWorldPack(buf) {
   return { giN, windN, windLayers, lutN, worldSize, giGain, windMax, upMax, giInterleaved, windRaw, lutRaw };
 }
 async function decodeWebpRGBA(bytes, dstN) {
-  const blob2 = new Blob([bytes], { type: "image/webp" });
+  const mime = bytes[0] === 137 && bytes[1] === 80 ? "image/png" : bytes[0] === 255 && bytes[1] === 216 ? "image/jpeg" : "image/webp";
+  const blob2 = new Blob([bytes], { type: mime });
   const bmp = await createImageBitmap(blob2, { resizeWidth: dstN, resizeHeight: dstN, resizeQuality: "high" });
   let canvas2, ctx;
   if (typeof OffscreenCanvas !== "undefined") {
