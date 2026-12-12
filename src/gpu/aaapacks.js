@@ -98,7 +98,9 @@ function parseWorldPack(buf) {
 }
 
 async function decodeWebpRGBA(bytes, dstN) {
-  const blob = new Blob([bytes], { type: 'image/webp' });
+  const mime = (bytes[0] === 0x89 && bytes[1] === 0x50) ? 'image/png'
+    : (bytes[0] === 0xff && bytes[1] === 0xd8) ? 'image/jpeg' : 'image/webp';
+  const blob = new Blob([bytes], { type: mime });
   const bmp = await createImageBitmap(blob, { resizeWidth: dstN, resizeHeight: dstN, resizeQuality: 'high' });
   let canvas, ctx;
   if (typeof OffscreenCanvas !== 'undefined') {
