@@ -158,7 +158,8 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   let dstN = 1, count = LAYERS, decoded = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (dv.getUint32(0, true) === MAGIC_PB && dv.getUint32(4, true) === 2) {
+    const ver = dv.getUint32(4, true);
+    if (dv.getUint32(0, true) === MAGIC_PB && (ver === 2 || ver === 3)) {
       const srcN = dv.getUint32(12, true);
       const cnt = dv.getUint32(16, true);
       if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
@@ -365,7 +366,7 @@ async function parseWorldArtPack(device, buf) {
   return { hasArt, artN: aN, artAlbTex, artNrmTex };
 }
 
-// UE5 / SpeedTree Alpha-Cutout Foliage Pack (foliage_v1.bin, BMFG v1):
+// UE5 / SpeedTree Alpha-Cutout Foliage Pack v2 (foliage_v2.bin, BMFG v2 — strictly horizontal isolated boughs & fronds!):
 //   8 layers x 3 opaque WebP streams (zero Canvas2D premultiplied-alpha bleed!):
 //     alb: Edge-dilated RGB leaf/twig/flower photograph
 //     nrm: R = Marigold Normal.x, G = Normal.z, B = Overlap Micro-AO
@@ -376,7 +377,8 @@ async function parseFoliagePack(device, buf) {
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (dv.getUint32(0, true) === MAGIC_FG && dv.getUint32(4, true) === 1) {
+    const ver = dv.getUint32(4, true);
+    if (dv.getUint32(0, true) === MAGIC_FG && ver === 2) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
       if (count >= 1 && count <= LAYERS && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
         dstN = Math.min(folRequestedSize(), srcN);
@@ -488,13 +490,15 @@ async function parseFoliagePack(device, buf) {
 export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
-  const [wpBuf, pbBuf, waBuf, fgBuf, wtBuf] = off ? [null, null, null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf3, pbBuf2, waBuf, fgBuf, wtBuf] = off ? [null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
+    fetchBin('./assets/aaa/pbrpack_v3.bin', false),
     fetchBin('./assets/aaa/pbrpack_v2.bin', false),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
-    fetchBin('./assets/aaa/foliage_v1.bin', false),
+    fetchBin('./assets/aaa/foliage_v2.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
   ]);
+  const pbBuf = pbBuf3 || pbBuf2;
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg] = await Promise.all([
     parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),

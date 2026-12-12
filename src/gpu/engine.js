@@ -213,7 +213,7 @@ export class Engine {
     // (per place: crown colour; the hills beyond: how high, how wide, how sharp; what lies on them: sand, snow, growth, forest)
     // (the desert's: its date palms' fronds as the trees drawn one by one have them; until build 1077 nearly twice as
     // light, so that from high up a grove was a pale mint wash)
-    { const id = map.meta.id, kinds = { desert: [[0.105, 0.18, 0.05], 70, 750, 0.25, [2.0, 0, 0, 0]], snow: [[0.05, 0.10, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 45, 900, 0, [0, 0, 0.8, 1]], jungle: [[0.05, 0.15, 0.04], 60, 900, 0, [0, 0, 0.95, 1]] }, kd = kinds[id];
+    { const id = map.meta.id, kinds = { desert: [[0.072, 0.118, 0.042], 70, 750, 0.25, [2.0, 0, 0, 0]], snow: [[0.030, 0.066, 0.036], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.095, 0.130, 0.050], 45, 900, 0, [0, 0, 0.8, 1]], jungle: [[0.036, 0.092, 0.032], 60, 900, 0, [0, 0, 0.95, 1]] }, kd = kinds[id];
       if (kd) {
         const n = map.n, g = map.ground, ly = map.layers, band = Math.max(2, Math.round(n * 0.02)); let sum = 0, cnt = 0;
         for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (i < band || j < band || i >= n - band || j >= n - band) { const k = j * n + i; sum += g[k] + ly[k * 4] + ly[k * 4 + 1]; cnt++; }

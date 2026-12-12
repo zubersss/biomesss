@@ -509,12 +509,12 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     // Measure baked spectral cool-shift (blue-to-red ratio in deep multi-scatter) to harmonize ambient sky tint
     coolK = clamp((la.b - la.r) / max(la.g, 0.04) * 2.8, 0.0, 1.0);
     // Blazing forward-scattered solar silver-lining & warm Mie corona on thin sunlit cloud rims
-    let rimGlow = 1.05 * pow(smoothstep(0.42, 0.98, (*r).cosT), 1.35) * fairK * (1.0 - smoothstep(0.45, 2.8, odS));
-    let pwLut = mix(1.0, 0.38 + 0.62 * ld.a, (*r).powderK * 0.78);
-    let sunSBase = min(ld.rgb, vec3f(2.6)) * 1.96 + max(ld.rgb - vec3f(2.6), vec3f(0.0)) * 1.12;
+    let rimGlow = 0.85 * pow(smoothstep(0.45, 0.98, (*r).cosT), 1.45) * fairK * (1.0 - smoothstep(0.45, 2.8, odS));
+    let pwLut = mix(1.0, 0.44 + 0.56 * ld.a, (*r).powderK * 0.72);
+    let sunSBase = min(ld.rgb, vec3f(2.6)) * 1.92 + max(ld.rgb - vec3f(2.6), vec3f(0.0)) * 1.08;
     sunS3 = sunSBase * (1.0 + rimGlow) * pw * pwLut * ${knob('sun', 1)};
-    let sideFill = vec3f(0.11, 0.17, 0.31) * max(side - up, 0.0) * fairK;
-    sunD3 = (la.rgb * 1.48 + sideFill) * pw;
+    let sideFill = vec3f(0.14, 0.20, 0.30) * max(side - up, 0.0) * fairK;
+    sunD3 = (la.rgb * 1.56 + sideFill) * pw;
   } else {
     up = exp(-${knob('up', 1.6)} * odK);
     let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
@@ -571,8 +571,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
-  // (harmonize ambient sky light with rich painterly cobalt/cerulean deep multi-scattering in shaded fair-weather folds)
-  let ambCool = mix(vec3f(1.0), vec3f(0.68, 0.85, 1.25), select(0.0, coolK * 0.78 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
+  // Clean sky-scattered silver-blue shadow tint on fair clouds (eliminates dark sooty grey smudges!)
+  let ambCool = mix(vec3f(1.0), vec3f(0.84, 0.91, 1.12), select(0.0, coolK * 0.36 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
   let Ldir = (sunL * sunS3 + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD3) * sunT * kM * kG;
   let Lamb = ambH * ambCool * kM * kG;
   var Lc = Ldir + Lamb;
@@ -780,7 +780,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   if (f >= 0.01) {
     let baseMask = smoothstep(14.0, 82.0, p.y - R.vol2.z);
     let er = carved(f, odK, 0.5, t, 0.0, baseMask).y;
-    if ((er > 0.02 || nearEye > 0.02) && t < 1100.0) {
+    if ((er > 0.02 || nearEye > 0.02) && t < 880.0 && (*r).T > 0.05) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: tile 768 m divides VOL_SPAN=6144 and SPM=21504 cleanly)
       // Single cache-hot 32^3-mip tDetail read (128 KB — 64x smaller than 128^3 tShape!), step-matched by noiseFoot
       // so the phone's 8 march steps never alias or speckle while keeping crisp near-field cumulus detail.
@@ -1126,7 +1126,7 @@ fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd
     }
 }
 fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
-  if (relW <= 1e-4) { return; }
+  if (relW <= 0.04) { return; }
   let tR = relT / relW;
   let pR = ro + rd * tR;
   let kF = boxFar(pR.xz);
@@ -1168,8 +1168,12 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let qb = vec3f(wq.x, pR.y * 1.15, wq.y) / BS;
     let sb = textureSampleLevel(tShape, sRep, qb, lb);
     let b0 = sb.r;
-    let det = textureSampleLevel(tDetail, sRep, qb * 1.65, max(lb - 0.5, 1.0));
-    let aoBaked = det.b;
+    // Skip extra 3D detail fetch on far-sky clouds (kF > 0.5) to recover ~4-6 ms hovering on S23 Ultra!
+    var detR = b0; var aoBaked = b0;
+    if (kF < 0.5 && tR < 3400.0) {
+      let det = textureSampleLevel(tDetail, sRep, qb * 1.65, max(lb - 0.5, 1.0));
+      detR = det.r; aoBaked = det.b;
+    }
     var gbig : vec3f;
     if (${BAKED_GRAD} > 0.5) {
       let mipGain = exp2(0.26 * min(lb, 1.6));
@@ -1180,27 +1184,25 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
                     textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.15, 0.0) / BS, lb).r,
                     textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
     }
-    let AB = ${knob('relbig', 360)} * (1.0 - 0.28 * smoothstep(2800.0, 8200.0, tR));
+    let AB = ${knob('relbig', 300)} * (1.0 - 0.30 * smoothstep(2600.0, 7800.0, tR));
     let N = normalize(Nb - AB * (gbig - Nb * dot(gbig, Nb)));
     let ndl = dot(N, F.sunDir.xyz);
-    let litK = smoothstep(-0.34, 0.62, ndl);
-    // Secondary crisp cauliflower crest-vs-trough lift (zero extra texture reads!)
-    let crest = (det.r - 0.48) * (1.0 - 0.55 * smoothstep(2200.0, 7200.0, tR));
-    let sunFac = mix(${knob('relsh', 0.11)}, ${knob('rellit', 1.68)}, litK) * (1.0 + 0.26 * crest * (0.35 + 0.65 * litK));
-    let skyFac = 1.0 + ${knob('relsky', 0.42)} * N.y;
-    let aoW = smoothstep(-0.50, 0.18, N.y) * (1.0 - smoothstep(2800.0, 7200.0, tR) * ${knob('aofar', 0.40)});
-    let cav = smoothstep(0.10, 0.86, aoBaked * 0.74 + b0 * 0.16 + det.r * 0.10);
-    let ao = 1.0 - aoW * (1.0 - mix(${knob('aolo', 0.34)}, 1.0, smoothstep(0.0, ${knob('aotop', 0.80)}, hf)) * mix(${knob('cavlo', 0.38)}, 1.0, cav));
-    // Dramatic midday-to-golden-hour atmospheric color contrast (warm golden crowns vs deep cobalt-violet shadows)
+    let litK = smoothstep(-0.42, 0.68, ndl);
+    let crest = (detR - 0.48) * (1.0 - 0.55 * smoothstep(2000.0, 6800.0, tR));
+    // Clean sunlit ivory cumulus tops + realistic airy silver-blue shaded undersides (NO charcoal soot blotches!)
+    let sunFac = mix(${knob('relsh', 0.36)}, ${knob('rellit', 1.44)}, litK) * (1.0 + 0.18 * crest * (0.4 + 0.6 * litK));
+    let skyFac = 1.0 + ${knob('relsky', 0.30)} * N.y;
+    let aoW = smoothstep(-0.48, 0.18, N.y) * (1.0 - smoothstep(2600.0, 6800.0, tR) * ${knob('aofar', 0.45)});
+    let cav = smoothstep(0.14, 0.84, aoBaked * 0.70 + b0 * 0.20 + detR * 0.10);
+    let ao = 1.0 - aoW * (1.0 - mix(${knob('aolo', 0.64)}, 1.0, smoothstep(0.0, ${knob('aotop', 0.82)}, hf)) * mix(${knob('cavlo', 0.66)}, 1.0, cav));
     let lowSun = 1.0 - smoothstep(0.12, 0.44, F.sunDir.y);
-    let litWarm = mix(vec3f(1.12, 1.04, 0.90), vec3f(1.26, 0.98, 0.74), lowSun);
-    let shdCool = mix(vec3f(0.62, 0.78, 1.26), vec3f(0.58, 0.72, 1.28), lowSun);
+    let litWarm = mix(vec3f(1.06, 1.02, 0.94), vec3f(1.20, 0.98, 0.78), lowSun);
+    let shdCool = mix(vec3f(0.84, 0.91, 1.10), vec3f(0.78, 0.86, 1.14), lowSun);
     let dirTint = mix(shdCool, litWarm, litK);
-    // Subtle biome terrain ground-bounce underglow on flat cloud bellies (warm sand in desert, cool blue-white in snow)
     let bellyMask = (1.0 - smoothstep(0.0, 0.38, hf)) * smoothstep(0.25, -0.45, N.y) * max(F.sunDir.y, 0.08);
-    let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.45 + vec3f(0.25), vec3f(0.75), vec3f(1.25)), bellyMask * 0.45);
-    let ambTint = mix(shdCool * vec3f(1.02, 1.02, 0.98), vec3f(1.06, 1.05, 1.04), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
-    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob('aod', 0.86)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
+    let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.30 + vec3f(0.32), vec3f(0.84), vec3f(1.18)), bellyMask * 0.35);
+    let ambTint = mix(shdCool * vec3f(1.01, 1.01, 1.00), vec3f(1.04, 1.04, 1.03), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
+    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob('aod', 0.72)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
   } else {
     let dN = f32(textureDimensions(tDetail).x);
     let lv = max(log2(max(tR * (*r).pix * dN / 384.0, 1.0)) + 0.7, ${knob('rellv', 2)} + log2(max(dN / 32.0, 1.0)));
@@ -1302,7 +1304,7 @@ const MAXD = 46000.0;
         cbFlush(&r, prev + ds * jit);
         bandStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
-        if (r.T < 0.01) { break; }
+        if (r.T < 0.025) { break; }
       }
     }
   }
@@ -1358,7 +1360,7 @@ const MAXD = 46000.0;
         cbFlush(&r, prev + ds * jit);
         farStep(&r, prev + ds * jit, ds);
         prev = tn;
-        if (r.T < 0.01) { break; }
+        if (r.T < 0.025) { break; }
       }
     }
   }

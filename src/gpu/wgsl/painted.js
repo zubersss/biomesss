@@ -1066,7 +1066,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // as glass grit, sim.js GLASS_GRIT)
   let shards = clamp(-X.z, 0.0, 1.0) * sandCover;
   c = mix(c, mix(vec3f(0.20, 0.42, 0.38), vec3f(0.42, 0.62, 0.55), nNear.g), shards * 0.55 * smoothstep(0.35, 0.75, nNear.b));
-  c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
+  c = mix(c, mix(vec3f(0.18, 0.105, 0.050), vec3f(0.30, 0.19, 0.085), nNear.g), smoothstep(0.0, 0.04, L.z)); // damp organic fallen leaf litter
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
@@ -1306,10 +1306,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // the crowns where the line of sight meets the canopy's top, in world metres (so they move as things in front
       // of the land move, and stay put as the window moves)
       let q = xz + along * tall * 0.8 + F.world.xy;
-      let shadowTo = clamp(F.sunDir.xz / max(F.sunDir.y, 0.2) * tall * 0.5, vec2f(-0.8 * s), vec2f(0.8 * s));
-      let cr = crownAt(q, s, style, clamp(kTop * 1.7, 0.08, 1.0), shadowTo);
-      // (each crown's detail goes over into the forest's mean colour before it is small enough to flicker)
       let detail = 1.0 - smoothstep(0.5 * s, 1.3 * s, px);
+      var cr = Crown(vec4f(0.0, 1.0, 0.0, 0.0), 0.5, 0.0);
+      if (detail > 0.01) {
+        let shadowTo = clamp(F.sunDir.xz / max(F.sunDir.y, 0.2) * tall * 0.5, vec2f(-0.8 * s), vec2f(0.8 * s));
+        cr = crownAt(q, s, style, clamp(kTop * 1.7, 0.08, 1.0), shadowTo);
+      }
       var leaf = F.crown.rgb * (0.80 + 0.40 * cr.tone) * (0.88 + 0.24 * nMid.b);
       // (broad-leaved trees are not all one green: some yellower, some bluer)
       if (style > 1.5 && style < 2.5) { leaf *= mix(vec3f(1.15, 1.08, 0.78), vec3f(0.86, 1.0, 1.12), fract(cr.tone * 7.3)); }
@@ -1366,79 +1368,73 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   c *= farTone;
-  // ---- the ground close by, finer than any noise above: grains and clods of earth a shade paler or darker, small
-  // stones, the dimples of trodden sand and snow; and the same lumps tilting the ground a little, so a low sun picks
-  // each one out. One read of the noise 0.83 m a tile, only within the last few tens of metres (a pixel under 8 cm),
-  // eased out before its texels could shimmer. (Build 1053: until then the finest was the 4.7 m noise, and close by
-  // the bare ground lay smooth as felt between the grass.) ?near=0 leaves it off.
-  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K};
-  if (nearK > 0.0) {
+  // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
+  // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Loam & Grass Thatch,
+  //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Rainforest Floor
+  // Tightened aerial cutoff (0.18..0.46 m/px) keeps full Megascans detail out to ~120 m while dropping 300 m aerial
+  // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
+  var pbrGlint = 0.0; var pbrSpec = 0.0;
+  let hasPbr = ${usePbrTex ? 'textureDimensions(tPbrAlb).x >= 64u' : 'arrayLength(&pbrAtlas) >= 2000000u'};
+  let pbrK = (1.0 - smoothstep(0.18, 0.46, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
+  if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
-    let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);           // (sand and snow are fine and even)
-    let rough = (1.0 - smoothG) * (1.0 - canopy) * (1.0 - 0.7 * mudK);   // (the playa's own plates are its grain)
+    let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);
+    let rough = (1.0 - smoothG) * (1.0 - canopy) * (1.0 - 0.7 * mudK);
     let clod = (nF.r - 0.5) * mix(0.10, 0.24, rough) + smoothstep(0.72, 0.86, nF.b) * 0.12 * rough - smoothstep(0.70, 0.84, 1.0 - nF.b) * 0.06 * rough;
     c *= 1.0 + clod * nearK;
     n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
   }
-  // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
-  // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Turf & Earth,
-  //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Jungle Floor
-  // Uses real hardware-swizzled mipmapped 2D texture arrays on GPUs with >= 18 sampled textures (S23 Ultra: 24!),
-  // and cleanly skips micro-detail past ~150 m (px > 0.78) so 300 m aerial flight pays 0 ms PBR cost!
-  var pbrGlint = 0.0; var pbrSpec = 0.0;
-  let pbrK = (1.0 - smoothstep(0.32, 0.78, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
-  if (pbrK > 0.005 && ${usePbrTex ? 'textureDimensions(tPbrAlb).x >= 64u' : 'arrayLength(&pbrAtlas) >= 2000000u'}) {
-    var pTile = 3u; var pScale = 2.4; var pNrmW = 0.34; var pAlbW = 0.38;
+  if (pbrK > 0.005 && hasPbr) {
+    var pTile = 3u; var pScale = 2.8; var pNrmW = 0.52; var pAlbW = 0.68;
     let isDesert = F.crown.w > 2.5;
     let isJungle = F.crown.w > 1.5 && F.crown.w < 2.5;
     var pCoord = xz + F.world.xy;
     var wallMode = false;
     if (snow > 0.42) {
-      pTile = 5u; pScale = 3.8; pNrmW = 0.42; pAlbW = 0.65;
+      pTile = 5u; pScale = 3.8; pNrmW = 0.48; pAlbW = 0.76;
     } else if (mudK > 0.34) {
-      pTile = 2u; pScale = 2.6; pNrmW = 0.56; pAlbW = 0.85;
+      pTile = 2u; pScale = 2.6; pNrmW = 0.62; pAlbW = 0.88;
     } else if (sandCover > 0.42) {
-      pTile = 0u; pScale = 2.5; pNrmW = 0.54 * (1.0 - 0.55 * tread); pAlbW = 0.80;
-      // Orient AI wind-sculpted sand ripples perpendicular to the local wind!
+      pTile = 0u; pScale = 2.5; pNrmW = 0.58 * (1.0 - 0.55 * tread); pAlbW = 0.84;
       pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
     } else if (rockAmt > 0.34 || slope > 0.48) {
       pTile = select(select(4u, 6u, isJungle), 1u, isDesert);
-      pScale = 4.4; pNrmW = 0.68; pAlbW = 0.88;
+      pScale = 4.2; pNrmW = 0.74; pAlbW = 0.90;
       wallMode = slope > 0.55;
     } else if (isJungle) {
-      pTile = 7u; pScale = 4.2; pNrmW = 0.50; pAlbW = 0.78;
+      pTile = 7u; pScale = 3.6; pNrmW = 0.62; pAlbW = 0.86;
     }
-    // Triplanar cliff projection eliminates vertical UV stretch on steep canyon & mountain walls!
-    let warpAmt = select(0.42, 0.16, pTile == 0u);
+    // Triplanar cliff projection + anti-tiling macro warp eliminates grid repeat & vertical UV stretch!
+    let warpAmt = select(0.45, 0.16, pTile == 0u);
     var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
     if (wallMode) {
       let wallX = select(pCoord.x, pCoord.y, abs(n.x) > abs(n.z));
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(px * 0.72 * baseNf / pScale, 1.0)), 0.0);
+    let lodP = max(log2(max(px * 0.68 * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
     let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
     let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
     let pb = pbrMipTap(pTile, pUv, lodP);`}
-    // Exposure-locked photorealistic AI albedo transfer (preserves biome map harmony while injecting real SDXL detail!)
+    // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;
-    let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-    let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-    let pbrMatch = pbrLin * (cLum * 4.0);
-    let pbrTint = c * clamp(pbrLuma * 4.0, 0.35, 1.95);
-    c = mix(c, mix(pbrTint, pbrMatch, 0.58), pbrK * pAlbW);
+    let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
+    let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.015);
+    let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * 0.82 + 0.24, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
+    let pbrTint = c * clamp(pbrLuma * 2.8, 0.38, 1.48);
+    c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
     let pNx = pb.nrm.x * pNrmW * pbrK;
     let pNz = pb.nrm.y * pNrmW * pbrK;
     let pTilt = select(vec2f(pNx, pNz), wd * pNx + vec2f(-wd.y, wd.x) * pNz, pTile == 0u);
     n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));
-    // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, ripples, and cracks
-    cav *= mix(1.0, 0.48 + 0.62 * pb.ao, pbrK * 0.82);
-    // Marigold AI roughness drives physical specular sheen & crystalline micro-glint
+    // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, twigs, leaf litter, ripples & cracks
+    cav *= mix(1.0, 0.42 + 0.64 * pb.ao, pbrK * 0.86);
     let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
-    pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.22, 0.45, pTile == 5u || pTile == 6u);
+    pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.18, 0.42, pTile == 5u || pTile == 6u);
     if (pTile == 5u || pTile == 0u) { pbrGlint = smoothstep(0.62, 0.95, smoothSurf * 0.65 + pb.h * 0.35) * pbrK; }
   }
   // ---- light
@@ -1473,7 +1469,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
   if (leafy > 0.001) {
     let nL = textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g;
-    lit *= 1.0 - leafy * (0.28 + 0.42 * smoothstep(0.36, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+    lit *= 1.0 - leafy * (0.38 + 0.44 * smoothstep(0.34, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
   }
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);

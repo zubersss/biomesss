@@ -42,14 +42,14 @@ fn K(kind : i32, i : i32) -> vec4f { return U.kinds[(kind - 10) * 16 + i]; }
 fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, glow : vec3f) -> vec3f {
   let L = F.sunDir.xyz;
   let toEye = F.cam.xyz - world; let dist = max(length(toEye), 0.001); let view = toEye / dist;
-  let sun = clamp(dot(n, L) * 0.8 + 0.2, 0.0, 1.0) * lit;
-  // the sky from above, and light thrown back up off the sunlit ground onto walls and flanks
-  let amb = mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.85
-          + F.sunColor.rgb * F.sunColor.a * max(F.sunDir.y, 0.0) * 0.12 * (1.0 - max(n.y, 0.0));
+  let sun = clamp(dot(n, L) * 0.85 + 0.15, 0.0, 1.0) * lit;
+  // Naturalistic grounded sky + bounce ambient (richer shadow contrast, zero plastic toy wash!)
+  let amb = mix(vec3f(0.20, 0.18, 0.16), F.skyTop.rgb * 0.95, 0.5 + 0.5 * n.y) * 0.72
+          + F.sunColor.rgb * F.sunColor.a * max(F.sunDir.y, 0.0) * 0.09 * (1.0 - max(n.y, 0.0));
   var col = albedo * (F.sunColor.rgb * F.sunColor.a * sun + amb);
-  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.2;
+  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.4) * 0.11;
   let hv = normalize(L + view);
-  col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 40.0) * gloss * 0.45 * lit;
+  col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 42.0) * gloss * 0.36 * lit;
   return airBetween(col + glow, world, view, dist);
 }
 `;
@@ -69,14 +69,14 @@ fn artSurface(albedo : vec3f, n : vec3f, uv : vec2f, layer : i32, pxUV : f32, al
   let aLin = ta.rgb * ta.rgb;
   let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
   let cLum = max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
-  let pTint = albedo * clamp(aLum * 4.0, 0.35, 1.85);
-  let pMatch = aLin * (cLum * 4.0);
-  let ao = mix(0.55, 1.06, tn.b);
+  let pTint = albedo * clamp(aLum * 2.8, 0.40, 1.40);
+  let pMatch = aLin * clamp((cLum / aLum) * 0.78 + 0.24, 0.36, 1.45);
+  let ao = mix(0.48, 1.05, tn.b);
   let outAlb = mix(albedo, mix(pTint, pMatch, 0.34), albW) * ao;
   let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.92);
   let tg = normalize(cross(up, n)); let bt = cross(n, tg);
   let outN = normalize(n + (tg * (tn.r * 2.0 - 1.0) + bt * (tn.g * 2.0 - 1.0)) * nrmW);
-  let outG = mix(glossIn, max(glossIn, clamp(1.0 - ta.a, 0.0, 1.0) * 0.40), 0.45);
+  let outG = mix(glossIn, max(glossIn, clamp(1.0 - ta.a, 0.0, 1.0) * 0.22), 0.35);
   return ArtOut(outAlb, outN, outG);
 }
 `;
@@ -990,10 +990,10 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   var furS = 0.0;
   if (bPart < 7 || bPart > 10) {
     let fUv = vec2f(v.loc.z * 2.8 + v.loc.x * 1.1, v.loc.y * 2.8);
-    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.80, 0.56, w.fx2.y);
-    // Natural anatomical underbelly/chest shadow AO so animals sculpt richly in 3D instead of reading flat
-    let bellyAO = mix(0.72, 1.05, smoothstep(-0.48, 0.35, nB.y));
-    base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.44;
+    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.84, 0.62, w.fx2.y);
+    // Rich anatomical underbelly & chest shadow AO + soft velvet backlit fur rim
+    let bellyAO = mix(0.60, 1.06, smoothstep(-0.52, 0.38, nB.y));
+    base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.36;
   }
   return creatureShadeN(w, base, nB, furS);
 }

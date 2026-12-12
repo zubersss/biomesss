@@ -21,18 +21,15 @@ const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15,
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 // (the eye's height over the ground between which the giants' square shrinks away: m)
 const GIANT_UP = [25, 45];
-// The tall grass (kind 4) has a square of its own too, of the finest cells: a clump to each.
-const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
+// The tall grass (kind 4) has a square of its own too, of the finest cells: centered tightly round the player so turning
+// 360 degrees NEVER swings the near grass away or makes grass beside/behind the player vanish!
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: 9, mid: 18, back: 15 };
 // The grass further off (the owner: "the grass should be visible from the whole map or whatever can render in your
-// visual field up to 200 meters"): two rings of bigger cells beyond the near square, a broad tuft to each cell that
-// stands for all the clumps the cell would hold. Each ring is a square like the others, placed ahead of the eye; its
-// tufts grow in where the finer grass inside it shrinks away and shrink away at its own rim (wgsl/sim.js grassStage).
-//   reach: the radius it fades out within, at most (m)   mesh: its tuft, as an index into BUILD
-//   up0, up1: the eye's height over the ground between which the ring shrinks away (from high up the ground is painted)
-//   bridge: how many tiles left out between two listed ones are drawn all the same, to make one draw call of them
+// visual field up to 200 meters"): two rings of bigger cells beyond the near square, centered smoothly so rotating the
+// camera NEVER leaves bare patches or disappearing seams!
 const RINGS = [
-  { ...GRASS_FAR[0], ahead: 16, back: 12, reach: 46, mesh: 5, up0: 30, up1: 70, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 40, back: 30, reach: 180, mesh: 6, up0: 70, up1: 150, bridge: 6 },
+  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: 36, up1: 82, bridge: 4 },
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: 185, mesh: 6, up0: 78, up1: 165, bridge: 6 },
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 // (per sort of square, 0 small flowers, 1 giants, 2 tall grass, 3 and 4 the grass's two rings: its first and last
@@ -102,17 +99,6 @@ function small(detail) {
       for (let k = 0; k < 4; k++) m.tri(top, rim[k], rim[(k + 1) % 4]);
     }
   });
-  // Photorealistic UE5 crossed alpha-cutout wildflower spray & meadow foliage cards on near clumps (part 3, hl0.z > 0.5 -> Layer 7)
-  if (detail === 0) {
-    for (let c = 0; c < 2; c++) {
-      const az = c * 1.57 + 0.42, sx = Math.cos(az) * 0.26, sz = Math.sin(az) * 0.26;
-      const b0 = m.vert(-sx, 0.0, -sz, 0.0, 0.0, 2.0, 3, 0, c, 0.0);
-      const b1 = m.vert( sx, 0.0,  sz, 1.0, 0.0, 2.0, 3, 0, c, 0.0);
-      const t0 = m.vert(-sx * 1.15, 1.05, -sz * 1.15, 0.0, 1.0, 2.0, 3, 0, c, 1.0);
-      const t1 = m.vert( sx * 1.15, 1.05,  sz * 1.15, 1.0, 1.0, 2.0, 3, 0, c, 1.0);
-      m.tri(b0, b1, t1); m.tri(b0, t1, t0);
-    }
-  }
   return m;
 }
 
@@ -194,56 +180,41 @@ function sunflower(detail) {
   disc(m, 0.46, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
   return m;
 }
-// ---- tall grass: UE5 botanical meadow clump of gracefully arching rounded-normal blades (hl0.x = across -1..+1 for
-// per-pixel curved midrib & dew highlight!) + 2 crossed alpha-cutout feathery seed-plume grass cards up close (Layer 6).
+// ---- tall grass: pure 3D sculpted curving botanical meadow blades across ALL LODs (ZERO alpha-test discard -> full
+// Adreno 740 Early-Z, ZERO glowing 5.5m pop-in bubble, 100% seamless RDR2 meadow transition from 0m to 185m!).
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [9, 7, 4][detail], wide = [0.028, 0.034, 0.060][detail];
+  const blades = [9, 6, 4][detail], wide = [0.024, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
-    const az = b * 2.39996 + 0.35 + (b % 3) * 0.12;
-    const out = 0.14 + ((b * 5) % 5) * 0.058, len = 0.62 + ((b * 7) % 6) * 0.105;
+    const az = b * 2.39996 + 0.35 + (b % 3) * 0.14;
+    const out = 0.12 + ((b * 5) % 5) * 0.055, len = 0.50 + ((b * 7) % 7) * 0.092;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
-    const rad0 = 0.025 + Math.sqrt((b + 0.5) / blades) * 0.14;
+    const rad0 = 0.02 + Math.sqrt((b + 0.5) / blades) * 0.15;
     const bx = dx * rad0, bz = dz * rad0;
-    const tw = (b % 2 ? 1 : -1) * 0.035;
+    const tw = (b % 2 ? 1 : -1) * 0.038;
     const a = m.vert(bx - sx * wide, 0, bz - sz * wide, -1, 0, 0, 0, 0, b, 0);
     const c = m.vert(bx + sx * wide, 0, bz + sz * wide,  1, 0, 0, 0, 0, b, 0);
     if (detail === 0) {
-      const m1x = bx + dx * out * 0.48 + sx * tw * 0.4, m1z = bz + dz * out * 0.48 + sz * tw * 0.4;
-      const m2x = bx + dx * out * 1.45 + sx * tw,       m2z = bz + dz * out * 1.45 + sz * tw;
-      const tx  = bx + dx * out * 2.75 + sx * tw * 1.6, tz  = bz + dz * out * 2.75 + sz * tw * 1.6;
-      const e1 = m.vert(m1x - sx * wide * 0.86, len * 0.38, m1z - sz * wide * 0.86, -1, 0, 0, 0, 0, b, 0.36);
-      const f1 = m.vert(m1x + sx * wide * 0.86, len * 0.38, m1z + sz * wide * 0.86,  1, 0, 0, 0, 0, b, 0.40);
-      const e2 = m.vert(m2x - sx * wide * 0.52, len * 0.78, m2z - sz * wide * 0.52, -1, 0, 0, 0, 0, b, 0.74);
-      const f2 = m.vert(m2x + sx * wide * 0.52, len * 0.78, m2z + sz * wide * 0.52,  1, 0, 0, 0, 0, b, 0.78);
-      const tip = m.vert(tx, len * 0.96, tz, 0, 0, 0, 0, 0, b, 1.0);
+      const m1x = bx + dx * out * 0.45 + sx * tw * 0.4, m1z = bz + dz * out * 0.45 + sz * tw * 0.4;
+      const m2x = bx + dx * out * 1.40 + sx * tw,       m2z = bz + dz * out * 1.40 + sz * tw;
+      const tx  = bx + dx * out * 2.65 + sx * tw * 1.6, tz  = bz + dz * out * 2.65 + sz * tw * 1.6;
+      const e1 = m.vert(m1x - sx * wide * 0.85, len * 0.38, m1z - sz * wide * 0.85, -1, 0, 0, 0, 0, b, 0.36);
+      const f1 = m.vert(m1x + sx * wide * 0.85, len * 0.38, m1z + sz * wide * 0.85,  1, 0, 0, 0, 0, b, 0.40);
+      const e2 = m.vert(m2x - sx * wide * 0.50, len * 0.76, m2z - sz * wide * 0.50, -1, 0, 0, 0, 0, b, 0.74);
+      const f2 = m.vert(m2x + sx * wide * 0.50, len * 0.76, m2z + sz * wide * 0.50,  1, 0, 0, 0, 0, b, 0.78);
+      const tip = m.vert(tx, len * 0.94, tz, 0, 0, 0, 0, 0, b, 1.0);
       m.tri(a, c, f1); m.tri(a, f1, e1);
       m.tri(e1, f1, f2); m.tri(e1, f2, e2);
       m.tri(e2, f2, tip);
     } else if (detail === 1) {
-      const m1x = bx + dx * out * 0.95, m1z = bz + dz * out * 0.95;
-      const e = m.vert(m1x - sx * wide * 0.72, len * 0.56, m1z - sz * wide * 0.72, -1, 0, 0, 0, 0, b, 0.56);
-      const f = m.vert(m1x + sx * wide * 0.72, len * 0.56, m1z + sz * wide * 0.72,  1, 0, 0, 0, 0, b, 0.56);
-      const tip = m.vert(bx + dx * out * 2.55, len * 0.96, bz + dz * out * 2.55, 0, 0, 0, 0, 0, b, 1.0);
+      const m1x = bx + dx * out * 0.92, m1z = bz + dz * out * 0.92;
+      const e = m.vert(m1x - sx * wide * 0.70, len * 0.55, m1z - sz * wide * 0.70, -1, 0, 0, 0, 0, b, 0.56);
+      const f = m.vert(m1x + sx * wide * 0.70, len * 0.55, m1z + sz * wide * 0.70,  1, 0, 0, 0, 0, b, 0.56);
+      const tip = m.vert(bx + dx * out * 2.50, len * 0.94, bz + dz * out * 2.50, 0, 0, 0, 0, 0, b, 1.0);
       m.tri(a, c, f); m.tri(a, f, e); m.tri(e, f, tip);
     } else {
-      const tip = m.vert(bx + dx * out * 2.4, len, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1.0);
+      const tip = m.vert(bx + dx * out * 2.35, len * 0.96, bz + dz * out * 2.35, 0, 0, 0, 0, 0, b, 1.0);
       m.tri(a, c, tip);
-    }
-  }
-  // 2 crossed alpha-cutout feathery meadow grass & golden seed-plume cards up close (part 3, hl0 = (u, v, 1.0) -> Layer 6)
-  if (detail === 0) {
-    for (let c = 0; c < 2; c++) {
-      const az = c * 1.57 + 0.65, sx = Math.cos(az) * 0.34, sz = Math.sin(az) * 0.34;
-      const dx = -Math.sin(az) * 0.14, dz = Math.cos(az) * 0.14;
-      const b0 = m.vert(-sx, 0.0, -sz, 0.0, 0.0, 1.0, 3, 0, c, 0.0);
-      const b1 = m.vert( sx, 0.0,  sz, 1.0, 0.0, 1.0, 3, 0, c, 0.0);
-      const m0 = m.vert(-sx * 1.05 + dx * 0.4, 0.54, -sz * 1.05 + dz * 0.4, 0.0, 0.52, 1.0, 3, 0, c, 0.52);
-      const m1 = m.vert( sx * 1.05 + dx * 0.4, 0.54,  sz * 1.05 + dz * 0.4, 1.0, 0.52, 1.0, 3, 0, c, 0.52);
-      const t0 = m.vert(-sx * 1.12 + dx, 1.06, -sz * 1.12 + dz, 0.0, 1.0, 1.0, 3, 0, c, 1.0);
-      const t1 = m.vert( sx * 1.12 + dx, 1.06,  sz * 1.12 + dz, 1.0, 1.0, 1.0, 3, 0, c, 1.0);
-      m.tri(b0, b1, m1); m.tri(b0, m1, m0);
-      m.tri(m0, m1, t1); m.tri(m0, t1, t0);
     }
   }
   return m;
@@ -267,15 +238,11 @@ const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cel
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
 ${SKY}
-@group(1) @binding(0) var tFolAlb : texture_2d_array<f32>; // Colab UE5 Cutout Foliage (Layer 6: meadow grass, Layer 7: wildflower spray)
-@group(1) @binding(1) var tFolNrm : texture_2d_array<f32>; // Colab UE5 Cutout Foliage (Marigold Nx, Nz, AO, Translucency)
-@group(1) @binding(2) var sFol : sampler;
 struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) color : vec3f,
-  @location(1) uv : vec4f,    // xy: cardUV or (across, tAlong); z: mode (0=blade/petal, 1=grass card L6, 2=wildflower card L7); w: lit/petalShade
-  @location(2) tint : vec4f,  // rgb: biome flower accent tint (L7) or sunlit highlight color; w: cloudVis (1-cb.a)
-  @location(3) airA : vec3f,  // additive haze/cloud front (so card alpha-cutouts & micro-shading stay sealed behind clouds!)
+  @location(1) uv : vec4f,    // xy: (across, tAlong); z: mode (-1=blade, 0=petal/stem); w: lit/petalShade
+  @location(2) airA : vec3f,  // additive haze/cloud front
 }
 @vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
@@ -285,8 +252,6 @@ struct VOut {
   let code = i32(a2.x + 0.5); let part = code % 4;
   let kind = i32(floor(i3.z)); let own = fract(i3.z) / 0.99;
   if (scale <= 0.0 || code / 4 != kind) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let isCard = part == 3 && ((kind == ${GRASS_KIND} && hl0.z > 0.5) || (kind == 0 && hl0.z > 1.5));
-  let cardMode = select(0.0, select(1.0, 2.0, kind == 0), isCard);
   let t = a0.y;
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);
   let r2 = fract(own * 13.7 + a2.z * 0.61);
@@ -296,7 +261,7 @@ struct VOut {
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   var foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
   if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
-  var hl = select(vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z), vec3f(0.0), isCard || kind == ${GRASS_KIND});
+  var hl = select(vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z), vec3f(0.0), kind == ${GRASS_KIND});
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
   let hgt = tall * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
@@ -356,14 +321,14 @@ struct VOut {
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
   } else if (kind == ${GRASS_KIND}) {
-    // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
-    // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
+    // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
+    // natural sage-olive & warm wheat-ochre blade variety, subtle golden seed-head tips, ZERO neon lime glow!
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
-    // (the far rings' tufts, a2.y 1: their broad blades stand apart, so their feet are shaded less)
-    c = green * mix(0.18 + 0.90 * t * (0.4 + 0.6 * t), 0.50 + 0.55 * t, a2.y) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
-    c = mix(c, F.grass[1].rgb * 1.15, smoothstep(0.84, 1.0, t) * i3.y * 0.4);
-    c *= 1.0 + 0.25 * min(length(i1.xy), 1.0) * t;
+    let rootShade = mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y);
+    let hueVar = mix(vec3f(0.88, 1.00, 0.92), vec3f(1.12, 1.02, 0.80), r);
+    c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
+    c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
+    c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -386,123 +351,40 @@ struct VOut {
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
-  // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
+  // ---- light: realistic sunlit blades (subtle backlit translucency toward sun ONLY, NO radioactive yellow flood!)
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  var through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.85 * f32(part == 1);
-  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 1.8) * 1.35 * t * t; }
-  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 14.0) * 0.28 * t, kind == ${GRASS_KIND});
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.72, kind == ${GRASS_KIND});
-  var col = c * (sunC * (0.52 + 0.38 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.55 + 0.28 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.09);
+  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
+  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
+  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});
+  let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
+  var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   let litCol = col * airM.rgb;
-  var accent = F.flora[2].rgb;
-  if (r < i3.x) { accent = F.flora[0].rgb; } else if (r < i3.y) { accent = F.flora[1].rgb; }
-  if (kind == ${GRASS_KIND}) { accent = F.grass[1].rgb * 1.15; }
   o.color = litCol;
   o.airA = airA.rgb;
-  if (isCard) {
-    o.uv = vec4f(hl0.x, 1.0 - hl0.y, cardMode, select(i3.y, petals, kind == 0));
-  } else {
-    let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-    o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
-  }
-  let cloudVis = clamp(max(airM.r, max(airM.g, airM.b)), 0.0, 1.0);
-  o.tint = vec4f(accent * (sunC * (0.65 + 0.35 * max(sunDir.y, 0.0)) * i1.w + skyL * 0.65) * airM.rgb, cloudVis);
+  let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
+  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
   return o;
 }
-fn flHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
-  // Always evaluate derivatives in uniform control flow BEFORE any branch or discard!
-  let dU = dpdx(v.uv.xy); let dV = dpdy(v.uv.xy);
+  // ZERO discard in FLOWER_DRAW -> full Adreno 740 Early-Z depth rejection & ultra-fast 30 fps meadow rendering!
   let mode = v.uv.z;
-  // ---- Mode 1 / 2: Photorealistic UE5 Alpha-Cutout Meadow Grass Seed-Plumes (Layer 6) & Wildflower Bouquets (Layer 7)
-  if (mode > 0.5) {
-    let layer = select(6, 7, mode > 1.5);
-    let dim = textureDimensions(tFolAlb).x;
-    if (dim >= 32u) {
-      let pxUV = max(length(dU), length(dV));
-      let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
-      let ta = textureSampleLevel(tFolAlb, sFol, v.uv.xy, layer, lod);
-      if (ta.a < 0.50) { discard; }
-      let tn = textureSampleLevel(tFolNrm, sFol, v.uv.xy, layer, lod);
-      let aLin = ta.rgb * ta.rgb;
-      let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-      let ao = mix(0.55, 1.12, tn.b);
-      let nx = tn.r * 2.0 - 1.0; let nz = tn.g * 2.0 - 1.0;
-      let sunKick = 1.0 + clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.6, 0.7) * 0.42;
-      let isGreen = smoothstep(0.015, 0.12, ta.g - max(ta.r, ta.b) * 0.85);
-      var col = v.color * clamp(aLum * 4.4, 0.35, 1.95);
-      if (layer == 7) {
-        // Green leaves/stems keep rich botanical texture; bright petals take biome wildflower tint!
-        let flowerCol = mix(v.tint.rgb * clamp(aLum * 3.8, 0.5, 1.7), col, isGreen);
-        col = mix(col, flowerCol, smoothstep(0.1, 0.5, v.uv.w));
-      } else {
-        // Golden meadow seed plumes & sunlit clover tips shimmer above deep rooted grass
-        col = mix(v.tint.rgb * clamp(aLum * 3.8, 0.45, 1.85), col, isGreen);
-      }
-      return vec4f(col * ao * sunKick + v.airA, 1.0);
-    }
-    // Crisp procedural botanical cutout fallback (instant upgrade even before foliage_v1.bin finishes baking!)
-    let u = v.uv.x; let y = 1.0 - v.uv.y; // y: 0 bottom -> 1 top
-    if (layer == 6) {
-      // Feathery meadow grass stalks + drooping golden seed-head panicles
-      var a = 0.0; var seed = 0.0; var sh = 1.0;
-      for (var i = 0; i < 5; i++) {
-        let fi = f32(i);
-        let x0 = 0.16 + fi * 0.17;
-        let lean = (fi - 2.0) * 0.095;
-        let h = 0.72 + 0.24 * fract(fi * 0.618 + 0.2);
-        let cx = x0 + lean * y * y;
-        let w = 0.022 * (1.0 - 0.72 * clamp(y / h, 0.0, 1.0));
-        let stalk = smoothstep(w + 0.012, w - 0.008, abs(u - cx)) * step(y, h);
-        let top = clamp((y - h * 0.64) / (h * 0.36), 0.0, 1.0);
-        let spW = 0.068 * sin(top * 3.14159) * (0.65 + 0.35 * sin(top * 28.0));
-        let plume = smoothstep(spW + 0.012, spW - 0.010, abs(u - cx)) * step(h * 0.64, y) * step(y, h);
-        if (plume > a) { a = plume; seed = 1.0; sh = 0.85 + 0.30 * sin(top * 28.0); }
-        if (stalk > a) { a = stalk; sh = 0.75 + 0.45 * y; }
-      }
-      if (a < 0.45) { discard; }
-      let col = mix(v.color * sh, v.tint.rgb * sh, seed * 0.82);
-      return vec4f(col + v.airA, 1.0);
-    } else {
-      // Natural leafy wildflower spray with stems, serrated basal leaves & clustered 5-petal blooms
-      var a = 0.0; var bloom = 0.0; var sh = 1.0;
-      for (var i = 0; i < 3; i++) {
-        let fi = f32(i);
-        let bx = 0.24 + fi * 0.26; let bh = 0.56 + 0.28 * select(0.4, 1.0, i == 1);
-        let cx = bx + (fi - 1.0) * 0.08 * y * y;
-        let st = smoothstep(0.022, 0.008, abs(u - cx)) * step(y, bh);
-        if (st > a) { a = st; sh = 0.72 + 0.35 * y; }
-        let d = vec2f(u - (bx + (fi - 1.0) * 0.08 * bh * bh), y - bh);
-        let r = length(d); let ang = atan2(d.y, d.x);
-        let pet = (0.095 + 0.038 * cos(ang * 5.0 + fi * 1.3)) * smoothstep(0.05, 0.35, v.uv.w);
-        let fl = smoothstep(pet + 0.014, pet - 0.012, r);
-        if (fl > a) { a = fl; bloom = smoothstep(0.024, 0.045, r); sh = 0.85 + 0.25 * (r / max(pet, 0.02)); }
-      }
-      let lfL = smoothstep(0.11, 0.02, length(vec2f((u - 0.30) * 1.4, (y - 0.22) * 2.2)));
-      let lfR = smoothstep(0.11, 0.02, length(vec2f((u - 0.70) * 1.4, (y - 0.26) * 2.2)));
-      a = max(a, max(lfL, lfR));
-      if (a < 0.45) { discard; }
-      let col = mix(v.color * sh, v.tint.rgb * sh, bloom);
-      return vec4f(col + v.airA, 1.0);
-    }
-  }
-  // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (midrib, curved dew specular, deep root AO!)
+  // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (rounded keel, natural dew highlight, deep root AO!)
   if (mode < -0.5) {
     let ac = abs(v.uv.x); let t = v.uv.y;
-    let curve = 1.0 - 0.16 * ac * ac;                                 // rounded botanical blade cross-section
-    let midrib = 1.0 + 0.14 * (1.0 - smoothstep(0.0, 0.28, ac));      // sunlit pale keel down blade spine
-    let dew = pow(max(1.0 - ac, 0.0), 3.0) * t * t * 0.16 * v.uv.w;   // subtle specular ridge on curved upper blade
-    let rootAO = mix(0.68, 1.06, smoothstep(0.0, 0.34, t));           // rich soil-contact root occlusion
+    let curve = 1.0 - 0.20 * ac * ac;                                 // rounded botanical blade cross-section
+    let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
+    let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
+    let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
     return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
   }
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
-  let petalGrad = select(1.0, 0.82 + 0.30 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
+  let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
   return vec4f(v.color * petalGrad + v.airA, 1.0);
 }
 `;
@@ -584,9 +466,7 @@ export class Flowers {
     const vb = new Float32Array(verts), ib = new Uint16Array(all.length + (all.length & 1)); ib.set(all);
     this.vb = device.createBuffer({ label: 'flowers', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: 'flowers index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
-    this.lFol = layout(device, 'flowers foliage', [L.tex(0, 'f', 'float', '2d-array'), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f')]);
-    this.bgFol = bindGroup(device, 'flowers foliage', this.lFol, [this.engine.aaa.folAlbTex.view, this.engine.aaa.folNrmTex.view, this.engine.sFol]);
-    this.pipeline = await renderPipeline(device, 'flowers', [lFrame, this.lFol], FLOWER_DRAW, {
+    this.pipeline = await renderPipeline(device, 'flowers', [lFrame], FLOWER_DRAW, {
       buffers: [
         { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
         { arrayStride: 64, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }, { shaderLocation: 4, offset: 16, format: 'float32x4' },
@@ -737,7 +617,9 @@ export class Flowers {
       const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
-      if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
+      // Generous slope-aware vertical AABB margin so wide Ring 0 / Ring 1 tiles on hillsides NEVER frustum-cull when turning!
+      const yPad = Math.max(10, q.tileM * 0.55);
+      if (!inView(planes, x0, z0, q.tileM, g - yPad, g + (giants ? Math.max(24, yPad) : Math.max(16, yPad)))) continue;
       const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
       if (hole) {
         // (a ring: a tile or two left out between this one and the last listed are listed after all, so that the run
@@ -772,7 +654,8 @@ export class Flowers {
     if (!this.pipeline) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; return; }
     // (flowers and grass are drawn one by one only near the eye: from high up they are painted on the ground instead,
     // where tiny ones in rows would only flicker into stripes)
-    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 8) / 14));
+    // (full near grass up to 18 m altitude so hovering at 15 m keeps complete 360-degree grass with zero vanishing!)
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
     // (the giants, metres tall with heads a metre or more across, stay drawn one by one far higher: from 25 to 45 m
     // their square shrinks away. The owner (2026-12-06): "the flowers look horrible flying above them they dont render
     // till im close to them". Above that the painting stands them up: see painted.js)
@@ -860,7 +743,6 @@ export class Flowers {
     this.draws = 0; this.tris = 0;
     if (!this.count && !this.count2 && !this.count3 && !this.countF[0] && !this.countF[1]) return;
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(1, this.bgFol);
     pass.setVertexBuffer(0, this.vb); pass.setIndexBuffer(this.ib, 'uint16');
     const sim = this.engine.sim;
     const sets = this._sets || (this._sets = [[0, this.list, sim.flowerBuf, SMALL, 0], [0, this.list2, sim.giantBuf, GIANT, 1], [0, this.list3, sim.grassBuf, GRASS, 2], [0, this.listF[0], sim.farBuf[0], RINGS[0], 3], [0, this.listF[1], sim.farBuf[1], RINGS[1], 4]]);

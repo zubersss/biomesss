@@ -6,8 +6,8 @@ import { DITHER } from './common.js';
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 const knob = (name, def) => { const v = QS && QS.get(name); return (v !== null && v !== '' && isFinite(+v) ? +v : def); };
 const GRADE = knob('grade', 1) > 0;
-const VIB = (GRADE ? knob('vib', 0.30) : 0).toFixed(4), CON = (GRADE ? knob('con', 0.14) : 0).toFixed(4);
-const TONE = (GRADE ? knob('tone', 1) : 0).toFixed(4), VIG = (GRADE ? knob('vig', 0.18) : 0).toFixed(4);
+const VIB = (GRADE ? knob('vib', 0.08) : 0).toFixed(4), CON = (GRADE ? knob('con', 0.10) : 0).toFixed(4);
+const TONE = (GRADE ? knob('tone', 0.75) : 0).toFixed(4), VIG = (GRADE ? knob('vig', 0.14) : 0).toFixed(4);
 const GLARE = (GRADE ? knob('glare', 1) : 0).toFixed(4);
 export const SHAFTS_ON = GRADE && knob('shafts', 1) > 0;
 const SHAFT_K = knob('shafts', 1).toFixed(4);
@@ -56,46 +56,69 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @locatio
   }
   return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
 }
-fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display gamma
-  let a = x * (2.51 * x + 0.03);
-  let b = x * (2.43 * x + 0.59) + 0.14;
-  return pow(clamp(a / b, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+// Cinematic AgX filmic tone mapping (Unreal Engine 5 / Blender 4 cinema look): naturally desaturates intense sunlight &
+// bright foliage highlights instead of clipping into cartoony neon lime-yellow, while deepening shadows cleanly!
+fn agxDefaultContrastApprox(x : vec3f) -> vec3f {
+  let x2 = x * x;
+  let x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
-// the same curve on one number (the sharpen's lumas: one pow, not three)
+fn tonemap(x : vec3f) -> vec3f {
+  // AgX inset matrix (column-major in WGSL)
+  let agxMat = mat3x3f(
+    vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+    vec3f(0.0784335999999992, 0.878468636469772, 0.0784336),
+    vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104)
+  );
+  let agxOut = mat3x3f(
+    vec3f( 1.19687900512017,  -0.0528968517574562, -0.0529716355144438),
+    vec3f(-0.0980208811401368, 1.15190312990417,   -0.0980434501171241),
+    vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116)
+  );
+  var v = max(agxMat * max(x * 1.12, vec3f(0.0)), vec3f(1e-6));
+  // Log2 encoding [-12.47393 .. +4.026069] -> [0 .. 1]
+  v = clamp((log2(v) + 12.47393) / 16.5, vec3f(0.0), vec3f(1.0));
+  v = agxDefaultContrastApprox(v);
+  v = clamp(agxOut * v, vec3f(0.0), vec3f(1.0));
+  // Subtle filmic punch: clean crisp shadow toe + natural highlight roll-off (already display-gamma encoded!)
+  return clamp(pow(v, vec3f(1.06)), vec3f(0.0), vec3f(1.0));
+}
+// matching scalar curve for CAS sharpen luma
 fn tonemap1(x : f32) -> f32 {
-  let a = x * (2.51 * x + 0.03);
-  let b = x * (2.43 * x + 0.59) + 0.14;
-  return pow(clamp(a / b, 0.0, 1.0), 1.0 / 2.2);
+  let lv = clamp((log2(max(x * 1.12, 1e-6)) + 12.47393) / 16.5, 0.0, 1.0);
+  let x2 = lv * lv; let x4 = x2 * x2;
+  let v = clamp(15.5 * x4 * x2 - 40.14 * x4 * lv + 31.96 * x4 - 6.868 * x2 * lv + 0.4298 * x2 + 0.1191 * lv - 0.00232, 0.0, 1.0);
+  return pow(v, 1.06);
 }
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
-// The look, on the tone-mapped colour (0..1, as the screen shows it). Worked out on the phone at a few dozen sums a
-// pixel, under the cost of reading the picture this pass already pays.
+// Naturalistic filmic cinema grade: subtle shadows-cool / sunlit-warm split, disciplined saturation (NO neon greens!),
+// and tasteful 30% blend of the Colab biome 3D LUT for mood without blowing out colors.
 fn look(o : vec3f, uv : vec2f) -> vec3f {
-  // Colab AAA Biome Cinema 3D Color Grading LUT (1 hardware-trilinear fetch replacing ~35 ALU ops per full-res pixel!)
   let d = uv - 0.5;
-  let vig = 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  let vig = 1.0 - ${VIG} * smoothstep(0.28, 1.05, dot(d, d) * 2.0);
+  var c = o;
+  let l0 = dot(c, LUMA);
+  // Gentle filmic S-curve & subtle natural shadow-cool / sunlit-warm cinematic color balance
+  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
+  let l2 = dot(c, LUMA);
+  let shade = 1.0 - smoothstep(0.0, 0.46, l2);
+  let light = smoothstep(0.42, 0.76, l2) * (1.0 - smoothstep(0.84, 0.99, l2));
+  c *= 1.0 + ${TONE} * (shade * vec3f(-0.025, -0.004, 0.032) + light * vec3f(0.022, 0.004, -0.026));
+  // Subtle atmospheric blend of the Colab biome 3D LUT (30% keeps natural AgX realism while honoring biome cinema mood)
   if (${GRADE ? '1.0' : '0.0'} > 0.5 && textureDimensions(tLut3D).x >= 16u) {
     let lutN = f32(textureDimensions(tLut3D).x);
     let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
-    return clamp(textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb * vig, vec3f(0.0), vec3f(1.0));
+    let lutC = textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb;
+    c = mix(c, lutC, 0.28);
+  } else if (${VIB} > 0.001) {
+    let mx = max(c.r, max(c.g, c.b)); let mn = min(c.r, min(c.g, c.b));
+    let sat = (mx - mn) / max(mx, 1e-4);
+    c = vec3f(l0) + (c - vec3f(l0)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.03, 0.25, l0));
   }
-  let l = dot(o, LUMA);
-  // vibrance: a dull colour gets up to VIB more of its own colour, a vivid one hardly any (no neon), black and near
-  // black none (no coloured noise in the dark)
-  let mx = max(o.r, max(o.g, o.b)); let mn = min(o.r, min(o.g, o.b));
-  let sat = (mx - mn) / max(mx, 1e-4);
-  var c = clamp(vec3f(l) + (o - vec3f(l)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.02, 0.25, l)), vec3f(0.0), vec3f(1.0));
-  // contrast: a gentle S about the middle (black stays black, white stays white)
-  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
-  // the shade a little cooler and the lit a little warmer: the painter's warm light and coloured shade. The brightest
-  // (snow, cloud tops, the sun) are left white, not cream.
-  let l2 = dot(c, LUMA);
-  let shade = 1.0 - smoothstep(0.0, 0.5, l2);
-  let light = smoothstep(0.42, 0.75, l2) * (1.0 - smoothstep(0.82, 0.98, l2));
-  c *= 1.0 + ${TONE} * (shade * vec3f(-0.035, -0.005, 0.045) + light * vec3f(0.035, 0.008, -0.04));
-  // the corners a little darker (on the screen's own shape: a wide oval)
-  c *= vig;
-  return clamp(c, vec3f(0.0), vec3f(1.0));
+  // Naturalistic forest/grass green-hue restraint: shifts overly yellow-neon midtones slightly toward authentic earthy olive-emerald
+  let gEx = max(c.g - max(c.r, c.b), 0.0);
+  c = mix(c, vec3f(c.r * 0.96, c.g * 0.92, c.b * 1.03), smoothstep(0.04, 0.22, gEx) * 0.42);
+  return clamp(c * vig, vec3f(0.0), vec3f(1.0));
 }
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   // the Sword's seam (DESIGN.md 8.3; all 0 without the Sword, and then this is the picture as before): s across its

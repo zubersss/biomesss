@@ -27,10 +27,9 @@ function meshBuilder() {
 // SpeedTree / UE5 cupped 3D alpha-cutout branch spray card (7 verts, 6 tris): arched in length & cupped across width
 // so it NEVER reads as a flat paper plane from ground, side, or overhead; smooth transferred crown normals eliminate
 // flat card seams! `flipV` mirrors cardV for natural organic variety across neighboring branches.
-function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, wind0, wind1, roll = 0, flipV = false) {
+function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, wind0, wind1, roll = 0, flipV = false, upBias = 0.18) {
   let dl = Math.hypot(dir[0], dir[1], dir[2]) || 1;
   const fx = dir[0] / dl, fy = dir[1] / dl, fz = dir[2] / dl;
-  // Build tangent frame (right = side, up = arch normal) with optional organic roll around the branch axis
   let sx = -fz, sy = 0, sz = fx;
   let sl = Math.hypot(sx, sz);
   if (sl < 1e-4) { sx = 1; sy = 0; sz = 0; sl = 1; }
@@ -46,8 +45,8 @@ function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, 
   const cn = (px, py, pz) => {
     const dx = (px - crownC[0]) / crownR[0], dy = (py - crownC[1]) / crownR[1], dz = (pz - crownC[2]) / crownR[2];
     const cl = Math.hypot(dx, dy, dz) || 1;
-    // SpeedTree normal transfer: 76% smooth dome/cone crown normal + 24% branch arch normal -> ZERO flat card seams!
-    return [dx / cl * 0.76 + ux * 0.24, dy / cl * 0.76 + uy * 0.24 + 0.16, dz / cl * 0.76 + uz * 0.24];
+    // SpeedTree normal transfer: 74% smooth dome/cone crown normal + 26% branch arch normal -> ZERO flat card seams!
+    return [dx / cl * 0.74 + ux * 0.26, dy / cl * 0.74 + uy * 0.26 + upBias, dz / cl * 0.74 + uz * 0.26];
   };
   const pt = (u, sNorm, archK, cupK, w) => {
     const aOff = (archK * 4 * u * (1 - u) - droop * u * u) * len;
@@ -60,31 +59,58 @@ function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, 
     return m.vert(px, py, pz, n[0], n[1], n[2], w, part, u, vv);
   };
   const wm = wind0 + (wind1 - wind0) * 0.52;
-  const bL = pt(0.0, -0.78, 0.08, -0.30, wind0);
-  const bR = pt(0.0,  0.78, 0.08, -0.30, wind0);
-  const mL = pt(0.52, -1.0, 0.14, -0.38, wm);
-  const mM = pt(0.52,  0.0, 0.14,  0.42, wm);
-  const mR = pt(0.52,  1.0, 0.14, -0.38, wm);
-  const tL = pt(1.0, -0.82, 0.04, -0.32, wind1);
-  const tR = pt(1.0,  0.82, 0.04, -0.32, wind1);
+  const bL = pt(0.0, -0.78, 0.08, -0.32, wind0);
+  const bR = pt(0.0,  0.78, 0.08, -0.32, wind0);
+  const mL = pt(0.52, -1.0, 0.14, -0.40, wm);
+  const mM = pt(0.52,  0.0, 0.14,  0.44, wm);
+  const mR = pt(0.52,  1.0, 0.14, -0.40, wm);
+  const tL = pt(1.0, -0.82, 0.04, -0.34, wind1);
+  const tR = pt(1.0,  0.82, 0.04, -0.34, wind1);
   m.tri(bL, bR, mM); m.tri(bL, mM, mL); m.tri(bR, mR, mM);
   m.tri(mL, mM, tL); m.tri(mM, mR, tR); m.tri(mM, tR, tL);
 }
-// Builds a lush volumetric SpeedTree foliage cluster of radiating cupped branch sprays around a limb tip `c`.
+// Builds a lush volumetric SpeedTree foliage shell of horizontally-arched & domed cupped bough clusters wrapping a
+// limb lobe `c` (designed for horizontal leafy branch sprays — zero spiky mini-tree silhouette artifacts!).
 function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt) {
   for (let i = 0; i < count; i++) {
-    const az = i * 2.39996 + salt * 1.7 + 0.22 * jit(salt + i, 1);
+    const az = i * 2.39996 + salt * 1.7 + 0.24 * jit(salt + i, 1);
     const ca = Math.cos(az), sa = Math.sin(az);
-    const layer = i % 3; // 0: outer overhanging spray, 1: mid-angled lush spray, 2: upper/inner dome filler
-    const pitch = layer === 0 ? 0.08 + 0.24 * jit(i, salt + 2) : layer === 1 ? 0.42 + 0.22 * jit(i, salt + 3) : 0.78 + 0.28 * jit(i, salt + 4);
+    const layer = i % 3; // 0: outer overhanging horizontal bough, 1: mid-dome arched bough, 2: upper crown cap bough
+    const pitch = layer === 0 ? -0.06 + 0.18 * jit(i, salt + 2) : layer === 1 ? 0.22 + 0.18 * jit(i, salt + 3) : 0.46 + 0.18 * jit(i, salt + 4);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const rOff = (layer === 2 ? 0.12 : 0.26) * (0.7 + 0.45 * Math.abs(jit(i, salt + 5)));
-    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? -0.15 : layer === 0 ? -0.25 : 0.05) * ry, c[2] - sa * rx * rOff];
-    const len = rx * (layer === 2 ? 1.25 : 1.48) * (0.86 + 0.26 * Math.abs(jit(i, salt + 6)));
-    const w = rx * (layer === 2 ? 1.15 : 1.32) * (0.88 + 0.24 * Math.abs(jit(i, salt + 7)));
-    const roll = (layer === 1 ? (i % 2 ? 0.55 : -0.55) : 0.34 * jit(i, salt + 8));
-    const tone = part + 0.14 + 0.80 * ((i * 0.37 + salt * 0.19) % 1);
-    branchCard(m, root, [ca * cp, sp, sa * cp], w, len, layer === 0 ? 0.28 : 0.16, 0.32, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1);
+    const rOff = (layer === 2 ? 0.16 : 0.30) * (0.75 + 0.40 * Math.abs(jit(i, salt + 5)));
+    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.18 : layer === 0 ? -0.18 : 0.02) * ry, c[2] - sa * rx * rOff];
+    const len = rx * (layer === 2 ? 1.18 : 1.38) * (0.88 + 0.24 * Math.abs(jit(i, salt + 6)));
+    const w = rx * (layer === 2 ? 1.18 : 1.28) * (0.88 + 0.22 * Math.abs(jit(i, salt + 7)));
+    const roll = (layer === 1 ? (i % 2 ? 0.38 : -0.38) : 0.26 * jit(i, salt + 8));
+    const tone = part + 0.22 + 0.72 * ((i * 0.37 + salt * 0.19) % 1);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w, len, layer === 0 ? 0.24 : 0.14, 0.34, crownC, crownR, tone, wind * 0.70, wind, roll, (i & 1) === 1, 0.20);
+  }
+}
+// Sculpted, deeply-scalloped drooping conifer tier core (opaque u=-1 -> enables Adreno 740 Early-Z depth rejection
+// behind pine crowns while providing 100% solid dark evergreen heart & crisp snow-catching upper bough slopes!).
+function pineTierCore(m, yBot, yTop, rBot, rTop, seg, part, wind0, wind1, salt) {
+  const topI = m.v.length / 10;
+  for (let i = 0; i < seg; i++) {
+    const a = (i + 0.5) / seg * Math.PI * 2 + salt * 0.7;
+    const k = 1 + 0.14 * jit(salt + i, 11);
+    m.vert(Math.cos(a) * rTop * k, yTop, Math.sin(a) * rTop * k, Math.cos(a) * 0.45, 0.88, Math.sin(a) * 0.45, wind1, part + 0.62 + 0.24 * ((i * 0.31) % 1));
+  }
+  const midI = m.v.length / 10;
+  for (let i = 0; i < seg; i++) {
+    const a = i / seg * Math.PI * 2 + salt * 0.7;
+    const lobe = (i & 1) ? 1.16 : 0.76; // alternating jagged conifer bough tips vs deep shadowed notches!
+    const k = lobe * (0.94 + 0.16 * jit(salt + i, 13));
+    const sag = (i & 1) ? -0.26 * Math.min(rBot, 1.8) : 0.08;
+    const nx = Math.cos(a), nz = Math.sin(a);
+    m.vert(nx * rBot * k, yBot + sag, nz * rBot * k, nx * 0.62, 0.72, nz * 0.62, wind0, part + 0.46 + 0.36 * ((i & 1) ? 0.9 : 0.25));
+  }
+  // Underside dark shaded collar (faces down/out so undersides stay deep forest pine-green even in heavy snow!)
+  const botC = m.vert(0, yBot + (yTop - yBot) * 0.18, 0, 0, -1, 0, wind0 * 0.65, part + 0.08);
+  for (let i = 0; i < seg; i++) {
+    const ni = (i + 1) % seg;
+    m.quad(topI + i, midI + i, midI + ni, topI + ni);
+    m.tri(botC, midI + ni, midI + i);
   }
 }
 
@@ -168,9 +194,10 @@ function palm(far = false) {
       const u = s / segs, half = frondHalf(fr, u) * (far ? FAR_FROND_W : s & 1 ? 0.94 : 1.05), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const ux = -sp * ca, uy = cp, uz = -sp * sa;          // the rib's up here
       const fold = half * (fr.dead ? 0.7 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
-      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part, u, flipF ? 1 : 0);
-      m.vert(px, py, pz, ux, uy, uz, w, part, u, 0.5);
-      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part, u, flipF ? 0 : 1);
+      const cu = far ? -1 : u;
+      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part, cu, flipF ? 1 : 0);
+      m.vert(px, py, pz, ux, uy, uz, w, part, cu, 0.5);
+      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part, cu, flipF ? 0 : 1);
     });
     for (let s = 0; s < segs; s++) {
       const a = first + s * per;
@@ -232,14 +259,18 @@ function grass() {
   return m;
 }
 
-// SpeedTree / UE5 Alpine Spruce & Pine: tapered root-flared trunk + visible woody bough stubs + 36 layered arching
-// drooping evergreen pine-needle bough spray cards arranged in organic golden-angle whorls (NO solid cones!). Parts 4 & 5.
+// AAA / Unreal Engine 5 Alpine Norway Spruce & Pine (Rebuilt from Scratch!):
+// Thick root-flared gnarled reddish-brown bark trunk + sculpted scalloped drooping evergreen inner core tiers (enables
+// Adreno 740 Early-Z AND eliminates hollow bare-stick gaps!) + 32 densely staggered downward-sweeping snow-catching
+// conifer bough spray cards + tapered organic conical spire tip! Far LOD uses pure opaque multi-tier core (0 discard!).
 function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   const m = meshBuilder();
-  const H = 9.2, near = seg >= 7;
-  const rings = near ? [[0, 0.34, 0], [0.10, 0.27, 0.04], [0.28, 0.22, 0.12], [0.55, 0.15, 0.30], [0.80, 0.08, 0.52], [0.96, 0.025, 0.72]] : [[0, 0.26, 0], [0.5, 0.15, 0.25], [0.92, 0.04, 0.60]];
+  const H = 9.8, near = seg >= 7;
+  const rings = near
+    ? [[0, 0.37, 0], [0.09, 0.30, 0.04], [0.24, 0.24, 0.12], [0.46, 0.18, 0.25], [0.70, 0.11, 0.44], [0.88, 0.055, 0.64], [0.97, 0.022, 0.76]]
+    : [[0, 0.28, 0], [0.48, 0.16, 0.24], [0.90, 0.04, 0.58]];
   rings.forEach(([fr, r, w], j) => {
-    const cx = Math.sin(fr * 2.8) * 0.07, cz = Math.cos(fr * 2.2) * 0.06;
+    const cx = Math.sin(fr * 2.6) * 0.06, cz = Math.cos(fr * 2.1) * 0.05;
     for (let i = 0; i < sides; i++) {
       const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
       m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + ((j & 1) ? 0.55 : 0.25));
@@ -249,45 +280,63 @@ function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
     const a = j * sides + i, b = j * sides + (i + 1) % sides;
     m.quad(a, a + sides, b + sides, b);
   }
-  for (let r = 0; r < (roots ? 5 : 0); r++) {            // roots
+  for (let r = 0; r < (roots ? 5 : 0); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    const a = m.vert(ca * 0.14 + sx * 0.11, 0.16, sa * 0.14 + sz * 0.11, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.14 - sx * 0.11, 0.16, sa * 0.14 - sz * 0.11, ca, 0.3, sa, 0, 4.1);
-    const c = m.vert(ca * 0.65, -0.5, sa * 0.65, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.15, -1.1 - 0.2 * (r % 3), sa * 1.15, ca, 0.3, sa, 0, 4.1);
+    const a = m.vert(ca * 0.16 + sx * 0.12, 0.18, sa * 0.16 + sz * 0.12, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.16 - sx * 0.12, 0.18, sa * 0.16 - sz * 0.12, ca, 0.3, sa, 0, 4.1);
+    const c = m.vert(ca * 0.68, -0.5, sa * 0.68, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.18, -1.1 - 0.2 * (r % 3), sa * 1.18, ca, 0.3, sa, 0, 4.1);
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
   m.trunk = m.idx.length;
-  // Visible woody bough limbs protruding from the lower/mid trunk into the pine needle sprays (near only)
-  const cC = [0, 3.6, 0], cR = [2.4, 5.2, 2.4];
+  // Visible dark woody lower bough limbs supporting the heavy evergreen skirts (near only)
   if (near) {
-    for (let k = 0; k < 10; k++) {
-      const u = k / 10, y = 1.8 + u * 4.8, az = k * 2.39996 + 0.4, rad = (1.65 - u * 1.15);
-      limb(m, [0, y, 0], [Math.cos(az) * rad, y - 0.22 * (1 - u), Math.sin(az) * rad], 0.055 * (1 - 0.4 * u), 4, 0.18 + 0.35 * u, 0.45 + 0.45 * u);
+    for (let k = 0; k < 8; k++) {
+      const u = k / 8, y = 1.65 + u * 4.4, az = k * 2.39996 + 0.4, rad = 1.55 - u * 0.95;
+      limb(m, [0, y, 0], [Math.cos(az) * rad, y - 0.30 * (1 - u * 0.6), Math.sin(az) * rad], 0.058 * (1 - 0.35 * u), 4, 0.15 + 0.32 * u, 0.42 + 0.44 * u);
     }
   }
-  // Layered whorls of arching, snow-catching SpeedTree pine needle bough sprays from low skirt to spire tip!
-  const nWhorls = near ? 7 : 4;
+  // Layer A — Opaque deeply-scalloped drooping conifer tier core (zero hollow stick gaps + Early-Z acceleration!)
+  const nCore = near ? 6 : 5;
+  const cSeg = near ? 10 : 6;
+  for (let t = 0; t < nCore; t++) {
+    const u0 = t / nCore, u1 = (t + 1) / nCore;
+    const yBot = 1.55 + u0 * 6.95;
+    const yTop = Math.min(9.55, yBot + (near ? 1.85 : 2.10) * (1 - 0.32 * u0));
+    const scaleR = near ? 0.72 : 1.02;
+    const rBot = (2.55 - u0 * 1.98) * scaleR;
+    const rTop = Math.max(0.14, (2.55 - u1 * 2.18) * scaleR * 0.56);
+    pineTierCore(m, yBot, yTop, rBot, rTop, cSeg, 5, 0.22 + 0.50 * u0, 0.32 + 0.58 * u1, t * 2.7 + 1.3);
+  }
+  // Tapered organic conifer leader spire cap (opaque scalloped tip — zero flat vertical X-planes!)
+  const sTop = m.vert(0, 10.15, 0, 0, 1, 0, 1.0, 5.88);
+  const sRing = m.v.length / 10, sSides = near ? 6 : 4;
+  for (let i = 0; i < sSides; i++) {
+    const a = i / sSides * Math.PI * 2 + 0.4, r = (near ? 0.42 : 0.52) * (0.85 + 0.3 * (i & 1));
+    m.vert(Math.cos(a) * r, 8.75 - 0.14 * (i & 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.82, Math.sin(a) * 0.55, 0.82, 5.72 + 0.14 * (i & 1));
+  }
+  for (let i = 0; i < sSides; i++) m.tri(sTop, sRing + i, sRing + (i + 1) % sSides);
+  if (!near) return m;
+  // Layer B — 32 lush, cupped, downward-sweeping snow-catching SpeedTree spruce bough sprays wrapping every whorl!
+  const cC = [0, 3.8, 0], cR = [2.6, 5.6, 2.6];
+  const nWhorls = 7;
   for (let t = 0; t < nWhorls; t++) {
     const u = t / (nWhorls - 1);
-    const y0 = 1.55 + u * 6.45;
-    const rad = (2.55 - u * 1.72) * (near ? 1.0 : 1.15);
-    const perW = near ? Math.max(3, Math.round(6.2 - u * 2.8)) : Math.max(3, Math.round(4.2 - u * 1.5));
+    const y0 = 1.75 + u * 6.55;
+    const rad = 2.68 - u * 1.92;
+    const perW = Math.max(3, Math.round(6.0 - u * 2.6));
     for (let i = 0; i < perW; i++) {
-      const az = i / perW * Math.PI * 2 + t * 1.18 + 0.22 * jit(t * 7 + i, 3);
+      const az = i / perW * Math.PI * 2 + t * 1.24 + 0.20 * jit(t * 7 + i, 3);
       const ca = Math.cos(az), sa = Math.sin(az);
-      // Lower boughs sweep gently downward & out; upper boughs reach upward toward the crown spire!
-      const pitch = (-0.28 + u * 0.72) + 0.12 * jit(i, t + 9);
+      // Natural Norway Spruce silhouette: lower & mid boughs sweep outward and gently droop under snow weight;
+      // upper crown boughs angle gently upward toward the spire!
+      const pitch = (-0.28 + u * 0.62) + 0.08 * jit(i, t + 9);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const bLen = rad * (1.02 + 0.18 * jit(t * 5 + i, 2));
-      const bW = bLen * (near ? 0.92 : 1.12);
-      const tone = 5 + 0.18 + 0.78 * ((i * 0.37 + t * 0.23) % 1);
-      branchCard(m, [ca * 0.08, y0 + 0.15 * jit(i, t), sa * 0.08], [ca * cp, sp, sa * cp],
-        bW, bLen, 0.28 * (1 - 0.65 * u), 0.28, cC, cR, tone, 0.28 + 0.45 * u, 0.48 + 0.52 * u, 0.22 * jit(i, t + 4), ((i + t) & 1) === 1);
+      const bLen = rad * (0.98 + 0.18 * jit(t * 5 + i, 2));
+      const bW = bLen * (0.86 + 0.14 * (1 - u));
+      const tone = 5 + 0.28 + 0.66 * ((i * 0.37 + t * 0.23) % 1);
+      branchCard(m, [ca * 0.14, y0 + 0.14 * jit(i, t), sa * 0.14], [ca * cp, sp, sa * cp],
+        bW, bLen, 0.36 * (1 - 0.62 * u), 0.30, cC, cR, tone, 0.24 + 0.48 * u, 0.44 + 0.56 * u,
+        0.14 * jit(i, t + 4), ((i + t) & 1) === 1, 0.34);
     }
-  }
-  // Crossed vertical evergreen leader-shoot sprays forming the natural jagged alpine spire tip!
-  for (let i = 0; i < (near ? 3 : 2); i++) {
-    const az = i / (near ? 3 : 2) * Math.PI + 0.3;
-    branchCard(m, [0, 7.65, 0], [Math.cos(az) * 0.18, 0.98, Math.sin(az) * 0.18], 1.18, 1.85, 0.04, 0.15, cC, cR, 5 + 0.72 + 0.08 * i, 0.75, 1.0, az, i === 1);
   }
   return m;
 }
@@ -326,20 +375,27 @@ function thorn(far = false) {
       limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
   }
-  // SpeedTree / UE5 flat-topped feathery savanna acacia leaf-spray layers (replaces solid pancake balls!)
-  const cC = [0, 5.1, 0], cR = [4.5, 1.35, 4.5];
+  // Two-layer volumetric umbrella-thorn canopy: dark flat-domed inner core pads (Early-Z + rich underside shade!)
+  // wrapped by wide overhanging feathery horizontal acacia sprays; FAR uses pure opaque sculpted pads (0 discard!).
+  const cC = [0, 5.15, 0], cR = [4.6, 1.35, 4.6];
   THORN_PADS.forEach(([x, y, z, rx, ry], i) => {
-    const nCards = far ? (i < 8 ? 2 : 1) : (i >= 8 ? 3 : 4);
     const wPad = i >= 8 ? 0.80 : i >= THORN_OUTER ? 0.75 : 0.90;
+    if (far) {
+      if (i < 8) clump(m, [x, y, z], rx * 1.02, ry * 0.86, 7, wPad, 2, 6, i * 3.1 + 1.1, 0.24);
+      return;
+    }
+    // Compact shadowed inner canopy core (60% radius, 50% thickness) anchors the horizontal silhouette cleanly!
+    clump(m, [x, y - ry * 0.06, z], rx * 0.62, ry * 0.48, 7, wPad * 0.85, 2, 6, i * 2.7 + 0.5, 0.22);
+    const nCards = i >= 8 ? 3 : 3;
     for (let k = 0; k < nCards; k++) {
-      const az = Math.atan2(z, x) + (k - (nCards - 1) * 0.5) * 1.15 + 0.25 * jit(i * 5 + k, 3);
+      const az = Math.atan2(z, x) + (k - 1) * 1.25 + 0.24 * jit(i * 5 + k, 3);
       const ca = Math.cos(az), sa = Math.sin(az);
-      const pitch = (k === nCards - 1 && !far) ? 0.36 : 0.04 + 0.14 * jit(k, i + 7);
+      const pitch = 0.02 + 0.12 * jit(k, i + 7);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const root = [x - ca * rx * 0.36, y - ry * 0.18 + (k % 2 ? 0.14 : -0.08) * ry, z - sa * rx * 0.36];
-      const tone = 7 + 0.18 + 0.76 * ((i * 0.29 + k * 0.41) % 1);
-      branchCard(m, root, [ca * cp, sp, sa * cp], rx * (far ? 1.65 : 1.50), rx * (far ? 1.65 : 1.48), 0.10, 0.22,
-        cC, cR, tone, wPad * 0.72, wPad, 0.24 * jit(i, k + 2), ((i + k) & 1) === 1);
+      const root = [x - ca * rx * 0.38, y - ry * 0.10 + (k === 1 ? 0.18 : -0.06) * ry, z - sa * rx * 0.38];
+      const tone = 7 + 0.24 + 0.70 * ((i * 0.29 + k * 0.41) % 1);
+      branchCard(m, root, [ca * cp, sp, sa * cp], rx * 1.46, rx * 1.42, 0.08, 0.20,
+        cC, cR, tone, wPad * 0.72, wPad, 0.18 * jit(i, k + 2), ((i + k) & 1) === 1, 0.26);
     }
   });
   return m;
@@ -383,18 +439,19 @@ function reed() {
   return m;
 }
 
-// A low alpine juniper shrub: radiating SpeedTree evergreen bough sprays carrying snow where it is cold. Part 9.
+// A low alpine juniper shrub: compact dark evergreen core + radiating snow-catching needle sprays. Part 9.
 function shrub() {
   const m = meshBuilder();
-  const cC = [0, 0.38, 0], cR = [0.9, 0.45, 0.9];
-  for (let i = 0; i < 9; i++) {
+  clump(m, [0, 0.28, 0], 0.50, 0.26, 9, 0.45, 2, 6, 4.1, 0.24);
+  const cC = [0, 0.36, 0], cR = [0.95, 0.48, 0.95];
+  for (let i = 0; i < 8; i++) {
     const tier = i < 5 ? 0 : 1;
-    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.14 + 0.12 * (i % 2) : 0.56 + 0.18 * (i % 2);
+    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.10 + 0.10 * (i % 2) : 0.44 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const len = tier === 0 ? 0.88 + 0.12 * (i % 3) : 0.58 + 0.10 * (i % 2);
-    const tone = 9 + 0.22 + 0.72 * ((i * 0.37) % 1);
-    branchCard(m, [Math.cos(az) * 0.05, 0.06 + tier * 0.20, Math.sin(az) * 0.05], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
-      len * 0.92, len, 0.20, 0.28, cC, cR, tone, 0.25 + tier * 0.2, 0.75 + tier * 0.25, 0.28 * jit(i, 5), (i & 1) === 1);
+    const len = tier === 0 ? 0.90 + 0.12 * (i % 3) : 0.62 + 0.10 * (i % 2);
+    const tone = 9 + 0.26 + 0.68 * ((i * 0.37) % 1);
+    branchCard(m, [Math.cos(az) * 0.06, 0.08 + tier * 0.18, Math.sin(az) * 0.06], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
+      len * 0.95, len, 0.22, 0.28, cC, cR, tone, 0.25 + tier * 0.2, 0.75 + tier * 0.25, 0.20 * jit(i, 5), (i & 1) === 1, 0.32);
   }
   return m;
 }
@@ -464,32 +521,43 @@ const roots5 = (m, part, spread = 1) => {
     m.tri(a, b, c); m.tri(a, c, d); m.tri(b, c, d);
   }
 };
-// SpeedTree / UE5 Broadleaf Canopy Tree: organic gnarled trunk + multi-fork woody limbs + secondary boughs +
-// 40 cupped alpha-cutout leafy branch sprays (replaces solid spheres with real airy UE5 canopy!). Parts 10 and 11.
+// AAA / UE5 Rainforest Broadleaf Canopy Tree (Rebuilt from Scratch!):
+// Sturdy root-flared gnarled trunk + 5 multi-segment spreading woody limbs & forks + Layer A opaque deeply-shadowed
+// multi-lobe interior foliage core (Early-Z + solid 3D mass!) + Layer B 38 horizontally-layered cupped bough sprays!
+// FAR LOD uses pure opaque sculpted 6-lobe dome (0 alpha-test discard!). Parts 10 and 11.
 function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   const m = meshBuilder();
   const near = rings >= 3;
-  tube(m, [[0, 0, 0, 0.56], [0.06, 1.3, 0.03, 0.40], [0.14, 3.8, 0.08, 0.33], [0.22, 7.0, 0.10, 0.27]], sides, 10, t => 0.15 * t * t);
-  if (roots) roots5(m, 10);
+  tube(m, [[0, 0, 0, 0.62], [0.06, 1.3, 0.03, 0.45], [0.15, 3.8, 0.08, 0.36], [0.22, 6.8, 0.10, 0.30]], sides, 10, t => 0.15 * t * t);
+  if (roots) roots5(m, 10, 1.15);
   m.trunk = m.idx.length;
-  const fork = [0.2, 6.8, 0.1];
-  const tips = [[3.4, 10.2, 0.6], [-2.6, 10.6, 2.0], [-1.4, 10.0, -3.0], [1.6, 11.4, -1.2]];
+  const fork = [0.2, 6.4, 0.1];
+  const tips = [[3.5, 10.1, 0.7], [-2.7, 10.4, 2.2], [-1.5, 9.9, -3.1], [1.8, 11.1, -1.5], [0.3, 11.8, 0.5]];
   tips.forEach((t, i) => {
-    const mid = [fork[0] + (t[0] - fork[0]) * 0.55, fork[1] + (t[1] - fork[1]) * 0.58, fork[2] + (t[2] - fork[2]) * 0.55];
+    const mid = [fork[0] + (t[0] - fork[0]) * 0.52, fork[1] + (t[1] - fork[1]) * 0.56, fork[2] + (t[2] - fork[2]) * 0.52];
     if (near) {
-      tube(m, [[fork[0], fork[1], fork[2], 0.21], [mid[0], mid[1], mid[2], 0.15], [t[0], t[1], t[2], 0.09]], 4, 10, u => 0.15 + 0.30 * u);
+      tube(m, [[fork[0], fork[1], fork[2], 0.24], [mid[0], mid[1], mid[2], 0.17], [t[0], t[1], t[2], 0.10]], 5, 10, u => 0.15 + 0.30 * u);
       const az = Math.atan2(t[2], t[0]);
-      for (const da of [-0.65, 0.62]) {
-        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.2, mid[1] + 1.55, mid[2] + Math.sin(az + da) * 2.2], 0.085, 10, 0.32, 0.55);
+      for (const da of [-0.62, 0.60]) {
+        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.1, mid[1] + 1.45, mid[2] + Math.sin(az + da) * 2.1], 0.09, 10, 0.32, 0.55);
       }
-    } else limb(m, fork, t, 0.2, 10, 0.15, 0.45);
+    } else if (i < 4) limb(m, fork, t, 0.22, 10, 0.15, 0.45);
   });
-  const cC = [0.3, 11.4, 0.0], cR = [5.6, 2.9, 5.6];
-  const cl = [[3.2, 11.1, 0.6, 2.8, 1.9], [-2.5, 11.4, 2.0, 2.9, 2.0], [-1.3, 10.9, -2.9, 2.7, 1.9], [1.5, 12.1, -1.2, 2.7, 1.9],
-    [0.3, 13.0, 0.2, 3.0, 2.0], [0.6, 10.9, 2.6, 2.4, 1.6], [-3.2, 10.5, -0.5, 2.3, 1.5], [2.2, 9.4, -2.3, 2.2, 1.4], [-1.6, 9.2, 3.1, 2.2, 1.4]];
-  const list = near ? cl : cl.slice(0, 5);
-  list.forEach((c, i) => speedCluster(m, c, c[3] * (near ? 1.0 : 1.25), c[4] * (near ? 1.0 : 1.2), near ? (i < 5 ? 5 : 4) : 3, cC, cR, 11, 0.70 + 0.05 * i, i * 3.1 + 1.0));
-  // lianas: woody vines hanging from the limbs, swaying (near only)
+  const cC = [0.3, 11.2, 0.0], cR = [5.8, 3.0, 5.8];
+  const cl = [
+    [3.2, 10.9, 0.7, 2.9, 1.9], [-2.6, 11.2, 2.1, 3.0, 2.0], [-1.4, 10.8, -2.9, 2.8, 1.9],
+    [1.6, 11.9, -1.3, 2.8, 1.9], [0.3, 12.8, 0.2, 3.1, 2.0], [0.7, 10.6, 2.7, 2.4, 1.6],
+    [-3.1, 10.3, -0.6, 2.4, 1.5], [2.2, 9.5, -2.2, 2.2, 1.4], [-1.5, 9.4, 3.0, 2.2, 1.4]
+  ];
+  if (!near) {
+    // Pure opaque sculpted multi-lobe far crown (zero alpha-test discard past 150 m!)
+    cl.slice(0, 6).forEach((c, i) => clump(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, 2, 6, i * 3.1 + 1.0, 0.25));
+    return m;
+  }
+  // Layer A — Deeply-shadowed organic inner foliage core lobes (~62% radius -> full volume + Early-Z acceleration!)
+  cl.slice(0, 6).forEach((c, i) => clump(m, [c[0], c[1] - 0.18, c[2]], c[3] * 0.64, c[4] * 0.62, 11, 0.62 + 0.04 * i, 2, 6, i * 2.9 + 0.7, 0.22));
+  // Layer B — Layered horizontally-arched outer leafy bough shell (38 cards breaking up every silhouette edge!)
+  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.96, c[4] * 0.95, i < 5 ? 5 : 3, cC, cR, 11, 0.70 + 0.05 * i, i * 3.1 + 1.0));
   if (roots) for (const [x, y, z, l] of [[2.6, 9.4, 0.5, 6.5], [-2.0, 9.6, 1.6, 7.6], [-0.9, 9.2, -2.3, 5.2], [1.2, 10.0, -1.0, 8.2]]) {
     const pts = [];
     for (let k = 0; k <= 4; k++) { const t = k / 4; pts.push([x + 0.25 * Math.sin(t * 5 + x), y - l * t, z + 0.25 * Math.cos(t * 4 + z), 0.05 * (1 - 0.4 * t)]); }
@@ -497,15 +565,15 @@ function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   }
   return m;
 }
-// SpeedTree / UE5 Emergent Kapok: towering buttressed pale trunk + massive horizontal limbs + tiered airy SpeedTree
-// broadleaf canopy sprays floating above the jungle roof. Parts 12 and 13.
+// AAA / UE5 Emergent Kapok Giant (Rebuilt from Scratch!): towering buttressed trunk + massive horizontal limbs +
+// wide flat-domed dark inner canopy cores + 42 overhanging emergent bough sprays; FAR pure opaque! Parts 12 and 13.
 function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const m = meshBuilder();
   const near = rings >= 2;
-  tube(m, [[0, 0, 0, 0.80], [0, 2.5, 0, 0.58], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, t => 0.08 * t * t);
+  tube(m, [[0, 0, 0, 0.86], [0, 2.5, 0, 0.62], [0.1, 10, 0.05, 0.50], [0.2, 18, 0.1, 0.44], [0.3, 24.5, 0.1, 0.36]], sides, 12, t => 0.08 * t * t);
   for (let b = 0; b < (roots ? 5 : 0); b++) {
-    const az = b / 5 * Math.PI * 2 + 0.5, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.09, sz = ca * 0.09;
-    const top = [ca * 0.5, 4.2 + 0.5 * (b % 2), sa * 0.5], out = [ca * (2.6 + 0.4 * (b % 3)), -0.2, sa * (2.6 + 0.4 * (b % 3))], foot = [ca * 0.4, -0.3, sa * 0.4];
+    const az = b / 5 * Math.PI * 2 + 0.5, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.10, sz = ca * 0.10;
+    const top = [ca * 0.52, 4.4 + 0.5 * (b % 2), sa * 0.52], out = [ca * (2.7 + 0.4 * (b % 3)), -0.2, sa * (2.7 + 0.4 * (b % 3))], foot = [ca * 0.42, -0.3, sa * 0.42];
     const p = [top, out, foot].map(q => [m.vert(q[0] + sx, q[1], q[2] + sz, -sa, 0.2, ca, 0, 12.2), m.vert(q[0] - sx, q[1], q[2] - sz, sa, 0.2, -ca, 0, 12.4)]);
     m.tri(p[0][0], p[1][0], p[2][0]); m.tri(p[0][1], p[2][1], p[1][1]);
     m.quad(p[0][0], p[0][1], p[1][1], p[1][0]);
@@ -514,22 +582,27 @@ function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const fork = [0.3, 23.5, 0.1];
   const tips = [[6.5, 25.2, 1.0], [-5.0, 25.6, 4.4], [-3.0, 25.0, -5.8], [3.8, 26.2, -4.5], [0.5, 27.0, 5.5]];
   tips.forEach(t => {
-    limb(m, fork, t, 0.3, 12, 0.08, 0.3);
+    limb(m, fork, t, 0.32, 12, 0.08, 0.3);
     if (near) {
       const mid = [fork[0] + (t[0] - fork[0]) * 0.6, fork[1] + (t[1] - fork[1]) * 0.6, fork[2] + (t[2] - fork[2]) * 0.6];
       const az = Math.atan2(t[2], t[0]);
-      limb(m, mid, [mid[0] + Math.cos(az + 0.7) * 3.0, mid[1] + 1.2, mid[2] + Math.sin(az + 0.7) * 3.0], 0.14, 12, 0.22, 0.40);
-      limb(m, mid, [mid[0] + Math.cos(az - 0.7) * 3.0, mid[1] + 1.0, mid[2] + Math.sin(az - 0.7) * 3.0], 0.14, 12, 0.22, 0.40);
+      limb(m, mid, [mid[0] + Math.cos(az + 0.7) * 3.0, mid[1] + 1.2, mid[2] + Math.sin(az + 0.7) * 3.0], 0.15, 12, 0.22, 0.40);
+      limb(m, mid, [mid[0] + Math.cos(az - 0.7) * 3.0, mid[1] + 1.0, mid[2] + Math.sin(az - 0.7) * 3.0], 0.15, 12, 0.22, 0.40);
     }
   });
-  const cC = [0.3, 27.0, 0.0], cR = [9.6, 2.4, 9.6];
+  const cC = [0.3, 27.0, 0.0], cR = [9.8, 2.5, 9.8];
   const cl = [[6.2, 26.0, 1.0, 4.1, 1.6], [-4.8, 26.4, 4.3, 4.3, 1.7], [-2.9, 25.8, -5.6, 3.9, 1.6], [3.6, 27.0, -4.4, 4.0, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0.0, 4.9, 1.9]];
-  cl.forEach((c, i) => speedCluster(m, c, c[3] * (near ? 1.0 : 1.15), c[4], near ? (i === 5 ? 9 : 7) : 3, cC, cR, 13, 0.60 + 0.05 * i, 7 + i * 2.3));
+  if (!near) {
+    cl.forEach((c, i) => clump(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.60 + 0.05 * i, 2, 6, 7 + i * 2.3, 0.24));
+    return m;
+  }
+  cl.forEach((c, i) => clump(m, [c[0], c[1] - 0.2, c[2]], c[3] * 0.65, c[4] * 0.60, 13, 0.56 + 0.04 * i, 2, 6, 5 + i * 2.1, 0.22));
+  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4], i === 5 ? 8 : 6, cC, cR, 13, 0.60 + 0.05 * i, 7 + i * 2.3));
   return m;
 }
-// A tree fern: shaggy dark stem under long arching alpha-cutout lacy fern fronds. Parts 14 and 15.
+// A tree fern: shaggy dark stem under long arching alpha-cutout lacy fern fronds (FAR opaque!). Parts 14 and 15.
 function fern(fronds = 12, segs = 6) {
-  const m = meshBuilder();
+  const m = meshBuilder(), far = segs <= 2;
   tube(m, [[0, 0, 0, 0.16], [0.08, 1.8, 0, 0.13], [0.15, 3.5, 0.05, 0.12]], 5, 14, t => 0.25 * t * t);
   m.trunk = m.idx.length;
   const cx = 0.15, cy = 3.5, cz = 0.05;
@@ -539,11 +612,11 @@ function fern(fronds = 12, segs = 6) {
     let px = cx, py = cy, pz = cz;
     const first = m.v.length / 10, flipF = (f & 1) === 1;
     for (let s = 0; s <= segs; s++) {
-      const u = s / segs, half = 0.56 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.05, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * ((f * 0.37) % 1);
+      const u = s / segs, cu = far ? -1 : u, half = 0.56 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.05, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * ((f * 0.37) % 1);
       const cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
-      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part, u, flipF ? 1 : 0);
-      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part, u, 0.5);
-      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part, u, flipF ? 0 : 1);
+      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part, cu, flipF ? 1 : 0);
+      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part, cu, 0.5);
+      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part, cu, flipF ? 0 : 1);
       const st = len / segs; px += cp * ca * st; py += sp * st; pz += cp * sa * st;
       pitch -= 1.9 / segs * (0.5 + u);
     }
@@ -551,9 +624,9 @@ function fern(fronds = 12, segs = 6) {
   }
   return m;
 }
-// A banana plant: green stem and great arched alpha-cutout torn tropical paddle leaves. Parts 16 and 17.
+// A banana plant: green stem and great arched alpha-cutout torn tropical paddle leaves (FAR opaque!). Parts 16 and 17.
 function banana(leaves = 10, segs = 5) {
-  const m = meshBuilder();
+  const m = meshBuilder(), far = segs <= 2;
   tube(m, [[0, 0, 0, 0.17], [0, 1.4, 0, 0.14], [0.03, 2.5, 0, 0.11]], 5, 16, t => 0.2 * t);
   m.trunk = m.idx.length;
   for (let f = 0; f < leaves; f++) {
@@ -562,11 +635,11 @@ function banana(leaves = 10, segs = 5) {
     let px = 0.03, py = 2.3 + 0.08 * (f % 3), pz = 0;
     const first = m.v.length / 10, flipF = (f & 1) === 1;
     for (let s = 0; s <= segs; s++) {
-      const u = s / segs, half = (0.06 + 0.48 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.72 : 1);
+      const u = s / segs, cu = far ? -1 : u, half = (0.06 + 0.48 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.72 : 1);
       const w = 0.2 + 0.8 * u, part = 17 + 0.1 + 0.8 * ((f * 0.29) % 1), cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
-      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part, u, flipF ? 1 : 0);
-      m.vert(px, py, pz, ux, uy, uz, w, part, u, 0.5);
-      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part, u, flipF ? 0 : 1);
+      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part, cu, flipF ? 1 : 0);
+      m.vert(px, py, pz, ux, uy, uz, w, part, cu, 0.5);
+      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part, cu, flipF ? 0 : 1);
       const st = len / segs; px += cp * ca * st; py += sp * st; pz += cp * sa * st;
       pitch -= 1.35 / segs * (0.4 + u);
     }
@@ -636,33 +709,33 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
   let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7 || jt; let straight = pine || thorn;
   var c = vec3f(0.5);
   if (pine) {
-    if (kind == 0) { c = mix(vec3f(0.16, 0.11, 0.08), vec3f(0.28, 0.20, 0.14), tone); }
+    if (kind == 0) { c = mix(vec3f(0.13, 0.085, 0.062), vec3f(0.24, 0.16, 0.11), tone); }
     else {
-      // dark needles, and snow lying on the boughs where it is cold (most at their tips and on their upper sides)
-      c = mix(mix(vec3f(0.035, 0.085, 0.045), vec3f(0.08, 0.15, 0.07), tone), vec3f(0.30, 0.20, 0.10), 1.0 - alive) * (0.8 + 0.3 * own);
-      c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.86, 1.08, tone + ny * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.8);
+      // Deep Nordic spruce evergreen needles + physically-driven alpine snow blanket on UPWARD-facing bough tops!
+      c = mix(mix(vec3f(0.018, 0.048, 0.028), vec3f(0.048, 0.095, 0.048), tone), vec3f(0.24, 0.16, 0.08), 1.0 - alive) * (0.82 + 0.28 * own);
+      let coldK = 1.0 - smoothstep(-3.0, 1.2, S.y);
+      let topSnow = smoothstep(0.18, 0.64, ny + 0.16 * (tone - 0.5) + 0.10 * ax) * coldK * alive;
+      c = mix(c, vec3f(0.84, 0.88, 0.94), topSnow * 0.90);
     }
   }
   else if (jt) {
-    // the jungle's: smooth grey bark, the emergent's pale, a fern's dark and shaggy, a banana's green; the canopy deep
-    // and glossy, the emergent's lighter, a fern's and a banana's bright
+    // Rainforest trees: mossy dark/pale grey bark, deep naturalistic emerald-olive canopies (ZERO neon lime!)
     let spc = (part - 10) / 2;
-    if (kind == 0) { c = mix(jsel(spc, vec3f(0.11, 0.10, 0.07), vec3f(0.30, 0.29, 0.24), vec3f(0.10, 0.07, 0.05), vec3f(0.22, 0.30, 0.10)),
-                             jsel(spc, vec3f(0.22, 0.22, 0.14), vec3f(0.44, 0.42, 0.35), vec3f(0.18, 0.13, 0.08), vec3f(0.34, 0.40, 0.15)), tone); }
-    else { c = mix(mix(jsel(spc, vec3f(0.025, 0.10, 0.025), vec3f(0.08, 0.17, 0.035), vec3f(0.07, 0.20, 0.04), vec3f(0.12, 0.27, 0.05)),
-                       jsel(spc, vec3f(0.09, 0.21, 0.05), vec3f(0.20, 0.30, 0.07), vec3f(0.17, 0.33, 0.07), vec3f(0.26, 0.40, 0.09)), tone),
-                   vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.72 + 0.38 * clamp(ny, 0.0, 1.0)); }
+    if (kind == 0) { c = mix(jsel(spc, vec3f(0.09, 0.085, 0.062), vec3f(0.24, 0.23, 0.19), vec3f(0.08, 0.055, 0.04), vec3f(0.15, 0.21, 0.075)),
+                             jsel(spc, vec3f(0.19, 0.18, 0.125), vec3f(0.36, 0.34, 0.28), vec3f(0.15, 0.105, 0.065), vec3f(0.24, 0.29, 0.11)), tone); }
+    else { c = mix(mix(jsel(spc, vec3f(0.016, 0.058, 0.018), vec3f(0.038, 0.090, 0.025), vec3f(0.030, 0.092, 0.026), vec3f(0.048, 0.118, 0.030)),
+                       jsel(spc, vec3f(0.056, 0.124, 0.034), vec3f(0.096, 0.156, 0.044), vec3f(0.078, 0.154, 0.040), vec3f(0.112, 0.185, 0.048)), tone),
+                   vec3f(0.26, 0.19, 0.09), 1.0 - alive) * (0.82 + 0.30 * own) * (0.68 + 0.42 * clamp(ny, 0.0, 1.0)); }
   }
   else if (thorn) {
-    if (kind == 0) { c = mix(vec3f(0.20, 0.15, 0.11), vec3f(0.36, 0.28, 0.20), tone); }
-    // (a thorn tree's crown: olive and grey-green, paler on top; until build 1073 a yellower olive)
-    else { c = mix(mix(vec3f(0.08, 0.14, 0.05), vec3f(0.21, 0.29, 0.11), tone), vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.75 + 0.35 * clamp(ny, 0.0, 1.0)); }
+    if (kind == 0) { c = mix(vec3f(0.15, 0.11, 0.08), vec3f(0.28, 0.21, 0.15), tone); }
+    // Authentic RDR2 / savanna acacia: muted dusty olive-sage, darker underneath, softly sunlit on top
+    else { c = mix(mix(vec3f(0.044, 0.078, 0.032), vec3f(0.115, 0.152, 0.060), tone), vec3f(0.26, 0.19, 0.09), 1.0 - alive) * (0.82 + 0.30 * own) * (0.70 + 0.40 * clamp(ny, 0.0, 1.0)); }
   }
-  else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
+  else if (kind == 0) { c = mix(vec3f(0.24, 0.16, 0.10), vec3f(0.38, 0.28, 0.19), tone); }
   else if (kind == 1) {
-    c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * ax) * (0.85 + 0.3 * own);
-    // (a palm's dead fronds, hanging under its crown: straw, darker where they clasp the trunk; its dates: amber-brown)
-    if (tone < 0.1) { c = select(mix(vec3f(0.16, 0.12, 0.08), vec3f(0.33, 0.27, 0.17), ax * 2.0), vec3f(0.30, 0.15, 0.05), tone >= 0.06) * (0.85 + 0.3 * own); }
+    c = mix(mix(vec3f(0.042, 0.098, 0.030), vec3f(0.110, 0.158, 0.044), tone * tone), vec3f(0.28, 0.20, 0.09), 1.0 - alive) * (0.70 + 0.32 * ax) * (0.85 + 0.28 * own);
+    if (tone < 0.1) { c = select(mix(vec3f(0.14, 0.10, 0.065), vec3f(0.28, 0.22, 0.13), ax * 2.0), vec3f(0.25, 0.12, 0.04), tone >= 0.06) * (0.85 + 0.28 * own); }
   }
   // what the weather and the powers do to a crown's leaves, short of burning it: heat scorches them brown, cold rimes
   // them white (more on their upper sides; the pines and junipers carry their own snow), rain darkens them
@@ -714,10 +787,10 @@ ${TREE_COLOUR}
 fn crownForm(part : i32, q : vec3f) -> vec4f {
   if (part == 5) {
     let r = length(q.xz); let dir = q.xz / max(r, 1e-3);
-    let u = clamp((q.y - 1.2) / 7.9, 0.0, 1.0);
-    let inside = 1.0 - clamp(r / max(2.4 * (1.0 - u) + 0.1, 0.1), 0.0, 1.0);
-    let rad = dir * 0.86 * smoothstep(0.0, 0.5, r);
-    return vec4f(rad.x, 0.52, rad.y, (1.0 - 0.45 * inside) * mix(0.78, 1.0, u));
+    let u = clamp((q.y - 1.4) / 8.6, 0.0, 1.0);
+    let inside = 1.0 - clamp(r / max(2.6 * (1.0 - u) + 0.15, 0.15), 0.0, 1.0);
+    let rad = dir * 0.84 * smoothstep(0.0, 0.5, r);
+    return vec4f(rad.x, 0.54, rad.y, (1.0 - 0.52 * inside) * mix(0.72, 1.0, u));
   }
   var c = vec3f(0.3, 11.6, 0.0); var R = 5.6; var ry = 2.7;                // the canopy tree
   if (part == 1) { c = vec3f(${CROWN[0].toFixed(2)}, ${PALM_FORM.cy.toFixed(2)}, 0.0); R = ${PALM_FORM.R.toFixed(2)}; ry = ${PALM_FORM.ry.toFixed(2)}; }     // a palm
@@ -871,9 +944,11 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     formK = smoothstep(0.025, 0.14, toCam * F.misc.w);
     let nf = vec3f(ca * cf.x - sa * cf.z, cf.y, sa * cf.x + ca * cf.z);
     n = mix(n, nf * max(length(n), 0.5), formK);
-    // SpeedTree inner-canopy depth shadowing: dark emerald core inside the crown, bright sunlit outer foliage!
-    formAO = mix(select(1.0, 0.56 + 0.44 * cf.w, isCard), cf.w, formK);
-    if (part == 7) { formAO *= mix(mix(0.62, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
+    // Two-layer volumetric canopy depth shadowing: deeply-shaded interior core vs sunlit outer bough clusters!
+    let coreAO = select(0.50 + 0.50 * cf.w, 0.42 + 0.58 * cf.w, !isCard && (part == 11 || part == 13 || part == 7 || part == 5));
+    formAO = mix(coreAO, cf.w, formK);
+    if (part == 7) { formAO *= mix(mix(0.55, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
+    if (part == 5) { formAO *= mix(0.52, 1.05, smoothstep(-0.55, 0.45, n0.y)); }
   }
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
@@ -969,24 +1044,23 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     c = mix(c, vec3f(0.40, 0.23, 0.15) * (0.8 + 0.3 * th), smoothstep(0.55, 0.95, fract(own * 5.37)) * (0.2 + 0.55 * smoothstep(0.1, 0.4, a.x)));
   }
   else if (part == 9) {
-    // a juniper: dark, some bluer and some yellower, and snow lies on it where it is cold
-    c = mix(vec3f(0.04, 0.09, 0.05), vec3f(0.10, 0.17, 0.08), tone) * (0.8 + 0.3 * own) * foot;
-    c *= vec3f(1.0 + 0.12 * hu, 1.0 + 0.02 * hu, 1.0 - 0.06 * hu + 0.20 * max(-hu, 0.0));
-    c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.80, 1.05, tone + n0.y * 0.25) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.85);
+    // Alpine juniper: deep dark evergreen with realistic snow resting on upper surfaces where cold
+    c = mix(vec3f(0.024, 0.058, 0.032), vec3f(0.062, 0.110, 0.052), tone) * (0.82 + 0.28 * own) * foot;
+    c *= vec3f(1.0 + 0.12 * hu, 1.0 + 0.02 * hu, 1.0 - 0.06 * hu + 0.18 * max(-hu, 0.0));
+    c = mix(c, vec3f(0.84, 0.88, 0.94), smoothstep(0.24, 0.68, n0.y + 0.15 * (tone - 0.5)) * (1.0 - smoothstep(-3.0, 1.2, S.y)) * alive * 0.88);
   }
   else if (kind == 2) {
-    // scrub: its leafy tips green where the land is and dry where it is not, each bush its own; its stems woody low down
-    c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), clamp(P.a * 0.6 + hu * 0.3, 0.0, 1.0)) * foot;
+    // scrub: muted dusty sage-olive & warm woody stems
+    c = mix(mix(vec3f(0.24, 0.19, 0.11), vec3f(0.36, 0.30, 0.17), tone), vec3f(0.11, 0.18, 0.058), clamp(P.a * 0.6 + hu * 0.3, 0.0, 1.0)) * foot;
     c *= vec3f(1.0 + 0.08 * hu, 1.0, 1.0 - 0.12 * hu) * (0.9 + 0.2 * fract(own * 3.71));
-    c = mix(vec3f(0.17, 0.12, 0.08) * (0.8 + 0.4 * tone), c, smoothstep(0.08, 0.42, a.x));
+    c = mix(vec3f(0.13, 0.095, 0.065) * (0.8 + 0.4 * tone), c, smoothstep(0.08, 0.42, a.x));
   }
   else {
-    // grass and reeds: green where the land is, dry where it is not, each tuft its own; the tips paler and drier (more
-    // where the land is dry), the foot dark; a reed's seed head brown
-    c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15 + hu * 0.3, 0.0, 1.0)) * (0.78 + 0.44 * th) * foot;
+    // grass and reeds: natural muted prairie sage-green & sunlit wheat-ochre
+    c = mix(vec3f(0.40, 0.33, 0.15), vec3f(0.095, 0.19, 0.052), clamp(P.a * 1.15 + hu * 0.3, 0.0, 1.0)) * (0.78 + 0.40 * th) * foot;
     c *= vec3f(1.0 + 0.10 * hu, 1.0 + 0.03 * hu, 1.0 - 0.14 * hu);
-    c = mix(c, vec3f(0.66, 0.57, 0.33) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
-    if (n0.y > 0.99) { c = mix(vec3f(0.20, 0.12, 0.06), vec3f(0.34, 0.22, 0.12), th) * (0.85 + 0.3 * own); }
+    c = mix(c, vec3f(0.46, 0.39, 0.22) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
+    if (n0.y > 0.99) { c = mix(vec3f(0.18, 0.11, 0.055), vec3f(0.28, 0.18, 0.095), th) * (0.85 + 0.3 * own); }
   }
   // (char, and the rain's darkening of small plants; the trees have had theirs in treeAlbedo)
   if (!(part <= 1 || straight)) {
@@ -1100,13 +1174,13 @@ fn artPlant(c : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f
   let aLin = ta.rgb * ta.rgb;
   let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
   let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
-  let pTint = c * clamp(aLum * 4.0, 0.35, 1.85);
-  let pMatch = aLin * (cLum * 4.0);
-  var out = mix(c, mix(pTint, pMatch, 0.45), albW);
+  let pTint = c * clamp(aLum * 2.8, 0.42, 1.38);
+  let pMatch = aLin * clamp((cLum / aLum) * 0.78 + 0.25, 0.35, 1.50);
+  var out = mix(c, mix(pTint, pMatch, 0.42), albW);
   let nx = (tn.r * 2.0 - 1.0); let nz = (tn.g * 2.0 - 1.0);
-  let sunKick = clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.8, 0.8) * nrmW;
-  let ao = mix(0.50, 1.08, tn.b);
-  out *= clamp((1.0 + sunKick) * ao, 0.35, 1.65);
+  let sunKick = clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.75, 0.75) * nrmW;
+  let ao = mix(0.46, 1.04, tn.b);
+  out *= clamp((1.0 + sunKick) * ao, 0.32, 1.45);
   return out;
 }
 fn leafC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
@@ -1341,65 +1415,75 @@ fn procFolCard(uv : vec2f, layer : i32) -> FolSample {
     tone = select(0.92 + 0.14 * sin(fv * 6.2832), 1.30, rib > 0.5);
     ao = 0.85 + 0.18 * ax; sss = select(0.85, 0.25, rib > 0.5);
   } else if (layer == 1) {
-    // Alpine pine / spruce evergreen needle bough: dark woody shoot + dense radiating needle fans with sky gaps!
-    let stem = smoothstep(0.045 * (1.0 - 0.72 * py), 0.018 * (1.0 - 0.72 * py), ax) * step(py, 0.92);
-    let s1 = abs((px - 0.02) * 0.76 - (py - 0.28) * 0.65);
-    let s2 = abs((px + 0.02) * 0.76 + (py - 0.42) * 0.65);
-    let bough = max(stem, max(smoothstep(0.032, 0.012, s1) * step(0.25, py) * step(py, 0.78) * step(0.0, px),
-                              smoothstep(0.032, 0.012, s2) * step(0.38, py) * step(py, 0.88) * step(px, 0.0)));
-    let fanEnv = sin(clamp(py, 0.02, 0.98) * 3.14159) * (0.96 - 0.18 * py);
-    let nd1 = 0.5 + 0.5 * sin((py * 48.0 - ax * 18.0) * 3.14159);
-    let nd2 = 0.5 + 0.5 * sin((py * 31.0 - ax * 26.0 + 1.7) * 3.14159);
-    let nEdge = fanEnv * (0.68 + 0.34 * max(nd1, nd2));
-    let needles = smoothstep(nEdge + 0.06, nEdge - 0.06, ax) * smoothstep(0.18, 0.48, max(nd1, nd2) + 0.48 * (1.0 - ax / max(fanEnv, 0.1)));
+    // Alpine Norway Spruce drooping bough spray: central dark woody bough + 4 feathered lateral needle sub-twigs!
+    let stem = smoothstep(0.048 * (1.0 - 0.68 * py), 0.018 * (1.0 - 0.68 * py), ax) * step(py, 0.93);
+    let d1 = abs((ax - 0.03) * 0.72 - (py - 0.18) * 0.69);
+    let d2 = abs((ax - 0.03) * 0.66 - (py - 0.44) * 0.75);
+    let bough = max(stem, max(smoothstep(0.028, 0.010, d1) * step(0.16, py) * step(py, 0.74),
+                              smoothstep(0.025, 0.009, d2) * step(0.42, py) * step(py, 0.88)));
+    // Full lush feathery evergreen bough silhouette with deep fine needle fringe & realistic sky gaps
+    let env = smoothstep(0.02, 0.18, py) * smoothstep(1.0, 0.86, py) * (0.98 - 0.24 * py * py);
+    let n1 = 0.5 + 0.5 * sin((py * 54.0 - ax * 22.0) * 3.14159);
+    let n2 = 0.5 + 0.5 * sin((py * 35.0 - ax * 30.0 + 1.4) * 3.14159);
+    let n3 = ln2(vec2f(px * 9.0, py * 11.0));
+    let lobeW = env * (0.76 + 0.26 * n3 + 0.14 * max(n1, n2));
+    let subFork1 = smoothstep(0.22 + 0.06 * n1, 0.12, d1) * step(0.14, py) * step(py, 0.82);
+    let subFork2 = smoothstep(0.19 + 0.05 * n2, 0.10, d2) * step(0.38, py) * step(py, 0.92);
+    let coreNeedle = smoothstep(lobeW + 0.06, lobeW - 0.06, ax) * smoothstep(0.24, 0.56, max(n1, n2) * 0.6 + n3 * 0.4 + 0.44 * (1.0 - ax / max(lobeW, 0.12)));
+    let needles = max(coreNeedle, max(subFork1, subFork2) * smoothstep(0.18, 0.48, max(n1, n2) + 0.30));
     alpha = max(bough, needles);
-    twig = bough * (1.0 - needles * 0.45);
-    nx = (nd1 - 0.5) * 0.95; nz = (nd2 - 0.5) * 0.75;
-    tone = 0.72 + 0.46 * max(nd1, nd2);
-    ao = mix(0.58, 1.08, clamp(ax / max(fanEnv, 0.12) * 0.65 + py * 0.35, 0.0, 1.0)); sss = 0.45 * (1.0 - twig);
+    twig = bough * (1.0 - needles * 0.35);
+    nx = (n1 - 0.5) * 0.95; nz = (n2 - 0.5) * 0.85;
+    tone = 0.72 + 0.42 * (0.55 * max(n1, n2) + 0.45 * n3);
+    ao = mix(0.56, 1.08, clamp(ax / max(env, 0.14) * 0.55 + py * 0.45, 0.0, 1.0)); sss = 0.38 * (1.0 - twig);
   } else if (layer == 4) {
-    // Savanna umbrella-thorn acacia / scrub: fine forked woody twigs + feathery bipinnate airy leaf sprays!
+    // Savanna umbrella-thorn acacia / scrub: fine forked woody twigs + feathery bipinnate horizontal canopy spray!
     let t0 = smoothstep(0.028 * (1.0 - 0.6 * py), 0.010, ax) * step(py, 0.78);
     let tL = smoothstep(0.022, 0.008, abs((px + 0.04) * 0.78 + (py - 0.24) * 0.62)) * step(0.22, py) * step(py, 0.82) * step(px, 0.02);
     let tR = smoothstep(0.022, 0.008, abs((px - 0.04) * 0.78 - (py - 0.30) * 0.62)) * step(0.28, py) * step(py, 0.86) * step(-0.02, px);
     twig = max(t0, max(tL, tR));
-    let env = smoothstep(0.08, 0.32, py) * smoothstep(1.0, 0.76, py) * smoothstep(0.98, 0.42, ax);
+    let env = smoothstep(0.06, 0.26, py) * smoothstep(1.0, 0.78, py) * smoothstep(0.99, 0.44, ax);
     let cl1 = ln2(vec2f(px * 6.5, py * 7.5)); let cl2 = ln2(vec2f(px * 19.0 + 4.1, py * 21.0 - 2.3));
-    let pin = smoothstep(0.46, 0.60, cl1 * 0.55 + cl2 * 0.45 + env * 0.36 - 0.18);
-    alpha = max(twig, pin * smoothstep(0.04, 0.22, env));
+    let pin = smoothstep(0.40, 0.56, cl1 * 0.55 + cl2 * 0.45 + env * 0.42 - 0.14);
+    alpha = max(twig, pin * smoothstep(0.04, 0.20, env));
     nx = (cl2 - 0.5) * 1.1; nz = (cl1 - 0.5) * 0.9;
-    tone = 0.78 + 0.44 * cl2; ao = 0.68 + 0.38 * cl1; sss = 0.70 * (1.0 - twig);
+    tone = 0.76 + 0.40 * cl2; ao = 0.64 + 0.38 * cl1; sss = 0.55 * (1.0 - twig);
   } else {
-    // Broadleaf / Kapok (layer 0): sculpted woody twig + 11 layered pointed veined oval leaves with crisp sky gaps!
-    let stem = smoothstep(0.032 * (1.0 - 0.7 * py), 0.012, ax) * step(py, 0.85);
+    // Broadleaf / Kapok (layer 0): forked dark woody bough + 18 lush overlapping veined leaves filling a rich organic bough spray!
+    let stem = smoothstep(0.032 * (1.0 - 0.68 * py), 0.012, ax) * step(py, 0.84);
+    let fL = smoothstep(0.022, 0.008, abs((px + 0.03) * 0.74 + (py - 0.26) * 0.67)) * step(0.24, py) * step(py, 0.72) * step(px, 0.0);
+    let fR = smoothstep(0.022, 0.008, abs((px - 0.03) * 0.74 - (py - 0.30) * 0.67)) * step(0.28, py) * step(py, 0.76) * step(0.0, px);
+    let wood = max(stem, max(fL, fR));
     var lA = 0.0; var lV = 0.5; var lS = 0.0; var lT = 1.0; var lDepth = 0.6;
-    var LP = array<vec4f, 11>(
-      vec4f( 0.00, 0.66,  0.04, 0.99), vec4f(-0.06, 0.56, -0.58, 0.81), vec4f( 0.06, 0.58,  0.56, 0.82),
-      vec4f(-0.04, 0.36, -0.78, 0.62), vec4f( 0.04, 0.38,  0.76, 0.64), vec4f(-0.02, 0.18, -0.84, 0.52),
-      vec4f( 0.02, 0.20,  0.84, 0.52), vec4f(-0.26, 0.48, -0.35, 0.93), vec4f( 0.26, 0.50,  0.35, 0.93),
-      vec4f(-0.22, 0.26, -0.52, 0.85), vec4f( 0.22, 0.28,  0.52, 0.85)
+    var LP = array<vec4f, 18>(
+      vec4f( 0.00, 0.66,  0.03, 0.99), vec4f(-0.08, 0.58, -0.52, 0.85), vec4f( 0.08, 0.60,  0.50, 0.86),
+      vec4f(-0.05, 0.42, -0.78, 0.62), vec4f( 0.05, 0.44,  0.76, 0.64), vec4f(-0.04, 0.24, -0.86, 0.50),
+      vec4f( 0.04, 0.26,  0.86, 0.50), vec4f(-0.34, 0.52, -0.42, 0.90), vec4f( 0.34, 0.54,  0.42, 0.90),
+      vec4f(-0.36, 0.32, -0.72, 0.69), vec4f( 0.36, 0.34,  0.72, 0.69), vec4f(-0.24, 0.16, -0.82, 0.56),
+      vec4f( 0.24, 0.18,  0.82, 0.56), vec4f(-0.48, 0.42, -0.66, 0.75), vec4f( 0.48, 0.44,  0.66, 0.75),
+      vec4f(-0.18, 0.64, -0.32, 0.94), vec4f( 0.18, 0.65,  0.32, 0.94), vec4f( 0.00, 0.36,  0.05, 0.99)
     );
-    for (var i = 0; i < 11; i++) {
+    for (var i = 0; i < 18; i++) {
       let d4 = LP[i];
-      let len = select(0.36, 0.42, i < 5); let wid = select(0.18, 0.21, i < 5);
+      let len = select(0.36, 0.44, i < 7); let wid = select(0.18, 0.22, i < 7);
       let hit = leafOval(p, d4.xy, normalize(d4.zw), len, wid);
       if (hit.x > lA) {
         lA = hit.x; lS = hit.y; lV = hit.z;
-        let fi = f32(i) / 11.0;
-        lT = 0.80 + 0.38 * fract(fi * 3.7 + 0.2);
-        lDepth = 0.62 + 0.42 * (1.0 - fi * 0.7);
+        let fi = f32(i) / 18.0;
+        lT = 0.76 + 0.36 * fract(fi * 4.3 + 0.2);
+        lDepth = 0.56 + 0.46 * (1.0 - fi * 0.65);
       }
     }
-    alpha = max(stem, lA);
-    twig = stem * (1.0 - lA * 0.85);
+    alpha = max(wood, lA);
+    twig = wood * (1.0 - lA * 0.85);
     nx = lS * 0.78 + (lV - 0.5) * 0.35; nz = (lV - 0.5) * 0.55;
-    tone = lT; ao = lDepth; sss = 0.80 * (1.0 - twig);
+    tone = lT; ao = lDepth; sss = 0.72 * (1.0 - twig);
   }
-  let baseTint = mix(vec3f(tone), vec3f(0.32, 0.22, 0.14), twig);
+  let baseTint = mix(vec3f(tone), vec3f(0.22, 0.15, 0.095), twig);
   return FolSample(baseTint, alpha, nx, nz, ao, sss, twig);
 }
 
-// Per-pixel Unreal Engine 5 Two-Sided Foliage PBR + Alpha-Cutout + Marigold Normal Mapping + Golden Subsurface Glow!
+// Per-pixel Unreal Engine 5 Two-Sided Foliage PBR + Alpha-Cutout + Marigold Normal Mapping + Natural Subsurface Glow!
 fn shadePlant(v : VOut) -> vec4f {
   // Always compute screen-space derivatives in 100% uniform control flow BEFORE any branch or discard!
   let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
@@ -1410,44 +1494,28 @@ fn shadePlant(v : VOut) -> vec4f {
   let cardUV = vec2f(v.leaf.x, 1.0 - v.leaf.y);
   let layer = clamp(i32(v.leaf.z + 0.5), 0, 5);
   let distW = v.airA.w;
-  let cut = mix(0.50, 0.34, smoothstep(55.0, 200.0, distW));
+  let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
   let dim = textureDimensions(tFolAlb).x;
 
-  var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.72;
+  var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.62;
   if (dim >= 32u) {
-    // Precision per-species UV framing from our visual audit of foliage_v1.bin so every frond/leaf card maps a single centered specimen!
-    var sUV = cardUV;
-    var envMask = 1.0;
-    if (layer == 2) {
-      // Palm frond: frame the top-center straight vertical frond of Layer 2 + crisp single-frond tapered leaflet envelope!
-      let py = 1.0 - cardUV.y; let ax = abs(cardUV.x * 2.0 - 1.0);
-      let env = smoothstep(0.0, 0.10, py) * (1.0 - 0.78 * pow(py, 1.65));
-      envMask = smoothstep(env + 0.05, env - 0.04, ax);
-      sUV = vec2f(0.37 + cardUV.x * 0.30 + (1.0 - cardUV.y) * 0.04, 0.01 + cardUV.y * 0.44);
-    } else if (layer == 3) {
-      // Tree fern: isolate the primary centered lacy fern frond (0.06..0.64 across) with clean margin!
-      sUV = vec2f(0.06 + cardUV.x * 0.58, 0.02 + cardUV.y * 0.96);
-    } else if (layer == 5) {
-      // Banana leaf: isolate the single straight glossy wind-torn paddle blade (0.65..0.99 across)!
-      sUV = vec2f(0.65 + cardUV.x * 0.34, 0.01 + cardUV.y * 0.87);
-    }
+    // foliage_v2.bin: clean centered isolated horizontal boughs & single fronds (full 0..1 UV, zero crop hacks!)
     let pxUV = max(length(dX.xy), length(dY.xy));
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
-    let ta = textureSampleLevel(tFolAlb, sFol, sUV, layer, lod);
-    if (ta.a * envMask < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
-    let tn = textureSampleLevel(tFolNrm, sFol, sUV, layer, lod);
+    let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
+    if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
     let aLin = ta.rgb * ta.rgb;
     let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
-    // Preserve dark woody twigs inside photographic branch cards while harmonizing green leaves with biome/snow/scorch!
-    let isLeaf = smoothstep(0.015, 0.13, ta.g - max(ta.r, ta.b) * 0.80);
-    let pMatch = aLin * clamp((cLum / aLum) * 0.75 + 0.45, 0.40, 2.10);
-    let leafAlb = mix(v.color * clamp(aLum * 4.2, 0.38, 1.85), pMatch, 0.65);
-    alb = mix(aLin * 1.15, leafAlb, isLeaf);
-    let snowish = smoothstep(0.55, 0.82, min(v.color.r, min(v.color.g, v.color.b)));
-    alb = mix(alb, v.color, snowish * 0.82);
+    let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
+    let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+    let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
+    alb = mix(aLin * 0.90, leafAlb, isLeaf);
+    let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
+    alb = mix(alb, v.color, snowish * 0.86);
     nx = tn.r * 2.0 - 1.0; nz = tn.g * 2.0 - 1.0;
-    microAO = mix(0.46, 1.08, tn.b);
+    microAO = mix(0.44, 1.06, tn.b);
     sssMask = tn.a * isLeaf;
   } else {
     let pf = procFolCard(cardUV, layer);
@@ -1461,20 +1529,29 @@ fn shadePlant(v : VOut) -> vec4f {
   let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(wn0.y) > 0.92);
   let tg = normalize(cross(refUp, wn0)); let bt = cross(wn0, tg);
   let nrmFade = 1.0 - smoothstep(45.0, 150.0, distW);
-  let N = normalize(wn0 + (tg * nx + bt * nz) * 0.68 * nrmFade);
+  let N = normalize(wn0 + (tg * nx + bt * nz) * 0.62 * nrmFade);
+
+  // Per-pixel crisp snow dusting on upward-facing pine needle ridges (leaves underside needles rich dark spruce green!)
+  if (layer == 1) {
+    let snowAmt = smoothstep(0.35, 0.78, min(v.color.r, min(v.color.g, v.color.b)));
+    if (snowAmt > 0.02) {
+      let ridgeSnow = smoothstep(0.14, 0.62, N.y + 0.15 * (microAO - 0.75)) * snowAmt;
+      alb = mix(vec3f(0.025, 0.062, 0.036) * (0.75 + 0.45 * microAO), vec3f(0.84, 0.88, 0.94), ridgeSnow);
+    }
+  }
 
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   let view = normalize(F.cam.xyz - v.wpos);
   let lit = v.wnrm.w;
   let formAO = v.airM.w;
-  let nl = clamp(dot(N, sunDir) * 0.68 + 0.34, 0.06, 1.0);
-  // Unreal Engine Two-Sided Foliage backlit golden-emerald subsurface scattering + waxy cuticle highlight
-  let back = pow(clamp(dot(-view, sunDir), 0.0, 1.0), 2.6) * 1.15 + max(dot(-N, sunDir), 0.0) * 0.32;
-  let sss = vec3f(1.22, 1.38, 0.48) * (back * sssMask * lit);
+  let nl = clamp(dot(N, sunDir) * 0.74 + 0.28, 0.04, 1.0);
+  // Subtle physically-grounded sunlit backlit translucency ONLY when viewing toward the sun (NO neon yellow wash!)
+  let back = pow(clamp(dot(-view, sunDir), 0.0, 1.0), 3.4) * 0.68 + max(dot(-N, sunDir), 0.0) * 0.14;
+  let sss = vec3f(0.82, 0.98, 0.36) * (back * sssMask * lit);
   let H = normalize(sunDir + view);
-  let spec = pow(max(dot(N, H), 0.0), 26.0) * 0.24 * lit * (0.30 + 0.70 * sssMask) * nrmFade;
-  let skyL = mix(F.pal[5].rgb * 0.24 + F.skyHorizon.rgb * 0.16, F.skyTop.rgb * 0.96 + F.skyHorizon.rgb * 0.26, 0.5 + 0.5 * N.y);
-  let bounce = sunC * vec3f(0.80, 0.48, 0.24) * 0.10 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
+  let spec = pow(max(dot(N, H), 0.0), 30.0) * 0.14 * lit * (0.25 + 0.75 * sssMask) * nrmFade;
+  let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
+  let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
   let fireG = max(v.leaf.w - 100.0, 0.0);
   col += vec3f(3.2, 1.0, 0.18) * fireG;
@@ -1579,7 +1656,7 @@ const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${T
   let g = Sh.x - Sh.y;
   let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
   let midPos = vec3f(mid.x, g, mid.y);
-  let dark = 0.52 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
+  let dark = 0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
   var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
@@ -1744,7 +1821,7 @@ struct FOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,     // whe
 // (a palm's and a thorn tree's crowns are drawn as theirs are: PALM_CARD, THORN_CARD)
 const FT = array<vec4f, 14>(
   vec4f(0.0, 0.0, 0.0, 0.0), vec4f(${CROWN[1].toFixed(2)}, 0.24, 0.0, 0.0),
-  vec4f(0.0, 1.2, 2.3, 9.1), vec4f(1.3, 0.14, 0.0, 0.0),
+  vec4f(0.0, 1.4, 2.55, 10.0), vec4f(1.5, 0.16, 0.0, 0.0),
   vec4f(0.0, 0.0, 0.0, 0.0), vec4f(4.7, 0.17, 0.0, 0.0),
   vec4f(0.3, 11.6, 5.6, 2.7), vec4f(8.6, 0.30, 0.0, 0.0),
   vec4f(0.3, 27.0, 9.6, 2.1), vec4f(24.3, 0.45, 0.0, 0.0),

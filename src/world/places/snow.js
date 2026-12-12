@@ -31,17 +31,17 @@ export const meta = {
   airTemp: 5, snowLine: 70,   // +5 degrees at height nought, freezing from 70 m up
   look: 'snow', lakeLevel: 121,
   // a cold bright afternoon: the sun in the west-south-west, the valley floor in light, long blue shadows
-  sky: { sunDir: [-0.70, 0.50, 0.42], sunColor: [1.0, 0.90, 0.78, 2.3], skyTop: [0.10, 0.27, 0.62], skyMid: [0.50, 0.68, 0.88], skyHorizon: [0.92, 0.80, 0.74],
-    fog: [0.80, 0.86, 0.94, 0.00022], hazeHeight: 320, hazeFloor: 30, farHaze: 16500, exposure: 0.42, leaf: [0.10, 0.17, 0.10, 0.15], dust: [0.94, 0.96, 1.0] },
+  sky: { sunDir: [-0.70, 0.50, 0.42], sunColor: [1.0, 0.92, 0.82, 2.15], skyTop: [0.08, 0.22, 0.55], skyMid: [0.46, 0.64, 0.84], skyHorizon: [0.88, 0.79, 0.74],
+    fog: [0.76, 0.82, 0.90, 0.00022], hazeHeight: 320, hazeFloor: 30, farHaze: 16500, exposure: 0.39, leaf: [0.06, 0.11, 0.06, 0.15], dust: [0.90, 0.93, 0.98] },
   weather: { cloudiness: 0.50, humidity: 0.80, gust: 0.35, shed: 0 },
-  // the colours of the bare land here (see the palette in the frame's numbers): granite, scree, cold turf
-  palette: { rockDark: [0.20, 0.21, 0.23], rockLight: [0.42, 0.43, 0.45], rockPale: [0.58, 0.58, 0.58], banding: 0.08,
-    earthDark: [0.17, 0.15, 0.12], earthLight: [0.30, 0.27, 0.22], sandDark: [0.42, 0.38, 0.32], sandLight: [0.58, 0.54, 0.46],
-    gravelDark: [0.26, 0.26, 0.27], gravelLight: [0.44, 0.44, 0.45], turfDry: [0.36, 0.33, 0.18], turfGreen: [0.14, 0.22, 0.09] },
+  // the colours of the bare land here (see the palette in the frame's numbers): deep alpine granite, scree, cold moss/turf
+  palette: { rockDark: [0.14, 0.15, 0.17], rockLight: [0.33, 0.34, 0.36], rockPale: [0.48, 0.49, 0.50], banding: 0.08,
+    earthDark: [0.13, 0.11, 0.09], earthLight: [0.24, 0.21, 0.17], sandDark: [0.34, 0.31, 0.26], sandLight: [0.48, 0.44, 0.38],
+    gravelDark: [0.21, 0.21, 0.22], gravelLight: [0.36, 0.36, 0.37], turfDry: [0.25, 0.22, 0.12], turfGreen: [0.068, 0.112, 0.055] },
   // none grow here by themselves; these are what the bloom power brings up: alpine flowers (gentian blue, white,
   // alpenrose pink), and short mountain grass
-  flowers: { colors: [[0.16, 0.30, 0.92], [0.97, 0.97, 0.95], [0.92, 0.36, 0.56]], centre: [0.90, 0.74, 0.20], stem: [0.16, 0.30, 0.12], cup: 0.45, head: 0.08, height: 0.28 },
-  grass: { green: [0.14, 0.28, 0.08], dry: [0.46, 0.44, 0.22] },
+  flowers: { colors: [[0.16, 0.28, 0.78], [0.90, 0.91, 0.90], [0.78, 0.30, 0.48]], centre: [0.80, 0.64, 0.18], stem: [0.09, 0.17, 0.07], cup: 0.45, head: 0.08, height: 0.28 },
+  grass: { green: [0.072, 0.132, 0.056], dry: [0.31, 0.28, 0.14] },
 };
 
 const FINE = 12, COARSE = 42;      // the world's lattice (m): for a window of the game; for the whole at a coarse grain

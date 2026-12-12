@@ -19,16 +19,16 @@ export const meta = {
   look: 'prairie',
   // a hot, wet late morning: the sun high, the light white-gold, a pale blue sky going milky at the horizon, a green
   // haze over the far ridges
-  sky: { sunDir: [-0.42, 0.64, 0.30], sunColor: [1.0, 0.90, 0.74, 2.5], skyTop: [0.10, 0.28, 0.60], skyMid: [0.48, 0.64, 0.82], skyHorizon: [0.84, 0.88, 0.84],
-    fog: [0.66, 0.76, 0.72, 0.00028], hazeHeight: 300, hazeFloor: 30, farHaze: 9000, exposure: 0.45, leaf: [0.16, 0.32, 0.06, 0.3], dust: [0.42, 0.36, 0.26] },     // leaf: what a storm tears loose here is green leaves
+  sky: { sunDir: [-0.42, 0.64, 0.30], sunColor: [1.0, 0.92, 0.78, 2.30], skyTop: [0.08, 0.24, 0.54], skyMid: [0.44, 0.60, 0.78], skyHorizon: [0.80, 0.85, 0.82],
+    fog: [0.60, 0.70, 0.67, 0.00028], hazeHeight: 300, hazeFloor: 30, farHaze: 9000, exposure: 0.41, leaf: [0.09, 0.18, 0.045, 0.3], dust: [0.34, 0.28, 0.20] },     // leaf: what a storm tears loose here is green leaves
   weather: { cloudiness: 0.6, humidity: 0.88, gust: 0.4, shed: 0 },
-  // red earth (laterite), dark wet rock with moss on it, river sand
-  palette: { rockDark: [0.18, 0.19, 0.16], rockLight: [0.34, 0.35, 0.30], rockPale: [0.48, 0.48, 0.42], banding: 0.25,
-    earthDark: [0.17, 0.10, 0.06], earthLight: [0.32, 0.19, 0.10], sandDark: [0.40, 0.27, 0.17], sandLight: [0.55, 0.39, 0.25],
-    gravelDark: [0.26, 0.24, 0.20], gravelLight: [0.40, 0.38, 0.32], turfDry: [0.30, 0.34, 0.10], turfGreen: [0.06, 0.22, 0.04] },
-  // the small flowers: hibiscus red, orchid purple, a bright orange
-  flowers: { colors: [[0.88, 0.16, 0.28], [0.62, 0.24, 0.74], [0.96, 0.56, 0.10]], centre: [0.90, 0.80, 0.30], stem: [0.10, 0.30, 0.08], cup: 0.3, head: 0.08, height: 0.5 },
-  grass: { green: [0.07, 0.26, 0.04], dry: [0.32, 0.36, 0.12] },
+  // rich damp rainforest red-umber soil, dark mossy basalt rock, deep forest humus floor (no neon lime!)
+  palette: { rockDark: [0.13, 0.14, 0.12], rockLight: [0.25, 0.26, 0.22], rockPale: [0.38, 0.38, 0.33], banding: 0.25,
+    earthDark: [0.11, 0.068, 0.040], earthLight: [0.22, 0.135, 0.074], sandDark: [0.30, 0.20, 0.12], sandLight: [0.44, 0.31, 0.19],
+    gravelDark: [0.20, 0.18, 0.15], gravelLight: [0.32, 0.30, 0.25], turfDry: [0.125, 0.145, 0.058], turfGreen: [0.042, 0.112, 0.036] },
+  // the small flowers: hibiscus red, orchid purple, a warm tropical orange
+  flowers: { colors: [[0.76, 0.14, 0.24], [0.54, 0.20, 0.64], [0.84, 0.46, 0.09]], centre: [0.80, 0.70, 0.25], stem: [0.07, 0.17, 0.05], cup: 0.3, head: 0.08, height: 0.5 },
+  grass: { green: [0.050, 0.130, 0.040], dry: [0.165, 0.185, 0.075] },
 };
 
 export function generate(v, seed = 7, progress, info) {
