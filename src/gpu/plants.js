@@ -2631,7 +2631,7 @@ function plantsCut(t) {
   @location(6) cutp : vec3f, @location(7) @interpolate(flat) cut : vec4f, @location(8) @interpolate(flat) cut2 : vec4f,
   @location(9) @interpolate(flat) ring : vec4f, @location(10) face : f32, @location(11) @interpolate(flat) cutN : vec3f }`);
   t = mustP(t, `@location(3) inst : vec4f) -> VOut {`, `@location(3) inst : vec4f, @location(4) cutA : vec4f, @location(5) fallA : vec4f, @location(6) cutB : vec4f, @location(7) moreA : vec4f) -> VOut {`);
-  t = mustP(t, `    alive = clamp(X.y * 3.5, 0.0, 1.0);`, `    alive = moreA.x;`);
+  t = mustP(t, `    alive = clamp(max(X.y * 3.5, smoothstep(0.010, 0.034, X.y) * (1.0 - smoothstep(0.05, 0.45, X.x))), 0.0, 1.0);`, `    alive = moreA.x;`);
   t = mustP(t, `const HAND_FAR = ${FAR_ON};`, `const HAND_FAR = false;`);
   t = mustP(t, `  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);\n`, `  p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);\n  let cutp = p;\n`);
   t = mustP(t, `  let wf = (1.0 - exp(-sp * gust * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter * gust);`, `  let wf = 0.0;`);
