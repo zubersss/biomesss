@@ -1607,14 +1607,14 @@ var meta3 = {
   look: "desert",
   devils: true,
   // late afternoon: a low sun in the west-north-west, so the slip faces stand in shade
-  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.76, 0.5, 2.5], skyTop: [0.09, 0.26, 0.66], skyMid: [0.56, 0.7, 0.82], skyHorizon: [1, 0.66, 0.36], fog: [0.95, 0.68, 0.44, 15e-5], hazeHeight: 420, hazeFloor: 18, farHaze: 13e3, exposure: 0.44, leaf: [0.16, 0.24, 0.06, 0.22] },
+  sky: { sunDir: [-0.8, 0.36, -0.3], sunColor: [1, 0.8, 0.56, 2.3], skyTop: [0.08, 0.24, 0.6], skyMid: [0.52, 0.66, 0.78], skyHorizon: [0.94, 0.64, 0.38], fog: [0.88, 0.64, 0.42, 15e-5], hazeHeight: 420, hazeFloor: 18, farHaze: 13e3, exposure: 0.41, leaf: [0.11, 0.16, 0.05, 0.22] },
   // leaf: torn palm fronds are green, a few straw
   weather: { cloudiness: 0.16, humidity: 0.3, gust: 0.3, shed: 0 },
   // shed: how readily crowns drop leaves in a calm (palms do not)
   // none grow here by themselves; these are what the bloom power brings up: a desert after rain (poppy orange,
   // sand verbena purple, desert marigold yellow), and bunch grass, dry and pale
-  flowers: { colors: [[1, 0.52, 0.08], [0.62, 0.3, 0.78], [1, 0.86, 0.16]], centre: [0.42, 0.26, 0.06], stem: [0.3, 0.36, 0.16], cup: 0.35, head: 0.1, height: 0.4 },
-  grass: { green: [0.3, 0.34, 0.12], dry: [0.7, 0.6, 0.34] },
+  flowers: { colors: [[0.86, 0.44, 0.08], [0.54, 0.25, 0.68], [0.88, 0.72, 0.14]], centre: [0.34, 0.21, 0.05], stem: [0.18, 0.23, 0.1], cup: 0.35, head: 0.1, height: 0.4 },
+  grass: { green: [0.17, 0.2, 0.085], dry: [0.48, 0.4, 0.22] },
   poolLevel: POOL
 };
 var SM3 = (a, b, x) => {
@@ -2893,38 +2893,38 @@ var meta4 = {
   // a cold bright afternoon: the sun in the west-south-west, the valley floor in light, long blue shadows
   sky: {
     sunDir: [-0.7, 0.5, 0.42],
-    sunColor: [1, 0.9, 0.78, 2.3],
-    skyTop: [0.1, 0.27, 0.62],
-    skyMid: [0.5, 0.68, 0.88],
-    skyHorizon: [0.92, 0.8, 0.74],
-    fog: [0.8, 0.86, 0.94, 22e-5],
+    sunColor: [1, 0.92, 0.82, 2.15],
+    skyTop: [0.08, 0.22, 0.55],
+    skyMid: [0.46, 0.64, 0.84],
+    skyHorizon: [0.88, 0.79, 0.74],
+    fog: [0.76, 0.82, 0.9, 22e-5],
     hazeHeight: 320,
     hazeFloor: 30,
     farHaze: 16500,
-    exposure: 0.42,
-    leaf: [0.1, 0.17, 0.1, 0.15],
-    dust: [0.94, 0.96, 1]
+    exposure: 0.39,
+    leaf: [0.06, 0.11, 0.06, 0.15],
+    dust: [0.9, 0.93, 0.98]
   },
   weather: { cloudiness: 0.5, humidity: 0.8, gust: 0.35, shed: 0 },
-  // the colours of the bare land here (see the palette in the frame's numbers): granite, scree, cold turf
+  // the colours of the bare land here (see the palette in the frame's numbers): deep alpine granite, scree, cold moss/turf
   palette: {
-    rockDark: [0.2, 0.21, 0.23],
-    rockLight: [0.42, 0.43, 0.45],
-    rockPale: [0.58, 0.58, 0.58],
+    rockDark: [0.14, 0.15, 0.17],
+    rockLight: [0.33, 0.34, 0.36],
+    rockPale: [0.48, 0.49, 0.5],
     banding: 0.08,
-    earthDark: [0.17, 0.15, 0.12],
-    earthLight: [0.3, 0.27, 0.22],
-    sandDark: [0.42, 0.38, 0.32],
-    sandLight: [0.58, 0.54, 0.46],
-    gravelDark: [0.26, 0.26, 0.27],
-    gravelLight: [0.44, 0.44, 0.45],
-    turfDry: [0.36, 0.33, 0.18],
-    turfGreen: [0.14, 0.22, 0.09]
+    earthDark: [0.13, 0.11, 0.09],
+    earthLight: [0.24, 0.21, 0.17],
+    sandDark: [0.34, 0.31, 0.26],
+    sandLight: [0.48, 0.44, 0.38],
+    gravelDark: [0.21, 0.21, 0.22],
+    gravelLight: [0.36, 0.36, 0.37],
+    turfDry: [0.25, 0.22, 0.12],
+    turfGreen: [0.068, 0.112, 0.055]
   },
   // none grow here by themselves; these are what the bloom power brings up: alpine flowers (gentian blue, white,
   // alpenrose pink), and short mountain grass
-  flowers: { colors: [[0.16, 0.3, 0.92], [0.97, 0.97, 0.95], [0.92, 0.36, 0.56]], centre: [0.9, 0.74, 0.2], stem: [0.16, 0.3, 0.12], cup: 0.45, head: 0.08, height: 0.28 },
-  grass: { green: [0.14, 0.28, 0.08], dry: [0.46, 0.44, 0.22] }
+  flowers: { colors: [[0.16, 0.28, 0.78], [0.9, 0.91, 0.9], [0.78, 0.3, 0.48]], centre: [0.8, 0.64, 0.18], stem: [0.09, 0.17, 0.07], cup: 0.45, head: 0.08, height: 0.28 },
+  grass: { green: [0.072, 0.132, 0.056], dry: [0.31, 0.28, 0.14] }
 };
 var FINE = 12;
 var COARSE = 42;
@@ -4450,41 +4450,40 @@ var meta5 = {
   // and the waves in the grass are drawn by light and shade; a deep blue sky, warm haze along the horizon
   sky: {
     sunDir: [-0.78, 0.34, 0.12],
-    sunColor: [1, 0.8, 0.56, 2.6],
-    skyTop: [0.09, 0.27, 0.66],
-    skyMid: [0.46, 0.63, 0.86],
-    skyHorizon: [0.96, 0.84, 0.68],
-    fog: [0.86, 0.8, 0.7, 17e-5],
+    sunColor: [1, 0.85, 0.66, 2.35],
+    skyTop: [0.08, 0.24, 0.58],
+    skyMid: [0.44, 0.6, 0.82],
+    skyHorizon: [0.92, 0.82, 0.68],
+    fog: [0.8, 0.76, 0.68, 17e-5],
     hazeHeight: 260,
     hazeFloor: 20,
     farHaze: 14e3,
-    exposure: 0.45,
-    leaf: [0.55, 0.5, 0.22, 0.25],
-    dust: [0.74, 0.68, 0.52]
+    exposure: 0.42,
+    leaf: [0.42, 0.36, 0.18, 0.25],
+    dust: [0.66, 0.6, 0.46]
   },
   // leaf: what a storm tears loose here is dry grass
   weather: { cloudiness: 0.42, humidity: 0.55, gust: 0.6, shed: 0 },
   palette: {
-    rockDark: [0.33, 0.3, 0.26],
-    rockLight: [0.56, 0.52, 0.45],
-    rockPale: [0.7, 0.66, 0.58],
+    rockDark: [0.24, 0.22, 0.19],
+    rockLight: [0.44, 0.41, 0.35],
+    rockPale: [0.58, 0.54, 0.47],
     banding: 0.45,
     // (weathered limestone, warm grey)
-    earthDark: [0.2, 0.15, 0.1],
-    earthLight: [0.34, 0.26, 0.17],
-    sandDark: [0.55, 0.47, 0.33],
-    sandLight: [0.72, 0.64, 0.46],
-    gravelDark: [0.3, 0.28, 0.24],
-    gravelLight: [0.46, 0.43, 0.37],
-    turfDry: [0.56, 0.47, 0.2],
-    turfGreen: [0.15, 0.3, 0.07]
+    earthDark: [0.14, 0.1, 0.065],
+    earthLight: [0.26, 0.19, 0.12],
+    sandDark: [0.44, 0.37, 0.25],
+    sandLight: [0.6, 0.52, 0.37],
+    gravelDark: [0.24, 0.22, 0.19],
+    gravelLight: [0.38, 0.35, 0.3],
+    turfDry: [0.35, 0.29, 0.14],
+    turfGreen: [0.08, 0.148, 0.052]
   },
   // the small flowers: bluebonnet blue, paintbrush red, coreopsis yellow; open heads standing as high as the short grass round them
   // (small and not too bright: from a little way off a meadow is grass with a tint of colour over it, not confetti)
-  flowers: { colors: [[0.3, 0.38, 0.8], [0.86, 0.34, 0.16], [0.95, 0.78, 0.22]], centre: [0.3, 0.16, 0.05], stem: [0.17, 0.35, 0.1], cup: 0.25, head: 0.075, height: 0.55 },
-  // the tall grass: where it is green, and where it is dry (and its tips)
-  grass: { green: [0.1, 0.3, 0.05], dry: [0.52, 0.47, 0.24] }
-  // (a deep green in the swales, gold on the crests)
+  flowers: { colors: [[0.24, 0.32, 0.68], [0.72, 0.26, 0.14], [0.82, 0.65, 0.18]], centre: [0.24, 0.13, 0.04], stem: [0.1, 0.19, 0.06], cup: 0.25, head: 0.075, height: 0.55 },
+  // the tall grass: natural RDR2 sage-green in the swales, warm sunlit wheat-gold on the crests (no neon!)
+  grass: { green: [0.072, 0.148, 0.048], dry: [0.38, 0.32, 0.16] }
 };
 function grid(v, step, C2, fn) {
   const st = Math.max(step, v.cell);
@@ -4996,38 +4995,38 @@ var meta6 = {
   // haze over the far ridges
   sky: {
     sunDir: [-0.42, 0.64, 0.3],
-    sunColor: [1, 0.9, 0.74, 2.5],
-    skyTop: [0.1, 0.28, 0.6],
-    skyMid: [0.48, 0.64, 0.82],
-    skyHorizon: [0.84, 0.88, 0.84],
-    fog: [0.66, 0.76, 0.72, 28e-5],
+    sunColor: [1, 0.92, 0.78, 2.3],
+    skyTop: [0.08, 0.24, 0.54],
+    skyMid: [0.44, 0.6, 0.78],
+    skyHorizon: [0.8, 0.85, 0.82],
+    fog: [0.6, 0.7, 0.67, 28e-5],
     hazeHeight: 300,
     hazeFloor: 30,
     farHaze: 9e3,
-    exposure: 0.45,
-    leaf: [0.16, 0.32, 0.06, 0.3],
-    dust: [0.42, 0.36, 0.26]
+    exposure: 0.41,
+    leaf: [0.09, 0.18, 0.045, 0.3],
+    dust: [0.34, 0.28, 0.2]
   },
   // leaf: what a storm tears loose here is green leaves
   weather: { cloudiness: 0.6, humidity: 0.88, gust: 0.4, shed: 0 },
-  // red earth (laterite), dark wet rock with moss on it, river sand
+  // rich damp rainforest red-umber soil, dark mossy basalt rock, deep forest humus floor (no neon lime!)
   palette: {
-    rockDark: [0.18, 0.19, 0.16],
-    rockLight: [0.34, 0.35, 0.3],
-    rockPale: [0.48, 0.48, 0.42],
+    rockDark: [0.13, 0.14, 0.12],
+    rockLight: [0.25, 0.26, 0.22],
+    rockPale: [0.38, 0.38, 0.33],
     banding: 0.25,
-    earthDark: [0.17, 0.1, 0.06],
-    earthLight: [0.32, 0.19, 0.1],
-    sandDark: [0.4, 0.27, 0.17],
-    sandLight: [0.55, 0.39, 0.25],
-    gravelDark: [0.26, 0.24, 0.2],
-    gravelLight: [0.4, 0.38, 0.32],
-    turfDry: [0.3, 0.34, 0.1],
-    turfGreen: [0.06, 0.22, 0.04]
+    earthDark: [0.11, 0.068, 0.04],
+    earthLight: [0.22, 0.135, 0.074],
+    sandDark: [0.3, 0.2, 0.12],
+    sandLight: [0.44, 0.31, 0.19],
+    gravelDark: [0.2, 0.18, 0.15],
+    gravelLight: [0.32, 0.3, 0.25],
+    turfDry: [0.125, 0.145, 0.058],
+    turfGreen: [0.042, 0.112, 0.036]
   },
-  // the small flowers: hibiscus red, orchid purple, a bright orange
-  flowers: { colors: [[0.88, 0.16, 0.28], [0.62, 0.24, 0.74], [0.96, 0.56, 0.1]], centre: [0.9, 0.8, 0.3], stem: [0.1, 0.3, 0.08], cup: 0.3, head: 0.08, height: 0.5 },
-  grass: { green: [0.07, 0.26, 0.04], dry: [0.32, 0.36, 0.12] }
+  // the small flowers: hibiscus red, orchid purple, a warm tropical orange
+  flowers: { colors: [[0.76, 0.14, 0.24], [0.54, 0.2, 0.64], [0.84, 0.46, 0.09]], centre: [0.8, 0.7, 0.25], stem: [0.07, 0.17, 0.05], cup: 0.3, head: 0.08, height: 0.5 },
+  grass: { green: [0.05, 0.13, 0.04], dry: [0.165, 0.185, 0.075] }
 };
 function generate6(v, seed = 7, progress, info) {
   const n = v.n, cell = v.cell, N = n * n, coarse = !!(info && info.coarse);

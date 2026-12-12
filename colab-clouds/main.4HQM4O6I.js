@@ -1,5 +1,5 @@
 // <define:__WORKERS__>
-var define_WORKERS_default = { mapgen: "mapgen.worker.AOMSTQXK.js" };
+var define_WORKERS_default = { mapgen: "mapgen.worker.JXES7PZH.js" };
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -16897,12 +16897,12 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     // Measure baked spectral cool-shift (blue-to-red ratio in deep multi-scatter) to harmonize ambient sky tint
     coolK = clamp((la.b - la.r) / max(la.g, 0.04) * 2.8, 0.0, 1.0);
     // Blazing forward-scattered solar silver-lining & warm Mie corona on thin sunlit cloud rims
-    let rimGlow = 1.05 * pow(smoothstep(0.42, 0.98, (*r).cosT), 1.35) * fairK * (1.0 - smoothstep(0.45, 2.8, odS));
-    let pwLut = mix(1.0, 0.38 + 0.62 * ld.a, (*r).powderK * 0.78);
-    let sunSBase = min(ld.rgb, vec3f(2.6)) * 1.96 + max(ld.rgb - vec3f(2.6), vec3f(0.0)) * 1.12;
+    let rimGlow = 0.85 * pow(smoothstep(0.45, 0.98, (*r).cosT), 1.45) * fairK * (1.0 - smoothstep(0.45, 2.8, odS));
+    let pwLut = mix(1.0, 0.44 + 0.56 * ld.a, (*r).powderK * 0.72);
+    let sunSBase = min(ld.rgb, vec3f(2.6)) * 1.92 + max(ld.rgb - vec3f(2.6), vec3f(0.0)) * 1.08;
     sunS3 = sunSBase * (1.0 + rimGlow) * pw * pwLut * ${knob("sun", 1)};
-    let sideFill = vec3f(0.11, 0.17, 0.31) * max(side - up, 0.0) * fairK;
-    sunD3 = (la.rgb * 1.48 + sideFill) * pw;
+    let sideFill = vec3f(0.14, 0.20, 0.30) * max(side - up, 0.0) * fairK;
+    sunD3 = (la.rgb * 1.56 + sideFill) * pw;
   } else {
     up = exp(-${knob("up", 1.6)} * odK);
     let e4 = exp(-odS * 0.25); let e2 = e4 * e4;
@@ -16959,8 +16959,8 @@ fn shadeR(r : ptr<function, Ray>, p : vec3f, t : f32, ds : f32, sigC : f32, sigS
     let gk = 0.9 * R.look.w * (1.0 - smoothstep(gR, gR + 1500.0, distance(p.xz, R.look.xy))) * heavyK * (1.0 - up) * (1.0 - 0.6 * sunIn) * (1.0 - smoothstep(R.vol2.z + 300.0, R.vol2.z + 1300.0, p.y));
     kG = mix(vec3f(1.0), vec3f(0.70, 0.96, 0.88), gk);
   }
-  // (harmonize ambient sky light with rich painterly cobalt/cerulean deep multi-scattering in shaded fair-weather folds)
-  let ambCool = mix(vec3f(1.0), vec3f(0.68, 0.85, 1.25), select(0.0, coolK * 0.78 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
+  // Clean sky-scattered silver-blue shadow tint on fair clouds (eliminates dark sooty grey smudges!)
+  let ambCool = mix(vec3f(1.0), vec3f(0.84, 0.91, 1.12), select(0.0, coolK * 0.36 * (1.0 - heavyK), ${CLOUD_LUT} > 0.5));
   let Ldir = (sunL * sunS3 + mix(sunL, vec3f(lum3(sunL)), 0.5 + 0.5 * heavyK) * sunD3) * sunT * kM * kG;
   let Lamb = ambH * ambCool * kM * kG;
   var Lc = Ldir + Lamb;
@@ -17168,7 +17168,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   if (f >= 0.01) {
     let baseMask = smoothstep(14.0, 82.0, p.y - R.vol2.z);
     let er = carved(f, odK, 0.5, t, 0.0, baseMask).y;
-    if ((er > 0.02 || nearEye > 0.02) && t < 1100.0) {
+    if ((er > 0.02 || nearEye > 0.02) && t < 880.0 && (*r).T > 0.05) {
       let wp = p.xz + R.vol.xy;      // (in the drifting frame: tile 768 m divides VOL_SPAN=6144 and SPM=21504 cleanly)
       // Single cache-hot 32^3-mip tDetail read (128 KB \u2014 64x smaller than 128^3 tShape!), step-matched by noiseFoot
       // so the phone's 8 march steps never alias or speckle while keeping crisp near-field cumulus detail.
@@ -17514,7 +17514,7 @@ fn murkStretch(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, lo : f32, nearEnd
     }
 }
 fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
-  if (relW <= 1e-4) { return; }
+  if (relW <= 0.04) { return; }
   let tR = relT / relW;
   let pR = ro + rd * tR;
   let kF = boxFar(pR.xz);
@@ -17556,8 +17556,12 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     let qb = vec3f(wq.x, pR.y * 1.15, wq.y) / BS;
     let sb = textureSampleLevel(tShape, sRep, qb, lb);
     let b0 = sb.r;
-    let det = textureSampleLevel(tDetail, sRep, qb * 1.65, max(lb - 0.5, 1.0));
-    let aoBaked = det.b;
+    // Skip extra 3D detail fetch on far-sky clouds (kF > 0.5) to recover ~4-6 ms hovering on S23 Ultra!
+    var detR = b0; var aoBaked = b0;
+    if (kF < 0.5 && tR < 3400.0) {
+      let det = textureSampleLevel(tDetail, sRep, qb * 1.65, max(lb - 0.5, 1.0));
+      detR = det.r; aoBaked = det.b;
+    }
     var gbig : vec3f;
     if (${BAKED_GRAD} > 0.5) {
       let mipGain = exp2(0.26 * min(lb, 1.6));
@@ -17568,27 +17572,25 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
                     textureSampleLevel(tShape, sRep, qb + vec3f(0.0, eb * 1.15, 0.0) / BS, lb).r,
                     textureSampleLevel(tShape, sRep, qb + vec3f(0.0, 0.0, eb) / BS, lb).r) - vec3f(b0)) / eb;
     }
-    let AB = ${knob("relbig", 360)} * (1.0 - 0.28 * smoothstep(2800.0, 8200.0, tR));
+    let AB = ${knob("relbig", 300)} * (1.0 - 0.30 * smoothstep(2600.0, 7800.0, tR));
     let N = normalize(Nb - AB * (gbig - Nb * dot(gbig, Nb)));
     let ndl = dot(N, F.sunDir.xyz);
-    let litK = smoothstep(-0.34, 0.62, ndl);
-    // Secondary crisp cauliflower crest-vs-trough lift (zero extra texture reads!)
-    let crest = (det.r - 0.48) * (1.0 - 0.55 * smoothstep(2200.0, 7200.0, tR));
-    let sunFac = mix(${knob("relsh", 0.11)}, ${knob("rellit", 1.68)}, litK) * (1.0 + 0.26 * crest * (0.35 + 0.65 * litK));
-    let skyFac = 1.0 + ${knob("relsky", 0.42)} * N.y;
-    let aoW = smoothstep(-0.50, 0.18, N.y) * (1.0 - smoothstep(2800.0, 7200.0, tR) * ${knob("aofar", 0.4)});
-    let cav = smoothstep(0.10, 0.86, aoBaked * 0.74 + b0 * 0.16 + det.r * 0.10);
-    let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.34)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.8)}, hf)) * mix(${knob("cavlo", 0.38)}, 1.0, cav));
-    // Dramatic midday-to-golden-hour atmospheric color contrast (warm golden crowns vs deep cobalt-violet shadows)
+    let litK = smoothstep(-0.42, 0.68, ndl);
+    let crest = (detR - 0.48) * (1.0 - 0.55 * smoothstep(2000.0, 6800.0, tR));
+    // Clean sunlit ivory cumulus tops + realistic airy silver-blue shaded undersides (NO charcoal soot blotches!)
+    let sunFac = mix(${knob("relsh", 0.36)}, ${knob("rellit", 1.44)}, litK) * (1.0 + 0.18 * crest * (0.4 + 0.6 * litK));
+    let skyFac = 1.0 + ${knob("relsky", 0.3)} * N.y;
+    let aoW = smoothstep(-0.48, 0.18, N.y) * (1.0 - smoothstep(2600.0, 6800.0, tR) * ${knob("aofar", 0.45)});
+    let cav = smoothstep(0.14, 0.84, aoBaked * 0.70 + b0 * 0.20 + detR * 0.10);
+    let ao = 1.0 - aoW * (1.0 - mix(${knob("aolo", 0.64)}, 1.0, smoothstep(0.0, ${knob("aotop", 0.82)}, hf)) * mix(${knob("cavlo", 0.66)}, 1.0, cav));
     let lowSun = 1.0 - smoothstep(0.12, 0.44, F.sunDir.y);
-    let litWarm = mix(vec3f(1.12, 1.04, 0.90), vec3f(1.26, 0.98, 0.74), lowSun);
-    let shdCool = mix(vec3f(0.62, 0.78, 1.26), vec3f(0.58, 0.72, 1.28), lowSun);
+    let litWarm = mix(vec3f(1.06, 1.02, 0.94), vec3f(1.20, 0.98, 0.78), lowSun);
+    let shdCool = mix(vec3f(0.84, 0.91, 1.10), vec3f(0.78, 0.86, 1.14), lowSun);
     let dirTint = mix(shdCool, litWarm, litK);
-    // Subtle biome terrain ground-bounce underglow on flat cloud bellies (warm sand in desert, cool blue-white in snow)
     let bellyMask = (1.0 - smoothstep(0.0, 0.38, hf)) * smoothstep(0.25, -0.45, N.y) * max(F.sunDir.y, 0.08);
-    let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.45 + vec3f(0.25), vec3f(0.75), vec3f(1.25)), bellyMask * 0.45);
-    let ambTint = mix(shdCool * vec3f(1.02, 1.02, 0.98), vec3f(1.06, 1.05, 1.04), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
-    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob("aod", 0.86)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
+    let gBounce = mix(vec3f(1.0), clamp(F.pal[5].rgb * 1.30 + vec3f(0.32), vec3f(0.84), vec3f(1.18)), bellyMask * 0.35);
+    let ambTint = mix(shdCool * vec3f(1.01, 1.01, 1.00), vec3f(1.04, 1.04, 1.03), clamp(0.5 + 0.5 * N.y, 0.0, 1.0)) * gBounce;
+    (*r).C += k * ((relDir * dirTint * sunFac * mix(1.0, ao, ${knob("aod", 0.72)}) + relAmb * ambTint * skyFac * ao) - relDir - relAmb);
   } else {
     let dN = f32(textureDimensions(tDetail).x);
     let lv = max(log2(max(tR * (*r).pix * dN / 384.0, 1.0)) + 0.7, ${knob("rellv", 2)} + log2(max(dN / 32.0, 1.0)));
@@ -17690,7 +17692,7 @@ const MAXD = 46000.0;
         cbFlush(&r, prev + ds * jit);
         bandStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
-        if (r.T < 0.01) { break; }
+        if (r.T < 0.025) { break; }
       }
     }
   }
@@ -17746,7 +17748,7 @@ const MAXD = 46000.0;
         cbFlush(&r, prev + ds * jit);
         farStep(&r, prev + ds * jit, ds);
         prev = tn;
-        if (r.T < 0.01) { break; }
+        if (r.T < 0.025) { break; }
       }
     }
   }
@@ -21372,7 +21374,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // as glass grit, sim.js GLASS_GRIT)
   let shards = clamp(-X.z, 0.0, 1.0) * sandCover;
   c = mix(c, mix(vec3f(0.20, 0.42, 0.38), vec3f(0.42, 0.62, 0.55), nNear.g), shards * 0.55 * smoothstep(0.35, 0.75, nNear.b));
-  c = mix(c, mix(vec3f(0.62, 0.30, 0.10), vec3f(0.74, 0.50, 0.14), nNear.g), smoothstep(0.0, 0.04, L.z)); // fallen leaves
+  c = mix(c, mix(vec3f(0.18, 0.105, 0.050), vec3f(0.30, 0.19, 0.085), nNear.g), smoothstep(0.0, 0.04, L.z)); // damp organic fallen leaf litter
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
@@ -21612,10 +21614,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // the crowns where the line of sight meets the canopy's top, in world metres (so they move as things in front
       // of the land move, and stay put as the window moves)
       let q = xz + along * tall * 0.8 + F.world.xy;
-      let shadowTo = clamp(F.sunDir.xz / max(F.sunDir.y, 0.2) * tall * 0.5, vec2f(-0.8 * s), vec2f(0.8 * s));
-      let cr = crownAt(q, s, style, clamp(kTop * 1.7, 0.08, 1.0), shadowTo);
-      // (each crown's detail goes over into the forest's mean colour before it is small enough to flicker)
       let detail = 1.0 - smoothstep(0.5 * s, 1.3 * s, px);
+      var cr = Crown(vec4f(0.0, 1.0, 0.0, 0.0), 0.5, 0.0);
+      if (detail > 0.01) {
+        let shadowTo = clamp(F.sunDir.xz / max(F.sunDir.y, 0.2) * tall * 0.5, vec2f(-0.8 * s), vec2f(0.8 * s));
+        cr = crownAt(q, s, style, clamp(kTop * 1.7, 0.08, 1.0), shadowTo);
+      }
       var leaf = F.crown.rgb * (0.80 + 0.40 * cr.tone) * (0.88 + 0.24 * nMid.b);
       // (broad-leaved trees are not all one green: some yellower, some bluer)
       if (style > 1.5 && style < 2.5) { leaf *= mix(vec3f(1.15, 1.08, 0.78), vec3f(0.86, 1.0, 1.12), fract(cr.tone * 7.3)); }
@@ -21672,79 +21676,73 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   c *= farTone;
-  // ---- the ground close by, finer than any noise above: grains and clods of earth a shade paler or darker, small
-  // stones, the dimples of trodden sand and snow; and the same lumps tilting the ground a little, so a low sun picks
-  // each one out. One read of the noise 0.83 m a tile, only within the last few tens of metres (a pixel under 8 cm),
-  // eased out before its texels could shimmer. (Build 1053: until then the finest was the 4.7 m noise, and close by
-  // the bare ground lay smooth as felt between the grass.) ?near=0 leaves it off.
-  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K};
-  if (nearK > 0.0) {
+  // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
+  // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Loam & Grass Thatch,
+  //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Rainforest Floor
+  // Tightened aerial cutoff (0.18..0.46 m/px) keeps full Megascans detail out to ~120 m while dropping 300 m aerial
+  // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
+  var pbrGlint = 0.0; var pbrSpec = 0.0;
+  let hasPbr = ${usePbrTex ? "textureDimensions(tPbrAlb).x >= 64u" : "arrayLength(&pbrAtlas) >= 2000000u"};
+  let pbrK = (1.0 - smoothstep(0.18, 0.46, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
+  if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
-    let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);           // (sand and snow are fine and even)
-    let rough = (1.0 - smoothG) * (1.0 - canopy) * (1.0 - 0.7 * mudK);   // (the playa's own plates are its grain)
+    let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);
+    let rough = (1.0 - smoothG) * (1.0 - canopy) * (1.0 - 0.7 * mudK);
     let clod = (nF.r - 0.5) * mix(0.10, 0.24, rough) + smoothstep(0.72, 0.86, nF.b) * 0.12 * rough - smoothstep(0.70, 0.84, 1.0 - nF.b) * 0.06 * rough;
     c *= 1.0 + clod * nearK;
     n = normalize(n + vec3f(nF.g - 0.5, 0.0, nF.a - 0.5) * mix(0.10, 0.42, rough) * nearK * (1.0 - glass) * (1.0 - ice));
   }
-  // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
-  // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Turf & Earth,
-  //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Jungle Floor
-  // Uses real hardware-swizzled mipmapped 2D texture arrays on GPUs with >= 18 sampled textures (S23 Ultra: 24!),
-  // and cleanly skips micro-detail past ~150 m (px > 0.78) so 300 m aerial flight pays 0 ms PBR cost!
-  var pbrGlint = 0.0; var pbrSpec = 0.0;
-  let pbrK = (1.0 - smoothstep(0.32, 0.78, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.55 * canopy) * ${NEAR_K};
-  if (pbrK > 0.005 && ${usePbrTex ? "textureDimensions(tPbrAlb).x >= 64u" : "arrayLength(&pbrAtlas) >= 2000000u"}) {
-    var pTile = 3u; var pScale = 2.4; var pNrmW = 0.34; var pAlbW = 0.38;
+  if (pbrK > 0.005 && hasPbr) {
+    var pTile = 3u; var pScale = 2.8; var pNrmW = 0.52; var pAlbW = 0.68;
     let isDesert = F.crown.w > 2.5;
     let isJungle = F.crown.w > 1.5 && F.crown.w < 2.5;
     var pCoord = xz + F.world.xy;
     var wallMode = false;
     if (snow > 0.42) {
-      pTile = 5u; pScale = 3.8; pNrmW = 0.42; pAlbW = 0.65;
+      pTile = 5u; pScale = 3.8; pNrmW = 0.48; pAlbW = 0.76;
     } else if (mudK > 0.34) {
-      pTile = 2u; pScale = 2.6; pNrmW = 0.56; pAlbW = 0.85;
+      pTile = 2u; pScale = 2.6; pNrmW = 0.62; pAlbW = 0.88;
     } else if (sandCover > 0.42) {
-      pTile = 0u; pScale = 2.5; pNrmW = 0.54 * (1.0 - 0.55 * tread); pAlbW = 0.80;
-      // Orient AI wind-sculpted sand ripples perpendicular to the local wind!
+      pTile = 0u; pScale = 2.5; pNrmW = 0.58 * (1.0 - 0.55 * tread); pAlbW = 0.84;
       pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
     } else if (rockAmt > 0.34 || slope > 0.48) {
       pTile = select(select(4u, 6u, isJungle), 1u, isDesert);
-      pScale = 4.4; pNrmW = 0.68; pAlbW = 0.88;
+      pScale = 4.2; pNrmW = 0.74; pAlbW = 0.90;
       wallMode = slope > 0.55;
     } else if (isJungle) {
-      pTile = 7u; pScale = 4.2; pNrmW = 0.50; pAlbW = 0.78;
+      pTile = 7u; pScale = 3.6; pNrmW = 0.62; pAlbW = 0.86;
     }
-    // Triplanar cliff projection eliminates vertical UV stretch on steep canyon & mountain walls!
-    let warpAmt = select(0.42, 0.16, pTile == 0u);
+    // Triplanar cliff projection + anti-tiling macro warp eliminates grid repeat & vertical UV stretch!
+    let warpAmt = select(0.45, 0.16, pTile == 0u);
     var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
     if (wallMode) {
       let wallX = select(pCoord.x, pCoord.y, abs(n.x) > abs(n.z));
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(px * 0.72 * baseNf / pScale, 1.0)), 0.0);
+    let lodP = max(log2(max(px * 0.68 * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
     let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
     let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
     let pb = pbrMipTap(pTile, pUv, lodP);`}
-    // Exposure-locked photorealistic AI albedo transfer (preserves biome map harmony while injecting real SDXL detail!)
+    // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;
-    let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-    let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-    let pbrMatch = pbrLin * (cLum * 4.0);
-    let pbrTint = c * clamp(pbrLuma * 4.0, 0.35, 1.95);
-    c = mix(c, mix(pbrTint, pbrMatch, 0.58), pbrK * pAlbW);
+    let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
+    let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.015);
+    let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * 0.82 + 0.24, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
+    let pbrTint = c * clamp(pbrLuma * 2.8, 0.38, 1.48);
+    c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
     let pNx = pb.nrm.x * pNrmW * pbrK;
     let pNz = pb.nrm.y * pNrmW * pbrK;
     let pTilt = select(vec2f(pNx, pNz), wd * pNx + vec2f(-wd.y, wd.x) * pNz, pTile == 0u);
     n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));
-    // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, ripples, and cracks
-    cav *= mix(1.0, 0.48 + 0.62 * pb.ao, pbrK * 0.82);
-    // Marigold AI roughness drives physical specular sheen & crystalline micro-glint
+    // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, twigs, leaf litter, ripples & cracks
+    cav *= mix(1.0, 0.42 + 0.64 * pb.ao, pbrK * 0.86);
     let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
-    pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.22, 0.45, pTile == 5u || pTile == 6u);
+    pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.18, 0.42, pTile == 5u || pTile == 6u);
     if (pTile == 5u || pTile == 0u) { pbrGlint = smoothstep(0.62, 0.95, smoothSurf * 0.65 + pb.h * 0.35) * pbrK; }
   }
   // ---- light
@@ -21779,7 +21777,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
   if (leafy > 0.001) {
     let nL = textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g;
-    lit *= 1.0 - leafy * (0.28 + 0.42 * smoothstep(0.36, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
+    lit *= 1.0 - leafy * (0.38 + 0.44 * smoothstep(0.34, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
   }
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
   let blob = segDist(xz, foot, foot - sunDir.xz / max(sunDir.y, 0.08) * 1.75);
@@ -22152,7 +22150,7 @@ function meshBuilder() {
     }
   };
 }
-function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part, wind0, wind1, roll = 0, flipV = false) {
+function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part, wind0, wind1, roll = 0, flipV = false, upBias = 0.18) {
   let dl = Math.hypot(dir[0], dir[1], dir[2]) || 1;
   const fx2 = dir[0] / dl, fy = dir[1] / dl, fz = dir[2] / dl;
   let sx = -fz, sy = 0, sz = fx2;
@@ -22181,7 +22179,7 @@ function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part,
   const cn = (px, py, pz) => {
     const dx = (px - crownC[0]) / crownR[0], dy = (py - crownC[1]) / crownR[1], dz = (pz - crownC[2]) / crownR[2];
     const cl = Math.hypot(dx, dy, dz) || 1;
-    return [dx / cl * 0.76 + ux * 0.24, dy / cl * 0.76 + uy * 0.24 + 0.16, dz / cl * 0.76 + uz * 0.24];
+    return [dx / cl * 0.74 + ux * 0.26, dy / cl * 0.74 + uy * 0.26 + upBias, dz / cl * 0.74 + uz * 0.26];
   };
   const pt = (u, sNorm, archK, cupK, w) => {
     const aOff = (archK * 4 * u * (1 - u) - droop * u * u) * len2;
@@ -22194,13 +22192,13 @@ function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part,
     return m.vert(px, py, pz, n[0], n[1], n[2], w, part, u, vv);
   };
   const wm = wind0 + (wind1 - wind0) * 0.52;
-  const bL = pt(0, -0.78, 0.08, -0.3, wind0);
-  const bR = pt(0, 0.78, 0.08, -0.3, wind0);
-  const mL = pt(0.52, -1, 0.14, -0.38, wm);
-  const mM = pt(0.52, 0, 0.14, 0.42, wm);
-  const mR = pt(0.52, 1, 0.14, -0.38, wm);
-  const tL = pt(1, -0.82, 0.04, -0.32, wind1);
-  const tR = pt(1, 0.82, 0.04, -0.32, wind1);
+  const bL = pt(0, -0.78, 0.08, -0.32, wind0);
+  const bR = pt(0, 0.78, 0.08, -0.32, wind0);
+  const mL = pt(0.52, -1, 0.14, -0.4, wm);
+  const mM = pt(0.52, 0, 0.14, 0.44, wm);
+  const mR = pt(0.52, 1, 0.14, -0.4, wm);
+  const tL = pt(1, -0.82, 0.04, -0.34, wind1);
+  const tR = pt(1, 0.82, 0.04, -0.34, wind1);
   m.tri(bL, bR, mM);
   m.tri(bL, mM, mL);
   m.tri(bR, mR, mM);
@@ -22210,18 +22208,41 @@ function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part,
 }
 function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt) {
   for (let i = 0; i < count; i++) {
-    const az = i * 2.39996 + salt * 1.7 + 0.22 * jit(salt + i, 1);
+    const az = i * 2.39996 + salt * 1.7 + 0.24 * jit(salt + i, 1);
     const ca = Math.cos(az), sa = Math.sin(az);
     const layer = i % 3;
-    const pitch = layer === 0 ? 0.08 + 0.24 * jit(i, salt + 2) : layer === 1 ? 0.42 + 0.22 * jit(i, salt + 3) : 0.78 + 0.28 * jit(i, salt + 4);
+    const pitch = layer === 0 ? -0.06 + 0.18 * jit(i, salt + 2) : layer === 1 ? 0.22 + 0.18 * jit(i, salt + 3) : 0.46 + 0.18 * jit(i, salt + 4);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const rOff = (layer === 2 ? 0.12 : 0.26) * (0.7 + 0.45 * Math.abs(jit(i, salt + 5)));
-    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? -0.15 : layer === 0 ? -0.25 : 0.05) * ry, c[2] - sa * rx * rOff];
-    const len2 = rx * (layer === 2 ? 1.25 : 1.48) * (0.86 + 0.26 * Math.abs(jit(i, salt + 6)));
-    const w = rx * (layer === 2 ? 1.15 : 1.32) * (0.88 + 0.24 * Math.abs(jit(i, salt + 7)));
-    const roll = layer === 1 ? i % 2 ? 0.55 : -0.55 : 0.34 * jit(i, salt + 8);
-    const tone = part + 0.14 + 0.8 * ((i * 0.37 + salt * 0.19) % 1);
-    branchCard(m, root, [ca * cp, sp, sa * cp], w, len2, layer === 0 ? 0.28 : 0.16, 0.32, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1);
+    const rOff = (layer === 2 ? 0.16 : 0.3) * (0.75 + 0.4 * Math.abs(jit(i, salt + 5)));
+    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.18 : layer === 0 ? -0.18 : 0.02) * ry, c[2] - sa * rx * rOff];
+    const len2 = rx * (layer === 2 ? 1.18 : 1.38) * (0.88 + 0.24 * Math.abs(jit(i, salt + 6)));
+    const w = rx * (layer === 2 ? 1.18 : 1.28) * (0.88 + 0.22 * Math.abs(jit(i, salt + 7)));
+    const roll = layer === 1 ? i % 2 ? 0.38 : -0.38 : 0.26 * jit(i, salt + 8);
+    const tone = part + 0.22 + 0.72 * ((i * 0.37 + salt * 0.19) % 1);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w, len2, layer === 0 ? 0.24 : 0.14, 0.34, crownC, crownR, tone, wind * 0.7, wind, roll, (i & 1) === 1, 0.2);
+  }
+}
+function pineTierCore(m, yBot, yTop, rBot, rTop, seg, part, wind0, wind1, salt) {
+  const topI = m.v.length / 10;
+  for (let i = 0; i < seg; i++) {
+    const a = (i + 0.5) / seg * Math.PI * 2 + salt * 0.7;
+    const k = 1 + 0.14 * jit(salt + i, 11);
+    m.vert(Math.cos(a) * rTop * k, yTop, Math.sin(a) * rTop * k, Math.cos(a) * 0.45, 0.88, Math.sin(a) * 0.45, wind1, part + 0.62 + 0.24 * (i * 0.31 % 1));
+  }
+  const midI = m.v.length / 10;
+  for (let i = 0; i < seg; i++) {
+    const a = i / seg * Math.PI * 2 + salt * 0.7;
+    const lobe = i & 1 ? 1.16 : 0.76;
+    const k = lobe * (0.94 + 0.16 * jit(salt + i, 13));
+    const sag = i & 1 ? -0.26 * Math.min(rBot, 1.8) : 0.08;
+    const nx = Math.cos(a), nz = Math.sin(a);
+    m.vert(nx * rBot * k, yBot + sag, nz * rBot * k, nx * 0.62, 0.72, nz * 0.62, wind0, part + 0.46 + 0.36 * (i & 1 ? 0.9 : 0.25));
+  }
+  const botC = m.vert(0, yBot + (yTop - yBot) * 0.18, 0, 0, -1, 0, wind0 * 0.65, part + 0.08);
+  for (let i = 0; i < seg; i++) {
+    const ni = (i + 1) % seg;
+    m.quad(topI + i, midI + i, midI + ni, topI + ni);
+    m.tri(botC, midI + ni, midI + i);
   }
 }
 var smooth01 = (a, b, x) => {
@@ -22312,9 +22333,10 @@ function palm(far = false) {
       const u = s / segs, half = frondHalf(fr, u) * (far ? FAR_FROND_W : s & 1 ? 0.94 : 1.05), cp = Math.cos(pitch), sp = Math.sin(pitch);
       const ux = -sp * ca, uy = cp, uz = -sp * sa;
       const fold = half * (fr.dead ? 0.7 : 0.45), w = (0.3 + 0.7 * u) * (fr.dead ? 0.45 : 1), part = 1 + tone * 0.99;
-      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part, u, flipF ? 1 : 0);
-      m.vert(px, py, pz, ux, uy, uz, w, part, u, 0.5);
-      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part, u, flipF ? 0 : 1);
+      const cu = far ? -1 : u;
+      m.vert(px + sx * half - ux * fold, py - uy * fold, pz + sz * half - uz * fold, ux + sx * 0.5, uy, uz + sz * 0.5, w, part, cu, flipF ? 1 : 0);
+      m.vert(px, py, pz, ux, uy, uz, w, part, cu, 0.5);
+      m.vert(px - sx * half - ux * fold, py - uy * fold, pz - sz * half - uz * fold, ux - sx * 0.5, uy, uz - sz * 0.5, w, part, cu, flipF ? 0 : 1);
     });
     for (let s = 0; s < segs; s++) {
       const a = first + s * per;
@@ -22391,10 +22413,10 @@ function grass() {
 }
 function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   const m = meshBuilder();
-  const H = 9.2, near = seg >= 7;
-  const rings = near ? [[0, 0.34, 0], [0.1, 0.27, 0.04], [0.28, 0.22, 0.12], [0.55, 0.15, 0.3], [0.8, 0.08, 0.52], [0.96, 0.025, 0.72]] : [[0, 0.26, 0], [0.5, 0.15, 0.25], [0.92, 0.04, 0.6]];
+  const H = 9.8, near = seg >= 7;
+  const rings = near ? [[0, 0.37, 0], [0.09, 0.3, 0.04], [0.24, 0.24, 0.12], [0.46, 0.18, 0.25], [0.7, 0.11, 0.44], [0.88, 0.055, 0.64], [0.97, 0.022, 0.76]] : [[0, 0.28, 0], [0.48, 0.16, 0.24], [0.9, 0.04, 0.58]];
   rings.forEach(([fr, r, w], j) => {
-    const cx = Math.sin(fr * 2.8) * 0.07, cz = Math.cos(fr * 2.2) * 0.06;
+    const cx = Math.sin(fr * 2.6) * 0.06, cz = Math.cos(fr * 2.1) * 0.05;
     for (let i = 0; i < sides; i++) {
       const a = (i + 0.5 * (j & 1)) / sides * Math.PI * 2;
       m.vert(cx + Math.cos(a) * r, fr * H, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + (j & 1 ? 0.55 : 0.25));
@@ -22406,55 +22428,71 @@ function pine(sides = 8, tiers = 8, seg = 10, roots = true) {
   }
   for (let r = 0; r < (roots ? 5 : 0); r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    const a = m.vert(ca * 0.14 + sx * 0.11, 0.16, sa * 0.14 + sz * 0.11, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.14 - sx * 0.11, 0.16, sa * 0.14 - sz * 0.11, ca, 0.3, sa, 0, 4.1);
-    const c = m.vert(ca * 0.65, -0.5, sa * 0.65, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.15, -1.1 - 0.2 * (r % 3), sa * 1.15, ca, 0.3, sa, 0, 4.1);
+    const a = m.vert(ca * 0.16 + sx * 0.12, 0.18, sa * 0.16 + sz * 0.12, ca, 0.3, sa, 0, 4.1), b = m.vert(ca * 0.16 - sx * 0.12, 0.18, sa * 0.16 - sz * 0.12, ca, 0.3, sa, 0, 4.1);
+    const c = m.vert(ca * 0.68, -0.5, sa * 0.68, ca, 0.3, sa, 0, 4.1), d = m.vert(ca * 1.18, -1.1 - 0.2 * (r % 3), sa * 1.18, ca, 0.3, sa, 0, 4.1);
     m.tri(a, b, c);
     m.tri(a, c, d);
     m.tri(b, c, d);
   }
   m.trunk = m.idx.length;
-  const cC = [0, 3.6, 0], cR = [2.4, 5.2, 2.4];
   if (near) {
-    for (let k = 0; k < 10; k++) {
-      const u = k / 10, y = 1.8 + u * 4.8, az = k * 2.39996 + 0.4, rad = 1.65 - u * 1.15;
-      limb(m, [0, y, 0], [Math.cos(az) * rad, y - 0.22 * (1 - u), Math.sin(az) * rad], 0.055 * (1 - 0.4 * u), 4, 0.18 + 0.35 * u, 0.45 + 0.45 * u);
+    for (let k = 0; k < 8; k++) {
+      const u = k / 8, y = 1.65 + u * 4.4, az = k * 2.39996 + 0.4, rad = 1.55 - u * 0.95;
+      limb(m, [0, y, 0], [Math.cos(az) * rad, y - 0.3 * (1 - u * 0.6), Math.sin(az) * rad], 0.058 * (1 - 0.35 * u), 4, 0.15 + 0.32 * u, 0.42 + 0.44 * u);
     }
   }
-  const nWhorls = near ? 7 : 4;
+  const nCore = near ? 6 : 5;
+  const cSeg = near ? 10 : 6;
+  for (let t = 0; t < nCore; t++) {
+    const u0 = t / nCore, u1 = (t + 1) / nCore;
+    const yBot = 1.55 + u0 * 6.95;
+    const yTop = Math.min(9.55, yBot + (near ? 1.85 : 2.1) * (1 - 0.32 * u0));
+    const scaleR = near ? 0.72 : 1.02;
+    const rBot = (2.55 - u0 * 1.98) * scaleR;
+    const rTop = Math.max(0.14, (2.55 - u1 * 2.18) * scaleR * 0.56);
+    pineTierCore(m, yBot, yTop, rBot, rTop, cSeg, 5, 0.22 + 0.5 * u0, 0.32 + 0.58 * u1, t * 2.7 + 1.3);
+  }
+  const sTop = m.vert(0, 10.15, 0, 0, 1, 0, 1, 5.88);
+  const sRing = m.v.length / 10, sSides = near ? 6 : 4;
+  for (let i = 0; i < sSides; i++) {
+    const a = i / sSides * Math.PI * 2 + 0.4, r = (near ? 0.42 : 0.52) * (0.85 + 0.3 * (i & 1));
+    m.vert(Math.cos(a) * r, 8.75 - 0.14 * (i & 1), Math.sin(a) * r, Math.cos(a) * 0.55, 0.82, Math.sin(a) * 0.55, 0.82, 5.72 + 0.14 * (i & 1));
+  }
+  for (let i = 0; i < sSides; i++) m.tri(sTop, sRing + i, sRing + (i + 1) % sSides);
+  if (!near) return m;
+  const cC = [0, 3.8, 0], cR = [2.6, 5.6, 2.6];
+  const nWhorls = 7;
   for (let t = 0; t < nWhorls; t++) {
     const u = t / (nWhorls - 1);
-    const y0 = 1.55 + u * 6.45;
-    const rad = (2.55 - u * 1.72) * (near ? 1 : 1.15);
-    const perW = near ? Math.max(3, Math.round(6.2 - u * 2.8)) : Math.max(3, Math.round(4.2 - u * 1.5));
+    const y0 = 1.75 + u * 6.55;
+    const rad = 2.68 - u * 1.92;
+    const perW = Math.max(3, Math.round(6 - u * 2.6));
     for (let i = 0; i < perW; i++) {
-      const az = i / perW * Math.PI * 2 + t * 1.18 + 0.22 * jit(t * 7 + i, 3);
+      const az = i / perW * Math.PI * 2 + t * 1.24 + 0.2 * jit(t * 7 + i, 3);
       const ca = Math.cos(az), sa = Math.sin(az);
-      const pitch = -0.28 + u * 0.72 + 0.12 * jit(i, t + 9);
+      const pitch = -0.28 + u * 0.62 + 0.08 * jit(i, t + 9);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const bLen = rad * (1.02 + 0.18 * jit(t * 5 + i, 2));
-      const bW = bLen * (near ? 0.92 : 1.12);
-      const tone = 5 + 0.18 + 0.78 * ((i * 0.37 + t * 0.23) % 1);
+      const bLen = rad * (0.98 + 0.18 * jit(t * 5 + i, 2));
+      const bW = bLen * (0.86 + 0.14 * (1 - u));
+      const tone = 5 + 0.28 + 0.66 * ((i * 0.37 + t * 0.23) % 1);
       branchCard(
         m,
-        [ca * 0.08, y0 + 0.15 * jit(i, t), sa * 0.08],
+        [ca * 0.14, y0 + 0.14 * jit(i, t), sa * 0.14],
         [ca * cp, sp, sa * cp],
         bW,
         bLen,
-        0.28 * (1 - 0.65 * u),
-        0.28,
+        0.36 * (1 - 0.62 * u),
+        0.3,
         cC,
         cR,
         tone,
-        0.28 + 0.45 * u,
-        0.48 + 0.52 * u,
-        0.22 * jit(i, t + 4),
-        (i + t & 1) === 1
+        0.24 + 0.48 * u,
+        0.44 + 0.56 * u,
+        0.14 * jit(i, t + 4),
+        (i + t & 1) === 1,
+        0.34
       );
     }
-  }
-  for (let i = 0; i < (near ? 3 : 2); i++) {
-    const az = i / (near ? 3 : 2) * Math.PI + 0.3;
-    branchCard(m, [0, 7.65, 0], [Math.cos(az) * 0.18, 0.98, Math.sin(az) * 0.18], 1.18, 1.85, 0.04, 0.15, cC, cR, 5 + 0.72 + 0.08 * i, 0.75, 1, az, i === 1);
   }
   return m;
 }
@@ -22491,32 +22529,38 @@ function thorn(far = false) {
       limb(m, end, [end[0] + Math.cos(ta) * 1.25, end[1] + 0.45, end[2] + Math.sin(ta) * 1.25], 0.045, 6, 0.4, 0.6);
     }
   }
-  const cC = [0, 5.1, 0], cR = [4.5, 1.35, 4.5];
+  const cC = [0, 5.15, 0], cR = [4.6, 1.35, 4.6];
   THORN_PADS.forEach(([x, y, z, rx, ry], i) => {
-    const nCards = far ? i < 8 ? 2 : 1 : i >= 8 ? 3 : 4;
     const wPad = i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9;
+    if (far) {
+      if (i < 8) clump(m, [x, y, z], rx * 1.02, ry * 0.86, 7, wPad, 2, 6, i * 3.1 + 1.1, 0.24);
+      return;
+    }
+    clump(m, [x, y - ry * 0.06, z], rx * 0.62, ry * 0.48, 7, wPad * 0.85, 2, 6, i * 2.7 + 0.5, 0.22);
+    const nCards = i >= 8 ? 3 : 3;
     for (let k = 0; k < nCards; k++) {
-      const az = Math.atan2(z, x) + (k - (nCards - 1) * 0.5) * 1.15 + 0.25 * jit(i * 5 + k, 3);
+      const az = Math.atan2(z, x) + (k - 1) * 1.25 + 0.24 * jit(i * 5 + k, 3);
       const ca = Math.cos(az), sa = Math.sin(az);
-      const pitch = k === nCards - 1 && !far ? 0.36 : 0.04 + 0.14 * jit(k, i + 7);
+      const pitch = 0.02 + 0.12 * jit(k, i + 7);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const root = [x - ca * rx * 0.36, y - ry * 0.18 + (k % 2 ? 0.14 : -0.08) * ry, z - sa * rx * 0.36];
-      const tone = 7 + 0.18 + 0.76 * ((i * 0.29 + k * 0.41) % 1);
+      const root = [x - ca * rx * 0.38, y - ry * 0.1 + (k === 1 ? 0.18 : -0.06) * ry, z - sa * rx * 0.38];
+      const tone = 7 + 0.24 + 0.7 * ((i * 0.29 + k * 0.41) % 1);
       branchCard(
         m,
         root,
         [ca * cp, sp, sa * cp],
-        rx * (far ? 1.65 : 1.5),
-        rx * (far ? 1.65 : 1.48),
-        0.1,
-        0.22,
+        rx * 1.46,
+        rx * 1.42,
+        0.08,
+        0.2,
         cC,
         cR,
         tone,
         wPad * 0.72,
         wPad,
-        0.24 * jit(i, k + 2),
-        (i + k & 1) === 1
+        0.18 * jit(i, k + 2),
+        (i + k & 1) === 1,
+        0.26
       );
     }
   });
@@ -22560,28 +22604,30 @@ function reed() {
 }
 function shrub() {
   const m = meshBuilder();
-  const cC = [0, 0.38, 0], cR = [0.9, 0.45, 0.9];
-  for (let i = 0; i < 9; i++) {
+  clump(m, [0, 0.28, 0], 0.5, 0.26, 9, 0.45, 2, 6, 4.1, 0.24);
+  const cC = [0, 0.36, 0], cR = [0.95, 0.48, 0.95];
+  for (let i = 0; i < 8; i++) {
     const tier = i < 5 ? 0 : 1;
-    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.14 + 0.12 * (i % 2) : 0.56 + 0.18 * (i % 2);
+    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.1 + 0.1 * (i % 2) : 0.44 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const len2 = tier === 0 ? 0.88 + 0.12 * (i % 3) : 0.58 + 0.1 * (i % 2);
-    const tone = 9 + 0.22 + 0.72 * (i * 0.37 % 1);
+    const len2 = tier === 0 ? 0.9 + 0.12 * (i % 3) : 0.62 + 0.1 * (i % 2);
+    const tone = 9 + 0.26 + 0.68 * (i * 0.37 % 1);
     branchCard(
       m,
-      [Math.cos(az) * 0.05, 0.06 + tier * 0.2, Math.sin(az) * 0.05],
+      [Math.cos(az) * 0.06, 0.08 + tier * 0.18, Math.sin(az) * 0.06],
       [Math.cos(az) * cp, sp, Math.sin(az) * cp],
-      len2 * 0.92,
+      len2 * 0.95,
       len2,
-      0.2,
+      0.22,
       0.28,
       cC,
       cR,
       tone,
       0.25 + tier * 0.2,
       0.75 + tier * 0.25,
-      0.28 * jit(i, 5),
-      (i & 1) === 1
+      0.2 * jit(i, 5),
+      (i & 1) === 1,
+      0.32
     );
   }
   return m;
@@ -22615,6 +22661,27 @@ function limb(m, from, to, r, part, w0, w1) {
   const tip = m.vert(to[0], to[1], to[2], dx / l, dy / l, dz / l, w1, part + 0.8);
   for (let i = 0; i < s; i++) m.tri(first + i, tip, first + (i + 1) % s);
 }
+function clump(m, c, rx, ry, part, wind, rings, seg, salt, rag = 0.22) {
+  const top = m.vert(c[0], c[1] + ry, c[2], 0, 1, 0, wind, part + 0.85);
+  const first = m.v.length / 10;
+  for (let j = 1; j <= rings; j++) {
+    const v = j / (rings + 1), el = Math.PI * (0.5 - v), cy = Math.sin(el), cr = Math.cos(el);
+    for (let i = 0; i < seg; i++) {
+      const a = (i + 0.5 * (j & 1)) / seg * Math.PI * 2, k = 1 + rag * jit(salt + i, j);
+      const nx = Math.cos(a) * cr, nz = Math.sin(a) * cr;
+      const y = cy < 0 ? cy * 0.55 : cy;
+      m.vert(c[0] + nx * rx * k, c[1] + y * ry * k, c[2] + nz * rx * k, nx, cy * 1.2 + 0.2, nz, wind * (0.7 + 0.3 * k), part + 0.15 + 0.8 * ((i * 0.37 + j * 0.23 + salt * 0.11) % 1));
+    }
+  }
+  const bot = m.vert(c[0], c[1] - ry * 0.5, c[2], 0, -1, 0, wind * 0.8, part + 0.1);
+  for (let i = 0; i < seg; i++) m.tri(top, first + i, first + (i + 1) % seg);
+  for (let j = 0; j < rings - 1; j++) for (let i = 0; i < seg; i++) {
+    const a = first + j * seg + i, b = first + j * seg + (i + 1) % seg;
+    m.quad(a, a + seg, b + seg, b);
+  }
+  const last = first + (rings - 1) * seg;
+  for (let i = 0; i < seg; i++) m.tri(bot, last + (i + 1) % seg, last + i);
+}
 var roots5 = (m, part, spread = 1) => {
   for (let r = 0; r < 5; r++) {
     const az = r / 5 * Math.PI * 2 + 0.3, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
@@ -22628,35 +22695,39 @@ var roots5 = (m, part, spread = 1) => {
 function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
   const m = meshBuilder();
   const near = rings >= 3;
-  tube(m, [[0, 0, 0, 0.56], [0.06, 1.3, 0.03, 0.4], [0.14, 3.8, 0.08, 0.33], [0.22, 7, 0.1, 0.27]], sides, 10, (t) => 0.15 * t * t);
-  if (roots) roots5(m, 10);
+  tube(m, [[0, 0, 0, 0.62], [0.06, 1.3, 0.03, 0.45], [0.15, 3.8, 0.08, 0.36], [0.22, 6.8, 0.1, 0.3]], sides, 10, (t) => 0.15 * t * t);
+  if (roots) roots5(m, 10, 1.15);
   m.trunk = m.idx.length;
-  const fork = [0.2, 6.8, 0.1];
-  const tips = [[3.4, 10.2, 0.6], [-2.6, 10.6, 2], [-1.4, 10, -3], [1.6, 11.4, -1.2]];
+  const fork = [0.2, 6.4, 0.1];
+  const tips = [[3.5, 10.1, 0.7], [-2.7, 10.4, 2.2], [-1.5, 9.9, -3.1], [1.8, 11.1, -1.5], [0.3, 11.8, 0.5]];
   tips.forEach((t, i) => {
-    const mid = [fork[0] + (t[0] - fork[0]) * 0.55, fork[1] + (t[1] - fork[1]) * 0.58, fork[2] + (t[2] - fork[2]) * 0.55];
+    const mid = [fork[0] + (t[0] - fork[0]) * 0.52, fork[1] + (t[1] - fork[1]) * 0.56, fork[2] + (t[2] - fork[2]) * 0.52];
     if (near) {
-      tube(m, [[fork[0], fork[1], fork[2], 0.21], [mid[0], mid[1], mid[2], 0.15], [t[0], t[1], t[2], 0.09]], 4, 10, (u) => 0.15 + 0.3 * u);
+      tube(m, [[fork[0], fork[1], fork[2], 0.24], [mid[0], mid[1], mid[2], 0.17], [t[0], t[1], t[2], 0.1]], 5, 10, (u) => 0.15 + 0.3 * u);
       const az = Math.atan2(t[2], t[0]);
-      for (const da of [-0.65, 0.62]) {
-        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.2, mid[1] + 1.55, mid[2] + Math.sin(az + da) * 2.2], 0.085, 10, 0.32, 0.55);
+      for (const da of [-0.62, 0.6]) {
+        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.1, mid[1] + 1.45, mid[2] + Math.sin(az + da) * 2.1], 0.09, 10, 0.32, 0.55);
       }
-    } else limb(m, fork, t, 0.2, 10, 0.15, 0.45);
+    } else if (i < 4) limb(m, fork, t, 0.22, 10, 0.15, 0.45);
   });
-  const cC = [0.3, 11.4, 0], cR = [5.6, 2.9, 5.6];
+  const cC = [0.3, 11.2, 0], cR = [5.8, 3, 5.8];
   const cl = [
-    [3.2, 11.1, 0.6, 2.8, 1.9],
-    [-2.5, 11.4, 2, 2.9, 2],
-    [-1.3, 10.9, -2.9, 2.7, 1.9],
-    [1.5, 12.1, -1.2, 2.7, 1.9],
-    [0.3, 13, 0.2, 3, 2],
-    [0.6, 10.9, 2.6, 2.4, 1.6],
-    [-3.2, 10.5, -0.5, 2.3, 1.5],
-    [2.2, 9.4, -2.3, 2.2, 1.4],
-    [-1.6, 9.2, 3.1, 2.2, 1.4]
+    [3.2, 10.9, 0.7, 2.9, 1.9],
+    [-2.6, 11.2, 2.1, 3, 2],
+    [-1.4, 10.8, -2.9, 2.8, 1.9],
+    [1.6, 11.9, -1.3, 2.8, 1.9],
+    [0.3, 12.8, 0.2, 3.1, 2],
+    [0.7, 10.6, 2.7, 2.4, 1.6],
+    [-3.1, 10.3, -0.6, 2.4, 1.5],
+    [2.2, 9.5, -2.2, 2.2, 1.4],
+    [-1.5, 9.4, 3, 2.2, 1.4]
   ];
-  const list = near ? cl : cl.slice(0, 5);
-  list.forEach((c, i) => speedCluster(m, c, c[3] * (near ? 1 : 1.25), c[4] * (near ? 1 : 1.2), near ? i < 5 ? 5 : 4 : 3, cC, cR, 11, 0.7 + 0.05 * i, i * 3.1 + 1));
+  if (!near) {
+    cl.slice(0, 6).forEach((c, i) => clump(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, 2, 6, i * 3.1 + 1, 0.25));
+    return m;
+  }
+  cl.slice(0, 6).forEach((c, i) => clump(m, [c[0], c[1] - 0.18, c[2]], c[3] * 0.64, c[4] * 0.62, 11, 0.62 + 0.04 * i, 2, 6, i * 2.9 + 0.7, 0.22));
+  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.96, c[4] * 0.95, i < 5 ? 5 : 3, cC, cR, 11, 0.7 + 0.05 * i, i * 3.1 + 1));
   if (roots) for (const [x, y, z, l] of [[2.6, 9.4, 0.5, 6.5], [-2, 9.6, 1.6, 7.6], [-0.9, 9.2, -2.3, 5.2], [1.2, 10, -1, 8.2]]) {
     const pts = [];
     for (let k = 0; k <= 4; k++) {
@@ -22670,10 +22741,10 @@ function broadleaf(sides = 8, rings = 3, seg = 9, roots = true) {
 function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const m = meshBuilder();
   const near = rings >= 2;
-  tube(m, [[0, 0, 0, 0.8], [0, 2.5, 0, 0.58], [0.1, 10, 0.05, 0.48], [0.2, 18, 0.1, 0.42], [0.3, 24.5, 0.1, 0.34]], sides, 12, (t) => 0.08 * t * t);
+  tube(m, [[0, 0, 0, 0.86], [0, 2.5, 0, 0.62], [0.1, 10, 0.05, 0.5], [0.2, 18, 0.1, 0.44], [0.3, 24.5, 0.1, 0.36]], sides, 12, (t) => 0.08 * t * t);
   for (let b = 0; b < (roots ? 5 : 0); b++) {
-    const az = b / 5 * Math.PI * 2 + 0.5, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.09, sz = ca * 0.09;
-    const top = [ca * 0.5, 4.2 + 0.5 * (b % 2), sa * 0.5], out = [ca * (2.6 + 0.4 * (b % 3)), -0.2, sa * (2.6 + 0.4 * (b % 3))], foot = [ca * 0.4, -0.3, sa * 0.4];
+    const az = b / 5 * Math.PI * 2 + 0.5, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.1, sz = ca * 0.1;
+    const top = [ca * 0.52, 4.4 + 0.5 * (b % 2), sa * 0.52], out = [ca * (2.7 + 0.4 * (b % 3)), -0.2, sa * (2.7 + 0.4 * (b % 3))], foot = [ca * 0.42, -0.3, sa * 0.42];
     const p = [top, out, foot].map((q) => [m.vert(q[0] + sx, q[1], q[2] + sz, -sa, 0.2, ca, 0, 12.2), m.vert(q[0] - sx, q[1], q[2] - sz, sa, 0.2, -ca, 0, 12.4)]);
     m.tri(p[0][0], p[1][0], p[2][0]);
     m.tri(p[0][1], p[2][1], p[1][1]);
@@ -22683,21 +22754,26 @@ function kapok(sides = 8, rings = 2, seg = 10, roots = true) {
   const fork = [0.3, 23.5, 0.1];
   const tips = [[6.5, 25.2, 1], [-5, 25.6, 4.4], [-3, 25, -5.8], [3.8, 26.2, -4.5], [0.5, 27, 5.5]];
   tips.forEach((t) => {
-    limb(m, fork, t, 0.3, 12, 0.08, 0.3);
+    limb(m, fork, t, 0.32, 12, 0.08, 0.3);
     if (near) {
       const mid = [fork[0] + (t[0] - fork[0]) * 0.6, fork[1] + (t[1] - fork[1]) * 0.6, fork[2] + (t[2] - fork[2]) * 0.6];
       const az = Math.atan2(t[2], t[0]);
-      limb(m, mid, [mid[0] + Math.cos(az + 0.7) * 3, mid[1] + 1.2, mid[2] + Math.sin(az + 0.7) * 3], 0.14, 12, 0.22, 0.4);
-      limb(m, mid, [mid[0] + Math.cos(az - 0.7) * 3, mid[1] + 1, mid[2] + Math.sin(az - 0.7) * 3], 0.14, 12, 0.22, 0.4);
+      limb(m, mid, [mid[0] + Math.cos(az + 0.7) * 3, mid[1] + 1.2, mid[2] + Math.sin(az + 0.7) * 3], 0.15, 12, 0.22, 0.4);
+      limb(m, mid, [mid[0] + Math.cos(az - 0.7) * 3, mid[1] + 1, mid[2] + Math.sin(az - 0.7) * 3], 0.15, 12, 0.22, 0.4);
     }
   });
-  const cC = [0.3, 27, 0], cR = [9.6, 2.4, 9.6];
+  const cC = [0.3, 27, 0], cR = [9.8, 2.5, 9.8];
   const cl = [[6.2, 26, 1, 4.1, 1.6], [-4.8, 26.4, 4.3, 4.3, 1.7], [-2.9, 25.8, -5.6, 3.9, 1.6], [3.6, 27, -4.4, 4, 1.6], [0.5, 27.8, 5.3, 3.8, 1.5], [0.3, 28.4, 0, 4.9, 1.9]];
-  cl.forEach((c, i) => speedCluster(m, c, c[3] * (near ? 1 : 1.15), c[4], near ? i === 5 ? 9 : 7 : 3, cC, cR, 13, 0.6 + 0.05 * i, 7 + i * 2.3));
+  if (!near) {
+    cl.forEach((c, i) => clump(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.6 + 0.05 * i, 2, 6, 7 + i * 2.3, 0.24));
+    return m;
+  }
+  cl.forEach((c, i) => clump(m, [c[0], c[1] - 0.2, c[2]], c[3] * 0.65, c[4] * 0.6, 13, 0.56 + 0.04 * i, 2, 6, 5 + i * 2.1, 0.22));
+  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4], i === 5 ? 8 : 6, cC, cR, 13, 0.6 + 0.05 * i, 7 + i * 2.3));
   return m;
 }
 function fern(fronds = 12, segs = 6) {
-  const m = meshBuilder();
+  const m = meshBuilder(), far = segs <= 2;
   tube(m, [[0, 0, 0, 0.16], [0.08, 1.8, 0, 0.13], [0.15, 3.5, 0.05, 0.12]], 5, 14, (t) => 0.25 * t * t);
   m.trunk = m.idx.length;
   const cx = 0.15, cy = 3.5, cz = 0.05;
@@ -22708,11 +22784,11 @@ function fern(fronds = 12, segs = 6) {
     let px = cx, py = cy, pz = cz;
     const first = m.v.length / 10, flipF = (f & 1) === 1;
     for (let s = 0; s <= segs; s++) {
-      const u = s / segs, half = 0.56 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.05, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * (f * 0.37 % 1);
+      const u = s / segs, cu = far ? -1 : u, half = 0.56 * Math.sin(Math.PI * Math.pow(u, 0.7)) + 0.05, w = 0.3 + 0.7 * u, part = 15 + 0.1 + 0.8 * (f * 0.37 % 1);
       const cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
-      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part, u, flipF ? 1 : 0);
-      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part, u, 0.5);
-      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part, u, flipF ? 0 : 1);
+      m.vert(px + sx * half - ux * 0.12, py - uy * 0.12 * half, pz + sz * half - uz * 0.12, ux, uy, uz, w, part, cu, flipF ? 1 : 0);
+      m.vert(px, py + 0.04, pz, ux, uy, uz, w, part, cu, 0.5);
+      m.vert(px - sx * half - ux * 0.12, py - uy * 0.12 * half, pz - sz * half - uz * 0.12, ux, uy, uz, w, part, cu, flipF ? 0 : 1);
       const st = len2 / segs;
       px += cp * ca * st;
       py += sp * st;
@@ -22728,7 +22804,7 @@ function fern(fronds = 12, segs = 6) {
   return m;
 }
 function banana(leaves = 10, segs = 5) {
-  const m = meshBuilder();
+  const m = meshBuilder(), far = segs <= 2;
   tube(m, [[0, 0, 0, 0.17], [0, 1.4, 0, 0.14], [0.03, 2.5, 0, 0.11]], 5, 16, (t) => 0.2 * t);
   m.trunk = m.idx.length;
   for (let f = 0; f < leaves; f++) {
@@ -22738,11 +22814,11 @@ function banana(leaves = 10, segs = 5) {
     let px = 0.03, py = 2.3 + 0.08 * (f % 3), pz = 0;
     const first = m.v.length / 10, flipF = (f & 1) === 1;
     for (let s = 0; s <= segs; s++) {
-      const u = s / segs, half = (0.06 + 0.48 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.72 : 1);
+      const u = s / segs, cu = far ? -1 : u, half = (0.06 + 0.48 * Math.pow(Math.sin(Math.PI * Math.min(1, u * 1.08)), 0.6)) * (f % 3 === 1 && s % 2 ? 0.72 : 1);
       const w = 0.2 + 0.8 * u, part = 17 + 0.1 + 0.8 * (f * 0.29 % 1), cp = Math.cos(pitch), sp = Math.sin(pitch), ux = -sp * ca, uy = cp, uz = -sp * sa;
-      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part, u, flipF ? 1 : 0);
-      m.vert(px, py, pz, ux, uy, uz, w, part, u, 0.5);
-      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part, u, flipF ? 0 : 1);
+      m.vert(px + sx * half - ux * 0.08, py - uy * 0.08, pz + sz * half - uz * 0.08, ux + sx * 0.3, uy, uz + sz * 0.3, w, part, cu, flipF ? 1 : 0);
+      m.vert(px, py, pz, ux, uy, uz, w, part, cu, 0.5);
+      m.vert(px - sx * half - ux * 0.08, py - uy * 0.08, pz - sz * half - uz * 0.08, ux - sx * 0.3, uy, uz - sz * 0.3, w, part, cu, flipF ? 0 : 1);
       const st = len2 / segs;
       px += cp * ca * st;
       py += sp * st;
@@ -22809,33 +22885,33 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
   let pine = part == 4 || part == 5; let thorn = part == 6 || part == 7 || jt; let straight = pine || thorn;
   var c = vec3f(0.5);
   if (pine) {
-    if (kind == 0) { c = mix(vec3f(0.16, 0.11, 0.08), vec3f(0.28, 0.20, 0.14), tone); }
+    if (kind == 0) { c = mix(vec3f(0.13, 0.085, 0.062), vec3f(0.24, 0.16, 0.11), tone); }
     else {
-      // dark needles, and snow lying on the boughs where it is cold (most at their tips and on their upper sides)
-      c = mix(mix(vec3f(0.035, 0.085, 0.045), vec3f(0.08, 0.15, 0.07), tone), vec3f(0.30, 0.20, 0.10), 1.0 - alive) * (0.8 + 0.3 * own);
-      c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.86, 1.08, tone + ny * 0.2) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.8);
+      // Deep Nordic spruce evergreen needles + physically-driven alpine snow blanket on UPWARD-facing bough tops!
+      c = mix(mix(vec3f(0.018, 0.048, 0.028), vec3f(0.048, 0.095, 0.048), tone), vec3f(0.24, 0.16, 0.08), 1.0 - alive) * (0.82 + 0.28 * own);
+      let coldK = 1.0 - smoothstep(-3.0, 1.2, S.y);
+      let topSnow = smoothstep(0.18, 0.64, ny + 0.16 * (tone - 0.5) + 0.10 * ax) * coldK * alive;
+      c = mix(c, vec3f(0.84, 0.88, 0.94), topSnow * 0.90);
     }
   }
   else if (jt) {
-    // the jungle's: smooth grey bark, the emergent's pale, a fern's dark and shaggy, a banana's green; the canopy deep
-    // and glossy, the emergent's lighter, a fern's and a banana's bright
+    // Rainforest trees: mossy dark/pale grey bark, deep naturalistic emerald-olive canopies (ZERO neon lime!)
     let spc = (part - 10) / 2;
-    if (kind == 0) { c = mix(jsel(spc, vec3f(0.11, 0.10, 0.07), vec3f(0.30, 0.29, 0.24), vec3f(0.10, 0.07, 0.05), vec3f(0.22, 0.30, 0.10)),
-                             jsel(spc, vec3f(0.22, 0.22, 0.14), vec3f(0.44, 0.42, 0.35), vec3f(0.18, 0.13, 0.08), vec3f(0.34, 0.40, 0.15)), tone); }
-    else { c = mix(mix(jsel(spc, vec3f(0.025, 0.10, 0.025), vec3f(0.08, 0.17, 0.035), vec3f(0.07, 0.20, 0.04), vec3f(0.12, 0.27, 0.05)),
-                       jsel(spc, vec3f(0.09, 0.21, 0.05), vec3f(0.20, 0.30, 0.07), vec3f(0.17, 0.33, 0.07), vec3f(0.26, 0.40, 0.09)), tone),
-                   vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.72 + 0.38 * clamp(ny, 0.0, 1.0)); }
+    if (kind == 0) { c = mix(jsel(spc, vec3f(0.09, 0.085, 0.062), vec3f(0.24, 0.23, 0.19), vec3f(0.08, 0.055, 0.04), vec3f(0.15, 0.21, 0.075)),
+                             jsel(spc, vec3f(0.19, 0.18, 0.125), vec3f(0.36, 0.34, 0.28), vec3f(0.15, 0.105, 0.065), vec3f(0.24, 0.29, 0.11)), tone); }
+    else { c = mix(mix(jsel(spc, vec3f(0.016, 0.058, 0.018), vec3f(0.038, 0.090, 0.025), vec3f(0.030, 0.092, 0.026), vec3f(0.048, 0.118, 0.030)),
+                       jsel(spc, vec3f(0.056, 0.124, 0.034), vec3f(0.096, 0.156, 0.044), vec3f(0.078, 0.154, 0.040), vec3f(0.112, 0.185, 0.048)), tone),
+                   vec3f(0.26, 0.19, 0.09), 1.0 - alive) * (0.82 + 0.30 * own) * (0.68 + 0.42 * clamp(ny, 0.0, 1.0)); }
   }
   else if (thorn) {
-    if (kind == 0) { c = mix(vec3f(0.20, 0.15, 0.11), vec3f(0.36, 0.28, 0.20), tone); }
-    // (a thorn tree's crown: olive and grey-green, paler on top; until build 1073 a yellower olive)
-    else { c = mix(mix(vec3f(0.08, 0.14, 0.05), vec3f(0.21, 0.29, 0.11), tone), vec3f(0.34, 0.25, 0.12), 1.0 - alive) * (0.8 + 0.3 * own) * (0.75 + 0.35 * clamp(ny, 0.0, 1.0)); }
+    if (kind == 0) { c = mix(vec3f(0.15, 0.11, 0.08), vec3f(0.28, 0.21, 0.15), tone); }
+    // Authentic RDR2 / savanna acacia: muted dusty olive-sage, darker underneath, softly sunlit on top
+    else { c = mix(mix(vec3f(0.044, 0.078, 0.032), vec3f(0.115, 0.152, 0.060), tone), vec3f(0.26, 0.19, 0.09), 1.0 - alive) * (0.82 + 0.30 * own) * (0.70 + 0.40 * clamp(ny, 0.0, 1.0)); }
   }
-  else if (kind == 0) { c = mix(vec3f(0.30, 0.20, 0.13), vec3f(0.47, 0.35, 0.24), tone); }
+  else if (kind == 0) { c = mix(vec3f(0.24, 0.16, 0.10), vec3f(0.38, 0.28, 0.19), tone); }
   else if (kind == 1) {
-    c = mix(mix(vec3f(0.07, 0.17, 0.045), vec3f(0.19, 0.27, 0.06), tone * tone), vec3f(0.36, 0.26, 0.12), 1.0 - alive) * (0.7 + 0.3 * ax) * (0.85 + 0.3 * own);
-    // (a palm's dead fronds, hanging under its crown: straw, darker where they clasp the trunk; its dates: amber-brown)
-    if (tone < 0.1) { c = select(mix(vec3f(0.16, 0.12, 0.08), vec3f(0.33, 0.27, 0.17), ax * 2.0), vec3f(0.30, 0.15, 0.05), tone >= 0.06) * (0.85 + 0.3 * own); }
+    c = mix(mix(vec3f(0.042, 0.098, 0.030), vec3f(0.110, 0.158, 0.044), tone * tone), vec3f(0.28, 0.20, 0.09), 1.0 - alive) * (0.70 + 0.32 * ax) * (0.85 + 0.28 * own);
+    if (tone < 0.1) { c = select(mix(vec3f(0.14, 0.10, 0.065), vec3f(0.28, 0.22, 0.13), ax * 2.0), vec3f(0.25, 0.12, 0.04), tone >= 0.06) * (0.85 + 0.28 * own); }
   }
   // what the weather and the powers do to a crown's leaves, short of burning it: heat scorches them brown, cold rimes
   // them white (more on their upper sides; the pines and junipers carry their own snow), rain darkens them
@@ -22890,10 +22966,10 @@ ${TREE_COLOUR}
 fn crownForm(part : i32, q : vec3f) -> vec4f {
   if (part == 5) {
     let r = length(q.xz); let dir = q.xz / max(r, 1e-3);
-    let u = clamp((q.y - 1.2) / 7.9, 0.0, 1.0);
-    let inside = 1.0 - clamp(r / max(2.4 * (1.0 - u) + 0.1, 0.1), 0.0, 1.0);
-    let rad = dir * 0.86 * smoothstep(0.0, 0.5, r);
-    return vec4f(rad.x, 0.52, rad.y, (1.0 - 0.45 * inside) * mix(0.78, 1.0, u));
+    let u = clamp((q.y - 1.4) / 8.6, 0.0, 1.0);
+    let inside = 1.0 - clamp(r / max(2.6 * (1.0 - u) + 0.15, 0.15), 0.0, 1.0);
+    let rad = dir * 0.84 * smoothstep(0.0, 0.5, r);
+    return vec4f(rad.x, 0.54, rad.y, (1.0 - 0.52 * inside) * mix(0.72, 1.0, u));
   }
   var c = vec3f(0.3, 11.6, 0.0); var R = 5.6; var ry = 2.7;                // the canopy tree
   if (part == 1) { c = vec3f(${CROWN[0].toFixed(2)}, ${PALM_FORM.cy.toFixed(2)}, 0.0); R = ${PALM_FORM.R.toFixed(2)}; ry = ${PALM_FORM.ry.toFixed(2)}; }     // a palm
@@ -23047,9 +23123,11 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     formK = smoothstep(0.025, 0.14, toCam * F.misc.w);
     let nf = vec3f(ca * cf.x - sa * cf.z, cf.y, sa * cf.x + ca * cf.z);
     n = mix(n, nf * max(length(n), 0.5), formK);
-    // SpeedTree inner-canopy depth shadowing: dark emerald core inside the crown, bright sunlit outer foliage!
-    formAO = mix(select(1.0, 0.56 + 0.44 * cf.w, isCard), cf.w, formK);
-    if (part == 7) { formAO *= mix(mix(0.62, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
+    // Two-layer volumetric canopy depth shadowing: deeply-shaded interior core vs sunlit outer bough clusters!
+    let coreAO = select(0.50 + 0.50 * cf.w, 0.42 + 0.58 * cf.w, !isCard && (part == 11 || part == 13 || part == 7 || part == 5));
+    formAO = mix(coreAO, cf.w, formK);
+    if (part == 7) { formAO *= mix(mix(0.55, 1.0, smoothstep(-0.7, 0.45, n0.y)), 1.0, formK); }
+    if (part == 5) { formAO *= mix(0.52, 1.05, smoothstep(-0.55, 0.45, n0.y)); }
   }
 
   // ---- the wind: a steady lean that cannot go past flat, and a flutter that quickens with it
@@ -23145,24 +23223,23 @@ fn jtTall(part : i32) -> f32 { return select(select(select(${TREE_TALL.banana.to
     c = mix(c, vec3f(0.40, 0.23, 0.15) * (0.8 + 0.3 * th), smoothstep(0.55, 0.95, fract(own * 5.37)) * (0.2 + 0.55 * smoothstep(0.1, 0.4, a.x)));
   }
   else if (part == 9) {
-    // a juniper: dark, some bluer and some yellower, and snow lies on it where it is cold
-    c = mix(vec3f(0.04, 0.09, 0.05), vec3f(0.10, 0.17, 0.08), tone) * (0.8 + 0.3 * own) * foot;
-    c *= vec3f(1.0 + 0.12 * hu, 1.0 + 0.02 * hu, 1.0 - 0.06 * hu + 0.20 * max(-hu, 0.0));
-    c = mix(c, vec3f(0.88, 0.91, 0.96), smoothstep(0.80, 1.05, tone + n0.y * 0.25) * (1.0 - smoothstep(-3.0, 1.0, S.y)) * alive * 0.85);
+    // Alpine juniper: deep dark evergreen with realistic snow resting on upper surfaces where cold
+    c = mix(vec3f(0.024, 0.058, 0.032), vec3f(0.062, 0.110, 0.052), tone) * (0.82 + 0.28 * own) * foot;
+    c *= vec3f(1.0 + 0.12 * hu, 1.0 + 0.02 * hu, 1.0 - 0.06 * hu + 0.18 * max(-hu, 0.0));
+    c = mix(c, vec3f(0.84, 0.88, 0.94), smoothstep(0.24, 0.68, n0.y + 0.15 * (tone - 0.5)) * (1.0 - smoothstep(-3.0, 1.2, S.y)) * alive * 0.88);
   }
   else if (kind == 2) {
-    // scrub: its leafy tips green where the land is and dry where it is not, each bush its own; its stems woody low down
-    c = mix(mix(vec3f(0.34, 0.27, 0.16), vec3f(0.50, 0.43, 0.25), tone), vec3f(0.22, 0.32, 0.10), clamp(P.a * 0.6 + hu * 0.3, 0.0, 1.0)) * foot;
+    // scrub: muted dusty sage-olive & warm woody stems
+    c = mix(mix(vec3f(0.24, 0.19, 0.11), vec3f(0.36, 0.30, 0.17), tone), vec3f(0.11, 0.18, 0.058), clamp(P.a * 0.6 + hu * 0.3, 0.0, 1.0)) * foot;
     c *= vec3f(1.0 + 0.08 * hu, 1.0, 1.0 - 0.12 * hu) * (0.9 + 0.2 * fract(own * 3.71));
-    c = mix(vec3f(0.17, 0.12, 0.08) * (0.8 + 0.4 * tone), c, smoothstep(0.08, 0.42, a.x));
+    c = mix(vec3f(0.13, 0.095, 0.065) * (0.8 + 0.4 * tone), c, smoothstep(0.08, 0.42, a.x));
   }
   else {
-    // grass and reeds: green where the land is, dry where it is not, each tuft its own; the tips paler and drier (more
-    // where the land is dry), the foot dark; a reed's seed head brown
-    c = mix(vec3f(0.60, 0.50, 0.22), vec3f(0.20, 0.38, 0.08), clamp(P.a * 1.15 + hu * 0.3, 0.0, 1.0)) * (0.78 + 0.44 * th) * foot;
+    // grass and reeds: natural muted prairie sage-green & sunlit wheat-ochre
+    c = mix(vec3f(0.40, 0.33, 0.15), vec3f(0.095, 0.19, 0.052), clamp(P.a * 1.15 + hu * 0.3, 0.0, 1.0)) * (0.78 + 0.40 * th) * foot;
     c *= vec3f(1.0 + 0.10 * hu, 1.0 + 0.03 * hu, 1.0 - 0.14 * hu);
-    c = mix(c, vec3f(0.66, 0.57, 0.33) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
-    if (n0.y > 0.99) { c = mix(vec3f(0.20, 0.12, 0.06), vec3f(0.34, 0.22, 0.12), th) * (0.85 + 0.3 * own); }
+    c = mix(c, vec3f(0.46, 0.39, 0.22) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
+    if (n0.y > 0.99) { c = mix(vec3f(0.18, 0.11, 0.055), vec3f(0.28, 0.18, 0.095), th) * (0.85 + 0.3 * own); }
   }
   // (char, and the rain's darkening of small plants; the trees have had theirs in treeAlbedo)
   if (!(part <= 1 || straight)) {
@@ -23276,13 +23353,13 @@ fn artPlant(c : vec3f, uv : vec2f, layer : i32, pxUV : f32, albW : f32, nrmW : f
   let aLin = ta.rgb * ta.rgb;
   let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
   let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
-  let pTint = c * clamp(aLum * 4.0, 0.35, 1.85);
-  let pMatch = aLin * (cLum * 4.0);
-  var out = mix(c, mix(pTint, pMatch, 0.45), albW);
+  let pTint = c * clamp(aLum * 2.8, 0.42, 1.38);
+  let pMatch = aLin * clamp((cLum / aLum) * 0.78 + 0.25, 0.35, 1.50);
+  var out = mix(c, mix(pTint, pMatch, 0.42), albW);
   let nx = (tn.r * 2.0 - 1.0); let nz = (tn.g * 2.0 - 1.0);
-  let sunKick = clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.8, 0.8) * nrmW;
-  let ao = mix(0.50, 1.08, tn.b);
-  out *= clamp((1.0 + sunKick) * ao, 0.35, 1.65);
+  let sunKick = clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.75, 0.75) * nrmW;
+  let ao = mix(0.46, 1.04, tn.b);
+  out *= clamp((1.0 + sunKick) * ao, 0.32, 1.45);
   return out;
 }
 fn leafC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
@@ -23517,65 +23594,75 @@ fn procFolCard(uv : vec2f, layer : i32) -> FolSample {
     tone = select(0.92 + 0.14 * sin(fv * 6.2832), 1.30, rib > 0.5);
     ao = 0.85 + 0.18 * ax; sss = select(0.85, 0.25, rib > 0.5);
   } else if (layer == 1) {
-    // Alpine pine / spruce evergreen needle bough: dark woody shoot + dense radiating needle fans with sky gaps!
-    let stem = smoothstep(0.045 * (1.0 - 0.72 * py), 0.018 * (1.0 - 0.72 * py), ax) * step(py, 0.92);
-    let s1 = abs((px - 0.02) * 0.76 - (py - 0.28) * 0.65);
-    let s2 = abs((px + 0.02) * 0.76 + (py - 0.42) * 0.65);
-    let bough = max(stem, max(smoothstep(0.032, 0.012, s1) * step(0.25, py) * step(py, 0.78) * step(0.0, px),
-                              smoothstep(0.032, 0.012, s2) * step(0.38, py) * step(py, 0.88) * step(px, 0.0)));
-    let fanEnv = sin(clamp(py, 0.02, 0.98) * 3.14159) * (0.96 - 0.18 * py);
-    let nd1 = 0.5 + 0.5 * sin((py * 48.0 - ax * 18.0) * 3.14159);
-    let nd2 = 0.5 + 0.5 * sin((py * 31.0 - ax * 26.0 + 1.7) * 3.14159);
-    let nEdge = fanEnv * (0.68 + 0.34 * max(nd1, nd2));
-    let needles = smoothstep(nEdge + 0.06, nEdge - 0.06, ax) * smoothstep(0.18, 0.48, max(nd1, nd2) + 0.48 * (1.0 - ax / max(fanEnv, 0.1)));
+    // Alpine Norway Spruce drooping bough spray: central dark woody bough + 4 feathered lateral needle sub-twigs!
+    let stem = smoothstep(0.048 * (1.0 - 0.68 * py), 0.018 * (1.0 - 0.68 * py), ax) * step(py, 0.93);
+    let d1 = abs((ax - 0.03) * 0.72 - (py - 0.18) * 0.69);
+    let d2 = abs((ax - 0.03) * 0.66 - (py - 0.44) * 0.75);
+    let bough = max(stem, max(smoothstep(0.028, 0.010, d1) * step(0.16, py) * step(py, 0.74),
+                              smoothstep(0.025, 0.009, d2) * step(0.42, py) * step(py, 0.88)));
+    // Full lush feathery evergreen bough silhouette with deep fine needle fringe & realistic sky gaps
+    let env = smoothstep(0.02, 0.18, py) * smoothstep(1.0, 0.86, py) * (0.98 - 0.24 * py * py);
+    let n1 = 0.5 + 0.5 * sin((py * 54.0 - ax * 22.0) * 3.14159);
+    let n2 = 0.5 + 0.5 * sin((py * 35.0 - ax * 30.0 + 1.4) * 3.14159);
+    let n3 = ln2(vec2f(px * 9.0, py * 11.0));
+    let lobeW = env * (0.76 + 0.26 * n3 + 0.14 * max(n1, n2));
+    let subFork1 = smoothstep(0.22 + 0.06 * n1, 0.12, d1) * step(0.14, py) * step(py, 0.82);
+    let subFork2 = smoothstep(0.19 + 0.05 * n2, 0.10, d2) * step(0.38, py) * step(py, 0.92);
+    let coreNeedle = smoothstep(lobeW + 0.06, lobeW - 0.06, ax) * smoothstep(0.24, 0.56, max(n1, n2) * 0.6 + n3 * 0.4 + 0.44 * (1.0 - ax / max(lobeW, 0.12)));
+    let needles = max(coreNeedle, max(subFork1, subFork2) * smoothstep(0.18, 0.48, max(n1, n2) + 0.30));
     alpha = max(bough, needles);
-    twig = bough * (1.0 - needles * 0.45);
-    nx = (nd1 - 0.5) * 0.95; nz = (nd2 - 0.5) * 0.75;
-    tone = 0.72 + 0.46 * max(nd1, nd2);
-    ao = mix(0.58, 1.08, clamp(ax / max(fanEnv, 0.12) * 0.65 + py * 0.35, 0.0, 1.0)); sss = 0.45 * (1.0 - twig);
+    twig = bough * (1.0 - needles * 0.35);
+    nx = (n1 - 0.5) * 0.95; nz = (n2 - 0.5) * 0.85;
+    tone = 0.72 + 0.42 * (0.55 * max(n1, n2) + 0.45 * n3);
+    ao = mix(0.56, 1.08, clamp(ax / max(env, 0.14) * 0.55 + py * 0.45, 0.0, 1.0)); sss = 0.38 * (1.0 - twig);
   } else if (layer == 4) {
-    // Savanna umbrella-thorn acacia / scrub: fine forked woody twigs + feathery bipinnate airy leaf sprays!
+    // Savanna umbrella-thorn acacia / scrub: fine forked woody twigs + feathery bipinnate horizontal canopy spray!
     let t0 = smoothstep(0.028 * (1.0 - 0.6 * py), 0.010, ax) * step(py, 0.78);
     let tL = smoothstep(0.022, 0.008, abs((px + 0.04) * 0.78 + (py - 0.24) * 0.62)) * step(0.22, py) * step(py, 0.82) * step(px, 0.02);
     let tR = smoothstep(0.022, 0.008, abs((px - 0.04) * 0.78 - (py - 0.30) * 0.62)) * step(0.28, py) * step(py, 0.86) * step(-0.02, px);
     twig = max(t0, max(tL, tR));
-    let env = smoothstep(0.08, 0.32, py) * smoothstep(1.0, 0.76, py) * smoothstep(0.98, 0.42, ax);
+    let env = smoothstep(0.06, 0.26, py) * smoothstep(1.0, 0.78, py) * smoothstep(0.99, 0.44, ax);
     let cl1 = ln2(vec2f(px * 6.5, py * 7.5)); let cl2 = ln2(vec2f(px * 19.0 + 4.1, py * 21.0 - 2.3));
-    let pin = smoothstep(0.46, 0.60, cl1 * 0.55 + cl2 * 0.45 + env * 0.36 - 0.18);
-    alpha = max(twig, pin * smoothstep(0.04, 0.22, env));
+    let pin = smoothstep(0.40, 0.56, cl1 * 0.55 + cl2 * 0.45 + env * 0.42 - 0.14);
+    alpha = max(twig, pin * smoothstep(0.04, 0.20, env));
     nx = (cl2 - 0.5) * 1.1; nz = (cl1 - 0.5) * 0.9;
-    tone = 0.78 + 0.44 * cl2; ao = 0.68 + 0.38 * cl1; sss = 0.70 * (1.0 - twig);
+    tone = 0.76 + 0.40 * cl2; ao = 0.64 + 0.38 * cl1; sss = 0.55 * (1.0 - twig);
   } else {
-    // Broadleaf / Kapok (layer 0): sculpted woody twig + 11 layered pointed veined oval leaves with crisp sky gaps!
-    let stem = smoothstep(0.032 * (1.0 - 0.7 * py), 0.012, ax) * step(py, 0.85);
+    // Broadleaf / Kapok (layer 0): forked dark woody bough + 18 lush overlapping veined leaves filling a rich organic bough spray!
+    let stem = smoothstep(0.032 * (1.0 - 0.68 * py), 0.012, ax) * step(py, 0.84);
+    let fL = smoothstep(0.022, 0.008, abs((px + 0.03) * 0.74 + (py - 0.26) * 0.67)) * step(0.24, py) * step(py, 0.72) * step(px, 0.0);
+    let fR = smoothstep(0.022, 0.008, abs((px - 0.03) * 0.74 - (py - 0.30) * 0.67)) * step(0.28, py) * step(py, 0.76) * step(0.0, px);
+    let wood = max(stem, max(fL, fR));
     var lA = 0.0; var lV = 0.5; var lS = 0.0; var lT = 1.0; var lDepth = 0.6;
-    var LP = array<vec4f, 11>(
-      vec4f( 0.00, 0.66,  0.04, 0.99), vec4f(-0.06, 0.56, -0.58, 0.81), vec4f( 0.06, 0.58,  0.56, 0.82),
-      vec4f(-0.04, 0.36, -0.78, 0.62), vec4f( 0.04, 0.38,  0.76, 0.64), vec4f(-0.02, 0.18, -0.84, 0.52),
-      vec4f( 0.02, 0.20,  0.84, 0.52), vec4f(-0.26, 0.48, -0.35, 0.93), vec4f( 0.26, 0.50,  0.35, 0.93),
-      vec4f(-0.22, 0.26, -0.52, 0.85), vec4f( 0.22, 0.28,  0.52, 0.85)
+    var LP = array<vec4f, 18>(
+      vec4f( 0.00, 0.66,  0.03, 0.99), vec4f(-0.08, 0.58, -0.52, 0.85), vec4f( 0.08, 0.60,  0.50, 0.86),
+      vec4f(-0.05, 0.42, -0.78, 0.62), vec4f( 0.05, 0.44,  0.76, 0.64), vec4f(-0.04, 0.24, -0.86, 0.50),
+      vec4f( 0.04, 0.26,  0.86, 0.50), vec4f(-0.34, 0.52, -0.42, 0.90), vec4f( 0.34, 0.54,  0.42, 0.90),
+      vec4f(-0.36, 0.32, -0.72, 0.69), vec4f( 0.36, 0.34,  0.72, 0.69), vec4f(-0.24, 0.16, -0.82, 0.56),
+      vec4f( 0.24, 0.18,  0.82, 0.56), vec4f(-0.48, 0.42, -0.66, 0.75), vec4f( 0.48, 0.44,  0.66, 0.75),
+      vec4f(-0.18, 0.64, -0.32, 0.94), vec4f( 0.18, 0.65,  0.32, 0.94), vec4f( 0.00, 0.36,  0.05, 0.99)
     );
-    for (var i = 0; i < 11; i++) {
+    for (var i = 0; i < 18; i++) {
       let d4 = LP[i];
-      let len = select(0.36, 0.42, i < 5); let wid = select(0.18, 0.21, i < 5);
+      let len = select(0.36, 0.44, i < 7); let wid = select(0.18, 0.22, i < 7);
       let hit = leafOval(p, d4.xy, normalize(d4.zw), len, wid);
       if (hit.x > lA) {
         lA = hit.x; lS = hit.y; lV = hit.z;
-        let fi = f32(i) / 11.0;
-        lT = 0.80 + 0.38 * fract(fi * 3.7 + 0.2);
-        lDepth = 0.62 + 0.42 * (1.0 - fi * 0.7);
+        let fi = f32(i) / 18.0;
+        lT = 0.76 + 0.36 * fract(fi * 4.3 + 0.2);
+        lDepth = 0.56 + 0.46 * (1.0 - fi * 0.65);
       }
     }
-    alpha = max(stem, lA);
-    twig = stem * (1.0 - lA * 0.85);
+    alpha = max(wood, lA);
+    twig = wood * (1.0 - lA * 0.85);
     nx = lS * 0.78 + (lV - 0.5) * 0.35; nz = (lV - 0.5) * 0.55;
-    tone = lT; ao = lDepth; sss = 0.80 * (1.0 - twig);
+    tone = lT; ao = lDepth; sss = 0.72 * (1.0 - twig);
   }
-  let baseTint = mix(vec3f(tone), vec3f(0.32, 0.22, 0.14), twig);
+  let baseTint = mix(vec3f(tone), vec3f(0.22, 0.15, 0.095), twig);
   return FolSample(baseTint, alpha, nx, nz, ao, sss, twig);
 }
 
-// Per-pixel Unreal Engine 5 Two-Sided Foliage PBR + Alpha-Cutout + Marigold Normal Mapping + Golden Subsurface Glow!
+// Per-pixel Unreal Engine 5 Two-Sided Foliage PBR + Alpha-Cutout + Marigold Normal Mapping + Natural Subsurface Glow!
 fn shadePlant(v : VOut) -> vec4f {
   // Always compute screen-space derivatives in 100% uniform control flow BEFORE any branch or discard!
   let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
@@ -23586,44 +23673,28 @@ fn shadePlant(v : VOut) -> vec4f {
   let cardUV = vec2f(v.leaf.x, 1.0 - v.leaf.y);
   let layer = clamp(i32(v.leaf.z + 0.5), 0, 5);
   let distW = v.airA.w;
-  let cut = mix(0.50, 0.34, smoothstep(55.0, 200.0, distW));
+  let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
   let dim = textureDimensions(tFolAlb).x;
 
-  var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.72;
+  var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.62;
   if (dim >= 32u) {
-    // Precision per-species UV framing from our visual audit of foliage_v1.bin so every frond/leaf card maps a single centered specimen!
-    var sUV = cardUV;
-    var envMask = 1.0;
-    if (layer == 2) {
-      // Palm frond: frame the top-center straight vertical frond of Layer 2 + crisp single-frond tapered leaflet envelope!
-      let py = 1.0 - cardUV.y; let ax = abs(cardUV.x * 2.0 - 1.0);
-      let env = smoothstep(0.0, 0.10, py) * (1.0 - 0.78 * pow(py, 1.65));
-      envMask = smoothstep(env + 0.05, env - 0.04, ax);
-      sUV = vec2f(0.37 + cardUV.x * 0.30 + (1.0 - cardUV.y) * 0.04, 0.01 + cardUV.y * 0.44);
-    } else if (layer == 3) {
-      // Tree fern: isolate the primary centered lacy fern frond (0.06..0.64 across) with clean margin!
-      sUV = vec2f(0.06 + cardUV.x * 0.58, 0.02 + cardUV.y * 0.96);
-    } else if (layer == 5) {
-      // Banana leaf: isolate the single straight glossy wind-torn paddle blade (0.65..0.99 across)!
-      sUV = vec2f(0.65 + cardUV.x * 0.34, 0.01 + cardUV.y * 0.87);
-    }
+    // foliage_v2.bin: clean centered isolated horizontal boughs & single fronds (full 0..1 UV, zero crop hacks!)
     let pxUV = max(length(dX.xy), length(dY.xy));
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
-    let ta = textureSampleLevel(tFolAlb, sFol, sUV, layer, lod);
-    if (ta.a * envMask < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
-    let tn = textureSampleLevel(tFolNrm, sFol, sUV, layer, lod);
+    let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
+    if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
     let aLin = ta.rgb * ta.rgb;
     let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
-    // Preserve dark woody twigs inside photographic branch cards while harmonizing green leaves with biome/snow/scorch!
-    let isLeaf = smoothstep(0.015, 0.13, ta.g - max(ta.r, ta.b) * 0.80);
-    let pMatch = aLin * clamp((cLum / aLum) * 0.75 + 0.45, 0.40, 2.10);
-    let leafAlb = mix(v.color * clamp(aLum * 4.2, 0.38, 1.85), pMatch, 0.65);
-    alb = mix(aLin * 1.15, leafAlb, isLeaf);
-    let snowish = smoothstep(0.55, 0.82, min(v.color.r, min(v.color.g, v.color.b)));
-    alb = mix(alb, v.color, snowish * 0.82);
+    let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
+    let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+    let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
+    alb = mix(aLin * 0.90, leafAlb, isLeaf);
+    let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
+    alb = mix(alb, v.color, snowish * 0.86);
     nx = tn.r * 2.0 - 1.0; nz = tn.g * 2.0 - 1.0;
-    microAO = mix(0.46, 1.08, tn.b);
+    microAO = mix(0.44, 1.06, tn.b);
     sssMask = tn.a * isLeaf;
   } else {
     let pf = procFolCard(cardUV, layer);
@@ -23637,20 +23708,29 @@ fn shadePlant(v : VOut) -> vec4f {
   let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(wn0.y) > 0.92);
   let tg = normalize(cross(refUp, wn0)); let bt = cross(wn0, tg);
   let nrmFade = 1.0 - smoothstep(45.0, 150.0, distW);
-  let N = normalize(wn0 + (tg * nx + bt * nz) * 0.68 * nrmFade);
+  let N = normalize(wn0 + (tg * nx + bt * nz) * 0.62 * nrmFade);
+
+  // Per-pixel crisp snow dusting on upward-facing pine needle ridges (leaves underside needles rich dark spruce green!)
+  if (layer == 1) {
+    let snowAmt = smoothstep(0.35, 0.78, min(v.color.r, min(v.color.g, v.color.b)));
+    if (snowAmt > 0.02) {
+      let ridgeSnow = smoothstep(0.14, 0.62, N.y + 0.15 * (microAO - 0.75)) * snowAmt;
+      alb = mix(vec3f(0.025, 0.062, 0.036) * (0.75 + 0.45 * microAO), vec3f(0.84, 0.88, 0.94), ridgeSnow);
+    }
+  }
 
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   let view = normalize(F.cam.xyz - v.wpos);
   let lit = v.wnrm.w;
   let formAO = v.airM.w;
-  let nl = clamp(dot(N, sunDir) * 0.68 + 0.34, 0.06, 1.0);
-  // Unreal Engine Two-Sided Foliage backlit golden-emerald subsurface scattering + waxy cuticle highlight
-  let back = pow(clamp(dot(-view, sunDir), 0.0, 1.0), 2.6) * 1.15 + max(dot(-N, sunDir), 0.0) * 0.32;
-  let sss = vec3f(1.22, 1.38, 0.48) * (back * sssMask * lit);
+  let nl = clamp(dot(N, sunDir) * 0.74 + 0.28, 0.04, 1.0);
+  // Subtle physically-grounded sunlit backlit translucency ONLY when viewing toward the sun (NO neon yellow wash!)
+  let back = pow(clamp(dot(-view, sunDir), 0.0, 1.0), 3.4) * 0.68 + max(dot(-N, sunDir), 0.0) * 0.14;
+  let sss = vec3f(0.82, 0.98, 0.36) * (back * sssMask * lit);
   let H = normalize(sunDir + view);
-  let spec = pow(max(dot(N, H), 0.0), 26.0) * 0.24 * lit * (0.30 + 0.70 * sssMask) * nrmFade;
-  let skyL = mix(F.pal[5].rgb * 0.24 + F.skyHorizon.rgb * 0.16, F.skyTop.rgb * 0.96 + F.skyHorizon.rgb * 0.26, 0.5 + 0.5 * N.y);
-  let bounce = sunC * vec3f(0.80, 0.48, 0.24) * 0.10 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
+  let spec = pow(max(dot(N, H), 0.0), 30.0) * 0.14 * lit * (0.25 + 0.75 * sssMask) * nrmFade;
+  let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
+  let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
   let fireG = max(v.leaf.w - 100.0, 0.0);
   col += vec3f(3.2, 1.0, 0.18) * fireG;
@@ -23748,7 +23828,7 @@ const TALL = array<f32, 7>(7.0, 7.0, 7.0, ${TREE_TALL.broadleaf.toFixed(1)}, ${T
   let g = Sh.x - Sh.y;
   let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
   let midPos = vec3f(mid.x, g, mid.y);
-  let dark = 0.52 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
+  let dark = 0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
   var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
@@ -23915,7 +23995,7 @@ struct FOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,     // whe
 // (a palm's and a thorn tree's crowns are drawn as theirs are: PALM_CARD, THORN_CARD)
 const FT = array<vec4f, 14>(
   vec4f(0.0, 0.0, 0.0, 0.0), vec4f(${CROWN[1].toFixed(2)}, 0.24, 0.0, 0.0),
-  vec4f(0.0, 1.2, 2.3, 9.1), vec4f(1.3, 0.14, 0.0, 0.0),
+  vec4f(0.0, 1.4, 2.55, 10.0), vec4f(1.5, 0.16, 0.0, 0.0),
   vec4f(0.0, 0.0, 0.0, 0.0), vec4f(4.7, 0.17, 0.0, 0.0),
   vec4f(0.3, 11.6, 5.6, 2.7), vec4f(8.6, 0.30, 0.0, 0.0),
   vec4f(0.3, 27.0, 9.6, 2.1), vec4f(24.3, 0.45, 0.0, 0.0),
@@ -25749,10 +25829,10 @@ var Plants = class {
 var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
 var GIANT2 = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 var GIANT_UP = [25, 45];
-var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 22, near: 5.5, mid: 14, back: 6 };
+var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: 9, mid: 18, back: 15 };
 var RINGS = [
-  { ...GRASS_FAR[0], ahead: 16, back: 12, reach: 46, mesh: 5, up0: 30, up1: 70, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 40, back: 30, reach: 180, mesh: 6, up0: 70, up1: 150, bridge: 6 }
+  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: 36, up1: 82, bridge: 4 },
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: 185, mesh: 6, up0: 78, up1: 165, bridge: 6 }
 ];
 for (const q of [SMALL, GIANT2, GRASS, ...RINGS]) {
   q.tileM = q.tile * q.cell;
@@ -25846,17 +25926,6 @@ function small(detail) {
       for (let k = 0; k < 4; k++) m.tri(top, rim[k], rim[(k + 1) % 4]);
     }
   });
-  if (detail === 0) {
-    for (let c = 0; c < 2; c++) {
-      const az = c * 1.57 + 0.42, sx = Math.cos(az) * 0.26, sz = Math.sin(az) * 0.26;
-      const b0 = m.vert(-sx, 0, -sz, 0, 0, 2, 3, 0, c, 0);
-      const b1 = m.vert(sx, 0, sz, 1, 0, 2, 3, 0, c, 0);
-      const t0 = m.vert(-sx * 1.15, 1.05, -sz * 1.15, 0, 1, 2, 3, 0, c, 1);
-      const t1 = m.vert(sx * 1.15, 1.05, sz * 1.15, 1, 1, 2, 3, 0, c, 1);
-      m.tri(b0, b1, t1);
-      m.tri(b0, t1, t0);
-    }
-  }
   return m;
 }
 function ball(m, r, part, detail) {
@@ -25945,57 +26014,41 @@ function sunflower(detail) {
 }
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
-  const blades = [9, 7, 4][detail], wide = [0.028, 0.034, 0.06][detail];
+  const blades = [9, 6, 4][detail], wide = [0.024, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
-    const az = b * 2.39996 + 0.35 + b % 3 * 0.12;
-    const out = 0.14 + b * 5 % 5 * 0.058, len2 = 0.62 + b * 7 % 6 * 0.105;
+    const az = b * 2.39996 + 0.35 + b % 3 * 0.14;
+    const out = 0.12 + b * 5 % 5 * 0.055, len2 = 0.5 + b * 7 % 7 * 0.092;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
-    const rad0 = 0.025 + Math.sqrt((b + 0.5) / blades) * 0.14;
+    const rad0 = 0.02 + Math.sqrt((b + 0.5) / blades) * 0.15;
     const bx = dx * rad0, bz = dz * rad0;
-    const tw = (b % 2 ? 1 : -1) * 0.035;
+    const tw = (b % 2 ? 1 : -1) * 0.038;
     const a = m.vert(bx - sx * wide, 0, bz - sz * wide, -1, 0, 0, 0, 0, b, 0);
     const c = m.vert(bx + sx * wide, 0, bz + sz * wide, 1, 0, 0, 0, 0, b, 0);
     if (detail === 0) {
-      const m1x = bx + dx * out * 0.48 + sx * tw * 0.4, m1z = bz + dz * out * 0.48 + sz * tw * 0.4;
-      const m2x = bx + dx * out * 1.45 + sx * tw, m2z = bz + dz * out * 1.45 + sz * tw;
-      const tx = bx + dx * out * 2.75 + sx * tw * 1.6, tz = bz + dz * out * 2.75 + sz * tw * 1.6;
-      const e1 = m.vert(m1x - sx * wide * 0.86, len2 * 0.38, m1z - sz * wide * 0.86, -1, 0, 0, 0, 0, b, 0.36);
-      const f1 = m.vert(m1x + sx * wide * 0.86, len2 * 0.38, m1z + sz * wide * 0.86, 1, 0, 0, 0, 0, b, 0.4);
-      const e2 = m.vert(m2x - sx * wide * 0.52, len2 * 0.78, m2z - sz * wide * 0.52, -1, 0, 0, 0, 0, b, 0.74);
-      const f2 = m.vert(m2x + sx * wide * 0.52, len2 * 0.78, m2z + sz * wide * 0.52, 1, 0, 0, 0, 0, b, 0.78);
-      const tip = m.vert(tx, len2 * 0.96, tz, 0, 0, 0, 0, 0, b, 1);
+      const m1x = bx + dx * out * 0.45 + sx * tw * 0.4, m1z = bz + dz * out * 0.45 + sz * tw * 0.4;
+      const m2x = bx + dx * out * 1.4 + sx * tw, m2z = bz + dz * out * 1.4 + sz * tw;
+      const tx = bx + dx * out * 2.65 + sx * tw * 1.6, tz = bz + dz * out * 2.65 + sz * tw * 1.6;
+      const e1 = m.vert(m1x - sx * wide * 0.85, len2 * 0.38, m1z - sz * wide * 0.85, -1, 0, 0, 0, 0, b, 0.36);
+      const f1 = m.vert(m1x + sx * wide * 0.85, len2 * 0.38, m1z + sz * wide * 0.85, 1, 0, 0, 0, 0, b, 0.4);
+      const e2 = m.vert(m2x - sx * wide * 0.5, len2 * 0.76, m2z - sz * wide * 0.5, -1, 0, 0, 0, 0, b, 0.74);
+      const f2 = m.vert(m2x + sx * wide * 0.5, len2 * 0.76, m2z + sz * wide * 0.5, 1, 0, 0, 0, 0, b, 0.78);
+      const tip = m.vert(tx, len2 * 0.94, tz, 0, 0, 0, 0, 0, b, 1);
       m.tri(a, c, f1);
       m.tri(a, f1, e1);
       m.tri(e1, f1, f2);
       m.tri(e1, f2, e2);
       m.tri(e2, f2, tip);
     } else if (detail === 1) {
-      const m1x = bx + dx * out * 0.95, m1z = bz + dz * out * 0.95;
-      const e = m.vert(m1x - sx * wide * 0.72, len2 * 0.56, m1z - sz * wide * 0.72, -1, 0, 0, 0, 0, b, 0.56);
-      const f = m.vert(m1x + sx * wide * 0.72, len2 * 0.56, m1z + sz * wide * 0.72, 1, 0, 0, 0, 0, b, 0.56);
-      const tip = m.vert(bx + dx * out * 2.55, len2 * 0.96, bz + dz * out * 2.55, 0, 0, 0, 0, 0, b, 1);
+      const m1x = bx + dx * out * 0.92, m1z = bz + dz * out * 0.92;
+      const e = m.vert(m1x - sx * wide * 0.7, len2 * 0.55, m1z - sz * wide * 0.7, -1, 0, 0, 0, 0, b, 0.56);
+      const f = m.vert(m1x + sx * wide * 0.7, len2 * 0.55, m1z + sz * wide * 0.7, 1, 0, 0, 0, 0, b, 0.56);
+      const tip = m.vert(bx + dx * out * 2.5, len2 * 0.94, bz + dz * out * 2.5, 0, 0, 0, 0, 0, b, 1);
       m.tri(a, c, f);
       m.tri(a, f, e);
       m.tri(e, f, tip);
     } else {
-      const tip = m.vert(bx + dx * out * 2.4, len2, bz + dz * out * 2.4, 0, 0, 0, 0, 0, b, 1);
+      const tip = m.vert(bx + dx * out * 2.35, len2 * 0.96, bz + dz * out * 2.35, 0, 0, 0, 0, 0, b, 1);
       m.tri(a, c, tip);
-    }
-  }
-  if (detail === 0) {
-    for (let c = 0; c < 2; c++) {
-      const az = c * 1.57 + 0.65, sx = Math.cos(az) * 0.34, sz = Math.sin(az) * 0.34;
-      const dx = -Math.sin(az) * 0.14, dz = Math.cos(az) * 0.14;
-      const b0 = m.vert(-sx, 0, -sz, 0, 0, 1, 3, 0, c, 0);
-      const b1 = m.vert(sx, 0, sz, 1, 0, 1, 3, 0, c, 0);
-      const m0 = m.vert(-sx * 1.05 + dx * 0.4, 0.54, -sz * 1.05 + dz * 0.4, 0, 0.52, 1, 3, 0, c, 0.52);
-      const m1 = m.vert(sx * 1.05 + dx * 0.4, 0.54, sz * 1.05 + dz * 0.4, 1, 0.52, 1, 3, 0, c, 0.52);
-      const t0 = m.vert(-sx * 1.12 + dx, 1.06, -sz * 1.12 + dz, 0, 1, 1, 3, 0, c, 1);
-      const t1 = m.vert(sx * 1.12 + dx, 1.06, sz * 1.12 + dz, 1, 1, 1, 3, 0, c, 1);
-      m.tri(b0, b1, m1);
-      m.tri(b0, m1, m0);
-      m.tri(m0, m1, t1);
-      m.tri(m0, t1, t0);
     }
   }
   return m;
@@ -26019,15 +26072,11 @@ var FLOWER_DRAW = (
   `
 ${FRAME}
 ${SKY}
-@group(1) @binding(0) var tFolAlb : texture_2d_array<f32>; // Colab UE5 Cutout Foliage (Layer 6: meadow grass, Layer 7: wildflower spray)
-@group(1) @binding(1) var tFolNrm : texture_2d_array<f32>; // Colab UE5 Cutout Foliage (Marigold Nx, Nz, AO, Translucency)
-@group(1) @binding(2) var sFol : sampler;
 struct VOut {
   @builtin(position) pos : vec4f,
   @location(0) color : vec3f,
-  @location(1) uv : vec4f,    // xy: cardUV or (across, tAlong); z: mode (0=blade/petal, 1=grass card L6, 2=wildflower card L7); w: lit/petalShade
-  @location(2) tint : vec4f,  // rgb: biome flower accent tint (L7) or sunlit highlight color; w: cloudVis (1-cb.a)
-  @location(3) airA : vec3f,  // additive haze/cloud front (so card alpha-cutouts & micro-shading stay sealed behind clouds!)
+  @location(1) uv : vec4f,    // xy: (across, tAlong); z: mode (-1=blade, 0=petal/stem); w: lit/petalShade
+  @location(2) airA : vec3f,  // additive haze/cloud front
 }
 @vertex fn vs(@location(0) a0 : vec3f, @location(1) hl0 : vec3f, @location(2) a2 : vec4f,
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
@@ -26037,8 +26086,6 @@ struct VOut {
   let code = i32(a2.x + 0.5); let part = code % 4;
   let kind = i32(floor(i3.z)); let own = fract(i3.z) / 0.99;
   if (scale <= 0.0 || code / 4 != kind) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let isCard = part == 3 && ((kind == ${GRASS_KIND} && hl0.z > 0.5) || (kind == 0 && hl0.z > 1.5));
-  let cardMode = select(0.0, select(1.0, 2.0, kind == 0), isCard);
   let t = a0.y;
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);
   let r2 = fract(own * 13.7 + a2.z * 0.61);
@@ -26048,7 +26095,7 @@ struct VOut {
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   var foot = vec2f(ca * a0.x - sa * a0.z, sa * a0.x + ca * a0.z) * scale * spread;
   if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
-  var hl = select(vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z), vec3f(0.0), isCard || kind == ${GRASS_KIND});
+  var hl = select(vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z), vec3f(0.0), kind == ${GRASS_KIND});
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
   let hgt = tall * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
@@ -26108,14 +26155,14 @@ struct VOut {
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
   } else if (kind == ${GRASS_KIND}) {
-    // grass: green or straw as the swathe it stands in is, darker at the foot, paler at the tips; where it grows
-    // tallest the tips carry seed heads, paler still. The bent parts of a wave catch the light.
+    // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
+    // natural sage-olive & warm wheat-ochre blade variety, subtle golden seed-head tips, ZERO neon lime glow!
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    // (deep in the clump the blades shade each other; each clump a little greener or more golden than the next)
-    // (the far rings' tufts, a2.y 1: their broad blades stand apart, so their feet are shaded less)
-    c = green * mix(0.18 + 0.90 * t * (0.4 + 0.6 * t), 0.50 + 0.55 * t, a2.y) * (0.78 + 0.42 * r2) * mix(vec3f(0.92, 1.06, 0.95), vec3f(1.06, 1.02, 0.88), r);
-    c = mix(c, F.grass[1].rgb * 1.15, smoothstep(0.84, 1.0, t) * i3.y * 0.4);
-    c *= 1.0 + 0.25 * min(length(i1.xy), 1.0) * t;
+    let rootShade = mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y);
+    let hueVar = mix(vec3f(0.88, 1.00, 0.92), vec3f(1.12, 1.02, 0.80), r);
+    c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
+    c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
+    c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -26138,123 +26185,40 @@ struct VOut {
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
-  // ---- light: the sun (petals let it through, and glow against it), the sky, the land's shadow
+  // ---- light: realistic sunlit blades (subtle backlit translucency toward sun ONLY, NO radioactive yellow flood!)
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
-  var through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.85 * f32(part == 1);
-  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 1.8) * 1.35 * t * t; }
-  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 14.0) * 0.28 * t, kind == ${GRASS_KIND});
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * select(1.0, 0.72, kind == ${GRASS_KIND});
-  var col = c * (sunC * (0.52 + 0.38 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.55 + 0.28 * f32(part == 1)) + sunC * vec3f(0.80, 0.46, 0.24) * 0.09);
+  var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
+  if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
+  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});
+  let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
+  var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   let litCol = col * airM.rgb;
-  var accent = F.flora[2].rgb;
-  if (r < i3.x) { accent = F.flora[0].rgb; } else if (r < i3.y) { accent = F.flora[1].rgb; }
-  if (kind == ${GRASS_KIND}) { accent = F.grass[1].rgb * 1.15; }
   o.color = litCol;
   o.airA = airA.rgb;
-  if (isCard) {
-    o.uv = vec4f(hl0.x, 1.0 - hl0.y, cardMode, select(i3.y, petals, kind == 0));
-  } else {
-    let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-    o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
-  }
-  let cloudVis = clamp(max(airM.r, max(airM.g, airM.b)), 0.0, 1.0);
-  o.tint = vec4f(accent * (sunC * (0.65 + 0.35 * max(sunDir.y, 0.0)) * i1.w + skyL * 0.65) * airM.rgb, cloudVis);
+  let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
+  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
   return o;
 }
-fn flHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
-  // Always evaluate derivatives in uniform control flow BEFORE any branch or discard!
-  let dU = dpdx(v.uv.xy); let dV = dpdy(v.uv.xy);
+  // ZERO discard in FLOWER_DRAW -> full Adreno 740 Early-Z depth rejection & ultra-fast 30 fps meadow rendering!
   let mode = v.uv.z;
-  // ---- Mode 1 / 2: Photorealistic UE5 Alpha-Cutout Meadow Grass Seed-Plumes (Layer 6) & Wildflower Bouquets (Layer 7)
-  if (mode > 0.5) {
-    let layer = select(6, 7, mode > 1.5);
-    let dim = textureDimensions(tFolAlb).x;
-    if (dim >= 32u) {
-      let pxUV = max(length(dU), length(dV));
-      let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
-      let ta = textureSampleLevel(tFolAlb, sFol, v.uv.xy, layer, lod);
-      if (ta.a < 0.50) { discard; }
-      let tn = textureSampleLevel(tFolNrm, sFol, v.uv.xy, layer, lod);
-      let aLin = ta.rgb * ta.rgb;
-      let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
-      let ao = mix(0.55, 1.12, tn.b);
-      let nx = tn.r * 2.0 - 1.0; let nz = tn.g * 2.0 - 1.0;
-      let sunKick = 1.0 + clamp(nx * F.sunDir.x + nz * F.sunDir.z, -0.6, 0.7) * 0.42;
-      let isGreen = smoothstep(0.015, 0.12, ta.g - max(ta.r, ta.b) * 0.85);
-      var col = v.color * clamp(aLum * 4.4, 0.35, 1.95);
-      if (layer == 7) {
-        // Green leaves/stems keep rich botanical texture; bright petals take biome wildflower tint!
-        let flowerCol = mix(v.tint.rgb * clamp(aLum * 3.8, 0.5, 1.7), col, isGreen);
-        col = mix(col, flowerCol, smoothstep(0.1, 0.5, v.uv.w));
-      } else {
-        // Golden meadow seed plumes & sunlit clover tips shimmer above deep rooted grass
-        col = mix(v.tint.rgb * clamp(aLum * 3.8, 0.45, 1.85), col, isGreen);
-      }
-      return vec4f(col * ao * sunKick + v.airA, 1.0);
-    }
-    // Crisp procedural botanical cutout fallback (instant upgrade even before foliage_v1.bin finishes baking!)
-    let u = v.uv.x; let y = 1.0 - v.uv.y; // y: 0 bottom -> 1 top
-    if (layer == 6) {
-      // Feathery meadow grass stalks + drooping golden seed-head panicles
-      var a = 0.0; var seed = 0.0; var sh = 1.0;
-      for (var i = 0; i < 5; i++) {
-        let fi = f32(i);
-        let x0 = 0.16 + fi * 0.17;
-        let lean = (fi - 2.0) * 0.095;
-        let h = 0.72 + 0.24 * fract(fi * 0.618 + 0.2);
-        let cx = x0 + lean * y * y;
-        let w = 0.022 * (1.0 - 0.72 * clamp(y / h, 0.0, 1.0));
-        let stalk = smoothstep(w + 0.012, w - 0.008, abs(u - cx)) * step(y, h);
-        let top = clamp((y - h * 0.64) / (h * 0.36), 0.0, 1.0);
-        let spW = 0.068 * sin(top * 3.14159) * (0.65 + 0.35 * sin(top * 28.0));
-        let plume = smoothstep(spW + 0.012, spW - 0.010, abs(u - cx)) * step(h * 0.64, y) * step(y, h);
-        if (plume > a) { a = plume; seed = 1.0; sh = 0.85 + 0.30 * sin(top * 28.0); }
-        if (stalk > a) { a = stalk; sh = 0.75 + 0.45 * y; }
-      }
-      if (a < 0.45) { discard; }
-      let col = mix(v.color * sh, v.tint.rgb * sh, seed * 0.82);
-      return vec4f(col + v.airA, 1.0);
-    } else {
-      // Natural leafy wildflower spray with stems, serrated basal leaves & clustered 5-petal blooms
-      var a = 0.0; var bloom = 0.0; var sh = 1.0;
-      for (var i = 0; i < 3; i++) {
-        let fi = f32(i);
-        let bx = 0.24 + fi * 0.26; let bh = 0.56 + 0.28 * select(0.4, 1.0, i == 1);
-        let cx = bx + (fi - 1.0) * 0.08 * y * y;
-        let st = smoothstep(0.022, 0.008, abs(u - cx)) * step(y, bh);
-        if (st > a) { a = st; sh = 0.72 + 0.35 * y; }
-        let d = vec2f(u - (bx + (fi - 1.0) * 0.08 * bh * bh), y - bh);
-        let r = length(d); let ang = atan2(d.y, d.x);
-        let pet = (0.095 + 0.038 * cos(ang * 5.0 + fi * 1.3)) * smoothstep(0.05, 0.35, v.uv.w);
-        let fl = smoothstep(pet + 0.014, pet - 0.012, r);
-        if (fl > a) { a = fl; bloom = smoothstep(0.024, 0.045, r); sh = 0.85 + 0.25 * (r / max(pet, 0.02)); }
-      }
-      let lfL = smoothstep(0.11, 0.02, length(vec2f((u - 0.30) * 1.4, (y - 0.22) * 2.2)));
-      let lfR = smoothstep(0.11, 0.02, length(vec2f((u - 0.70) * 1.4, (y - 0.26) * 2.2)));
-      a = max(a, max(lfL, lfR));
-      if (a < 0.45) { discard; }
-      let col = mix(v.color * sh, v.tint.rgb * sh, bloom);
-      return vec4f(col + v.airA, 1.0);
-    }
-  }
-  // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (midrib, curved dew specular, deep root AO!)
+  // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (rounded keel, natural dew highlight, deep root AO!)
   if (mode < -0.5) {
     let ac = abs(v.uv.x); let t = v.uv.y;
-    let curve = 1.0 - 0.16 * ac * ac;                                 // rounded botanical blade cross-section
-    let midrib = 1.0 + 0.14 * (1.0 - smoothstep(0.0, 0.28, ac));      // sunlit pale keel down blade spine
-    let dew = pow(max(1.0 - ac, 0.0), 3.0) * t * t * 0.16 * v.uv.w;   // subtle specular ridge on curved upper blade
-    let rootAO = mix(0.68, 1.06, smoothstep(0.0, 0.34, t));           // rich soil-contact root occlusion
+    let curve = 1.0 - 0.20 * ac * ac;                                 // rounded botanical blade cross-section
+    let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
+    let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
+    let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
     return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
   }
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
-  let petalGrad = select(1.0, 0.82 + 0.30 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
+  let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
   return vec4f(v.color * petalGrad + v.airA, 1.0);
 }
 `
@@ -26344,9 +26308,7 @@ var Flowers = class {
     device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: "flowers index", size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.ib, 0, ib);
-    this.lFol = layout(device, "flowers foliage", [L.tex(0, "f", "float", "2d-array"), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f")]);
-    this.bgFol = bindGroup(device, "flowers foliage", this.lFol, [this.engine.aaa.folAlbTex.view, this.engine.aaa.folNrmTex.view, this.engine.sFol]);
-    this.pipeline = await renderPipeline(device, "flowers", [lFrame, this.lFol], FLOWER_DRAW, {
+    this.pipeline = await renderPipeline(device, "flowers", [lFrame], FLOWER_DRAW, {
       buffers: [
         { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }] },
         { arrayStride: 64, stepMode: "instance", attributes: [
@@ -26538,7 +26500,8 @@ var Flowers = class {
       const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
-      if (!inView(planes, x0, z0, q.tileM, g - 6, g + (giants ? 22 : 14))) continue;
+      const yPad = Math.max(10, q.tileM * 0.55);
+      if (!inView(planes, x0, z0, q.tileM, g - yPad, g + (giants ? Math.max(24, yPad) : Math.max(16, yPad)))) continue;
       const fx2 = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx2 * fx2 + fz * fz), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
       if (hole) {
         const t = j * q.tiles + i;
@@ -26596,7 +26559,7 @@ var Flowers = class {
       sim.grassOn = false;
       return;
     }
-    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 8) / 14));
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
     const lowG = 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
     if (low <= 0 && lowG <= 0) {
       sim.floraOn = false;
@@ -26720,7 +26683,6 @@ var Flowers = class {
     this.tris = 0;
     if (!this.count && !this.count2 && !this.count3 && !this.countF[0] && !this.countF[1]) return;
     pass.setPipeline(this.pipeline);
-    pass.setBindGroup(1, this.bgFol);
     pass.setVertexBuffer(0, this.vb);
     pass.setIndexBuffer(this.ib, "uint16");
     const sim = this.engine.sim;
@@ -27100,10 +27062,10 @@ var knob2 = (name, def) => {
   return v !== null && v !== "" && isFinite(+v) ? +v : def;
 };
 var GRADE = knob2("grade", 1) > 0;
-var VIB = (GRADE ? knob2("vib", 0.3) : 0).toFixed(4);
-var CON = (GRADE ? knob2("con", 0.14) : 0).toFixed(4);
-var TONE = (GRADE ? knob2("tone", 1) : 0).toFixed(4);
-var VIG = (GRADE ? knob2("vig", 0.18) : 0).toFixed(4);
+var VIB = (GRADE ? knob2("vib", 0.08) : 0).toFixed(4);
+var CON = (GRADE ? knob2("con", 0.1) : 0).toFixed(4);
+var TONE = (GRADE ? knob2("tone", 0.75) : 0).toFixed(4);
+var VIG = (GRADE ? knob2("vig", 0.14) : 0).toFixed(4);
 var GLARE = (GRADE ? knob2("glare", 1) : 0).toFixed(4);
 var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
@@ -27151,46 +27113,69 @@ struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @locatio
   }
   return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
 }
-fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display gamma
-  let a = x * (2.51 * x + 0.03);
-  let b = x * (2.43 * x + 0.59) + 0.14;
-  return pow(clamp(a / b, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
+// Cinematic AgX filmic tone mapping (Unreal Engine 5 / Blender 4 cinema look): naturally desaturates intense sunlight &
+// bright foliage highlights instead of clipping into cartoony neon lime-yellow, while deepening shadows cleanly!
+fn agxDefaultContrastApprox(x : vec3f) -> vec3f {
+  let x2 = x * x;
+  let x4 = x2 * x2;
+  return 15.5 * x4 * x2 - 40.14 * x4 * x + 31.96 * x4 - 6.868 * x2 * x + 0.4298 * x2 + 0.1191 * x - 0.00232;
 }
-// the same curve on one number (the sharpen's lumas: one pow, not three)
+fn tonemap(x : vec3f) -> vec3f {
+  // AgX inset matrix (column-major in WGSL)
+  let agxMat = mat3x3f(
+    vec3f(0.842479062253094, 0.0423282422610123, 0.0423756549057051),
+    vec3f(0.0784335999999992, 0.878468636469772, 0.0784336),
+    vec3f(0.0792237451477643, 0.0791661274605434, 0.879142973793104)
+  );
+  let agxOut = mat3x3f(
+    vec3f( 1.19687900512017,  -0.0528968517574562, -0.0529716355144438),
+    vec3f(-0.0980208811401368, 1.15190312990417,   -0.0980434501171241),
+    vec3f(-0.0990297440797205, -0.0989611768448433, 1.15107367264116)
+  );
+  var v = max(agxMat * max(x * 1.12, vec3f(0.0)), vec3f(1e-6));
+  // Log2 encoding [-12.47393 .. +4.026069] -> [0 .. 1]
+  v = clamp((log2(v) + 12.47393) / 16.5, vec3f(0.0), vec3f(1.0));
+  v = agxDefaultContrastApprox(v);
+  v = clamp(agxOut * v, vec3f(0.0), vec3f(1.0));
+  // Subtle filmic punch: clean crisp shadow toe + natural highlight roll-off (already display-gamma encoded!)
+  return clamp(pow(v, vec3f(1.06)), vec3f(0.0), vec3f(1.0));
+}
+// matching scalar curve for CAS sharpen luma
 fn tonemap1(x : f32) -> f32 {
-  let a = x * (2.51 * x + 0.03);
-  let b = x * (2.43 * x + 0.59) + 0.14;
-  return pow(clamp(a / b, 0.0, 1.0), 1.0 / 2.2);
+  let lv = clamp((log2(max(x * 1.12, 1e-6)) + 12.47393) / 16.5, 0.0, 1.0);
+  let x2 = lv * lv; let x4 = x2 * x2;
+  let v = clamp(15.5 * x4 * x2 - 40.14 * x4 * lv + 31.96 * x4 - 6.868 * x2 * lv + 0.4298 * x2 + 0.1191 * lv - 0.00232, 0.0, 1.0);
+  return pow(v, 1.06);
 }
 const LUMA = vec3f(0.2126, 0.7152, 0.0722);
-// The look, on the tone-mapped colour (0..1, as the screen shows it). Worked out on the phone at a few dozen sums a
-// pixel, under the cost of reading the picture this pass already pays.
+// Naturalistic filmic cinema grade: subtle shadows-cool / sunlit-warm split, disciplined saturation (NO neon greens!),
+// and tasteful 30% blend of the Colab biome 3D LUT for mood without blowing out colors.
 fn look(o : vec3f, uv : vec2f) -> vec3f {
-  // Colab AAA Biome Cinema 3D Color Grading LUT (1 hardware-trilinear fetch replacing ~35 ALU ops per full-res pixel!)
   let d = uv - 0.5;
-  let vig = 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  let vig = 1.0 - ${VIG} * smoothstep(0.28, 1.05, dot(d, d) * 2.0);
+  var c = o;
+  let l0 = dot(c, LUMA);
+  // Gentle filmic S-curve & subtle natural shadow-cool / sunlit-warm cinematic color balance
+  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
+  let l2 = dot(c, LUMA);
+  let shade = 1.0 - smoothstep(0.0, 0.46, l2);
+  let light = smoothstep(0.42, 0.76, l2) * (1.0 - smoothstep(0.84, 0.99, l2));
+  c *= 1.0 + ${TONE} * (shade * vec3f(-0.025, -0.004, 0.032) + light * vec3f(0.022, 0.004, -0.026));
+  // Subtle atmospheric blend of the Colab biome 3D LUT (30% keeps natural AgX realism while honoring biome cinema mood)
   if (${GRADE ? "1.0" : "0.0"} > 0.5 && textureDimensions(tLut3D).x >= 16u) {
     let lutN = f32(textureDimensions(tLut3D).x);
     let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
-    return clamp(textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb * vig, vec3f(0.0), vec3f(1.0));
+    let lutC = textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb;
+    c = mix(c, lutC, 0.28);
+  } else if (${VIB} > 0.001) {
+    let mx = max(c.r, max(c.g, c.b)); let mn = min(c.r, min(c.g, c.b));
+    let sat = (mx - mn) / max(mx, 1e-4);
+    c = vec3f(l0) + (c - vec3f(l0)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.03, 0.25, l0));
   }
-  let l = dot(o, LUMA);
-  // vibrance: a dull colour gets up to VIB more of its own colour, a vivid one hardly any (no neon), black and near
-  // black none (no coloured noise in the dark)
-  let mx = max(o.r, max(o.g, o.b)); let mn = min(o.r, min(o.g, o.b));
-  let sat = (mx - mn) / max(mx, 1e-4);
-  var c = clamp(vec3f(l) + (o - vec3f(l)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.02, 0.25, l)), vec3f(0.0), vec3f(1.0));
-  // contrast: a gentle S about the middle (black stays black, white stays white)
-  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
-  // the shade a little cooler and the lit a little warmer: the painter's warm light and coloured shade. The brightest
-  // (snow, cloud tops, the sun) are left white, not cream.
-  let l2 = dot(c, LUMA);
-  let shade = 1.0 - smoothstep(0.0, 0.5, l2);
-  let light = smoothstep(0.42, 0.75, l2) * (1.0 - smoothstep(0.82, 0.98, l2));
-  c *= 1.0 + ${TONE} * (shade * vec3f(-0.035, -0.005, 0.045) + light * vec3f(0.035, 0.008, -0.04));
-  // the corners a little darker (on the screen's own shape: a wide oval)
-  c *= vig;
-  return clamp(c, vec3f(0.0), vec3f(1.0));
+  // Naturalistic forest/grass green-hue restraint: shifts overly yellow-neon midtones slightly toward authentic earthy olive-emerald
+  let gEx = max(c.g - max(c.r, c.b), 0.0);
+  c = mix(c, vec3f(c.r * 0.96, c.g * 0.92, c.b * 1.03), smoothstep(0.04, 0.22, gEx) * 0.42);
+  return clamp(c * vig, vec3f(0.0), vec3f(1.0));
 }
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   // the Sword's seam (DESIGN.md 8.3; all 0 without the Sword, and then this is the picture as before): s across its
@@ -28627,14 +28612,14 @@ fn K(kind : i32, i : i32) -> vec4f { return U.kinds[(kind - 10) * 16 + i]; }
 fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, glow : vec3f) -> vec3f {
   let L = F.sunDir.xyz;
   let toEye = F.cam.xyz - world; let dist = max(length(toEye), 0.001); let view = toEye / dist;
-  let sun = clamp(dot(n, L) * 0.8 + 0.2, 0.0, 1.0) * lit;
-  // the sky from above, and light thrown back up off the sunlit ground onto walls and flanks
-  let amb = mix(vec3f(0.30, 0.27, 0.24), F.skyTop.rgb * 1.1, 0.5 + 0.5 * n.y) * 0.85
-          + F.sunColor.rgb * F.sunColor.a * max(F.sunDir.y, 0.0) * 0.12 * (1.0 - max(n.y, 0.0));
+  let sun = clamp(dot(n, L) * 0.85 + 0.15, 0.0, 1.0) * lit;
+  // Naturalistic grounded sky + bounce ambient (richer shadow contrast, zero plastic toy wash!)
+  let amb = mix(vec3f(0.20, 0.18, 0.16), F.skyTop.rgb * 0.95, 0.5 + 0.5 * n.y) * 0.72
+          + F.sunColor.rgb * F.sunColor.a * max(F.sunDir.y, 0.0) * 0.09 * (1.0 - max(n.y, 0.0));
   var col = albedo * (F.sunColor.rgb * F.sunColor.a * sun + amb);
-  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.0) * 0.2;
+  col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.4) * 0.11;
   let hv = normalize(L + view);
-  col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 40.0) * gloss * 0.45 * lit;
+  col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 42.0) * gloss * 0.36 * lit;
   return airBetween(col + glow, world, view, dist);
 }
 `
@@ -28655,14 +28640,14 @@ fn artSurface(albedo : vec3f, n : vec3f, uv : vec2f, layer : i32, pxUV : f32, al
   let aLin = ta.rgb * ta.rgb;
   let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);
   let cLum = max(dot(albedo, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
-  let pTint = albedo * clamp(aLum * 4.0, 0.35, 1.85);
-  let pMatch = aLin * (cLum * 4.0);
-  let ao = mix(0.55, 1.06, tn.b);
+  let pTint = albedo * clamp(aLum * 2.8, 0.40, 1.40);
+  let pMatch = aLin * clamp((cLum / aLum) * 0.78 + 0.24, 0.36, 1.45);
+  let ao = mix(0.48, 1.05, tn.b);
   let outAlb = mix(albedo, mix(pTint, pMatch, 0.34), albW) * ao;
   let up = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(n.y) > 0.92);
   let tg = normalize(cross(up, n)); let bt = cross(n, tg);
   let outN = normalize(n + (tg * (tn.r * 2.0 - 1.0) + bt * (tn.g * 2.0 - 1.0)) * nrmW);
-  let outG = mix(glossIn, max(glossIn, clamp(1.0 - ta.a, 0.0, 1.0) * 0.40), 0.45);
+  let outG = mix(glossIn, max(glossIn, clamp(1.0 - ta.a, 0.0, 1.0) * 0.22), 0.35);
   return ArtOut(outAlb, outN, outG);
 }
 `
@@ -29557,10 +29542,10 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   var furS = 0.0;
   if (bPart < 7 || bPart > 10) {
     let fUv = vec2f(v.loc.z * 2.8 + v.loc.x * 1.1, v.loc.y * 2.8);
-    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.80, 0.56, w.fx2.y);
-    // Natural anatomical underbelly/chest shadow AO so animals sculpt richly in 3D instead of reading flat
-    let bellyAO = mix(0.72, 1.05, smoothstep(-0.48, 0.35, nB.y));
-    base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.44;
+    let ar = artSurface(base, nB, fUv, 4, pwF * 2.8, 0.84, 0.62, w.fx2.y);
+    // Rich anatomical underbelly & chest shadow AO + soft velvet backlit fur rim
+    let bellyAO = mix(0.60, 1.06, smoothstep(-0.52, 0.38, nB.y));
+    base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.36;
   }
   return creatureShadeN(w, base, nB, furS);
 }
@@ -31913,11 +31898,11 @@ var ANIMALS = {
     ears: [0.16, 0.085, 0.8, 0.3],
     horns: [1, 0.58, 0, 0],
     misc: [0.3, 0, 0, 1],
-    coat: { all: [0.55, 0.38, 0.24], snow: [0.46, 0.38, 0.3] },
+    coat: { all: [0.42, 0.27, 0.16], snow: [0.36, 0.29, 0.22] },
     trot: 2.2,
-    second: { all: [0.92, 0.88, 0.8], snow: [0.88, 0.85, 0.8] },
+    second: { all: [0.78, 0.73, 0.64], snow: [0.76, 0.73, 0.68] },
     pattern: 1,
-    dark: [0.12, 0.1, 0.08],
+    dark: [0.09, 0.075, 0.06],
     hump: 0,
     shape: [0.12, 0.3, 0.06, 0.08],
     gait: [4, 2.1, 1, 0]
@@ -31935,9 +31920,9 @@ var ANIMALS = {
     ears: [0.14, 0.085, 0.14, 0],
     horns: [0, 0, 0, 0],
     misc: [0.9, 0, 0, 0],
-    coat: { snow: [0.55, 0.55, 0.55], desert: [0.76, 0.57, 0.34], prairie: [0.64, 0.51, 0.37], jungle: [0.8, 0.56, 0.22] },
+    coat: { snow: [0.4, 0.4, 0.41], desert: [0.58, 0.42, 0.24], prairie: [0.46, 0.36, 0.25], jungle: [0.64, 0.43, 0.16] },
     trot: 2.5,
-    second: { snow: [0.88, 0.87, 0.85], desert: [0.92, 0.84, 0.68], prairie: [0.88, 0.81, 0.68], jungle: [0.93, 0.86, 0.7] },
+    second: { snow: [0.74, 0.73, 0.71], desert: [0.78, 0.7, 0.54], prairie: [0.74, 0.68, 0.56], jungle: [0.8, 0.72, 0.56] },
     pattern: 1,
     dark: { snow: [0.16, 0.15, 0.15], desert: [0.3, 0.22, 0.15], prairie: [0.22, 0.18, 0.15], jungle: [0.07, 0.05, 0.04] },
     hump: 0,
@@ -31983,11 +31968,11 @@ var ANIMALS = {
     ears: [0.07, 0.05, 0.6, 0.4],
     horns: [0, 0, 0, 0],
     misc: [0.3, 0, 0, 0],
-    coat: { all: [0.78, 0.62, 0.42] },
+    coat: { all: [0.62, 0.48, 0.31] },
     trot: 2.6,
-    second: [0.88, 0.76, 0.58],
+    second: [0.74, 0.62, 0.46],
     pattern: 1,
-    dark: [0.38, 0.28, 0.18],
+    dark: [0.3, 0.22, 0.14],
     hump: 0.5,
     shape: [0.04, 0.32, -0.04, -0.06],
     gait: [2, 1.9, 6, 0]
@@ -32005,11 +31990,11 @@ var ANIMALS = {
     ears: [0.1, 0.07, 1.3, 0.3],
     horns: [3, 0.38, 0, 0],
     misc: [0.8, 1, 0, 0],
-    coat: { all: [0.31, 0.2, 0.12] },
+    coat: { all: [0.22, 0.14, 0.085] },
     trot: 2.8,
-    second: [0.13, 0.09, 0.06],
+    second: [0.1, 0.07, 0.048],
     pattern: 2,
-    dark: [0.07, 0.06, 0.05],
+    dark: [0.05, 0.045, 0.04],
     hump: 0.35,
     shape: [0.22, 0.1, 0.22, -0.18],
     gait: [0, 1.7, 4, 0]
@@ -32027,11 +32012,11 @@ var ANIMALS = {
     ears: [0.13, 0.06, 0.2, 0.1],
     horns: [0, 0, 0, 0],
     misc: [0.7, 0, 0, 1],
-    coat: { all: [0.42, 0.21, 0.1] },
+    coat: { all: [0.32, 0.16, 0.078] },
     trot: 3.5,
-    second: [0.9, 0.9, 0.88],
+    second: [0.8, 0.78, 0.75],
     pattern: 0,
-    dark: [0.05, 0.04, 0.04],
+    dark: [0.045, 0.038, 0.035],
     hump: 0,
     shape: [0.1, 0.1, 0.08, 0.1],
     gait: [0, 2.2, 3, 0]
@@ -32049,11 +32034,11 @@ var ANIMALS = {
     ears: [0.1, 0.13, 0.65, 0],
     horns: [0, 0, 0, 0],
     misc: [0, 0, 0, 1],
-    coat: { all: [0.36, 0.24, 0.15], desert: [0.46, 0.33, 0.21], snow: [0.3, 0.21, 0.14] },
+    coat: { all: [0.26, 0.17, 0.105], desert: [0.34, 0.24, 0.15], snow: [0.22, 0.15, 0.1] },
     trot: 2.5,
-    second: { all: [0.52, 0.4, 0.28], snow: [0.62, 0.52, 0.4] },
+    second: { all: [0.4, 0.3, 0.2], snow: [0.48, 0.4, 0.3] },
     pattern: 0,
-    dark: [0.1, 0.08, 0.06],
+    dark: [0.08, 0.06, 0.045],
     hump: 0.14,
     shape: [0.06, 0.02, 0.12, 0.04],
     gait: [3, 1.5, 7, 0]
@@ -34152,7 +34137,8 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   let dstN = 1, count = LAYERS, decoded = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (dv.getUint32(0, true) === MAGIC_PB && dv.getUint32(4, true) === 2) {
+    const ver = dv.getUint32(4, true);
+    if (dv.getUint32(0, true) === MAGIC_PB && (ver === 2 || ver === 3)) {
       const srcN = dv.getUint32(12, true);
       const cnt = dv.getUint32(16, true);
       if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
@@ -34398,7 +34384,8 @@ async function parseFoliagePack(device, buf) {
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    if (dv.getUint32(0, true) === MAGIC_FG && dv.getUint32(4, true) === 1) {
+    const ver = dv.getUint32(4, true);
+    if (dv.getUint32(0, true) === MAGIC_FG && ver === 2) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
       if (count >= 1 && count <= LAYERS && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
         dstN = Math.min(folRequestedSize(), srcN);
@@ -34528,13 +34515,15 @@ async function parseFoliagePack(device, buf) {
 async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === "desert" || biomeId === "prairie" || biomeId === "snow" || biomeId === "jungle";
-  const [wpBuf, pbBuf, waBuf, fgBuf, wtBuf] = off ? [null, null, null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf3, pbBuf2, waBuf, fgBuf, wtBuf] = off ? [null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
+    fetchBin("./assets/aaa/pbrpack_v3.bin", false),
     fetchBin("./assets/aaa/pbrpack_v2.bin", false),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
-    fetchBin("./assets/aaa/foliage_v1.bin", false),
+    fetchBin("./assets/aaa/foliage_v2.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true)
   ]);
+  const pbBuf = pbBuf3 || pbBuf2;
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg] = await Promise.all([
     parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),
@@ -36805,7 +36794,7 @@ var Engine = class {
     }
     this.farView = new Float32Array(12);
     {
-      const id = map2.meta.id, kinds = { desert: [[0.105, 0.18, 0.05], 70, 750, 0.25, [2, 0, 0, 0]], snow: [[0.05, 0.1, 0.05], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.17, 0.22, 0.08], 45, 900, 0, [0, 0, 0.8, 1]], jungle: [[0.05, 0.15, 0.04], 60, 900, 0, [0, 0, 0.95, 1]] }, kd = kinds[id];
+      const id = map2.meta.id, kinds = { desert: [[0.072, 0.118, 0.042], 70, 750, 0.25, [2, 0, 0, 0]], snow: [[0.03, 0.066, 0.036], 420, 1400, 0.85, [0, 1.5, 0.05, 1]], prairie: [[0.095, 0.13, 0.05], 45, 900, 0, [0, 0, 0.8, 1]], jungle: [[0.036, 0.092, 0.032], 60, 900, 0, [0, 0, 0.95, 1]] }, kd = kinds[id];
       if (kd) {
         const n = map2.n, g = map2.ground, ly = map2.layers, band = Math.max(2, Math.round(n * 0.02));
         let sum = 0, cnt = 0;
@@ -47715,7 +47704,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
-    const aTag = engine.aaa?.hasFoliage ? "ue5-fol" : engine.aaa?.hasArt ? "ai-r2" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
+    const aTag = engine.aaa?.hasFoliage ? "ue5-fol2" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
