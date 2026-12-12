@@ -895,46 +895,46 @@ function banana(leaves = 9, segs = 4) {
 
 // ---- 6. UNDERGROWTH PLANTS (Leafy Woodland Bush, Forest Floor Sword Fern, Alpine Juniper Shrub, Desert Scrub, Aloe, Reed, Grass) ----
 
-// Dense Woodland & Tropical Leafy Bush (part 32, kind = 2, folLayer 11): multi-stem woody twigs + 10 lush leafy sprays!
+// Dense Woodland & Tropical Leafy Bush (part 32, kind = 2, folLayer 11): 4 woody twigs + 7 lush leafy sprays (~58 tris!)
 function bush() {
   const m = meshBuilder();
-  const cC = [0, 0.72, 0], cR = [1.15, 0.85, 1.15];
-  for (let b = 0; b < 6; b++) {
-    const az = b * 1.047 + 0.3 * (b & 1), el = 0.52 + 0.22 * (b % 3), len = 0.72 + 0.18 * (b % 2);
+  const cC = [0, 0.72, 0], cR = [1.18, 0.85, 1.18];
+  for (let b = 0; b < 4; b++) {
+    const az = b * 1.5708 + 0.35 * (b & 1), el = 0.54 + 0.20 * (b & 1), len = 0.72 + 0.16 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len, Math.sin(el) * len, Math.sin(az) * Math.cos(el) * len], 0.036, 32 + 0.02, 0.0, 0.30);
   }
-  for (let i = 0; i < 10; i++) {
-    const tier = i < 6 ? 0 : 1;
-    const az = i * 2.39996 + 0.4, pitch = tier === 0 ? 0.14 + 0.18 * (i % 3) : 0.52 + 0.20 * (i % 2);
+  for (let i = 0; i < 7; i++) {
+    const tier = i < 5 ? 0 : 1;
+    const az = i * 2.39996 + 0.4, pitch = tier === 0 ? 0.14 + 0.16 * (i % 3) : 0.56 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const len = tier === 0 ? 1.18 + 0.22 * (i % 3) : 0.88 + 0.16 * (i % 2);
+    const len = tier === 0 ? 1.28 + 0.22 * (i % 3) : 0.96 + 0.16 * (i % 2);
     const tone = 32 + 0.24 + 0.72 * ((i * 0.37 + 0.15) % 1);
     branchCard(m, [Math.cos(az) * 0.08, 0.14 + tier * 0.26, Math.sin(az) * 0.08], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
-      len * 0.96, len, 0.26, 0.32, cC, cR, tone, 0.14 + tier * 0.18, 0.85, 0.26 * jit(i, 7), (i & 1) === 1, 0.22);
+      len * 1.02, len, 0.26, 0.32, cC, cR, tone, 0.14 + tier * 0.18, 0.85, 0.26 * jit(i, 7), (i & 1) === 1, 0.22);
   }
   return m;
 }
 
-// Forest Floor Sword Fern Cluster (part 33, kind = 2, folLayer 3): 8 lush arching solid-ribbed ferns (~140 tris!)
+// Forest Floor Sword Fern Cluster (part 33, kind = 2, folLayer 3): 6 lush arching solid-ribbed ferns (~56 tris, 2.5x lighter!)
 function woodfern() {
   const m = meshBuilder();
-  const fronds = 8, segs = 3;
+  const fronds = 6, segs = 2;
   for (let f = 0; f < fronds; f++) {
-    const inner = f >= 5;
+    const inner = f >= 4;
     const az = f * 2.39996 + 0.15, ca = Math.cos(az), sa = Math.sin(az), sx = -sa, sz = ca;
-    let pitch = inner ? 1.02 + 0.12 * (f % 2) : 0.56 + 0.16 * (f % 3);
-    const len = inner ? 0.88 + 0.12 * (f % 2) : 1.26 + 0.22 * (f % 3);
+    let pitch = inner ? 1.00 + 0.12 * (f & 1) : 0.56 + 0.14 * (f % 3);
+    const len = inner ? 0.92 + 0.12 * (f & 1) : 1.32 + 0.20 * (f % 3);
     const pts = []; let px = ca * 0.04, py = 0.04, pz = sa * 0.04;
     for (let s = 0; s <= segs; s++) {
       pts.push([px, py, pz, pitch]);
       const u = s / segs, st = len / segs, cp = Math.cos(pitch), sp = Math.sin(pitch);
       px += cp * ca * st; py += sp * st; pz += cp * sa * st;
-      pitch -= (inner ? 1.05 : 1.35) / segs * (0.45 + u);
+      pitch -= (inner ? 1.02 : 1.30) / segs * (0.45 + u);
     }
-    solidRachis(m, pts, 0.015, 0.004, az, 33 + 0.32, 0.10, 0.78, 0.72, 2);
+    solidRachis(m, pts, 0.014, 0.004, az, 33 + 0.32, 0.10, 0.78, 0.72, 2);
     const first = m.v.length / 10, flipF = (f & 1) === 1;
     pts.forEach(([x, y, z, pt], s) => {
-      const u = s / segs, half = 0.36 * Math.sin(Math.PI * Math.pow(u, 0.68)) + 0.04, w = 0.15 + 0.85 * u;
+      const u = s / segs, half = 0.42 * Math.sin(Math.PI * Math.pow(u, 0.68)) + 0.05, w = 0.15 + 0.85 * u;
       const part = 33 + 0.20 + 0.75 * ((f * 0.37) % 1);
       const cp = Math.cos(pt), sp = Math.sin(pt), ux = -sp * ca, uy = cp, uz = -sp * sa;
       m.vert(x + sx * half - ux * 0.06, y - uy * 0.06, z + sz * half - uz * 0.06, ux, uy, uz, w, part, u, flipF ? 1 : 0);
@@ -946,40 +946,40 @@ function woodfern() {
   return m;
 }
 
-// Alpine Mountain Juniper Shrub (part 9, kind = 2, folLayer 1): ZERO blobby core! Gnarled stems + 10 snow-catching needle sprays!
+// Alpine Mountain Juniper Shrub (part 9, kind = 2, folLayer 1): 4 gnarled stems + 7 snow-catching needle sprays (~58 tris!)
 function shrub() {
   const m = meshBuilder();
-  const cC = [0, 0.38, 0], cR = [1.02, 0.52, 1.02];
-  for (let b = 0; b < 5; b++) {
-    const az = b * 1.2566 + 0.2, el = 0.36 + 0.18 * (b % 3), len = 0.52 + 0.12 * (b % 2);
+  const cC = [0, 0.38, 0], cR = [1.05, 0.54, 1.05];
+  for (let b = 0; b < 4; b++) {
+    const az = b * 1.5708 + 0.25, el = 0.36 + 0.18 * (b & 1), len = 0.52 + 0.12 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len, Math.sin(el) * len, Math.sin(az) * Math.cos(el) * len], 0.032, 9 + 0.02, 0.0, 0.28);
   }
-  for (let i = 0; i < 10; i++) {
-    const tier = i < 6 ? 0 : 1;
-    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.08 + 0.12 * (i % 2) : 0.44 + 0.18 * (i % 2);
+  for (let i = 0; i < 7; i++) {
+    const tier = i < 5 ? 0 : 1;
+    const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.08 + 0.12 * (i % 2) : 0.46 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const len = tier === 0 ? 0.96 + 0.14 * (i % 3) : 0.66 + 0.12 * (i % 2);
+    const len = tier === 0 ? 1.04 + 0.14 * (i % 3) : 0.74 + 0.12 * (i % 2);
     const tone = 9 + 0.24 + 0.70 * ((i * 0.37) % 1);
     branchCard(m, [Math.cos(az) * 0.06, 0.08 + tier * 0.18, Math.sin(az) * 0.06], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
-      len * 0.96, len, 0.22, 0.28, cC, cR, tone, 0.22 + tier * 0.18, 0.75 + tier * 0.22, 0.22 * jit(i, 5), (i & 1) === 1, 0.32);
+      len * 1.02, len, 0.22, 0.28, cC, cR, tone, 0.22 + tier * 0.18, 0.75 + tier * 0.22, 0.22 * jit(i, 5), (i & 1) === 1, 0.32);
   }
   return m;
 }
 
-// Desert Wadi Dry Scrub Bush (part 2, kind = 2, folLayer 4): gnarled woody desert twigs + 9 feathery sage/dry-olive sprays!
+// Desert Wadi Dry Scrub Bush (part 2, kind = 2, folLayer 4): 4 woody desert twigs + 6 feathery sage/dry-olive sprays (~52 tris!)
 function scrub() {
   const m = meshBuilder();
-  const cC = [0, 0.52, 0], cR = [0.85, 0.58, 0.85];
-  for (let b = 0; b < 6; b++) {
-    const az = b * 1.047 + 0.3 * (b % 2), el = 0.56 + 0.18 * (b % 3), len = 0.52 + 0.12 * (b % 2);
+  const cC = [0, 0.52, 0], cR = [0.88, 0.58, 0.88];
+  for (let b = 0; b < 4; b++) {
+    const az = b * 1.5708 + 0.3 * (b & 1), el = 0.56 + 0.18 * (b & 1), len = 0.52 + 0.12 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len, Math.sin(el) * len, Math.sin(az) * Math.cos(el) * len], 0.032, 2 + 0.02, 0.0, 0.35);
   }
-  for (let b = 0; b < 9; b++) {
-    const az = b * 2.39996 + 0.2, pitch = 0.22 + 0.44 * ((b * 3) % 4) / 3, len = 0.82 + 0.18 * (b % 3);
+  for (let b = 0; b < 6; b++) {
+    const az = b * 2.39996 + 0.2, pitch = 0.22 + 0.44 * ((b * 3) % 4) / 3, len = 0.90 + 0.18 * (b % 3);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const tone = 2 + 0.14 + 0.82 * ((b * 0.29 + 0.11) % 1);
     branchCard(m, [Math.cos(az) * 0.06, 0.12 + 0.12 * (b % 3), Math.sin(az) * 0.06], [Math.cos(az) * cp, sp, Math.sin(az) * cp],
-      0.78, len, 0.22, 0.28, cC, cR, tone, 0.12, 1.0, (b % 2 ? 0.36 : -0.36), (b & 1) === 1);
+      0.86, len, 0.22, 0.28, cC, cR, tone, 0.12, 1.0, (b % 2 ? 0.36 : -0.36), (b & 1) === 1);
   }
   return m;
 }
@@ -1044,21 +1044,21 @@ const BUILD = {
   ponderosa: () => ponderosa(false), leanpalm: () => leanpalm(false), junglepalm: () => junglepalm(false),
   bush, woodfern, shrub, scrub, aloe, reed, grass,
 };
-// Far-LOD streamlined meshes (used beyond medium distance before 2-triangle 8x8 Octahedral Impostor handover!)
+// Far-LOD 100% opaque streamlined 3D meshes (drawn in pSolid BEFORE terrain -> FULL Adreno LRZ & 5x fewer tris!)
 const FAR = {
-  palm: { build: () => palm(true), beyond: 95 }, leanpalm: { build: () => leanpalm(true), beyond: 95 },
-  junglepalm: { build: () => junglepalm(true), beyond: 105 }, thorn: { build: () => thorn(true), beyond: 110 },
-  pine: { build: () => pine(true), beyond: 135 }, douglas: { build: () => douglas(true), beyond: 175 },
-  larch: { build: () => larch(true), beyond: 135 }, birch: { build: () => birch(true), beyond: 135 },
-  oak: { build: () => oak(true), beyond: 145 }, ponderosa: { build: () => ponderosa(true), beyond: 155 },
-  broadleaf: { build: () => broadleaf(true), beyond: 145 }, kapok: { build: () => kapok(true), beyond: 240 },
-  fern: { build: () => fern(6, 2), beyond: 60 }, banana: { build: () => banana(5, 2), beyond: 60 },
+  palm: { build: () => palm(true), beyond: 66 }, leanpalm: { build: () => leanpalm(true), beyond: 66 },
+  junglepalm: { build: () => junglepalm(true), beyond: 72 }, thorn: { build: () => thorn(true), beyond: 70 },
+  pine: { build: () => pine(true), beyond: 78 }, douglas: { build: () => douglas(true), beyond: 105 },
+  larch: { build: () => larch(true), beyond: 78 }, birch: { build: () => birch(true), beyond: 78 },
+  oak: { build: () => oak(true), beyond: 84 }, ponderosa: { build: () => ponderosa(true), beyond: 86 },
+  broadleaf: { build: () => broadleaf(true), beyond: 82 }, kapok: { build: () => kapok(true), beyond: 145 },
+  fern: { build: () => fern(6, 2), beyond: 38 }, banana: { build: () => banana(5, 2), beyond: 38 },
 };
-// How far each kind is drawn (m). Undergrowth stays rich in foreground/midground while costing ~0 ms in the distance!
+// How far each kind is drawn (m). Undergrowth stays rich in foreground/midground while eliminating sub-pixel alpha-discard!
 const REACH = {
   palm: 3200, pine: 3200, thorn: 3200, broadleaf: 3200, kapok: 3200, fern: 3200, banana: 3200,
   douglas: 3200, larch: 3200, birch: 3200, oak: 3200, ponderosa: 3200, leanpalm: 3200, junglepalm: 3200,
-  bush: 250, woodfern: 145, shrub: 360, scrub: 380, aloe: 360, reed: 135, grass: 125,
+  bush: 92, woodfern: 54, shrub: 105, scrub: 110, aloe: 85, reed: 95, grass: 85,
 };
 const CROWN_STYLE = { snow: 1, prairie: 2, desert: 3, jungle: 2 };
 // Reference height (m, at size 1) for screen-pixel LOD & impostor handover
@@ -1102,7 +1102,7 @@ export const TREE_SPHERES = (() => {
   return out;
 })();
 export const TREE_MESHES = { BUILD, FAR, TREE_SPHERES, IMPOSTOR_SPECIES };
-const FAR_PX = { min: 1.4, lo: 5.5, hi: 8.5 };
+const FAR_PX = { min: 1.4, lo: 7.5, hi: 11.5 };
 const FAR_PX_IMP = { min: 1.4, lo: 14.5, hi: 20.5 }; // Colab 8x8 Octahedral Impostors hand over cleanly at ~110-150 m!
 const FAR_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('treefar') === '0');
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';
@@ -1225,7 +1225,27 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
 ${HOT_WGSL}
 `;
 
-function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi) {
+function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = 'cutout', folMode = 0) {
+  const solid = mode === 'solid';
+  const procVineWGSL = /* wgsl */`
+struct FolSample { rgb : vec3f, alpha : f32, nx : f32, nz : f32, ao : f32, sss : f32, twig : f32 }
+fn procVineCard(uv : vec2f) -> FolSample {
+  let px = uv.x * 2.0 - 1.0; let py = 1.0 - uv.y;
+  let s1 = px - 0.18 * sin(py * 7.5 + 0.4);
+  let s2 = px + 0.24 * cos(py * 6.2 - 1.1) - 0.22;
+  let s3 = px - 0.22 * cos(py * 5.8 + 1.9) + 0.26;
+  let stem = max(smoothstep(0.042, 0.016, abs(s1)), max(smoothstep(0.032, 0.012, abs(s2)), smoothstep(0.030, 0.012, abs(s3))));
+  let gy = py * 14.0; let iy = floor(gy); let fy = fract(gy) - 0.5;
+  let side = select(-1.0, 1.0, (i32(iy) & 1) == 0);
+  let l1 = smoothstep(0.32, 0.16, length(vec2f((s1 - side * 0.20) * 1.15, fy * 0.95)));
+  let l2 = smoothstep(0.28, 0.14, length(vec2f((s2 + side * 0.16) * 1.20, (fract(gy + 0.45) - 0.5) * 0.95)));
+  let l3 = smoothstep(0.26, 0.13, length(vec2f((s3 - side * 0.15) * 1.25, (fract(gy + 0.72) - 0.5) * 0.95)));
+  let lf = max(l1, max(l2, l3)) * smoothstep(0.0, 0.08, py) * smoothstep(1.0, 0.92, py);
+  let alpha = max(stem * smoothstep(0.0, 0.06, py), lf);
+  let twig = stem * (1.0 - lf * 0.85);
+  let tone = 0.78 + 0.38 * lh(vec2f(iy, side));
+  return FolSample(mix(vec3f(tone), vec3f(0.22, 0.15, 0.095), twig), alpha, side * 0.45, fy * 0.8, 0.66 + 0.36 * py, 0.76 * (1.0 - twig), twig);
+}`;
 return /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;
@@ -1246,7 +1266,7 @@ ${FRAME}
 @group(1) @binding(15) var sFol : sampler;                   // Clamp-to-edge hardware trilinear sampler
 ${FIELD_READ}
 ${SKY}
-struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }
+${solid ? `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }` : `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`}
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
 const HAND_FAR = ${FAR_ON};
 
@@ -1300,6 +1320,8 @@ fn smallReachOf(part : i32) -> f32 {
   if (part == 3) { return ${REACH.grass.toFixed(1)}; }
   if (part == 33) { return ${REACH.woodfern.toFixed(1)}; }
   if (part == 32) { return ${REACH.bush.toFixed(1)}; }
+  if (part == 9) { return ${REACH.shrub.toFixed(1)}; }
+  if (part == 8) { return ${REACH.aloe.toFixed(1)}; }
   return ${REACH.scrub.toFixed(1)};
 }
 @vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec4f, @location(3) inst : vec4f) -> VOut {
@@ -1539,7 +1561,7 @@ fn smallReachOf(part : i32) -> f32 {
   let distW = distance(F.cam.xyz, world);
   let cb = cloudsBetween(world, distW);
   let cloudVis = 1.0 - cb.a;
-  let tau = airTau(world.y, distW);
+  ${solid ? '' : `let tau = airTau(world.y, distW);
   let T = hazeThrough(tau);
   let hz = airTint(view, 1.0 - exp(-(tau.x + tau.y + tau.z))) * (1.0 - T);
   let cs = mix(0.48, 1.0, cloudShadowQuick(world));
@@ -1568,7 +1590,7 @@ fn smallReachOf(part : i32) -> f32 {
     o.color = c;
     o.leaf = vec4f(a.z, a.w, f32(folL), 100.0 + fireG);
     return o;
-  }
+  }`}
 
   o.color = airBetween(col, world, view, distW);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
@@ -1710,7 +1732,13 @@ fn leafC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
   return c * mix(1.0, k, s);
 }
 
-// High-detail procedural SpeedTree botanical branch/frond/vine card synthesizer (instant fallback + vines before v3 bake!)
+${solid ? `
+@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
+  return vec4f(leafC(v.color, v.leaf, dX, dY), 1.0);
+}
+` : `${folMode === 2 ? '' : folMode === 1 ? procVineWGSL : `
+// High-detail procedural SpeedTree botanical branch/frond/vine card synthesizer (compiled ONLY when ?aaa=0 / no foliage pack!)
 struct FolSample { rgb : vec3f, alpha : f32, nx : f32, nz : f32, ao : f32, sss : f32, twig : f32 }
 fn leafOval(p : vec2f, c : vec2f, dir : vec2f, len : f32, wid : f32) -> vec3f {
   let d = p - c;
@@ -1727,7 +1755,6 @@ fn procFolCard(uv : vec2f, layer : i32) -> FolSample {
   let p = vec2f(px, py); let ax = abs(px);
   var alpha = 0.0; var nx = 0.0; var nz = 0.0; var ao = 1.0; var sss = 0.72; var twig = 0.0; var tone = 1.0;
   if (layer == 10) {
-    // Hanging Leafy Jungle Vine Curtain: sinuous woody twin liana stems + cascading heart-shaped ivy/vine leaves!
     let s1 = px - 0.18 * sin(py * 7.5 + 0.4);
     let s2 = px + 0.24 * cos(py * 6.2 - 1.1) - 0.22;
     let s3 = px - 0.22 * cos(py * 5.8 + 1.9) + 0.26;
@@ -1835,7 +1862,7 @@ fn procFolCard(uv : vec2f, layer : i32) -> FolSample {
   }
   let baseTint = mix(vec3f(tone), vec3f(0.22, 0.15, 0.095), twig);
   return FolSample(baseTint, alpha, nx, nz, ao, sss, twig);
-}
+}`}
 
 fn shadePlant(v : VOut) -> vec4f {
   let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
@@ -1848,17 +1875,55 @@ fn shadePlant(v : VOut) -> vec4f {
   let distW = v.airA.w;
   let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
   let dim = textureDimensions(tFolAlb).x;
-  let numL = textureNumLayers(tFolAlb);
-  // If 12-layer forest_foliage_v3.bin is loaded use exact species layer 0..11;
-  // otherwise gracefully map layers 6..11 onto 8-layer foliage_v2.bin (and use dedicated procedural leafy vine curtain for layer 10!)
-  let useTex = (dim >= 32u) && (numL >= 12u || rawLayer != 10);
   var layer = rawLayer;
-  if (numL < 12u) {
+  ${folMode === 2 ? '' : `if (textureNumLayers(tFolAlb) < 12u) {
     if (rawLayer == 6 || rawLayer == 9 || rawLayer == 11) { layer = 0; }
     else if (rawLayer == 7 || rawLayer == 8) { layer = 1; }
-  }
-
+  }`}
   var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.62;
+  ${folMode === 2 ? `
+  let pxUV = max(length(dX.xy), length(dY.xy));
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+  let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
+  if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+  let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
+  let aLin = ta.rgb * ta.rgb;
+  let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
+  let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+  let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
+  let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+  let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
+  alb = mix(aLin * 0.90, leafAlb, isLeaf);
+  let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
+  alb = mix(alb, v.color, snowish * 0.86);
+  nx = tn.r * 2.0 - 1.0; nz = tn.g * 2.0 - 1.0;
+  microAO = mix(0.44, 1.06, tn.b);
+  sssMask = tn.a * isLeaf;` : folMode === 1 ? `
+  if (rawLayer == 10) {
+    let pf = procVineCard(cardUV);
+    if (pf.alpha < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    alb = mix(v.color * pf.rgb, pf.rgb, pf.twig * 0.88);
+    nx = pf.nx; nz = pf.nz; microAO = pf.ao; sssMask = pf.sss;
+  } else {
+    let pxUV = max(length(dX.xy), length(dY.xy));
+    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+    let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
+    if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
+    let aLin = ta.rgb * ta.rgb;
+    let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
+    let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
+    let isLeaf = smoothstep(0.012, 0.11, ta.g - max(ta.r, ta.b) * 0.80);
+    let pMatch = aLin * clamp((cLum / aLum) * 0.72 + 0.35, 0.38, 1.55);
+    let leafAlb = mix(v.color * clamp(aLum * 2.5, 0.42, 1.40), pMatch, 0.62);
+    alb = mix(aLin * 0.90, leafAlb, isLeaf);
+    let snowish = smoothstep(0.48, 0.80, min(v.color.r, min(v.color.g, v.color.b)));
+    alb = mix(alb, v.color, snowish * 0.86);
+    nx = tn.r * 2.0 - 1.0; nz = tn.g * 2.0 - 1.0;
+    microAO = mix(0.44, 1.06, tn.b);
+    sssMask = tn.a * isLeaf;
+  }` : `
+  let useTex = (dim >= 32u) && (textureNumLayers(tFolAlb) >= 12u || rawLayer != 10);
   if (useTex) {
     let pxUV = max(length(dX.xy), length(dY.xy));
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
@@ -1882,7 +1947,7 @@ fn shadePlant(v : VOut) -> vec4f {
     if (pf.alpha < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
     alb = mix(v.color * pf.rgb, pf.rgb, pf.twig * 0.88);
     nx = pf.nx; nz = pf.nz; microAO = pf.ao; sssMask = pf.sss;
-  }
+  }`}
 
   let wn0 = normalize(v.wnrm.xyz);
   let refUp = select(vec3f(0.0, 1.0, 0.0), vec3f(1.0, 0.0, 0.0), abs(wn0.y) > 0.92);
@@ -1904,10 +1969,12 @@ fn shadePlant(v : VOut) -> vec4f {
   let lit = v.wnrm.w;
   let formAO = v.airM.w;
   let nl = clamp(dot(N, sunDir) * 0.74 + 0.28, 0.04, 1.0);
-  let back = pow(clamp(dot(-view, sunDir), 0.0, 1.0), 3.4) * 0.68 + max(dot(-N, sunDir), 0.0) * 0.14;
+  let bDot = clamp(dot(-view, sunDir), 0.0, 1.0);
+  let back = bDot * bDot * bDot * 0.68 + max(dot(-N, sunDir), 0.0) * 0.14;
   let sss = vec3f(0.82, 0.98, 0.36) * (back * sssMask * lit);
   let H = normalize(sunDir + view);
-  let spec = pow(max(dot(N, H), 0.0), 30.0) * 0.14 * lit * (0.25 + 0.75 * sssMask) * nrmFade;
+  let nh = max(dot(N, H), 0.0); let nh4 = nh * nh * nh * nh;
+  let spec = nh4 * nh4 * nh4 * nh4 * 0.14 * lit * (0.25 + 0.75 * sssMask) * nrmFade;
   let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
   let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
@@ -1923,9 +1990,10 @@ fn shadePlant(v : VOut) -> vec4f {
   if (r.a < 0.5) { discard; }
   return vec4f(r.rgb, 1.0);
 }
+`}
 `;
 }
-export const PLANTS = plantsShader(FAR_PX.lo, FAR_PX.hi);
+export const PLANTS = plantsShader(FAR_PX.lo, FAR_PX.hi, 'cutout', 0);
 
 // ---- Trees' shadows on the ground (all 14 tree species 0..13) ----
 export const TREE_SHADOWS = /* wgsl */`
@@ -2764,17 +2832,36 @@ export class Plants {
     if (this.engine.farView && this.engine.farView[3] > 0.5) this.engine.farView[3] = CROWN_STYLE[map.meta.id] || 2;
     const pl = map.plants;
     if (!pl || !pl.data.length) return false;
-    // one vertex buffer and one index buffer for all kinds
+    // Partition every mesh into opaque triangles (drawn BEFORE terrain in pSolid for full Adreno LRZ!) and alpha-cutout
+    // triangles (drawn AFTER terrain+shadows in pCutout so Early-Z rejects every hidden leaf/bush/fern!).
+    // Preserves [0..trunkCount) untouched for Sword stumps. Small undergrowth with cards runs as 1 cutout draw to avoid splitting draws.
+    const partitionMesh = (m, isTree) => {
+      const v = m.v, id = m.idx, tEnd = m.trunk || 0;
+      let hasCard = false;
+      for (let i = 0; i < id.length; i++) if (v[id[i] * 10 + 8] >= -0.5) { hasCard = true; break; }
+      if (!hasCard) return { idx: id, opaqueCount: id.length, cutoutCount: 0, trunkCount: tEnd || id.length };
+      if (!isTree) return { idx: id, opaqueCount: 0, cutoutCount: id.length, trunkCount: id.length };
+      const op = id.slice(0, tEnd), cut = [];
+      for (let i = tEnd; i < id.length; i += 3) {
+        const a = id[i], b = id[i + 1], c = id[i + 2];
+        if (v[a * 10 + 8] >= -0.5 || v[b * 10 + 8] >= -0.5 || v[c * 10 + 8] >= -0.5) cut.push(a, b, c);
+        else op.push(a, b, c);
+      }
+      return { idx: op.concat(cut), opaqueCount: op.length, cutoutCount: cut.length, trunkCount: tEnd || op.length };
+    };
     const verts = [], idx = [];
     for (const k of pl.kinds) {
       const m = BUILD[k.name](); if (!m) continue;
-      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: m.idx.length, trunkCount: m.trunk || m.idx.length, baseVertex: verts.length / 10, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
+      const isTree = (REACH[k.name] || 0) > 1000;
+      const pm = partitionMesh(m, isTree);
+      const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: pm.idx.length, opaqueCount: pm.opaqueCount, cutoutFirst: idx.length + pm.opaqueCount, cutoutCount: pm.cutoutCount, trunkCount: pm.trunkCount, baseVertex: verts.length / 10, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
       this.kinds.push(kind);
-      for (const x of m.v) verts.push(x); for (const i of m.idx) idx.push(i);
+      for (const x of m.v) verts.push(x); for (const i of pm.idx) idx.push(i);
       if (FAR[k.name]) {
         const f = FAR[k.name].build();
-        kind.far = { firstIndex: idx.length, indexCount: f.idx.length, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
-        for (const x of f.v) verts.push(x); for (const i of f.idx) idx.push(i);
+        const pf = partitionMesh(f, isTree);
+        kind.far = { firstIndex: idx.length, indexCount: pf.idx.length, opaqueCount: pf.opaqueCount, cutoutFirst: idx.length + pf.opaqueCount, cutoutCount: pf.cutoutCount, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
+        for (const x of f.v) verts.push(x); for (const i of pf.idx) idx.push(i);
       }
     }
     const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1)); ib.set(idx);
@@ -2784,6 +2871,7 @@ export class Plants {
     this.count = pl.data.length / 4; this.half = pl.chunk / 2; this._chunkSizes(pl.data);
     const aaa = this.engine.aaa || {};
     const hasImp = !!aaa.hasImpostors;
+    const folMode = aaa.hasFoliage ? (aaa.folVer >= 3 ? 2 : 1) : 0;
     this._farLo = hasImp ? FAR_PX_IMP.lo : FAR_PX.lo;
     this._farHi = hasImp ? FAR_PX_IMP.hi : FAR_PX.hi;
     const barkAlb = (aaa.barkAlbTex || aaa.artAlbTex).view;
@@ -2792,18 +2880,22 @@ export class Plants {
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
       [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k), barkAlb, barkNrm, this.engine.sTri, aaa.folAlbTex.view, aaa.folNrmTex.view, this.engine.sFol]));
-    const pSrc = hasImp ? plantsShader(this._farLo, this._farHi) : PLANTS;
-    const pCutSrc = hasImp ? plantsCut(pSrc) : PLANTS_CUT;
-    this.pipeline = await renderPipeline(device, 'plants', [lFrame, this.layout], pSrc, {
-      buffers: [
-        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
-        { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }],
-      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
-    this.pCut = await renderPipeline(device, 'plants cut', [lFrame, this.layout], pCutSrc, {
-      buffers: [
-        { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
-        { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
-      targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+    const pSolidSrc = plantsShader(this._farLo, this._farHi, 'solid', 0);
+    const pCutoutSrc = plantsShader(this._farLo, this._farHi, 'cutout', folMode);
+    const pCutSrc = plantsCut(pCutoutSrc);
+    const plantBufs = [
+      { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
+      { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }];
+    [this.pSolid, this.pipeline, this.pCut] = await Promise.all([
+      renderPipeline(device, 'plants solid', [lFrame, this.layout], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'plants cutout', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'plants cut', [lFrame, this.layout], pCutSrc, {
+        buffers: [
+          { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
+          { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
+        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
+    ]);
+    this._cutRuns = new Int32Array(5 * 4096); this._nCutRuns = 0;
     // (the trees' shadows: laid over the land after it is drawn, darkening it; they write no depth)
     const darken = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
     this.pShadow = await renderPipeline(device, 'tree shadows', [lFrame, this.layout], TREE_SHADOWS, {
@@ -2859,24 +2951,19 @@ export class Plants {
     }
   }
 
-  // Draws the chunks that are near enough and in view, contiguous chunks of one kind and mesh joined into one draw
-  // (each kind's chunks lie one after another in the places). `seen(x0, z0, size)` says whether a square of the map is
-  // in view. scale: how far small plants are drawn (1 = full); above: the eye's height over the ground; parts: the
-  // engine's switches (trees, groves: false leaves them out; for measuring).
+  // Pass 1 (BEFORE terrain, ZERO alpha-discard -> preserves 100% Adreno 740 hardware LRZ Early-Z for terrain!):
+  // Draws all 100% opaque trunks, limbs, solid palm rachises, grass, reeds, aloe, opaque FAR tree shells, and far groves,
+  // while queuing alpha-cutout leaf cards, bushes, ferns, and distant TREE_FAR billboards for drawCutout() AFTER terrain.
   draw(pass, cam, seen, scale = 1, above = 0, parts = null) {
-    if (!this.pipeline) return;
+    if (!this.pSolid) return;
     const sim = this.engine.sim, half = this.half, u = this.engine.frameUBO.data;
     const noTrees = parts && parts.trees === false;
-    // (a tree is let go where it is under 2.5 pixels across times the let-go scale, 7 x its size: see the vertex shader;
-    // a chunk whose biggest tree is let go even at the chunk's nearest corner is not drawn at all)
-    // (and the trees from afar, TREE_FAR, take a tree over at FAR_PX.lo to .hi pixels and are let go at .min)
     const farLo = this._farLo || FAR_PX.lo, farHi = this._farHi || FAR_PX.hi;
     const mpp = Math.max(u[75] * Math.max(u[87], 1), 1e-9);
     const letGo = 7 / ((FAR_ON ? farLo : 2.5) * mpp), letFar = 7 / (FAR_PX.min * mpp);
-    pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setPipeline(this.pSolid); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
     let draws = 0, tris = 0;
-    // (the trees drawn are noted, kind by kind, for their shadows: drawShadows, after the land)
     const sr = this._shadowRuns; let ns = 0;
     const note = (k, first, count) => {
       if (k.shadow === undefined || !sr) return;
@@ -2884,7 +2971,6 @@ export class Plants {
       if (ns * 3 + 3 > sr.length) return;
       sr[ns * 3] = k.shadow; sr[ns * 3 + 1] = first; sr[ns * 3 + 2] = count; ns++;
     };
-    // (and the chunks with trees small enough to be drawn from afar)
     const fr = this.pFar ? this._farRuns : null; let nf = 0;
     const noteFar = (k, first, count) => {
       if (k.shadow === undefined || !fr) return;
@@ -2892,17 +2978,26 @@ export class Plants {
       if (nf * 3 + 3 > fr.length) return;
       fr[nf * 3] = k.shadow; fr[nf * 3 + 1] = first; fr[nf * 3 + 2] = count; nf++;
     };
+    const cr = this._cutRuns; let nc = 0;
+    const emitRun = (run, k, tree, first, count) => {
+      if (run.opaqueCount) {
+        pass.drawIndexed(run.opaqueCount, count, run.firstIndex, run.baseVertex, first);
+        draws++; tris += (run.opaqueCount / 3) * count;
+      }
+      if (run.cutoutCount && cr && nc * 5 + 5 <= cr.length) {
+        cr[nc * 5] = run.cutoutFirst; cr[nc * 5 + 1] = run.cutoutCount; cr[nc * 5 + 2] = run.baseVertex;
+        cr[nc * 5 + 3] = first; cr[nc * 5 + 4] = count; nc++;
+      }
+      if (tree) note(k, first, count);
+    };
     for (const k of this.kinds) {
       const tree = k.reach > 1000; if (tree && noTrees) continue;
       const ch = k.chunks, far = k.reach * (tree ? 1 : scale) + half * 1.42, big = k.big;
       let run = null, first = 0, count = 0;
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
-        // (height counts too: from high up the small plants below are far away)
         if (d2 + (tree ? 0 : above * above) > far * far) continue;
         if (tree && big && fr) {
-          // a chunk of trees: none drawn past where its biggest is let go from afar; from afar (and their shadows)
-          // unless even its smallest is drawn whole at its far corner; whole, nearer than where its biggest hands over
           const gF = big[c] * letFar * k.tall + half * 1.42; if (d2 > gF * gF) continue;
           if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
           if (k.small[c] * 7 * k.tall / ((Math.sqrt(d2) + half * 1.42) * mpp) < farHi) noteFar(k, ch[i], ch[i + 1]);
@@ -2915,23 +3010,43 @@ export class Plants {
         const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
         if (count && m === run && ch[i] === first + count) count += ch[i + 1];
         else {
-          if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; if (tree) note(k, first, count); }
+          if (count) emitRun(run, k, tree, first, count);
           run = m; first = ch[i]; count = ch[i + 1];
         }
-        tris += m.indexCount / 3 * ch[i + 1];
       }
-      if (count) { pass.drawIndexed(run.indexCount, count, run.firstIndex, run.baseVertex, first); draws++; if (tree) note(k, first, count); }
+      if (count) emitRun(run, k, tree, first, count);
     }
-    // the trees from afar
+    this._nCutRuns = nc; this._nFarRuns = nf; this._nShadowRuns = ns;
+    this.draws = draws; this.tris = tris;
+    if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
+  }
+
+  // Pass 2 (AFTER terrain + shadows, BEFORE sky): draws alpha-cutout leaf cards, bushes, ferns, vines, and TREE_FAR
+  // billboards with full hardware Early-Z rejection against hills, ridges, trunks, houses, and terrain!
+  drawCutout(pass, c) {
+    const sim = this.engine.sim;
+    let draws = 0, tris = 0;
+    const nc = this._nCutRuns;
+    if (this.pipeline && nc) {
+      const cr = this._cutRuns;
+      pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+      pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
+      for (let i = 0; i < nc; i++) {
+        const o = i * 5;
+        pass.drawIndexed(cr[o + 1], cr[o + 4], cr[o], cr[o + 2], cr[o + 3]);
+        draws++; tris += (cr[o + 1] / 3) * cr[o + 4];
+      }
+    }
     let farTrees = 0;
-    if (nf) {
+    const nf = this._nFarRuns;
+    if (this.pFar && nf) {
+      const fr = this._farRuns;
       pass.setPipeline(this.pFar); pass.setBindGroup(1, this.farGroups[sim.schedule * Sim.CYCLE + sim.phase]); pass.setVertexBuffer(0, this.inst);
       for (let i = 0; i < nf; i++) { pass.draw(6, fr[i * 3 + 2], fr[i * 3] * 6, fr[i * 3 + 1]); farTrees += fr[i * 3 + 2]; }
       draws += nf; tris += farTrees * 2;
     }
     this.farTrees = farTrees;
-    this.draws = draws; this.tris = tris; this._nShadowRuns = ns;
-    if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
+    if (c) { c.draws += draws; c.tris += tris; }
   }
 
   // The trees' shadows (after the land, before the sky): one quad per tree drawn this frame, kind by kind (the first

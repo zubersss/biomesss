@@ -731,6 +731,9 @@ export class Engine {
     if (this.parts.folk) this.folk.drawShadows(mp, c);
     // (the trees' shadows: noted as the trees were drawn above, none when they were not)
     if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false) this.plants.drawShadows(mp, c);
+    // (alpha-cutout tree crowns, bushes, sword ferns, vines & distant TREE_FAR billboards draw AFTER terrain + shadows
+    //  so Adreno 740 keeps full LRZ Early-Z for terrain, and hidden foliage behind hills/trunks is Early-Z culled!)
+    if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c);
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
