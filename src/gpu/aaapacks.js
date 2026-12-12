@@ -702,19 +702,16 @@ async function parseImpostorPack(device, buf) {
 export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
-  const [wpBuf, pbBuf3, pbBuf2, waBuf, fgBuf3, fgBuf2, bkBuf, imBuf, wtBuf] = off ? [null, null, null, null, null, null, null, null, null] : await Promise.all([
+  const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
+  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf] = off ? [null, null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
-    fetchBin('./assets/aaa/pbrpack_v3.bin', false),
-    fetchBin('./assets/aaa/pbrpack_v2.bin', false),
+    fetchFirst('./assets/aaa/pbrpack_v3.bin', './assets/aaa/pbrpack_v2.bin'),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
-    fetchBin('./assets/aaa/forest_foliage_v3.bin', false),
-    fetchBin('./assets/aaa/foliage_v2.bin', false),
+    fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
   ]);
-  const pbBuf = pbBuf3 || pbBuf2;
-  const fgBuf = fgBuf3 || fgBuf2;
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im] = await Promise.all([
     parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),

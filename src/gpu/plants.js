@@ -76,16 +76,19 @@ function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spr
   for (let i = 0; i < count; i++) {
     const az = i * 2.39996 + salt * 1.7 + 0.28 * jit(salt + i, 1);
     const ca = Math.cos(az), sa = Math.sin(az);
-    const layer = i % 3; // 0: overhanging outer bough, 1: mid-arch spray, 2: sunlit upper crown spray
-    const pitch = layer === 0 ? -0.10 + 0.20 * jit(i, salt + 2) : layer === 1 ? 0.20 + 0.22 * jit(i, salt + 3) : 0.48 + 0.20 * jit(i, salt + 4);
+    const layer = i % 3; // 0: overhanging outer bough, 1: steeply-rolled vertical side-fill spray, 2: sunlit upper crown spray
+    const pitch = layer === 0 ? -0.14 + 0.22 * jit(i, salt + 2) : layer === 1 ? 0.16 + 0.26 * jit(i, salt + 3) : 0.46 + 0.22 * jit(i, salt + 4);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const rOff = (layer === 2 ? 0.14 : 0.26) * (0.75 + 0.40 * Math.abs(jit(i, salt + 5)));
-    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.18 : layer === 0 ? -0.18 : 0.02) * ry, c[2] - sa * rx * rOff];
-    const len = rx * spread * (layer === 2 ? 1.15 : 1.36) * (0.85 + 0.28 * Math.abs(jit(i, salt + 6)));
-    const w = rx * spread * (layer === 2 ? 1.12 : 1.24) * (0.85 + 0.26 * Math.abs(jit(i, salt + 7)));
-    const roll = (layer === 1 ? (i % 2 ? 0.44 : -0.44) : 0.32 * jit(i, salt + 8));
+    const rOff = (layer === 2 ? 0.14 : 0.24) * (0.75 + 0.40 * Math.abs(jit(i, salt + 5)));
+    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.20 : layer === 0 ? -0.22 : 0.0) * ry, c[2] - sa * rx * rOff];
+    const len = rx * spread * (layer === 2 ? 1.18 : 1.38) * (0.86 + 0.28 * Math.abs(jit(i, salt + 6)));
+    const w = rx * spread * (layer === 1 ? 1.30 : layer === 2 ? 1.14 : 1.26) * (0.86 + 0.26 * Math.abs(jit(i, salt + 7)));
+    // Steep crossed roll on layer 1 (+-62 deg) gives full sculpted volume from eye-level horizontal views (zero flat pancakes!)
+    const roll = layer === 1 ? ((i & 1) ? 1.08 : -1.08) + 0.14 * jit(i, salt + 8)
+      : layer === 0 ? ((i & 1) ? 0.50 : -0.50) + 0.16 * jit(i, salt + 8)
+      : 0.36 * jit(i, salt + 8);
     const tone = part + 0.20 + 0.74 * ((i * 0.37 + salt * 0.19) % 1);
-    branchCard(m, root, [ca * cp, sp, sa * cp], w, len, layer === 0 ? 0.26 : 0.14, 0.36, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w, len, layer === 0 ? 0.34 : 0.16, 0.40, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
   }
 }
 // Solid 3D opaque tapering central rachis/midrib spine (u = -1 -> NEVER alpha-discarded!).
@@ -424,26 +427,28 @@ function pine(far = false) {
     const u = k / 12, y = 1.15 + u * 6.4, az = k * 2.39996 + 0.5, rad = (2.15 - u * 1.45) * (0.88 + 0.24 * Math.abs(jit(k, 9)));
     limb(m, [0, y, 0], [Math.cos(az) * rad, y - 0.34 * (1 - u * 0.65), Math.sin(az) * rad], 0.052 * (1 - 0.45 * u), 4, 0.12 + 0.35 * u, 0.38 + 0.45 * u);
   }
-  // 9 dense irregular ragged whorls (44 cupped drooping spruce bough cards) from y = 1.05 m all the way to spire tip!
+  // 9 dense irregular ragged whorls (44 cupped drooping spruce bough cards) from y = 0.85 m all the way to spire tip!
   const cC = [0, 4.4, 0], cR = [2.9, 6.8, 2.9];
   const nWhorls = 9;
   for (let t = 0; t < nWhorls; t++) {
     const u = t / (nWhorls - 1);
-    const y0 = 1.05 + u * 8.65;
+    const y0 = 0.85 + u * 8.85;
     // Slight wide skirt at base, natural ragged star silhouette tapering gracefully to a sharp leader tip
-    const rad = (2.88 * Math.pow(1 - u * 0.86, 0.88)) + 0.16;
+    const rad = (2.88 * Math.pow(1 - u * 0.86, 0.88)) + 0.18;
     const perW = t >= 7 ? 3 : t >= 5 ? 4 : t >= 2 ? 5 : 6;
     for (let i = 0; i < perW; i++) {
       const az = i / perW * Math.PI * 2 + t * 1.37 + 0.24 * jit(t * 11 + i, 3);
       const ca = Math.cos(az), sa = Math.sin(az);
-      const pitch = (-0.28 + u * 0.78) + 0.10 * jit(i, t + 9);
+      const steep = ((i + t) & 1) === 1;
+      const pitch = (-0.34 + u * 0.82) + 0.12 * jit(i, t + 9);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const bLen = rad * (0.86 + 0.32 * Math.abs(jit(t * 7 + i, 2)));
-      const bW = bLen * (0.84 + 0.18 * (1 - u));
+      const bLen = rad * (0.88 + 0.30 * Math.abs(jit(t * 7 + i, 2)));
+      const bW = bLen * (0.98 + 0.20 * (1 - u));
+      const roll = steep ? (((i >> 1) & 1) ? 0.94 : -0.94) + 0.16 * jit(i, t + 4) : 0.34 * jit(i, t + 4);
       const tone = 5 + 0.24 + 0.70 * ((i * 0.37 + t * 0.23) % 1);
-      branchCard(m, [ca * 0.08, y0 + 0.22 * jit(i, t), sa * 0.08], [ca * cp, sp, sa * cp],
-        bW, bLen, 0.38 * (1 - 0.68 * u), 0.32, cC, cR, tone, 0.20 + 0.50 * u, 0.42 + 0.58 * u,
-        0.18 * jit(i, t + 4), ((i + t) & 1) === 1, 0.30);
+      branchCard(m, [ca * 0.08, y0 + 0.34 * jit(i, t), sa * 0.08], [ca * cp, sp, sa * cp],
+        bW, bLen, 0.56 * (1 - 0.58 * u), 0.44, cC, cR, tone, 0.20 + 0.50 * u, 0.42 + 0.58 * u,
+        roll, ((i + t) & 1) === 1, 0.30);
     }
   }
   // Feathered upper leader tip sprays (3 steep angled boughs completing the classic pointed Norway Spruce spire!)
@@ -501,14 +506,16 @@ function douglas(far = false) {
       const az = i / perW * Math.PI * 2 + t * 1.48 + 0.26 * jit(t * 9 + i, 5);
       const ca = Math.cos(az), sa = Math.sin(az);
       if (t < 5 && (i & 1) === 0) limb(m, [0, y0, 0], [ca * rad * 0.72, y0 - 0.22 * (1 - u), sa * rad * 0.72], 0.11 * (1 - 0.45 * u), 18, 0.18 + 0.25 * u, 0.32 + 0.38 * u);
-      const pitch = (-0.18 + u * 0.56) + 0.12 * jit(i, t + 7);
+      const steep = ((i + t) & 1) === 1;
+      const pitch = (-0.24 + u * 0.60) + 0.12 * jit(i, t + 7);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const bLen = rad * (0.88 + 0.28 * Math.abs(jit(t * 5 + i, 4)));
-      const bW = bLen * (0.86 + 0.16 * (1 - u));
+      const bLen = rad * (0.90 + 0.26 * Math.abs(jit(t * 5 + i, 4)));
+      const bW = bLen * (1.00 + 0.18 * (1 - u));
+      const roll = steep ? (((i >> 1) & 1) ? 0.90 : -0.90) + 0.16 * jit(i, t + 2) : 0.34 * jit(i, t + 2);
       const tone = 19 + 0.22 + 0.72 * ((i * 0.41 + t * 0.29) % 1);
-      branchCard(m, [ca * 0.16, y0 + 0.30 * jit(i, t), sa * 0.16], [ca * cp, sp, sa * cp],
-        bW, bLen, 0.28 * (1 - 0.55 * u), 0.30, cC, cR, tone, 0.22 + 0.42 * u, 0.38 + 0.54 * u,
-        0.18 * jit(i, t + 2), ((i + t) & 1) === 1, 0.26);
+      branchCard(m, [ca * 0.16, y0 + 0.45 * jit(i, t), sa * 0.16], [ca * cp, sp, sa * cp],
+        bW, bLen, 0.44 * (1 - 0.48 * u), 0.42, cC, cR, tone, 0.22 + 0.42 * u, 0.38 + 0.54 * u,
+        roll, ((i + t) & 1) === 1, 0.26);
     }
   }
   for (let i = 0; i < 3; i++) {
@@ -553,19 +560,21 @@ function larch(far = false) {
   const nWhorls = 8;
   for (let t = 0; t < nWhorls; t++) {
     const u = t / (nWhorls - 1);
-    const y0 = 2.0 + u * 9.2;
-    const rad = (2.10 * Math.pow(1 - u * 0.84, 0.82)) + 0.18;
-    const perW = t >= 6 ? 3 : 4;
+    const y0 = 1.65 + u * 9.55;
+    const rad = (2.15 * Math.pow(1 - u * 0.84, 0.82)) + 0.20;
+    const perW = t >= 6 ? 3 : t >= 4 ? 4 : 5;
     for (let i = 0; i < perW; i++) {
       const az = i / perW * Math.PI * 2 + t * 1.52 + 0.26 * jit(t * 7 + i, 8);
       const ca = Math.cos(az), sa = Math.sin(az);
-      const pitch = (-0.12 + u * 0.64) + 0.12 * jit(i, t + 5);
+      const steep = ((i + t) & 1) === 1;
+      const pitch = (-0.20 + u * 0.70) + 0.12 * jit(i, t + 5);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const bLen = rad * (0.86 + 0.28 * Math.abs(jit(t * 5 + i, 6)));
+      const bLen = rad * (0.88 + 0.26 * Math.abs(jit(t * 5 + i, 6)));
+      const roll = steep ? (((i >> 1) & 1) ? 0.94 : -0.94) + 0.16 * jit(i, t + 3) : 0.36 * jit(i, t + 3);
       const tone = 21 + 0.24 + 0.72 * ((i * 0.37 + t * 0.29) % 1);
-      branchCard(m, [ca * 0.08, y0 + 0.24 * jit(i, t), sa * 0.08], [ca * cp, sp, sa * cp],
-        bLen * 0.82, bLen, 0.30 * (1 - 0.55 * u), 0.28, cC, cR, tone, 0.22 + 0.48 * u, 0.45 + 0.55 * u,
-        0.22 * jit(i, t + 3), ((i + t) & 1) === 1, 0.28);
+      branchCard(m, [ca * 0.08, y0 + 0.36 * jit(i, t), sa * 0.08], [ca * cp, sp, sa * cp],
+        bLen * 1.04, bLen, 0.48 * (1 - 0.50 * u), 0.40, cC, cR, tone, 0.22 + 0.48 * u, 0.45 + 0.55 * u,
+        roll, ((i + t) & 1) === 1, 0.28);
     }
   }
   for (let i = 0; i < 3; i++) {
@@ -608,10 +617,11 @@ function birch(far = false) {
     tube(m, [[a[0], a[1], a[2], 0.085], [mid[0], mid[1], mid[2], 0.052], [tip[0], tip[1], tip[2], 0.024]], 4, 22, u => 0.28 + 0.42 * u);
     const az = Math.atan2(tip[2] - a[2], tip[0] - a[0]);
     limb(m, mid, [mid[0] + Math.cos(az + 0.65) * 1.15, mid[1] + 1.05, mid[2] + Math.sin(az + 0.65) * 1.15], 0.032, 22, 0.42, 0.68);
-    // Airy backlit birch leaf sprays perched gracefully on the fine upper twigs (only 4 cards per limb -> airy see-through look!)
-    speedCluster(m, tip, 1.38, 1.18, 4, cC, cR, 23, 0.68 + 0.04 * i, 14 + i * 3.1, 0.98, 0.22);
+    // Mid-limb + tip airy backlit birch leaf sprays (full graceful silver-birch crown while keeping white lower trunk visible!)
+    if (i < 5) speedCluster(m, mid, 1.32, 1.16, 2, cC, cR, 23, 0.54 + 0.04 * i, 29 + i * 2.7, 1.04, 0.20);
+    speedCluster(m, tip, 1.54, 1.32, 4, cC, cR, 23, 0.68 + 0.04 * i, 14 + i * 3.1, 1.06, 0.22);
   });
-  speedCluster(m, [0.14, 12.4, 0.0], 1.55, 1.25, 4, cC, cR, 23, 0.94, 41.2, 0.96, 0.26);
+  speedCluster(m, [0.14, 12.2, 0.0], 1.72, 1.40, 5, cC, cR, 23, 0.94, 41.2, 1.04, 0.26);
   return m;
 }
 
@@ -690,14 +700,20 @@ function ponderosa(far = false) {
       const az = i / perW * Math.PI * 2 + t * 1.41 + 0.28 * jit(t * 9 + i, 2);
       const ca = Math.cos(az), sa = Math.sin(az);
       if (i < 2 || t < 4) limb(m, [0, y0, 0], [ca * rad * 0.78, y0 + 0.15 * (u - 0.3), sa * rad * 0.78], 0.095 * (1 - 0.45 * u), 26, 0.18 + 0.25 * u, 0.35 + 0.40 * u);
-      const pitch = (-0.06 + u * 0.42) + 0.12 * jit(i, t + 6);
+      const steep = ((i + t) & 1) === 1;
+      const pitch = (-0.14 + u * 0.48) + 0.12 * jit(i, t + 6);
       const cp = Math.cos(pitch), sp = Math.sin(pitch);
-      const bLen = rad * (0.88 + 0.26 * Math.abs(jit(t * 7 + i, 5)));
+      const bLen = rad * (0.90 + 0.24 * Math.abs(jit(t * 7 + i, 5)));
+      const roll = steep ? (((i >> 1) & 1) ? 0.88 : -0.88) + 0.16 * jit(i, t + 1) : 0.34 * jit(i, t + 1);
       const tone = 27 + 0.22 + 0.72 * ((i * 0.37 + t * 0.31) % 1);
-      branchCard(m, [ca * 0.22, y0 + 0.26 * jit(i, t), sa * 0.22], [ca * cp, sp, sa * cp],
-        bLen * 0.92, bLen, 0.18 * (1 - 0.45 * u), 0.28, cC, cR, tone, 0.24 + 0.42 * u, 0.42 + 0.54 * u,
-        0.20 * jit(i, t + 1), ((i + t) & 1) === 1, 0.26);
+      branchCard(m, [ca * 0.22, y0 + 0.38 * jit(i, t), sa * 0.22], [ca * cp, sp, sa * cp],
+        bLen * 1.06, bLen, 0.34 * (1 - 0.42 * u), 0.40, cC, cR, tone, 0.24 + 0.42 * u, 0.42 + 0.54 * u,
+        roll, ((i + t) & 1) === 1, 0.26);
     }
+  }
+  for (let i = 0; i < 3; i++) {
+    const az = i * 2.094 + 0.5, ca = Math.cos(az), sa = Math.sin(az);
+    branchCard(m, [ca * 0.08, 13.3, sa * 0.08], [ca * 0.42, 0.90, sa * 0.42], 1.28, 2.05, 0.10, 0.30, cC, cR, 27 + 0.66 + 0.2 * (i / 3), 0.72, 0.96, 0.22, (i & 1) === 1, 0.32);
   }
   return m;
 }
@@ -1660,6 +1676,11 @@ fn barkC(c : vec3f, l : vec4f, dX : vec3f, dY : vec3f) -> vec3f {
     let bUv = vec2f(u01 * select(2.0, 1.6, bLayer == 3 || bLayer == 0), y * select(0.50, 0.70, bLayer == 3));
     let pxB = max(dA / 3.1416, dH * 0.6);
     var colB = artBark(c, bUv, bLayer, pxB, s * 0.92, s * 0.65);
+    if (bLayer == 3) {
+      let fineY = 1.0 - smoothstep(0.08, 0.24, dH);
+      let ring = abs(fract(y / 0.20 + 0.05 * sin(u01 * 37.699)) - 0.5) * 2.0;
+      colB *= mix(1.0, mix(0.62, 1.12, smoothstep(0.10, 0.48, ring)), fineY * s);
+    }
     if (bLayer == 5) { let moss = (1.0 - smoothstep(0.4, 3.8, y)) * 0.55; colB = mix(colB, vec3f(0.08, 0.15, 0.045), moss * s); }
     return colB;
   }
@@ -2202,6 +2223,22 @@ ${THORN_CARD.pads.map(([x, y, z, rx, ry]) => `  pad(h, P, d, sH, sV, lk, vec4f($
 }
 `;
 
+// Exact bounding spheres used when baking site/assets/aaa/tree_impostors_v1.bin (keeps impostor feet planted 1:1!)
+const IMP_BAKED_SPHERES = {
+  palm: [0.833, 6.330, -0.176, 6.916],
+  pine: [0.113, 5.753, -0.307, 6.591],
+  thorn: [0.166, 3.240, 0.032, 5.891],
+  broadleaf: [-0.324, 7.917, -0.201, 8.810],
+  kapok: [0.937, 16.071, -0.526, 19.417],
+  douglas: [-0.198, 9.878, -0.106, 10.363],
+  larch: [0.154, 6.524, 0.001, 6.844],
+  birch: [0.135, 7.024, -0.447, 7.598],
+  oak: [0.253, 6.650, -0.193, 8.964],
+  ponderosa: [0.291, 7.200, -0.141, 7.541],
+  leanpalm: [3.393, 5.060, -0.167, 6.587],
+  junglepalm: [0.515, 7.042, -0.190, 7.673],
+};
+
 function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false) {
 return /* wgsl */`
 ${FRAME}
@@ -2257,7 +2294,7 @@ const TALL = array<f32, 14>(
 const TRUNK = array<i32, 14>(0, 4, 6, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
 const IMP_LAYER = array<i32, 14>(${IMP_LAYER_OF_SP.join(', ')});
 const IMP_SPHERE = array<vec4f, 14>(
-${SP_NAMES_14.map(n => `  vec4f(${TREE_SPHERES[n].map(v => v.toFixed(3)).join(', ')})`).join(',\n')}
+${SP_NAMES_14.map(n => `  vec4f(${(IMP_BAKED_SPHERES[n] || TREE_SPHERES[n]).map(v => v.toFixed(3)).join(', ')})`).join(',\n')}
 );
 const USE_IMP = ${useImp};
 const PALM_MID = vec3f(${f3(PALM_CARD.mid)});
@@ -2305,7 +2342,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     if (!isPalm) { hv = select(0.84 + 0.36 * fract(own * 13.71), 0.88 + 0.26 * fract(own * 13.71), isConf); }
     else { hv = palmVary(own).x; }
     let sc = size * fade * (0.5 + 0.5 * hv);
-    let cenL = vec3f(sph.x * sc, sph.y * size * hv * fade, sph.z * sc);
+    let cenL = sph.xyz * sc;
     let C = foot + vec3f(ax.x * cenL.x - ax.y * cenL.z + wdir.x * wl * 0.7, cenL.y, ax.y * cenL.x + ax.x * cenL.z + wdir.y * wl * 0.7);
     let D = normalize(F.cam.xyz - C);
     let R = normalize(vec3f(D.z + 1e-4, 0.0, -D.x));
