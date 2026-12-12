@@ -34134,11 +34134,12 @@ function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
 }
 async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   const LAYERS = 8;
-  let dstN = 1, count = LAYERS, decoded = null;
+  let dstN = 1, count = LAYERS, decoded = null, pbrVer = 0;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const ver = dv.getUint32(4, true);
     if (dv.getUint32(0, true) === MAGIC_PB && (ver === 2 || ver === 3)) {
+      pbrVer = ver;
       const srcN = dv.getUint32(12, true);
       const cnt = dv.getUint32(16, true);
       if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
@@ -34250,7 +34251,7 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   }
   pbrAlbTex.view = pbrAlbTex.createView({ dimension: "2d-array" });
   pbrNrmTex.view = pbrNrmTex.createView({ dimension: "2d-array" });
-  return { hasPbr, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
+  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
@@ -34568,6 +34569,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     hasWind,
     hasLut,
     hasPbr,
+    pbrVer: pb.pbrVer,
     hasArt,
     hasFoliage,
     hasWater,
@@ -47704,7 +47706,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
-    const aTag = engine.aaa?.hasFoliage ? "ue5-fol2" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
+    const aTag = engine.aaa?.hasFoliage ? "ue5-fol2" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "");
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
