@@ -428,7 +428,7 @@ fn flHash(p : vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43
       let pxUV = max(length(dU), length(dV));
       let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
       let ta = textureSampleLevel(tFolAlb, sFol, v.uv.xy, layer, lod);
-      if (ta.a < 0.44) { discard; }
+      if (ta.a < 0.50) { discard; }
       let tn = textureSampleLevel(tFolNrm, sFol, v.uv.xy, layer, lod);
       let aLin = ta.rgb * ta.rgb;
       let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.02);

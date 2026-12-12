@@ -416,7 +416,7 @@ async function parseFoliagePack(device, buf) {
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
   });
   if (hasFoliage) {
-    const CUT = 115; // ~0.45 alpha-test cutoff used in PLANTS & FLOWER_DRAW
+    const CUT = 128; // ~0.50 alpha-test cutoff used in PLANTS & FLOWER_DRAW
     for (let t = 0; t < LAYERS; t++) {
       const [alb0, nrm0, msk0] = layers[Math.min(t, layers.length - 1)];
       const n0 = fN * fN * 4;

@@ -1410,16 +1410,32 @@ fn shadePlant(v : VOut) -> vec4f {
   let cardUV = vec2f(v.leaf.x, 1.0 - v.leaf.y);
   let layer = clamp(i32(v.leaf.z + 0.5), 0, 5);
   let distW = v.airA.w;
-  let cut = mix(0.42, 0.28, smoothstep(55.0, 200.0, distW));
+  let cut = mix(0.50, 0.34, smoothstep(55.0, 200.0, distW));
   let dim = textureDimensions(tFolAlb).x;
 
   var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.72;
   if (dim >= 32u) {
+    // Precision per-species UV framing from our visual audit of foliage_v1.bin so every frond/leaf card maps a single centered specimen!
+    var sUV = cardUV;
+    var envMask = 1.0;
+    if (layer == 2) {
+      // Palm frond: frame the top-center straight vertical frond of Layer 2 + crisp single-frond tapered leaflet envelope!
+      let py = 1.0 - cardUV.y; let ax = abs(cardUV.x * 2.0 - 1.0);
+      let env = smoothstep(0.0, 0.10, py) * (1.0 - 0.78 * pow(py, 1.65));
+      envMask = smoothstep(env + 0.05, env - 0.04, ax);
+      sUV = vec2f(0.37 + cardUV.x * 0.30 + (1.0 - cardUV.y) * 0.04, 0.01 + cardUV.y * 0.44);
+    } else if (layer == 3) {
+      // Tree fern: isolate the primary centered lacy fern frond (0.06..0.64 across) with clean margin!
+      sUV = vec2f(0.06 + cardUV.x * 0.58, 0.02 + cardUV.y * 0.96);
+    } else if (layer == 5) {
+      // Banana leaf: isolate the single straight glossy wind-torn paddle blade (0.65..0.99 across)!
+      sUV = vec2f(0.65 + cardUV.x * 0.34, 0.01 + cardUV.y * 0.87);
+    }
     let pxUV = max(length(dX.xy), length(dY.xy));
     let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
-    let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
-    if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
-    let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
+    let ta = textureSampleLevel(tFolAlb, sFol, sUV, layer, lod);
+    if (ta.a * envMask < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
+    let tn = textureSampleLevel(tFolNrm, sFol, sUV, layer, lod);
     let aLin = ta.rgb * ta.rgb;
     let aLum = max(dot(aLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(v.color, vec3f(0.2126, 0.7152, 0.0722)), 0.01);
