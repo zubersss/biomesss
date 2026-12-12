@@ -18,7 +18,8 @@ const PART_CARD = /* wgsl */`
 struct PartCard { side : vec4f, rise : vec4f, color : vec4f }
 `;
 
-export const PARTICLE_LOOK = /* wgsl */`
+export function particleLookShader(hasFx = false) {
+return /* wgsl */`
 ${FRAME}
 ${PARTICLE_STRUCT}
 ${SKY}
@@ -44,7 +45,7 @@ fn paceAt(xz : vec2f) -> f32 {
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
-  var col = vec4f(1.0); var shape = 0.0; var lit = 1.0;
+  var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
     case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
@@ -98,6 +99,26 @@ fn paceAt(xz : vec2f) -> f32 {
   if (kind == 1 && own > ${GLASS_GRIT}) { lk.size = vec2f(0.05, 0.065); lk.minPx = 2.0; }
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
   if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
+  ${hasFx ? `// Colab 3D Navier-Stokes 64-Frame Volumetric Fluid Flipbooks (0:Fire, 1:Smoke, 2:Swirling Dust, 3:Splash/Steam)
+  if (kind == 8) {
+    shape = 10.0;
+    fxPhase = fract(clamp(1.0 - pt.life / 0.90, 0.0, 0.99) * 0.68 + own * 0.71);
+    lk.size *= vec2f(1.55, 1.85); lk.maxFrac = 0.045;
+  } else if (kind == 9) {
+    shape = 11.0;
+    fxPhase = clamp(1.0 - pt.life / 9.0, 0.0, 0.99);
+    col.a = min(col.a * 1.25, 0.62);
+  } else if (kind == 1 && own < 0.22) {
+    shape = 12.0;
+    fxPhase = clamp(1.0 - pt.life / 3.5, 0.0, 0.99);
+    lk.size = vec2f(0.24 + own * 1.35); lk.maxFrac = 0.038;
+    col.a = 0.34;
+  } else if (kind == 6 || kind == 10 || kind > 15) {
+    shape = 13.0;
+    fxPhase = select(clamp(1.0 - pt.life / 4.2, 0.0, 0.99), clamp(1.0 - pt.life / 1.2, 0.0, 0.99), kind == 6);
+    if (kind == 6) { lk.size *= 1.55; col.a = min(col.a * 1.35, 0.55); }
+    else { col.a = min(col.a * 1.25, 0.42); }
+  }` : ''}
   let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
@@ -191,19 +212,22 @@ fn paceAt(xz : vec2f) -> f32 {
       shown.a = ca;
     }
   }
-  cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, 0.0), shown);
+  cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
 }
 `;
+}
+export const PARTICLE_LOOK = particleLookShader(false);
 
-export const PARTICLE_DRAW = /* wgsl */`
+export function particleDrawShader(hasFx = false) {
+return /* wgsl */`
 ${FRAME}
 ${PARTICLE_STRUCT}
 ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
-@group(1) @binding(1) var tNoise : texture_2d<f32>;
-@group(1) @binding(2) var sTri : sampler;
+@group(1) @binding(1) var tFluidFx : texture_2d_array<f32>;
+@group(1) @binding(2) var sFol : sampler;
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
-struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32 }
+struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
 // (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
@@ -217,6 +241,7 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   o.uv = corner;
   o.color = cards[ii].color;
   o.shape = side.w;
+  o.phase = -rise.w;
   return o;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
@@ -224,9 +249,28 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   // together: the hard rims of the leaf and the petal are blended over about a pixel of it, not cut with a step
   // (a small leaf or petal tumbling across the pixel grid twinkled as whole pixels came and went at its edge)
   let fw = fwidth(v.uv);
+  let sh = i32(v.shape + 0.5);
+  ${hasFx ? `if (sh >= 10) {
+    let layer = clamp(sh - 10, 0, 3);
+    let fr = u32(clamp(v.phase, 0.0, 0.999) * 63.99);
+    let c01 = v.uv * 0.5 + 0.5;
+    let uv = (vec2f(f32(fr & 7u), f32(fr >> 3u)) + clamp(vec2f(c01.x, 1.0 - c01.y), vec2f(0.015), vec2f(0.985))) * 0.125;
+    let dim = f32(textureDimensions(tFluidFx).x);
+    let lod = clamp(log2(max(max(fw.x, fw.y) * 0.0625 * dim, 1.0)), 0.0, 2.0);
+    let fx = textureSampleLevel(tFluidFx, sFol, uv, layer, lod);
+    if (layer == 0) {
+      let lum = max(v.color.r, max(v.color.g, v.color.b));
+      let fireC = (fx.rgb * fx.rgb * 1.45 + fx.rgb * 0.35) * (lum * 2.15);
+      return vec4f(fireC, 0.0);
+    }
+    let sR = dot(F.sunDir.xyz, F.camRight.xyz);
+    let sU = dot(F.sunDir.xyz, F.camUp.xyz);
+    let volShade = clamp(0.42 + 0.62 * fx.b + 0.65 * ((fx.r - 0.5) * 1.45 * sR + (fx.g - 0.5) * 1.45 * sU), 0.18, 1.45);
+    let fa = v.color.a * fx.a;
+    return vec4f(v.color.rgb * volShade * fa, fa);
+  }` : ''}
   var a = 1.0;
   let r = length(v.uv);
-  let sh = i32(v.shape + 0.5);
   if (sh == 1) {                                // a leaf, a blade or a chunk: a diamond
     let d = 1.5 * abs(v.uv.x) + abs(v.uv.y);
     a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
@@ -245,3 +289,5 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   return vec4f(v.color.rgb * v.color.a * a, v.color.a * a);
 }
 `;
+}
+export const PARTICLE_DRAW = particleDrawShader(false);

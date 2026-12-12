@@ -15,6 +15,7 @@ const MAGIC_FG = 0x47464D42; // 'BMFG' (UE5 SpeedTree Alpha-Cutout Foliage Branc
 const MAGIC_BK = 0x4B424D42; // 'BMBK' (6-Species Megascans Tree Bark PBR 2D-Array!)
 const MAGIC_IM = 0x4D494D42; // 'BMIM' (12-Species 8x8 Hemispherical Octahedral 3D Tree Impostors!)
 const MAGIC_WT = 0x54574D42; // 'BMWT'
+const MAGIC_FX = 0x58464D42; // 'BMFX' (4x 3D Navier-Stokes 6-Point Volumetric Fluid Flipbooks!)
 
 const _cache = new Map();
 
@@ -47,6 +48,11 @@ function barkRequestedSize() {
 function impRequestedSize() {
   if (typeof location === 'undefined') return 512;
   const v = +(new URLSearchParams(location.search).get('imp') || 0);
+  return v === 1024 ? 1024 : 512;
+}
+function fxRequestedSize() {
+  if (typeof location === 'undefined') return 512;
+  const v = +(new URLSearchParams(location.search).get('fx') || 0);
   return v === 1024 ? 1024 : 512;
 }
 
@@ -699,11 +705,91 @@ async function parseImpostorPack(device, buf) {
   return { hasImpostors, impN: iN, impAlbTex, impNrmTex };
 }
 
+// 4x Real 3D CUDA Navier-Stokes Volumetric Fluid Flipbooks (fluidfx_v1.bin, BMFX v1):
+//   4 layers x 8x8 (64 frames): 0:Blackbody Fire | 1:6-pt Smoke | 2:6-pt Swirling Dust | 3:6-pt Splash/Steam
+//   Capped at 3 mip levels so neighboring 8x8 flipbook cells NEVER bleed!
+async function parseFluidFxPack(device, buf) {
+  const LAYERS = 4;
+  let dstN = 1, mips = 1, layers = null;
+  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    if (dv.getUint32(0, true) === MAGIC_FX && dv.getUint32(4, true) === 1) {
+      const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
+      if (count >= 1 && count <= LAYERS && srcN >= 128 && buf.byteLength >= 64 + count * 8) {
+        dstN = Math.min(fxRequestedSize(), srcN);
+        mips = Math.min(3, Math.max(1, Math.floor(Math.log2(dstN / 8)) - 1));
+        let off = 64 + count * 8;
+        const jobs = [];
+        let ok = true;
+        for (let t = 0; t < count; t++) {
+          const lenR = dv.getUint32(64 + t * 8, true);
+          const lenA = dv.getUint32(64 + t * 8 + 4, true);
+          if (off + lenR + lenA > buf.byteLength) { ok = false; break; }
+          const bR = buf.subarray(off, off + lenR); off += lenR;
+          const bA = buf.subarray(off, off + lenA); off += lenA;
+          jobs.push(Promise.all([decodeWebpRGBA(bR, dstN), decodeWebpRGBA(bA, dstN)]));
+        }
+        if (ok) layers = await Promise.all(jobs);
+      }
+    }
+  }
+  const hasFluidFx = !!layers;
+  const fN = hasFluidFx ? dstN : 1;
+  const fMips = hasFluidFx ? mips : 1;
+  const fluidFxTex = device.createTexture({
+    label: 'aaa 3d navier-stokes fluid flipbooks 2d-array',
+    size: [fN, fN, LAYERS],
+    mipLevelCount: fMips,
+    format: 'rgba8unorm',
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST,
+  });
+  if (hasFluidFx) {
+    for (let t = 0; t < LAYERS; t++) {
+      const [rgb0, alp0] = layers[Math.min(t, layers.length - 1)];
+      const n0 = fN * fN * 4;
+      let cur = new Uint8ClampedArray(n0);
+      for (let i = 0; i < n0; i += 4) {
+        cur[i] = rgb0[i]; cur[i + 1] = rgb0[i + 1]; cur[i + 2] = rgb0[i + 2]; cur[i + 3] = alp0[i];
+      }
+      let sz = fN;
+      for (let m = 0; m < fMips; m++) {
+        device.queue.writeTexture({ texture: fluidFxTex, mipLevel: m, origin: [0, 0, t] }, cur, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
+        if (m + 1 >= fMips || sz <= 16) break;
+        const hsz = sz >> 1;
+        const nxt = new Uint8ClampedArray(hsz * hsz * 4);
+        for (let y = 0; y < hsz; y++) {
+          const y0 = (y << 1) * sz, y1 = y0 + sz;
+          for (let x = 0; x < hsz; x++) {
+            const x0 = x << 1, x1 = x0 + 1;
+            const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
+            const d = (y * hsz + x) << 2;
+            if (t === 0) {
+              for (let c = 0; c < 4; c++) nxt[d + c] = (cur[i00 + c] + cur[i10 + c] + cur[i01 + c] + cur[i11 + c] + 2) >> 2;
+            } else {
+              const w00 = cur[i00 + 3] + 1, w10 = cur[i10 + 3] + 1, w01 = cur[i01 + 3] + 1, w11 = cur[i11 + 3] + 1;
+              const ws = w00 + w10 + w01 + w11;
+              for (let c = 0; c < 3; c++) nxt[d + c] = Math.round((cur[i00 + c] * w00 + cur[i10 + c] * w10 + cur[i01 + c] * w01 + cur[i11 + c] * w11) / ws);
+              nxt[d + 3] = (cur[i00 + 3] + cur[i10 + 3] + cur[i01 + 3] + cur[i11 + 3] + 2) >> 2;
+            }
+          }
+        }
+        cur = nxt; sz = hsz;
+      }
+    }
+  } else {
+    const def = new Uint8Array(LAYERS * 4);
+    for (let t = 0; t < LAYERS; t++) { def[t * 4] = 128; def[t * 4 + 1] = 128; def[t * 4 + 2] = 255; def[t * 4 + 3] = 0; }
+    device.queue.writeTexture({ texture: fluidFxTex }, def, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+  }
+  fluidFxTex.view = fluidFxTex.createView({ dimension: '2d-array' });
+  return { hasFluidFx, fxN: fN, fluidFxTex };
+}
+
 export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
   const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
-  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf] = off ? [null, null, null, null, null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     fetchFirst('./assets/aaa/pbrpack_v3.bin', './assets/aaa/pbrpack_v2.bin'),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
@@ -711,13 +797,15 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
+    fetchBin('./assets/aaa/fluidfx_v1.bin', false),
   ]);
   const wp = parseWorldPack(wpBuf);
-  const [pb, wa, fg, im] = await Promise.all([
+  const [pb, wa, fg, im, fx] = await Promise.all([
     parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf),
     parseImpostorPack(device, imBuf),
+    parseFluidFxPack(device, fxBuf),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
@@ -744,8 +832,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   );
   lutTex.view = lutTex.createView();
 
-  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = pb.hasPbr, hasArt = wa.hasArt, hasFoliage = fg.hasFoliage, hasBark = bk.hasBark, hasImpostors = im.hasImpostors, hasWater = !!wt;
-  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasFoliage ? 1 : 0) + (hasBark ? 1 : 0) + (hasImpostors ? 1 : 0) + (hasWater ? 1 : 0);
+  const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = pb.hasPbr, hasArt = wa.hasArt, hasFoliage = fg.hasFoliage, hasBark = bk.hasBark, hasImpostors = im.hasImpostors, hasWater = !!wt, hasFluidFx = fx.hasFluidFx;
+  const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasFoliage ? 1 : 0) + (hasBark ? 1 : 0) + (hasImpostors ? 1 : 0) + (hasWater ? 1 : 0) + (hasFluidFx ? 1 : 0);
 
   return {
     giBuf, windBuf, pbrBuf, waterBuf, lutTex,
@@ -754,7 +842,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
     barkAlbTex: bk.barkAlbTex, barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
-    hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer, hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, activeCount,
+    fluidFxTex: fx.fluidFxTex,
+    hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer, hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, hasFluidFx, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
     pbrN: pb.dstN,
@@ -762,6 +851,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     folN: fg.folN,
     barkN: bk.barkN,
     impN: im.impN,
+    fxN: fx.fxN,
     worldSize: wp ? wp.worldSize : 21504,
     destroy() {
       giBuf.destroy(); windBuf.destroy(); pbrBuf.destroy(); waterBuf.destroy(); lutTex.destroy();
@@ -770,6 +860,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       fg.folAlbTex.destroy(); fg.folNrmTex.destroy();
       if (bk.own) { bk.barkAlbTex.destroy(); bk.barkNrmTex.destroy(); }
       im.impAlbTex.destroy(); im.impNrmTex.destroy();
+      fx.fluidFxTex.destroy();
     },
   };
 }

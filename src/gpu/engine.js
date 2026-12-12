@@ -21,7 +21,7 @@ import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure
 import { SwordFx } from './swordfx.js';
 import { WaterBallView } from './waterball.js';
 import { FolkDraw } from './folk.js';
-import { PARTICLE_DRAW, PARTICLE_LOOK, PART_CARD_BYTES } from './wgsl/particles.js';
+import { particleDrawShader, particleLookShader, PART_CARD_BYTES } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
 import { loadAAAPacks } from './aaapacks.js';
@@ -400,12 +400,13 @@ export class Engine {
     this.swordDetail = 0;
     this.cuts = new Cuts(this); await this.cuts.load(this.hdrFormat, depthState);
 
-    // ---- particles
+    // ---- particles (with optional Colab 3D Navier-Stokes 6-Point Volumetric Fluid Flipbooks!)
     // (each particle's card: its look worked out once per particle by PARTICLE_LOOK, read by the drawing's corners)
+    const hasFluidFx = !!this.aaa.hasFluidFx;
     this.partCards = device.createBuffer({ label: 'particle cards', size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
-    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f'), L.samp(2, 'f'), L.buf(3, 'v', true)]);
-    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.noiseTex.view, this.sTri, this.partCards]);
-    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], PARTICLE_DRAW, {
+    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true)]);
+    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
+    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx), {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
@@ -413,7 +414,7 @@ export class Engine {
     // compute), a frame group per cloud history picture, and the particles read, the cards written
     this.lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
     this.lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c')]);
-    this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], PARTICLE_LOOK);
+    this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, 'particles air frame ' + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
     this.bgPartAir = bindGroup(device, 'particles air', this.lPartAir, [this.sim.particleBuf, this.partCards]);
 

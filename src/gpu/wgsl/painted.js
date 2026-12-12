@@ -1642,12 +1642,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let cK = (1.0 - unres) * smoothstep(0.02, 0.08, depth) * exp(-depth / 3.0) * (1.0 - snow) * smoothstep(0.3, 0.9, lit);
     if (cK * direct > 0.001) {
       if (hasWaterP && wpFade > 0.01) {
-        // 134M-Photon Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
+        // 268M-Photon 3-cascade Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
         let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;
         let cUV = (xz + F.world.xy + refShift - drift * t * 0.14) / 11.0;
         let pc = waterPackAt(cUV, t).w;
-        let pc2 = waterPackAt(cUV * 1.63 + vec2f(0.37, 0.71), t * 1.15).w;
-        let brightP = clamp(pow(pc * 0.72 + pc2 * 0.28, 1.25) * 2.65, 0.28, 2.85);
+        let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
         bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;
       } else {
         let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
@@ -1717,7 +1716,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
     let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
-    let fftFoam = select(0.0, smoothstep(0.28, 0.78, wpData.z) * 0.38 * smoothstep(6.0, 18.0, F.wind.z) * wpFade * smoothstep(0.2, 1.0, depth), hasWaterP);
+    let fftFoam = select(0.0, smoothstep(0.24, 0.74, wpData.z) * 0.42 * smoothstep(3.5, 14.0, F.wind.z) * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
     let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed) + fftFoam;
     // boiling: the surface seethes white
     var seethe = 0.0;
