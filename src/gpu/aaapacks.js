@@ -155,11 +155,12 @@ function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
 
 async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   const LAYERS = 8;
-  let dstN = 1, count = LAYERS, decoded = null;
+  let dstN = 1, count = LAYERS, decoded = null, pbrVer = 0;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const ver = dv.getUint32(4, true);
     if (dv.getUint32(0, true) === MAGIC_PB && (ver === 2 || ver === 3)) {
+      pbrVer = ver;
       const srcN = dv.getUint32(12, true);
       const cnt = dv.getUint32(16, true);
       if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
@@ -253,7 +254,7 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   }
   pbrAlbTex.view = pbrAlbTex.createView({ dimension: '2d-array' });
   pbrNrmTex.view = pbrNrmTex.createView({ dimension: '2d-array' });
-  return { hasPbr, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
+  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 
 function parseWaterPack(buf) {
@@ -537,7 +538,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pbrAlbTex: pb.pbrAlbTex, pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex, artNrmTex: wa.artNrmTex,
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
-    hasGI, hasWind, hasLut, hasPbr, hasArt, hasFoliage, hasWater, activeCount,
+    hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer, hasArt, hasFoliage, hasWater, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
     pbrN: pb.dstN,
