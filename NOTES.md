@@ -4586,6 +4586,21 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
 - **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
   (5-15 degrees), and one with a storm on.
 
+## The clouds' baked pack: v4.2 replaces v3 (2026-12-13, build 1126)
+`site/assets/clouds/cloudpack_v4.bin.gz` (BMCL v4, flags 31, 12.0 MB; v3 was 7.9 MB and is removed, with its name in
+`cloudnoise.js PACK_URLS`). 16 hero clouds in a 256x64x256 atlas (v3: 8 in 256x64x128; the atlas is read by the cloud
+body's compute stage only, `cloudbody.js` `isV4`), shape 128^3, detail 64^3, weather 256^2, LUTs 64x64x32 and
+64x64x16 half floats. Baked on Colab on a T4 (120 million photons, not the A100's 400), seed 42.
+- **How it got here:** the owner's Drive through the Google Drive connector. The connector downloads at most 10 MB a
+  file and the pack is 12.0 MB, so the pack was rebuilt from the bake's checkpoints (`ckpts_v42/`: 16 `hero_NN.npy`
+  of 1 MB, `stage2_vols.npz` 9.7 MB, `stage3_luts.npz` 1.6 MB) with the notebook's own packing code (cell 6): the
+  result is 12,046,331 bytes, the very size of the file on Drive. A later bake over the limit: the same way, or make
+  the notebook write its pack in two files.
+- **Checked:** the bake's `status.txt` ends in ALL DONE (v4.2, `ckpts_v42`); `preview_cloud_v4.png` looked at (16
+  clouds of the four kinds, lit sensibly in the four scenes; the two storm anvils reach the box's top and side, see
+  the pictures below); header in Node (magic, version 4, flags 31, sizes, length 28,049,472); the 9 unit suites and
+  `vs-count.mjs`.
+
 ## Water v2 pack: the Colab notebook, part 1 (2026-12-13)
 `tools/colab/bake_water_v2.ipynb` bakes `waterpack_v2.bin.gz` (magic BMWT, version 2): three textures to replace the
 v1 storage buffer (wave 256x256x32 rgba8: slopes, height, foam; caustics 256x256x32; optics LUTs 256x256). Cells 1-3

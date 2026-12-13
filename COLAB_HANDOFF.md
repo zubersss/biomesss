@@ -83,11 +83,24 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 | `site/assets/aaa/tree_impostors_v1.bin` | 4.92 MB | 12×1024² 8×8 hemispherical octahedral impostors (`BMIM v1`) | `aaapacks.js`, `plants.js` | Deployed |
 | `site/assets/aaa/waterpack_v1.bin.gz` | 1.76 MB | 32-frame 512² JONSWAP FFT waves + foam + 536.9M-photon caustics (`BMWT v1`) | `aaapacks.js`, `painted.js` | Deployed |
 | `site/assets/aaa/fluidfx_v1.bin` | 607 KB | 4×1024² 8×8 64-frame 3D Navier-Stokes fire/smoke/dust/splash (`BMFX v1`) | `aaapacks.js`, `particles.js`, `engine.js` | Deployed (post-video fix in `107a85b`: crisp sand grains + streaking water droplets + soft feathered smoke/steam + roaring 3D NS fire) |
-| `site/assets/clouds/cloudpack_v3.bin.gz` | 7.74 MB | Previous cloud pack (to be replaced by `cloudpack_v4.bin.gz`!) | `cloudnoise.js`, `cloudbody.js`, `clouds.js` | **Superseded next** |
+| `site/assets/clouds/cloudpack_v4.bin.gz` | 11.49 MB | Cloud pack v4.2 (`BMCL v4`, flags 31): 16 sculpted 64³ hero clouds (`256×64×256` atlas), `128³` shape, `64³` detail, 120M-photon LUTs (baked on a T4, 2026-12-13, seed 42) | `cloudnoise.js`, `cloudbody.js`, `clouds.js` | In the source on `claude/compassionate-cray-xcyabb` (v3 removed); see section 5 |
 
 ---
 
 ## 5. Immediate Next Task (In Progress!)
+
+> **Status, 2026-12-13 (a cloud session, branch `claude/compassionate-cray-xcyabb`; `colab-worlds` itself is untouched):**
+> - **A is done.** `cloudpack_v4.bin.gz` (v4.2, the bake of 2026-12-13 04:31 on Drive `biomesss_cloud_v4/`) was
+>   fetched through the Google Drive connector, its preview looked at, its header checked in Node, and it replaced
+>   v3 in `site/assets/clouds/` (the loader's list no longer names v3). The pack is over the connector's 10 MB limit,
+>   so it was rebuilt from `ckpts_v42/` (16 `hero_NN.npy`, `stage2_vols.npz`, `stage3_luts.npz`) with the notebook's
+>   own packing code: the same 12,046,331 bytes as the file on Drive.
+> - **B is done, and differently from the diagnosis below:** two of the four causes were real (the march's step
+>   layout from above, and the history's depth), `span` was not a cause. The full account, with before/after numbers
+>   and the knobs, is in `NOTES.md` ("Clouds seen from above hide what stands under them").
+> - **New:** `tools/colab/bake_water_v2.ipynb`, cells 1-3 (waves + foam, the BMWT v2 header and pack writer); cells
+>   4-6 are placeholders. See `NOTES.md` ("Water v2 pack"). The header is 64 bytes with ELEVEN u32 after the magic.
+> - To take all of it into `colab-worlds`: merge `claude/compassionate-cray-xcyabb`.
 
 ### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)
 - Notebook is ready and already pushed at `107a85b`:
