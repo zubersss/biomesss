@@ -4578,13 +4578,22 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
   - cost on the rig's software GPU (build 1120, 1204x540, from 700 m, 8 steps): the march 5-7 % dearer with the column
     map than without (noise 3-6 %); the two map stages 4 ms on the frames they run against the cloud body's 83 ms.
     From the ground the pictures of builds 1120 and 1122 are the same (horizon, sunward, up).
+  - cost on the rig's software GPU, build 1123, the default against the old-knobs string below, two runs each
+    (the untouched stages spread 20 % between runs of one variant, so only the far scan's figure is certain):
+    the march from the ground 100.0 / 115.6 ms against 100.9 / 102.5 (+6 %), looking up 142.9 / 154.2 against
+    129.9 / 142.2 (+9 %, and above the old in every pair on two commits), from 700 m +3 to +5 %; the history the
+    same. The old string switches the gates off when the shader is built, the default tests them for every ray: on a
+    software GPU that may be the difference, **the phone has to say** (the same two addresses there). With
+    `cl_farscan=1` the march from 700 m is +34 % (about 40 ms of 120): it stays off. The three map stages (columns
+    3.5-4, blocks 1.1-1.2, far map 0.7 ms) run once in 4 frames: 1.4 ms a frame against the cloud body's 88.
 - **Knobs:** `?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0&cl_overcap=0`
   is the old march and history in the same build. Cheapest cuts if the phone pays too much: `?cl_colmap=0`,
   `?cl_overcol=1`, `?cl_far2=0`.
 - **Checks:** the 9 unit suites and `vs-count.mjs` pass; naga and Dawn compile the march, resolve and shadow; the rig
   draws with no shader or pipeline errors. Ground views: unchanged by construction (gates), checked on the rig.
-- **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
-  (5-15 degrees), and one with a storm on.
+- **Not measured: the cost on the phone.** Wanted: BIOMES COSTS reports with the plain address and with the old-knobs
+  string added, each standing on the ground looking at the sky, and flying over the clouds looking ahead and down
+  (5-15 degrees); and one with a storm on.
 
 ## The clouds' baked pack: v4.2 replaces v3 (2026-12-13, build 1126)
 `site/assets/clouds/cloudpack_v4.bin.gz` (BMCL v4, flags 31, 12.0 MB; v3 was 7.9 MB and is removed, with its name in
