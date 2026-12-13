@@ -16111,7 +16111,7 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   }
   return new Uint8Array(dst.buffer);
 }
-var PACK_URLS = ["./assets/clouds/cloudpack_v4.bin.gz", "./assets/clouds/cloudpack_v3.bin.gz", "./assets/clouds/cloudpack.bin.gz"];
+var PACK_URLS = ["./assets/clouds/cloudpack_v4.bin.gz", "./assets/clouds/cloudpack.bin.gz"];
 var PACK_MAGIC = 1279479106;
 var GEN = (
   /* wgsl */
