@@ -4006,6 +4006,11 @@ the future and past look ... just make it speed or reverse things".
   uniform made every cell of the sky not a number, through `areaOf`) and the sky's rain call likewise.
 - `tools/tests/sound.test.mjs`: a stand-in for the browser's audio that throws as it does; build 950's sound.js
   fails it (the owner's exact error), this passes.
+  (2026-12-13: all 27 `*.test.mjs` run in this container: `sound.test.mjs` fails here, on `colab-worlds` too
+  (`ctx.createConvolver is not a function`: the stand-in has no convolver, which the sound has since used), and
+  `powers2.test.mjs` fails about one run in 40 on "then slid, the whirl walks off as a tornado and takes its fire
+  along" (`powers.js` draws on `Math.random`; neither file was changed by the cloud work). Neither is among the 9
+  suites a deploy needs.)
 - The banner "This phone refused some Sword graphics: lines faces: L0- L1+ | lids: L0- L1+" on the S23: the phone
   refuses the first form of the Sword's cut lines and builds the second (`cuts.js`, the chain of plainer forms), which
   draws the same lines. A form that builds is no longer shown to the player (`engine.gpuQuiet`, the console only); a
@@ -4609,6 +4614,16 @@ body's compute stage only, `cloudbody.js` `isV4`), shape 128^3, detail 64^3, wea
   clouds of the four kinds, lit sensibly in the four scenes; the two storm anvils reach the box's top and side, see
   the pictures below); header in Node (magic, version 4, flags 31, sizes, length 28,049,472); the 9 unit suites and
   `vs-count.mjs`.
+- **In the game (the rig, build 1126, 802 x 360):** from the ground (prairie, looking along the land, toward the sun
+  and from 500 m) the heaps are bigger, rounder and whiter than v3's and the sky fuller at the same `cloudcover`; no
+  boxes, flat cuts, stripes or speckle, and the console has no 404 for the pack any more. From over the clouds
+  (`cloud-occlusion.js`, 8 steps, still, against the reference of 48 without the column map): prairie H=500 pitch 0.6
+  meanA 0.992, a tree shows by a tenth in 0.01 % of the dense pixels (reference 0.995); snow H=700 pitch 0.6 0.973 and
+  1.46 % (0.995); a storm 3.5 km ahead (H=1000, pitch 0.45, storm=-3500) 0.991 and 0.01 % (0.994; the column map off:
+  0.842 and 11.6 %). The dense pixels are about twice v3's (fuller heaps), so these are not like for like with the
+  rows above. Jungle `high1000` and `layer`: a soft deck with lobed gaps; in `layer160` faint upright streaks low on
+  the nearest wall of cloud at the picture's left edge, in `layer300` a few pixels of frayed fringe on heap edges
+  against the land (small; not looked into).
 
 ## Water v2 pack: the Colab notebook, part 1 (2026-12-13)
 `tools/colab/bake_water_v2.ipynb` bakes `waterpack_v2.bin.gz` (magic BMWT, version 2): three textures to replace the
