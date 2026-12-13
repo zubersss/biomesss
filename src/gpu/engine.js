@@ -1030,7 +1030,7 @@ export class Engine {
     // (hv: 1 while a heavy seed or body stands near the window (CloudSeeds.bandNear, over 1.08: the march's heavy columns
     // start at 1.1), and for 3 s after, while the seed map, made from them over a few frames, may still hold it)
     if (this.cloudSeeds && this.cloudSeeds.heavyNear > 1.08) this._heavyT = this.time;
-    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = this.cloudTopDown ?? this.cloudBand[1]; r[110] = r[111] = 0;
+    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = this.cloudTopDown ?? this.cloudBand[1]; r[110] = this.cloudRefNoCol ? 1 : 0; r[111] = 0;      // (cloudRefNoCol: the tests' reference picture, marched without the column map)
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
     const cuts = this.cloudCuts;
     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;

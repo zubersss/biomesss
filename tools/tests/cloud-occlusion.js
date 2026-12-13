@@ -145,14 +145,14 @@ const STEPS = num('steps', 8), REF = num('ref', 64), SET = num('frames', 24), FA
 await place(X, Z, H, yaw, pitch);
 out.eye = [Math.round(g.camera.x), Math.round(g.camera.y), Math.round(g.camera.z)]; out.land = Math.round(g.map.solidAt(g.camera.x, g.camera.z));
 // the reference
-E.cloudStepsTest = REF; E.cloudFarTest = FARREF; await draw(SET);
+E.cloudStepsTest = REF; E.cloudFarTest = FARREF; E.cloudRefNoCol = true; await draw(SET);
 const ref = await readHist(); const gm = groundMap(ref.hw, ref.hh, ref.A);
 out.band = [Math.round(E.cloudBand[0]), Math.round(E.cloudBand[1]), Math.round(E.cloudTopDown ?? E.cloudBand[1])];      // (the band's floor and top, and the top for rays going down)
 if (prm.has('pics')) await window.__shot('refView');      // (the picture the many steps give, to hold the test's against)
 out.size = [ref.hw, ref.hh]; out.lodw = E.frameUBO.data[67];
 out.ref = compare(ref, ref, gm, 0);
 // the phone's steps, settled on the same still view
-E.cloudStepsTest = STEPS; E.cloudFarTest = FAR; await draw(SET);
+E.cloudStepsTest = STEPS; E.cloudFarTest = FAR; E.cloudRefNoCol = false; await draw(SET);
 const st = await readHist();
 out.still = compare(st, ref, gm, E.frameUBO.data[67]);
 if (prm.has('pics')) {
@@ -167,7 +167,7 @@ const MV = num('mv', 0), TURN = num('turn', 0), NF = num('nf', 0);
 if (NF > 0) {
   const x0 = X - Math.sin(yaw - TURN * NF) * 0 - Math.sin(yaw) * MV * NF, z0 = Z + Math.cos(yaw) * MV * NF;
   await place(x0, z0, H, yaw - TURN * NF, pitch);
-  E.cloudStepsTest = STEPS; E.cloudFarTest = FAR; await draw(SET);
+  E.cloudStepsTest = STEPS; E.cloudFarTest = FAR; E.cloudRefNoCol = false; await draw(SET);
   for (let i = 1; i <= NF; i++) {
     const k = i / NF;
     g.player.x = x0 + (X - x0) * k; g.player.z = z0 + (Z - z0) * k; g.camera.yaw = yaw - TURN * (NF - i);
@@ -179,12 +179,12 @@ if (NF > 0) {
   out.eyeMoved = [Math.round(g.camera.x), Math.round(g.camera.y), Math.round(g.camera.z)]; out.lodwMoving = +E.frameUBO.data[67].toFixed(2);
   if (prm.has('pics')) await window.__shot('moving');
   // the reference at that very view
-  E.cloudStepsTest = REF; E.cloudFarTest = FARREF; await draw(SET);
+  E.cloudStepsTest = REF; E.cloudFarTest = FARREF; E.cloudRefNoCol = true; await draw(SET);
   const ref2 = await readHist(); const gm2 = groundMap(ref2.hw, ref2.hh, ref2.A);
   if (prm.has('pics')) await window.__shot('refMoving');
   out.moving = compare(mvH, ref2, gm2, out.lodwMoving);
   if (prm.has('pics')) await overlay('leakMoving', mvH, i => { const G = gm2.G[i]; if (G > 1e8) return [0, 0, 0.0]; const Gt = G - Math.min(TREE / Math.max(-gm2.RY[i], 0.05), 0.5 * G); const dense = ref2.A[i] > 0.9 && ref2.dm[i] < Gt - 30; return [dense ? 1 - hidden(mvH, i, Gt, out.lodwMoving) : 0, ref2.A[i] * 0.6, 0.25]; });
 }
-E.cloudStepsTest = 0; E.cloudFarTest = 0;
+E.cloudStepsTest = 0; E.cloudFarTest = 0; E.cloudRefNoCol = false;
 if (STORM > 0 && sList) sList.fill(0);
 return out;

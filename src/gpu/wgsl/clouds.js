@@ -502,9 +502,11 @@ const HSUN = knob('hsun', 3);
 //   the body's column map (cloudbody.js CLOUD_COLS: for each block of columns, the lowest and highest cloud) says its
 //   heights meet cloud: the stretch is cut into segments at most COL_SEG m across the land (at most COL_K), the part of
 //   each between its block's lowest and highest cloud kept, and the 8 steps laid evenly over the parts kept, none in
-//   the clear air between (colMarch). One read of a 32 x 32 map a segment (COL_K at most), no step more; a ray that
-//   meets no cloud there takes no step of the band at all. For a ray from an eye in clear air COL_H over the clouds'
-//   base, going down more than COL_Y. (COLMAP; ?cl_colmap=0 as until this change)
+//   the clear air between (the band's loop in fs). One read of a 32 x 32 map a segment (COL_K at most), no step more; a
+//   ray that meets no cloud there takes no step of the band at all. For a ray from an eye COL_H over the clouds' base,
+//   going down more than COL_Y, the eye in clear air or less than COL_EYE deep in cloud (the whole picture changes
+//   layout at once there: from the first wisp round the eye until build 1121, when nothing yet hid the change).
+//   (COLMAP; ?cl_colmap=0 as until this change)
 // (?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_topdown=0&cl_colmap=0: as until build 1116)
 const KG_DOWN = knob('kgdown', 0.22), OVER = knob('over', 1), OVER_THR = knob('overthr', 0.5), OVER_F = knob('overf', 0.36);
 const OVER_PROBES = Math.round(+knob('overprobes', 2)), OVER_RAY = Math.round(+knob('overray', 2)), FAR_PRE = knob('farpre', 1);
@@ -517,7 +519,7 @@ const FA0 = knob('fa0', 0.03), FA1 = knob('fa1', 0.12), OVER_Y = knob('overy', 0
 // steps, the near heaps along a line across the picture as see-through as before); COL_H: how far over the clouds' base
 // over its own land the eye must be, m)
 const COLMAP = knob('colmap', 1), COL_SEG = knob('colseg', 192), COL_K = Math.min(Math.max(Math.round(+knob('colk', 12)), 1), 12);
-const COL_Y = knob('coly', 0.02), COL_H = knob('colh', 120);
+const COL_Y = knob('coly', 0.02), COL_H = knob('colh', 120), COL_EYE = knob('coleye', 0.5);
 // (a sample the search moved into a body stands for no more of the ray than that body's depth over it says it can be
 // thick, OVER_CAPMIN m at least: see capLen; ?cl_overcap=0 as before)
 const OVER_CAP = knob('overcap', 1), OVER_CAPMIN = knob('overcapmin', 20);
@@ -1452,63 +1454,12 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
   }
 }
 // The body's column map at a spot (sim.js CK, cloudbody.js CLOUD_BLOCKS): the lowest and highest height (window y) any
-// cloud of the block of columns there reaches, over those columns and the 2 round them; none: x over y. Its texels
-// are 192 m, in the body's own drifting frame (the same place as volAt's); one load, no filtering.
-fn colAt(q : vec2f) -> vec2f {
+// cloud of the block of columns there reaches, over those columns and the 2 round them (xy) and the 5 round them (zw,
+// for a segment longer than the map's block); none: x over y. Its texels are 192 m, in the body's own drifting frame
+// (the same place as volAt's); one load, no filtering.
+fn colAt(q : vec2f) -> vec4f {
   let c = textureLoad(tK, vec2i(floor((q + R.vol.xy) * (${COL_N}.0 / VOL_SPAN))) & vec2i(${COL_N - 1}), 0);
-  return R.vol.z + VOL_H * c.xy;
-}
-// The band's steps of a ray going down from over the clouds, laid only where the column map says it can meet cloud
-// (COLMAP, see KG_DOWN; t0, len: the ray's stretch through the band). The stretch is cut into K segments of at most
-// COL_SEG m across the land (half of one is no further from its middle than the map's block holds round the spot);
-// of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of the segment,
-// rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts kept, nB of them as a
-// stretch of that length would get. Each step's sample stands for its share of the parts kept, ds; where a stretch
-// of clear air was skipped before a sample, the skin's bisection starts afresh from where the kept part begins (the
-// search for a stepped-over heap keeps its place from the sample before: what came to stand over the ray across the
-// skipped air is still looked for).
-fn colMarch(r : ptr<function, Ray>, t0 : f32, len : f32, jit : f32, N : i32) {
-  let ro = (*r).o; let rd = (*r).d;
-  let K = clamp(i32(ceil(len * length(rd.xz) / ${COL_SEG})), 1, ${COL_K});
-  let sl = len / f32(K);
-  var occ = vec3u(0u); var sum = 0u;
-  for (var j = 0; j < K; j++) {
-    let ta = t0 + sl * f32(j);
-    let c = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
-    if (c.x >= c.y) { continue; }
-    // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
-    let a = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
-    let b = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
-    if (b <= a) { continue; }
-    let w = (a | (b << 4u)) << (8u * u32(j & 3));
-    if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
-    sum += b - a;
-  }
-  if (sum == 0u) { return; }
-  let q = sl / 15.0;
-  let tot = f32(sum) * q;
-  let nB = min(N, i32(tot / ${knob('nblen', 60)}) + 3);
-  let ds = tot / f32(nB);
-  var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
-  for (var i = 0; i < nB; i++) {
-    let u = (f32(i) + jit) * ds;
-    // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
-    loop {
-      bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
-      if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
-      acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
-    }
-    let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
-    let tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
-    let us = f32(i) * ds;
-    let tS = select(tA, tA + (us - acc), us >= acc);
-    if (tIn - tPrev > ds * 1.01 + 1.0) { pT = -1.0; }
-    tPrev = tIn;
-    cbFlush(r, tIn);
-    overLeft = nB - 1 - i;
-    bandStep(r, tIn, ds, tS);
-    if ((*r).T < 0.04) { break; }
-  }
+  return vec4f(R.vol.z) + VOL_H * c;
 }
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
@@ -1585,21 +1536,80 @@ const MAXD = 46000.0;
       overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL};
       pAt = t0; if (overOn) { pAt = min(t0, max((R.band.y - ro.y) / rd.y, 0.0)); }
       pA = select(0.0, v.eyeA, pAt <= 0.0);
-      // (a ray going down, from an eye in clear air COL_H over the clouds' base there: the steps only where the column
-      // map says cloud can be, see COLMAP; from under the base, from just over it and from an eye in a cloud, as ever)
-      if (${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn <= 0.0) {
-        colMarch(&r, t0, len, jit, N);
-      } else {
-        for (var i = 0; i < nB; i++) {
-          let xf = (f32(i) + 1.0) / f32(nB);
-          let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-          let ds = tn - prev;
-          cbFlush(&r, prev + ds * jit);
-          overLeft = nB - 1 - i;
-          bandStep(&r, prev + ds * jit, ds, prev);
-          prev = tn;
-          if (r.T < 0.04) { break; }
+      // The steps of a ray going down from an eye COL_H over the clouds' base there are laid only where the column map
+      // says it can meet cloud (COLMAP, see KG_DOWN). The stretch is cut into K segments of at most COL_SEG m across the
+      // land; of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of
+      // the segment, rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts
+      // kept, as many as a stretch of that length would get. Past COL_K segments they grow longer than a block of the
+      // map, and its wider range is read (the cloud within 240 m of the block: half a segment of 430 m, K * 430 m is
+      // more than any stretch in the near box). (R.hv.z: the tests' reference picture is marched without the map.)
+      let colOn = ${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn < ${COL_EYE} && R.hv.z < 0.5;
+      var K = 1; var sl = len; var occ = vec3u(0u); var dsC = 0.0;
+      if (colOn) {
+        let run = len * length(rd.xz);
+        K = clamp(i32(ceil(run / ${COL_SEG})), 1, ${COL_K});
+        sl = len / f32(K);
+        let wide = run > ${COL_SEG} * 1.02 * f32(K);
+        var sum = 0u;
+        for (var j = 0; j < K; j++) {
+          let ta = t0 + sl * f32(j);
+          let c4 = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
+          let c = select(c4.xy, c4.zw, wide);
+          if (c.x >= c.y) { continue; }
+          // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
+          let ka = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+          let kb = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+          if (kb <= ka) { continue; }
+          let w = (ka | (kb << 4u)) << (8u * u32(j & 3));
+          if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
+          sum += kb - ka;
         }
+        let tot = f32(sum) * sl / 15.0;
+        nB = select(0, min(N, i32(tot / ${knob('nblen', 60)}) + 3), sum > 0u);
+        dsC = tot / f32(max(nB, 1));
+      }
+      let q = sl / 15.0;
+      var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
+      // (ONE loop for both layouts, so that the step and the thunderclouds' march stand once in the shader. A ray of
+      // the column map takes one turn more, past its last step: the thunderclouds that begin before the band's end
+      // are drawn there, before the murk and the rain behind them. They are not in the map, and a ray that met no
+      // cloud of the body, or none past a tower, drew the rain in front of it until build 1121.)
+      let nL = nB + select(0, 1, colOn);
+      for (var i = 0; i < nL; i++) {
+        var tIn = t1; var ds = 0.0; var tSt = t1;
+        if (i < nB) {
+          if (colOn) {
+            ds = dsC;
+            let u = (f32(i) + jit) * ds;
+            // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
+            loop {
+              bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
+              if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
+              acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
+            }
+            let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
+            tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
+            let us = f32(i) * ds;
+            tSt = select(tA, tA + (us - acc), us >= acc);
+            // (clear air was skipped before this sample: what the sample before knew is of another cloud. The skin is
+            // looked for from where the kept part begins, and so is a stepped-over heap: the map says none stands in
+            // the air skipped. The ray's first sample keeps the search's own start, the band's whole top.)
+            if (tIn - tPrev > ds * 1.01 + 1.0) {
+              pT = -1.0; pG = 0.0; tSt = tA;
+              if (tPrev > -1e8 && pAt >= 0.0) { pAt = max(pAt, tA); }
+            }
+            tPrev = tIn;
+          } else {
+            let xf = (f32(i) + 1.0) / f32(nB);
+            let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+            ds = tn - prev; tIn = prev + ds * jit; tSt = prev; prev = tn;
+          }
+        }
+        cbFlush(&r, tIn);
+        if (i >= nB) { break; }
+        overLeft = nB - 1 - i;
+        bandStep(&r, tIn, ds, tSt);
+        if (r.T < 0.04) { break; }
       }
     }
   }
