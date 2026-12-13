@@ -12021,6 +12021,29 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
 }
+// The same, for one who has read the clouds between already (cb: cloudsBetween(world, dist), the very call airBetween
+// makes): a tree's every corner asked the clouds' picture twice, four to eight reads each time (plants.js).
+fn airBetweenWith(col0 : vec3f, world : vec3f, view : vec3f, dist : f32, cb : vec4f) -> vec3f {
+  var col = col0;
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
+  col = hazeOver(col, world, view, dist);
+  col = col * (1.0 - cb.a) + cb.rgb;
+  return fogBanks(col, view, dist);
+}
+// airBetween of black (zero) and of white (one) at one point, from one set of reads: what lies between is the same for
+// both. For what is coloured pixel by pixel and takes from its corners only how much of a colour the air leaves and
+// what it adds (the trees from afar: two airBetween calls at every corner were ten to eighteen reads, now five to nine).
+struct AirPair { zero : vec3f, one : vec3f }
+fn airBetweenPair(world : vec3f, view : vec3f, dist : f32) -> AirPair {
+  var c0 = vec3f(0.0); var c1 = vec3f(1.0);
+  if (F.fx.w > 0.0) { c0 = timeTint(c0, world.xz); c1 = timeTint(c1, world.xz); }
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); let k = mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); c0 *= k; c1 *= k; }
+  c0 = hazeOver(c0, world, view, dist); c1 = hazeOver(c1, world, view, dist);
+  let cb = cloudsBetween(world, dist);
+  c0 = c0 * (1.0 - cb.a) + cb.rgb; c1 = c1 * (1.0 - cb.a) + cb.rgb;
+  return AirPair(fogBanks(c0, view, dist), fogBanks(c1, view, dist));
+}
 // The length of the stretch ta..tb of a line of sight that lies in a round bank of fog (seen from above), each metre
 // counted by how thick the bank is there: 1 in its middle, falling to nothing at its rim as 1 - (distance from the
 // middle / radius)^2. oc: where the line starts, from the bank's middle; d: its direction (both on the ground);
@@ -24369,7 +24392,7 @@ fn smallReachOf(part : i32) -> f32 {
     return o;
   }`}
 
-  o.color = airBetween(col, world, view, distW);
+  o.color = airBetweenWith(col, world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
   //                     3:Ringed Palm, 4:Smooth Pale Kapok, 5:Mossy Rainforest Mahogany, 6:TreeFern/Banana
@@ -24817,7 +24840,7 @@ const TALL = array<f32, 14>(
   ${TREE_TALL.leanpalm.toFixed(1)}, ${TREE_TALL.junglepalm.toFixed(1)});
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> TOut {
   var o : TOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-  let sp = min(i32(vid / 6u), 13); let cr = vid % 6u;
+  let sp = min(i32(vid / 4u), 13); let cr = vid % 4u;
   let base = inst.xy; let size = inst.z; let own = inst.w;
   let sd = F.sunDir.xyz;
   let sunUp = smoothstep(0.04, 0.22, sd.y);
@@ -24876,7 +24899,7 @@ const TALL = array<f32, 14>(
   let midPos = vec3f(mid.x, g, mid.y);
   let dark = 0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
-  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
   let rel = away * mix(u0, u1, k.x) + side * mix(v0, v1, k.y);
   let xz = base + rel;
@@ -25077,7 +25100,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> FOut {
   var o : FOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-  let sp = min(i32(vid / 6u), 13); let cr = vid % 6u;
+  let sp = min(i32(vid / 4u), 13); let cr = vid % 4u;
   let base = inst.xy; let size = inst.z; let own = inst.w;
   if (size <= 0.0) { return o; }
   let h = fieldBilinear(tH, base).r;
@@ -25120,7 +25143,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let R = normalize(vec3f(D.z + 1e-4, 0.0, -D.x));
     let U = cross(D, R);
     let rad = sph.w * sc;
-    var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+    var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
     let k = off[cr];
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
@@ -25133,7 +25156,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let litC = 1.0 - smoothstep(0.0, 1.4, Sh.x - C.y);
     let hot = hotSpot(D, sunDir);
     let through = pow(max(dot(-D, sunDir), 0.0), 3.0) * 0.55;
-    let hz0 = airBetween(vec3f(0.0), C, D, dist); let hz1 = airBetween(vec3f(1.0), C, D, dist) - hz0;
+    let hzP = airBetweenPair(C, D, dist); let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
     let hu = fract(own * 7.31) - 0.5;
     let tint = vec3f(1.0 + 0.18 * hu, 1.0 + 0.04 * hu, 1.0 - 0.20 * hu) * (0.86 + 0.28 * own);
     let coldSnow = select(0.0, (1.0 - smoothstep(-3.0, 1.2, S.y)) * alive, isConf);
@@ -25202,7 +25225,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let mpx = toCam * F.misc.w;
   let u0 = min(-Rw, min(f2.x, t2.x) - wt) - mpx; let u1 = max(Rw, max(f2.x, t2.x) + wt) + mpx;
   let v0 = min(-hd, min(f2.y, t2.y) - wt) - mpx; let v1 = max(hu, max(f2.y, t2.y) + wt) + mpx;
-  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
   let q = vec2f(mix(u0, u1, k.x), mix(v0, v1, k.y));
   o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
@@ -25214,7 +25237,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let litT = 1.0 - smoothstep(0.0, 1.4, Sh.x - (h + 0.5 * tH0));
   let through = pow(max(dot(-D, sunDir), 0.0), 3.0) * 0.7;
   let dist = distance(F.cam.xyz, C);
-  let hz0 = airBetween(vec3f(0.0), C, D, dist); let hz1 = airBetween(vec3f(1.0), C, D, dist) - hz0;
+  let hzP = airBetweenPair(C, D, dist); let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
   let skyT = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * 0.55;
   let hot = hotSpot(D, sunDir);
   let sh2 = sunDir.xz; let dh2 = normalize(D.xz + vec2f(1e-5, 0.0));
@@ -25350,7 +25373,7 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
   );
 }
 var TREE_FAR = treeFarShader(FAR_PX.lo, FAR_PX.hi, false);
-var GROVE_CHUNK = 3072;
+var GROVE_CHUNK = 768;
 function buildGroves(coarse, least = 0.3) {
   const n = coarse.n, cell = coarse.size / n, data = coarse.data, f = new Float32Array(data.buffer, data.byteOffset, data.length);
   const can = (k) => (data[k * 4 + 2] >>> 24) / 255;
@@ -25787,7 +25810,8 @@ var Plants = class {
       buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
       targets: [{ format: hdrFormat, blend: darken }],
       depth: { ...depthState, depthWriteEnabled: false },
-      cullMode: "none"
+      cullMode: "none",
+      topology: "triangle-strip"
     });
     this._shadowRuns = new Int32Array(3 * 4096);
     this._nShadowRuns = 0;
@@ -25807,7 +25831,8 @@ var Plants = class {
         buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
         targets: [{ format: hdrFormat }],
         depth: depthState,
-        cullMode: "none"
+        cullMode: "none",
+        topology: "triangle-strip"
       });
       this._farRuns = new Int32Array(3 * 4096);
       this._nFarRuns = 0;
@@ -25960,10 +25985,11 @@ var Plants = class {
   }
   // Pass 2 (AFTER terrain + shadows, BEFORE sky): draws alpha-cutout leaf cards, bushes, ferns, vines, and TREE_FAR
   // billboards with full hardware Early-Z rejection against hills, ridges, trunks, houses, and terrain!
-  drawCutout(pass, c) {
+  // (parts.leafCards, parts.farTrees === false: the Costs run leaves one of the two out to weigh it, benchscript.js)
+  drawCutout(pass, c, parts) {
     const sim = this.engine.sim;
     let draws = 0, tris = 0;
-    const nc = this._nCutRuns;
+    const nc = parts && parts.leafCards === false ? 0 : this._nCutRuns;
     if (this.pipeline && nc) {
       const cr = this._cutRuns;
       pass.setPipeline(this.pipeline);
@@ -25979,14 +26005,14 @@ var Plants = class {
       }
     }
     let farTrees = 0;
-    const nf = this._nFarRuns;
+    const nf = parts && parts.farTrees === false ? 0 : this._nFarRuns;
     if (this.pFar && nf) {
       const fr = this._farRuns;
       pass.setPipeline(this.pFar);
       pass.setBindGroup(1, this.farGroups[sim.schedule * Sim.CYCLE + sim.phase]);
       pass.setVertexBuffer(0, this.inst);
       for (let i = 0; i < nf; i++) {
-        pass.draw(6, fr[i * 3 + 2], fr[i * 3] * 6, fr[i * 3 + 1]);
+        pass.draw(4, fr[i * 3 + 2], fr[i * 3] * 4, fr[i * 3 + 1]);
         farTrees += fr[i * 3 + 2];
       }
       draws += nf;
@@ -26009,7 +26035,7 @@ var Plants = class {
     pass.setVertexBuffer(0, this.inst);
     let trees = 0;
     for (let i = 0; i < n; i++) {
-      pass.draw(6, sr[i * 3 + 2], sr[i * 3] * 6, sr[i * 3 + 1]);
+      pass.draw(4, sr[i * 3 + 2], sr[i * 3] * 4, sr[i * 3 + 1]);
       trees += sr[i * 3 + 2];
     }
     c.draws += n;
@@ -39216,8 +39242,8 @@ var Engine = class {
     }
     if (this.parts.folk) this.folk.drawGround(mp, c);
     if (this.parts.folk) this.folk.drawShadows(mp, c);
-    if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false) this.plants.drawShadows(mp, c);
-    if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c);
+    if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false && this.parts.treeShadows !== false) this.plants.drawShadows(mp, c);
+    if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c, this.parts);
     if (this.parts.sky) {
       mp.setPipeline(this.pSky);
       mp.draw(3);
@@ -42199,6 +42225,7 @@ function checkScript(place = "test") {
 }
 var COST_PARTS = ["terrain", "farLand", "trees", "groves", "plants", "flowers", "folkNear", "folkFar", "sky", "clouds", "particles", "rest"];
 var HEAVY_PARTS = ["particles", "clouds", "sky", "terrain", "plants", "trees", "flowers", "rest"];
+var FOREST_PARTS = ["leafCards", "farTrees", "treeShadows"];
 var HEAVY_CASTS = [
   [0.5, FIRE2, 3, 0.8, -0.4],
   [4.5, ICE3, 3, 0.8, 0.4],
@@ -42213,14 +42240,17 @@ var COST_SPOTS = {
   prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] },
   snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
   desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
-  test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1e3] }
+  test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1e3] },
+  // (under the roof, 500 m from the glade the Jungle starts in, where the forest stands thickest within reach of it
+  // (canopy 0.9: tools/tests/stills-exact.js 'forest', the same spot and bearing); then up, toward the glade)
+  jungle: { at: [1717, 2002], yaw: 1.8, pitch: 0.04, to: [1536, 1536], parts: [...COST_PARTS, ...FOREST_PARTS] }
 };
 function costsScript(place = "test", { settle: settle2 = 0 } = {}) {
   const p = COST_SPOTS[place] || COST_SPOTS.test;
   return [
     ...settle2 > 0 ? [{ name: "the governor finds its levels", dur: settle2, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : [],
-    { name: "on the ground: each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: "on the ground", sweep: true } },
-    { name: "up to 300 m, then each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: "hovering 300 m up", wait: true } },
+    { name: "on the ground: each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: p.parts || COST_PARTS, leg: "on the ground", sweep: true } },
+    { name: "up to 300 m, then each part off and on", dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: p.parts || COST_PARTS, leg: "hovering 300 m up", wait: true } },
     {
       name: "every power over the whole map, the storm last",
       dur: 34,
@@ -50045,7 +50075,10 @@ var PART_NAMES = {
   sky: "sky",
   clouds: "clouds (march and history)",
   particles: "particles",
-  rest: "resting tiles (sim; negative: it saves)"
+  rest: "resting tiles (sim; negative: it saves)",
+  leafCards: "leaf cards, bushes, ferns (the land behind them shows instead)",
+  farTrees: "trees from afar (one card each)",
+  treeShadows: "the trees' shadows"
 };
 async function startBenchmark(kind) {
   if (kind === true) kind = "quick";
