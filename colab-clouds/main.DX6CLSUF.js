@@ -23924,6 +23924,7 @@ var TREE_SPHERES = (() => {
 var FAR_PX = { min: 1.4, lo: 7.5, hi: 11.5 };
 var FAR_PX_IMP = { min: 1.4, lo: 14.5, hi: 20.5 };
 var FAR_ON = !(typeof location !== "undefined" && new URLSearchParams(location.search).get("treefar") === "0");
+var EDGE_ON = typeof location !== "undefined" && new URLSearchParams(location.search).get("edge") === "1";
 var HOT_K2 = typeof location !== "undefined" && new URLSearchParams(location.search).get("hot") === "0" ? "0.0" : "1.0";
 var HOT_WGSL = (
   /* wgsl */
@@ -25452,6 +25453,7 @@ function coarseHeightAt(cw, x, z) {
   const a = f[k], b = f[k + 4], cc = f[k + n * 4], d = f[k + n * 4 + 4];
   return a + (b - a) * u + (cc - a + (d - cc - b + a) * u) * v;
 }
+var EDGE_NEAR = 200;
 var GROVE_INDEX = [];
 for (let c = 0; c < 3; c++) {
   const ls = 4 + 3 * c, p = ls + 1, rs = ls + 2;
@@ -25785,10 +25787,20 @@ var Plants = class {
       const pm = partitionMesh(m, isTree);
       const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: pm.idx.length, opaqueCount: pm.opaqueCount, cutoutFirst: idx.length + pm.opaqueCount, cutoutCount: pm.cutoutCount, trunkCount: pm.trunkCount, baseVertex: verts.length / 10, reach: REACH4[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
       this.kinds.push(kind);
+      kind.wide = 0;
+      kind.high = 0;
+      const extent = (v) => {
+        for (let i = 0; i < v.length; i += 10) {
+          kind.wide = Math.max(kind.wide, Math.hypot(v[i], v[i + 2]));
+          kind.high = Math.max(kind.high, v[i + 1]);
+        }
+      };
+      extent(m.v);
       for (const x of m.v) verts.push(x);
       for (const i of pm.idx) idx.push(i);
       if (FAR[k.name]) {
         const f = FAR[k.name].build();
+        extent(f.v);
         const pf = partitionMesh(f, isTree);
         kind.far = { firstIndex: idx.length, indexCount: pf.idx.length, opaqueCount: pf.opaqueCount, cutoutFirst: idx.length + pf.opaqueCount, cutoutCount: pf.cutoutCount, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
         for (const x of f.v) verts.push(x);
@@ -25914,7 +25926,48 @@ var Plants = class {
         big[c] = m;
         small2[c] = l < 1e9 ? l : 0;
       }
+      if (!EDGE_ON) {
+        k.ext = null;
+        continue;
+      }
+      const ext = k.ext = new Float32Array(ch.length), wide = (k.wide || 0) * 1.15;
+      for (let c = 0; c < big.length; c++) {
+        let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+        for (let i = ch[c * 4], e = i + ch[c * 4 + 1]; i < e; i++) {
+          const z = data[i * 4 + 2];
+          if (!(z > 0)) continue;
+          const r = wide * z + 1, x = data[i * 4], y = data[i * 4 + 1];
+          if (x - r < x0) x0 = x - r;
+          if (x + r > x1) x1 = x + r;
+          if (y - r < z0) z0 = y - r;
+          if (y + r > z1) z1 = y + r;
+        }
+        ext[c * 4] = x0;
+        ext[c * 4 + 1] = z0;
+        ext[c * 4 + 2] = x1;
+        ext[c * 4 + 3] = z1;
+      }
     }
+  }
+  // Whether the crowns of a chunk of trees reach into the view although its square of ground does not (draw(), "room
+  // at the edges"): their own box on the ground (k.ext, _chunkSizes), over the world's whole height, against the
+  // view's four side planes as the land's pieces are tested; (sx, sz) stretches it, for the shadows. Asked only for
+  // chunks near the eye that the square's test has left out, so it lets in the few that hold such a tree and no others.
+  _rim(k, c, sx = 0, sz = 0) {
+    const e = k.ext, lod = this.engine.lod, p = lod._planes;
+    if (!e || !p) return false;
+    let x0 = e[c * 4], z0 = e[c * 4 + 1], x1 = e[c * 4 + 2], z1 = e[c * 4 + 3];
+    if (!(x1 >= x0)) return false;
+    if (sx < 0) x0 += sx;
+    else x1 += sx;
+    if (sz < 0) z0 += sz;
+    else z1 += sz;
+    const y0 = lod.yMin, y1 = lod.yMax;
+    for (let i = 0; i < 16; i += 4) {
+      const a = p[i], b = p[i + 1], q = p[i + 2];
+      if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + q * (q > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+    }
+    return true;
   }
   // Pass 1 (BEFORE terrain, ZERO alpha-discard -> preserves 100% Adreno 740 hardware LRZ Early-Z for terrain!):
   // Draws all 100% opaque trunks, limbs, solid palm rachises, grass, reeds, aloe, opaque FAR tree shells, and far groves,
@@ -25978,6 +26031,14 @@ var Plants = class {
       }
       if (tree) note(k, first, count);
     };
+    const sdx = u[36], sdy = u[37], sdz = u[38], shl = Math.hypot(sdx, sdz);
+    const cot = EDGE_ON && sdy > 0.04 && shl > 1e-3 ? Math.min(shl / Math.max(sdy, 0.05), 2.6) : 0;
+    const awx = cot ? -sdx / shl : 0, awz = cot ? -sdz / shl : 0;
+    const shadowOnly = (k, c, i) => {
+      if (!cot || k.shadow === void 0) return;
+      const L3 = k.high * 1.3 * k.big[c] * cot;
+      if (this._rim(k, c, awx * L3, awz * L3)) note(k, k.chunks[i], k.chunks[i + 1]);
+    };
     for (const k of this.kinds) {
       const tree = k.reach > 1e3;
       if (tree && noTrees) continue;
@@ -25986,10 +26047,14 @@ var Plants = class {
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
         if (d2 + (tree ? 0 : above * above) > far * far) continue;
+        const rim = EDGE_ON && tree && big && d2 < EDGE_NEAR * EDGE_NEAR;
         if (tree && big && fr) {
           const gF = big[c] * letFar * k.tall + half * 1.42;
           if (d2 > gF * gF) continue;
-          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
+          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) {
+            if (rim) shadowOnly(k, c, i);
+            continue;
+          }
           if (k.small[c] * 7 * k.tall / ((Math.sqrt(d2) + half * 1.42) * mpp) < farHi) noteFar(k, ch[i], ch[i + 1]);
           const g = big[c] * letGo * k.tall + half * 1.42;
           if (d2 > g * g) {
@@ -26001,7 +26066,10 @@ var Plants = class {
             const g = big[c] * letGo * k.tall + half * 1.42;
             if (d2 > g * g) continue;
           }
-          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
+          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) {
+            if (rim) shadowOnly(k, c, i);
+            continue;
+          }
         }
         const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
         if (count && m === run && ch[i] === first + count) count += ch[i + 1];
