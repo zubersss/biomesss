@@ -370,7 +370,8 @@ export class Engine {
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
     // moves, frames left)
     this._volFresh = -1; this._volShift = [0, 0, 0];
-    this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
+    // (layer 1 cleared to no share at all: its .w is the share its distances are multiplied by, see DFIX in wgsl/clouds.js)
+    this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : [0, 0, 0, 0] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
     this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
@@ -963,7 +964,7 @@ export class Engine {
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
     // 3: the band's floor (+ CLOUD_DIP), how thick heaped cloud grows, how dense, steps through the band
-    u[396] = base; u[397] = cl.thick || 900; u[398] = this.cloudBaseHere || 0; u[399] = VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];
+    u[396] = base; u[397] = cl.thick || 900; u[398] = this.cloudBaseHere || 0; u[399] = this.cloudStepsTest || VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];      // (cloudStepsTest, and cloudFarTest for the far sky's: the tests' own counts, tools/tests/cloud-occlusion.js)
     // 4: the storm's one tower (for the readers that dip the band's floor under it, see cloudShadow)
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     // the history's own: last frame's camera, the window's move since, how much of each new march to take
@@ -995,7 +996,7 @@ export class Engine {
     r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
     // steps through the far sky (by the same knob), how solid a cloud stays round the eye (CLOUD_NEAR), the floor of the
     // band the far sky's clouds stand in (its top is r[51]), whether any bolt is in flight
-    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
+    r[36] = this.cloudFarTest || FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
     let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
     r[39] = bolt;
     // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and

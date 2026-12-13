@@ -430,7 +430,7 @@ fn lumpAt(q : vec3f) -> vec2f {
         // Cloud v4 16-Archetype A100 Moist-Air Fluid Library (4x4 of 64^3):
         //   0..3: Cumulus Humilis | 4..7: Cumulus Mediocris | 8..11: Towering Congestus
         //   12..13: Sculpted Stratocumulus / Lenticular Banks | 14..15: Supercell Anvil Thunderheads
-        if (s1.x > 1.25 || hS > 420.0) { arch = 14u + (alt4 & 1u); v0 = 0.08; v1 = 0.88; }
+        if (s1.x > 1.25 || hS > 420.0) { arch = 14u + (alt4 & 1u); v0 = 0.08; v1 = 0.94; }      // (0.94 for 0.88: the anvil's overshooting dome, baked at y = 0.86 + ry, was cut off)
         else if (s1.z > 0.55) { arch = 12u + (alt4 & 1u); v0 = 0.10; v1 = 0.68; }
         else if (aspect > 1.12 || hS > 225.0) { arch = 8u + alt4; v0 = 0.08; v1 = 0.90; }
         else if (hS > 135.0) { arch = 4u + alt4; v0 = 0.09; v1 = 0.82; }
