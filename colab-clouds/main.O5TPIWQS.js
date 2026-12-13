@@ -16019,6 +16019,53 @@ fn lumpAt(q : vec3f) -> vec2f {
 }
 `
 );
+var COL_N = 32;
+var COL_B = VOL_N / COL_N;
+var COL_THR = knob("colthr", 0.1);
+var COL_DIL = Math.round(+knob("coldil", 2));
+var CLOUD_COLS = (
+  /* wgsl */
+  `
+${VOL_COMMON}
+@group(1) @binding(0) var tV : texture_3d<f32>;
+@group(1) @binding(1) var oC : texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let c = vec2i(id.xy);
+  if (c.x >= i32(VOL_N) || c.y >= i32(VOL_N)) { return; }
+  var lo = -1; var hi = -1;
+  for (var k = 0; k < i32(VOL_L); k++) {
+    let v = textureLoad(tV, vec3i(c, k), 0);
+    if (v.r * 2.0 >= ${COL_THR} || v.g >= 0.004) { if (lo < 0) { lo = k; } hi = k; }
+  }
+  var o = vec4f(1.0, 0.0, 0.0, 0.0);
+  if (lo >= 0) {
+    let a = volY((f32(lo) - 0.5) / VOL_L, 0.0) / VOL_H; let b = volY((f32(hi) + 1.5) / VOL_L, 0.0) / VOL_H;
+    o = vec4f(floor(clamp(a, 0.0, 1.0) * 255.0) / 255.0, ceil(clamp(b, 0.0, 1.0) * 255.0) / 255.0, 0.0, 0.0);
+  }
+  textureStore(oC, c, o);
+}
+`
+);
+var CLOUD_BLOCKS = (
+  /* wgsl */
+  `
+@group(1) @binding(0) var tC : texture_2d<f32>;
+@group(1) @binding(1) var oK : texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let b = vec2i(id.xy);
+  if (b.x >= ${COL_N} || b.y >= ${COL_N}) { return; }
+  var lo = 1.0; var hi = 0.0;
+  let c0 = b * ${COL_B} - vec2i(${COL_DIL});
+  for (var j = 0; j < ${COL_B + 2 * COL_DIL}; j++) {
+    for (var i = 0; i < ${COL_B + 2 * COL_DIL}; i++) {
+      let c = textureLoad(tC, (c0 + vec2i(i, j)) & vec2i(${VOL_N - 1}), 0);
+      if (c.x < c.y) { lo = min(lo, c.x); hi = max(hi, c.y); }
+    }
+  }
+  textureStore(oK, b, vec4f(lo, hi, 0.0, 0.0));
+}
+`
+);
 
 // src/gpu/cloudnoise.js
 var SHAPE_GRAD_GAIN = 16;
@@ -16860,6 +16907,11 @@ var TOP_DOWN = knob("topdown", 1);
 var FA0 = knob("fa0", 0.03);
 var FA1 = knob("fa1", 0.12);
 var OVER_Y = knob("overy", 0.06);
+var COLMAP = knob("colmap", 1);
+var COL_SEG = knob("colseg", 192);
+var COL_K = Math.min(Math.max(Math.round(+knob("colk", 12)), 1), 12);
+var COL_Y = knob("coly", 0.02);
+var COL_H = knob("colh", 120);
 var EYE0 = knob("eye0", 0.22);
 var EYE1 = knob("eye1", 0.68);
 var volMarch = () => (
@@ -16877,6 +16929,7 @@ ${SKY}
 @group(1) @binding(7) var tShape : texture_3d<f32>;
 @group(1) @binding(8) var tLut : texture_3d<f32>;
 @group(1) @binding(9) var tLutAmb : texture_3d<f32>;
+@group(1) @binding(10) var tK : texture_2d<f32>;
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 const WTILE = 32768.0;
@@ -17776,6 +17829,65 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     (*r).C += k * ((relDir * sunFac * mix(1.0, ao, ${knob("aod", 0.7)}) + relAmb * skyFac * ao) - relDir - relAmb);
   }
 }
+// The body's column map at a spot (sim.js CK, cloudbody.js CLOUD_BLOCKS): the lowest and highest height (window y) any
+// cloud of the block of columns there reaches, over those columns and the 2 round them; none: x over y. Its texels
+// are 192 m, in the body's own drifting frame (the same place as volAt's); one load, no filtering.
+fn colAt(q : vec2f) -> vec2f {
+  let c = textureLoad(tK, vec2i(floor((q + R.vol.xy) * (${COL_N}.0 / VOL_SPAN))) & vec2i(${COL_N - 1}), 0);
+  return R.vol.z + VOL_H * c.xy;
+}
+// The band's steps of a ray going down from over the clouds, laid only where the column map says it can meet cloud
+// (COLMAP, see KG_DOWN; t0, len: the ray's stretch through the band). The stretch is cut into K segments of at most
+// COL_SEG m across the land (half of one is no further from its middle than the map's block holds round the spot);
+// of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of the segment,
+// rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts kept, nB of them as a
+// stretch of that length would get. Each step's sample stands for its share of the parts kept, ds; where a stretch
+// of clear air was skipped before a sample, the skin's bisection starts afresh from where the kept part begins (the
+// search for a stepped-over heap keeps its place from the sample before: what came to stand over the ray across the
+// skipped air is still looked for).
+fn colMarch(r : ptr<function, Ray>, t0 : f32, len : f32, jit : f32, N : i32) {
+  let ro = (*r).o; let rd = (*r).d;
+  let K = clamp(i32(ceil(len * length(rd.xz) / ${COL_SEG})), 1, ${COL_K});
+  let sl = len / f32(K);
+  var occ = vec3u(0u); var sum = 0u;
+  for (var j = 0; j < K; j++) {
+    let ta = t0 + sl * f32(j);
+    let c = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
+    if (c.x >= c.y) { continue; }
+    // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
+    let a = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+    let b = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+    if (b <= a) { continue; }
+    let w = (a | (b << 4u)) << (8u * u32(j & 3));
+    if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
+    sum += b - a;
+  }
+  if (sum == 0u) { return; }
+  let q = sl / 15.0;
+  let tot = f32(sum) * q;
+  let nB = min(N, i32(tot / ${knob("nblen", 60)}) + 3);
+  let ds = tot / f32(nB);
+  var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
+  for (var i = 0; i < nB; i++) {
+    let u = (f32(i) + jit) * ds;
+    // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
+    loop {
+      bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
+      if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
+      acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
+    }
+    let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
+    let tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
+    let us = f32(i) * ds;
+    let tS = select(tA, tA + (us - acc), us >= acc);
+    if (tIn - tPrev > ds * 1.01 + 1.0) { pT = -1.0; }
+    tPrev = tIn;
+    cbFlush(r, tIn);
+    overLeft = nB - 1 - i;
+    bandStep(r, tIn, ds, tS);
+    if ((*r).T < 0.04) { break; }
+  }
+}
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
   let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
@@ -17851,15 +17963,21 @@ const MAXD = 46000.0;
       overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL};
       pAt = t0; if (overOn) { pAt = min(t0, max((R.band.y - ro.y) / rd.y, 0.0)); }
       pA = select(0.0, v.eyeA, pAt <= 0.0);
-      for (var i = 0; i < nB; i++) {
-        let xf = (f32(i) + 1.0) / f32(nB);
-        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-        let ds = tn - prev;
-        cbFlush(&r, prev + ds * jit);
-        overLeft = nB - 1 - i;
-        bandStep(&r, prev + ds * jit, ds, prev);
-        prev = tn;
-        if (r.T < 0.04) { break; }
+      // (a ray going down, from an eye in clear air COL_H over the clouds' base there: the steps only where the column
+      // map says cloud can be, see COLMAP; from under the base, from just over it and from an eye in a cloud, as ever)
+      if (${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn <= 0.0) {
+        colMarch(&r, t0, len, jit, N);
+      } else {
+        for (var i = 0; i < nB; i++) {
+          let xf = (f32(i) + 1.0) / f32(nB);
+          let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+          let ds = tn - prev;
+          cbFlush(&r, prev + ds * jit);
+          overLeft = nB - 1 - i;
+          bandStep(&r, prev + ds * jit, ds, prev);
+          prev = tn;
+          if (r.T < 0.04) { break; }
+        }
       }
     }
   }
@@ -18388,7 +18506,7 @@ struct U { d : vec4f }
 }
 `
 );
-var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3], "cloud seeds": [4, 0], "cloud body": [4, 1] };
+var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3], "cloud seeds": [4, 0], "cloud body": [4, 1], "cloud columns": [4, 1], "cloud blocks": [4, 1] };
 var SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, "sand and snow": [2, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [2, 1] },
@@ -18600,7 +18718,8 @@ var Sim = class _Sim {
     const nc = n >= 1024 ? 96 : 48;
     const C2 = this.field("C", nc, F16, 24), K = this.field("K", nc, F16);
     const CV = this.field("CV", VOL_N, "rgba8unorm", VOL_L), CM = this.field("CM", SEEDMAP_N, F16);
-    CV.wraps = CM.wraps = true;
+    const CC = this.field("CC", VOL_N, "rgba8unorm"), CK = this.field("CK", COL_N, "rgba8unorm");
+    CV.wraps = CM.wraps = CC.wraps = CK.wraps = true;
     if (!this.cloudEditTex) {
       const t = this.cloudEditTex = device.createTexture({ label: "cloud marks (none)", size: [1, 1], format: "rg16float", usage: GPUTextureUsage.TEXTURE_BINDING });
       t.view = t.createView();
@@ -18732,6 +18851,8 @@ var Sim = class _Sim {
     this.declare("rain and shadow", SKY2D, [{ f: C2 }], [K], { samplers: 1 });
     this.declare("cloud seeds", CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
     this.declare("cloud body", CLOUD_BODY, [{ f: CV, type: "float" }, { f: CM }, { f: C2 }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: "float" }, { f: this.cloudShapeTex, type: "float", dim: "3d" }, { f: this.cloudAtlasTex, type: "float", dim: "3d" }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
+    this.declare("cloud columns", CLOUD_COLS, [fresh(CV)], [CC]);
+    this.declare("cloud blocks", CLOUD_BLOCKS, [fresh(CC)], [CK]);
     this.declare("fine detail", FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare("cover", COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare("light", LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
@@ -38364,10 +38485,10 @@ var Engine = class {
     this.lMarchSub = layout(device, "cloud march sub", [L.ubo(0, "vf")]);
     this.bgMarchSub = bindGroup(device, "cloud march sub", this.lMarchSub, [this.cloudUBO]);
     this.cloudPackBaked = !!cn.baked;
-    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d"), L.tex(8, "f", "float", "3d"), L.tex(9, "f", "float", "3d")]);
+    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d"), L.tex(8, "f", "float", "3d"), L.tex(9, "f", "float", "3d"), L.tex(10, "f")]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view]));
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view, this.sim.viewAt("CK", c, k)]));
     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
       renderPipeline(device, "cloud history", [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, "cloud body march", [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
