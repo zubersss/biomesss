@@ -4829,3 +4829,181 @@ All of it is work whose result the shader itself threw away; none changes what a
     card is baked from the leafy near tree, the far mesh is six blobs: it may look better, and frees most of the
     far meshes' triangles); near or far mesh chosen per tree, not per 96 m chunk; a little of what the litter
     gate frees spent on the forest floor itself, which is one two-tone mix today.
+
+## The ground's materials: nine real scans in place of the AI pictures (2026-12-13, build 1134)
+
+The owner: "ground textures still don't look up to par and the lighting/colors feel a bit bright and cartoony"
+(handoff, section 6, item 1). This is the ground half. **No line of any shader changed, and the GPU holds exactly
+what it held** (two arrays of eight 512 x 512 tiles with all their mips on the phone); what changed is the file
+the tiles are read from, and which of its layers the Prairie is handed.
+
+- **What was wrong with `pbrpack_v3.bin`.** Its eight layers were AI pictures: round cartoon cobbles for the
+  Jungle's rock, one maple leaf stamped in rows for the forest floor, a cliff photographed from the side with its
+  own shadows in it for the sandstone. Their height, roughness and AO maps do not meet themselves across the
+  tile's edges (`pack_ground.py check`: 51 seams flagged, steps of 45 to 160 of 255 across the wrap in the height
+  and AO of every layer; the snow's showed as a grid of straight lines). And **the Prairie was drawn with the
+  Jungle's two materials**: the land's shader tells the Jungle by its trees' style (`isJungle = F.crown.w > 1.5 &&
+  F.crown.w < 2.5`), and `CROWN_STYLE` in `plants.js` gives the Prairie's trees the Jungle's style (2). So the
+  Prairie's open ground was the forest's leaf litter and its rock the Jungle's mossy cobbles, dark against the
+  pale rock beyond the pack's reach.
+- **What ships: `site/assets/aaa/pbrpack_v4.bin`**, 9,594,340 bytes (v3: 6,302,358), the layout of v3 (`BMPB`
+  version 3) with nine layers of 1024 x 1024. Every source is CC0 (public domain), from two libraries only:
+
+  | layer | material | scan | laid |
+  |---|---|---|---|
+  | 0 | sand | ambientCG Ground055S | 1.5 m of ripples on 2.5 m, turned so the ripples lie across the wind |
+  | 1 | sandstone | Poly Haven sandstone_cracks | 2 x 2 on 4.2 m, the photograph's light taken out, eight drawn beds |
+  | 2 | dried mud | Poly Haven mud_cracked_dry_03 | 2 x 2 on 2.6 m |
+  | 3 | dry earth | ambientCG Ground109 | 2.8 m on 2.8 m |
+  | 4 | grey rock | ambientCG Rock023 | once on 4.2 m |
+  | 5 | snow | Poly Haven snow_02, wind ridges from ambientCG Snow008A | 2 x 2 on 3.8 m, twigs and dents covered |
+  | 6 | jungle rock | ambientCG Rock050, a moss film | once on 4.2 m |
+  | 7 | forest floor | Poly Haven dry_decay_leaves | 2.0 m on 3.6 m |
+  | 8 | prairie ground | ambientCG Ground072 (soil strewn with straw) | 1.75 m on 3.6 m |
+
+- **The loader** (`src/gpu/aaapacks.js`). `groundLayersFor(place, layers in the file)` says which layer fills
+  each of the shader's eight materials: a file of eight is taken as it is; from a file of nine the Prairie takes
+  the ninth as its slot 7 and the grey rock (4) as its slot 6, every other place the first eight. A layer that
+  fills no slot of the place is not decoded (the Prairie decodes 21 images, the others 24). **One ground file is
+  asked for, never two**: `pbrpack_v4.bin`, or with **`?ground=3`** the old `pbrpack_v3.bin`, for the owner to
+  compare the two on the phone. (v3 stays in `site/` for that alone: an exception to the handoff's "remove the
+  superseded pack", to be ended, with the `?ground=3` branch, once the owner has accepted v4.) If the file does
+  not come the ground is drawn without materials; there is no silent second choice. The loader's answer carries
+  `groundPack` ('pbrpack_v4.bin, 9 layers, 9594340 bytes' | '... v3 ...' | 'none'), **printed in the Costs
+  report's head** ('; ground ...') and in `ground-look.js`'s log, so a phone report says which ground it weighed.
+- **Why a real scan looked flat at first, and `cavity`.** The shader does not show the pack's colour; it carries
+  the pack's detail onto the land's own painted colour (`pbrMatch`, `painted.js`). Worked through: a texel shows
+  its own darkness only where it is darker than 0.526 of the land's painted luminance (the clamp's upper end);
+  brighter texels come out as 0.82 of the land's and 0.24 of their own, a quarter of their contrast. The AI
+  pictures had near-black cracks (stored 1st percentile 0.03) and dark AO (snow's mean 0.55); a scan with its
+  shade properly taken out has neither, and the first candidates showed a third to a half of v3's detail (model:
+  sd / mean of the displayed value 0.05 to 0.10 against 0.18 to 0.24). Mended in the pack, not the shader: the
+  pack tool's new `cavity` (the albedo times the scan's own AO to a power) with `contrast` and `ao_gain`, layer
+  by layer, and `albedo_gain` set so that the ground near the eye is as bright as it was (table below).
+- **The phone does no more work.** Same shader, same textures, same reads. The one branch the pack's values
+  switch is the specular one (`pbrSpec > 0.005`: roughness under 0.833, or 0.891 for slots 5 and 6); the share
+  of each material that takes it, at the 512 the phone reads, old pack against new: forest floor 9.7 % -> 7.1 %,
+  jungle rock 100 -> 100 (the Jungle, the dearest place, takes it less); prairie ground 9.7 -> 8.2; dry earth
+  0 -> 0; sandstone 31.7 -> 0; dried mud 0.6 -> 1.2; sand 83.7 -> 98.5 and the Snow's grey rock 75.6 -> 98.6
+  (one `pow` on a few more pixels of two places with room to spare; mean weight 0.0078 -> 0.0088 and 0.0060 ->
+  0.0058). Dry earth and grey rock carry one roughness, the old picture's mean, for this. **At load**: 3,291,982
+  bytes more are fetched on a first visit (the packs of a first load go from 33.5-35.2 MB to 36.8-38.5 MB); of the
+  9.59 MB, 1.57 MB (layer 8) is fetched and not decoded in the Desert, the Snow and the Jungle, and 2.30 MB (layers
+  6 and 7) in the Prairie; the file stays in memory for the session as v3's did (3.3 MB more); decoding takes
+  about a sixth longer (a reviewer's libwebp, one thread: 440 ms for v3's 24 images, 510 ms for v4's). Decoded
+  memory on the GPU is unchanged. **Unmeasured until the owner's Costs run**: the phone itself.
+- **Brightness of the near ground, old pack against new** (the same views with both on the rig, build 1133
+  against 1134 with the shipped file; mean 8-bit luma of the picture's lower half, new over old, `walk` then
+  `feet`):
+
+  | material | view | new / old | |
+  |---|---|---|---|
+  | sand | desert dune | 1.005, 1.008 | |
+  | sandstone, the level shelf in the sun | desert start | 0.956, 0.976 | the outlier among like for like |
+  | sandstone, a cliff in shade | desert cliff | 1.005, 0.986 | |
+  | sandstone, a cliff in the sun | desert cliff2 | 0.957, 0.951 | |
+  | dried mud | desert playa | 0.979, 0.976 | |
+  | dry earth | desert hard; snow bare | 1.019, 1.016; 1.015, 1.012 | |
+  | grey rock | snow rock (a face) | 1.000, 1.007 | |
+  | snow | snow start; snow snow | 1.019, 1.020; 1.021, 1.020 | |
+  | forest floor | jungle floor; bare; start | 1.023, 1.031; 1.030, 1.038; 0.998, 0.994 | |
+  | prairie ground | prairie bare; start | 1.017, 1.020; 1.009, 1.012 (`game` 1.002) | |
+  | **the Prairie's rock** | prairie rock | **1.285, 1.297** (`game` 1.229) | another material, see below |
+
+  So like for like the near ground is within 4 % of what it was (5 % on the sandstone in the sun; in linear light
+  that is 10 to 12 %). **The Prairie's rock is the exception and is meant**: it was the Jungle's dark wet rock and
+  is the grey rock now, a quarter to three tenths brighter, which brings it level with the land around it (a
+  verifier: the near rock was 0.27 to 0.32 against 0.38 for the land past the pack's reach, now 0.36 to 0.39; the
+  dark disc round the player is gone). The same outcrop drawn with layer 6 by a scratch build (`take[6] = 4` left
+  out): 1.026, 1.035, a dark mossy rock without a grid; kept for the Jungle, not for the Prairie. (Its `game`
+  still was not taken: the run met its time limit.) The Jungle's own rock views (under water) are 1.001.
+  The pictures are also **calmer**: the spread of L* over the ground fell on the sandstone (8.9 -> 5.3 on the
+  shelf, 10.3 -> 5.2 on the sunlit cliff, 9.2 -> 7.1 in shade), the sand (4.6 -> 3.6), the mud (12.8 -> 10.5), the
+  Prairie's ground (3.2 -> 2.0) and the Snow's rock (6.1 -> 4.9), and is as it was elsewhere: the old pictures'
+  fat dark lines and inked shadows are what went.
+- **What the stills show and what they do not.** By eye, old over new at every view (`walk`, `feet`): clearly
+  more real are the Desert's shelf (smooth pink slabs with fat shadows became cracked sandstone), both cliffs
+  (the inked smears of a photographed cliff's own shadows became a rock face with thin partings), the dune, the
+  playa (the doubled dark lines went), the hard ground and the Snow's bare ground (dark blots and straight seam
+  lines went), the snow (the grid of lines went), the Snow's rock (cracked clay became fractured rock) and the
+  Prairie (no leaf stamps, no cobbles). **Different rather than better at the rig's levels**: the forest floor
+  (the repeating leaf is gone; what shows is irregular two-tone patches, not litter one could name) and the
+  Prairie's ground (plain). And the rig cannot show the phone's near ground: see `ground-look.js`'s head. With
+  `?nogov` a still is drawn at 962 x 432 and stretched, on the pack's levels 2 to 4; the phone draws 546 to 1093
+  rows, 0.9 to 1.9 levels finer near the player, trilinear, and v4 differs from v3 most in exactly those levels
+  (relief of the normals at level 0, a reviewer's measure at a 35 degree sun: sand 15.9 % against v3's 4.5,
+  sandstone 17.5 against 1.7, mud 14.7 against 6.7). So close-ups were taken too (`near` with `&res=0`: level 0
+  on the rig's screen, the old pack beside for the Desert, the Prairie's ground and the Snow's bare ground). In
+  them: the sandstone is a gritty cracked surface where the old was smooth slabs with shadow gullies; the sand's
+  ripples are finer and sharper (the old showed a cross-hatch of blots and a straight seam); the hard ground and
+  the Snow's bare ground lost straight seam lines and painted tufts; the Prairie's ground is straw and twigs on
+  soil where the old was maple leaves; the Prairie's rock is a crisp jointed slab. Less sure: on the playa the
+  scan's dense fine cracks lie under the land's own drawn cracks (the shader's, the same with both packs), busier
+  than the old; the forest floor at level 0 is overlapping leaves one can recognise, but flat, in two tones (the
+  transfer keeps the land's green); the jungle rock at four to five times magnification shows its single-texel
+  lichen specks as blocks, nearer than any game camera comes. Nothing in them is broken: no seam, no grid, no
+  relief the wrong way up. (The angular pale patches on the Snow's bare ground are the land's own paint, there
+  with both packs.)
+  **So the first few metres on the phone are the owner's to judge**, against `?ground=3` at the same spot: sand,
+  sandstone, playa and the Prairie's ground first.
+- **Colour** (CIELAB on the same stills). The sandstone scan is more orange than the picture it replaces, as the
+  far mesas are (which have no pack); with its saturation taken down (`albedo_sat` 0.80) the rock near the eye is
+  still **10 to 16 % stronger in colour and 6 degrees more orange** than it was (chroma 17.4 -> 19.8 on the cliff
+  in shade, 18.9 -> 22.0 on the shelf, 27.0 -> 29.7 on the sunlit cliff, where the hue moved 1.5 degrees). Left
+  there for the owner's eye in the colour round, not matched further. Elsewhere chroma moved by 1.6 or less
+  (sand +1.1, mud +0.9, forest floor +1.0 to +1.6, snow and grey rock down by under 1). The Prairie's ground
+  turned 4 to 9 degrees from brown toward olive (hue 94 -> 103 without the grass), the leaf litter is tinted
+  toward the old brown; under the forest's roof the land's own green still leads (the shader's transfer), so the
+  floor reads olive, as before.
+- **Known limits, left as they are** (each would need the shader, which this round did not touch):
+  - *Sandstone lies flat and stands as cliffs with the same tile.* Beds give a cliff its layers and a rock shelf
+    stripes. The beds are now mostly relief and thin partings with a little tone (`bedding ... 1.6 ... tone 0.6`):
+    on the Desert's opening shelf they read as long cracks all running one way, and a cliff has less layer
+    contrast than the old photograph of a cliff had. The mend is a slot of its own for walls (`wallMode`), not a
+    better picture.
+  - *The Prairie's open ground is plain beyond a couple of metres* (its straw is fine detail; the mips average
+    it away). Right material, little to look at; the grass covers most of it in play.
+  - *The Jungle's rock is hardly ever seen dry*: in its home only the rims of the lakes' bowls are rock (0.06 %
+    of the cells), under water. It was looked at on the Prairie's outcrop with a scratch build that leaves the
+    Prairie on layer 6. Laid 2 x 2 (life size) its cracks came back every 2.1 m as a grid; it is laid once now.
+  - *The grey rock has straight joints* (the scan's own): on the Prairie's level outcrop they can read as laid
+    slabs. On the Snow's valley sides, upright, they read as beds.
+  - The Prairie's ground and the forest floor are laid at about twice life size (1.75 m and 2.0 m of scan on a
+    3.6 m tile), for something to show at the distances the game's camera keeps; from 0.7 m the straw reads as
+    chips.
+  - Only the Prairie has `game` camera stills; the other places were judged from `walk`, `feet` and `near`.
+  - Layers 1, 2 and 5 are laid 2 x 2 and so repeat every half tile; no still shows a grid (the shader's warp).
+  - The seams between a cliff's facets in `wallMode` are the shader's, as before.
+- **The tools** (`tools/aaa/`, Python with numpy and Pillow; nothing of them ships):
+  `python3 -I tools/aaa/ground_build.py tools/aaa/ground_v4.json <empty work folder> <out.bin>` fetches the scans
+  (`ground_fetch.py`: Poly Haven and ambientCG only, https only, **every file held to the sha256 pinned in the
+  recipe**, a zip's pictures alone written out), prepares four of them (`ground_v4_prep.py`: sandstone de-lit and
+  bedded, snow cleaned and ridged, jungle rock healed and mossed), builds (`pack_ground.py build`: resample with
+  wrap-around taps, `cavity`, de-lighting, the WebP's colour loss undone ahead of the encoder for the normals;
+  fails on a seam or a normal of the wrong sign) and checks the file read back. Run from an empty folder with
+  fresh downloads it gives the shipped file byte for byte (`_pack_sha256`; with the versions in `_built_with`),
+  and run a second time over the same folder it gives it again; a reviewer's own rebuild, in another folder, of
+  the candidate before the last was byte for byte mine too. (On this one machine: other versions of Pillow or
+  libwebp may encode differently, hence `_built_with`.) `pack_ground.py` also has `sheet` (every map, lit, tiled
+  3 x 3), `check`, `extract` and `selftest`.
+  `tools/tests/ground-pack.test.mjs` (127 checks, no GPU): the layer table; the two facts that make the Prairie
+  need it (pinned: `CROWN_STYLE`, and the shader's whole choice of material as one hashed text); the shipped
+  files; the recipe and the pack held to each other by two hashes (`_pack_sha256`, `_recipe_sha256`: a recipe
+  edited without a rebuild fails); and **the real `loadAAAPacks` on a stub device**, both ways of handing the
+  pack to the GPU, four places, both packs: which layer lands in which tile, one file asked for, what is
+  decoded, what is reported. Twelve deliberate breakages of loader, shader, style table and file all fail it.
+  `tools/tests/ground-look.js` (rig): the same views of each material before and after; cameras `walk`, `feet`,
+  `game`, and `near` (0.7 m over the ground; with `&res=0` the pack's level 0 fills the rig's screen).
+- **What the four reviewers and their verifiers changed** (loader, tools, picture, phone; each finding checked by
+  a second agent): the loader's silent fall-back to v3 taken out and the loaded file reported; the unit test
+  rebuilt round the real loader (11 of 12 breakages had passed the first one); sha256 pins on every download
+  (ambientCG serves its zips through a redirect to a storage host); the build made able to fail; the jungle
+  rock's grid; the sandstone's saturation and stripes; the leaf litter's lost brown; roughness held to the old
+  pack's so that no place takes the specular branch more than a few points oftener; and the sentences above about
+  brightness, load cost and what the rig's stills can show, each first written more favourably than the
+  measurements allow.
+- **Left for the next part** (the lighting and colour half; it needs the owner's eye, so nothing was changed):
+  the rig's stills are not over-bright by the numbers (mean about 100 of 255, 99th percentile 222 or under), so
+  the tone curve was left alone; what reads as "cartoony" is more likely saturation and the painted land colour
+  than exposure. For speed, noted in passing: the far trees' impostor cards are 13.1 % opaque, the rest of each
+  card is drawn for nothing.

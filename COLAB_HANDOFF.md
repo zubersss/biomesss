@@ -76,7 +76,8 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 | Asset File | Size | Magic / Spec | Wired In | Status |
 |---|---|---|---|---|
 | `site/assets/aaa/worldpack_{prairie,desert,snow,jungle}.bin.gz` | 3.9–5.6 MB ea | 4-biome baked lighting / AO / 4-layer 3D terrain CFD wind | `aaapacks.js`, `painted.js`, `cloudbody.js` | Deployed |
-| `site/assets/aaa/pbrpack_v3.bin` | 6.15 MB | Ground PBR textures | `aaapacks.js`, `painted.js` | Deployed |
+| `site/assets/aaa/pbrpack_v4.bin` | 9.59 MB | Ground materials v4 (`BMPB v3` layout, nine 1024² layers): real CC0 scans (Poly Haven, ambientCG), **not a Colab bake**: built by `tools/aaa/ground_build.py` from `tools/aaa/ground_v4.json` | `aaapacks.js` (`groundLayersFor`), `painted.js` (unchanged) | In the source on `claude/compassionate-cray-xcyabb`, live on `colab-clouds/`; see section 5 |
+| `site/assets/aaa/pbrpack_v3.bin` | 6.30 MB | The ground pictures before v4 | loaded only with `?ground=3` | **Kept for the owner's comparison on the phone** (an exception to section 3's "remove the superseded pack": the phone asks for one of the two, never both). Delete it, and the `?ground=3` branch of `groundPackUrl()`, once the owner has accepted v4: 6.3 MB less in `dist/` |
 | `site/assets/aaa/worldart_v1.bin` | 7.36 MB | 12-layer architecture/world PBR (`BMAR v1`) | `aaapacks.js`, `folk.js` | Deployed |
 | `site/assets/aaa/forest_bark_v1.bin` | 2.82 MB | 6×1024² Megascans bark (`BMBK v1`) | `aaapacks.js`, `plants.js` | Deployed |
 | `site/assets/aaa/forest_foliage_v3.bin` | 5.15 MB | 12×1024² UE5 SpeedTree branch/frond/fern/vine cards (`BMFG v3`) | `aaapacks.js`, `plants.js` | Deployed |
@@ -115,6 +116,12 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 >   **Waiting for the owner's Jungle `BIOMES COSTS` report** (`?bench=costs&place=jungle`): the levels the phone
 >   holds, the sand stage's cost a run and the `shader forms:` line choose what is built next; the order is in
 >   `NOTES.md` ("The Jungle's speed, round 2").
+> - **Ground materials v4 (build 1134, same branch):** the eight AI ground pictures are replaced by nine real scans
+>   (`pbrpack_v4.bin`; section 6 item 1, its first half). No shader line changed and the GPU holds what it held; the
+>   Prairie, which was drawn with the Jungle's leaf litter and cobbles, gets its own ground and the grey rock through
+>   the loader alone. `?ground=3` shows the old pictures. The Costs report now names the ground file it loaded.
+>   What was measured, what the reviewers found and what is left (the lighting and colour half; the sandstone's
+>   beds) is in `NOTES.md` ("The ground's materials"). New unit test: `tools/tests/ground-pack.test.mjs`.
 > - To take all of it into `colab-worlds`: merge `claude/compassionate-cray-xcyabb`.
 
 ### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)
@@ -152,6 +159,8 @@ We already tracked down the **4 exact root causes** in the engine (zero extra ra
 From the user's feedback across the session, the next highest-impact Colab Pro upgrades (keeping S23 Ultra at 30 fps) are:
 1. **Photorealistic Ground & Terrain Mega-PBR + Realistic Lighting/Color Overhaul:**
    - User noted ground textures still don't look up to par and the lighting/colors feel a bit bright and cartoony.
+   - **The ground textures are done without Colab** (build 1134, `pbrpack_v4.bin`: real scans, see section 5 and
+     `NOTES.md`). What is left of this item is the lighting and colour half below, and it needs the owner's eye.
    - Bake a heavy Colab Pro terrain mega-pack (photorealistic grass/soil/mud/sand/rock/snow macro+micro albedo, normal, roughness, height/AO + biome-matched grounded atmospheric LUT / filimic ACES/AgX tone-curve tuning in `src/gpu/wgsl/post.js` & `painted.js`).
 2. **Grass Coverage & Visibility Overhaul:**
    - User noted grass only loads in a small area near them and vanishes when looking around (check `src/gpu/flowers.js` / `F.flora[7]` square + frustum/distance fade + seamless blending into the painted terrain grass texture so there's never a visible pop-in square).
@@ -178,7 +187,8 @@ $PAGES = "C:\Users\zuber\.gemini\antigravity\scratch\biomesss-ghpages"
   "$REPO\tools\tests\governor.test.mjs" `
   "$REPO\tools\tests\sword.test.mjs" `
   "$REPO\tools\tests\robe.test.mjs" `
-  "$REPO\tools\tests\lod.test.mjs"
+  "$REPO\tools\tests\lod.test.mjs" `
+  "$REPO\tools\tests\ground-pack.test.mjs"
 
 # 2. Check vertex shader count (should report 0 unexpected changes)
 & $NODE "$REPO\tools\tests\vs-count.mjs"

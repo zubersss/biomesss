@@ -17,4 +17,4 @@ Before making changes, **read `COLAB_HANDOFF.md`** in this repo root for full co
    - Always visually inspect every `preview_*.png` image from Colab before integrating `.bin` / `.bin.gz` packs (check `C:\Users\zuber\Downloads\` or `G:\My Drive\`).
 4. **Windows Tooling:**
    - Portable Node v22: `C:\Users\zuber\.gemini\antigravity\brain\70b89e1d-4a10-46c1-954d-74bf3b3fb807\scratch\node_dir\node-v22.14.0-win-x64\node.exe`
-   - Always run the 9 unit test suites + `tools/tests/vs-count.mjs` + `tools/build.mjs` (after committing on `colab-worlds`) before deploying to `colab-clouds/`.
+   - Always run the 9 unit test suites + `tools/tests/ground-pack.test.mjs` + `tools/tests/vs-count.mjs` + `tools/build.mjs` (after committing on `colab-worlds`) before deploying to `colab-clouds/`.
