@@ -467,6 +467,29 @@ fn airBetween(col0 : vec3f, world : vec3f, view : vec3f, dist : f32) -> vec3f {
   col = cloudsOver(col, world, dist);
   return fogBanks(col, view, dist);
 }
+// The same, for one who has read the clouds between already (cb: cloudsBetween(world, dist), the very call airBetween
+// makes): a tree's every corner asked the clouds' picture twice, four to eight reads each time (plants.js).
+fn airBetweenWith(col0 : vec3f, world : vec3f, view : vec3f, dist : f32, cb : vec4f) -> vec3f {
+  var col = col0;
+  if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); col *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); }
+  col = hazeOver(col, world, view, dist);
+  col = col * (1.0 - cb.a) + cb.rgb;
+  return fogBanks(col, view, dist);
+}
+// airBetween of black (zero) and of white (one) at one point, from one set of reads: what lies between is the same for
+// both. For what is coloured pixel by pixel and takes from its corners only how much of a colour the air leaves and
+// what it adds (the trees from afar: two airBetween calls at every corner were ten to eighteen reads, now five to nine).
+struct AirPair { zero : vec3f, one : vec3f }
+fn airBetweenPair(world : vec3f, view : vec3f, dist : f32) -> AirPair {
+  var c0 = vec3f(0.0); var c1 = vec3f(1.0);
+  if (F.fx.w > 0.0) { c0 = timeTint(c0, world.xz); c1 = timeTint(c1, world.xz); }
+  if (!skyShadeDone) { let s = cloudShadowQuick(world); let k = mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); c0 *= k; c1 *= k; }
+  c0 = hazeOver(c0, world, view, dist); c1 = hazeOver(c1, world, view, dist);
+  let cb = cloudsBetween(world, dist);
+  c0 = c0 * (1.0 - cb.a) + cb.rgb; c1 = c1 * (1.0 - cb.a) + cb.rgb;
+  return AirPair(fogBanks(c0, view, dist), fogBanks(c1, view, dist));
+}
 // The length of the stretch ta..tb of a line of sight that lies in a round bank of fog (seen from above), each metre
 // counted by how thick the bank is there: 1 in its middle, falling to nothing at its rim as 1 - (distance from the
 // middle / radius)^2. oc: where the line starts, from the bank's middle; d: its direction (both on the ground);

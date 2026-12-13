@@ -3,7 +3,7 @@
 // costs, a GPU whose clock wanders, results that come back two frames late. Also: no info() per frame.
 // Run: node tools/tests/bench-costs.test.mjs   (with node --expose-gc it also measures the bench path's garbage)
 import { Benchmark, abba, fitLine, ABBA, BLOCK, DROP, PROBE, cloudCheck, CLOUD_GAP } from '../../src/core/bench.js';
-import { costsScript, COST_PARTS, HEAVY_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
+import { costsScript, COST_PARTS, HEAVY_PARTS, FOREST_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
 import { BenchDriver, smallestStep } from '../../src/core/bench.js';
 import { Player } from '../../src/game/player.js';
 import { FollowCamera } from '../../src/game/camera.js';
@@ -54,6 +54,14 @@ const near = (a, b, e) => Math.abs(a - b) <= e;
       { casts: c, seg: s[3] });
   }
   check('the quick check has no parts block any more', places.every(p => checkScript(p).every(x => !x.cost)));
+  // the Jungle: under its roof, and the forest's layers weighed apart after the usual parts (16 parts a leg at most)
+  {
+    const s = costsScript('jungle'), all = [...COST_PARTS, ...FOREST_PARTS];
+    check('costsScript(jungle): its own spot under the roof, the forest\'s layers after the usual parts in both calm legs, 16 at most',
+      s.length === 4 && s[0].at.join() !== costsScript('test')[0].at.join() && s[0].costs.sweep && s[1].fly.hold.height === 300 &&
+      s.slice(0, 2).every(x => x.costs.parts.join() === all.join()) && all.length <= 16 && new Set(all).size === all.length &&
+      s[3].costs.parts.join() === HEAVY_PARTS.join(), s.map(x => x.costs && x.costs.parts));
+  }
 }
 
 // ---- the 300 m hold, flown by the pilot over gently rolling land (and in a breeze)

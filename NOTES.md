@@ -4661,3 +4661,72 @@ and its preview has been looked at.
   f the fraction between two frames (FRAME_CORR is logged by the bake; 0.36 in the test run).
 - **Test run's numbers (seed 42):** RMS slope 0.343 at frame 0, choppiness 1.10, foam cover 8-9 %, max_slope 1.10,
   max_height 0.71 m, the loop's last step 1.03 x a usual one, foam one loop on differs by 0.00 %.
+
+## The Jungle's frame: what it sends, and the first exact savings (2026-12-13, build 1131)
+The owner asked for 30 fps held in the hardest place, the Jungle, **with the same picture or a better one**. No phone
+report for the Jungle exists (the last by-part report is the prairie's, build 426), so this round starts with counts
+from the rig (device-independent) and with savings that leave the picture the same to the pixel; what the phone pays
+for each part comes from the owner's next Costs run, which now weighs the Jungle under its roof.
+- **Two tools.** `tools/tests/frame-census.js`: one frame's draws by pipeline (draw calls, instances, triangles,
+  vertices of unindexed draws, compute work groups) at five standpoints. `tools/tests/stills-exact.js`: stills that
+  repeat exactly (the game's Reset, clocks set, 6 simulation steps and 12 frames counted at each standpoint), to hold
+  two builds against each other pixel by pixel; the build's number in the corner is hidden. Two builds with the same
+  picture gave 0 differing pixels of 650,160 in all five views, so the rig repeats itself. A run takes 26 minutes
+  alone (5 minutes a view on the software GPU); three rig programs at once time out at the start.
+- **What a Jungle frame sent, build 1127, 1204 x 540** (triangles; then corners of unindexed draws):
+  start glade 2.33 M + 0.90 M; under the roof (canopy 0.9, window [1717, 2002]) 2.82 M; looking up there 3.30 M;
+  60 m up 2.05 M; 300 m up 1.74 M. By part at the start: far groves 134,188 cards = 1,207,692 triangles in 4 draws;
+  solid plants 741,321 (11,146 instances, 28 draws); flowers and grass squares 254,144; the land 98,816 (193 pieces);
+  tree shadows 52,586 quads in 103 draws; trees from afar 52,572 cards in 76 draws; particles 65,536 cards (262,144
+  corners) alive or not. Under the roof: solid plants 1,043,992; leaf cards (cutout) 231,260; far groves 1,267,191.
+  The prairie frame the phone last timed by part held 355 thousand triangles.
+- **Saved, each the same picture** (five views, old build against new: 0 pixels differ in four, 1 pixel by 1/255 in
+  the fifth):
+  1. *Far groves in squares of 768 m, not 3072* (`GROVE_CHUNK`): the eye's own square was always "in view", so a
+     fifth to a quarter of the cards sent stood behind or beside the eye. 134,188 -> 106,935 cards at the start
+     (1.21 M -> 0.96 M triangles), 140,799 -> 109,312 under the roof; 15 to 26 draws for 4 to 7.
+     **The 105 thousand left are all in the view's wedge**, out to the groves' reach: 0.95 M triangles of cards a few
+     pixels tall, the largest block of every Jungle frame. Fewer triangles for a card under some pixels tall would
+     change pixels (slightly), so it waits for the phone's 'far groves' row and the owner.
+  2. *Tree shadows and the trees from afar as four-corner strips*, not six corners: the same two triangles and
+     diagonal; 315 thousand corners each -> 210 thousand, of shaders that read 20 to 27 textures a corner.
+  3. *The clouds read once a corner where they were read twice*: the plants' vertex shader called `cloudsBetween`
+     and then `airBetween`, which calls it again with the same arguments (4 to 8 smooth reads each time):
+     `airBetweenWith` takes the value already read. The trees from afar called `airBetween` twice a corner (for
+     black and for white): `airBetweenPair` gives both from one set of reads. Same arithmetic, same order.
+  Not measured on the phone: whether its compiler already folded the double reads.
+- **The Costs run in the Jungle** (`?bench=costs&place=jungle`) stood in the start glade (the test spot's
+  coordinates), where no leaf card is in view. Now `COST_SPOTS.jungle`: under the roof at window [1717, 2002], yaw
+  1.8 (the stills' 'forest'), then 300 m up toward the glade, and three more rows in the two calm legs
+  (`FOREST_PARTS`): `leafCards` (the cutout draws; the land behind them is shaded instead, read it beside the land's
+  row), `farTrees` (the one-card trees), `treeShadows`. Draw skips only, no pipeline is made. 15 parts a leg (16 is
+  the most), 6.2 minutes (rehearsed with `tools/bench-dry.cjs costs "&benchplace=jungle"`, whose check now knows the
+  Jungle's rows). The other places' runs are as they were.
+- **Found by reading, not done yet** (a team of readers, each checked by a second; `tools/workflows/` has the way):
+  all claimed the same picture unless said.
+  - *The land under leaf litter*: under the closed forest the litter line replaces the ground's colour whole
+    (`mix(c, litter, 1.0)` where `L.z >= 0.04`), yet the grass-colour block before it runs its 20 to 44 hashes on
+    every forest-floor pixel (`painted.js`, the block from "tall grass" to the litter line). A gate on
+    `smoothstep(0.0, 0.04, L.z) < 1.0` round what only feeds the colour; `gustK`, `grown` and `canopy` are used
+    later and must stay. A change of the land shader's shape: the phone must A/B it (the build 426 lesson).
+  - *Leaf cards are shaded several times over*: a card's fragment has `discard` and writes depth, so it gets no
+    early depth test against other cards; by a reader's own raster 1.2 to 3.0 screens are shaded in full for 0.3 to
+    0.6 screens of visible foliage. A depth-only pass of the cards first, then colour at depth `equal` with no
+    discard, would shade each visible pixel once (two more pipelines, the cards' corners twice; a driver risk).
+  - *Solid plants nearer first*: the chunks are drawn in stored order, which at the Jungle's start bearing is back
+    to front. No discard there, so nearer-first lets the depth test drop what is hidden.
+  - *A plant wholly out of view runs its whole vertex shader*: 30 to 56 % of the solid plants' corners belong to
+    instances outside the view (chunks of 96 m that straddle its edge). A per-instance test before the texture reads
+    needs a safe bound on how far wind, gravity, a ring's shove and felling can move a corner; not while the hole
+    pulls (`F.hole.w`) or the plant is flattened (`tE.z`).
+  - *Sand and snow in a place with neither*: 8.63 ms a run on the phone at build 1076 (2.19 a frame, all of it on
+    one frame in four); in the Jungle every neighbour pair's slide is exactly nought. As a third form under the
+    load-time trial (`shader forms`), which keeps a form only if the phone runs it a tenth faster.
+  - *The clouds' picture is read for points no cloud can stand before* (under the roof with the base at 1100 m:
+    nearly every point drawn): one frame uniform with the least distance a cloud can be at, and `cloudsBetween`
+    returns nought under it. The bound must hold under a storm's dipped floor, a hole's, and after a jump.
+  - Small: three reads on far land whose results are overwritten (`tWind`, `tB`, the two `tX` taps); the land's
+    vertices read 28 texels of which 16 are distinct; the particles' 65,536 cards when none is alive (needs an
+    indirect draw, none is used yet).
+  - Changes the picture, so the owner's: trees handed to their one-card form at twice the size on screen (far
+    broadleaf meshes about 600 thousand triangles -> 130 thousand); ASTC packs.

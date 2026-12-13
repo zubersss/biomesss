@@ -100,6 +100,12 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 >   and the knobs, is in `NOTES.md` ("Clouds seen from above hide what stands under them").
 > - **New:** `tools/colab/bake_water_v2.ipynb`, cells 1-3 (waves + foam, the BMWT v2 header and pack writer); cells
 >   4-6 are placeholders. See `NOTES.md` ("Water v2 pack"). The header is 64 bytes with ELEVEN u32 after the magic.
+> - **The Jungle's speed, round 1 (build 1131, same branch):** the first savings that leave the picture the same to the
+>   pixel (far groves culled in 768 m squares, tree shadows and far-tree cards as 4-corner strips, the clouds read
+>   once a corner), two rig tools (`tools/tests/frame-census.js`, `tools/tests/stills-exact.js`), and the phone's Costs
+>   run now weighs the Jungle under its roof with the forest's layers apart (`?bench=costs&place=jungle`, 6.2 min).
+>   Counts, proofs and what is left to do are in `NOTES.md` ("The Jungle's frame"). Waiting for the owner's Jungle
+>   `BIOMES COSTS` report to choose the next savings.
 > - To take all of it into `colab-worlds`: merge `claude/compassionate-cray-xcyabb`.
 
 ### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)

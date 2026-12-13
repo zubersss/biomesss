@@ -1608,7 +1608,7 @@ fn smallReachOf(part : i32) -> f32 {
     return o;
   }`}
 
-  o.color = airBetween(col, world, view, distW);
+  o.color = airBetweenWith(col, world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
   //                     3:Ringed Palm, 4:Smooth Pale Kapok, 5:Mossy Rainforest Mahogany, 6:TreeFern/Banana
@@ -2055,7 +2055,7 @@ const TALL = array<f32, 14>(
   ${TREE_TALL.leanpalm.toFixed(1)}, ${TREE_TALL.junglepalm.toFixed(1)});
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> TOut {
   var o : TOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-  let sp = min(i32(vid / 6u), 13); let cr = vid % 6u;
+  let sp = min(i32(vid / 4u), 13); let cr = vid % 4u;
   let base = inst.xy; let size = inst.z; let own = inst.w;
   let sd = F.sunDir.xyz;
   let sunUp = smoothstep(0.04, 0.22, sd.y);
@@ -2114,7 +2114,7 @@ const TALL = array<f32, 14>(
   let midPos = vec3f(mid.x, g, mid.y);
   let dark = 0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
-  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
   let rel = away * mix(u0, u1, k.x) + side * mix(v0, v1, k.y);
   let xz = base + rel;
@@ -2305,7 +2305,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) inst : vec4f) -> FOut {
   var o : FOut; o.pos = vec4f(2.0, 2.0, 2.0, 1.0);
-  let sp = min(i32(vid / 6u), 13); let cr = vid % 6u;
+  let sp = min(i32(vid / 4u), 13); let cr = vid % 4u;
   let base = inst.xy; let size = inst.z; let own = inst.w;
   if (size <= 0.0) { return o; }
   let h = fieldBilinear(tH, base).r;
@@ -2348,7 +2348,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let R = normalize(vec3f(D.z + 1e-4, 0.0, -D.x));
     let U = cross(D, R);
     let rad = sph.w * sc;
-    var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+    var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
     let k = off[cr];
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
@@ -2361,7 +2361,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let litC = 1.0 - smoothstep(0.0, 1.4, Sh.x - C.y);
     let hot = hotSpot(D, sunDir);
     let through = pow(max(dot(-D, sunDir), 0.0), 3.0) * 0.55;
-    let hz0 = airBetween(vec3f(0.0), C, D, dist); let hz1 = airBetween(vec3f(1.0), C, D, dist) - hz0;
+    let hzP = airBetweenPair(C, D, dist); let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
     let hu = fract(own * 7.31) - 0.5;
     let tint = vec3f(1.0 + 0.18 * hu, 1.0 + 0.04 * hu, 1.0 - 0.20 * hu) * (0.86 + 0.28 * own);
     let coldSnow = select(0.0, (1.0 - smoothstep(-3.0, 1.2, S.y)) * alive, isConf);
@@ -2430,7 +2430,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let mpx = toCam * F.misc.w;
   let u0 = min(-Rw, min(f2.x, t2.x) - wt) - mpx; let u1 = max(Rw, max(f2.x, t2.x) + wt) + mpx;
   let v0 = min(-hd, min(f2.y, t2.y) - wt) - mpx; let v1 = max(hu, max(f2.y, t2.y) + wt) + mpx;
-  var off = array<vec2f, 6>(vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
+  var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
   let k = off[cr];
   let q = vec2f(mix(u0, u1, k.x), mix(v0, v1, k.y));
   o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
@@ -2442,7 +2442,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let litT = 1.0 - smoothstep(0.0, 1.4, Sh.x - (h + 0.5 * tH0));
   let through = pow(max(dot(-D, sunDir), 0.0), 3.0) * 0.7;
   let dist = distance(F.cam.xyz, C);
-  let hz0 = airBetween(vec3f(0.0), C, D, dist); let hz1 = airBetween(vec3f(1.0), C, D, dist) - hz0;
+  let hzP = airBetweenPair(C, D, dist); let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
   let skyT = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * 0.55;
   let hot = hotSpot(D, sunDir);
   let sh2 = sunDir.xz; let dh2 = normalize(D.xz + vec2f(1e-5, 0.0));
@@ -2587,7 +2587,13 @@ export const TREE_FAR = treeFarShader(FAR_PX.lo, FAR_PX.hi, false);
 // themselves have been let go, and only as long as the live canopy there stands (a burnt wood loses them).
 // Instance: world x, z; the height of the ground there (coarse; the card reaches below it); canopy 0..1 + 2 x (0 edge,
 // 1 ridge, 2 inside).
-const GROVE_CHUNK = 3072;
+// (The cards are bucketed in squares of GROVE_CHUNK m, and drawGroves hands over only the squares in reach and in view.
+// 3072 until build 1130, a square as wide as the window: 49 in the world, and the eye's own and its neighbours' are
+// always "in view", so the Jungle sent 127 to 141 thousand cards (1.2 million triangles) every frame, wherever the eye
+// looked (tools/tests/frame-census.js), a fifth to a quarter of them behind it or beside it. At 768 m a square is
+// small beside the view's width where the cards are many, far off: 105 to 109 thousand cards now, all in the view's
+// wedge. The squares are stored row by row, so a row's part in view is one draw: 28 rows at most, 15 to 26 draws.)
+const GROVE_CHUNK = 768;
 function buildGroves(coarse, least = 0.3) {
   const n = coarse.n, cell = coarse.size / n, data = coarse.data, f = new Float32Array(data.buffer, data.byteOffset, data.length);
   const can = k => (data[k * 4 + 2] >>> 24) / 255;
@@ -2934,10 +2940,13 @@ export class Plants {
     ]);
     this._cutRuns = new Int32Array(5 * 4096); this._nCutRuns = 0;
     // (the trees' shadows: laid over the land after it is drawn, darkening it; they write no depth)
+    // (a shadow, and a far tree's card below, is four corners drawn as a strip: the two triangles it was as six corners,
+    // with the same diagonal, so the picture is the same to the bit (tools/tests/stills-exact.js) and a third fewer
+    // corners run shaders that read 20 to 27 textures each: 105 thousand trees' worth in the Jungle, build 1131)
     const darken = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
     this.pShadow = await renderPipeline(device, 'tree shadows', [lFrame, this.layout], TREE_SHADOWS, {
       buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
-      targets: [{ format: hdrFormat, blend: darken }], depth: { ...depthState, depthWriteEnabled: false }, cullMode: 'none' });
+      targets: [{ format: hdrFormat, blend: darken }], depth: { ...depthState, depthWriteEnabled: false }, cullMode: 'none', topology: 'triangle-strip' });
     this._shadowRuns = new Int32Array(3 * 4096); this._nShadowRuns = 0;
     // (the trees from afar: dedicated 8-texture bind group for Colab 8x8 Octahedral 3D Impostors + procedural fallback)
     if (FAR_ON) {
@@ -2950,7 +2959,7 @@ export class Plants {
       const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true) : TREE_FAR;
       this.pFar = await renderPipeline(device, 'trees from afar', [lFrame, this.farLayout], fSrc, {
         buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
-        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' });
+        targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none', topology: 'triangle-strip' });
       this._farRuns = new Int32Array(3 * 4096); this._nFarRuns = 0;
     }
     this._loadCuts(pl);
@@ -3060,10 +3069,11 @@ export class Plants {
 
   // Pass 2 (AFTER terrain + shadows, BEFORE sky): draws alpha-cutout leaf cards, bushes, ferns, vines, and TREE_FAR
   // billboards with full hardware Early-Z rejection against hills, ridges, trunks, houses, and terrain!
-  drawCutout(pass, c) {
+  // (parts.leafCards, parts.farTrees === false: the Costs run leaves one of the two out to weigh it, benchscript.js)
+  drawCutout(pass, c, parts) {
     const sim = this.engine.sim;
     let draws = 0, tris = 0;
-    const nc = this._nCutRuns;
+    const nc = parts && parts.leafCards === false ? 0 : this._nCutRuns;
     if (this.pipeline && nc) {
       const cr = this._cutRuns;
       pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
@@ -3075,11 +3085,11 @@ export class Plants {
       }
     }
     let farTrees = 0;
-    const nf = this._nFarRuns;
+    const nf = parts && parts.farTrees === false ? 0 : this._nFarRuns;
     if (this.pFar && nf) {
       const fr = this._farRuns;
       pass.setPipeline(this.pFar); pass.setBindGroup(1, this.farGroups[sim.schedule * Sim.CYCLE + sim.phase]); pass.setVertexBuffer(0, this.inst);
-      for (let i = 0; i < nf; i++) { pass.draw(6, fr[i * 3 + 2], fr[i * 3] * 6, fr[i * 3 + 1]); farTrees += fr[i * 3 + 2]; }
+      for (let i = 0; i < nf; i++) { pass.draw(4, fr[i * 3 + 2], fr[i * 3] * 4, fr[i * 3 + 1]); farTrees += fr[i * 3 + 2]; }
       draws += nf; tris += farTrees * 2;
     }
     this.farTrees = farTrees;
@@ -3094,7 +3104,7 @@ export class Plants {
     pass.setPipeline(this.pShadow); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, this.inst);
     let trees = 0;
-    for (let i = 0; i < n; i++) { pass.draw(6, sr[i * 3 + 2], sr[i * 3] * 6, sr[i * 3 + 1]); trees += sr[i * 3 + 2]; }
+    for (let i = 0; i < n; i++) { pass.draw(4, sr[i * 3 + 2], sr[i * 3] * 4, sr[i * 3 + 1]); trees += sr[i * 3 + 2]; }
     c.draws += n; c.tris += trees * 2; this.shadowTrees = trees;
   }
 
