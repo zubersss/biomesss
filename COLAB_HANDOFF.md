@@ -109,6 +109,8 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 >   grass's colour under fallen leaves, sheen where there is no sand, cloud reads for shadows that are nought, the
 >   light on a leaf card's corner), and far-grove squares past where a card is under a pixel are not sent. All four
 >   places pixel for pixel as build 1131. The land shader's gates have a phone switch, `?litter=0` (without them).
+>   Build 1133 adds `?edge=1` (crowns at the picture's rim that a chunk test loses; off by default, it costs 6 %
+>   more tree triangles: `NOTES.md`) and `tools/tests/edge-crowns.js`; the default picture is build 1132's.
 >   The Costs report now ends each leg with a line *stage by stage* (each simulation stage a run, clouds, glow).
 >   **Waiting for the owner's Jungle `BIOMES COSTS` report** (`?bench=costs&place=jungle`): the levels the phone
 >   holds, the sand stage's cost a run and the `shader forms:` line choose what is built next; the order is in

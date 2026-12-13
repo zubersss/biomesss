@@ -4810,11 +4810,21 @@ All of it is work whose result the shader itself threw away; none changes what a
   - Dropped after the second look: smaller targets at the low sharpness steps (the phone's own figures say
     undrawn area is not paid for), ASTC packs (lossy), a rest gate for the sand stage (it would never hold on
     the Jungle's floor), ending the clouds' rays at the land (halos), sorting tree instances, finer chunks.
-  - **A defect found on the way, not mended yet**: the plants' chunk test has no margin sideways
-    (`seen(centre - half, .., 96)`), so a crown standing at the edge of a chunk that is itself just out of view,
-    or its long evening shadow, is missing at the picture's edge and comes in as the view turns. Found by
-    reading; to be confirmed with a still turned across a chunk's corner, then mended by widening the square by
-    the kind's crown (and the shadow's length).
+  - **A fault found on the way, measured, and mended only behind a switch (build 1133, `?edge=1`)**: the plants'
+    chunk test has no room sideways (`seen(centre - half, .., 96)`), so the crown of a tree in the corner of a
+    chunk that is itself just out of view is missing at the picture's edge and comes in whole as the view turns
+    on: a hole of sky in the forest's wall, then leaves. `tools/tests/edge-crowns.js` scans a whole turn with the
+    engine's own planes and test: in the Jungle's thickest forest 31 of the 3,101 trees within 200 m are left out
+    at some heading while a point of their crown is in the picture (30 broadleaves, one kapok; the worst reaches
+    7 % of the picture's width in), each for a few degrees; on the prairie's start, none. Stills of the five worst
+    headings, old against mended: **one shows at all**, 372 pixels of 650,160 at the right rim; in the other four
+    nearer crowns hide it. The mend (`Plants._rim`: a chunk of trees within 200 m that fails the square's test is
+    asked again with the box its crowns really fill, and one still out hands over its shadows alone) takes 30 of
+    the 31. Its price is why it is off: a chunk of that forest holds a hundred broadleaves, so the crowns' box is
+    the square and 11.6 m on every side, three or four more chunks are let in at a heading, 350 trees for the one
+    that shows: **6.4 % more triangles in the frame** (2,137,309 -> 2,275,032 at the heading that shows; a flat
+    margin costs the same). It becomes worth it when a tree out of view no longer costs its corners: the per-tree
+    pass above, or trees sorted within their chunk. The phone can weigh it meanwhile: a Costs run with `&edge=1`.
   - For the owner's eye, not same-picture: trees handed to their baked card at twice the size on screen (the
     card is baked from the leafy near tree, the far mesh is six blobs: it may look better, and frees most of the
     far meshes' triangles); near or far mesh chosen per tree, not per 96 m chunk; a little of what the litter

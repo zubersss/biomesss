@@ -1121,6 +1121,10 @@ export const TREE_MESHES = { BUILD, FAR, TREE_SPHERES, IMPOSTOR_SPECIES };
 const FAR_PX = { min: 1.4, lo: 7.5, hi: 11.5 };
 const FAR_PX_IMP = { min: 1.4, lo: 14.5, hi: 20.5 }; // Colab 8x8 Octahedral Impostors hand over cleanly at ~110-150 m!
 const FAR_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('treefar') === '0');
+// ?edge=1: chunks of trees near the eye are let in by the box their crowns fill, not by their square of ground alone
+// (Plants.draw, "room at the edges"). Off unless asked for: it mends a small fault and costs the forest 6 % more
+// triangles; see there.
+const EDGE_ON = typeof location !== 'undefined' && new URLSearchParams(location.search).get('edge') === '1';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';
 const HOT_WGSL = /* wgsl */`fn hotSpot(view : vec3f, sunDir : vec3f) -> f32 { let o = max(dot(view, sunDir), 0.0); let o2 = o * o; return 1.0 + (pow(o, 48.0) * 0.30 + o2 * o2 * o2 * 0.07) * ${HOT_K}; }`;
 
@@ -2634,6 +2638,7 @@ function coarseHeightAt(cw, x, z) {
   return a + (b - a) * u + (cc - a + (d - cc - b + a) * u) * v;
 }
 // The card: 4 feet (0-3) and three crowns of a left shoulder, a top and a right shoulder (4 + 3c ...). 9 triangles.
+const EDGE_NEAR = 200;
 const GROVE_INDEX = [];
 for (let c = 0; c < 3; c++) { const ls = 4 + 3 * c, p = ls + 1, rs = ls + 2; GROVE_INDEX.push(c, c + 1, rs, c, rs, ls, ls, rs, p); }
 
@@ -2910,9 +2915,14 @@ export class Plants {
       const pm = partitionMesh(m, isTree);
       const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: pm.idx.length, opaqueCount: pm.opaqueCount, cutoutFirst: idx.length + pm.opaqueCount, cutoutCount: pm.cutoutCount, trunkCount: pm.trunkCount, baseVertex: verts.length / 10, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };
       this.kinds.push(kind);
+      // (how far the mesh reaches sideways from its foot and how high, at size 1: the room draw() leaves at a chunk's edge)
+      kind.wide = 0; kind.high = 0;
+      const extent = v => { for (let i = 0; i < v.length; i += 10) { kind.wide = Math.max(kind.wide, Math.hypot(v[i], v[i + 2])); kind.high = Math.max(kind.high, v[i + 1]); } };
+      extent(m.v);
       for (const x of m.v) verts.push(x); for (const i of pm.idx) idx.push(i);
       if (FAR[k.name]) {
         const f = FAR[k.name].build();
+        extent(f.v);
         const pf = partitionMesh(f, isTree);
         kind.far = { firstIndex: idx.length, indexCount: pf.idx.length, opaqueCount: pf.opaqueCount, cutoutFirst: idx.length + pf.opaqueCount, cutoutCount: pf.cutoutCount, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
         for (const x of f.v) verts.push(x); for (const i of pf.idx) idx.push(i);
@@ -3000,12 +3010,43 @@ export class Plants {
     for (const k of this.kinds) {
       const ch = k.chunks, big = k.big = new Float32Array(ch.length / 4), small = k.small = new Float32Array(ch.length / 4);
       if (k.reach <= 1000) continue;
+      // (and, with ?edge=1, the box its trees' crowns fill on the ground, which stands out over the chunk's square
+      // wherever a tree grows near its edge: each tree's own reach sideways at its size, 15 % more for girth and
+      // lean, and 1 m. For draw()'s "room at the edges")
       for (let c = 0; c < big.length; c++) {
         let m = 0, l = 1e9; const a = ch[c * 4], e = a + ch[c * 4 + 1];
         for (let i = a; i < e; i++) { const z = data[i * 4 + 2]; m = Math.max(m, z); if (z > 0) l = Math.min(l, z); }
         big[c] = m; small[c] = l < 1e9 ? l : 0;
       }
+      if (!EDGE_ON) { k.ext = null; continue; }
+      const ext = k.ext = new Float32Array(ch.length), wide = (k.wide || 0) * 1.15;
+      for (let c = 0; c < big.length; c++) {
+        let x0 = 1e9, z0 = 1e9, x1 = -1e9, z1 = -1e9;
+        for (let i = ch[c * 4], e = i + ch[c * 4 + 1]; i < e; i++) {
+          const z = data[i * 4 + 2]; if (!(z > 0)) continue;
+          const r = wide * z + 1, x = data[i * 4], y = data[i * 4 + 1];
+          if (x - r < x0) x0 = x - r; if (x + r > x1) x1 = x + r; if (y - r < z0) z0 = y - r; if (y + r > z1) z1 = y + r;
+        }
+        ext[c * 4] = x0; ext[c * 4 + 1] = z0; ext[c * 4 + 2] = x1; ext[c * 4 + 3] = z1;
+      }
     }
+  }
+
+  // Whether the crowns of a chunk of trees reach into the view although its square of ground does not (draw(), "room
+  // at the edges"): their own box on the ground (k.ext, _chunkSizes), over the world's whole height, against the
+  // view's four side planes as the land's pieces are tested; (sx, sz) stretches it, for the shadows. Asked only for
+  // chunks near the eye that the square's test has left out, so it lets in the few that hold such a tree and no others.
+  _rim(k, c, sx = 0, sz = 0) {
+    const e = k.ext, lod = this.engine.lod, p = lod._planes; if (!e || !p) return false;
+    let x0 = e[c * 4], z0 = e[c * 4 + 1], x1 = e[c * 4 + 2], z1 = e[c * 4 + 3]; if (!(x1 >= x0)) return false;
+    if (sx < 0) x0 += sx; else x1 += sx;
+    if (sz < 0) z0 += sz; else z1 += sz;
+    const y0 = lod.yMin, y1 = lod.yMax;
+    for (let i = 0; i < 16; i += 4) {
+      const a = p[i], b = p[i + 1], q = p[i + 2];
+      if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + q * (q > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+    }
+    return true;
   }
 
   // Pass 1 (BEFORE terrain, ZERO alpha-discard -> preserves 100% Adreno 740 hardware LRZ Early-Z for terrain!):
@@ -3047,6 +3088,29 @@ export class Plants {
       }
       if (tree) note(k, first, count);
     };
+    // Room at the edges (?edge=1; off otherwise). A chunk is a square of ground, but what grows in it stands out over
+    // its edges: a broadleaf's crown 10 m from its foot, a kapok's 16, a shadow at evening several times a tree's
+    // height. Tested as the bare square, the crown of a tree in the corner of a chunk that is itself just out of
+    // view is missing from the picture's edge and comes in whole as the view turns on: a hole of sky in the forest's
+    // wall, then leaves. Measured in the Jungle's thickest forest (tools/tests/edge-crowns.js, build 1133): of 3,101
+    // trees within 200 m, 31 are left out at some heading of a whole turn while a point of their crown lies in the
+    // picture, each for a few degrees; of the five worst, one shows in the picture at all (372 pixels of 650,160 at
+    // its rim), the others are hidden by nearer crowns. With the switch, a chunk of trees near the eye (EDGE_NEAR m)
+    // that fails the square's test is asked again with the box its crowns really fill (_rim), and one still out
+    // hands over its shadows alone where they may fall into view (the box stretched away from the sun by the tallest
+    // tree's shadow, as TREE_SHADOWS lays it: the sun's cotangent, 2.6 at most). That mends 30 of the 31. But a
+    // chunk of that forest holds a hundred broadleaves, so its crowns' box is the square and 11.6 m on every side:
+    // three or four more chunks are let in at a heading, 350 trees for the one that shows, 6.4 % more triangles in
+    // the frame. Not worth it while every tree handed over costs its corners whether it shows or not; it is when
+    // trees are let go one by one before their corners are worked (a per-tree pass), or sorted within their chunk.
+    const sdx = u[36], sdy = u[37], sdz = u[38], shl = Math.hypot(sdx, sdz);
+    const cot = EDGE_ON && sdy > 0.04 && shl > 1e-3 ? Math.min(shl / Math.max(sdy, 0.05), 2.6) : 0;
+    const awx = cot ? -sdx / shl : 0, awz = cot ? -sdz / shl : 0;
+    const shadowOnly = (k, c, i) => {
+      if (!cot || k.shadow === undefined) return;
+      const L = k.high * 1.3 * k.big[c] * cot;
+      if (this._rim(k, c, awx * L, awz * L)) note(k, k.chunks[i], k.chunks[i + 1]);
+    };
     for (const k of this.kinds) {
       const tree = k.reach > 1000; if (tree && noTrees) continue;
       const ch = k.chunks, far = k.reach * (tree ? 1 : scale) + half * 1.42, big = k.big;
@@ -3054,15 +3118,16 @@ export class Plants {
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
         if (d2 + (tree ? 0 : above * above) > far * far) continue;
+        const rim = EDGE_ON && tree && big && d2 < EDGE_NEAR * EDGE_NEAR;
         if (tree && big && fr) {
           const gF = big[c] * letFar * k.tall + half * 1.42; if (d2 > gF * gF) continue;
-          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
+          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
           if (k.small[c] * 7 * k.tall / ((Math.sqrt(d2) + half * 1.42) * mpp) < farHi) noteFar(k, ch[i], ch[i + 1]);
           const g = big[c] * letGo * k.tall + half * 1.42;
           if (d2 > g * g) { note(k, ch[i], ch[i + 1]); continue; }
         } else {
           if (tree && big) { const g = big[c] * letGo * k.tall + half * 1.42; if (d2 > g * g) continue; }
-          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2)) continue;
+          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
         }
         const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
         if (count && m === run && ch[i] === first + count) count += ch[i + 1];
