@@ -1,0 +1,889 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Phone probe</title>
+<style>
+  html, body { margin: 0; background: #14171c; color: #e8e6e0; font: 16px/1.4 system-ui, sans-serif; }
+  #ui { padding: 14px 18px 40px; max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 20px; margin: 0 0 6px; }
+  h1 small { font-weight: 400; color: #9aa3ad; font-size: 13px; margin-left: 8px; }
+  p { margin: 6px 0 12px; color: #c9c6be; }
+  button { font: 600 18px system-ui, sans-serif; padding: 12px 26px; border-radius: 10px; border: 0;
+           background: #e9a23b; color: #1b1407; margin: 4px 8px 10px 0; }
+  button:disabled { background: #4b4f57; color: #8c9098; }
+  #status { font-size: 15px; color: #ffd28a; min-height: 22px; margin: 4px 0 8px; }
+  #out { width: 100%; box-sizing: border-box; height: 46vh; min-height: 150px; background: #0c0e11; color: #cfe3cf;
+         border: 1px solid #30353d; border-radius: 8px; font: 11px/1.35 ui-monospace, Menlo, monospace; padding: 8px; }
+  canvas.stage { position: fixed; left: 0; top: 0; width: 100vw; height: 100vh; display: none; z-index: 5; }
+  #over { position: fixed; left: 10px; top: 8px; z-index: 6; font: 600 14px system-ui; color: #fff;
+          text-shadow: 0 1px 3px #000; display: none; }
+</style>
+</head>
+<body>
+<div id="ui">
+  <h1>Phone probe <small id="ver"></small></h1>
+  <p id="lead">Hold the phone sideways (landscape) and tap Start. It takes about a minute.
+     Keep this page open and leave the screen alone while it runs. The picture will flicker: that is the test.</p>
+  <button id="go">Start</button>
+  <button id="copy" disabled>Copy results</button>
+  <div id="status"></div>
+  <textarea id="out" readonly spellcheck="false"></textarea>
+</div>
+<canvas id="cgl" class="stage"></canvas>
+<canvas id="cgpu" class="stage"></canvas>
+<div id="over"></div>
+
+<script type="module">
+const VERSION = 'probe 1';
+const QUICK = new URLSearchParams(location.search).has('quick');   // short runs, for testing off the phone
+const $ = id => document.getElementById(id);
+$('ver').textContent = VERSION;
+
+// ---------------------------------------------------------------- utilities
+const L = [];
+const log = (s = '') => { L.push(s); $('out').value = L.join('\n'); $('out').scrollTop = 1e9; };
+const status = s => { $('status').textContent = s; $('over').textContent = s; };
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const raf = () => new Promise(r => requestAnimationFrame(r));
+const now = () => performance.now();
+const med = a => { const b = [...a].sort((x, y) => x - y); return b[b.length >> 1]; };
+const f1 = x => x.toFixed(1), f2 = x => x.toFixed(2), f3 = x => x.toFixed(3);
+const withTimeout = (p, ms, label) => Promise.race([p,
+  new Promise((_, rej) => setTimeout(() => rej(new Error(label + ': no answer after ' + ms / 1000 + ' s')), ms))]);
+const errText = e => (e && (e.message || String(e)) || 'unknown').replace(/\s+/g, ' ').slice(0, 300);
+
+window.addEventListener('error', e => log('PAGE ERROR: ' + errText(e.error || e.message)));
+window.addEventListener('unhandledrejection', e => log('PAGE ERROR (promise): ' + errText(e.reason)));
+let hiddenDuringRun = false;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hiddenDuringRun = true; });
+
+// Time a workload. runBatch(K) runs K units and resolves when the GPU has finished them.
+async function bench(runBatch, { target = QUICK ? 15 : 100, maxK = 512, reps = QUICK ? 3 : 6 } = {}) {
+  await runBatch(2);                                   // warm up: first use compiles and allocates
+  let K = 2, t = 0;
+  for (;;) {
+    const t0 = now(); await runBatch(K); t = now() - t0;
+    if (t >= target || K >= maxK) break;
+    K = Math.min(maxK, Math.max(K * 2, Math.ceil(K * target / Math.max(t, 0.5))));
+  }
+  const per = [];
+  for (let i = 0; i < reps; i++) { const t0 = now(); await runBatch(K); per.push((now() - t0) / K); await sleep(0); }
+  return { ms: med(per), min: Math.min(...per), K };
+}
+
+// Run a frame loop on screen and return the intervals between drawn frames.
+// draw(i) may return a promise that resolves when the GPU has finished that frame.
+function frameLoop(draw, frames, every = 1) {
+  return new Promise(res => {
+    const ts = []; ts.gpu = []; let n = 0, i = 0;
+    const tick = t => {
+      if (n++ % every === 0) {
+        ts.push(t);
+        if (i < frames) { const t0 = now(); const p = draw(i); if (p && p.then) p.then(() => ts.gpu.push(now() - t0), () => {}); }
+        i++;
+      }
+      if (i <= frames) requestAnimationFrame(tick); else setTimeout(() => res(ts), 120);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+function intervalStats(ts, expect, skip = 8) {
+  const d = []; for (let i = skip + 1; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
+  const s = [...d].sort((a, b) => a - b);
+  const avg = d.reduce((a, b) => a + b, 0) / d.length;
+  const off = d.filter(x => Math.abs(x - expect) > expect * 0.2).length;
+  let g = '';
+  if (ts.gpu && ts.gpu.length > skip) { const q = ts.gpu.slice(skip).sort((a, b) => a - b);
+    g = `; GPU finished after p50 ${f1(q[q.length >> 1])} p95 ${f1(q[Math.floor(q.length * 0.95)])} ms`; }
+  return `avg ${f1(avg)} p50 ${f1(s[s.length >> 1])} p95 ${f1(s[Math.floor(s.length * 0.95)])} max ${f1(s[s.length - 1])} ms, ` +
+         `${off}/${d.length} off ${f1(expect)}${g}`;
+}
+
+function halfToFloat(h) {
+  const s = (h & 0x8000) ? -1 : 1, e = (h >> 10) & 31, m = h & 1023;
+  if (e === 0) return s * Math.pow(2, -14) * (m / 1024);
+  if (e === 31) return m ? NaN : s * Infinity;
+  return s * Math.pow(2, e - 15) * (1 + m / 1024);
+}
+
+function noiseBytes(n) {
+  const a = new Uint8Array(n * n * 4); let s = 12345;
+  for (let i = 0; i < a.length; i++) { s = (Math.imul(s, 1664525) + 1013904223) | 0; a[i] = (s >>> 24); }
+  return a;
+}
+
+// Sizes for the picture tests, at the page's own shape.
+let PW = 0, PH = 0;      // page size in real pixels
+function sizeFor(mp) {
+  if (mp <= 0) return [PW, PH];
+  const s = Math.sqrt(mp * 1e6 / (PW * PH));
+  return [Math.max(8, Math.round(PW * s)), Math.max(8, Math.round(PH * s))];
+}
+const MPs = QUICK ? [0.25, 0.5] : [0.5, 1, 2, 0];   // 0 = the whole page
+const mpName = (w, h) => f2(w * h / 1e6) + 'MP ' + w + 'x' + h;
+
+// ---------------------------------------------------------------- device
+async function deviceInfo() {
+  const dpr = devicePixelRatio;
+  PW = Math.round(innerWidth * dpr); PH = Math.round(innerHeight * dpr);
+  log('== DEVICE ==');
+  log('ua: ' + navigator.userAgent);
+  log(`screen: ${screen.width}x${screen.height} css x dpr ${dpr} = ${Math.round(screen.width * dpr)}x${Math.round(screen.height * dpr)} px`);
+  log(`page: ${innerWidth}x${innerHeight} css = ${PW}x${PH} px (${f2(PW * PH / 1e6)} MP), ` +
+      (innerWidth >= innerHeight ? 'landscape' : 'PORTRAIT - please run again sideways'));
+  log(`cores: ${navigator.hardwareConcurrency}, memory: ${navigator.deviceMemory ?? '?'} GB`);
+  const ts = []; for (let i = 0; i < (QUICK ? 20 : 70); i++) ts.push(await raf());
+  const d = []; for (let i = 6; i < ts.length; i++) d.push(ts[i] - ts[i - 1]);
+  const m = med(d);
+  log(`refresh: ${f1(1000 / m)} Hz (frame ${f2(m)} ms, longest ${f1(Math.max(...d))} ms)`);
+  const feat = {
+    wakeLock: 'wakeLock' in navigator,
+    fullscreen: !!document.documentElement.requestFullscreen,
+    orientationLock: !!(screen.orientation && screen.orientation.lock),
+    offscreenCanvas: typeof OffscreenCanvas !== 'undefined',
+    sharedArrayBuffer: typeof SharedArrayBuffer !== 'undefined',
+    crossOriginIsolated: !!self.crossOriginIsolated,
+    audioWorklet: typeof AudioWorkletNode !== 'undefined',
+    pressureObserver: typeof PressureObserver !== 'undefined',
+    vibrate: 'vibrate' in navigator,
+    jsHeap: !!(performance.memory),
+  };
+  log('page features: ' + Object.entries(feat).map(([k, v]) => k + '=' + (v ? 'yes' : 'no')).join(' '));
+}
+
+// ---------------------------------------------------------------- shared shader maths (the same in GLSL and WGSL)
+// a = (ground, water, vx, vy)   b = (sand, snow, wet, temp)   plus four neighbours of each: 10 reads, 2 writes.
+const SIM_BODY_GLSL = `
+  float h  = a.x + b.x + b.y + a.y;
+  float hL = aL.x + bL.x + bL.y + aL.y, hR = aR.x + bR.x + bR.y + aR.y;
+  float hD = aD.x + bD.x + bD.y + aD.y, hU = aU.x + bU.x + bU.y + aU.y;
+  vec2 g = vec2(hR - hL, hU - hD) * 0.5;
+  vec2 v = (a.zw - g * 0.25) * 0.99;
+  float dv = (aR.y * aR.z - aL.y * aL.z + aU.y * aU.w - aD.y * aD.w) * 0.5;
+  float w = max(a.y - dv * 0.2, 0.0);
+  float s = a.x + b.x, d = 0.0, e;
+  e = (aL.x + bL.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  e = (aR.x + bR.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  e = (aD.x + bD.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  e = (aU.x + bU.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  float sand = max(b.x + d * 0.1, 0.0);
+  float snow = b.y * 0.9999 + 0.00001;
+  float wet = mix(b.z, min(w * 4.0, 1.0), 0.05);
+  float temp = (bL.w + bR.w + bD.w + bU.w) * 0.125 + b.w * 0.5;
+  vec4 ra = vec4(a.x, w, v);
+  vec4 rb = vec4(sand, snow, wet, temp);
+`;
+const SIM_BODY_WGSL = `
+  let h  = a.x + b.x + b.y + a.y;
+  let hL = aL.x + bL.x + bL.y + aL.y; let hR = aR.x + bR.x + bR.y + aR.y;
+  let hD = aD.x + bD.x + bD.y + aD.y; let hU = aU.x + bU.x + bU.y + aU.y;
+  let g = vec2f(hR - hL, hU - hD) * 0.5;
+  let v = (a.zw - g * 0.25) * 0.99;
+  let dv = (aR.y * aR.z - aL.y * aL.z + aU.y * aU.w - aD.y * aD.w) * 0.5;
+  let w = max(a.y - dv * 0.2, 0.0);
+  let s = a.x + b.x; var d = 0.0; var e = 0.0;
+  e = (aL.x + bL.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  e = (aR.x + bR.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  e = (aD.x + bD.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  e = (aU.x + bU.x) - s; d += max(abs(e) - 0.01, 0.0) * sign(e);
+  let sand = max(b.x + d * 0.1, 0.0);
+  let snow = b.y * 0.9999 + 0.00001;
+  let wet = mix(b.z, min(w * 4.0, 1.0), 0.05);
+  let temp = (bL.w + bR.w + bD.w + bU.w) * 0.125 + b.w * 0.5;
+  let ra = vec4f(a.x, w, v);
+  let rb = vec4f(sand, snow, wet, temp);
+`;
+const N = 1024;   // grid size of the simulation test
+
+// ================================================================ WEBGL 2
+const GL_VS = `#version 300 es
+void main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+const GL_HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+`;
+const GL_SIM_READS = `
+  ivec2 p = ivec2(gl_FragCoord.xy); ivec2 m = textureSize(uA, 0) - 1;
+  ivec2 pL = clamp(p + ivec2(-1, 0), ivec2(0), m), pR = clamp(p + ivec2(1, 0), ivec2(0), m);
+  ivec2 pD = clamp(p + ivec2(0, -1), ivec2(0), m), pU = clamp(p + ivec2(0, 1), ivec2(0), m);
+  vec4 a = texelFetch(uA, p, 0), aL = texelFetch(uA, pL, 0), aR = texelFetch(uA, pR, 0), aD = texelFetch(uA, pD, 0), aU = texelFetch(uA, pU, 0);
+  vec4 b = texelFetch(uB, p, 0), bL = texelFetch(uB, pL, 0), bR = texelFetch(uB, pR, 0), bD = texelFetch(uB, pD, 0), bU = texelFetch(uB, pU, 0);
+`;
+const GL_SIM2 = GL_HEAD + `uniform sampler2D uA; uniform sampler2D uB;
+layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
+void main(){ ${GL_SIM_READS} ${SIM_BODY_GLSL} oA = ra; oB = rb; }`;
+const GL_SIM1 = GL_HEAD + `uniform sampler2D uA; uniform sampler2D uB;
+layout(location = 0) out vec4 oA;
+void main(){ ${GL_SIM_READS} ${SIM_BODY_GLSL} oA = ra + rb * 0.0001; }`;
+const GL_INIT = GL_HEAD + `layout(location = 0) out vec4 oA; layout(location = 1) out vec4 oB;
+float hash(vec2 q){ return fract(sin(dot(q, vec2(12.9898, 78.233))) * 43758.5453); }
+void main(){ vec2 q = gl_FragCoord.xy;
+  oA = vec4(0.5 + 0.5 * sin(q.x * 0.02) * cos(q.y * 0.017), 0.1, 0.0, 0.0);
+  oB = vec4(0.2 + 0.1 * hash(q), 0.0, 0.0, hash(q + 7.0)); }`;
+const GL_PEEK = GL_HEAD + `uniform sampler2D uA; uniform sampler2D uB; out vec4 o;
+void main(){ vec4 a = texelFetch(uA, textureSize(uA, 0) / 2, 0); vec4 b = texelFetch(uB, textureSize(uB, 0) / 2, 0);
+  o = vec4(a.x, a.y * 4.0, b.x, b.w); }`;
+// "heavy": eight filtered reads plus lighting-like maths. "light": one read.
+const GL_FILL = heavy => GL_HEAD + `uniform sampler2D uN; uniform sampler2D uPrev; uniform vec4 uU; out vec4 o;
+void main(){ vec2 uv = gl_FragCoord.xy * uU.xy;
+  vec3 prev = texture(uPrev, uv).rgb;
+  vec2 t = gl_FragCoord.xy / 512.0;
+  ${heavy ? `
+  vec3 acc = vec3(0.0); float sc = 1.0;
+  for (int i = 0; i < 6; i++) { acc += texture(uN, t * sc + vec2(float(i) * 0.37, uU.z)).rgb * sc; sc *= 0.7; }
+  float hx = texture(uN, t * 0.31 + vec2(0.004, 0.0)).a - acc.r * 0.3;
+  float hy = texture(uN, t * 0.31 + vec2(0.0, 0.004)).a - acc.g * 0.3;
+  vec3 n = normalize(vec3(hx, hy, 0.6));
+  float l = max(dot(n, normalize(vec3(0.4, 0.5, 0.7))), 0.0);
+  float sp = pow(max(dot(reflect(vec3(0.0, 0.0, -1.0), n), normalize(vec3(0.3, 0.3, 0.9))), 0.0), 24.0);
+  vec3 c = acc * 0.3 * (0.3 + l) + sp * 0.4;
+  c = mix(c, vec3(0.6, 0.7, 0.9), 1.0 - exp(-uv.y * 1.5));
+  c = c / (1.0 + c);` : `
+  vec3 c = texture(uN, t * 0.5 + uU.z).rgb;`}
+  o = vec4(c + prev * 0.02, uU.w); }`;
+const GL_BLIT = GL_HEAD + `uniform sampler2D uT; uniform vec4 uU; out vec4 o;
+void main(){ o = vec4(texture(uT, gl_FragCoord.xy * uU.xy).rgb, 1.0); }`;
+
+function glProgram(gl, fsSrc, name) {
+  const mk = (type, src) => {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(name + ' shader: ' + gl.getShaderInfoLog(s));
+    return s;
+  };
+  const p = gl.createProgram();
+  gl.attachShader(p, mk(gl.VERTEX_SHADER, GL_VS)); gl.attachShader(p, mk(gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(name + ' link: ' + gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const info = gl.getActiveUniform(p, i); u[info.name] = gl.getUniformLocation(p, info.name); }
+  return { p, u };
+}
+function glTex(gl, internal, w, h, filter, wrap) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, internal, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter || gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter || gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap || gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap || gl.CLAMP_TO_EDGE);
+  return t;
+}
+function glFbo(gl, texs) {
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  texs.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(texs.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+  const st = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+  return { f, ok: st === gl.FRAMEBUFFER_COMPLETE, st, n: texs.length };
+}
+function glRenderable(gl, internal, count = 1) {
+  try {
+    const ts = []; for (let i = 0; i < count; i++) ts.push(glTex(gl, internal, 4, 4));
+    const fb = glFbo(gl, ts);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.deleteFramebuffer(fb.f); ts.forEach(t => gl.deleteTexture(t));
+    while (gl.getError()) {}
+    return fb.ok;
+  } catch (e) { return false; }
+}
+
+async function runGL() {
+  log(''); log('== WEBGL 2 ==');
+  const cv = $('cgl'); cv.width = PW; cv.height = PH;
+  let lost = false, closing = false;
+  cv.addEventListener('webglcontextlost', e => { lost = true; e.preventDefault(); if (!closing) log('WEBGL: the context was LOST during the test'); });
+  const gl = cv.getContext('webgl2', { alpha: false, antialias: false, depth: false, stencil: false,
+                                       powerPreference: 'high-performance', preserveDrawingBuffer: false });
+  if (!gl) { log('webgl2: NOT AVAILABLE'); return; }
+  const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+  log('renderer: ' + (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)));
+  log('vendor: ' + (dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : gl.getParameter(gl.VENDOR)));
+  log('version: ' + gl.getParameter(gl.VERSION) + ' / ' + gl.getParameter(gl.SHADING_LANGUAGE_VERSION));
+  const P = n => gl.getParameter(gl[n]);
+  log('limits: ' + [
+    ['maxTex', 'MAX_TEXTURE_SIZE'], ['max3D', 'MAX_3D_TEXTURE_SIZE'], ['maxLayers', 'MAX_ARRAY_TEXTURE_LAYERS'],
+    ['maxRbuf', 'MAX_RENDERBUFFER_SIZE'], ['fragTexUnits', 'MAX_TEXTURE_IMAGE_UNITS'],
+    ['vertTexUnits', 'MAX_VERTEX_TEXTURE_IMAGE_UNITS'], ['combinedTexUnits', 'MAX_COMBINED_TEXTURE_IMAGE_UNITS'],
+    ['drawBuffers', 'MAX_DRAW_BUFFERS'], ['colorAttach', 'MAX_COLOR_ATTACHMENTS'], ['samples', 'MAX_SAMPLES'],
+    ['fragUniformVec', 'MAX_FRAGMENT_UNIFORM_VECTORS'], ['vertUniformVec', 'MAX_VERTEX_UNIFORM_VECTORS'],
+    ['varyingVec', 'MAX_VARYING_VECTORS'], ['uboBindings', 'MAX_UNIFORM_BUFFER_BINDINGS'], ['uboSize', 'MAX_UNIFORM_BLOCK_SIZE'],
+    ['vertAttribs', 'MAX_VERTEX_ATTRIBS'], ['tfAttribs', 'MAX_TRANSFORM_FEEDBACK_SEPARATE_ATTRIBS'],
+    ['maxElemIndex', 'MAX_ELEMENT_INDEX'],
+  ].map(([k, n]) => k + '=' + P(n)).join(' ') + ' viewport=' + Array.from(P('MAX_VIEWPORT_DIMS')).join('x'));
+  const pf = (st, pr) => { const f = gl.getShaderPrecisionFormat(gl[st], gl[pr]); return f ? `2^${f.rangeMax}/${f.precision}bit` : '?'; };
+  log(`precision (frag): highp float ${pf('FRAGMENT_SHADER', 'HIGH_FLOAT')}, mediump float ${pf('FRAGMENT_SHADER', 'MEDIUM_FLOAT')}, ` +
+      `highp int ${pf('FRAGMENT_SHADER', 'HIGH_INT')}; (vert) highp float ${pf('VERTEX_SHADER', 'HIGH_FLOAT')}`);
+  const exts = gl.getSupportedExtensions() || [];
+  log('extensions (' + exts.length + '): ' + exts.join(' '));
+  const cbf = gl.getExtension('EXT_color_buffer_float'), cbhf = gl.getExtension('EXT_color_buffer_half_float');
+  const tfl = gl.getExtension('OES_texture_float_linear'); gl.getExtension('EXT_float_blend');
+  const fmts = ['RGBA8', 'RGB10_A2', 'R11F_G11F_B10F', 'R16F', 'RG16F', 'RGBA16F', 'R32F', 'RG32F', 'RGBA32F'];
+  log('render targets: ' + fmts.map(f => f + '=' + (glRenderable(gl, gl[f]) ? 'yes' : 'NO')).join(' ') +
+      ' | 4xRGBA16F together=' + (glRenderable(gl, gl.RGBA16F, 4) ? 'yes' : 'NO') +
+      ' 4xRGBA32F together=' + (glRenderable(gl, gl.RGBA32F, 4) ? 'yes' : 'NO'));
+
+  const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+  gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND);
+  const peekTex = glTex(gl, gl.RGBA8, 1, 1), peekFbo = glFbo(gl, [peekTex]);
+  const px = new Uint8Array(4);
+
+  // Does filtering of float textures really blend? Draw the midpoint of a 2x1 texture holding 0 and 1.
+  try {
+    const prog = glProgram(gl, GL_HEAD + `uniform sampler2D uT; out vec4 o; void main(){ o = vec4(texture(uT, vec2(0.5, 0.5)).r); }`, 'filter');
+    const test = (internal, type, data) => {
+      const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+      gl.texImage2D(gl.TEXTURE_2D, 0, internal, 2, 1, 0, gl.RGBA, type, data);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, peekFbo.f); gl.viewport(0, 0, 1, 1);
+      gl.useProgram(prog.p); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(prog.u.uT, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      gl.deleteTexture(t);
+      return px[0] > 100 && px[0] < 155 ? 'yes' : 'NO(' + px[0] + ')';
+    };
+    const h16 = new Uint16Array([0, 0, 0, 0, 0x3c00, 0x3c00, 0x3c00, 0x3c00]);
+    const f32 = new Float32Array([0, 0, 0, 0, 1, 1, 1, 1]);
+    log(`float filtering: half(RGBA16F)=${test(gl.RGBA16F, gl.HALF_FLOAT, h16)} full(RGBA32F)=${test(gl.RGBA32F, gl.FLOAT, f32)} ` +
+        `(OES_texture_float_linear ${tfl ? 'present' : 'absent'}; color_buffer_float ${cbf ? 'present' : 'absent'}, half ${cbhf ? 'present' : 'absent'})`);
+    while (gl.getError()) {}
+  } catch (e) { log('float filtering test FAILED: ' + errText(e)); }
+
+  // ---- stress test 1: grid simulation, ping-pong between two sets of textures
+  status('WebGL 2: grid simulation');
+  log('-- grid sim ' + N + 'x' + N + ', 10 reads + 2 writes per cell, ms per step --');
+  const simCase = async (label, internal, targets, invalidate) => {
+    try {
+      const t0c = now();
+      const prog = glProgram(gl, targets === 2 ? GL_SIM2 : GL_SIM1, 'sim'), init = glProgram(gl, GL_INIT, 'init'), peek = glProgram(gl, GL_PEEK, 'peek');
+      const S = [0, 1].map(() => { const A = glTex(gl, internal, N, N), B = glTex(gl, internal, N, N);
+        return { A, B, fb: glFbo(gl, targets === 2 ? [A, B] : [A]), fbInit: glFbo(gl, [A, B]) }; });
+      if (!S[0].fb.ok) throw new Error('target not usable');
+      gl.viewport(0, 0, N, N);
+      for (const s of S) { gl.bindFramebuffer(gl.FRAMEBUFFER, s.fbInit.f); gl.useProgram(init.p); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+      const att = targets === 2 ? [gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1] : [gl.COLOR_ATTACHMENT0];
+      let cur = 0;
+      const batch = async K => {
+        gl.useProgram(prog.p); gl.uniform1i(prog.u.uA, 0); gl.uniform1i(prog.u.uB, 1); gl.viewport(0, 0, N, N);
+        for (let i = 0; i < K; i++) {
+          const src = S[cur], dst = S[1 - cur];
+          gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb.f);
+          if (invalidate) gl.invalidateFramebuffer(gl.FRAMEBUFFER, att);
+          gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.A);
+          gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src.B);
+          gl.drawArrays(gl.TRIANGLES, 0, 3);
+          cur = 1 - cur;
+        }
+        // wait for the GPU: read one pixel that depends on the last step
+        gl.bindFramebuffer(gl.FRAMEBUFFER, peekFbo.f); gl.viewport(0, 0, 1, 1); gl.useProgram(peek.p);
+        gl.uniform1i(peek.u.uA, 0); gl.uniform1i(peek.u.uB, 1);
+        gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S[cur].A);
+        gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, S[cur].B);
+        gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      };
+      await batch(1); const tc = now() - t0c;
+      const r = await bench(batch);
+      const err = gl.getError();
+      log(`gl sim ${label}: ${f2(r.ms)} (best ${f2(r.min)}, ${r.K}/batch, first use ${f1(tc)} ms, check ${Array.from(px).join(',')}${err ? ', GL ERROR 0x' + err.toString(16) : ''})`);
+      for (const s of S) { gl.deleteFramebuffer(s.fb.f); gl.deleteFramebuffer(s.fbInit.f); gl.deleteTexture(s.A); gl.deleteTexture(s.B); }
+      return r.ms;
+    } catch (e) { log(`gl sim ${label}: FAILED ${errText(e)}`); while (gl.getError()) {} return null; }
+  };
+  await simCase('2 targets RGBA16F', gl.RGBA16F, 2, true);
+  await simCase('2 targets RGBA16F, no invalidate', gl.RGBA16F, 2, false);
+  await simCase('1 target RGBA16F', gl.RGBA16F, 1, true);
+  await simCase('2 targets RGBA32F', gl.RGBA32F, 2, true);
+  {
+    const t0 = now(); const K = 20;
+    for (let i = 0; i < K; i++) { gl.bindFramebuffer(gl.FRAMEBUFFER, peekFbo.f); gl.viewport(0, 0, 1, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); }
+    log(`gl wait overhead (one tiny read-back): ${f2((now() - t0) / K)} ms`);
+  }
+  if (lost) return;
+
+  // ---- stress test 2: fill rate. Each pass clears and fills a target, reading the previous one.
+  status('WebGL 2: fill rate');
+  log('-- fill rate, off screen: ms per pass (ms per megapixel) --');
+  const noise = glTex(gl, gl.RGBA8, 512, 512, gl.LINEAR, gl.REPEAT);
+  gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 512, 512, gl.RGBA, gl.UNSIGNED_BYTE, noiseBytes(512));
+  const progs = { heavy: glProgram(gl, GL_FILL(true), 'fill-heavy'), light: glProgram(gl, GL_FILL(false), 'fill-light'), blit: glProgram(gl, GL_BLIT, 'blit') };
+  const fillSetup = (w, h, internal) => {
+    const T = [0, 1].map(() => { const t = glTex(gl, internal, w, h, gl.LINEAR); return { t, fb: glFbo(gl, [t]) }; });
+    if (!T[0].fb.ok) throw new Error('target not usable');
+    let cur = 0;
+    const pass = (prog, layers) => {
+      const dst = T[1 - cur], src = T[cur];
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fb.f); gl.viewport(0, 0, w, h);
+      gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+      gl.useProgram(prog.p); gl.uniform1i(prog.u.uN, 0); gl.uniform1i(prog.u.uPrev, 1);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, noise);
+      gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, src.t);
+      if (layers > 1) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); }
+      gl.uniform4f(prog.u.uU, 1 / w, 1 / h, cur * 0.13, layers > 1 ? 0.5 : 1.0);
+      for (let l = 0; l < layers; l++) gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.disable(gl.BLEND);
+      cur = 1 - cur;
+    };
+    const wait = () => {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, peekFbo.f); gl.viewport(0, 0, 1, 1); gl.useProgram(progs.blit.p);
+      gl.uniform1i(progs.blit.u.uT, 0); gl.uniform4f(progs.blit.u.uU, 0.5, 0.5, 0, 0);
+      gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, T[cur].t);
+      gl.drawArrays(gl.TRIANGLES, 0, 3); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    };
+    const free = () => T.forEach(x => { gl.deleteFramebuffer(x.fb.f); gl.deleteTexture(x.t); });
+    return { pass, wait, free, tex: () => T[cur].t };
+  };
+  const glFill = {};
+  const fillCase = async (label, mp, internal, which, layers) => {
+    const [w, h] = sizeFor(mp);
+    try {
+      const F = fillSetup(w, h, internal);
+      const r = await bench(async K => { for (let i = 0; i < K; i++) F.pass(progs[which], layers); F.wait(); }, { maxK: 128 });
+      const err = gl.getError();
+      log(`gl fill ${label} ${mpName(w, h)}: ${f2(r.ms)} (${f2(r.ms / (w * h / 1e6))}/MP${layers > 1 ? ', ' + f2(r.ms / (w * h / 1e6) / layers) + '/MP/layer' : ''})${err ? ' GL ERROR 0x' + err.toString(16) : ''}`);
+      F.free(); glFill[label + mp] = r.ms; return r.ms;
+    } catch (e) { log(`gl fill ${label} ${mpName(w, h)}: FAILED ${errText(e)}`); while (gl.getError()) {} return null; }
+  };
+  for (const mp of MPs) await fillCase('heavy RGBA8', mp, gl.RGBA8, 'heavy', 1);
+  const midMP = QUICK ? 0.5 : 2;
+  await fillCase('light RGBA8', midMP, gl.RGBA8, 'light', 1);
+  await fillCase('light x4 blended layers RGBA8', midMP, gl.RGBA8, 'light', 4);
+  await fillCase('heavy RGBA16F', midMP, gl.RGBA16F, 'heavy', 1);
+  await fillCase('heavy R11F_G11F_B10F', midMP, gl.R11F_G11F_B10F, 'heavy', 1);
+  if (lost) return;
+
+  // ---- on screen: an off-screen picture, then stretched to the page, every refresh
+  status('WebGL 2: on screen'); log('-- on screen: time between frames --');
+  cv.style.display = 'block'; $('over').style.display = 'block';
+  const frames = QUICK ? 24 : 90;
+  // Resolves when the GPU has finished everything sent so far (a fence, polled between tasks).
+  const fences = []; let polling = false; const ch = new MessageChannel();
+  ch.port1.onmessage = () => {
+    for (let i = fences.length - 1; i >= 0; i--) {
+      const f = fences[i]; const st = gl.clientWaitSync(f.sync, 0, 0);
+      if (st === gl.ALREADY_SIGNALED || st === gl.CONDITION_SATISFIED) { gl.deleteSync(f.sync); fences.splice(i, 1); f.res(); }
+      else if (st === gl.WAIT_FAILED || now() - f.t0 > 3000) { gl.deleteSync(f.sync); fences.splice(i, 1); f.rej(new Error('fence')); }
+    }
+    if (fences.length) setTimeout(() => ch.port2.postMessage(0), 0); else polling = false;
+  };
+  const gpuFinished = () => new Promise((res, rej) => {
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush();
+    fences.push({ sync, res, rej, t0: now() });
+    if (!polling) { polling = true; ch.port2.postMessage(0); }
+  });
+  const present = F => {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, PW, PH); gl.useProgram(progs.blit.p);
+    gl.uniform1i(progs.blit.u.uT, 0); gl.uniform4f(progs.blit.u.uU, 1 / PW, 1 / PH, 0, 0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, F.tex());
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return gpuFinished();
+  };
+  try {
+    for (const mp of MPs) {
+      const [w, h] = sizeFor(mp); const F = fillSetup(w, h, gl.RGBA8);
+      const ts = await frameLoop(() => { F.pass(progs.heavy, 1); return present(F); }, frames, 1);
+      log(`gl screen heavy ${mpName(w, h)} every refresh: ${intervalStats(ts, REFRESH)}`);
+      F.free();
+    }
+    // paced to every second refresh, with a load meant to take roughly 20 ms of GPU time
+    const [w, h] = sizeFor(midMP); const F = fillSetup(w, h, gl.RGBA8);
+    const one = glFill['heavy RGBA8' + midMP] || 5;
+    const passes = Math.max(1, Math.min(12, Math.round(20 / one)));
+    const ts = await frameLoop(() => { for (let i = 0; i < passes; i++) F.pass(progs.heavy, 1); return present(F); }, QUICK ? 16 : 75, 2);
+    log(`gl screen paced every 2nd refresh, ${passes} heavy passes ${mpName(w, h)} (about ${f1(passes * one)} ms GPU): ${intervalStats(ts, REFRESH * 2)}`);
+    F.free();
+  } catch (e) { log('gl on screen: FAILED ' + errText(e)); }
+  cv.style.display = 'none'; $('over').style.display = 'none';
+  closing = true; const lose = gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext();
+}
+
+// ================================================================ WEBGPU
+const WG_VS = `@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)); return vec4f(p * 2.0 - 1.0, 0.0, 1.0); }
+`;
+const WG_READS = (load) => `
+  let m = vec2i(textureDimensions(tA)) - 1;
+  let pL = clamp(p + vec2i(-1, 0), vec2i(0), m); let pR = clamp(p + vec2i(1, 0), vec2i(0), m);
+  let pD = clamp(p + vec2i(0, -1), vec2i(0), m); let pU = clamp(p + vec2i(0, 1), vec2i(0), m);
+  let a = ${load('tA', 'p')}; let aL = ${load('tA', 'pL')}; let aR = ${load('tA', 'pR')}; let aD = ${load('tA', 'pD')}; let aU = ${load('tA', 'pU')};
+  let b = ${load('tB', 'p')}; let bL = ${load('tB', 'pL')}; let bR = ${load('tB', 'pR')}; let bD = ${load('tB', 'pD')}; let bU = ${load('tB', 'pU')};
+`;
+const texLoad = (t, p) => `textureLoad(${t}, ${p}, 0)`;
+const WG_SIM_COMPUTE = fmt => `
+@group(0) @binding(0) var tA : texture_2d<f32>;
+@group(0) @binding(1) var tB : texture_2d<f32>;
+@group(0) @binding(2) var oA : texture_storage_2d<${fmt}, write>;
+@group(0) @binding(3) var oB : texture_storage_2d<${fmt}, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let p = vec2i(gid.xy);
+  ${WG_READS(texLoad)} ${SIM_BODY_WGSL}
+  textureStore(oA, p, ra); textureStore(oB, p, rb);
+}`;
+const WG_INIT_COMPUTE = fmt => `
+@group(0) @binding(0) var oA : texture_storage_2d<${fmt}, write>;
+@group(0) @binding(1) var oB : texture_storage_2d<${fmt}, write>;
+fn hash(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(12.9898, 78.233))) * 43758.5453); }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let q = vec2f(gid.xy) + 0.5;
+  textureStore(oA, vec2i(gid.xy), vec4f(0.5 + 0.5 * sin(q.x * 0.02) * cos(q.y * 0.017), 0.1, 0.0, 0.0));
+  textureStore(oB, vec2i(gid.xy), vec4f(0.2 + 0.1 * hash(q), 0.0, 0.0, hash(q + 7.0)));
+}`;
+const WG_SIM_RENDER = WG_VS + `
+@group(0) @binding(0) var tA : texture_2d<f32>;
+@group(0) @binding(1) var tB : texture_2d<f32>;
+struct Out { @location(0) a : vec4f, @location(1) b : vec4f }
+@fragment fn fs(@builtin(position) fc : vec4f) -> Out {
+  let p = vec2i(fc.xy);
+  ${WG_READS(texLoad)} ${SIM_BODY_WGSL}
+  return Out(ra, rb);
+}`;
+const WG_SIM_BUFFER = `
+struct Cell { a : vec4f, b : vec4f }
+@group(0) @binding(0) var<storage, read> src : array<Cell>;
+@group(0) @binding(1) var<storage, read_write> dst : array<Cell>;
+const NN = ${N};
+fn at(p : vec2i) -> i32 { return p.y * NN + p.x; }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let p = vec2i(gid.xy); let m = vec2i(NN - 1);
+  let pL = clamp(p + vec2i(-1, 0), vec2i(0), m); let pR = clamp(p + vec2i(1, 0), vec2i(0), m);
+  let pD = clamp(p + vec2i(0, -1), vec2i(0), m); let pU = clamp(p + vec2i(0, 1), vec2i(0), m);
+  let c = src[at(p)]; let cL = src[at(pL)]; let cR = src[at(pR)]; let cD = src[at(pD)]; let cU = src[at(pU)];
+  let a = c.a; let aL = cL.a; let aR = cR.a; let aD = cD.a; let aU = cU.a;
+  let b = c.b; let bL = cL.b; let bR = cR.b; let bD = cD.b; let bU = cU.b;
+  ${SIM_BODY_WGSL}
+  dst[at(p)] = Cell(ra, rb);
+}`;
+const WG_INIT_BUFFER = `
+struct Cell { a : vec4f, b : vec4f }
+@group(0) @binding(0) var<storage, read_write> dst : array<Cell>;
+const NN = ${N};
+fn hash(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(12.9898, 78.233))) * 43758.5453); }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let q = vec2f(gid.xy) + 0.5;
+  dst[i32(gid.y) * NN + i32(gid.x)] = Cell(vec4f(0.5 + 0.5 * sin(q.x * 0.02) * cos(q.y * 0.017), 0.1, 0.0, 0.0),
+                                           vec4f(0.2 + 0.1 * hash(q), 0.0, 0.0, hash(q + 7.0)));
+}`;
+const WG_FILL = heavy => WG_VS + `
+@group(0) @binding(0) var tN : texture_2d<f32>;
+@group(0) @binding(1) var sN : sampler;
+@group(0) @binding(2) var<uniform> U : vec4f;
+@group(0) @binding(3) var tPrev : texture_2d<f32>;
+@group(0) @binding(4) var sC : sampler;
+@fragment fn fs(@builtin(position) fc : vec4f) -> @location(0) vec4f {
+  let uv = fc.xy * U.xy;
+  let prev = textureSampleLevel(tPrev, sC, uv, 0.0).rgb;
+  let t = fc.xy / 512.0;
+  ${heavy ? `
+  var acc = vec3f(0.0); var sc = 1.0;
+  for (var i = 0; i < 6; i++) { acc += textureSampleLevel(tN, sN, t * sc + vec2f(f32(i) * 0.37, U.z), 0.0).rgb * sc; sc *= 0.7; }
+  let hx = textureSampleLevel(tN, sN, t * 0.31 + vec2f(0.004, 0.0), 0.0).a - acc.r * 0.3;
+  let hy = textureSampleLevel(tN, sN, t * 0.31 + vec2f(0.0, 0.004), 0.0).a - acc.g * 0.3;
+  let n = normalize(vec3f(hx, hy, 0.6));
+  let l = max(dot(n, normalize(vec3f(0.4, 0.5, 0.7))), 0.0);
+  let sp = pow(max(dot(reflect(vec3f(0.0, 0.0, -1.0), n), normalize(vec3f(0.3, 0.3, 0.9))), 0.0), 24.0);
+  var c = acc * 0.3 * (0.3 + l) + sp * 0.4;
+  c = mix(c, vec3f(0.6, 0.7, 0.9), 1.0 - exp(-uv.y * 1.5));
+  c = c / (1.0 + c);` : `
+  let c = textureSampleLevel(tN, sN, t * 0.5 + U.z, 0.0).rgb;`}
+  return vec4f(c + prev * 0.02, U.w);
+}`;
+const WG_BLIT = WG_VS + `
+@group(0) @binding(0) var tT : texture_2d<f32>;
+@group(0) @binding(1) var sT : sampler;
+@group(0) @binding(2) var<uniform> U : vec4f;
+@fragment fn fs(@builtin(position) fc : vec4f) -> @location(0) vec4f {
+  return vec4f(textureSampleLevel(tT, sT, fc.xy * U.xy, 0.0).rgb, 1.0);
+}`;
+
+let REFRESH = 16.67;
+
+async function runGPU() {
+  log(''); log('== WEBGPU ==');
+  if (!navigator.gpu) { log('webgpu: NOT OFFERED (navigator.gpu is missing)'); return; }
+  let adapter = null;
+  try { adapter = await withTimeout(navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }), 8000, 'requestAdapter'); }
+  catch (e) { log('webgpu: adapter request FAILED ' + errText(e)); return; }
+  if (!adapter) { log('webgpu: NO ADAPTER (the browser has WebGPU but will not give this GPU)'); return; }
+  let info = adapter.info; if (!info && adapter.requestAdapterInfo) { try { info = await adapter.requestAdapterInfo(); } catch (e) {} }
+  log(`adapter: vendor=${info?.vendor || '?'} architecture=${info?.architecture || '?'} device=${info?.device || '?'} ` +
+      `description=${info?.description || '?'} fallback=${adapter.isFallbackAdapter ?? info?.isFallbackAdapter ?? '?'}`);
+  const feats = [...adapter.features].sort();
+  log('features (' + feats.length + '): ' + feats.join(' '));
+  try { log('wgsl features: ' + [...navigator.gpu.wgslLanguageFeatures].join(' ')); } catch (e) {}
+  log('canvas format: ' + navigator.gpu.getPreferredCanvasFormat());
+  const lim = adapter.limits;
+  const names = ['maxTextureDimension2D', 'maxTextureDimension3D', 'maxTextureArrayLayers', 'maxBindGroups', 'maxBindingsPerBindGroup',
+    'maxSampledTexturesPerShaderStage', 'maxSamplersPerShaderStage', 'maxStorageBuffersPerShaderStage', 'maxStorageTexturesPerShaderStage',
+    'maxUniformBuffersPerShaderStage', 'maxUniformBufferBindingSize', 'maxStorageBufferBindingSize', 'maxBufferSize', 'maxVertexBuffers',
+    'maxVertexAttributes', 'maxInterStageShaderVariables', 'maxColorAttachments', 'maxColorAttachmentBytesPerSample',
+    'maxComputeWorkgroupStorageSize', 'maxComputeInvocationsPerWorkgroup', 'maxComputeWorkgroupSizeX', 'maxComputeWorkgroupsPerDimension'];
+  log('limits: ' + names.map(n => n.replace(/^max/, '') + '=' + lim[n]).join(' '));
+
+  const want = ['timestamp-query', 'float32-filterable', 'float32-blendable', 'rg11b10ufloat-renderable', 'bgra8unorm-storage',
+                'shader-f16', 'texture-formats-tier1', 'texture-formats-tier2'].filter(f => adapter.features.has(f));
+  let device;
+  try { device = await withTimeout(adapter.requestDevice({ requiredFeatures: want }), 8000, 'requestDevice'); }
+  catch (e) { log('webgpu: device request FAILED ' + errText(e)); return; }
+  let lost = false, closing = false;
+  device.lost.then(i => { lost = true; if (!closing) log('WEBGPU: the device was LOST during the test (' + i.reason + '): ' + errText(i)); });
+  let uncaptured = 0;
+  device.addEventListener('uncapturederror', e => { if (uncaptured++ < 6) log('WEBGPU ERROR: ' + errText(e.error)); });
+  log('device: ok, with ' + (want.join(' ') || 'no optional features'));
+
+  // Small capability checks: each is tried and any validation error is caught.
+  const tryIt = async (label, fn) => {
+    device.pushErrorScope('validation');
+    let threw = null, err = null; try { await fn(); } catch (e) { threw = e; }
+    try { err = await device.popErrorScope(); } catch (e) { threw = threw || e; }
+    return label + '=' + (threw || err ? 'NO' : 'yes');
+  };
+  const storageWrite = fmt => tryIt('write ' + fmt, async () => {
+    await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code:
+      `@group(0) @binding(0) var o : texture_storage_2d<${fmt}, write>; @compute @workgroup_size(1) fn main() { textureStore(o, vec2i(0), vec4f(1.0)); }` }), entryPoint: 'main' } });
+    device.createTexture({ size: [4, 4], format: fmt, usage: GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING }).destroy();
+  });
+  const storageRW = fmt => tryIt('read+write ' + fmt, async () => {
+    await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code:
+      `@group(0) @binding(0) var o : texture_storage_2d<${fmt}, read_write>; @compute @workgroup_size(1) fn main() { textureStore(o, vec2i(0), textureLoad(o, vec2i(0)) + vec4f(1.0)); }` }), entryPoint: 'main' } });
+  });
+  const renderable = fmt => tryIt('render ' + fmt, async () => {
+    device.createTexture({ size: [4, 4], format: fmt, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }).destroy();
+  });
+  log('storage textures: ' + (await Promise.all([storageWrite('rgba16float'), storageWrite('rgba32float'), storageWrite('r32float'),
+    storageWrite('rgba8unorm'), storageWrite('rg32float'), storageRW('r32float'), storageRW('rgba16float'), storageRW('rgba32float')])).join(' '));
+  log('render targets: ' + (await Promise.all([renderable('rgba16float'), renderable('rgba32float'), renderable('rg11b10ufloat'),
+    renderable('r16float'), renderable('rg16float'), renderable('r32float'), renderable('rgb10a2unorm')])).join(' '));
+
+  const half = 'rgba16float';
+  const TU = GPUTextureUsage, BU = GPUBufferUsage;
+  const done = () => withTimeout(device.queue.onSubmittedWorkDone(), 30000, 'GPU work');
+  const readBuf = device.createBuffer({ size: 64, usage: BU.COPY_DST | BU.MAP_READ });
+  const peekTexel = async (tex, bytes) => {
+    const enc = device.createCommandEncoder();
+    enc.copyTextureToBuffer({ texture: tex, origin: [N / 2, N / 2, 0] }, { buffer: readBuf, bytesPerRow: 256 }, [1, 1, 1]);
+    device.queue.submit([enc.finish()]);
+    await readBuf.mapAsync(GPUMapMode.READ);
+    const out = bytes === 2 ? Array.from(new Uint16Array(readBuf.getMappedRange(0, 8))).map(halfToFloat)
+                            : Array.from(new Float32Array(readBuf.getMappedRange(0, 16)));
+    readBuf.unmap(); return out.map(f3).join(',');
+  };
+
+  // ---- stress test 1: grid simulation
+  status('WebGPU: grid simulation');
+  log('-- grid sim ' + N + 'x' + N + ', 10 reads + 2 writes per cell, ms per step --');
+  const simTextures = (fmt, usage) => [0, 1].map(() => {
+    const A = device.createTexture({ size: [N, N], format: fmt, usage }), B = device.createTexture({ size: [N, N], format: fmt, usage });
+    return { A, B, vA: A.createView(), vB: B.createView() };
+  });
+  const guarded = async (label, fn) => {
+    device.pushErrorScope('validation'); device.pushErrorScope('out-of-memory');
+    let threw = null, oom = null, val = null; try { await fn(); } catch (e) { threw = e; }
+    try { oom = await device.popErrorScope(); val = await device.popErrorScope(); } catch (e) { threw = threw || e; }
+    if (threw || oom || val) log(`${label}: FAILED ${errText(threw || oom || val)}`);
+  };
+  const computeCase = (label, fmt, bytes) => guarded('gpu sim ' + label, async () => {
+    const t0c = now();
+    const S = simTextures(fmt, TU.STORAGE_BINDING | TU.TEXTURE_BINDING | TU.COPY_SRC);
+    const pipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WG_SIM_COMPUTE(fmt) }), entryPoint: 'main' } });
+    const init = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WG_INIT_COMPUTE(fmt) }), entryPoint: 'main' } });
+    const bg = [0, 1].map(i => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: S[i].vA }, { binding: 1, resource: S[i].vB }, { binding: 2, resource: S[1 - i].vA }, { binding: 3, resource: S[1 - i].vB }] }));
+    {
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(init);
+      for (const s of S) { pass.setBindGroup(0, device.createBindGroup({ layout: init.getBindGroupLayout(0), entries: [{ binding: 0, resource: s.vA }, { binding: 1, resource: s.vB }] })); pass.dispatchWorkgroups(N / 8, N / 8); }
+      pass.end(); device.queue.submit([enc.finish()]);
+    }
+    let cur = 0;
+    const batch = async K => {
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(pipe);
+      for (let i = 0; i < K; i++) { pass.setBindGroup(0, bg[cur]); pass.dispatchWorkgroups(N / 8, N / 8); cur = 1 - cur; }
+      pass.end(); device.queue.submit([enc.finish()]); await done();
+    };
+    await batch(1); const tc = now() - t0c;
+    const r = await bench(batch);
+    log(`gpu sim ${label}: ${f2(r.ms)} (best ${f2(r.min)}, ${r.K}/batch, first use ${f1(tc)} ms, check ${await peekTexel(S[cur].A, bytes)})`);
+    for (const s of S) { s.A.destroy(); s.B.destroy(); }
+  });
+  await computeCase('compute, 2 storage textures rgba16float', 'rgba16float', 2);
+  await computeCase('compute, 2 storage textures rgba32float', 'rgba32float', 4);
+  await guarded('gpu sim compute, storage buffers', async () => {
+    const t0c = now();
+    const size = N * N * 32;
+    const B = [0, 1].map(() => device.createBuffer({ size, usage: BU.STORAGE | BU.COPY_SRC }));
+    const pipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WG_SIM_BUFFER }), entryPoint: 'main' } });
+    const init = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WG_INIT_BUFFER }), entryPoint: 'main' } });
+    const bg = [0, 1].map(i => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: { buffer: B[i] } }, { binding: 1, resource: { buffer: B[1 - i] } }] }));
+    {
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(init);
+      for (const b of B) { pass.setBindGroup(0, device.createBindGroup({ layout: init.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: b } }] })); pass.dispatchWorkgroups(N / 8, N / 8); }
+      pass.end(); device.queue.submit([enc.finish()]);
+    }
+    let cur = 0;
+    const batch = async K => {
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(pipe);
+      for (let i = 0; i < K; i++) { pass.setBindGroup(0, bg[cur]); pass.dispatchWorkgroups(N / 8, N / 8); cur = 1 - cur; }
+      pass.end(); device.queue.submit([enc.finish()]); await done();
+    };
+    await batch(1); const tc = now() - t0c;
+    const r = await bench(batch);
+    const enc = device.createCommandEncoder();
+    enc.copyBufferToBuffer(B[cur], ((N / 2) * N + N / 2) * 32, readBuf, 0, 16); device.queue.submit([enc.finish()]);
+    await readBuf.mapAsync(GPUMapMode.READ);
+    const chk = Array.from(new Float32Array(readBuf.getMappedRange(0, 16))).map(f3).join(','); readBuf.unmap();
+    log(`gpu sim compute, storage buffers (32-bit floats): ${f2(r.ms)} (best ${f2(r.min)}, ${r.K}/batch, first use ${f1(tc)} ms, check ${chk})`);
+    B.forEach(b => b.destroy());
+  });
+  await guarded('gpu sim render passes', async () => {
+    const t0c = now();
+    const S = simTextures(half, TU.RENDER_ATTACHMENT | TU.STORAGE_BINDING | TU.TEXTURE_BINDING | TU.COPY_SRC);
+    const mod = device.createShaderModule({ code: WG_SIM_RENDER });
+    const pipe = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: mod, entryPoint: 'vs' },
+      fragment: { module: mod, entryPoint: 'fs', targets: [{ format: half }, { format: half }] }, primitive: { topology: 'triangle-list' } });
+    const init = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: device.createShaderModule({ code: WG_INIT_COMPUTE(half) }), entryPoint: 'main' } });
+    {
+      const enc = device.createCommandEncoder(), pass = enc.beginComputePass(); pass.setPipeline(init);
+      for (const s of S) { pass.setBindGroup(0, device.createBindGroup({ layout: init.getBindGroupLayout(0), entries: [{ binding: 0, resource: s.vA }, { binding: 1, resource: s.vB }] })); pass.dispatchWorkgroups(N / 8, N / 8); }
+      pass.end(); device.queue.submit([enc.finish()]);
+    }
+    const bg = [0, 1].map(i => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [{ binding: 0, resource: S[i].vA }, { binding: 1, resource: S[i].vB }] }));
+    let cur = 0;
+    const batch = async K => {
+      const enc = device.createCommandEncoder();
+      for (let i = 0; i < K; i++) {
+        const d = S[1 - cur];
+        const pass = enc.beginRenderPass({ colorAttachments: [
+          { view: d.vA, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }, { view: d.vB, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 0] }] });
+        pass.setPipeline(pipe); pass.setBindGroup(0, bg[cur]); pass.draw(3); pass.end(); cur = 1 - cur;
+      }
+      device.queue.submit([enc.finish()]); await done();
+    };
+    await batch(1); const tc = now() - t0c;
+    const r = await bench(batch);
+    log(`gpu sim render passes, 2 targets rgba16float: ${f2(r.ms)} (best ${f2(r.min)}, ${r.K}/batch, first use ${f1(tc)} ms, check ${await peekTexel(S[cur].A, 2)})`);
+    for (const s of S) { s.A.destroy(); s.B.destroy(); }
+  });
+  { const t0 = now(); for (let i = 0; i < 10; i++) { device.queue.submit([device.createCommandEncoder().finish()]); await done(); }
+    log(`gpu wait overhead (empty submit): ${f2((now() - t0) / 10)} ms`); }
+  if (lost) return;
+
+  // ---- stress test 2: fill rate
+  status('WebGPU: fill rate');
+  log('-- fill rate, off screen: ms per pass (ms per megapixel) --');
+  const noise = device.createTexture({ size: [512, 512], format: 'rgba8unorm', usage: TU.TEXTURE_BINDING | TU.COPY_DST });
+  device.queue.writeTexture({ texture: noise }, noiseBytes(512), { bytesPerRow: 2048 }, [512, 512]);
+  const sRepeat = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat' });
+  const sClamp = device.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+  const pipeCache = new Map();
+  const fillPipe = async (which, fmt, blend) => {
+    const key = which + fmt + blend; if (pipeCache.has(key)) return pipeCache.get(key);
+    const mod = device.createShaderModule({ code: which === 'blit' ? WG_BLIT : WG_FILL(which === 'heavy') });
+    const target = { format: fmt };
+    if (blend) target.blend = { color: { srcFactor: 'src-alpha', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+    const p = await device.createRenderPipelineAsync({ layout: 'auto', vertex: { module: mod, entryPoint: 'vs' },
+      fragment: { module: mod, entryPoint: 'fs', targets: [target] }, primitive: { topology: 'triangle-list' } });
+    pipeCache.set(key, p); return p;
+  };
+  const fillSetup = async (w, h, fmt, which, layers) => {
+    const pipe = await fillPipe(which, fmt, layers > 1);
+    const T = [0, 1].map(() => { const t = device.createTexture({ size: [w, h], format: fmt, usage: TU.RENDER_ATTACHMENT | TU.TEXTURE_BINDING }); return { t, v: t.createView() }; });
+    const ub = device.createBuffer({ size: 16, usage: BU.UNIFORM | BU.COPY_DST });
+    device.queue.writeBuffer(ub, 0, new Float32Array([1 / w, 1 / h, 0.13, layers > 1 ? 0.5 : 1]));
+    const bg = [0, 1].map(i => device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+      { binding: 0, resource: noise.createView() }, { binding: 1, resource: sRepeat }, { binding: 2, resource: { buffer: ub } },
+      { binding: 3, resource: T[i].v }, { binding: 4, resource: sClamp }] }));
+    let cur = 0;
+    const pass = enc => {
+      const p = enc.beginRenderPass({ colorAttachments: [{ view: T[1 - cur].v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+      p.setPipeline(pipe); p.setBindGroup(0, bg[cur]); for (let l = 0; l < layers; l++) p.draw(3); p.end(); cur = 1 - cur;
+    };
+    return { pass, view: () => T[cur].v, free: () => { T.forEach(x => x.t.destroy()); ub.destroy(); } };
+  };
+  const gpuFill = {};
+  const fillCase = (label, mp, fmt, which, layers) => { const [w, h] = sizeFor(mp);
+    return guarded(`gpu fill ${label} ${mpName(w, h)}`, async () => {
+      const F = await fillSetup(w, h, fmt, which, layers);
+      const r = await bench(async K => { const enc = device.createCommandEncoder(); for (let i = 0; i < K; i++) F.pass(enc); device.queue.submit([enc.finish()]); await done(); }, { maxK: 128 });
+      log(`gpu fill ${label} ${mpName(w, h)}: ${f2(r.ms)} (${f2(r.ms / (w * h / 1e6))}/MP${layers > 1 ? ', ' + f2(r.ms / (w * h / 1e6) / layers) + '/MP/layer' : ''})`);
+      F.free(); gpuFill[label + mp] = r.ms;
+    }); };
+  for (const mp of MPs) await fillCase('heavy rgba8unorm', mp, 'rgba8unorm', 'heavy', 1);
+  const midMP = QUICK ? 0.5 : 2;
+  await fillCase('light rgba8unorm', midMP, 'rgba8unorm', 'light', 1);
+  await fillCase('light x4 blended layers rgba8unorm', midMP, 'rgba8unorm', 'light', 4);
+  await fillCase('heavy rgba16float', midMP, 'rgba16float', 'heavy', 1);
+  if (device.features.has('rg11b10ufloat-renderable')) await fillCase('heavy rg11b10ufloat', midMP, 'rg11b10ufloat', 'heavy', 1);
+  if (lost) return;
+
+  // ---- on screen
+  status('WebGPU: on screen'); log('-- on screen: time between frames --');
+  const cv = $('cgpu'); cv.width = PW; cv.height = PH;
+  await guarded('gpu on screen', async () => {
+    const ctx = cv.getContext('webgpu'); const cfmt = navigator.gpu.getPreferredCanvasFormat();
+    ctx.configure({ device, format: cfmt, alphaMode: 'opaque' });
+    cv.style.display = 'block'; $('over').style.display = 'block';
+    const blit = await fillPipe('blit', cfmt, false);
+    const ub = device.createBuffer({ size: 16, usage: BU.UNIFORM | BU.COPY_DST });
+    device.queue.writeBuffer(ub, 0, new Float32Array([1 / PW, 1 / PH, 0, 0]));
+    const frames = QUICK ? 24 : 90;
+    const frame = (F, passes) => {
+      const enc = device.createCommandEncoder();
+      for (let i = 0; i < passes; i++) F.pass(enc);
+      const bg = device.createBindGroup({ layout: blit.getBindGroupLayout(0), entries: [{ binding: 0, resource: F.view() }, { binding: 1, resource: sClamp }, { binding: 2, resource: { buffer: ub } }] });
+      const p = enc.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] });
+      p.setPipeline(blit); p.setBindGroup(0, bg); p.draw(3); p.end();
+      device.queue.submit([enc.finish()]);
+      return device.queue.onSubmittedWorkDone();
+    };
+    for (const mp of MPs) {
+      const [w, h] = sizeFor(mp); const F = await fillSetup(w, h, 'rgba8unorm', 'heavy', 1);
+      const ts = await frameLoop(() => frame(F, 1), frames, 1);
+      if (lost) throw new Error('the device was lost when drawing to the page');
+      log(`gpu screen heavy ${mpName(w, h)} every refresh: ${intervalStats(ts, REFRESH)}`);
+      F.free();
+    }
+    const [w, h] = sizeFor(midMP); const F = await fillSetup(w, h, 'rgba8unorm', 'heavy', 1);
+    const one = gpuFill['heavy rgba8unorm' + midMP] || 5;
+    const passes = Math.max(1, Math.min(12, Math.round(20 / one)));
+    const ts = await frameLoop(() => frame(F, passes), QUICK ? 16 : 75, 2);
+    if (lost) throw new Error('the device was lost when drawing to the page');
+    log(`gpu screen paced every 2nd refresh, ${passes} heavy passes ${mpName(w, h)} (about ${f1(passes * one)} ms GPU): ${intervalStats(ts, REFRESH * 2)}`);
+    F.free();
+  });
+  cv.style.display = 'none'; $('over').style.display = 'none';
+  if (uncaptured) log('webgpu errors seen: ' + uncaptured);
+  closing = true; device.destroy();
+}
+
+// ---------------------------------------------------------------- run
+async function run() {
+  $('go').disabled = true; $('lead').style.display = 'none';
+  L.length = 0;
+  log('=== ' + VERSION + (QUICK ? ' (quick)' : '') + ' ' + new Date().toISOString() + ' ===');
+  const t0 = now();
+  let wake = null; try { wake = await navigator.wakeLock?.request('screen'); } catch (e) {}
+  try {
+    status('Looking at the device');
+    await deviceInfo();
+    { const ts = []; for (let i = 0; i < 30; i++) ts.push(await raf()); const d = []; for (let i = 1; i < ts.length; i++) d.push(ts[i] - ts[i - 1]); REFRESH = med(d); }
+    try { await runGPU(); } catch (e) { log('WEBGPU SECTION FAILED: ' + errText(e)); }
+    $('cgpu').style.display = 'none'; $('over').style.display = 'none';
+    await sleep(300);
+    try { await runGL(); } catch (e) { log('WEBGL SECTION FAILED: ' + errText(e)); }
+    $('cgl').style.display = 'none'; $('over').style.display = 'none';
+  } catch (e) { log('PROBE FAILED: ' + errText(e)); }
+  try { wake?.release(); } catch (e) {}
+  log('');
+  if (hiddenDuringRun) log('NOTE: the page was hidden for part of the run; the timings may be wrong. Please run again.');
+  log(`=== end, took ${f1((now() - t0) / 1000)} s ===`);
+  status('Done. Tap "Copy results" and paste them back to Claude.');
+  $('copy').disabled = false; $('go').disabled = false; $('go').textContent = 'Run again';
+  window.__probeDone = true;
+}
+$('go').addEventListener('click', run);
+$('copy').addEventListener('click', async () => {
+  const text = L.join('\n');
+  try { await navigator.clipboard.writeText(text); status('Copied. Now paste it into the chat.'); }
+  catch (e) { $('out').focus(); $('out').select(); try { document.execCommand('copy'); status('Copied. Now paste it into the chat.'); }
+              catch (e2) { status('Could not copy by itself: press and hold the text, Select all, Copy.'); } }
+});
+if (new URLSearchParams(location.search).has('auto')) run();
+</script>
+</body>
+</html>
