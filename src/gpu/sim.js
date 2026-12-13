@@ -8,6 +8,7 @@
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
+import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
@@ -57,7 +58,7 @@ struct U { d : vec4f }
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
 // (the cloud body's column map: on the step the body's new copy is finished, after it; see CLOUD_COLS)
-const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3], 'cloud seeds': [4, 0], 'cloud body': [4, 1], 'cloud columns': [4, 1], 'cloud blocks': [4, 1] };
+const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3], 'cloud seeds': [4, 0], 'cloud body': [4, 1], 'cloud columns': [4, 1], 'cloud blocks': [4, 1], 'cloud far map': [4, 0] };      // ('cloud far map': the far sky's map of the seed map, on the step the seed map's new copy is finished, after it; see cloudfar.js)
 export const SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, 'sand and snow': [2, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [2, 1] },
@@ -345,6 +346,10 @@ export class Sim {
     this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
+    // (the far map, made from the seed map as it is finished, so the two are current together; it wraps as the seed map)
+    const CF = this.field('CF', FAR_MAP_N, F16);
+    CF.wraps = true;
+    this.declare('cloud far map', CLOUD_FAR_MAP, [fresh(CM)], [CF]);
     await this.build(progress);
     this.reset();
     await this._loadMove();
