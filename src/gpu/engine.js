@@ -1030,7 +1030,7 @@ export class Engine {
     // (hv: 1 while a heavy seed or body stands near the window (CloudSeeds.bandNear, over 1.08: the march's heavy columns
     // start at 1.1), and for 3 s after, while the seed map, made from them over a few frames, may still hold it)
     if (this.cloudSeeds && this.cloudSeeds.heavyNear > 1.08) this._heavyT = this.time;
-    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = r[110] = r[111] = 0;
+    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = this.cloudTopDown ?? this.cloudBand[1]; r[110] = r[111] = 0;
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
     const cuts = this.cloudCuts;
     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -1166,6 +1166,16 @@ export class Engine {
     this.cloudBand[0] = Math.max(y0 + 10, base + nb[0] - 40);
     // (the heaps' lumps stand up to LUMP_HIGH times as high as their seeds)
     this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(nb[1], this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    // (The top for a ray going DOWN from an eye over the clouds, R.hv.y: clouds.js lays that ray's few steps from the
+    // band's top to its floor, and with the band the whole volume for a storm anywhere on the map, however far, the
+    // steps were 160 m of height and more against fair heaps 60-130 m thick: the ray stepped over them and the land
+    // showed through, as in the owner's report. Unless something gathers cloud within reach of the near box, or did
+    // while its mark can still stand (_editStampAt), nothing stands over the seeds' own tops there but the box's
+    // cloud, at most 120 m over a column's top (the body): those rays start there. Moved at 200 m a second at most, so
+    // the steps do not jump the frame a storm comes within reach.)
+    const dTop = stormy && this.time - (this._gatherNearT ?? -1e9) > EDIT_TAU ? Math.min(this.cloudBand[1], base + nb[1] * LUMP_HIGH + 120) : this.cloudBand[1];
+    const dStep = 200 * Math.min(scene.world.dt || 1 / 30, 0.1), dNow = this.cloudTopDown ?? dTop;
+    this.cloudTopDown = dNow + Math.max(-dStep, Math.min(dStep, dTop - dNow));
     // (the far sky's: every seed's, drawn from the seed map alone)
     this.cloudBandFar ??= [0, 0];
     this.cloudBandFar[0] = Math.min(this.cloudBand[0], base + sd.lowest - 40); this.cloudBandFar[1] = Math.max(this.cloudBand[1], base + sd.highest + 60);
@@ -1349,6 +1359,10 @@ export class Engine {
     d[k] = mod(x + ed.ox, T); d[k + 1] = mod(z + ed.oz, T); d[k + 2] = R; d[k + 3] = 0;
     d[k + 4] = burn; d[k + 5] = gather; d[k + 6] = heal; d[k + 7] = 0;
     ed.sb += burn; ed.sg += gather; ed.n++;
+    // (a mark that gathers cloud within reach of the near box, a wide margin for the mark's drift and the eye's flight:
+    // while one may stand there the band keeps its whole height for every ray, see cloudTopDown)
+    const mid = (this.map ? this.map.size : VOL_SPAN / 2) / 2;
+    if (gather > 0 && Math.max(Math.abs(x - mid), Math.abs(z - mid)) < 2960 + 1.25 * R + 1500) this._gatherNearT = this.time;
     // (a heal that reaches every texel in full: the map is EDIT_N x EDIT_TEXEL m across and repeats, a stamp is full
     // within 0.3 of its radius; one such a painting is counted)
     if (heal > 0 && ed.sh === 0 && 0.3 * R >= EDIT_N * EDIT_TEXEL * 0.7072) ed.sh = heal;

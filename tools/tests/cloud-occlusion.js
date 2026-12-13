@@ -32,6 +32,12 @@ const home = F && F.villages.find(v => v.home);
 let tx = home ? home.x - ox : sx, tz = home ? home.z - oz : sz;
 if (prm.has('at')) [tx, tz] = prm.get('at').split(',').map(Number);
 const yaw = num('yaw', g.map.meta.startYaw || 0), H = num('H', 350), pitch = num('pitch', 0.8);
+// (?storm=d: a storm 300 m wide at full strength d m BEHIND the eye, out of the picture, as the storm power lists
+// them (see cloud-storm-far.js), put again before every frame drawn. While one is alive anywhere on the map the band
+// the march steps through is the whole volume; beyond about 6.5 km it gathers no cloud near the eye: engine.js
+// cloudTopDown)
+const STORM = num('storm', 0), sList = g.world.sky.storms;
+const putStorm = () => { if (!(STORM > 0) || !sList) return; sList.fill(0); sList[0] = g.camera.x - Math.sin(yaw) * STORM; sList[1] = g.camera.z + Math.cos(yaw) * STORM; sList[2] = 300; sList[3] = 1; sList[4] = 1; sList[6] = 1; sList[7] = 100; sList[10] = 1; };
 const half = x => { const s = x >> 15, ex = (x >> 10) & 31, m = x & 1023; return (s ? -1 : 1) * (ex === 0 ? m / 1024 * 2 ** -14 : ex === 31 ? 0 : (1 + m / 1024) * 2 ** (ex - 15)); };
 const place = async (x, z, Hh, yw, p, settle = 24) => {
   h.look(x, z, yw, p, 24);
@@ -39,7 +45,7 @@ const place = async (x, z, Hh, yw, p, settle = 24) => {
   g.camera._fx = undefined; g.camera._flying = true; g.camera._level = 0; g.camera.pitch = p; g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
   if (settle) await h.run(settle);
 };
-const draw = async n => { g.scene.dt = 1 / 30; for (let i = 0; i < n; i++) { if (F) F.fill(E.folk, g.camera); E.frame(g.scene); await dev.queue.onSubmittedWorkDone(); } await new Promise(r => setTimeout(r, 120)); };
+const draw = async n => { g.scene.dt = 1 / 30; for (let i = 0; i < n; i++) { putStorm(); if (F) F.fill(E.folk, g.camera); E.frame(g.scene); await dev.queue.onSubmittedWorkDone(); } await new Promise(r => setTimeout(r, 120)); };
 const readHist = async () => {
   const t = E.cloudHist[1 - E.cloudCur], W = E.histW, Hh = E.histH, u = E.frameUBO.data;
   const hw = Math.max(1, Math.min(W, Math.round(u[384] * W))), hh = Math.max(1, Math.min(Hh, Math.round(u[385] * Hh)));
@@ -139,6 +145,7 @@ out.eye = [Math.round(g.camera.x), Math.round(g.camera.y), Math.round(g.camera.z
 // the reference
 E.cloudStepsTest = REF; E.cloudFarTest = FARREF; await draw(SET);
 const ref = await readHist(); const gm = groundMap(ref.hw, ref.hh, ref.A);
+out.band = [Math.round(E.cloudBand[0]), Math.round(E.cloudBand[1]), Math.round(E.cloudTopDown ?? E.cloudBand[1])];      // (the band's floor and top, and the top for rays going down)
 if (prm.has('pics')) await window.__shot('refView');      // (the picture the many steps give, to hold the test's against)
 out.size = [ref.hw, ref.hh]; out.lodw = E.frameUBO.data[67];
 out.ref = compare(ref, ref, gm, 0);
@@ -177,4 +184,5 @@ if (NF > 0) {
   if (prm.has('pics')) await overlay('leakMoving', mvH, i => { const G = gm2.G[i]; if (G > 1e8) return [0, 0, 0.0]; const Gt = G - Math.min(TREE / Math.max(-gm2.RY[i], 0.05), 0.5 * G); const dense = ref2.A[i] > 0.9 && ref2.dm[i] < Gt - 30; return [dense ? 1 - hidden(mvH, i, Gt, out.lodwMoving) : 0, ref2.A[i] * 0.6, 0.25]; });
 }
 E.cloudStepsTest = 0; E.cloudFarTest = 0;
+if (STORM > 0 && sList) sList.fill(0);
 return out;

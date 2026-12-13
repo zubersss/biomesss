@@ -491,12 +491,15 @@ const HSUN = knob('hsun', 3);
 //   probes where a heap was stepped over (twice a ray at most: 4); up to OVER_COL more on a slanted ray's last steps
 //   through clear air. At the very most 7 reads of the volume more on the 8 steps.
 // - the far sky's columns are held against all the heights a step drops through, not the sample's own, and a second
-//   column is read where the first holds none (a read of the seed map more on such a step, 3 a ray at most): see
-//   farStep.
-// (?cl_kgdown=0.7&cl_over=0&cl_farpre=0: as until build 1116)
+//   column is read where the first holds none (a read of the seed map more on such a step: one a far step, 3 a ray
+//   at the phone's far steps): see farStep. Its steps are laid nearly evenly from above too (FAR_KG).
+// - the steps start at the top of the cloud that can stand near the eye, not at the top of a band kept taller for a
+//   storm far away (TOP_DOWN; engine.js cloudTopDown).
+// (?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_topdown=0: as until build 1116)
 const KG_DOWN = knob('kgdown', 0.22), OVER = knob('over', 1), OVER_THR = knob('overthr', 0.5), OVER_F = knob('overf', 0.36);
 const OVER_PROBES = Math.round(+knob('overprobes', 2)), OVER_RAY = Math.round(+knob('overray', 2)), FAR_PRE = knob('farpre', 1);
 const OVER_COL = Math.round(+knob('overcol', 3)), OVER_RUN = knob('overrun', 120), FAR2 = knob('far2', 1);
+const OVER_LAST = Math.round(+knob('overlast', OVER_COL)), FAR_KG = knob('farkg', KG_DOWN), TOP_DOWN = knob('topdown', 1);
 // (how steeply down a ray must go: for the even steps, from FA0 to FA1 of its fall a metre; for the search, OVER_Y)
 const FA0 = knob('fa0', 0.03), FA1 = knob('fa1', 0.12), OVER_Y = knob('overy', 0.06);
 // (how deep in cloud the eye is, from the cloud's water at the eye: none under 0.1, all of it at 0.6. For an eye
@@ -876,7 +879,7 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
       // not looked for. Not where the sample holds smoke: its depth counts in the volume's too, and a plume would
       // use the ray's searches up on nothing.)
       var aT = aN;
-      if (aN - pA <= ${OVER_THR} && overC > 0 && overLeft <= ${OVER_COL} && (tIn - pAt) * length((*r).d.xz) > ${OVER_RUN}) {
+      if (aN - pA <= ${OVER_THR} && overC > 0 && overLeft <= ${OVER_LAST} && (tIn - pAt) * length((*r).d.xz) > ${OVER_RUN}) {
         overC -= 1;
         let pc = (*r).o + (*r).d * (0.5 * (pAt + tIn));
         aT = volAt(vec3f(pc.x, p.y, pc.z)).a * OD_MAX;
@@ -1067,14 +1070,13 @@ fn farStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
   var k = boxFar(p.xz);
   if (k <= 0.0) { return; }
   var c : vec4f;
-  var len = ds;
+  var len = ds; var w2 = 1.0;
   if (farW > 0.0) {
     var m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
     let yA = (*r).o.y + (*r).d.y * tStart;
     let yHi = mix(p.y, yA, farW); let yLo = mix(p.y, yA + (*r).d.y * ds, farW);
     var base = R.vol2.z + m.y; var top = base + m.z;
     var ov = min(yHi, top - farW * min(20.0, 0.3 * m.z)) - max(yLo, base - 12.0 * (1.0 - farW));
-    var w2 = 1.0;
     if ((m.x < 0.01 || ov < 0.0) && ${FAR2} > 0.5 && farW > 0.5) {
       let t2 = tStart + ds * fract((tIn - tStart) / ds + 0.5);
       let p2 = (*r).o + (*r).d * t2;
@@ -1093,7 +1095,7 @@ fn farStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
     c = farCol(m, yc);
     // (the length of the step inside the cloud; a metre added above and below, so that at farW 0, no heights at all,
     // it is the whole step)
-    len = ds * w2 * clamp((ov + 1.0) / (yHi - yLo + 1.0), 0.0, 1.0);
+    len = ds * clamp((ov + 1.0) / (yHi - yLo + 1.0), 0.0, 1.0);
   } else {
     c = farAt(p);
   }
@@ -1116,7 +1118,11 @@ fn farStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
   // (its light turned by its slope as the band's is, see relief() after the far sky in fs: clouds round 3)
   relOn = ${knob('relfar', 1)};
   // (its lower part deep toward the sun too, as near (HSUN); until build 1016 only from above)
-  shade(r, p, t, len, d * R.vol.w * k, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
+  let sg = d * R.vol.w * k;
+  // (the second column comes in by what it HIDES, w2 of it, not by its length: one hit of a far step is near opaque
+  // whatever its length, and faded by length it came in all at once along a level line 4.3 degrees under the horizon)
+  if (w2 < 1.0) { len = -log(max(1.0 - w2 * (1.0 - exp(-sg * len)), 1e-6)) / max(sg, 1e-6); }
+  shade(r, p, t, len, sg, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
   heavyK = 0.0; relOn = 0.0;
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
@@ -1441,13 +1447,15 @@ const MAXD = 46000.0;
   eyeIn = v.eye;
   eyeK = eyeIn * (1.0 - clamp(R.slab.y, 0.0, 1.0));
   let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
-  let lo = R.band.x; let hi = R.band.y;
+  // (how much the ray is one going down from an eye over the clouds' base here, 0..1: see KG_DOWN)
+  let fromAbove = smoothstep(${FA0}, ${FA1}, -rd.y) * smoothstep(F.sky[3].z + 60.0, F.sky[3].z + 180.0, ro.y);
+  // (such a ray's steps start at the top of the cloud that can stand near, R.hv.y, where the band is kept taller
+  // than that for a storm far off: engine.js cloudTopDown. In fair weather the two are the same height.)
+  let lo = R.band.x; let hi = mix(R.band.y, min(R.band.y, R.hv.y), ${TOP_DOWN} * fromAbove * (1.0 - eyeIn));
   let band = slabT(ro, rd, lo, hi, maxd);
   let nearEnd = squareOut(ro, rd, NEAR_OUT);
   let farStart = squareOut(ro, rd, NEAR_IN);
   let N = i32(F.sky[3].w);
-  // (how much the ray is one going down from an eye over the clouds' base here, 0..1: see KG_DOWN)
-  let fromAbove = smoothstep(${FA0}, ${FA1}, -rd.y) * smoothstep(F.sky[3].z + 60.0, F.sky[3].z + 180.0, ro.y);
   farW = ${FAR_PRE} * smoothstep(0.03, 0.12, -rd.y) * smoothstep(20.0, 80.0, ro.y - F.sky[3].z);
   // the storms' thunderclouds: where along the ray each may begin
   cbJit = jit; cbMaxd = maxd;
@@ -1481,7 +1489,11 @@ const MAXD = 46000.0;
       var prev = t0;
       pT = -1.0; hcT = -1e9;
       // (the depth of cloud over the ray where it starts: the eye's own, or none where it comes into the band from over it)
-      overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL}; pAt = t0; pA = select(0.0, v.eyeA, t0 <= 0.0);
+      // (the place the depth was last known: where the ray came into the band's WHOLE height, so that cloud left
+      // standing over the lowered top, if ever, is still looked for from the first sample)
+      overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL};
+      pAt = t0; if (overOn) { pAt = min(t0, max((R.band.y - ro.y) / rd.y, 0.0)); }
+      pA = select(0.0, v.eyeA, pAt <= 0.0);
       for (var i = 0; i < nB; i++) {
         let xf = (f32(i) + 1.0) / f32(nB);
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
@@ -1536,7 +1548,9 @@ const MAXD = 46000.0;
     let t0 = max(fb.x, farStart); let t1 = fb.y;
     let len = t1 - t0;
     if (len > 1.0 && r.T > 0.04) {
-      let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
+      // (from over the clouds the far steps nearly even too, as the band's (KG_DOWN): the last far step was the
+      // longest, over twice the first, and a heap in it was met least often; from the ground, farW 0, as ever)
+      let kg = clamp(mix(0.7, ${FAR_KG}, farW) * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
       var prev = t0;
       let nf = i32(R.slab.x);
       for (var i = 0; i < nf; i++) {
