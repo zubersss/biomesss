@@ -7,7 +7,7 @@
 //   node tools/serve.mjs 8082 . &
 //   node tools/phys.cjs tools/tests/ground-gates.js --port 8082 --url "dist/?place=prairie&nogov" --out shots/gates.png --w 1204 --h 540
 // (?views=ground,300,1000 picks the views: the start at the eye's height, and lifted 300 m and 1000 m; ?gatesrc=/src
-// where the shader's source is)
+// where the shader's source is; ?at=x,z,yaw another standpoint than the start)
 // Also: worldCell's calls and the runs of its mirror (four signed modulos each) per pixel, and the mirror's runs on
 // pixels well inside the world (none once it is guarded); at every pixel beyond the window of a world, whether wk and
 // wkM are both 1 (beyondWkNot1 counts those that are not: the window's fields go unread there only because of it).
@@ -19,7 +19,10 @@ const src = prm.get('gatesrc') || '/src';
 const e = g.engine, dev = e.device;
 if (!e.painted) return 'this place is drawn plain: nothing to count';
 const P = await import(src + '/gpu/wgsl/painted.js');
-let code = P.TERRAIN_PAINTED;
+// (the form the engine itself built: with the two PBR textures only where the device has room for them)
+const usePbr = (e.texLimit || 16) >= 18;
+const formOf = M => M.terrainPainted ? M.terrainPainted(usePbr) : M.TERRAIN_PAINTED;
+let code = formOf(P);
 
 // ---- the counters
 const decl = {};
@@ -57,7 +60,7 @@ else missing.push('worldCell mirror');
 const missing = [];
 for (const [re, add] of marks) { if (!re.test(code)) missing.push(String(re)); code = code.replace(re, m => m + ' ' + add); }
 // the pixel's path, and what the counters hold, instead of its colour
-const ret = /return vec4f\(col, 1\.0\);\s*\}\s*$/;
+const ret = /return vec4f\(col(?: \* picDitherHdr\(v\.pos\.xy\))?, 1\.0\);\s*\}\s*$/;   // (dithered since build 1080 or so)
 if (!ret.test(code)) return 'the end of fs was not found';
 code = code.replace(ret, `let path = select(select(0.0, 1.0, wk > 0.0), 2.0, wk >= 1.0);
   return GOut(vec4f(cntT + 1000.0 * path, cntH + 1000.0 * cntG, cntS + 100.0 * cntC, cntL + 100.0 * select(0.0, 1.0, dist > 60.0) + 1000.0 * select(select(select(0.0, 1.0, px >= 0.3), 2.0, px >= 6.0), 3.0, px >= 60.0)),
@@ -149,7 +152,7 @@ async function plain(c) {
     primitive: { topology: 'triangle-list', cullMode: 'back', frontFace: 'ccw' },
     depthStencil: { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' } });
 }
-if (ab) { pipeA = await plain((await import(ab + '/gpu/wgsl/painted.js')).TERRAIN_PAINTED); pipeB = await plain(P.TERRAIN_PAINTED); }
+if (ab) { pipeA = await plain(formOf(await import(ab + '/gpu/wgsl/painted.js'))); pipeB = await plain(formOf(P)); }
 async function drawWith(pp) {
   const enc = dev.createCommandEncoder();
   const p = enc.beginRenderPass({ colorAttachments: [{ view: tgt.createView(), loadOp: 'clear', storeOp: 'store', clearValue: [-1, -1, -1, -1] }],
@@ -179,7 +182,9 @@ async function compare() {
 }
 
 const out = { missing };
-const [sx, sz] = g.map.meta.start; const yaw = g.map.meta.startYaw || 0;
+// (?at=x,z,yaw: another standpoint than the place's start, e.g. under the Jungle's roof)
+const at = (prm.get('at') || '').split(',').filter(t => t !== '').map(Number);
+const [sx, sz] = at.length >= 2 ? at : g.map.meta.start; const yaw = at.length >= 3 ? at[2] : (g.map.meta.startYaw || 0);
 g.pause(true); await h.run(8);
 for (const v of views) {
   if (v === 'ground') { await h.stand(sx, sz, yaw, 0.12, 6); }

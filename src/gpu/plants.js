@@ -1566,14 +1566,8 @@ fn smallReachOf(part : i32) -> f32 {
 
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   let view = normalize(F.cam.xyz - world);
-  var nl = dot(n, sunDir);
-  if (kind >= 1) { nl = mix(abs(nl) * 0.7 + 0.3, clamp(dot(normalize(n), sunDir) * 0.64 + 0.40, 0.05, 1.0), formK); } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
   var lit = 1.0 - smoothstep(0.0, 1.4, Sh.x - world.y);
   if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }
-  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-  var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
-  col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
   let distW = distance(F.cam.xyz, world);
   let cb = cloudsBetween(world, distW);
   let cloudVis = 1.0 - cb.a;
@@ -1608,6 +1602,14 @@ fn smallReachOf(part : i32) -> f32 {
     return o;
   }`}
 
+  // (the light on the corner itself, for all that is not a leaf card: worked out here, after the cards have left with
+  // their own colour; above them until build 1131, where every card's corner paid for it and threw it away)
+  var nl = dot(n, sunDir);
+  if (kind >= 1) { nl = mix(abs(nl) * 0.7 + 0.3, clamp(dot(normalize(n), sunDir) * 0.64 + 0.40, 0.05, 1.0), formK); } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
+  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
+  var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
+  col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
   o.color = airBetweenWith(col, world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
@@ -2112,6 +2114,10 @@ const TALL = array<f32, 14>(
   let g = Sh.x - Sh.y;
   let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
   let midPos = vec3f(mid.x, g, mid.y);
+  // (first without the clouds: under a closed roof (leafy 1), at night and for a tree not shown the shadow is nought
+  // whatever they say, and the two reads of them, at each of the four corners, were made to be multiplied by nought.
+  // Both of the clouds' factors are 1 at most: half the least shadow drawn leaves room for all rounding. Build 1132)
+  if (0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * (1.0 - leafy) < 0.005) { return o; }
   let dark = 0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
   var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
@@ -2852,7 +2858,12 @@ export class Plants {
     const wp = this.engine.worldPos, half = GROVE_CHUNK / 2, ch = G.chunks, sim = this.engine.sim;
     // (as far as the air lets anything be seen, about, or nearer when the governor draws plants or groves less far; the
     // cards themselves give up where they are under a pixel, and sink away over the last of the reach)
-    const far = (this.groveR || 16000) + half * 1.42;
+    // (and no further than the tallest card of this place is still 0.6 of a pixel tall: under that the cards' own
+    // shader lets them go, px in GROVES' vs; the tallest stands 1.2 x 1.5 times its kind's height. On the phone's small
+    // picture that is nearer than the reach: 12 km of the Jungle's 16. A fifth of a hundredth more, for rounding)
+    const st = this.engine.farView ? this.engine.farView[3] : 0, mpp = this.engine.frameUBO.data[75];
+    const seenTo = mpp > 0 ? (st > 2.5 ? 10 : st > 1.5 ? 8 : 11) * 1.8 / (0.6 * mpp) * 1.002 : Infinity;
+    const far = Math.min(this.groveR || 16000, seenTo) + half * 1.42;
     pass.setPipeline(G.pipeline); pass.setBindGroup(1, G.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, G.inst); pass.setIndexBuffer(G.ib, 'uint16');
     let draws = 0, n = 0, first = 0, count = 0;

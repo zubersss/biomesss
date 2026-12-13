@@ -4722,11 +4722,100 @@ for each part comes from the owner's next Costs run, which now weighs the Jungle
   - *Sand and snow in a place with neither*: 8.63 ms a run on the phone at build 1076 (2.19 a frame, all of it on
     one frame in four); in the Jungle every neighbour pair's slide is exactly nought. As a third form under the
     load-time trial (`shader forms`), which keeps a form only if the phone runs it a tenth faster.
-  - *The clouds' picture is read for points no cloud can stand before* (under the roof with the base at 1100 m:
-    nearly every point drawn): one frame uniform with the least distance a cloud can be at, and `cloudsBetween`
-    returns nought under it. The bound must hold under a storm's dipped floor, a hole's, and after a jump.
+  - *The clouds' picture is read for points no cloud can stand before*: **dropped, its premise was wrong.** The
+    reader took the base as 1100 m (`CLOUDS.jungle.base`); the code never reads that for the base and puts it at the
+    ground's mean + 100 m in every place (`engine.js`, `cloudbody.js`), so the least distance to a cloud is near
+    nought for an eye on the ground, and murk, rain shafts and smoke break any bound in the very frames that are
+    heavy. What is left of it is a measurement: nobody knows what all the reads of the clouds' picture cost the phone.
   - Small: three reads on far land whose results are overwritten (`tWind`, `tB`, the two `tX` taps); the land's
     vertices read 28 texels of which 16 are distinct; the particles' 65,536 cards when none is alive (needs an
     indirect draw, none is used yet).
   - Changes the picture, so the owner's: trees handed to their one-card form at twice the size on screen (far
     broadleaf meshes about 600 thousand triangles -> 130 thousand); ASTC packs.
+
+## The Jungle's speed, round 2: work that was multiplied by nought (2026-12-13, build 1132)
+
+All of it is work whose result the shader itself threw away; none changes what a pixel is worked out from.
+
+- **Proof of the picture.** `tools/tests/stills-exact.js`, build 1131 against this one, 1204 x 540: the Jungle's five
+  views (start, forest, forest-up, 60 m, 300 m) **0 of 650,160 pixels differ in each**; snow, prairie and desert,
+  the start and 60 m up: 0 pixels differ in all six. (Round 1 against build 1127 in those three places: 0 pixels
+  in five views, one pixel by 1/255 in the desert from 60 m.)
+  The land's shader alone, old source against new with the same inputs (`tools/tests/ground-gates.js ?ab=/src0`,
+  now with `?at=x,z,yaw` for a standpoint of one's own, the engine's own form of the shader, and the dithered end
+  of fs it had not known since build 1080): under the roof at [1717, 2002] 92 to 93 % of the land's pixels are
+  the same to the last bit and the rest differ by 3e-8 to 2.4e-7 of the picture's HDR value, which is one step of
+  a 32-bit float; no pixel differs at 8 bits. (Why not bit for bit: `mix(c, litter, 1.0)` is worked as
+  `c + (litter - c)`, so the old litter colour carried the last bit of the grass colour it replaced.)
+- **The frame's triangles** (same views, `?nogov`): start 2,405,279 -> 2,024,642; forest 2,838,635 -> 2,447,819;
+  forest-up 3,323,912 -> 2,951,852; 60 m 2,184,030 -> 1,807,344; 300 m 1,901,895 -> 1,525,209.
+- **What was done.**
+  1. *The land under fallen leaves* (`painted.js`, "tall grass"): where the litter replaces the ground's colour
+     whole (`litterK` = 1), the grass's colour is not worked out: its patchwork, mottle, lean, gust sheen and rim.
+     One branch (`bare`), as the reader's sceptic asked; `gustK`, `grown` and `canopy`, used later, still are. The
+     gust's band is worked out where the grass shows or flowers stand (`bare || B.x > 0.004`), and the flowers'
+     field `tB` is read once, not twice. On the forest floor at the Costs spot (counted from the shader's own
+     text, old source and new) the grass and flower hashes fall from 30.8 to 0.09 a pixel of land and the
+     patchwork's from 1.94 to 0.16; the texture reads stay 28.3.
+  2. *Three small ones in the same shader*: the sand's sheen and grain glints only where sand, snow or playa mud
+     give them a weight (`sheenW != 0.0`; four `pow` and two `smoothstep` a pixel elsewhere); the broken glass's
+     sparkle only where there is glass; the two values the rock's streaks are read with, inside the streaks' own
+     branch.
+     **`?litter=0` builds the shader without all four gates** (the tests are written `true`), for the phone to
+     weigh them: build 426's lesson is that a change of the land shader's shape can cost this phone's compiler
+     several times what it saves, and nothing but the phone shows it. If a Costs run of this build shows the
+     land's row dearer than build 1131's, run it again with `&litter=0`.
+  3. *The trees' shadows* (`TREE_SHADOWS` vs): the shadow's darkness was a product of cheap factors and two reads
+     of the clouds, worked at each of the four corners and then tested against 0.01. Now the cheap factors alone
+     are tested first (under 0.005: both cloud factors are 1 at most, so the old test would have failed too):
+     under a closed roof (`leafy` 1), at night and for a tree not shown, no cloud is read.
+  4. *The plants' leaf cards* (`PLANTS` vs, cutout form): a card's corner leaves with its own colour and is lit
+     in the fragment shader, yet the corner's light (`nl`, `through`, `skyL`, `hotSpot` with its `pow(.., 48)`)
+     was worked out before it left. That block now stands after the cards' return; the same lines, the same
+     order, for everything that is not a card.
+  5. *Far groves no further than a card can be seen* (`drawGroves`): the cards' own shader lets a card go under
+     0.6 of a pixel tall (`px`). The tallest card of a place stands 1.2 x 1.5 times its kind's height (11 m
+     pines, 8 m broad-leaved, 10 m palms), so beyond `tallMax / (0.6 x F.misc.w)` no card of a square can be
+     drawn, and the squares are not sent. On the rig's picture: 105 to 109 thousand cards -> 64 to 66 thousand
+     in all five views. On the phone at 0.75 MP the limit is 11.8 km of the Jungle's 16 km reach, so less; and
+     nothing once the governor's far knob has pulled the reach under it (see below).
+- **The Costs report says more** (`core/bench.js`): after each leg's parts, a line *stage by stage, everything
+  on*: every stopwatch slot's ms a frame at the fastest clock, and for a stage of the simulation what one run
+  costs and in what share of frames it runs. Summed over the leg's blocks with everything on; no more work on
+  the GPU and no longer a run. It is what prices the sand stage in the Jungle, the clouds' march against their
+  history, glow and beams, each of which the parts' table cannot show. And a leg with more than 16 parts now
+  says which were left out (they were dropped without a word; the Jungle has 15).
+- **What the readers' final ranking says** (thirteen agents; every claim checked by a second; full text in the
+  session, the gist here):
+  - **No number in round 1 or 2 is the phone's.** All counts were taken with `?nogov`, level 0. On the prairie at
+    build 426 the phone ended at sharpness 6, plants 3, far 3, the simulation in turns of 4. At those levels the
+    Jungle's frame is another frame: the groves reach 16000 x 0.36 x 0.35 x 1.2 = 2.4 km (a few per cent of the
+    cards counted here), far meshes hand over to their card at 180 to 255 m (about 130 thousand triangles, not
+    600 thousand), grass ends at 31 m. **The phone's Jungle report decides everything below**; the levels it
+    holds are in its two lines 'quality held still' and 'those levels'.
+  - *Next, if the report's `shader forms:` line shows the load-time trial works on the phone and the sand stage
+    costs about 4 ms a run or more in the Jungle*: a third form of 'sand and snow' with one guard a neighbour
+    pair, `if (any(vec4f(lay[0].xy, lay[i].xy) != vec4f(0.0)))` round the slides (both cells without sand and
+    snow: all four slips are exactly nought), made by an exact-text transform as `unroll.js` makes the written-out
+    form, and kept only if the trial finds it a tenth faster. Not a place-level switch: snowfall and powers add
+    sand or snow at run time. This stage lands whole on one frame in four: it is the late frame.
+  - *Then the trees' solid side*: the closed clumps of the far crowns drawn with their hidden half culled
+    (`cullMode: 'front'`: clumps wind clockwise, tubes the other way; trunks and limbs are open and stay
+    two-sided), 225 to 245 thousand triangles in the forest at level 0. To be looked at before it is trusted: a
+    crown wilting in heat, the eye inside a crown, a mirrored view.
+  - *Then the one-card trees*: the quad fitted to the baked tree's own outline in its cell.
+  - *Only if 'trees from afar' + 'the trees' shadows' stay over about 1.5 ms*: per-tree values worked once a
+    tree in a compute pass, not at each corner. *Only if the cards prove to get no early depth test among
+    themselves and cost 1.5 ms or more*: a depth-only pass of the leaf cards first.
+  - Dropped after the second look: smaller targets at the low sharpness steps (the phone's own figures say
+    undrawn area is not paid for), ASTC packs (lossy), a rest gate for the sand stage (it would never hold on
+    the Jungle's floor), ending the clouds' rays at the land (halos), sorting tree instances, finer chunks.
+  - **A defect found on the way, not mended yet**: the plants' chunk test has no margin sideways
+    (`seen(centre - half, .., 96)`), so a crown standing at the edge of a chunk that is itself just out of view,
+    or its long evening shadow, is missing at the picture's edge and comes in as the view turns. Found by
+    reading; to be confirmed with a still turned across a chunk's corner, then mended by widening the square by
+    the kind's crown (and the shadow's length).
+  - For the owner's eye, not same-picture: trees handed to their baked card at twice the size on screen (the
+    card is baked from the leafy near tree, the far mesh is six blobs: it may look better, and frees most of the
+    far meshes' triangles); near or far mesh chosen per tree, not per 96 m chunk; a little of what the litter
+    gate frees spent on the forest floor itself, which is one two-tone mix today.

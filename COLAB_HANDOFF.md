@@ -104,8 +104,15 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 >   pixel (far groves culled in 768 m squares, tree shadows and far-tree cards as 4-corner strips, the clouds read
 >   once a corner), two rig tools (`tools/tests/frame-census.js`, `tools/tests/stills-exact.js`), and the phone's Costs
 >   run now weighs the Jungle under its roof with the forest's layers apart (`?bench=costs&place=jungle`, 6.2 min).
->   Counts, proofs and what is left to do are in `NOTES.md` ("The Jungle's frame"). Waiting for the owner's Jungle
->   `BIOMES COSTS` report to choose the next savings.
+>   Counts, proofs and what is left to do are in `NOTES.md` ("The Jungle's frame").
+> - **The Jungle's speed, round 2 (build 1132, same branch):** work the shaders threw away is no longer done (the
+>   grass's colour under fallen leaves, sheen where there is no sand, cloud reads for shadows that are nought, the
+>   light on a leaf card's corner), and far-grove squares past where a card is under a pixel are not sent. All four
+>   places pixel for pixel as build 1131. The land shader's gates have a phone switch, `?litter=0` (without them).
+>   The Costs report now ends each leg with a line *stage by stage* (each simulation stage a run, clouds, glow).
+>   **Waiting for the owner's Jungle `BIOMES COSTS` report** (`?bench=costs&place=jungle`): the levels the phone
+>   holds, the sand stage's cost a run and the `shader forms:` line choose what is built next; the order is in
+>   `NOTES.md` ("The Jungle's speed, round 2").
 > - To take all of it into `colab-worlds`: merge `claude/compassionate-cray-xcyabb`.
 
 ### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)
