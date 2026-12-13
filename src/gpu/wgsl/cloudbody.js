@@ -725,3 +725,58 @@ fn lumpAt(q : vec3f) -> vec2f {
   textureStore(oV, cell, vec4f(f * 0.5 + dith, murk, oS / OD_MAX + dith2, oK / OD_MAX - dith2));
 }
 `;
+
+// The column map: where in each column of the body cloud can be, for the march's steps down from over the clouds
+// (clouds.js colMarch). The band the march steps through runs from the lowest base to the highest top anywhere in
+// the box, and where the clouds follow the land (the snow world's: 300 m down its valleys, 150 m up its slopes) it is
+// over 700 m tall, against heaps 60 to 130 m thick: a ray slanting down through it spent its few steps over 1.5 to 3 km
+// of mostly clear air. Two small stages, each on the step the body's new copy is finished (its period and phase), so
+// that the map's current copy is always the one made from the body's current copy, the one the march reads:
+//   CC (VOL_N^2): for each column, the lowest and highest heights its cloud (water over COL_THR, under which the march
+//      draws nothing; or murk over 0.004, as the march counts it) reaches, from the middle of the layer under its
+//      lowest such cell to that of the layer over its highest (the march's reads are trilinear); x, y: over the
+//      volume's floor, a share of VOL_H, rounded outward; none: x 1, y 0. 32 loads a column, 16384 columns.
+//   CK (COL_N^2): for each block of COL_B x COL_B columns (192 m), the lowest and highest of its columns and of the
+//      COL_DIL columns round them (8 x 8 columns: a read at any spot of the block holds all the cloud within 96 m of
+//      it). 64 loads a block, 1024 blocks.
+// Both in the body's own drifting frame and wrapping as it does, so the drift (R.vol.xy) needs nothing. (Some 0.6
+// million loads of 4 bytes, once in 4 frames; ?cl_colmap=0 turns the march's use of it off, the stages still run.)
+export const COL_N = 32, COL_B = VOL_N / COL_N;
+const COL_THR = knob('colthr', 0.1), COL_DIL = Math.round(+knob('coldil', 2));
+export const CLOUD_COLS = /* wgsl */`
+${VOL_COMMON}
+@group(1) @binding(0) var tV : texture_3d<f32>;
+@group(1) @binding(1) var oC : texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let c = vec2i(id.xy);
+  if (c.x >= i32(VOL_N) || c.y >= i32(VOL_N)) { return; }
+  var lo = -1; var hi = -1;
+  for (var k = 0; k < i32(VOL_L); k++) {
+    let v = textureLoad(tV, vec3i(c, k), 0);
+    if (v.r * 2.0 >= ${COL_THR} || v.g >= 0.004) { if (lo < 0) { lo = k; } hi = k; }
+  }
+  var o = vec4f(1.0, 0.0, 0.0, 0.0);
+  if (lo >= 0) {
+    let a = volY((f32(lo) - 0.5) / VOL_L, 0.0) / VOL_H; let b = volY((f32(hi) + 1.5) / VOL_L, 0.0) / VOL_H;
+    o = vec4f(floor(clamp(a, 0.0, 1.0) * 255.0) / 255.0, ceil(clamp(b, 0.0, 1.0) * 255.0) / 255.0, 0.0, 0.0);
+  }
+  textureStore(oC, c, o);
+}
+`;
+export const CLOUD_BLOCKS = /* wgsl */`
+@group(1) @binding(0) var tC : texture_2d<f32>;
+@group(1) @binding(1) var oK : texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let b = vec2i(id.xy);
+  if (b.x >= ${COL_N} || b.y >= ${COL_N}) { return; }
+  var lo = 1.0; var hi = 0.0;
+  let c0 = b * ${COL_B} - vec2i(${COL_DIL});
+  for (var j = 0; j < ${COL_B + 2 * COL_DIL}; j++) {
+    for (var i = 0; i < ${COL_B + 2 * COL_DIL}; i++) {
+      let c = textureLoad(tC, (c0 + vec2i(i, j)) & vec2i(${VOL_N - 1}), 0);
+      if (c.x < c.y) { lo = min(lo, c.x); hi = max(hi, c.y); }
+    }
+  }
+  textureStore(oK, b, vec4f(lo, hi, 0.0, 0.0));
+}
+`;

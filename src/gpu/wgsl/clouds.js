@@ -1,5 +1,5 @@
 import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP, SHADOW_N } from './common.js';
-import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N } from './cloudbody.js';
+import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N, COL_N } from './cloudbody.js';
 import { SHAPE_GRAD_GAIN, LUT_ODS_MAX, LUT_ODK_MAX } from '../cloudnoise.js';
 // (Monte Carlo multi-scattering LUT and pre-baked 3D billow gradients from cloudnoise.js / tools/colab/bake_clouds.ipynb;
 // ?cl_lut=0 falls back to classic analytic shadeR, carving, and relief; ?cl_grad=0 falls back to 4-tap finite differences.)
@@ -495,13 +495,29 @@ const HSUN = knob('hsun', 3);
 //   at the phone's far steps): see farStep. Its steps are laid nearly evenly from above too (FAR_KG).
 // - the steps start at the top of the cloud that can stand near the eye, not at the top of a band kept taller for a
 //   storm far away (TOP_DOWN; engine.js cloudTopDown).
-// (?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_topdown=0: as until build 1116)
+// - over land the clouds follow up and down (the snow world: 300 m down its valleys, 150 m up its slopes) the band is
+//   still over 700 m tall, and a ray slanting 3 to 20 degrees down runs 1.5 to 3 km through it: 8 steps of 200 to 450 m
+//   against heaps 60 to 130 m thick, and the far and sideways heaps were stepped over (the rig, snow at 700 m: of the
+//   land the reference hides, a third showed through by a tenth or more). The steps of such a ray are laid only where
+//   the body's column map (cloudbody.js CLOUD_COLS: for each block of columns, the lowest and highest cloud) says its
+//   heights meet cloud: the stretch is cut into segments at most COL_SEG m across the land (at most COL_K), the part of
+//   each between its block's lowest and highest cloud kept, and the 8 steps laid evenly over the parts kept, none in
+//   the clear air between (colMarch). One read of a 32 x 32 map a segment (COL_K at most), no step more; a ray that
+//   meets no cloud there takes no step of the band at all. For a ray from an eye in clear air COL_H over the clouds'
+//   base, going down more than COL_Y. (COLMAP; ?cl_colmap=0 as until this change)
+// (?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_topdown=0&cl_colmap=0: as until build 1116)
 const KG_DOWN = knob('kgdown', 0.22), OVER = knob('over', 1), OVER_THR = knob('overthr', 0.5), OVER_F = knob('overf', 0.36);
 const OVER_PROBES = Math.round(+knob('overprobes', 2)), OVER_RAY = Math.round(+knob('overray', 2)), FAR_PRE = knob('farpre', 1);
 const OVER_COL = Math.round(+knob('overcol', 3)), OVER_RUN = knob('overrun', 120), FAR2 = knob('far2', 1);
 const OVER_LAST = Math.round(+knob('overlast', OVER_COL)), FAR_KG = knob('farkg', KG_DOWN), TOP_DOWN = knob('topdown', 1);
 // (how steeply down a ray must go: for the even steps, from FA0 to FA1 of its fall a metre; for the search, OVER_Y)
 const FA0 = knob('fa0', 0.03), FA1 = knob('fa1', 0.12), OVER_Y = knob('overy', 0.06);
+// (COL_K 12 at most: the segments' kept parts are packed a byte each in a vec3u. COL_Y: how steeply down a ray must go,
+// a metre's fall a metre, 0.02 (1.1 degrees: the search's OVER_Y, 3.4 degrees, left a ray just over it to the old
+// steps, the near heaps along a line across the picture as see-through as before); COL_H: how far over the clouds' base
+// over its own land the eye must be, m)
+const COLMAP = knob('colmap', 1), COL_SEG = knob('colseg', 192), COL_K = Math.min(Math.max(Math.round(+knob('colk', 12)), 1), 12);
+const COL_Y = knob('coly', 0.02), COL_H = knob('colh', 120);
 // (how deep in cloud the eye is, from the cloud's water at the eye: none under 0.1, all of it at 0.6. For an eye
 // skimming over a heap's top, EYE0 and EYE1: none where no cloud is drawn yet (the outline begins at EDGE0). Until
 // build 1116 such an eye, in the veil round the top, counted as half inside, and the heap under it was thinned to mist
@@ -520,6 +536,7 @@ ${SKY}
 @group(1) @binding(7) var tShape : texture_3d<f32>;
 @group(1) @binding(8) var tLut : texture_3d<f32>;
 @group(1) @binding(9) var tLutAmb : texture_3d<f32>;
+@group(1) @binding(10) var tK : texture_2d<f32>;
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 const WTILE = 32768.0;
@@ -1419,6 +1436,65 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     (*r).C += k * ((relDir * sunFac * mix(1.0, ao, ${knob('aod', 0.7)}) + relAmb * skyFac * ao) - relDir - relAmb);
   }
 }
+// The body's column map at a spot (sim.js CK, cloudbody.js CLOUD_BLOCKS): the lowest and highest height (window y) any
+// cloud of the block of columns there reaches, over those columns and the 2 round them; none: x over y. Its texels
+// are 192 m, in the body's own drifting frame (the same place as volAt's); one load, no filtering.
+fn colAt(q : vec2f) -> vec2f {
+  let c = textureLoad(tK, vec2i(floor((q + R.vol.xy) * (${COL_N}.0 / VOL_SPAN))) & vec2i(${COL_N - 1}), 0);
+  return R.vol.z + VOL_H * c.xy;
+}
+// The band's steps of a ray going down from over the clouds, laid only where the column map says it can meet cloud
+// (COLMAP, see KG_DOWN; t0, len: the ray's stretch through the band). The stretch is cut into K segments of at most
+// COL_SEG m across the land (half of one is no further from its middle than the map's block holds round the spot);
+// of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of the segment,
+// rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts kept, nB of them as a
+// stretch of that length would get. Each step's sample stands for its share of the parts kept, ds; where a stretch
+// of clear air was skipped before a sample, the skin's bisection starts afresh from where the kept part begins (the
+// search for a stepped-over heap keeps its place from the sample before: what came to stand over the ray across the
+// skipped air is still looked for).
+fn colMarch(r : ptr<function, Ray>, t0 : f32, len : f32, jit : f32, N : i32) {
+  let ro = (*r).o; let rd = (*r).d;
+  let K = clamp(i32(ceil(len * length(rd.xz) / ${COL_SEG})), 1, ${COL_K});
+  let sl = len / f32(K);
+  var occ = vec3u(0u); var sum = 0u;
+  for (var j = 0; j < K; j++) {
+    let ta = t0 + sl * f32(j);
+    let c = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
+    if (c.x >= c.y) { continue; }
+    // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
+    let a = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+    let b = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+    if (b <= a) { continue; }
+    let w = (a | (b << 4u)) << (8u * u32(j & 3));
+    if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
+    sum += b - a;
+  }
+  if (sum == 0u) { return; }
+  let q = sl / 15.0;
+  let tot = f32(sum) * q;
+  let nB = min(N, i32(tot / ${knob('nblen', 60)}) + 3);
+  let ds = tot / f32(nB);
+  var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
+  for (var i = 0; i < nB; i++) {
+    let u = (f32(i) + jit) * ds;
+    // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
+    loop {
+      bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
+      if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
+      acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
+    }
+    let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
+    let tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
+    let us = f32(i) * ds;
+    let tS = select(tA, tA + (us - acc), us >= acc);
+    if (tIn - tPrev > ds * 1.01 + 1.0) { pT = -1.0; }
+    tPrev = tIn;
+    cbFlush(r, tIn);
+    overLeft = nB - 1 - i;
+    bandStep(r, tIn, ds, tS);
+    if ((*r).T < 0.04) { break; }
+  }
+}
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
   let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
@@ -1494,15 +1570,21 @@ const MAXD = 46000.0;
       overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL};
       pAt = t0; if (overOn) { pAt = min(t0, max((R.band.y - ro.y) / rd.y, 0.0)); }
       pA = select(0.0, v.eyeA, pAt <= 0.0);
-      for (var i = 0; i < nB; i++) {
-        let xf = (f32(i) + 1.0) / f32(nB);
-        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-        let ds = tn - prev;
-        cbFlush(&r, prev + ds * jit);
-        overLeft = nB - 1 - i;
-        bandStep(&r, prev + ds * jit, ds, prev);
-        prev = tn;
-        if (r.T < 0.04) { break; }
+      // (a ray going down, from an eye in clear air COL_H over the clouds' base there: the steps only where the column
+      // map says cloud can be, see COLMAP; from under the base, from just over it and from an eye in a cloud, as ever)
+      if (${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn <= 0.0) {
+        colMarch(&r, t0, len, jit, N);
+      } else {
+        for (var i = 0; i < nB; i++) {
+          let xf = (f32(i) + 1.0) / f32(nB);
+          let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+          let ds = tn - prev;
+          cbFlush(&r, prev + ds * jit);
+          overLeft = nB - 1 - i;
+          bandStep(&r, prev + ds * jit, ds, prev);
+          prev = tn;
+          if (r.T < 0.04) { break; }
+        }
       }
     }
   }

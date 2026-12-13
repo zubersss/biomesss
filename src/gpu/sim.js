@@ -7,7 +7,7 @@
 // every step of the cycle are made while loading.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, computePipeline, toHalf } from './util.js';
 import { shiftArray, TILE_CELLS } from '../world/stream.js';
-import { CLOUD_SEEDS, CLOUD_BODY, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS } from './wgsl/cloudbody.js';
+import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
@@ -56,7 +56,8 @@ struct U { d : vec4f }
 // 1.5 without at build 222. The sand has no part in it since build 434: its shader is build 222's again, see NOTES.md.)
 // The simulation never stops: a stage that runs every 2nd or 4th frame advances 2 or 4 steps each time.
 // The air box (clouds) always advances four steps at once, but a quarter of the box per frame (SLABS).
-const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3], 'cloud seeds': [4, 0], 'cloud body': [4, 1] };
+// (the cloud body's column map: on the step the body's new copy is finished, after it; see CLOUD_COLS)
+const ALWAYS = { 'clouds': [4, 1], 'rain and shadow': [4, 2], 'cover': [4, 3], 'flowers': [4, 3], 'cloud seeds': [4, 0], 'cloud body': [4, 1], 'cloud columns': [4, 1], 'cloud blocks': [4, 1] };
 export const SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, 'sand and snow': [2, 0], 'water flux': [2, 1], 'water depth': [2, 1], 'ground state': [2, 1] },
@@ -221,7 +222,10 @@ export class Sim {
     // the cloud body (wgsl/cloudbody.js): a volume that wraps in a frame drifting with the wind aloft, and the map of
     // what the weather's seeds want, in the same frame: neither is moved with the window (see shift)
     const CV = this.field('CV', VOL_N, 'rgba8unorm', VOL_L), CM = this.field('CM', SEEDMAP_N, F16);
-    CV.wraps = CM.wraps = true;
+    // (and where in each of its columns, and each block of columns, cloud can be: the march's steps from over the
+    // clouds go only there; made from the body's copy as it is finished, so the two are current together)
+    const CC = this.field('CC', VOL_N, 'rgba8unorm'), CK = this.field('CK', COL_N, 'rgba8unorm');
+    CV.wraps = CM.wraps = CC.wraps = CK.wraps = true;
     // (the powers' marks on the clouds: the engine's map, made before the simulation; standing alone, an empty one)
     if (!this.cloudEditTex) { const t = this.cloudEditTex = device.createTexture({ label: 'cloud marks (none)', size: [1, 1], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING }); t.view = t.createView(); this._ownEdit = t; }
     // (the 3D cumulus billow volume & 8-archetype Hero Cloud Atlas: passed in from engine.cloudNoise so CLOUD_BODY
@@ -328,6 +332,8 @@ export class Sim {
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
     this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }, { f: this.cloudShapeTex, type: 'float', dim: '3d' }, { f: this.cloudAtlasTex, type: 'float', dim: '3d' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
+    this.declare('cloud columns', CLOUD_COLS, [fresh(CV)], [CC]);
+    this.declare('cloud blocks', CLOUD_BLOCKS, [fresh(CC)], [CK]);
     this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
