@@ -16023,6 +16023,7 @@ var COL_N = 32;
 var COL_B = VOL_N / COL_N;
 var COL_THR = knob("colthr", 0.1);
 var COL_DIL = Math.round(+knob("coldil", 2));
+var COL_WIDE = Math.max(Math.round(+knob("colwide", 5)), COL_DIL);
 var CLOUD_COLS = (
   /* wgsl */
   `
@@ -16054,15 +16055,18 @@ var CLOUD_BLOCKS = (
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let b = vec2i(id.xy);
   if (b.x >= ${COL_N} || b.y >= ${COL_N}) { return; }
-  var lo = 1.0; var hi = 0.0;
-  let c0 = b * ${COL_B} - vec2i(${COL_DIL});
-  for (var j = 0; j < ${COL_B + 2 * COL_DIL}; j++) {
-    for (var i = 0; i < ${COL_B + 2 * COL_DIL}; i++) {
+  var lo = 1.0; var hi = 0.0; var lo2 = 1.0; var hi2 = 0.0;
+  let c0 = b * ${COL_B} - vec2i(${COL_WIDE});
+  for (var j = 0; j < ${COL_B + 2 * COL_WIDE}; j++) {
+    for (var i = 0; i < ${COL_B + 2 * COL_WIDE}; i++) {
       let c = textureLoad(tC, (c0 + vec2i(i, j)) & vec2i(${VOL_N - 1}), 0);
-      if (c.x < c.y) { lo = min(lo, c.x); hi = max(hi, c.y); }
+      if (c.x < c.y) {
+        lo2 = min(lo2, c.x); hi2 = max(hi2, c.y);
+        if (min(i, j) >= ${COL_WIDE - COL_DIL} && max(i, j) < ${COL_B + COL_WIDE + COL_DIL}) { lo = min(lo, c.x); hi = max(hi, c.y); }
+      }
     }
   }
-  textureStore(oK, b, vec4f(lo, hi, 0.0, 0.0));
+  textureStore(oK, b, vec4f(lo, hi, lo2, hi2));
 }
 `
 );
@@ -16509,6 +16513,31 @@ async function makeCloudNoise(device) {
   return out;
 }
 
+// src/gpu/wgsl/cloudfar.js
+var FAR_MAP_N = 32;
+var FAR_MAP_B = SEEDMAP_N / FAR_MAP_N;
+var FAR_MAP_THR = knob("farthr", 0.05);
+var CLOUD_FAR_MAP = (
+  /* wgsl */
+  `
+@group(1) @binding(0) var tM : texture_2d<f32>;
+@group(1) @binding(1) var oF : texture_storage_2d<rgba16float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let b = vec2i(id.xy);
+  if (b.x >= ${FAR_MAP_N} || b.y >= ${FAR_MAP_N}) { return; }
+  var lo = 1e4; var hi = -1e4;
+  let c0 = b * ${FAR_MAP_B} - vec2i(1);
+  for (var j = 0; j < ${FAR_MAP_B + 2}; j++) {
+    for (var i = 0; i < ${FAR_MAP_B + 2}; i++) {
+      let m = textureLoad(tM, (c0 + vec2i(i, j)) & vec2i(${SEEDMAP_N - 1}), 0);
+      if (m.x >= ${FAR_MAP_THR}) { lo = min(lo, m.y); hi = max(hi, m.y + m.z); }
+    }
+  }
+  textureStore(oF, b, vec4f(lo, hi, 0.0, 0.0));
+}
+`
+);
+
 // src/gpu/wgsl/clouds.js
 var _clQ = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var _legacyShade = !!(_clQ && (_clQ.has("cl_up") || _clQ.has("cl_down") || _clQ.has("cl_downmin")));
@@ -16912,8 +16941,18 @@ var COL_SEG = knob("colseg", 192);
 var COL_K = Math.min(Math.max(Math.round(+knob("colk", 12)), 1), 12);
 var COL_Y = knob("coly", 0.02);
 var COL_H = knob("colh", 120);
+var COL_EYE = knob("coleye", 0.5);
+var OVER_CAP = knob("overcap", 1);
+var OVER_CAPMIN = knob("overcapmin", 20);
 var EYE0 = knob("eye0", 0.22);
 var EYE1 = knob("eye1", 0.68);
+var FAR_SCAN = knob("farscan", 0);
+var FAR_MAP = knob("farmap", 1);
+var FAR_SP = knob("farsp", 90);
+var FAR_RPS = knob("farrps", 8);
+var FAR_CELLS = Math.round(+knob("farcells", 16));
+var FS0 = knob("fs0", 0.03);
+var FS1 = knob("fs1", 0.06);
 var volMarch = () => (
   /* wgsl */
   `
@@ -16933,6 +16972,7 @@ ${SKY}
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 const WTILE = 32768.0;
+@group(1) @binding(11) var tF : texture_2d<f32>;
 fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
 ${VOL_FIELD}
 // (eye: how deep in cloud the eye is 0..1, the same at the three corners. The cloud at the eye itself, or cloud on
@@ -17161,6 +17201,9 @@ var<private> overOn : bool = false;
 var<private> overN : i32 = 0;
 var<private> overC : i32 = 0;
 var<private> overLeft : i32 = 0;      // (the band's steps this ray has yet to take after this one)
+// (where the search moved a step's sample into a body it had stepped over: how far along the ray that body can be
+// deep, from the depth of cloud it put over the ray (OVER_CAP); 0: not moved)
+var<private> capLen : f32 = 0.0;
 var<private> pA : f32 = 0.0;
 var<private> pAt : f32 = -1.0;
 // How brightly the fine lumps of a body's surface take the light where the ray met it (1: plainly; set by bandStep
@@ -17272,6 +17315,7 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
   let near = 1.0 - boxFar(p.xz);
   if (near <= 0.0) { pT = -1.0; pAt = -1.0; return; }
   var v = volAt(p);
+  capLen = 0.0;
   if (overOn) {
     // (a ray going down from over the clouds: has it stepped over a heap since its last sample? See KG_DOWN. The body is
     // looked for where half of the depth that has come to stand over the ray lies: under a probe that has less over
@@ -17301,7 +17345,14 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
           let tm = 0.5 * (tA + tB);
           let pm = (*r).o + (*r).d * tm;
           let vm = volAt(pm);
-          if (vm.r * 2.0 >= ${OVER_F}) { t = tm; p = pm; v = vm; break; }
+          if (vm.r * 2.0 >= ${OVER_F}) {
+            t = tm; p = pm; v = vm;
+            // (the depth the body put over the ray, at the body's light density a metre, is how thick it is; a ray going
+            // down can be inside it at most that thickness over its fall: a thin low cloud found so stands for that
+            // much of the ray, not the whole step, which made a faint mist under the eye a solid grey patch)
+            capLen = (aT - pA) / max(R.vol.w * ${LIGHT_THIN} * max(-(*r).d.y, 0.05), 1e-4);
+            break;
+          }
           if (vm.a * OD_MAX > aMid) { tB = tm; } else { tA = tm; pT = tm; pG = 0.0; pF = vm.r * 2.0; pOd = vm.ba * OD_MAX; }
         }
       }
@@ -17455,6 +17506,7 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
       odS = mix(odS, sS + 0.72, sf); odK = mix(odK, sK + 0.28, sf); skinLit = mix(1.0, 0.89, sf);
     }
   }
+  if (${OVER_CAP} > 0.5 && capLen > 0.0) { dsS = min(dsS, max(capLen, ${OVER_CAPMIN})); }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
@@ -17534,6 +17586,89 @@ fn farStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
   if (w2 < 1.0) { len = -log(max(1.0 - w2 * (1.0 - exp(-sg * len)), 1e-6)) / max(sg, 1e-6); }
   shade(r, p, t, len, sg, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
   heavyK = 0.0; relOn = 0.0;
+}
+// The far sky from over the clouds (FAR_SCAN): farS 0..1, how much the ray is one going down from an eye over them
+// and out of any cloud; 0, the far steps above as ever.
+var<private> farS : f32 = 0.0;
+// (one run of reads in cloud, one after another: one shade, at its first read p, t, with the column c there (x the
+// densest read's), over the run's length len and its optical depth od; the light as a far step's, farStep)
+fn farRun(r : ptr<function, Ray>, p : vec3f, t : f32, c : vec4f, len : f32, od : f32) {
+  cbFlush(r, t);
+  let hc = smoothstep(1.1, 1.5, c.x);
+  let heavy = hc * mix(1.0, 0.55, smoothstep(0.65, 1.0, c.w));
+  let hLow = hc * (1.0 - smoothstep(0.12, 0.6, c.w));
+  skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
+  let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
+  heavyK = heavy;
+  relOn = ${knob("relfar", 1)};
+  shade(r, p, t, len, od / max(len, 1e-3), 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
+  heavyK = 0.0; relOn = 0.0;
+}
+// (tA, tB: the far stretch, as the far steps'. Its part between the far clouds' highest top and lowest base, walked
+// block by block over the far map, at most FAR_CELLS blocks; in each, only the heights between its block's lowest base
+// and highest top, read every FAR_SP m at the ray's own height, each read slid by the jitter within its own share; at
+// most nf * FAR_RPS reads and nf shades (nf: the far steps' number). Nearer the horizon (farS under 1) the reads fewer
+// and spread over the whole stretch, nf of them at farS 0, as the far steps.)
+fn farScan(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, tA : f32, tB : f32, jit : f32) {
+  var tc = max(tA, (R.drC.w - 60.0 - ro.y) / rd.y);
+  let t1 = min(tB, (R.slab.z + 20.0 - ro.y) / rd.y);
+  if (t1 <= tc) { return; }
+  let nf = max(R.slab.x, 1.0);
+  let nMax = mix(nf, nf * ${FAR_RPS}, farS);
+  let sp = max(${FAR_SP}, mix((t1 - tc) / nMax, ${FAR_SP}, farS));
+  let gk = ${FAR_MAP_N}.0 / SPM;
+  let g0 = (ro.xz + R.vol2.xy) * gk;
+  let dg = rd.xz * gk;
+  let up = dg >= vec2f(0.0);
+  let sdg = select(min(dg, vec2f(-1e-9)), max(dg, vec2f(1e-9)), up);
+  var cell = vec2i(floor(g0 + dg * tc));
+  let stp = select(vec2i(-1), vec2i(1), up);
+  var tN = (vec2f(cell) + select(vec2f(0.0), vec2f(1.0), up) - g0) / sdg;
+  let tD = abs(vec2f(1.0) / sdg);
+  var reads = 0.0; var shades = 0.0;
+  var gT = -1.0; var gP = vec3f(0.0); var gC = vec4f(0.0); var gL = 0.0; var gO = 0.0;
+  var done = false;
+  for (var i = 0; i < ${FAR_CELLS}; i++) {
+    let tb = min(min(tN.x, tN.y), t1);
+    // (x the block's lowest base, y its highest top, against the layer's base; none: x 1e4, y -1e4)
+    var lh = vec2f(-1e4, 1e4);
+    if (${FAR_MAP} > 0.5) { lh = textureLoad(tF, cell & vec2i(${FAR_MAP_N - 1}), 0).xy; }
+    let a = max(tc, (R.vol2.z + lh.y - ro.y) / rd.y);
+    let b = min(tb, (R.vol2.z + lh.x - 20.0 - ro.y) / rd.y);
+    if (b > a) {
+      let n = max(i32(round((b - a) / sp)), 1);
+      let sl = (b - a) / f32(n);
+      let wd = clamp(sl / 3000.0, 0.0, 0.25);
+      for (var k = 0; k < n; k++) {
+        if (reads >= nMax - 0.001) { done = true; break; }
+        reads += 1.0;
+        let t = a + (f32(k) + jit) * sl;
+        let p = ro + rd * t;
+        let kb = boxFar(p.xz);
+        var c = vec4f(0.0); var od = 0.0;
+        if (kb > 0.0) {
+          c = farAt(p);
+          if (c.x > 0.0) { od = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4) * R.vol.w * kb * sl; }
+        }
+        if (od > 1e-4) {
+          if (gT < 0.0) {
+            if (shades >= nf) { done = true; break; }
+            gT = t; gP = p; gC = c; gL = 0.0; gO = 0.0; shades += 1.0;
+          }
+          gC.x = max(gC.x, c.x); gL += sl; gO += od;
+          if ((*r).T * exp(-gO) < 0.04) { done = true; break; }
+        } else if (gT >= 0.0) {
+          farRun(r, gP, gT, gC, gL, gO); gT = -1.0;
+        }
+      }
+    }
+    if (done) { break; }
+    if (gT >= 0.0) { farRun(r, gP, gT, gC, gL, gO); gT = -1.0; }
+    if ((*r).T < 0.04 || tb >= t1) { break; }
+    tc = tb;
+    if (tN.x < tN.y) { cell.x += stp.x; tN.x += tD.x; } else { cell.y += stp.y; tN.y += tD.y; }
+  }
+  if (gT >= 0.0) { farRun(r, gP, gT, gC, gL, gO); }
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -17830,63 +17965,12 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
   }
 }
 // The body's column map at a spot (sim.js CK, cloudbody.js CLOUD_BLOCKS): the lowest and highest height (window y) any
-// cloud of the block of columns there reaches, over those columns and the 2 round them; none: x over y. Its texels
-// are 192 m, in the body's own drifting frame (the same place as volAt's); one load, no filtering.
-fn colAt(q : vec2f) -> vec2f {
+// cloud of the block of columns there reaches, over those columns and the 2 round them (xy) and the 5 round them (zw,
+// for a segment longer than the map's block); none: x over y. Its texels are 192 m, in the body's own drifting frame
+// (the same place as volAt's); one load, no filtering.
+fn colAt(q : vec2f) -> vec4f {
   let c = textureLoad(tK, vec2i(floor((q + R.vol.xy) * (${COL_N}.0 / VOL_SPAN))) & vec2i(${COL_N - 1}), 0);
-  return R.vol.z + VOL_H * c.xy;
-}
-// The band's steps of a ray going down from over the clouds, laid only where the column map says it can meet cloud
-// (COLMAP, see KG_DOWN; t0, len: the ray's stretch through the band). The stretch is cut into K segments of at most
-// COL_SEG m across the land (half of one is no further from its middle than the map's block holds round the spot);
-// of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of the segment,
-// rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts kept, nB of them as a
-// stretch of that length would get. Each step's sample stands for its share of the parts kept, ds; where a stretch
-// of clear air was skipped before a sample, the skin's bisection starts afresh from where the kept part begins (the
-// search for a stepped-over heap keeps its place from the sample before: what came to stand over the ray across the
-// skipped air is still looked for).
-fn colMarch(r : ptr<function, Ray>, t0 : f32, len : f32, jit : f32, N : i32) {
-  let ro = (*r).o; let rd = (*r).d;
-  let K = clamp(i32(ceil(len * length(rd.xz) / ${COL_SEG})), 1, ${COL_K});
-  let sl = len / f32(K);
-  var occ = vec3u(0u); var sum = 0u;
-  for (var j = 0; j < K; j++) {
-    let ta = t0 + sl * f32(j);
-    let c = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
-    if (c.x >= c.y) { continue; }
-    // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
-    let a = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
-    let b = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
-    if (b <= a) { continue; }
-    let w = (a | (b << 4u)) << (8u * u32(j & 3));
-    if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
-    sum += b - a;
-  }
-  if (sum == 0u) { return; }
-  let q = sl / 15.0;
-  let tot = f32(sum) * q;
-  let nB = min(N, i32(tot / ${knob("nblen", 60)}) + 3);
-  let ds = tot / f32(nB);
-  var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
-  for (var i = 0; i < nB; i++) {
-    let u = (f32(i) + jit) * ds;
-    // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
-    loop {
-      bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
-      if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
-      acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
-    }
-    let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
-    let tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
-    let us = f32(i) * ds;
-    let tS = select(tA, tA + (us - acc), us >= acc);
-    if (tIn - tPrev > ds * 1.01 + 1.0) { pT = -1.0; }
-    tPrev = tIn;
-    cbFlush(r, tIn);
-    overLeft = nB - 1 - i;
-    bandStep(r, tIn, ds, tS);
-    if ((*r).T < 0.04) { break; }
-  }
+  return vec4f(R.vol.z) + VOL_H * c;
 }
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
@@ -17926,6 +18010,8 @@ const MAXD = 46000.0;
   let farStart = squareOut(ro, rd, NEAR_IN);
   let N = i32(F.sky[3].w);
   farW = ${FAR_PRE} * smoothstep(0.03, 0.12, -rd.y) * smoothstep(20.0, 80.0, ro.y - F.sky[3].z);
+  // (the far sky's scan: from over the clouds' base and out of cloud only, see FAR_SCAN; else the far steps as ever)
+  farS = select(0.0, ${FAR_SCAN} * ${FAR_PRE} * smoothstep(${FS0}, ${FS1}, -rd.y) * smoothstep(20.0, 80.0, ro.y - F.sky[3].z), eyeIn <= 0.0);
   // the storms' thunderclouds: where along the ray each may begin
   cbJit = jit; cbMaxd = maxd;
   for (var i = 0; i < 3; i++) { if (R.cb[i].z > 0.0 && R.cb[i].w > 1.0) { cbT[i] = cbTrace(ro, rd, cbAt(i), maxd); } }
@@ -17963,21 +18049,80 @@ const MAXD = 46000.0;
       overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL};
       pAt = t0; if (overOn) { pAt = min(t0, max((R.band.y - ro.y) / rd.y, 0.0)); }
       pA = select(0.0, v.eyeA, pAt <= 0.0);
-      // (a ray going down, from an eye in clear air COL_H over the clouds' base there: the steps only where the column
-      // map says cloud can be, see COLMAP; from under the base, from just over it and from an eye in a cloud, as ever)
-      if (${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn <= 0.0) {
-        colMarch(&r, t0, len, jit, N);
-      } else {
-        for (var i = 0; i < nB; i++) {
-          let xf = (f32(i) + 1.0) / f32(nB);
-          let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-          let ds = tn - prev;
-          cbFlush(&r, prev + ds * jit);
-          overLeft = nB - 1 - i;
-          bandStep(&r, prev + ds * jit, ds, prev);
-          prev = tn;
-          if (r.T < 0.04) { break; }
+      // The steps of a ray going down from an eye COL_H over the clouds' base there are laid only where the column map
+      // says it can meet cloud (COLMAP, see KG_DOWN). The stretch is cut into K segments of at most COL_SEG m across the
+      // land; of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of
+      // the segment, rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts
+      // kept, as many as a stretch of that length would get. Past COL_K segments they grow longer than a block of the
+      // map, and its wider range is read (the cloud within 240 m of the block: half a segment of 430 m, K * 430 m is
+      // more than any stretch in the near box). (R.hv.z: the tests' reference picture is marched without the map.)
+      let colOn = ${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn < ${COL_EYE} && R.hv.z < 0.5;
+      var K = 1; var sl = len; var occ = vec3u(0u); var dsC = 0.0;
+      if (colOn) {
+        let run = len * length(rd.xz);
+        K = clamp(i32(ceil(run / ${COL_SEG})), 1, ${COL_K});
+        sl = len / f32(K);
+        let wide = run > ${COL_SEG} * 1.02 * f32(K);
+        var sum = 0u;
+        for (var j = 0; j < K; j++) {
+          let ta = t0 + sl * f32(j);
+          let c4 = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
+          let c = select(c4.xy, c4.zw, wide);
+          if (c.x >= c.y) { continue; }
+          // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
+          let ka = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+          let kb = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+          if (kb <= ka) { continue; }
+          let w = (ka | (kb << 4u)) << (8u * u32(j & 3));
+          if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
+          sum += kb - ka;
         }
+        let tot = f32(sum) * sl / 15.0;
+        nB = select(0, min(N, i32(tot / ${knob("nblen", 60)}) + 3), sum > 0u);
+        dsC = tot / f32(max(nB, 1));
+      }
+      let q = sl / 15.0;
+      var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
+      // (ONE loop for both layouts, so that the step and the thunderclouds' march stand once in the shader. A ray of
+      // the column map takes one turn more, past its last step: the thunderclouds that begin before the band's end
+      // are drawn there, before the murk and the rain behind them. They are not in the map, and a ray that met no
+      // cloud of the body, or none past a tower, drew the rain in front of it until build 1121.)
+      let nL = nB + select(0, 1, colOn);
+      for (var i = 0; i < nL; i++) {
+        var tIn = t1; var ds = 0.0; var tSt = t1;
+        if (i < nB) {
+          if (colOn) {
+            ds = dsC;
+            let u = (f32(i) + jit) * ds;
+            // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
+            loop {
+              bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
+              if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
+              acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
+            }
+            let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
+            tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
+            let us = f32(i) * ds;
+            tSt = select(tA, tA + (us - acc), us >= acc);
+            // (clear air was skipped before this sample: what the sample before knew is of another cloud. The skin is
+            // looked for from where the kept part begins, and so is a stepped-over heap: the map says none stands in
+            // the air skipped. The ray's first sample keeps the search's own start, the band's whole top.)
+            if (tIn - tPrev > ds * 1.01 + 1.0) {
+              pT = -1.0; pG = 0.0; tSt = tA;
+              if (tPrev > -1e8 && pAt >= 0.0) { pAt = max(pAt, tA); }
+            }
+            tPrev = tIn;
+          } else {
+            let xf = (f32(i) + 1.0) / f32(nB);
+            let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+            ds = tn - prev; tIn = prev + ds * jit; tSt = prev; prev = tn;
+          }
+        }
+        cbFlush(&r, tIn);
+        if (i >= nB) { break; }
+        overLeft = nB - 1 - i;
+        bandStep(&r, tIn, ds, tSt);
+        if (r.T < 0.04) { break; }
       }
     }
   }
@@ -18022,7 +18167,9 @@ const MAXD = 46000.0;
     let fb = slabT(ro, rd, R.slab.z, R.drC.w, maxd);
     let t0 = max(fb.x, farStart); let t1 = fb.y;
     let len = t1 - t0;
-    if (len > 1.0 && r.T > 0.04) {
+    if (len > 1.0 && r.T > 0.04 && farS > 0.0) {
+      farScan(&r, ro, rd, t0, t1, jit);
+    } else if (len > 1.0 && r.T > 0.04) {
       // (from over the clouds the far steps nearly even too, as the band's (KG_DOWN): the last far step was the
       // longest, over twice the first, and a heap in it was met least often; from the ground, farW 0, as ever)
       let kg = clamp(mix(0.7, ${FAR_KG}, farW) * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
@@ -18506,7 +18653,7 @@ struct U { d : vec4f }
 }
 `
 );
-var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3], "cloud seeds": [4, 0], "cloud body": [4, 1], "cloud columns": [4, 1], "cloud blocks": [4, 1] };
+var ALWAYS = { "clouds": [4, 1], "rain and shadow": [4, 2], "cover": [4, 3], "flowers": [4, 3], "cloud seeds": [4, 0], "cloud body": [4, 1], "cloud columns": [4, 1], "cloud blocks": [4, 1], "cloud far map": [4, 0] };
 var SCHEDULES = [
   { ...ALWAYS },
   { ...ALWAYS, "sand and snow": [2, 0], "water flux": [2, 1], "water depth": [2, 1], "ground state": [2, 1] },
@@ -18864,6 +19011,9 @@ var Sim = class _Sim {
     this.declare("particles", PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B2), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare("probe", PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare("folk probe", FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
+    const CF = this.field("CF", FAR_MAP_N, F16);
+    CF.wraps = true;
+    this.declare("cloud far map", CLOUD_FAR_MAP, [fresh(CM)], [CF]);
     await this.build(progress);
     this.reset();
     await this._loadMove();
@@ -38485,10 +38635,10 @@ var Engine = class {
     this.lMarchSub = layout(device, "cloud march sub", [L.ubo(0, "vf")]);
     this.bgMarchSub = bindGroup(device, "cloud march sub", this.lMarchSub, [this.cloudUBO]);
     this.cloudPackBaked = !!cn.baked;
-    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d"), L.tex(8, "f", "float", "3d"), L.tex(9, "f", "float", "3d"), L.tex(10, "f")]);
+    this.lVol = layout(device, "cloud body march", [L.tex(0, "vf", "float", "3d"), L.tex(1, "f"), L.tex(2, "f", "float", "3d"), L.tex(3, "f"), L.samp(4, "f"), L.samp(5, "vf"), L.tex(6, "f"), L.tex(7, "f", "float", "3d"), L.tex(8, "f", "float", "3d"), L.tex(9, "f", "float", "3d"), L.tex(10, "f"), L.tex(11, "f")]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view, this.sim.viewAt("CK", c, k)]));
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt("CV", c, k), this.sim.viewAt("CM", c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view, this.sim.viewAt("CK", c, k), this.sim.viewAt("CF", c, k)]));
     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
       renderPipeline(device, "cloud history", [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, "cloud body march", [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
@@ -39536,7 +39686,8 @@ var Engine = class {
     if (this.cloudSeeds && this.cloudSeeds.heavyNear > 1.08) this._heavyT = this.time;
     r[108] = this.time - this._heavyT < 3 ? 1 : 0;
     r[109] = this.cloudTopDown ?? this.cloudBand[1];
-    r[110] = r[111] = 0;
+    r[110] = this.cloudRefNoCol ? 1 : 0;
+    r[111] = 0;
     const cuts = this.cloudCuts;
     for (let k2 = 0; k2 < 2; k2++) {
       const o = k2 * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
