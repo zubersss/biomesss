@@ -35383,6 +35383,10 @@ var _cache = /* @__PURE__ */ new Map();
 function aaaDisabled() {
   return typeof location !== "undefined" && new URLSearchParams(location.search).get("aaa") === "0";
 }
+function groundPackUrl() {
+  const v = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("ground");
+  return v === "3" ? "./assets/aaa/pbrpack_v3.bin" : "./assets/aaa/pbrpack_v4.bin";
+}
 function pbrRequestedSize() {
   if (typeof location === "undefined") return 512;
   const v = +(new URLSearchParams(location.search).get("pbr") || 0);
@@ -35536,9 +35540,19 @@ function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
     sz = hsz;
   }
 }
-async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
+function groundLayersFor(biomeId, cnt) {
+  const take = [];
+  for (let t = 0; t < 8; t++) take.push(Math.min(t, cnt - 1));
+  if (biomeId === "prairie" && cnt >= 9) {
+    take[7] = 8;
+    take[6] = 4;
+  }
+  return take;
+}
+async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biomeId = "") {
   const LAYERS = 8;
-  let dstN = 1, count = LAYERS, decoded = null, pbrVer = 0;
+  const count = LAYERS;
+  let dstN = 1, decoded = null, pbrVer = 0, fileLayers = 0;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const ver = dv.getUint32(4, true);
@@ -35547,12 +35561,14 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
       const srcN = dv.getUint32(12, true);
       const cnt = dv.getUint32(16, true);
       if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
-        count = Math.max(cnt, LAYERS);
+        const take = groundLayersFor(biomeId, cnt);
+        fileLayers = cnt;
+        const shown = Math.min(cnt, LAYERS);
         dstN = Math.min(pbrRequestedSize(), srcN);
         const tileTexels = dstN * dstN * 341 / 256;
-        if (!usePbrTex && dstN === 1024 && cnt * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 12e7)) dstN = 512;
+        if (!usePbrTex && dstN === 1024 && shown * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 12e7)) dstN = 512;
         let off = 64 + cnt * 12;
-        const jobs = [];
+        const jobs = new Array(cnt).fill(null);
         let ok = true;
         for (let t = 0; t < cnt; t++) {
           const lenA = dv.getUint32(64 + t * 12, true);
@@ -35568,9 +35584,12 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          if (take.includes(t)) jobs[t] = Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]);
         }
-        if (ok) decoded = await Promise.all(jobs);
+        if (ok) {
+          const got = await Promise.all(jobs);
+          decoded = take.slice(0, shown).map((t) => got[t]);
+        }
       }
     }
   }
@@ -35655,7 +35674,7 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   }
   pbrAlbTex.view = pbrAlbTex.createView({ dimension: "2d-array" });
   pbrNrmTex.view = pbrNrmTex.createView({ dimension: "2d-array" });
-  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
+  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: hasPbr ? buf.byteLength : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
@@ -36238,7 +36257,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const fetchFirst = async (a, b) => await fetchBin(a, false) || await fetchBin(b, false);
   const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
-    fetchFirst("./assets/aaa/pbrpack_v3.bin", "./assets/aaa/pbrpack_v2.bin"),
+    fetchBin(groundPackUrl(), false),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
     fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin"),
     fetchBin("./assets/aaa/forest_bark_v1.bin", false),
@@ -36248,7 +36267,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   ]);
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im, fx2] = await Promise.all([
-    parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),
+    parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex, biomeId),
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf),
     parseImpostorPack(device, imBuf),
@@ -36299,6 +36318,9 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     hasLut,
     hasPbr,
     pbrVer: pb.pbrVer,
+    // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
+    // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
+    groundPack: hasPbr ? `${groundPackUrl().split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
     hasArt,
     hasFoliage,
     folVer: fg.folVer,
@@ -50342,7 +50364,7 @@ async function startBenchmark(kind) {
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
-        `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}`,
+        `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}`,
         folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
