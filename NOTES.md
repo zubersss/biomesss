@@ -4624,6 +4624,19 @@ body's compute stage only, `cloudbody.js` `isV4`), shape 128^3, detail 64^3, wea
   rows above. Jungle `high1000` and `layer`: a soft deck with lobed gaps; in `layer160` faint upright streaks low on
   the nearest wall of cloud at the picture's left edge, in `layer300` a few pixels of frayed fringe on heap edges
   against the land (small; not looked into).
+- **A storm seen from over the clouds: the heaps under it are storm-dark, and the test's reference is not.** In the
+  storm-ahead view the heaps round the tower's foot (some 900 m across, the storm's heavy columns) are dark slate with
+  a lumpy edge against the white field, and the reference picture has them white. Not the march, the rain or the
+  tower: with the rain off or the tower off the dark patch is the same; with `heavyCol`, the volume's own heaviness
+  and the far steps' all 0 it is gone and the view is the reference's (three scratch builds, the rig). The reference
+  is drawn first, before `R.hv.x` is raised (see the test's header), so it shows the field without a storm's shade.
+  The dark patch is the game's storm shading (builds 950 to 1016: a heavy column's belly dark, and an ordinary heap
+  under a storm is all belly: `hk.y` is counted over the storm column's own height), seen from above for the first
+  time now that the heaps are drawn from there at all (the old knobs with the v4 pack: meanA 0.276, most of the field
+  missing). The same with the v3 pack, smaller. Whether heaps under a storm should be lighter seen from above is the
+  owner's taste (asked 2026-12-13); if so: fade the two floors (`OD_MAX * hk.y`, `HSUN * hk.y`) and the far steps'
+  `hLow` by `fromAbove` / `farW`, which leaves every view from the ground as it is.
+  Also ruled out on the way: more far steps (`far=24`) and `cl_farpre=0` leave the patch as it is.
 
 ## Water v2 pack: the Colab notebook, part 1 (2026-12-13)
 `tools/colab/bake_water_v2.ipynb` bakes `waterpack_v2.bin.gz` (magic BMWT, version 2): three textures to replace the

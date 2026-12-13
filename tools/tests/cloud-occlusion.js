@@ -12,6 +12,10 @@
 // a still view is given, 24; not `settle`, which is the game's own and makes its start take minutes on the rig); mv (m a frame), turn (rad a frame) and nf (frames) for the moving part; pics for pictures.
 // (storm=d: a storm 300 m wide d m behind the eye, or -d m before it, held while the pictures are drawn.) The reference is marched
 // without the body's column map (engine.cloudRefNoCol), so that it does not share the test's own way of laying steps.
+// (With a storm in the picture the two pictures' COLOURS differ under it: the reference is drawn first, before the
+// engine counts heavy cloud near the window (R.hv.x, CloudSeeds.heavyNear), so its heaps under the storm are fair white
+// where the still view's, drawn later, are a storm's dark slate. The game's own look is the still view's. The numbers,
+// what hides and where a cloud starts, are not touched by it.)
 // The march and the history as they were until build 1116, to compare:
 //   &cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0&cl_overcap=0
 // What it returns, for still and moving (of the pixels where the reference finds cloud hiding nine tenths, wholly in
