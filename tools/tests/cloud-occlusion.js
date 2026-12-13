@@ -8,8 +8,8 @@
 //     --url "?place=prairie&nogov&cloudcover=0.25&H=350&pitch=1.1&ref=96&cl_nblen=8&mv=3&turn=0.004&nf=24&pics"
 // In the page's address: H (m over the land), pitch, yaw, at=x,z; steps (8) and ref (64) the two step counts, far (3)
 // and farref (24) the far sky's
-// (cl_nblen=8 with a ref over 14: the march lays no more steps than one every cl_nblen m otherwise); settle (frames a
-// still view is given, 24); mv (m a frame), turn (rad a frame) and nf (frames) for the moving part; pics for pictures.
+// (cl_nblen=8 with a ref over 14: the march lays no more steps than one every cl_nblen m otherwise); frames (the frames
+// a still view is given, 24; not `settle`, which is the game's own and makes its start take minutes on the rig); mv (m a frame), turn (rad a frame) and nf (frames) for the moving part; pics for pictures.
 // The march and the history as they were until build 1116, to compare:
 //   &cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6
 // What it returns, for still and moving (of the pixels where the reference finds cloud hiding nine tenths, wholly in
@@ -133,7 +133,7 @@ const compare = (test, ref, gm, lodw) => {
 };
 const back = H / Math.tan(Math.max(pitch, 0.2));
 const X = tx - Math.sin(yaw) * back, Z = tz + Math.cos(yaw) * back;
-const STEPS = num('steps', 8), REF = num('ref', 64), SET = num('settle', 24), FAR = num('far', 3), FARREF = num('farref', 24);
+const STEPS = num('steps', 8), REF = num('ref', 64), SET = num('frames', 24), FAR = num('far', 3), FARREF = num('farref', 24);
 await place(X, Z, H, yaw, pitch);
 out.eye = [Math.round(g.camera.x), Math.round(g.camera.y), Math.round(g.camera.z)]; out.land = Math.round(g.map.solidAt(g.camera.x, g.camera.z));
 // the reference

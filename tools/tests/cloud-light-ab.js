@@ -4,7 +4,8 @@
 // views (?views=a,b): out (the start, looking out at the horizon), up (looking up), sun (toward the sun), away (away
 // from it), h300 (flying at 300 m, looking out), h300sun (the same toward the sun), dusk, duskaway (the sun 4 degrees
 // up, from the ground); ?frames=12 frames per view; ?count=1 also reads back the march's layer 1 .w (a build that
-// counts there: see notes/cloud-light.md)
+// counts there: see notes/cloud-light.md. Since build 1117 that channel is the share the march's distances are
+// multiplied by, which the history divides them by: a counting build must run with &cl_dfix=0, or count elsewhere.)
 const prm = new URLSearchParams(location.search), st = g.map.meta.start, sy = g.map.meta.startYaw || 0;
 const sd = g.scene.sky.sunDir, sunYaw = Math.atan2(sd[0], -sd[2]);
 const V = {
