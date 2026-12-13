@@ -1,0 +1,177 @@
+# Biomesss — Colab Pro AAA Pipeline Handoff Guide
+
+This document hands off the active **Google Colab Pro (200 compute units)** AAA visual & physics upgrade pipeline for **`zubersss/biomesss`** so **Claude Code** (logged into the user's separate Claude Ultra/Max account on this Windows laptop) can seamlessly continue without losing any context, safety rules, or work already done.
+
+---
+
+## 1. Local Environment & Exact Paths (Windows)
+
+- **Main repository:** `C:\Users\zuber\.gemini\antigravity\scratch\biomesss`
+  - Active development branch: **`colab-worlds`**
+- **GitHub Pages deploy worktree:** `C:\Users\zuber\.gemini\antigravity\scratch\biomesss-ghpages`
+  - Branch: **`gh-pages`**
+- **Node.js (v22 portable — `node` is NOT on system PATH!):**
+  ```powershell
+  $NODE = "C:\Users\zuber\.gemini\antigravity\brain\70b89e1d-4a10-46c1-954d-74bf3b3fb807\scratch\node_dir\node-v22.14.0-win-x64\node.exe"
+  ```
+  *(Or prepend `C:\Users\zuber\.gemini\antigravity\brain\70b89e1d-4a10-46c1-954d-74bf3b3fb807\scratch\node_dir\node-v22.14.0-win-x64` to `$env:PATH` in your shell.)*
+- **Git:** `C:\Program Files\Git\cmd\git.exe` (already on PATH).
+- **Shell:** Windows PowerShell 5.1 (use `;` instead of `&&` if running PowerShell 5.1 commands).
+
+---
+
+## 2. Non-Negotiable Rules & Constraints
+
+1. **NEVER touch the main live site (`https://zubersss.github.io/biomesss/`).**
+   - Deploy **ONLY** into the `colab-clouds/` subfolder of `biomesss-ghpages` (`C:\Users\zuber\.gemini\antigravity\scratch\biomesss-ghpages\colab-clouds\`).
+   - Live preview URL for phone testing: **`https://zubersss.github.io/biomesss/colab-clouds/`**
+   - NEVER push to `main` or `ccr-d59877e4-vnyh0i`. Work ONLY on `colab-worlds` (source) and `gh-pages` (`colab-clouds/` subfolder only).
+2. **Target Device & Locked 30 FPS Rule:**
+   - Primary test device: **Samsung Galaxy S23 Ultra** (`qualcomm adreno-7xx`, WebGPU Chrome Android, max 24 sampled textures per shader).
+   - **Consistent 30 fps across all 4 biomes (Prairie, Desert, Snow, Jungle) with headroom for powers is NON-NEGOTIABLE.**
+   - Do **NOT** open the heavy WebGPU 3D game in a local browser on this laptop — it is a weak laptop; the user tests on their S23 Ultra and sends back `BIOMES COSTS` reports.
+   - Adreno 7xx GPU tips learned during this project:
+     - Keep `discard` out of opaque geometry passes (split opaque `pSolid` before terrain and `pCutout` after terrain to preserve hardware LRZ / Early-Z).
+     - Keep cloud raymarching at the existing step count (`VOL_STEPS = [15, 12, 10, 8]`, `FAR_STEPS = [6, 5, 4, 3]`) and keep 3D texture fetches cache-hot (`<= 128 KB–1 MB` mip levels).
+     - Never double-fetch fallback packs when a newer pack is deployed.
+3. **Aggressive Colab Pro Usage:**
+   - The user has **200 Google Colab Pro compute units** (L4 / A100 GPUs) and explicitly wants **maximum AAA / RDR2 / UE5 visual realism** — do NOT be conservative with offline Colab compute! Bake the heaviest physics, fluid sims, raytracing, and neural/photoreal textures offline in Colab so the phone gets cinema-grade visuals at tiny runtime GPU cost.
+4. **Always Pin Colab Links to the Exact Commit SHA:**
+   - Always push the `.ipynb` to `origin/colab-worlds` first, then give the user the exact SHA-pinned URL:
+     `https://colab.research.google.com/github/zubersss/biomesss/blob/<FULL_40_CHAR_SHA>/tools/colab/<notebook>.ipynb`
+   - Never use branch names in Colab URLs (GitHub raw CDN caches branch refs).
+5. **Always Visually Audit Every Colab Output BEFORE Integrating/Deploying:**
+   - Every Colab notebook MUST render a high-res visual contact sheet (`preview_*.png`) showing all baked layers/frames/angles.
+   - **Inspect the preview PNG with your image-reading tool** before copying `.bin` / `.bin.gz` into `site/assets/`. Catch flat textures, clipping, stretched columns, or dark artifacts before deploying!
+   - Validate every `.bin` / `.bin.gz` header & magic bytes in Node before building.
+
+---
+
+## 3. Colab ↔ Claude Code File Handoff Loop
+
+When running a new Colab bake with the user:
+
+1. **You** write/update `tools/colab/<notebook>.ipynb` (and any shader/loader code if needed), commit & push to `colab-worlds`, and give the user:
+   - The SHA-pinned Colab link.
+   - Clear 3-step instructions (select A100 or L4 GPU → Runtime → Run all → wait for finish).
+2. **Every Colab notebook** should save outputs to Google Drive (`MyDrive/biomesss_<name>/`) **AND** always call `google.colab.files.download(...)` at the end for both:
+   - The packed asset (`*.bin` or `*.bin.gz`)
+   - The visual audit image (`preview_*.png`)
+   *(Wait ~20–25 s before `runtime.unassign()` so both browser downloads finish cleanly into `C:\Users\zuber\Downloads\` automatically — zero manual clicking!)*
+3. **The user** downloads those two files to `C:\Users\zuber\Downloads\` (or syncs Google Drive for Desktop to `G:\My Drive\biomesss_<name>\`) and tells you *"it's downloaded"*.
+4. **You**:
+   - Locate the files in `C:\Users\zuber\Downloads\` (or `G:\My Drive\`).
+   - Open and visually inspect `preview_*.png`.
+   - Validate the `.bin` / `.bin.gz` binary header & sizes with Node.
+   - Copy the validated pack into `site/assets/aaa/` or `site/assets/clouds/` (removing any superseded older pack version so mobile never double-fetches or bloats `dist/`).
+   - Wire/polish any shaders & HUD version tag (`src/main.js`).
+   - Run the full verification & test suite, commit on `colab-worlds`, rebuild `dist/` cleanly with the committed SHA, mirror `dist/` to `biomesss-ghpages\colab-clouds\`, commit & push both branches!
+
+---
+
+## 4. What Is Already Completed & Deployed (Build 1115, SHA `107a85b`)
+
+All of these packs are already baked, visually audited, wired into `src/gpu/aaapacks.js` / `src/gpu/cloudnoise.js`, and live on `colab-clouds/`:
+
+| Asset File | Size | Magic / Spec | Wired In | Status |
+|---|---|---|---|---|
+| `site/assets/aaa/worldpack_{prairie,desert,snow,jungle}.bin.gz` | 3.9–5.6 MB ea | 4-biome baked lighting / AO / 4-layer 3D terrain CFD wind | `aaapacks.js`, `painted.js`, `cloudbody.js` | Deployed |
+| `site/assets/aaa/pbrpack_v3.bin` | 6.15 MB | Ground PBR textures | `aaapacks.js`, `painted.js` | Deployed |
+| `site/assets/aaa/worldart_v1.bin` | 7.36 MB | 12-layer architecture/world PBR (`BMAR v1`) | `aaapacks.js`, `folk.js` | Deployed |
+| `site/assets/aaa/forest_bark_v1.bin` | 2.82 MB | 6×1024² Megascans bark (`BMBK v1`) | `aaapacks.js`, `plants.js` | Deployed |
+| `site/assets/aaa/forest_foliage_v3.bin` | 5.15 MB | 12×1024² UE5 SpeedTree branch/frond/fern/vine cards (`BMFG v3`) | `aaapacks.js`, `plants.js` | Deployed |
+| `site/assets/aaa/tree_impostors_v1.bin` | 4.92 MB | 12×1024² 8×8 hemispherical octahedral impostors (`BMIM v1`) | `aaapacks.js`, `plants.js` | Deployed |
+| `site/assets/aaa/waterpack_v1.bin.gz` | 1.76 MB | 32-frame 512² JONSWAP FFT waves + foam + 536.9M-photon caustics (`BMWT v1`) | `aaapacks.js`, `painted.js` | Deployed |
+| `site/assets/aaa/fluidfx_v1.bin` | 607 KB | 4×1024² 8×8 64-frame 3D Navier-Stokes fire/smoke/dust/splash (`BMFX v1`) | `aaapacks.js`, `particles.js`, `engine.js` | Deployed (post-video fix in `107a85b`: crisp sand grains + streaking water droplets + soft feathered smoke/steam + roaring 3D NS fire) |
+| `site/assets/clouds/cloudpack_v3.bin.gz` | 7.74 MB | Previous cloud pack (to be replaced by `cloudpack_v4.bin.gz`!) | `cloudnoise.js`, `cloudbody.js`, `clouds.js` | **Superseded next** |
+
+---
+
+## 5. Immediate Next Task (In Progress!)
+
+### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)
+- Notebook is ready and already pushed at `107a85b`:
+  `https://colab.research.google.com/github/zubersss/biomesss/blob/107a85b86c4f4e31ed254b023dbab69e36b63e7c/tools/colab/bake_clouds_v4.ipynb`
+- Bakes **`cloudpack_v4.bin.gz`** (`BMCL v4 flags=31`):
+  - **16 × 128³→64³** wide multi-turret 3D hero cloud archetypes (`256×64×256` `tAtlas`: 4 humilis, 4 mediocris, 4 congestus, 2 stratobank, 2 supercell anvils) + 512-ray GPU hemisphere AO
+  - **`256³→128³` `tShape`** + **`128³→64³` `tDetail`**
+  - **400M-photon 64-bounce 3-wavelength Monte Carlo LUTs** (`tLut` 64×64×32, `tLutAmb` 64×64×16)
+  - **`preview_cloud_v4.png`** (16-cloud contact sheet + 4 sky lighting scenarios: Midday, Sunset, Backlit Silver Lining, Brooding Supercell)
+- **Loader check already verified:** `src/gpu/cloudnoise.js` already parses `BMCL v4` (`256×64×256`) and `src/gpu/wgsl/cloudbody.js` lines 424–460 already index all 16 archetypes (`isV4 = textureDimensions(tAtlas).z >= 200u`, `zRows = 4.0`). One tiny polish: bump supercell `v1` in `cloudbody.js` line 433 from `0.88` → `0.94` so the overshooting dome at `y=0.86+ry` isn't clipped.
+- Once `cloudpack_v4.bin.gz` is downloaded, visually audited via `preview_cloud_v4.png`, and validated (`BMCL v4 flags=31`), copy it to `site/assets/clouds/cloudpack_v4.bin.gz` and remove `site/assets/clouds/cloudpack_v3.bin.gz` so mobile doesn't keep 7.7 MB of dead data.
+
+### B. Cloud Occlusion Bug ("houses & trees below a cloud remain visible through the cloud") — Already Diagnosed!
+We already tracked down the **4 exact root causes** in the engine (zero extra raymarch steps needed to fix!):
+
+1. **`src/gpu/wgsl/clouds.js` — `CLOUD_RESOLVE` line 323 (Unclamped Temporal Depth Lag):**
+   - `o.light` (`h`) is neighborhood-clamped at line 298 (`clamp(h0, lo - pad, hi + pad)`), so color/opacity snaps instantly when a near cloud moves over clear sky or a far cloud.
+   - `o.depth` (`hd.xyz`) is **NOT clamped** at line 323 (`mix(hd.xyz, curD.xyz, k)` with `k ≈ 0.06`). For 15–25 frames after a near cloud covers a pixel that previously saw far cloud/cirrus (`d0 = 2000–8000 m`), `o.light` shows an opaque white near cloud while `o.depth.x / A0` still reports `d0 = 1500+ m` → `dist < d0` → houses & trees draw **right on top of the solid cloud**!
+   - **Fix:** When `h0` is clamped significantly away from `[lo, hi]` (disocclusion / opacity jump `abs(h.a - h0.a)` or depth mismatch), boost the depth blend factor `kD` toward `1.0` (or clamp `hd.xy` using the min/max of the 4 bilinear `tMarch` depth samples) so `d0` snaps immediately with `o.light`!
+2. **`src/gpu/wgsl/clouds.js` — `VOL_MARCH` lines 1297–1310 (Looking Down from Above Clouds at `N = 8` Steps):**
+   - When flying above clouds (`ro.y > cloudTop`, looking down `rd.y < 0`), `kg = 0.7 * ln(len/30)` concentrates 5–6 of the phone's 8 steps in empty sky near the camera and leaves 1–2 giant 180–250 m jittered steps at the bottom where the 120 m cloud sits. Half the rays step straight over the cloud → `CLOUD_RESOLVE` blurs hits + misses into a ~50% translucent ghost!
+   - **Fix:** When `rd.y < -0.05 && ro.y > R.vol2.z + 180.0`, use a gentler/uniform or reverse-weighted `kg` (smaller `kg`, e.g. `clamp(0.28 * log(len / 30.0), 0.05, 1.4)`) so steps stay evenly spaced down into the actual cloud layer — **ZERO extra steps, 0.0 ms GPU cost!**
+3. **`src/gpu/wgsl/common.js` — `cloudsBetween` line 399 (Over-Stretched Occlusion Ramp):**
+   - `let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);`
+   - Because `CLOUD_EXT = 0.16/m`, a real cloud reaches 95% opacity within ~19 m of `d0`, while `CLOUD_BASE = 100 m` and `FLOOR = 80 m` (trees are 15–30 m tall, houses 6–10 m). Stretching `span` to 140 m lets houses and trees 40–100 m beneath a cloud base bleed through!
+   - **Fix:** Tighten `span` based on cloud opacity `A = 1.0 - c.a`: for dense clouds (`A > 0.5`), compress `span` down to `~18–48 m` (`let maxSpan = mix(90.0, 38.0, smoothstep(0.35, 0.85, 1.0 - c.a)); let span = min(max(0.85 * (d1 - d0), 16.0), maxSpan);`) and tighten `cloudCrisp` `solidCore = smoothstep(0.38, 0.70, A)`.
+4. **`src/gpu/wgsl/clouds.js` — `VOL_MARCH` lines 449–450 & 814 (`eyeIn` Cap):**
+   - Make `eyeIn` require actual proximity to cloud (`smoothstep(0.22, 0.68, volAt(e).r * 2.0)`) so merely skimming above a cloud doesn't thin the cloud beneath you into mist and expose houses/trees underneath.
+
+---
+
+## 6. Upcoming High-Impact Colab Upgrades (After Clouds v4.2)
+
+From the user's feedback across the session, the next highest-impact Colab Pro upgrades (keeping S23 Ultra at 30 fps) are:
+1. **Photorealistic Ground & Terrain Mega-PBR + Realistic Lighting/Color Overhaul:**
+   - User noted ground textures still don't look up to par and the lighting/colors feel a bit bright and cartoony.
+   - Bake a heavy Colab Pro terrain mega-pack (photorealistic grass/soil/mud/sand/rock/snow macro+micro albedo, normal, roughness, height/AO + biome-matched grounded atmospheric LUT / filimic ACES/AgX tone-curve tuning in `src/gpu/wgsl/post.js` & `painted.js`).
+2. **Grass Coverage & Visibility Overhaul:**
+   - User noted grass only loads in a small area near them and vanishes when looking around (check `src/gpu/flowers.js` / `F.flora[7]` square + frustum/distance fade + seamless blending into the painted terrain grass texture so there's never a visible pop-in square).
+3. **Any further visual polish** requested after testing on their Samsung Galaxy S23 Ultra!
+
+---
+
+## 7. Exact Build, Test & Deploy Commands (PowerShell)
+
+Always run all tests and build cleanly **before** deploying:
+
+```powershell
+$NODE = "C:\Users\zuber\.gemini\antigravity\brain\70b89e1d-4a10-46c1-954d-74bf3b3fb807\scratch\node_dir\node-v22.14.0-win-x64\node.exe"
+$REPO = "C:\Users\zuber\.gemini\antigravity\scratch\biomesss"
+$PAGES = "C:\Users\zuber\.gemini\antigravity\scratch\biomesss-ghpages"
+
+# 1. Run core unit tests
+& $NODE --test `
+  "$REPO\tools\tests\shader-forms.test.mjs" `
+  "$REPO\tools\tests\cloud-box.test.mjs" `
+  "$REPO\tools\tests\cloud-bodies.test.mjs" `
+  "$REPO\tools\tests\cloud-rain.test.mjs" `
+  "$REPO\tools\tests\storm.test.mjs" `
+  "$REPO\tools\tests\governor.test.mjs" `
+  "$REPO\tools\tests\sword.test.mjs" `
+  "$REPO\tools\tests\robe.test.mjs" `
+  "$REPO\tools\tests\lod.test.mjs"
+
+# 2. Check vertex shader count (should report 0 unexpected changes)
+& $NODE "$REPO\tools\tests\vs-count.mjs"
+
+# 3. Commit source changes on colab-worlds FIRST (so build.mjs stamps clean SHA without '+')
+git -C $REPO status
+git -C $REPO add -A
+git -C $REPO commit -m "Describe change"
+
+# 4. Build dist/ cleanly from committed HEAD
+& $NODE "$REPO\tools\build.mjs"
+
+# 5. Mirror dist/ ONLY into biomesss-ghpages\colab-clouds\ (NEVER root!)
+robocopy "$REPO\dist" "$PAGES\colab-clouds" /MIR /NFL /NDL /NJH /NJS
+
+# 6. Verify ONLY colab-clouds/ changed on gh-pages, then commit & push both branches
+git -C $PAGES status -s
+git -C $PAGES add colab-clouds
+git -C $PAGES commit -m "Deploy colab-clouds build XXXX"
+git -C $REPO push origin colab-worlds
+git -C $PAGES push origin gh-pages
+```
+
+*(Note: `robocopy` exits with codes `0–7` on success; only `>= 8` is an error.)*
