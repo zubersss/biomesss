@@ -10,8 +10,10 @@
 // and farref (24) the far sky's
 // (cl_nblen=8 with a ref over 14: the march lays no more steps than one every cl_nblen m otherwise); frames (the frames
 // a still view is given, 24; not `settle`, which is the game's own and makes its start take minutes on the rig); mv (m a frame), turn (rad a frame) and nf (frames) for the moving part; pics for pictures.
+// (storm=d: a storm 300 m wide d m behind the eye, or -d m before it, held while the pictures are drawn.) The reference is marched
+// without the body's column map (engine.cloudRefNoCol), so that it does not share the test's own way of laying steps.
 // The march and the history as they were until build 1116, to compare:
-//   &cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6
+//   &cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0&cl_overcap=0
 // What it returns, for still and moving (of the pixels where the reference finds cloud hiding nine tenths, wholly in
 // front of the land's trees: densePx): meanA, the share the test's clouds hide there on the whole; treeShows10pc and
 // groundShows10pc, the percent of those pixels where a tree's crown or the land still shows by a tenth or more through
@@ -19,8 +21,10 @@
 // ...50pc the same for a half; meanTreeShow, the mean percent of a tree showing; startErrM, where the test's cloud
 // starts against the reference's (m; 5th, 50th and 95th percentile); startsLatePc, the pixels whose cloud starts over
 // 60 m behind the middle of the reference's mass, and startsEarlyPc, over 100 m before its start.
-// Build 1116 on the rig, prairie, as above (8 steps, still): meanA 0.74, a tree showing a tenth or more on 22% of the
-// dense pixels. With the march's three changes (see KG_DOWN in wgsl/clouds.js): 0.94 and 2.4%.
+// On the rig at 802 x 360 (8 steps, still; meanA and the dense pixels where a tree shows a tenth or more), the old
+// knobs against build 1123: prairie H=350 pitch 1.1, 0.65 and 43% against 0.99 and 0%; prairie H=500 pitch 0.6, 0.50
+// and 59% against 0.97 and 0.7% (these two against a reference that used the column map too); snow H=700 pitch 0.6,
+// against the reference without the map, 0.68 and 33% (the column map off) against 0.88 and 7.7%. See NOTES.md.
 const prm = new URLSearchParams(location.search);
 const E = g.engine, dev = E.device, F = g.folk, out = {};
 const num = (k, d) => prm.has(k) ? +prm.get(k) : d;
@@ -37,7 +41,7 @@ const yaw = num('yaw', g.map.meta.startYaw || 0), H = num('H', 350), pitch = num
 // the march steps through is the whole volume; beyond about 6.5 km it gathers no cloud near the eye: engine.js
 // cloudTopDown)
 const STORM = num('storm', 0), sList = g.world.sky.storms;
-const putStorm = () => { if (!(STORM > 0) || !sList) return; sList.fill(0); sList[0] = g.camera.x - Math.sin(yaw) * STORM; sList[1] = g.camera.z + Math.cos(yaw) * STORM; sList[2] = 300; sList[3] = 1; sList[4] = 1; sList[6] = 1; sList[7] = 100; sList[10] = 1; };
+const putStorm = () => { if (!STORM || !sList) return; sList.fill(0); sList[0] = g.camera.x - Math.sin(yaw) * STORM; sList[1] = g.camera.z + Math.cos(yaw) * STORM; sList[2] = 300; sList[3] = 1; sList[4] = 1; sList[6] = 1; sList[7] = 100; sList[10] = 1; };
 const half = x => { const s = x >> 15, ex = (x >> 10) & 31, m = x & 1023; return (s ? -1 : 1) * (ex === 0 ? m / 1024 * 2 ** -14 : ex === 31 ? 0 : (1 + m / 1024) * 2 ** (ex - 15)); };
 const place = async (x, z, Hh, yw, p, settle = 24) => {
   h.look(x, z, yw, p, 24);
@@ -186,5 +190,5 @@ if (NF > 0) {
   if (prm.has('pics')) await overlay('leakMoving', mvH, i => { const G = gm2.G[i]; if (G > 1e8) return [0, 0, 0.0]; const Gt = G - Math.min(TREE / Math.max(-gm2.RY[i], 0.05), 0.5 * G); const dense = ref2.A[i] > 0.9 && ref2.dm[i] < Gt - 30; return [dense ? 1 - hidden(mvH, i, Gt, out.lodwMoving) : 0, ref2.A[i] * 0.6, 0.25]; });
 }
 E.cloudStepsTest = 0; E.cloudFarTest = 0; E.cloudRefNoCol = false;
-if (STORM > 0 && sList) sList.fill(0);
+if (STORM && sList) sList.fill(0);
 return out;

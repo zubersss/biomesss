@@ -4498,7 +4498,7 @@ The owner's pictures: cracked ground that looked "horrible", and from high up on
   2.6 ms of 24.6, so at most a few tenths of a millisecond, and only over a playa. Not timed on the phone.
 - Checks: naga and Dawn (Chrome's compiler) pass; pictures from the rig (Dawn + lavapipe), not seen on a phone.
 
-## Clouds seen from above hide what stands under them (2026-12-13, builds 1117-1119, after the owner's report on build 1115)
+## Clouds seen from above hide what stands under them (2026-12-13, builds 1117-1123, after the owner's report on build 1115)
 The owner: "houses & trees below a cloud remain visible through the cloud", flying over the clouds and looking down.
 All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up in `src/gpu/engine.js`; the readers in
 `common.js` are unchanged. Every change is gated to rays going down from an eye over the clouds' base (`fromAbove`,
@@ -4522,12 +4522,38 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
 - **Hilly land (snow): a column map.** Where the clouds follow the land up and down, the band is 700 m+ tall and a ray
   slanting down runs 1.5-3 km through it: 8 steps of 200-450 m stepped over the far and sideways heaps. Two small
   compute stages after the cloud body (`cloudbody.js CLOUD_COLS`, `CLOUD_BLOCKS`; sim fields CC 128x128 and CK
-  32x32, once in 4 frames, about 0.6 million 4-byte loads) write each column's and each 192 m block's lowest and
+  32x32, once in 4 frames, about 0.7 million 4-byte loads) write each column's and each 192 m block's lowest and
   highest cloud, from the very copy of the volume the march reads. A ray from over the clouds cuts its stretch into
-  at most 12 segments, keeps only the heights its block's cloud reaches, and lays its 8 steps there (`colMarch`).
-  No volume read more; at most 12 loads of the 4 KB map. `?cl_colmap=0`: as before. Chosen from four designs
-  modelled offline (a seed-map prescan, ending the band at the land, this map, and re-laying the same reads); on the
-  rig the map gave snow 0.90 hidden, re-laying the same reads 0.81.
+  at most 12 segments, keeps only the heights its block's cloud reaches, and lays its 8 steps there (in the band's
+  one loop in `fs`). No volume read more; at most 12 loads of the 4 KB map. `?cl_colmap=0`: as before. Chosen from
+  four designs modelled offline (a seed-map prescan, ending the band at the land, this map, and re-laying the same
+  reads); on the rig the map gave snow 0.90 hidden, re-laying the same reads 0.81.
+- **After a review of the column map (builds 1122-1123):** (1) a bug: the storms' towers are not in the map, and a ray
+  that met no cloud of the body, or none past a tower, drew the murk and the rain in front of the tower; the towers
+  that begin before the band's end are now drawn there. (2) The band had two loops, each with its own copy of the step
+  and of the towers' march (the shader a quarter larger): one loop again, either layout. (3) A ray running more than
+  2.3 km through the band has segments longer than a block: those take a second, wider range (the cloud within 240 m
+  of the block) from the same load (CK .zw). (4) After skipped air the skin's bisection and the stepped-over search
+  start from where the kept part begins. (5) An eye in the first wisps of a cloud keeps the map until half deep in it
+  (`COL_EYE`; before, the whole picture changed layout at the first wisp, with nothing yet hiding it). (6) The test's
+  reference is marched without the map (`engine.cloudRefNoCol`, `R.hv.z`): before, both sides shared the map.
+- **A faint mist under the eye (build 1121, `OVER_CAP`):** the search moved a sample into a thin low cloud and let it
+  stand for the whole step: a solid grey patch where the reference has mist (snow, 350 m, steep). The sample now
+  stands for no more than the body's own depth over the ray. Partly fixed: a see-through veil, still denser than the
+  reference (a helper's pictures: 15.5 against 18.5 mean difference from the reference at the spot).
+- **The far sky's heaps, a scan (build 1123, OFF: `?cl_farscan=1`):** past the near box a ray from above gets 3 far
+  steps of 1-5 km, and far heaps settle into veils (jungle and snow at 700 m, the picture's top third: fewer and
+  thinner heaps than the reference). Two designs were modelled; the better (`cloudfar.js`, a 32x32 map of the seed
+  map's lowest base and highest top a block, walked along the ray, the seed map read every 90 m only where the ray's
+  heights meet cloud, up to 24 reads) gave 0.24 -> 0.64-0.84 in its model. On the rig (700 m, pitch 0.35; the
+  picture's horizon strip against the reference's, mean difference): prairie 3.7 -> 2.6 and jungle 5.8 -> 4.1, the
+  far heaps lumpy up to the haze line as the reference's where the far steps leave a pale smooth veil; desert 5.9 ->
+  6.1, the far heaps a little over the mesas' ridges; snow: a few far heaps back but with hard, holey outlines, and a
+  tree showing by half on 1.2 % -> 2.4 % of the dense pixels. No seam, blocks or speckle in any. Its cost on the
+  phone is not measured (up to 18 more reads of the seed map a far ray from above). So it ships switched off; the
+  small map's stage runs either way (0.1 million loads once in 4 frames). Open: softer runs (the density's own ramp
+  instead of in/out) for the snow's outlines; the mid-far strip (rows 110-160 of 360), unchanged by the scan, is
+  where the pictures still differ most from the reference.
 - **The history (CLOUD_RESOLVE):** the march writes its share in layer 1 .w; the resolve divides it out, blends the
   distances by the share each frame keeps, clamps the history's distance to this frame's neighbourhood, and reads it
   with the same filter as the share (`DFIX`). The eye-skim thresholds (`EYE0/EYE1`) apply only over a top.
@@ -4536,12 +4562,50 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
   - prairie, 350 m, steep (pitch 1.1): 0.65 / 43 % -> 0.93 / 4 %
   - prairie, 500 m, pitch 0.6: 0.50 / 59 % -> 0.88 / 7 % (moving and turning: 0.47 / 67 % -> 0.87 / 10 %)
   - prairie, 1000 m, pitch 0.9, a storm 9 km behind: 0.73 / 26 % -> 0.86 / 10 %
-  - snow, 700 m, pitch 0.6: 0.34 / 82 % -> 0.68 / 33 % before the column map -> 0.90 / 4.6 % with it
-  - jungle, 700 m, pitch 0.6 (before the column map): 0.89 / 7 %
+  - snow, 700 m, pitch 0.6: 0.34 / 82 % -> 0.68 / 33 % before the column map -> 0.90 / 4.6 % with it (moving:
+    0.90 / 5.9 %). Against the reference without the map (build 1122 on): the map off 0.68 / 33 %, on 0.88 / 7.7 %.
+  - with the column map (build 1120, the reference with the map too): prairie 350 m steep 0.99 / 0 %, jungle 700 m
+    0.89 / 6.7 % -> 0.97 / 0.4 %, desert 700 m 0.82 / 15 % -> 0.96 / 0.3 %.
+  - build 1123 against the reference without the map: prairie 500 m pitch 0.6, the map off 0.88 / 7.0 % (moving
+    0.86 / 10.3 %), on 0.97 / 0.6 % (moving 0.96 / 0.5 %); at 700 m, pitch 0.35 (more of the picture far off): prairie
+    0.96 / 0.2 %, jungle 0.95 / 0.7 %, desert 0.95 / 0.8 %, snow 0.94 / 4.2 %.
+  - build 1123, an eye near the clouds' tops (prairie, 620-730 m with the tops at 777 m, pitch 0.6): 0.97 / 0.2 %
+    against the reference's 0.99; with the map off (`cl_coleye=0`, which switches it off for every eye) 0.85 / 11 %.
+    Nothing odd round the eye in the pictures.
+  - build 1123, a storm 3.5 km AHEAD in view (prairie, 1000 m, pitch 0.45, `storm=-3500`): 0.97 / 0.1 %, the map off
+    0.68 / 31 %. The tower, its dark foot and the heaps before it stand as in the reference.
   - snow, 350 m, steep: already hidden before (0.99); the cloud now starts at the right distance (2 m off, was 20 m).
-- **Knobs:** `?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0` is the old march
-  and history in the same build. Cheapest cuts if the phone pays too much: `?cl_overcol=1`, `?cl_far2=0`.
+  - cost on the rig's software GPU (build 1120, 1204x540, from 700 m, 8 steps): the march 5-7 % dearer with the column
+    map than without (noise 3-6 %); the two map stages 4 ms on the frames they run against the cloud body's 83 ms.
+    From the ground the pictures of builds 1120 and 1122 are the same (horizon, sunward, up).
+- **Knobs:** `?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0&cl_overcap=0`
+  is the old march and history in the same build. Cheapest cuts if the phone pays too much: `?cl_colmap=0`,
+  `?cl_overcol=1`, `?cl_far2=0`.
 - **Checks:** the 9 unit suites and `vs-count.mjs` pass; naga and Dawn compile the march, resolve and shadow; the rig
   draws with no shader or pipeline errors. Ground views: unchanged by construction (gates), checked on the rig.
 - **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
   (5-15 degrees), and one with a storm on.
+
+## Water v2 pack: the Colab notebook, part 1 (2026-12-13)
+`tools/colab/bake_water_v2.ipynb` bakes `waterpack_v2.bin.gz` (magic BMWT, version 2): three textures to replace the
+v1 storage buffer (wave 256x256x32 rgba8: slopes, height, foam; caustics 256x256x32; optics LUTs 256x256). Cells 1-3
+are written and tested here (a CPU smoke test, `DRY_RUN`, and a full 512 -> 256 x 32 run on the CPU, 67 s); cells 4-6
+(caustics, optics, contact sheet + packing) are marked placeholders for the owner's other tool (Antigravity). **No
+game code reads the pack yet**: `painted.js`, `aaapacks.js` and `engine.js` are untouched until a baked pack exists
+and its preview has been looked at.
+- **The header is 64 bytes: `"<4sIIIIIIIIIIIfffI"`** (eleven u32 after the magic). The brief's string had twelve,
+  which is 68 bytes; every other pack keeps its data at byte 64. Offsets: version 4, flags 8, wave_n 12, wave_frames
+  16, caust_n 20, caust_frames 24, optics_w 28, optics_h 32, seed 36, loop_sec f32 48, max_slope f32 52, max_height_m
+  f32 56. Payload: delta-coded wave (as v1's `undeltaRGBA`), delta-coded caustics, optics as it is. The loader to
+  write must follow these; `write_waterpack_v2()` in cell 2 writes and re-reads the file.
+- **Decode:** slope = (byte / 255 * 2 - 1) * max_slope (R = dH/dx, G = dH/dz), height = (B / 255 * 2 - 1) *
+  max_height_m about the mean water level, A = foam. Arrays are [frame, row = z, column = x, RGBA]. The tile is 24 m.
+- **The flipbook's clock (decided here, not in the brief):** 32 frames in 8 s cannot carry the exact dispersion of
+  waves under ~1.5 m (they turn 9-33 times a loop): neighbouring frames' slopes correlated 0.09 and the GPU's linear
+  blend between frames lost 26 % of the RMS slope four times a second (the ripples, and caustics traced through them,
+  would boil). Waves up to 4 turns a loop (the swell, the wind sea's peak) keep the exact dispersion; shorter ones are
+  eased to about 5.4 turns with a random spread, so they still travel. Now 0.36 and 17 %; the rest is the long waves
+  carrying the ripples about. The shader can level it with slope gain = 1 / sqrt(1 - 2 f (1 - f) (1 - FRAME_CORR)),
+  f the fraction between two frames (FRAME_CORR is logged by the bake; 0.36 in the test run).
+- **Test run's numbers (seed 42):** RMS slope 0.343 at frame 0, choppiness 1.10, foam cover 8-9 %, max_slope 1.10,
+  max_height 0.71 m, the loop's last step 1.03 x a usual one, foam one loop on differs by 0.00 %.
