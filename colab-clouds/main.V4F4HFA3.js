@@ -20784,6 +20784,9 @@ var FarLight = class {
 // src/gpu/wgsl/painted.js
 var NEAR_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("near") === "0" ? "0.0" : "1.0";
 var HOT_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("hot") === "0" ? "0.0" : "1.0";
+var LITTER_GATE = !(typeof location !== "undefined" && new URLSearchParams(location.search).get("litter") === "0");
+var STREAK_LETS = `let lodS = max(log2(max(px * 256.0 / 9.0, 1.0)), log2(max(wpxH * 256.0 / 70.0, 1.0)));
+    let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));`;
 var CSHADE_OLD = typeof location !== "undefined" && new URLSearchParams(location.search).get("cshade") === "0";
 var FAIR_FLOOR = CSHADE_OLD ? "0.25" : "0.10";
 var FAIR_SLOPE = CSHADE_OLD ? "0.75" : "0.90";
@@ -21618,14 +21621,14 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // and its streaks became stripes along the slope). In world metres.
   // (and as much as the height a pixel spans needs: on a steep face far off the streaks' other way runs through many
   // of its texels in a pixel, and shimmered as combs)
-  let lodS = max(log2(max(px * 256.0 / 9.0, 1.0)), log2(max(wpxH * 256.0 / 70.0, 1.0)));
-  let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));
+  ${LITTER_GATE ? "" : STREAK_LETS}
   // (wandering across the slope with the slow noise: the noise repeats every 9 m across, and unwarped the streaks, and
   // the snow kept to them, ran in a perfectly even comb over a whole mountainside)
   // (read only where they are used: on rock, and for snow lying on a steep face; elsewhere both uses weigh them by
   // nought. faceS is the snow's own weight for them, below)
   var streak = 0.5;
   if (rockAmt > 0.01 || (L.y > 0.0 && slope > 0.6)) {
+    ${LITTER_GATE ? STREAK_LETS : ""}
     let sW = (nFar.g - 0.5) * 5.0 + (nMid.r - 0.5) * 0.4;
     let sA = textureSampleLevel(tNoise, sTri, vec2f((xz.x + xz.y) / 9.0 + fract((F.world.x + F.world.y) / 9.0) + sW, ground / 70.0), lodS).a;
     let sB = textureSampleLevel(tNoise, sTri, vec2f((xz.x - xz.y) / 9.0 + fract((F.world.x - F.world.y) / 9.0) + sW, ground / 70.0 + 0.5), lodS).a;
@@ -21736,6 +21739,21 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // in). Near the eye, where the clumps themselves are drawn, it is the shaded ground between them. Mowed by a hard
   // wind or burnt, it is gone (the char shows).
   var gustK = 0.0;                                                     // (the gusts here, for the flowers too)
+  // (Fallen leaves 4 cm deep and more hide the ground's own colour whole: the litter line further down is then
+  // mix(c, litter, 1.0), and whatever c was is gone. Under a closed forest that is every pixel of the floor (the Jungle
+  // lays 0.05 x wood of leaves and keeps tall grass 0.25 under its trees), and the grass's colour, 20 to 44 hashes a
+  // pixel, was worked out there to be multiplied by nought. So where the leaves hide it all (bare false) only what is
+  // used past the litter line is worked out: grown, canopy, and the gusts where flowers are painted (gustK; hence the
+  // flowers' field is read here, the same read with the same arguments as the flowers' block made). Build 1132;
+  // ?litter=0 works the colour out everywhere as before.)
+  let litterK = smoothstep(0.0, 0.04, L.z);
+  let bare = ${LITTER_GATE ? "litterK < 1.0" : "true"};
+  var B = vec4f(0.0);
+  if (F.flora[0].w > 0.5) {
+    B = textureSampleLevel(tB, sLin, uv, 0.0);
+    if (beyond) { B.x = 0.0; }
+    B.x *= 1.0 - wkM;
+  }
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
   {
@@ -21760,57 +21778,65 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (each part below is worked out only where its weight is not nought: where it is, it would add exactly nothing.
       // From 300 m that spares the 7 m octave beyond about 0.9 km and the gusts beyond about 3 km; near the feet the
       // patchwork)
-      var fine7 = 0.0;
-      if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }
-      var dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
-      // (overgrown, the ground is the canes' own dark green, as the grass stage paints them (wgsl/sim.js, its mean): until
-      // round 3 it stayed the meadow's straw and green, so from the air the canes stood on golden ground and the patch
-      // ended at the edge of the drawn clumps. One mix; the sample above already read it)
-      dry = mix(dry, 0.12, 0.85 * ovg);
-      var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
-      // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
-      // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)
-      if (px > 0.15) { gc *= vec3f(1.0) + (grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0) - 1.0) * 1.6 * smoothstep(0.15, 0.8, px); }
-      // Seen from the air, 50 to 300 m up, a sward is not a felt: clumps a metre or two across with darker hollows
-      // between them (the grass's own shade), and drifts some metres across where it stands thicker or thinner. Near
-      // the feet the blades themselves show this; it comes in as a pixel grows past a few centimetres and goes again
-      // before a pixel is wide enough for it to flicker (the clumps by 0.9 m a pixel, the drifts by 3.5 m).
-      if (px > 0.04 && px < 3.5) {
-        let cl1 = (flNoise(gw / 1.6, 62u) - 0.5) * (1.0 - smoothstep(0.35, 0.9, px));
-        let cl2 = (flNoise(gw / 6.0, 63u) - 0.5) * (1.0 - smoothstep(1.4, 3.5, px));
-        let mot = (cl1 * 0.8 + cl2) * smoothstep(0.04, 0.2, px);
-        // (the hollows a little bluer, as shade is; the tops a little straw)
-        gc *= vec3f(1.0) + mot * vec3f(0.42, 0.38, 0.30);
-      }
       let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
-      gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
+      let wl = length(wnd);
       // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
       // (most when looked at along the wind or against it), in clusters that come and go; far too broad to flicker
       // (only where they can show: some wind (wl over 1 m/s), and a pixel between 0.3 and 60 m: gustK's one other
       // use, the flowers', is weighted by smoothstep(0.3, 1.2, px) too)
-      let wl = length(wnd);
-      if (wl > 1.0 && px > 0.3 && px < 60.0) {
+      // (the gust itself first: it does not hang on the grass's colour, and the flowers want it where the leaves hide
+      // the grass)
+      let gustOn = wl > 1.0 && px > 0.3 && px < 60.0;
+      let wdir = normalize(F.wind.xy + vec2f(1e-4, 0.0));
+      var gust = 0.0;
+      if (gustOn && (bare || B.x > 0.004)) {
         // (the bands lie across the prevailing wind: the local wind's own way, times a position kilometres out in
         // the world, would wind them into whorls like the grain of wood)
-        let wdir = normalize(F.wind.xy + vec2f(1e-4, 0.0));
         let gp = gw - F.drift.xy;
         let al = dot(gp, wdir); let cr = dot(gw, vec2f(-wdir.y, wdir.x));
         let bend = flNoise(vec2f(cr / 260.0, al / 400.0), 58u) * 1.8 + flNoise(vec2f(cr / 90.0, al / 160.0), 59u) * 0.45;
         let band = 0.5 + 0.5 * sin((al / 55.0 + bend) * 6.2832);
         // (in clusters a couple of hundred metres across with calm between: bands everywhere at once read as corduroy)
-        let gust = smoothstep(0.3, 1.0, band) * smoothstep(0.52, 0.78, flNoise(vec2f(cr / 210.0, al / 170.0), 60u) * 0.75 + flNoise(vec2f(cr / 70.0, al / 60.0), 61u) * 0.25);
-        let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
-        let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - 0.5 * view.y) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
-        gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
+        gust = smoothstep(0.3, 1.0, band) * smoothstep(0.52, 0.78, flNoise(vec2f(cr / 210.0, al / 170.0), 60u) * 0.75 + flNoise(vec2f(cr / 70.0, al / 60.0), 61u) * 0.25);
         gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
       }
-      let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
-      gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
-      // (and where the rings' tufts stand, out to some 180 m, the ground between them is the grass's own shade, a
-      // little greener: lit as open ground it was a pale floor that made the tufts stand apart)
-      gc *= mix(vec3f(1.0), vec3f(0.70, 0.76, 0.68), (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
       let gWeight = smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
-      c = mix(c, gc, gWeight);
+      if (bare) {
+        var fine7 = 0.0;
+        if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }
+        var dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
+        // (overgrown, the ground is the canes' own dark green, as the grass stage paints them (wgsl/sim.js, its mean): until
+        // round 3 it stayed the meadow's straw and green, so from the air the canes stood on golden ground and the patch
+        // ended at the edge of the drawn clumps. One mix; the sample above already read it)
+        dry = mix(dry, 0.12, 0.85 * ovg);
+        var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
+        // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
+        // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)
+        if (px > 0.15) { gc *= vec3f(1.0) + (grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0) - 1.0) * 1.6 * smoothstep(0.15, 0.8, px); }
+        // Seen from the air, 50 to 300 m up, a sward is not a felt: clumps a metre or two across with darker hollows
+        // between them (the grass's own shade), and drifts some metres across where it stands thicker or thinner. Near
+        // the feet the blades themselves show this; it comes in as a pixel grows past a few centimetres and goes again
+        // before a pixel is wide enough for it to flicker (the clumps by 0.9 m a pixel, the drifts by 3.5 m).
+        if (px > 0.04 && px < 3.5) {
+          let cl1 = (flNoise(gw / 1.6, 62u) - 0.5) * (1.0 - smoothstep(0.35, 0.9, px));
+          let cl2 = (flNoise(gw / 6.0, 63u) - 0.5) * (1.0 - smoothstep(1.4, 3.5, px));
+          let mot = (cl1 * 0.8 + cl2) * smoothstep(0.04, 0.2, px);
+          // (the hollows a little bluer, as shade is; the tops a little straw)
+          gc *= vec3f(1.0) + mot * vec3f(0.42, 0.38, 0.30);
+        }
+        gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
+        if (gustOn) {
+          let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
+          let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - 0.5 * view.y) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
+          gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
+        }
+        let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
+        gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
+        // (and where the rings' tufts stand, out to some 180 m, the ground between them is the grass's own shade, a
+        // little greener: lit as open ground it was a pale floor that made the tufts stand apart)
+        gc *= mix(vec3f(1.0), vec3f(0.70, 0.76, 0.68), (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
+        c = mix(c, gc, gWeight);
+      }
       canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
     }
   }
@@ -21838,7 +21864,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // as glass grit, sim.js GLASS_GRIT)
   let shards = clamp(-X.z, 0.0, 1.0) * sandCover;
   c = mix(c, mix(vec3f(0.20, 0.42, 0.38), vec3f(0.42, 0.62, 0.55), nNear.g), shards * 0.55 * smoothstep(0.35, 0.75, nNear.b));
-  c = mix(c, mix(vec3f(0.18, 0.105, 0.050), vec3f(0.30, 0.19, 0.085), nNear.g), smoothstep(0.0, 0.04, L.z)); // damp organic fallen leaf litter
+  c = mix(c, mix(vec3f(0.18, 0.105, 0.050), vec3f(0.30, 0.19, 0.085), nNear.g), litterK); // damp organic fallen leaf litter
   // soot: a thin fall of it blackens whatever it lies on; where ash lies thick it is grey
   c = mix(c, vec3f(0.035, 0.032, 0.030), smoothstep(0.0, 0.003, L.w) * 0.8 * (1.0 - glass));
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
@@ -21871,9 +21897,6 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // lean with the wind as the flowers do, so a far field ripples as the wind passes over it. The giants (dandelion,
   // daisy, sunflower) are painted the same way, a metre to a flower, in their own colours.
   if (F.flora[0].w > 0.5) {
-    var B = textureSampleLevel(tB, sLin, uv, 0.0);
-    if (beyond) { B.x = 0.0; }
-    B.x *= 1.0 - wkM;
     if (B.x > 0.004) {
       // (looked up a cell at a time, a little off by a noise: else the rim of a field of giants is a stair of 3 m steps)
       let kind = i32(textureLoad(tKind, clamp(vec2i(uv * F.map.z + (nNear.ga - 0.5) * 1.4), vec2i(0), vec2i(i32(F.map.z) - 1)), 0).r * 255.0 + 0.5);
@@ -22302,11 +22325,18 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
   let hv = normalize(view + sunDir);
   let nh = max(dot(n, hv), 0.0);
-  let glint = max(smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist)), pbrGlint * pow(nh, 20.0) * 1.6);
   // (and off the playa's smooth crust, salt most of all; plus Marigold AI roughness micro-specular on wet rock/snow/sand)
-  col += sunC * lit * max(max(sandCover * (1.0 - wet), snow), mudK * (0.35 + 0.65 * salt) * (1.0 - wet)) * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  // (worked out only where it has a weight: on the forest's floor, on grass and on dry rock the weight is nought, and
+  // the whole sum was multiplied by it. The same for the glass below. Build 1132; ?litter=0 is the old form)
+  let sheenW = max(max(sandCover * (1.0 - wet), snow), mudK * (0.35 + 0.65 * salt) * (1.0 - wet));
+  if (${LITTER_GATE ? "sheenW != 0.0" : "true"}) {
+    let glint = max(smoothstep(0.90, 0.98, nNear.b * (0.6 + 0.4 * nNear.a) + 0.35 * pow(nh, 24.0)) * (1.0 - smoothstep(6.0, 28.0, dist)), pbrGlint * pow(nh, 20.0) * 1.6);
+    col += sunC * lit * sheenW * (pow(nh, 14.0) * 0.07 + glint * 0.5 * max(nl, 0.0));
+  }
   if (pbrSpec > 0.005) { col += sunC * lit * pbrSpec * pow(nh, 36.0) * 0.55 * max(nl, 0.0); }
-  col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
+  if (${LITTER_GATE ? "shards != 0.0" : "true"}) {
+    col += sunC * lit * shards * smoothstep(0.80, 0.95, nNear.b * 0.7 + 0.45 * pow(nh, 10.0)) * 1.6 * max(nl, 0.0) * (1.0 - smoothstep(10.0, 60.0, dist));
+  }
   // (damp ground under grass is darker, not a mirror: only bare wet ground shines)
   var shine = max(max(wet * (1.0 - sandCover * 0.5) * 0.35 * (1.0 - smoothstep(0.08, 0.35, S.z)), glass * 0.9), ice * 0.85);
   // (the sky in it worked out only where something shines: on dry ground both would add exactly nothing, and the sky
@@ -24350,14 +24380,8 @@ fn smallReachOf(part : i32) -> f32 {
 
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
   let view = normalize(F.cam.xyz - world);
-  var nl = dot(n, sunDir);
-  if (kind >= 1) { nl = mix(abs(nl) * 0.7 + 0.3, clamp(dot(normalize(n), sunDir) * 0.64 + 0.40, 0.05, 1.0), formK); } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
   var lit = 1.0 - smoothstep(0.0, 1.4, Sh.x - world.y);
   if (kind >= 2) { lit *= 1.0 - 0.5 * smoothstep(0.0, 1.5, Sh.w - world.y); }
-  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
-  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
-  var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
-  col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
   let distW = distance(F.cam.xyz, world);
   let cb = cloudsBetween(world, distW);
   let cloudVis = 1.0 - cb.a;
@@ -24392,6 +24416,14 @@ fn smallReachOf(part : i32) -> f32 {
     return o;
   }`}
 
+  // (the light on the corner itself, for all that is not a leaf card: worked out here, after the cards have left with
+  // their own colour; above them until build 1131, where every card's corner paid for it and threw it away)
+  var nl = dot(n, sunDir);
+  if (kind >= 1) { nl = mix(abs(nl) * 0.7 + 0.3, clamp(dot(normalize(n), sunDir) * 0.64 + 0.40, 0.05, 1.0), formK); } else { nl = clamp(nl * 0.8 + 0.2, 0.0, 1.0); }
+  let through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.7 * f32(kind >= 1);
+  let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
+  var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
+  col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
   o.color = airBetweenWith(col, world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
@@ -24897,6 +24929,10 @@ const TALL = array<f32, 14>(
   let g = Sh.x - Sh.y;
   let leafy = smoothstep(0.0, 2.5, Sh.w - g) * (1.0 - smoothstep(0.7, 1.8, mpp));
   let midPos = vec3f(mid.x, g, mid.y);
+  // (first without the clouds: under a closed roof (leafy 1), at night and for a tree not shown the shadow is nought
+  // whatever they say, and the two reads of them, at each of the four corners, were made to be multiplied by nought.
+  // Both of the clouds' factors are 1 at most: half the least shadow drawn leaves room for all rounding. Build 1132)
+  if (0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * (1.0 - leafy) < 0.005) { return o; }
   let dark = 0.64 * sunUp * shown * standing * (1.0 - smoothstep(0.08, 1.5, Sh.y)) * cloudShadowQuick(midPos) * (1.0 - leafy) * (1.0 - cloudsBetween(midPos, distance(F.cam.xyz, midPos)).a);
   if (dark < 0.01) { return o; }
   var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
@@ -25687,7 +25723,9 @@ var Plants = class {
     const G5 = this.groves;
     if (!G5) return;
     const wp = this.engine.worldPos, half = GROVE_CHUNK / 2, ch = G5.chunks, sim = this.engine.sim;
-    const far = (this.groveR || 16e3) + half * 1.42;
+    const st = this.engine.farView ? this.engine.farView[3] : 0, mpp = this.engine.frameUBO.data[75];
+    const seenTo = mpp > 0 ? (st > 2.5 ? 10 : st > 1.5 ? 8 : 11) * 1.8 / (0.6 * mpp) * 1.002 : Infinity;
+    const far = Math.min(this.groveR || 16e3, seenTo) + half * 1.42;
     pass.setPipeline(G5.pipeline);
     pass.setBindGroup(1, G5.groups[sim.schedule * Sim.CYCLE + sim.phase]);
     pass.setVertexBuffer(0, G5.inst);
@@ -40601,6 +40639,9 @@ var Benchmark = class {
     this.slotGroup = Int8Array.from((hooks.timerNames || []).map(groupOf2));
     this.cAcc = new Float64Array(LEGS * PARTS_MAX * 8 * NG);
     this.cCnt = new Uint32Array(LEGS * PARTS_MAX * 8);
+    this.lSlot = new Float64Array(LEGS * nt);
+    this.lRuns = new Uint32Array(LEGS * nt);
+    this.lFrames = new Uint32Array(LEGS);
     this.sAcc = new Float64Array(LEGS * LEVELS_MAX * 2);
     this.sCnt = new Uint32Array(LEGS * LEVELS_MAX);
     this.sMP = new Float64Array(LEGS * LEVELS_MAX);
@@ -40658,6 +40699,9 @@ var Benchmark = class {
     this.sCnt.fill(0);
     this.sMP.fill(0);
     this.sFrames.fill(0);
+    this.lSlot.fill(0);
+    this.lRuns.fill(0);
+    this.lFrames.fill(0);
     const info = this.h.info();
     this._target = info.target;
     this._refresh = info.refresh;
@@ -40758,7 +40802,7 @@ var Benchmark = class {
     for (let k = 1; k < ms.length; k++) if (ms[k] > ms[top]) top = k;
     this.topSlot[i] = top;
     this.topMs[i] = ms[top] || 0;
-    if (this.costTag[i] >= 0) this._costSample(i, this.costTag[i], ms);
+    if (this.costTag[i] >= 0) this._costSample(i, this.costTag[i], ms, ran);
     if (this.refMs[i] > 0) this._lastRef = this.refMs[i];
     const g = this.h.governor, lastRef = g && g.lastRef > 0 ? g.lastRef : this._lastRef;
     const ref = this.h.ref ? this.h.ref() : 0, clock2 = ref > 0 && lastRef > 0 ? Math.min(1, ref / lastRef) : 1;
@@ -40779,7 +40823,7 @@ var Benchmark = class {
   // GPU's clock divides out of both). The tables turn these into ms at the fastest clock the probe was seen to run
   // at in this run (probeRef), the same factor for every block, so the scale stays linear and on and off blocks
   // compare like for like. Frames whose probe did not read are left out.
-  _costSample(i, tag, ms) {
+  _costSample(i, tag, ms, ran) {
     const per = this.unitMs[i] / PROBE2;
     if (!(per > 0) || i < this._costCut) return;
     const clock2 = 1 / per;
@@ -40793,6 +40837,14 @@ var Benchmark = class {
         this.cAcc[o] += w;
         this.cAcc[o + g] += w;
       }
+      if (ABBA[tag & 7] === 1) {
+        const leg = tag >> 7, nt = this.slotGroup.length, q = leg * nt;
+        this.lFrames[leg]++;
+        for (let k = 0; k < nt && k < ms.length; k++) if (this.slotGroup[k] >= 0 && (ran ? ran[k] : ms[k] > 0)) {
+          this.lSlot[q + k] += ms[k] * clock2;
+          this.lRuns[q + k]++;
+        }
+      }
     } else {
       const t = tag - SWEEP_TAG, o = t * 2;
       this.sCnt[t]++;
@@ -40805,6 +40857,7 @@ var Benchmark = class {
   // ---- the Costs run: each part on and off in blocks of a second, the scene held still, quality frozen
   _beginCosts(seg) {
     const parts = seg.costs.parts.slice(0, PARTS_MAX);
+    if (seg.costs.parts.length > PARTS_MAX) this.errors.push(`more parts than there is room for in ${seg.name}: ${seg.costs.parts.slice(PARTS_MAX).join(", ")} left out`);
     if (this.legs.length >= LEGS) {
       this.errors.push("more Costs legs than there is room for: " + seg.name);
       return;
@@ -40917,6 +40970,19 @@ var Benchmark = class {
     if (!v.length) return 0;
     v.sort((a, b) => a - b);
     return v[Math.floor(0.02 * (v.length - 1))];
+  }
+  // A leg stage by stage, over its frames with everything on: per stopwatch slot that ran { name, ms (a frame, at the
+  // fastest clock seen), sim, run (ms each time it ran), share (of frames it ran in) }.
+  stageTable(leg) {
+    const tn = this.h.timerNames || [], nt = this.slotGroup.length, n = this.lFrames[leg], ref = this.probeRef(), rows = [];
+    if (!n || !(ref > 0)) return rows;
+    for (let k = 0; k < nt; k++) {
+      const r = this.lRuns[leg * nt + k];
+      if (!r) continue;
+      const w = this.lSlot[leg * nt + k] * ref;
+      rows.push({ name: tn[k], ms: w / n, sim: tn[k].startsWith("sim: "), run: w / r, share: r / n });
+    }
+    return rows;
   }
   // The table of one leg: per part { part, ms, spread, where (the group most of it was in), msWhere }, and the mean
   // work with everything on.
@@ -41238,6 +41304,11 @@ Benchmark.prototype.costsReport = function() {
     const cl = this.legs[g].clouds;
     if (cl) L3.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L3.push(`  ${info.partNames && info.partNames[r.part] || r.part}: ${f2(r.ms)} \xB1 ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ""}`);
+    const st = this.stageTable(g);
+    if (st.length) {
+      L3.push(`-- stage by stage, ${t.name}, everything on: ms of work a frame at the fastest clock (a stage of the simulation, then: ms each time it runs, and in what share of frames) --`);
+      L3.push("  " + st.map((r) => `${r.name} ${f2(r.ms)}${r.sim ? ` | ${f2(r.run)} in ${Math.round(100 * r.share)}%` : ""}`).join("   "));
+    }
     const sw = this.sweepTable(g);
     if (sw.length) {
       L3.push(`-- sharpness, ${t.name}: picture size MP: picture pass | all work, ms at the fastest clock seen --`);
