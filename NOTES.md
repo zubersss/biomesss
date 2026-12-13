@@ -4497,3 +4497,51 @@ The owner's pictures: cracked ground that looked "horrible", and from high up on
   about 7 % of the picture pass here, where lavapipe overstates arithmetic. On the owner's phone the picture pass was
   2.6 ms of 24.6, so at most a few tenths of a millisecond, and only over a playa. Not timed on the phone.
 - Checks: naga and Dawn (Chrome's compiler) pass; pictures from the rig (Dawn + lavapipe), not seen on a phone.
+
+## Clouds seen from above hide what stands under them (2026-12-13, builds 1117-1119, after the owner's report on build 1115)
+The owner: "houses & trees below a cloud remain visible through the cloud", flying over the clouds and looking down.
+All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up in `src/gpu/engine.js`; the readers in
+`common.js` are unchanged. Every change is gated to rays going down from an eye over the clouds' base (`fromAbove`,
+`farW`, `overOn`): views from the ground and from inside a cloud run the old code.
+- **Why (measured, not guessed):** of the four causes in COLAB_HANDOFF.md, two were real. (1) The march's 8 steps from
+  above grew along the ray (kg 0.7), so a ray stepped over heaps 60-130 m thick, and the history averaged the frames
+  that hit with those that missed: 50-75 % opaque. (2) The history kept the cloud's distance premultiplied by a share
+  it did not keep with it, and lagged up to 14 km after a change. The readers' `span` (cause 3) was not a cause: the
+  land and the trees showed by exactly the same share in every run, so it is the cloud's opacity, not the ramp.
+  The `eyeIn` threshold (cause 4) only mattered for an eye skimming a top.
+- **The march from above:** steps nearly even (`KG_DOWN` 0.22); a "stepped-over" search: where the depth of cloud
+  straight above a sample (the volume's `.a`) grew since the last sample, a heap was stepped over and two probes find
+  it (twice a ray at most); a slanted step over 120 m of land reads that depth once more under its middle (3 a ray,
+  last steps only); not in smoke. Worst case 7 more volume reads a ray on 8 steps.
+- **The far sky from above:** a far column is held against every height the step drops through, not the sample's
+  own, and lit where the ray comes into it; a second column half a step on where the first misses (one seed-map read
+  more a far step), faded in by what it hides; far steps nearly even too (`FAR_KG`).
+- **A storm far away:** while any storm or rain call is alive, the band is the whole 1600 m volume, so the 8 steps were
+  160 m+ of height. Rays from above now start at the top of the cloud that can stand near the eye
+  (`engine.js cloudTopDown`, `R.hv.y`), unless something gathers cloud within reach of the near box.
+- **Hilly land (snow): a column map.** Where the clouds follow the land up and down, the band is 700 m+ tall and a ray
+  slanting down runs 1.5-3 km through it: 8 steps of 200-450 m stepped over the far and sideways heaps. Two small
+  compute stages after the cloud body (`cloudbody.js CLOUD_COLS`, `CLOUD_BLOCKS`; sim fields CC 128x128 and CK
+  32x32, once in 4 frames, about 0.6 million 4-byte loads) write each column's and each 192 m block's lowest and
+  highest cloud, from the very copy of the volume the march reads. A ray from over the clouds cuts its stretch into
+  at most 12 segments, keeps only the heights its block's cloud reaches, and lays its 8 steps there (`colMarch`).
+  No volume read more; at most 12 loads of the 4 KB map. `?cl_colmap=0`: as before. Chosen from four designs
+  modelled offline (a seed-map prescan, ending the band at the land, this map, and re-laying the same reads); on the
+  rig the map gave snow 0.90 hidden, re-laying the same reads 0.81.
+- **The history (CLOUD_RESOLVE):** the march writes its share in layer 1 .w; the resolve divides it out, blends the
+  distances by the share each frame keeps, clamps the history's distance to this frame's neighbourhood, and reads it
+  with the same filter as the share (`DFIX`). The eye-skim thresholds (`EYE0/EYE1`) apply only over a top.
+- **Rig numbers** (`tools/tests/cloud-occlusion.js`, 8 steps against a 48-96 step reference; share of land hidden where
+  the reference is solid, and the dense pixels where a tree shows by a tenth or more), old -> new:
+  - prairie, 350 m, steep (pitch 1.1): 0.65 / 43 % -> 0.93 / 4 %
+  - prairie, 500 m, pitch 0.6: 0.50 / 59 % -> 0.88 / 7 % (moving and turning: 0.47 / 67 % -> 0.87 / 10 %)
+  - prairie, 1000 m, pitch 0.9, a storm 9 km behind: 0.73 / 26 % -> 0.86 / 10 %
+  - snow, 700 m, pitch 0.6: 0.34 / 82 % -> 0.68 / 33 % before the column map -> 0.90 / 4.6 % with it
+  - jungle, 700 m, pitch 0.6 (before the column map): 0.89 / 7 %
+  - snow, 350 m, steep: already hidden before (0.99); the cloud now starts at the right distance (2 m off, was 20 m).
+- **Knobs:** `?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0` is the old march
+  and history in the same build. Cheapest cuts if the phone pays too much: `?cl_overcol=1`, `?cl_far2=0`.
+- **Checks:** the 9 unit suites and `vs-count.mjs` pass; naga and Dawn compile the march, resolve and shadow; the rig
+  draws with no shader or pipeline errors. Ground views: unchanged by construction (gates), checked on the rig.
+- **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
+  (5-15 degrees), and one with a storm on.

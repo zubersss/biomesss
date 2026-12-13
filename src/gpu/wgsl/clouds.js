@@ -518,6 +518,9 @@ const FA0 = knob('fa0', 0.03), FA1 = knob('fa1', 0.12), OVER_Y = knob('overy', 0
 // over its own land the eye must be, m)
 const COLMAP = knob('colmap', 1), COL_SEG = knob('colseg', 192), COL_K = Math.min(Math.max(Math.round(+knob('colk', 12)), 1), 12);
 const COL_Y = knob('coly', 0.02), COL_H = knob('colh', 120);
+// (a sample the search moved into a body stands for no more of the ray than that body's depth over it says it can be
+// thick, OVER_CAPMIN m at least: see capLen; ?cl_overcap=0 as before)
+const OVER_CAP = knob('overcap', 1), OVER_CAPMIN = knob('overcapmin', 20);
 // (how deep in cloud the eye is, from the cloud's water at the eye: none under 0.1, all of it at 0.6. For an eye
 // skimming over a heap's top, EYE0 and EYE1: none where no cloud is drawn yet (the outline begins at EDGE0). Until
 // build 1116 such an eye, in the veil round the top, counted as half inside, and the heap under it was thinned to mist
@@ -768,6 +771,9 @@ var<private> overOn : bool = false;
 var<private> overN : i32 = 0;
 var<private> overC : i32 = 0;
 var<private> overLeft : i32 = 0;      // (the band's steps this ray has yet to take after this one)
+// (where the search moved a step's sample into a body it had stepped over: how far along the ray that body can be
+// deep, from the depth of cloud it put over the ray (OVER_CAP); 0: not moved)
+var<private> capLen : f32 = 0.0;
 var<private> pA : f32 = 0.0;
 var<private> pAt : f32 = -1.0;
 // How brightly the fine lumps of a body's surface take the light where the ray met it (1: plainly; set by bandStep
@@ -879,6 +885,7 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
   let near = 1.0 - boxFar(p.xz);
   if (near <= 0.0) { pT = -1.0; pAt = -1.0; return; }
   var v = volAt(p);
+  capLen = 0.0;
   if (overOn) {
     // (a ray going down from over the clouds: has it stepped over a heap since its last sample? See KG_DOWN. The body is
     // looked for where half of the depth that has come to stand over the ray lies: under a probe that has less over
@@ -908,7 +915,14 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
           let tm = 0.5 * (tA + tB);
           let pm = (*r).o + (*r).d * tm;
           let vm = volAt(pm);
-          if (vm.r * 2.0 >= ${OVER_F}) { t = tm; p = pm; v = vm; break; }
+          if (vm.r * 2.0 >= ${OVER_F}) {
+            t = tm; p = pm; v = vm;
+            // (the depth the body put over the ray, at the body's light density a metre, is how thick it is; a ray going
+            // down can be inside it at most that thickness over its fall: a thin low cloud found so stands for that
+            // much of the ray, not the whole step, which made a faint mist under the eye a solid grey patch)
+            capLen = (aT - pA) / max(R.vol.w * ${LIGHT_THIN} * max(-(*r).d.y, 0.05), 1e-4);
+            break;
+          }
           if (vm.a * OD_MAX > aMid) { tB = tm; } else { tA = tm; pT = tm; pG = 0.0; pF = vm.r * 2.0; pOd = vm.ba * OD_MAX; }
         }
       }
@@ -1062,6 +1076,7 @@ fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
       odS = mix(odS, sS + 0.72, sf); odK = mix(odK, sK + 0.28, sf); skinLit = mix(1.0, 0.89, sf);
     }
   }
+  if (${OVER_CAP} > 0.5 && capLen > 0.0) { dsS = min(dsS, max(capLen, ${OVER_CAPMIN})); }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)

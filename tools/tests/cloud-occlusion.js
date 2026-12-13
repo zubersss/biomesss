@@ -83,7 +83,9 @@ const groundMap = (hw, hh, need) => {
     let t = 0, prev = 0, hit = false;
     for (let k = 0; k < 900; k++) {
       const px = cx + dx * t, pz = cz + dz * t, py = cy + dy * t;
-      if (px < 0 || pz < 0 || px > size || pz > size) break;
+      // (outside the map: no land to hit there, but the ray may come over it further on; the desert's eye can stand
+      // outside it)
+      if (px < 0 || pz < 0 || px > size || pz > size) { prev = t; t += 20; if (t > 14000) break; continue; }
       const gy = g.map.solidAt(px, pz);
       if (py <= gy) { hit = true; break; }
       prev = t; t += Math.max(4, (py - gy) * 0.5);
