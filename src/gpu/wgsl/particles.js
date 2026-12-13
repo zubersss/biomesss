@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { PARTICLE_STRUCT, GLASS_GRIT } from './sim.js';
+import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
 // The look of each card (its colour, lit and seen through the air, its size and the way it faces) does not depend on
@@ -49,6 +49,8 @@ fn paceAt(xz : vec2f) -> f32 {
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
     case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
+             ${SAND_MOTION ? `// A mix of darker grains and sun-catching flecks, stable for the life of each grain.
+             col = vec4f(col.rgb * (0.48 + 1.22 * fract(own * 23.0)), 0.68);` : ''}
              // glass grit (broken glass the wind carries, sim.js GLASS_GRIT): clear sea-green flakes, tumbling, each
              // flashing white now and then as a face turns to the sun
              if (own > ${GLASS_GRIT}) {
@@ -126,7 +128,7 @@ fn paceAt(xz : vec2f) -> f32 {
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
   // (blown sand far off is a haze of grains, as falling snow is, below: round 2, the sand round the Tornado's foot read
   // as large flakes; to a half by 60 m, glass grit as it was)
-  if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w)); }
+  if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= ${SAND_MOTION ? 'mix(1.0, 0.26, smoothstep(10.0, 48.0, centre.w))' : 'mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w))'}; }
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were

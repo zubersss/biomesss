@@ -4545,3 +4545,25 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
   draws with no shader or pipeline errors. Ground views: unchanged by construction (gates), checked on the rig.
 - **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
   (5-15 degrees), and one with a storm on.
+
+## Sand runs down the face and skips off the crest (2026-12-13, physics-gpt, build 1124)
+A slide used to put motes up to a metre above the face, already at wind speed. In a crosswind they covered the dune
+in a pale sheet. The sand in the fields could move downhill while the grains all went the other way.
+- **The bed** (`src/gpu/wgsl/sim.js`): the slope at rest stays 0.66. Once running, 0.51 from 0.57, with the old grip, paired
+  transfers and limits. A slide and a runner kick fines out of the bed into the air. The five heights the wind already
+  reads pick out a sharp lip. More sand lifts there and in moderate gusts, same threshold on the flat and same storm rate.
+- **The grains**: the four heights read for contact give the slope too. A low start down the face, a kick away from the
+  foot, shorter hops as speed is lost unless the wind feeds them. Smaller streaks, flecks of light and shade, fewer
+  births far off, leaving room for other kinds. Same passes, schedules, buffers and texture reads in the code.
+- **Rig** (`tools/tests/sand-motion.js`, SwiftShader, 816 x 384, turns of 4, `&nogov&nofolk&nostream&unroll=0`,
+  old -> new): on the desert ridge at step 12, 55 -> 600 grains in view without a power (1.11 -> 8.04 m3 airborne
+  over the window). In the lab's 10 m/s crosswind, grains within 35 cm of the surface 2839 -> 16386 with 57720 -> 23819
+  in all. After a 38 m/s gust and 1.2 s to settle, bed plus air changed -0.0177% -> -0.0176%.
+- **Timing**: lab medians in ms/run, sand and snow 320 -> 193, particles 172 -> 139, particles air 64 -> 52,
+  picture 1172 -> 1145. On the ridge, respectively 3341 -> 3221, 141 -> 172, 28 -> 46 and 2598 -> 3146.
+  Desert draws and particles came out dearer. Only three pictures each, the old desert run overlapped unit tests,
+  and even the lab's times varied widely. No phone speed inferred.
+- **Checks**: looked at both sets of pictures, no GPU errors. Nine suites and unroll pass, `vs-count` unchanged
+  (32/52/28 against af06ecd). `?place=desert&at=dune` starts on the test crest, add `&sand=0` for the old shaders.
+  Still wanted: S23 Ultra BIOMES COSTS for both settings, including the sand and snow form kept. Not measured on the
+  phone, no long-run dune migration or all-powers check.
