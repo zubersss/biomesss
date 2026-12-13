@@ -4567,3 +4567,18 @@ in a pale sheet. The sand in the fields could move downhill while the grains all
   (32/52/28 against af06ecd). `?place=desert&at=dune` starts on the test crest, add `&sand=0` for the old shaders.
   Still wanted: S23 Ultra BIOMES COSTS for both settings, including the sand and snow form kept. Not measured on the
   phone, no long-run dune migration or all-powers check.
+
+## The powers' rings carry spray, powder and leaves (2026-12-13, physics-gpt, build 1125)
+A ring passed before new grains could pick up speed. It raised tan dust on snow and left round blue clumps on water.
+- **The push** (`src/gpu/wgsl/sim.js`): the rings already sent by Slam, Gust, strikes, bursts and releases launch
+  what they hit out and up. Low lifted water breaks into falling drops. Cold ground throws powder, damp roots hold
+  dust, grass loses some height, crowns and flowers shed leaves and petals. Thinned dense leaf births after the
+  first pictures hid the player. Water flows out under the old stability cap. The strongest ring drives a short gust
+  on the coarse wind field (one spare uniform lane, `gpu/sim.js`). No extra passes, loops or texture reads.
+- **Rig** (`tools/tests/power-impact.js`, lab, 816 x 384, turns of four, 10 m Gravity Slam, old -> new, within 30 m):
+  pond at 1/3 s, small splash drops 0 -> 3666, fastest wind 3.21 -> 6.99 m/s. Another 1.4 s on, 0 drops and 3.22 m/s.
+  No lone half-metre water spikes at either sample. Tan dust on snow 1385 -> 0. After the meadow hit, leaves
+  25019 -> 8608. SwiftShader medians ms/run: wind 2.00 -> 1.83, water flux 31.71 -> 29.26, flowers 55.69 -> 44.80,
+  particles 225 -> 172, picture 1367 -> 1288. Even unchanged stages varied widely. No speed claim.
+- **Checks**: inspected six picture pairs, no GPU errors. `?impact=0` matches 1124's shaders. Nine suites, unroll,
+  powers and powers2, vertex counts 32/52/28 unchanged. No phone timing, repeated-cast stress or all-powers pass yet.
