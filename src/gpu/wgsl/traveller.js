@@ -228,7 +228,7 @@ struct Thread {
         // Mist: no thread, a soft haze fanning out from the palm, the two strips spread to +-0.3 m, wide and faint
         off=side2*(g*2.-1.)*.3*u+up2*.04*sin(u*5.-time*2.+g*2.);
         width=.03+.13*u;
-        shine=.14*(1.-.6*u);
+        shine=.07*(1.-.6*u);
       } else {
         off=side2*sin(u*28.-time*14.)*.022*(1.-.3*u);
       }
