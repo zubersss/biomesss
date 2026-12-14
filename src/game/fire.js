@@ -94,6 +94,16 @@ export function head(model, m, wx, wz, gx, gz, o) {
 }
 // The spread along a way (ux, uz unit) from the head's: R_head (1 - e) / (1 - e cos theta), the ignition point at a focus.
 export function along(h, ux, uz) { const c = ux * h[1] + uz * h[2]; return h[0] * (1 - h[3]) / (1 - h[3] * c); }
+// The rate the grid takes along one of its eight ways (round L4): the fastest of the ellipse within half the angle to
+// the next way, 22.5 degrees either side. Eight ways cannot hold a long thin ellipse lying between two of them: taken
+// along the way alone, a fire with the wind 22.5 degrees off the grid's axes ran its head at a fifth of Rothermel's
+// rate at 10 m/s (the twin). Taken so, the octagon round the ellipse carries the head at 0.87 to 1.15 of the rate at
+// every wind and angle, but the burnt shape comes out fatter than Anderson's: L/B 0.3 to 0.7 of his, the narrowest
+// ellipses (strong wind) the worst; no correction of eight ways got both within a quarter (tools/tests/fire-spread)
+const C8 = Math.cos(Math.PI / 8), S8 = Math.sin(Math.PI / 8);
+export function alongGrid(h, ux, uz) {
+  return Math.max(along(h, ux, uz), along(h, ux * C8 - uz * S8, ux * S8 + uz * C8), along(h, ux * C8 + uz * S8, -ux * S8 + uz * C8));
+}
 // The plain rate along the wind with a slope along it (the twins and the tables): the head's spread.
 const H = [0, 0, 0, 0];
 export function spreadRate(windAlong, tan, m, model = GRASS) {

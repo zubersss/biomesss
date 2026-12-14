@@ -1388,6 +1388,12 @@ fn headOf(model : i32, m : f32, w : vec2f, g : vec2f) -> vec4f {
 }
 // The spread along the way u (unit) from the head's: R_head (1 - e) / (1 - e cos theta)
 fn spreadAlong(hd : vec4f, u : vec2f) -> f32 { return hd.x * (1.0 - hd.w) / (1.0 - hd.w * dot(u, hd.yz)); }
+// ... as the grid takes it along one of its eight ways: the fastest within 22.5 degrees of it (game/fire.js alongGrid:
+// so the head runs at Rothermel's rate whatever the wind's angle to the grid)
+fn spreadGrid(hd : vec4f, u : vec2f) -> f32 {
+  let c = ${Math.cos(Math.PI / 8).toFixed(6)}; let s = ${Math.sin(Math.PI / 8).toFixed(6)};
+  return max(spreadAlong(hd, u), max(spreadAlong(hd, vec2f(u.x * c - u.y * s, u.x * s + u.y * c)), spreadAlong(hd, vec2f(u.x * c + u.y * s, -u.x * s + u.y * c))));
+}
 // The dead fine fuel's moisture (game/fire.js fuelMoisture): Simard's equilibrium with the air (tAir C, rh 0..1), the
 // soil's wetness a little, and soaked by soaked ground, rain, a thick fog or frost, at once
 fn fuelMoist(tAir : f32, rh : f32, wet : f32, rain : f32, fog : f32, temp : f32) -> f32 {
@@ -1496,7 +1502,7 @@ fn groundCell(id : vec3u) -> u32 {
     // fireWinds and four exp2s)
     ${SPREAD ? `// (a burning neighbour brings this cell to ignition in its size over Rothermel's spread along the way from it:
     // the most of them, not their sum, so a front runs as fast as the fire does and no faster, whatever the grid)
-    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadAlong(hd, toMe) / cell); }` : `
+    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadGrid(hd, toMe) / cell); }` : `
     if (sn[i].w > 0.0) {
       let wf = fireWind(dot(toMe, wnd.xy), u);
       let dh = (h0 - hn) / cell;
@@ -1516,7 +1522,7 @@ fn groundCell(id : vec3u) -> u32 {
     let D = array<vec2i, 4>(vec2i(-1, -1), vec2i(1, -1), vec2i(-1, 1), vec2i(1, 1));
     for (var i = 0; i < 4; i++) {
       let pc = clamp(p + D[i], vec2i(0), m); let fc = textureLoad(tS, pc, 0).w;
-      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadAlong(hd, -vec2f(D[i]) * 0.7071) / (cell * 1.4142)); }
+      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadGrid(hd, -vec2f(D[i]) * 0.7071) / (cell * 1.4142)); }
     }
   }
   front *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);` : `if (T > Tamb + 15.0) {

@@ -6,7 +6,7 @@
 // node --test tools/tests/fire-spread.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { head, along, spreadRate, etaM, emc, fuelMoisture, ROTH, FUELS, GRASS, LITTER, SOAKED, CATCH } from '../../src/game/fire.js';
+import { head, along, alongGrid, spreadRate, etaM, emc, fuelMoisture, ROTH, FUELS, GRASS, LITTER, SOAKED, CATCH } from '../../src/game/fire.js';
 
 test('Rothermel, per fuel: calm, wind, slope, moisture, the wind limit, the ellipse', () => {
   const o = [0, 0, 0, 0];
@@ -42,23 +42,23 @@ const ss = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
 // A grid nx by nz of 3 m cells of tall grass (fuel 0.8), the air 15 C, the sun's warmth 20 C, the wind U m/s along +x,
 // the fuel's moisture m; lit at (lx, lz). fog(t): a thick fog over it all from then. Returns the time each cell caught,
 // its peak fire and its fuel left, sampled each second.
-function burn({ U = 8, dt = 1 / 30, secs = 60, m = 0.06, nx = 80, nz = 48, lx = 6, fog = () => 0, rng = mulberry(7) }) {
+function burn({ U = 8, ang = 0, dt = 1 / 30, secs = 60, m = 0.06, nx = 80, nz = 48, lx = 6, lz0, fog = () => 0, rng = mulberry(7) }) {
   const n = nx * nz, cell = 3, Tair = 15, Tsun = 20, fan = Math.min(U / 14, 2), P = dt * 30, res = ROTH[GRASS].res;
   let T = new Float32Array(n).fill(Tsun), F = new Float32Array(n), Fu = new Float32Array(n).fill(0.8);
   const caught = new Float64Array(n).fill(-1), peak = new Float32Array(n);
-  const lz = nz >> 1, l = lz * nx + lx; F[l] = 1; T[l] = 600; caught[l] = 0;
-  const hd = head(GRASS, m, U, 0, 0, 0, [0, 0, 0, 0]), Tign = 280 + 2000 * Math.min(Math.max(m - 0.04, 0), 0.3);
+  const lz = lz0 === undefined ? nz >> 1 : lz0, l = lz * nx + lx; F[l] = 1; T[l] = 600; caught[l] = 0;
+  const hd = head(GRASS, m, U * Math.cos(ang), U * Math.sin(ang), 0, 0, [0, 0, 0, 0]), Tign = 280 + 2000 * Math.min(Math.max(m - 0.04, 0), 0.3);
   const W = [[-1, 0], [1, 0], [0, -1], [0, 1], [-1, -1], [1, -1], [-1, 1], [1, 1]];
   for (let t = 0; t < secs - 1e-9; t += dt) {
     const T2 = new Float32Array(n), F2 = new Float32Array(n), fogHere = fog(t), thick = ss(0.3, 0.65, fogHere);
-    const mf = Math.max(m, SOAKED * ss(0.1, 0.6, fogHere)), hdm = mf > m ? head(GRASS, mf, U, 0, 0, 0, [0, 0, 0, 0]) : hd;
+    const mf = Math.max(m, SOAKED * ss(0.1, 0.6, fogHere)), hdm = mf > m ? head(GRASS, mf, U * Math.cos(ang), U * Math.sin(ang), 0, 0, [0, 0, 0, 0]) : hd;
     for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
       const c = j * nx + i, s0T = T[c], s0F = F[c];
       let Tc = s0T, fire = s0F, fuel = Fu[c], lap = 0, front = 0;
       for (let k = 0; k < 8; k++) {
         const ii = Math.min(Math.max(i + W[k][0], 0), nx - 1), jj = Math.min(Math.max(j + W[k][1], 0), nz - 1), cn = jj * nx + ii;
         if (k < 4 && !(F[cn] < CATCH.held && T[cn] > Tair + 15 && (F[cn] > 0 || Tc < T[cn]))) lap += T[cn] - Tc;
-        if (F[cn] > 0) { const d = Math.hypot(W[k][0], W[k][1]); front = Math.max(front, ss(0, 0.1, F[cn]) * along(hdm, -W[k][0] / d, -W[k][1] / d) / (cell * d)); }
+        if (F[cn] > 0) { const d = Math.hypot(W[k][0], W[k][1]); front = Math.max(front, ss(0, 0.1, F[cn]) * alongGrid(hdm, -W[k][0] / d, -W[k][1] / d) / (cell * d)); }
       }
       const TignC = 280 + 2000 * Math.min(Math.max(mf - 0.04, 0), 0.3);
       const room = Math.min(Math.max(1 - Tc / (950 + 280 * Math.min(fan, 1.25)), 0), 1);
@@ -109,15 +109,26 @@ test('the grid carries Rothermel\'s head rate at every wind and schedule, and ev
   if (process.env.SHOW) console.log(JSON.stringify(out));
 });
 
-// (the grid carries each cell's ellipse along eight ways only: an octagon inside it, about a third short across, so the
-// burnt shape runs longer and narrower than Anderson's; reported, and held within half of it)
-test('the burnt shape at 8 m/s is a long ellipse, within half of Anderson\'s length to breadth', () => {
+// (the grid carries each cell's ellipse along eight ways only; each takes the fastest of the ellipse within 22.5 degrees
+// of it, alongGrid, so the head runs at Rothermel's rate whatever the wind's angle to the grid, and the burnt shape comes
+// out fatter than Anderson's: no correction of eight ways got both within a quarter, round L4's fit)
+test('the head runs at Rothermel\'s rate with the wind at 0, 22.5 and 45 degrees to the grid; the shape a long, fat ellipse', () => {
+  const out = [];
+  for (const U of [4, 8]) for (const ang of [0, Math.PI / 8, Math.PI / 4]) {
+    const R = head(GRASS, 0.06, U, 0, 0, 0, [0, 0, 0, 0])[0], secs = 40;
+    const r = burn({ U, ang, dt: 2 / 30, secs, nx: 100, nz: 100, lx: 10, lz0: 10 });
+    let a = 0, b = 0;      // how far the head reached along its way by secs / 3 and by secs
+    for (let c = 0; c < r.caught.length; c++) if (r.caught[c] >= 0) { const x = (c % r.nx - r.lx) * 3, z = (Math.floor(c / r.nx) - r.lz) * 3, p = x * r.hd[1] + z * r.hd[2];
+      if (r.caught[c] <= secs / 3) a = Math.max(a, p); b = Math.max(b, p); }
+    const rate = (b - a) / (secs * 2 / 3); out.push([U, ang, rate / R]);
+    assert.ok(Math.abs(rate / R - 1) < 0.15 + 3 / (secs * 2 / 3) / R, `wind ${U} at ${(ang * 180 / Math.PI).toFixed(1)} degrees: head ${rate.toFixed(3)} against ${R.toFixed(3)}`);
+  }
   const r = burn({ U: 8, dt: 1 / 30, secs: 60, nx: 120, nz: 60 });
   let x0 = 1e9, x1 = -1e9, z0 = 1e9, z1 = -1e9;
   for (let c = 0; c < r.caught.length; c++) if (r.caught[c] >= 0) { const i = c % r.nx, j = Math.floor(c / r.nx); x0 = Math.min(x0, i); x1 = Math.max(x1, i); z0 = Math.min(z0, j); z1 = Math.max(z1, j); }
   const lb = (x1 - x0 + 1) / (z1 - z0 + 1), want = 1 / Math.sqrt(1 - r.hd[3] * r.hd[3]);
-  if (process.env.SHOW) console.log('L/B', lb.toFixed(2), 'Anderson', want.toFixed(2));
-  assert.ok(lb > 2.5 && Math.abs(lb - want) < 0.5 * want, `L/B ${lb.toFixed(2)} against ${want.toFixed(2)}`);
+  if (process.env.SHOW) console.log('heads', JSON.stringify(out.map(([u, a, k]) => [u, +(a * 180 / Math.PI).toFixed(1), +k.toFixed(2)])), 'L/B', lb.toFixed(2), 'Anderson', want.toFixed(2));
+  assert.ok(lb > 1.8 && lb < want * 1.1, `L/B ${lb.toFixed(2)} against ${want.toFixed(2)}`);
 });
 
 test('a thick fog over a young grass fire puts it out within four seconds', () => {
