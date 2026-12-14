@@ -5414,3 +5414,36 @@ ground under it was pulled to 0 C for nothing.
     melt water is a third of the snow's depth (was 0.35).
   - inWater is measured from the sunk feet (deep dry snow counted as water, with phantom splashes).
   - FOLK_OUT 7 (two vec4 for the air); city-life, folk-act, folk-cost and heavy-page take the stride from FOLK_OUT.
+
+## Fire that spreads like fire (2026-12-14, physics round L2)
+A grass fire ran at about 0.9 m/s in a calm, and its head ran at half the wind's speed: the smoke's embers heated
+every cell down wind at 55 degrees a second for each unit, a continuous preheater well ahead of the flames.
+- **Rothermel** (`game/fire.js`): Rothermel 1972 with Albini's corrections, for Anderson's fuel model 1 (short grass).
+  The wind limit is Andrews, Cruz and Rothermel 2013's 96.8 I_R^(1/3) ft/min, not 0.9 I_R, which stops grass near 2 m/s.
+  The midflame wind is 0.4 of the open wind (Albini and Baughman, unsheltered short fuel). The ground's wetness is read
+  as the dead fuel's moisture, 4 to 34 per cent, against an extinction of 12. Dry grass runs 0.03 m/s in a calm,
+  0.18 at 3 m/s, 0.48 at 5, 1.93 at 10, and 2.7 at the limit.
+- **On the grid** (`GROUND`, `?spread=0` for the old):
+  - A cell beside a burning one is heated from the air to ignition at (spread / size) a second, so it catches after
+    size / spread. It takes the most of its eight neighbours, not their sum, so the front runs at Rothermel's rate
+    on a 3 m grid. While preheated it does not cool to the air.
+  - The spread takes the open wind with the powers' winds. The grid's wind beside a fire is the fire's own indraft:
+    with it the head ran at a third of the rate.
+  - A cell's fuel lasts its size over the incoming spread plus Anderson's residence time, 384/sigma min = 6.6 s.
+    Before, it lasted about 18 s whatever, and a calm fire died in its first cell.
+  - Embers start spot fires by chance beyond the front's reach, damped by the fuel's moisture as the spread is.
+    The rate (0.002/s for each unit of the smoke's embers) is set, not derived.
+- **Twin** (`tools/tests/fire-spread.test.mjs`): the same rule on a CPU grid. At 8 m/s the head runs 1.24 / 1.24 /
+  1.10 m/s at 1/30, 2/30, 4/30 s steps, against Rothermel's 1.23. At 4 m/s it runs 0.30, against 0.31. A calm fire
+  creeps on cell by cell.
+- **Rig** (`tools/tests/fire-spread.js`, lab meadow, dry, 10-30 s after lighting, base -> this round):
+  - Open wind 8 m/s (4.8 at the grid): head 3.0 -> 1.35 m/s, flank 0.9 -> 0.3, back 0.3 -> 0.
+  - Calm: 0.9 m/s every way -> under a cell in 20 s, still burning. Rothermel gives 0.03 m/s, 0.6 m in 20 s.
+- **Cost**: the spread's Rothermel (two pow and a cube root) runs only for a cell beside a burning one, the open wind
+  only for a cell beside a fire or warmed by one, and the corners only there. Elsewhere it is one compare more than
+  before. No new loads off the fire, no bindings.
+- **Risks**:
+  - A fire in a calm hardly moves now; the powers' fires look slower in still air.
+  - Spotting is a set rate.
+  - Wet ground past 0.27 stops a grass fire spreading. Before, it only slowed it.
+  - The fire's indraft no longer steers its spread (Rothermel's wind is the ambient).
