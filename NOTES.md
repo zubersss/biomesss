@@ -5406,8 +5406,9 @@ at 0.3 the wind swung between 0.7 and 1.3 times its mean with no spectrum behind
 - **Why 0.6**: over open land the 3 s gust over 10 minutes is 1.4 to 1.6 times the mean (about 1 + 3 I). The grid
   cannot hold the gusts under 24 m that make part of that peak, so I is set where the gusts it holds give that
   factor themselves.
-- **Twin** (`tools/tests/gusts.test.mjs`): the speed's sd is 0.87 I U (the rest is beyond the grid). The gust
-  factor over 40 ten-minute spans is 1.39 at gustiness 0.3 and 1.53 at 0.4. Each band of wavelength holds Kaimal's
+- **Twin** (`tools/tests/gusts.test.mjs`): the speed's sd is 0.87 I U (13 % of the variance lay outside 24 m to
+  3.4 km, mostly at the long end). The gust factor over 40 ten-minute spans is 1.39 at gustiness 0.3 and 1.53 at
+  0.4. (Superseded by the review below.) Each band of wavelength holds Kaimal's
   share within 25 % (24-100 m: 0.097 against 0.119; 100-340 m: 0.185 against 0.197; 340 m-3.4 km: 0.476 against
   0.443). The gust at a spot depends only on the air's drift, so it is the same at any frame rate.
 - **Cost**: 12 cosines and 12 multiply-adds a cell in place of two value noises (8 hashes): about +40 ALU a cell at
@@ -5505,3 +5506,26 @@ total energy, which the mean wind dominates.
 - **Twin** (`windwater.test.mjs`, a 1-D closed pond with the stage's own flux form): the setup equals tau L /
   (rho g h) within 1 %; mass is kept to 1e-15. A 7 m/s breeze over 60 m gives 0.1 mm; a 20 m/s gale over a 500 m
   lake 3 m deep gives 1.7 cm; a 40 m/s stream over a 60 m pond 4 m deep gives 0.38 m.
+
+## The review of W2, W3 and W5: fixes (2026-12-14, claude/phys-wind)
+- **Gusts as a velocity** (`game/gusts.js`, WIND): each mode is the curl of a stream function, so it is divergence
+  free, and the pressure no longer takes it out (the grid kept about a quarter). Crests lean 50 to 85 degrees, so
+  gusts are longer along the wind than across it. There are 2 modes per band, 6 bands from 24 m to 1 km (the
+  weather's own turns carry the slower).
+- **Fixed axes**: the modes are laid on the place's own wind (U.cfd's turn back; world.windBase on the CPU), so a
+  veer no longer swings the pattern round a far point. Over an hour of turnWeather the gust's rate of change holds
+  at 0.13 to 0.18 m/s2 (before: 33 m/s at 200 s, 650 at an hour).
+- **Increments**: the grid is given gNow - gThen each step (exact at any frame rate) and the target asks for gNow,
+  both scaled by how much wind the land lets through.
+- **Calibration**: on the grid itself (`tools/tests/gust-grid.test.mjs`, 10 minutes at 30 and 60 Hz, 16 spots) the
+  held 3 s gust factor goes as 1 + 3.25 I. I = min(0.45 gustiness, 0.18): desert 0.135, snow 0.158, jungle and
+  prairie 0.18 (the prairie was the gustiest).
+- **Cost**: the 12 modes are now worked out twice a cell (now and a step ago): 24 cosines and some 100 multiply-adds
+  a cell, about 0.1 ms a frame at 65k cells on the S23. No loads.
+- **Fireball aim** (`game/drag.js`, `powers.js`): T comes from the way there in 3-D, within the ball's life.
+  Newton keeps its nearest guess. The throw is capped at 1.5 x the throw without drag and at FIREBALL.fastest
+  (90 m/s); past that it is the throw without drag, so it falls short. Over every mark in the reach (2.5 km, 1 km
+  below to 2.5 km above, r 0.8 to 3.2) the fastest throw is 90 m/s, with none over its cap and no NaN.
+- **Plume**: the inflow is drawn by the cell's own heat source, not by heat carried along the trail. w holds heat
+  only (the baked terrain's rise no longer rides in it). The 12 s memory holds only in moving air
+  (smoothstep(1, 4, |v|)); over a fire put out in still air the heat goes in 0.15 s.
