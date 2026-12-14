@@ -1,6 +1,6 @@
 // What the powers leave on the ground (round G4) on the lab, at the phone's schedule. Before / after on the same build:
 // add &powerground=0. node tools/phys.cjs tools/tests/power-ground.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --out /tmp/pg.png --w 640 --h 360
-//   ice     an Ice burst over the pond's damp sandy shore: cells frozen hard, then 6 s of 14 m/s wind over them: the
+//   ice     an Ice burst over the pond's damp sandy shore: cells frozen hard, then 6 s of 16 m/s wind over them: the
 //           sand the wind took from the frozen patch (none, cemented) against the same shore unfrozen
 //   thaw    then the cold lets go: how long the patch stays at freezing (the latent heat of its pores' water)
 //   wind    the Wind power driven over the dunes: the sand moves down its way
@@ -19,24 +19,25 @@ const cellsIn = (x, z, r) => { const ks = []; for (let j = 0; j < n; j++) for (l
 const f32a = new Float32Array(1), u32a = new Uint32Array(f32a.buffer);
 const half = x => { f32a[0] = x; const b = u32a[0], s = (b >>> 16) & 0x8000, e = ((b >>> 23) & 0xff) - 127 + 15, m = b & 0x7fffff; if (e <= 0) return s; if (e >= 31) return s | 0x7c00; return s | (e << 10) | (m >> 13); };
 const put = (name, arr) => { const d = new Uint16Array(arr.length); for (let k = 0; k < arr.length; k++) d[k] = half(arr[k]); for (const t of sim.fields[name].tex) gpu.device.queue.writeTexture({ texture: t }, d, { bytesPerRow: n * 8 }, [n, n, 1]); sim.wake?.(); };
-async function makeDamp(x, z) { const L = await h.read('L'), S = await h.read('S'); for (const k of cellsIn(x, z, 22)) { L[k * 4] = 0.5; L[k * 4 + 1] = 0; S[k * 4] = 0.5; } put('L', L); put('S', S); await h.run(4); }
+async function makeDamp(x, z) { const L = await h.read('L'), S = await h.read('S'); for (const k of cellsIn(x, z, 22)) { L[k * 4] = 0.5; L[k * 4 + 1] = 0; S[k * 4] = 0.3; } put('L', L); put('S', S); await h.run(4); }
 let bad = 0; const finite = a => { for (let k = 0; k < a.length; k++) if (!Number.isFinite(a[k])) bad++; };
 
 // ---- ice over the damp shore, then wind, then the thaw
 await reset();
 {
-  // (a patch of damp sand laid on the lab's flat ground: half its pores full, 0.5 m of sand)
+  // (a patch of damp sand laid on the lab's flat ground: wet 0.3, frozen hard below -1 degree, 0.5 m of sand; damp
+  // enough to freeze, dry enough that a 16 m/s wind lifts it when not frozen)
   const X = 300, Z = 420; await makeDamp(X, Z);
   const best = [X, Z], patch = cellsIn(X, Z, 14);
   out.ice = { at: best, cells: patch.length };
   h.brush(0, { kind: 5, x: X, z: Z, r: 20, s: 3, mode: 1, last: 3 }); await h.run(90); h.clearBrushes(); await h.run(4);
   const S1 = await h.read('S');
-  out.ice.frozenCells = patch.filter(k => S1[k * 4 + 1] <= -1 && S1[k * 4] > 0.3).length;
+  out.ice.frozenCells = patch.filter(k => S1[k * 4 + 1] <= -1 && S1[k * 4] > 0.25).length;
   out.ice.meanT = +(patch.reduce((s, k) => s + S1[k * 4 + 1], 0) / patch.length).toFixed(2);
   await h.shot('ice');
   // wind over it, 14 m/s for 6 s
   const La = await h.read('L');
-  world.wind = [14, 0]; await h.run(180); world.wind = [0.5, 0.2];
+  world.wind = [16, 0]; await h.run(180); world.wind = [0.5, 0.2];
   const Lb = await h.read('L'); finite(Lb);
   out.ice.sandTakenM3 = +(patch.reduce((s, k) => s + Math.max(La[k * 4] - Lb[k * 4], 0), 0) * A).toFixed(3);
   // the thaw: how long the patch's mean stays at or under nought, in the sun, up to 40 s
@@ -49,7 +50,7 @@ await reset();
 {
   const [X, Z] = out.ice.at; await makeDamp(X, Z); const L0 = await h.read('L');
   const patch = cellsIn(X, Z, 14);
-  world.wind = [14, 0]; await h.run(180); world.wind = [0.5, 0.2];
+  world.wind = [16, 0]; await h.run(180); world.wind = [0.5, 0.2];
   const Lb = await h.read('L');
   out.ice.sandTakenUnfrozenM3 = +(patch.reduce((s, k) => s + Math.max(L0[k * 4] - Lb[k * 4], 0), 0) * A).toFixed(3);
 }
