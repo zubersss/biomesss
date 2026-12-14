@@ -14,19 +14,22 @@ const fresh = async () => { sim.setSchedule(2); sim.reset(); powers.reset(); h.c
 // (drive(frame) sets the brush for that frame and says false once the load is gone; then 2 s more)
 async function scene(name, drive, frames) {
   await fresh();
-  const H0 = await h.read('H'), under = new Uint8Array(n * n);
+  const H0 = await h.read('H'), under = new Uint8Array(n * n), near = new Uint8Array(n * n);
   for (let f = 0; f < frames; f++) {
     const b = drive(f);
-    if (b) { h.brush(1, b); const r = b.r / cell + 1, ci = b.x / cell, cj = b.z / cell;
-      for (let j = Math.max(0, Math.floor(cj - r)); j <= Math.min(n - 1, Math.ceil(cj + r)); j++) for (let i = Math.max(0, Math.floor(ci - r)); i <= Math.min(n - 1, Math.ceil(ci + r)); i++)
-        if (Math.hypot((i + 0.5) * cell - b.x, (j + 0.5) * cell - b.z) < b.r) under[j * n + i] = 1; }
+    if (b) { h.brush(1, b); const r = (b.r * 1.6 + 12) / cell + 1, ci = b.x / cell, cj = b.z / cell;
+      for (let j = Math.max(0, Math.floor(cj - r)); j <= Math.min(n - 1, Math.ceil(cj + r)); j++) for (let i = Math.max(0, Math.floor(ci - r)); i <= Math.min(n - 1, Math.ceil(ci + r)); i++) {
+        const d = Math.hypot((i + 0.5) * cell - b.x, (j + 0.5) * cell - b.z);
+        if (d < b.r) under[j * n + i] = 1;
+        if (d < b.r * 1.6 + 12) near[j * n + i] = 1; } }
     else h.clearBrushes();
     await h.run(1);
   }
   h.clearBrushes(); await h.run(60);
   const H1 = await h.read('H');
   let hollow = 0, rim = 0, compacted = 0, cells = 0;
-  for (let k = 0; k < n * n; k++) { const c = H1[k] - H0[k]; if (c < 0) { hollow -= c * A; compacted += Math.min(-c, 0.5) * A; } else rim += c * A; cells += under[k]; }
+  // (only round the load's path, within its rim's reach and 12 m more: elsewhere the lab's own sand and slopes settle)
+  for (let k = 0; k < n * n; k++) { if (!near[k]) continue; const c = H1[k] - H0[k]; if (c < 0) { hollow -= c * A; compacted += Math.min(-c, 0.5) * A; } else rim += c * A; cells += under[k]; }
   const r = { hollowM3: +hollow.toFixed(1), rimM3: +rim.toFixed(1), lostM3: +(hollow - rim).toFixed(1), compactionCapM3: +(0.5 * cells * A).toFixed(1), compactedM3: +compacted.toFixed(1),
     rimOverPushed: +(rim / Math.max(hollow - compacted, 1e-6)).toFixed(3), H0, H1 };
   out[name] = r;
