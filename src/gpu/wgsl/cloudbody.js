@@ -302,7 +302,7 @@ fn cloudWhirl(q : vec2f) -> vec2f {
     let k = clamp((w.w * w.z - 400.0) / 2500.0, 0.0, 1.0);
     if (k < 0.01) { continue; }
     let d = distance(q, w.xy);
-    v += oneWhirl(q, w.xy, clamp(w.z * 1.4 + 30.0, 40.0, 900.0), w.w * k, 1.0).xy * (1.0 - areaOf(d, w.z));
+    v += oneWhirl(q, w.xy, clamp(w.z * 1.4 + 30.0, 40.0, 900.0), w.w * k, 1.0, vec4f(0.0)).xy * (1.0 - areaOf(d, w.z));
   }
   return v;
 }

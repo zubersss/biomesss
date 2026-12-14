@@ -81,6 +81,7 @@ import { Craters, CRATER, SLAM_MARK, burstEnergy, slamEnergy } from './crater.js
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 import { SHEAR, landOf, windAtHeight } from './shear.js';
+import { TORNADO_ON, SPEED as T_SPEED, steerOf, coreOf, SPIN } from './tornado.js';
 import { DOWNBURST, BURST, BURST_MODE, downdraft, burstEnv, burstR, outflowAt, heightShare } from './downburst.js';
 const STORM_BURST = 0.6;       // (how far a storm is built before its downbursts come: round W10)
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -218,7 +219,10 @@ export function newsLine(power) { const a = ABILITIES[power]; return a && a.leng
 // where it stands it lives as long and wanders with the wind. Tapped, it is there at once and walks away from the
 // eye. One walks at a time. The simulation is asked what it stands on (Powers.watch): over water it is a
 // waterspout, over fire a fire whirl.
-export const TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
+// (round W12, game/tornado.js: its swirl is Burgers-Rott's, `speed` its v_max, EF0 to EF1 (24 to 45 m/s; it was
+// 70, EF3); let go, it goes with the storm's wind, the mean from the ground to 3 km, and the thumb's slide on top;
+// fed while the thumb is down, the ground's drag spins it down once it is not)
+export const TORNADO = { speed: TORNADO_ON ? T_SPEED : [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
 // The Throw (Gravity's second button): held, a gather like any other; slid, the gather leaves the hand with what
 // hangs in its middle and flies the way the thumb went at `speed` m/s (by how far the thumb is slid; steered while
 // the thumb stays down) for `life` s, and where it stops everything comes down and a ring runs out, as from a
@@ -559,8 +563,9 @@ export class Powers {
     // (linger: it lives on by itself for seconds and gives way to a newer one when the slots are short; gust: a
     // storm's gusts; no: the order they were made in; tag: what it is, for the power that made it to find it again;
     // tail: one that does not fade over its second half fades over its last `tail` s instead)
-    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, age: 0, held: false, args: new Float32Array(12) }));
+    this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, age: 0, held: false, fed: false, args: new Float32Array(12) }));
     this._mine = null;                        // (the lasting thing this cast keeps up while it is held: a gravity field)
+    this.go = new Float32Array(24);           // (how each brush's whirl goes over the ground, when it goes by itself: x, z m/s, 1; W12)
     this.craters = new Craters();             // what strikes the ground hard enough digs a crater (game/crater.js; the simulation takes them)
     this.balls = []; this._ball = null; this._ballNo = 0;      // fireballs in the hand and in the air (see FIREBALL); the one this cast holds
     this.lastBurst = null;                    // where the last fireball burst: { x, y, z, r, water, whirl, no, hit ('tree', 'body' or '') }
@@ -2059,6 +2064,7 @@ export class Powers {
           this._clear(0); this.form = 'Tornado: walking';
           const p = this._tagged('tornado');
           if (p && hasDir) { const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid; this._steer(p, dx * v, dz * v, STEER.tornado, dt); }
+          if (p) p.fed = true;
         } else {
           // (heavy gravity presses it flat, as it does one that walks: see the pulses below)
           const wgt = Math.max(1, this.weightAt(ax, az));
@@ -2527,6 +2533,7 @@ export class Powers {
     // itself always runs its three seconds). A gust travels (its start, x0 z0, stays where it set out); a whirl let
     // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
     let landed = null;
+    this.go.fill(0);
     for (const p of this.pulses) {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? (p.tail > 0 ? Math.min(1, p.t / p.tail) : 1) : Math.min(1, p.t / (p.T * 0.5));
@@ -2534,7 +2541,19 @@ export class Powers {
         if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
         if (a[3] === 1 && a[7] >= 0.5) {
           const w = this.windAt(a[0], a[1], this._w) || this._w, age = p.T - p.t + p.wob;
-          a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
+          let gx = 0.7 * (w[0] || 0), gz = 0.7 * (w[1] || 0);
+          // (round W12: a tornado goes with its storm's wind, the mean of the wind up to 3 km, faster than the wind at
+          // 10 m and turned to its right (game/tornado.js steerOf); unfed (the thumb up), the ground's drag spins it down)
+          if (TORNADO_ON && p.tag === 'tornado') {
+            const l = landOf(this.map && this.map.meta), st = steerOf(l.z0, l.d, windAtHeight), wx = w[0] || 0, wz = w[1] || 0;
+            gx = st[0] * wx - st[1] * wz; gz = st[1] * wx + st[0] * wz;
+            if (!p.fed) a[6] = SPIN(a[6], sdt, coreOf(a[2]), l.z0);
+            p.fed = false;
+          }
+          gx += 1.5 * Math.sin(age * 1.3); gz += 1.5 * Math.cos(age * 1.1);
+          a[0] += gx * sdt; a[1] += gz * sdt;
+          // (how it goes over the ground, for the simulation: its air goes along with it, wgsl/sim.js oneWhirl)
+          if (p.tag === 'tornado') { const g = this.go, k = p.slot * 3; g[k] = gx + (p.vx || 0); g[k + 1] = gz + (p.vz || 0); g[k + 2] = 1; }
         }
         a[7] += p.grow * sdt;
         if (p.spread) a[2] += p.spread * sdt;            // (its area grows as it runs: a burst of bloom rolling out)

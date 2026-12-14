@@ -27,9 +27,10 @@ world.rain = 0; h.clearBrushes();
 const parts = (new URLSearchParams(location.search).get('parts') || 'wake,eddy,storm').split(',');
 const say = m => console.log('row wind-wake: ' + m);
 
-if (parts.includes('wake')) {
-// ---- wake: the stream at (640, 220) blowing north (+z) along the dunes; its rim at z = 250
+// ---- wake: the stream at (640, 220) blowing north (+z) along the dunes; its rim at z = 250 (out here: the shots
+// at the end use them too)
 const SX = 640, SZ = 220, SR = 30, SS = 25, rim = SZ + SR;
+if (parts.includes('wake')) {
 const reach = w => { let far = 0; for (let z = rim + cw / 2; z < 760; z += cw) { let u = 0; for (let x = SX - cw; x <= SX + cw; x += cw) u = Math.max(u, w[idx(x, z) + 1]); if (u > 0.3 * SS) far = Math.max(far, z - rim); } return Math.round(far); };
 world.wind = [0.01, 0]; world.gust = 0;
 h.look(SX - 70, SZ + 110, Math.PI / 2, 0.25, 30);

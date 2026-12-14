@@ -6,6 +6,7 @@ import { SHEAR, PROFILE, shearWGSL, speedAt as shearSpeed } from '../../game/she
 import { DOWNBURST, BURST_WGSL, F_PEAK, AT_TEN, DUSTWALL, WALL, BURST } from '../../game/downburst.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 import { DRIFT, USTAR_PER_U, SNOW_RHO } from '../../game/drift.js';
+import { TORNADO_ON, tornadoWGSL } from '../../game/tornado.js';
 import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 import { SLAM_MARK, CRATER } from '../../game/crater.js';
 import { PG } from '../../game/powerground.js';
@@ -33,7 +34,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
-export const SIM_CRATER = SIM_CFD + 4;                                                    // and `crater`
+export const SIM_WHIRLGO = SIM_CFD + 4;                                                   // and `whirlGo` (round W12)
+export const SIM_CRATER = SIM_WHIRLGO + 16;                                               // and `crater`
 export const SIM_FLOATS = SIM_CRATER + 8;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
@@ -151,6 +153,8 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
+  whirlGo : array<vec4f, 4>,     // how each of the whirls goes over the ground (round W12, game/tornado.js): x, z (m/s); 1 when it
+                                 // goes by itself (a tornado sent), its air going with it; 0 for one held still or a dust devil
 ${CRATERS ? `  crater : array<vec4f, 2>,      // a crater being dug (game/crater.js): x, z, its radius R (m), - | the floor below the land and
                                  // the rim's crest above it (m), the shape's raised part summed over the cells (m), which pass
                                  // runs this step (1 the ground state's bowl, 2 the sand and snow's, 4 and 8 their lips: see
@@ -192,7 +196,19 @@ fn finiteOr(x : f32, d : f32) -> f32 { return select(d, x, (bitcast<u32>(x) & 0x
 // third of the way out, and drawing in); the updraft (m/s); how far inside the core 0..1.
 // (drawIn: 1 to include the air drawn toward the middle, 0 for the turning alone, which neither piles the air up
 // nor thins it, so that what the air carries can be moved by it without any being made or lost.)
-fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32) -> vec4f {
+${TORNADO_ON ? `// (round W12, game/tornado.js: the swirl is Burgers-Rott's, fastest where it always was, a third of the way out; the
+// air runs in at 22 degrees across it and goes up the core as fast as what runs in; a whirl that goes by itself
+// carries its air along: its ground speed, go.xy, in place of the weather's wind over its area)
+${tornadoWGSL()}
+fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32, go : vec4f) -> vec4f {
+  let r = q - c; let d = length(r); let f = areaOf(d, R);
+  if (f <= 0.0) { return vec4f(0.0); }
+  let rn = r / max(d, 0.3);
+  let pr = whirlProfile(d, R, speed);
+  let core = (1.0 - smoothstep(0.1, 0.7, d / R)) * f;
+  let carry = (go.xy - U.wind.xy) * go.z * drawIn;
+  return vec4f((vec2f(-rn.y, rn.x) * pr.x - rn * pr.y * drawIn + carry) * f, pr.z * f, core * clamp(speed / 30.0, 0.0, 1.5));
+}` : `fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32, go : vec4f) -> vec4f {
   let r = q - c; let d = length(r); let f = areaOf(d, R);
   if (f <= 0.0) { return vec4f(0.0); }
   let rn = r / max(d, 0.3);
@@ -200,11 +216,11 @@ fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32) -> vec4f {
   let swirl = speed * x / (0.5 + 0.5 * x * x);
   let core = (1.0 - smoothstep(0.1, 0.7, d / R)) * f;
   return vec4f((vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4 * drawIn) * f, speed * 0.5 * core, core * clamp(speed / 30.0, 0.0, 1.5));
-}
+}`}
 fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
   var v = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return v; }          // (no whirl anywhere: nothing to work out)
-  for (var i = 0; i < 4; i++) { let w = U.whirls[i]; if (w.w > 0.0) { v += oneWhirl(q, w.xy, w.z, w.w, drawIn); } }
+  for (var i = 0; i < 4; i++) { let w = U.whirls[i]; if (w.w > 0.0) { v += oneWhirl(q, w.xy, w.z, w.w, drawIn, U.whirlGo[i]); } }
   return v;
 }
 // The wind a power drives, at a spot (most such winds are far smaller than the wind grid's 12 m cells, so, like the

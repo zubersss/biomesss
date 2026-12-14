@@ -13,7 +13,7 @@ import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { TREELOAD, uCrit } from '../game/treeload.js';
 import { landOf } from '../game/shear.js';
 import { DOWNBURST, BURST_MODE } from '../game/downburst.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, SLOPES, MEMORY, POWERGROUND, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_WHIRLGO, SIM_CRATER, CRATERS, SLOPES, MEMORY, POWERGROUND, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
@@ -870,6 +870,7 @@ export class Sim {
     }
     u[SIM_EXTRA + 12] = world.shed === undefined ? 1 : world.shed;
     if (world.whirls) u.set(world.whirls, SIM_WHIRLS);
+    if (world.whirlGo) u.set(world.whirlGo, SIM_WHIRLGO); else u.fill(0, SIM_WHIRLGO, SIM_WHIRLGO + 16);
     // the winds a power drives, picked out of the brushes (a wind sent one way; a fire's draft), and whether any
     // power is making gravity heavy (so that the stages need not look when none is)
     // (a stream's spare slot 6: 1 for a storm's gusts (a wind brush of mode 0.25): the cloud body does not let them

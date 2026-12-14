@@ -5626,3 +5626,32 @@ total energy, which the mean wind dominates.
 - `?dustwall=0` restores the old. Cost only while a burst is live.
 - **Twin** (`downburst.test.mjs`): at 1.6 R0 from a full burst the wall reaches 30 m in 5.2 s and the top, 40 m, by
   the front's peak; it is down 26 s after the front passes, against 40 / 1.5 = 26.6.
+
+## The Tornado made honest (2026-12-14, physics round W12, claude/phys-wind)
+- **Before**: every whirl (the Tornado, a whirl held still, the dust devils) had a Rankine-like swirl,
+  `speed x / (0.5 + 0.5 x2)` with x = d / (0.33 R). It drew in at 0.4 of the swirl and rose at half the speed over
+  the core. The Tornado turned at 70 m/s (EF3). Let go, it drifted at 0.7 of the 10 m wind and lived 12 s plus 3.
+  Its walk was not in its air.
+- **Swirl** (game/tornado.js, wgsl/sim.js oneWhirl, the plants' and flowers' loops): Burgers–Rott,
+  v = Gamma / (2 pi r) (1 - exp(-r2 / rc2)). The peak sits at 1.1209 rc, set where it was drawn (0.33 R).
+- **Inflow**: u_r = 0.4 v, 22 degrees across the circles. Near the middle this is Burgers' alpha r / 2.
+- **Updraft**: what runs in through a circle within the inflow layer (depth rc, the corner flow) goes up through it
+  as w0 exp(-r2 / rc2). It balances at every r, with w0 = 0.4 Gamma / (pi rc) = 1.25 v_max: 56 m/s for the Tornado
+  (it was 35), 21 for a dust devil (it was 8.5).
+- **v_max**: 24 to 45 m/s, EF0 to EF1.
+- **Walk**: with the mean W9 wind from 0 to 3 km (shear.js windAtHeight), 1.6 to 2.6 times the 10 m wind and 24
+  degrees to its right, plus the slide. Its ground speed is in its air: Sim.whirlGo (a new 64-byte uniform field
+  after `cfd`) replaces the weather's wind over its area (with the draw-in, so not for what is only turned).
+- **End**: fed while the thumb is down. Let go, the ground's drag spins it down as v0 / (1 + Cd v0 t / rc), with
+  Cd = (0.4 / ln(rc / z0))2. After 12 s it keeps 91 % over desert, 81 % over grass and 41 % over jungle. The 3 s
+  tail fade stays.
+- **Kept**: the particles' and folk's funnel (the debris cloud) keeps its own swirl. With Burgers–Rott's 1.4 times
+  the circulation, a carried villager was flung 22 m out of a 15 m funnel (whirl-carry.test).
+- `?tornado=0` restores the old.
+- **Cost**: only while a whirl is live (it was already skipped otherwise). Per whirl per cell, about 6 ALU and 1 exp
+  more, plus one uniform vec4 read and no texture loads. No new textures or buffers.
+- **Twin** (`tools/tests/tornado.test.mjs`): checks the profile, mass to 1e-3, the steering, and the spin-down (the
+  same at 30 and 60 Hz to 1e-13). A tornado walking over a forest fells a convergent, lopsided swath. Where its
+  turning adds to its walk, every tree falls in toward the track and forward. On the other side they fall backward
+  and, on the whole, barely in. The old whirl's weak side fell out (-0.68).
+- **Rig**: `tools/tests/tornado-walk.js` (desert grove, 12 m/s east; ?tornado=0 for the old).

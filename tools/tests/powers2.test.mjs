@@ -105,7 +105,7 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   press(WIND, 0.5, 2600);
   check('held still: the whirl, as ever, the ring full and no further', hint === 'Whirl' && P.ability === '' && P.over === 0 && near(P.charge, 1, 0.02), { hint, over: P.over, ch: P.charge });
   keep(600, [1, 0], 1);
-  check('then slid: the whirl becomes a tornado, leaves the hand where it stood and walks that way (east), the hand empty', hint === 'Tornado: walking' && P.ability === 'tornado' && P.sub === 1 && P.sent && B(0).s === 0 && whirl() && whirl().x > 505 && near(whirl().s, 70, 1) && near(whirl().r, Rt, 0.1) && Rt <= 36, { hint, w: whirl(), b: B(0), Rt });
+  check('then slid: the whirl becomes a tornado, leaves the hand where it stood and walks that way (east), the hand empty', hint === 'Tornado: walking' && P.ability === 'tornado' && P.sub === 1 && P.sent && B(0).s === 0 && whirl() && whirl().x > 505 && near(whirl().s, TORNADO.speed[1], 1) && near(whirl().r, Rt, 0.1) && Rt <= 36, { hint, w: whirl(), b: B(0), Rt });
   const x1 = whirl().x; keep(1000, [0, 1], 1);
   check('... steered while the thumb stays down (north now)', whirl().z < 470 - 8 && whirl().x - x1 < 4, whirl());
   letGo(); const z1 = whirl().z; idle(60);

@@ -95,7 +95,7 @@ function turnWeather(dt) {
 let stormSeen = 0, lastChange = -1e9;
 const forced = { whirl: null, hole: null };
 const brushes = new Float32Array(8 * 12);
-const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
+const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBase: null, whirls: new Float32Array(16), whirlGo: new Float32Array(16), hole: new Float32Array(8), cam: camera, player, footX: 0, footZ: 0, footDown: 0, wade: 0, wind: [3, 1], gust: 0.3, rain: 0, sunDir: null, sea: { tide: 0, swell: 0.0, period: 9, dir: 0.4 },
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
@@ -479,17 +479,20 @@ function updateWhirls(dt) {
   // the wind power's whirls: the one being held, and one let go that is still dying away (from the brushes)
   // (held0, held1: whether each is the one being held, at the aim, or one that goes by itself: a tornado sent)
   sd[3] = 0; sd[15] = 0;
+  // (and how each goes over the ground, when it goes by itself: its air goes along with it, round W12)
+  const go = world.whirlGo; go[2] = 0; go[14] = 0;
   let slot = 0, held0 = true, held1 = false;
   for (let i = 0; i < 8 && slot < 2; i++) {
     const k = i * 12;
     if (brushes[k + 3] === 1 && brushes[k + 7] > 0.5 && brushes[k + 6] > 0) {
       const o = slot === 0 ? 0 : 12;
       sd[o] = brushes[k]; sd[o + 1] = brushes[k + 1]; sd[o + 2] = brushes[k + 2]; sd[o + 3] = brushes[k + 6]; vy[slot === 0 ? 0 : 3] = map.solidAt(brushes[k], brushes[k + 1]);
+      const pg = powers.go; go[o] = pg[i * 3]; go[o + 1] = pg[i * 3 + 1]; go[o + 2] = pg[i * 3 + 2];
       if (slot === 0) held0 = i === 0; else held1 = i === 0;
       slot++;
     }
   }
-  if (forced.whirl) { const w = forced.whirl; sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; vy[0] = map.solidAt(w.x, w.z); held0 = true; }     // (tests may hold a whirl in place)
+  if (forced.whirl) { const w = forced.whirl; sd[0] = w.x; sd[1] = w.z; sd[2] = w.r; sd[3] = w.speed; go[2] = 0; vy[0] = map.solidAt(w.x, w.z); held0 = true; }     // (tests may hold a whirl in place)
   // what each whirl stands on: water, fire, snow or ice, sand, or other ground (earth, grass, rock). The one held: from
   // what the simulation reports at the aim; one that walks by itself: from what it reports at that whirl (powers.watch,
   // the third spot asked about). (Round 2 added snow, 3, and earth, 4: a whirl on the snow was drawn tan as sand.)

@@ -11,6 +11,7 @@ import { Sim } from './sim.js';
 import { GUSTS, GUST } from '../game/gusts.js';
 import { TREELOAD, TREE } from '../game/treeload.js';
 import { DOWNBURST, F_PEAK, AT_TEN } from '../game/downburst.js';
+import { swirlLetWGSL } from '../game/tornado.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -1414,7 +1415,7 @@ fn smallReachOf(part : i32) -> f32 {
     let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
     if (f <= 0.0) { continue; }
-    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    let rn = r / max(d, 0.3); ${swirlLetWGSL('d', 'w.z', 'w.w')}
     wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
   }
   ${facts ? `let marks = vec4f(0.0, 0.0, fE.x, fE.y);` : `let marks = textureSampleLevel(tE, sLin, uv, 0.0);`}
@@ -2244,7 +2245,7 @@ ${FIELD_READ}
     let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = base - w.xy; let d = length(r); let fw = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
     if (fw <= 0.0) { continue; }
-    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    let rn = r / max(d, 0.3); ${swirlLetWGSL('d', 'w.z', 'w.w')}
     wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * fw;
   }
   let sp = length(wnd); let dirW = wnd / max(sp, 0.01);

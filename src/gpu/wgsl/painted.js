@@ -6,6 +6,7 @@ import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
 import { DOWNBURST, F_PEAK, AT_TEN } from '../../game/downburst.js';
+import { swirlLetWGSL } from '../../game/tornado.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -469,7 +470,7 @@ fn flWind(base : vec2f, field : vec2f) -> vec2f {
     let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = base - w.xy; let d = length(r); let f = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
     if (f <= 0.0) { continue; }
-    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    let rn = r / max(d, 0.3); ${swirlLetWGSL('d', 'w.z', 'w.w')}
     wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
   }
   return wnd;
