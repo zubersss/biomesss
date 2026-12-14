@@ -7,12 +7,13 @@ import { gunzipSync } from 'node:zlib';
 import { TravellerMotion, PALETTE_OFFSET, TRAVELLER_FLOATS, MAX_JOINTS } from '../../src/game/traveller.js';
 import { SHAPES, GRIP, RELAXED } from '../../src/game/hands.js';
 import { figTip } from '../../src/gpu/figure.js';
+import { ABILITIES } from '../../src/game/powers.js';
 import { TRAVELLER } from '../../src/gpu/wgsl/traveller.js';
 
 assert.ok(TRAVELLER.includes(`bone : array<mat4x4f,${MAX_JOINTS}>`), 'the shader palette holds every joint');
 const read = name => gunzipSync(readFileSync(new URL('../../site/assets/hero/' + name, import.meta.url)));
 const packed = {};
-for (const [name, version, joints] of [['traveller-v1.bin.gz', 1, 24], ['traveller-v2.bin.gz', 2, 44]]) {
+for (const [name, version, joints] of [['traveller-v1.bin.gz', 1, 24], ['traveller-v3.bin.gz', 2, 44]]) {
   const bin = read(name);
   const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
   packed[version] = { bin, meta };
@@ -291,6 +292,42 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     const r = rig(2, false); r.frames(20); r.pl.onGround = false; r.frames(12);
     const a = r.j[10]; r.pl.onGround = true; r.frames(1);
     assert.ok(Math.abs(r.j[10] - a) < .25, 'landing snap ' + Math.abs(r.j[10] - a).toFixed(3));
+  }
+  // every power and ability, aimed left, right and behind (and Water's Surge): the palm solved is within 30 degrees of
+  // the palm asked on every settled held frame, and no joint turns more than 25 degrees in a frame at 30 fps (a digit
+  // reckoned from its hand)
+  {
+    const send = { tornado: 1, fireball: 1, throw: 1, grow: 1 };
+    let worstPalm = 0, worstJump = 0, where = '', wherePalm = '';
+    for (const aim of [[2, 4, 200], [18, 4, 200], [10, 4, 214]])
+      for (let kind = 0; kind < 10; kind++)
+        for (const ab of [...ABILITIES[kind].map(a => a.key), ...(kind === 2 ? ['surge'] : [])]) {
+          const r = rig(2, true); r.world.castAim = new Float64Array(aim); r.frames(10);
+          const form = ab === 'surge' ? 'Surge' : ab === 'fields' ? 'Field: heavy' : '';
+          let last = r.motion.global.slice();
+          // (the digits seen from their hand, the rest in the world: a finger closing as the hand turns is not a pop)
+          const rel = (g, b) => { if (b < 24) return g.subarray(4*b, 4*b+4); const h = 4 * (r.meta.names[b].startsWith('Left') ? 15 : 23), x = -g[h], y = -g[h+1], z = -g[h+2], w = g[h+3], X = g[4*b], Y = g[4*b+1], Z = g[4*b+2], W = g[4*b+3];
+            return [w*X+x*W+y*Z-z*Y, w*Y+y*W+z*X-x*Z, w*Z+z*W+x*Y-y*X, w*W-x*X-y*Y-z*Z]; };
+          const jumps = label => { const g = r.motion.global; for (let b = 0; b < r.motion.count; b++) { const A = rel(g, b), B = rel(last, b), d = Math.abs(A[0]*B[0]+A[1]*B[1]+A[2]*B[2]+A[3]*B[3]); const a = 2 * Math.acos(Math.min(1, d)) * 180 / Math.PI; if (a > worstJump) { worstJump = a; where = label + ' ' + r.meta.names[b]; } } last = g.slice(); };
+          const step = (n, label) => { for (let i = 0; i < n; i++) { r.frames(1); jumps(label); } };
+          r.world.castKind = kind; r.world.castAbility = ab === 'surge' ? '' : ab; r.world.castForm = form; r.world.castCharge = .8;
+          r.world.castDir = new Float64Array([.6, -.8, 0]);
+          step(18, 'hold ' + kind + ab);
+          if (send[ab]) { r.world.castSent = true; r.world.castDir = new Float64Array([.6, -.8, .7]); step(20, 'send ' + kind + ab); }
+          for (let i = 0; i < 12; i++) {
+            step(1, 'hold ' + kind + ab);
+            for (const side of [0, 1]) {
+              const A = r.motion.cast.arm[side]; if (A.w < .95) continue;
+              const n = r.motion.palmN, d = A.asked[0]*n[3*side] + A.asked[1]*n[3*side+1] + A.asked[2]*n[3*side+2];
+              const ang = Math.acos(Math.max(-1, Math.min(1, d))) * 180 / Math.PI;
+              if (ang > worstPalm) { worstPalm = ang; wherePalm = kind + ' ' + ab + ' side ' + side + ' aim ' + aim; }
+            }
+          }
+          r.world.castKind = -1; r.world.castSent = false; r.world.castLetGo = kind; r.world.castLetGoAbility = ab === 'surge' ? '' : ab; step(1, 'release ' + kind + ab); r.world.castLetGo = -1; step(30, 'release ' + kind + ab);
+        }
+    assert.ok(worstPalm < 30, 'a palm solved ' + worstPalm.toFixed(1) + ' degrees off the palm asked (' + wherePalm + ')');
+    assert.ok(worstJump < 25, 'a joint turned ' + worstJump.toFixed(1) + ' degrees in a frame (' + where + ')');
+    console.log('casts: palms within ' + worstPalm.toFixed(1) + ' degrees of asked; largest joint turn in a frame ' + worstJump.toFixed(1) + ' degrees');
   }
   // a closed hand really is closed: every fingertip nearer the palm than at rest
   assert.ok(SHAPES[GRIP][4] > SHAPES[RELAXED][4] + 1);

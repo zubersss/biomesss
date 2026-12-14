@@ -1700,15 +1700,17 @@ export class Powers {
     bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
     // (with the traveller drawn, it sits on the casting hand's palm, just clear of it: main.js gives this.castHand,
     // the palm in the world, from the frame before; game/gestures.js holds that hand up under the ball)
+    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
     const h = this.castHand, n = this.castPalm;
     if (h && hyp(h[0] - player.x, h[2] - player.z) < 2) {
-      // (on the palm's side, its edge a few centimetres off the skin; out along the aim where the palm faces the body)
+      // (on the palm's side, its edge a few centimetres off the skin; out along the aim where the palm faces the body;
+      // moved onto the palm as the arm comes up, castW, so it does not jump there when the arm is half way)
       const out = bl.r * 0.85 + 0.03, nx = n ? n[0] : dx, ny = n ? Math.max(0, n[1]) : 0.3, nz = n ? n[2] : dz;
       const k = 1 / (Math.hypot(nx, ny, nz) || 1), fwd = Math.max(0, nx * k * dx + nz * k * dz) < 0.2 ? 1 : 0;
-      bl.x = h[0] + (nx * k + dx * fwd) * out; bl.z = h[2] + (nz * k + dz * fwd) * out; bl.y = Math.max(player.y + 0.6, h[1] + ny * k * out);
-      return;
+      const on = this.castW === undefined ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
+      bl.x += (h[0] + (nx * k + dx * fwd) * out - bl.x) * on; bl.z += (h[2] + (nz * k + dz * fwd) * out - bl.z) * on;
+      bl.y += (Math.max(player.y + 0.6, h[1] + ny * k * out) - bl.y) * on;
     }
-    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
   }
   // Where what the power makes leaves the body this frame (the casting palm, or the player without the traveller):
   // the gestures' test (traveller.test.mjs) and the hand light's stream read it.

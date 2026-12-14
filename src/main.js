@@ -54,6 +54,7 @@ const pageW = new Float32Array(8);           // the page's work this frame by pa
 const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
+const castHandAt = new Float64Array(3);
 const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
   heightAt: (x, z) => map.solidAt(x, z), top: 1400 };
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
@@ -657,7 +658,10 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   world.fromHand ??= (x, y, z) => powers.fromHand(x, y, z);
-  powers.castHand = world.heroCastHand || null; powers.castPalm = world.heroCastPalm || null;     // (the traveller's casting palm and the way it faces, the frame before: gpu/traveller.js)
+  // (the hand is handed over relative to the player and put back on the player as they are now, so running does not
+  // leave the held fireball a frame behind; and with how far the arm has come up, which blends it onto the palm)
+  { const r = world.heroCastHandRel; powers.castHand = r ? (castHandAt[0] = player.x + r[0], castHandAt[1] = player.y + r[1], castHandAt[2] = player.z + r[2], castHandAt) : null; }
+  powers.castPalm = world.heroCastPalm || null; powers.castW = world.heroCastW || 0;     // (the traveller's casting palm and the way it faces, the frame before: gpu/traveller.js)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);       // (what the black hole tore out, fireballs burnt, bloom and rewind brought back: game/trunks.js)
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
@@ -666,7 +670,8 @@ function frame(t, interval) {
   world.castLetGo = powers.letGo; world.castLetGoAbility = powers.letGoAbility; world.castLetGoTap = powers.letGoTap;
   world.castAim = powers.aimAt; world.castDir = powers.aimDir;
   // (a bolt of the storm being held, near where it is aimed: not every bolt in the world)
-  world.castStrike = powers.active === 5 && powers.thunder.some(t => Math.hypot(t.x - powers.aimAt[0], t.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0));
+  { const bolt = powers.active === 5 ? powers.thunder.find(t => Math.hypot(t.x - powers.aimAt[0], t.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0)) : null;
+    world.castStrike = !!bolt; world.castStrikeAt = bolt ? [bolt.x, powers.aimAt[1], bolt.z] : null; }
   world.groundSlope = Math.hypot(around.slopeX, around.slopeZ);
   scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)

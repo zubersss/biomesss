@@ -2,7 +2,10 @@
 // through the charge, the release and the settle, and one at the normal play distance.
 // node tools/phys.cjs tools/tests/gestures.js --url "?place=lab&look=prairie&nogov&nofolk&nostream&unroll=0" --w 480 --h 480 --out shots/gest.png
 // &only=wind,fire.ball to limit the casts, &play=0 to leave out the play-distance frames, &gest=0 for the old gestures,
-// &near=0 for the play-distance frames alone, &playAt=release&playDist=4.5 for them 0.15 s after letting go at 4.5 m.
+// &near=0 for the play-distance frames alone, &playAt=release&playDist=4.5 for them 0.15 s after letting go at 4.5 m
+// (&playAt=both: held and let go). &aims=all casts each at the aim ahead, left, right and behind (or a list of those).
+// Every frame stepped is checked for a joint turning more than 25 degrees in it (at 30 fps; a digit reckoned from its
+// hand): `jumps` in the result lists each cast and aim that did, with the joint and the time.
 g.pause(true);
 const { engine: E, gpu, player: P, camera: C, world: W, map } = g;
 const dev = gpu.device, params = new URLSearchParams(location.search), T = E.traveller;
@@ -24,12 +27,21 @@ const CASTS = [
   ['storm.orb', 5, 'orb', 'Ball lightning', { up: 1.1 }], ['mist', 6, '', 'Mist', { up: 1.1 }], ['bloom', 7, '', 'Bloom', { up: 1.1 }],
   ['bloom.grow', 7, 'grow', 'Overgrowth', { sent: .7, up: 1.4 }], ['bloom.revive', 7, 'revive', 'Revive', { up: 1.1 }],
   ['bloom.giant', 7, 'giant', 'Giant trees', { up: 1.1 }], ['time', 8, '', 'Slow time', { up: 1.1 }], ['time.stop', 8, '', 'Stop time', { up: .1, tap: true }],
-  ['space', 9, '', 'Bend', { up: 1.1 }],
+  ['space', 9, '', 'Bend', { up: 1.1 }], ['water.surge', 2, '', 'Surge', { up: 1.1 }],
   // no power: a hard landing, one hand put down to the ground
   ['land', -1, '', '', { up: 0, land: .5, shots: [.45, .55, .62, .7, .8, 1.0, 1.3, 1.6] }],
 ];
 const only = params.get('only') ? params.get('only').split(',') : null;
-const M = T.motion, u = E.figUBO.data, rows = {}, aim = new Float64Array([x + 2.5, y, z - 10]);
+const M = T.motion, u = E.figUBO.data, rows = {}, jumps = [];
+const AIMS = { ahead: [2.5, -10], left: [-10, -1], right: [10, -1], behind: [1, 10] };
+const aimList = !params.get('aims') ? ['ahead'] : params.get('aims') === 'all' ? Object.keys(AIMS) : params.get('aims').split(',');
+// (a joint's turn in the world, a digit's from its hand)
+const handOf = b => { while (b >= 0 && b !== 15 && b !== 23) b = M.parent[b]; return b; };
+const turnOf = (g, b) => {
+  if (b < 24) return [g[4 * b], g[4 * b + 1], g[4 * b + 2], g[4 * b + 3]];
+  const h = 4 * handOf(b), x = -g[h], y = -g[h + 1], z = -g[h + 2], w = g[h + 3], X = g[4 * b], Y = g[4 * b + 1], Z = g[4 * b + 2], W = g[4 * b + 3];
+  return [w * X + x * W + y * Z - z * Y, w * Y + y * W + z * X - x * Z, w * Z + z * W + x * Y - y * X, w * W - x * X - y * Y - z * Z];
+};
 async function picture(name, view) {
   Object.assign(C, { yaw: view.yaw, pitch: view.pitch, fov: view.fov ?? .7, dist: view.dist, _d: view.dist,
     _fx: x - Math.cos(view.yaw) * .55 + (view.dx || 0), _fy: y + view.at - 1.72, _fz: z - Math.sin(view.yaw) * .55, fly: 0, _flying: false, _level: 0 });
@@ -49,14 +61,18 @@ const near = { yaw: params.has('yaw') ? +params.get('yaw') : Math.PI * .78, pitc
 const play = { yaw: 0, pitch: .22, dist: +(params.get('playDist') || 6.2), at: 1.72, fov: C.fov, play: true };
 let cpu = 0, steps = 0;
 await picture('warm', near);     // (the first frame after the rig takes the camera is not yet its own)
-for (const [name, kind, ability, form, ev] of CASTS) {
-  if (only && !only.includes(name)) continue;
+for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CASTS) {
+  if (only && !only.includes(cast)) continue;
+  const name = aimName === 'ahead' ? cast : cast + '@' + aimName;
+  const aim = new Float64Array([x + AIMS[aimName][0], y, z + AIMS[aimName][1]]);
+  let last = null, worst = 0, worstAt = '';
   Object.assign(P, { x, z, y, yaw: 0, vx: 0, vy: 0, vz: 0, stride: 0, speed: 0, windX: 0, windZ: 0, onGround: true, flying: false, airSpeed: 0, flyBlend: 0, altitude: 0, landed: 0 });
   M.reset();
   const shots = ev.shots ?? (ev.tap ? [.05, .12, .2, .3, .45, .7] : [.1, .4, .9, ev.up + .05, ev.up + .15, ev.up + .3, ev.up + .7, ev.up + 1.3]);
   // (&playAt=release: the play-distance frame 0.15 s after letting go, as tools/tests/silhouettes.mjs measures)
-  const peak = ev.land !== undefined ? ev.land + .15 : params.get('playAt') === 'release' ? ev.up + .15 : ev.tap ? .2 : ev.up - .1;
-  let t = 0, next = 0;
+  const peaks = ev.land !== undefined ? [ev.land + .15] : ev.tap ? [.2] : params.get('playAt') === 'release' ? [ev.up + .15]
+    : params.get('playAt') === 'both' ? [ev.up - .1, ev.up + .15] : [ev.up - .1];
+  let t = 0, next = 0; const pending = [];
   for (let f = 0; t < shots.at(-1) + 1e-6; f++) {
     t = f / 30;
     const held = t < ev.up && kind >= 0;
@@ -71,10 +87,19 @@ for (const [name, kind, ability, form, ev] of CASTS) {
     W.castAim = aim; W.castDir = new Float64Array([0, -1, W.castSent ? 1 : 0]);
     E.robe.step(1 / 30, P, u); g.scene.playerDt = 1 / 30;
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
+    { const gl = M.global, n = M.count || 0;
+      if (last) for (let b = 0; b < n; b++) {
+        const A = turnOf(gl, b), B = turnOf(last, b), d = Math.min(1, Math.abs(A[0] * B[0] + A[1] * B[1] + A[2] * B[2] + A[3] * B[3]));
+        const a = 2 * Math.acos(d) * 180 / Math.PI;
+        if (a > worst) { worst = a; worstAt = 'joint ' + b + ' at ' + t.toFixed(2) + ' s'; }
+      }
+      last = gl.slice(0, 4 * n); }
     if (next < shots.length && t >= shots[next] - 1e-6) { if (params.get('near') !== '0') await picture(name + '-' + String(next).padStart(2, '0'), near); next++; }
-    if (params.get('play') !== '0' && Math.abs(t - peak) < 1 / 60) await picture(name + '-play', play);
+    if (params.get('play') !== '0') peaks.forEach((pk, i) => { if (Math.abs(t - pk) < 1 / 60) pending.push(name + '-play' + (i ? '-' + i : '')); });
+    while (pending.length) await picture(pending.shift(), play);
   }
-  rows[name] = { frames: shots.length };
+  rows[name] = { frames: shots.length, jump: +worst.toFixed(1), at: worstAt };
+  if (worst > 25) jumps.push(name + ': ' + worst.toFixed(1) + ' degrees, ' + worstAt);
 }
 W.castKind = W.castLetGo = -1; W.castAim = null;
-return { rows, errors: gpu.errors, travellerStepMs: +(cpu / steps).toFixed(4), steps };
+return { rows, jumps, errors: gpu.errors, travellerStepMs: +(cpu / steps).toFixed(4), steps };

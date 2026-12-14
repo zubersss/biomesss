@@ -4,9 +4,9 @@ import { figTip } from './figure.js';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../game/traveller.js';
 import { TRAVELLER, HAND_LIGHT } from './wgsl/traveller.js';
 
-// v2 is v1 with two joints on every digit (tools/pack-hands.mjs). Only one pack is fetched: v1 only if v2 is not
-// there or cannot be read. ?hands=0 asks for v1 straight away (the hands as they were), ?hero=0 for neither.
-const PACKS = ['./assets/hero/traveller-v2.bin.gz', './assets/hero/traveller-v1.bin.gz'];
+// The hands pack (format 2: v1 with two joints on every digit, tools/pack-hands.mjs; each bake a new name), or v1
+// when it is not there or cannot be read. ?hands=0 asks for v1 straight away (the hands as they were), ?hero=0 for neither.
+const PACKS = ['./assets/hero/traveller-v3.bin.gz', './assets/hero/traveller-v1.bin.gz'];
 const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 const active = !query || query.get('hero') !== '0';
 const oldHands = !!query && query.get('hands') === '0';
@@ -55,7 +55,7 @@ export class Traveller {
     const {device,sim}=e, {bytes,meta}=asset;
     this.motion=new TravellerMotion(meta,bytes,4096);
     this.clock=new Float32Array(1);
-    this.hands=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
+    this.hands=new Float32Array(6); this.rel=new Float32Array(3); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.palm=new Float32Array(11);
     this.ubo=this.own(uniformBuffer(device,'traveller pose',TRAVELLER_FLOATS));
     const upload=(label,offset,n,usage)=>{
@@ -109,6 +109,8 @@ export class Traveller {
       scene.world.heroTips=m.handsInWorld(pl,this.tips,m.tips);
       m.handsInWorld(pl,this.ahead,m.ahead);
       scene.world.heroCastHand=casting?this.ahead.subarray(3*c.lead,3*c.lead+3):null;
+      if(casting){const a=this.ahead;this.rel[0]=a[3*c.lead]-pl.x;this.rel[1]=a[3*c.lead+1]-pl.y;this.rel[2]=a[3*c.lead+2]-pl.z;}
+      scene.world.heroCastHandRel=casting?this.rel:null; scene.world.heroCastW=casting?c.arm[c.lead].w:0;
       scene.world.heroCastPalm=casting?this.palmN.subarray(3*c.lead,3*c.lead+3):null;
       // what the powers let go this frame starts from the palm as drawn (Powers.fromHand, via main.js)
       if(casting) scene.world.fromHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2]);

@@ -180,8 +180,10 @@ export class TravellerMotion {
     this.palms=new Float32Array(6); this.before=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.blade=null;
     this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
+    this.q6=new Float32Array(4); this.q6r=new Float64Array(4); this.paths=new Float64Array(24).fill(0).map((_,i)=>i%4===3?1:0); this.q7=new Float32Array(4); this.q8=new Float32Array(4);
     this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
+    this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
     this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.plant=0; this.root=new Float32Array(2);
     this.reset();
@@ -195,7 +197,10 @@ export class TravellerMotion {
     if(this.hands){this.hands.set(0,RELAXED);this.hands.set(1,RELAXED);this.hands.snap();}
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
-    dt=min(.1,max(0,dt));
+    // (the elbows' ways as the last frame left them)
+    for(let sd=0;sd<2;sd++){ if(this.poles[sd+2][3])this.poles[sd].set(this.poles[sd+2]); this.roll[sd]=this.rollN[sd]; }
+    this.armWas.set(this.armNow); this.armNow[24]=this.armNow[25]=0;
+    dt=min(.1,max(0,dt)); this.dtNow=dt;
     const c=this.clips, p=this.pose, q=this.temp;
     this.time+=dt;
     const speed=pl.speed||0;
@@ -355,7 +360,8 @@ export class TravellerMotion {
     u[4]=fu[12];u[5]=fu[13];u[6]=fu[14];u[7]=fu[15];
     u[8]=this.time;u[9]=fly;u[10]=fu[18];u[11]=0;
     const j=this.joints, palms=this.palms;
-    if(this.gestures) { u[12]=palms[0];u[13]=palms[1];u[14]=palms[2];u[16]=palms[3];u[17]=palms[4];u[18]=palms[5]; }
+    // (the light a few centimetres out from each palm, on its open side)
+    if(this.gestures) { const N=this.palmN; for(let l=0;l<3;l++){u[12+l]=palms[l]+.04*N[l];u[16+l]=palms[3+l]+.04*N[3+l];} }
     else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
     u[40]=u[41]=u[42]=u[43]=0;
     if(this.gestures && this.cast.kind>=0) {
@@ -401,7 +407,14 @@ export class TravellerMotion {
   // The cast (game/gestures.js): what the power does, through the arms, the hands and the torso.
   casting(dt,world,cam,pl,fu,u,run,fly,sword) {
     const cast=this.cast;
-    if(sword) { cast.reset(); u[15]=u[19]=0;u[20]=u[21]=u[22]=u[23]=0;this.action=-1;this.charge=0;return; }
+    // the sword drawn mid-cast: the cast eases out (its arms still solved as they go, its light going with them) and
+    // takes no new wishes; once gone it is reset
+    if(sword) {
+      cast.fade(dt);
+      u[15]=cast.arm[0].glow;u[19]=cast.arm[1].glow;u[23]=cast.weight>.004?cast.weight:0;
+      if(cast.weight<=.004){cast.reset();u[15]=u[19]=0;u[20]=u[21]=u[22]=u[23]=0;this.action=-1;this.charge=0;}
+      return;
+    }
     cast.brace=this.brace*(1-fly);
     cast.step(dt,world,pl,cam,this.time);
     const b=cast.body, p=this.pose, t=this.temp;
@@ -559,17 +572,31 @@ export class TravellerMotion {
     // the elbow: down, out and a little back, or out when the hand is high
     const high=smooth(1.45,1.9,A.p[1]), pole=v[3];
     pole[0]=m*(.65+.3*high);pole[1]=-.6*(1-high)-.05;pole[2]=.3*(1-high)-.15*high;
-    if(abs(dot3(pole,dT))>.98){pole[0]=0;pole[1]=0;pole[2]=1;}
+    // (the palm turns the elbow too, so the shoulder takes part of the hand's roll: palm down, the elbow out; palm
+    // up, the elbow in toward the side)
+    pole[0]+=m*-.5*A.palm[1];
+    unit3(pole);
+    // (a pole along the arm fixes no plane: toward a second one as it nears that, smoothly)
+    const along=abs(dot3(pole,dT));
+    if(along>.9){
+      const k=smooth(.9,.99,along), second=abs(dT[1])<.9?[0,-1,0]:[m,0,0];
+      for(let l=0;l<3;l++)pole[l]+=(second[l]-pole[l])*k;
+      unit3(pole);
+    }
     ortho(dT,pole);
     const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
     const e=v[4], ft=v[5], hinge=v[6];
-    for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
     // an elbow that would sink into the body swings out instead
-    const E=this.v8[2]; E[0]=S[0]+e[0];E[1]=S[1]+e[1];E[2]=S[2]+e[2];
-    if(this.keepOut(E,.05,true)>0){
-      pole[0]+=m*1.4; ortho(dT,pole);
-      for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
-    }
+    const E=this.v8[2];
+    for(let l=0;l<3;l++)E[l]=S[l]+la*(cosA*dT[l]+sinA*pole[l]);
+    if(this.keepOut(E,.05,true)>0){ pole[0]+=m*1.4; ortho(dT,pole); }
+    // (the elbow's way turns at most 0.3 rad a frame, against last frame's as the arm is solved more than once a
+    // frame: a palm turned over, or a hand sweeping overhead, would roll the upper arm right round in a frame)
+    { const L=this.poles[side], N=this.poles[side+2];
+      if(L[3]){ const gap=Math.acos(max(-1,min(1,dot3(L,pole))));
+        if(gap>.3){ const k=.3/gap; for(let l=0;l<3;l++)pole[l]=L[l]+(pole[l]-L[l])*k; ortho(dT,pole); } }
+      N[0]=pole[0];N[1]=pole[1];N[2]=pole[2];N[3]=1; }
+    for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
     for(let l=0;l<3;l++)ft[l]=dT[l]*d-e[l];
     unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
     const rest=cross3(ua,FORWARD,this.v8[0]);unit3(rest);
@@ -578,17 +605,66 @@ export class TravellerMotion {
     const Gfore=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
     const R=this.rest[side], palmT=ortho(A.along,copy(A.palm,this.v8[3]));
     const Ghand=frames(R.along,R.palm,A.along,palmT,q[2]);
-    // the hand's roll about the forearm, half taken by the forearm
-    const rel=qmul(qconj(Gfore,q[3]),Ghand,q[4]);
-    let roll=2*Math.atan2(dot3(rel,fa),rel[3]); if(roll>Math.PI)roll-=2*Math.PI; if(roll<-Math.PI)roll+=2*Math.PI;
-    const tw=q[3], sn=sin(roll*.25); tw[0]=fa[0]*sn;tw[1]=fa[1]*sn;tw[2]=fa[2]*sn;tw[3]=cos(roll*.25);
-    qmul(Gfore,tw,Gfore);
+    // the hand's roll about the forearm, half taken by the forearm: the angle about the forearm from where the rest
+    // palm would face on the untwisted forearm to where the palm is asked to face, both seen across the forearm (a
+    // twist read from the whole hand turn is unsteady when the wrist bends far). Unwrapped against last frame's and at
+    // most 20 degrees a frame; kept as it was while the palm faces along the forearm.
+    const now=rotate(Gfore,R.palm,this.v8[2]), ax=ft;
+    const a1=dot3(now,ax), a2=dot3(palmT,ax);
+    const px=now[0]-ax[0]*a1, py=now[1]-ax[1]*a1, pz=now[2]-ax[2]*a1, tx=palmT[0]-ax[0]*a2, ty=palmT[1]-ax[1]*a2, tz=palmT[2]-ax[2]*a2;
+    const crossDot=(py*tz-pz*ty)*ax[0]+(pz*tx-px*tz)*ax[1]+(px*ty-py*tx)*ax[2];
+    const was=this.roll[side];
+    let roll=was;
+    if(hypot(px,py,pz)>.25 && hypot(tx,ty,tz)>.25){
+      roll=Math.atan2(crossDot,px*tx+py*ty+pz*tz);
+      // (not unwrapped: a palm asked right round from the forearm's rest reads near +-180 degrees and settles either
+      // side, and unwrapping wound the roll on past a full turn; across 180 it comes back through zero instead)
+      roll=was+max(-.35,min(.35,roll-was));
+    }
+    this.rollN[side]=roll;
+    const share=max(-1.22,min(1.22,roll*.5));
+    const tw=q[3], sn=sin(share*.5); tw[0]=ft[0]*sn;tw[1]=ft[1]*sn;tw[2]=ft[2]*sn;tw[3]=cos(share*.5);
+    qmul(tw,Gfore,Gfore);
     const gs=q[3]; gs[0]=-g[4*sh];gs[1]=-g[4*sh+1];gs[2]=-g[4*sh+2];gs[3]=g[4*sh+3];
     const local=q[4], t=this.temp;
     qmul(gs,Garm,local); t.set(local,1+4*arm);
     qmul(qconj(Garm,gs),Gfore,local); t.set(local,5+4*arm);
-    qmul(qconj(Gfore,gs),Ghand,local); t.set(local,9+4*arm);
-    for(let k=arm;k<=arm+2;k++)overlay(p,t,k,A.w);
+    this.steady(p,1+4*arm,t,1+4*arm,A.w,side*3); this.steady(p,5+4*arm,t,5+4*arm,A.w,side*3+1);
+    // the hand blended as it is seen, not in its parent's frame: the animation's hand and the asked hand turn into
+    // each other along the shortest way in the world, whatever the forearm under it is doing as it blends
+    const G=this.q6, H=this.q7;
+    G[0]=g[4*sh];G[1]=g[4*sh+1];G[2]=g[4*sh+2];G[3]=g[4*sh+3];
+    const pa=this.q8; for(let l=0;l<4;l++)pa[l]=p[1+4*arm+l]; qmul(G,pa,G);
+    for(let l=0;l<4;l++)pa[l]=p[5+4*arm+l]; qmul(G,pa,G);              // the forearm as blended
+    for(let l=0;l<4;l++)pa[l]=p[9+4*arm+l]; qmul(G,pa,H);              // the animation's hand
+    this.steady(H,0,Ghand,0,A.w,side*3+2);
+    qmul(qconj(G,pa),H,local); for(let l=0;l<4;l++)p[9+4*arm+l]=local[l];
+    // (no joint of the arm turns faster than a quick arm can, 11.5 rad/s at full weight, from where last frame left
+    // it: the solve's answer can leap a long way as a hand sweeps past the shoulder or the weight rises fast)
+    // (seen in the world, each joint after its parent is held back)
+    const Was=this.armWas, Now=this.armNow, most=11.5*this.dtNow, Gp=this.q6, Gj=this.q7;
+    Gp[0]=g[4*sh];Gp[1]=g[4*sh+1];Gp[2]=g[4*sh+2];Gp[3]=g[4*sh+3];
+    for(let n=0;n<3;n++){
+      const i=1+4*arm+4*n, o=12*side+4*n;
+      for(let l=0;l<4;l++)pa[l]=p[i+l];
+      qmul(Gp,pa,Gj);
+      if(Was[24+side]) this.slew(Gj,0,Was,o,most);
+      for(let l=0;l<4;l++)Now[o+l]=Gj[l];
+      qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
+      for(let l=0;l<4;l++)Gp[l]=Gj[l];
+    }
+    Now[24+side]=1;
+  }
+  // a[i..] turned from b[j..] by at most `most` radians
+  slew(a,i,b,j,most) {
+    let d=a[i]*b[j]+a[i+1]*b[j+1]+a[i+2]*b[j+2]+a[i+3]*b[j+3];
+    const sg=d<0?-1:1; d=abs(d);
+    const ang=2*Math.acos(min(1,d));
+    if(ang<=most) return;
+    // slerp from b toward a by most/ang
+    const t=most/ang, th=ang*.5, s0=sin((1-t)*th)/sin(th), s1=sin(t*th)/sin(th);
+    for(let l=0;l<4;l++)a[i+l]=b[j+l]*sg*s0+a[i+l]*s1;
+    const n=hypot(a[i],a[i+1],a[i+2],a[i+3]); for(let l=0;l<4;l++)a[i+l]/=n;
   }
   // A leg to an ankle place (the first pass's), the knee forward, the foot kept as it was turned.
   solveLeg(side,weight) {
@@ -646,6 +722,26 @@ export class TravellerMotion {
       if(!test&&r>1e-4){q[0]=hx+dx/r*R;q[1]=hy2+dy/r*R;q[2]=hz+dz/r*R;}
     }
     return deepest;
+  }
+  // a[i..] turned toward b[j..] by w, along the same way round as last frame (slot): two rotations that come to
+  // face each other no longer swap which way round the blend goes, which turned a hand right over in a frame
+  steady(a,i,b,j,w,slot) {
+    const r=this.q6r, ax=a[i],ay=a[i+1],az=a[i+2],aw=a[i+3];
+    // r = b * conj(a)
+    const bx=b[j],by=b[j+1],bz=b[j+2],bw=b[j+3];
+    r[0]=bw*-ax+bx*aw+by*-az-bz*-ay; r[1]=bw*-ay+by*aw+bz*-ax-bx*-az; r[2]=bw*-az+bz*aw+bx*-ay-by*-ax; r[3]=bw*aw+bx*ax+by*ay+bz*az;
+    const P=this.paths, k=4*slot;
+    // (the way it went last frame, so the blend never swaps sides; back to the shortest way only where the swap
+    // cannot show: near no weight or near full weight, where r^w and (-r)^w are nearly the same turn)
+    if(r[0]*P[k]+r[1]*P[k+1]+r[2]*P[k+2]+r[3]*P[k+3]<0){r[0]=-r[0];r[1]=-r[1];r[2]=-r[2];r[3]=-r[3];}
+    if(r[3]<0 && (w<.06 || w>.94)){r[0]=-r[0];r[1]=-r[1];r[2]=-r[2];r[3]=-r[3];}
+    P[k]=r[0];P[k+1]=r[1];P[k+2]=r[2];P[k+3]=r[3];
+    // r^w (the long way round when r.w < 0), then times a
+    const ang=2*Math.acos(max(-1,min(1,r[3]))), sn=sin(ang*.5), part=ang*w;
+    let ux=0,uy=0,uz=0; if(sn>1e-6){ux=r[0]/sn;uy=r[1]/sn;uz=r[2]/sn;}
+    const s2=sin(part*.5), c2=cos(part*.5), qx=ux*s2, qy=uy*s2, qz=uz*s2, qw=c2;
+    a[i]=qw*ax+qx*aw+qy*az-qz*ay; a[i+1]=qw*ay+qy*aw+qz*ax-qx*az; a[i+2]=qw*az+qz*aw+qx*ay-qy*ax; a[i+3]=qw*aw-qx*ax-qy*ay-qz*az;
+    const l=hypot(a[i],a[i+1],a[i+2],a[i+3]); a[i]/=l;a[i+1]/=l;a[i+2]/=l;a[i+3]/=l;
   }
   // The sword hand turns at the wrist so the hilt runs through the closed fist the way the blade points.
   closeOnHilt(amount) {

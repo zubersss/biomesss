@@ -1,7 +1,7 @@
-// Offline: the traveller-v2 pack. The supplied rig has 24 joints and no finger bones, so this gives each hand five
+// Offline: the traveller pack with hands (format 2; baked as -v3, -v4 ...). The supplied rig has 24 joints and no finger bones, so this gives each hand five
 // digits of two joints each (44 joints in all) by re-weighting the vertices of v1 in place. Nothing else changes:
 // the meshes, the clips and the textures are the same bytes, so the pack is the same size give or take the header.
-//   node tools/pack-hands.mjs [site/assets/hero/traveller-v1.bin.gz] [site/assets/hero/traveller-v2.bin.gz]
+//   node tools/pack-hands.mjs [site/assets/hero/traveller-v1.bin.gz] [site/assets/hero/traveller-v3.bin.gz]
 // How the digits are found. The mesh is low-poly and its fingers are fused at the webbing, so connectivity does not
 // separate them. Each hand gets a frame from its own vertices (principal axes of the vertices weighted mostly to the
 // hand: along the fingers, across the knuckles, and the palm's normal), and each digit is a line from its first
@@ -13,7 +13,9 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import assert from 'node:assert/strict';
 
-const [source = 'site/assets/hero/traveller-v1.bin.gz', target = 'site/assets/hero/traveller-v2.bin.gz'] = process.argv.slice(2);
+// (each bake gets a new name, -v3, -v4 ...: the game fetches the pack with the browser's cache forced, so a fixed
+// name would keep the old weights on a phone that has it)
+const [source = 'site/assets/hero/traveller-v1.bin.gz', target = 'site/assets/hero/traveller-v3.bin.gz'] = process.argv.slice(2);
 const bin = gunzipSync(readFileSync(source));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
 assert.equal(meta.version, 1); assert.equal(meta.parents.length, 24);
@@ -119,11 +121,12 @@ for (const m of meta.lod) {
       const near = lines.filter(l => l.hand === H.hand).map(l => {
         const v = sub(p, l.A), t = dot(v, l.dir), r = Math.hypot(...sub(v, mul(l.dir, t)));
         const knuckle = dot(sub(l.B, l.A), l.dir);
-        const sigma = l.thumb ? .016 : .011;
+        const sigma = l.thumb ? .011 : .011;
         // beyond the base (the thumb's base is in the palm: it takes the ball of the thumb more gently)
-        const gate = l.thumb ? smooth(-.004, .03, t) : smooth(-.008, .01, t);
-        const reach = 1 - smooth(l.thumb ? .02 : .016, l.thumb ? .032 : .026, r);
-        return { l, near: Math.exp(-((r / sigma) ** 2)), gate: gate * reach * sat(1 - (t - l.len - .02) / .03), split: smooth(knuckle - .016, knuckle + .024, t) };
+        const gate = l.thumb ? smooth(-.004, .03, t) : smooth(-.018, .022, t);
+        const reach = 1 - smooth(l.thumb ? .016 : .016, l.thumb ? .024 : .026, r);
+        const past = gate * sat(1 - (t - l.len - .02) / .03);
+        return { l, near: Math.exp(-((r / sigma) ** 2)), gate: past * reach, past, split: smooth(knuckle - .016, knuckle + .024, t) };
       });
       const total = near.reduce((s, n) => s + n.near, 0);
       if (total < 1e-9) continue;
@@ -134,6 +137,16 @@ for (const m of meta.lod) {
         w.set(n.l.j1, (w.get(n.l.j1) || 0) + share * (1 - n.split));
         w.set(n.l.j2, (w.get(n.l.j2) || 0) + share * n.split);
         given += share;
+      }
+      // What is left beyond a digit's base, far from every line (the knuckles' outer skin, a fused web), goes to the
+      // nearest digit too, by the same split: the hand keeps weight only before the digits begin, so a curled
+      // finger's skin does not stay behind with the palm (that left spikes past the second knuckle).
+      const best = near.reduce((a, b) => (b.near > a.near ? b : a));
+      const rest = (wh - given) * best.past;
+      if (rest > 1e-4) {
+        w.set(best.l.j1, (w.get(best.l.j1) || 0) + rest * (1 - best.split));
+        w.set(best.l.j2, (w.get(best.l.j2) || 0) + rest * best.split);
+        given += rest;
       }
       if (given > 0) { w.set(H.hand, wh - given); changed = true; }
     }

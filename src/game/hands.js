@@ -11,11 +11,11 @@ export const SHAPE_NAMES = ['relaxed', 'fist', 'grip', 'flat', 'cup', 'claw', 'p
 //                 thumb: c1   c2  spr  opp | index: c1 c2 spr | middle      | ring        | pinky
 export const SHAPES = [
   /* relaxed */ [.10, .20, .05, .20, .22, .32, .02, .28, .38, 0, .32, .44, .03, .38, .50, .06],
-  /* fist    */ [.30, .50, -.10, .75, 1.20, .98, -.05, 1.22, 1.00, 0, 1.24, 1.02, .02, 1.22, 1.00, .05],
-  /* grip    */ [.28, .45, -.15, .95, 1.32, .92, -.10, 1.35, .95, 0, 1.35, .98, .04, 1.32, 1.00, .08],
+  /* fist    */ [.30, .50, -.10, .75, 1.12, .88, -.05, 1.14, .88, 0, 1.08, .88, .02, 1.04, .88, .05],
+  /* grip    */ [.28, .45, -.15, .95, 1.26, .86, -.10, 1.26, .88, 0, 1.12, .88, .04, 1.10, .88, .08],   // (ring and little finger 0.15 more open: round the hilt, not through it)
   /* flat    */ [-.05, -.05, -.05, .05, -.12, -.08, -.08, -.10, -.08, 0, -.10, -.08, -.05, -.10, -.08, -.10],
   /* cup     */ [.10, .25, .10, .65, .40, .55, .04, .42, .58, 0, .45, .60, .04, .48, .60, .08],
-  /* claw    */ [.05, .50, .30, .35, .30, 1.00, .18, .28, 1.02, 0, .30, 1.00, .16, .32, .98, .30],
+  /* claw    */ [.05, .50, .30, .35, .30, .88, .18, .28, .88, 0, .30, .88, .16, .32, .88, .30],
   /* point   */ [.30, .55, -.10, .80, -.08, -.05, 0, 1.15, 1.25, 0, 1.18, 1.26, .02, 1.15, 1.24, .05],
   /* two     */ [.30, .55, -.10, .85, -.06, -.04, .10, -.06, -.04, -.12, 1.18, 1.26, .02, 1.15, 1.24, .05],
   /* spread  */ [-.10, .05, .45, -.05, .08, .12, .26, .06, .10, .06, .08, .14, .24, .10, .16, .42],
@@ -41,6 +41,7 @@ export class Hands {
     this.digits = meta.digits || null;
     this.on = !!this.digits && this.digits.length === 10;
     this.now = [new Float32Array(SHAPES[0]), new Float32Array(SHAPES[0])];
+    this.vel = [new Float32Array(16), new Float32Array(16)];
     this.want = [new Float32Array(16), new Float32Array(16)];
     this.flutter = new Float32Array(2);
     this.q = new Float32Array(12);
@@ -56,20 +57,28 @@ export class Hands {
     const w = this.want[side], B = SHAPES[b];
     for (let k = 0; k < 16; k++) w[k] += (B[k] - w[k]) * min(1, t);
   }
-  snap() { for (let s = 0; s < 2; s++) this.now[s].set(this.want[s]); }
+  snap() { for (let s = 0; s < 2; s++) { this.now[s].set(this.want[s]); this.vel[s].fill(0); } }
   step(dt, pose, time, rate = 16) {
     if (!this.on) return;
-    const e = 1 - exp(-dt * rate), q = this.q;
+    // (each value on a critically damped spring, so a hand changing shape starts and stops softly, and no faster than
+    // 6 rad/s at any joint: a fist thrown open turned the second finger bones 50 degrees in a frame)
+    const q = this.q, ex = exp(-dt * rate), most = 6 * dt;
     for (let s = 0; s < 2; s++) {
-      const now = this.now[s], want = this.want[s], f = this.flutter[s];
-      for (let k = 0; k < 16; k++) now[k] += (want[k] - now[k]) * e;
+      const now = this.now[s], want = this.want[s], vel = this.vel[s], f = this.flutter[s];
+      for (let k = 0; k < 16; k++) {
+        const x = now[k] - want[k], tmp = (vel[k] + rate * x) * dt;
+        let next = want[k] + (x + tmp) * ex, v = (vel[k] - rate * tmp) * ex;
+        const step = next - now[k];
+        if (step > most || step < -most) { next = now[k] + (step > 0 ? most : -most); v = step > 0 ? 6 : -6; }
+        now[k] = next; vel[k] = v;
+      }
       for (let d = 0; d < 5; d++) {
         // (the second joint carries both outer bones of the finger: more than about a right angle there folds the tip
         // into a spike, so it is capped and the rest of a close is taken at the knuckle)
         const g = this.digits[s * 5 + d], o = d === 0 ? 0 : 4 + 3 * (d - 1);
         // A flutter: each finger its own phase, the curl and spread waver (Mist's loose fingers).
         const wave = f * sin(time * 9.5 + d * 1.9 + s * .7), wave2 = f * sin(time * 7.3 + d * 2.6 + s * 1.3);
-        const c1 = now[o] + .22 * wave, c2 = min(1.05, now[o + 1] + .30 * wave2), spread = now[o + 2] + .07 * wave2;
+        const c1 = now[o] + .22 * wave, c2 = min(.88, now[o + 1] + .30 * wave2), spread = now[o + 2] + .07 * wave2;
         axisAngle(q, 0, g.curl, c1); axisAngle(q, 4, g.spread, spread);
         product(q, 8, q, 4, q, 0);
         if (d === 0) { axisAngle(q, 4, g.oppose, now[3] + .05 * wave); product(q, 0, q, 4, q, 8); q.copyWithin(8, 0, 4); }
