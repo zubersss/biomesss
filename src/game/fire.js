@@ -140,3 +140,29 @@ export class Fuel1h {
     return this.m - eq;
   }
 }
+
+// ---- the heat a fire gives the air (round L6, planned; not yet in the WIND stage)
+// The heat a burning patch releases, kW/m2: Rothermel's reaction intensity, I_R = ir0 etaM (BTU/ft2/min x 0.18914), times
+// how much of it is alight (fire 0..1). Byram's fireline intensity follows from it: I = I_R R t_res = H w R (kW/m).
+export const BTU_FT2_MIN = 0.18914;         // kW/m2
+export function reaction(model, m) { const R = ROTH[model]; return R.ir0 * etaM(m, R.mx) * BTU_FT2_MIN; }
+export function byram(model, m, R) { return reaction(model, m) * R * ROTH[model].res; }
+// What of it lifts the air (kW/m2): the convective share of the fire's heat (about 0.7: the rest is radiated), and hot
+// ground that is not burning (a power's heat, white heat) by convection, h (T - Tair) with h 25 W/(m2 K) as game/lift.js
+// flameFlux has it, plus the share of its radiation the air within a wind cell takes up (`absorbed`, 0.3: a guess at the
+// smoke-laden air's optical depth over 12 m, labelled)
+export const PLUME = { convective: 0.7, h: 25, absorbed: 0.3, cell: 12, most: 26, sun: 30 };
+export function airHeat(model, m, fire, temp, tAir) {
+  const fireQ = PLUME.convective * reaction(model, m) * Math.min(Math.max(fire, 0), 1);
+  // (only what is beyond the sun's warmth, 30 K over the air: that is the thermals' own, game/lift.js convective)
+  const dT = Math.max(temp - tAir - PLUME.sun, 0), T = Math.max(temp, 0) + 273.15, Ta = Math.max(tAir + PLUME.sun, -60) + 273.15;
+  const radiated = 0.9 * 5.670e-8 * (T ** 4 - Ta ** 4) / 1000;
+  const q = fireQ + (PLUME.h * dT) / 1000 + PLUME.absorbed * Math.max(radiated, 0) * (fire > 0 ? 0 : 1);
+  return Number.isFinite(q) ? q : 0;
+}
+// The speed heat rising there reaches (m/s): Deardorff's convective scale, w = (g / T q / (rho cp) L)^(1/3), over the
+// depth the wind grid resolves a plume in (its 12 m cell); the same law as game/lift.js convective
+export function plumeSource(q, tAir) {
+  const T = Math.max(tAir, -60) + 273.15, w = Math.cbrt(9.81 / T * Math.max(q, 0) * 1000 / (1.2 * 1005) * PLUME.cell);
+  return Number.isFinite(w) ? Math.min(w, PLUME.most) : 0;
+}
