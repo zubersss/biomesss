@@ -40,6 +40,8 @@ export const CENSUS_SLOTS = 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
 // ?impact=0 keeps the build 1124 response, independently of ?sand=0.
 export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('impact') !== '0';
+// ?liquid=0 for the water of build 1125. The solver's volume, outflow caps and ice exchange stay its own.
+export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(location.search).get('liquid') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
 // brush in hand. Keep it inline in the sum so the big sand and ground stages compile as before.
 const RING_BAND = /* wgsl */`
@@ -1516,7 +1518,14 @@ fn groundCell(id : vec3u) -> u32 {
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
 
   // ---- wetness: soaked under water and by rain or melt, dried by air, wind and heat
-  wet += (1.0 - wet) * underWater * min(dt * 4.0, 1.0);
+  ${LIQUIDS ? `// A fast thin sheet may have passed by the time this stage comes round again. Soak the bed
+  // at contact, including the last few millimetres of run-up. Still puddles, rain and ice as before.
+  var wash = 0.0;
+  if (v0.w > 0.002 && v0.z < 0.01) {
+    wash = smoothstep(0.002, 0.012, v0.w) * smoothstep(0.35, 5.0, dot(v0.xy, v0.xy));
+  }
+  wet += (1.0 - wet) * min(dt * (underWater * 4.0 + wash * 13.0), 1.0);` :
+  'wet += (1.0 - wet) * underWater * min(dt * 4.0, 1.0);'}
   let sky = textureSampleLevel(tK, sLin, skyUV(q), 0.0);
   wet += ((sky.x + U.wind.w) * 400.0 + meltOf(l0.y, s0.y) * 40.0) * dt * (1.0 - wet);
   wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));
@@ -2214,9 +2223,9 @@ fn fieldAt(q : vec2f) -> f32 {
       } else {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
-        ${IMPACTS ? 'let ice = textureSampleLevel(tV, sLin, uv, 0.0).z;' : ''}
+        ${IMPACTS || LIQUIDS ? 'let ice = textureSampleLevel(tV, sLin, uv, 0.0).z;' : ''}
         w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few;
-        w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, ${IMPACTS ? 'ice' : 'textureSampleLevel(tV, sLin, uv, 0.0).z'}) + step(0.3, xx.z)) * 2.0) * few;
+        w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, ${IMPACTS || LIQUIDS ? 'ice' : 'textureSampleLevel(tV, sLin, uv, 0.0).z'}) + step(0.3, xx.z)) * 2.0) * few;
         w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         ${IMPACTS ? `// The travelling edge carries what it hits. Only a little dust leaves damp or rooted soil.
@@ -2241,6 +2250,10 @@ fn fieldAt(q : vec2f) -> f32 {
         if (ice >= 0.02) { w[2] += blow * 0.16 * few; w[14] = 0.0; }
         // A deep layer of torn leaves already fills the pool in seconds. Save room for the petals.
         w[3] = min(w[3], 0.014 * few);` : ''}
+        ${LIQUIDS ? `// Short, ballistic spray at breaking shallows, only in the nearby birth circle.
+        if (nearby && fast > 0.0 && ice < 0.01) {
+          w[14] += fast * (1.0 - smoothstep(0.18, 1.2, sf.y)) * 0.048 * few;
+        }` : ''}
         ${SAND_MOTION ? `// Skipping grains get several flights from one birth. Keep room in the pool for other
         // kinds, especially in the wider circle. Leave lifted bodies and the whirl's own arms alone.
         if (mm.z < 0.5 && a.x + mm.x > 0.001) {
@@ -2336,7 +2349,7 @@ fn fieldAt(q : vec2f) -> f32 {
           case 5 { hgt = 0.3 + r5; life = 2.0 + 3.0 * r1; v.y += 2.5; }
           case 6 { hgt = 0.1; life = 0.6 + 0.6 * r1; v = vec3f(sf.z, 2.0 + 2.5 * r5, sf.w) + vec3f(r1 - 0.5, 0.0, r2 - 0.5) * 2.0; }
           case 7 { hgt = max(mm.z, 0.3) * (0.3 + 0.9 * r5); life = 1.2 + 1.5 * r1; v = vec3f(0.0); }
-          ${IMPACTS ? `case 14 {
+          ${IMPACTS || LIQUIDS ? `case 14 {
             hgt = 0.055; life = 0.9 + 0.7 * r1;
             v = vec3f(sf.z, 1.0 + 2.2 * r5, sf.w);
           }` : ''}
@@ -3240,6 +3253,16 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   if (water > 0.02) {
     vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
     vel *= exp(-dt * 1.1);
+    ${LIQUIDS ? `// The four cells already in hand give the upstream height and vertical speed. Carry
+    // both together by at most a quarter cell. Back off at longer steps to keep the shortest
+    // diagonal ripples damped. Only the flux solver moves actual water.
+    let v2 = dot(vw.xy, vw.xy);
+    if (v2 > 0.04) {
+      let take = abs(vw.xy) * min(dt / CELL, clamp(0.47 - 6.0 * dt, 0.0, 0.25) / (abs(vw.x) + abs(vw.y)));
+      let reach = select(fR.yz, fL.yz, vw.x > 0.0) * take.x + select(fU.yz, fD.yz, vw.y > 0.0) * take.y;
+      hgt += reach.x - f0.y * (take.x + take.y);
+      vel += reach.y - f0.z * (take.x + take.y);
+    }` : ''}
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
     // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
     // there: game/splash.js, from build 1064)
@@ -3256,8 +3279,14 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
       vel -= (drop - 0.25 * around) * 0.5;
     }
     // (the wind raises short crests that lie across it and run down wind, bigger over open water, not a random fizz)
+    ${LIQUIDS ? `// As the current outruns shallow waves, short crests rise even in still air.
+    // Break their phase up over rough water rather than raising an even comb across the stream.
+    let breaking = smoothstep(1.0, 7.0, v2 - 9.81 * water);
+    let phase = dot(q - U.fine.xy * CELL, wnd2 / max(wind, 0.1)) * 5.2;
+    let crest = sin(phase - U.a.y * 10.1 + (4.0 + 14.0 * breaking) * (vnoise(q * 0.65) - 0.5));
+    vel += crest * (smoothstep(1.5, 8.0, wind) * 1.2 + 1.65 * breaking) * min(water / 0.2, 1.0) * dt;` : `
     let crest = sin(dot(q - U.fine.xy * ${FINE_CELL}, wnd2 / max(wind, 0.1)) * 5.2 - U.a.y * 10.1 + 4.0 * vnoise(q * 0.45));
-    vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;
+    vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;`}
     hgt = clamp(hgt + dt * vel, -0.25, 0.25);
   } else { hgt *= 0.8; vel *= 0.8; }
   // grass and loose things brushed aside where the player passes

@@ -4582,3 +4582,23 @@ A ring passed before new grains could pick up speed. It raised tan dust on snow 
   particles 225 -> 172, picture 1367 -> 1288. Even unchanged stages varied widely. No speed claim.
 - **Checks**: inspected six picture pairs, no GPU errors. `?impact=0` matches 1124's shaders. Nine suites, unroll,
   powers and powers2, vertex counts 32/52/28 unchanged. No phone timing, repeated-cast stress or all-powers pass yet.
+
+## The surge carries its ripples and breaks over the bed (2026-12-13, physics-gpt, build 1126)
+A fast shallow surge looked much like a still pond. The pack's waves and caustics also slid by local velocity
+times the whole time played, stretching across neighbouring currents.
+- **Water** (`sim.js` and `painted.js` in gpu/wgsl): carry ripple height and vertical speed from upstream out of
+  the four neighbours in hand, a quarter cell at most, less on longer steps. A current outrunning shallow waves
+  raises broken crests and foam. Nearby spray skips out of fast shallows. Running water wets even thin margins,
+  colours with stirred sand and leaves a blue-grey slush line on snow. Pack waves travel by accumulated wind.
+  Same solver for depth, steps and buffers. Cut the first trial's stripes and wave strength. Sharing the ripple
+  reads with foam saves two texture samples per water pixel.
+- **Rig** (`tools/tests/liquid-motion.js`, lab with prairie paint, 816 x 384, turns of four, before -> after):
+  10 m surge on the dune at 0.6 s, ripple cells over 1 cm 0 -> 1912, water in the test square 145.66 -> 145.70 m3.
+  Another 0.87 s on, peak flow 5.82 -> 5.76 m/s. On snow, two cells over half wet left with less than 12 mm
+  of water, up from none. No ripple hit the 25 cm stop in the six samples.
+- **Times** (SwiftShader medians, ms/run): fine detail 47.37 -> 36.66, ground 165.72 -> 115, particles
+  176.79 -> 101.16, picture 3290 -> 2329. The previous trial drew in 3985 and even unchanged water flux varied
+  30.48 -> 20.74. Six pictures each, large machine variation, no speed claim.
+- **Checks**: looked at all six pairs, zero GPU errors. Nine suites, shore, waterball and unroll pass, vertex
+  reads 32/52/28 unchanged. `?liquid=0` matches 1125. S23 Ultra BIOMES COSTS, prolonged floods and long sessions
+  unmeasured. The sand tint represents local stirring only.

@@ -1,6 +1,6 @@
 import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP, DITHER } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
-import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD } from './sim.js';
+import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
@@ -1076,6 +1076,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
+  ${LIQUIDS ? `// Snow holds a dark, blue-grey slush line where the wash passed.
+  c *= vec3f(1.0) - vec3f(0.38, 0.26, 0.15) * (snow * wet * wet);` : ''}
   // rime where the ground is bitterly cold
   c = mix(c, vec3f(0.86, 0.92, 0.98), (1.0 - smoothstep(-28.0, -3.0, S.y)) * 0.45 * (1.0 - snow));
   // ice: frost-white where it is thin, bluer the thicker it is, with pale veins and bubbles in it
@@ -1575,7 +1577,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
-    let drift = wd * 0.35 + flow * 0.6;
+    let drift = wd * 0.35 ${LIQUIDS ? '* (1.0 - smoothstep(0.35, 1.7, speed)) ' : ''}+ flow * 0.6;
     let lodW = log2(max(px * 256.0 / 3.1, 1.0));
     // (two copies of each layer take turns, each sliding for three seconds, centred on its turn, and fading out before
     // it jumps back: the current differs from place to place, and slid for the whole game the ripples of neighbours
@@ -1612,7 +1614,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     var wpData = vec4f(0.5, 0.5, 0.0, 0.42);
     let wpFade = 1.0 - smoothstep(0.18, 0.95, px);
     if (hasWaterP && wpFade > 0.01) {
-      let wpUV = (xz + F.world.xy - drift * t * 0.14) / 14.0;
+      ${LIQUIDS ? `// Accumulated wind travel for the long waves. Multiplying a local current by elapsed
+      // game time kept stretching these waves and their light on the bottom as play went on.
+      let wpUV = (xz + F.world.xy - F.drift.zw * 0.016) / 14.0;` :
+      'let wpUV = (xz + F.world.xy - drift * t * 0.14) / 14.0;'}
       wpData = waterPackAt(wpUV, t);
       let fftSlope = (wpData.xy * 2.0 - 1.0) * (0.42 * rf + 0.18 * smoothstep(0.4, 4.0, speed)) * wpFade * smoothstep(0.02, 0.18, depth);
       wn = normalize(wn + vec3f(fftSlope.x, 0.0, fftSlope.y));
@@ -1644,7 +1649,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       if (hasWaterP && wpFade > 0.01) {
         // 268M-Photon 3-cascade Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
         let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;
-        let cUV = (xz + F.world.xy + refShift - drift * t * 0.14) / 11.0;
+        let cUV = (xz + F.world.xy + refShift - ${LIQUIDS ? 'F.drift.zw * 0.016' : 'drift * t * 0.14'}) / 11.0;
         let pc = waterPackAt(cUV, t).w;
         let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
         bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;
@@ -1710,14 +1715,26 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     broad *= mix(1.0, step(hs, 0.2) / 0.2, sparkle * 0.6);
     wc += sunC * lit * (near + broad);
     // white where it runs fast, and a thin line of foam at the edge
+    ${LIQUIDS ? `// Use the spare blue channels of the two ripple reads. Where it runs fast, the current
+    // alone carries both. The two copies still take turns to keep the streaks short.
+    let fN1 = tA1.b; let fN2 = tB1.b;` : `
     // (the foam's flecks slide with the current alone, not the wind: two copies taking turns as the ripples' do (ph,
     // ph2, wA, jA, jB, nrmW above), each centred on its turn, their mix kept as contrasty as one copy. Slid by the
     // seconds played, they were squeezed into streaks and then static within a minute or two)
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
-    let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;
+    let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;`}
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
     let fftFoam = select(0.0, smoothstep(0.24, 0.74, wpData.z) * 0.42 * smoothstep(3.5, 14.0, F.wind.z) * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
-    let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed) + fftFoam;
+    ${LIQUIDS ? `// The current overruns shallow waves first. The fine window gives the real crests
+    // (negative curvature), the two banks of moving noise break them up into flecks downstream.
+    let breaker = smoothstep(0.45, 6.0, speed * speed - 9.81 * depth);
+    let froth = max(breaker, smoothstep(2.5, 7.0, speed) * 0.54);
+    let foam = fftFoam + froth * smoothstep(0.47, 0.79, foamN + 0.55 * w1.x - clamp(waveLap * 0.085, -0.08, 0.11))
+      * (0.40 + 0.34 * wpFade) * smoothstep(0.004, 0.034, depth);
+    // Locally stirred sand clouds the running shallows. The bed clears as the current eases.
+    let silt = breaker * sandCover * (1.0 - snow) * (1.0 - smoothstep(0.15, 1.1, depth)) * wpFade;
+    wc = mix(wc, vec3f(0.36, 0.22, 0.10) * (skyL + sunC * lit * 0.55), 0.68 * silt);` :
+    'let foam = smoothstep(2.5, 7.0, speed) * 0.5 * smoothstep(0.45, 0.8, foamN) + (1.0 - smoothstep(0.012, 0.06, depth)) * smoothstep(0.45, 0.75, foamN) * 0.35 * smoothstep(0.05, 0.6, speed) + fftFoam;'}
     // boiling: the surface seethes white
     var seethe = 0.0;
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
