@@ -547,6 +547,8 @@ var FX_TIME = 5;
 var FX_HALFRIM = 6;
 var FX_SPARKS = 8;
 var FX_ARC = 9;
+var BLOW_FROM = 0.3;
+var BLOW_T = { chop: 0.44, sweep: 0.45, thrust: 0.35 };
 var SWING_NONE = 0;
 var SWING_CHOP = 1;
 var SWING_SWEEP = 2;
@@ -1738,7 +1740,7 @@ var Sword = class {
       const top = this._highest(d.ax, d.az, d.bx, d.bz) + 40;
       const i = this._line(d.ax, d.az, d.bx, d.bz, 0.15, d.value, top, 0, hold, 1e4, STEEL, ox, oz);
       this._fxAdd(FX_SLASH, 0.25, 1, 0.6, d.ax, this._ground(d.ax, d.az) + 1.2, d.az, d.bx, this._ground(d.bx, d.bz) + 1.2, d.bz, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
-      this._blow(SWING_CHOP, 0.4);
+      this._blow(SWING_CHOP, BLOW_T.chop, BLOW_FROM);
       this._say("cut", 0.6);
     } else if (ab === 1) {
       const R2 = d.value === Infinity ? 1e5 : d.value, y = d.ay;
@@ -1772,7 +1774,7 @@ var Sword = class {
         this._phantom(d.px + Math.cos(a0) * pr, y, d.pz + Math.sin(a0) * pr, d.px + Math.cos(a0 + ps) * pr, y, d.pz + Math.sin(a0 + ps) * pr);
         if (y >= this.cloudBase - 40) this._stampDisc(d.px, d.pz, R2, a0, sw, player2);
       } else this._say("cut", 0.8);
-      this._blow(SWING_SWEEP, 0.45);
+      this._blow(SWING_SWEEP, BLOW_T.sweep, realm === 1 ? BLOW_FROM : 0.5);
     } else if (ab === 2) {
       const rad = realm === 2 ? 15 : 1.2, depth = realm === 2 ? 150 : d.value, g = this._ground(d.ax, d.az);
       const i = this._add(K_SHAFT, d.ax, d.az, 0, 0, rad, depth, realm === 2 ? 1e4 : g + 3, f2 | (rad >= 6.5 ? F_CARVED : 0), hold, 1e4, 0, gold, ox, oz);
@@ -1803,7 +1805,7 @@ var Sword = class {
         this._diveDraw();
         this._phantom(d.ax - d.rx * 30, g, d.az - d.rz * 30, d.ax + d.rx * 30, g, d.az + d.rz * 30);
       } else this._say("thrust", 1);
-      this._blow(SWING_THRUST, 0.35);
+      this._blow(SWING_THRUST, BLOW_T.thrust, realm === 1 ? BLOW_FROM : 0.5);
     } else if (realm === 1 && ab === 3) {
       const gx = (d.ax + d.bx) / 2, gz = (d.az + d.bz) / 2, py = this._ground(gx, gz) + 1.1;
       let tx = d.bx - d.ax, tz = d.bz - d.az;
@@ -2344,12 +2346,14 @@ var Sword = class {
   }
   // A swing whose blow lands now: the figure lands its blow at phase 0.5 (DESIGN.md 8.1), so the swing is played from
   // there. A realm-II intent's own swing of the same kind, wound up to land here, runs on through the strike.
-  _blow(kind, T) {
+  // (`from`: realm I's own blows are played from BLOW_FROM, so two or three frames of the raise show before the blow
+  // lands: review 6)
+  _blow(kind, T, from = 0.5) {
     const w = this._swing;
     if (w.kind === kind && !w.hold && w.t < w.T && Math.abs(w.t - 0.5 * w.T) < 0.08) return;
     w.kind = kind;
     w.T = T;
-    w.t = 0.5 * T;
+    w.t = from * T;
     w.hold = false;
   }
   _showTick(dt, chosen, player2) {
@@ -3183,6 +3187,19 @@ var WaterBalls = class {
   }
 };
 
+// src/game/held.js
+var HELD = {
+  fireball: { r: 0.11, gap: 0.03, grow: 0.25 },
+  water: { r: 0.13, shrink: 0.15 },
+  orb: { r: 0.08, gap: 0.04 },
+  frost: { r: 0.06, gap: 0.03 },
+  // (H8) what leaves the hand leaves this long after the release (at most 2 frames at 30 fps), when the release's throw has the hand at its fastest
+  launch: { lag: 0.067 }
+};
+var RECOIL = { fire: 60, water: 1e3, most: 0.15, w: 8, p0: 2500 };
+var momentumOf = (rho, r, speed) => rho * 4 / 3 * Math.PI * r * r * r * speed;
+var kickOf = (p) => RECOIL.most * RECOIL.w * Math.E * (1 - Math.exp(-p / RECOIL.p0));
+
 // src/game/powers.js
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
 var BMV = [0, 0];
@@ -3241,6 +3258,7 @@ function benchArea(area, power = 0) {
 }
 var SEND_MS = 450;
 var DOUBLE_S = 0.35;
+var slid0 = (c) => clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
 var ABILITIES = [
   [{ key: "", name: "Wind" }, { key: "tornado", name: "Tornado", on: "send", tip: "hold, then slide: a tornado walks off" }],
   [
@@ -3309,6 +3327,8 @@ var FIREBALL = {
   ring: 0.4,
   carry: 14,
   hand: 1.5,
+  small: HELD.fireball.r,
+  grow: HELD.fireball.grow,
   drift: [0.6, 50],
   wet: 0.7,
   fizzle: 0.5
@@ -3453,6 +3473,14 @@ var Powers = class {
     this.ability = "";
     this.found = /* @__PURE__ */ new Set();
     this.tapped = -1;
+    this.letGo = -1;
+    this.letGoAbility = "";
+    this.letGoTap = false;
+    this.castHand = null;
+    this.castPalm = null;
+    this.launch = new Float64Array(4);
+    this.aimAt = new Float64Array(3);
+    this.aimDir = new Float64Array(3);
     this.form = "";
     this.hint = "";
     this.casts = 0;
@@ -3651,6 +3679,8 @@ var Powers = class {
   }
   reset() {
     this.b.fill(0);
+    this._launchIn = 0;
+    this._pendBall = null;
     this._tapAt = -9;
     for (const p of this.pulses) {
       p.t = 0;
@@ -5192,27 +5222,111 @@ var Powers = class {
   }
   // ... it keeps to the hand, a step ahead of the player the way they aim, and is as big as its power makes it
   _inHand(bl, player2, dx, dz) {
+    bl.burstR = clamp(bl.area * 0.45, FIREBALL.burst[0], FIREBALL.burst[1]) * (0.6 + 0.4 * bl.power);
+    bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
     bl.x = player2.x + dx * 0.9;
     bl.z = player2.z + dz * 0.9;
     bl.y = player2.y + FIREBALL.hand;
-    bl.burstR = clamp(bl.area * 0.45, FIREBALL.burst[0], FIREBALL.burst[1]) * (0.6 + 0.4 * bl.power);
-    bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
+    bl.handDrawn = false;
+    const h = this.castHand, n = this.castPalm;
+    if (h && hyp2(h[0] - player2.x, h[2] - player2.z) < 2) {
+      bl.handDrawn = true;
+      const out = FIREBALL.small + HELD.fireball.gap, nx = n ? n[0] : dx, ny = n ? Math.max(0, n[1]) : 0.3, nz = n ? n[2] : dz;
+      const k = 1 / (Math.hypot(nx, ny, nz) || 1), fwd = n ? 0 : 1;
+      const on = this.castW === void 0 ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
+      bl.x += (h[0] + (nx * k + dx * fwd) * out - bl.x) * on;
+      bl.z += (h[2] + (nz * k + dz * fwd) * out - bl.z) * on;
+      bl.y += (Math.max(player2.y + 0.6, h[1] + ny * k * out) - bl.y) * on;
+    }
+  }
+  // Where what the power makes leaves the body this frame (the casting palm, or the player without the traveller):
+  // the gestures' test (traveller.test.mjs) and the hand light's stream read it.
+  _launch(x, y, z) {
+    const L3 = this.launch;
+    L3[0] = x;
+    L3[1] = y;
+    L3[2] = z;
+    L3[3] = 1;
+  }
+  // ... and once the traveller has drawn this frame's hand (it moves after the powers do), what left it this frame
+  // starts from that palm itself (main.js, world.fromHand): a fireball thrown this frame moves the little way there.
+  fromHand(x, y, z) {
+    const L3 = this.launch;
+    if (!L3[3]) return;
+    const bl = this._loosed;
+    if (bl && !bl.inHand) {
+      const mx = x - L3[0], my = y - L3[1], mz = z - L3[2];
+      bl.x += mx;
+      bl.y += my;
+      bl.z += mz;
+      bl.lx += mx;
+      bl.lz += mz;
+      bl.sx += mx;
+      bl.sy += my;
+      bl.sz += mz;
+    }
+    L3[0] = x;
+    L3[1] = y;
+    L3[2] = z;
+  }
+  // ... and a fireball still held, drawn small in the claw (HELD.fireball), goes onto this frame's palm as drawn (x, y,
+  // z; its normal n), as it is drawn after the powers run: a hand turning fast left it a few centimetres off its skin
+  holdOnHand(x, y, z, n) {
+    const bl = this.balls.find((b) => b.inHand && b.handDrawn);
+    if (!bl) return;
+    const l = Math.hypot(n[0], n[1], n[2]) || 1, ny = Math.max(0, n[1]) / l, k = Math.hypot(n[0] / l, ny, n[2] / l) || 1;
+    const out = FIREBALL.small + HELD.fireball.gap, on = this.castW === void 0 ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
+    const tx = x + n[0] / l / k * out, ty = y + ny / k * out, tz = z + n[2] / l / k * out;
+    bl.x += (tx - bl.x) * on;
+    bl.y += (ty - bl.y) * on;
+    bl.z += (tz - bl.z) * on;
+    const a = bl.p && bl.p.args;
+    if (a) {
+      a[0] = bl.x;
+      a[1] = bl.z;
+      a[8] = bl.y;
+      a[10] = bl.x;
+      a[11] = bl.z;
+    }
+    bl.px = bl.x;
+    bl.pz = bl.z;
   }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
+    if (this.castHand && !bl.pend) {
+      bl.pend = { t: HELD.launch.lag, a: [tx, tz, ty, hasDir, dx, dz, mag] };
+      this._pendBall = bl;
+      return;
+    }
+    bl.pend = null;
     bl.inHand = false;
-    bl.lx = bl.x;
-    bl.lz = bl.z;
     if (hasDir) {
       const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag;
       tx = bl.x + dx * d;
       tz = bl.z + dz * d;
     }
+    const h = this.castHand, n = this.castPalm;
+    if (h && hyp2(h[0] - bl.x, h[2] - bl.z) < 2.5) {
+      const off = FIREBALL.small + HELD.fireball.gap, nl = n ? Math.hypot(n[0], n[1], n[2]) || 1 : 1;
+      const nx = n ? n[0] / nl : dx, ny = n ? n[1] / nl : 0, nz = n ? n[2] / nl : dz;
+      bl.x = h[0] + nx * off;
+      bl.y = h[1] + ny * off;
+      bl.z = h[2] + nz * off;
+      bl.grown = 0;
+    }
+    bl.lx = bl.x;
+    bl.lz = bl.z;
+    bl.sx = bl.x;
+    bl.sy = bl.y;
+    bl.sz = bl.z;
+    this._launch(h ? h[0] : bl.x, h ? h[1] : bl.y, h ? h[2] : bl.z);
+    this._loosed = bl;
     if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
     const T = FIREBALL.flight[0] + hyp2(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
     bl.vx = (tx - bl.x) / T;
     bl.vz = (tz - bl.z) / T;
     bl.vy = (ty - bl.y) / T + 4.9 * T;
+    this.thrown = momentumOf(RECOIL.fire, bl.r, Math.hypot(bl.vx, bl.vy, bl.vz));
   }
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
@@ -5244,6 +5358,7 @@ var Powers = class {
       if (!bl.inHand) {
         const d = dt * this.timeAt(bl.x, bl.z).scale, x0 = bl.x, y0 = bl.y, z0 = bl.z;
         bl.age += d;
+        if (bl.grown !== void 0 && !bl.inHand) bl.grown += d;
         let held = false;
         for (let k = 0; k < 8 && !held; k++) {
           const o = k * 12;
@@ -5299,9 +5414,11 @@ var Powers = class {
       }
       const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
       const fresh = bl.px === void 0 || hyp2(bl.x - bl.px, bl.z - bl.pz) > FOLLOW.longest;
+      const drawnR = bl.inHand ? bl.handDrawn ? FIREBALL.small : bl.r : bl.grown === void 0 ? bl.r : FIREBALL.small + (bl.r - FIREBALL.small) * smoothstep(0, 1, bl.grown / FIREBALL.grow);
+      bl.drawnR = drawnR;
       a[0] = bl.x;
       a[1] = bl.z;
-      a[2] = bl.r;
+      a[2] = drawnR;
       a[8] = bl.y;
       a[9] = 0;
       a[10] = fresh ? bl.x : bl.px;
@@ -5503,11 +5620,11 @@ var Powers = class {
     }
     const ay = sky ? this._sky ? air.y : this._height(ax, az) : player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R2 = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R2;
-    const sin2 = Math.sin(camYaw), cos2 = Math.cos(camYaw);
-    let dx = sin2, dz = -cos2;
+    const sin4 = Math.sin(camYaw), cos4 = Math.cos(camYaw);
+    let dx = sin4, dz = -cos4;
     const hasDir = !!c.hasDir;
     if (hasDir) {
-      const wx = c.dx * cos2 + c.dy * sin2, wz = c.dx * sin2 - c.dy * cos2, l = hyp2(wx, wz) || 1;
+      const wx = c.dx * cos4 + c.dy * sin4, wz = c.dx * sin4 - c.dy * cos4, l = hyp2(wx, wz) || 1;
       dx = wx / l;
       dz = wz / l;
     }
@@ -5536,6 +5653,35 @@ var Powers = class {
     hole.born = false;
     hole.held = false;
     this.blink = null;
+    this.letGo = -1;
+    this.letGoAbility = "";
+    this.letGoTap = false;
+    this.launch[3] = 0;
+    this._loosed = null;
+    this.thrown = 0;
+    if (this.sent && !this._sentWas) {
+      const h = this.castHand;
+      if (h) this._launchIn = HELD.launch.lag;
+      else this._launch(player2.x, player2.y + FIREBALL.hand, player2.z);
+    }
+    this._sentWas = this.sent;
+    if (this._launchIn > 0 && (this._launchIn -= dt) <= 1e-3) {
+      this._launchIn = 0;
+      const h = this.castHand;
+      this._launch(h ? h[0] : player2.x, h ? h[1] : player2.y + FIREBALL.hand, h ? h[2] : player2.z);
+      const bl = this._pendBall;
+      this._pendBall = null;
+      if (bl && bl.pend && this.balls.includes(bl)) {
+        const [tx, tz, ty, hasDir2, dx2, dz2, mag] = bl.pend.a;
+        this._loose(bl, tx, tz, ty, hasDir2, dx2, dz2, mag);
+      }
+    }
+    this.aimAt[0] = ax;
+    this.aimAt[1] = ay;
+    this.aimAt[2] = az;
+    this.aimDir[0] = dx;
+    this.aimDir[1] = dz;
+    this.aimDir[2] = hasDir ? slid0(c) : 0;
     this.thunder.length = 0;
     this.sword.tick(dt, player2, cam);
     let gathering = false, storming = false;
@@ -5708,6 +5854,8 @@ var Powers = class {
           if (!this._wbOut) {
             this._wbOut = this.wb.send(dx, dz, slid);
             this.sent = true;
+            const b2 = this._wbOut;
+            if (b2) this.thrown = momentumOf(RECOIL.water, b2.r, Math.hypot(b2.vx, b2.vy || 0, b2.vz));
           }
           this.form = "Water ball: sent";
           this._clear(0);
@@ -5738,7 +5886,7 @@ var Powers = class {
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
           if (crush) this.shake = clamp(1 - hyp2(ax - player2.x, az - player2.z) / (R2 + 30), 0, 1) * s;
-          this._set(0, crush ? ax : mx, crush ? az : mz, R2, 4, cos2 * px * 26 * s, sin2 * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);
+          this._set(0, crush ? ax : mx, crush ? az : mz, R2, 4, cos4 * px * 26 * s, sin4 * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);
           if (crush && s >= 0.3 && !this._rang) {
             this._rang = true;
             this._pulse(R2 * 1.5 / RING_SPEED2 + 0.25, ax, az, R2 * 2.4, 15, 0, 0, 0.55, R2 * 0.8, ay, 0, void 0, void 0, RING_SPEED2);
@@ -5922,7 +6070,8 @@ var Powers = class {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         if (this._hold !== "bend") {
           if (this.bends.length >= BEND.most) this.bends.shift();
-          this.bends.push({ ax: player2.x, az: player2.z, ay: this._height(player2.x, player2.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
+          const bh = this.castHand && hyp2(this.castHand[0] - player2.x, this.castHand[2] - player2.z) < 2 ? this.castHand : null, bax = bh ? bh[0] : player2.x, baz = bh ? bh[2] : player2.z;
+          this.bends.push({ ax: bax, az: baz, ay: this._height(bax, baz), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
           this._hold = "bend";
         }
         const b2 = this.bends[this.bends.length - 1];
@@ -5964,6 +6113,14 @@ var Powers = class {
       this.charge = 0;
     }
     if (c.released && i >= 0 && i !== SWORD) {
+      this.letGo = i;
+      this.letGoAbility = able;
+      this.letGoTap = c.heldMs <= TAP_MS2;
+      if (!this.sent) {
+        const h = this.castHand;
+        if (h) this._launchIn = HELD.launch.lag;
+        else this._launch(player2.x, player2.y + FIREBALL.hand, player2.z);
+      }
       this._clear(0);
       this._chain = null;
       this._hold = null;
@@ -6494,10 +6651,10 @@ var TouchControls = class {
       el.style.top = cy - r + "px";
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    const arc = 100 * s, angles = [200, 224, 248, 272, 296];
+    const arc2 = 100 * s, angles = [200, 224, 248, 272, 296];
     for (let i = 0; i < PER_PAGE; i++) {
       const a = angles[i] * Math.PI / 180;
-      place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i);
+      place(this.elSel[i], px + Math.cos(a) * arc2, py + Math.sin(a) * arc2, rS, i);
     }
     {
       const a = 236 * Math.PI / 180, rr2 = 138 * s;
@@ -6517,7 +6674,7 @@ var TouchControls = class {
     this.elMeter.style.left = px - 30 + "px";
     this.elMeter.style.top = py - rPad - 24 * s + "px";
     this.padR = rPad;
-    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
+    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc2 - rS - 12 * s;
     this.size = { x: W - iR - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style;
     e.left = this.size.x + "px";
@@ -7474,14 +7631,14 @@ var Governor = class {
   // pixels (optional): per level, the share of the full picture's pixels it draws (a big overload jumps to the level that fits).
   // context(ctx, knob) (optional): called every frame after the context is filled (may swap knob.loss for another
   // array, or set knob.rankGain: the saving its steps are ranked with until measured, 1 by default).
-  addKnob({ name, kind, levels, level = 0, loss, apply: apply3, gain = 1, min: min2 = 0, pixels = null, context = null, rankGain = RANK_GAIN }) {
+  addKnob({ name, kind, levels, level = 0, loss, apply: apply3, gain = 1, min: min4 = 0, pixels = null, context = null, rankGain = RANK_GAIN }) {
     const k = {
       name,
       kind,
       levels,
       level,
       def: level,
-      min: min2,
+      min: min4,
       loss: loss || new Array(levels - 1).fill(1),
       apply: apply3,
       pixels,
@@ -8959,8 +9116,8 @@ var Player = class {
       return;
     }
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
-    const sin2 = Math.sin(camYaw), cos2 = Math.cos(camYaw);
-    let wx = input.moveX * cos2 + input.moveY * sin2, wz = input.moveX * sin2 - input.moveY * cos2;
+    const sin4 = Math.sin(camYaw), cos4 = Math.cos(camYaw);
+    let wx = input.moveX * cos4 + input.moveY * sin4, wz = input.moveX * sin4 - input.moveY * cos4;
     const wl = Math.hypot(wx, wz) || 1;
     wx /= wl;
     wz /= wl;
@@ -11849,15 +12006,15 @@ function toHalf(v) {
   _f[0] = v;
   const x = _u[0];
   const sign = x >>> 16 & 32768;
-  let exp = (x >>> 23 & 255) - 112;
+  let exp3 = (x >>> 23 & 255) - 112;
   let man = x & 8388607;
-  if (exp <= 0) {
-    if (exp < -10) return sign;
-    man = (man | 8388608) >> 1 - exp;
+  if (exp3 <= 0) {
+    if (exp3 < -10) return sign;
+    man = (man | 8388608) >> 1 - exp3;
     return sign | man + 4096 >> 13;
   }
-  if (exp >= 31) return sign | 31744;
-  const h = sign | exp << 10 | man + 4096 >> 13;
+  if (exp3 >= 31) return sign | 31744;
+  const h = sign | exp3 << 10 | man + 4096 >> 13;
   return h;
 }
 
@@ -20088,15 +20245,15 @@ var Sim = class _Sim {
     return b;
   }
   static _h16(x) {
-    const sign = x >>> 16 & 32768, exp = (x >>> 23 & 255) - 112;
+    const sign = x >>> 16 & 32768, exp3 = (x >>> 23 & 255) - 112;
     let man = x & 8388607;
-    if (exp <= 0) {
-      if (exp < -10) return sign;
-      man = (man | 8388608) >> 1 - exp;
+    if (exp3 <= 0) {
+      if (exp3 < -10) return sign;
+      man = (man | 8388608) >> 1 - exp3;
       return sign | man + 4096 >> 13;
     }
-    if (exp >= 31) return sign | 31744;
-    return sign | exp << 10 | man + 4096 >> 13;
+    if (exp3 >= 31) return sign | 31744;
+    return sign | exp3 << 10 | man + 4096 >> 13;
   }
   // toHalf(b / 255) for every byte b
   // (per byte value b of the map's flowers or grass: the bits of the half b / 255 + 0.05, what bloom grew past it)
@@ -28272,9 +28429,9 @@ var Plants = class {
     const pvx = -az * r, pvy = T.yp[p], pvz = ax * r;
     const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, kk = e * e * (3 - 2 * e);
     const tx = T.tx[p] + T.kx[p] * kk, ty = -T.drop[p], tz = T.tz[p] + T.kz[p] * kk;
-    const nx = pl[0], ny = pl[1], nz = pl[2], c = Math.cos(-th), sn = Math.sin(-th), dot3 = ax * nx + az * nz;
+    const nx = pl[0], ny = pl[1], nz = pl[2], c = Math.cos(-th), sn = Math.sin(-th), dot4 = ax * nx + az * nz;
     const cx = 0 * nz - az * ny, cy = az * nx - ax * nz, cz = ax * ny - 0 * nx;
-    const mx = nx * c + cx * sn + ax * dot3 * (1 - c), my = ny * c + cy * sn, mz = nz * c + cz * sn + az * dot3 * (1 - c);
+    const mx = nx * c + cx * sn + ax * dot4 * (1 - c), my = ny * c + cy * sn, mz = nz * c + cz * sn + az * dot4 * (1 - c);
     out[0] = mx;
     out[1] = my;
     out[2] = mz;
@@ -30406,6 +30563,8 @@ function buildFigure() {
   return { vertices: new Float32Array(v), indices: new Uint16Array(idx), accessoryFirst };
 }
 var KEY_PH = [0, 0.2, 0.4, 0.5, 0.6, 1];
+var WRIST_LAG = 0.04;
+var BLOW_STEEP = 1.2;
 var PARAMS2 = ["a", "b", "c", "w", "r", "tw", "la", "lb", "lc", "ln"];
 var NP = PARAMS2.length;
 var NK2 = KEY_PH.length;
@@ -30415,11 +30574,14 @@ var ROWS = [
   /* 0 held */
   [REST2, REST2, REST2, REST2, REST2, REST2],
   /* 1 chop */
-  [REST2, { a: 110, w: 40 }, { a: 170, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 10, w: 10, ln: 0.18 }, REST2],
+  [REST2, { a: 110, w: 40 }, { a: 150, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 45, w: -15, ln: 0.17 }, REST2],
   /* 2 sweep */
-  [REST2, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -100, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 100, r: 90, tw: 20 }, REST2],
+  [REST2, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -40, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 30, r: 90, tw: 20 }, REST2],
+  // (review 7: a thrust drives along the blade's own line, the blade level from the chamber at the hip to full
+  // extension, the body lunging in (ln < 0 leans forward), the tip 0.8 m past its reach at rest)
   /* 3 thrust */
-  [REST2, { a: -20, w: 60 }, { a: -35, w: 80, ln: -0.05 }, { a: 40, w: 20, ln: 0.15 }, { a: 60, w: 10, ln: 0.25 }, REST2],
+  [REST2, { a: -25, w: 112, ln: 0.05 }, { a: 14, w: 74, ln: -0.06 }, { a: 52, w: 38, ln: -0.2 }, { a: 88, w: 2, ln: -0.34 }, REST2],
+  // (mid-extension at the blow: still driving)
   /* 4 dash */
   [REST2, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -40, w: 30, tw: -15, ln: 0.3 }],
   /* 5 sheathe */
@@ -30449,11 +30611,11 @@ var ROWS = [
     { a: 90, c: -80, w: 0, r: 90, tw: -15, la: 10 }
   ],
   /* 11 chop II */
-  [REST2, { a: 120, w: 40, ln: -0.08 }, { a: 210, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: -30, w: 10, ln: 0.27 }, REST2],
+  [REST2, { a: 120, w: 40, ln: -0.08 }, { a: 180, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: 20, w: 0, ln: 0.25 }, REST2],
   /* 12 sweep II */
-  [REST2, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -150, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 150, r: 90, tw: 30 }, REST2],
+  [REST2, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -48, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 40, r: 90, tw: 30 }, REST2],
   /* 13 thrust II */
-  [REST2, { a: -30, w: 60 }, { a: -52, w: 80, ln: -0.08 }, { a: 50, w: 20, ln: 0.22 }, { a: 78, w: 5, ln: 0.38 }, REST2],
+  [REST2, { a: -30, w: 118, ln: 0.06 }, { a: 2, w: 86, ln: -0.04 }, { a: 50, w: 40, ln: -0.22 }, { a: 92, w: -2, ln: -0.42 }, REST2],
   /* 14 guide II */
   Array(6).fill({ a: 128, tw: -15, la: 40 })
 ].map((r) => r.map(G2));
@@ -30516,10 +30678,22 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
 fn mx(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 fn my(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 fn mz(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
-fn keyAt(row : u32, prm : u32, i : u32, t : f32) -> f32 {
+fn keyN(k : u32) -> f32 { return KEYS[k / 4u][k % 4u]; }
+// A swing's key at phase q: a cubic through the keys (the tangent at each inner key the slope between its
+// neighbours, steeper at the blow's own key, still at the first and the last), so the blade goes through the blow's
+// key at its fastest instead of stopping on it. The same sum as swingKey on the CPU.
+fn keyAt(row : u32, prm : u32, q : f32) -> f32 {
+  let i = u32(step(0.2, q) + step(0.4, q) + step(0.5, q) + step(0.6, q));
+  let t0 = select(select(select(select(0.6, 0.5, i == 3u), 0.4, i == 2u), 0.2, i == 1u), 0.0, i == 0u);
+  let t1 = select(select(select(select(1.0, 0.6, i == 3u), 0.5, i == 2u), 0.4, i == 1u), 0.2, i == 0u);
+  let tm = select(select(select(select(0.5, 0.4, i == 3u), 0.2, i == 2u), 0.0, i == 1u), 0.0, i == 0u);
+  let tp = select(select(select(select(1.0, 1.0, i == 3u), 0.6, i == 2u), 0.5, i == 1u), 0.4, i == 0u);
   let k = (row * ${NP}u + prm) * ${NK2}u + i;
-  let k1 = k + 1u;
-  return mix(KEYS[k / 4u][k % 4u], KEYS[k1 / 4u][k1 % 4u], t);
+  let p0 = keyN(k); let p1 = keyN(k + 1u);
+  let m0 = select((p1 - keyN(max(k, 1u) - 1u)) / (t1 - tm), 0.0, i == 0u) * select(1.0, ${BLOW_STEEP}, i == 3u);
+  let m1 = select((keyN(min(k + 2u, k - i + ${NK2 - 1}u)) - p0) / (tp - t0), 0.0, i == ${NK2 - 2}u) * select(1.0, ${BLOW_STEEP}, i == 2u);
+  let h = t1 - t0; let s = clamp((q - t0) / h, 0.0, 1.0); let s2 = s * s; let s3 = s2 * s;
+  return (2.0 * s3 - 3.0 * s2 + 1.0) * p0 + (s3 - 2.0 * s2 + s) * h * m0 + (3.0 * s2 - 2.0 * s3) * p1 + (s3 - s2) * h * m1;
 }
 fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f32, go : f32, ph : f32) -> VOut {
   let sw = O.sword;
@@ -30529,16 +30703,15 @@ fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f
   if (two && (kind == 1u || kind == 2u || kind == 3u)) { row = 10u + kind; }
   if (two && kind == 7u) { row = 14u; }
   let q = clamp(sw.y, 0.0, 1.0);
-  let i = u32(step(0.2, q) + step(0.4, q) + step(0.5, q) + step(0.6, q));
-  let lo = select(select(select(select(0.6, 0.5, i == 3u), 0.4, i == 2u), 0.2, i == 1u), 0.0, i == 0u);
-  let hi = select(select(select(select(1.0, 0.6, i == 3u), 0.5, i == 2u), 0.4, i == 1u), 0.2, i == 0u);
-  let t = smoothstep(0.0, 1.0, (q - lo) / (hi - lo));
   let walkR = select(select(0.0, 1.0, row == 8u), 0.5, row == 0u);
   let ownL = row == 9u || row == 10u || row == 6u || row == 14u;
-  let aR = keyAt(row, 0u, i, t) + rArm * walkR; let bR = keyAt(row, 1u, i, t); let cR = keyAt(row, 2u, i, t);
-  let wr = keyAt(row, 3u, i, t); let rl = keyAt(row, 4u, i, t); let tw = keyAt(row, 5u, i, t);
-  let aL = select(armA, keyAt(row, 6u, i, t), ownL); let bL = keyAt(row, 7u, i, t); let cL = keyAt(row, 8u, i, t);
-  let lean = lean0 + keyAt(row, 9u, i, t);
+  // (the wrist a little behind the arm in the chops and the sweeps: the hand leads and the blade follows it through;
+  // a thrust drives with the wrist locked)
+  let qw = max(0.0, q - select(0.0, ${WRIST_LAG}, row == 1u || row == 2u || row == 11u || row == 12u));
+  let aR = keyAt(row, 0u, q) + rArm * walkR; let bR = keyAt(row, 1u, q); let cR = keyAt(row, 2u, q);
+  let wr = keyAt(row, 3u, qw); let rl = keyAt(row, 4u, qw); let tw = keyAt(row, 5u, q);
+  let aL = select(armA, keyAt(row, 6u, q), ownL); let bL = keyAt(row, 7u, q); let cL = keyAt(row, 8u, q);
+  let lean = lean0 + keyAt(row, 9u, q);
   let spin = select(0.0, q * 6.2831853, kind == 6u);
   let S = vec3f(0.31, 1.40, 0.0); let H = vec3f(0.31, 0.80, 0.0);
   var w = p; var n = nrm;
@@ -30763,12 +30936,22 @@ function apply(M, v) {
   v[1] = M[1] * x + M[4] * y + M[7] * z;
   v[2] = M[2] * x + M[5] * y + M[8] * z;
 }
-function keys(row, i) {
-  const t = _ang[0];
-  for (let prm = 0; prm < NP; prm++) {
-    const k = (row * NP + prm) * NK2 + i;
-    _p[prm] = SWING_KEYS[k] + (SWING_KEYS[k + 1] - SWING_KEYS[k]) * t;
-  }
+var _kq = new Float64Array(2);
+function keyInto(row, prm, which, out, at) {
+  const q = Math.min(1, Math.max(0, _kq[which]));
+  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), k = (row * NP + prm) * NK2 + i;
+  const t0 = KEY_PH[i], t1 = KEY_PH[i + 1], p0 = SWING_KEYS[k], p1 = SWING_KEYS[k + 1];
+  const m0 = (i === 0 ? 0 : (p1 - SWING_KEYS[k - 1]) / (t1 - KEY_PH[i - 1])) * (i === 3 ? BLOW_STEEP : 1);
+  const m1 = (i === NK2 - 2 ? 0 : (SWING_KEYS[k + 2] - p0) / (KEY_PH[i + 2] - t0)) * (i === 2 ? BLOW_STEEP : 1);
+  const h = t1 - t0, x = Math.min(1, Math.max(0, (q - t0) / h)), x2 = x * x, x3 = x2 * x;
+  out[at] = (2 * x3 - 3 * x2 + 1) * p0 + (x3 - 2 * x2 + x) * h * m0 + (3 * x2 - 2 * x3) * p1 + (x3 - x2) * h * m1;
+}
+var _key1 = new Float64Array(1);
+var LEADS = (row) => row === 1 || row === 2 || row === 11 || row === 12;
+function keys(row) {
+  const lag = LEADS(row) ? WRIST_LAG : 0;
+  _kq[1] = _kq[0] - lag;
+  for (let prm = 0; prm < NP; prm++) keyInto(row, prm, prm === 3 || prm === 4 ? 1 : 0, _p, prm);
 }
 var ROBE = { w: 3.2, damp: 0.35, per: 0.035, most: 0.75, up: 0.25, flutter: 12, land: [3, 14], landIn: 0.07, landOut: 5.5, bank: 0.75, bankEase: 4 };
 var Robe = class {
@@ -30791,8 +30974,8 @@ var Robe = class {
     const c = Math.cos(pl.yaw), s = Math.sin(pl.yaw);
     const rx = (pl.vx || 0) - (pl.windX || 0), rz = (pl.vz || 0) - (pl.windZ || 0), ry = pl.vy || 0;
     const lx = c * rx + s * rz, lz = -s * rx + c * rz, sp = Math.hypot(lx, lz, ry);
-    const sat2 = sp > 1e-3 ? ROBE.most * (1 - Math.exp(-sp * ROBE.per / ROBE.most)) / sp : ROBE.per;
-    const tx = -lx * sat2, tz = -lz * sat2, ty = Math.max(0, -ry) * ROBE.up * sat2 / ROBE.per * 0.02;
+    const sat3 = sp > 1e-3 ? ROBE.most * (1 - Math.exp(-sp * ROBE.per / ROBE.most)) / sp : ROBE.per;
+    const tx = -lx * sat3, tz = -lz * sat3, ty = Math.max(0, -ry) * ROBE.up * sat3 / ROBE.per * 0.02;
     const w = ROBE.w, k = w * w, d = 2 * ROBE.damp * w;
     this.vx += (k * (tx - this.x) - d * this.vx) * dt;
     this.x += this.vx * dt;
@@ -30854,11 +31037,8 @@ function figTip(fu, clock2, out, frac = 1) {
   if (two && (kind === 1 || kind === 2 || kind === 3)) row = 10 + kind;
   if (two && kind === 7) row = 14;
   const q = Math.min(1, Math.max(0, fu[9]));
-  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), lo = KEY_PH[i], hi = KEY_PH[i + 1];
-  let t = Math.min(1, Math.max(0, (q - lo) / (hi - lo)));
-  t = t * t * (3 - 2 * t);
-  _ang[0] = t;
-  keys(row, i);
+  _kq[0] = q;
+  keys(row);
   const walkR = row === 0 ? 0.5 : row === 8 ? 1 : 0;
   const aR = _p[0] + rArm * walkR, bR = _p[1], cR = _p[2], wr = _p[3], rl = _p[4], tw = _p[5], lean = lean0 + _p[9];
   const spin = kind === 6 ? q * 6.2831853 : 0;
@@ -30944,6 +31124,42 @@ function figTip(fu, clock2, out, frac = 1) {
     out[3] = hand;
     out[4] = tw;
     out[5] = spin;
+    if (out.length >= 11) {
+      out[9] = tw * hand;
+      out[10] = _p[9] * hand;
+    }
+    if (out.length >= 9) {
+      const d = _g;
+      d[0] = 0;
+      d[1] = -1;
+      d[2] = 0;
+      apply(_n, d);
+      apply(_m, d);
+      _ang[0] = -0.15;
+      rot(2, _a);
+      _ang[0] = 3.14159265;
+      rot(0, _b);
+      mul2(_a, _b, _c);
+      const f = _v;
+      f[0] = 0;
+      f[1] = -1;
+      f[2] = 0;
+      apply(_c, f);
+      for (let k = 0; k < 3; k++) d[k] = f[k] + (d[k] - f[k]) * hand;
+      _ang[0] = tw + spin;
+      rot(1, _a);
+      apply(_a, d);
+      const ln = lean - 0.3 * (fu[16] || 0), c2 = Math.cos(ln), s2 = Math.sin(ln), y = d[1], z = d[2];
+      d[1] = y * c2 - z * s2;
+      d[2] = y * s2 + z * c2;
+      const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = d[0], y2 = d[1];
+      d[0] = x * cr + y2 * sr;
+      d[1] = -x * sr + y2 * cr;
+      const l = Math.hypot(d[0], d[1], d[2]) || 1;
+      out[6] = d[0] / l;
+      out[7] = d[1] / l;
+      out[8] = d[2] / l;
+    }
     return hand > 0;
   }
   if (fu.length >= 24) {
@@ -30958,17 +31174,1022 @@ function figTip(fu, clock2, out, frac = 1) {
   return true;
 }
 
-// src/game/traveller.js
-var sat = (x) => Math.max(0, Math.min(1, x));
-var smooth2 = (a, b, x) => {
+// src/game/hands.js
+var { sin, cos, exp, min, max } = Math;
+var RELAXED = 0;
+var FIST = 1;
+var GRIP = 2;
+var FLAT = 3;
+var CUP = 4;
+var CLAW = 5;
+var POINT = 6;
+var SPREAD = 8;
+var BLADE = 9;
+var HOOK = 10;
+var SHAPES = [
+  /* relaxed */
+  [0.1, 0.2, 0.05, 0.2, 0.22, 0.32, 0.02, 0.28, 0.38, 0, 0.32, 0.44, 0.03, 0.38, 0.5, 0.06],
+  /* fist    */
+  [0.3, 0.5, -0.1, 0.75, 1.12, 0.88, -0.05, 1.14, 0.88, 0, 1.08, 0.88, 0.02, 1.04, 0.88, 0.05],
+  /* grip    */
+  [0.28, 0.45, -0.15, 0.95, 1.26, 0.86, -0.1, 1.26, 0.88, 0, 1.12, 0.88, 0.04, 1.1, 0.88, 0.08],
+  // (ring and little finger 0.15 more open: round the hilt, not through it)
+  /* flat    */
+  [-0.05, -0.05, -0.05, 0.05, -0.12, -0.08, -0.08, -0.1, -0.08, 0, -0.1, -0.08, -0.05, -0.1, -0.08, -0.1],
+  /* cup     */
+  [0.1, 0.25, 0.1, 0.65, 0.4, 0.55, 0.04, 0.42, 0.58, 0, 0.45, 0.6, 0.04, 0.48, 0.6, 0.08],
+  /* claw    */
+  [0.05, 0.5, 0.3, 0.35, 0.3, 0.88, 0.18, 0.28, 0.88, 0, 0.3, 0.88, 0.16, 0.32, 0.88, 0.3],
+  /* point   */
+  [0.3, 0.55, -0.1, 0.8, -0.08, -0.05, 0, 1.15, 1.25, 0, 1.18, 1.26, 0.02, 1.15, 1.24, 0.05],
+  /* two     */
+  [0.3, 0.55, -0.1, 0.85, -0.06, -0.04, 0.1, -0.06, -0.04, -0.12, 1.18, 1.26, 0.02, 1.15, 1.24, 0.05],
+  /* spread  */
+  [-0.1, 0.05, 0.45, -0.05, 0.08, 0.12, 0.26, 0.06, 0.1, 0.06, 0.08, 0.14, 0.24, 0.1, 0.16, 0.42],
+  /* blade   */
+  [0.05, 0.1, -0.25, 0.3, -0.04, -0.04, -0.14, -0.04, -0.04, 0, -0.04, -0.04, -0.1, -0.04, -0.04, -0.16],
+  /* hook    */
+  [0.2, 0.45, 0.15, 0.4, 0.75, 1.05, 0.1, 0.78, 1.08, 0, 0.8, 1.1, 0.1, 0.8, 1.06, 0.18]
+];
+function axisAngle(out, k, a, angle) {
+  const s = sin(angle * 0.5);
+  out[k] = a[0] * s;
+  out[k + 1] = a[1] * s;
+  out[k + 2] = a[2] * s;
+  out[k + 3] = cos(angle * 0.5);
+}
+function product(out, k, a, i, b, j) {
+  const ax = a[i], ay = a[i + 1], az = a[i + 2], aw = a[i + 3], bx = b[j], by = b[j + 1], bz = b[j + 2], bw = b[j + 3];
+  out[k] = aw * bx + ax * bw + ay * bz - az * by;
+  out[k + 1] = aw * by + ay * bw + az * bx - ax * bz;
+  out[k + 2] = aw * bz + az * bw + ax * by - ay * bx;
+  out[k + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+var Hands = class {
+  constructor(meta) {
+    this.digits = meta.digits || null;
+    this.on = !!this.digits && this.digits.length === 10;
+    this.now = [new Float32Array(SHAPES[0]), new Float32Array(SHAPES[0])];
+    this.vel = [new Float32Array(16), new Float32Array(16)];
+    this.want = [new Float32Array(16), new Float32Array(16)];
+    this.flutter = new Float32Array(2);
+    this.q = new Float32Array(12);
+  }
+  // A hand's wish this frame: shape a, toward shape b by t. Call once per hand per frame before step().
+  set(side2, a, b = a, t = 0, scale = 1) {
+    const w = this.want[side2], A = SHAPES[a], B2 = SHAPES[b];
+    for (let k = 0; k < 16; k++) w[k] = (A[k] + (B2[k] - A[k]) * t) * scale;
+  }
+  // Mix another shape into the wish by t (after set()).
+  mix(side2, b, t) {
+    if (t <= 0) return;
+    const w = this.want[side2], B2 = SHAPES[b];
+    for (let k = 0; k < 16; k++) w[k] += (B2[k] - w[k]) * min(1, t);
+  }
+  snap() {
+    for (let s = 0; s < 2; s++) {
+      this.now[s].set(this.want[s]);
+      this.vel[s].fill(0);
+    }
+  }
+  step(dt, pose, time, rate = 16) {
+    if (!this.on) return;
+    const q = this.q, ex = exp(-dt * rate), most = 6 * dt;
+    for (let s = 0; s < 2; s++) {
+      const now = this.now[s], want = this.want[s], vel = this.vel[s], f = this.flutter[s];
+      for (let k = 0; k < 16; k++) {
+        const x = now[k] - want[k], tmp = (vel[k] + rate * x) * dt;
+        let next = want[k] + (x + tmp) * ex, v = (vel[k] - rate * tmp) * ex;
+        const step = next - now[k];
+        if (step > most || step < -most) {
+          next = now[k] + (step > 0 ? most : -most);
+          v = step > 0 ? 6 : -6;
+        }
+        now[k] = next;
+        vel[k] = v;
+      }
+      for (let d = 0; d < 5; d++) {
+        const g = this.digits[s * 5 + d], o = d === 0 ? 0 : 4 + 3 * (d - 1);
+        const wave = f * sin(time * 9.5 + d * 1.9 + s * 0.7), wave2 = f * sin(time * 7.3 + d * 2.6 + s * 1.3);
+        const c1 = now[o] + 0.22 * wave, c2 = min(0.88, now[o + 1] + 0.3 * wave2), spread = now[o + 2] + 0.07 * wave2;
+        axisAngle(q, 0, g.curl, c1);
+        axisAngle(q, 4, g.spread, spread);
+        product(q, 8, q, 4, q, 0);
+        if (d === 0) {
+          axisAngle(q, 4, g.oppose, now[3] + 0.05 * wave);
+          product(q, 0, q, 4, q, 8);
+          q.copyWithin(8, 0, 4);
+        }
+        pose.set(q.subarray(8, 12), 1 + 4 * g.j);
+        axisAngle(q, 0, g.curl, c2);
+        pose.set(q.subarray(0, 4), 1 + 4 * (g.j + 1));
+      }
+    }
+  }
+};
+
+// src/game/gestures.js
+var { sin: sin2, cos: cos2, exp: exp2, min: min2, max: max2, atan2, hypot, sqrt, PI } = Math;
+var sat = (x) => max2(0, min2(1, x));
+var ease = (a, b, x) => {
   const t = sat((x - a) / (b - a));
   return t * t * (3 - 2 * t);
 };
-var { sin, cos, min, max, sqrt } = Math;
-var STRIDE = 97;
-var COUNT = 24;
-var PALETTE_OFFSET = 28;
-var TRAVELLER_FLOATS = PALETTE_OFFSET + 16 * COUNT;
+var lerp = (a, b, t) => a + (b - a) * t;
+var WIND3 = 0;
+var FIRE2 = 1;
+var WATER2 = 2;
+var GRAVITY3 = 3;
+var ICE3 = 4;
+var STORM2 = 5;
+var MIST2 = 6;
+var BLOOM2 = 7;
+var TIME2 = 8;
+var SPACE2 = 9;
+var TINT = [[0.41, 0.9, 1], [1, 0.24, 0.035], [0.075, 0.5, 1], [0.55, 0.21, 1], [0.4, 0.8, 1], [0.67, 0.77, 1], [0.7, 0.94, 0.97], [0.27, 1, 0.26], [1, 0.68, 0.18], [0.35, 0.33, 1]];
+var BALL_HANDS = { x: 0.185, y: 1.24, z: 0.3 };
+var BRACE = { p: [-0.3, 0.1, -0.3], along: [-0.25, -0.15, -1], palm: [0, -1, 0] };
+var RECOIL2 = [0.55, 0.3, 0.3, 0.5, 0.2, 0.45, 0, 0, 0, 0.45];
+var SPREAD_OFF = [{ 7: [0.15, 0] }, { 1: [-0.3, 0], 2: [-0.3, 0.07], 9: [0.15, -0.15] }];
+var HAND_MOST = 6;
+var HAND_TURN = 8;
+var HAND_FLICK = 14;
+var HAND_FLICK_MOST = 12;
+var FOLLOW2 = [0.42, 0.5, 0.55, 0.45, 0.42, 0.45, 0.6, 0.5, 0.45, 0.42];
+var Wish = class {
+  constructor() {
+    this.p = new Float64Array(3);
+    this.along = new Float64Array(3);
+    this.palm = new Float64Array(3);
+    this.reset();
+  }
+  reset() {
+    this.at(0.24, 1, 0.05);
+    this.dir(0, -1, 0.1);
+    this.face(-1, 0, 0);
+    this.shape = RELAXED;
+    this.shape2 = RELAXED;
+    this.mix = 0;
+    this.flutter = 0;
+    this.glow = 0;
+    this.w = 0;
+  }
+  at(x, y, z) {
+    this.p[0] = x;
+    this.p[1] = y;
+    this.p[2] = z;
+    return this;
+  }
+  dir(x, y, z) {
+    this.along[0] = x;
+    this.along[1] = y;
+    this.along[2] = z;
+    return this;
+  }
+  face(x, y, z) {
+    this.palm[0] = x;
+    this.palm[1] = y;
+    this.palm[2] = z;
+    return this;
+  }
+  hand(a, b = a, t = 0) {
+    this.shape = a;
+    this.shape2 = b;
+    this.mix = t;
+    return this;
+  }
+  // toward another wish's place by t (a keyframe blend)
+  toward(x, y, z, t) {
+    this.p[0] = lerp(this.p[0], x, t);
+    this.p[1] = lerp(this.p[1], y, t);
+    this.p[2] = lerp(this.p[2], z, t);
+    return this;
+  }
+  dirTo(x, y, z, t) {
+    this.along[0] = lerp(this.along[0], x, t);
+    this.along[1] = lerp(this.along[1], y, t);
+    this.along[2] = lerp(this.along[2], z, t);
+    return this;
+  }
+  faceTo(x, y, z, t) {
+    this.palm[0] = lerp(this.palm[0], x, t);
+    this.palm[1] = lerp(this.palm[1], y, t);
+    this.palm[2] = lerp(this.palm[2], z, t);
+    return this;
+  }
+};
+function spring(x, v, goal, w, dt) {
+  for (let k = 0; k < x.length; k++) {
+    const y = x[k] - goal[k], tmp = (v[k] + w * y) * dt, e = exp2(-w * dt);
+    x[k] = goal[k] + (y + tmp) * e;
+    v[k] = (v[k] - w * tmp) * e;
+  }
+}
+function toModel(v, m, c, s, out) {
+  const x = v[0] * m, y = v[1], z = v[2];
+  out[0] = x * c + z * s;
+  out[1] = y;
+  out[2] = x * s - z * c;
+  return out;
+}
+var X_AXIS = [1, 0, 0];
+var Y_AXIS = [0, 1, 0];
+function orthoTo(a, b) {
+  const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  b[0] -= a[0] * d;
+  b[1] -= a[1] * d;
+  b[2] -= a[2] * d;
+  let l = hypot(b[0], b[1], b[2]);
+  if (l < 1e-6) {
+    b[0] = -a[1];
+    b[1] = a[0];
+    b[2] = 0;
+    l = hypot(b[0], b[1]);
+    if (l < 1e-6) {
+      b[0] = 0;
+      b[1] = -a[2];
+      b[2] = a[1];
+      l = hypot(b[1], b[2]);
+    }
+  }
+  b[0] /= l;
+  b[1] /= l;
+  b[2] /= l;
+  return b;
+}
+function fromFrame(a, b, o) {
+  const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const m00 = a[0], m10 = a[1], m20 = a[2], m01 = b[0], m11 = b[1], m21 = b[2], m02 = c[0], m12 = c[1], m22 = c[2], t = m00 + m11 + m22;
+  if (t > 0) {
+    const k = 0.5 / sqrt(t + 1);
+    o[3] = 0.25 / k;
+    o[0] = (m21 - m12) * k;
+    o[1] = (m02 - m20) * k;
+    o[2] = (m10 - m01) * k;
+  } else if (m00 > m11 && m00 > m22) {
+    const k = 2 * sqrt(1 + m00 - m11 - m22);
+    o[3] = (m21 - m12) / k;
+    o[0] = 0.25 * k;
+    o[1] = (m01 + m10) / k;
+    o[2] = (m02 + m20) / k;
+  } else if (m11 > m22) {
+    const k = 2 * sqrt(1 + m11 - m00 - m22);
+    o[3] = (m02 - m20) / k;
+    o[0] = (m01 + m10) / k;
+    o[1] = 0.25 * k;
+    o[2] = (m12 + m21) / k;
+  } else {
+    const k = 2 * sqrt(1 + m22 - m00 - m11);
+    o[3] = (m10 - m01) / k;
+    o[0] = (m02 + m20) / k;
+    o[1] = (m12 + m21) / k;
+    o[2] = 0.25 * k;
+  }
+  const l = hypot(o[0], o[1], o[2], o[3]);
+  for (let i = 0; i < 4; i++) o[i] /= l;
+  return o;
+}
+function slerpTo(q, t, k) {
+  let d = q[0] * t[0] + q[1] * t[1] + q[2] * t[2] + q[3] * t[3], s = 1;
+  if (d < 0) {
+    d = -d;
+    s = -1;
+  }
+  const a = Math.acos(Math.min(1, d)), sa = sin2(a);
+  const u = sa < 1e-5 ? 1 - k : sin2((1 - k) * a) / sa, v = sa < 1e-5 ? k : sin2(k * a) / sa;
+  for (let i = 0; i < 4; i++) q[i] = u * q[i] + v * s * t[i];
+  const l = hypot(q[0], q[1], q[2], q[3]);
+  for (let i = 0; i < 4; i++) q[i] /= l;
+}
+function turnVec(q, v, o) {
+  const x = v[0], y = v[1], z = v[2], tx = 2 * (q[1] * z - q[2] * y), ty = 2 * (q[2] * x - q[0] * z), tz = 2 * (q[0] * y - q[1] * x);
+  o[0] = x + q[3] * tx + q[1] * tz - q[2] * ty;
+  o[1] = y + q[3] * ty + q[2] * tx - q[0] * tz;
+  o[2] = z + q[3] * tz + q[0] * ty - q[1] * tx;
+  return o;
+}
+function normalize(a) {
+  const l = hypot(a[0], a[1], a[2]) || 1;
+  a[0] /= l;
+  a[1] /= l;
+  a[2] /= l;
+  return a;
+}
+var Cast = class {
+  constructor() {
+    this.wish = [new Wish(), new Wish()];
+    this.arm = [0, 1].map(() => ({
+      p: new Float64Array([0, 1, 0]),
+      v: new Float64Array(3),
+      goal: new Float64Array(3),
+      along: new Float64Array([0, -1, 0]),
+      palm: new Float64Array([1, 0, 0]),
+      w: 0,
+      glow: 0,
+      fresh: true,
+      q: new Float64Array([0, 0, 0, 1]),
+      asked: new Float64Array(3)
+    }));
+    for (const a of this.arm) fromFrame(a.along, a.palm, a.q);
+    this._qt = new Float64Array(4);
+    this.body = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0, hinge: 0 };
+    this.goal = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0, hinge: 0 };
+    this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
+    this.recoil = { x: 0, v: 0 };
+    this._sink = { v: 0 };
+    this.aim = new Float64Array(3);
+    this.brace = 0;
+    this.braceAt = new Float64Array(4);
+    this.freeAt = new Float64Array(4);
+    this.bolt = new Float64Array(3);
+    this.boltOn = false;
+    this._along = new Float64Array(3);
+    this._palm = new Float64Array(3);
+    this._pk = new Wish();
+    this.reset();
+  }
+  reset() {
+    this.kind = -1;
+    this.ability = "";
+    this.form = "";
+    this.hold = 0;
+    this.charge = 0;
+    this.after = -1;
+    this.tap = false;
+    this.sent = -1;
+    this.strike = 9;
+    this.lead = 1;
+    this.weight = 0;
+    this.held = false;
+    this.level = 1;
+    this.dirSeen = false;
+    for (const a of this.arm) {
+      a.w = 0;
+      a.glow = 0;
+      a.fresh = true;
+      a.v.fill(0);
+    }
+    for (const k in this.body) this.body[k] = 0;
+    if (this.stance) {
+      const st = this.stance;
+      st.x = st.z = st.rx = st.rz = st.lean = 0;
+      st.fx[0] = st.fx[1] = st.fz[0] = st.fz[1] = 0;
+      st.latched = false;
+    }
+    if (this.recoil) this.recoil.x = this.recoil.v = 0;
+    if (this._sink) this._sink.v = 0;
+    this.brace = 0;
+    this.bearing = 0;
+  }
+  // world: castKind (held, -1), castTap (tapped this frame), castCharge, castAbility, castForm, castSent,
+  // castLetGo (power let go this frame), castLetGoAbility, castLetGoTap, castStrike (a bolt landed this frame),
+  // castAim [x, y, z] (where it acts), castDir [dx, dz, slid].
+  step(dt, world2, pl, cam, time) {
+    const held = world2.castKind >= 0 && world2.castKind < 10 ? world2.castKind : -1;
+    const letGo = world2.castLetGo >= 0 && world2.castLetGo < 10 ? world2.castLetGo : world2.castTap >= 0 && world2.castTap < 10 ? world2.castTap : -1;
+    const A = world2.castAim;
+    if (A) {
+      const dx = A[0] - pl.x, dy = A[1] - pl.y, dz = A[2] - pl.z, c2 = cos2(pl.yaw), s2 = sin2(pl.yaw);
+      this.aim[0] = c2 * dx + s2 * dz;
+      this.aim[1] = dy;
+      this.aim[2] = -s2 * dx + c2 * dz;
+    } else {
+      this.aim[0] = 0;
+      this.aim[1] = 0;
+      this.aim[2] = -20;
+    }
+    if (held >= 0) {
+      if (held !== this.kind || !this.held || this.after >= 0) {
+        const az3 = atan2(this.aim[0], -this.aim[2]);
+        this.lead = az3 < -0.5 ? 0 : az3 > -0.15 ? 1 : this.kind >= 0 ? this.lead : 1;
+        if (held !== this.kind || this.after >= 0) {
+          this.hold = 0;
+          this.charge = 0;
+          this.sent = -1;
+          this.strike = 9;
+          this.dirSeen = false;
+          this.level = 1;
+        }
+        this.after = -1;
+        this.tap = false;
+      }
+      this.kind = held;
+      this.hold += dt;
+      this.ability = world2.castAbility || "";
+      this.form = world2.castForm || "";
+      this.ball = !!world2.castBall;
+      this.charge += (sat(world2.castCharge || 0) - this.charge) * (1 - exp2(-dt * 9));
+      if (world2.castSent) {
+        if (this.sent < 0) this.sent = 0;
+        else this.sent += dt;
+      } else this.sent = -1;
+      if (world2.castDir && world2.castDir[2] > 0) this.dirSeen = true;
+      this.weight += (1 - this.weight) * (1 - exp2(-dt * 14));
+    } else if (letGo >= 0 && (this.after < 0 || letGo !== this.kind)) {
+      if (letGo !== this.kind) {
+        const az3 = atan2(this.aim[0], -this.aim[2]);
+        this.hold = 0.12;
+        this.charge = 0.45;
+        this.lead = az3 < -0.5 ? 0 : 1;
+        this.ability = world2.castLetGoAbility || "";
+        this.form = "";
+        this.weight = max2(this.weight, 0.5);
+        this.level = 1;
+      }
+      this.kind = letGo;
+      this.after = -1e-6;
+      this.tap = !!world2.castLetGoTap || world2.castTap === letGo;
+      const pull = letGo === GRAVITY3 && this.ability !== "throw" || letGo === SPACE2;
+      this.recoil.v -= RECOIL2[letGo] * (0.4 + this.charge) * (this.ability === "fireball" ? 0 : pull ? -1 : 1);
+      if (world2.castLetGoAbility !== void 0) this.ability = world2.castLetGoAbility || this.ability;
+      this.weight += (1 - this.weight) * (1 - exp2(-dt * 14));
+    } else if (this.kind >= 0) {
+      this.after = this.after < 0 ? 0 : this.after + dt;
+      if (this.after > FOLLOW2[this.kind]) this.weight *= exp2(-dt * 5.5);
+      else this.weight += (1 - this.weight) * (1 - exp2(-dt * 14));
+      if (this.weight < 3e-3) {
+        this.kind = -1;
+        this.weight = 0;
+      }
+    }
+    this.held = held >= 0;
+    if (world2.castStrike && this.kind === STORM2 && this.held && this.strike > 0.3) this.recoil.v -= RECOIL2[STORM2] * 1.2;
+    const B2 = world2.castStrikeAt;
+    if (world2.castStrike && B2) {
+      const dx = B2[0] - pl.x, dz = B2[2] - pl.z, c0 = cos2(pl.yaw), s0 = sin2(pl.yaw);
+      this.bolt[0] = c0 * dx + s0 * dz;
+      this.bolt[1] = B2[1] - pl.y;
+      this.bolt[2] = -s0 * dx + c0 * dz;
+      this.boltOn = true;
+    }
+    this.strike = world2.castStrike ? 0 : this.strike + dt;
+    if (world2.castThrown > 0) this.recoil.v -= kickOf(world2.castThrown);
+    {
+      const R2 = this.recoil, w = RECOIL.w, y = R2.x, tmp = (R2.v + w * y) * dt, ex = exp2(-w * dt);
+      R2.x = (y + tmp) * ex;
+      R2.v = (R2.v - w * tmp) * ex;
+      if (Math.abs(R2.x) > RECOIL.most) {
+        R2.x = Math.sign(R2.x) * RECOIL.most;
+        R2.v = 0;
+      }
+    }
+    if (/^Field: (heavy|crushing)/.test(this.form)) this.level = 2;
+    else if (/^Field: (weightless|light)/.test(this.form)) this.level = 0;
+    const W = this.weight;
+    const g = this.goal;
+    g.twist = g.lean = g.bow = g.look = g.lookUp = g.crouch = g.side = g.hipF = g.hipS = g.wide = g.step = g.sink = g.toe = g.hinge = 0;
+    const lead = this.wish[0], off = this.wish[1];
+    lead.reset();
+    off.reset();
+    const T = this.boltOn && this.strike < 0.55 && this.kind === STORM2 ? this.bolt : this.aim;
+    const az = atan2(T[0], -T[2]), flat = hypot(T[0], T[2]);
+    const D = world2.castDir, slid = D && D[2] > 0 && (this.sent >= 0 || this.ability === "fireball" || /Chain/.test(this.form));
+    let az2 = az;
+    if (slid) {
+      const c0 = cos2(pl.yaw), s0 = sin2(pl.yaw), mx = c0 * D[0] + s0 * D[1], mz = -s0 * D[0] + c0 * D[1];
+      az2 = atan2(mx, -mz);
+    }
+    if (Math.abs(az2) < 2.4) this.bearing += (max2(-0.85, min2(0.85, az2)) * (slid ? 1 : ease(0.5, 3, flat)) - this.bearing) * (1 - exp2(-dt * 6));
+    const bearing = this.bearing;
+    this.e = max2(-1.15, min2(1.25, atan2(T[1] - 1.35, max2(0.5, flat))));
+    if (this.kind >= 0 && W > 0) this.pose(time);
+    g.twist += 0.55 * bearing * W;
+    g.look += 0.35 * bearing * W;
+    g.lookUp += 0.45 * this.e * W;
+    for (const k in g) {
+      if (k !== "twist" && k !== "look" && k !== "lookUp") g[k] *= W;
+    }
+    const e = 1 - exp2(-dt * 8);
+    for (const k in this.body) if (k !== "sink") this.body[k] += (g[k] - this.body[k]) * e;
+    {
+      const S = this._sink, y = this.body.sink - g.sink, w = 7, tmp = (S.v + w * y) * dt, ex = exp2(-w * dt);
+      this.body.sink = g.sink + (y + tmp) * ex;
+      S.v = (S.v - w * tmp) * ex;
+    }
+    {
+      const b = this.body, c2 = cos2(bearing), s2 = sin2(bearing), m = this.lead ? 1 : -1, st = this.stance;
+      if (b.step > 0.01 && !st.latched) {
+        st.latched = true;
+        st.foot = 1 - this.lead;
+        st.dx = s2;
+        st.dz = -c2;
+      } else if (b.step < 3e-3 && g.step < 3e-3) st.latched = false;
+      const sd = b.hipS * m, hx = sd * c2 + b.hipF * s2, hz = sd * s2 - b.hipF * c2;
+      st.x += (hx - st.x) * e;
+      st.z += (hz - st.z) * e;
+      for (let k = 0; k < 2; k++) {
+        const stepping = st.latched && k === st.foot ? b.step : 0;
+        const fx2 = (k ? 1 : -1) * b.wide + stepping * st.dx, fz = stepping * st.dz;
+        st.fx[k] += (fx2 - st.fx[k]) * e;
+        st.fz[k] += (fz - st.fz[k]) * e;
+      }
+      st.rx = this.recoil.x * s2;
+      st.rz = -this.recoil.x * c2;
+      st.lean = -2.2 * this.recoil.x;
+    }
+    const c = cos2(bearing), s = sin2(bearing);
+    const along = this._along, palm2 = this._palm;
+    for (let k = 0; k < 2; k++) {
+      const wish = k === 0 ? lead : off, side2 = k === 0 ? this.lead : 1 - this.lead, arm = this.arm[side2], m = side2 === 1 ? 1 : -1;
+      toModel(wish.p, m, c, s, arm.goal);
+      const brace = side2 === 0 ? this.brace : 0;
+      const reach = min2(1, brace * 2);
+      const free = side2 === 1 ? min2(1, this.brace * 2) * (1 - wish.w * W) : 0;
+      if (free > 0 && this.freeAt[3]) for (let i = 0; i < 3; i++) arm.goal[i] += (this.freeAt[i] - arm.goal[i]) * free;
+      if (brace > 0) {
+        const B3 = this.braceAt[3] ? this.braceAt : BRACE.p;
+        for (let i = 0; i < 3; i++) arm.goal[i] += (B3[i] - arm.goal[i]) * reach;
+        if (!arm.braced) {
+          arm.braced = true;
+          arm.p.set(arm.goal);
+          arm.v.fill(0);
+        }
+      } else arm.braced = false;
+      if (arm.fresh) {
+        arm.p.set(arm.goal);
+        arm.v.fill(0);
+        arm.fresh = false;
+      }
+      {
+        const x0 = arm.p[0], y0 = arm.p[1], z0 = arm.p[2];
+        spring(arm.p, arm.v, arm.goal, this.after >= 0 && wish.w > 0 ? 40 : wish.w > 0 || brace > 0 ? 22 : 12, dt);
+        const d = hypot(arm.p[0] - x0, arm.p[1] - y0, arm.p[2] - z0), most = (this.after >= 0 ? HAND_FLICK_MOST : HAND_MOST) * dt;
+        if (d > most) {
+          const k2 = most / d;
+          arm.p[0] = x0 + (arm.p[0] - x0) * k2;
+          arm.p[1] = y0 + (arm.p[1] - y0) * k2;
+          arm.p[2] = z0 + (arm.p[2] - z0) * k2;
+          for (let i = 0; i < 3; i++) arm.v[i] *= k2;
+        }
+      }
+      normalize(toModel(wish.along, m, c, s, along));
+      normalize(toModel(wish.palm, m, c, s, palm2));
+      if (brace > 0) for (let i = 0; i < 3; i++) {
+        along[i] += (BRACE.along[i] - along[i]) * reach;
+        palm2[i] += (BRACE.palm[i] - palm2[i]) * reach;
+      }
+      arm.asked[0] = palm2[0];
+      arm.asked[1] = palm2[1];
+      arm.asked[2] = palm2[2];
+      const cx = along[1] * palm2[2] - along[2] * palm2[1], cy = along[2] * palm2[0] - along[0] * palm2[2], cz = along[0] * palm2[1] - along[1] * palm2[0];
+      if (hypot(cx, cy, cz) < 0.3) {
+        palm2[0] = arm.palm[0];
+        palm2[1] = arm.palm[1];
+        palm2[2] = arm.palm[2];
+      }
+      orthoTo(along, palm2);
+      fromFrame(along, palm2, this._qt);
+      {
+        const q = arm.q, t = this._qt, d = Math.abs(q[0] * t[0] + q[1] * t[1] + q[2] * t[2] + q[3] * t[3]), gap = 2 * Math.acos(min2(1, d));
+        const flick = this.after >= 0 || this.sent >= 0;
+        slerpTo(q, t, min2(1 - exp2(-dt * (flick ? 30 : 14)), gap > 1e-4 ? (flick ? HAND_FLICK : HAND_TURN) * dt / gap : 1));
+      }
+      turnVec(arm.q, X_AXIS, arm.along);
+      turnVec(arm.q, Y_AXIS, arm.palm);
+      arm.w += (max2(wish.w * W, reach, free) - arm.w) * (1 - exp2(-dt * 16));
+      arm.glow += (wish.glow * W - arm.glow) * (1 - exp2(-dt * 12));
+      arm.shape = wish.shape;
+      arm.shape2 = wish.shape2;
+      arm.mix = wish.mix;
+      arm.flutter = wish.flutter * W;
+      if (brace > wish.w * W) {
+        arm.shape = SPREAD;
+        arm.shape2 = FLAT;
+        arm.mix = 0.4;
+      }
+    }
+    this.tint = this.kind >= 0 ? TINT[this.kind] : TINT[0];
+  }
+  // The sword drawn mid-cast: everything eases out (e^-12 dt) where it is, no new wishes.
+  fade(dt) {
+    const e = exp2(-dt * 6);
+    this.weight *= e;
+    this.brace = 0;
+    for (const a of this.arm) {
+      a.w *= e;
+      a.glow *= e;
+      a.flutter *= e;
+    }
+    for (const k in this.body) this.body[k] *= e;
+  }
+  // A point on the line from the lead shoulder to the aim, `reach` m out (aim frame).
+  // (H8) A release that sends the power at the aim, by t: the wrist out on the line from the shoulder to the aim,
+  // `reach` m (the forearm along that line), the palm pushed at it with the fingers up (pushOut), or the fingers and
+  // the forearm pointed along it with the palm down (pointOut); `up` raises the line (a throw's arc).
+  pushOut(w, t, reach = 0.52, up = 0) {
+    const e = this.e + up, s = sin2(e), c = cos2(e);
+    return w.toward(0.17, 1.45 + s * reach, c * reach, t).dirTo(0, c, -s, t).faceTo(0, s, c, t);
+  }
+  pointOut(w, t, reach = 0.52, up = 0) {
+    const e = this.e + up, s = sin2(e), c = cos2(e);
+    return w.toward(0.17, 1.45 + s * reach, c * reach, t).dirTo(0, s, c, t).faceTo(0, -c, s, t);
+  }
+  point(w, reach, up = 0) {
+    const e = this.e + up;
+    return w.at(0.17, 1.45 + sin2(e) * reach, cos2(e) * reach).dir(0, sin2(e), cos2(e));
+  }
+  pose(t) {
+    this.poseOf(t);
+    const ab = this.ability, two = this.kind === WIND3 && ab !== "tornado" || this.kind === STORM2 && ab === "orb" || this.kind === GRAVITY3 && ab === "hole" || this.kind === SPACE2;
+    if (!two) this.wish[1].glow = min2(this.wish[1].glow, 0.3);
+    const o = SPREAD_OFF[this.after < 0 ? 0 : 1][this.kind];
+    if (o) {
+      this.goal.twist += o[0];
+      this.goal.side += o[1];
+    }
+  }
+  poseOf(t) {
+    const L3 = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, r = this.after;
+    const held = r < 0, ab = this.ability, e = this.e, se = sin2(e), ce = cos2(e);
+    L3.w = O.w = 1;
+    L3.glow = 1;
+    O.glow = 0.55;
+    const k = (a, b) => held ? 0 : ease(a * 0.15, b * 0.15, r);
+    switch (this.kind) {
+      case WIND3: {
+        if (ab === "tornado") {
+          const a2 = t * 7.5;
+          L3.at(0.1 + 0.07 * cos2(a2), 1.96, 0.06 + 0.07 * sin2(a2)).dir(0, 1, 0.15).face(0, -0.3, 1).hand(SPREAD, CLAW, 0.45);
+          this.point(O, 0.44, -0.05).face(0, -ce, se).hand(POINT);
+          if (this.sent >= 0) O.toward(0.17, 1.45 + se * 0.46, ce * 0.46, 1);
+          g.lean = -0.05;
+          L3.glow = 1;
+          O.glow = 0.5;
+          g.wide = 0.06;
+          g.hipS = -0.03;
+          break;
+        }
+        const a = t * (2.6 + 3.4 * ch), rad = 0.05 + 0.06 * ch, open = ease(0.04, 0.3, h);
+        L3.at(0.16 + 0.2 * open + rad * cos2(a), 1.42 + rad * 0.6 * sin2(a), 0.34 - 0.06 * open + rad * sin2(a)).dir(0.6, 0, 1).face(-0.8, 0, 0.5).hand(FLAT, SPREAD, 0.6);
+        O.at(0.16 + 0.2 * open + rad * cos2(a + PI), 1.42 - rad * 0.6 * sin2(a), 0.34 - 0.06 * open - rad * sin2(a + PI)).dir(1, 0.3, 0.4).face(0, 0.05, 1).hand(FLAT, SPREAD, 0.6);
+        O.glow = 0.9;
+        if (!held) {
+          const p = k(0, 0.5);
+          L3.toward(0.72, 1.46, -0.04, p).dir(lerp(-0.6, 1, p), -0.06, lerp(0.8, 0.1, p)).face(lerp(-1, 1, p), 0, lerp(0.3, 0.1, p)).hand(FLAT, SPREAD, 0.3);
+          O.toward(-0.24, 1.44, 0.4, p).dir(lerp(1, -0.6, p), 0.1, 0.8).face(lerp(1, -1, p), 0, 0.3).hand(FLAT, SPREAD, 0.3);
+          g.twist = lerp(-0.4, 0.4, p);
+          g.lean = 0.05 * p;
+          g.hipF = 0.05 * p;
+          g.lookUp = 0.1 * p;
+          g.side = -0.12 * p;
+          g.step = 0.14 * p;
+        }
+        g.wide += 0.05;
+        if (held) g.hipF = -0.03;
+        break;
+      }
+      case FIRE2: {
+        if (ab === "out") {
+          const press = 0.03 * sin2(t * 3.1);
+          for (const w of [L3, O]) w.at(0.31, 1.04 - press - 0.05 * k(0, 0.12), 0.3).dir(0.25, 0, 1).face(0, -1, 0.1).hand(FLAT, SPREAD, 0.5);
+          g.crouch = 0.35 + 0.1 * k(0, 0.12);
+          g.lean = 0.14;
+          O.glow = 1;
+          g.wide = 0.07;
+          g.hipF = 0.03;
+          break;
+        }
+        if (ab === "fireball") {
+          L3.at(0.28, 1.4 + 0.05 * ch, 0.22 - 0.22 * ch).dir(0.3, 0.45, -0.55).face(0, 0.7, 0.7).hand(CUP, CLAW, 0.5);
+          O.at(0.14, 1.32, 0.34).dir(0, 0.45, 1).face(0, 0.2, -0.1).hand(FLAT);
+          g.twist = -0.38 * ch;
+          g.hipF = -0.05 * ch;
+          g.hipS = 0.03 * ch;
+          if (!held) {
+            const a = k(0, 0.07), b = k(0.06, 0.17), c = k(0.16, 0.42);
+            L3.toward(0.32, 1.47, -0.1, a).toward(0.15, 1.4 + se * 0.3, 0.46 * ce, b).toward(-0.06, 1.06, 0.34, c);
+            if (b > 0.5) {
+              this.pointOut(L3, b, 0.5, 0.25);
+              L3.hand(SPREAD);
+            } else L3.hand(CUP);
+            O.toward(0.2, 1.15, 0.05, b);
+            g.twist = lerp(-0.42, 0.45, b) * (1 - 0.5 * c);
+            g.lean = 0.14 * b;
+            g.step = 0.22 * ease(0, 0.12, r);
+            g.hipF = lerp(-0.05, 0.1, b);
+            g.hipS = lerp(0.03, -0.02, b);
+          }
+          break;
+        }
+        const quiver = 0.012 * ch * sin2(t * 19);
+        L3.at(0.42, 1.86 + quiver, -0.12).dir(0.3, 0.9, 0.4).face(0, -0.2, 1).hand(CLAW, SPREAD, 0.4);
+        O.at(0.2, 1.36, 0.4).dir(0, 0.2, 1).face(-1, -0.3, 0).hand(FLAT);
+        g.lean = -0.04;
+        g.hipF = -0.03;
+        g.wide = 0.04;
+        g.twist = -0.25 * ease(0, 0.3, h);
+        if (!held) {
+          const p = k(0, 0.08);
+          this.pointOut(L3, p, 0.55).hand(SPREAD);
+          O.toward(0.34, 1.02, -0.26, p).dir(0, -1, -0.4).face(-1, 0, 0).hand(FIST);
+          g.twist = 0.55 * p;
+          g.lean = 0.14 * p;
+          g.hipF = 0.09 * p;
+          g.step = 0.18 * p;
+          g.side = 0.12 * p;
+        }
+        break;
+      }
+      case WATER2: {
+        const u = 0.5 - 0.5 * cos2(t * 2.3), lift = (0.5 + 0.5 * ch) * u;
+        L3.at(0.42 + 0.04 * u, 0.84 + 0.22 * lift, 0.24 + 0.06 * u);
+        O.at(-0.06 + 0.04 * u, 0.84 + 0.22 * lift, 0.36 + 0.06 * u);
+        for (const w of [L3, O]) w.dir(0.6, 0.2, 1).face(0.05, 1, 0).hand(CUP);
+        g.side = 0.2;
+        g.lean = 0.16;
+        g.sink = 0.06;
+        O.glow = 0.9;
+        if (/Surge/.test(this.form)) {
+          const s = 0.5 - 0.5 * cos2(t * 3.4);
+          for (const w of [L3, O]) w.at(0.22, 1.05 + 0.2 * s, 0.18 + 0.32 * s).dir(0, lerp(-0.6, 0.1, s), 1).face(-0.8 * sin2(PI * s), cos2(PI * s), 0.2).hand(RELAXED, FLAT, s);
+        }
+        if (!held) {
+          const s = k(0, 0.3), d = k(0.12, 0.5);
+          L3.toward(0.52, 1.22, 0.4, s);
+          O.toward(0.12, 1.2, 0.5, s);
+          for (const w of [L3, O]) w.dir(lerp(0.6, 0.2, s), lerp(0.2, 1, d), lerp(1, 0.2, s)).face(lerp(0.05, 0.35, s), lerp(1, 0, s), lerp(0, 1, s)).hand(RELAXED, FLAT, d);
+          g.lean = 0.16 + 0.1 * s;
+          g.crouch = 0.14 * s;
+          g.hipF = 0.1 * s;
+          g.hipS = 0.06 * s;
+          g.side = 0.2 - 0.3 * s;
+          g.step = 0.22 * s;
+          g.sink = 0.06 * (1 - s);
+        }
+        g.wide += 0.05;
+        if (held) g.hipF = -0.02 + 0.03 * u;
+        break;
+      }
+      case GRAVITY3: {
+        if (ab === "hole") {
+          const half = 0.15 - 0.05 * ch + 0.01 * sin2(t * 5);
+          for (const w of [L3, O]) w.at(half, 1.32 + 0.14 * se, 0.34 + 0.04 * ce).dir(-0.2, 0.35, 1).face(-1, 0.15, 0).hand(CUP, CLAW, 0.3 + 0.4 * ch);
+          O.glow = 1;
+          g.crouch = 0.08;
+          g.wide = 0.06;
+          if (!held) {
+            const p = k(0, 0.1);
+            for (const w of [L3, O]) w.toward(0.05, 1.32 + 0.14 * se, 0.4 + 0.04 * ce, p).face(-1, 0, 0);
+          }
+          break;
+        }
+        if (ab === "fields") {
+          const heavy = this.level === 2, both = /crushing|weightless/.test(this.form);
+          if (heavy) {
+            const p = 0.5 - 0.5 * cos2(t * 2.6);
+            L3.at(0.22, 1.16 - 0.1 * p, 0.36).dir(0, 0, 1).face(0, -1, 0.1).hand(FLAT, SPREAD, 0.3);
+            if (both) O.at(0.22, 1.16 - 0.1 * p, 0.32).dir(0, 0, 1).face(0, -1, 0.1).hand(FLAT, SPREAD, 0.3);
+            g.crouch = both ? 0.35 : 0.15;
+            g.wide = 0.08;
+          } else {
+            const p = ease(0, 1.2, h) * (0.8 + 0.2 * sin2(t * 2));
+            L3.at(0.24, 1 + 0.45 * p, 0.3).dir(0, 0.3, 1).face(0, 1, 0).hand(RELAXED, SPREAD, 0.5);
+            if (both) O.at(0.24, 1 + 0.45 * p, 0.28).dir(0, 0.3, 1).face(0, 1, 0).hand(RELAXED, SPREAD, 0.5);
+            g.lookUp = 0.2;
+          }
+          if (!both) O.at(0.24, 1, 0.08).hand(RELAXED);
+          if (!held) {
+            const p = k(0, 0.1);
+            L3.toward(0.22, heavy ? 0.92 : 1.62, 0.36, p).face(0, heavy ? -1 : 1, 0);
+            if (both) O.toward(0.22, heavy ? 0.92 : 1.62, 0.32, p).face(0, heavy ? -1 : 1, 0);
+          }
+          break;
+        }
+        if (ab === "throw" && this.sent >= 0) {
+          const s = this.sent, a = ease(0, 0.14, s), b = ease(0.14, 0.45, s);
+          for (const w of [L3, O]) w.at(0.1, 1.3, 0.14).toward(0.15, 1.34 + se * 0.32, 0.48 * ce, a).dir(0, ce, -se).face(0, se, ce).hand(FLAT);
+          O.toward(0.24, 1.05, 0.1, b).dirTo(0, -1, 0.2, b).faceTo(-1, 0, 0, b).hand(RELAXED);
+          g.lean = 0.16 * a * (1 - 0.5 * b);
+          g.crouch = 0.12 * (1 - a);
+          g.step = 0.18 * a;
+          g.hipF = 0.1 * a * (1 - 0.4 * b);
+          break;
+        }
+        if (this.ball && held) {
+          const b = BALL_HANDS, sway = 0.015 * sin2(t * 1.7);
+          for (const w of [L3, O]) w.at(b.x, b.y + sway, b.z).dir(0.15, 0.25, 1).face(-1, 0.15, 0).hand(CUP);
+          g.lean = 0.05;
+          g.lookUp = 0.1;
+          O.glow = 0.6;
+          break;
+        }
+        const shake = 0.01 * ch * sin2(t * 23);
+        for (const w of [L3, O]) w.at(0.46, 0.92 - 0.06 * ch + shake, 0.18).dir(1, -0.3, 0.3).face(0, -1, 0.1).hand(CLAW, FIST, 0.3 + 0.7 * ch);
+        g.lean = 0.06 + 0.06 * ch;
+        g.wide = 0.05;
+        g.sink = 0.12 + 0.1 * ch;
+        g.hinge = 0.3 * ch;
+        if (!held) {
+          const s = k(0, 0.12);
+          for (const w of [L3, O]) w.toward(0.3, 0.8, 0.38, s).dir(0.6, 0, 1).face(0, -1, 0).hand(FLAT, SPREAD, 0.5);
+          g.wide = 0.05 + 0.01 * s;
+          g.lean = 0.12 + 0.1 * s;
+          g.sink = 0.24 + 0.1 * s;
+          g.hinge = 0.3 + 0.6 * s;
+        }
+        break;
+      }
+      case ICE3: {
+        const a = sin2(t * 2.4);
+        L3.at(0.08 + 0.24 * a, 0.93, 0.38).dir(0.5 * cos2(t * 2.4), -0.05, 1).face(0, -1, 0.05).hand(SPREAD, BLADE, 0.3);
+        O.at(0.3, 1.02, -0.12).dir(0, -1, -0.2).face(-1, 0, 0).hand(RELAXED);
+        g.crouch = 0.3;
+        g.lean = 0.1;
+        g.wide = 0.09;
+        g.hipF = 0.03;
+        L3.glow = 1;
+        if (!held) {
+          const a1 = k(0, 0.8), a2 = k(0.8, 1.4);
+          L3.toward(0.2, 1.78, 0.14, a1).dir(-0.2, 1, -0.1).face(-1, 0, 0).hand(BLADE);
+          this.pointOut(L3, a2, 0.5).faceTo(-1, 0, 0, a2);
+          O.toward(0.44, 1.02, 0.02, a1).toward(0.36, 1.4, -0.24, a2).dir(0.5, 0.6, -0.6).face(-1, 0, -0.5).hand(BLADE);
+          g.crouch = 0.3 - 0.3 * a1 + 0.4 * a2;
+          g.lean = 0.1 - 0.08 * a1 + 0.2 * a2;
+          g.hipF = 0.03 + 0.07 * a2;
+          g.twist = -0.3 * a2;
+        }
+        break;
+      }
+      case STORM2: {
+        if (ab === "orb") {
+          L3.at(0.2, 1.24, 0.34).dir(0, 0.25, 1).face(0, 1, 0).hand(SPREAD, CUP, 0.3);
+          O.at(0.1, 1.14, 0.3).dir(0, 0.1, 1).face(-0.6, 0.7, 0).hand(RELAXED);
+          if (!held) {
+            const p = k(0, 0.14);
+            for (const w of [L3, O]) w.toward(0.12, 1.32 + 0.3 * se, 0.52 * ce, p).dir(0, ce, -se).face(0, se, ce).hand(CUP, FLAT, p);
+            this.pointOut(L3, p, 0.52);
+            g.hipF = 0.06 * p;
+          }
+          O.glow = 1;
+          g.wide = 0.05;
+          break;
+        }
+        L3.at(0.12, 1.9, 0.05).dir(0, 1, 0).face(-1, 0, 0.1).hand(POINT);
+        this.point(O, 0.45).face(0, -ce, se).hand(POINT);
+        O.glow = 0.5;
+        if (!held) {
+          const p = k(0, 0.08);
+          L3.toward(0.16, 1.93, 0.02, p);
+          O.toward(0.42, 0.98, 0.02, p).dir(0.6, -1, 0).face(-1, -0.2, 0.3).hand(SPREAD);
+          g.lookUp = 0.35 * p;
+          g.lean = -0.05 * p;
+          g.side = -0.16 * p;
+          g.toe = 0.05 * p;
+          break;
+        }
+        const s = ease(0, 0.06, this.strike) * (1 - ease(0.32, 0.55, this.strike)) * (this.strike < 0.55 ? 1 : 0);
+        if (s > 0) {
+          const pk = this._pk;
+          this.point(pk, 0.47);
+          L3.toward(pk.p[0], pk.p[1], pk.p[2], s).dir(lerp(0, pk.along[0], s), lerp(1, pk.along[1], s), lerp(0, pk.along[2], s)).face(lerp(-1, 0, s), -ce * s, lerp(0.1, se, s));
+          g.lean = 0.08 * s;
+        }
+        break;
+      }
+      case MIST2: {
+        const u = 0.5 - 0.5 * cos2(t * 1.9);
+        for (const w of [L3, O]) w.at(0.4 + 0.04 * u, 0.9 + 0.1 * u, 0.14).dir(1, -0.4, 0.25).face(0, -1, 0.25).hand(SPREAD);
+        g.sink = 0.06;
+        L3.flutter = O.flutter = 0.8;
+        O.glow = 1;
+        g.hipS = 0.03 * sin2(t * 0.95);
+        g.wide = 0.04;
+        if (!held) {
+          const p = k(0, 0.4);
+          for (const w of [L3, O]) w.toward(0.58, 1.24, 0.26, p).dir(lerp(1, 0, p), lerp(-0.4, -0.2, p), lerp(0.25, 1, p)).face(lerp(0, 0.2, p), lerp(-1, 0, p), lerp(0.25, 1, p));
+          g.sink = 0.06 * (1 - p);
+          g.step = 0.18 * p;
+          g.hipF = 0.06 * p;
+          g.lean = 0.18 * p;
+          g.bow = 0.2 * p;
+        }
+        break;
+      }
+      case BLOOM2: {
+        if (ab === "revive") {
+          for (const w of [L3, O]) w.at(0.2, 0.93, 0.38).dir(0.1, -0.1, 1).face(0, -1, 0.1).hand(SPREAD);
+          g.lean = 0.3;
+          g.bow = 0.45;
+          g.crouch = 0.25;
+          O.glow = 1;
+          g.wide = 0.07;
+          g.hipF = -0.06;
+          if (!held) {
+            const q = k(0, 0.1);
+            for (const w of [L3, O]) w.toward(0.22, 0.7, 0.4, q).dirTo(0, -1, 0.3, q).faceTo(0, -0.3, -1, q);
+          }
+          break;
+        }
+        if (ab === "giant") {
+          const p2 = ease(0, 1, h * 0.8 + ch * 0.5);
+          for (const w of [L3, O]) w.at(0.26, 1.25 + 0.7 * p2, 0.14).dir(0, 1, 0.2).face(0, -0.2, 1).hand(RELAXED, SPREAD, p2);
+          g.lookUp = 0.25 * p2;
+          g.lean = -0.06 * p2;
+          O.glow = 1;
+          if (!held) {
+            const q = k(0, 0.1);
+            for (const w of [L3, O]) w.toward(0.2, 1.95, 0.06, q).dirTo(0, 1, 0, q);
+          }
+          break;
+        }
+        if (ab === "grow" && this.sent >= 0) {
+          const s = ease(0, 0.3, this.sent);
+          L3.at(0.36, 0.92, -0.04).toward(0.12, 0.88, 0.48, s).dir(lerp(0.6, 0, s), lerp(-0.2, 0, s), 1).face(0, -1, 0.1).hand(FLAT, SPREAD, 0.4);
+          O.at(0.26, 1.05, 0.05).hand(RELAXED);
+          g.lean = 0.18 * s;
+          g.crouch = 0.12;
+          g.step = 0.16 * s;
+          g.hipF = 0.05 * s;
+          break;
+        }
+        const p = ease(0.1, 0.95, ch);
+        for (const w of [L3, O]) w.at(0.46 + 0.04 * p, 0.8 + 0.4 * p, 0.1).dir(0.6, 0.2, 0.5).face(-0.7 * sin2(PI * p), lerp(-0.3, 1, p), 0.3).hand(RELAXED, SPREAD, 0.3 + 0.7 * p);
+        g.lean = -0.12 * p;
+        g.lookUp = 0.3 * p;
+        O.glow = 1;
+        g.toe = 0.07 * p;
+        g.lookUp = 0.12 * p;
+        if (!held) {
+          const q = k(0, 0.28);
+          for (const w of [L3, O]) w.toward(0.12, 1.8, 0.06, q).dir(0, 1, 0.1).face(0, 0.3, 1).hand(SPREAD);
+          g.lean = -0.06 * q;
+          g.lookUp = 0.4 * q;
+          g.crouch = 0;
+          g.toe = 0.09;
+        }
+        break;
+      }
+      case TIME2: {
+        if (this.tap && !held) {
+          const p = k(0, 0.1);
+          L3.at(0.18, 1.3, 0.25).toward(0.15, 1.42 + 0.2 * se, 0.42, p).dir(0, 1, 0.1).face(0, 0, 1).hand(FLAT);
+          O.at(0.08, 1.3, 0.26).dir(-1, 0.2, 0).face(0, 0, -1).hand(FLAT);
+          break;
+        }
+        const speed = /Rewind/.test(this.form) ? -2.6 : /Slow/.test(this.form) ? 0.9 : /Fast/.test(this.form) ? 5.2 : 2.2;
+        const a = t * speed, R2 = 0.2 + 0.03 * ch;
+        L3.at(0.56, 1.64 + cos2(a) * R2, 0.06 + sin2(a) * R2).dir(1, cos2(a) * 0.4, sin2(a) * 0.4).face(0, -0.2, 1).hand(POINT);
+        O.at(0.08, 1.3, 0.26).dir(-1, 0.2, 0).face(0, 0, -1).hand(FLAT);
+        O.glow = 0.3;
+        g.hipS = 0.015 * sin2(a);
+        g.twist = -0.25 - 0.25 * sin2(t * 0.8 * Math.sign(speed));
+        g.lean = 0.05;
+        if (!held) {
+          const p = k(0, 0.3);
+          this.pushOut(L3, p, 0.56, 0.35).hand(FLAT);
+          O.toward(0.17, 1.58 + 0.2 * se, 0.5, p).dirTo(0, 1, 0.1, p).faceTo(0, 0, 1, p).hand(FLAT);
+          g.twist = lerp(g.twist, 0, p);
+          g.lean = -0.06 * p;
+          g.hipF = -0.03 * p;
+          O.glow = 0.3 + 0.6 * p;
+        }
+        break;
+      }
+      case SPACE2: {
+        const open = ease(0, 0.7, h * 0.6 + ch * 0.6);
+        for (const w of [L3, O]) w.at(0.05 + 0.24 * open, 1.88, 0.24 - 0.08 * open).dir(0.1, 1, 0.3).face(lerp(-0.2, 1, open), 0, lerp(1, 0.2, open)).hand(HOOK, SPREAD, 0.4);
+        g.lookUp = 0.2;
+        g.lean = -0.04;
+        O.glow = 1;
+        g.wide = 0.06;
+        if (!held) {
+          const p = k(0, 0.12);
+          for (const w of [L3, O]) w.toward(0.56, 1.82, 0.06, p).face(1, 0, 0).dir(0.2, 1, 0.1).hand(HOOK, SPREAD, p);
+          g.lean = -0.14 * p;
+          g.lookUp = 0.25 * p;
+          g.hipF = -0.03 * p;
+        }
+        break;
+      }
+    }
+  }
+};
+
+// src/game/traveller.js
+var sat2 = (x) => Math.max(0, Math.min(1, x));
+var smooth2 = (a, b, x) => {
+  const t = sat2((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+var { sin: sin3, cos: cos3, min: min3, max: max3, sqrt: sqrt2, hypot: hypot2, abs } = Math;
+var GRIP_ALONG = 0;
+var FORWARD = [0, 0, -1];
+var BACKWARD = [0, 0, 1];
+var MAX_JOINTS = 44;
+var WRIST_MOST = 1.3;
+var ARM_SLEW = { hold: 22, release: 30 };
+var BRACE_REACH = { out: 0.06, ahead: 0.1, y: 0.1 };
+var BRACE_BODY = { drop: 0.55, back: 0.1, hinge: 0.9, bend: 0.25, gaze: 0.85 };
+var KNEEL = { back: 0.4, heel: 0.9, knee: -0.25 };
+var BALANCE = { out: 0.34, down: 0.22, back: 0.18 };
+var PALETTE_OFFSET = 44;
+var TRAVELLER_FLOATS = PALETTE_OFFSET + 16 * MAX_JOINTS;
+var query = typeof location === "undefined" ? null : new URLSearchParams(location.search);
+var NEW_GESTURES = !query || query.get("gest") !== "0";
+var HAND_REST = [
+  { along: [-0.3397, -0.8874, -0.3116], palm: [0.96095, -0.18233, 0.20817], centre: [-0.45063, 0.96723, -0.10018], axis: [0.04742, 0.08394, -0.99534] },
+  { along: [0.284, -0.848, -0.4474], palm: [-0.9061, -0.24168, 0.34724], centre: [0.44486, 0.96631, -0.13279], axis: [-0.15686, -0.20541, -0.96602] }
+];
 var GESTURES = [
   [1.12, 0.1, 0.42, 1.18, 0.08, 0.37, 0.06, 0.41, 0.9, 1],
   // Wind
@@ -30992,7 +32213,7 @@ var GESTURES = [
   // Space
 ];
 function quaternion(p, i, x = 0, y = 0, z = 0) {
-  const cx = cos(x * 0.5), sx = sin(x * 0.5), cy = cos(y * 0.5), sy = sin(y * 0.5), cz = cos(z * 0.5), sz = sin(z * 0.5);
+  const cx = cos3(x * 0.5), sx = sin3(x * 0.5), cy = cos3(y * 0.5), sy = sin3(y * 0.5), cz = cos3(z * 0.5), sz = sin3(z * 0.5);
   const k = 1 + 4 * i;
   p[k] = cy * sx * cz + sy * cx * sz;
   p[k + 1] = sy * cx * cz - cy * sx * sz;
@@ -31003,42 +32224,158 @@ function blend(a, i, b, j, t) {
   const d = a[i] * b[j] + a[i + 1] * b[j + 1] + a[i + 2] * b[j + 2] + a[i + 3] * b[j + 3];
   const u = 1 - t, v = d < 0 ? -t : t;
   const x = u * a[i] + v * b[j], y = u * a[i + 1] + v * b[j + 1], z = u * a[i + 2] + v * b[j + 2], w = u * a[i + 3] + v * b[j + 3];
-  const inv = 1 / sqrt(x * x + y * y + z * z + w * w);
+  const inv = 1 / sqrt2(x * x + y * y + z * z + w * w);
   a[i] = x * inv;
   a[i + 1] = y * inv;
   a[i + 2] = z * inv;
   a[i + 3] = w * inv;
 }
 function sample(c, phase, out) {
-  const q = sat(phase) * (c.frames - 1), lo = Math.floor(q), a = lo * STRIDE, b = min(lo + 1, c.frames - 1) * STRIDE, t = q - lo;
+  const S = c.stride, q = sat2(phase) * (c.frames - 1), lo = Math.floor(q), a = lo * S, b = min3(lo + 1, c.frames - 1) * S, t = q - lo;
   const src = c.data;
   out[0] = src[a] * (1 - t) + src[b] * t;
-  for (let i = 1; i < STRIDE; i += 4) {
+  for (let i = 1; i < S; i += 4) {
     out[i] = src[a + i];
     out[i + 1] = src[a + i + 1];
     out[i + 2] = src[a + i + 2];
     out[i + 3] = src[a + i + 3];
     blend(out, i, src, b + i, t);
   }
+  for (let i = S; i < out.length; i += 4) {
+    out[i] = out[i + 1] = out[i + 2] = 0;
+    out[i + 3] = 1;
+  }
 }
 function blendAll(p, target, t) {
   p[0] += (target[0] - p[0]) * t;
-  for (let i = 1; i < STRIDE; i += 4) blend(p, i, target, i, t);
+  for (let i = 1; i < p.length; i += 4) blend(p, i, target, i, t);
+}
+function blendLegs(p, target, t) {
+  p[0] += (target[0] - p[0]) * t;
+  for (let b = 0; b <= 8; b++) blend(p, 1 + 4 * b, target, 1 + 4 * b, t);
 }
 function overlay(p, t, i, amount) {
   const k = 1 + 4 * i;
-  blend(p, k, t, k, sat(amount));
+  blend(p, k, t, k, sat2(amount));
 }
 function resetPose(out) {
   out.fill(0);
-  for (let i = 4; i < STRIDE; i += 4) out[i] = 1;
+  for (let i = 4; i < out.length; i += 4) out[i] = 1;
+}
+function qmul(a, b, o) {
+  const x = a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1], y = a[3] * b[1] + a[1] * b[3] + a[2] * b[0] - a[0] * b[2];
+  const z = a[3] * b[2] + a[2] * b[3] + a[0] * b[1] - a[1] * b[0], w = a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2];
+  o[0] = x;
+  o[1] = y;
+  o[2] = z;
+  o[3] = w;
+  return o;
+}
+var qconj = (a, o) => {
+  o[0] = -a[0];
+  o[1] = -a[1];
+  o[2] = -a[2];
+  o[3] = a[3];
+  return o;
+};
+function rotate(q, v, o) {
+  const x = v[0], y = v[1], z = v[2], tx = 2 * (q[1] * z - q[2] * y), ty = 2 * (q[2] * x - q[0] * z), tz = 2 * (q[0] * y - q[1] * x);
+  o[0] = x + q[3] * tx + q[1] * tz - q[2] * ty;
+  o[1] = y + q[3] * ty + q[2] * tx - q[0] * tz;
+  o[2] = z + q[3] * tz + q[0] * ty - q[1] * tx;
+  return o;
+}
+var dot3 = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+function cross3(a, b, o) {
+  const x = a[1] * b[2] - a[2] * b[1], y = a[2] * b[0] - a[0] * b[2], z = a[0] * b[1] - a[1] * b[0];
+  o[0] = x;
+  o[1] = y;
+  o[2] = z;
+  return o;
+}
+function unit3(a) {
+  const l = hypot2(a[0], a[1], a[2]) || 1;
+  a[0] /= l;
+  a[1] /= l;
+  a[2] /= l;
+  return a;
+}
+var A3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+var C3 = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+var M9 = new Float64Array(9);
+function frames(a, b, c, d, o) {
+  const A = A3, C2 = C3, m = M9;
+  for (let k = 0; k < 3; k++) {
+    A[0][k] = a[k];
+    A[1][k] = b[k];
+    C2[0][k] = c[k];
+    C2[1][k] = d[k];
+  }
+  cross3(a, b, A[2]);
+  cross3(c, d, C2[2]);
+  for (let r = 0; r < 3; r++) for (let k = 0; k < 3; k++) m[3 * r + k] = C2[0][r] * A[0][k] + C2[1][r] * A[1][k] + C2[2][r] * A[2][k];
+  const t = m[0] + m[4] + m[8];
+  if (t > 0) {
+    const s = 0.5 / sqrt2(t + 1);
+    o[3] = 0.25 / s;
+    o[0] = (m[7] - m[5]) * s;
+    o[1] = (m[2] - m[6]) * s;
+    o[2] = (m[3] - m[1]) * s;
+  } else if (m[0] > m[4] && m[0] > m[8]) {
+    const s = 2 * sqrt2(1 + m[0] - m[4] - m[8]);
+    o[3] = (m[7] - m[5]) / s;
+    o[0] = 0.25 * s;
+    o[1] = (m[1] + m[3]) / s;
+    o[2] = (m[2] + m[6]) / s;
+  } else if (m[4] > m[8]) {
+    const s = 2 * sqrt2(1 + m[4] - m[0] - m[8]);
+    o[3] = (m[2] - m[6]) / s;
+    o[0] = (m[1] + m[3]) / s;
+    o[1] = 0.25 * s;
+    o[2] = (m[5] + m[7]) / s;
+  } else {
+    const s = 2 * sqrt2(1 + m[8] - m[0] - m[4]);
+    o[3] = (m[3] - m[1]) / s;
+    o[0] = (m[2] + m[6]) / s;
+    o[1] = (m[5] + m[7]) / s;
+    o[2] = 0.25 * s;
+  }
+  const l = hypot2(o[0], o[1], o[2], o[3]);
+  for (let k = 0; k < 4; k++) o[k] /= l;
+  return o;
+}
+function ortho(a, b) {
+  const d = dot3(a, b);
+  b[0] -= a[0] * d;
+  b[1] -= a[1] * d;
+  b[2] -= a[2] * d;
+  return unit3(b);
+}
+function arc(a, b, o) {
+  const d = dot3(a, b);
+  cross3(a, b, o);
+  o[3] = 1 + d;
+  if (o[3] < 1e-6) {
+    o[0] = -a[1];
+    o[1] = a[0];
+    o[2] = 0;
+    o[3] = 0;
+    if (hypot2(o[0], o[1]) < 1e-6) {
+      o[0] = 0;
+      o[1] = -a[2];
+      o[2] = a[1];
+    }
+  }
+  const l = hypot2(o[0], o[1], o[2], o[3]);
+  for (let k = 0; k < 4; k++) o[k] /= l;
+  return o;
 }
 function soar(p, player2, fu, clock2, liftOff) {
   resetPose(p);
   const speed = player2.airSpeed || player2.speed || 0;
   const glide = smooth2(1.2, 19, speed), fast = fu[17], bank = fu[18];
-  const bob = sin(clock2 * 2.35), sweep = sin(clock2 * 2.35 - 0.82);
-  const climb = Math.atan2(player2.vy || 0, max(8, player2.speed || 0));
+  const bob = sin3(clock2 * 2.35), sweep = sin3(clock2 * 2.35 - 0.82);
+  const climb = Math.atan2(player2.vy || 0, max3(8, player2.speed || 0));
   const pitch = -0.065 - glide * (0.93 + 0.28 * fast) + climb * 0.58;
   p[0] = 1.105 + 0.054 * bob * (1 - glide) + 0.065 * liftOff;
   quaternion(p, 0, pitch, bank * 0.1, -bank * 0.95);
@@ -31061,17 +32398,74 @@ function soar(p, player2, fu, clock2, liftOff) {
   quaternion(p, 23, -0.08, 0.15, 0.09);
 }
 var TravellerMotion = class {
-  constructor(meta, bytes, offset) {
+  constructor(meta, bytes, offset, options = {}) {
     this.parent = meta.parents;
+    this.count = meta.parents.length;
     this.bind = new Float32Array(meta.joints);
     this.clips = {};
+    const clipStride = 1 + 4 * (meta.clipJoints || this.count), stride = 1 + 4 * this.count;
     for (const [name, c] of Object.entries(meta.clips)) {
-      this.clips[name] = { frames: c.frames, duration: c.duration, data: new Float32Array(bytes, offset + c.offset, c.frames * STRIDE).slice() };
+      this.clips[name] = { frames: c.frames, duration: c.duration, stride: clipStride, data: new Float32Array(bytes, offset + c.offset, c.frames * clipStride).slice() };
     }
-    this.pose = new Float32Array(STRIDE);
-    this.temp = new Float32Array(STRIDE);
-    this.global = new Float32Array(COUNT * 4);
-    this.joints = new Float32Array(COUNT * 3);
+    this.pose = new Float32Array(stride);
+    this.temp = new Float32Array(stride);
+    this.global = new Float32Array(this.count * 4);
+    this.joints = new Float32Array(this.count * 3);
+    this.hands = new Hands(meta);
+    this.gestures = options.gestures ?? NEW_GESTURES;
+    this.cast = new Cast();
+    this.rest = [0, 1].map((side2) => {
+      const r = HAND_REST[side2], g = meta.grips?.[side2], h = side2 ? 23 : 15, b = this.bind;
+      const mid = this.hands.on ? meta.digits[side2 * 5 + 2].j : -1;
+      const along = mid >= 0 ? unit3([b[3 * mid] - b[3 * h], b[3 * mid + 1] - b[3 * h + 1], b[3 * mid + 2] - b[3 * h + 2]]) : r.along.slice();
+      const palm2 = ortho(along, (g ? g.palm : r.palm).slice());
+      const centre = g ? g.centre : r.centre, axis = g ? g.axis : r.axis;
+      return { along, palm: palm2, offset: [centre[0] - b[3 * h], centre[1] - b[3 * h + 1], centre[2] - b[3 * h + 2]], axis: axis.slice() };
+    });
+    this.palms = new Float32Array(6);
+    this.before = new Float32Array(6);
+    this.ahead = new Float32Array(6);
+    this.palmN = new Float32Array(6);
+    this.tips = new Float32Array(6);
+    this.blade = null;
+    this.q = [0, 1, 2, 3, 4, 5].map(() => new Float32Array(4));
+    this.q6 = new Float32Array(4);
+    this.q6r = new Float64Array(4);
+    this.paths = new Float64Array(24).fill(0).map((_, i) => i % 4 === 3 ? 1 : 0);
+    this.q7 = new Float32Array(4);
+    this.q8 = new Float32Array(4);
+    this.v = [0, 1, 2, 3, 4, 5, 6, 7].map(() => [0, 0, 0]);
+    this.v8 = [0, 1, 2, 3, 4].map(() => [0, 0, 0]);
+    this.roll = [0, 0];
+    this.rollN = [0, 0];
+    this.armWas = new Float64Array(26);
+    this.wl1 = new Float64Array(3);
+    this.cw = new Float64Array(3);
+    this.cw2 = new Float64Array(3);
+    this.cq1 = new Float32Array(4);
+    this.cq2 = new Float32Array(4);
+    this.wl2 = new Float64Array(3);
+    this.wq = new Float64Array(4);
+    this.wq2 = new Float64Array(4);
+    this.wq3 = new Float64Array(4);
+    this.wq4 = new Float64Array(4);
+    this.armNow = new Float64Array(26);
+    this.poles = [0, 1, 2, 3].map(() => new Float64Array(4));
+    this.feet = { at: new Float32Array(6), rot: new Float32Array(8), knee: new Float32Array(6), reach: new Float32Array(2), ox: [0, 0], oz: [0, 0], lift: [0, 0] };
+    this.snapshot = new Float32Array(this.pose.length);
+    this.ground = 1;
+    this.unsword = 1;
+    this.stand = 0;
+    this.slopeK = 1;
+    this.sinkNow = 0;
+    this.landW = 0;
+    this.braceE = 0;
+    this.braceV = 0;
+    this.drape = 0;
+    this.runNow = 0;
+    this.swingOut = [0, 0, 0, 0];
+    this.plant = 0;
+    this.root = new Float32Array(2);
     this.reset();
   }
   reset() {
@@ -31090,16 +32484,34 @@ var TravellerMotion = class {
     this.charge = 0;
     this.previousFly = false;
     this.previousGround = true;
+    this.jumpW = 0;
+    this.jumpPhase = 0.3;
+    this.cast?.reset();
+    this.lag = [0, 1, 2].map(() => ({ x: [0, 0, 0], v: [0, 0, 0], seen: false, px: 0, py: 0, pz: 0 }));
+    if (this.hands) {
+      this.hands.set(0, RELAXED);
+      this.hands.set(1, RELAXED);
+      this.hands.snap();
+    }
   }
   step(dt, pl, fu, world2, cam, u, palm2 = null) {
-    dt = min(0.1, max(0, dt));
+    for (let sd = 0; sd < 2; sd++) {
+      if (this.poles[sd + 2][3]) this.poles[sd].set(this.poles[sd + 2]);
+      this.roll[sd] = this.rollN[sd];
+      this.swingOut[sd] = this.swingOut[sd + 2];
+    }
+    this.armWas.set(this.armNow);
+    this.armNow[24] = this.armNow[25] = 0;
+    dt = min3(0.1, max3(0, dt));
+    this.dtNow = dt;
     const c = this.clips, p = this.pose, q = this.temp;
     this.time += dt;
     const speed = pl.speed || 0;
     this.speed += (speed - this.speed) * (1 - Math.exp(-dt * 12));
     const run = smooth2(2.45, 4.5, this.speed), sprint = smooth2(5.1, 7.6, this.speed);
+    this.runNow = run;
     const length = (2.05 + run * 0.99) * (1 - sprint) + 3.73 * sprint;
-    this.cycle = (this.cycle + dt * min(speed, 9.5) / length) % 1;
+    this.cycle = (this.cycle + dt * min3(speed, 9.5) / length) % 1;
     sample(c.Idle, this.time / c.Idle.duration % 1, p);
     const walk = smooth2(0.04, 1.25, this.speed);
     if (walk > 0) {
@@ -31119,34 +32531,83 @@ var TravellerMotion = class {
     this.take += dt;
     if (!pl.onGround && !pl.flying && !pl.swimming) {
       this.air += dt;
-      const jump = 0.28 + 0.33 * sat((5.4 - (pl.vy || 0)) / 10.8);
+      const jump = 0.28 + 0.33 * sat2((5.4 - (pl.vy || 0)) / 10.8);
       sample(c.Jump, jump, q);
-      q[0] = min(1.04, q[0]);
-      blendAll(p, q, smooth2(0, 0.1, this.air));
-    } else this.air = 0;
+      q[0] = min3(1.04, q[0]);
+      this.jumpPhase = jump;
+      this.jumpW = smooth2(0, 0.22, this.air);
+      blendAll(p, q, this.jumpW);
+    } else {
+      this.air = 0;
+      this.jumpW = (this.jumpW || 0) * Math.exp(-dt * (pl.flying || pl.swimming ? 30 : 6));
+      if (this.jumpW > 0.01) {
+        sample(c.Jump, this.jumpPhase, q);
+        q[0] = min3(1.04, q[0]);
+        blendAll(p, q, this.jumpW);
+      }
+    }
     if (pl.landed > 1.9 && !this.previousGround) {
       this.landing = 0;
-      this.force = sat((pl.landed - 1.6) / 9);
+      this.force = sat2((pl.landed - 1.6) / 9);
     }
     this.previousGround = pl.onGround;
     this.landing += dt;
-    if (this.landing < 0.89 && pl.onGround) {
-      sample(c.Landing, (39 + min(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q);
-      q[0] = min(q[0], 1.08);
-      blendAll(p, q, this.force * smooth2(0, 0.095, this.landing) * (1 - smooth2(0.32, 0.89, this.landing)) * (1 - 0.52 * run));
+    this.brace = 0;
+    const landing = this.landing < 0.89 && pl.onGround ? this.force * smooth2(0, 0.095, this.landing) * (1 - smooth2(0.32, 0.89, this.landing)) * (1 - 0.52 * run) : 0;
+    this.landW += (landing - this.landW) * (1 - Math.exp(-dt * 10));
+    if (this.landW > 2e-3) {
+      sample(c.Landing, (39 + min3(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q);
+      q[0] = min3(q[0], 1.08);
+      blendAll(p, q, this.landW);
+      if (pl.onGround) this.brace = landing * smooth2(0.45, 0.8, this.force);
     }
-    const fly = sat(pl.flyBlend || 0);
+    const fly = sat2(pl.flyBlend || 0);
     if (fly > 0) {
       soar(q, pl, fu, this.time, 1 - smooth2(0.1, 0.86, this.take));
       blendAll(p, q, smooth2(0, 1, fly));
     }
-    this.gesture(dt, world2, cam, pl, fu, u);
+    const sword2 = fu[8] > 0.01;
+    {
+      const c2 = this.cast, lead = this.gestures && c2.kind >= 0 && c2.lead === 0 ? c2.weight : 0;
+      const want2 = pl.onGround && !sword2 ? this.brace * (1 - 0.8 * lead) : 0, w = 14, y = this.braceE - want2, tmp = (this.braceV + w * y) * dt, ex = Math.exp(-w * dt);
+      this.braceE = max3(0, want2 + (y + tmp) * ex);
+      this.braceV = (this.braceV - w * tmp) * ex;
+    }
+    const ease3 = 1 - Math.exp(-dt * 8);
+    this.ground += ((pl.onGround ? 1 : 0) - this.ground) * ease3;
+    this.unsword += ((sword2 ? 0 : 1) - this.unsword) * ease3;
+    this.stand = this.gestures ? this.cast.weight * (1 - fly) * (1 - smooth2(0.4, 1.4, this.speed)) * this.ground * this.unsword : 0;
+    this.slopeK = 1 - smooth2(0.14, 0.36, world2?.groundSlope || 0);
+    if (this.gestures) this.casting(dt, world2, cam, pl, fu, u, run, fly, sword2);
+    else this.gesture(dt, world2, cam, pl, fu, u);
+    if (this.hands.on) {
+      const cast = this.gestures ? this.cast : null;
+      for (let side2 = 0; side2 < 2; side2++) {
+        this.hands.set(side2, RELAXED, FIST, 0.75 * run * (1 - fly));
+        if (fly > 0) this.hands.mix(side2, FLAT, 0.55 * fly);
+        const a = cast?.arm[side2];
+        if (a && a.w > 0.02 && !sword2) {
+          this.hands.mix(side2, a.shape, min3(1, a.w * 1.6));
+          if (a.mix > 0) this.hands.mix(side2, a.shape2, a.mix * min3(1, a.w * 1.6));
+        }
+        this.hands.flutter[side2] = a && !sword2 ? a.flutter : 0;
+      }
+      if (palm2) this.hands.mix(1, GRIP, palm2[3] * sat2(fu[8] * 2));
+      this.hands.step(dt, p, this.time);
+    }
     if (palm2) {
-      const amount = palm2[3] * sat(fu[8] * 2);
-      quaternion(q, 11, 0, palm2[4], 0);
-      overlay(p, q, 11, amount);
+      const amount = palm2[3] * sat2(fu[8] * 2);
+      if (this.gestures && palm2.length >= 11) {
+        for (const [i, share] of [[0, 0.15], [9, 0.25], [10, 0.3], [11, 0.3]]) {
+          quaternion(q, i, palm2[10] * share * 0.8 * amount, palm2[4] * share * amount, 0);
+          this.turn(p, q, i);
+        }
+      } else {
+        quaternion(q, 11, 0, palm2[4], 0);
+        overlay(p, q, 11, amount);
+      }
       if (palm2[5]) {
-        const s = sin(palm2[5] * 0.5), c2 = cos(palm2[5] * 0.5);
+        const s = sin3(palm2[5] * 0.5), c2 = cos3(palm2[5] * 0.5);
         const x = p[1], y = p[2], z = p[3], w = p[4];
         p[1] = c2 * x + s * z;
         p[2] = c2 * y + s * w;
@@ -31154,7 +32615,122 @@ var TravellerMotion = class {
         p[4] = c2 * w - s * y;
       }
     }
+    this.snapshot.set(p);
     this.skeleton(u, palm2, fu);
+    const brace = this.gestures ? this.cast.brace : 0, stand = this.stand, st = this.cast.stance, F = this.feet;
+    let moved = 0;
+    for (let k = 0; k < 2; k++) {
+      const ox = st.fx[k] * stand * this.slopeK, oz = st.fz[k] * stand * this.slopeK;
+      const speed2 = dt > 1e-4 ? hypot2(ox - F.ox[k], oz - F.oz[k]) / dt : 0;
+      F.ox[k] = ox;
+      F.oz[k] = oz;
+      F.lift[k] += (min3(0.06, speed2 * 0.12) - F.lift[k]) * (1 - Math.exp(-dt * 14));
+      moved += abs(ox) + abs(oz);
+    }
+    const hx = (st.x + st.rx) * stand, hz = (st.z + st.rz) * stand;
+    const want = this.cast.body.sink * stand * this.slopeK, most = 1.2 * dt;
+    this.sinkNow += max3(-most, min3(most, want - this.sinkNow));
+    const sink = this.sinkNow, toe = this.cast.body.toe * stand;
+    moved += abs(hx) + abs(hz) + sink + toe;
+    if (brace > 0.01 || stand > 0.01 && moved > 1e-3) {
+      const j2 = this.joints, g = this.global;
+      for (let k = 0; k < 2; k++) {
+        const a = k ? 7 : 3;
+        for (let l = 0; l < 3; l++) {
+          F.at[3 * k + l] = j2[3 * a + l];
+          F.knee[3 * k + l] = j2[3 * a - 3 + l] - (j2[3 * a - 6 + l] + j2[3 * a + l]) * 0.5;
+        }
+        for (let l = 0; l < 4; l++) F.rot[4 * k + l] = g[4 * a + l];
+        F.reach[k] = hypot2(j2[3 * a] - j2[3 * a - 6], j2[3 * a + 1] - j2[3 * a - 5], j2[3 * a + 2] - j2[3 * a - 4]);
+        F.at[3 * k] += F.ox[k];
+        F.at[3 * k + 2] += F.oz[k];
+        F.at[3 * k + 1] += F.lift[k] + toe;
+        F.knee[3 * k] += (k ? 1 : -1) * min3(0.12, sink * 0.5);
+        F.knee[3 * k + 2] -= sink * 2;
+        if (brace > 1e-3) {
+          F.knee[3 * k] *= 1 - brace;
+          F.knee[3 * k + 2] -= 0.3 * brace;
+          if (k === 1) {
+            F.at[5] += (j2[2] + hz + KNEEL.back - F.at[5]) * brace;
+            F.knee[4] -= KNEEL.knee * brace;
+            const a2 = -KNEEL.heel * brace, r = this.q[5], f = this.q[4];
+            r[0] = sin3(a2 * 0.5);
+            r[1] = 0;
+            r[2] = 0;
+            r[3] = cos3(a2 * 0.5);
+            f[0] = F.rot[4];
+            f[1] = F.rot[5];
+            f[2] = F.rot[6];
+            f[3] = F.rot[7];
+            qmul(r, f, f);
+            for (let l = 0; l < 4; l++) F.rot[4 + l] = f[l];
+          }
+        }
+        if (toe > 1e-4) {
+          const a2 = -Math.asin(min3(0.9, toe / 0.13)) * 0.5, r = this.q[5], f = this.q[4];
+          r[0] = sin3(a2);
+          r[1] = 0;
+          r[2] = 0;
+          r[3] = cos3(a2);
+          f[0] = F.rot[4 * k];
+          f[1] = F.rot[4 * k + 1];
+          f[2] = F.rot[4 * k + 2];
+          f[3] = F.rot[4 * k + 3];
+          qmul(r, f, f);
+          for (let l = 0; l < 4; l++) F.rot[4 * k + l] = f[l];
+        }
+      }
+      p.set(this.snapshot);
+      this.root[0] = hx;
+      this.root[1] = hz;
+      const hinge = this.cast.body.hinge * stand;
+      if (hinge > 1e-3) {
+        quaternion(this.temp, 0, -hinge, 0, 0);
+        this.turn(p, this.temp, 0);
+      }
+      let drop = 0.35 * abs(F.ox[0] - F.ox[1]) * 0.5 + sink - toe;
+      for (let k = 0; k < 2; k++) {
+        const h = k ? 5 : 1, b = this.bind, L3 = 0.99 * (hypot2(b[3 * h + 3] - b[3 * h], b[3 * h + 4] - b[3 * h + 1], b[3 * h + 5] - b[3 * h + 2]) + hypot2(b[3 * h + 6] - b[3 * h + 3], b[3 * h + 7] - b[3 * h + 4], b[3 * h + 8] - b[3 * h + 5]));
+        const across = hypot2(j2[3 * h] + hx - F.at[3 * k], j2[3 * h + 2] + hz - F.at[3 * k + 2]), up = j2[3 * h + 1] - drop - F.at[3 * k + 1];
+        drop += max3(0, up - sqrt2(max3(0, L3 * L3 - across * across)));
+      }
+      p[0] -= drop;
+      if (brace > 1e-3) {
+        p[0] -= BRACE_BODY.drop * brace;
+        this.root[1] += BRACE_BODY.back * brace;
+        quaternion(q, 0, -BRACE_BODY.hinge * brace, 0, 0);
+        this.turn(p, q, 0);
+        quaternion(q, 9, -BRACE_BODY.bend * brace, 0, 0);
+        this.turn(p, q, 9);
+        quaternion(q, 10, -BRACE_BODY.bend * brace, 0, 0);
+        this.turn(p, q, 10);
+        const bow = (BRACE_BODY.hinge + 2 * BRACE_BODY.bend) * brace * BRACE_BODY.gaze * 0.5;
+        quaternion(q, 16, bow, 0, 0);
+        this.turn(p, q, 16);
+        quaternion(q, 17, bow, 0, 0);
+        this.turn(p, q, 17);
+      }
+      this.plant = max3(brace, stand);
+      this.skeleton(u, palm2, fu);
+      this.plant = 0;
+      this.root[0] = this.root[1] = 0;
+    }
+    this.trail(dt, u);
+    {
+      const Now = this.armNow, g = this.global;
+      for (let side2 = 0; side2 < 2; side2++) {
+        const arm = side2 ? 21 : 13;
+        for (let n = 0; n < 3; n++) for (let l = 0; l < 4; l++) Now[12 * side2 + 4 * n + l] = g[4 * (arm + n) + l];
+        Now[24 + side2] = 1;
+      }
+    }
+    {
+      const j2 = this.joints, b = this.bind, gap = abs(j2[6] - j2[18]) - abs(b[6] - b[18]);
+      this.drape += (smooth2(0.01, 0.12, gap) - this.drape) * (1 - Math.exp(-dt * 20));
+      u[36] = this.drape;
+      u[37] = u[38] = u[39] = 0;
+    }
+    for (let k = 0; k < 6; k++) this.ahead[k] = 2 * this.palms[k] - this.before[k];
     u[0] = pl.x;
     u[1] = pl.y;
     u[2] = pl.z;
@@ -31167,17 +32743,175 @@ var TravellerMotion = class {
     u[9] = fly;
     u[10] = fu[18];
     u[11] = 0;
-    const j = this.joints;
-    u[12] = j[45];
-    u[13] = j[46];
-    u[14] = j[47];
-    u[16] = j[69];
-    u[17] = j[70];
-    u[18] = j[71];
+    const j = this.joints, palms = this.palms;
+    if (this.gestures) {
+      const N3 = this.palmN;
+      for (let l = 0; l < 3; l++) {
+        u[12 + l] = palms[l] + 0.04 * N3[l];
+        u[16 + l] = palms[3 + l] + 0.04 * N3[3 + l];
+      }
+    } else {
+      u[12] = j[45];
+      u[13] = j[46];
+      u[14] = j[47];
+      u[16] = j[69];
+      u[17] = j[70];
+      u[18] = j[71];
+    }
+    const kept = this.gestures && this.cast.after < 0 ? this.cast.kind === 5 && this.cast.ability === "orb" ? HELD.orb : this.cast.kind === 4 ? HELD.frost : null : null;
+    if (kept) {
+      const L3 = this.cast.lead, N3 = this.palmN, d = kept.r + kept.gap;
+      for (let l = 0; l < 3; l++) u[12 + 4 * L3 + l] = palms[3 * L3 + l] + d * N3[3 * L3 + l];
+      u[37] = 1 + L3;
+      u[38] = kept.r;
+    }
+    u[40] = u[41] = u[42] = u[43] = 0;
+    if (this.gestures && this.cast.kind >= 0) {
+      const C2 = this.cast, side2 = C2.lead, a = C2.aim, k = 3 * side2;
+      let x = a[0] - palms[k], y = a[1] - palms[k + 1], z = a[2] - palms[k + 2];
+      const strike = C2.kind === 5 && C2.ability !== "orb" && C2.strike <= 0.4;
+      if (C2.kind === 5 && C2.ability !== "orb" && !strike) {
+        x = 0;
+        y = 3;
+        z = 0;
+      }
+      u[40] = x;
+      u[41] = y;
+      u[42] = z;
+      u[43] = 1 + side2 + (strike ? 2 : 0);
+    }
     u[24] = this.charge;
     u[25] = smooth2(0, 0.43, this.release);
     u[26] = this.action;
     u[27] = fly * smooth2(13, 41, pl.airSpeed || 0);
+  }
+  // Sleeves trail fast moves: each is a lightly damped spring driven by how fast the forearm moves in the body's own
+  // axes, so running and turning are left to the wind and only gestures show. (The hair had one too, but the hair
+  // weighted to the head carries no loose share, so it moved nothing: dropped.)
+  trail(dt, u) {
+    const j = this.joints, T = this.lag;
+    for (let k = 0; k < 2; k++) {
+      const at = [14, 22][k] * 3, l = T[k], o = 28 + 4 * k;
+      if (!l.seen) {
+        l.px = j[at];
+        l.py = j[at + 1];
+        l.pz = j[at + 2];
+        l.seen = true;
+      }
+      const inv = dt > 1e-4 ? 1 / dt : 0, cap = k === 2 ? 4 : 7;
+      let vx = (j[at] - l.px) * inv, vy = (j[at + 1] - l.py) * inv, vz = (j[at + 2] - l.pz) * inv;
+      const sp = hypot2(vx, vy, vz);
+      if (sp > cap) {
+        vx *= cap / sp;
+        vy *= cap / sp;
+        vz *= cap / sp;
+      }
+      l.px = j[at];
+      l.py = j[at + 1];
+      l.pz = j[at + 2];
+      const tau = k === 2 ? 0.035 : 0.05, most = k === 2 ? 0.07 : 0.12, w = k === 2 ? 11 : 13, z = 0.42;
+      const n = Math.max(1, Math.ceil(dt / 0.012)), h = dt / n;
+      for (let s = 0; s < n; s++) for (let a = 0; a < 3; a++) {
+        const goal = -[vx, vy, vz][a] * tau;
+        l.v[a] += (w * w * (goal - l.x[a]) - 2 * z * w * l.v[a]) * h;
+        l.x[a] += l.v[a] * h;
+      }
+      const len2 = hypot2(l.x[0], l.x[1], l.x[2]);
+      if (len2 > most) for (let a = 0; a < 3; a++) {
+        l.x[a] *= most / len2;
+        l.v[a] *= 0.5;
+      }
+      const side2 = k, gate = (this.gestures ? max3(this.cast.arm[side2].w, side2 === 0 ? this.cast.brace : 0) : 1) * (1 - this.runNow);
+      u[o] = l.x[0] * gate;
+      u[o + 1] = l.x[1] * gate;
+      u[o + 2] = l.x[2] * gate;
+      u[o + 3] = 0;
+    }
+  }
+  // The palm centres in the world (where the casting hand's effects can start from).
+  handsInWorld(pl, out, what = this.palms, direction = false) {
+    const c = cos3(pl.yaw), s = sin3(pl.yaw), q = what;
+    for (let k = 0; k < 2; k++) {
+      const x = q[3 * k], y = q[3 * k + 1], z = q[3 * k + 2], o = direction ? 0 : 1;
+      out[3 * k] = pl.x * o + c * x - s * z;
+      out[3 * k + 1] = pl.y * o + y;
+      out[3 * k + 2] = pl.z * o + s * x + c * z;
+    }
+    return out;
+  }
+  // The cast (game/gestures.js): what the power does, through the arms, the hands and the torso.
+  casting(dt, world2, cam, pl, fu, u, run, fly, sword2) {
+    const cast = this.cast;
+    if (sword2) {
+      cast.fade(dt);
+      u[15] = cast.arm[0].glow;
+      u[19] = cast.arm[1].glow;
+      u[23] = cast.weight > 4e-3 ? cast.weight : 0;
+      if (cast.weight <= 4e-3) {
+        cast.reset();
+        u[15] = u[19] = 0;
+        u[20] = u[21] = u[22] = u[23] = 0;
+        this.action = -1;
+        this.charge = 0;
+      }
+      cast.brace = this.braceE * (1 - fly);
+      return;
+    }
+    cast.brace = this.braceE * (1 - fly);
+    if (cast.kind < 0) this.castWas = false;
+    else if (!this.castWas) {
+      this.castWas = true;
+      for (let i = 0; i < 24; i++) this.paths[i] = i % 4 === 3 ? 1 : 0;
+    }
+    {
+      const j = this.joints, B2 = cast.braceAt;
+      B2[0] = j[36] - BRACE_REACH.out;
+      B2[1] = BRACE_REACH.y;
+      B2[2] = j[38] - BRACE_REACH.ahead;
+      B2[3] = 1;
+      const F = cast.freeAt;
+      F[0] = j[60] + BALANCE.out;
+      F[1] = j[61] - BALANCE.down;
+      F[2] = j[62] + BALANCE.back;
+      F[3] = 1;
+    }
+    cast.step(dt, world2, pl, cam, this.time);
+    const b = cast.body, p = this.pose, t = this.temp;
+    if (b.crouch > 5e-3) {
+      sample(this.clips.Landing, 52 / (this.clips.Landing.frames - 1), t);
+      t[0] = min3(t[0], p[0]);
+      blendLegs(p, t, min3(0.85, b.crouch) * (1 - fly));
+    }
+    const twist = b.twist * (1 - 0.5 * fly), lean = (b.lean + cast.stance.lean * this.stand) * (1 - fly);
+    const bend = -b.side * (cast.lead ? 1 : -1) * (1 - fly);
+    for (const [i, share] of [[9, 0.3], [10, 0.35], [11, 0.35]]) {
+      quaternion(t, i, -lean * share, -twist * share, bend * share);
+      this.turn(p, t, i);
+    }
+    quaternion(t, 16, 0.5 * (b.lookUp * 0.6 - b.bow), -0.4 * b.look, 0);
+    this.turn(p, t, 16);
+    quaternion(t, 17, 0.5 * (b.lookUp * 0.6 - b.bow), -0.3 * b.look, 0);
+    this.turn(p, t, 17);
+    const w = cast.weight;
+    u[15] = cast.arm[0].glow * (0.72 + cast.charge * 0.45);
+    u[19] = cast.arm[1].glow * (0.72 + cast.charge * 0.45);
+    if (cast.kind >= 0) {
+      u[20] = cast.tint[0];
+      u[21] = cast.tint[1];
+      u[22] = cast.tint[2];
+    }
+    u[23] = w > 4e-3 ? w : 0;
+    this.action = cast.kind;
+    this.charge = cast.charge;
+    this.release = cast.after < 0 ? 0 : cast.after;
+  }
+  // p[i] = t[i] (a turn in the parent's frame) after p[i]
+  turn(p, t, i) {
+    const k = 1 + 4 * i, a = [t[k], t[k + 1], t[k + 2], t[k + 3]], b = [p[k], p[k + 1], p[k + 2], p[k + 3]], o = qmul(a, b, [0, 0, 0, 0]);
+    p[k] = o[0];
+    p[k + 1] = o[1];
+    p[k + 2] = o[2];
+    p[k + 3] = o[3];
   }
   gesture(dt, world2, cam, pl, fu, u) {
     const a = world2.castKind ?? -1, tap = world2.castTap ?? -1;
@@ -31186,15 +32920,15 @@ var TravellerMotion = class {
       const kind = held ? a : tap;
       if (kind !== this.action || !this.held) {
         this.press = 0;
-        this.weight = min(this.weight, 0.32);
+        this.weight = min3(this.weight, 0.32);
         this.charge = 0;
       }
       this.action = kind;
       this.press += dt;
       this.release = 0;
-      this.weight = min(1, this.weight + dt * 7.6);
+      this.weight = min3(1, this.weight + dt * 7.6);
       if (pulse) {
-        this.weight = max(this.weight, 0.9);
+        this.weight = max3(this.weight, 0.9);
         this.press = 0.22;
       }
     } else {
@@ -31211,12 +32945,12 @@ var TravellerMotion = class {
     u[20] = u[21] = u[22] = u[23] = 0;
     if (this.action < 0 || fu[8] > 0.01) return;
     const style = GESTURES[this.action], t = this.temp, p = this.pose;
-    this.charge += ((held ? sat(world2.castCharge || 0) : 0) - this.charge) * min(1, dt * (held ? 9 : 4));
-    const w = this.weight, strength = this.charge, undulate = sin(this.time * 3.8);
+    this.charge += ((held ? sat2(world2.castCharge || 0) : 0) - this.charge) * min3(1, dt * (held ? 9 : 4));
+    const w = this.weight, strength = this.charge, undulate = sin3(this.time * 3.8);
     const lift = 0.09 * undulate + 0.18 * strength, attack2 = 1 - smooth2(0.01, 0.21, this.press);
     const push = (held ? 0 : 1 - smooth2(0, 0.18, this.release)) * 0.25;
-    const view2 = cam.yaw - pl.yaw, twist = max(-0.67, min(0.67, -Math.atan2(sin(view2), cos(view2)))) + style[6];
-    const up = max(-0.54, min(0.78, -cam.pitch)) + 0.88 * fu[7];
+    const view2 = cam.yaw - pl.yaw, twist = max3(-0.67, min3(0.67, -Math.atan2(sin3(view2), cos3(view2)))) + style[6];
+    const up = max3(-0.54, min3(0.78, -cam.pitch)) + 0.88 * fu[7];
     quaternion(t, 11, -0.07 * strength - push * 0.36, twist, 0.045 * undulate);
     overlay(p, t, 11, w * 0.8);
     quaternion(t, 17, 0.11 + up * 0.38, -style[6] * 0.78, 0);
@@ -31230,7 +32964,7 @@ var TravellerMotion = class {
       overlay(p, t, i, w);
       overlay(p, t, i + 1, w);
       overlay(p, t, i + 2, w);
-      u[side2 < 0 ? 15 : 19] = w * max(0.14, effort) * (0.72 + strength * 0.45 + push * 2);
+      u[side2 < 0 ? 15 : 19] = w * max3(0.14, effort) * (0.72 + strength * 0.45 + push * 2);
     }
     u[20] = style[7];
     u[21] = style[8];
@@ -31248,8 +32982,8 @@ var TravellerMotion = class {
     quaternion(q, 23);
     const vy = (bind[70] - bind[67]) * 1.34, vz = (bind[71] - bind[68]) * 1.34;
     const a = bind[66] - bind[63] + (bind[69] - bind[66]) * 1.34;
-    const b = bind[67] - bind[64] + vy * cos(bend) - vz * sin(bend);
-    const c = bind[68] - bind[65] + vy * sin(bend) + vz * cos(bend);
+    const b = bind[67] - bind[64] + vy * cos3(bend) - vz * sin3(bend);
+    const c = bind[68] - bind[65] + vy * sin3(bend) + vz * cos3(bend);
     const i = 1 + 21 * 4;
     q[i] = b * Z - c * Y;
     q[i + 1] = c * X - a * Z;
@@ -31262,13 +32996,14 @@ var TravellerMotion = class {
   }
   skeleton(u, palm2, fu) {
     const p = this.pose, g = this.global, bind = this.bind, j = this.joints;
-    for (let b = 0; b < COUNT; b++) {
+    const grip = palm2 && this.hands.on, amount = palm2 ? palm2[3] * sat2(fu[8] * 2) : 0;
+    for (let b = 0; b < this.count; b++) {
       const parent = this.parent[b], k = b * 4, i = b * 3, m = PALETTE_OFFSET + b * 16;
       let x = p[k + 1], y = p[k + 2], z = p[k + 3], w = p[k + 4];
       if (parent < 0) {
-        j[i] = 0;
+        j[i] = this.root[0];
         j[i + 1] = p[0];
-        j[i + 2] = 0;
+        j[i + 2] = this.root[1];
       } else {
         const a = parent * 4, r = PALETTE_OFFSET + parent * 16;
         const dx = bind[i], dy = bind[i + 1], dz = bind[i + 2];
@@ -31276,7 +33011,29 @@ var TravellerMotion = class {
         j[i + 1] = u[r + 1] * dx + u[r + 5] * dy + u[r + 9] * dz + u[r + 13];
         j[i + 2] = u[r + 2] * dx + u[r + 6] * dy + u[r + 10] * dz + u[r + 14];
         if (b === 21 && palm2) {
-          this.reach(palm2, u, palm2[3] * sat(fu[8] * 2));
+          const A = this.cast.arm[1], solved = this.gestures && A.w > 2e-3;
+          if (solved) this.solveArm(1);
+          this.reach(palm2, u, amount * (solved ? 1 - A.w : 1));
+          if (solved) this.slewArm(1, false, ARM_SLEW.hold);
+          x = p[k + 1];
+          y = p[k + 2];
+          z = p[k + 3];
+          w = p[k + 4];
+        } else if ((b === 13 || b === 21) && this.gestures && this.cast.arm[b === 21 ? 1 : 0].w > 2e-3) {
+          this.solveArm(b === 21 ? 1 : 0);
+          x = p[k + 1];
+          y = p[k + 2];
+          z = p[k + 3];
+          w = p[k + 4];
+        } else if ((b === 1 || b === 5) && this.plant > 0) {
+          this.solveLeg(b === 5 ? 1 : 0, this.plant);
+          x = p[k + 1];
+          y = p[k + 2];
+          z = p[k + 3];
+          w = p[k + 4];
+        } else if (b === 23 && grip && this.blade && amount > 0) {
+          this.closeOnHilt(amount);
+          if (this.gestures && this.cast.arm[1].w > 2e-3) this.slewHand(1, ARM_SLEW.hold);
           x = p[k + 1];
           y = p[k + 2];
           z = p[k + 3];
@@ -31308,7 +33065,436 @@ var TravellerMotion = class {
       for (let l = 0; l < 3; l++) u[m + 12 + l] = j[i + l] - u[m + l] * bind[i] - u[m + 4 + l] * bind[i + 1] - u[m + 8 + l] * bind[i + 2];
       u[m + 15] = 1;
     }
-    if (palm2) for (let k = 0; k < 3; k++) fu[20 + k] = palm2[3] * (j[69 + k] + 0.34 * (j[69 + k] - j[66 + k]) - palm2[k]);
+    const c = this.palms, v = this.v[7];
+    if (this.plant === 0) this.before.set(c);
+    for (let side2 = 0; side2 < 2; side2++) {
+      const h = side2 ? 23 : 15, q = this.q[5];
+      q[0] = g[4 * h];
+      q[1] = g[4 * h + 1];
+      q[2] = g[4 * h + 2];
+      q[3] = g[4 * h + 3];
+      rotate(q, this.rest[side2].offset, v);
+      for (let l = 0; l < 3; l++) c[3 * side2 + l] = j[3 * h + l] + v[l];
+      rotate(q, this.rest[side2].palm, v);
+      for (let l = 0; l < 3; l++) this.palmN[3 * side2 + l] = v[l];
+      const tip = this.hands.on ? side2 ? 37 : 27 : -1;
+      if (tip >= 0) {
+        q[0] = g[4 * tip];
+        q[1] = g[4 * tip + 1];
+        q[2] = g[4 * tip + 2];
+        q[3] = g[4 * tip + 3];
+        rotate(q, this.rest[side2].along, v);
+        for (let l = 0; l < 3; l++) this.tips[3 * side2 + l] = j[3 * tip + l] + v[l] * 0.035;
+      } else for (let l = 0; l < 3; l++) this.tips[3 * side2 + l] = c[3 * side2 + l];
+    }
+    if (grip) for (let k = 0; k < 3; k++) fu[20 + k] = palm2[3] * (c[3 + k] + GRIP_ALONG * this.blade[k] - palm2[k]);
+    else if (palm2) for (let k = 0; k < 3; k++) fu[20 + k] = palm2[3] * (j[69 + k] + 0.34 * (j[69 + k] - j[66 + k]) - palm2[k]);
+  }
+  // Two bones to a wrist place with the elbow toward a pole, then the hand to a finger direction and palm direction.
+  // The upper arm and forearm keep the elbow's hinge; half the hand's roll goes to the forearm so the wrist never
+  // wraps. Blended over the animation by the arm's weight.
+  solveArm(side2) {
+    const A = this.cast.arm[side2], arm = side2 ? 21 : 13, sh = arm - 1, b = this.bind, j = this.joints, g = this.global, p = this.pose, v = this.v, q = this.q;
+    const S = this.v8[4], m = side2 ? 1 : -1;
+    S[0] = j[3 * arm];
+    S[1] = j[3 * arm + 1];
+    S[2] = j[3 * arm + 2];
+    const ua = v[0], fa = v[1];
+    for (let l = 0; l < 3; l++) {
+      ua[l] = b[3 * arm + 3 + l] - b[3 * arm + l];
+      fa[l] = b[3 * arm + 6 + l] - b[3 * arm + 3 + l];
+    }
+    const la = hypot2(ua[0], ua[1], ua[2]), lb = hypot2(fa[0], fa[1], fa[2]);
+    unit3(ua);
+    unit3(fa);
+    const C2 = this.cw, Qa = this.cq1, Qf = this.cq2, wr = smooth2(0, 0.3, A.w);
+    Qa[0] = g[4 * sh];
+    Qa[1] = g[4 * sh + 1];
+    Qa[2] = g[4 * sh + 2];
+    Qa[3] = g[4 * sh + 3];
+    for (let l = 0; l < 4; l++) Qf[l] = p[1 + 4 * arm + l];
+    qmul(Qa, Qf, Qa);
+    rotate(Qa, ua, C2);
+    for (let l = 0; l < 3; l++) C2[l] = S[l] + C2[l] * la;
+    for (let l = 0; l < 4; l++) Qf[l] = p[5 + 4 * arm + l];
+    qmul(Qa, Qf, Qa);
+    rotate(Qa, fa, this.cw2);
+    for (let l = 0; l < 3; l++) C2[l] += this.cw2[l] * lb;
+    const W = this.v8[3];
+    for (let l = 0; l < 3; l++) W[l] = C2[l] + (A.p[l] - C2[l]) * A.w;
+    W[1] -= this.sinkNow * A.w;
+    this.keepOut(W, 0.06);
+    (A.target || (A.target = new Float64Array(3))).set(W);
+    const dT = v[2];
+    for (let l = 0; l < 3; l++) dT[l] = W[l] - S[l];
+    let d = hypot2(dT[0], dT[1], dT[2]);
+    unit3(dT);
+    d = max3(abs(la - lb) + 0.03, min3((la + lb) * 0.992, d));
+    const high = smooth2(1.45, 1.9, A.p[1]), pole = v[3];
+    pole[0] = m * (0.65 + 0.3 * high);
+    pole[1] = -0.6 * (1 - high) - 0.05;
+    pole[2] = 0.3 * (1 - high) - 0.15 * high;
+    pole[0] += m * -0.5 * A.palm[1];
+    unit3(pole);
+    const along = abs(dot3(pole, dT));
+    if (along > 0.9) {
+      const k = smooth2(0.9, 0.99, along), second = abs(dT[1]) < 0.9 ? [0, -1, 0] : [m, 0, 0];
+      for (let l = 0; l < 3; l++) pole[l] += (second[l] - pole[l]) * k;
+      unit3(pole);
+    }
+    ortho(dT, pole);
+    const cosA = max3(-1, min3(1, (la * la + d * d - lb * lb) / (2 * la * d))), sinA = sqrt2(1 - cosA * cosA);
+    const e = v[4], ft = v[5], hinge = v[6];
+    const E = this.v8[2];
+    for (let l = 0; l < 3; l++) E[l] = S[l] + la * (cosA * dT[l] + sinA * pole[l]);
+    {
+      const want = smooth2(0, 0.2, this.keepOut(E, 0.05, true)), was2 = this.swingOut[side2];
+      const k = was2 + (want - was2) * (1 - Math.exp(-this.dtNow * 12));
+      this.swingOut[side2 + 2] = k;
+      if (k > 1e-3) {
+        pole[0] += m * 1.4 * k;
+        ortho(dT, pole);
+      }
+    }
+    {
+      const L3 = this.poles[side2], N3 = this.poles[side2 + 2];
+      if (L3[3]) {
+        const gap = Math.acos(max3(-1, min3(1, dot3(L3, pole))));
+        if (gap > 0.3) {
+          const k = 0.3 / gap;
+          for (let l = 0; l < 3; l++) pole[l] = L3[l] + (pole[l] - L3[l]) * k;
+          ortho(dT, pole);
+        }
+      }
+      N3[0] = pole[0];
+      N3[1] = pole[1];
+      N3[2] = pole[2];
+      N3[3] = 1;
+    }
+    for (let l = 0; l < 3; l++) e[l] = la * (cosA * dT[l] + sinA * pole[l]);
+    for (let l = 0; l < 3; l++) ft[l] = dT[l] * d - e[l];
+    unit3(e);
+    unit3(ft);
+    cross3(pole, dT, hinge);
+    unit3(hinge);
+    const rest = cross3(ua, FORWARD, this.v8[0]);
+    unit3(rest);
+    const w1 = this.v8[1], w2 = this.v8[2], copy = (a, o) => {
+      o[0] = a[0];
+      o[1] = a[1];
+      o[2] = a[2];
+      return o;
+    };
+    const Garm = frames(ua, ortho(ua, copy(rest, w1)), e, ortho(e, copy(hinge, w2)), q[0]);
+    const Gfore = frames(fa, ortho(fa, copy(rest, w1)), ft, ortho(ft, copy(hinge, w2)), q[1]);
+    const R2 = this.rest[side2], palmT = ortho(A.along, copy(A.palm, this.v8[3]));
+    const Ghand = frames(R2.along, R2.palm, A.along, palmT, q[2]);
+    const now = rotate(Gfore, R2.palm, this.v8[2]), ax = ft;
+    const a1 = dot3(now, ax), a2 = dot3(palmT, ax);
+    const px = now[0] - ax[0] * a1, py = now[1] - ax[1] * a1, pz = now[2] - ax[2] * a1, tx = palmT[0] - ax[0] * a2, ty = palmT[1] - ax[1] * a2, tz = palmT[2] - ax[2] * a2;
+    const crossDot = (py * tz - pz * ty) * ax[0] + (pz * tx - px * tz) * ax[1] + (px * ty - py * tx) * ax[2];
+    const was = this.roll[side2];
+    let roll = was;
+    if (hypot2(px, py, pz) > 0.25 && hypot2(tx, ty, tz) > 0.25) {
+      roll = Math.atan2(crossDot, px * tx + py * ty + pz * tz);
+      roll = was + max3(-0.35, min3(0.35, roll - was));
+    }
+    this.rollN[side2] = roll;
+    const share = max3(-1.22, min3(1.22, roll * 0.5));
+    const tw = q[3], sn = sin3(share * 0.5);
+    tw[0] = ft[0] * sn;
+    tw[1] = ft[1] * sn;
+    tw[2] = ft[2] * sn;
+    tw[3] = cos3(share * 0.5);
+    qmul(tw, Gfore, Gfore);
+    const gs = q[3];
+    gs[0] = -g[4 * sh];
+    gs[1] = -g[4 * sh + 1];
+    gs[2] = -g[4 * sh + 2];
+    gs[3] = g[4 * sh + 3];
+    const local = q[4], t = this.temp;
+    qmul(gs, Garm, local);
+    t.set(local, 1 + 4 * arm);
+    qmul(qconj(Garm, gs), Gfore, local);
+    t.set(local, 5 + 4 * arm);
+    this.steady(p, 1 + 4 * arm, t, 1 + 4 * arm, wr, side2 * 3);
+    this.steady(p, 5 + 4 * arm, t, 5 + 4 * arm, wr, side2 * 3 + 1);
+    const G5 = this.q6, H = this.q7;
+    G5[0] = g[4 * sh];
+    G5[1] = g[4 * sh + 1];
+    G5[2] = g[4 * sh + 2];
+    G5[3] = g[4 * sh + 3];
+    const pa = this.q8;
+    for (let l = 0; l < 4; l++) pa[l] = p[1 + 4 * arm + l];
+    qmul(G5, pa, G5);
+    for (let l = 0; l < 4; l++) pa[l] = p[5 + 4 * arm + l];
+    qmul(G5, pa, G5);
+    for (let l = 0; l < 4; l++) pa[l] = p[9 + 4 * arm + l];
+    qmul(G5, pa, H);
+    this.steady(H, 0, Ghand, 0, A.w, side2 * 3 + 2);
+    qmul(qconj(G5, pa), H, local);
+    for (let l = 0; l < 4; l++) p[9 + 4 * arm + l] = local[l];
+    this.slewArm(side2, true);
+  }
+  // a hand's world turn G brought within WRIST_MOST of its forearm's (Gf) (bind directions: the forearm's fa, the hand's along)
+  wristIn(Gf, fa, G5, along) {
+    const W1 = this.wl1, W2 = this.wl2, Q3 = this.wq;
+    rotate(Gf, fa, W1);
+    rotate(G5, along, W2);
+    const c = max3(-1, min3(1, dot3(W1, W2))), a = Math.acos(c);
+    if (a <= WRIST_MOST) return;
+    cross3(W2, W1, Q3);
+    const l = hypot2(Q3[0], Q3[1], Q3[2]);
+    if (l > 1e-6) {
+      const t = (a - WRIST_MOST) * 0.5, sn = sin3(t) / l;
+      Q3[0] *= sn;
+      Q3[1] *= sn;
+      Q3[2] *= sn;
+      Q3[3] = cos3(t);
+      qmul(Q3, G5, G5);
+    }
+  }
+  // No joint of the arm turns faster than a quick arm can (ARM_SLEW, rad/s), from where last frame left it, seen in the
+  // world, each joint after its parent: the solve's answer can leap a long way as a hand sweeps past the shoulder or the
+  // weight rises fast (into a release, a throw, up to 30 rad/s: H8 and the review; the flips this held back once are
+  // handled by the shortest way and the elbow's eased pole). And (wrist) no wrist bends further than WRIST_MOST from
+  // its forearm as drawn: a hand asked fingers-up while the forearm was still coming up folded back 175 degrees; the
+  // hand may turn past its slew to stay so. Also after the sword's reach takes over a cast's arm.
+  slewArm(side2, wrist, rate = this.cast.after >= 0 ? ARM_SLEW.release : ARM_SLEW.hold) {
+    const arm = side2 ? 21 : 13, sh = arm - 1, g = this.global, p = this.pose, b = this.bind, q = this.q, R2 = this.rest[side2];
+    const fa = this.v[1];
+    for (let l = 0; l < 3; l++) fa[l] = b[3 * arm + 6 + l] - b[3 * arm + 3 + l];
+    unit3(fa);
+    const Was = this.armWas, Now = this.armNow, most = rate * this.dtNow, Gp = this.q6, Gj = this.q7, pa = this.q8, local = q[4];
+    Gp[0] = g[4 * sh];
+    Gp[1] = g[4 * sh + 1];
+    Gp[2] = g[4 * sh + 2];
+    Gp[3] = g[4 * sh + 3];
+    for (let n = 0; n < 3; n++) {
+      const i = 1 + 4 * arm + 4 * n, o = 12 * side2 + 4 * n;
+      for (let l = 0; l < 4; l++) pa[l] = p[i + l];
+      qmul(Gp, pa, Gj);
+      if (Was[24 + side2]) this.slew(Gj, 0, Was, o, most);
+      if (n === 2 && wrist) this.wristIn(Gp, fa, Gj, R2.along);
+      for (let l = 0; l < 4; l++) Now[o + l] = Gj[l];
+      qmul(qconj(Gp, pa), Gj, local);
+      for (let l = 0; l < 4; l++) p[i + l] = local[l];
+      for (let l = 0; l < 4; l++) Gp[l] = Gj[l];
+    }
+    Now[24 + side2] = 1;
+  }
+  // The hand alone held to `rate` (its forearm already drawn this frame).
+  slewHand(side2, rate) {
+    const arm = side2 ? 21 : 13, g = this.global, p = this.pose, Was = this.armWas, Now = this.armNow, o = 12 * side2 + 8, i = 9 + 4 * arm;
+    if (!Was[24 + side2]) return;
+    const Gp = this.q6, Gj = this.q7, pa = this.q8, local = this.q[4];
+    for (let l = 0; l < 4; l++) {
+      Gp[l] = g[4 * (arm + 1) + l];
+      pa[l] = p[i + l];
+    }
+    qmul(Gp, pa, Gj);
+    this.slew(Gj, 0, Was, o, rate * this.dtNow);
+    for (let l = 0; l < 4; l++) Now[o + l] = Gj[l];
+    qmul(qconj(Gp, pa), Gj, local);
+    for (let l = 0; l < 4; l++) p[i + l] = local[l];
+  }
+  qcopy(a, i, o) {
+    o[0] = a[i];
+    o[1] = a[i + 1];
+    o[2] = a[i + 2];
+    o[3] = a[i + 3];
+    return o;
+  }
+  // a[i..] turned from b[j..] by at most `most` radians
+  slew(a, i, b, j, most) {
+    let d = a[i] * b[j] + a[i + 1] * b[j + 1] + a[i + 2] * b[j + 2] + a[i + 3] * b[j + 3];
+    const sg = d < 0 ? -1 : 1;
+    d = abs(d);
+    const ang = 2 * Math.acos(min3(1, d));
+    if (ang <= most) return;
+    const t = most / ang, th = ang * 0.5, s0 = sin3((1 - t) * th) / sin3(th), s1 = sin3(t * th) / sin3(th);
+    for (let l = 0; l < 4; l++) a[i + l] = b[j + l] * sg * s0 + a[i + l] * s1;
+    const n = hypot2(a[i], a[i + 1], a[i + 2], a[i + 3]);
+    for (let l = 0; l < 4; l++) a[i + l] /= n;
+  }
+  // A leg to an ankle place (the first pass's), the knee forward, the foot kept as it was turned.
+  solveLeg(side2, weight) {
+    const hip = side2 ? 5 : 1, b = this.bind, j = this.joints, g = this.global, p = this.pose, v = this.v, q = this.q, F = this.feet;
+    const S = this.v8[4];
+    S[0] = j[3 * hip];
+    S[1] = j[3 * hip + 1];
+    S[2] = j[3 * hip + 2];
+    const ua = v[0], fa = v[1];
+    for (let l = 0; l < 3; l++) {
+      ua[l] = b[3 * hip + 3 + l] - b[3 * hip + l];
+      fa[l] = b[3 * hip + 6 + l] - b[3 * hip + 3 + l];
+    }
+    const la = hypot2(ua[0], ua[1], ua[2]), lb = hypot2(fa[0], fa[1], fa[2]);
+    unit3(ua);
+    unit3(fa);
+    const dT = v[2];
+    for (let l = 0; l < 3; l++) dT[l] = F.at[3 * side2 + l] - S[l];
+    let d = hypot2(dT[0], dT[1], dT[2]);
+    unit3(dT);
+    d = max3(abs(la - lb) + 0.03, min3(max3((la + lb) * 0.995, F.reach[side2]), d));
+    const pole = v[3];
+    pole[0] = F.knee[3 * side2];
+    pole[1] = F.knee[3 * side2 + 1];
+    pole[2] = F.knee[3 * side2 + 2];
+    if (hypot2(pole[0], pole[1], pole[2]) < 0.01) {
+      pole[0] = (side2 ? 1 : -1) * 0.25;
+      pole[1] = 0;
+      pole[2] = -1;
+    }
+    unit3(pole);
+    if (abs(dot3(pole, dT)) > 0.98) {
+      pole[0] = 0;
+      pole[1] = 0;
+      pole[2] = -1;
+    }
+    ortho(dT, pole);
+    const cosA = max3(-1, min3(1, (la * la + d * d - lb * lb) / (2 * la * d))), sinA = sqrt2(1 - cosA * cosA);
+    const e = v[4], ft = v[5], hinge = v[6];
+    for (let l = 0; l < 3; l++) {
+      e[l] = la * (cosA * dT[l] + sinA * pole[l]);
+      ft[l] = dT[l] * d - e[l];
+    }
+    unit3(e);
+    unit3(ft);
+    cross3(pole, dT, hinge);
+    unit3(hinge);
+    const rest = cross3(ua, BACKWARD, this.v8[0]);
+    unit3(rest);
+    const w1 = this.v8[1], w2 = this.v8[2], copy = (a, o) => {
+      o[0] = a[0];
+      o[1] = a[1];
+      o[2] = a[2];
+      return o;
+    };
+    const Gthigh = frames(ua, ortho(ua, copy(rest, w1)), e, ortho(e, copy(hinge, w2)), q[0]);
+    const Gshin = frames(fa, ortho(fa, copy(rest, w1)), ft, ortho(ft, copy(hinge, w2)), q[1]);
+    const Gfoot = q[2];
+    for (let l = 0; l < 4; l++) Gfoot[l] = F.rot[4 * side2 + l];
+    const gs = q[3];
+    gs[0] = -g[0];
+    gs[1] = -g[1];
+    gs[2] = -g[2];
+    gs[3] = g[3];
+    const local = q[4], t = this.temp;
+    qmul(gs, Gthigh, local);
+    t.set(local, 1 + 4 * hip);
+    qmul(qconj(Gthigh, gs), Gshin, local);
+    t.set(local, 5 + 4 * hip);
+    qmul(qconj(Gshin, gs), Gfoot, local);
+    t.set(local, 9 + 4 * hip);
+    for (let k = hip; k <= hip + 2; k++) overlay(p, t, k, min3(1, weight * 4));
+  }
+  // Push a point (model space) out of the body by `margin`: the torso and the robe below it as an ellipse about the
+  // spine (wider and deeper as the robe flares toward the hem), the head as a ball. With `test`, only say how far in.
+  keepOut(q, margin, test = false) {
+    const j = this.joints, hy = j[1], ny = j[16 * 3 + 1];
+    let deepest = 0;
+    if (q[1] < ny + 0.02) {
+      const t = sat2((q[1] - hy) / max3(0.1, ny - hy)), cx = j[0] + (j[48] - j[0]) * t, cz = j[2] + (j[50] - j[2]) * t;
+      const below = max3(0, hy - q[1]);
+      const rx = (q[1] > ny - 0.12 ? 0.17 : 0.21) + below * 0.22 + margin, rz = 0.15 + below * 0.2 + margin;
+      const dx2 = (q[0] - cx) / rx, dz2 = (q[2] - cz) / rz, r2 = hypot2(dx2, dz2);
+      if (r2 < 1) {
+        deepest = 1 - r2;
+        if (!test) {
+          const k = r2 > 1e-3 ? 1 / r2 : 0, ux = r2 > 1e-3 ? dx2 : 0, uz = r2 > 1e-3 ? dz2 : -1;
+          q[0] = cx + ux * (r2 > 1e-3 ? k : 1) * rx;
+          q[2] = cz + uz * (r2 > 1e-3 ? k : 1) * rz;
+        }
+      }
+    }
+    const hx = j[51], hy2 = j[52] + 0.09, hz = j[53], dx = q[0] - hx, dy = q[1] - hy2, dz = q[2] - hz, r = hypot2(dx, dy, dz), R2 = 0.14 + margin;
+    if (r < R2) {
+      deepest = max3(deepest, 1 - r / R2);
+      if (!test && r > 1e-4) {
+        q[0] = hx + dx / r * R2;
+        q[1] = hy2 + dy / r * R2;
+        q[2] = hz + dz / r * R2;
+      }
+    }
+    if (this.cast.brace > 0.01) for (const h of [1, 5]) {
+      const a = 3 * h, b = 3 * h + 3, ex = j[b] - j[a], ey = j[b + 1] - j[a + 1], ez = j[b + 2] - j[a + 2], el = ex * ex + ey * ey + ez * ez;
+      const t = sat2(((q[0] - j[a]) * ex + (q[1] - j[a + 1]) * ey + (q[2] - j[a + 2]) * ez) / max3(1e-6, el));
+      const cx = j[a] + ex * t, cy = j[a + 1] + ey * t, cz = j[a + 2] + ez * t, dx2 = q[0] - cx, dy2 = q[1] - cy, dz2 = q[2] - cz, r2 = hypot2(dx2, dy2, dz2), R3 = 0.14 + margin;
+      if (r2 < R3) {
+        deepest = max3(deepest, 1 - r2 / R3);
+        if (!test && r2 > 1e-4) {
+          q[0] = cx + dx2 / r2 * R3;
+          q[1] = cy + dy2 / r2 * R3;
+          q[2] = cz + dz2 / r2 * R3;
+        }
+      }
+    }
+    return deepest;
+  }
+  // a[i..] turned toward b[j..] by w, along the same way round as last frame (slot): two rotations that come to
+  // face each other no longer swap which way round the blend goes, which turned a hand right over in a frame
+  steady(a, i, b, j, w, slot) {
+    const r = this.q6r, ax = a[i], ay = a[i + 1], az = a[i + 2], aw = a[i + 3];
+    const bx = b[j], by = b[j + 1], bz = b[j + 2], bw = b[j + 3];
+    r[0] = bw * -ax + bx * aw + by * -az - bz * -ay;
+    r[1] = bw * -ay + by * aw + bz * -ax - bx * -az;
+    r[2] = bw * -az + bz * aw + bx * -ay - by * -ax;
+    r[3] = bw * aw + bx * ax + by * ay + bz * az;
+    const P = this.paths, k = 4 * slot;
+    if (r[0] * P[k] + r[1] * P[k + 1] + r[2] * P[k + 2] + r[3] * P[k + 3] < 0) {
+      r[0] = -r[0];
+      r[1] = -r[1];
+      r[2] = -r[2];
+      r[3] = -r[3];
+    }
+    if (r[3] < 0 && (w < 0.06 || w > 0.94)) {
+      r[0] = -r[0];
+      r[1] = -r[1];
+      r[2] = -r[2];
+      r[3] = -r[3];
+    }
+    P[k] = r[0];
+    P[k + 1] = r[1];
+    P[k + 2] = r[2];
+    P[k + 3] = r[3];
+    const ang = 2 * Math.acos(max3(-1, min3(1, r[3]))), sn = sin3(ang * 0.5), part = ang * w;
+    let ux = 0, uy = 0, uz = 0;
+    if (sn > 1e-6) {
+      ux = r[0] / sn;
+      uy = r[1] / sn;
+      uz = r[2] / sn;
+    }
+    const s2 = sin3(part * 0.5), c2 = cos3(part * 0.5), qx = ux * s2, qy = uy * s2, qz = uz * s2, qw = c2;
+    a[i] = qw * ax + qx * aw + qy * az - qz * ay;
+    a[i + 1] = qw * ay + qy * aw + qz * ax - qx * az;
+    a[i + 2] = qw * az + qz * aw + qx * ay - qy * ax;
+    a[i + 3] = qw * aw - qx * ax - qy * ay - qz * az;
+    const l = hypot2(a[i], a[i + 1], a[i + 2], a[i + 3]);
+    a[i] /= l;
+    a[i + 1] /= l;
+    a[i + 2] /= l;
+    a[i + 3] /= l;
+  }
+  // The sword hand turns at the wrist so the hilt runs through the closed fist the way the blade points.
+  closeOnHilt(amount) {
+    const g = this.global, p = this.pose, q = this.q, v = this.v, t = this.temp;
+    const fore = q[0];
+    fore[0] = g[88];
+    fore[1] = g[89];
+    fore[2] = g[90];
+    fore[3] = g[91];
+    const local = q[1];
+    local[0] = p[93];
+    local[1] = p[94];
+    local[2] = p[95];
+    local[3] = p[96];
+    const now = qmul(fore, local, q[2]), axis = rotate(now, this.rest[1].axis, v[0]);
+    const turn2 = arc(unit3(axis), this.blade, q[3]);
+    qmul(turn2, now, now);
+    qmul(qconj(fore, q[3]), now, q[4]);
+    t.set(q[4], 93);
+    overlay(p, t, 23, amount);
   }
 };
 
@@ -31320,9 +33506,14 @@ ${FRAME}
 struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
-  bone : array<mat4x4f,24>
+  sleeveL : vec4f, sleeveR : vec4f, skirt : vec4f, stream : vec4f,
+  bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
+// How much of a vertex follows joints a and b.
+fn share(j: vec4u, w: vec4f, a: u32, b: u32) -> f32 {
+  return dot(select(vec4f(0.0), vec4f(1.0), (j == vec4u(a)) | (j == vec4u(b))), w);
+}
 fn turn(p: vec3f) -> vec3f {
   let c=cos(B.origin.w); let s=sin(B.origin.w);
   return vec3f(c*p.x-s*p.z, p.y, s*p.x+c*p.z);
@@ -31346,7 +33537,20 @@ struct Out {
 @vertex fn vs(@location(0) rest: vec3f, @location(1) n: vec4f, @location(2) t: vec4f,
               @location(3) uv: vec2f, @location(4) j: vec4u, @location(5) wt: vec4f) -> Out {
   let w=wt / max(dot(wt,vec4f(1.0)),0.001);
-  let skin=B.bone[j.x]*w.x+B.bone[j.y]*w.y+B.bone[j.z]*w.z+B.bone[j.w]*w.w;
+  // (the skirt below the hips drapes: a thigh's or a shin's share moves toward the two legs' mean as the knees spread,
+  // so the hem hangs between the knees and does not follow each thigh out into a hoop; all the way down the middle,
+  // where the panels on the two legs meet, 0.8 of the way at the sides. tools/tests/skirt.test.mjs does the same sum.)
+  let drape=B.skirt.x*(1.0-smoothstep(0.80,1.02,rest.y))*max(0.8,1.0-smoothstep(0.02,0.35,abs(rest.x+0.012)));
+  var bones=array<mat4x4f,4>(B.bone[j.x],B.bone[j.y],B.bone[j.z],B.bone[j.w]);
+  if (drape>0.001) {
+    let thighs=(B.bone[1]+B.bone[5])*0.5; let shins=(B.bone[2]+B.bone[6])*0.5;
+    for (var k=0u; k<4u; k++) {
+      let jk=j[k];
+      if (jk==1u || jk==5u) { bones[k]=bones[k]+(thighs-bones[k])*drape; }
+      else if (jk==2u || jk==6u) { bones[k]=bones[k]+(shins-bones[k])*drape; }
+    }
+  }
+  let skin=bones[0]*w.x+bones[1]*w.y+bones[2]*w.z+bones[3]*w.w;
   var p=(skin*vec4f(rest,1.0)).xyz;
   var normal=(skin*vec4f(n.xyz,0.0)).xyz;
   let tangent=(skin*vec4f(t.xyz,0.0)).xyz;
@@ -31364,6 +33568,11 @@ struct Out {
     // A wave runs down the loose panels as the hands release their charge.
     let pulse=B.effect.y*4.0*(1.0-B.effect.y);
     p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
+    // Sleeves trail the arms through fast moves (springs on the CPU: traveller.js); not the hands' skin (a vertex on
+    // the hand or a digit keeps none of it: the cuff's edge stretched over the hand) and at most 6 cm.
+    let onHand=dot(select(vec4f(0.0),vec4f(1.0),(j==vec4u(15u))|(j==vec4u(23u))|(j>=vec4u(24u))),w);
+    let sleeve=n.w*(1.0-onHand)*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u));
+    p+=sleeve*min(1.0,.06/max(length(sleeve),1e-4));
     p.x+=loose*(trail.x+ripple);
     p.z+=loose*(trail.y+ripple*0.56);
     p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);
@@ -31376,9 +33585,12 @@ struct Out {
   return o;
 }
 
-fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
-  let d=p-hand.xyz;
-  return hand.w/(1.0+dot(d,d)*29.0);
+// The hand's light on the cloth: about as far as the forearm and no further, so a cast does not tint the whole robe.
+fn falloffHand(p: vec3f, hand: vec4f, n: vec3f) -> f32 {
+  let d=p-hand.xyz; let r=length(d);
+  // (cloth facing the hand takes its light; cloth turned away from it little)
+  let facing=saturate(dot(n,-d/max(r,.001))*.75+.25);
+  return hand.w*facing/(1.0+r*r*110.0)*(1.0-smoothstep(.12,.30,r));
 }
 @fragment fn fs(v:Out) -> @location(0) vec4f {
   var albedo=v.tangent.rgb*v.tangent.rgb;
@@ -31417,8 +33629,10 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
   // Hands illuminate nearby folds. The glow follows the bones through turns and release.
   if(B.glow.w>.001) {
-    let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
-    col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));
+    let c0=cos(B.origin.w); let s0=sin(B.origin.w);
+    let nl=vec3f(c0*n.x+s0*n.z, n.y, -s0*n.x+c0*n.z);
+    let energy=falloffHand(v.local,B.left,nl)+falloffHand(v.local,B.right,nl);
+    col+=B.glow.rgb*energy*(albedo*1.3+vec3f(.08*sin(B.motion.x*14.0)));
   }
   return vec4f(airBetween(col,v.world,view,dist),1.0);
 }
@@ -31460,8 +33674,11 @@ struct Thread {
     p+=turn(trail)+up*v*(.016+.009*f)*(1.-.7*u);
     o.glow=vec3f(.39,.70,1.)*speed*(.41-.16*f)*sin(u*3.14159);
   } else {
-    let intensity=hand.w*hand.w;
-    let radius=.102+.07*B.effect.x+.235*release;
+    // (ball lightning or frost held, HELD.orb / HELD.frost: on that hand the light is the thing held, drawn its own
+    // size (B.skirt.z), a little brighter)
+    let orb=B.skirt.y>.5 && ((B.skirt.y<1.5)==left);
+    let intensity=hand.w*hand.w*select(1.,1.35,orb);
+    let radius=select(.102+.07*B.effect.x+.235*release,B.skirt.z,orb);
     let t=time*select(4.,-2.,kind==8.)*side;
     let tint=B.glow.rgb;
     if(k==0u) {
@@ -31474,6 +33691,51 @@ struct Thread {
       let jitter=select(0.,.019*sin(89.*u+floor(time*15.)),kind==5.);
       p+=turn(arc*(radius*(.72+.14*f)+jitter+v*(.006+.004*B.effect.x)));
       o.glow=(tint+vec3f(.22))*intensity*2.1*sin(u*3.14159);
+    } else if(k>=6u && B.stream.w>.5 && ((u32(B.stream.w+.5)-1u)%2u==1u)!=left && kind!=1. && kind!=4. && kind!=7. && kind!=8.) {
+      // the power leaving the casting palm, two threads shaped by what it is (vertex work only): Wind a widening
+      // spiral, Water a sagging beaded arc thick at the hand, Gravity dashes running in to a narrowing tip at the palm,
+      // Storm jagged and flickering (to the aim on a strike), Mist a faint wide haze fanning +-0.3 m (1.5 m at most), Space straight with a ripple running along it. None but a
+      // strike goes past 60 % of the way.
+      let full=length(B.stream.xyz);
+      let dir=turn(B.stream.xyz/max(full,.0001));
+      let side2=normalize(cross(dir,eye)+vec3f(.0001));
+      let up2=normalize(cross(side2,dir));
+      let g=f-6.;
+      var reach=select(min(.6*full,.7+1.4*B.effect.x+2.2*release),full,B.stream.w>2.5);
+      if(kind==6.) { reach=min(reach,1.5); }
+      let s=u*reach;
+      var off=vec3f(0.);
+      var width=.010;
+      var shine=1.;
+      if(kind==0.) {
+        let ang=18.85*u-time*6.+g*3.14159;
+        off=(side2*cos(ang)+up2*sin(ang))*(.03+.25*u);
+        shine=1.-smoothstep(.45,1.,u);
+      } else if(kind==2.) {
+        off=-vec3f(0.,1.,0.)*.3*(s/5.)*(s/5.)+side2*(g-.5)*.03;
+        width=.035*(1.-u)+.008;
+        let bead=sin(u*60.-time*10.);
+        shine=.55+.45*bead*bead;
+      } else if(kind==3.) {
+        width=.004+.02*u;
+        shine=step(.45,fract(u*7.+time*2.2+g*.5));
+      } else if(kind==5.) {
+        let tick=floor(time/.07);
+        let n=f32(vi/2u)+17.*g;
+        let h1=fract(sin((n+tick*31.)*12.9898)*43758.5453)*2.-1.;
+        let h2=fract(sin((n+tick*57.)*78.233)*43758.5453)*2.-1.;
+        off=(side2*h1+up2*h2)*.06*sin(3.14159*u);
+        shine=.5+.5*fract(sin((tick+g*7.)*91.7)*43758.5453);
+      } else if(kind==6.) {
+        // Mist: no thread, a soft haze fanning out from the palm, the two strips spread to +-0.3 m, wide and faint
+        off=side2*(g*2.-1.)*.3*u+up2*.04*sin(u*5.-time*2.+g*2.);
+        width=.03+.13*u;
+        shine=.14*(1.-.6*u);
+      } else {
+        off=side2*sin(u*28.-time*14.)*.022*(1.-.3*u);
+      }
+      p+=dir*s+off+side2*v*width;
+      o.glow=(tint+vec3f(.2))*intensity*2.4*sin(u*3.14159)*shine;
     } else {
       o.core=1.;
       let age=fract(time*(.58+f*.064)+f*.618);
@@ -31497,26 +33759,36 @@ struct Thread {
 );
 
 // src/gpu/traveller.js
-var ASSET = "./assets/hero/traveller-v1.bin.gz";
-var active = typeof location === "undefined" || new URLSearchParams(location.search).get("hero") !== "0";
+var PACKS = ["./assets/hero/traveller-v4.bin.gz", "./assets/hero/traveller-v1.bin.gz"];
+var query2 = typeof location === "undefined" ? null : new URLSearchParams(location.search);
+var active = !query2 || query2.get("hero") !== "0";
+var oldHands = !!query2 && query2.get("hands") === "0";
+async function readPack(url) {
+  const response = await fetch(url, { cache: "force-cache" });
+  if (!response.ok) throw Error("model request " + response.status);
+  let bytes = await response.arrayBuffer();
+  if (new DataView(bytes).getUint16(0) === 8075) {
+    const stream2 = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+    bytes = await new Response(stream2).arrayBuffer();
+  }
+  const n = new DataView(bytes).getUint32(0, true);
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n)));
+  const joints = meta.version === 2 ? 44 : 24;
+  if (meta.version !== 1 && meta.version !== 2 || meta.parents.length !== joints || meta.lod.length !== 3) throw Error("unknown rig");
+  if (meta.version === 2 && (meta.digits?.length !== 10 || meta.clipJoints !== 24)) throw Error("unknown hands");
+  return { bytes, meta };
+}
 async function travellerAsset() {
   if (!active || typeof fetch === "undefined") return null;
-  try {
-    const response = await fetch(ASSET, { cache: "force-cache" });
-    if (!response.ok) throw Error("model request " + response.status);
-    let bytes = await response.arrayBuffer();
-    if (new DataView(bytes).getUint16(0) === 8075) {
-      const stream2 = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
-      bytes = await new Response(stream2).arrayBuffer();
+  for (const url of oldHands ? PACKS.slice(1) : PACKS) {
+    try {
+      return await readPack(url);
+    } catch (err) {
+      console.warn("Traveller pack unavailable: " + url, err.message);
     }
-    const n = new DataView(bytes).getUint32(0, true);
-    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n)));
-    if (meta.version !== 1 || meta.parents.length !== 24 || meta.lod.length !== 3) throw Error("unknown rig");
-    return { bytes, meta };
-  } catch (err) {
-    console.warn("Traveller unavailable, using the original robe", err.message);
-    return null;
   }
+  console.warn("Traveller unavailable, using the original robe");
+  return null;
 }
 var vertexLayout = { arrayStride: 32, attributes: [
   { shaderLocation: 0, offset: 0, format: "float32x3" },
@@ -31539,7 +33811,12 @@ var Traveller = class {
     const { device, sim } = e, { bytes, meta } = asset;
     this.motion = new TravellerMotion(meta, bytes, 4096);
     this.clock = new Float32Array(1);
-    this.palm = new Float32Array(6);
+    this.hands = new Float32Array(6);
+    this.rel = new Float32Array(3);
+    this.ahead = new Float32Array(6);
+    this.palmN = new Float32Array(6);
+    this.tips = new Float32Array(6);
+    this.palm = new Float32Array(11);
     this.ubo = this.own(uniformBuffer(device, "traveller pose", TRAVELLER_FLOATS));
     const upload = (label, offset, n, usage) => {
       const b = this.own(device.createBuffer({ label, size: Math.ceil(n / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }));
@@ -31590,7 +33867,29 @@ var Traveller = class {
     this.clock[0] = e.time;
     const attached = fu[8] > 0 && figTip(fu, this.clock, this.palm, null);
     fu[20] = fu[21] = fu[22] = 0;
+    this.motion.blade = attached ? this.palm.subarray(6, 9) : null;
     this.motion.step(scene2.playerDt ?? scene2.dt ?? 1 / 30, pl, fu, scene2.world, cam, u, attached ? this.palm : null);
+    if (scene2.world) {
+      scene2.world.heroHands = this.motion.handsInWorld(pl, this.hands);
+      const c = this.motion.cast;
+      const m = this.motion, casting = m.gestures && c.kind >= 0;
+      scene2.world.heroPalmN = m.handsInWorld(pl, this.palmN, m.palmN, true);
+      scene2.world.heroTips = m.handsInWorld(pl, this.tips, m.tips);
+      m.handsInWorld(pl, this.ahead, m.ahead);
+      scene2.world.heroCastHand = casting ? this.ahead.subarray(3 * c.lead, 3 * c.lead + 3) : null;
+      if (casting) {
+        const a = this.ahead;
+        this.rel[0] = a[3 * c.lead] - pl.x;
+        this.rel[1] = a[3 * c.lead + 1] - pl.y;
+        this.rel[2] = a[3 * c.lead + 2] - pl.z;
+      }
+      scene2.world.heroCastHandRel = casting ? this.rel : null;
+      scene2.world.heroCastW = casting ? c.arm[c.lead].w : 0;
+      scene2.world.heroBothW = casting ? Math.min(c.arm[0].w, c.arm[1].w) : 0;
+      scene2.world.heroCastPalm = casting ? this.palmN.subarray(3 * c.lead, 3 * c.lead + 3) : null;
+      if (casting) scene2.world.fromHand?.(this.hands[3 * c.lead], this.hands[3 * c.lead + 1], this.hands[3 * c.lead + 2]);
+      if (casting) scene2.world.holdOnHand?.(this.hands[3 * c.lead], this.hands[3 * c.lead + 1], this.hands[3 * c.lead + 2], this.palmN.subarray(3 * c.lead, 3 * c.lead + 3));
+    }
     const x = pl.x - cam.x, y = pl.y + 0.94 - cam.y, z = pl.z - cam.z;
     const pixels = e.renderH * 0.91 / (Math.tan(cam.fov * 0.5) * Math.sqrt(x * x + y * y + z * z + 1e-3));
     if (pixels > (this.level === 0 ? 280 : 320)) this.level = 0;
@@ -32012,7 +34311,7 @@ var SwordFx = class {
 };
 
 // src/gpu/waterball.js
-var WB_MAX = 2;
+var WB_MAX = 3;
 var LAT = 20;
 var LON = 36;
 var WATERBALL = (
@@ -32120,13 +34419,14 @@ var WaterBallView = class {
     });
   }
   // balls: the game's list (game/waterball.js WaterBalls.list: { x, y, z, r, wob, form, vx, vz, ice }), in the window's metres
-  prepare(balls) {
+  // hand: the small one drawn between the traveller's palms while the Gather holds a ball (game/held.js, main.js)
+  prepare(balls, hand = null) {
     this.count = 0;
-    if (!this.pipe || !balls || !balls.length) return;
+    if (!this.pipe || (!balls || !balls.length) && !hand) return;
     const d = this.ubo.data;
     d.fill(0);
     let n = 0;
-    for (const b of balls) {
+    for (const b of hand ? [...balls || [], hand] : balls) {
       if (n >= WB_MAX || !(b.r > 0)) continue;
       const o = n * 12, ice = b.ice || 0;
       d[o] = b.x;
@@ -34307,7 +36607,7 @@ var WR = 33;
 var PULL = 34;
 var LIFT = 35;
 var N = 36;
-var PI = Math.PI;
+var PI2 = Math.PI;
 var clamp7 = (x, a, b) => x < a ? a : x > b ? b : x;
 var smooth3 = (a, b, x) => {
   const t = clamp7((x - a) / (b - a), 0, 1);
@@ -34315,8 +36615,8 @@ var smooth3 = (a, b, x) => {
 };
 var mix = (a, b, t) => a + (b - a) * t;
 var wrap3 = (a) => {
-  while (a > PI) a -= 2 * PI;
-  while (a < -PI) a += 2 * PI;
+  while (a > PI2) a -= 2 * PI2;
+  while (a < -PI2) a += 2 * PI2;
   return a;
 };
 var hash = (x) => {
@@ -34460,7 +36760,7 @@ function legIK(P, side2, target, foot) {
   const hip = pelvisPt(P, [0.095 * side2, 0.92, 0]);
   const d = rY(rZ(sub(target, hip), -P[PROLL]), -P[PYAW]);
   const D = clamp7(len(d), 0.2, THIGH + SHIN - 1e-3);
-  const kn = -(PI - Math.acos(clamp7((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
+  const kn = -(PI2 - Math.acos(clamp7((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
   const ey = -THIGH - SHIN * Math.cos(kn), ez = -SHIN * Math.sin(kn);
   const b = Math.asin(clamp7(d[0] / -ey, -0.9, 0.9));
   const sw = wrap3(Math.atan2(d[2], d[1]) - Math.atan2(ez, ey * Math.cos(b)));
@@ -34481,7 +36781,7 @@ function gait(P, o) {
   const L3 = 0.8 + 0.45 * Math.min(spd, 7);
   const beta = mix(0.52, 0.27, run);
   const lift = mix(0.075, 0.22 + 0.035 * spd, run);
-  const ms = PI * beta, cyc = ph - ms;
+  const ms = PI2 * beta, cyc = ph - ms;
   const walkDrop = 0.03 + 0.035 * (1 - Math.cos(2 * cyc)) / 2, runDrop = 0.07 + 0.05 * (1 + Math.cos(2 * cyc)) / 2;
   const wsh = Math.sin(t * 0.21 + seed * 17) + 0.6 * Math.sin(t * 0.13 + seed * 5);
   const ws = smooth3(-0.6, 0.6, wsh) * 2 - 1;
@@ -34501,7 +36801,7 @@ function gait(P, o) {
   P[HR] = -P[BEND2] * 0.5 - P[PROLL] * 0.3;
   const wide = mix(0.11, 0.075, run);
   for (const side2 of [-1, 1]) {
-    const u = ((ph / (2 * PI) + (side2 > 0 ? 0.5 : 0)) % 1 + 1) % 1;
+    const u = ((ph / (2 * PI2) + (side2 > 0 ? 0.5 : 0)) % 1 + 1) % 1;
     let f, y = 0.08, pitch;
     if (u < beta) {
       const k = u / beta;
@@ -34509,8 +36809,8 @@ function gait(P, o) {
       pitch = 0.22 * (1 - smooth3(0, 0.18, k)) - 0.55 * smooth3(0.55, 1, k) * mix(1, 0.6, run);
     } else {
       const s = (u - beta) / (1 - beta), e = s * s * (3 - 2 * s);
-      f = beta * L3 * (e - 0.5) - run * 0.28 * Math.sin(PI * s) * (1 - s) * Math.min(1, spd / 4);
-      y += lift * Math.pow(Math.sin(PI * s), 0.8);
+      f = beta * L3 * (e - 0.5) - run * 0.28 * Math.sin(PI2 * s) * (1 - s) * Math.min(1, spd / 4);
+      y += lift * Math.pow(Math.sin(PI2 * s), 0.8);
       pitch = -0.5 * (1 - smooth3(0, 0.3, s)) + 0.15 * smooth3(0.3, 0.8, s) + 0.1;
     }
     const restF = 0.012 + 0.035 * (0.5 - 0.5 * side2 * ws) * (0.6 + 0.8 * hash(seed * 3 + side2));
@@ -34721,7 +37021,7 @@ function attack(P, o) {
   P[HY] = -(P[PYAW] + P[TWIST]) * 0.85;
   P[HP] = -P[LEAN] * 0.5;
   P[OZ] = -0.15 * thr * on;
-  legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI * smooth3(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth3(0.3, 0.5, at)) * on - P[OZ]], 0);
+  legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI2 * smooth3(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth3(0.3, 0.5, at)) * on - P[OZ]], 0);
   legIK(P, 1, [0.13, 0.08, 0.2 * on - P[OZ]], 0);
   const behind = [0.24, 1.66, 0.32], over = [0.06, 1.62, -0.42], through = [-0.12, 0.98, -0.36];
   let rh = lerp3(handPt(P, 1), behind, wind);
@@ -34865,9 +37165,9 @@ function swim(P, o) {
     P[A + 1] = 0.75 + 0.35 * k;
     P[A + 2] = 0.6 - 0.25 * k;
     P[A + 3] = 0.3;
-    P[G5] = 0.35 + 0.3 * Math.sin(f * 1.3 + (side2 > 0 ? PI : 0));
+    P[G5] = 0.35 + 0.3 * Math.sin(f * 1.3 + (side2 > 0 ? PI2 : 0));
     P[G5 + 1] = 0.1;
-    P[G5 + 2] = -0.5 - 0.3 * Math.sin(f * 1.3 + (side2 > 0 ? PI : 0));
+    P[G5 + 2] = -0.5 - 0.3 * Math.sin(f * 1.3 + (side2 > 0 ? PI2 : 0));
     P[G5 + 3] = -0.6;
   }
 }
@@ -34894,7 +37194,7 @@ function lying(P, o, k) {
   Q3[HY] = hash(s * 23) > 0.5 ? 0.7 : -0.7;
   Q3[HP] = -0.1;
   Q3[SHRUG] = 0.01 * Math.sin(o.t * 1.4 + s * 9);
-  const fall = smooth3(0, 1, k), mid = Math.sin(PI * clamp7(k, 0, 1));
+  const fall = smooth3(0, 1, k), mid = Math.sin(PI2 * clamp7(k, 0, 1));
   Q3[WL] = P[WL];
   Q3[WR] = P[WR];
   const P02 = P.slice();
@@ -34906,7 +37206,7 @@ function lying(P, o, k) {
   P[RL + 2] -= 0.6 * mid;
   P[LL] += 0.3 * mid;
   P[RL] += 0.2 * mid;
-  const a = fall * PI / 2;
+  const a = fall * PI2 / 2;
   rootAbout(P, a, 0, [0, 0, 0.12]);
 }
 function rootAbout(P, pitch, roll, q) {
@@ -34930,18 +37230,18 @@ function getUp(P, o) {
   const a = smooth3(0, 0.38, g), b = smooth3(0.34, 0.66, g), c = smooth3(0.62, 1, g);
   const Q3 = new Float32Array(N);
   lying(Q3, o, 1);
-  const pitch = PI / 2 * (1 - a);
+  const pitch = PI2 / 2 * (1 - a);
   const sit = new Float32Array(N);
   sit.set(Q3);
   sit[DROP] = 0;
   sit[LEAN] = 0.25 * a;
   sit[HY] = Q3[HY] * (1 - a);
   sit[HP] = 0.2 * a;
-  sit[LL] = PI / 2 - pitch + mix(Q3[LL], 0.15, a);
+  sit[LL] = PI2 / 2 - pitch + mix(Q3[LL], 0.15, a);
   sit[LL + 1] = mix(Q3[LL + 1], 0.1, a);
   sit[LL + 2] = mix(Q3[LL + 2], -0.5, a);
   sit[LL + 3] = mix(Q3[LL + 3], 0.2, a);
-  sit[RL] = PI / 2 - pitch + mix(Q3[RL], 0.4, a);
+  sit[RL] = PI2 / 2 - pitch + mix(Q3[RL], 0.4, a);
   sit[RL + 1] = mix(Q3[RL + 1], 0.12, a);
   sit[RL + 2] = mix(Q3[RL + 2], -1.4, a);
   sit[RL + 3] = mix(Q3[RL + 3], 0.3, a);
@@ -34976,12 +37276,12 @@ function getUp(P, o) {
   out[WL] = c > 0.5 ? st[WL] : WRIST0;
   out[WR] = c > 0.5 ? st[WR] : WRIST0;
   if (b > 0 && b < 1) {
-    const push = Math.sin(PI * b);
+    const push = Math.sin(PI2 * b);
     out[RA] = mix(out[RA], -0.2, push);
     out[RA + 1] = mix(out[RA + 1], 0.3, push);
     out[RA + 2] = mix(out[RA + 2], 0.05, push);
   }
-  out[HY] += 0.3 * Math.sin(PI * c) * (s > 0.5 ? 1 : -1);
+  out[HY] += 0.3 * Math.sin(PI2 * c) * (s > 0.5 ? 1 : -1);
   P.set(out);
 }
 function airborne(P, o, k) {
@@ -35111,8 +37411,8 @@ var Mind = class {
 var tmpA = new Float32Array(N);
 var tmpB = new Float32Array(N);
 var PeoplePoser = class {
-  constructor(max2) {
-    this.minds = Array.from({ length: max2 + 1 }, () => new Mind());
+  constructor(max4) {
+    this.minds = Array.from({ length: max4 + 1 }, () => new Mind());
     this.biome = 0;
   }
   // Writes one person's row for the shader (PERSON_FLOATS at `o` of `out`) from its row from the game (24 at `r` of
@@ -37992,13 +40292,13 @@ function parseWaterPack(buf) {
   if (dv.getUint32(0, true) === MAGIC_WT && dv.getUint32(4, true) === 2) return parseWaterPackV2(buf, dv);
   if (dv.getUint32(0, true) !== MAGIC_WT || dv.getUint32(4, true) !== 1) return null;
   const flags = dv.getUint32(8, true);
-  const w = dv.getUint32(12, true), h = dv.getUint32(16, true), frames = dv.getUint32(20, true);
+  const w = dv.getUint32(12, true), h = dv.getUint32(16, true), frames2 = dv.getUint32(20, true);
   const period = dv.getFloat32(36, true) || 8;
-  const bytes = frames * w * h * 4;
+  const bytes = frames2 * w * h * 4;
   if (buf.byteLength < 64 + bytes) return null;
   const data = new Uint8Array(buf.subarray(64, 64 + bytes));
   if (flags & 1) undeltaRGBA(data);
-  return { ver: 1, w, h, frames, period, data, words: new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2), bytes: buf.byteLength };
+  return { ver: 1, w, h, frames: frames2, period, data, words: new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2), bytes: buf.byteLength };
 }
 var _waterRead = /* @__PURE__ */ new Map();
 async function waterPackRead(url) {
@@ -41584,7 +43884,7 @@ var Engine = class {
     this.traveller?.step(this, scene2, fu);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene2.player);
-    this.waterBalls?.prepare(scene2.world.waterBalls);
+    this.waterBalls?.prepare(scene2.world.waterBalls, scene2.world.handBall);
     if (this.parts.folk) this.folk.prepare(cam, h);
     pm[1] = performance.now();
     const c = this.counts;
@@ -44309,16 +46609,16 @@ var Sound = class {
 };
 
 // src/game/benchscript.js
-var WIND3 = 0;
-var FIRE2 = 1;
-var WATER2 = 2;
+var WIND4 = 0;
+var FIRE3 = 1;
+var WATER3 = 2;
 var GRAV = 3;
-var ICE3 = 4;
+var ICE4 = 4;
 var BOLT2 = 5;
-var MIST2 = 6;
+var MIST3 = 6;
 var GROW = 7;
-var TIME2 = 8;
-var SPACE2 = 9;
+var TIME3 = 8;
+var SPACE3 = 9;
 var LADDER2 = [0, 10, 20, 30, 45, 60, 80, 100, 125, 150, 180];
 function testScript(totalSeconds = 600) {
   const s = [
@@ -44329,7 +46629,7 @@ function testScript(totalSeconds = 600) {
       dur: 25,
       go: [[1520, 1525, "walk"], [1490, 1600], [1440, 1640, "sprint"]],
       jumpEvery: 4,
-      casts: [{ t: 6, power: WIND3 }, { t: 14, power: GRAV }, { t: 20, power: WATER2 }]
+      casts: [{ t: 6, power: WIND4 }, { t: 14, power: GRAV }, { t: 20, power: WATER3 }]
     },
     {
       name: "hollow: water, gravity, wind",
@@ -44338,11 +46638,11 @@ function testScript(totalSeconds = 600) {
       yaw: 0.4,
       face: 0.4,
       casts: [
-        { t: 1, power: WATER2, hold: 16, pitch: 0.06 },
+        { t: 1, power: WATER3, hold: 16, pitch: 0.06 },
         { t: 19, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
-        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
+        { t: 29, power: WIND4, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
         { t: 39, power: GRAV, pitch: 0.06 },
-        { t: 41, power: FIRE2, hold: 3, pitch: 0.06 }
+        { t: 41, power: FIRE3, hold: 3, pitch: 0.06 }
       ]
     },
     {
@@ -44353,14 +46653,14 @@ function testScript(totalSeconds = 600) {
       go: [[2380, 1310, "sprint"], [2440, 1270, "sprint"]],
       face: 1.3,
       casts: [
-        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
-        { t: 24, power: WIND3, hold: 9, pitch: 0.07 },
+        { t: 12, power: WIND4, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
+        { t: 24, power: WIND4, hold: 9, pitch: 0.07 },
         { t: 35, power: GRAV, pitch: 0.06 },
-        { t: 38, power: WATER2, hold: 6, pitch: 0.08 },
-        { t: 46, power: FIRE2, hold: 8, pitch: 0.08 },
+        { t: 38, power: WATER3, hold: 6, pitch: 0.08 },
+        { t: 46, power: FIRE3, hold: 8, pitch: 0.08 },
         { t: 56, power: GRAV, hold: 9, pitch: 0.07, dir: [0, 1] },
-        { t: 67, power: WIND3 },
-        { t: 70, power: WIND3 }
+        { t: 67, power: WIND4 },
+        { t: 70, power: WIND4 }
       ]
     },
     {
@@ -44371,13 +46671,13 @@ function testScript(totalSeconds = 600) {
       face: 3,
       go: [[900, 2170, "walk"]],
       casts: [
-        { t: 3, power: FIRE2, pitch: 0.09 },
-        { t: 6, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 },
-        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
+        { t: 3, power: FIRE3, pitch: 0.09 },
+        { t: 6, power: FIRE3, hold: 5, pitch: 0.07, sweep: 0.5 },
+        { t: 20, power: WIND4, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
         { t: 34, power: GRAV, hold: 6, pitch: 0.07, dir: [0, 1] },
-        { t: 44, power: WATER2, hold: 9, pitch: 0.07, sweep: 0.4 },
-        { t: 56, power: WATER2, hold: 10, pitch: 0.06, area: 0.72 },
-        { t: 70, power: FIRE2, hold: 6, pitch: 0.05, sweep: 0.6 }
+        { t: 44, power: WATER3, hold: 9, pitch: 0.07, sweep: 0.4 },
+        { t: 56, power: WATER3, hold: 10, pitch: 0.06, area: 0.72 },
+        { t: 70, power: FIRE3, hold: 6, pitch: 0.05, sweep: 0.6 }
       ]
     },
     {
@@ -44389,12 +46689,12 @@ function testScript(totalSeconds = 600) {
       go: [[1536, 770, "run"]],
       casts: [
         { t: 4, power: GRAV, pitch: -0.02 },
-        { t: 12, power: FIRE2, hold: 9, pitch: 0 },
-        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
-        { t: 37, power: WATER2, hold: 6, pitch: 0 },
+        { t: 12, power: FIRE3, hold: 9, pitch: 0 },
+        { t: 24, power: WIND4, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
+        { t: 37, power: WATER3, hold: 6, pitch: 0 },
         { t: 46, power: GRAV, hold: 9, pitch: 0 },
         { t: 58, power: GRAV, pitch: -0.05 },
-        { t: 62, power: WATER2, hold: 9, pitch: 0.06, area: 0.72 }
+        { t: 62, power: WATER3, hold: 9, pitch: 0.06, area: 0.72 }
       ]
     },
     {
@@ -44405,11 +46705,11 @@ function testScript(totalSeconds = 600) {
       face: -1.57,
       go: [[880, 1500, "run"]],
       casts: [
-        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
+        { t: 4, power: WIND4, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
         { t: 15, power: GRAV, hold: 11, pitch: 0.05, dir: [0, 1] },
-        { t: 28, power: WATER2, pitch: 0.06 },
-        { t: 31, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
-        { t: 42, power: FIRE2, hold: 8, pitch: 0.05 },
+        { t: 28, power: WATER3, pitch: 0.06 },
+        { t: 31, power: WATER3, hold: 8, pitch: 0.06, area: 0.72 },
+        { t: 42, power: FIRE3, hold: 8, pitch: 0.05 },
         { t: 52, power: GRAV, pitch: 0.05 }
       ]
     },
@@ -44421,18 +46721,18 @@ function testScript(totalSeconds = 600) {
       jumpEvery: 5,
       go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "sprint"], [950, 2330, "sprint"], [980, 2260, "sprint"], [920, 2200, "sprint"], [860, 2240, "sprint"], [900, 2300, "run"]],
       casts: [
-        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
-        { t: 21, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
+        { t: 2, power: FIRE3, hold: 6, pitch: 0.06, sweep: 0.6 },
+        { t: 10, power: WIND4, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 21, power: WATER3, hold: 8, pitch: 0.06, area: 0.72 },
         { t: 31, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
-        { t: 41, power: FIRE2, hold: 7, pitch: 0.05, sweep: 0.7 },
-        { t: 50, power: WIND3, hold: 10, pitch: 0.06 },
+        { t: 41, power: FIRE3, hold: 7, pitch: 0.05, sweep: 0.7 },
+        { t: 50, power: WIND4, hold: 10, pitch: 0.06 },
         { t: 62, power: GRAV },
-        { t: 65, power: WATER2, hold: 8, pitch: 0.07, sweep: 0.3 },
-        { t: 75, power: FIRE2, hold: 8, pitch: 0.06, sweep: 0.5 },
-        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
+        { t: 65, power: WATER3, hold: 8, pitch: 0.07, sweep: 0.3 },
+        { t: 75, power: FIRE3, hold: 8, pitch: 0.06, sweep: 0.5 },
+        { t: 85, power: WIND4, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
         { t: 96, power: GRAV, hold: 8, pitch: 0.05, dir: [0, 1] },
-        { t: 106, power: WIND3 }
+        { t: 106, power: WIND4 }
       ]
     }
   ];
@@ -44563,7 +46863,7 @@ function checkScript(place = "test") {
       at: [1560, 1500],
       yaw: 0.9,
       face: 0.9,
-      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND3, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE3, hold: 4, pitch: 0.08, dir: [0, 1] }]
+      casts: [{ t: 2, power: FIRE3, hold: 6, pitch: 0.08 }, { t: 10, power: WIND4, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE4, hold: 4, pitch: 0.08, dir: [0, 1] }]
     },
     {
       name: "among the pines: fire, wind into it, water on it, a lift",
@@ -44571,7 +46871,7 @@ function checkScript(place = "test") {
       at: [1010, 2240],
       yaw: 0.6,
       face: 0.6,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND3, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER2, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }]
+      casts: [{ t: 2, power: FIRE3, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND4, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER3, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }]
     },
     {
       name: "on the slope: a slam for a slide, a whirl in the snow, two winds",
@@ -44580,7 +46880,7 @@ function checkScript(place = "test") {
       yaw: -0.9,
       face: -0.9,
       pitch: 0,
-      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND3, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND3, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND3, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER2, hold: 6, pitch: 0.04, area: 0.3 }]
+      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND4, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND4, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND4, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER3, hold: 6, pitch: 0.04, area: 0.3 }]
     },
     {
       name: "a gather that falls in on itself, and a run down the valley",
@@ -44589,7 +46889,7 @@ function checkScript(place = "test") {
       yaw: 3.9,
       jumpEvery: 6,
       go: [[1340, 1790, "walk"], [1250, 1920, "sprint"], [1150, 2060, "sprint"], [1040, 2200, "sprint"]],
-      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE3 }, { t: 16, power: FIRE2 }, { t: 18, power: WATER2 }]
+      casts: [{ t: 1, power: GRAV, hold: 3.2, pitch: 0.1, area: 0 }, { t: 14, power: ICE4 }, { t: 16, power: FIRE3 }, { t: 18, power: WATER3 }]
     },
     flight([1300, 1900], [1800, 1150], [1560, 1500])
   ];
@@ -44604,10 +46904,10 @@ function checkScript(place = "test") {
       yaw: 0.785,
       face: 0.785,
       casts: [
-        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
-        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
-        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
-        { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
+        { t: 1, power: WIND4, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
+        { t: 7, power: WIND4, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
+        { t: 14, power: WIND4, hold: 6, pitch: 0.1, area: 0.22 },
+        { t: 21, power: FIRE3, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
         { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
       ]
     },
@@ -44617,7 +46917,7 @@ function checkScript(place = "test") {
       at: [1752, 1662],
       yaw: 2.03,
       face: 2.03,
-      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
+      casts: [{ t: 2, power: WIND4, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND4, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
     },
     {
       name: "tall grass: fire with the wind behind it, then water on it",
@@ -44625,7 +46925,7 @@ function checkScript(place = "test") {
       at: [1250, 1560],
       yaw: -1.2,
       face: -1.2,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE3, hold: 4, pitch: 0.08 }]
+      casts: [{ t: 2, power: FIRE3, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND4, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER3, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE4, hold: 4, pitch: 0.08 }]
     },
     {
       name: "among the sunflowers: a crush, two winds against each other, a black hole",
@@ -44635,11 +46935,11 @@ function checkScript(place = "test") {
       face: 0.785,
       casts: [
         { t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 },
-        { t: 8, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
-        { t: 13.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 8, power: WIND4, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 13.5, power: WIND4, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
         { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 },
-        { t: 32, power: WATER2 },
-        { t: 34, power: ICE3 }
+        { t: 32, power: WATER3 },
+        { t: 34, power: ICE4 }
       ]
     },
     // (a storm (30 m: benchArea keeps the old slider place's size); mist, then a wind that blows it away; bloom; time slowed, then rewound; a pair of portals, a
@@ -44653,14 +46953,14 @@ function checkScript(place = "test") {
       face: 3.14,
       casts: [
         { t: 1, power: BOLT2, hold: 5, pitch: 0.1, area: 0.8 },
-        { t: 6.5, power: MIST2, hold: 4, pitch: 0.1, area: 0.8 },
-        { t: 11.5, power: WIND3, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
+        { t: 6.5, power: MIST3, hold: 4, pitch: 0.1, area: 0.8 },
+        { t: 11.5, power: WIND4, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
         { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 },
-        { t: 22.5, power: TIME2, hold: 3, pitch: 0.12, area: 0.6 },
-        { t: 27, power: TIME2, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
-        { t: 31.5, power: SPACE2, hold: 2, pitch: 0.12, dir: [0, 1], str: 0.6, area: 0.3 },
-        { t: 35, power: SPACE2, hold: 0.15, pitch: 1.2 },
-        { t: 36.5, power: WATER2, hold: 3, pitch: 0.12 }
+        { t: 22.5, power: TIME3, hold: 3, pitch: 0.12, area: 0.6 },
+        { t: 27, power: TIME3, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
+        { t: 31.5, power: SPACE3, hold: 2, pitch: 0.12, dir: [0, 1], str: 0.6, area: 0.3 },
+        { t: 35, power: SPACE3, hold: 0.15, pitch: 1.2 },
+        { t: 36.5, power: WATER3, hold: 3, pitch: 0.12 }
       ]
     },
     flight([1e3, 1536], [2100, 1536], [1536, 1536])
@@ -44673,7 +46973,7 @@ function checkScript(place = "test") {
       at: [985, 2140],
       yaw: -1,
       face: -1,
-      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
+      casts: [{ t: 2, power: WIND4, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE3, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER3, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
     },
     {
       name: "dunes: wind, then water and heat close by",
@@ -44681,7 +46981,7 @@ function checkScript(place = "test") {
       at: [1500, 1420],
       yaw: 1.2,
       face: 1.2,
-      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
+      casts: [{ t: 3, power: WIND4, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER3, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE3, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
     },
     {
       name: "riverbed: a jet, ice on it, heat on the ice, a crush",
@@ -44690,10 +46990,10 @@ function checkScript(place = "test") {
       yaw: 2.75,
       face: 2.75,
       casts: [
-        { t: 2, power: WATER2, hold: 7, pitch: 0.07, dir: [0, 1] },
-        { t: 10, power: ICE3, hold: 6, pitch: 0.07, area: 0.25 },
-        { t: 17, power: FIRE2, hold: 6, pitch: 0.07 },
-        { t: 24, power: ICE3, hold: 4, pitch: 0.07, dir: [0, 1] },
+        { t: 2, power: WATER3, hold: 7, pitch: 0.07, dir: [0, 1] },
+        { t: 10, power: ICE4, hold: 6, pitch: 0.07, area: 0.25 },
+        { t: 17, power: FIRE3, hold: 6, pitch: 0.07 },
+        { t: 24, power: ICE4, hold: 4, pitch: 0.07, dir: [0, 1] },
         { t: 29, power: GRAV, hold: 4, pitch: 0.07, dir: [0, -1], area: 0.3 }
       ]
     },
@@ -44704,13 +47004,13 @@ function checkScript(place = "test") {
       yaw: 1.2,
       face: 1.2,
       casts: [
-        { t: 2, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
-        { t: 7.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
-        { t: 14, power: WIND3, hold: 6, pitch: 0.06, area: 0.2 },
+        { t: 2, power: WIND4, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 7.5, power: WIND4, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 14, power: WIND4, hold: 6, pitch: 0.06, area: 0.2 },
         { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 },
-        { t: 34, power: FIRE2 },
-        { t: 36, power: WATER2 },
-        { t: 38, power: ICE3 }
+        { t: 34, power: FIRE3 },
+        { t: 36, power: WATER3 },
+        { t: 38, power: ICE4 }
       ]
     },
     flight([1e3, 1536], [2100, 1536], [1536, 1536])
@@ -44723,7 +47023,7 @@ function checkScript(place = "test") {
       at: [2420, 1280],
       yaw: 1.3,
       face: 1.3,
-      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 3, power: WIND4, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER3, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE3, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
     },
     {
       name: "meadow: fire, wind, rain",
@@ -44731,7 +47031,7 @@ function checkScript(place = "test") {
       at: [900, 2150],
       yaw: 3,
       face: 3,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 2, power: FIRE3, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND4, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER3, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
     },
     {
       name: "snow slope: heat, blizzard",
@@ -44739,7 +47039,7 @@ function checkScript(place = "test") {
       at: [1536, 800],
       yaw: 0,
       face: 0,
-      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
+      casts: [{ t: 2, power: FIRE3, hold: 7, pitch: 0 }, { t: 11, power: WIND4, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
     },
     {
       name: "everything at once",
@@ -44749,10 +47049,10 @@ function checkScript(place = "test") {
       jumpEvery: 5,
       go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "run"]],
       casts: [
-        { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
-        { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
-        { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
+        { t: 2, power: FIRE3, hold: 6, pitch: 0.06, sweep: 0.6 },
+        { t: 10, power: WIND4, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 19, power: WATER3, hold: 7, pitch: 0.07, sweep: 0.3 },
+        { t: 28, power: FIRE3, hold: 6, pitch: 0.06, sweep: 0.5 },
         { t: 35, power: GRAV }
       ]
     },
@@ -44763,13 +47063,13 @@ var COST_PARTS = ["terrain", "farLand", "trees", "groves", "plants", "flowers", 
 var HEAVY_PARTS = ["particles", "clouds", "sky", "terrain", "plants", "trees", "flowers", "rest"];
 var FOREST_PARTS = ["leafCards", "farTrees", "treeShadows"];
 var HEAVY_CASTS = [
-  [0.5, FIRE2, 3, 0.8, -0.4],
-  [4.5, ICE3, 3, 0.8, 0.4],
+  [0.5, FIRE3, 3, 0.8, -0.4],
+  [4.5, ICE4, 3, 0.8, 0.4],
   [8.5, GROW, 2, 0.8, 0],
-  [11.5, MIST2, 3, 1, 0],
-  [15.5, TIME2, 2, 1, 0],
-  [18.5, WIND3, 3, 1, 0, [1, 0]],
-  [22.5, WATER2, 4, 1, 0],
+  [11.5, MIST3, 3, 1, 0],
+  [15.5, TIME3, 2, 1, 0],
+  [18.5, WIND4, 3, 1, 0, [1, 0]],
+  [22.5, WATER3, 4, 1, 0],
   [27.5, BOLT2, 5.3, 1, 0]
 ];
 var COST_SPOTS = {
@@ -44808,7 +47108,7 @@ function quickScript(seconds = 12) {
       dur: seconds,
       go: [[0, 0, "run"]],
       relative: true,
-      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
+      casts: [{ t: 1, power: WIND4, hold: 2, pitch: 0.06 }, { t: 4, power: WATER3, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE3, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
     }
   ];
 }
@@ -45383,7 +47683,7 @@ var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp4 = (a, b) => Math.sqrt(a * a + b * b);
 var clamp8 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ease = (t) => {
+var ease2 = (t) => {
   const k = clamp8(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
@@ -46339,7 +48639,7 @@ var FolkCut = class {
   // an earlier push, done or under way, made part of where it starts from (so a new one does not snap it back)
   _foldKnock(q) {
     if (q.kt < 0) return;
-    const e = ease(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
+    const e = ease2(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
     const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
     const turn2 = (x, z, out) => {
       out[0] = c * x + sn * z;
@@ -46697,7 +48997,7 @@ var FolkCut = class {
     } else if (q.mode === 2 || q.mode === 3) {
       const tt = tau - (q.mode === 2 ? q.wait : 0), th = tt > 0 ? q.lean * Math.min(1, tt / TOPPLE * (tt / TOPPLE)) : 0;
       setAxis(R2, q.ax, 0, q.az, th);
-      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease(tt / TOPPLE);
+      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease2(tt / TOPPLE);
       Ax = q.px + R2[0] * rx + R2[1] * ry + R2[2] * rz + q.sx * e;
       Ay = q.py + R2[3] * rx + R2[4] * ry + R2[5] * rz;
       Az = q.pz + R2[6] * rx + R2[7] * ry + R2[8] * rz + q.sz * e;
@@ -46718,7 +49018,7 @@ var FolkCut = class {
     }
     if (q.kt >= 0) {
       q.kt += dt;
-      const e = ease(q.kt / 0.45);
+      const e = ease2(q.kt / 0.45);
       Ax += q.kx * e;
       Az += q.kz * e;
       Ay += 2.4 * e * (1 - e);
@@ -46786,7 +49086,7 @@ var FolkCut = class {
     let x = q.x0, y = q.y0, z = q.z0;
     if (tau > 0) {
       if (q.mode === 0) {
-        const e = ease(tau);
+        const e = ease2(tau);
         x += q.dx * 3 * e;
         z += q.dz * 3 * e;
         if (tau > 0.7) {
@@ -46798,7 +49098,7 @@ var FolkCut = class {
         }
         y += q.drop;
       } else if (q.mode === 2) {
-        const e = ease(tau);
+        const e = ease2(tau);
         x += q.dx * 0.5 * e;
         z += q.dz * 0.5 * e;
         y -= Math.min(1, tau / 8);
@@ -51991,6 +54291,8 @@ var pageW = new Float32Array(8);
 var seenForms = /* @__PURE__ */ new Set();
 var frameStart = new Float64Array(64);
 var stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
+var castHandAt = new Float64Array(3);
+var handBall = { x: 0, y: 0, z: 0, r: 0, wob: 0.3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0 };
 var around = {
   solid: 0,
   water: 0,
@@ -52433,8 +54735,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     world.time = 0;
     powers.reset();
     sword.warm = 3;
-    world.castKind = world.castTap = -1;
+    world.castKind = world.castTap = world.castLetGo = -1;
     world.castCharge = 0;
+    world.castSent = world.castStrike = false;
+    world.castAbility = world.castForm = "";
     scene.playerDt = 1 / 30;
     world.viewW = world.viewW || 1280;
     world.viewH = world.viewH || 720;
@@ -52807,11 +55111,52 @@ function frame(t, interval) {
   }
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
+  world.fromHand ??= (x, y, z) => powers.fromHand(x, y, z);
+  world.holdOnHand ??= (x, y, z, n) => powers.holdOnHand(x, y, z, n);
+  {
+    const r = world.heroCastHandRel;
+    powers.castHand = r ? (castHandAt[0] = player.x + r[0], castHandAt[1] = player.y + r[1], castHandAt[2] = player.z + r[2], castHandAt) : null;
+  }
+  powers.castPalm = world.heroCastPalm || null;
+  powers.castW = world.heroCastW || 0;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);
   world.castKind = powers.active;
   world.castTap = powers.tapped;
   world.castCharge = powers.charge;
+  world.castAbility = powers.ability;
+  world.castForm = powers.form;
+  world.castSent = powers.sent;
+  world.castLetGo = powers.letGo;
+  world.castLetGoAbility = powers.letGoAbility;
+  world.castLetGoTap = powers.letGoTap;
+  world.castAim = powers.aimAt;
+  world.castDir = powers.aimDir;
+  world.castThrown = powers.thrown;
+  world.castBall = powers.active === 3 && !!powers.wb.hand;
+  {
+    const H = world.heroHands, hb = handBall;
+    if (world.castBall && H) {
+      hb.shrink = 0;
+      hb.on = true;
+    } else if (hb.on) {
+      hb.shrink += dt;
+      if (hb.shrink >= HELD.water.shrink || !H) hb.on = false;
+    }
+    if (hb.on && H) {
+      hb.x = (H[0] + H[3]) * 0.5;
+      hb.y = (H[1] + H[4]) * 0.5;
+      hb.z = (H[2] + H[5]) * 0.5;
+      hb.r = HELD.water.r * (1 - hb.shrink / HELD.water.shrink) * Math.min(1, Math.max(0, ((world.heroBothW ?? 1) - 0.05) / 0.5));
+    }
+    world.handBall = hb.on && H ? hb : null;
+  }
+  {
+    const bolt = powers.active === 5 ? powers.thunder.find((t2) => Math.hypot(t2.x - powers.aimAt[0], t2.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0)) : null;
+    world.castStrike = !!bolt;
+    world.castStrikeAt = bolt ? [bolt.x, powers.aimAt[1], bolt.z] : null;
+  }
+  world.groundSlope = Math.hypot(around.slopeX, around.slopeZ);
   scene.playerDt = dt;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
