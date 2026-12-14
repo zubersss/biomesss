@@ -391,6 +391,20 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     assert.ok(worst <= ARM_SLEW.hold * 180 / Math.PI / 30 + 1 && move <= .3, 'the sword drawn mid-cast: ' + worst.toFixed(1) + ' degrees, ' + move.toFixed(2) + ' m in a frame');
     console.log('the sword drawn mid-cast: the right arm ' + worst.toFixed(1) + ' degrees and the wrist ' + (move * 100).toFixed(0) + ' cm a frame at most');
   }
+  // the feet stay on the ground through a cast's crouch (review 12: the Landing clip's legs blended in for a crouch
+  // took the ankles 5-10 cm into the ground): every ability held and let go, each ankle within 2 cm of standing
+  {
+    const r0 = rig(2, true); r0.frames(40); const stand = [r0.j[10], r0.j[22]];
+    let worst = 0, where = '';
+    for (let kind = 0; kind < 10; kind++) for (const ab of ABILITIES[kind].map(a => a.key)) {
+      const r = rig(2, true); r.frames(10);
+      const look = l => { for (const k of [0, 1]) { const d = stand[k] - r.j[3 * (k ? 7 : 3) + 1]; if (d > worst) { worst = d; where = kind + ' ' + ab + ' ' + l; } } };
+      r.world.castKind = kind; r.world.castAbility = ab; r.world.castCharge = 1; for (let i = 0; i < 40; i++) { r.frames(1); look('held'); }
+      r.world.castKind = -1; r.world.castLetGo = kind; r.world.castLetGoAbility = ab; r.frames(1); r.world.castLetGo = -1; for (let i = 0; i < 30; i++) { r.frames(1); look('let go'); }
+    }
+    assert.ok(worst <= .02, 'an ankle ' + (worst * 100).toFixed(1) + ' cm into the ground (' + where + ')');
+    console.log('crouches: the ankles ' + (worst * 100).toFixed(1) + ' cm below standing at most (' + where + ')');
+  }
   // the recoil (H8 d): what is let go rocks the hips back no more than 0.15 m, however hard it is thrown; and it leaves
   // the sword-out pose and the three-point landing as they are (a kick in either changes no joint)
   {

@@ -202,7 +202,7 @@ export class TravellerMotion {
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
     this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.ankleY=new Float32Array(3);
     this.reset();
   }
   reset() {
@@ -340,14 +340,18 @@ export class TravellerMotion {
     this.sinkNow+=max(-most,min(most,want-this.sinkNow));
     const sink=this.sinkNow, toe=this.cast.body.toe*stand;
     moved+=abs(hx)+abs(hz)+sink+toe;
+    // (each ankle's height standing as the clips have it, kept while nothing crouches: a crouch plants the feet no
+    // lower than that, review 12; the Landing clip's legs blended in for a crouch took the ankles down 5-10 cm)
+    { const J=this.joints, A=this.ankleY; if(!A[2]){A[0]=J[10];A[1]=J[22];A[2]=1;}
+      if(pl.onGround && brace<.001 && this.cast.body.crouch<.005 && this.landW<.005 && this.ground>.99 && fly<.01) for(let k=0;k<2;k++)A[k]+=(J[3*(k?7:3)+1]-A[k])*(1-Math.exp(-dt*4)); }
     // (only when something moves: a held storm or a light field stands as the clips have it, in one pass)
-    if(brace>.01 || (stand>.01 && moved>1e-3)) {
+    if(brace>.01 || (stand>.01 && moved>1e-3) || (stand>.01 && this.cast.body.crouch>.005)) {
       const j=this.joints, g=this.global;
       for(let k=0;k<2;k++){const a=k?7:3;
         for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
         for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];
         F.reach[k]=hypot(j[3*a]-j[3*a-6],j[3*a+1]-j[3*a-5],j[3*a+2]-j[3*a-4]);
-        F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
+        F.at[3*k+1]=max(F.at[3*k+1],this.ankleY[k]); F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
         // (knees forward over the toes more than out: knees far out stretch the robe between them into a hoop)
         F.knee[3*k]+=(k?1:-1)*min(.12,sink*.5); F.knee[3*k+2]-=sink*2;
         if(brace>.001){
