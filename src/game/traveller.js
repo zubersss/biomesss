@@ -209,7 +209,7 @@ export class TravellerMotion {
     this.v8=[0,1,2,3,4].map(()=>new Float64Array(3));
     this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.slewMost=.5; this.slewMost=0; this.ankleY=new Float32Array(3);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3);
     this.reset();
   }
   reset() {
@@ -696,7 +696,7 @@ export class TravellerMotion {
     const E=this.v8[2];
     for(let l=0;l<3;l++)E[l]=S[l]+la*(cosA*dT[l]+sinA*pole[l]);
     // (by how deep it would go, eased at 12/s from last frame's: a hard switch popped the elbow 60 degrees in a frame)
-    { const want=smooth(0,.2,this.keepOut(E,.05,true)), was=this.swingOut[side];
+    { this.keepOut(E,.05,true); const want=smooth(0,.2,this.deepest), was=this.swingOut[side];
       const k=was+(want-was)*(1-Math.exp(-this.dtNow*12)); this.swingOut[side+2]=k;
       if(k>.001){ pole[0]+=m*1.4*k; ortho(dT,pole); } }
     // (the elbow's way turns at most POLE_TURN rad/s (0.3 a frame at 30 fps), against last frame's as the arm is solved
@@ -874,7 +874,7 @@ export class TravellerMotion {
         if(!test&&r>1e-4){q[0]=cx+dx/r*R;q[1]=cy+dy/r*R;q[2]=cz+dz/r*R;}
       }
     }
-    return deepest;
+    this.deepest=deepest;   // (in a field, not returned: a double returned from a call that is not inlined is boxed)
   }
   // a[i..] turned toward b[j..] by w, along the same way round as last frame (slot): two rotations that come to
   // face each other no longer swap which way round the blend goes, which turned a hand right over in a frame
