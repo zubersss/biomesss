@@ -1,4 +1,4 @@
-import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH } from '../../game/powers.js';
+import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1759,12 +1759,20 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
       up += impulse * 0.28;
     }
   }` : ''}
-  // whirls: their turning air is worked out directly wherever it is needed (whirlAt); the grid only carries the
-  // rising air over them (for smoke and cloud) and the air drawn in from further off
+  ${AIR_MOTION ? `// Where a gust piles up or meets a rising face, part of it spills upward. The lee
+  // and the back of the gust bring things down. Use the slopes and divergence already in hand.
+  up += 0.2 * clamp(0.55 * dot(v, grad) - 0.42 * div * cw, -1.6, 4.5);` : ''}
+  // The sharp core is still worked out directly (whirlAt).
   for (var i = 0; i < 4; i++) {
     let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = q - w.xy; let d = length(r);
     up += w.w * 0.3 * areaOf(d, max(w.z, cw)) * dt;
+    ${AIR_MOTION ? `// Spin the surrounding air too. Drive it towards a bounded speed, so its turn
+    // travels on with the wind after release without continually adding speed at the core.
+    let radius = max(w.z, cw);
+    let tangent = vec2f(-r.y, r.x) / max(d, radius * 0.55);
+    let spin = min(0.38 * w.w, 13.0) * min(w.z / cw, 1.0);
+    v += tangent * (spin - dot(v, tangent)) * areaOf(d, radius * 2.0) * min(dt * 3.5, 1.0);` : ''}
     v -= r / max(d, 1.0) * w.w * 0.25 * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));
   }
   let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
@@ -2313,6 +2321,13 @@ fn fieldAt(q : vec2f) -> f32 {
             ${IMPACTS ? 'if (blow + hvy.x > 0.0) { w[11] = min(w[11], 0.065 * few); }' : ''}
           }
         }
+        ${AIR_MOTION ? `// A whirl already has a quarter of the pool looking along its arms. A full rate of
+        // brush dust and petals on top of that hid the turn and crowded out other materials.
+        if (wh0.w > 0.0) {
+          w[1] = min(w[1], (0.012 + 0.024 * min(a.x * 5.0, 1.0)) * few);
+          w[11] = min(w[11], 0.024 * few);
+        }
+        if (windy > 0.0) { w[1] *= 1.0 - 0.90 * clamp(s.x + s.z + xx.y, 0.0, 1.0); }` : ''}
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few + wl * 0.03 * onWater; }
         ${IMPACTS ? `// Reserve the large drops for water actually suspended above the surface. Low spray falls freely.
         if (w[7] > 0.0) {
@@ -2377,6 +2392,10 @@ fn fieldAt(q : vec2f) -> f32 {
         // (born of a gather or a black hole: already on its way in, a little off the ground, and living long enough to arrive)
         if (gAt && gd.z > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 15)) { hgt += r4 * r4 * 4.0; life = max(life, 2.6 + 2.4 * r1); v = vec3f(gd.x, 0.8 + 2.5 * r5, gd.y); }
         // (born of a whirl: some already up its column, so that it fills at once, and living long enough to climb it)
+        ${AIR_MOTION ? `// Peel light powder and a few fines off the bed at the front of a gust.
+        if (windy > 0.0 && wh0.w <= 0.0 && (kind == 1 || (kind == 2 && hgt < 2.0))) {
+          v.y += min(windy, 1.0) * select(5.5, 10.0, kind == 2) * r5 * r5;
+        }` : ''}
         if (wl > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 15)) { hgt += r4 * r4 * min(wR * 0.8, 24.0); life = max(life, 3.0 + 3.0 * r1); }
         ${IMPACTS ? `// The front travels 1.4 m per frame. Waiting for drag alone let it pass before new
         // particles picked up speed. Launch along the net push, with a spread of angles and heights.
@@ -2455,7 +2474,15 @@ fn fieldAt(q : vec2f) -> f32 {
   var pullDown = fall * gr.x;
   if (fall < 0.0) { pullDown = fall * clamp(2.0 - gr.x, 0.15, 3.5); }
   var want = vec3f(wnd.x * higher, wnd.w - pullDown, wnd.y * higher);
-  want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;
+  ${AIR_MOTION ? `// Neighbours ride the same rolls of air. A little individual flutter remains.
+  // Three oscillations as before. Light flakes and leaves ride higher than grains.
+  let airQ = q - U.drift.zw * 0.8;
+  let gustRoll = min(dot(wnd.xy, wnd.xy) * 0.006, 2.6);
+  let eddy = sin(airQ.y * 0.51 + pt.pos.y * 0.35 - time * 2.1 + own * 1.5);
+  let toss = sin(airQ.x * 0.46 - airQ.y * 0.29 - time * 2.3 + own * 1.3);
+  let flutter = cos(pt.pos.x * 0.33 - time * 1.9 + own * 6.28);
+  want += vec3f(eddy * (1.0 + gustRoll), toss * (0.5 + gustRoll) + gustRoll * 0.48, flutter + eddy * gustRoll) * gusty;` :
+  'want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;'}
   // a petal in a storm is carried slower than the air itself moves (it tumbles and catches), is tossed up, and
   // swirls every which way: so a field's petals stay in the air, and in view, for a while
   if (kind == 11) {

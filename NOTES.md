@@ -4602,3 +4602,20 @@ times the whole time played, stretching across neighbouring currents.
 - **Checks**: looked at all six pairs, zero GPU errors. Nine suites, shore, waterball and unroll pass, vertex
   reads 32/52/28 unchanged. `?liquid=0` matches 1125. S23 Ultra BIOMES COSTS, prolonged floods and long sessions
   unmeasured. The sand tint represents local stirring only.
+
+## The air keeps some of the whirl (2026-12-13, physics-gpt, build 1127)
+The funnel carried nearly the whole pool up in one bunch, much of it dust even on the meadow. Let go and
+there was hardly any turn in the air below. A small puff of mist kept its launch speed its whole life.
+- **Wind** (`gpu/wgsl/sim.js`): push the surrounding air towards a limited turning speed. Converging air and
+  uphill slopes lift, the back of the gust comes down. Neighbouring particles ride the same rolls, with some
+  flutter. A gust lifts powder and fines, roots and wet ground hold back dust. Limit petals and brush dust in
+  the funnel. Small mist puffs yield to the weather after their throw (`game/powers.js`). No extra steps,
+  buffers or texture reads.
+- **Rig** (`tools/tests/air-motion.js`, lab, 816 x 384, turns of four, within 30 m, old -> new): meadow whirl
+  at 28 steps, dust 33713 -> 629, leaves 2147 -> 9158. 13 steps after release, peak tangential air speed
+  2.96 -> 7.37 m/s and particles circling above 6 m/s 2228 -> 16216. After the dune gust, grains over 3 m
+  above the initial bed 354 -> 914. Little change to see in powder against snow. Mist unit test against a
+  headwind, after 8 s 24.8 m forward -> 5.0 m back.
+- **Checks**: looked at six pairs, no GPU errors. SwiftShader medians ms/run wind 2.65 -> 2.67, particles
+  171.52 -> 177.45, picture 1995 -> 1965. Nine suites, unroll, powers, powers2, whirl and mist carry pass.
+  Vertex reads 32/52/28 unchanged. `?air=0` for 1126. No phone timings or smoke plume picture yet.
