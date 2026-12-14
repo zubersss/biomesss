@@ -283,9 +283,10 @@ export class TravellerMotion {
     if(b.crouch>.005){ sample(this.clips.Landing,52/(this.clips.Landing.frames-1),t); t[0]=min(t[0],p[0]); blendLegs(p,t,min(.85,b.crouch)*(1-fly)); }
     // the torso turns toward the aim (spread over the spine), leans, the head follows and bows
     const twist=b.twist*(1-.5*fly), lean=b.lean*(1-fly);
-    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,lean*share,twist*share,0); this.turn(p,t,i); }
-    quaternion(t,16,.5*(b.bow-b.lookUp*.6),-.4*b.look,0); this.turn(p,t,16);
-    quaternion(t,17,.5*(b.bow-b.lookUp*.6),-.3*b.look,0); this.turn(p,t,17);
+    // (a turn about +x tips the top back, about +y turns the front to the left)
+    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,-lean*share,-twist*share,0); this.turn(p,t,i); }
+    quaternion(t,16,.5*(b.lookUp*.6-b.bow),-.4*b.look,0); this.turn(p,t,16);
+    quaternion(t,17,.5*(b.lookUp*.6-b.bow),-.3*b.look,0); this.turn(p,t,17);
     const w=cast.weight;
     u[15]=cast.arm[0].glow*(.72+cast.charge*.45);u[19]=cast.arm[1].glow*(.72+cast.charge*.45);
     if(cast.kind>=0){u[20]=cast.tint[0];u[21]=cast.tint[1];u[22]=cast.tint[2];}

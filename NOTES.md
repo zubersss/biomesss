@@ -5378,3 +5378,6 @@ sits at the palm centres; the fireball in hand sits on the casting palm (`Powers
 Costs: one skinned draw, no new stage; the uniform grows by 20 matrices (1.3 KB). CPU for the traveller's step on
 this container: 3.7-8.4 µs (v1, old) -> 12.6-19.1 µs (v2, new casts) per frame, so about 0.01 ms more here; allow
 a few times that on the phone. Terrain vertex reads unchanged. Rigs: `tools/tests/hands.js`, `tools/tests/gestures.js`.
+Pictures (SwiftShader, place=lab): `notes/hero-powers/hand-shapes.jpg` (eleven shapes, front, palm, side),
+`sword-grip.jpg` (carry and swing), `casts-*.jpg` (22 casts, eight frames through charge, release and settle, and
+the play distance). No GPU errors in any run.
