@@ -5582,3 +5582,16 @@ total energy, which the mean wind dominates.
   exactly 1.12 R and U_max; r u is constant beyond 3 R; the outflow layer is 0.24 R deep. Over the desert a full
   burst (R 200 m) fells a ring from 0.54 R to 2.1 R, none in the middle, all falling straight out. The stage's sink
   matches the profile's divergence to 1e-8.
+
+## The dust wall at a downburst's gust front (2026-12-14, physics round W11, claude/phys-wind)
+- **Audit**: the sand stage's pickup is a threshold law in the 10 m wind, es ~ (u - 7)2 (snow (u - 6)2, leaves
+  linear). The 7 m/s threshold is Owen's u*t = 0.30 m/s over the desert (u* = 0.043 u10 at z0 0.001), but the shape is
+  quadratic where Owen's flux grows as about the cube. It is left as it is (one law; switching would move every dune).
+- **Spin-up** (GRANULAR's loft): in the front band of each live burst (1 to 2.5 R) the head's updraft, a third of the
+  outflow there (Simpson 1997), raises what hangs in the air toward the head's height, 2 z_m (60 m, held to the
+  stage's 40 m). The wall runs out with the front.
+- **Decay**: what it lifted comes down at the sand's fall speed, the stage's 1.5 m/s (a 0.2 mm grain's terminal
+  speed). Fines would hang for minutes, but the stage carries one load with no size to it.
+- `?dustwall=0` restores the old. Cost only while a burst is live.
+- **Twin** (`downburst.test.mjs`): at 1.6 R0 from a full burst the wall reaches 30 m in 5.2 s and the top, 40 m, by
+  the front's peak; it is down 26 s after the front passes, against 40 / 1.5 = 26.6.

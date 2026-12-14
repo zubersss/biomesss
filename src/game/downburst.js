@@ -52,3 +52,15 @@ export const BURST_WGSL = `fn burstAt(d : f32, R : f32, U : f32, z : f32) -> f32
 // The share at 10 m of a column of zm = 30 m (every burst the Storm makes: R at most 640 m): for the drawings' own
 // stream loops, which read a power's wind at the grid's height
 export const AT_TEN = heightShare(10, 0);
+
+// The dust wall (round W11; ?dustwall=0 for the build before). The gust front of a downburst is the head of a density
+// current: its air rises over the head at about a third of the speed the current runs at (Simpson 1997), and takes up
+// what the outflow has picked up to the head's height, about twice the outflow's own depth (z_m): so the wall rises
+// as the front passes and runs out with it. The front is the band just outside the column, x = r / R from 1 to 2.5.
+// What it lifted comes down at sand's own fall speed once the front has gone (the sand stage's 1.5 m/s, a 0.2 mm
+// grain's).
+export const DUSTWALL = typeof location === 'undefined' || new URLSearchParams(location.search).get('dustwall') !== '0';
+export const WALL = { rise: 0.3, headZm: 2, top: 40, from: 1.0, to: 2.5 };
+// The head's updraft (m/s) at x = r / R, for an outflow u there (m/s)
+export const wallUp = (x, u) => WALL.rise * u * smooth(WALL.from, WALL.from + 0.3, x) * (1 - smooth(WALL.to - 0.5, WALL.to, x));
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };

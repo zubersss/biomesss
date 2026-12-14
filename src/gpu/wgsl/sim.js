@@ -3,7 +3,7 @@ import { GUSTS, GUST, gustVelWGSL } from '../../game/gusts.js';
 import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
 import { WINDWATER, WW } from '../../game/windwater.js';
 import { SHEAR, PROFILE, shearWGSL, speedAt as shearSpeed } from '../../game/shear.js';
-import { DOWNBURST, BURST_WGSL, F_PEAK, AT_TEN } from '../../game/downburst.js';
+import { DOWNBURST, BURST_WGSL, F_PEAK, AT_TEN, DUSTWALL, WALL, BURST } from '../../game/downburst.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -1176,6 +1176,16 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
   // where winds clash, what they carry is thrown up
   if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 22.0)); }
+  ${DOWNBURST && DUSTWALL ? `// (round W11: a downburst's gust front lifts what its outflow picked up into a wall: the head rises at a third of
+  // the outflow there, to twice the outflow's depth, game/downburst.js WALL; the 1.5 m/s fall is held off while it does)
+  if (U.extra[3].z > 0.0) {
+    for (var i = 0; i < 4; i++) {
+      let sa = U.streams[i * 2]; let se = U.streams[i * 2 + 1]; if (sa.w <= 0.0 || se.w <= 0.0) { continue; }
+      let dd = distance(cellPos(p), sa.xy); let x = dd / max(se.w, 1.0);
+      let wh = ${WALL.rise} * burstAt(dd, se.w, sa.w, 10.0) * smoothstep(${WALL.from.toFixed(2)}, ${(WALL.from + 0.3).toFixed(2)}, x) * (1.0 - smoothstep(${(WALL.to - 0.5).toFixed(2)}, ${WALL.to.toFixed(2)}, x));
+      if (wh > 0.0) { loft = max(loft, min(loft + dt * (wh + 1.5 + 9.0 * max(g0, 0.0)), min(${WALL.headZm.toFixed(1)} * max(${BURST.zmShare} * se.w, ${BURST.zmMin.toFixed(1)}), ${WALL.top.toFixed(1)}))); }
+    }
+  }` : ''}
   // a whirl carries what is in its air up its column
   if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
   // (gravity made heavy presses it down, a whirl's column too: under twice the weight nothing hangs higher than

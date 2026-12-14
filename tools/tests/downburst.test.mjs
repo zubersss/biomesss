@@ -11,7 +11,8 @@
 //              straight away from it (the starburst that tells a downburst from a whirl's inward-turning damage)
 //   divergence the sink the wind stage takes for it is the profile's own divergence, (1 / r) d(r u)/dr, to 1e-3
 // node tools/tests/downburst.test.mjs (exits 1 on a failure)
-import { BURST, downdraft, downdraftBare, outflowAt, burstEnv, burstR, F_PEAK, heightShare, AT_TEN } from '../../src/game/downburst.js';
+import { BURST, downdraft, downdraftBare, outflowAt, burstEnv, burstR, F_PEAK, heightShare, AT_TEN, wallUp, WALL, zmOf } from '../../src/game/downburst.js';
+import { GRANULAR } from '../../src/gpu/wgsl/sim.js';
 import { uCrit } from '../../src/game/treeload.js';
 import { speedAt, landOf } from '../../src/game/shear.js';
 import { WIND } from '../../src/gpu/wgsl/sim.js';
@@ -48,6 +49,21 @@ check('life: up over 2 s, gone by 12 s, 60 % wider', out.life.at1 === 0.5 && out
   let worst = 0; for (const r of [10, 50, 150, 224, 300, 500]) { const e = 0.01, d = ((r + e) * outflowAt(r + e, R, U) - (r - e) * outflowAt(r - e, R, U)) / (2 * e) / r, sink = 2 * U * Math.exp(-((r / R) ** 2)) / (R * F_PEAK); worst = Math.max(worst, Math.abs(d - sink) / Math.max(Math.abs(d), 1e-9)); }
   out.divErr = +worst.toExponential(2);
   check('divergence: the stage\'s sink is the profile\'s own divergence', worst < 1e-3 && WIND.includes('2.0 * a.w * ' + AT_TEN.toFixed(4) + ' * exp(-x * x) / (max(e.w, 1.0) * ' + F_PEAK.toFixed(6) + ')'), out);
+}
+{ // (round W11) the dust wall at a spot 1.6 R0 from the middle of a full burst (R0 100 m, H 2 km): the loft as the
+  // sand stage works it, risen by the front's head and falling 1.5 m/s once it has passed
+  const R0 = 100, U0 = BURST.outflow * downdraft(2000), dt = 1 / 30, top = Math.min(WALL.headZm * zmOf(R0), WALL.top);
+  let loft = 0, t30 = null, peak = 0, peakAt = 0, downAt = null;
+  for (let t = 0; t < 60; t += dt) {
+    const env = burstEnv(t), R = burstR(R0, t), x = 1.6 * R0 / R, u = outflowAt(1.6 * R0, R, U0 * env) * heightShare(10, R);
+    const wh = env > 0 ? wallUp(x, u) : 0;
+    if (wh > 0) loft = Math.max(loft, Math.min(loft + dt * (wh + 1.5), top)); else loft = Math.max(loft - dt * 1.5, 0);
+    loft = Math.max(loft - (wh > 0 ? 1.5 * dt : 0), 0);
+    if (t30 === null && loft >= 30) t30 = t; if (loft >= peak) { peak = loft; peakAt = t; } if (peak > 1 && downAt === null && t > peakAt && loft < 1) downAt = t;
+  }
+  out.wall = { top, peak: +peak.toFixed(1), riseTo30: t30 === null ? null : +t30.toFixed(1), downAfterPeak: downAt === null ? null : +(downAt - peakAt).toFixed(1), fallTheory: +(peak / 1.5).toFixed(1) };
+  check('wall: rises to 30 m within 6 s of the burst, comes down at the sand\'s 1.5 m/s once the front has gone', out.wall.riseTo30 !== null && out.wall.riseTo30 < 6 && out.wall.downAfterPeak !== null && Math.abs(out.wall.downAfterPeak - out.wall.fallTheory) < 0.15 * out.wall.fallTheory, out.wall);
+  check('wall: the sand stage carries it', GRANULAR.includes('wh > 0.0') && GRANULAR.includes(String(WALL.rise) + ' * burstAt(dd, se.w, sa.w, 10.0)'), {});
 }
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
