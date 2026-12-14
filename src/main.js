@@ -387,6 +387,7 @@ async function play(placeId) {
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
+    world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
     if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
@@ -657,6 +658,8 @@ function frame(t, interval) {
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);       // (what the black hole tore out, fireballs burnt, bloom and rewind brought back: game/trunks.js)
+  world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
+  scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the

@@ -5322,3 +5322,18 @@ moment instead of swinging on springs).
   2065 plants over and 2050 of them (99.3%) swung back past upright, the first swing back 0.27 of the lay-over, the turns
   6, 9 and 21 frames after the peak; a 25 m/s stream held leans the grove 0.92; once it stops the grid's wind dies from
   11.6 to 3.0 m/s over a second and the lean with it, 0.68 to 0.23 (no jump: the air itself slows, so the plants follow).
+
+## The white-robed swordsman (2026-12-14, physics-gpt, build 1145)
+The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flight animation.
+- Packed the 24 joints and just Idle, Walk, Run, Sprint, Jump and Landing. Takeoff, hover, glide,
+  bank and fast flight come from the rest pose, airspeed, climb and turning. The robe spring moves
+  the hem, long sleeves and hair. The ten casting gestures light the hands, then fade on release.
+- The asset is 10,637,525 bytes compressed. One skinned draw per view, 28,494 / 14,000 / 3,959
+  triangles by screen height. Keep texture seams close up. At distance use baked vertex colours
+  to avoid purple streaks where the islands joined. One extra draw during a cast or fast glide,
+  in the same pass. Equipment follows the palm. No extra simulation stages. `?hero=0` skips the pack.
+- Compared build 1144 and this one with `tools/tests/wardrobe.js` at 1080 × 720. Six paired views,
+  SwiftShader median ms per run for picture 3399.24 -> 3372.32, clouds draw 168.93 -> 164.39,
+  clouds step 4.78 -> 4.14. Inspected all three meshes, movement, casting and a prairie pose film.
+  No GPU errors. Nine suites plus unroll, ground-pack, traveller, powers and powers2 passed.
+  Terrain vertex reads unchanged at 32/52/28. Phone frame time and memory headroom still unknown.
