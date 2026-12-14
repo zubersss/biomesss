@@ -84,9 +84,9 @@ export class Hands {
         axisAngle(q, 0, g.curl, c1); axisAngle(q, 4, g.spread, spread);
         product(q, 8, q, 4, q, 0);
         if (d === 0) { axisAngle(q, 4, g.oppose, now[3] + .05 * wave); product(q, 0, q, 4, q, 8); q.copyWithin(8, 0, 4); }
-        pose.set(q.subarray(8, 12), 1 + 4 * g.j);
+        { const k = 1 + 4 * g.j; pose[k] = q[8]; pose[k + 1] = q[9]; pose[k + 2] = q[10]; pose[k + 3] = q[11]; }   // (no subarray: a new view every call is garbage)
         axisAngle(q, 0, g.curl, c2);
-        pose.set(q.subarray(0, 4), 1 + 4 * (g.j + 1));
+        { const k = 1 + 4 * (g.j + 1); pose[k] = q[0]; pose[k + 1] = q[1]; pose[k + 2] = q[2]; pose[k + 3] = q[3]; }
       }
     }
   }

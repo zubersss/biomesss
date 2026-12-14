@@ -67,8 +67,9 @@ function orthoTo(a, b) {
 }
 // the rotation taking x to unit a and y to unit b (perpendicular), as a quaternion
 function fromFrame(a, b, o) {
-  const c = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const m00 = a[0], m10 = a[1], m20 = a[2], m01 = b[0], m11 = b[1], m21 = b[2], m02 = c[0], m12 = c[1], m22 = c[2], t = m00 + m11 + m22;
+  // (the third axis a x b in place: no array made a call)
+  const m00 = a[0], m10 = a[1], m20 = a[2], m01 = b[0], m11 = b[1], m21 = b[2];
+  const m02 = a[1] * b[2] - a[2] * b[1], m12 = a[2] * b[0] - a[0] * b[2], m22 = a[0] * b[1] - a[1] * b[0], t = m00 + m11 + m22;
   if (t > 0) { const k = .5 / sqrt(t + 1); o[3] = .25 / k; o[0] = (m21 - m12) * k; o[1] = (m02 - m20) * k; o[2] = (m10 - m01) * k; }
   else if (m00 > m11 && m00 > m22) { const k = 2 * sqrt(1 + m00 - m11 - m22); o[3] = (m21 - m12) / k; o[0] = .25 * k; o[1] = (m01 + m10) / k; o[2] = (m02 + m20) / k; }
   else if (m11 > m22) { const k = 2 * sqrt(1 + m11 - m00 - m22); o[3] = (m02 - m20) / k; o[0] = (m01 + m10) / k; o[1] = .25 * k; o[2] = (m12 + m21) / k; }
@@ -87,7 +88,7 @@ function turnVec(q, v, o) {
   const x = v[0], y = v[1], z = v[2], tx = 2 * (q[1] * z - q[2] * y), ty = 2 * (q[2] * x - q[0] * z), tz = 2 * (q[0] * y - q[1] * x);
   o[0] = x + q[3] * tx + q[1] * tz - q[2] * ty; o[1] = y + q[3] * ty + q[2] * tx - q[0] * tz; o[2] = z + q[3] * tz + q[0] * ty - q[1] * tx; return o;
 }
-function normalize(a) { const l = hypot(a[0], a[1], a[2]) || 1; a[0] /= l; a[1] /= l; a[2] /= l; return a; }
+function normalize(a) { const n = hypot(a[0], a[1], a[2]), l = n > 1e-12 ? n : 1; a[0] /= l; a[1] /= l; a[2] /= l; return a; }
 
 export class Cast {
   constructor() {
@@ -112,7 +113,7 @@ export class Cast {
     this.kind = -1; this.ability = ''; this.form = ''; this.hold = 0; this.charge = 0; this.after = -1; this.tap = false;
     this.sent = -1; this.strike = 9; this.lead = 1; this.weight = 0; this.held = false; this.level = 1; this.dirSeen = false;
     for (const a of this.arm) { a.w = 0; a.glow = 0; a.fresh = true; a.v.fill(0); }
-    for (const k in this.body) this.body[k] = 0;
+    { const b = this.body; b.twist = 0; b.lean = 0; b.bow = 0; b.look = 0; b.lookUp = 0; b.crouch = 0; b.side = 0; b.hipF = 0; b.hipS = 0; b.wide = 0; b.step = 0; b.sink = 0; b.toe = 0; b.hinge = 0; }
     if (this.stance) { const st = this.stance; st.x = st.z = st.rx = st.rz = st.lean = 0; st.fx[0] = st.fx[1] = st.fz[0] = st.fz[1] = 0; st.latched = false; }
     if (this.recoil) this.recoil.x = this.recoil.v = 0;
     if (this._sink) this._sink.v = 0;
@@ -212,9 +213,10 @@ export class Cast {
     if (this.kind >= 0 && W > 0) this.pose(time);
     // the torso turns part of the way toward the aim; the arms the rest
     g.twist += .55 * bearing * W; g.look += .35 * bearing * W; g.lookUp += .45 * this.e * W;
-    for (const k in g) { if (k !== 'twist' && k !== 'look' && k !== 'lookUp') g[k] *= W; }
+    // (each field by name: keyed stores through for-in made garbage every frame)
+    g.lean *= W; g.bow *= W; g.crouch *= W; g.side *= W; g.hipF *= W; g.hipS *= W; g.wide *= W; g.step *= W; g.sink *= W; g.toe *= W; g.hinge *= W;
     const e = 1 - exp(-dt * 8);
-    for (const k in this.body) if (k !== 'sink') this.body[k] += (g[k] - this.body[k]) * e;
+    { const b = this.body; b.twist += (g.twist - b.twist) * e; b.lean += (g.lean - b.lean) * e; b.bow += (g.bow - b.bow) * e; b.look += (g.look - b.look) * e; b.lookUp += (g.lookUp - b.lookUp) * e; b.crouch += (g.crouch - b.crouch) * e; b.side += (g.side - b.side) * e; b.hipF += (g.hipF - b.hipF) * e; b.hipS += (g.hipS - b.hipS) * e; b.wide += (g.wide - b.wide) * e; b.step += (g.step - b.step) * e; b.toe += (g.toe - b.toe) * e; b.hinge += (g.hinge - b.hinge) * e; }
     // (the hips' sink rides a spring, so going down into a deep crouch and up out of it never jumps: about 1 m/s at most)
     { const S = this._sink, y = this.body.sink - g.sink, w = 7, tmp = (S.v + w * y) * dt, ex = exp(-w * dt);
       this.body.sink = g.sink + (y + tmp) * ex; S.v = (S.v - w * tmp) * ex; }
@@ -289,7 +291,7 @@ export class Cast {
     const e = exp(-dt * 6);       // (6/s: at 12 the sword took the arm in three frames, 50-120 degrees a frame)
     this.weight *= e; this.brace = 0;
     for (const a of this.arm) { a.w *= e; a.glow *= e; a.flutter *= e; }
-    for (const k in this.body) this.body[k] *= e;
+    { const b = this.body; b.twist *= e; b.lean *= e; b.bow *= e; b.look *= e; b.lookUp *= e; b.crouch *= e; b.side *= e; b.hipF *= e; b.hipS *= e; b.wide *= e; b.step *= e; b.sink *= e; b.toe *= e; b.hinge *= e; }
   }
   // A point on the line from the lead shoulder to the aim, `reach` m out (aim frame).
   // (H8) A release that sends the power at the aim, by t: the wrist out on the line from the shoulder to the aim,

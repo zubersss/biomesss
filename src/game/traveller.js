@@ -57,7 +57,12 @@ const GESTURES = [
   [1.36,.56,.24, 1.39,.56,.26, .04, .35,.33,1.0] // Space
 ];
 
-function quaternion(p, i, x=0, y=0, z=0) {
+// (the angles in QA, not as arguments: doubles passed into a call that is not inlined are boxed, garbage every frame)
+const QA = new Float64Array(3);
+// (the trunk's and the spine's joints and their shares of a turn: constants, not arrays made each frame)
+const TRUNK_I = [0, 9, 10, 11], TRUNK_SHARE = [.15, .25, .3, .3], SPINE_I = [9, 10, 11], SPINE_SHARE = [.3, .35, .35];
+function quaternion(p, i) {
+  const x=QA[0], y=QA[1], z=QA[2];
   const cx=cos(x*.5), sx=sin(x*.5), cy=cos(y*.5), sy=sin(y*.5), cz=cos(z*.5), sz=sin(z*.5);
   const k=1+4*i; // Y X Z, the opening of the arm before its upward sweep.
   p[k]=cy*sx*cz+sy*cx*sz; p[k+1]=sy*cx*cz-cy*sx*sz;
@@ -111,7 +116,7 @@ function rotate(q,v,o) {
 }
 const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 function cross3(a,b,o) { const x=a[1]*b[2]-a[2]*b[1], y=a[2]*b[0]-a[0]*b[2], z=a[0]*b[1]-a[1]*b[0]; o[0]=x;o[1]=y;o[2]=z; return o; }
-function unit3(a) { const l=hypot(a[0],a[1],a[2])||1; a[0]/=l;a[1]/=l;a[2]/=l; return a; }
+function unit3(a) { const n=sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]), l=n>1e-12?n:1; a[0]/=l;a[1]/=l;a[2]/=l; return a; }
 // The rotation that takes the orthonormal frame (a, b, a x b) onto (c, d, c x d), as a quaternion.
 const A3=[[0,0,0],[0,0,0],[0,0,0]], C3=[[0,0,0],[0,0,0],[0,0,0]], M9=new Float64Array(9);
 function frames(a,b,c,d,o) {
@@ -124,7 +129,7 @@ function frames(a,b,c,d,o) {
   else if(m[0]>m[4]&&m[0]>m[8]){const s=2*sqrt(1+m[0]-m[4]-m[8]);o[3]=(m[7]-m[5])/s;o[0]=.25*s;o[1]=(m[1]+m[3])/s;o[2]=(m[2]+m[6])/s;}
   else if(m[4]>m[8]){const s=2*sqrt(1+m[4]-m[0]-m[8]);o[3]=(m[2]-m[6])/s;o[0]=(m[1]+m[3])/s;o[1]=.25*s;o[2]=(m[5]+m[7])/s;}
   else{const s=2*sqrt(1+m[8]-m[0]-m[4]);o[3]=(m[3]-m[1])/s;o[0]=(m[2]+m[6])/s;o[1]=(m[5]+m[7])/s;o[2]=.25*s;}
-  const l=hypot(o[0],o[1],o[2],o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
+  const l=sqrt(o[0]*o[0]+o[1]*o[1]+o[2]*o[2]+o[3]*o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
 }
 // Orthonormalise b against a (both unit afterwards).
 function ortho(a,b) { const d=dot3(a,b); b[0]-=a[0]*d;b[1]-=a[1]*d;b[2]-=a[2]*d; return unit3(b); }
@@ -145,26 +150,26 @@ function soar(p, player, fu, clock, liftOff) {
   const climb=Math.atan2(player.vy||0,max(8,player.speed||0));
   const pitch=-.065-glide*(.93+.28*fast)+climb*.58;
   p[0]=1.105+.054*bob*(1-glide)+.065*liftOff;
-  quaternion(p,0,pitch,bank*.10,-bank*.95);
-  quaternion(p,9,-.045*glide,.075+.066*sweep,0);
-  quaternion(p,11,.08*glide,-.18*glide+.045*bob,.14*bank);
-  quaternion(p,16,.30*glide-.20*climb,.08*bank,.13*bank);
-  quaternion(p,17,.43*glide-.25*climb-.04*bob,.12*glide,.21*bank);
+  (QA[0]=pitch,QA[1]=bank*.10,QA[2]=-bank*.95,quaternion(p,0));
+  (QA[0]=-.045*glide,QA[1]=.075+.066*sweep,QA[2]=0,quaternion(p,9));
+  (QA[0]=.08*glide,QA[1]=-.18*glide+.045*bob,QA[2]=.14*bank,quaternion(p,11));
+  (QA[0]=.30*glide-.20*climb,QA[1]=.08*bank,QA[2]=.13*bank,quaternion(p,16));
+  (QA[0]=.43*glide-.25*climb-.04*bob,QA[1]=.12*glide,QA[2]=.21*bank,quaternion(p,17));
   // The near knee lifts as the feet leave the ground. Legs lengthen into the slipstream.
-  quaternion(p,1,(.39+.54*liftOff)*(1-glide)+.04*sweep,0,.095*glide);
-  quaternion(p,2,-.78+.66*glide-.22*liftOff+.075*bob);
-  quaternion(p,3,-.17-.24*glide);
-  quaternion(p,5,-.10+.055*bob,0,-.085*glide);
-  quaternion(p,6,-.27+.15*glide+.035*sweep);
-  quaternion(p,7,-.12-.26*glide);
+  (QA[0]=(.39+.54*liftOff)*(1-glide)+.04*sweep,QA[1]=0,QA[2]=.095*glide,quaternion(p,1));
+  (QA[0]=-.78+.66*glide-.22*liftOff+.075*bob,QA[1]=0,QA[2]=0,quaternion(p,2));
+  (QA[0]=-.17-.24*glide,QA[1]=0,QA[2]=0,quaternion(p,3));
+  (QA[0]=-.10+.055*bob,QA[1]=0,QA[2]=-.085*glide,quaternion(p,5));
+  (QA[0]=-.27+.15*glide+.035*sweep,QA[1]=0,QA[2]=0,quaternion(p,6));
+  (QA[0]=-.12-.26*glide,QA[1]=0,QA[2]=0,quaternion(p,7));
   // A broad balancing reach on the left, the other hand held low. Fold in at speed.
   const wide=(.65*glide+.36*liftOff)*(1-.74*fast);
-  quaternion(p,13,.20+(2.23+.28*fast)*glide+.06*bob,-.18*glide,-.07-wide-.22*bank);
-  quaternion(p,14,.32-.17*glide+.08*sweep,0,.13);
-  quaternion(p,15,.12+.09*bob,-.14,.04);
-  quaternion(p,21,-.27-.18*glide+.09*sweep,.12,.13+wide-.21*bank);
-  quaternion(p,22,.39-.22*glide+.06*bob,0,-.13);
-  quaternion(p,23,-.08,.15,.09);
+  (QA[0]=.20+(2.23+.28*fast)*glide+.06*bob,QA[1]=-.18*glide,QA[2]=-.07-wide-.22*bank,quaternion(p,13));
+  (QA[0]=.32-.17*glide+.08*sweep,QA[1]=0,QA[2]=.13,quaternion(p,14));
+  (QA[0]=.12+.09*bob,QA[1]=-.14,QA[2]=.04,quaternion(p,15));
+  (QA[0]=-.27-.18*glide+.09*sweep,QA[1]=.12,QA[2]=.13+wide-.21*bank,quaternion(p,21));
+  (QA[0]=.39-.22*glide+.06*bob,QA[1]=0,QA[2]=-.13,quaternion(p,22));
+  (QA[0]=-.08,QA[1]=.15,QA[2]=.09,quaternion(p,23));
 }
 
 export class TravellerMotion {
@@ -306,9 +311,9 @@ export class TravellerMotion {
       if(this.gestures && palm.length>=11) {
         // the body turns into the cut: the swing's trunk turn spread down the spine (the hips taking some), and its
         // lean, so the shoulders bring the arm through and the wrist leads the blade
-        for(const [i,share] of [[0,.15],[9,.25],[10,.3],[11,.3]]) { quaternion(q,i,palm[10]*share*.8*amount,palm[4]*share*amount,0); this.turn(p,q,i); }
+        for(let n=0;n<4;n++) { const i=TRUNK_I[n], share=TRUNK_SHARE[n]; (QA[0]=palm[10]*share*.8*amount,QA[1]=palm[4]*share*amount,QA[2]=0,quaternion(q,i)); this.turn(p,q,i); }
       } else {
-        quaternion(q,11,0,palm[4],0);
+        (QA[0]=0,QA[1]=palm[4],QA[2]=0,quaternion(q,11));
         overlay(p,q,11,amount);
       }
       if(palm[5]) {
@@ -378,7 +383,7 @@ export class TravellerMotion {
       this.root[0]=hx; this.root[1]=hz;
       // a bow from the hips, the whole body over the feet as the first pass planted them (the legs solved to them)
       const hinge=this.cast.body.hinge*stand;
-      if(hinge>.001){ quaternion(this.temp,0,-hinge,0,0); this.turn(p,this.temp,0); }
+      if(hinge>.001){ (QA[0]=-hinge,QA[1]=0,QA[2]=0,quaternion(this.temp,0)); this.turn(p,this.temp,0); }
       // hips drop a little as the feet set apart, and as far as either leg needs to reach its foot from where the
       // hips have moved (a nearly straight leg would otherwise drag its planted foot)
       let drop=.35*abs(F.ox[0]-F.ox[1])*.5+sink-toe;
@@ -392,13 +397,13 @@ export class TravellerMotion {
         // (a bow from the hips, the hips back over the heels, and only a little straight drop: the shoulder comes
         // down far enough for the hand to reach the ground, and the knees are not pushed apart into the robe)
         p[0]-=BRACE_BODY.drop*brace; this.root[1]+=BRACE_BODY.back*brace;
-        quaternion(q,0,-BRACE_BODY.hinge*brace,0,0); this.turn(p,q,0);
-        quaternion(q,9,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,9);
-        quaternion(q,10,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,10);
+        (QA[0]=-BRACE_BODY.hinge*brace,QA[1]=0,QA[2]=0,quaternion(q,0)); this.turn(p,q,0);
+        (QA[0]=-BRACE_BODY.bend*brace,QA[1]=0,QA[2]=0,quaternion(q,9)); this.turn(p,q,9);
+        (QA[0]=-BRACE_BODY.bend*brace,QA[1]=0,QA[2]=0,quaternion(q,10)); this.turn(p,q,10);
         // (the gaze kept up: the neck and head turned back against the bow, the eyes a little below the horizon)
         const bow=(BRACE_BODY.hinge+2*BRACE_BODY.bend)*brace*BRACE_BODY.gaze*.5;
-        quaternion(q,16,bow,0,0); this.turn(p,q,16);
-        quaternion(q,17,bow,0,0); this.turn(p,q,17);
+        (QA[0]=bow,QA[1]=0,QA[2]=0,quaternion(q,16)); this.turn(p,q,16);
+        (QA[0]=bow,QA[1]=0,QA[2]=0,quaternion(q,17)); this.turn(p,q,17);
       }
       this.plant=max(brace,stand);
       this.skeleton(u,palm,fu);
@@ -450,7 +455,7 @@ export class TravellerMotion {
   trail(dt,u) {
     const j=this.joints, T=this.lag;
     for(let k=0;k<2;k++){
-      const at=[14,22][k]*3, l=T[k], o=28+4*k;
+      const at=(k?22:14)*3, l=T[k], o=28+4*k;
       if(!l.seen){l.px=j[at];l.py=j[at+1];l.pz=j[at+2];l.seen=true;}
       const inv=dt>1e-4?1/dt:0, cap=k===2?4:7;
       let vx=(j[at]-l.px)*inv, vy=(j[at+1]-l.py)*inv, vz=(j[at+2]-l.pz)*inv;
@@ -460,7 +465,7 @@ export class TravellerMotion {
       // (substeps keep the spring stable at any frame time)
       const n=Math.max(1,Math.ceil(dt/.012)), h=dt/n;
       for(let s=0;s<n;s++) for(let a=0;a<3;a++){
-        const goal=-[vx,vy,vz][a]*tau;
+        const goal=-(a===0?vx:a===1?vy:vz)*tau;   // (no array made per substep: garbage)
         l.v[a]+=(w*w*(goal-l.x[a])-2*z*w*l.v[a])*h; l.x[a]+=l.v[a]*h;
       }
       // (the state itself held to the reach, and the lag shown only as far as a cast or a brace moves that arm and
@@ -504,9 +509,9 @@ export class TravellerMotion {
     // (a turn about +x tips the top back, about +y turns the front to the left)
     // (and a turn about +z tips the top to the left: a side bend toward the lead arm)
     const bend=-b.side*(cast.lead?1:-1)*(1-fly);
-    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,-lean*share,-twist*share,bend*share); this.turn(p,t,i); }
-    quaternion(t,16,.5*(b.lookUp*.6-b.bow),-.4*b.look,0); this.turn(p,t,16);
-    quaternion(t,17,.5*(b.lookUp*.6-b.bow),-.3*b.look,0); this.turn(p,t,17);
+    for(let n=0;n<3;n++) { const i=SPINE_I[n], share=SPINE_SHARE[n]; (QA[0]=-lean*share,QA[1]=-twist*share,QA[2]=bend*share,quaternion(t,i)); this.turn(p,t,i); }
+    (QA[0]=.5*(b.lookUp*.6-b.bow),QA[1]=-.4*b.look,QA[2]=0,quaternion(t,16)); this.turn(p,t,16);
+    (QA[0]=.5*(b.lookUp*.6-b.bow),QA[1]=-.3*b.look,QA[2]=0,quaternion(t,17)); this.turn(p,t,17);
     const w=cast.weight;
     u[15]=cast.arm[0].glow*(.72+cast.charge*.45);u[19]=cast.arm[1].glow*(.72+cast.charge*.45);
     if(cast.kind>=0){u[20]=cast.tint[0];u[21]=cast.tint[1];u[22]=cast.tint[2];}
@@ -515,8 +520,10 @@ export class TravellerMotion {
   }
   // p[i] = t[i] (a turn in the parent's frame) after p[i]
   turn(p,t,i) {
-    const k=1+4*i, a=[t[k],t[k+1],t[k+2],t[k+3]], b=[p[k],p[k+1],p[k+2],p[k+3]], o=qmul(a,b,[0,0,0,0]);
-    p[k]=o[0];p[k+1]=o[1];p[k+2]=o[2];p[k+3]=o[3];
+    // (in place, no arrays: three made a call were garbage every frame, the lead's rule)
+    const k=1+4*i, ax=t[k],ay=t[k+1],az=t[k+2],aw=t[k+3], bx=p[k],by=p[k+1],bz=p[k+2],bw=p[k+3];
+    p[k]=aw*bx+ax*bw+ay*bz-az*by; p[k+1]=aw*by+ay*bw+az*bx-ax*bz;
+    p[k+2]=aw*bz+az*bw+ax*by-ay*bx; p[k+3]=aw*bw-ax*bx-ay*by-az*bz;
   }
   gesture(dt,world,cam,pl,fu,u) {
     const a=world.castKind??-1, tap=world.castTap??-1;
@@ -542,16 +549,16 @@ export class TravellerMotion {
     const push=(held?0:1-smooth(0,.18,this.release))*.25;
     const view=cam.yaw-pl.yaw, twist=max(-.67,min(.67,-Math.atan2(sin(view),cos(view))))+style[6];
     const up=max(-.54,min(.78,-cam.pitch))+.88*fu[7];
-    quaternion(t,11,-.07*strength-push*.36,twist,.045*undulate);
+    (QA[0]=-.07*strength-push*.36,QA[1]=twist,QA[2]=.045*undulate,quaternion(t,11));
     overlay(p,t,11,w*.8);
-    quaternion(t,17,.11+up*.38,-style[6]*.78,0);
+    (QA[0]=.11+up*.38,QA[1]=-style[6]*.78,QA[2]=0,quaternion(t,17));
     overlay(p,t,17,w*.72);
     for(let side=-1;side<=1;side+=2) {
       const i=side<0?13:21, k=side<0?0:3, reach=style[k];
       const effort=smooth(.1,.94,reach);
-      quaternion(t,i,reach+effort*(up+lift+push-.66*attack),-.2*side*effort,side*(style[k+1]-.43+.14*attack));
-      quaternion(t,i+1,style[k+2]+.66*attack-push,0,-side*.10);
-      quaternion(t,i+2,-.31*effort,side*.17,side*.06);
+      (QA[0]=reach+effort*(up+lift+push-.66*attack),QA[1]=-.2*side*effort,QA[2]=side*(style[k+1]-.43+.14*attack),quaternion(t,i));
+      (QA[0]=style[k+2]+.66*attack-push,QA[1]=0,QA[2]=-side*.10,quaternion(t,i+1));
+      (QA[0]=-.31*effort,QA[1]=side*.17,QA[2]=side*.06,quaternion(t,i+2));
       overlay(p,t,i,w);overlay(p,t,i+1,w);overlay(p,t,i+2,w);
       u[side<0?15:19]=w*max(.14,effort)*(.72+strength*.45+push*2);
     }
@@ -564,7 +571,7 @@ export class TravellerMotion {
     const x=palm[0]-j[63],y=palm[1]-j[64],z=palm[2]-j[65],r=PALETTE_OFFSET+20*16;
     const X=u[r]*x+u[r+1]*y+u[r+2]*z, Y=u[r+4]*x+u[r+5]*y+u[r+6]*z, Z=u[r+8]*x+u[r+9]*y+u[r+10]*z;
     const dist=Math.hypot(X,Y,Z), bend=.12+1.52*(1-smooth(.25,.59,dist));
-    quaternion(q,22,bend);quaternion(q,23);
+    (QA[0]=bend,QA[1]=0,QA[2]=0,quaternion(q,22));(QA[0]=0,QA[1]=0,QA[2]=0,quaternion(q,23));
     const vy=(bind[70]-bind[67])*1.34, vz=(bind[71]-bind[68])*1.34;
     const a=bind[66]-bind[63]+(bind[69]-bind[66])*1.34;
     const b=bind[67]-bind[64]+vy*cos(bend)-vz*sin(bend);
@@ -573,7 +580,7 @@ export class TravellerMotion {
     q[i]=b*Z-c*Y;q[i+1]=c*X-a*Z;q[i+2]=a*Y-b*X;
     q[i+3]=Math.hypot(a,b,c)*dist+a*X+b*Y+c*Z;
     const len=Math.hypot(q[i],q[i+1],q[i+2],q[i+3]);
-    if(len<1e-6)quaternion(q,21,Math.PI);
+    if(len<1e-6)(QA[0]=Math.PI,QA[1]=0,QA[2]=0,quaternion(q,21));
     else for(let k=0;k<4;k++)q[i+k]/=len;
     for(let k=21;k<=23;k++)overlay(p,q,k,amount);
   }
@@ -676,8 +683,8 @@ export class TravellerMotion {
     // (a pole along the arm fixes no plane: toward a second one as it nears that, smoothly)
     const along=abs(dot3(pole,dT));
     if(along>.9){
-      const k=smooth(.9,.99,along), second=abs(dT[1])<.9?[0,-1,0]:[m,0,0];
-      for(let l=0;l<3;l++)pole[l]+=(second[l]-pole[l])*k;
+      const k=smooth(.9,.99,along), down=abs(dT[1])<.9;   // (the second pole straight down, or out to the side: no array made)
+      pole[0]+=((down?0:m)-pole[0])*k; pole[1]+=((down?-1:0)-pole[1])*k; pole[2]+=(0-pole[2])*k;
       unit3(pole);
     }
     ortho(dT,pole);
@@ -854,7 +861,7 @@ export class TravellerMotion {
       if(!test&&r>1e-4){q[0]=hx+dx/r*R;q[1]=hy2+dy/r*R;q[2]=hz+dz/r*R;}
     }
     // in a brace the thighs too, hip to knee (and the robe over them): the hand went in under the thigh's drape
-    if(this.cast.brace>.01) for(const h of [1,5]){
+    if(this.cast.brace>.01) for(let hk=0;hk<2;hk++){ const h=hk?5:1;
       const a=3*h, b=3*h+3, ex=j[b]-j[a], ey=j[b+1]-j[a+1], ez=j[b+2]-j[a+2], el=ex*ex+ey*ey+ez*ez;
       const t=sat(((q[0]-j[a])*ex+(q[1]-j[a+1])*ey+(q[2]-j[a+2])*ez)/max(1e-6,el));
       const cx=j[a]+ex*t, cy=j[a+1]+ey*t, cz=j[a+2]+ez*t, dx=q[0]-cx, dy=q[1]-cy, dz=q[2]-cz, r=hypot(dx,dy,dz), R=.14+margin;

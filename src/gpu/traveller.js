@@ -57,6 +57,8 @@ export class Traveller {
     this.clock=new Float32Array(1);
     this.hands=new Float32Array(6); this.rel=new Float32Array(3); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.palm=new Float32Array(11);
+    // (views made once: a subarray a frame is garbage, the lead's rule)
+    this.bladeView=this.palm.subarray(6,9); this.aheadOf=[this.ahead.subarray(0,3),this.ahead.subarray(3,6)]; this.palmNOf=[this.palmN.subarray(0,3),this.palmN.subarray(3,6)];
     this.ubo=this.own(uniformBuffer(device,'traveller pose',TRAVELLER_FLOATS));
     const upload=(label,offset,n,usage)=>{
       const b=this.own(device.createBuffer({label,size:Math.ceil(n/4)*4,usage:usage|GPUBufferUsage.COPY_DST}));
@@ -98,7 +100,7 @@ export class Traveller {
     this.clock[0]=e.time;
     const attached=fu[8]>0 && figTip(fu,this.clock,this.palm,null);
     fu[20]=fu[21]=fu[22]=0;
-    this.motion.blade=attached?this.palm.subarray(6,9):null;
+    this.motion.blade=attached?this.bladeView:null;
     this.motion.step(scene.playerDt??scene.dt??1/30,pl,fu,scene.world,cam,u,attached?this.palm:null);
     // where the hands are in the world, for the powers that start from the casting hand (main.js)
     if(scene.world) {
@@ -108,14 +110,14 @@ export class Traveller {
       scene.world.heroPalmN=m.handsInWorld(pl,this.palmN,m.palmN,true);
       scene.world.heroTips=m.handsInWorld(pl,this.tips,m.tips);
       m.handsInWorld(pl,this.ahead,m.ahead);
-      scene.world.heroCastHand=casting?this.ahead.subarray(3*c.lead,3*c.lead+3):null;
+      scene.world.heroCastHand=casting?this.aheadOf[c.lead]:null;
       if(casting){const a=this.ahead;this.rel[0]=a[3*c.lead]-pl.x;this.rel[1]=a[3*c.lead+1]-pl.y;this.rel[2]=a[3*c.lead+2]-pl.z;}
       scene.world.heroCastHandRel=casting?this.rel:null; scene.world.heroCastW=casting?c.arm[c.lead].w:0;
       scene.world.heroBothW=casting?Math.min(c.arm[0].w,c.arm[1].w):0;     // (the water ball in both hands comes in as the weaker arm does)
-      scene.world.heroCastPalm=casting?this.palmN.subarray(3*c.lead,3*c.lead+3):null;
+      scene.world.heroCastPalm=casting?this.palmNOf[c.lead]:null;
       // what the powers let go this frame starts from the palm as drawn (Powers.fromHand, via main.js)
       if(casting) scene.world.fromHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2]);
-      if(casting) scene.world.holdOnHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2],this.palmN.subarray(3*c.lead,3*c.lead+3));
+      if(casting) scene.world.holdOnHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2],this.palmNOf[c.lead]);
     }
     // Hysteresis stops the cloth changing topology back and forth near a threshold.
     const x=pl.x-cam.x, y=pl.y+.94-cam.y, z=pl.z-cam.z;
