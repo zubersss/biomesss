@@ -232,7 +232,8 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     const [la, ra] = ankles(), h0 = hips(), apart = Math.abs(r.j[9] - r.j[21]);
     r.world.castKind = 3; r.world.castCharge = .8; r.frames(30);
     assert.ok(Math.abs(ankles()[0] - la) < .02 && Math.abs(ankles()[1] - ra) < .02, 'feet on the ground ' + ankles());
-    assert.ok(Math.abs(r.j[9] - r.j[21]) > apart + .1, 'feet set apart');
+    // (set apart less than they were: a gravity stance with the feet and knees far apart ballooned the robe)
+    assert.ok(Math.abs(r.j[9] - r.j[21]) > apart + .06, 'feet set apart ' + (Math.abs(r.j[9] - r.j[21]) - apart).toFixed(3));
     r.world.castKind = -1; r.world.castLetGo = 3; r.frames(1); r.world.castLetGo = -1;
     r.frames(6); assert.ok(r.motion.cast.recoil.x < -.01, 'recoil'); r.frames(80);
     assert.ok(Math.abs(r.motion.cast.recoil.x) < .002 && Math.hypot(r.j[0] - h0[0], r.j[2] - h0[1]) < .01, 'settled');

@@ -89,8 +89,8 @@ export class Cast {
       q: new Float64Array([0, 0, 0, 1]), asked: new Float64Array(3) }));
     for (const a of this.arm) fromFrame(a.along, a.palm, a.q);
     this._qt = new Float64Array(4);
-    this.body = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0 };
-    this.goal = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0 };
+    this.body = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0, hinge: 0 };
+    this.goal = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0, hinge: 0 };
     // the stance in the body's axes: hips moved (x, z), feet set apart, the off-side foot stepped forward (x, z), and
     // a recoil (a spring kicked back by big releases)
     this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
@@ -169,7 +169,7 @@ export class Cast {
     if (/^Field: (heavy|crushing)/.test(this.form)) this.level = 2; else if (/^Field: (weightless|light)/.test(this.form)) this.level = 0;
     const W = this.weight;
     const g = this.goal;
-    g.twist = g.lean = g.bow = g.look = g.lookUp = g.crouch = g.side = g.hipF = g.hipS = g.wide = g.step = g.sink = g.toe = 0;
+    g.twist = g.lean = g.bow = g.look = g.lookUp = g.crouch = g.side = g.hipF = g.hipS = g.wide = g.step = g.sink = g.toe = g.hinge = 0;
     const lead = this.wish[0], off = this.wish[1];
     lead.reset(); off.reset();
     // aim: its bearing from the body, and its elevation seen from the chest
@@ -408,12 +408,13 @@ export class Cast {
         // the body sinking under the weight of it
         const shake = .010 * ch * sin(t * 23);
         for (const w of [L, O]) w.at(.54, .92 - .06 * ch + shake, .14).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, SPREAD, .3);
-        g.lean = .06; g.wide = .09; g.sink = .12 + .16 * ch;
+        g.lean = .06 + .06 * ch; g.wide = .05; g.sink = .12 + .10 * ch; g.hinge = .30 * ch;
         if (!held) {
           // let go: what was gathered is pressed down; a deep wide crouch, both palms driving down and out
           const s = k(0, .12);
           for (const w of [L, O]) w.toward(.46, .62, .18, s).dir(.6, -.2, 1).face(0, -1, .1).hand(FLAT, SPREAD, .5);
-          g.wide = .09 + .05 * s; g.lean = .12 * s; g.sink = .30 + .18 * s;
+          // (the height taken more by the bend forward than by the knees: knees spread wide balloon the robe)
+          g.wide = .05 + .01 * s; g.lean = .12 + .10 * s; g.sink = .24 + .10 * s; g.hinge = .30 + .60 * s;
         }
         break;
       }

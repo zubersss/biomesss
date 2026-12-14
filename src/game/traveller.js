@@ -12,7 +12,7 @@ const GRIP_ALONG = 0;
 const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
 export const MAX_JOINTS = 44;
 // 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
-// 36 hair (the lag of each, model space), 40 the stream's way from the casting palm and which hand, then a matrix
+// (the lag of each, model space), 36 the skirt (x: how far it drapes between the knees), 40 the stream's way from the casting palm and which hand, then a matrix
 // per joint.
 export const PALETTE_OFFSET = 44;
 export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
@@ -185,7 +185,7 @@ export class TravellerMotion {
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
     this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.plant=0; this.root=new Float32Array(2);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.drape=0; this.plant=0; this.root=new Float32Array(2);
     this.reset();
   }
   reset() {
@@ -322,7 +322,8 @@ export class TravellerMotion {
         for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];
         F.reach[k]=hypot(j[3*a]-j[3*a-6],j[3*a+1]-j[3*a-5],j[3*a+2]-j[3*a-4]);
         F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
-        F.knee[3*k]+=(k?1:-1)*sink*2.5;
+        // (knees forward over the toes more than out: knees far out stretch the robe between them into a hoop)
+        F.knee[3*k]+=(k?1:-1)*min(.12,sink*.5); F.knee[3*k+2]-=sink*2;
         if(toe>1e-4){
           // the foot pitched so its toes stay on the ground as the heel lifts (about the body's x axis)
           const a=-Math.asin(min(.9,toe/.13))*.5, r=this.q[5], f=this.q[4];
@@ -334,6 +335,9 @@ export class TravellerMotion {
       // the second pass starts again from the pose before the first pass's solves (the arms would blend twice)
       p.set(this.snapshot);
       this.root[0]=hx; this.root[1]=hz;
+      // a bow from the hips, the whole body over the feet as the first pass planted them (the legs solved to them)
+      const hinge=this.cast.body.hinge*stand;
+      if(hinge>.001){ quaternion(this.temp,0,-hinge,0,0); this.turn(p,this.temp,0); }
       // hips drop a little as the feet set apart, and as far as either leg needs to reach its foot from where the
       // hips have moved (a nearly straight leg would otherwise drag its planted foot)
       let drop=.35*abs(F.ox[0]-F.ox[1])*.5+sink-toe;
@@ -353,6 +357,11 @@ export class TravellerMotion {
       this.plant=0; this.root[0]=this.root[1]=0;
     }
     this.trail(dt,u);
+    // the skirt drapes between the knees as far as they are spread past where they stand (a squat with the knees out
+    // would stretch it into a hoop following each thigh): shader, Traveller vs
+    { const j=this.joints, b=this.bind, gap=abs(j[6]-j[18])-abs(b[6]-b[18]);
+      this.drape+=(smooth(.01,.12,gap)-this.drape)*(1-Math.exp(-dt*20));
+      u[36]=this.drape;u[37]=u[38]=u[39]=0; }
     // the palms a frame on (the powers run before the traveller each frame, so what they launch from this frame's
     // palm lands where the hand is drawn)
     for(let k=0;k<6;k++)this.ahead[k]=2*this.palms[k]-this.before[k];
@@ -376,12 +385,13 @@ export class TravellerMotion {
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
   }
-  // Sleeves and hair trail fast moves: each is a lightly damped spring driven by how fast the forearm (or the top of
-  // the head) moves in the body's own axes, so running and turning are left to the wind and only gestures show.
+  // Sleeves trail fast moves: each is a lightly damped spring driven by how fast the forearm moves in the body's own
+  // axes, so running and turning are left to the wind and only gestures show. (The hair had one too, but the hair
+  // weighted to the head carries no loose share, so it moved nothing: dropped.)
   trail(dt,u) {
     const j=this.joints, T=this.lag;
-    for(let k=0;k<3;k++){
-      const at=[14,22,19][k]*3, l=T[k], o=28+4*k;
+    for(let k=0;k<2;k++){
+      const at=[14,22][k]*3, l=T[k], o=28+4*k;
       if(!l.seen){l.px=j[at];l.py=j[at+1];l.pz=j[at+2];l.seen=true;}
       const inv=dt>1e-4?1/dt:0, cap=k===2?4:7;
       let vx=(j[at]-l.px)*inv, vy=(j[at+1]-l.py)*inv, vz=(j[at+2]-l.pz)*inv;

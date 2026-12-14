@@ -5597,3 +5597,23 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   were. The test now holds the bands (cuts 30-45 m/s, thrusts 10-15) and the 3x ratio; `--table` prints them.
 - Realm I's anticipation (trunk and shoulder in the two frames before a blow) is left out: a realm I blow starts on
   the press at phase 0.5, so the two frames before it are not known in time without delaying the hit.
+
+### The skirt drapes (lead: Gravity's sink ballooned the robe into a hoop)
+- Cause: the skirt is skinned to the thighs and shins all the way down, so a squat with the knees far out (the knee
+  pole went out by 2.5 x the sink) carried each half of it out and up with its thigh.
+- The pose: knees forward over the toes more than out (out by at most 12 cm, forward by 2 x the sink), the feet set
+  apart less (wide .05-.06, was .09-.14), and less straight drop (release sink .24-.34, was .30-.48) with a bow from
+  the hips instead (`hinge`, Gravity only: the pelvis pitches forward in the second pass, over the feet the first pass
+  planted, 0.30 rad held and 0.30-0.90 let go). Gravity's release still takes the head down 30.2 cm at 0.15 s.
+- The drape (vertex shader, no new stage): below the hips (fading in from 1.02 m down to 0.80 m in the mesh as made),
+  a thigh's or a shin's share of a vertex moves toward the mean of the two thighs (shins) by u[36], all the way down
+  the middle where the panels on the two legs meet and 0.8 of the way at the sides, so the hem hangs between the
+  knees. u[36] is how far the knees are spread past where they stand (smooth over 1-12 cm, eased at 20/s): walking
+  and running never drape. It takes the hair's vec4, which moved nothing (H2 review item 10: the hair weighted to the
+  head has no loose share); the hair spring is gone.
+- `tools/tests/skirt.test.mjs` does the shader's sum on the real pack: Gravity held / let go 0.15 s / 0.5 s widest
+  1.17 / 1.19 / 1.23 x standing (was 1.46 / 1.51 / 1.57), most stretched skirt edge 1.60 / 1.62 / 1.69 x (was up to
+  4.7 x; measured against the longer of the mesh as made and standing, since the idle stance squeezes the cloth between
+  the legs), none past 2 x; for every other power the drape never stretches more than without it (Fire's, Storm's,
+  Time's and Space's steps, fore and aft, stretch 2.1-2.9 x as they did before), and walking never drapes.
+- Silhouettes: worst 0.831 (Ice/Mist held, 30 degrees left; their robes now drape alike), limit 0.85.

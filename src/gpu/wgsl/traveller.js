@@ -7,7 +7,7 @@ ${FRAME}
 struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
-  sleeveL : vec4f, sleeveR : vec4f, hair : vec4f, stream : vec4f,
+  sleeveL : vec4f, sleeveR : vec4f, skirt : vec4f, stream : vec4f,
   bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
@@ -35,7 +35,20 @@ struct Out {
 @vertex fn vs(@location(0) rest: vec3f, @location(1) n: vec4f, @location(2) t: vec4f,
               @location(3) uv: vec2f, @location(4) j: vec4u, @location(5) wt: vec4f) -> Out {
   let w=wt / max(dot(wt,vec4f(1.0)),0.001);
-  let skin=B.bone[j.x]*w.x+B.bone[j.y]*w.y+B.bone[j.z]*w.z+B.bone[j.w]*w.w;
+  // (the skirt below the hips drapes: a thigh's or a shin's share moves toward the two legs' mean as the knees spread,
+  // so the hem hangs between the knees and does not follow each thigh out into a hoop; all the way down the middle,
+  // where the panels on the two legs meet, 0.8 of the way at the sides. tools/tests/skirt.test.mjs does the same sum.)
+  let drape=B.skirt.x*(1.0-smoothstep(0.80,1.02,rest.y))*max(0.8,1.0-smoothstep(0.02,0.35,abs(rest.x+0.012)));
+  var bones=array<mat4x4f,4>(B.bone[j.x],B.bone[j.y],B.bone[j.z],B.bone[j.w]);
+  if (drape>0.001) {
+    let thighs=(B.bone[1]+B.bone[5])*0.5; let shins=(B.bone[2]+B.bone[6])*0.5;
+    for (var k=0u; k<4u; k++) {
+      let jk=j[k];
+      if (jk==1u || jk==5u) { bones[k]=bones[k]+(thighs-bones[k])*drape; }
+      else if (jk==2u || jk==6u) { bones[k]=bones[k]+(shins-bones[k])*drape; }
+    }
+  }
+  let skin=bones[0]*w.x+bones[1]*w.y+bones[2]*w.z+bones[3]*w.w;
   var p=(skin*vec4f(rest,1.0)).xyz;
   var normal=(skin*vec4f(n.xyz,0.0)).xyz;
   let tangent=(skin*vec4f(t.xyz,0.0)).xyz;
@@ -53,8 +66,8 @@ struct Out {
     // A wave runs down the loose panels as the hands release their charge.
     let pulse=B.effect.y*4.0*(1.0-B.effect.y);
     p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
-    // Sleeves trail the arms and hair the head through fast moves (springs on the CPU: traveller.js).
-    p+=n.w*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u)+B.hair.xyz*(share(j,w,16u,17u)+share(j,w,18u,19u)));
+    // Sleeves trail the arms through fast moves (springs on the CPU: traveller.js).
+    p+=n.w*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u));
     p.x+=loose*(trail.x+ripple);
     p.z+=loose*(trail.y+ripple*0.56);
     p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);
