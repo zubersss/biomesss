@@ -5682,3 +5682,13 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
 - The free right hand goes out to the side and back for balance (BALANCE from the right shoulder: 0.34 out, 0.22
   down, 0.18 back), as far as no cast holds it.
 - `notes/hero-powers/landing-three-point.jpg`: 9a390dd and now, left side and front, +0.12 and +0.30 s.
+
+### The robe's blotches lifted: traveller-v4.bin.gz
+- `tools/inpaint-robe.py` (v3 -> v4, the albedo only; the mips rebuilt as made, 2x2 box filter; every other byte as
+  v3's). A robe triangle (grey, on the body, legs or arms, lighter than 0.16, even across itself) on the lower robe
+  below 1.0 m or a sleeve below the elbow, and not the front panel down the middle (|x| < 0.08 m, in front), darker
+  than 0.75 x the white robe within 6 cm of it on the model, has its texels scaled to that local colour, feathered
+  2.5 texels. 2143 of 20824 robe triangles (10.3 %); 277547 texels changed, 11.76 % of the atlas
+  (`notes/hero-powers/robe-inpaint-v4-mask-on-model.jpg`, `...-mask-atlas.jpg`; before and after with the wider first
+  mask: `...-before-after.jpg`). The chest and shoulders' fold shading and the front panel stay; some darker hem spots
+  stay (below the floor kept for the sash). v3 removed, v1 the fallback.

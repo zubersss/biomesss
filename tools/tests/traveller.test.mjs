@@ -13,7 +13,7 @@ import { TRAVELLER } from '../../src/gpu/wgsl/traveller.js';
 assert.ok(TRAVELLER.includes(`bone : array<mat4x4f,${MAX_JOINTS}>`), 'the shader palette holds every joint');
 const read = name => gunzipSync(readFileSync(new URL('../../site/assets/hero/' + name, import.meta.url)));
 const packed = {};
-for (const [name, version, joints] of [['traveller-v1.bin.gz', 1, 24], ['traveller-v3.bin.gz', 2, 44]]) {
+for (const [name, version, joints] of [['traveller-v1.bin.gz', 1, 24], ['traveller-v4.bin.gz', 2, 44]]) {
   const bin = read(name);
   const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
   packed[version] = { bin, meta };
@@ -60,7 +60,11 @@ for (const [name, version, joints] of [['traveller-v1.bin.gz', 1, 24], ['travell
       const at = 4096 + m.v + i*32;
       assert.ok(bin.subarray(at, at+24).equals(v1.subarray(at, at+24)));
     }
-    assert.ok(bin.subarray(4096 + meta.textures[0].offset).equals(v1.subarray(4096 + meta.textures[0].offset)));
+    // (the surface map as v1's; the albedo too but for the robe's lifted blotches, tools/inpaint-robe.py: under 15 %)
+    assert.ok(bin.subarray(4096 + meta.textures[1].offset).equals(v1.subarray(4096 + meta.textures[1].offset)));
+    { const t = meta.textures[0], at = 4096 + t.offset, n = t.size * t.size; let changed = 0;
+      for (let i = 0; i < n; i++) if (bin[at+4*i] !== v1[at+4*i] || bin[at+4*i+1] !== v1[at+4*i+1] || bin[at+4*i+2] !== v1[at+4*i+2]) changed++;
+      assert.ok(changed > 0 && changed < .15 * n, 'albedo texels changed ' + (changed / n * 100).toFixed(2) + ' %'); }
     assert.equal(meta.digits.length, 10); assert.equal(meta.clipJoints, 24); assert.equal(meta.grips.length, 2);
   }
   for (const m of meta.textures) {

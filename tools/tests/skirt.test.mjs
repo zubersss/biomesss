@@ -13,7 +13,7 @@ import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { TravellerMotion, TRAVELLER_FLOATS, PALETTE_OFFSET } from '../../src/game/traveller.js';
 
-const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v3.bin.gz', import.meta.url)));
+const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v4.bin.gz', import.meta.url)));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
 const L = meta.lod[0], N = L.vertices, P = new Float32Array(N * 3), J = new Uint8Array(N * 4), W = new Float32Array(N * 4);
 for (let i = 0; i < N; i++) {

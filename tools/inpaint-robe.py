@@ -9,6 +9,8 @@ not in the atlas: a triangle is a blotch when
     hands, the feet), and its colour is near grey (no skin, no hair);
   - it is not a trim nor the sash: lighter than LUM_MIN (the black sash and boots stay), and even across itself (the
     trims' engraved lines vary a lot within a triangle);
+  - it is on the lower robe (below WAIST m on the model as made) or a sleeve below the elbow, and not the front panel
+    down the middle (|x| < FRONT_HALF, ahead of FRONT_Z): the lead's limits;
   - it is darker than RATIO x the median of the white robe cloth within RADIUS m of it on the model as made.
 Its texels are scaled per channel to that local median colour (keeping their own grain), with a FEATHER-texel soft
 edge; nothing else in the atlas changes. The mip chain is rebuilt the way it was made (2x2 box filter of the bytes),
@@ -23,6 +25,7 @@ from scipy import ndimage
 from PIL import Image, ImageDraw
 
 RADIUS, RATIO, LUM_MIN, GREY, EVEN, FEATHER, GAIN_MOST = 0.06, 0.75, 0.16, 0.10, 0.05, 2.5, 2.6
+WAIST, FRONT_HALF, FRONT_Z = 1.0, 0.08, -0.05
 NOT_ROBE = {3, 4, 7, 8, 15, 16, 17, 18, 19, 23} | set(range(24, 44))
 
 argv = sys.argv[1:]
@@ -61,13 +64,20 @@ sat = col.max(-1) - col.min(-1)
 off = np.array([sum(W[i, k] for k in range(4) if J[i, k] in NOT_ROBE) for i in range(N)])
 robe = (off[idx] < .2).all(1) & (sat < GREY)
 centre = P[idx].mean(1)
+# (only where the blotches are: the lower robe below the waist and the sleeves below the elbow; never the front
+# panel down the middle (its darker grey is the inner robe's own) nor the chest and shoulders (their fold shading))
+fore = np.array([sum(W[i, k] for k in range(4) if J[i, k] in (14, 22)) for i in range(N)])
+upper = np.array([sum(W[i, k] for k in range(4) if J[i, k] in (13, 21, 12, 20)) for i in range(N)])
+sleeve = (fore[idx] > upper[idx]).all(1)
+front_panel = (np.abs(centre[:, 0]) < FRONT_HALF) & (centre[:, 2] < FRONT_Z)
+where = ((centre[:, 1] < WAIST) | sleeve) & ~front_panel
 
 white = robe & (lum > .55)
 tree = cKDTree(centre[white])
 wl, wc = lum[white], col[white]
 blot = np.zeros(len(idx), bool)
 target = np.zeros((len(idx), 3))
-for t in np.where(robe & (lum > LUM_MIN) & (spread < EVEN))[0]:
+for t in np.where(robe & where & (lum > LUM_MIN) & (spread < EVEN))[0]:
     near = tree.query_ball_point(centre[t], RADIUS)
     if len(near) < 4:
         continue

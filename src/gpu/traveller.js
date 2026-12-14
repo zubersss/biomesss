@@ -6,7 +6,7 @@ import { TRAVELLER, HAND_LIGHT } from './wgsl/traveller.js';
 
 // The hands pack (format 2: v1 with two joints on every digit, tools/pack-hands.mjs; each bake a new name), or v1
 // when it is not there or cannot be read. ?hands=0 asks for v1 straight away (the hands as they were), ?hero=0 for neither.
-const PACKS = ['./assets/hero/traveller-v3.bin.gz', './assets/hero/traveller-v1.bin.gz'];
+const PACKS = ['./assets/hero/traveller-v4.bin.gz', './assets/hero/traveller-v1.bin.gz'];
 const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 const active = !query || query.get('hero') !== '0';
 const oldHands = !!query && query.get('hands') === '0';

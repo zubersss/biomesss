@@ -11,7 +11,7 @@ import { TravellerMotion, TRAVELLER_FLOATS, PALETTE_OFFSET } from '../../src/gam
 
 export const LIMIT = .85;
 const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space'];
-const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v3.bin.gz', import.meta.url)));
+const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v4.bin.gz', import.meta.url)));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
 const L = meta.lod[1], N = L.vertices;
 const P = new Float32Array(N * 3), J = new Uint8Array(N * 4), W = new Float32Array(N * 4), I = new Uint16Array(L.indices);

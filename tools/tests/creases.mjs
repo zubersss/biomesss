@@ -6,7 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { TravellerMotion, TRAVELLER_FLOATS, PALETTE_OFFSET } from '../../src/game/traveller.js';
 import { SHAPES, SHAPE_NAMES } from '../../src/game/hands.js';
 
-const name = process.argv[2] && process.argv[2].endsWith('.gz') ? process.argv[2] : 'traveller-v3.bin.gz';
+const name = process.argv[2] && process.argv[2].endsWith('.gz') ? process.argv[2] : 'traveller-v4.bin.gz';
 const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/' + name, import.meta.url)));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
 const L = meta.lod[0], N = L.vertices;

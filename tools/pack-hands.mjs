@@ -2,6 +2,7 @@
 // digits of two joints each (44 joints in all) by re-weighting the vertices of v1 in place. Nothing else changes:
 // the meshes, the clips and the textures are the same bytes, so the pack is the same size give or take the header.
 //   node tools/pack-hands.mjs [site/assets/hero/traveller-v1.bin.gz] [site/assets/hero/traveller-v3.bin.gz]
+//   then python3 tools/inpaint-robe.py site/assets/hero/traveller-v3.bin.gz site/assets/hero/traveller-v4.bin.gz (the shipped pack)
 // How the digits are found. The mesh is low-poly and its fingers are fused at the webbing, so connectivity does not
 // separate them. Each hand gets a frame from its own vertices (principal axes of the vertices weighted mostly to the
 // hand: along the fingers, across the knuckles, and the palm's normal), and each digit is a line from its first

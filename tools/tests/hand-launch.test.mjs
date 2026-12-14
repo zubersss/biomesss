@@ -12,7 +12,7 @@ import { Trunks } from '../../src/game/trunks.js';
 import { mapOf } from './trees-map.mjs';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../../src/game/traveller.js';
 
-const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v3.bin.gz', import.meta.url)));
+const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v4.bin.gz', import.meta.url)));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
 const brushes = new Float32Array(96), P = new Powers(brushes);
 const player = { x: 500, y: 3, z: 500, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0, inWater: 0 };
