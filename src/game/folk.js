@@ -497,7 +497,9 @@ export class Folk {
     const { player, sim } = ctx, dt = ctx.dt, city = this.city, t0 = city ? performance.now() : 0;
     this._pw = ctx.powers;                                 // (the bends of space carry every move made here: _go)
     this._whirls = (ctx.world && ctx.world.whirls) || null;   // (the whirls: what one of them throws, it carries round: _fly)
-    this._spl = (ctx.world && ctx.world.splashes) || null;   // (one thrown into water splashes: _fly, game/splash.js)
+    this._spl = (ctx.world && ctx.world.splashes) || null;
+    // (the two bodies afloat that bob hardest this step, for the fine window's rings: F7, filled in _walk)
+    if (ctx.world) { this._bobs = ctx.world.bobs || (ctx.world.bobs = new Float32Array(8)); this._bobs.fill(0); }   // (one thrown into water splashes: _fly, game/splash.js)
     // the world as it was again (the menu's reset): everything is put back
     if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
@@ -1396,6 +1398,10 @@ export class Folk {
         c.fE = E; c.fSwim = swimming;
         floatStep(FS, dt, E, swimming, under - rest);
         c.y = rest + FS.y; c.fvy = FS.vy;
+        // (bobbing: the two that move fastest up or down are told to the fine window, F7; its waterline's radius, about
+        // a quarter of its height upright, half its length lying)
+        const bb = this._bobs;
+        if (bb && Math.abs(FS.vy) > 0.03) { const k = Math.abs(bb[2]) <= Math.abs(bb[6]) ? 0 : 4; if (Math.abs(FS.vy) > Math.abs(bb[k + 2])) { bb[k] = c.x; bb[k + 1] = c.z; bb[k + 2] = FS.vy; bb[k + 3] = (swimming ? 0.25 : 0.5) * K.h * c.scale; } }
       } else { c.y = deep ? f.surface - K.h * 0.55 * c.scale : under; c.fvy = 0; c.fE = 0; }
       c.gvy = deep ? 0 : clamp((c.y - y0) / dt, -30, 8);
     }

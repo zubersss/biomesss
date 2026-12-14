@@ -10,7 +10,7 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_FOOT, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_FOOT, SIM_BOBS, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
@@ -344,7 +344,7 @@ export class Sim {
     this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
     this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
     for (let k = 0; k < GRASS_FAR.length; k++) this.declare('grass ring ' + k, GRASS_RING[k], [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }, fresh(Fi)], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     // (the far map, made from the seed map as it is finished, so the two are current together; it wraps as the seed map)
@@ -839,6 +839,8 @@ export class Sim {
     u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0; u[45] = pl.speed;
     // (and the way that foot points, for the print's heel and toe: the player's heading, 0 looking toward -z)
     { const fy = Number.isFinite(world.footYaw) ? world.footYaw : 0; u[SIM_FOOT] = Math.sin(fy); u[SIM_FOOT + 1] = -Math.cos(fy); }
+    // (the bodies afloat that bob, F7: game/folk.js)
+    if (world.bobs) u.set(world.bobs, SIM_BOBS); else u.fill(0, SIM_BOBS, SIM_BOBS + 8);
     // for counting what the particles cover: the picture's size, and the gate on new big puffs
     u[23] = world.pxAt1m; u[27] = world.viewH; u[46] = this.particleGate; u[47] = world.viewW; u[34] = this.smallGate;
     u.set(cam.viewProj, SIM_HEAD + MAX_BRUSHES * 12 + 32);

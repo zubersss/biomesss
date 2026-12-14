@@ -111,6 +111,11 @@ check('the particles drift with the same numbers', P.includes(FLOAT_DRIFT.leafLe
   check('...and floats at its lying waterline, 98.5% of its chest under', Math.abs(a.y - lyRest) < 0.02, { off: a.y - lyRest });
   let most = 0; for (let d = 3; d > 0.05; d -= 0.01) { const y = a.y; F._walk(a, 1 / 30, [0, 0], water(d)); most = Math.max(most, Math.abs(a.y - y)); }
   check('drifting lying into the shallows it never drops more than 10 cm in a step', most < 0.1, { most });
+  // (F7: a body that bobs is told to the fine window, its rise and its waterline)
+  { const c3 = F.spawn(0, 1020, 1000, {}); c3.state = 'calm'; c3.y = ground + 3 - 0.55 * c3.K.h * c3.scale - 0.4; c3.fvy = 0; F._bobs = new Float32Array(8);
+    F._walk(c3, 1 / 30, [0, 0], water(3));
+    const bb = F._bobs, k = Math.abs(bb[2]) >= Math.abs(bb[6]) ? 0 : 4;
+    check('a body bobbing up is told to the fine window (its place, its rise, a quarter of its height as its waterline)', bb[k] === c3.x && bb[k + 2] > 0.03 && Math.abs(bb[k + 3] - 0.25 * c3.K.h * c3.scale) < 1e-6, Array.from(bb)); F._bobs = null; }
   const b = F.spawn(0, 1010, 1000, {}); b.state = 'frozen'; b.y = ground + 1;
   walk(b, water(3), 3);
   check('a frozen one is held by the ice where it was set before F3 (waist deep, upright)', Math.abs(b.y - (ground + 3 - 0.55 * b.K.h * b.scale)) < 1e-9, { y: b.y });

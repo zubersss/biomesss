@@ -29,7 +29,8 @@ export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 1
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
 export const SIM_FOOT = SIM_CFD + 4;                                                     // and `footDir` (physics round "fine")
-export const SIM_FLOATS = SIM_FOOT + 4;
+export const SIM_BOBS = SIM_FOOT + 4;                                                     // and `bobs` (F7)
+export const SIM_FLOATS = SIM_BOBS + 8;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -134,6 +135,8 @@ struct Sim {
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
   footDir : vec4f,               // the way the foot just put down points (the player's heading): x, z (a unit vector); -, -
+  bobs : array<vec4f, 2>,        // bodies afloat near the player that bob (F7: game/folk.js): x, z; their rise (m/s, down < 0);
+                                 // the radius of their waterline (m; 0: none)
 }
 // The baked terrain wind turned to the wind blowing now and scaled to its strength
 fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
@@ -1982,9 +1985,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
 @group(1) @binding(11) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
 @group(1) @binding(12) var tGr : texture_2d<f32>;         // grass: how tall it stands (a hard wind mows it: the blades fly)
-@group(1) @binding(13) var sLin : sampler;
-@group(1) @binding(14) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(15) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(13) var tFi : texture_2d<f32>;         // the fine window: the ripples a leaf afloat near the player rides (F7)
+@group(1) @binding(14) var sLin : sampler;
+@group(1) @binding(15) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(16) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -2669,7 +2673,7 @@ fn fieldAt(q : vec2f) -> f32 {
   if (burntUp) { life = min(life, 0.25); }
   ${FLOATS ? `// (a leaf, petal or blade lying wet on the water is held by it: it stays on the surface, below, until the wind
   // blows hard enough to tear spray off the water too, some 12 m/s (F3). Until then one gust lifted it into the air)
-  if ((kind == 3 || kind == 11 || kind == 15) && sf.y > 0.03 && pt.pos.y <= sf.x + 0.035 && tp.y <= 0.3 && length(wnd.xy) < 12.0) { pos.y = min(pos.y, sf.x + 0.01); }` : ''}
+  if ((kind == 3 || kind == 11 || kind == 15) && sf.y > 0.03 && pt.pos.y <= sf.x + 0.3 && tp.y <= 0.3 && length(wnd.xy) < 12.0) { pos.y = min(pos.y, sf.x + 0.01); }` : ''}
   ${SAND_MOTION ? `// Predict contact on the patch already sampled. A grain gives up speed to the slope on each
   // hop, the wind can feed the next one. No hops in water, stopped or reversed time or across a doorway.
   if (kind == 1 && own <= ${GLASS_GRIT} && dtp > 0.0 && tp.y <= 0.3 && U.portal[0].w <= 0.0) {
@@ -2696,7 +2700,11 @@ fn fieldAt(q : vec2f) -> f32 {
         v = vec3f(afloat.x, 0.0, afloat.y);
         // (and it moved this step at that speed, not at the speed the air would have given it: not when time runs back
         // or it came through a doorway, which set where it is themselves)
-        if (tp.y <= 0.3 && distance(pos.xz, pt.pos.xz) < 2.0) { pos = vec3f(pt.pos.x + afloat.x * dtp, pos.y, pt.pos.z + afloat.y * dtp); }` : 'v = vec3f(sf.z, 0.0, sf.w);'}
+        if (tp.y <= 0.3 && distance(pos.xz, pt.pos.xz) < 2.0) { pos = vec3f(pt.pos.x + afloat.x * dtp, pos.y, pt.pos.z + afloat.y * dtp); }
+        // (and it rides the ripples near the player: the fine window's height where it lies, F7; held within 0.3 m of the
+        // water's level above, where a leaf afloat is taken to be)
+        let lc = vec2i(floor(pos.xz / ${FINE_CELL})); let lo = vec2i(U.fine.xy);
+        if (all(lc >= lo) && all(lc < lo + vec2i(${FINE_N}))) { pos.y += clamp(textureLoad(tFi, ((lc % ${FINE_N}) + ${FINE_N}) % ${FINE_N}, 0).y, -0.25, 0.25); }` : 'v = vec3f(sf.z, 0.0, sf.w);'}
       } else if (wood && v.y < -3.5) {
         v = vec3f(v.x * 0.43, -v.y * 0.21, v.z * 0.43);
       } else if (length(wnd.xy) < select(select(7.0, 4.8, kind == 11), 18.0, wood)) {
@@ -3529,6 +3537,9 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) {
       let sz = sp.z${WAKES ? ' * min(1.0, sp.w * sp.w / 0.45)' : ''}; let sw = max(sp.w, ${WAKES ? '0.5' : '0.0'});
       let sd = distance(q, sp.xy); let s = sz * falloff(sd, sw); vel -= (s - 0.25 * sz * falloff(sd, 2.0 * sw)) * dt * 9.0; splashed += s; } }
+    ${FLOATS ? `// (a floating body that bobs moves the water touching its waterline with it, and the rings run out from there:
+    // the water's vertical speed there is drawn to the body's over a tenth of a second, F7)
+    for (var k = 0; k < 2; k++) { let bb = U.bobs[k]; if (bb.w > 0.0) { vel += (bb.z - vel) * falloff(distance(q, bb.xy), max(bb.w, 0.5)) * min(dt * 10.0, 1.0); } }` : ''}
     // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean

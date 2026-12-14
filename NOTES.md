@@ -5474,3 +5474,18 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   probe lane, the crack thicknesses), `iceload.test.mjs`.
 - **Switches** `?pack=0`, `?iceload=0`. **Cost**: FINE, on iced dry cells only, a pow and a falloff (~15 ALU); the
   probe 5 texel loads once a step; painted, on ice pixels near the player, ~6 ALU, no new reads.
+
+## Floaters and ripples (physics round F7, branch claude/phys-fine)
+- **Leaves ride the ripples** (PARTICLES, which now reads the fine window: 14 sampled textures): a leaf, petal or blade
+  afloat near the player sits at the fine window's ripple height where it lies; held on the surface from up to 0.3 m
+  over the water's level (a crest lifts it that far at most). Until now it fell a step under gravity and was set back on
+  the level: a 3 mm jitter, and no riding.
+- **A bobbing body sends rings** (game/folk.js -> `world.bobs` -> U.bobs, SIM_BOBS = SIM_FOOT + 4, two lanes): the two
+  bodies afloat that rise or sink fastest this step (over 3 cm/s): x, z, their rise, their waterline's radius (a quarter
+  of the height upright, half lying). FINE draws the water touching that waterline to the body's speed over a tenth of
+  a second (a boundary: the water at a heaving body moves with it), and the rings run out.
+- **Rig** (`tools/tests/float-bob.js`, lab pond, ?float=0 -> new): a body bobbing 0.3 sin(pi t) m/s for 3 s, ripples
+  1.5-3 m out 0.28 -> 5.14 mm RMS; leaves after a splash 3 m off move 3.1 mm (jitter) -> 1.70 mm with the water under
+  them (1.74). Node: `float.test.mjs` (folk tells a bobbing body), `storm.test.mjs` (the lanes).
+- **Switch** `?float=0`. **Cost**: FINE, per wet texel two falloffs while a body bobs (U.bobs empty otherwise: one
+  compare each); particles, one texel load per leaf afloat in the window.
