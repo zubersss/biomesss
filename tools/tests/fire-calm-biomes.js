@@ -23,6 +23,11 @@ for (const t of [2, 5, 10, 15, 20, 40]) {
   peakAll = Math.max(peakAll, peak); out.at.push({ t, burning, peak: +peak.toFixed(2) });
   if (t === 5 || t === 15) { await h.stand(best.x - 8, best.z + 8, 2.4, 0.4, 8); await h.shot('t' + t); }
 }
+// the Fire power held (heat 2000 a second over 6 m, 3 s) on fuel 40 m away: what shows while it is held and after
+{ const hx = best.x + 40, hz = best.z; const count = async () => { const S = await h.read('S'); let b = 0, pk = 0;
+    for (let dz = -15; dz <= 15; dz += 3) for (let dx = -15; dx <= 15; dx += 3) { const c = Math.floor((hz + dz) / cell) * n + Math.floor((hx + dx) / cell); if (S[c * 4 + 3] > 0.1) b++; pk = Math.max(pk, S[c * 4 + 3]); } return { burning: b, peak: +pk.toFixed(2) }; };
+  h.brush(1, { kind: 2, x: hx, z: hz, r: 6, s: 2000, mode: 1 }); await h.run(45); out.held = { t1_5: await count() }; await h.run(45); out.held.t3 = await count();
+  h.clearBrushes(); await h.run(150); out.held.after5 = await count(); }
 out.pass = !g.gpu.errors && out.at[out.at.length - 1].burning > 0;
 out.errors = g.gpu.errors;
 return out;

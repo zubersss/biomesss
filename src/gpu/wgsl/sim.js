@@ -1753,13 +1753,17 @@ fn groundCell(id : vec3u) -> u32 {
   // water, game/wet.js boilStep. Until round L3 heat over 80 C dried it at 0.00008 a second a degree for nothing; now
   // a grass fire's heat dries a soaked skin in some three minutes, and while it does the ground is held cool and the
   // grass does not catch)
-  let boilOff = min(clamp(wet, 0.0, 1.0) * ${PEN.film} * (1.0 - underWater), max(T - max(Tsun, Tamb), 0.0) * min(dt / ${MELT.hold.toFixed(2)}, 1.0) / ${(1000 * PEN.lambda / MELT.skin).toExponential(4)});
+  // (only the water above the damp floor a water table holds up, below: that floor is held from beneath, and fades as the
+  // ground heats; boiled and paid for, it came back every step and the flame's heat went into it for ever, and a flame
+  // on the jungle's damp floor never caught)
+  let floorWet = textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T));
+  let boilOff = min(max(clamp(wet, 0.0, 1.0) - floorWet, 0.0) * ${PEN.film} * (1.0 - underWater), max(T - max(Tsun, Tamb), 0.0) * min(dt / ${MELT.hold.toFixed(2)}, 1.0) / ${(1000 * PEN.lambda / MELT.skin).toExponential(4)});
   T -= boilOff * ${(1000 * PEN.lambda / MELT.skin).toExponential(4)}; wet -= boilOff / ${PEN.film};` :
   'wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));'}
   ${WET ? '' : 'wet -= dt * 0.00008 * max(T - 80.0, 0.0);'}
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
   // shore, a wet swale; strong heat still bakes it dry)
-  wet = max(wet, textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T)));
+  wet = max(wet, ${WET ? 'floorWet' : 'textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T))'});
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
