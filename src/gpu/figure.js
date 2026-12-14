@@ -146,16 +146,19 @@ export const KEY_PH = [0, 0.2, 0.4, 0.5, 0.6, 1];
 // How far behind the arm the wrist's keys are read (phase): the hand leads and the blade follows it through.
 export const WRIST_LAG = 0.04;
 // The blow's key (phase 0.5) is passed this much faster than the slope between its neighbours: the cut is at its
-// fastest where it lands, not in the middle of the frames either side.
-export const BLOW_STEEP = 1.5;
+// fastest where it lands, not in the middle of the frames either side. (H6b: the keys either side of the blow sit
+// nearer it than they did, and the follow-through carries on past the rest pose before coming back to it, so the tip
+// tops out at the speed a real blade reaches, 30-45 m/s in a cut and 10-15 in a thrust, spread over the cut;
+// tools/tests/sword-cuts.test.mjs.)
+export const BLOW_STEEP = 1.2;
 const PARAMS = ['a', 'b', 'c', 'w', 'r', 'tw', 'la', 'lb', 'lc', 'ln'], NP = PARAMS.length, NK = KEY_PH.length;
 const REST = { a: 14, w: 70 };
 const G = (o) => ({ ...o });
 const ROWS = [
   /* 0 held */      [REST, REST, REST, REST, REST, REST],
-  /* 1 chop */      [REST, { a: 110, w: 40 }, { a: 170, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 10, w: 10, ln: 0.18 }, REST],
-  /* 2 sweep */     [REST, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -100, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 100, r: 90, tw: 20 }, REST],
-  /* 3 thrust */    [REST, { a: -20, w: 60 }, { a: -35, w: 80, ln: -0.05 }, { a: 12, w: 45, ln: 0.10 }, { a: 60, w: 10, ln: 0.25 }, REST],   // (mid-extension at the blow: still driving)
+  /* 1 chop */      [REST, { a: 110, w: 40 }, { a: 150, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 45, w: -15, ln: 0.17 }, REST],
+  /* 2 sweep */     [REST, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -40, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 30, r: 90, tw: 20 }, REST],
+  /* 3 thrust */    [REST, { a: -20, w: 60 }, { a: -35, w: 80, ln: -0.05 }, { a: 12, w: 45, ln: 0.10 }, { a: 45, w: -12, ln: 0.23 }, REST],   // (mid-extension at the blow: still driving)
   /* 4 dash */      [REST, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -40, w: 30, tw: -15, ln: 0.3 }],
   /* 5 sheathe */   [{ a: 40, w: 60 }, { a: 40, c: 40, w: 70, tw: 5 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }],
   /* 6 guard */     Array(6).fill({ b: 80, w: 90, la: 10, lb: -40 }),
@@ -165,9 +168,9 @@ const ROWS = [
                      { a: 90, b: 35, c: -70, la: 90, lb: -35, lc: 70, ln: -0.1 }, { a: 80, b: 30, c: -80, la: 80, lb: -30, lc: 80, ln: -0.05 }],
   /* 10 still */    [{}, { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 110, c: 25, w: 70, la: 95, lc: -30 },
                      { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 90, c: -80, w: 0, r: 90, tw: -15, la: 10 }],
-  /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 210, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: -30, w: 10, ln: 0.27 }, REST],
-  /* 12 sweep II */ [REST, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -150, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 150, r: 90, tw: 30 }, REST],
-  /* 13 thrust II */[REST, { a: -30, w: 60 }, { a: -52, w: 80, ln: -0.08 }, { a: 13, w: 42, ln: 0.15 }, { a: 78, w: 5, ln: 0.38 }, REST],
+  /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 180, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: 20, w: 0, ln: 0.25 }, REST],
+  /* 12 sweep II */ [REST, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -48, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 40, r: 90, tw: 30 }, REST],
+  /* 13 thrust II */[REST, { a: -30, w: 60 }, { a: -30, w: 65, ln: -0.04 }, { a: 13, w: 42, ln: 0.15 }, { a: 50, w: 10, ln: 0.32 }, REST],
   /* 14 guide II */ Array(6).fill({ a: 128, tw: -15, la: 40 }),
 ].map(r => r.map(G));
 export const SWING_KEYS = new Float32Array(ROWS.length * NP * NK);

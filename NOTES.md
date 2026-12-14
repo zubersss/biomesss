@@ -5546,3 +5546,54 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   Water/Mist 0.794; 30 right Wind/Fire 0.800 / Water/Mist 0.789. `notes/hero-powers/holds-releases-play.jpg` (the GPU
   picture, behind, 4.5 m).
 - A hand now travels at 6 m/s at most (HAND_MOST), so a power changed mid-hold swings the arm across.
+
+### Round-1 review fixes (16 items)
+- Hands that flipped: every wish whose palm ran along its fingers was re-authored perpendicular (a check over all of
+  them finds none under 60 degrees now); Bloom's palm rolls up through the inner side. Each arm keeps a hand
+  quaternion it turns toward at 8 rad/s at most, and keeps last frame's palm when the asked one runs along the hand.
+- The arm under it: the forearm's roll is read from the palm across the forearm, not unwrapped (unwrapping wound it
+  past a full turn when a palm settled either side of 180 degrees), at most 0.35 rad a frame, the forearm taking half,
+  at most 70 degrees. The elbow's pole takes part of the palm (palm down: elbow out), is normalised, and blends to a
+  second pole (down, or out when the arm is upright) by smoothstep(.9,.99) as it comes along the arm; it turns at
+  most 0.3 rad a frame from last frame's (the arm is solved twice a frame: the limit was being spent twice), and the
+  elbow kept out of the body is decided before that limit, not after (it flipped the pole's side unlimited).
+- Blends that swapped sides: the arm, forearm and hand blends keep going the way round they went last frame, and go
+  back to the shortest way only near no weight or full weight, where the two ways look the same.
+- And a last guard: no joint of a solved arm turns more than 11.5 rad/s in the world from where last frame left it
+  (each after its parent). A hand's shape now runs on a critically damped spring per value, 6 rad/s at most per joint.
+- traveller.test: every power and ability, aimed ahead-left, ahead-right and behind (and Water's Surge), held, sent
+  and let go: the palm solved within 30 degrees of the palm asked on every settled held frame (worst 29.7), and no
+  joint turning more than 25 degrees in a frame at 30 fps (worst 22.0; a digit reckoned from its hand, as a finger
+  closing while the hand turns is not a pop). The GPU rig (tools/tests/gestures.js) does the same check on every frame
+  it steps, with &aims=all (ahead, left, right, behind), the Surge, and &playAt=both (held and let go, from behind at
+  play distance).
+- Held hands: Fireball dir(.3,.1,1) face(0,1,-.1); the Gather claw from this cast alone; Time's off hand at
+  (.08,1.30,.26). Drawing the sword mid-cast eases the cast out (e^-12dt) with the arms still solved, the light too,
+  and takes no new wish until it is out.
+- Weights (traveller-v3.bin.gz; v2 removed, v1 the fallback): past a digit's base the hand's remainder goes to the
+  nearest digit's two joints. Edges folding past 100 degrees that did not at rest, LOD0: fist 68 -> 36, grip 72 -> 42,
+  claw 30 -> 21 (both hands); right hand 8 / 10 / 6, left 28 / 32 / 15: the left hand's webbing is fused in the mesh
+  and folds with the knuckles whatever the weights. Second finger joints capped at 0.88 rad; in GRIP ring and pinky
+  0.15 rad more open, off the hilt.
+- Hand light: a facing term saturate(dot(n, normalize(hand - p)) * .75 + .25), no 0.5 constant (tint x energy x
+  albedo), the off hand at 0.3 unless truly two-handed (Wind's stir, the storm orb, the black hole, Space), the light
+  4 cm out along the palm's normal.
+- castDir used: a send or throw turns to the slide's bearing when it points ahead; the aim's bearing fades out for
+  aims near the feet or straight up/down (ease(.5,3,flat)) and is held to 0.85 rad. castStrike is this cast's own
+  bolt (main.js: castStrikeAt, the held storm's bolt near the aim). The fireball comes onto the palm by
+  sat((w - .05)/.5) as the cast starts, and the hand is published relative to the player (no v*dt trail). A tap's
+  lead comes from the aim; the gravity level only from forms starting "Field:", reset each cast.
+- Bloom's lift takes 0.28 s (was 0.14): the arms go overhead in 8 frames, not 4.
+
+### H6b: tip speed a blade really reaches
+- The cuts were landing at the right frame but far too fast: tip 84 / 117 m/s in realm I's chop and slash, 82 / 131 in
+  realm II's, 31 in the thrusts. Now (sword-cuts.test, read from figTip like the shader): realm I chop 43.9, slash 43.1,
+  thrust 11.8; realm II chop 43.4, sweep 43.5, thrust 14.0 m/s, each fastest on the hit frame (realm II's thrust one
+  frame before, 99 % at the hit), and the top at most 2.86x the mean over the frames played (was 2.9-3.8x).
+- How: BLOW_STEEP 1.5 -> 1.2; the keys either side of the blow nearer it (chop wound to 150 not 170, II to 180 not 210;
+  the sweeps 70-90 degrees through the blow, not 200-300; realm II's thrust drawn back less), and the follow-through
+  carries past the rest pose (chop: the blade on down to -15 at the wrist, then up to rest) so the speed is spread
+  through the cut rather than spent in the frame of the blow. The realm II wind-ups at phase 0.2 are as wide as they
+  were. The test now holds the bands (cuts 30-45 m/s, thrusts 10-15) and the 3x ratio; `--table` prints them.
+- Realm I's anticipation (trunk and shoulder in the two frames before a blow) is left out: a realm I blow starts on
+  the press at phase 0.5, so the two frames before it are not known in time without delaying the hit.
