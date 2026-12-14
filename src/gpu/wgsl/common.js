@@ -1,5 +1,6 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
+import { SMOKE, angstromRatio } from '../../game/smoke.js';
 export const FRAME_FLOATS = 596;
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
@@ -449,7 +450,13 @@ var<private> skyShadeDone : bool = false;
 // only where this one says a storm stands over it, where rain falls, or while the eye stands in a storm's gloom,
 // painted.js)
 var<private> layerShade : f32 = 1.0;
-fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
+${SMOKE ? `// The sun's colour through the column's smoke and dust (the sky map's .w, its optical depth at 550 nm; game/smoke.js
+// smokeTint): red kept at what the map's .y lets through, green and blue taken down by their extra depth over red's
+// (Angstrom: tau(l) = tau550 (l / 550)^-a), along the sun's slant path
+fn smokeTint(aod : f32) -> vec3f {
+  return exp(-max(aod, 0.0) / max(F.sunDir.y, 0.15) * vec3f(0.0, ${(1 - angstromRatio(650)).toFixed(4)}, ${(angstromRatio(450) - angstromRatio(650)).toFixed(4)}));
+}
+` : ''}fn cloudSky(k : vec4f, world : vec3f) -> vec4f {
   skyShadeDone = true;
   let bo = -0.5 * F.map.x; let bs = 2.0 * F.map.x;
   let inBox = all(world.xz > vec2f(bo)) && all(world.xz < vec2f(bo + bs));

@@ -5535,3 +5535,27 @@ damp of the air. Heat over 80 C dried ground for nothing. Wet ground gave the sa
   - Found by the jungle check: a tap on the jungle's open damp floor (fuel moisture 0.247, extinction 0.25) showed
     nothing. Part of that was a bug in L3: the paid boil-off boiled the water table's damp floor, which comes back
     every step; fixed, only the water above the floor is boiled.
+- **L7, smoke that matters** (`game/smoke.js`, wgsl/sim.js CLOUDS and SKY2D, cloudbody.js murk, common.js smokeTint;
+  `?smoke=0` leaves the two stages as they were, text for text, which tests/smoke.test.mjs checks by hash):
+  - The air box's smoke (C.z) is mg/m3 of PM2.5. A burning patch consumes Rothermel's reaction intensity over the
+    fuel's heat content (18,608 kJ/kg), at the place's 1 h fuel moisture (U.fuel.y from Fuel1h), and gives off 6.7 g a
+    kg as grass, or as its forest's litter 8.3 (tropical, the jungle), 18.7 (boreal, the snow forest), 18.5
+    (temperate) (Andreae 2019, Table 1; U.fuel.z from main.js). Fuel past extinction that burns under the Fire power
+    burns at the power's release, 550 kW/m2.
+  - The sun through it: Beer and Lambert with mee 4 m2/g at 550 nm (Reid et al. 2005), toward the sun in CLOUDS and along
+    the slant path per layer in SKY2D. The old law dimmed 0.72 a unit per 110 m step, the same as 1.636 mg/m3 now
+    (AERO.oldUnit), so the smoke's lift (it is hot) and the cloud body's murk keep their old reading through it.
+  - K.w is the column's aerosol optical depth at 550 nm, smoke and dust (dust 0.6 m2/g, Tegen and Lacis 1996). The
+    ground helper's dust goes in through SKY2D's dustColumn(p) (g/m2; 0 for now), and it dims K.y too.
+  - The sun's colour: red as K.y lets it through, green and blue down by their extra depth over red's (Angstrom 1.8),
+    along the slant path: in painted.js and terrain.js, on skyMap.w they already read. No new binding in any render pass.
+  - The fire's water rises with it: (0.556 + M) kg a kg of fuel (cellulose burnt, and the fuel's moisture), put into
+    the box's own vapour unit at the place's sea-level air (Tetens over R_v T). holds() is left as it was: a Magnus
+    profile in g/m3 would have a scale height of some 2.5 km, not the box's 520 m, and would change all the weather.
+    With no fire the box is the same as before.
+  - Twin (game/smoke.js Column, 2 min): a fire over 30 per cent of a column grows a cap (0.45 to 0.56 of cloud at 360 to
+    440 m), one over half a per cent none; on the prairie only the fire's water does it (the old law: no cap).
+  - Readers of K.w before: none but cloudSky's passing it on (painted.js, terrain.js read skyMap.x and .y only; every
+    stage of the simulation reads K's .x or .y). K.z (the column's cloud) has no reader either.
+  - Cost: CLOUDS, which steps a quarter of the box a frame, adds one load of X and a reaction a sample (16 a bottom
+    cell); SKY2D two multiplies a layer; painted and terrain one exp of a vec3 a pixel.

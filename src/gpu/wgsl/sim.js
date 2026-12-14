@@ -2,6 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../g
 import { LIFT, LATENT, LATENT_ICE, MELT, AIR, FLAME } from '../../game/lift.js';
 import { SPREAD, ROTH, UNDER_CANOPY, SOAKED, SPOT, CATCH, PLUME, HEAT_PLUME, BTU_FT2_MIN, POWER_FUEL } from '../../game/fire.js';
 import { WET, PEN, GRIP } from '../../game/wet.js';
+import { SMOKE, AERO, forestEF } from '../../game/smoke.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -3446,7 +3447,21 @@ fn vnoise3(q : vec3f) -> f32 {
              mix(mix(hash31(i + vec3f(0.0, 0.0, 1.0)), hash31(i + vec3f(1.0, 0.0, 1.0)), u.x), mix(hash31(i + vec3f(0.0, 1.0, 1.0)), hash31(i + vec3f(1.0, 1.0, 1.0)), u.x), u.y), u.z);
 }
 `;
-export const CLOUDS = /* wgsl */`
+// Smoke that matters (physics round L7, game/smoke.js): what a burning patch puts into the box.
+// burnRate: the fuel it consumes, kg/m2/s: Rothermel's reaction intensity at the place's 1 h fuel moisture (U.fuel.y,
+// game/fire.js Fuel1h: the cell's own wetness is left out, a cell that burns is dry enough to) over the fuel's heat
+// content, ${AERO.heat.toFixed(0)} kJ/kg; fuel past its moisture of extinction that burns all the same burns at the Fire power's
+// own release (game/fire.js POWER_FUEL). rhoSat: water vapour saturated air at t C holds, g/m3 (Tetens over R_v T).
+const SMOKE_COMMON = /* wgsl */`
+${FIRE_HEAT}
+fn burnRate(model : i32, fire : f32) -> f32 {
+  var ir = reaction(model, max(U.fuel.y, 0.0));
+  if (!(ir > 0.0)) { ir = ${(PLUME.power / PLUME.convective).toFixed(1)}; }
+  return finiteOr(clamp(fire, 0.0, 1.0) * ir / ${AERO.heat.toFixed(1)}, 0.0);
+}
+fn rhoSat(t : f32) -> f32 { return 0.6108 * exp(17.27 * t / (t + 237.3)) * 1.0e6 / (461.5 * (t + 273.15)); }`;
+// (smoke: physics round L7, game/smoke.js; false: the stage as it was, text for text, for ?smoke=0)
+export const cloudsStage = smoke => /* wgsl */`
 ${SIM_COMMON}
 ${CLOUD_COMMON}
 @group(1) @binding(0) var tC : texture_3d<f32>;
@@ -3455,8 +3470,11 @@ ${CLOUD_COMMON}
 @group(1) @binding(3) var tS : texture_2d<f32>;
 @group(1) @binding(4) var tWind : texture_2d<f32>;
 @group(1) @binding(5) var tGrav : texture_2d<f32>;
-@group(1) @binding(6) var sLin : sampler;
-@group(1) @binding(7) var oC : texture_storage_3d<rgba16float, write>;
+${smoke ? `@group(1) @binding(6) var tX : texture_2d<f32>;           // .y: the trees' canopy (litter under it, grass in the open)
+@group(1) @binding(7) var sLin : sampler;
+@group(1) @binding(8) var oC : texture_storage_3d<rgba16float, write>;
+${SMOKE_COMMON}` : `@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oC : texture_storage_3d<rgba16float, write>;`}
 
 @compute @workgroup_size(4, 4, 4) fn main(@builtin(global_invocation_id) id : vec3u) {
   let dim = vec3i(textureDimensions(tC));
@@ -3494,7 +3512,7 @@ ${CLOUD_COMMON}
   // air; sinking where gravity is heavy
   let lifted = lightAt(pos.xz).x;
   var rise = wnd.w * inMap * exp(-max(hag, 0.0) / 260.0) + old.y * 2.2 * smoothstep(1700.0, 1100.0, pos.y) - (gr.x - 1.0) * 3.0 * inMap * old.y
-    + min(old.z, 2.0) * 1.6 * smoothstep(1500.0, 800.0, pos.y) + wh.z * smoothstep(1800.0, 900.0, pos.y) + pw.up * low
+    + min(old.z${smoke ? ` / ${AERO.oldUnit.toFixed(4)}` : ''}, 2.0) * 1.6 * smoothstep(1500.0, 800.0, pos.y) + wh.z * smoothstep(1800.0, 900.0, pos.y) + pw.up * low
     + lifted * 7.0 * exp(-max(hag, 0.0) / 1200.0);
   // (wind pushed up a mountainside lifts the air with it: damp air cools into a cap of cloud on the windward side,
   // which may snow there; down the lee it sinks and clears)
@@ -3520,7 +3538,7 @@ ${CLOUD_COMMON}
   // (from all over the column's patch of ground, not its middle alone: a fire or a boiling pool is far smaller
   // than a column)
   if (hag >= 0.0 && hag < LAYER && inMap > 0.5) {
-    var take = 0.0; var fume = 0.0;
+    var take = 0.0; var fume = 0.0;${smoke ? ' var steam = 0.0;' : ''}
     for (var j = 0; j < 4; j++) {
       for (var i = 0; i < 4; i++) {
         let q = pos.xz + (vec2f(f32(i), f32(j)) - 1.5) * cellH * 0.25;
@@ -3529,11 +3547,18 @@ ${CLOUD_COMMON}
         let open = step(0.01, textureLoad(tV, qc, 0).w);
         let boil = max(s4.y - 100.0, 0.0) * open;
         take += (open * 0.0012 + s4.x * 0.0004) * (1.0 + max(s4.y, 0.0) * 0.03) + boil * 0.004 + lifted * (open * 0.02 + 0.002);
-        fume += s4.w;
+        ${smoke ? `// what burns here gives off PM2.5 (g/m2/s) and water (kg/m2/s): game/smoke.js smokeFlux, waterFlux
+        let model = select(0, 1, textureLoad(tX, qc, 0).y > ${UNDER_CANOPY});
+        let burn = burnRate(model, s4.w);
+        fume += burn * select(${AERO.ef.grass.toFixed(2)}, U.fuel.z, model == 1);
+        steam += burn * (${AERO.water.toFixed(4)} + max(U.fuel.y, 0.0));` : 'fume += s4.w;'}
       }
     }
     vap += dt * take / 16.0;
-    smoke += dt * fume / 16.0;
+    ${smoke ? `// spread through the bottom layer: mg/m3 of smoke; the water in the box's own unit (saturation at sea level = 1,
+    // at the place's sea-level air: game/smoke.js vapourUnits)
+    smoke += dt * fume / 16.0 * ${(1000 / AERO.layer).toFixed(4)};
+    vap += dt * steam / 16.0 * ${(1e3 / AERO.layer).toFixed(4)} / rhoSat(U.b.y);` : 'smoke += dt * fume / 16.0;'}
   }
   // rain being called down over this spot (it loads the air with water: below)
   let call = rainCalled(pos.xz) * smoothstep(350.0, 600.0, pos.y) * smoothstep(1500.0, 1100.0, pos.y);
@@ -3553,35 +3578,41 @@ ${CLOUD_COMMON}
   cloud -= heavy * fk;
   cloud += call / kc * fk;
   // sunlight: how much gets here through the cloud and smoke toward the sun
-  var through = 0.0;
+  var through = 0.0;${smoke ? ' var tauS = 0.0;' : ''}
   let sdir = vec3f(U.sun.x, U.sun.y, U.sun.z);
   for (var k = 1; k <= 4; k++) {
     let sp = pos + sdir * (f32(k) * 110.0);
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
-    through += (s.y * 1.6 + s.z * 0.8) * step(sp.y, LAYER * LAYERS);
+    ${smoke ? `through += s.y * 1.6 * step(sp.y, LAYER * LAYERS);
+    tauS += s.z * ${(AERO.mee / 1000 * AERO.step).toFixed(4)} * step(sp.y, LAYER * LAYERS);      // (Beer-Lambert: mee x mg/m3 x 110 m)` : 'through += (s.y * 1.6 + s.z * 0.8) * step(sp.y, LAYER * LAYERS);'}
   }
-  let light = exp(-through * 0.9);
+  let light = exp(-through * 0.9${smoke ? ' - tauS' : ''});
   // (a value that is not a number is never kept: the box feeds on itself, so one would stay for good and spread
   // through the sky, the rain on the ground and the sound of it; build 950 on the owner's S23)
-  textureStore(oC, p, vec4f(max(finiteOr(vap, 0.0), 0.0), clamp(finiteOr(cloud, 0.0), 0.0, 4.0), clamp(finiteOr(smoke, 0.0), 0.0, 6.0), clamp(finiteOr(light, 1.0), 0.0, 1.0)));
+  textureStore(oC, p, vec4f(max(finiteOr(vap, 0.0), 0.0), clamp(finiteOr(cloud, 0.0), 0.0, 4.0), clamp(finiteOr(smoke, 0.0), 0.0, ${smoke ? AERO.most.toFixed(1) : '6.0'}), clamp(finiteOr(light, 1.0), 0.0, 1.0)));
 }
 `;
+export const CLOUDS = cloudsStage(SMOKE);
 
 // What the sky does to the ground, per column of the box: the rain reaching the ground, the shadow of the clouds,
 // and how much cloud and smoke hang overhead.
 //   K  rgba16 (2D, one texel per column)  rain (m of water per second), sunlight reaching the ground 0..1, cloud, smoke
-export const SKY2D = /* wgsl */`
+// (smoke: physics round L7, game/smoke.js. K.w is then the column's aerosol optical depth at 550 nm, smoke and dust,
+// and K.y's smoke share is Beer and Lambert's along the sun's slant path. false: as it was, text for text: ?smoke=0)
+export const sky2dStage = smoke => /* wgsl */`
 ${SIM_COMMON}
 ${CLOUD_COMMON}
 @group(1) @binding(0) var tC : texture_3d<f32>;
 @group(1) @binding(1) var sLin : sampler;
 @group(1) @binding(2) var oK : texture_storage_2d<rgba16float, write>;
-@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+${smoke ? `// The mineral dust over a column of the box, g/m2 (the ground helper's fines read goes here: none yet)
+fn dustColumn(p : vec2i) -> f32 { return 0.0; }
+` : ''}@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let dim = vec3i(textureDimensions(tC)); let p = vec2i(id.xy);
   if (p.x >= dim.x || p.y >= dim.y) { return; }
   let bs = boxSize(); let bo = boxOrigin();
   let pos = vec2f(bo + (f32(p.x) + 0.5) * bs / f32(dim.x), bo + (f32(p.y) + 0.5) * bs / f32(dim.y));
-  var rain = 0.0; var cloud = 0.0; var smoke = 0.0; var shade = 0.0;
+  var rain = 0.0; var cloud = 0.0; var smoke = 0.0; var shade = 0.0;${smoke ? ' var tauS = 0.0;' : ''}
   let call = rainCalled(pos);
   for (var k = 0; k < dim.z; k++) {
     let c = textureLoad(tC, vec3i(p, k), 0);
@@ -3591,7 +3622,9 @@ ${CLOUD_COMMON}
     let y = (f32(k) + 0.5) * LAYER;
     let sp = vec3f(pos.x + U.sun.x / max(U.sun.y, 0.15) * y, y, pos.y + U.sun.z / max(U.sun.y, 0.15) * y);
     let s = textureSampleLevel(tC, sLin, vec3f((sp.x - bo) / bs, (sp.z - bo) / bs, sp.y / (LAYER * LAYERS)), 0.0);
-    shade += s.y * 1.6 + s.z * 0.8;
+    ${smoke ? `shade += s.y * 1.6;
+    // (Beer-Lambert: mee x mg/m3 over the layer's slant path toward the sun)
+    tauS += s.z * ${(AERO.mee / 1000 * AERO.layer).toFixed(4)} / max(U.sun.y, 0.15);` : 'shade += s.y * 1.6 + s.z * 0.8;'}
   }
   // what falls straight from the sky besides (the Water's rain, a wide freeze's snow: U.falls, see game/powers.js
   // _skyFall), over the inner half of each slot's rain radius; it comes down as the rest does, as water where the
@@ -3602,10 +3635,17 @@ ${CLOUD_COMMON}
   let fall = U.falls.x * areaOf(distance(pos, s0.xy), s0.z) + U.falls.y * areaOf(distance(pos, s1.xy), s1.z)
            + U.falls.z * areaOf(distance(pos, s2.xy), s2.z) + U.falls.w * areaOf(distance(pos, s3.xy), s3.z);
   // (nothing that is not a number reaches the ground's wetness, the land's look or the sound: see the box above)
-  textureStore(oK, p, vec4f(max(finiteOr(rain * 0.00016 + fall, 0.0), 0.0), clamp(finiteOr(exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), 1.0), 0.0, 1.0),
-    max(finiteOr(cloud, 0.0), 0.0), max(finiteOr(smoke, 0.0), 0.0)));
+  ${smoke ? `// the column's aerosol optical depth at 550 nm: smoke (mee ${AERO.mee} m2/g, Reid et al. 2005) and dust (${AERO.dustMee} m2/g,
+  // Tegen and Lacis 1996), straight up; the dust dims the sun along its slant path as the smoke does
+  let dust = max(dustColumn(p), 0.0);
+  let aod = smoke * ${(AERO.mee / 1000 * AERO.layer).toFixed(4)} + dust * ${AERO.dustMee.toFixed(2)};
+  tauS += dust * ${AERO.dustMee.toFixed(2)} / max(U.sun.y, 0.15);
+  textureStore(oK, p, vec4f(max(finiteOr(rain * 0.00016 + fall, 0.0), 0.0), clamp(finiteOr(exp(-shade * 0.55 - tauS) * (1.0 - 0.5 * min(2.0 * call, 1.0)), 1.0), 0.0, 1.0),
+    max(finiteOr(cloud, 0.0), 0.0), max(finiteOr(aod, 0.0), 0.0)));` : `textureStore(oK, p, vec4f(max(finiteOr(rain * 0.00016 + fall, 0.0), 0.0), clamp(finiteOr(exp(-shade * 0.55) * (1.0 - 0.5 * min(2.0 * call, 1.0)), 1.0), 0.0, 1.0),
+    max(finiteOr(cloud, 0.0), 0.0), max(finiteOr(smoke, 0.0), 0.0)));`}
 }
 `;
+export const SKY2D = sky2dStage(SMOKE);
 
 // The fine window: a quarter-metre grid, 128 m across, that follows the player. It holds what is too small for
 // the big fields: footprints, ripples on water, grass brushed aside. It wraps round, so only the strip that has

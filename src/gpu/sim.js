@@ -1,3 +1,4 @@
+import { SMOKE, AERO } from '../game/smoke.js';
 // The simulation on the GPU: fields kept as pairs of textures (old and new), the compute stages that step them,
 // and the schedule that says which stage runs on which frame.
 //
@@ -331,7 +332,8 @@ export class Sim {
       alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
     this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }],
       alt: alt(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]) });
-    this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
+    // (with smoke, game/smoke.js: X too, whose canopy says what burns, litter or grass, for what it gives off)
+    this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }, ...(SMOKE ? [{ f: X }] : [])], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
     this.declare('cloud seeds', CLOUD_SEEDS, [], [CM], { buffers: [this.cloudSeedBuf, this.cloudParamBuf] });
     this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }, { f: this.cloudShapeTex, type: 'float', dim: '3d' }, { f: this.cloudAtlasTex, type: 'float', dim: '3d' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
@@ -920,6 +922,9 @@ export class Sim {
       u[SIM_CFD] = c; u[SIM_CFD + 1] = sn; u[SIM_CFD + 2] = bl > 1e-3 ? Math.min(ll / bl, 4) : 1; u[SIM_CFD + 3] = t * t * (3 - 2 * t); }
     // (the place's fine fuel: how far its moisture stands from its equilibrium with the air, game/fire.js Fuel1h)
     u[SIM_FUEL] = Number.isFinite(world.fuelOff) ? world.fuelOff : 0;
+    // (the place's 1 h fuel moisture itself, and the g of PM2.5 a kg of its forest's litter gives off: game/smoke.js)
+    u[SIM_FUEL + 1] = Number.isFinite(world.fuelM) ? world.fuelM : 0.1;
+    u[SIM_FUEL + 2] = Number.isFinite(world.efForest) ? world.efForest : AERO.ef.temperate;
     const dr = world.drift; u[SIM_DRIFT] = dr ? dr[0] : 0; u[SIM_DRIFT + 1] = dr ? dr[1] : 0; u[SIM_DRIFT + 2] = dr ? dr[2] : 0; u[SIM_DRIFT + 3] = dr ? dr[3] : 0;
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);

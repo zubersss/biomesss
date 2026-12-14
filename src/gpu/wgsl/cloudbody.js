@@ -1,5 +1,6 @@
 import { SIM_COMMON } from './sim.js';
 import { RUSH } from '../../game/powers.js';
+import { SMOKE, AERO } from '../../game/smoke.js';
 import { SEED_GRID, SEED_CELL, SEED_PERIOD } from '../cloudseeds.js';
 // The cloud body: the clouds the player sees ARE this volume (round 5, clouds-new; notes/clouds-new.md).
 //
@@ -692,7 +693,8 @@ fn lumpAt(q : vec3f) -> vec2f {
   f = max(f, max(cb - t - 0.3, 0.0) * select(1.0 - smoothstep(top + mix(20.0, -10.0, hk), top + mix(120.0, 15.0, hk), y), 1.0, y < CP.b.y));
   // heavy cloud rains out
   f -= max(f - 1.4, 0.0) * min(adt * 0.15, 1.0);
-  var murk = clamp(c.z / 6.0, 0.0, 1.0);
+  ${SMOKE ? `// (the box's smoke in mg/m3 since round L7: the same murk for the same dimming, game/smoke.js AERO.oldUnit)
+  var murk = clamp(c.z / ${(6 * AERO.oldUnit).toFixed(3)}, 0.0, 1.0);` : 'var murk = clamp(c.z / 6.0, 0.0, 1.0);'}
   if (y < ground) { f = 0.0; murk = 0.0; }
   f = clamp(f, 0.0, 2.0);
   let fS = clamp(min(fL, f), 0.0, 2.0);

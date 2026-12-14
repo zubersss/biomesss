@@ -11,6 +11,7 @@ import { WORLD } from './world/region.js';
 import { Player, BODY } from './game/player.js';
 import { airUp, rainOutflow } from './game/lift.js';
 import { Fuel1h } from './game/fire.js';
+import { forestEF } from './game/smoke.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
@@ -193,6 +194,7 @@ function setPlace(meta) {
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   fuel1h = new Fuel1h(meta.airTemp, w.humidity);
+  world.efForest = forestEF(meta.id);        // (what its forest's litter gives off as smoke: game/smoke.js)
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
   // the place's own weather, about which the day's weather turns
   world.windBase = [meta.wind[0], meta.wind[1]]; weather.gust = w.gust; weather.cloud = w.cloudiness; weather.clock = 0; world.drift.fill(0);
@@ -701,6 +703,7 @@ function frame(t, interval) {
   turnWeather(dt * pace);
   // the place's fine fuel takes up the rain and dries toward its equilibrium with the air over an hour (game/fire.js Fuel1h)
   world.fuelOff = fuel1h.step(dt * pace, map.meta.airTemp, world.sky.humidity, world.rain || 0);
+  world.fuelM = fuel1h.m;
   updateWhirls(dt);
   // (the black hole says how it is led, until the player has led one)
   if (powers.hole.born) { if (powers.found.has('steer') || bench) shell.toast('Black hole', 1800); else shell.toast('Black hole — keep holding and it follows your aim', 3600); events.mark('black hole'); }

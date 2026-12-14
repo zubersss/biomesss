@@ -1,4 +1,5 @@
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
+import { SMOKE } from '../../game/smoke.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 
@@ -99,7 +100,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   let sun = max(dot(n, F.sunDir.xyz), 0.0) * (0.3 + 0.7 * skyMap.y);        // clouds cast shadows
   let sky = 0.5 + 0.5 * n.y;
   let skyGrey = mix(F.skyTop.rgb, vec3f(dot(F.skyTop.rgb, vec3f(0.33))), 0.55) * 1.5;
-  var col = c * (F.sunColor.rgb * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
+  var col = c * (F.sunColor.rgb${SMOKE ? ' * smokeTint(skyMap.w)' : ''} * sun * F.sunColor.a + mix(vec3f(0.30, 0.27, 0.24), skyGrey, sky) * 0.55);
 
   // water: deeper is bluer and darker; the sky shows on it at a glancing angle
   let view = normalize(F.cam.xyz - v.world);
