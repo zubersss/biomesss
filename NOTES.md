@@ -5394,3 +5394,21 @@ on the GPU. The fireball felt nothing but a hand-made `drift` toward a held stre
   and bends one across a gust more than 6 m.
 - **Cost**: CPU only, at most three balls. Each frame and ball: one windAt and an 8-brush loop. Each throw: aimThrow,
   under 40 simulated flights of 90 steps, well under a millisecond. Nothing on the GPU.
+
+## Gusts with a real spectrum (2026-12-14, physics round W3, claude/phys-wind)
+The wind stage's gusts were two layers of value noise at 170 m, whose amplitude was the weather's gustiness itself:
+at 0.3 the wind swung between 0.7 and 1.3 times its mean with no spectrum behind it.
+- **WIND** (`gpu/wgsl/sim.js`, `GUST`, `gustModes`): a frozen pattern carried at the mean wind (Taylor, U.drift.zw)
+  of 12 plane waves. They take equal steps of log wavelength from 24 m (two cells) to 3.4 km, with the Kaimal
+  (IEC 61400-1) variance of each step exactly, L = 5.67 z = 170 m at z = 30 m. Crests lean up to 40 degrees off
+  square to the wind. The speed is scaled by 1 + I gu, I = 0.6 x gustiness (at most 0.35). `?gusts=0` restores the
+  old noise.
+- **Why 0.6**: over open land the 3 s gust over 10 minutes is 1.4 to 1.6 times the mean (about 1 + 3 I). The grid
+  cannot hold the gusts under 24 m that make part of that peak, so I is set where the gusts it holds give that
+  factor themselves.
+- **Twin** (`tools/tests/gusts.test.mjs`): the speed's sd is 0.87 I U (the rest is beyond the grid). The gust
+  factor over 40 ten-minute spans is 1.39 at gustiness 0.3 and 1.53 at 0.4. Each band of wavelength holds Kaimal's
+  share within 25 % (24-100 m: 0.097 against 0.119; 100-340 m: 0.185 against 0.197; 340 m-3.4 km: 0.476 against
+  0.443). The gust at a spot depends only on the air's drift, so it is the same at any frame rate.
+- **Cost**: 12 cosines and 12 multiply-adds a cell in place of two value noises (8 hashes): about +40 ALU a cell at
+  65k cells every frame, well under 0.05 ms on the S23. No texture loads.
