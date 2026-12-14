@@ -24,6 +24,7 @@ export const FLY = {
   respond: 1.6,      // how quickly the flight answers the stick (the speed wanted is reached in a second or two)
   accel: 28,         // ... but never changing speed by more than this, m/s each second
   low: 0.6,          // the feet skim no lower than this over the ground, m
+  climb: 4,          // a face flown into is slid up no more steeply than this (rise over run); a steeper one holds the flyer at its foot
   level: 0.05,       // the camera this close to level (radians) flies level, so holding a height is easy
   top: 1400,         // no higher than this, m (the game sets it for each map)
 };
@@ -227,9 +228,11 @@ export class Player {
     // (the whole way flown this frame, not only where it ends: at fast flight's speeds a frame's move is tens of metres,
     // and a thin ridge or a spire between its ends was flown through, or the end landing inside a cliff lifted the flyer
     // to its top in one frame. Looked at every 1.5 m, end included: where the way goes under land that rises gently it
-    // is lifted over it; a face rising more than one and a half times as steeply as the way along it stops the flyer at
-    // its foot, and what of their speed went into it is turned along it, so a steep face is climbed slowly and a sheer
-    // one not at all: they look up, or hold jump, and climb it)
+    // is lifted over it; at a face rising more than one and a half times as steeply as the way along it the flyer goes
+    // no further than the first look inside it, lifted onto it there, and what of their speed went into it is turned
+    // along it. Up to FLY.climb steep, a frame's move shorter than one look (under 45 m/s) is therefore as it always was:
+    // flown level into a cliff the flyer creeps up its face, holding jump climbs it fast, flown down into it they stay at
+    // its foot. A cliff lifts the flyer no more in a frame than it would at 45 m/s, and a sheer wall holds them)
     if (BODY && around.heightAt) {
       const dx = this.x - x0, dz = this.z - z0, d = Math.hypot(dx, dz);
       if (d > 1e-4) {
@@ -241,7 +244,11 @@ export class Player {
           if (sy < f) {
             const s = (f - Math.max(py, pf)) / step;
             if (s > 1.5) {
-              this.x = x0 + dx * (i - 1) / n; this.z = z0 + dz * (i - 1) / n; this.y = Math.max(py, pf);
+              // onto the face at that look if it rises no more steeply than FLY.climb; a steeper one holds the flyer at
+              // its foot, rising up it no faster than that (and by whatever they climbed themselves)
+              const most = FLY.climb * step;
+              if (f - sy <= most) { this.x = sx; this.z = sz; this.y = f; }
+              else { this.x = x0 + dx * (i - 1) / n; this.z = z0 + dz * (i - 1) / n; this.y = Math.max(sy, pf) + most; }
               const ux = dx / d, uz = dz / d, nl = Math.hypot(s, 1), nx = -s * ux / nl, ny = 1 / nl, nz = -s * uz / nl;
               const into = this.vx * nx + this.vy * ny + this.vz * nz;
               if (into < 0) { this.vx -= into * nx; this.vy -= into * ny; this.vz -= into * nz; }
