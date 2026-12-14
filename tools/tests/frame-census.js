@@ -6,6 +6,10 @@
 // and from 60 m and 300 m up.
 //   node tools/phys.cjs tools/tests/frame-census.js --url "?place=jungle&nogov" --out shots/census.png --w 1204 --h 540
 // (?sets=start,forest,forest-up,up60,up300 picks the standpoints; ?pics=1 saves a picture of each)
+// The phone's own frame: ?levels=plants:3,far:3,clouds:3,simulation:2,particles:0 sets the governor's knobs as a
+// Costs report's line 'quality held still' gives them (with ?nogov they then stay), and ?sets=costs,costs-up stands
+// where the Costs run stands in this place (benchscript.js COST_SPOTS: on the ground, then 300 m up toward `to`).
+// Give the rig the phone's picture, not its canvas: --w 1162 --h 644 with &res=0 is the 0.75 MP of sharpness 6.
 const prm = new URLSearchParams(location.search);
 const sets = (prm.get('sets') || 'start,forest,forest-up,up60,up300').split(',');
 const pics = prm.get('pics') === '1';
@@ -13,6 +17,16 @@ const E = g.engine, dev = E.device;
 const [sx, sz] = g.map.meta.start, Y = g.map.meta.startYaw || 0;
 const out = {};
 g.pause(true); await h.run(10);
+const levels = {};
+for (const part of (prm.get('levels') || '').split(',').filter(Boolean)) { const [k, v] = part.split(':'); g.governor.force(k, +v); levels[k] = +v; }
+// (the trees' let-go and the groves' reach glide to a new level over a second, plants.js glide(): here they are
+// set at once, or the count is of a frame the phone never holds)
+const settle = () => { if (E.plants) { E.plants.letGo = 0; E.plants.groveR = 0; } };
+if (prm.get('levels')) settle();
+if (prm.get('levels')) { out.levels = { asked: levels, plantReach: E.plantReach, treeLetGo: E.treeLetGo, landDetail: E.landDetail, groveReach: E.groveReach, cloudQuality: E.cloudQuality, res: E.resLevel, particles: E.sim.particleCount }; await h.run(4); }
+// (the Costs run's spots, as src/game/benchscript.js has them)
+const COSTS = { prairie: { at: [1560, 1536], yaw: 0.785, pitch: 0.08, to: [2100, 1536] }, snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
+  desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] }, jungle: { at: [1717, 2002], yaw: 1.8, pitch: 0.04, to: [1536, 1536] } };
 const ground = (x, z) => g.map.solidAt(x, z);
 const canopy = (x, z) => g.map.inside(x, z) ? g.map._bilinear(g.map.soil, x, z, 4, 3) : 0;
 const RP = GPURenderPassEncoder.prototype, CP = GPUComputePassEncoder.prototype;
@@ -40,7 +54,7 @@ async function view(name, x, z, yaw, pitch, dist, up = 0) {
   }
   await h.run(3);
   if (pics) await h.shot(name); else { g.pause(false); await h.show(2); g.pause(true); }
-  out[name] = { at: [Math.round(x), Math.round(z)], canopy: +canopy(x, z).toFixed(2), ...(await census()) };
+  out[name] = { at: [Math.round(x), Math.round(z)], canopy: +canopy(x, z).toFixed(2), letGo: +(E.plants.letGo || 0).toFixed(3), groveReach: Math.round(E.plants.groveR || 0), ...(await census()) };
 }
 if (sets.includes('start')) await view('start', sx, sz, Y, 0.06, 6);
 let best = null;
@@ -52,4 +66,7 @@ if (best && sets.includes('forest')) await view('forest', best.x, best.z, Y + 1.
 if (best && sets.includes('forest-up')) await view('forest-up', best.x, best.z, Y + 1.2, -0.45, 5);
 if (sets.includes('up60')) await view('up60', sx, sz, Y, 0.35, 8, 60);
 if (sets.includes('up300')) await view('up300', sx, sz, Y, 0.5, 8, 300);
+{ const c = COSTS[g.map.meta.id];
+  if (c && sets.includes('costs')) await view('costs', c.at[0], c.at[1], c.yaw, c.pitch, 6);
+  if (c && sets.includes('costs-up')) await view('costs-up', c.to[0], c.to[1], c.yaw, 0.1, 6, 300); }
 return out;

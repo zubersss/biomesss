@@ -122,6 +122,15 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 >   the loader alone. `?ground=3` shows the old pictures. The Costs report now names the ground file it loaded.
 >   What was measured, what the reviewers found and what is left (the lighting and colour half; the sandstone's
 >   beds) is in `NOTES.md` ("The ground's materials"). New unit test: `tools/tests/ground-pack.test.mjs`.
+> - **Jungle speed round 3 (build 1135, same branch), after the owner's Costs report on build 1133**
+>   (`tools/workflows/phone-1133-jungle.txt`; 46.6 ms on the ground): the fields at each plant's foot read once a
+>   plant in a compute pass, not at every corner (`?facts=0`); solid plants nearest first (`?nearfirst=0`); far trees'
+>   cards work out their colours at two corners of four (`?farflat=0`); leaf cards drawn twice, first only their
+>   depth, so the full leaf shader runs on 0.2 million pixels in place of 2.07 million (`?cover=0`). Same picture:
+>   0 pixels differ in snow, desert and the Jungle from 300 m; 25 pixels by 1 to 7 of 255 in the Jungle's forest,
+>   3 by 1 in the prairie. New tool `tools/tests/frag-census.js` counts the pixels each part's shader runs on.
+>   **Waiting for the owner's Jungle Costs report on build 1135**; the shadows (4.9 ms, per quad sent, not per
+>   pixel) are next: `NOTES.md` ("The Jungle's speed, round 3").
 > - To take all of it into `colab-worlds`: merge `claude/compassionate-cray-xcyabb`.
 
 ### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)

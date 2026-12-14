@@ -5,7 +5,7 @@
 // glow), and the land's shadow. The fragment shader only hands the colour on: plants cost almost nothing to fill.
 // Vertex: position (3), normal (3), how far it moves with the wind 0..1, part + tone (part 0 trunk, 1 frond,
 // 2 scrub, 3 grass; the fraction is a tone of its own). Instance: x, z, size, a number of its own 0..1.
-import { L, layout, bindGroup, renderPipeline } from './util.js';
+import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -1125,6 +1125,18 @@ const FAR_ON = !(typeof location !== 'undefined' && new URLSearchParams(location
 // (Plants.draw, "room at the edges"). Off unless asked for: it mends a small fault and costs the forest 6 % more
 // triangles; see there.
 const EDGE_ON = typeof location !== 'undefined' && new URLSearchParams(location.search).get('edge') === '1';
+// (?facts=0: every corner of a plant reads the fields at the plant's foot itself, as until build 1135: PLANT_FACTS)
+const FACTS_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('facts') === '0');
+// (?nearfirst=0: the solid plants in their stored order, as until build 1135: Plants.prepare)
+const NEAR_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('nearfirst') === '0');
+// (beyond this many metres the solid runs of neighbouring chunks are joined again, as with ?nearfirst=0: what is that far
+// covers few pixels whichever order it comes in, and each chunk drawn on its own is a draw call more; 340 against 242
+// draws 300 m up in the Jungle when none were joined)
+const NEAR_JOIN = 250;
+// (?cover=0: the leaf cards in one pass, each pixel lit before the depth test can know it is hidden, as until build 1135)
+const COVER_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('cover') === '0');
+// (?farflat=0: a far tree's card works out its colours, its air and its view cell at all four corners, as until build 1135)
+const FARFLAT_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('farflat') === '0');
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';
 const HOT_WGSL = /* wgsl */`fn hotSpot(view : vec3f, sunDir : vec3f) -> f32 { let o = max(dot(view, sunDir), 0.0); let o2 = o * o; return 1.0 + (pow(o, 48.0) * 0.30 + o2 * o2 * o2 * 0.07) * ${HOT_K}; }`;
 
@@ -1245,7 +1257,9 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
 ${HOT_WGSL}
 `;
 
-function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = 'cutout', folMode = 0) {
+// cover: the cutout form also holds fsCover, the leaf cards' first pass (plantsCover), and its place is @invariant,
+// worked out the same to the bit in both the pipelines that draw from it.
+function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = 'cutout', folMode = 0, facts = false, cover = false) {
   const solid = mode === 'solid';
   const procVineWGSL = /* wgsl */`
 struct FolSample { rgb : vec3f, alpha : f32, nx : f32, nz : f32, ao : f32, sss : f32, twig : f32 }
@@ -1266,7 +1280,7 @@ fn procVineCard(uv : vec2f) -> FolSample {
   let tone = 0.78 + 0.38 * lh(vec2f(iy, side));
   return FolSample(mix(vec3f(tone), vec3f(0.22, 0.15, 0.095), twig), alpha, side * 0.45, fy * 0.8, 0.66 + 0.36 * py, 0.76 * (1.0 - twig), twig);
 }`;
-return /* wgsl */`
+const out = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tS : texture_2d<f32>;
@@ -1286,9 +1300,9 @@ ${FRAME}
 @group(1) @binding(15) var sFol : sampler;                   // Clamp-to-edge hardware trilinear sampler
 ${FIELD_READ}
 ${SKY}
-${solid ? `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }` : `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`}
+${solid ? `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }` : `struct VOut { @builtin(position)${cover ? ' @invariant' : ''} pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`}
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
-const HAND_FAR = ${FAR_ON};
+const HAND_FAR = ${FAR_ON};${cover ? '\noverride COVER_ONLY : bool = false;' : ''}
 
 ${TREE_COLOUR}
 fn crownForm(part : i32, q : vec3f) -> vec4f {
@@ -1344,7 +1358,8 @@ fn smallReachOf(part : i32) -> f32 {
   if (part == 8) { return ${REACH.aloe.toFixed(1)}; }
   return ${REACH.scrub.toFixed(1)};
 }
-@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec4f, @location(3) inst : vec4f) -> VOut {
+@vertex fn vs(@location(0) p0 : vec3f, @location(1) n0 : vec3f, @location(2) a : vec4f, @location(3) inst : vec4f${facts ? `,
+  @location(4) fS : vec4f, @location(5) fXs : vec4f, @location(6) fGp : vec4f, @location(7) fHw : vec4f, @location(8) fE : vec4f` : ''}) -> VOut {
   let base = inst.xy; let size = inst.z; let own = inst.w;
   let part = i32(floor(a.y)); let tone = fract(a.y);
   let palmP = isPalmPart(part);
@@ -1355,7 +1370,8 @@ fn smallReachOf(part : i32) -> f32 {
   if (part == 3) { kind = 3; }
   else if (treeP) { kind = part & 1; }
   let uv = base / F.map.x;
-  let h = fieldBilinear(tH, base).r;
+  ${facts ? `// (the fields at the plant's foot: read once a plant by PLANT_FACTS and handed to every corner of it)
+  let h = fHw.x;` : `let h = fieldBilinear(tH, base).r;`}
   let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   var reach = 1.0e9;
   if (kind >= 2) { reach = smallReachOf(part) * F.air.w; }
@@ -1363,10 +1379,13 @@ fn smallReachOf(part : i32) -> f32 {
   let pxSize = tallK * size / max(toCam * F.misc.w * select(1.0, max(F.fine.w, 1.0), kind <= 1), 1e-4);
   let shown = select(smoothstep(2.5, 5.0, pxSize), step(mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)), pxSize), kind <= 1 && HAND_FAR);
   if (toCam > reach || shown <= 0.0) { var gone : VOut; gone.pos = vec4f(2.0, 2.0, 2.0, 1.0); return gone; }
-  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  ${facts ? `let S = fS;
+  let X = vec4f(fXs.x, fXs.y, 0.0, 0.0);
+  let Sh = vec4f(fXs.z, 0.0, 0.0, fXs.w);
+  var wnd = fHw.yz;` : `let S = textureSampleLevel(tS, sLin, uv, 0.0);
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
-  var wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  var wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy;`}
   var Sx = vec2f(0.0); var Fx = 0.0;
   for (var i = 0; i < 4; i++) {
     let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
@@ -1381,9 +1400,9 @@ fn smallReachOf(part : i32) -> f32 {
     let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
     wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * f;
   }
-  let marks = textureSampleLevel(tE, sLin, uv, 0.0);
+  ${facts ? `let marks = vec4f(0.0, 0.0, fE.x, fE.y);` : `let marks = textureSampleLevel(tE, sLin, uv, 0.0);`}
   let flat = marks.z; let taken = marks.w;
-  let P = textureSampleLevel(tPaint, sLin, uv, 0.0);
+  ${facts ? `let P = vec4f(0.0, 0.0, 0.0, fGp.w);` : `let P = textureSampleLevel(tPaint, sLin, uv, 0.0);`}
   var p = p0; var o : VOut;
   let pCr = palmCrownOf(part);
 
@@ -1438,9 +1457,9 @@ fn smallReachOf(part : i32) -> f32 {
   }
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
   p = vec3f(ca * p.x - sa * p.z, p.y, sa * p.x + ca * p.z);
-  let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  ${facts ? `let gr = vec4f(fGp.x, fGp.y, 0.0, fGp.z);` : `let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);`}
   let felled = smoothstep(0.5, 1.0, flat);
-  let hang = textureSampleLevel(tM, sLin, uv, 0.0).z * select(smoothstep(0.05, 0.5, flat), felled, kind <= 1) * (0.25 + 0.45 * fract(own * 7.3));
+  let hang = ${facts ? `fHw.w` : `textureSampleLevel(tM, sLin, uv, 0.0).z`} * select(smoothstep(0.05, 0.5, flat), felled, kind <= 1) * (0.25 + 0.45 * fract(own * 7.3));
   let afloat = clamp(hang / 1.5, 0.0, 1.0);
   if (flat > 0.01) {
     if (kind <= 1) {
@@ -1521,7 +1540,28 @@ fn smallReachOf(part : i32) -> f32 {
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
   o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
-
+${cover ? `  if (COVER_ONLY) {
+    // (the leaf cards' first pass, plantsCover: the place, which leaf picture and where in it, and how far: no colour,
+    // no air, no clouds. The place above is the same arithmetic in both pipelines, and @invariant)
+    if (isCard) {
+      var folL = 0;
+      if (part == 5 || part == 9) { folL = 1; }
+      else if (palmP) { folL = 2; }
+      else if (part == 15 || part == 33) { folL = 3; }
+      else if (part == 7 || part == 2) { folL = 4; }
+      else if (part == 17) { folL = 5; }
+      else if (part == 23) { folL = 6; }
+      else if (part == 19 || part == 27) { folL = 7; }
+      else if (part == 21) { folL = 8; }
+      else if (part == 11 || part == 13) { folL = 9; }
+      else if (part == 35) { folL = 10; }
+      else if (part == 32) { folL = 11; }
+      o.leaf = vec4f(a.z, a.w, f32(folL), 100.0);
+      o.airA = vec4f(0.0, 0.0, 0.0, distance(F.cam.xyz, world));
+    }
+    return o;
+  }
+` : ''}
   // ---- colour
   var c = vec3f(0.5);
   let foot = 0.55 + 0.45 * a.x;
@@ -2017,10 +2057,136 @@ fn shadePlant(v : VOut) -> vec4f {
   if (r.a < 0.5) { discard; }
   return vec4f(r.rgb, 1.0);
 }
-`}
+${cover ? plantsCover(folMode) : ''}`}
+`;
+  // (with cover the leaf cards' second pass decides nothing: the depth tested for equal keeps the pixels the first
+  // pass kept, and a shader without discard is tested before it runs, on any driver; Qualcomm's guide to the
+  // Snapdragon has early depth rejection off for any shader with a discard. So shadePlant does not drop the clear
+  // part of the picture there, and fs lights what it is given)
+  if (!cover || solid) return out;
+  const cutAt = 'if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }', cutPf = 'if (pf.alpha < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }';
+  const n = out.split(cutAt).length + out.split(cutPf).length - 2;
+  if (n !== (folMode === 2 ? 1 : 2)) throw new Error('plants cover: expected the leaf cut-offs in shadePlant, found ' + n);
+  const fsOld = `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  let r = shadePlant(v);
+  if (r.a < 0.5) { discard; }
+  return vec4f(r.rgb, 1.0);
+}`;
+  if (out.split(fsOld).length !== 2) throw new Error('plants cover: expected one fs');
+  return out.split(cutAt).join('').split(cutPf).join('').replace(fsOld, () => `@fragment fn fs(v : VOut) -> @location(0) vec4f {
+  return vec4f(shadePlant(v).rgb, 1.0);
+}`);
+}
+
+// The leaf cards' first pass (?cover=0: none). A leaf card is cut out of its picture: a pixel where the picture is
+// clear is thrown away (discard), and a shader that may throw a pixel away and writes depth is, on the phone's GPU,
+// run to its end before the depth test is made (Adreno: early LRZ, late Z), so every leaf pixel was lit whether a
+// nearer leaf hid it or not: 2.07 million lit for 254 thousand seen, on the ground in the Jungle (tools/tests/
+// frag-census.js, build 1134). Now the cards are drawn twice. First with fsCover (and the vertex shader stopped at the
+// place, COVER_ONLY): whether the pixel is leaf, decided by the same reads and the same numbers as shadePlant decided
+// it, and the depth of the nearest leaf written, no colour. Then with fs, depth tested for equal and not written, and
+// no discard (plantsShader, cover): a shader that cannot throw a pixel away is tested before it runs on any driver,
+// so only the pixel seen is lit. The same picture: the place is @invariant in both, so the depths agree to the bit,
+// and the pixel lit is the nearest leaf's, as before. Where a leaf is at exactly the depth of something drawn before
+// it (the land, a trunk) or of another leaf, the leaf drawn last now wins the pixel; before, the first drawn.
+// pCover writes depth with its colour masked off, which on Adreno ends the coarse depth's writes for the rest of the
+// pass: nothing after it writes depth but the far cards, which discard and so never wrote it. Keep it after every
+// opaque part that writes depth.
+function plantsCover(folMode) {
+  const tex = `let pxUV = max(length(dX.xy), length(dY.xy));
+    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+    let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
+    if (ta.a < cut) { discard; }`;
+  return `@fragment fn fsCover(v : VOut) -> @location(0) vec4f {
+  let dX = dpdx(v.leaf.xyz); let dY = dpdy(v.leaf.xyz);
+  if (v.leaf.w >= 50.0) {
+    let cardUV = vec2f(v.leaf.y, 1.0 - v.leaf.x);
+    let rawLayer = clamp(i32(v.leaf.z + 0.5), 0, 11);
+    let distW = v.airA.w;
+    let cut = mix(0.46, 0.32, smoothstep(55.0, 200.0, distW));
+    let dim = textureDimensions(tFolAlb).x;
+    var layer = rawLayer;
+    ${folMode === 2 ? '' : `if (textureNumLayers(tFolAlb) < 12u) {
+      if (rawLayer == 6 || rawLayer == 9 || rawLayer == 11) { layer = 0; }
+      else if (rawLayer == 7 || rawLayer == 8) { layer = 1; }
+    }`}
+    ${folMode === 2 ? tex : folMode === 1 ? `if (rawLayer == 10) {
+      let pf = procVineCard(cardUV);
+      if (pf.alpha < cut) { discard; }
+    } else {
+    ${tex}
+    }` : `let useTex = (dim >= 32u) && (textureNumLayers(tFolAlb) >= 12u || rawLayer != 10);
+    if (useTex) {
+    ${tex}
+    } else {
+      let pf = procFolCard(cardUV, rawLayer);
+      if (pf.alpha < cut) { discard; }
+    }`}
+  }
+  return vec4f(0.0);
+}
 `;
 }
 export const PLANTS = plantsShader(FAR_PX.lo, FAR_PX.hi, 'cutout', 0);
+
+// ---- The fields at a plant's foot, read once a plant (build 1135) -----------------------------------------------
+// Every corner of a plant read the same twelve texels: the ground's height under its foot (four), its soil, its
+// fire and life, the shade over it, the wind, the paint, gravity, the marks, what hangs. A far broadleaf is 184
+// triangles, a near one 500; in the Jungle the phone held 1.3 million triangles of plants in a frame at its lowest
+// levels (build 1133's Costs report: 22 ms of its 33 for the picture do not shrink with the picture's size), each
+// corner of them reading the same thing as its neighbour. Now a compute pass before the picture reads them once
+// for each plant that will be drawn, into a row of 24 numbers, and the plants' pipelines take that row as the
+// instance's attributes in place of the bare place (x, z, size, own). The numbers are the same numbers (the same
+// reads at the same spot, carried as 32-bit floats), and every line of the vertex shader after them is unchanged.
+// Which plants: Plants.prepare gives every run it will draw a stretch of rows (`runs`: first place, count, first
+// row); a row finds its run by halving. Row 0 of `runs`: how many runs, how many rows.
+export const FACT_FLOATS = 24;
+export const PLANT_FACTS = /* wgsl */`
+${FRAME}
+@group(1) @binding(0) var tH : texture_2d<f32>;
+@group(1) @binding(1) var tS : texture_2d<f32>;
+@group(1) @binding(2) var tX : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tSh : texture_2d<f32>;
+@group(1) @binding(5) var sLin : sampler;
+@group(1) @binding(6) var tPaint : texture_2d<f32>;
+@group(1) @binding(7) var tGrav : texture_2d<f32>;
+@group(1) @binding(8) var tE : texture_2d<f32>;
+@group(1) @binding(9) var tM : texture_2d<f32>;
+struct PlantFact { inst : vec4f, S : vec4f, xs : vec4f, gp : vec4f, hw : vec4f, e : vec4f }
+@group(1) @binding(10) var<storage, read> places : array<vec4f>;
+@group(1) @binding(11) var<storage, read> runs : array<vec4u>;
+@group(1) @binding(12) var<storage, read_write> facts : array<PlantFact>;
+${FIELD_READ}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let s = id.x; let head = runs[0];
+  if (s >= head.y) { return; }
+  // (the last run that starts at or before this row)
+  var lo = 0u; var hi = head.x;
+  for (var i = 0; i < 16; i++) {
+    if (hi - lo <= 1u) { break; }
+    let mid = (lo + hi) / 2u;
+    if (runs[mid + 1u].z <= s) { lo = mid; } else { hi = mid; }
+  }
+  let run = runs[lo + 1u];
+  let inst = places[run.x + (s - run.z)];
+  let base = inst.xy;
+  let uv = base / F.map.x;
+  let X = textureSampleLevel(tX, sLin, uv, 0.0);
+  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  let gr = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let marks = textureSampleLevel(tE, sLin, uv, 0.0);
+  var f : PlantFact;
+  f.inst = inst;
+  f.S = textureSampleLevel(tS, sLin, uv, 0.0);
+  f.xs = vec4f(X.x, X.y, Sh.x, Sh.w);
+  f.gp = vec4f(gr.x, gr.y, gr.w, textureSampleLevel(tPaint, sLin, uv, 0.0).a);
+  f.hw = vec4f(fieldBilinear(tH, base).r, textureSampleLevel(tWind, sLin, uv, 0.0).xy, textureSampleLevel(tM, sLin, uv, 0.0).z);
+  f.e = vec4f(marks.z, marks.w, 0.0, 0.0);
+  facts[s] = f;
+}
+`;
+const MAX_FACT_RUNS = 4096;
 
 // ---- Trees' shadows on the ground (all 14 tree species 0..13) ----
 export const TREE_SHADOWS = /* wgsl */`
@@ -2249,7 +2415,21 @@ const IMP_BAKED_SPHERES = {
   junglepalm: [0.515, 7.042, -0.190, 7.673],
 };
 
-function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false) {
+// flat: corner 3 of the strip stops once its place is known (below, "the fourth corner")
+function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON) {
+// The fourth corner. The card is a strip of four corners, two triangles, and a value marked flat is taken from a
+// triangle's first corner. Which corner is first in the second triangle is read two ways: Vulkan's (the phone's)
+// provoking vertex is corner 1 (the triangle is (1, 3, 2)); the WebGPU spec's text writes it (2, 1, 3). Corner 3 is
+// first in neither, and in no triangle: what it works out besides its place is thrown away (the tree's colours, its
+// light, the air between it and the eye: the sky's picture and the clouds read again, its view cell). With flat it
+// stops there (corners 2 too would save twice as much, on the phone, but trees could come out wrong on a browser
+// that takes the spec's reading), and the soil (tS) and shade (tSh) are read only where they are used. The same
+// picture to the bit: the place is worked out as before, and the values kept come from the same corners.
+const stop = flat ? 'if (cr == 3u) { return o; }' : '';
+const lateS = flat ? '' : 'let S = textureSampleLevel(tS, sLin, uv, 0.0);';
+const earlySh = flat ? '' : 'let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);';
+const readS = flat ? 'let S = textureSampleLevel(tS, sLin, uv, 0.0);' : '';
+const readSh = flat ? 'let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);' : '';
 return /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;
@@ -2327,7 +2507,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let marks = textureSampleLevel(tE, sLin, uv, 0.0);
   if (marks.w > 0.01 || marks.z > 0.3) { return o; }
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
-  let S = textureSampleLevel(tS, sLin, uv, 0.0);
+  ${lateS}
   let alive = clamp(max(X.y * 3.5, smoothstep(0.010, 0.034, X.y) * (1.0 - smoothstep(0.05, 0.45, X.x))), 0.0, 1.0);
   let burnt = smoothstep(0.7, 1.0, X.x) * (1.0 - clamp(X.y * 6.0, 0.0, 1.0));
   let isPalm = (sp == 0 || sp == 12 || sp == 13);
@@ -2342,7 +2522,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let flutter = sin(tm * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(tm * 3.6 + own * 81.0) * 0.4 * (0.5 + 0.5 * smoothstep(2.0, 12.0, wsp));
   let wl = size * fade * (1.0 - exp(-wsp * gust * 0.05)) * (1.0 + 0.30 * flutter * gust);
   let sunDir = F.sunDir.xyz; let sunC = F.sunColor.rgb * F.sunColor.a;
-  let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
+  ${earlySh}
 
   // ---- PATH A: Colab GPU-Baked 8x8 Hemispherical Octahedral 3D Tree Impostor (2 triangles/tree, RDR2 silhouette!) ----
   let impL = IMP_LAYER[sp];
@@ -2363,6 +2543,8 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
     o.q = k; // 0..1 quad UV inside impostor cell!
+    ${stop}
+    ${readS} ${readSh}
     // Camera direction in tree's rotated local frame -> 8x8 hemispherical octahedral cell (gx, gy)
     let dL = normalize(vec3f(ax.x * D.x + ax.y * D.z, max(D.y, 0.001), -ax.y * D.x + ax.x * D.z));
     let oct = clamp(hemiOctEncode(dL), vec2f(0.0), vec2f(0.999));
@@ -2384,6 +2566,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   }
 
   // ---- PATH B: 14-Species Procedural Distant Silhouette Fallback (when impostor pack not loaded yet) ----
+  ${readS}
   let A = FT[sp * 2]; let B = FT[sp * 2 + 1];
   var hv = 1.0; var lk = 0.0; var pv = vec3f(1.0, 1.0, 0.0);
   if (!isPalm) {
@@ -2445,6 +2628,8 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let q = vec2f(mix(u0, u1, k.x), mix(v0, v1, k.y));
   o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
   o.q = q;
+  ${stop}
+  ${readSh}
   let cp = TRUNK[sp] + 1;
   let cc = 0.5 * (treeAlbedo(cp, 1, 0.25, 0.35, 0.6, own, alive, S, X) + treeAlbedo(cp, 1, 0.8, 0.85, 0.9, own, alive, S, X));
   let ct = treeAlbedo(TRUNK[sp], 0, 0.5, 0.0, 0.0, own, alive, S, X);
@@ -2931,7 +3116,7 @@ export class Plants {
     const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1)); ib.set(idx);
     this.vb = device.createBuffer({ label: 'plants', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
-    this.inst = device.createBuffer({ label: 'plants places', size: pl.data.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.inst, 0, pl.data);
+    this.inst = device.createBuffer({ label: 'plants places', size: Math.max(pl.data.byteLength, 16), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE }); device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4; this.half = pl.chunk / 2; this._chunkSizes(pl.data);
     const aaa = this.engine.aaa || {};
     const hasImp = !!aaa.hasImpostors;
@@ -2944,15 +3129,35 @@ export class Plants {
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.groups.push(bindGroup(device, `plants ${k}.${c}`, this.layout,
       [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k), barkAlb, barkNrm, this.engine.sTri, aaa.folAlbTex.view, aaa.folNrmTex.view, this.engine.sFol]));
-    const pSolidSrc = plantsShader(this._farLo, this._farHi, 'solid', 0);
-    const pCutoutSrc = plantsShader(this._farLo, this._farHi, 'cutout', folMode);
-    const pCutSrc = plantsCut(pCutoutSrc);
+    // (the fields at each plant's foot, read once a plant: PLANT_FACTS. The cut trees' pieces keep the form that reads
+    // them at the corner: they are few, and their rows are their own)
+    const facts = this.facts = FACTS_ON;
+    const pSolidSrc = plantsShader(this._farLo, this._farHi, 'solid', 0, facts);
+    const cover = this.cover = COVER_ON;
+    const pCutoutSrc = plantsShader(this._farLo, this._farHi, 'cutout', folMode, facts, cover);
+    const pCutSrc = plantsCut(facts || cover ? plantsShader(this._farLo, this._farHi, 'cutout', folMode) : pCutoutSrc);
     const plantBufs = [
       { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
-      { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }];
-    [this.pSolid, this.pipeline, this.pCut] = await Promise.all([
+      facts ? { arrayStride: FACT_FLOATS * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7, 8].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }
+        : { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 3, offset: 0, format: 'float32x4' }] }];
+    this._solidRuns = new Int32Array(5 * 4096); this._nSolidRuns = 0; this._solidD = new Float64Array(4096); this._solidOrder = new Int32Array(4096);
+    if (facts) {
+      this.factFrameLayout = layout(device, 'plant facts frame', [L.ubo(0, 'c')]);
+      this.factFrameGroup = bindGroup(device, 'plant facts frame', this.factFrameLayout, [this.engine.frameUBO]);
+      this.factLayout = layout(device, 'plant facts', [L.tex(0, 'c', 'unfilterable-float'), L.tex(1, 'c'), L.tex(2, 'c'), L.tex(3, 'c'), L.tex(4, 'c'), L.samp(5, 'c'), L.tex(6, 'c'), L.tex(7, 'c'), L.tex(8, 'c'), L.tex(9, 'c'),
+        L.buf(10, 'c', true), L.buf(11, 'c', true), L.buf(12, 'c')]);
+      this._factViews = (c, k) => [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k)];
+      this._runTab = new Uint32Array((MAX_FACT_RUNS + 1) * 4); this._nFactRuns = 0; this._nFactRows = 0;
+      this.runBuf = device.createBuffer({ label: 'plant fact runs', size: this._runTab.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      this._factRoom(8192);
+      this.pFacts = await computePipeline(device, 'plant facts', [this.factFrameLayout, this.factLayout], PLANT_FACTS);
+    }
+    // (with cover the leaf cards' own pipeline tests for equal depth and writes none; pCover writes it first)
+    const coverDepth = { ...depthState, depthWriteEnabled: false, depthCompare: 'equal' };
+    [this.pSolid, this.pipeline, this.pCover, this.pCut] = await Promise.all([
       renderPipeline(device, 'plants solid', [lFrame, this.layout], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
-      renderPipeline(device, 'plants cutout', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
+      renderPipeline(device, 'plants cutout', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover ? coverDepth : depthState, cullMode: 'none' }),
+      cover ? renderPipeline(device, 'plants cover', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'none', fs: 'fsCover', constants: { COVER_ONLY: true } }) : null,
       renderPipeline(device, 'plants cut', [lFrame, this.layout], pCutSrc, {
         buffers: [
           { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
@@ -2995,7 +3200,8 @@ export class Plants {
     const { device } = this.engine;
     if (pl.data.byteLength > this.inst.size) {
       this.inst.destroy();
-      this.inst = device.createBuffer({ label: 'plants places', size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      this.inst = device.createBuffer({ label: 'plants places', size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
+      if (this.facts) this._factGroups();
     }
     if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4;
@@ -3052,16 +3258,26 @@ export class Plants {
   // Pass 1 (BEFORE terrain, ZERO alpha-discard -> preserves 100% Adreno 740 hardware LRZ Early-Z for terrain!):
   // Draws all 100% opaque trunks, limbs, solid palm rachises, grass, reeds, aloe, opaque FAR tree shells, and far groves,
   // while queuing alpha-cutout leaf cards, bushes, ferns, and distant TREE_FAR billboards for drawCutout() AFTER terrain.
-  draw(pass, cam, seen, scale = 1, above = 0, parts = null) {
+  //
+  // prepare() decides, before the picture's pass is begun; draw() then only hands the solid runs over. In between
+  // the engine runs encodeFacts: the fields at the foot of every plant about to be drawn, read once a plant
+  // (PLANT_FACTS), which as a pass of its own cannot stand inside the picture's. Each run drawn gets a stretch of
+  // rows there (its solid and its cutout draw share it) and is drawn from its first row, not its first place.
+  // The solid runs are handed over nearest first (a chunk at a time, by its middle, within NEAR_JOIN m; farther
+  // runs of neighbouring chunks are joined, and placed by their first chunk; ?nearfirst=0: all in stored order, joined,
+  // as until build 1135). Nothing solid discards, so the depth test takes what a
+  // nearer trunk already covers before it is shaded: the same picture, whichever came first.
+  prepare(cam, seen, scale = 1, above = 0, parts = null) {
+    this._nSolidRuns = 0; this._nFactRuns = 0; this._nFactRows = 0;
     if (!this.pSolid) return;
-    const sim = this.engine.sim, half = this.half, u = this.engine.frameUBO.data;
+    const half = this.half, u = this.engine.frameUBO.data;
     const noTrees = parts && parts.trees === false;
     const farLo = this._farLo || FAR_PX.lo, farHi = this._farHi || FAR_PX.hi;
     const mpp = Math.max(u[75] * Math.max(u[87], 1), 1e-9);
     const letGo = 7 / ((FAR_ON ? farLo : 2.5) * mpp), letFar = 7 / (FAR_PX.min * mpp);
-    pass.setPipeline(this.pSolid); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
-    pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
     let draws = 0, tris = 0;
+    const so = this._solidRuns, sd = this._solidD; let nso = 0;
+    const facts = this.facts, rt = this._runTab; let nr = 0, rows = 0;
     const sr = this._shadowRuns; let ns = 0;
     const note = (k, first, count) => {
       if (k.shadow === undefined || !sr) return;
@@ -3077,16 +3293,32 @@ export class Plants {
       fr[nf * 3] = k.shadow; fr[nf * 3 + 1] = first; fr[nf * 3 + 2] = count; nf++;
     };
     const cr = this._cutRuns; let nc = 0;
-    const emitRun = (run, k, tree, first, count) => {
-      if (run.opaqueCount) {
-        pass.drawIndexed(run.opaqueCount, count, run.firstIndex, run.baseVertex, first);
+    // (with the leaf cards left out by the Costs run, a run of nothing else is not handed over at all: no rows)
+    const noCards = parts && parts.leafCards === false;
+    const emitRun = (run, k, tree, first, count, d2) => {
+      if (tree) note(k, first, count);
+      if (noCards && !run.opaqueCount) return;
+      // (its rows of facts; where the list of runs is full, 4096, the run is not drawn, as a cutout run past its list)
+      let at = first;
+      if (facts) {
+        if (nr >= MAX_FACT_RUNS) return;
+        const o = (nr + 1) * 4; rt[o] = first; rt[o + 1] = count; rt[o + 2] = rows; rt[o + 3] = 0; nr++;
+        at = rows; rows += count;
+      }
+      if (run.opaqueCount && nso * 5 + 5 <= so.length) {
+        const o = nso * 5; so[o] = run.opaqueCount; so[o + 1] = run.firstIndex; so[o + 2] = run.baseVertex; so[o + 3] = at; so[o + 4] = count; sd[nso] = d2; nso++;
         draws++; tris += (run.opaqueCount / 3) * count;
       }
-      if (run.cutoutCount && cr && nc * 5 + 5 <= cr.length) {
-        cr[nc * 5] = run.cutoutFirst; cr[nc * 5 + 1] = run.cutoutCount; cr[nc * 5 + 2] = run.baseVertex;
-        cr[nc * 5 + 3] = first; cr[nc * 5 + 4] = count; nc++;
+      // (a cutout run goes on from the last when it is the same mesh and its rows, or places, follow on: the chunks
+      // near-first leaves apart are not drawn apart where it gains nothing, for the leaf cards are not sorted)
+      if (run.cutoutCount && cr && !noCards) {
+        const q = (nc - 1) * 5;
+        if (nc && cr[q] === run.cutoutFirst && cr[q + 1] === run.cutoutCount && cr[q + 2] === run.baseVertex && cr[q + 3] + cr[q + 4] === at) cr[q + 4] += count;
+        else if (nc * 5 + 5 <= cr.length) {
+          cr[nc * 5] = run.cutoutFirst; cr[nc * 5 + 1] = run.cutoutCount; cr[nc * 5 + 2] = run.baseVertex;
+          cr[nc * 5 + 3] = at; cr[nc * 5 + 4] = count; nc++;
+        }
       }
-      if (tree) note(k, first, count);
     };
     // Room at the edges (?edge=1; off otherwise). A chunk is a square of ground, but what grows in it stands out over
     // its edges: a broadleaf's crown 10 m from its foot, a kapok's 16, a shadow at evening several times a tree's
@@ -3114,7 +3346,7 @@ export class Plants {
     for (const k of this.kinds) {
       const tree = k.reach > 1000; if (tree && noTrees) continue;
       const ch = k.chunks, far = k.reach * (tree ? 1 : scale) + half * 1.42, big = k.big;
-      let run = null, first = 0, count = 0;
+      let run = null, first = 0, count = 0, runD = 0;
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
         if (d2 + (tree ? 0 : above * above) > far * far) continue;
@@ -3130,16 +3362,61 @@ export class Plants {
           if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
         }
         const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
-        if (count && m === run && ch[i] === first + count) count += ch[i + 1];
+        if (count && m === run && ch[i] === first + count && (!NEAR_ON || (d2 > NEAR_JOIN * NEAR_JOIN && runD > NEAR_JOIN * NEAR_JOIN))) count += ch[i + 1];
         else {
-          if (count) emitRun(run, k, tree, first, count);
-          run = m; first = ch[i]; count = ch[i + 1];
+          if (count) emitRun(run, k, tree, first, count, runD);
+          run = m; first = ch[i]; count = ch[i + 1]; runD = d2;
         }
       }
-      if (count) emitRun(run, k, tree, first, count);
+      if (count) emitRun(run, k, tree, first, count, runD);
     }
-    this._nCutRuns = nc; this._nFarRuns = nf; this._nShadowRuns = ns;
+    this._nCutRuns = nc; this._nFarRuns = nf; this._nShadowRuns = ns; this._nSolidRuns = nso;
     this.draws = draws; this.tris = tris;
+    const ord = this._solidOrder;
+    for (let j = 0; j < nso; j++) ord[j] = j;
+    if (NEAR_ON && nso > 1) ord.subarray(0, nso).sort((a, b) => sd[a] - sd[b] || a - b);
+    if (facts) {
+      this._nFactRuns = nr; this._nFactRows = rows;
+      if (rows) {
+        this._factRoom(rows);
+        rt[0] = nr; rt[1] = rows; rt[2] = 0; rt[3] = 0;
+        this.engine.device.queue.writeBuffer(this.runBuf, 0, rt, 0, (nr + 1) * 4);
+      }
+    }
+  }
+
+  // The plants' facts for this frame (PLANT_FACTS), as a compute pass of its own before the picture's.
+  // desc: a function that gives the pass's stopwatch, asked only when the pass is really run.
+  encodeFacts(enc, desc) {
+    if (!this.facts || !this._nFactRows) return false;
+    const sim = this.engine.sim, cp = enc.beginComputePass(desc ? desc() : undefined);
+    cp.setPipeline(this.pFacts); cp.setBindGroup(0, this.factFrameGroup); cp.setBindGroup(1, this.factGroups[sim.schedule * Sim.CYCLE + sim.phase]);
+    cp.dispatchWorkgroups(Math.ceil(this._nFactRows / 64)); cp.end();
+    return true;
+  }
+
+  // Room for so many rows of facts (doubling: a frame draws a few thousand plants, ten at most)
+  _factRoom(rows) {
+    if (this.factBuf && rows <= this.factRows) return;
+    let cap = this.factRows || 8192; while (cap < rows) cap *= 2;
+    if (this.factBuf) this.factBuf.destroy();
+    this.factBuf = this.engine.device.createBuffer({ label: 'plant facts', size: cap * FACT_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX });
+    this.factRows = cap; this._factGroups();
+  }
+  _factGroups() {
+    const { device } = this.engine; this.factGroups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.factGroups.push(bindGroup(device, `plant facts ${k}.${c}`, this.factLayout,
+      [...this._factViews(c, k), this.inst, this.runBuf, this.factBuf]));
+  }
+
+  // The solid runs prepare() chose, then the far groves.
+  draw(pass, cam, seen, parts = null) {
+    if (!this.pSolid) return;
+    const sim = this.engine.sim, n = this._nSolidRuns;
+    pass.setPipeline(this.pSolid); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.facts ? this.factBuf : this.inst); pass.setIndexBuffer(this.ib, 'uint16');
+    const so = this._solidRuns, ord = this._solidOrder;
+    for (let j = 0; j < n; j++) { const o = ord[j] * 5; pass.drawIndexed(so[o], so[o + 4], so[o + 1], so[o + 2], so[o + 3]); }
     if (!(parts && parts.groves === false)) this.drawGroves(pass, cam, seen);
   }
 
@@ -3152,12 +3429,16 @@ export class Plants {
     const nc = parts && parts.leafCards === false ? 0 : this._nCutRuns;
     if (this.pipeline && nc) {
       const cr = this._cutRuns;
-      pass.setPipeline(this.pipeline); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
-      pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.inst); pass.setIndexBuffer(this.ib, 'uint16');
-      for (let i = 0; i < nc; i++) {
-        const o = i * 5;
-        pass.drawIndexed(cr[o + 1], cr[o + 4], cr[o], cr[o + 2], cr[o + 3]);
-        draws++; tris += (cr[o + 1] / 3) * cr[o + 4];
+      pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+      pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.facts ? this.factBuf : this.inst); pass.setIndexBuffer(this.ib, 'uint16');
+      // (with cover: first the nearest leaf's depth, then its colour, plantsCover)
+      for (const p of this.pCover ? [this.pCover, this.pipeline] : [this.pipeline]) {
+        pass.setPipeline(p);
+        for (let i = 0; i < nc; i++) {
+          const o = i * 5;
+          pass.drawIndexed(cr[o + 1], cr[o + 4], cr[o], cr[o + 2], cr[o + 3]);
+          draws++; tris += (cr[o + 1] / 3) * cr[o + 4];
+        }
       }
     }
     let farTrees = 0;
@@ -3184,7 +3465,7 @@ export class Plants {
     c.draws += n; c.tris += trees * 2; this.shadowTrees = trees;
   }
 
-  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); this.cutBuf?.destroy(); }
+  destroy() { this.vb?.destroy(); this.ib?.destroy(); this.inst?.destroy(); this.groves?.inst.destroy(); this.groves?.ib.destroy(); this.cutBuf?.destroy(); this.factBuf?.destroy(); this.runBuf?.destroy(); }
 
   // ---------------------------------------------------------------------------------------------------------------
   // Trees the Sword cut (see PLANTS_CUT). Made once at load: the size shadow (a copy of the places, where cut ones are

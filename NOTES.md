@@ -5007,3 +5007,108 @@ the tiles are read from, and which of its layers the Prairie is handed.
   the tone curve was left alone; what reads as "cartoony" is more likely saturation and the painted land colour
   than exposure. For speed, noted in passing: the far trees' impostor cards are 13.1 % opaque, the rest of each
   card is drawn for nothing.
+
+## The Jungle's speed, round 3: leaves lit once, plants read once (2026-12-14, build 1135, after the owner's report on build 1133)
+
+The owner's Costs report of build 1133 in the Jungle is kept whole in `tools/workflows/phone-1133-jungle.txt`. The
+phone held resolution 6, plants 3, far 3, clouds 3, simulation 2, particles 0; on the ground the frame took
+46.62 ms against a budget of 33.4. The parts by what leaving each out saves: land 32.75 ms (the land's own pixels
+and what it hides: it is the floor every other part's pixels are tested against), trees 24.19, plants of all kinds
+22.76, clouds 12.74, leaf cards 7.72 +- 0.19, trees from afar 5.39 +- 0.42, tree shadows 4.91 +- 0.98, flowers 1.29,
+sky 0.86, far groves 0.63. Hovering 300 m: 45.59 ms, trees from afar 6.64, shadows nothing measurable, leaf cards
+0.41. The sharpness sweep gives the picture's pass as 21.8 ms + 14.2 ms a megapixel: two thirds of it does not
+shrink with the picture, so it is work a plant or a corner, or pixels hidden behind others.
+
+- **What the phone does with a shader that may discard** (from the open driver's source, Mesa's freedreno/turnip,
+  which documents the chip's depth modes: [lrz.html](https://docs.mesa3d.org/drivers/freedreno/hw/lrz.html),
+  [MR 5298](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/5298),
+  [MR 25345](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/25345),
+  [Igalia on LRZ](https://blogs.igalia.com/dpiliaiev/adreno-lrz/)): a fragment shader that can `discard` and writes
+  depth runs before its pixel's depth test (early coarse test only, then the shader, then the fine test), and
+  writes nothing into the coarse depth. So leaf cards hide nothing from each other: each card's pixels in front of
+  the land and the trunks are lit in full, then most are thrown away. The phone runs Qualcomm's own driver, not
+  Mesa, and Qualcomm's Snapdragon game developer guide (as a reviewer quoted it) is blunter: early depth rejection
+  is off for any shader that uses discard. Mesa's turnip also notes that Qualcomm's driver turns the coarse test
+  off for a depth test of 'equal'. Only a shader without discard is sure to be tested before it runs.
+- **Counting it** (`tools/tests/frag-census.js`, new, with `tools/tests/keep-pipelines.init.js` and
+  `tools/phys.cjs --init`): one frame of the game replayed with each pipeline of the picture's pass swapped for a
+  stand-in that counts the pixels its fragment shader runs on, in the phone's way (a part that discards and writes
+  depth counted against the depth of the parts that do not) and the ideal way (every pixel against all drawn before
+  it). At the Costs spot, the phone's picture (1162 x 644, 748,328 pixels), its levels, the let-go settled:
+  | part (build 1134) | pixels shaded | of which a pixel's nearest | draws |
+  |---|---|---|---|
+  | leaf cards | 2,073,721 (2.77 pictures) | 254,299 pixels touched; ideal order 1,346,691 | 8 |
+  | solid plants | 693,484 | 307,695 | 25 |
+  | flowers | 208,151 | 180,701 | 22 |
+  | land | 153,567 | 153,566 | 1 |
+  | trees from afar | 87,782 | 16,840; ideal 30,720 | 92 |
+  | tree shadows | 1,470 | 305 | 117 |
+  From 300 m up the far cards are the pixels: 3,637,224 shaded (4.86 pictures) on 278,973, ideal 1,538,493; the
+  shadows 818,421 on 150,498.
+- **A flaw in this round's first counts.** The plants' level sets how far trees are let go (`treeLetGo` 2 at plants
+  3), but the engine eases toward it over about a second (`Plants.glide`), and the census tools counted two to five
+  frames after setting the levels: let-go about 1.35, too many groves, too few far cards. `frame-census.js`,
+  `frag-census.js`, `quad-fill.js` and `view-share.js` now wait for the settled value (`settle()`) and print it. Settled,
+  at the Costs spot: 3,887 trees as meshes, 34,407 far cards, 34,546 shadow quads.
+- **What was done** (each has a switch that gives the old way, for the phone to weigh it):
+  1. *Plant facts* (`?facts=0`). Every plant's vertex shader read the fields at its foot (height, soil, burn, shade,
+     wind, marks, paint, gravel, moisture: 12 texel loads, the height bilinear) at every corner of its mesh: a
+     broadleaf's 184 triangles read them 552 times. Now a compute pass (`PLANT_FACTS`, run before the picture's
+     pass) reads them once for each plant about to be drawn and writes a row of 96 bytes; the solid and cutout
+     pipelines take the rows as their instance buffer. The trees cut by the Sword keep the old form (few, and their
+     rows are their own). The values are the same texels read the same way, so the picture is the same to the bit.
+     The pass has its own stopwatch, `pass: plant facts`, in the Costs report.
+  2. *Nearest first* (`?nearfirst=0`). The solid plants (trunks, limbs, solid crowns: nothing that discards) within
+     250 m are drawn a chunk at a time, nearest chunk first, so the depth test takes what a nearer trunk covers
+     before it is lit. Farther chunks are joined into one draw as before (each chunk on its own cost 98 draw calls
+     more from 300 m up).
+  3. *Far trees, the fourth corner* (`?farflat=0`). A far tree's card is a strip of four corners; its two triangles
+     take their flat values (colour, light, the air between it and the eye, the view cell) from their first
+     corner. Corner 3 is first in no triangle, whichever way the first corner is read (Vulkan's, the phone's: 0 and
+     1; the WebGPU spec's text: 0 and 2), so it now stops once its place is known: the sky's picture and the clouds
+     are read a quarter less. (Stopping corner 2 too would halve them on the phone, but could draw wrong trees on a
+     browser that takes the spec's reading: a reviewer's catch.)
+  4. *Leaf cards lit once* (`?cover=0`). The leaf cards are drawn twice. First with a shader that only decides
+     whether the pixel is leaf (the same texture read and cut-off as before) and writes the nearest leaf's depth,
+     no colour; its vertex shader stops at the place (a pipeline constant, `COVER_ONLY`: no colour, air or clouds).
+     Then with the full shader, depth tested for equal and not written, and no discard: the first pass has already
+     decided, and a shader without discard is tested before it runs on any driver. The place is `@invariant` in
+     both, so their depths agree to the bit. A leaf at exactly the depth of something drawn before it (the land, a
+     trunk, another leaf) now wins that pixel; before, the first drawn did.
+     The leaf cards' runs that near-first leaves apart are joined again where their rows follow on (they are not
+     sorted, so splitting them gained nothing).
+- **Proof of the picture** (`tools/tests/stills-exact.js`, build 1134 against this one, 1204 x 540): changes 1 to 3
+  in their first form (corners 2 and 3 stopped, every chunk within reach on its own, both more than now): the
+  Jungle's forest and 300 m views 0 of 650,160 pixels differ. The build as shipped, with 4: Jungle 300 m 0; Jungle
+  forest 25 pixels (20 by 1/255, the largest 7/255; likely the invariant place rounding a few leaf edges otherwise,
+  and ties at one depth now going to the last drawn; a lost leaf would differ by far more). Snow and desert at the
+  start and 60 m up: 0. Prairie: start 0, 60 m up 3 pixels by 1/255. With all four switches off
+  (`?facts=0&nearfirst=0&farflat=0&cover=0`): the Jungle's forest and 300 m views 0 pixels differ.
+- **The census again, this build** (same spot, same levels): leaf cards' first pass 2,073,945 pixels, with a
+  shader that reads one texel and decides; their **full shader 201,544 pixels** (was 2,073,721: ten times fewer,
+  each pixel once but 2). Solid plants 601,494 (was 693,484: 13 % fewer, nearest first). Everything else the same
+  to within a few pixels. From 300 m up nothing changes (there are no leaf cards). Draw calls in the picture's
+  pass: 311 on the ground (was 280: the leaf cards' 6 twice, and solid chunks within 250 m on their own), 283 from
+  300 m up (283). The forest still from stills-exact: 2,447,819 triangles sent, 374 draws -> 2,679,079 and 408
+  (the leaf cards' triangles are sent twice; the first time their vertex shader stops at the place).
+- **Not done, and why.**
+  - *The shadows* (4.91 ms on the ground, nothing from 300 m up). On the ground almost no shadow pixel is drawn
+    (349 in the whole picture: under the roof within 190 m the shader drops them, and beyond, the trees in front
+    hide them), and 300 m up 45 thousand quads with 849 thousand pixels cost nothing measurable. So the cost is
+    neither pixels nor the vertex shader as such; it is per quad that leaves the vertex shader and lands behind the
+    forest (about 175 ns each: likely the chip running the corners again for every tile the quad touches). Doing
+    each tree's shadow once in a compute pass (as the facts) would cut that; it moves arithmetic, not only reads,
+    so it may not be exact to the bit. Next round, with this report's answer to whether the facts helped.
+  - *The far cards' squares fitted to the tree* (a reader's design: each impostor cell's safe box made at load
+    from the uploaded pack; a third fewer card pixels). Not exact to the bit (the rasteriser rounds moved corners
+    differently); waits for the phone to show the cards are pixel-bound.
+  - The readers of the leaf cards, the solid plants' view cull and the simulation and clouds did not finish (their
+    budget ran out); the census above covers the leaf cards; the other two are open.
+- **In the Costs report** the facts pass has its own line, `pass: plant facts`, counted in the picture's group
+  (the reads it does were the picture pass's before). With the leaf cards left out by the Costs run, plants that
+  have nothing but leaf cards get no rows either, so the leaf cards' line weighs their facts too.
+- **Reviewed** by two agents, one for the logic and one for the WebGPU spec and the phone's driver; what they
+  changed is in 3 and 4 above, and `destroy()` frees the two new buffers.
+- **Phone switches added**: `?facts=0`, `?nearfirst=0` (not `?near=0`: that is the land's fine grains, build 1053; the
+  first form of this round used it and the all-off check caught it), `?farflat=0`, `?cover=0`. New tools: `frag-census.js`,
+  `keep-pipelines.init.js`, `quad-fill.js`, `view-share.js`; `phys.cjs --init <file>`.

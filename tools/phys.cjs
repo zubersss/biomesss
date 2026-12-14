@@ -1,5 +1,5 @@
 // Physics test rig: opens the game headless, runs a test script inside the page, prints what it returns and
-// saves a screenshot. Usage: node tools/phys.cjs tools/tests/<name>.js [--out shot.png] [--url "?place=test&nogov"]
+// saves a screenshot. Usage: node tools/phys.cjs tools/tests/<name>.js [--out shot.png] [--url "?place=test&nogov"] [--init file.js]
 // The test script is the body of an async function with `g` (window.__game) and `h` (helpers) in scope.
 const { chromium } = require('playwright');
 const fs = require('fs');
@@ -8,6 +8,8 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
   const body = fs.readFileSync(process.argv[2], 'utf8');
   const b = await chromium.launch({ args: ['--enable-unsafe-webgpu', '--enable-features=Vulkan', '--use-vulkan=swiftshader', '--use-angle=swiftshader', '--ignore-gpu-blocklist'] });
   const ctx = await b.newContext({ viewport: { width: +arg('w', 802), height: +arg('h', 319) }, deviceScaleFactor: +arg('dpr', 1), hasTouch: true });
+  // (--init file.js: a script run in the page before the game's own, e.g. tools/tests/keep-pipelines.init.js)
+  if (arg('init')) await ctx.addInitScript({ path: arg('init') });
   const p = await ctx.newPage();
   const logs = [];
   p.on('console', m => { const t = m.text(); if (!/GPU stall due to ReadPixels/.test(t)) logs.push('[' + m.type() + '] ' + t.slice(0, 800)); if (process.env.LIVE && /^row /.test(t)) console.log(t); });
