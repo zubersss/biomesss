@@ -213,7 +213,7 @@ export class TravellerMotion {
     this.q6=new Float32Array(4); this.q6r=new Float64Array(4); this.paths=new Float64Array(24).fill(0).map((_,i)=>i%4===3?1:0); this.q7=new Float32Array(4); this.q8=new Float32Array(4);
     this.v=[0,1,2,3,4,5,6,7].map(()=>new Float64Array(3));
     this.v8=[0,1,2,3,4].map(()=>new Float64Array(3));
-    this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
+    this.roll=[0,0]; this.rollN=[0,0]; this.share=new Float64Array(2); this.shareN=new Float64Array(2); this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
     this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.airCloth=new AirCloth(); this.airCloth.on=CLOTH_AIR; this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3);
     this.reset();
@@ -233,7 +233,7 @@ export class TravellerMotion {
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
     // (the elbows' ways as the last frame left them)
-    for(let sd=0;sd<2;sd++){ if(this.poles[sd+2][3])this.poles[sd].set(this.poles[sd+2]); this.roll[sd]=this.rollN[sd]; this.swingOut[sd]=this.swingOut[sd+2]; }
+    for(let sd=0;sd<2;sd++){ if(this.poles[sd+2][3])this.poles[sd].set(this.poles[sd+2]); this.roll[sd]=this.rollN[sd]; this.share[sd]=this.shareN[sd]; this.swingOut[sd]=this.swingOut[sd+2]; }
     this.armWas.set(this.armNow); this.armNow[24]=this.armNow[25]=0;
     dt=min(.1,max(0,dt)); this.dtNow=dt;
     const c=this.clips, p=this.pose, q=this.temp;
@@ -748,14 +748,13 @@ export class TravellerMotion {
     let roll=was;
     if(sqrt(px*px+py*py+pz*pz)>.25 && sqrt(tx*tx+ty*ty+tz*tz)>.25){
       roll=Math.atan2(crossDot,px*tx+py*ty+pz*tz);
-      // (review 11: the short way from last frame's, across +-180 too, at most ROLL_TURN rad/s and eased into that
-      // (tanh), not a hard stop; kept within +-1.5 turns of half a turn so it never winds on past a full turn)
-      const most=max(1e-4,ROLL_TURN*this.dtNow), d=roll-was, short=d-2*PI*Math.round(d/(2*PI));
-      roll=was+most*Math.tanh(short/most);
-      if(roll>1.5*PI)roll-=2*PI; else if(roll<-1.5*PI)roll+=2*PI;
     }
     this.rollN[side]=roll;
-    const share=max(-1.22,min(1.22,roll*.5));
+    // (review 3: the forearm's share of the roll is what is held to a rate, ROLL_TURN / 2 rad/s, toward half the roll
+    // as it is (-pi..pi), not the roll itself: wound on and wrapped at 1.5 turns, the share jumped 115 degrees in a
+    // frame while the hand stood still)
+    const wasS=this.share[side], wantS=max(-1.22,min(1.22,roll*.5)), mostS=ROLL_TURN*.5*this.dtNow;
+    const share=wasS+max(-mostS,min(mostS,wantS-wasS)); this.shareN[side]=share;
     const tw=q[3], sn=sin(share*.5); tw[0]=ft[0]*sn;tw[1]=ft[1]*sn;tw[2]=ft[2]*sn;tw[3]=cos(share*.5);
     qmul(tw,Gfore,Gfore);
     const gs=q[3]; gs[0]=-g[4*sh];gs[1]=-g[4*sh+1];gs[2]=-g[4*sh+2];gs[3]=g[4*sh+3];
