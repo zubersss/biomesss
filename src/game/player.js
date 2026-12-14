@@ -2,7 +2,7 @@
 // It does not own the world: each frame it is told what is under and around it (the "surroundings",
 // read back from the GPU fields a frame or two ago) and answers with where it now stands.
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
-import { LIFT, SNOW, snowSink, snowPace, snowJump } from './lift.js';
+import { LIFT, SNOW, snowSink, snowStand, snowPace, snowJump } from './lift.js';
 // How far a boot goes down into fresh snow, as a share of its depth: 1 - 350/500 (game/lift.js SNOW)
 export const SNOW_SINK = SNOW.share;
 import { WET, footMu, GRIP } from './wet.js';
@@ -56,7 +56,7 @@ export class Player {
     this.fast = false;            // fast flight (the fly button pressed again in flight: FLY.fast)
     this.altitude = 0;            // height of the feet over the land or the water under them, m
     this.airSpeed = 0;            // speed in any direction, m/s (speed above is along the ground only)
-    this.sink = 0;                // how far the feet are down in deep snow, m (game/lift.js snowSink)
+    this.sink = 0;                // how far the feet are down in deep snow, m (game/lift.js snowStand)
   }
   place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.fast = false; this.altitude = 0; this._sx = x; this._sz = z; }
 
@@ -136,8 +136,10 @@ export class Player {
     this.inWater = Math.max(0, around.solid + around.water - (this.y + this.sink));
     this.swimming = around.water > 1.25 && this.y < around.solid + around.water - 1.0;
     // (deep snow: the feet go down into it, and walking and jumping out of it is heavy going: game/lift.js)
+    // (the depth the feet stand at, and the work of breaking new snow, which sets the pace and the jump)
     const sink = this.swimming ? 0 : snowSink(around.snow || 0, around.tread || 0);
-    this.sink = sink;
+    const stand = this.swimming ? 0 : snowStand(around.snow || 0, around.tread || 0);
+    this.sink = stand;
     let top = mag < 0.02 ? 0 : input.sprint ? SPRINT : mag < 0.55 ? WALK * (mag / 0.55) : WALK + (RUN - WALK) * ((mag - 0.55) / 0.38);
     top = Math.min(top, input.sprint ? SPRINT : RUN);
     if (around.water > 0.25) top *= clamp(1.05 - around.water * 0.55, 0.3, 1);          // wading is slow
@@ -204,7 +206,7 @@ export class Player {
     this.landed = 0;
     // (around.floorAt: the floor wherever the move has ended, main.js; else the one under where it began)
     // (deep snow: the body stands down in it, game/lift.js snowSink)
-    const floor = (BODY && around.floorAt ? around.floorAt(this.x, this.z) : around.solid) - sink;
+    const floor = (BODY && around.floorAt ? around.floorAt(this.x, this.z) : around.solid) - stand;
     if (this.y <= floor) {
       if (!this.onGround && this.vy < -2) this.landed = -this.vy;
       this.y = floor; if (this.vy < 0) this.vy = 0; this.onGround = true; this.airTime = 0;

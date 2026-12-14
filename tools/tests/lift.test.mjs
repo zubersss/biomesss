@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Player, JUMP, G, AIR_K, WALK } from '../../src/game/player.js';
-import { airUp, ridgeUp, slopeUp, rainEdge, EDGE_WAYS, thawStep, meltHeat, LATENT_ICE, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowPace, snowJump, meltStep, flameFlux, LATENT, MELT, AIR } from '../../src/game/lift.js';
+import { airUp, ridgeUp, slopeUp, rainEdge, EDGE_WAYS, thawStep, meltHeat, LATENT_ICE, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowStand, snowPace, snowJump, meltStep, flameFlux, LATENT, MELT, AIR } from '../../src/game/lift.js';
 
 const still = { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: false };
 const flat = (h, o = {}) => ({ solid: h, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, heightAt: () => h, top: 1400, ...o });
@@ -90,7 +90,11 @@ test('a flyer hovering in rising air is carried up by the same share of the air 
 
 test('deep snow: the feet go down into it, walking is slower and jumps lower, as the laws say, at 20, 30, 60 fps', () => {
   near(snowSink(0.3), 0.09, 1e-12, '0.3 of 0.3 m (350 to 500 kg/m3)'); near(snowSink(1.5), 0.35, 1e-12, 'no deeper than 0.35 m');
-  near(snowSink(1, 0.2), 0.1, 1e-12, 'trodden snow sinks only the rest'); near(snowSink(1, 0.5), 0, 0, 'a trodden path not at all');
+  near(snowSink(1, 0.2), 0.1, 1e-12, 'trodden snow: only the rest is work'); near(snowSink(1, 0.5), 0, 0, 'a trodden path: none');
+  // a path trodden 0.3 S deep: the feet stand as deep as in fresh snow, and break no new snow
+  near(snowStand(0.6, 0.18), snowStand(0.6, 0), 1e-12, 'a path stands as deep as fresh snow'); near(snowSink(0.6, 0.18), 0, 1e-12, 'with no work');
+  near(snowSink(0.6, 0), 0.18, 1e-12, 'fresh snow: all of it is work'); near(snowStand(0.6, 0.3), 0.3, 1e-12, 'a deeper print: down to its floor');
+  near(snowStand(0.2, 0.5), 0.2, 1e-12, 'never deeper than the snow');
   assert.equal(snowSink(0), 0); assert.equal(snowSink(NaN), 0);
   for (const fps of [20, 30, 60]) {
     const dt = 1 / fps;
