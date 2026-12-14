@@ -5378,3 +5378,10 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   of the excess a step over the steeper of that and the land's own relief: where the marks are nought nothing moves.
   Awake while a power that makes marks acts and then while the earth still slides (groundMem[2] read back, up to 2 s).
 - Still to do: S23 Ultra BIOMES COSTS; ice in the slide heights (one more load a cell, not paid for).
+- **Crush rim (G4 review, game/powerground.js)**: of a crush's hollow, the press between the land as built and 0.5 m
+  under it is compaction; the rest is pushed out and laid, the next run of the ground state, on a ring 1.0-1.6 R
+  (crest 1.15, off the footprint) round the strongest pressing brush of the run that counted it (U.crater[2], [3];
+  groundMem[3..6]); one run more after it is let go lays the last push. Laid = pushed to 1e-9 in the twin (held,
+  slid, dragged, to and fro, a Throw landing); on the lab GPU rim / pushed 1.000 held, 0.989 slid, 0.975 dragged,
+  1.000 Throw. **Two crushes at once**: the whole push goes on the strongest one's ring (nothing made or lost, but the
+  second has no rim of its own).
