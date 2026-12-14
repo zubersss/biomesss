@@ -15,6 +15,9 @@ const STREAK_LETS = `let lodS = max(log2(max(px * 256.0 / 9.0, 1.0)), log2(max(w
     let contour = normalize(vec2f(-n.z, n.x) + vec2f(1e-4, 0.0));`;
 // a fair cloud's shadow on the land (?cshade=0: as before build 1065): the sun's share kept under it, and the sky's
 const CSHADE_OLD = typeof location !== 'undefined' && new URLSearchParams(location.search).get('cshade') === '0';
+// ?optics=0: with the water pack v2, the water keeps its own colours (what reaches the bed through it) instead of the
+// pack's table for its biome
+const WATER_OPTICS = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('optics') === '0');
 const FAIR_FLOOR = CSHADE_OLD ? '0.25' : '0.10', FAIR_SLOPE = CSHADE_OLD ? '0.75' : '0.90', FAIR_SKY = CSHADE_OLD ? '1.0' : '0.75';
 
 // The ground and the water on it, painted: one surface, one pass, every material read from the simulation's fields.
@@ -346,6 +349,53 @@ fn waterPackAt(uvIn : vec2f, tSec : f32) -> vec4f {
   let ft = fract(tSec * 0.125) * 32.0;
   let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
   return mix(waterFrameAt(f0, uvIn), waterFrameAt(f1, uvIn), fract(ft));
+}
+// The water pack v2 (from build 1147; aaapacks.js parseWaterPackV2): 32 frames of 256^2 waves on a 24 m tile (x, z
+// slopes, height, foam; an 8 s loop with the true speed of every wave up to four turns a loop), then 32 frames of
+// 256^2 caustics on the bed (red, green, blue, and the swash's lace), then the 256^2 optics table, then four words.
+const WP2_CAUST = 2097152u; const WP2_OPT = 4194304u; const WP2_TAIL = 4259840u;
+fn wp2Tap(base : u32, uvIn : vec2f) -> vec4f {
+  let g = fract(uvIn) * 256.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+  let x0 = u32(i.x & 255); let x1 = (x0 + 1u) & 255u;
+  let y0 = u32(i.y & 255); let y1 = (y0 + 1u) & 255u;
+  let c00 = unpack4x8unorm(waterPack[base + (y0 << 8u) + x0]); let c10 = unpack4x8unorm(waterPack[base + (y0 << 8u) + x1]);
+  let c01 = unpack4x8unorm(waterPack[base + (y1 << 8u) + x0]); let c11 = unpack4x8unorm(waterPack[base + (y1 << 8u) + x1]);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+// The waves at uv (24 m to 1) and time: x, z the surface's slope (dh/dx, dh/dz), z its height about the mean level (m),
+// w the foam. Between two frames the blend is milder than either frame (their slopes are alike only so far: the
+// bake's frame correlation, kept in the tail), so the slopes are scaled back up by 1 / sqrt(1 - 2 f (1 - f) (1 - c)):
+// as steep half-way as on a frame, and no shimmer four times a second.
+fn wp2Wave(uv : vec2f, tSec : f32) -> vec4f {
+  let ft = fract(tSec * 0.125) * 32.0; let fr = fract(ft);
+  let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
+  let w = mix(wp2Tap(f0 * 65536u, uv), wp2Tap(f1 * 65536u, uv), fr);
+  let maxSlope = bitcast<f32>(waterPack[WP2_TAIL]); let maxH = bitcast<f32>(waterPack[WP2_TAIL + 1u]);
+  let corr = bitcast<f32>(waterPack[WP2_TAIL + 2u]);
+  let keep = inverseSqrt(max(1.0 - 2.0 * fr * (1.0 - fr) * (1.0 - corr), 0.25));
+  return vec4f((w.xy * 2.0 - 1.0) * maxSlope * keep, (w.z * 2.0 - 1.0) * maxH, w.w);
+}
+// The caustics: how bright the sun is on the bed under the waves, red, green and blue apart (the water bends them by
+// slightly different amounts), 1 on average (photons are only moved about, never made). Stored as I / (I + 3).
+fn wp2Caust(uv : vec2f, tSec : f32) -> vec3f {
+  let ft = fract(tSec * 0.125) * 32.0;
+  let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
+  let c = mix(wp2Tap(WP2_CAUST + f0 * 65536u, uv), wp2Tap(WP2_CAUST + f1 * 65536u, uv), fract(ft)).rgb;
+  return 3.0 * c / max(1.0 - c, vec3f(0.08));
+}
+// The optics table, read between its texels: (x, row) in texels, x 0..255 from its left edge's centre
+fn wp2Opt(x : f32, row : f32) -> vec4f {
+  let gx = clamp(x, 0.0, 255.0); let gy = clamp(row, 0.0, 255.0);
+  let x0 = u32(gx); let x1 = min(x0 + 1u, 255u); let y0 = u32(gy); let y1 = min(y0 + 1u, 255u); let f = vec2f(gx - f32(x0), gy - f32(y0));
+  let c00 = unpack4x8unorm(waterPack[WP2_OPT + (y0 << 8u) + x0]); let c10 = unpack4x8unorm(waterPack[WP2_OPT + (y0 << 8u) + x1]);
+  let c01 = unpack4x8unorm(waterPack[WP2_OPT + (y1 << 8u) + x0]); let c11 = unpack4x8unorm(waterPack[WP2_OPT + (y1 << 8u) + x1]);
+  return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+// What of the light reaches the bed and comes back up through d m of this biome's water, red, green and blue (its
+// photon-traced transmittance: the table's rows biome * 32 + 16..31, the sun's height 0..1 down them, sqrt(d / 12) along)
+fn wp2Through(biome : i32, d : f32, sunY : f32) -> vec3f {
+  let x = sqrt(clamp(d / 12.0, 0.0, 1.0)) * 256.0 - 0.5;
+  return wp2Opt(x, f32(biome) * 32.0 + 16.0 + 15.0 * clamp(sunY, 0.0, 1.0)).rgb;
 }
 // The lie of the land as the sun sees it, steeper the further off: haze and distance flatten slopes that up close read
 // plainly (the rolls of the prairie, a mountain's flanks), so far off the land's broad lie (the mesh's own normal, not
@@ -1645,15 +1695,20 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     // ---- Colab AAA JONSWAP FFT Spectral Water Waves & Crest Foam (seamless 8 s loop, 0 texture slots!)
     let hasWaterP = arrayLength(&waterPack) >= 65536u;
+    // (v2: the pack's waves on their own 24 m tile, their slopes as they are: an RMS of 0.32 where v1's read 0.38)
+    let wpV2 = arrayLength(&waterPack) > WP2_TAIL;
     var wpData = vec4f(0.5, 0.5, 0.0, 0.42);
+    var wpFoam = 0.0;
     let wpFade = 1.0 - smoothstep(0.18, 0.95, px);
     if (hasWaterP && wpFade > 0.01) {
       ${LIQUIDS ? `// Accumulated wind travel for the long waves. Multiplying a local current by elapsed
       // game time kept stretching these waves and their light on the bottom as play went on.
-      let wpUV = (xz + F.world.xy - F.drift.zw * 0.016) / 14.0;` :
-      'let wpUV = (xz + F.world.xy - drift * t * 0.14) / 14.0;'}
-      wpData = waterPackAt(wpUV, t);
-      let fftSlope = (wpData.xy * 2.0 - 1.0) * (0.42 * rf + 0.18 * smoothstep(0.4, 4.0, speed)) * wpFade * smoothstep(0.02, 0.18, depth);
+      let wpOff = F.world.xy - F.drift.zw * 0.016;` :
+      'let wpOff = F.world.xy - drift * t * 0.14;'}
+      var wpS = vec2f(0.0);
+      if (wpV2) { let w2 = wp2Wave((xz + wpOff) / 24.0, t); wpS = w2.xy; wpFoam = w2.w; }
+      else { wpData = waterPackAt((xz + wpOff) / 14.0, t); wpS = wpData.xy * 2.0 - 1.0; wpFoam = wpData.z; }
+      let fftSlope = wpS * (0.42 * rf + 0.18 * smoothstep(0.4, 4.0, speed)) * wpFade * smoothstep(0.02, 0.18, depth);
       wn = normalize(wn + vec3f(fftSlope.x, 0.0, fftSlope.y));
     }
     // the slope the ripples have that is too fine to be drawn at this distance (read away by the noise's smaller
@@ -1665,7 +1720,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // of the colour of deeper water)
     // (and a far film is not given the deep colour: from 4 cm to 25 cm far off, 2 mm to 4 cm until build 950)
     let dLook = max(depth, smoothstep(0.15, 1.2, px) * 0.7 * smoothstep(mix(0.002, 0.04, farK), mix(0.04, 0.25, farK), depth));
-    let through = exp(-dLook * vec3f(1.6, 0.42, 0.30));
+    var through = exp(-dLook * vec3f(1.6, 0.42, 0.30));
+    ${WATER_OPTICS ? `// (v2, in one of the four biomes: this biome's own water, photon-traced: clearer desert springs and glacial lakes,
+    // the jungle's tea-dark rivers; ?optics=0 keeps the colours above)
+    if (wpV2) { let wb = bitcast<i32>(waterPack[WP2_TAIL + 3u]); if (wb >= 0) { through = wp2Through(wb, dLook, sunDir.y); } }` : ''}
     // (a pond's few metres are green-blue; a lake deeper than that is dark blue, seen from the air)
     let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
     // the shallows: the bed shows pale and warm through a hand's depth of clear water in the sun
@@ -1683,10 +1741,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       if (hasWaterP && wpFade > 0.01) {
         // 268M-Photon 3-cascade Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
         let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;
-        let cUV = (xz + F.world.xy + refShift - ${LIQUIDS ? 'F.drift.zw * 0.016' : 'drift * t * 0.14'}) / 11.0;
-        let pc = waterPackAt(cUV, t).w;
-        let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
-        bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;
+        let cXZ = xz + F.world.xy + refShift - ${LIQUIDS ? 'F.drift.zw * 0.016' : 'drift * t * 0.14'};
+        if (wpV2) {
+          // (v2: the very waves above traced onto the bed in colour, on the same tile; 1 on average, so the shallows
+          // are no brighter overall, as the plain caustics below are; v1 added about half the sun again)
+          let ci = min(wp2Caust(cXZ / 24.0, t), vec3f(3.5));
+          bed += c * sunC * direct * farS.y * (ci - 1.0) * cK * wpFade;
+        } else {
+          let pc = waterPackAt(cXZ / 11.0, t).w;
+          let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
+          bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;
+        }
       } else {
         let ct = sqrt(1.0 - (1.0 - sunDir.y * sunDir.y) * 0.5628);          // cos of the refracted sun (1/1.333^2)
         let gd = (1.0 - sunDir.y / (1.333 * ct)) / ct * depth;
@@ -1758,7 +1823,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
     let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;`}
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
-    let fftFoam = select(0.0, smoothstep(0.24, 0.74, wpData.z) * 0.42 * smoothstep(3.5, 14.0, F.wind.z) * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
+    // (v2's foam is the breaking crests' and the lace they leave: with this wind ramp it covers about 0.85% of the water
+    // at 7 m/s and 3.3% at 14 m/s, near the sea's own whitecaps (Monahan: 0.3% and 3%); v1's hardly ever showed)
+    let fftFoam = select(0.0, smoothstep(0.24, 0.74, wpFoam) * 0.42 * smoothstep(3.5, 14.0, F.wind.z) * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
     ${LIQUIDS ? `// The current overruns shallow waves first. The fine window gives the real crests
     // (negative curvature), the two banks of moving noise break them up into flecks downstream.
     let breaker = smoothstep(0.45, 6.0, speed * speed - 9.81 * depth);

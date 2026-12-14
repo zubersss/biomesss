@@ -4,7 +4,12 @@
 //   - pbrpack_v4.bin           (BMPB v3): 9 x 1024^2 photo-scanned ground materials (CC0: Poly Haven, ambientCG),
 //                                         built by tools/aaa/ground_build.py; WebP albedo, normal+AO, height+roughness.
 //                                         pbrpack_v3.bin (8 SDXL + Marigold AI pictures) stays for ?ground=3.
+//   - waterpack_v2.bin.gz      (BMWT v2, from build 1147): 32 frames of 256^2 waves on a 24 m tile (slopes, height,
+//                                         foam), 32 of 256^2 caustics in colour (and the swash's lace), and a 256^2
+//                                         optics table (each biome's water: what reaches the bed, what it scatters).
+//                                         Baked by tools/colab/bake_water_v2.ipynb. ?waterpack=1 loads v1 instead.
 //   - waterpack_v1.bin.gz      (BMWT v1): 128x128x32 Seamless JONSWAP FFT Spectral Water Waves + Photon-Mapped Caustics
+//                                         (fetched only when v2 is not there, or for ?waterpack=1)
 // All large terrain/water/wind packs bind as compact read-only storage buffers (0 extra sampled texture slots!),
 // keeping painted.js strictly inside the 16-texture mobile budget for locked 30 fps on Samsung Galaxy S23 Ultra.
 // Pass ?aaa=0 in the URL to disable all AAA packs for instant A/B comparison.
@@ -308,9 +313,37 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biome
   return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: hasPbr ? buf.byteLength : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 
-function parseWaterPack(buf) {
+// BMWT v2: a 64-byte header (magic, version 2, flags, wave_n, wave_frames, caust_n, caust_frames, optics_w, optics_h,
+// seed, two reserved, then f32 loop_sec, max_slope, max_height_m, a reserved u32), then delta-coded waves, delta-coded
+// caustics and the optics table as it is (tools/colab/bake_water_v2.ipynb, cell 2). On the GPU it is one storage buffer
+// (as v1 was: no texture slot), laid out as painted.js's WP2_* say: the waves' frames, the caustics' frames, the optics
+// table, then four words: max_slope, max_height_m, how alike two neighbouring frames' slopes are (the bake's FRAME_CORR:
+// the shader keeps the slopes as steep between frames as on them) and the biome the optics table is read for (-1: none,
+// the water keeps its own colours).
+const WP2_FRAME_CORR = 0.3636;     // (this bake's; the notebook logs it: "neighbouring frames' slopes correlate 0.364")
+const WP2_BIOMES = { prairie: 0, desert: 1, snow: 2, jungle: 3 };
+function parseWaterPackV2(buf, dv, biomeId) {
+  const flags = dv.getUint32(8, true), wn = dv.getUint32(12, true), wf = dv.getUint32(16, true);
+  const cn = dv.getUint32(20, true), cf = dv.getUint32(24, true), ow = dv.getUint32(28, true), oh = dv.getUint32(32, true);
+  const loop = dv.getFloat32(48, true), maxSlope = dv.getFloat32(52, true), maxHeight = dv.getFloat32(56, true);
+  // (the shader is written for these sizes and this loop: a pack of any other shape is not used)
+  if (flags !== 7 || wn !== 256 || wf !== 32 || cn !== 256 || cf !== 32 || ow !== 256 || oh !== 256 || Math.abs(loop - 8) > 1e-6) return null;
+  const nw = wf * wn * wn * 4, nc = cf * cn * cn * 4, no = ow * oh * 4;
+  if (buf.byteLength < 64 + nw + nc + no) return null;
+  const words = new Uint32Array((nw + nc + no) / 4 + 4);
+  const bytes = new Uint8Array(words.buffer);
+  bytes.set(buf.subarray(64, 64 + nw + nc + no));
+  undeltaRGBA(bytes.subarray(0, nw)); undeltaRGBA(bytes.subarray(nw, nw + nc));
+  const tail = new DataView(words.buffer, nw + nc + no, 16);
+  const biome = WP2_BIOMES[biomeId] ?? -1;
+  tail.setFloat32(0, maxSlope, true); tail.setFloat32(4, maxHeight, true); tail.setFloat32(8, WP2_FRAME_CORR, true); tail.setInt32(12, biome, true);
+  return { ver: 2, words, biome };
+}
+
+function parseWaterPack(buf, biomeId) {
   if (!buf || buf.byteLength < 64) return null;
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (dv.getUint32(0, true) === MAGIC_WT && dv.getUint32(4, true) === 2) return parseWaterPackV2(buf, dv, biomeId);
   if (dv.getUint32(0, true) !== MAGIC_WT || dv.getUint32(4, true) !== 1) return null;
   const flags = dv.getUint32(8, true);
   const w = dv.getUint32(12, true), h = dv.getUint32(16, true), frames = dv.getUint32(20, true);
@@ -319,7 +352,14 @@ function parseWaterPack(buf) {
   if (buf.byteLength < 64 + bytes) return null;
   const data = new Uint8Array(buf.subarray(64, 64 + bytes));
   if (flags & 1) undeltaRGBA(data);
-  return { w, h, frames, period, data };
+  return { ver: 1, w, h, frames, period, data, words: new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2) };
+}
+
+// The water pack: v2, or v1 only where v2 is not there (never both), or v1 alone for ?waterpack=1 (to compare)
+async function waterPackFetch() {
+  const v1 = './assets/aaa/waterpack_v1.bin.gz';
+  if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('waterpack') === '1') return fetchBin(v1, true);
+  return (await fetchBin('./assets/aaa/waterpack_v2.bin.gz', true)) || fetchBin(v1, true);
 }
 
 function makeBuf(device, label, data) {
@@ -827,7 +867,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
-    fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
+    waterPackFetch(),
     fetchBin('./assets/aaa/fluidfx_v1.bin', false),
   ]);
   const wp = parseWorldPack(wpBuf);
@@ -839,13 +879,13 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     parseFluidFxPack(device, fxBuf),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
-  const wt = parseWaterPack(wtBuf);
+  const wt = parseWaterPack(wtBuf, biomeId);
 
   // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)
   const giBuf = makeBuf(device, 'aaa far GI + bent normals', wp ? wp.giInterleaved : new Uint32Array([0xff000000, 0x80ff8080]));
   const windBuf = makeBuf(device, 'aaa 3d cfd wind', wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([0x00808080]));
   const pbrBuf = makeBuf(device, 'aaa ai pbr terrain atlas', pb.data ? pb.data : new Uint32Array([0xc0808080, 0xff808080]));
-  const waterBuf = makeBuf(device, 'aaa fft water + caustics', wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([0x80008080]));
+  const waterBuf = makeBuf(device, wt && wt.ver === 2 ? 'aaa water v2: waves, caustics, optics' : 'aaa fft water + caustics', wt ? wt.words : new Uint32Array([0x80008080]));
 
   const lN = wp ? wp.lutN : 1;
   const lutTex = device.createTexture({
@@ -878,7 +918,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
-    hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, hasFluidFx, activeCount,
+    hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, waterVer: wt ? wt.ver : 0, hasFluidFx, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
     pbrN: pb.dstN,
