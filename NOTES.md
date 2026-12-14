@@ -5454,3 +5454,30 @@ overlays with their own gust patterns riding the grass waves' slower drift (drif
   the water's cat's paws (the fine helper's), floraLeanNear's 2 to 7 m grass waves (canopy waves travel slower
   than the wind: drift.xy is right for them), the flowers' nod and the particles' rolls (flutter, not gusts).
 - `?gusts=0` restores all of it.
+
+## Wind that remembers: the review's fixes (2026-12-14, claude/phys-wind)
+The lead's review (a numpy port of WIND, plus runs of the twin) found that confinement at 0.25 x |want| drove the
+grid's smallest eddies to the 70 m/s cap in any wind over about 6 m/s. The twin's test missed it because it bounded
+total energy, which the mean wind dominates.
+- **Confinement**: eps 0.1 x the weather's speed (not the shaped target, which is up to 2.9 times it over gusty
+  crests and nought in a lee). It is capped in each step at 1 - exp(-dt / 2 s) of the cell's departure from its
+  local mean.
+- **Lee**: the land is looked at along the weather's wind, not the local air, which undid the eddy once it
+  turned. The backflow is outside the speed-up: wd bl gust (speedup (1 - lee) - 0.2 lee).
+- **Forest**: the crowns' drag now goes through the target, at the share the old drag settled to,
+  1 / (1 + 2.25 c), held by the land's 2.5 s hold. Against the new slow hold the old raw drag all but stopped the
+  air under trees.
+- **Whirls**: the draw-in is a relaxation of the inward speed toward a quarter of the whirl's speed, not a push
+  every step that built up.
+- **Storage and look-up**: velocity is stored with dither16. The look-up is done in full precision from the four
+  cells already read (one texture sample fewer). c2 <= 0.08 cw2 / dt2. New window strips hold the weather's wind
+  as it blows now.
+- **Twin** (now also windy 12 and 20 m/s with gust 0.3 and a stir, at PERIOD 1 and 2; forest; the hill over three
+  start seeds), old -> new:
+  - Fastest cell at 12 m/s: 16 -> 21 (limit 34.6); at 20 m/s: 27 -> 33 (limit 57.6). The departure energy holds
+    steady at both PERIODs.
+  - Forest air 4.61 -> 4.94 m/s.
+  - Hill reversed cells 0 -> 60 (60.2 / 59.9 / 60.1 by seed), slowest u 3.5 -> -2.6 m/s.
+  - Carry 0.78 -> 2.98; wake 16 -> 124 m; calm settles; storm peak energy 279 -> 305 (bounded); updraft inflow
+    4.18 against 4.5; plume 0 -> 142 m.
+  - The fixed shader compiles and runs on the rig, new and `?windmem=0`, with no NaN.
