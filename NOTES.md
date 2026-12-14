@@ -5662,3 +5662,12 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
 - (c) The left hand's claw at play distance (4.5 m, Gravity held) reads as a claw, fingers apart
   (`notes/hero-powers/left-claw-play-distance.jpg`); the left fist (Fire's off hand let go) is behind the body from
   the play camera. No change.
+
+### H7 (part 1): the hands shaped by what they hold
+- Each hold's hands (game/gestures.js), on the hand's springs (critically damped per finger value, 6 rad/s at most,
+  so a change of shape never pops): Wind flat and open; the fireball a cupped claw; Water cupped; Gravity's gather
+  closing from claw to fists pressing down as it charges; Ice stiff and spread; the storm orb on the lead's open
+  palm, turned up under it, the other hand relaxed below; Bloom palms up opening as they rise; Time the index alone
+  tracing the clock; Space hooked fingers spread, pulling. Silhouettes worst 0.832 (limit 0.85).
+- The drawn sizes of what is held (the fireball in the palm, a ball of water between the palms, the orb's light over
+  the palm) wait for the lead's answer to the proposal; then the 2-6 cm check and the 1.6 m contact sheet.

@@ -299,8 +299,8 @@ export class Cast {
         // stir: both hands in a level circle at chest height, palms out
         // stir: both arms out wide and level, the hands turning the air in circles, palms out
         const a = t * (2.6 + 3.4 * ch), rad = .05 + .06 * ch, open = ease(.04, .3, h);
-        L.at(.24 + .30 * open + rad * cos(a), 1.42 + rad * .6 * sin(a), .22 + rad * sin(a)).dir(1, .3, .4).face(0, .05, 1).hand(FLAT, SPREAD, .35);
-        O.at(.24 + .30 * open + rad * cos(a + PI), 1.42 - rad * .6 * sin(a), .22 - rad * sin(a + PI)).dir(1, .3, .4).face(0, .05, 1).hand(FLAT, SPREAD, .35);
+        L.at(.24 + .30 * open + rad * cos(a), 1.42 + rad * .6 * sin(a), .22 + rad * sin(a)).dir(1, .3, .4).face(0, .05, 1).hand(FLAT, SPREAD, .6);
+        O.at(.24 + .30 * open + rad * cos(a + PI), 1.42 - rad * .6 * sin(a), .22 - rad * sin(a + PI)).dir(1, .3, .4).face(0, .05, 1).hand(FLAT, SPREAD, .6);
         O.glow = .9;
         if (!held) {
           // the sweep: from the stir both arms fling out level to the sides, palms leading out (read from behind as a
@@ -323,7 +323,7 @@ export class Cast {
         if (ab === 'fireball') {
           // the ball held up on the lead hand (it sits on the palm: Powers._inHand), drawn back as it grows, the torso
           // turned away, the off hand guarding toward the aim
-          L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(.3, .1, 1).face(0, 1, -.1).hand(CUP, SPREAD, .35);
+          L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(.3, .1, 1).face(0, 1, -.1).hand(CUP, CLAW, .5);
           O.at(.14, 1.32, .34).dir(0, .9, .4).face(0, .1, 1).hand(FLAT);
           g.twist = -.38 * ch; g.hipF = -.05 * ch; g.hipS = .03 * ch;
           if (!held) {
@@ -358,7 +358,7 @@ export class Cast {
         // over toward them
         const u = .5 - .5 * cos(t * 2.3), lift = (.5 + .5 * ch) * u;
         L.at(.48 + .04 * u, .80 + .22 * lift, .22 + .06 * u); O.at(-.06 + .04 * u, .80 + .22 * lift, .36 + .06 * u);
-        for (const w of [L, O]) w.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP, RELAXED, .4);
+        for (const w of [L, O]) w.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP);
         g.side = .20; g.lean = .16; g.sink = .06;
         O.glow = .9;
         if (/Surge/.test(this.form)) {
@@ -413,7 +413,7 @@ export class Cast {
         // the gather: arms spread wide and low, clawed palms down, pressing the world toward the ground as it comes,
         // the body sinking under the weight of it
         const shake = .010 * ch * sin(t * 23);
-        for (const w of [L, O]) w.at(.54, .92 - .06 * ch + shake, .14).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, SPREAD, .3);
+        for (const w of [L, O]) w.at(.54, .92 - .06 * ch + shake, .14).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, FIST, .3 + .7 * ch);
         g.lean = .06 + .06 * ch; g.wide = .05; g.sink = .12 + .10 * ch; g.hinge = .30 * ch;
         if (!held) {
           // let go: what was gathered is pressed down; a deep wide crouch, both palms driving down and out
@@ -427,7 +427,7 @@ export class Cast {
       case ICE: {
         // crouched, one hand sweeping low across, fingers stiff together like a blade
         const a = sin(t * 2.4);
-        L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(BLADE);
+        L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(SPREAD, BLADE, .3);
         O.at(.30, 1.02, -.12).dir(0, -1, -.2).face(-1, 0, 0).hand(RELAXED);
         g.crouch = .30; g.lean = .10; g.wide = .09; g.hipF = .03;
         if (!held) {
@@ -443,7 +443,7 @@ export class Cast {
       case STORM: {
         if (ab === 'orb') {
           // cupped hands hold the orb, then push it out
-          for (const w of [L, O]) w.at(.13, 1.28, .32).dir(0, .3, 1).face(-.8, .55, 0).hand(CUP);
+          L.at(.20, 1.24, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.10, 1.14, .30).dir(0, .1, 1).face(-.6, .7, 0).hand(RELAXED);
           if (!held) { const p = k(0, .14); for (const w of [L, O]) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, ce, -se).face(0, se, ce).hand(CUP, FLAT, p); g.hipF = .06 * p; }
           O.glow = 1; g.wide = .05;
           break;
@@ -501,7 +501,7 @@ export class Cast {
         }
         // hands rising from low at the sides, palms turning up as they come, lifting what grows
         const p = ease(.1, .95, ch);
-        for (const w of [L, O]) w.at(.46 + .04 * p, .80 + .40 * p, .10).dir(.6, .2, .5).face(-.7 * sin(PI * p), lerp(-.3, 1, p), .3).hand(RELAXED, SPREAD, .5 * p);
+        for (const w of [L, O]) w.at(.46 + .04 * p, .80 + .40 * p, .10).dir(.6, .2, .5).face(-.7 * sin(PI * p), lerp(-.3, 1, p), .3).hand(RELAXED, SPREAD, .3 + .7 * p);
         g.lean = -.12 * p; g.lookUp = .3 * p;
         O.glow = 1; g.toe = .07 * p; g.lookUp = .12 * p;
         if (!held) {
@@ -525,7 +525,7 @@ export class Cast {
         // one arm out level to the side, its two fingers drawing a clock's circle at the end of it; the other flat at
         // the chest; the body already turning slowly the way the hand goes
         const a = t * speed, R = .07 + .02 * ch;
-        L.at(.56, 1.64 + cos(a) * R, .06 + sin(a) * R).dir(1, cos(a) * .4, sin(a) * .4).face(0, -.2, 1).hand(TWO);
+        L.at(.56, 1.64 + cos(a) * R, .06 + sin(a) * R).dir(1, cos(a) * .4, sin(a) * .4).face(0, -.2, 1).hand(POINT);
         O.at(.08, 1.30, .26).dir(-1, .2, 0).face(0, 0, -1).hand(FLAT);
         O.glow = .3; g.hipS = .015 * sin(a); g.twist = -.25 - .25 * sin(t * .8 * Math.sign(speed)); g.lean = .05;
         if (!held) {
@@ -539,7 +539,7 @@ export class Cast {
       case SPACE: {
         // both hands hook into the air and pull it apart, tearing an opening; let go, they push through
         const open = ease(0, .7, h * .6 + ch * .6);
-        for (const w of [L, O]) w.at(.05 + .24 * open, 1.88, .24 - .08 * open).dir(.1, 1, .3).face(lerp(-.2, 1, open), 0, lerp(1, .2, open)).hand(HOOK);
+        for (const w of [L, O]) w.at(.05 + .24 * open, 1.88, .24 - .08 * open).dir(.1, 1, .3).face(lerp(-.2, 1, open), 0, lerp(1, .2, open)).hand(HOOK, SPREAD, .4);
         g.lookUp = .2; g.lean = -.04;
         O.glow = 1; g.wide = .06;
         if (!held) {
