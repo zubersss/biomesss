@@ -5424,6 +5424,10 @@ wind.w (the heat rising, read by the clouds and the particles) was pulled to its
   only. `?heatadv=0` (or `?plume=0`) restores the old.
 - **Twin** (`wind-memory.test.mjs`, plume): a 24 m patch rising at 10 m/s in a 12 m/s wind stays over 3 m/s for
   0 -> 130 m past its edge.
+- **Rig** (`tools/tests/wind-plume.js`, lab, heat brush r 12 m, 12 m/s, 20 s; plume=0 -> new): the lit grass burns a
+  front some 110 to 140 m down wind in both. In the 60 m between the brush and it, the rising air averages 1.7 ->
+  10.1 m/s: the plume fills the gap where before it stood over its source. 12.6 m/s over the brush (11.8 before).
+  No NaN.
 - **Cost**: about 15 ALU a cell. No loads (the four corners are now read as whole texels, which costs the same).
 
 ## One wind for all (2026-12-14, physics round W6, claude/phys-wind)
