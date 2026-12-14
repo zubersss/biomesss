@@ -9,7 +9,7 @@
 // arms to them (traveller.js) and the fingers take the shapes asked for (hands.js).
 import { RECOIL as RECOIL_SPRING, kickOf, HELD } from './held.js';
 import { RELAXED, FIST, FLAT, CUP, CLAW, POINT, TWO, SPREAD, BLADE, HOOK } from './hands.js';
-const { sin, cos, exp, min, max, atan2, hypot, sqrt, PI } = Math;
+const { sin, cos, exp, min, max, atan2, sqrt, PI } = Math;   // (no Math.hypot: in this code it was not reduced, and made garbage on every call)
 const sat = x => max(0, min(1, x));
 const ease = (a, b, x) => { const t = sat((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -61,8 +61,8 @@ const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0];
 function orthoTo(a, b) {
   const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
   b[0] -= a[0] * d; b[1] -= a[1] * d; b[2] -= a[2] * d;
-  let l = hypot(b[0], b[1], b[2]);
-  if (l < 1e-6) { b[0] = -a[1]; b[1] = a[0]; b[2] = 0; l = hypot(b[0], b[1]); if (l < 1e-6) { b[0] = 0; b[1] = -a[2]; b[2] = a[1]; l = hypot(b[1], b[2]); } }
+  let l = sqrt(b[0]*b[0]+b[1]*b[1]+b[2]*b[2]);
+  if (l < 1e-6) { b[0] = -a[1]; b[1] = a[0]; b[2] = 0; l = sqrt(b[0]*b[0]+b[1]*b[1]); if (l < 1e-6) { b[0] = 0; b[1] = -a[2]; b[2] = a[1]; l = sqrt(b[1]*b[1]+b[2]*b[2]); } }
   b[0] /= l; b[1] /= l; b[2] /= l; return b;
 }
 // the rotation taking x to unit a and y to unit b (perpendicular), as a quaternion
@@ -74,7 +74,7 @@ function fromFrame(a, b, o) {
   else if (m00 > m11 && m00 > m22) { const k = 2 * sqrt(1 + m00 - m11 - m22); o[3] = (m21 - m12) / k; o[0] = .25 * k; o[1] = (m01 + m10) / k; o[2] = (m02 + m20) / k; }
   else if (m11 > m22) { const k = 2 * sqrt(1 + m11 - m00 - m22); o[3] = (m02 - m20) / k; o[0] = (m01 + m10) / k; o[1] = .25 * k; o[2] = (m12 + m21) / k; }
   else { const k = 2 * sqrt(1 + m22 - m00 - m11); o[3] = (m10 - m01) / k; o[0] = (m02 + m20) / k; o[1] = (m12 + m21) / k; o[2] = .25 * k; }
-  const l = hypot(o[0], o[1], o[2], o[3]); for (let i = 0; i < 4; i++) o[i] /= l; return o;
+  const l = sqrt(o[0]*o[0]+o[1]*o[1]+o[2]*o[2]+o[3]*o[3]); for (let i = 0; i < 4; i++) o[i] /= l; return o;
 }
 function slerpTo(q, t, k) {
   let d = q[0] * t[0] + q[1] * t[1] + q[2] * t[2] + q[3] * t[3], s = 1;
@@ -82,13 +82,13 @@ function slerpTo(q, t, k) {
   const a = Math.acos(Math.min(1, d)), sa = sin(a);
   const u = sa < 1e-5 ? 1 - k : sin((1 - k) * a) / sa, v = sa < 1e-5 ? k : sin(k * a) / sa;
   for (let i = 0; i < 4; i++) q[i] = u * q[i] + v * s * t[i];
-  const l = hypot(q[0], q[1], q[2], q[3]); for (let i = 0; i < 4; i++) q[i] /= l;
+  const l = sqrt(q[0]*q[0]+q[1]*q[1]+q[2]*q[2]+q[3]*q[3]); for (let i = 0; i < 4; i++) q[i] /= l;
 }
 function turnVec(q, v, o) {
   const x = v[0], y = v[1], z = v[2], tx = 2 * (q[1] * z - q[2] * y), ty = 2 * (q[2] * x - q[0] * z), tz = 2 * (q[0] * y - q[1] * x);
   o[0] = x + q[3] * tx + q[1] * tz - q[2] * ty; o[1] = y + q[3] * ty + q[2] * tx - q[0] * tz; o[2] = z + q[3] * tz + q[0] * ty - q[1] * tx; return o;
 }
-function normalize(a) { const n = hypot(a[0], a[1], a[2]), l = n > 1e-12 ? n : 1; a[0] /= l; a[1] /= l; a[2] /= l; return a; }
+function normalize(a) { const n = sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]), l = n > 1e-12 ? n : 1; a[0] /= l; a[1] /= l; a[2] /= l; return a; }
 
 export class Cast {
   constructor() {
@@ -96,7 +96,8 @@ export class Cast {
     // per arm in model space (0 left, 1 right): the eased wrist place, its velocity, finger and palm directions
     this.arm = [0, 1].map(() => ({ p: new Float64Array([0, 1, 0]), v: new Float64Array(3), goal: new Float64Array(3),
       along: new Float64Array([0, -1, 0]), palm: new Float64Array([1, 0, 0]), w: 0, glow: 0, fresh: true,
-      q: new Float64Array([0, 0, 0, 1]), asked: new Float64Array(3) }));
+      q: new Float64Array([0, 0, 0, 1]), asked: new Float64Array(3), braced: false, shape: 0, shape2: 0, mix: .5, flutter: .5 }));
+    for (const a of this.arm) { a.mix = 0; a.flutter = 0; a.w = .5; a.w = 0; a.glow = .5; a.glow = 0; }   // (every field from the start, the numbers as doubles: one shape for both arms)
     for (const a of this.arm) fromFrame(a.along, a.palm, a.q);
     this._qt = new Float64Array(4);
     this.body = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0, sink: 0, toe: 0, hinge: 0 };
@@ -196,7 +197,7 @@ export class Cast {
     lead.reset(); off.reset();
     // aim: its bearing from the body, and its elevation seen from the chest
     const T = this.boltOn && this.strike < .55 && this.kind === STORM ? this.bolt : this.aim;
-    const az = atan2(T[0], -T[2]), flat = hypot(T[0], T[2]);
+    const az = atan2(T[0], -T[2]), flat = sqrt(T[0]*T[0]+T[2]*T[2]);
     // (an aim right behind keeps the side it came from: no flip from one shoulder to the other as it crosses)
     // (what was slid and sent travels along the slide: the send and its follow-through face that way)
     const D = latched ? this._dirW : world.castDir, slid = D && D[2] > 0 && (this.sent >= 0 || this.ability === 'fireball' || /Chain/.test(this.form));
@@ -262,7 +263,7 @@ export class Cast {
         // arm across rather than snapping it)
         const x0 = arm.p[0], y0 = arm.p[1], z0 = arm.p[2];
         spring(arm.p, arm.v, arm.goal, this.after >= 0 && wish.w > 0 ? 40 : wish.w > 0 || brace > 0 ? 22 : 12, dt);   // (40 in a release: at 22 a release keyed over 0.1 s reached two thirds of its height, review 5)
-        const d = hypot(arm.p[0] - x0, arm.p[1] - y0, arm.p[2] - z0), most = (this.after >= 0 ? HAND_FLICK_MOST : HAND_MOST) * dt;
+        const d = sqrt((arm.p[0] - x0)**2+(arm.p[1] - y0)**2+(arm.p[2] - z0)**2), most = (this.after >= 0 ? HAND_FLICK_MOST : HAND_MOST) * dt;
         if (d > most) { const k = most / d; arm.p[0] = x0 + (arm.p[0] - x0) * k; arm.p[1] = y0 + (arm.p[1] - y0) * k; arm.p[2] = z0 + (arm.p[2] - z0) * k; for (let i = 0; i < 3; i++) arm.v[i] *= k; }
       }
       normalize(toModel(wish.along, m, c, s, along)); normalize(toModel(wish.palm, m, c, s, palm));
@@ -271,7 +272,7 @@ export class Cast {
       // fingers; then the whole hand turns toward the wish as one rotation, never through a flip)
       arm.asked[0] = palm[0]; arm.asked[1] = palm[1]; arm.asked[2] = palm[2];
       const cx = along[1] * palm[2] - along[2] * palm[1], cy = along[2] * palm[0] - along[0] * palm[2], cz = along[0] * palm[1] - along[1] * palm[0];
-      if (hypot(cx, cy, cz) < .3) { palm[0] = arm.palm[0]; palm[1] = arm.palm[1]; palm[2] = arm.palm[2]; }
+      if (sqrt(cx*cx+cy*cy+cz*cz) < .3) { palm[0] = arm.palm[0]; palm[1] = arm.palm[1]; palm[2] = arm.palm[2]; }
       orthoTo(along, palm);
       fromFrame(along, palm, this._qt);
       // (and the hand turns no faster than HAND_TURN rad/s, however far the next wish)

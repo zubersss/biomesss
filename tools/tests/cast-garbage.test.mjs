@@ -17,7 +17,7 @@ const { gunzipSync } = await import('node:zlib');
 const { TravellerMotion, TRAVELLER_FLOATS } = await import('../../src/game/traveller.js');
 const { figTip } = await import('../../src/gpu/figure.js');
 
-const CAP = { idle: 2400, casting: 3800, sword: 1400 };   // (bytes a frame, now: 2120-2170, 3420-3440, 1120-1240)
+const CAP = { idle: 300, casting: 1800, sword: 350 };   // (bytes a frame, now: 251, 1644, 298)
 const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v4.bin.gz', import.meta.url)));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
 const young = () => v8.getHeapSpaceStatistics().find(x => x.space_name === 'new_space').space_used_size;

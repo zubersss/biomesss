@@ -7,7 +7,7 @@ import { HELD } from './held.js';
 import { Cast } from './gestures.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
-const { sin, cos, min, max, sqrt, hypot, abs, PI } = Math;
+const { sin, cos, min, max, sqrt, abs, PI } = Math;   // (no Math.hypot: in this code it was not reduced, and made garbage on every call)
 // How far along the blade from the fist's centre the sword's own origin sits, m.
 const GRIP_ALONG = 0;
 const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
@@ -136,8 +136,8 @@ function ortho(a,b) { const d=dot3(a,b); b[0]-=a[0]*d;b[1]-=a[1]*d;b[2]-=a[2]*d;
 // The shortest turn taking unit a onto unit b.
 function arc(a,b,o) {
   const d=dot3(a,b); cross3(a,b,o); o[3]=1+d;
-  if(o[3]<1e-6){ o[0]=-a[1];o[1]=a[0];o[2]=0;o[3]=0; if(hypot(o[0],o[1])<1e-6){o[0]=0;o[1]=-a[2];o[2]=a[1];} }
-  const l=hypot(o[0],o[1],o[2],o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
+  if(o[3]<1e-6){ o[0]=-a[1];o[1]=a[0];o[2]=0;o[3]=0; if(sqrt(o[0]*o[0]+o[1]*o[1])<1e-6){o[0]=0;o[1]=-a[2];o[2]=a[1];} }
+  const l=sqrt(o[0]*o[0]+o[1]*o[1]+o[2]*o[2]+o[3]*o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
 }
 
 // Flight is authored from the rest skeleton. The motion follows speed, climb rate and turn,
@@ -334,7 +334,7 @@ export class TravellerMotion {
     let moved=0;
     for(let k=0;k<2;k++){
       const ox=st.fx[k]*stand*this.slopeK, oz=st.fz[k]*stand*this.slopeK;
-      const speed=dt>1e-4?hypot(ox-F.ox[k],oz-F.oz[k])/dt:0;
+      const speed=dt>1e-4?sqrt((ox-F.ox[k])**2+(oz-F.oz[k])**2)/dt:0;
       F.ox[k]=ox;F.oz[k]=oz;F.lift[k]+=(min(.06,speed*.12)-F.lift[k])*(1-Math.exp(-dt*14));
       moved+=abs(ox)+abs(oz);
     }
@@ -355,7 +355,7 @@ export class TravellerMotion {
       for(let k=0;k<2;k++){const a=k?7:3;
         for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
         for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];
-        F.reach[k]=hypot(j[3*a]-j[3*a-6],j[3*a+1]-j[3*a-5],j[3*a+2]-j[3*a-4]);
+        F.reach[k]=sqrt((j[3*a]-j[3*a-6])**2+(j[3*a+1]-j[3*a-5])**2+(j[3*a+2]-j[3*a-4])**2);
         F.at[3*k+1]=max(F.at[3*k+1],this.ankleY[k]); F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
         // (knees forward over the toes more than out: knees far out stretch the robe between them into a hoop)
         F.knee[3*k]+=(k?1:-1)*min(.12,sink*.5); F.knee[3*k+2]-=sink*2;
@@ -388,8 +388,8 @@ export class TravellerMotion {
       // hips have moved (a nearly straight leg would otherwise drag its planted foot)
       let drop=.35*abs(F.ox[0]-F.ox[1])*.5+sink-toe;
       for(let k=0;k<2;k++){
-        const h=k?5:1, b=this.bind, L=.99*(hypot(b[3*h+3]-b[3*h],b[3*h+4]-b[3*h+1],b[3*h+5]-b[3*h+2])+hypot(b[3*h+6]-b[3*h+3],b[3*h+7]-b[3*h+4],b[3*h+8]-b[3*h+5]));
-        const across=hypot(j[3*h]+hx-F.at[3*k],j[3*h+2]+hz-F.at[3*k+2]), up=j[3*h+1]-drop-F.at[3*k+1];
+        const h=k?5:1, b=this.bind, L=.99*(sqrt((b[3*h+3]-b[3*h])**2+(b[3*h+4]-b[3*h+1])**2+(b[3*h+5]-b[3*h+2])**2)+sqrt((b[3*h+6]-b[3*h+3])**2+(b[3*h+7]-b[3*h+4])**2+(b[3*h+8]-b[3*h+5])**2));
+        const across=sqrt((j[3*h]+hx-F.at[3*k])**2+(j[3*h+2]+hz-F.at[3*k+2])**2), up=j[3*h+1]-drop-F.at[3*k+1];
         drop+=max(0,up-sqrt(max(0,L*L-across*across)));
       }
       p[0]-=drop;
@@ -459,7 +459,7 @@ export class TravellerMotion {
       if(!l.seen){l.px=j[at];l.py=j[at+1];l.pz=j[at+2];l.seen=true;}
       const inv=dt>1e-4?1/dt:0, cap=k===2?4:7;
       let vx=(j[at]-l.px)*inv, vy=(j[at+1]-l.py)*inv, vz=(j[at+2]-l.pz)*inv;
-      const sp=hypot(vx,vy,vz); if(sp>cap){vx*=cap/sp;vy*=cap/sp;vz*=cap/sp;}
+      const sp=sqrt(vx*vx+vy*vy+vz*vz); if(sp>cap){vx*=cap/sp;vy*=cap/sp;vz*=cap/sp;}
       l.px=j[at];l.py=j[at+1];l.pz=j[at+2];
       const tau=k===2?.035:.05, most=k===2?.07:.12, w=k===2?11:13, z=.42;
       // (substeps keep the spring stable at any frame time)
@@ -470,7 +470,7 @@ export class TravellerMotion {
       }
       // (the state itself held to the reach, and the lag shown only as far as a cast or a brace moves that arm and
       // not while running: the run's own arm swing kept the sleeves at their reach most of a sprint)
-      const len=hypot(l.x[0],l.x[1],l.x[2]); if(len>most) for(let a=0;a<3;a++){l.x[a]*=most/len;l.v[a]*=.5;}
+      const len=sqrt(l.x[0]*l.x[0]+l.x[1]*l.x[1]+l.x[2]*l.x[2]); if(len>most) for(let a=0;a<3;a++){l.x[a]*=most/len;l.v[a]*=.5;}
       const side=k, gate=(this.gestures?max(this.cast.arm[side].w,side===0?this.cast.brace:0):1)*(1-this.runNow);
       u[o]=l.x[0]*gate;u[o+1]=l.x[1]*gate;u[o+2]=l.x[2]*gate;u[o+3]=0;
     }
@@ -570,7 +570,7 @@ export class TravellerMotion {
     const p=this.pose, q=this.temp, j=this.joints, bind=this.bind;
     const x=palm[0]-j[63],y=palm[1]-j[64],z=palm[2]-j[65],r=PALETTE_OFFSET+20*16;
     const X=u[r]*x+u[r+1]*y+u[r+2]*z, Y=u[r+4]*x+u[r+5]*y+u[r+6]*z, Z=u[r+8]*x+u[r+9]*y+u[r+10]*z;
-    const dist=Math.hypot(X,Y,Z), bend=.12+1.52*(1-smooth(.25,.59,dist));
+    const dist=sqrt(X*X+Y*Y+Z*Z), bend=.12+1.52*(1-smooth(.25,.59,dist));
     (QA[0]=bend,QA[1]=0,QA[2]=0,quaternion(q,22));(QA[0]=0,QA[1]=0,QA[2]=0,quaternion(q,23));
     const vy=(bind[70]-bind[67])*1.34, vz=(bind[71]-bind[68])*1.34;
     const a=bind[66]-bind[63]+(bind[69]-bind[66])*1.34;
@@ -578,8 +578,8 @@ export class TravellerMotion {
     const c=bind[68]-bind[65]+vy*sin(bend)+vz*cos(bend);
     const i=1+21*4;
     q[i]=b*Z-c*Y;q[i+1]=c*X-a*Z;q[i+2]=a*Y-b*X;
-    q[i+3]=Math.hypot(a,b,c)*dist+a*X+b*Y+c*Z;
-    const len=Math.hypot(q[i],q[i+1],q[i+2],q[i+3]);
+    q[i+3]=sqrt(a*a+b*b+c*c)*dist+a*X+b*Y+c*Z;
+    const len=sqrt(q[i]*q[i]+q[i+1]*q[i+1]+q[i+2]*q[i+2]+q[i+3]*q[i+3]);
     if(len<1e-6)(QA[0]=Math.PI,QA[1]=0,QA[2]=0,quaternion(q,21));
     else for(let k=0;k<4;k++)q[i+k]/=len;
     for(let k=21;k<=23;k++)overlay(p,q,k,amount);
@@ -655,7 +655,7 @@ export class TravellerMotion {
     const S=this.v8[4], m=side?1:-1; S[0]=j[3*arm];S[1]=j[3*arm+1];S[2]=j[3*arm+2];
     const ua=v[0], fa=v[1];
     for(let l=0;l<3;l++){ua[l]=b[3*arm+3+l]-b[3*arm+l];fa[l]=b[3*arm+6+l]-b[3*arm+3+l];}
-    const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
+    const la=sqrt(ua[0]*ua[0]+ua[1]*ua[1]+ua[2]*ua[2]), lb=sqrt(fa[0]*fa[0]+fa[1]*fa[1]+fa[2]*fa[2]); unit3(ua);unit3(fa);
     // the wrist goes from where the animation has it toward the wish by the arm's weight, and the solve is given to the
     // arm early (by 0.3 of the weight): blending the turns themselves at a partial weight, between an arm hanging and
     // an arm raised, swung the wrist out behind the back on its way up (review 1)
@@ -671,7 +671,7 @@ export class TravellerMotion {
     this.keepOut(W,.06);
     (A.target||(A.target=new Float64Array(3))).set(W);     // (where the wrist is solved to, after all that: the tests)
     const dT=v[2]; for(let l=0;l<3;l++)dT[l]=W[l]-S[l];
-    let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
+    let d=sqrt(dT[0]*dT[0]+dT[1]*dT[1]+dT[2]*dT[2]); unit3(dT);
     d=max(abs(la-lb)+.03,min((la+lb)*.992,d));
     // the elbow: down, out and a little back, or out when the hand is high
     const high=smooth(1.45,1.9,A.p[1]), pole=v[3];
@@ -723,7 +723,7 @@ export class TravellerMotion {
     const crossDot=(py*tz-pz*ty)*ax[0]+(pz*tx-px*tz)*ax[1]+(px*ty-py*tx)*ax[2];
     const was=this.roll[side];
     let roll=was;
-    if(hypot(px,py,pz)>.25 && hypot(tx,ty,tz)>.25){
+    if(sqrt(px*px+py*py+pz*pz)>.25 && sqrt(tx*tx+ty*ty+tz*tz)>.25){
       roll=Math.atan2(crossDot,px*tx+py*ty+pz*tz);
       // (review 11: the short way from last frame's, across +-180 too, at most ROLL_TURN rad/s and eased into that
       // (tanh), not a hard stop; kept within +-1.5 turns of half a turn so it never winds on past a full turn)
@@ -757,7 +757,7 @@ export class TravellerMotion {
     rotate(Gf,fa,W1); rotate(G,along,W2);
     const c=max(-1,min(1,dot3(W1,W2))), a=Math.acos(c);
     if(a<=WRIST_MOST) return;
-    cross3(W2,W1,Q); const l=hypot(Q[0],Q[1],Q[2]);
+    cross3(W2,W1,Q); const l=sqrt(Q[0]*Q[0]+Q[1]*Q[1]+Q[2]*Q[2]);
     if(l>1e-6){ const t=(a-WRIST_MOST)*.5, sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); }
   }
   // No joint of the arm turns faster than a quick arm can (ARM_SLEW, rad/s), from where last frame left it, seen in the
@@ -803,7 +803,7 @@ export class TravellerMotion {
     // slerp from b toward a by most/ang
     const t=most/ang, th=ang*.5, s0=sin((1-t)*th)/sin(th), s1=sin(t*th)/sin(th);
     for(let l=0;l<4;l++)a[i+l]=b[j+l]*sg*s0+a[i+l]*s1;
-    const n=hypot(a[i],a[i+1],a[i+2],a[i+3]); for(let l=0;l<4;l++)a[i+l]/=n;
+    const n=sqrt(a[i]*a[i]+a[i+1]*a[i+1]+a[i+2]*a[i+2]+a[i+3]*a[i+3]); for(let l=0;l<4;l++)a[i+l]/=n;
   }
   // A leg to an ankle place (the first pass's), the knee forward, the foot kept as it was turned.
   solveLeg(side,weight) {
@@ -811,14 +811,14 @@ export class TravellerMotion {
     const S=this.v8[4]; S[0]=j[3*hip];S[1]=j[3*hip+1];S[2]=j[3*hip+2];
     const ua=v[0], fa=v[1];
     for(let l=0;l<3;l++){ua[l]=b[3*hip+3+l]-b[3*hip+l];fa[l]=b[3*hip+6+l]-b[3*hip+3+l];}
-    const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
+    const la=sqrt(ua[0]*ua[0]+ua[1]*ua[1]+ua[2]*ua[2]), lb=sqrt(fa[0]*fa[0]+fa[1]*fa[1]+fa[2]*fa[2]); unit3(ua);unit3(fa);
     const dT=v[2]; for(let l=0;l<3;l++)dT[l]=F.at[3*side+l]-S[l];
-    let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
+    let d=sqrt(dT[0]*dT[0]+dT[1]*dT[1]+dT[2]*dT[2]); unit3(dT);
     // (no tighter than the first pass's own leg: an unmoved leg keeps its knee exactly)
     d=max(abs(la-lb)+.03,min(max((la+lb)*.995,F.reach[side]),d));
     // the knee the way the clip had it (the first pass), so an unmoved leg is the clip's own
     const pole=v[3]; pole[0]=F.knee[3*side];pole[1]=F.knee[3*side+1];pole[2]=F.knee[3*side+2];
-    if(hypot(pole[0],pole[1],pole[2])<.01){pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1;}
+    if(sqrt(pole[0]*pole[0]+pole[1]*pole[1]+pole[2]*pole[2])<.01){pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1;}
     unit3(pole); if(abs(dot3(pole,dT))>.98){pole[0]=0;pole[1]=0;pole[2]=-1;} ortho(dT,pole);
     const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
     const e=v[4], ft=v[5], hinge=v[6];
@@ -845,7 +845,7 @@ export class TravellerMotion {
       const t=sat((q[1]-hy)/max(.1,ny-hy)), cx=j[0]+(j[48]-j[0])*t, cz=j[2]+(j[50]-j[2])*t;
       const below=max(0,hy-q[1]);
       const rx=(q[1]>ny-.12?.17:.21)+below*.22+margin, rz=.15+below*.20+margin;
-      const dx=(q[0]-cx)/rx, dz=(q[2]-cz)/rz, r=hypot(dx,dz);
+      const dx=(q[0]-cx)/rx, dz=(q[2]-cz)/rz, r=sqrt(dx*dx+dz*dz);
       if(r<1){
         deepest=1-r;
         if(!test){
@@ -855,7 +855,7 @@ export class TravellerMotion {
         }
       }
     }
-    const hx=j[51],hy2=j[52]+.09,hz=j[53], dx=q[0]-hx, dy=q[1]-hy2, dz=q[2]-hz, r=hypot(dx,dy,dz), R=.14+margin;
+    const hx=j[51],hy2=j[52]+.09,hz=j[53], dx=q[0]-hx, dy=q[1]-hy2, dz=q[2]-hz, r=sqrt(dx*dx+dy*dy+dz*dz), R=.14+margin;
     if(r<R){
       deepest=max(deepest,1-r/R);
       if(!test&&r>1e-4){q[0]=hx+dx/r*R;q[1]=hy2+dy/r*R;q[2]=hz+dz/r*R;}
@@ -864,7 +864,7 @@ export class TravellerMotion {
     if(this.cast.brace>.01) for(let hk=0;hk<2;hk++){ const h=hk?5:1;
       const a=3*h, b=3*h+3, ex=j[b]-j[a], ey=j[b+1]-j[a+1], ez=j[b+2]-j[a+2], el=ex*ex+ey*ey+ez*ez;
       const t=sat(((q[0]-j[a])*ex+(q[1]-j[a+1])*ey+(q[2]-j[a+2])*ez)/max(1e-6,el));
-      const cx=j[a]+ex*t, cy=j[a+1]+ey*t, cz=j[a+2]+ez*t, dx=q[0]-cx, dy=q[1]-cy, dz=q[2]-cz, r=hypot(dx,dy,dz), R=.14+margin;
+      const cx=j[a]+ex*t, cy=j[a+1]+ey*t, cz=j[a+2]+ez*t, dx=q[0]-cx, dy=q[1]-cy, dz=q[2]-cz, r=sqrt(dx*dx+dy*dy+dz*dz), R=.14+margin;
       if(r<R){
         deepest=max(deepest,1-r/R);
         if(!test&&r>1e-4){q[0]=cx+dx/r*R;q[1]=cy+dy/r*R;q[2]=cz+dz/r*R;}
@@ -890,7 +890,7 @@ export class TravellerMotion {
     let ux=0,uy=0,uz=0; if(sn>1e-6){ux=r[0]/sn;uy=r[1]/sn;uz=r[2]/sn;}
     const s2=sin(part*.5), c2=cos(part*.5), qx=ux*s2, qy=uy*s2, qz=uz*s2, qw=c2;
     a[i]=qw*ax+qx*aw+qy*az-qz*ay; a[i+1]=qw*ay+qy*aw+qz*ax-qx*az; a[i+2]=qw*az+qz*aw+qx*ay-qy*ax; a[i+3]=qw*aw-qx*ax-qy*ay-qz*az;
-    const l=hypot(a[i],a[i+1],a[i+2],a[i+3]); a[i]/=l;a[i+1]/=l;a[i+2]/=l;a[i+3]/=l;
+    const l=sqrt(a[i]*a[i]+a[i+1]*a[i+1]+a[i+2]*a[i+2]+a[i+3]*a[i+3]); a[i]/=l;a[i+1]/=l;a[i+2]/=l;a[i+3]/=l;
   }
   // The sword hand turns at the wrist so the hilt runs through the closed fist the way the blade points.
   closeOnHilt(amount) {
