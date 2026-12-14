@@ -63,7 +63,8 @@ async function picture(name, view) {
 const near = { yaw: params.has('yaw') ? +params.get('yaw') : Math.PI * .78, pitch: .08, dist: +(params.get('dist') || 3.0), at: +(params.get('at') || 1.05) };
 const play = { yaw: 0, pitch: .22, dist: +(params.get('playDist') || 6.2), at: 1.72, fov: C.fov, play: true };
 let cpu = 0, steps = 0, rigBall = null;
-const HELD_WATER_R = .13;   // (game/held.js HELD.water.r)
+const HELD_WATER_R = .13, HELD_WATER_SHRINK = .15;   // (game/held.js HELD.water.r, .shrink)
+const rigHb = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0, grow: 0 };
 await picture('warm', near);     // (the first frame after the rig takes the camera is not yet its own)
 for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CASTS) {
   if (only && !only.includes(cast)) continue;
@@ -71,7 +72,7 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
   const aim = new Float64Array([x + AIMS[aimName][0], y, z + AIMS[aimName][1]]);
   let last = null, worst = 0, worstAt = '', lowHand = 9;
   Object.assign(P, { x, z, y, yaw: 0, vx: 0, vy: 0, vz: 0, stride: 0, speed: 0, windX: 0, windZ: 0, onGround: true, flying: false, airSpeed: 0, flyBlend: 0, altitude: 0, landed: 0 });
-  M.reset();
+  M.reset(); rigHb.on = false;
   const shots = ev.shots ?? (ev.tap ? [.05, .12, .2, .3, .45, .7] : [.1, .4, .9, ev.up + .05, ev.up + .15, ev.up + .3, ev.up + .7, ev.up + 1.3]);
   // (&playAt=release: the play-distance frame 0.15 s after letting go, as tools/tests/silhouettes.mjs measures)
   const peaks = ev.land !== undefined ? [ev.land + .15] : ev.tap ? [.2] : params.get('playAt') === 'release' ? [ev.up + .15]
@@ -95,7 +96,16 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
     // (the held things, as main.js and Powers draw them)
     W.castBall = held && !!ev.ball;
-    { const H = W.heroHands; W.handBall = W.castBall && H ? { x: (H[0] + H[3]) / 2, y: (H[1] + H[4]) / 2, z: (H[2] + H[5]) / 2, r: HELD_WATER_R * Math.min(1, Math.max(0, ((W.heroBothW ?? 1) - .05) / .5)), wob: .3, form: 1, vx: 0, vz: 0, ice: 0 } : null; }
+    // (as main.js: grown in over 0.3 s, no bigger than the palms' gap leaves room for, and let go, shrunk away over
+    // HELD.water.shrink s: review 8, 9)
+    { const H = W.heroHands, hb = rigHb;
+      if (W.castBall && H) { if (!hb.on) hb.grow = 0; hb.shrink = 0; hb.on = true; hb.grow += 1 / 30; }
+      else if (hb.on) { hb.shrink += 1 / 30; if (hb.shrink >= HELD_WATER_SHRINK || !H) hb.on = false; }
+      if (hb.on && H) { hb.x = (H[0] + H[3]) * .5; hb.y = (H[1] + H[4]) * .5; hb.z = (H[2] + H[5]) * .5;
+        hb.r = HELD_WATER_R * (1 - hb.shrink / HELD_WATER_SHRINK) * Math.min(1, Math.max(0, ((W.heroBothW ?? 1) - .05) / .5));
+        const k = Math.min(1, hb.grow / .3); hb.r *= k * k * (3 - 2 * k);
+        const gx = H[3] - H[0], gy = H[4] - H[1], gz = H[5] - H[2]; hb.r = Math.min(hb.r, Math.max(0, Math.sqrt(gx * gx + gy * gy + gz * gz) * .5 - .04)); }
+      W.handBall = hb.on && H ? hb : null; }
     if (ev.fireball && g.powers) {
       const Pw = g.powers, c = M.cast;
       if (held && c.kind >= 0 && W.heroHands) {

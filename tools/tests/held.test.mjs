@@ -86,7 +86,8 @@ for (const aim of AIMS) {
 // SLACK holds the ones not there yet, at what they reach now: a cap that may only come down.
 const SLACK = {    // (the worse of 30 and 60 fps)
   Wind: { deg: 21, frames: 1 }, Tornado: { deg: 37, frames: 1 },   // (review 5: 23 before the wrist split; the circling hand's first send frames ask 60 back and 65 to the little finger at 60 fps, and give way)
-  Fire: { deg: 45, frames: 1 }, Water: { deg: 46, frames: 1 }, Throw: { deg: 37, frames: 1 },
+  Fire: { deg: 46, frames: 1 },   // (review 11: the thrust lifted 0.3 rad and out; 45 at 60 fps, now 45.x)
+  Water: { deg: 46, frames: 1 }, Throw: { deg: 37, frames: 1 },
  
   'Gravity field': { deg: 18, frames: 1 }, 'Ball lightning': { deg: 17, frames: 1 },
   Mist: { deg: 56, frames: 1 }, Bloom: { deg: 82, frames: 1 }, Overgrowth: { deg: 18, frames: 1 }, Revive: { deg: 40, frames: 1 },

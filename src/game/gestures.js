@@ -19,7 +19,9 @@ const TINT = [[.41, .90, 1], [1, .24, .035], [.075, .50, 1], [.55, .21, 1], [.40
 // The hand put down in a hard landing, model space (+x right, -z forward).
 // Where the wrists go (aim frame, each hand its own side) for the palms to hold HELD.water between them, 2-6 cm off
 // its surface (tools/tests/held.test.mjs).
-export const BALL_HANDS = { x: .185, y: 1.24, z: .30 };
+// (review 10: the ball held to the lead side, `side` m, and higher, so it reads past the body from behind: both
+// hands carried that way, the off one across the chest)
+export const BALL_HANDS = { x: .185, y: 1.45, z: .30, side: .4 };
 const BRACE = { p: [-.30, .10, -.30], along: [-.25, -.15, -1], palm: [0, -1, 0] };
 // How hard each power's release kicks the hips back (m/s into the recoil spring), times (0.4 + charge): GAME FACTORS
 // for what sends no mass; a thrown fireball and a thrown ball of water kick by the momentum they carry instead
@@ -299,10 +301,6 @@ export class Cast {
   // (H8) A release that sends the power at the aim, by t: the wrist out on the line from the shoulder to the aim,
   // `reach` m (the forearm along that line), the palm pushed at it with the fingers up (pushOut), or the fingers and
   // the forearm pointed along it with the palm down (pointOut); `up` raises the line (a throw's arc).
-  pushOut(w, t, reach = .52, up = 0) {
-    const e = this.e + up, s = sin(e), c = cos(e);
-    return w.toward(.17, 1.45 + s * reach, c * reach, t).dirTo(0, c, -s, t).faceTo(0, s, c, t);
-  }
   pointOut(w, t, reach = .52, up = 0) {
     const e = this.e + up, s = sin(e), c = cos(e);
     return w.toward(.17, 1.45 + s * reach, c * reach, t).dirTo(0, s, c, t).faceTo(0, -c, s, t);
@@ -407,7 +405,10 @@ export class Cast {
     if (!held) {
       // the thrust: the lead arm drives out and up past the aim's side, fingers flung open; the other pulls back low
       const p = this._kf(0, .08);
-                this.pointOut(L, p, .55).hand(SPREAD);
+      // (review 11: lifted 0.3 rad over the aim and out to the lead side, 0.25 m past the shoulder's line, so the
+      // thrust shows past the body from behind)
+      { const e = this.e + .3, s = sin(e), c = cos(e);
+        L.toward(.42, 1.45 + s * .55, c * .55, p).dirTo(.35, s, c, p).faceTo(0, -c, s, p).hand(SPREAD); }
       O.toward(.34, 1.02, -.26, p).dir(0, -1, -.4).face(-1, 0, 0).hand(FIST);
       g.twist = .55 * p; g.lean = .14 * p; g.hipF = .09 * p; g.step = .18 * p; g.side = .12 * p;
     }
@@ -486,8 +487,19 @@ export class Cast {
       // the chest, palms facing each other at its surface (HELD.water, drawn between them: main.js), the ball's
       // own slow wobble in the hands
       const b = BALL_HANDS, sway = .015 * sin(t * 1.7);
-      for (const w of this.wish) w.at(b.x, b.y + sway, b.z).dir(.15, .25, 1).face(-1, .15, 0).hand(CUP);
+      L.at(b.x + b.side, b.y + sway, b.z); O.at(b.x - b.side, b.y + sway, b.z);
+      for (const w of this.wish) w.dir(.15, .25, 1).face(-1, .15, 0).hand(CUP);
       g.lean = .05; g.lookUp = .1; O.glow = .6;
+      return;
+    }
+    if (this.ball && !held) {
+      // (review 9) a held ball let go: its own let-go, not the gather's press: the cupped hands open upward and out,
+      // palms up, letting it go, the body upright (main.js shrinks the ball away over HELD.water.shrink s)
+      const b = BALL_HANDS, s = this._kf(0, .2);
+      L.at(b.x + b.side, b.y, b.z); O.at(b.x - b.side, b.y, b.z);
+      for (const w of this.wish) w.dir(.15, .25, 1).face(-1, .15, 0).hand(CUP)
+        .toward(w === L ? .60 : .20, 1.55, .36, s).dirTo(.45, .35, 1, s).faceTo(0, 1, -.1, s).hand(CUP, SPREAD, s);
+      g.lean = .05 * (1 - s); g.lookUp = .1 + .1 * s; O.glow = .6 * (1 - s);
       return;
     }
     // the gather: arms spread wide and low, clawed palms down, pressing the world toward the ground as it comes,
@@ -535,9 +547,10 @@ export class Cast {
     const L = this.wish[0], O = this.wish[1], g = this.goal, held = this.after < 0, ab = this.ability, se = sin(this.e), ce = cos(this.e);
     if (ab === 'orb') {
       // cupped hands hold the orb, then push it out
-      L.at(.20, 1.24, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.10, 1.14, .30).dir(-.4, .1, 1).face(-.6, .7, 0).hand(RELAXED);
+      // (review 10: held out to the lead side and up, x 0.42, y 1.45, so its light shows past the body from behind)
+      L.at(.42, 1.45, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.02, 1.32, .32).dir(-.4, .1, 1).face(-.6, .7, 0).hand(RELAXED);
       if (!held) { const p = this._kf(0, .14); const du = .82 * ce + .57 * se, df = -.82 * se + .57 * ce, fu = .82 * se - .57 * ce, ff = .82 * ce + .57 * se;   // (the push's fingers 35 degrees on toward the aim, as the throw's: review 5)
-        for (const w of this.wish) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, du, df).face(0, fu, ff).hand(CUP, FLAT, p); this.pointOut(L, p, .52); g.hipF = .06 * p; }
+        for (const w of this.wish) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, du, df).face(0, fu, ff).hand(CUP, FLAT, p); { const s = sin(this.e), c = cos(this.e); L.toward(.30, 1.45 + s * .52, c * .52, p).dirTo(.45, s, c, p).faceTo(0, -c, s, p); } g.hipF = .06 * p; }   // (L out from the lead side it was held on: review 10)
       O.glow = 1; g.wide = .05;
       return;
     }
@@ -632,7 +645,11 @@ export class Cast {
     if (!held) {
       // let go (review 5): 'stop', both palms out flat to the aim, the arms straight, the body squared to it
       const p = this._kf(0, .3);
-      this.pushOut(L, p, .56, .35).hand(FLAT); O.toward(.17, 1.58 + .2 * se, .50, p).dirTo(0, 1, .1, p).faceTo(0, 0, 1, p).hand(FLAT);
+      // (review 7: both palms pushed out level, below the chin, each on its own side, the off one at the chest and
+      // shoulder, not in front of the eyes; no lift on the lead's push)
+      const y = 1.38 + .25 * se, ce = cos(this.e);
+      L.toward(.18, y, .52 * ce, p).dirTo(0, ce, -se, p).faceTo(0, se, ce, p).hand(FLAT);
+      O.toward(.30, y - .03, .48 * ce, p).dirTo(0, ce, -se, p).faceTo(0, se, ce, p).hand(FLAT);
       g.twist = lerp(g.twist, 0, p); g.lean = -.06 * p; g.hipF = -.03 * p; O.glow = .3 + .6 * p;
     }
     return;

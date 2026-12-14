@@ -57,7 +57,7 @@ const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
 const castHandAt = new Float64Array(3);
-const handBall = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0 };
+const handBall = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0, grow: 0 };
 const heroAir = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1, palm: 0, palmX: 0, palmY: 0, palmZ: 0, palmWx: 0, palmWz: 0, palmW: 0 }, heroFire = { x: 0, y: 0, z: 0, r: 0 };
 // (?heroWind=x,z: the air at the hero alone set to that wind, m/s, for the rigs' pictures of the cloth: H9)
 const HERO_WIND = (params.get('heroWind') || '').split(',').map(Number);
@@ -704,9 +704,13 @@ function frame(t, interval) {
     if (bl) { heroFire.x = bl.x; heroFire.y = bl.y; heroFire.z = bl.z; heroFire.r = bl.r; world.heroFire = heroFire; } else world.heroFire = null; }
   world.castBall = powers.active === 3 && !!powers.wb.hand;
   { const H = world.heroHands, hb = handBall;
-    if (world.castBall && H) { hb.shrink = 0; hb.on = true; }
+    if (world.castBall && H) { if (!hb.on) hb.grow = 0; hb.shrink = 0; hb.on = true; hb.grow += dt; }
     else if (hb.on) { hb.shrink += dt; if (hb.shrink >= HELD.water.shrink || !H) hb.on = false; }
-    if (hb.on && H) { hb.x = (H[0] + H[3]) * .5; hb.y = (H[1] + H[4]) * .5; hb.z = (H[2] + H[5]) * .5; hb.r = HELD.water.r * (1 - hb.shrink / HELD.water.shrink) * Math.min(1, Math.max(0, ((world.heroBothW ?? 1) - .05) / .5)); }
+    if (hb.on && H) { hb.x = (H[0] + H[3]) * .5; hb.y = (H[1] + H[4]) * .5; hb.z = (H[2] + H[5]) * .5; hb.r = HELD.water.r * (1 - hb.shrink / HELD.water.shrink) * Math.min(1, Math.max(0, ((world.heroBothW ?? 1) - .05) / .5));
+      // (review 8: it grows in, over 0.3 s from when the hands take it, and is no bigger than the palms' gap leaves room
+      // for, 4 cm in from each: it popped in at its full size)
+      { const k = Math.min(1, hb.grow / .3); hb.r *= k * k * (3 - 2 * k); }
+      const gx = H[3] - H[0], gy = H[4] - H[1], gz = H[5] - H[2]; hb.r = Math.min(hb.r, Math.max(0, Math.sqrt(gx * gx + gy * gy + gz * gz) * .5 - .04)); }
     world.handBall = hb.on && H ? hb : null; }
   // (a bolt of the storm being held, near where it is aimed: not every bolt in the world)
   { const bolt = powers.active === 5 ? powers.thunder.find(t => Math.hypot(t.x - powers.aimAt[0], t.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0)) : null;
