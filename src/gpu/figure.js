@@ -158,7 +158,9 @@ const ROWS = [
   /* 0 held */      [REST, REST, REST, REST, REST, REST],
   /* 1 chop */      [REST, { a: 110, w: 40 }, { a: 150, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 45, w: -15, ln: 0.17 }, REST],
   /* 2 sweep */     [REST, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -40, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 30, r: 90, tw: 20 }, REST],
-  /* 3 thrust */    [REST, { a: -20, w: 60 }, { a: -35, w: 80, ln: -0.05 }, { a: 12, w: 45, ln: 0.10 }, { a: 45, w: -12, ln: 0.23 }, REST],   // (mid-extension at the blow: still driving)
+  // (review 7: a thrust drives along the blade's own line, the blade level from the chamber at the hip to full
+  // extension, the body lunging in (ln < 0 leans forward), the tip 0.8 m past its reach at rest)
+  /* 3 thrust */    [REST, { a: -25, w: 112, ln: 0.05 }, { a: 14, w: 74, ln: -0.06 }, { a: 52, w: 38, ln: -0.2 }, { a: 88, w: 2, ln: -0.34 }, REST],   // (mid-extension at the blow: still driving)
   /* 4 dash */      [REST, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -40, w: 30, tw: -15, ln: 0.3 }],
   /* 5 sheathe */   [{ a: 40, w: 60 }, { a: 40, c: 40, w: 70, tw: 5 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }],
   /* 6 guard */     Array(6).fill({ b: 80, w: 90, la: 10, lb: -40 }),
@@ -170,7 +172,7 @@ const ROWS = [
                      { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 90, c: -80, w: 0, r: 90, tw: -15, la: 10 }],
   /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 180, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: 20, w: 0, ln: 0.25 }, REST],
   /* 12 sweep II */ [REST, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -48, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 40, r: 90, tw: 30 }, REST],
-  /* 13 thrust II */[REST, { a: -30, w: 60 }, { a: -30, w: 65, ln: -0.04 }, { a: 13, w: 42, ln: 0.15 }, { a: 50, w: 10, ln: 0.32 }, REST],
+  /* 13 thrust II */[REST, { a: -30, w: 118, ln: 0.06 }, { a: 2, w: 86, ln: -0.04 }, { a: 50, w: 40, ln: -0.22 }, { a: 92, w: -2, ln: -0.42 }, REST],
   /* 14 guide II */ Array(6).fill({ a: 128, tw: -15, la: 40 }),
 ].map(r => r.map(G));
 export const SWING_KEYS = new Float32Array(ROWS.length * NP * NK);
