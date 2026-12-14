@@ -473,19 +473,25 @@ function rot(axis, out) {           // the turn by _ang[0] about x (0), y (1) or
 function apply(M, v) { const x = v[0], y = v[1], z = v[2]; v[0] = M[0] * x + M[3] * y + M[6] * z; v[1] = M[1] * x + M[4] * y + M[7] * z; v[2] = M[2] * x + M[5] * y + M[8] * z; }
 // A swing's key at phase q (the shader's keyAt): a cubic through the keys, the tangent at each inner key the slope
 // between its neighbours (still at the first and the last), so the blow's key is passed at speed.
-export function swingKey(row, prm, q) {
-  q = Math.min(1, Math.max(0, q));
-  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), base = (row * NP + prm) * NK, K = j => SWING_KEYS[base + j];
-  const t0 = KEY_PH[i], t1 = KEY_PH[i + 1], p0 = K(i), p1 = K(i + 1);
-  const m0 = (i === 0 ? 0 : (p1 - K(i - 1)) / (t1 - KEY_PH[i - 1])) * (i === 3 ? BLOW_STEEP : 1);
-  const m1 = (i === NK - 2 ? 0 : (K(i + 2) - p0) / (KEY_PH[i + 2] - t0)) * (i === 2 ? BLOW_STEEP : 1);
+// (q comes in and the key goes out through typed arrays: this runs ten times a frame, and a double passed or returned
+// across a call is boxed, as a closure is)
+const _kq = new Float64Array(2);
+function keyInto(row, prm, which, out, at) {
+  const q = Math.min(1, Math.max(0, _kq[which]));
+  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), k = (row * NP + prm) * NK + i;
+  const t0 = KEY_PH[i], t1 = KEY_PH[i + 1], p0 = SWING_KEYS[k], p1 = SWING_KEYS[k + 1];
+  const m0 = (i === 0 ? 0 : (p1 - SWING_KEYS[k - 1]) / (t1 - KEY_PH[i - 1])) * (i === 3 ? BLOW_STEEP : 1);
+  const m1 = (i === NK - 2 ? 0 : (SWING_KEYS[k + 2] - p0) / (KEY_PH[i + 2] - t0)) * (i === 2 ? BLOW_STEEP : 1);
   const h = t1 - t0, x = Math.min(1, Math.max(0, (q - t0) / h)), x2 = x * x, x3 = x2 * x;
-  return (2 * x3 - 3 * x2 + 1) * p0 + (x3 - 2 * x2 + x) * h * m0 + (3 * x2 - 2 * x3) * p1 + (x3 - x2) * h * m1;
+  out[at] = (2 * x3 - 3 * x2 + 1) * p0 + (x3 - 2 * x2 + x) * h * m0 + (3 * x2 - 2 * x3) * p1 + (x3 - x2) * h * m1;
 }
+const _key1 = new Float64Array(1);
+export function swingKey(row, prm, q) { _kq[0] = q; keyInto(row, prm, 0, _key1, 0); return _key1[0]; }
 const LEADS = row => row === 1 || row === 2 || row === 11 || row === 12;     // (the cuts whose wrist trails the arm)
-function keys(row, q) {            // the row's ten keys at phase q into _p (the wrist's a little behind in the cuts)
+function keys(row) {               // the row's ten keys at phase _kq[0] into _p (the wrist's a little behind in the cuts)
   const lag = LEADS(row) ? WRIST_LAG : 0;
-  for (let prm = 0; prm < NP; prm++) _p[prm] = swingKey(row, prm, prm === 3 || prm === 4 ? q - lag : q);
+  _kq[1] = _kq[0] - lag;
+  for (let prm = 0; prm < NP; prm++) keyInto(row, prm, prm === 3 || prm === 4 ? 1 : 0, _p, prm);
 }
 // The robe's hang and the figure's landings and banks, for the shader's Fig.cloth and Fig.more (fu[12..19]): the hem
 // swings like a pendulum (about 3 rad/s, lightly damped) toward where the air carries it, back from the way the
@@ -545,7 +551,7 @@ export function figTip(fu, clock, out, frac = 1) {
   if (two && (kind === 1 || kind === 2 || kind === 3)) row = 10 + kind;
   if (two && kind === 7) row = 14;
   const q = Math.min(1, Math.max(0, fu[9]));
-  keys(row, q);
+  _kq[0] = q; keys(row);
   const walkR = row === 0 ? 0.5 : row === 8 ? 1 : 0;
   const aR = _p[0] + rArm * walkR, bR = _p[1], cR = _p[2], wr = _p[3], rl = _p[4], tw = _p[5], lean = lean0 + _p[9];
   const spin = kind === 6 ? q * 6.2831853 : 0;
