@@ -78,6 +78,9 @@ function undeltaRGBA(a) {
 }
 
 // (keep = false: the bytes are not kept for the next place; the water pack keeps its own read copy instead)
+// (_arrived: the files the server sent in full, even where they then would not inflate: the water pack is not fetched
+// again on the next place for a file that is there but cut off)
+const _arrived = new Set();
 async function fetchBin(url, gunzip = true, keep = true) {
   if (typeof fetch !== 'function') return null;
   if (_cache.has(url)) return _cache.get(url);
@@ -85,6 +88,7 @@ async function fetchBin(url, gunzip = true, keep = true) {
     const res = await fetch(url);
     if (!res.ok) return null;
     let buf = new Uint8Array(await res.arrayBuffer());
+    _arrived.add(url);
     if (gunzip && buf.byteLength >= 2 && buf[0] === 0x1f && buf[1] === 0x8b) {
       if (typeof DecompressionStream !== 'function') return null;
       const ds = new DecompressionStream('gzip');
@@ -323,7 +327,7 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biome
 // How alike two neighbouring frames are, the slopes' and the caustics' light (the shader keeps the contrast as strong
 // between frames as on them): measured here on the pack's own frames, so it follows any rebake (this bake: slopes
 // 0.364, as its notebook logs; caustics 0.132, their nets of light move on far more between frames). Every 16th texel
-// of every frame with the next (the loop's last with its first): the correlation's mean over the 32 pairs (about 25 ms,
+// of every frame with the next (the loop's last with its first): the correlation's mean over the 32 pairs (about 50 ms,
 // once a page).
 function frameCorr(bytes, frameBytes, channels, decode) {
   let sum = 0;
@@ -384,27 +388,34 @@ async function waterPackRead(url) {
     const buf = await fetchBin(url, true, false);
     const p = parseWaterPack(buf);
     if (!p && buf) console.warn('water pack not used:', url);
-    if (p || buf) _waterRead.set(url, p);
+    if (p || buf || _arrived.has(url)) _waterRead.set(url, p);
   }
   return _waterRead.get(url);
 }
-// The colour of deep water in a biome, from the optics table's light scattered back up out of the water (rows
-// biome * 32 + 0..15, the sun's height down them; sqrt(d / 12) along): its hue a pond's depth down (3 m) and a lake's
-// (12 m), averaged over the sun's upper half and a few columns (the bytes are small numbers, 4 to 75 of 255), as unit
-// luminance (Rec. 709) for the shader to give the brightness it always had
+// The colour of deep water in a biome, from the optics table: its light scattered back up out of the water (rows
+// biome * 32 + 0..15, the sun's height down them; sqrt(d / 12) along) is that of a column d deep over a black bed, so
+// L_inf (1 - T(d)) channel by channel, T the light's way down and up again (rows biome * 32 + 16..31 are the sun's way
+// down, over their first column to leave its entry through the surface out; down and up taken as T^2). The shader
+// mixes L_bed T + L_deep (1 - T) itself, so the deep hue is L_inf = back-scatter / (1 - T^2), here at 12 m (T^2 there
+// 0.001 to 0.06), averaged over the sun's upper half and a few columns (the bytes are small numbers, 4 to 75 of 255),
+// as unit luminance (Rec. 709) for the shader to give the brightness it always had. (The first form took a pond's hue
+// at 3 m without the division, so its (1 - T) was counted twice.)
 function waterDeepHues(words, biome) {
   const opt = new Uint8Array(words.buffer, words.byteOffset + 4194304 * 4, 256 * 256 * 4);
-  const hue = d => {
-    const xc = Math.min(255, Math.round(Math.sqrt(d / 12) * 256 - 0.5)), sum = [0, 0, 0];
-    for (let r = 8; r < 16; r++) for (let x = Math.max(0, xc - 6); x <= Math.min(255, xc + 6); x++) {
-      const i = ((biome * 32 + r) * 256 + x) * 4;
-      for (let k = 0; k < 3; k++) sum[k] += opt[i + k];
+  const xc = 255, sum = [0, 0, 0];
+  for (let r = 8; r < 16; r++) {
+    const b0 = ((biome * 32 + 16 + r) * 256) * 4;
+    for (let x = xc - 6; x <= xc; x++) {
+      const i = ((biome * 32 + r) * 256 + x) * 4, j = ((biome * 32 + 16 + r) * 256 + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        const t = opt[b0 + k] > 0 ? Math.min(opt[j + k] / opt[b0 + k], 1) : 0;
+        sum[k] += opt[i + k] / Math.max(1 - t * t, 0.05);
+      }
     }
-    const lum = 0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2];
-    return lum > 0 ? sum.map(v => v / lum) : null;
-  };
-  const pond = hue(3), lake = hue(12);
-  return pond && lake ? { pond, lake } : null;
+  }
+  const lum = 0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2];
+  const hue = lum > 0 ? sum.map(v => v / lum) : null;
+  return hue ? { pond: hue, lake: hue } : null;
 }
 async function loadWaterPack(biomeId) {
   const v1 = () => waterPackRead('./assets/aaa/waterpack_v1.bin.gz');
