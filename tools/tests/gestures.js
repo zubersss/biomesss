@@ -90,6 +90,8 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
     W.castLetGo = kind >= 0 && !held && t - 1 / 30 < ev.up ? kind : -1; W.castLetGoAbility = ability; W.castLetGoTap = !!ev.tap; W.castTap = -1;
     W.castAim = aim; W.castDir = new Float64Array([0, -1, W.castSent ? 1 : 0]);
     E.robe.step(1 / 30, P, u); g.scene.playerDt = 1 / 30;
+    // (H10: the body's lean in the air at the hero (?heroWind), stepped as main.js does)
+    if (W.bodyAir && W.heroAir) { const BA = W.bodyAir; BA.on = true; BA._rigAir ??= { wx: 0, wz: 0 }; BA._rigAir.wx = W.heroAir.wx; BA._rigAir.wz = W.heroAir.wz; BA.step(W.dt || 1 / 30, P, BA._rigAir, 0, 0); }
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
     // (the held things, as main.js and Powers draw them)
     W.castBall = held && !!ev.ball;

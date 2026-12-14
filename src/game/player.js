@@ -126,6 +126,9 @@ export class Player {
     this.swimming = around.water > 1.25 && this.y < around.solid + around.water - 1.0;
     let top = mag < 0.02 ? 0 : input.sprint ? SPRINT : mag < 0.55 ? WALK * (mag / 0.55) : WALK + (RUN - WALK) * ((mag - 0.55) / 0.38);
     top = Math.min(top, input.sprint ? SPRINT : RUN);
+    // (H10: the pace against the air, the effort's power balance with the gait's resistance and the wind's drag:
+    // game/bodyair.js; around.body is null with ?bodyair=0)
+    if (around.body) top = around.body.top(top, wx, wz, around.windX || 0, around.windZ || 0);
     if (around.water > 0.25) top *= clamp(1.05 - around.water * 0.55, 0.3, 1);          // wading is slow
     if (this.swimming) top = Math.min(top, 1.7);
     // deep snow is heavy going (at knee depth about half speed); soft sand gives underfoot going uphill
@@ -154,10 +157,25 @@ export class Player {
       const slide = Math.min(1, (steep - 1.05) * 2) * 30 * dt;
       this.vx -= ux * slide; this.vz -= uz * slide;
     }
+    if (around.body && !this.swimming) {
+      // (H10, game/bodyair.js) the air on the body: on the ground, the load beyond the feet's friction slides it
+      // downwind, and a recovery step carries it where the centre of mass is going; in the air the drag of the air
+      // past it, a = 0.5 rho CdA / m |U| U (the lift helper's AIR_K is the vertical's: one law)
+      const b = around.body;
+      if (this.onGround) {
+        this.vx += b.slide[0] * dt; this.vz += b.slide[1] * dt;
+        if (b.stepT > 0) { const sv = Math.hypot(b.stepV[0], b.stepV[1]), ux = b.stepV[0] / sv, uz = b.stepV[1] / sv, along = this.vx * ux + this.vz * uz;
+          if (along < sv) { this.vx += ux * (sv - along); this.vz += uz * (sv - along); } }
+      } else {
+        const rx = around.windX - this.vx, rz = around.windZ - this.vz, rs = Math.hypot(rx, rz);
+        this.vx += rx * b.k * rs * dt; this.vz += rz * b.k * rs * dt;
+      }
+    } else {
     // wind pushes: hardly at all in a breeze, hard in a storm, and much more when off the ground
     const rx = around.windX - this.vx, rz = around.windZ - this.vz, rs = Math.hypot(rx, rz);
     const drag = (this.onGround ? 0.012 + 0.03 * clamp((rs - 18) / 22, 0, 1) : 0.06) * rs;
     this.vx += rx * drag * dt; this.vz += rz * drag * dt;
+    }
     // a ring of force running past shoves the player away from where it began; a strong one lifts them off their
     // feet a little, so the shove is not lost at once to the grip of the ground
     const shx = around.shockX || 0, shz = around.shockZ || 0, sh = Math.hypot(shx, shz);
@@ -193,7 +211,8 @@ export class Player {
       else { this.onGround = false; this.airTime += dt; }
     }
     this.speed = Math.hypot(this.vx, this.vz);
-    if (this.speed > 0.3) { const want = Math.atan2(this.vx, -this.vz); this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10); }
+    // (H10: a stagger or a slide in the wind does not turn the player round: without the stick, the facing holds)
+    if (this.speed > 0.3 && !(around.body && mag < 0.02)) { const want = Math.atan2(this.vx, -this.vz); this.yaw += wrapAngle(want - this.yaw) * Math.min(1, dt * 10); }
     if (this.onGround) this.stride += this.speed * dt;
     this.altitude = Math.max(0, this.y - floor - Math.max(0, around.water)); this.airSpeed = Math.hypot(this.vx, this.vy, this.vz);
   }

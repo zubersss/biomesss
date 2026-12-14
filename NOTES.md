@@ -5820,3 +5820,25 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   (f) a 10 m/s side wind: lee panels 8 cm out, the windward one held at 1.3 cm; (g) casting Wind (18 m/s at the
   palm) lifts the casting sleeve 5.3 cm against -0.2 in a 2 m/s breeze alone, the other sleeve exactly as without. cast-garbage runs it in a 6 m/s wind:
   no more garbage.
+
+### H10: the body feels the air (game/bodyair.js)
+- One source of air, the cloth's (the PROBE lane at the player: around.windX/Z; ?heroWind=x,z for the rigs). The load
+  F = 0.5 rho CdA |U| U, U = wind - v, CdA 0.7 face-on to 0.3 side-on by the wind's bearing; 70 kg; the centre of
+  mass the hero's own hips (1.070 m), the centre of pressure 0.58 of its head top (1.773 m): 1.028 m.
+- The lean: an inverted pendulum about the ankles per axis, the ankle's torque a PD toward the lean that balances
+  the air's 1 s mean, at most m g x the foot's edge (toes 0.13, heel 0.10, side 0.15 m). Steady: tan th = F HP /
+  (m g HC): 3.4 / 13.2 / 20.2 deg face-on at 10 / 20 / 25 m/s, 1.4 / 5.8 / 8.9 side-on. Shown standing: the hips
+  carried over hip height x sin(lean), the body turned by it, the feet planted (the second pass, this.plant).
+- A stagger: Hof's extrapolated centre of mass past the foot's edge takes a recovery step to it (0.05-0.45 m over
+  0.25 s, the player carried along it, not turned round: player.js holds the facing without the stick); past what a
+  step catches, step after step downwind. No step while walking (the gait places the feet). A gust to 15 m/s in
+  0.3 s: two steps, the first 10.2 cm for an extrapolated 9.5; a 5 s ramp: none.
+- The feet: the load beyond mu m g slides the body (footMu stands in for the lift helper's: ice 0.07, wet 0.35, dry
+  0.9): on ice 15 m/s into the face slides at once; dry grass holds past 30 m/s (618 N).
+- In the air: a = 0.5 rho CdA / m |U| U (0.26 m/s^2 in 10 m/s; it was 6.0: ten times physical); flight's carry kept.
+- The pace: P0 = F0 v0 (F0 walk 100 N, run 150, sprint 200, GAME FACTORS) against F0 v + 0.5 rho CdA (v + Uh)|v + Uh| v:
+  walking 1.25 m/s in a 10 m/s headwind, 0.68 in 20, 2.28 with 10 behind; running 3.23 / 2.05 / 5.13.
+- player.js: one call after L128 (top), the wind's lines L157-160 replaced while on (the lift helper's L157-159
+  footMu/slick and fine's L143 mudKeep are on their branches: they merge around these). ?bodyair=0: as before.
+- bodyair.test: all the above, still air nothing at all, finite through 60 m/s / a 500 m jump / dt 0.1 at 30 and 60
+  fps, 0.12 bytes a frame, 0.7 us a frame.

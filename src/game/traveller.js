@@ -346,7 +346,11 @@ export class TravellerMotion {
       F.ox[k]=ox;F.oz[k]=oz;F.lift[k]+=(min(.06,speed*.12)-F.lift[k])*(1-Math.exp(-dt*14));
       moved+=abs(ox)+abs(oz);
     }
-    const hx=(st.x+st.rx)*stand, hz=(st.z+st.rz)*stand;
+    // (H10: the lean into the air, game/bodyair.js: the whole body about the ankles, the feet planted: the hips carried
+    // over by the hip's height x sin(lean) and the body turned by it; standing (walking keeps the clips' legs))
+    const BA=world&&world.bodyAir, still=pl.onGround&&fly<.01?1-smooth(.4,1.4,this.speed):0;
+    const wlF=BA?BA.lean[0]*still:0, wlR=BA?BA.lean[1]*still:0, wl=abs(wlF)+abs(wlR)>1e-9, hipH=this.bind[1];
+    const hx=(st.x+st.rx)*stand+hipH*sin(wlR), hz=(st.z+st.rz)*stand-hipH*sin(wlF);
     // (sink: the hips go down over planted feet, knees out; toe: up onto the toes, heels lifting)
     // (the sink as applied changes at 1.2 m/s at most, so leaving the ground mid-crouch does not drop it at once)
     const want=this.cast.body.sink*stand*this.slopeK, most=1.2*dt;
@@ -358,7 +362,7 @@ export class TravellerMotion {
     { const J=this.joints, A=this.ankleY; if(!A[2]){A[0]=J[10];A[1]=J[22];A[2]=1;}
       if(pl.onGround && brace<.001 && this.cast.body.crouch<.005 && this.landW<.005 && this.ground>.99 && fly<.01) for(let k=0;k<2;k++)A[k]+=(J[3*(k?7:3)+1]-A[k])*(1-Math.exp(-dt*4)); }
     // (only when something moves: a held storm or a light field stands as the clips have it, in one pass)
-    if(brace>.01 || (stand>.01 && moved>1e-3) || (stand>.01 && this.cast.body.crouch>.005)) {
+    if(brace>.01 || (stand>.01 && moved>1e-3) || (stand>.01 && this.cast.body.crouch>.005) || wl) {
       const j=this.joints, g=this.global;
       for(let k=0;k<2;k++){const a=k?7:3;
         for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
@@ -392,6 +396,8 @@ export class TravellerMotion {
       // a bow from the hips, the whole body over the feet as the first pass planted them (the legs solved to them)
       const hinge=this.cast.body.hinge*stand;
       if(hinge>.001){ (QA[0]=-hinge,QA[1]=0,QA[2]=0,quaternion(this.temp,0)); this.turn(p,this.temp,0); }
+      // (and the lean into the air: forward a turn about -x, to the right about -z)
+      if(wl){ (QA[0]=-wlF,QA[1]=0,QA[2]=-wlR,quaternion(this.temp,0)); this.turn(p,this.temp,0); }
       // hips drop a little as the feet set apart, and as far as either leg needs to reach its foot from where the
       // hips have moved (a nearly straight leg would otherwise drag its planted foot)
       let drop=.35*abs(F.ox[0]-F.ox[1])*.5+sink-toe;
@@ -413,7 +419,7 @@ export class TravellerMotion {
         (QA[0]=bow,QA[1]=0,QA[2]=0,quaternion(q,16)); this.turn(p,q,16);
         (QA[0]=bow,QA[1]=0,QA[2]=0,quaternion(q,17)); this.turn(p,q,17);
       }
-      this.plant=max(brace,stand);
+      this.plant=max(brace,stand,wl?still:0);
       this.skeleton(u,palm,fu);
       this.plant=0; this.root[0]=this.root[1]=0;
     }

@@ -9,6 +9,7 @@ import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player, BODY } from './game/player.js';
+import { BodyAir } from './game/bodyair.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
@@ -60,6 +61,8 @@ const handBall = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 
 const heroAir = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1, palm: 0, palmX: 0, palmY: 0, palmZ: 0, palmWx: 0, palmWz: 0, palmW: 0 }, heroFire = { x: 0, y: 0, z: 0, r: 0 };
 // (?heroWind=x,z: the air at the hero alone set to that wind, m/s, for the rigs' pictures of the cloth: H9)
 const HERO_WIND = (params.get('heroWind') || '').split(',').map(Number);
+// (H10: the body in the air, game/bodyair.js; ?bodyair=0 as before: the old drag, no lean, no stagger)
+const bodyAir = new BodyAir(); bodyAir.on = params.get('bodyair') !== '0'; const bodyWind = { wx: 0, wz: 0 };
 const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
   heightAt: (x, z) => map.solidAt(x, z), top: 1400 };
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
@@ -619,6 +622,15 @@ function frame(t, interval) {
   const wasFlying = player.flying;
   // (while the camera is still on the far side of a doorway the player has gone through, the stick works the way
   // the camera looks carried through the doorway)
+  // (H10: the air on the body, from the same lane as the cloth's; the hero's own heights, once the skeleton is there)
+  if (bodyAir.on) {
+    const mo = engine.traveller && engine.traveller.motion;
+    if (mo && !bodyAir.sized) { bodyAir.setBody(mo.bind[1], mo.bind[19 * 3 + 1]); bodyAir.sized = true; }
+    bodyWind.wx = around.windX || 0; bodyWind.wz = around.windZ || 0;
+    if (HERO_WIND.length === 2 && HERO_WIND.every(Number.isFinite)) { bodyWind.wx = HERO_WIND[0]; bodyWind.wz = HERO_WIND[1]; }
+    bodyAir.step(dt, player, bodyWind, around.ice || 0, engine.sim.probeReady ? Math.min(1, Math.max(0, engine.sim.probe[7] || 0)) : 0);
+    around.body = bodyAir; world.bodyAir = bodyAir;
+  } else { around.body = null; world.bodyAir = null; }
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
   // a plunge into water from a jump, a fall or a dive in flight: a splash where the player went in (game/splash.js)
   world.splashes.step(dt);
