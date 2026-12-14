@@ -15,54 +15,94 @@
 // spectrum's variance over the mode's step) of sigma and a fixed phase (a cosine's variance is a2 / 2). Worked out
 // here once: the wind stage (gpu/wgsl/sim.js WIND), gustAt below and the twin (tools/tests/gusts.test.mjs) all
 // read the same table.
+//
+// Review of W3 (round W6's merge): the gusts are now a field of velocity, not a scale on the wind. Along-wind gusts as
+// a scale are all divergence, which the wind stage's pressure took out again (the grid kept about a quarter of them).
+// So each mode is the curl of a stream function: its velocity lies along its crests, square to its wavevector, and
+// is divergence free; its crests lean 50 to 85 degrees off square to the wind, so its velocity runs mostly along the
+// wind and the gusts are longer along the wind than across it, as in the surface layer (Kaimal's u is the longest of
+// the three). Two modes a band of wavelength, each half the band's along-wind variance. And the modes are laid on the
+// place's own wind (map.meta.wind; in the shader U.cfd's turn takes the wind now back to it), not on the wind now:
+// laid on the wind now about the ever-growing drift, a veer of the weather swung the whole pattern round a point
+// kilometres off, faster the longer the game ran. The spectrum stops at 1 km: the weather's own turns (main.js
+// turnWeather, its quickest some 110 s) carry what is slower.
 export const GUSTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('gusts') !== '0';
-export const GUST = { L: 170, iPerGust: 0.6, kapLo: 0.05, cell: 12, n: 12 };
+// L: the length scale (m); lambdaMax: the longest wavelength (m); cell: the grid's (the shortest is two of them);
+// bands, perBand: the modes; iPerGust, iMax: intensity sigma_u / U = min(iPerGust x gustiness, iMax) (calibrated on
+// the grid itself: tools/tests/gusts.test.mjs)
+export const GUST = { L: 170, lambdaMax: 1000, iPerGust: 0.6, iMax: 0.25, cell: 12, bands: 6, perBand: 2 };
+// Each mode: [k along, k across (1/m, in the place's wind frame), a / |k|, phase]. Its velocity (per unit intensity x
+// speed) is (a / |k|) cos(k . xi + phase) (|k across|, -sign(k across) k along): along the crests, |that| = a.
 export function gustModes(G = GUST) {
-  const kapHi = G.L / (2 * G.cell), lo = Math.log(G.kapLo), hi = Math.log(kapHi), out = [];
+  const kapLo = G.L / G.lambdaMax, kapHi = G.L / (2 * G.cell), lo = Math.log(kapLo), hi = Math.log(kapHi), out = [];
   let r = 0x9e3779b9;
   const rnd = () => { r ^= r << 13; r >>>= 0; r ^= r >>> 17; r ^= r << 5; r >>>= 0; return r / 4294967296; };
-  for (let i = 0; i < G.n; i++) {
-    const a = lo + (hi - lo) * i / G.n, b = lo + (hi - lo) * (i + 1) / G.n, kap = Math.exp(0.5 * (a + b));
-    const F = x => -Math.pow(1 + 6 * Math.exp(x), -2 / 3);          // (the integral of the spectrum: the bin's variance exactly)
-    const amp = Math.sqrt(2 * (F(b) - F(a))), k = 2 * Math.PI * kap / G.L;
-    const lean = (rnd() * 2 - 1) * 40 * Math.PI / 180, phase = rnd() * 2 * Math.PI;
-    out.push([k * Math.cos(lean), k * Math.sin(lean), amp, phase]);
+  const F = x => -Math.pow(1 + 6 * Math.exp(x), -2 / 3);          // (the integral of the spectrum: a band's variance exactly)
+  for (let i = 0; i < G.bands; i++) {
+    const a0 = lo + (hi - lo) * i / G.bands, b0 = lo + (hi - lo) * (i + 1) / G.bands, v = F(b0) - F(a0);
+    for (let j = 0; j < G.perBand; j++) {
+      const kap = Math.exp(a0 + (b0 - a0) * (j + 0.5) / G.perBand), k = 2 * Math.PI * kap / G.L;
+      const lean = (50 + 35 * rnd()) * Math.PI / 180 * (rnd() < 0.5 ? -1 : 1), phase = rnd() * 2 * Math.PI;
+      // (its along-wind variance a2 sin2(lean) / 2 is the band's over perBand)
+      const amp = Math.sqrt(2 * v / G.perBand) / Math.abs(Math.sin(lean));
+      out.push([k * Math.cos(lean), k * Math.sin(lean), amp / k, phase]);
+    }
   }
   return out;
 }
 export const GUST_MODES = gustModes();
+export const gustI = gustiness => Math.min(GUST.iPerGust * Math.max(gustiness, 0), GUST.iMax);
 
-// The gust at a spot (x, z: its place in the world, m; in a world, the window's corner map.world.x0, z0 added to a
-// place in the window), as the wind stage works it out: the factor (at least 0.2) by which the weather's wind
-// (wx, wz, m/s) is scaled there, gustiness the weather's (world.gust), (dx, dz) how far the air has drifted
-// (world.drift[2], [3]). With ?gusts=0, 1.
-export function gustAt(x, z, wx, wz, gustiness, dx, dz) {
-  if (!GUSTS) return 1;
-  const bl = Math.max(Math.hypot(wx, wz), 0.01), bx = wx / bl, bz = wz / bl;
-  const ax = x - dx, az = z - dz, along = ax * bx + az * bz, across = -ax * bz + az * bx;
-  let gu = 0;
-  for (let i = 0; i < GUST_MODES.length; i++) { const m = GUST_MODES[i]; gu += m[2] * Math.cos(m[0] * along + m[1] * across + m[3]); }
-  return Math.max(1 + Math.min(GUST.iPerGust * gustiness, 0.35) * gu, 0.2);
-}
-// The weather's wind with its gusts at a spot, m/s along x and z, from the game's world (world.wind, world.gust,
-// world.drift), x and z in the world as for gustAt: for what feels the wind on the CPU and has no read of the wind
-// grid (out: written into). The hero's cloth and hair springs can call it with the time's own drift.
-export function windAt(world, x, z, out = [0, 0]) {
-  const w = world.wind || [0, 0], d = world.drift, f = gustAt(x, z, w[0], w[1], world.gust || 0, d ? d[2] : 0, d ? d[3] : 0);
-  out[0] = w[0] * f; out[1] = w[1] * f;
+// The gust's velocity at a spot (x, z: its place in the world, m; in a world, the window's corner map.world.x0, z0
+// added to a place in the window), m/s, as the wind stage adds it: the place's own wind (bx, bz, any length) sets the
+// frame, U the wind's speed now, gustiness the weather's (world.gust), (dx, dz) how far the air has drifted
+// (world.drift[2], [3]). out: written into. With ?gusts=0, nothing.
+export function gustVec(x, z, bx, bz, U, gustiness, dx, dz, out = [0, 0]) {
+  out[0] = 0; out[1] = 0;
+  if (!GUSTS) return out;
+  const bl = Math.hypot(bx, bz) || 1, ex = bx / bl, ez = bz / bl, ax = x - dx, az = z - dz;
+  const al = ax * ex + az * ez, cr = -ax * ez + az * ex, s = gustI(gustiness) * U;
+  let ga = 0, gc = 0;
+  for (let i = 0; i < GUST_MODES.length; i++) {
+    const m = GUST_MODES[i], c = m[2] * Math.cos(m[0] * al + m[1] * cr + m[3]);
+    ga += c * Math.abs(m[1]); gc -= c * Math.sign(m[1]) * m[0];
+  }
+  out[0] = s * (ga * ex - gc * ez); out[1] = s * (ga * ez + gc * ex);
   return out;
 }
-
-// A few of the modes, for a shader that has no read of the wind grid and draws many vertices (round W6): the `n`
-// with the most variance, as WGSL: fn gustFew(q : vec2f) -> f32, the factor at world position q (m), from the frame's
-// prevailing wind (F.wind: direction x, z, speed, gustiness) and its drift (F.drift.zw). The three strongest hold a
-// quarter of the variance (the gusts of some 0.5 to 1.2 km): the big gusts in step with the grid's, n cosines a call.
+// The gust as a factor on the wind's speed at a spot (its part along the wind now, wx, wz): for what only scales
+export function gustAt(x, z, wx, wz, gustiness, dx, dz, bx = wx, bz = wz) {
+  const U = Math.hypot(wx, wz), g = gustVec(x, z, bx, bz, U, gustiness, dx, dz, GV);
+  return Math.max(1 + (g[0] * wx + g[1] * wz) / Math.max(U * U, 1e-4), 0.2);
+}
+const GV = [0, 0];
+// The weather's wind with its gusts at a spot, m/s along x and z, from the game's world (world.wind, world.windBase
+// the place's own, world.gust, world.drift), x and z in the world as for gustVec: for what feels the wind on the CPU
+// and has no read of the wind grid (out: written into). The hero's cloth and hair springs can call it.
+export function windAt(world, x, z, out = [0, 0]) {
+  const w = world.wind || [0, 0], b = world.windBase || w, d = world.drift;
+  gustVec(x, z, b[0], b[1], Math.hypot(w[0], w[1]), world.gust || 0, d ? d[2] : 0, d ? d[3] : 0, out);
+  out[0] += w[0]; out[1] += w[1];
+  return out;
+}
+// The modes as WGSL: fn gustVel(xi : vec2f) -> vec2f, the gust per unit intensity x speed at xi (along, across the
+// place's wind, m, the drift already taken off), in that frame. n: the strongest n only (a vertex approximation)
+export function gustVelWGSL(n = GUST_MODES.length, name = 'gustVel') {
+  const ms = GUST_MODES.slice().sort((a, b) => b[2] * Math.hypot(a[0], a[1]) - a[2] * Math.hypot(b[0], b[1])).slice(0, n);
+  const f = x => x.toPrecision(7);
+  return `fn ${name}(xi : vec2f) -> vec2f {
+  var g = vec2f(0.0);
+${ms.map(m => `  g += ${f(m[2])} * cos(${f(m[0])} * xi.x + ${f(m[1])} * xi.y + ${f(m[3])}) * vec2f(${f(Math.abs(m[1]))}, ${f(-Math.sign(m[1]) * m[0])});`).join('\n')}
+  return g;
+}`;
+}
+// For a shader with no read of the grid that draws many vertices (round W6): fn gustFew(q : vec2f) -> f32, the factor
+// on the wind's speed at world position q from the 3 strongest modes, laid on the world's x axis (the frame has no
+// place's wind; laid on the wind now they would swing round with each veer): the big gusts, 3 cosines a call.
 export function gustFewWGSL(n = 3) {
-  const top = GUST_MODES.slice().sort((a, b) => b[2] - a[2]).slice(0, n);
-  const terms = top.map(m => `${m[2].toPrecision(6)} * cos(${m[0].toPrecision(7)} * al + ${m[1].toPrecision(7)} * cr + ${m[3].toPrecision(7)})`).join(' + ');
-  return GUSTS ? `fn gustFew(q : vec2f) -> f32 {
-  let d = normalize(F.wind.xy + vec2f(1e-4, 0.0)); let a = q - F.drift.zw;
-  let al = dot(a, d); let cr = dot(a, vec2f(-d.y, d.x));
-  return max(1.0 + min(${GUST.iPerGust} * F.wind.w, 0.35) * (${terms}), 0.2);
+  return GUSTS ? `${gustVelWGSL(n, 'gustFewVel')}
+fn gustFew(q : vec2f) -> f32 {
+  let g = gustFewVel(q - F.drift.zw) * min(${GUST.iPerGust} * F.wind.w, ${GUST.iMax});
+  return max(1.0 + dot(g, normalize(F.wind.xy + vec2f(1e-4, 0.0))), 0.2);
 }` : `fn gustFew(q : vec2f) -> f32 { return 1.0; }`;
 }

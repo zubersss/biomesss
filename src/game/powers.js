@@ -81,8 +81,8 @@ import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
-const BMV = [0, 0];
-const BV = [0, 0, 0], BU = [0, 0, 0];   // (a fireball's velocity and the air's, for the drag: rewritten)                // (a move through the bends: one array, rewritten)
+const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
+const BV = [0, 0, 0], BU = [0, 0, 0];   // (a fireball's velocity and the air's, for the drag: rewritten)
 // ?airmotion=0 restores the previous wind, airborne motion and mist together. (Not ?air=0: the cloud-push and
 // cloud-gather rig scripts already read &air.)
 export const AIR_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('airmotion') !== '0';
@@ -297,9 +297,10 @@ export const HOT = { white: 3000 };
 // land's shaping, what powers left moving) and, within a held stream's area, the stream's, joined as the wind stage
 // joins them. A sphere's `cd` of 0.47 and a bulk density `rho` of 60 kg/m3 (a loose burning mass, between straw and
 // charcoal) give k = 3 x 1.2 x 0.47 / (8 r 60) = 0.0035 / r per m: a ball of 1 m runs 280 m to lose all but 1/e of
-// its speed through the air, so a 12 m/s crosswind bends a 100 m throw some 5 m, a big ball less. It is aimed to
-// come down on the mark through still air with that drag (aimThrow), so it leaves the hand faster and slows)
-export const FIREBALL = { rho: 60, cd: 0.47, size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
+// its speed through the air, so a 12 m/s crosswind bends a 100 m throw some 6 m, a big ball less. It is aimed to
+// come down on the mark through still air with that drag (aimThrow), so it leaves the hand faster and slows; never
+// faster than `fastest` m/s, nor half again the throw without drag: a mark too far for that it falls short of)
+export const FIREBALL = { rho: 60, cd: 0.47, fastest: 90, size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
   burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5,
   drift: [0.6, 50], wet: 0.7, fizzle: 0.5 };
 // Fire out (Fire's third button): every flame and hot spot within `wide` times the area chosen goes out and
@@ -1711,8 +1712,12 @@ export class Powers {
     const T = FIREBALL.flight[0] + hyp(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
     bl.vx = (tx - bl.x) / T; bl.vz = (tz - bl.z) / T; bl.vy = (ty - bl.y) / T + 4.9 * T;
     if (DRAG) {
-      const d = hyp(tx - bl.x, tz - bl.z), [va, vu] = aimThrow(d, ty - bl.y, T, ballK(bl.r, FIREBALL.rho, FIREBALL.cd));
-      if (d > 1e-3) { bl.vx = (tx - bl.x) / d * va; bl.vz = (tz - bl.z) / d * va; }
+      // (the time by the way there in three dimensions, and within the ball's life; a throw no faster than half again
+      // the same throw without drag, nor than FIREBALL.most: review of W2, a mark in the sky 2 km off asked 1e7 m/s)
+      const d = hyp(tx - bl.x, tz - bl.z), dy = ty - bl.y, T3 = Math.min(FIREBALL.flight[0] + Math.hypot(d, dy) / FIREBALL.flight[1], FIREBALL.life * 0.9);
+      const most = Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
+      const [va, vu] = aimThrow(d, dy, T3, ballK(bl.r, FIREBALL.rho, FIREBALL.cd), 9.8, 1 / 30, most);
+      if (d > 1e-3) { bl.vx = (tx - bl.x) / d * va; bl.vz = (tz - bl.z) / d * va; } else { bl.vx = bl.vz = 0; }
       bl.vy = vu;
     }
   }

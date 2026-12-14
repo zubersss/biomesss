@@ -18,7 +18,7 @@ import { WIND_KEEP as KEEP0, PLUME_TAU } from '../../src/gpu/wgsl/sim.js';
 // (KEEP='{"eps":0.1}' tries other numbers; ONLY=wake,hill runs some of the scenarios)
 const WIND_KEEP = Object.assign({}, KEEP0, process.env.KEEP ? JSON.parse(process.env.KEEP) : {});
 import { generate, meta } from '../../src/world/places/lab.js';
-import { gustAt } from '../../src/game/gusts.js';
+import { gustVec } from '../../src/game/gusts.js';
 
 const N = 64, NH = 256, CELL = 3, SIZE = NH * CELL, CW = SIZE / N, DT = 1 / 30, C2 = 2500;
 // (round 16 bits at random, in proportion, as the shader's dither16 does for the wind: review item 6)
@@ -50,7 +50,7 @@ function sample(w, x, z, out) {
 // One step of the wind. env: { wind:[x,z], gust, streams:[{x,z,r,s,dx,dz}], heat:(x,z)=>m/s, terrain:bool, drift:[x,z] }
 // env.period: the stage's PERIOD (1 every frame, 2 every other); env.canopy(x, z): crowns 0..1
 export function step(g, env, mode = 'new') {
-  const P = env.period || 1, w = g.w, o = new Float32Array(w.length), dt = DT * P, K = WIND_KEEP, adv = [0, 0, 0, 0];
+  const P = env.period || 1, w = g.w, o = new Float32Array(w.length), dt = (env.hz ? 1 / env.hz : DT) * P, K = WIND_KEEP, adv = [0, 0, 0, 0];
   const c2 = Math.min(C2, (mode === 'new' ? 0.08 : 0.25) * CW * CW / (dt * dt));
   if (!g.want) g.want = new Float32Array(N * N * 2);
   const base = env.wind, bl = Math.max(Math.hypot(base[0], base[1]), 0.01), bd = [base[0] / bl, base[1] / bl];
@@ -82,7 +82,11 @@ export function step(g, env, mode = 'new') {
     if (mode === 'old') { const a = 1 - 0.96 ** P; vx += (0.25 * (L(0) + R(0) + D(0) + U(0)) - vx) * a; vz += (0.25 * (L(1) + R(1) + D(1) + U(1)) - vz) * a; }
     // the target: the weather's wind, gusts, the land
     const gqx = (x - env.drift[0] * 0.8) / 170, gqz = (z - env.drift[1] * 0.8) / 170;
-    const gust = mode === 'new' ? gustAt(x, z, base[0], base[1], env.gust, env.drift[0], env.drift[1]) : 1 + env.gust * (vnoise(gqx, gqz) * 1.4 + vnoise(gqx * 2.7 + 9, gqz * 2.7 + 9) * 0.6 - 1);
+    // (new: the gusts as a velocity, divergence free, laid on the place's own wind (env.windBase); the grid is given
+    // how they changed since the last step: review of W3)
+    const gust = mode === 'new' ? 1 : 1 + env.gust * (vnoise(gqx, gqz) * 1.4 + vnoise(gqx * 2.7 + 9, gqz * 2.7 + 9) * 0.6 - 1);
+    const wb = env.windBase || base, gN = gustVec(x, z, wb[0], wb[1], bl, env.gust, env.drift[0], env.drift[1], [0, 0]);
+    const gT = gustVec(x, z, wb[0], wb[1], bl, env.gust, env.drift[0] - base[0] * dt, env.drift[1] - base[1] * dt, [0, 0]);
     let wantX = bd[0] * bl * gust, wantZ = bd[1] * bl * gust;
     if (env.terrain !== false) {
       const h0 = heightAt(x, z), dvx = vx + bd[0] * 0.5, dvz = vz + bd[1] * 0.5, dl = Math.max(Math.hypot(dvx, dvz), 1e-3), dx = mode === 'new' ? bd[0] : dvx / dl, dz = mode === 'new' ? bd[1] : dvz / dl;
@@ -102,7 +106,9 @@ export function step(g, env, mode = 'new') {
     // (new: the crowns slow the air through the target, at the share the old drag settled to against the old 2.5 s
     // hold, 0.4 / (0.4 + 0.9 c): review item 4)
     if (mode === 'new' && cano > 0) { const f = 1 / (1 + 2.25 * cano); wantX *= f; wantZ *= f; }
-    g.want[(j * N + i) * 2] = wantX; g.want[(j * N + i) * 2 + 1] = wantZ;
+    const gSh = Math.min(1.6, Math.max(0, Math.hypot(wantX, wantZ) / Math.max(bl, 0.5)));
+    if (mode === 'new') { vx += (gN[0] - gT[0]) * gSh; vz += (gN[1] - gT[1]) * gSh; }
+    g.want[(j * N + i) * 2] = wantX + (mode === 'new' ? gN[0] * gSh : 0); g.want[(j * N + i) * 2 + 1] = wantZ + (mode === 'new' ? gN[1] * gSh : 0);
     if (mode === 'old') { const kk = 1 - Math.exp(-dt / 2.5); vx += (wantX - vx) * kk; vz += (wantZ - vz) * kk; }
     else {
       const kl = 1 - Math.exp(-dt / tauLS), kf = 1 - Math.exp(-dt * K.friction);
@@ -111,6 +117,7 @@ export function step(g, env, mode = 'new') {
       const wx0 = bd[0] * bl * gust, wz0 = bd[1] * bl * gust;
       const land = Math.min(1, Math.hypot(wantX - wx0, wantZ - wz0) / Math.max(Math.hypot(wx0, wz0), 0.5));
       const kh = (1 - Math.exp(-dt * land / K.landHold)) + kf;
+      wantX += gN[0] * gSh; wantZ += gN[1] * gSh;
       vx += (wantX - mx) * kl + (wantX - vx) * kh; vz += (wantZ - mz) * kl + (wantZ - vz) * kh;
       // vorticity confinement from the 3 x 3 block (turn at the four corners of the cell)
       const q = (di, dj, c) => at(w, i + di, j + dj, c);

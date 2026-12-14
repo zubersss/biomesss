@@ -1514,7 +1514,7 @@ fn smallReachOf(part : i32) -> f32 {
   if (kind <= 1 || straight) {
     ${GUSTS ? `let gq = (base + F.world.xy - F.drift.zw - wnd / max(sp, 0.01) * a.x * 6.0) / 12.0;
     let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
-    gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, 0.35) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
+    gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, ${GUST.iMax}) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
     let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
     gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   }
@@ -2250,7 +2250,7 @@ ${FIELD_READ}
   if (tree) {
     ${GUSTS ? `let gq = (base + F.world.xy - F.drift.zw - dirW * 4.5) / 12.0;
     let gn = gustNoiseF(gq) * 0.7 + gustNoiseF(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
-    gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, 0.35) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - dirW * 4.5) / 38.0;
+    gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, ${GUST.iMax}) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - dirW * 4.5) / 38.0;
     let gn = gustNoiseF(gq) * 0.7 + gustNoiseF(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
     gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   }
@@ -2626,7 +2626,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   var gust = 1.0;
   ${GUSTS ? `let gq = (base + F.world.xy - F.drift.zw - wdir * 4.8) / 12.0;
   let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
-  gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, 0.35) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - wdir * 4.8) / 38.0;
+  gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, ${GUST.iMax}) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - wdir * 4.8) / 38.0;
   let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
   gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   let tm = F.cam.w;

@@ -40,6 +40,18 @@ const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name 
   out.fireball = { drift: z, along: x };
   check('fireball: a 1 m ball thrown 100 m across 12 m/s drifts 3 to 10 m', z > 3 && z < 10, out.fireball);
 }
+{ // (review of W2) no throw faster than its cap for any mark in the reach: along the level 0 to 2500 m, 1000 m below
+  // to 2500 m above, a ball of 0.8 to 3.2 m, as Powers._loose times and caps it
+  let worst = 0, over = 0, nan = 0;
+  for (const r of [0.8, 1.6, 3.2]) for (let d = 0; d <= 2500; d += 50) for (let dy = -1000; dy <= 2500; dy += 100) {
+    const T3 = Math.min(FIREBALL.flight[0] + Math.hypot(d, dy) / FIREBALL.flight[1], FIREBALL.life * 0.9);
+    const most = Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
+    const [va, vu] = aimThrow(d, dy, T3, ballK(r, FIREBALL.rho, FIREBALL.cd), 9.8, 1 / 30, most), sp = Math.hypot(va, vu);
+    if (!Number.isFinite(sp)) nan++; worst = Math.max(worst, sp); if (sp > most + 1e-6) over++;
+  }
+  out.reach = { fastest: +worst.toFixed(1), overCap: over, nan };
+  check('reach: no throw over its cap (FIREBALL.fastest at most), none not a number', over === 0 && nan === 0 && worst <= FIREBALL.fastest + 1e-6, out.reach);
+}
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
 console.log('drag: all pass');

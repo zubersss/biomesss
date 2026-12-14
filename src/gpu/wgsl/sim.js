@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { GUSTS, GUST, GUST_MODES } from '../../game/gusts.js';
+import { GUSTS, GUST, gustVelWGSL } from '../../game/gusts.js';
 import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
 import { WINDWATER, WW } from '../../game/windwater.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
@@ -1716,7 +1716,6 @@ export const WIND_MEMORY = typeof location === 'undefined' || new URLSearchParam
 // ?heatadv=0 (or ?plume=0) keeps the heat in wind.w where it rose (round W5; see WIND)
 export const PLUME = typeof location === 'undefined' || !['heatadv', 'plume'].some(k => new URLSearchParams(location.search).get(k) === '0');
 export const PLUME_TAU = 12;
-const GUST_WGSL = `const GUSTK = array<vec4f, ${GUST.n}>(${GUST_MODES.map(m => `vec4f(${m.map(x => x.toPrecision(7)).join(', ')})`).join(', ')});`;
 
 // The wind near the ground, 12 m to a cell: carried along by itself, kept from piling up by a pressure term,
 // steered and sheltered by the land, slowed by trees, drawn in under rising heat, and pushed by the wind power.
@@ -1742,7 +1741,7 @@ fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
-${GUST_WGSL}
+${gustVelWGSL()}
 const C2 = 2500.0;      // square of the speed at which pressure evens out (m2/s2)
 fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest cell)
   let n = i32(U.a.w);
@@ -1797,7 +1796,12 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   // feeds on itself at the 2nd and 4th schedules; a quarter of that is held to (c dt / cw at most 0.28). At every
   // frame on 12 m cells C2 is under both bounds and nothing changes)
   let c2 = min(C2, ${WIND_MEMORY ? '0.08' : '0.25'} * cw * cw / (dt * dt));
-  let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(c0.w, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
+  // (the heat rising from the ground here: its source, by the ground's temperature (up to 26 m/s over white-hot ground))
+  let Tc = textureSampleLevel(tS, sLin, uv, 0.0).y;
+  let src = clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0);
+  // (the air drawn in is that which rises out of the layer from this cell's own heat: the review of W5 found the
+  // carried heat counted all along a plume's trail, drawing air in at 1 m/s 60 m down wind of a fire)
+  let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(src, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
   v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
   var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * pow(0.985, PERIOD) - dt * c2 * div;
   // (no blend toward the neighbours any more: at 4 % a step it was a diffusion of some 43 m2/s on its own)
@@ -1807,15 +1811,24 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   let base = U.wind.xy;
   let bl = max(length(base), 0.01); let bd = base / bl;
   let gq = (q - U.drift.zw * 0.8) / 170.0;
-  ${GUSTS ? `// (the Kaimal gusts, game/gusts.js: along the wind a, across it c, in the air that has drifted; the speed is
-  // scaled by 1 + u' / U, never below a fifth of it. At the world position, so that a world's window moving does not
-  // move them, and the plants, the ground and the CPU (gustAt) see the same gust at the same spot)
+  ${GUSTS && WIND_MEMORY ? `// (the Kaimal gusts, game/gusts.js: a field of velocity frozen in the air that has drifted, laid on the place's own
+  // wind (U.cfd's turn takes the wind now back to it) at the world position, divergence free so that the pressure
+  // leaves it be. gNow is it now, gThen where this air was a step ago: the grid is given the difference each step
+  // (below), so it holds the gusts as they pass whatever its slow hold, the same at any frame rate; and the target
+  // asks for them too. gust: its part along the wind, as a factor, for what only scales)
+  let b0 = vec2f(bd.x * U.cfd.x + bd.y * U.cfd.y, -bd.x * U.cfd.y + bd.y * U.cfd.x);
+  let gS = min(${GUST.iPerGust} * U.wind.z, ${GUST.iMax}) * bl;
+  let gx = q + U.world.xy - U.drift.zw; let gx0 = gx + base * dt;
+  let gl0 = gustVel(vec2f(dot(gx, b0), dot(gx, vec2f(-b0.y, b0.x)))); let gl1 = gustVel(vec2f(dot(gx0, b0), dot(gx0, vec2f(-b0.y, b0.x))));
+  let gNow = (b0 * gl0.x + vec2f(-b0.y, b0.x) * gl0.y) * gS;
+  let gThen = (b0 * gl1.x + vec2f(-b0.y, b0.x) * gl1.y) * gS;
+  let gust = max(1.0 + dot(gNow, bd) / bl, 0.2);` : GUSTS ? `// (W3's gusts, a scale on the wind: with ?windmem=0 only)
   var gu = 0.0;
   {
     let ga = q + U.world.xy - U.drift.zw; let along = dot(ga, bd); let across = dot(ga, vec2f(-bd.y, bd.x));
-    for (var i = 0; i < ${GUST.n}; i++) { let m = GUSTK[i]; gu += m.z * cos(m.x * along + m.y * across + m.w); }
+    gu = dot(gustVel(vec2f(along, across)), vec2f(1.0, 0.0));
   }
-  let gust = max(1.0 + min(${GUST.iPerGust} * U.wind.z, 0.35) * gu, 0.2);` : `let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);`}
+  let gust = max(1.0 + min(${GUST.iPerGust} * U.wind.z, ${GUST.iMax}) * gu, 0.2);` : `let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);`}
   // the land: faster up the windward side and over the crest, slack in the lee
   let h0 = heightAt(q);
   // (the land is looked at along the weather's wind: until the review of round "wind" it was looked at along the
@@ -1841,7 +1854,7 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   // lee reaches 1 where the land up wind stands above the spot at a slope of 0.39 or more, about where flow parts
   // from a lee slope, so only there does the air run back: back x the weather's wind, outside the speed-up (which
   // is clamped at 0.45 on a lee slope and would shrink it). Until round "wind" the lee only slowed it to 12 %)
-  var want = wd * bl * gust * ${WIND_MEMORY ? `(speedup * (1.0 - lee) - ${wk('back')} * lee)` : 'speedup * (1.0 - 0.88 * lee)'};
+  var want = wd * bl * ${WIND_MEMORY ? `${GUSTS ? '' : 'gust * '}(speedup * (1.0 - lee) - ${wk('back')} * lee)` : 'gust * speedup * (1.0 - 0.88 * lee)'};
   var cfdUp = 0.0;
   // ---- Colab AAA 3D Navier-Stokes Terrain CFD Wind (Layer 0 ground: Venturi canyon jets, peak acceleration, lee shelter, LES turbulence!)
   if (U.world.z > 0.0 && arrayLength(&windCfd) >= 1048576u) {
@@ -1872,10 +1885,15 @@ ${WIND_MEMORY ? `  // (through the target: the crowns' drag of 0.9 c a second wa
   // from the weather's own wind, as a share of it) each cell is held to that shape at the old rate, so the land
   // reads as clearly as it did; (c) every cell is held at 0.01 a second (plain friction): nothing can grow for ever.
   // (each as 1 - exp(-dt k): the same at every schedule and frame rate)
+  ${GUSTS ? `// (the gusts: as much as the land lets the wind through here, none in a full lee; the grid is given how they
+  // changed since the last step, which needs no hold to keep them)
+  let gSh = clamp(length(want) / max(bl, 0.5), 0.0, 1.6);
+  v += (gNow - gThen) * gSh;` : ''}
   let large = 0.5 * v + 0.125 * (cL.xy + cR.xy + cD.xy + cU.xy);
   {
-    let wx0 = bd * bl * gust;
+    let wx0 = bd * bl${GUSTS ? '' : ' * gust'};
     let shaped = min(length(want - wx0) / max(length(wx0), 0.5), 1.0);
+    ${GUSTS ? 'want += gNow * gSh;' : ''}
     let tau = clamp(${wk('hBL')} / bl, ${wk('tauMin')}, ${wk('tauMax')});
     v += (want - large) * (1.0 - exp(-dt / tau)) + (want - v) * ((1.0 - exp(-dt * shaped / ${wk('landHold')})) + (1.0 - exp(-dt * ${wk('friction')})));
   }
@@ -1907,7 +1925,6 @@ ${WIND_MEMORY ? `  // (through the target: the crowns' drag of 0.9 c a second wa
   v *= exp(-dt * 0.9 * canopy);
 `}
   // fire: hot air rises (and the air round is drawn in by the pressure, above)
-  let Tc = textureSampleLevel(tS, sLin, uv, 0.0).y;
   ${WIND_MEMORY ? '' : `let e = 1.0 / f32(nw);
   let gT = vec2f(textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0).y,
                  textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
@@ -1918,12 +1935,13 @@ ${WIND_MEMORY ? `  // (through the target: the crowns' drag of 0.9 c a second wa
   // fast as before (a fifth a step); elsewhere it is what the air carried in (MacCormack, limited, above), eased away
   // in PLUME_TAU s. A bent-over plume rises as z = 1.6 F^1/3 x^2/3 / U (Briggs), x = U t, so its rise w = dz/dt
   // slows as t^-1/3: to 0.46 of its first second's by 10 s and 0.37 by 20 s. An exponential of 12 s keeps 0.47 at
-  // 10 s and then lets go faster, so a plume ends within some 150 m of its fire at 12 m/s. The baked terrain's rise
-  // (cfdUp) is held to what it settled at before, so it does not build up under the longer memory)
-  let src = clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0);
-  let cfdBase = cfdUp * 0.25 * dt / (1.0 - pow(0.8, PERIOD));
-  let carried = (wMc - cfdBase) * exp(-dt / ${PLUME_TAU.toFixed(1)});
-  var up = max(carried, mix(carried, src, 1.0 - pow(0.8, PERIOD))) + cfdBase;` : `var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;`}
+  // 10 s and then lets go faster, so a plume ends within some 150 m of its fire at 12 m/s)
+  // (review of W5: w holds the heat alone, as its readers take it; carrying the baked terrain's rise in it moved the
+  // up wind cell's into the lee and turned the lee's sinking air to rising. And the long memory is for air that moves:
+  // over a fire put out in still air the heat goes in 0.15 s as it always did, not in 12)
+  let tauW = mix(0.15, ${PLUME_TAU.toFixed(1)}, smoothstep(1.0, 4.0, length(c0.xy)));
+  let carried = wMc * exp(-dt / tauW);
+  var up = max(carried, mix(carried, src, 1.0 - pow(0.8, PERIOD)));` : `var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;`}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
