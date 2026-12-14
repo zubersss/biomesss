@@ -50,3 +50,12 @@ export function spreadRate(along, tan, wet) {
   const t = Math.max(tan, 0);
   return r0 * (1 + ROTH.cw * Math.pow(U, ROTH.b) + ROTH.cs * t * t) * FT_MIN;
 }
+
+// Spot fires (wgsl/sim.js GROUND): a cell beyond the front's reach catches from the embers in the smoke over it by chance,
+// at `rate` a second for each unit of the smoke's embers (the air's .w), times Rothermel's moisture damping. Set, not
+// derived: the smoke's units are not firebrands, so this is chosen to give a grass fire an occasional spot fire a few tens
+// of metres ahead of its head (grass throws few, short-lived embers), not a second front.
+export const SPOT = { rate: 0.002 };
+// How long the flames stand in a spot of grass once the front has passed: Anderson's (1969) residence time, 384 / sigma
+// minutes with sigma in 1/ft (wgsl/sim.js GROUND burns a cell's fuel over its size / spread plus this).
+export const FIRE_RES = 384 / FUEL.sigma * 60;

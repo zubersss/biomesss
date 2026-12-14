@@ -10,11 +10,11 @@ const W = await h.read('wind'), nw = Math.sqrt(W.length / 4), wk = (Math.floor(Z
 const S0 = await h.read('S');
 let wet = 0, fuel = 0, k0 = 0;
 for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) { const k = ((Math.floor(Z / cell) + j) * n + Math.floor(X / cell) + i) * 4; wet += S0[k]; fuel += S0[k + 2]; k0++; }
-h.look(X - 25, Z + 30, 0.9, 0.5, 14);
+h.look(X - 30, Z - 20, 2.2, 0.6, 16);
 h.brush(0, { kind: 2, x: X, z: Z, r: 3, s: 9000 });
 await h.run(10);
 h.clearBrushes();
-const out = { case: which, windAtFire: [+W[wk].toFixed(2), +W[wk + 1].toFixed(2)], wet: +(wet / k0).toFixed(3), fuel: +(fuel / k0).toFixed(3), at: [] };
+const out = { case: which, openWind: g.world.wind.map(v => +v.toFixed(2)), windAtFire: [+W[wk].toFixed(2), +W[wk + 1].toFixed(2)], wet: +(wet / k0).toFixed(3), fuel: +(fuel / k0).toFixed(3), at: [] };
 let t = 0;
 for (const T of [10, 20, 30]) {
   await h.run(Math.round((T - t) * 30)); t = T;

@@ -1,6 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { LIFT, LATENT, MELT, AIR, FLAME } from '../../game/lift.js';
-import { SPREAD, ROTH, MIDFLAME, FUEL } from '../../game/fire.js';
+import { SPREAD, ROTH, MIDFLAME, FUEL, SPOT, FIRE_RES } from '../../game/fire.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1413,6 +1413,12 @@ fn groundCell(id : vec3u) -> u32 {
   let Tamb = max(U.b.y - U.b.z * max(h0, 0.0), -40.0);          // (no colder than -40 on the highest peaks of a world)
   let hN4 = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
   var heatIn = 0.0; var lap = 0.0; var front = 0.0;
+  ${SPREAD ? `// (the wind Rothermel's spread takes: the open wind, as the 0.4 of it at midflame is reckoned from, with the powers'
+  // own winds, not the grid's wind beside a fire: there the fire's own draught pulls the air in toward it, turning the
+  // wind round just ahead of the front, and the head ran at a third of Rothermel's rate.
+  // Worked out only beside a fire, or in a cell one has warmed: elsewhere nought, as the spread that needs it)
+  var open = vec2f(0.0);
+  if (max(max(sn[0].w, sn[1].w), max(sn[2].w, sn[3].w)) > 0.0 || T > Tamb + 15.0) { open = powerWind(q, U.wind.xy).v + whirlAt(q, 1.0).xy; }` : ''}
   for (var i = 0; i < 4; i++) {
     lap += sn[i].y - T;
     let toMe = -E[i];
@@ -1429,7 +1435,7 @@ fn groundCell(id : vec3u) -> u32 {
     // fireWinds and four exp2s)
     ${SPREAD ? `// (a burning neighbour brings this cell to ignition in its size over Rothermel's spread along the way from it:
     // the most of them, not their sum, so a front runs as fast as the fire does and no faster, whatever the grid)
-    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadRate(dot(toMe, wnd.xy), (h0 - hN4[i]) / cell, wet) / cell); }` : `
+    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadRate(dot(toMe, open), (h0 - hN4[i]) / cell, wet) / cell); }` : `
     if (sn[i].w > 0.0) {
       let wf = fireWind(dot(toMe, wnd.xy), u);
       let dh = (h0 - hn) / cell;
@@ -1449,7 +1455,7 @@ fn groundCell(id : vec3u) -> u32 {
     let D = array<vec2i, 4>(vec2i(-1, -1), vec2i(1, -1), vec2i(-1, 1), vec2i(1, 1));
     for (var i = 0; i < 4; i++) {
       let pc = clamp(p + D[i], vec2i(0), m); let fc = textureLoad(tS, pc, 0).w;
-      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadRate(dot(-vec2f(D[i]) * 0.7071, wnd.xy), (h0 - textureLoad(tH, pc, 0).r) / (cell * 1.4142), wet) / (cell * 1.4142)); }
+      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadRate(dot(-vec2f(D[i]) * 0.7071, open), (h0 - textureLoad(tH, pc, 0).r) / (cell * 1.4142), wet) / (cell * 1.4142)); }
     }
   }
   front *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);` : `if (T > Tamb + 15.0) {
@@ -1475,7 +1481,13 @@ fn groundCell(id : vec3u) -> u32 {
   // (a hard wind blows a small flame out, but only makes a big one roar)
   fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.25 * max(u - 22.0, 0.0) * (1.0 - smoothstep(0.2, 0.55, fire)));
   fire = clamp(fire, 0.0, 1.0);
-  fuel = max(fuel - dt * 0.055 * (1.0 + 0.6 * fan) * fire, 0.0);
+  ${SPREAD ? `// (a cell's grass burns as the front crosses it, its size over the rate the front came in at (front: that rate over
+  // the size, from the neighbour still burning behind it; a spot fire with none, the calm rate), and then for the
+  // flames' residence time, Anderson's 384 / sigma minutes (${FIRE_RES.toFixed(1)} s for short grass): all of a full cell's
+  // fuel in (1 / front + residence). Until round L2 it burnt out in some 18 s whatever the fire did, and a calm fire,
+  // a tenth of a metre in four seconds, died before it crossed a cell)
+  let crossing = max(max(front, spreadRate(0.0, 0.0, wet) / cell), 1.0 / 600.0);
+  fuel = max(fuel - dt * fire * crossing / (1.0 + crossing * ${FIRE_RES.toFixed(3)}), 0.0);` : 'fuel = max(fuel - dt * 0.055 * (1.0 + 0.6 * fan) * fire, 0.0);'}
   canopy = max(canopy - dt * 0.18 * fire * smoothstep(0.4, 0.8, fire) - stripOf(canopy, u), 0.0);
   char = min(char + dt * fire * 0.3, 1.0);
   T += dt * fire * 220.0 * (1.0 + 0.5 * fan) * room;
@@ -1486,7 +1498,18 @@ fn groundCell(id : vec3u) -> u32 {
     char = max(char - dt / 600.0 * smoothstep(0.3, 0.8, fuel / max(o.x, 0.05)), 0.0);
   }
   // embers that come down on dry fuel start new fires
-  T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));
+  ${SPREAD ? `// (a spot fire: an ember either catches where it lands or it does not; it does not warm the fuel ahead of the front,
+  // which Rothermel's flux does. Until round L2 the smoke's embers heated every cell down wind at 55 degrees a second
+  // for each unit, and a grass fire's head ran at half the wind's speed, six times Rothermel's. Here: beyond the front's
+  // reach, by chance, at ${SPOT.rate} a second for each unit of the smoke's embers, damped by the fuel's moisture as
+  // the spread is (a firebrand's chance to light fine fuel falls to nothing as it nears its moisture of extinction).
+  // The rate is set, not derived: so that grass spots now and then a few tens of metres ahead, as grass fires do)
+  if (front <= 0.0 && fire < 0.05 && burnable > 0.01 && covered < 0.5 && tq.y < 0.05) {
+    let mf = 0.04 + 0.30 * clamp(wet, 0.0, 1.0); let rm = mf / ${FUEL.mx};
+    let catchable = select(max(1.0 - 2.59 * rm + 5.11 * rm * rm - 3.52 * rm * rm * rm, 0.0), 0.0, rm >= 1.0);
+    let chance = 1.0 - exp(-dt * a0.w * ${SPOT.rate} * catchable * min(fuel + litter, 1.0) * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z)));
+    if (cellRand(p, 81u) < chance) { T = max(T, Tign + 1.0); }
+  }` : 'T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));'}
   // the fire power
   var pourNear = 0.0;
   for (var i = 0; i < 8; i++) {
