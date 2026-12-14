@@ -9,6 +9,7 @@ import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
 import { GUSTS, GUST } from '../game/gusts.js';
+import { TREELOAD, TREE } from '../game/treeload.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -1477,9 +1478,12 @@ fn smallReachOf(part : i32) -> f32 {
   if (flat > 0.01) {
     if (kind <= 1) {
       let fall = felled * (1.0 - 0.75 * afloat) * 1.42; let cf = cos(fall); let sf = sin(fall);
-      let along = ca * p.x + sa * p.z; let across = -sa * p.x + ca * p.z;
+      // (round W7: one the wind felled goes down the way it leaned when it went, its spring's lean; else its own way)
+      var fd = vec2f(ca, sa);
+      ${TREELOAD && facts ? '{ let lw = fE.zw; let ll = length(lw); if (ll > 0.2) { fd = lw / ll; } }' : ''}
+      let along = fd.x * p.x + fd.y * p.z; let across = -fd.y * p.x + fd.x * p.z;
       let a2 = along * cf + p.y * sf; let y2 = max(p.y * cf - along * sf, 0.05 * a.x) * (1.0 - 0.5 * felled * a.x);
-      p = vec3f(ca * a2 - sa * across, y2, sa * a2 + ca * across);
+      p = vec3f(fd.x * a2 - fd.y * across, y2, fd.y * a2 + fd.x * across);
     } else { p = vec3f(p.x * (1.0 + 0.6 * flat), p.y * (1.0 - 0.9 * flat), p.z * (1.0 + 0.6 * flat)); }
   }
   var n = vec3f(ca * n0.x - sa * n0.z, n0.y, sa * n0.x + ca * n0.z);
@@ -2250,7 +2254,9 @@ ${FIELD_READ}
     let gn = gustNoiseF(gq) * 0.7 + gustNoiseF(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
     gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   }
-  var want = (1.0 - exp(-sp * gust * select(0.10, 0.05, tree))) * dirW;
+  ${TREELOAD ? `// (round W7: a tree's lean goes as the load on its crown, which streamlining makes grow as U^1.3, from what it
+  // showed before at 8 m/s, and stands at no more than ${TREE.leanMax} while it holds: game/treeload.js. Smaller plants as before)
+  var want = select((1.0 - exp(-sp * gust * 0.10)), min(${TREE.leanRef.toFixed(5)} * pow(sp * gust / ${TREE.uRef.toFixed(1)}, ${(2 + TREE.vogel).toFixed(2)}), ${TREE.leanMax.toFixed(2)}), tree) * dirW;` : `var want = (1.0 - exp(-sp * gust * select(0.10, 0.05, tree))) * dirW;`}
   // a ring of force (a thunderclap, a slam) leans it hard over as the front runs through it, and a bolt nearby as it
   // strikes; the spring does the rest (until build 1145 the swing after was a made-up wave drawn behind the front)
   for (var i = 0; i < 4; i++) {
@@ -2265,7 +2271,11 @@ ${FIELD_READ}
   }
   var st = sway[gi];
   let last = swayAt[gi];
-  if (last + 1u == frame) {
+  // (round W7: a tree the wind has felled lies the way it fell: its spring holds the lean it had, which the drawing
+  // takes as the way it went down)
+  let lying = ${TREELOAD ? 'tree && marks.z > 0.5 && last + 1u == frame' : 'false'};
+  if (lying) { st = vec4f(st.xy, 0.0, 0.0); }
+  else if (last + 1u == frame) {
     // one frame of a damped spring toward 'want', worked out exactly (so it holds at any frame time and any stiffness)
     let dt = clamp(F.misc.y, 0.0, 0.1);
     let w0 = 6.2832 * hz; let zeta = clamp(0.08 + 0.012 * sp, 0.08, 0.5);

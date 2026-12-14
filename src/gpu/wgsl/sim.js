@@ -1,5 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { GUSTS, GUST, GUST_MODES } from '../../game/gusts.js';
+import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -1621,6 +1622,11 @@ fn groundCell(id : vec3u) -> u32 {
     if (gp > 25.0) { flat = max(flat, min(e0.z + dt * (gp - 25.0) * 0.03, 0.28)); }
     flat = min(flat + dt * max(gp - 55.0, 0.0) * 0.06, 1.0);
   }
+  ${TREELOAD ? `// (round W7: the wind fells the trees where it blows over what their stems and roots hold, U_crit ${uCrit().toFixed(1)} m/s at
+  // the crowns (game/treeload.js, ForestGALES-like): they go down within seconds over it, never under it. The wind
+  // here is the air's with the powers' streams and whirls in it, u above, so a held stream fells the trees in its
+  // path at once; the marks are awake while one that fast is held, Sim.writeUniforms)
+  if (canopy > 0.05 && u > ${uCrit().toFixed(2)}) { flat = min(flat + dt * ${TREE.rate.toFixed(2)} * (u * u / ${(uCrit() ** 2).toFixed(2)} - 1.0), 1.0); }` : ''}
   // (at rest the crowns are already no higher than this allows: they only fall without bloom or rewind, and a value
   // that rounded above the bound on its way into 16 bits rounds to the same again)
   if (!marksRest) { canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat)); }
