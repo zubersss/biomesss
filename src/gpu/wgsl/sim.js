@@ -1,6 +1,7 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { GUSTS, GUST, GUST_MODES } from '../../game/gusts.js';
 import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
+import { WINDWATER, WW } from '../../game/windwater.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -718,7 +719,10 @@ fn fluxCell(id : vec3u) {
   // real lake, so a breeze is still seen to set the water drifting), the wind power and a whirl as hard as ever. It
   // acts only on the water that stands above the lip toward each side: until build 1145 it pushed on every side, the
   // wind's push alone had nothing to stand against at a dry bank, and a breeze pumped a lake up and over its lee shore
-  let cdw = mix(0.0002, 0.006, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));
+  ${WINDWATER ? `// (round W8, game/windwater.js: the honest stress tau / rho_w = 1.2e-3 Cd U2, Cd = (0.8 + 0.065 U) 1e-3 (Wu 1982),
+  // and a power's stream or whirl presses ${WW.kStream} times as hard, so it is seen to shove the water aside)
+  let uw = length(wnd);
+  let cdw = ${WW.rhoRatio.toExponential(3)} * (0.8 + 0.065 * uw) * 1e-3 * mix(1.0, ${WW.kStream.toFixed(1)}, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));` : `let cdw = mix(0.0002, 0.006, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));`}
   let wst = wnd * length(wnd) * cdw;
   let lip = min(dflow / max(d0, 1e-4), vec4f(1.0));
   // the water power sends what it pours (and what is already there) the way it is pointed
@@ -2360,7 +2364,7 @@ fn fieldAt(q : vec2f) -> f32 {
       let fast = smoothstep(2.5, 7.0, length(sf.zw)) * step(0.05, sf.y);
       let boiling = step(100.0, s.y) * step(0.01, sf.y);
       // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
-      var windy = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
+      var windy = 0.0; var spume = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
       var sparks = 0.0; ${IMPACTS ? 'var front = vec3f(0.0);' : 'var dusty = 0.0;'} var motes = 0.0; var glints = 0.0; var snuff = 0.0;
       // heavy gravity throws up dust (most at its rim); the black hole tears loose whatever is round it
       let hvy = heavyAt(q);
@@ -2383,7 +2387,7 @@ fn fieldAt(q : vec2f) -> f32 {
         if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); continue; }
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
-        if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
+        if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); ${WINDWATER ? `spume += f * b.e.w * smoothstep(13.0, 17.0, b.d.z) * min(pow(b.d.z / 30.0, 3.41), 2.0);` : ''} }
         // (Fire out makes no flames: it ends them; and a fireball's are its own, born in the air: see above)
         else if (b.p.w == 2.0) { if (b.d.w > 2.5) { snuff += f; } else { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; } }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
@@ -2522,7 +2526,10 @@ fn fieldAt(q : vec2f) -> f32 {
           w[11] = min(w[11], 0.024 * few);
         }
         if (windy > 0.0) { w[1] *= 1.0 - 0.90 * clamp(s.x + s.z + xx.y, 0.0, 1.0); }` : ''}
-        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (windy * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few + wl * 0.03 * onWater; }
+        if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (${WINDWATER ? 'spume' : 'windy'} * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few + wl * 0.03 * onWater; }
+        // (round W8: the spray a wind tears off the water is spindrift from breaking crests, which begin at some 13 to
+        // 17 m/s and cover the sea as U^3.41 above that (whitecap cover, Monahan & O'Muircheartaigh 1980): a stream's
+        // spray comes as that, one at 30 m/s as much as before, none from a stream under 13 m/s)
         ${IMPACTS ? `// Reserve the large drops for water actually suspended above the surface. Low spray falls freely.
         if (w[7] > 0.0) {
           let mist = w[7] * (1.0 - smoothstep(0.25, 1.8, mm.z));

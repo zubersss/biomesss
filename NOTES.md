@@ -5481,3 +5481,27 @@ total energy, which the mean wind dominates.
   - Carry 0.78 -> 2.98; wake 16 -> 124 m; calm settles; storm peak energy 279 -> 305 (bounded); updraft inflow
     4.18 against 4.5; plume 0 -> 142 m.
   - The fixed shader compiles and runs on the rig, new and `?windmem=0`, with no NaN.
+
+## Trees under wind load (2026-12-14, physics round W7, claude/phys-wind)
+- **Lean** (`gpu/plants.js` PLANT_FACTS, trees): the spring is pulled to 0.33 (U/8)^1.3, capped at 1.2. A crown
+  streamlines (Cd A ~ U^-0.7, Vogel), so the load grows as U^1.3. Old -> new: 4 m/s 0.18 -> 0.13, 8 m/s 0.33 ->
+  0.33, 12 m/s 0.45 -> 0.56, 20 m/s 0.63 -> 1.08.
+- **Felling** (`gpu/wgsl/sim.js` GROUND, marks): where crowns stand and the wind passes U_crit = sqrt(2 M_crit /
+  (rho Cd A z G)) = 27.3 m/s, flat += dt 1.5 ((u / U_crit)2 - 1). That is uprooting at 204 kNm, Cd A 25 m2, z 13 m,
+  G 1.4: game/treeload.js. A felled tree keeps its spring's lean and falls along it, so a stream fells its line
+  downwind. Marks wake while a wind brush or whirl over 0.8 U_crit is live (`gpu/sim.js`). No new buffers.
+  `?treeload=0` restores the old.
+- **Twin** (`treeload.test.mjs`): down in 0.53 s at 35 m/s and 1.63 s at 30, never at 0.98 U_crit. Every place's
+  own weather at its squall and gustiest tops out at 16.3 m/s (desert), so the weather fells nothing.
+
+## Wind pushes water (2026-12-14, physics round W8, claude/phys-wind)
+- **WATER_FLUX** (`gpu/wgsl/sim.js`, `game/windwater.js`): tau / rho_w = 1.2e-3 Cd U2 with Cd = (0.8 + 0.065 U)
+  1e-3 (Wu 1982), on the same mass-conserving path through the lips. A Wind stream or whirl presses 40 times as hard
+  (the power's own), so it visibly shoves a pond. Until W8 the weather pressed about 130 times honest and a stream
+  about 1500 times (6e-3 U2).
+- **Spray**: a stream's spray off the water comes as spindrift, from 13 to 17 m/s up as U^3.41 (Monahan's
+  whitecap cover), as much as before at 30 m/s. There is no new buffer. surfaceDrift (3 % of the wind) is there for
+  what floats. `?windwater=0` restores the old.
+- **Twin** (`windwater.test.mjs`, a 1-D closed pond with the stage's own flux form): the setup equals tau L /
+  (rho g h) within 1 %; mass is kept to 1e-15. A 7 m/s breeze over 60 m gives 0.1 mm; a 20 m/s gale over a 500 m
+  lake 3 m deep gives 1.7 cm; a 40 m/s stream over a 60 m pond 4 m deep gives 0.38 m.

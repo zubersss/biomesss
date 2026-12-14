@@ -1,0 +1,40 @@
+// Wind pushes water (physics round W8): a 40 m/s Wind stream, 45 m in radius, held 20 s across the lab's pond at
+// (420, 640) blowing east. The surface along the stream's line through the pond (the deep cells within 12 m of it):
+// how far it stands higher at the east end than the west (the setup), the pond's volume before and after (kept,
+// short of what the stream throws up as spray), and the lifted water in the air (spray). Then a breeze of 7 m/s for
+// 20 s: its setup (the honest stress: under a centimetre).
+// node tools/phys.cjs tools/tests/wind-water.js --url "?place=lab&nofolk&nogov&unroll=0" --out shots/ww.png --w 320 --h 180
+// Run it with &windwater=0 for the build before; it exits 1 on NaN, or (with windwater) when the stream sets up
+// under 0.15 m or the breeze over 0.02 m.
+if (g.map.meta.id !== 'lab') throw Error('Use ?place=lab');
+g.pause(true);
+const { world } = g, n = g.map.n, cell = g.map.cell, PX = 420, PZ = 640;
+world.wind = [0.01, 0]; world.gust = 0; world.rain = 0; h.clearBrushes();
+const ww = !/windwater=0/.test(location.search);
+await h.run(150);
+const sum = D => { let v = 0; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.hypot((i + 0.5) * cell - PX, (j + 0.5) * cell - PZ) < 75) v += D[j * n + i]; return v * cell * cell; };
+let nan = 0;
+const lean = async () => {
+  const D = await h.read('D'), H = await h.read('H'); let west = [], east = [];
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i; if (!Number.isFinite(D[k])) nan++;
+    if (Math.abs(z - PZ) > 12 || D[k] < 0.5 || Math.hypot(x - PX, z - PZ) > 75) continue;
+    if (x < PX - 20) west.push(H[k] + D[k]); else if (x > PX + 20) east.push(H[k] + D[k]);
+  }
+  const m = a => a.reduce((x, y) => x + y, 0) / Math.max(a.length, 1);
+  return { setup: +(m(east) - m(west)).toFixed(3), cells: [west.length, east.length], volume: sum(D) };
+};
+const before = await lean();
+for (let i = 0; i < 20; i++) { h.brush(0, { kind: 1, x: PX, z: PZ, r: 45, s: 40, dx: 1, dz: 0, mode: 0 }); await h.run(30); }
+const held = await lean();
+const A = await h.read('A'); let spray = 0; for (let k = 3; k < A.length; k += 4) if (Number.isFinite(A[k])) spray += A[k];
+h.clearBrushes();
+await h.run(450);
+const after = await lean();
+world.wind = [7, 0];
+await h.run(600);
+const breeze = await lean();
+const out = { windwater: ww, stream: { setup: held.setup, cells: held.cells }, sprayInAir: +(spray * cell * cell).toFixed(2),
+  volumeBefore: +before.volume.toFixed(1), volumeAfterStream: +after.volume.toFixed(1), settledSetup: after.setup, breezeSetup: breeze.setup, nan };
+out.pass = nan === 0 && (!ww || (held.setup >= 0.15 && Math.abs(breeze.setup) <= 0.02));
+return out;
