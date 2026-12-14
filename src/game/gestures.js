@@ -391,7 +391,7 @@ export class Cast {
         const a = this._kf(0, .07), b = this._kf(.06, .17), c = this._kf(.16, .42);
         L.toward(.32, 1.47, -.10, a).toward(.15, 1.40 + se * .3, .46 * ce, b).toward(-.06, 1.06, .34, c);
         if (b > .5) { this.pointOut(L, b, .5, .25); L.hand(SPREAD); } else L.hand(CUP);
-        O.toward(.20, 1.15, .05, b);
+        O.toward(.20, 1.15, .05, b).dirTo(0, -1, .2, b).faceTo(-1, 0, 0, b);   // (lowered, the fingers on along the forearm: review 5, the hand folded 149 degrees)
         g.twist = lerp(-.42, .45, b) * (1 - .5 * c); g.lean = .14 * b;
         // step into the throw with the other foot, the weight going over it
         g.step = .22 * ease(0, .12, r); g.hipF = lerp(-.05, .10, b); g.hipS = lerp(.03, -.02, b);
@@ -419,7 +419,7 @@ export class Cast {
     // over toward them
     const u = .5 - .5 * cos(t * 2.3), lift = (.5 + .5 * ch) * u;
     L.at(.42 + .04 * u, .84 + .22 * lift, .24 + .06 * u); O.at(-.06 + .04 * u, .84 + .22 * lift, .36 + .06 * u);
-    for (const w of this.wish) w.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP);
+    L.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP); O.dir(.2, .2, 1).face(.05, 1, 0).hand(CUP);   // (review 5: the off hand, across the body, its fingers along its own forearm: bent 39 degrees to the thumb)
     g.side = .20; g.lean = .16; g.sink = .06;
     O.glow = .9;
     if (this.form.includes('Surge')) {
@@ -444,6 +444,7 @@ export class Cast {
       // both hands cup a sphere and squeeze it
       const half = .15 - .05 * ch + .01 * sin(t * 5);
       for (const w of this.wish) w.at(half, 1.32 + .14 * se, .34 + .04 * ce).dir(-.2, .35, 1).face(-1, .15, 0).hand(CUP, CLAW, .3 + .4 * ch);
+      O.dir(-.5, .35, 1);   // (review 5: 29 degrees to the thumb as it was)
       O.glow = 1; g.crouch = .08; g.wide = .06;
       // let go: the hands snap together, crushing what they held
       if (!held) { const p = this._kf(0, .1); for (const w of this.wish) w.toward(.05, 1.32 + .14 * se, .40 + .04 * ce, p).face(-1, 0, 0); }
@@ -472,7 +473,10 @@ export class Cast {
     if (ab === 'throw' && this.sent >= 0) {
       // the heave: from the chest out along the aim, then the lead hand steers it
       const s = this.sent, a = ease(0, .14, s), b = ease(.14, .45, s);
-      for (const w of this.wish) w.at(.10, 1.30, .14).toward(.15, 1.34 + se * .32, .48 * ce, a).dir(0, ce, -se).face(0, se, ce).hand(FLAT);
+      // (review 5: the fingers 35 degrees on from straight up the aim, toward it: square up, a push bent the wrist back
+      // past 100 degrees)
+      const du = .82 * ce + .57 * se, df = -.82 * se + .57 * ce, fu = .82 * se - .57 * ce, ff = .82 * ce + .57 * se;
+      for (const w of this.wish) w.at(.10, 1.30, .14).toward(.15, 1.34 + se * .32, .48 * ce, a).dir(0, du, df).face(0, fu, ff).hand(FLAT);
       O.toward(.24, 1.05, .10, b).dirTo(0, -1, .2, b).faceTo(-1, 0, 0, b).hand(RELAXED);   // (lowered, the fingers continuing the forearm: review 8)
       g.lean = .16 * a * (1 - .5 * b); g.crouch = .12 * (1 - a); g.step = .18 * a; g.hipF = .10 * a * (1 - .4 * b);
       return;
@@ -509,7 +513,9 @@ export class Cast {
     const upH = ease(0, HELD.ice.raise, h), rest = (1 - upH) * HELD.ice.raise;
     const up = held ? upH : upH + (1 - upH) * (rest > 1e-4 ? ease(0, rest, r) : 1), a = sin(t * 2.4);
     L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(SPREAD, BLADE, .3);
-    L.toward(.20 + .03 * a, 1.80, .12, up).dirTo(0, .3, .95, up).faceTo(-1, 0, 0, up).hand(BLADE);
+    // (review 4: fingers up and a little back, the palm toward the head, along the raised forearm: fingers forward
+    // on a vertical forearm bent the wrist 70 degrees sideways, a waiter's tray)
+    L.toward(.20 + .03 * a, 1.74, .30, up).dirTo(-.1, .8, .6, up).faceTo(-1, 0, 0, up).hand(BLADE);
     O.at(.30, 1.02, -.12).dir(0, -1, -.2).face(-1, 0, 0).hand(RELAXED);
     g.crouch = .30 - .18 * up; g.lean = .10 - .06 * up; g.wide = .09; g.hipF = .03; L.glow = 1;
     if (!held) {
@@ -529,8 +535,9 @@ export class Cast {
     const L = this.wish[0], O = this.wish[1], g = this.goal, held = this.after < 0, ab = this.ability, se = sin(this.e), ce = cos(this.e);
     if (ab === 'orb') {
       // cupped hands hold the orb, then push it out
-      L.at(.20, 1.24, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.10, 1.14, .30).dir(0, .1, 1).face(-.6, .7, 0).hand(RELAXED);
-      if (!held) { const p = this._kf(0, .14); for (const w of this.wish) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, ce, -se).face(0, se, ce).hand(CUP, FLAT, p); this.pointOut(L, p, .52); g.hipF = .06 * p; }
+      L.at(.20, 1.24, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.10, 1.14, .30).dir(-.4, .1, 1).face(-.6, .7, 0).hand(RELAXED);
+      if (!held) { const p = this._kf(0, .14); const du = .82 * ce + .57 * se, df = -.82 * se + .57 * ce, fu = .82 * se - .57 * ce, ff = .82 * ce + .57 * se;   // (the push's fingers 35 degrees on toward the aim, as the throw's: review 5)
+        for (const w of this.wish) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, du, df).face(0, fu, ff).hand(CUP, FLAT, p); this.pointOut(L, p, .52); g.hipF = .06 * p; }
       O.glow = 1; g.wide = .05;
       return;
     }
@@ -581,7 +588,7 @@ export class Cast {
       for (const w of this.wish) w.at(.26, 1.25 + .70 * p, .14).dir(0, 1, .2).face(0, -.2, 1).hand(RELAXED, SPREAD, p);
       g.lookUp = .25 * p; g.lean = -.06 * p; O.glow = 1;
       // let go: both arms thrust straight up, as the trees will
-      if (!held) { const q = this._kf(0, .1); for (const w of this.wish) w.toward(.20, 1.95, .06, q).dirTo(0, 1, 0, q); }
+      if (!held) { const q = this._kf(0, .1); L.toward(.20, 1.95, .06, q).dirTo(.15, 1, .05, q); O.toward(.20, 1.95, .06, q).dirTo(0, 1, .05, q); }   // (the lead's fingers a little out, along the arm: review 5, straight up bent 43 degrees to the thumb)
       return;
     }
     if (ab === 'grow' && this.sent >= 0) {
@@ -619,7 +626,7 @@ export class Cast {
     // one arm out level to the side, its two fingers drawing a clock's circle at the end of it; the other flat at
     // the chest; the body already turning slowly the way the hand goes
     const a = t * speed, R = .20 + .03 * ch;   // (review 5: a circle that reads from play distance)
-    L.at(.56, 1.64 + cos(a) * R, .06 + sin(a) * R).dir(1, cos(a) * .4, sin(a) * .4).face(0, -.2, 1).hand(POINT);
+    L.at(.56, 1.64 + cos(a) * R, .06 + sin(a) * R).dir(1, cos(a) * .12, sin(a) * .12).face(0, -.2, 1).hand(POINT);   // (the fingers on along the arm, the hand drawing the circle: review 5, a finger circling about the hand bent the wrist 54 degrees to the side)
     O.at(.08, 1.30, .26).dir(-1, .2, 0).face(0, 0, -1).hand(FLAT);
     O.glow = .3; g.hipS = .015 * sin(a); g.twist = -.25 - .25 * sin(t * .8 * Math.sign(speed)); g.lean = .05;
     if (!held) {

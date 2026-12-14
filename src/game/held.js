@@ -18,7 +18,9 @@ export const HELD = {
   launch: { lag: 0.067 },
   // (Ice: the blade hand is raised through the hold, over `raise` s from the press; a tap let go before it is up chops
   // from as high as it got, so the ice needs no longer wait than any other power)
-  ice: { raise: 0.12 },
+  // (review 4: raised up-forward, fingers along the forearm; held to the full raise, the ice waits `point` s more for
+  // the chop to turn the fingers down onto the aim)
+  ice: { raise: 0.12, point: 0.033 },
 };
 // (H8) The body's answer to what it throws: a recoil sized by the momentum it sends (kg m/s): a fireball's, of fire at
 // `fire` kg/m^3 (the lead's figure) over its volume at its own size and its launch speed; a ball of water's, of water

@@ -85,13 +85,15 @@ for (const aim of AIMS) {
 // a storm's call up to the sky it comes from; (3) the hand at its fastest within a frame of it (30 fps).
 // SLACK holds the ones not there yet, at what they reach now: a cap that may only come down.
 const SLACK = {    // (the worse of 30 and 60 fps)
-  Wind: { deg: 21, frames: 1 }, Tornado: { deg: 23, frames: 1 }, Fire: { deg: 45, frames: 1 }, Water: { deg: 46, frames: 1 }, Throw: { deg: 37, frames: 1 },
+  Wind: { deg: 21, frames: 1 }, Tornado: { deg: 37, frames: 1 },   // (review 5: 23 before the wrist split; the circling hand's first send frames ask 60 back and 65 to the little finger at 60 fps, and give way)
+  Fire: { deg: 45, frames: 1 }, Water: { deg: 46, frames: 1 }, Throw: { deg: 37, frames: 1 },
+ 
   'Gravity field': { deg: 18, frames: 1 }, 'Ball lightning': { deg: 17, frames: 1 },
   Mist: { deg: 56, frames: 1 }, Bloom: { deg: 82, frames: 1 }, Overgrowth: { deg: 18, frames: 1 }, Revive: { deg: 40, frames: 1 },
   Space: { deg: 13, frames: 1 },
   // (an Ice tap, review 2: it finishes its raise and chops on down across to the hip; the ice leaves on the way down,
   // the downstroke fastest in its carry across, 1-3 frames on)
-  'Ice tapped 1': { deg: 15, frames: 3 }, 'Ice tapped 2': { deg: 15, frames: 3 }, 'Ice tapped 3': { deg: 15, frames: 3 },
+  Ice: { deg: 12, frames: 4 }, 'Ice tapped 1': { deg: 15, frames: 3 }, 'Ice tapped 2': { deg: 15, frames: 3 }, 'Ice tapped 3': { deg: 15, frames: 3 },
 };
 {
 const player = { x: 500, y: 3, z: 500, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0, inWater: 0 };

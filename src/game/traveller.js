@@ -14,7 +14,9 @@ const GRIP_ALONG = 0;
 const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
 export const MAX_JOINTS = 44;
 // The furthest a hand bends from its forearm in a cast (rad): past about 80 degrees a wrist cannot go.
-export const WRIST_MOST = 1.3;
+export const WRIST_MOST = 1.31;
+// (review 5: a wrist on its own axes: flexion and extension, then toward the thumb, toward the little finger)
+export const WRIST_FLEX = 1.31, WRIST_RADIAL = .436, WRIST_ULNAR = .698;
 // How fast a solved arm's joints may turn (rad/s, in the world): in a hold, and into a release (a throw, a punch: the
 // review's 30). The joint-jump checks hold the arm to these and everything else to 25 degrees a frame.
 export const ARM_SLEW = { hold: 22, release: 30 };
@@ -205,7 +207,10 @@ export class TravellerMotion {
       const centre=(g?g.centre:r.centre), axis=(g?g.axis:r.axis);
       // (all Float64Array, like every other vector the arm's helpers see: plain arrays among them made their reads
       // generic, and a generic read of a double is boxed)
-      return {along,palm,offset:new Float64Array([centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]]),axis:new Float64Array(axis)};
+      // (review 5: across the palm toward the thumb, for the wrist's sideways bend)
+      const th=3*meta.names.indexOf(side?'RightHandThumb1':'LeftHandThumb1'), thumb=cross3(along,palm,new Float64Array(3)); unit3(thumb);
+      if(th>=0 && (b[th]-b[3*h])*thumb[0]+(b[th+1]-b[3*h+1])*thumb[1]+(b[th+2]-b[3*h+2])*thumb[2]<0) for(let l=0;l<3;l++)thumb[l]=-thumb[l];
+      return {along,palm,thumb,offset:new Float64Array([centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]]),axis:new Float64Array(axis)};
     });
     this.palms=new Float32Array(6); this.before=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.blade=null;
@@ -213,7 +218,7 @@ export class TravellerMotion {
     this.q6=new Float32Array(4); this.q6r=new Float64Array(4); this.paths=new Float64Array(24).fill(0).map((_,i)=>i%4===3?1:0); this.q7=new Float32Array(4); this.q8=new Float32Array(4);
     this.v=[0,1,2,3,4,5,6,7].map(()=>new Float64Array(3));
     this.v8=[0,1,2,3,4].map(()=>new Float64Array(3));
-    this.roll=[0,0]; this.rollN=[0,0]; this.share=new Float64Array(2); this.shareN=new Float64Array(2); this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
+    this.roll=[0,0]; this.rollN=[0,0]; this.share=new Float64Array(2); this.shareN=new Float64Array(2); this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.wl3=new Float64Array(3); this.wl4=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
     this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.airCloth=new AirCloth(); this.airCloth.on=CLOTH_AIR; this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3);
     this.reset();
@@ -773,14 +778,30 @@ export class TravellerMotion {
     qmul(qconj(G,pa),H,local); for(let l=0;l<4;l++)p[9+4*arm+l]=local[l];
     this.slewArm(side,true);
   }
-  // a hand's world turn G brought within WRIST_MOST of its forearm's (Gf) (bind directions: the forearm's fa, the hand's along)
-  wristIn(Gf,fa,G,along) {
-    const W1=this.wl1, W2=this.wl2, Q=this.wq;
-    rotate(Gf,fa,W1); rotate(G,along,W2);
-    const c=max(-1,min(1,(W1[0]*W2[0]+W1[1]*W2[1]+W1[2]*W2[2]))), a=Math.acos(c);
-    if(a<=WRIST_MOST) return;
-    cross3(W2,W1,Q); const l=sqrt(Q[0]*Q[0]+Q[1]*Q[1]+Q[2]*Q[2]);
-    if(l>1e-6){ const t=(a-WRIST_MOST)*.5, sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); }
+  // a hand's world turn G brought within what a wrist does of its forearm's (Gf) (bind directions: the forearm's fa;
+  // the hand's rest frame R), split on the hand's own axes (review 5): flexion and extension within WRIST_FLEX, the
+  // sideways bend in the palm's plane within WRIST_RADIAL toward the thumb and WRIST_ULNAR toward the little finger
+  // (one angle against the forearm let a hand bend 74 degrees sideways, a waiter's tray). The hand gives way: turned
+  // the least way that brings the forearm, seen from the hand, back inside.
+  wristIn(Gf,fa,G,R) {
+    const W1=this.wl1, A=this.wl2, N=this.wl3, L=this.wl4, Q=this.wq;
+    rotate(Gf,fa,W1); rotate(G,R.along,A);
+    // (first the whole bend within WRIST_MOST, the shortest way, as before: read past a right angle, the split's flexion
+    // wraps from +180 to -180, and a hand folded back in a fast turn flipped 86 degrees in a frame)
+    { const c=max(-1,min(1,W1[0]*A[0]+W1[1]*A[1]+W1[2]*A[2])), an=Math.acos(c);
+      if(an>WRIST_MOST){ cross3(A,W1,Q); const l=sqrt(Q[0]*Q[0]+Q[1]*Q[1]+Q[2]*Q[2]);
+        if(l>1e-6){ const t=(an-WRIST_MOST)*.5, sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); rotate(G,R.along,A); } } }
+    rotate(G,R.palm,N); rotate(G,R.thumb,L);
+    const a=W1[0]*A[0]+W1[1]*A[1]+W1[2]*A[2], b=W1[0]*N[0]+W1[1]*N[1]+W1[2]*N[2], c=W1[0]*L[0]+W1[1]*L[1]+W1[2]*L[2];
+    const flex=Math.atan2(-b,a), dev=Math.asin(max(-1,min(1,-c)));
+    const f2=max(-WRIST_FLEX,min(WRIST_FLEX,flex)), d2=max(-WRIST_ULNAR,min(WRIST_RADIAL,dev));
+    if(f2===flex && d2===dev) return;
+    // the forearm as it may be seen from the hand, in the world as the hand is now; the hand turned to bring it there
+    const cd=cos(d2), cf=cos(f2), sf=sin(f2), sd=sin(d2);
+    for(let l=0;l<3;l++)A[l]=cd*(cf*A[l]-sf*N[l])-sd*L[l];
+    const k=max(-1,min(1,A[0]*W1[0]+A[1]*W1[1]+A[2]*W1[2])), t=Math.acos(k)*.5;
+    cross3(A,W1,Q); const l=sqrt(Q[0]*Q[0]+Q[1]*Q[1]+Q[2]*Q[2]);
+    if(l>1e-6){ const sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); }
   }
   // No joint of the arm turns faster than a quick arm can (ARM_SLEW, rad/s), from where last frame left it, seen in the
   // world, each joint after its parent: the solve's answer can leap a long way as a hand sweeps past the shoulder or the
@@ -798,7 +819,7 @@ export class TravellerMotion {
       for(let l=0;l<4;l++)pa[l]=p[i+l];
       qmul(Gp,pa,Gj);
       if(Was[24+side]){ this.slewMost=most; this.slew(Gj,0,Was,o); }
-      if(n===2 && wrist) this.wristIn(Gp,fa,Gj,R.along);
+      if(n===2 && wrist) this.wristIn(Gp,fa,Gj,R);
       for(let l=0;l<4;l++)Now[o+l]=Gj[l];
       qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
       for(let l=0;l<4;l++)Gp[l]=Gj[l];
