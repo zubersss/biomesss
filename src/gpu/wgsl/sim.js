@@ -1,5 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { LIFT, LATENT, MELT, AIR, FLAME } from '../../game/lift.js';
+import { SPREAD, ROTH, MIDFLAME, FUEL } from '../../game/fire.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1339,6 +1340,18 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 // firmly the ground grips loose sand.
 export const GROUND = /* wgsl */`
 ${SIM_COMMON}
+${SPREAD ? `// Rothermel's spread for short grass (game/fire.js spreadRate, the same numbers), m/s: the wind along the way (m/s,
+// the grid's), the ground's rise along it, the ground's wetness 0..1
+fn spreadRate(along : f32, rise : f32, wet : f32) -> f32 {
+  let mf = 0.04 + 0.30 * clamp(wet, 0.0, 1.0);
+  let r = mf / ${FUEL.mx};
+  let em = 1.0 - 2.59 * r + 5.11 * r * r - 3.52 * r * r * r;
+  if (r >= 1.0 || em <= 0.0) { return 0.0; }
+  let r0 = ${ROTH.k0.toFixed(4)} * em / (250.0 + 1116.0 * mf);
+  let U = min(max(along, 0.0) * ${(MIDFLAME / (0.3048 / 60)).toFixed(4)}, 96.8 * pow(${ROTH.ir0.toFixed(4)} * em, 1.0 / 3.0));
+  let t = max(rise, 0.0);
+  return r0 * (1.0 + ${ROTH.cw.toExponential(6)} * pow(max(U, 1e-6), ${ROTH.b.toFixed(6)}) + ${ROTH.cs.toFixed(4)} * t * t) * ${(0.3048 / 60).toExponential(6)};
+}` : ''}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;
 @group(1) @binding(2) var tV : texture_2d<f32>;
@@ -1399,7 +1412,7 @@ fn groundCell(id : vec3u) -> u32 {
   // ---- heat: spreads a little by itself, much more from burning neighbours down the wind and up the slope
   let Tamb = max(U.b.y - U.b.z * max(h0, 0.0), -40.0);          // (no colder than -40 on the highest peaks of a world)
   let hN4 = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
-  var heatIn = 0.0; var lap = 0.0;
+  var heatIn = 0.0; var lap = 0.0; var front = 0.0;
   for (var i = 0; i < 4; i++) {
     lap += sn[i].y - T;
     let toMe = -E[i];
@@ -1414,6 +1427,9 @@ fn groundCell(id : vec3u) -> u32 {
     // (worked out only beside a burning neighbour: everywhere else it adds nought, and this loop runs for every cell
     // of the window each step, so the phone skips it there. Review of round 2: unbranched, it cost every cell four
     // fireWinds and four exp2s)
+    ${SPREAD ? `// (a burning neighbour brings this cell to ignition in its size over Rothermel's spread along the way from it:
+    // the most of them, not their sum, so a front runs as fast as the fire does and no faster, whatever the grid)
+    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadRate(dot(toMe, wnd.xy), (h0 - hN4[i]) / cell, wet) / cell); }` : `
     if (sn[i].w > 0.0) {
       let wf = fireWind(dot(toMe, wnd.xy), u);
       let dh = (h0 - hn) / cell;
@@ -1421,21 +1437,34 @@ fn groundCell(id : vec3u) -> u32 {
       // float holds; 2^3 = 8, 2^-1.6 = 0.33)
       let slopeF = exp2(clamp(select(2.9, 5.7, dh > 0.0) * dh, -1.6, 3.0));
       heatIn += sn[i].w * 125.0 * wf * slopeF;
-    }
+    }`}
   }
   // (fuel and damp differ from spot to spot, so a front runs on ragged, not as a diamond with straight edges; and
   // beside a front the corners catch too. The spread of it was 0.6..1.4 until round 2: narrowed to 0.75..1.25 so
   // that the wind's and the slope's shape reads through it)
   heatIn *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);
   // (the corners as the sides: down the wind more, against it less, else a fire's back went on creeping through them)
-  if (T > Tamb + 15.0) {
+  ${SPREAD ? `// (Rothermel along the diagonal, over its length; looked at only beside a fire or a cell already warmed by one)
+  if (front > 0.0 || T > Tamb + 15.0) {
+    let D = array<vec2i, 4>(vec2i(-1, -1), vec2i(1, -1), vec2i(-1, 1), vec2i(1, 1));
+    for (var i = 0; i < 4; i++) {
+      let pc = clamp(p + D[i], vec2i(0), m); let fc = textureLoad(tS, pc, 0).w;
+      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadRate(dot(-vec2f(D[i]) * 0.7071, wnd.xy), (h0 - textureLoad(tH, pc, 0).r) / (cell * 1.4142), wet) / (cell * 1.4142)); }
+    }
+  }
+  front *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);` : `if (T > Tamb + 15.0) {
     let wd = wnd.xy * 0.7071;
     heatIn += 45.0 * (textureLoad(tS, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).w * fireWind(wd.x + wd.y, u) + textureLoad(tS, clamp(p + vec2i(1, -1), vec2i(0), m), 0).w * fireWind(wd.y - wd.x, u)
                     + textureLoad(tS, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).w * fireWind(wd.x - wd.y, u) + textureLoad(tS, clamp(p + vec2i(1, 1), vec2i(0), m), 0).w * fireWind(-wd.x - wd.y, u));
-  }
+  }`}
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / (950.0 + 280.0 * min(fan, 1.25)), 0.0, 1.0);
   T += lap * 0.0015 * PERIOD + heatIn * dt * room;
+  ${SPREAD ? `// the front's heat: from the air's temperature to the point of ignition (280 + 600 wet, below) at \`front\` of that a
+  // second, so it catches (size / spread) after the fire comes next to it. It warms fuel that has not caught yet
+  // only, and while it does the cell does not cool to the air (the front's flux is far above what the air takes)
+  let preheat = front > 0.0 && s0.w < 0.05 && covered < 0.5 && s0.z + l0.z + x0.y > 0.01;
+  if (preheat) { T = min(T + front * (280.0 + 600.0 * wet - Tamb) * dt, max(T, 281.0 + 600.0 * wet)); }` : ''}
   // ---- fire
   let litter = min(l0.z * 8.0, 1.0);
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
@@ -1499,7 +1528,8 @@ fn groundCell(id : vec3u) -> u32 {
             * textureSampleLevel(tK, sLin, skyUV(q), 0.0).y;
   let Tsun = Tamb - 1.5 + 16.0 * sunOn * mix(0.8 - 0.4 * wet, 0.15, max(snowy, step(0.02, v0.z))) * (1.0 - 0.7 * underWater);
   // cooling toward the air (water keeps its heat far longer); water boils off heat, snow soaks it up while it melts
-  T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater)));
+  ${SPREAD ? 'if (!preheat) { T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater))); }' :
+  'T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater)));'}
   // (a spring's water comes out of the ground at about four degrees, whatever the air: it warms its own ring only.
   // Until round 2 this was T = max(T, 4 * falloff), which outside every ring is max(T, 0): on every map with springs
   // no ground could be colder than 0, so snow never blew (the lift below needs it under -1.5) and the Ice power's
