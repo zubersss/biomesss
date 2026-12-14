@@ -10,7 +10,7 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, SLOPES, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, SLOPES, MEMORY, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
@@ -321,7 +321,7 @@ export class Sim {
     const wF = this.words.flux = new Words(device, 'tiles: flux', tiles, 'water flux');
     const wS = this.words.ground = new Words(device, 'tiles: ground', tiles, 'ground state');
     // (the sand and snow stage's sums over the rim of a world's window: what the wind took out, how fast it came in)
-    const wRim = this.words.rim = new Words(device, 'rim of the window', 0, 'sand and snow', 16);
+    const wRim = MEMORY ? (this.words.rim = new Words(device, 'rim of the window', 0, 'sand and snow', 16)) : null;
     this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     // Every stage reads the old copies of the fields, except inputs marked fresh.
     this.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
@@ -329,7 +329,7 @@ export class Sim {
     this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
     this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
     const alt = (code, loops) => this.altForce === 'a' ? null : unrollAll(code, loops);
-    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: [{ w: wRim }, { w: wRim, out: true }],
+    this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, words: MEMORY ? [{ w: wRim }, { w: wRim, out: true }] : [],
       alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
     this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, words: [{ w: wS, out: true }],
       alt: alt(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]) });
@@ -458,7 +458,7 @@ export class Sim {
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
     this.resetGen = (this.resetGen || 0) + 1; this.folkGen++;      // (houses lay their fuel again)
-    this._crater = null; this._settleUntil = 0;
+    this._crater = null; this._settleUntil = 0; this._craterPrior = null;
     const { map } = this;
     this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
@@ -564,6 +564,7 @@ export class Sim {
   shift(dx, dz) {
     this.folkGen++;
     if (this._crater) { this._crater.x -= dx; this._crater.z -= dz; }     // (a crater half dug goes on where it was)
+    this._craterPrior = null;
     const { device } = this, n = this.n;
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
     const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), othOf = {};
@@ -961,7 +962,10 @@ export class Sim {
       const c = world.craters.next(), n = this.n, cell = this.map.cell;
       // (one smaller than a cell would be a single pit or nothing: none)
       if (c && c.R >= CRATER.least * cell) {
-        const lip = lipScale(c.x, c.z, c.R, n, cell);
+        // (what the craters so far have dug at each cell, so that one dug into another digs only what it adds and its
+        // lip holds that: kept here as the ground state applies it; cleared when the window moves or is reset)
+        if (!this._craterPrior || this._craterPrior.length !== n * n) this._craterPrior = new Float32Array(n * n);
+        const lip = lipScale(c.x, c.z, c.R, n, cell, this._craterPrior);
         if (lip > 0 && Number.isFinite(lip)) this._crater = { ...c, lip, ground: false };
       }
     }
@@ -1032,7 +1036,7 @@ export class Sim {
       if (st.name === 'water depth' || st.name === 'water flux') { if (this.wakeRuns[st.name] > 0) this.wakeRuns[st.name]--; }
       else if (st.name === 'ground state') { tl.groundRuns++; if (u[SIM_REST + 2] === 1) tl.marksRested++; this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000); }
       if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
-      if (st.name === 'sand and snow') enc.clearBuffer(this.words.rim.target(s, k));
+      if (MEMORY && st.name === 'sand and snow') enc.clearBuffer(this.words.rim.target(s, k));
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);

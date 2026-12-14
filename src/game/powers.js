@@ -77,7 +77,7 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
-import { Craters, CRATER, burstEnergy, slamEnergy } from './crater.js';
+import { Craters, CRATER, SLAM_MARK, burstEnergy, slamEnergy } from './crater.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
@@ -922,7 +922,7 @@ export class Powers {
     // and a ring of force runs out from where it struck: a small one (the giant's: a blast)
     if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
     // (the giant digs a crater where it strikes: game/crater.js CRATER.giant; a plain bolt's pit would be under a cell)
-    if (giant) this.craters.add(bx, bz, CRATER.giant * power);
+    if (giant && !((this.waterAt(bx, bz) || 0) > 0.05)) this.craters.add(bx, bz, CRATER.giant * power);      // (not under water: its blast spends itself there)
     else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
     // (the volley's bolts in the new look, every other in the old: see BOLT, PLAIN)
     const bt = { x: bx, y, z: bz, age: 0, nu: quiet, life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life, size: giant ? GIANT.size : 1,
@@ -2348,8 +2348,8 @@ export class Powers {
             this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
           }
         } else if (i === GRAVITY) {
-          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam';
-          this.craters.add(ax, az, slamEnergy(rr, 5.5 * f));      // (its hollow is a crater: game/crater.js) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, SLAM_MARK); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          this.craters.add(ax, az, slamEnergy(rr, 5.5 * f));      // (its hollow is a crater: game/crater.js; its pulse is marked so)
           // (its ring starts at the slam's rim and runs out from there)
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
         }
