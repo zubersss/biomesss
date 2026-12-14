@@ -394,11 +394,13 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
   // the feet stay on the ground through a cast's crouch (review 12: the Landing clip's legs blended in for a crouch
   // took the ankles 5-10 cm into the ground): every ability held and let go, each ankle within 2 cm of standing
   {
-    const r0 = rig(2, true); r0.frames(40); const stand = [r0.j[10], r0.j[22]];
-    let worst = 0, where = '';
+    const r0 = rig(2, true); r0.frames(40); const stand = [r0.j[10], r0.j[22]], standToe = [r0.j[13], r0.j[25]];
+    let worst = 0, where = '', toeWorst = 0, toeWhere = '';
     for (let kind = 0; kind < 10; kind++) for (const ab of ABILITIES[kind].map(a => a.key)) {
       const r = rig(2, true); r.frames(10);
-      const look = l => { for (const k of [0, 1]) { const d = stand[k] - r.j[3 * (k ? 7 : 3) + 1]; if (d > worst) { worst = d; where = kind + ' ' + ab + ' ' + l; } } };
+      const look = l => { for (const k of [0, 1]) { const d = stand[k] - r.j[3 * (k ? 7 : 3) + 1]; if (d > worst) { worst = d; where = kind + ' ' + ab + ' ' + l; }
+        // (review 13: and the toes: a crouch's flat foot pitched toe-down 3-4.5 cm under standing)
+        const dt = standToe[k] - r.j[3 * (k ? 8 : 4) + 1]; if (dt > toeWorst) { toeWorst = dt; toeWhere = kind + ' ' + ab + ' ' + l; } } };
       r.world.castKind = kind; r.world.castAbility = ab; r.world.castCharge = 1; for (let i = 0; i < 40; i++) { r.frames(1); look('held'); }
       r.world.castKind = -1; r.world.castLetGo = kind; r.world.castLetGoAbility = ab; r.frames(1); r.world.castLetGo = -1; for (let i = 0; i < 30; i++) { r.frames(1); look('let go'); }
     }
@@ -414,7 +416,8 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     console.log('after a run: the ankles within ' + (afterRun * 100).toFixed(1) + ' cm of standing (' + runWhere + ')');
     assert.ok(afterRun <= .02, 'an ankle ' + (afterRun * 100).toFixed(1) + ' cm off standing ' + runWhere);
     assert.ok(worst <= .02, 'an ankle ' + (worst * 100).toFixed(1) + ' cm into the ground (' + where + ')');
-    console.log('crouches: the ankles ' + (worst * 100).toFixed(1) + ' cm below standing at most (' + where + ')');
+    console.log('crouches: the ankles ' + (worst * 100).toFixed(1) + ' cm below standing at most (' + where + '); the toes ' + (toeWorst * 100).toFixed(1) + ' cm (' + toeWhere + ')');
+    assert.ok(toeWorst <= .015, 'a toe ' + (toeWorst * 100).toFixed(1) + ' cm under standing (' + toeWhere + ')');
   }
   // the recoil (H8 d): what is let go rocks the hips back no more than 0.15 m, however hard it is thrown; and it leaves
   // the sword-out pose and the three-point landing as they are (a kick in either changes no joint)

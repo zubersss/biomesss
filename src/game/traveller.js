@@ -222,12 +222,12 @@ export class TravellerMotion {
     this.v8=[0,1,2,3,4].map(()=>new Float64Array(3));
     this.roll=[0,0]; this.rollN=[0,0]; this.share=new Float64Array(2); this.shareN=new Float64Array(2); this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.wl3=new Float64Array(3); this.wl4=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.airCloth=new AirCloth(); this.airCloth.on=CLOTH_AIR; this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.airCloth=new AirCloth(); this.airCloth.on=CLOTH_AIR; this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3); this.toeY=new Float32Array(2); this.toeV=new Float64Array(3);
     this.reset();
     // (each ankle's height standing: the lowest the Idle clip takes it, the floor a crouch plants the feet no lower
     // than, so standing as the clip has it is never lifted)
-    { const p=this.pose, U=new Float32Array(TRAVELLER_FLOATS), F0=new Float32Array(24), n=32; this.root[0]=this.root[1]=0; this.ankleY[0]=this.ankleY[1]=9;
-      for(let i=0;i<n;i++){ sample(this.clips.Idle,i/n,p); this.skeleton(U,null,F0); this.ankleY[0]=min(this.ankleY[0],this.joints[10]); this.ankleY[1]=min(this.ankleY[1],this.joints[22]); }
+    { const p=this.pose, U=new Float32Array(TRAVELLER_FLOATS), F0=new Float32Array(24), n=32; this.root[0]=this.root[1]=0; this.ankleY[0]=this.ankleY[1]=9; this.toeY[0]=this.toeY[1]=9;
+      for(let i=0;i<n;i++){ sample(this.clips.Idle,i/n,p); this.skeleton(U,null,F0); this.ankleY[0]=min(this.ankleY[0],this.joints[10]); this.ankleY[1]=min(this.ankleY[1],this.joints[22]); this.toeY[0]=min(this.toeY[0],this.joints[13]); this.toeY[1]=min(this.toeY[1],this.joints[25]); }
       this.ankleY[2]=1; this.joints.fill(0); }
   }
   reset() {
@@ -373,7 +373,10 @@ export class TravellerMotion {
     // blended in for a crouch took the ankles down 5-10 cm) (review 1: a constant, the Idle clip's own standing ankles, taken at load: learnt from the clips as they played,
     // it took a stride's raised ankles and kept the feet 0.3 m up through a cast after a run)
     // (only when something moves: a held storm or a light field stands as the clips have it, in one pass)
-    if(brace>.01 || (stand>.01 && moved>1e-3) || (stand>.01 && this.cast.body.crouch>.005) || wl) {
+    // (review 13: and while the crouch lasts past the cast's stance, as it eases out after a let-go: the Landing clip's
+    // legs, unplanted, put the toes 2.6 cm into the ground)
+    const crouchW=this.gestures&&pl.onGround?this.cast.body.crouch*(1-fly):0;
+    if(brace>.01 || (stand>.01 && moved>1e-3) || (stand>.01 && this.cast.body.crouch>.005) || crouchW>.005 || wl) {
       const j=this.joints, g=this.global;
       for(let k=0;k<2;k++){const a=k?7:3;
         for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
@@ -431,7 +434,7 @@ export class TravellerMotion {
         (QA[0]=bow,QA[1]=0,QA[2]=0,quaternion(q,16)); this.turn(p,q,16);
         (QA[0]=bow,QA[1]=0,QA[2]=0,quaternion(q,17)); this.turn(p,q,17);
       }
-      this.plant=max(brace,stand,wl?still:0);
+      this.plant=max(brace,stand,wl?still:0,min(1,crouchW*8));
       this.skeleton(u,palm,fu);
       this.plant=0; this.root[0]=this.root[1]=0;
     }
@@ -876,6 +879,19 @@ export class TravellerMotion {
     const Gthigh=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
     const Gshin=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
     const Gfoot=q[2]; for(let l=0;l<4;l++)Gfoot[l]=F.rot[4*side+l];
+    // (review 13: the foot pitched toe-up about the ankle where the leg put it, as far as keeps its toes no lower
+    // than standing (the Idle clip's, taken at load): a crouch's foot went 3-4.5 cm toe-down into the ground. Not in
+    // a brace: its kneel sets the feet)
+    if(this.cast.brace<.001){
+      const tb=3*(hip+3), ab=3*(hip+2), tv=this.toeV, u7=this.v[7];
+      u7[0]=b[tb]-b[ab];u7[1]=b[tb+1]-b[ab+1];u7[2]=b[tb+2]-b[ab+2]; rotate(Gfoot,u7,tv);
+      // (turned about the body's x axis: in the y-z plane, forward -z, from its angle now to the one that lifts it)
+      const ryz=sqrt(tv[1]*tv[1]+tv[2]*tv[2]), under=this.toeY[side]-(S[1]+dT[1]*d+tv[1]);
+      if(under>1e-4 && ryz>.02){
+        const want=Math.asin(max(-1,min(1,(tv[1]+under)/ryz)))-Math.atan2(tv[1],-tv[2]), r=q[5];
+        r[0]=sin(want*.5);r[1]=0;r[2]=0;r[3]=cos(want*.5); qmul(r,Gfoot,Gfoot);
+      }
+    }
     const gs=q[3]; gs[0]=-g[0];gs[1]=-g[1];gs[2]=-g[2];gs[3]=g[3];
     const local=q[4], t=this.temp;
     qmul(gs,Gthigh,local); t.set(local,1+4*hip);
