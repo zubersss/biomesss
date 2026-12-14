@@ -192,14 +192,15 @@ struct Thread {
     } else if(k>=6u && B.stream.w>.5 && ((u32(B.stream.w+.5)-1u)%2u==1u)!=left && kind!=1. && kind!=4. && kind!=7. && kind!=8.) {
       // the power leaving the casting palm, two threads shaped by what it is (vertex work only): Wind a widening
       // spiral, Water a sagging beaded arc thick at the hand, Gravity dashes running in to a narrowing tip at the palm,
-      // Storm jagged and flickering (to the aim on a strike), Space straight with a ripple running along it. None but a
+      // Storm jagged and flickering (to the aim on a strike), Mist a faint wide haze fanning +-0.3 m (1.5 m at most), Space straight with a ripple running along it. None but a
       // strike goes past 60 % of the way.
       let full=length(B.stream.xyz);
       let dir=turn(B.stream.xyz/max(full,.0001));
       let side2=normalize(cross(dir,eye)+vec3f(.0001));
       let up2=normalize(cross(side2,dir));
       let g=f-6.;
-      let reach=select(min(.6*full,.7+1.4*B.effect.x+2.2*release),full,B.stream.w>2.5);
+      var reach=select(min(.6*full,.7+1.4*B.effect.x+2.2*release),full,B.stream.w>2.5);
+      if(kind==6.) { reach=min(reach,1.5); }
       let s=u*reach;
       var off=vec3f(0.);
       var width=.010;
@@ -223,6 +224,11 @@ struct Thread {
         let h2=fract(sin((n+tick*57.)*78.233)*43758.5453)*2.-1.;
         off=(side2*h1+up2*h2)*.06*sin(3.14159*u);
         shine=.5+.5*fract(sin((tick+g*7.)*91.7)*43758.5453);
+      } else if(kind==6.) {
+        // Mist: no thread, a soft haze fanning out from the palm, the two strips spread to +-0.3 m, wide and faint
+        off=side2*(g*2.-1.)*.3*u+up2*.04*sin(u*5.-time*2.+g*2.);
+        width=.03+.13*u;
+        shine=.14*(1.-.6*u);
       } else {
         off=side2*sin(u*28.-time*14.)*.022*(1.-.3*u);
       }
