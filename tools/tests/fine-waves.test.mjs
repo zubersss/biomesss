@@ -116,5 +116,24 @@ check('prints: 10 cm of snow over earth takes a 3.5 cm print (a boot packs snow 
 }
 // cracks on ice (F6): between the load's failing and safe thicknesses, from the foot over 2.5 bending lengths
 check('ice cracks between Gold\'s failing (2.1 cm) and safe (4.8 cm) thicknesses under 80 kg', Math.abs(num('ICE_FAIL') - 0.0214) < 1e-4 && Math.abs(num('ICE_SAFE') - 0.0478) < 1e-4 && num('ICE_HEAL') === 600);
+// the wading and splash push (FINE pushOf): exactly no water moved over any set of wet cells, banks round it or not
+{
+  const falloff = (d, r) => { const x = Math.min(Math.max(1 - d / Math.max(r, 0.01), 0), 1); return x * x * (3 - 2 * x); };
+  const n = 24, wet = Array.from({ length: n * n }, (_, k) => { const i = k % n, j = (k / n) | 0; return Math.hypot(i - 11.3, j - 12.1) < 7 + 2.5 * Math.sin(i * 0.9) && !(i === 14 && j > 6 && j < 18); });
+  const W = (i, j) => i >= 0 && j >= 0 && i < n && j < n && wet[j * n + i];
+  let worst = 0;
+  for (const [cx, cz, r] of [[11, 12, 0.6], [4.3, 12.2, 0.6], [11, 12, 2.5], [17.6, 9.1, 1.2]]) {
+    let sum = 0, mag = 0;
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      if (!W(i, j)) continue;
+      const q = [(i + 0.5) * CELL, (j + 0.5) * CELL], c = [cx * CELL, cz * CELL], b = (x, z) => falloff(Math.hypot(x - c[0], z - c[1]), r);
+      const b0 = b(q[0], q[1]);
+      const bL = W(i - 1, j) ? b(q[0] - CELL, q[1]) : b0, bR = W(i + 1, j) ? b(q[0] + CELL, q[1]) : b0, bD = W(i, j - 1) ? b(q[0], q[1] - CELL) : b0, bU = W(i, j + 1) ? b(q[0], q[1] + CELL) : b0;
+      const v = (4 * b0 - bL - bR - bD - bU) / Math.max(4 * (1 - falloff(CELL, r)), 0.05); sum += v; mag = Math.max(mag, Math.abs(v));
+    }
+    worst = Math.max(worst, Math.abs(sum) / mag);
+  }
+  check('the wading and splash push moves no water on an irregular pond, at its bank too (sum under 1e-9 of its peak)', worst < 1e-9 && FINE.includes('fn pushOf('), { worst });
+}
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exitCode = ok ? 0 : 1;

@@ -5499,3 +5499,20 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   them (1.74). Node: `float.test.mjs` (folk tells a bobbing body), `storm.test.mjs` (the lanes).
 - **Switch** `?float=0`. **Cost**: FINE, per wet texel two falloffs while a body bobs (U.bobs empty otherwise: one
   compare each); particles, one texel load per leaf afloat in the window.
+
+## Review of 207c841, minors (branch claude/phys-fine)
+- **Pushes that move no water** (FINE `pushOf`): wading and splashes push by minus the discrete laplacian of a bump,
+  a dry neighbour taken as the cell itself (the ripples' mirror): exactly zero-sum over any wet set, banks included
+  (node test on an irregular pond: sum < 1e-9 of the peak). Lab pond after 30 s of wading: +0.1 mm.
+- **Prints**: drawn depth fades in over its first 0.5-2 mm (no pop at the storage cut); the three pows run only where
+  a print is (one branch). A print is capped only where its snow has gone (snow left + 3 cm, the deepest ground print):
+  drying or wetting no longer rewrites one. Ground under it: mix(soil, sand, sandy), so damp sand's 1 cm shows.
+  Saturated sand slumps to 0.7 of what it takes now and stops; running water (0.05-0.3 m/s) over sand fills a print.
+- **Wake**: Airy's tail past the cusp line (exp(0.32 q (k0 r)^(2/3))); gone (< 1%) by 45 deg.
+- **Leaf drift**: leeway lowered to leaf 1.5%, twig 1% of the wind; a hook `surfaceDrift(wind)` (game/float.js; 0 here,
+  ?surfdrift= for tests) for the wind round's windwater.js surface current, in driftStep, PARTICLES and the bodies'
+  current pull (folk.js). Rig float-drift.js, warm-up 4 s: surface drift 0 at 5 m/s leaves 0.095 (0.095 expected),
+  twigs 0.063 (0.070); with 3%: 5 m/s 0.226 / 0.179 (0.245 / 0.220), 10 m/s 0.526 / 0.467 (0.507 / 0.457): a leaf at
+  ~5% of the wind with the surface current, inside the 3-5% seen... at its top.
+- **Snow density**: F6 packs from 350 kg/m3, the ground round's SNOW_RHO (game/drift.js, not on this branch): written
+  1000/350 and 350/500 here; take the import at the merge.

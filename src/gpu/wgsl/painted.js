@@ -297,7 +297,7 @@ ${KELVIN_WGSL}
 // How deep a print is drawn (m), from how deep it is (m): a fresh print in earth (5 mm) as the earth's print was drawn
 // before physics round "fine" (a slope of 0.29 over a cell), a trench in snow (35 cm) at its true depth, and between
 // them by a power of the depth (d^0.3680): deeper is always drawn deeper. (?fine=0: d is a share 0..1)
-fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d / 0.005, 0.3680), d > 1e-5)' : '0.125 * d'}; }
+fn printDrawn(d : f32) -> f32 { ${FINE_PHYS ? 'if (d <= 0.0005) { return 0.0; } return 0.0733 * pow(d / 0.005, 0.3680) * smoothstep(0.0005, 0.002, d);' : 'return 0.125 * d;'} }   // (fading in over its first 2 mm: no pop where storage lets it go)
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
   let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
@@ -867,8 +867,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
     // (the print's depth is in metres now: 'tread' stays how plainly a print shows 0..1, full from earth's 5 mm, and
     // the slope is drawn from printDrawn, so a print in earth looks as it always has and a trench in snow as deep as it is)
-    tread = ${FINE_PHYS ? 'clamp(printDrawn(f0.x) / 0.125, 0.0, 1.0)' : 'f0.x'} * nearWin; treadM = ${FINE_PHYS ? 'f0.x' : '0.0'} * nearWin;
-    fineTilt = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 * nearWin;   // (rise over a 0.25 m cell)
+    // (only where there is a print: three pows a pixel otherwise)
+    if (max(f0.x, max(fx.x, fz.x)) > 0.0005) {
+      tread = ${FINE_PHYS ? 'clamp(printDrawn(f0.x) / 0.125, 0.0, 1.0)' : 'f0.x'} * nearWin; treadM = ${FINE_PHYS ? 'f0.x' : '0.0'} * nearWin;
+      fineTilt = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 * nearWin;   // (rise over a 0.25 m cell)
+    }
     fineFoam = ${FINE_PHYS ? 'max(-f0.w, 0.0)' : '0.0'} * nearWin;      // (foam is -w, the grass trail +w; ?fine=0: w is the trail everywhere)
     waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
     // (and how the ripples curve, for the light they gather on the bed under them: two more reads, over water only)

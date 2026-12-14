@@ -1,6 +1,6 @@
 // Things that float (physics round F3): game/float.js, the body afloat and what drifts on the water, and a villager
 // thrown into a pond (folk.js). node tools/tests/float.test.mjs
-import { floatStep, restDepth, driftStep, FLOAT, FLOAT_DRIFT } from '../../src/game/float.js';
+import { floatStep, restDepth, driftStep, FLOAT, FLOAT_DRIFT, SURFACE_DRIFT } from '../../src/game/float.js';
 import { PARTICLES } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -40,12 +40,12 @@ for (const [E, swim] of [[1.7, true], [0.27, false]]) {
 // drift on the water
 {
   let v = [0, 0]; for (let k = 0; k < 300; k++) v = driftStep(v[0], v[1], 0.2, 0, 6, 0, 1 / 30, false);
-  check('a leaf drifts at the current plus 3% of the wind (0.2 + 0.18 m/s)', Math.abs(v[0] - (0.2 + 0.03 * 6)) < 1e-6 && Math.abs(v[1]) < 1e-9, v);
+  check('a leaf drifts at the current plus 1.5% of the wind (0.2 + 0.09 m/s; the surface current hook is 0 here)', Math.abs(v[0] - (0.2 + 0.015 * 6)) < 1e-6 && Math.abs(v[1]) < 1e-9, v);
   let a = [0, 0], b = [0, 0]; for (let k = 0; k < 30; k++) a = driftStep(a[0], a[1], 0.5, 0, 0, 0, 1 / 30, true); for (let k = 0; k < 60; k++) b = driftStep(b[0], b[1], 0.5, 0, 0, 0, 1 / 60, true);
   check('a twig takes on the current over its 1 s, the same at 30 and 60 frames a second', Math.abs(a[0] - b[0]) < 1e-12 && Math.abs(a[0] - 0.5 * (1 - Math.exp(-1))) < 1e-9, { a, b });
 }
 const P = PARTICLES || '';
-check('the particles drift with the same numbers', P.includes(FLOAT_DRIFT.leafLeeway.toFixed(4)) && P.includes(FLOAT_DRIFT.twigTau.toFixed(4)) && P.includes('pt.vel.xz + (vec2f(sf.z, sf.w) + lee * wnd.xy - pt.vel.xz)'));
+check('the particles drift with the same numbers', P.includes(FLOAT_DRIFT.leafLeeway.toFixed(4)) && P.includes(FLOAT_DRIFT.twigTau.toFixed(4)) && P.includes('pt.vel.xz + (vec2f(sf.z, sf.w) + ' + SURFACE_DRIFT.toFixed(4) + ' * wnd.xy + lee * wnd.xy - pt.vel.xz)'));
 
 // a villager thrown into a pond 3 m deep (folk.js): under, back up, and at its waterline
 {

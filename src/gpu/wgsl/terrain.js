@@ -56,7 +56,7 @@ ${KELVIN_WGSL}
 // How deep a print is drawn (m), from how deep it is (m): a fresh print in earth (5 mm) as the earth's print was drawn
 // before physics round "fine" (a slope of 0.29 over a cell), a trench in snow (35 cm) at its true depth, and between
 // them by a power of the depth (d^0.3680): deeper is always drawn deeper. (?fine=0: d is a share 0..1)
-fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d / 0.005, 0.3680), d > 1e-5)' : '0.125 * d'}; }
+fn printDrawn(d : f32) -> f32 { ${FINE_PHYS ? 'if (d <= 0.0005) { return 0.0; } return 0.0733 * pow(d / 0.005, 0.3680) * smoothstep(0.0005, 0.002, d);' : 'return 0.125 * d;'} }   // (fading in over its first 2 mm: no pop where storage lets it go)
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   if (n.y < 0.0) { n = -n; }
@@ -70,8 +70,11 @@ fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
     let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
-    tread = ${FINE_PHYS ? 'clamp(printDrawn(f0.x) / 0.125, 0.0, 1.0)' : 'f0.x'} * near;     // (the print's depth is in metres: printDrawn)
-    let d = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
+    var d = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
+    if (max(f0.x, max(fx.x, fz.x)) > 0.0005) {      // (only where there is a print: three pows a pixel otherwise)
+      tread = ${FINE_PHYS ? 'clamp(printDrawn(f0.x) / 0.125, 0.0, 1.0)' : 'f0.x'} * near;     // (the print's depth is in metres: printDrawn)
+      d += vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0;
+    }
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }
   ${WAKES ? `// the player's wake on the water (game/wake.js; F.grass[0].w: speed through the water, 0 out of it)

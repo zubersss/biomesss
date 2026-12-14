@@ -58,7 +58,7 @@
 // Coordinates are the window's (like the player's); villages are kept in world metres so they stay put as the
 // window moves. What befell a village (houses broken or burnt, people swallowed, what it knows) is remembered for as
 // long as the game runs.
-import { floatStep, restDepth, FLOAT, FLOATS } from './float.js';
+import { floatStep, restDepth, FLOAT, FLOATS, surfaceDrift } from './float.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
@@ -1363,7 +1363,8 @@ export class Folk {
     const ka = G / (K.vt * K.vt * c.scale), ring = SHOCK.push * Math.min(ka / KA_MAN, SHOCK.most), rx = f.wx - c.vx, rz = f.wz - c.vz;
     const push = c.state === 'down' ? ka * hyp(rx, rz) : smoothstep(K.knock * 0.4, K.knock, hyp(f.wx, f.wz)) * 0.5;
     c.vx += rx * push * dt + f.sx * ring * dt + f.px * dt; c.vz += rz * push * dt + f.sz * ring * dt + f.pz * dt;
-    if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (f.fx - c.vx) * cr * dt; c.vz += (f.fz - c.vz) * cr * dt; }
+    // (and, on its wet share, the water's wind-driven surface current: float.js surfaceDrift, the wind round's)
+    if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8, sd = surfaceDrift(f.wx, f.wz); c.vx += (f.fx + sd[0] - c.vx) * cr * dt; c.vz += (f.fz + sd[1] - c.vz) * cr * dt; }
     this._go(c, c.vx * dt, c.vz * dt, false);
     // inside a cleft's walls and short of its closed ends, BEFORE it is set on the ground at its new place: at its
     // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim

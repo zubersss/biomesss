@@ -9,11 +9,11 @@ const G = 9.81, deg = Math.PI / 180;
 const at = (U, r, a, depth = 5) => kelvinAt(Math.sin(a) * r, Math.cos(a) * r, 0, -1, U, depth);
 const env = (U, a, depth = 5) => { let m = 0; for (let r = 3; r <= 7; r += 0.01) m = Math.max(m, Math.abs(at(U, r, a, depth).h)); return m; };
 
-// 1. deep water: the wedge is 19.47 deg whatever the speed; its edge fades over a short tail (no seam)
+// 1. deep water: the wedge is 19.47 deg whatever the speed; its edge fades over Airy's tail (no seam)
 for (const U of [0.8, 1.5, 2.5]) {
   let best = 0; for (let a = 0; a <= 21 * deg; a += 0.25 * deg) best = Math.max(best, env(U, a));
-  const edge = env(U, 19.3 * deg), past = env(U, 23 * deg);
-  check(`at ${U} m/s the wake reaches the 19.47 deg line (at 19.3 deg over a fifth of its tallest) and 3.5 deg past it (the Airy tail is wider near the body, as (k0 r)^(-2/3)) under a tenth`, edge > 0.2 * best && past < 0.1 * best, { edge, past, best });
+  const edge = env(U, 19.3 * deg), past = env(U, 45 * deg);
+  check(`at ${U} m/s the wake reaches the 19.47 deg line (at 19.3 deg over a fifth of its tallest) and Airy's tail past it is gone by 45 deg (under 1%)`, edge > 0.2 * best && past < 0.01 * best, { edge, past, best });
 }
 {
   const a0 = 19.47 * deg; let jump = 0;

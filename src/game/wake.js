@@ -18,7 +18,7 @@
 // below 0.2, most near 0.5); the pressure head U^2 / 2g sets the scale; a ring spreads as 1 / sqrt(r). No wave is
 // steeper than it can stand: each system's height is held to 0.22 / |k| (its slope to 0.22, half Stokes' 0.44 between
 // the two), and the whole to 0.39 of the depth (half McCowan's 0.78). The cusp line's Airy peak grows as (k0 r)^(1/6)
-// and its edge fades over a short tail past the line (no seam where the pattern is steepest).
+// and its edge fades over Airy's tail past the line (no seam where the pattern is steepest).
 // The wake is the body's speed through the water (its velocity less the current's), drawn behind it as it goes now:
 // it has no memory, so it turns with the body at once.
 export const WAKE = {
@@ -58,8 +58,8 @@ export function kelvinAt(relx, relz, fwdx, fwdz, U, depth) {
   const frh = U / Math.sqrt(G * Math.max(depth, 0.02));
   const sig = WAKE.tanHalf / wedgeTan(frh), y = Math.abs(side) * sig;   // (the point's place in the deep wedge)
   const s = y / x, q = 1 - 8 * s * s, k0 = G / (U * U), kr = k0 * r;
-  // (past the cusp line a short tail, over (k0 r)^(-2/3) of the wedge's width, not a cut)
-  const tail = q < 0 ? Math.exp(q * 2 * Math.pow(kr, 2 / 3)) : 1;
+  // (past the cusp line Airy's tail, not a cut: it falls to 1/e by q = -1 / (0.32 (k0 r)^(2/3)))
+  const tail = q < 0 ? Math.exp(q * 0.32 * Math.pow(kr, 2 / 3)) : 1;
   if (tail < 1e-3) return out;
   const root = Math.sqrt(Math.max(q, 0));
   const pT = 2 * s / (1 + root), pD = (1 + root) / (4 * Math.max(s, 1e-3));
@@ -136,7 +136,7 @@ fn kelvinWake(rel : vec2f, fwd : vec2f, U : f32, depth : f32) -> vec3f {
   let frh = U / sqrt(9.81 * max(depth, 0.02));
   let sig = ${f8(WAKE.tanHalf)} / wedgeTan(frh); let y = abs(side) * sig;
   let s = y / x; let q = 1.0 - 8.0 * s * s; let k0 = 9.81 / (U * U); let kr = k0 * r;
-  let tail = select(1.0, exp(q * 2.0 * pow(kr, 0.6666667)), q < 0.0);
+  let tail = select(1.0, exp(q * 0.32 * pow(kr, 0.6666667)), q < 0.0);
   if (tail < 1e-3) { return vec3f(0.0); }
   let root = sqrt(max(q, 0.0));
   let pT = 2.0 * s / (1.0 + root); let pD = (1.0 + root) / (4.0 * max(s, 1e-3));

@@ -61,13 +61,18 @@ export function floatStep(s, dt, E, swimming, floor = -1e9) {
   s.y = y; s.vy = v; return s;
 }
 
-// What lies on the water drifts with the current and, a few per cent as fast, with the wind on the part that stands
-// out of it (leeway: a flat leaf some 3%, a twig 2%, as sailors and search-and-rescue tables give for flat and low
-// drifting things). It takes on that speed over tau seconds (the water's drag on a thing as light as a leaf: some
-// 0.3 s; a twig 1 s). The same arithmetic as the particles' (PARTICLES): exact for any step.
-export const FLOAT_DRIFT = { leafLeeway: 0.03, twigLeeway: 0.02, leafTau: 0.3, twigTau: 1.0 };
+// What lies on the water drifts with the current, with the wind-driven surface current (the top of the water the wind
+// drags along: some 3% of the wind; the wind round's windwater.js surfaceDrift, wired to `surfaceDrift` below at the
+// merge, 0 here unless ?surfdrift= sets its share for a test), and, a little more, with the wind on the part that
+// stands out of the water (leeway: a flat leaf some 1.5%, a twig 1%; with the surface current a leaf runs at some 4.5%
+// of the wind, inside the 3-5% seen). It takes on that speed over tau seconds (the water's drag on a thing as light as
+// a leaf: some 0.3 s; a twig 1 s). The same arithmetic as the particles' (PARTICLES): exact for any step.
+export const FLOAT_DRIFT = { leafLeeway: 0.015, twigLeeway: 0.01, leafTau: 0.3, twigTau: 1.0 };
+export const SURFACE_DRIFT = (() => { const q = typeof location === 'undefined' ? null : new URLSearchParams(location.search).get('surfdrift'); const v = q === null ? 0 : +q; return Number.isFinite(v) ? v : 0; })();
+// The water's own wind-driven drift at the surface (m/s) under wind (windX, windZ): the hook the wind round fills.
+export function surfaceDrift(windX, windZ) { return [SURFACE_DRIFT * windX, SURFACE_DRIFT * windZ]; }
 export function driftStep(vx, vz, curX, curZ, windX, windZ, dt, wood) {
   const lee = wood ? FLOAT_DRIFT.twigLeeway : FLOAT_DRIFT.leafLeeway, tau = wood ? FLOAT_DRIFT.twigTau : FLOAT_DRIFT.leafTau;
-  const k = 1 - Math.exp(-Math.max(dt, 0) / tau);
-  return [vx + (curX + lee * windX - vx) * k, vz + (curZ + lee * windZ - vz) * k];
+  const k = 1 - Math.exp(-Math.max(dt, 0) / tau), sd = surfaceDrift(windX, windZ);
+  return [vx + (curX + sd[0] + lee * windX - vx) * k, vz + (curZ + sd[1] + lee * windZ - vz) * k];
 }

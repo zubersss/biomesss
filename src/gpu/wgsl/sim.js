@@ -1,6 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { WAKES } from '../../game/splash.js';
-import { FLOATS, FLOAT_DRIFT } from '../../game/float.js';
+import { FLOATS, FLOAT_DRIFT, SURFACE_DRIFT } from '../../game/float.js';
 import { WETSAND, SAND_WET } from '../../game/wetsand.js';
 import { ICELOAD, iceFails, ICE } from '../../game/iceload.js';
 // ?pack=0: snow under a boot sinks to 0.6 of its depth as in round 1 (F6: it packs from 350 to 500 kg/m3)
@@ -2707,7 +2707,8 @@ fn fieldAt(q : vec2f) -> f32 {
         // wind's, over the water's drag time; from its speed at the start of the step (lying in the water it does not
         // feel the pull of the air a leaf in flight does: the leeway is that)
         let lee = select(${FLOAT_DRIFT.leafLeeway.toFixed(4)}, ${FLOAT_DRIFT.twigLeeway.toFixed(4)}, wood); let tauW = select(${FLOAT_DRIFT.leafTau.toFixed(4)}, ${FLOAT_DRIFT.twigTau.toFixed(4)}, wood);
-        let afloat = pt.vel.xz + (vec2f(sf.z, sf.w) + lee * wnd.xy - pt.vel.xz) * (1.0 - exp(-dtp / tauW));
+        // (and the water's own wind-driven surface current, the wind round's surfaceDrift: ${SURFACE_DRIFT.toFixed(4)} of the wind here)
+        let afloat = pt.vel.xz + (vec2f(sf.z, sf.w) + ${SURFACE_DRIFT.toFixed(4)} * wnd.xy + lee * wnd.xy - pt.vel.xz) * (1.0 - exp(-dtp / tauW));
         v = vec3f(afloat.x, 0.0, afloat.y);
         // (and it moved this step at that speed, not at the speed the air would have given it: not when time runs back
         // or it came through a doorway, which set where it is themselves)
@@ -3433,6 +3434,8 @@ const SAND_PRINT = 0.03;
 const MUD_PRINT = 0.02;
 const EARTH_PRINT = 0.005;
 const DAMP_SAND_PRINT = 0.01;
+// A print in saturated sand slumps this far and no further (its walls at the wet sand's slope; 0.6 to 0.85 is seen)
+const SLUMP_FLOOR = 0.7;
 // Fresh snow is laid at the game's one density, 350 kg/m3 (the ground round's SNOW_RHO): a metre of water, 2.86 of snow.
 const SNOW_PER_WATER = 1000.0 / 350.0;
 // A print is about this long (m): how steep its walls are against its depth decides how much of the snow falling on
@@ -3454,6 +3457,15 @@ const BOOT_HALF_WIDE = 0.05;
 // Foam (bubbles a breaking or splashed flow leaves): its rafts burst in some 6 to 10 s; it fades over 8 s.
 const FOAM_LIFE = 8.0;
 fn wrap(v : vec2i) -> vec2i { return ((v % N) + N) % N; }
+// A push that moves no water: minus the discrete laplacian of a bump of radius r round c, a dry neighbour taken as this
+// cell (the mirror the ripples use), so that over any set of wet cells it sums to nought exactly, bank or no bank (the
+// review: a ring of the opposite sign falling on dry cells lifted a small pond 44 mm). Scaled to 1 at the bump's middle.
+fn pushOf(q : vec2f, c : vec2f, r : f32, wet : vec4<bool>) -> f32 {
+  let b0 = falloff(distance(q, c), r);
+  let bL = select(b0, falloff(distance(q - vec2f(CELL, 0.0), c), r), wet.x); let bR = select(b0, falloff(distance(q + vec2f(CELL, 0.0), c), r), wet.y);
+  let bD = select(b0, falloff(distance(q - vec2f(0.0, CELL), c), r), wet.z); let bU = select(b0, falloff(distance(q + vec2f(0.0, CELL), c), r), wet.w);
+  return (4.0 * b0 - bL - bR - bD - bU) / max(4.0 * (1.0 - falloff(CELL, r)), 0.05);
+}
 fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let p = vec2i(id.xy);
@@ -3497,8 +3509,17 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     let fading = EARTH_FADE * (1.0 - max(snowy, sandy));
     // (what the ground here takes now: ice takes no print, but the snow lying on it does)
     let soil = mix(EARTH_PRINT, MUD_PRINT, smoothstep(0.15, 0.6, wetS));
-    let give = min(SNOW_SINK * snow, SNOW_DEEPEST) + max(min(sand, mix(SAND_PRINT, DAMP_SAND_PRINT, smoothstep(0.1, 0.5, wetS))), soil) * (1.0 - smoothstep(0.005, 0.02, vw.z));
-    tread = min(max(tread - snowing * snowy * dt, 0.0) * max(1.0 - dt * (drifting + washing + slumping + fading), 0.0), give);
+    // (the ground under it: sand where it lies, soil elsewhere, mixed over the sand's first 3 cm (the review: the larger
+    // of the two let soil's 2 cm win over damp sand's 1 cm). A print is capped only where its snow has gone: by the snow
+    // left and the deepest a ground print gets; wetting or drying the ground does not rewrite an old print)
+    let snowPart = min(SNOW_SINK * snow, SNOW_DEEPEST);
+    let give = snowPart + mix(soil, min(sand, mix(SAND_PRINT, DAMP_SAND_PRINT, smoothstep(0.1, 0.5, wetS))), sandy) * (1.0 - smoothstep(0.005, 0.02, vw.z));
+    // (water running over sand carries grains into a print and fills it; still water does not)
+    let flowFill = 0.5 * sandy * smoothstep(0.05, 0.3, length(vw.xy)) * step(0.005, vw.w);
+    tread = min(max(tread - snowing * snowy * dt, 0.0) * max(1.0 - dt * (drifting + washing + flowFill + fading), 0.0), snowPart + SAND_PRINT);
+    // (saturated sand's walls fall to their slope at once, but the hollow stays: the print slumps to SLUMP_FLOOR of
+    // what the sand takes now, and no further, until something fills it)
+    if (slumping > 0.0) { tread = max(tread * max(1.0 - dt * slumping, 0.0), min(tread, SLUMP_FLOOR * give)); }
     if (stamp) {
       let fwd = U.footDir.xy;
       let along = dot(rel, fwd); let across = rel.x * fwd.y - rel.y * fwd.x;
@@ -3536,10 +3557,10 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
       vel += reach.y - me.y * (take.x + take.y);
       foam += reach.z - me.z * (take.x + take.y);
     }` : ''}
-    // (wading and splashes push as rain drops do, the water they lift taken from round them: a push minus a quarter of
-    // the same shape twice as wide, which holds as much: so they stir and send rings but move the pond's level not at all)
-    let wd = distance(q, U.foot.xy);
-    vel += U.foot.w * (falloff(wd, 0.6) - 0.25 * falloff(wd, 1.2)) * dt * 14.0;
+    // (wading and splashes push as rain drops do, the water they lift taken from round them (pushOf): so they stir and
+    // send rings but move the pond's level not at all)
+    let wetN = vec4<bool>(fL.z < 0.5 * DRY, fR.z < 0.5 * DRY, fD.z < 0.5 * DRY, fU.z < 0.5 * DRY);
+    if (U.foot.w > 0.0) { vel += U.foot.w * pushOf(q, U.foot.xy, 0.6, wetN) * dt * 14.0; }
     // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
     // there: game/splash.js, from build 1064)
     var splashed = 0.0;
@@ -3547,7 +3568,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     // jet's height, as high for a rabbit as a man), over two cells at least)
     for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) {
       let sz = sp.z${WAKES ? ' * min(1.0, sp.w * sp.w / 0.45)' : ''}; let sw = max(sp.w, ${WAKES ? '0.5' : '0.0'});
-      let sd = distance(q, sp.xy); let s = sz * falloff(sd, sw); vel -= (s - 0.25 * sz * falloff(sd, 2.0 * sw)) * dt * 9.0; splashed += s; } }
+      vel -= sz * pushOf(q, sp.xy, sw, wetN) * dt * 9.0; splashed += sz * falloff(distance(q, sp.xy), sw); } }
     ${FLOATS ? `// (a floating body that bobs moves the water touching its waterline with it, and the rings run out from there:
     // the water's vertical speed there is drawn to the body's over a tenth of a second, F7)
     for (var k = 0; k < 2; k++) { let bb = U.bobs[k]; if (bb.w > 0.0) { vel += (bb.z - vel) * falloff(distance(q, bb.xy), max(bb.w, 0.5)) * min(dt * 10.0, 1.0); } }` : ''}
