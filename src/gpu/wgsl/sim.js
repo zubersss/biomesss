@@ -1,6 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { LIFT, LATENT, LATENT_ICE, MELT, AIR, FLAME } from '../../game/lift.js';
-import { SPREAD, ROTH, UNDER_CANOPY, SOAKED, SPOT, CATCH } from '../../game/fire.js';
+import { SPREAD, ROTH, UNDER_CANOPY, SOAKED, SPOT, CATCH, PLUME, HEAT_PLUME, BTU_FT2_MIN } from '../../game/fire.js';
 import { WET, PEN, GRIP } from '../../game/wet.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -1368,8 +1368,41 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
 // The state of the ground: wetness, temperature, fuel and fire; char, leaves on the trees, glass, and how
 // firmly the ground grips loose sand.
+// The fire's fuel and heat, for GROUND and WIND (game/fire.js, the same numbers): the dead fine fuel's moisture, the heat a
+// burning patch releases, what of it (and of hot ground) lifts the air, and the speed that heat rising reaches
+const FIRE_HEAT = /* wgsl */`
+// The dead fine fuel's moisture (game/fire.js fuelMoisture): Simard's equilibrium with the air (tAir C, rh 0..1), the
+// soil's wetness a little, and soaked by soaked ground, rain, a thick fog or frost, at once
+fn fuelMoist(tAir : f32, rh : f32, wet : f32, rain : f32, fog : f32, temp : f32) -> f32 {
+  let H = clamp(rh, 0.0, 1.0) * 100.0; let F = clamp(tAir, -40.0, 60.0) * 1.8 + 32.0;
+  var e = 21.0606 + 0.005565 * H * H - 0.00035 * H * F - 0.483199 * H;
+  if (H < 10.0) { e = 0.03229 + 0.281073 * H - 0.000578 * H * F; } else if (H < 50.0) { e = 2.22749 + 0.160107 * H - 0.01478 * F; }
+  let soak = max(max(smoothstep(0.6, 1.0, wet), smoothstep(0.0, 1e-4, rain)), max(smoothstep(0.1, 0.6, fog), smoothstep(0.0, -10.0, temp)));
+  // (U.fuel.x: the place's fine fuel lags the air by an hour, game/fire.js Fuel1h: how far it stands from its equilibrium)
+  return max(max(max(e, 0.5) / 100.0 + U.fuel.x, 0.005) + 0.08 * clamp(wet, 0.0, 1.0), ${SOAKED.toFixed(2)} * soak);
+}
+// Rothermel's reaction intensity, kW/m2, for fuel model 0 (tall grass) or 1 (hardwood litter) at moisture m
+fn reaction(model : i32, m : f32) -> f32 {
+  let mx = select(${ROTH[0].mx.toFixed(3)}, ${ROTH[1].mx.toFixed(3)}, model == 1); let r = m / mx;
+  let em = select(max(1.0 - 2.59 * r + 5.11 * r * r - 3.52 * r * r * r, 0.0), 0.0, r >= 1.0);
+  return select(${ROTH[0].ir0.toFixed(3)}, ${ROTH[1].ir0.toFixed(3)}, model == 1) * em * ${BTU_FT2_MIN};
+}
+// What lifts the air, kW/m2 (game/fire.js airHeat): the fire's convective share, hot ground's convection beyond the sun's
+// warmth, and the share of a hot spot's radiation the air takes up (${PLUME.absorbed}, labelled)
+fn airHeat(model : i32, m : f32, fire : f32, temp : f32, tAir : f32) -> f32 {
+  let fireQ = ${PLUME.convective} * reaction(model, m) * clamp(fire, 0.0, 1.0);
+  let dT = max(temp - tAir - ${PLUME.sun.toFixed(1)}, 0.0); let T = max(temp, 0.0) + 273.15; let Ta = max(tAir + ${PLUME.sun.toFixed(1)}, -60.0) + 273.15;
+  let radiated = max(${(0.9 * 5.670e-8).toExponential(6)} * (T * T * T * T - Ta * Ta * Ta * Ta) / 1000.0, 0.0);
+  return finiteOr(fireQ + ${PLUME.h.toFixed(1)} * dT / 1000.0 + select(${PLUME.absorbed} * radiated, 0.0, fire > 0.0), 0.0);
+}
+// The speed heat rising there reaches, m/s (game/fire.js plumeSource): Deardorff's scale over the wind's ${PLUME.cell} m cell
+fn plumeSource(q : f32, tAir : f32) -> f32 {
+  let T = max(tAir, -60.0) + 273.15;
+  return min(finiteOr(pow(max(9.81 / T * max(q, 0.0) * 1000.0 / ${(1.2 * 1005).toFixed(1)} * ${PLUME.cell.toFixed(1)}, 0.0), 1.0 / 3.0), 0.0), ${PLUME.most.toFixed(1)});
+}`;
 export const GROUND = /* wgsl */`
 ${SIM_COMMON}
+${FIRE_HEAT}
 ${SPREAD ? `// Rothermel's spread (game/fire.js head, the same numbers) for fuel model 0 (tall grass) or 1 (hardwood litter), the
 // fuel's moisture m, the wind w (the open wind with the powers', m/s) and the ground's rise g: the head's spread (m/s),
 // its way (.yz) and the ellipse's eccentricity (.w)
@@ -1397,16 +1430,7 @@ fn spreadGrid(hd : vec4f, u : vec2f) -> f32 {
   let c = ${Math.cos(Math.PI / 8).toFixed(6)}; let s = ${Math.sin(Math.PI / 8).toFixed(6)};
   return max(spreadAlong(hd, u), max(spreadAlong(hd, vec2f(u.x * c - u.y * s, u.x * s + u.y * c)), spreadAlong(hd, vec2f(u.x * c + u.y * s, -u.x * s + u.y * c))));
 }
-// The dead fine fuel's moisture (game/fire.js fuelMoisture): Simard's equilibrium with the air (tAir C, rh 0..1), the
-// soil's wetness a little, and soaked by soaked ground, rain, a thick fog or frost, at once
-fn fuelMoist(tAir : f32, rh : f32, wet : f32, rain : f32, fog : f32, temp : f32) -> f32 {
-  let H = clamp(rh, 0.0, 1.0) * 100.0; let F = clamp(tAir, -40.0, 60.0) * 1.8 + 32.0;
-  var e = 21.0606 + 0.005565 * H * H - 0.00035 * H * F - 0.483199 * H;
-  if (H < 10.0) { e = 0.03229 + 0.281073 * H - 0.000578 * H * F; } else if (H < 50.0) { e = 2.22749 + 0.160107 * H - 0.01478 * F; }
-  let soak = max(max(smoothstep(0.6, 1.0, wet), smoothstep(0.0, 1e-4, rain)), max(smoothstep(0.1, 0.6, fog), smoothstep(0.0, -10.0, temp)));
-  // (U.fuel.x: the place's fine fuel lags the air by an hour, game/fire.js Fuel1h: how far it stands from its equilibrium)
-  return max(max(max(e, 0.5) / 100.0 + U.fuel.x, 0.005) + 0.08 * clamp(wet, 0.0, 1.0), ${SOAKED.toFixed(2)} * soak);
-}` : ''}
+` : ''}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;
 @group(1) @binding(2) var tV : texture_2d<f32>;
@@ -1859,6 +1883,7 @@ fn groundCell(id : vec3u) -> u32 {
 //   wind  rgba16  velocity x, z (m/s), pressure, updraft (m/s)
 export const WIND = /* wgsl */`
 ${SIM_COMMON}${SINGLE_RING}
+${HEAT_PLUME ? FIRE_HEAT : ''}
 @group(1) @binding(0) var tWind : texture_2d<f32>;
 @group(1) @binding(1) var tH : texture_2d<f32>;
 @group(1) @binding(2) var tS : texture_2d<f32>;
@@ -1947,13 +1972,36 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let canopy = textureSampleLevel(tX, sLin, uv, 0.0).y;
   v *= exp(-dt * 0.9 * canopy);
   // fire: hot air rises and the air around is drawn in
-  let Tc = textureSampleLevel(tS, sLin, uv, 0.0).y;
+  ${HEAT_PLUME ? `// fire and hot ground: the heat they give the air rises (game/fire.js airHeat, plumeSource: the fire's convective share of
+  // Rothermel's reaction intensity, hot ground's convection beyond the sun's warmth and the share of its glow the air
+  // takes up, to Deardorff's speed over this cell), and the air round is drawn in toward where more heat goes up.
+  // Until round L6 both went by the ground's temperature: a grass front gave 8 to 12 m/s whatever its fuel, spread or
+  // wind, white heat 26. Worked out only where something burns or the ground is hot (elsewhere nought, as before)
+  let sC = textureSampleLevel(tS, sLin, uv, 0.0); let Tc = sC.y;
+  var src = 0.0;
+  let tAirH = airTempAt(h0);
+  if (sC.w > 0.0 || Tc > tAirH + ${PLUME.sun.toFixed(1)}) {
+    let e = 1.0 / f32(nw);
+    let model = select(0, 1, canopy > ${UNDER_CANOPY});
+    let mf = fuelMoist(tAirH, U.sky.y, sC.x, 0.0, 0.0, Tc);
+    let sL = textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0); let sR = textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0);
+    let sD = textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0); let sU = textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0);
+    src = plumeSource(airHeat(model, mf, sC.w, Tc, tAirH), tAirH);
+    // (the draw: 0.03 m/s2 for each kW/m2 of difference across two cells, up to 400: a cell all alight beside cold
+    // ground draws the air in as hard as the old law did at its 600 K bound)
+    let gQ = vec2f(airHeat(model, mf, sR.w, sR.y, tAirH) - airHeat(model, mf, sL.w, sL.y, tAirH), airHeat(model, mf, sU.w, sU.y, tAirH) - airHeat(model, mf, sD.w, sD.y, tAirH));
+    v += clamp(gQ, vec2f(-400.0), vec2f(400.0)) * 0.03 * dt;
+  }
+  // (the air comes to it in some 0.17 s, whatever the step: until round L6 a fifth of the way a step, 6 a second at 30
+  // frames a second and 1.5 a second when this stage ran every 4th)
+  var up = mix(adv.w, src, 1.0 - exp(-dt / 0.17)) + cfdUp * 0.25 * dt;` : `  let Tc = textureSampleLevel(tS, sLin, uv, 0.0).y;
   let e = 1.0 / f32(nw);
   let gT = vec2f(textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0).y,
                  textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   // (over white-hot ground harder still: up to 26 m/s)
   var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;
+`}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else

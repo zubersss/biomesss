@@ -6,6 +6,8 @@
 // front's propagating flux (I_R xi (1 + phi)). The shape: an ellipse about its head, R(theta) = R_head (1 - e) /
 // (1 - e cos theta), its length to breadth from the effective midflame wind (Anderson 1983).
 // ?spread=0: the spread as it was (125 degrees a second from each burning neighbour, times its own wind and slope rule).
+// ?plume=0: the plume's source as it was (the ground's temperature, (T - 60) 0.02 m/s and more over white heat)
+export const HEAT_PLUME = typeof location === 'undefined' || new URLSearchParams(location.search).get('plume') !== '0';
 export const SPREAD = typeof location === 'undefined' || new URLSearchParams(location.search).get('spread') !== '0';
 
 // Anderson's fuel models in Rothermel's units: the fine dead load lb/ft2 (1 h fuels; the models' heavier classes, which

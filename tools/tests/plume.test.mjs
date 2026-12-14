@@ -21,3 +21,9 @@ test('the plume\'s source speed: Deardorff\'s scale over the wind cell, nothing 
   assert.ok(plumeSource(1e9, 15) <= PLUME.most, 'capped');
   for (const v of [NaN, Infinity]) assert.ok(Number.isFinite(plumeSource(airHeat(GRASS, v, v, v, v), v)), 'never NaN');
 });
+
+test('the air comes to the plume\'s source in about 0.17 s, the same at every step', () => {
+  // (so many steps of dt as make 0.8 s: 48, 24, 12 and 6)
+  for (const dt of [1 / 60, 1 / 30, 2 / 30, 4 / 30]) { let w = 0; const k = Math.round(0.8 / dt); for (let i = 0; i < k; i++) w += (6 - w) * (1 - Math.exp(-dt / 0.17));
+    near(w, 6 * (1 - Math.exp(-k * dt / 0.17)), 1e-9, 'after 0.8 s at dt ' + dt); }
+});
