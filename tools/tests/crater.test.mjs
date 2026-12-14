@@ -112,6 +112,8 @@ for (let k = 0; k < SCHEDULES.length; k++) {
 // ---- the Slam's pulse alone is a crater: a heavy field, Crushing, and a landed Throw press their hollow as before
 {
   check('the shader takes a mode-1 gravity brush as the Slam only by its mark', GRANULAR.includes('b.d.w > 0.5 && b.d.w < 1.5 && b.e.w > ' + SLAM_MARK * 0.5), {});
+  // (and every mode-1 brush, the Slam's or not, bears down with its strength: only its hollow's z, w leave the Slam out)
+  check('the shader reads every mode-1 brush\'s strength, the Slam\'s and a field\'s alike', GRANULAR.includes('if (b.d.w > 0.5 && b.d.w < 1.5) { s = b.d.z; } else if (b.d.w > 2.5)') && GRANULAR.includes('h += vec4f(o, select(o, vec2f(0.0), slam));'), {});
   // the shader's heavyAt, for one brush at its middle: x, y with the slams, z, w without
   const heavy = (mode, s, last) => { const slam = mode > 0.5 && mode < 1.5 && last > SLAM_MARK * 0.5; let v = 0; if (mode > 0.5 && mode < 1.5) v = s; else if (mode > 2.5) v = Math.max(last, 0) * s; return { x: v, z: slam ? 0 : v }; };
   const src = readFileSync(new URL('../../src/game/powers.js', import.meta.url), 'utf8');

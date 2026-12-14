@@ -338,7 +338,7 @@ fn heavyAt(q : vec2f) -> vec4f {
     if (b.p.w != 4.0) { continue; }
     var s = 0.0;
     let slam = b.d.w > 0.5 && b.d.w < 1.5 && b.e.w > ${f32s(SLAM_MARK * 0.5)};      // (the Slam's own pulse: game/crater.js SLAM_MARK)
-    if (slam) { s = b.d.z; } else if (b.d.w > 2.5) { s = max(b.e.w, 0.0) * b.d.z; }
+    if (b.d.w > 0.5 && b.d.w < 1.5) { s = b.d.z; } else if (b.d.w > 2.5) { s = max(b.e.w, 0.0) * b.d.z; }
     if (s <= 0.0) { continue; }
     let d = distance(q, b.p.xy) / max(b.p.z, 0.01);
     let o = vec2f(s * (1.0 - smoothstep(0.5, 1.0, d)), s * smoothstep(0.8, 1.05, d) * (1.0 - smoothstep(1.05, 1.5, d)));
