@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { LIFT, LATENT, MELT, AIR } from '../../game/lift.js';
+import { LIFT, LATENT, MELT, AIR, FLAME } from '../../game/lift.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -471,8 +471,12 @@ fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); ${LIFT ? `
   // LATENT degrees of the skin for each metre of snow; game/lift.js. GROUND takes that heat off, so the snow holds the
   // ground at 0 C and melts as fast as the sun and the air bring heat, not faster. Until this round the melt was this
   // rate law alone and the ground was pulled to 0 C for nothing: about ten times the melt the heat could pay for)
-  let dt = stepDt();
-  return min(snow, min((0.00004 * t + 0.0000004 * t * t) * dt, t / ${LATENT.toFixed(1)} * min(dt / ${MELT.hold.toFixed(2)}, 1.0)));` :
+  // (where the ground is hotter than that hold can pass on, a flame tapped on it or white heat, it gives the snow a
+  // flame's radiation and convection, eps sigma (T^4 - 273^4) + h (T - 273): game/lift.js flameFlux)
+  let dt = stepDt(); let TK = t + 273.15;
+  let flame = ${FLAME.eps * FLAME.sigma} * (TK * TK * TK * TK - ${(273.15 ** 4).toExponential(6)}) + ${FLAME.h.toFixed(1)} * t;
+  let heat = min(t, max(t * min(dt / ${MELT.hold.toFixed(2)}, 1.0), flame * dt / ${MELT.skin.toFixed(1)}));
+  return min(snow, min((0.00004 * t + 0.0000004 * t * t) * dt, heat / ${LATENT.toFixed(1)}));` :
   'return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt());'} }
 // The air's temperature over ground at height h (m): the place's at sea level, cooling with height (as GROUND has it)
 fn airTempAt(h : f32) -> f32 { return max(U.b.y - U.b.z * max(h, 0.0), -40.0); }

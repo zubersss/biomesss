@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Player, JUMP, G, AIR_K, WALK } from '../../src/game/player.js';
-import { airUp, ridgeUp, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowPace, snowJump, meltStep, LATENT, MELT, AIR } from '../../src/game/lift.js';
+import { airUp, ridgeUp, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowPace, snowJump, meltStep, flameFlux, LATENT, MELT, AIR } from '../../src/game/lift.js';
 
 const still = { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: false };
 const flat = (h, o = {}) => ({ solid: h, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, heightAt: () => h, top: 1400, ...o });
@@ -127,4 +127,20 @@ test('melting snow takes its heat: slower, paid for, the ground held near 0 C, t
   for (const dt of [1 / 60, 4 / 20, 1]) { let T = 50; const m = meltStep(1, T, dt); T -= m * LATENT; assert.ok(T >= -1e-9, 'no overshoot at dt ' + dt + ': ' + T); }
   // when the snow is gone the ground warms
   const thin = snowfield(10.9, 0.002, 3600, 1 / 30); assert.equal(thin.snow, 0);
+});
+
+test('snow under a flame melts at the flame\'s radiation and convection, and never faster than its heat', () => {
+  // q = 0.9 sigma (T^4 - 273^4) + 25 (T - 273): about 70 kW/m2 at 1000 K, 0.86 MW at 2000 K, 4.2 MW at 3000 K
+  near(flameFlux(1000 - 273.15), 0.9 * 5.670e-8 * (1000 ** 4 - 273.15 ** 4) + 25 * (1000 - 273.15), 1e-6, 'q(1000 K)');
+  const rhoL = MELT.rhoSnow * MELT.fusion;
+  for (const TK of [800, 1200, 2000, 3000]) {
+    const t = TK - 273.15, per10 = dt => { let m = 0; for (let s = 0; s < 10 - 1e-9; s += dt) m += meltStep(10, t, dt); return m; };
+    const m = per10(1 / 30), flame = flameFlux(t) * 10 / rhoL, held = MELT.skin * t / MELT.hold * 10 / rhoL;
+    // the skin pinned at T gives the snow the more of the flame's flux and its own heat handed over in 0.4 s
+    near(m, Math.max(flame, held), 0.02 * Math.max(flame, held), `${TK} K, cm per 10 s`);
+    // (at white heat a step of 4/30 s can pass on no more than all the heat the skin holds: within a quarter)
+    assert.ok(per10(4 / 30) > 0.75 * m, TK + ' K at the slowest schedule');
+  }
+  assert.ok(per10Cm(3000) > 30, 'white heat melts deep snow fast');
+  function per10Cm(TK) { let m = 0; for (let s = 0; s < 10 - 1e-9; s += 1 / 30) m += meltStep(10, TK - 273.15, 1 / 30); return m * 100; }
 });

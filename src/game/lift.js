@@ -118,11 +118,21 @@ export function snowJump(sink) { return Math.sqrt(SNOW.push / (SNOW.push + Math.
 // 40 / 0.25 = 160 J/(m2 K). Melting a metre of snow therefore cools it by LATENT degrees.
 export const MELT = { rhoSnow: 1000 / 3, fusion: 334000, skin: 160, hold: 0.4 };
 export const LATENT = MELT.rhoSnow * MELT.fusion / MELT.skin;
-// The CPU copy of meltOf (wgsl/sim.js): metres of snow melted in a step of dt at skin temperature t (C), and how much
-// that cools the skin. The old rate law stands, but the melt can take no more heat than the skin has over 0 C, handed
-// over in `hold` s (0.4 s: the 2.5 a second the old pull to 0 C ran at, so the ground is held as near 0 C as before,
-// and longer than any step, so it never overshoots below 0).
+// What a hot cell gives the snow on it, W/m2: a flame's (or white-hot ground's) radiation and convection at its
+// temperature t (C), q = eps sigma (T^4 - 273^4) + h (T - 273), eps 0.9, h 25 W/(m2 K).
+export const FLAME = { eps: 0.9, sigma: 5.670e-8, h: 25 };
+export function flameFlux(t) {
+  const T = Math.max(t, 0) + 273.15;
+  return FLAME.eps * FLAME.sigma * (T * T * T * T - 273.15 ** 4) + FLAME.h * (T - 273.15);
+}
+// The CPU copy of meltOf (wgsl/sim.js): metres of snow melted in a step of dt at skin temperature t (C). The old rate law
+// stands, but the melt can take no more heat than the skin is given: what it holds over 0 C, handed over in `hold` s
+// (0.4 s: the 2.5 a second the old pull to 0 C ran at, so the ground is held as near 0 C as before), or, where it is
+// hotter (a flame tapped on it, white heat), the flame's flux over the step, whichever is more; never more than all the
+// heat it holds, so it never overshoots below 0 C. Held steadily, a fire's melt is the heat it puts in over rho L.
 export function meltStep(snow, t, dt) {
   const T = Math.max(t, 0), rate = (0.00004 * T + 0.0000004 * T * T) * dt;
-  return Math.min(snow, LIFT ? Math.min(rate, T / LATENT * Math.min(dt / MELT.hold, 1)) : rate);
+  if (!LIFT) return Math.min(snow, rate);
+  const heat = Math.min(T, Math.max(T * Math.min(dt / MELT.hold, 1), flameFlux(T) * dt / MELT.skin));
+  return Math.min(snow, rate, heat / LATENT);
 }
