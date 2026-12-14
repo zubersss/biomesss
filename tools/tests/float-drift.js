@@ -36,13 +36,18 @@ await h.run(120);                                  // (they take on their speed:
 const p0 = await read(), Va = await h.read('V');
 await h.run(90);
 const p1 = await read(), Vb = await h.read('V');
+// (and against the wind it lies in: the field's own over the pond, some 0.9 of the wind asked; the leeway and the
+// surface drift are shares of that)
+const Wf = await h.read('wind'), nw = Math.round(Math.sqrt(Wf.length / 4)), wcs = n * cell / nw;
+const wAt = (x, z) => (Math.floor(z / wcs) * nw + Math.floor(x / wcs)) * 4;
 // (each floater against the water's own current along its path: the field's x speed where it started and where it ended,
 // at both times; what is left over the surface drift is its leeway, the review of F6)
 const T = 90 * g.world.dt;
-const mean = (lo, hi) => { let s = 0, lee = 0, c = 0, bad = 0; for (let i = lo; i < hi; i++) { const k = (first + i) * 8; if (p1[k + 3] <= 0 || p0[k + 3] <= 0) continue; if (!Number.isFinite(p1[k])) { bad++; continue; }
+const mean = (lo, hi) => { let s = 0, lee = 0, ws = 0, c = 0, bad = 0; for (let i = lo; i < hi; i++) { const k = (first + i) * 8; if (p1[k + 3] <= 0 || p0[k + 3] <= 0) continue; if (!Number.isFinite(p1[k])) { bad++; continue; }
   const u = (Va[at(p0[k], p0[k + 2]) * 4] + Vb[at(p1[k], p1[k + 2]) * 4] + Va[at(p1[k], p1[k + 2]) * 4] + Vb[at(p0[k], p0[k + 2]) * 4]) / 4, sp = (p1[k] - p0[k]) / T;
-  s += sp; lee += (sp - u - SD * W) / W; c++; }
-  return { speed: +(s / Math.max(c, 1)).toFixed(3), leeway: +(lee / Math.max(c, 1)).toFixed(4), alive: c, bad }; };
+  const w = (Wf[wAt(p0[k], p0[k + 2])] + Wf[wAt(p1[k], p1[k + 2])]) / 2;
+  s += sp; lee += (sp - u - SD * w) / w; ws += w; c++; }
+  return { speed: +(s / Math.max(c, 1)).toFixed(3), windThere: +(ws / Math.max(c, 1)).toFixed(2), leeway: +(lee / Math.max(c, 1)).toFixed(4), alive: c, bad }; };
 out.leaves = mean(0, N / 2); out.twigs = mean(N / 2, N);
 out.expect = { wind: W, surfaceDrift: SD, leaves: +(cur + (0.015 + SD) * W).toFixed(3), twigs: +(cur + (0.01 + SD) * W).toFixed(3) };
 want('a leaf\'s leeway, over its own current and the surface drift, is 1.5% of the wind (within 0.2%)', Math.abs(out.leaves.leeway - 0.015) < 0.002 && out.leaves.alive > 100, out);
