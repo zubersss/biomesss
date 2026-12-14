@@ -402,6 +402,17 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
       r.world.castKind = kind; r.world.castAbility = ab; r.world.castCharge = 1; for (let i = 0; i < 40; i++) { r.frames(1); look('held'); }
       r.world.castKind = -1; r.world.castLetGo = kind; r.world.castLetGoAbility = ab; r.frames(1); r.world.castLetGo = -1; for (let i = 0; i < 30; i++) { r.frames(1); look('let go'); }
     }
+    // (review 1: after a run, the stride's raised ankles were taken for standing: a crouching cast after a 5.5 m/s run,
+    // and a landing from a running jump, keep the feet down too, within 2 cm of standing either way)
+    let afterRun = 0, runWhere = '';
+    const look2 = (r, l) => { for (const k of [0, 1]) { const d = Math.abs(stand[k] - r.j[3 * (k ? 7 : 3) + 1]); if (d > afterRun) { afterRun = d; runWhere = l; } } };
+    { const r = rig(2, true); r.frames(10); r.pl.speed = 5.5; for (let i = 0; i < 40; i++) { r.pl.stride = (r.pl.stride || 0) + 5.5 / 30; r.frames(1); } r.pl.speed = 0;
+      r.world.castKind = 4; r.world.castCharge = 1; for (let i = 0; i < 40; i++) { r.frames(1); if (i > 12) look2(r, 'Ice held after a run'); } }
+    { const r = rig(2, true); r.frames(10); r.pl.speed = 5.5; for (let i = 0; i < 30; i++) { r.pl.stride = (r.pl.stride || 0) + 5.5 / 30; r.frames(1); }
+      r.pl.onGround = false; for (let i = 0; i < 15; i++) r.frames(1); r.pl.onGround = true; r.pl.landed = 9; r.pl.speed = 0; r.frames(1); r.pl.landed = 0;
+      for (let i = 0; i < 100; i++) { r.frames(1); if (i > 70) look2(r, 'after a running jump\'s landing, the brace over'); } }
+    console.log('after a run: the ankles within ' + (afterRun * 100).toFixed(1) + ' cm of standing (' + runWhere + ')');
+    assert.ok(afterRun <= .02, 'an ankle ' + (afterRun * 100).toFixed(1) + ' cm off standing ' + runWhere);
     assert.ok(worst <= .02, 'an ankle ' + (worst * 100).toFixed(1) + ' cm into the ground (' + where + ')');
     console.log('crouches: the ankles ' + (worst * 100).toFixed(1) + ' cm below standing at most (' + where + ')');
   }

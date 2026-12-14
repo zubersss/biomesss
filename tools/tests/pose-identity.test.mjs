@@ -91,6 +91,10 @@ if (process.argv.includes('--record')) {
   let most = 0, at = -1; for (let i = 0; i < na; i++) { const d = Math.abs(a[i] - A[i]); if (!(d <= most)) { most = d; at = i; } }
   let mostB = 0; for (let i = 0; i < nb; i++) { const d = Math.abs(b[i] - B[i]); if (!(d <= mostB)) mostB = d; }
   const where = at < 0 ? '' : ' (' + (marks.filter(x => +x.split('@')[1] <= at).pop() || '') + ')';
+  // (each part of the script that differs, and by how much: what a change moved)
+  const ends = marks.map(x => +x.split('@')[1]).concat([na]), seg = [];
+  for (let k = 0; k < marks.length; k++) { let d = 0; for (let i = ends[k]; i < ends[k + 1]; i++) d = Math.max(d, Math.abs(a[i] - A[i])); if (d >= 1e-9) seg.push(marks[k].split(' @')[0] + ' ' + d.toExponential(1)); }
+  if (seg.length) console.log('differs in: ' + seg.join('; '));
   console.log('pose-identity: ' + (f64.length / 16) + ' frames; joints and hands differ at most ' + most + where + ', the cast arms ' + mostB);
   assert.ok(most < 1e-9 && mostB < 1e-9, 'the pose differs by ' + Math.max(most, mostB) + where);
   console.log('pose-identity: all passed');
