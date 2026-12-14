@@ -89,6 +89,9 @@ const SLACK = {    // (the worse of 30 and 60 fps)
   'Gravity field': { deg: 18, frames: 1 }, 'Ball lightning': { deg: 17, frames: 1 },
   Mist: { deg: 56, frames: 1 }, Bloom: { deg: 82, frames: 1 }, Overgrowth: { deg: 18, frames: 1 }, Revive: { deg: 40, frames: 1 },
   Space: { deg: 13, frames: 1 },
+  // (an Ice tap, review 2: it finishes its raise and chops on down across to the hip; the ice leaves on the way down,
+  // the downstroke fastest in its carry across, 1-3 frames on)
+  'Ice tapped 1': { deg: 15, frames: 3 }, 'Ice tapped 2': { deg: 15, frames: 3 }, 'Ice tapped 3': { deg: 15, frames: 3 },
 };
 {
 const player = { x: 500, y: 3, z: 500, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0, inWater: 0 };
@@ -100,9 +103,10 @@ const speeds = {};
 for (const [FPS, HAND] of [[30, true], [60, true], [30, false]]) {
 const DT = 1 / FPS, K = FPS / 30;
 if (HAND) launchRows.push('at ' + FPS + ' fps:');
-// (and Ice tapped, the pad down 2 frames: let go before the blade hand is up, it waits for the chop, HELD.ice.most)
+// (and Ice tapped, the pad down 1, 2 and 3 frames (33-100 ms): let go before the blade hand is up, it finishes the
+// raise and chops, and the ice waits for the chop: review 2)
 const JOBS = []; for (let sel = 0; sel < ABILITIES.length; sel++) if (sel !== SWORD) for (let sub = 0; sub < ABILITIES[sel].length; sub++) JOBS.push([sel, sub, 0]);
-JOBS.push([ICE, 0, 2]);
+JOBS.push([ICE, 0, 1], [ICE, 0, 2], [ICE, 0, 3]);
 for (const [sel, sub, PRESS] of JOBS) {
   const P = new Powers(new Float32Array(96)), M = new TravellerMotion(meta, bin.buffer, bin.byteOffset + 4096), u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
   const input = { sel, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -140,7 +144,7 @@ for (const [sel, sub, PRESS] of JOBS) {
   for (let i = 0; i < 20 * K; i++) step();
   if (!HAND) continue;
   if (rel < 0) { assert.fail(ABILITIES[sel][sub].name + ': nothing left the hand'); }
-  const R = log[rel], name = ABILITIES[sel][sub].name + (PRESS ? ' tapped' : ''), toAim = [R.aimAt[0]-R.palm[0], R.aimAt[1]-R.palm[1], R.aimAt[2]-R.palm[2]];
+  const R = log[rel], name = ABILITIES[sel][sub].name + (PRESS ? ' tapped ' + PRESS : ''), toAim = [R.aimAt[0]-R.palm[0], R.aimAt[1]-R.palm[1], R.aimAt[2]-R.palm[2]];
   const KIND = { Fireball: 'ball', Throw: 'send', Tornado: 'send', Overgrowth: 'send', Gather: 'down', 'Black hole': 'across', 'Fire out': 'down', 'Gravity field': /heavy|crushing/i.test(P.form + world.castForm) ? 'down' : 'up', Revive: 'down', Bloom: 'up', 'Giant trees': 'up', Space: 'across', Storm: 'up' };
   const kind = KIND[name] || 'push';
   const dir = kind === 'ball' && R.ball ? R.ball : kind === 'send' ? [0, 0, -1] : kind === 'pull' ? toAim.map(v => -v) : kind === 'down' ? [0, -1, 0] : kind === 'up' ? [0, 1, 0] : kind === 'across' ? [(R.palm[0] - player.x > 0 ? 1 : -1) * (name === 'Black hole' ? -1 : 1), 0, 0] : toAim;
@@ -148,8 +152,15 @@ for (const [sel, sub, PRESS] of JOBS) {
   const aF = ang(dir, R.fore), aN = ang(dir, R.n), aA = ang(dir, R.asked), aG = ang(dir, R.fing), best = Math.min(aF, aN, aG);
   // hand speed around release
   const sp = []; for (let k = Math.max(1, rel - 5 * K); k < Math.min(log.length, rel + 9 * K); k++) sp.push([k, Math.hypot(...log[k].palm.map((v, i) => v - log[k-1].palm[i])) * FPS]);
-  const peak = sp.reduce((a, b) => b[1] > a[1] ? b : a);
+  // (an Ice tap's raise is finished after the release and is faster than its chop: its peak is the downstroke's,
+  // the frames the hand goes down: review 2)
+  const down = PRESS ? sp.filter(([k]) => log[k].palm[1] < log[k - 1].palm[1]) : sp;
+  const peak = (down.length ? down : sp).reduce((a, b) => b[1] > a[1] ? b : a);
   const gap = peak[0] - rel, cap = SLACK[name] || { deg: 10, frames: 1 };
+  if (process.argv.includes('--trace') && sel === ICE) console.log(FPS, name, 'rel', rel, log.slice(Math.max(0, rel - 8 * K), rel + 4 * K).map((r, i) => (i + Math.max(0, rel - 8 * K)) + ':' + r.palm[1].toFixed(2)).join(' '));
+  // (Ice: the hand on its way down when the ice leaves, held or tapped: review 2)
+  if (sel === ICE) { const vy = (R.palm[1] - log[rel - 1].palm[1]) * FPS; launchRows.push(`${name.padEnd(16)} the hand ${vy < 0 ? 'down' : 'UP'} at ${Math.abs(vy).toFixed(1)} m/s at the launch`);
+    if (!process.argv.includes('--measure')) assert.ok(vy < 0, name + ': the hand is going up at ' + vy.toFixed(2) + ' m/s when the ice leaves'); }
   launchRows.push(`${name.padEnd(16)} starts ${(dist * 100).toFixed(1)} cm from the palm; ${best.toFixed(0)} deg off the forearm, the fingers or the palm (fingers ${aG.toFixed(0)}, forearm ${aF.toFixed(0)}, palm ${aN.toFixed(0)}); the hand fastest ${gap >= 0 ? '+' : ''}${gap} frames from it`);
   assert.ok(dist <= .05, name + ': it starts ' + (dist * 100).toFixed(1) + ' cm from the palm');
   if (!process.argv.includes("--measure")) assert.ok(best <= cap.deg, name + ': ' + best.toFixed(0) + ' degrees off the hand (at most ' + cap.deg + ')');

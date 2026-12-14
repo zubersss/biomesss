@@ -2371,7 +2371,11 @@ export class Powers {
     if (c.released && i >= 0 && i !== SWORD) {
       this.letGo = i; this.letGoAbility = able; this.letGoTap = c.heldMs <= TAP_MS;
       // (a send has already left the hand, when it was slid: only what leaves now is recorded)
-      if (!this.sent) { const h = this.castHand; if (h) this._launchIn = HELD.launch.lag; else this._launch(player.x, player.y + FIREBALL.hand, player.z); }
+      // (review 2: an Ice tap let go before the blade hand was up finishes the raise first, (1 - up) x raise, and
+      // the ice waits for that chop: game/gestures.js _poseIce)
+      let lag = HELD.launch.lag;
+      if (i === ICE) { const t = Math.min(1, (c.heldMs / 1000 + dt) / HELD.ice.raise), up = t * t * (3 - 2 * t); if (up < 1) lag += (1 - up) * HELD.ice.raise + .04; }   // (.04: the release frame holds the pose, and the hand follows its key a moment behind)
+      if (!this.sent) { const h = this.castHand; if (h) this._launchIn = lag; else this._launch(player.x, player.y + FIREBALL.hand, player.z); }
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {

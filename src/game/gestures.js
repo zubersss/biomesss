@@ -504,16 +504,22 @@ export class Cast {
     const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, r = this.after, held = this.after < 0, t = this._t;
     // (the lead, after review 5: the raise is the hold's) crouched, the blade hand raised over HELD.ice.raise s from
     // the press to stand above the shoulder, fingers stiff together like a blade; the other low and back
-    const up = ease(0, HELD.ice.raise, h), a = sin(t * 2.4);
+    // (review 2: a tap let go before the hand is up finishes the raise in the follow-through, over what was left of
+    // it, (1 - up) x raise, and then chops: the ice waits as long, Powers' launch for an Ice tap)
+    const upH = ease(0, HELD.ice.raise, h), rest = (1 - upH) * HELD.ice.raise;
+    const up = held ? upH : upH + (1 - upH) * (rest > 1e-4 ? ease(0, rest, r) : 1), a = sin(t * 2.4);
     L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(SPREAD, BLADE, .3);
     L.toward(.20 + .03 * a, 1.80, .12, up).dirTo(0, .3, .95, up).faceTo(-1, 0, 0, up).hand(BLADE);
     O.at(.30, 1.02, -.12).dir(0, -1, -.2).face(-1, 0, 0).hand(RELAXED);
     g.crouch = .30 - .18 * up; g.lean = .10 - .06 * up; g.wide = .09; g.hipF = .03; L.glow = 1;
     if (!held) {
-      // the chop, sharply down toward the aim, from as high as the hand got (a tap let go early chops from lower);
-      // the other arm flies up and back for balance as the blade hand cuts down across, the body dropping into it
-      const a2 = held ? 0 : ease(0, .03, r);
+      // the chop, sharply down toward the aim once the hand is up; the other arm flies up and back for balance as
+      // the blade hand cuts down across, the body dropping into it
+      // (review 12: and on, down and across to the front of the other hip, before it settles: the ice leaves on the
+      // downstroke, along the aim, a3 carrying it past)
+      const a2 = ease(rest, rest + .03, r), a3 = ease(rest + .05, rest + .16, r);
       this.pointOut(L, a2, .5).faceTo(-1, 0, 0, a2);
+      L.toward(-.10, .98, .34, a3).dirTo(-.5, -.6, .6, a3).faceTo(-.3, -.6, -.4, a3);
       O.toward(.36, 1.40, -.24, a2).dir(.5, .6, -.6).face(-1, 0, -.5).hand(BLADE);
       g.crouch = .12 + .28 * a2; g.lean = .04 + .18 * a2; g.hipF = .03 + .07 * a2; g.twist = -.3 * a2;
     }
