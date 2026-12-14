@@ -22,7 +22,8 @@ const draw = async k => { for (let i = 0; i < k; i++) { g.world.time += g.world.
 g.pause(true);
 g.player.yaw = 0.8; g.camera.yaw = 0.8 + Math.PI; g.camera.pitch = 0.75; g.camera.dist = 5;
 for (const [name, U] of [['wake-on', 1.5], ['wake-off', 0]]) {
-  g.world.wakeSpeed = U; g.world.footX = g.world.footZ = -1e4; g.world.footDown = 0; g.world.wade = 0;
+  // (speed through the water and heading, packed as game/wake.js packWake does: cm/s x 1024 + 1024ths of a turn)
+  g.world.wakeSpeed = U > 0 ? Math.round(U * 100) * 1024 + Math.round((0.8 / (2 * Math.PI)) * 1024) % 1024 : 0; g.world.footX = g.world.footZ = -1e4; g.world.footDown = 0; g.world.wade = 0;
   g.camera.update(1 / 30, 0, 0, g.player, innerWidth / innerHeight, (a, b) => g.map.solidAt(a, b));
   await draw(3); await window.__shot(name);
 }

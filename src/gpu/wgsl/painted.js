@@ -292,10 +292,10 @@ ${DITHER}
 // The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
 // valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
 // land's own shapes carry this and it fades out, so the near light stays as it was.
+${KELVIN_WGSL}
 // How deep a print is drawn (m), from how deep it is (m): a fresh print in earth (5 mm) as the earth's print was drawn
 // before physics round "fine" (a slope of 0.29 over a cell), a trench in snow (35 cm) at its true depth, and between
 // them by a power of the depth (d^0.3680): deeper is always drawn deeper. (?fine=0: d is a share 0..1)
-${KELVIN_WGSL}
 fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d / 0.005, 0.3680), d > 1e-5)' : '0.125 * d'}; }
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
@@ -1750,10 +1750,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // (a pond in the lee is calmer than open water; a current roughens it)
     let rf = (0.35 + 1.25 * gust) * (0.75 + 0.25 * F.wind.w);
     let rough = (0.05 + 0.04 * F.wind.z * 0.2) * mix(1.0, rf, 0.6) + 0.13 * smoothstep(0.5, 5.0, speed);
-    ${WAKES ? `// the player's wake (F.grass[0].w: speed through the water, 0 when out of it or still: the branch is the same
-    // for every pixel of the picture, and costs nothing then)
-    if (F.grass[0].w > ${WAKE.least}) {
-      let wk = kelvinWake(xz - F.player.xz, vec2f(sin(F.player.w), -cos(F.player.w)), F.grass[0].w, depth);
+    ${WAKES ? `// the player's wake (F.grass[0].w: speed through the water and its heading, packed; 0 when out of it or still:
+    // the branch is the same for every pixel of the picture, and costs nothing then)
+    let wkU = wakeOf(F.grass[0].w);
+    if (wkU.x > ${WAKE.least}) {
+      let wk = kelvinWake(xz - F.player.xz, wkU.yz, wkU.x, depth);
       waveTilt += wk.yz * (1.0 - smoothstep(0.3, 1.2, px * 8.0));
     }` : ''}
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));

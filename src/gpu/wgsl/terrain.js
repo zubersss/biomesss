@@ -52,10 +52,10 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   return o;
 }
 
+${KELVIN_WGSL}
 // How deep a print is drawn (m), from how deep it is (m): a fresh print in earth (5 mm) as the earth's print was drawn
 // before physics round "fine" (a slope of 0.29 over a cell), a trench in snow (35 cm) at its true depth, and between
 // them by a power of the depth (d^0.3680): deeper is always drawn deeper. (?fine=0: d is a share 0..1)
-${KELVIN_WGSL}
 fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d / 0.005, 0.3680), d > 1e-5)' : '0.125 * d'}; }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
@@ -75,8 +75,9 @@ fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }
   ${WAKES ? `// the player's wake on the water (game/wake.js; F.grass[0].w: speed through the water, 0 out of it)
-  if (F.grass[0].w > ${WAKE.least} && v.water > 0.02) {
-    let wk = kelvinWake(xz - F.player.xz, vec2f(sin(F.player.w), -cos(F.player.w)), F.grass[0].w, v.water);
+  let wkU = wakeOf(F.grass[0].w);
+  if (wkU.x > ${WAKE.least} && v.water > 0.02) {
+    let wk = kelvinWake(xz - F.player.xz, wkU.yz, wkU.x, v.water);
     n = normalize(n + vec3f(-wk.y, 0.0, -wk.z));
   }` : ''}
   let uv = xz / F.map.x;

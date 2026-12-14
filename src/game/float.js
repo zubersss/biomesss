@@ -6,12 +6,17 @@
 //
 // The body is a column of height E (m: standing or treading water, its height; lying, the depth of its chest), density
 // rhoB, of even section. Submerged to depth d it is lifted by rho g (d / E) and weighs rhoB g, per unit of its volume:
-//   a = [ g (rho / rhoB) (d / E) - g + kick (while any of it is wet) - drag ] / (1 + Ca d / E)
-//   drag = (rho / rhoB) (Cd' / (2 E)) |v| v + 2 zeta omega v,   Cd' = Cd x (frontal area / mean section),
-//   omega = sqrt(g (rho / rhoB) / (E (1 + Ca dRest / E))) its bob's own frequency
-// with d = clamp(dRest - y, 0, E), y its height over where it rests (m, up). A swimmer kicks to hold its chin up:
-// `kick` is what makes it rest at dRest = 0.55 E (g (1 - (rho / rhoB) 0.55)); one knocked down floats as its
-// density says, dRest = (rhoB / rho) E. Integrated in substeps of 1/120 s at most, the drag implicitly, so the result
+//   a = [ g (rho / rhoB) (d / E) - g + kick - drag ] / (1 + Ca d / E)
+//   drag = (rho / rhoB) (Cd' / (2 E)) |v| v + 2 zeta omega v w,   Cd' = Cd x (frontal area / mean section),
+//   omega = sqrt(g (rho / rhoB) / (E (1 + Ca dRest / E))) its bob's own frequency,
+//   w = min(1, s (1 - s) / (sR (1 - sR))): the waves a bob sends out come from the waterline (s = d / E its wet share,
+//   sR that share at rest): all of it at rest, none when it is wholly under or out
+// with d = clamp(dRest - y, 0, E), y its height over where it rests (m, up). A swimmer kicks to hold itself waist
+// deep (swimRest: for the look; a person's chin is at some 0.87 of their height): `kick` is what makes it rest there,
+// g (1 - (rho / rhoB) 0.55), given while any of it is wet, in full while it sinks, holds or rises slowly, less from
+// 0.3 m/s up and none by 0.6 (a swimmer kicks against a plunge and up, but does not drive itself out of the water to the knees:
+// at full kick it overshot half a metre). One knocked down
+// floats as its density says, dRest = (rhoB / rho) E. Integrated in substeps of 1/120 s at most, the drag implicitly, so the result
 // is the same at every frame rate.
 // ?float=0: bodies set at their waterline, and what lies on the water carried at the current's speed, as until F3
 export const FLOATS = typeof location === 'undefined' || new URLSearchParams(location.search).get('float') !== '0';
@@ -22,13 +27,14 @@ export const FLOAT = {
                       // jump at 8 m/s goes some 2 to 3 m down, as divers and jumpers find)
   ca: 0.5,            // added mass: the water a body drags along, a half of what it displaces (a cylinder broadside is 1)
   zeta: 0.15,         // the damping of its bob besides the drag, as a share of critical: the waves a heaving body sends
-                      // out and a swimmer's own strokes (quadratic drag alone hardly stills a bob of a few centimetres)
+                      // out from its waterline (quadratic drag alone hardly stills a bob of a few centimetres)
   swimRest: 0.55,     // share of its height a swimmer holds under (chin up)
   chest: 0.16,        // a body lying in the water: its depth over its height
   sub: 1 / 120,       // longest substep, s
 };
 const G = 9.81;
 const clamp = (x, a, b) => (x < a ? a : x > b ? b : x);
+const smooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 
 // Where a body of vertical extent E rests: depth of its bottom under the surface (m).
 export function restDepth(E, swimming) { return swimming ? FLOAT.swimRest * E : Math.min(FLOAT.rhoBody / FLOAT.rho, 1) * E; }
@@ -41,12 +47,14 @@ export function floatStep(s, dt, E, swimming, floor = -1e9) {
   const kick = swimming ? G * (1 - r * FLOAT.swimRest) : 0;
   const n = Math.min(Math.ceil(dt / FLOAT.sub), 64), h = dt / n;
   const lin = 2 * FLOAT.zeta * Math.sqrt(G * r / (E * (1 + FLOAT.ca * dRest / E)));
+  const sR = dRest / E, atRest = Math.max(sR * (1 - sR), 1e-4);
   let y = Number.isFinite(s.y) ? s.y : 0, v = Number.isFinite(s.vy) ? s.vy : 0;
   for (let i = 0; i < n; i++) {
     const d = clamp(dRest - y, 0, E), m = 1 + FLOAT.ca * d / E;
     const wet = d / E;      // (out of the water it falls freely; its drag acts on what is wet)
-    v += h * (G * r * wet - G + (wet > 0 ? kick : 0)) / m;
-    v /= 1 + h * (r * FLOAT.cd / (2 * E) * Math.abs(v) / m + lin) * wet;
+    const kicks = wet > 0 ? kick * clamp(1 - (v - 0.3) / 0.3, 0, 1) : 0;
+    v += h * (G * r * wet - G + kicks) / m;
+    v /= 1 + h * (r * FLOAT.cd / (2 * E) * Math.abs(v) * wet / m + lin * Math.min(1, wet * (1 - wet) / atRest));
     y += h * v;
     if (y < floor) { y = floor; if (v < 0) v = 0; }
   }
@@ -57,9 +65,9 @@ export function floatStep(s, dt, E, swimming, floor = -1e9) {
 // out of it (leeway: a flat leaf some 3%, a twig 2%, as sailors and search-and-rescue tables give for flat and low
 // drifting things). It takes on that speed over tau seconds (the water's drag on a thing as light as a leaf: some
 // 0.3 s; a twig 1 s). The same arithmetic as the particles' (PARTICLES): exact for any step.
-export const DRIFT = { leafLeeway: 0.03, twigLeeway: 0.02, leafTau: 0.3, twigTau: 1.0 };
+export const FLOAT_DRIFT = { leafLeeway: 0.03, twigLeeway: 0.02, leafTau: 0.3, twigTau: 1.0 };
 export function driftStep(vx, vz, curX, curZ, windX, windZ, dt, wood) {
-  const lee = wood ? DRIFT.twigLeeway : DRIFT.leafLeeway, tau = wood ? DRIFT.twigTau : DRIFT.leafTau;
+  const lee = wood ? FLOAT_DRIFT.twigLeeway : FLOAT_DRIFT.leafLeeway, tau = wood ? FLOAT_DRIFT.twigTau : FLOAT_DRIFT.leafTau;
   const k = 1 - Math.exp(-Math.max(dt, 0) / tau);
   return [vx + (curX + lee * windX - vx) * k, vz + (curZ + lee * windZ - vz) * k];
 }

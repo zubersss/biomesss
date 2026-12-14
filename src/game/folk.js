@@ -1367,7 +1367,10 @@ export class Folk {
     // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim
     if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }
     // standing in deep water it swims, its head above it
-    const deep = depth > K.h * 0.55 * c.scale;
+    // (one lying in the water floats as deep as its chest and a little more; until F3's review every body counted the
+    // water deep from a swimmer's waist, and one lying drifting ashore dropped most of a metre onto the bed at once)
+    const lying = FLOATS && c.state === 'down';
+    const deep = lying ? depth > restDepth(FLOAT.chest * K.h * c.scale, false) + 0.05 : depth > K.h * 0.55 * c.scale;
     const under = this._ground(c, c.x, c.z);
     // (off a ledge: where it would be, following the ground as it did last step, against the ground now, LEDGE; walked
     // off the rim of a cut it falls in, LEDGE or not. One on its own feet does not run on up off a crest, its legs
@@ -1380,14 +1383,20 @@ export class Folk {
     if (!deep && !c.swim && (rim || lip)) {
       c.air = true; c.vy = clamp(line, -30, 8); c.lipT = 0; c.feet = feet && !rim;
     } else {
-      if (deep && FLOATS) {
+      if (deep && FLOATS && c.state !== 'frozen') {
         // (afloat: lifted as it displaces water, slowed by it, kicking if it can: game/float.js. Standing or treading
-        // water its height is its extent; knocked down it lies, as deep as its chest. It goes no lower than the bed)
-        const swimming = c.state !== 'down' && c.state !== 'frozen', E = (swimming ? 1 : FLOAT.chest) * K.h * c.scale;
+        // water its height is its extent; knocked down it lies, as deep as its chest. It goes no lower than the bed.
+        // Frozen it is held by the ice, upright, where it was set before F3)
+        const swimming = !lying, E = (swimming ? 1 : FLOAT.chest) * K.h * c.scale;
         const rest = f.surface - restDepth(E, swimming);
-        FS.y = c.y - rest; FS.vy = c.fvy || 0; floatStep(FS, dt, E, swimming, under - rest);
+        FS.y = c.y - rest; FS.vy = c.fvy || 0;
+        // (turning from upright to lying or back, it keeps its share of itself out of the water, not its height: kept,
+        // it jumped by most of a metre)
+        if (c.fE > 0 && c.fE !== E) { FS.y = (c.y - (f.surface - restDepth(c.fE, c.fSwim))) * E / c.fE; }
+        c.fE = E; c.fSwim = swimming;
+        floatStep(FS, dt, E, swimming, under - rest);
         c.y = rest + FS.y; c.fvy = FS.vy;
-      } else { c.y = deep ? f.surface - K.h * 0.55 * c.scale : under; c.fvy = 0; }
+      } else { c.y = deep ? f.surface - K.h * 0.55 * c.scale : under; c.fvy = 0; c.fE = 0; }
       c.gvy = deep ? 0 : clamp((c.y - y0) / dt, -30, 8);
     }
     c.swim = deep;

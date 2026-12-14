@@ -5385,3 +5385,70 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   loads; dry texels a little less; two filtered reads only on print cells. Ground pixels near the player: 3 x printDrawn
   and the foam mix, no new reads. Not timed on the phone.
 
+## Wakes and splashes (physics round F2, branch claude/phys-fine; revised after the lead's review of ae98667)
+- **The wake** (`game/wake.js`: `KELVIN_WGSL` drawn in `painted.js` and, for the plain test grounds, `terrain.js`;
+  JS twin `kelvinAt`): Kelvin's pattern by stationary phase behind the player moving through water. A point x behind,
+  y beside: p = tan psi from 2 (y/x) p^2 - p + y/x = 0; phase k0 (x - y p) sqrt(1 + p^2), k0 = g / U^2; slope from the
+  wavenumber. Transverse wavelength 2 pi U^2 / g; 19.47 deg in deep water, the edge a short Airy tail (no seam), the
+  cusp's peak to (k0 r)^(1/6). Shallow water: Havelock's solved half-angles (19.6 deg at Fr_h 0.6 ... 67.9 at 0.99,
+  interpolated), a Mach cone past 1; the pattern stretched onto the wedge in phase and slope; transverse waves fade
+  from Fr_h 0.9 to 1. Height 0.3 U^2 / 2g x smoothstep(0.1, 0.5, U / sqrt(g 0.5 m)) / sqrt(1 + r / 0.5 m), each system
+  held to slope 0.22 (on its drawn, stretched wavenumber), the whole to 0.39 of the depth. U and the heading are the
+  player's velocity less the current's (through the water), packed in F.grass[0].w (cm/s x 1024 + 1024ths of a turn).
+  The wake has no memory: it turns with the body at once. Only the player leaves one.
+- **Splashes** (`splashOf`): Fr = V^2 / (g D), D = 0.45 m x size. Crown H = 0.25 V^2 / g; rim R = 0.75 D Fr^(1/4); no
+  crown under We 30, always over 300. Spray z = 2 g H / 7^2 (capped 1.2); its drops, and its push into the fine
+  window, go as z x min(1, R^2 / 0.45), the push over two cells at least (the review: a rabbit's push was 13x too big).
+- **Rig** (`tools/tests/wake-splash.js`, lab): villager at 8 m/s crown 1.45 m (1.63), wake-on vs off 2875 pixels
+  over 3/255 (?wake=0: 446). Node twin `tools/tests/wake.test.mjs`: the 19.47 deg line and its tail, no seam,
+  transverse wavelength within 2%, Havelock's table to 0.01 deg, no transverse past Fr_h 1, slope = gradient deep and
+  shallow, most slope 0.29 (< 0.44) and height < 0.39 depth over U to 8 m/s and 0.1-2 m, the lane exact, splashes.
+- **Switch** `?wake=0`. **Cost**: only while the player moves through water (one branch, the same for every pixel):
+  per water pixel within 14 m some 100 ALU (8 sqrt, 4 sin/cos, 2-3 pow, the table's 8 compares), no texture reads.
+
+## Things that float (physics round F3, branch claude/phys-fine)
+- **Bodies** (`game/float.js` floatStep, used by `game/folk.js` for villagers and animals in deep water): a column of
+  extent E (upright: its height; knocked down, lying: its chest, 0.16 of it), density 985 kg/m3. Per unit volume:
+  a = [g (rho/rhoB)(d/E) - g + kick - (rho/rhoB)(Cd'/2E)|v|v - 2 zeta omega w v] / (1 + Ca d/E), d = clamp(dRest - y, 0, E),
+  w the waterline's share of the bob's damping (the waves it sends: all at rest, none wholly under).
+  Cd' = 3 (Cd 1 of a tumbling body on three times its mean section: a feet-first jump at 8 m/s goes ~2-3 m down);
+  Ca = 0.5; zeta = 0.15 (radiated waves; measured 0.12-0.2 with the drag); a swimmer kicks to rest waist deep (0.55 E,
+  for the look) and stops kicking as it rises past 0.3 m/s (no burst out after a plunge); one knocked down rests as
+  its density says (98.5% under its chest), rises from under at its terminal 0.16 m/s and settles in ~10 s; frozen,
+  it is held upright where it was set before F3. Turning upright to lying keeps its share out of the water; a lying
+  body counts water deep from its own chest line. Substeps of 1/120 s, drag implicit: the same at 15 to 144 fps. The bed
+  stops it. A plunge keeps its entry speed (it was set at its waterline with no speed); walking into deep water it rises.
+- **What lies on the water** (`PARTICLES`; twin `driftStep`): leaves, petals and blades take on the current plus a
+  leeway of the wind (leaf 3%, twig 2%; FLOAT_DRIFT) over the water's drag time (0.3 s, 1 s), from their speed at the start of the
+  step, and move at that speed; held on the surface until 12 m/s of wind. Until now a leaf took the current's speed,
+  moved at the air-pushed one, and a gust lifted it off.
+- **Rig** (`tools/tests/float-drift.js`, lab pond, 5 m/s wind, 0.02 m/s current; ?float=0 -> new): leaves 1.007 ->
+  0.163 m/s (0.17 expected), twigs 0.085 -> 0.105 (0.12). Node twin `tools/tests/float.test.mjs`: rest, bob periods
+  (2.93 s upright, within 3%), plunge 1.5-3.5 m and settling, frame-rate independence, the bed, drift, the shader's
+  numbers, and a villager thrown into a 3 m pond through folk.js (_fly, then the float).
+- **Not done**: logs and debris (none exist as objects yet; clods sink), bobbing on the ripples (the particles do not
+  read the fine window), bodies' sideways drag (folk.js's current pull kept).
+- **Switch**: `?float=0`. **Cost**: CPU, a few dozen flops per body in deep water per frame (up to 8 substeps);
+  GPU particles: ~12 ALU per leaf on water, no reads. Not timed on the phone.
+
+## Wet sand and mud (physics round F4, branch claude/phys-fine)
+- **The grip's curve** (`game/wetsand.js` capillary): water holds sand by the bridges between its grains: none dry,
+  full from 20% to 70% wet, none again by 97%. The ground round's slide law takes the curve (as cohesion over a
+  face's height, ~1 kPa: a 0.4 m face); GROUND itself is not changed here.
+- **Prints in saturated sand** (FINE): slump and fill from below at 0.5 of their depth a second (wet sand 70-97%).
+- **Mud** (`game/player.js`, `mudKeep`): wet bare soil (wetness 55-95%, less than 2-10 cm of sand or snow depth over
+  it) keeps 65% of the player's speed. The probe's wetness (pr[7]) is passed in `around.wet`.
+- Node twin `tools/tests/wetsand.test.mjs`. **Switch** `?wetsand=0`. **Cost**: one multiply-add on print cells in FINE.
+
+## Ice under load (physics round F5, branch claude/phys-fine)
+- **Thin ice gives way** (`game/iceload.js`, WATER_DEPTH): Gold's rule P < A h^2 (P kg, h cm; A 17.5 kg/cm2 where
+  sheets failed, 3.5 for safe going): 80 kg goes through under 2.1 cm, is safe on 4.8 cm. The plate's characteristic
+  length (E h^3 / (12 (1 - nu^2) rho_w g))^(1/4) is some 0.8 m at 2 cm, so it breaks over a couple of metres: the water's
+  3 m cell under the foot, where water lies under the ice; its ice becomes water (mass kept) and refreezes as open
+  water does.
+- **Rig** (`tools/tests/ice-load.js`, lab pond, ice written in, the foot on it 10 steps; ?iceload=0 -> new): 1.5 cm
+  sheet 0.010 (melting) -> 0 (gone through); 5 cm sheet 0.0444 -> 0.0444 (holds; the lab's air melts some). Node twin
+  `tools/tests/iceload.test.mjs`.
+- **Not done**: the snow path (trodden snow packed, so walking along a trail is easier): the player does not read the
+  fine window back; that needs a lane in the probe. Cracks drawn on ice between 2.1 and 4.8 cm.
+- **Switch** `?iceload=0`. **Cost**: one compare and a box test per iced cell in the water stage; nothing else.

@@ -1,6 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { WAKES } from '../../game/splash.js';
-import { FLOATS, DRIFT } from '../../game/float.js';
+import { FLOATS, FLOAT_DRIFT } from '../../game/float.js';
 import { WETSAND, WET } from '../../game/wetsand.js';
 import { ICELOAD, iceFails } from '../../game/iceload.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -2679,7 +2679,7 @@ fn fieldAt(q : vec2f) -> f32 {
         ${FLOATS ? `// afloat (game/float.js driftStep, F3): it takes on the current's speed and, the leeway, a few per cent of the
         // wind's, over the water's drag time; from its speed at the start of the step (lying in the water it does not
         // feel the pull of the air a leaf in flight does: the leeway is that)
-        let lee = select(${DRIFT.leafLeeway.toFixed(4)}, ${DRIFT.twigLeeway.toFixed(4)}, wood); let tauW = select(${DRIFT.leafTau.toFixed(4)}, ${DRIFT.twigTau.toFixed(4)}, wood);
+        let lee = select(${FLOAT_DRIFT.leafLeeway.toFixed(4)}, ${FLOAT_DRIFT.twigLeeway.toFixed(4)}, wood); let tauW = select(${FLOAT_DRIFT.leafTau.toFixed(4)}, ${FLOAT_DRIFT.twigTau.toFixed(4)}, wood);
         let afloat = pt.vel.xz + (vec2f(sf.z, sf.w) + lee * wnd.xy - pt.vel.xz) * (1.0 - exp(-dtp / tauW));
         v = vec3f(afloat.x, 0.0, afloat.y);
         // (and it moved this step at that speed, not at the speed the air would have given it: not when time runs back
@@ -3503,7 +3503,11 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
     // there: game/splash.js, from build 1064)
     var splashed = 0.0;
-    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) { let sd = distance(q, sp.xy); let s = sp.z * falloff(sd, sp.w); vel -= (s - 0.25 * sp.z * falloff(sd, 2.0 * sp.w)) * dt * 9.0; splashed += s; } }
+    // (its push here goes as the splash's strength times its crown's area, as its spray's drops do (F2: z alone is the
+    // jet's height, as high for a rabbit as a man), over two cells at least)
+    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) {
+      let sz = sp.z${WAKES ? ' * min(1.0, sp.w * sp.w / 0.45)' : ''}; let sw = max(sp.w, ${WAKES ? '0.5' : '0.0'});
+      let sd = distance(q, sp.xy); let s = sz * falloff(sd, sw); vel -= (s - 0.25 * sz * falloff(sd, 2.0 * sw)) * dt * 9.0; splashed += s; } }
     // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean

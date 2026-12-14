@@ -1,4 +1,5 @@
 // Start-up and the frame loop.
+import { packWake } from './game/wake.js';
 import { Shell, screenMode } from './ui/shell.js';
 import { TouchControls } from './ui/touch.js';
 import { Pacer } from './core/pacer.js';
@@ -757,7 +758,10 @@ function frame(t, interval) {
   world.footX = player.x + cy * side; world.footZ = player.z + sy * side; world.footYaw = player.yaw;
   world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
-  world.wakeSpeed = player.inWater > 0.05 ? player.speed : 0;          // (the wake drawn behind: painted.js kelvinWake)
+  // (the wake drawn behind, painted.js kelvinWake: the player's speed through the water, its velocity less the
+  // current's, and which way that goes; packed in one lane, game/wake.js)
+  { const rx = player.vx - (around.flowX || 0), rz = player.vz - (around.flowZ || 0);
+    world.wakeSpeed = player.inWater > 0.05 ? packWake(Math.hypot(rx, rz), Math.atan2(rx, -rz)) : 0; }
   // flying (or high in the air after it), the feet touch nothing: no prints, no stir, no grass pushed aside
   if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; world.wakeSpeed = 0; }
   // what is heard: the surroundings as the simulation reports them
