@@ -33,6 +33,22 @@ want('the thin sheet gives way under the foot', out.thin.after < 0.001, out);
 want('the thick one holds (some of it may melt in the lab\'s warm air)', out.thick.after > 0.05, out);
 want('the thick one does not crack', out.thick.cracks < 0.05, out);
 want('the 3 cm sheet holds and cracks under the foot', out.bends.after > 0.02 && out.bends.cracks > 0.3, out);
+// the player (F5's review): with the game running, put on a 4 cm sheet over 1.2 m of water it stands on the sheet at
+// the water's surface; on a 1.8 cm sheet the sheet breaks and the player is in the water (until the review: on the bed
+// under any sheet). Its feet against the surface and the bed after 3 s of drawn frames.
+{
+  const Vp = await h.read('V'), Dp = await h.read('D'), Hp = await h.read('H');
+  const lay = (x, z, ice) => { const i = Math.floor(x / cell) - 1, j = Math.floor(z / cell) - 1, d = new Uint16Array(9 * 4); for (let b = 0; b < 3; b++) for (let a = 0; a < 3; a++) { const k = ((j + b) * n + i + a) * 4; d.set([f16(0), f16(0), f16(ice), f16(Vp[k + 3])], (b * 3 + a) * 4); } for (const t of sim.fields.V.tex) dev.queue.writeTexture({ texture: t, origin: [i, j] }, d, { bytesPerRow: 24 }, [3, 3]); };
+  for (const [name, x, z, ice] of [['onSheet', 436.5, 628.5, 0.04], ['through', 400.5, 628.5, 0.018]]) {
+    lay(x, z, ice); const k = Math.floor(z / cell) * n + Math.floor(x / cell), bed = Hp[k], surface = Hp[k] + Dp[k];
+    h.look(x, z, 0, 0.5, 6); g.player.y = surface + 0.05;
+    await h.show(90);
+    out[name] = { sheet: ice, bed: +bed.toFixed(2), surface: +surface.toFixed(2), feet: +g.player.y.toFixed(2), iceAfter: +(await h.read('V'))[k * 4 + 2].toFixed(4) };
+    g.pause(true);
+  }
+  want('on a sheet that bears it, the player stands at the water\'s surface (within 10 cm)', Math.abs(out.onSheet.feet - out.onSheet.surface) < 0.1, out.onSheet);
+  want('through a sheet that breaks, the player is in the water (feet 30 cm or more under the surface) and the hole is open', out.through.surface - out.through.feet > 0.3 && out.through.iceAfter <= 0, out.through);
+}
 out.errors = g.gpu.errors || 0;
 want('no GPU errors', !out.errors, out.errors);
 out.fails = fails; out.verdict = fails.length ? 'FAILED' : 'ALL PASS';

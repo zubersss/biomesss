@@ -1,7 +1,7 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { WAKES } from '../../game/splash.js';
 import { FLOATS, FLOAT_DRIFT } from '../../game/float.js';
-import { WETSAND, WET } from '../../game/wetsand.js';
+import { WETSAND, SAND_WET } from '../../game/wetsand.js';
 import { ICELOAD, iceFails, ICE } from '../../game/iceload.js';
 // ?pack=0: snow under a boot sinks to 0.6 of its depth as in round 1 (F6: it packs from 350 to 500 kg/m3)
 const PACK = typeof location === 'undefined' || new URLSearchParams(location.search).get('pack') !== '0';
@@ -948,9 +948,13 @@ fn depthCell(id : vec3u) -> bool {
   d -= soakOf(max(d - textureLoad(tL0, p, 0).z, 0.0), s.x, l.x, v0.z);
   d -= evapOf(d, s.y);
   // freezing and thawing
-  var ice = v0.z;
-  let fz = freezeOf(d, ice, s.y, length(vel));
+  // (a hole the player broke in the ice is kept open a while (F5): its ice holds minus what is left of its time, never
+  // more than 4 mm; nothing freezes in it until that runs out)
+  let hole = v0.z < 0.0;
+  var ice = max(v0.z, 0.0);
+  let fz = select(freezeOf(d, ice, s.y, length(vel)), 0.0, hole);
   d -= fz; ice += fz;
+  var holeLeft = 0.0;
   // the ice power: ice grows out of the ground or over the water, up to a set height
   if (U.rest.w > 0.0) {
   for (var i = 0; i < 8; i++) {
@@ -969,15 +973,22 @@ fn depthCell(id : vec3u) -> bool {
     ice -= melt; d += melt;
     ice -= shatterOf(q, v0.z);
     ${ICELOAD ? `// (ice too thin for the player's weight gives way in the cell under the foot and is water again: game/iceload.js,
-    // F5; it freezes over again as open water does)
-    if (ice < ${iceFails().toFixed(4)} && d > 0.02 && U.c1.x > 0.5 && all(abs(q - U.foot.xy) < vec2f(0.5 * U.a.z))) { d += ice; ice = 0.0; }` : ''}
+    // F5. Standing on it or swimming against it: the foot is far off only in flight. The hole stays open while ice as
+    // thick as gives way would take to grow back by Stefan's law, t = rho_i L h^2 / (2 k dT) (917 kg/m3, 334 kJ/kg,
+    // 2.2 W/m/K; 1.8 h at -5 C), held to between 30 s and 5 minutes so the game's lakes still close in a sitting)
+    if (ice < ${iceFails().toFixed(4)} && d > 0.02 && all(abs(q - U.foot.xy) < vec2f(0.5 * U.a.z))) { d += ice; ice = 0.0; holeLeft = 0.004; }` : ''}
   }
+  ${ICELOAD ? `if (hole && ice <= 0.0) {
+    let open = clamp(917.0 * 334000.0 * ${iceFails().toFixed(4)} * ${iceFails().toFixed(4)} / (2.0 * 2.2 * max(-s.y, 0.5)), 30.0, 300.0);
+    holeLeft = max(-v0.z - 0.004 * dt / open, 0.0);
+  }` : ''}
   let eaten = swallowOf(q, false);
   d *= 1.0 - eaten; ice *= 1.0 - eaten;
   // rewind: the water and the ice go back to how they were when the map was made
   if (tq.y > 0.0) { let k = min(1.0, baseDt() * tq.y * 1.2); let l0 = textureLoad(tL0, p, 0); d = mix(d, l0.z, k); ice = mix(ice, l0.w, k);
     ice = select(ice, l0.w, abs(ice - l0.w) < 1e-4); }   // (stored as a half float, it would stall a few steps above how it was: once that near, it is so)
   d = max(finiteOr(d, d0), 0.0); ice = max(finiteOr(ice, v0.z), 0.0);
+  if (holeLeft > 0.0 && ice <= 0.0) { ice = -dither16(holeLeft, cellRand(p, 93u)); }
 
   // the rim of the map: the sea stands at its level, anything else drains away. (The rim of the window a world is
   // held through stays as the world was built there: a river that crosses it keeps flowing in, and what flows out
@@ -3482,7 +3493,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     // on loose ground only; packed earth does not drift)
     let drifting = 0.002 * max(wind - 5.0, 0.0) * max(snowy, sandy);
     // (in sand near saturation the print slumps and fills from below as the water lets the grains flow: F4)
-    let slumping = ${WETSAND ? `${WET.slump.toFixed(3)} * sandy * smoothstep(${WET.floodFrom.toFixed(3)}, ${WET.flooded.toFixed(3)}, wetS)` : '0.0'};
+    let slumping = ${WETSAND ? `${SAND_WET.slump.toFixed(3)} * sandy * smoothstep(${SAND_WET.floodFrom.toFixed(3)}, ${SAND_WET.flooded.toFixed(3)}, wetS)` : '0.0'};
     let fading = EARTH_FADE * (1.0 - max(snowy, sandy));
     // (what the ground here takes now: ice takes no print, but the snow lying on it does)
     let soil = mix(EARTH_PRINT, MUD_PRINT, smoothstep(0.15, 0.6, wetS));

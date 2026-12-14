@@ -140,7 +140,7 @@ export class Player {
       // only the share not yet packed is heavy going)
       const loose = PACK ? snow * (1 - Math.min(Math.max((around.tread || 0) / Math.max(SNOW_SINK * snow, 1e-3), 0), 1)) : snow;
       if (loose > 0.05) top /= 1 + 1.4 * Math.min(loose, 0.8);
-      if (WETSAND) top *= mudKeep(around.wet || 0, sand, snow);      // mud (F4: game/wetsand.js)
+      if (WETSAND) top *= mudKeep(around.wet || 0, sand, snow, around.ice || 0, around.water || 0, around.leaves || 0);      // mud (F4: game/wetsand.js)
       if (sand > 0.2) { const uphill = Math.max(0, wx * (around.slopeX || 0) + wz * (around.slopeZ || 0)); top *= 1 - Math.min(0.45, uphill * 1.2); }
     }
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;

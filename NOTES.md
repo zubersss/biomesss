@@ -5453,6 +5453,16 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   fine window back; that needs a lane in the probe. Cracks drawn on ice between 2.1 and 4.8 cm.
 - **Switch** `?iceload=0`. **Cost**: one compare and a box test per iced cell in the water stage; nothing else.
 
+- **Review of 207c841** (fixed): ice floats. The ground's surface H holds ground + sand + snow + ice and the water lies
+  on it, so the player waded on the bed under any sheet and breaking it lowered the floor 2 cm. Now a sheet as thick
+  as bears the player (>= 2.1 cm) over water is stood on at the water's surface (main.js: around.solid and the body's
+  floorAt lifted by the depth; the ice is drawn there already); broken, the floor is the bed and the player is in the
+  water (swims past 1.25 m). Swimmers break it too (no on-ground gate). A broken cell stays open (its ice holds minus
+  what is left of its time, at most 4 mm, nothing freezes in it) for Stefan's time to grow 2.1 cm back,
+  rho_i L h^2 / (2 k dT) (1.8 h at -5 C), held to 30 s - 5 min; until then freezeOf closed it in about a second.
+  Rig ice-load.js: on a 4 cm sheet over 1.4 m the feet stand at 4.43 (surface 4.40); through a 1.8 cm one the feet are
+  on the bed 1.04 m under the surface, the hole open (-0.004).
+
 ## Packed snow, a trodden path, and cracks in ice (physics round F6, branch claude/phys-fine)
 - **Packing** (FINE): snow lies at the game's 350 kg/m3; a boot packs it to 500, so a print is 1 - 350/500 = 0.3 of
   the snow's depth (round 1's 0.6 assumed packing to 875), capped at 35 cm, on top of the ground's own. The snow's mass

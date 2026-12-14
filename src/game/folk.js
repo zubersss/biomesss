@@ -1392,9 +1392,10 @@ export class Folk {
         const swimming = !lying, E = (swimming ? 1 : FLOAT.chest) * K.h * c.scale;
         const rest = f.surface - restDepth(E, swimming);
         FS.y = c.y - rest; FS.vy = c.fvy || 0;
-        // (turning from upright to lying or back, it keeps its share of itself out of the water, not its height: kept,
-        // it jumped by most of a metre)
-        if (c.fE > 0 && c.fE !== E) { FS.y = (c.y - (f.surface - restDepth(c.fE, c.fSwim))) * E / c.fE; }
+        // (turning from upright to lying or back, it keeps its middle where it was: c.y is its lowest point, half its
+        // extent below its middle. Scaling its offset from rest by the extents was right only at rest: one still under
+        // as it stood up went metres down onto the bed. The bed holds it in floatStep)
+        if (c.fE > 0 && c.fE !== E) { FS.y = c.y + 0.5 * (c.fE - E) - rest; }
         c.fE = E; c.fSwim = swimming;
         floatStep(FS, dt, E, swimming, under - rest);
         c.y = rest + FS.y; c.fvy = FS.vy;
@@ -1402,6 +1403,10 @@ export class Folk {
         // a quarter of its height upright, half its length lying)
         const bb = this._bobs;
         if (bb && Math.abs(FS.vy) > 0.03) { const k = Math.abs(bb[2]) <= Math.abs(bb[6]) ? 0 : 4; if (Math.abs(FS.vy) > Math.abs(bb[k + 2])) { bb[k] = c.x; bb[k + 1] = c.z; bb[k + 2] = FS.vy; bb[k + 3] = (swimming ? 0.25 : 0.5) * K.h * c.scale; } }
+      } else if (deep && FLOATS && c.state === 'frozen' && c.fE > 0 && !c.fSwim) {
+        // (frozen as it lay in the water, it is held where it lies: until the review it took a swimmer's place, 0.2 to
+        // 0.6 m lower)
+        c.fvy = 0;
       } else { c.y = deep ? f.surface - K.h * 0.55 * c.scale : under; c.fvy = 0; c.fE = 0; }
       c.gvy = deep ? 0 : clamp((c.y - y0) / dt, -30, 8);
     }

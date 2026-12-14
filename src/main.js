@@ -1,4 +1,5 @@
 // Start-up and the frame loop.
+import { ICELOAD, iceFails } from './game/iceload.js';
 import { packWake } from './game/wake.js';
 import { Shell, screenMode } from './ui/shell.js';
 import { TouchControls } from './ui/touch.js';
@@ -592,13 +593,21 @@ function frame(t, interval) {
     const nearQ = BODY && Math.abs(pr[60] - player.x) + Math.abs(pr[61] - player.z) < 8;
     feetQ.gx = nearQ ? pr[62] : 0; feetQ.gz = nearQ ? pr[63] : 0;
     waterQ.level = pr[1] > 0.02 ? pr[0] + pr[1] : -Infinity; waterQ.x = pr[60]; waterQ.z = pr[61];
-    around.solid = floorNow(player.x, player.z); around.floorAt = BODY ? floorNow : null; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
+    around.solid = floorNow(player.x, player.z); around.floorAt = BODY ? floorNow : null; around.water = pr[1]; around.ice = pr[2];
+    // (ice floats on the water under it: a sheet that bears the player (game/iceload.js) is stood on at the water's
+    // surface, where it is drawn; broken, or too thin, the floor is the bed again and the player is in the water, and
+    // swims where it is deep. Until F5's review the player waded on the bed under any sheet)
+    if (ICELOAD && around.ice >= iceFails() && around.water > 0.02) {
+      const sheet = around.water; around.solid += sheet; around.water = 0;
+      if (around.floorAt) around.floorAt = (x, z) => floorNow(x, z) + sheet;      // (the body's own floor, likewise)
+    }
+    around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
     around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
   } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; waterQ.level = -Infinity; }
-  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0; around.wet = sim.probeReady ? pr[7] : 0; around.tread = sim.probeReady ? pr[54] : 0;
+  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0; around.wet = sim.probeReady ? pr[7] : 0; around.tread = sim.probeReady ? pr[54] : 0; around.leaves = sim.probeReady ? pr[14] : 0;
   // (the slope as the Sword's cuts left it: a floor levelled into a steep hill is walked as level)
   const slopeAt = BODY ? (x, z) => sword.floorAt(x, z, map.solidAt(x, z), false) : (x, z) => map.solidAt(x, z);
   around.slopeX = (slopeAt(player.x + 0.7, player.z) - slopeAt(player.x - 0.7, player.z)) / 1.4;

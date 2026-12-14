@@ -7,7 +7,7 @@
 // apart: quicksand, a beach's swash line). So its grip rises from 3% to 20% wetness, holds to 70% and falls to
 // nothing by 97%. ?wetsand=0 turns F4 off (the print slump and the mud here; the ground round's grip uses the name too).
 export const WETSAND = typeof location === 'undefined' || new URLSearchParams(location.search).get('wetsand') !== '0';
-export const WET = {
+export const SAND_WET = {
   bridgeFrom: 0.03, bridgeFull: 0.2,     // wetness where the bridges form, and where they hold fully
   floodFrom: 0.7, flooded: 0.97,         // where the pores start to fill, and where nothing holds
   slump: 0.5,                            // a print in saturated sand fills at this share of its depth a second
@@ -15,10 +15,16 @@ export const WET = {
 };
 const smooth = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
 // Grip 0..1 that water gives loose sand at wetness s (0..1): the ground state's `hold` before roots and glass.
-export function capillary(s) { return smooth(WET.bridgeFrom, WET.bridgeFull, s) * (1 - smooth(WET.floodFrom, WET.flooded, s)); }
+export function capillary(s) { return smooth(SAND_WET.bridgeFrom, SAND_WET.bridgeFull, s) * (1 - smooth(SAND_WET.floodFrom, SAND_WET.flooded, s)); }
 // The share of the player's speed kept on ground of this wetness, sand and snow depth (m): mud is wet bare soil.
 // (Walking in mud costs about half as much work again as on firm ground, the boot sinks and is sucked back: some
-// 30% slower at the same effort; wet sand is firm, so sand or snow over it takes that away.)
-export function mudKeep(wet, sand, snow) { return 1 - WET.mud * smooth(0.55, 0.95, wet) * (1 - smooth(0.02, 0.1, sand + snow)); }
+// 30% slower at the same effort; wet sand is firm, so sand or snow over it takes that away.) Not on ice (a frozen
+// pond keeps its wetness 1), not where it wades (wading has its own slowing), not on fallen leaves (the litter of a
+// forest floor holds the boot up): ice and water depth in m, leaves in m of litter. (Grass, rock and roads are not
+// told apart from bare soil here: the probe has no lane for them.)
+export function mudKeep(wet, sand, snow, ice = 0, water = 0, leaves = 0) {
+  if (ice > 0.005 || water >= 0.02 || leaves > 0.01) return 1;
+  return 1 - SAND_WET.mud * smooth(0.55, 0.95, wet) * (1 - smooth(0.02, 0.1, sand + snow));
+}
 // The WGSL of capillary(), with the same numbers.
-export const CAPILLARY_WGSL = `fn capillary(s : f32) -> f32 { return smoothstep(${WET.bridgeFrom.toFixed(3)}, ${WET.bridgeFull.toFixed(3)}, s) * (1.0 - smoothstep(${WET.floodFrom.toFixed(3)}, ${WET.flooded.toFixed(3)}, s)); }`;
+export const CAPILLARY_WGSL = `fn capillary(s : f32) -> f32 { return smoothstep(${SAND_WET.bridgeFrom.toFixed(3)}, ${SAND_WET.bridgeFull.toFixed(3)}, s) * (1.0 - smoothstep(${SAND_WET.floodFrom.toFixed(3)}, ${SAND_WET.flooded.toFixed(3)}, s)); }`;

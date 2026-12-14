@@ -100,12 +100,22 @@ check('the particles drift with the same numbers', P.includes(FLOAT_DRIFT.leafLe
   const a = F.spawn(0, 1000, 1000, {}); const H = a.K.h * a.scale; a.y = ground + 3 - 0.55 * H + 0.3; a.state = 'calm';
   walk(a, water(3), 600);
   check('a swimmer in 3 m of water comes to rest waist deep (through _walk)', Math.abs(a.y - (ground + 3 - 0.55 * H)) < 0.02, { off: a.y - (ground + 3 - 0.55 * H) });
-  // (half a metre under its waist line, knocked down: it lies as far under its chest line as its share of itself, not
-  // half a metre under a chest 27 cm deep. The rest point itself moves with the pose: the feet are lower than the back)
-  const upRest = ground + 3 - 0.55 * H, lyR = ground + 3 - restDepth(FLOAT.chest * H, false);
-  a.y = upRest - 0.5; a.fvy = 0; a.state = 'down'; F._walk(a, 1 / 30, [0, 0], water(3));
-  const offs = a.y - lyR, want2 = -0.5 * FLOAT.chest;
-  check('knocked down half a metre under, it lies as far under as its share of itself (-0.08 m, not -0.5)', Math.abs(offs - want2) < 0.03, { offs, want2 });
+  // (turning upright to lying or back while under, it keeps its middle where it was (the review of F3: scaling its
+  // offset by the extents threw one still under metres down onto the bed, or a swimmer metres up))
+  {
+    let worst = 0;
+    for (const under of [0.5, 0.75, 1.0]) for (const [from, to] of [['calm', 'down'], ['down', 'calm']]) {
+      const c2 = F.spawn(0, 1030, 1000, {}); c2.state = from; c2.fvy = 0;
+      const Eup = c2.K.h * c2.scale, Ely = FLOAT.chest * Eup;
+      const E0 = from === 'down' ? Ely : Eup, swim0 = from !== 'down';
+      c2.y = ground + 3 - restDepth(E0, swim0) - under; F._walk(c2, 1 / 30, [0, 0], water(3));     // (it settles into that state's float)
+      c2.y = ground + 3 - restDepth(E0, swim0) - under; c2.fvy = 0;
+      const mid0 = c2.y + 0.5 * E0; c2.state = to; F._walk(c2, 1 / 30, [0, 0], water(3));
+      const E1 = to === 'down' ? Ely : Eup; worst = Math.max(worst, Math.abs(c2.y + 0.5 * E1 - mid0));
+    }
+    check('turning upright to lying and back, 0.5 to 1 m under, its middle moves under 10 cm', worst < 0.1, { worst });
+  }
+  a.state = 'down';
   walk(a, water(3), 900);
   const lyRest = ground + 3 - restDepth(FLOAT.chest * H, false);
   check('...and floats at its lying waterline, 98.5% of its chest under', Math.abs(a.y - lyRest) < 0.02, { off: a.y - lyRest });
@@ -116,6 +126,7 @@ check('the particles drift with the same numbers', P.includes(FLOAT_DRIFT.leafLe
     F._walk(c3, 1 / 30, [0, 0], water(3));
     const bb = F._bobs, k = Math.abs(bb[2]) >= Math.abs(bb[6]) ? 0 : 4;
     check('a body bobbing up is told to the fine window (its place, its rise, a quarter of its height as its waterline)', bb[k] === c3.x && bb[k + 2] > 0.03 && Math.abs(bb[k + 3] - 0.25 * c3.K.h * c3.scale) < 1e-6, Array.from(bb)); F._bobs = null; }
+  { a.state = 'down'; walk(a, water(3), 900); const lyAt = a.y; a.state = 'frozen'; walk(a, water(3), 5); check('frozen as it lay, it stays where it lies (no snap to a swimmer\'s place)', Math.abs(a.y - lyAt) < 1e-9, { moved: a.y - lyAt }); a.state = 'down'; }
   const b = F.spawn(0, 1010, 1000, {}); b.state = 'frozen'; b.y = ground + 1;
   walk(b, water(3), 3);
   check('a frozen one is held by the ice where it was set before F3 (waist deep, upright)', Math.abs(b.y - (ground + 3 - 0.55 * b.K.h * b.scale)) < 1e-9, { y: b.y });
