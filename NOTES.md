@@ -5206,3 +5206,54 @@ Wind put all the tree litter into a layer a few metres off the ground. Twigs did
   particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
 - **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
   32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.
+
+## Air that lifts, snow that holds, snow that takes its heat (2026-12-14, physics round "lift")
+Rising air did nothing to a body: a flyer over a windward ridge held its height, a fall was slowed by still air
+only. Deep snow was walked on like rock. Snow melted ten times faster than the heat reaching it could pay for, and the
+ground under it was pulled to 0 C for nothing.
+- **The air's vertical speed** (`game/lift.js`; the makings from `PROBE` outBuf[16] and outBuf[13].zw, and a sixth
+  vec4 per body from `FOLK_PROBE`):
+  - ridge lift: w = V . grad h at the ground (slope across 6 m), times (100/(100+z))^2;
+  - thermal: Deardorff's w* = (g/T x h (Tground - Tair)/(rho cp) x zi)^(1/3), with h 10 W/m2K, zi 1000 m and the
+    ground's excess over a 72 m patch (at most 30 K), shaped by Lenschow's 1.34 (z/zi)^(1/3)(1 - 0.8 z/zi);
+  - a fire's plume: the wind grid's heat, exp(-z/260 m) as the clouds read it;
+  - a rain downdraft: sqrt(2 g H dT/T), H 1000 m, dT up to 3 K at a 100 mm/h cloudburst. The game's rain is read as
+    real rain at 1/36, so a power's storm of 1 mm/s is that cloudburst. It slows over the lowest 300 m and turns into a
+    gust front along the ground, running down the rain's slope at the downdraft's speed (player only).
+  A power's own updraft (whirl, lift) is left out: it is already the pull up, and would be counted twice.
+- **What feels it**: a flyer is carried by the same share as the wind, min(0.6, 0.015 |air|). A falling player's
+  drag, and a thrown folk body's drag, is now k |v - w| (v - w) against the moving air.
+- **Deep snow** (`player.js`): the feet sink min(0.6 x depth, 0.35 m), coming in between 0.1 and 0.2 m of snow.
+  Pace x 1/(1 + sink/0.25 m); a jump's speed x sqrt(0.4/(0.4 + sink)).
+- **Latent heat** (`meltOf`, `GROUND`): a metre of snow takes 333 x 334000 J/m2. The ground's skin holds
+  160 J/(m2 K) (its 0.25/s warming over the 40 W/(m2 K) it trades with air and sky), so LATENT = 6.96e5 K/m. The melt
+  is the rate law, capped by the heat the skin can give. That heat is the more of (a) its warmth over 0 C, handed over
+  in 0.4 s (the old pull's 2.5/s), and (b) a flame's 0.9 sigma (T^4 - 273^4) + 25 (T - 273). It is never more than
+  all the heat the skin holds. GROUND takes the same melt's heat off in place of the flat pull to 0 C.
+- **Numbers**:
+  - Node (`tools/tests/lift.test.mjs`): a snowfield in sun 10.9 K over freezing melts 13.3 -> 1.3 cm/h at 1/30 s
+    steps, and 9.7 -> 1.3 at 4/30 s. The old melt changed with the schedule; the new one does not. The ground stays
+    near 1 C.
+  - Melt per 10 s with the skin held at 800 / 1200 / 2000 / 3000 K: 1.9 / 3.3 / 7.7 / 38 cm (29 at 4/30 s steps).
+  - Held fire, in steady state: melt = heat put in / rho L, at 6-560 kW/m2 over the power's range.
+  - The falls, the flyer climbs and the snow laws agree at 20, 30 and 60 fps.
+  - Rig (`tools/tests/lift-and-snow.js`, SwiftShader, 640 x 360), lab, 12 m/s from the south: the ridge lift at the
+    ground climbs the south face 0.5 -> 10.7 m/s, about 6.8 m/s 30 m up. A flyer hovering 30 m over z = 200 for
+    5 s: base 0 m, this round +4.5 m (1.0 m/s at the end).
+  - `?place=snow`, the deepest snow near the start (1.36 m): the feet 0 -> 0.35 m down, walking at 0.90 -> 0.79 m/s (the old law
+    slowed by depth alone), a jump 1.48 -> 0.79 m.
+- **Not measured: the melt in the rig.** On the lab's hill the snow gains about 15 cm in 20 s of calm air, on the base
+  build as on this one (+1695 and +1748 m3). That swamps a melt of millimetres. Its cause was not found (not rain,
+  not wind drift after the calm, not the read-back). Worth a look.
+- **Cost** (S23 Ultra, 30 fps):
+  - PROBE, one thread a frame: 64 more texelFetches of H, 5 bilinear reads (20 loads), 4 sky samples.
+  - FOLK_PROBE: 16 loads + 1 per body, at most 480 bodies, one dispatch of 64 threads.
+  - GROUND, GRANULAR, water depth: about 10 ALU more per cell in `meltOf` (one T^4), no new loads.
+  - No new bindings. 16 bytes more probe read-back, 7.7 KB more folk read-back.
+  - All about 0 against the Jungle's frame.
+- **Checks**: 35 node suites, ground-pack, vs-count 32/52/28 unchanged. `folk-blame.test.mjs` now takes the folk
+  stride from FOLK_OUT. `?lift=0` restores the old air, snow and melt.
+- **Risks**:
+  - Thermals give a mean lift over all sun-warmed ground, with no sinking air between columns.
+  - Folk do not feel rain downdrafts or the gust front.
+  - At white heat the slowest schedule melts about a quarter less (a step can pass on no more than the skin holds).

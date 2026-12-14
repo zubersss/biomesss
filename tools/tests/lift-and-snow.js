@@ -69,7 +69,10 @@ if (map.meta.id === 'lab') {
   await h.shot('flyer');
   pl.stopFlying();
 
-  const pass = out.lift ? (best.ridge0 > 2 && out.flyer.climbed > 1.5 && out.melt.meltedM3 >= 0 && out.melt.groundUnderSnowC[1] < 2) : true;
+  // (the melt is reported, not judged: on the lab hill the snow gains some 15 cm in 20 s of calm on the base build as on
+  // this one, from something this round did not find, which swamps a melt of a few millimetres an hour; the law is
+  // judged by its CPU twin, tools/tests/lift.test.mjs)
+  const pass = out.lift ? (best.ridge0 > 2 && out.flyer.climbed > 1.5) : true;
   out.pass = pass && !g.gpu.errors;
 } else {
   // ---- deep snow underfoot: the deepest snow near the start, flat enough to stand on
@@ -93,8 +96,8 @@ if (map.meta.id === 'lab') {
   const yb = pl.y; let top = yb; T.jumpPressed = true; T.flyPressed = false;
   await play(60, k => { if (k === 1) T.jumpPressed = false; top = Math.max(top, pl.y); });
   out.jump = { height: r3(top - yb) };
-  await h.stand(best.x, best.z, 0, 0.15, 4);
-  await h.shot('feet');
+  // (pictures of the feet down in the snow: the eye low and close, from two sides, as a trunk may stand in one)
+  for (const [yaw, name] of [[Math.PI / 2, 'feet-e'], [-Math.PI / 2, 'feet-w']]) { await h.stand(best.x, best.z, yaw, 0.12, 3.5); await play(10); await h.shot(name); }
   out.pass = (out.lift ? out.feet.sink > 0.15 : true) && !g.gpu.errors;
 }
 out.errors = g.gpu.errors;
