@@ -5615,14 +5615,14 @@ total energy, which the mean wind dominates.
   matches the profile's divergence to 1e-8.
 
 ## The dust wall at a downburst's gust front (2026-12-14, physics round W11, claude/phys-wind)
-- **Audit**: the sand stage's pickup is a threshold law in the 10 m wind, es ~ (u - 7)2 (snow (u - 6)2, leaves
-  linear). The 7 m/s threshold is Owen's u*t = 0.30 m/s over the desert (u* = 0.043 u10 at z0 0.001), but the shape is
-  quadratic where Owen's flux grows as about the cube. It is left as it is (one law; switching would move every dune).
+- **Pickup**: the ground helper's Owen flux (game/drift.js owenFlux / loadEq, round G2; ?drift=0 for the old
+  quadratic): W11 adds nothing to it.
 - **Spin-up** (GRANULAR's loft): in the front band of each live burst (1 to 2.5 R) the head's updraft, a third of the
   outflow there (Simpson 1997), raises what hangs in the air toward the head's height, 2 z_m (60 m, held to the
   stage's 40 m). The wall runs out with the front.
-- **Decay**: what it lifted comes down at the sand's fall speed, the stage's 1.5 m/s (a 0.2 mm grain's terminal
-  speed). Fines would hang for minutes, but the stage carries one load with no size to it.
+- **Decay**: what it lifted comes down as the ground's loft brings it down (advected mass-weighted, falling 1.5 m/s
+  at normal gravity, a 0.2 mm grain's terminal speed). The hook sits after the pw.up line in both of GRANULAR's forms.
+  Fines that hang for minutes are the ground helper's (sand size classes).
 - `?dustwall=0` restores the old. Cost only while a burst is live.
 - **Twin** (`downburst.test.mjs`): at 1.6 R0 from a full burst the wall reaches 30 m in 5.2 s and the top, 40 m, by
   the front's peak; it is down 26 s after the front passes, against 40 / 1.5 = 26.6.

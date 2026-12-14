@@ -30,8 +30,16 @@ const lean = async () => {
   return { setup: +(m(east) - m(west)).toFixed(3), cells: [west.length, east.length], volume: sum(D) };
 };
 const before = await lean();
+// (the level at the downwind bank: the east cells' surface against where it stood before; and how fast the water runs
+// under the stream, the depth-mean current V of the cells the stream covers. The surface's own drift, the top
+// centimetres, is game/windwater.js surfaceDrift: 1.5 m/s under a 40 m/s stream, the most it is held to)
+const eastLevel = async () => { const D = await h.read('D'), H = await h.read('H'); return east.reduce((a, k) => a + H[k] + D[k], 0) / Math.max(east.length, 1); };
+const east0 = await eastLevel();
 for (let i = 0; i < 20; i++) { h.brush(0, { kind: 1, x: PX, z: PZ, r: 45, s: 40, dx: 1, dz: 0, mode: 0 }); await h.run(30); }
 const held = await lean();
+const eastHeld = await eastLevel();
+const V = await h.read('V'), D2 = await h.read('D'); let vs = 0, vn = 0;
+for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const k = j * n + i; if (D2[k] > 0.3 && Math.hypot((i + 0.5) * cell - PX, (j + 0.5) * cell - PZ) < 30) { vs += Math.hypot(V[k * 4], V[k * 4 + 1]); vn++; } }
 const A = await h.read('A'); let spray = 0; for (let k = 3; k < A.length; k += 4) if (Number.isFinite(A[k])) spray += A[k];
 h.clearBrushes();
 await h.run(450);
@@ -39,7 +47,7 @@ const after = await lean();
 world.wind = [7, 0];
 await h.run(600);
 const breeze = await lean();
-const out = { windwater: ww, stream: { setup: held.setup, cells: held.cells }, sprayInAir: +(spray * cell * cell).toFixed(2),
+const out = { windwater: ww, stream: { setup: held.setup, cells: held.cells, downwindBankRiseCm: +((eastHeld - east0) * 100).toFixed(1), currentUnderStream: +(vs / Math.max(vn, 1)).toFixed(3) }, sprayInAir: +(spray * cell * cell).toFixed(2),
   volumeBefore: +before.volume.toFixed(1), volumeAfterStream: +after.volume.toFixed(1), settledSetup: after.setup, breezeSetup: breeze.setup, nan };
 out.pass = nan === 0 && (!ww || (held.setup >= 0.15 && Math.abs(breeze.setup) <= 0.02));
 return out;
