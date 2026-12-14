@@ -1,6 +1,6 @@
 // Trees under wind load (physics round W7). Two parts (&part=sway or &part=fell in the url; both by default):
 //   sway   in the thickest grove round the player, the plants' springs (their lean, as a share of how far they bend)
-//          in steady winds of 4, 8, 12 and 20 m/s from the west: the mean lean along the wind and its spread (the
+//          in steady winds of 8 and 20 m/s from the west (a drawn jungle frame takes many seconds under SwiftShader): the mean lean along the wind and its spread (the
 //          sway the gusts drive), and the wind the grid holds there. Run it on the jungle as the review asked, with
 //          ?windmem=0&treeload=0 for the wind and the trees of before round "wind" (functionally identical)
 //   fell   a 40 m/s Wind stream, 30 m wide, held 3 s across the grove: the cells of the grove whose trees lie (the
@@ -43,12 +43,12 @@ async function springs(R) {
 if (part.includes('sway')) {
   h.look(X, Z + 40, 0, 0.2, 16);
   out.sway = [];
-  for (const U of [4, 8, 12, 20]) {
+  for (const U of [8, 20]) {
     world.windBase = [U, 0]; world.wind = [U, 0];
-    await h.run(240);
+    await h.run(120);
     const s = []; let wsum = 0;
-    for (let k = 0; k < 10; k++) {
-      for (let f = 0; f < 6; f++) await step();
+    for (let k = 0; k < 4; k++) {
+      for (let f = 0; f < 4; f++) await step();
       const sp = await springs(30); s.push(...sp.map(v => v[0]));
     }
     const W = await h.read('wind'), nw = engine.sim.fields.wind.n, c = map.size / nw, wc = (Math.floor(Z / c) * nw + Math.floor(X / c)) * 4;
@@ -62,9 +62,12 @@ if (part.includes('fell')) {
   await h.run(60);
   for (let i = 0; i < 4; i++) await step(i === 3 ? 'before' : null);
   // the stream from the west across the grove, 30 m in radius
-  for (let i = 0; i < 90; i++) { h.brush(0, { kind: 1, x: X, z: Z, r: 30, s: 40, dx: 1, dz: 0, mode: 0 }); await step(); }
+  // (held 3 s: the simulation runs it, then a few frames are drawn so the felled trees are seen)
+  h.brush(0, { kind: 1, x: X, z: Z, r: 30, s: 40, dx: 1, dz: 0, mode: 0 });
+  for (let i = 0; i < 9; i++) { await h.run(10); await step(); }
   h.clearBrushes();
-  for (let i = 0; i < 60; i++) await step(i === 59 ? 'after' : null);
+  await h.run(30);
+  for (let i = 0; i < 4; i++) await step(i === 3 ? 'after' : null);
   const E = await h.read('E'), X1 = await h.read('X'), n = map.n, cell = map.cell;
   let inPath = 0, inPathTrees = 0, beside = 0, besideTrees = 0;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
