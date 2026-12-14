@@ -17,9 +17,11 @@ check('at 12 m/s Owen carries 0.017 kg/m/s', near(q12, 0.0166, 0.0005), { q12 })
 check('far over the threshold the flux goes as u*^3', near(owenFlux(4, 0.22) / owenFlux(2, 0.22), 8, 0.1), {});
 let mono = true; for (let u = 6; u < 40; u += 0.5) if (owenFlux(USTAR_PER_U * (u + 0.5), 0.22) < owenFlux(USTAR_PER_U * u, 0.22)) mono = false;
 check('the flux never falls as the wind rises', mono, {});
-check('sped up 1.35e4 times, the load at 12 m/s is the 14 mm the game has shown (build 1123: 14.1)', near(loadEq(12, 10, DRIFT.sand), 14.0, 0.2), { eq: loadEq(12, 10, DRIFT.sand) });
+check('morfac 100 by default: the load at 12 m/s is 100 times the real 0.00104 mm', DRIFT.morfac === 100 && near(loadEq(12, 10, DRIFT.sand), 0.1039, 0.001) && near(loadEq(12, 10, DRIFT.sand, 1), 0.001039, 1e-5), { eq: loadEq(12, 10, DRIFT.sand) });
+check('a strong wind\'s lee fills by q morfac / (rho_bed L_s) = 3.1 cm a minute at 12 m/s', near(owenFlux(USTAR_PER_U * 12, 0.22) * DRIFT.morfac / (1600 * DRIFT.Ls) * 60, 0.031, 0.001), {});
+check('the grains\' picture reaches the birth cap (0.036) from about 9 m/s whatever morfac', near(0.25 * DRIFT.picture / DRIFT.morfac * loadEq(9.2, 9.2, DRIFT.sand), 0.036, 0.004), {});
 check('the relaxation is a share 0..1, larger the faster the wind', relax(0.1, 10, DRIFT.sand) > relax(0.1, 2, DRIFT.sand) && relax(0.1, 10, DRIFT.sand) < 1 && relax(0, 10, DRIFT.sand) === 0, {});
-check('the shader takes the twin\'s numbers', GRANULAR.includes(String(USTAR_PER_U)) && GRANULAR.includes('0.22, 1600.0') && GRANULAR.includes('0.2, 300.0') && GRANULAR.includes(String(DRIFT.speedup * 1000)), {});
+check('the shader takes the twin\'s numbers', GRANULAR.includes(String(USTAR_PER_U)) && GRANULAR.includes('0.22, 1600.0') && GRANULAR.includes('0.2, 300.0') && GRANULAR.includes(String(DRIFT.morfac * 1000) + '.0'), {});
 
 // ---- a dune in a strip of 3 m cells along a 12 m/s wind
 // The wind over it as the stage has it (uS): faster climbing the windward face, slower in the lee of the crest (the
@@ -36,15 +38,15 @@ const windOver = (h, u0) => {
   return u;
 };
 const dune = () => Array.from({ length: n }, (_, i) => 1 + 4 * Math.exp(-((((i - 40) * cell) / 24) ** 2)));     // sand over the rock (m)
-const run = (secs, dt) => {
+const run = (secs, dt, morfac = DRIFT.morfac) => {
   const bed = dune(), air = new Array(n).fill(0), m0 = bed.reduce((s, b) => s + b, 0);
-  const eqIn = loadEq(12, Math.min(12, 0.45 * cell / dt), DRIFT.sand);
+  const eqIn = loadEq(12, Math.min(12, 0.45 * cell / dt), DRIFT.sand, morfac);
   let gone = 0, came = 0;
   for (let t = 0; t < secs - 1e-9; t += dt) {
     const u = windOver(bed, 12);
     // (what blows in at the up wind end carries the load of a flat bed at this wind: the dune is in a sand sea)
     const inflow = eqIn * Math.min(12, 0.45 * cell / dt) * dt / cell;
-    came += inflow; gone += stripStep(bed, air, u, dt, cell, DRIFT.sand, inflow);
+    came += inflow; gone += stripStep(bed, air, u, dt, cell, DRIFT.sand, inflow, morfac);
   }
   const m1 = bed.reduce((s, b) => s + b, 0) + air.reduce((s, a) => s + a, 0) / 1000;
   return { bed, air, balance: (m1 - m0) - (came - gone) / 1000, m0 };
@@ -53,10 +55,13 @@ const a = run(60, 4 / 30);
 const b0 = dune(), crest0 = b0.indexOf(Math.max(...b0)), crest1 = a.bed.indexOf(Math.max(...a.bed));
 let windward = 0, lee = 0;
 for (let i = 0; i < n; i++) { const d = a.bed[i] - b0[i]; if (i >= crest0 - 10 && i <= crest0 - 4) windward += d; if (i > crest0 && i <= crest0 + 7) lee += d; }
-check('a minute of 12 m/s wind: the windward face (4..10 cells up wind of the crest) is scoured and the lee (1..7 down wind) filled', windward < -0.05 && lee > 0.05, { windward, lee });
+check('a minute of 12 m/s wind: the windward face (4..10 cells up wind of the crest) is scoured and the lee (1..7 down wind) filled', windward < -0.002 && lee > 0.002, { windward, lee });
+// (at morfac 1 the same, a hundredth as much: the factor only speeds it)
+{ const r1 = run(60, 4 / 30, 1); let l1 = 0; for (let i = crest0 + 1; i <= crest0 + 7; i++) l1 += r1.bed[i] - b0[i];
+  check('at morfac 1 the lee fills a hundredth as much (within 10 %)', near(lee / l1 / 100, 1, 0.1), { lee, l1 }); }
 // (centre of mass of the dune above the flat, cells)
 const com = b => { let s = 0, w = 0; for (let i = 0; i < n; i++) { const e = Math.max(b[i] - 1, 0); s += e * i; w += e; } return s / w; };
-check('the dune walks down wind', com(a.bed) > com(b0) + 0.02 && crest1 >= crest0, { com0: com(b0), com1: com(a.bed), crest0, crest1 });
+check('the dune walks down wind', com(a.bed) > com(b0) && crest1 >= crest0, { com0: com(b0), com1: com(a.bed), crest0, crest1 });
 check('nothing made or lost: bed + air + what left - what came stays (m of bed x cells, 1e-9)', Math.abs(a.balance) < 1e-9 * a.m0, { balance: a.balance });
 let finite = true; for (const v of [...a.bed, ...a.air]) if (!Number.isFinite(v) || v < -1e-12) finite = false;
 check('every value a number, none below nought', finite, {});

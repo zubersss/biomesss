@@ -13,13 +13,21 @@
 // windward face is scoured. Over the bed and the air together nothing is made or lost.
 //   load' = load_eq + (load - load_eq) exp(-dt (u + w_fall) / L_s)
 // (the same at every step: the GPU's stage and the test below use these numbers; wgsl/sim.js GRANULAR reads them)
-// SPEEDUP. Real, it is slow: at 12 m/s q = 0.017 kg/m/s, a load in the air of a thousandth of a millimetre, and dunes
-// that move a few metres a year: in a game's minutes nothing would stir. So the wind's work on loose ground runs
-// `speedup` times as fast as real (as a morphological model's time factor does, Lesser et al. 2004): the same law, the
-// same threshold, the same lee and the same balance, faster. 1.35e4 (a minute of play is nine days of wind) puts the
-// load at 12 m/s at the 14 mm the game has shown since build 1123, and at 20 m/s at 81 mm (its old law: 97).
+// MORFAC. Real, it is slow: at 12 m/s q = 0.017 kg/m/s, a load in the air of a thousandth of a millimetre, a lee that
+// fills by some 0.3 mm a minute and dunes that move a few metres a year: in a game's minutes nothing would stir. So the
+// wind's work on loose ground runs `morfac` times as fast as real: the morphological acceleration factor of coastal
+// and dune models (Delft3D, Lesser et al. 2004), an acceleration of what the bed exchanges with the air. Here it is
+// applied to the flux as a whole (the load carried as well), because the air's sand is one field shared with what
+// blasts, feet and slides throw up, one for one: multiplying the bed's side alone would make sand of that as it came
+// down. Same law, same threshold, same lee, and nothing made or lost. 100 by default (a minute of play is 100 of
+// wind: drifts of some 3 cm a minute in a strong wind on sand, more on snow); ?morfac=N to set it (1 is real time).
+// PICTURE: the grains drawn are a picture of the flux, not one each: their birth weight per mm of load is
+// picture / morfac (wgsl/sim.js PARTICLES), so the picture is the same at any morfac and the grains stream at 12 m/s
+// as thickly as they have since build 1124 (the birth cap per cell is reached from about 9 m/s).
+const ask = typeof location === 'undefined' ? NaN : +new URLSearchParams(location.search).get('morfac');
 export const DRIFT = { C: 2.6, rhoAir: 1.2, g: 9.81, kappa: 0.4, zRef: 10, z0: 1e-4,
-  sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: 300, fall: 0.7 }, Ls: 2.0, speedup: 1.35e4 };
+  sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: 300, fall: 0.7 }, Ls: 2.0,
+  morfac: Number.isFinite(ask) && ask >= 1 ? Math.min(ask, 1e5) : 100, picture: 400 };
 
 export const USTAR_PER_U = DRIFT.kappa / Math.log(DRIFT.zRef / DRIFT.z0);
 
@@ -30,7 +38,7 @@ export function owenFlux(us, ust) {
 }
 // The load in the air in equilibrium (mm of bed) for a wind of u m/s (at 10 m), carried at uT m/s, over a bed of
 // density rho with threshold ust.
-export function loadEq(u, uT, mat) { return DRIFT.speedup * owenFlux(USTAR_PER_U * u, mat.ust) / (mat.rho * Math.max(uT, 0.5)) * 1000; }
+export function loadEq(u, uT, mat, morfac = DRIFT.morfac) { return morfac * owenFlux(USTAR_PER_U * u, mat.ust) / (mat.rho * Math.max(uT, 0.5)) * 1000; }
 // The share of the way to equilibrium taken in dt s at a carrying speed uT.
 export function relax(dt, uT, mat) { return 1 - Math.exp(-dt * (Math.max(uT, 0) + mat.fall) / DRIFT.Ls); }
 
@@ -38,10 +46,10 @@ export function relax(dt, uT, mat) { return 1 - Math.exp(-dt * (Math.max(uT, 0) 
 // (m/s), the wind carrying the air from cell i to i+1 at uT (limited to 0.45 of a cell a step, as the stage does), the
 // air coming in at the first cell as `inflow` (mm). Exchange first, then the air moves (donor cell). Returns what left
 // at the end (mm x cells).
-export function stripStep(bed, air, u, dt, cell, mat = DRIFT.sand, inflow = 0) {
+export function stripStep(bed, air, u, dt, cell, mat = DRIFT.sand, inflow = 0, morfac = DRIFT.morfac) {
   const n = bed.length, lim = 0.45 * cell / dt;
   for (let i = 0; i < n; i++) {
-    const uT = Math.min(u[i], lim), eq = loadEq(u[i], uT, mat), k = relax(dt, uT, mat);
+    const uT = Math.min(u[i], lim), eq = loadEq(u[i], uT, mat, morfac), k = relax(dt, uT, mat);
     let d = (eq - air[i]) * k;                            // > 0: taken up from the bed, < 0: laid down
     if (d > 0) d = Math.min(d, bed[i] * 1000);
     air[i] += d; bed[i] -= d / 1000;

@@ -1055,8 +1055,8 @@ fn owenFlux(us : f32, ust : f32) -> f32 {
   return ${f32s(DRIFT.C * DRIFT.rhoAir / DRIFT.g)} * us * us * us * (1.0 - (ust * ust) / (us * us));
 }
 // The load the air carries in equilibrium (mm of bed) in a wind of u m/s carried on at uT, over a bed of density rho:
-// the flux sped up as game/drift.js DRIFT.speedup says, over rho uT
-fn loadEq(u : f32, uT : f32, ust : f32, rho : f32) -> f32 { return ${f32s(DRIFT.speedup * 1000)} * owenFlux(${f32s(USTAR_PER_U)} * u, ust) / (rho * max(uT, 0.5)); }
+// the flux sped up morfac times (game/drift.js), over rho uT
+fn loadEq(u : f32, uT : f32, ust : f32, rho : f32) -> f32 { return ${f32s(DRIFT.morfac * 1000)} * owenFlux(${f32s(USTAR_PER_U)} * u, ust) / (rho * max(uT, 0.5)); }
 // The share of the way there in dt at the carrying speed uT, for grains that fall at wf (saturation length L_s)
 fn relaxOf(dt : f32, uT : f32, wf : f32) -> f32 { return 1.0 - exp(-dt * (max(uT, 0.0) + wf) / ${f32s(DRIFT.Ls)}); }
 
@@ -2446,8 +2446,8 @@ fn fieldAt(q : vec2f) -> f32 {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
         ${IMPACTS || LIQUIDS ? 'let ice = textureSampleLevel(tV, sLin, uv, 0.0).z;' : ''}
-        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few;
-        w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, ${IMPACTS || LIQUIDS ? 'ice' : 'textureSampleLevel(tV, sLin, uv, 0.0).z'}) + step(0.3, xx.z)) * 2.0) * few;
+        w[1] = (a.x * ${DRIFTS ? f32s(0.25 * DRIFT.picture / DRIFT.morfac) : '0.25'} + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few;
+        w[2] = (a.y * ${DRIFTS ? f32s(0.03 * DRIFT.picture / DRIFT.morfac) : '0.03'} + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, ${IMPACTS || LIQUIDS ? 'ice' : 'textureSampleLevel(tV, sLin, uv, 0.0).z'}) + step(0.3, xx.z)) * 2.0) * few;
         w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         ${IMPACTS ? `// The travelling edge carries what it hits. Only a little dust leaves damp or rooted soil.
