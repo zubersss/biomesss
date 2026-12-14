@@ -5708,3 +5708,28 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
 - `tools/tests/held.test.mjs`: every frame of each hold once the arm is up, aimed ahead, left, right and behind:
   water 4.0-4.1 cm, orb 4.0, gravity 4.0, fireball (the real Powers and traveller together) 3.0 cm, all within 2-6.
 - The GPU rig draws them as the game does (the fireball through the real Powers; `gravity.ball` holds a ball).
+
+### H8: the power leaves from the hand
+- From the sheets: Water holds no ball (its glow is the hand light); the Gather's ball drawn between the palms grows in
+  as the weaker arm comes up (it showed at one hand first) and stays the colour of the game's own ball of water (the
+  same renderer: it is water); Ice holds a small crystal of frost, r 0.06 m, 3 cm off the lead palm (HELD.frost, the
+  hand light drawn so, as the orb). `tools/sheets.sh` shoots each power on a fresh page (no fire or scorch left over).
+- What leaves the hand leaves HELD.launch.lag (0.133 s, 4 frames) after the release, or after the slide for a send
+  (Powers._launchIn; a thrown fireball stays in the claw until then), when the release's throw has the hand at its
+  fastest: the release ramps run in 0.3 of their old time, the hand may move 9 m/s and turn 14 rad/s into a release
+  (HAND_FLICK_MOST, HAND_FLICK), and the bearing eases at 6/s (the slide that starts a send turned the arm in a frame).
+  Without the traveller, as before (at once). A thrown fireball leaves 0.133 s later than it did.
+- Releases aimed: pushOut (palm at the aim, fingers up) and pointOut (fingers and forearm along the line from the
+  shoulder to the aim) for the pushes and throws; presses square down, growth thrusts up, the black hole snaps the
+  hands together, Space pulls the palms apart, Revive presses into the ground.
+- held.test measures each of the 20 powers and abilities at its launch: (1) start 0.0 cm from the palm as drawn for
+  all; (3) the hand fastest within a frame for 18 (Fire +3, Bloom +6); (2) within 10 degrees of the forearm, fingers
+  or palm for 8 (Wind 0, Fire out 1, Gather 0, Black hole 5, Ice 7, Storm 0, Giant trees 1, Time 8); the others 14-47
+  (Tornado 15, Fire 42, Fireball 22, Water 15, Throw 27, Gravity field 17, Ball lightning 18, Mist 35, Bloom 47,
+  Overgrowth 30, Revive 22, Space 14), held in SLACK at what they reach now so they can only come down.
+- The recoil by momentum (held.js RECOIL): a thrown fireball, 60 kg/m^3 x its volume at its own size x its launch
+  speed; a thrown ball of water, 1000 kg/m^3 x its volume x its speed; the hips kicked back along the throw on a
+  critically damped spring (8/s), at most 0.15 m; GAME FACTOR p0 2500 kg m/s (the momentum giving 63 % of the most).
+  The other powers keep their kicks (game factors), and the pulls (the Gather and the black hole, Space) lean toward
+  what they pull. A 0.8 m fireball at 30 m/s: 11.8 cm; a 3.2 m one: 15.0 cm (traveller.test).
+- Silhouettes worst 0.846 (limit 0.85).

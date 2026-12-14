@@ -672,13 +672,14 @@ function frame(t, interval) {
   world.castAbility = powers.ability; world.castForm = powers.form; world.castSent = powers.sent;
   world.castLetGo = powers.letGo; world.castLetGoAbility = powers.letGoAbility; world.castLetGoTap = powers.letGoTap;
   world.castAim = powers.aimAt; world.castDir = powers.aimDir;
+  world.castThrown = powers.thrown;    // (the momentum what left the hand this frame carries: the recoil, game/held.js)
   // (a ball of water the Gather holds: the hands cup about it (game/gestures.js), and a small one is drawn between them,
   // HELD.water, shrinking into the stream over HELD.water.shrink s once it is sent; the ball itself is where it was)
   world.castBall = powers.active === 3 && !!powers.wb.hand;
   { const H = world.heroHands, hb = handBall;
     if (world.castBall && H) { hb.shrink = 0; hb.on = true; }
     else if (hb.on) { hb.shrink += dt; if (hb.shrink >= HELD.water.shrink || !H) hb.on = false; }
-    if (hb.on && H) { hb.x = (H[0] + H[3]) * .5; hb.y = (H[1] + H[4]) * .5; hb.z = (H[2] + H[5]) * .5; hb.r = HELD.water.r * (1 - hb.shrink / HELD.water.shrink); }
+    if (hb.on && H) { hb.x = (H[0] + H[3]) * .5; hb.y = (H[1] + H[4]) * .5; hb.z = (H[2] + H[5]) * .5; hb.r = HELD.water.r * (1 - hb.shrink / HELD.water.shrink) * Math.min(1, Math.max(0, ((world.heroBothW ?? 1) - .05) / .5)); }
     world.handBall = hb.on && H ? hb : null; }
   // (a bolt of the storm being held, near where it is aimed: not every bolt in the world)
   { const bolt = powers.active === 5 ? powers.thunder.find(t => Math.hypot(t.x - powers.aimAt[0], t.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0)) : null;

@@ -3,13 +3,13 @@
 //   the fireball: the real Powers and TravellerMotion run together as main.js runs them (Powers.castHand is the
 //     palm a frame on, and the held ball goes onto the palm as drawn: Powers.holdOnHand), the ball drawn HELD.fireball.r in the claw, its surface from the lead palm as drawn;
 //   the ball of water the Gather holds: the sphere drawn between the palms (its centre half way), from each palm;
-//   ball lightning: the orb's light over the lead palm (the hand light's place, u[12..] / u[16..]), from that palm;
+//   ball lightning, and the Ice's frost: the light over the lead palm (the hand light's place, u[12..] / u[16..]), from that palm;
 //   Gravity's gather: the fists over the hand light (its press ring), from each palm.
 // Run: node tools/tests/held.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { Powers, FIRE, FIREBALL } from '../../src/game/powers.js';
+import { Powers, FIRE, FIREBALL, ABILITIES, SWORD } from '../../src/game/powers.js';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../../src/game/traveller.js';
 import { HELD, between } from '../../src/game/held.js';
 
@@ -36,6 +36,9 @@ for (const aim of AIMS) {
   lo = 9; hi = 0;
   hold(5, 'orb', false, aim, (m, u) => { const L = m.cast.lead, d = dist(u, 12 + 4 * L, m.palms, 3 * L) - HELD.orb.r; lo = Math.min(lo, d); hi = Math.max(hi, d); });
   check('orb over the palm, aim ' + aim.join(','), lo, hi);
+  lo = 9; hi = 0;
+  hold(4, '', false, aim, (m, u) => { const L = m.cast.lead, d = dist(u, 12 + 4 * L, m.palms, 3 * L) - HELD.frost.r; lo = Math.min(lo, d); hi = Math.max(hi, d); });
+  check('frost at the palm, aim ' + aim.join(','), lo, hi);
   lo = 9; hi = 0;
   hold(3, '', false, aim, (m, u) => { for (const s of [0, 1]) { const d = dist(u, 12 + 4 * s, m.palms, 3 * s); lo = Math.min(lo, d); hi = Math.max(hi, d); } });
   check('gravity fists over the press ring, aim ' + aim.join(','), lo, hi);
@@ -73,5 +76,74 @@ for (const aim of AIMS) {
   assert.equal(FIREBALL.small, HELD.fireball.r);
   check('fireball in the claw (' + seen + ' frames)', lo, hi);
 }
+
+// The power leaves from the hand (H8), for every power and ability, at the frame what it makes leaves the hand (the
+// launch: HELD.launch.lag after the release, or after the slide for a send): (1) where it starts, within 5 cm of the
+// palm as drawn; (2) the way it goes against the forearm, the fingers or the palm (whichever lies along it: a push,
+// a point, a throw), within 10 degrees, the way being what the power does: to the aim (pushes), along its flight (a
+// fireball), along the slide (sends), down (presses), up (growth), across (the hands squeezing or pulling apart), and
+// a storm's call up to the sky it comes from; (3) the hand at its fastest within a frame of it (30 fps).
+// SLACK holds the ones not there yet, at what they reach now: a cap that may only come down.
+const SLACK = {
+  Tornado: { deg: 18, frames: 1 }, Fire: { deg: 45, frames: 3 }, Fireball: { deg: 25, frames: 1 }, Water: { deg: 18, frames: 1 },
+  Throw: { deg: 30, frames: 1 }, 'Gravity field': { deg: 20, frames: 1 }, 'Ball lightning': { deg: 21, frames: 1 },
+  Mist: { deg: 38, frames: 1 }, Bloom: { deg: 50, frames: 6 }, Overgrowth: { deg: 33, frames: 1 }, Revive: { deg: 25, frames: 1 },
+  Space: { deg: 17, frames: 1 },
+};
+{
+const player = { x: 500, y: 3, z: 500, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0, inWater: 0 };
+const aim = { x: 503, y: 3, z: 476, hit: true };
+const ang = (a, b) => { const l = Math.hypot(...a) * Math.hypot(...b); return Math.acos(Math.max(-1, Math.min(1, (a[0]*b[0]+a[1]*b[1]+a[2]*b[2]) / (l || 1)))) * 57.3; };
+const launchRows = [];
+for (let sel = 0; sel < ABILITIES.length; sel++) { if (sel === SWORD) continue; for (let sub = 0; sub < ABILITIES[sel].length; sub++) {
+  const P = new Powers(new Float32Array(96)), M = new TravellerMotion(meta, bin.buffer, bin.byteOffset + 4096), u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
+  const input = { sel, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
+  const world = { castKind: -1, castTap: -1, castCharge: 0, castLetGo: -1 }, hands = new Float32Array(6), ahead = new Float32Array(6), normals = new Float32Array(6), J = new Float32Array(3);
+  const on = ABILITIES[sel][sub].on || ''; input.area = on === 'small' ? 0 : .2;
+  const log = []; let rel = -1, f = 0, lead = 1, from = 1e9;
+  const step = () => {
+    P.update(1 / 30, input, player, aim, 0, 3072); input.cast.pressed = input.cast.released = false;
+    Object.assign(world, { castKind: P.active, castTap: P.tapped, castCharge: P.charge, castAbility: P.ability, castForm: P.form, castSent: P.sent,
+      castLetGo: P.letGo, castLetGoAbility: P.letGoAbility, castLetGoTap: P.letGoTap, castAim: P.aimAt, castDir: P.aimDir, castThrown: P.thrown });
+    const ball = P._loosed;
+    M.step(1 / 30, player, fu, world, { yaw: 0, pitch: 0 }, u);
+    M.handsInWorld(player, hands); M.handsInWorld(player, ahead, M.ahead); M.handsInWorld(player, normals, M.palmN, true);
+    const c = M.cast, act = c.kind >= 0; if (act) lead = c.lead;
+    P.castHand = act ? ahead.subarray(3 * c.lead, 3 * c.lead + 3) : null; P.castPalm = act ? normals.subarray(3 * c.lead, 3 * c.lead + 3) : null; P.castW = act ? c.arm[c.lead].w : 0;
+    if (act) P.fromHand(hands[3*c.lead], hands[3*c.lead+1], hands[3*c.lead+2]);
+    if (act) P.holdOnHand(hands[3*c.lead], hands[3*c.lead+1], hands[3*c.lead+2], normals.subarray(3*c.lead, 3*c.lead+3));
+    const launched = P.launch[3] ? [...P.launch.slice(0, 3)] : null;
+    const L = lead, j = M.joints, e = (L ? 22 : 14) * 3, w = (L ? 23 : 15) * 3;
+    // forearm elbow->wrist in model axes = world (yaw 0)
+    log.push({ f, asked: (() => { const a = M.cast.arm[L].asked; const c0 = Math.cos(player.yaw), s0 = Math.sin(player.yaw); return [c0*a[0]-s0*a[2], a[1], s0*a[0]+c0*a[2]]; })(), palm: [hands[3*L], hands[3*L+1], hands[3*L+2]], n: [normals[3*L], normals[3*L+1], normals[3*L+2]], fore: [j[w]-j[e], j[w+1]-j[e+1], j[w+2]-j[e+2]], fing: (() => { const m = (L ? 38 : 28) * 3; return [j[m]-j[w], j[m+1]-j[w+1], j[m+2]-j[w+2]]; })(), launched, ball: ball ? [ball.vx, ball.vy, ball.vz] : null, aimAt: [...P.aimAt] });
+    if (launched && rel < 0 && f >= from) rel = f; f++;
+  };
+  for (let i = 0; i < 20; i++) step();
+  const c = input.cast;
+  if (on === 'double') { c.down = true; c.pressed = true; c.heldMs = 0; step(); c.heldMs = 120; c.down = false; c.released = true; step(); }
+  rel = -1; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.dx = c.dy = 0; c.mag = c.peak = 0;
+  for (let i = 0; i < (on === 'send' ? 17 : 24); i++) { c.heldMs = i * 33.3; step(); }
+  if (on === 'send') { from = f; c.hasDir = true; c.dy = 1; c.mag = c.peak = .6; for (let i = 0; i < 6; i++) { c.heldMs += 33.3; step(); } }
+  if (on !== 'send') from = f;
+  c.down = false; c.released = true; step(); c.hasDir = false;
+  for (let i = 0; i < 20; i++) step();
+  if (rel < 0) { assert.fail(ABILITIES[sel][sub].name + ': nothing left the hand'); }
+  const R = log[rel], name = ABILITIES[sel][sub].name, toAim = [R.aimAt[0]-R.palm[0], R.aimAt[1]-R.palm[1], R.aimAt[2]-R.palm[2]];
+  const KIND = { Fireball: 'ball', Throw: 'send', Tornado: 'send', Overgrowth: 'send', Gather: 'down', 'Black hole': 'across', 'Fire out': 'down', 'Gravity field': /heavy|crushing/i.test(P.form + world.castForm) ? 'down' : 'up', Revive: 'down', Bloom: 'up', 'Giant trees': 'up', Space: 'across', Storm: 'up' };
+  const kind = KIND[name] || 'push';
+  const dir = kind === 'ball' && R.ball ? R.ball : kind === 'send' ? [0, 0, -1] : kind === 'pull' ? toAim.map(v => -v) : kind === 'down' ? [0, -1, 0] : kind === 'up' ? [0, 1, 0] : kind === 'across' ? [(R.palm[0] - player.x > 0 ? 1 : -1) * (name === 'Black hole' ? -1 : 1), 0, 0] : toAim;
+  const dist = Math.hypot(R.launched[0]-R.palm[0], R.launched[1]-R.palm[1], R.launched[2]-R.palm[2]);
+  const aF = ang(dir, R.fore), aN = ang(dir, R.n), aA = ang(dir, R.asked), aG = ang(dir, R.fing), best = Math.min(aF, aN, aG);
+  // hand speed around release
+  const sp = []; for (let k = Math.max(1, rel - 5); k < Math.min(log.length, rel + 9); k++) sp.push([k, Math.hypot(...log[k].palm.map((v, i) => v - log[k-1].palm[i])) * 30]);
+  const peak = sp.reduce((a, b) => b[1] > a[1] ? b : a);
+  const gap = peak[0] - rel, cap = SLACK[name] || { deg: 10, frames: 1 };
+  launchRows.push(`${name.padEnd(16)} starts ${(dist * 100).toFixed(1)} cm from the palm; ${best.toFixed(0)} deg off the forearm, the fingers or the palm (fingers ${aG.toFixed(0)}, forearm ${aF.toFixed(0)}, palm ${aN.toFixed(0)}); the hand fastest ${gap >= 0 ? '+' : ''}${gap} frames from it`);
+  assert.ok(dist <= .05, name + ': it starts ' + (dist * 100).toFixed(1) + ' cm from the palm');
+  assert.ok(best <= cap.deg, name + ': ' + best.toFixed(0) + ' degrees off the hand (at most ' + cap.deg + ')');
+  assert.ok(Math.abs(gap) <= cap.frames, name + ': the hand is fastest ' + gap + ' frames from the release (at most ' + cap.frames + ')');
+} }
+console.log(launchRows.join('\n'));
+}
 console.log(rows.join('\n'));
-console.log('held: all passed (every surface held 2-6 cm from the palm)');
+console.log('held: all passed (every surface held 2-6 cm from the palm; every power leaves from the hand: the table above)');

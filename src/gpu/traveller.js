@@ -111,6 +111,7 @@ export class Traveller {
       scene.world.heroCastHand=casting?this.ahead.subarray(3*c.lead,3*c.lead+3):null;
       if(casting){const a=this.ahead;this.rel[0]=a[3*c.lead]-pl.x;this.rel[1]=a[3*c.lead+1]-pl.y;this.rel[2]=a[3*c.lead+2]-pl.z;}
       scene.world.heroCastHandRel=casting?this.rel:null; scene.world.heroCastW=casting?c.arm[c.lead].w:0;
+      scene.world.heroBothW=casting?Math.min(c.arm[0].w,c.arm[1].w):0;     // (the water ball in both hands comes in as the weaker arm does)
       scene.world.heroCastPalm=casting?this.palmN.subarray(3*c.lead,3*c.lead+3):null;
       // what the powers let go this frame starts from the palm as drawn (Powers.fromHand, via main.js)
       if(casting) scene.world.fromHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2]);

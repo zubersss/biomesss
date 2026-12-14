@@ -78,7 +78,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
-import { HELD } from './held.js';
+import { HELD, RECOIL, momentumOf } from './held.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
@@ -676,7 +676,7 @@ export class Powers {
     this.sword.shift(dx, dz);
   }
   reset() {
-    this.b.fill(0); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
+    this.b.fill(0); this._launchIn = 0; this._pendBall = null; this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0; this._volley = null; this.orb.on = false; this.orb.near = null; this._ffT = this._rwT = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
@@ -1743,6 +1743,10 @@ export class Powers {
   }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
+    // (H8: with the traveller drawn, it leaves the hand when the hand is at its fastest, HELD.launch.lag s after the
+    // release (the throw runs from the release on); until then it stays in the claw)
+    if (this.castHand && !bl.pend) { bl.pend = { t: HELD.launch.lag, a: [tx, tz, ty, hasDir, dx, dz, mag] }; this._pendBall = bl; return; }
+    bl.pend = null;
     bl.inHand = false;
     if (hasDir) { const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag; tx = bl.x + dx * d; tz = bl.z + dz * d; }
     // (with the traveller drawn it leaves from the casting palm, just out from it along the throw; where it is
@@ -1762,6 +1766,7 @@ export class Powers {
     if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
     const T = FIREBALL.flight[0] + hyp(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
     bl.vx = (tx - bl.x) / T; bl.vz = (tz - bl.z) / T; bl.vy = (ty - bl.y) / T + 4.9 * T;
+    this.thrown = momentumOf(RECOIL.fire, bl.r, Math.hypot(bl.vx, bl.vy, bl.vz));     // (H8: the body's recoil: held.js)
   }
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
@@ -1993,7 +1998,17 @@ export class Powers {
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; hole.held = false; this.blink = null;
-    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.launch[3] = 0; this._loosed = null;
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.launch[3] = 0; this._loosed = null; this.thrown = 0;
+    // (a send leaves the hand when it is slid: a tornado walking off, a gather thrown, overgrowth running)
+    if (this.sent && !this._sentWas) { const h = this.castHand; if (h) this._launchIn = HELD.launch.lag; else this._launch(player.x, player.y + FIREBALL.hand, player.z); }
+    this._sentWas = this.sent;
+    // (H8: what leaves the hand, and the record of where it left from, waits HELD.launch.lag s for the hand's peak)
+    if (this._launchIn > 0 && (this._launchIn -= dt) <= 1e-3) {
+      this._launchIn = 0; const h = this.castHand;
+      this._launch(h ? h[0] : player.x, h ? h[1] : player.y + FIREBALL.hand, h ? h[2] : player.z);
+      const bl = this._pendBall; this._pendBall = null;
+      if (bl && bl.pend && this.balls.includes(bl)) { const [tx, tz, ty, hasDir, dx, dz, mag] = bl.pend.a; this._loose(bl, tx, tz, ty, hasDir, dx, dz, mag); }
+    }
     this.aimAt[0] = ax; this.aimAt[1] = ay; this.aimAt[2] = az; this.aimDir[0] = dx; this.aimDir[1] = dz; this.aimDir[2] = hasDir ? slid0(c) : 0;
     this.thunder.length = 0;
     this.sword.tick(dt, player, cam);
@@ -2127,7 +2142,7 @@ export class Powers {
         } else if (this._wbOut || (this.wb.hand && hasDir && !hole.on)) {
           // The ball of water the Gather made of the clouds (game/waterball.js): slid, it leaves the hand and flies
           // that way, steered while the thumb stays down and slid
-          if (!this._wbOut) { this._wbOut = this.wb.send(dx, dz, slid); this.sent = true; }
+          if (!this._wbOut) { this._wbOut = this.wb.send(dx, dz, slid); this.sent = true; const b = this._wbOut; if (b) this.thrown = momentumOf(RECOIL.water, b.r, Math.hypot(b.vx, b.vy || 0, b.vz)); }
           this.form = 'Water ball: sent'; this._clear(0);
           if (this.wb.list.includes(this._wbOut)) this.wb.steer(this._wbOut, hasDir ? dx : null, dz, slid);
         } else if (able === 'throw' && (this.sent || hasDir) && !hole.on) {
@@ -2355,7 +2370,8 @@ export class Powers {
     if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
     if (c.released && i >= 0 && i !== SWORD) {
       this.letGo = i; this.letGoAbility = able; this.letGoTap = c.heldMs <= TAP_MS;
-      { const h = this.castHand; this._launch(h ? h[0] : player.x, h ? h[1] : player.y + FIREBALL.hand, h ? h[2] : player.z); }
+      // (a send has already left the hand, when it was slid: only what leaves now is recorded)
+      if (!this.sent) { const h = this.castHand; if (h) this._launchIn = HELD.launch.lag; else this._launch(player.x, player.y + FIREBALL.hand, player.z); }
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {

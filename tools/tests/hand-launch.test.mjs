@@ -98,6 +98,7 @@ for (const trees of [[{ name: 'broadleaf', x: 500.3, z: 499.6 }], [{ name: 'kapo
   Q.setMap(map); Q.trunks = new Trunks(); Q.trunks.setMap(map);
   Q.castHand = new Float64Array([500.28, 1.32, 499.7]); Q.castPalm = new Float64Array([0, .45, -1]);
   const ball = Q._newBall(pl, 20); Q._inHand(ball, pl, 0, -1); Q._loose(ball, 500, 440, 0, false, 0, 0, 0);
+  if (ball.pend) Q._loose(ball, ...ball.pend.a);      // (it waits HELD.launch.lag for the hand's peak: let it go now)
   let frames = 0; for (; frames < 400 && Q.balls.length; frames++) Q._balls(1 / 30);
   const b = Q.lastBurst;
   assert.ok(b && b.hit === '' && Math.abs(b.z - 440) < 3 && frames > 10, 'thrown from under a ' + trees[0].name + ': ' + JSON.stringify(b) + ' after ' + frames + ' frames');

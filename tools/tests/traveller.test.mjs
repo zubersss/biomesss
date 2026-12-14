@@ -8,6 +8,7 @@ import { TravellerMotion, PALETTE_OFFSET, TRAVELLER_FLOATS, MAX_JOINTS } from '.
 import { SHAPES, GRIP, RELAXED } from '../../src/game/hands.js';
 import { figTip } from '../../src/gpu/figure.js';
 import { ABILITIES } from '../../src/game/powers.js';
+import { RECOIL, momentumOf } from '../../src/game/held.js';
 import { TRAVELLER } from '../../src/gpu/wgsl/traveller.js';
 
 assert.ok(TRAVELLER.includes(`bone : array<mat4x4f,${MAX_JOINTS}>`), 'the shader palette holds every joint');
@@ -239,7 +240,8 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     // (set apart less than they were: a gravity stance with the feet and knees far apart ballooned the robe)
     assert.ok(Math.abs(r.j[9] - r.j[21]) > apart + .06, 'feet set apart ' + (Math.abs(r.j[9] - r.j[21]) - apart).toFixed(3));
     r.world.castKind = -1; r.world.castLetGo = 3; r.frames(1); r.world.castLetGo = -1;
-    r.frames(6); assert.ok(r.motion.cast.recoil.x < -.01, 'recoil'); r.frames(80);
+    // (the Gather is a pull: its release leans toward what it pulled, H8)
+    r.frames(6); assert.ok(r.motion.cast.recoil.x > .01, 'recoil toward the pull ' + r.motion.cast.recoil.x.toFixed(3)); r.frames(80);
     assert.ok(Math.abs(r.motion.cast.recoil.x) < .002 && Math.hypot(r.j[0] - h0[0], r.j[2] - h0[1]) < .01, 'settled');
   }
   // the fireball's step: the off-side ankle goes forward along the aim, the other stays within 2 cm
@@ -290,7 +292,17 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     let kicks = 0, most = 0, was = 0;
     for (let i = 0; i < 60; i++) { r.world.castStrike = i % 3 === 0; r.frames(1); const v = r.motion.cast.recoil.v; if (v < was - .3) kicks++; was = v; most = Math.max(most, Math.abs(r.motion.cast.recoil.x)); }
     r.world.castStrike = false;
-    assert.ok(kicks === 1 && most <= .05 + 1e-9, 'storm recoil: ' + kicks + ' kicks, ' + most.toFixed(3) + ' m');
+    assert.ok(kicks === 1 && most <= RECOIL.most + 1e-9, 'storm recoil: ' + kicks + ' kicks, ' + most.toFixed(3) + ' m');
+  }
+  // the body's answer to what it throws (H8): a thrown fireball kicks the hips back by its momentum (fire at 60 kg/m^3
+  // over its volume, at its launch speed), a bigger one further, never past RECOIL.most
+  {
+    const back = p => { const r = rig(2, true); r.world.castKind = 1; r.world.castAbility = 'fireball'; r.world.castCharge = .8; r.frames(30);
+      r.world.castKind = -1; r.world.castLetGo = 1; r.world.castLetGoAbility = 'fireball'; r.world.castThrown = p; r.frames(1); r.world.castThrown = 0; r.world.castLetGo = -1;
+      let most = 0; for (let i = 0; i < 40; i++) { r.frames(1); most = Math.min(most, r.motion.cast.recoil.x); } return -most; };
+    const small = back(momentumOf(RECOIL.fire, .8, 30)), big = back(momentumOf(RECOIL.fire, 3.2, 30));
+    assert.ok(small > .02 && big > small && big <= RECOIL.most + 1e-9, 'fireball recoil ' + small.toFixed(3) + ' / ' + big.toFixed(3) + ' m');
+    console.log('recoil: a 0.8 m fireball at 30 m/s ' + (small * 100).toFixed(1) + ' cm, a 3.2 m one ' + (big * 100).toFixed(1) + ' cm');
   }
   // the clips' own landing: the tucked legs come down over a few frames, not in one
   {

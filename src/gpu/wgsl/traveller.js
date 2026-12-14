@@ -1,5 +1,4 @@
 import { FRAME, SKY } from './common.js';
-import { HELD } from '../../game/held.js';
 
 // One skinned draw. The albedo is sRGB. The second map packs tangent normal XY,
 // roughness and metalness. Both already carry their mip levels in the asset.
@@ -173,10 +172,11 @@ struct Thread {
     p+=turn(trail)+up*v*(.016+.009*f)*(1.-.7*u);
     o.glow=vec3f(.39,.70,1.)*speed*(.41-.16*f)*sin(u*3.14159);
   } else {
-    // (ball lightning held, HELD.orb: on that hand the light is the orb, drawn its own size, a little brighter)
+    // (ball lightning or frost held, HELD.orb / HELD.frost: on that hand the light is the thing held, drawn its own
+    // size (B.skirt.z), a little brighter)
     let orb=B.skirt.y>.5 && ((B.skirt.y<1.5)==left);
     let intensity=hand.w*hand.w*select(1.,1.35,orb);
-    let radius=select(.102+.07*B.effect.x+.235*release,${HELD.orb.r.toFixed(3)},orb);
+    let radius=select(.102+.07*B.effect.x+.235*release,B.skirt.z,orb);
     let t=time*select(4.,-2.,kind==8.)*side;
     let tint=B.glow.rgb;
     if(k==0u) {

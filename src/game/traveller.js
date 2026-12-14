@@ -411,10 +411,12 @@ export class TravellerMotion {
     else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
     // (ball lightning held: the lead hand's light is the orb itself, HELD.orb over the open palm; u[37] says which hand,
     // 1 left 2 right, and the hand light's core is drawn the orb's size: gpu/wgsl/traveller.js)
-    if(this.gestures && this.cast.kind===5 && this.cast.ability==='orb' && this.cast.after<0) {
-      const L=this.cast.lead, N=this.palmN, d=HELD.orb.r+HELD.orb.gap;
+    // (and the Ice held: a small crystal of frost the same way, HELD.frost; u[38] the size the core is drawn)
+    const kept=this.gestures && this.cast.after<0 ? (this.cast.kind===5 && this.cast.ability==='orb' ? HELD.orb : this.cast.kind===4 ? HELD.frost : null) : null;
+    if(kept) {
+      const L=this.cast.lead, N=this.palmN, d=kept.r+kept.gap;
       for(let l=0;l<3;l++)u[12+4*L+l]=palms[3*L+l]+d*N[3*L+l];
-      u[37]=1+L;
+      u[37]=1+L; u[38]=kept.r;
     }
     u[40]=u[41]=u[42]=u[43]=0;
     if(this.gestures && this.cast.kind>=0) {

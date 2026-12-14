@@ -93,7 +93,7 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
     // (the held things, as main.js and Powers draw them)
     W.castBall = held && !!ev.ball;
-    { const H = W.heroHands; W.handBall = W.castBall && H ? { x: (H[0] + H[3]) / 2, y: (H[1] + H[4]) / 2, z: (H[2] + H[5]) / 2, r: HELD_WATER_R, wob: .3, form: 1, vx: 0, vz: 0, ice: 0 } : null; }
+    { const H = W.heroHands; W.handBall = W.castBall && H ? { x: (H[0] + H[3]) / 2, y: (H[1] + H[4]) / 2, z: (H[2] + H[5]) / 2, r: HELD_WATER_R * Math.min(1, Math.max(0, ((W.heroBothW ?? 1) - .05) / .5)), wob: .3, form: 1, vx: 0, vz: 0, ice: 0 } : null; }
     if (ev.fireball && g.powers) {
       const Pw = g.powers, c = M.cast;
       if (held && c.kind >= 0 && W.heroHands) {
