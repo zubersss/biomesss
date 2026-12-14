@@ -457,7 +457,7 @@ fn portalWind(q : vec2f) -> vec2f {
   return v * U.portal[0].w;
 }
 
-${CRATERS ? `${POWERGROUND ? `// The ground's temperature after a step that, without the ice in its pores, would take it from t0 to t1, with L
+${POWERGROUND ? `// The ground's temperature after a step that, without the ice in its pores, would take it from t0 to t1, with L
 // degrees' worth of latent heat in the band of ${PG.band} degree under nought (game/powerground.js thawStep).
 fn thawStep(t0 : f32, t1 : f32, L : f32) -> f32 {
   let b = ${f32s(PG.band)};
@@ -482,7 +482,7 @@ fn avSpeed(u : f32, h : f32, th : f32, dt : f32) -> f32 {
   if (acc > 0.0) { let ut = sqrt(acc / drag); let r = tanh(sqrt(acc * drag) * dt); return ut * (u + ut * r) / (ut + u * r); }
   let v = u + acc * dt; return select(0.0, v / (1.0 + drag * v * dt), v > 0.0);
 }
-` : ''}// A crater being dug this step (U.crater, game/crater.js craterShape): how the surface changes here (m), below nought
+` : ''}${CRATERS ? `// A crater being dug this step (U.crater, game/crater.js craterShape): how the surface changes here (m), below nought
 // in the bowl, above it on the lip. A paraboloid from the floor up to the rim's crest at R; outside, what was thrown out
 // thins as the cube of the distance, to nothing at the lip's reach. The lip's scale makes the grid's cells hold
 // exactly what the bowl lost (worked out on the CPU for this grid: Sim._craterLanes).
@@ -1484,7 +1484,10 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
   let carried = mix(a.x, aWater + (a.x - aC.x), under);
 `}
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
-  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02)${POWERGROUND ? ' * (1.0 - smoothstep(1.0, 2.0, x0.w))' : ''};     // (not under snow, glass or ice${POWERGROUND ? ', nor frozen hard (round G4: the grip over 1)' : ''})
+  ${POWERGROUND ? `// (round G4: cemented where the grip is over 1, by one threshold with the slides (tanSand's 60 x (hold - 1) is at its 2.5
+  // by 1.03); but sand blown onto frozen ground lies loose on it: the top few centimetres stay free)
+  let cemented = clamp((x0.w - 1.0) * 30.0, 0.0, 1.0) * (1.0 - smoothstep(0.02, 0.05, sand));` : ''}
+  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02)${POWERGROUND ? ' * (1.0 - cemented)' : ''};     // (not under snow, glass or ice${POWERGROUND ? ', nor frozen hard (round G4: the grip over 1)' : ''})
   // (the shape of the ground: the wind speeds up climbing a windward face and drops in the lee of a crest or a wall
   // for several times its height; so the windward side is scoured and the lee fills: dunes walk, drifts build)
   var uS = u;
@@ -1599,7 +1602,7 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
     let sh = shockAt(qc).z;
     let blast = clamp(sh * dt * 3.0, 0.0, 0.6);
     if (blast > 0.0) {
-      let bs = sand * blast * step(x0.z, 0.5); let bn = snow * blast; let bl = leaves * blast;
+      let bs = sand * blast * step(x0.z, 0.5)${POWERGROUND ? ' * (1.0 - cemented)' : ''}; let bn = snow * blast; let bl = leaves * blast;
       sand -= bs; snow -= bn; leaves -= bl;
       air += vec4f(bs, bn, bl, 0.0) * 1000.0;
       loft = max(loft, min(sh * 2.5, 7.0));
@@ -1933,7 +1936,11 @@ fn groundCell(id : vec3u) -> u32 {
   // degrees pay the same small toll. (Spent last, from what the step left: after the snow's melt and the water's ice,
   // which take their latent heat from the ground first: the lift round's meltOf x LATENT and thawOf x LATENT_ICE,
   // taken off T where the step begins. The soil's ice is theta x wet of the top's water: one budget.)
-  if (s0.x > 0.02) { T = thawStep(s0.y, T, ${f32s(PG.latent)} * s0.x); }
+  // (the band's latent heat goes as this step's wetness: water that soaks in or dries out inside the band keeps the
+  // fraction frozen the temperature says, so it arrives or leaves at that fraction without its own latent heat; a
+  // small error, only while wetness changes at the freezing point, and it neither makes nor loses water)
+  // (on dry land only: under water the water stage's ice is the frozen water, and its heat is the lift round's)
+  if (s0.x > 0.02 && v0.w < 0.012) { T = thawStep(s0.y, T, ${f32s(PG.latent)} * s0.x); }
   ` : ''}T = clamp(T, -60.0, 16000.0);
   // sand that gets hot enough while dry fuses to glass
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
@@ -1951,7 +1958,7 @@ fn groundCell(id : vec3u) -> u32 {
   // (meltOf is already this step's melt: times 40 x the phone's step, 4/30 s, so melt wets as fast at every schedule;
   // until build 1145 it was times dt again, as dt squared)
   wet += ((sky.x + U.wind.w) * 400.0 * dt + meltOf(l0.y, s0.y) * (40.0 * 4.0 / 30.0)) * (1.0 - wet);
-  wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));
+  wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x))${POWERGROUND ? ' * (1.0 - fogHere)' : ''};${POWERGROUND ? '      // (round G4: nothing dries under fog: the air is saturated)' : ''}
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
   // shore, a wet swale; strong heat still bakes it dry)
@@ -2007,19 +2014,24 @@ fn groundCell(id : vec3u) -> u32 {
   // grains hold them (capillary cohesion, c up to ~1 kPa: Lu & Likos), most at some tenths of the pores full and none
   // dry or full (= wetsand.js capillary()). A cohesive face stands upright to H_c = 4 c / gamma tan(45 + phi / 2) =
   // 4 x 1000 / 18600 x 1.86 = 0.40 m: so damp sand adds 0.40 m x c / c_max to the height a face holds, over a cell an
-  // angle of 0.40 c / cell (3 m cells: 33 to 38 degrees); a step of a print's size stands, a tall slope does not. Until
+  // angle of 0.40 c / cell between neighbours (3 m cells: 33 to 38 degrees): a step of up to 0.40 m between two
+  // cells stands, a tall slope does not; anything smaller than a cell, a print, is finer than this grid. Until
   // this round any damp sand stood at 65 degrees however tall. Saturated (under water, under a running sheet, or
   // wetter than 0.97) it is marked below nought: see tanSand.)
   let capW = smoothstep(0.03, 0.2, wet) * (1.0 - smoothstep(0.7, 0.97, wet));      // = wetsand.js capillary()
-  let saturated = max(max(underWater, step(0.97, wet)), ${LIQUIDS ? 'step(0.5, wash)' : '0.0'});
-  hold = select(min(0.5 * smoothstep(0.2, 0.7, fuel) + ${f32s(0.40 / (2.2 * 0.66))} * capW / cell, 1.0), -1.0, saturated > 0.5) + max(glass, 0.0) * 4.0;`
+  // (liquefied only where it is shaken or loaded while saturated: under a running sheet, or by a ring of force, a slam
+  // or a crush; under still water sand stands near its dry angle, as it does on a lake's bed)
+  let loading = step(0.1, shock + max(heavy - 0.6, 0.0));
+  let saturated = max(${LIQUIDS ? 'step(0.5, wash)' : '0.0'}, max(underWater, step(0.97, wet)) * loading);
+  hold = select(min((0.5 * smoothstep(0.2, 0.7, fuel) + ${f32s(0.40 / (2.2 * 0.66))} * capW / cell) * (1.0 - underWater), 1.0), -1.0, saturated > 0.5) + max(glass, 0.0) * 4.0;`
   : `hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0)${LIQUIDS && MEMORY ? ' * (1.0 - wash)' : ''} + max(glass, 0.0) * 4.0;`}
   ${POWERGROUND ? `// (round G4: damp ground frozen hard is cemented, as glass is: it stands, the wind takes none of its sand and a foot
   // kicks none up (the sand and snow stage reads the grip over 1 as cemented). Frozen: as much as the band under nought
   // says its ice has formed (all of it at -1 degree and below: see thawStep), with water in the pores (wet over 0.15,
   // fully by 0.4); not under water, which freezes as the water stage's ice.)
   let frozen = frozenOf(T, wet, underWater);
-  hold += frozen * 4.0;` : ''}
+  // (frozen wins over saturated: ice-bound sand neither flows nor stands below its dry angle)
+  if (frozen > 0.0) { hold = max(hold, 0.0) + frozen * 4.0; }` : ''}
   ${LIQUIDS ? `// (a thin fast sheet running over sand does not let it stand steep, as damp sand does: it slumps under the
   // flow (the grains float on the sheet, their weight eased by the water's lift), so its grip goes as the sheet's wash.
   // Until this round the sheet's soaking made the bed it scoured hold steeper.)` : ''}
@@ -2157,7 +2169,11 @@ ${CRATERS ? `  // ---- a crater (game/crater.js), in two passes on the runs Sim.
     let back = k * (1.0 - smoothstep(0.5 * Tign, Tign, T));
     fuel = mix(fuel, orig.x, back); canopy = mix(canopy, orig.y, back);
   }
-  textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), T, fuel, fire));
+  ${POWERGROUND ? `// (round G4: near nought, where the latent heat slows the temperature to a fraction of a 16-bit step a run, it is
+  // stored rounded up or down at random in proportion, so that the small steps add up: see dither16; else frozen
+  // ground thawing in a weak sun stuck at a value and never thawed)
+  let Tst = select(T, sign(T) * dither16(abs(T), cellRand(p, 73u)), abs(T) < 4.0);
+  textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), Tst, fuel, fire));` : 'textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), T, fuel, fire));'}
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
   // (lava set hard is rock: it is part of the ground now)
   if (!marksRest) {

@@ -3,10 +3,11 @@
 // none again full (the fine helper's curve, game/wetsand.js capillary(), on its branch: one wetness law). The most it
 // gives sand is about c = 1 kPa (Lu & Likos 2006), and a cohesive face stands upright to H_c = 4 c / gamma
 // tan(45 + phi / 2) = 4 x 1000 / 18600 x tan(61.7 deg) = 0.40 m. So damp sand holds a step of 0.40 m x c / c_max
-// more than dry: over a cell of `cell` m, an angle 0.40 c / cell more (3 m cells: 0.66 -> 0.79, 33 -> 38 degrees). A
-// print or a small cut stands; a tall slope does not (until this round any damp sand stood at 65 degrees). Saturated
-// (under water, under a running sheet, or wetter than 0.97) it stands at rest as dry sand under water does, and once
-// moving it flows as a liquid: 0.18 (10 degrees).
+// more than dry: between two cells `cell` m apart, an angle 0.40 c / cell more (3 m cells: 0.66 -> 0.79, 33 -> 38
+// degrees). A step of up to 0.40 m between neighbours stands; a tall slope does not (a print is finer than the
+// grid; until this round any damp sand stood at 65 degrees). Saturated (under water, under a running sheet, or
+// wetter than 0.97) it stands at rest as dry sand under water does, and once moving it flows as a liquid: 0.18 (10
+// degrees).
 export const WETSLOPE = { hcoh: 0.40, liquid: 0.18, rest: 0.66, running: 0.51, rootGain: 2.2 * 0.66 };
 const ss = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
 // = wetsand.js capillary()

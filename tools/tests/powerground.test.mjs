@@ -24,7 +24,21 @@ let dry = -3, dm = 0; while (dry < -0.001 && dm < 1000) { dry = thawStep(dry, dr
 check('at a degree a minute, soaked frozen ground takes ~53 min to thaw from -3, dry ~3', mins >= 52 && mins <= 54 && dm <= 4, { mins, dm });
 check('frozen: all at -1 and below with water in the pores, none above nought or when dry', frozenOf(-1, 0.5) === 1 && frozenOf(-0.5, 0.5) === 0.5 && frozenOf(1, 0.5) === 0 && frozenOf(-5, 0.1) === 0, {});
 check('the shaders: GROUND spends the step through thawStep and cements frozen ground; the sand stage takes none from it',
-  GROUND.includes('T = thawStep(s0.y, T, ' + PG.latent + ' * s0.x)') && GROUND.includes('hold += frozen * 4.0;') && GRANULAR.includes('* (1.0 - smoothstep(1.0, 2.0, x0.w))'), {});
+  GROUND.includes('if (s0.x > 0.02 && v0.w < 0.012) { T = thawStep(s0.y, T, ' + PG.latent + ' * s0.x); }') && GROUND.includes('hold = max(hold, 0.0) + frozen * 4.0;') && GRANULAR.includes('let cemented = clamp((x0.w - 1.0) * 30.0, 0.0, 1.0)'), {});
+
+// the ground's heat is kept as a half float: in the band a sun's step moves it by ~1e-5 degree, far under a half
+// float's spacing there (~1e-3), so stored to the nearest it would never thaw; stored up or down at random in
+// proportion (the shader's dither16, here twinned) the small steps add up and it thaws when the heat says it should
+{
+  const ulp = x => Math.pow(2, Math.floor(Math.log2(x)) - 10);
+  const nearest = x => { const a = Math.abs(x); if (a < 0.000062) return 0; const u = ulp(a); return Math.sign(x) * Math.round(a / u) * u; };
+  let seed = 7; const rand = () => { seed = (seed + 0x6D2B79F5) | 0; let z = Math.imul(seed ^ (seed >>> 15), 1 | seed); z ^= z + Math.imul(z ^ (z >>> 7), 61 | z); return ((z ^ (z >>> 14)) >>> 0) / 4294967296; };
+  const dither = x => { const a = Math.abs(x); if (a < 0.000062) return 0; const u = ulp(a); return Math.sign(x) * Math.floor(a / u + rand() * 0.999) * u; };
+  const rate = 1 / 60 / 30;      // (a degree a minute, at 30 steps a second)
+  const run = (store, steps) => { let t = -1.5; for (let k = 0; k < steps; k++) { t = store(thawStep(t, t + rate, L)); if (t >= 0) return k; } return -1; };
+  const due = Math.round((1.5 + L) / rate), d = run(dither, due * 2), n = run(nearest, due * 2);
+  check('heat stored at random in proportion thaws soaked ground in its time (within 5 %); to the nearest it stalls', n < 0 && d > 0 && Math.abs(d / due - 1) < 0.05, { due, dithered: d, nearest: n });
+}
 
 // the crush: compaction at most 0.5 m, the rest pushed out into a heaved rim, as much as was pushed (mass closure)
 {

@@ -114,3 +114,25 @@ for (let f = 0; f < 12; f++) sim2.step(encoder(), {}, null);
 assert.ok(!ranPipes.some(l => /written out/.test(l)), 'no stopwatch: the loop form only');
 assert.ok(/not timed yet/.test(sim2.altText()));
 console.log('shader forms: ok;', sim.altText());
+
+// Every switch form of the ground rounds' shaders (?memory, ?drift, ?slopes, ?powerground, ?wetsand, ?avalanche, alone
+// and together) defines every function it calls: each form is its own module load, so each is its own process.
+{
+  const { execFileSync } = await import('node:child_process');
+  const here = new URL('../../src/gpu/wgsl/sim.js', import.meta.url).href;
+  const forms = ['', '?memory=0', '?drift=0', '?slopes=0', '?powerground=0', '?wetsand=0', '?avalanche=0', '?memory=0&powerground=1',
+    '?memory=0&drift=0&slopes=0&powerground=0&wetsand=0&avalanche=0', '?memory=0&drift=0&slopes=0', '?slopes=0&powerground=0'];
+  const probe = `globalThis.location = { search: process.argv[1] };
+    const m = await import(process.argv[2]); const bad = [];
+    for (const [k, v] of Object.entries(m)) { if (typeof v !== 'string' || !/fn /.test(v)) continue;
+      const code = v.replace(/\\/\\*[\\s\\S]*?\\*\\//g, '').replace(/\\/\\/.*$/gm, '');
+      const defined = new Set([...code.matchAll(/\\bfn (\\w+)\\(/g)].map(x => x[1]));
+      for (const f of ['thawStep', 'frozenOf', 'craterAt', 'craterLay', 'craterPass', 'craterLipScale', 'avSpeed', 'owenFlux', 'loadEq', 'relaxOf', 'heavyAt', 'tanSand'])
+        if (new RegExp('(?<!fn )\\\\b' + f + '\\\\(').test(code) && !defined.has(f)) bad.push(k + ':' + f); }
+    console.log(JSON.stringify(bad));`;
+  for (const q of forms) {
+    const bad = JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', probe, q, here], { encoding: 'utf8' }).trim().split('\n').pop());
+    assert.deepStrictEqual(bad, [], `every function called is defined in form "${q || 'default'}"`);
+  }
+  console.log('shader forms: every switch form defines what it calls (' + forms.length + ' forms)');
+}
