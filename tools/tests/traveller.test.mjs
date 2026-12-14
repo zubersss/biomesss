@@ -370,6 +370,27 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     assert.ok(drawn <= bare + .02, 'drawing and sheathing the sword through a landing steps the hips ' + drawn.toFixed(3) + ' m in a frame (' + bare.toFixed(3) + ' without)');
     console.log('hard landing: hand down to ' + low.toFixed(3) + ' m');
   }
+  // the sword drawn in the middle of any cast (review 2): the cast's arm is solved first and the sword's reach takes it
+  // over as the cast lets it go; the right arm turns no faster than a held arm (ARM_SLEW.hold), the wrist no more than
+  // 0.3 m a frame (it was 90-170 degrees and up to 0.93 m)
+  {
+    let worst = 0, move = 0;
+    for (let kind = 0; kind < 10; kind++) {
+      const r = rig(2, true), palm = new Float32Array(9), clock = [0];
+      r.world.castKind = kind; r.world.castCharge = .8; r.world.castAim = new Float64Array([16, 4, 190]);
+      const st = () => { r.fu[7] = 0; let att = false; if (r.fu[8] > 0) { r.fu[0] = r.pl.x; r.fu[1] = r.pl.y; r.fu[2] = r.pl.z; r.fu[3] = r.pl.yaw; att = figTip(r.fu, clock, palm, null); }
+        r.motion.blade = att ? palm.subarray(6, 9) : null; r.motion.step(1 / 30, r.pl, r.fu, r.world, r.cam, r.u, att ? palm : null); };
+      for (let i = 0; i < 30; i++) st();
+      let last = r.motion.global.slice(), lastJ = r.j.slice();
+      for (let i = 0; i < 20; i++) {
+        r.fu[8] = Math.min(1, i / 6); st();
+        for (const b of [21, 22, 23]) { const g = r.motion.global, d = Math.abs(g[4*b]*last[4*b]+g[4*b+1]*last[4*b+1]+g[4*b+2]*last[4*b+2]+g[4*b+3]*last[4*b+3]); worst = Math.max(worst, 2 * Math.acos(Math.min(1, d)) * 180 / Math.PI); }
+        move = Math.max(move, Math.hypot(r.j[69] - lastJ[69], r.j[70] - lastJ[70], r.j[71] - lastJ[71])); last = r.motion.global.slice(); lastJ = r.j.slice();
+      }
+    }
+    assert.ok(worst <= ARM_SLEW.hold * 180 / Math.PI / 30 + 1 && move <= .3, 'the sword drawn mid-cast: ' + worst.toFixed(1) + ' degrees, ' + move.toFixed(2) + ' m in a frame');
+    console.log('the sword drawn mid-cast: the right arm ' + worst.toFixed(1) + ' degrees and the wrist ' + (move * 100).toFixed(0) + ' cm a frame at most');
+  }
   // a closed hand really is closed: every fingertip nearer the palm than at rest
   assert.ok(SHAPES[GRIP][4] > SHAPES[RELAXED][4] + 1);
 }

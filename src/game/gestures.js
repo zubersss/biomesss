@@ -279,7 +279,7 @@ export class Cast {
   }
   // The sword drawn mid-cast: everything eases out (e^-12 dt) where it is, no new wishes.
   fade(dt) {
-    const e = exp(-dt * 12);
+    const e = exp(-dt * 6);       // (6/s: at 12 the sword took the arm in three frames, 50-120 degrees a frame)
     this.weight *= e; this.brace = 0;
     for (const a of this.arm) { a.w *= e; a.glow *= e; a.flutter *= e; }
     for (const k in this.body) this.body[k] *= e;

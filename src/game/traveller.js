@@ -586,7 +586,12 @@ export class TravellerMotion {
         j[i+1]=u[r+1]*dx+u[r+5]*dy+u[r+9]*dz+u[r+13];
         j[i+2]=u[r+2]*dx+u[r+6]*dy+u[r+10]*dz+u[r+14];
         if(b===21 && palm) {
-          this.reach(palm,u,amount);
+          // (the cast's arm first, the sword's reach over it as the cast lets the arm go: drawing the sword mid-cast
+          // swung the right arm 90-170 degrees in a frame, review 2)
+          const A=this.cast.arm[1], solved=this.gestures&&A.w>.002;
+          if(solved) this.solveArm(1);
+          this.reach(palm,u,amount*(solved?1-A.w:1));
+          if(solved) this.slewArm(1,false,ARM_SLEW.hold);
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
         } else if((b===13 || b===21) && this.gestures && this.cast.arm[b===21?1:0].w>.002) {
           this.solveArm(b===21?1:0);
@@ -596,6 +601,8 @@ export class TravellerMotion {
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
         } else if(b===23 && grip && this.blade && amount>0) {
           this.closeOnHilt(amount);
+          // (the hand closing on the hilt as the sword takes it from a cast turns no faster than a held arm)
+          if(this.gestures&&this.cast.arm[1].w>.002) this.slewHand(1,ARM_SLEW.hold);
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
         }
         const X=g[a],Y=g[a+1],Z=g[a+2],W=g[a+3];
@@ -726,26 +733,7 @@ export class TravellerMotion {
     for(let l=0;l<4;l++)pa[l]=p[9+4*arm+l]; qmul(G,pa,H);              // the animation's hand
     this.steady(H,0,Ghand,0,A.w,side*3+2);
     qmul(qconj(G,pa),H,local); for(let l=0;l<4;l++)p[9+4*arm+l]=local[l];
-    // (no joint of the arm turns faster than a quick arm can, 11.5 rad/s at full weight, from where last frame left
-    // it: the solve's answer can leap a long way as a hand sweeps past the shoulder or the weight rises fast)
-    // (seen in the world, each joint after its parent is held back)
-    // (a release, a throw, turns the arm up to 30 rad/s: H8 and the review; the flips it held back are handled by the
-    // shortest way and the elbow's eased pole)
-    const Was=this.armWas, Now=this.armNow, most=(this.cast.after>=0?ARM_SLEW.release:ARM_SLEW.hold)*this.dtNow, Gp=this.q6, Gj=this.q7;
-    Gp[0]=g[4*sh];Gp[1]=g[4*sh+1];Gp[2]=g[4*sh+2];Gp[3]=g[4*sh+3];
-    for(let n=0;n<3;n++){
-      const i=1+4*arm+4*n, o=12*side+4*n;
-      for(let l=0;l<4;l++)pa[l]=p[i+l];
-      qmul(Gp,pa,Gj);
-      // (and no wrist bends further than WRIST_MOST from its forearm as drawn: a hand asked fingers-up while the
-      // forearm was still coming up folded back 175 degrees; the hand may turn past its slew to stay so)
-      if(Was[24+side]) this.slew(Gj,0,Was,o,most);
-      if(n===2) this.wristIn(Gp,fa,Gj,R.along);
-      for(let l=0;l<4;l++)Now[o+l]=Gj[l];
-      qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
-      for(let l=0;l<4;l++)Gp[l]=Gj[l];
-    }
-    Now[24+side]=1;
+    this.slewArm(side,true);
   }
   // a hand's world turn G brought within WRIST_MOST of its forearm's (Gf) (bind directions: the forearm's fa, the hand's along)
   wristIn(Gf,fa,G,along) {
@@ -755,6 +743,39 @@ export class TravellerMotion {
     if(a<=WRIST_MOST) return;
     cross3(W2,W1,Q); const l=hypot(Q[0],Q[1],Q[2]);
     if(l>1e-6){ const t=(a-WRIST_MOST)*.5, sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); }
+  }
+  // No joint of the arm turns faster than a quick arm can (ARM_SLEW, rad/s), from where last frame left it, seen in the
+  // world, each joint after its parent: the solve's answer can leap a long way as a hand sweeps past the shoulder or the
+  // weight rises fast (into a release, a throw, up to 30 rad/s: H8 and the review; the flips this held back once are
+  // handled by the shortest way and the elbow's eased pole). And (wrist) no wrist bends further than WRIST_MOST from
+  // its forearm as drawn: a hand asked fingers-up while the forearm was still coming up folded back 175 degrees; the
+  // hand may turn past its slew to stay so. Also after the sword's reach takes over a cast's arm.
+  slewArm(side,wrist,rate=this.cast.after>=0?ARM_SLEW.release:ARM_SLEW.hold) {
+    const arm=side?21:13, sh=arm-1, g=this.global, p=this.pose, b=this.bind, q=this.q, R=this.rest[side];
+    const fa=this.v[1]; for(let l=0;l<3;l++)fa[l]=b[3*arm+6+l]-b[3*arm+3+l]; unit3(fa);
+    const Was=this.armWas, Now=this.armNow, most=rate*this.dtNow, Gp=this.q6, Gj=this.q7, pa=this.q8, local=q[4];
+    Gp[0]=g[4*sh];Gp[1]=g[4*sh+1];Gp[2]=g[4*sh+2];Gp[3]=g[4*sh+3];
+    for(let n=0;n<3;n++){
+      const i=1+4*arm+4*n, o=12*side+4*n;
+      for(let l=0;l<4;l++)pa[l]=p[i+l];
+      qmul(Gp,pa,Gj);
+      if(Was[24+side]) this.slew(Gj,0,Was,o,most);
+      if(n===2 && wrist) this.wristIn(Gp,fa,Gj,R.along);
+      for(let l=0;l<4;l++)Now[o+l]=Gj[l];
+      qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
+      for(let l=0;l<4;l++)Gp[l]=Gj[l];
+    }
+    Now[24+side]=1;
+  }
+  // The hand alone held to `rate` (its forearm already drawn this frame).
+  slewHand(side,rate) {
+    const arm=side?21:13, g=this.global, p=this.pose, Was=this.armWas, Now=this.armNow, o=12*side+8, i=9+4*arm;
+    if(!Was[24+side]) return;
+    const Gp=this.q6, Gj=this.q7, pa=this.q8, local=this.q[4];
+    for(let l=0;l<4;l++){Gp[l]=g[4*(arm+1)+l];pa[l]=p[i+l];}
+    qmul(Gp,pa,Gj); this.slew(Gj,0,Was,o,rate*this.dtNow);
+    for(let l=0;l<4;l++)Now[o+l]=Gj[l];
+    qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
   }
   qcopy(a,i,o){ o[0]=a[i];o[1]=a[i+1];o[2]=a[i+2];o[3]=a[i+3]; return o; }
   // a[i..] turned from b[j..] by at most `most` radians
