@@ -78,6 +78,24 @@ if (part.includes('fell')) {
   }
   out.fell = { felledInPath: inPath, treeCellsInPath: inPathTrees, felledBeside: beside, treeCellsBeside: besideTrees };
 }
+if (part.includes('burst')) {
+  // (round W10) a downburst on the grove: a column of R 60 m from a 2 km base at full strength (U 36.5 m/s), held 6 s,
+  // as the Storm power makes it (a wind brush of mode 0.375 with its radius in y); the felled cells' directions from
+  // its middle (the starburst): how many lie in each eighth of the compass, and none in the middle
+  world.windBase = [2, 0]; world.wind = [2, 0];
+  h.look(X, Z + 150, 0, 0.75, 60);
+  await h.run(60);
+  for (let i = 0; i < 4; i++) await step(i === 3 ? 'burst-before' : null);
+  const R0 = 60;
+  for (let i = 0; i < 18; i++) { h.brush(0, { kind: 1, x: X, z: Z, r: 3 * R0, s: 36.5, dx: 0, dz: 0, mode: 0.375, y: R0 }); await h.run(10); }
+  h.clearBrushes();
+  await h.run(30);
+  for (let i = 0; i < 4; i++) await step(i === 3 ? 'burst-after' : null);
+  const E = await h.read('E'), n = map.n, cell = map.cell, sectors = new Array(8).fill(0); let mid = 0, felled = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const x = (i + 0.5) * cell - X, z = (j + 0.5) * cell - Z, r = Math.hypot(x, z); if (r > 3 * R0) continue; const k = (j * n + i) * 4; if (!Number.isFinite(E[k + 2])) nan++;
+    if (E[k + 2] > 0.5) { felled++; if (r < 0.4 * R0) mid++; sectors[Math.floor(((Math.atan2(z, x) + Math.PI) / (2 * Math.PI)) * 8) % 8]++; } }
+  out.burst = { felled, inMiddle: mid, sectors };
+}
 out.nan = nan; out.errors = gpu.errors || 0;
 out.pass = !out.errors && !nan && (!out.fell || !treeload || out.fell.felledInPath > 0);
 return out;

@@ -10,6 +10,7 @@ import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
 import { GUSTS, GUST } from '../game/gusts.js';
 import { TREELOAD, TREE } from '../game/treeload.js';
+import { DOWNBURST, F_PEAK } from '../game/downburst.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -1404,6 +1405,8 @@ fn smallReachOf(part : i32) -> f32 {
   for (var i = 0; i < 4; i++) {
     let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
     let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    // (round W10: a downburst's air runs straight out from its middle: game/downburst.js)
+    ${DOWNBURST ? `{ let e4 = F.streams[i * 2 + 1]; if (e4.w > 0.0) { let rr = base - s4.xy; let dd = length(rr); let xx = dd / max(e4.w, 1.0); Sx += rr / max(dd, 0.5) * (s4.w * select(xx, (1.0 - exp(-xx * xx)) / xx, xx > 1e-6) / ${F_PEAK.toFixed(6)} * f); Fx += f; continue; } }` : ''}
     Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
   }
   if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
@@ -2232,6 +2235,8 @@ ${FIELD_READ}
   for (var i = 0; i < 4; i++) {
     let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
     let fs = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    // (round W10: a downburst's air runs straight out from its middle: game/downburst.js)
+    ${DOWNBURST ? `{ let e4 = F.streams[i * 2 + 1]; if (e4.w > 0.0) { let rr = base - s4.xy; let dd = length(rr); let xx = dd / max(e4.w, 1.0); Sx += rr / max(dd, 0.5) * (s4.w * select(xx, (1.0 - exp(-xx * xx)) / xx, xx > 1e-6) / ${F_PEAK.toFixed(6)} * fs); Fx += fs; continue; } }` : ''}
     Sx += F.streams[i * 2 + 1].xy * (s4.w * fs); Fx += fs;
   }
   if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }

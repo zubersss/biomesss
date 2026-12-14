@@ -12,6 +12,7 @@ import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { TREELOAD, uCrit } from '../game/treeload.js';
 import { landOf } from '../game/shear.js';
+import { DOWNBURST, BURST_MODE } from '../game/downburst.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
@@ -865,7 +866,9 @@ export class Sim {
     const b = world.brushes, st = this.streams; let ns = 0, heavy = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], o = ns * 8;
-      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = b[k + 7] === 0.25 ? 1 : 0; ns++; }
+      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = b[k + 7] === 0.25 ? 1 : 0;
+        // (round W10: a downburst, mode BURST_MODE, carries its column's radius in slot 7; streams' slot 7 is 0)
+        st[o + 7] = DOWNBURST && b[k + 7] === BURST_MODE ? Math.max(b[k + 10], 1) : 0; ns++; }
       else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = 0; ns++; }
       else if (kind === 4 && ((b[k + 7] > 0.5 && b[k + 7] < 1.5) || (b[k + 7] > 2.5 && b[k + 11] > 0)) && b[k + 6] > 0) heavy = 1;
     }

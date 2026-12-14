@@ -5556,3 +5556,29 @@ total energy, which the mean wind dominates.
 - **Twin** (`tools/tests/shear.test.mjs`): the log law is exact; there is no step at 100 m; the veer is 0 / 12.5 /
   25 degrees at 10 / 100 / 1000 m, to the right; the cloud-height wind is 1.94 x the 10 m wind over grass (850 hPa
   over land is about 2), 1.71 over snow, 2.77 over forest; 8 % at the forest floor; the WGSL matches the CPU to 1e-5.
+
+## Storm downbursts (2026-12-14, physics round W10, claude/phys-wind)
+- **Model** (`game/downburst.js`): a held Storm built past 0.6 of its strength sends down one microburst at a time
+  under its cloud (every 14 s, or at once when it strikes). The downdraft is W = sqrt(2 g H B / T), lift.js's
+  downSpeed form: B is the 3 K wet bulb plus 2.3 K for the rain's weight (q_l 8 g/kg), H the cloud base over the
+  ground, 600 to 3000 m. The outflow near the ground is Vicroy's analytic microburst: u = U_max F(r / R) / F(1.12),
+  F(x) = (1 - exp(-x2)) / x, still in the middle, peaking at 1.12 R at 1.35 W, falling as 1 / r beyond. It comes up
+  over 2 s and is gone by 12 s, its column widening 60 %. R0 is half the storm's radius, 60 to 400 m.
+- **Path**: a wind brush of mode 0.375, exact in 32 bits (0.4 is not, and its tests failed on that), with R in its
+  y lane, then the stream's spare lane. powerWind and the plants' and ground's own stream loops treat it as radial.
+  So, with no new buffers, it reaches:
+  - the grid's target
+  - W7's felling: radial, a starburst, since the felled tree falls along its spring's lean
+  - W8's water (Kp, a power)
+  - the sand and snow pickup at the gust front
+  - the player and folk, through the probes
+  - plant sway, and the fireball's air
+  The wind stage's pressure takes the burst's own divergence, 2 U exp(-x2) / (R F(1.12)), as supplied from above.
+  The Storm's own wear skips its bursts.
+- **Cost**: only while a burst is live, a few ALU per cell in powerWind, the wind's divergence and the ground's
+  stream loop. Nothing otherwise.
+- `?downburst=0` restores the old.
+- **Twin** (`tools/tests/downburst.test.mjs`): W is 19.1 m/s from a 1 km base and 27.0 from 2 km. The peak is
+  exactly 1.12 R and U_max; r u is constant beyond 3 R; the outflow layer is 0.24 R deep. Over the desert a full
+  burst (R 200 m) fells a ring from 0.54 R to 2.1 R, none in the middle, all falling straight out. The stage's sink
+  matches the profile's divergence to 1e-8.

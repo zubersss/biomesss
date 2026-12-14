@@ -80,6 +80,8 @@ import { Sword } from './sword.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 import { SHEAR, landOf, windAtHeight } from './shear.js';
+import { DOWNBURST, BURST, BURST_MODE, downdraft, burstEnv, burstR, outflowAt } from './downburst.js';
+const STORM_BURST = 0.6;       // (how far a storm is built before its downbursts come: round W10)
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
@@ -1076,7 +1078,29 @@ export class Powers {
     L.push(st);
     return st;
   }
-  _endGust(st) { if (st.p) { st.p.t = 0; st.p = null; } }
+  _endGust(st) { if (st.p) { st.p.t = 0; st.p = null; } if (st.bp) { st.bp.t = 0; st.bp = null; } st.b = null; }
+  // A held storm's downburst (round W10, game/downburst.js): once it is built past STORM_BURST of its strength, one at
+  // a time under its cloud, every BURST.every s and at once when it strikes; each a wind brush of BURST_MODE that
+  // spreads out from under the column for BURST.life s. W from the cloud's base over the ground there.
+  _burstStep(st, d) {
+    if (!DOWNBURST) return;
+    if (!st.b && st.held && st.s >= STORM_BURST) {
+      st.bNext = (st.bNext ?? 0) - d;
+      if (st.bNext <= 0) {
+        const a = rnd() * 6.2832, q = Math.sqrt(rnd()) * 0.5 * (st.whole ? 300 : st.r), x = st.x + Math.cos(a) * q, z = st.z + Math.sin(a) * q;
+        const cb = this.cloudBaseAt ? this.cloudBaseAt(x, z) : null, g = this._height(x, z);
+        const H = cb != null && cb > -1e6 ? clamp(cb - g, 600, 3000) : 1500;
+        st.b = { x, z, age: 0, R0: clamp(0.5 * (st.whole ? 600 : st.r), BURST.rMin, BURST.rMax), U: BURST.outflow * downdraft(H) * (0.6 + 0.4 * st.s) };
+        st.bNext = BURST.every;
+      }
+    }
+    if (!st.b) return;
+    const b = st.b; b.age += d;
+    if (b.age > BURST.life) { if (st.bp) { st.bp.t = 0; st.bp = null; } st.b = null; return; }
+    const R = burstR(b.R0, b.age), U = b.U * burstEnv(b.age);
+    if (!st.bp || st.bp.t < 1e5) st.bp = this._pulse(1e6, b.x, b.z, 3 * R, 1, 0, 0, U, BURST_MODE, R, 0.3, undefined, undefined, 0, true, true);
+    const a = st.bp.args; a[0] = a[10] = b.x; a[1] = a[11] = b.z; a[2] = 3 * R; a[6] = U; a[7] = BURST_MODE; a[8] = R; st.bp.t = 1e6;
+  }
   // Every storm ends at once, its gusts with it (the benchmark, as it moves to its next place: a storm let go there
   // would otherwise strike and gust on into the next minutes of the run, which the old lightning never did)
   endStorms() { for (const st of this._storms) this._endGust(st); this._storms.length = 0; this._held = null; this._aside = null; this.storms.fill(0); }
@@ -1113,7 +1137,7 @@ export class Powers {
         const reach = 300 + 9 * Math.min(r, R_MAX), over = areaOf(d, size + reach) * Math.min(1, (reach / size) ** 2);
         const still = b[o + 4] === 0 && b[o + 5] === 0;
         if (kind === 1) {
-          if (md === GUST) continue;                                   // (a storm's own gusts)
+          if (md === GUST || md === BURST_MODE) continue;            // (a storm's own gusts and downbursts)
           if (md < 0.5) { const f = areaOf(d, r); wx += b[o + 4] * s * f; wz += b[o + 5] * s * f; if (s > 25) wear += 0.4 * (s - 25) * over; }   // a gale tears at it
           else { const wk = clamp((s * r - 400) / 2500, 0, 1); if (wk > 0.2) feed += 1.2 * wk * over; }                                 // a great whirl's rising air feeds it
         }
@@ -1153,6 +1177,7 @@ export class Powers {
         // (a storm let go far off lights the sky less: from full within 300 m to nothing at 2.5 km; the one held flashes in full)
         const lit = st.held ? 1 : 1 - smoothstep(300, 2500, hyp(bx - player.x, bz - player.z));
         if ((st.held || st.s >= 0.12) && bx > 8 && bz > 8 && bx < mapSize - 8 && bz < mapSize - 8) this._strike(bx, bz, pw, 14 + 22 * pw, lit, null, this.cloudTop(bx, bz));
+        if (st.held && !st.b) st.bNext = 0;      // (a strike under a held storm brings its downburst down now: round W10)
         st.next = st.held ? 2.4 - 2.0 * st.s + rnd() * 0.5 : 2.6 - 1.6 * st.s + rnd() * 1.2;
       }
       // and between its strikes it flashes inside its cloud (see SHEET): anywhere in it (over a player under it,
@@ -1173,6 +1198,7 @@ export class Powers {
       const gust = 0.55 + 0.45 * Math.sin(st.t * 0.9) * Math.sin(st.t * 0.37 + 1);
       const gr = st.whole ? st.r : Math.max(st.r, 12) * 1.5, gs = (5 + (4 + 16 * st.s) * gust) * (st.held ? 1 : Math.min(1, st.left / 4));
       const gy = this._height(px, pz);
+      this._burstStep(st, dt * pace);
       if (st.held) this._set(0, st.x, st.z, gr, 1, ux, uz, gs, GUST, st.x, st.z, gy, 0.3);
       else {
         // (its pulse never runs out while the storm lives, so no tap or strike takes its place: _pulse takes the
@@ -1831,6 +1857,8 @@ export class Powers {
       const o = k * 12; if (b[o + 3] !== 1 || b[o + 6] <= 0 || b[o + 7] >= 0.5) continue;
       const R = Math.max(b[o + 2], 1), f = 1 - smoothstep(0.5, 1, hyp(b[o] - bl.x, b[o + 1] - bl.z) / R);
       if (f <= 0 || up > Math.max(R, 20)) continue;
+      // (a downburst's air runs out from its middle: round W10)
+      if (DOWNBURST && b[o + 7] === BURST_MODE) { const rx = bl.x - b[o], rz = bl.z - b[o + 1], dd = Math.max(hyp(rx, rz), 0.5), u = outflowAt(dd, b[o + 10], b[o + 6]); sx += rx / dd * u * f; sz += rz / dd * u * f; F += f; continue; }
       sx += b[o + 4] * b[o + 6] * f; sz += b[o + 5] * b[o + 6] * f; F += f;
     }
     const hold = Math.min(F, 1);

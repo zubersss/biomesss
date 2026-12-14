@@ -3,6 +3,7 @@ import { GUSTS, GUST, gustVelWGSL } from '../../game/gusts.js';
 import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
 import { WINDWATER, WW } from '../../game/windwater.js';
 import { SHEAR, PROFILE, shearWGSL, speedAt as shearSpeed } from '../../game/shear.js';
+import { DOWNBURST, BURST_WGSL, F_PEAK } from '../../game/downburst.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -185,6 +186,7 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
 // and direction. Where streams overlap, each counts by how firmly it holds there; what they cancel of each other
 // does not vanish: it goes up, and churns (a wall of rising air where two winds meet head on).
 struct PWind { v : vec2f, up : f32, clash : f32, hold : f32 }
+${DOWNBURST ? BURST_WGSL : ''}
 fn powerWind(q : vec2f, field : vec2f) -> PWind {
   if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0, 0.0); }      // (no driven wind anywhere)
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
@@ -192,6 +194,10 @@ fn powerWind(q : vec2f, field : vec2f) -> PWind {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
     let f = areaOf(distance(q, a.xy), a.z);
     if (f <= 0.0) { continue; }
+    ${DOWNBURST ? `// (round W10: a stream whose last lane holds a radius is a storm's downburst: its air runs straight out from its
+    // middle as fast as game/downburst.js has it there, still under the column, strongest just outside it)
+    let e = U.streams[i * 2 + 1];
+    if (e.w > 0.0) { let r = q - a.xy; let d = length(r); let ub = burstAt(d, e.w, a.w); S += r / max(d, 0.5) * (ub * f); F += f; M += ub * f; continue; }` : ''}
     S += U.streams[i * 2 + 1].xy * (a.w * f); F += f; M += a.w * f;
   }
   var o : PWind; o.v = field; o.up = 0.0; o.clash = 0.0; o.hold = 0.0;
@@ -1805,7 +1811,16 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   let src = clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0);
   // (the air drawn in is that which rises out of the layer from this cell's own heat: the review of W5 found the
   // carried heat counted all along a plume's trail, drawing air in at 1 m/s 60 m down wind of a fire)
-  let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(src, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
+  var div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(src, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
+  ${DOWNBURST ? `// (round W10: a downburst's outflow spreads out of the air its column brings down, div u = 2 U exp(-x2) / (R F(1.12))
+  // for its profile: that much the pressure takes as supplied from above and does not push back against)
+  if (U.extra[3].z > 0.0) {
+    for (var i = 0; i < 4; i++) {
+      let a = U.streams[i * 2]; let e = U.streams[i * 2 + 1]; if (a.w <= 0.0 || e.w <= 0.0) { continue; }
+      let x = distance(q, a.xy) / max(e.w, 1.0);
+      div -= areaOf(distance(q, a.xy), a.z) * 2.0 * a.w * exp(-x * x) / (max(e.w, 1.0) * ${F_PEAK.toFixed(6)});
+    }
+  }` : ''}
   v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
   var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * pow(0.985, PERIOD) - dt * c2 * div;
   // (no blend toward the neighbours any more: at 4 % a step it was a diffusion of some 43 m2/s on its own)

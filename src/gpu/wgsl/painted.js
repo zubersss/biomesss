@@ -5,6 +5,7 @@ import { GUSTS } from '../../game/gusts.js';
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
+import { DOWNBURST, F_PEAK } from '../../game/downburst.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -459,6 +460,8 @@ fn flWind(base : vec2f, field : vec2f) -> vec2f {
   for (var i = 0; i < 4; i++) {
     let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
     let f = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    // (round W10: a downburst's air runs straight out from its middle: game/downburst.js)
+    ${DOWNBURST ? `{ let e4 = F.streams[i * 2 + 1]; if (e4.w > 0.0) { let rr = base - s4.xy; let dd = length(rr); let xx = dd / max(e4.w, 1.0); Sx += rr / max(dd, 0.5) * (s4.w * select(xx, (1.0 - exp(-xx * xx)) / xx, xx > 1e-6) / ${F_PEAK.toFixed(6)} * f); Fx += f; continue; } }` : ''}
     Sx += F.streams[i * 2 + 1].xy * (s4.w * f); Fx += f;
   }
   if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
