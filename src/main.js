@@ -10,6 +10,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player, BODY } from './game/player.js';
 import { airUp, rainOutflow } from './game/lift.js';
+import { Fuel1h } from './game/fire.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
@@ -62,6 +63,7 @@ const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the
 const feetQ = { x: 0, z: 0, y: 0, gx: 0, gz: 0 };
 // (and the water's surface it found there: -Infinity where there is none)
 const waterQ = { level: -Infinity, x: 0, z: 0 };
+let fuel1h = new Fuel1h(15, 0.6);       // (the place's fine fuel: game/fire.js; made again for each place)
 const gustFront = [0, 0], ridgeW = [0, 0, 0];      // (the gust front under heavy rain, m/s, and the wind up the slopes: game/lift.js)
 const floorNow = (x, z) => sword.floorAt(x, z, feetQ.y + feetQ.gx * (x - feetQ.x) + feetQ.gz * (z - feetQ.z), false);
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
@@ -190,6 +192,7 @@ function setPlace(meta) {
   hazeFloor.floor = null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
+  fuel1h = new Fuel1h(meta.airTemp, w.humidity);
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
   // the place's own weather, about which the day's weather turns
   world.windBase = [meta.wind[0], meta.wind[1]]; weather.gust = w.gust; weather.cloud = w.cloudiness; weather.clock = 0; world.drift.fill(0);
@@ -696,6 +699,8 @@ function frame(t, interval) {
   // turns a second would be drawn at 30 frames a second as something else; the weather and the drifts go the whole way)
   const pace = powers.clock.pace, shownPace = Math.max(-1.5, Math.min(3, pace)); world.pace = pace; scene.pace = shownPace;
   turnWeather(dt * pace);
+  // the place's fine fuel takes up the rain and dries toward its equilibrium with the air over an hour (game/fire.js Fuel1h)
+  world.fuelOff = fuel1h.step(dt * pace, map.meta.airTemp, world.sky.humidity, world.rain || 0);
   updateWhirls(dt);
   // (the black hole says how it is led, until the player has led one)
   if (powers.hole.born) { if (powers.found.has('steer') || bench) shell.toast('Black hole', 1800); else shell.toast('Black hole — keep holding and it follows your aim', 3600); events.mark('black hole'); }

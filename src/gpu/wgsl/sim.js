@@ -25,7 +25,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
-export const SIM_FLOATS = SIM_CFD + 4;
+export const SIM_FUEL = SIM_CFD + 4;                                                      // and `fuel`
+export const SIM_FLOATS = SIM_FUEL + 4;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -126,6 +127,8 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
+  fuel : vec4f,                  // the dead fine fuel's moisture over the whole place (game/fire.js Fuel1h): x how far it stands from
+                                 // its equilibrium with the air now (a fraction of its dry weight: wetter after rain, for an hour or so)
 }
 // The baked terrain wind turned to the wind blowing now and scaled to its strength
 fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
@@ -1401,7 +1404,8 @@ fn fuelMoist(tAir : f32, rh : f32, wet : f32, rain : f32, fog : f32, temp : f32)
   var e = 21.0606 + 0.005565 * H * H - 0.00035 * H * F - 0.483199 * H;
   if (H < 10.0) { e = 0.03229 + 0.281073 * H - 0.000578 * H * F; } else if (H < 50.0) { e = 2.22749 + 0.160107 * H - 0.01478 * F; }
   let soak = max(max(smoothstep(0.6, 1.0, wet), smoothstep(0.0, 1e-4, rain)), max(smoothstep(0.1, 0.6, fog), smoothstep(0.0, -10.0, temp)));
-  return max(max(e, 0.5) / 100.0 + 0.08 * clamp(wet, 0.0, 1.0), ${SOAKED.toFixed(2)} * soak);
+  // (U.fuel.x: the place's fine fuel lags the air by an hour, game/fire.js Fuel1h: how far it stands from its equilibrium)
+  return max(max(max(e, 0.5) / 100.0 + U.fuel.x, 0.005) + 0.08 * clamp(wet, 0.0, 1.0), ${SOAKED.toFixed(2)} * soak);
 }` : ''}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;

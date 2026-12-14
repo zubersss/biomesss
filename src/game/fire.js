@@ -119,3 +119,24 @@ export const SPOT = { rate: 0.002 };
 // A cell lit (by the front, an ember or a power) starts at this much fire and stays out of the air's cooling until it
 // burns at `held`: from there its own heat holds it over ignition (220 fire room K/s against the cooling, wgsl/sim.js)
 export const CATCH = { seed: 0.3, held: 0.5 };
+
+// The place's dead fine fuel (the 1 h fuels) as one store (round L5): its moisture follows its equilibrium with the air
+// (Simard, at the place's sea-level air and humidity) with the 1 h fuels' own time lag, one hour of game time, and falling
+// rain over the whole place (the weather's) soaks it toward SOAKED as fast as a 1 h fuel takes up rain, about ten
+// minutes (a set value: wetting runs faster than drying). One number for the whole place, kept by the game (main.js) and
+// handed to the simulation as how far the fuel stands from its equilibrium (U.fuel.x); each cell adds its own air
+// (the height's cooling), its soil's wetness and the at-once soaks of a fog, frost or soaked ground (fuelMoisture).
+export const FUEL1H = { tau: 3600, rainTau: 600, rain: 1e-5 };
+export class Fuel1h {
+  constructor(tAir, rh) { this.m = emc(tAir, rh); }
+  // dt: game seconds; rain: the rain falling over the whole place (m/s of water). Returns how far it stands from its
+  // equilibrium with the air (a fraction of its dry weight)
+  step(dt, tAir, rh, rain) {
+    const eq = emc(tAir, rh), wetting = rain > FUEL1H.rain, target = wetting ? Math.max(SOAKED, eq) : eq;
+    if (!Number.isFinite(eq)) return 0;
+    const k = 1 - Math.exp(-Math.max(dt, 0) / (wetting ? FUEL1H.rainTau : FUEL1H.tau));
+    if (Number.isFinite(k)) this.m += (target - this.m) * k;
+    if (!Number.isFinite(this.m)) this.m = eq;
+    return this.m - eq;
+  }
+}

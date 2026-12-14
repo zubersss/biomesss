@@ -149,3 +149,17 @@ test('a spot fire lit by an ember, with no front beside it, catches and burns', 
   }
   assert.ok(peak > 0.5 && fire > 0.5, 'it burns: ' + fire);
 });
+
+test('the place\'s fine fuel: an hour\'s lag after the air, soaked by rain in minutes, the same at every step', async () => {
+  const { Fuel1h, FUEL1H } = await import('../../src/game/fire.js');
+  for (const dt of [1 / 30, 4 / 30, 1]) {
+    const f = new Fuel1h(20, 0.4); near(f.step(dt, 20, 0.4, 0), 0, 1e-9, 'at rest with the air');
+    // ten minutes of rain: soaked most of the way (1 - e^-1)
+    let off = 0; for (let t = 0; t < 600; t += dt) off = f.step(dt, 20, 0.4, 1e-4);
+    near(off + emc(20, 0.4), emc(20, 0.4) + (SOAKED - emc(20, 0.4)) * (1 - Math.exp(-1)), 0.005, 'after ten minutes of rain, dt ' + dt);
+    // an hour after: a third of the way back (e^-1 of the wet left)
+    const wet = off; for (let t = 0; t < FUEL1H.tau; t += dt) off = f.step(dt, 20, 0.4, 0);
+    near(off, wet * Math.exp(-1), 0.005, 'an hour later, dt ' + dt);
+  }
+  const f = new Fuel1h(20, 0.4); for (const v of [NaN, Infinity]) assert.ok(Number.isFinite(f.step(v, v, v, v)), 'never NaN');
+});
