@@ -80,7 +80,7 @@ import { Sword } from './sword.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 import { SHEAR, landOf, windAtHeight } from './shear.js';
-import { DOWNBURST, BURST, BURST_MODE, downdraft, burstEnv, burstR, outflowAt } from './downburst.js';
+import { DOWNBURST, BURST, BURST_MODE, downdraft, burstEnv, burstR, outflowAt, heightShare } from './downburst.js';
 const STORM_BURST = 0.6;       // (how far a storm is built before its downbursts come: round W10)
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
@@ -1858,7 +1858,7 @@ export class Powers {
       const R = Math.max(b[o + 2], 1), f = 1 - smoothstep(0.5, 1, hyp(b[o] - bl.x, b[o + 1] - bl.z) / R);
       if (f <= 0 || up > Math.max(R, 20)) continue;
       // (a downburst's air runs out from its middle: round W10)
-      if (DOWNBURST && b[o + 7] === BURST_MODE) { const rx = bl.x - b[o], rz = bl.z - b[o + 1], dd = Math.max(hyp(rx, rz), 0.5), u = outflowAt(dd, b[o + 10], b[o + 6]); sx += rx / dd * u * f; sz += rz / dd * u * f; F += f; continue; }
+      if (DOWNBURST && b[o + 7] === BURST_MODE) { const rx = bl.x - b[o], rz = bl.z - b[o + 1], dd = Math.max(hyp(rx, rz), 0.5), u = outflowAt(dd, b[o + 10], b[o + 6]) * heightShare(up, b[o + 10]); sx += rx / dd * u * f; sz += rz / dd * u * f; F += f; continue; }
       sx += b[o + 4] * b[o + 6] * f; sz += b[o + 5] * b[o + 6] * f; F += f;
     }
     const hold = Math.min(F, 1);

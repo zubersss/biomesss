@@ -3,7 +3,7 @@ import { GUSTS, GUST, gustVelWGSL } from '../../game/gusts.js';
 import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
 import { WINDWATER, WW } from '../../game/windwater.js';
 import { SHEAR, PROFILE, shearWGSL, speedAt as shearSpeed } from '../../game/shear.js';
-import { DOWNBURST, BURST_WGSL, F_PEAK } from '../../game/downburst.js';
+import { DOWNBURST, BURST_WGSL, F_PEAK, AT_TEN } from '../../game/downburst.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -187,7 +187,10 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
 // does not vanish: it goes up, and churns (a wall of rising air where two winds meet head on).
 struct PWind { v : vec2f, up : f32, clash : f32, hold : f32 }
 ${DOWNBURST ? BURST_WGSL : ''}
-fn powerWind(q : vec2f, field : vec2f) -> PWind {
+// (z: the height the power's wind is wanted at, m: a downburst's outflow is strongest some 30 m up; powerWind: at
+// the grid's 10 m)
+fn powerWind(q : vec2f, field : vec2f) -> PWind { return powerWindZ(q, field, 10.0); }
+fn powerWindZ(q : vec2f, field : vec2f, z : f32) -> PWind {
   if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0, 0.0); }      // (no driven wind anywhere)
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
@@ -197,7 +200,7 @@ fn powerWind(q : vec2f, field : vec2f) -> PWind {
     ${DOWNBURST ? `// (round W10: a stream whose last lane holds a radius is a storm's downburst: its air runs straight out from its
     // middle as fast as game/downburst.js has it there, still under the column, strongest just outside it)
     let e = U.streams[i * 2 + 1];
-    if (e.w > 0.0) { let r = q - a.xy; let d = length(r); let ub = burstAt(d, e.w, a.w); S += r / max(d, 0.5) * (ub * f); F += f; M += ub * f; continue; }` : ''}
+    if (e.w > 0.0) { let r = q - a.xy; let d = length(r); let ub = burstAt(d, e.w, a.w, z); S += r / max(d, 0.5) * (ub * f); F += f; M += ub * f; continue; }` : ''}
     S += U.streams[i * 2 + 1].xy * (a.w * f); F += f; M += a.w * f;
   }
   var o : PWind; o.v = field; o.up = 0.0; o.clash = 0.0; o.hold = 0.0;
@@ -1383,7 +1386,7 @@ fn groundCell(id : vec3u) -> u32 {
   let uv = (vec2f(p) + 0.5) / f32(n);
   let q = cellPos(p);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
-  let wnd = vec4f(powerWind(q, wF.xy).v + whirlAt(q, 1.0).xy + portalWind(q) + gravAir(q), wF.z, wF.w);
+  let wnd = vec4f(powerWindZ(q, wF.xy, 13.0).v + whirlAt(q, 1.0).xy + portalWind(q) + gravAir(q), wF.z, wF.w);      // (13 m: the crowns')
   let u = length(wnd.xy);
   // wind feeds a fire: fanned, it catches faster, burns hotter and eats its fuel sooner
   let fan = clamp(u / 14.0, 0.0, 2.0);
@@ -1813,12 +1816,12 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   // carried heat counted all along a plume's trail, drawing air in at 1 m/s 60 m down wind of a fire)
   var div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(src, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
   ${DOWNBURST ? `// (round W10: a downburst's outflow spreads out of the air its column brings down, div u = 2 U exp(-x2) / (R F(1.12))
-  // for its profile: that much the pressure takes as supplied from above and does not push back against)
+  // for its profile, at the grid's 10 m: that much the pressure takes as supplied from above and does not push back against)
   if (U.extra[3].z > 0.0) {
     for (var i = 0; i < 4; i++) {
       let a = U.streams[i * 2]; let e = U.streams[i * 2 + 1]; if (a.w <= 0.0 || e.w <= 0.0) { continue; }
       let x = distance(q, a.xy) / max(e.w, 1.0);
-      div -= areaOf(distance(q, a.xy), a.z) * 2.0 * a.w * exp(-x * x) / (max(e.w, 1.0) * ${F_PEAK.toFixed(6)});
+      div -= areaOf(distance(q, a.xy), a.z) * 2.0 * a.w * ${AT_TEN.toFixed(4)} * exp(-x * x) / (max(e.w, 1.0) * ${F_PEAK.toFixed(6)});
     }
   }` : ''}
   v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
@@ -2050,7 +2053,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let l = textureSampleLevel(tL, sLin, uv, 0.0); let v = textureSampleLevel(tV, sLin, uv, 0.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
     let wh = whirlAt(q, 1.0);
-    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWindZ(q, wF.xy, 1.5);      // (a body's middle: 1.5 m)
     // (the player feels all the air the particles do: a portal's rush and a downburst's or a gather's air as well,
     // from build 1146)
     let wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w); let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
@@ -2700,7 +2703,7 @@ fn fieldAt(q : vec2f) -> f32 {
   // (round W9: the grid's wind is the wind 10 m up (above the forest's displacement); a particle feels it at its own
   // height, slower near the ground and faster and turned to the right above, game/shear.js. The powers' streams
   // stay as the power drives them)
-  let pw = powerWind(q, ${SHEAR ? 'shearAt(wF.xy, max(hag, 0.0), SHEAR_Z0, SHEAR_D)' : 'wF.xy'});
+  let pw = powerWindZ(q, ${SHEAR ? 'shearAt(wF.xy, max(hag, 0.0), SHEAR_Z0, SHEAR_D)' : 'wF.xy'}, max(hag, 0.0));
   ${AIR_MOTION && SAND_MOTION ? `// air driven up a windward face spills upward, and sinks into the lee: from the slope under the particle (the
   // patch already sampled), fading off 20 m above the ground. (ChatGPT's change kept this in the wind grid's .w, which
   // the clouds read as rising heat: every windy hillside lifted them.)
@@ -3772,7 +3775,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let solid = bil(tH, q).r; let depth = at(tD, q).r;
     let v = textureSampleLevel(tV, sLin, uv, 0.0);
     let wh = whirlAt(q, 1.0);
-    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWindZ(q, wF.xy, 1.0);      // (folk: 1 m)
     let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
     let sh = shockAt(q);
     let b = i * ${FOLK_OUT}u;

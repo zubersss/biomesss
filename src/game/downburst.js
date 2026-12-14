@@ -13,25 +13,42 @@
 //   u(r) = U_max F(r / R) / F(1.12),   F(x) = (1 - exp(-x2)) / x
 // which is still under the column (the air is still coming down there), peaks at r = 1.12 R and falls as 1 / r
 // beyond (what spreads out keeps its volume), with U_max = 1.35 W (observed 1.2 to 1.5). R, the column's radius,
-// grows by half as the front runs out; the burst comes up over 2 s and is gone by its 12th.
+// grows by 60 % as the front runs out; the burst comes up over 2 s and is gone by its 12th.
+// The form is parcel theory, with nothing mixed into the falling air and no push of pressure against it: an upper
+// bound. W is held to 25 m/s, the observed range near the ground (Fujita 1985; Wilson et al. 1984, JAWS: 10 to 25).
+// And the outflow is not strongest at the ground: it is at z_m, some tens of metres up, under it held back by the
+// ground, over it by the still air (Vicroy 1992): u(z) = U_max (exp(c1 z / z_m) - exp(c2 z / z_m)) / V(1), c1 = -0.15,
+// c2 = -3.2175 (its peak is at z_m), z_m = 0.025 R, at least 30 m. Each reader takes it at its own height: the wind
+// grid and most stages at 10 m (0.74 of the peak), the crowns' felling at 13 m (0.84), the player at 1.5 m (0.17),
+// the folk at 1 m (0.12), a particle at its own.
 // (a downburst is a wind brush of this mode: a stream to everything that reads one, with its column's radius in the
 // brush's height lane, y; the simulation passes it in the stream's spare lane)
 export const BURST_MODE = 0.375;      // (exact in the brushes' 32-bit floats, as GUST's 0.25 is: 0.4 is not)
 export const DOWNBURST = typeof location === 'undefined' || new URLSearchParams(location.search).get('downburst') !== '0';
 const G = 9.81;
 export const BURST = { wetBulb: 3, loadK: 2.3, T: 285, outflow: 1.35, peakX: 1.12, rise: 2, life: 12, grow: 0.6,
-  rMin: 60, rMax: 400, every: 14 };
+  rMin: 60, rMax: 400, every: 14, wCap: 25, c1: -0.15, c2: -3.2175, zmShare: 0.025, zmMin: 30 };
 const F = x => x > 1e-6 ? (1 - Math.exp(-x * x)) / x : x;
 export const F_PEAK = F(BURST.peakX);
-// The downdraft (m/s) from a cloud base H m over the ground
-export const downdraft = H => Math.sqrt(2 * G * Math.max(H, 0) * (BURST.wetBulb + BURST.loadK) / BURST.T);
+// The downdraft (m/s) from a cloud base H m over the ground: the bare form, and held to the observed range
+export const downdraftBare = H => Math.sqrt(2 * G * Math.max(H, 0) * (BURST.wetBulb + BURST.loadK) / BURST.T);
+export const downdraft = H => Math.min(downdraftBare(H), BURST.wCap);
+// The outflow at height z (m) as a share of its peak, for a column of radius R
+const V = s => Math.exp(BURST.c1 * s) - Math.exp(BURST.c2 * s), V_PEAK = V(1);
+export const zmOf = R => Math.max(BURST.zmShare * R, BURST.zmMin);
+export const heightShare = (z, R) => Math.max(V(Math.max(z, 0) / zmOf(R)), 0) / V_PEAK;
 // The outflow's speed (m/s) at r m from the middle of a column of radius R with peak U
 export const outflowAt = (r, R, U) => U * F(Math.max(r, 0) / Math.max(R, 1)) / F_PEAK;
 // How strong a burst is at age t s (0..1), and how wide its column (R0: at its start)
 export const burstEnv = t => (t < 0 || t > BURST.life) ? 0 : Math.min(1, t / BURST.rise) * Math.min(1, (BURST.life - t) / (0.4 * BURST.life));
 export const burstR = (R0, t) => R0 * (1 + BURST.grow * Math.min(Math.max(t, 0), BURST.life) / BURST.life);
-// The same profile as WGSL, for powerWind: fn burstAt(d : f32, R : f32, U : f32) -> f32
-export const BURST_WGSL = `fn burstAt(d : f32, R : f32, U : f32) -> f32 {
+// The same as WGSL, for powerWind: fn burstAt(d : f32, R : f32, U : f32, z : f32) -> f32, at height z
+export const BURST_WGSL = `fn burstAt(d : f32, R : f32, U : f32, z : f32) -> f32 {
   let x = max(d, 0.0) / max(R, 1.0);
-  return U * select(x, (1.0 - exp(-x * x)) / x, x > 1e-6) / ${F_PEAK.toFixed(6)};
+  let s = max(z, 0.0) / max(${BURST.zmShare} * R, ${BURST.zmMin.toFixed(1)});
+  let vz = max(exp(${BURST.c1} * s) - exp(${BURST.c2} * s), 0.0) / ${V_PEAK.toFixed(6)};
+  return U * vz * select(x, (1.0 - exp(-x * x)) / x, x > 1e-6) / ${F_PEAK.toFixed(6)};
 }`;
+// The share at 10 m of a column of zm = 30 m (every burst the Storm makes: R at most 640 m): for the drawings' own
+// stream loops, which read a power's wind at the grid's height
+export const AT_TEN = heightShare(10, 0);

@@ -14,14 +14,19 @@ const ww = !/windwater=0/.test(location.search);
 await h.run(150);
 const sum = D => { let v = 0; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.hypot((i + 0.5) * cell - PX, (j + 0.5) * cell - PZ) < 75) v += D[j * n + i]; return v * cell * cell; };
 let nan = 0;
+// (the cells measured are fixed before the stream: those over 0.5 m deep then, west and east of the middle, within
+// 12 m of the stream's line; the surface is H + D there, however shallow it has become)
+let west = null, east = null;
 const lean = async () => {
-  const D = await h.read('D'), H = await h.read('H'); let west = [], east = [];
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
-    const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i; if (!Number.isFinite(D[k])) nan++;
-    if (Math.abs(z - PZ) > 12 || D[k] < 0.5 || Math.hypot(x - PX, z - PZ) > 75) continue;
-    if (x < PX - 20) west.push(H[k] + D[k]); else if (x > PX + 20) east.push(H[k] + D[k]);
-  }
-  const m = a => a.reduce((x, y) => x + y, 0) / Math.max(a.length, 1);
+  const D = await h.read('D'), H = await h.read('H');
+  if (!west) { west = []; east = [];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const x = (i + 0.5) * cell, z = (j + 0.5) * cell, k = j * n + i;
+      if (Math.abs(z - PZ) > 12 || D[k] < 0.5 || Math.hypot(x - PX, z - PZ) > 75) continue;
+      if (x < PX - 20) west.push(k); else if (x > PX + 20) east.push(k);
+    } }
+  for (const v of D) if (!Number.isFinite(v)) { nan++; break; }
+  const m = ks => ks.reduce((a, k) => a + H[k] + D[k], 0) / Math.max(ks.length, 1);
   return { setup: +(m(east) - m(west)).toFixed(3), cells: [west.length, east.length], volume: sum(D) };
 };
 const before = await lean();
