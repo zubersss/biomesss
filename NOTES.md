@@ -5471,3 +5471,29 @@ every cell down wind at 55 degrees a second for each unit, a continuous preheate
     calm 0.025 / 0.025; 2 m/s 0.150 / 0.143; 4 m/s 0.334 / 0.318; 8 m/s 0.788, 0.788, 0.732 / 0.751.
   - Every cell caught long enough ago peaks over 0.5 and uses its fuel. Thick fog: none burning 4 s after it falls.
   - Not charged: on the slowest schedule, the snow the melt cap leaves in the last part of a step.
+
+## Wet and dry (2026-12-14, physics round L3)
+A puddle went at 86 mm an hour at 20 C, and wet ground dried in about four minutes, whatever the sun, the wind or the
+damp of the air. Heat over 80 C dried ground for nothing. Wet ground gave the same grip as dry.
+- **Penman** (`game/wet.js`, `evapOf`, `GROUND`): open-water evaporation from the sun's net radiation, the air's
+  temperature and humidity, and the wind 2 m up (0.748 of the open wind).
+  - Net radiation: 920 W/m2 times the sun's share, less 60 W/m2 of long waves (a quarter of that under full cloud).
+  - Puddles: 0.6-1 mm an hour in a summer noon, nothing on a damp still night.
+  - The wet skin dries by it over the 2.5 mm the rain law already implied, slower as it dries. That takes hours.
+- **One energy balance**: heat the skin holds beyond the sun's and the air's warmth (a fire, a power) boils the water
+  off, handed over in 0.4 s and paid at 1.53e7 K for each metre of water. A grass fire's 35 kW/m2 dries a soaked skin
+  in about three minutes and holds it cool while it does.
+- **Grip**: the player takes up and loses speed at a rate scaled by mu wet / mu dry (0.35 / 0.9). Dry ground is
+  unchanged. A skidding body's friction falls from 0.6 to 0.35 on soaked ground. The ground was already drawn darker
+  when wet.
+- **Numbers**:
+  - Node (`wet.test.mjs`, 5 tests): Penman against FAO 56's tables; the skin's drying the same at 1/30-4/30 s;
+    soaked stops more than twice as long; a fire's drying in 174 s at every step.
+  - Rig (`wet-dry.js`, lab, light rain then noon sun, base -> new): wetness over 20 s 0.46 -> 0.34 (base) against
+    0.55 -> 0.55. The stop: dry 0.16 m both; wet 0.16 -> 0.26 m.
+- **Cost**: Penman in `evapOf` (one exp) for a wet cell, and in GROUND's drying: about 20 ALU, no new loads (the sky
+  sample was already read).
+- **Risks**:
+  - After rain the ground stays wet for hours: no grass fires (through the fuel's moisture) and slick footing.
+  - Night air does not lay dew.
+  - The grip is a rate, not a cap at mu g.
