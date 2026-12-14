@@ -6,12 +6,13 @@ import { FINE, FINE_DRY, FINE_CELL } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
 const num = name => { const m = new RegExp('const ' + name + ' = ([^;]+);').exec(FINE); if (!m) throw Error('no ' + name); return Function('G0', 'return ' + m[1])(9.81); };
-const COURANT = num('COURANT'), C2_MAX = num('C2_MAX'), C2_MIN = num('C2_MIN'), CELL = FINE_CELL;
-const c2Of = (depth, dt) => Math.min(Math.max(9.81 * depth, C2_MIN), Math.min(C2_MAX, COURANT * COURANT * CELL * CELL / Math.max(dt * dt, 1e-8)));
+const COURANT = num('COURANT'), K0 = num('K0'), C2_MIN = num('C2_MIN'), PULL = num('LEVEL_PULL'), CELL = FINE_CELL, G = 9.81;
+const c2Of = (depth, dt) => Math.min(Math.max(G * Math.tanh(K0 * depth) / K0, C2_MIN), COURANT * COURANT * CELL * CELL / Math.max(dt * dt, 1e-8));
 check('the dry mark is far above any ripple speed and exact in a 16-bit float', FINE_DRY >= 1024 && FINE_DRY <= 65504 && Math.log2(FINE_DRY) % 1 === 0, { FINE_DRY });
 check('the cap holds the step inside the bound c dt / cell <= 1/sqrt(2)', [1 / 120, 1 / 60, 1 / 30, 1 / 20, 1 / 10, 0.25].every(dt => Math.sqrt(c2Of(50, dt)) * dt / CELL <= 1 / Math.SQRT2 + 1e-9));
-check('at 30 frames a second every depth to 2 m runs at its own speed', Math.abs(c2Of(2, 1 / 30) - 9.81 * 2) < 1e-6 && Math.abs(c2Of(0.3, 1 / 30) - 9.81 * 0.3) < 1e-6);
-check('...and the same at 60 frames a second', c2Of(2, 1 / 60) === c2Of(2, 1 / 30) && c2Of(5, 1 / 60) === c2Of(5, 1 / 30));
+check('shallow water runs at sqrt(g h), deep at g / k (2 m waves): 0.3 m 1.52 m/s, 2 m and 10 m 1.77', Math.abs(Math.sqrt(c2Of(0.3, 1 / 30)) - 1.52) < 0.01 && Math.abs(Math.sqrt(c2Of(2, 1 / 30)) - 1.767) < 0.005 && c2Of(10, 1 / 30) <= G / K0 + 1e-9);
+check('the same at 30 and 60 frames a second, every depth', [0.05, 0.3, 1, 2, 10].every(d => c2Of(d, 1 / 60) === c2Of(d, 1 / 30)));
+check('Courant at most 0.24 at 1/30 s (the carry is stable under some 0.31)', Math.sqrt(c2Of(100, 1 / 30)) / 30 / CELL < 0.24);
 
 // a 1D trough of n cells (the same step: speed from the four-neighbour sum, here two), a dry cell at each end
 // mirroring its wet neighbour; a bump in the middle; returns the heights over time
@@ -24,7 +25,7 @@ function run(depth, dt, steps, n = 160, damp = 1.1, w = 0.08) {
     const hn = h.slice();
     for (let i = 0; i < n; i++) {
       const l = i > 0 ? hn[i - 1] : hn[i], r = i < n - 1 ? hn[i + 1] : hn[i];      // (dry beyond the ends: Neumann)
-      v[i] = (v[i] + dt * c2 / (CELL * CELL) * (l + r - 2 * hn[i])) * Math.exp(-dt * damp);
+      v[i] = (v[i] + dt * (c2 / (CELL * CELL) * (l + r - 2 * hn[i]) - PULL * hn[i])) * Math.exp(-dt * damp);
     }
     for (let i = 0; i < n; i++) { h[i] = Math.min(Math.max(h[i] + dt * v[i], -0.25), 0.25); max = Math.max(max, Math.abs(h[i])); }
     rec.push(h.slice());
@@ -35,14 +36,64 @@ for (const dt of [1 / 60, 1 / 30, 1 / 15, 1 / 8]) for (const d of [0.05, 0.3, 2,
   const r = run(d, dt, Math.round(20 / dt));
   check(`stable: ${d} m of water at dt ${dt.toFixed(3)} s stays within its first height`, Number.isFinite(r.max) && r.max <= 0.0201, { max: r.max });
 }
-// the crest's speed: where the right-going crest is after 2 s (a bump half a metre wide: the shortest ripples the
-// grid holds run slower than sqrt(g h), as any grid's do; the peak found between cells by a parabola)
-for (const d of [0.3, 2]) {
-  const dt = 1 / 30, steps = 60, n = 1000, r = run(d, dt, steps, n, 0, 0.25), last = r.rec[steps - 1];
-  let at = n / 2 + 1; for (let i = n / 2 + 1; i < n - 1; i++) if (last[i] > last[at]) at = i;
-  const a = last[at - 1], b = last[at], c = last[at + 1], frac = 0.5 * (a - c) / (a - 2 * b + c);
-  const speed = (at + frac - n / 2) * CELL / (steps * dt), want = Math.sqrt(9.81 * d);
-  check(`a crest over ${d} m runs at sqrt(g h) = ${want.toFixed(2)} m/s within 10%`, Math.abs(speed / want - 1) < 0.1, { speed });
+// dispersion: a standing wave cos(k x) on a ring of cells, no damping; its period against water's own,
+// omega^2 = g k tanh(k h). Waves 1 to 4 m long (what the grid holds and the rings are made of), 5 cm to 10 m deep
+{
+  let worst = 0, at = null; const rows = [];
+  for (const lam of [1, 2, 4]) for (const d of [0.05, 0.3, 1, 2, 10]) {
+    const dt = 1 / 30, n = Math.round(lam / CELL), c2 = c2Of(d, dt), h = new Float64Array(n), v = new Float64Array(n);
+    for (let i = 0; i < n; i++) h[i] = 0.01 * Math.cos(2 * Math.PI * i / n);
+    let last = h[0], cross = [];
+    for (let s2 = 0; s2 < 900; s2++) {
+      const hn = h.slice();
+      for (let i = 0; i < n; i++) v[i] += dt * (c2 / (CELL * CELL) * (hn[(i + 1) % n] + hn[(i + n - 1) % n] - 2 * hn[i]) - PULL * hn[i]);
+      for (let i = 0; i < n; i++) h[i] += dt * v[i];
+      if (last > 0 && h[0] <= 0) cross.push(s2 + h[0] / (h[0] - last) * 0 + last / (last - h[0])); last = h[0];
+    }
+    const T = (cross[cross.length - 1] - cross[0]) / (cross.length - 1) * dt, k = 2 * Math.PI / lam;
+    const real = 2 * Math.PI / Math.sqrt(G * k * Math.tanh(k * d)), err = real / T - 1;      // (on the speed: its own over water's)
+    rows.push(`${lam}m/${d}m ${(real / T).toFixed(2)}`);
+    if (Math.abs(err) > Math.abs(worst)) { worst = err; at = [lam, d]; }
+  }
+  console.log('  speed against water\'s own (lambda/depth: ratio):', rows.join(', '));
+  check('waves 1 to 4 m long run within 30% of water\'s own speed at every depth (the long-wave sqrt(g h): 3.3 times too fast)', Math.abs(worst) < 0.3, { worst, at });
+}
+// a current carrying the ripples (the carry FINE does, as it does it): 600 steps, along an axis and the diagonal,
+// 0.2 to 3 m/s, 5 cm to 10 m deep: no ripple may grow
+function carried(d, ux, uz, steps, c2fn) {
+  const n = 32, dt = 1 / 30, c2 = c2fn(d, dt), H = new Float64Array(n * n), V = new Float64Array(n * n);
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  for (let k = 0; k < n * n; k++) H[k] = 0.01 * (rnd() - 0.5);
+  const at = (i, j) => ((j + n) % n) * n + ((i + n) % n);
+  const max0 = Math.max(...H.map(Math.abs)); let maxEnd = 0;
+  for (let s2 = 0; s2 < steps; s2++) {
+    const h0 = H.slice(), v0 = V.slice();
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const k = at(i, j), L = at(i - 1, j), R = at(i + 1, j), D = at(i, j - 1), U = at(i, j + 1);
+      let hg = h0[k], vl = v0[k];
+      vl += dt * (c2 / (CELL * CELL) * (h0[L] + h0[R] + h0[D] + h0[U] - 4 * hg) - PULL * hg);
+      vl *= Math.exp(-dt * 1.1);
+      if (ux * ux + uz * uz > 0.04) {
+        const lim = Math.min(dt / CELL, Math.min(Math.max(0.47 - 6 * dt, 0), 0.25) / (Math.abs(ux) + Math.abs(uz)));
+        const tx = Math.abs(ux) * lim, tz = Math.abs(uz) * lim, sx = ux > 0 ? L : R, sz = uz > 0 ? D : U;
+        hg += h0[sx] * tx + h0[sz] * tz - h0[k] * (tx + tz);
+        vl += v0[sx] * tx + v0[sz] * tz - v0[k] * (tx + tz);
+      }
+      H[k] = Math.min(Math.max(hg + dt * vl, -0.25), 0.25); V[k] = vl;
+    }
+  }
+  for (let k = 0; k < n * n; k++) maxEnd = Math.max(maxEnd, Math.abs(H[k]));
+  return maxEnd / max0;
+}
+{
+  let worst = 0, at = null;
+  for (const d of [0.05, 0.3, 1, 2, 10]) for (const u of [0.2, 0.75, 1.5, 3]) for (const [ax, az] of [[1, 0], [Math.SQRT1_2, Math.SQRT1_2]]) {
+    const g2 = carried(d, u * ax, u * az, 600, c2Of); if (!(g2 <= worst) ) { worst = g2; at = [d, u, ax === 1 ? 'axis' : 'diagonal']; }
+  }
+  check('a current carrying ripples never makes them grow (5 cm to 10 m deep, 0.2 to 3 m/s, axis and diagonal, 600 steps)', worst <= 1 && Number.isFinite(worst), { worst, at });
+  // (and the test can see what it guards against: the long-wave speed of round 1, 2 m deep, at 1.9 m/s)
+  const old = carried(2, 1.9, 0, 600, (d, dt) => Math.min(Math.max(G * d, C2_MIN), G * 2, COURANT * COURANT * CELL * CELL / (dt * dt)));
+  check('(the long-wave speed with the same current blows up in this test: as the review found)', !(old <= 1), { old });
 }
 // the bank: with no damping, the energy (v^2 + c^2 slope^2) after the pulse has met both ends is what it was
 {
@@ -53,8 +104,8 @@ for (const d of [0.3, 2]) {
 }
 // the print: what a boot presses into each ground (the shader's own numbers)
 const SNOW_SINK = num('SNOW_SINK'), SNOW_DEEPEST = num('SNOW_DEEPEST'), SAND = num('SAND_PRINT'), MUD = num('MUD_PRINT'), EARTH = num('EARTH_PRINT');
-const give = (snow, sand, wet) => Math.max(Math.min(SNOW_SINK * snow, SNOW_DEEPEST), Math.min(sand, SAND), EARTH + (MUD - EARTH) * Math.min(Math.max((wet - 0.15) / 0.45, 0), 1));
-check('prints: deep snow a 35 cm trench, sand 3 cm, wet soil 2 cm, dry earth 5 mm', give(1.5, 0, 0) === 0.35 && give(0, 1, 0) === 0.03 && Math.abs(give(0, 0, 1) - 0.02) < 1e-9 && give(0, 0, 0) === 0.005);
-check('prints: 10 cm of snow takes a 6 cm print', Math.abs(give(0.1, 0, 0) - 0.06) < 1e-9);
+const give = (snow, sand, wet) => Math.min(SNOW_SINK * snow, SNOW_DEEPEST) + Math.max(Math.min(sand, SAND), EARTH + (MUD - EARTH) * Math.min(Math.max((wet - 0.15) / 0.45, 0), 1));
+check('prints: deep snow a 35 cm trench over the earth\'s 5 mm, dry sand 3 cm, wet soil 2 cm, dry earth 5 mm', Math.abs(give(1.5, 0, 0) - 0.355) < 1e-9 && give(0, 1, 0) === 0.03 && Math.abs(give(0, 0, 1) - 0.02) < 1e-9 && give(0, 0, 0) === 0.005);
+check('prints: 10 cm of snow over earth takes a 6.5 cm print', Math.abs(give(0.1, 0, 0) - 0.065) < 1e-9);
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exitCode = ok ? 0 : 1;

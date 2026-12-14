@@ -50,4 +50,6 @@ let off = 0; const at = {};
 for (const [name, t] of fields) { at[name] = off; off += floats(t); }
 check(at.brushes === W.SIM_HEAD && at.flora4 === W.SIM_FAR && at.splash === W.SIM_SPLASH && off === W.SIM_FLOATS,
   `the uniforms: brushes at ${at.brushes} (${W.SIM_HEAD}), flora4 at ${at.flora4} (${W.SIM_FAR}), splash at ${at.splash} (${W.SIM_SPLASH}), ${off} floats (${W.SIM_FLOATS})`);
+// (the foot's heading, physics round "fine": its lane is where the page writes it, whatever other lanes are stacked)
+check(at.footDir === W.SIM_FOOT && at.cfd === W.SIM_CFD, `the foot's heading at ${at.footDir} (${W.SIM_FOOT}), the turn of the baked wind at ${at.cfd} (${W.SIM_CFD})`);
 process.exit(fails ? 1 : 0);

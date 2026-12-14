@@ -5350,99 +5350,38 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
 
 ## Ripples that know the depth, real footprints, carried foam (physics round "fine", branch claude/phys-fine)
 Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 3.75 m2/s2), and a print was a share
-0..1, the same in earth, sand and a metre of snow.
-- **Ripples** (`FINE`, `src/gpu/wgsl/sim.js`): c^2 = g h per cell (m2/s2), floored at g x 2 cm (C2_MIN, the thinnest
-  water counted), capped at g x 2 m (C2_MAX: so every depth to 2 m runs at its own speed at 30 fps and faster, the same
-  at every frame rate) and at (0.6 x CELL / dt)^2 (COURANT: the explicit step holds to c dt / CELL <= 1/sqrt(2); only a
-  step longer than 1/29 s trims deep water further). A clamp, not substeps: a step reads its neighbours, so a substep
-  would be a second dispatch. Form c^2 x laplacian (not div(c^2 grad h)): no new reads; it gets speed right, not
-  Green's-law shoaling. Dry cells now hold z = FINE_DRY (4096) and y = 0; a wet cell takes a dry neighbour as a mirror
-  of itself (Neumann), so a ring meets a bank as a wall. Rain, wind crests, wading, splashes and the current's carry kept.
-- **Prints**: Fi.x is the print's depth in m. Set by what lies there: snow min(0.6 snow, 0.35), sand min(sand, 3 cm),
-  soil 5 mm dry to 2 cm wet; ice takes none, the snow on it does. The boot (28 x 10 cm, toe 15% shallower than heel) is turned to the heading:
-  new uniform lane `footDir` (SIM_FOOT, the last vec4; `world.footYaw` from main.js). Filled by snowfall (rain x 10 below
-  1 C), by drift (build 1053's rate, wind over 5 m/s, loose ground only) and by rain (as before); kept elsewhere (the old
-  4-minute fade is gone). L and S are read only by cells that hold a print or lie under a foot coming down.
-  A 25 cm cell is wider than a boot: one print is one or two cells, so its heading shows only along a trail.
-- **Foam** (Fi.w on wet cells; the grass trail stays in w on dry ones): made where u^2 > g h (Froude > 1), by splashes and
-  wading, carried with the ripples, e-folding over 8 s. Drawn white in the water near the player, broken by the
-  existing moving flecks. No new reads.
-- **Drawing** (`painted.js`, `terrain.js`): `tread` (how plainly 0..1) is full from 5 mm; the slope comes from
-  printDrawn(d) = max(d, 0.125 min(d / 5 mm, 1)), so earth keeps the old look (a full print) and a snow trench is drawn
-  at its depth, its floor up to 30% darker (less sky).
-- **Rig** (`tools/tests/fine-waves.js`, lab, base a150854 -> this): ring speed in 0.55 m / 1.56 m of water 1.76 / 1.76
-  -> 2.09 / 3.61 m/s (sqrt(g h) 2.32 / 3.91: the grid's short ripples run slower). Print depth earth / sand / lab snow
-  0.586 (a share) everywhere -> 4.8 mm / 2.7 cm / 35.0 cm; ?place=snow deep / 6.5 cm on ice 0.77 / 0.59 -> 35.0 cm /
-  3.65 cm. A six-step trail's axis 0.6 degrees from the heading. No GPU or page errors either build.
-  The bank probe shows the same damped swing in both builds: the pond's margin shoals over 3-6 m; the wall is proven in
-  `tools/tests/fine-waves.test.mjs` (stability at dt 1/120..1/8 s and 5 cm..10 m, crest speeds, Neumann return, print depths).
+0..1, the same in earth, sand and a metre of snow. (Revised after the lead's review of b43037f: below as it stands.)
+- **Ripples** (`FINE`, `src/gpu/wgsl/sim.js`): c^2 = g tanh(K0 h) / K0 per cell, K0 = pi (2 m waves, the middle of the
+  0.5-4 m the grid holds): sqrt(g h) in the shallows (1.52 m/s over 0.3 m), 1.77 m/s from about a metre down. Floor
+  C2_MIN 0.2 (2 cm of water); COURANT 0.6 caps very long steps. The first form (sqrt(g h) to 2 m) ran metre-long rings
+  3x too fast in deep water and, with the current's carry, grew without bound above Courant ~0.31 (the review's
+  numpy port; now at most 0.24). A weak level pull (0.5 /s2) keeps one-signed pushes (wading, splashes) from lifting
+  a pond's mean. The wind's crests take k = 10.1 / c (2-8 per m) so they stay resonant at every depth. Dry cells hold
+  z = FINE_DRY (4096), y = 0; a wet cell mirrors a dry neighbour (Neumann): a bank is a wall. Laplacian form: speed
+  right, no Green's-law shoaling (matters under ~0.3 m only).
+- **Prints**: Fi.x is the print's depth in m: snow min(0.6 snow, 0.35) on top of the ground's own (sand min(sand,
+  3 cm; damp 1 cm), soil 5 mm dry to 2 cm wet; ice none), never deeper than what lies there now (a trench in melting
+  snow becomes an earth print). The boot (28 x 10 cm) is turned to the heading (`footDir`, SIM_FOOT). Filled by drift
+  (wind over 5 m/s, loose ground), rain (as before), snowfall as wall slough (water x 1000/350 at S.y <= 0.5, times
+  2 x depth / 0.3 m: laid evenly, snow leaves a hollow's depth as it was), slump in saturated sand (F4); an earth print
+  softens over ~40 min. One print is 1-2 cells: its heading shows along a trail.
+- **Foam** (Fi.w = -foam on wet cells; +trail on dry: no reader takes one for the other): made where the flow breaks
+  (Froude 1.7 to 3), by splashes and wading; carried with the ripples, 8 s fade. Drawn only as an excess over
+  painted's own froth, at its strength (0.40 + 0.34 wpFade).
+- **Drawing** (`painted.js`, `terrain.js`): printDrawn(d) = 0.0733 (d / 5 mm)^0.368: monotonic, 5 mm of earth at
+  a150854's slope (0.29 a cell), 35 cm of snow at its depth; the look `tread` = printDrawn / 0.125 (earth 0.59, as
+  a150854's 0.586). A deep print's floor darkens up to 30%.
+- **Rig** (`tools/tests/fine-waves.js`, lab; a150854 -> round 1 b43037f -> after the review): ring speed in 0.55 m /
+  1.56 m of water 1.76 / 1.76 -> 2.09 / 3.61 -> 1.54 / 1.60 m/s (water's own for 2 m waves 1.71 / 1.77; the long-wave
+  speed was the error). Pond level after 30 s of wading: round 1 +102 mm -> +0.6 mm. Prints earth / sand / lab snow
+  0.586 (a share) -> 4.8 mm / 2.7 cm / 35.1 cm; ?place=snow deep 35.0 cm, 6.5 cm on ice 3.65 cm. A six-step trail's
+  axis 0.6 deg from the heading. No GPU errors. The bank probe and the wash's foamed share are reported only (the
+  pond's margin shoals over 3-6 m; the gentle wash comes off a real chute). Node twin `fine-waves.test.mjs`: the cap,
+  dispersion against omega^2 = g k tanh(k h) for 1-4 m waves at 5 cm-10 m (within 28%; the long-wave form was 3.3x),
+  a 2D test with the current's carry (axis and diagonal, 0.2-3 m/s, 5 cm-10 m, 600 steps: never grows; the old speed
+  blows up in it), the Neumann return, the print depths.
 - **Switch**: `?fine=0` restores a150854's fine window and its drawing (rig: 1.76 m/s at both depths, prints 0.586).
 - **Cost** (FINE: 512^2 texels, every frame): wet texels about 35 ALU more (c^2, four mirror selects, foam), no new
   loads; dry texels a little less; two filtered reads only on print cells. Ground pixels near the player: 3 x printDrawn
   and the foam mix, no new reads. Not timed on the phone.
 
-## Wakes and splashes (physics round F2, branch claude/phys-fine)
-- **The wake** (`game/wake.js`: WGSL `KELVIN_WGSL` drawn in `painted.js` and, for the plain test grounds, `terrain.js`;
-  JS twin `kelvinAt`): Kelvin's pattern by stationary phase behind the player moving through water. A point x behind,
-  y beside: p = tan psi from 2 (y/x) p^2 - p + y/x = 0 (none outside y/x = 1/sqrt 8, 19.47 deg); phase
-  k0 (x - y p) sqrt(1 + p^2), k0 = g / U^2; slope from the wavenumber (the phase's gradient). Transverse wavelength
-  2 pi U^2 / g. Height 0.3 U^2 / 2g x smoothstep(0.1, 0.5, U / sqrt(g 0.5 m)) / sqrt(1 + r / 0.5 m), cusp held to 2.5x,
-  drawn to 14 m. Depth Froude number U / sqrt(g h) opens the wedge (Havelock) to a Mach cone asin(sqrt(g h) / U) past 1
-  (the deep crests stretched onto it: an approximation). Divergent waves under some 25 cm are not drawn. Speed through
-  the water in F.grass[0].w (u[259], read by nothing before; main.js `world.wakeSpeed`). Bodies other than the player
-  leave none yet (no lane for them in the frame).
-- **Splashes** (`splashOf`): Fr = V^2 / (g D), D = 0.45 m x size. Crown height H = 0.25 D Fr = 0.25 V^2 / g; rim
-  R = 0.75 D Fr^(1/4); no crown under We = rho V^2 D / sigma of 30, always over 300. The spray's z is 2 g H / 7^2 (its
-  fastest drop leaves at sqrt(2 g H)), capped at 1.2 (3 m); drops born as z x min(1, R^2 / 0.45) (`PARTICLES`).
-- **Rig** (`tools/tests/wake-splash.js`, lab, 640 x 360): villager at 8 m/s, crown top 1.34 m (?wake=0) -> 1.45 m
-  (0.25 V^2 / g = 1.63), drops at most 184 -> 211; wake-on against wake-off 446 -> 2875 pixels over 3/255.
-  Node twin `tools/tests/wake.test.mjs`: half-angle 19.47 deg at 0.8, 1.5, 2.5 m/s; transverse wavelength within 2%;
-  tallest on the cusp line; slope = gradient of height; Havelock cone; Froude growth; splash numbers.
-  `splash.test.mjs` updated to the new sizes.
-- **Switch**: `?wake=0` (old splash sizes, no wake).
-- **Cost**: the wake only while the player moves through water (a uniform branch, the same for every pixel): per water
-  pixel within 14 m some 60 ALU (2 sqrt, 4 sin/cos, a pow), no texture reads; nothing otherwise. Splashes: one multiply
-  per spray birth test. Not timed on the phone.
-
-## Things that float (physics round F3, branch claude/phys-fine)
-- **Bodies** (`game/float.js` floatStep, used by `game/folk.js` for villagers and animals in deep water): a column of
-  extent E (upright: its height; knocked down, lying: its chest, 0.16 of it), density 985 kg/m3. Per unit volume:
-  a = [g (rho/rhoB)(d/E) - g + kick - (rho/rhoB)(Cd'/2E)|v|v - 2 zeta omega v] / (1 + Ca d/E), d = clamp(dRest - y, 0, E).
-  Cd' = 3 (Cd 1 of a tumbling body on three times its mean section: a feet-first jump at 8 m/s goes ~2-3 m down);
-  Ca = 0.5; zeta = 0.15 (radiated waves, strokes); a swimmer kicks to rest at 0.55 E under (chin up), one knocked down
-  rests as its density says (98.5% under). Substeps of 1/120 s, drag implicit: the same at 15 to 144 fps. The bed
-  stops it. A plunge keeps its entry speed (it was set at its waterline with no speed); walking into deep water it rises.
-- **What lies on the water** (`PARTICLES`; twin `driftStep`): leaves, petals and blades take on the current plus a
-  leeway of the wind (leaf 3%, twig 2%) over the water's drag time (0.3 s, 1 s), from their speed at the start of the
-  step, and move at that speed; held on the surface until 12 m/s of wind. Until now a leaf took the current's speed,
-  moved at the air-pushed one, and a gust lifted it off.
-- **Rig** (`tools/tests/float-drift.js`, lab pond, 5 m/s wind, 0.02 m/s current; ?float=0 -> new): leaves 1.007 ->
-  0.163 m/s (0.17 expected), twigs 0.085 -> 0.105 (0.12). Node twin `tools/tests/float.test.mjs`: rest, bob periods
-  (2.93 s upright, within 3%), plunge 1.5-3.5 m and settling, frame-rate independence, the bed, drift, the shader's
-  numbers, and a villager thrown into a 3 m pond through folk.js (_fly, then the float).
-- **Not done**: logs and debris (none exist as objects yet; clods sink), bobbing on the ripples (the particles do not
-  read the fine window), bodies' sideways drag (folk.js's current pull kept).
-- **Switch**: `?float=0`. **Cost**: CPU, a few dozen flops per body in deep water per frame (up to 8 substeps);
-  GPU particles: ~12 ALU per leaf on water, no reads. Not timed on the phone.
-
-## Wet sand and mud (physics round F4, branch claude/phys-fine)
-- **The grip's curve** (`game/wetsand.js` capillary): water holds sand by the bridges between its grains: none dry,
-  full from 20% to 70% wet, none again by 97%. The ground round's slide law takes the curve (as cohesion over a
-  face's height, ~1 kPa: a 0.4 m face); GROUND itself is not changed here.
-- **Prints in saturated sand** (FINE): slump and fill from below at 0.5 of their depth a second (wet sand 70-97%).
-- **Mud** (`game/player.js`, `mudKeep`): wet bare soil (wetness 55-95%, less than 2-10 cm of sand or snow depth over
-  it) keeps 65% of the player's speed. The probe's wetness (pr[7]) is passed in `around.wet`.
-- Node twin `tools/tests/wetsand.test.mjs`. **Switch** `?wetsand=0`. **Cost**: one multiply-add on print cells in FINE.
-
-## Ice under load (physics round F5, branch claude/phys-fine)
-- **Thin ice gives way** (`game/iceload.js`, WATER_DEPTH): Gold's rule P < A h^2 (P kg, h cm; A 17.5 kg/cm2 where
-  sheets failed, 3.5 for safe going): 80 kg goes through under 2.1 cm, is safe on 4.8 cm. The plate's characteristic
-  length (E h^3 / (12 (1 - nu^2) rho_w g))^(1/4) is some 0.8 m at 2 cm, so it breaks over a couple of metres: the water's
-  3 m cell under the foot, where water lies under the ice; its ice becomes water (mass kept) and refreezes as open
-  water does.
-- **Rig** (`tools/tests/ice-load.js`, lab pond, ice written in, the foot on it 10 steps; ?iceload=0 -> new): 1.5 cm
-  sheet 0.010 (melting) -> 0 (gone through); 5 cm sheet 0.0444 -> 0.0444 (holds; the lab's air melts some). Node twin
-  `tools/tests/iceload.test.mjs`.
-- **Not done**: the snow path (trodden snow packed, so walking along a trail is easier): the player does not read the
-  fine window back; that needs a lane in the probe. Cracks drawn on ice between 2.1 and 4.8 cm.
-- **Switch** `?iceload=0`. **Cost**: one compare and a box test per iced cell in the water stage; nothing else.

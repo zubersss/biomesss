@@ -52,11 +52,11 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   return o;
 }
 
-// How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
-// earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
-// fades in with its first 5 mm
+// How deep a print is drawn (m), from how deep it is (m): a fresh print in earth (5 mm) as the earth's print was drawn
+// before physics round "fine" (a slope of 0.29 over a cell), a trench in snow (35 cm) at its true depth, and between
+// them by a power of the depth (d^0.3680): deeper is always drawn deeper. (?fine=0: d is a share 0..1)
 ${KELVIN_WGSL}
-fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0))' : '0.125 * d'}; }   // (?fine=0: d is a share 0..1)
+fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d / 0.005, 0.3680), d > 1e-5)' : '0.125 * d'}; }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   if (n.y < 0.0) { n = -n; }
@@ -70,7 +70,7 @@ fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
     let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
-    tread = ${FINE_PHYS ? 'clamp(f0.x / 0.005, 0.0, 1.0)' : 'f0.x'} * near;     // (the print's depth is in metres: shown in full from 5 mm)
+    tread = ${FINE_PHYS ? 'clamp(printDrawn(f0.x) / 0.125, 0.0, 1.0)' : 'f0.x'} * near;     // (the print's depth is in metres: printDrawn)
     let d = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }

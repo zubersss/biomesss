@@ -1,7 +1,9 @@
 // Footprints and the trail through grass fade as designed (ground-grass port 2): in calm, dry weather one foot comes
 // down for one step, then the fine window's trodden (x) and brushed (w) values at that texel are read after 300 steps
 // (and 900 with &long=1). Every stage but the wind and the fine detail is switched off (they hand their fields on).
-// Expect after 300: tread 0.961 +- 0.01, brushed 0.895 +- 0.015; after 900: 0.887 +- 0.03, 0.717 +- 0.03.
+// Expect after 300: brushed 0.895 +- 0.015; after 900: 0.717 +- 0.03. The print is its depth in metres since physics
+// round "fine" (5 mm in dry earth), softening at 0.001 a second where nothing fills it: of what it was, 0.990 +- 0.01
+// after 300 steps, 0.970 +- 0.02 after 900 (until then a share 0..1 fading at 0.004 a second: 0.961, 0.887).
 // node tools/phys.cjs tools/tests/fine-fade.js --url "?place=prairie&nogov&nofolk"
 const sim = g.engine.sim, P = new URLSearchParams(location.search), out = {};
 const FC = 0.25, FN = 512;
@@ -23,9 +25,11 @@ out.s0 = await readAt();
 await h.run(300); out.s300 = await readAt();
 if (P.get('long') === '1') { await h.run(600); out.s900 = await readAt(); }
 const fails = [];
-if (Math.abs(out.s300.tread - 0.961) > 0.01) fails.push('tread@300');
+out.kept300 = +(out.s300.tread / Math.max(out.s0.tread, 1e-9)).toFixed(4);
+if (!(out.s0.tread > 0.003 && out.s0.tread < 0.03)) fails.push('tread@0 (a print in earth, mm)');
+if (Math.abs(out.kept300 - 0.990) > 0.01) fails.push('tread@300');
 if (Math.abs(out.s300.brushed - 0.895) > 0.015) fails.push('brushed@300');
-if (out.s900) { if (Math.abs(out.s900.tread - 0.887) > 0.03) fails.push('tread@900'); if (Math.abs(out.s900.brushed - 0.717) > 0.03) fails.push('brushed@900'); }
+if (out.s900) { out.kept900 = +(out.s900.tread / Math.max(out.s0.tread, 1e-9)).toFixed(4); if (Math.abs(out.kept900 - 0.970) > 0.02) fails.push('tread@900'); if (Math.abs(out.s900.brushed - 0.717) > 0.03) fails.push('brushed@900'); }
 sim.off.clear();
 out.result = fails.length ? 'FAIL ' + fails.join(' ') : 'PASS';
 return out;

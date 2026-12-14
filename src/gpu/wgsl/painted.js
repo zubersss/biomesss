@@ -292,11 +292,11 @@ ${DITHER}
 // The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
 // valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
 // land's own shapes carry this and it fades out, so the near light stays as it was.
-// How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
-// earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
-// fades in with its first 5 mm
+// How deep a print is drawn (m), from how deep it is (m): a fresh print in earth (5 mm) as the earth's print was drawn
+// before physics round "fine" (a slope of 0.29 over a cell), a trench in snow (35 cm) at its true depth, and between
+// them by a power of the depth (d^0.3680): deeper is always drawn deeper. (?fine=0: d is a share 0..1)
 ${KELVIN_WGSL}
-fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0))' : '0.125 * d'}; }   // (?fine=0: d is a share 0..1)
+fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'select(0.0, 0.0733 * pow(d / 0.005, 0.3680), d > 1e-5)' : '0.125 * d'}; }
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
   let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
@@ -866,9 +866,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
     // (the print's depth is in metres now: 'tread' stays how plainly a print shows 0..1, full from earth's 5 mm, and
     // the slope is drawn from printDrawn, so a print in earth looks as it always has and a trench in snow as deep as it is)
-    tread = ${FINE_PHYS ? 'clamp(f0.x / 0.005, 0.0, 1.0)' : 'f0.x'} * nearWin; treadM = ${FINE_PHYS ? 'f0.x' : '0.0'} * nearWin;
+    tread = ${FINE_PHYS ? 'clamp(printDrawn(f0.x) / 0.125, 0.0, 1.0)' : 'f0.x'} * nearWin; treadM = ${FINE_PHYS ? 'f0.x' : '0.0'} * nearWin;
     fineTilt = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 * nearWin;   // (rise over a 0.25 m cell)
-    fineFoam = ${FINE_PHYS ? 'f0.w' : '0.0'} * nearWin;      // (?fine=0: w is the grass trail everywhere)
+    fineFoam = ${FINE_PHYS ? 'max(-f0.w, 0.0)' : '0.0'} * nearWin;      // (foam is -w, the grass trail +w; ?fine=0: w is the trail everywhere)
     waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
     // (and how the ripples curve, for the light they gather on the bed under them: two more reads, over water only)
     if (depth > 0.002) {
@@ -1930,7 +1930,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     // (and the foam the fine window carries near the player: left by a fast flow, a splash, wading; it rides the
     // current and bursts over some 8 s. Broken into flecks by the same moving noise)
-    let carried = fineFoam * smoothstep(0.004, 0.034, depth) * smoothstep(0.3, 0.7, foamN + 0.35 * fineFoam);
+    // (drawn only where it is more than the froth above, at that froth's strength: the window's foam is the same flow's,
+    // carried and lasting, not a second coat; so near the player the water looks as it does beyond the window)
+    let carried = max(fineFoam * smoothstep(0.004, 0.034, depth) * smoothstep(0.3, 0.7, foamN) * (0.40 + 0.34 * wpFade) - foam, 0.0);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + carried + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
   }

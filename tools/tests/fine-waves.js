@@ -3,6 +3,8 @@
 //            time its ring's leading trough takes from 1 m out to 3 m: long waves run at sqrt(g h), 2.3 and 3.9 m/s
 //            (until this round every depth ran at one speed: 1.76 m/s measured here)
 //   bank     a splash 2 m from the bank: the height half-way to it over 80 steps (reported only: see below)
+//   level    30 s of wading in the pond: its ripples' mean height after (round 1: +102 mm; now 0.6)
+//   wash     the share of a gentle wash foamed (reported only: see below)
 //   prints   a foot put down on earth, sand and deep snow (the lab's dunes and its snowy hill): the print's depth in m
 //            (until this round 0.59 everywhere: a share, not a depth); and a trail of six steps: its long axis
 //            against the heading
@@ -62,12 +64,24 @@ if (map.meta.id === 'lab') {
   if (sh) out.speed.shallow = await ring(sh, 1.0, 3.0, 70); else want('a spot of even water', false, {});
   if (dp) out.speed.deep = await ring(dp, 1.0, 3.0, 70);
   if (sh && dp) {
-    const a = out.speed.shallow.speed, b = out.speed.deep.speed, ga = Math.sqrt(9.81 * out.speed.shallow.depth), gb = Math.sqrt(9.81 * Math.min(out.speed.deep.depth, 2));
+    // (water's own speed for the 2 m waves the rings are mostly made of: sqrt(g tanh(k h) / k), k = pi)
+    const cw = d => Math.sqrt(9.81 * Math.tanh(Math.PI * d) / Math.PI);
+    const a = out.speed.shallow.speed, b = out.speed.deep.speed, ga = cw(out.speed.shallow.depth), gb = cw(out.speed.deep.depth);
     out.speed.expected = [+ga.toFixed(2), +gb.toFixed(2)];
-    want('speed: the shallow ring runs at sqrt(g h) within 25%', Math.abs(a / ga - 1) < 0.25, out.speed);
-    want('speed: the deep ring runs at sqrt(g h) within 25%', Math.abs(b / gb - 1) < 0.25, out.speed);
+    want('speed: the shallow ring runs at water\'s own speed within 25%', Math.abs(a / ga - 1) < 0.25, out.speed);
+    want('speed: the deep ring runs at water\'s own speed within 25%', Math.abs(b / gb - 1) < 0.25, out.speed);
   }
 
+  // level: wading for 30 s in the middle of the pond (the stir pushes one way); the ripples' mean height over the wet
+  // cells within 6 m after it (round 1 lifted a 1 m pond some 25 cm a minute)
+  {
+    g.world.footX = 420; g.world.footZ = 640; g.world.footDown = 0; g.world.wade = 1;
+    await h.run(900); noFeet();
+    const Fi = await h.read('Fi'); let s = 0, c = 0;
+    for (let dz = -6; dz <= 6; dz += FC) for (let dx = -6; dx <= 6; dx += FC) { const k = fineAt(Fi, 420 + dx, 640 + dz); if (Fi[k + 2] > 2048) continue; s += Fi[k + 1]; c++; }
+    out.level = { meanMm: +(1000 * s / Math.max(c, 1)).toFixed(1), cells: c };
+    want('level: 30 s of wading moves the pond\'s mean under 2 cm', Math.abs(out.level.meanMm) < 20, out.level);
+  }
   // bank: a wet cell 2 m from the nearest dry one, on the bearing toward it; the height half-way (1 m out, a patch
   // of 3 x 3 cells) over 80 steps
   let bank = null;
@@ -93,6 +107,20 @@ if (map.meta.id === 'lab') {
     let k1 = 0; for (let k = 0; k < rec.length; k++) if (rec[k] < rec[k1]) k1 = k;
     out.bank = { at: [bank.x, bank.z], outMm: +(rec[k1] * 1000).toFixed(3), step: k1, series: rec.map(v => +(v * 1000).toFixed(2)).join(' ') };
   } else want('a spot by the bank', false, {});
+}
+
+// wash (reported, not judged): water poured gently (0.3) high on the hill's south flank runs down it for 15 s; within
+// 20 m of the player at its foot, the share of wet cells holding foam over 0.3. The flank is a chute (3 m/s at 16 cm,
+// Froude 2.6) that breaks white, and its foam rides some 8 s down the wash: most of the wet cells hold some. Round 1
+// foamed every cell of the same wash at once, chute or not; the white disc the review saw near the player was the
+// drawing's (painted.js now draws the window's foam only beyond its own froth).
+if (map.meta.id === 'lab') {
+  await h.stand(384, 262, 0, 0.6, 20); noFeet();
+  h.brush(0, { kind: 3, x: 384, z: 222, r: 5, s: 0.3 });
+  await h.run(450); h.clearBrushes();
+  const Fi = await h.read('Fi'); let wet = 0, white = 0;
+  for (let dz = -20; dz <= 20; dz += FC) for (let dx = -20; dx <= 20; dx += FC) { const k = fineAt(Fi, 384 + dx, 262 + dz); if (Fi[k + 2] > 2048) continue; wet++; if (Math.abs(Fi[k + 3]) > 0.3) white++; }
+  out.wash = { wetCells: wet, foamedShare: +(white / Math.max(wet, 1)).toFixed(3) };
 }
 
 // prints: put a foot down on what lies at (x, z), heading yaw; the print's deepest cell and its long axis
