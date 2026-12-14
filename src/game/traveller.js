@@ -123,6 +123,8 @@ function rotate(q,v,o) {
   o[0]=x+q[3]*tx+q[1]*tz-q[2]*ty; o[1]=y+q[3]*ty+q[2]*tx-q[0]*tz; o[2]=z+q[3]*tz+q[0]*ty-q[1]*tx; return o;
 }
 const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+// (review 6: at module level, not a closure made in each solve)
+function copy3(a,o){o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;}
 function cross3(a,b,o) { const x=a[1]*b[2]-a[2]*b[1], y=a[2]*b[0]-a[0]*b[2], z=a[0]*b[1]-a[1]*b[0]; o[0]=x;o[1]=y;o[2]=z; return o; }
 function unit3(a) { const n=sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]), l=n>1e-12?n:1; a[0]/=l;a[1]/=l;a[2]/=l; return a; }
 // The rotation that takes the orthonormal frame (a, b, a x b) onto (c, d, c x d), as a quaternion.
@@ -736,7 +738,7 @@ export class TravellerMotion {
     for(let l=0;l<3;l++)ft[l]=dT[l]*d-e[l];
     unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
     const rest=cross3(ua,FORWARD,this.v8[0]);unit3(rest);
-    const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
+    const w1=this.v8[1], w2=this.v8[2], copy=copy3;
     const Garm=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
     const Gfore=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
     const R=this.rest[side], palmT=ortho(A.along,copy(A.palm,this.v8[3]));
@@ -870,7 +872,7 @@ export class TravellerMotion {
     for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}
     unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
     const rest=cross3(ua,BACKWARD,this.v8[0]);unit3(rest);
-    const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
+    const w1=this.v8[1], w2=this.v8[2], copy=copy3;
     const Gthigh=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
     const Gshin=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
     const Gfoot=q[2]; for(let l=0;l<4;l++)Gfoot[l]=F.rot[4*side+l];
@@ -949,4 +951,36 @@ export class TravellerMotion {
     t.set(q[4],93);
     overlay(p,t,23,amount);
   }
+}
+
+// (review 6) Every cast path run once at load, on the hero's own motion before it is shown (on a motion of its own,
+// then dropped, the hero's own made 4 kB a frame after: the code had settled on the other's objects), `each` hidden frames a
+// path (a power's ability: held, sent and slid, let go, tapped, walked with, with its forms, a ball, strikes): what
+// the JIT has not seen yet it runs unoptimized the first time, and that made garbage one run in five. `abilities` is
+// powers.js's ABILITIES (passed in: this file does not import the game).
+const WARM_FORMS = ['', 'Surge', 'Chain', 'Field: heavy', 'Field: weightless', 'Rewind', 'Slow', 'Fast'];
+export function warmCasts(m, abilities, each = 250) {
+  const pl = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0 };
+  const u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24), cam = { yaw: 0, pitch: 0 };
+  const w = { castKind: -1, castTap: -1, castCharge: 0, castLetGo: -1, castLetGoAbility: '', castLetGoTap: false, castAbility: '', castForm: '', castSent: false, castBall: false, castStrike: false,
+    castStrikeAt: new Float64Array([4, 0, -10]), castThrown: 0, castAim: new Float64Array([3, 0, -12]), castDir: new Float64Array(3),
+    heroAir: { wx: 4, wz: -2, w: .5, pullX: 0, pullY: 0, pullZ: 0, gravity: 1 }, heroFire: null };
+  let n = 0;
+  for (let k = 0; k < 10 && k < abilities.length; k++) for (const a of abilities[k]) {
+    const ab = a.key || '', send = a.on === 'send';
+    for (let i = 0; i < each; i++, n++) {
+      const h = i % 125, second = i >= 125, tap = second && h === 0, held = second ? (h >= 60 && h < 95) : h < 60;
+      w.castKind = held ? k : -1; w.castAbility = ab; w.castForm = WARM_FORMS[((n / each) | 0) % WARM_FORMS.length]; w.castCharge = held ? (h % 60) / 60 : 0;
+      w.castSent = send && !second && h >= 30 && h < 60; w.castBall = k === 2 && second && held; w.castStrike = k === 5 && held && h % 20 === 10;
+      w.castDir[0] = .6; w.castDir[1] = -.8; w.castDir[2] = second ? .7 : 0;
+      w.castTap = tap ? k : -1; w.castLetGo = tap || h === (second ? 95 : 60) ? k : -1; w.castLetGoTap = tap; w.castLetGoAbility = ab; w.castThrown = w.castLetGo >= 0 ? 3000 : 0;
+      pl.speed = second ? 2.5 : 0; pl.x += pl.speed / 30; w.castAim[0] = 3 + (i % 7); pl.yaw = (i % 360) * .01;
+      m.step(1 / 30, pl, fu, w, cam, u);
+    }
+  }
+  // (then stood still till every cast has faded, and the motion reset: the hero starts as if none of it had happened)
+  w.castKind = w.castTap = w.castLetGo = -1; w.castSent = w.castBall = w.castStrike = false; w.castThrown = 0; pl.speed = 0;
+  for (let i = 0; i < 90; i++, n++) m.step(1 / 30, pl, fu, w, cam, u);
+  m.reset();
+  return n;
 }

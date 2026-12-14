@@ -1,7 +1,8 @@
 import { L, layout, bindGroup, uniformBuffer, renderPipeline, USE } from './util.js';
 import { Sim } from './sim.js';
 import { figTip } from './figure.js';
-import { TravellerMotion, TRAVELLER_FLOATS } from '../game/traveller.js';
+import { TravellerMotion, TRAVELLER_FLOATS, warmCasts } from '../game/traveller.js';
+import { ABILITIES } from '../game/powers.js';
 import { TRAVELLER, HAND_LIGHT } from './wgsl/traveller.js';
 
 // The hands pack (format 2: v1 with two joints on every digit, tools/pack-hands.mjs; each bake a new name), or v1
@@ -54,6 +55,8 @@ export class Traveller {
   async load(e, asset, depth) {
     const {device,sim}=e, {bytes,meta}=asset;
     this.motion=new TravellerMotion(meta,bytes,4096);
+    // (review 6: every cast path run once, hidden, before play: 5000 steps, about 0.35 s on a desktop)
+    warmCasts(this.motion,ABILITIES);
     this.clock=new Float32Array(1);
     this.hands=new Float32Array(6); this.rel=new Float32Array(3); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.palm=new Float32Array(11);
