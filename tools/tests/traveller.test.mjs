@@ -206,7 +206,7 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
   const lead = motion.cast.lead, base = lead ? 34 : 24;
   const straight = (a, b, c) => { const u = [0,1,2].map(l=>j[3*b+l]-j[3*a+l]), v = [0,1,2].map(l=>j[3*c+l]-j[3*b+l]); return (u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/Math.hypot(...u)/Math.hypot(...v); };
   const hj = lead ? 23 : 15;
-  assert.ok(motion.hands.now[lead][4] < .2 && motion.hands.now[lead][7] > 1);
+  assert.ok(motion.hands.now[lead][4] < .2 && motion.hands.now[lead][7] > .3 && motion.hands.now[lead][13] + motion.hands.now[lead][14] > 1.5);   // (the rest curled in a fan: review 13)
   world.castKind = -1; world.castLetGo = 5; frames(1); world.castLetGo = -1; frames(80);
   // frame-rate independence: the same cast at 30 and at 60 frames a second ends in nearly the same place
   const run = (dt) => {

@@ -69,6 +69,11 @@ for (const [name, kind, stance, T, from, band] of CUTS) {
     assert.ok(off <= 20, name + ': the tip drives ' + off.toFixed(0) + ' degrees off the blade');
   }
 }
+// (review 14) no blade's tip goes into the ground while it is in the hand: every swing, both realms, phase by phase
+{ let low = 9, where = '';
+  for (const [name, kind, stance] of CUTS) for (let q = 0; q <= 1; q += .005) { if (stance === 2 && (q < .2 || q > .75)) continue; const y = at(kind, stance, q)[1]; if (y < low) { low = y; where = name + ' at ' + q.toFixed(3); } }
+  rows.push('the tip at its lowest ' + low.toFixed(3) + ' m (' + where + ')');
+  if (!process.argv.includes('--table')) assert.ok(low >= 0, 'a tip goes ' + (-low * 100).toFixed(1) + ' cm into the ground (' + where + ')'); }
 if (process.argv.includes('--table')) { console.log(rows.join('\n')); process.exit(0); }
 // the wrist leads: through the blow the wrist's keys are read a little behind the arm's
 assert.ok(WRIST_LAG > 0 && WRIST_LAG < .1);

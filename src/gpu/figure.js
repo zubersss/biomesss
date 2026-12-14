@@ -170,7 +170,7 @@ const ROWS = [
                      { a: 90, b: 35, c: -70, la: 90, lb: -35, lc: 70, ln: -0.1 }, { a: 80, b: 30, c: -80, la: 80, lb: -30, lc: 80, ln: -0.05 }],
   /* 10 still */    [{}, { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 110, c: 25, w: 70, la: 95, lc: -30 },
                      { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 90, c: -80, w: 0, r: 90, tw: -15, la: 10 }],
-  /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 180, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: 20, w: 0, ln: 0.25 }, REST],
+  /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 180, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: 28, w: 8, ln: 0.22 }, REST],   // (the follow-through's key raised: the tip went 12 cm into the ground, review 14)
   /* 12 sweep II */ [REST, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -48, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 40, r: 90, tw: 30 }, REST],
   /* 13 thrust II */[REST, { a: -30, w: 118, ln: 0.06 }, { a: 2, w: 86, ln: -0.04 }, { a: 50, w: 40, ln: -0.22 }, { a: 92, w: -2, ln: -0.42 }, REST],
   /* 14 guide II */ Array(6).fill({ a: 128, tw: -15, la: 40 }),
