@@ -5425,3 +5425,28 @@ wind.w (the heat rising, read by the clouds and the particles) was pulled to its
 - **Twin** (`wind-memory.test.mjs`, plume): a 24 m patch rising at 10 m/s in a 12 m/s wind stays over 3 m/s for
   0 -> 130 m past its edge.
 - **Cost**: about 15 ALU a cell. No loads (the four corners are now read as whole texels, which costs the same).
+
+## One wind for all (2026-12-14, physics round W6, claude/phys-wind)
+An audit of every consumer of wind (about 25 of them) found that most already read the wind grid. The stages per
+cell, the particles, the near flowers and grass, the probes (player, robe, cloth, sound, folk), sim.windAt (orb,
+mist, fireball) and the plants' base wind all get W3's Kaimal gusts from it at once. What broke "one piece" were
+overlays with their own gust patterns riding the grass waves' slower drift (drift.xy, 1.5 + 0.5 U).
+- **gusts** (`game/gusts.js`): the model in one module. GUST, the modes, gustAt(x, z, ...) (the shader's own sum
+  at a world position) and windAt(world, x, z) for the CPU, for the hero's springs among others. gustFewWGSL(n) is
+  the n strongest modes for a shader with no read of the grid.
+- **WIND**: the gust pattern is taken at the world position (q + U.world.xy), so a world's moving window does not
+  move it.
+- **plants** (`gpu/plants.js`: PLANTS, PLANTS_CUT, PLANT_FACTS, TREE_FAR alike, so every pass moves a plant the
+  same): the trees' own 38 m gust field scaled the grid's wind by 0.45 to 1.7, out of step with the grass. It now
+  adds only what the grid cannot hold: wavelengths under 24 m (8 % of the variance), sd 0.28 I, at 12 m, carried
+  with the air (drift.zw). Same ALU as before.
+- **painted ground**: the gust bands over the grass travel with the air (drift.zw) and show only where the grid's
+  air runs faster than the weather's mean (smoothstep(0.85, 1.15, local / mean)). One divide and one smoothstep a
+  pixel where bands are worked out.
+- **chimney smoke** (folk SMOKE, no grid binding): lean x gustFew, the 3 strongest modes (a quarter of the
+  variance, the 0.5 to 1.2 km gusts): 3 cosines a vertex, 48 vertices a plume, colour pass only.
+- **dust devils** (`main.js`): they wander with windAt's gusty wind.
+- Left on purpose: cloud drift and storm drift (kilometre scales below the spectrum's cut, carried by turnWeather),
+  the water's cat's paws (the fine helper's), floraLeanNear's 2 to 7 m grass waves (canopy waves travel slower
+  than the wind: drift.xy is right for them), the flowers' nod and the particles' rolls (flutter, not gusts).
+- `?gusts=0` restores all of it.

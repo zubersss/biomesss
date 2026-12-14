@@ -8,6 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
+import { GUSTS, GUST } from '../game/gusts.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -1500,10 +1501,18 @@ fn smallReachOf(part : i32) -> f32 {
   var limp = 0.5;
   if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (palmP && kind == 0) { limp = 1.1 * size; } else if (palmP && kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   var gust = 1.0;
+  // (round W6, one wind for all: the gusts a plant feels come from the wind grid, which now carries the Kaimal gusts
+  // (game/gusts.js) at every scale it can hold, travelling with the air (drift.zw). This adds only the part it cannot
+  // hold, under two of its 12 m cells: 8 % of the variance, a standard deviation of 0.28 I, carried with the same air.
+  // Until W6 a second gust field of its own, 38 m across and riding the grass waves' slower drift, scaled the grid's
+  // wind by 0.45 to 1.7, so trees gusted out of step with the grass beside them. The same in the facts, the cut and
+  // the far trees, so every pass moves a plant alike; ?gusts=0 for the old)
   if (kind <= 1 || straight) {
-    let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
+    ${GUSTS ? `let gq = (base + F.world.xy - F.drift.zw - wnd / max(sp, 0.01) * a.x * 6.0) / 12.0;
     let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
-    gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));
+    gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, 0.35) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
+    let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
+    gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   }
   let wf = (1.0 - exp(-sp * gust * select(0.05, 0.10, kind >= 2))) * (1.0 + 0.30 * flutter * gust);
   var bend = limp * a.x * a.x;
@@ -2235,9 +2244,11 @@ ${FIELD_READ}
   // (the gust there as the corners see it three quarters of the way up)
   var gust = 1.0;
   if (tree) {
-    let gq = (base + F.world.xy - F.drift.xy - dirW * 4.5) / 38.0;
+    ${GUSTS ? `let gq = (base + F.world.xy - F.drift.zw - dirW * 4.5) / 12.0;
     let gn = gustNoiseF(gq) * 0.7 + gustNoiseF(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
-    gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));
+    gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, 0.35) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - dirW * 4.5) / 38.0;
+    let gn = gustNoiseF(gq) * 0.7 + gustNoiseF(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
+    gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   }
   var want = (1.0 - exp(-sp * gust * select(0.10, 0.05, tree))) * dirW;
   // a ring of force (a thunderclap, a slam) leans it hard over as the front runs through it, and a bolt nearby as it
@@ -2602,9 +2613,12 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let ang = own * 6.2832; let ax = vec2f(cos(ang), sin(ang));
   let foot = vec3f(base.x, h, base.y);
   let wnd = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wsp = length(wnd); let wdir = wnd / max(wsp, 0.01);
-  let gq = (base + F.world.xy - F.drift.xy - wdir * 4.8) / 38.0;
+  var gust = 1.0;
+  ${GUSTS ? `let gq = (base + F.world.xy - F.drift.zw - wdir * 4.8) / 12.0;
   let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
-  let gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));
+  gust = 1.0 + 1.9 * min(${GUST.iPerGust} * F.wind.w, 0.35) * (gn - 0.5);` : `let gq = (base + F.world.xy - F.drift.xy - wdir * 4.8) / 38.0;
+  let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
+  gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));`}
   let tm = F.cam.w;
   let flutter = sin(tm * (1.3 + own * 1.1) + own * 50.0 + dot(base, vec2f(0.031, 0.047))) * 0.6 + sin(tm * 3.6 + own * 81.0) * 0.4 * (0.5 + 0.5 * smoothstep(2.0, 12.0, wsp));
   let wl = size * fade * (1.0 - exp(-wsp * gust * 0.05)) * (1.0 + 0.30 * flutter * gust);

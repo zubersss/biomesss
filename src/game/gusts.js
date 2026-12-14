@@ -32,7 +32,8 @@ export function gustModes(G = GUST) {
 }
 export const GUST_MODES = gustModes();
 
-// The gust at a spot (x, z, m), as the wind stage works it out: the factor (at least 0.2) by which the weather's wind
+// The gust at a spot (x, z: its place in the world, m; in a world, the window's corner map.world.x0, z0 added to a
+// place in the window), as the wind stage works it out: the factor (at least 0.2) by which the weather's wind
 // (wx, wz, m/s) is scaled there, gustiness the weather's (world.gust), (dx, dz) how far the air has drifted
 // (world.drift[2], [3]). With ?gusts=0, 1.
 export function gustAt(x, z, wx, wz, gustiness, dx, dz) {
@@ -44,9 +45,24 @@ export function gustAt(x, z, wx, wz, gustiness, dx, dz) {
   return Math.max(1 + Math.min(GUST.iPerGust * gustiness, 0.35) * gu, 0.2);
 }
 // The weather's wind with its gusts at a spot, m/s along x and z, from the game's world (world.wind, world.gust,
-// world.drift): for what feels the wind on the CPU and has no read of the wind grid (out: written into).
+// world.drift), x and z in the world as for gustAt: for what feels the wind on the CPU and has no read of the wind
+// grid (out: written into). The hero's cloth and hair springs can call it with the time's own drift.
 export function windAt(world, x, z, out = [0, 0]) {
   const w = world.wind || [0, 0], d = world.drift, f = gustAt(x, z, w[0], w[1], world.gust || 0, d ? d[2] : 0, d ? d[3] : 0);
   out[0] = w[0] * f; out[1] = w[1] * f;
   return out;
+}
+
+// A few of the modes, for a shader that has no read of the wind grid and draws many vertices (round W6): the `n`
+// with the most variance, as WGSL: fn gustFew(q : vec2f) -> f32, the factor at world position q (m), from the frame's
+// prevailing wind (F.wind: direction x, z, speed, gustiness) and its drift (F.drift.zw). The three strongest hold a
+// quarter of the variance (the gusts of some 0.5 to 1.2 km): the big gusts in step with the grid's, n cosines a call.
+export function gustFewWGSL(n = 3) {
+  const top = GUST_MODES.slice().sort((a, b) => b[2] - a[2]).slice(0, n);
+  const terms = top.map(m => `${m[2].toPrecision(6)} * cos(${m[0].toPrecision(7)} * al + ${m[1].toPrecision(7)} * cr + ${m[3].toPrecision(7)})`).join(' + ');
+  return GUSTS ? `fn gustFew(q : vec2f) -> f32 {
+  let d = normalize(F.wind.xy + vec2f(1e-4, 0.0)); let a = q - F.drift.zw;
+  let al = dot(a, d); let cr = dot(a, vec2f(-d.y, d.x));
+  return max(1.0 + min(${GUST.iPerGust} * F.wind.w, 0.35) * (${terms}), 0.2);
+}` : `fn gustFew(q : vec2f) -> f32 { return 1.0; }`;
 }

@@ -4,6 +4,7 @@
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
+import { gustFewWGSL } from '../../game/gusts.js';
 
 // Shared by every folk shader: the uniforms (the place, the clothes' colours, the animal table), turns, the light.
 const HEAD = /* wgsl */`
@@ -1955,6 +1956,7 @@ struct SOut {
   @location(2) world : vec3f,
 }
 const SEGS = 8u;
+${gustFewWGSL(3)}
 fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32) -> vec3f {
   // it rises straight from the chimney a little way, then bends down the wind; it sways as it goes
   let wob = vec2f(sin(time * 0.7 + seed * 40.0 + t * 5.0), cos(time * 0.53 + seed * 23.0 + t * 4.3)) * t * H * 0.07;
@@ -1974,7 +1976,8 @@ fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32)
   let Hn = mix(26.0, 42.0, smoothstep(150.0, 1000.0, distance(F.cam.xyz, foot))) * size;
   let H = Hn * (0.75 + 0.5 * fract(s1.x * 7.31));      // (no two the same height)
   // the wind lays it over: a breeze bends it, a strong wind lays it nearly flat
-  let ws = F.wind.z;
+  // (round W6: in the gusts too, the three strongest of the wind grid's, gustFew: this pass has no read of the grid)
+  let ws = F.wind.z * gustFew(foot.xz + F.world.xy);
   let lean = normalize(F.wind.xy + vec2f(1e-4, 0.0)) * clamp(ws / 6.0, 0.12, 2.5);
   let time = F.cam.w;
   let p = plumeAt(t, foot, lean, H, s1.x, time);

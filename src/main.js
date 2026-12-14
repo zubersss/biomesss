@@ -12,6 +12,8 @@ import { Player, BODY } from './game/player.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
+import { windAt as gustWindAt } from './game/gusts.js';
+const DEVIL_W = [0, 0];      // (a dust devil's wind, rewritten)
 import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
@@ -456,7 +458,9 @@ function updateWhirls(dt) {
       // (a dust devil lives and wanders at the pace time runs where it is)
       const vdt = dt * powers.timeAt(v.x, v.z).scale;
       v.life -= vdt;
-      v.x += (world.wind[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * vdt; v.z += (world.wind[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * vdt;
+      // (it wanders with the weather's wind as gusts carry it there, game/gusts.js: round W6)
+      const gw = gustWindAt(world, v.x + (map.world ? map.world.x0 : 0), v.z + (map.world ? map.world.z0 : 0), DEVIL_W);
+      v.x += (gw[0] * 0.5 + Math.sin(world.time * 0.4 + v.wob) * 1.7) * vdt; v.z += (gw[1] * 0.5 + Math.cos(world.time * 0.33 + v.wob) * 1.7) * vdt;
       v.s = Math.pow(Math.max(0, Math.sin(Math.PI * (1 - v.life / v.T))), 0.6);
       // (a Sword cut through its core ends it, as when it dies)
       if (v.life <= 0 || !map.inside(v.x, v.z, 120) || (sword.nEvents && sword.cuts(v.x, map.solidAt(v.x, v.z), map.solidAt(v.x, v.z) + 200, v.z, 4))) { v.life = 0; v.wait = 10 + Math.random() * 30; }

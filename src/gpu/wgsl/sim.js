@@ -1790,11 +1790,12 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   let base = U.wind.xy;
   let bl = max(length(base), 0.01); let bd = base / bl;
   let gq = (q - U.drift.zw * 0.8) / 170.0;
-  ${GUSTS ? `// (the Kaimal gusts, see GUST: along the wind a, across it c, in the air that has drifted; the speed is scaled by
-  // 1 + u' / U, never below a fifth of it)
+  ${GUSTS ? `// (the Kaimal gusts, game/gusts.js: along the wind a, across it c, in the air that has drifted; the speed is
+  // scaled by 1 + u' / U, never below a fifth of it. At the world position, so that a world's window moving does not
+  // move them, and the plants, the ground and the CPU (gustAt) see the same gust at the same spot)
   var gu = 0.0;
   {
-    let ga = q - U.drift.zw; let along = dot(ga, bd); let across = dot(ga, vec2f(-bd.y, bd.x));
+    let ga = q + U.world.xy - U.drift.zw; let along = dot(ga, bd); let across = dot(ga, vec2f(-bd.y, bd.x));
     for (var i = 0; i < ${GUST.n}; i++) { let m = GUSTK[i]; gu += m.z * cos(m.x * along + m.y * across + m.w); }
   }
   let gust = max(1.0 + min(${GUST.iPerGust} * U.wind.z, 0.35) * gu, 0.2);` : `let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);`}
