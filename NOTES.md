@@ -5501,8 +5501,13 @@ total energy, which the mean wind dominates.
   (the power's own), so it visibly shoves a pond. Until W8 the weather pressed about 130 times honest and a stream
   about 1500 times (6e-3 U2).
 - **Spray**: a stream's spray off the water comes as spindrift, from 13 to 17 m/s up as U^3.41 (Monahan's
-  whitecap cover), as much as before at 30 m/s. There is no new buffer. surfaceDrift (3 % of the wind) is there for
-  what floats. `?windwater=0` restores the old.
+  whitecap cover), as much as before at 30 m/s. There is no new buffer. `?windwater=0` restores the old.
+- **The stream's factor**: Kp = 40, against the honest 1. A 40 m/s stream presses tau / rho_w = 0.26 m2/s2,
+  where an honest 40 m/s wind presses 6.5e-3.
+- **surfaceDrift** (game/windwater.js): the water's own wind-driven surface current, c sqrt(tau / rho_w), 3 % of U
+  at 10 m/s (2.6 % at 5). Under a stream it is sqrt(Kp) times that, held to 1.5 m/s. A small floater with a 3 %
+  leeway on top gets 5.6 % of U at 5 m/s and 6.0 % at 10, against the 3 to 5 % observed: the leeway is to be
+  reconciled at the merge.
 - **Twin** (`windwater.test.mjs`, a 1-D closed pond with the stage's own flux form): the setup equals tau L /
   (rho g h) within 1 %; mass is kept to 1e-15. A 7 m/s breeze over 60 m gives 0.1 mm; a 20 m/s gale over a 500 m
   lake 3 m deep gives 1.7 cm; a 40 m/s stream over a 60 m pond 4 m deep gives 0.38 m.

@@ -7,7 +7,7 @@
 //   mass      the water is the same to round-off after a minute of it
 //   shader    the stage carries these coefficients
 // node tools/tests/windwater.test.mjs (exits 1 on a failure)
-import { stressOf, WW } from '../../src/game/windwater.js';
+import { stressOf, WW, surfaceDrift } from '../../src/game/windwater.js';
 import { WATER_FLUX } from '../../src/gpu/wgsl/sim.js';
 const fails = [], out = {};
 const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' ' + JSON.stringify(info))); if (!ok) fails.push(name); };
@@ -33,6 +33,11 @@ for (const [name, U, stream, L, h] of [['breeze 7 m/s, 60 m pond', 7, false, 60,
 check('gentle: the weather at 20 m/s over a 500 m lake sets up under 5 cm', out['gale 20 m/s, 500 m lake'].lean < 0.05, out);
 check('shove: a 40 m/s stream across a 60 m pond sets it up 0.3 to 0.6 m', out['stream 40 m/s, 60 m pond'].lean > 0.3 && out['stream 40 m/s, 60 m pond'].lean < 0.6, out);
 check('shader: the water stage carries the drag law and the stream\'s factor', WATER_FLUX.includes(WW.kStream.toFixed(1)) && WATER_FLUX.includes('0.065'), {});
+// a small floating thing: the water's current (nought at the middle of a closed pond), its surface drift, and a leeway
+// of 3 % of the wind (the fine stage's leaves), against the observed 3 to 5 % of the wind for small floaters
+out.leaf = [5, 10].map(U => { const d = surfaceDrift(U, 0)[0], lw = 0.03 * U; return { U, drift: +d.toFixed(3), leeway: +lw.toFixed(3), total: +(d + lw).toFixed(3), shareOfU: +((d + lw) / U).toFixed(3) }; });
+out.streamDrift = +surfaceDrift(40, 0, 1)[0].toFixed(2);
+check('drift: 3 % of the wind at 10 m/s', Math.abs(surfaceDrift(10, 0)[0] - 0.3) < 1e-9, out.leaf);
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
 console.log('windwater: all pass');
