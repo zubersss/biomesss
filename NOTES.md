@@ -5404,3 +5404,17 @@ the play distance). No GPU errors in any run.
   gains three vec4 (palette offset 28 -> 40); the vertex shader moves loose vertices (`n.w`) by their share of the
   arm or head joints. No new stage or draw.
 - Rig: `tools/tests/gestures.js ... &only=land&yaw=-2.3&dist=2.4&at=.95`.
+
+### H3: footwork and weight (same branch)
+- **Stance per power** (`Cast.pose` sets `hipF` forward/back along the aim, `hipS` toward the lead side, `wide`, and
+  `step` of the off-side foot along the aim): the second skeleton pass from H2 moves the hips (the root's x and z) over
+  feet held by the leg IK, sets the feet apart (hips dropping 0.35 x as much), and slides the stepping foot with a lift
+  while it moves. The knee's pole is the clip's own knee, so an unmoved leg is exactly the clip's (checked: 0.0000 m).
+  Wind and Space settle back then drive forward; Fire steps into the fireball throw with the other foot and shifts
+  over it; Gravity and Ice set wide, the throw steps; Mist sways side to side with its breath; Bloom sits back to
+  balance its lean; Time sways with the clock hand.
+- **Recoil**: a release kicks an underdamped spring (omega 9.5, zeta 0.47) back by RECOIL[power] x (0.4 + charge) m/s
+  (Wind, Gravity, Storm and Space most; a Storm bolt landing kicks it too); the hips ride it and the back leans with it.
+- **Transitions**: stance weight = cast weight x (1 - flight) x standing (fades out from 0.4 to 1.4 m/s) x on the
+  ground, so take-off, landing and walking off blend the clips' and flight's legs back in; the arms already ride
+  springs (H1). Tests: feet stay down within 2 cm, feet set apart, recoil kicks and settles.

@@ -181,7 +181,7 @@ export class TravellerMotion {
     this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
     this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
-    this.feet={at:new Float32Array(6),rot:new Float32Array(8)}; this.plant=0;
+    this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6)}; this.plant=0; this.root=new Float32Array(2);
     this.reset();
   }
   reset() {
@@ -268,16 +268,29 @@ export class TravellerMotion {
     this.skeleton(u,palm,fu);
     // A hard landing with a hand put down: the hips drop and the back bends over it, the feet kept where they were
     // (a second pass with the legs solved to the first pass's ankles).
-    const plant=this.gestures?this.cast.brace:0;
+    // A cast's stance works the same way: the hips shift over the feet, the feet set apart, a foot steps, a recoil
+    // rocks the hips back; only standing (walking and flying keep the clips' and flight's own legs).
+    const brace=this.gestures?this.cast.brace:0;
+    const stand=this.gestures&&!sword?this.cast.weight*(1-fly)*(1-smooth(.4,1.4,this.speed))*(pl.onGround?1:0):0;
+    const plant=max(brace,stand);
     if(plant>.01) {
-      const j=this.joints, g=this.global, F=this.feet;
-      for(let k=0;k<2;k++){const a=k?7:3;for(let l=0;l<3;l++)F.at[3*k+l]=j[3*a+l];for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];}
-      p[0]-=.24*plant;
-      quaternion(q,9,-.30*plant,0,0); this.turn(p,q,9);
-      quaternion(q,10,-.30*plant,0,0); this.turn(p,q,10);
+      const j=this.joints, g=this.global, F=this.feet, st=this.cast.stance;
+      for(let k=0;k<2;k++){const a=k?7:3;for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];}
+      if(stand>0) {
+        for(let k=0;k<2;k++){
+          F.at[3*k]+=(k?1:-1)*st.wide*stand;
+          if(k===st.foot){F.at[3*k]+=st.sx*stand;F.at[3*k+2]+=st.sz*stand;F.at[3*k+1]+=st.lift*stand;}
+        }
+        this.root[0]=st.x*stand; this.root[1]=st.z*stand;
+        // hips drop a little as the feet set apart
+        p[0]-=.35*st.wide*stand;
+      }
+      p[0]-=.24*brace;
+      quaternion(q,9,-.30*brace,0,0); this.turn(p,q,9);
+      quaternion(q,10,-.30*brace,0,0); this.turn(p,q,10);
       this.plant=plant;
       this.skeleton(u,palm,fu);
-      this.plant=0;
+      this.plant=0; this.root[0]=this.root[1]=0;
     }
     this.trail(dt,u);
     u[0]=pl.x;u[1]=pl.y;u[2]=pl.z;u[3]=pl.yaw;
@@ -409,7 +422,7 @@ export class TravellerMotion {
       const parent=this.parent[b], k=b*4, i=b*3, m=PALETTE_OFFSET+b*16;
       let x=p[k+1],y=p[k+2],z=p[k+3],w=p[k+4];
       if(parent<0) {
-        j[i]=0;j[i+1]=p[0];j[i+2]=0;
+        j[i]=this.root[0];j[i+1]=p[0];j[i+2]=this.root[1];
       } else {
         const a=parent*4,r=PALETTE_OFFSET+parent*16;
         const dx=bind[i],dy=bind[i+1],dz=bind[i+2];
@@ -510,7 +523,10 @@ export class TravellerMotion {
     const dT=v[2]; for(let l=0;l<3;l++)dT[l]=F.at[3*side+l]-S[l];
     let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
     d=max(abs(la-lb)+.03,min((la+lb)*.995,d));
-    const pole=v[3]; pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1; ortho(dT,pole);
+    // the knee the way the clip had it (the first pass), so an unmoved leg is the clip's own
+    const pole=v[3]; pole[0]=F.knee[3*side];pole[1]=F.knee[3*side+1];pole[2]=F.knee[3*side+2];
+    if(hypot(pole[0],pole[1],pole[2])<.01){pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1;}
+    unit3(pole); if(abs(dot3(pole,dT))>.98){pole[0]=0;pole[1]=0;pole[2]=-1;} ortho(dT,pole);
     const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
     const e=v[4], ft=v[5], hinge=v[6];
     for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}
