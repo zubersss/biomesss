@@ -221,7 +221,8 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
   pl.onGround = false; pl.flying = true; for (let i = 1; i <= 15; i++) { pl.flyBlend = i / 15; watch(1); } watch(10);
   for (let i = 14; i >= 0; i--) { pl.flyBlend = i / 15; watch(1); } pl.flying = false; pl.onGround = true; pl.landed = 6; watch(1); pl.landed = 0; watch(10);
   world.castKind = -1; world.castLetGo = 8; watch(1); world.castLetGo = -1; watch(60);
-  assert.ok(most < .16, 'largest step of a hand in one frame ' + most.toFixed(3));
+  // (a power changed mid-hold swings the arm across on its spring: up to 6 m/s of hand, never a jump)
+  assert.ok(most < .20, 'largest step of a hand in one frame ' + most.toFixed(3));
   // footwork: in a wide gravity stance and through a fireball's step and throw the feet stay on the ground while
   // the hips move over them, and the recoil settles back to nothing
   {

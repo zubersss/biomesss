@@ -293,7 +293,7 @@ export const HOT = { white: 3000 };
 // the thick of it (by how hard it rains), burns and bursts the smaller for it, and gone below `fizzle` of the
 // smallest size it goes out in a puff of steam.
 export const FIREBALL = { size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
-  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5,
+  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5, small: 0.25, grow: 0.15,
   drift: [0.6, 50], wet: 0.7, fizzle: 0.5 };
 // Fire out (Fire's third button): every flame and hot spot within `wide` times the area chosen goes out and
 // cools, for as long as the pad is held and `life` s after a tap or letting go (long enough for the embers still
@@ -1730,8 +1730,14 @@ export class Powers {
     if (hasDir) { const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag; tx = bl.x + dx * d; tz = bl.z + dz * d; }
     // (with the traveller drawn it leaves from the casting palm, just out from it along the throw; where it is
     // going, and so how fast and how high, is as before)
-    const h = this.castHand;
-    if (h && hyp(h[0] - bl.x, h[2] - bl.z) < 2.5) { bl.x = h[0] + dx * 0.05; bl.y = h[1]; bl.z = h[2] + dz * 0.05; }
+    // (it grows out of the hand: it starts small, just off the palm on its open side, and swells to its full size
+    // over FIREBALL.grow s on its way; only the drawn size grows: what it hits and burns is as big as ever)
+    const h = this.castHand, n = this.castPalm;
+    if (h && hyp(h[0] - bl.x, h[2] - bl.z) < 2.5) {
+      const off = FIREBALL.small + 0.05, nl = n ? Math.hypot(n[0], n[1], n[2]) || 1 : 1;
+      const nx = n ? n[0] / nl : dx, ny = n ? n[1] / nl : 0, nz = n ? n[2] / nl : dz;
+      bl.x = h[0] + nx * off; bl.y = h[1] + ny * off; bl.z = h[2] + nz * off; bl.grown = 0;
+    }
     bl.lx = bl.x; bl.lz = bl.z;       // (where it left the hand: the tree over it there is let be)
     bl.sx = bl.x; bl.sy = bl.y; bl.sz = bl.z;
     this._launch(h ? h[0] : bl.x, h ? h[1] : bl.y, h ? h[2] : bl.z); this._loosed = bl;
@@ -1761,7 +1767,7 @@ export class Powers {
       if (!bl.p || bl.p.t <= 0 || bl.p.tag !== 'fireball') { bl.p = this._pulse(1e6, bl.x, bl.z, bl.r, 2, 0, 0, 1, 2, bl.y, 0, undefined, undefined, 0, true); bl.p.tag = 'fireball'; }
       if (!bl.inHand) {
         const d = dt * this.timeAt(bl.x, bl.z).scale, x0 = bl.x, y0 = bl.y, z0 = bl.z;
-        bl.age += d;
+        bl.age += d; if (bl.grown !== undefined && !bl.inHand) bl.grown += d;
         // the still middle of a gather catches it and holds it up; a gather that flies carries it along
         let held = false;
         for (let k = 0; k < 8 && !held; k++) {
@@ -1798,7 +1804,9 @@ export class Powers {
       // flew this frame, not in one clump a frame's flight apart. A jump, through a bend or a doorway, starts afresh)
       const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
       const fresh = bl.px === undefined || hyp(bl.x - bl.px, bl.z - bl.pz) > FOLLOW.longest;
-      a[0] = bl.x; a[1] = bl.z; a[2] = bl.r; a[8] = bl.y; a[9] = 0; a[10] = fresh ? bl.x : bl.px; a[11] = fresh ? bl.z : bl.pz;
+      // (the drawn size: grown out of the hand over its first FIREBALL.grow s, if it left the traveller's hand)
+      const drawnR = bl.grown === undefined ? bl.r : FIREBALL.small + (bl.r - FIREBALL.small) * smoothstep(0, 1, bl.grown / FIREBALL.grow);
+      a[0] = bl.x; a[1] = bl.z; a[2] = drawnR; a[8] = bl.y; a[9] = 0; a[10] = fresh ? bl.x : bl.px; a[11] = fresh ? bl.z : bl.pz;
       bl.px = bl.x; bl.pz = bl.z;
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;

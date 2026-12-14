@@ -183,7 +183,7 @@ export class TravellerMotion {
     this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.plant=0; this.root=new Float32Array(2);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.plant=0; this.root=new Float32Array(2);
     this.reset();
   }
   reset() {
@@ -247,7 +247,7 @@ export class TravellerMotion {
     const sword=fu[8]>.01;
     // how much a cast's stance may move the legs: standing, on the ground, no sword (each eased, so nothing jumps on
     // take-off, landing or drawing the sword), and less on a slope (the feet move over a level plane)
-    const ease=1-Math.exp(-dt*12);
+    const ease=1-Math.exp(-dt*8);
     this.ground+=((pl.onGround?1:0)-this.ground)*ease;
     this.unsword+=((sword?0:1)-this.unsword)*ease;
     this.stand=this.gestures?this.cast.weight*(1-fly)*(1-smooth(.4,1.4,this.speed))*this.ground*this.unsword:0;
@@ -303,7 +303,12 @@ export class TravellerMotion {
       moved+=abs(ox)+abs(oz);
     }
     const hx=(st.x+st.rx)*stand, hz=(st.z+st.rz)*stand;
-    moved+=abs(hx)+abs(hz);
+    // (sink: the hips go down over planted feet, knees out; toe: up onto the toes, heels lifting)
+    // (the sink as applied changes at 1.2 m/s at most, so leaving the ground mid-crouch does not drop it at once)
+    const want=this.cast.body.sink*stand*this.slopeK, most=1.2*dt;
+    this.sinkNow+=max(-most,min(most,want-this.sinkNow));
+    const sink=this.sinkNow, toe=this.cast.body.toe*stand;
+    moved+=abs(hx)+abs(hz)+sink+toe;
     // (only when something moves: a held storm or a light field stands as the clips have it, in one pass)
     if(brace>.01 || (stand>.01 && moved>1e-3)) {
       const j=this.joints, g=this.global;
@@ -311,14 +316,22 @@ export class TravellerMotion {
         for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
         for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];
         F.reach[k]=hypot(j[3*a]-j[3*a-6],j[3*a+1]-j[3*a-5],j[3*a+2]-j[3*a-4]);
-        F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k];
+        F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
+        F.knee[3*k]+=(k?1:-1)*sink*2.5;
+        if(toe>1e-4){
+          // the foot pitched so its toes stay on the ground as the heel lifts (about the body's x axis)
+          const a=-Math.asin(min(.9,toe/.13))*.5, r=this.q[5], f=this.q[4];
+          r[0]=sin(a);r[1]=0;r[2]=0;r[3]=cos(a);
+          f[0]=F.rot[4*k];f[1]=F.rot[4*k+1];f[2]=F.rot[4*k+2];f[3]=F.rot[4*k+3];
+          qmul(r,f,f); for(let l=0;l<4;l++)F.rot[4*k+l]=f[l];
+        }
       }
       // the second pass starts again from the pose before the first pass's solves (the arms would blend twice)
       p.set(this.snapshot);
       this.root[0]=hx; this.root[1]=hz;
       // hips drop a little as the feet set apart, and as far as either leg needs to reach its foot from where the
       // hips have moved (a nearly straight leg would otherwise drag its planted foot)
-      let drop=.35*abs(F.ox[0]-F.ox[1])*.5;
+      let drop=.35*abs(F.ox[0]-F.ox[1])*.5+sink-toe;
       for(let k=0;k<2;k++){
         const h=k?5:1, b=this.bind, L=.99*(hypot(b[3*h+3]-b[3*h],b[3*h+4]-b[3*h+1],b[3*h+5]-b[3*h+2])+hypot(b[3*h+6]-b[3*h+3],b[3*h+7]-b[3*h+4],b[3*h+8]-b[3*h+5]));
         const across=hypot(j[3*h]+hx-F.at[3*k],j[3*h+2]+hz-F.at[3*k+2]), up=j[3*h+1]-drop-F.at[3*k+1];
@@ -349,8 +362,10 @@ export class TravellerMotion {
       // the stream: from the casting palm toward the aim (Storm held: up, calling; a bolt landing: to the aim)
       const C=this.cast, side=C.lead, a=C.aim, k=3*side;
       let x=a[0]-palms[k], y=a[1]-palms[k+1], z=a[2]-palms[k+2];
-      if(C.kind===5 && C.ability!=='orb' && C.strike>.4){x=0;y=1;z=0;}
-      const l=hypot(x,y,z)||1; u[40]=x/l;u[41]=y/l;u[42]=z/l;u[43]=1+side;
+      // (the way and how far it is; Storm held: 3 m up; only a Storm strike's stream reaches the aim: w + 2)
+      const strike=C.kind===5 && C.ability!=='orb' && C.strike<=.4;
+      if(C.kind===5 && C.ability!=='orb' && !strike){x=0;y=3;z=0;}
+      u[40]=x;u[41]=y;u[42]=z;u[43]=1+side+(strike?2:0);
     }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);

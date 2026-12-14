@@ -5520,3 +5520,29 @@ most alike at the release: Water/Time 0.831 (limit 0.85)
 Also hips drop by what each leg needs to reach its foot from the moved hips, and the fireball keeps no crouch (the
 landing clip's crouch moves the feet). Cost on this container (one machine): v1 3-6 us; v2 idle 14.6 us; casting
 standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
+
+### H4 follow-ups (lead's answers)
+- Streams shaped by their power, in the same two instances and the same draw (vertex work only): Wind a spiral of
+  three turns widening to 0.28 m and fading out; Water an arc sagging 0.3 m in 5 m, thick at the hand, beaded; Gravity
+  dashes running in toward the palm, narrowing there; Storm jagged (kinks drawn again every 70 ms) and flickering, to
+  the aim on a strike; Space straight with a ripple running along. None but a strike passes 60 % of the way to the aim.
+  The uniform now carries the way and the distance (and +2 in w for a strike). `notes/hero-powers/streams-before-after.jpg`.
+- The fireball grows out of the hand: thrown, it starts FIREBALL.small (0.25 m) across, its centre 0.30 m out along
+  the palm's normal, and is drawn growing to its own size over FIREBALL.grow (0.15 s) on its way; what it hits and
+  burns uses its own size from the start. hand-launch.test: its edge leaves 5 cm from the palm; thrown from under a
+  broadleaf's crown or beside a kapok's trunk it does not burst on its own tree nor on the ground, and lands at the aim.
+
+### H5b: the holds too, three camera angles, height
+- Holds given outlines of their own (the player sees the 0.9 s hold more than the 0.15 s release): Wind both arms out
+  level stirring; Fire the lead arm cocked high behind the shoulder, the other sighting forward; Water both hands low
+  off to one side scooping, bent over; Gravity arms wide and low, palms down, sinking; Bloom hands low at the sides
+  rising, up on the toes; Time one arm out level drawing the clock, the body turning; Space hooked hands above the head
+  pulling apart. Plus each power's torso turn and side bend from a small search (`SPREAD_OFF`).
+- Height: `sink` (the hips down over planted feet on the leg IK, knees out; a spring, at most about 1 m/s, and rate
+  limited to 1.2 m/s as applied) and `toe` (heels up, the foot pitched so the toes stay down). Gravity's release takes
+  the head down 30.1 cm, Bloom's up 7.0 cm (both tested).
+- `silhouettes.test.mjs` now looks from behind and 30 degrees either side at both key frames; it fails above 0.85.
+  Worst pair per angle (hold / release): behind Wind/Time 0.801 / Water/Mist 0.782; 30 left Wind/Time 0.800 /
+  Water/Mist 0.794; 30 right Wind/Fire 0.800 / Water/Mist 0.789. `notes/hero-powers/holds-releases-play.jpg` (the GPU
+  picture, behind, 4.5 m).
+- A hand now travels at 6 m/s at most (HAND_MOST), so a power changed mid-hold swings the arm across.

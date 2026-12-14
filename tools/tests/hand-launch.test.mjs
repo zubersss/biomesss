@@ -8,6 +8,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { Powers, ABILITIES, SEND_MS, SWORD, FIRE, FIREBALL } from '../../src/game/powers.js';
+import { Trunks } from '../../src/game/trunks.js';
+import { mapOf } from './trees-map.mjs';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../../src/game/traveller.js';
 
 const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v2.bin.gz', import.meta.url)));
@@ -49,10 +51,12 @@ function step(label) {
     assert.ok(e < .10, label + ': left ' + d.toFixed(3) + ' / ' + e.toFixed(3) + ' m from the palm');
     const bl = P._loosed;
     if (bl) {
-      const b = Math.hypot(bl.sx - now[0], bl.sy - now[1], bl.sz - now[2]);
-      rows[rows.length - 1] += ', the ball ' + (b * 100).toFixed(1) + ' cm';
+      // (it grows out of the hand: drawn FIREBALL.small across at first, its edge within 10 cm of the palm)
+      const b = Math.hypot(bl.sx - now[0], bl.sy - now[1], bl.sz - now[2]) - FIREBALL.small;
+      rows[rows.length - 1] += ', the ball\'s edge ' + (b * 100).toFixed(1) + ' cm';
       worst = Math.max(worst, b); balls++;
       assert.ok(b < .10, label + ': the fireball starts ' + b.toFixed(3) + ' m from the palm');
+      assert.ok(bl.grown !== undefined && bl.r >= FIREBALL.size[0], label + ': grown from the hand, its own size for what it hits');
     }
     return true;
   }
@@ -87,5 +91,16 @@ c.down = true; c.pressed = true; c.heldMs = 0; for (let i = 0; i < 17; i++) { c.
 c.hasDir = true; c.dy = 1; c.mag = .6; for (let i = 0; i < 4; i++) { c.heldMs += 33.3; step(); }
 const ball = P.balls.find(b => b.inHand);
 assert.ok(ball && Math.abs(ball.y - (player.y + FIREBALL.hand)) < 1e-6 && Math.abs(Math.hypot(ball.x - player.x, ball.z - player.z) - .9) < 1e-6, 'old anchor');
+// thrown from under a tree, a hand inside its crown and a trunk at the elbow: the ball does not burst on the tree it
+// was thrown from under nor on the ground at the hand; it still flies to the aim (the launch moved, the play did not)
+for (const trees of [[{ name: 'broadleaf', x: 500.3, z: 499.6 }], [{ name: 'kapok', x: 500.9, z: 500 }]]) {
+  const Q = new Powers(new Float32Array(96)), map = mapOf(trees), pl = { x: 500, y: 0, z: 500, inWater: 0 };
+  Q.setMap(map); Q.trunks = new Trunks(); Q.trunks.setMap(map);
+  Q.castHand = new Float64Array([500.28, 1.32, 499.7]); Q.castPalm = new Float64Array([0, .45, -1]);
+  const ball = Q._newBall(pl, 20); Q._inHand(ball, pl, 0, -1); Q._loose(ball, 500, 440, 0, false, 0, 0, 0);
+  let frames = 0; for (; frames < 400 && Q.balls.length; frames++) Q._balls(1 / 30);
+  const b = Q.lastBurst;
+  assert.ok(b && b.hit === '' && Math.abs(b.z - 440) < 3 && frames > 10, 'thrown from under a ' + trees[0].name + ': ' + JSON.stringify(b) + ' after ' + frames + ' frames');
+}
 console.log(rows.join('\n'));
 console.log('hand-launch: all passed (' + rows.length + ' releases, the farthest ' + (worst * 100).toFixed(1) + ' cm from the palm as drawn; the frame-ahead palm Powers aims from was off by ' + (guess * 100).toFixed(1) + ' cm at most)');

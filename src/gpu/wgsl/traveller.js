@@ -166,18 +166,45 @@ struct Thread {
       let jitter=select(0.,.019*sin(89.*u+floor(time*15.)),kind==5.);
       p+=turn(arc*(radius*(.72+.14*f)+jitter+v*(.006+.004*B.effect.x)));
       o.glow=(tint+vec3f(.22))*intensity*2.1*sin(u*3.14159);
-    } else if(k>=6u && B.stream.w>.5 && (B.stream.w>1.5)!=left && kind!=1. && kind!=4. && kind!=7. && kind!=8.) {
-      // the power leaving the casting palm: two threads run from it along the arm toward the aim, waving
-      // (Storm held: up from the raised hand; Gravity: drawn in toward the palm)
-      let dir=turn(B.stream.xyz);
+    } else if(k>=6u && B.stream.w>.5 && ((u32(B.stream.w+.5)-1u)%2u==1u)!=left && kind!=1. && kind!=4. && kind!=7. && kind!=8.) {
+      // the power leaving the casting palm, two threads shaped by what it is (vertex work only): Wind a widening
+      // spiral, Water a sagging beaded arc thick at the hand, Gravity dashes running in to a narrowing tip at the palm,
+      // Storm jagged and flickering (to the aim on a strike), Space straight with a ripple running along it. None but a
+      // strike goes past 60 % of the way.
+      let full=length(B.stream.xyz);
+      let dir=turn(B.stream.xyz/max(full,.0001));
       let side2=normalize(cross(dir,eye)+vec3f(.0001));
-      let inward=select(1.,-1.,kind==3.);
-      let run=fract(time*1.6*inward+f*.5);
-      let len=.55+.9*B.effect.x+1.6*release;
-      let s=u*len;
-      let wave=sin(time*9.+u*11.+f*2.)*.035*u;
-      p+=dir*s+side2*(wave+v*(.010+.004*f)*(1.-.6*u));
-      o.glow=(tint+vec3f(.2))*intensity*2.4*sin(u*3.14159)*(.55+.45*sin(6.2831*(u-run)));
+      let up2=normalize(cross(side2,dir));
+      let g=f-6.;
+      let reach=select(min(.6*full,.7+1.4*B.effect.x+2.2*release),full,B.stream.w>2.5);
+      let s=u*reach;
+      var off=vec3f(0.);
+      var width=.010;
+      var shine=1.;
+      if(kind==0.) {
+        let ang=18.85*u-time*6.+g*3.14159;
+        off=(side2*cos(ang)+up2*sin(ang))*(.03+.25*u);
+        shine=1.-smoothstep(.45,1.,u);
+      } else if(kind==2.) {
+        off=-vec3f(0.,1.,0.)*.3*(s/5.)*(s/5.)+side2*(g-.5)*.03;
+        width=.035*(1.-u)+.008;
+        let bead=sin(u*60.-time*10.);
+        shine=.55+.45*bead*bead;
+      } else if(kind==3.) {
+        width=.004+.02*u;
+        shine=step(.45,fract(u*7.+time*2.2+g*.5));
+      } else if(kind==5.) {
+        let tick=floor(time/.07);
+        let n=f32(vi/2u)+17.*g;
+        let h1=fract(sin((n+tick*31.)*12.9898)*43758.5453)*2.-1.;
+        let h2=fract(sin((n+tick*57.)*78.233)*43758.5453)*2.-1.;
+        off=(side2*h1+up2*h2)*.06*sin(3.14159*u);
+        shine=.5+.5*fract(sin((tick+g*7.)*91.7)*43758.5453);
+      } else {
+        off=side2*sin(u*28.-time*14.)*.022*(1.-.3*u);
+      }
+      p+=dir*s+off+side2*v*width;
+      o.glow=(tint+vec3f(.2))*intensity*2.4*sin(u*3.14159)*shine;
     } else {
       o.core=1.;
       let age=fract(time*(.58+f*.064)+f*.618);

@@ -25,11 +25,13 @@ for (let i = 0; i < L.indices; i++) I[i] = bin.readUInt16LE(4096 + L.i + 2 * i);
 // The game camera at play distance: behind the player (camera yaw = player yaw), the point looked at 0.55 m to the
 // right of the player and 1.72 m up, the eye `dist` back along a view pitched down by `pitch`.
 const SIZE = 128, dist = 4.5, pitch = .22, fov = 1.0;
-function mask(u) {
+function mask(u, yaw = 0) {
   const out = new Uint8Array(SIZE * SIZE);
-  const sp = Math.sin(pitch), cp = Math.cos(pitch);
-  const f = [0, -sp, -cp], r = [1, 0, 0], up = [0, cp, -sp];
-  const t = [.55, 1.72, 0], eye = [t[0] - f[0] * dist, t[1] - f[1] * dist, t[2] - f[2] * dist];
+  // the camera orbited by `yaw` round the player (0: straight behind), as camera.js places it for that yaw
+  const sp = Math.sin(pitch), cp = Math.cos(pitch), sy = Math.sin(yaw), cy = Math.cos(yaw);
+  const f = [sy * cp, -sp, -cy * cp], r = [cy, 0, sy], up = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  if (up[1] < 0) { up[0] = -up[0]; up[1] = -up[1]; up[2] = -up[2]; }
+  const t = [.55 * cy, 1.72, .55 * sy], eye = [t[0] - f[0] * dist, t[1] - f[1] * dist, t[2] - f[2] * dist];
   const k = 1 / Math.tan(fov / 2), V = new Float32Array(N * 2);
   for (let i = 0; i < N; i++) {
     let x = 0, y = 0, z = 0;
@@ -62,6 +64,7 @@ function mask(u) {
 }
 // Pose one power: held and charged for `hold` s (anticipation), then let go and followed for `after` s (release).
 function pose(kind, after) {
+  if (kind < 0) kind = 99;
   const m = new TravellerMotion(meta, bin.buffer, bin.byteOffset + 4096);
   const pl = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0 };
   const u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
@@ -71,13 +74,15 @@ function pose(kind, after) {
   go(20);
   for (let i = 0; i < 27; i++) { w.castKind = kind; w.castCharge = Math.min(1, i / 30); go(1); }
   if (after >= 0) { w.castKind = -1; w.castLetGo = kind; go(1); w.castLetGo = -1; go(Math.round(after * 30)); }
-  return mask(u);
+  return { ms: ANGLES.map(a => mask(u, a)), head: m.joints[17 * 3 + 1] };
 }
+export const ANGLES = [0, -Math.PI / 6, Math.PI / 6], ANGLE_NAMES = ['behind', '30 deg left', '30 deg right'];
 function iou(a, b) { let i = 0, o = 0; for (let k = 0; k < a.length; k++) { i += a[k] & b[k]; o += a[k] | b[k]; } return o ? i / o : 1; }
-export function table(after) {
-  const ms = NAMES.map((_, k) => pose(k, after));
-  const t = NAMES.map((_, a) => NAMES.map((_, b) => iou(ms[a], ms[b])));
-  return { ms, t };
+export function table(after, a) {
+  const ps = NAMES.map((_, k) => pose(k, after));
+  const ms = ps.map(p => p.ms[a]);
+  const t = NAMES.map((_, x) => NAMES.map((_, y) => iou(ms[x], ms[y])));
+  return { ms, t, heads: ps.map(p => p.head) };
 }
 function print(label, t) {
   console.log(label + '\n' + '         ' + NAMES.map(n => n.slice(0, 6).padStart(7)).join(''));
@@ -90,13 +95,24 @@ function png(file, rows) {
   const ihdr = Buffer.alloc(13); ihdr.writeUInt32BE(w, 0); ihdr.writeUInt32BE(h, 4); ihdr[8] = 8; ihdr[9] = 0;
   writeFileSync(file, Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', ihdr), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]));
 }
-const held = table(-1), release = table(.15);
-print('Anticipation (held 0.9 s, charged), IoU', held.t);
-print('Release (0.15 s after letting go), IoU', release.t);
-let worst = 0, pair = '';
-release.t.forEach((row, a) => row.forEach((v, b) => { if (b > a && v > worst) { worst = v; pair = NAMES[a] + '/' + NAMES[b]; } }));
-const sheet = process.argv.indexOf('--sheet');
-if (sheet > 0) png(process.argv[sheet + 1], [held.ms, release.ms]);
-console.log('most alike at the release: ' + pair + ' ' + worst.toFixed(3) + ' (limit ' + LIMIT + ')');
-assert.ok(worst < LIMIT, 'two powers look alike from play distance: ' + pair + ' ' + worst.toFixed(3));
-console.log('silhouettes: all passed');
+const worstOf = t => { let v = 0, pair = ''; t.forEach((row, a) => row.forEach((x, b) => { if (b > a && x > v) { v = x; pair = NAMES[a] + '/' + NAMES[b]; } })); return { v, pair }; };
+const verbose = process.argv.includes('--tables'), sheet = process.argv.indexOf('--sheet'), rows = [];
+let worstAll = 0;
+for (let a = 0; a < ANGLES.length; a++) {
+  for (const [label, after] of [['hold', -1], ['release', .15]]) {
+    const { ms, t } = table(after, a), w = worstOf(t);
+    if (verbose) print(label + ', ' + ANGLE_NAMES[a] + ', IoU', t);
+    console.log(('most alike, ' + label + ', ' + ANGLE_NAMES[a] + ':').padEnd(36) + w.pair + ' ' + w.v.toFixed(3));
+    worstAll = Math.max(worstAll, w.v);
+    if (a === 0) rows.push(ms);
+  }
+}
+if (sheet > 0) png(process.argv[sheet + 1], rows);
+// height reads from behind even when the arms do not: Gravity's release takes the head down 30 cm or more, Bloom's
+// rises onto the toes
+const still = pose(-1, -1).head, rel = table(.15, 0).heads;
+console.log('head at the release, from standing: Gravity ' + ((rel[3] - still) * 100).toFixed(1) + ' cm, Bloom ' + ((rel[7] - still) * 100).toFixed(1) + ' cm');
+assert.ok(still - rel[3] >= .30, 'Gravity sinks ' + (still - rel[3]).toFixed(3) + ' m');
+assert.ok(rel[7] - still >= .05, 'Bloom rises ' + (rel[7] - still).toFixed(3) + ' m');
+assert.ok(worstAll < LIMIT, 'two powers look alike from play distance: ' + worstAll.toFixed(3));
+console.log('silhouettes: all passed (worst ' + worstAll.toFixed(3) + ', limit ' + LIMIT + ')');
