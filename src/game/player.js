@@ -2,6 +2,7 @@
 // It does not own the world: each frame it is told what is under and around it (the "surroundings",
 // read back from the GPU fields a frame or two ago) and answers with where it now stands.
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
+import { LIFT, snowSink, snowPace, snowJump } from './lift.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
@@ -52,6 +53,7 @@ export class Player {
     this.fast = false;            // fast flight (the fly button pressed again in flight: FLY.fast)
     this.altitude = 0;            // height of the feet over the land or the water under them, m
     this.airSpeed = 0;            // speed in any direction, m/s (speed above is along the ground only)
+    this.sink = 0;                // how far the feet are down in deep snow, m (game/lift.js snowSink)
   }
   place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.fast = false; this.altitude = 0; this._sx = x; this._sz = z; }
 
@@ -77,6 +79,9 @@ export class Player {
   //   heightAt(x, z)   the solid surface anywhere (for flying: the ground under where the flight has just taken them)
   //   top     the highest a flyer may go, m
   //   bends   what bends space here (the powers: Powers.bendMove), or none
+  //   airUp   the air's own vertical speed where the player is, m/s (rising on a windward slope, over warm ground or a
+  //           fire, sinking under heavy rain: game/lift.js airUp; main.js works it out for the player's height)
+  //   snow    depth of snow underfoot, m: deep snow gives under the feet (game/lift.js snowSink)
   // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
   // (bentX, bentZ: how much further than its own move the bends carried this frame's, m: the folk near by go with it)
   // (vy0: the upward speed at the start of the step. Moved by the mean of the two, a body under steady gravity follows
@@ -124,6 +129,9 @@ export class Player {
 
     this.inWater = Math.max(0, around.solid + around.water - this.y);
     this.swimming = around.water > 1.25 && this.y < around.solid + around.water - 1.0;
+    // (deep snow: the feet go down into it, and walking and jumping out of it is heavy going: game/lift.js)
+    const sink = this.swimming ? 0 : snowSink(around.snow || 0);
+    this.sink = sink;
     let top = mag < 0.02 ? 0 : input.sprint ? SPRINT : mag < 0.55 ? WALK * (mag / 0.55) : WALK + (RUN - WALK) * ((mag - 0.55) / 0.38);
     top = Math.min(top, input.sprint ? SPRINT : RUN);
     if (around.water > 0.25) top *= clamp(1.05 - around.water * 0.55, 0.3, 1);          // wading is slow
@@ -131,7 +139,8 @@ export class Player {
     // deep snow is heavy going (at knee depth about half speed); soft sand gives underfoot going uphill
     if (this.onGround && !this.swimming) {
       const snow = around.snow || 0, sand = around.sand || 0;
-      if (snow > 0.05) top /= 1 + 1.4 * Math.min(snow, 0.8);
+      if (LIFT) top *= snowPace(sink);
+      else if (snow > 0.05) top /= 1 + 1.4 * Math.min(snow, 0.8);
       if (sand > 0.2) { const uphill = Math.max(0, wx * (around.slopeX || 0) + wz * (around.slopeZ || 0)); top *= 1 - Math.min(0.45, uphill * 1.2); }
     }
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;
@@ -169,11 +178,12 @@ export class Player {
     this.vx += around.pullX * dt; this.vz += around.pullZ * dt;
 
     const g = G * around.gravity;
-    if (input.jumpPressed && (this.onGround || this.swimming)) { this.vy = JUMP; this.onGround = false; }
+    if (input.jumpPressed && (this.onGround || this.swimming)) { this.vy = JUMP * (this.onGround ? snowJump(sink) : 1); this.onGround = false; }
     const vy0 = this.vy;
     this.vy += (-g + around.pullY) * dt;
-    // (the air's grip on a body in the air: exact for the step, v / (1 + k|v| dt), so no frame rate can overshoot it)
-    if (BODY && !this.onGround && !this.swimming) this.vy /= 1 + AIR_K * Math.abs(this.vy) * dt;
+    // (the air's grip on a body in the air: exact for the step, v / (1 + k|v| dt), so no frame rate can overshoot it;
+    // against the air's own rise or fall (airUp), not against still air: a fall into rising air is slowed the more)
+    if (BODY && !this.onGround && !this.swimming) { const up = around.airUp || 0, r = this.vy - up; this.vy = up + r / (1 + AIR_K * Math.abs(r) * dt); }
     if (this.swimming) { // float toward the surface
       const surface = around.solid + around.water - 1.15;
       this.vy = damp(this.vy, (surface - this.y) * 4, 6, dt);
@@ -183,7 +193,8 @@ export class Player {
     this._move(around, dt, vy0);
     this.landed = 0;
     // (around.floorAt: the floor wherever the move has ended, main.js; else the one under where it began)
-    const floor = BODY && around.floorAt ? around.floorAt(this.x, this.z) : around.solid;
+    // (deep snow: the body stands down in it, game/lift.js snowSink)
+    const floor = (BODY && around.floorAt ? around.floorAt(this.x, this.z) : around.solid) - sink;
     if (this.y <= floor) {
       if (!this.onGround && this.vy < -2) this.landed = -this.vy;
       this.y = floor; if (this.vy < 0) this.vy = 0; this.onGround = true; this.airTime = 0;
@@ -205,6 +216,7 @@ export class Player {
   // What pushes a walker pushes a flyer more: a strong wind carries them off, the powers' gravity lifts, crushes and
   // draws them in (near the ground: high above it the powers' gravity does not reach).
   _fly(dt, input, camYaw, camPitch, around) {
+    this.sink = 0;
     const solidHere = around.heightAt ? around.heightAt(this.x, this.z) : around.solid;
     const water = Math.max(0, around.water || 0);
     const h = this.y - solidHere - water, cruise = flySpeed(h);
@@ -222,9 +234,12 @@ export class Player {
     if (input.descend) wy -= climb;
     // near the top the climb eases off
     wy = Math.min(wy, (top - this.y) * 1.5);
-    // the wind carries a flyer: hardly in a breeze, more than half its speed in a storm
-    const wind = Math.hypot(around.windX, around.windZ), carried = Math.min(0.6, wind * 0.015);
-    wx += around.windX * carried; wz += around.windZ * carried;
+    // the wind carries a flyer: hardly in a breeze, more than half its speed in a storm. The air's rise and fall
+    // (airUp: up a windward slope, over warm ground, sinking under heavy rain) carries them the same way, by the same
+    // share of the whole air's speed
+    const up = around.airUp || 0;
+    const wind = Math.hypot(around.windX, around.windZ, up), carried = Math.min(0.6, wind * 0.015);
+    wx += around.windX * carried; wy += up * carried; wz += around.windZ * carried;
     // the flight answers smoothly, and never with a jolt
     const a = 1 - Math.exp(-FLY.respond * dt);
     let ax = (wx - this.vx) * a, ay = (wy - this.vy) * a, az = (wz - this.vz) * a;

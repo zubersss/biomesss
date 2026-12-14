@@ -1,0 +1,118 @@
+// Round "lift": the air's own rise and fall, deep snow under the feet, the heat snow takes to melt (game/lift.js), at
+// different frame rates. node --test tools/tests/lift.test.mjs
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { Player, JUMP, G, AIR_K, WALK } from '../../src/game/player.js';
+import { airUp, ridgeUp, convective, thermalUp, plumeUp, rainDown, snowSink, snowPace, snowJump, meltStep, LATENT, MELT, AIR } from '../../src/game/lift.js';
+
+const still = { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: false };
+const flat = (h, o = {}) => ({ solid: h, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, heightAt: () => h, top: 1400, ...o });
+const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
+
+test('the laws: ridge lift is V.grad h at the ground and fades over the hill, thermals and downdrafts as stated', () => {
+  near(ridgeUp(3.6, 0), 3.6, 1e-12, 'ridge at the ground');
+  near(ridgeUp(3.6, AIR.hill), 0.9, 1e-12, 'a quarter at one half-width up');
+  assert.ok(ridgeUp(-2, 30) < 0, 'sinking in the lee');
+  // w* over ground 10 K warmer than air at 12 C: (9.81 / 285.15 x 10 x 10 / 1206 x 1000)^(1/3) = 1.42 m/s
+  near(convective(10, 12), Math.cbrt(9.81 / 285.15 * 10 * 10 / 1206 * 1000), 1e-12, 'w*');
+  near(convective(10, 12), 1.42, 0.01, 'w* in m/s');
+  assert.equal(convective(0, 12), 0); assert.equal(convective(-5, 12), 0);
+  assert.equal(convective(500, 12), convective(AIR.warmMost, 12), 'burning ground is the plume, not the thermal');
+  assert.equal(thermalUp(1.4, 0), 0); assert.equal(thermalUp(1.4, 1200), 0);
+  near(thermalUp(1, 100), 1.34 * Math.cbrt(0.1) * 0.92, 1e-12, 'Lenschow at z = zi / 10');
+  near(plumeUp(10, AIR.plume), 10 / Math.E, 1e-12, 'plume');
+  assert.equal(rainDown(0, 300), 0);
+  near(rainDown(AIR.cloudburst, 300), -Math.sqrt(2 * 9.81 * 1000 * 3 / 285), 1e-9, 'a cloudburst downdraft');
+  near(rainDown(1, 0), 0, 0, 'it spreads out at the ground');
+  for (const v of [NaN, Infinity, -Infinity, undefined]) assert.ok(Number.isFinite(airUp(v, v, v, v, v, v)), 'never NaN: ' + v);
+});
+
+test('a fall into rising air is slowed, against the air, the same at 20, 30 and 60 fps', () => {
+  const fall = (fps, up) => { const p = new Player(); p.place(0, 9000, 0); p.onGround = false; const a = flat(0, { airUp: up });
+    for (let i = 0; i < fps * 60; i++) p.update(1 / fps, still, 0, a); return p.vy; };
+  for (const fps of [20, 30, 60]) {
+    near(fall(fps, 0), -55, 0.3, 'still air, ' + fps + ' fps');      // (the step's own lag: g dt / 2 under at 20 fps)
+    // (terminal: the drag against the air, k |v - w| (v - w), balances gravity: v = w - 55)
+    near(fall(fps, 10), 10 - 55, 0.3, '10 m/s rising air, ' + fps + ' fps');
+  }
+  const v = [20, 30, 60].map(f => fall(f, 6)); assert.ok(Math.max(...v) - Math.min(...v) < 0.3, v.join(' '));
+  assert.ok(AIR_K > 0);
+});
+
+test('a flyer hovering in rising air is carried up by the same share of the air as the wind, at 20, 30, 60 fps', () => {
+  const hover = (fps, wind, up, secs = 10) => { const p = new Player(); p.place(0, 100, 0); p.takeOff(); p.vy = 0;
+    const a = flat(0, { windX: wind, airUp: up });
+    for (let i = 0; i < fps * secs; i++) p.update(1 / fps, still, 0, a, 0); return p; };
+  // still air: holds its height
+  near(hover(30, 0, 0).vy, 0, 1e-6, 'still air');
+  // 12 m/s up a slope with 3.6 m/s of lift there: the share is 0.015 |(12, 3.6)| = 0.188, so it rises at 0.68 m/s
+  const share = Math.min(0.6, 0.015 * Math.hypot(12, 3.6));
+  const climbs = [20, 30, 60].map(f => hover(f, 12, 3.6).vy);
+  for (const c of climbs) near(c, 3.6 * share, 0.01, 'climb in ridge lift');
+  // a hover over warm ground in a calm: lifted, if gently (the convection's speed, by its own share of it)
+  const w = thermalUp(convective(12, 20), 100); assert.ok(w > 0.5, 'thermal at 100 m ' + w);
+  assert.ok(hover(30, 0, w).vy > 0, 'a calm thermal lifts a hovering flyer');
+  // heavy rain under a storm cloud presses a flyer down
+  assert.ok(hover(30, 0, rainDown(AIR.cloudburst, 150)).vy < -1, 'a downdraft');
+});
+
+test('deep snow: the feet go down into it, walking is slower and jumps lower, as the laws say, at 20, 30, 60 fps', () => {
+  near(snowSink(0.05), 0, 0, 'thin snow is not felt'); near(snowSink(0.3), 0.18, 1e-12, '0.6 of 0.3 m');
+  near(snowSink(1.5), 0.35, 1e-12, 'no deeper than 0.35 m');
+  for (let s = 0.1; s < 0.21; s += 0.01) assert.ok(snowSink(s + 0.001) >= snowSink(s), 'no step at ' + s);
+  for (const fps of [20, 30, 60]) {
+    const dt = 1 / fps;
+    // standing: the body stands on the snow minus the sink
+    const p = new Player(); p.place(0, 10.5, 0); const a = flat(10.5, { snow: 0.5 });
+    for (let i = 0; i < fps; i++) p.update(dt, still, 0, a);
+    near(p.y, 10.5 - 0.3, 1e-9, 'feet in 0.5 m of snow, ' + fps + ' fps'); assert.ok(p.onGround);
+    // walking (the stick fully forward short of a run: WALK): the pace falls as 1 / (1 + sink / 0.25)
+    const walk = { ...still, moveY: 0.55 };
+    const q = new Player(); q.place(0, 10.5, 0);
+    for (let i = 0; i < fps * 3; i++) q.update(dt, walk, 0, a);
+    near(q.speed, WALK * snowPace(0.3), 0.01, 'pace in deep snow, ' + fps + ' fps');
+    near(snowPace(0.3), 1 / 2.2, 1e-12, 'the law');
+    // a jump out of it: take-off speed sqrt(0.4 / (0.4 + sink)) of a jump from firm ground
+    const r = new Player(); r.place(0, 10.2, 0); r.update(dt, still, 0, a);
+    r.update(dt, { ...still, jumpPressed: true }, 0, a);
+    let top = r.y; for (let i = 0; i < fps * 2; i++) { r.update(dt, still, 0, a); top = Math.max(top, r.y); }
+    const v = JUMP * snowJump(0.3), ideal = v * v / (2 * G);
+    near(top - (10.5 - 0.3), ideal, ideal * 0.015, 'jump out of deep snow, ' + fps + ' fps');
+  }
+  // bare ground: as before
+  const p = new Player(); p.place(0, 0, 0); p.update(1 / 30, still, 0, flat(0, { snow: 0 })); assert.equal(p.y, 0);
+});
+
+// The ground's skin under a snowfield in the sun, stepped as GROUND and GRANULAR step it (wgsl/sim.js): the skin comes
+// to the sun's warmth (Tsun) at 0.25 a second, the melt of the step is taken from the snow (GRANULAR) and its heat from
+// the skin (GROUND). `old`: the rule until this round (the skin pulled to 0 C at 2.5 a second, the melt from the rate
+// law alone). Returns the snow left and the skin's mean temperature.
+function snowfield(Tsun, snow0, secs, dt, old = false) {
+  let T = 0, snow = snow0, Tsum = 0, n = 0;
+  for (let t = 0; t < secs; t += dt) {
+    const T0 = T;
+    T += (Tsun - T) * (1 - Math.exp(-dt * 0.25));
+    const m = old ? Math.min(snow, (0.00004 * Math.max(T0, 0) + 0.0000004 * Math.max(T0, 0) ** 2) * dt) : meltStep(snow, T0, dt);
+    if (old) { if (snow >= 0.02 && T > 0) T -= T * Math.min(dt * 2.5, 1); }
+    else T -= m * LATENT;
+    snow -= m; Tsum += T; n++;
+  }
+  return { snow, T: Tsum / n };
+}
+test('melting snow takes its heat: slower, paid for, the ground held near 0 C, the same at every step', () => {
+  near(LATENT, (1000 / 3) * 334000 / 160, 1e-6, 'K per m of snow');
+  // a snowfield in sun 10.9 K over freezing (the lab's 12 C air, snow's albedo): an hour
+  const runs = [1 / 60, 1 / 30, 2 / 30, 4 / 30, 4 / 20].map(dt => snowfield(10.9, 1, 3600, dt));
+  const melted = runs.map(r => 1 - r.snow);
+  assert.ok(Math.max(...melted) - Math.min(...melted) < 0.06 * Math.min(...melted), 'same melt at every step: ' + melted.map(m => (m * 100).toFixed(2)).join(' ') + ' cm');
+  for (const r of runs) assert.ok(r.T > 0 && r.T < 1.2, 'the ground held near 0 C: ' + r.T);
+  // the heat paid: 0.25 x 160 x (Tsun - T) W/m2 into the skin, all of it to melting while the skin stays put
+  const paid = 0.25 * MELT.skin * (10.9 - runs[1].T) * 3600 / (MELT.rhoSnow * MELT.fusion);
+  near(melted[1], paid, paid * 0.05, 'melt = heat in / (rho L)');
+  const old = snowfield(10.9, 1, 3600, 1 / 30, true);
+  assert.ok(1 - old.snow > 5 * melted[1], `the old melt was far more than the heat could pay for: ${((1 - old.snow) * 100).toFixed(1)} cm against ${(melted[1] * 100).toFixed(1)} cm an hour`);
+  // never below 0 C from the melt itself, whatever the step
+  for (const dt of [1 / 60, 4 / 20, 1]) { let T = 50; const m = meltStep(1, T, dt); T -= m * LATENT; assert.ok(T >= -1e-9, 'no overshoot at dt ' + dt + ': ' + T); }
+  // when the snow is gone the ground warms
+  const thin = snowfield(10.9, 0.002, 3600, 1 / 30); assert.equal(thin.snow, 0);
+});

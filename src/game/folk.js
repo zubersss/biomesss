@@ -59,6 +59,7 @@
 // window moves. What befell a village (houses broken or burnt, people swallowed, what it knows) is remembered for as
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
+import { airUp } from './lift.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN, F_WHEAT, F_GREEN, F_PLOUGH, F_OASIS } from './villages.js';
@@ -1227,9 +1228,11 @@ export class Folk {
     // ---- what the simulation says is here
     const a = this._answer(c, sim), d = sim.folkData;
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
+    let upR = 0, upW = 0, upH = 0, upT = 10;      // (the makings of the air's rise there: game/lift.js airUp)
     if (a >= 0) {
       depth = d[a + 1]; ice = d[a + 2]; fire = d[a + 3]; temp = d[a + 4]; wx = d[a + 6]; wz = d[a + 7]; g = d[a + 8]; px = d[a + 9]; py = d[a + 10]; pz = d[a + 11];
       flat = d[a + 13]; fx = d[a + 14]; fz = d[a + 15]; sx = d[a + 16]; sz = d[a + 17]; snow = d[a + 18];
+      upR = d[a + 20]; upW = d[a + 21]; upH = d[a + 22]; upT = d[a + 23];
       // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
       c.fix += ((d[a] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
     }
@@ -1294,6 +1297,7 @@ export class Folk {
     if (up && (c.air || c.state === 'down' || c.heat > 0.3)) { c.climb = null; if (!c.air) { c.air = true; c.vy = 0; c.spin = (rnd() - 0.5) * 4; } }
     const f = this._fa;
     f.ground = ground; f.surface = surface; f.wx = wx; f.wz = wz; f.g = g; f.px = px; f.py = py; f.pz = pz; f.sx = sx; f.sz = sz; f.depth = depth;
+    f.upR = upR; f.upW = upW; f.upH = upH; f.upT = upT;
     f.ice = ice; f.snow = snow; f.fx = fx; f.fz = fz;
     // (the ground's friction, for one that lands or lies: LAND, by the sand the map has here)
     f.mu = c.air || c.state === 'down' || c.dead ? groundMu(ice, snow, map.layers ? map._bilinear(map.layers, c.x, c.z, 4, 0) : 0, depth) : LAND.mu;
@@ -1617,8 +1621,11 @@ export class Folk {
     c.vz += (f.pz + f.sz * ring) * dt;
     c.vy += (-G * f.g * (1 - borne) + f.py * (1 - inF * WHIRL_HOLD.foot)) * dt;
     // the air's drag against the wind it is in (ka: its kind's, KINDS.vt), exact for the step: v / (1 + ka |v| dt) of
-    // its way through the air, so no frame rate overshoots it (the player's own body, AIR_K, the same way)
-    { const rx = c.vx - f.wx, rz = c.vz - f.wz, ry = c.vy, k = 1 / (1 + ka * hyp3(rx, ry, rz) * dt); c.vx = f.wx + rx * k; c.vy = ry * k; c.vz = f.wz + rz * k; }
+    // its way through the air, so no frame rate overshoots it (the player's own body, AIR_K, the same way). The air's
+    // own rise or fall at its height (game/lift.js airUp: up a windward slope, over warm ground, over a fire) counts
+    // as the wind does: a light body thrown into rising air falls slower, or rises
+    { const wy = f.upR === undefined ? 0 : airUp(f.upR, f.upW, f.upT, f.upH, 0, c.y - f.ground);
+      const rx = c.vx - f.wx, rz = c.vz - f.wz, ry = c.vy - wy, k = 1 / (1 + ka * hyp3(rx, ry, rz) * dt); c.vx = f.wx + rx * k; c.vy = wy + ry * k; c.vz = f.wz + rz * k; }
     if (inF > 0) {
       const k = inF * light;
       c.vx += (wf[0] - c.vx) * Math.min(1, WHIRL_HOLD.side * k * dt); c.vz += (wf[1] - c.vz) * Math.min(1, WHIRL_HOLD.side * k * dt);

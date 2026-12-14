@@ -1,4 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
+import { LIFT, LATENT, MELT, AIR } from '../../game/lift.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -465,7 +466,17 @@ fn fogAt(q : vec2f) -> f32 {
 
 // ---- amounts that more than one stage needs (always from the old values)
 // Snow that melts this step (m of snow).
-fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt()); }
+fn meltOf(snow : f32, temp : f32) -> f32 { let t = max(temp, 0.0); ${LIFT ? `
+  // (no more than the heat the ground's skin has over 0 C can melt, handed over in ${MELT.hold} s: melting takes 334 kJ/kg,
+  // LATENT degrees of the skin for each metre of snow; game/lift.js. GROUND takes that heat off, so the snow holds the
+  // ground at 0 C and melts as fast as the sun and the air bring heat, not faster. Until this round the melt was this
+  // rate law alone and the ground was pulled to 0 C for nothing: about ten times the melt the heat could pay for)
+  let dt = stepDt();
+  return min(snow, min((0.00004 * t + 0.0000004 * t * t) * dt, t / ${LATENT.toFixed(1)} * min(dt / ${MELT.hold.toFixed(2)}, 1.0)));` :
+  'return min(snow, (0.00004 * t + 0.0000004 * t * t) * stepDt());'} }
+// The air's temperature over ground at height h (m): the place's at sea level, cooling with height (as GROUND has it)
+fn airTempAt(h : f32) -> f32 { return max(U.b.y - U.b.z * max(h, 0.0), -40.0); }
+const LATENT = ${LATENT.toFixed(1)};       // K of the ground's skin per metre of snow melted (game/lift.js)
 // How much faster a fire's heat crosses to a neighbour with the wind blowing along m/s from the burning cell toward
 // it (below nought: against the wind), in a wind of u m/s. Straight down the wind (1 + 0.07 u)^2, at most 6 times,
 // falling off as the eighth power of the cosine away from it (so a corner, at 45 degrees, gets a sixteenth of the
@@ -1491,7 +1502,10 @@ fn groundCell(id : vec3u) -> u32 {
   // cold was undone in the same step)
   for (var i = 0; i < 4; i++) { let sp = U.sources[i]; if (sp.w > 0.0) { T = mix(T, max(T, 4.0), falloff(distance(q, sp.xy), sp.w * 1.5)); } }
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
-  if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  ${LIFT ? `// snow melting takes its heat from the ground: the melt GRANULAR takes this step (the same meltOf of the same snow
+  // and the same temperature), LATENT degrees for each metre. It holds the ground at 0 C as long as snow is left,
+  // as fast as the pull to 0 C it replaces, and the heat is paid for (game/lift.js MELT)
+  T -= meltOf(l0.y, s0.y) * LATENT;` : 'if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }'}
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   // ---- the newer powers
   let newer = U.more.x + U.more.y + U.more.z + U.more.w + U.portal[0].w;
@@ -1847,7 +1861,7 @@ ${SIM_COMMON}
 @group(1) @binding(8) var tA : texture_2d<f32>;
 @group(1) @binding(9) var tK : texture_2d<f32>;
 @group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> outBuf : array<vec4f, 16>;
+@group(1) @binding(11) var<storage, read_write> outBuf : array<vec4f, 17>;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -1857,6 +1871,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
 }
 @compute @workgroup_size(1) fn main() {
   let size = U.a.z * U.a.w;
+  var wind0 = vec2f(0.0); var heat0 = 0.0;
   for (var i = 0; i < 3; i++) {
     let q = U.probes[i].xy; let uv = q / size;
     let solid = bil(tH, q).r; let depth = bil(tD, q).r;
@@ -1871,16 +1886,20 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
     outBuf[i * 4 + 2] = vec4f(gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w, s.w);
     outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
+    if (i == 0) { wind0 = wnd.xy; heat0 = wnd.w; }
   }
   // The last place is used differently: it is the player's surroundings added up, for the sound.
   //   fire near, running water near, sliding sand and snow near, sand and snow in the air near | rain here, boiling near, -, -
   let c = U.probes[0].xy;
-  var fire = 0.0; var water = 0.0; var slide = 0.0; var storm = 0.0; var boil = 0.0;
+  var fire = 0.0; var water = 0.0; var slide = 0.0; var storm = 0.0; var boil = 0.0; var warm = 0.0; var nears = 0.0;
   for (var j = 0; j < 8; j++) { for (var i = 0; i < 8; i++) {
     let off = (vec2f(f32(i), f32(j)) - 3.5) * 9.0;
     let q = c + off; let uv = q / size;
     let near = 1.0 / (1.0 + dot(off, off) / 220.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0); let a = textureSampleLevel(tA, sLin, uv, 0.0);
+    ${LIFT ? `// (how much warmer the ground round about is than the air over it, for the thermal: game/lift.js; up to ${AIR.warmMost} K, more is
+    // burning, whose heat rises in the plume)
+    warm += clamp(s.y - airTempAt(textureLoad(tH, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r), 0.0, ${AIR.warmMost.toFixed(1)}) * near; nears += near;` : ''}
     let w = textureSampleLevel(tV, sLin, uv, 0.0);
     fire += s.w * near; slide += (mm.x + mm.y) * near; storm += (a.x + a.y) * near;
     water += length(w.xy) * step(0.03, w.w) * near;
@@ -1894,6 +1913,12 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q0 = U.probes[0].xy;
   let rise = vec2f(bil(tH, q0 + vec2f(0.5, 0.0)).r - bil(tH, q0 - vec2f(0.5, 0.0)).r, bil(tH, q0 + vec2f(0.0, 0.5)).r - bil(tH, q0 - vec2f(0.0, 0.5)).r);
   outBuf[15] = vec4f(q0, finiteOr(rise.x, 0.0), finiteOr(rise.y, 0.0));
+  // the makings of the air's vertical speed where the player is (game/lift.js airUp): the wind up the slope at the
+  // ground, V . grad h (m/s; the slope across 6 m, two cells: the wind grid's 12 m cells already carry the flow over
+  // the land, and what it leaves out is the slope under the body), how much warmer the ground round about is than the
+  // air (K), the heat rising there (m/s), the air's temperature (C)
+  ${LIFT ? `let slope = vec2f(bil(tH, q0 + vec2f(3.0, 0.0)).r - bil(tH, q0 - vec2f(3.0, 0.0)).r, bil(tH, q0 + vec2f(0.0, 3.0)).r - bil(tH, q0 - vec2f(0.0, 3.0)).r) / 6.0;
+  outBuf[16] = vec4f(finiteOr(dot(wind0, slope), 0.0), finiteOr(warm / max(nears, 1e-3), 0.0), finiteOr(heat0, 0.0), airTempAt(bil(tH, q0).r));` : 'outBuf[16] = vec4f(0.0);'}
 }
 `;
 
@@ -3534,7 +3559,9 @@ fn main(@builtin(global_invocation_id) id : vec3u) {
 //   2: gravity (1 as usual), pull x, pull up (with a whirl's updraft), pull z
 //   3: char (most), flattened (most), water's flow x, z
 //   4: a ring of force's push x, z, snow depth, fuel (least: a house burnt out has none left)
-export const FOLK_POINTS = 480, FOLK_OUT = 5;      // (256 creatures + 160 houses + 64 shots: 448 until build 1145 left the last 32 shots unasked)
+//   5: the makings of the air's vertical speed there (game/lift.js airUp): the wind up the slope at the ground
+//      V . grad h (m/s), how much warmer the ground is than the air (K), the heat rising (m/s), the air's temperature (C)
+export const FOLK_POINTS = 480, FOLK_OUT = 6;      // (256 creatures + 160 houses + 64 shots: 448 until build 1145 left the last 32 shots unasked)
 export const FOLK_PROBE = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tH : texture_2d<f32>;
@@ -3587,6 +3614,12 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     outF[b + 2u] = vec4f(gr.x, gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w);
     outF[b + 3u] = vec4f(chr, flat, v.x, v.y);
     outF[b + 4u] = vec4f(sh.xy, at(tL, q).y, fuel);
+    ${LIFT ? `// (the slope across 6 m as the player's probe has it; the ground's warmth at its own spot, the probe's patch being
+    // the player's alone)
+    let air = pw.v + wh.xy + portalWind(q) + gravAir(q);
+    let slope = vec2f(bil(tH, q + vec2f(3.0, 0.0)).r - bil(tH, q - vec2f(3.0, 0.0)).r, bil(tH, q + vec2f(0.0, 3.0)).r - bil(tH, q - vec2f(0.0, 3.0)).r) / 6.0;
+    let tAir = airTempAt(solid);
+    outF[b + 5u] = vec4f(finiteOr(dot(air, slope), 0.0), clamp(at(tS, q).y - tAir, 0.0, ${AIR.warmMost.toFixed(1)}), finiteOr(wF.w, 0.0), tAir);` : 'outF[b + 5u] = vec4f(0.0);'}
   }
 }
 `;

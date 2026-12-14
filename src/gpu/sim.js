@@ -295,10 +295,11 @@ export class Sim {
     this.puffs = 0;               // the same for the big soft puffs alone
     this.particleGate = 1;        // how freely new big puffs may be born, 0..1
     this.smallGate = 1;           // and the small ones (sand, snow, leaves, rain, embers, lifted water)
-    this.probeBuf = device.createBuffer({ label: 'probe', size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
-    this.probeBytes = PROBES * PROBE_FLOATS * 4;
+    // (and four more numbers after the places': the makings of the air's vertical speed at the player, PROBE outBuf[16])
+    this.probeBuf = device.createBuffer({ label: 'probe', size: (PROBES * PROBE_FLOATS + 4) * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.probeBytes = (PROBES * PROBE_FLOATS + 4) * 4;
     this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: this.probeBytes + CENSUS_SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
-    this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
+    this.probe = new Float32Array(PROBES * PROBE_FLOATS + 4);      // latest values (a few frames old)
     this.probePoints = new Float32Array(PROBES * 2);
     this.probeHold = 0;
     // people, animals, houses and what they throw: points to look at (see FOLK_PROBE), and what was there

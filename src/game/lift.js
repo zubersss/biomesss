@@ -1,0 +1,105 @@
+// The air going up and down, deep snow underfoot, and the heat snow takes to melt (physics round "lift").
+// The simulation reports, where the player (main.js) and each body of the folk (folk.js) is, the makings of the
+// air's vertical speed near the ground (wgsl/sim.js PROBE, FOLK_PROBE); these laws turn them into the vertical speed of
+// the air at a height over the ground, in m/s, up positive. Each part has its own law, and each part fades with
+// height its own way:
+//   ridge   wind blown up a slope must rise with it: at the ground w = V . grad h exactly (the air cannot go into the
+//           land), less with height as the flow over a hill evens out over about the hill's own half-width
+//   thermal ground warmer than the air above it heats it from below, and the warmed air rises: Deardorff's convective
+//           speed w* = (g / T  H / (rho cp)  zi)^(1/3) with H = h (Tground - Tair) the heat the ground gives the air,
+//           and the profile of the vertical motion it drives through the layer it mixes (Lenschow et al. 1980:
+//           sigma_w = 1.34 (z/zi)^(1/3) (1 - 0.8 z/zi) w*)
+//   plume   what rises over a fire: the wind grid's heat (.w, m/s, as the particles and the clouds already read it),
+//           fading over 260 m as the clouds take it (wgsl/sim.js CLOUDS)
+//   rain    under heavy rain the air is cooled by what evaporates into it and sinks (a downdraft): from the cloud's
+//           base it falls as fast as that cooling's buoyancy over the height takes it, sqrt(2 g H dT / T), and it
+//           spreads out along the ground in the last hundred metres or so
+// A power's own updraft (a whirl's lift, a gravity lift) is not here: it already acts on the bodies as an acceleration
+// (the probe's pull up), and counting it as air too would count it twice.
+// ?lift=0: the air as it was (no vertical air, snow under the feet as hard as rock, snow melting with no heat taken).
+export const LIFT = typeof location === 'undefined' || new URLSearchParams(location.search).get('lift') !== '0';
+
+const G = 9.81;
+export const AIR = {
+  hill: 100,          // m: the half-width of the hills the ridge lift comes off (the lab's hill is some 150 m round, its
+                      // steep faces about 100 m across), so at 100 m over the slope a quarter of the lift is left
+  zi: 1000,           // m: the depth of the layer a sunny day's convection mixes (a typical afternoon's)
+  hc: 10,             // W/(m2 K): what the ground gives the air for each degree it is warmer, by convection alone
+                      // (McAdams: 5.7 + 3.8 u in a 1 m/s breeze)
+  rhoCp: 1.2 * 1005,  // J/(m3 K): air's heat capacity
+  warmMost: 30,       // K: more than this over the air the ground is burning, and its heat rises as the plume, not here
+  plume: 260,         // m: the plume fades over this (the clouds' own reading of the heat)
+  base: 1000,         // m: a rain cloud's base, the height the downdraft falls through
+  wetBulb: 3,         // K: how far evaporation can cool the air under the cloud (to its wet-bulb temperature)
+  cloudburst: 2.8e-5, // m/s of water (100 mm an hour): rain this hard or harder cools the air under it as far as it goes
+  outflow: 100,       // m: in the last this many metres the downdraft turns and spreads along the ground
+};
+
+// The ridge lift at `hag` m over the ground, from w0 = V . grad h at the ground (m/s): w0 (a / (a + z))^2. (The
+// disturbance a hill makes in the flow over it dies away over about its own width; this square is a chosen shape for
+// that decay, not a solved flow.)
+export function ridgeUp(w0, hag) { const a = AIR.hill, z = Math.max(0, hag); return w0 * (a / (a + z)) * (a / (a + z)); }
+// Deardorff's convective speed (m/s) over ground `warm` K warmer than the air, which is at `tAir` degrees C.
+export function convective(warm, tAir) {
+  const dT = Math.min(Math.max(warm, 0), AIR.warmMost), T = Math.max(tAir + 273.15, 150);
+  if (!(dT > 0)) return 0;
+  return Math.cbrt(G / T * AIR.hc * dT / AIR.rhoCp * AIR.zi);
+}
+// The vertical motion the convection drives at `hag` m (Lenschow's profile of its spread, the speed a flyer circling in
+// the rising air finds), going out between 0.9 and 1.1 of the mixed layer's depth.
+export function thermalUp(wStar, hag) {
+  if (!(wStar > 0) || !(hag > 0)) return 0;
+  const s = hag / AIR.zi, top = s < 0.9 ? 1 : s > 1.1 ? 0 : (1.1 - s) / 0.2;
+  return 1.34 * Math.cbrt(Math.min(s, 1)) * Math.max(0, 1 - 0.8 * s) * wStar * top;
+}
+// The fire's plume at `hag` m, from the wind grid's heat there (m/s).
+export function plumeUp(heat, hag) { return heat > 0 ? heat * Math.exp(-Math.max(0, hag) / AIR.plume) : 0; }
+// The downdraft (m/s, below nought) under rain falling `rain` m/s of water, at `hag` m. How far the air is cooled grows
+// with how much rain there is to evaporate, to the wet bulb at a cloudburst and beyond.
+export function rainDown(rain, hag) {
+  if (!(rain > 0)) return 0;
+  const cool = AIR.wetBulb * Math.min(1, rain / AIR.cloudburst), w = Math.sqrt(2 * G * AIR.base * cool / 285);
+  return -w * Math.min(1, Math.max(0, hag) / AIR.outflow);
+}
+// All of it: the vertical speed of the air (m/s) at `hag` m over the ground. ridge0: V . grad h at the ground, m/s;
+// warm: how much warmer the ground round about is than the air, K; tAir: the air's temperature, C; heat: the wind grid's
+// heat there, m/s; rain: m/s of water.
+export function airUp(ridge0, warm, tAir, heat, rain, hag) {
+  if (!LIFT) return 0;
+  const w = ridgeUp(ridge0 || 0, hag) + thermalUp(convective(warm || 0, tAir || 0), hag) + plumeUp(heat || 0, hag) + rainDown(rain || 0, hag);
+  return Number.isFinite(w) ? Math.max(-30, Math.min(30, w)) : 0;
+}
+
+// ---- deep snow
+// A step packs the snow under it: snow at a third of water's density (the simulation's) packed to about 0.8 under a
+// boot gives 0.6 of its depth; and the leg finds a firm footing no deeper than 0.35 m (a calf's depth: under it the old
+// snow has settled hard). Snow thinner than 0.1 m is packed flat at once and not felt; up to 0.2 m the sinking comes in.
+export const SNOW = { share: 0.6, most: 0.35, from: 0.1, full: 0.2, stride: 0.25, push: 0.4 };
+export function snowSink(snow) {
+  if (!LIFT || !(snow > SNOW.from)) return 0;
+  const t = Math.min(1, (snow - SNOW.from) / (SNOW.full - SNOW.from)), k = t * t * (3 - 2 * t);
+  return Math.min(SNOW.share * snow, SNOW.most) * k;
+}
+// Walking out of it: each stride lifts the foot out of its hole and pushes the snow ahead, work that grows with the
+// depth sunk. Taken at a fixed effort, the speed falls as 1 / (1 + sink / 0.25 m): a quarter metre of sinking doubles
+// a stride's work and halves the pace (at the deepest, 0.35 m, 42 per cent of it: wading knee-deep snow).
+export function snowPace(sink) { return 1 / (1 + Math.max(0, sink) / SNOW.stride); }
+// Jumping out of it: the legs push over about 0.4 m, and snow still packing under the feet gives way through `sink` of
+// that; the share of the push's work kept is 0.4 / (0.4 + sink), and the take-off speed goes as its square root.
+export function snowJump(sink) { return Math.sqrt(SNOW.push / (SNOW.push + Math.max(0, sink))); }
+
+// ---- the heat snow takes to melt (wgsl/sim.js meltOf and GROUND use these numbers)
+// Melting a metre of snow (a third of water's density, 334 kJ/kg) takes 333 x 334000 J/m2. The ground's temperature in
+// the simulation is a thin skin: it comes to the sun's warmth at 0.25 a second, and the heat it trades with the air and
+// the sky for each degree is some 40 W/(m2 K) (convection and the sky's radiation together), so the skin holds
+// 40 / 0.25 = 160 J/(m2 K). Melting a metre of snow therefore cools it by LATENT degrees.
+export const MELT = { rhoSnow: 1000 / 3, fusion: 334000, skin: 160, hold: 0.4 };
+export const LATENT = MELT.rhoSnow * MELT.fusion / MELT.skin;
+// The CPU copy of meltOf (wgsl/sim.js): metres of snow melted in a step of dt at skin temperature t (C), and how much
+// that cools the skin. The old rate law stands, but the melt can take no more heat than the skin has over 0 C, handed
+// over in `hold` s (0.4 s: the 2.5 a second the old pull to 0 C ran at, so the ground is held as near 0 C as before,
+// and longer than any step, so it never overshoots below 0).
+export function meltStep(snow, t, dt) {
+  const T = Math.max(t, 0), rate = (0.00004 * T + 0.0000004 * T * T) * dt;
+  return Math.min(snow, LIFT ? Math.min(rate, T / LATENT * Math.min(dt / MELT.hold, 1)) : rate);
+}

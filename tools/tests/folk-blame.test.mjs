@@ -7,6 +7,8 @@
 let seed = 4242; Math.random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const { Folk, VILLAGER, CHILD, SPEAR, ARCHER, DEER, WOLF, BISON } = await import('../../src/game/folk.js');
 const { Powers, FIRE, MIST, LIGHTNING } = await import('../../src/game/powers.js');
+const { FOLK_OUT } = await import('../../src/gpu/wgsl/sim.js');
+const STRIDE = FOLK_OUT * 4;      // (numbers the simulation answers per creature, house or shot)
 
 const size = 3072, cell = 3, n = size / cell, RIDGE = 1800;
 // flat land at 20 m, and a ridge 14 m high running north-south at x = 1800
@@ -26,7 +28,7 @@ const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ?
 // puts its made-up creatures where it wants them.
 function world() {
   const map = makeMap(), F = new Folk(map), P = fakePowers();
-  const sim = { resetGen: 0, folkGot: -1, folkSeq: 0, folkData: new Float32Array(400 * 20), folkPoints: new Float32Array(400 * 4), folkN: 0, addFuel() {} };
+  const sim = { resetGen: 0, folkGot: -1, folkSeq: 0, folkData: new Float32Array(400 * STRIDE), folkPoints: new Float32Array(400 * 4), folkN: 0, addFuel() {} };
   const player = { x: 1500, y: 20, z: 1500, vx: 0, vy: 0, vz: 0, flying: false, yaw: 0 };
   const ctx = { dt: 1 / 30, player, cam: { x: 1500, y: 23, z: 1506 }, powers: P, sim, world: { sunDir: [0.5, 0.6, 0.5] }, leap: { how: '', x: 0, y: 0, z: 0 } };
   const news = [], pins = [];
@@ -267,8 +269,8 @@ const OX = 1300, OZ = 1500;
     if (knows) { w.stand(h.x + h.rad + 25, h.z, 5); w.run(4); w.stand(h.x + h.rad + 25, h.z); w.run(1); }
     else w.run(1);
     // the simulation's answer for the house: fire in it
-    const sim = w.sim; sim.folkGot = 1e9; const o = h.slot * 20; sim.folkData[o + 3] = 1; sim.folkData[o + 19] = 1;
-    for (const c of F.creatures) { const k = c.slot * 20; sim.folkData[k] = height(c.x, c.z); sim.folkData[k + 4] = 10; sim.folkData[k + 8] = 1; }
+    const sim = w.sim; sim.folkGot = 1e9; const o = h.slot * STRIDE; sim.folkData[o + 3] = 1; sim.folkData[o + 19] = 1;
+    for (const c of F.creatures) { const k = c.slot * STRIDE; sim.folkData[k] = height(c.x, c.z); sim.folkData[k + 4] = 10; sim.folkData[k + 8] = 1; }
     w.run(1.5);
     check(knows ? 'a house of a village that knows burns, the player in view: the village is angry at them' : 'a house burns and no one knows what the player is: the village is afraid, not angry',
       knows ? w.v.angry > 0 && watcher.state === 'hostile' : w.v.angry === 0 && w.v.fear > 0 && watcher.state !== 'hostile', { fire: h.fire, angry: w.v.angry, fear: w.v.fear, watcher: watcher.state });
@@ -491,7 +493,7 @@ const OX = 1300, OZ = 1500;
   w.v.knows = true; F.state.get(w.v.id).knows = true; a.knows = true; b.knows = true; w.run(0.5);
   // (what the simulation answers for each spot: the ground, the ice there (growing at a's spot, none at b's), the air)
   let iceA = 0;
-  const answer = () => { sim.folkGot = F._seq + 1e6; for (const [c, ice] of [[a, iceA], [b, 0]]) { const o = c.slot * 20; sim.folkData[o] = height(c.x, c.z); sim.folkData[o + 2] = ice; sim.folkData[o + 4] = -6; } };
+  const answer = () => { sim.folkGot = F._seq + 1e6; for (const [c, ice] of [[a, iceA], [b, 0]]) { const o = c.slot * STRIDE; sim.folkData[o] = height(c.x, c.z); sim.folkData[o + 2] = ice; sim.folkData[o + 4] = -6; } };
   w.brush(0, { kind: 5, x: size / 2, z: size / 2, r: 1e5, s: 1, mode: 1 });           // (over the whole map)
   w.run(1, () => { iceA += 0.004; answer(); });
   check('2. a whole-map freeze: one where ice grows round it is frozen in place', a.state === 'frozen' && a.frozen > 0.5, [a.state, a.frozen]);
