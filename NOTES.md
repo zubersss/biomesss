@@ -5337,3 +5337,44 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   clouds step 4.78 -> 4.14. Inspected all three meshes, movement, casting and a prairie pose film.
   No GPU errors. Nine suites plus unroll, ground-pack, traveller, powers and powers2 passed.
   Terrain vertex reads unchanged at 32/52/28. Phone frame time and memory headroom still unknown.
+
+## The hero's hands and the powers' gestures (2026-12-14, claude/hero-powers)
+Owner: "fix the hands and how the powers are used i want them to power specfic and to make sense for what the power is doing".
+
+**Hands (pack v2).** The supplied rig has 24 joints and no fingers, so the hands were a half-open claw in every pose
+and the hilt floated beside the open hand. `tools/pack-hands.mjs` makes `site/assets/hero/traveller-v2.bin.gz` from
+v1 without the GLB: two joints for each of five digits on each hand (44 joints). It finds each hand's frame from the
+vertices weighted mostly to that hand (principal axes: along the fingers, across the knuckles, the palm's normal), the
+digit lines were read from slices of that mesh (the low-poly fingers are fused at the webbing, so connectivity does
+not separate them), and each vertex near a digit beyond its base is shared out with a Gaussian across the line and a
+smoothstep across each knuckle, at most four influences. Only weights and the header change: meshes, clips and
+textures are the same bytes, 10,639,449 bytes against 10,637,525 (+1.9 KB). The clips still animate the first 24
+joints (`meta.clipJoints`); the fingers are posed in `game/hands.js`: eleven shapes (relaxed, fist, grip, flat, cup,
+claw, point, two, spread, blade, hook), eased per hand with `exp(-dt k)`, with a flutter for the Mist.
+Loading: v2 is fetched; only if it is missing or unreadable is v1 fetched (never both). `?hands=0` fetches v1.
+The palette, the `parents.length` check and the WGSL array are 44 (`MAX_JOINTS`); v1 fills the first 24.
+
+**Sword grip.** `figTip` now also gives the blade's way through the old animation's turns (`out[6..8]`); the right
+hand closes (grip shape), turns at the wrist so the line from the little finger's knuckle to the index's runs along
+the blade, and the sword's offset (`fu[20..22]`) puts the hilt through the fist's centre (`meta.grips`). v1 keeps the
+old palm point.
+
+**Gestures (`game/gestures.js`, `?gest=0` for the old static ones).** Driven by what the power is doing:
+`world.castAbility / castForm / castSent / castLetGo / castLetGoAbility / castLetGoTap / castStrike / castAim /
+castDir` from `Powers` (main.js). The lead arm is the one on the aim's side; targets are authored in an aim frame and
+solved by a two-bone arm IK (`TravellerMotion.solveArm`: elbow toward a pole, the hinge kept, half the hand's roll
+taken by the forearm so the wrist does not wrap) with the hand turned to a finger and palm direction. Every target
+rides a critically damped spring (exact for any dt) and every weight an exponential ease; a cast has anticipation,
+action, follow-through (per power, 0.42-0.6 s) and settle. The torso turns part way to the aim, the head follows,
+crouches come from the landing clip under the arms. Wind stirs then pushes (tornado: hand circling overhead, the
+other pointing), Fire presses palm-down (fireball held up on the palm and thrown with a torso whip; fire out smothers
+with both palms), Water lifts palms-up and sweeps a wave, Gravity claws and draws in (throw heaves; black hole squeezed
+between cupped hands; fields press down or raise), Ice sweeps a blade hand low and chops, Storm raises a finger and
+snaps it down at the bolt (orb cupped then pushed), Mist breathes wide with fluttering fingers, Bloom leans in and
+rises palms-up (overgrowth sweep, revive bowed, giant trees arms high), Time draws a clock hand with two fingers
+(backwards for rewind; a stop palm for the tap), Space hooks and tears the air open and pushes through. The hand light
+sits at the palm centres; the fireball in hand sits on the casting palm (`Powers.castHand`).
+
+Costs: one skinned draw, no new stage; the uniform grows by 20 matrices (1.3 KB). CPU for the traveller's step on
+this container: 3.7-8.4 µs (v1, old) -> 12.6-19.1 µs (v2, new casts) per frame, so about 0.01 ms more here; allow
+a few times that on the phone. Terrain vertex reads unchanged. Rigs: `tools/tests/hands.js`, `tools/tests/gestures.js`.

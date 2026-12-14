@@ -7,7 +7,7 @@ ${FRAME}
 struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
-  bone : array<mat4x4f,24>
+  bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
 fn turn(p: vec3f) -> vec3f {

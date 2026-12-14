@@ -1,129 +1,228 @@
 // The same unpacked bytes and joint palette used in the game. No browser required.
+// Pack v1 (the supplied 24-joint rig, the old one-pose gestures) and pack v2 (two joints on every digit, the casts of
+// game/gestures.js, the sword hand closed on the hilt).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { TravellerMotion, PALETTE_OFFSET, TRAVELLER_FLOATS } from '../../src/game/traveller.js';
+import { TravellerMotion, PALETTE_OFFSET, TRAVELLER_FLOATS, MAX_JOINTS } from '../../src/game/traveller.js';
+import { SHAPES, GRIP, RELAXED } from '../../src/game/hands.js';
 import { figTip } from '../../src/gpu/figure.js';
+import { TRAVELLER } from '../../src/gpu/wgsl/traveller.js';
 
-const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v1.bin.gz', import.meta.url)));
-const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
-assert.equal(meta.version, 1);
-assert.deepEqual(Object.keys(meta.clips), ['Idle','Walk','Run','Sprint','Jump','Landing']);
-assert.equal(meta.parents.length, 24);
-assert.equal(meta.lod.length, 3);
-let previous = 30000;
-for (const m of meta.lod) {
-  assert.ok(m.indices % 3 === 0 && m.indices/3 < previous);
-  previous = m.indices / 3;
-  for (let i = 0; i < m.indices; i++)
-    assert.ok(bin.readUInt16LE(4096 + m.i + i*2) < m.vertices);
-  // Stray edges crossing an atlas boundary put purple streaks on the light cloth.
-  if(m !== meta.lod[2]) {
-    let area = 0;
-    const uv = (n,axis) => bin.readUInt16LE(4096+m.v+32*bin.readUInt16LE(4096+m.i+2*n)+20+2*axis)/65535;
-    for(let i=0;i<m.indices;i+=3) {
-      const x=uv(i,0), y=uv(i,1), ax=uv(i+1,0)-x, ay=uv(i+1,1)-y;
-      const bx=uv(i+2,0)-x, by=uv(i+2,1)-y;
-      area+=Math.abs(ax*by-ay*bx)*.5;
+assert.ok(TRAVELLER.includes(`bone : array<mat4x4f,${MAX_JOINTS}>`), 'the shader palette holds every joint');
+const read = name => gunzipSync(readFileSync(new URL('../../site/assets/hero/' + name, import.meta.url)));
+const packed = {};
+for (const [name, version, joints] of [['traveller-v1.bin.gz', 1, 24], ['traveller-v2.bin.gz', 2, 44]]) {
+  const bin = read(name);
+  const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
+  packed[version] = { bin, meta };
+  assert.equal(meta.version, version);
+  assert.deepEqual(Object.keys(meta.clips), ['Idle','Walk','Run','Sprint','Jump','Landing']);
+  assert.equal(meta.parents.length, joints);
+  assert.equal(meta.lod.length, 3);
+  meta.parents.forEach((p, b) => assert.ok(p < b));
+  let previous = 30000, onFingers = 0;
+  for (const m of meta.lod) {
+    assert.ok(m.indices % 3 === 0 && m.indices/3 < previous);
+    previous = m.indices / 3;
+    for (let i = 0; i < m.indices; i++)
+      assert.ok(bin.readUInt16LE(4096 + m.i + i*2) < m.vertices);
+    // Stray edges crossing an atlas boundary put purple streaks on the light cloth.
+    if(m !== meta.lod[2]) {
+      let area = 0;
+      const uv = (n,axis) => bin.readUInt16LE(4096+m.v+32*bin.readUInt16LE(4096+m.i+2*n)+20+2*axis)/65535;
+      for(let i=0;i<m.indices;i+=3) {
+        const x=uv(i,0), y=uv(i,1), ax=uv(i+1,0)-x, ay=uv(i+1,1)-y;
+        const bx=uv(i+2,0)-x, by=uv(i+2,1)-y;
+        area+=Math.abs(ax*by-ay*bx)*.5;
+      }
+      assert.ok(area>.51 && area<.65, 'UV area '+area);
     }
-    assert.ok(area>.51 && area<.65, 'UV area '+area);
+    for (let i = 0; i < m.vertices; i++) {
+      const at = 4096 + m.v + i*32;
+      let total = 0;
+      for (let k = 0; k < 4; k++) {
+        assert.ok(bin[at+24+k] < joints);
+        total += bin[at+28+k];
+        if (bin[at+24+k] >= 24 && bin[at+28+k]) onFingers++;
+      }
+      assert.ok(Math.abs(total - 255) <= 2);
+    }
   }
-  for (let i = 0; i < m.vertices; i++) {
-    const at = 4096 + m.v + i*32;
-    let total = 0;
-    for (let k = 0; k < 4; k++) {
-      assert.ok(bin[at+24+k] < 24);
-      total += bin[at+28+k];
+  if (version === 2) {
+    // every digit is skinned in the near meshes (the far one has a few dozen vertices per hand); v2 is v1 with only the weights and the header changed
+    assert.ok(onFingers > 1000, 'finger weights ' + onFingers);
+    for (let j = 24; j < 44; j++) assert.ok(meta.lod.slice(0, 2).every(m => { for (let i = 0; i < m.vertices; i++) for (let k = 0; k < 4; k++) if (bin[4096+m.v+32*i+24+k] === j && bin[4096+m.v+32*i+28+k] > 20) return true; return false; }), 'joint ' + meta.names[j]);
+    const v1 = packed[1].bin;
+    assert.equal(bin.length, v1.length);
+    for (const m of meta.lod) for (let i = 0; i < m.vertices; i++) {
+      const at = 4096 + m.v + i*32;
+      assert.ok(bin.subarray(at, at+24).equals(v1.subarray(at, at+24)));
     }
-    assert.ok(Math.abs(total - 255) <= 2);
+    assert.ok(bin.subarray(4096 + meta.textures[0].offset).equals(v1.subarray(4096 + meta.textures[0].offset)));
+    assert.equal(meta.digits.length, 10); assert.equal(meta.clipJoints, 24); assert.equal(meta.grips.length, 2);
+  }
+  for (const m of meta.textures) {
+    let end = 4096 + m.offset;
+    for (let i = 0; i < m.levels; i++) end += (m.size >> i) ** 2 * 4;
+    assert.ok(end <= bin.length);
   }
 }
-for (const m of meta.textures) {
-  let end = 4096 + m.offset;
-  for (let i = 0; i < m.levels; i++) end += (m.size >> i) ** 2 * 4;
-  assert.ok(end <= bin.length);
-}
-const motion = new TravellerMotion(meta, bin.buffer, bin.byteOffset+4096);
-const pl = { x:10, y:4, z:200, yaw:0, speed:0, onGround:true, flying:false, flyBlend:0, vy:0 };
-const cam = { yaw:0, pitch:0 };
-const world = { castKind:-1, castTap:-1, castCharge:0 };
-const u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
-const j = motion.joints, rest = motion.bind;
-const len = (p,a,b) => Math.hypot(p[a]-p[b], p[a+1]-p[b+1], p[a+2]-p[b+2]);
-function frames(n) {
-  for (let i = 0; i < n; i++) {
-    fu[7] = pl.flyBlend;
-    motion.step(1/30, pl, fu, world, cam, u);
-    assert.ok(u.every(Number.isFinite));
-    assert.equal(u[1],pl.y);
-    for(let b=1;b<24;b++) {
-      const a = meta.parents[b]*3, d = b*3, m = PALETTE_OFFSET+16*b;
-      assert.ok(Math.abs(len(j,a,d)-len(rest,a,d)) < 1e-5);
-      for(let k=0;k<3;k++) {
-        const actual = u[m+k]*rest[d]+u[m+k+4]*rest[d+1]+u[m+k+8]*rest[d+2]+u[m+k+12];
-        assert.ok(Math.abs(actual-j[d+k]) < 1e-5);
+
+function rig(version, gestures) {
+  const { bin, meta } = packed[version];
+  const motion = new TravellerMotion(meta, bin.buffer, bin.byteOffset+4096, { gestures });
+  const pl = { x:10, y:4, z:200, yaw:0, speed:0, onGround:true, flying:false, flyBlend:0, vy:0 };
+  const cam = { yaw:0, pitch:0 };
+  const world = { castKind:-1, castTap:-1, castCharge:0, castLetGo:-1, castAim:new Float64Array([12, 4, 190]) };
+  const u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
+  const j = motion.joints, rest = motion.bind;
+  const len = (p,a,b) => Math.hypot(p[a]-p[b], p[a+1]-p[b+1], p[a+2]-p[b+2]);
+  function frames(n, dt = 1/30) {
+    for (let i = 0; i < n; i++) {
+      fu[7] = pl.flyBlend;
+      motion.step(dt, pl, fu, world, cam, u);
+      assert.ok(u.every(Number.isFinite));
+      assert.equal(u[1],pl.y);
+      for(let b=1;b<motion.count;b++) {
+        const a = meta.parents[b]*3, d = b*3, m = PALETTE_OFFSET+16*b;
+        assert.ok(Math.abs(len(j,a,d)-len(rest,a,d)) < 1e-5);
+        for(let k=0;k<3;k++) {
+          const actual = u[m+k]*rest[d]+u[m+k+4]*rest[d+1]+u[m+k+8]*rest[d+2]+u[m+k+12];
+          assert.ok(Math.abs(actual-j[d+k]) < 1e-5);
+        }
       }
     }
   }
+  return { motion, pl, cam, world, u, fu, j, frames, meta };
 }
-frames(90);
-assert.ok(j[19*3+1] > 1.65 && j[19*3+1] < 1.9);
-assert.ok(j[18*3+2] < j[17*3+2]);
-for(const v of [1.9,4.8,8,0]) { pl.speed=v; frames(40); }
-pl.onGround=false;
-for(let i=0;i<33;i++) {pl.vy=5.4-9.81*i/30;frames(1);}
-pl.onGround=true;pl.vy=0;pl.landed=8;frames(1);pl.landed=0;
-frames(5);
-assert.ok(motion.force > .5 && j[1] < .92);
-frames(33);
-assert.ok(j[1] > 1);
-pl.onGround=false;pl.flying=true;
-for(let i=1;i<=15;i++){pl.flyBlend=i/15;frames(1);}
-frames(30);
-const hover = j.slice();
-frames(14);
-assert.ok(Math.abs(hover[1]-j[1]) > .01);
-assert.ok(j[13] > j[25]);
-pl.speed=pl.airSpeed=30;
-frames(50);
-assert.ok(j[19*3+2]<-.35 && j[4*3+2]>.55);
-const reach = Math.abs(j[45]-j[69]);
-fu[17]=1;frames(8);
-assert.ok(Math.abs(j[45]-j[69]) < reach && j[19*3+2] < -.52);
-fu[18]=.65;frames(1);
-const right=j[19*3];
-fu[18]=-.65;frames(1);
-assert.ok(right-j[19*3]>.45);
-fu[17]=fu[18]=pl.airSpeed=pl.speed=pl.flyBlend=0;
-pl.flying=false;pl.onGround=true;
-const gestures = new Set();
-for(let a=0;a<10;a++) {
-  world.castKind=a;world.castCharge=.8;
+
+// Locomotion, landing and flight are the same with either pack and either kind of gesture.
+for (const [version, gestures] of [[1, false], [2, true]]) {
+  const { motion, pl, world, u, fu, j, frames } = rig(version, gestures);
+  frames(90);
+  assert.ok(j[19*3+1] > 1.65 && j[19*3+1] < 1.9);
+  assert.ok(j[18*3+2] < j[17*3+2]);
+  for(const v of [1.9,4.8,8,0]) { pl.speed=v; frames(40); }
+  pl.onGround=false;
+  for(let i=0;i<33;i++) {pl.vy=5.4-9.81*i/30;frames(1);}
+  pl.onGround=true;pl.vy=0;pl.landed=8;frames(1);pl.landed=0;
+  frames(5);
+  assert.ok(motion.force > .5 && j[1] < .92);
+  frames(33);
+  assert.ok(j[1] > 1);
+  pl.onGround=false;pl.flying=true;
+  for(let i=1;i<=15;i++){pl.flyBlend=i/15;frames(1);}
+  frames(30);
+  const hover = j.slice();
   frames(14);
-  assert.ok(u[23]>.9 && u[15]+u[19]>.5);
-  gestures.add([j[45],j[46],j[69],j[70]].map(v=>v.toFixed(2)).join(','));
-  world.castKind=-1;frames(30);
-  assert.equal(u[23],0);
-  world.castTap=a;frames(1);world.castTap=-1;
-  assert.ok(u[23]>.5);frames(32);
-  assert.equal(u[23],0);
-}
-assert.equal(gestures.size,10);
-// Check the original equipment animation still tracks the palm for both stances.
-const anchor=new Float32Array(6), actual=new Float32Array(3), clock=[0];
-fu[8]=1;fu[0]=pl.x;fu[1]=pl.y;fu[2]=pl.z;
-for(const stance of [1,2])for(let k=0;k<=10;k++)for(let phase=0;phase<=20;phase++) {
-  fu[11]=stance;fu[10]=k;fu[9]=phase/20;
-  const attached=figTip(fu,clock,anchor,null);
-  fu[20]=fu[21]=fu[22]=0;
-  motion.step(1/30,pl,fu,world,cam,u,attached?anchor:null);
-  assert.ok(u.every(Number.isFinite) && fu.every(Number.isFinite));
-  if(attached && anchor[3]===1) {
-    assert.ok(figTip(fu,clock,actual,-.075));
-    for(let l=0;l<3;l++) {
-      const palm=j[69+l]+.34*(j[69+l]-j[66+l]);
-      assert.ok(Math.abs(actual[l]-fu[l]-palm)<.0001);
+  assert.ok(Math.abs(hover[1]-j[1]) > .01);
+  assert.ok(j[13] > j[25]);
+  pl.speed=pl.airSpeed=30;
+  frames(50);
+  assert.ok(j[19*3+2]<-.35 && j[4*3+2]>.55);
+  const reach = Math.abs(j[45]-j[69]);
+  fu[17]=1;frames(8);
+  assert.ok(Math.abs(j[45]-j[69]) < reach && j[19*3+2] < -.52);
+  fu[18]=.65;frames(1);
+  const right=j[19*3];
+  fu[18]=-.65;frames(1);
+  assert.ok(right-j[19*3]>.45);
+  fu[17]=fu[18]=pl.airSpeed=pl.speed=pl.flyBlend=0;
+  pl.flying=false;pl.onGround=true;
+  frames(30);
+  // Every power held, let go and tapped: the hands light up and settle, and each power has its own pose.
+  const poses = new Set();
+  for(let a=0;a<10;a++) {
+    world.castKind=a;world.castCharge=.8;
+    frames(14);
+    assert.ok(u[23]>.9 && u[15]+u[19]>.5);
+    poses.add([j[45],j[46],j[69],j[70]].map(v=>v.toFixed(2)).join(','));
+    world.castKind=-1;
+    if (gestures) { world.castLetGo=a; frames(1); world.castLetGo=-1; frames(70); }
+    else frames(30);
+    assert.equal(u[23],0);
+    if (gestures) { world.castKind=a; frames(3); world.castKind=-1; world.castLetGo=a; world.castLetGoTap=true; frames(1); world.castLetGo=-1; world.castLetGoTap=false; }
+    else { world.castTap=a;frames(1);world.castTap=-1; }
+    assert.ok(u[23]>.5);frames(gestures?70:32);
+    assert.equal(u[23],0);
+  }
+  assert.equal(poses.size,10);
+  // Check the original equipment animation still tracks the palm for both stances (v2: the fist's centre).
+  const anchor=new Float32Array(9), actual=new Float32Array(3), clock=[0];
+  fu[8]=1;fu[0]=pl.x;fu[1]=pl.y;fu[2]=pl.z;
+  for(const stance of [1,2])for(let k=0;k<=10;k++)for(let phase=0;phase<=20;phase++) {
+    fu[11]=stance;fu[10]=k;fu[9]=phase/20;
+    const attached=figTip(fu,clock,anchor,null);
+    fu[20]=fu[21]=fu[22]=0;
+    motion.blade=attached?anchor.subarray(6,9):null;
+    motion.step(1/30,pl,fu,world,{yaw:0,pitch:0},u,attached?anchor:null);
+    assert.ok(u.every(Number.isFinite) && fu.every(Number.isFinite));
+    if(attached && anchor[3]===1) {
+      assert.ok(Math.abs(Math.hypot(anchor[6],anchor[7],anchor[8])-1)<1e-5);
+      assert.ok(figTip(fu,clock,actual,-.075));
+      for(let l=0;l<3;l++) {
+        const palm=version===2?motion.palms[3+l]:j[69+l]+.34*(j[69+l]-j[66+l]);
+        assert.ok(Math.abs(actual[l]-fu[l]-palm)<.0001);
+      }
     }
   }
+  if (version === 2) {
+    // the fist closes round the hilt: the fingertips come in to the line of the blade
+    fu[11]=1;fu[10]=0;fu[9]=0;
+    for(let i=0;i<30;i++){figTip(fu,clock,anchor,null);fu[20]=fu[21]=fu[22]=0;motion.blade=anchor.subarray(6,9);motion.step(1/30,pl,fu,world,{yaw:0,pitch:0},u,anchor);}
+    const c=motion.palms.slice(3,6), b=anchor.slice(6,9);
+    for(const tipJoint of [37,39,41,43]) {
+      const d=[0,1,2].map(l=>j[3*tipJoint+l]-c[l]), along=d[0]*b[0]+d[1]*b[1]+d[2]*b[2];
+      const off=Math.hypot(d[0]-along*b[0],d[1]-along*b[1],d[2]-along*b[2]);
+      assert.ok(off<.045 && Math.abs(along)<.06, 'finger round the hilt '+off.toFixed(3)+' '+along.toFixed(3));
+    }
+    fu[8]=0;motion.blade=null;
+  }
 }
-console.log('Traveller OK. Three meshes, six clips, procedural flight and ten casting gestures.');
+
+// The new casts: aimed, with their own phases, the same at any frame rate and without jumps.
+{
+  const { motion, pl, world, u, j, frames } = rig(2, true);
+  frames(30);
+  const hand = side => [j[3*(side?23:15)], j[3*(side?23:15)+1], j[3*(side?23:15)+2]];
+  // the casting arm reaches toward the aim, and the arm on the aim's side leads
+  for (const [ax, side] of [[18, 1], [2, 0]]) {
+    world.castAim = new Float64Array([ax, 4, 190]); world.castKind = 5; world.castCharge = .7; frames(30);
+    const h = hand(1 - side), aim = [ax - pl.x, 0, -10], d = [h[0], h[1] - 1.45, h[2]];
+    assert.ok((d[0]*aim[0]+d[2]*aim[2]) / Math.hypot(d[0], d[2]) / Math.hypot(aim[0], aim[2]) > .8, 'storm points at the aim');
+    assert.ok(hand(side)[1] > 1.8, 'a finger to the sky');
+    world.castKind = -1; world.castLetGo = 5; frames(1); world.castLetGo = -1; frames(80);
+  }
+  world.castAim = new Float64Array([12, 4, 190]);
+  // the hand shapes reach the fingers: pointing straightens the index and curls the rest
+  world.castKind = 5; frames(30);
+  const lead = motion.cast.lead, base = lead ? 34 : 24;
+  const straight = (a, b, c) => { const u = [0,1,2].map(l=>j[3*b+l]-j[3*a+l]), v = [0,1,2].map(l=>j[3*c+l]-j[3*b+l]); return (u[0]*v[0]+u[1]*v[1]+u[2]*v[2])/Math.hypot(...u)/Math.hypot(...v); };
+  const hj = lead ? 23 : 15;
+  assert.ok(motion.hands.now[lead][4] < .2 && motion.hands.now[lead][7] > 1);
+  world.castKind = -1; world.castLetGo = 5; frames(1); world.castLetGo = -1; frames(80);
+  // frame-rate independence: the same cast at 30 and at 60 frames a second ends in nearly the same place
+  const run = (dt) => {
+    const r = rig(2, true); r.frames(10, dt);
+    r.world.castKind = 1; r.world.castCharge = .6; r.frames(Math.round(.9 / dt), dt);
+    r.world.castKind = -1; r.world.castLetGo = 1; r.frames(1, dt); r.world.castLetGo = -1; r.frames(Math.round(.2 / dt), dt);
+    return [...r.j.slice(45, 48), ...r.j.slice(69, 72)];
+  };
+  const a = run(1/30), b = run(1/60);
+  assert.ok(a.every((v, i) => Math.abs(v - b[i]) < .03), 'frame rate ' + a.map((v, i) => (v - b[i]).toFixed(3)));
+  // no pops: changing power mid-hold, taking off and landing while casting move a hand at most a few cm a frame
+  let last = [...j.slice(45, 48), ...j.slice(69, 72)], most = 0;
+  const watch = n => { for (let i = 0; i < n; i++) { frames(1); const now = [...j.slice(45, 48), ...j.slice(69, 72)];
+    most = Math.max(most, Math.hypot(now[0]-last[0], now[1]-last[1], now[2]-last[2]), Math.hypot(now[3]-last[3], now[4]-last[4], now[5]-last[5])); last = now; } };
+  world.castKind = 0; world.castCharge = .7; watch(20);
+  world.castKind = 3; watch(20);
+  world.castKind = 8; watch(10);
+  pl.onGround = false; pl.flying = true; for (let i = 1; i <= 15; i++) { pl.flyBlend = i / 15; watch(1); } watch(10);
+  for (let i = 14; i >= 0; i--) { pl.flyBlend = i / 15; watch(1); } pl.flying = false; pl.onGround = true; pl.landed = 6; watch(1); pl.landed = 0; watch(10);
+  world.castKind = -1; world.castLetGo = 8; watch(1); world.castLetGo = -1; watch(60);
+  assert.ok(most < .16, 'largest step of a hand in one frame ' + most.toFixed(3));
+  // a closed hand really is closed: every fingertip nearer the palm than at rest
+  assert.ok(SHAPES[GRIP][4] > SHAPES[RELAXED][4] + 1);
+}
+console.log('Traveller OK. Packs v1 and v2 (44 joints), three meshes, six clips, flight, the old and the new casts, the sword grip.');

@@ -1,12 +1,26 @@
-// The traveller's 24-joint skeleton, in game axes (+X right, +Y up, -Z forward).
-// A sample has the height of the pelvis and one quaternion per joint relative to the bind pose.
+// The traveller's skeleton, in game axes (+X right, +Y up, -Z forward): the supplied rig's 24 joints, and with pack
+// v2 two joints for each digit of each hand (44; tools/pack-hands.mjs). A sample has the height of the pelvis and one
+// quaternion per joint relative to the bind pose. The clips animate the first 24; the fingers are posed here.
 // The player owns travel, collision and jump height. No root travel is added by an animation.
+import { Hands, RELAXED, FIST, GRIP, FLAT } from './hands.js';
+import { Cast } from './gestures.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
-const { sin, cos, min, max, sqrt } = Math;
-const STRIDE = 97, COUNT = 24;
+const { sin, cos, min, max, sqrt, hypot, abs } = Math;
+// How far along the blade from the fist's centre the sword's own origin sits, m.
+const GRIP_ALONG = 0;
+const FORWARD = [0,0,-1];
+export const MAX_JOINTS = 44;
 export const PALETTE_OFFSET = 28;
-export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*COUNT;
+export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
+const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+// ?gest=0: the one static pose per power of before, for comparison.
+export const NEW_GESTURES = !query || query.get('gest') !== '0';
+// The rest-pose frame of each hand (pack v1 has none in its header): the way the fingers point and the palm faces.
+const HAND_REST = [
+  { along:[-.3397,-.8874,-.3116], palm:[.96095,-.18233,.20817], centre:[-.45063,.96723,-.10018], axis:[.04742,.08394,-.99534] },
+  { along:[.2840,-.8480,-.4474], palm:[-.9061,-.24168,.34724], centre:[.44486,.96631,-.13279], axis:[-.15686,-.20541,-.96602] }
+];
 
 // Shoulder elevation, opening and elbow bend on each side, torso turn and hand light.
 // The hands converge for Gravity, spread for Mist and rise together for Storm.
@@ -36,18 +50,25 @@ function blend(a,i,b,j,t) {
   const inv=1/sqrt(x*x+y*y+z*z+w*w);
   a[i]=x*inv; a[i+1]=y*inv; a[i+2]=z*inv; a[i+3]=w*inv;
 }
+// A clip has its own stride (the rig's 24 joints); the joints it does not animate stay at rest.
 function sample(c, phase, out) {
-  const q=sat(phase)*(c.frames-1), lo=Math.floor(q), a=lo*STRIDE, b=min(lo+1,c.frames-1)*STRIDE, t=q-lo;
+  const S=c.stride, q=sat(phase)*(c.frames-1), lo=Math.floor(q), a=lo*S, b=min(lo+1,c.frames-1)*S, t=q-lo;
   const src=c.data;
   out[0]=src[a]*(1-t)+src[b]*t;
-  for (let i=1;i<STRIDE;i+=4) {
+  for (let i=1;i<S;i+=4) {
     out[i]=src[a+i];out[i+1]=src[a+i+1];out[i+2]=src[a+i+2];out[i+3]=src[a+i+3];
     blend(out,i,src,b+i,t);
   }
+  for (let i=S;i<out.length;i+=4) { out[i]=out[i+1]=out[i+2]=0; out[i+3]=1; }
 }
 function blendAll(p,target,t) {
   p[0]+=(target[0]-p[0])*t;
-  for(let i=1;i<STRIDE;i+=4)blend(p,i,target,i,t);
+  for(let i=1;i<p.length;i+=4)blend(p,i,target,i,t);
+}
+// Only the hips and legs (and the pelvis height): a crouch from the landing clip under any arms.
+function blendLegs(p,target,t) {
+  p[0]+=(target[0]-p[0])*t;
+  for(let b=0;b<=8;b++)blend(p,1+4*b,target,1+4*b,t);
 }
 function overlay(p,t,i,amount) {
   const k=1+4*i;
@@ -55,7 +76,43 @@ function overlay(p,t,i,amount) {
 }
 function resetPose(out) {
   out.fill(0);
-  for(let i=4;i<STRIDE;i+=4) out[i]=1;
+  for(let i=4;i<out.length;i+=4) out[i]=1;
+}
+// Quaternions (x y z w) in small arrays, for the arms' solver.
+function qmul(a,b,o) {
+  const x=a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], y=a[3]*b[1]+a[1]*b[3]+a[2]*b[0]-a[0]*b[2];
+  const z=a[3]*b[2]+a[2]*b[3]+a[0]*b[1]-a[1]*b[0], w=a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2];
+  o[0]=x;o[1]=y;o[2]=z;o[3]=w; return o;
+}
+const qconj=(a,o)=>{o[0]=-a[0];o[1]=-a[1];o[2]=-a[2];o[3]=a[3];return o;};
+function rotate(q,v,o) {
+  const x=v[0],y=v[1],z=v[2], tx=2*(q[1]*z-q[2]*y), ty=2*(q[2]*x-q[0]*z), tz=2*(q[0]*y-q[1]*x);
+  o[0]=x+q[3]*tx+q[1]*tz-q[2]*ty; o[1]=y+q[3]*ty+q[2]*tx-q[0]*tz; o[2]=z+q[3]*tz+q[0]*ty-q[1]*tx; return o;
+}
+const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function cross3(a,b,o) { const x=a[1]*b[2]-a[2]*b[1], y=a[2]*b[0]-a[0]*b[2], z=a[0]*b[1]-a[1]*b[0]; o[0]=x;o[1]=y;o[2]=z; return o; }
+function unit3(a) { const l=hypot(a[0],a[1],a[2])||1; a[0]/=l;a[1]/=l;a[2]/=l; return a; }
+// The rotation that takes the orthonormal frame (a, b, a x b) onto (c, d, c x d), as a quaternion.
+const A3=[[0,0,0],[0,0,0],[0,0,0]], C3=[[0,0,0],[0,0,0],[0,0,0]], M9=new Float64Array(9);
+function frames(a,b,c,d,o) {
+  const A=A3, C=C3, m=M9;
+  for(let k=0;k<3;k++){A[0][k]=a[k];A[1][k]=b[k];C[0][k]=c[k];C[1][k]=d[k];}
+  cross3(a,b,A[2]); cross3(c,d,C[2]);
+  for(let r=0;r<3;r++)for(let k=0;k<3;k++) m[3*r+k]=C[0][r]*A[0][k]+C[1][r]*A[1][k]+C[2][r]*A[2][k];
+  const t=m[0]+m[4]+m[8];
+  if(t>0){const s=.5/sqrt(t+1);o[3]=.25/s;o[0]=(m[7]-m[5])*s;o[1]=(m[2]-m[6])*s;o[2]=(m[3]-m[1])*s;}
+  else if(m[0]>m[4]&&m[0]>m[8]){const s=2*sqrt(1+m[0]-m[4]-m[8]);o[3]=(m[7]-m[5])/s;o[0]=.25*s;o[1]=(m[1]+m[3])/s;o[2]=(m[2]+m[6])/s;}
+  else if(m[4]>m[8]){const s=2*sqrt(1+m[4]-m[0]-m[8]);o[3]=(m[2]-m[6])/s;o[0]=(m[1]+m[3])/s;o[1]=.25*s;o[2]=(m[5]+m[7])/s;}
+  else{const s=2*sqrt(1+m[8]-m[0]-m[4]);o[3]=(m[3]-m[1])/s;o[0]=(m[2]+m[6])/s;o[1]=(m[5]+m[7])/s;o[2]=.25*s;}
+  const l=hypot(o[0],o[1],o[2],o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
+}
+// Orthonormalise b against a (both unit afterwards).
+function ortho(a,b) { const d=dot3(a,b); b[0]-=a[0]*d;b[1]-=a[1]*d;b[2]-=a[2]*d; return unit3(b); }
+// The shortest turn taking unit a onto unit b.
+function arc(a,b,o) {
+  const d=dot3(a,b); cross3(a,b,o); o[3]=1+d;
+  if(o[3]<1e-6){ o[0]=-a[1];o[1]=a[0];o[2]=0;o[3]=0; if(hypot(o[0],o[1])<1e-6){o[0]=0;o[1]=-a[2];o[2]=a[1];} }
+  const l=hypot(o[0],o[1],o[2],o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
 }
 
 // Flight is authored from the rest skeleton. The motion follows speed, climb rate and turn,
@@ -91,24 +148,45 @@ function soar(p, player, fu, clock, liftOff) {
 }
 
 export class TravellerMotion {
-  constructor(meta,bytes,offset) {
+  constructor(meta,bytes,offset,options={}) {
     this.parent=meta.parents;
+    this.count=meta.parents.length;
     this.bind=new Float32Array(meta.joints);
     this.clips={};
+    const clipStride=1+4*(meta.clipJoints||this.count), stride=1+4*this.count;
     for(const [name,c] of Object.entries(meta.clips)) {
       // Retain just the samples after the GPU has received the mesh and textures.
-      this.clips[name]={frames:c.frames,duration:c.duration,data:new Float32Array(bytes,offset+c.offset,c.frames*STRIDE).slice()};
+      this.clips[name]={frames:c.frames,duration:c.duration,stride:clipStride,data:new Float32Array(bytes,offset+c.offset,c.frames*clipStride).slice()};
     }
-    this.pose=new Float32Array(STRIDE);
-    this.temp=new Float32Array(STRIDE);
-    this.global=new Float32Array(COUNT*4);
-    this.joints=new Float32Array(COUNT*3);
+    this.pose=new Float32Array(stride);
+    this.temp=new Float32Array(stride);
+    this.global=new Float32Array(this.count*4);
+    this.joints=new Float32Array(this.count*3);
+    this.hands=new Hands(meta);
+    this.gestures=options.gestures??NEW_GESTURES;
+    this.cast=new Cast();
+    // each hand's rest frame, its palm centre and its grip (the sword's hilt through the closed fist)
+    this.rest=[0,1].map(side=>{
+      const r=HAND_REST[side], g=meta.grips?.[side], h=side?23:15, b=this.bind;
+      const mid=this.hands.on?meta.digits[side*5+2].j:-1;
+      const along=mid>=0?unit3([b[3*mid]-b[3*h],b[3*mid+1]-b[3*h+1],b[3*mid+2]-b[3*h+2]]):r.along.slice();
+      const palm=ortho(along,(g?g.palm:r.palm).slice());
+      const centre=(g?g.centre:r.centre), axis=(g?g.axis:r.axis);
+      return {along,palm,offset:[centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]],axis:axis.slice()};
+    });
+    this.palms=new Float32Array(6);
+    this.blade=null;
+    this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
+    this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
+    this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
     this.reset();
   }
   reset() {
     this.time=0;this.cycle=0;this.speed=0;this.air=0;this.take=0;this.landing=2;this.force=0;
     this.action=-1;this.press=0;this.weight=0;this.release=1;this.held=false;this.charge=0;
     this.previousFly=false;this.previousGround=true;
+    this.cast?.reset();
+    if(this.hands){this.hands.set(0,RELAXED);this.hands.set(1,RELAXED);this.hands.snap();}
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
     dt=min(.1,max(0,dt));
@@ -150,7 +228,25 @@ export class TravellerMotion {
       soar(q,pl,fu,this.time,1-smooth(.1,.86,this.take));
       blendAll(p,q,smooth(0,1,fly));
     }
-    this.gesture(dt,world,cam,pl,fu,u);
+    const sword=fu[8]>.01;
+    if(this.gestures) this.casting(dt,world,cam,pl,fu,u,run,fly,sword);
+    else this.gesture(dt,world,cam,pl,fu,u);
+    // The hands: what the cast asks for, else relaxed at rest, a loose fist running, the sword hand closed on the hilt.
+    if(this.hands.on) {
+      const cast=this.gestures?this.cast:null;
+      for(let side=0;side<2;side++) {
+        this.hands.set(side,RELAXED,FIST,.75*run*(1-fly));
+        if(fly>0) this.hands.mix(side,FLAT,.55*fly);
+        const a=cast?.arm[side];
+        if(a && a.w>.02 && !sword) {
+          this.hands.mix(side,a.shape,min(1,a.w*1.6));
+          if(a.mix>0) this.hands.mix(side,a.shape2,a.mix*min(1,a.w*1.6));
+        }
+        this.hands.flutter[side]=a && !sword?a.flutter:0;
+      }
+      if(palm) this.hands.mix(1,GRIP,palm[3]*sat(fu[8]*2));
+      this.hands.step(dt,p,this.time);
+    }
     if(palm) {
       const amount=palm[3]*sat(fu[8]*2);
       quaternion(q,11,0,palm[4],0);
@@ -165,11 +261,41 @@ export class TravellerMotion {
     u[0]=pl.x;u[1]=pl.y;u[2]=pl.z;u[3]=pl.yaw;
     u[4]=fu[12];u[5]=fu[13];u[6]=fu[14];u[7]=fu[15];
     u[8]=this.time;u[9]=fly;u[10]=fu[18];u[11]=0;
-    const j=this.joints;
-    u[12]=j[45];u[13]=j[46];u[14]=j[47];
-    u[16]=j[69];u[17]=j[70];u[18]=j[71];
+    const j=this.joints, palms=this.palms;
+    if(this.gestures) { u[12]=palms[0];u[13]=palms[1];u[14]=palms[2];u[16]=palms[3];u[17]=palms[4];u[18]=palms[5]; }
+    else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
+  }
+  // The palm centres in the world (where the casting hand's effects can start from).
+  handsInWorld(pl,out) {
+    const c=cos(pl.yaw), s=sin(pl.yaw), q=this.palms;
+    for(let k=0;k<2;k++){const x=q[3*k],y=q[3*k+1],z=q[3*k+2];out[3*k]=pl.x+c*x-s*z;out[3*k+1]=pl.y+y;out[3*k+2]=pl.z+s*x+c*z;}
+    return out;
+  }
+  // The cast (game/gestures.js): what the power does, through the arms, the hands and the torso.
+  casting(dt,world,cam,pl,fu,u,run,fly,sword) {
+    const cast=this.cast;
+    if(sword) { cast.reset(); u[15]=u[19]=0;u[20]=u[21]=u[22]=u[23]=0;this.action=-1;this.charge=0;return; }
+    cast.step(dt,world,pl,cam,this.time);
+    const b=cast.body, p=this.pose, t=this.temp;
+    // a crouch, from the landing clip, under the arms
+    if(b.crouch>.005){ sample(this.clips.Landing,52/(this.clips.Landing.frames-1),t); t[0]=min(t[0],p[0]); blendLegs(p,t,min(.85,b.crouch)*(1-fly)); }
+    // the torso turns toward the aim (spread over the spine), leans, the head follows and bows
+    const twist=b.twist*(1-.5*fly), lean=b.lean*(1-fly);
+    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,lean*share,twist*share,0); this.turn(p,t,i); }
+    quaternion(t,16,.5*(b.bow-b.lookUp*.6),-.4*b.look,0); this.turn(p,t,16);
+    quaternion(t,17,.5*(b.bow-b.lookUp*.6),-.3*b.look,0); this.turn(p,t,17);
+    const w=cast.weight;
+    u[15]=cast.arm[0].glow*(.72+cast.charge*.45);u[19]=cast.arm[1].glow*(.72+cast.charge*.45);
+    if(cast.kind>=0){u[20]=cast.tint[0];u[21]=cast.tint[1];u[22]=cast.tint[2];}
+    u[23]=w>.004?w:0;
+    this.action=cast.kind;this.charge=cast.charge;this.release=cast.after<0?0:cast.after;
+  }
+  // p[i] = t[i] (a turn in the parent's frame) after p[i]
+  turn(p,t,i) {
+    const k=1+4*i, a=[t[k],t[k+1],t[k+2],t[k+3]], b=[p[k],p[k+1],p[k+2],p[k+3]], o=qmul(a,b,[0,0,0,0]);
+    p[k]=o[0];p[k+1]=o[1];p[k+2]=o[2];p[k+3]=o[3];
   }
   gesture(dt,world,cam,pl,fu,u) {
     const a=world.castKind??-1, tap=world.castTap??-1;
@@ -232,7 +358,8 @@ export class TravellerMotion {
   }
   skeleton(u,palm,fu) {
     const p=this.pose, g=this.global, bind=this.bind, j=this.joints;
-    for(let b=0;b<COUNT;b++){
+    const grip=palm && this.hands.on, amount=palm?palm[3]*sat(fu[8]*2):0;
+    for(let b=0;b<this.count;b++){
       const parent=this.parent[b], k=b*4, i=b*3, m=PALETTE_OFFSET+b*16;
       let x=p[k+1],y=p[k+2],z=p[k+3],w=p[k+4];
       if(parent<0) {
@@ -244,7 +371,13 @@ export class TravellerMotion {
         j[i+1]=u[r+1]*dx+u[r+5]*dy+u[r+9]*dz+u[r+13];
         j[i+2]=u[r+2]*dx+u[r+6]*dy+u[r+10]*dz+u[r+14];
         if(b===21 && palm) {
-          this.reach(palm,u,palm[3]*sat(fu[8]*2));
+          this.reach(palm,u,amount);
+          x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
+        } else if((b===13 || b===21) && this.gestures && this.cast.arm[b===21?1:0].w>.002) {
+          this.solveArm(b===21?1:0);
+          x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
+        } else if(b===23 && grip && this.blade && amount>0) {
+          this.closeOnHilt(amount);
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
         }
         const X=g[a],Y=g[a+1],Z=g[a+2],W=g[a+3];
@@ -258,6 +391,66 @@ export class TravellerMotion {
       for(let l=0;l<3;l++)u[m+12+l]=j[i+l]-u[m+l]*bind[i]-u[m+4+l]*bind[i+1]-u[m+8+l]*bind[i+2];
       u[m+15]=1;
     }
-    if(palm)for(let k=0;k<3;k++)fu[20+k]=palm[3]*(j[69+k]+.34*(j[69+k]-j[66+k])-palm[k]);
+    // the palm centres (in a closed hand: where the hilt passes)
+    const c=this.palms, v=this.v[7];
+    for(let side=0;side<2;side++) {
+      const h=side?23:15, q=this.q[5];
+      q[0]=g[4*h];q[1]=g[4*h+1];q[2]=g[4*h+2];q[3]=g[4*h+3];
+      rotate(q,this.rest[side].offset,v);
+      for(let l=0;l<3;l++)c[3*side+l]=j[3*h+l]+v[l];
+    }
+    if(grip) for(let k=0;k<3;k++)fu[20+k]=palm[3]*(c[3+k]+GRIP_ALONG*this.blade[k]-palm[k]);
+    else if(palm)for(let k=0;k<3;k++)fu[20+k]=palm[3]*(j[69+k]+.34*(j[69+k]-j[66+k])-palm[k]);
+  }
+  // Two bones to a wrist place with the elbow toward a pole, then the hand to a finger direction and palm direction.
+  // The upper arm and forearm keep the elbow's hinge; half the hand's roll goes to the forearm so the wrist never
+  // wraps. Blended over the animation by the arm's weight.
+  solveArm(side) {
+    const A=this.cast.arm[side], arm=side?21:13, sh=arm-1, b=this.bind, j=this.joints, g=this.global, p=this.pose, v=this.v, q=this.q;
+    const S=this.v8[4], m=side?1:-1; S[0]=j[3*arm];S[1]=j[3*arm+1];S[2]=j[3*arm+2];
+    const ua=v[0], fa=v[1];
+    for(let l=0;l<3;l++){ua[l]=b[3*arm+3+l]-b[3*arm+l];fa[l]=b[3*arm+6+l]-b[3*arm+3+l];}
+    const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
+    const dT=v[2]; for(let l=0;l<3;l++)dT[l]=A.p[l]-S[l];
+    let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
+    d=max(abs(la-lb)+.03,min((la+lb)*.992,d));
+    // the elbow: down, out and a little back, or out when the hand is high
+    const high=smooth(1.45,1.9,A.p[1]), pole=v[3];
+    pole[0]=m*(.65+.3*high);pole[1]=-.6*(1-high)-.05;pole[2]=.3*(1-high)-.15*high;
+    if(abs(dot3(pole,dT))>.98){pole[0]=0;pole[1]=0;pole[2]=1;}
+    ortho(dT,pole);
+    const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
+    const e=v[4], ft=v[5], hinge=v[6];
+    for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}
+    unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
+    const rest=cross3(ua,FORWARD,this.v8[0]);unit3(rest);
+    const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
+    const Garm=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
+    const Gfore=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
+    const R=this.rest[side], palmT=ortho(A.along,copy(A.palm,this.v8[3]));
+    const Ghand=frames(R.along,R.palm,A.along,palmT,q[2]);
+    // the hand's roll about the forearm, half taken by the forearm
+    const rel=qmul(qconj(Gfore,q[3]),Ghand,q[4]);
+    let roll=2*Math.atan2(dot3(rel,fa),rel[3]); if(roll>Math.PI)roll-=2*Math.PI; if(roll<-Math.PI)roll+=2*Math.PI;
+    const tw=q[3], sn=sin(roll*.25); tw[0]=fa[0]*sn;tw[1]=fa[1]*sn;tw[2]=fa[2]*sn;tw[3]=cos(roll*.25);
+    qmul(Gfore,tw,Gfore);
+    const gs=q[3]; gs[0]=-g[4*sh];gs[1]=-g[4*sh+1];gs[2]=-g[4*sh+2];gs[3]=g[4*sh+3];
+    const local=q[4], t=this.temp;
+    qmul(gs,Garm,local); t.set(local,1+4*arm);
+    qmul(qconj(Garm,gs),Gfore,local); t.set(local,5+4*arm);
+    qmul(qconj(Gfore,gs),Ghand,local); t.set(local,9+4*arm);
+    for(let k=arm;k<=arm+2;k++)overlay(p,t,k,A.w);
+  }
+  // The sword hand turns at the wrist so the hilt runs through the closed fist the way the blade points.
+  closeOnHilt(amount) {
+    const g=this.global, p=this.pose, q=this.q, v=this.v, t=this.temp;
+    const fore=q[0]; fore[0]=g[88];fore[1]=g[89];fore[2]=g[90];fore[3]=g[91];
+    const local=q[1]; local[0]=p[93];local[1]=p[94];local[2]=p[95];local[3]=p[96];
+    const now=qmul(fore,local,q[2]), axis=rotate(now,this.rest[1].axis,v[0]);
+    const turn=arc(unit3(axis),this.blade,q[3]);
+    qmul(turn,now,now);
+    qmul(qconj(fore,q[3]),now,q[4]);
+    t.set(q[4],93);
+    overlay(p,t,23,amount);
   }
 }

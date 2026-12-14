@@ -1,0 +1,80 @@
+// The traveller's fingers (pack v2: five digits of two joints on each hand; tools/pack-hands.mjs). A hand shape is
+// four numbers for the thumb and three for each finger, all angles from the rest pose, radians:
+//   thumb: curl of its base, curl of its second joint, spread (away from the index), oppose (across the palm);
+//   finger: curl at the knuckle, curl of the rest of the finger, spread (away from the middle finger).
+// Each hand eases toward the mix of shapes it is asked for (frame-rate independent), and a flutter can ride on top.
+// With pack v1 (no finger joints) nothing here runs.
+const { sin, cos, exp, min, max } = Math;
+
+export const RELAXED = 0, FIST = 1, GRIP = 2, FLAT = 3, CUP = 4, CLAW = 5, POINT = 6, TWO = 7, SPREAD = 8, BLADE = 9, HOOK = 10;
+export const SHAPE_NAMES = ['relaxed', 'fist', 'grip', 'flat', 'cup', 'claw', 'point', 'two', 'spread', 'blade', 'hook'];
+//                 thumb: c1   c2  spr  opp | index: c1 c2 spr | middle      | ring        | pinky
+export const SHAPES = [
+  /* relaxed */ [.10, .20, .05, .20, .22, .32, .02, .28, .38, 0, .32, .44, .03, .38, .50, .06],
+  /* fist    */ [.35, .65, -.10, .85, 1.25, 1.45, -.05, 1.30, 1.50, 0, 1.32, 1.52, .02, 1.30, 1.50, .05],
+  /* grip    */ [.30, .55, -.15, 1.05, 1.42, 1.32, -.10, 1.45, 1.36, 0, 1.45, 1.40, .04, 1.40, 1.45, .08],
+  /* flat    */ [-.05, -.05, -.05, .05, -.12, -.08, -.08, -.10, -.08, 0, -.10, -.08, -.05, -.10, -.08, -.10],
+  /* cup     */ [.10, .25, .10, .65, .40, .55, .04, .42, .58, 0, .45, .60, .04, .48, .60, .08],
+  /* claw    */ [.05, .55, .30, .35, .15, 1.30, .18, .10, 1.35, 0, .12, 1.30, .16, .15, 1.25, .30],
+  /* point   */ [.30, .60, -.10, .90, -.08, -.05, 0, 1.35, 1.50, 0, 1.38, 1.52, .02, 1.35, 1.50, .05],
+  /* two     */ [.30, .60, -.10, .95, -.06, -.04, .10, -.06, -.04, -.12, 1.38, 1.52, .02, 1.35, 1.50, .05],
+  /* spread  */ [-.10, .05, .45, -.05, .08, .12, .26, .06, .10, .06, .08, .14, .24, .10, .16, .42],
+  /* blade   */ [.05, .10, -.25, .30, -.04, -.04, -.14, -.04, -.04, 0, -.04, -.04, -.10, -.04, -.04, -.16],
+  /* hook    */ [.20, .45, .15, .40, .75, 1.05, .10, .78, 1.08, 0, .80, 1.10, .10, .80, 1.06, .18]
+];
+
+function axisAngle(out, k, a, angle) {
+  const s = sin(angle * .5);
+  out[k] = a[0] * s; out[k + 1] = a[1] * s; out[k + 2] = a[2] * s; out[k + 3] = cos(angle * .5);
+}
+// out[k..] = a * b, all quaternions in x y z w order
+function product(out, k, a, i, b, j) {
+  const ax = a[i], ay = a[i + 1], az = a[i + 2], aw = a[i + 3], bx = b[j], by = b[j + 1], bz = b[j + 2], bw = b[j + 3];
+  out[k] = aw * bx + ax * bw + ay * bz - az * by;
+  out[k + 1] = aw * by + ay * bw + az * bx - ax * bz;
+  out[k + 2] = aw * bz + az * bw + ax * by - ay * bx;
+  out[k + 3] = aw * bw - ax * bx - ay * by - az * bz;
+}
+
+export class Hands {
+  constructor(meta) {
+    this.digits = meta.digits || null;
+    this.on = !!this.digits && this.digits.length === 10;
+    this.now = [new Float32Array(SHAPES[0]), new Float32Array(SHAPES[0])];
+    this.want = [new Float32Array(16), new Float32Array(16)];
+    this.flutter = new Float32Array(2);
+    this.q = new Float32Array(12);
+  }
+  // A hand's wish this frame: shape a, toward shape b by t. Call once per hand per frame before step().
+  set(side, a, b = a, t = 0, scale = 1) {
+    const w = this.want[side], A = SHAPES[a], B = SHAPES[b];
+    for (let k = 0; k < 16; k++) w[k] = (A[k] + (B[k] - A[k]) * t) * scale;
+  }
+  // Mix another shape into the wish by t (after set()).
+  mix(side, b, t) {
+    if (t <= 0) return;
+    const w = this.want[side], B = SHAPES[b];
+    for (let k = 0; k < 16; k++) w[k] += (B[k] - w[k]) * min(1, t);
+  }
+  snap() { for (let s = 0; s < 2; s++) this.now[s].set(this.want[s]); }
+  step(dt, pose, time, rate = 16) {
+    if (!this.on) return;
+    const e = 1 - exp(-dt * rate), q = this.q;
+    for (let s = 0; s < 2; s++) {
+      const now = this.now[s], want = this.want[s], f = this.flutter[s];
+      for (let k = 0; k < 16; k++) now[k] += (want[k] - now[k]) * e;
+      for (let d = 0; d < 5; d++) {
+        const g = this.digits[s * 5 + d], o = d === 0 ? 0 : 4 + 3 * (d - 1);
+        // A flutter: each finger its own phase, the curl and spread waver (Mist's loose fingers).
+        const wave = f * sin(time * 9.5 + d * 1.9 + s * .7), wave2 = f * sin(time * 7.3 + d * 2.6 + s * 1.3);
+        const c1 = now[o] + .22 * wave, c2 = now[o + 1] + .30 * wave2, spread = now[o + 2] + .07 * wave2;
+        axisAngle(q, 0, g.curl, c1); axisAngle(q, 4, g.spread, spread);
+        product(q, 8, q, 4, q, 0);
+        if (d === 0) { axisAngle(q, 4, g.oppose, now[3] + .05 * wave); product(q, 0, q, 4, q, 8); q.copyWithin(8, 0, 4); }
+        pose.set(q.subarray(8, 12), 1 + 4 * g.j);
+        axisAngle(q, 0, g.curl, c2);
+        pose.set(q.subarray(0, 4), 1 + 4 * (g.j + 1));
+      }
+    }
+  }
+}

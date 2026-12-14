@@ -543,9 +543,20 @@ export function figTip(fu, clock, out, frac = 1) {
   w[1] += Math.abs(Math.sin(ph)) * 0.05 * go;
   w[1] += Math.sin(time * 2.2) * 0.035 * fly * (1 - spd);
   { const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = w[0], y = w[1] - 0.95; w[0] = x * cr + y * sr; w[1] = 0.95 - x * sr + y * cr; }
-  // The rig can ask for the old animation's local palm position, including the turn.
+  // The rig can ask for the old animation's local palm position, including the turn, and (out[6..8]) the way the
+  // blade points from it, through the same turns: the traveller closes its hand round the hilt that way.
   if (frac === null) {
     out[0]=w[0]; out[1]=w[1]; out[2]=w[2]; out[3]=hand; out[4]=tw; out[5]=spin;
+    if (out.length >= 9) {
+      const d = _g; d[0] = 0; d[1] = -1; d[2] = 0; apply(_n, d); apply(_m, d);
+      _ang[0] = -0.15; rot(2, _a); _ang[0] = 3.14159265; rot(0, _b); mul(_a, _b, _c);
+      const f = _v; f[0] = 0; f[1] = -1; f[2] = 0; apply(_c, f);
+      for (let k = 0; k < 3; k++) d[k] = f[k] + (d[k] - f[k]) * hand;
+      _ang[0] = tw + spin; rot(1, _a); apply(_a, d);
+      const ln = lean - 0.30 * (fu[16] || 0), c = Math.cos(ln), s = Math.sin(ln), y = d[1], z = d[2]; d[1] = y * c - z * s; d[2] = y * s + z * c;
+      const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = d[0], y2 = d[1]; d[0] = x * cr + y2 * sr; d[1] = -x * sr + y2 * cr;
+      const l = Math.hypot(d[0], d[1], d[2]) || 1; out[6] = d[0] / l; out[7] = d[1] / l; out[8] = d[2] / l;
+    }
     return hand > 0;
   }
   if (fu.length >= 24) { w[0]+=fu[20]; w[1]+=fu[21]; w[2]+=fu[22]; }

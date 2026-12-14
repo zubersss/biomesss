@@ -183,6 +183,8 @@ export function benchArea(area, power = 0) { return power === WIND || !WIDE[powe
 // message), on (which of the three reaches it), tip (how, in a player's words, for the one message a visit).
 // Its place in the row is Powers.sub for the cast it began (the clouds' builder reads Powers.ability, the key).
 export const SEND_MS = 450, DOUBLE_S = 0.35;
+// (how far the thumb is slid, 0..1, for the gestures)
+const slid0 = c => clamp(c.mag === undefined ? 1 : c.mag, 0, 1);
 export const ABILITIES = [
   [{ key: '', name: 'Wind' }, { key: 'tornado', name: 'Tornado', on: 'send', tip: 'hold, then slide: a tornado walks off' }],
   [{ key: '', name: 'Fire' }, { key: 'fireball', name: 'Fireball', on: 'send', tip: 'hold, then slide and let go: a fireball' },
@@ -565,6 +567,10 @@ export class Powers {
     this.sub = 0; this.ability = '';          // the ability the cast in hand was armed with: its place among the power's ABILITIES, and its key ('' for the power's own self, and when nothing is cast)
     this.found = new Set();                   // the new things the player has done (for the game's messages: the black hole led)
     this.tapped = -1;                         // a power tapped this frame, or -1
+    // (for the traveller's gestures, game/gestures.js: what was let go this frame, its ability and whether it was a
+    // tap; where the power acts this frame and which way the thumb slid; see main.js, world.cast*)
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.castHand = null;
+    this.aimAt = new Float64Array(3); this.aimDir = new Float64Array(3);
     this.form = ''; this.hint = '';
     this.casts = 0;
     this.sky = { rainX: 0, rainZ: 0, rain: 0, radius: 90 };
@@ -1689,9 +1695,17 @@ export class Powers {
   }
   // ... it keeps to the hand, a step ahead of the player the way they aim, and is as big as its power makes it
   _inHand(bl, player, dx, dz) {
-    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
     bl.burstR = clamp(bl.area * 0.45, FIREBALL.burst[0], FIREBALL.burst[1]) * (0.6 + 0.4 * bl.power);
     bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
+    // (with the traveller drawn, it sits on the casting hand's palm, just clear of it: main.js gives this.castHand,
+    // the palm in the world, from the frame before; game/gestures.js holds that hand up under the ball)
+    const h = this.castHand;
+    if (h && hyp(h[0] - player.x, h[2] - player.z) < 2) {
+      const out = Math.min(0.9, 0.2 + bl.r * 0.6);
+      bl.x = h[0] + dx * out; bl.z = h[2] + dz * out; bl.y = Math.max(player.y + 0.6, h[1] + bl.r * 0.45);
+      return;
+    }
+    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
   }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
@@ -1928,6 +1942,8 @@ export class Powers {
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; hole.held = false; this.blink = null;
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false;
+    this.aimAt[0] = ax; this.aimAt[1] = ay; this.aimAt[2] = az; this.aimDir[0] = dx; this.aimDir[1] = dz; this.aimDir[2] = hasDir ? slid0(c) : 0;
     this.thunder.length = 0;
     this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
@@ -2286,6 +2302,7 @@ export class Powers {
     if (i === SWORD || (i < 0 && sel === SWORD)) hint = this.sword.cast(dt, input, player, aim, cam, mapSize) || hint;
     if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
     if (c.released && i >= 0 && i !== SWORD) {
+      this.letGo = i; this.letGoAbility = able; this.letGoTap = c.heldMs <= TAP_MS;
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {

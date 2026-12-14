@@ -387,7 +387,7 @@ async function play(placeId) {
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
-    world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
+    world.castKind = world.castTap = world.castLetGo = -1; world.castCharge = 0; world.castSent = world.castStrike = false; world.castAbility = world.castForm = ''; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
     if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
@@ -656,9 +656,14 @@ function frame(t, interval) {
   // (the Sword aims at folk, houses, trunks and carved ground too)
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
+  powers.castHand = world.heroCastHand || null;      // (the traveller's casting palm, the frame before: gpu/traveller.js)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);       // (what the black hole tore out, fireballs burnt, bloom and rewind brought back: game/trunks.js)
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
+  // (and what the traveller's gestures read: game/gestures.js)
+  world.castAbility = powers.ability; world.castForm = powers.form; world.castSent = powers.sent;
+  world.castLetGo = powers.letGo; world.castLetGoAbility = powers.letGoAbility; world.castLetGoTap = powers.letGoTap;
+  world.castAim = powers.aimAt; world.castDir = powers.aimDir; world.castStrike = powers.thunder.length > 0;
   scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
