@@ -10,7 +10,7 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, SLOPES, MEMORY, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, SLOPES, MEMORY, POWERGROUND, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
@@ -324,7 +324,9 @@ export class Sim {
     const wRim = MEMORY ? (this.words.rim = new Words(device, 'rim of the window', 0, 'sand and snow', 16)) : null;
     // (a crater's sums, what its bowl took (earth, sand and snow), and whether the earth slid on the ground state's last
     // run, with a buffer to read that back: see _craterLanes)
-    this.groundMem = CRATERS || SLOPES ? device.createBuffer({ label: 'ground memory', size: 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }) : null;
+    this.groundMem = CRATERS || SLOPES || POWERGROUND ? device.createBuffer({ label: 'ground memory', size: 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }) : null;
+    // (a buffer to move a crush's sums across through: a buffer is not copied onto itself)
+    this.rimHold = this.groundMem ? device.createBuffer({ label: 'crush rim', size: 8, usage: GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST }) : null;
     this._slidRead = this.groundMem ? { buf: device.createBuffer({ label: 'earth slid read', size: 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false } : null;
     this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     // Every stage reads the old copies of the fields, except inputs marked fresh.
@@ -335,7 +337,7 @@ export class Sim {
     const alt = (code, loops) => this.altForce === 'a' ? null : unrollAll(code, loops);
     this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1, buffers: CRATERS ? [this.groundMem] : [], words: MEMORY ? [{ w: wRim }, { w: wRim, out: true }] : [],
       alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
-    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, buffers: CRATERS || SLOPES ? [this.groundMem] : [], words: [{ w: wS, out: true }],
+    this.declare('ground state', GROUND, [{ f: H }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: Wind }, { f: K }, G, { f: E }, Orig, { f: M }, Kind, { f: Sh }], [S, X, Gd, E], { samplers: 1, buffers: CRATERS || SLOPES || POWERGROUND ? [this.groundMem] : [], words: [{ w: wS, out: true }],
       alt: alt(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]) });
     this.declare('clouds', CLOUDS, [{ f: C }, { f: H }, { f: V }, { f: S }, { f: Wind }, { f: Grav }], [C], { samplers: 1 });
     this.declare('rain and shadow', SKY2D, [{ f: C }], [K], { samplers: 1 });
@@ -1051,6 +1053,9 @@ export class Sim {
       if (this._clearDug && (st.name === 'sand and snow' || st.name === 'ground state')) { enc.clearBuffer(this.groundMem, 0, 8); this._clearDug = false; }
       const slidLook = SLOPES && this._settling && st.name === 'ground state' && !this._slidRead.busy && !this._slidRead.pending;
       if (slidLook) enc.clearBuffer(this.groundMem, 8, 4);
+      // (a crush's rim, round G4: what the ground state pushed out on its last run and the rim's shape, across to [3..4]
+      // for this run to raise the rim by; [5..6] cleared for this run's)
+      if (POWERGROUND && CRATERS && st.name === 'ground state' && this.ubo.data[35] > 0) { enc.copyBufferToBuffer(this.groundMem, 20, this.rimHold, 0, 8); enc.clearBuffer(this.groundMem, 20, 8); enc.copyBufferToBuffer(this.rimHold, 0, this.groundMem, 12, 8); }
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);

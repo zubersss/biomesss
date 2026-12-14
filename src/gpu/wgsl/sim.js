@@ -1649,7 +1649,7 @@ ${SIM_COMMON}
 @group(1) @binding(16) var oX : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(17) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
 @group(1) @binding(18) var oE : texture_storage_2d<rgba16float, write>;
-${CRATERS || SLOPES ? `@group(1) @binding(19) var<storage, read_write> groundMem : array<atomic<u32>>;      // a crater's sums (see craterAt); [2] the earth slid (G3)
+${CRATERS || SLOPES || POWERGROUND ? `@group(1) @binding(19) var<storage, read_write> groundMem : array<atomic<u32>>;      // a crater's sums (see craterAt); [2] the earth slid (G3); [3..6] a crush's rim (G4)
 @group(1) @binding(20) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)` : `@group(1) @binding(19) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)`}
 ${REST}
 
@@ -1824,7 +1824,11 @@ fn groundCell(id : vec3u) -> u32 {
     // its spread after about three seconds, 126 m2 burning at 3 s and still at 5 s, where it went on to 225 m2. Thin
     // fog, as the whole map's bank is at most, is as it was)
     let thickFog = smoothstep(0.3, 0.65, fogHere);
-    wet += (1.0 - wet) * fogHere * dt * mix(0.35, 0.9, thickFog);
+    ${POWERGROUND ? `// (round G4: fog wets what it lies on only as fast as its droplets settle and drip: 0.05..0.5 mm of water an hour
+    // (fog deposition), here x10, a game's choice, labelled: 5 mm an hour at full fog, which the ground takes as its
+    // rain does (400 x the water in m: 2.5 mm soaks dry ground): some half an hour to soak it. It puts fires out by
+    // cooling them and by its own quench below, not by soaking the ground in seconds as it did until this round.)
+    wet += (1.0 - wet) * fogHere * dt * ${f32s(PG.fogWet)};` : 'wet += (1.0 - wet) * fogHere * dt * mix(0.35, 0.9, thickFog);'}
     T = mix(T, min(T, Tamb - 3.0), fogHere * min(1.0, dt * 0.3));
     fire = max(fire - fire * fogHere * dt * mix(1.2, 2.5, thickFog), 0.0);
     // bloom: what grew here grows back, the crowns of burnt trees too, and char and soot weather away; the soil is
@@ -1902,7 +1906,22 @@ fn groundCell(id : vec3u) -> u32 {
   // (the second mark is how far down the ground has gone; where it was pushed up round a hollow, it is below nought)
   // (a slam's hollow is the crater it digs, below: only a crush held presses one)
   var down = e0.y;
-  ${CRATERS ? `let pressD = max(hv.z - 0.6, 0.0);
+  ${CRATERS && POWERGROUND ? `// (round G4, game/powerground.js: of the hollow a crush presses, only the first ${PG.compact} m is the ground giving up its
+  // pores (the top ~3 m of loose ground losing some 15 %); the rest is a bearing failure: the ground under the load is
+  // pushed out sideways and comes up round it as a heaved rim. Each run adds up what it pushed out (groundMem[5]) and
+  // the rim's shape over its cells (heavyAt's ring, [6]); the next run raises the rim by exactly that, over that
+  // ([3], [4], the last run's: Sim.step moves them across before the run). Glass does not yield. Until this round the
+  // hollow went nowhere and its ring held a tenth of it.)
+  let pressD = max(hv.z - 0.6, 0.0) * (1.0 - step(0.5, glass));
+  let dPress = down;
+  if (pressD > 0.0) { down = max(down, min(pressD * soft, down + dt * pressD * 1.3)); }
+  let pushed = max(down - dPress, 0.0) - min(max(down - dPress, 0.0), max(${f32s(PG.compact)} - max(dPress, 0.0), 0.0));
+  if (pushed > 0.0) { atomicAdd(&groundMem[5], u32(pushed * CRATER_FIX + cellRand(p, 71u))); }
+  if (hv.w > 0.0) {
+    atomicAdd(&groundMem[6], u32(hv.w * ${f32s(PG.ringFix)} + cellRand(p, 72u)));
+    let ringSum = f32(atomicLoad(&groundMem[4])) / ${f32s(PG.ringFix)};
+    if (ringSum > 0.0) { down -= hv.w * (f32(atomicLoad(&groundMem[3])) / CRATER_FIX) / ringSum; }
+  }` : CRATERS ? `let pressD = max(hv.z - 0.6, 0.0);
   if (pressD > 0.0) { down = max(down, min(pressD * soft, down + dt * pressD * 1.3)); }
   else if (hv.w > 0.3 && down <= 0.02) { down = min(down, max(-hv.w * 0.3 * soft, down - dt * hv.w * 0.5)); }` :
   `if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
