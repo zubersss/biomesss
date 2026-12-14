@@ -57,7 +57,7 @@ export class Cast {
     this.goal = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0, hipF: 0, hipS: 0, wide: 0, step: 0 };
     // the stance in the body's axes: hips moved (x, z), feet set apart, the off-side foot stepped forward (x, z), and
     // a recoil (a spring kicked back by big releases)
-    this.stance = { x: 0, z: 0, wide: 0, sx: 0, sz: 0, lift: 0, foot: 0 };
+    this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
     this.recoil = { x: 0, v: 0 };
     this.aim = new Float64Array(3); this.brace = 0;
     this._along = new Float64Array(3); this._palm = new Float64Array(3); this._pk = new Wish();
@@ -68,6 +68,9 @@ export class Cast {
     this.sent = -1; this.strike = 9; this.lead = 1; this.weight = 0; this.held = false; this.level = 1; this.dirSeen = false;
     for (const a of this.arm) { a.w = 0; a.glow = 0; a.fresh = true; a.v.fill(0); }
     for (const k in this.body) this.body[k] = 0;
+    if (this.stance) { const st = this.stance; st.x = st.z = st.rx = st.rz = st.lean = 0; st.fx[0] = st.fx[1] = st.fz[0] = st.fz[1] = 0; st.latched = false; }
+    if (this.recoil) this.recoil.x = this.recoil.v = 0;
+    this.brace = 0; this.bearing = 0;
   }
   // world: castKind (held, -1), castTap (tapped this frame), castCharge, castAbility, castForm, castSent,
   // castLetGo (power let go this frame), castLetGoAbility, castLetGoTap, castStrike (a bolt landed this frame),
@@ -111,11 +114,14 @@ export class Cast {
       if (this.weight < .003) { this.kind = -1; this.weight = 0; }
     }
     this.held = held >= 0;
+    // (a bolt of this cast's own storm kicks the recoil, the first of a burst only: chain lightning and volleys strike
+    // every tenth of a second)
+    if (world.castStrike && this.kind === STORM && this.held && this.strike > .3) this.recoil.v -= RECOIL[STORM] * 1.2;
     this.strike = world.castStrike ? 0 : this.strike + dt;
-    if (world.castStrike && this.kind === STORM) this.recoil.v -= RECOIL[STORM] * 1.2;
     { // the recoil: an underdamped spring, in substeps
       const R = this.recoil, n = Math.max(1, Math.ceil(dt / .012)), h = dt / n;
       for (let i = 0; i < n; i++) { R.v += (-90 * R.x - 9 * R.v) * h; R.x += R.v * h; }
+      if (Math.abs(R.x) > .05) { R.x = Math.sign(R.x) * .05; R.v = 0; }
     }
     if (/heavy|crushing/.test(this.form)) this.level = 2; else if (/weightless|light/.test(this.form)) this.level = 0;
     const W = this.weight;
@@ -125,23 +131,31 @@ export class Cast {
     lead.reset(); off.reset();
     // aim: its bearing from the body, and its elevation seen from the chest
     const az = atan2(this.aim[0], -this.aim[2]), flat = hypot(this.aim[0], this.aim[2]);
-    const bearing = max(-1.25, min(1.25, az));
+    // (an aim right behind keeps the side it came from: no flip from one shoulder to the other as it crosses)
+    if (Math.abs(az) < 2.4) this.bearing = max(-1.25, min(1.25, az));
+    const bearing = this.bearing;
     this.e = max(-1.15, min(1.25, atan2(this.aim[1] - 1.35, max(.5, flat))));
     if (this.kind >= 0 && W > 0) this.pose(time);
     // the torso turns part of the way toward the aim; the arms the rest
     g.twist += .55 * bearing * W; g.look += .35 * bearing * W; g.lookUp += .45 * this.e * W;
     for (const k in g) { if (k !== 'twist' && k !== 'look' && k !== 'lookUp') g[k] *= W; }
     const e = 1 - exp(-dt * 8);
-    const stepWas = this.body.step;
     for (const k in this.body) this.body[k] += (g[k] - this.body[k]) * e;
     {
+      // the stance in the body's own axes, eased there: hips, and each foot's offset (set apart, and the stepping
+      // foot along the way the step was latched when it began; it stays that foot's until the step is back)
       const b = this.body, c = cos(bearing), s = sin(bearing), m = this.lead ? 1 : -1, st = this.stance;
-      const f = b.hipF + this.recoil.x, sd = b.hipS * m;
-      st.x = sd * c + f * s; st.z = sd * s - f * c; st.wide = b.wide;
-      // the off-side foot steps forward along the aim; it lifts while it moves
-      st.foot = 1 - this.lead; st.sx = b.step * s; st.sz = -b.step * c;
-      st.lift = min(.07, Math.abs(b.step - stepWas) / max(dt, 1e-4) * .12);
-      b.lean -= this.recoil.x * 2.2;
+      if (b.step > .01 && !st.latched) { st.latched = true; st.foot = 1 - this.lead; st.dx = s; st.dz = -c; }
+      else if (b.step < .003 && g.step < .003) st.latched = false;
+      const sd = b.hipS * m, hx = sd * c + b.hipF * s, hz = sd * s - b.hipF * c;
+      st.x += (hx - st.x) * e; st.z += (hz - st.z) * e;
+      for (let k = 0; k < 2; k++) {
+        const stepping = st.latched && k === st.foot ? b.step : 0;
+        const fx = (k ? 1 : -1) * b.wide + stepping * st.dx, fz = stepping * st.dz;
+        st.fx[k] += (fx - st.fx[k]) * e; st.fz[k] += (fz - st.fz[k]) * e;
+      }
+      // the recoil rides on top, along the aim, unsmoothed (it is its own spring); its lean is a separate output
+      st.rx = this.recoil.x * s; st.rz = -this.recoil.x * c; st.lean = -2.2 * this.recoil.x;
     }
     // the wishes into model space: the aim frame turned by the bearing; the lead's x is out to its side
     const c = cos(bearing), s = sin(bearing);
@@ -219,14 +233,14 @@ export class Cast {
           // turned away, the off hand guarding toward the aim
           L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(0, .55, 1).face(0, .45, 1).hand(CUP, SPREAD, .35);
           O.at(.14, 1.32, .34).dir(0, .9, .4).face(0, .1, 1).hand(FLAT);
-          g.twist = -.38 * ch; g.crouch = .12 * ch; g.hipF = -.05 * ch; g.hipS = .03 * ch; g.wide = .04;
+          g.twist = -.38 * ch; g.hipF = -.05 * ch; g.hipS = .03 * ch;
           if (!held) {
             // step and throw: wind back high, whip through toward the aim, the hand opening at the release, and on across
             const a = k(0, .07), b = k(.06, .17), c = k(.16, .42);
             L.toward(.32, 1.47, -.10, a).toward(.15, 1.40 + se * .3, .46 * ce, b).toward(-.06, 1.06, .34, c);
             if (b > .5) L.dir(0, se, ce).face(0, -.3, 1).hand(SPREAD); else L.hand(CUP);
             O.toward(.20, 1.15, .05, b);
-            g.twist = lerp(-.42, .45, b) * (1 - .5 * c); g.crouch = .12 * (1 - b); g.lean = .14 * b;
+            g.twist = lerp(-.42, .45, b) * (1 - .5 * c); g.lean = .14 * b;
             // step into the throw with the other foot, the weight going over it
             g.step = .22 * ease(0, .12, r); g.hipF = lerp(-.05, .10, b); g.hipS = lerp(.03, -.02, b);
           }

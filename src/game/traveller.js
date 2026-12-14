@@ -182,13 +182,14 @@ export class TravellerMotion {
     this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
     this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
-    this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6)}; this.plant=0; this.root=new Float32Array(2);
+    this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.plant=0; this.root=new Float32Array(2);
     this.reset();
   }
   reset() {
     this.time=0;this.cycle=0;this.speed=0;this.air=0;this.take=0;this.landing=2;this.force=0;
     this.action=-1;this.press=0;this.weight=0;this.release=1;this.held=false;this.charge=0;
-    this.previousFly=false;this.previousGround=true;
+    this.previousFly=false;this.previousGround=true;this.jumpW=0;this.jumpPhase=.3;
     this.cast?.reset();
     this.lag=[0,1,2].map(()=>({x:[0,0,0],v:[0,0,0],seen:false,px:0,py:0,pz:0}));
     if(this.hands){this.hands.set(0,RELAXED);this.hands.set(1,RELAXED);this.hands.snap();}
@@ -216,8 +217,14 @@ export class TravellerMotion {
       this.air+=dt;
       const jump=.28+.33*sat((5.4-(pl.vy||0))/10.8);
       sample(c.Jump,jump,q);q[0]=min(1.04,q[0]);
-      blendAll(p,q,smooth(0,.10,this.air));
-    } else this.air=0;
+      this.jumpPhase=jump; this.jumpW=smooth(0,.10,this.air);
+      blendAll(p,q,this.jumpW);
+    } else {
+      this.air=0;
+      // (down again, the tucked legs come down over a few frames rather than in one)
+      this.jumpW=(this.jumpW||0)*Math.exp(-dt*(pl.flying||pl.swimming?30:10));
+      if(this.jumpW>.01){sample(c.Jump,this.jumpPhase,q);q[0]=min(1.04,q[0]);blendAll(p,q,this.jumpW);}
+    }
     if(pl.landed>1.9 && !this.previousGround) {
       this.landing=0;this.force=sat((pl.landed-1.6)/9);
     }
@@ -238,6 +245,13 @@ export class TravellerMotion {
       blendAll(p,q,smooth(0,1,fly));
     }
     const sword=fu[8]>.01;
+    // how much a cast's stance may move the legs: standing, on the ground, no sword (each eased, so nothing jumps on
+    // take-off, landing or drawing the sword), and less on a slope (the feet move over a level plane)
+    const ease=1-Math.exp(-dt*12);
+    this.ground+=((pl.onGround?1:0)-this.ground)*ease;
+    this.unsword+=((sword?0:1)-this.unsword)*ease;
+    this.stand=this.gestures?this.cast.weight*(1-fly)*(1-smooth(.4,1.4,this.speed))*this.ground*this.unsword:0;
+    this.slopeK=1-smooth(.14,.36,world?.groundSlope||0);
     if(this.gestures) this.casting(dt,world,cam,pl,fu,u,run,fly,sword);
     else this.gesture(dt,world,cam,pl,fu,u);
     // The hands: what the cast asks for, else relaxed at rest, a loose fist running, the sword hand closed on the hilt.
@@ -272,30 +286,51 @@ export class TravellerMotion {
         p[1]=c*x+s*z;p[2]=c*y+s*w;p[3]=c*z-s*x;p[4]=c*w-s*y;
       }
     }
+    this.snapshot.set(p);
     this.skeleton(u,palm,fu);
     // A hard landing with a hand put down: the hips drop and the back bends over it, the feet kept where they were
     // (a second pass with the legs solved to the first pass's ankles).
     // A cast's stance works the same way: the hips shift over the feet, the feet set apart, a foot steps, a recoil
     // rocks the hips back; only standing (walking and flying keep the clips' and flight's own legs).
-    const brace=this.gestures?this.cast.brace:0;
-    const stand=this.gestures&&!sword?this.cast.weight*(1-fly)*(1-smooth(.4,1.4,this.speed))*(pl.onGround?1:0):0;
-    const plant=max(brace,stand);
-    if(plant>.01) {
-      const j=this.joints, g=this.global, F=this.feet, st=this.cast.stance;
-      for(let k=0;k<2;k++){const a=k?7:3;for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];}
-      if(stand>0) {
-        for(let k=0;k<2;k++){
-          F.at[3*k]+=(k?1:-1)*st.wide*stand;
-          if(k===st.foot){F.at[3*k]+=st.sx*stand;F.at[3*k+2]+=st.sz*stand;F.at[3*k+1]+=st.lift*stand;}
-        }
-        this.root[0]=st.x*stand; this.root[1]=st.z*stand;
-        // hips drop a little as the feet set apart
-        p[0]-=.35*st.wide*stand;
+    const brace=this.gestures&&!sword?this.cast.brace:0, stand=this.stand, st=this.cast.stance, F=this.feet;
+    // the feet's offsets this frame (set apart and stepped, by how much the stance holds) and the lift each gets from
+    // its own movement, so a foot that moves is off the ground while it does
+    let moved=0;
+    for(let k=0;k<2;k++){
+      const ox=st.fx[k]*stand*this.slopeK, oz=st.fz[k]*stand*this.slopeK;
+      const speed=dt>1e-4?hypot(ox-F.ox[k],oz-F.oz[k])/dt:0;
+      F.ox[k]=ox;F.oz[k]=oz;F.lift[k]+=(min(.06,speed*.12)-F.lift[k])*(1-Math.exp(-dt*14));
+      moved+=abs(ox)+abs(oz);
+    }
+    const hx=(st.x+st.rx)*stand, hz=(st.z+st.rz)*stand;
+    moved+=abs(hx)+abs(hz);
+    // (only when something moves: a held storm or a light field stands as the clips have it, in one pass)
+    if(brace>.01 || (stand>.01 && moved>1e-3)) {
+      const j=this.joints, g=this.global;
+      for(let k=0;k<2;k++){const a=k?7:3;
+        for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
+        for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];
+        F.reach[k]=hypot(j[3*a]-j[3*a-6],j[3*a+1]-j[3*a-5],j[3*a+2]-j[3*a-4]);
+        F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k];
       }
-      p[0]-=.24*brace;
-      quaternion(q,9,-.30*brace,0,0); this.turn(p,q,9);
-      quaternion(q,10,-.30*brace,0,0); this.turn(p,q,10);
-      this.plant=plant;
+      // the second pass starts again from the pose before the first pass's solves (the arms would blend twice)
+      p.set(this.snapshot);
+      this.root[0]=hx; this.root[1]=hz;
+      // hips drop a little as the feet set apart, and as far as either leg needs to reach its foot from where the
+      // hips have moved (a nearly straight leg would otherwise drag its planted foot)
+      let drop=.35*abs(F.ox[0]-F.ox[1])*.5;
+      for(let k=0;k<2;k++){
+        const h=k?5:1, b=this.bind, L=.99*(hypot(b[3*h+3]-b[3*h],b[3*h+4]-b[3*h+1],b[3*h+5]-b[3*h+2])+hypot(b[3*h+6]-b[3*h+3],b[3*h+7]-b[3*h+4],b[3*h+8]-b[3*h+5]));
+        const across=hypot(j[3*h]+hx-F.at[3*k],j[3*h+2]+hz-F.at[3*k+2]), up=j[3*h+1]-drop-F.at[3*k+1];
+        drop+=max(0,up-sqrt(max(0,L*L-across*across)));
+      }
+      p[0]-=drop;
+      if(brace>.001){
+        p[0]-=.24*brace;
+        quaternion(q,9,-.30*brace,0,0); this.turn(p,q,9);
+        quaternion(q,10,-.30*brace,0,0); this.turn(p,q,10);
+      }
+      this.plant=max(brace,stand);
       this.skeleton(u,palm,fu);
       this.plant=0; this.root[0]=this.root[1]=0;
     }
@@ -358,7 +393,7 @@ export class TravellerMotion {
     // a crouch, from the landing clip, under the arms
     if(b.crouch>.005){ sample(this.clips.Landing,52/(this.clips.Landing.frames-1),t); t[0]=min(t[0],p[0]); blendLegs(p,t,min(.85,b.crouch)*(1-fly)); }
     // the torso turns toward the aim (spread over the spine), leans, the head follows and bows
-    const twist=b.twist*(1-.5*fly), lean=b.lean*(1-fly);
+    const twist=b.twist*(1-.5*fly), lean=(b.lean+cast.stance.lean*this.stand)*(1-fly);
     // (a turn about +x tips the top back, about +y turns the front to the left)
     // (and a turn about +z tips the top to the left: a side bend toward the lead arm)
     const bend=-b.side*(cast.lead?1:-1)*(1-fly);
@@ -549,7 +584,8 @@ export class TravellerMotion {
     const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
     const dT=v[2]; for(let l=0;l<3;l++)dT[l]=F.at[3*side+l]-S[l];
     let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
-    d=max(abs(la-lb)+.03,min((la+lb)*.995,d));
+    // (no tighter than the first pass's own leg: an unmoved leg keeps its knee exactly)
+    d=max(abs(la-lb)+.03,min(max((la+lb)*.995,F.reach[side]),d));
     // the knee the way the clip had it (the first pass), so an unmoved leg is the clip's own
     const pole=v[3]; pole[0]=F.knee[3*side];pole[1]=F.knee[3*side+1];pole[2]=F.knee[3*side+2];
     if(hypot(pole[0],pole[1],pole[2])<.01){pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1;}

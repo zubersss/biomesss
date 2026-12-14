@@ -235,6 +235,62 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     r.frames(6); assert.ok(r.motion.cast.recoil.x < -.01, 'recoil'); r.frames(80);
     assert.ok(Math.abs(r.motion.cast.recoil.x) < .002 && Math.hypot(r.j[0] - h0[0], r.j[2] - h0[1]) < .01, 'settled');
   }
+  // the fireball's step: the off-side ankle goes forward along the aim, the other stays within 2 cm
+  {
+    // (against the same frames with no cast: the idle clip moves the feet a little by itself)
+    const b = rig(2, true); b.frames(40 + 25 + 1 + 10);
+    const a0 = [b.j[9], b.j[11], b.j[21], b.j[23]];
+    const r = rig(2, true); r.world.castAim = new Float64Array([10, 4, 188]); r.frames(40);
+    r.world.castKind = 1; r.world.castAbility = 'fireball'; r.world.castCharge = .8; r.frames(25);
+    r.world.castKind = -1; r.world.castLetGo = 1; r.world.castLetGoAbility = 'fireball'; r.frames(1); r.world.castLetGo = -1; r.frames(10);
+    const off = r.motion.cast.stance.foot, fwd = off ? a0[3] - r.j[23] : a0[1] - r.j[11], still = off ? Math.hypot(r.j[9] - a0[0], r.j[11] - a0[1]) : Math.hypot(r.j[21] - a0[2], r.j[23] - a0[3]);
+    assert.ok(fwd > .08 && still < .02, 'fireball step ' + fwd.toFixed(3) + ' / ' + still.toFixed(3));
+  }
+  // the recoil's lean after a Wind release is the same at 30, 60 and 120 frames a second (within 10 %)
+  {
+    const leans = [30, 60, 120].map(fps => {
+      const r = rig(2, true), dt = 1 / fps; r.frames(Math.round(fps * 1.2), dt);
+      const neck0 = r.j[16 * 3 + 2] - r.j[2];
+      r.world.castKind = 0; r.world.castCharge = .9; r.frames(Math.round(fps * .9), dt);
+      r.world.castKind = -1; r.world.castLetGo = 0; r.frames(1, dt); r.world.castLetGo = -1;
+      let most = 0; for (let i = 0; i < fps * .6; i++) { r.frames(1, dt); most = Math.max(most, Math.abs(r.motion.cast.stance.lean * r.motion.stand)); }
+      return most;
+    });
+    assert.ok(leans.every(v => Math.abs(v - leans[0]) < .1 * leans[0] + 1e-4) && leans[0] < .12, 'recoil lean ' + leans.map(v => v.toFixed(4)));
+  }
+  // continuity of the stance: what the cast does to the ankles and the pelvis (this run less the same frames with no
+  // cast) changes less than 5 cm a frame at 30 fps through a take-off and landing mid-cast, a cast that changes the
+  // lead arm, and an aim swung right round behind. (The clips' own jump tuck is fast by design.)
+  {
+    const r = rig(2, true), b = rig(2, true); r.frames(30); b.frames(30);
+    const watch = [0, 3, 7].map(x => x * 3);
+    const diff = () => watch.map(i => [r.j[i] - b.j[i], r.j[i + 1] - b.j[i + 1], r.j[i + 2] - b.j[i + 2]]);
+    let last = diff(), most = 0, where = '';
+    const both = f => { f(r); f(b); };
+    const look = (label, n) => { for (let f = 0; f < n; f++) { r.frames(1); b.frames(1); const d = diff(); d.forEach((v, k) => { const s = Math.hypot(v[0] - last[k][0], v[1] - last[k][1], v[2] - last[k][2]); if (s > most) { most = s; where = label; } }); last = d; } };
+    r.world.castAim = new Float64Array([14, 4, 190]); r.world.castKind = 3; r.world.castCharge = .8; look('gather', 30);
+    both(x => { x.pl.onGround = false; }); look('take-off', 10); both(x => { x.pl.onGround = true; x.pl.landed = 3; }); look('landing', 1); both(x => { x.pl.landed = 0; }); look('landing', 20);
+    r.world.castKind = -1; r.world.castLetGo = 3; look('release', 1); r.world.castLetGo = -1; look('release', 10);
+    r.world.castAim = new Float64Array([4, 4, 190]); r.world.castKind = 1; r.world.castAbility = 'fireball'; look('lead flip', 30);
+    r.world.castKind = -1; r.world.castLetGo = 1; r.world.castLetGoAbility = 'fireball'; look('throw', 1); r.world.castLetGo = -1; look('throw', 8);
+    r.world.castKind = 4; r.world.castAbility = '';
+    for (let a = 0; a <= 64; a++) { const t = Math.PI * a / 32; r.world.castAim = new Float64Array([10 + 10 * Math.sin(t), 4, 200 - 10 * Math.cos(t)]); look('aim round behind', 1); }
+    assert.ok(most < .05, 'largest step the stance gives an ankle or the pelvis in a frame: ' + most.toFixed(3) + ' m (' + where + ')');
+  }
+  // a storm held through chain lightning (a bolt every 0.1 s): one kick for the burst, the recoil never past 5 cm
+  {
+    const r = rig(2, true); r.frames(20); r.world.castKind = 5; r.world.castCharge = .8; r.frames(20);
+    let kicks = 0, most = 0, was = 0;
+    for (let i = 0; i < 60; i++) { r.world.castStrike = i % 3 === 0; r.frames(1); const v = r.motion.cast.recoil.v; if (v < was - .3) kicks++; was = v; most = Math.max(most, Math.abs(r.motion.cast.recoil.x)); }
+    r.world.castStrike = false;
+    assert.ok(kicks === 1 && most <= .05 + 1e-9, 'storm recoil: ' + kicks + ' kicks, ' + most.toFixed(3) + ' m');
+  }
+  // the clips' own landing: the tucked legs come down over a few frames, not in one
+  {
+    const r = rig(2, false); r.frames(20); r.pl.onGround = false; r.frames(12);
+    const a = r.j[10]; r.pl.onGround = true; r.frames(1);
+    assert.ok(Math.abs(r.j[10] - a) < .25, 'landing snap ' + Math.abs(r.j[10] - a).toFixed(3));
+  }
   // a closed hand really is closed: every fingertip nearer the palm than at rest
   assert.ok(SHAPES[GRIP][4] > SHAPES[RELAXED][4] + 1);
 }

@@ -5409,7 +5409,7 @@ the play distance). No GPU errors in any run.
 - **Stance per power** (`Cast.pose` sets `hipF` forward/back along the aim, `hipS` toward the lead side, `wide`, and
   `step` of the off-side foot along the aim): the second skeleton pass from H2 moves the hips (the root's x and z) over
   feet held by the leg IK, sets the feet apart (hips dropping 0.35 x as much), and slides the stepping foot with a lift
-  while it moves. The knee's pole is the clip's own knee, so an unmoved leg is exactly the clip's (checked: 0.0000 m).
+  while it moves. The knee's pole is the clip's own knee. (The first version clamped every leg to 0.995 of its length, which bent an unmoved straight knee by 23 mm: the review caught it. The clamp now allows the first pass's own reach, and the pass is skipped when nothing moves.)
   Wind and Space settle back then drive forward; Fire steps into the fireball throw with the other foot and shifts
   over it; Gravity and Ice set wide, the throw steps; Mist sways side to side with its breath; Bloom sits back to
   balance its lean; Time sways with the clock hand.
@@ -5497,3 +5497,26 @@ most alike at the release: Water/Time 0.831 (limit 0.85)
 - `tools/tests/sword-cuts.test.mjs`: the tip's speed from `figTip`, played as the Sword plays each cut (realm I blows
   from the hit on, realm II wound up through an intent; realm II read while the sword is in the hand), peaks on the hit
   frame for all six: chop 84, side slash 117, thrust 32 m/s (realm I); 82, 132, 31 (realm II). Before: 0 at the hit.
+
+### H3 review fixes (12 items, all from the lead's review of 0ea08b7)
+1. The recoil's lean was fed back into the eased body state (gain 2.2/(1-e^-8dt): 12.6 deg at 30 fps, 25 at 60, 49 at
+   120). It is now a separate output, scaled by the stance weight: 4.85 / 4.96 / 4.97 deg at 30 / 60 / 120 fps.
+2. The Storm's recoil was kicked by every bolt in the world. main.js now reports only bolts of the held storm near its
+   aim, the gesture kicks only on the first of a burst (a gap over 0.3 s) and the recoil is clamped to 5 cm.
+3. The stance is eased in the body's own axes (hips and each foot, rate 8); the step's way and foot are latched when it
+   starts and kept until it is back; an aim right behind keeps the side it came from (no wrap).
+4. The ground and the sword each ease the stance in and out (rate 12) instead of cutting it.
+5. Each foot lifts by its own offset's speed (eased), so set-apart feet and returning steps no longer skate.
+6. On slopes step and width scale by 1 - smooth(tan 8 deg, tan 20 deg, slope) (main.js gives world.groundSlope).
+7. The second pass restores the pose from before the first pass's solves (the arms were blended twice).
+8. The leg clamp allows the first pass's own reach; the NOTES claim above is corrected.
+9. The second pass runs only when something moves (or a brace); costs restated below.
+10. Cast.reset clears the recoil, the stance and the brace. 11. The brace is gated by the sword.
+12. Tests: the fireball step (off-side ankle forward 14 cm, the other within 1.2 cm of the same frames with no cast),
+    the recoil lean at 30/60/120 fps within 10 %, the stance's own per-frame change at the ankles and pelvis under
+    5 cm through take-off, landing, a lead flip and an aim swung round behind, a storm held through chain lightning (one
+    kick, under 5 cm). Also: the clips' own landing snapped the tucked legs down 45 cm in one frame; the jump pose now
+    eases out (rate 10), 29 cm the first frame.
+Also hips drop by what each leg needs to reach its foot from the moved hips, and the fireball keeps no crouch (the
+landing clip's crouch moves the feet). Cost on this container (one machine): v1 3-6 us; v2 idle 14.6 us; casting
+standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.

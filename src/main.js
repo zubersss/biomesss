@@ -664,7 +664,10 @@ function frame(t, interval) {
   // (and what the traveller's gestures read: game/gestures.js)
   world.castAbility = powers.ability; world.castForm = powers.form; world.castSent = powers.sent;
   world.castLetGo = powers.letGo; world.castLetGoAbility = powers.letGoAbility; world.castLetGoTap = powers.letGoTap;
-  world.castAim = powers.aimAt; world.castDir = powers.aimDir; world.castStrike = powers.thunder.length > 0;
+  world.castAim = powers.aimAt; world.castDir = powers.aimDir;
+  // (a bolt of the storm being held, near where it is aimed: not every bolt in the world)
+  world.castStrike = powers.active === 5 && powers.thunder.some(t => Math.hypot(t.x - powers.aimAt[0], t.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0));
+  world.groundSlope = Math.hypot(around.slopeX, around.slopeZ);
   scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
