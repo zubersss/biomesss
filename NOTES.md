@@ -5759,6 +5759,10 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   out or in the three-point landing.
 - 10-11 (d41d037): the elbow's way and the forearm's roll turn at most POLE_TURN 9 and ROLL_TURN 10.5 rad/s (rates);
   the roll takes the short way across +-180 degrees, eased into its cap, within 1.5 turns of zero.
+- Ice (the lead, after review 5): the blade hand is raised through the hold (HELD.ice.raise 0.12 s from the press),
+  fingers forward above the shoulder; let go, only the chop runs (0.03 s), so the ice leaves on the downstroke along
+  the fingers within 8 degrees at the hand's peak; a tap chops from as high as it got (4-6 degrees, within a frame)
+  and needs no longer wait. SLACK for Ice back to the default.
 - 12 (57d5bdd): a crouch plants the ankles no lower than standing (kept while nothing crouches): 1.6 cm at most.
 - 13-14 (6e80c1e): POINT and TWO curl the other fingers in a fan (0.9 / 1.4 / 1.9 rad): the fused finger skin
   stretches 2.10 / 3.18 times, not 3.56 / 5.94 (hand-webs.test). A distance split of the middle/ring skin in

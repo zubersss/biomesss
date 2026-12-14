@@ -16,6 +16,9 @@ export const HELD = {
   frost: { r: 0.06, gap: 0.03 },
   // (H8) what leaves the hand leaves this long after the release (at most 2 frames at 30 fps), when the release's throw has the hand at its fastest
   launch: { lag: 0.067 },
+  // (Ice: the blade hand is raised through the hold, over `raise` s from the press; a tap let go before it is up chops
+  // from as high as it got, so the ice needs no longer wait than any other power)
+  ice: { raise: 0.12 },
 };
 // (H8) The body's answer to what it throws: a recoil sized by the momentum it sends (kg m/s): a fireball's, of fire at
 // `fire` kg/m^3 (the lead's figure) over its volume at its own size and its launch speed; a ball of water's, of water

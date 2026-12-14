@@ -7,7 +7,7 @@
 // Targets are authored in an "aim frame": y up from the feet, z toward the aim along the ground, x out from the side
 // of the arm being posed (the lead arm casts; it is the one on the aim's side). The traveller's skeleton solves the
 // arms to them (traveller.js) and the fingers take the shapes asked for (hands.js).
-import { RECOIL as RECOIL_SPRING, kickOf } from './held.js';
+import { RECOIL as RECOIL_SPRING, kickOf, HELD } from './held.js';
 import { RELAXED, FIST, FLAT, CUP, CLAW, POINT, TWO, SPREAD, BLADE, HOOK } from './hands.js';
 const { sin, cos, exp, min, max, atan2, hypot, sqrt, PI } = Math;
 const sat = x => max(0, min(1, x));
@@ -479,20 +479,20 @@ export class Cast {
         break;
       }
       case ICE: {
-        // crouched, one hand sweeping low across, fingers stiff together like a blade
-        const a = sin(t * 2.4);
+        // (the lead, after review 5: the raise is the hold's) crouched, the blade hand raised over HELD.ice.raise s from
+        // the press to stand above the shoulder, fingers stiff together like a blade; the other low and back
+        const up = ease(0, HELD.ice.raise, h), a = sin(t * 2.4);
         L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(SPREAD, BLADE, .3);
+        L.toward(.20 + .03 * a, 1.80, .12, up).dirTo(0, .3, .95, up).faceTo(-1, 0, 0, up).hand(BLADE);
         O.at(.30, 1.02, -.12).dir(0, -1, -.2).face(-1, 0, 0).hand(RELAXED);
-        g.crouch = .30; g.lean = .10; g.wide = .09; g.hipF = .03; L.glow = 1;
+        g.crouch = .30 - .18 * up; g.lean = .10 - .06 * up; g.wide = .09; g.hipF = .03; L.glow = 1;
         if (!held) {
-          // the chop: up, then sharply down toward the aim
-          // (review 5: the raise keyed over 0.12 s, the blade hand held up above the shoulder, then the chop)
-          const a1 = k(0, .8), a2 = k(.8, 1.4);
-          L.toward(.20, 1.78, .14, a1).dir(-.2, 1, -.1).face(-1, 0, 0).hand(BLADE); this.pointOut(L, a2, .5).faceTo(-1, 0, 0, a2);
-          // (standing up out of the crouch with the raise, then dropping into the chop)
-          // the other arm flies up and back for balance as the blade hand cuts down across
-          O.toward(.44, 1.02, .02, a1).toward(.36, 1.40, -.24, a2).dir(.5, .6, -.6).face(-1, 0, -.5).hand(BLADE);
-          g.crouch = .30 - .30 * a1 + .40 * a2; g.lean = .10 - .08 * a1 + .20 * a2; g.hipF = .03 + .07 * a2; g.twist = -.3 * a2;
+          // the chop, sharply down toward the aim, from as high as the hand got (a tap let go early chops from lower);
+          // the other arm flies up and back for balance as the blade hand cuts down across, the body dropping into it
+          const a2 = held ? 0 : ease(0, .03, r);
+          this.pointOut(L, a2, .5).faceTo(-1, 0, 0, a2);
+          O.toward(.36, 1.40, -.24, a2).dir(.5, .6, -.6).face(-1, 0, -.5).hand(BLADE);
+          g.crouch = .12 + .28 * a2; g.lean = .04 + .18 * a2; g.hipF = .03 + .07 * a2; g.twist = -.3 * a2;
         }
         break;
       }
