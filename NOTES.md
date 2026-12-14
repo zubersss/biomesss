@@ -5647,3 +5647,18 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
 11. Already fixed in 70020c2: the pose is snapshotted before the first pass and restored before the second.
 12. The GPU rig shoots the landing from its left side (yaw -90 degrees, at 0.5, 2.6 m) and the front too, and logs the
     lowest the left hand goes.
+
+### The lead's three after H2
+- (a) The grey blotches on the lower robe are in the albedo texture: drawn with the albedo white they are gone, with
+  the normal map flat they stay (`notes/hero-powers/robe-blotches-diagnosis.jpg`, Gravity held, behind). About a fifth
+  of the lower robe's triangles sample uniformly dark grey from the atlas, in groups (only 14 alone among lighter
+  ones), with ordinary UVs (no triangle across a seam); the atlas' gaps are padded, not black, so it is not mip bleed.
+  No shadow acne either: the figure has no shadow map of its own, only the terrain's.
+- (b) The 2.1-2.9 x stretches in the Fire, Storm, Time and Space holds are not the steps: they are the long sleeves'
+  tips, which in the mesh as made hang beside the hips welded into the robe's side and are weighted ~80 % to the
+  thigh. Giving them to the forearm (nearer-bone, arm-share or outside-the-robe rules) or smoothing the weights across
+  them all made the skirt's worst edge 3-9 x (they tear from the robe they are welded to). Left as it is; the fix is
+  the mesh (the sleeve split from the robe there), not the weights.
+- (c) The left hand's claw at play distance (4.5 m, Gravity held) reads as a claw, fingers apart
+  (`notes/hero-powers/left-claw-play-distance.jpg`); the left fist (Fire's off hand let go) is behind the body from
+  the play camera. No change.
