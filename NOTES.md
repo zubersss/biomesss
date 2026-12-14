@@ -5203,3 +5203,18 @@ Wind put all the tree litter into a layer a few metres off the ground. Twigs did
   particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
 - **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
   32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.
+
+## The white-robed swordsman (2026-12-14, physics-gpt, build 1145)
+The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flight animation.
+- Packed the 24 joints and just Idle, Walk, Run, Sprint, Jump and Landing. Takeoff, hover, glide,
+  bank and fast flight come from the rest pose, airspeed, climb and turning. The robe spring moves
+  the hem, long sleeves and hair. The ten casting gestures light the hands, then fade on release.
+- The asset is 10,637,525 bytes compressed. One skinned draw per view, 28,494 / 14,000 / 3,959
+  triangles by screen height. Keep texture seams close up. At distance use baked vertex colours
+  to avoid purple streaks where the islands joined. One extra draw during a cast or fast glide,
+  in the same pass. Equipment follows the palm. No extra simulation stages. `?hero=0` skips the pack.
+- Compared build 1144 and this one with `tools/tests/wardrobe.js` at 1080 × 720. Six paired views,
+  SwiftShader median ms per run for picture 3399.24 -> 3372.32, clouds draw 168.93 -> 164.39,
+  clouds step 4.78 -> 4.14. Inspected all three meshes, movement, casting and a prairie pose film.
+  No GPU errors. Nine suites plus unroll, ground-pack, traveller, powers and powers2 passed.
+  Terrain vertex reads unchanged at 32/52/28. Phone frame time and memory headroom still unknown.
