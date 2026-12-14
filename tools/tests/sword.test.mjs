@@ -14,7 +14,7 @@ import {
   F_SEAM, F_RAY, F_FOLDED, E_CUT, E_RELEASE, E_SEAL, E_THING, R_X0, R_Z0, R_X1, R_Z1, R_HALF, R_DEPTH, R_Y, R_KIND, R_FLAGS, R_BORN,
   R_HOLD, R_A0, R_A1, R_GOLD, R_HEAL, R_ID, V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_DEPTH, V_Y, V_REACH, V_PX, V_PY, V_PZ,
   V_DELAY, V_NX, V_NY, V_NZ, V_A0, V_A1, V_FLAGS, SWORD_WHOLE, swordSlider, swordAreaFor, CUT_DEPTH, cutDepthAt, cutDepthArea, endsOf, eventHits, eventPlane, ABILITY_NAMES,
-  taperAt } from '../../src/game/sword.js';
+  taperAt, BLOW_FROM } from '../../src/game/sword.js';
 
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -220,12 +220,12 @@ fresh();
   S._recEvent(E_CUT, b); S._send(); const at = S.nEvents - 1; S._remove(a);
   check('an event keeps pointing at its record when another is removed', S.events[at * EV + 1] === 0 && S.records[0 * REC + R_X0] === 200, S.events[at * EV + 1]); }
 
-// ---- the swing's blow (phase 0.5) lands on the cut
+// ---- the swing's blow (phase 0.5) lands on the cut (realm I's played from BLOW_FROM: its raise shows, review 6)
 fresh();
 { tap(1, 0, 0.5); const w1 = S._swing, p1 = w1.t / w1.T;
   fresh(); tap(2, 0, swordAreaFor(2, 0, 600)); let k0 = S._swing.kind, at = -1, same = true;
   for (let f = 0; f < 20 && at < 0; f++) { const n = S.count; frame(); if (S._swing.kind !== k0) same = false; if (S.count > n) at = S._swing.t / S._swing.T; }
-  check('the swing\'s blow lands with the cut: realm I at phase 0.5; realm II\'s intent swing reaches 0.5 at the strike, never restarted', near(p1, 0.5, 0.01) && near(at, 0.5, 0.15) && same, { p1, at, same }); }
+  check('the swing\'s blow lands with the cut: realm I from BLOW_FROM, its raise showing first; realm II\'s intent swing reaches 0.5 at the strike, never restarted', near(p1, BLOW_FROM, 0.01) && near(at, 0.5, 0.15) && same, { p1, at, same }); }
 
 // ---- the rift seals
 fresh();

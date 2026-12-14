@@ -82,10 +82,12 @@ import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 import { SHEAR, landOf, windAtHeight } from './shear.js';
 import { TORNADO_ON, SPEED as T_SPEED, steerOf, layerOf, SPIN } from './tornado.js';
+import { HELD, RECOIL, momentumOf } from './held.js';
 import { DOWNBURST, BURST, BURST_MODE, downdraft, burstEnv, burstR, outflowAt, heightShare } from './downburst.js';
 const STORM_BURST = 0.6;       // (how far a storm is built before its downbursts come: round W10)
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
+const hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
 const BV = [0, 0, 0], BU = [0, 0, 0], BH = [0, 0];   // (a fireball's velocity and the air's, for the drag: rewritten)
 // ?airmotion=0 restores the previous wind, airborne motion and mist together. (Not ?air=0: the cloud-push and
@@ -190,6 +192,8 @@ export function benchArea(area, power = 0) { return power === WIND || !WIDE[powe
 // message), on (which of the three reaches it), tip (how, in a player's words, for the one message a visit).
 // Its place in the row is Powers.sub for the cast it began (the clouds' builder reads Powers.ability, the key).
 export const SEND_MS = 450, DOUBLE_S = 0.35;
+// (how far the thumb is slid, 0..1, for the gestures)
+const slid0 = c => clamp(c.mag === undefined ? 1 : c.mag, 0, 1);
 export const ABILITIES = [
   [{ key: '', name: 'Wind' }, { key: 'tornado', name: 'Tornado', on: 'send', tip: 'hold, then slide: a tornado walks off' }],
   [{ key: '', name: 'Fire' }, { key: 'fireball', name: 'Fireball', on: 'send', tip: 'hold, then slide and let go: a fireball' },
@@ -309,7 +313,7 @@ export const HOT = { white: 3000 };
 // come down on the mark through still air with that drag (aimThrow), so it leaves the hand faster and slows; never
 // faster than `fastest` m/s, nor half again the throw without drag: a mark too far for that it falls short of)
 export const FIREBALL = { rho: 60, cd: 0.47, fastest: 90, size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
-  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5,
+  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5, small: HELD.fireball.r, grow: HELD.fireball.grow,
   drift: [0.6, 50], wet: 0.7, fizzle: 0.5 };
 // Fire out (Fire's third button): every flame and hot spot within `wide` times the area chosen goes out and
 // cools, for as long as the pad is held and `life` s after a tap or letting go (long enough for the embers still
@@ -585,6 +589,11 @@ export class Powers {
     this.sub = 0; this.ability = '';          // the ability the cast in hand was armed with: its place among the power's ABILITIES, and its key ('' for the power's own self, and when nothing is cast)
     this.found = new Set();                   // the new things the player has done (for the game's messages: the black hole led)
     this.tapped = -1;                         // a power tapped this frame, or -1
+    // (for the traveller's gestures, game/gestures.js: what was let go this frame, its ability and whether it was a
+    // tap; where the power acts this frame and which way the thumb slid; see main.js, world.cast*)
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.castHand = null; this.castPalm = null;
+    this.launch = new Float64Array(4);     // [x, y, z, 1 if something left the hand this frame]
+    this.aimAt = new Float64Array(3); this.aimDir = new Float64Array(3);
     this.form = ''; this.hint = '';
     this.casts = 0;
     this.sky = { rainX: 0, rainZ: 0, rain: 0, radius: 90 };
@@ -689,7 +698,7 @@ export class Powers {
     this.sword.shift(dx, dz);
   }
   reset() {
-    this.b.fill(0); this.craters.clear(); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
+    this.b.fill(0); this.craters.clear(); this._launchIn = 0; this._pendBall = null; this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0; this._volley = null; this.orb.on = false; this.orb.near = null; this._ffT = this._rwT = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
@@ -1738,14 +1747,71 @@ export class Powers {
   }
   // ... it keeps to the hand, a step ahead of the player the way they aim, and is as big as its power makes it
   _inHand(bl, player, dx, dz) {
-    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
     bl.burstR = clamp(bl.area * 0.45, FIREBALL.burst[0], FIREBALL.burst[1]) * (0.6 + 0.4 * bl.power);
     bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
+    // (with the traveller drawn, it sits on the casting hand's palm, just clear of it: main.js gives this.castHand,
+    // the palm in the world, from the frame before; game/gestures.js holds that hand up under the ball)
+    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand; bl.handDrawn = false;
+    const h = this.castHand, n = this.castPalm;
+    if (h && hyp(h[0] - player.x, h[2] - player.z) < 2) {
+      // (on the palm's side, its edge a few centimetres off the skin; out along the aim where the palm faces the body;
+      // moved onto the palm as the arm comes up, castW, so it does not jump there when the arm is half way)
+      // (H7: drawn small in the cupped claw, HELD.fireball: its centre r + gap out along the palm's normal, its surface
+      // a few centimetres off the skin; how big it is in the game is bl.r as ever)
+      bl.handDrawn = true;
+      const out = FIREBALL.small + HELD.fireball.gap, nx = n ? n[0] : dx, ny = n ? Math.max(0, n[1]) : 0.3, nz = n ? n[2] : dz;
+      const k = 1 / (Math.hypot(nx, ny, nz) || 1), fwd = n ? 0 : 1;      // (on the palm itself: the claw holds it there)
+      const on = this.castW === undefined ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
+      bl.x += (h[0] + (nx * k + dx * fwd) * out - bl.x) * on; bl.z += (h[2] + (nz * k + dz * fwd) * out - bl.z) * on;
+      bl.y += (Math.max(player.y + 0.6, h[1] + ny * k * out) - bl.y) * on;
+    }
+  }
+  // Where what the power makes leaves the body this frame (the casting palm, or the player without the traveller):
+  // the gestures' test (traveller.test.mjs) and the hand light's stream read it.
+  _launch(x, y, z) { const L = this.launch; L[0] = x; L[1] = y; L[2] = z; L[3] = 1; }
+  // ... and once the traveller has drawn this frame's hand (it moves after the powers do), what left it this frame
+  // starts from that palm itself (main.js, world.fromHand): a fireball thrown this frame moves the little way there.
+  fromHand(x, y, z) {
+    const L = this.launch; if (!L[3]) return;
+    const bl = this._loosed; if (bl && !bl.inHand) {
+      // (it has already flown its first step: all of it moves by the same, its start onto the palm)
+      const mx = x - L[0], my = y - L[1], mz = z - L[2];
+      bl.x += mx; bl.y += my; bl.z += mz; bl.lx += mx; bl.lz += mz; bl.sx += mx; bl.sy += my; bl.sz += mz;
+    }
+    L[0] = x; L[1] = y; L[2] = z;
+  }
+  // ... and a fireball still held, drawn small in the claw (HELD.fireball), goes onto this frame's palm as drawn (x, y,
+  // z; its normal n), as it is drawn after the powers run: a hand turning fast left it a few centimetres off its skin
+  holdOnHand(x, y, z, n) {
+    const bl = this.balls.find(b => b.inHand && b.handDrawn); if (!bl) return;
+    const l = Math.hypot(n[0], n[1], n[2]) || 1, ny = Math.max(0, n[1]) / l, k = Math.hypot(n[0] / l, ny, n[2] / l) || 1;
+    const out = FIREBALL.small + HELD.fireball.gap, on = this.castW === undefined ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
+    const tx = x + n[0] / l / k * out, ty = y + ny / k * out, tz = z + n[2] / l / k * out;
+    bl.x += (tx - bl.x) * on; bl.y += (ty - bl.y) * on; bl.z += (tz - bl.z) * on;
+    const a = bl.p && bl.p.args; if (a) { a[0] = bl.x; a[1] = bl.z; a[8] = bl.y; a[10] = bl.x; a[11] = bl.z; }
+    bl.px = bl.x; bl.pz = bl.z;
   }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
-    bl.inHand = false; bl.lx = bl.x; bl.lz = bl.z;       // (where it left the hand: the tree over it there is let be)
+    // (H8: with the traveller drawn, it leaves the hand when the hand is at its fastest, HELD.launch.lag s after the
+    // release (the throw runs from the release on); until then it stays in the claw)
+    if (this.castHand && !bl.pend) { bl.pend = { t: HELD.launch.lag, a: [tx, tz, ty, hasDir, dx, dz, mag] }; this._pendBall = bl; return; }
+    bl.pend = null;
+    bl.inHand = false;
     if (hasDir) { const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag; tx = bl.x + dx * d; tz = bl.z + dz * d; }
+    // (with the traveller drawn it leaves from the casting palm, just out from it along the throw; where it is
+    // going, and so how fast and how high, is as before)
+    // (it grows out of the hand: it starts small, just off the palm on its open side, and swells to its full size
+    // over FIREBALL.grow s on its way; only the drawn size grows: what it hits and burns is as big as ever)
+    const h = this.castHand, n = this.castPalm;
+    if (h && hyp(h[0] - bl.x, h[2] - bl.z) < 2.5) {
+      const off = FIREBALL.small + HELD.fireball.gap, nl = n ? Math.hypot(n[0], n[1], n[2]) || 1 : 1;
+      const nx = n ? n[0] / nl : dx, ny = n ? n[1] / nl : 0, nz = n ? n[2] / nl : dz;
+      bl.x = h[0] + nx * off; bl.y = h[1] + ny * off; bl.z = h[2] + nz * off; bl.grown = 0;
+    }
+    bl.lx = bl.x; bl.lz = bl.z;       // (where it left the hand: the tree over it there is let be)
+    bl.sx = bl.x; bl.sy = bl.y; bl.sz = bl.z;
+    this._launch(h ? h[0] : bl.x, h ? h[1] : bl.y, h ? h[2] : bl.z); this._loosed = bl;
     // (it is aimed at the ground, or the water, that is there; aimed at the sky, at that point in the air)
     if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
     const T = FIREBALL.flight[0] + hyp(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
@@ -1761,6 +1827,8 @@ export class Powers {
       if (d > 1e-3) { bl.vx = (tx - bl.x) / d * va; bl.vz = (tz - bl.z) / d * va; } else { bl.vx = bl.vz = 0; }
       bl.vy = vu;
     }
+    // (H8: the body's recoil, held.js: from the throw as it is finally made, drag's aim and all)
+    this.thrown = momentumOf(RECOIL.fire, bl.r, hyp3(bl.vx, bl.vy, bl.vz));
   }
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
@@ -1783,7 +1851,7 @@ export class Powers {
       if (!bl.p || bl.p.t <= 0 || bl.p.tag !== 'fireball') { bl.p = this._pulse(1e6, bl.x, bl.z, bl.r, 2, 0, 0, 1, 2, bl.y, 0, undefined, undefined, 0, true); bl.p.tag = 'fireball'; }
       if (!bl.inHand) {
         const d = dt * this.timeAt(bl.x, bl.z).scale, x0 = bl.x, y0 = bl.y, z0 = bl.z;
-        bl.age += d;
+        bl.age += d; if (bl.grown !== undefined && !bl.inHand) bl.grown += d;
         // the still middle of a gather catches it and holds it up; a gather that flies carries it along
         let held = false;
         for (let k = 0; k < 8 && !held; k++) {
@@ -1821,7 +1889,11 @@ export class Powers {
       // flew this frame, not in one clump a frame's flight apart. A jump, through a bend or a doorway, starts afresh)
       const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
       const fresh = bl.px === undefined || hyp(bl.x - bl.px, bl.z - bl.pz) > FOLLOW.longest;
-      a[0] = bl.x; a[1] = bl.z; a[2] = bl.r; a[8] = bl.y; a[9] = 0; a[10] = fresh ? bl.x : bl.px; a[11] = fresh ? bl.z : bl.pz;
+      // (the drawn size: grown out of the hand over its first FIREBALL.grow s, if it left the traveller's hand)
+      const drawnR = bl.inHand ? (bl.handDrawn ? FIREBALL.small : bl.r)
+        : bl.grown === undefined ? bl.r : FIREBALL.small + (bl.r - FIREBALL.small) * smoothstep(0, 1, bl.grown / FIREBALL.grow);
+      bl.drawnR = drawnR;
+      a[0] = bl.x; a[1] = bl.z; a[2] = drawnR; a[8] = bl.y; a[9] = 0; a[10] = fresh ? bl.x : bl.px; a[11] = fresh ? bl.z : bl.pz;
       bl.px = bl.x; bl.pz = bl.z;
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;
@@ -2014,6 +2086,18 @@ export class Powers {
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; hole.held = false; this.blink = null;
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.launch[3] = 0; this._loosed = null; this.thrown = 0;
+    // (a send leaves the hand when it is slid: a tornado walking off, a gather thrown, overgrowth running)
+    if (this.sent && !this._sentWas) { const h = this.castHand; if (h) this._launchIn = HELD.launch.lag; else this._launch(player.x, player.y + FIREBALL.hand, player.z); }
+    this._sentWas = this.sent;
+    // (H8: what leaves the hand, and the record of where it left from, waits HELD.launch.lag s for the hand's peak)
+    if (this._launchIn > 0 && (this._launchIn -= dt) <= 1e-3) {
+      this._launchIn = 0; const h = this.castHand;
+      this._launch(h ? h[0] : player.x, h ? h[1] : player.y + FIREBALL.hand, h ? h[2] : player.z);
+      const bl = this._pendBall; this._pendBall = null;
+      if (bl && bl.pend && this.balls.includes(bl)) { const [tx, tz, ty, hasDir, dx, dz, mag] = bl.pend.a; this._loose(bl, tx, tz, ty, hasDir, dx, dz, mag); }
+    }
+    this.aimAt[0] = ax; this.aimAt[1] = ay; this.aimAt[2] = az; this.aimDir[0] = dx; this.aimDir[1] = dz; this.aimDir[2] = hasDir ? slid0(c) : 0;
     this.thunder.length = 0;
     this.sword.tick(dt, player, cam);
     let gathering = false, storming = false;
@@ -2147,7 +2231,7 @@ export class Powers {
         } else if (this._wbOut || (this.wb.hand && hasDir && !hole.on)) {
           // The ball of water the Gather made of the clouds (game/waterball.js): slid, it leaves the hand and flies
           // that way, steered while the thumb stays down and slid
-          if (!this._wbOut) { this._wbOut = this.wb.send(dx, dz, slid); this.sent = true; }
+          if (!this._wbOut) { this._wbOut = this.wb.send(dx, dz, slid); this.sent = true; const b = this._wbOut; if (b) this.thrown = momentumOf(RECOIL.water, b.r, Math.hypot(b.vx, b.vy || 0, b.vz)); }
           this.form = 'Water ball: sent'; this._clear(0);
           if (this.wb.list.includes(this._wbOut)) this.wb.steer(this._wbOut, hasDir ? dx : null, dz, slid);
         } else if (able === 'throw' && (this.sent || hasDir) && !hole.on) {
@@ -2348,7 +2432,8 @@ export class Powers {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         if (this._hold !== 'bend') {
           if (this.bends.length >= BEND.most) this.bends.shift();
-          this.bends.push({ ax: player.x, az: player.z, ay: this._height(player.x, player.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
+          const bh = this.castHand && hyp(this.castHand[0] - player.x, this.castHand[2] - player.z) < 2 ? this.castHand : null, bax = bh ? bh[0] : player.x, baz = bh ? bh[2] : player.z;
+          this.bends.push({ ax: bax, az: baz, ay: this._height(bax, baz), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
           this._hold = 'bend';
         }
         const b = this.bends[this.bends.length - 1];
@@ -2373,6 +2458,9 @@ export class Powers {
     if (i === SWORD || (i < 0 && sel === SWORD)) hint = this.sword.cast(dt, input, player, aim, cam, mapSize) || hint;
     if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
     if (c.released && i >= 0 && i !== SWORD) {
+      this.letGo = i; this.letGoAbility = able; this.letGoTap = c.heldMs <= TAP_MS;
+      // (a send has already left the hand, when it was slid: only what leaves now is recorded)
+      if (!this.sent) { const h = this.castHand; if (h) this._launchIn = HELD.launch.lag; else this._launch(player.x, player.y + FIREBALL.hand, player.z); }
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {

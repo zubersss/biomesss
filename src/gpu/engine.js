@@ -648,7 +648,7 @@ export class Engine {
     this.traveller?.step(this, scene, fu);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene.player);
-    this.waterBalls?.prepare(scene.world.waterBalls);
+    this.waterBalls?.prepare(scene.world.waterBalls, scene.world.handBall);
     if (this.parts.folk) this.folk.prepare(cam, h);
     pm[1] = performance.now();
 
