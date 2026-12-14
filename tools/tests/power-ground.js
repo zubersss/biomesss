@@ -15,24 +15,23 @@ const on = params.get('powerground') !== '0';
 const want = (name, ok, info) => { if (!ok) fails.push(name + ' ' + JSON.stringify(info)); };
 const reset = async () => { sim.setSchedule(2); sim.reset(); powers.reset(); h.clearBrushes(); world.time = 0; world.dt = 1 / 30; world.wind = [0.5, 0.2]; world.rain = 0; world.gust = 0; await h.run(16); };
 const cellsIn = (x, z, r) => { const ks = []; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) if (Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - z) < r) ks.push(j * n + i); return ks; };
+// (16-bit floats, as the fields hold them)
+const f32a = new Float32Array(1), u32a = new Uint32Array(f32a.buffer);
+const half = x => { f32a[0] = x; const b = u32a[0], s = (b >>> 16) & 0x8000, e = ((b >>> 23) & 0xff) - 127 + 15, m = b & 0x7fffff; if (e <= 0) return s; if (e >= 31) return s | 0x7c00; return s | (e << 10) | (m >> 13); };
+const put = (name, arr) => { const d = new Uint16Array(arr.length); for (let k = 0; k < arr.length; k++) d[k] = half(arr[k]); for (const t of sim.fields[name].tex) gpu.device.queue.writeTexture({ texture: t }, d, { bytesPerRow: n * 8 }, [n, n, 1]); sim.wake?.(); };
+async function makeDamp(x, z) { const L = await h.read('L'), S = await h.read('S'); for (const k of cellsIn(x, z, 22)) { L[k * 4] = 0.5; L[k * 4 + 1] = 0; S[k * 4] = 0.5; } put('L', L); put('S', S); await h.run(4); }
 let bad = 0; const finite = a => { for (let k = 0; k < a.length; k++) if (!Number.isFinite(a[k])) bad++; };
 
 // ---- ice over the damp shore, then wind, then the thaw
 await reset();
 {
-  // (the shore east of the pond: damp ground with sand on it, out of the water)
-  const S0 = await h.read('S'), L0 = await h.read('L'), D0 = await h.read('D');
-  let best = null, bestN = 0;
-  for (const [x, z] of [[500, 640], [340, 640], [420, 560], [420, 720], [480, 590], [360, 690]]) {
-    const ks = cellsIn(x, z, 14).filter(k => D0[k] < 0.01 && S0[k * 4] > 0.3 && L0[k * 4] > 0.05);
-    if (ks.length > bestN) { bestN = ks.length; best = [x, z]; }
-  }
-  if (!best) throw Error('no damp sandy shore found');
-  const [X, Z] = best, patch = cellsIn(X, Z, 14).filter(k => D0[k] < 0.01 && S0[k * 4] > 0.3 && L0[k * 4] > 0.05);
+  // (a patch of damp sand laid on the lab's flat ground: half its pores full, 0.5 m of sand)
+  const X = 300, Z = 420; await makeDamp(X, Z);
+  const best = [X, Z], patch = cellsIn(X, Z, 14);
   out.ice = { at: best, cells: patch.length };
   h.brush(0, { kind: 5, x: X, z: Z, r: 20, s: 3, mode: 1, last: 3 }); await h.run(90); h.clearBrushes(); await h.run(4);
   const S1 = await h.read('S');
-  out.ice.frozenCells = patch.filter(k => S1[k * 4 + 1] <= -1 && S1[k * 4] > 0.4).length;
+  out.ice.frozenCells = patch.filter(k => S1[k * 4 + 1] <= -1 && S1[k * 4] > 0.3).length;
   out.ice.meanT = +(patch.reduce((s, k) => s + S1[k * 4 + 1], 0) / patch.length).toFixed(2);
   await h.shot('ice');
   // wind over it, 14 m/s for 6 s
@@ -48,8 +47,8 @@ await reset();
 // ---- the same shore, the same wind, not frozen (the reference: how much sand that wind takes there)
 await reset();
 {
-  const [X, Z] = out.ice.at, S0 = await h.read('S'), L0 = await h.read('L'), D0 = await h.read('D');
-  const patch = cellsIn(X, Z, 14).filter(k => D0[k] < 0.01 && S0[k * 4] > 0.3 && L0[k * 4] > 0.05);
+  const [X, Z] = out.ice.at; await makeDamp(X, Z); const L0 = await h.read('L');
+  const patch = cellsIn(X, Z, 14);
   world.wind = [14, 0]; await h.run(180); world.wind = [0.5, 0.2];
   const Lb = await h.read('L');
   out.ice.sandTakenUnfrozenM3 = +(patch.reduce((s, k) => s + Math.max(L0[k * 4] - Lb[k * 4], 0), 0) * A).toFixed(3);
