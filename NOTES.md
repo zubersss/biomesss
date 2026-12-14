@@ -5425,3 +5425,22 @@ the play distance). No GPU errors in any run.
   capped at 1.05 rad (it carries both outer bones) and fist and grip take more at the knuckle. Pack 10,639,769 bytes.
 - The hand light tinted the whole robe during casts (Bloom turned the hero green): its falloff is now
   `w / (1 + 110 r^2)` cut to nothing between 0.12 and 0.30 m, about the forearm.
+
+### H4: the power leaves the hand
+- The traveller gives the world its palms, palm normals and index fingertips each frame (`world.heroHands`,
+  `heroPalmN`, `heroTips`, and for the casting hand `heroCastHand`, `heroCastPalm`). The powers run before the
+  traveller in a frame, so what they get is the palm a frame on (extrapolated); after the traveller has drawn the hand
+  it hands back the palm as drawn (`world.fromHand` -> `Powers.fromHand`) and whatever left the hand that frame is
+  moved onto it.
+- The held fireball sits on the palm's side, its edge 3 cm off the skin; thrown, it starts 5 cm out from the palm
+  along the throw. Where it goes, how fast and what it hits are as before (the target is reckoned from the old place).
+- The Space bend's lane starts at the hand.
+- A stream (two of the hand light's sixteen spark instances, the same draw) runs from the casting palm along the arm
+  toward the aim for Wind, Water, Gravity (drawn inward), Storm's orb and Space; Storm held calls straight up from the
+  raised hand and snaps to the aim on a strike. Uniform +1 vec4 (palette offset 44).
+- Each cast's follow-through now starts the frame after the release, so on the release frame the hand is where the
+  hold put it.
+- Without the traveller (`?hero=0`) or with `?gest=0` nothing is handed over and the old anchors stay (tested).
+- `tools/tests/hand-launch.test.mjs`: Powers and TravellerMotion run together for all 24 releases (every power and
+  ability but the Sword); what leaves is within 10 cm of the palm as drawn (fireball start 5.0 cm, the rest 0), and
+  the frame-ahead estimate Powers aims from was off by 13.7 cm at most (a double tap's first tap from rest).

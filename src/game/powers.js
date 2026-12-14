@@ -569,7 +569,8 @@ export class Powers {
     this.tapped = -1;                         // a power tapped this frame, or -1
     // (for the traveller's gestures, game/gestures.js: what was let go this frame, its ability and whether it was a
     // tap; where the power acts this frame and which way the thumb slid; see main.js, world.cast*)
-    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.castHand = null;
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.castHand = null; this.castPalm = null;
+    this.launch = new Float64Array(4);     // [x, y, z, 1 if something left the hand this frame]
     this.aimAt = new Float64Array(3); this.aimDir = new Float64Array(3);
     this.form = ''; this.hint = '';
     this.casts = 0;
@@ -1699,18 +1700,41 @@ export class Powers {
     bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
     // (with the traveller drawn, it sits on the casting hand's palm, just clear of it: main.js gives this.castHand,
     // the palm in the world, from the frame before; game/gestures.js holds that hand up under the ball)
-    const h = this.castHand;
+    const h = this.castHand, n = this.castPalm;
     if (h && hyp(h[0] - player.x, h[2] - player.z) < 2) {
-      const out = Math.min(0.9, 0.2 + bl.r * 0.6);
-      bl.x = h[0] + dx * out; bl.z = h[2] + dz * out; bl.y = Math.max(player.y + 0.6, h[1] + bl.r * 0.45);
+      // (on the palm's side, its edge a few centimetres off the skin; out along the aim where the palm faces the body)
+      const out = bl.r * 0.85 + 0.03, nx = n ? n[0] : dx, ny = n ? Math.max(0, n[1]) : 0.3, nz = n ? n[2] : dz;
+      const k = 1 / (Math.hypot(nx, ny, nz) || 1), fwd = Math.max(0, nx * k * dx + nz * k * dz) < 0.2 ? 1 : 0;
+      bl.x = h[0] + (nx * k + dx * fwd) * out; bl.z = h[2] + (nz * k + dz * fwd) * out; bl.y = Math.max(player.y + 0.6, h[1] + ny * k * out);
       return;
     }
     bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
   }
+  // Where what the power makes leaves the body this frame (the casting palm, or the player without the traveller):
+  // the gestures' test (traveller.test.mjs) and the hand light's stream read it.
+  _launch(x, y, z) { const L = this.launch; L[0] = x; L[1] = y; L[2] = z; L[3] = 1; }
+  // ... and once the traveller has drawn this frame's hand (it moves after the powers do), what left it this frame
+  // starts from that palm itself (main.js, world.fromHand): a fireball thrown this frame moves the little way there.
+  fromHand(x, y, z) {
+    const L = this.launch; if (!L[3]) return;
+    const bl = this._loosed; if (bl && !bl.inHand) {
+      // (it has already flown its first step: all of it moves by the same, its start onto the palm)
+      const mx = x - L[0], my = y - L[1], mz = z - L[2];
+      bl.x += mx; bl.y += my; bl.z += mz; bl.lx += mx; bl.lz += mz; bl.sx += mx; bl.sy += my; bl.sz += mz;
+    }
+    L[0] = x; L[1] = y; L[2] = z;
+  }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
-    bl.inHand = false; bl.lx = bl.x; bl.lz = bl.z;       // (where it left the hand: the tree over it there is let be)
+    bl.inHand = false;
     if (hasDir) { const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag; tx = bl.x + dx * d; tz = bl.z + dz * d; }
+    // (with the traveller drawn it leaves from the casting palm, just out from it along the throw; where it is
+    // going, and so how fast and how high, is as before)
+    const h = this.castHand;
+    if (h && hyp(h[0] - bl.x, h[2] - bl.z) < 2.5) { bl.x = h[0] + dx * 0.05; bl.y = h[1]; bl.z = h[2] + dz * 0.05; }
+    bl.lx = bl.x; bl.lz = bl.z;       // (where it left the hand: the tree over it there is let be)
+    bl.sx = bl.x; bl.sy = bl.y; bl.sz = bl.z;
+    this._launch(h ? h[0] : bl.x, h ? h[1] : bl.y, h ? h[2] : bl.z); this._loosed = bl;
     // (it is aimed at the ground, or the water, that is there; aimed at the sky, at that point in the air)
     if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
     const T = FIREBALL.flight[0] + hyp(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
@@ -1942,7 +1966,7 @@ export class Powers {
     let hint = '', ringR = whole ? 0 : R;
     const hole = this.hole;
     this.tapped = -1; this.sky.rain = 0; this.shake = 0; hole.born = false; hole.held = false; this.blink = null;
-    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false;
+    this.letGo = -1; this.letGoAbility = ''; this.letGoTap = false; this.launch[3] = 0; this._loosed = null;
     this.aimAt[0] = ax; this.aimAt[1] = ay; this.aimAt[2] = az; this.aimDir[0] = dx; this.aimDir[1] = dz; this.aimDir[2] = hasDir ? slid0(c) : 0;
     this.thunder.length = 0;
     this.sword.tick(dt, player, cam);
@@ -2277,7 +2301,8 @@ export class Powers {
         const back = hasDir && c.dy < 0 && Math.abs(c.dy) >= Math.abs(c.dx);
         if (this._hold !== 'bend') {
           if (this.bends.length >= BEND.most) this.bends.shift();
-          this.bends.push({ ax: player.x, az: player.z, ay: this._height(player.x, player.z), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
+          const bh = this.castHand && hyp(this.castHand[0] - player.x, this.castHand[2] - player.z) < 2 ? this.castHand : null, bax = bh ? bh[0] : player.x, baz = bh ? bh[2] : player.z;
+          this.bends.push({ ax: bax, az: baz, ay: this._height(bax, baz), bx: mx, bz: mz, by: 0, w: BEND.least, k: 1, on: 0, life: BEND.life, held: true, fresh: true });
           this._hold = 'bend';
         }
         const b = this.bends[this.bends.length - 1];
@@ -2303,6 +2328,7 @@ export class Powers {
     if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
     if (c.released && i >= 0 && i !== SWORD) {
       this.letGo = i; this.letGoAbility = able; this.letGoTap = c.heldMs <= TAP_MS;
+      { const h = this.castHand; this._launch(h ? h[0] : player.x, h ? h[1] : player.y + FIREBALL.hand, h ? h[2] : player.z); }
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {

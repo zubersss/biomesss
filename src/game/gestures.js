@@ -98,7 +98,9 @@ export class Cast {
     } else if (letGo >= 0 && (this.after < 0 || letGo !== this.kind)) {
       // let go (or a tap that came and went within the frame): the follow-through starts now
       if (letGo !== this.kind) { this.hold = .12; this.charge = .45; this.lead = 1; this.ability = world.castLetGoAbility || ''; this.form = ''; this.weight = max(this.weight, .5); }
-      this.kind = letGo; this.after = 0; this.tap = !!world.castLetGoTap || world.castTap === letGo;
+      // (the release frame itself holds the pose: what is let go leaves the hand where it is; the follow-through
+      // starts on the next frame)
+      this.kind = letGo; this.after = -1e-6; this.tap = !!world.castLetGoTap || world.castTap === letGo;
       this.recoil.v -= RECOIL[letGo] * (.4 + this.charge) * (this.ability === 'fireball' ? 0 : 1);
       if (world.castLetGoAbility !== undefined) this.ability = world.castLetGoAbility || this.ability;
       this.weight += (1 - this.weight) * (1 - exp(-dt * 10));

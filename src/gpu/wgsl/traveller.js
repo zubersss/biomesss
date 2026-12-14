@@ -7,7 +7,7 @@ ${FRAME}
 struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
-  sleeveL : vec4f, sleeveR : vec4f, hair : vec4f,
+  sleeveL : vec4f, sleeveR : vec4f, hair : vec4f, stream : vec4f,
   bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
@@ -166,6 +166,18 @@ struct Thread {
       let jitter=select(0.,.019*sin(89.*u+floor(time*15.)),kind==5.);
       p+=turn(arc*(radius*(.72+.14*f)+jitter+v*(.006+.004*B.effect.x)));
       o.glow=(tint+vec3f(.22))*intensity*2.1*sin(u*3.14159);
+    } else if(k>=6u && B.stream.w>.5 && (B.stream.w>1.5)!=left && kind!=1. && kind!=4. && kind!=7. && kind!=8.) {
+      // the power leaving the casting palm: two threads run from it along the arm toward the aim, waving
+      // (Storm held: up from the raised hand; Gravity: drawn in toward the palm)
+      let dir=turn(B.stream.xyz);
+      let side2=normalize(cross(dir,eye)+vec3f(.0001));
+      let inward=select(1.,-1.,kind==3.);
+      let run=fract(time*1.6*inward+f*.5);
+      let len=.55+.9*B.effect.x+1.6*release;
+      let s=u*len;
+      let wave=sin(time*9.+u*11.+f*2.)*.035*u;
+      p+=dir*s+side2*(wave+v*(.010+.004*f)*(1.-.6*u));
+      o.glow=(tint+vec3f(.2))*intensity*2.4*sin(u*3.14159)*(.55+.45*sin(6.2831*(u-run)));
     } else {
       o.core=1.;
       let age=fract(time*(.58+f*.064)+f*.618);

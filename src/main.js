@@ -656,7 +656,8 @@ function frame(t, interval) {
   // (the Sword aims at folk, houses, trunks and carved ground too)
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
-  powers.castHand = world.heroCastHand || null;      // (the traveller's casting palm, the frame before: gpu/traveller.js)
+  world.fromHand ??= (x, y, z) => powers.fromHand(x, y, z);
+  powers.castHand = world.heroCastHand || null; powers.castPalm = world.heroCastPalm || null;     // (the traveller's casting palm and the way it faces, the frame before: gpu/traveller.js)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);       // (what the black hole tore out, fireballs burnt, bloom and rewind brought back: game/trunks.js)
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;

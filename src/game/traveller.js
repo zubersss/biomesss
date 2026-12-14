@@ -12,8 +12,9 @@ const GRIP_ALONG = 0;
 const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
 export const MAX_JOINTS = 44;
 // 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
-// 36 hair (the lag of each, model space), then a matrix per joint.
-export const PALETTE_OFFSET = 40;
+// 36 hair (the lag of each, model space), 40 the stream's way from the casting palm and which hand, then a matrix
+// per joint.
+export const PALETTE_OFFSET = 44;
 export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
 const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 // ?gest=0: the one static pose per power of before, for comparison.
@@ -176,7 +177,7 @@ export class TravellerMotion {
       const centre=(g?g.centre:r.centre), axis=(g?g.axis:r.axis);
       return {along,palm,offset:[centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]],axis:axis.slice()};
     });
-    this.palms=new Float32Array(6);
+    this.palms=new Float32Array(6); this.before=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.blade=null;
     this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
     this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
@@ -293,12 +294,23 @@ export class TravellerMotion {
       this.plant=0; this.root[0]=this.root[1]=0;
     }
     this.trail(dt,u);
+    // the palms a frame on (the powers run before the traveller each frame, so what they launch from this frame's
+    // palm lands where the hand is drawn)
+    for(let k=0;k<6;k++)this.ahead[k]=2*this.palms[k]-this.before[k];
     u[0]=pl.x;u[1]=pl.y;u[2]=pl.z;u[3]=pl.yaw;
     u[4]=fu[12];u[5]=fu[13];u[6]=fu[14];u[7]=fu[15];
     u[8]=this.time;u[9]=fly;u[10]=fu[18];u[11]=0;
     const j=this.joints, palms=this.palms;
     if(this.gestures) { u[12]=palms[0];u[13]=palms[1];u[14]=palms[2];u[16]=palms[3];u[17]=palms[4];u[18]=palms[5]; }
     else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
+    u[40]=u[41]=u[42]=u[43]=0;
+    if(this.gestures && this.cast.kind>=0) {
+      // the stream: from the casting palm toward the aim (Storm held: up, calling; a bolt landing: to the aim)
+      const C=this.cast, side=C.lead, a=C.aim, k=3*side;
+      let x=a[0]-palms[k], y=a[1]-palms[k+1], z=a[2]-palms[k+2];
+      if(C.kind===5 && C.ability!=='orb' && C.strike>.4){x=0;y=1;z=0;}
+      const l=hypot(x,y,z)||1; u[40]=x/l;u[41]=y/l;u[42]=z/l;u[43]=1+side;
+    }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
   }
@@ -325,9 +337,9 @@ export class TravellerMotion {
     }
   }
   // The palm centres in the world (where the casting hand's effects can start from).
-  handsInWorld(pl,out) {
-    const c=cos(pl.yaw), s=sin(pl.yaw), q=this.palms;
-    for(let k=0;k<2;k++){const x=q[3*k],y=q[3*k+1],z=q[3*k+2];out[3*k]=pl.x+c*x-s*z;out[3*k+1]=pl.y+y;out[3*k+2]=pl.z+s*x+c*z;}
+  handsInWorld(pl,out,what=this.palms,direction=false) {
+    const c=cos(pl.yaw), s=sin(pl.yaw), q=what;
+    for(let k=0;k<2;k++){const x=q[3*k],y=q[3*k+1],z=q[3*k+2],o=direction?0:1;out[3*k]=pl.x*o+c*x-s*z;out[3*k+1]=pl.y*o+y;out[3*k+2]=pl.z*o+s*x+c*z;}
     return out;
   }
   // The cast (game/gestures.js): what the power does, through the arms, the hands and the torso.
@@ -455,11 +467,18 @@ export class TravellerMotion {
     }
     // the palm centres (in a closed hand: where the hilt passes)
     const c=this.palms, v=this.v[7];
+    if(this.plant===0) this.before.set(c);
     for(let side=0;side<2;side++) {
       const h=side?23:15, q=this.q[5];
       q[0]=g[4*h];q[1]=g[4*h+1];q[2]=g[4*h+2];q[3]=g[4*h+3];
       rotate(q,this.rest[side].offset,v);
       for(let l=0;l<3;l++)c[3*side+l]=j[3*h+l]+v[l];
+      rotate(q,this.rest[side].palm,v);
+      for(let l=0;l<3;l++)this.palmN[3*side+l]=v[l];
+      // the index finger's last joint, a little out along it (v1: the palm)
+      const tip=this.hands.on?(side?37:27):-1;
+      if(tip>=0){q[0]=g[4*tip];q[1]=g[4*tip+1];q[2]=g[4*tip+2];q[3]=g[4*tip+3];rotate(q,this.rest[side].along,v);for(let l=0;l<3;l++)this.tips[3*side+l]=j[3*tip+l]+v[l]*.035;}
+      else for(let l=0;l<3;l++)this.tips[3*side+l]=c[3*side+l];
     }
     if(grip) for(let k=0;k<3;k++)fu[20+k]=palm[3]*(c[3+k]+GRIP_ALONG*this.blade[k]-palm[k]);
     else if(palm)for(let k=0;k<3;k++)fu[20+k]=palm[3]*(j[69+k]+.34*(j[69+k]-j[66+k])-palm[k]);

@@ -55,7 +55,7 @@ export class Traveller {
     const {device,sim}=e, {bytes,meta}=asset;
     this.motion=new TravellerMotion(meta,bytes,4096);
     this.clock=new Float32Array(1);
-    this.hands=new Float32Array(6);
+    this.hands=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.palm=new Float32Array(9);
     this.ubo=this.own(uniformBuffer(device,'traveller pose',TRAVELLER_FLOATS));
     const upload=(label,offset,n,usage)=>{
@@ -104,7 +104,14 @@ export class Traveller {
     if(scene.world) {
       scene.world.heroHands=this.motion.handsInWorld(pl,this.hands);
       const c=this.motion.cast;
-      scene.world.heroCastHand=this.motion.gestures&&c.kind>=0&&c.arm[c.lead].w>.3?this.hands.subarray(3*c.lead,3*c.lead+3):null;
+      const m=this.motion, casting=m.gestures&&c.kind>=0;
+      scene.world.heroPalmN=m.handsInWorld(pl,this.palmN,m.palmN,true);
+      scene.world.heroTips=m.handsInWorld(pl,this.tips,m.tips);
+      m.handsInWorld(pl,this.ahead,m.ahead);
+      scene.world.heroCastHand=casting?this.ahead.subarray(3*c.lead,3*c.lead+3):null;
+      scene.world.heroCastPalm=casting?this.palmN.subarray(3*c.lead,3*c.lead+3):null;
+      // what the powers let go this frame starts from the palm as drawn (Powers.fromHand, via main.js)
+      if(casting) scene.world.fromHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2]);
     }
     // Hysteresis stops the cloth changing topology back and forth near a threshold.
     const x=pl.x-cam.x, y=pl.y+.94-cam.y, z=pl.z-cam.z;
