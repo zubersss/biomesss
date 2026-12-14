@@ -1,0 +1,180 @@
+import { FRAME, SKY } from './common.js';
+
+// One skinned draw. The albedo is sRGB. The second map packs tangent normal XY,
+// roughness and metalness. Both already carry their mip levels in the asset.
+const BODY = /* wgsl */ `
+${FRAME}
+struct Body {
+  origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
+  effect : vec4f,
+  bone : array<mat4x4f,24>
+}
+@group(1) @binding(0) var<uniform> B : Body;
+fn turn(p: vec3f) -> vec3f {
+  let c=cos(B.origin.w); let s=sin(B.origin.w);
+  return vec3f(c*p.x-s*p.z, p.y, s*p.x+c*p.z);
+}
+`;
+export const TRAVELLER = /* wgsl */ `
+${BODY}
+${SKY}
+@group(1) @binding(1) var tSh : texture_2d<f32>;
+@group(1) @binding(2) var sLin : sampler;
+@group(1) @binding(3) var colourMap : texture_2d<f32>;
+@group(1) @binding(4) var surfaceMap : texture_2d<f32>;
+@group(1) @binding(5) var materialSampler : sampler;
+struct Out {
+  @builtin(position) clip : vec4f, @location(0) world : vec3f, @location(1) normal : vec3f,
+  @location(2) tangent : vec4f, @location(3) uv : vec2f, @location(4) local : vec3f,
+}
+@vertex fn vs(@location(0) rest: vec3f, @location(1) n: vec4f, @location(2) t: vec4f,
+              @location(3) uv: vec2f, @location(4) j: vec4u, @location(5) wt: vec4f) -> Out {
+  let w=wt / max(dot(wt,vec4f(1.0)),0.001);
+  let skin=B.bone[j.x]*w.x+B.bone[j.y]*w.y+B.bone[j.z]*w.z+B.bone[j.w]*w.w;
+  var p=(skin*vec4f(rest,1.0)).xyz;
+  var normal=(skin*vec4f(n.xyz,0.0)).xyz;
+  let tangent=(skin*vec4f(t.xyz,0.0)).xyz;
+  // Small ripples ride over the delayed hem response. Hair, sleeves and panels have
+  // their own falloffs painted in the vertex data. Support points stay with the joints.
+  if (n.w>0.005) {
+    let fly=B.motion.y;
+    let ground=smoothstep(0.0,0.15,p.y);
+    let loose=n.w*mix(ground,1.0,fly);
+    let wind=B.cloth.xyz;
+    let tm=B.motion.x;
+    let wave=sin(10.0*rest.x+7.0*rest.y-tm*5.5)+0.44*sin(16.0*rest.z+9.0*rest.y-tm*8.2);
+    let ripple=(0.007+0.036*B.cloth.w)*wave;
+    let trail=vec2f(wind.x*0.60,wind.z*mix(0.51,0.24,fly));
+    // A wave runs down the loose panels as the hands release their charge.
+    let pulse=B.effect.y*4.0*(1.0-B.effect.y);
+    p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
+    p.x+=loose*(trail.x+ripple);
+    p.z+=loose*(trail.y+ripple*0.56);
+    p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);
+    normal.y+=loose*dot(normal.xz,trail)*0.85;
+  }
+  var o:Out;
+  o.local=p; o.world=B.origin.xyz+turn(p);
+  o.clip=toClipWhole(o.world,B.origin.xyz);
+  o.normal=turn(normal); o.tangent=select(vec4f(turn(tangent),t.w),t,B.motion.w>.5); o.uv=uv;
+  return o;
+}
+
+fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
+  let d=p-hand.xyz;
+  return hand.w/(1.0+dot(d,d)*29.0);
+}
+@fragment fn fs(v:Out) -> @location(0) vec4f {
+  var albedo=v.tangent.rgb*v.tangent.rgb;
+  var surface=vec4f(.5,.5,.82,0.);
+  if(B.motion.w<.5) {
+    albedo=textureSample(colourMap,materialSampler,v.uv).rgb;
+    surface=textureSample(surfaceMap,materialSampler,v.uv);
+  }
+  let baseN=normalize(v.normal);
+  let t=normalize(v.tangent.xyz-dot(v.tangent.xyz,baseN)*baseN+vec3f(0.00001));
+  let b=cross(baseN,t)*v.tangent.w;
+  let xy=(surface.rg*2.0-1.0)*0.74;
+  var n=normalize(t*xy.x+b*xy.y+baseN*sqrt(max(0.1,1.0-dot(xy,xy))));
+  let toEye=F.cam.xyz-v.world; let dist=max(length(toEye),.001); let view=toEye/dist;
+  n=select(n,-n,dot(n,view)<0.0);
+  let S=F.sunDir.xyz; let V=max(dot(view,n),0.0); let L=max(dot(S,n),0.0);
+  let sh=textureSampleLevel(tSh,sLin,v.world.xz/F.map.x,0.0);
+  let light=(1.0-smoothstep(0.0,1.1,sh.x-v.world.y))*(1.0-0.62*smoothstep(0.0,2.0,sh.w-v.world.y));
+  let sun=F.sunColor.rgb*(F.sunColor.a*light);
+  let sky=mix(F.skyHorizon.rgb,F.skyTop.rgb,.47+.42*n.y);
+  let ground=vec3f(.36,.315,.26);
+  let indirect=mix(ground,sky,.50+.48*n.y)*.58;
+  let metal=surface.a; let rough=clamp(surface.b,.28,.96);
+  let h=normalize(S+view+vec3f(0.0001));
+  let r2=rough*rough; let r4=r2*r2;
+  let nh=max(dot(n,h),0.0);
+  let den=1.0+nh*nh*(r4-1.0);
+  let spec=r4/max(.008,3.141593*den*den);
+  let edge=pow(1.0-clamp(V,0.0,1.0),4.0);
+  let f0=mix(vec3f(.04),albedo,metal);
+  let Fh=mix(f0,vec3f(1.0),pow(1.0-max(0.0,dot(h,view)),5.0));
+  let fabric=albedo*(1.0-.77*metal);
+  let bounce=(.50+.50*smoothstep(-.16,.24,n.y))*sky*.10;
+  var col=fabric*(indirect+bounce+sun*(.08+.90*L));
+  col+=sun*Fh*min(1.9,spec*L*.44)+sky*f0*(.12+.36*metal);
+  col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
+  // Hands illuminate nearby folds. The glow follows the bones through turns and release.
+  if(B.glow.w>.001) {
+    let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
+    col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));
+  }
+  return vec4f(airBetween(col,v.world,view,dist),1.0);
+}
+`;
+
+// The bright core, two moving arcs and a few loose sparks share a strip draw in the
+// existing transparent pass. At speed, just two fine threads trail from each sleeve.
+export const HAND_LIGHT = /* wgsl */ `
+${BODY}
+struct Thread {
+  @builtin(position) pos : vec4f,
+  @location(0) uv : vec2f,
+  @location(1) glow : vec3f,
+  @location(2) core : f32,
+}
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> Thread {
+  let left=(ii&1u)==0u;
+  let hand=select(B.right,B.left,left);
+  let side=select(1.,-1.,left);
+  let k=ii/2u;
+  let f=f32(k);
+  let u=f32(vi/2u)/16.;
+  let v=f32(vi&1u)*2.-1.;
+  let time=B.motion.x;
+  let release=B.effect.y;
+  let kind=B.effect.z;
+  var o:Thread;
+  o.uv=vec2f(2.*u-1.,v);
+  o.core=0.;
+  let origin=B.origin.xyz+turn(hand.xyz);
+  let eye=normalize(F.cam.xyz-origin);
+  let right=normalize(cross(vec3f(0.,1.,.0001),eye));
+  let up=cross(eye,right);
+  var p=origin;
+  if(B.glow.w<.005) {
+    let phase=time*6.+f*3.4+u*6.;
+    let speed=B.effect.w;
+    let trail=vec3f(side*(.02+u*.13+.045*sin(phase)),.045*cos(phase)+.09*u,u*(.72+.85*speed));
+    p+=turn(trail)+up*v*(.016+.009*f)*(1.-.7*u);
+    o.glow=vec3f(.39,.70,1.)*speed*(.41-.16*f)*sin(u*3.14159);
+  } else {
+    let intensity=hand.w*hand.w;
+    let radius=.102+.07*B.effect.x+.235*release;
+    let t=time*select(4.,-2.,kind==8.)*side;
+    let tint=B.glow.rgb;
+    if(k==0u) {
+      o.core=1.;
+      p+=(right*o.uv.x+up*v)*radius*1.64;
+      o.glow=tint*intensity*1.18;
+    } else if(k<3u) {
+      let a=t*(.7+.23*f)+f*3.14159+u*4.45;
+      let arc=vec3f(cos(a),sin(a)*.83,sin(a+f)*.62);
+      let jitter=select(0.,.019*sin(89.*u+floor(time*15.)),kind==5.);
+      p+=turn(arc*(radius*(.72+.14*f)+jitter+v*(.006+.004*B.effect.x)));
+      o.glow=(tint+vec3f(.22))*intensity*2.1*sin(u*3.14159);
+    } else {
+      o.core=1.;
+      let age=fract(time*(.58+f*.064)+f*.618);
+      let a=f*2.40+t*.55;
+      let spread=radius*(.65+age*1.14);
+      let rise=select(.17,.39,kind==1.);
+      p+=turn(vec3f(cos(a)*spread,age*rise+.08*sin(a*2.),sin(a)*spread));
+      p+=(right*o.uv.x+up*v*1.45)*(.008+.009*fract(f*.37));
+      o.glow=(tint+vec3f(.3))*intensity*4.*sin(age*3.14159);
+    }
+  }
+  o.pos=toClipWhole(p,B.origin.xyz);
+  return o;
+}
+@fragment fn fs(i:Thread) -> @location(0) vec4f {
+  let d=dot(i.uv,i.uv);
+  let falloff=select(1.-abs(i.uv.y),max(0.,1.-d)/(1.+d*6.),i.core>.5);
+  return vec4f(i.glow*falloff,0.);
+}
+`;

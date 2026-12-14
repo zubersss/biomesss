@@ -45,6 +45,9 @@ export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(lo
 // ?liquid=0 for the water of build 1125. The solver's volume, outflow caps and ice exchange stay its own.
 export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(location.search).get('liquid') !== '0';
 // ?plants=0 restores build 1127. Leaves, broken twigs and petals share the existing pool.
+// ?fine=0 restores the fine window of build a150854 (physics round "fine"): one ripple speed, no banks, prints a share
+// 0..1, no foam. The ground's drawing follows it (painted.js, terrain.js)
+export const FINE_PHYS = typeof location === 'undefined' || new URLSearchParams(location.search).get('fine') !== '0';
 export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
 // brush in hand. Keep it inline in the sum so the big sand and ground stages compile as before.
@@ -3339,7 +3342,7 @@ ${CLOUD_COMMON}
 //               z: ripple speed (m/s) on water; FINE_DRY on dry ground (so a wet cell knows a bank is there)
 //               w: on dry ground the grass brushed aside 0..1; on water the foam on it 0..1
 export const FINE_DRY = 4096;
-export const FINE = /* wgsl */`
+const FINE_NEW = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tFi : texture_2d<f32>;
 @group(1) @binding(1) var tV : texture_2d<f32>;
@@ -3502,6 +3505,97 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   textureStore(oFi, p, vec4f(treadS, hgt, vel, wS));
 }
 `;
+
+// (the fine window as it was until physics round "fine": ?fine=0)
+const FINE_OLD = /* wgsl */`
+${SIM_COMMON}
+@group(1) @binding(0) var tFi : texture_2d<f32>;
+@group(1) @binding(1) var tV : texture_2d<f32>;
+@group(1) @binding(2) var tK : texture_2d<f32>;
+@group(1) @binding(3) var tWind : texture_2d<f32>;
+@group(1) @binding(4) var tL : texture_2d<f32>;       // (bound for the new form; unread here)
+@group(1) @binding(5) var tS : texture_2d<f32>;
+@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oFi : texture_storage_2d<rgba16float, write>;
+const N = 512;
+const CELL = 0.25;
+fn wrap(v : vec2i) -> vec2i { return ((v % N) + N) % N; }
+fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let p = vec2i(id.xy);
+  if (p.x >= N || p.y >= N) { return; }
+  let dt = stepDt();
+  let o = vec2i(U.fine.xy); let po = vec2i(U.fine.zw);
+  let c = o + wrap(p - o);                               // which cell of the world this texel holds now
+  if (c.x < po.x || c.y < po.y || c.x >= po.x + N || c.y >= po.y + N) { textureStore(oFi, p, vec4f(0.0)); return; }
+  let q = (vec2f(c) + 0.5) * CELL;
+  let size = U.a.z * U.a.w; let uv = q / size;
+  let f0 = textureLoad(tFi, p, 0);
+  let fL = textureLoad(tFi, wrap(p + vec2i(-1, 0)), 0); let fR = textureLoad(tFi, wrap(p + vec2i(1, 0)), 0);
+  let fD = textureLoad(tFi, wrap(p + vec2i(0, -1)), 0); let fU = textureLoad(tFi, wrap(p + vec2i(0, 1)), 0);
+  let vw = textureSampleLevel(tV, sLin, uv, 0.0);
+  let water = vw.w * step(vw.z, 0.01);                 // (open water: none ripples under ice)
+  let rain = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
+  let wnd2 = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wind = length(wnd2);
+
+  // footprints: pressed in where a foot comes down; slowly filled by wind, rain and time
+  var tread = f0.x * max(1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0), 0.0);      // (a cloudburst washes them out at once, never below nothing)
+  if (U.foot.z > 0.0) { tread = max(tread, U.foot.z * falloff(distance(q, U.foot.xy), 0.24)); }
+  // ripples: a small wave equation on the water, stirred by wading, by rain and by wind
+  var hgt = f0.y; var vel = f0.z;
+  if (water > 0.02) {
+    vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
+    vel *= exp(-dt * 1.1);
+    ${LIQUIDS ? `// The four cells already in hand give the upstream height and vertical speed. Carry
+    // both together by at most a quarter cell. Back off at longer steps to keep the shortest
+    // diagonal ripples damped. Only the flux solver moves actual water.
+    let v2 = dot(vw.xy, vw.xy);
+    if (v2 > 0.04) {
+      let take = abs(vw.xy) * min(dt / CELL, clamp(0.47 - 6.0 * dt, 0.0, 0.25) / (abs(vw.x) + abs(vw.y)));
+      let reach = select(fR.yz, fL.yz, vw.x > 0.0) * take.x + select(fU.yz, fD.yz, vw.y > 0.0) * take.y;
+      hgt += reach.x - f0.y * (take.x + take.y);
+      vel += reach.y - f0.z * (take.x + take.y);
+    }` : ''}
+    vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
+    // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
+    // there: game/splash.js, from build 1064)
+    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) { vel -= sp.z * falloff(distance(q, sp.xy), sp.w) * dt * 9.0; } }
+    // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
+    // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
+    // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean
+    // level has almost no restoring force, so any imbalance carried it onto one stop or the other)
+    let pDrop = min(rain * 900.0, 0.05) * dt * 30.0;
+    if (pDrop > 0.0) {
+      let tq = q + U.a.y * 7.13; let th = 1.0 - pDrop;
+      let drop = step(th, hashf(tq));
+      let around = step(th, hashf(tq + vec2f(CELL, 0.0))) + step(th, hashf(tq - vec2f(CELL, 0.0))) + step(th, hashf(tq + vec2f(0.0, CELL))) + step(th, hashf(tq - vec2f(0.0, CELL)));
+      vel -= (drop - 0.25 * around) * 0.5;
+    }
+    // (the wind raises short crests that lie across it and run down wind, bigger over open water, not a random fizz)
+    ${LIQUIDS ? `// As the current outruns shallow waves, short crests rise even in still air.
+    // Break their phase up over rough water rather than raising an even comb across the stream.
+    let breaking = smoothstep(1.0, 7.0, v2 - 9.81 * water);
+    let phase = dot(q - U.fine.xy * CELL, wnd2 / max(wind, 0.1)) * 5.2;
+    let crest = sin(phase - U.a.y * 10.1 + (4.0 + 14.0 * breaking) * (vnoise(q * 0.65) - 0.5));
+    vel += crest * (smoothstep(1.5, 8.0, wind) * 1.2 + 1.65 * breaking) * min(water / 0.2, 1.0) * dt;` : `
+    let crest = sin(dot(q - U.fine.xy * ${FINE_CELL}, wnd2 / max(wind, 0.1)) * 5.2 - U.a.y * 10.1 + 4.0 * vnoise(q * 0.45));
+    vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;`}
+    hgt = clamp(hgt + dt * vel, -0.25, 0.25);
+  } else { hgt *= 0.8; vel *= 0.8; }
+  // grass and loose things brushed aside where the player passes
+  // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
+  let brushed = max(f0.w * exp(-dt / 90.0), falloff(distance(q, U.foot.xy), 0.7) * U.c1.x);
+  // (both fades take off less each step than a 16-bit float can hold near 1: plain rounding either keeps a print and a
+  // trail for ever or takes a whole step off each time, as the GPU happens to round. So they are rounded at random, as
+  // the ground's own fields are (dither16); what is left below 0.002 is let go to nothing)
+  // (and a fade never rounds up past what was stored: a GPU whose log2 is approximate can take a step twice too big
+  // just under a power of two)
+  var treadS = 0.0; if (tread > 0.002) { treadS = dither16(tread, cellRand(p, 71u)); if (tread <= f0.x) { treadS = min(treadS, f0.x); } }
+  var brushedS = 0.0; if (brushed > 0.002) { brushedS = dither16(brushed, cellRand(p, 72u)); if (brushed <= f0.w) { brushedS = min(brushedS, f0.w); } }
+  textureStore(oFi, p, vec4f(treadS, hgt, vel, brushedS));
+}
+`;
+export const FINE = FINE_PHYS ? FINE_NEW : FINE_OLD;
 
 // What lies on the ground (sand + snow + ice), averaged down to the wind's grid. The game reads this back about
 // twice a second so that the camera and the aim follow dunes that have moved and snow that has gone.

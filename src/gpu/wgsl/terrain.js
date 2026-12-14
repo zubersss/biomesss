@@ -1,3 +1,4 @@
+import { FINE_PHYS } from './sim.js';
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
@@ -52,7 +53,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 // How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
 // earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
 // fades in with its first 5 mm
-fn printDrawn(d : f32) -> f32 { return max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0)); }
+fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0))' : '0.125 * d'}; }   // (?fine=0: d is a share 0..1)
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   if (n.y < 0.0) { n = -n; }
@@ -66,7 +67,7 @@ fn printDrawn(d : f32) -> f32 { return max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0)
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
     let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
-    tread = clamp(f0.x / 0.005, 0.0, 1.0) * near;     // (the print's depth is in metres: shown in full from 5 mm)
+    tread = ${FINE_PHYS ? 'clamp(f0.x / 0.005, 0.0, 1.0)' : 'f0.x'} * near;     // (the print's depth is in metres: shown in full from 5 mm)
     let d = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }

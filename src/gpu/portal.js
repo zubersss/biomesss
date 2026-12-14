@@ -165,10 +165,7 @@ export class PortalView {
     p.setPipeline(e.pTerrain); p.setBindGroup(1, e.bgTerrain[set]);
     p.setVertexBuffer(0, e.gridVB); p.setVertexBuffer(1, this.instVB); p.setIndexBuffer(e.gridIB, 'uint16');
     p.drawIndexed(e.gridIndexCount, this.pieces); c.draws++; c.tris += this.lod.tris;
-    if (e.parts.figure) {
-      p.setPipeline(e.pFig); p.setBindGroup(1, e.bgFig[set]); p.setVertexBuffer(0, e.figVB); p.setIndexBuffer(e.figIB, 'uint16');
-      p.drawIndexed(e.figCount); c.draws++; c.tris += e.figCount / 3;
-    }
+    if (e.parts.figure) e.drawFigure(p, set, c);
     if (e.parts.sky) { p.setPipeline(this.pSky); p.draw(3); c.draws++; c.tris++; }
     p.end();
   }
