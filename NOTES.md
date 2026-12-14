@@ -5206,3 +5206,35 @@ Wind put all the tree litter into a layer a few metres off the ground. Twigs did
   particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
 - **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
   32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.
+
+## Ripples that know the depth, real footprints, carried foam (physics round "fine", branch claude/phys-fine)
+Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 3.75 m2/s2), and a print was a share
+0..1, the same in earth, sand and a metre of snow.
+- **Ripples** (`FINE`, `src/gpu/wgsl/sim.js`): c^2 = g h per cell (m2/s2), floored at g x 2 cm (C2_MIN, the thinnest
+  water counted), capped at g x 2 m (C2_MAX: so every depth to 2 m runs at its own speed at 30 fps and faster, the same
+  at every frame rate) and at (0.6 x CELL / dt)^2 (COURANT: the explicit step holds to c dt / CELL <= 1/sqrt(2); only a
+  step longer than 1/29 s trims deep water further). A clamp, not substeps: a step reads its neighbours, so a substep
+  would be a second dispatch. Form c^2 x laplacian (not div(c^2 grad h)): no new reads; it gets speed right, not
+  Green's-law shoaling. Dry cells now hold z = FINE_DRY (4096) and y = 0; a wet cell takes a dry neighbour as a mirror
+  of itself (Neumann), so a ring meets a bank as a wall. Rain, wind crests, wading, splashes and the current's carry kept.
+- **Prints**: Fi.x is the print's depth in m. Set by what lies there: snow min(0.6 snow, 0.35), sand min(sand, 3 cm),
+  soil 5 mm dry to 2 cm wet; ice takes none, the snow on it does. The boot (28 x 10 cm, toe 15% shallower than heel) is turned to the heading:
+  new uniform lane `footDir` (SIM_FOOT, the last vec4; `world.footYaw` from main.js). Filled by snowfall (rain x 10 below
+  1 C), by drift (build 1053's rate, wind over 5 m/s, loose ground only) and by rain (as before); kept elsewhere (the old
+  4-minute fade is gone). L and S are read only by cells that hold a print or lie under a foot coming down.
+  A 25 cm cell is wider than a boot: one print is one or two cells, so its heading shows only along a trail.
+- **Foam** (Fi.w on wet cells; the grass trail stays in w on dry ones): made where u^2 > g h (Froude > 1), by splashes and
+  wading, carried with the ripples, e-folding over 8 s. Drawn white in the water near the player, broken by the
+  existing moving flecks. No new reads.
+- **Drawing** (`painted.js`, `terrain.js`): `tread` (how plainly 0..1) is full from 5 mm; the slope comes from
+  printDrawn(d) = max(d, 0.125 min(d / 5 mm, 1)), so earth keeps the old look (a full print) and a snow trench is drawn
+  at its depth, its floor up to 30% darker (less sky).
+- **Rig** (`tools/tests/fine-waves.js`, lab, base a150854 -> this): ring speed in 0.55 m / 1.56 m of water 1.76 / 1.76
+  -> 2.09 / 3.61 m/s (sqrt(g h) 2.32 / 3.91: the grid's short ripples run slower). Print depth earth / sand / lab snow
+  0.586 (a share) everywhere -> 4.8 mm / 2.7 cm / 35.0 cm; ?place=snow deep / 6.5 cm on ice 0.77 / 0.59 -> 35.0 cm /
+  3.65 cm. A six-step trail's axis 0.6 degrees from the heading. No GPU or page errors either build.
+  The bank probe shows the same damped swing in both builds: the pond's margin shoals over 3-6 m; the wall is proven in
+  `tools/tests/fine-waves.test.mjs` (stability at dt 1/120..1/8 s and 5 cm..10 m, crest speeds, Neumann return, print depths).
+- **Cost** (FINE: 512^2 texels, every frame): wet texels about 35 ALU more (c^2, four mirror selects, foam), no new
+  loads; dry texels a little less; two filtered reads only on print cells. Ground pixels near the player: 3 x printDrawn
+  and the foam mix, no new reads. Not timed on the phone.

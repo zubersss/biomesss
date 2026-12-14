@@ -22,7 +22,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
-export const SIM_FLOATS = SIM_CFD + 4;
+export const SIM_FOOT = SIM_CFD + 4;                                                     // and `footDir` (physics round "fine")
+export const SIM_FLOATS = SIM_FOOT + 4;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -123,6 +124,7 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
+  footDir : vec4f,               // the way the foot just put down points (the player's heading): x, z (a unit vector); -, -
 }
 // The baked terrain wind turned to the wind blowing now and scaled to its strength
 fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
@@ -3332,17 +3334,47 @@ ${CLOUD_COMMON}
 // The fine window: a quarter-metre grid, 128 m across, that follows the player. It holds what is too small for
 // the big fields: footprints, ripples on water, grass brushed aside. It wraps round, so only the strip that has
 // just come into the window needs clearing as the player moves.
-//   Fi  rgba16  how deeply trodden 0..1, ripple height, ripple speed, brushed aside 0..1
+//   Fi  rgba16  x: how deep the print trodden here is (m: physics round "fine"; until then a share 0..1)
+//               y: ripple height (m; 0 on dry ground)
+//               z: ripple speed (m/s) on water; FINE_DRY on dry ground (so a wet cell knows a bank is there)
+//               w: on dry ground the grass brushed aside 0..1; on water the foam on it 0..1
+export const FINE_DRY = 4096;
 export const FINE = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tFi : texture_2d<f32>;
 @group(1) @binding(1) var tV : texture_2d<f32>;
 @group(1) @binding(2) var tK : texture_2d<f32>;
 @group(1) @binding(3) var tWind : texture_2d<f32>;
-@group(1) @binding(4) var sLin : sampler;
-@group(1) @binding(5) var oFi : texture_storage_2d<rgba16float, write>;
+@group(1) @binding(4) var tL : texture_2d<f32>;
+@group(1) @binding(5) var tS : texture_2d<f32>;
+@group(1) @binding(6) var sLin : sampler;
+@group(1) @binding(7) var oFi : texture_storage_2d<rgba16float, write>;
 const N = 512;
 const CELL = 0.25;
+// (a dry cell's mark in z: far above any ripple speed, exact in a 16-bit float; anything over half of it is dry)
+const DRY = ${FINE_DRY}.0;
+// The ripples run at the long-wave speed c = sqrt(g h). The explicit step (speed first, then height) holds while
+// c dt / CELL <= 1 / sqrt(2) on this grid; COURANT keeps it to 0.6 of the cell a step, leaving room for the carry by
+// the current and for c changing from cell to cell. C2_MAX is g x 2 m (c = 4.4 m/s): under it the bound allows every
+// step up to 1/29 s, so at 30 frames a second and faster every depth to 2 m runs at its own speed, the same at every
+// frame rate; deeper water runs at 4.4 m/s (and only a slower frame than 1/29 s trims it further). C2_MIN is
+// g x 2 cm: the thinnest film still counted as water (water > 0.02 below) keeps some speed.
+const COURANT = 0.6;
+const C2_MAX = G0 * 2.0;
+const C2_MIN = 0.2;
+// What a foot presses into the ground (m): fresh snow packs to some 0.4 of its depth under a boot (a trench in deep
+// snow, never deeper than a shin); dry sand gives way some 3 cm, wet soil 2 cm, dry earth half a centimetre.
+const SNOW_SINK = 0.6;
+const SNOW_DEEPEST = 0.35;
+const SAND_PRINT = 0.03;
+const MUD_PRINT = 0.02;
+const EARTH_PRINT = 0.005;
+// The boot: 28 cm heel to toe, 10 cm across. A cell is wider than the boot, so each half-axis is widened by half a
+// cell (the print a cell can show is the boot smeared over that cell); the toe presses 15% less than the heel.
+const BOOT_HALF_LONG = 0.14;
+const BOOT_HALF_WIDE = 0.05;
+// Foam (bubbles a breaking or splashed flow leaves): its rafts burst in some 6 to 10 s; it fades over 8 s.
+const FOAM_LIFE = 8.0;
 fn wrap(v : vec2i) -> vec2i { return ((v % N) + N) % N; }
 fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
@@ -3362,28 +3394,68 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   let rain = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
   let wnd2 = textureSampleLevel(tWind, sLin, uv, 0.0).xy; let wind = length(wnd2);
 
-  // footprints: pressed in where a foot comes down; slowly filled by wind, rain and time
-  var tread = f0.x * max(1.0 - dt * (0.004 + 0.002 * max(wind - 5.0, 0.0) + rain * 300.0), 0.0);      // (a cloudburst washes them out at once, never below nothing)
-  if (U.foot.z > 0.0) { tread = max(tread, U.foot.z * falloff(distance(q, U.foot.xy), 0.24)); }
+  // footprints: pressed in where a foot comes down, as deep as what lies there gives; filled by what drifts or falls
+  // into them, kept where nothing does. (The two fields of what lies here are read only by cells with a print and
+  // round a foot coming down: a few hundred of the window's 262,144)
+  var tread = f0.x;
+  let rel = q - U.foot.xy;
+  let stamp = U.foot.z > 0.0 && dot(rel, rel) < 0.16;
+  if (tread > 0.0 || stamp) {
+    let lay = textureSampleLevel(tL, sLin, uv, 0.0); let st = textureSampleLevel(tS, sLin, uv, 0.0);
+    let snow = max(lay.y, 0.0); let sand = max(lay.x, 0.0); let wetS = clamp(st.x, 0.0, 1.0);
+    let snowy = smoothstep(0.005, 0.03, snow); let sandy = smoothstep(0.005, 0.03, sand);
+    // (snow falls where the air is below 1 C: a metre of water is some ten of fresh snow, laid in the print as on
+    // the ground round it; warmer, rain washes the rim in, as before: a cloudburst fills a print in seconds)
+    let snowing = select(0.0, rain * 10.0, st.y < 1.0);
+    let washing = select(rain, 0.0, st.y < 1.0) * 300.0;
+    // (wind over 5 m/s carries loose snow and sand along the surface and drops it in any hollow: build 1053's rate, now
+    // on loose ground only; packed earth does not drift)
+    let drifting = 0.002 * max(wind - 5.0, 0.0) * max(snowy, sandy);
+    tread = max(tread - snowing * snowy * dt, 0.0) * max(1.0 - dt * (drifting + washing), 0.0);
+    if (stamp) {
+      let soil = mix(EARTH_PRINT, MUD_PRINT, smoothstep(0.15, 0.6, wetS));
+      // (ice takes no print, but the snow lying on it does)
+      let give = max(min(SNOW_SINK * snow, SNOW_DEEPEST), max(min(sand, SAND_PRINT), soil) * (1.0 - smoothstep(0.005, 0.02, vw.z)));
+      let fwd = U.footDir.xy;
+      let along = dot(rel, fwd); let across = rel.x * fwd.y - rel.y * fwd.x;
+      let la = BOOT_HALF_LONG * BOOT_HALF_LONG + 0.25 * CELL * CELL; let lw = BOOT_HALF_WIDE * BOOT_HALF_WIDE + 0.25 * CELL * CELL;
+      let e = along * along / la + across * across / lw;
+      let boot = (1.0 - smoothstep(0.55, 1.0, e)) * (1.0 - 0.15 * smoothstep(0.0, sqrt(la), along));
+      tread = max(tread, give * clamp(U.foot.z, 0.0, 1.0) * boot);
+    }
+  }
   // ripples: a small wave equation on the water, stirred by wading, by rain and by wind
-  var hgt = f0.y; var vel = f0.z;
+  var hgt = f0.y; var vel = f0.z; var foam = f0.w; var brushed = 0.0;
+  // (what w held last step, if it held the same thing as it will now: foam on water, the trail on dry ground)
+  var lastW = 0.0;
   if (water > 0.02) {
-    vel += dt * 60.0 * (fL.y + fR.y + fD.y + fU.y - 4.0 * hgt);
+    // (a cell that was dry until now starts calm; a dry neighbour mirrors this cell: no slope across the bank, so a
+    // ring meets it as a wall and runs back whole instead of dying at the shore)
+    let was = f0.z < 0.5 * DRY;
+    hgt = select(0.0, f0.y, was); vel = select(0.0, f0.z, was); foam = select(0.0, f0.w, was); lastW = foam;
+    let me = vec3f(hgt, vel, foam);
+    let nL = select(me, fL.yzw, fL.z < 0.5 * DRY); let nR = select(me, fR.yzw, fR.z < 0.5 * DRY);
+    let nD = select(me, fD.yzw, fD.z < 0.5 * DRY); let nU = select(me, fU.yzw, fU.z < 0.5 * DRY);
+    // (c^2 = g h, m2/s2: rings run 1.7 m/s over 0.3 m of water, 4.4 m/s over 2 m; see COURANT)
+    let c2 = clamp(G0 * water, C2_MIN, min(C2_MAX, COURANT * COURANT * CELL * CELL / max(dt * dt, 1e-8)));
+    vel += dt * c2 / (CELL * CELL) * (nL.x + nR.x + nD.x + nU.x - 4.0 * hgt);
     vel *= exp(-dt * 1.1);
+    let v2 = dot(vw.xy, vw.xy);
     ${LIQUIDS ? `// The four cells already in hand give the upstream height and vertical speed. Carry
     // both together by at most a quarter cell. Back off at longer steps to keep the shortest
-    // diagonal ripples damped. Only the flux solver moves actual water.
-    let v2 = dot(vw.xy, vw.xy);
+    // diagonal ripples damped. Only the flux solver moves actual water. (The foam rides along.)
     if (v2 > 0.04) {
       let take = abs(vw.xy) * min(dt / CELL, clamp(0.47 - 6.0 * dt, 0.0, 0.25) / (abs(vw.x) + abs(vw.y)));
-      let reach = select(fR.yz, fL.yz, vw.x > 0.0) * take.x + select(fU.yz, fD.yz, vw.y > 0.0) * take.y;
-      hgt += reach.x - f0.y * (take.x + take.y);
-      vel += reach.y - f0.z * (take.x + take.y);
+      let reach = select(nR, nL, vw.x > 0.0) * take.x + select(nU, nD, vw.y > 0.0) * take.y;
+      hgt += reach.x - me.x * (take.x + take.y);
+      vel += reach.y - me.y * (take.x + take.y);
+      foam += reach.z - me.z * (take.x + take.y);
     }` : ''}
     vel += U.foot.w * falloff(distance(q, U.foot.xy), 0.6) * dt * 14.0;
     // (where something came down into the water, it is pushed down while the splash lasts, and a ring runs out from
     // there: game/splash.js, from build 1064)
-    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) { vel -= sp.z * falloff(distance(q, sp.xy), sp.w) * dt * 9.0; } }
+    var splashed = 0.0;
+    for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) { let s = sp.z * falloff(distance(q, sp.xy), sp.w); vel -= s * dt * 9.0; splashed += s; } }
     // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean
@@ -3405,18 +3477,29 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     let crest = sin(dot(q - U.fine.xy * ${FINE_CELL}, wnd2 / max(wind, 0.1)) * 5.2 - U.a.y * 10.1 + 4.0 * vnoise(q * 0.45));
     vel += crest * smoothstep(1.5, 8.0, wind) * min(water / 0.2, 1.0) * dt * 1.2;`}
     hgt = clamp(hgt + dt * vel, -0.25, 0.25);
-  } else { hgt *= 0.8; vel *= 0.8; }
-  // grass and loose things brushed aside where the player passes
-  // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
-  let brushed = max(f0.w * exp(-dt / 90.0), falloff(distance(q, U.foot.xy), 0.7) * U.c1.x);
+    // foam: where the flow outruns its own waves (Froude number u / sqrt(g h) over 1: a hydraulic jump, a chute),
+    // where something splashed in and where the player wades; it rides the current (above) and bursts over FOAM_LIFE
+    let froude2 = v2 / (G0 * max(water, 0.02));
+    foam = foam * exp(-dt / FOAM_LIFE) + dt * (2.0 * smoothstep(1.0, 4.0, froude2) + 6.0 * splashed + 1.5 * U.foot.w * falloff(distance(q, U.foot.xy), 0.6));
+    foam = clamp(foam, 0.0, 1.0);
+  } else {
+    // dry ground: no ripple, and the mark that tells the water beside it a bank is here
+    hgt = 0.0; vel = DRY; foam = 0.0;
+    // grass and loose things brushed aside where the player passes
+    // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
+    lastW = select(0.0, f0.w, f0.z > 0.5 * DRY);
+    brushed = max(lastW * exp(-dt / 90.0), falloff(distance(q, U.foot.xy), 0.7) * U.c1.x);
+  }
   // (both fades take off less each step than a 16-bit float can hold near 1: plain rounding either keeps a print and a
   // trail for ever or takes a whole step off each time, as the GPU happens to round. So they are rounded at random, as
-  // the ground's own fields are (dither16); what is left below 0.002 is let go to nothing)
+  // the ground's own fields are (dither16); what is left below 0.5 mm of print and 0.002 of a trail is let go)
   // (and a fade never rounds up past what was stored: a GPU whose log2 is approximate can take a step twice too big
   // just under a power of two)
-  var treadS = 0.0; if (tread > 0.002) { treadS = dither16(tread, cellRand(p, 71u)); if (tread <= f0.x) { treadS = min(treadS, f0.x); } }
-  var brushedS = 0.0; if (brushed > 0.002) { brushedS = dither16(brushed, cellRand(p, 72u)); if (brushed <= f0.w) { brushedS = min(brushedS, f0.w); } }
-  textureStore(oFi, p, vec4f(treadS, hgt, vel, brushedS));
+  var treadS = 0.0; if (tread > 0.0005) { treadS = dither16(tread, cellRand(p, 71u)); if (tread <= f0.x) { treadS = min(treadS, f0.x); } }
+  var wS = 0.0;
+  if (water > 0.02) { if (foam > 0.002) { wS = dither16(foam, cellRand(p, 72u)); if (foam <= lastW) { wS = min(wS, lastW); } } }
+  else if (brushed > 0.002) { wS = dither16(brushed, cellRand(p, 72u)); if (brushed <= lastW) { wS = min(wS, lastW); } }
+  textureStore(oFi, p, vec4f(treadS, hgt, vel, wS));
 }
 `;
 

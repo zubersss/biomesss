@@ -279,6 +279,10 @@ ${DITHER}
 // The large-scale light on land seen from some way off (farlight.js): x for the sky's light (how much of the sky the
 // valley it lies in leaves open, and its ridge or gully), y for the sun's (the ridge or gully only). Near the eye the
 // land's own shapes carry this and it fades out, so the near light stays as it was.
+// How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
+// earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
+// fades in with its first 5 mm
+fn printDrawn(d : f32) -> f32 { return max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0)); }
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
   let ridge = 1.0 + (fl.w - 0.5) * (0.7 * w + 0.4 * smoothstep(3000.0, 9000.0, dist));
@@ -805,14 +809,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // near the player: footprints and ripples on water from the fine window
   let fuv = xz / F.fine.x;
   let nearWin = 1.0 - smoothstep(0.36, 0.47, max(abs(xz.x - F.fine.y), abs(xz.y - F.fine.z)) / F.fine.x);
-  var tread = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0); var waveLap = 0.0;
+  var tread = 0.0; var treadM = 0.0; var fineTilt = vec2f(0.0); var waveTilt = vec2f(0.0); var waveLap = 0.0; var fineFoam = 0.0;
   if (nearWin > 0.0) {
     let e = 0.25 / F.fine.x;
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
     let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
-    tread = f0.x * nearWin;
-    fineTilt = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 * nearWin;
+    // (the print's depth is in metres now: 'tread' stays how plainly a print shows 0..1, full from earth's 5 mm, and
+    // the slope is drawn from printDrawn, so a print in earth looks as it always has and a trench in snow as deep as it is)
+    tread = clamp(f0.x / 0.005, 0.0, 1.0) * nearWin; treadM = f0.x * nearWin;
+    fineTilt = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 * nearWin;   // (rise over a 0.25 m cell)
+    fineFoam = f0.w * nearWin;
     waveTilt = vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0 * nearWin;
     // (and how the ripples curve, for the light they gather on the bed under them: two more reads, over water only)
     if (depth > 0.002) {
@@ -1154,6 +1161,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let snow = snowCover * (1.0 - 0.85 * grown);
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
+  // (and the floor of a deep print sees less of the sky: a 35 cm trench some half of it)
+  c *= 1.0 - 0.3 * smoothstep(0.03, 0.35, treadM);
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
   ${LIQUIDS ? `// Snow holds a dark, blue-grey slush line where the wash passed: water on it now, or snow at the melting
   // point. (Wetness alone also rises under snowfall and the Ice power, and turned cold snow blue-grey.)
@@ -1839,7 +1848,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // boiling: the surface seethes white
     var seethe = 0.0;
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
-    wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
+    // (and the foam the fine window carries near the player: left by a fast flow, a splash, wading; it rides the
+    // current and bursts over some 8 s. Broken into flecks by the same moving noise)
+    let carried = fineFoam * smoothstep(0.004, 0.034, depth) * smoothstep(0.3, 0.7, foamN + 0.35 * fineFoam);
+    wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + carried + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
   }
   // fire glows, and ground hot enough glows too

@@ -10,7 +10,7 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_FOOT, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
@@ -336,7 +336,7 @@ export class Sim {
     this.declare('cloud body', CLOUD_BODY, [{ f: CV, type: 'float' }, { f: CM }, { f: C }, { f: H }, { f: Wind }, { f: Grav }, { f: this.cloudEditTex, type: 'float' }, { f: this.cloudShapeTex, type: 'float', dim: '3d' }, { f: this.cloudAtlasTex, type: 'float', dim: '3d' }], [CV], { samplers: 1, reps: 1, buffers: [this.cloudParamBuf, this.cloudSeedBuf, { buf: this.windCfdBuf, ro: true }] });
     this.declare('cloud columns', CLOUD_COLS, [fresh(CV)], [CC]);
     this.declare('cloud blocks', CLOUD_BLOCKS, [fresh(CC)], [CK]);
-    this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }], [Fi], { samplers: 1 });
+    this.declare('fine detail', FINE, [{ f: Fi }, { f: V }, { f: K }, { f: Wind }, { f: Lf }, { f: S }], [Fi], { samplers: 1 });
     this.declare('cover', COVER, [fresh(Lf), fresh(V), fresh(E), fresh(Wind)], [Cover]);
     this.declare('light', LIGHT, [fresh(H), { f: Sh }, { f: X }], [Sh], { samplers: 1 });
     this.declare('flowers', FLOWERS, [{ f: B }, { f: S }, { f: Wind }, { f: Grav }, { f: V }, { f: H }, Kind, Orig, { f: Gr }], [B, Gr], { samplers: 1 });
@@ -837,6 +837,8 @@ export class Sim {
     if (this.steps === 0) { this.finePrev[0] = this.fineOrigin[0] + 2 * FINE_N; }       // first step: everything is new
     u[36] = this.fineOrigin[0]; u[37] = this.fineOrigin[1]; u[38] = this.finePrev[0]; u[39] = this.finePrev[1];
     u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0; u[45] = pl.speed;
+    // (and the way that foot points, for the print's heel and toe: the player's heading, 0 looking toward -z)
+    { const fy = Number.isFinite(world.footYaw) ? world.footYaw : 0; u[SIM_FOOT] = Math.sin(fy); u[SIM_FOOT + 1] = -Math.cos(fy); }
     // for counting what the particles cover: the picture's size, and the gate on new big puffs
     u[23] = world.pxAt1m; u[27] = world.viewH; u[46] = this.particleGate; u[47] = world.viewW; u[34] = this.smallGate;
     u.set(cam.viewProj, SIM_HEAD + MAX_BRUSHES * 12 + 32);

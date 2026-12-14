@@ -49,6 +49,10 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
   return o;
 }
 
+// How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
+// earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
+// fades in with its first 5 mm
+fn printDrawn(d : f32) -> f32 { return max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0)); }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   if (n.y < 0.0) { n = -n; }
@@ -62,8 +66,8 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
     let f0 = textureSampleLevel(tFi, sRep, fuv, 0.0);
     let fx = textureSampleLevel(tFi, sRep, fuv + vec2f(e, 0.0), 0.0);
     let fz = textureSampleLevel(tFi, sRep, fuv + vec2f(0.0, e), 0.0);
-    tread = f0.x * near;
-    let d = vec2f(fx.x - f0.x, fz.x - f0.x) * -0.5 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
+    tread = clamp(f0.x / 0.005, 0.0, 1.0) * near;     // (the print's depth is in metres: shown in full from 5 mm)
+    let d = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }
   let uv = xz / F.map.x;

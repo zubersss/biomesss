@@ -751,7 +751,7 @@ function frame(t, interval) {
   // feet: a print each time one comes down, and a stir when wading
   const stepNo = Math.floor(player.stride / 0.72);
   const side = (stepNo & 1) ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
-  world.footX = player.x + cy * side; world.footZ = player.z + sy * side;
+  world.footX = player.x + cy * side; world.footZ = player.z + sy * side; world.footYaw = player.yaw;
   world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
   // flying (or high in the air after it), the feet touch nothing: no prints, no stir, no grass pushed aside
