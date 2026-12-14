@@ -970,7 +970,7 @@ fn depthCell(id : vec3u) -> bool {
   }
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
-  d += meltOf(l.y, s.y) * ${LIFT ? (MELT.rhoSnow / 1000).toFixed(4) : '0.35'};      // (snow is a third of water's density: game/lift.js MELT)
+  d += meltOf(l.y, s.y) * ${LIFT ? (MELT.rhoSnow / 1000).toFixed(4) : '0.35'};      // (snow is 350 kg/m3: game/lift.js MELT)
   // soaking into the ground, drying, boiling
   // (a pond or a lake the map was made with stands on its own water table: only what lies over the level it was made
   // at soaks away, as a flood does. Until build 1145 a pond on sand sank half a metre an hour, tools/tests/water-honest.js)

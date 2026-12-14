@@ -137,11 +137,13 @@ export function snowPace(sink) { return 1 / (1 + Math.max(0, sink) / SNOW.stride
 export function snowJump(sink) { return Math.sqrt(SNOW.push / (SNOW.push + Math.max(0, sink))); }
 
 // ---- the heat snow takes to melt (wgsl/sim.js meltOf and GROUND use these numbers)
-// Melting a metre of snow (a third of water's density, 334 kJ/kg) takes 333 x 334000 J/m2. The ground's temperature in
+// Melting a metre of snow (350 kg/m3, 334 kJ/kg) takes 350 x 334000 J/m2. The ground's temperature in
 // the simulation is a thin skin: it comes to the sun's warmth at 0.25 a second, and the heat it trades with the air and
 // the sky for each degree is some 40 W/(m2 K) (convection and the sky's radiation together), so the skin holds
 // 40 / 0.25 = 160 J/(m2 K). Melting a metre of snow therefore cools it by LATENT degrees.
-export const MELT = { rhoSnow: 1000 / 3, fusion: 334000, skin: 160, hold: 0.4 };
+// (rhoSnow must equal the game's one snow density, SNOW_RHO in the ground's drift.js: snowfall is water x 1000/350 and
+// melt gives back 0.35 of the depth as water)
+export const MELT = { rhoSnow: 350, fusion: 334000, skin: 160, hold: 0.4 };
 export const LATENT = MELT.rhoSnow * MELT.fusion / MELT.skin;
 // ... and for each metre of ice (917 kg/m3) thawed
 export const LATENT_ICE = 917 * MELT.fusion / MELT.skin;

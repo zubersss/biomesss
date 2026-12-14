@@ -5374,10 +5374,11 @@ ground under it was pulled to 0 C for nothing.
   in 0.4 s (the old pull's 2.5/s), and (b) a flame's 0.9 sigma (T^4 - 273^4) + 25 (T - 273). It is never more than
   all the heat the skin holds. GROUND takes the same melt's heat off in place of the flat pull to 0 C.
 - **Numbers**:
-  - Node (`tools/tests/lift.test.mjs`): a snowfield in sun 10.9 K over freezing melts 13.3 -> 1.3 cm/h at 1/30 s
+  - Node (`tools/tests/lift.test.mjs`): a snowfield in sun 10.9 K over freezing melts 13.3 -> 1.2 cm/h at 1/30 s
     steps, and 9.7 -> 1.3 at 4/30 s. The old melt changed with the schedule; the new one does not. The ground stays
     near 1 C.
-  - Melt per 10 s with the skin held at 800 / 1200 / 2000 / 3000 K: 1.9 / 3.3 / 7.7 / 38 cm (29 at 4/30 s steps).
+  - Melt per 10 s with the skin held at 800 / 1200 / 2000 / 3000 K: 1.8 / 3.2 / 7.4 / 36 cm (snow at 350 kg/m3, the
+    game's one snow density, LATENT 730,625 K/m; with a third of water's density they were 1.9 / 3.3 / 7.7 / 38).
     At 800 and 1200 K it is the skin's own heat handed over in 0.4 s (an effective 400 W/(m2 K)); the flame's law
     takes over only above about 1570 C.
   - Held fire, in steady state: melt = heat put in / rho L, at 6-560 kW/m2 over the power's range.
@@ -5411,7 +5412,7 @@ ground under it was pulled to 0 C for nothing.
   - The gust front reads the rain 150 m away in eight ways and takes the steepest one-sided fall (rainEdge), so it
     reaches the downdraft's speed at any edge.
   - Ice thaws paid for, like snow, with the heat the snow leaves (it thawed some 900 times faster than the heat paid);
-    melt water is a third of the snow's depth (was 0.35).
+    melt water is rhoSnow/1000 of the snow's depth.
   - inWater is measured from the sunk feet (deep dry snow counted as water, with phantom splashes).
   - FOLK_OUT 7 (two vec4 for the air); city-life, folk-act, folk-cost and heavy-page take the stride from FOLK_OUT.
 

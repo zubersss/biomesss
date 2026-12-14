@@ -129,7 +129,7 @@ function snowfield(Tsun, snow0, secs, dt, old = false) {
   return { snow, T: Tsum / n };
 }
 test('melting snow takes its heat: slower, paid for, the ground held near 0 C, the same at every step', () => {
-  near(LATENT, (1000 / 3) * 334000 / 160, 1e-6, 'K per m of snow');
+  near(LATENT, 350 * 334000 / 160, 1e-6, 'K per m of snow (730,625)');
   // a snowfield in sun 10.9 K over freezing (the lab's 12 C air, snow's albedo): an hour
   const runs = [1 / 60, 1 / 30, 2 / 30, 4 / 30, 4 / 20].map(dt => snowfield(10.9, 1, 3600, dt));
   const melted = runs.map(r => 1 - r.snow);
