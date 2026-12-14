@@ -7,7 +7,7 @@ import { HELD } from './held.js';
 import { Cast } from './gestures.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
-const { sin, cos, min, max, sqrt, hypot, abs } = Math;
+const { sin, cos, min, max, sqrt, hypot, abs, PI } = Math;
 // How far along the blade from the fist's centre the sword's own origin sits, m.
 const GRIP_ALONG = 0;
 const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
@@ -17,6 +17,8 @@ export const WRIST_MOST = 1.3;
 // How fast a solved arm's joints may turn (rad/s, in the world): in a hold, and into a release (a throw, a punch: the
 // review's 30). The joint-jump checks hold the arm to these and everything else to 25 degrees a frame.
 export const ARM_SLEW = { hold: 22, release: 30 };
+// how fast the elbow's way (the IK pole) and the forearm's roll may turn, rad/s (0.3 and 0.35 a frame at 30 fps)
+export const POLE_TURN = 9, ROLL_TURN = 10.5;
 // A hard landing's brace (at full): the hips drop this far straight, go back this far, the pelvis bows forward and the
 // two lower spine joints each bend this much more (m, rad).
 // ... and the hand goes down under the left shoulder, this far out and ahead of it, to this height (m).
@@ -486,7 +488,7 @@ export class TravellerMotion {
     cast.brace=this.braceE*(1-fly);
     // (a new cast forgets which way round the last one's blends went: the shortest way to start)
     if(cast.kind<0) this.castWas=false;
-    else if(!this.castWas){ this.castWas=true; for(let i=0;i<24;i++)this.paths[i]=i%4===3?1:0; }
+    else if(!this.castWas){ this.castWas=true; for(let i=0;i<24;i++)this.paths[i]=i%4===3?1:0; this.poles[0][3]=this.poles[1][3]=0; }   // (review 10: the elbow's way, too, starts afresh)
     { const j=this.joints, B=cast.braceAt; B[0]=j[36]-BRACE_REACH.out; B[1]=BRACE_REACH.y; B[2]=j[38]-BRACE_REACH.ahead; B[3]=1;
       const F=cast.freeAt; F[0]=j[60]+BALANCE.out; F[1]=j[61]-BALANCE.down; F[2]=j[62]+BALANCE.back; F[3]=1; }
     cast.step(dt,world,pl,cam,this.time);
@@ -684,11 +686,12 @@ export class TravellerMotion {
     { const want=smooth(0,.2,this.keepOut(E,.05,true)), was=this.swingOut[side];
       const k=was+(want-was)*(1-Math.exp(-this.dtNow*12)); this.swingOut[side+2]=k;
       if(k>.001){ pole[0]+=m*1.4*k; ortho(dT,pole); } }
-    // (the elbow's way turns at most 0.3 rad a frame, against last frame's as the arm is solved more than once a
-    // frame: a palm turned over, or a hand sweeping overhead, would roll the upper arm right round in a frame)
-    { const L=this.poles[side], N=this.poles[side+2];
+    // (the elbow's way turns at most POLE_TURN rad/s (0.3 a frame at 30 fps), against last frame's as the arm is solved
+    // more than once a frame: a palm turned over, or a hand sweeping overhead, would roll the upper arm right round in
+    // a frame; review 10: a rate, alike at any frame rate)
+    { const L=this.poles[side], N=this.poles[side+2], most=POLE_TURN*this.dtNow;
       if(L[3]){ const gap=Math.acos(max(-1,min(1,dot3(L,pole))));
-        if(gap>.3){ const k=.3/gap; for(let l=0;l<3;l++)pole[l]=L[l]+(pole[l]-L[l])*k; ortho(dT,pole); } }
+        if(gap>most){ const k=most/gap; for(let l=0;l<3;l++)pole[l]=L[l]+(pole[l]-L[l])*k; ortho(dT,pole); } }
       N[0]=pole[0];N[1]=pole[1];N[2]=pole[2];N[3]=1; }
     for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
     for(let l=0;l<3;l++)ft[l]=dT[l]*d-e[l];
@@ -711,9 +714,11 @@ export class TravellerMotion {
     let roll=was;
     if(hypot(px,py,pz)>.25 && hypot(tx,ty,tz)>.25){
       roll=Math.atan2(crossDot,px*tx+py*ty+pz*tz);
-      // (not unwrapped: a palm asked right round from the forearm's rest reads near +-180 degrees and settles either
-      // side, and unwrapping wound the roll on past a full turn; across 180 it comes back through zero instead)
-      roll=was+max(-.35,min(.35,roll-was));
+      // (review 11: the short way from last frame's, across +-180 too, at most ROLL_TURN rad/s and eased into that
+      // (tanh), not a hard stop; kept within +-1.5 turns of half a turn so it never winds on past a full turn)
+      const most=max(1e-4,ROLL_TURN*this.dtNow), d=roll-was, short=d-2*PI*Math.round(d/(2*PI));
+      roll=was+most*Math.tanh(short/most);
+      if(roll>1.5*PI)roll-=2*PI; else if(roll<-1.5*PI)roll+=2*PI;
     }
     this.rollN[side]=roll;
     const share=max(-1.22,min(1.22,roll*.5));

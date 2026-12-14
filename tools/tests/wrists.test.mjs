@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../../src/game/traveller.js';
+import { ABILITIES } from '../../src/game/powers.js';
 
 const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v4.bin.gz', import.meta.url)));
 const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
@@ -38,6 +39,19 @@ for (const fps of [24, 30, 36]) for (const [aimName, aim] of Object.entries(AIMS
     }
   }
   if (!tap) { w.castKind = -1; w.castLetGo = kind; step(); w.castLetGo = -1; for (let i = 0; i < 30; i++) { step(); for (const s of [0, 1]) { const b = bend(m.joints, s); if (b > worstBend) { worstBend = b; whereBend = label + ' let go, ' + (s ? 'right' : 'left'); } } } }
+}
+// (minor 8) every ability too, held, sent where it is sent and let go, at 30 fps: the fireball's tray and its
+// follow-through, the gravity throw's off hand
+for (let kind = 0; kind < 10; kind++) for (const ab of ABILITIES[kind].map(a => a.key)) for (const [aimName, aim] of Object.entries(AIMS)) {
+  if (!ab) continue;
+  const m = new TravellerMotion(meta, bin.buffer, bin.byteOffset + 4096);
+  const pl = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0 }, u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
+  const w = { castKind: -1, castTap: -1, castCharge: 0, castLetGo: -1, castAim: new Float64Array(aim) }, label = `${kind} ${ab} ${aimName}`;
+  const step = () => { m.step(1 / 30, pl, fu, w, { yaw: 0, pitch: 0 }, u); for (const s of [0, 1]) { const b = bend(m.joints, s); if (b > worstBend) { worstBend = b; whereBend = label + ', ' + (s ? 'right' : 'left'); } } };
+  for (let i = 0; i < 10; i++) step();
+  w.castKind = kind; w.castAbility = ab; w.castCharge = .8; for (let i = 0; i < 30; i++) step();
+  if (ABILITIES[kind].find(a => a.key === ab).on === 'send') { w.castSent = true; w.castDir = new Float64Array([0, -1, .7]); for (let i = 0; i < 8; i++) step(); }
+  w.castKind = -1; w.castSent = false; w.castLetGo = kind; w.castLetGoAbility = ab; step(); w.castLetGo = -1; for (let i = 0; i < 30; i++) step();
 }
 if (rows.length) { const by = {}; for (const r of rows) { const f = r.split(' '); const k = f.slice(0, 5).join(' ') + ' ' + f[6]; by[k] = Math.max(by[k] || 0, +f.at(-1)); } console.log(Object.entries(by).map(([k, v]) => k + ' ' + v).join('\n')); }
 console.log('wrists: bent at most ' + worstBend.toFixed(0) + ' degrees (' + whereBend + '); the casting wrist at 0.25 s at most ' + (worstOff * 100).toFixed(1) + ' cm from its wish (' + whereOff + ')');
