@@ -1688,7 +1688,8 @@ fn groundCell(id : vec3u) -> u32 {
 
 // How the wind keeps what it is given (physics round "wind"; the reasons are where each is used in WIND below.
 // tools/tests/wind-memory.test.mjs steps a CPU twin of the stage with these same numbers):
-//   eps       vorticity confinement, dimensionless: a push of eps x (the weather's wind at the cell) x |turn| m/s2
+//   eps       vorticity confinement, dimensionless: a push of eps x (the weather's wind speed) x |turn| m/s2
+//   confTau   ... and never more in a step than 1 - exp(-dt / confTau) of the cell's departure from its local mean
 //   hBL       depth of the layer of air the grid stands for (m): air rising out of it at w m/s draws in w / hBL a second
 //   upCap     the most updraft that draws air in (m/s: an ordinary fire's; white-hot ground rises faster, not wider)
 //   tauMin, tauMax  bounds on the time (s) in which the weather renews the large-scale wind: hBL / its speed
@@ -1696,7 +1697,7 @@ fn groundCell(id : vec3u) -> u32 {
 //   back      in the full lee of a crest steep enough to part the flow, the air near the ground runs back toward it
 //             at this share of the wind
 //   friction  plain friction toward the weather's wind on every cell (1/s)
-export const WIND_KEEP = { eps: 0.25, hBL: 80, upCap: 14, tauMin: 4, tauMax: 60, landHold: 2.5, back: 0.2, friction: 0.01 };
+export const WIND_KEEP = { eps: 0.1, confTau: 2, hBL: 80, upCap: 14, tauMin: 4, tauMax: 60, landHold: 2.5, back: 0.2, friction: 0.01 };
 const wk = k => (Number.isInteger(WIND_KEEP[k]) ? WIND_KEEP[k].toFixed(1) : String(WIND_KEEP[k]));
 // ?windmem=0 keeps the wind of the build before round "wind" (bilinear carry, every cell pulled to the target in
 // 2.5 s, the pull toward hot ground), for comparison on the phone.
@@ -1751,8 +1752,15 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
 ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the air at the cell's corners, and the limiter's fourth cell)
   let cLD = textureLoad(tWind, clamp(p + vec2i(-1, -1), vec2i(0), m), 0); let cRD = textureLoad(tWind, clamp(p + vec2i(1, -1), vec2i(0), m), 0);
   let cLU = textureLoad(tWind, clamp(p + vec2i(-1, 1), vec2i(0), m), 0); let cRU = textureLoad(tWind, clamp(p + vec2i(1, 1), vec2i(0), m), 0);
-  // carried along by itself
-  let adv = textureSampleLevel(tWind, sLin, uv - c0.xy * dt / size, 0.0);
+  // carried along by itself. (The look-up falls less than a cell back, between this cell and the three up wind of
+  // it, which are read already: it is worked out from them in full precision, as MacCormack below assumes. The
+  // texture filter weighs to about 1/256 of a texel, 1.4 m/s steps at 12 m cells and 30 steps a second. Review of
+  // round "wind", item 7)
+  let fb = min(abs(c0.xy) * dt / cw, vec2f(1.0)); let fa = fb * (1.0 - fb);
+  let bx = c0.x > 0.0; let bz = c0.y > 0.0;
+  let nx = select(cR, cL, bx); let nz = select(cU, cD, bz);
+  let nd = select(select(cRU, cLU, bx), select(cRD, cLD, bx), bz);
+  let adv = mix(mix(c0, nx, fb.x), mix(nz, nd, fb.x), fb.y);
   var wMc = adv.w;      // (the rising heat, carried the same way: see PLUME)
   // (round "wind": the look-up alone smears the air as a diffusion of about u x cell / 2, 180 m2/s at 30 m/s, and a
   // stream's wake or an eddy was gone within a few cells. MacCormack's correction takes the smear back out: carry
@@ -1761,12 +1769,8 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   // along each axis off the look-up, f the share of a cell looked back (exactly Lax-Wendroff along a line; only a
   // fourth-order cross term is left out), so it needs no second pass. Then the limiter: the result may not leave
   // the range of the four cells the look-up fell between, so it makes no new highs or lows and cannot ring)
-  let fb = min(abs(c0.xy) * dt / cw, vec2f(1.0)); let fa = fb * (1.0 - fb);
   var v = adv.xy - 0.5 * (fa.x * (cL.xy + cR.xy - 2.0 * c0.xy) + fa.y * (cD.xy + cU.xy - 2.0 * c0.xy));
   {
-    let bx = c0.x > 0.0; let bz = c0.y > 0.0;
-    let nx = select(cR, cL, bx); let nz = select(cU, cD, bz);
-    let nd = select(select(cRU, cLU, bx), select(cRD, cLD, bx), bz);
     let lo4 = min(min(c0, nx), min(nz, nd)); let hi4 = max(max(c0, nx), max(nz, nd));
     v = clamp(v, lo4.xy, hi4.xy);
     wMc = clamp(adv.w - 0.5 * (fa.x * (cL.w + cR.w - 2.0 * c0.w) + fa.y * (cD.w + cU.w - 2.0 * c0.w)), lo4.w, hi4.w);
@@ -1779,7 +1783,10 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   // (air rising out of the layer at w m/s takes w / hBL of the layer's air a second (m/s over m): the pressure asks
   // the air round to bring that in, so a fire, white-hot ground or lava draws the air in by the mass it lifts.
   // Until round "wind" a pull toward hot ground by the temperature's slope stood in for it, four reads of a field)
-  let c2 = min(C2, 0.25 * cw * cw / (dt * dt));
+  // (round "wind" review, item 9: with no blend toward the neighbours to damp it, a push crossing half a cell a step
+  // feeds on itself at the 2nd and 4th schedules; a quarter of that is held to (c dt / cw at most 0.28). At every
+  // frame on 12 m cells C2 is under both bounds and nothing changes)
+  let c2 = min(C2, ${WIND_MEMORY ? '0.08' : '0.25'} * cw * cw / (dt * dt));
   let div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(c0.w, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
   v -= dt * vec2f(cR.z - cL.z, cU.z - cD.z) / (2.0 * cw);
   var pr = (adv.z * 0.6 + 0.1 * (cL.z + cR.z + cD.z + cU.z)) * pow(0.985, PERIOD) - dt * c2 * div;
@@ -1801,7 +1808,10 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   let gust = max(1.0 + min(${GUST.iPerGust} * U.wind.z, 0.35) * gu, 0.2);` : `let gust = 1.0 + U.wind.z * (vnoise(gq) * 1.4 + vnoise(gq * 2.7 + 9.0) * 0.6 - 1.0);`}
   // the land: faster up the windward side and over the crest, slack in the lee
   let h0 = heightAt(q);
-  let dv = v + bd * 0.5; let dirNow = dv / max(length(dv), 1e-3);
+  // (the land is looked at along the weather's wind: until the review of round "wind" it was looked at along the
+  // local air's, so once the air in a lee turned back, its up wind pointed down the lee slope, the lee was lost and
+  // the target flipped forward again: the eddy undid itself. ?windmem=0 keeps the old)
+  ${WIND_MEMORY ? 'let dirNow = bd;' : 'let dv = v + bd * 0.5; let dirNow = dv / max(length(dv), 1e-3);'}
   let hUp1 = heightAt(q - dirNow * cw * 1.5); let hUp2 = heightAt(q - dirNow * cw * 4.0); let hUp3 = heightAt(q - dirNow * cw * 9.0);
   let hDn = heightAt(q + dirNow * cw * 1.5);
   let rise = (hDn - hUp1) / (3.0 * cw);                               // > 0 going uphill
@@ -1819,8 +1829,9 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   // (in the full lee of a crest the flow has parted from the ground, and under it the air turns back toward the
   // crest: separated flow behind steep ridges and hills runs back near the ground at some 10 to 30 % of the wind.
   // lee reaches 1 where the land up wind stands above the spot at a slope of 0.39 or more, about where flow parts
-  // from a lee slope, so only there does the air run back; until round "wind" the lee only slowed it to 12 %)
-  var want = wd * bl * gust * speedup * (1.0 - ${WIND_MEMORY ? (1 + WIND_KEEP.back).toFixed(2) : '0.88'} * lee);
+  // from a lee slope, so only there does the air run back: back x the weather's wind, outside the speed-up (which
+  // is clamped at 0.45 on a lee slope and would shrink it). Until round "wind" the lee only slowed it to 12 %)
+  var want = wd * bl * gust * ${WIND_MEMORY ? `(speedup * (1.0 - lee) - ${wk('back')} * lee)` : 'speedup * (1.0 - 0.88 * lee)'};
   var cfdUp = 0.0;
   // ---- Colab AAA 3D Navier-Stokes Terrain CFD Wind (Layer 0 ground: Venturi canyon jets, peak acceleration, lee shelter, LES turbulence!)
   if (U.world.z > 0.0 && arrayLength(&windCfd) >= 1048576u) {
@@ -1835,7 +1846,14 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
     want = mix(want, cfdV * gustMod, 0.72 * U.cfd.w);
   }
   var conf = vec2f(0.0);
-${WIND_MEMORY ? `  // The weather holds the air near the ground to its own wind, but only the large scale: until round "wind" every
+  // trees slow the air
+  let canopy = textureSampleLevel(tX, sLin, uv, 0.0).y;
+${WIND_MEMORY ? `  // (through the target: the crowns' drag of 0.9 c a second was set against the old 2.5 s hold, where the air
+  // settled at 0.4 / (0.4 + 0.9 c) of the wind; against the new, slower hold it all but stopped the air in a forest,
+  // and the trees there, which lean by this wind, stood still. So the target asks for that same share, and the land's
+  // hold below holds each cell to it. Review of round "wind", item 4)
+  want *= 1.0 / (1.0 + 2.25 * canopy);
+  // The weather holds the air near the ground to its own wind, but only the large scale: until round "wind" every
   // cell was pulled to the target in 2.5 s, so whatever a power or the land set going was gone some 60 m down wind.
   // Now (a) the weather renews the local mean (half the cell, half its four neighbours: a mean whose response to
   // any pattern lies between 0 and 1, where the plain mean of the four would feed a checkerboard) in hBL / its speed,
@@ -1844,21 +1862,23 @@ ${WIND_MEMORY ? `  // The weather holds the air near the ground to its own wind,
   // from the weather's own wind, as a share of it) each cell is held to that shape at the old rate, so the land
   // reads as clearly as it did; (c) every cell is held at 0.01 a second (plain friction): nothing can grow for ever.
   // (each as 1 - exp(-dt k): the same at every schedule and frame rate)
+  let large = 0.5 * v + 0.125 * (cL.xy + cR.xy + cD.xy + cU.xy);
   {
     let wx0 = bd * bl * gust;
     let shaped = min(length(want - wx0) / max(length(wx0), 0.5), 1.0);
-    let large = 0.5 * v + 0.125 * (cL.xy + cR.xy + cD.xy + cU.xy);
     let tau = clamp(${wk('hBL')} / bl, ${wk('tauMin')}, ${wk('tauMax')});
     v += (want - large) * (1.0 - exp(-dt / tau)) + (want - v) * ((1.0 - exp(-dt * shaped / ${wk('landHold')})) + (1.0 - exp(-dt * ${wk('friction')})));
   }
   // vorticity confinement: the limiter still trims the peak of an eddy a little each step, so the turn is pushed
-  // back toward where it is strongest: eps x |weather's wind| x (N x turn), N the way |turn| grows. The turn is
-  // worked out at the four corners of the cell, each from its 2 x 2 block (central differences, m/s per m), and
+  // back toward where it is strongest: eps x the weather's wind speed x (N x turn), N the way |turn| grows. The turn
+  // is worked out at the four corners of the cell, each from its 2 x 2 block (central differences, m/s per m), and
   // N from them. (Its size goes with the wind that carries the air, as the smear it makes up for does (u x cell / 2):
   // in still weather it does nothing, and the stirred air of a calm settles; as cell x |turn|, the usual form, it
-  // grew a calm's small eddies without end. eps 0.25: in the CPU twin 0.2 left the lab hill's lee eddy too weak to
-  // turn the air back, and 0.3 shed it in bursts; the storm's energy stays where it was before at either.
-  // Not inside a whirl's own area: whirlAt adds that turn already, below)
+  // grew a calm's small eddies without end.) The review of round "wind" found 0.25 x the shaped target (up to 2.9
+  // times the wind over gusty crests) grew the grid's smallest eddies to the 70 m/s cap in any wind over 6 m/s: now
+  // eps 0.1 x the weather's own speed, and never more in a step than 1 - exp(-dt / confTau) of the cell's departure
+  // from its local mean, so it can sharpen an eddy that is there but not raise one out of a cell's noise.
+  // Not inside a whirl's own area: whirlAt adds that turn already, below
   {
     let tSW = (cD.y + c0.y) - (cLD.y + cL.y) - ((cL.x + c0.x) - (cLD.x + cD.x));
     let tSE = (cRD.y + cR.y) - (cD.y + c0.y) - ((c0.x + cR.x) - (cD.x + cRD.x));
@@ -1867,12 +1887,15 @@ ${WIND_MEMORY ? `  // The weather holds the air near the ground to its own wind,
     let om = 0.25 * (tSW + tSE + tNW + tNE) / (2.0 * cw);
     let gw = vec2f((abs(tNE) + abs(tSE)) - (abs(tNW) + abs(tSW)), (abs(tNE) + abs(tNW)) - (abs(tSE) + abs(tSW)));
     let gwl = length(gw);
-    if (gwl > 1e-4) { conf = ${wk('eps')} * length(want) * om * dt * vec2f(gw.y, -gw.x) / gwl; }
+    if (gwl > 1e-4) {
+      conf = ${wk('eps')} * bl * om * dt * vec2f(gw.y, -gw.x) / gwl;
+      let most = length(v - large) * (1.0 - exp(-dt / ${wk('confTau')})); let cl = length(conf);
+      if (cl > most) { conf *= most / max(cl, 1e-6); }
+    }
   }
 ` : `  v += (want - v) * (1.0 - exp(-dt / 2.5));
-`}  // trees slow the air
-  let canopy = textureSampleLevel(tX, sLin, uv, 0.0).y;
   v *= exp(-dt * 0.9 * canopy);
+`}
   // fire: hot air rises (and the air round is drawn in by the pressure, above)
   let Tc = textureSampleLevel(tS, sLin, uv, 0.0).y;
   ${WIND_MEMORY ? '' : `let e = 1.0 / f32(nw);
@@ -1914,11 +1937,19 @@ ${WIND_MEMORY ? `  // The weather holds the air near the ground to its own wind,
     let r = q - w.xy; let d = length(r);
     // (physics-gpt also spun the grid's air round each whirl here; every reader of the grid adds whirlAt's own swirl
     // on top, so inside the core the turn was counted twice, and it was gone a second after release all the same)
-    v -= r / max(d, 1.0) * w.w * 0.25 * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));
+    ${WIND_MEMORY ? `// (the air drawn in round it: its way toward the middle brought to a quarter of the whirl's speed, at 2 a second.
+    // Until the review of round "wind" this was a push added every step, which the old 2.5 s hold kept near that;
+    // under the new hold it built to several times it and lingered after the whirl was gone)
+    let rn = r / max(d, 1.0);
+    v += rn * (-w.w * 0.25 - dot(v, rn)) * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));` : `v -= r / max(d, 1.0) * w.w * 0.25 * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));`}
     conf *= 1.0 - areaOf(d, w.z);
   }
   v += conf;
   let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
+  ${WIND_MEMORY ? `// (rounded to 16 bits at random, in proportion, as the other 16-bit fields are: the slow renewal and the friction
+  // change a cell by less than half a 16-bit step at 8 to 16 m/s, and plain rounding lost them, so a streak under
+  // some 0.7 m/s never died away. Review of round "wind", item 6)
+  v = vec2f(sign(v.x) * dither16(abs(v.x), cellRand(p, 71u)), sign(v.y) * dither16(abs(v.y), cellRand(p, 72u)));` : ''}
   textureStore(oWind, p, vec4f(v, clamp(pr, -4000.0, 4000.0), up));
 }
 `;

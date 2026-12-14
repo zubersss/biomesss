@@ -416,7 +416,10 @@ export class Sim {
       case 'Gr': { const tl = map.tall; if (!tl) return null; const d = new Uint16Array(W * 4);
         for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) { const b = tl[k]; if (b) d[o] = b255[b]; }
         return d; }
-      case 'wind': { const d = new Uint16Array(W * 4), wx = toHalf(map.meta.wind[0]), wz = toHalf(map.meta.wind[1]); for (let q = 0; q < W; q++) { d[q * 4] = wx; d[q * 4 + 1] = wz; } return d; }
+      // (the weather's wind as it blows now, veered and strengthened, once a frame has been worked: until the review of
+      // round "wind" the place's own, and under the wind's long hold the seam between it and the air already there
+      // stayed for a minute, sheared, and confinement fed on it)
+      case 'wind': { const ww = this._weatherWind || map.meta.wind, d = new Uint16Array(W * 4), wx = toHalf(ww[0]), wz = toHalf(ww[1]); for (let q = 0; q < W; q++) { d[q * 4] = wx; d[q * 4 + 1] = wz; } return d; }
       case 'grav': { const d = new Uint16Array(W * 4), one = toHalf(1); for (let q = 0; q < W; q++) d[q * 4] = one; return d; }
       // lit everywhere to begin with; the shadows grow in over the first frames
       case 'Sh': { const s2 = n / fn, d = new Uint16Array(W * 4);
@@ -804,6 +807,7 @@ export class Sim {
 
   // world: { time, dt, brushes: Float32Array(8*12), wind:[x,z], gust, rain, sunDir, sea:{tide, swell, period, dir} }
   writeUniforms(world) {
+    if (world.wind) { if (!this._weatherWind) this._weatherWind = [0, 0]; this._weatherWind[0] = world.wind[0]; this._weatherWind[1] = world.wind[1]; }
     const u = this.ubo.data, m = this.map.meta;
     u[0] = world.dt; u[1] = world.time; u[2] = this.map.cell; u[3] = this.n;
     u[4] = m.seaLevel; u[5] = m.airTemp; u[6] = this.lapse; u[7] = this.steps;

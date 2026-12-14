@@ -6,6 +6,9 @@
 //              runs at over 30 % of its speed (the old grid lost it within a few cells)
 //   hill       a steady 12 m/s wind past the lab's hill at (384, 150): reversed air behind it (an eddy)
 //   bounded    2 minutes of calm, and of a storm with gusts: the grid's kinetic energy stays bounded, no NaN
+//   windy      12 and 20 m/s with gusts and a stir, every frame and every other: the fastest cell, and the energy of
+//              the departure from the target (the review found confinement at 0.25 drove cells to the 70 m/s cap)
+//   forest     the air under crowns runs as it did before (the drag now goes through the target)
 //   updraft    a hot patch (heat in wind.w) draws the air in by the mass it lifts: inflow ~ (up / H_BL) R / 2
 //   plume      a fire's rising heat in a 12 m/s wind drifts off down wind (round W5): how far it stays over 30 %
 // The twin rounds every stored value to 16 bits as the GPU's rgba16float texture does. It is a model of the shader,
@@ -15,8 +18,12 @@ import { WIND_KEEP as KEEP0, PLUME_TAU } from '../../src/gpu/wgsl/sim.js';
 // (KEEP='{"eps":0.1}' tries other numbers; ONLY=wake,hill runs some of the scenarios)
 const WIND_KEEP = Object.assign({}, KEEP0, process.env.KEEP ? JSON.parse(process.env.KEEP) : {});
 import { generate, meta } from '../../src/world/places/lab.js';
+import { gustAt } from '../../src/game/gusts.js';
 
 const N = 64, NH = 256, CELL = 3, SIZE = NH * CELL, CW = SIZE / N, DT = 1 / 30, C2 = 2500;
+// (round 16 bits at random, in proportion, as the shader's dither16 does for the wind: review item 6)
+let seed = 12345; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+const f16d = x => { const a = Math.abs(x); if (a < 0.000062) return 0; const u = 2 ** (Math.floor(Math.log2(a)) - 10); return Math.sign(x) * Math.floor(a / u + rnd() * 0.999) * u; };
 const f16 = (() => { const f = new Float32Array(1), u = new Uint32Array(f.buffer);
   return x => { if (!Number.isFinite(x)) return x; f[0] = x; const e = (u[0] >> 23) & 255; if (e < 103) return 0;
     const sh = e < 113 ? 13 + (113 - e) : 13; const half = 1 << (sh - 1); u[0] = (u[0] + half - 1 + ((u[0] >> sh) & 1)) & ~((1 << sh) - 1); return f[0]; }; })();
@@ -41,9 +48,11 @@ function sample(w, x, z, out) {
 }
 
 // One step of the wind. env: { wind:[x,z], gust, streams:[{x,z,r,s,dx,dz}], heat:(x,z)=>m/s, terrain:bool, drift:[x,z] }
+// env.period: the stage's PERIOD (1 every frame, 2 every other); env.canopy(x, z): crowns 0..1
 export function step(g, env, mode = 'new') {
-  const w = g.w, o = new Float32Array(w.length), dt = DT, K = WIND_KEEP, adv = [0, 0, 0, 0];
-  const c2 = Math.min(C2, 0.25 * CW * CW / (dt * dt));
+  const P = env.period || 1, w = g.w, o = new Float32Array(w.length), dt = DT * P, K = WIND_KEEP, adv = [0, 0, 0, 0];
+  const c2 = Math.min(C2, (mode === 'new' ? 0.08 : 0.25) * CW * CW / (dt * dt));
+  if (!g.want) g.want = new Float32Array(N * N * 2);
   const base = env.wind, bl = Math.max(Math.hypot(base[0], base[1]), 0.01), bd = [base[0] / bl, base[1] / bl];
   const tauLS = Math.min(K.tauMax, Math.max(K.tauMin, K.hBL / bl));
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -69,24 +78,31 @@ export function step(g, env, mode = 'new') {
     let div = (R(0) - L(0) + U(1) - D(1)) / (2 * CW);
     if (mode === 'new') div += Math.min(Math.max(C(3), 0), K.upCap) / K.hBL;
     vx -= dt * (R(2) - L(2)) / (2 * CW); vz -= dt * (U(2) - D(2)) / (2 * CW);
-    let pr = (adv[2] * 0.6 + 0.1 * (L(2) + R(2) + D(2) + U(2))) * 0.985 - dt * c2 * div;
-    if (mode === 'old') { vx += (0.25 * (L(0) + R(0) + D(0) + U(0)) - vx) * 0.04; vz += (0.25 * (L(1) + R(1) + D(1) + U(1)) - vz) * 0.04; }
+    let pr = (adv[2] * 0.6 + 0.1 * (L(2) + R(2) + D(2) + U(2))) * 0.985 ** P - dt * c2 * div;
+    if (mode === 'old') { const a = 1 - 0.96 ** P; vx += (0.25 * (L(0) + R(0) + D(0) + U(0)) - vx) * a; vz += (0.25 * (L(1) + R(1) + D(1) + U(1)) - vz) * a; }
     // the target: the weather's wind, gusts, the land
     const gqx = (x - env.drift[0] * 0.8) / 170, gqz = (z - env.drift[1] * 0.8) / 170;
-    const gust = 1 + env.gust * (vnoise(gqx, gqz) * 1.4 + vnoise(gqx * 2.7 + 9, gqz * 2.7 + 9) * 0.6 - 1);
+    const gust = mode === 'new' ? gustAt(x, z, base[0], base[1], env.gust, env.drift[0], env.drift[1]) : 1 + env.gust * (vnoise(gqx, gqz) * 1.4 + vnoise(gqx * 2.7 + 9, gqz * 2.7 + 9) * 0.6 - 1);
     let wantX = bd[0] * bl * gust, wantZ = bd[1] * bl * gust;
     if (env.terrain !== false) {
-      const h0 = heightAt(x, z), dvx = vx + bd[0] * 0.5, dvz = vz + bd[1] * 0.5, dl = Math.max(Math.hypot(dvx, dvz), 1e-3), dx = dvx / dl, dz = dvz / dl;
-      const hUp1 = heightAt(x - dx * CW * 1.5, z - dz * CW * 1.5), hUp2 = heightAt(x - dx * CW * 4, z - dz * CW * 4), hUp3 = heightAt(x - dx * CW * 9, z - dz * CW * 9);
-      const hDn = heightAt(x + dx * CW * 1.5, z + dz * CW * 1.5), rise = (hDn - hUp1) / (3 * CW);
+      const h0 = heightAt(x, z), dvx = vx + bd[0] * 0.5, dvz = vz + bd[1] * 0.5, dl = Math.max(Math.hypot(dvx, dvz), 1e-3), dx = mode === 'new' ? bd[0] : dvx / dl, dz = mode === 'new' ? bd[1] : dvz / dl;
+      // (new: the land looked at along the weather's wind, not the local air's: review item 3)
+      const ux = dx, uz = dz;
+      const hUp1 = heightAt(x - ux * CW * 1.5, z - uz * CW * 1.5), hUp2 = heightAt(x - ux * CW * 4, z - uz * CW * 4), hUp3 = heightAt(x - ux * CW * 9, z - uz * CW * 9);
+      const hDn = heightAt(x + dx * CW * 1.5, z + dz * CW * 1.5), rise = (hDn - heightAt(x - dx * CW * 1.5, z - dz * CW * 1.5)) / (3 * CW);
       const shade = Math.max((hUp1 - h0) / (1.5 * CW), (hUp2 - h0) / (4 * CW), (hUp3 - h0) / (9 * CW)) - 0.1, lee = Math.min(1, Math.max(0, shade * 3.5));
       const px = -dz, pz = dx, side = (heightAt(x + px * CW * 1.5, z + pz * CW * 1.5) - heightAt(x - px * CW * 1.5, z - pz * CW * 1.5)) / (3 * CW);
       const grx = dx * rise + px * side, grz = dz * rise + pz * side, gl = Math.hypot(grx, grz);
       let wdx = bd[0], wdz = bd[1];
       if (gl > 0.25) { const gnx = grx / gl, gnz = grz / gl, s = Math.max(bd[0] * gnx + bd[1] * gnz, 0) * smoothstep(0.25, 0.8, gl), tx = bd[0] - gnx * s, tz = bd[1] - gnz * s, tl = Math.max(Math.hypot(tx, tz), 1e-3); wdx = tx / tl; wdz = tz / tl; }
       const riseW = wdx * grx + wdz * grz, speedup = Math.min(1.6, Math.max(0.45, 1 + 2 * riseW - 3.5 * Math.max(riseW - 0.4, 0)));
-      const sc = bl * gust * speedup * (1 - (mode === "new" ? 1 + K.back : 0.88) * lee); wantX = wdx * sc; wantZ = wdz * sc;
+      const sc = mode === 'new' ? bl * gust * (speedup * (1 - lee) - K.back * lee) : bl * gust * speedup * (1 - 0.88 * lee); wantX = wdx * sc; wantZ = wdz * sc;
     }
+    const cano = env.canopy ? env.canopy(x, z) : 0;
+    // (new: the crowns slow the air through the target, at the share the old drag settled to against the old 2.5 s
+    // hold, 0.4 / (0.4 + 0.9 c): review item 4)
+    if (mode === 'new' && cano > 0) { const f = 1 / (1 + 2.25 * cano); wantX *= f; wantZ *= f; }
+    g.want[(j * N + i) * 2] = wantX; g.want[(j * N + i) * 2 + 1] = wantZ;
     if (mode === 'old') { const kk = 1 - Math.exp(-dt / 2.5); vx += (wantX - vx) * kk; vz += (wantZ - vz) * kk; }
     else {
       const kl = 1 - Math.exp(-dt / tauLS), kf = 1 - Math.exp(-dt * K.friction);
@@ -94,7 +110,7 @@ export function step(g, env, mode = 'new') {
       // where the land shapes the air it holds each cell to that shape at the old rate (2.5 s), in proportion
       const wx0 = bd[0] * bl * gust, wz0 = bd[1] * bl * gust;
       const land = Math.min(1, Math.hypot(wantX - wx0, wantZ - wz0) / Math.max(Math.hypot(wx0, wz0), 0.5));
-      const kh = (1 - Math.exp(-dt * land / 2.5)) + kf;
+      const kh = (1 - Math.exp(-dt * land / K.landHold)) + kf;
       vx += (wantX - mx) * kl + (wantX - vx) * kh; vz += (wantZ - mz) * kl + (wantZ - vz) * kh;
       // vorticity confinement from the 3 x 3 block (turn at the four corners of the cell)
       const q = (di, dj, c) => at(w, i + di, j + dj, c);
@@ -107,8 +123,14 @@ export function step(g, env, mode = 'new') {
       const om = 0.25 * (sw + se + nw + ne);
       const gx = ((Math.abs(ne) + Math.abs(se)) - (Math.abs(nw) + Math.abs(sw))) / (2 * CW), gz = ((Math.abs(ne) + Math.abs(nw)) - (Math.abs(se) + Math.abs(sw))) / (2 * CW);
       const gn = Math.hypot(gx, gz);
-      const amp = Math.hypot(wantX, wantZ);
-      if (gn > 1e-6) { const s = K.eps * amp * om * dt / gn; vx += s * gz; vz -= s * gx; }
+      // (sized by the weather's own wind, bl, not the shaped target; and never more in a step than a share of the
+      // cell's departure from its local mean: review item 1)
+      if (gn > 1e-6) {
+        let cx = K.eps * bl * om * dt * gz / gn, cz = -K.eps * bl * om * dt * gx / gn;
+        const cl = Math.hypot(cx, cz), most = Math.hypot(vx - mx, vz - mz) * (1 - Math.exp(-dt / K.confTau));
+        if (cl > most) { cx *= most / cl; cz *= most / cl; }
+        vx += cx; vz += cz;
+      }
     }
     // the power's stream
     for (const s of env.streams || []) {
@@ -116,6 +138,7 @@ export function step(g, env, mode = 'new') {
       const hold = Math.min(f, 1), tx = vx + (s.dx * s.s - vx) * hold, tz = vz + (s.dz * s.s - vz) * hold, kk = 1 - Math.exp(-dt * 3.5);
       vx += (tx - vx) * kk; vz += (tz - vz) * kk;
     }
+    if (mode === 'old' && cano > 0) { const f = Math.exp(-dt * 0.9 * cano); vx *= f; vz *= f; }
     // heat: the old pull toward hot ground is gone in 'new' (the updraft's own inflow replaces it)
     const Tup = env.heat ? env.heat(x, z) : 0;
     if (mode === 'old' && env.heat) {
@@ -125,7 +148,7 @@ export function step(g, env, mode = 'new') {
     let up = adv[3] + (Tup - adv[3]) * 0.2;
     if (mode === 'new') { const carried = wMc * Math.exp(-dt / PLUME_TAU); up = Math.max(carried, carried + (Tup - carried) * 0.2); }
     const sp = Math.hypot(vx, vz); if (sp > 70) { vx *= 70 / sp; vz *= 70 / sp; }
-    o[k] = f16(vx); o[k + 1] = f16(vz); o[k + 2] = f16(Math.min(4000, Math.max(-4000, pr))); o[k + 3] = f16(up);
+    o[k] = mode === 'new' ? f16d(vx) : f16(vx); o[k + 1] = mode === 'new' ? f16d(vz) : f16(vz); o[k + 2] = f16(Math.min(4000, Math.max(-4000, pr))); o[k + 3] = f16(up);
   }
   g.w = o; g.t += dt;
 }
@@ -155,13 +178,14 @@ function wake(mode) {
   for (let s = 0; s < 600; s++) { step(g, env, mode); after = Math.max(after, reach()); }
   return { heldReach: held, afterReach: after, finite: finite(g) };
 }
-function hill(mode) {
+function hill(mode, noise = 0) {
   const g = makeGrid(), env = { wind: [12, 0], gust: 0, terrain: true, drift: [0, 0] };
   fill(g, 12, 0);
+  for (let k = 0; k < N * N; k++) { g.w[k * 4] += noise * Math.sin(k * 12.9898); g.w[k * 4 + 1] += noise * Math.sin(k * 78.233); }
   let rev = 0, minU = 99, frames = 0;
-  for (let s = 0; s < 30 * 120; s++) {
+  for (let s = 0; s < 30 * 90; s++) {
     step(g, env, mode); env.drift[0] += 12 * DT;
-    if (s >= 30 * 60 && s % 15 === 0) {
+    if (s >= 30 * 45 && s % 15 === 0) {
       frames++;
       let r = 0;
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i + 0.5) * CW, z = (j + 0.5) * CW; if (x < 450 || x > 720 || z < 40 || z > 280) continue; const u = g.w[(j * N + i) * 4]; if (u < 0) r++; minU = Math.min(minU, u); }
@@ -169,6 +193,37 @@ function hill(mode) {
     }
   }
   return { reversedCellsMean: +(rev / frames).toFixed(2), minU: +minU.toFixed(2), finite: finite(g) };
+}
+// the hill's eddy is chaotic (the review: 6.5 / 11.8 / 9.0 reversed cells for start noise 0, 1e-3, 1e-2): its mean
+function hills(mode) {
+  const r = [0, 1e-3, 1e-2].map(n => hill(mode, n));
+  return { reversedCellsMean: +(r.reduce((a, b) => a + b.reversedCellsMean, 0) / r.length).toFixed(2), each: r.map(x => x.reversedCellsMean), minU: Math.min(...r.map(x => x.minU)), finite: r.every(x => x.finite) };
+}
+// a steady wind U with the land, gust 0.3 and a stir, for 80 s at the stage's PERIOD P (review item 2): the fastest
+// cell (it may be no faster than the most the target can ask, 1.6 x 1.8 x U) and the energy of the departure from
+// the target (sum |v - want|2 / 2 x cell area), which must not grow
+function windy(mode, U, P) {
+  const g = makeGrid(), env = { wind: [U, 0], gust: 0.3, terrain: true, drift: [0, 0], period: P };
+  fill(g, U, 0);
+  for (let k = 0; k < N * N; k++) { g.w[k * 4] += 2 * Math.sin(k * 12.9898); g.w[k * 4 + 1] += 2 * Math.sin(k * 78.233); }
+  let top = 0; const pe = [];
+  for (let s = 0; s < 30 * 80 / P; s++) {
+    step(g, env, mode); env.drift[0] += U * DT * P;
+    if (s % Math.round(150 / P) === 0 && s > 0) {
+      let e = 0; for (let k = 0; k < N * N; k++) { e += 0.5 * ((g.w[k * 4] - g.want[k * 2]) ** 2 + (g.w[k * 4 + 1] - g.want[k * 2 + 1]) ** 2); top = Math.max(top, Math.hypot(g.w[k * 4], g.w[k * 4 + 1])); }
+      pe.push(+(e * CW * CW / 1e6).toFixed(3));
+    }
+  }
+  return { top: +top.toFixed(1), limit: +(1.6 * 1.8 * U).toFixed(1), pertEnergy: pe, finite: finite(g), grows: pe[pe.length - 1] > 1.5 * Math.max(...pe.slice(0, 4)) };
+}
+// a canopy (crowns 0.8 over a 200 m square) in a 10 m/s wind: the speed inside, old and new (review item 4: the old
+// drag was tuned against the old 2.5 s hold, and under the new one the air in a forest nearly stopped)
+function forest(mode) {
+  const g = makeGrid(), env = { wind: [10, 0], gust: 0, terrain: false, drift: [0, 0], canopy: (x, z) => Math.abs(x - 384) < 100 && Math.abs(z - 384) < 100 ? 0.8 : 0 };
+  fill(g, 10, 0);
+  for (let s = 0; s < 30 * 40; s++) step(g, env, mode);
+  let sum = 0, n = 0; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const x = (i + 0.5) * CW, z = (j + 0.5) * CW; if (Math.abs(x - 420) < 50 && Math.abs(z - 384) < 50) { sum += Math.hypot(g.w[(j * N + i) * 4], g.w[(j * N + i) * 4 + 1]); n++; } }
+  return { speedInside: +(sum / n).toFixed(2) };
 }
 function bounded(mode, storm) {
   const g = makeGrid(), env = storm ? { wind: [26, 12], gust: 0.8, terrain: true, drift: [0, 0] } : { wind: [0.01, 0], gust: 0, terrain: true, drift: [0, 0] };
@@ -201,7 +256,8 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()
 function main() {
 const res = {}, fails = [];
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null, MODES = process.env.MODES ? process.env.MODES.split(',') : ['old', 'new'];
-const RUNS = { carry, wake, hill, calm: m => bounded(m, false), storm: m => bounded(m, true), updraft, plume };
+const RUNS = { carry, wake, hill: hills, calm: m => bounded(m, false), storm: m => bounded(m, true), updraft, plume, forest,
+  w12: m => windy(m, 12, 1), w20: m => windy(m, 20, 1), w12p2: m => windy(m, 12, 2), w20p2: m => windy(m, 20, 2) };
 for (const mode of MODES) { res[mode] = {}; for (const [k, f] of Object.entries(RUNS)) if (!ONLY || ONLY.includes(k)) res[mode][k] = f(mode); }
 if (ONLY || !res.old || !res.new) { console.log(JSON.stringify(res)); process.exit(0); }
 
@@ -214,6 +270,8 @@ want('wake: the air runs on 100 m past the rim after the stream stops', N_.wake.
 want('hill: reversed air behind the hill', N_.hill.reversedCellsMean >= 1);
 want('calm: bounded, finite', !N_.calm.grows && N_.calm.finite);
 want('storm: bounded, finite', !N_.storm.grows && N_.storm.finite);
+for (const k of ['w12', 'w20', 'w12p2', 'w20p2']) want(`${k}: no cell faster than 1.6 x 1.8 x the wind, the departure from the target not growing, finite`, N_[k].top <= N_[k].limit && !N_[k].grows && N_[k].finite);
+want('forest: the air under the crowns runs as it did (within 25 %)', Math.abs(N_.forest.speedInside - O_.forest.speedInside) < 0.25 * O_.forest.speedInside);
 want('plume: the heat drifts 60 to 250 m down wind of its fire (it stayed within a cell)', N_.plume.reach >= 60 && N_.plume.reach <= 250 && O_.plume.reach < 30);
 want('updraft: inflow within a factor 2 of (up/H) R/2', N_.updraft.inflow > 0.5 * N_.updraft.theory && N_.updraft.inflow < 2 * N_.updraft.theory);
 if (fails.length) { console.log('FAILED:\n ' + fails.join('\n ')); process.exit(1); }
