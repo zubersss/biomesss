@@ -82,7 +82,8 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 | `site/assets/aaa/forest_bark_v1.bin` | 2.82 MB | 6×1024² Megascans bark (`BMBK v1`) | `aaapacks.js`, `plants.js` | Deployed |
 | `site/assets/aaa/forest_foliage_v3.bin` | 5.15 MB | 12×1024² UE5 SpeedTree branch/frond/fern/vine cards (`BMFG v3`) | `aaapacks.js`, `plants.js` | Deployed |
 | `site/assets/aaa/tree_impostors_v1.bin` | 4.92 MB | 12×1024² 8×8 hemispherical octahedral impostors (`BMIM v1`) | `aaapacks.js`, `plants.js` | Deployed |
-| `site/assets/aaa/waterpack_v1.bin.gz` | 1.76 MB | 32-frame 512² JONSWAP FFT waves + foam + 536.9M-photon caustics (`BMWT v1`) | `aaapacks.js`, `painted.js` | Deployed |
+| `site/assets/aaa/waterpack_v2.bin.gz` | 13.43 MB | Water v2 (`BMWT v2`, flags 7): 32×256² waves on a 24 m tile (slopes, height, foam), 32×256² colour caustics, 256² optics table per biome (L4, 2026-12-14 05:46, seed 42, `tools/colab/bake_water_v2.ipynb`) | `aaapacks.js` (`parseWaterPackV2`, `waterPackFetch`), `painted.js` (`wp2Wave`, `wp2Caust`, `wp2Through`) | Build 1158, on `colab-clouds/`; see `NOTES.md` ("Water v2 pack, part 2") |
+| `site/assets/aaa/waterpack_v1.bin.gz` | 1.76 MB | 32-frame 512² JONSWAP FFT waves + foam + 536.9M-photon caustics (`BMWT v1`) | `aaapacks.js`, `painted.js` | **Fallback only**: fetched only if v2 is missing or with `?waterpack=1` (never both). Delete once the owner has accepted v2 |
 | `site/assets/aaa/fluidfx_v1.bin` | 607 KB | 4×1024² 8×8 64-frame 3D Navier-Stokes fire/smoke/dust/splash (`BMFX v1`) | `aaapacks.js`, `particles.js`, `engine.js` | Deployed (post-video fix in `107a85b`: crisp sand grains + streaking water droplets + soft feathered smoke/steam + roaring 3D NS fire) |
 | `site/assets/clouds/cloudpack_v4.bin.gz` | 11.49 MB | Cloud pack v4.2 (`BMCL v4`, flags 31): 16 sculpted 64³ hero clouds (`256×64×256` atlas), `128³` shape, `64³` detail, 120M-photon LUTs (baked on a T4, 2026-12-13, seed 42) | `cloudnoise.js`, `cloudbody.js`, `clouds.js` | In the source on `claude/compassionate-cray-xcyabb` (v3 removed); see section 5 |
 
@@ -131,6 +132,13 @@ All of these packs are already baked, visually audited, wired into `src/gpu/aaap
 >   3 by 1 in the prairie. New tool `tools/tests/frag-census.js` counts the pixels each part's shader runs on.
 >   **Waiting for the owner's Jungle Costs report on build 1135**; the shadows (4.9 ms, per quad sent, not per
 >   pixel) are next: `NOTES.md` ("The Jungle's speed, round 3").
+> - **The physics program (2026-12-14, builds 1146 on):** the owner asked for physics only from now on. Rounds 1, 1b,
+>   3 and 4 are in (a real player body and 18 bug fixes; water that stays put and air that carries only heat; bodies that
+>   hit things; every plant a damped spring). Rounds 5 and 6 (wind eddies, craters and the desert's sand, depth-aware
+>   ripples and footprints, rising air and deep snow) are being built by four helper sessions on `claude/phys-*`
+>   branches. Everything measured is in `NOTES.md` ("The physics program").
+> - **Water pack v2 (build 1158):** the L4 bake is in the game and on `colab-clouds/` (`?waterpack=1` for v1,
+>   `?optics=0` for the old water colours). `NOTES.md` ("Water v2 pack, part 2").
 > - To take all of it into `colab-worlds`: merge `claude/compassionate-cray-xcyabb`.
 
 ### A. Cloud Fluid Physics v4.2 (`tools/colab/bake_clouds_v4.ipynb`)
