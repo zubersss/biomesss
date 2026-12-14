@@ -3,7 +3,7 @@
 //              1.1209 rc, where it is v_max, and r v constant (the circulation) beyond 3 rc within 2 %
 //   inflow     u_r = 0.4 v (22 degrees across the circles); near the middle it is Burgers' alpha r / 2
 //   updraft    what runs in through any circle in the inflow layer (depth rc) goes up through it: to 1e-3 at
-//              0.5, 1, 2, 3 and 4 rc; above the layer w0 = 1.25 v_max
+//              0.5, 1, 2, 3 and 4 rc; above the layer (delta = rc / 2) w0 = 0.63 v_max, under the observed v_max
 //   WGSL       the shaders' profile has the same numbers
 //   steering   the mean of the W9 wind from the ground to 3 km is faster than the 10 m wind and turned to its right
 //              (1.6 to 2.6 times it by the land, 24 degrees)
@@ -18,7 +18,7 @@
 //              swirl's way (the cycloid's backward loop), a little outward on the whole: what a vortex that fast and
 //              that slow leaves. The same field through the old whirl (?tornado=0) for the record.
 // node tools/tests/tornado.test.mjs (exits 1 on a failure)
-import { PEAK_X, F_PEAK, CORE, INFLOW, SPEED, BODY_MID, coreOf, gammaOf, swirlAt, inflowAt, updraftAt, updraftTop, steerOf, dragOf, SPIN, airUpAt, tornadoWGSL, swirlLetWGSL } from '../../src/game/tornado.js';
+import { PEAK_X, F_PEAK, CORE, INFLOW, SPEED, BODY_MID, DELTA, layerOf, coreOf, gammaOf, swirlAt, inflowAt, updraftAt, updraftTop, steerOf, dragOf, SPIN, airUpAt, tornadoWGSL, swirlLetWGSL } from '../../src/game/tornado.js';
 import { funnelAir } from '../../src/game/folk.js';
 import { G as G0 } from '../../src/game/player.js';
 import { windAtHeight, landOf } from '../../src/game/shear.js';
@@ -36,17 +36,17 @@ check('swirl: still in the middle, a solid body in the core, peak v_max at 1.120
 check('swirl: r v the circulation beyond 3 rc (within 2 %)', Math.abs(out.swirl.rv3 / out.swirl.gammaOver2pi - 1) < 0.02 && Math.abs(out.swirl.rv6 / out.swirl.gammaOver2pi - 1) < 1e-3, out.swirl);
 
 // inflow and updraft
-const alpha = updraftTop(R, V) / rc;
+const dl = layerOf(R), alpha = updraftTop(R, V) / dl;
 out.inflow = { burgers: +((inflowAt(0.02 * rc, R, V)) / (alpha * 0.02 * rc / 2)).toFixed(4), angleDeg: +(Math.atan(INFLOW) * 180 / Math.PI).toFixed(1) };
 check("inflow: near the middle it is Burgers' alpha r / 2", Math.abs(out.inflow.burgers - 1) < 2e-3, out.inflow);
 const mass = [0.5, 1, 2, 3, 4].map(k => {
-  const r = k * rc, inflow = 2 * Math.PI * r * rc * inflowAt(r, R, V);
-  let up = 0; const n = 4000; for (let i = 0; i < n; i++) { const s = (i + 0.5) * r / n; up += updraftAt(s, rc, R, V) * 2 * Math.PI * s * r / n; }
+  const r = k * rc, inflow = 2 * Math.PI * r * dl * inflowAt(r, R, V);
+  let up = 0; const n = 4000; for (let i = 0; i < n; i++) { const s = (i + 0.5) * r / n; up += updraftAt(s, dl, R, V) * 2 * Math.PI * s * r / n; }
   return [k, +(up / inflow).toFixed(5)];
 });
-out.updraft = { w0: +updraftTop(R, V).toFixed(2), w0OverVmax: +(updraftTop(R, V) / V).toFixed(4), alpha: +alpha.toFixed(3), mass, atHalf: +updraftAt(0, rc / 2, R, V).toFixed(2) };
+out.updraft = { w0: +updraftTop(R, V).toFixed(2), w0OverVmax: +(updraftTop(R, V) / V).toFixed(4), alpha: +alpha.toFixed(3), mass, atHalf: +updraftAt(0, dl / 2, R, V).toFixed(2), devil: +(updraftTop(9, 17)).toFixed(2) };
 check('updraft: what runs in through every circle goes up through it (to 1e-3)', mass.every(([, q]) => Math.abs(q - 1) < 1e-3), out.updraft);
-check('updraft: w0 = 0.4 Gamma / (pi rc) = 1.25 v_max above the layer, alpha z in it', Math.abs(updraftTop(R, V) - INFLOW * G / (Math.PI * rc)) < 1e-9 && Math.abs(out.updraft.atHalf - alpha * rc / 2) < 0.01, out.updraft);
+check('updraft: w0 = 0.4 Gamma delta / (pi rc2) = 0.63 v_max above the layer (no more than v_max, as observed; a dust devil 0.63 of its swirl, Sinclair 0.5 to 0.7), alpha z in it', Math.abs(updraftTop(R, V) - INFLOW * G * dl / (Math.PI * rc * rc)) < 1e-9 && Math.abs(updraftTop(R, V) / V - 0.6268) < 1e-3 && Math.abs(out.updraft.atHalf - alpha * dl / 2) < 0.01, out.updraft);
 
 // the shaders' numbers
 const w = tornadoWGSL(), nums = (w.match(/[0-9]+\.[0-9]{6}/g) || []).map(Number);
@@ -62,9 +62,9 @@ for (const id of ['desert', 'snow', 'prairie', 'jungle']) {
 check('steering: the 0-3 km mean is faster than the 10 m wind and turned to its right, 10 to 25 degrees', Object.values(out.steer).every(s => s.factor > 1.1 && s.turnDeg > 10 && s.turnDeg < 25), out.steer);
 
 // spin-down
-const spin = (z0, hz) => { let v = V; const dt = 1 / hz; for (let i = 0; i < 12 * hz; i++) v = SPIN(v, dt, rc, z0); return v; };
+const spin = (z0, hz) => { let v = V; const dt = 1 / hz; for (let i = 0; i < 12 * hz; i++) v = SPIN(v, dt, dl, z0); return v; };
 out.spin = {};
-for (const id of ['desert', 'snow', 'prairie', 'jungle']) { const z0 = landOf({ id }).z0; out.spin[id] = { cd: +dragOf(rc, z0).toFixed(4), kept12s: +(spin(z0, 30) / V).toFixed(3), d3060: Math.abs(spin(z0, 30) - spin(z0, 60)) }; }
+for (const id of ['desert', 'snow', 'prairie', 'jungle']) { const z0 = landOf({ id }).z0; out.spin[id] = { cd: +dragOf(dl, z0).toFixed(4), kept12s: +(spin(z0, 30) / V).toFixed(3), d3060: Math.abs(spin(z0, 30) - spin(z0, 60)) }; }
 check('spin-down: the same at 30 and 60 Hz (to 1e-9), exact, and the rougher land takes more', Object.values(out.spin).every(s => s.d3060 < 1e-9) && out.spin.snow.kept12s > out.spin.desert.kept12s && out.spin.desert.kept12s > out.spin.prairie.kept12s && out.spin.prairie.kept12s > out.spin.jungle.kept12s, out.spin);
 
 // lift: inside the core nobody rises faster than the air there, alpha z at the body's middle. The folk: the funnel's

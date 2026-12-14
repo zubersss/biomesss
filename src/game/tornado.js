@@ -15,9 +15,12 @@
 //              2 pi r delta 0.4 v(r) = 0.4 delta Gamma (1 - exp(-r2 / rc2)) comes in; an updraft w0 exp(-r2 / rc2)
 //              (the vortex's own Gaussian) carries w0 pi rc2 (1 - exp(-r2 / rc2)) up: the same at every r when
 //              w0 = 0.4 delta Gamma / (pi rc2). That is Burgers' w = alpha z with alpha = 0.4 Gamma / (pi rc2),
-//              held at alpha delta above the layer. delta = rc: the corner flow, where the inflow turns up, is as
-//              deep as the core is wide (Lewellen, Lewellen and Xia 2000; Kosiba and Wurman 2013 measured the
-//              strongest inflow and swirl in the lowest tens of metres). So w0 = 0.4 Gamma / (pi rc) = 1.25 v_max.
+//              held at alpha delta above the layer: w0 = 1.25 (delta / rc) v_max. delta, the inflow layer's depth, is
+//              half the core's radius (DELTA): that gives w0 = 0.63 v_max, 44 m/s for the Tornado at full and 10.7 for
+//              a dust devil, as what is observed: a dust devil's updraft is some 0.5 to 0.7 of its swirl (Sinclair
+//              1973), a tornado core's no more than about v_max (Doppler on Wheels: Wurman and Gill 2000; Kosiba and
+//              Wurman 2013, who found the inflow in the lowest tens of metres). (A layer as deep as the core gave
+//              1.25 v_max, 87 m/s: more than any observed.) What runs in still goes up, at every r, by construction.
 //   its speed  the Tornado's v_max, as it was: 24 to 70 m/s by how long it is held (SPEED; powers.js TORNADO), EF3 at
 //              full (the 3 s gust: EF3 61 to 74 m/s). A vortex 36 m across turning at 70 m/s is a real tornado's.
 //   its lift   what it carries rises no faster than the air does: inside the core, where the updraft is alpha z, a
@@ -29,10 +32,10 @@
 //              in its air (the air in a vortex goes along with it): the simulation adds it over the whirl's area
 //              (Sim.whirlGo), less the wind already there.
 //   its end    while the power holds it (the thumb down) it is fed; let go, the ground's drag spins it down: the
-//              stress Cd v2 over the inflow layer, dv/dt = -Cd v2 / delta, so v = v0 / (1 + Cd v0 t / delta)
+//              stress Cd v2 over the inflow layer (layerOf), dv/dt = -Cd v2 / delta, so v = v0 / (1 + Cd v0 t / delta)
 //              (exactly, step by step: SPIN), with Cd = (kappa / ln(delta / z0))2 by the land (game/shear.js
-//              landOf). Over the desert's flats (z0 1 mm) it keeps 91 % of its swirl after 12 s, over grass 81 %,
-//              over the jungle's crowns (z0 1 m) 41 %. The pulse's own fade of its last 3 s stays (TORNADO.tail:
+//              landOf). Over the desert's flats (z0 1 mm) it keeps 74 % of its swirl after 12 s, over grass 51 %,
+//              over the jungle's crowns (z0 1 m) 10 %. The pulse's own fade of its last 3 s stays (TORNADO.tail:
 //              its parent storm's updraft going).
 // The particles' and the folk's funnel (wgsl/sim.js funnel, game/folk.js funnelAir) keep their own swirl: it is the
 // debris cloud's, held to the funnel's wall. (Burgers-Rott at the same v_max has 1.4 times the circulation of that
@@ -42,6 +45,7 @@ export const TORNADO_ON = typeof location === 'undefined' || new URLSearchParams
 export const CORE = 0.33;              // (v_max at this share of the whirl's radius: where it always was)
 export const INFLOW = 0.4;             // (tan of the inflow angle at the surface: 22 degrees)
 export const SPEED = [24, 70];         // (m/s: the Tornado's v_max, EF3 at full)
+export const DELTA = 0.5;            // (the inflow layer's depth as a share of the core's radius: see the updraft)
 export const BODY_MID = 0.9;           // (m: the middle of a grown body over its feet, where the air's push on it acts)
 export const STEER_TOP = 3000;         // (m: a tornado goes with the mean wind from the ground to here)
 const KAPPA = 0.4;
@@ -57,10 +61,12 @@ export const swirlAt = (d, R, vmax) => vmax * Fx(Math.max(d, 0) / Math.max(coreO
 // The inflow toward the middle (m/s, positive inward) at d m
 export const inflowAt = (d, R, vmax) => INFLOW * swirlAt(d, R, vmax);
 // The updraft (m/s) at d m from the middle and z m up (w0 exp(-d2 / rc2) above the inflow layer, alpha z in it)
-export const updraftTop = (R, vmax) => INFLOW * gammaOf(R, vmax) / (Math.PI * Math.max(coreOf(R), 1e-3));
+// (delta: the inflow layer's depth, m; w0 = 0.4 Gamma delta / (pi rc2))
+export const layerOf = R => DELTA * coreOf(R);
+export const updraftTop = (R, vmax) => INFLOW * gammaOf(R, vmax) * DELTA / (Math.PI * Math.max(coreOf(R), 1e-3));
 export const updraftAt = (d, z, R, vmax) => {
-  const rc = Math.max(coreOf(R), 1e-3);
-  return updraftTop(R, vmax) * Math.min(Math.max(z, 0) / rc, 1) * Math.exp(-(d * d) / (rc * rc));
+  const rc = Math.max(coreOf(R), 1e-3), dl = Math.max(layerOf(R), 1e-3);
+  return updraftTop(R, vmax) * Math.min(Math.max(z, 0) / dl, 1) * Math.exp(-(d * d) / (rc * rc));
 };
 // The fastest a body whose middle is zb m over the ground may be lifted at (x, z) (m/s): inside a whirl's core the
 // updraft there, alpha zb (held at w0 over the inflow layer); Infinity outside every core. wh: the whirls as main.js
@@ -71,7 +77,7 @@ export function airUpAt(wh, x, z, zb) {
   for (let i = 0; i < 4; i++) {
     const s = wh[i * 4 + 3]; if (!(s > 0)) continue;
     const R = wh[i * 4 + 2], rc = Math.max(coreOf(R), 1e-3), d = Math.hypot(x - wh[i * 4], z - wh[i * 4 + 1]);
-    if (d < rc) cap = Math.min(cap, updraftTop(R, s) * Math.min(Math.max(zb, 0) / rc, 1));
+    if (d < rc) cap = Math.min(cap, updraftTop(R, s) * Math.min(Math.max(zb, 0) / Math.max(layerOf(R), 1e-3), 1));
   }
   return cap;
 }
@@ -99,8 +105,8 @@ export function tornadoWGSL() {
   return `fn whirlProfile(d : f32, R : f32, vmax : f32) -> vec3f {
   let rc = max(${f(CORE / PEAK_X)} * R, 0.05); let x = d / rc; let e = exp(-x * x);
   let sw = vmax * select(x, (1.0 - e) / x, x > 1e-4) * ${f(1 / F_PEAK)};
-  // (w0 = 0.4 Gamma / (pi rc) = 0.4 x 2 x_p v_max / (1 - exp(-x_p2)))
-  return vec3f(sw, ${f(INFLOW)} * sw, vmax * ${f(INFLOW * 2 * PEAK_X / (1 - Math.exp(-PEAK_X * PEAK_X)))} * e);
+  // (w0 = 0.4 Gamma delta / (pi rc2) = 0.4 x 2 x_p (delta / rc) v_max / (1 - exp(-x_p2)))
+  return vec3f(sw, ${f(INFLOW)} * sw, vmax * ${f(INFLOW * 2 * PEAK_X * DELTA / (1 - Math.exp(-PEAK_X * PEAK_X)))} * e);
 }`;
 }
 // The swirl as one WGSL statement, for the shaders that keep their own loop over the whirls (the plants' and the

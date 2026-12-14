@@ -81,7 +81,7 @@ import { Craters, CRATER, SLAM_MARK, burstEnergy, slamEnergy } from './crater.js
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 import { SHEAR, landOf, windAtHeight } from './shear.js';
-import { TORNADO_ON, SPEED as T_SPEED, steerOf, coreOf, SPIN } from './tornado.js';
+import { TORNADO_ON, SPEED as T_SPEED, steerOf, layerOf, SPIN } from './tornado.js';
 import { DOWNBURST, BURST, BURST_MODE, downdraft, burstEnv, burstR, outflowAt, heightShare } from './downburst.js';
 const STORM_BURST = 0.6;       // (how far a storm is built before its downbursts come: round W10)
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -2549,7 +2549,7 @@ export class Powers {
           if (TORNADO_ON && p.tag === 'tornado') {
             const l = landOf(this.map && this.map.meta), st = steerOf(l.z0, l.d, windAtHeight), wx = w[0] || 0, wz = w[1] || 0;
             gx = st[0] * wx - st[1] * wz; gz = st[1] * wx + st[0] * wz;
-            if (!p.fed) a[6] = SPIN(a[6], sdt, coreOf(a[2]), l.z0);
+            if (!p.fed) a[6] = SPIN(a[6], sdt, layerOf(a[2]), l.z0);
             p.fed = false;
           }
           gx += 1.5 * Math.sin(age * 1.3); gz += 1.5 * Math.cos(age * 1.1);

@@ -5636,8 +5636,10 @@ total energy, which the mean wind dominates.
   v = Gamma / (2 pi r) (1 - exp(-r2 / rc2)). The peak sits at 1.1209 rc, set where it was drawn (0.33 R).
 - **Inflow**: u_r = 0.4 v, 22 degrees across the circles. Near the middle this is Burgers' alpha r / 2.
 - **Updraft**: what runs in through a circle within the inflow layer (depth rc, the corner flow) goes up through it
-  as w0 exp(-r2 / rc2). It balances at every r, with w0 = 0.4 Gamma / (pi rc) = 1.25 v_max: 88 m/s for the Tornado
-  at full (it was 35), 21 for a dust devil (it was 8.5).
+  as w0 exp(-r2 / rc2). It balances at every r, with w0 = 0.4 Gamma delta / (pi rc2) = 1.25 (delta / rc) v_max.
+  The layer's depth is delta = rc / 2 (tornado.js DELTA): w0 = 0.63 v_max, 44 m/s for the Tornado at full (it was 35)
+  and 10.7 for a dust devil (it was 8.5). That is within what is observed: a dust devil's updraft is 0.5 to 0.7 of its
+  swirl (Sinclair 1973), a tornado core's no more than about v_max (Doppler studies). delta = rc gave 87 m/s.
 - **v_max**: 24 to 70 m/s, as before. Labelled EF3 at full (3 s gust 61 to 74 m/s): a 36 m vortex at 70 m/s is a
   real tornado.
 - **Lift**: inside the core, nobody rises faster than the air: alpha times the height of the body's middle
@@ -5647,9 +5649,9 @@ total energy, which the mean wind dominates.
   degrees to its right, plus the slide. Its ground speed is in its air: Sim.whirlGo (a new 64-byte uniform field
   after `cfd`) replaces the weather's wind over its area (with the draw-in, so not for what is only turned).
 - **End**: fed while the thumb is down. Let go, the ground's drag spins it down as v0 / (1 + Cd v0 t / rc), with
-  Cd = (0.4 / ln(rc / z0))2. After 12 s it keeps 91 % over desert, 81 % over grass and 41 % over jungle. The 3 s
-  tail fade stays.
-- **Kept**: the particles' and folk's funnel (the debris cloud) keeps its own swirl. With Burgers–Rott's 1.4 times
+  Cd = (0.4 / ln(delta / z0))2 over the inflow layer. After 12 s it keeps 74 % over desert, 51 % over grass and 10 %
+  over jungle. The 3 s tail fade stays.
+- **Kept**: the particles' and folk's funnel (the debris cloud) keeps its own Rankine swirl. With Burgers–Rott's 1.4 times
   the circulation, a carried villager was flung 22 m out of a 15 m funnel (whirl-carry.test).
 - `?tornado=0` restores the old.
 - **Cost**: only while a whirl is live (it was already skipped otherwise). Per whirl per cell, about 6 ALU and 1 exp
