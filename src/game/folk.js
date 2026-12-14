@@ -111,12 +111,13 @@ const FW = [0, 0, 0, 0];             // (funnelAir's numbers for the one being m
 // lying slides as a block does, drawn down it by g sin(theta) and held by mu g cos(theta). mu is the ground's: `mu`
 // on earth, `sand`, `snow` and `ice` on those (until round 3 earth 0.7, ice a fifth of it, and snow two and a half
 // times it), more in water; the landing's grab goes with it (a body hitting ice keeps its way).
-export const LAND = { grab: 0.55, mu: 0.6, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.05, snow: 0.15, sand: 0.45, water: 2 };
+export const LAND = { grab: 0.55, mu: 0.6, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.05, snow: 0.15, plough: 0.6, sand: 0.45, water: 2 };
 // the ground's friction under a body: ice (the simulation's, over 4 cm), snow (its depth, m), sand (as the map has
-// it, m) and the water it lies in (m)
+// it, m) and the water it lies in (m). A body skids over a skin of snow as on a sledge run, but deeper than about
+// 30 cm it ploughs into it and is held more the deeper it is (`plough` more by a metre)
 export function groundMu(ice, snow, sand, depth) {
   let mu = ice > 0.04 ? LAND.ice : LAND.mu + (LAND.sand - LAND.mu) * smoothstep(0.02, 0.25, sand);
-  if (ice <= 0.04 && snow > 0.02) mu += (LAND.snow - mu) * smoothstep(0.02, 0.15, snow);
+  if (ice <= 0.04 && snow > 0.02) mu += (LAND.snow - mu) * smoothstep(0.02, 0.15, snow) + LAND.plough * smoothstep(0.3, 1.0, snow);
   return mu + (depth > 0.15 ? Math.min(depth, 1) * LAND.water : 0);
 }
 // A body sliding on the ground over dt s, its friction mu, on a slope rising (gx, gz) a metre along x and z: its
