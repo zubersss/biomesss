@@ -5347,3 +5347,389 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   clouds step 4.78 -> 4.14. Inspected all three meshes, movement, casting and a prairie pose film.
   No GPU errors. Nine suites plus unroll, ground-pack, traveller, powers and powers2 passed.
   Terrain vertex reads unchanged at 32/52/28. Phone frame time and memory headroom still unknown.
+
+## The hero's hands and the powers' gestures (2026-12-14, claude/hero-powers)
+Owner: "fix the hands and how the powers are used i want them to power specfic and to make sense for what the power is doing".
+
+**Hands (pack v2).** The supplied rig has 24 joints and no fingers, so the hands were a half-open claw in every pose
+and the hilt floated beside the open hand. `tools/pack-hands.mjs` makes `site/assets/hero/traveller-v2.bin.gz` from
+v1 without the GLB: two joints for each of five digits on each hand (44 joints). It finds each hand's frame from the
+vertices weighted mostly to that hand (principal axes: along the fingers, across the knuckles, the palm's normal), the
+digit lines were read from slices of that mesh (the low-poly fingers are fused at the webbing, so connectivity does
+not separate them), and each vertex near a digit beyond its base is shared out with a Gaussian across the line and a
+smoothstep across each knuckle, at most four influences. Only weights and the header change: meshes, clips and
+textures are the same bytes, 10,639,449 bytes against 10,637,525 (+1.9 KB). The clips still animate the first 24
+joints (`meta.clipJoints`); the fingers are posed in `game/hands.js`: eleven shapes (relaxed, fist, grip, flat, cup,
+claw, point, two, spread, blade, hook), eased per hand with `exp(-dt k)`, with a flutter for the Mist.
+Loading: v2 is fetched; only if it is missing or unreadable is v1 fetched (never both). `?hands=0` fetches v1.
+The palette, the `parents.length` check and the WGSL array are 44 (`MAX_JOINTS`); v1 fills the first 24.
+
+**Sword grip.** `figTip` now also gives the blade's way through the old animation's turns (`out[6..8]`); the right
+hand closes (grip shape), turns at the wrist so the line from the little finger's knuckle to the index's runs along
+the blade, and the sword's offset (`fu[20..22]`) puts the hilt through the fist's centre (`meta.grips`). v1 keeps the
+old palm point.
+
+**Gestures (`game/gestures.js`, `?gest=0` for the old static ones).** Driven by what the power is doing:
+`world.castAbility / castForm / castSent / castLetGo / castLetGoAbility / castLetGoTap / castStrike / castAim /
+castDir` from `Powers` (main.js). The lead arm is the one on the aim's side; targets are authored in an aim frame and
+solved by a two-bone arm IK (`TravellerMotion.solveArm`: elbow toward a pole, the hinge kept, half the hand's roll
+taken by the forearm so the wrist does not wrap) with the hand turned to a finger and palm direction. Every target
+rides a critically damped spring (exact for any dt) and every weight an exponential ease; a cast has anticipation,
+action, follow-through (per power, 0.42-0.6 s) and settle. The torso turns part way to the aim, the head follows,
+crouches come from the landing clip under the arms. Wind stirs then pushes (tornado: hand circling overhead, the
+other pointing), Fire presses palm-down (fireball held up on the palm and thrown with a torso whip; fire out smothers
+with both palms), Water lifts palms-up and sweeps a wave, Gravity claws and draws in (throw heaves; black hole squeezed
+between cupped hands; fields press down or raise), Ice sweeps a blade hand low and chops, Storm raises a finger and
+snaps it down at the bolt (orb cupped then pushed), Mist breathes wide with fluttering fingers, Bloom leans in and
+rises palms-up (overgrowth sweep, revive bowed, giant trees arms high), Time draws a clock hand with two fingers
+(backwards for rewind; a stop palm for the tap), Space hooks and tears the air open and pushes through. The hand light
+sits at the palm centres; the fireball in hand sits on the casting palm (`Powers.castHand`).
+
+Costs: one skinned draw, no new stage; the uniform grows by 20 matrices (1.3 KB). CPU for the traveller's step on
+this container: 3.7-8.4 µs (v1, old) -> 12.6-19.1 µs (v2, new casts) per frame, so about 0.01 ms more here; allow
+a few times that on the phone. Terrain vertex reads unchanged. Rigs: `tools/tests/hands.js`, `tools/tests/gestures.js`.
+Pictures (SwiftShader, place=lab): `notes/hero-powers/hand-shapes.jpg` (eleven shapes, front, palm, side),
+`sword-grip.jpg` (carry and swing), `casts-*.jpg` (22 casts, eight frames through charge, release and settle, and
+the play distance). No GPU errors in any run.
+
+### H2: hands that touch (same branch)
+- **Body volumes** (`TravellerMotion.keepOut`): the IK wrist target is kept 6 cm outside an ellipse round the spine
+  (17-21 cm across, 15 cm deep, flaring 20-22 cm per metre below the hips with the robe) and a 14 cm ball round the
+  head. An elbow that would sink into those volumes swings its pole outward.
+- **Ground contact**: a hard landing (force > 0.45) puts the left hand down, palm flat, fingers spread. To let it reach,
+  a second skeleton pass drops the hips up to 24 cm and bends the back, with two-bone leg IK holding the ankles (and
+  feet) where the first pass had them (`solveLeg`). Only when landing; costs one more skeleton pass for those frames.
+- **Sleeves and hair trail fast moves**: three lightly damped springs (zeta 0.42, substeps of 12 ms or less) driven by
+  the forearms' and the head top's velocity in the body's own axes, so running and turning stay the wind's. The uniform
+  gains three vec4 (palette offset 28 -> 40); the vertex shader moves loose vertices (`n.w`) by their share of the
+  arm or head joints. No new stage or draw.
+- Rig: `tools/tests/gestures.js ... &only=land&yaw=-2.3&dist=2.4&at=.95`.
+
+### H3: footwork and weight (same branch)
+- **Stance per power** (`Cast.pose` sets `hipF` forward/back along the aim, `hipS` toward the lead side, `wide`, and
+  `step` of the off-side foot along the aim): the second skeleton pass from H2 moves the hips (the root's x and z) over
+  feet held by the leg IK, sets the feet apart (hips dropping 0.35 x as much), and slides the stepping foot with a lift
+  while it moves. The knee's pole is the clip's own knee. (The first version clamped every leg to 0.995 of its length, which bent an unmoved straight knee by 23 mm: the review caught it. The clamp now allows the first pass's own reach, and the pass is skipped when nothing moves.)
+  Wind and Space settle back then drive forward; Fire steps into the fireball throw with the other foot and shifts
+  over it; Gravity and Ice set wide, the throw steps; Mist sways side to side with its breath; Bloom sits back to
+  balance its lean; Time sways with the clock hand.
+- **Recoil**: a release kicks an underdamped spring (omega 9.5, zeta 0.47) back by RECOIL[power] x (0.4 + charge) m/s
+  (Wind, Gravity, Storm and Space most; a Storm bolt landing kicks it too); the hips ride it and the back leans with it.
+- **Transitions**: stance weight = cast weight x (1 - flight) x standing (fades out from 0.4 to 1.4 m/s) x on the
+  ground, so take-off, landing and walking off blend the clips' and flight's legs back in; the arms already ride
+  springs (H1). Tests: feet stay down within 2 cm, feet set apart, recoil kicks and settles.
+
+### Lead's fixes after round 1
+- Fingertips folded into spikes in fist, grip and claw: the split between a digit's two joints now blends over 4 cm
+  (from 1.6 cm before the knuckle to 2.4 cm past it) so a curl bends the finger as an arc; the second joint's curl is
+  capped at 1.05 rad (it carries both outer bones) and fist and grip take more at the knuckle. Pack 10,639,769 bytes.
+- The hand light tinted the whole robe during casts (Bloom turned the hero green): its falloff is now
+  `w / (1 + 110 r^2)` cut to nothing between 0.12 and 0.30 m, about the forearm.
+
+### H4: the power leaves the hand
+- The traveller gives the world its palms, palm normals and index fingertips each frame (`world.heroHands`,
+  `heroPalmN`, `heroTips`, and for the casting hand `heroCastHand`, `heroCastPalm`). The powers run before the
+  traveller in a frame, so what they get is the palm a frame on (extrapolated); after the traveller has drawn the hand
+  it hands back the palm as drawn (`world.fromHand` -> `Powers.fromHand`) and whatever left the hand that frame is
+  moved onto it.
+- The held fireball sits on the palm's side, its edge 3 cm off the skin; thrown, it starts 5 cm out from the palm
+  along the throw. Where it goes, how fast and what it hits are as before (the target is reckoned from the old place).
+- The Space bend's lane starts at the hand.
+- A stream (two of the hand light's sixteen spark instances, the same draw) runs from the casting palm along the arm
+  toward the aim for Wind, Water, Gravity (drawn inward), Storm's orb and Space; Storm held calls straight up from the
+  raised hand and snaps to the aim on a strike. Uniform +1 vec4 (palette offset 44).
+- Each cast's follow-through now starts the frame after the release, so on the release frame the hand is where the
+  hold put it.
+- Without the traveller (`?hero=0`) or with `?gest=0` nothing is handed over and the old anchors stay (tested).
+- `tools/tests/hand-launch.test.mjs`: Powers and TravellerMotion run together for all 24 releases (every power and
+  ability but the Sword); what leaves is within 10 cm of the palm as drawn (fireball start 5.0 cm, the rest 0), and
+  the frame-ahead estimate Powers aims from was off by 13.7 cm at most (a double tap's first tap from rest).
+
+### H5: tell them apart
+`tools/tests/silhouettes.test.mjs` poses each power with the real motion, skins the near mesh on the CPU, sees it through the game camera at 4.5 m (behind, pitch 0.22) as a figure-only mask and compares every pair by IoU at the anticipation (held 0.9 s) and the release (0.15 s after). From behind, anything done in front of the chest disappears into the robe, so the releases were given outlines of their own: Wind sweeps both arms out level; Fire thrusts the lead arm up and out with the other pulled back and the body turned; Water pushes both arms off to the lead side with a side bend; Gravity presses down in a deep wide crouch; Ice chops down across with the other arm flung back; Storm thrusts the raised arm higher and drops the other low and out; Mist stays wide and low; Bloom lifts both arms straight up; Time swings the clock hand out level and turns after it; Space tears both hands up and out in a Y. Release IoU, before -> after (worst pair): Fire/Water 0.952 -> Water/Time 0.831; the test fails above 0.85. Sheets: `notes/hero-powers/silhouettes-before-after.png` (masks: before held, before release, after held, after release), `releases-play.jpg` (the game picture at 4.5 m).
+
+Release IoU before:
+```
+Release (0.15 s after letting go), IoU
+            Wind   Fire  Water Gravit    Ice  Storm   Mist  Bloom   Time  Space
+Wind        -      0.94   0.94   0.87   0.76   0.89   0.80   0.92   0.88   0.90
+Fire        0.94   -      0.95   0.87   0.74   0.88   0.81   0.92   0.91   0.90
+Water       0.94   0.95   -      0.88   0.75   0.87   0.80   0.95   0.89   0.90
+Gravity     0.87   0.87   0.88   -      0.80   0.82   0.80   0.90   0.82   0.87
+Ice         0.76   0.74   0.75   0.80   -      0.70   0.72   0.74   0.70   0.72
+Storm       0.89   0.88   0.87   0.82   0.70   -      0.75   0.87   0.90   0.86
+Mist        0.80   0.81   0.80   0.80   0.72   0.75   -      0.79   0.77   0.82
+Bloom       0.92   0.92   0.95   0.90   0.74   0.87   0.79   -      0.87   0.91
+Time        0.88   0.91   0.89   0.82   0.70   0.90   0.77   0.87   -      0.87
+Space       0.90   0.90   0.90   0.87   0.72   0.86   0.82   0.91   0.87   -   
+most alike at the release: Fire/Water 0.952 (limit 0.85)
+```
+Release IoU after:
+```
+Release (0.15 s after letting go), IoU
+            Wind   Fire  Water Gravit    Ice  Storm   Mist  Bloom   Time  Space
+Wind        -      0.82   0.78   0.72   0.71   0.77   0.82   0.76   0.76   0.83
+Fire        0.82   -      0.79   0.69   0.66   0.76   0.81   0.78   0.78   0.78
+Water       0.78   0.79   -      0.72   0.70   0.73   0.81   0.74   0.83   0.71
+Gravity     0.72   0.69   0.72   -      0.82   0.68   0.72   0.68   0.68   0.70
+Ice         0.71   0.66   0.70   0.82   -      0.70   0.69   0.64   0.68   0.68
+Storm       0.77   0.76   0.73   0.68   0.70   -      0.76   0.75   0.80   0.69
+Mist        0.82   0.81   0.81   0.72   0.69   0.76   -      0.73   0.76   0.75
+Bloom       0.76   0.78   0.74   0.68   0.64   0.75   0.73   -      0.75   0.75
+Time        0.76   0.78   0.83   0.68   0.68   0.80   0.76   0.75   -      0.69
+Space       0.83   0.78   0.71   0.70   0.68   0.69   0.75   0.75   0.69   -   
+most alike at the release: Water/Time 0.831 (limit 0.85)
+```
+
+### H6: cuts that land
+- The swing table (gpu/figure.js) was eased with a smoothstep in every segment, so the blade stopped dead on every
+  key, the blow's at phase 0.5 included: at the hit the tip was standing still. The keys are now joined by a cubic
+  (Hermite; the tangent at each inner key the slope between its neighbours, 1.5 x at the blow's key so the speed
+  peaks there and not in the frames either side, still at the first and the last). The same sum runs in the shader
+  (`keyAt`) and on the CPU (`swingKey`, used by `figTip`, so the trail still leaves the tip that is drawn).
+  Overshoot past the keys: 8 degrees at most (the chop's arm), read as follow-through.
+- The thrusts' blow key was the end of the arm's swing with the wrist cancelling it; it is now mid-extension, still
+  driving (realm I a 40 -> 12, w 20 -> 45; realm II a 50 -> 13, w 20 -> 42).
+- The wrist leads in the chops and the sweeps: their wrist keys are read 0.04 of the swing behind the arm's
+  (`WRIST_LAG`); a thrust drives with the wrist locked.
+- The traveller turns into the cut: the swing's trunk turn is spread down the spine and the hips (15/25/30/30 %) with
+  its lean, instead of all of it on the top of the spine (`figTip` out[9..10]; `?gest=0` keeps the old).
+- `tools/tests/sword-cuts.test.mjs`: the tip's speed from `figTip`, played as the Sword plays each cut (realm I blows
+  from the hit on, realm II wound up through an intent; realm II read while the sword is in the hand), peaks on the hit
+  frame for all six: chop 84, side slash 117, thrust 32 m/s (realm I); 82, 132, 31 (realm II). Before: 0 at the hit.
+
+### H3 review fixes (12 items, all from the lead's review of 0ea08b7)
+1. The recoil's lean was fed back into the eased body state (gain 2.2/(1-e^-8dt): 12.6 deg at 30 fps, 25 at 60, 49 at
+   120). It is now a separate output, scaled by the stance weight: 4.85 / 4.96 / 4.97 deg at 30 / 60 / 120 fps.
+2. The Storm's recoil was kicked by every bolt in the world. main.js now reports only bolts of the held storm near its
+   aim, the gesture kicks only on the first of a burst (a gap over 0.3 s) and the recoil is clamped to 5 cm.
+3. The stance is eased in the body's own axes (hips and each foot, rate 8); the step's way and foot are latched when it
+   starts and kept until it is back; an aim right behind keeps the side it came from (no wrap).
+4. The ground and the sword each ease the stance in and out (rate 12) instead of cutting it.
+5. Each foot lifts by its own offset's speed (eased), so set-apart feet and returning steps no longer skate.
+6. On slopes step and width scale by 1 - smooth(tan 8 deg, tan 20 deg, slope) (main.js gives world.groundSlope).
+7. The second pass restores the pose from before the first pass's solves (the arms were blended twice).
+8. The leg clamp allows the first pass's own reach; the NOTES claim above is corrected.
+9. The second pass runs only when something moves (or a brace); costs restated below.
+10. Cast.reset clears the recoil, the stance and the brace. 11. The brace is gated by the sword.
+12. Tests: the fireball step (off-side ankle forward 14 cm, the other within 1.2 cm of the same frames with no cast),
+    the recoil lean at 30/60/120 fps within 10 %, the stance's own per-frame change at the ankles and pelvis under
+    5 cm through take-off, landing, a lead flip and an aim swung round behind, a storm held through chain lightning (one
+    kick, under 5 cm). Also: the clips' own landing snapped the tucked legs down 45 cm in one frame; the jump pose now
+    eases out (rate 10), 29 cm the first frame.
+Also hips drop by what each leg needs to reach its foot from the moved hips, and the fireball keeps no crouch (the
+landing clip's crouch moves the feet). Cost on this container (one machine): v1 3-6 us; v2 idle 14.6 us; casting
+standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
+
+### H4 follow-ups (lead's answers)
+- Streams shaped by their power, in the same two instances and the same draw (vertex work only): Wind a spiral of
+  three turns widening to 0.28 m and fading out; Water an arc sagging 0.3 m in 5 m, thick at the hand, beaded; Gravity
+  dashes running in toward the palm, narrowing there; Storm jagged (kinks drawn again every 70 ms) and flickering, to
+  the aim on a strike; Space straight with a ripple running along. None but a strike passes 60 % of the way to the aim.
+  The uniform now carries the way and the distance (and +2 in w for a strike). `notes/hero-powers/streams-before-after.jpg`.
+- The fireball grows out of the hand: thrown, it starts FIREBALL.small (0.25 m) across, its centre 0.30 m out along
+  the palm's normal, and is drawn growing to its own size over FIREBALL.grow (0.15 s) on its way; what it hits and
+  burns uses its own size from the start. hand-launch.test: its edge leaves 5 cm from the palm; thrown from under a
+  broadleaf's crown or beside a kapok's trunk it does not burst on its own tree nor on the ground, and lands at the aim.
+
+### H5b: the holds too, three camera angles, height
+- Holds given outlines of their own (the player sees the 0.9 s hold more than the 0.15 s release): Wind both arms out
+  level stirring; Fire the lead arm cocked high behind the shoulder, the other sighting forward; Water both hands low
+  off to one side scooping, bent over; Gravity arms wide and low, palms down, sinking; Bloom hands low at the sides
+  rising, up on the toes; Time one arm out level drawing the clock, the body turning; Space hooked hands above the head
+  pulling apart. Plus each power's torso turn and side bend from a small search (`SPREAD_OFF`).
+- Height: `sink` (the hips down over planted feet on the leg IK, knees out; a spring, at most about 1 m/s, and rate
+  limited to 1.2 m/s as applied) and `toe` (heels up, the foot pitched so the toes stay down). Gravity's release takes
+  the head down 30.1 cm, Bloom's up 7.0 cm (both tested).
+- `silhouettes.test.mjs` now looks from behind and 30 degrees either side at both key frames; it fails above 0.85.
+  Worst pair per angle (hold / release): behind Wind/Time 0.801 / Water/Mist 0.782; 30 left Wind/Time 0.800 /
+  Water/Mist 0.794; 30 right Wind/Fire 0.800 / Water/Mist 0.789. `notes/hero-powers/holds-releases-play.jpg` (the GPU
+  picture, behind, 4.5 m).
+- A hand now travels at 6 m/s at most (HAND_MOST), so a power changed mid-hold swings the arm across.
+
+### Round-1 review fixes (16 items)
+- Hands that flipped: every wish whose palm ran along its fingers was re-authored perpendicular (a check over all of
+  them finds none under 60 degrees now); Bloom's palm rolls up through the inner side. Each arm keeps a hand
+  quaternion it turns toward at 8 rad/s at most, and keeps last frame's palm when the asked one runs along the hand.
+- The arm under it: the forearm's roll is read from the palm across the forearm, not unwrapped (unwrapping wound it
+  past a full turn when a palm settled either side of 180 degrees), at most 0.35 rad a frame, the forearm taking half,
+  at most 70 degrees. The elbow's pole takes part of the palm (palm down: elbow out), is normalised, and blends to a
+  second pole (down, or out when the arm is upright) by smoothstep(.9,.99) as it comes along the arm; it turns at
+  most 0.3 rad a frame from last frame's (the arm is solved twice a frame: the limit was being spent twice), and the
+  elbow kept out of the body is decided before that limit, not after (it flipped the pole's side unlimited).
+- Blends that swapped sides: the arm, forearm and hand blends keep going the way round they went last frame, and go
+  back to the shortest way only near no weight or full weight, where the two ways look the same.
+- And a last guard: no joint of a solved arm turns more than 11.5 rad/s in the world from where last frame left it
+  (each after its parent). A hand's shape now runs on a critically damped spring per value, 6 rad/s at most per joint.
+- traveller.test: every power and ability, aimed ahead-left, ahead-right and behind (and Water's Surge), held, sent
+  and let go: the palm solved within 30 degrees of the palm asked on every settled held frame (worst 29.7), and no
+  joint turning more than 25 degrees in a frame at 30 fps (worst 22.0; a digit reckoned from its hand, as a finger
+  closing while the hand turns is not a pop). The GPU rig (tools/tests/gestures.js) does the same check on every frame
+  it steps, with &aims=all (ahead, left, right, behind), the Surge, and &playAt=both (held and let go, from behind at
+  play distance).
+- Held hands: Fireball dir(.3,.1,1) face(0,1,-.1); the Gather claw from this cast alone; Time's off hand at
+  (.08,1.30,.26). Drawing the sword mid-cast eases the cast out (e^-12dt) with the arms still solved, the light too,
+  and takes no new wish until it is out.
+- Weights (traveller-v3.bin.gz; v2 removed, v1 the fallback): past a digit's base the hand's remainder goes to the
+  nearest digit's two joints. Edges folding past 100 degrees that did not at rest, LOD0: fist 68 -> 36, grip 72 -> 42,
+  claw 30 -> 21 (both hands); right hand 8 / 10 / 6, left 28 / 32 / 15: the left hand's webbing is fused in the mesh
+  and folds with the knuckles whatever the weights. Second finger joints capped at 0.88 rad; in GRIP ring and pinky
+  0.15 rad more open, off the hilt.
+- Hand light: a facing term saturate(dot(n, normalize(hand - p)) * .75 + .25), no 0.5 constant (tint x energy x
+  albedo), the off hand at 0.3 unless truly two-handed (Wind's stir, the storm orb, the black hole, Space), the light
+  4 cm out along the palm's normal.
+- castDir used: a send or throw turns to the slide's bearing when it points ahead; the aim's bearing fades out for
+  aims near the feet or straight up/down (ease(.5,3,flat)) and is held to 0.85 rad. castStrike is this cast's own
+  bolt (main.js: castStrikeAt, the held storm's bolt near the aim). The fireball comes onto the palm by
+  sat((w - .05)/.5) as the cast starts, and the hand is published relative to the player (no v*dt trail). A tap's
+  lead comes from the aim; the gravity level only from forms starting "Field:", reset each cast.
+- Bloom's lift takes 0.28 s (was 0.14): the arms go overhead in 8 frames, not 4.
+
+### H6b: tip speed a blade really reaches
+- The cuts were landing at the right frame but far too fast: tip 84 / 117 m/s in realm I's chop and slash, 82 / 131 in
+  realm II's, 31 in the thrusts. Now (sword-cuts.test, read from figTip like the shader): realm I chop 43.9, slash 43.1,
+  thrust 11.8; realm II chop 43.4, sweep 43.5, thrust 14.0 m/s, each fastest on the hit frame (realm II's thrust one
+  frame before, 99 % at the hit), and the top at most 2.86x the mean over the frames played (was 2.9-3.8x).
+- How: BLOW_STEEP 1.5 -> 1.2; the keys either side of the blow nearer it (chop wound to 150 not 170, II to 180 not 210;
+  the sweeps 70-90 degrees through the blow, not 200-300; realm II's thrust drawn back less), and the follow-through
+  carries past the rest pose (chop: the blade on down to -15 at the wrist, then up to rest) so the speed is spread
+  through the cut rather than spent in the frame of the blow. The realm II wind-ups at phase 0.2 are as wide as they
+  were. The test now holds the bands (cuts 30-45 m/s, thrusts 10-15) and the 3x ratio; `--table` prints them.
+- Realm I's anticipation (trunk and shoulder in the two frames before a blow) is left out: a realm I blow starts on
+  the press at phase 0.5, so the two frames before it are not known in time without delaying the hit.
+
+### The skirt drapes (lead: Gravity's sink ballooned the robe into a hoop)
+- Cause: the skirt is skinned to the thighs and shins all the way down, so a squat with the knees far out (the knee
+  pole went out by 2.5 x the sink) carried each half of it out and up with its thigh.
+- The pose: knees forward over the toes more than out (out by at most 12 cm, forward by 2 x the sink), the feet set
+  apart less (wide .05-.06, was .09-.14), and less straight drop (release sink .24-.34, was .30-.48) with a bow from
+  the hips instead (`hinge`, Gravity only: the pelvis pitches forward in the second pass, over the feet the first pass
+  planted, 0.30 rad held and 0.30-0.90 let go). Gravity's release still takes the head down 30.2 cm at 0.15 s.
+- The drape (vertex shader, no new stage): below the hips (fading in from 1.02 m down to 0.80 m in the mesh as made),
+  a thigh's or a shin's share of a vertex moves toward the mean of the two thighs (shins) by u[36], all the way down
+  the middle where the panels on the two legs meet and 0.8 of the way at the sides, so the hem hangs between the
+  knees. u[36] is how far the knees are spread past where they stand (smooth over 1-12 cm, eased at 20/s): walking
+  and running never drape. It takes the hair's vec4, which moved nothing (H2 review item 10: the hair weighted to the
+  head has no loose share); the hair spring is gone.
+- `tools/tests/skirt.test.mjs` does the shader's sum on the real pack: Gravity held / let go 0.15 s / 0.5 s widest
+  1.17 / 1.19 / 1.23 x standing (was 1.46 / 1.51 / 1.57), most stretched skirt edge 1.60 / 1.62 / 1.69 x (was up to
+  4.7 x; measured against the longer of the mesh as made and standing, since the idle stance squeezes the cloth between
+  the legs), none past 2 x; for every other power the drape never stretches more than without it (Fire's, Storm's,
+  Time's and Space's steps, fore and aft, stretch 2.1-2.9 x as they did before), and walking never drapes.
+- Silhouettes: worst 0.831 (Ice/Mist held, 30 degrees left; their robes now drape alike), limit 0.85.
+
+### H2 review (12 items)
+1. Brace stuck with the sword out: already fixed in 70020c2 (gate on !sword, reset clears it). Now the brace is one
+   eased value (below) that goes to nothing with the sword out, so drawing it on landing frame 3 eases the brace out
+   rather than cutting it. traveller.test: the brace is gone with the sword out, and drawing and sheathing it steps the
+   hips no more than the same landing without it.
+2. The elbow's swing out of the body is continuous: smooth(0, .2, depth), eased at 12/s per arm from last frame's.
+3. The brace as the body takes it (`braceE`): critically damped at 14/s toward the landing's, the hips' drop, the bow
+   and the spine bend all driven by it, and 80 % less while the left arm leads a cast. A power held through a hard
+   landing: worst joint turn 27 degrees in a frame (a toe at touchdown; was 46), the wrist at most 0.2 m a frame.
+4. In the air the brace eases out, and so does the landing clip's crouch (its weight eased in and out at 10/s; it was
+   cut when the feet left the ground, lifting the hips 27-46 cm in a frame). Taking off mid-brace: the hips rise at
+   most 9.6 cm a frame (a 5 m/s jump climbs 17). Also the jump clip comes in over 0.22 s and goes at 6/s (stepping
+   off swung the arms 48 degrees a frame; touchdown the legs 40): touchdown's worst is now 28.
+5. The hand reaches the ground: it goes down under the left shoulder as it was last frame (6 cm out, 10 cm ahead, to
+   0.10 m; BRACE_REACH), all the way once the brace is half in (the landing's force only weighs the arm), its goal
+   taken at once when the brace begins; the body bows from the hips (BRACE_BODY: pelvis 1.2 rad, two spine joints
+   0.3 each, hips back 14 cm) and drops 0.38 m at full brace. Lowest left hand 0.139 m (traveller.test; the GPU rig
+   logs `lowestLeftHand`), the shoulder down to 0.60.
+6. The knees in a brace come in under the body and forward (the first pass's knee offset across scaled by 1 - brace),
+   so they stay 0.17-0.20 m apart, not 0.40. The straight drop is more than the review's 0.10-0.12 (the bow alone
+   left the shoulder at 0.76 and the hand at 0.29): with the knees together it does not stretch the robe into a sack.
+7. keepOut has the thighs (hip to knee, 0.14 m + margin) while braced.
+8. The sleeves' springs: their state held to the reach (12 cm), and shown only as far as a cast or the brace works
+   that arm, and not while running.
+9. The sleeve term leaves the hands' skin alone (1 - weight on the hands and digits) and moves no vertex more than 6 cm.
+10. The hair spring is gone (it moved nothing); its vec4 is the skirt's drape (see above).
+11. Already fixed in 70020c2: the pose is snapshotted before the first pass and restored before the second.
+12. The GPU rig shoots the landing from its left side (yaw -90 degrees, at 0.5, 2.6 m) and the front too, and logs the
+    lowest the left hand goes.
+
+### The lead's three after H2
+- (a) The grey blotches on the lower robe are in the albedo texture: drawn with the albedo white they are gone, with
+  the normal map flat they stay (`notes/hero-powers/robe-blotches-diagnosis.jpg`, Gravity held, behind). About a fifth
+  of the lower robe's triangles sample uniformly dark grey from the atlas, in groups (only 14 alone among lighter
+  ones), with ordinary UVs (no triangle across a seam); the atlas' gaps are padded, not black, so it is not mip bleed.
+  No shadow acne either: the figure has no shadow map of its own, only the terrain's.
+- (b) The 2.1-2.9 x stretches in the Fire, Storm, Time and Space holds are not the steps: they are the long sleeves'
+  tips, which in the mesh as made hang beside the hips welded into the robe's side and are weighted ~80 % to the
+  thigh. Giving them to the forearm (nearer-bone, arm-share or outside-the-robe rules) or smoothing the weights across
+  them all made the skirt's worst edge 3-9 x (they tear from the robe they are welded to). Left as it is; the fix is
+  the mesh (the sleeve split from the robe there), not the weights.
+- (c) The left hand's claw at play distance (4.5 m, Gravity held) reads as a claw, fingers apart
+  (`notes/hero-powers/left-claw-play-distance.jpg`); the left fist (Fire's off hand let go) is behind the body from
+  the play camera. No change.
+
+### H7 (part 1): the hands shaped by what they hold
+- Each hold's hands (game/gestures.js), on the hand's springs (critically damped per finger value, 6 rad/s at most,
+  so a change of shape never pops): Wind flat and open; the fireball a cupped claw; Water cupped; Gravity's gather
+  closing from claw to fists pressing down as it charges; Ice stiff and spread; the storm orb on the lead's open
+  palm, turned up under it, the other hand relaxed below; Bloom palms up opening as they rise; Time the index alone
+  tracing the clock; Space hooked fingers spread, pulling. Silhouettes worst 0.832 (limit 0.85).
+- The drawn sizes of what is held (the fireball in the palm, a ball of water between the palms, the orb's light over
+  the palm) wait for the lead's answer to the proposal; then the 2-6 cm check and the 1.6 m contact sheet.
+
+### The landing as a hero's three-point landing (lead, after landing-before-after.jpg)
+- The gaze kept up: the neck and head turn back against the bow (0.85 of half the bow each), so the face looks ahead,
+  a little down, and stays above the shoulders from the front.
+- The reach comes from the legs: the right foot goes back behind the hips (KNEEL.back 0.40 m), up on its toes (heel
+  0.9 rad), its knee pole raised, so the right knee comes down to 0.09-0.17 m off the ground; the left foot stays
+  planted. The bow is smaller (BRACE_BODY: pelvis 0.9 rad, two spine joints 0.25, gaze 0.85) and the hips drop
+  0.55 m at full brace (0.43 at the brace's peak), down to 0.40 m. Lowest left hand 0.128 m (node), 0.129 (GPU).
+- The free right hand goes out to the side and back for balance (BALANCE from the right shoulder: 0.34 out, 0.22
+  down, 0.18 back), as far as no cast holds it.
+- `notes/hero-powers/landing-three-point.jpg`: 9a390dd and now, left side and front, +0.12 and +0.30 s.
+
+### The robe's blotches lifted: traveller-v4.bin.gz
+- `tools/inpaint-robe.py` (v3 -> v4, the albedo only; the mips rebuilt as made, 2x2 box filter; every other byte as
+  v3's). A robe triangle (grey, on the body, legs or arms, lighter than 0.16, even across itself) on the lower robe
+  below 1.0 m or a sleeve below the elbow, and not the front panel down the middle (|x| < 0.08 m, in front), darker
+  than 0.75 x the white robe within 6 cm of it on the model, has its texels scaled to that local colour, feathered
+  2.5 texels. 2143 of 20824 robe triangles (10.3 %); 277547 texels changed, 11.76 % of the atlas
+  (`notes/hero-powers/robe-inpaint-v4-mask-on-model.jpg`, `...-mask-atlas.jpg`; before and after with the wider first
+  mask: `...-before-after.jpg`). The chest and shoulders' fold shading and the front panel stay; some darker hem spots
+  stay (below the floor kept for the sash). v3 removed, v1 the fallback.
+
+### H7 (part 2): what the hands hold, drawn in the hands (the lead's sizes, game/held.js)
+- The fireball held is drawn r 0.11 m in the cupped claw, its centre 0.14 m out along the lead palm's normal (its
+  surface 3 cm off the skin), and once let go grows to its own size over 0.25 s (FIREBALL.small / grow now read from
+  HELD). After the traveller draws the frame, Powers.holdOnHand puts it on this frame's palm as drawn (from the palm
+  a frame on alone, a hand turning fast left it 0.3-5.7 cm off). Its size in the game (what it hits, burns, bursts)
+  is bl.r as ever.
+- The ball of water the Gather holds: the hands cup about it in front of the chest, palms facing (BALL_HANDS), and a
+  sphere r 0.13 m is drawn half way between the palms (main.js world.handBall, a third instance of the water balls'
+  own draw, WB_MAX 3), shrinking away over 0.15 s once sent. The ball itself still hangs at the aim.
+- Ball lightning held: the lead hand's light is the orb, 0.12 m out over the open palm (its surface 4 cm off), its
+  core drawn r 0.08 and a little brighter (u[37] says which hand); the cloth is lit from there.
+- Gravity's fists press 4 cm over the hand light's ring (the light 4 cm out from the palm, palm down).
+- `tools/tests/held.test.mjs`: every frame of each hold once the arm is up, aimed ahead, left, right and behind:
+  water 4.0-4.1 cm, orb 4.0, gravity 4.0, fireball (the real Powers and traveller together) 3.0 cm, all within 2-6.
+- The GPU rig draws them as the game does (the fireball through the real Powers; `gravity.ball` holds a ball).
+
+### H8: the power leaves from the hand
+- From the sheets: Water holds no ball (its glow is the hand light); the Gather's ball drawn between the palms grows in
+  as the weaker arm comes up (it showed at one hand first) and stays the colour of the game's own ball of water (the
+  same renderer: it is water); Ice holds a small crystal of frost, r 0.06 m, 3 cm off the lead palm (HELD.frost, the
+  hand light drawn so, as the orb). `tools/sheets.sh` shoots each power on a fresh page (no fire or scorch left over).
+- What leaves the hand leaves HELD.launch.lag (0.133 s, 4 frames) after the release, or after the slide for a send
+  (Powers._launchIn; a thrown fireball stays in the claw until then), when the release's throw has the hand at its
+  fastest: the release ramps run in 0.3 of their old time, the hand may move 9 m/s and turn 14 rad/s into a release
+  (HAND_FLICK_MOST, HAND_FLICK), and the bearing eases at 6/s (the slide that starts a send turned the arm in a frame).
+  Without the traveller, as before (at once). A thrown fireball leaves 0.133 s later than it did.
+- Releases aimed: pushOut (palm at the aim, fingers up) and pointOut (fingers and forearm along the line from the
+  shoulder to the aim) for the pushes and throws; presses square down, growth thrusts up, the black hole snaps the
+  hands together, Space pulls the palms apart, Revive presses into the ground.
+- held.test measures each of the 20 powers and abilities at its launch: (1) start 0.0 cm from the palm as drawn for
+  all; (3) the hand fastest within a frame for 18 (Fire +3, Bloom +6); (2) within 10 degrees of the forearm, fingers
+  or palm for 8 (Wind 0, Fire out 1, Gather 0, Black hole 5, Ice 7, Storm 0, Giant trees 1, Time 8); the others 14-47
+  (Tornado 15, Fire 42, Fireball 22, Water 15, Throw 27, Gravity field 17, Ball lightning 18, Mist 35, Bloom 47,
+  Overgrowth 30, Revive 22, Space 14), held in SLACK at what they reach now so they can only come down.
+- The recoil by momentum (held.js RECOIL): a thrown fireball, 60 kg/m^3 x its volume at its own size x its launch
+  speed; a thrown ball of water, 1000 kg/m^3 x its volume x its speed; the hips kicked back along the throw on a
+  critically damped spring (8/s), at most 0.15 m; GAME FACTOR p0 2500 kg m/s (the momentum giving 63 % of the most).
+  The other powers keep their kicks (game factors), and the pulls (the Gather and the black hole, Space) lean toward
+  what they pull. A 0.8 m fireball at 30 m/s: 11.8 cm; a 3.2 m one: 15.0 cm (traveller.test).
+- Silhouettes worst 0.846 (limit 0.85).

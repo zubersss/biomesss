@@ -7,9 +7,14 @@ ${FRAME}
 struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
-  bone : array<mat4x4f,24>
+  sleeveL : vec4f, sleeveR : vec4f, skirt : vec4f, stream : vec4f,
+  bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
+// How much of a vertex follows joints a and b.
+fn share(j: vec4u, w: vec4f, a: u32, b: u32) -> f32 {
+  return dot(select(vec4f(0.0), vec4f(1.0), (j == vec4u(a)) | (j == vec4u(b))), w);
+}
 fn turn(p: vec3f) -> vec3f {
   let c=cos(B.origin.w); let s=sin(B.origin.w);
   return vec3f(c*p.x-s*p.z, p.y, s*p.x+c*p.z);
@@ -30,7 +35,20 @@ struct Out {
 @vertex fn vs(@location(0) rest: vec3f, @location(1) n: vec4f, @location(2) t: vec4f,
               @location(3) uv: vec2f, @location(4) j: vec4u, @location(5) wt: vec4f) -> Out {
   let w=wt / max(dot(wt,vec4f(1.0)),0.001);
-  let skin=B.bone[j.x]*w.x+B.bone[j.y]*w.y+B.bone[j.z]*w.z+B.bone[j.w]*w.w;
+  // (the skirt below the hips drapes: a thigh's or a shin's share moves toward the two legs' mean as the knees spread,
+  // so the hem hangs between the knees and does not follow each thigh out into a hoop; all the way down the middle,
+  // where the panels on the two legs meet, 0.8 of the way at the sides. tools/tests/skirt.test.mjs does the same sum.)
+  let drape=B.skirt.x*(1.0-smoothstep(0.80,1.02,rest.y))*max(0.8,1.0-smoothstep(0.02,0.35,abs(rest.x+0.012)));
+  var bones=array<mat4x4f,4>(B.bone[j.x],B.bone[j.y],B.bone[j.z],B.bone[j.w]);
+  if (drape>0.001) {
+    let thighs=(B.bone[1]+B.bone[5])*0.5; let shins=(B.bone[2]+B.bone[6])*0.5;
+    for (var k=0u; k<4u; k++) {
+      let jk=j[k];
+      if (jk==1u || jk==5u) { bones[k]=bones[k]+(thighs-bones[k])*drape; }
+      else if (jk==2u || jk==6u) { bones[k]=bones[k]+(shins-bones[k])*drape; }
+    }
+  }
+  let skin=bones[0]*w.x+bones[1]*w.y+bones[2]*w.z+bones[3]*w.w;
   var p=(skin*vec4f(rest,1.0)).xyz;
   var normal=(skin*vec4f(n.xyz,0.0)).xyz;
   let tangent=(skin*vec4f(t.xyz,0.0)).xyz;
@@ -48,6 +66,11 @@ struct Out {
     // A wave runs down the loose panels as the hands release their charge.
     let pulse=B.effect.y*4.0*(1.0-B.effect.y);
     p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
+    // Sleeves trail the arms through fast moves (springs on the CPU: traveller.js); not the hands' skin (a vertex on
+    // the hand or a digit keeps none of it: the cuff's edge stretched over the hand) and at most 6 cm.
+    let onHand=dot(select(vec4f(0.0),vec4f(1.0),(j==vec4u(15u))|(j==vec4u(23u))|(j>=vec4u(24u))),w);
+    let sleeve=n.w*(1.0-onHand)*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u));
+    p+=sleeve*min(1.0,.06/max(length(sleeve),1e-4));
     p.x+=loose*(trail.x+ripple);
     p.z+=loose*(trail.y+ripple*0.56);
     p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);
@@ -60,9 +83,12 @@ struct Out {
   return o;
 }
 
-fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
-  let d=p-hand.xyz;
-  return hand.w/(1.0+dot(d,d)*29.0);
+// The hand's light on the cloth: about as far as the forearm and no further, so a cast does not tint the whole robe.
+fn falloffHand(p: vec3f, hand: vec4f, n: vec3f) -> f32 {
+  let d=p-hand.xyz; let r=length(d);
+  // (cloth facing the hand takes its light; cloth turned away from it little)
+  let facing=saturate(dot(n,-d/max(r,.001))*.75+.25);
+  return hand.w*facing/(1.0+r*r*110.0)*(1.0-smoothstep(.12,.30,r));
 }
 @fragment fn fs(v:Out) -> @location(0) vec4f {
   var albedo=v.tangent.rgb*v.tangent.rgb;
@@ -101,8 +127,10 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
   // Hands illuminate nearby folds. The glow follows the bones through turns and release.
   if(B.glow.w>.001) {
-    let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
-    col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));
+    let c0=cos(B.origin.w); let s0=sin(B.origin.w);
+    let nl=vec3f(c0*n.x+s0*n.z, n.y, -s0*n.x+c0*n.z);
+    let energy=falloffHand(v.local,B.left,nl)+falloffHand(v.local,B.right,nl);
+    col+=B.glow.rgb*energy*(albedo*1.3+vec3f(.08*sin(B.motion.x*14.0)));
   }
   return vec4f(airBetween(col,v.world,view,dist),1.0);
 }
@@ -144,8 +172,11 @@ struct Thread {
     p+=turn(trail)+up*v*(.016+.009*f)*(1.-.7*u);
     o.glow=vec3f(.39,.70,1.)*speed*(.41-.16*f)*sin(u*3.14159);
   } else {
-    let intensity=hand.w*hand.w;
-    let radius=.102+.07*B.effect.x+.235*release;
+    // (ball lightning or frost held, HELD.orb / HELD.frost: on that hand the light is the thing held, drawn its own
+    // size (B.skirt.z), a little brighter)
+    let orb=B.skirt.y>.5 && ((B.skirt.y<1.5)==left);
+    let intensity=hand.w*hand.w*select(1.,1.35,orb);
+    let radius=select(.102+.07*B.effect.x+.235*release,B.skirt.z,orb);
     let t=time*select(4.,-2.,kind==8.)*side;
     let tint=B.glow.rgb;
     if(k==0u) {
@@ -158,6 +189,51 @@ struct Thread {
       let jitter=select(0.,.019*sin(89.*u+floor(time*15.)),kind==5.);
       p+=turn(arc*(radius*(.72+.14*f)+jitter+v*(.006+.004*B.effect.x)));
       o.glow=(tint+vec3f(.22))*intensity*2.1*sin(u*3.14159);
+    } else if(k>=6u && B.stream.w>.5 && ((u32(B.stream.w+.5)-1u)%2u==1u)!=left && kind!=1. && kind!=4. && kind!=7. && kind!=8.) {
+      // the power leaving the casting palm, two threads shaped by what it is (vertex work only): Wind a widening
+      // spiral, Water a sagging beaded arc thick at the hand, Gravity dashes running in to a narrowing tip at the palm,
+      // Storm jagged and flickering (to the aim on a strike), Mist a faint wide haze fanning +-0.3 m (1.5 m at most), Space straight with a ripple running along it. None but a
+      // strike goes past 60 % of the way.
+      let full=length(B.stream.xyz);
+      let dir=turn(B.stream.xyz/max(full,.0001));
+      let side2=normalize(cross(dir,eye)+vec3f(.0001));
+      let up2=normalize(cross(side2,dir));
+      let g=f-6.;
+      var reach=select(min(.6*full,.7+1.4*B.effect.x+2.2*release),full,B.stream.w>2.5);
+      if(kind==6.) { reach=min(reach,1.5); }
+      let s=u*reach;
+      var off=vec3f(0.);
+      var width=.010;
+      var shine=1.;
+      if(kind==0.) {
+        let ang=18.85*u-time*6.+g*3.14159;
+        off=(side2*cos(ang)+up2*sin(ang))*(.03+.25*u);
+        shine=1.-smoothstep(.45,1.,u);
+      } else if(kind==2.) {
+        off=-vec3f(0.,1.,0.)*.3*(s/5.)*(s/5.)+side2*(g-.5)*.03;
+        width=.035*(1.-u)+.008;
+        let bead=sin(u*60.-time*10.);
+        shine=.55+.45*bead*bead;
+      } else if(kind==3.) {
+        width=.004+.02*u;
+        shine=step(.45,fract(u*7.+time*2.2+g*.5));
+      } else if(kind==5.) {
+        let tick=floor(time/.07);
+        let n=f32(vi/2u)+17.*g;
+        let h1=fract(sin((n+tick*31.)*12.9898)*43758.5453)*2.-1.;
+        let h2=fract(sin((n+tick*57.)*78.233)*43758.5453)*2.-1.;
+        off=(side2*h1+up2*h2)*.06*sin(3.14159*u);
+        shine=.5+.5*fract(sin((tick+g*7.)*91.7)*43758.5453);
+      } else if(kind==6.) {
+        // Mist: no thread, a soft haze fanning out from the palm, the two strips spread to +-0.3 m, wide and faint
+        off=side2*(g*2.-1.)*.3*u+up2*.04*sin(u*5.-time*2.+g*2.);
+        width=.03+.13*u;
+        shine=.14*(1.-.6*u);
+      } else {
+        off=side2*sin(u*28.-time*14.)*.022*(1.-.3*u);
+      }
+      p+=dir*s+off+side2*v*width;
+      o.glow=(tint+vec3f(.2))*intensity*2.4*sin(u*3.14159)*shine;
     } else {
       o.core=1.;
       let age=fract(time*(.58+f*.064)+f*.618);

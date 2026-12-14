@@ -143,14 +143,24 @@ export function buildFigure() {
 // rest, row 8: realm II's float); rows 11..14 are realm II's super chop, sweep, thrust and guide (1.5 x the arc and
 // the twist of rows 1, 2, 3, 7). The strike lands at phase 0.5.
 export const KEY_PH = [0, 0.2, 0.4, 0.5, 0.6, 1];
+// How far behind the arm the wrist's keys are read (phase): the hand leads and the blade follows it through.
+export const WRIST_LAG = 0.04;
+// The blow's key (phase 0.5) is passed this much faster than the slope between its neighbours: the cut is at its
+// fastest where it lands, not in the middle of the frames either side. (H6b: the keys either side of the blow sit
+// nearer it than they did, and the follow-through carries on past the rest pose before coming back to it, so the tip
+// tops out at the speed a real blade reaches, 30-45 m/s in a cut and 10-15 in a thrust, spread over the cut;
+// tools/tests/sword-cuts.test.mjs.)
+export const BLOW_STEEP = 1.2;
 const PARAMS = ['a', 'b', 'c', 'w', 'r', 'tw', 'la', 'lb', 'lc', 'ln'], NP = PARAMS.length, NK = KEY_PH.length;
 const REST = { a: 14, w: 70 };
 const G = (o) => ({ ...o });
 const ROWS = [
   /* 0 held */      [REST, REST, REST, REST, REST, REST],
-  /* 1 chop */      [REST, { a: 110, w: 40 }, { a: 170, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 10, w: 10, ln: 0.18 }, REST],
-  /* 2 sweep */     [REST, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -100, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 100, r: 90, tw: 20 }, REST],
-  /* 3 thrust */    [REST, { a: -20, w: 60 }, { a: -35, w: 80, ln: -0.05 }, { a: 40, w: 20, ln: 0.15 }, { a: 60, w: 10, ln: 0.25 }, REST],
+  /* 1 chop */      [REST, { a: 110, w: 40 }, { a: 150, w: 20, tw: -8, ln: -0.05 }, { a: 90, w: 10, ln: 0.12 }, { a: 45, w: -15, ln: 0.17 }, REST],
+  /* 2 sweep */     [REST, { a: 80, c: -70, r: 90, tw: -14 }, { a: 88, c: -40, r: 90, tw: -20 }, { a: 90, c: 0, r: 90, ln: 0.05 }, { a: 88, c: 30, r: 90, tw: 20 }, REST],
+  // (review 7: a thrust drives along the blade's own line, the blade level from the chamber at the hip to full
+  // extension, the body lunging in (ln < 0 leans forward), the tip 0.8 m past its reach at rest)
+  /* 3 thrust */    [REST, { a: -25, w: 112, ln: 0.05 }, { a: 14, w: 74, ln: -0.06 }, { a: 52, w: 38, ln: -0.2 }, { a: 88, w: 2, ln: -0.34 }, REST],   // (mid-extension at the blow: still driving)
   /* 4 dash */      [REST, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -40, w: 30, tw: -15, ln: 0.35 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -42, w: 30, tw: -15, ln: 0.36 }, { a: -40, w: 30, tw: -15, ln: 0.3 }],
   /* 5 sheathe */   [{ a: 40, w: 60 }, { a: 40, c: 40, w: 70, tw: 5 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }, { a: 25, c: 75, w: 100, tw: 10 }],
   /* 6 guard */     Array(6).fill({ b: 80, w: 90, la: 10, lb: -40 }),
@@ -160,9 +170,9 @@ const ROWS = [
                      { a: 90, b: 35, c: -70, la: 90, lb: -35, lc: 70, ln: -0.1 }, { a: 80, b: 30, c: -80, la: 80, lb: -30, lc: 80, ln: -0.05 }],
   /* 10 still */    [{}, { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 110, c: 25, w: 70, la: 95, lc: -30 },
                      { a: 110, c: 25, w: 70, la: 95, lc: -30 }, { a: 90, c: -80, w: 0, r: 90, tw: -15, la: 10 }],
-  /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 210, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: -30, w: 10, ln: 0.27 }, REST],
-  /* 12 sweep II */ [REST, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -150, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 150, r: 90, tw: 30 }, REST],
-  /* 13 thrust II */[REST, { a: -30, w: 60 }, { a: -52, w: 80, ln: -0.08 }, { a: 50, w: 20, ln: 0.22 }, { a: 78, w: 5, ln: 0.38 }, REST],
+  /* 11 chop II */  [REST, { a: 120, w: 40, ln: -0.08 }, { a: 180, w: 20, tw: -12, ln: -0.1 }, { a: 90, w: 10, ln: 0.15 }, { a: 20, w: 0, ln: 0.25 }, REST],
+  /* 12 sweep II */ [REST, { a: 80, c: -110, r: 90, tw: -21 }, { a: 88, c: -48, r: 90, tw: -30 }, { a: 90, c: 0, r: 90, ln: 0.08 }, { a: 88, c: 40, r: 90, tw: 30 }, REST],
+  /* 13 thrust II */[REST, { a: -30, w: 118, ln: 0.06 }, { a: 2, w: 86, ln: -0.04 }, { a: 50, w: 40, ln: -0.22 }, { a: 92, w: -2, ln: -0.42 }, REST],
   /* 14 guide II */ Array(6).fill({ a: 128, tw: -15, la: 40 }),
 ].map(r => r.map(G));
 export const SWING_KEYS = new Float32Array(ROWS.length * NP * NK);
@@ -224,10 +234,22 @@ fn rotX(p : vec3f, pivotY : f32, a : f32) -> vec3f {
 fn mx(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(1.0, 0.0, 0.0, 0.0, c, s, 0.0, -s, c); }
 fn my(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c); }
 fn mz(a : f32) -> mat3x3f { let c = cos(a); let s = sin(a); return mat3x3f(c, s, 0.0, -s, c, 0.0, 0.0, 0.0, 1.0); }
-fn keyAt(row : u32, prm : u32, i : u32, t : f32) -> f32 {
+fn keyN(k : u32) -> f32 { return KEYS[k / 4u][k % 4u]; }
+// A swing's key at phase q: a cubic through the keys (the tangent at each inner key the slope between its
+// neighbours, steeper at the blow's own key, still at the first and the last), so the blade goes through the blow's
+// key at its fastest instead of stopping on it. The same sum as swingKey on the CPU.
+fn keyAt(row : u32, prm : u32, q : f32) -> f32 {
+  let i = u32(step(0.2, q) + step(0.4, q) + step(0.5, q) + step(0.6, q));
+  let t0 = select(select(select(select(0.6, 0.5, i == 3u), 0.4, i == 2u), 0.2, i == 1u), 0.0, i == 0u);
+  let t1 = select(select(select(select(1.0, 0.6, i == 3u), 0.5, i == 2u), 0.4, i == 1u), 0.2, i == 0u);
+  let tm = select(select(select(select(0.5, 0.4, i == 3u), 0.2, i == 2u), 0.0, i == 1u), 0.0, i == 0u);
+  let tp = select(select(select(select(1.0, 1.0, i == 3u), 0.6, i == 2u), 0.5, i == 1u), 0.4, i == 0u);
   let k = (row * ${NP}u + prm) * ${NK}u + i;
-  let k1 = k + 1u;
-  return mix(KEYS[k / 4u][k % 4u], KEYS[k1 / 4u][k1 % 4u], t);
+  let p0 = keyN(k); let p1 = keyN(k + 1u);
+  let m0 = select((p1 - keyN(max(k, 1u) - 1u)) / (t1 - tm), 0.0, i == 0u) * select(1.0, ${BLOW_STEEP}, i == 3u);
+  let m1 = select((keyN(min(k + 2u, k - i + ${NK - 1}u)) - p0) / (tp - t0), 0.0, i == ${NK - 2}u) * select(1.0, ${BLOW_STEEP}, i == 2u);
+  let h = t1 - t0; let s = clamp((q - t0) / h, 0.0, 1.0); let s2 = s * s; let s3 = s2 * s;
+  return (2.0 * s3 - 3.0 * s2 + 1.0) * p0 + (s3 - 2.0 * s2 + s) * h * m0 + (3.0 * s2 - 2.0 * s3) * p1 + (s3 - s2) * h * m1;
 }
 fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f32, go : f32, ph : f32) -> VOut {
   let sw = O.sword;
@@ -237,16 +259,15 @@ fn swordVs(p : vec3f, nrm : vec3f, part : f32, armA : f32, rArm : f32, lean0 : f
   if (two && (kind == 1u || kind == 2u || kind == 3u)) { row = 10u + kind; }
   if (two && kind == 7u) { row = 14u; }
   let q = clamp(sw.y, 0.0, 1.0);
-  let i = u32(step(0.2, q) + step(0.4, q) + step(0.5, q) + step(0.6, q));
-  let lo = select(select(select(select(0.6, 0.5, i == 3u), 0.4, i == 2u), 0.2, i == 1u), 0.0, i == 0u);
-  let hi = select(select(select(select(1.0, 0.6, i == 3u), 0.5, i == 2u), 0.4, i == 1u), 0.2, i == 0u);
-  let t = smoothstep(0.0, 1.0, (q - lo) / (hi - lo));
   let walkR = select(select(0.0, 1.0, row == 8u), 0.5, row == 0u);
   let ownL = row == 9u || row == 10u || row == 6u || row == 14u;
-  let aR = keyAt(row, 0u, i, t) + rArm * walkR; let bR = keyAt(row, 1u, i, t); let cR = keyAt(row, 2u, i, t);
-  let wr = keyAt(row, 3u, i, t); let rl = keyAt(row, 4u, i, t); let tw = keyAt(row, 5u, i, t);
-  let aL = select(armA, keyAt(row, 6u, i, t), ownL); let bL = keyAt(row, 7u, i, t); let cL = keyAt(row, 8u, i, t);
-  let lean = lean0 + keyAt(row, 9u, i, t);
+  // (the wrist a little behind the arm in the chops and the sweeps: the hand leads and the blade follows it through;
+  // a thrust drives with the wrist locked)
+  let qw = max(0.0, q - select(0.0, ${WRIST_LAG}, row == 1u || row == 2u || row == 11u || row == 12u));
+  let aR = keyAt(row, 0u, q) + rArm * walkR; let bR = keyAt(row, 1u, q); let cR = keyAt(row, 2u, q);
+  let wr = keyAt(row, 3u, qw); let rl = keyAt(row, 4u, qw); let tw = keyAt(row, 5u, q);
+  let aL = select(armA, keyAt(row, 6u, q), ownL); let bL = keyAt(row, 7u, q); let cL = keyAt(row, 8u, q);
+  let lean = lean0 + keyAt(row, 9u, q);
   let spin = select(0.0, q * 6.2831853, kind == 6u);
   let S = vec3f(0.31, 1.40, 0.0); let H = vec3f(0.31, 0.80, 0.0);
   var w = p; var n = nrm;
@@ -450,9 +471,21 @@ function rot(axis, out) {           // the turn by _ang[0] about x (0), y (1) or
   return out;
 }
 function apply(M, v) { const x = v[0], y = v[1], z = v[2]; v[0] = M[0] * x + M[3] * y + M[6] * z; v[1] = M[1] * x + M[4] * y + M[7] * z; v[2] = M[2] * x + M[5] * y + M[8] * z; }
-function keys(row, i) {            // the row's ten keys at segment i, eased by _ang[0], into _p
-  const t = _ang[0];
-  for (let prm = 0; prm < NP; prm++) { const k = (row * NP + prm) * NK + i; _p[prm] = SWING_KEYS[k] + (SWING_KEYS[k + 1] - SWING_KEYS[k]) * t; }
+// A swing's key at phase q (the shader's keyAt): a cubic through the keys, the tangent at each inner key the slope
+// between its neighbours (still at the first and the last), so the blow's key is passed at speed.
+export function swingKey(row, prm, q) {
+  q = Math.min(1, Math.max(0, q));
+  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), base = (row * NP + prm) * NK, K = j => SWING_KEYS[base + j];
+  const t0 = KEY_PH[i], t1 = KEY_PH[i + 1], p0 = K(i), p1 = K(i + 1);
+  const m0 = (i === 0 ? 0 : (p1 - K(i - 1)) / (t1 - KEY_PH[i - 1])) * (i === 3 ? BLOW_STEEP : 1);
+  const m1 = (i === NK - 2 ? 0 : (K(i + 2) - p0) / (KEY_PH[i + 2] - t0)) * (i === 2 ? BLOW_STEEP : 1);
+  const h = t1 - t0, x = Math.min(1, Math.max(0, (q - t0) / h)), x2 = x * x, x3 = x2 * x;
+  return (2 * x3 - 3 * x2 + 1) * p0 + (x3 - 2 * x2 + x) * h * m0 + (3 * x2 - 2 * x3) * p1 + (x3 - x2) * h * m1;
+}
+const LEADS = row => row === 1 || row === 2 || row === 11 || row === 12;     // (the cuts whose wrist trails the arm)
+function keys(row, q) {            // the row's ten keys at phase q into _p (the wrist's a little behind in the cuts)
+  const lag = LEADS(row) ? WRIST_LAG : 0;
+  for (let prm = 0; prm < NP; prm++) _p[prm] = swingKey(row, prm, prm === 3 || prm === 4 ? q - lag : q);
 }
 // The robe's hang and the figure's landings and banks, for the shader's Fig.cloth and Fig.more (fu[12..19]): the hem
 // swings like a pendulum (about 3 rad/s, lightly damped) toward where the air carries it, back from the way the
@@ -512,9 +545,7 @@ export function figTip(fu, clock, out, frac = 1) {
   if (two && (kind === 1 || kind === 2 || kind === 3)) row = 10 + kind;
   if (two && kind === 7) row = 14;
   const q = Math.min(1, Math.max(0, fu[9]));
-  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), lo = KEY_PH[i], hi = KEY_PH[i + 1];
-  let t = Math.min(1, Math.max(0, (q - lo) / (hi - lo))); t = t * t * (3 - 2 * t);
-  _ang[0] = t; keys(row, i);
+  keys(row, q);
   const walkR = row === 0 ? 0.5 : row === 8 ? 1 : 0;
   const aR = _p[0] + rArm * walkR, bR = _p[1], cR = _p[2], wr = _p[3], rl = _p[4], tw = _p[5], lean = lean0 + _p[9];
   const spin = kind === 6 ? q * 6.2831853 : 0;
@@ -543,9 +574,21 @@ export function figTip(fu, clock, out, frac = 1) {
   w[1] += Math.abs(Math.sin(ph)) * 0.05 * go;
   w[1] += Math.sin(time * 2.2) * 0.035 * fly * (1 - spd);
   { const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = w[0], y = w[1] - 0.95; w[0] = x * cr + y * sr; w[1] = 0.95 - x * sr + y * cr; }
-  // The rig can ask for the old animation's local palm position, including the turn.
+  // The rig can ask for the old animation's local palm position, including the turn, and (out[6..8]) the way the
+  // blade points from it, through the same turns: the traveller closes its hand round the hilt that way.
   if (frac === null) {
     out[0]=w[0]; out[1]=w[1]; out[2]=w[2]; out[3]=hand; out[4]=tw; out[5]=spin;
+    if (out.length >= 11) { out[9] = tw * hand; out[10] = _p[9] * hand; }     // (the trunk's turn and lean into the cut)
+    if (out.length >= 9) {
+      const d = _g; d[0] = 0; d[1] = -1; d[2] = 0; apply(_n, d); apply(_m, d);
+      _ang[0] = -0.15; rot(2, _a); _ang[0] = 3.14159265; rot(0, _b); mul(_a, _b, _c);
+      const f = _v; f[0] = 0; f[1] = -1; f[2] = 0; apply(_c, f);
+      for (let k = 0; k < 3; k++) d[k] = f[k] + (d[k] - f[k]) * hand;
+      _ang[0] = tw + spin; rot(1, _a); apply(_a, d);
+      const ln = lean - 0.30 * (fu[16] || 0), c = Math.cos(ln), s = Math.sin(ln), y = d[1], z = d[2]; d[1] = y * c - z * s; d[2] = y * s + z * c;
+      const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = d[0], y2 = d[1]; d[0] = x * cr + y2 * sr; d[1] = -x * sr + y2 * cr;
+      const l = Math.hypot(d[0], d[1], d[2]) || 1; out[6] = d[0] / l; out[7] = d[1] / l; out[8] = d[2] / l;
+    }
     return hand > 0;
   }
   if (fu.length >= 24) { w[0]+=fu[20]; w[1]+=fu[21]; w[2]+=fu[22]; }

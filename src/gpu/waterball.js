@@ -8,7 +8,7 @@
 import { layout, bindGroup, renderPipeline, uniformBuffer, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
 
-export const WB_MAX = 2;          // balls drawn at once (one in the hand and one flying)
+export const WB_MAX = 3;          // balls drawn at once (one held at the aim, one flying, and the small one in the traveller's hands)
 const LAT = 20, LON = 36;         // the sphere's rings and segments
 
 const WATERBALL = /* wgsl */`
@@ -103,12 +103,13 @@ export class WaterBallView {
       depth: { format: depthState.format, depthWriteEnabled: true, depthCompare: 'greater' } });
   }
   // balls: the game's list (game/waterball.js WaterBalls.list: { x, y, z, r, wob, form, vx, vz, ice }), in the window's metres
-  prepare(balls) {
+  // hand: the small one drawn between the traveller's palms while the Gather holds a ball (game/held.js, main.js)
+  prepare(balls, hand = null) {
     this.count = 0;
-    if (!this.pipe || !balls || !balls.length) return;
+    if (!this.pipe || ((!balls || !balls.length) && !hand)) return;
     const d = this.ubo.data; d.fill(0);
     let n = 0;
-    for (const b of balls) {
+    for (const b of hand ? [...(balls || []), hand] : balls) {
       if (n >= WB_MAX || !(b.r > 0)) continue;
       const o = n * 12, ice = b.ice || 0; d[o] = b.x; d[o + 1] = b.y; d[o + 2] = b.z; d[o + 3] = b.r;
       d[o + 4] = b.wob * (1 - ice); d[o + 5] = b.form; d[o + 6] = b.vx; d[o + 7] = b.vz; d[o + 8] = ice; n++;

@@ -4,29 +4,39 @@ import { figTip } from './figure.js';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../game/traveller.js';
 import { TRAVELLER, HAND_LIGHT } from './wgsl/traveller.js';
 
-const ASSET = './assets/hero/traveller-v1.bin.gz';
-const active = typeof location === 'undefined' || new URLSearchParams(location.search).get('hero') !== '0';
+// The hands pack (format 2: v1 with two joints on every digit, tools/pack-hands.mjs; each bake a new name), or v1
+// when it is not there or cannot be read. ?hands=0 asks for v1 straight away (the hands as they were), ?hero=0 for neither.
+const PACKS = ['./assets/hero/traveller-v4.bin.gz', './assets/hero/traveller-v1.bin.gz'];
+const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+const active = !query || query.get('hero') !== '0';
+const oldHands = !!query && query.get('hands') === '0';
+
+async function readPack(url) {
+  // The versioned URL can use the browser cache on biome changes. Do not pin an
+  // extra decompressed copy of every mip level in the JS heap between loads.
+  const response = await fetch(url,{cache:'force-cache'});
+  if (!response.ok) throw Error('model request ' + response.status);
+  let bytes = await response.arrayBuffer();
+  if (new DataView(bytes).getUint16(0) === 0x1f8b) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    bytes = await new Response(stream).arrayBuffer();
+  }
+  const n = new DataView(bytes).getUint32(0,true);
+  const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,n)));
+  const joints = meta.version === 2 ? 44 : 24;
+  if ((meta.version !== 1 && meta.version !== 2) || meta.parents.length !== joints || meta.lod.length !== 3) throw Error('unknown rig');
+  if (meta.version === 2 && (meta.digits?.length !== 10 || meta.clipJoints !== 24)) throw Error('unknown hands');
+  return {bytes,meta};
+}
 
 export async function travellerAsset() {
   if (!active || typeof fetch === 'undefined') return null;
-  try {
-    // The versioned URL can use the browser cache on biome changes. Do not pin an
-    // extra decompressed copy of every mip level in the JS heap between loads.
-    const response = await fetch(ASSET,{cache:'force-cache'});
-    if (!response.ok) throw Error('model request ' + response.status);
-    let bytes = await response.arrayBuffer();
-    if (new DataView(bytes).getUint16(0) === 0x1f8b) {
-      const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-      bytes = await new Response(stream).arrayBuffer();
-    }
-    const n = new DataView(bytes).getUint32(0,true);
-    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes,4,n)));
-    if (meta.version !== 1 || meta.parents.length !== 24 || meta.lod.length !== 3) throw Error('unknown rig');
-    return {bytes,meta};
-  } catch (err) {
-    console.warn('Traveller unavailable, using the original robe', err.message);
-    return null;
+  for (const url of oldHands ? PACKS.slice(1) : PACKS) {
+    try { return await readPack(url); }
+    catch (err) { console.warn('Traveller pack unavailable: ' + url, err.message); }
   }
+  console.warn('Traveller unavailable, using the original robe');
+  return null;
 }
 
 const vertexLayout = { arrayStride:32, attributes:[
@@ -45,7 +55,8 @@ export class Traveller {
     const {device,sim}=e, {bytes,meta}=asset;
     this.motion=new TravellerMotion(meta,bytes,4096);
     this.clock=new Float32Array(1);
-    this.palm=new Float32Array(6);
+    this.hands=new Float32Array(6); this.rel=new Float32Array(3); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
+    this.palm=new Float32Array(11);
     this.ubo=this.own(uniformBuffer(device,'traveller pose',TRAVELLER_FLOATS));
     const upload=(label,offset,n,usage)=>{
       const b=this.own(device.createBuffer({label,size:Math.ceil(n/4)*4,usage:usage|GPUBufferUsage.COPY_DST}));
@@ -87,7 +98,25 @@ export class Traveller {
     this.clock[0]=e.time;
     const attached=fu[8]>0 && figTip(fu,this.clock,this.palm,null);
     fu[20]=fu[21]=fu[22]=0;
+    this.motion.blade=attached?this.palm.subarray(6,9):null;
     this.motion.step(scene.playerDt??scene.dt??1/30,pl,fu,scene.world,cam,u,attached?this.palm:null);
+    // where the hands are in the world, for the powers that start from the casting hand (main.js)
+    if(scene.world) {
+      scene.world.heroHands=this.motion.handsInWorld(pl,this.hands);
+      const c=this.motion.cast;
+      const m=this.motion, casting=m.gestures&&c.kind>=0;
+      scene.world.heroPalmN=m.handsInWorld(pl,this.palmN,m.palmN,true);
+      scene.world.heroTips=m.handsInWorld(pl,this.tips,m.tips);
+      m.handsInWorld(pl,this.ahead,m.ahead);
+      scene.world.heroCastHand=casting?this.ahead.subarray(3*c.lead,3*c.lead+3):null;
+      if(casting){const a=this.ahead;this.rel[0]=a[3*c.lead]-pl.x;this.rel[1]=a[3*c.lead+1]-pl.y;this.rel[2]=a[3*c.lead+2]-pl.z;}
+      scene.world.heroCastHandRel=casting?this.rel:null; scene.world.heroCastW=casting?c.arm[c.lead].w:0;
+      scene.world.heroBothW=casting?Math.min(c.arm[0].w,c.arm[1].w):0;     // (the water ball in both hands comes in as the weaker arm does)
+      scene.world.heroCastPalm=casting?this.palmN.subarray(3*c.lead,3*c.lead+3):null;
+      // what the powers let go this frame starts from the palm as drawn (Powers.fromHand, via main.js)
+      if(casting) scene.world.fromHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2]);
+      if(casting) scene.world.holdOnHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2],this.palmN.subarray(3*c.lead,3*c.lead+3));
+    }
     // Hysteresis stops the cloth changing topology back and forth near a threshold.
     const x=pl.x-cam.x, y=pl.y+.94-cam.y, z=pl.z-cam.z;
     const pixels=e.renderH*.91/(Math.tan(cam.fov*.5)*Math.sqrt(x*x+y*y+z*z+.001));

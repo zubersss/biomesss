@@ -18,6 +18,9 @@ export const V_TYPE = 0, V_REC = 1, V_KIND = 2, V_REALM = 3, V_X0 = 4, V_Z0 = 5,
 export const FX_SLASH = 0, FX_PHANTOM = 1, FX_RING = 2, FX_FLYING = 3, FX_RIFT = 4, FX_TIME = 5, FX_HALFRIM = 6,
   FX_TRAIL = 7, FX_SPARKS = 8, FX_ARC = 9;
 // the figure's swing kinds (sword.pose[2]); realm II plays 1, 2, 3 and 7 at 1.5 x; 9 and 10 are realm II's own
+// Realm I's blows are played from phase BLOW_FROM (the blow lands at 0.5): the raise shows for two or three frames.
+// The chop's T is the longest that keeps its tip within 30-45 m/s (tools/tests/sword-cuts.test.mjs). (review 6)
+export const BLOW_FROM = 0.3, BLOW_T = { chop: 0.44, sweep: 0.45, thrust: 0.35 };
 export const SWING_NONE = 0, SWING_CHOP = 1, SWING_SWEEP = 2, SWING_THRUST = 3, SWING_DASH = 4, SWING_SHEATHE = 5,
   SWING_GUARD = 6, SWING_GUIDE = 7, SWING_FLOAT = 8, SWING_TEAR = 9, SWING_STILL = 10;
 // (realm I's second, the Crescent, is the Side Slash since round 3: the owner, "a side slash ability that cuts
@@ -771,7 +774,7 @@ export class Sword {
       const top = this._highest(d.ax, d.az, d.bx, d.bz) + 40;
       const i = this._line(d.ax, d.az, d.bx, d.bz, 0.15, d.value, top, 0, hold, 1e4, STEEL, ox, oz);
       this._fxAdd(FX_SLASH, 0.25, 1, 0.6, d.ax, this._ground(d.ax, d.az) + 1.2, d.az, d.bx, this._ground(d.bx, d.bz) + 1.2, d.bz, 0, 0, 0, Math.random(), i >= 0 && this._isPending(i));
-      this._blow(SWING_CHOP, 0.4); this._say('cut', 0.6);
+      this._blow(SWING_CHOP, BLOW_T.chop, BLOW_FROM); this._say('cut', 0.6);
     } else if (ab === 1) {                             // ---- I-2 Crescent, II-2 Mountain Leveller
       const R = d.value === Infinity ? 1e5 : d.value, y = d.ay;
       let a0 = d.bear0, sw = d.sweep;
@@ -797,7 +800,7 @@ export class Sword {
         // 70 m up that would be every Leveller swung on the ground)
         if (y >= this.cloudBase - 40) this._stampDisc(d.px, d.pz, R, a0, sw, player);
       } else this._say('cut', 0.8);
-      this._blow(SWING_SWEEP, 0.45);
+      this._blow(SWING_SWEEP, BLOW_T.sweep, realm === 1 ? BLOW_FROM : 0.5);
     } else if (ab === 2) {                             // ---- the taps: Piercing Bore, Sky Piercer
       const rad = realm === 2 ? 15 : 1.2, depth = realm === 2 ? 150 : d.value, g = this._ground(d.ax, d.az);
       const i = this._add(K_SHAFT, d.ax, d.az, 0, 0, rad, depth, realm === 2 ? 1e4 : g + 3, f2 | (rad >= 6.5 ? F_CARVED : 0), hold, 1e4, 0, gold, ox, oz);
@@ -811,7 +814,7 @@ export class Sword {
         const V = this._dive; V.on = true; V.t = 0; V.ax = d.ax; V.az = d.az; V.g = g; this._diveDraw();
         this._phantom(d.ax - d.rx * 30, g, d.az - d.rz * 30, d.ax + d.rx * 30, g, d.az + d.rz * 30);     // (across the bore, square to the view: a vertical one has no area, review show-3)
       } else this._say('thrust', 1);
-      this._blow(SWING_THRUST, 0.35);
+      this._blow(SWING_THRUST, BLOW_T.thrust, realm === 1 ? BLOW_FROM : 0.5);
     } else if (realm === 1 && ab === 3) {              // ---- I-4 Iaido Dash
       const gx = (d.ax + d.bx) / 2, gz = (d.az + d.bz) / 2, py = this._ground(gx, gz) + 1.1;
       let tx = d.bx - d.ax, tz = d.bz - d.az; const L = hyp(tx, tz) || 1; tx /= L; tz /= L;
@@ -1138,10 +1141,12 @@ export class Sword {
   _swingTo(kind, T, hold = false) { const w = this._swing; w.kind = kind; w.t = 0; w.T = T; w.hold = hold; }
   // A swing whose blow lands now: the figure lands its blow at phase 0.5 (DESIGN.md 8.1), so the swing is played from
   // there. A realm-II intent's own swing of the same kind, wound up to land here, runs on through the strike.
-  _blow(kind, T) {
+  // (`from`: realm I's own blows are played from BLOW_FROM, so two or three frames of the raise show before the blow
+  // lands: review 6)
+  _blow(kind, T, from = 0.5) {
     const w = this._swing;
     if (w.kind === kind && !w.hold && w.t < w.T && Math.abs(w.t - 0.5 * w.T) < 0.08) return;
-    w.kind = kind; w.T = T; w.t = 0.5 * T; w.hold = false;
+    w.kind = kind; w.T = T; w.t = from * T; w.hold = false;
   }
   _showTick(dt, chosen, player) {
     const w = this._swing, pose = this.pose, realm = this.held ? this._s.realm : this.realm;
