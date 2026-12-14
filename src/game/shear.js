@@ -48,8 +48,8 @@ export function shearWGSL() {
   return SHEAR ? `fn shearAt(w : vec2f, z : f32, z0 : f32, d : f32) -> vec2f {
   // (within a forest, under its top h = d / 0.7, the wind dies away into the crowns from the top's)
   let hc = d / 0.7; let zt = select(z, max(z, hc), d > 0.0);
-  let zz = max(zt - d, z0 * 1.0001); let ref = log(${f(P.zr)} / z0);
-  var s = max(log(min(zz, ${f(P.surfaceTop)}) / z0), 0.0001) / ref;
+  let zz = max(zt - d, z0 * 1.0001); let lref = log(${f(P.zr)} / z0);
+  var s = max(log(min(zz, ${f(P.surfaceTop)}) / z0), 0.0001) / lref;
   if (zz > ${f(P.surfaceTop)}) { s *= pow(min(zz, ${f(P.top)}) / ${f(P.surfaceTop)}, ${f(P.alpha)}); }
   if (d > 0.0 && z < hc) { s *= exp(-${f(P.canopyA)} * (1.0 - max(z, 0.0) / hc)); }
   let a = ${f(P.veerDeg * Math.PI / 180)} * clamp(log(max(z - d, ${f(P.zr)}) / ${f(P.zr)}) / ${f(Math.log(P.top / P.zr))}, 0.0, 1.0);
