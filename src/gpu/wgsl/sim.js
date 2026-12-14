@@ -1714,8 +1714,8 @@ export const WIND_MEMORY = typeof location === 'undefined' || new URLSearchParam
 // degrees off square to the wind (so gusts come as patches, not endless bars), with amplitude sqrt(2 x the
 // spectrum's variance over the mode's step) of sigma and a fixed phase (a cosine's variance is a2 / 2). Worked out
 // here once; the shader and the twin (tools/tests/gusts.test.mjs) read the same table.
-// ?plume=0 keeps the heat in wind.w where it rose (round W5; see WIND)
-export const PLUME = typeof location === 'undefined' || new URLSearchParams(location.search).get('plume') !== '0';
+// ?heatadv=0 (or ?plume=0) keeps the heat in wind.w where it rose (round W5; see WIND)
+export const PLUME = typeof location === 'undefined' || !['heatadv', 'plume'].some(k => new URLSearchParams(location.search).get(k) === '0');
 export const PLUME_TAU = 12;
 export const GUSTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('gusts') !== '0';
 export const GUST = { L: 170, iPerGust: 0.6, kapLo: 0.05, cell: 12, n: 12 };

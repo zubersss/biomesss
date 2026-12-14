@@ -5421,7 +5421,7 @@ wind.w (the heat rising, read by the clouds and the particles) was pulled to its
   step. Elsewhere it keeps what the air carried in, eased away in 12 s. A bent-over plume's rise slows as t^-1/3
   (Briggs), to 0.46 by 10 s; the exponential keeps 0.47 at 10 s and ends the plume within about 150 m at 12 m/s.
   The baked terrain rise (cfdUp) is held to its old settled value so it does not build up. wind.w still means heat
-  only. `?plume=0` restores the old.
+  only. `?heatadv=0` (or `?plume=0`) restores the old.
 - **Twin** (`wind-memory.test.mjs`, plume): a 24 m patch rising at 10 m/s in a 12 m/s wind stays over 3 m/s for
   0 -> 130 m past its edge.
 - **Cost**: about 15 ALU a cell. No loads (the four corners are now read as whole texels, which costs the same).

@@ -23,5 +23,5 @@ for (let i = 0; i < nw; i++) {
   if (Math.abs(x - X) < cw) peak = Math.max(peak, up);
 }
 h.clearBrushes();
-const plume = !location.search.includes('plume=0') && !location.search.includes('windmem=0');
+const plume = !/(plume|heatadv|windmem)=0/.test(location.search);
 return { reach, peakOverFire: +peak.toFixed(1), row, nan: bad, pass: bad === 0 && (!plume || reach >= 40) };
