@@ -95,7 +95,7 @@ export class Cast {
     // a recoil (a spring kicked back by big releases)
     this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
     this.recoil = { x: 0, v: 0 }; this._sink = { v: 0 };
-    this.aim = new Float64Array(3); this.brace = 0; this.braceAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
+    this.aim = new Float64Array(3); this.brace = 0; this.braceAt = new Float64Array(4); this.freeAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
     this._along = new Float64Array(3); this._palm = new Float64Array(3); this._pk = new Wish();
     this.reset();
   }
@@ -222,6 +222,9 @@ export class Cast {
       // (the hand all the way to the ground once the brace is half in; how hard the landing was only says how much of
       // the arm is given over to it. The goal is taken at once as the brace begins, not sprung from where it was.)
       const reach = min(1, brace * 2);
+      // (the other hand, free, goes out to the side and back for balance, as far as no cast holds it)
+      const free = side === 1 ? min(1, this.brace * 2) * (1 - wish.w * W) : 0;
+      if (free > 0 && this.freeAt[3]) for (let i = 0; i < 3; i++) arm.goal[i] += (this.freeAt[i] - arm.goal[i]) * free;
       if (brace > 0) {
         // (under the shoulder as it was last frame, a little forward and out: wherever the bow takes the shoulder the
         // hand can reach the ground there; BRACE.p when the shoulder is not known)
@@ -250,7 +253,7 @@ export class Cast {
       { const q = arm.q, t = this._qt, d = Math.abs(q[0] * t[0] + q[1] * t[1] + q[2] * t[2] + q[3] * t[3]), gap = 2 * Math.acos(min(1, d));
         slerpTo(q, t, min(1 - exp(-dt * 14), gap > 1e-4 ? HAND_TURN * dt / gap : 1)); }
       turnVec(arm.q, X_AXIS, arm.along); turnVec(arm.q, Y_AXIS, arm.palm);
-      arm.w += (max(wish.w * W, reach) - arm.w) * (1 - exp(-dt * (brace > 0 ? 16 : 9)));
+      arm.w += (max(wish.w * W, reach, free) - arm.w) * (1 - exp(-dt * (brace > 0 || free > 0 ? 16 : 9)));
       arm.glow += (wish.glow * W - arm.glow) * (1 - exp(-dt * 12));
       arm.shape = wish.shape; arm.shape2 = wish.shape2; arm.mix = wish.mix; arm.flutter = wish.flutter * W;
       if (brace > wish.w * W) { arm.shape = SPREAD; arm.shape2 = FLAT; arm.mix = .4; }

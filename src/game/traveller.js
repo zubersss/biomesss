@@ -15,7 +15,11 @@ export const MAX_JOINTS = 44;
 // two lower spine joints each bend this much more (m, rad).
 // ... and the hand goes down under the left shoulder, this far out and ahead of it, to this height (m).
 export const BRACE_REACH = { out: .06, ahead: .10, y: .10 };
-export const BRACE_BODY = { drop: .42, back: .12, hinge: 1.2, bend: .30 };
+export const BRACE_BODY = { drop: .55, back: .10, hinge: .9, bend: .25, gaze: .85 };
+// ... a three-point landing: the right foot goes back this far (m), heel up (rad), so the right knee comes down near
+// the ground (the knee pole raised: negative lifts it); and the free right hand goes out to the side and back for balance, from the right shoulder (m).
+export const KNEEL = { back: .40, heel: .9, knee: -.25 };
+export const BALANCE = { out: .34, down: .22, back: .18 };
 // 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
 // (the lag of each, model space), 36 the skirt (x: how far it drapes between the knees), 40 the stream's way from the casting palm and which hand, then a matrix
 // per joint.
@@ -338,7 +342,17 @@ export class TravellerMotion {
         F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
         // (knees forward over the toes more than out: knees far out stretch the robe between them into a hoop)
         F.knee[3*k]+=(k?1:-1)*min(.12,sink*.5); F.knee[3*k+2]-=sink*2;
-        if(brace>.001){ F.knee[3*k]*=1-brace; F.knee[3*k+2]-=.3*brace; }
+        if(brace>.001){
+          F.knee[3*k]*=1-brace; F.knee[3*k+2]-=.3*brace;
+          if(k===1){
+            // (the right knee down: its foot back and up on its toes, the knee pointing down and forward)
+            F.at[5]+=(j[2]+hz+KNEEL.back-F.at[5])*brace; F.knee[4]-=KNEEL.knee*brace;
+            const a=-KNEEL.heel*brace, r=this.q[5], f=this.q[4];
+            r[0]=sin(a*.5);r[1]=0;r[2]=0;r[3]=cos(a*.5);
+            f[0]=F.rot[4];f[1]=F.rot[5];f[2]=F.rot[6];f[3]=F.rot[7];
+            qmul(r,f,f); for(let l=0;l<4;l++)F.rot[4+l]=f[l];
+          }
+        }
         if(toe>1e-4){
           // the foot pitched so its toes stay on the ground as the heel lifts (about the body's x axis)
           const a=-Math.asin(min(.9,toe/.13))*.5, r=this.q[5], f=this.q[4];
@@ -369,6 +383,10 @@ export class TravellerMotion {
         quaternion(q,0,-BRACE_BODY.hinge*brace,0,0); this.turn(p,q,0);
         quaternion(q,9,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,9);
         quaternion(q,10,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,10);
+        // (the gaze kept up: the neck and head turned back against the bow, the eyes a little below the horizon)
+        const bow=(BRACE_BODY.hinge+2*BRACE_BODY.bend)*brace*BRACE_BODY.gaze*.5;
+        quaternion(q,16,bow,0,0); this.turn(p,q,16);
+        quaternion(q,17,bow,0,0); this.turn(p,q,17);
       }
       this.plant=max(brace,stand);
       this.skeleton(u,palm,fu);
@@ -449,7 +467,8 @@ export class TravellerMotion {
       return;
     }
     cast.brace=this.braceE*(1-fly);
-    { const j=this.joints, B=cast.braceAt; B[0]=j[36]-BRACE_REACH.out; B[1]=BRACE_REACH.y; B[2]=j[38]-BRACE_REACH.ahead; B[3]=1; }
+    { const j=this.joints, B=cast.braceAt; B[0]=j[36]-BRACE_REACH.out; B[1]=BRACE_REACH.y; B[2]=j[38]-BRACE_REACH.ahead; B[3]=1;
+      const F=cast.freeAt; F[0]=j[60]+BALANCE.out; F[1]=j[61]-BALANCE.down; F[2]=j[62]+BALANCE.back; F[3]=1; }
     cast.step(dt,world,pl,cam,this.time);
     const b=cast.body, p=this.pose, t=this.temp;
     // a crouch, from the landing clip, under the arms

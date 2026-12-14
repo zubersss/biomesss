@@ -5671,3 +5671,14 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   tracing the clock; Space hooked fingers spread, pulling. Silhouettes worst 0.832 (limit 0.85).
 - The drawn sizes of what is held (the fireball in the palm, a ball of water between the palms, the orb's light over
   the palm) wait for the lead's answer to the proposal; then the 2-6 cm check and the 1.6 m contact sheet.
+
+### The landing as a hero's three-point landing (lead, after landing-before-after.jpg)
+- The gaze kept up: the neck and head turn back against the bow (0.85 of half the bow each), so the face looks ahead,
+  a little down, and stays above the shoulders from the front.
+- The reach comes from the legs: the right foot goes back behind the hips (KNEEL.back 0.40 m), up on its toes (heel
+  0.9 rad), its knee pole raised, so the right knee comes down to 0.09-0.17 m off the ground; the left foot stays
+  planted. The bow is smaller (BRACE_BODY: pelvis 0.9 rad, two spine joints 0.25, gaze 0.85) and the hips drop
+  0.55 m at full brace (0.43 at the brace's peak), down to 0.40 m. Lowest left hand 0.128 m (node), 0.129 (GPU).
+- The free right hand goes out to the side and back for balance (BALANCE from the right shoulder: 0.34 out, 0.22
+  down, 0.18 back), as far as no cast holds it.
+- `notes/hero-powers/landing-three-point.jpg`: 9a390dd and now, left side and front, +0.12 and +0.30 s.
