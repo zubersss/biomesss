@@ -16,6 +16,7 @@ import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
 import { CRATER, SLAM_MARK, lipShapeSum } from '../game/crater.js';
 import { crushPick } from '../game/powerground.js';
+import { alphaFor } from '../game/fines.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -985,6 +986,8 @@ export class Sim {
   _craterLanes(world, u) {
     const o = SIM_CRATER, out = { digging: false };
     if (CRATERS || SLOPES) u[o + 7] = 0;
+    // (round G7: the place's sandblasting efficiency, whether or not a crater is being dug: game/fines.js)
+    if (FINES_ON) u[o + 3] = alphaFor(this.map.meta?.id);
     if (!CRATERS) { this._crater = null; return out; }
     const s = this.steps, by = this.stageOf[this.schedule] || {}, runs = name => { const st = by[name]; return !!st && s % st.period === st.phase && !this.off.has(name); };
     if (!this._crater && world.craters) {
@@ -1004,7 +1007,7 @@ export class Sim {
     if (c.pass === 1 && (sd || sOff)) { if (sd) flags |= 2; c.pass = 2; c.after = s; }
     else if (c.pass === 2 && s > c.after && (g || gOff)) { if (g) flags |= 4; c.pass = 3; }
     if (c.pass === 3 && (sd || sOff)) { if (sd) flags |= 8; this._crater = null; }
-    u[o] = c.x; u[o + 1] = c.z; u[o + 2] = c.R; u[o + 3] = 0;
+    u[o] = c.x; u[o + 1] = c.z; u[o + 2] = c.R;
     u[o + 4] = CRATER.floor * c.R; u[o + 5] = CRATER.rim * c.R; u[o + 6] = c.lipSum; u[o + 7] = flags;
     return out;
   }

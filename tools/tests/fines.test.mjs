@@ -1,7 +1,7 @@
 // Sand and dust, two sizes (round G7, game/fines.js), without a GPU: the thresholds, the fall speeds, the dust that
 // saltation knocks up, how it hangs and is washed out, and that nothing is made or lost.
 // Run: node tools/tests/fines.test.mjs
-import { FINES, shaoLu, stokes, alphaOf, emission, finesStep, visibility, concentration } from '../../src/game/fines.js';
+import { FINES, FINES_CLAY, alphaFor, shaoLu, stokes, alphaOf, emission, finesStep, visibility, concentration } from '../../src/game/fines.js';
 import { GRANULAR } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!ok || !cond) ok = ok && cond; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -32,8 +32,16 @@ check('no dust below the sand\'s own threshold (6.3 m/s at 10 m): it comes up on
   b = finesStep(b.L, b.h, 0, 60);
   check('settling is the same over 60 steps of a second as one of a minute, once the layer is at its top (1e-6)', near(a.L, b.L, 1e-6), { a, b });
 }
+// the steady load: where the wind holds, emission F balances the fall-out L w_s / h (both in real time: no MORFAC on
+// either, so no factor between them)
+{
+  let L = 0, h = FINES.top; const u = 15, F = emission(u);
+  for (let t = 0; t < 40 * 3600; t++) { const r = finesStep(L, h, u, 1); L = r.L; h = r.h; }
+  check('in a steady wind the dust settles to F h / w_s (within 1 %)', Math.abs(L / (F * h / stokes()) - 1) < 0.01, { L, want: F * h / stokes() });
+}
+check('each place\'s clay gives alpha inside Marticorena & Bergametti\'s 1e-5..1e-2 per m', Object.keys(FINES_CLAY).every(k => alphaFor(k) >= 1e-5 && alphaFor(k) <= 1e-2), Object.fromEntries(Object.keys(FINES_CLAY).map(k => [k, alphaFor(k)])));
 // the shader's form: the same laws, the dust paid from and laid back as the bed's sand, its own pair gate
 check('the shader knocks dust up by alpha x Owen, settles it as fines.js does, and pays it from the bed',
-  GRANULAR.includes('fn finesEmit(u : f32) -> f32') && GRANULAR.includes('fn finesSettle(dt : f32, h : f32, r : f32) -> f32') && GRANULAR.includes('sand += (fDown - fUp) * 1e-6;') && GRANULAR.includes('let gateF = step(vec4f(GATE * 1000.0)'), {});
+  GRANULAR.includes('fn finesEmit(u : f32) -> f32 { return U.crater[0].w') && GRANULAR.includes('fn finesSettle(dt : f32, h : f32, r : f32) -> f32') && GRANULAR.includes('sand += (fDown - fUp) * 1e-6;') && GRANULAR.includes('let gateF = step(vec4f(GATE * 1000.0)'), {});
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;

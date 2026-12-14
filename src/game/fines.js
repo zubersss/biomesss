@@ -30,6 +30,14 @@ export const FINES = {
   washA: 1e-4, washB: 0.8,    // below-cloud scavenging: Lambda = washA x (rain in mm/h)^washB per s
   rhoBed: DRIFT.sand.rho,
 };
+// The clay of each place's open sand (%), for its sandblasting efficiency alpha = 10^(0.134 clay - 6) per cm
+// (Marticorena & Bergametti 1995, fitted for 0..20 % clay, where alpha spans ~1e-5..1e-2 per m). Stated game choices,
+// each inside that range: dune sand is nearly clean (1..5 % clay), a desert's floor and the lab's dunes a little
+// more; prairie and jungle soils are loams and clays, kept at 12 % so alpha stays under the fit's 1e-2 per m (it is
+// their open sand alone that blows: grass and the jungle's wet hold the rest). Snow emits none: under snow and on
+// frozen ground nothing lifts (the stage's open sand and frozenOf), whatever its clay.
+export const FINES_CLAY = { desert: 3, lab: 5, prairie: 12, jungle: 12, snow: 5, proto: 5, test: 5 };
+export function alphaFor(place) { return alphaOf(FINES_CLAY[place] ?? FINES.clay); }
 // The threshold friction speed (m/s) for a grain of diameter d (m), Shao & Lu 2000.
 export function shaoLu(d, rhoP = FINES.rhoP) { return Math.sqrt(FINES.AN * (rhoP * FINES.g * d / FINES.rhoA + FINES.gamma / (FINES.rhoA * d))); }
 // Stokes' settling speed (m/s) of a grain of diameter d (m).
@@ -37,7 +45,9 @@ export function stokes(d = FINES.d) { return (FINES.rhoP - FINES.rhoA) * FINES.g
 // The sandblasting efficiency (per m) for a soil of `clay` % clay (Marticorena & Bergametti 1995, per cm x 100).
 export function alphaOf(clay = FINES.clay) { return Math.pow(10, 0.134 * clay - 6) * 100; }
 // The dust knocked up a second (mm of bed per s) under a wind of u m/s at 10 m: alpha x Owen's sand flux, in volume of
-// the bed. (Real time: no MORFAC.)
+// the bed. Real time, as its fall is: MORFAC (game/drift.js) speeds the bed's shape, and the dust's two sides, up and
+// down, are both the air's; speeding one alone would hold MORFAC times the dust in the air (the steady load is
+// F h / w_s whatever the factor on both, and the twin test checks it).
 export function emission(u, clay = FINES.clay) { return alphaOf(clay) * owenFlux(USTAR_PER_U * u, DRIFT.sand.ust) / FINES.rhoBed * 1000; }
 // The share of the load that settles out in dt s from a layer h m deep, and that rain of `rain` mm/h washes out.
 export function settleShare(dt, h, rain = 0) { return 1 - Math.exp(-dt * (stokes() / Math.max(h, FINES.start) + FINES.washA * Math.pow(Math.max(rain, 0), FINES.washB))); }

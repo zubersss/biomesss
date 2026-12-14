@@ -4,7 +4,7 @@ import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 import { SLAM_MARK, CRATER } from '../../game/crater.js';
 import { PG, CRUSH_RING } from '../../game/powerground.js';
 import { AVAL } from '../../game/avalanche.js';
-import { FINES, alphaOf, stokes } from '../../game/fines.js';
+import { FINES, stokes } from '../../game/fines.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -69,6 +69,22 @@ export const DRIFTS = typeof location === 'undefined' || new URLSearchParams(loc
 // ?fines=0 builds the sand and snow stage as before round G7 (fine dust in suspension, game/fines.js). It needs the
 // ground's memory round's transport and Owen's flux: with ?memory=0 or ?drift=0 it is off too.
 export const FINES_ON = MEMORY && DRIFTS && (typeof location === 'undefined' || new URLSearchParams(location.search).get('fines') !== '0');
+// The fine dust's column over a spot, for a stage that is not the sand and snow (round G7: the sky's map, SKY2D, folds it
+// into its aerosol optical depth, dust x 0.6 m2/g). Declares the dust's words at `binding` (read only: the stage's
+// declare takes { w: sim.words.fines, fresh: true }) and dustColumn(q): the dust over the point q (m, in the window),
+// g of dust per m2 of ground, nought outside the window or with ?fines=0. A point's cell: a stage whose cells are
+// coarser than the map's should average a few (the dust is smooth over tens of metres, its layer hundreds deep).
+export function dustColumnWGSL(binding) {
+  if (!FINES_ON) return 'fn dustColumn(q : vec2f) -> f32 { return 0.0; }\n';
+  return `@group(1) @binding(${binding}) var<storage, read> finesWords : array<u32>;
+fn dustColumn(q : vec2f) -> f32 {
+  let n = i32(U.a.w); let c = vec2i(floor(q / U.a.z));
+  if (c.x < 0 || c.y < 0 || c.x >= n || c.y >= n) { return 0.0; }
+  // (the load is um of the bed's sand: x 1e-6 m x ${FINES.rhoBed} kg/m3 x 1000 g/kg)
+  return max(unpack2x16float(finesWords[u32(c.y) * u32(n) + u32(c.x)]).x, 0.0) * ${(FINES.rhoBed * 1e-3).toFixed(3)};
+}
+`;
+}
 const f32s = x => { const t = String(x); return /[.e]/.test(t) ? t : t + '.0'; };
 export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
@@ -149,7 +165,8 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
-${CRATERS ? `  crater : array<vec4f, 4>,      // a crater being dug (game/crater.js): x, z, its radius R (m), - | the floor below the land and
+${CRATERS ? `  crater : array<vec4f, 4>,      // a crater being dug (game/crater.js): x, z, its radius R (m), the place's sandblasting
+                                 // efficiency (round G7, game/fines.js: per m; always set) | the floor below the land and
                                  // the rim's crest above it (m), the shape's raised part summed over the cells (m), which pass
                                  // runs this step (1 the ground state's bowl, 2 the sand and snow's, 4 and 8 their lips: see
                                  // Sim._craterLanes) | a crush's rim (round G4): the ring this run counts against x, z, R, 1
@@ -1136,9 +1153,10 @@ ${FINES_ON ? `// ---- round G7 (game/fines.js): the fine dust the air holds up, 
 @group(1) @binding(21) var<storage, read_write> finesNow : array<u32>;
 const FINES_RIM = 16384.0;
 fn finesAt(p : vec2i) -> vec2f { return unpack2x16float(finesLast[u32(p.y) * u32(U.a.w) + u32(p.x)]); }
-// The dust knocked up a second (um of bed) under a wind u (m/s at 10 m): sandblasting, alpha x Owen's sand flux, in
-// real time (no MORFAC: the air's load is not the bed's shape). = fines.js emission()
-fn finesEmit(u : f32) -> f32 { return ${f32s(alphaOf() * 1e6 / FINES.rhoBed)} * owenFlux(${f32s(USTAR_PER_U)} * u, ${f32s(DRIFT.sand.ust)}); }
+// The dust knocked up a second (um of bed) under a wind u (m/s at 10 m): sandblasting, the place's alpha (U.crater[0].w,
+// per m: fines.js FINES_CLAY) x Owen's sand flux, in real time as its fall is (no MORFAC on either side: see
+// fines.js emission()). = fines.js emission()
+fn finesEmit(u : f32) -> f32 { return U.crater[0].w * ${f32s(1e6 / FINES.rhoBed)} * owenFlux(${f32s(USTAR_PER_U)} * u, ${f32s(DRIFT.sand.ust)}); }
 // The share that settles out in dt from a layer h m deep (Stokes' ${(stokes() * 100).toFixed(1)} cm/s for ${FINES.d * 1e6} um), and that rain of r mm/h
 // washes out. = fines.js settleShare()
 fn finesSettle(dt : f32, h : f32, r : f32) -> f32 { return 1.0 - exp(-dt * (${f32s(stokes())} / max(h, ${f32s(FINES.start)}) + ${f32s(FINES.washA)} * pow(max(r, 0.0), ${f32s(FINES.washB)}))); }
@@ -1641,7 +1659,8 @@ ${FINES_ON ? `  // ---- round G7 (game/fines.js finesStep): the fine dust. Salta
   // deepens at kappa u* (the wind's turbulence) + w* (the day's convection, ${FINES.wStar} m/s) to the mixed layer's ${FINES.top} m;
   // it settles at Stokes' speed over the layer's depth and the rain washes it out, and what comes down lies as sand
   // again. Nothing made or lost.
-  let fUp = min(finesEmit(max(uS, uLift)) * dt * openSand * dry * (1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z)), max(sand, 0.0) * 1e5);
+  // (none off frozen ground, as none off snow: open sand is neither)
+  let fUp = min(finesEmit(max(uS, uLift)) * dt * openSand * dry * (1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z))${POWERGROUND ? ' * (1.0 - frozenOf(s0.y, s0.x, step(0.05, depth)))' : ''}, max(sand, 0.0) * 1e5);
   let fAll = max(fines, 0.0) + fUp;
   if (fAll > 0.0) {
     finesH = (max(fines, 0.0) * finesH + fUp * ${f32s(FINES.start)}) / fAll;
