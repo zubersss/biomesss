@@ -1,0 +1,28 @@
+// Round L2, the Fire power in still air: a flame tapped on the ground near the start (litter under the crowns in the
+// jungle and the snow forest, grass in the open elsewhere) must show a fire for its life, however slowly Rothermel says
+// it creeps. Counts the cells burning over 40 s and the peak.
+//   node tools/phys.cjs tools/tests/fire-calm-biomes.js --port 8130 --url "?place=jungle&nofolk&nogov&unroll=0" --out shot.png --w 640 --h 360
+const n = g.map.n, cell = g.map.cell, pl = g.player;
+g.world.windBase = [0, 0]; g.world.wind = [0, 0]; g.world.gust = 0; g.weather.gust = 0;
+await h.run(60);
+const S0 = await h.read('S'), X0 = await h.read('X');
+// the nearest cell with fuel to burn, not under water, within 60 m of the start
+let best = null;
+for (let dz = -60; dz <= 60; dz += 3) for (let dx = -60; dx <= 60; dx += 3) {
+  const x = pl.x + dx, z = pl.z + dz, c = Math.floor(z / cell) * n + Math.floor(x / cell);
+  if (S0[c * 4 + 2] + X0[c * 4 + 1] > 0.3 && (!best || Math.hypot(dx, dz) < best.d)) best = { x, z, d: Math.hypot(dx, dz), c };
+}
+if (!best) return { pass: false, why: 'no fuel near the start' };
+const out = { place: g.map.meta.id, site: [Math.round(best.x), Math.round(best.z)], fuel: +S0[best.c * 4 + 2].toFixed(2), canopy: +X0[best.c * 4 + 1].toFixed(2), wet: +S0[best.c * 4].toFixed(2), humidity: g.world.sky.humidity, at: [] };
+h.brush(0, { kind: 2, x: best.x, z: best.z, r: 3, s: 9000 }); await h.run(10); h.clearBrushes();
+let peakAll = 0;
+for (let t = 10; t <= 40; t += 10) {
+  await h.run(300);
+  const S = await h.read('S'); let burning = 0, peak = 0;
+  for (let dz = -30; dz <= 30; dz += 3) for (let dx = -30; dx <= 30; dx += 3) { const c = Math.floor((best.z + dz) / cell) * n + Math.floor((best.x + dx) / cell); const f = S[c * 4 + 3]; if (f > 0.1) burning++; peak = Math.max(peak, f); }
+  peakAll = Math.max(peakAll, peak); out.at.push({ t, burning, peak: +peak.toFixed(2) });
+  if (t === 20) { await h.stand(best.x - 8, best.z + 8, 2.4, 0.4, 8); await h.shot('fire'); }
+}
+out.pass = !g.gpu.errors && out.at[out.at.length - 1].burning > 0;
+out.errors = g.gpu.errors;
+return out;
