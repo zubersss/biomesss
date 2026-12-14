@@ -599,7 +599,7 @@ function frame(t, interval) {
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
   } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; waterQ.level = -Infinity; }
-  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
+  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0; around.wet = sim.probeReady ? pr[7] : 0;
   // the air's own rise or fall at the player's height (game/lift.js: the wind up the slope, the ground's warmth, a fire's
   // heat, the rain: wgsl/sim.js PROBE's last four numbers and the rain here), and under heavy rain the gust front: its
   // downdraft turned along the ground, carrying the player out from under it as the wind does

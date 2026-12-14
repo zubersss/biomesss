@@ -60,6 +60,7 @@
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
 import { airUp } from './lift.js';
+import { WET, SKID_WET } from './wet.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN, F_WHEAT, F_GREEN, F_PLOUGH, F_OASIS } from './villages.js';
@@ -116,8 +117,10 @@ export const LAND = { grab: 0.55, mu: 0.6, bounce: 0.22, hop: 1.8, feet: 6.5, ic
 // the ground's friction under a body: ice (the simulation's, over 4 cm), snow (its depth, m), sand (as the map has
 // it, m) and the water it lies in (m). A body skids over a skin of snow as on a sledge run, but deeper than about
 // 30 cm it ploughs into it and is held more the deeper it is (`plough` more by a metre)
-export function groundMu(ice, snow, sand, depth) {
+// (wet: how wet the ground is, 0..1: soaked grass and mud let a body skid further, game/wet.js SKID_WET)
+export function groundMu(ice, snow, sand, depth, wet = 0) {
   let mu = ice > 0.04 ? LAND.ice : LAND.mu + (LAND.sand - LAND.mu) * smoothstep(0.02, 0.25, sand);
+  if (WET && ice <= 0.04) mu += (Math.min(mu, SKID_WET) - mu) * Math.min(Math.max(wet, 0), 1);
   if (ice <= 0.04 && snow > 0.02) mu += (LAND.snow - mu) * smoothstep(0.02, 0.15, snow) + LAND.plough * smoothstep(0.3, 1.0, snow);
   return mu + (depth > 0.15 ? Math.min(depth, 1) * LAND.water : 0);
 }
@@ -1300,7 +1303,7 @@ export class Folk {
     f.upR = upR; f.upW = upW; f.upH = upH; f.upT = upT; f.upRs[0] = upR; f.upRs[1] = upR1; f.upRs[2] = upR2;
     f.ice = ice; f.snow = snow; f.fx = fx; f.fz = fz;
     // (the ground's friction, for one that lands or lies: LAND, by the sand the map has here)
-    f.mu = c.air || c.state === 'down' || c.dead ? groundMu(ice, snow, map.layers ? map._bilinear(map.layers, c.x, c.z, 4, 0) : 0, depth) : LAND.mu;
+    f.mu = c.air || c.state === 'down' || c.dead ? groundMu(ice, snow, map.layers ? map._bilinear(map.layers, c.x, c.z, 4, 0) : 0, depth, a >= 0 ? d[a + 5] : 0) : LAND.mu;
     // a bird killed in the air: it falls, lies a while, and is gone (DEAD)
     if (c.dead) { this._dead(c, dt, f); return; }
     if (c.climb && c.climb.mode !== 'to') {

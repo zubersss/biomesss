@@ -3,6 +3,7 @@
 // read back from the GPU fields a frame or two ago) and answers with where it now stands.
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
 import { LIFT, snowSink, snowPace, snowJump } from './lift.js';
+import { WET, footMu, GRIP } from './wet.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
@@ -82,6 +83,7 @@ export class Player {
   //   airUp   the air's own vertical speed where the player is, m/s (rising on a windward slope, over warm ground or a
   //           fire, sinking under heavy rain: game/lift.js airUp; main.js works it out for the player's height)
   //   snow    depth of snow underfoot, m: deep snow gives under the feet (game/lift.js snowSink)
+  //   wet     how wet the ground underfoot is, 0..1: wet ground is slick (game/wet.js footMu)
   // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
   // (bentX, bentZ: how much further than its own move the bends carried this frame's, m: the folk near by go with it)
   // (vy0: the upward speed at the start of the step. Moved by the mean of the two, a body under steady gravity follows
@@ -148,7 +150,11 @@ export class Player {
 
     // a strong sideways pull of gravity takes the feet from under the player
     // ... and there is little grip on ice
-    const grip = (this.onGround ? (around.ice > 0.04 ? 1.4 : 11) : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
+    // ... and less on wet ground: the push a foot can make before it slips goes with the friction, mu g, so the rate the
+    // body takes up the speed it wants goes as mu wet over mu dry (game/wet.js footMu: 0.9 dry, 0.35 on soaked grass and
+    // mud; dry ground as it always was)
+    const slick = WET && this.onGround && !(around.ice > 0.04) ? footMu(around.wet || 0) / GRIP.dry : 1;
+    const grip = (this.onGround ? (around.ice > 0.04 ? 1.4 : 11 * slick) : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
     // a current carries whoever stands in it: hardly at the ankles, more the deeper, all of it swimming. The player
     // walks or swims against it as on ground that moves (a drag toward the current, never a jump), and still water
     // slows no more than wading does

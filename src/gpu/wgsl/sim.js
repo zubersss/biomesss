@@ -1,6 +1,7 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { LIFT, LATENT, LATENT_ICE, MELT, AIR, FLAME } from '../../game/lift.js';
 import { SPREAD, ROTH, MIDFLAME, FUEL, SPOT, FIRE_RES } from '../../game/fire.js';
+import { WET, PEN, GRIP } from '../../game/wet.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -519,10 +520,26 @@ fn freezeOf(depth : f32, ice : f32, temp : f32, speed : f32${LIFT ? ', snow : f3
   ${LIFT ? 'return -thawOf(ice, snow, temp);' : 'return -min(ice, temp * 0.0012 * stepDt());'}
 }
 // Water that boils or dries off this step (m).
-fn evapOf(depth : f32, temp : f32) -> f32 {
+${WET ? `// Penman (1948) for open water (game/wet.js penman, the same numbers): water evaporated, m/s, from the net radiation
+// rn (W/m2), the air at tAir C and relative humidity rh, the open wind u (m/s)
+fn penmanE(rn : f32, tAir : f32, rh : f32, u : f32) -> f32 {
+  let t = clamp(tAir, -40.0, 60.0); let es = 0.6108 * exp(17.27 * t / (t + 237.3)); let D = 4098.0 * es / ((t + 237.3) * (t + 237.3));
+  let aero = 0.26 * (1.0 + 0.54 * ${PEN.windAt2m} * max(u, 0.0)) * es * (1.0 - clamp(rh, 0.0, 1.0)) * 10.0 / 86400.0;
+  return max(finiteOr((D * rn / ${PEN.lambda.toExponential(4)} + ${PEN.gamma} * aero) / (D + ${PEN.gamma}), 0.0), 0.0) / 1000.0;
+}
+// The sun's net radiation on open water or wet ground, W/m2: sunOn the share of the full sun falling on it (its height,
+// the slope's facing, shade and the sky's light), light the sky's light (game/wet.js netRadiation)
+fn netRadiation(sunOn : f32, light : f32) -> f32 { return ${((1 - PEN.albedo) * PEN.sun).toFixed(1)} * max(sunOn, 0.0) - ${PEN.longwave.toFixed(1)} * (0.25 + 0.75 * light); }` : ''}
+// Water that boils or dries off this step (m). light: the sky's light let through there (the sky field's .y); tAir:
+// the air's temperature there
+fn evapOf(depth : f32, temp : f32${WET ? ', light : f32, tAir : f32' : ''}) -> f32 {
   let boil = max(temp - 100.0, 0.0) * 0.0012;
-  // (a puddle dries in minutes, as it always did; open water loses some 7 mm an hour at 20 C, not 9 cm)
-  let dry = max(temp, 0.0) * (0.0000001 + 0.0000011 * (1.0 - smoothstep(0.02, 0.2, depth)));
+  ${WET ? `// (as fast as the sun, the air and the wind can carry it off, a puddle as open water: Penman. Until round L3 a puddle
+  // went at 86 mm an hour at 20 C and open water at 7 mm, whatever the sun, wind or damp of the air; Penman gives some
+  // 0.6 to 1 mm an hour in a summer noon's sun, and next to nothing at night)
+  let dry = penmanE(netRadiation(max(normalize(U.sun.xyz).y, 0.0) * light, light), tAir, U.sky.y, length(U.wind.xy));` :
+  `// (a puddle dries in minutes, as it always did; open water loses some 7 mm an hour at 20 C, not 9 cm)
+  let dry = max(temp, 0.0) * (0.0000001 + 0.0000011 * (1.0 - smoothstep(0.02, 0.2, depth)));`}
   return min(depth, (boil + dry) * stepDt());
 }
 // Leaves torn from the crowns this step (fraction of a full crown).
@@ -933,7 +950,8 @@ fn depthCell(id : vec3u) -> bool {
   }
   }
   // rain (when it is cold it falls as snow instead)
-  let rainHere = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
+  let skyHere = textureSampleLevel(tK, sLin, skyUV(q), 0.0);
+  let rainHere = skyHere.x + U.wind.w;
   if (s.y > 0.5) { d += rainHere * stepDt(); }
   // reversed gravity lifts water off; what was lifted comes back down when the lift ends
   let m0 = textureLoad(tM, p, 0);
@@ -957,7 +975,7 @@ fn depthCell(id : vec3u) -> bool {
   // (a pond or a lake the map was made with stands on its own water table: only what lies over the level it was made
   // at soaks away, as a flood does. Until build 1145 a pond on sand sank half a metre an hour, tools/tests/water-honest.js)
   d -= soakOf(max(d - textureLoad(tL0, p, 0).z, 0.0), s.x, l.x, v0.z);
-  d -= evapOf(d, s.y);
+  d -= evapOf(d, s.y${WET ? ', skyHere.y, airTempAt(textureLoad(tH, p, 0).r)' : ''});
   // freezing and thawing
   var ice = v0.z;
   let fz = freezeOf(d, ice, s.y, length(vel)${LIFT ? ', l.y' : ''});
@@ -1647,7 +1665,12 @@ fn groundCell(id : vec3u) -> u32 {
   // (meltOf is already this step's melt: times 40 x the phone's step, 4/30 s, so melt wets as fast at every schedule;
   // until build 1145 it was times dt again, as dt squared)
   wet += ((sky.x + U.wind.w) * 400.0 * dt + meltOf(l0.y, s0.y) * (40.0 * 4.0 / 30.0)) * (1.0 - wet);
-  wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));
+  ${WET ? `// (the wet skin dries as open water would, by Penman, over the 2.5 mm it holds soaked, slower as it dries: game/wet.js
+  // dryRate. Its sun is its own: the slope's facing and the land's shade. Until round L3 it dried in some four minutes
+  // whatever the sun or the damp of the air; now a few hours in a summer noon, not at all in a still, damp night)
+  let Edry = penmanE(netRadiation(sunOn, sky.y), Tamb, U.sky.y, length(U.wind.xy));
+  wet -= dt * Edry / ${PEN.film} * clamp(wet, 0.0, 1.0) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));` :
+  'wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));'}
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
   // shore, a wet swale; strong heat still bakes it dry)
