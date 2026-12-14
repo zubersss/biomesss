@@ -5494,6 +5494,7 @@ damp of the air. Heat over 80 C dried ground for nothing. Wet ground gave the sa
 - **Cost**: Penman in `evapOf` (one exp) for a wet cell, and in GROUND's drying: about 20 ALU, no new loads (the sky
   sample was already read).
 - **Risks**:
-  - After rain the ground stays wet for hours: no grass fires (through the fuel's moisture) and slick footing.
+  - After rain the ground stays wet for hours: slick footing, and slower grass fires (up to 8 per cent more fuel
+    moisture; soaked ground stops them).
   - Night air does not lay dew.
   - The grip is a rate, not a cap at mu g.
