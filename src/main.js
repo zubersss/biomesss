@@ -354,6 +354,11 @@ async function play(placeId) {
       const x = 1714, z = 1543;
       player.place(x, map.solidAt(x, z), z, 0.40);
     }
+    // Facing the grove in the desert run of plant-motion.js, twenty metres from the gust.
+    else if (m.id === 'desert' && params.get('at') === 'palms' && !params.has('bench')) {
+      const x = 822, z = 2012;
+      player.place(x, map.solidAt(x, z), z, 0);
+    }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
     // the simulation is asked about the player's own spot from the first step (not the map's corner)

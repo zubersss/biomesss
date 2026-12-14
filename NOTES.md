@@ -4619,3 +4619,20 @@ there was hardly any turn in the air below. A small puff of mist kept its launch
 - **Checks**: looked at six pairs, no GPU errors. SwiftShader medians ms/run wind 2.65 -> 2.67, particles
   171.52 -> 177.45, picture 1995 -> 1965. Nine suites, unroll, powers, powers2, whirl and mist carry pass.
   Vertex reads 32/52/28 unchanged. `?air=0` for 1126. No phone timings or smoke plume picture yet.
+
+## A gust through the crowns (2026-12-13, physics-gpt, build 1128)
+Wind put all the tree litter into a layer a few metres off the ground. Twigs did not fly at all.
+- **Foliage** (`gpu/wgsl/sim.js`, `particles.js`): distinguish leaves torn from the canopy from those on
+  the ground. The last two hundredths of a leaf's own number give a broken twig under a sharp shock or
+  high wind. It spins, falls faster, skips on landing and floats with the current. Leaves slip from side
+  to side as they fall. Smaller leaves and petals turn dark and light. Forks and pointed leaves use the
+  existing cards, with sizes counted by the governor too. No new slots, passes or texture reads.
+- **Rig** (`tools/tests/plant-motion.js`, 816 x 384, turns of four, before -> after): 34 m/s for 11 steps
+  over the lab canopy, 1226 leaf slots used both ways, 0 -> 25 of them twigs. Foliage over 4 m above the
+  original surface 0 -> 828. The 18 m/s gust in the daisies snapped none. In the desert grove
+  (`?place=desert&at=palms`), 904 slots both ways, 0 -> 20 twigs and 0 -> 647 pieces over 4 m.
+- **Times**: SwiftShader lab medians ms/run particles 184.86 -> 193.48, flowers 54.68 -> 52.84,
+  particles air 52.63 -> 77.93, picture 2317 -> 2259. Four draws. In the grove particles 112.1 -> 99.35,
+  particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
+- **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
+  32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.

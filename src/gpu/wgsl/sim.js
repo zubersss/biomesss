@@ -42,6 +42,8 @@ export const PROBES = 4, PROBE_FLOATS = 16;
 export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('impact') !== '0';
 // ?liquid=0 for the water of build 1125. The solver's volume, outflow caps and ice exchange stay its own.
 export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(location.search).get('liquid') !== '0';
+// ?plants=0 restores build 1127. Leaves, broken twigs and petals share the existing pool.
+export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
 // brush in hand. Keep it inline in the sum so the big sand and ground stages compile as before.
 const RING_BAND = /* wgsl */`
@@ -1871,18 +1873,19 @@ struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
 // as a share of the picture's height. Drawing and counting both use this, so they cannot disagree.
 // The cap on size is what keeps a puff near the eye from covering the whole picture.
 struct Look { size : vec2f, minPx : f32, maxFrac : f32 }
-fn particleLook(kind : i32, life : f32) -> Look {
+fn particleLook(kind : i32, life : f32${PLANT_MOTION ? ', own : f32' : ''}) -> Look {
   switch kind {
     case 1 { return ${SAND_MOTION ? 'Look(vec2f(0.022, 0.028), 1.05, 0.0075)' : 'Look(vec2f(0.035), 1.6, 0.010)'}; }
     case 2 { return Look(vec2f(0.052), 1.7, 0.012); }
-    case 3 { return Look(vec2f(0.10, 0.14), 2.5, 0.03); }
+    case 3 { ${PLANT_MOTION ? `if (own > 0.98) { return Look(vec2f(0.062, 0.31), 1.3, 0.05); }
+             return Look(vec2f(0.079, 0.123), 1.95, 0.026);` : 'return Look(vec2f(0.10, 0.14), 2.5, 0.03);'} }
     case 4 { return Look(vec2f(0.018, 0.40), 1.2, 0.05); }
     case 5 { return Look(vec2f(0.05), 1.6, 0.012); }
     case 6 { return Look(vec2f(0.20), 1.6, 0.05); }
     case 7 { return Look(vec2f(0.24), 1.6, 0.03); }
     case 8 { return Look(vec2f(0.10 + life * 0.26), 1.5, 0.02); }
     case 9 { return Look(vec2f(clamp(5.0 - life * 0.45, 1.0, 5.0)), 1.6, 0.11); }       // (4.6 - 0.65 life until round 2, for lives of 3..6 s)
-    case 11 { return Look(vec2f(0.07, 0.10), 2.4, 0.022); }
+    case 11 { return ${PLANT_MOTION ? 'Look(vec2f(0.057, 0.088), 1.85, 0.019)' : 'Look(vec2f(0.07, 0.10), 2.4, 0.022)'}; }
     case 12 { return Look(vec2f(0.035), 1.6, 0.008); }
     case 13 { return Look(vec2f(0.11), 2.0, 0.02); }
     case 14 { return Look(vec2f(0.016), 1.1, 0.006); }       // (a splash's droplet, from build 1058: a geyser's drop until then, never born)
@@ -2408,6 +2411,21 @@ fn fieldAt(q : vec2f) -> f32 {
         pt.pos = vec3f(q.x, sf.x + hgt, q.y);
         pt.vel = v + vec3f(r4 - 0.5, 0.0, r5 - 0.5) * 0.6;
         var own = r6 * 0.98;
+        ${PLANT_MOTION ? `// In kind 3's fraction, ground litter below half, canopy leaves above, the last
+        // two hundredths for twigs. A hard gust or shock can break wood only from a living crown.
+        if (kind == 3) {
+          own = r6 * 0.49;
+          if (xx.y > 0.12 && (windy > 0.0 || dot(wnd.xy, wnd.xy) > 64.0${IMPACTS ? ' || blow > 0.0' : ''})) {
+            own = 0.5 + 0.47 * r6;
+            pt.pos.y = max(pt.pos.y, sf.x + (2.8 + 5.7 * r5) * (0.65 + 0.35 * xx.y));
+            let snap = dot(wnd.xy, wnd.xy) > 484.0${IMPACTS ? ' || blow > 0.38' : ''};
+            if (snap && fract(17.0 * r1) < 0.036 * xx.y && s.w < 0.1) {
+              own = 0.981 + 0.018 * r6;
+              pt.vel = pt.vel * 0.42 + vec3f(0.0, 0.6 + r5, 0.0);
+              life = 3.5 + 1.5 * r1;
+            }
+          }
+        }` : ''}
         // (blown sand off broken glass is glass grit: its own number over GLASS_GRIT, the more of it the more shards lie there)
         if (kind == 1) { own = select(r6 * ${GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
@@ -2454,7 +2472,8 @@ fn fieldAt(q : vec2f) -> f32 {
       }` : ''}
     }
     case 2 { drag = 3.0; fall = 0.9; gusty = 0.7; }
-    case 3 { drag = 2.6; fall = 1.1; gusty = 1.4; }
+    case 3 { drag = 2.6; fall = 1.1; gusty = 1.4;${PLANT_MOTION ? `
+      if (own > 0.98) { drag = 1.1; fall = 9.2; gusty = 0.25; }` : ''} }
     case 4 { drag = 3.0; fall = 9.0; gusty = 0.0; }
     case 5 { drag = 2.0; fall = -1.2; gusty = 0.8; }
     case 6 { drag = 0.6; fall = 0.0; gusty = 0.0; }
@@ -2474,6 +2493,15 @@ fn fieldAt(q : vec2f) -> f32 {
   var pullDown = fall * gr.x;
   if (fall < 0.0) { pullDown = fall * clamp(2.0 - gr.x, 0.15, 3.5); }
   var want = vec3f(wnd.x * higher, wnd.w - pullDown, wnd.y * higher);
+  ${PLANT_MOTION ? `if (kind == 3) {
+    if (own > 0.98) {
+      want = vec3f(want.x * 0.36, want.y, want.z * 0.36);
+    } else {
+      // A leaf slips sideways as it falls, then stalls and tips back the other way.
+      let sway = 4.0 * abs(fract(pt.life * 0.92 + own * 7.0) - 0.5) - 1.0;
+      want += vec3f(1.8 * sway, (0.5 - abs(sway)) * 1.5, (own - 0.5) * 2.2 * sway);
+    }
+  }` : ''}
   ${AIR_MOTION ? `// Neighbours ride the same rolls of air. A little individual flutter remains.
   // Three oscillations as before. Light flakes and leaves ride higher than grains.
   let airQ = q - U.drift.zw * 0.8;
@@ -2577,7 +2605,15 @@ fn fieldAt(q : vec2f) -> f32 {
   } else ` : ''}if (pos.y < sf.x + 0.02) {
     if (kind == 3 || kind == 11 || kind == 15) {      // a leaf, a petal or a blade lies where it lands, drifts on water, and is picked up again by a strong wind
       pos.y = sf.x + 0.03;
-      if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }
+      ${PLANT_MOTION ? `let wood = kind == 3 && own > 0.98;
+      if (sf.y > 0.03) {
+        v = vec3f(sf.z, 0.0, sf.w);
+      } else if (wood && v.y < -3.5) {
+        v = vec3f(v.x * 0.43, -v.y * 0.21, v.z * 0.43);
+      } else if (length(wnd.xy) < select(select(7.0, 4.8, kind == 11), 18.0, wood)) {
+        v = vec3f(0.0);
+      } else { v.y = select(1.2, 0.5, wood); }` :
+      'if (length(wnd.xy) < 7.0) { v = vec3f(sf.z, 0.0, sf.w) * step(0.05, sf.y); } else { v.y = 1.2; }'}
     }
     // A raindrop that lands bursts (from build 1058; until then it simply went out): on water about half of them,
     // on the ground a third, throw up a splash, a droplet that leaps a hand's breadth or two and falls back
@@ -2612,7 +2648,7 @@ fn fieldAt(q : vec2f) -> f32 {
   if (life > 0.0) {
     let clip = U.viewProj * vec4f(pos, 1.0);
     if (clip.w > 0.3 && abs(clip.x) < clip.w * 1.05 && abs(clip.y) < clip.w * 1.05) {
-      let lk = particleLook(kind, life);
+      let lk = particleLook(kind, life${PLANT_MOTION ? ', own' : ''});
       let px = clamp(lk.size / (clip.w * U.cam.w), vec2f(lk.minPx), vec2f(lk.maxFrac * U.camDir.w));
       atomicAdd(&census[kind], 1u);
       atomicAdd(&census[16 + kind], u32(4.0 * px.x * px.y / (U.c1.w * U.camDir.w) * 65536.0));
