@@ -1,7 +1,8 @@
 // What the powers leave on the ground (round G4, game/powerground.js), without a GPU: damp ground freezes and thaws
 // through its latent heat (an enthalpy, so that one big step and many small ones agree, and a bolt pays the same toll
 // as the sun), and frozen damp ground is cemented. Run: node tools/tests/powerground.test.mjs
-import { PG, thawStep, frozenOf, crushRun } from '../../src/game/powerground.js';
+import { PG, thawStep, frozenOf, crushRun, crushRingAt, crushPick } from '../../src/game/powerground.js';
+import { SLAM_MARK } from '../../src/game/crater.js';
 import { GROUND, GRANULAR } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -40,23 +41,42 @@ check('the shaders: GROUND spends the step through thawStep and cements frozen g
   check('heat stored at random in proportion thaws soaked ground in its time (within 5 %); to the nearest it stalls', n < 0 && d > 0 && Math.abs(d / due - 1) < 0.05, { due, dithered: d, nearest: n });
 }
 
-// the crush: compaction at most 0.5 m, the rest pushed out into a heaved rim, as much as was pushed (mass closure)
+// the crush: compaction at most 0.5 m, the rest pushed out into a heaved rim on a ring outside the footprint, as much
+// as was pushed (mass closure), however the crush is held, let go, slid, dragged, or a Throw lands and fades
 {
-  const n = 64, cs = 3, R = 12, X = 96, Z = 96, down = new Float64Array(n * n), press = new Float64Array(n * n), ring = new Float64Array(n * n);
-  const ss = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
-  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const d = Math.hypot((i + 0.5) * cs - X, (j + 0.5) * cs - Z) / R, k = j * n + i;
-    press[k] = Math.max(4 * (1 - ss(0.5, 1, d)) - 0.6, 0) * 1.0;           // (heavyAt's x for a 4 g crush, the soft factor 1)
-    ring[k] = 4 * ss(0.8, 1.05, d) * (1 - ss(1.05, 1.5, d)); }
-  let last = { pushed: 0, ring: 0 }, compacted = 0;
-  for (let r = 0; r < 60; r++) { const t = crushRun(down, press, ring, last, (4 / 30) * 3.4 * 1.3); compacted += t.compacted; last = t; }
-  // (the last run's push is laid on one more run: the stage runs once more while the crush is let go)
-  crushRun(down, new Float64Array(n * n), ring, last, 0);
-  let net = 0, hollow = 0, rim = 0, deepest = 0;
-  for (let k = 0; k < n * n; k++) { net += down[k]; if (down[k] > 0) hollow += down[k]; else rim -= down[k]; deepest = Math.max(deepest, down[k]); }
-  check('a 4 g crush still presses its hollow as deep (3.4 m)', Math.abs(deepest - 3.4) < 0.05, { deepest });
-  check('of it at most 0.5 m a cell is compaction; the rim holds the rest (closure 1e-9 of the hollow)', Math.abs(net - compacted) < 1e-9 * hollow && compacted <= 0.5 * press.filter(v => v > 0).length + 1e-9, { net, compacted, hollow, rim });
-  check('the rim stands up round the hollow (some 2/3 of the hollow\'s volume)', rim > 0.5 * hollow, { rim, hollow });
-  check('the shader caps compaction and lays the rim from the last run\'s sums', GROUND.includes('let pushed = max(down - dPress, 0.0) - min(max(down - dPress, 0.0), max(' + PG.compact + ' - max(dPress, 0.0), 0.0));') && GROUND.includes('down -= hv.w * (f32(atomicLoad(&groundMem[3])) / CRATER_FIX) / ringSum;'), {});
+  const n = 96, cs = 3, R = 12, dt = 4 / 30;
+  const scene = (name, path) => {      // path(run) -> brushes this run ([] once let go)
+    const down = new Float64Array(n * n), everPressed = new Uint8Array(n * n);
+    let last = { pushed: 0, ring: 0 }, lay = null, compacted = 0, pushed = 0, laid = 0;
+    for (let r = 0; r < 90; r++) {
+      const br = path(r);
+      for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) for (const b of br) if (Math.hypot((i + 0.5) * cs - b.x, (j + 0.5) * cs - b.z) < b.R && b.s > 0.6) everPressed[j * n + i] = 1;
+      const t = crushRun(down, n, cs, br, lay, last, dt);
+      compacted += t.compacted; pushed += t.pushed; laid += t.laid;
+      last = t; lay = t.count;
+      if (!br.length && !lay) break;      // (one run after it is let go lays the last push)
+    }
+    let net = 0, hollow = 0, rim = 0, deepest = 0, cells = 0;
+    for (let k = 0; k < n * n; k++) { net += down[k]; if (down[k] > 0) hollow += down[k]; else rim -= down[k]; deepest = Math.max(deepest, down[k]); cells += everPressed[k]; }
+    return { name, net, compacted, pushed, laid, hollow, rim, deepest, cells };
+  };
+  const c0 = n * cs / 2, hold = 60;
+  const held = scene('held', r => r < hold ? [{ x: c0, z: c0, R, s: 4 }] : []);
+  check('a 4 g crush still presses its hollow as deep (3.4 m)', Math.abs(held.deepest - 3.4) < 0.05, held);
+  const scenes = [held,
+    scene('slid (1 m a run)', r => r < hold ? [{ x: c0 - 30 + r, z: c0, R, s: 4 }] : []),
+    scene('dragged (6 m a run)', r => r < 20 ? [{ x: c0 - 60 + 6 * r, z: c0, R, s: 4 }] : []),
+    scene('dragged to and fro (3 m a run, 4 passes)', r => r < 80 ? [{ x: c0 - 30 + 3 * Math.abs(((r + 10) % 40) - 20), z: c0, R, s: 4 }] : []),
+    scene('a Throw landing, fading over 30 runs', r => r < 30 ? [{ x: c0, z: c0, R, s: 4 * (1 - r / 30) }] : [])];
+  for (const t of scenes) {
+    check(`${t.name}: what was laid is what was pushed (1e-9), and the ground holds all but the compaction (1e-9 of the hollow)`, Math.abs(t.laid - t.pushed) < 1e-9 * t.hollow && Math.abs(t.net - t.compacted) < 1e-9 * t.hollow, t);
+    check(`${t.name}: compaction no more than 0.5 m a pressed cell; the rim holds the rest`, t.compacted <= PG.compact * t.cells + 1e-9 && t.rim > 0.4 * t.hollow, t);
+  }
+  check('the rim\'s ring lies outside the footprint (nought inside the radius)', crushRingAt(0.99) === 0 && crushRingAt(1.15) === 1 && crushRingAt(1.6) === 0, {});
+  const bs = new Float32Array(36); bs.set([10, 20, 12, 4, 0, 0, 4, 1, 0, 0, 0, 0.5], 0); bs.set([50, 60, 8, 4, 0, 0, 5, 1, 0, 0, 0, 0], 12); bs.set([90, 90, 9, 4, 0, 0, 6, 3, 0, 0, 0, 0.5], 24);
+  const pk = crushPick(bs, 3, SLAM_MARK);
+  check('the ring is the strongest pressing brush\'s: a Slam\'s pulse is not, a Throw by its fade', pk && pk.x === 50 && pk.R === 8, pk);
+  check('the shader counts after the clamp and lays after it, on the two rings Sim passes', GROUND.includes('crushRing(q, U.crater[2])') && GROUND.includes('crushRing(q, U.crater[3])') && GROUND.includes('let inc = max(min(down, pressTo) - dPress, 0.0);'), {});
 }
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;

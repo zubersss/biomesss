@@ -14,7 +14,8 @@ import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SI
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
-import { CRATER, lipShapeSum } from '../game/crater.js';
+import { CRATER, SLAM_MARK, lipShapeSum } from '../game/crater.js';
+import { crushPick } from '../game/powerground.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -464,7 +465,8 @@ export class Sim {
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
     this.resetGen = (this.resetGen || 0) + 1; this.folkGen++;      // (houses lay their fuel again)
-    this._crater = null; this._settleUntil = 0;
+    this._crater = null; this._settleUntil = 0; this._crushCounted = null;
+    if (this.groundMem) this.device.queue.writeBuffer(this.groundMem, 12, new Uint32Array(4));      // (a crush's sums, round G4)
     const { map } = this;
     this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
@@ -942,8 +944,9 @@ export class Sim {
     let anyWater = 0, anyIce = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) { if (b[i * 12 + 3] === 3) anyWater = 1; else if (b[i * 12 + 3] === 5) anyIce = 2; }
     const { digging } = this._craterLanes(world, u);
+    const laying = this._crushLanes(world, u);
     const calm = !mTime && !mStrike && !light && !(u[SIM_PORTAL + 3] > 0) && !digging;
-    const acting = heavy || light || drag || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1 || digging;
+    const acting = heavy || light || drag || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1 || digging || laying;
     // (round G3: once the powers that make marks stop, the marks stay awake while the earth still slides, the ground
     // state's own word on its last run (groundMem[2], read back: _slidRead), up to 60 steps, two seconds. Not through
     // calm: the water's tiles rest as they would.)
@@ -993,6 +996,26 @@ export class Sim {
     u[o] = c.x; u[o + 1] = c.z; u[o + 2] = c.R; u[o + 3] = 0;
     u[o + 4] = CRATER.floor * c.R; u[o + 5] = CRATER.rim * c.R; u[o + 6] = c.lipSum; u[o + 7] = flags;
     return out;
+  }
+
+  // A crush's rim (round G4, wgsl/sim.js GROUND, game/powerground.js): on each run of the ground state, the ring that
+  // run counts its push against (crushPick: the strongest gravity brush that presses) in U.crater[2], and the ring the
+  // last run counted against, which this run lays that push on, in U.crater[3]; step() moves the last run's sums across
+  // before the run (groundMem[5..6] to [3..4]), or clears them all when nothing was counted (a fresh start). So one
+  // run more after a crush is let go lays its last push. Returns whether this run lays one (the marks stay awake).
+  _crushLanes(world, u) {
+    const o = SIM_CRATER + 8;
+    for (let i = 0; i < 8; i++) u[o + i] = 0;
+    this._crushRun = null;
+    if (!(POWERGROUND && CRATERS)) return false;
+    const by = this.stageOf[this.schedule] || {}, st = by['ground state'];
+    if (!st || this.steps % st.period !== st.phase || this.off.has('ground state')) { if (this.off.has('ground state')) this._crushCounted = null; return false; }
+    const count = crushPick(world.brushes, MAX_BRUSHES, SLAM_MARK), lay = this._crushCounted || null;
+    if (count) { u[o] = count.x; u[o + 1] = count.z; u[o + 2] = count.R; u[o + 3] = 1; }
+    if (lay) { u[o + 4] = lay.x; u[o + 5] = lay.z; u[o + 6] = lay.R; u[o + 7] = 1; }
+    this._crushRun = { lay: !!lay, count: !!count };
+    this._crushCounted = count;
+    return !!lay;
   }
 
   // The trial of a stage's two forms (see alts): each run's time from the frame's stopwatch goes to the form that ran
@@ -1055,7 +1078,11 @@ export class Sim {
       if (slidLook) enc.clearBuffer(this.groundMem, 8, 4);
       // (a crush's rim, round G4: what the ground state pushed out on its last run and the rim's shape, across to [3..4]
       // for this run to raise the rim by; [5..6] cleared for this run's)
-      if (POWERGROUND && CRATERS && st.name === 'ground state' && this.ubo.data[35] > 0) { enc.copyBufferToBuffer(this.groundMem, 20, this.rimHold, 0, 8); enc.clearBuffer(this.groundMem, 20, 8); enc.copyBufferToBuffer(this.rimHold, 0, this.groundMem, 12, 8); }
+      const cr = this._crushRun;
+      if (POWERGROUND && CRATERS && st.name === 'ground state' && cr && (cr.lay || cr.count)) {
+        if (cr.lay) { enc.copyBufferToBuffer(this.groundMem, 20, this.rimHold, 0, 8); enc.clearBuffer(this.groundMem, 20, 8); enc.copyBufferToBuffer(this.rimHold, 0, this.groundMem, 12, 8); }
+        else enc.clearBuffer(this.groundMem, 12, 16);
+      }
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);

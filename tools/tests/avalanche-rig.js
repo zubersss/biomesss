@@ -2,12 +2,15 @@
 // degrees, its top), set it off with a ring of force (a bolt's thunderclap, 2 kPa), and over 30 s at the phone's
 // schedule measure: the area released, the fastest flow (M.y = 2 + u / 60), how far down it ran (its farthest deposit
 // and the alpha angle from the release's top), and the snow in all (ground and air) before and after.
-// Before / after: add &avalanche=0. node tools/phys.cjs tools/tests/avalanche-rig.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --out /tmp/av.png --w 640 --h 360
+// Before / after: add &avalanche=0; &cold=1 takes the melt out of the snow's budget. node tools/phys.cjs tools/tests/avalanche-rig.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --out /tmp/av.png --w 640 --h 360
 g.pause(true);
 const { engine, world, gpu, powers, map } = g, { sim } = engine;
 const n = map.n, cell = map.cell, A = cell * cell, out = {}, fails = [], on = new URLSearchParams(location.search).get('avalanche') !== '0';
 const want = (name, ok, info) => { if (!ok) fails.push(name + ' ' + JSON.stringify(info)); };
-sim.setSchedule(2); sim.reset(); powers.reset(); h.clearBrushes(); world.time = 0; world.dt = 1 / 30; world.wind = [0.01, 0]; world.rain = 0; world.gust = 0;
+sim.setSchedule(2); sim.reset(); powers.reset(); h.clearBrushes();
+// (&cold=1: the air 30 degrees colder everywhere, after the reset so its cooling with height stands: no snow melts,
+// so the budget is the avalanche's alone)
+if (new URLSearchParams(location.search).get('cold') === '1') map.meta.airTemp -= 30; world.time = 0; world.dt = 1 / 30; world.wind = [0.01, 0]; world.rain = 0; world.gust = 0;
 // (let what stands past its angle of rest at the start run first: the hill settles before the test)
 await h.run(300);
 const G = await h.read('G'), M0 = await h.read('M');

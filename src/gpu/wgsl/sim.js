@@ -2,7 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../g
 import { DRIFT, USTAR_PER_U, SNOW_RHO } from '../../game/drift.js';
 import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 import { SLAM_MARK, CRATER } from '../../game/crater.js';
-import { PG } from '../../game/powerground.js';
+import { PG, CRUSH_RING } from '../../game/powerground.js';
 import { AVAL } from '../../game/avalanche.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -28,7 +28,7 @@ export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 1
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
 export const SIM_CRATER = SIM_CFD + 4;                                                    // and `crater`
-export const SIM_FLOATS = SIM_CRATER + 8;
+export const SIM_FLOATS = SIM_CRATER + 16;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -145,10 +145,11 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
-${CRATERS ? `  crater : array<vec4f, 2>,      // a crater being dug (game/crater.js): x, z, its radius R (m), - | the floor below the land and
+${CRATERS ? `  crater : array<vec4f, 4>,      // a crater being dug (game/crater.js): x, z, its radius R (m), - | the floor below the land and
                                  // the rim's crest above it (m), the shape's raised part summed over the cells (m), which pass
                                  // runs this step (1 the ground state's bowl, 2 the sand and snow's, 4 and 8 their lips: see
-                                 // Sim._craterLanes)` : ''}
+                                 // Sim._craterLanes) | a crush's rim (round G4): the ring this run counts against x, z, R, 1
+                                 // (0: none) | the ring the last run counted against, which this run lays on (Sim._crushLanes)` : ''}
 }
 // The baked terrain wind turned to the wind blowing now and scaled to its strength
 fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
@@ -503,6 +504,14 @@ const CRATER_FIX = 262144.0;
 fn craterLipScale(earth : u32, cover : u32) -> f32 { return (f32(earth) + f32(cover)) / CRATER_FIX / max(U.crater[1].z, 1e-6); }
 // (the change a pass makes: the bowl's in the first, the lip's, scaled, in the second)
 fn craterPass(dz : f32, dig : bool, lipK : f32) -> f32 { return select(max(dz, 0.0) * lipK, min(dz, 0.0), dig); }
+${POWERGROUND ? `// The ring a crush heaves its rim on (round G4, game/powerground.js crushRingAt): just outside the footprint, from
+// ${CRUSH_RING.inner} to ${CRUSH_RING.outer} times its radius, high at ${CRUSH_RING.crest}; a lane of U.crater (x, z, R, 1; w 0: none).
+fn crushRing(q : vec2f, r : vec4f) -> f32 {
+  if (r.w <= 0.0) { return 0.0; }
+  let d = distance(q, r.xy) / max(r.z, 0.01);
+  return smoothstep(${f32s(CRUSH_RING.inner)}, ${f32s(CRUSH_RING.crest)}, d) * (1.0 - smoothstep(${f32s(CRUSH_RING.crest)}, ${f32s(CRUSH_RING.outer)}, d));
+}
+` : ''}
 // (the cover of sand and snow from which a lip is laid as that cover, not as earth: both stages ask the same of the
 // same old layers, so what one leaves the other does)
 const CRATER_COVER = 0.02;
@@ -1979,22 +1988,15 @@ fn groundCell(id : vec3u) -> u32 {
   // (the second mark is how far down the ground has gone; where it was pushed up round a hollow, it is below nought)
   // (a slam's hollow is the crater it digs, below: only a crush held presses one)
   var down = e0.y;
-  ${CRATERS && POWERGROUND ? `// (round G4, game/powerground.js: of the hollow a crush presses, only the first ${PG.compact} m is the ground giving up its
-  // pores (the top ~3 m of loose ground losing some 15 %); the rest is a bearing failure: the ground under the load is
-  // pushed out sideways and comes up round it as a heaved rim. Each run adds up what it pushed out (groundMem[5]) and
-  // the rim's shape over its cells (heavyAt's ring, [6]); the next run raises the rim by exactly that, over that
-  // ([3], [4], the last run's: Sim.step moves them across before the run). Glass does not yield. Until this round the
-  // hollow went nowhere and its ring held a tenth of it.)
+  ${CRATERS && POWERGROUND ? `// (round G4, game/powerground.js: of the hollow a crush presses, only the first ${PG.compact} m under the land as
+  // built is the ground giving up its pores (the top ~3 m of loose ground losing some 15 %); the rest is a bearing
+  // failure: the ground under the load is pushed out sideways and comes up round it as a heaved rim. What it pushed is
+  // counted, and the rim laid, after the step's clamp below. Glass does not yield. Until this round the hollow went
+  // nowhere and its ring held a tenth of it.)
   let pressD = max(hv.z - 0.6, 0.0) * (1.0 - step(0.5, glass));
   let dPress = down;
   if (pressD > 0.0) { down = max(down, min(pressD * soft, down + dt * pressD * 1.3)); }
-  let pushed = max(down - dPress, 0.0) - min(max(down - dPress, 0.0), max(${f32s(PG.compact)} - max(dPress, 0.0), 0.0));
-  if (pushed > 0.0) { atomicAdd(&groundMem[5], u32(pushed * CRATER_FIX + cellRand(p, 71u))); }
-  if (hv.w > 0.0) {
-    atomicAdd(&groundMem[6], u32(hv.w * ${f32s(PG.ringFix)} + cellRand(p, 72u)));
-    let ringSum = f32(atomicLoad(&groundMem[4])) / ${f32s(PG.ringFix)};
-    if (ringSum > 0.0) { down -= hv.w * (f32(atomicLoad(&groundMem[3])) / CRATER_FIX) / ringSum; }
-  }` : CRATERS ? `let pressD = max(hv.z - 0.6, 0.0);
+  let pressTo = down;` : CRATERS ? `let pressD = max(hv.z - 0.6, 0.0);
   if (pressD > 0.0) { down = max(down, min(pressD * soft, down + dt * pressD * 1.3)); }
   else if (hv.w > 0.3 && down <= 0.02) { down = min(down, max(-hv.w * 0.3 * soft, down - dt * hv.w * 0.5)); }` :
   `if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
@@ -2102,7 +2104,25 @@ fn groundCell(id : vec3u) -> u32 {
     down = clamp(down, min(e0.y, max(max(eN.x, eN.y), max(eN.z, eN.w)) - stepMax), max(e0.y, min(min(eN.x, eN.y), min(eN.z, eN.w)) + stepMax));
   }
   down = finiteOr(down, e0.y);
-${CRATERS ? `  // ---- a crater (game/crater.js), in two passes on the runs Sim._craterLanes picks (see craterAt). The bowl: the snow
+${CRATERS && POWERGROUND ? `  // ---- a crush's rim (round G4, game/powerground.js crushRun, its twin). What the press moved, after the clamp took
+  // its share; of it, the part between the land as built and ${PG.compact} m under it is compaction, the rest pushed out
+  // (a rim pressed back down above the built land is all pushed). Each run adds up what it pushed (groundMem[5]) and
+  // the shape of the ring it counts against (U.crater[2], Sim's pick of the brushes: CRUSH_RING, just outside the
+  // footprint) over the cells ([6]); the next run lays exactly that on that same ring (U.crater[3], with [3] and [4]:
+  // Sim moves them across before the run), however the crush has since moved, faded or let go: one run more lays the
+  // last push. Laid after the clamp, which would hold some of it back and lose it; stored rounded at random in
+  // proportion, so that small rises add up (see dither16).
+  let inc = max(min(down, pressTo) - dPress, 0.0);
+  let pushed = inc - (clamp(dPress + inc, 0.0, ${f32s(PG.compact)}) - clamp(dPress, 0.0, ${f32s(PG.compact)}));
+  let ringNow = crushRing(q, U.crater[2]);
+  let layW = crushRing(q, U.crater[3]);
+  let layRing = f32(atomicLoad(&groundMem[4])) / ${f32s(PG.ringFix)};
+  let laid = select(0.0, layW * (f32(atomicLoad(&groundMem[3])) / CRATER_FIX) / layRing, layW > 0.0 && layRing > 0.0);
+  down -= laid;
+  if (inc > 0.0 || laid > 0.0) { down = sign(down) * dither16(abs(down), cellRand(p, 74u)); }
+  if (pushed > 0.0) { atomicAdd(&groundMem[5], u32(pushed * CRATER_FIX + cellRand(p, 71u))); }
+  if (ringNow > 0.0) { atomicAdd(&groundMem[6], u32(ringNow * ${f32s(PG.ringFix)} + cellRand(p, 72u))); }
+` : ''}${CRATERS ? `  // ---- a crater (game/crater.js), in two passes on the runs Sim._craterLanes picks (see craterAt). The bowl: the snow
   // and the sand go first (the sand and snow stage takes those, from these same layers), then the earth under them, as
   // deep again as the bowl but never below its floor under the land as built (one dug into another as deep digs nothing
   // more there; game/crater.js bowlDown); what it takes is added up. The lip, on a later run: everything the shape

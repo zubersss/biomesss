@@ -9,7 +9,7 @@ const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ?
 const near = (a, b, e) => Math.abs(a - b) <= e;
 
 check('the engine and the powers agree on the storms: how many slots (the storms and the Water\'s rain), how many numbers each, the mark of a storm\'s gusts', STORMS === STORM_SLOTS && STORM.most === STORM_SLOTS - 1 && STORM_FLOATS === P_FLOATS && STORM_GUST === GUST, { STORMS, STORM_FLOATS, STORM_GUST });
-check('the simulation\'s uniforms end with the four rain slots and their falls (then the far grass, the splashes, the turn of the baked wind and the crater)', SIM_STORMS + 16 === SIM_FALLS && SIM_FALLS + 4 === SIM_FAR && SIM_FAR + 16 === SIM_SPLASH && SIM_SPLASH + 8 === SIM_CFD && SIM_CFD + 4 === SIM_CRATER && SIM_CRATER + 8 === SIM_FLOATS && SIM_FLOATS % 4 === 0, { SIM_STORMS, SIM_FALLS, SIM_FLOATS });
+check('the simulation\'s uniforms end with the four rain slots and their falls (then the far grass, the splashes, the turn of the baked wind, the crater and a crush\'s rims)', SIM_STORMS + 16 === SIM_FALLS && SIM_FALLS + 4 === SIM_FAR && SIM_FAR + 16 === SIM_SPLASH && SIM_SPLASH + 8 === SIM_CFD && SIM_CFD + 4 === SIM_CRATER && SIM_CRATER + 16 === SIM_FLOATS && SIM_FLOATS % 4 === 0, { SIM_STORMS, SIM_FALLS, SIM_FLOATS });
 
 // the powers, fed thumbs; the engine's sky part, fed the powers' storms (the window's corner at 9000, 7000 in the world)
 const brushes = new Float32Array(96), P = new Powers(brushes);
