@@ -10,7 +10,7 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_CRATER, CRATERS, SLOPES, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
@@ -458,7 +458,7 @@ export class Sim {
   // Puts every field back to how the map was built. One field at a time, so little memory is held at once.
   reset() {
     this.resetGen = (this.resetGen || 0) + 1; this.folkGen++;      // (houses lay their fuel again)
-    this._crater = null;
+    this._crater = null; this._settleUntil = 0;
     const { map } = this;
     this.kept.clear(); this._keep = null;
     // The air cools with height so that it freezes exactly at the map's snow line.
@@ -966,10 +966,12 @@ export class Sim {
       }
     }
     const c = this._crater;
-    if (!c) return false;
+    // (and for 60 steps, two seconds, after one is dug, so that its walls and what it cut into slump to their angle of
+    // rest: round G3, the ground state's slide, which works only while the marks are awake)
+    if (!c) return SLOPES && s < (this._settleUntil || 0);
     let flags = 0;
     if (!c.ground && (runs('ground state') || this.off.has('ground state'))) { c.ground = true; if (runs('ground state')) flags |= 1; }
-    if (c.ground && runs('sand and snow')) { flags |= 2; this._crater = null; }
+    if (c.ground && runs('sand and snow')) { flags |= 2; this._crater = null; this._settleUntil = s + 60; }
     else if (c.ground && this.off.has('sand and snow')) this._crater = null;
     u[o] = c.x; u[o + 1] = c.z; u[o + 2] = c.R; u[o + 3] = c.lip;
     u[o + 4] = CRATER.floor * c.R; u[o + 5] = CRATER.rim * c.R; u[o + 6] = CRATER.reach; u[o + 7] = flags;

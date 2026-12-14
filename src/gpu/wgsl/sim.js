@@ -1,5 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { DRIFT, USTAR_PER_U } from '../../game/drift.js';
+import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -50,6 +51,8 @@ export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(lo
 // sheet's slump and the window's rim; lifted water moved by sides): the Slam presses its old hollow again.
 export const MEMORY = typeof location === 'undefined' || new URLSearchParams(location.search).get('memory') !== '0';
 export const CRATERS = MEMORY;
+// ?slopes=0 builds the ground state before round G3 (the earth the powers moved does not slump: game/slopes.js)
+export const SLOPES = typeof location === 'undefined' || new URLSearchParams(location.search).get('slopes') !== '0';
 // ?drift=0 builds the sand and snow's pickup as before round G2 (Owen's flux, game/drift.js)
 export const DRIFTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('drift') !== '0';
 const f32s = x => { const t = String(x); return /[.e]/.test(t) ? t : t + '.0'; };
@@ -443,6 +446,8 @@ fn craterAt(q : vec2f) -> f32 {
 // (the cover of sand and snow from which a lip is laid as that cover, not as earth: both stages ask the same of the
 // same old layers, so what one leaves the other does)
 const CRATER_COVER = 0.02;
+// The steepest the earth the powers move stands (rise over run: 38.7 degrees; game/slopes.js)
+const TAN_EARTH = ${f32s(SLOPE_TAN.tan)};
 // A cell's layers (sand, snow, leaves, ash) once a crater's change dz is made in them: the snow first and then the
 // sand taken out of the bowl (the earth under them is the ground state's), the lip laid as the snow or sand that lies there.
 fn craterLay(l : vec4f, dz : f32) -> vec4f {
@@ -1827,6 +1832,26 @@ fn groundCell(id : vec3u) -> u32 {
     // (stored as a 16-bit float, rounded up or down at random so that the volume holds on average: see dither16)
     down = sign(down) * dither16(abs(down), cellRand(p, 66u));
   }
+  ${SLOPES ? `// ---- round G3 (game/slopes.js): the earth the powers moved slumps to its angle of rest. Between each pair of cells
+  // whose solid surfaces differ by more than a cell times TAN_EARTH (0.8: gravel and broken ground stand at 38..40
+  // degrees), a share of the excess runs down, worked out by both cells from the same old values, so that what one
+  // gives the other takes. Only loose ground moves: what a power raised (the marks below nought) slides off, and a
+  // hole a power dug (above nought) takes in its wall, no further than to fill it back to the land as it was; the
+  // land as built, a cliff, a hill's steep face, never moves. Worked only while the marks are awake (a power that
+  // makes them acts, and for two seconds after a crater: Sim._craterLanes): nothing at rest.
+  if (!marksRest) {
+    let eN = vec4f(textureLoad(tE, pL, 0).y, textureLoad(tE, pR, 0).y, textureLoad(tE, pD, 0).y, textureLoad(tE, pU, 0).y);
+    let gN = vec4f(textureLoad(tGround0, pL, 0).r, textureLoad(tGround0, pR, 0).r, textureLoad(tGround0, pD, 0).r, textureLoad(tGround0, pU, 0).r);
+    let dh = vec4f(textureLoad(tGround0, p, 0).r - e0.y) - (gN - eN);          // > 0: this cell stands higher
+    let excess = max(abs(dh) - vec4f(cell * TAN_EARTH), vec4f(0.0));
+    // (what may move between the two: the higher one's raised earth and the lower one's hole; a quarter of it a pair,
+    // so that four neighbours together cannot overfill a hole)
+    let loose = select(max(-eN, vec4f(0.0)) + vec4f(max(e0.y, 0.0)), vec4f(max(-e0.y, 0.0)) + max(eN, vec4f(0.0)), dh > vec4f(0.0));
+    // (no more than a fifth of the excess a step, as the sand's slides: more overshoots into a checkerboard)
+    let give = min(excess * min(0.1 * PERIOD, 0.2), loose * ${f32s(SLOPE_TAN.share)}) * sign(dh);
+    let slid = give.x + give.y + give.z + give.w;
+    if (slid != 0.0) { let dn = down + slid; down = sign(dn) * dither16(abs(dn), cellRand(p, 67u)); }
+  }` : ''}
   // ---- rewind: the spot goes back to how it was when the map was made (cracks close, hollows and domes level, burnt
   // trees stand again, char and glass are gone, the fire is out, the ground's heat is the air's)
   if (tq.y > 0.0) {
