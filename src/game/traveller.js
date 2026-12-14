@@ -5,6 +5,7 @@
 import { Hands, RELAXED, FIST, GRIP, FLAT } from './hands.js';
 import { HELD } from './held.js';
 import { Cast } from './gestures.js';
+import { AirCloth, AIR_VEC4 } from './clothair.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
 const { sin, cos, min, max, sqrt, abs, PI } = Math;   // (no Math.hypot: in this code it was not reduced, and made garbage on every call)
@@ -29,11 +30,16 @@ export const BRACE_BODY = { drop: .55, back: .10, hinge: .9, bend: .25, gaze: .8
 export const KNEEL = { back: .40, heel: .9, knee: -.25 };
 export const BALANCE = { out: .34, down: .22, back: .18 };
 // 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
-// (the lag of each, model space), 36 the skirt (x: how far it drapes between the knees), 40 the stream's way from the casting palm and which hand, then a matrix
-// per joint.
-export const PALETTE_OFFSET = 44;
+// (the lag of each, model space), 36 the skirt (x: how far it drapes between the knees), 40 the stream's way from the casting palm and which hand,
+// 44 the cloth and hair in the air (H9, game/clothair.js: AIR_VEC4 vec4, a node's offset and flutter each, then the
+// flutter's phase and whether it is on), then a matrix per joint.
+export const AIR_OFFSET = 44;
+export const PALETTE_OFFSET = AIR_OFFSET + 4*AIR_VEC4;
 export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
 const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+// (?clothair=0: the cloth and hair as before H9, the robe's pendulum and the painted ripples)
+const CLOTH_AIR = query?.get('clothair') !== '0';
+const STILL_AIR = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1 };
 // ?gest=0: the one static pose per power of before, for comparison.
 export const NEW_GESTURES = !query || query.get('gest') !== '0';
 // The rest-pose frame of each hand (pack v1 has none in its header): the way the fingers point and the palm faces.
@@ -209,7 +215,7 @@ export class TravellerMotion {
     this.v8=[0,1,2,3,4].map(()=>new Float64Array(3));
     this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.airCloth=new AirCloth(); this.airCloth.on=CLOTH_AIR; this.slewMost=.5; this.slewMost=0; this.deepest=.5; this.deepest=0; this.ankleY=new Float32Array(3);
     this.reset();
   }
   reset() {
@@ -450,6 +456,10 @@ export class TravellerMotion {
     }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
+    // the cloth and hair in the world's air (H9): the air at the hero (world.heroAir, main.js: the PROBE lane), a held
+    // fireball's plume, the casting arm
+    { const A=world&&world.heroAir||STILL_AIR, F=world&&world.heroFire||null, side=this.gestures&&this.cast.kind>=0?this.cast.lead:-1;
+      this.airCloth.step(dt,u,PALETTE_OFFSET,this.joints,A,F,side,AIR_OFFSET); }
   }
   // Sleeves trail fast moves: each is a lightly damped spring driven by how fast the forearm moves in the body's own
   // axes, so running and turning are left to the wind and only gestures show. (The hair had one too, but the hair

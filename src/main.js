@@ -57,6 +57,9 @@ const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
 const castHandAt = new Float64Array(3);
 const handBall = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0 };
+const heroAir = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1 }, heroFire = { x: 0, y: 0, z: 0, r: 0 };
+// (?heroWind=x,z: the air at the hero alone set to that wind, m/s, for the rigs' pictures of the cloth: H9)
+const HERO_WIND = (params.get('heroWind') || '').split(',').map(Number);
 const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
   heightAt: (x, z) => map.solidAt(x, z), top: 1400 };
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
@@ -675,6 +678,15 @@ function frame(t, interval) {
   world.castThrown = powers.thrown;    // (the momentum what left the hand this frame carries: the recoil, game/held.js)
   // (a ball of water the Gather holds: the hands cup about it (game/gestures.js), and a small one is drawn between them,
   // HELD.water, shrinking into the stream over HELD.water.shrink s once it is sent; the ball itself is where it was)
+  // (H9: the air at the hero for their cloth and hair, game/clothair.js: the PROBE lane's wind (the powers' gusts,
+  // whirls, downbursts and portals in it), the plume's w (pr[54]), Gravity's pull and gravity; and a held fireball)
+  { const A = heroAir, pr = engine.sim.probe, ok = engine.sim.probeReady;
+    A.wx = around.windX || 0; A.wz = around.windZ || 0; A.w = ok ? (pr[54] || 0) : 0;
+    if (HERO_WIND.length === 2 && HERO_WIND.every(Number.isFinite)) { A.wx = HERO_WIND[0]; A.wz = HERO_WIND[1]; }
+    A.pullX = around.pullX || 0; A.pullY = around.pullY || 0; A.pullZ = around.pullZ || 0; A.gravity = around.gravity ?? 1;
+    world.heroAir = A;
+    let bl = null; for (let i = 0; i < powers.balls.length; i++) { const b = powers.balls[i]; if (b.inHand && b.handDrawn) { bl = b; break; } }
+    if (bl) { heroFire.x = bl.x; heroFire.y = bl.y; heroFire.z = bl.z; heroFire.r = bl.r; world.heroFire = heroFire; } else world.heroFire = null; }
   world.castBall = powers.active === 3 && !!powers.wb.hand;
   { const H = world.heroHands, hb = handBall;
     if (world.castBall && H) { hb.shrink = 0; hb.on = true; }

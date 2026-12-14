@@ -1887,7 +1887,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
-  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
+  // (.z: the player's plume, the wind grid's heat-rise w where they stand, m/s, the same air that lifts the smoke:
+  // the hero's cloth and hair rise in it, game/clothair.js; H9)
+  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0,
+                     finiteOr(textureSampleLevel(tWind, sLin, c / size, 0.0).w, 0.0), 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
   // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
   // the floor from there to wherever the player has got to by the time the answer is used)

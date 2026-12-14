@@ -5789,3 +5789,28 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
     pole, subarray views in Hands.step and gpu/traveller.js), for-in over the goal and body (keyed stores boxed),
     RegExp tests of the form each frame, doubles passed or returned where a field does (quaternion's QA, slew's
     slewMost, keepOut's deepest).
+
+### H9: the cloth and hair in the world's air (game/clothair.js)
+- Ten pendulums on the skeleton: two locks of hair down the back (1 cm x 0.55 m, 9 g, A 0.0055 m^2, Cd 1.1), six hem
+  panels round the waist (a light robe, 0.2 kg/m^2: 0.5 x 0.4 m, 40 g, A 0.2 m^2 seen face-on, Cd 1.2), two sleeves
+  (elbow to cuff, 10 g, 0.05 m^2). Each hangs a fixed length from its anchor, pulled by gravity along its own skinned
+  rest direction (so still air and a still body leave it exactly where the mesh has it, and it is a true pendulum
+  against the air: a 5 m/s side wind holds a lock at atan(D/W), 46 degrees), dragged by 0.5 rho Cd A |v_rel| v_rel
+  (implicit per substep, h <= 1/120 s), Gravity's pull and gravity on its mass. The hem is kept out of the legs and
+  can come in toward them along its own side to no less than 0.85 of where it hangs (one sheet, not a fringe: the
+  windward side bunches, the lee side blows out); hair and sleeves out of the torso; no node pushed nearer than the
+  mesh's own rest place already is.
+- The air: world.heroAir (main.js) = the PROBE lane at the player (wind with the powers' gusts, whirls, downbursts
+  and portals; outBuf[13].z, new, pr[54]: the wind grid's heat-rise w, the plume that lifts the smoke) and the pulls;
+  world.heroFire = a held fireball, a point heat source w(z) = (g Q / (rho cp T))^(1/3) z^(-1/3) for the hair and
+  the casting sleeve within 0.5 m (Q0 20 kW GAME FACTOR, by the ball's area).
+- The shader: each loose vertex goes with its pendulum by how far down it hangs (hem: six panels blended by bearing,
+  hair: the two locks across, sleeves: the forearm's, not the hands), and flutters along its normal by the dynamic
+  pressure (1 mm per Pa, at most 3 cm) at a Strouhal rate 0.2 |v_rel| / 0.5 m, at most 7 Hz.
+- MERGE NOTE: the traveller UBO grew 11 vec4 (AIR_OFFSET 44); PALETTE_OFFSET moved 44 -> 88, TRAVELLER_FLOATS 748 -> 792.
+- ?clothair=0: the robe's pendulum and the painted ripples as before. ?heroWind=x,z sets the air at the hero alone
+  (the rigs' pictures).
+- clothair.test: (a) 46.1 deg against 45.8 predicted; (b) a 10 m/s gust lifts the sleeve 7.6 cm; (c) still air
+  5e-15 m at 30 and 60 fps; (d) finite through a 40 m/s gust, a 500 m jump, dt 0.1; (e) 5 us a step on the desktop;
+  (f) a 10 m/s side wind: lee panels 24 cm out, the windward one held at 4 cm. cast-garbage runs it in a 6 m/s wind:
+  no more garbage.

@@ -8,6 +8,7 @@ struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
   sleeveL : vec4f, sleeveR : vec4f, skirt : vec4f, stream : vec4f,
+  air : array<vec4f,11>,
   bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
@@ -71,10 +72,35 @@ struct Out {
     let onHand=dot(select(vec4f(0.0),vec4f(1.0),(j==vec4u(15u))|(j==vec4u(23u))|(j>=vec4u(24u))),w);
     let sleeve=n.w*(1.0-onHand)*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u));
     p+=sleeve*min(1.0,.06/max(length(sleeve),1e-4));
+    if (B.air[10].y>.5) {
+      // H9: the cloth and hair in the world's air (game/clothair.js): each loose vertex goes with its pendulum by how far
+      // down it it hangs (a pendulum swings as a line from its anchor), and flutters by the air's dynamic pressure.
+      // Hair: down the back (+z), the spine's; the two locks blended across. The hem: the legs' loose cloth, six
+      // panels round the waist blended by the vertex's bearing. Sleeves: the forearms' loose cloth, not the hands.
+      let legs=share(j,w,1u,2u)+share(j,w,5u,6u);
+      let arms=share(j,w,13u,14u)+share(j,w,21u,22u);
+      var off=vec3f(0.0); var amp=0.0;
+      if (legs>.3) {
+        let down=clamp((1.02-rest.y)/.94,0.0,1.0);
+        let a=atan2(rest.x,rest.z)*(6.0/6.2831853); let i0=u32(floor(a+6.0))%6u; let i1=(i0+1u)%6u; let fa=fract(a+6.0);
+        let h=mix(B.air[2u+i0],B.air[2u+i1],fa);
+        off=h.xyz*down; amp=h.w*down;
+      } else if (arms>.3) {
+        let down=clamp((1.28-rest.y)/.27,0.0,1.0)*(1.0-onHand);
+        off=(B.air[8].xyz*share(j,w,13u,14u)+B.air[9].xyz*share(j,w,21u,22u))*down; amp=max(B.air[8].w,B.air[9].w)*down;
+      } else if (rest.z>.04 && rest.y>.95) {
+        let down=clamp((1.47-rest.y)/.45,0.0,1.0)*(1.0-onHand);
+        let h=mix(B.air[0],B.air[1],smoothstep(-.06,.06,rest.x));
+        off=h.xyz*down; amp=h.w*down;
+      }
+      let flutter=amp*sin(B.air[10].x+9.0*rest.y+6.0*rest.x+4.0*rest.z);
+      p+=off+normal*flutter;
+    } else {
     p.x+=loose*(trail.x+ripple);
     p.z+=loose*(trail.y+ripple*0.56);
     p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);
     normal.y+=loose*dot(normal.xz,trail)*0.85;
+    }
   }
   var o:Out;
   o.local=p; o.world=B.origin.xyz+turn(p);
