@@ -43,7 +43,9 @@ const { chromium } = require('playwright');
     // whole map's storm) and the sharpness sweep, in at most 6 minutes
     const legs = out.report.split('\n-- ').slice(1).filter(b => / everything on: /.test(b.split('\n')[0]));
     const rows = legs.map(b => b.split('\n').slice(1).filter(l => /^  \S.*: \S+ ± /.test(l)).length);
-    const sweep = /\n-- sharpness, on the ground/.test(out.report), ok = legs.length === 3 && rows.join() === '12,12,8' && sweep && out.frames <= 6 * 60 * 30;
+    // (the Jungle weighs its forest's three layers too in the two calm legs: benchscript.js FOREST_PARTS, 48 s more)
+    const jungle = /place=jungle/.test(process.argv[3] || '');
+    const sweep = /\n-- sharpness, on the ground/.test(out.report), ok = legs.length === 3 && rows.join() === (jungle ? '15,15,8' : '12,12,8') && sweep && out.frames <= (jungle ? 7 : 6) * 60 * 30;
     console.log(`costs check: ${ok ? 'ok' : 'FAILED'} (legs ${legs.length}, parts per leg ${rows.join('/')}, sweep ${sweep ? 'yes' : 'no'}, ${out.frames} frames)`);
   }
   if (logs.length) console.log(logs.slice(0, 20).join('\n'));

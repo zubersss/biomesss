@@ -1,8 +1,9 @@
 // Unified loader for offline Colab-baked AAA studio & AI asset packs:
 //   - worldpack_<biome>.bin.gz (BMWP v2): 1024^2 4-bounce World GI + Sky AO + 576-ray Bent Normals + Cavity,
 //                                         512x512x4 3D Navier-Stokes Terrain CFD Wind, and 32^3 Biome Cinema 3D LUT
-//   - pbrpack_v2.bin           (BMPB v2): 8 x 1024^2 SDXL + Marigold AI Photorealistic PBR Terrain Materials
-//                                         (WebP-packed Albedo+Roughness & Normal+Height+AO -> mipmapped vec2u buffer!)
+//   - pbrpack_v4.bin           (BMPB v3): 9 x 1024^2 photo-scanned ground materials (CC0: Poly Haven, ambientCG),
+//                                         built by tools/aaa/ground_build.py; WebP albedo, normal+AO, height+roughness.
+//                                         pbrpack_v3.bin (8 SDXL + Marigold AI pictures) stays for ?ground=3.
 //   - waterpack_v1.bin.gz      (BMWT v1): 128x128x32 Seamless JONSWAP FFT Spectral Water Waves + Photon-Mapped Caustics
 // All large terrain/water/wind packs bind as compact read-only storage buffers (0 extra sampled texture slots!),
 // keeping painted.js strictly inside the 16-texture mobile budget for locked 30 fps on Samsung Galaxy S23 Ultra.
@@ -21,6 +22,16 @@ const _cache = new Map();
 
 function aaaDisabled() {
   return typeof location !== 'undefined' && new URLSearchParams(location.search).get('aaa') === '0';
+}
+
+// The ground's eight materials. v4: photo-scanned surfaces (CC0, Poly Haven and ambientCG), built by
+// tools/aaa/ground_build.py in the layout of v3, so nothing on the GPU changes: the same textures, sizes, reads and
+// cost (the download is 9.59 MB where v3's was 6.30 MB). ?ground=3 loads the pictures of v3 instead, to compare the
+// two on the phone. One file is asked for, never both: if it does not come, the ground is drawn without materials,
+// and `groundPack` in the loader's answer says so (it is printed in the Costs report).
+function groundPackUrl() {
+  const v = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('ground');
+  return v === '3' ? './assets/aaa/pbrpack_v3.bin' : './assets/aaa/pbrpack_v4.bin';
 }
 
 function pbrRequestedSize() {
@@ -173,9 +184,23 @@ function buildPbrMipTile(alb0, nrm0, aux0, baseN, outU32, tileBaseU32) {
   }
 }
 
-async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
+// Which of the file's layers fills each of the shader's eight materials. A file of eight is taken as it is.
+// A ninth layer is the Prairie's open ground (dead grass thatch): the shader tells the Jungle from the rest by its
+// trees' style, the Prairie's trees have the Jungle's style (CROWN_STYLE in plants.js), and so the Prairie is drawn
+// with the Jungle's two materials, 7 (forest floor) and 6 (wet mossy rock). With a ninth layer in the file the
+// Prairie is handed that layer as 7 and the grey rock (4) as 6. Nothing in the shader changes; the old pack (eight
+// layers, ?ground=3) is drawn as it always was.
+export function groundLayersFor(biomeId, cnt) {
+  const take = [];
+  for (let t = 0; t < 8; t++) take.push(Math.min(t, cnt - 1));
+  if (biomeId === 'prairie' && cnt >= 9) { take[7] = 8; take[6] = 4; }
+  return take;
+}
+
+async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biomeId = '') {
   const LAYERS = 8;
-  let dstN = 1, count = LAYERS, decoded = null, pbrVer = 0;
+  const count = LAYERS;
+  let dstN = 1, decoded = null, pbrVer = 0, fileLayers = 0;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     const ver = dv.getUint32(4, true);
@@ -184,12 +209,14 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
       const srcN = dv.getUint32(12, true);
       const cnt = dv.getUint32(16, true);
       if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
-        count = Math.max(cnt, LAYERS);
+        const take = groundLayersFor(biomeId, cnt);
+        fileLayers = cnt;
+        const shown = Math.min(cnt, LAYERS);   // as many tiles as before for a file of eight or fewer; eight for more
         dstN = Math.min(pbrRequestedSize(), srcN);
         const tileTexels = (dstN * dstN * 341) / 256;
-        if (!usePbrTex && dstN === 1024 && cnt * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 120000000)) dstN = 512;
+        if (!usePbrTex && dstN === 1024 && shown * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 120000000)) dstN = 512;
         let off = 64 + cnt * 12;
-        const jobs = [];
+        const jobs = new Array(cnt).fill(null);
         let ok = true;
         for (let t = 0; t < cnt; t++) {
           const lenA = dv.getUint32(64 + t * 12, true);
@@ -199,9 +226,13 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          // a layer that fills none of this place's eight slots is not decoded (the Prairie skips 6 and 7)
+          if (take.includes(t)) jobs[t] = Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]);
         }
-        if (ok) decoded = await Promise.all(jobs);
+        if (ok) {
+          const got = await Promise.all(jobs);
+          decoded = take.slice(0, shown).map(t => got[t]);
+        }
       }
     }
   }
@@ -274,7 +305,7 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true) {
   }
   pbrAlbTex.view = pbrAlbTex.createView({ dimension: '2d-array' });
   pbrNrmTex.view = pbrNrmTex.createView({ dimension: '2d-array' });
-  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
+  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: hasPbr ? buf.byteLength : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 
 function parseWaterPack(buf) {
@@ -791,7 +822,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
   const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
-    fetchFirst('./assets/aaa/pbrpack_v3.bin', './assets/aaa/pbrpack_v2.bin'),
+    fetchBin(groundPackUrl(), false),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
     fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
@@ -801,7 +832,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   ]);
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im, fx] = await Promise.all([
-    parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex),
+    parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex, biomeId),
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf),
     parseImpostorPack(device, imBuf),
@@ -843,7 +874,11 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     barkAlbTex: bk.barkAlbTex, barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
     fluidFxTex: fx.fluidFxTex,
-    hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer, hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, hasFluidFx, activeCount,
+    hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
+    // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
+    // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
+    groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
+    hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, hasFluidFx, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
     pbrN: pb.dstN,

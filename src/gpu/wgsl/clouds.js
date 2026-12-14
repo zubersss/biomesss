@@ -1,6 +1,7 @@
 import { FRAME, SKY, CLOUD_DIP, CLOUD_STORM_DIP, CLOUD_HOLE_DIP, SHADOW_N } from './common.js';
-import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N } from './cloudbody.js';
+import { VOL_COMMON, LIGHT_THIN, knob, CB, SEEDMAP_N, COL_N } from './cloudbody.js';
 import { SHAPE_GRAD_GAIN, LUT_ODS_MAX, LUT_ODK_MAX } from '../cloudnoise.js';
+import { FAR_MAP_N } from './cloudfar.js';
 // (Monte Carlo multi-scattering LUT and pre-baked 3D billow gradients from cloudnoise.js / tools/colab/bake_clouds.ipynb;
 // ?cl_lut=0 falls back to classic analytic shadeR, carving, and relief; ?cl_grad=0 falls back to 4-tap finite differences.)
 const _clQ = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -146,6 +147,19 @@ const MOV = knob('mov', 0.004), MOV_MAX = knob('movmax', 0.08), PAD = knob('pad'
 const VBOX = knob('vbox', 0), VBOX_G = knob('vboxg', 1.5);
 // Last frame's clouds read sharp (a Catmull-Rom spline, below): ?cl_histcr=0 for one plain read, to compare.
 const HIST_CR = knob('histcr', 1);
+// The history's distances (layer 1: where each pixel's cloud starts and where its mass lies, times the share it hides)
+// kept in step with the share itself (?cl_dfix=0: as until build 1116). The light and the share are held in the box
+// of this frame's samples, so they follow a cloud that comes to cover a pixel at once; the distances were not, and
+// were blended as they stood, at a twentieth a frame once a pixel's history is full. A pixel that had held far cloud
+// (or the far side of a gap) and now holds a near heap showed the heap, solid, with a distance still some hundreds of
+// metres to kilometres too far for a second or so: every tree and house nearer than that was drawn in front of the
+// cloud that hides it. And the two layers did not agree even on a still view: the share came from one blur of the
+// march, the distances from another, and their quotient (what the readers take: cloudsBetween) was off along every
+// rim. Now the march hands on the share its distances are multiplied by (its layer 1 .w), the history's distance is
+// taken apart from the share it was stored with, held in the box of this frame's distances round the pixel as the
+// light is in its own, blended, and stored times the share the history ends up with: the readers' quotient is the
+// blended distance itself. No read more.
+const DFIX = knob('dfix', 1);
 export const CLOUD_RESOLVE = /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tMarch : texture_2d_array<f32>;
@@ -217,16 +231,24 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // plain reads at the light's nine places was tried and was dearer on the rig: the history's stage went from 0.34
   // to 0.39 of the body's.)
   let fc = f + 0.5; let cLo = vec2f(0.5); let cHi = R.size.zw - 0.5;
-  let curD = 0.25 * (textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
-                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0)
-                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, 0.5), cLo, cHi) / msz, 1, 0.0)
-                   + textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, 0.5), cLo, cHi) / msz, 1, 0.0));
+  let dq0 = textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, -0.5), cLo, cHi) / msz, 1, 0.0);
+  let dq1 = textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, -0.5), cLo, cHi) / msz, 1, 0.0);
+  let dq2 = textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(-0.5, 0.5), cLo, cHi) / msz, 1, 0.0);
+  let dq3 = textureSampleLevel(tMarch, sSkyPic, clamp(fc + vec2f(0.5, 0.5), cLo, cHi) / msz, 1, 0.0);
+  let curD = 0.25 * (dq0 + dq1 + dq2 + dq3);
+  // (this frame's distances themselves, km: x where the cloud starts, y where its mass lies; curD.w is the share they
+  // were multiplied by, under the same blur. None where the march found no cloud round the pixel: 0 then, as the
+  // sums themselves are there. A far distance for such a pixel was tried and flickered: times even a trace of share
+  // it outweighed the heap's own distance in every sum the readers and the next frame take over its neighbours.)
+  let cdOn = curD.w > 0.004;
+  let cd = select(vec2f(0.0), curD.xy / max(curD.w, 1e-5), cdOn);
   // (the wider blur, for where the history can do little: a tent two march pixels out each way over the same nine)
   let ex = select(1.0 + w.x, 2.0 - w.x, w.x >= 0.5); let ey = select(1.0 + w.y, 2.0 - w.y, w.y >= 0.5);
   var vx = vec3f(2.0 - w.x, 1.0 + w.x, 2.0 - ex); vx = vx / (vx.x + vx.y + vx.z);
   var vy = vec3f(2.0 - w.y, 1.0 + w.y, 2.0 - ey); vy = vy / (vy.x + vy.y + vy.z);
   let wide = (a00 * vx.x + a10 * vx.y + b0 * vx.z) * vy.x + (a01 * vx.x + a11 * vx.y + b1 * vx.z) * vy.y + (b2 * vx.x + b3 * vx.y + b4 * vx.z) * vy.z;
   o.light = mix(cur, wide, ${GRAIN}); o.depth = vec4f(curD.xyz, 1.0);
+  if (${DFIX} > 0.5) { o.depth = vec4f(cd * (1.0 - o.light.a), curD.z, 1.0); }
   // (no history yet: the march alone, under the same guards and blur. Until build 921 the first frame after a jump took
   // the four nearest samples as they were, specks and all, and they faded only as 1/n over the frames after)
   if (R.shift.w < 0.5) { return o; }
@@ -252,7 +274,7 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let ndc = vec2f((f32(hp.x) + 0.5) / R.sub.z * 2.0 - 1.0, 1.0 - (f32(hp.y) + 0.5) / R.sub.w * 2.0);
   let rd = normalize(v.b.xyz / v.b.w - v.a.xyz / v.a.w);
   let A = 1.0 - cur.a;
-  let dist = select(30000.0, curD.y / A * 1000.0, A > 0.02);
+  let dist = select(select(30000.0, curD.y / A * 1000.0, A > 0.02), select(30000.0, cd.y * 1000.0, curD.w > 0.02), ${DFIX} > 0.5);
   let pw = F.cam.xyz + rd * dist + vec3f(R.shift.x, 0.0, R.shift.y);
   let clip = R.prevViewProj * vec4f(pw, 1.0);
   if (clip.w <= 0.0) { return o; }
@@ -266,7 +288,11 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   // part of the history, as the plain read was; the spline can overshoot its pixels a little, so the light is kept
   // from going below nothing and the share let through within 0..1, and the box below holds the rest. The march's
   // samples, their despeckle and their blurs are not touched. ?cl_histcr=0: one plain read.)
-  var h0 : vec4f;
+  // (hdUV, hA: where the history's distances are read and the share they are divided by. The distances are sums
+  // times the share, and come apart rightly only from the share of the same texels under the same weights: the
+  // spline's middle read, a twentieth of a pixel from huv at most, gives both. The spline's whole share and a plain
+  // read of the distances, as first tried, were off by a quarter and more along a rim while the view moved.)
+  var h0 : vec4f; var hdUV = huv; var hA = 0.0;
   if (${HIST_CR} > 0.5) {
     let hsz = vec2f(textureDimensions(tSkyPic).xy);
     let hx = huv * hsz; let t1 = floor(hx - 0.5) + 0.5; let g = hx - t1;
@@ -277,16 +303,19 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
     let p12 = clamp((t1 + c2 / c12) / hsz, vec2f(0.0), R.prevCU.zw);
     let p3 = clamp((t1 + 2.0) / hsz, vec2f(0.0), R.prevCU.zw);
     let k0 = c12.x * c0.y; let k1 = c0.x * c12.y; let k2 = c12.x * c12.y; let k3 = c3.x * c12.y; let k4 = c12.x * c3.y;
+    let hm = textureSampleLevel(tSkyPic, sSkyPic, p12, 0, 0.0);
+    if (${DFIX} > 0.5) { hdUV = p12; hA = 1.0 - hm.a; }
     let hc = (textureSampleLevel(tSkyPic, sSkyPic, vec2f(p12.x, p0.y), 0, 0.0) * k0
             + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p0.x, p12.y), 0, 0.0) * k1
-            + textureSampleLevel(tSkyPic, sSkyPic, p12, 0, 0.0) * k2
+            + hm * k2
             + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p3.x, p12.y), 0, 0.0) * k3
             + textureSampleLevel(tSkyPic, sSkyPic, vec2f(p12.x, p3.y), 0, 0.0) * k4) / (k0 + k1 + k2 + k3 + k4);
     h0 = vec4f(max(hc.rgb, vec3f(0.0)), clamp(hc.a, 0.0, 1.0));
   } else {
     h0 = textureSampleLevel(tSkyPic, sSkyPic, huv, 0, 0.0);
+    hA = 1.0 - h0.a;
   }
-  let hd = textureSampleLevel(tSkyPic, sSkyPic, huv, 1, 0.0);
+  let hd = textureSampleLevel(tSkyPic, sSkyPic, hdUV, 1, 0.0);
   // (how far, in half-size pixels, this pixel's cloud moved across the picture since the last frame)
   let moved = length((uv - (ndc * vec2f(0.5, -0.5) + 0.5)) * R.sub.zw);
   // (the box is the same for the two by two half-size pixels between four march samples and jumps at their edge: a
@@ -319,8 +348,29 @@ struct ROut { @location(0) light : vec4f, @location(1) depth : vec4f }
   let jump = smoothstep(0.15, 0.4, abs(lw - lh) / max(max(lw, lh), 0.03));
   // (moving fast across the picture, the history counts for a little less: MOV, above)
   let k = clamp(max(max(max(max(R.shift.z, 1.0 / (n + 1.0)), smoothstep(0.03, 0.25, dyn) * jump), ${DYN_K} * dyn) + min(moved * ${MOV}, ${MOV_MAX}), ${K_MIN}), 0.0, 1.0);
-  o.light = mix(h, mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN}), k);
+  let cm = mix(cur, wide, smoothstep(0.12, 0.5, k) * ${GRAIN});
+  o.light = mix(h, cm, k);
   o.depth = vec4f(mix(hd.xyz, curD.xyz, vec3f(k, k, max(k, 0.5))), min(n + 1.0, 16.0));
+  if (${DFIX} > 0.5) {
+    // (the history's distances, km, taken apart from the share it holds (hA: of the very texels its distances were
+    // read from, see hd); none where it held no cloud: then this frame's. Held within what this frame's four reads
+    // find round the pixel, and a fifth of their span past it, as the light is; where this frame finds none, as they
+    // were, at whatever share is left of them.)
+    var hdd = select(cd, hd.xy / max(hA, 1e-4), hA > select(2e-4, 0.01, cdOn));
+    var cdd = cd;
+    if (cdOn) {
+      var dLo = vec2f(1e9); var dHi = vec2f(0.0);
+      if (dq0.w > 0.004) { let q = dq0.xy / dq0.w; dLo = min(dLo, q); dHi = max(dHi, q); }
+      if (dq1.w > 0.004) { let q = dq1.xy / dq1.w; dLo = min(dLo, q); dHi = max(dHi, q); }
+      if (dq2.w > 0.004) { let q = dq2.xy / dq2.w; dLo = min(dLo, q); dHi = max(dHi, q); }
+      if (dq3.w > 0.004) { let q = dq3.xy / dq3.w; dLo = min(dLo, q); dHi = max(dHi, q); }
+      dLo = min(dLo, cd); dHi = max(dHi, cd);
+      let padD = (dHi - dLo) * 0.2 + 0.008;
+      hdd = clamp(hdd, dLo - padD, dHi + padD);
+    } else { cdd = hdd; }
+    // (each by the share it comes with: the readers divide by the share the history now holds)
+    o.depth = vec4f(hdd * ((1.0 - h.a) * (1.0 - k)) + cdd * ((1.0 - cm.a) * k), o.depth.z, o.depth.w);
+  }
   return o;
 }
 `;
@@ -404,15 +454,16 @@ fn volAt(p : vec3f) -> vec4f {
 }
 fn boxFar(p : vec2f) -> f32 { let d = abs(p - vec2f(R.vol2.w)); return smoothstep(NEAR_IN, NEAR_OUT, max(d.x, d.y)); }
 // The far sky at a spot: x how dense, y optical depth toward the sun, z from above, w how high in its cloud 0..1.
-fn farAt(p : vec3f) -> vec4f {
-  let m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
+// (m: the seed map's column there, y: the height)
+fn farCol(m : vec4f, y : f32) -> vec4f {
   let base = R.vol2.z + m.y; let top = base + m.z;
-  if (m.x < 0.01 || p.y < base - 20.0 || p.y > top) { return vec4f(0.0); }
-  let d = m.x * smoothstep(base - 12.0, base + 22.0, p.y) * (1.0 - smoothstep(top - 45.0, top + 5.0, p.y));
-  let above = (top - p.y) * min(m.x, 2.0) * R.vol.w * ${LIGHT_THIN};
+  if (m.x < 0.01 || y < base - 20.0 || y > top) { return vec4f(0.0); }
+  let d = m.x * smoothstep(base - 12.0, base + 22.0, y) * (1.0 - smoothstep(top - 45.0, top + 5.0, y));
+  let above = (top - y) * min(m.x, 2.0) * R.vol.w * ${LIGHT_THIN};
   // (toward the sun a heap's light comes in mostly through its side, nearer than up its column)
-  return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((p.y - base) / max(m.z, 1.0), 0.0, 1.0));
+  return vec4f(d, min(above * min(R.band.z, 2.0) * 0.6, OD_MAX), min(above, OD_MAX), clamp((y - base) / max(m.z, 1.0), 0.0, 1.0));
 }
+fn farAt(p : vec3f) -> vec4f { return farCol(textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0), p.y); }
 `;
 // (where a body's outline begins and ends in its carved field; and how much a fringe just outside a skin is lit as that
 // skin, 1 in the game: see bandStep. ?cl_fringe=0 for the build 1016 light, to compare)
@@ -420,6 +471,84 @@ const EDGE0 = knob('edge0', 0.28), EDGE1 = knob('edge1', 0.42), FRINGE = knob('f
 // (the least depth toward the sun of a heavy column's lower part, its belly and base: see heavyCol and bandStep's skin.
 // 0 until build 1016, ?cl_hsun=0 to compare)
 const HSUN = knob('hsun', 3);
+// Looking down on the clouds from over them (the owner on build 1115: "houses & trees below a cloud remain visible
+// through the cloud"). The band's steps grow along the ray (kg, below): fine near the eye, where a cloud is seen from
+// close, and long at the far end. For an eye over the clouds that far end is the clouds themselves: from 360 m over the
+// prairie at the phone's 8 steps the last three steps were 61, 77 and 98 m long, the heaps under the eye 60 to 130 m
+// thick, and a ray's one sample a step either fell inside a heap or went over it. The history then settled the hits
+// and the misses into a cloud that hides half to three quarters (on the rig, tools/tests/cloud-occlusion.js: where 64
+// steps find cloud hiding 0.99 of the land, the 8 found 0.74 on the whole), and the land's dark trees, the houses and
+// their shadows showed through every heap. Three things, all for a ray going down from an eye over the clouds' base
+// (fromAbove), none of them a step more:
+// - the steps are laid nearly evenly down such a ray (KG_DOWN for 0.7): no step longer than the thinnest heap;
+// - a sample in clear air under a heap knows that cloud stands over it: the volume keeps, in every cell, the depth of
+//   the cloud straight above (its light from above). Where that depth has grown since the sample before, and neither
+//   sample is inside a body, the ray has stepped over one: the body is looked for between the two (OVER_PROBES reads,
+//   toward where half that depth lies over the ray, for at most OVER_RAY such steps a ray) and the sample taken there.
+//   The eye's own depth comes from the vertex stage. A slanted ray's step runs far over the land and can go through
+//   a heap that stands over neither of its ends: such a step (over OVER_RUN m of land, one of the ray's last) reads
+//   the depth once more, under its middle, OVER_COL times a ray at most.
+//   What it reads more, a ray from above: nothing on a steep ray that meets no cloud or meets it with a sample; two
+//   probes where a heap was stepped over (twice a ray at most: 4); up to OVER_COL more on a slanted ray's last steps
+//   through clear air. At the very most 7 reads of the volume more on the 8 steps.
+// - the far sky's columns are held against all the heights a step drops through, not the sample's own, and a second
+//   column is read where the first holds none (a read of the seed map more on such a step: one a far step, 3 a ray
+//   at the phone's far steps): see farStep. Its steps are laid nearly evenly from above too (FAR_KG).
+// - the steps start at the top of the cloud that can stand near the eye, not at the top of a band kept taller for a
+//   storm far away (TOP_DOWN; engine.js cloudTopDown).
+// - over land the clouds follow up and down (the snow world: 300 m down its valleys, 150 m up its slopes) the band is
+//   still over 700 m tall, and a ray slanting 3 to 20 degrees down runs 1.5 to 3 km through it: 8 steps of 200 to 450 m
+//   against heaps 60 to 130 m thick, and the far and sideways heaps were stepped over (the rig, snow at 700 m: of the
+//   land the reference hides, a third showed through by a tenth or more). The steps of such a ray are laid only where
+//   the body's column map (cloudbody.js CLOUD_COLS: for each block of columns, the lowest and highest cloud) says its
+//   heights meet cloud: the stretch is cut into segments at most COL_SEG m across the land (at most COL_K), the part of
+//   each between its block's lowest and highest cloud kept, and the 8 steps laid evenly over the parts kept, none in
+//   the clear air between (the band's loop in fs). One read of a 32 x 32 map a segment (COL_K at most), no step more; a
+//   ray that meets no cloud there takes no step of the band at all. For a ray from an eye COL_H over the clouds' base,
+//   going down more than COL_Y, the eye in clear air or less than COL_EYE deep in cloud (the whole picture changes
+//   layout at once there: from the first wisp round the eye until build 1121, when nothing yet hid the change).
+//   (COLMAP; ?cl_colmap=0 as until this change)
+// (?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_topdown=0&cl_colmap=0: as until build 1116)
+const KG_DOWN = knob('kgdown', 0.22), OVER = knob('over', 1), OVER_THR = knob('overthr', 0.5), OVER_F = knob('overf', 0.36);
+const OVER_PROBES = Math.round(+knob('overprobes', 2)), OVER_RAY = Math.round(+knob('overray', 2)), FAR_PRE = knob('farpre', 1);
+const OVER_COL = Math.round(+knob('overcol', 3)), OVER_RUN = knob('overrun', 120), FAR2 = knob('far2', 1);
+const OVER_LAST = Math.round(+knob('overlast', OVER_COL)), FAR_KG = knob('farkg', KG_DOWN), TOP_DOWN = knob('topdown', 1);
+// (how steeply down a ray must go: for the even steps, from FA0 to FA1 of its fall a metre; for the search, OVER_Y)
+const FA0 = knob('fa0', 0.03), FA1 = knob('fa1', 0.12), OVER_Y = knob('overy', 0.06);
+// (COL_K 12 at most: the segments' kept parts are packed a byte each in a vec3u. COL_Y: how steeply down a ray must go,
+// a metre's fall a metre, 0.02 (1.1 degrees: the search's OVER_Y, 3.4 degrees, left a ray just over it to the old
+// steps, the near heaps along a line across the picture as see-through as before); COL_H: how far over the clouds' base
+// over its own land the eye must be, m)
+const COLMAP = knob('colmap', 1), COL_SEG = knob('colseg', 192), COL_K = Math.min(Math.max(Math.round(+knob('colk', 12)), 1), 12);
+const COL_Y = knob('coly', 0.02), COL_H = knob('colh', 120), COL_EYE = knob('coleye', 0.5);
+// (a sample the search moved into a body stands for no more of the ray than that body's depth over it says it can be
+// thick, OVER_CAPMIN m at least: see capLen; ?cl_overcap=0 as before)
+const OVER_CAP = knob('overcap', 1), OVER_CAPMIN = knob('overcapmin', 20);
+// (how deep in cloud the eye is, from the cloud's water at the eye: none under 0.1, all of it at 0.6. For an eye
+// skimming over a heap's top, EYE0 and EYE1: none where no cloud is drawn yet (the outline begins at EDGE0). Until
+// build 1116 such an eye, in the veil round the top, counted as half inside, and the heap under it was thinned to mist
+// with the land showing through. ?cl_eye0=0.1&cl_eye1=0.6 to compare)
+const EYE0 = knob('eye0', 0.22), EYE1 = knob('eye1', 0.68);
+// The far sky seen from over the clouds (FAR_SCAN; farScan). Past the near box the far sky is drawn from the seed map
+// alone, in the far steps (3 on the phone), each one read of a column held against all the heights the step drops
+// through, and a second read half a step on (farStep). From 700 m a ray 3 to 10 degrees down meets most of its heaps
+// there, kilometres out, and a far step of 1 to 5 km found a heap 200 to 300 m across, met by the ray over some 90 m,
+// on some frames and not on others: the history settled the far heaps into see-through veils (in a model of the far
+// sky alone against 3 m steps, swarm/farmip: where the steps hide the land by over 0.9, the far steps hid it by 0.25
+// over the snow, 0.3 to 0.4 elsewhere), and the step's whole heights against any column's cloud laid a haze over clear
+// land (0.07 to 0.25). For a ray going down from an eye over the clouds, instead: the far map (cloudfar.js, a 32 x 32
+// map of the seed map: each block's lowest base and highest top) is walked along the ray, FAR_CELLS blocks at most,
+// and the seed map is read only where the ray's heights lie between its block's base and top, every FAR_SP metres
+// there, each read slid by the pixel's jitter within its own share (so a heap as long as a share is met on every
+// frame) and held at the ray's own height, as the 3 m steps are. Reads in cloud next to one another are one run: one
+// shade, the far steps' number of them at most; front to back, done once the ray is hidden; FAR_RPS reads a far step
+// at most (24 on the phone, cheap reads of a 2D map that stay in cache; no shade more). The model: far heaps hidden
+// 0.65 to 0.9 (snow to flat), haze 0.01. As the ray comes up to the horizon (FS0 to FS1 of its fall a metre) the reads
+// spread over the whole stretch, the far steps' number of them, as the far steps were. OFF until its cost on the
+// phone is measured and the rig has seen its pictures: ?cl_farscan=1 turns it on; ?cl_farmap=0 the scan without the
+// map (the whole stretch at the far clouds' heights).
+const FAR_SCAN = knob('farscan', 0), FAR_MAP = knob('farmap', 1), FAR_SP = knob('farsp', 90), FAR_RPS = knob('farrps', 8);
+const FAR_CELLS = Math.round(+knob('farcells', 16)), FS0 = knob('fs0', 0.03), FS1 = knob('fs1', 0.06);
 const volMarch = () => /* wgsl */`
 ${FRAME}
 ${SKY}
@@ -433,22 +562,30 @@ ${SKY}
 @group(1) @binding(7) var tShape : texture_3d<f32>;
 @group(1) @binding(8) var tLut : texture_3d<f32>;
 @group(1) @binding(9) var tLutAmb : texture_3d<f32>;
+@group(1) @binding(10) var tK : texture_2d<f32>;
 ${CLOUD_RU}
 @group(2) @binding(0) var<uniform> R : RU;
 const WTILE = 32768.0;
+@group(1) @binding(11) var tF : texture_2d<f32>;
 fn remap01(x : f32, a : f32, b : f32) -> f32 { return clamp((x - a) / max(b - a, 1e-4), 0.0, 1.0); }
 ${VOL_FIELD}
 // (eye: how deep in cloud the eye is 0..1, the same at the three corners. The cloud at the eye itself, or cloud on
 // most sides of it 90 m off: a flyer parts the cloud round them (the body), and hung in that bubble inside a body
 // they saw its wall 50 m off all round, a white cave. Counted as inside, the cloud round them is thinned as for an eye
 // in cloud: some hundreds of metres of mist with the land below and the lanes ahead showing through.)
-struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f, @location(1) @interpolate(flat) eye : f32 }
+// (eyeA: the depth of cloud straight above the eye, as the volume holds it: where a ray going down starts from, see
+// the stepped-over heaps in bandStep)
+struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f, @location(1) @interpolate(flat) eye : f32, @location(2) @interpolate(flat) eyeA : f32 }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
   let e = F.cam.xyz;
+  let ve = volAt(e);
   let ring = 0.5 * (volAt(e + vec3f(90.0, 0.0, 0.0)).r + volAt(e - vec3f(90.0, 0.0, 0.0)).r + volAt(e + vec3f(0.0, 0.0, 90.0)).r + volAt(e - vec3f(0.0, 0.0, 90.0)).r);
-  let inside = max(smoothstep(0.1, 0.6, volAt(e).r * 2.0), smoothstep(0.55, 0.9, ring)) * (1.0 - boxFar(e.xz));
-  return SOut(vec4f(p, 0.0, 1.0), p, inside);
+  // (skim: the eye over the clouds' base with next to no cloud over it, an eye in the veil over a heap's top: only
+  // there the higher thresholds, see EYE0. An eye in a body, or in steam on the ground, counts as it did.)
+  let skim = (1.0 - smoothstep(0.15, 0.6, ve.a * OD_MAX)) * smoothstep(20.0, 60.0, e.y - F.sky[3].z);
+  let inside = max(smoothstep(mix(0.1, ${EYE0}, skim), mix(0.6, ${EYE1}, skim), ve.r * 2.0), smoothstep(0.55, 0.9, ring)) * (1.0 - boxFar(e.xz));
+  return SOut(vec4f(p, 0.0, 1.0), p, inside, ve.a * OD_MAX * (1.0 - boxFar(e.xz)));
 }
 struct MOut { @location(0) light : vec4f, @location(1) depth : vec4f }
 ${MARCH_HELPERS}
@@ -652,6 +789,17 @@ var<private> pT : f32 = -1.0;
 var<private> pG : f32 = 0.0;
 var<private> pF : f32 = 0.0;          // (and its cloud water, uncarved)
 var<private> pOd : vec2f = vec2f(0.0);
+// (the stepped-over heaps, see KG_DOWN: whether this ray looks for them, how many more times it may, and the depth of
+// cloud straight above the band's last sample with where along the ray that sample stood, under 0: none yet)
+var<private> overOn : bool = false;
+var<private> overN : i32 = 0;
+var<private> overC : i32 = 0;
+var<private> overLeft : i32 = 0;      // (the band's steps this ray has yet to take after this one)
+// (where the search moved a step's sample into a body it had stepped over: how far along the ray that body can be
+// deep, from the depth of cloud it put over the ray (OVER_CAP); 0: not moved)
+var<private> capLen : f32 = 0.0;
+var<private> pA : f32 = 0.0;
+var<private> pAt : f32 = -1.0;
 // How brightly the fine lumps of a body's surface take the light where the ray met it (1: plainly; set by bandStep
 // for the skin it lights, kept for what is left of the ray, 1 again for thin cloud).
 var<private> skinLit : f32 = 1.0;
@@ -755,11 +903,56 @@ const STEP_SPAN = ${knob('span', 0.4)};
 fn noiseFoot(t : f32, pix : f32) -> f32 { return max(STEP_SPAN * t, t * pix); }
 fn lanes(q : vec2f) -> f32 { return cutLane(q, R.cut[0], R.shd.xy) * cutLane(q, R.cut[1], R.shd.zw); }
 // One step in the band: the volume, carved at its rims. (tStart: where along the ray the step began, m)
-fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
-  let p = (*r).o + (*r).d * t;
+fn bandStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
+  var t = tIn;
+  var p = (*r).o + (*r).d * t;
   let near = 1.0 - boxFar(p.xz);
-  if (near <= 0.0) { pT = -1.0; return; }
-  let v = volAt(p);
+  if (near <= 0.0) { pT = -1.0; pAt = -1.0; return; }
+  var v = volAt(p);
+  capLen = 0.0;
+  if (overOn) {
+    // (a ray going down from over the clouds: has it stepped over a heap since its last sample? See KG_DOWN. The body is
+    // looked for where half of the depth that has come to stand over the ray lies: under a probe that has less over
+    // it, over one that has more. A probe in clear air over the heap becomes the sample before, so the skin is then
+    // found between it and the body (the bisection below starts from a short stretch); none found, a wisp thinner
+    // than a quarter of the step, the sample stays where it was.)
+    let aN = v.a * OD_MAX;
+    if (pAt >= 0.0 && overN > 0 && pG < SKIN && v.r * 2.0 < ${OVER_F} && v.g < 0.05 && (*r).T > 0.08) {
+      // (a slanted ray's step runs far over the land, and a heap it went through can stand over neither of its ends:
+      // where the step runs over OVER_RUN m of land (a heap is 200 m and more across: over a shorter run it stands
+      // over one of the ends) and nothing has come to stand over its end, the depth of cloud is read once more, over
+      // the step's lower height under its middle, OVER_COL times a ray at most and only on its last OVER_COL + 1
+      // steps (overLeft: the ray's first steps, the highest, run over the heaps' tops, where no cloud can stand over
+      // them, and would spend the reads on nothing). A heap lying wholly under the step's heights is over neither and is
+      // not looked for. Not where the sample holds smoke: its depth counts in the volume's too, and a plume would
+      // use the ray's searches up on nothing.)
+      var aT = aN;
+      if (aN - pA <= ${OVER_THR} && overC > 0 && overLeft <= ${OVER_LAST} && (tIn - pAt) * length((*r).d.xz) > ${OVER_RUN}) {
+        overC -= 1;
+        let pc = (*r).o + (*r).d * (0.5 * (pAt + tIn));
+        aT = volAt(vec3f(pc.x, p.y, pc.z)).a * OD_MAX;
+      }
+      if (aT - pA > ${OVER_THR}) {
+        overN -= 1;
+        var tA = pAt; var tB = t; let aMid = 0.5 * (aT + pA);
+        for (var k = 0; k < ${OVER_PROBES}; k++) {
+          let tm = 0.5 * (tA + tB);
+          let pm = (*r).o + (*r).d * tm;
+          let vm = volAt(pm);
+          if (vm.r * 2.0 >= ${OVER_F}) {
+            t = tm; p = pm; v = vm;
+            // (the depth the body put over the ray, at the body's light density a metre, is how thick it is; a ray going
+            // down can be inside it at most that thickness over its fall: a thin low cloud found so stands for that
+            // much of the ray, not the whole step, which made a faint mist under the eye a solid grey patch)
+            capLen = (aT - pA) / max(R.vol.w * ${LIGHT_THIN} * max(-(*r).d.y, 0.05), 1e-4);
+            break;
+          }
+          if (vm.a * OD_MAX > aMid) { tB = tm; } else { tA = tm; pT = tm; pG = 0.0; pF = vm.r * 2.0; pOd = vm.ba * OD_MAX; }
+        }
+      }
+    }
+    pA = aN; pAt = tIn;
+  }
   let f = v.r * 2.0; let murk = v.g;
   if (f < 0.01 && murk < 0.004) { pT = t; pG = 0.0; pF = f; pOd = v.ba * OD_MAX; return; }
   // (heavy cloud, a storm's or rain's (over 1), holds far more water than a fair heap: it shades as a much deeper one,
@@ -907,6 +1100,7 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
       odS = mix(odS, sS + 0.72, sf); odK = mix(odK, sK + 0.28, sf); skinLit = mix(1.0, 0.89, sf);
     }
   }
+  if (${OVER_CAP} > 0.5 && capLen > 0.0) { dsS = min(dsS, max(capLen, ${OVER_CAPMIN})); }
   odS *= 1.0 - cs; odK *= 1.0 - 0.6 * cs;
   let pS = (*r).o + (*r).d * tS;
   // (the skin of the body, where its water is still thin, and not its underside: from 20 to 90 m over the layer's base)
@@ -915,12 +1109,52 @@ fn bandStep(r : ptr<function, Ray>, t : f32, ds : f32, tStart : f32) {
   shade(r, pS, tS, dsS, sigC, sigS, odS, odK);
   skinLit = 1.0; skinOn = 0.0; heavyK = 0.0; relOn = 0.0;
 }
-// One step of the far sky: the seed map's column.
-fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
-  let p = (*r).o + (*r).d * t;
-  let k = boxFar(p.xz);
+// One step of the far sky: the seed map's column. (tStart: where along the ray the step began, m)
+// (farW, 0..1: how much the ray is one going down from an eye over the clouds, see KG_DOWN. A far step is hundreds of
+// metres to kilometres long and drops through more height than a heap is thick: its one sample fell inside the
+// column's cloud on some frames and over or under it on the others, and the far heaps seen from above settled at that
+// share. For such a ray the column is held against all the heights the step drops through: where they meet its
+// cloud the heap is drawn, where the ray comes into it (its top's light, its near side's distance), over the length
+// of the step that lies inside it. The same one read of the seed map. And where the sample's own column holds none,
+// one more is read half a step on (FAR2): a far step is also longer than a heap is wide. Faded in over the first
+// degrees under the horizon and the first tens of metres over the base: at farW 0 it is the sample's own height and
+// column, as ever, and from the ground nothing changes.)
+var<private> farW : f32 = 0.0;
+fn farStep(r : ptr<function, Ray>, tIn : f32, ds : f32, tStart : f32) {
+  var t = tIn;
+  var p = (*r).o + (*r).d * t;
+  var k = boxFar(p.xz);
   if (k <= 0.0) { return; }
-  let c = farAt(p);
+  var c : vec4f;
+  var len = ds; var w2 = 1.0;
+  if (farW > 0.0) {
+    var m = textureSampleLevel(tM, sRep, (p.xz + R.vol2.xy) / SPM, 0.0);
+    let yA = (*r).o.y + (*r).d.y * tStart;
+    let yHi = mix(p.y, yA, farW); let yLo = mix(p.y, yA + (*r).d.y * ds, farW);
+    var base = R.vol2.z + m.y; var top = base + m.z;
+    var ov = min(yHi, top - farW * min(20.0, 0.3 * m.z)) - max(yLo, base - 12.0 * (1.0 - farW));
+    if ((m.x < 0.01 || ov < 0.0) && ${FAR2} > 0.5 && farW > 0.5) {
+      let t2 = tStart + ds * fract((tIn - tStart) / ds + 0.5);
+      let p2 = (*r).o + (*r).d * t2;
+      let k2 = boxFar(p2.xz);
+      if (k2 <= 0.0) { return; }
+      m = textureSampleLevel(tM, sRep, (p2.xz + R.vol2.xy) / SPM, 0.0);
+      base = R.vol2.z + m.y; top = base + m.z;
+      ov = min(yHi, top - farW * min(20.0, 0.3 * m.z)) - max(yLo, base - 12.0 * (1.0 - farW));
+      t = t2; p = p2; k = k2; w2 = smoothstep(0.5, 1.0, farW);
+    }
+    if (m.x < 0.01 || ov < 0.0) { return; }
+    let yIn = clamp(min(yHi, top - min(25.0, 0.4 * m.z)), base + min(10.0, 0.25 * m.z), top - min(25.0, 0.4 * m.z));
+    let yc = mix(p.y, yIn, farW);
+    t = t + (yc - p.y) / (*r).d.y;
+    p = (*r).o + (*r).d * t;
+    c = farCol(m, yc);
+    // (the length of the step inside the cloud; a metre added above and below, so that at farW 0, no heights at all,
+    // it is the whole step)
+    len = ds * clamp((ov + 1.0) / (yHi - yLo + 1.0), 0.0, 1.0);
+  } else {
+    c = farAt(p);
+  }
   if (c.x <= 0.0) { return; }
   let wd = clamp(ds / 3000.0, 0.0, 0.25);      // (prefiltered by the step: no sparkle from far-apart samples; far relief runs once per ray after loop)
   let d = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4);
@@ -940,8 +1174,95 @@ fn farStep(r : ptr<function, Ray>, t : f32, ds : f32) {
   // (its light turned by its slope as the band's is, see relief() after the far sky in fs: clouds round 3)
   relOn = ${knob('relfar', 1)};
   // (its lower part deep toward the sun too, as near (HSUN); until build 1016 only from above)
-  shade(r, p, t, ds, d * R.vol.w * k, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
+  let sg = d * R.vol.w * k;
+  // (the second column comes in by what it HIDES, w2 of it, not by its length: one hit of a far step is near opaque
+  // whatever its length, and faded by length it came in all at once along a level line 4.3 degrees under the horizon)
+  if (w2 < 1.0) { len = -log(max(1.0 - w2 * (1.0 - exp(-sg * len)), 1e-6)) / max(sg, 1e-6); }
+  shade(r, p, t, len, sg, 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
   heavyK = 0.0; relOn = 0.0;
+}
+// The far sky from over the clouds (FAR_SCAN): farS 0..1, how much the ray is one going down from an eye over them
+// and out of any cloud; 0, the far steps above as ever.
+var<private> farS : f32 = 0.0;
+// (one run of reads in cloud, one after another: one shade, at its first read p, t, with the column c there (x the
+// densest read's), over the run's length len and its optical depth od; the light as a far step's, farStep)
+fn farRun(r : ptr<function, Ray>, p : vec3f, t : f32, c : vec4f, len : f32, od : f32) {
+  cbFlush(r, t);
+  let hc = smoothstep(1.1, 1.5, c.x);
+  let heavy = hc * mix(1.0, 0.55, smoothstep(0.65, 1.0, c.w));
+  let hLow = hc * (1.0 - smoothstep(0.12, 0.6, c.w));
+  skyOpen = 0.6 * smoothstep(0.05, 0.3, c.w);
+  let face = mix(0.3, 3.2, 0.5 + 0.5 * (*r).cosT);
+  heavyK = heavy;
+  relOn = ${knob('relfar', 1)};
+  shade(r, p, t, len, od / max(len, 1e-3), 0.0, max(min(c.y, face) + 2.0 * heavy, ${HSUN} * hLow), max(min(c.z, 3.5) + 6.0 * heavy, OD_MAX * hLow));
+  heavyK = 0.0; relOn = 0.0;
+}
+// (tA, tB: the far stretch, as the far steps'. Its part between the far clouds' highest top and lowest base, walked
+// block by block over the far map, at most FAR_CELLS blocks; in each, only the heights between its block's lowest base
+// and highest top, read every FAR_SP m at the ray's own height, each read slid by the jitter within its own share; at
+// most nf * FAR_RPS reads and nf shades (nf: the far steps' number). Nearer the horizon (farS under 1) the reads fewer
+// and spread over the whole stretch, nf of them at farS 0, as the far steps.)
+fn farScan(r : ptr<function, Ray>, ro : vec3f, rd : vec3f, tA : f32, tB : f32, jit : f32) {
+  var tc = max(tA, (R.drC.w - 60.0 - ro.y) / rd.y);
+  let t1 = min(tB, (R.slab.z + 20.0 - ro.y) / rd.y);
+  if (t1 <= tc) { return; }
+  let nf = max(R.slab.x, 1.0);
+  let nMax = mix(nf, nf * ${FAR_RPS}, farS);
+  let sp = max(${FAR_SP}, mix((t1 - tc) / nMax, ${FAR_SP}, farS));
+  let gk = ${FAR_MAP_N}.0 / SPM;
+  let g0 = (ro.xz + R.vol2.xy) * gk;
+  let dg = rd.xz * gk;
+  let up = dg >= vec2f(0.0);
+  let sdg = select(min(dg, vec2f(-1e-9)), max(dg, vec2f(1e-9)), up);
+  var cell = vec2i(floor(g0 + dg * tc));
+  let stp = select(vec2i(-1), vec2i(1), up);
+  var tN = (vec2f(cell) + select(vec2f(0.0), vec2f(1.0), up) - g0) / sdg;
+  let tD = abs(vec2f(1.0) / sdg);
+  var reads = 0.0; var shades = 0.0;
+  var gT = -1.0; var gP = vec3f(0.0); var gC = vec4f(0.0); var gL = 0.0; var gO = 0.0;
+  var done = false;
+  for (var i = 0; i < ${FAR_CELLS}; i++) {
+    let tb = min(min(tN.x, tN.y), t1);
+    // (x the block's lowest base, y its highest top, against the layer's base; none: x 1e4, y -1e4)
+    var lh = vec2f(-1e4, 1e4);
+    if (${FAR_MAP} > 0.5) { lh = textureLoad(tF, cell & vec2i(${FAR_MAP_N - 1}), 0).xy; }
+    let a = max(tc, (R.vol2.z + lh.y - ro.y) / rd.y);
+    let b = min(tb, (R.vol2.z + lh.x - 20.0 - ro.y) / rd.y);
+    if (b > a) {
+      let n = max(i32(round((b - a) / sp)), 1);
+      let sl = (b - a) / f32(n);
+      let wd = clamp(sl / 3000.0, 0.0, 0.25);
+      for (var k = 0; k < n; k++) {
+        if (reads >= nMax - 0.001) { done = true; break; }
+        reads += 1.0;
+        let t = a + (f32(k) + jit) * sl;
+        let p = ro + rd * t;
+        let kb = boxFar(p.xz);
+        var c = vec4f(0.0); var od = 0.0;
+        if (kb > 0.0) {
+          c = farAt(p);
+          if (c.x > 0.0) { od = smoothstep(0.12 - wd, 0.42 + wd, c.x) * min(0.55 + 0.45 * c.x, 1.4) * R.vol.w * kb * sl; }
+        }
+        if (od > 1e-4) {
+          if (gT < 0.0) {
+            if (shades >= nf) { done = true; break; }
+            gT = t; gP = p; gC = c; gL = 0.0; gO = 0.0; shades += 1.0;
+          }
+          gC.x = max(gC.x, c.x); gL += sl; gO += od;
+          if ((*r).T * exp(-gO) < 0.04) { done = true; break; }
+        } else if (gT >= 0.0) {
+          farRun(r, gP, gT, gC, gL, gO); gT = -1.0;
+        }
+      }
+    }
+    if (done) { break; }
+    if (gT >= 0.0) { farRun(r, gP, gT, gC, gL, gO); gT = -1.0; }
+    if ((*r).T < 0.04 || tb >= t1) { break; }
+    tc = tb;
+    if (tN.x < tN.y) { cell.x += stp.x; tN.x += tD.x; } else { cell.y += stp.y; tN.y += tD.y; }
+  }
+  if (gT >= 0.0) { farRun(r, gP, gT, gC, gL, gO); }
 }
 // (t where a ray meets the slab y in [lo, hi]: x enter, y leave; leave < enter if never)
 fn slabT(ro : vec3f, rd : vec3f, lo : f32, hi : f32, maxd : f32) -> vec2f {
@@ -1237,6 +1558,14 @@ fn relief(r : ptr<function, Ray>, ro : vec3f, rd : vec3f) {
     (*r).C += k * ((relDir * sunFac * mix(1.0, ao, ${knob('aod', 0.7)}) + relAmb * skyFac * ao) - relDir - relAmb);
   }
 }
+// The body's column map at a spot (sim.js CK, cloudbody.js CLOUD_BLOCKS): the lowest and highest height (window y) any
+// cloud of the block of columns there reaches, over those columns and the 2 round them (xy) and the 5 round them (zw,
+// for a segment longer than the map's block); none: x over y. Its texels are 192 m, in the body's own drifting frame
+// (the same place as volAt's); one load, no filtering.
+fn colAt(q : vec2f) -> vec4f {
+  let c = textureLoad(tK, vec2i(floor((q + R.vol.xy) * (${COL_N}.0 / VOL_SPAN))) & vec2i(${COL_N - 1}), 0);
+  return vec4f(R.vol.z) + VOL_H * c;
+}
 const MAXD = 46000.0;
 @fragment fn fs(v : SOut) -> MOut {
   let hp = floor(v.pos.xy) * 2.0 + R.sub.xy + 0.5;
@@ -1265,11 +1594,18 @@ const MAXD = 46000.0;
   eyeIn = v.eye;
   eyeK = eyeIn * (1.0 - clamp(R.slab.y, 0.0, 1.0));
   let maxd = min(MAXD, 1.9 * max(F.skyMid.w, 8000.0));
-  let lo = R.band.x; let hi = R.band.y;
+  // (how much the ray is one going down from an eye over the clouds' base here, 0..1: see KG_DOWN)
+  let fromAbove = smoothstep(${FA0}, ${FA1}, -rd.y) * smoothstep(F.sky[3].z + 60.0, F.sky[3].z + 180.0, ro.y);
+  // (such a ray's steps start at the top of the cloud that can stand near, R.hv.y, where the band is kept taller
+  // than that for a storm far off: engine.js cloudTopDown. In fair weather the two are the same height.)
+  let lo = R.band.x; let hi = mix(R.band.y, min(R.band.y, R.hv.y), ${TOP_DOWN} * fromAbove * (1.0 - eyeIn));
   let band = slabT(ro, rd, lo, hi, maxd);
   let nearEnd = squareOut(ro, rd, NEAR_OUT);
   let farStart = squareOut(ro, rd, NEAR_IN);
   let N = i32(F.sky[3].w);
+  farW = ${FAR_PRE} * smoothstep(0.03, 0.12, -rd.y) * smoothstep(20.0, 80.0, ro.y - F.sky[3].z);
+  // (the far sky's scan: from over the clouds' base and out of cloud only, see FAR_SCAN; else the far steps as ever)
+  farS = select(0.0, ${FAR_SCAN} * ${FAR_PRE} * smoothstep(${FS0}, ${FS1}, -rd.y) * smoothstep(20.0, 80.0, ro.y - F.sky[3].z), eyeIn <= 0.0);
   // the storms' thunderclouds: where along the ray each may begin
   cbJit = jit; cbMaxd = maxd;
   for (var i = 0; i < 3; i++) { if (R.cb[i].z > 0.0 && R.cb[i].w > 1.0) { cbT[i] = cbTrace(ro, rd, cbAt(i), maxd); } }
@@ -1294,18 +1630,92 @@ const MAXD = 46000.0;
       // the base over the eye's own land
       // (F.sky[3].z: it can meet only cloud standing lower than the eye, over lower land far off, and the steam or
       // fog on the ground near by, which the four steps under the band drew before) gets a third, at least four.
-      var nB = min(N, i32(len / 60.0) + 3);
+      var nB = min(N, i32(len / ${knob('nblen', 60)}) + 3);      // (?cl_nblen=m: a step for every m of the stretch, for the tests' reference of many steps)
       if (rd.y < 0.0 && ro.y < F.sky[3].z - 10.0) { nB = min(nB, max(N / 3, 4)); }
-      let kg = clamp(0.7 * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
+      // (a ray going down from an eye over the clouds: the steps laid nearly evenly, see KG_DOWN; not for an eye inside
+      // a cloud, which sees the cloud round it from close)
+      let kg = clamp(mix(0.7, ${KG_DOWN}, fromAbove * (1.0 - eyeIn)) * log(len / 30.0), 0.05, 7.0); let eg = exp(kg) - 1.0;
       var prev = t0;
       pT = -1.0; hcT = -1e9;
-      for (var i = 0; i < nB; i++) {
-        let xf = (f32(i) + 1.0) / f32(nB);
-        let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
-        let ds = tn - prev;
-        cbFlush(&r, prev + ds * jit);
-        bandStep(&r, prev + ds * jit, ds, prev);
-        prev = tn;
+      // (the depth of cloud over the ray where it starts: the eye's own, or none where it comes into the band from over it)
+      // (the place the depth was last known: where the ray came into the band's WHOLE height, so that cloud left
+      // standing over the lowered top, if ever, is still looked for from the first sample)
+      overOn = ${OVER} > 0.5 && rd.y < -(${OVER_Y}) && ro.y > F.sky[3].z + 20.0; overN = ${OVER_RAY}; overC = ${OVER_COL};
+      pAt = t0; if (overOn) { pAt = min(t0, max((R.band.y - ro.y) / rd.y, 0.0)); }
+      pA = select(0.0, v.eyeA, pAt <= 0.0);
+      // The steps of a ray going down from an eye COL_H over the clouds' base there are laid only where the column map
+      // says it can meet cloud (COLMAP, see KG_DOWN). The stretch is cut into K segments of at most COL_SEG m across the
+      // land; of each, the part whose heights lie between its block's lowest and highest cloud is kept (in 15ths of
+      // the segment, rounded outward, a byte each: start | end << 4), and the steps are laid evenly over the parts
+      // kept, as many as a stretch of that length would get. Past COL_K segments they grow longer than a block of the
+      // map, and its wider range is read (the cloud within 240 m of the block: half a segment of 430 m, K * 430 m is
+      // more than any stretch in the near box). (R.hv.z: the tests' reference picture is marched without the map.)
+      let colOn = ${COLMAP} > 0.5 && rd.y < -(${COL_Y}) && ro.y > F.sky[3].z + ${COL_H} && eyeIn < ${COL_EYE} && R.hv.z < 0.5;
+      var K = 1; var sl = len; var occ = vec3u(0u); var dsC = 0.0;
+      if (colOn) {
+        let run = len * length(rd.xz);
+        K = clamp(i32(ceil(run / ${COL_SEG})), 1, ${COL_K});
+        sl = len / f32(K);
+        let wide = run > ${COL_SEG} * 1.02 * f32(K);
+        var sum = 0u;
+        for (var j = 0; j < K; j++) {
+          let ta = t0 + sl * f32(j);
+          let c4 = colAt(ro.xz + rd.xz * (ta + 0.5 * sl));
+          let c = select(c4.xy, c4.zw, wide);
+          if (c.x >= c.y) { continue; }
+          // (the ray's heights fall along it: it is over the block's cloud until (c.y - ro.y) / rd.y, under it from (c.x - ro.y) / rd.y)
+          let ka = u32(floor(clamp(((c.y - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+          let kb = u32(ceil(clamp(((c.x - ro.y) / rd.y - ta) / sl, 0.0, 1.0) * 15.0));
+          if (kb <= ka) { continue; }
+          let w = (ka | (kb << 4u)) << (8u * u32(j & 3));
+          if (j < 4) { occ.x |= w; } else if (j < 8) { occ.y |= w; } else { occ.z |= w; }
+          sum += kb - ka;
+        }
+        let tot = f32(sum) * sl / 15.0;
+        nB = select(0, min(N, i32(tot / ${knob('nblen', 60)}) + 3), sum > 0u);
+        dsC = tot / f32(max(nB, 1));
+      }
+      let q = sl / 15.0;
+      var j = 0; var acc = 0.0; var bt = 0u; var tPrev = -1e9;
+      // (ONE loop for both layouts, so that the step and the thunderclouds' march stand once in the shader. A ray of
+      // the column map takes one turn more, past its last step: the thunderclouds that begin before the band's end
+      // are drawn there, before the murk and the rain behind them. They are not in the map, and a ray that met no
+      // cloud of the body, or none past a tower, drew the rain in front of it until build 1121.)
+      let nL = nB + select(0, 1, colOn);
+      for (var i = 0; i < nL; i++) {
+        var tIn = t1; var ds = 0.0; var tSt = t1;
+        if (i < nB) {
+          if (colOn) {
+            ds = dsC;
+            let u = (f32(i) + jit) * ds;
+            // (the segment that holds u: walked forward, K reads of the packed bytes at most over the whole ray)
+            loop {
+              bt = (select(select(occ.z, occ.y, j < 8), occ.x, j < 4) >> (8u * u32(j & 3))) & 255u;
+              if (j >= K - 1 || u < acc + f32((bt >> 4u) - (bt & 15u)) * q) { break; }
+              acc += f32((bt >> 4u) - (bt & 15u)) * q; j += 1;
+            }
+            let tA = t0 + sl * f32(j) + f32(bt & 15u) * q;
+            tIn = tA + clamp(u - acc, 0.0, f32((bt >> 4u) - (bt & 15u)) * q);
+            let us = f32(i) * ds;
+            tSt = select(tA, tA + (us - acc), us >= acc);
+            // (clear air was skipped before this sample: what the sample before knew is of another cloud. The skin is
+            // looked for from where the kept part begins, and so is a stepped-over heap: the map says none stands in
+            // the air skipped. The ray's first sample keeps the search's own start, the band's whole top.)
+            if (tIn - tPrev > ds * 1.01 + 1.0) {
+              pT = -1.0; pG = 0.0; tSt = tA;
+              if (tPrev > -1e8 && pAt >= 0.0) { pAt = max(pAt, tA); }
+            }
+            tPrev = tIn;
+          } else {
+            let xf = (f32(i) + 1.0) / f32(nB);
+            let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
+            ds = tn - prev; tIn = prev + ds * jit; tSt = prev; prev = tn;
+          }
+        }
+        cbFlush(&r, tIn);
+        if (i >= nB) { break; }
+        overLeft = nB - 1 - i;
+        bandStep(&r, tIn, ds, tSt);
         if (r.T < 0.04) { break; }
       }
     }
@@ -1351,8 +1761,12 @@ const MAXD = 46000.0;
     let fb = slabT(ro, rd, R.slab.z, R.drC.w, maxd);
     let t0 = max(fb.x, farStart); let t1 = fb.y;
     let len = t1 - t0;
-    if (len > 1.0 && r.T > 0.04) {
-      let kg = clamp(0.7 * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
+    if (len > 1.0 && r.T > 0.04 && farS > 0.0) {
+      farScan(&r, ro, rd, t0, t1, jit);
+    } else if (len > 1.0 && r.T > 0.04) {
+      // (from over the clouds the far steps nearly even too, as the band's (KG_DOWN): the last far step was the
+      // longest, over twice the first, and a heap in it was met least often; from the ground, farW 0, as ever)
+      let kg = clamp(mix(0.7, ${FAR_KG}, farW) * log(len / 300.0), 0.05, 5.0); let eg = exp(kg) - 1.0;
       var prev = t0;
       let nf = i32(R.slab.x);
       for (var i = 0; i < nf; i++) {
@@ -1360,7 +1774,7 @@ const MAXD = 46000.0;
         let tn = t0 + len * (exp(kg * xf) - 1.0) / eg;
         let ds = tn - prev;
         cbFlush(&r, prev + ds * jit);
-        farStep(&r, prev + ds * jit, ds);
+        farStep(&r, prev + ds * jit, ds, prev);
         prev = tn;
         if (r.T < 0.04) { break; }
       }
@@ -1375,7 +1789,8 @@ const MAXD = 46000.0;
   o.light = vec4f(r.C, r.T);
   let dm = select(30000.0, r.dsum / max(r.wsum, 1e-6), r.wsum > 1e-5);
   let d0 = select(dm, r.d0, r.d0 >= 0.0);
-  o.depth = vec4f(d0 * A * 0.001, dm * A * 0.001, clamp(r.dyn / max(A, 1e-4), 0.0, 1.0), 0.0);
+  // (.w: the share the two distances are multiplied by, for the history: see DFIX)
+  o.depth = vec4f(d0 * A * 0.001, dm * A * 0.001, clamp(r.dyn / max(A, 1e-4), 0.0, 1.0), A);
   return o;
 }
 `;

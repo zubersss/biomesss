@@ -346,13 +346,14 @@ export class Engine {
     // it settles into, and the clouds' shadow on the land, drawn in the history's pass from the body's own light.
     // (group 1, the march's and the shadow's own: 0 the body, 1 the seed map, 2 the fine noise, 3 the weather map,
     // 7 the shape noise (billows + pre-baked 3D gradients) and 8 the Monte Carlo multi-scattering LUT, 4 clamping and
-    // 5 repeating samplers, 6 the march's blue noise)
+    // 5 repeating samplers, 6 the march's blue noise, 10 the body's column map: where cloud can be, sim.js CK)
+    // (11 the far map: between which heights each block of the seed map holds cloud, sim.js CF; cloudfar.js)
     // (the body and its sampler are read at the picture's corners too: how deep in cloud the eye is, see VOL_MARCH)
     this.cloudPackBaked = !!cn.baked;
-    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d'), L.tex(9, 'f', 'float', '3d')]);
+    this.lVol = layout(device, 'cloud body march', [L.tex(0, 'vf', 'float', '3d'), L.tex(1, 'f'), L.tex(2, 'f', 'float', '3d'), L.tex(3, 'f'), L.samp(4, 'f'), L.samp(5, 'vf'), L.tex(6, 'f'), L.tex(7, 'f', 'float', '3d'), L.tex(8, 'f', 'float', '3d'), L.tex(9, 'f', 'float', '3d'), L.tex(10, 'f'), L.tex(11, 'f')]);
     this.bgVol = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
-      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view]));
+      this.bgVol.push(bindGroup(device, `cloud body march ${k}.${c}`, this.lVol, [this.sim.viewAt('CV', c, k), this.sim.viewAt('CM', c, k), cn.detail.view, cn.weather.view, this.sLinClamp, this.sRepTri, cn.blue.view, cn.shape.view, cn.scatterLut.view, cn.scatterAmb.view, this.sim.viewAt('CK', c, k), this.sim.viewAt('CF', c, k)]));
     [this.pResolve, this.pVol, this.pVolShadow] = await Promise.all([
       renderPipeline(device, 'cloud history', [this.lFrame, this.lResolve], CLOUD_RESOLVE, { targets: [f16, f16, none] }),
       renderPipeline(device, 'cloud body march', [this.lFrame, this.lVol, this.lMarchSub], VOL_MARCH, { targets: [f16, f16] }),
@@ -370,7 +371,8 @@ export class Engine {
     // paint and 4 more to become the copy the body reads, the body 4 to set every quarter; and the window's last
     // moves, frames left)
     this._volFresh = -1; this._volShift = [0, 0, 0];
-    this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map(v => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] })) };
+    // (layer 1 cleared to no share at all: its .w is the share its distances are multiplied by, see DFIX in wgsl/clouds.js)
+    this._cloudPass = { label: 'clouds', colorAttachments: this.cloudMarch.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : [0, 0, 0, 0] })) };
     this._resolvePass = this.cloudHist.map(t => ({ label: 'cloud history', colorAttachments: t.layers.map((v, l) => ({ view: v, loadOp: 'clear', storeOp: 'store', clearValue: l === 0 ? [0, 0, 0, 1] : l === 1 ? [0, 0, 0, 0] : [1, 1, 1, 1] })) }));
     // (storms: every storm there is, see _skyPowers; storm: the one of them that counts most for the eye)
     this.skyFx = { storm: new Float32Array(4), storms: new Float32Array(STORMS * STORM_FLOATS), green: new Float32Array(4) };
@@ -484,7 +486,7 @@ export class Engine {
     // ---- the GPU's own stopwatch, one slot per simulation stage and per drawing pass
     this.timer = null;
     if (gpu.features.has('timestamp-query') && !this.noTimer) {
-      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air', 'pass: glow and sun beams'];
+      const names = [...this.sim.stages.map(st => 'sim: ' + st.name), 'pass: clouds', 'pass: picture', 'pass: to screen', 'load units', 'pass: cloud history', 'pass: far light', 'pass: flowers air', 'pass: cloud edits', 'pass: sword cuts', 'pass: portal view', 'pass: particles air', 'pass: glow and sun beams', 'pass: plant facts'];
       this.timer = new GpuTimer(device, names);
       const nS = this.sim.stages.length;
       this.timer.attach(this._cloudPass, nS); this.timer.attach(this._mainPass, nS + 1); this.timer.attach(this._finalPass, nS + 2);
@@ -497,6 +499,7 @@ export class Engine {
       this._tPortal = nS + 9; this.timer.attach(this.portal._pass, nS + 9);   // (the view through a doorway: only while one is drawn)
       this._tPartAir = nS + 10;          // (the particles' look, once per particle: only on frames they are drawn)
       this._tShaft = nS + 11;            // (the glow round bright light, every frame (?glow=0 off), and the sun's beams when it is near the screen)
+      this._tFacts = nS + 12;            // (the fields at each drawn plant's foot, read once a plant: only on frames with plants)
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
@@ -700,6 +703,12 @@ export class Engine {
     this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
     // ---- the picture
     if (this.cuts) this.cuts.prepare(cam, scene.world.sword, w, h); this.plants.cutTrees?.(scene.world.sword, this.map);
+    // (which plants this frame draws, and the fields at the foot of each read once a plant, before the picture's pass)
+    const plantsOn = this.parts.plants && this.plants.count && nInst;
+    if (plantsOn) {
+      this.plants.prepare(cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), this.parts);
+      if (this.plants.encodeFacts(enc, timer ? (this._factDesc ??= () => this.timer.compute(this._tFacts)) : undefined)) c.passes++;
+    }
     const mp = enc.beginRenderPass(this._mainPass); c.passes++; if (timer) timer.mark(this._tMain);
     mp.setViewport(0, 0, w, h, 0, 1); mp.setScissorRect(0, 0, w, h);
     mp.setBindGroup(0, this.bgFrame);
@@ -707,9 +716,7 @@ export class Engine {
     if (portals && portals[3] > 0) this.portal.drawOvals(mp, c);
     // (what stands on the land first, nearest first, and the land after it: the land's painting is the dearest
     // per pixel, and every pixel already covered by grass or a flower is then skipped)
-    if (this.parts.plants && this.plants.count && nInst) {
-      this.plants.draw(mp, cam, this._seen, this.plantReach, Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), this.parts); c.draws += this.plants.draws; c.tris += this.plants.tris;
-    }
+    if (plantsOn) { this.plants.draw(mp, cam, this._seen, this.parts); c.draws += this.plants.draws; c.tris += this.plants.tris; }
     if (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
@@ -731,10 +738,10 @@ export class Engine {
     if (this.parts.folk) this.folk.drawGround(mp, c);       // (fields, paths, roads round villages)
     if (this.parts.folk) this.folk.drawShadows(mp, c);
     // (the trees' shadows: noted as the trees were drawn above, none when they were not)
-    if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false) this.plants.drawShadows(mp, c);
+    if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false && this.parts.treeShadows !== false) this.plants.drawShadows(mp, c);
     // (alpha-cutout tree crowns, bushes, sword ferns, vines & distant TREE_FAR billboards draw AFTER terrain + shadows
     //  so Adreno 740 keeps full LRZ Early-Z for terrain, and hidden foliage behind hills/trunks is Early-Z culled!)
-    if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c);
+    if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c, this.parts);
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
@@ -963,7 +970,7 @@ export class Engine {
     u[394] = Math.min(1, Math.max(0, (cl.cover === undefined ? 0.1 : cl.cover) + cloudy * (cl.coverK || 0.8)));
     u[395] = Math.min(1, Math.max(0, (cl.type === undefined ? 0.5 : cl.type) + 0.45 * squall));
     // 3: the band's floor (+ CLOUD_DIP), how thick heaped cloud grows, how dense, steps through the band
-    u[396] = base; u[397] = cl.thick || 900; u[398] = this.cloudBaseHere || 0; u[399] = VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];
+    u[396] = base; u[397] = cl.thick || 900; u[398] = this.cloudBaseHere || 0; u[399] = this.cloudStepsTest || VOL_STEPS[this.cloudQuality] || VOL_STEPS[0];      // (cloudStepsTest, and cloudFarTest for the far sky's: the tests' own counts, tools/tests/cloud-occlusion.js)
     // 4: the storm's one tower (for the readers that dip the band's floor under it, see cloudShadow)
     u[400] = fx.storm[0] - wx; u[401] = fx.storm[1] - wz; u[402] = fx.storm[2]; u[403] = fx.storm[3];
     // the history's own: last frame's camera, the window's move since, how much of each new march to take
@@ -995,7 +1002,7 @@ export class Engine {
     r[32] = sub[0]; r[33] = sub[1]; r[34] = hwv; r[35] = hhv;
     // steps through the far sky (by the same knob), how solid a cloud stays round the eye (CLOUD_NEAR), the floor of the
     // band the far sky's clouds stand in (its top is r[51]), whether any bolt is in flight
-    r[36] = FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
+    r[36] = this.cloudFarTest || FAR_STEPS[this.cloudQuality] || FAR_STEPS[0]; r[37] = this.cloudNear; r[38] = this.cloudBandFar ? this.cloudBandFar[0] : this.cloudBand[0];
     let bolt = 0; for (let i = 0; i < 4; i++) { const w = u[264 + i * 4 + 3]; if (w > 0 && w < 1) bolt = 1; }
     r[39] = bolt;
     // the drift for each noise (the fine noise; the altocumulus' weather and shape; the cirrus' weather, and along and
@@ -1029,7 +1036,7 @@ export class Engine {
     // (hv: 1 while a heavy seed or body stands near the window (CloudSeeds.bandNear, over 1.08: the march's heavy columns
     // start at 1.1), and for 3 s after, while the seed map, made from them over a few frames, may still hold it)
     if (this.cloudSeeds && this.cloudSeeds.heavyNear > 1.08) this._heavyT = this.time;
-    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = r[110] = r[111] = 0;
+    r[108] = this.time - this._heavyT < 3 ? 1 : 0; r[109] = this.cloudTopDown ?? this.cloudBand[1]; r[110] = this.cloudRefNoCol ? 1 : 0; r[111] = 0;      // (cloudRefNoCol: the tests' reference picture, marched without the column map)
     // the Sword's cuts (cloudCut): segments in window m | half width, how open 0..1 (in shd)
     const cuts = this.cloudCuts;
     for (let k = 0; k < 2; k++) { const o = k * 8, open = cuts[o + 6] > 0 ? Math.min(1, cuts[o + 6] / Math.max(cuts[o + 7] * 0.3, 0.01)) : 0;
@@ -1165,6 +1172,16 @@ export class Engine {
     this.cloudBand[0] = Math.max(y0 + 10, base + nb[0] - 40);
     // (the heaps' lumps stand up to LUMP_HIGH times as high as their seeds)
     this.cloudBand[1] = stormy ? y0 + VOL_H : Math.min(y0 + VOL_H, base + Math.max(nb[1], this.cloudEdit.by > 0 ? 220 : 0) * LUMP_HIGH + (this.cloudEdit.by > 0 ? 620 * Math.min(this.cloudEdit.by, 1) : 0) + 60);
+    // (The top for a ray going DOWN from an eye over the clouds, R.hv.y: clouds.js lays that ray's few steps from the
+    // band's top to its floor, and with the band the whole volume for a storm anywhere on the map, however far, the
+    // steps were 160 m of height and more against fair heaps 60-130 m thick: the ray stepped over them and the land
+    // showed through, as in the owner's report. Unless something gathers cloud within reach of the near box, or did
+    // while its mark can still stand (_editStampAt), nothing stands over the seeds' own tops there but the box's
+    // cloud, at most 120 m over a column's top (the body): those rays start there. Moved at 200 m a second at most, so
+    // the steps do not jump the frame a storm comes within reach.)
+    const dTop = stormy && this.time - (this._gatherNearT ?? -1e9) > EDIT_TAU ? Math.min(this.cloudBand[1], base + nb[1] * LUMP_HIGH + 120) : this.cloudBand[1];
+    const dStep = 200 * Math.min(scene.world.dt || 1 / 30, 0.1), dNow = this.cloudTopDown ?? dTop;
+    this.cloudTopDown = dNow + Math.max(-dStep, Math.min(dStep, dTop - dNow));
     // (the far sky's: every seed's, drawn from the seed map alone)
     this.cloudBandFar ??= [0, 0];
     this.cloudBandFar[0] = Math.min(this.cloudBand[0], base + sd.lowest - 40); this.cloudBandFar[1] = Math.max(this.cloudBand[1], base + sd.highest + 60);
@@ -1348,6 +1365,10 @@ export class Engine {
     d[k] = mod(x + ed.ox, T); d[k + 1] = mod(z + ed.oz, T); d[k + 2] = R; d[k + 3] = 0;
     d[k + 4] = burn; d[k + 5] = gather; d[k + 6] = heal; d[k + 7] = 0;
     ed.sb += burn; ed.sg += gather; ed.n++;
+    // (a mark that gathers cloud within reach of the near box, a wide margin for the mark's drift and the eye's flight:
+    // while one may stand there the band keeps its whole height for every ray, see cloudTopDown)
+    const mid = (this.map ? this.map.size : VOL_SPAN / 2) / 2;
+    if (gather > 0 && Math.max(Math.abs(x - mid), Math.abs(z - mid)) < 2960 + 1.25 * R + 1500) this._gatherNearT = this.time;
     // (a heal that reaches every texel in full: the map is EDIT_N x EDIT_TEXEL m across and repeats, a stamp is full
     // within 0.3 of its radius; one such a painting is counted)
     if (heal > 0 && ed.sh === 0 && 0.3 * R >= EDIT_N * EDIT_TEXEL * 0.7072) ed.sh = heal;

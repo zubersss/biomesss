@@ -1,0 +1,70 @@
+=== BIOMES COSTS build 1133 (2103f62) 2026-12-13T21:14:28.073Z ===
+ua: Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36
+gpu: qualcomm adreno-7xx; WebGPU; picture format rg11b10ufloat; canvas 1289x2327; page 823x384 css, dpr 3.75
+screen: full screen   safe area 0 0 0 0; GPU stopwatch yes
+refresh 59.9 Hz, a frame every 33.4 ms; map jungle 1024x1024 cells of 3 m; particles up to 65536
+folk at the end: 2 villages awake, 8 houses, 15 people, 27 animals, 0 things in flight; drawn 33 creatures, 8 houses
+quality held still for the whole run: resolution=6 particles=0 simulation=2 clouds=3 plants=3 far=3 sword=0 portals=2
+those levels: found by the governor in the first 15 s at the ground spot (none remembered)
+how: each part off and on in blocks of 1 s (on, off, off, on, twice); ms of GPU work it adds, on minus off, at the fastest clock seen in the run. ± is half the gap between the two rounds. The clock is read from a fixed load of 8 units on every frame (one unit 0.090 ms at the fastest; 0.093 ms in the burst while loading). The probe follows the GPU's core clock, not its memory clock.
+note: the page was hidden during 'flowers' (on the ground): that part was measured again
+note: the page was hidden during 'flowers' (on the ground): that part was measured again
+-- on the ground, from 00:15; everything on: 46.62 ms of work --
+  clouds' history, held still: cloud over 42% of the view; 100% of it holds 12+ frames; it changes 4.4% in 8 frames; specks 1.5%
+  the land (plants and flowers go with it): 32.75 ± 0.12 (most in picture: 33.74)
+  far land (beyond the window): -0.39 ± 0.08 (most in picture: -0.13)
+  trees: 24.19 ± 0.46 (most in picture: 24.20)
+  far groves: 0.63 ± 0.24 (most in picture: 0.53)
+  plants (all, trees too): 22.76 ± 0.40 (most in picture: 22.47)
+  flowers and grass squares: 1.29 ± 1.10 (most in picture: 1.09)
+  folk and houses near: -0.32 ± 0.18 (most in picture: -0.31)
+  villages afar: -0.02 ± 0.38 (most in clouds: -0.08)
+  sky: 0.86 ± 0.17 (most in picture: 0.53)
+  clouds (march and history): 12.74 ± 0.37 (most in clouds: 7.73)
+  particles: 0.65 ± 0.28 (most in picture: 0.40)
+  resting tiles (sim; negative: it saves): 0.11 ± 0.61 (most in picture: 0.21)
+  leaf cards, bushes, ferns (the land behind them shows instead): 7.72 ± 0.19 (most in picture: 7.67)
+  trees from afar (one card each): 5.39 ± 0.42 (most in picture: 5.28)
+  the trees' shadows: 4.91 ± 0.98 (most in picture: 4.80)
+-- stage by stage, on the ground, everything on: ms of work a frame at the fastest clock (a stage of the simulation, then: ms each time it runs, and in what share of frames) --
+  sim: gravity 0.03 | 0.03 in 100%   sim: wind 0.25 | 0.25 in 100%   sim: water flux 0.17 | 0.34 in 50%   sim: water depth 0.53 | 1.06 in 50%   sim: sand and snow 1.15 | 4.60 in 25%   sim: ground state 0.57 | 2.30 in 25%   sim: clouds 0.06 | 0.06 in 100%   sim: rain and shadow 0.01 | 0.02 in 25%   sim: cloud seeds 0.05 | 0.05 in 100%   sim: cloud body 0.64 | 0.64 in 100%   sim: cloud columns 0.01 | 0.03 in 25%   sim: cloud blocks 0.01 | 0.03 in 25%   sim: fine detail 0.09 | 0.09 in 100%   sim: cover 0.05 | 0.18 in 25%   sim: light 0.15 | 0.15 in 100%   sim: flowers 0.25 | 1.00 in 25%   sim: grass near 0.06 | 0.06 in 100%   sim: grass ring 0 0.03 | 0.03 in 100%   sim: grass ring 1 0.03 | 0.03 in 100%   sim: particles 0.27 | 0.27 in 100%   sim: probe 0.02 | 0.02 in 100%   sim: folk probe 0.03 | 0.03 in 100%   sim: cloud far map 0.01 | 0.03 in 25%   pass: clouds 7.19   pass: picture 33.44   pass: to screen 0.50   pass: cloud history 0.74   pass: flowers air 0.05   pass: particles air 0.19   pass: glow and sun beams 0.08
+-- sharpness, on the ground: picture size MP: picture pass | all work, ms at the fastest clock seen --
+  3.00: 64.04 | 88.72   2.43: 55.66 | 80.00   1.92: 51.13 | 75.84   1.55: 42.92 | 63.76   1.23: 39.08 | 57.53   0.94: 34.53 | 49.01   0.75: 32.76 | 45.97
+  picture pass = 21.82 ms + 14.18 ms per MP; all work = 32.80 ms + 19.58 ms per MP
+-- hovering 300 m up, from 04:16; everything on: 45.59 ms of work --
+  clouds' history, held still: cloud over 75% of the view; 100% of it holds 12+ frames; it changes 2.9% in 8 frames; specks 0.4%
+  the land (plants and flowers go with it): 29.29 ± 1.81 (most in picture: 30.04)
+  far land (beyond the window): 6.72 ± 0.41 (most in picture: 6.53)
+  trees: 13.87 ± 0.10 (most in picture: 13.95)
+  far groves: -0.71 ± 1.04 (most in picture: -0.65)
+  plants (all, trees too): 12.92 ± 0.09 (most in picture: 13.14)
+  flowers and grass squares: -0.09 ± 0.28 (most in picture: -0.12)
+  folk and houses near: 0.26 ± 0.28 (most in picture: 0.17)
+  villages afar: -0.12 ± 0.34 (most in picture: -0.07)
+  sky: 0.30 ± 0.34 (most in picture: 0.17)
+  clouds (march and history): 8.46 ± 0.21 (most in clouds: 6.98)
+  particles: 0.30 ± 0.02 (most in other: 0.18)
+  resting tiles (sim; negative: it saves): 0.10 ± 0.32 (most in sim: -0.16)
+  leaf cards, bushes, ferns (the land behind them shows instead): 0.41 ± 0.00 (most in picture: 0.20)
+  trees from afar (one card each): 6.64 ± 0.03 (most in picture: 6.71)
+  the trees' shadows: -0.87 ± 0.39 (most in picture: -0.75)
+-- stage by stage, hovering 300 m up, everything on: ms of work a frame at the fastest clock (a stage of the simulation, then: ms each time it runs, and in what share of frames) --
+  sim: gravity 0.03 | 0.03 in 100%   sim: wind 0.25 | 0.25 in 100%   sim: water flux 0.17 | 0.34 in 50%   sim: water depth 0.53 | 1.07 in 50%   sim: sand and snow 1.11 | 4.44 in 25%   sim: ground state 0.57 | 2.30 in 25%   sim: clouds 0.06 | 0.06 in 100%   sim: rain and shadow 0.01 | 0.03 in 25%   sim: cloud seeds 0.05 | 0.05 in 100%   sim: cloud body 0.64 | 0.64 in 100%   sim: cloud columns 0.01 | 0.03 in 25%   sim: cloud blocks 0.01 | 0.03 in 25%   sim: fine detail 0.09 | 0.09 in 100%   sim: cover 0.05 | 0.19 in 25%   sim: light 0.15 | 0.15 in 100%   sim: flowers 0.25 | 1.01 in 25%   sim: particles 0.28 | 0.28 in 100%   sim: probe 0.03 | 0.03 in 100%   sim: folk probe 0.03 | 0.03 in 100%   sim: cloud far map 0.01 | 0.03 in 25%   pass: clouds 8.19   pass: picture 31.55   pass: to screen 0.49   pass: cloud history 0.77   pass: particles air 0.19   pass: glow and sun beams 0.07
+-- under a storm over the whole map, every power cast, from 07:57; everything on: 51.25 ms of work --
+  clouds' history, held still: cloud over 92% of the view; 100% of it holds 12+ frames; it changes 16.4% in 8 frames; specks 18.2%
+  particles: 3.66 ± 1.98 (most in picture: 3.19)
+  clouds (march and history): 16.42 ± 1.36 (most in clouds: 8.53)
+  sky: -0.74 ± 0.78 (most in picture: -0.51)
+  the land (plants and flowers go with it): 35.91 ± 0.96 (most in picture: 35.90)
+  plants (all, trees too): 21.40 ± 0.16 (most in picture: 21.24)
+  trees: 18.84 ± 0.87 (most in picture: 19.50)
+  flowers and grass squares: 0.06 ± 0.34 (most in sim: 0.26)
+  resting tiles (sim; negative: it saves): 0.46 ± 0.03 (most in sim: 0.31)
+-- stage by stage, under a storm over the whole map, every power cast, everything on: ms of work a frame at the fastest clock (a stage of the simulation, then: ms each time it runs, and in what share of frames) --
+  sim: gravity 0.04 | 0.04 in 100%   sim: wind 0.24 | 0.24 in 100%   sim: water flux 0.17 | 0.34 in 50%   sim: water depth 0.68 | 1.36 in 50%   sim: sand and snow 1.51 | 6.04 in 25%   sim: ground state 0.72 | 2.90 in 25%   sim: clouds 0.06 | 0.06 in 100%   sim: rain and shadow 0.01 | 0.02 in 25%   sim: cloud seeds 0.13 | 0.13 in 100%   sim: cloud body 1.24 | 1.24 in 100%   sim: cloud columns 0.01 | 0.03 in 25%   sim: cloud blocks 0.01 | 0.03 in 25%   sim: fine detail 0.09 | 0.09 in 100%   sim: cover 0.05 | 0.19 in 25%   sim: light 0.14 | 0.14 in 100%   sim: flowers 0.28 | 1.12 in 25%   sim: grass near 0.05 | 0.05 in 100%   sim: grass ring 0 0.03 | 0.03 in 100%   sim: grass ring 1 0.03 | 0.03 in 100%   sim: particles 0.44 | 0.44 in 100%   sim: probe 0.03 | 0.03 in 100%   sim: folk probe 0.04 | 0.04 in 100%   sim: cloud far map 0.01 | 0.03 in 25%   pass: clouds 7.75   pass: picture 35.79   pass: to screen 0.50   pass: cloud history 0.83   pass: flowers air 0.04   pass: cloud edits 0.00   pass: particles air 0.28   pass: glow and sun beams 0.07
+page work ms: mean 4.31 p95 6.00; by part, mean/p95: window 0.17/0.20 | folk 0.54/0.80 | folk fill 0.10/0.20 | engine prepare 1.21/1.80 | engine encode 1.42/2.30 | engine to screen 0.13/0.20 | submit 0.43/0.80 | rest 0.31/0.60 | governor 0.02/0.10
+frames 11188, over 50 ms: 4346 (the climb's window moves among them)
+counts: drawing passes 6, simulation stages this frame 17, draw calls 392, triangles 2328k, ground pieces 202
+census: water tiles at rest 82 % on average over 303 looks (the last: 13626 of 16384); water depth worked every tile on 10 % of its 5638 runs (powers, window moves); ground marks rested on 84 % of 2871 runs; ground pieces 202, draw calls 392, triangles 2328k; textures per shader allowed 24; shader forms: sand and snow loop written out (a run: loop 8.09 ms, written out 4.72 ms, as timed while loading); ground state loop (a run: loop 2.36 ms, written out 2.23 ms, as timed while loading)
+errors: none
+=== end ===

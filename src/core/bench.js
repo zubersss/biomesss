@@ -43,7 +43,7 @@ const LEGS = 4, PARTS_MAX = 16, LEVELS_MAX = 8, SWEEP_TAG = LEGS * 128;     // (
 // where the GPU's work goes, by timer slot: everything, the simulation, the picture, the clouds (march and history),
 // the stretch to the screen, the rest (far light and anything newer). The probe's own load counts in none.
 const GROUPS = ['all', 'sim', 'picture', 'clouds', 'to screen', 'other'], NG = GROUPS.length;
-const groupOf = name => name === 'load units' ? -1 : name.startsWith('sim: ') ? 1 : name === 'pass: picture' || name === 'pass: portal view' ? 2 : name === 'pass: clouds' || name === 'pass: cloud history' || name === 'pass: cloud edits' ? 3 : name === 'pass: to screen' ? 4 : 5;
+const groupOf = name => name === 'load units' ? -1 : name.startsWith('sim: ') ? 1 : name === 'pass: picture' || name === 'pass: portal view' || name === 'pass: plant facts' ? 2 : name === 'pass: clouds' || name === 'pass: cloud history' || name === 'pass: cloud edits' ? 3 : name === 'pass: to screen' ? 4 : 5;
 // The page's work in a frame, by part (main.js frame() takes the marks). 'rest' is what is left of the frame's page
 // work (the player, camera, powers, sound...); the governor runs after the page work is measured, so it is shown
 // beside the rest and is not part of the mean page work. 'submit' includes the bookkeeping just after it.
@@ -168,6 +168,8 @@ export class Benchmark {
     this.slotGroup = Int8Array.from((hooks.timerNames || []).map(groupOf));
     // the Costs run's sums: work at full clock by group, per leg, part and block; and per leg and step of the sweep
     this.cAcc = new Float64Array(LEGS * PARTS_MAX * 8 * NG); this.cCnt = new Uint32Array(LEGS * PARTS_MAX * 8);
+    // (and stage by stage, per leg, over the blocks with everything on: the stopwatch's own table of a Costs leg)
+    this.lSlot = new Float64Array(LEGS * nt); this.lRuns = new Uint32Array(LEGS * nt); this.lFrames = new Uint32Array(LEGS);
     this.sAcc = new Float64Array(LEGS * LEVELS_MAX * 2); this.sCnt = new Uint32Array(LEGS * LEVELS_MAX);
     this.sMP = new Float64Array(LEGS * LEVELS_MAX); this.sFrames = new Uint32Array(LEGS * LEVELS_MAX);   // picture size held in the sweep (from the frames themselves)
     this.legs = []; this.costs = null; this.curTag = -1; this.costNotes = []; this._costCut = 0;
@@ -189,6 +191,7 @@ export class Benchmark {
     this.cost = null; this.ladder = null; this.costs = null; this.curTag = -1;
     this.slotSum.fill(0); this.slotWork.fill(0); this.slotRuns.fill(0); this.slotFrames = 0;
     this.cAcc.fill(0); this.cCnt.fill(0); this.sAcc.fill(0); this.sCnt.fill(0); this.sMP.fill(0); this.sFrames.fill(0);
+    this.lSlot.fill(0); this.lRuns.fill(0); this.lFrames.fill(0);
     // read once: the frame's length and the probe's full-clock time do not change during a run (bench.gpuTimes
     // used to build the whole info() on every GPU result just to read the reference)
     const info = this.h.info(); this._target = info.target; this._refresh = info.refresh; this._unitRef = info.unitRef || 0;
@@ -252,7 +255,7 @@ export class Benchmark {
     this.busy[i] = busy; this.refMs[i] = ms[this.h.clockSlot] || 0; this.unitMs[i] = ms[this.h.unitSlot] || 0;
     let top = 0; for (let k = 1; k < ms.length; k++) if (ms[k] > ms[top]) top = k;
     this.topSlot[i] = top; this.topMs[i] = ms[top] || 0;
-    if (this.costTag[i] >= 0) this._costSample(i, this.costTag[i], ms);
+    if (this.costTag[i] >= 0) this._costSample(i, this.costTag[i], ms, ran);
     // times are also added up as work at full clock (time x how fast the GPU was clocked on that frame)
     // (the reference stage takes turns with others: on a frame without it, its last reading stands. Build 25's report
     // counted such frames at full clock, which overstated every stage that runs on them.)
@@ -272,12 +275,19 @@ export class Benchmark {
   // GPU's clock divides out of both). The tables turn these into ms at the fastest clock the probe was seen to run
   // at in this run (probeRef), the same factor for every block, so the scale stays linear and on and off blocks
   // compare like for like. Frames whose probe did not read are left out.
-  _costSample(i, tag, ms) {
+  _costSample(i, tag, ms, ran) {
     const per = this.unitMs[i] / PROBE; if (!(per > 0) || i < this._costCut) return;
     const clock = 1 / per;
     if (tag < SWEEP_TAG) {
       const o = tag * NG; this.cCnt[tag]++;
       for (let k = 0; k < ms.length; k++) { const g = this.slotGroup[k]; if (g < 0) continue; const w = ms[k] * clock; this.cAcc[o] += w; this.cAcc[o + g] += w; }
+      // (the same frames stage by stage, where the block has everything on: what each stage of the simulation costs a
+      // run and how often it runs, the clouds' march and history, the picture, glow and beams, each on its own; the
+      // parts' table cannot tell these apart. No more work on the GPU: the stopwatch reads them every frame anyway)
+      if (ABBA[tag & 7] === 1) {
+        const leg = tag >> 7, nt = this.slotGroup.length, q = leg * nt; this.lFrames[leg]++;
+        for (let k = 0; k < nt && k < ms.length; k++) if (this.slotGroup[k] >= 0 && (ran ? ran[k] : ms[k] > 0)) { this.lSlot[q + k] += ms[k] * clock; this.lRuns[q + k]++; }
+      }
     } else {
       const t = tag - SWEEP_TAG, o = t * 2; this.sCnt[t]++;
       let w = 0; for (let k = 0; k < ms.length; k++) if (this.slotGroup[k] >= 0) w += ms[k];
@@ -288,6 +298,8 @@ export class Benchmark {
   // ---- the Costs run: each part on and off in blocks of a second, the scene held still, quality frozen
   _beginCosts(seg) {
     const parts = seg.costs.parts.slice(0, PARTS_MAX);
+    // (said aloud: the tags have room for PARTS_MAX parts a leg, and a part past them was left out without a word)
+    if (seg.costs.parts.length > PARTS_MAX) this.errors.push(`more parts than there is room for in ${seg.name}: ${seg.costs.parts.slice(PARTS_MAX).join(', ')} left out`);
     if (this.legs.length >= LEGS) { this.errors.push('more Costs legs than there is room for: ' + seg.name); return; }
     this.h.setUnits(PROBE);
     if (this.h.freezeQuality) this.h.freezeQuality(true);      // (quality held still from the first block on)
@@ -348,6 +360,18 @@ export class Benchmark {
     const v = []; for (let i = 0; i < this.n; i++) if (this.costTag[i] >= 0 && this.unitMs[i] > 0) v.push(this.unitMs[i] / PROBE);
     if (!v.length) return 0;
     v.sort((a, b) => a - b); return v[Math.floor(0.02 * (v.length - 1))];
+  }
+  // A leg stage by stage, over its frames with everything on: per stopwatch slot that ran { name, ms (a frame, at the
+  // fastest clock seen), sim, run (ms each time it ran), share (of frames it ran in) }.
+  stageTable(leg) {
+    const tn = this.h.timerNames || [], nt = this.slotGroup.length, n = this.lFrames[leg], ref = this.probeRef(), rows = [];
+    if (!n || !(ref > 0)) return rows;
+    for (let k = 0; k < nt; k++) {
+      const r = this.lRuns[leg * nt + k]; if (!r) continue;
+      const w = this.lSlot[leg * nt + k] * ref;
+      rows.push({ name: tn[k], ms: w / n, sim: tn[k].startsWith('sim: '), run: w / r, share: r / n });
+    }
+    return rows;
   }
   // The table of one leg: per part { part, ms, spread, where (the group most of it was in), msWhere }, and the mean
   // work with everything on.
@@ -591,6 +615,11 @@ Benchmark.prototype.costsReport = function () {
     const cl = this.legs[g].clouds;
     if (cl) L.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L.push(`  ${(info.partNames && info.partNames[r.part]) || r.part}: ${f2(r.ms)} ± ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ''}`);
+    const st = this.stageTable(g);
+    if (st.length) {
+      L.push(`-- stage by stage, ${t.name}, everything on: ms of work a frame at the fastest clock (a stage of the simulation, then: ms each time it runs, and in what share of frames) --`);
+      L.push('  ' + st.map(r => `${r.name} ${f2(r.ms)}${r.sim ? ` | ${f2(r.run)} in ${Math.round(100 * r.share)}%` : ''}`).join('   '));
+    }
     const sw = this.sweepTable(g);
     if (sw.length) {
       L.push(`-- sharpness, ${t.name}: picture size MP: picture pass | all work, ms at the fastest clock seen --`);

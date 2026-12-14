@@ -3,7 +3,7 @@
 // costs, a GPU whose clock wanders, results that come back two frames late. Also: no info() per frame.
 // Run: node tools/tests/bench-costs.test.mjs   (with node --expose-gc it also measures the bench path's garbage)
 import { Benchmark, abba, fitLine, ABBA, BLOCK, DROP, PROBE, cloudCheck, CLOUD_GAP } from '../../src/core/bench.js';
-import { costsScript, COST_PARTS, HEAVY_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
+import { costsScript, COST_PARTS, HEAVY_PARTS, FOREST_PARTS, checkScript, FlightPilot } from '../../src/game/benchscript.js';
 import { BenchDriver, smallestStep } from '../../src/core/bench.js';
 import { Player } from '../../src/game/player.js';
 import { FollowCamera } from '../../src/game/camera.js';
@@ -54,6 +54,14 @@ const near = (a, b, e) => Math.abs(a - b) <= e;
       { casts: c, seg: s[3] });
   }
   check('the quick check has no parts block any more', places.every(p => checkScript(p).every(x => !x.cost)));
+  // the Jungle: under its roof, and the forest's layers weighed apart after the usual parts (16 parts a leg at most)
+  {
+    const s = costsScript('jungle'), all = [...COST_PARTS, ...FOREST_PARTS];
+    check('costsScript(jungle): its own spot under the roof, the forest\'s layers after the usual parts in both calm legs, 16 at most',
+      s.length === 4 && s[0].at.join() !== costsScript('test')[0].at.join() && s[0].costs.sweep && s[1].fly.hold.height === 300 &&
+      s.slice(0, 2).every(x => x.costs.parts.join() === all.join()) && all.length <= 16 && new Set(all).size === all.length &&
+      s[3].costs.parts.join() === HEAVY_PARTS.join(), s.map(x => x.costs && x.costs.parts));
+  }
 }
 
 // ---- the 300 m hold, flown by the pilot over gently rolling land (and in a breeze)
@@ -140,6 +148,18 @@ function run(parts, opts = {}) {
   const rep = b.report();
   check('costs run: the report lists every part and the sweep, and ends with no errors', ['terrain', 'sky', 'rest', 'clouds'].every(p => rep.includes(`  ${p}: `)) && rep.includes('-- sharpness, on the ground') && rep.includes('picture pass = ') && rep.includes('errors: none'), rep);
   console.log(rep.split('\n').filter(l => l.startsWith('  ') || l.startsWith('--')).join('\n'));
+  // the leg stage by stage, over its frames with everything on (the picture: 3 + 8 x 0.75 MP + the land's 2.0 + the
+  // sky's 0.25 = 11.25, and the scene's creep; the water's stage with the resting tiles' saving: 0.25)
+  const st = b.stageTable(0), stage = nm => st.find(r => r.name === nm);
+  check('costs run: stage by stage, the picture pass with everything on reads 11.25 (creep aside)', stage('pass: picture') && near(stage('pass: picture').ms, 11.25, 0.25), stage('pass: picture'));
+  check('costs run: ... the wind 0.25 a frame and a run, in every frame; the clouds 1.3; the probe is not listed', near(stage('sim: wind').ms, 0.25, 0.01) && near(stage('sim: wind').run, 0.25, 0.01) && stage('sim: wind').share === 1 && stage('sim: wind').sim && near(stage('pass: clouds').ms, 1.3, 0.03) && !stage('load units'), st);
+  check('costs run: ... and the report prints it', rep.includes('-- stage by stage, on the ground, everything on') && rep.includes('sim: wind 0.25 | 0.25 in 100%'), rep.split('\n').filter(l => l.includes('stage')));
+}
+{
+  // a part past the sixteen the tags have room for is said, not dropped without a word
+  const many = Array.from({ length: 17 }, (_, k) => 'part' + k);
+  const { b } = run(many);
+  check('costs run: a seventeenth part is named in the errors', b.errors.some(e => e.includes('part16') && e.includes('left out')), b.errors);
 }
 {
   const { b } = run(['terrain'], { jitter: true });

@@ -103,8 +103,8 @@ export async function renderPipeline(device, label, layouts, code, desc) {
   const module = await shader(device, label, code);
   return device.createRenderPipelineAsync({
     label, layout: device.createPipelineLayout({ bindGroupLayouts: layouts }),
-    vertex: { module, entryPoint: 'vs', buffers: desc.buffers || [] },
-    fragment: desc.targets ? { module, entryPoint: 'fs', targets: desc.targets } : undefined,
+    vertex: { module, entryPoint: 'vs', buffers: desc.buffers || [], ...(desc.constants ? { constants: desc.constants } : {}) },
+    fragment: desc.targets ? { module, entryPoint: desc.fs || 'fs', targets: desc.targets } : undefined,
     primitive: { topology: desc.topology || 'triangle-list', cullMode: desc.cullMode || 'none', frontFace: 'ccw' },
     depthStencil: desc.depth,
     multisample: desc.multisample,
