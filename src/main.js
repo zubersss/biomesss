@@ -608,7 +608,7 @@ function frame(t, interval) {
     const hag = player.y - around.solid - Math.max(around.water, 0), tAir = Math.max(map.meta.airTemp - sim.lapse * Math.max(around.solid, 0), -40);
     ridgeW[0] = pr[64]; ridgeW[1] = pr[68]; ridgeW[2] = pr[69];
     around.airUp = airUp(ridgeW, pr[65], tAir, pr[66], pr[52], hag);
-    rainOutflow(pr[67], pr[54], pr[55], hag, gustFront); around.windX += gustFront[0]; around.windZ += gustFront[1];
+    rainOutflow(pr[67], pr[70], pr[71], hag, gustFront); around.windX += gustFront[0]; around.windZ += gustFront[1];
   } else around.airUp = 0;
   // (the slope as the Sword's cuts left it: a floor levelled into a steep hill is walked as level)
   const slopeAt = BODY ? (x, z) => sword.floorAt(x, z, map.solidAt(x, z), false) : (x, z) => map.solidAt(x, z);

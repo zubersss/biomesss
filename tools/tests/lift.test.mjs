@@ -89,27 +89,27 @@ test('a flyer hovering in rising air is carried up by the same share of the air 
 });
 
 test('deep snow: the feet go down into it, walking is slower and jumps lower, as the laws say, at 20, 30, 60 fps', () => {
-  near(snowSink(0.05), 0, 0, 'thin snow is not felt'); near(snowSink(0.3), 0.18, 1e-12, '0.6 of 0.3 m');
-  near(snowSink(1.5), 0.35, 1e-12, 'no deeper than 0.35 m');
-  for (let s = 0.1; s < 0.21; s += 0.01) assert.ok(snowSink(s + 0.001) >= snowSink(s), 'no step at ' + s);
+  near(snowSink(0.3), 0.09, 1e-12, '0.3 of 0.3 m (350 to 500 kg/m3)'); near(snowSink(1.5), 0.35, 1e-12, 'no deeper than 0.35 m');
+  near(snowSink(1, 0.2), 0.1, 1e-12, 'trodden snow sinks only the rest'); near(snowSink(1, 0.5), 0, 0, 'a trodden path not at all');
+  assert.equal(snowSink(0), 0); assert.equal(snowSink(NaN), 0);
   for (const fps of [20, 30, 60]) {
     const dt = 1 / fps;
     // standing: the body stands on the snow minus the sink
     const p = new Player(); p.place(0, 10.5, 0); const a = flat(10.5, { snow: 0.5 });
     for (let i = 0; i < fps; i++) p.update(dt, still, 0, a);
-    near(p.y, 10.5 - 0.3, 1e-9, 'feet in 0.5 m of snow, ' + fps + ' fps'); assert.ok(p.onGround);
+    near(p.y, 10.5 - 0.15, 1e-9, 'feet in 0.5 m of snow, ' + fps + ' fps'); assert.ok(p.onGround);
     // walking (the stick fully forward short of a run: WALK): the pace falls as 1 / (1 + sink / 0.25)
     const walk = { ...still, moveY: 0.55 };
     const q = new Player(); q.place(0, 10.5, 0);
     for (let i = 0; i < fps * 3; i++) q.update(dt, walk, 0, a);
-    near(q.speed, WALK * snowPace(0.3), 0.01, 'pace in deep snow, ' + fps + ' fps');
-    near(snowPace(0.3), 1 / 2.2, 1e-12, 'the law');
+    near(q.speed, WALK * snowPace(0.15), 0.01, 'pace in deep snow, ' + fps + ' fps');
+    near(snowPace(0.15), 1 / 1.6, 1e-12, 'the law');
     // a jump out of it: take-off speed sqrt(0.4 / (0.4 + sink)) of a jump from firm ground
     const r = new Player(); r.place(0, 10.2, 0); r.update(dt, still, 0, a);
     r.update(dt, { ...still, jumpPressed: true }, 0, a);
     let top = r.y; for (let i = 0; i < fps * 2; i++) { r.update(dt, still, 0, a); top = Math.max(top, r.y); }
-    const v = JUMP * snowJump(0.3), ideal = v * v / (2 * G);
-    near(top - (10.5 - 0.3), ideal, ideal * 0.015, 'jump out of deep snow, ' + fps + ' fps');
+    const v = JUMP * snowJump(0.15), ideal = v * v / (2 * G);
+    near(top - (10.5 - 0.15), ideal, ideal * 0.015, 'jump out of deep snow, ' + fps + ' fps');
   }
   // bare ground: as before
   const p = new Player(); p.place(0, 0, 0); p.update(1 / 30, still, 0, flat(0, { snow: 0 })); assert.equal(p.y, 0);
@@ -184,5 +184,5 @@ test('ice thaws paid for too, with what the snow on it leaves; and the ground ne
 test('the feet in deep snow are not in water', () => {
   const p = new Player(); p.place(0, 10.5, 0); const a = flat(10.5, { snow: 0.6 });
   for (let i = 0; i < 30; i++) p.update(1 / 30, still, 0, a);
-  assert.ok(p.y < 10.5 - 0.3, 'sunk'); assert.equal(p.inWater, 0, 'and dry');
+  assert.ok(p.y < 10.5 - 0.15, 'sunk'); assert.equal(p.inWater, 0, 'and dry');
 });

@@ -2077,7 +2077,7 @@ ${LIFT ? RIDGE : ''}
     if (abs(side - rainC) > edge) { edge = abs(side - rainC); rainG = way * (side - rainC) / ${AIR.edge.toFixed(1)}; }
   }
   rainMost += U.wind.w;` : 'let rainG = vec2f(0.0);'}
-  outBuf[13] = vec4f(finiteOr(rainC + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, finiteOr(rainG.x, 0.0), finiteOr(rainG.y, 0.0));
+  outBuf[13] = vec4f(finiteOr(rainC + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
   // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
   // the floor from there to wherever the player has got to by the time the answer is used)
@@ -2089,7 +2089,8 @@ ${LIFT ? RIDGE : ''}
   // rising there (m/s), the most rain at the player or 150 m away (m/s of water)
   ${LIFT ? `let rd = ridges(q0, wind0);
   outBuf[16] = vec4f(rd.x, finiteOr(warm / max(nears, 1e-3), 0.0), finiteOr(heat0, 0.0), finiteOr(rainMost, 0.0));
-  outBuf[17] = vec4f(rd.y, rd.z, 0.0, 0.0);` : 'outBuf[16] = vec4f(0.0); outBuf[17] = vec4f(0.0);'}
+  // (17.zw: the rain's slope for the gust front; 13.zw are the fine stage's lane for the prints under the feet)
+  outBuf[17] = vec4f(rd.y, rd.z, finiteOr(rainG.x, 0.0), finiteOr(rainG.y, 0.0));` : 'outBuf[16] = vec4f(0.0); outBuf[17] = vec4f(0.0);'}
 }
 `;
 

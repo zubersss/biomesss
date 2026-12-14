@@ -5365,8 +5365,9 @@ ground under it was pulled to 0 C for nothing.
   A power's own updraft (whirl, lift) is left out: it is already the pull up, and would be counted twice.
 - **What feels it**: a flyer is carried by the same share as the wind, min(0.6, 0.015 |air|). A falling player's
   drag, and a thrown folk body's drag, is now k |v - w| (v - w) against the moving air.
-- **Deep snow** (`player.js`): the feet sink min(0.6 x depth, 0.35 m), coming in between 0.1 and 0.2 m of snow
-  (0.6 is a gameplay value: a boot alone packs snow to about half, a third of the depth).
+- **Deep snow** (`player.js`): the feet sink max(0, min(0.3 x depth, 0.35 m) - tread): a boot packs the game's
+  350 kg/m3 snow to 500 (SNOW_SINK = 1 - 350/500, the fine stage's contract); `tread` is the print already under the feet
+  (the fine stage's probe lane, 0 until the merge). Was min(0.6 x depth, 0.35).
   Pace x 1/(1 + sink/0.25 m); a jump's speed x sqrt(0.4/(0.4 + sink)).
 - **Latent heat** (`meltOf`, `GROUND`): a metre of snow takes 333 x 334000 J/m2. The ground's skin holds
   160 J/(m2 K) (its 0.25/s warming over the 40 W/(m2 K) it trades with air and sky), so LATENT = 6.96e5 K/m. The melt

@@ -2,7 +2,9 @@
 // It does not own the world: each frame it is told what is under and around it (the "surroundings",
 // read back from the GPU fields a frame or two ago) and answers with where it now stands.
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
-import { LIFT, snowSink, snowPace, snowJump } from './lift.js';
+import { LIFT, SNOW, snowSink, snowPace, snowJump } from './lift.js';
+// How far a boot goes down into fresh snow, as a share of its depth: 1 - 350/500 (game/lift.js SNOW)
+export const SNOW_SINK = SNOW.share;
 import { WET, footMu, GRIP } from './wet.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
@@ -83,6 +85,7 @@ export class Player {
   //   airUp   the air's own vertical speed where the player is, m/s (rising on a windward slope, over warm ground or a
   //           fire, sinking under heavy rain: game/lift.js airUp; main.js works it out for the player's height)
   //   snow    depth of snow underfoot, m: deep snow gives under the feet (game/lift.js snowSink)
+  //   tread   the deepest print under the feet, m: trodden snow gives no more (the fine stage's probe lane)
   //   wet     how wet the ground underfoot is, 0..1: wet ground is slick (game/wet.js footMu)
   // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
   // (bentX, bentZ: how much further than its own move the bends carried this frame's, m: the folk near by go with it)
@@ -133,7 +136,7 @@ export class Player {
     this.inWater = Math.max(0, around.solid + around.water - (this.y + this.sink));
     this.swimming = around.water > 1.25 && this.y < around.solid + around.water - 1.0;
     // (deep snow: the feet go down into it, and walking and jumping out of it is heavy going: game/lift.js)
-    const sink = this.swimming ? 0 : snowSink(around.snow || 0);
+    const sink = this.swimming ? 0 : snowSink(around.snow || 0, around.tread || 0);
     this.sink = sink;
     let top = mag < 0.02 ? 0 : input.sprint ? SPRINT : mag < 0.55 ? WALK * (mag / 0.55) : WALK + (RUN - WALK) * ((mag - 0.55) / 0.38);
     top = Math.min(top, input.sprint ? SPRINT : RUN);

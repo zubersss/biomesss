@@ -119,15 +119,16 @@ export function airUp(ridges, warm, tAir, heat, rain, hag) {
 }
 
 // ---- deep snow
-// A step goes down into it: 0.6 of its depth, a value chosen for the game, not derived (a boot packs snow of a third of
-// water's density to about half, which alone would give a third of the depth; the leg also pushes the snow aside and
-// the body sinks as it wades); and the leg finds a firm footing no deeper than 0.35 m (a calf's depth: under it the old
-// snow has settled hard). Snow thinner than 0.1 m is packed flat at once and not felt; up to 0.2 m the sinking comes in.
-export const SNOW = { share: 0.6, most: 0.35, from: 0.1, full: 0.2, stride: 0.25, push: 0.4 };
-export function snowSink(snow) {
-  if (!LIFT || !(snow > SNOW.from)) return 0;
-  const t = Math.min(1, (snow - SNOW.from) / (SNOW.full - SNOW.from)), k = t * t * (3 - 2 * t);
-  return Math.min(SNOW.share * snow, SNOW.most) * k;
+// A step packs the snow under it from the game's 350 kg/m3 (the ground's SNOW_RHO) to about 500 under a boot: the foot goes
+// down 1 - 350/500 = 0.3 of the depth (SNOW_SINK, player.js: the fine stage's contract), and finds a firm footing no
+// deeper than 0.35 m (a calf's depth: under it the old snow has settled hard). Where the snow is already trodden (`tread`:
+// the deepest print under the feet, m, the fine stage's probe lane; 0 until it is wired) it sinks only the rest.
+// (0.6 of the depth until the fine stage's contract: that meant packing to 875 kg/m3)
+export const SNOW = { share: 1 - 350 / 500, most: 0.35, stride: 0.25, push: 0.4 };
+export function snowSink(snow, tread = 0) {
+  if (!LIFT || !(snow > 0)) return 0;
+  const s = Math.max(0, Math.min(SNOW.share * snow, SNOW.most) - Math.max(tread || 0, 0));
+  return Number.isFinite(s) ? s : 0;
 }
 // Walking out of it: each stride lifts the foot out of its hole and pushes the snow ahead, work that grows with the
 // depth sunk. Taken at a fixed effort, the speed falls as 1 / (1 + sink / 0.25 m): a quarter metre of sinking doubles
