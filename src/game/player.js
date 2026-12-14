@@ -12,6 +12,8 @@ export const BODY = typeof location === 'undefined' || new URLSearchParams(locat
 // The air's grip on a falling body: k v|v| with k = g / 55^2, so a fall tends to 55 m/s (a person spread out in the air)
 // instead of stopping dead there; a jump loses about one per cent of its height to it.
 export const AIR_K = G / (55 * 55);
+// The body against what stands in the way (a tree's trunk): this round, this tall (m).
+export const BODY_R = 0.35, BODY_TALL = 1.8;
 
 // Flying. The speed grows with the height above the ground, so the whole map can be crossed from high up.
 export const FLY = {
@@ -51,7 +53,7 @@ export class Player {
     this.altitude = 0;            // height of the feet over the land or the water under them, m
     this.airSpeed = 0;            // speed in any direction, m/s (speed above is along the ground only)
   }
-  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.fast = false; this.altitude = 0; }
+  place(x, y, z, yaw = 0) { this.x = x; this.y = y; this.z = z; this.vx = this.vy = this.vz = 0; this.yaw = yaw; this.onGround = true; this.flying = false; this.fast = false; this.altitude = 0; this._sx = x; this._sz = z; }
 
   // Takes off: a leap up into flight (from the ground, from the water, or in mid-air).
   takeOff() {
@@ -93,7 +95,22 @@ export class Player {
     const nx = ox / l, nz = oz / l, into = this.vx * nx + this.vz * nz;
     if (into < 0) { this.vx -= nx * into; this.vz -= nz * into; this.speed = Math.hypot(this.vx, this.vz); }
   }
+  // Trees' trunks in the way (game/trunks.js; the game calls this after update): the way gone this frame, from where
+  // update found the player, is stopped where it first meets a trunk and slid along it, and the way into it is lost as
+  // at a wall, so the player stops at a trunk and slides round it, however long the frame's step (a sprint at 10 fps,
+  // fast flight low over a wood). A move the bends of space carried is not a straight way: only where it ends is
+  // looked at. Flying high over the trees (40 m up) there are none to look for.
+  bump(trunks) {
+    const way = this._sx !== undefined && !this.bentX && !this.bentZ, fx = way ? this._sx : this.x, fz = way ? this._sz : this.z;
+    this._sx = this.x; this._sz = this.z;
+    if (!trunks || (this.flying && this.altitude > 40)) return false;
+    if (!trunks.pushOut(this.x, this.y, this.z, BODY_R, BODY_TALL, fx, fz)) return false;
+    const p = trunks.push; this.x += p[0]; this.z += p[1]; this.hitWall(p[0], p[1]);
+    this._sx = this.x; this._sz = this.z;
+    return true;
+  }
   update(dt, input, camYaw, around, camPitch = 0) {
+    this._sx = this.x; this._sz = this.z;       // (where this frame's move starts: see bump)
     // (the fly button: take off; in flight, fast flight; in fast flight, land)
     if (input.flyPressed) { if (!this.flying) this.takeOff(); else if (!this.fast) this.fast = true; else this.stopFlying(); }
     this.flyBlend = clamp(this.flyBlend + (this.flying ? dt : -dt) * 2, 0, 1);
