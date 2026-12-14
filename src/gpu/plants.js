@@ -1134,6 +1134,10 @@ const FACTS_ON = !(typeof location !== 'undefined' && new URLSearchParams(locati
 // (?sway=0: plants lean with the wind as it is this moment, as until build 1145; otherwise each plant is a spring that is
 // swung by the wind and the powers and rings on after a gust or a blast: PLANT_FACTS. It needs the facts)
 export const SWAY_ON = FACTS_ON && !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('sway') === '0');
+// (the review of W6-W8: a tree the wind felled and the Sword then cut lies, cut, the way it fell: the cut pass reads
+// its spring's lean, sway, by the plant's place (a piece's last number: its index + 1, 0 for none), one storage read
+// in the vertex stage of the few pieces. ?fellcut=0: each its own way, as before)
+export const FELLCUT = TREELOAD && SWAY_ON && !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('fellcut') === '0');
 // How fast a plant of this kind swings to and fro, Hz, and whether it is a tree (the facts' run table carries both):
 // a tall tree slowly (a kapok 29 m tall some 0.45 Hz, a pine 0.7), a bush or a fern quickly. Measured trees of 10 to
 // 30 m swing at 0.2 to 0.8 Hz (Jackson et al. 2019, "The mechanical stability of the world's tallest broadleaf trees";
@@ -3051,6 +3055,11 @@ function mustP(text, from, to) {
   return text.replace(from, () => to);
 }
 function plantsCut(t) {
+  if (FELLCUT) {
+    t = `@group(2) @binding(0) var<storage, read> cutSway : array<vec4f>;    // the plants' springs (the lean a felled one lies along)\n` + t;
+    t = mustP(t, `      var fd = vec2f(ca, sa);\n`, `      var fd = vec2f(ca, sa);
+      { let gi = u32(moreA.w); if (gi > 0u) { let lw = cutSway[gi - 1u].xy; let ll = length(lw); if (ll > 0.2) { fd = lw / ll; } } }\n`);
+  }
   t = mustP(t, `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`,
     `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f,
   @location(6) cutp : vec3f, @location(7) @interpolate(flat) cut : vec4f, @location(8) @interpolate(flat) cut2 : vec4f,
@@ -3277,7 +3286,7 @@ export class Plants {
       renderPipeline(device, 'plants solid', [lFrame, this.layout], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none' }),
       renderPipeline(device, 'plants cutout', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover ? coverDepth : depthState, cullMode: 'none' }),
       cover ? renderPipeline(device, 'plants cover', [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: 'none', fs: 'fsCover', constants: { COVER_ONLY: true } }) : null,
-      renderPipeline(device, 'plants cut', [lFrame, this.layout], pCutSrc, {
+      renderPipeline(device, 'plants cut', [lFrame, this.layout, ...(FELLCUT ? [this.cutSwayLayout = layout(device, 'plants cut sway', [L.buf(0, 'v', true)])] : [])], pCutSrc, {
         buffers: [
           { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x4' }] },
           { arrayStride: PIECE * 4, stepMode: 'instance', attributes: [3, 4, 5, 6, 7].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: 'float32x4' })) }],
@@ -3863,7 +3872,7 @@ export class Plants {
     R[o + 8] = T.fa[p]; R[o + 9] = th; R[o + 10] = T.yp[p]; R[o + 11] = T.drop[p];
     const P2 = T.pl2[p]; R[o + 12] = P2[0]; R[o + 13] = P2[1]; R[o + 14] = P2[2]; R[o + 15] = P2[3];
     const e = T.kt[p] >= 0 ? Math.min(1, T.kt[p] / 0.4) : 0, k = e * e * (3 - 2 * e);
-    R[o + 16] = T.alive; R[o + 17] = T.tx[p] + T.kx[p] * k; R[o + 18] = T.tz[p] + T.kz[p] * k; R[o + 19] = 0;
+    R[o + 16] = T.alive; R[o + 17] = T.tx[p] + T.kx[p] * k; R[o + 18] = T.tz[p] + T.kz[p] * k; R[o + 19] = FELLCUT && T.i >= 0 ? T.i + 1 : 0;
   }
   // pieces fall (by the time where they are); the drop brings a fallen top down onto the ground
   _fall(sw, dt) {
@@ -4147,6 +4156,11 @@ export class Plants {
     if (!this.pCut || !this._nPieces) return;
     const sim = this.engine.sim;
     pass.setPipeline(this.pCut); pass.setBindGroup(1, this.groups[sim.schedule * Sim.CYCLE + sim.phase]);
+    if (FELLCUT) {
+      // (the springs' buffer is made anew when the plants outgrow it: the group follows it)
+      if (this._cutSwayFor !== this.swayBuf) { this._cutSwayFor = this.swayBuf; this._cutSwayGroup = bindGroup(this.engine.device, 'plants cut sway', this.cutSwayLayout, [this.swayBuf]); }
+      pass.setBindGroup(2, this._cutSwayGroup);
+    }
     pass.setVertexBuffer(0, this.vb); pass.setVertexBuffer(1, this.cutBuf); pass.setIndexBuffer(this.ib, 'uint16');
     for (let ki = 0; ki < this.kinds.length; ki++) {
       const K = this.kinds[ki];

@@ -5662,3 +5662,41 @@ total energy, which the mean wind dominates.
   in (mean 0.77) and forward (0.54). On the other side they fall back along the track, a little outward (-0.30): a
   vortex this fast walking this slowly leaves that.
 - **Rig**: `tools/tests/tornado-walk.js` (desert grove, 12 m/s east; ?tornado=0 for the old).
+
+## The review of W6-W8: fixes (2026-12-14, claude/phys-wind)
+- **Gusts** (gpu/wgsl/sim.js WIND, game/gusts.js): the grid is no longer given gNow - gThen each step. That change at
+  a fixed point is the pattern's drift, which the grid's carrying already makes, so the gusts moved twice over: TI
+  2.7x, correlation to the field 0.5. The target alone asks for them now, through GUST.grid = 1.254 + 0.00407 U, what
+  the grid loses on the way. gust-grid at gustiness 0.35:
+  - TI 0.158 / 0.155 at 30 / 60 Hz against 0.158, G 1.400 / 1.393, correlation 0.927.
+  - At 25 m/s: TI 0.157, G 1.404.
+  - With the weather's own turns and squalls (turnWeather): the ten minutes' G is 1.485 at 10 m/s and 1.462 at 6,
+    inside Wieringa's 1.4 to 1.6.
+  - Half the gusts' cost per cell (12 cosines fewer).
+- **Felling vs crush** (game/folk.js crushing): the felling mark is the crush's 'flat'. The folk count it only while
+  something that crushes acts there: gravity over 1.5, a ring of force over 0.05, or a gather's pull over 25 m/s2.
+  A felled wood hurts no one (the old code took 30 hp from a villager standing in one), and the wind breaks a house
+  only by its own rule, past 42 m/s. Limit: a house reads the mark at five spots over its floor but the gravity and
+  shock at its middle, so a crush at one corner is read at the middle's. tools/tests/folk-crush.test.mjs.
+- **Fireball aim** (game/drag.js aimThrow): over the cap in its time, a longer flight (a lob) up to the ball's life;
+  failing that, the throw at the cap that comes down furthest. Landing distance is monotone in the mark's (drag.test):
+  a 185 m mark lands at 185, not 121.
+- **Felled trees**: one keeps its lean out of view (not after a reload, when its slot may be another plant's). The
+  Sword's cut pass reads it too (plants.js FELLCUT, ?fellcut=0): a piece carries its plant's index + 1 in its last
+  number, and the cut pipeline has one read-only storage buffer in its vertex stage (group 2: the plants' springs).
+  That is 1 of 8 storage buffers, with no sampled textures added. A felled tree's shadow was already gone
+  (TREE_SHADOWS: standing = 1 - smoothstep(0.05, 0.5, flat)).
+- **Marks wake** (treeload.js canFell): for what can fell at the crowns, not 0.8 of U_crit of any wind brush. A
+  Storm's gusts (25 m/s) only over rough land, 27.8 at the jungle's crowns.
+- **CFD worlds**: with the Kaimal gusts the baked flow's gust scale is left out (its mean kept).
+- **Twin plume**: the air is drawn in from the cell's own source, and the heat lane uses the shader's tauW. The sink
+  equals the fire's own cells, and over a fire put out in still air the heat is gone in under half a second.
+- **Smoke**: gustFew is laid on the place's own wind (frame worldx[1].zw).
+- **Spume**: 0.7 (U/30)^3.41, at most 1: as before at 30 m/s.
+- **surfaceDrift**: the thin surface layer's current, 2.5 % of U (Stokes and Ekman). Fine's driftStep adds its
+  leeway on top: a leaf about 4.1 % in all, a twig 3.4 %.
+- **Water**: the power's 40x press is for its streams and its whirls, not dust devils.
+- **Painted gust bands** beyond the window are as they are.
+- **?heatadv=0** takes c0.w for the draw-in again.
+- **'free' divergence check** (gusts.test): continuous derivatives. On the grid's 12 m stencil a mode's divergence
+  is 11 to 17 % of its curl, which the pressure takes out.
