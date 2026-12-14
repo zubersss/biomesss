@@ -5503,11 +5503,11 @@ var Powers = class {
     }
     const ay = sky ? this._sky ? air.y : this._height(ax, az) : player2.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R2 = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R2;
-    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-    let dx = sin, dz = -cos;
+    const sin2 = Math.sin(camYaw), cos2 = Math.cos(camYaw);
+    let dx = sin2, dz = -cos2;
     const hasDir = !!c.hasDir;
     if (hasDir) {
-      const wx = c.dx * cos + c.dy * sin, wz = c.dx * sin - c.dy * cos, l = hyp2(wx, wz) || 1;
+      const wx = c.dx * cos2 + c.dy * sin2, wz = c.dx * sin2 - c.dy * cos2, l = hyp2(wx, wz) || 1;
       dx = wx / l;
       dz = wz / l;
     }
@@ -5738,7 +5738,7 @@ var Powers = class {
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? py > 0 ? "Lift" : "Crush" : "Pull";
           if (crush) this.shake = clamp(1 - hyp2(ax - player2.x, az - player2.z) / (R2 + 30), 0, 1) * s;
-          this._set(0, crush ? ax : mx, crush ? az : mz, R2, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);
+          this._set(0, crush ? ax : mx, crush ? az : mz, R2, 4, cos2 * px * 26 * s, sin2 * px * 26 * s, (py > 0 ? 3 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);
           if (crush && s >= 0.3 && !this._rang) {
             this._rang = true;
             this._pulse(R2 * 1.5 / RING_SPEED2 + 0.25, ax, az, R2 * 2.4, 15, 0, 0, 0.55, R2 * 0.8, ay, 0, void 0, void 0, RING_SPEED2);
@@ -7474,14 +7474,14 @@ var Governor = class {
   // pixels (optional): per level, the share of the full picture's pixels it draws (a big overload jumps to the level that fits).
   // context(ctx, knob) (optional): called every frame after the context is filled (may swap knob.loss for another
   // array, or set knob.rankGain: the saving its steps are ranked with until measured, 1 by default).
-  addKnob({ name, kind, levels, level = 0, loss, apply: apply3, gain = 1, min = 0, pixels = null, context = null, rankGain = RANK_GAIN }) {
+  addKnob({ name, kind, levels, level = 0, loss, apply: apply3, gain = 1, min: min2 = 0, pixels = null, context = null, rankGain = RANK_GAIN }) {
     const k = {
       name,
       kind,
       levels,
       level,
       def: level,
-      min,
+      min: min2,
       loss: loss || new Array(levels - 1).fill(1),
       apply: apply3,
       pixels,
@@ -8959,8 +8959,8 @@ var Player = class {
       return;
     }
     const mag = Math.min(1, Math.hypot(input.moveX, input.moveY));
-    const sin = Math.sin(camYaw), cos = Math.cos(camYaw);
-    let wx = input.moveX * cos + input.moveY * sin, wz = input.moveX * sin - input.moveY * cos;
+    const sin2 = Math.sin(camYaw), cos2 = Math.cos(camYaw);
+    let wx = input.moveX * cos2 + input.moveY * sin2, wz = input.moveX * sin2 - input.moveY * cos2;
     const wl = Math.hypot(wx, wz) || 1;
     wx /= wl;
     wz /= wl;
@@ -21502,15 +21502,7 @@ var PortalView = class {
     p.drawIndexed(e.gridIndexCount, this.pieces);
     c.draws++;
     c.tris += this.lod.tris;
-    if (e.parts.figure) {
-      p.setPipeline(e.pFig);
-      p.setBindGroup(1, e.bgFig[set]);
-      p.setVertexBuffer(0, e.figVB);
-      p.setIndexBuffer(e.figIB, "uint16");
-      p.drawIndexed(e.figCount);
-      c.draws++;
-      c.tris += e.figCount / 3;
-    }
+    if (e.parts.figure) e.drawFigure(p, set, c);
     if (e.parts.sky) {
       p.setPipeline(this.pSky);
       p.draw(3);
@@ -22050,9 +22042,11 @@ fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 );
 function terrainPainted(usePbrTex = true, water = null) {
   const wv = water ? water.ver : 2;
-  const W2 = water && water.ver === 2 ? water : { maxSlope: 1.1, maxHeight: 0.712, frameCorr: 0.3636, biome: 0 };
+  const W2 = water && water.ver === 2 ? water : { maxSlope: 1.1, maxHeight: 0.712, frameCorr: 0.3636, caustCorr: 0.132, biome: 0, deep: null };
   const num = (v) => (Number.isFinite(+v) ? +v : 0).toPrecision(8);
+  const v3 = (a) => `vec3f(${a.map(num).join(", ")})`;
   const wpOptics = WATER_OPTICS && wv === 2 && W2.biome >= 0;
+  const wpDeep = wpOptics && W2.deep;
   return (
     /* wgsl */
     `
@@ -22172,7 +22166,8 @@ fn waterPackAt(uvIn : vec2f, tSec : f32) -> vec4f {
 // bytes span, how alike neighbouring frames' slopes are, and the optics table's biome for this place.
 const WP2_CAUST = 2097152u; const WP2_OPT = 4194304u;
 const WP2_MAX_SLOPE = ${num(W2.maxSlope)}; const WP2_MAX_H = ${num(W2.maxHeight)}; const WP2_CORR = ${num(W2.frameCorr)};
-const WP2_BIOME = ${W2.biome | 0}i;
+const WP2_BIOME = ${W2.biome | 0}i; const WP2_CAUST_CORR = ${num(W2.caustCorr ?? 1)};
+${wpDeep ? `const WP2_DEEP_POND = ${v3(W2.deep.pond.map((v) => v * 0.1303))}; const WP2_DEEP_LAKE = ${v3(W2.deep.lake.map((v) => v * 0.0662))};` : ""}
 fn wp2Tap(base : u32, uvIn : vec2f) -> vec4f {
   let g = fract(uvIn) * 256.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
   let x0 = u32(i.x & 255); let x1 = (x0 + 1u) & 255u;
@@ -22185,12 +22180,17 @@ fn wp2Tap(base : u32, uvIn : vec2f) -> vec4f {
 // w the foam. Between two frames the blend is milder than either frame (their slopes are alike only so far: the
 // bake's frame correlation c, WP2_CORR), so the slopes are scaled back up by 1 / sqrt(1 - 2 f (1 - f) (1 - c)):
 // as steep half-way as on a frame, and no shimmer four times a second.
-fn wp2Wave(uv : vec2f, tSec : f32) -> vec4f {
+// (w: the whitecaps, 0 to 1: each frame's foam is taken past the threshold first and the two then blended, so the
+// cover is the same between frames as on them; blended first, a crest one texel wide fell short of the threshold
+// half-way and the whitecaps pulsed four times a second)
+fn wp2Wave(uv : vec2f, tSec : f32, thr : f32) -> vec4f {
   let ft = fract(tSec * 0.125) * 32.0; let fr = fract(ft);
   let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
-  let w = mix(wp2Tap(f0 * 65536u, uv), wp2Tap(f1 * 65536u, uv), fr);
+  let a = wp2Tap(f0 * 65536u, uv); let b = wp2Tap(f1 * 65536u, uv);
+  let w = mix(a, b, fr);
   let keep = inverseSqrt(max(1.0 - 2.0 * fr * (1.0 - fr) * (1.0 - WP2_CORR), 0.25));
-  return vec4f((w.xy * 2.0 - 1.0) * WP2_MAX_SLOPE * keep, (w.z * 2.0 - 1.0) * WP2_MAX_H, w.w);
+  let cap = mix(smoothstep(thr - 0.03, thr + 0.03, a.w), smoothstep(thr - 0.03, thr + 0.03, b.w), fr);
+  return vec4f((w.xy * 2.0 - 1.0) * WP2_MAX_SLOPE * keep, (w.z * 2.0 - 1.0) * WP2_MAX_H, cap);
 }
 // The caustics: how bright the sun is on the bed under the waves, red, green and blue apart (the water bends them by
 // slightly different amounts), 1 on average (photons are only moved about, never made). Stored as c = I / (I + 3), so
@@ -22207,10 +22207,15 @@ fn wp2CaustTap(base : u32, uvIn : vec2f) -> vec3f {
   return mix(mix(wp2CaustTexel(base + (y0 << 8u) + x0), wp2CaustTexel(base + (y0 << 8u) + x1), f.x),
              mix(wp2CaustTexel(base + (y1 << 8u) + x0), wp2CaustTexel(base + (y1 << 8u) + x1), f.x), f.y);
 }
+// Two neighbouring frames' nets of light are far less alike than the slopes (WP2_CAUST_CORR), so half-way between them
+// the blend had a quarter less contrast, two faint nets four times a second: the contrast about the mean 1 is put back
+// as the waves' is (the mean stays 1; below 0 is cut, 0.8% of texels half-way)
 fn wp2Caust(uv : vec2f, tSec : f32) -> vec3f {
-  let ft = fract(tSec * 0.125) * 32.0;
+  let ft = fract(tSec * 0.125) * 32.0; let fr = fract(ft);
   let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
-  return mix(wp2CaustTap(WP2_CAUST + f0 * 65536u, uv), wp2CaustTap(WP2_CAUST + f1 * 65536u, uv), fract(ft));
+  let i = mix(wp2CaustTap(WP2_CAUST + f0 * 65536u, uv), wp2CaustTap(WP2_CAUST + f1 * 65536u, uv), fr);
+  let keep = inverseSqrt(max(1.0 - 2.0 * fr * (1.0 - fr) * (1.0 - WP2_CAUST_CORR), 0.25));
+  return max(1.0 + (i - 1.0) * keep, vec3f(0.0));
 }
 // The optics table, read between its texels: (x, row) in texels, x 0..255 from its left edge's centre
 fn wp2Opt(x : f32, row : f32) -> vec4f {
@@ -23537,6 +23542,18 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let hasWaterP = arrayLength(&waterPack) >= 65536u;
     var wpFoam = 0.0;
     let wpFade = 1.0 - smoothstep(0.18, 0.95, px);
+    ${wv === 2 ? `// (the wind sea's slopes grow with the wind. The pack holds only the waves 0.19 to 24 m long, where Cox and Munk's
+    // clean-sea law (0.003 + 0.00512 U) is mostly the capillaries' (drawn apart, by rough); for that band the
+    // Elfouhaily et al. (1997) spectrum, at the fetch that gives the bake's 6 m peak at 7 m/s, has an RMS slope going
+    // as (U / 7)^0.22 to 1.5%: 0.79 of the baked slopes at the Jungle's 2.4 m/s, 0.95 at the prairie's 5.6, 1.17 at 14)
+    let wpWind = clamp(pow(max(F.wind.z, 0.5) / 7.0, 0.22), 0.5, 1.4);
+    // (whitecaps cover W = 3.84e-6 U^3.41 of the sea (Monahan and O'Muircheartaigh): 0.3% at 7 m/s, 1% at 10, 3% at 14.
+    // The foam as the shader reads it (bilinear, at whole frames) is past t on A(t) of the water, measured on the pack;
+    // t = -0.0439 L^2 - 0.542 L - 0.694, L = ln W, gives A(t) = W to 0.007 in t from 0.2% to 5%)
+    let wcW = 3.84e-6 * pow(max(F.wind.z, 0.01), 3.41);
+    let wcL = log(clamp(wcW, 0.002, 0.06));
+    let wcThr = (-0.04386 * wcL - 0.5424) * wcL - 0.6942;` : ""}
+    let wpAmp = 0.42 * rf${wv === 2 ? " * wpWind" : ""} + 0.18 * smoothstep(0.4, 4.0, speed);
     if (hasWaterP && wpFade > 0.01) {
       ${LIQUIDS ? `// Accumulated wind travel for the long waves. Multiplying a local current by elapsed
       // game time kept stretching these waves and their light on the bottom as play went on.
@@ -23544,8 +23561,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       var wpS = vec2f(0.0);
       ${wv === 2 ? `// (v2: the pack's waves on their own 24 m tile, their slopes as they are: an RMS of 0.32 where v1's read 0.38;
       // a normal leans down the slope, so against it: v2 keeps the slope where v1 kept the normal's lean)
-      let w2 = wp2Wave((xz + wpOff) / 24.0, t); wpS = -w2.xy; wpFoam = w2.w;` : "let wpData = waterPackAt((xz + wpOff) / 14.0, t); wpS = wpData.xy * 2.0 - 1.0; wpFoam = wpData.z;"}
-      let fftSlope = wpS * (0.42 * rf + 0.18 * smoothstep(0.4, 4.0, speed)) * wpFade * smoothstep(0.02, 0.18, depth);
+      let w2 = wp2Wave((xz + wpOff) / 24.0, t, wcThr); wpS = -w2.xy;
+      // (below 0.19% of the water, the whitest crests' own cover (about 6.7 m/s), not every crest breaks: the share
+      // W / 0.0019 of 1.5 m cells, picked by a fixed hash where the water is, breaks; the rest stay unbroken)
+      let wcC = bitcast<vec2u>(vec2i(floor((xz + wpOff) / 1.5)));
+      var wcH = wcC.x * 1664525u + wcC.y * 1013904223u; wcH = (wcH ^ (wcH >> 16u)) * 0x7feb352du; wcH = wcH ^ (wcH >> 15u);
+      wpFoam = w2.w * step(f32(wcH & 0xffffu) / 65536.0, wcW / 0.0019);` : "let wpData = waterPackAt((xz + wpOff) / 14.0, t); wpS = wpData.xy * 2.0 - 1.0; wpFoam = wpData.z;"}
+      let fftSlope = wpS * wpAmp * wpFade * smoothstep(0.02, 0.18, depth);
       wn = normalize(wn + vec3f(fftSlope.x, 0.0, fftSlope.y));
     }
     // the slope the ripples have that is too fine to be drawn at this distance (read away by the noise's smaller
@@ -23562,7 +23584,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // the jungle's tea-dark rivers; ?optics=0 keeps the colours above)
     if (hasWaterP) { through = wp2Through(WP2_BIOME, dLook, sunDir.y, view.y); }` : ""}
     // (a pond's few metres are green-blue; a lake deeper than that is dark blue, seen from the air)
-    let deep = mix(vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15), smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
+    let deep = mix(${wpDeep ? "WP2_DEEP_POND, WP2_DEEP_LAKE" : "vec3f(0.01, 0.16, 0.19), vec3f(0.008, 0.075, 0.15)"}, smoothstep(1.5, 6.0, depth)) * (sunC * (0.25 + 0.75 * lit) * 0.35 + skyL * 0.6);
     // the shallows: the bed shows pale and warm through a hand's depth of clear water in the sun
     let shoal = smoothstep(0.01, 0.10, dLook) * (1.0 - smoothstep(0.25, 1.4, dLook)) * (1.0 - snow);
     // caustics: the ripples gather the sun into bright lines on the bed and spread it thin between them. Light through
@@ -23577,12 +23599,20 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if (cK * direct > 0.001) {
       if (hasWaterP && wpFade > 0.01) {
         // 268M-Photon 3-cascade Snell-law refracted underwater caustics projected along refracted sun vector onto the bed!
-        let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;
+        ${wv === 2 ? `// (the light on the bed here came in where the refracted sun's ray meets the surface: the depth times the tan of
+        // its angle in the water, sin / sqrt(n^2 - sin^2), n = 1.335; 0.48 tan in the air was right only 30 degrees up)
+        let refShift = sunDir.xz * min(depth, 3.5) / sqrt(max(1.7822 - dot(sunDir.xz, sunDir.xz), 0.78));` : "let refShift = sunDir.xz / max(sunDir.y, 0.28) * min(depth, 3.5) * 0.48;"}
         let cXZ = xz + F.world.xy + refShift - ${LIQUIDS ? "F.drift.zw * 0.016" : "drift * t * 0.14"};
         ${wv === 2 ? `// (v2: the very waves above traced onto the bed in colour, on the same tile; 1 on average, so the shallows
         // are no brighter overall, as the plain caustics below are; v1 added about half the sun again)
         let ci = min(wp2Caust(cXZ / 24.0, t), vec3f(3.5));
-        bed += c * sunC * direct * farS.y * (ci - 1.0) * cK * wpFade;` : `let pc = waterPackAt(cXZ / 11.0, t).w;
+        // (the net was traced under the pack's full slopes onto beds 1.65 to 3.15 m down. A shadowgraph's contrast goes
+        // with the rays' bend times their way down, slope x path: forward-mapped through the pack's own waves its std
+        // over the net's follows 1.1 tanh(0.75 x), x the drawn waves' share of the pack's (wpAmp) times the refracted
+        // sun's slant path, to 0.05 for x from 0.4 to 3; the first form capped depth and strength apart, and was about
+        // twice too strong in 0.4 to 1.6 m)
+        let cGain = 1.1 * tanh(0.75 * wpAmp * depth * 1.335 / sqrt(max(1.7822 - dot(sunDir.xz, sunDir.xz), 0.78)));
+        bed += c * sunC * direct * farS.y * (ci - 1.0) * cGain * cK * wpFade;` : `let pc = waterPackAt(cXZ / 11.0, t).w;
         let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
         bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;`}
       } else {
@@ -23604,7 +23634,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         bed += c * sunC * direct * farS.y * (bright - 1.0) * cK;
       }
     }
-    var wc = bed * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through.g);
+    ${wpDeep ? `// (each colour of the light scattered back up by the water stands in for the bed's as that colour is taken from it:
+    // L = L_bed T + L_deep (1 - T), red, green and blue each by its own T)
+    ` : ""}var wc = bed * through * (1.0 + 0.55 * shoal * (0.4 + 0.6 * lit)) + deep * (1.0 - through${wpDeep ? "" : ".g"});
     // the sky in it, and the clouds: where the reflected ray meets the clouds' floor, how much cloud the clouds'
     // shadow map has there (its texels are 90 m: blurred, as a ruffled surface blurs a reflection anyway)
     let rdir = reflect(-view, wn);
@@ -23656,9 +23688,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
     let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;`}
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
-    // (v2's foam is the breaking crests' and the lace they leave: with this wind ramp it covers about 0.85% of the water
-    // at 7 m/s and 3.3% at 14 m/s, near the sea's own whitecaps (Monahan: 0.3% and 3%); v1's hardly ever showed)
-    let fftFoam = select(0.0, smoothstep(0.24, 0.74, wpFoam) * 0.42 * smoothstep(3.5, 14.0, F.wind.z) * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
+    ${wv === 2 ? `// (v2: the whitecaps cover W of the water (above), white where they are: an area, not a faint veil over every
+    // crest; the first form of 1160 still called an opacity a cover, and showed a twelfth of W)
+    let wcFoam = wpFoam * 0.9;` : "let wcFoam = smoothstep(0.24, 0.74, wpFoam) * 0.42 * smoothstep(3.5, 14.0, F.wind.z);"}
+    let fftFoam = select(0.0, wcFoam * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
     ${LIQUIDS ? `// The current overruns shallow waves first. The fine window gives the real crests
     // (negative curvature), the two banks of moving noise break them up into flecks downstream.
     let breaker = smoothstep(0.45, 6.0, speed * speed - 9.81 * depth);
@@ -30366,10 +30399,11 @@ function buildFigure() {
   cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.145, 4, 16, 7);
   cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.145, 5, 16, 7);
   hood(v, idx);
+  const accessoryFirst = idx.length;
   blade(v, idx);
   box(v, idx, -0.022, 0.022, BLADE_TOP, -0.05, -0.095, 0.095, 7);
   box(v, idx, -0.015, 0.015, -0.05, 0.11, -0.015, 0.015, 7);
-  return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
+  return { vertices: new Float32Array(v), indices: new Uint16Array(idx), accessoryFirst };
 }
 var KEY_PH = [0, 0.2, 0.4, 0.5, 0.6, 1];
 var PARAMS2 = ["a", "b", "c", "w", "r", "tw", "la", "lb", "lc", "ln"];
@@ -30437,7 +30471,7 @@ ${SKY}
 // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, flying 0..1 ; the Sword: drawn, swing phase, swing
 // kind, realm ; the robe: how far its hem is carried (x, y, z m, the figure's own axes: x right, z back), how hard it
 // flutters ; x how far the figure is crouched by a landing 0..1, y how fast it flies over its cruise (fast flight)
-struct Fig { pos : vec4f, anim : vec4f, sword : vec4f, cloth : vec4f, more : vec4f }
+struct Fig { pos : vec4f, anim : vec4f, sword : vec4f, cloth : vec4f, more : vec4f, attachment : vec4f }
 @group(1) @binding(0) var<uniform> O : Fig;
 @group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
 @group(1) @binding(2) var sLin : sampler;
@@ -30559,6 +30593,7 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
   let rq = vec3f(q.x * cr + (q.y - 0.95) * sr, 0.95 - q.x * sr + (q.y - 0.95) * cr, q.z);
   let rn = vec3f(nn.x * cr + nn.y * sr, -nn.x * sr + nn.y * cr, nn.z);
   q = rq; nn = rn;
+  if (part > 5.5 && part < 7.5) { q += O.attachment.xyz; }
   let c = cos(O.pos.w); let s = sin(O.pos.w);
   let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
   var o : VOut;
@@ -30756,8 +30791,8 @@ var Robe = class {
     const c = Math.cos(pl.yaw), s = Math.sin(pl.yaw);
     const rx = (pl.vx || 0) - (pl.windX || 0), rz = (pl.vz || 0) - (pl.windZ || 0), ry = pl.vy || 0;
     const lx = c * rx + s * rz, lz = -s * rx + c * rz, sp = Math.hypot(lx, lz, ry);
-    const sat = sp > 1e-3 ? ROBE.most * (1 - Math.exp(-sp * ROBE.per / ROBE.most)) / sp : ROBE.per;
-    const tx = -lx * sat, tz = -lz * sat, ty = Math.max(0, -ry) * ROBE.up * sat / ROBE.per * 0.02;
+    const sat2 = sp > 1e-3 ? ROBE.most * (1 - Math.exp(-sp * ROBE.per / ROBE.most)) / sp : ROBE.per;
+    const tx = -lx * sat2, tz = -lz * sat2, ty = Math.max(0, -ry) * ROBE.up * sat2 / ROBE.per * 0.02;
     const w = ROBE.w, k = w * w, d = 2 * ROBE.damp * w;
     this.vx += (k * (tx - this.x) - d * this.vx) * dt;
     this.x += this.vx * dt;
@@ -30836,7 +30871,7 @@ function figTip(fu, clock2, out, frac = 1) {
     u1 = u1 * u1 * (3 - 2 * u1);
     hand = row >= 10 ? u0 * (1 - u1) : row === 8 || row === 9 ? 0 : 1;
   }
-  const dy = BLADE_TOP + (BLADE_TIP - BLADE_TOP) * Math.min(vis, 1) * frac;
+  const dy = frac === null ? 0 : BLADE_TOP + (BLADE_TIP - BLADE_TOP) * Math.min(vis, 1) * frac;
   _ang[0] = cR;
   rot(1, _a);
   _ang[0] = bR;
@@ -30902,12 +30937,693 @@ function figTip(fu, clock2, out, frac = 1) {
     w[0] = x * cr + y * sr;
     w[1] = 0.95 - x * sr + y * cr;
   }
+  if (frac === null) {
+    out[0] = w[0];
+    out[1] = w[1];
+    out[2] = w[2];
+    out[3] = hand;
+    out[4] = tw;
+    out[5] = spin;
+    return hand > 0;
+  }
+  if (fu.length >= 24) {
+    w[0] += fu[20];
+    w[1] += fu[21];
+    w[2] += fu[22];
+  }
   const c = Math.cos(fu[3]), s = Math.sin(fu[3]);
   out[0] = c * w[0] - s * w[2] + fu[0];
   out[1] = w[1] + fu[1];
   out[2] = s * w[0] + c * w[2] + fu[2];
   return true;
 }
+
+// src/game/traveller.js
+var sat = (x) => Math.max(0, Math.min(1, x));
+var smooth2 = (a, b, x) => {
+  const t = sat((x - a) / (b - a));
+  return t * t * (3 - 2 * t);
+};
+var { sin, cos, min, max, sqrt } = Math;
+var STRIDE = 97;
+var COUNT = 24;
+var PALETTE_OFFSET = 28;
+var TRAVELLER_FLOATS = PALETTE_OFFSET + 16 * COUNT;
+var GESTURES = [
+  [1.12, 0.1, 0.42, 1.18, 0.08, 0.37, 0.06, 0.41, 0.9, 1],
+  // Wind
+  [0.16, 0.3, 0.72, 1.16, 0.06, 0.51, -0.28, 1, 0.24, 0.035],
+  // Fire
+  [0.65, 0.65, 0.76, 1.22, 0.5, 0.2, -0.16, 0.075, 0.5, 1],
+  // Water
+  [0.75, -0.04, 0.8, 0.75, -0.04, 0.8, 0, 0.55, 0.21, 1],
+  // Gravity
+  [1.33, 0.18, 0.24, 0.15, 0.44, 0.7, 0.24, 0.4, 0.8, 1],
+  // Ice
+  [2.04, 0.62, 0.35, 2.31, 0.44, 0.32, 0, 0.67, 0.77, 1],
+  // Storm
+  [0.52, 1.02, 0.28, 0.52, 1.02, 0.28, 0, 0.7, 0.94, 0.97],
+  // Mist
+  [0.62, 0.48, 1, 0.62, 0.48, 1, 0, 0.27, 1, 0.26],
+  // Bloom
+  [0.03, 0.31, 0.73, 1.71, 0.16, 0.33, -0.28, 1, 0.68, 0.18],
+  // Time
+  [1.36, 0.56, 0.24, 1.39, 0.56, 0.26, 0.04, 0.35, 0.33, 1]
+  // Space
+];
+function quaternion(p, i, x = 0, y = 0, z = 0) {
+  const cx = cos(x * 0.5), sx = sin(x * 0.5), cy = cos(y * 0.5), sy = sin(y * 0.5), cz = cos(z * 0.5), sz = sin(z * 0.5);
+  const k = 1 + 4 * i;
+  p[k] = cy * sx * cz + sy * cx * sz;
+  p[k + 1] = sy * cx * cz - cy * sx * sz;
+  p[k + 2] = cy * cx * sz - sy * sx * cz;
+  p[k + 3] = cy * cx * cz + sy * sx * sz;
+}
+function blend(a, i, b, j, t) {
+  const d = a[i] * b[j] + a[i + 1] * b[j + 1] + a[i + 2] * b[j + 2] + a[i + 3] * b[j + 3];
+  const u = 1 - t, v = d < 0 ? -t : t;
+  const x = u * a[i] + v * b[j], y = u * a[i + 1] + v * b[j + 1], z = u * a[i + 2] + v * b[j + 2], w = u * a[i + 3] + v * b[j + 3];
+  const inv = 1 / sqrt(x * x + y * y + z * z + w * w);
+  a[i] = x * inv;
+  a[i + 1] = y * inv;
+  a[i + 2] = z * inv;
+  a[i + 3] = w * inv;
+}
+function sample(c, phase, out) {
+  const q = sat(phase) * (c.frames - 1), lo = Math.floor(q), a = lo * STRIDE, b = min(lo + 1, c.frames - 1) * STRIDE, t = q - lo;
+  const src = c.data;
+  out[0] = src[a] * (1 - t) + src[b] * t;
+  for (let i = 1; i < STRIDE; i += 4) {
+    out[i] = src[a + i];
+    out[i + 1] = src[a + i + 1];
+    out[i + 2] = src[a + i + 2];
+    out[i + 3] = src[a + i + 3];
+    blend(out, i, src, b + i, t);
+  }
+}
+function blendAll(p, target, t) {
+  p[0] += (target[0] - p[0]) * t;
+  for (let i = 1; i < STRIDE; i += 4) blend(p, i, target, i, t);
+}
+function overlay(p, t, i, amount) {
+  const k = 1 + 4 * i;
+  blend(p, k, t, k, sat(amount));
+}
+function resetPose(out) {
+  out.fill(0);
+  for (let i = 4; i < STRIDE; i += 4) out[i] = 1;
+}
+function soar(p, player2, fu, clock2, liftOff) {
+  resetPose(p);
+  const speed = player2.airSpeed || player2.speed || 0;
+  const glide = smooth2(1.2, 19, speed), fast = fu[17], bank = fu[18];
+  const bob = sin(clock2 * 2.35), sweep = sin(clock2 * 2.35 - 0.82);
+  const climb = Math.atan2(player2.vy || 0, max(8, player2.speed || 0));
+  const pitch = -0.065 - glide * (0.93 + 0.28 * fast) + climb * 0.58;
+  p[0] = 1.105 + 0.054 * bob * (1 - glide) + 0.065 * liftOff;
+  quaternion(p, 0, pitch, bank * 0.1, -bank * 0.95);
+  quaternion(p, 9, -0.045 * glide, 0.075 + 0.066 * sweep, 0);
+  quaternion(p, 11, 0.08 * glide, -0.18 * glide + 0.045 * bob, 0.14 * bank);
+  quaternion(p, 16, 0.3 * glide - 0.2 * climb, 0.08 * bank, 0.13 * bank);
+  quaternion(p, 17, 0.43 * glide - 0.25 * climb - 0.04 * bob, 0.12 * glide, 0.21 * bank);
+  quaternion(p, 1, (0.39 + 0.54 * liftOff) * (1 - glide) + 0.04 * sweep, 0, 0.095 * glide);
+  quaternion(p, 2, -0.78 + 0.66 * glide - 0.22 * liftOff + 0.075 * bob);
+  quaternion(p, 3, -0.17 - 0.24 * glide);
+  quaternion(p, 5, -0.1 + 0.055 * bob, 0, -0.085 * glide);
+  quaternion(p, 6, -0.27 + 0.15 * glide + 0.035 * sweep);
+  quaternion(p, 7, -0.12 - 0.26 * glide);
+  const wide = (0.65 * glide + 0.36 * liftOff) * (1 - 0.74 * fast);
+  quaternion(p, 13, 0.2 + (2.23 + 0.28 * fast) * glide + 0.06 * bob, -0.18 * glide, -0.07 - wide - 0.22 * bank);
+  quaternion(p, 14, 0.32 - 0.17 * glide + 0.08 * sweep, 0, 0.13);
+  quaternion(p, 15, 0.12 + 0.09 * bob, -0.14, 0.04);
+  quaternion(p, 21, -0.27 - 0.18 * glide + 0.09 * sweep, 0.12, 0.13 + wide - 0.21 * bank);
+  quaternion(p, 22, 0.39 - 0.22 * glide + 0.06 * bob, 0, -0.13);
+  quaternion(p, 23, -0.08, 0.15, 0.09);
+}
+var TravellerMotion = class {
+  constructor(meta, bytes, offset) {
+    this.parent = meta.parents;
+    this.bind = new Float32Array(meta.joints);
+    this.clips = {};
+    for (const [name, c] of Object.entries(meta.clips)) {
+      this.clips[name] = { frames: c.frames, duration: c.duration, data: new Float32Array(bytes, offset + c.offset, c.frames * STRIDE).slice() };
+    }
+    this.pose = new Float32Array(STRIDE);
+    this.temp = new Float32Array(STRIDE);
+    this.global = new Float32Array(COUNT * 4);
+    this.joints = new Float32Array(COUNT * 3);
+    this.reset();
+  }
+  reset() {
+    this.time = 0;
+    this.cycle = 0;
+    this.speed = 0;
+    this.air = 0;
+    this.take = 0;
+    this.landing = 2;
+    this.force = 0;
+    this.action = -1;
+    this.press = 0;
+    this.weight = 0;
+    this.release = 1;
+    this.held = false;
+    this.charge = 0;
+    this.previousFly = false;
+    this.previousGround = true;
+  }
+  step(dt, pl, fu, world2, cam, u, palm2 = null) {
+    dt = min(0.1, max(0, dt));
+    const c = this.clips, p = this.pose, q = this.temp;
+    this.time += dt;
+    const speed = pl.speed || 0;
+    this.speed += (speed - this.speed) * (1 - Math.exp(-dt * 12));
+    const run = smooth2(2.45, 4.5, this.speed), sprint = smooth2(5.1, 7.6, this.speed);
+    const length = (2.05 + run * 0.99) * (1 - sprint) + 3.73 * sprint;
+    this.cycle = (this.cycle + dt * min(speed, 9.5) / length) % 1;
+    sample(c.Idle, this.time / c.Idle.duration % 1, p);
+    const walk = smooth2(0.04, 1.25, this.speed);
+    if (walk > 0) {
+      sample(c.Walk, this.cycle, q);
+      blendAll(p, q, walk);
+      if (run > 0) {
+        sample(c.Run, this.cycle, q);
+        blendAll(p, q, run);
+      }
+      if (sprint > 0) {
+        sample(c.Sprint, this.cycle, q);
+        blendAll(p, q, sprint);
+      }
+    }
+    if (pl.flying && !this.previousFly) this.take = 0;
+    this.previousFly = pl.flying;
+    this.take += dt;
+    if (!pl.onGround && !pl.flying && !pl.swimming) {
+      this.air += dt;
+      const jump = 0.28 + 0.33 * sat((5.4 - (pl.vy || 0)) / 10.8);
+      sample(c.Jump, jump, q);
+      q[0] = min(1.04, q[0]);
+      blendAll(p, q, smooth2(0, 0.1, this.air));
+    } else this.air = 0;
+    if (pl.landed > 1.9 && !this.previousGround) {
+      this.landing = 0;
+      this.force = sat((pl.landed - 1.6) / 9);
+    }
+    this.previousGround = pl.onGround;
+    this.landing += dt;
+    if (this.landing < 0.89 && pl.onGround) {
+      sample(c.Landing, (39 + min(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q);
+      q[0] = min(q[0], 1.08);
+      blendAll(p, q, this.force * smooth2(0, 0.095, this.landing) * (1 - smooth2(0.32, 0.89, this.landing)) * (1 - 0.52 * run));
+    }
+    const fly = sat(pl.flyBlend || 0);
+    if (fly > 0) {
+      soar(q, pl, fu, this.time, 1 - smooth2(0.1, 0.86, this.take));
+      blendAll(p, q, smooth2(0, 1, fly));
+    }
+    this.gesture(dt, world2, cam, pl, fu, u);
+    if (palm2) {
+      const amount = palm2[3] * sat(fu[8] * 2);
+      quaternion(q, 11, 0, palm2[4], 0);
+      overlay(p, q, 11, amount);
+      if (palm2[5]) {
+        const s = sin(palm2[5] * 0.5), c2 = cos(palm2[5] * 0.5);
+        const x = p[1], y = p[2], z = p[3], w = p[4];
+        p[1] = c2 * x + s * z;
+        p[2] = c2 * y + s * w;
+        p[3] = c2 * z - s * x;
+        p[4] = c2 * w - s * y;
+      }
+    }
+    this.skeleton(u, palm2, fu);
+    u[0] = pl.x;
+    u[1] = pl.y;
+    u[2] = pl.z;
+    u[3] = pl.yaw;
+    u[4] = fu[12];
+    u[5] = fu[13];
+    u[6] = fu[14];
+    u[7] = fu[15];
+    u[8] = this.time;
+    u[9] = fly;
+    u[10] = fu[18];
+    u[11] = 0;
+    const j = this.joints;
+    u[12] = j[45];
+    u[13] = j[46];
+    u[14] = j[47];
+    u[16] = j[69];
+    u[17] = j[70];
+    u[18] = j[71];
+    u[24] = this.charge;
+    u[25] = smooth2(0, 0.43, this.release);
+    u[26] = this.action;
+    u[27] = fly * smooth2(13, 41, pl.airSpeed || 0);
+  }
+  gesture(dt, world2, cam, pl, fu, u) {
+    const a = world2.castKind ?? -1, tap = world2.castTap ?? -1;
+    const held = a >= 0 && a < GESTURES.length, pulse = tap >= 0 && tap < GESTURES.length;
+    if (held || pulse) {
+      const kind = held ? a : tap;
+      if (kind !== this.action || !this.held) {
+        this.press = 0;
+        this.weight = min(this.weight, 0.32);
+        this.charge = 0;
+      }
+      this.action = kind;
+      this.press += dt;
+      this.release = 0;
+      this.weight = min(1, this.weight + dt * 7.6);
+      if (pulse) {
+        this.weight = max(this.weight, 0.9);
+        this.press = 0.22;
+      }
+    } else {
+      this.release += dt;
+      this.weight *= Math.exp(-dt * (this.release < 0.13 ? 1.8 : 8.4));
+      if (this.weight < 4e-3) {
+        this.action = -1;
+        this.weight = 0;
+      }
+    }
+    this.held = held;
+    u[15] = 0;
+    u[19] = 0;
+    u[20] = u[21] = u[22] = u[23] = 0;
+    if (this.action < 0 || fu[8] > 0.01) return;
+    const style = GESTURES[this.action], t = this.temp, p = this.pose;
+    this.charge += ((held ? sat(world2.castCharge || 0) : 0) - this.charge) * min(1, dt * (held ? 9 : 4));
+    const w = this.weight, strength = this.charge, undulate = sin(this.time * 3.8);
+    const lift = 0.09 * undulate + 0.18 * strength, attack2 = 1 - smooth2(0.01, 0.21, this.press);
+    const push = (held ? 0 : 1 - smooth2(0, 0.18, this.release)) * 0.25;
+    const view2 = cam.yaw - pl.yaw, twist = max(-0.67, min(0.67, -Math.atan2(sin(view2), cos(view2)))) + style[6];
+    const up = max(-0.54, min(0.78, -cam.pitch)) + 0.88 * fu[7];
+    quaternion(t, 11, -0.07 * strength - push * 0.36, twist, 0.045 * undulate);
+    overlay(p, t, 11, w * 0.8);
+    quaternion(t, 17, 0.11 + up * 0.38, -style[6] * 0.78, 0);
+    overlay(p, t, 17, w * 0.72);
+    for (let side2 = -1; side2 <= 1; side2 += 2) {
+      const i = side2 < 0 ? 13 : 21, k = side2 < 0 ? 0 : 3, reach = style[k];
+      const effort = smooth2(0.1, 0.94, reach);
+      quaternion(t, i, reach + effort * (up + lift + push - 0.66 * attack2), -0.2 * side2 * effort, side2 * (style[k + 1] - 0.43 + 0.14 * attack2));
+      quaternion(t, i + 1, style[k + 2] + 0.66 * attack2 - push, 0, -side2 * 0.1);
+      quaternion(t, i + 2, -0.31 * effort, side2 * 0.17, side2 * 0.06);
+      overlay(p, t, i, w);
+      overlay(p, t, i + 1, w);
+      overlay(p, t, i + 2, w);
+      u[side2 < 0 ? 15 : 19] = w * max(0.14, effort) * (0.72 + strength * 0.45 + push * 2);
+    }
+    u[20] = style[7];
+    u[21] = style[8];
+    u[22] = style[9];
+    u[23] = w;
+  }
+  // Retarget the original carry animation in shoulder space. Reach with a bent elbow.
+  // A small residual goes to the prop so the mesh never has to stretch to match another rig.
+  reach(palm2, u, amount) {
+    const p = this.pose, q = this.temp, j = this.joints, bind = this.bind;
+    const x = palm2[0] - j[63], y = palm2[1] - j[64], z = palm2[2] - j[65], r = PALETTE_OFFSET + 20 * 16;
+    const X = u[r] * x + u[r + 1] * y + u[r + 2] * z, Y = u[r + 4] * x + u[r + 5] * y + u[r + 6] * z, Z = u[r + 8] * x + u[r + 9] * y + u[r + 10] * z;
+    const dist = Math.hypot(X, Y, Z), bend = 0.12 + 1.52 * (1 - smooth2(0.25, 0.59, dist));
+    quaternion(q, 22, bend);
+    quaternion(q, 23);
+    const vy = (bind[70] - bind[67]) * 1.34, vz = (bind[71] - bind[68]) * 1.34;
+    const a = bind[66] - bind[63] + (bind[69] - bind[66]) * 1.34;
+    const b = bind[67] - bind[64] + vy * cos(bend) - vz * sin(bend);
+    const c = bind[68] - bind[65] + vy * sin(bend) + vz * cos(bend);
+    const i = 1 + 21 * 4;
+    q[i] = b * Z - c * Y;
+    q[i + 1] = c * X - a * Z;
+    q[i + 2] = a * Y - b * X;
+    q[i + 3] = Math.hypot(a, b, c) * dist + a * X + b * Y + c * Z;
+    const len2 = Math.hypot(q[i], q[i + 1], q[i + 2], q[i + 3]);
+    if (len2 < 1e-6) quaternion(q, 21, Math.PI);
+    else for (let k = 0; k < 4; k++) q[i + k] /= len2;
+    for (let k = 21; k <= 23; k++) overlay(p, q, k, amount);
+  }
+  skeleton(u, palm2, fu) {
+    const p = this.pose, g = this.global, bind = this.bind, j = this.joints;
+    for (let b = 0; b < COUNT; b++) {
+      const parent = this.parent[b], k = b * 4, i = b * 3, m = PALETTE_OFFSET + b * 16;
+      let x = p[k + 1], y = p[k + 2], z = p[k + 3], w = p[k + 4];
+      if (parent < 0) {
+        j[i] = 0;
+        j[i + 1] = p[0];
+        j[i + 2] = 0;
+      } else {
+        const a = parent * 4, r = PALETTE_OFFSET + parent * 16;
+        const dx = bind[i], dy = bind[i + 1], dz = bind[i + 2];
+        j[i] = u[r] * dx + u[r + 4] * dy + u[r + 8] * dz + u[r + 12];
+        j[i + 1] = u[r + 1] * dx + u[r + 5] * dy + u[r + 9] * dz + u[r + 13];
+        j[i + 2] = u[r + 2] * dx + u[r + 6] * dy + u[r + 10] * dz + u[r + 14];
+        if (b === 21 && palm2) {
+          this.reach(palm2, u, palm2[3] * sat(fu[8] * 2));
+          x = p[k + 1];
+          y = p[k + 2];
+          z = p[k + 3];
+          w = p[k + 4];
+        }
+        const X = g[a], Y = g[a + 1], Z = g[a + 2], W = g[a + 3];
+        const xx = W * x + X * w + Y * z - Z * y, yy = W * y + Y * w + Z * x - X * z, zz = W * z + Z * w + X * y - Y * x;
+        w = W * w - X * x - Y * y - Z * z;
+        x = xx;
+        y = yy;
+        z = zz;
+      }
+      g[k] = x;
+      g[k + 1] = y;
+      g[k + 2] = z;
+      g[k + 3] = w;
+      u[m] = 1 - 2 * (y * y + z * z);
+      u[m + 1] = 2 * (x * y + w * z);
+      u[m + 2] = 2 * (x * z - w * y);
+      u[m + 3] = 0;
+      u[m + 4] = 2 * (x * y - w * z);
+      u[m + 5] = 1 - 2 * (x * x + z * z);
+      u[m + 6] = 2 * (y * z + w * x);
+      u[m + 7] = 0;
+      u[m + 8] = 2 * (x * z + w * y);
+      u[m + 9] = 2 * (y * z - w * x);
+      u[m + 10] = 1 - 2 * (x * x + y * y);
+      u[m + 11] = 0;
+      for (let l = 0; l < 3; l++) u[m + 12 + l] = j[i + l] - u[m + l] * bind[i] - u[m + 4 + l] * bind[i + 1] - u[m + 8 + l] * bind[i + 2];
+      u[m + 15] = 1;
+    }
+    if (palm2) for (let k = 0; k < 3; k++) fu[20 + k] = palm2[3] * (j[69 + k] + 0.34 * (j[69 + k] - j[66 + k]) - palm2[k]);
+  }
+};
+
+// src/gpu/wgsl/traveller.js
+var BODY2 = (
+  /* wgsl */
+  `
+${FRAME}
+struct Body {
+  origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
+  effect : vec4f,
+  bone : array<mat4x4f,24>
+}
+@group(1) @binding(0) var<uniform> B : Body;
+fn turn(p: vec3f) -> vec3f {
+  let c=cos(B.origin.w); let s=sin(B.origin.w);
+  return vec3f(c*p.x-s*p.z, p.y, s*p.x+c*p.z);
+}
+`
+);
+var TRAVELLER = (
+  /* wgsl */
+  `
+${BODY2}
+${SKY}
+@group(1) @binding(1) var tSh : texture_2d<f32>;
+@group(1) @binding(2) var sLin : sampler;
+@group(1) @binding(3) var colourMap : texture_2d<f32>;
+@group(1) @binding(4) var surfaceMap : texture_2d<f32>;
+@group(1) @binding(5) var materialSampler : sampler;
+struct Out {
+  @builtin(position) clip : vec4f, @location(0) world : vec3f, @location(1) normal : vec3f,
+  @location(2) tangent : vec4f, @location(3) uv : vec2f, @location(4) local : vec3f,
+}
+@vertex fn vs(@location(0) rest: vec3f, @location(1) n: vec4f, @location(2) t: vec4f,
+              @location(3) uv: vec2f, @location(4) j: vec4u, @location(5) wt: vec4f) -> Out {
+  let w=wt / max(dot(wt,vec4f(1.0)),0.001);
+  let skin=B.bone[j.x]*w.x+B.bone[j.y]*w.y+B.bone[j.z]*w.z+B.bone[j.w]*w.w;
+  var p=(skin*vec4f(rest,1.0)).xyz;
+  var normal=(skin*vec4f(n.xyz,0.0)).xyz;
+  let tangent=(skin*vec4f(t.xyz,0.0)).xyz;
+  // Small ripples ride over the delayed hem response. Hair, sleeves and panels have
+  // their own falloffs painted in the vertex data. Support points stay with the joints.
+  if (n.w>0.005) {
+    let fly=B.motion.y;
+    let ground=smoothstep(0.0,0.15,p.y);
+    let loose=n.w*mix(ground,1.0,fly);
+    let wind=B.cloth.xyz;
+    let tm=B.motion.x;
+    let wave=sin(10.0*rest.x+7.0*rest.y-tm*5.5)+0.44*sin(16.0*rest.z+9.0*rest.y-tm*8.2);
+    let ripple=(0.007+0.036*B.cloth.w)*wave;
+    let trail=vec2f(wind.x*0.60,wind.z*mix(0.51,0.24,fly));
+    // A wave runs down the loose panels as the hands release their charge.
+    let pulse=B.effect.y*4.0*(1.0-B.effect.y);
+    p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
+    p.x+=loose*(trail.x+ripple);
+    p.z+=loose*(trail.y+ripple*0.56);
+    p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);
+    normal.y+=loose*dot(normal.xz,trail)*0.85;
+  }
+  var o:Out;
+  o.local=p; o.world=B.origin.xyz+turn(p);
+  o.clip=toClipWhole(o.world,B.origin.xyz);
+  o.normal=turn(normal); o.tangent=select(vec4f(turn(tangent),t.w),t,B.motion.w>.5); o.uv=uv;
+  return o;
+}
+
+fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
+  let d=p-hand.xyz;
+  return hand.w/(1.0+dot(d,d)*29.0);
+}
+@fragment fn fs(v:Out) -> @location(0) vec4f {
+  var albedo=v.tangent.rgb*v.tangent.rgb;
+  var surface=vec4f(.5,.5,.82,0.);
+  if(B.motion.w<.5) {
+    albedo=textureSample(colourMap,materialSampler,v.uv).rgb;
+    surface=textureSample(surfaceMap,materialSampler,v.uv);
+  }
+  let baseN=normalize(v.normal);
+  let t=normalize(v.tangent.xyz-dot(v.tangent.xyz,baseN)*baseN+vec3f(0.00001));
+  let b=cross(baseN,t)*v.tangent.w;
+  let xy=(surface.rg*2.0-1.0)*0.74;
+  var n=normalize(t*xy.x+b*xy.y+baseN*sqrt(max(0.1,1.0-dot(xy,xy))));
+  let toEye=F.cam.xyz-v.world; let dist=max(length(toEye),.001); let view=toEye/dist;
+  n=select(n,-n,dot(n,view)<0.0);
+  let S=F.sunDir.xyz; let V=max(dot(view,n),0.0); let L=max(dot(S,n),0.0);
+  let sh=textureSampleLevel(tSh,sLin,v.world.xz/F.map.x,0.0);
+  let light=(1.0-smoothstep(0.0,1.1,sh.x-v.world.y))*(1.0-0.62*smoothstep(0.0,2.0,sh.w-v.world.y));
+  let sun=F.sunColor.rgb*(F.sunColor.a*light);
+  let sky=mix(F.skyHorizon.rgb,F.skyTop.rgb,.47+.42*n.y);
+  let ground=vec3f(.36,.315,.26);
+  let indirect=mix(ground,sky,.50+.48*n.y)*.58;
+  let metal=surface.a; let rough=clamp(surface.b,.28,.96);
+  let h=normalize(S+view+vec3f(0.0001));
+  let r2=rough*rough; let r4=r2*r2;
+  let nh=max(dot(n,h),0.0);
+  let den=1.0+nh*nh*(r4-1.0);
+  let spec=r4/max(.008,3.141593*den*den);
+  let edge=pow(1.0-clamp(V,0.0,1.0),4.0);
+  let f0=mix(vec3f(.04),albedo,metal);
+  let Fh=mix(f0,vec3f(1.0),pow(1.0-max(0.0,dot(h,view)),5.0));
+  let fabric=albedo*(1.0-.77*metal);
+  let bounce=(.50+.50*smoothstep(-.16,.24,n.y))*sky*.10;
+  var col=fabric*(indirect+bounce+sun*(.08+.90*L));
+  col+=sun*Fh*min(1.9,spec*L*.44)+sky*f0*(.12+.36*metal);
+  col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
+  // Hands illuminate nearby folds. The glow follows the bones through turns and release.
+  if(B.glow.w>.001) {
+    let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
+    col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));
+  }
+  return vec4f(airBetween(col,v.world,view,dist),1.0);
+}
+`
+);
+var HAND_LIGHT = (
+  /* wgsl */
+  `
+${BODY2}
+struct Thread {
+  @builtin(position) pos : vec4f,
+  @location(0) uv : vec2f,
+  @location(1) glow : vec3f,
+  @location(2) core : f32,
+}
+@vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> Thread {
+  let left=(ii&1u)==0u;
+  let hand=select(B.right,B.left,left);
+  let side=select(1.,-1.,left);
+  let k=ii/2u;
+  let f=f32(k);
+  let u=f32(vi/2u)/16.;
+  let v=f32(vi&1u)*2.-1.;
+  let time=B.motion.x;
+  let release=B.effect.y;
+  let kind=B.effect.z;
+  var o:Thread;
+  o.uv=vec2f(2.*u-1.,v);
+  o.core=0.;
+  let origin=B.origin.xyz+turn(hand.xyz);
+  let eye=normalize(F.cam.xyz-origin);
+  let right=normalize(cross(vec3f(0.,1.,.0001),eye));
+  let up=cross(eye,right);
+  var p=origin;
+  if(B.glow.w<.005) {
+    let phase=time*6.+f*3.4+u*6.;
+    let speed=B.effect.w;
+    let trail=vec3f(side*(.02+u*.13+.045*sin(phase)),.045*cos(phase)+.09*u,u*(.72+.85*speed));
+    p+=turn(trail)+up*v*(.016+.009*f)*(1.-.7*u);
+    o.glow=vec3f(.39,.70,1.)*speed*(.41-.16*f)*sin(u*3.14159);
+  } else {
+    let intensity=hand.w*hand.w;
+    let radius=.102+.07*B.effect.x+.235*release;
+    let t=time*select(4.,-2.,kind==8.)*side;
+    let tint=B.glow.rgb;
+    if(k==0u) {
+      o.core=1.;
+      p+=(right*o.uv.x+up*v)*radius*1.64;
+      o.glow=tint*intensity*1.18;
+    } else if(k<3u) {
+      let a=t*(.7+.23*f)+f*3.14159+u*4.45;
+      let arc=vec3f(cos(a),sin(a)*.83,sin(a+f)*.62);
+      let jitter=select(0.,.019*sin(89.*u+floor(time*15.)),kind==5.);
+      p+=turn(arc*(radius*(.72+.14*f)+jitter+v*(.006+.004*B.effect.x)));
+      o.glow=(tint+vec3f(.22))*intensity*2.1*sin(u*3.14159);
+    } else {
+      o.core=1.;
+      let age=fract(time*(.58+f*.064)+f*.618);
+      let a=f*2.40+t*.55;
+      let spread=radius*(.65+age*1.14);
+      let rise=select(.17,.39,kind==1.);
+      p+=turn(vec3f(cos(a)*spread,age*rise+.08*sin(a*2.),sin(a)*spread));
+      p+=(right*o.uv.x+up*v*1.45)*(.008+.009*fract(f*.37));
+      o.glow=(tint+vec3f(.3))*intensity*4.*sin(age*3.14159);
+    }
+  }
+  o.pos=toClipWhole(p,B.origin.xyz);
+  return o;
+}
+@fragment fn fs(i:Thread) -> @location(0) vec4f {
+  let d=dot(i.uv,i.uv);
+  let falloff=select(1.-abs(i.uv.y),max(0.,1.-d)/(1.+d*6.),i.core>.5);
+  return vec4f(i.glow*falloff,0.);
+}
+`
+);
+
+// src/gpu/traveller.js
+var ASSET = "./assets/hero/traveller-v1.bin.gz";
+var active = typeof location === "undefined" || new URLSearchParams(location.search).get("hero") !== "0";
+async function travellerAsset() {
+  if (!active || typeof fetch === "undefined") return null;
+  try {
+    const response = await fetch(ASSET, { cache: "force-cache" });
+    if (!response.ok) throw Error("model request " + response.status);
+    let bytes = await response.arrayBuffer();
+    if (new DataView(bytes).getUint16(0) === 8075) {
+      const stream2 = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("gzip"));
+      bytes = await new Response(stream2).arrayBuffer();
+    }
+    const n = new DataView(bytes).getUint32(0, true);
+    const meta = JSON.parse(new TextDecoder().decode(new Uint8Array(bytes, 4, n)));
+    if (meta.version !== 1 || meta.parents.length !== 24 || meta.lod.length !== 3) throw Error("unknown rig");
+    return { bytes, meta };
+  } catch (err) {
+    console.warn("Traveller unavailable, using the original robe", err.message);
+    return null;
+  }
+}
+var vertexLayout = { arrayStride: 32, attributes: [
+  { shaderLocation: 0, offset: 0, format: "float32x3" },
+  { shaderLocation: 1, offset: 12, format: "snorm8x4" },
+  { shaderLocation: 2, offset: 16, format: "snorm8x4" },
+  { shaderLocation: 3, offset: 20, format: "unorm16x2" },
+  { shaderLocation: 4, offset: 24, format: "uint8x4" },
+  { shaderLocation: 5, offset: 28, format: "unorm8x4" }
+] };
+var Traveller = class {
+  constructor() {
+    this.resources = [];
+    this.level = 1;
+  }
+  own(resource) {
+    this.resources.push(resource);
+    return resource;
+  }
+  async load(e, asset, depth) {
+    const { device, sim } = e, { bytes, meta } = asset;
+    this.motion = new TravellerMotion(meta, bytes, 4096);
+    this.clock = new Float32Array(1);
+    this.palm = new Float32Array(6);
+    this.ubo = this.own(uniformBuffer(device, "traveller pose", TRAVELLER_FLOATS));
+    const upload = (label, offset, n, usage) => {
+      const b = this.own(device.createBuffer({ label, size: Math.ceil(n / 4) * 4, usage: usage | GPUBufferUsage.COPY_DST }));
+      device.queue.writeBuffer(b, 0, bytes, 4096 + offset, Math.ceil(n / 4) * 4);
+      return b;
+    };
+    this.mesh = meta.lod.map((m) => ({
+      v: upload("traveller vertices", m.v, 32 * m.vertices, GPUBufferUsage.VERTEX),
+      i: upload("traveller indices", m.i, 2 * m.indices, GPUBufferUsage.INDEX),
+      count: m.indices
+    }));
+    const maps = meta.textures.map(({ name, size, offset, levels }) => {
+      const t = this.own(device.createTexture({
+        label: "traveller " + name,
+        size: [size, size],
+        mipLevelCount: levels,
+        format: name === "albedo" ? "rgba8unorm-srgb" : "rgba8unorm",
+        usage: USE.sampled
+      }));
+      let at = 4096 + offset;
+      for (let mip = 0; mip < levels; mip++) {
+        const dim = size >> mip;
+        device.queue.writeTexture({ texture: t, mipLevel: mip }, new Uint8Array(bytes, at, dim * dim * 4), { bytesPerRow: dim * 4 }, [dim, dim]);
+        at += dim * dim * 4;
+      }
+      return t.createView();
+    });
+    const group = layout(device, "traveller", [L.ubo(0, "vf"), L.tex(1, "f"), L.samp(2, "f"), L.tex(3, "f"), L.tex(4, "f"), L.samp(5, "f")]);
+    this.groups = [];
+    for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) {
+      this.groups.push(bindGroup(device, "traveller " + k + "." + c, group, [this.ubo, sim.viewAt("Sh", c, k), e.sLin, maps[0], maps[1], e.sTri]));
+    }
+    this.pipeline = await renderPipeline(device, "traveller", [e.lFrame, group], TRAVELLER, {
+      buffers: [vertexLayout],
+      targets: [{ format: e.hdrFormat }],
+      depth,
+      cullMode: "none"
+    });
+    const additive = { srcFactor: "one", dstFactor: "one" };
+    this.light = await renderPipeline(device, "traveller light", [e.lFrame, group], HAND_LIGHT, {
+      topology: "triangle-strip",
+      targets: [{ format: e.hdrFormat, blend: { color: additive, alpha: additive } }],
+      depth: { ...depth, depthWriteEnabled: false }
+    });
+  }
+  step(e, scene2, fu) {
+    const u = this.ubo.data, pl = scene2.player, cam = scene2.camera;
+    this.clock[0] = e.time;
+    const attached = fu[8] > 0 && figTip(fu, this.clock, this.palm, null);
+    fu[20] = fu[21] = fu[22] = 0;
+    this.motion.step(scene2.playerDt ?? scene2.dt ?? 1 / 30, pl, fu, scene2.world, cam, u, attached ? this.palm : null);
+    const x = pl.x - cam.x, y = pl.y + 0.94 - cam.y, z = pl.z - cam.z;
+    const pixels = e.renderH * 0.91 / (Math.tan(cam.fov * 0.5) * Math.sqrt(x * x + y * y + z * z + 1e-3));
+    if (pixels > (this.level === 0 ? 280 : 320)) this.level = 0;
+    else if (pixels < (this.level === 2 ? 102 : 81)) this.level = 2;
+    else this.level = 1;
+    u[11] = this.level === 2 ? 1 : 0;
+    e.device.queue.writeBuffer(this.ubo, 0, u);
+  }
+  draw(pass, set, c) {
+    const m = this.mesh[this.level];
+    pass.setPipeline(this.pipeline);
+    pass.setBindGroup(1, this.groups[set]);
+    pass.setVertexBuffer(0, m.v);
+    pass.setIndexBuffer(m.i, "uint16");
+    pass.drawIndexed(m.count);
+    c.draws++;
+    c.tris += m.count / 3;
+  }
+  drawLight(pass, set, c) {
+    const u = this.ubo.data;
+    const n = u[23] >= 5e-3 ? 16 : u[27] > 0.01 ? 4 : 0;
+    if (!n) return;
+    pass.setPipeline(this.light);
+    pass.setBindGroup(1, this.groups[set]);
+    pass.draw(34, n);
+    c.draws++;
+    c.tris += n * 32;
+  }
+  destroy() {
+    for (const resource of this.resources) resource.destroy();
+    this.resources.length = 0;
+  }
+};
 
 // src/gpu/wgsl/swordfx.js
 var SFX_SEG = 32;
@@ -33593,7 +34309,7 @@ var LIFT = 35;
 var N = 36;
 var PI = Math.PI;
 var clamp7 = (x, a, b) => x < a ? a : x > b ? b : x;
-var smooth2 = (a, b, x) => {
+var smooth3 = (a, b, x) => {
   const t = clamp7((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -33768,7 +34484,7 @@ function gait(P, o) {
   const ms = PI * beta, cyc = ph - ms;
   const walkDrop = 0.03 + 0.035 * (1 - Math.cos(2 * cyc)) / 2, runDrop = 0.07 + 0.05 * (1 + Math.cos(2 * cyc)) / 2;
   const wsh = Math.sin(t * 0.21 + seed * 17) + 0.6 * Math.sin(t * 0.13 + seed * 5);
-  const ws = smooth2(-0.6, 0.6, wsh) * 2 - 1;
+  const ws = smooth3(-0.6, 0.6, wsh) * 2 - 1;
   const idle = 1 - mv;
   P[DROP] = mv * mix(walkDrop, runDrop, run) + idle * (0.012 + 6e-3 * Math.abs(ws));
   P[SWAY] = -mv * mix(0.028, 0.012, run) * Math.cos(cyc) + idle * 0.035 * ws;
@@ -33790,12 +34506,12 @@ function gait(P, o) {
     if (u < beta) {
       const k = u / beta;
       f = beta * L3 * (0.5 - k);
-      pitch = 0.22 * (1 - smooth2(0, 0.18, k)) - 0.55 * smooth2(0.55, 1, k) * mix(1, 0.6, run);
+      pitch = 0.22 * (1 - smooth3(0, 0.18, k)) - 0.55 * smooth3(0.55, 1, k) * mix(1, 0.6, run);
     } else {
       const s = (u - beta) / (1 - beta), e = s * s * (3 - 2 * s);
       f = beta * L3 * (e - 0.5) - run * 0.28 * Math.sin(PI * s) * (1 - s) * Math.min(1, spd / 4);
       y += lift * Math.pow(Math.sin(PI * s), 0.8);
-      pitch = -0.5 * (1 - smooth2(0, 0.3, s)) + 0.15 * smooth2(0.3, 0.8, s) + 0.1;
+      pitch = -0.5 * (1 - smooth3(0, 0.3, s)) + 0.15 * smooth3(0.3, 0.8, s) + 0.1;
     }
     const restF = 0.012 + 0.035 * (0.5 - 0.5 * side2 * ws) * (0.6 + 0.8 * hash(seed * 3 + side2));
     f = f * mv + restF * idle;
@@ -33871,7 +34587,7 @@ function act(P, a, o) {
       P[RA + 1] = 0.35 + 0.25 * Math.sin(f * 0.91 + 2);
       P[RA + 2] = 0.5 + 0.45 * Math.sin(f * 1.2 + 1);
       P[RA + 3] = 0.3;
-      const back = smooth2(0.55, 0.85, Math.sin(t * 1.7 + seed * 11));
+      const back = smooth3(0.55, 0.85, Math.sin(t * 1.7 + seed * 11));
       P[HY] = (0.3 * Math.sin(t * 8 + seed * 7) + back * (seed > 0.5 ? 1.4 : -1.4)) * live;
       P[HP] = -0.2;
       P[LEAN] = P[LEAN] * 0.7 + 0.04;
@@ -33903,7 +34619,7 @@ function act(P, a, o) {
     }
     case 4: {
       const c = ((t / 5.2 + seed * 3) % 1 + 1) % 1;
-      const look = 1 - smooth2(0.3, 0.4, c), scr = smooth2(0.32, 0.42, c) * (1 - smooth2(0.7, 0.78, c)), sh = smooth2(0.76, 0.84, c) * (1 - smooth2(0.95, 1, c));
+      const look = 1 - smooth3(0.3, 0.4, c), scr = smooth3(0.32, 0.42, c) * (1 - smooth3(0.7, 0.78, c)), sh = smooth3(0.76, 0.84, c) * (1 - smooth3(0.95, 1, c));
       P[HY] += look * 0.85 * Math.sin(t * 1.5 + seed * 30) * live - o.look * 0.5;
       P[HP] += -0.1 * look + 0.15 * scr - 0.05 * sh;
       P[HR] += 0.22 * scr + 0.18 * sh * (seed > 0.5 ? 1 : -1);
@@ -33943,7 +34659,7 @@ function attack(P, o) {
   P[PROLL] = 0;
   P[BEND2] = 0;
   if (w === 2) {
-    const up = smooth2(0, 0.16, at), down = smooth2(0.84, 1, at);
+    const up = smooth3(0, 0.16, at), down = smooth3(0.84, 1, at);
     const side2 = up * (1 - down);
     P[PYAW] = -0.55 * side2;
     P[TWIST] = -0.5 * side2;
@@ -33961,7 +34677,7 @@ function attack(P, o) {
     const bowGrip = handPt(P, -1);
     const quiver = chestPt(P, [0.05, 1.62, 0.14]), cheek = headPt(P, [0.05, 1.575, -0.05]);
     const nock = add(bowGrip, [0.03, 0.02, 0.1]);
-    const k1 = smooth2(0.1, 0.24, at), k2 = smooth2(0.26, 0.36, at), k3 = smooth2(0.38, 0.62, at), k4 = smooth2(0.68, 0.73, at), k5 = smooth2(0.78, 0.95, at);
+    const k1 = smooth3(0.1, 0.24, at), k2 = smooth3(0.26, 0.36, at), k3 = smooth3(0.38, 0.62, at), k4 = smooth3(0.68, 0.73, at), k5 = smooth3(0.78, 0.95, at);
     let rt = add(handPt(P, 1), [0, 0, 0]);
     rt = lerp3(rt, quiver, k1);
     rt = lerp3(rt, nock, k2);
@@ -33973,8 +34689,8 @@ function attack(P, o) {
     return;
   }
   if ((w === 1 || w === 3) && !o.throw) {
-    const k1 = smooth2(0, 0.34, at), k2 = smooth2(0.38, 0.52, at) * (1 - smooth2(0.62, 0.92, at)), back = 1 - smooth2(0.85, 1, at);
-    const ready = smooth2(0, 0.12, at) * back;
+    const k1 = smooth3(0, 0.34, at), k2 = smooth3(0.38, 0.52, at) * (1 - smooth3(0.62, 0.92, at)), back = 1 - smooth3(0.85, 1, at);
+    const ready = smooth3(0, 0.12, at) * back;
     P[PYAW] = 0.3 * ready - 0.2 * k2;
     P[TWIST] = 0.25 * k1 * (1 - k2) - 0.3 * k2;
     P[LEAN] = 0.08 * ready + 0.3 * k2;
@@ -33988,15 +34704,15 @@ function attack(P, o) {
     let rh2 = lerp3([0.22, 1, -0.14], [0.17, 1.08, 0.16], k1 * ready);
     rh2 = lerp3(rh2, [0.08, 1.2, -0.62], k2);
     armIK(P, 1, rh2, [1, -0.5, 0.4]);
-    P[WR] = wristFor(P, 1, nrm(lerp3([0.02, 1, -0.1], dir, smooth2(0, 0.6, ready))));
+    P[WR] = wristFor(P, 1, nrm(lerp3([0.02, 1, -0.1], dir, smooth3(0, 0.6, ready))));
     if (ready > 0.02) {
       const keep = P.slice(LA, LA + 4);
       armIK(P, -1, add(handPt(P, 1), mul3(dir, 0.42)), [-1, -0.7, 0.2]);
-      blendLimb(P, LA, keep, 1 - smooth2(0, 0.5, ready));
+      blendLimb(P, LA, keep, 1 - smooth3(0, 0.5, ready));
     }
     return;
   }
-  const wind = smooth2(0, 0.44, at), thr = smooth2(0.45, 0.6, at), rec = smooth2(0.66, 1, at);
+  const wind = smooth3(0, 0.44, at), thr = smooth3(0.45, 0.6, at), rec = smooth3(0.66, 1, at);
   const on = 1 - rec;
   P[PYAW] = (0.45 * wind * (1 - thr) - 0.35 * thr) * on;
   P[TWIST] = (0.4 * wind * (1 - thr) - 0.45 * thr) * on;
@@ -34005,12 +34721,12 @@ function attack(P, o) {
   P[HY] = -(P[PYAW] + P[TWIST]) * 0.85;
   P[HP] = -P[LEAN] * 0.5;
   P[OZ] = -0.15 * thr * on;
-  legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI * smooth2(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth2(0.3, 0.5, at)) * on - P[OZ]], 0);
+  legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI * smooth3(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth3(0.3, 0.5, at)) * on - P[OZ]], 0);
   legIK(P, 1, [0.13, 0.08, 0.2 * on - P[OZ]], 0);
   const behind = [0.24, 1.66, 0.32], over = [0.06, 1.62, -0.42], through = [-0.12, 0.98, -0.36];
   let rh = lerp3(handPt(P, 1), behind, wind);
-  rh = lerp3(rh, over, smooth2(0.45, 0.53, at));
-  rh = lerp3(rh, through, smooth2(0.53, 0.66, at));
+  rh = lerp3(rh, over, smooth3(0.45, 0.53, at));
+  rh = lerp3(rh, through, smooth3(0.53, 0.66, at));
   rh = lerp3(rh, [0.24, 0.86, -0.04], rec);
   armIK(P, 1, rh, [1, 0.2 + 0.6 * wind, 0.3]);
   const lh = lerp3(lerp3([-0.24, 0.86, -0.04], [-0.12, 1.45, -0.52], wind), [-0.3, 0.95, 0.1], thr);
@@ -34024,8 +34740,8 @@ function chore(P, o) {
   if (k === CHORE.HOE || k === CHORE.CHOP) {
     const per = k === CHORE.HOE ? 1.7 : 2;
     const c = ((t / per + seed * 7) % 1 + 1) % 1;
-    const lift = smooth2(0, 0.42, c) * (1 - smooth2(0.5, 0.66, c));
-    const hit = smooth2(0.5, 0.66, c) * (1 - smooth2(0.8, 1, c));
+    const lift = smooth3(0, 0.42, c) * (1 - smooth3(0.5, 0.66, c));
+    const hit = smooth3(0.5, 0.66, c) * (1 - smooth3(0.8, 1, c));
     P[LEAN] = 0.12 + 0.35 * hit - 0.06 * lift;
     P[DROP] = 0.03 + 0.08 * hit;
     P[TWIST] = 0.25 * lift - 0.05 * hit;
@@ -34052,7 +34768,7 @@ function chore(P, o) {
   }
   if (k === CHORE.GATHER) {
     const c = ((t / 3.4 + seed * 7) % 1 + 1) % 1;
-    const bend = smooth2(0.05, 0.32, c) * (1 - smooth2(0.5, 0.78, c));
+    const bend = smooth3(0.05, 0.32, c) * (1 - smooth3(0.5, 0.78, c));
     P[LEAN] = 0.02 + 1.05 * bend;
     P[DROP] = 0.02 + 0.3 * bend;
     P[HP] = 0.35 * bend;
@@ -34065,7 +34781,7 @@ function chore(P, o) {
     stance(P, 0.1, -0.08, 0.15);
     const reach = [0.08 + 0.03 * Math.sin(t * 6) * bend * live, 0.12, -0.42];
     const hold = [0.12, 1.05, -0.25];
-    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach, bend), hold, smooth2(0.5, 0.8, c) * (1 - smooth2(0.9, 1, c))), [1, 0, 0.5]);
+    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach, bend), hold, smooth3(0.5, 0.8, c) * (1 - smooth3(0.9, 1, c))), [1, 0, 0.5]);
     armIK(P, -1, lerp3([-0.23, 0.85, -0.03], [-0.12, 0.62, -0.35], bend), [-1, 0, 0.3]);
     return;
   }
@@ -34178,12 +34894,12 @@ function lying(P, o, k) {
   Q3[HY] = hash(s * 23) > 0.5 ? 0.7 : -0.7;
   Q3[HP] = -0.1;
   Q3[SHRUG] = 0.01 * Math.sin(o.t * 1.4 + s * 9);
-  const fall = smooth2(0, 1, k), mid = Math.sin(PI * clamp7(k, 0, 1));
+  const fall = smooth3(0, 1, k), mid = Math.sin(PI * clamp7(k, 0, 1));
   Q3[WL] = P[WL];
   Q3[WR] = P[WR];
   const P02 = P.slice();
   P.set(Q3);
-  blendPose(P02, P, smooth2(0.15, 0.95, k));
+  blendPose(P02, P, smooth3(0.15, 0.95, k));
   P[LA] += 1.2 * mid;
   P[RA] += 1.3 * mid;
   P[LL + 2] -= 0.5 * mid;
@@ -34211,7 +34927,7 @@ function rootPelvis(P, pitch, at) {
 }
 function getUp(P, o) {
   const g = clamp7(o.at, 0, 1), s = o.seed;
-  const a = smooth2(0, 0.38, g), b = smooth2(0.34, 0.66, g), c = smooth2(0.62, 1, g);
+  const a = smooth3(0, 0.38, g), b = smooth3(0.34, 0.66, g), c = smooth3(0.62, 1, g);
   const Q3 = new Float32Array(N);
   lying(Q3, o, 1);
   const pitch = PI / 2 * (1 - a);
@@ -34395,8 +35111,8 @@ var Mind = class {
 var tmpA = new Float32Array(N);
 var tmpB = new Float32Array(N);
 var PeoplePoser = class {
-  constructor(max) {
-    this.minds = Array.from({ length: max + 1 }, () => new Mind());
+  constructor(max2) {
+    this.minds = Array.from({ length: max2 + 1 }, () => new Mind());
     this.biome = 0;
   }
   // Writes one person's row for the shader (PERSON_FLOATS at `o` of `out`) from its row from the game (24 at `r` of
@@ -34422,7 +35138,7 @@ var PeoplePoser = class {
       dt = m.t0 < 0 ? 0 : clamp7(now - m.t0, 0, 0.2) * slow;
       m.t0 = now;
     }
-    const live = 1 - smooth2(0.1, 0.6, frozen);
+    const live = 1 - smooth3(0.1, 0.6, frozen);
     if (m) m.time += dt * live;
     const t = m ? m.time + seed * 50 : now;
     const spdRaw = Math.max(row[r + 6], 0) / scale;
@@ -34444,11 +35160,11 @@ var PeoplePoser = class {
       m.lastTumble = tumble;
     }
     const turn2 = m ? m.turn : 0;
-    const mv = smooth2(0.05, 0.6, spd), run = smooth2(2.3, 3.6, spd);
+    const mv = smooth3(0.05, 0.6, spd), run = smooth3(2.3, 3.6, spd);
     let ph = row[r + 5];
     let mvx = mv;
     if (mv < 0.5 && Math.abs(turn2) > 0.6) {
-      mvx = Math.max(mv, 0.35 * smooth2(0.6, 2, Math.abs(turn2)));
+      mvx = Math.max(mv, 0.35 * smooth3(0.6, 2, Math.abs(turn2)));
       ph = t * 7;
     }
     const ctx = { t, seed, live, mv: mvx, run, ph, spd: Math.max(spd, mvx * 0.6), weapon, heat, at, look: row[r + 12], chore: extra, throw: a === 2 && extra === 1, prop: 0, puff: m ? m.puff : 0, spin: m ? m.spin : 0 };
@@ -34483,7 +35199,7 @@ var PeoplePoser = class {
           if (m.blend < 0.5 && c2.prop) ctx.prop = c2.prop;
         }
         act(P, a, ctx);
-        if (m.blend < 1) blendPose(B2, P, smooth2(0, 1, m.blend));
+        if (m.blend < 1) blendPose(B2, P, smooth3(0, 1, m.blend));
       } else act(P, a, ctx);
       if (extra === 20 && a !== 5) swim(P, ctx);
       const hurt = clamp7(row[r + 18], 0, 1);
@@ -34494,7 +35210,7 @@ var PeoplePoser = class {
         P[RA] += 0.5 * hurt;
         P[SHRUG] += 0.04 * hurt;
       }
-      const air = smooth2(0.3, 1.2, up);
+      const air = smooth3(0.3, 1.2, up);
       if (air > 0 && a !== 5) airborne(P, ctx, air * live);
       if (a !== 5 && tilt > 1e-3) lying(P, ctx, tilt);
       if (air > 0 || Math.abs(tumble) > 0.01) {
@@ -35715,7 +36431,7 @@ var POSE_HALF = 150;
 var COARSE_PEOPLE = 45;
 var POSE_NEAR = 25;
 var familyOf = (k) => k >= 0 && k <= 3 ? FAMILY_PEOPLE : k === 16 || k === 18 ? FAMILY_SMALL : k >= 10 && k <= 20 ? FAMILY_BEASTS : -1;
-var smooth3 = (a, b, x) => {
+var smooth4 = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -35894,7 +36610,7 @@ var FolkDraw = class {
     const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }] };
     const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: "instance", attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: "float32x4" })) });
     const target = [{ format: hdrFormat }];
-    const blend = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
+    const blend2 = { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } };
     const over = { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" };
     [this.pPeople, this.pBeasts, this.pSmall, this.pHouses, this.pShots, this.pShadows, this.pMarks] = await Promise.all([
       renderPipeline(device, "folk people", lay, PEOPLE, { buffers: [meshBuf, inst(3, 12, PERSON_FLOATS * 4)], targets: target, depth: depthState, cullMode: "back" }),
@@ -35907,12 +36623,12 @@ var FolkDraw = class {
         cullMode: "none"
       }),
       renderPipeline(device, "folk thrown things", lay, SHOTS, { buffers: [meshBuf, inst(3, 2, 32)], targets: target, depth: depthState, cullMode: "none" }),
-      renderPipeline(device, "folk shadows", lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over }),
-      renderPipeline(device, "folk marks", lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over })
+      renderPipeline(device, "folk shadows", lay, SHADOWS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend: blend2 }], depth: over }),
+      renderPipeline(device, "folk marks", lay, MARKS, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend: blend2 }], depth: over })
     ]);
     this._pipes = [this.pPeople, this.pBeasts, this.pSmall, this.pBeasts];
     await this._loadCut(device, lay, meshBuf, inst, target, depthState);
-    await this._loadVillages(device, engine2, hdrFormat, depthState, blend, over, target);
+    await this._loadVillages(device, engine2, hdrFormat, depthState, blend2, over, target);
   }
   // The cut twins (the Sword: see CUT in wgsl/folk.js) and their rows, made here once: people with one plane, the
   // rest with two, nothing culled
@@ -35932,7 +36648,7 @@ var FolkDraw = class {
     ]);
   }
   // What lies round the villages, and villages from afar: these shaders also read the coarse world (binding 4)
-  async _loadVillages(device, engine2, hdrFormat, depthState, blend, over, target) {
+  async _loadVillages(device, engine2, hdrFormat, depthState, blend2, over, target) {
     const sim = engine2.sim, VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     this.vLayout = layout(device, "villages", [
       L.ubo(0, "vf"),
@@ -35975,10 +36691,10 @@ var FolkDraw = class {
     const inst = (first, n, stride) => ({ arrayStride: stride, stepMode: "instance", attributes: Array.from({ length: n }, (_, i) => ({ shaderLocation: first + i, offset: i * 16, format: "float32x4" })) });
     [this.pFar, this.pGround, this.pGroundNear, this.pFences, this.pSmoke] = await Promise.all([
       renderPipeline(device, "far houses", lay, FAR_HOUSES, { buffers: [{ arrayStride: 16, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }, inst(1, 4, 64)], targets: target, depth: depthState, cullMode: "none" }),
-      renderPipeline(device, "village ground", lay, FIELDS, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }),
-      renderPipeline(device, "village ground near", lay, FIELDS_NEAR, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend }], depth: over }),
+      renderPipeline(device, "village ground", lay, FIELDS, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend: blend2 }], depth: over }),
+      renderPipeline(device, "village ground near", lay, FIELDS_NEAR, { buffers: [inst(0, 3, DRAW_FLOATS * 4)], targets: [{ format: hdrFormat, blend: blend2 }], depth: over }),
       renderPipeline(device, "fences", lay, FENCES, { buffers: [inst(0, 2, 32)], targets: target, depth: depthState, cullMode: "none" }),
-      renderPipeline(device, "chimney smoke", lay, SMOKE, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend }], depth: over })
+      renderPipeline(device, "chimney smoke", lay, SMOKE, { buffers: [inst(0, 2, 32)], targets: [{ format: hdrFormat, blend: blend2 }], depth: over })
     ]);
   }
   // Sorts this frame's creatures by family (leaving out those too far to see), works out their shadows and the marks
@@ -36010,7 +36726,7 @@ var FolkDraw = class {
         const sc = Cr[o + 20] > 0 ? Cr[o + 20] : 1, pxm = Math.sqrt(d2) * mpp;
         let R2, top;
         if (f === FAMILY_PEOPLE) {
-          const gr = 1 + smooth3(0.06, 0.55, pxm) + 0.35 * smooth3(0.55, 1, pxm);
+          const gr = 1 + smooth4(0.06, 0.55, pxm) + 0.35 * smooth4(0.55, 1, pxm);
           R2 = 2 * sc * gr;
           top = 2 * sc * gr;
         } else if (f === FAMILY_SMALL) {
@@ -36054,7 +36770,7 @@ var FolkDraw = class {
       const x = Cr[o], y = Cr[o + 1], z = Cr[o + 2];
       const dx = x - cx, dy = y - cy, dz = z - cz, d2 = dx * dx + dy * dy + dz * dz;
       let slot = -1;
-      const R2 = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R2 * R2 ? Math.max(1e-3, 1 - smooth3(0.85 * R2, R2, Math.sqrt(d2))) : 1;
+      const R2 = f === FAMILY_PEOPLE ? rP : rA, fade = d2 > 0.7225 * R2 * R2 ? Math.max(1e-3, 1 - smooth4(0.85 * R2, R2, Math.sqrt(d2))) : 1;
       if (vis === 1) {
         if (f === FAMILY_PEOPLE && Cr[o + 4] - kind > 0.1 && d2 > COARSE_PEOPLE * COARSE_PEOPLE) slot = atCoarse++;
         else slot = at[f === FAMILY_BEASTS && d2 > BEAST_FINE * BEAST_FINE ? FAMILY_BEASTS_FAR : f]++;
@@ -36068,7 +36784,7 @@ var FolkDraw = class {
       let hl, hw, dark = 0.5, ox = 0, oz = 0, gr = 1, tall;
       if (f === FAMILY_PEOPLE) {
         const pxm = Math.sqrt(d2) * mpp;
-        gr = 1 + smooth3(0.06, 0.55, pxm) + 0.35 * smooth3(0.55, 1, pxm);
+        gr = 1 + smooth4(0.06, 0.55, pxm) + 0.35 * smooth4(0.55, 1, pxm);
         hl = (0.3 + 0.62 * tilt) * sc * gr;
         hw = (0.3 + 0.05 * tilt) * sc * gr;
         oz = 0.85 * tilt * sc * gr;
@@ -36086,7 +36802,7 @@ var FolkDraw = class {
         dark = 0.55;
         tall = this._bodyH[kind] * sc * grow;
       }
-      dark *= 1 - smooth3(0.2, kind === 18 ? 6 : 3.5, above);
+      dark *= 1 - smooth4(0.2, kind === 18 ? 6 : 3.5, above);
       tall *= 1 - 0.8 * tilt;
       if (dark > 0.02 && ns < SHADOW_MAX) {
         const sx = x - sn * oz, sz = z + cs * oz, gy = Cr[o + 22], cast = castK * tall, Rs = Math.max(hl, hw) + cast + 0.5;
@@ -36977,6 +37693,7 @@ function undeltaRGBA(a) {
   for (let i = 4, n = a.length; i < n; i++) a[i] = a[i] + a[i - 4] & 255;
   return a;
 }
+var _arrived = /* @__PURE__ */ new Set();
 async function fetchBin(url, gunzip = true, keep = true) {
   if (typeof fetch !== "function") return null;
   if (_cache.has(url)) return _cache.get(url);
@@ -36984,6 +37701,7 @@ async function fetchBin(url, gunzip = true, keep = true) {
     const res = await fetch(url);
     if (!res.ok) return null;
     let buf = new Uint8Array(await res.arrayBuffer());
+    _arrived.add(url);
     if (gunzip && buf.byteLength >= 2 && buf[0] === 31 && buf[1] === 139) {
       if (typeof DecompressionStream !== "function") return null;
       const ds = new DecompressionStream("gzip");
@@ -37232,12 +37950,29 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biome
   pbrNrmTex.view = pbrNrmTex.createView({ dimension: "2d-array" });
   return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: hasPbr ? buf.byteLength : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
-var WP2_FRAME_CORR_42 = 0.3636;
+function frameCorr(bytes, frameBytes, channels, decode) {
+  let sum = 0;
+  for (let f = 0; f < 32; f++) {
+    const a = f * frameBytes, b = (f + 1 & 31) * frameBytes;
+    let n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+    for (let i = 0; i < frameBytes; i += 64) for (const k of channels) {
+      const x = decode(bytes[a + i + k]), y = decode(bytes[b + i + k]);
+      n++;
+      sa += x;
+      sb += y;
+      saa += x * x;
+      sbb += y * y;
+      sab += x * y;
+    }
+    const va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+    sum += va > 0 && vb > 0 ? (sab / n - sa / n * (sb / n)) / Math.sqrt(va * vb) : 1;
+  }
+  return Math.min(1, Math.max(0, sum / 32));
+}
 var WP2_BIOMES = { prairie: 0, desert: 1, snow: 2, jungle: 3 };
 function parseWaterPackV2(buf, dv) {
   const flags = dv.getUint32(8, true), wn = dv.getUint32(12, true), wf = dv.getUint32(16, true);
   const cn = dv.getUint32(20, true), cf = dv.getUint32(24, true), ow = dv.getUint32(28, true), oh = dv.getUint32(32, true);
-  const seed = dv.getUint32(36, true);
   const loop = dv.getFloat32(48, true), maxSlope = dv.getFloat32(52, true), maxHeight = dv.getFloat32(56, true), corrIn = dv.getFloat32(60, true);
   if (flags !== 7 || wn !== 256 || wf !== 32 || cn !== 256 || cf !== 32 || ow !== 256 || oh !== 256 || Math.abs(loop - 8) > 1e-6) return null;
   if (!(maxSlope > 0 && maxSlope < 10 && maxHeight > 0 && maxHeight < 10)) return null;
@@ -37247,8 +37982,9 @@ function parseWaterPackV2(buf, dv) {
   const bytes = at % 4 === 0 ? new Uint8Array(buf.buffer, at, nw + nc + no) : buf.slice(64, 64 + nw + nc + no);
   undeltaRGBA(bytes.subarray(0, nw));
   undeltaRGBA(bytes.subarray(nw, nw + nc));
-  const frameCorr = corrIn > 0 && corrIn < 1 ? corrIn : seed === 42 ? WP2_FRAME_CORR_42 : 1;
-  return { ver: 2, words: new Uint32Array(bytes.buffer, bytes.byteOffset, (nw + nc + no) / 4), maxSlope, maxHeight, frameCorr, bytes: buf.byteLength };
+  const slopeCorr = corrIn > 0 && corrIn < 1 ? corrIn : frameCorr(bytes.subarray(0, nw), nw / wf, [0, 1], (v) => v);
+  const caustCorr = frameCorr(bytes.subarray(nw, nw + nc), nc / cf, [1], (v) => 3 * (v / 255) / Math.max(1 - v / 255, 0.08));
+  return { ver: 2, words: new Uint32Array(bytes.buffer, bytes.byteOffset, (nw + nc + no) / 4), maxSlope, maxHeight, frameCorr: slopeCorr, caustCorr, bytes: buf.byteLength };
 }
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
@@ -37267,19 +38003,35 @@ function parseWaterPack(buf) {
 var _waterRead = /* @__PURE__ */ new Map();
 async function waterPackRead(url) {
   if (!_waterRead.has(url)) {
-    const p = parseWaterPack(await fetchBin(url, true, false));
-    if (!p) {
-      console.warn("water pack not used:", url);
-      return null;
-    }
-    _waterRead.set(url, p);
+    const buf = await fetchBin(url, true, false);
+    const p = parseWaterPack(buf);
+    if (!p && buf) console.warn("water pack not used:", url);
+    if (p || buf || _arrived.has(url)) _waterRead.set(url, p);
   }
   return _waterRead.get(url);
+}
+function waterDeepHues(words, biome) {
+  const opt = new Uint8Array(words.buffer, words.byteOffset + 4194304 * 4, 256 * 256 * 4);
+  const xc = 255, sum = [0, 0, 0];
+  for (let r = 8; r < 16; r++) {
+    const b0 = (biome * 32 + 16 + r) * 256 * 4;
+    for (let x = xc - 6; x <= xc; x++) {
+      const i = ((biome * 32 + r) * 256 + x) * 4, j = ((biome * 32 + 16 + r) * 256 + x) * 4;
+      for (let k = 0; k < 3; k++) {
+        const t = opt[b0 + k] > 0 ? Math.min(opt[j + k] / opt[b0 + k], 1) : 0;
+        sum[k] += opt[i + k] / Math.max(1 - t * t, 0.05);
+      }
+    }
+  }
+  const lum = 0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2];
+  const hue = lum > 0 ? sum.map((v) => v / lum) : null;
+  return hue ? { pond: hue, lake: hue } : null;
 }
 async function loadWaterPack(biomeId) {
   const v1 = () => waterPackRead("./assets/aaa/waterpack_v1.bin.gz");
   const p = typeof location !== "undefined" && new URLSearchParams(location.search).get("waterpack") === "1" ? await v1() : await waterPackRead("./assets/aaa/waterpack_v2.bin.gz") || await v1();
-  return p && { ...p, biome: p.ver === 2 ? WP2_BIOMES[biomeId] ?? -1 : -1 };
+  const biome = p && p.ver === 2 ? WP2_BIOMES[biomeId] ?? -1 : -1;
+  return p && { ...p, biome, deep: biome >= 0 ? waterDeepHues(p.words, biome) : null };
 }
 function makeBuf(device, label, data) {
   const bytes = Math.max(16, data.byteLength);
@@ -37922,7 +38674,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     hasFluidFx,
     activeCount,
     // the water pack as the ground's shader is made for it (painted.js terrainPainted), and for reports
-    water: wt ? { ver: wt.ver, maxSlope: wt.maxSlope, maxHeight: wt.maxHeight, frameCorr: wt.frameCorr, biome: wt.biome } : null,
+    water: wt ? { ver: wt.ver, maxSlope: wt.maxSlope, maxHeight: wt.maxHeight, frameCorr: wt.frameCorr, caustCorr: wt.caustCorr, biome: wt.biome, deep: wt.deep } : null,
     waterPack: wt ? `v${wt.ver}, ${wt.bytes} bytes` : "none",
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
@@ -40102,7 +40854,7 @@ var Engine = class {
     this.editTex = editTex("cloud marks");
     this.editNew = editTex("cloud marks new");
     const usePbrTex = (gpu2.texLimit || 16) >= 18;
-    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map2.meta.id, usePbrTex)]);
+    const [cloudNoise, aaa, traveller] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map2.meta.id, usePbrTex), travellerAsset()]);
     this.cloudNoise = cloudNoise;
     this.aaa = aaa;
     this.aaaPacksLoaded = aaa.activeCount > 0;
@@ -40428,7 +41180,8 @@ var Engine = class {
     this.figIB = device.createBuffer({ label: "figure index", size: Math.ceil(fig.indices.byteLength / 4) * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
-    this.figUBO = uniformBuffer(device, "figure", 20);
+    this.figAccessory = fig.accessoryFirst;
+    this.figUBO = uniformBuffer(device, "figure", 24);
     this.robe = new Robe();
     this.figKeys = uniformBuffer(device, "figure swings", SWING_KEYS_VEC4 * 4);
     this.figKeys.data.set(SWING_KEYS);
@@ -40442,6 +41195,16 @@ var Engine = class {
       depth: depthState,
       cullMode: "none"
     });
+    if (traveller) {
+      this.traveller = new Traveller();
+      try {
+        await this.traveller.load(this, traveller, depthState);
+      } catch (err) {
+        this.traveller.destroy();
+        this.traveller = null;
+        console.warn("Traveller unavailable, using the original robe", err.message);
+      }
+    }
     this.folk = new FolkDraw(this);
     await this.folk.load(map2, this.hdrFormat, depthState);
     this.swordDetail = 0;
@@ -40818,6 +41581,7 @@ var Engine = class {
       fu[11] = 0;
     }
     this.robe.step(scene2.dt || 1 / 30, pl, fu);
+    this.traveller?.step(this, scene2, fu);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene2.player);
     this.waterBalls?.prepare(scene2.world.waterBalls);
@@ -40948,15 +41712,7 @@ var Engine = class {
       this.folk.drawCut?.(mp, c);
       this.plants.drawCut?.(mp, c);
     }
-    if (this.parts.figure) {
-      mp.setPipeline(this.pFig);
-      mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]);
-      mp.setVertexBuffer(0, this.figVB);
-      mp.setIndexBuffer(this.figIB, "uint16");
-      mp.drawIndexed(this.figCount);
-      c.draws++;
-      c.tris += this.figCount / 3;
-    }
+    if (this.parts.figure) this.drawFigure(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
     if (this.cuts) this.cuts.draw(mp, c);
     this.waterBalls?.draw(mp, c);
     if (nInst) {
@@ -40993,6 +41749,7 @@ var Engine = class {
       c.tris += STREAK_N * STREAK_SEG * 2;
     }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
+    if (this.parts.figure) this.traveller?.drawLight(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
     if (scene2.hole && scene2.hole[3] > 0) {
       mp.setPipeline(this.pHole);
       mp.setBindGroup(1, this.bgDevil);
@@ -42073,7 +42830,24 @@ var Engine = class {
     }
     await this.device.queue.onSubmittedWorkDone();
   }
+  drawFigure(pass, set, c) {
+    let first = 0;
+    if (this.traveller) {
+      this.traveller.draw(pass, set, c);
+      if (this.figUBO.data[8] <= 0) return;
+      first = this.figAccessory;
+    }
+    pass.setPipeline(this.pFig);
+    pass.setBindGroup(1, this.bgFig[set]);
+    pass.setVertexBuffer(0, this.figVB);
+    pass.setIndexBuffer(this.figIB, "uint16");
+    pass.drawIndexed(this.figCount - first, 1, first);
+    c.draws++;
+    c.tris += (this.figCount - first) / 3;
+  }
   destroy() {
+    this.traveller?.destroy();
+    this.traveller = null;
     this.cuts?.destroy();
     this.swordfx?.destroy?.();
     this.waterBalls?.destroy();
@@ -46165,7 +46939,7 @@ var MONKEY_TREES = {
   kapok: { tall: 28, climb: 0.72, r: 0.4, bough: 3.6 }
 };
 var CLIMB = { up: 1.3, scared: 3.2, down: 1.5, out: 0.8, reach: 26, flee: 24, sit: [14, 42], every: 0.4, give: 25 };
-var smooth4 = (a, b, x) => {
+var smooth5 = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
   return t * t * (3 - 2 * t);
 };
@@ -46241,7 +47015,7 @@ function climbStep(c, dt, ground, rnd4) {
   } else if (C2.mode === "out" || C2.mode === "in") {
     const k = dt * CLIMB.out / Math.max(C2.bough, 1);
     C2.u = C2.mode === "out" ? Math.min(1, C2.u + k) : Math.max(0, C2.u - k);
-    sp = smooth4(0.55, 0.6, C2.u) * (1 - smooth4(0.95, 1, C2.u)) * CLIMB.out + (C2.u < 0.3 ? CLIMB.up * 0.6 : 0);
+    sp = smooth5(0.55, 0.6, C2.u) * (1 - smooth5(0.95, 1, C2.u)) * CLIMB.out + (C2.u < 0.3 ? CLIMB.up * 0.6 : 0);
     if (C2.mode === "out" && C2.u >= 1) {
       C2.mode = "sit";
       C2.dur = C2.t = CLIMB.sit[0] + rnd4() * (CLIMB.sit[1] - CLIMB.sit[0]);
@@ -46277,13 +47051,13 @@ function climbStep(c, dt, ground, rnd4) {
       }
     }
   }
-  C2.v = C2.mode === "up" || C2.mode === "down" ? C2.v : 1 - smooth4(0, 0.3, C2.u);
+  C2.v = C2.mode === "up" || C2.mode === "down" ? C2.v : 1 - smooth5(0, 0.3, C2.u);
   const ax = Math.cos(C2.a), az = Math.sin(C2.a);
-  const out = C2.r * (1 - smooth4(0, 0.3, C2.u)) + C2.bough * smooth4(0.6, 1, C2.u);
+  const out = C2.r * (1 - smooth5(0, 0.3, C2.u)) + C2.bough * smooth5(0.6, 1, C2.u);
   c.x = C2.x + ax * out;
   c.z = C2.z + az * out;
-  c.y = ground + C2.h + 0.3 * smooth4(0, 0.3, C2.u);
-  c.yaw = yawTo2(-ax, -az) + Math.PI * smooth4(0.3, 0.55, C2.u);
+  c.y = ground + C2.h + 0.3 * smooth5(0, 0.3, C2.u);
+  c.yaw = yawTo2(-ax, -az) + Math.PI * smooth5(0.3, 0.55, C2.u);
   c.vx = 0;
   c.vz = 0;
   c.vy = 0;
@@ -51659,6 +52433,9 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     world.time = 0;
     powers.reset();
     sword.warm = 3;
+    world.castKind = world.castTap = -1;
+    world.castCharge = 0;
+    scene.playerDt = 1 / 30;
     world.viewW = world.viewW || 1280;
     world.viewH = world.viewH || 720;
     world.pxAt1m = world.pxAt1m || 15e-4;
@@ -52032,6 +52809,10 @@ function frame(t, interval) {
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);
+  world.castKind = powers.active;
+  world.castTap = powers.tapped;
+  world.castCharge = powers.charge;
+  scene.playerDt = dt;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
@@ -52473,6 +53254,8 @@ async function startBenchmark(kind) {
       cap: governor.cap,
       lines: [
         "ua: " + navigator.userAgent,
+        // (the page's switches: two runs with different ones, ?waterpack=1, ?optics=0, ?ground=3, can be told apart)
+        "url: " + (location.search || "(no switches)"),
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}; water ${engine.aaa ? engine.aaa.waterPack : "none"}`,
