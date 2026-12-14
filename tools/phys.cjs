@@ -57,4 +57,7 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
   console.log('took', ((Date.now() - t0) / 1000).toFixed(1), 's; shots:', shots.join(' '));
   if (logs.length) console.log(logs.slice(0, 30).join('\n'));
   await b.close();
+  // a run can fail: the script threw, or it says so itself (pass: false, or a verdict that says FAILED)
+  const failed = (typeof result === 'string' && result.startsWith('TEST THREW')) || (result && typeof result === 'object' && (result.pass === false || /FAILED/.test(String(result.verdict || ''))));
+  if (failed) { console.log('RIG FAILED'); process.exitCode = 1; }
 })();

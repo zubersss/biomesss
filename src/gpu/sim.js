@@ -10,9 +10,10 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
+import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
+import { IMPACTS } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -614,7 +615,7 @@ export class Sim {
       const q = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
       this.cover[q] = m.cover[mk]; this.coverWater[q] = 0; this.coverWind[q * 2] = m.meta.wind[0]; this.coverWind[q * 2 + 1] = m.meta.wind[1];
     }
-    this.coverGen = (this.coverGen || 0) + 1;            // (a read-back already on its way is about where the window was)
+    this.coverGen = (this.coverGen || 0) + 1; this.coverWindOk = false;            // (a read-back already on its way is about where the window was)
     this.probeReady = false; this.probeHold = 3;
     this.wake?.();
   }
@@ -889,8 +890,16 @@ export class Sim {
       const o = SIM_FOGS + i * 4; u[o] = fw[j * 4]; u[o + 1] = fw[j * 4 + 1]; u[o + 2] = fw[j * 4 + 2]; u[o + 3] = fw[j * 4 + 3]; anyFog = 1; i--;
     }
     // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
-    let mTime = 0, mStrike = 0, mBloom = 0;
-    for (let i = 0; i < MAX_BRUSHES; i++) { const kind = b[i * 12 + 3]; if (b[i * 12 + 6] <= 0) continue; if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1; }
+    let mTime = 0, mStrike = 0, mBloom = 0, ring = 0, strongest = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) {
+      const k = i * 12, kind = b[k + 3], strength = b[k + 6];
+      if (strength <= 0) continue;
+      if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1;
+      if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
+        ring = i + 1; strongest = strength;
+      }
+    }
+    u[SIM_WORLD + 3] = ring;     // spare lane: one-based brush for the wind, zero when the last ring has passed
     u[SIM_MORE] = mTime; u[SIM_MORE + 1] = mStrike; u[SIM_MORE + 2] = mBloom; u[SIM_MORE + 3] = anyFog;
     // the two doorways of space: what lies or flows at the foot of the first (a disk of PORTAL_DISK x its half-width)
     // comes out at the foot of the second, a whole number of cells away; and the doorways' facings (for the
@@ -903,6 +912,11 @@ export class Sim {
     } else { for (let i = 0; i < 8; i++) u[SIM_PORTAL + i] = 0; }
     // how far the waves and the wind have travelled (summed by the game a frame at a time)
     if (this.worldPos) { u[SIM_WORLD] = this.worldPos[0]; u[SIM_WORLD + 1] = this.worldPos[1]; u[SIM_WORLD + 2] = this.worldPos[2]; }
+    // the wind now against the place's own, which its baked terrain wind was worked out for (U.cfd)
+    { const mw = m.wind || [0, 0], lw = world.wind || mw, bl = Math.hypot(mw[0], mw[1]), ll = Math.hypot(lw[0], lw[1]);
+      const ok = bl > 1e-3 && ll > 1e-3, c = ok ? (mw[0] * lw[0] + mw[1] * lw[1]) / (bl * ll) : 1, sn = ok ? (mw[0] * lw[1] - mw[1] * lw[0]) / (bl * ll) : 0;
+      const t = Math.min(Math.max(c / 0.8, 0), 1);
+      u[SIM_CFD] = c; u[SIM_CFD + 1] = sn; u[SIM_CFD + 2] = bl > 1e-3 ? Math.min(ll / bl, 4) : 1; u[SIM_CFD + 3] = t * t * (3 - 2 * t); }
     const dr = world.drift; u[SIM_DRIFT] = dr ? dr[0] : 0; u[SIM_DRIFT + 1] = dr ? dr[1] : 0; u[SIM_DRIFT + 2] = dr ? dr[2] : 0; u[SIM_DRIFT + 3] = dr ? dr[3] : 0;
     u[35] = heavy;
     if (world.hole) u.set(world.hole, SIM_EXTRA);
@@ -1053,6 +1067,9 @@ export class Sim {
         // (read before the window last moved: about somewhere else)
         if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
         cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
+        // (coverFresh is cleared by the frame that takes the cover, before the powers ask about the wind: the wind read
+        // back stays good until the window moves; build 1144 and before, the powers always got the map's own wind)
+        if (cr.gen === (this.coverGen || 0)) this.coverWindOk = true;
       }, () => { cr.busy = false; });
     }
     const fr = this._folkPending;
@@ -1074,7 +1091,7 @@ export class Sim {
       // after a jump to another place, the answers still on their way are about the old one: let them pass
       if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;
       // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
-      let all = 0; for (let k = 17; k < 31; k++) all += c[k];
+      let all = 0; for (let k = 17; k < 32; k++) all += c[k];      // (kinds 1..15: torn blades, 15, were left out until build 1145)
       this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       // ... and capped: new puffs are born freely up to one screen's worth, and not at all from two and a half.
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
@@ -1087,7 +1104,7 @@ export class Sim {
   windAt(x, z, out = [0, 0]) {
     const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
     const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
-    if (this.coverFresh) { out[0] = w[k]; out[1] = w[k + 1]; } else { out[0] = this.map.meta.wind[0]; out[1] = this.map.meta.wind[1]; }
+    if (this.coverWindOk) { out[0] = w[k]; out[1] = w[k + 1]; } else { out[0] = this.map.meta.wind[0]; out[1] = this.map.meta.wind[1]; }
     return out;
   }
 

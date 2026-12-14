@@ -1,11 +1,18 @@
 // Third-person camera: follows over the right shoulder, the right thumb turns it, and the middle of the picture
-// is the aim. It stays above the ground and comes closer when something is in the way.
+// is the aim. It stays above the ground and the water, and comes closer when the land, the water or a tree's trunk is
+// in the way.
 // In flight it hangs further back and a little above, further the faster and the higher (8 m at a hover near the
 // ground, about 30 m flying fast high up), so the land below fills the picture; it can look straight down.
 import { clamp, damp, smoothstep, lookAt, perspectiveZO, perspectiveNO, mul, invert, mat4 } from '../core/math.js';
 import { bendUnwarp } from './bendwarp.js';
 
 const PITCH_DOWN = 1.25, PITCH_DOWN_FLYING = 1.55, PITCH_UP = -1.05;
+// A tree's trunk behind the player, on foot: the eye comes in before it, eased at `ease` a second, once the line to
+// the eye has been cut for `hold` s (a trunk the line only swings across, running through a wood, is let be), or at
+// once where it stands within `look` m of the eye (it nears the eye over several frames: the eye is brought in as it
+// does); and the eye is never left in the bark. As near as `near` m (over the shoulder, where a trunk stands right at
+// the player's back; the land's least is 0.8 m, but there the eye would be in the bark).
+export const TRUNK_EYE = { ease: 5, hold: 0.15, look: 2.5, near: 0.35 };
 export const FAR_AIM = 12000;          // m: how far a far aim looks (see farAim)
 // The view's shake is a rumble, not a buzz. Until build 1045 it was a new random turn every frame (up to 0.4 degrees at
 // a shake of 1), and it lived only while the game asked for it: a slam, a giant bolt or a thrown gather landing asked
@@ -22,6 +29,35 @@ export function quakeAt(t, out = [0, 0]) {
   out[0] = 0.55 * Math.sin(P * 4.7 * t + 1.3) + 0.3 * Math.sin(P * 11.3 * t + 0.4) + 0.15 * Math.sin(P * 17.9 * t + 2.2);
   out[1] = 0.55 * Math.sin(P * 5.9 * t + 0.2) + 0.3 * Math.sin(P * 13.7 * t + 2.9) + 0.15 * Math.sin(P * 16.3 * t + 1.1);
   return out;
+}
+
+// The water's surface over a cell of the coarse report the simulation reads back about twice a second (gpu/sim.js
+// coverWater: each cell's mean depth at four spots of it), for the eye; -Infinity where the cell is dry. It is the
+// level surface that stands, over the solid ground at those four spots, as deep as they say on the whole: the lowest m
+// of them under it, by (4 x depth + their sum) / m, the rest above it, dry. Exact for a level surface whatever the bed
+// under it, a shore in the cell or not. (Until the review of round 3 it was the mean of the four plus the depth, and
+// each dry spot of a bank added a quarter of its height over the water: over a river 8 m wide between banks 8 m high it
+// stood 4 m over the river.) Over water running down a slope it is a mean level, off by no more than the depth there.
+// (water: the depths, nw cells across, each k of the map's cells across; map: its cell (m) and solidAt(x, z))
+const TAPS = new Float64Array(4);
+export function coverWaterLevel(water, nw, k, map, x, z) {
+  const cell = map.cell, c = k * cell, i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), d = water[j * nw + i];
+  if (!(d > 0.05)) return -Infinity;
+  const a = (Math.floor(k / 4) + 0.5) * cell, b = a + Math.floor(k / 2) * cell, x0 = i * c, z0 = j * c, T = TAPS;
+  T[0] = map.solidAt(x0 + a, z0 + a); T[1] = map.solidAt(x0 + b, z0 + a); T[2] = map.solidAt(x0 + a, z0 + b); T[3] = map.solidAt(x0 + b, z0 + b);
+  T.sort();
+  let sum = 0;
+  for (let m = 1; m < 4; m++) { sum += T[m - 1]; const lv = (4 * d + sum) / m; if (lv <= T[m]) return lv; }
+  return d + 0.25 * (sum + T[3]);
+}
+
+// The water's surface for the eye at (x, z) (main.js camera.waterAt): within 24 m of where the probe last looked under
+// the player (probe: { level, x, z }; level -Infinity where it found no water), the level it found there (a frame or two
+// old, and exact); elsewhere, and where it found none (the player on a bank, the eye swung out over the pond), the
+// coarse level coverAt(x, z) gives (coverWaterLevel over the report read back; null: none).
+export function eyeWaterLevel(probe, x, z, coverAt) {
+  if (probe.level > -Infinity && Math.abs(x - probe.x) + Math.abs(z - probe.z) < 24) return probe.level;
+  return coverAt ? coverAt(x, z) : -Infinity;
 }
 
 export class FollowCamera {
@@ -41,6 +77,7 @@ export class FollowCamera {
     this.flyDist = 8;                          // how far back it hangs in flight, m
     this.altitude = 0;                         // height of the eye over the ground under it, m
     this._flying = false; this._level = 0;
+    this._cut = 0;                             // how long a trunk has stood between the player and the eye, s
     this.fovScale = 1;                         // the field of view is multiplied by this (the Sword's steadier aim and punch)
     this.pull = 0;                             // and the eye pulled this much further back, m (the Sword's realm-II intent)
     // the aim reaches the land as far as the eye looks (up to FAR_AIM m), not the few hundred metres the powers use:
@@ -65,6 +102,11 @@ export class FollowCamera {
   // main.js sets bendP (a lane's numbers, or null) and bendAim (false while the bend is being cast: its own aim is
   // where the eye looks in the world unbent, or it would run away from the eye as the fold grows).
   bendP = null; bendAim = true; _bt = [0, 0];
+  // The water's surface at a spot (m; -Infinity where there is none), or null (main.js sets it): the eye keeps above
+  // it as it keeps above the ground, and comes closer rather than dip under it (no picture is drawn from under water).
+  waterAt = null;
+  // Trees' trunks (game/trunks.js), or null: the eye comes closer rather than look through one.
+  trunks = null;
 
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player, aspect, heightAt0) {
@@ -72,6 +114,10 @@ export class FollowCamera {
     this._hAt = heightAt0; this._bpx = player.x; this._bpz = player.z;
     this._bentH ??= (x, z) => { bendUnwarp(this.bendP, this._bpx, this._bpz, x, z, this._bt); return this._hAt(this._bt[0], this._bt[1]); };
     const heightAt = bent ? this._bentH : heightAt0;
+    // (what the eye keeps above: the ground, or the water's surface over it)
+    this._topF ??= (x, z) => { const h = this._hAt(x, z), w = this.waterAt(x, z); return w > h ? w : h; };
+    this._topB ??= (x, z) => { bendUnwarp(this.bendP, this._bpx, this._bpz, x, z, this._bt); const ux = this._bt[0], uz = this._bt[1], h = this._hAt(ux, uz), w = this.waterAt(ux, uz); return w > h ? w : h; };
+    const topAt = !this.waterAt ? heightAt : bent ? this._topB : this._topF;
     const flying = !!player.flying;
     // taking off, the camera comes up level behind the player for a second (unless the thumb is turning it), so that
     // the stick pushed then flies straight ahead and not back down to the ground
@@ -103,13 +149,13 @@ export class FollowCamera {
     const back = this.dist + (this.flyDist - this.dist) * this.fly + (this.pull || 0);
     const shoulder = 0.55, lift = 0.12 * back * this.fly;      // (in flight the point looked at is raised: the eye is a little above)
     this.tx = this._fx + rx * shoulder; this.ty = this._fy + 1.72 + lift; this.tz = this._fz + rz * shoulder;
-    // pull the eye back as far as the ground allows
+    // pull the eye back as far as the ground (and the water over it) allows
     let want = back * (1 + Math.min(0.5, player.speed * 0.02) * (1 - this.fly));
     let free = want;
     const steps = this.fly > 0 ? 16 : 8;
     for (let i = 1; i <= steps; i++) {
       const d = want * i / steps, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
-      if (ey < heightAt(ex, ez) + 0.35 + 0.4 * this.fly) { free = Math.max(0.8, want * (i - 1) / steps); break; }
+      if (ey < topAt(ex, ez) + 0.35 + 0.4 * this.fly) { free = Math.max(0.8, want * (i - 1) / steps); break; }
     }
     // (and in front of the doorway just come out of: no further back than 0.3 m before its plane)
     if (this.wallK >= 0 && this.portals) {
@@ -117,9 +163,25 @@ export class FollowCamera {
       const st = (this.tx - p[o]) * nx + (this.tz - p[o + 1]) * nz, fn = fx * nx + fz * nz;
       if (fn > 1e-3) free = Math.min(free, Math.max(0.8, (st - 0.3) / fn));
     }
-    this._d = free < this._d ? free : damp(this._d, free, 4, dt);
+    let d = free < this._d ? free : damp(this._d, free, 4, dt);
+    // (and no further back than a tree's trunk behind the player, kept 0.3 m off its bark: on foot only (in flight the
+    // boom is 8-30 m long and the posts of a wood flown low over crossed it all the time, pumping the picture in and
+    // out), and eased in, so a trunk the line swings across does not jerk the picture; but never left inside the
+    // bark, from where all the picture is bark: there it comes in at once, as near as over the shoulder if it must
+    // (the land lifts an eye it would be inside, a trunk does not). Not through a bend, which draws the trunks elsewhere)
+    if (this.trunks && !bent && !flying && this.fly <= 0) {
+      const E = TRUNK_EYE, t = this.trunks.lineFree(this.tx, this.ty, this.tz, -fx, -fy, -fz, free, 0.3);
+      this._cut = t < free ? this._cut + dt : 0;
+      if (t < free && (this._cut >= E.hold || t > this._d - E.look)) {
+        const near = Math.max(E.near, t);
+        if (d > near) d = Math.max(near, Math.min(d, damp(this._d, near, E.ease, dt)));
+      }
+      // (in the bark: in at once, to just before the trunk it is in)
+      for (let k = 0; k < 12 && d > E.near && t < d && this.trunks.inBark(this.tx - fx * d, this.ty - fy * d, this.tz - fz * d, 0.15); k++) d = Math.max(E.near, t, d - 0.3);
+    } else this._cut = 0;
+    this._d = d;
     this.x = this.tx - fx * this._d; this.y = this.ty - fy * this._d; this.z = this.tz - fz * this._d;
-    const ground = heightAt(this.x, this.z), floor = ground + 0.3 + 0.4 * this.fly; if (this.y < floor) this.y = floor;
+    const ground = heightAt(this.x, this.z), floor = (topAt === heightAt ? ground : topAt(this.x, this.z)) + 0.3 + 0.4 * this.fly; if (this.y < floor) this.y = floor;
     this.altitude = this.y - ground;
     // (the camera's own up, so that looking straight down still has a way up in the picture)
     lookAt(this.view, this.x, this.y, this.z, this.x + fx, this.y + fy, this.z + fz, sy * sp, cp, -cy * sp);

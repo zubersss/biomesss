@@ -4,7 +4,12 @@
 //   - pbrpack_v4.bin           (BMPB v3): 9 x 1024^2 photo-scanned ground materials (CC0: Poly Haven, ambientCG),
 //                                         built by tools/aaa/ground_build.py; WebP albedo, normal+AO, height+roughness.
 //                                         pbrpack_v3.bin (8 SDXL + Marigold AI pictures) stays for ?ground=3.
+//   - waterpack_v2.bin.gz      (BMWT v2, from build 1147): 32 frames of 256^2 waves on a 24 m tile (slopes, height,
+//                                         foam), 32 of 256^2 caustics in colour (and the swash's lace), and a 256^2
+//                                         optics table (each biome's water: what reaches the bed, what it scatters).
+//                                         Baked by tools/colab/bake_water_v2.ipynb. ?waterpack=1 loads v1 instead.
 //   - waterpack_v1.bin.gz      (BMWT v1): 128x128x32 Seamless JONSWAP FFT Spectral Water Waves + Photon-Mapped Caustics
+//                                         (fetched only when v2 is not there, or for ?waterpack=1)
 // All large terrain/water/wind packs bind as compact read-only storage buffers (0 extra sampled texture slots!),
 // keeping painted.js strictly inside the 16-texture mobile budget for locked 30 fps on Samsung Galaxy S23 Ultra.
 // Pass ?aaa=0 in the URL to disable all AAA packs for instant A/B comparison.
@@ -72,7 +77,8 @@ function undeltaRGBA(a) {
   return a;
 }
 
-async function fetchBin(url, gunzip = true) {
+// (keep = false: the bytes are not kept for the next place; the water pack keeps its own read copy instead)
+async function fetchBin(url, gunzip = true, keep = true) {
   if (typeof fetch !== 'function') return null;
   if (_cache.has(url)) return _cache.get(url);
   try {
@@ -84,7 +90,7 @@ async function fetchBin(url, gunzip = true) {
       const ds = new DecompressionStream('gzip');
       buf = new Uint8Array(await new Response(new Blob([buf]).stream().pipeThrough(ds)).arrayBuffer());
     }
-    _cache.set(url, buf);
+    if (keep) _cache.set(url, buf);
     return buf;
   } catch (e) {
     console.warn('aaa pack skipped:', url, e?.message || e);
@@ -308,9 +314,40 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biome
   return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: hasPbr ? buf.byteLength : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 
+// BMWT v2: a 64-byte header (magic, version 2, flags, wave_n, wave_frames, caust_n, caust_frames, optics_w, optics_h,
+// seed, two reserved, then f32 loop_sec, max_slope, max_height_m, a reserved word), then delta-coded waves, delta-coded
+// caustics and the optics table as it is (tools/colab/bake_water_v2.ipynb, cell 2). On the GPU it is one storage buffer
+// (as v1 was: no texture slot), laid out as painted.js's WP2_* say: the waves' frames, the caustics' frames, the optics
+// table. Its few numbers (max_slope, max_height_m, the frame correlation, this place's biome) are made constants of the
+// ground's shader (painted.js terrainPainted), not words every water pixel reads.
+// How alike two neighbouring frames' slopes are (the bake's FRAME_CORR: the shader keeps the slopes as steep between
+// frames as on them): from the header's last word if a bake writes it there, else this bake's (seed 42, logged by the
+// notebook as 0.3636), else 1, no gain at all (a rebake with another spectrum must not get this one's)
+const WP2_FRAME_CORR_42 = 0.3636;
+const WP2_BIOMES = { prairie: 0, desert: 1, snow: 2, jungle: 3 };
+function parseWaterPackV2(buf, dv) {
+  const flags = dv.getUint32(8, true), wn = dv.getUint32(12, true), wf = dv.getUint32(16, true);
+  const cn = dv.getUint32(20, true), cf = dv.getUint32(24, true), ow = dv.getUint32(28, true), oh = dv.getUint32(32, true);
+  const seed = dv.getUint32(36, true);
+  const loop = dv.getFloat32(48, true), maxSlope = dv.getFloat32(52, true), maxHeight = dv.getFloat32(56, true), corrIn = dv.getFloat32(60, true);
+  // (the shader is written for these sizes and this loop: a pack of any other shape is not used)
+  if (flags !== 7 || wn !== 256 || wf !== 32 || cn !== 256 || cf !== 32 || ow !== 256 || oh !== 256 || Math.abs(loop - 8) > 1e-6) return null;
+  if (!(maxSlope > 0 && maxSlope < 10 && maxHeight > 0 && maxHeight < 10)) return null;
+  const nw = wf * wn * wn * 4, nc = cf * cn * cn * 4, no = ow * oh * 4;
+  if (buf.byteLength < 64 + nw + nc + no) return null;
+  // undeltaed where it lies (the fetched bytes are this pack's alone: fetchBin keeps no copy of them), so one 17 MB copy
+  // is held, read once a page however often the place changes
+  const at = buf.byteOffset + 64;
+  const bytes = at % 4 === 0 ? new Uint8Array(buf.buffer, at, nw + nc + no) : buf.slice(64, 64 + nw + nc + no);
+  undeltaRGBA(bytes.subarray(0, nw)); undeltaRGBA(bytes.subarray(nw, nw + nc));
+  const frameCorr = corrIn > 0 && corrIn < 1 ? corrIn : seed === 42 ? WP2_FRAME_CORR_42 : 1.0;
+  return { ver: 2, words: new Uint32Array(bytes.buffer, bytes.byteOffset, (nw + nc + no) / 4), maxSlope, maxHeight, frameCorr, bytes: buf.byteLength };
+}
+
 function parseWaterPack(buf) {
   if (!buf || buf.byteLength < 64) return null;
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  if (dv.getUint32(0, true) === MAGIC_WT && dv.getUint32(4, true) === 2) return parseWaterPackV2(buf, dv);
   if (dv.getUint32(0, true) !== MAGIC_WT || dv.getUint32(4, true) !== 1) return null;
   const flags = dv.getUint32(8, true);
   const w = dv.getUint32(12, true), h = dv.getUint32(16, true), frames = dv.getUint32(20, true);
@@ -319,7 +356,26 @@ function parseWaterPack(buf) {
   if (buf.byteLength < 64 + bytes) return null;
   const data = new Uint8Array(buf.subarray(64, 64 + bytes));
   if (flags & 1) undeltaRGBA(data);
-  return { w, h, frames, period, data };
+  return { ver: 1, w, h, frames, period, data, words: new Uint32Array(data.buffer, data.byteOffset, data.byteLength >> 2), bytes: buf.byteLength };
+}
+
+// The water pack, fetched and read: v2, or v1 only where v2 is not there or cannot be read (a pack of another shape, a
+// cut-off file: then v1's waves rather than none; v1 is never fetched when v2 reads), or v1 alone for ?waterpack=1
+const _waterRead = new Map();
+async function waterPackRead(url) {
+  if (!_waterRead.has(url)) {
+    const p = parseWaterPack(await fetchBin(url, true, false));
+    if (!p) { console.warn('water pack not used:', url); return null; }
+    _waterRead.set(url, p);
+  }
+  return _waterRead.get(url);
+}
+async function loadWaterPack(biomeId) {
+  const v1 = () => waterPackRead('./assets/aaa/waterpack_v1.bin.gz');
+  const p = typeof location !== 'undefined' && new URLSearchParams(location.search).get('waterpack') === '1' ? await v1()
+    : (await waterPackRead('./assets/aaa/waterpack_v2.bin.gz')) || await v1();
+  // (the optics table's biome: -1 where the place is none of the four, and the water keeps its own colours)
+  return p && { ...p, biome: p.ver === 2 ? (WP2_BIOMES[biomeId] ?? -1) : -1 };
 }
 
 function makeBuf(device, label, data) {
@@ -820,14 +876,14 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
   const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
-  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
+  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wt, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     fetchBin(groundPackUrl(), false),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
     fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
-    fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
+    loadWaterPack(biomeId),
     fetchBin('./assets/aaa/fluidfx_v1.bin', false),
   ]);
   const wp = parseWorldPack(wpBuf);
@@ -839,13 +895,12 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     parseFluidFxPack(device, fxBuf),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
-  const wt = parseWaterPack(wtBuf);
 
   // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)
   const giBuf = makeBuf(device, 'aaa far GI + bent normals', wp ? wp.giInterleaved : new Uint32Array([0xff000000, 0x80ff8080]));
   const windBuf = makeBuf(device, 'aaa 3d cfd wind', wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([0x00808080]));
   const pbrBuf = makeBuf(device, 'aaa ai pbr terrain atlas', pb.data ? pb.data : new Uint32Array([0xc0808080, 0xff808080]));
-  const waterBuf = makeBuf(device, 'aaa fft water + caustics', wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([0x80008080]));
+  const waterBuf = makeBuf(device, wt && wt.ver === 2 ? 'aaa water v2: waves, caustics, optics' : 'aaa fft water + caustics', wt ? wt.words : new Uint32Array([0x80008080]));
 
   const lN = wp ? wp.lutN : 1;
   const lutTex = device.createTexture({
@@ -878,7 +933,10 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
-    hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, hasFluidFx, activeCount,
+    hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, waterVer: wt ? wt.ver : 0, hasFluidFx, activeCount,
+    // the water pack as the ground's shader is made for it (painted.js terrainPainted), and for reports
+    water: wt ? { ver: wt.ver, maxSlope: wt.maxSlope, maxHeight: wt.maxHeight, frameCorr: wt.frameCorr, biome: wt.biome } : null,
+    waterPack: wt ? `v${wt.ver}, ${wt.bytes} bytes` : 'none',
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
     pbrN: pb.dstN,

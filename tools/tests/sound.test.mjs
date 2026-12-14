@@ -22,6 +22,7 @@ class Ctx {
   createBufferSource() { return node({ playbackRate: new Param(1) }); }
   createBiquadFilter() { return node({ frequency: new Param(), Q: new Param() }); }
   createOscillator() { return node({ frequency: new Param() }); }
+  createConvolver() { return node({ buffer: null }); }
   resume() { return Promise.resolve(); }
   suspend() { return Promise.resolve(); }
 }

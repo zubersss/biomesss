@@ -577,9 +577,10 @@ fn lumpAt(q : vec3f) -> vec2f {
     let cfHi = cfdLayerAt(select(2u, 3u, hag > 250.0), wXZ, U.world.z);
     let lBlend = select(clamp((hag - 60.0) / 190.0, 0.0, 1.0), clamp((hag - 250.0) / 500.0, 0.0, 1.0), hag > 250.0);
     let cf = mix(cfLo, cfHi, lBlend);
-    let cfdH = (cf.xy * 2.0 - 1.0) * 24.0;
-    let cfdW = (cf.z * 2.0 - 1.0) * 10.0;
-    let cfdK = (1.0 - smoothstep(500.0, 1150.0, hag));
+    // (turned and scaled to the wind blowing now, as on the ground: cfdTurn)
+    let cfdH = cfdTurn((cf.xy * 2.0 - 1.0) * 24.0);
+    let cfdW = (cf.z * 2.0 - 1.0) * 10.0 * U.cfd.z;
+    let cfdK = (1.0 - smoothstep(500.0, 1150.0, hag)) * U.cfd.w;
     horiz += (cfdH - CP.c.yz) * 0.28 * cfdK;
     rise += cfdW * 1.10 * cfdK;
     let waveCond = smoothstep(0.85, 3.2, cfdW) * 0.48 * smoothstep(85.0, 180.0, hag) * (1.0 - smoothstep(380.0, 720.0, hag)) * (0.45 + 0.55 * shS.r) * flK;

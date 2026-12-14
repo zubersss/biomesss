@@ -71,16 +71,18 @@ import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
+const G = 9.8;
 // A WHIRL and one it has thrown (from build 1058): how the air of a whirl's funnel carries it, as the particles feel it
 // (funnel in gpu/wgsl/sim.js, the same numbers): round the funnel's wall, which is narrow at the foot and widens with
 // height, drawn in to that wall from outside and out to it from inside, and up, less near the funnel's top. Until
 // then one thrown by a whirl felt only the whirl's air at the foot, as a wind it took on at an eighth a second, so it
 // flew straight out of the side of the funnel and fell: a whirl threw things, it did not whirl them. side, up: how
 // fast (a second) a grown villager (knocked over by a 20 m/s wind: man) takes on the funnel's air; a child or a rabbit
-// more readily, a bison less.
+// more readily, a bison less. (side 3.4 since round 3: 3 until then, when the flat drag of an eighth a second toward
+// the air at the foot, which the funnel's own air feels too, held it in as well; the air's drag is now its own, KINDS.vt)
 // wh: the whirls as main.js keeps them (world.whirls: x, z, radius, speed of the air, four of them); o: four numbers
 // out, the air's x, z and up (m/s) and how far inside a funnel it is (0 outside).
-export const WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
+export const WHIRL_HOLD = { side: 3.4, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
 export function funnelAir(wh, x, z, hag, o) {
   o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
   if (!wh) return o;
@@ -101,20 +103,93 @@ const FW = [0, 0, 0, 0];             // (funnelAir's numbers for the one being m
 // speed for a moment). The hit's friction takes off its way along the ground at most `grab` times the hit's own speed
 // (bounce included: Coulomb, the impulse law; `grab`, less than the skid's mu, as a tumbling body turns part of it into
 // its roll); hard enough, it bounces up again, `bounce` of the speed it hit with, and tumbles on; once down it skids to
-// a stop, losing mu g a second (a fifth of that on ice, more in snow and water), so a
-// villager the wind flings at 20 m/s goes over and over for some metres. One that comes down on its feet catches
-// itself, unless it still goes faster than `feet`: then it goes over and skids too. (tools/tests/land-skid.test.mjs)
-export const LAND = { grab: 0.55, mu: 0.7, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.2, snow: 1.5, water: 2 };
-// The skid of one that lies on the ground after a hard landing over dt s: its speed left
-export function skid(c, dt, ice, snow, depth) {
-  const sp = hyp(c.vx, c.vz); if (sp < 1e-6) return 0;
-  const mu = LAND.mu * (ice > 0.04 ? LAND.ice : 1) * (1 + Math.min(snow, 1) * LAND.snow) + (depth > 0.15 ? Math.min(depth, 1) * LAND.water : 0);
-  const k = Math.max(0, sp - mu * G * dt) / sp; c.vx *= k; c.vz *= k; return sp * k;
+// a stop, losing mu g a second, so a villager the wind flings at 20 m/s goes over and over for some metres. One that
+// comes down on its feet catches itself, unless it still goes faster than `feet`: then it goes over and skids too.
+// (tools/tests/land-skid.test.mjs)
+// Round 3: the hit and the skid are along the ground as it lies (its normal from four taps round the body, _slope),
+// not along the level: one that comes down on a hillside turns its fall into a slide down it, and on a slope one
+// lying slides as a block does, drawn down it by g sin(theta) and held by mu g cos(theta). mu is the ground's: `mu`
+// on earth, `sand`, `snow` and `ice` on those (until round 3 earth 0.7, ice a fifth of it, and snow two and a half
+// times it), more in water; the landing's grab goes with it (a body hitting ice keeps its way).
+export const LAND = { grab: 0.55, mu: 0.6, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.05, snow: 0.15, plough: 0.6, sand: 0.45, water: 2 };
+// the ground's friction under a body: ice (the simulation's, over 4 cm), snow (its depth, m), sand (as the map has
+// it, m) and the water it lies in (m). A body skids over a skin of snow as on a sledge run, but deeper than about
+// 30 cm it ploughs into it and is held more the deeper it is (`plough` more by a metre)
+export function groundMu(ice, snow, sand, depth) {
+  let mu = ice > 0.04 ? LAND.ice : LAND.mu + (LAND.sand - LAND.mu) * smoothstep(0.02, 0.25, sand);
+  if (ice <= 0.04 && snow > 0.02) mu += (LAND.snow - mu) * smoothstep(0.02, 0.15, snow) + LAND.plough * smoothstep(0.3, 1.0, snow);
+  return mu + (depth > 0.15 ? Math.min(depth, 1) * LAND.water : 0);
 }
+// A body sliding on the ground over dt s, its friction mu, on a slope rising (gx, gz) a metre along x and z: its
+// speed left. Its way (vx, vz) is along the level; along the slope it goes 1/cos(theta) as fast, so both gravity's
+// draw down it, g sin(theta), and the friction, mu g cos(theta), act along the level times cos(theta).
+export function slide(c, dt, mu, gx = 0, gz = 0) {
+  const c2 = 1 / (1 + gx * gx + gz * gz);
+  if (c2 < 1) { c.vx -= G * gx * c2 * dt; c.vz -= G * gz * c2 * dt; }
+  const sp = hyp(c.vx, c.vz); if (sp < 1e-6) return 0;
+  const k = Math.max(0, sp - mu * G * c2 * dt) / sp; c.vx *= k; c.vz *= k; return sp * k;
+}
+// The skid of one that lies on the ground after a hard landing over dt s: its speed left
+export function skid(c, dt, ice, snow, depth, sand = 0, gx = 0, gz = 0) { return slide(c, dt, groundMu(ice, snow, sand, depth), gx, gz); }
+const SL = [0, 0];                    // (the ground's rise under a body, x and z: one array, rewritten)
+// The air on a body in flight (round 3): drag a = ka |v - w| (v - w) on its way through the wind w, ka = G / vt^2 for
+// its kind (KINDS.vt: how fast it falls at most through still air) over its size (scale: a smaller one has more
+// area for its weight), so a man falls at most some 50 m/s, a rabbit or a dead bird much slower, a bison faster; a
+// strong wind sweeps a rabbit along and hardly moves a bison. Until round 3 every kind took on the wind alike, at an
+// eighth a second (a third for the smallest).
+// A ring of force (the simulation's shock, sx, sz: which way it runs and how hard, 0..1) pushes a body along the way it
+// runs, `push` m/s2 at full strength for a man, times its area for its weight against a man's (at most `most` times):
+// a passing ring at full strength gives a man some 5 m/s along the ground, a rabbit 12, a bison 2. One it throws
+// leaves the ground at 2 m/s and `up` m/s at full strength on top (that times its area too). Until round 3 a ring
+// threw everything up at 2 + 4 times its strength, and pushed it along at 20 m/s2 whatever it weighed.
+const KA_MAN = G / (50 * 50);
+export const SHOCK = { push: 66, up: 1.5, most: 2.5 };
+// A walker or a sliding body whose ground falls away under it faster than it was following the ground (a cliff, a
+// dune's lee, a cut bank) leaves it, going on as it went. The gap is the ground's fall below the line it was on (its
+// rise or fall last step, gvy) over a step of dt s and s m, and it leaves only where that is more than both
+//   G dt^2 / 2 + bend s: what its weight follows in the step anyway, and the ground turning down by `bend` (m a metre)
+//     under it: past a crest steeper than that, a cliff's lip;
+//   dt sqrt(2 G drop): the ground taking more than that off its rise or fall at once, as much as it gains falling
+//     `drop` m: so its flight off the lip would carry it more than `drop` m over the ground.
+// So it does not hang on the step's length (nor the frame rate, nor the Time power): at a kink of the ground the gap
+// under a step is the kink times the step's length; on smooth rough ground it goes as the length squared, which `bend`
+// outgrows. (Until the review of round 3 it was the gap alone, over 0.6 m: under time x12 or at 20 fps deer, wolves
+// and horses running on ordinary ground left it, and coming down were knocked over.) One on its own feet takes its own
+// height for `drop`, and comes down on its feet and runs on, unless it falls hard (_fly). `rearm` s after it last came
+// down (or left the ground) it needs twice that gap, so it does not hop on rough ground at speed.
+export const LEDGE = { drop: 0.6, bend: 1.2, rearm: 0.25, tap: 1.5 };
+// Quick time (the Time power, up to RUSH.sim times): a body's step longer than `dt` s is cut into as many as `most`
+// steps, the houses kept out after each.
+export const SUB = { dt: 1 / 20, most: 4 };
+// Bodies against each other (round 3): those within `near` m of the player (at most `most`, the city's crowd last) in a
+// grid of `cell` m. Two that overlap (their rounds, their heights) are put apart, the lighter more (heft as weight);
+// where one of them is in the air or sliding and they close faster than `slow` m/s, they trade an impulse with
+// restitution `e`, and one whose speed changes by more than TOUCH.knock is knocked down (off its feet: thrown, as
+// the player's own shove does). A thrown villager bowls over those it hits; two standing only step apart.
+export const CROWD = { cell: 4, near: 80, most: 96, n: 42, slow: 1, e: 0.2 };
+// A shot meets a body within its round and `pad` m, or a tree's trunk (the map's trees: TREES), on its way this step.
+// A trunk: as the Sword's aim takes it (sword.aimAt), radius 0.12 times its size (0.15 m at least), 6 times its size
+// high; sorted into a grid of `cell` m, `n` cells across round the player, made again when the player has gone
+// `move` m from its middle (only while something is in flight).
+export const SHOT_HIT = { pad: 0.12 };
+export const TREES = { cell: 8, n: 20, most: 8192, move: 30,
+  kinds: new Set(['pine', 'palm', 'thorn', 'douglas', 'larch', 'birch', 'oak', 'ponderosa', 'leanpalm', 'junglepalm', 'broadleaf', 'kapok']) };
+// A bird killed in the air falls as a body does and lies where it fell `lie` s, then is gone (until round 3 it
+// vanished in the air).
+export const DEAD = { lie: 20 };
+const STILL = [0, 0];                 // (the way a frozen body wants to go)
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 160, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;      // (houses: 160 since the city, whose quarters hold 123 pieces between them)
+// A body pushed out of a wall by (ox, oz) loses the way it had into it (a thrown one slides along the wall instead of
+// pressing on into it every frame); the way along it and away from it is kept.
+function wallHit(c, ox, oz) {
+  const l = Math.sqrt(ox * ox + oz * oz); if (l < 1e-6) return;
+  const nx = ox / l, nz = oz / l, into = c.vx * nx + c.vz * nz;
+  if (into < 0) { c.vx -= nx * into; c.vz -= nz * into; }
+}
 const SLOT_HOUSE = MAX_CREATURES, SLOT_SHOT = MAX_CREATURES + MAX_HOUSES;      // probe slots: creatures, houses, shots
+if (SLOT_SHOT + MAX_SHOTS > FOLK_POINTS) throw new Error('folk probe slots: ' + (SLOT_SHOT + MAX_SHOTS) + ' > FOLK_POINTS ' + FOLK_POINTS);
 
 export const VILLAGER = 0, CHILD = 1, SPEAR = 2, ARCHER = 3;
 export const DEER = 10, WOLF = 11, GOAT = 12, CAMEL = 13, BISON = 14, HORSE = 15, RABBIT = 16, BEAR = 17, BIRD = 18, SHEEP = 19, MONKEY = 20;
@@ -122,25 +197,31 @@ export const DEER = 10, WOLF = 11, GOAT = 12, CAMEL = 13, BISON = 14, HORSE = 15
 // much it takes; react: what it does when hurt (flee, fight: comes at the player, charge: a short charge then flees);
 // shy: how near the player may come before it moves off (m; 0: it does not mind); reach: of a bite or a thrust (m);
 // see: how far it makes out a person (m); arc: the cosine of half the angle ahead of it that it sees in; hear: how
-// far it hears, all round (m)
+// far it hears, all round (m); vt: how fast it falls at most through still air at its full size (m/s; its area
+// against its weight: the drag in the air, and how far a ring of force throws it)
 const KINDS = {
-  [VILLAGER]: { person: true, h: 1.7, walk: 1.3, run: 5.0, knock: 20, hp: 1, react: 'flee', shy: 0, see: 80, arc: 0.17, hear: 12 },
-  [CHILD]: { person: true, h: 1.15, walk: 1.2, run: 4.2, knock: 14, hp: 0.7, react: 'flee', shy: 0, see: 70, arc: 0.17, hear: 12 },
-  [SPEAR]: { person: true, h: 1.75, walk: 1.4, run: 5.6, knock: 23, hp: 1.5, react: 'fight', shy: 0, reach: 2.5, armed: true, see: 90, arc: 0.17, hear: 12 },
-  [ARCHER]: { person: true, h: 1.72, walk: 1.4, run: 5.4, knock: 21, hp: 1.1, react: 'fight', shy: 0, range: [16, 40], armed: true, see: 100, arc: 0.17, hear: 12 },
-  [DEER]: { h: 1.5, walk: 1.3, run: 11, knock: 22, hp: 1, react: 'flee', shy: 40, see: 80, arc: -0.87, hear: 24 },
-  [WOLF]: { h: 0.85, walk: 1.6, run: 9.5, knock: 16, hp: 1, react: 'fight', shy: 0, reach: 1.9, bite: 5, hunter: 9, see: 80, arc: -0.17, hear: 28 },
-  [GOAT]: { h: 0.9, walk: 1.0, run: 7, knock: 14, hp: 0.8, react: 'charge', shy: 18, reach: 1.5, bite: 5, see: 60, arc: -0.87, hear: 16 },
-  [CAMEL]: { h: 2.2, walk: 1.2, run: 7, knock: 34, hp: 1.6, react: 'flee', shy: 14, see: 70, arc: -0.87, hear: 16 },
-  [BISON]: { h: 1.8, walk: 1.1, run: 9, knock: 40, hp: 2.2, react: 'charge', shy: 12, reach: 2.2, bite: 10, see: 60, arc: -0.87, hear: 16 },
-  [HORSE]: { h: 1.7, walk: 1.5, run: 13, knock: 30, hp: 1.5, react: 'flee', shy: 25, see: 80, arc: -0.87, hear: 22 },
-  [RABBIT]: { h: 0.35, walk: 1.0, run: 9, knock: 9, hp: 0.35, react: 'flee', shy: 16, see: 50, arc: -0.94, hear: 18 },
-  [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: 'fight', shy: 0, reach: 2.3, bite: 9, hunter: 7, see: 60, arc: -0.17, hear: 26 },
-  [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: 'flee', shy: 25, bird: true, see: 110, arc: -1.01, hear: 12 },
-  [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: 'flee', shy: 9, see: 50, arc: -0.87, hear: 12 },
+  [VILLAGER]: { person: true, h: 1.7, walk: 1.3, run: 5.0, knock: 20, hp: 1, react: 'flee', shy: 0, see: 80, arc: 0.17, hear: 12, vt: 50 },
+  [CHILD]: { person: true, h: 1.15, walk: 1.2, run: 4.2, knock: 14, hp: 0.7, react: 'flee', shy: 0, see: 70, arc: 0.17, hear: 12, vt: 50 },
+  [SPEAR]: { person: true, h: 1.75, walk: 1.4, run: 5.6, knock: 23, hp: 1.5, react: 'fight', shy: 0, reach: 2.5, armed: true, see: 90, arc: 0.17, hear: 12, vt: 52 },
+  [ARCHER]: { person: true, h: 1.72, walk: 1.4, run: 5.4, knock: 21, hp: 1.1, react: 'fight', shy: 0, range: [16, 40], armed: true, see: 100, arc: 0.17, hear: 12, vt: 50 },
+  [DEER]: { h: 1.5, walk: 1.3, run: 11, knock: 22, hp: 1, react: 'flee', shy: 40, see: 80, arc: -0.87, hear: 24, vt: 55 },
+  [WOLF]: { h: 0.85, walk: 1.6, run: 9.5, knock: 16, hp: 1, react: 'fight', shy: 0, reach: 1.9, bite: 5, hunter: 9, see: 80, arc: -0.17, hear: 28, vt: 45 },
+  [GOAT]: { h: 0.9, walk: 1.0, run: 7, knock: 14, hp: 0.8, react: 'charge', shy: 18, reach: 1.5, bite: 5, see: 60, arc: -0.87, hear: 16, vt: 42 },
+  [CAMEL]: { h: 2.2, walk: 1.2, run: 7, knock: 34, hp: 1.6, react: 'flee', shy: 14, see: 70, arc: -0.87, hear: 16, vt: 65 },
+  [BISON]: { h: 1.8, walk: 1.1, run: 9, knock: 40, hp: 2.2, react: 'charge', shy: 12, reach: 2.2, bite: 10, see: 60, arc: -0.87, hear: 16, vt: 75 },
+  [HORSE]: { h: 1.7, walk: 1.5, run: 13, knock: 30, hp: 1.5, react: 'flee', shy: 25, see: 80, arc: -0.87, hear: 22, vt: 65 },
+  [RABBIT]: { h: 0.35, walk: 1.0, run: 9, knock: 9, hp: 0.35, react: 'flee', shy: 16, see: 50, arc: -0.94, hear: 18, vt: 22 },
+  [BEAR]: { h: 1.3, walk: 1.2, run: 8.5, knock: 38, hp: 2.6, react: 'fight', shy: 0, reach: 2.3, bite: 9, hunter: 7, see: 60, arc: -0.17, hear: 26, vt: 62 },
+  [BIRD]: { h: 0.4, walk: 0.6, run: 14, knock: 7, hp: 0.3, react: 'flee', shy: 25, bird: true, see: 110, arc: -1.01, hear: 12, vt: 14 },
+  [SHEEP]: { h: 0.9, walk: 0.8, run: 5, knock: 14, hp: 0.7, react: 'flee', shy: 9, see: 50, arc: -0.87, hear: 12, vt: 42 },
   // (a monkey: up a tree when it can, see monkeys.js)
-  [MONKEY]: { h: 0.55, walk: 1.1, run: 6.5, knock: 10, hp: 0.45, react: 'flee', shy: 14, see: 70, arc: -0.5, hear: 20, climber: true },
+  [MONKEY]: { h: 0.55, walk: 1.1, run: 6.5, knock: 10, hp: 0.45, react: 'flee', shy: 14, see: 70, arc: -0.5, hear: 20, climber: true, vt: 32 },
 };
+// how heavy a body is against a grown villager (the wind that knocks it down, against a man's): its weight in a
+// knock, a shove or a blow; its round on the ground (m) and its height (lying, half a metre)
+const heftOf = c => clamp(c.K.knock / 20, 0.5, 2.5);
+const radOf = c => (c.K.person ? 0.3 : clamp(0.42 * c.K.h, 0.25, 1.1)) * c.scale;
+const tallOf = c => c.tilt > 0.5 ? 0.5 * c.scale : c.K.h * c.scale;
 // Awareness, proof and blame, in figures (the header says what they are for).
 // SENSE: creatures further from the player than `near` m are not asked; a flyer shows `flyer` times as far as a
 //   walker; thick mist takes `mist` of the sight, a called storm's rain `rain`, being on fire leaves `burning` of it;
@@ -222,7 +303,6 @@ const CHORES = {
   snow: { work: [CHOP, CHOP, GATHER, FOLD, BACK, 0, 0], carry: LOGS },
   jungle: { work: [GATHER, GATHER, CHOP, HOE, FOLD, HIPS, 0], carry: JAR },
 };
-const G = 9.8;
 // a villager's day (game/errands.js): the poses it uses, the field kinds that are hoed, what water is fetched in
 const DAY_POSES = { HOE, CHOP, GATHER, FOLD, HIPS, BACK, WAVE, HOP };
 const HOED = new Set([F_WHEAT, F_GREEN, F_PLOUGH, F_GARDEN, F_OASIS]);
@@ -269,6 +349,13 @@ export class Folk {
     this._door = newEvent(); this._res = { seen: 0, learned: 0, blamed: 0 }; this._res2 = { seen: 0, learned: 0, blamed: 0 };
     this._wordT = 0; this._hole = null;
     this._cut = new FolkCut(this); this._sw = null;      // the Sword's cuts through them (folkcut.js), and the Sword
+    // what the simulation says is at a creature's spot, for its moves (one object, rewritten for each); the bodies near
+    // the player in their grid (CROWD); the trees' trunks round the player (TREES, made when first needed)
+    this._fa = { ground: 0, surface: 0, wx: 0, wz: 0, g: 1, px: 0, py: 0, pz: 0, sx: 0, sz: 0, depth: 0, ice: 0, snow: 0, fx: 0, fz: 0, mu: LAND.mu };
+    const nc = CROWD.n * CROWD.n;
+    this._hb = { head: new Int16Array(nc).fill(-1), next: new Int16Array(CROWD.most), cellOf: new Int16Array(CROWD.most), L: new Array(CROWD.most).fill(null),
+      rad: new Float32Array(CROWD.most), tall: new Float32Array(CROWD.most), m: 0, x0: 0, z0: 0 };
+    this._tg = null; this._hitC = null; this._hitTx = 0; this._hitTz = 0;
     this.enabled = !!this.place;
     if (this.enabled) this._plan();
   }
@@ -428,6 +515,8 @@ export class Folk {
     this._carry(player);
     // (the city's crowd is stepped its own cheap way: city.js)
     for (let i = this.creatures.length - 1; i >= 0; i--) { const c = this.creatures[i]; if (c.gone) { this._remove(c, i); continue; } if (c.crowd) city.walk(c, dt, ctx); else this._creature(c, dt, ctx); if (c.gone) this._remove(c, i); }
+    // (bodies against each other, near the player; the shots meet them in the same grid)
+    this._grid(player); if (this._hb.m > 1) this._contacts();
     for (let i = this.shots.length - 1; i >= 0; i--) { const s = this.shots[i]; if (!s.gone) this._shot(s, dt, ctx); if (s.gone) { this.shotSlots.push(s.slot); this.shots.splice(i, 1); } }
     this._word(dt);
     // (what there is to say, one line at a time)
@@ -950,7 +1039,7 @@ export class Folk {
   }
   _herd(g, dt, player) {
     // the herd's middle wanders slowly; its members graze round it and keep together
-    const alive = g.members.filter(c => !c.gone); if (!alive.length) return;
+    const alive = g.members.filter(c => !c.gone && !c.dead); if (!alive.length) return;
     let mx = 0, mz = 0; for (const c of alive) { mx += c.x; mz += c.z; } g.x = mx / alive.length; g.z = mz / alive.length;
     if (g.kind === BIRD) {
       // a flock comes down now and then to a dry spot under it, and goes up again together (at once if frightened)
@@ -1003,6 +1092,9 @@ export class Folk {
       village: o.village || null, herd: o.herd || null, stock: !!o.stock, brave: !!o.brave,
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
       hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, depth: 0, swim: false, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, skid: false, hidden: false, inside: null,
+      // (how fast it rose or fell following the ground last step, and how long since it last left or came down on it:
+      // LEDGE, and whether it left it on its own feet; a bird killed in the air, and how long it lies: DEAD)
+      gvy: 0, lipT: 9, feet: false, dead: false, lieT: 0,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
       qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
@@ -1189,7 +1281,9 @@ export class Folk {
     if (!K.bird) {
       const lift = py - G * (g - 1);                                    // what holds it up beyond its weight
       if (!c.air && !frozenHard && (wind > K.knock * 1.5 || shock > 0.4 || lift > G * 0.55 || g < 0.3)) {
-        c.air = true; c.vy = Math.max(c.vy, 2 + Math.max(0, lift) * 0.15 + shock * 4); c.spin = (rnd() - 0.5) * 8;
+        // (a ring of force throws it more along the ground than up: SHOCK; the lighter for its size, the higher)
+        const am = Math.min(G / (K.vt * K.vt * c.scale) / KA_MAN, SHOCK.most);
+        c.air = true; c.vy = Math.max(c.vy, 2 + Math.max(0, lift) * 0.15 + shock * SHOCK.up * am); c.spin = (rnd() - 0.5) * 8; c.lipT = 0;
         this._alarm(c, c.x - wx, c.z - wz, 0.6);
       } else if (!c.air && (wind > K.knock || shock > 0.18) && c.state !== 'down') { this._knock(c, 0.08 + shock * 0.4); }
       if (flat > 0.35 || g > 2.4) { this._hurt(c, (Math.max(flat, (g - 2.4) / 2)) * dt * 3, true); if (c.state !== 'down') this._knock(c, 0.2); }
@@ -1198,36 +1292,35 @@ export class Folk {
     // (a monkey up a tree that is thrown, or knocked down, falls out of it)
     const up = c.climb && c.climb.mode !== 'to';
     if (up && (c.air || c.state === 'down' || c.heat > 0.3)) { c.climb = null; if (!c.air) { c.air = true; c.vy = 0; c.spin = (rnd() - 0.5) * 4; } }
-    if (c.air) this._fly(c, dt, { ground, surface, wx, wz, g, px, py, pz, sx, sz, depth });
-    else if (c.climb && c.climb.mode !== 'to') { if (!frozenHard) climbStep(c, dt, this.map.solidAt(c.climb.x, c.climb.z), rnd); else c.climbSp = 0; }
-    else {
-      const want = frozenHard ? [0, 0] : this._think(c, dt, player, ground);
-      // ground under its feet: grip, less on ice; snow slows
-      const grip = ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
-      // (just come down hard: it skids on, friction its only brake, LAND; then lies still as before)
-      if (c.skid && c.state === 'down') { if (skid(c, dt, ice, snow, depth) < 0.3) c.skid = false; }
-      else { c.skid = false; c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt); c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt); }
-      // the wind, a current and a ring of force push it; a gather pulls
-      const push = smoothstep(K.knock * 0.4, K.knock, wind) * 0.5;
-      c.vx += (wx - c.vx) * push * dt + sx * 20 * dt + px * dt; c.vz += (wz - c.vz) * push * dt + sz * 20 * dt + pz * dt;
-      if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (fx - c.vx) * cr * dt; c.vz += (fz - c.vz) * cr * dt; }
-      this._go(c, c.vx * dt, c.vz * dt, false);
-      // inside a cleft's walls and short of its closed ends, BEFORE it is set on the ground at its new place: at its
-      // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim
+    const f = this._fa;
+    f.ground = ground; f.surface = surface; f.wx = wx; f.wz = wz; f.g = g; f.px = px; f.py = py; f.pz = pz; f.sx = sx; f.sz = sz; f.depth = depth;
+    f.ice = ice; f.snow = snow; f.fx = fx; f.fz = fz;
+    // (the ground's friction, for one that lands or lies: LAND, by the sand the map has here)
+    f.mu = c.air || c.state === 'down' || c.dead ? groundMu(ice, snow, map.layers ? map._bilinear(map.layers, c.x, c.z, 4, 0) : 0, depth) : LAND.mu;
+    // a bird killed in the air: it falls, lies a while, and is gone (DEAD)
+    if (c.dead) { this._dead(c, dt, f); return; }
+    if (c.climb && c.climb.mode !== 'to') {
+      if (!frozenHard) climbStep(c, dt, this.map.solidAt(c.climb.x, c.climb.z), rnd); else c.climbSp = 0;
+      this._keepOut(c);
       if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }
-      // standing in deep water it swims, its head above it
-      const deep = depth > c.K.h * 0.55 * c.scale;
-      const under = this._ground(c, c.x, c.z);
-      if (!deep && under < c.y - 1 && under < map.solidAt(c.x, c.z) + c.fix - 0.5) { c.air = true; c.vy = Math.min(c.vy, 0); }      // (walked off the rim of a cut: it falls in)
-      else c.y = deep ? surface - c.K.h * 0.55 * c.scale : under;
-      c.swim = deep;
+    } else {
+      // (in quick time the step is cut in up to SUB.most, the houses kept out after each: one step of a body thrown at
+      // 20 m/s under time x12 went 8 m, through a house)
+      const n = dt > SUB.dt ? Math.min(SUB.most, Math.ceil(dt / SUB.dt)) : 1, h = dt / n;
+      let want = null;
+      for (let k = 0; k < n; k++) {
+        const x0 = c.x, z0 = c.z;
+        if (c.air) this._fly(c, h, f);
+        else { if (!want) want = frozenHard ? STILL : this._think(c, dt, player, ground); this._walk(c, h, want, f); }
+        this._keepOut(c, x0, z0);
+        // (again after the house push, and for one in the air; on the floor it is already inside, a cheap no-op)
+        if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }   // (inside a trench's walls)
+        if (c.hidden || c.gone || (c.climb && c.climb.mode !== 'to')) break;
+      }
     }
-    this._keepOut(c);
-    // (again after the house push, and for one in the air; on the floor it is already inside, a cheap no-op)
-    if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }   // (inside a trench's walls)
     // ---- the body's look
     const climbing = !!c.climb && c.climb.mode !== 'to';
-    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = (c.air || c.skid) && !K.bird ? 0 : sp;     // (skidding on its side it does not run)
+    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = ((c.air && !c.feet) || c.skid) && !K.bird ? 0 : sp;     // (skidding on its side it does not run; off a ledge on its feet it does)
     if (!frozenHard && !K.bird && !c.skid) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !climbing && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     // (lying while down; getting up, the body comes up off the ground over the action's course)
@@ -1245,6 +1338,80 @@ export class Folk {
     if (!c.air) { c.tumble *= Math.exp(-dt * 6); c.spin = 0; }
     c.markT -= dt0;
     c.mark = c.state === 'down' && c.out > 0 ? 4 : c.state === 'hostile' ? 3 : c.state === 'flee' && c.markT > 0 ? 2 : c.state === 'confused' ? 1 : 0;
+  }
+  // A step of dt s on the ground: it goes the way it wants (want, m/s) with the grip of its feet, or, lying, slides as a
+  // block; the wind, a current and a ring of force push it, a gather pulls; it is set on the ground where it ends up,
+  // or leaves it where the ground falls away under it (LEDGE). f: what the simulation says is here (_creature).
+  _walk(c, dt, want, f) {
+    const K = c.K, depth = f.depth, y0 = c.y;
+    if (c.state === 'down') {
+      // (lying it has no grip of its own: drawn down a slope steeper than its friction, held on a gentler one, and
+      // skidding to a stop after a hard landing, LAND; in deep water the slope is not felt)
+      const sl = c.swim ? null : this._slope(c, c.x, c.z, c.y);
+      c.skid = slide(c, dt, f.mu, sl ? sl[0] : 0, sl ? sl[1] : 0) > 0.3;
+    } else {
+      // ground under its feet: grip, less on ice; snow slows
+      const grip = f.ice > 0.04 ? 1.5 : K.person ? 8 : BEAST[c.kind].accel, slow = 1 / (1 + f.snow * 1.5 + (depth > 0.3 ? depth * 1.5 : 0));
+      c.skid = false; c.vx += (want[0] * slow - c.vx) * Math.min(1, grip * dt); c.vz += (want[1] * slow - c.vz) * Math.min(1, grip * dt);
+    }
+    // the wind, a current and a ring of force push it (the ring by its area for its weight, SHOCK); a gather pulls.
+    // (lying, the wind's drag on it as in the air: a gale does not slide a man along the ground, a storm may)
+    const ka = G / (K.vt * K.vt * c.scale), ring = SHOCK.push * Math.min(ka / KA_MAN, SHOCK.most), rx = f.wx - c.vx, rz = f.wz - c.vz;
+    const push = c.state === 'down' ? ka * hyp(rx, rz) : smoothstep(K.knock * 0.4, K.knock, hyp(f.wx, f.wz)) * 0.5;
+    c.vx += rx * push * dt + f.sx * ring * dt + f.px * dt; c.vz += rz * push * dt + f.sz * ring * dt + f.pz * dt;
+    if (depth > 0.15) { const cr = clamp(depth / 1.2, 0, 1) * 0.8; c.vx += (f.fx - c.vx) * cr * dt; c.vz += (f.fz - c.vz) * cr * dt; }
+    this._go(c, c.vx * dt, c.vz * dt, false);
+    // inside a cleft's walls and short of its closed ends, BEFORE it is set on the ground at its new place: at its
+    // old height (still down on the floor) the Sword's rescue holds it; snapped first, it stood on the rim
+    if (this._sw && this._sw.pushOut(c.x, c.z, c.y, 0.4 * c.scale)) { c.x += this._sw.push[0]; c.z += this._sw.push[1]; }
+    // standing in deep water it swims, its head above it
+    const deep = depth > K.h * 0.55 * c.scale;
+    const under = this._ground(c, c.x, c.z);
+    // (off a ledge: where it would be, following the ground as it did last step, against the ground now, LEDGE; walked
+    // off the rim of a cut it falls in, LEDGE or not. One on its own feet does not run on up off a crest, its legs
+    // hold it to the ground: it leaves only where the ground falls away below it)
+    const feet = c.state !== 'down' && c.state !== 'frozen', line = feet ? Math.min(c.gvy, 0) : c.gvy, gap = y0 + line * dt - under;
+    c.lipT += dt;
+    const k = c.lipT < LEDGE.rearm ? 2 : 1, drop = feet ? Math.max(LEDGE.drop, K.h * c.scale) : LEDGE.drop;
+    const lip = gap > k * (0.5 * G * dt * dt + LEDGE.bend * hyp(c.vx, c.vz) * dt) && gap > k * dt * Math.sqrt(2 * G * drop);
+    const rim = under < c.y - 1 && under < this.map.solidAt(c.x, c.z) + c.fix - 0.5;
+    if (!deep && !c.swim && (rim || lip)) {
+      c.air = true; c.vy = clamp(line, -30, 8); c.lipT = 0; c.feet = feet && !rim;
+    } else {
+      c.y = deep ? f.surface - K.h * 0.55 * c.scale : under;
+      c.gvy = deep ? 0 : clamp((c.y - y0) / dt, -30, 8);
+    }
+    c.swim = deep;
+  }
+  // The ground's rise per metre under a body at (x, z), whose ground there is h0: along x and z, from four taps 1.5 m
+  // round it, each side's own (the less steep of the two, none where they disagree: at a cliff's foot or lip, or a cut's
+  // wall, the ground it lies on, not the face beside it). In SL.
+  _slope(c, x, z, h0) {
+    const e = LEDGE.tap;
+    const xp = this._ground(c, x + e, z) - h0, xm = h0 - this._ground(c, x - e, z), zp = this._ground(c, x, z + e) - h0, zm = h0 - this._ground(c, x, z - e);
+    SL[0] = (xp * xm <= 0 ? 0 : Math.abs(xp) < Math.abs(xm) ? xp : xm) / e;
+    SL[1] = (zp * zm <= 0 ? 0 : Math.abs(zp) < Math.abs(zm) ? zp : zm) / e;
+    return SL;
+  }
+  // A bird killed in the air (DEAD): it falls as a body does (_fly: its weight, the air's drag), comes down where it
+  // falls and lies there on its side DEAD.lie s, then is gone (remembered for Revive). Revived while it lies, it flies
+  // off again.
+  _die(c) {
+    c.dead = true; c.bmode = 'dead'; c.state = 'down'; c.out = Math.max(c.out, 999); c.t = c.out; c.lieT = DEAD.lie; c.action = 0;
+    c.spin = (rnd() - 0.5) * 6; c.glide = 1; c.flare = 0; c.lipT = 0;
+  }
+  _dead(c, dt, f) {
+    if (c.hp > 0) { c.dead = false; c.bmode = 'up'; c.air = true; c.out = 0; c.state = 'calm'; c.t = 0; c.tilt = 0; c.tumble = 0; return; }
+    if (c.air) { this._fly(c, dt, f); this._keepOut(c); }
+    else {
+      slide(c, dt, f.mu); this._go(c, c.vx * dt, c.vz * dt, false);
+      c.y = f.depth > 0.05 ? this._ground(c, c.x, c.z) + f.depth - c.K.h * 0.3 * c.scale : this._ground(c, c.x, c.z);
+      c.lieT -= dt; if (c.lieT <= 0) { c.gone = true; this._lose(c); }
+      c.tumble *= Math.exp(-dt * 6); c.spin = 0;
+    }
+    c.speed = 0; c.glide = 1; c.flare = 0;
+    c.tilt += ((c.air ? 0 : 1) - c.tilt) * Math.min(1, dt * 6);
+    c.mark = 0;
   }
 
   // hidden in a house: comes out when the danger has passed, or at once if the house burns or falls
@@ -1355,14 +1522,15 @@ export class Folk {
     c.state = 'down'; c.t = 1.5 + rnd() * 2; c.action = 0;
     c.downBlamed = c.downBlamed || (hurt > 0 && this._blames(c));
   }
-  // burning: the hurt of a fire it is burning in (blamed as it was when it caught: c.burnBlamed)
-  _hurt(c, amount, flash, burning = false) {
+  // burning: the hurt of a fire it is burning in (blamed as it was when it caught: c.burnBlamed); own: a hurt the player
+  // is not to blame for at all (a villager's own shot gone astray)
+  _hurt(c, amount, flash, burning = false, own = false) {
     if (amount <= 0) return;
     c.hp -= amount; if (flash) c.hurt = 1;
     // its village is afraid; it is angry at the player, and a fighter turns on them, only when the player is held
     // to blame (_blames): else even a fighter runs from what hurt it
-    const v = c.village, blame = burning ? c.burnBlamed && this._blames(c) : this._blames(c);
-    if (v) { v.fear = 30; v.shelter = false; if (c.K.person ? blame : burning ? c.burnBlamed && this._villageBlames(v, c.x, c.z) : this._villageBlames(v, c.x, c.z)) v.angry = Math.max(v.angry, 40); }
+    const v = c.village, blame = own ? false : burning ? c.burnBlamed && this._blames(c) : this._blames(c);
+    if (v) { v.fear = 30; v.shelter = false; if (!own && (c.K.person ? blame : burning ? c.burnBlamed && this._villageBlames(v, c.x, c.z) : this._villageBlames(v, c.x, c.z))) v.angry = Math.max(v.angry, 40); }
     if (blame && (c.K.react === 'fight' || c.K.react === 'charge' || c.brave)) { if (c.state !== 'down') this._anger(c, c.K.react === 'charge' ? 6 : 30); }
     else if (c.state !== 'down') this._alarm(c, c.threatX, c.threatZ, 1);
     if (c.hp <= 0 && c.out <= 0) { c.out = 25 + rnd() * 15; c.state = 'down'; c.t = c.out; c.action = 0; }
@@ -1436,17 +1604,21 @@ export class Folk {
   // In the air: thrown by a storm, carried by a lift, falling. It tumbles; landing hard hurts.
   _fly(c, dt, f) {
     const K = c.K;
-    if (K.bird) { this._bird(c, dt, f); return; }
-    const drag = 0.12 + (K.knock < 12 ? 0.2 : 0);
+    if (K.bird && !c.dead) { this._bird(c, dt, f); return; }
     // caught in a whirl's funnel: carried round it and up it (WHIRL_HOLD), a heavy beast less than a light one. Inside
     // it the funnel's own air bears it up (a share of its weight, the lighter the more), in place of the whirl's lift
     // at the foot, which threw it (that alone shot it straight up to the ceiling below, round nothing)
     const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW);
     const inF = wf[3] > 0.02 ? Math.min(wf[3], 1) : 0, light = clamp(WHIRL_HOLD.man / Math.max(K.knock, 1), 0.4, 1.6);
     const borne = Math.min(WHIRL_HOLD.bear * inF * light, 0.95);
-    c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;
-    c.vz += ((f.wz - c.vz) * drag + f.pz + f.sz * 20) * dt;
-    c.vy += (-G * f.g * (1 - borne) + f.py * (1 - inF * WHIRL_HOLD.foot)) * dt; c.vy *= Math.exp(-dt * 0.15);
+    // a gather's pull, and a ring of force running past along the way it runs (SHOCK), by the body's area for its weight
+    const ka = G / (K.vt * K.vt * c.scale), ring = SHOCK.push * Math.min(ka / KA_MAN, SHOCK.most);
+    c.vx += (f.px + f.sx * ring) * dt;
+    c.vz += (f.pz + f.sz * ring) * dt;
+    c.vy += (-G * f.g * (1 - borne) + f.py * (1 - inF * WHIRL_HOLD.foot)) * dt;
+    // the air's drag against the wind it is in (ka: its kind's, KINDS.vt), exact for the step: v / (1 + ka |v| dt) of
+    // its way through the air, so no frame rate overshoots it (the player's own body, AIR_K, the same way)
+    { const rx = c.vx - f.wx, rz = c.vz - f.wz, ry = c.vy, k = 1 / (1 + ka * hyp3(rx, ry, rz) * dt); c.vx = f.wx + rx * k; c.vy = ry * k; c.vz = f.wz + rz * k; }
     if (inF > 0) {
       const k = inF * light;
       c.vx += (wf[0] - c.vx) * Math.min(1, WHIRL_HOLD.side * k * dt); c.vz += (wf[1] - c.vz) * Math.min(1, WHIRL_HOLD.side * k * dt);
@@ -1456,26 +1628,40 @@ export class Folk {
     // (no higher than 45 m over the land: the lift's own ceiling is lower)
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
     this._go(c, c.vx * dt, c.vz * dt); c.y += c.vy * dt;
-    c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
-    c.action = c.K.person ? 1 : 0;
+    // (one that went off a ledge on its own feet, LEDGE, does not tumble or flail: it bounds down)
+    if (!c.feet || c.state === 'down') { c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4; c.action = c.K.person ? 1 : 0; }
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
-      const hit = -c.vy;
+      const hit = -c.vy, feet = c.feet && c.state !== 'down' && c.state !== 'frozen';
+      c.feet = false;
       if (f.depth > 0.5) {
         // (it splashes: the bigger and the faster, the more; a grown villager is 1, by how hard a wind must blow to throw it)
         if (this._spl) this._spl.add(c.x, c.z, hit, clamp(K.knock / WHIRL_HOLD.man, 0.3, 1.6) * c.scale);
         c.y = water - K.h * 0.55 * c.scale; c.air = false; c.vy = 0; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
         c.vx *= 0.3; c.vz *= 0.3; return;
       }
-      // on the land (LAND): the hit's friction, then a bounce if it was hard enough, else down (or on its feet)
-      const h = hyp(c.vx, c.vz), cut = Math.min(h, LAND.grab * (1 + LAND.bounce) * Math.max(hit, 0)), k = h > 1e-6 ? (h - cut) / h : 0;
-      c.vx *= k; c.vz *= k; c.y = floor;
-      if (hit > 7) this._knock(c, (hit - 7) * 0.08);
-      if (hit * LAND.bounce > LAND.hop) { c.vy = hit * LAND.bounce; c.spin = c.spin * 0.7 + (rnd() - 0.5) * 3; return; }
-      c.air = false; c.vy = 0;
-      if (h - cut > LAND.feet && c.state !== 'down') this._knock(c, 0);
-      if (c.state === 'down') c.skid = h - cut > 0.4;
-      else { this._alarm(c, c.threatX, c.threatZ, 0.5); c.vx *= 0.3; c.vz *= 0.3; }
+      // on the land (LAND): the hit's friction, then a bounce if it was hard enough, else down (or on its feet). The hit
+      // is its way into the ground along the ground's normal (_slope), the friction acts along the ground, the bounce
+      // goes out along the normal: on a hillside a fall becomes a slide down it.
+      const sl = this._slope(c, c.x, c.z, floor), nl = Math.sqrt(1 + sl[0] * sl[0] + sl[1] * sl[1]), nx = -sl[0] / nl, ny = 1 / nl, nz = -sl[1] / nl;
+      const vn = c.vx * nx + c.vy * ny + c.vz * nz, into = Math.max(-vn, 0);
+      // (one that went off a ledge on its own feet comes down on them, unless it fell as hard as knocks anyone down:
+      // more than 7 m/s faster than it ran down the ground before it left (2.5 m below the way it was going; not its
+      // run down a slope, nor into a rise: it runs up that). Its way along the level kept, its rise or fall the
+      // ground's, no alarm; it runs on)
+      if (feet && Math.min(c.gvy, 0) - c.vy <= 7) { c.y = floor; c.air = false; c.vy = 0; c.lipT = 0; c.gvy = clamp(c.vx * sl[0] + c.vz * sl[1], -30, 8); return; }
+      let tx = c.vx - vn * nx, ty = c.vy - vn * ny, tz = c.vz - vn * nz;
+      const h = hyp3(tx, ty, tz), mu = f.mu === undefined ? LAND.mu : f.mu;
+      const cut = Math.min(h, LAND.grab * (mu / LAND.mu) * (1 + LAND.bounce) * into), k = h > 1e-6 ? (h - cut) / h : 0;
+      tx *= k; ty *= k; tz *= k; c.y = floor;
+      if (into > 7) this._knock(c, (into - 7) * 0.08);
+      if (into * LAND.bounce > LAND.hop) { const b = into * LAND.bounce; c.vx = tx + nx * b; c.vy = ty + ny * b; c.vz = tz + nz * b; c.spin = c.spin * 0.7 + (rnd() - 0.5) * 3; return; }
+      // (on the ground its way is along the level; its rise or fall along the ground is the ground's own)
+      c.vx = tx; c.vz = tz; c.air = false; c.vy = 0; c.gvy = clamp(ty, -30, 8); c.lipT = 0;
+      const along = hyp(tx, tz);
+      if (along > LAND.feet && c.state !== 'down') this._knock(c, 0);
+      if (c.state === 'down') c.skid = along > 0.4;
+      else { this._alarm(c, c.threatX, c.threatZ, 0.5); c.vx *= 0.3; c.vz *= 0.3; c.gvy *= 0.3; }
     }
   }
   // A bird: it circles with its flock over the flock's ground, keeping a little apart from the others and flying the
@@ -1553,7 +1739,8 @@ export class Folk {
     } else c.glide = 0;
     c.flare = flare;
     if (c.state !== 'calm') { c.t -= dt; if (c.t <= 0) c.state = 'calm'; }
-    if (c.heat > 0 || c.hp <= 0) { c.gone = c.hp <= 0; if (c.gone) this._lose(c); }
+    // (killed, burnt or struck: it falls out of the sky, DEAD; until round 3 it was gone where it was)
+    if (c.hp <= 0) this._die(c);
   }
 
   // What it wants to do now, as a velocity along the ground (m/s)
@@ -2026,12 +2213,32 @@ export class Folk {
     const sx = s.x - ox, sy = s.y - oy, sz = s.z - oz, L2 = sx * sx + sy * sy + sz * sz || 1e-6;
     let t = ((bx - ox) * sx + (clamp(oy, by0, by1) - oy) * sy + (bz - oz) * sz) / L2; t = clamp(t, 0, 1);
     const qx = ox + sx * t, qy = oy + sy * t, qz = oz + sz * t, dd = hyp3(qx - bx, Math.max(0, qy - by1, by0 - qy), qz - bz);
-    if (dd < 0.5 && s.life > 0.05) {
-      const sp = hyp(s.vx, s.vz) || 1, push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5;
-      this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ['arrow', 'spear', 'stone', 'arrow'][s.kind], burn: s.kind === 3 });
+    const push = s.kind === 1 ? 7 : s.kind === 2 ? 3.5 : 4.5, hurt = s.kind === 1 ? 0.8 : 0.5;
+    // (round 3: a body or a tree's trunk on the way before the player takes it instead: SHOT_HIT, TREES)
+    const tp = dd < 0.5 && s.life > 0.05 ? t : 2;
+    const tb = this._shotBodies(s, ox, oy, oz, Math.min(tp, 1.0001)), hc = this._hitC;
+    const tt = this._shotTrees(s, ox, oy, oz, Math.min(tp, tb, 1.0001));
+    if (tt < Math.min(tp, tb, 1.0001)) {
+      // into a trunk: an arrow or a spear sticks in it, its point in the wood; a stone drops off it
+      const sp = hyp3(s.vx, s.vy, s.vz) || 1, ux = s.vx / sp, uy = s.vy / sp, uz = s.vz / sp;
+      s.x = ox + sx * tt; s.y = oy + sy * tt; s.z = oz + sz * tt; s.tree = true;
+      if (s.kind === 2) { s.x -= ux * 0.15; s.z -= uz * 0.15; s.vx *= -0.15; s.vz *= -0.15; s.vy = Math.min(s.vy, 0) * 0.5; s.bounced = true; return; }
+      s.x -= ux * 0.3; s.y -= uy * 0.3; s.z -= uz * 0.3; s.dx = ux; s.dy = uy; s.dz = uz; s.stuck = 1; return;
+    }
+    if (hc && tb < Math.min(tp, 1.0001)) {
+      // into a body: it takes the blow; the shot falls at its feet
+      this._shotHit(hc, s, push, hurt);
+      const ux = s.vx, uz = s.vz, ul = hyp(ux, uz) || 1;
+      s.x = ox + sx * tb; s.z = oz + sz * tb; s.y = this._ground(hc, s.x, s.z) + (s.kind === 2 ? 0.08 : 0.05);
+      s.dx = ux / ul; s.dy = 0; s.dz = uz / ul; s.stuck = 1; s.hit = hc; return;
+    }
+    if (tp <= 1) {
+      const sp = hyp(s.vx, s.vz) || 1;
+      this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt, what: ['arrow', 'spear', 'stone', 'arrow'][s.kind], burn: s.kind === 3 });
       s.gone = true; return;
     }
-    const floor = map.solidAt(s.x, s.z);
+    // (on the floor as the Sword left it: an arrow over a cut falls into it, as the cut pieces of a shot do, folkcut.js)
+    const floor = this._sw ? this._sw.floorAt(s.x, s.z, map.solidAt(s.x, s.z), false) : map.solidAt(s.x, s.z);
     if (s.y <= floor) {
       if (s.kind === 2 && !s.bounced) { s.bounced = true; s.y = floor + 0.05; s.vy = Math.abs(s.vy) * 0.3; s.vx *= 0.4; s.vz *= 0.4; return; }
       s.y = floor + (s.kind === 2 ? 0.08 : 0.25); s.stuck = 1;
@@ -2039,16 +2246,46 @@ export class Folk {
     if (s.life > 12 || !map.inside(s.x, s.z, 5)) s.gone = true;
   }
 
-  // keeps creatures out of the houses (unless hiding in one) and inside the window
-  _keepOut(c) {
+  // keeps creatures out of the houses (unless hiding in one) and inside the window. (x0, z0): where it was before this
+  // step: one that was outside a round house (or on its wall) and whose way this step runs into it meets the wall
+  // where its way does (round 3), not pushed out of whichever side is nearer its end, which past the middle is the far
+  // one; the rest of its way goes on along the wall (only the part into it is lost), so a walker on an errand or a
+  // runner whose way lies behind a house slides round it, as it did when it was pushed out from its end
+  _keepOut(c, x0 = c.x, z0 = c.z) {
+    // (its way this step, as far as the houses before have left it)
+    let mx = c.x - x0, mz = c.z - z0, ml = Math.abs(mx) + Math.abs(mz);
     for (const h of this.houses) {
       // (first the cheap test, which nearly every house fails: with a city awake this runs for a hundred people
       // against a hundred and thirty houses a frame)
-      const dx = c.x - h.x, dz = c.z - h.z, R = h.reach;
+      const dx = c.x - h.x, dz = c.z - h.z, R = h.reach + ml;
       if (dx > R || dx < -R || dz > R || dz < -R || h.damage > 0.7) continue;
-      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; } continue; }
-      const d = hyp(dx, dz), r = h.rad + 0.4;
-      if (d < r && d > 0.01) { c.x = h.x + dx / d * r; c.z = h.z + dz / d * r; }
+      // (over the roof: a bird circling, a body thrown over the village. Until build 1145 they were pushed sideways to
+      // the house's rim at any height, as the player never was: pushOut)
+      if (c.y > h.y + h.hh + 1.5) continue;
+      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; wallHit(c, BOX[0], BOX[1]); mx = c.x - x0; mz = c.z - z0; ml = Math.abs(mx) + Math.abs(mz); } continue; }
+      const r = h.rad + 0.4;
+      if (ml > 1e-6) {
+        // (on the wall within a hair, as the last step left it, counts as outside: its way is swept from the wall)
+        const qx = x0 - h.x, qz = z0 - h.z, q2 = qx * qx + qz * qz - r * r;
+        if (q2 >= -1e-6 * r * r) {
+          const a = mx * mx + mz * mz, b = qx * mx + qz * mz, disc = b * b - a * q2;
+          if (b < 0 && disc > 0) {
+            const t = Math.max(0, (-b - Math.sqrt(disc)) / a);
+            if (t < 1) {
+              // where its way meets the wall, then the rest of its way less the part into the wall: along the wall's
+              // tangent there, which keeps clear of the house
+              const ex = qx + mx * t, ez = qz + mz * t, el = hyp(ex, ez) || r, nx = ex / el, nz = ez / el;
+              let rx = mx * (1 - t), rz = mz * (1 - t); const rn = rx * nx + rz * nz;
+              if (rn < 0) { rx -= rn * nx; rz -= rn * nz; }
+              c.x = h.x + nx * r + rx; c.z = h.z + nz * r + rz; wallHit(c, nx, nz);
+              mx = c.x - x0; mz = c.z - z0; ml = Math.abs(mx) + Math.abs(mz);
+            }
+          }
+          continue;
+        }
+      }
+      const d = hyp(c.x - h.x, c.z - h.z);
+      if (d < r && d > 0.01) { const ox = h.x + (c.x - h.x) / d * r - c.x, oz = h.z + (c.z - h.z) / d * r - c.z; c.x += ox; c.z += oz; wallHit(c, ox, oz); mx = c.x - x0; mz = c.z - z0; ml = Math.abs(mx) + Math.abs(mz); }
     }
     const m = 30, s = this.map.size;
     if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) { if (!c.village) c.gone = true; c.x = clamp(c.x, m, s - m); c.z = clamp(c.z, m, s - m); }
@@ -2065,8 +2302,139 @@ export class Folk {
     return [ox, oz];
   }
 
+  // ---- bodies against each other (CROWD)
+  // The bodies within CROWD.near m of the player into their grid (at most CROWD.most: the folk first, then the city's
+  // crowd), with their rounds and heights. Not the hidden, those up a tree, nor the birds.
+  _grid(player) {
+    const H = this._hb, n = CROWD.n, cs = CROWD.cell, near2 = CROWD.near * CROWD.near;
+    H.head.fill(-1); H.m = 0; H.x0 = player.x - n * cs / 2; H.z0 = player.z - n * cs / 2;
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < this.creatures.length && H.m < CROWD.most; i++) {
+        const c = this.creatures[i];
+        if (c.gone || c.hidden || c.inside || c.K.bird || (c.climb && c.climb.mode !== 'to') || (pass === 0) === !!c.crowd) continue;
+        const dx = c.x - player.x, dz = c.z - player.z; if (dx * dx + dz * dz > near2) continue;
+        const gi = Math.floor((c.x - H.x0) / cs), gj = Math.floor((c.z - H.z0) / cs); if (gi < 0 || gj < 0 || gi >= n || gj >= n) continue;
+        const k = H.m++, cell = gj * n + gi;
+        H.L[k] = c; H.cellOf[k] = cell; H.next[k] = H.head[cell]; H.head[cell] = k; H.rad[k] = radOf(c); H.tall[k] = tallOf(c);
+      }
+    }
+  }
+  // Every pair in neighbouring cells, once
+  _contacts() {
+    const H = this._hb, n = CROWD.n;
+    for (let i = 0; i < H.m; i++) {
+      const ci = H.cellOf[i], gi = ci % n, gj = (ci - gi) / n;
+      for (let qj = Math.max(0, gj - 1); qj <= Math.min(n - 1, gj + 1); qj++) {
+        for (let qi = Math.max(0, gi - 1); qi <= Math.min(n - 1, gi + 1); qi++) {
+          for (let j = H.head[qj * n + qi]; j >= 0; j = H.next[j]) if (j > i) this._pair(H.L[i], H.L[j], H.rad[i] + H.rad[j], H.tall[i], H.tall[j]);
+        }
+      }
+    }
+  }
+  // Two bodies that may touch: apart, and an impulse where one comes at the other (CROWD)
+  _pair(a, b, R, ta, tb) {
+    const dx = b.x - a.x, dz = b.z - a.z;
+    if (dx >= R || dx <= -R || dz >= R || dz <= -R) return;
+    const d2 = dx * dx + dz * dz; if (d2 >= R * R) return;
+    if (a.y >= b.y + tb || b.y >= a.y + ta) return;                   // (one passes over the other)
+    // (one off a ledge on its own feet, LEDGE, is still on them)
+    const standA = (!a.air || a.feet) && !(a.state === 'down' && a.skid), standB = (!b.air || b.feet) && !(b.state === 'down' && b.skid);
+    if (standA && standB && (a.crowd || b.crowd)) return;              // (the city's crowd keeps its own lanes)
+    const d = Math.sqrt(d2), nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
+    const wa = 1 / heftOf(a), wb = 1 / heftOf(b), ws = wa + wb, over = R - d;
+    a.x -= nx * over * wa / ws; a.z -= nz * over * wa / ws; b.x += nx * over * wb / ws; b.z += nz * over * wb / ws;
+    if (standA && standB) return;
+    const vn = (b.vx - a.vx) * nx + (b.vz - a.vz) * nz;                // (closing: below 0)
+    if (vn > -CROWD.slow) return;
+    const J = -(1 + CROWD.e) * vn / ws;
+    a.vx -= J * wa * nx; a.vz -= J * wa * nz; b.vx += J * wb * nx; b.vz += J * wb * nz;
+    this._struck(a, J * wa); this._struck(b, J * wb);
+  }
+  // A body whose speed a blow changed by dv m/s: past TOUCH.knock it is off its feet and down (hurt past TOUCH.hurt),
+  // as the player's own shove does it (_touch)
+  _struck(c, dv) {
+    if (dv <= TOUCH.knock) return;
+    if (!c.air) { c.air = true; c.vy = Math.max(c.vy, 0.6 + dv * TOUCH.up); c.spin = (rnd() - 0.5) * dv * 1.2; c.lipT = 0; if (c.climb) c.climb = null; }
+    if (dv > TOUCH.hurt) this._hurt(c, (dv - TOUCH.hurt) * 0.04, true);
+    if (c.state !== 'down') this._knock(c, 0);
+  }
+  // ---- shots against bodies and trees (SHOT_HIT, TREES)
+  // The first body the way (ox, oy, oz) -> (s.x, s.y, s.z) meets before t = best (0..1), in this frame's grid: its
+  // nearest approach to the body's upright stick (as the player's, _shot), within its round. this._hitC, or null.
+  _shotBodies(s, ox, oy, oz, best) {
+    const H = this._hb; this._hitC = null; if (!H.m) return best;
+    const n = CROWD.n, cs = CROWD.cell, m = 1.4 + SHOT_HIT.pad, mx = s.x - ox, my = s.y - oy, mz = s.z - oz, L2 = mx * mx + my * my + mz * mz || 1e-6;
+    const i0 = Math.max(0, Math.floor((Math.min(ox, s.x) - m - H.x0) / cs)), i1 = Math.min(n - 1, Math.floor((Math.max(ox, s.x) + m - H.x0) / cs));
+    const j0 = Math.max(0, Math.floor((Math.min(oz, s.z) - m - H.z0) / cs)), j1 = Math.min(n - 1, Math.floor((Math.max(oz, s.z) + m - H.z0) / cs));
+    for (let gj = j0; gj <= j1; gj++) for (let gi = i0; gi <= i1; gi++) {
+      for (let k = H.head[gj * n + gi]; k >= 0; k = H.next[k]) {
+        const c = H.L[k]; if (c === s.by || c.gone) continue;
+        const y0 = c.y, y1 = c.y + H.tall[k], r = H.rad[k] + SHOT_HIT.pad;
+        const t = clamp(((c.x - ox) * mx + (clamp(oy, y0, y1) - oy) * my + (c.z - oz) * mz) / L2, 0, 1);
+        if (t >= best) continue;
+        const qx = ox + mx * t - c.x, qy = oy + my * t, qz = oz + mz * t - c.z, up = Math.max(0, qy - y1, y0 - qy);
+        if (qx * qx + qz * qz + up * up < r * r) { best = t; this._hitC = c; }
+      }
+    }
+    return best;
+  }
+  // The trees' trunks within TREES.n * TREES.cell / 2 m of (px, pz), in their grid: made again when that has moved
+  // TREES.move m, or the map's plants are new (the window moved). Cut trees keep their places at size 0.
+  _trees(px, pz) {
+    const P = this.map.plants; if (!P || !P.data || !P.kinds) return null;
+    let T = this._tg;
+    if (!T) T = this._tg = { head: new Int32Array(TREES.n * TREES.n), next: new Int32Array(TREES.most), idx: new Int32Array(TREES.most), m: 0, x0: 0, z0: 0, cx: 0, cz: 0, pl: null, data: null, ok: false };
+    if (T.ok && T.pl === P && T.data === P.data && Math.abs(px - T.cx) < TREES.move && Math.abs(pz - T.cz) < TREES.move) return T;
+    const n = TREES.n, cs = TREES.cell, half = n * cs / 2, ch = (P.chunk || 96) / 2, D = P.data;
+    T.ok = true; T.pl = P; T.data = D; T.cx = px; T.cz = pz; T.x0 = px - half; T.z0 = pz - half; T.head.fill(-1); T.m = 0;
+    for (let ki = 0; ki < P.kinds.length; ki++) {
+      if (!TREES.kinds.has(P.kinds[ki].name)) continue;
+      const C = P.kinds[ki].chunks;
+      for (let q = 0; q < C.length; q += 4) {
+        if (Math.abs(C[q + 2] - px) > half + ch || Math.abs(C[q + 3] - pz) > half + ch) continue;
+        for (let i = C[q], e = C[q] + C[q + 1]; i < e && T.m < TREES.most; i++) {
+          const gi = Math.floor((D[i * 4] - T.x0) / cs), gj = Math.floor((D[i * 4 + 1] - T.z0) / cs);
+          if (gi < 0 || gj < 0 || gi >= n || gj >= n) continue;
+          const k = T.m++, cell = gj * n + gi; T.idx[k] = i; T.next[k] = T.head[cell]; T.head[cell] = k;
+        }
+      }
+    }
+    return T;
+  }
+  // The first trunk the way meets before t = best: where the way first comes within its round, at a height on it.
+  // The trunk's middle in this._hitTx, _hitTz; best as it was when there is none.
+  _shotTrees(s, ox, oy, oz, best) {
+    const T = this._trees(this._pl.x, this._pl.z); if (!T) return best;
+    const n = TREES.n, cs = TREES.cell, m = 0.8, D = T.data, map = this.map, mx = s.x - ox, my = s.y - oy, mz = s.z - oz, a = mx * mx + mz * mz;
+    if (a < 1e-9) return best;
+    const i0 = Math.max(0, Math.floor((Math.min(ox, s.x) - m - T.x0) / cs)), i1 = Math.min(n - 1, Math.floor((Math.max(ox, s.x) + m - T.x0) / cs));
+    const j0 = Math.max(0, Math.floor((Math.min(oz, s.z) - m - T.z0) / cs)), j1 = Math.min(n - 1, Math.floor((Math.max(oz, s.z) + m - T.z0) / cs));
+    for (let gj = j0; gj <= j1; gj++) for (let gi = i0; gi <= i1; gi++) {
+      for (let k = T.head[gj * n + gi]; k >= 0; k = T.next[k]) {
+        const i = T.idx[k], sz = D[i * 4 + 2]; if (!(sz > 0)) continue;
+        const x = D[i * 4], z = D[i * 4 + 1], r = Math.max(0.12 * sz, 0.15), qx = ox - x, qz = oz - z, q2 = qx * qx + qz * qz - r * r;
+        if (q2 <= 0) continue;                                         // (it set off inside the round: not this trunk)
+        const b = qx * mx + qz * mz, disc = b * b - a * q2; if (b >= 0 || disc <= 0) continue;
+        const t = (-b - Math.sqrt(disc)) / a; if (t >= best) continue;
+        const y = oy + my * t, g = map.solidAt(x, z); if (y < g || y > g + 6 * sz) continue;
+        best = t; this._hitTx = x; this._hitTz = z;
+      }
+    }
+    return best;
+  }
+  // A shot that struck a body: the blow the player would have had (_shot), on it: hurt, pushed along the shot's way by
+  // its heft, knocked down past TOUCH.knock. The player is not blamed for it (the shot was a villager's).
+  _shotHit(c, s, push, hurt) {
+    const sp = hyp(s.vx, s.vz) || 1, dv = push / heftOf(c);
+    c.vx += s.vx / sp * dv; c.vz += s.vz / sp * dv;
+    if (s.kind === 3 && c.heat < 0.5) { c.burnBlamed = false; c.heat = 1; }
+    this._hurt(c, hurt, true, false, true);
+    if (dv > TOUCH.knock && c.state !== 'down') this._knock(c, 0);
+  }
+
   // The window moved by (dx, dz) metres: everything here moves with it
   shift(dx, dz) {
+    if (this._tg) this._tg.ok = false;
     for (const c of this.creatures) {
       c.x -= dx; c.z -= dz; c.gx -= dx; c.gz -= dz; c.threatX -= dx; c.threatZ -= dz; c.lastX -= dx; c.lastZ -= dz; c.qx -= dx; c.qz -= dz; c.since = this._seq;
       if (c.plan) for (const s of c.plan.steps) { s.x -= dx; s.z -= dz; if (s.fx !== undefined) { s.fx -= dx; s.fz -= dz; } }

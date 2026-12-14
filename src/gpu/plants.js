@@ -1127,6 +1127,18 @@ const FAR_ON = !(typeof location !== 'undefined' && new URLSearchParams(location
 const EDGE_ON = typeof location !== 'undefined' && new URLSearchParams(location.search).get('edge') === '1';
 // (?facts=0: every corner of a plant reads the fields at the plant's foot itself, as until build 1135: PLANT_FACTS)
 const FACTS_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('facts') === '0');
+// (?sway=0: plants lean with the wind as it is this moment, as until build 1145; otherwise each plant is a spring that is
+// swung by the wind and the powers and rings on after a gust or a blast: PLANT_FACTS. It needs the facts)
+export const SWAY_ON = FACTS_ON && !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('sway') === '0');
+// How fast a plant of this kind swings to and fro, Hz, and whether it is a tree (the facts' run table carries both):
+// a tall tree slowly (a kapok 29 m tall some 0.45 Hz, a pine 0.7), a bush or a fern quickly. Measured trees of 10 to
+// 30 m swing at 0.2 to 0.8 Hz (Jackson et al. 2019, "The mechanical stability of the world's tallest broadleaf trees";
+// Moore and Maguire 2004); a cantilever's frequency falls as one over the square root of its height near enough
+export function swayHz(name, tree) {
+  if (!tree) return name === 'grass' ? 2.6 : 1.8;
+  const h = TREE_TALL[name] || 7;
+  return Math.min(Math.max(2.4 / Math.sqrt(h), 0.3), 1.2);
+}
 // (?nearfirst=0: the solid plants in their stored order, as until build 1135: Plants.prepare)
 const NEAR_ON = !(typeof location !== 'undefined' && new URLSearchParams(location.search).get('nearfirst') === '0');
 // (beyond this many metres the solid runs of neighbouring chunks are joined again, as with ?nearfirst=0: what is that far
@@ -1497,9 +1509,13 @@ fn smallReachOf(part : i32) -> f32 {
   var bend = limp * a.x * a.x;
   if (palmP && kind == 0) { bend = size * clamp(a.x / 0.3, 0.0, 1.0); limp = size; }
   if (palmP && kind == 1) { bend = size + limp * max(a.x * a.x - 0.09, 0.0); }
-  let lean = wf * bend;
   let dirW = wnd / max(sp, 0.01);
-  p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
+  ${facts && SWAY_ON ? `// (the lean is the plant's spring, swung in PLANT_FACTS: how far over and which way; the flutter rides on it)
+  let swv = fE.zw; let swl = length(swv);
+  let lean = swl * (1.0 + 0.30 * flutter * gust) * bend;
+  let dirL = select(dirW, swv / max(swl, 1e-4), swl > 1e-4);` : `let lean = wf * bend;
+  let dirL = dirW;`}
+  p = vec3f(p.x + dirL.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirL.y * lean);
   if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12 * gust) * a.x * size; }
   if (palmP && kind == 1) {
     let rel = p0.xz - pCr.xz; let fd = rel / max(length(rel), 1e-3);
@@ -1514,7 +1530,7 @@ fn smallReachOf(part : i32) -> f32 {
   let give = bend;
   p = vec3f(p.x + gr.y * 0.05 * give, max(p.y + clamp(1.0 - gr.x, -3.0, 2.5) * 0.35 * give, 0.02 * a.x), p.z + gr.w * 0.05 * give);
   var shove = vec2f(0.0);
-  for (var i = 0; i < 4; i++) {
+  ${facts && SWAY_ON ? '// (rings and bolts swing the plant\'s spring instead: PLANT_FACTS)' : `for (var i = 0; i < 4; i++) {
     let rg = F.rings[i]; if (rg.w <= 0.0) { continue; }
     let d = base - rg.xy; let dl = length(d); let at = dl - rg.z;
     let bh = max(-at, 0.0);
@@ -1525,7 +1541,7 @@ fn smallReachOf(part : i32) -> f32 {
     let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
     let d = base - bo.xz; let dl = length(d);
     shove += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - bo.w) * exp(-bo.w * 2.5) * cos(bo.w * select(19.0, 13.0, palmP)) * 0.95;
-  }
+  }`}
   if (dot(shove, shove) > 1e-6) {
     let wob = 1.0 + 0.35 * sin(t * 16.0 + own * 40.0 + dot(base, vec2f(0.3, 0.2)));
     let sv = clamp(shove, vec2f(-1.5), vec2f(1.5)) * bend * 0.9 * wob;
@@ -2157,6 +2173,15 @@ struct PlantFact { inst : vec4f, S : vec4f, xs : vec4f, gp : vec4f, hw : vec4f, 
 @group(1) @binding(10) var<storage, read> places : array<vec4f>;
 @group(1) @binding(11) var<storage, read> runs : array<vec4u>;
 @group(1) @binding(12) var<storage, read_write> facts : array<PlantFact>;
+${SWAY_ON ? `@group(1) @binding(13) var<storage, read_write> sway : array<vec4f>;    // each plant's lean (x, z) as a share of how far it bends, and how fast that changes
+@group(1) @binding(14) var<storage, read_write> swayAt : array<u32>;    // the frame it was last swung (0: never)
+fn finiteOr2(v : vec2f) -> vec2f { return select(vec2f(0.0), v, abs(v.x) < 100.0 && abs(v.y) < 100.0); }
+fn gustPcgF(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
+fn gustHashF(i : vec2i) -> f32 { return f32(gustPcgF((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u)) >> 8u) / 16777216.0; }
+fn gustNoiseF(q : vec2f) -> f32 {
+  let f = floor(q); let i = vec2i(f); let u0 = q - f; let u = u0 * u0 * (3.0 - 2.0 * u0);
+  return mix(mix(gustHashF(i), gustHashF(i + vec2i(1, 0)), u.x), mix(gustHashF(i + vec2i(0, 1)), gustHashF(i + vec2i(1, 1)), u.x), u.y);
+}` : ''}
 ${FIELD_READ}
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
   let s = id.x; let head = runs[0];
@@ -2183,6 +2208,68 @@ ${FIELD_READ}
   f.gp = vec4f(gr.x, gr.y, gr.w, textureSampleLevel(tPaint, sLin, uv, 0.0).a);
   f.hw = vec4f(fieldBilinear(tH, base).r, textureSampleLevel(tWind, sLin, uv, 0.0).xy, textureSampleLevel(tM, sLin, uv, 0.0).z);
   f.e = vec4f(marks.z, marks.w, 0.0, 0.0);
+  ${SWAY_ON ? `// The plant as a spring (from build 1146). It leans toward where the wind would hold it this moment (the very lean the
+  // corners worked out until then, so a steady wind looks as it did), but it has a weight and a stiffness: a gust swings
+  // it past that and it rings back, a tall tree slowly, a bush quickly, and a blast that runs through a forest lays it
+  // over and lets it go, so the trees sway on behind the front. Air drag on the crown damps it more the harder it blows.
+  let gi = run.x + (s - run.z);
+  let frame = u32(F.misc.x + 0.5);
+  var wnd = f.hw.yz;
+  var Sx = vec2f(0.0); var Fx = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let s4 = F.streams[i * 2]; if (s4.w <= 0.0) { continue; }
+    let fs = 1.0 - smoothstep(0.5, 1.0, distance(base, s4.xy) / max(s4.z, 0.01));
+    Sx += F.streams[i * 2 + 1].xy * (s4.w * fs); Fx += fs;
+  }
+  if (Fx > 0.0) { wnd = mix(wnd, Sx / Fx, min(Fx, 1.0)); }
+  for (var i = 0; i < 4; i++) {
+    let w = F.whirls[i]; if (w.w <= 0.0) { continue; }
+    let r = base - w.xy; let d = length(r); let fw = 1.0 - smoothstep(0.5, 1.0, d / max(w.z, 0.01));
+    if (fw <= 0.0) { continue; }
+    let rn = r / max(d, 0.3); let x = d / max(w.z * 0.33, 0.5); let swirl = w.w * x / (0.5 + 0.5 * x * x);
+    wnd += (vec2f(-rn.y, rn.x) * swirl - rn * swirl * 0.4) * fw;
+  }
+  let sp = length(wnd); let dirW = wnd / max(sp, 0.01);
+  let tree = (run.w & 0x80000000u) != 0u;
+  let hz = f32(run.w & 0xffffu) / 1000.0;
+  // (the gust there as the corners see it three quarters of the way up)
+  var gust = 1.0;
+  if (tree) {
+    let gq = (base + F.world.xy - F.drift.xy - dirW * 4.5) / 38.0;
+    let gn = gustNoiseF(gq) * 0.7 + gustNoiseF(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
+    gust = mix(1.0, 0.45 + 1.25 * smoothstep(0.25, 0.85, gn), clamp(F.wind.w * 1.6 + 0.35, 0.0, 1.0));
+  }
+  var want = (1.0 - exp(-sp * gust * select(0.10, 0.05, tree))) * dirW;
+  // a ring of force (a thunderclap, a slam) leans it hard over as the front runs through it, and a bolt nearby as it
+  // strikes; the spring does the rest (until build 1145 the swing after was a made-up wave drawn behind the front)
+  for (var i = 0; i < 4; i++) {
+    let rg = F.rings[i]; if (rg.w <= 0.0) { continue; }
+    let d = base - rg.xy; let dl = length(d); let at = dl - rg.z;
+    want += d / max(dl, 0.5) * exp(-at * at / 40.0) * rg.w * select(1.2, 1.8, tree);
+  }
+  for (var i = 0; i < 4; i++) {
+    let bo = F.bolts[i]; if (bo.w <= 0.0 || F.boltx[i * 3].y < 0.5) { continue; }
+    let d = base - bo.xz; let dl = length(d);
+    want += d / max(dl, 0.5) * (1.0 - smoothstep(4.0, 24.0, dl)) * (1.0 - smoothstep(0.0, 0.12, bo.w)) * 1.6;
+  }
+  var st = sway[gi];
+  let last = swayAt[gi];
+  if (last + 1u == frame) {
+    // one frame of a damped spring toward 'want', worked out exactly (so it holds at any frame time and any stiffness)
+    let dt = clamp(F.misc.y, 0.0, 0.1);
+    let w0 = 6.2832 * hz; let zeta = clamp(0.08 + 0.012 * sp, 0.08, 0.5);
+    let wd = w0 * sqrt(1.0 - zeta * zeta); let ek = exp(-zeta * w0 * dt); let c = cos(wd * dt); let sn = sin(wd * dt);
+    let x0 = st.xy - want; let v0 = st.zw;
+    let B = (v0 + zeta * w0 * x0) / wd;
+    st = vec4f(want + ek * (x0 * c + B * sn), ek * (v0 * c - (zeta * w0 * B + wd * x0) * sn));
+    // (no further over than it can go: flat on the ground)
+    let l = length(st.xy); if (l > 1.6) { st = vec4f(st.xy * (1.6 / l), st.zw * 0.5); }
+  } else if (last != frame) {
+    // not drawn last frame (just come into view, or the window moved): it stands as the wind holds it
+    st = vec4f(want, 0.0, 0.0);
+  }
+  if (last != frame) { sway[gi] = st; swayAt[gi] = frame; }
+  f.e = vec4f(marks.z, marks.w, finiteOr2(st.xy));` : ''}
   facts[s] = f;
 }
 `;
@@ -3006,7 +3093,7 @@ const newCutTree = () => ({ on: false, born: 0, ki: 0, i: -1, ax: 0, az: 0, y: 0
 const hypP = (a, b) => Math.sqrt(a * a + b * b);
 
 export class Plants {
-  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; this.cutDraws = 0; }
+  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; this.cutDraws = 0; this.onGrow = null; }
 
   // The far groves (see above): built once from the coarse world, drawn chunk by chunk.
   async loadGroves(map, hdrFormat, depthState) {
@@ -3145,7 +3232,8 @@ export class Plants {
       this.factFrameLayout = layout(device, 'plant facts frame', [L.ubo(0, 'c')]);
       this.factFrameGroup = bindGroup(device, 'plant facts frame', this.factFrameLayout, [this.engine.frameUBO]);
       this.factLayout = layout(device, 'plant facts', [L.tex(0, 'c', 'unfilterable-float'), L.tex(1, 'c'), L.tex(2, 'c'), L.tex(3, 'c'), L.tex(4, 'c'), L.samp(5, 'c'), L.tex(6, 'c'), L.tex(7, 'c'), L.tex(8, 'c'), L.tex(9, 'c'),
-        L.buf(10, 'c', true), L.buf(11, 'c', true), L.buf(12, 'c')]);
+        L.buf(10, 'c', true), L.buf(11, 'c', true), L.buf(12, 'c'), ...(SWAY_ON ? [L.buf(13, 'c'), L.buf(14, 'c')] : [])]);
+      this._swayRoom();
       this._factViews = (c, k) => [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, paintTex.view, sim.viewAt('grav', c, k), sim.viewAt('E', c, k), sim.viewAt('M', c, k)];
       this._runTab = new Uint32Array((MAX_FACT_RUNS + 1) * 4); this._nFactRuns = 0; this._nFactRows = 0;
       this.runBuf = device.createBuffer({ label: 'plant fact runs', size: this._runTab.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
@@ -3201,8 +3289,8 @@ export class Plants {
     if (pl.data.byteLength > this.inst.size) {
       this.inst.destroy();
       this.inst = device.createBuffer({ label: 'plants places', size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
-      if (this.facts) this._factGroups();
-    }
+      if (this.facts) { this._swayRoom(); this._factGroups(); }
+    } else if (this.facts) this._swayRoom();
     if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4;
     for (const k of this.kinds) { const nk = pl.kinds.find(q => q.name === k.name); k.chunks = nk ? nk.chunks : new Float32Array(0); }
@@ -3302,7 +3390,8 @@ export class Plants {
       let at = first;
       if (facts) {
         if (nr >= MAX_FACT_RUNS) return;
-        const o = (nr + 1) * 4; rt[o] = first; rt[o + 1] = count; rt[o + 2] = rows; rt[o + 3] = 0; nr++;
+        // (the last lane: how fast this kind swings, mHz, and whether it is a tree: SWAY_ON)
+        const o = (nr + 1) * 4; rt[o] = first; rt[o + 1] = count; rt[o + 2] = rows; rt[o + 3] = k.swayCode ??= ((tree ? 0x80000000 : 0) + Math.round(swayHz(k.name, tree) * 1000)) >>> 0; nr++;
         at = rows; rows += count;
       }
       if (run.opaqueCount && nso * 5 + 5 <= so.length) {
@@ -3406,7 +3495,19 @@ export class Plants {
   _factGroups() {
     const { device } = this.engine; this.factGroups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.factGroups.push(bindGroup(device, `plant facts ${k}.${c}`, this.factLayout,
-      [...this._factViews(c, k), this.inst, this.runBuf, this.factBuf]));
+      [...this._factViews(c, k), this.inst, this.runBuf, this.factBuf, ...(SWAY_ON ? [this.swayBuf, this.swayAtBuf] : [])]));
+  }
+  // Each plant's spring (SWAY_ON): a lean and its speed, and the frame it was last swung, one for every place the plants'
+  // places buffer has room for. All stand still again (stamps 0: each is set as the wind holds it when next drawn)
+  // when the window moves and its plants are new.
+  _swayRoom() {
+    if (!SWAY_ON) return;
+    const { device } = this.engine, n = Math.max(this.inst.size / 16, 1);
+    if (this.swayBuf && this.swayN >= n) { device.queue.writeBuffer(this.swayAtBuf, 0, new Uint32Array(this.swayN)); return; }
+    if (this.swayBuf) { this.swayBuf.destroy(); this.swayAtBuf.destroy(); }
+    this.swayBuf = device.createBuffer({ label: 'plant sway', size: n * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    this.swayAtBuf = device.createBuffer({ label: 'plant sway frame', size: n * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this.swayN = n;
   }
 
   // The solid runs prepare() chose, then the far groves.
@@ -3513,7 +3614,10 @@ export class Plants {
     else { if (i < this._dirtyLo[id]) this._dirtyLo[id] = i; if (i > this._dirtyHi[id]) this._dirtyHi[id] = i; }
   }
   _setSize(ki, c, i, size) {
-    if (i < 0 || i * 4 + 2 >= this._data.length) return; this._data[i * 4 + 2] = size; this._dirty(ki, c, i);
+    if (i < 0 || i * 4 + 2 >= this._data.length) return;
+    const was = this._data[i * 4 + 2]; this._data[i * 4 + 2] = size; this._dirty(ki, c, i);
+    // (a tree grown bigger: the game's trunks reach as far as it now stands out, game/trunks.js grew)
+    if (size > was && this.onGrow) this.onGrow(i, size);
     // (a chunk's smallest tree, for the trees from afar: one growing back or made smaller must not fall between them)
     const sm = this.kinds[ki] && this.kinds[ki].small; if (sm && size > 0 && c >= 0 && c < sm.length && size < sm[c]) sm[c] = size;
   }

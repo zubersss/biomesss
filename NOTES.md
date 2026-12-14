@@ -4643,7 +4643,7 @@ body's compute stage only, `cloudbody.js` `isV4`), shape 128^3, detail 64^3, wea
 v1 storage buffer (wave 256x256x32 rgba8: slopes, height, foam; caustics 256x256x32; optics LUTs 256x256). Cells 1-3
 are written and tested here (a CPU smoke test, `DRY_RUN`, and a full 512 -> 256 x 32 run on the CPU, 67 s); cells 4-6
 (caustics, optics, contact sheet + packing) are marked placeholders for the owner's other tool (Antigravity). **No
-game code reads the pack yet**: `painted.js`, `aaapacks.js` and `engine.js` are untouched until a baked pack exists
+game code read the pack yet** (it does from build 1158: part 2 below): `painted.js`, `aaapacks.js` and `engine.js` are untouched until a baked pack exists
 and its preview has been looked at.
 - **The header is 64 bytes: `"<4sIIIIIIIIIIIfffI"`** (eleven u32 after the magic). The brief's string had twelve,
   which is 68 bytes; every other pack keeps its data at byte 64. Offsets: version 4, flags 8, wave_n 12, wave_frames
@@ -4661,6 +4661,62 @@ and its preview has been looked at.
   f the fraction between two frames (FRAME_CORR is logged by the bake; 0.36 in the test run).
 - **Test run's numbers (seed 42):** RMS slope 0.343 at frame 0, choppiness 1.10, foam cover 8-9 %, max_slope 1.10,
   max_height 0.71 m, the loop's last step 1.03 x a usual one, foam one loop on differs by 0.00 %.
+
+## Water v2 pack, part 2: in the game (2026-12-14, build 1158; owner: "A new Waterpack is also running in colab once it reaches Google drive intergate it and give me a playable link")
+The L4 run of `bake_water_v2.ipynb` (seed 42, FULL_ULTRA, `ckpts_v2`, ALL DONE 05:46 UTC) is in the game as
+`site/assets/aaa/waterpack_v2.bin.gz` (13.4 MB gzip, 17.0 MB raw). Drive's connector reads at most 10 MB, so the pack was
+rebuilt here from the run's three checkpoints with the notebook's own writer (cell 2 of 0eaa008): the same size to the
+byte as Drive's file, header as status.txt. `preview_water_v2.png` was looked at first: the loop's seam and the 2x2
+tiling do not show, caustics loop 1.00x, the optics table is smooth. (Its "stormy jungle" render looks blocky: that is
+the notebook's preview renderer, not the pack.)
+- **Loading** (`aaapacks.js` `loadWaterPack`): v2, and v1 only if v2 is missing or cannot be read (another shape, a cut
+  file: v1's waves rather than none), so one pack is fetched when v2 works; `?waterpack=1` fetches v1 alone, as before.
+  The waves and caustics are undeltaed where they lie into the same storage buffer (binding 25, no texture slot:
+  `painted.js` has none left), and that one read copy (17 MB) is kept for the page, so a change of place neither fetches
+  nor undeltas it again (fetchBin keeps no second copy of the raw bytes). The pack's numbers are made WGSL constants of
+  the ground's shader when it is built (`terrainPainted(usePbrTex, aaa.water)`: max slope, max height, the frame
+  correlation, this place's row of the optics table, prairie 0, desert 1, snow 2, jungle 3, none elsewhere), and only the
+  version in use is compiled. The frame correlation is taken from the header's last word if a bake writes it, else 0.3636
+  for this bake (seed 42, from its log), else 1 (no gain). The tag in the corner ends `+w2` with v2, and the Costs
+  report's first lines name the water pack (`water v2, 17039424 bytes`), so a default run and a `?waterpack=1` run can
+  be told apart.
+- **Waves** (`painted.js` `wp2Wave`): the slopes as baked (RMS 0.32; v1's tile read 0.38 and was not physical), on a 24 m
+  tile (v1 14 m), two frames blended with the slope gain 1 / sqrt(1 - 2 f (1 - f) (1 - 0.3636)) so a blend is as steep as
+  a frame (no shimmer four times a second). **v2 stores the slope (+dH/dx, +dH/dz: correlation 0.965 and 0.976 with the
+  height's own differences), v1 stored the normal's lean (-dH/dx)**, so v2's are subtracted from the normal: added as
+  v1's were (the first commit, a150854, never deployed), every crest was lit as a trough.
+- **Caustics** (`wp2Caust`): the same waves traced onto the bed in colour, stored as I / (I + 3) and read back to I, mean
+  1, capped at 3.5 (p99 3.12). The bed gets (I - 1): light moved about, none made. v1 added (brightP - 0.85), +0.57 on
+  average, so v1's shallows were half again as bright as the sun allows. Each texel is turned back into I before it is
+  blended with its neighbours and the next frame: blended first, the curve's bend lost 2 to 5% of the light on average,
+  more half-way between frames (a 4 Hz flicker on the bed).
+- **Foam** (`wpFoam`): v2's foam is the breaking crests and their lace. Through the game's wind ramp it covers about 0.85%
+  of the water at 7 m/s and 3.3% at 14 m/s (Monahan's whitecaps: about 0.3% and 3%). v1's foam hardly ever passed the
+  threshold (mean 0.003).
+- **Optics** (`wp2Through`, `?optics=0` to go back): the table holds the sun's photon-traced light reaching the bed
+  (notebook cell 5: rows by the sun's height as the bake drew it, 0.05 + 0.95 (r + 0.5) / 16, not r / 15 as its log line
+  says; columns sqrt(d / 12)), and every entry carries the surface's Fresnel loss on the way in (2% overhead, 47% at a sun
+  0.15 up), which is no part of the water's colour. The shader divides that out (the same row at no depth), then adds
+  the way back up to the eye by Beer-Lambert along the eye's own slant: through = T^(1 + mu_sun / mu_eye), both cosines
+  under the surface. Read as it was first (the sun's one-way T as the view's), a film of water went 15 to 60% deep
+  colour at dawn and dusk. Now, 1 m deep, sun and eye overhead: prairie (0.37, 0.68, 0.60), desert (0.45, 0.81, 0.83),
+  snow (0.41, 0.77, 0.84), jungle (0.31, 0.63, 0.48), green, clear, glacial and tea-dark; 5 mm: 0.99 to 1 at any sun.
+  The old colours were one hand-set exp(-d (1.6, 0.42, 0.30)), (0.20, 0.66, 0.74) at 1 m: too much red taken, too little
+  blue. From the bank the change hardly shows (the sky's reflection rules); from above the shallows are a little warmer.
+- **Cost**: per water pixel inside the waves' fade, 16 storage reads for the waves and caustics (as v1) and 6 for the
+  optics (every water pixel in the four biomes, also past the fade); the numbers are constants, so no other reads. But
+  the waves and caustics span 1 MB of the buffer at a time (two 256 KB frames of each; v1 128 KB), about a phone GPU's
+  L2: more cache misses on big water (the Jungle's rivers, the desert's lake). Not measured on the phone yet: a Costs run
+  at water, default against `?waterpack=1`, will show it. If it costs, the first cuts are the caustics' second frame
+  (blend in time only on the waves) and a shorter fade. The download is 13.4 MB (v1 1.8 MB); gunzip about 0.3 s, undelta
+  30 ms, once a page.
+- **Checks**: a review in three lenses (layout, runtime, physics) found the slope's sign, the optics' meaning and rows,
+  the caustics' blend, the missing fallback and the hard-set frame correlation; all fixed as above. shader-forms, lod,
+  bench-costs, vs-count (no change), all 34 node suites; the loader on the real file (its first texels equal the bake's
+  checkpoint byte for byte; a cut file and a 64-frame header are refused and v1 is loaded); `tools/tests/water-pack-ab.js`
+  on the rig in all four biomes (deepest water near the start, a shot from the bank and one from 40 m up; no GPU errors).
+- **Not used yet**: the table's GGX Fresnel and shore-surf blocks; the bake's wind runs 0.35 rad from +x (the game's
+  DUNE_DIR is 0.273 rad, 4.4 degrees off; not turned).
 
 ## The Jungle's frame: what it sends, and the first exact savings (2026-12-13, build 1131)
 The owner asked for 30 fps held in the hardest place, the Jungle, **with the same picture or a better one**. No phone
@@ -5112,3 +5168,136 @@ shrink with the picture, so it is work a plant or a corner, or pixels hidden beh
 - **Phone switches added**: `?facts=0`, `?nearfirst=0` (not `?near=0`: that is the land's fine grains, build 1053; the
   first form of this round used it and the all-off check caught it), `?farflat=0`, `?cover=0`. New tools: `frag-census.js`,
   `keep-pipelines.init.js`, `quad-fill.js`, `view-share.js`; `phys.cjs --init <file>`.
+
+- **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
+  (5-15 degrees), and one with a storm on.
+
+## Sand runs down the face and skips off the crest (2026-12-13, physics-gpt, build 1124)
+A slide used to put motes up to a metre above the face, already at wind speed. In a crosswind they covered the dune
+in a pale sheet. The sand in the fields could move downhill while the grains all went the other way.
+- **The bed** (`src/gpu/wgsl/sim.js`): the slope at rest stays 0.66. Once running, 0.51 from 0.57, with the old grip, paired
+  transfers and limits. A slide and a runner kick fines out of the bed into the air. The five heights the wind already
+  reads pick out a sharp lip. More sand lifts there and in moderate gusts, same threshold on the flat and same storm rate.
+- **The grains**: the four heights read for contact give the slope too. A low start down the face, a kick away from the
+  foot, shorter hops as speed is lost unless the wind feeds them. Smaller streaks, flecks of light and shade, fewer
+  births far off, leaving room for other kinds. Same passes, schedules, buffers and texture reads in the code.
+- **Rig** (`tools/tests/sand-motion.js`, SwiftShader, 816 x 384, turns of 4, `&nogov&nofolk&nostream&unroll=0`,
+  old -> new): on the desert ridge at step 12, 55 -> 600 grains in view without a power (1.11 -> 8.04 m3 airborne
+  over the window). In the lab's 10 m/s crosswind, grains within 35 cm of the surface 2839 -> 16386 with 57720 -> 23819
+  in all. After a 38 m/s gust and 1.2 s to settle, bed plus air changed -0.0177% -> -0.0176%.
+- **Timing**: lab medians in ms/run, sand and snow 320 -> 193, particles 172 -> 139, particles air 64 -> 52,
+  picture 1172 -> 1145. On the ridge, respectively 3341 -> 3221, 141 -> 172, 28 -> 46 and 2598 -> 3146.
+  Desert draws and particles came out dearer. Only three pictures each, the old desert run overlapped unit tests,
+  and even the lab's times varied widely. No phone speed inferred.
+- **Checks**: looked at both sets of pictures, no GPU errors. Nine suites and unroll pass, `vs-count` unchanged
+  (32/52/28 against af06ecd). `?place=desert&at=dune` starts on the test crest, add `&sand=0` for the old shaders.
+  Still wanted: S23 Ultra BIOMES COSTS for both settings, including the sand and snow form kept. Not measured on the
+  phone, no long-run dune migration or all-powers check.
+
+## The powers' rings carry spray, powder and leaves (2026-12-13, physics-gpt, build 1125)
+A ring passed before new grains could pick up speed. It raised tan dust on snow and left round blue clumps on water.
+- **The push** (`src/gpu/wgsl/sim.js`): the rings already sent by Slam, Gust, strikes, bursts and releases launch
+  what they hit out and up. Low lifted water breaks into falling drops. Cold ground throws powder, damp roots hold
+  dust, grass loses some height, crowns and flowers shed leaves and petals. Thinned dense leaf births after the
+  first pictures hid the player. Water flows out under the old stability cap. The strongest ring drives a short gust
+  on the coarse wind field (one spare uniform lane, `gpu/sim.js`). No extra passes, loops or texture reads.
+- **Rig** (`tools/tests/power-impact.js`, lab, 816 x 384, turns of four, 10 m Gravity Slam, old -> new, within 30 m):
+  pond at 1/3 s, small splash drops 0 -> 3666, fastest wind 3.21 -> 6.99 m/s. Another 1.4 s on, 0 drops and 3.22 m/s.
+  No lone half-metre water spikes at either sample. Tan dust on snow 1385 -> 0. After the meadow hit, leaves
+  25019 -> 8608. SwiftShader medians ms/run: wind 2.00 -> 1.83, water flux 31.71 -> 29.26, flowers 55.69 -> 44.80,
+  particles 225 -> 172, picture 1367 -> 1288. Even unchanged stages varied widely. No speed claim.
+- **Checks**: inspected six picture pairs, no GPU errors. `?impact=0` matches 1124's shaders. Nine suites, unroll,
+  powers and powers2, vertex counts 32/52/28 unchanged. No phone timing, repeated-cast stress or all-powers pass yet.
+
+## The surge carries its ripples and breaks over the bed (2026-12-13, physics-gpt, build 1126)
+A fast shallow surge looked much like a still pond. The pack's waves and caustics also slid by local velocity
+times the whole time played, stretching across neighbouring currents.
+- **Water** (`sim.js` and `painted.js` in gpu/wgsl): carry ripple height and vertical speed from upstream out of
+  the four neighbours in hand, a quarter cell at most, less on longer steps. A current outrunning shallow waves
+  raises broken crests and foam. Nearby spray skips out of fast shallows. Running water wets even thin margins,
+  colours with stirred sand and leaves a blue-grey slush line on snow. Pack waves travel by accumulated wind.
+  Same solver for depth, steps and buffers. Cut the first trial's stripes and wave strength. Sharing the ripple
+  reads with foam saves two texture samples per water pixel.
+- **Rig** (`tools/tests/liquid-motion.js`, lab with prairie paint, 816 x 384, turns of four, before -> after):
+  10 m surge on the dune at 0.6 s, ripple cells over 1 cm 0 -> 1912, water in the test square 145.66 -> 145.70 m3.
+  Another 0.87 s on, peak flow 5.82 -> 5.76 m/s. On snow, two cells over half wet left with less than 12 mm
+  of water, up from none. No ripple hit the 25 cm stop in the six samples.
+- **Times** (SwiftShader medians, ms/run): fine detail 47.37 -> 36.66, ground 165.72 -> 115, particles
+  176.79 -> 101.16, picture 3290 -> 2329. The previous trial drew in 3985 and even unchanged water flux varied
+  30.48 -> 20.74. Six pictures each, large machine variation, no speed claim.
+- **Checks**: looked at all six pairs, zero GPU errors. Nine suites, shore, waterball and unroll pass, vertex
+  reads 32/52/28 unchanged. `?liquid=0` matches 1125. S23 Ultra BIOMES COSTS, prolonged floods and long sessions
+  unmeasured. The sand tint represents local stirring only.
+
+## The air keeps some of the whirl (2026-12-13, physics-gpt, build 1127)
+The funnel carried nearly the whole pool up in one bunch, much of it dust even on the meadow. Let go and
+there was hardly any turn in the air below. A small puff of mist kept its launch speed its whole life.
+- **Wind** (`gpu/wgsl/sim.js`): push the surrounding air towards a limited turning speed. Converging air and
+  uphill slopes lift, the back of the gust comes down. Neighbouring particles ride the same rolls, with some
+  flutter. A gust lifts powder and fines, roots and wet ground hold back dust. Limit petals and brush dust in
+  the funnel. Small mist puffs yield to the weather after their throw (`game/powers.js`). No extra steps,
+  buffers or texture reads.
+- **Rig** (`tools/tests/air-motion.js`, lab, 816 x 384, turns of four, within 30 m, old -> new): meadow whirl
+  at 28 steps, dust 33713 -> 629, leaves 2147 -> 9158. 13 steps after release, peak tangential air speed
+  2.96 -> 7.37 m/s and particles circling above 6 m/s 2228 -> 16216. After the dune gust, grains over 3 m
+  above the initial bed 354 -> 914. Little change to see in powder against snow. Mist unit test against a
+  headwind, after 8 s 24.8 m forward -> 5.0 m back.
+- **Checks**: looked at six pairs, no GPU errors. SwiftShader medians ms/run wind 2.65 -> 2.67, particles
+  171.52 -> 177.45, picture 1995 -> 1965. Nine suites, unroll, powers, powers2, whirl and mist carry pass.
+  Vertex reads 32/52/28 unchanged. `?air=0` for 1126. No phone timings or smoke plume picture yet.
+
+## A gust through the crowns (2026-12-13, physics-gpt, build 1128)
+Wind put all the tree litter into a layer a few metres off the ground. Twigs did not fly at all.
+- **Foliage** (`gpu/wgsl/sim.js`, `particles.js`): distinguish leaves torn from the canopy from those on
+  the ground. The last two hundredths of a leaf's own number give a broken twig under a sharp shock or
+  high wind. It spins, falls faster, skips on landing and floats with the current. Leaves slip from side
+  to side as they fall. Smaller leaves and petals turn dark and light. Forks and pointed leaves use the
+  existing cards, with sizes counted by the governor too. No new slots, passes or texture reads.
+- **Rig** (`tools/tests/plant-motion.js`, 816 x 384, turns of four, before -> after): 34 m/s for 11 steps
+  over the lab canopy, 1226 leaf slots used both ways, 0 -> 25 of them twigs. Foliage over 4 m above the
+  original surface 0 -> 828. The 18 m/s gust in the daisies snapped none. In the desert grove
+  (`?place=desert&at=palms`), 904 slots both ways, 0 -> 20 twigs and 0 -> 647 pieces over 4 m.
+- **Times**: SwiftShader lab medians ms/run particles 184.86 -> 193.48, flowers 54.68 -> 52.84,
+  particles air 52.63 -> 77.93, picture 2317 -> 2259. Four draws. In the grove particles 112.1 -> 99.35,
+  particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
+- **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
+  32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.
+
+## The physics program (2026-12-14, builds 1146 on; owner: "focus on the physics aspect of the game from now on only ... make the physics aspect of the game better 10x ... actually 10 fold upgrade as well not just words")
+Every physics system was mapped first (a workflow of readers, a synthesis and a critic: 30 scorecard items, 17 bugs to
+fix first, six rounds), then the rounds were built one by one, each measured before and after on the rig or in node.
+Switches to compare with the old physics: `?body=0` (the player's old body), `?sway=0` (plants lean with the wind of the
+moment instead of swinging on springs).
+- **Round 1, a real player body and 18 confirmed bugs** (`game/player.js`, `main.js`, `gpu/sim.js`, `gpu/wgsl/sim.js`,
+  `game/folk.js`, `game/waterball.js`): the vertical step is exact for gravity (trapezoid), so a jump is as high at 10 and
+  at 120 fps (within 1.5%); a long fall tends to 55 m/s through air drag (AIR_K = g/55^2); fast flight is swept so it
+  never passes through a thin ridge; the feet stand on the true ground under them (the probe's slot 15 gives its slope),
+  slopes the Sword cut are walked; a wall pushed out of takes the way into it away. Among the bugs: the ring of force's
+  updraft and a whirl's spin were added twice, snow was born far above the eye, folk saw only 120 points, a kick grew with
+  the frame rate, melting snow did not wet the ground, the census missed slots. Tests: `player-body.test.mjs`,
+  `feet-on-slope.js`; `flight.test.mjs` 63/63 (a cliff flown into is slid up no more steeply than FLY.climb, 4 in 1; a
+  sheer wall holds a flyer).
+- **Round 1b, water that stays put and air that only carries heat** (`gpu/wgsl/sim.js`, `cloudbody.js`, `gpu/sim.js`):
+  measured with `tools/tests/water-honest.js` on the lab pond (old -> new): a calm pond's steady loss 0.71 -> 0.06 m/h (a
+  built pond soaks only what stands above its own water table; only a thin film evaporates fast); a 7 m/s breeze for
+  30 s lost 12% of the pond with a 1 m lean and a 486 m3 film 3.9 m up the bank -> 0.05%, a 0.03 m lean, 0.5 m3 0.02 m up
+  (wind stress quadratic in the wind, on water that is there to push, the wind power's push weighted by how hard its stream
+  holds); water poured on a slope 3.5 -> 4.3 m/s. WIND's w is heat only; the ring of force lifts only where its band has
+  swept; the baked CFD wind turns with the live wind (U.cfd); the probes feel portal and gravity winds.
+- **Round 3, bodies that hit things** (CPU; `game/folk.js`, new `game/trunks.js`, `game/player.js`, `game/camera.js`,
+  `game/powers.js`): villagers and animals keep their feet on ledges and slopes (a ledge test that is the same at every
+  frame rate), skid with the ground's friction (earth 0.6, sand 0.45, ice 0.05, a skin of snow 0.15, deep snow ploughs),
+  fall at their own terminal speed, bump each other (4 m grid, e = 0.2), slide round houses, are hit by shots that stop on
+  trunks; dead birds fall and lie. The player is stopped by tree trunks (swept, so a sprint or fast flight never passes
+  through one), giants included; the camera keeps above water exactly at shores and does not pump through woods;
+  fireballs burst on crowns and on folk; burnt and taken trees stop blocking. Tests: `folk-bodies`, `trunks`,
+  `camera-water`, `fireball-hits` (all node). Left: trees felled flat by gather or crush, and fire spread past a burst,
+  are known only on the GPU, so they still block.
+- **Round 4, plants on springs** (`gpu/plants.js` PLANT_FACTS; `?sway=0`): every plant drawn is a damped spring, kept per
+  place (`swayBuf`, `swayAtBuf`), stepped exactly once a frame: a tall tree swings at about 0.45 Hz (kapok) to 0.7 Hz
+  (pine), grass and bushes faster; damping grows with the wind (crown drag). A blast laying a grove over lets it swing
+  back past upright and ring down; rings and bolts push the springs instead of drawing a made-up wave in the vertex.
+  `tools/tests/sway-spring.js` (desert grove, runs alone, about 13 minutes): a ring of force passing from 45 m off laid
+  2065 plants over and 2050 of them (99.3%) swung back past upright, the first swing back 0.27 of the lay-over, the turns
+  6, 9 and 21 frames after the peak; a 25 m/s stream held leans the grove 0.92; once it stops the grid's wind dies from
+  11.6 to 3.0 m/s over a second and the lean with it, 0.68 to 0.23 (no jump: the air itself slows, so the plants follow).
