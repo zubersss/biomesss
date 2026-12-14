@@ -1,5 +1,5 @@
 // The Tornado walking over a grove (physics round W12, game/tornado.js). A tornado of the power's (R 36 m, v_max
-// TORNADO.speed[1]: 45 m/s, 70 with ?tornado=0) walks east at 12 m/s through the thickest grove round the player in a
+// TORNADO.speed[1], 70 m/s, with ?tornado=0 too) walks east at 12 m/s through the thickest grove round the player in a
 // 6 m/s west wind, its ground speed in its air (Sim.whirlGo); then: the cells whose trees lie (the 'flat' mark over
 // 0.5) on each side of its track, and the way the felled trees lie (their springs: a felled tree keeps the lean it
 // fell with), as the tornado twin measures it: in toward the track (+) and along it (+ forward). `strong`: the side
@@ -9,7 +9,7 @@
 g.pause(true);
 const { engine, world, gpu, map } = g, dev = gpu.device, P = engine.plants;
 const honest = !/tornado=0/.test(location.search);
-const V = honest ? 45 : 70, R = 36, GO = 12;
+const V = 70, R = 36, GO = 12;
 world.gust = 0; world.rain = 0; h.clearBrushes();
 async function step(shot) { world.time += world.dt; engine.frame(g.scene); await dev.queue.onSubmittedWorkDone(); if (gpu.errors || gpu.lost) throw Error('Frame failed'); if (shot) await window.__shot(shot); }
 const pl = P._pl && P._pl.data;

@@ -18,8 +18,11 @@
 //              held at alpha delta above the layer. delta = rc: the corner flow, where the inflow turns up, is as
 //              deep as the core is wide (Lewellen, Lewellen and Xia 2000; Kosiba and Wurman 2013 measured the
 //              strongest inflow and swirl in the lowest tens of metres). So w0 = 0.4 Gamma / (pi rc) = 1.25 v_max.
-//   its speed  the Tornado's v_max: 24 to 45 m/s (SPEED), EF0 to EF1 (the 3 s gust: EF0 29 to 38, EF1 38 to 49 m/s).
-//              It was 70 (EF3).
+//   its speed  the Tornado's v_max, as it was: 24 to 70 m/s by how long it is held (SPEED; powers.js TORNADO), EF3 at
+//              full (the 3 s gust: EF3 61 to 74 m/s). A vortex 36 m across turning at 70 m/s is a real tornado's.
+//   its lift   what it carries rises no faster than the air does: inside the core, where the updraft is alpha z, a
+//              body (the player, the folk) is lifted no faster than alpha times the height of its middle (BODY_MID)
+//              (airUpAt), so none is shot out of the top. Outside the core the debris cloud's funnel carries it.
 //   its walk   a tornado goes with the wind of the storm it hangs from, the mean of the wind from the ground to
 //              3 km (STEER_TOP): the W9 profile (game/shear.js) averaged up the column, so faster than the wind at
 //              10 m and turned to its right. A slide of the thumb adds its own way and speed. Its ground speed is
@@ -38,7 +41,8 @@
 export const TORNADO_ON = typeof location === 'undefined' || new URLSearchParams(location.search).get('tornado') !== '0';
 export const CORE = 0.33;              // (v_max at this share of the whirl's radius: where it always was)
 export const INFLOW = 0.4;             // (tan of the inflow angle at the surface: 22 degrees)
-export const SPEED = [24, 45];         // (m/s: the Tornado's v_max, EF0 to EF1)
+export const SPEED = [24, 70];         // (m/s: the Tornado's v_max, EF3 at full)
+export const BODY_MID = 0.9;           // (m: the middle of a grown body over its feet, where the air's push on it acts)
 export const STEER_TOP = 3000;         // (m: a tornado goes with the mean wind from the ground to here)
 const KAPPA = 0.4;
 // x at the swirl's peak: the root of 2 x2 exp(-x2) = 1 - exp(-x2), by Newton's method
@@ -58,6 +62,19 @@ export const updraftAt = (d, z, R, vmax) => {
   const rc = Math.max(coreOf(R), 1e-3);
   return updraftTop(R, vmax) * Math.min(Math.max(z, 0) / rc, 1) * Math.exp(-(d * d) / (rc * rc));
 };
+// The fastest a body whose middle is zb m over the ground may be lifted at (x, z) (m/s): inside a whirl's core the
+// updraft there, alpha zb (held at w0 over the inflow layer); Infinity outside every core. wh: the whirls as main.js
+// keeps them (world.whirls: x, z, radius, v_max, four of them)
+export function airUpAt(wh, x, z, zb) {
+  let cap = Infinity;
+  if (!wh || !TORNADO_ON) return cap;
+  for (let i = 0; i < 4; i++) {
+    const s = wh[i * 4 + 3]; if (!(s > 0)) continue;
+    const R = wh[i * 4 + 2], rc = Math.max(coreOf(R), 1e-3), d = Math.hypot(x - wh[i * 4], z - wh[i * 4 + 1]);
+    if (d < rc) cap = Math.min(cap, updraftTop(R, s) * Math.min(Math.max(zb, 0) / rc, 1));
+  }
+  return cap;
+}
 // The steering wind: the mean over 0..STEER_TOP of the W9 profile, as a turn and a factor on the grid's 10 m wind
 // (a, b: steer(w) = (a wx - b wz, b wx + a wz)). Worked out once per land.
 const steerCache = new Map();

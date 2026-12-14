@@ -10,12 +10,13 @@ import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
-import { Player, BODY } from './game/player.js';
+import { Player, BODY, G } from './game/player.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { windAt as gustWindAt } from './game/gusts.js';
 import { SHEAR, landOf, windAtHeight } from './game/shear.js';
+import { airUpAt, BODY_MID } from './game/tornado.js';
 const FLY_W = [0, 0];        // (the flyer's wind at its height, rewritten)
 const DEVIL_W = [0, 0];      // (a dust devil's wind, rewritten)
 import { CloudPush } from './game/cloudpush.js';
@@ -638,6 +639,10 @@ function frame(t, interval) {
   { const high = smoothstep(18, 28, player.y - around.solid), g = lifted.gravity, up = lifted.up;
     around.gravity = g < 1 ? g + (1 - g) * high : g;
     around.pullY = up > 0 ? up * (1 - high) : up;
+    // (round W12: inside a whirl's core the player rises no faster than the air there, alpha z at the body's middle
+    // (game/tornado.js airUpAt): past it the whirl's push holds them, it does not hurl them out of the top)
+    { const cap = airUpAt(world.whirls, player.x, player.z, player.y - around.solid + BODY_MID);
+      if (!player.flying && player.vy >= cap && around.pullY > 0) around.pullY = Math.min(around.pullY, G * around.gravity); }
     // (a flyer's own flight steadies them there; this is for those carried up)
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
   const wasFlying = player.flying;

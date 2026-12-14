@@ -219,10 +219,10 @@ export function newsLine(power) { const a = ABILITIES[power]; return a && a.leng
 // where it stands it lives as long and wanders with the wind. Tapped, it is there at once and walks away from the
 // eye. One walks at a time. The simulation is asked what it stands on (Powers.watch): over water it is a
 // waterspout, over fire a fire whirl.
-// (round W12, game/tornado.js: its swirl is Burgers-Rott's, `speed` its v_max, EF0 to EF1 (24 to 45 m/s; it was
-// 70, EF3); let go, it goes with the storm's wind, the mean from the ground to 3 km, and the thumb's slide on top;
+// (round W12, game/tornado.js: its swirl is Burgers-Rott's, `speed` its v_max, EF3 at full (the 3 s gust 61 to
+// 74 m/s); let go, it goes with the storm's wind, the mean from the ground to 3 km, and the thumb's slide on top;
 // fed while the thumb is down, the ground's drag spins it down once it is not)
-export const TORNADO = { speed: TORNADO_ON ? T_SPEED : [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
+export const TORNADO = { speed: T_SPEED, wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
 // The Throw (Gravity's second button): held, a gather like any other; slid, the gather leaves the hand with what
 // hangs in its middle and flies the way the thumb went at `speed` m/s (by how far the thumb is slid; steered while
 // the thumb stays down) for `life` s, and where it stops everything comes down and a ring runs out, as from a

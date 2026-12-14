@@ -69,6 +69,7 @@ import { FolkCut } from './folkcut.js';
 const BM = [0, 0];                    // (a move through the Space power's bends: one array, rewritten)
 import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
+import { airUpAt, BODY_MID } from './tornado.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 const G = 9.8;
@@ -96,6 +97,8 @@ export function funnelAir(wh, x, z, hag, o) {
     const rise = s * 0.42 * (1 - 0.75 * smoothstep(0.7, 1.15, t));
     o[0] += (-nz * round + nx * inout) * f; o[1] += (nx * round + nz * inout) * f; o[2] += rise * f; o[3] += f;
   }
+  // (round W12: inside a core no faster than the air there rises, alpha z at the body's middle: game/tornado.js)
+  o[2] = Math.min(o[2], airUpAt(wh, x, z, hag + BODY_MID));
   return o;
 }
 const FW = [0, 0, 0, 0];             // (funnelAir's numbers for the one being moved: one array, rewritten)

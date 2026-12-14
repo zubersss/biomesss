@@ -5636,9 +5636,13 @@ total energy, which the mean wind dominates.
   v = Gamma / (2 pi r) (1 - exp(-r2 / rc2)). The peak sits at 1.1209 rc, set where it was drawn (0.33 R).
 - **Inflow**: u_r = 0.4 v, 22 degrees across the circles. Near the middle this is Burgers' alpha r / 2.
 - **Updraft**: what runs in through a circle within the inflow layer (depth rc, the corner flow) goes up through it
-  as w0 exp(-r2 / rc2). It balances at every r, with w0 = 0.4 Gamma / (pi rc) = 1.25 v_max: 56 m/s for the Tornado
-  (it was 35), 21 for a dust devil (it was 8.5).
-- **v_max**: 24 to 45 m/s, EF0 to EF1.
+  as w0 exp(-r2 / rc2). It balances at every r, with w0 = 0.4 Gamma / (pi rc) = 1.25 v_max: 88 m/s for the Tornado
+  at full (it was 35), 21 for a dust devil (it was 8.5).
+- **v_max**: 24 to 70 m/s, as before. Labelled EF3 at full (3 s gust 61 to 74 m/s): a 36 m vortex at 70 m/s is a
+  real tornado.
+- **Lift**: inside the core, nobody rises faster than the air: alpha times the height of the body's middle
+  (tornado.js airUpAt, BODY_MID 0.9 m). The folk's funnel air is capped at it. Once the player rises that fast, the
+  whirl's push is held to gravity's.
 - **Walk**: with the mean W9 wind from 0 to 3 km (shear.js windAtHeight), 1.6 to 2.6 times the 10 m wind and 24
   degrees to its right, plus the slide. Its ground speed is in its air: Sim.whirlGo (a new 64-byte uniform field
   after `cfd`) replaces the weather's wind over its area (with the draw-in, so not for what is only turned).
@@ -5651,7 +5655,8 @@ total energy, which the mean wind dominates.
 - **Cost**: only while a whirl is live (it was already skipped otherwise). Per whirl per cell, about 6 ALU and 1 exp
   more, plus one uniform vec4 read and no texture loads. No new textures or buffers.
 - **Twin** (`tools/tests/tornado.test.mjs`): checks the profile, mass to 1e-3, the steering, and the spin-down (the
-  same at 30 and 60 Hz to 1e-13). A tornado walking over a forest fells a convergent, lopsided swath. Where its
-  turning adds to its walk, every tree falls in toward the track and forward. On the other side they fall backward
-  and, on the whole, barely in. The old whirl's weak side fell out (-0.68).
+  same at 30 and 60 Hz to 1e-13), and the lift. A 70 m/s tornado walking over a forest fells a lopsided swath that
+  converges as a whole (693 trees fall; the old whirl felled 81). Where its turning adds to its walk, every tree falls
+  in (mean 0.77) and forward (0.54). On the other side they fall back along the track, a little outward (-0.30): a
+  vortex this fast walking this slowly leaves that.
 - **Rig**: `tools/tests/tornado-walk.js` (desert grove, 12 m/s east; ?tornado=0 for the old).

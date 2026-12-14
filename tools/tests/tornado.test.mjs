@@ -9,14 +9,18 @@
 //              (1.6 to 2.6 times it by the land, 24 degrees)
 //   spin-down  let go, the ground's drag takes it down as v0 / (1 + Cd v0 t / delta): the same after 12 s whether
 //              stepped at 30 or 60 Hz (to 1e-9), and faster the rougher the land
+//   lift       inside the core folk and the player rise no faster than the air, alpha z at the body's middle
 //   felling    a tornado walking over a forest: the trees whose crowns feel more than U_crit fall along a swath; on
 //              both sides of the track they fall in toward it (the convergent pattern that tells a tornado from a
 //              downburst's starburst): all of them on the side where its turning adds to its walk, where they also
-//              fall forward, and more of them (the swath is lopsided); on the other side, where the turning runs
-//              against the walk, on the whole still in (the old whirl's fell out there). The same field through the
-//              old whirl (?tornado=0) for the record.
+//              fall forward, and more of them (the swath is lopsided), and over the swath as a whole. On the other
+//              side, where a 70 m/s turning runs against a 10 to 20 m/s walk, they fall back along the track, the
+//              swirl's way (the cycloid's backward loop), a little outward on the whole: what a vortex that fast and
+//              that slow leaves. The same field through the old whirl (?tornado=0) for the record.
 // node tools/tests/tornado.test.mjs (exits 1 on a failure)
-import { PEAK_X, F_PEAK, CORE, INFLOW, SPEED, coreOf, gammaOf, swirlAt, inflowAt, updraftAt, updraftTop, steerOf, dragOf, SPIN, tornadoWGSL, swirlLetWGSL } from '../../src/game/tornado.js';
+import { PEAK_X, F_PEAK, CORE, INFLOW, SPEED, BODY_MID, coreOf, gammaOf, swirlAt, inflowAt, updraftAt, updraftTop, steerOf, dragOf, SPIN, airUpAt, tornadoWGSL, swirlLetWGSL } from '../../src/game/tornado.js';
+import { funnelAir } from '../../src/game/folk.js';
+import { G as G0 } from '../../src/game/player.js';
 import { windAtHeight, landOf } from '../../src/game/shear.js';
 import { uCrit, fellStep } from '../../src/game/treeload.js';
 const fails = [], out = {};
@@ -63,6 +67,23 @@ out.spin = {};
 for (const id of ['desert', 'snow', 'prairie', 'jungle']) { const z0 = landOf({ id }).z0; out.spin[id] = { cd: +dragOf(rc, z0).toFixed(4), kept12s: +(spin(z0, 30) / V).toFixed(3), d3060: Math.abs(spin(z0, 30) - spin(z0, 60)) }; }
 check('spin-down: the same at 30 and 60 Hz (to 1e-9), exact, and the rougher land takes more', Object.values(out.spin).every(s => s.d3060 < 1e-9) && out.spin.snow.kept12s > out.spin.desert.kept12s && out.spin.desert.kept12s > out.spin.prairie.kept12s && out.spin.prairie.kept12s > out.spin.jungle.kept12s, out.spin);
 
+// lift: inside the core nobody rises faster than the air there, alpha z at the body's middle. The folk: the funnel's
+// air they are drawn to (folk.js funnelAir); the player: lifted as main.js has it (the probe's 1.4 w0 at the
+// middle), its push held to gravity's once they rise as fast as the air
+{
+  const wh = new Float32Array([500, 500, R, V, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), o = [0, 0, 0, 0];
+  let worst = -Infinity;
+  for (const d of [0, 0.3 * rc, 0.7 * rc, 0.95 * rc]) for (const hag of [0, 0.5, 2, 5, 20]) {
+    funnelAir(wh, 500 + d, 500, hag, o); worst = Math.max(worst, o[2] - alpha * Math.min(hag + BODY_MID, rc));
+  }
+  const climb = hz => { const dt = 1 / hz; let y = 0, vy = 0, over = 0; for (let t = 0; t < 6; t += dt) {
+    let pull = 1.4 * updraftTop(R, V); const cap = airUpAt(wh, 500, 500, y + BODY_MID);
+    if (vy >= cap) pull = Math.min(pull, G0); vy += (-G0 + pull) * dt; y = Math.max(y + vy * dt, 0); if (y <= 0) vy = Math.max(vy, 0);
+    over = Math.max(over, vy - airUpAt(wh, 500, 500, y + BODY_MID)); } return { over: +over.toFixed(2), y: +y.toFixed(1) }; };
+  out.lift = { folkWorstOver: +worst.toFixed(6), player30: climb(30), player60: climb(60), alpha: +alpha.toFixed(2), oneStep30: +((1.4 * updraftTop(R, V) - G0) / 30).toFixed(2) };
+  check('lift: inside the core folk are drawn up no faster than alpha z at their middle; the player overshoots it by no more than one step', worst <= 1e-9 && out.lift.player30.over <= out.lift.oneStep30 + 1e-6 && out.lift.player60.over <= out.lift.oneStep30 / 2 + 1e-6, out.lift);
+}
+
 // felling: a tornado walks along +x over a forest. The air at each crown: the weather's wind w, the whirl's swirl and
 // inflow, and (new) its own ground speed in place of the weather's wind over its area. A cell's trees fall when the
 // felling law has built to one (treeload.js fellStep), along the wind of that moment.
@@ -102,8 +123,8 @@ function fell(honest, slide) {
     weak: { n: weak.length, inward: +sum(weak, q => q.fall[1] > 0 ? 1 : 0).toFixed(3), forward: +sum(weak, q => q.fall[0]).toFixed(3), inwardMean: +sum(weak, q => q.fall[1]).toFixed(3) } };
 }
 out.fell = { standing: fell(true, 0), slid: fell(true, 10), oldStanding: fell(false, 0), oldSlid: fell(false, 10) };
-const conv = p => p.strong.n > 0 && p.weak.n > 0 && p.strong.inward === 1 && p.strong.inwardMean > 0.5 && p.weak.inwardMean > 0;
-check('felling: a swath where it walked; the trees fall in toward the track (convergent): all on the strong side, on the whole on the weak', conv(out.fell.standing) && conv(out.fell.slid), out.fell);
+const conv = p => p.strong.n > 0 && p.weak.n > 0 && p.strong.inward === 1 && p.strong.inwardMean > 0.5 && (p.strong.n * p.strong.inwardMean + p.weak.n * p.weak.inwardMean) / (p.strong.n + p.weak.n) > 0.2 && p.weak.forward < -0.5;
+check('felling: a swath where it walked, convergent: all in toward the track on the strong side and over the swath as a whole; back along it on the weak', conv(out.fell.standing) && conv(out.fell.slid), out.fell);
 check('felling: lopsided: where its turning adds to its walk more trees fall, and forward', [out.fell.standing, out.fell.slid].every(p => p.strong.n >= p.weak.n && p.strong.forward > 0.3 && p.strong.forward > p.weak.forward), out.fell);
 for (const v of [out.swirl, out.updraft, out.steer, out.spin, out.fell]) if (JSON.stringify(v).includes('null') || JSON.stringify(v).includes('NaN')) check('no NaN', false, v);
 console.log(JSON.stringify(out, null, 1));
