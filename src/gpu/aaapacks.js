@@ -320,15 +320,29 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biome
 // (as v1 was: no texture slot), laid out as painted.js's WP2_* say: the waves' frames, the caustics' frames, the optics
 // table. Its few numbers (max_slope, max_height_m, the frame correlation, this place's biome) are made constants of the
 // ground's shader (painted.js terrainPainted), not words every water pixel reads.
-// How alike two neighbouring frames' slopes are (the bake's FRAME_CORR: the shader keeps the slopes as steep between
-// frames as on them): from the header's last word if a bake writes it there, else this bake's (seed 42, logged by the
-// notebook as 0.3636), else 1, no gain at all (a rebake with another spectrum must not get this one's)
-const WP2_FRAME_CORR_42 = 0.3636;
+// How alike two neighbouring frames are, the slopes' and the caustics' light (the shader keeps the contrast as strong
+// between frames as on them): measured here on the pack's own frames, so it follows any rebake (this bake: slopes
+// 0.364, as its notebook logs; caustics 0.132, their nets of light move on far more between frames). Every 16th texel
+// of every frame with the next (the loop's last with its first): the correlation's mean over the 32 pairs (about 25 ms,
+// once a page).
+function frameCorr(bytes, frameBytes, channels, decode) {
+  let sum = 0;
+  for (let f = 0; f < 32; f++) {
+    const a = f * frameBytes, b = ((f + 1) & 31) * frameBytes;
+    let n = 0, sa = 0, sb = 0, saa = 0, sbb = 0, sab = 0;
+    for (let i = 0; i < frameBytes; i += 64) for (const k of channels) {
+      const x = decode(bytes[a + i + k]), y = decode(bytes[b + i + k]);
+      n++; sa += x; sb += y; saa += x * x; sbb += y * y; sab += x * y;
+    }
+    const va = saa / n - (sa / n) ** 2, vb = sbb / n - (sb / n) ** 2;
+    sum += va > 0 && vb > 0 ? (sab / n - (sa / n) * (sb / n)) / Math.sqrt(va * vb) : 1;
+  }
+  return Math.min(1, Math.max(0, sum / 32));
+}
 const WP2_BIOMES = { prairie: 0, desert: 1, snow: 2, jungle: 3 };
 function parseWaterPackV2(buf, dv) {
   const flags = dv.getUint32(8, true), wn = dv.getUint32(12, true), wf = dv.getUint32(16, true);
   const cn = dv.getUint32(20, true), cf = dv.getUint32(24, true), ow = dv.getUint32(28, true), oh = dv.getUint32(32, true);
-  const seed = dv.getUint32(36, true);
   const loop = dv.getFloat32(48, true), maxSlope = dv.getFloat32(52, true), maxHeight = dv.getFloat32(56, true), corrIn = dv.getFloat32(60, true);
   // (the shader is written for these sizes and this loop: a pack of any other shape is not used)
   if (flags !== 7 || wn !== 256 || wf !== 32 || cn !== 256 || cf !== 32 || ow !== 256 || oh !== 256 || Math.abs(loop - 8) > 1e-6) return null;
@@ -340,8 +354,9 @@ function parseWaterPackV2(buf, dv) {
   const at = buf.byteOffset + 64;
   const bytes = at % 4 === 0 ? new Uint8Array(buf.buffer, at, nw + nc + no) : buf.slice(64, 64 + nw + nc + no);
   undeltaRGBA(bytes.subarray(0, nw)); undeltaRGBA(bytes.subarray(nw, nw + nc));
-  const frameCorr = corrIn > 0 && corrIn < 1 ? corrIn : seed === 42 ? WP2_FRAME_CORR_42 : 1.0;
-  return { ver: 2, words: new Uint32Array(bytes.buffer, bytes.byteOffset, (nw + nc + no) / 4), maxSlope, maxHeight, frameCorr, bytes: buf.byteLength };
+  const slopeCorr = corrIn > 0 && corrIn < 1 ? corrIn : frameCorr(bytes.subarray(0, nw), nw / wf, [0, 1], v => v);
+  const caustCorr = frameCorr(bytes.subarray(nw, nw + nc), nc / cf, [1], v => 3 * (v / 255) / Math.max(1 - v / 255, 0.08));
+  return { ver: 2, words: new Uint32Array(bytes.buffer, bytes.byteOffset, (nw + nc + no) / 4), maxSlope, maxHeight, frameCorr: slopeCorr, caustCorr, bytes: buf.byteLength };
 }
 
 function parseWaterPack(buf) {
@@ -361,21 +376,43 @@ function parseWaterPack(buf) {
 
 // The water pack, fetched and read: v2, or v1 only where v2 is not there or cannot be read (a pack of another shape, a
 // cut-off file: then v1's waves rather than none; v1 is never fetched when v2 reads), or v1 alone for ?waterpack=1
+// (a pack that came but cannot be read is remembered as such, so a change of place does not fetch it again; one that
+// did not come is asked for again)
 const _waterRead = new Map();
 async function waterPackRead(url) {
   if (!_waterRead.has(url)) {
-    const p = parseWaterPack(await fetchBin(url, true, false));
-    if (!p) { console.warn('water pack not used:', url); return null; }
-    _waterRead.set(url, p);
+    const buf = await fetchBin(url, true, false);
+    const p = parseWaterPack(buf);
+    if (!p && buf) console.warn('water pack not used:', url);
+    if (p || buf) _waterRead.set(url, p);
   }
   return _waterRead.get(url);
+}
+// The colour of deep water in a biome, from the optics table's light scattered back up out of the water (rows
+// biome * 32 + 0..15, the sun's height down them; sqrt(d / 12) along): its hue a pond's depth down (3 m) and a lake's
+// (12 m), averaged over the sun's upper half and a few columns (the bytes are small numbers, 4 to 75 of 255), as unit
+// luminance (Rec. 709) for the shader to give the brightness it always had
+function waterDeepHues(words, biome) {
+  const opt = new Uint8Array(words.buffer, words.byteOffset + 4194304 * 4, 256 * 256 * 4);
+  const hue = d => {
+    const xc = Math.min(255, Math.round(Math.sqrt(d / 12) * 256 - 0.5)), sum = [0, 0, 0];
+    for (let r = 8; r < 16; r++) for (let x = Math.max(0, xc - 6); x <= Math.min(255, xc + 6); x++) {
+      const i = ((biome * 32 + r) * 256 + x) * 4;
+      for (let k = 0; k < 3; k++) sum[k] += opt[i + k];
+    }
+    const lum = 0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2];
+    return lum > 0 ? sum.map(v => v / lum) : null;
+  };
+  const pond = hue(3), lake = hue(12);
+  return pond && lake ? { pond, lake } : null;
 }
 async function loadWaterPack(biomeId) {
   const v1 = () => waterPackRead('./assets/aaa/waterpack_v1.bin.gz');
   const p = typeof location !== 'undefined' && new URLSearchParams(location.search).get('waterpack') === '1' ? await v1()
     : (await waterPackRead('./assets/aaa/waterpack_v2.bin.gz')) || await v1();
   // (the optics table's biome: -1 where the place is none of the four, and the water keeps its own colours)
-  return p && { ...p, biome: p.ver === 2 ? (WP2_BIOMES[biomeId] ?? -1) : -1 };
+  const biome = p && p.ver === 2 ? (WP2_BIOMES[biomeId] ?? -1) : -1;
+  return p && { ...p, biome, deep: biome >= 0 ? waterDeepHues(p.words, biome) : null };
 }
 
 function makeBuf(device, label, data) {
@@ -935,7 +972,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
     hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, waterVer: wt ? wt.ver : 0, hasFluidFx, activeCount,
     // the water pack as the ground's shader is made for it (painted.js terrainPainted), and for reports
-    water: wt ? { ver: wt.ver, maxSlope: wt.maxSlope, maxHeight: wt.maxHeight, frameCorr: wt.frameCorr, biome: wt.biome } : null,
+    water: wt ? { ver: wt.ver, maxSlope: wt.maxSlope, maxHeight: wt.maxHeight, frameCorr: wt.frameCorr, caustCorr: wt.caustCorr, biome: wt.biome, deep: wt.deep } : null,
     waterPack: wt ? `v${wt.ver}, ${wt.bytes} bytes` : 'none',
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,

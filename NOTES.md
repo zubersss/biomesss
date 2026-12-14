@@ -4717,6 +4717,27 @@ the notebook's preview renderer, not the pack.)
   on the rig in all four biomes (deepest water near the start, a shot from the bank and one from 40 m up; no GPU errors).
 - **Not used yet**: the table's GGX Fresnel and shore-surf blocks; the bake's wind runs 0.35 rad from +x (the game's
   DUNE_DIR is 0.273 rad, 4.4 degrees off; not turned).
+- **Build 1160: the water's physics, refined** (the review's physics lens; all in the v2 path, v1 kept as it was to
+  compare). The waves' slopes grow with the prevailing wind by Cox and Munk (slope variance 0.003 + 0.00512 U, the pack
+  baked at 7 m/s): 0.61 of the baked slopes in the Jungle's 2.2 m/s, 0.82 on the snow's 4.5, 0.89 on the prairie's 5.4,
+  0.93 on the desert's 6, 1.3 at 14 m/s. The caustics get the waves' frame-blend gain with their own correlation (0.132,
+  measured on this bake's frames: half-way between frames the plain blend had a quarter less contrast, two faint nets
+  four times a second); they are shifted along the refracted sun (depth x tan of its angle in the water, where 0.48 tan
+  in the air was right only 30 degrees up: 0.65 of it at noon, 1.6 times it low); and their contrast grows with the
+  depth to the 1.6 m the net was traced at (the shadowgraph's law) and with the drawn waves' strength (floor 0.3). Deep
+  water takes its biome's hue from the table's own back-scatter (rows biome * 32 + 8..15, 3 m and 12 m, normalised to
+  the old colours' luminance): pond and lake, prairie (0.046, 0.157, 0.117) and (0.019, 0.082, 0.055), desert (0.030,
+  0.151, 0.219) and (0.009, 0.078, 0.119), snow (0.034, 0.146, 0.263) and (0.011, 0.073, 0.161), Jungle (0.044, 0.163,
+  0.060) and (0.018, 0.084, 0.027), mixed channel by channel, L = L_bed T + L_deep (1 - T) (it was all weighted by
+  green's T). Whitecaps follow Monahan and O'Muircheartaigh, W = 3.84e-6 U^3.41 of the water: the crests at full foam
+  (1.8% of the tile) shown at W / 1.8% up to 12 m/s, then the threshold falls to take in the lace (3% at 14 m/s); none
+  to speak of below 8 m/s, so the maps' prevailing winds (2.2 to 6 m/s) show none, as real water would. The first
+  form of 1158 called a mean opacity a cover (0.0776 x 0.42 x the ramp) and drew a faint grey lace at every wind.
+  `?optics=0` still keeps the old colours (and the old deep colour).
+  Loader: both frame correlations are now measured on the pack's own frames as it is read (slopes 0.366, caustics 0.134,
+  every 16th texel, about 50 ms once a page), so a rebake brings its own; a v2 pack that downloads but is refused is
+  remembered and not fetched again on the next place (the game falls back to v1 once). The Costs report gains a `url:`
+  line, the page's switches, so a report says which form of the water it measured.
 
 ## The Jungle's frame: what it sends, and the first exact savings (2026-12-13, build 1131)
 The owner asked for 30 fps held in the hardest place, the Jungle, **with the same picture or a better one**. No phone
