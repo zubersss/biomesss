@@ -1,12 +1,44 @@
-// The traveller's 24-joint skeleton, in game axes (+X right, +Y up, -Z forward).
-// A sample has the height of the pelvis and one quaternion per joint relative to the bind pose.
+// The traveller's skeleton, in game axes (+X right, +Y up, -Z forward): the supplied rig's 24 joints, and with pack
+// v2 two joints for each digit of each hand (44; tools/pack-hands.mjs). A sample has the height of the pelvis and one
+// quaternion per joint relative to the bind pose. The clips animate the first 24; the fingers are posed here.
 // The player owns travel, collision and jump height. No root travel is added by an animation.
+import { Hands, RELAXED, FIST, GRIP, FLAT } from './hands.js';
+import { HELD } from './held.js';
+import { Cast } from './gestures.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
-const { sin, cos, min, max, sqrt } = Math;
-const STRIDE = 97, COUNT = 24;
-export const PALETTE_OFFSET = 28;
-export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*COUNT;
+const { sin, cos, min, max, sqrt, hypot, abs } = Math;
+// How far along the blade from the fist's centre the sword's own origin sits, m.
+const GRIP_ALONG = 0;
+const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
+export const MAX_JOINTS = 44;
+// The furthest a hand bends from its forearm in a cast (rad): past about 80 degrees a wrist cannot go.
+export const WRIST_MOST = 1.3;
+// How fast a solved arm's joints may turn (rad/s, in the world): in a hold, and into a release (a throw, a punch: the
+// review's 30). The joint-jump checks hold the arm to these and everything else to 25 degrees a frame.
+export const ARM_SLEW = { hold: 22, release: 30 };
+// A hard landing's brace (at full): the hips drop this far straight, go back this far, the pelvis bows forward and the
+// two lower spine joints each bend this much more (m, rad).
+// ... and the hand goes down under the left shoulder, this far out and ahead of it, to this height (m).
+export const BRACE_REACH = { out: .06, ahead: .10, y: .10 };
+export const BRACE_BODY = { drop: .55, back: .10, hinge: .9, bend: .25, gaze: .85 };
+// ... a three-point landing: the right foot goes back this far (m), heel up (rad), so the right knee comes down near
+// the ground (the knee pole raised: negative lifts it); and the free right hand goes out to the side and back for balance, from the right shoulder (m).
+export const KNEEL = { back: .40, heel: .9, knee: -.25 };
+export const BALANCE = { out: .34, down: .22, back: .18 };
+// 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
+// (the lag of each, model space), 36 the skirt (x: how far it drapes between the knees), 40 the stream's way from the casting palm and which hand, then a matrix
+// per joint.
+export const PALETTE_OFFSET = 44;
+export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
+const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
+// ?gest=0: the one static pose per power of before, for comparison.
+export const NEW_GESTURES = !query || query.get('gest') !== '0';
+// The rest-pose frame of each hand (pack v1 has none in its header): the way the fingers point and the palm faces.
+const HAND_REST = [
+  { along:[-.3397,-.8874,-.3116], palm:[.96095,-.18233,.20817], centre:[-.45063,.96723,-.10018], axis:[.04742,.08394,-.99534] },
+  { along:[.2840,-.8480,-.4474], palm:[-.9061,-.24168,.34724], centre:[.44486,.96631,-.13279], axis:[-.15686,-.20541,-.96602] }
+];
 
 // Shoulder elevation, opening and elbow bend on each side, torso turn and hand light.
 // The hands converge for Gravity, spread for Mist and rise together for Storm.
@@ -36,18 +68,25 @@ function blend(a,i,b,j,t) {
   const inv=1/sqrt(x*x+y*y+z*z+w*w);
   a[i]=x*inv; a[i+1]=y*inv; a[i+2]=z*inv; a[i+3]=w*inv;
 }
+// A clip has its own stride (the rig's 24 joints); the joints it does not animate stay at rest.
 function sample(c, phase, out) {
-  const q=sat(phase)*(c.frames-1), lo=Math.floor(q), a=lo*STRIDE, b=min(lo+1,c.frames-1)*STRIDE, t=q-lo;
+  const S=c.stride, q=sat(phase)*(c.frames-1), lo=Math.floor(q), a=lo*S, b=min(lo+1,c.frames-1)*S, t=q-lo;
   const src=c.data;
   out[0]=src[a]*(1-t)+src[b]*t;
-  for (let i=1;i<STRIDE;i+=4) {
+  for (let i=1;i<S;i+=4) {
     out[i]=src[a+i];out[i+1]=src[a+i+1];out[i+2]=src[a+i+2];out[i+3]=src[a+i+3];
     blend(out,i,src,b+i,t);
   }
+  for (let i=S;i<out.length;i+=4) { out[i]=out[i+1]=out[i+2]=0; out[i+3]=1; }
 }
 function blendAll(p,target,t) {
   p[0]+=(target[0]-p[0])*t;
-  for(let i=1;i<STRIDE;i+=4)blend(p,i,target,i,t);
+  for(let i=1;i<p.length;i+=4)blend(p,i,target,i,t);
+}
+// Only the hips and legs (and the pelvis height): a crouch from the landing clip under any arms.
+function blendLegs(p,target,t) {
+  p[0]+=(target[0]-p[0])*t;
+  for(let b=0;b<=8;b++)blend(p,1+4*b,target,1+4*b,t);
 }
 function overlay(p,t,i,amount) {
   const k=1+4*i;
@@ -55,7 +94,43 @@ function overlay(p,t,i,amount) {
 }
 function resetPose(out) {
   out.fill(0);
-  for(let i=4;i<STRIDE;i+=4) out[i]=1;
+  for(let i=4;i<out.length;i+=4) out[i]=1;
+}
+// Quaternions (x y z w) in small arrays, for the arms' solver.
+function qmul(a,b,o) {
+  const x=a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], y=a[3]*b[1]+a[1]*b[3]+a[2]*b[0]-a[0]*b[2];
+  const z=a[3]*b[2]+a[2]*b[3]+a[0]*b[1]-a[1]*b[0], w=a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2];
+  o[0]=x;o[1]=y;o[2]=z;o[3]=w; return o;
+}
+const qconj=(a,o)=>{o[0]=-a[0];o[1]=-a[1];o[2]=-a[2];o[3]=a[3];return o;};
+function rotate(q,v,o) {
+  const x=v[0],y=v[1],z=v[2], tx=2*(q[1]*z-q[2]*y), ty=2*(q[2]*x-q[0]*z), tz=2*(q[0]*y-q[1]*x);
+  o[0]=x+q[3]*tx+q[1]*tz-q[2]*ty; o[1]=y+q[3]*ty+q[2]*tx-q[0]*tz; o[2]=z+q[3]*tz+q[0]*ty-q[1]*tx; return o;
+}
+const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function cross3(a,b,o) { const x=a[1]*b[2]-a[2]*b[1], y=a[2]*b[0]-a[0]*b[2], z=a[0]*b[1]-a[1]*b[0]; o[0]=x;o[1]=y;o[2]=z; return o; }
+function unit3(a) { const l=hypot(a[0],a[1],a[2])||1; a[0]/=l;a[1]/=l;a[2]/=l; return a; }
+// The rotation that takes the orthonormal frame (a, b, a x b) onto (c, d, c x d), as a quaternion.
+const A3=[[0,0,0],[0,0,0],[0,0,0]], C3=[[0,0,0],[0,0,0],[0,0,0]], M9=new Float64Array(9);
+function frames(a,b,c,d,o) {
+  const A=A3, C=C3, m=M9;
+  for(let k=0;k<3;k++){A[0][k]=a[k];A[1][k]=b[k];C[0][k]=c[k];C[1][k]=d[k];}
+  cross3(a,b,A[2]); cross3(c,d,C[2]);
+  for(let r=0;r<3;r++)for(let k=0;k<3;k++) m[3*r+k]=C[0][r]*A[0][k]+C[1][r]*A[1][k]+C[2][r]*A[2][k];
+  const t=m[0]+m[4]+m[8];
+  if(t>0){const s=.5/sqrt(t+1);o[3]=.25/s;o[0]=(m[7]-m[5])*s;o[1]=(m[2]-m[6])*s;o[2]=(m[3]-m[1])*s;}
+  else if(m[0]>m[4]&&m[0]>m[8]){const s=2*sqrt(1+m[0]-m[4]-m[8]);o[3]=(m[7]-m[5])/s;o[0]=.25*s;o[1]=(m[1]+m[3])/s;o[2]=(m[2]+m[6])/s;}
+  else if(m[4]>m[8]){const s=2*sqrt(1+m[4]-m[0]-m[8]);o[3]=(m[2]-m[6])/s;o[0]=(m[1]+m[3])/s;o[1]=.25*s;o[2]=(m[5]+m[7])/s;}
+  else{const s=2*sqrt(1+m[8]-m[0]-m[4]);o[3]=(m[3]-m[1])/s;o[0]=(m[2]+m[6])/s;o[1]=(m[5]+m[7])/s;o[2]=.25*s;}
+  const l=hypot(o[0],o[1],o[2],o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
+}
+// Orthonormalise b against a (both unit afterwards).
+function ortho(a,b) { const d=dot3(a,b); b[0]-=a[0]*d;b[1]-=a[1]*d;b[2]-=a[2]*d; return unit3(b); }
+// The shortest turn taking unit a onto unit b.
+function arc(a,b,o) {
+  const d=dot3(a,b); cross3(a,b,o); o[3]=1+d;
+  if(o[3]<1e-6){ o[0]=-a[1];o[1]=a[0];o[2]=0;o[3]=0; if(hypot(o[0],o[1])<1e-6){o[0]=0;o[1]=-a[2];o[2]=a[1];} }
+  const l=hypot(o[0],o[1],o[2],o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
 }
 
 // Flight is authored from the rest skeleton. The motion follows speed, climb rate and turn,
@@ -91,32 +166,61 @@ function soar(p, player, fu, clock, liftOff) {
 }
 
 export class TravellerMotion {
-  constructor(meta,bytes,offset) {
+  constructor(meta,bytes,offset,options={}) {
     this.parent=meta.parents;
+    this.count=meta.parents.length;
     this.bind=new Float32Array(meta.joints);
     this.clips={};
+    const clipStride=1+4*(meta.clipJoints||this.count), stride=1+4*this.count;
     for(const [name,c] of Object.entries(meta.clips)) {
       // Retain just the samples after the GPU has received the mesh and textures.
-      this.clips[name]={frames:c.frames,duration:c.duration,data:new Float32Array(bytes,offset+c.offset,c.frames*STRIDE).slice()};
+      this.clips[name]={frames:c.frames,duration:c.duration,stride:clipStride,data:new Float32Array(bytes,offset+c.offset,c.frames*clipStride).slice()};
     }
-    this.pose=new Float32Array(STRIDE);
-    this.temp=new Float32Array(STRIDE);
-    this.global=new Float32Array(COUNT*4);
-    this.joints=new Float32Array(COUNT*3);
+    this.pose=new Float32Array(stride);
+    this.temp=new Float32Array(stride);
+    this.global=new Float32Array(this.count*4);
+    this.joints=new Float32Array(this.count*3);
+    this.hands=new Hands(meta);
+    this.gestures=options.gestures??NEW_GESTURES;
+    this.cast=new Cast();
+    // each hand's rest frame, its palm centre and its grip (the sword's hilt through the closed fist)
+    this.rest=[0,1].map(side=>{
+      const r=HAND_REST[side], g=meta.grips?.[side], h=side?23:15, b=this.bind;
+      const mid=this.hands.on?meta.digits[side*5+2].j:-1;
+      const along=mid>=0?unit3([b[3*mid]-b[3*h],b[3*mid+1]-b[3*h+1],b[3*mid+2]-b[3*h+2]]):r.along.slice();
+      const palm=ortho(along,(g?g.palm:r.palm).slice());
+      const centre=(g?g.centre:r.centre), axis=(g?g.axis:r.axis);
+      return {along,palm,offset:[centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]],axis:axis.slice()};
+    });
+    this.palms=new Float32Array(6); this.before=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
+    this.blade=null;
+    this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
+    this.q6=new Float32Array(4); this.q6r=new Float64Array(4); this.paths=new Float64Array(24).fill(0).map((_,i)=>i%4===3?1:0); this.q7=new Float32Array(4); this.q8=new Float32Array(4);
+    this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
+    this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
+    this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
+    this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2);
     this.reset();
   }
   reset() {
     this.time=0;this.cycle=0;this.speed=0;this.air=0;this.take=0;this.landing=2;this.force=0;
     this.action=-1;this.press=0;this.weight=0;this.release=1;this.held=false;this.charge=0;
-    this.previousFly=false;this.previousGround=true;
+    this.previousFly=false;this.previousGround=true;this.jumpW=0;this.jumpPhase=.3;
+    this.cast?.reset();
+    this.lag=[0,1,2].map(()=>({x:[0,0,0],v:[0,0,0],seen:false,px:0,py:0,pz:0}));
+    if(this.hands){this.hands.set(0,RELAXED);this.hands.set(1,RELAXED);this.hands.snap();}
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
-    dt=min(.1,max(0,dt));
+    // (the elbows' ways as the last frame left them)
+    for(let sd=0;sd<2;sd++){ if(this.poles[sd+2][3])this.poles[sd].set(this.poles[sd+2]); this.roll[sd]=this.rollN[sd]; this.swingOut[sd]=this.swingOut[sd+2]; }
+    this.armWas.set(this.armNow); this.armNow[24]=this.armNow[25]=0;
+    dt=min(.1,max(0,dt)); this.dtNow=dt;
     const c=this.clips, p=this.pose, q=this.temp;
     this.time+=dt;
     const speed=pl.speed||0;
     this.speed+=(speed-this.speed)*(1-Math.exp(-dt*12));
-    const run=smooth(2.45,4.5,this.speed), sprint=smooth(5.1,7.6,this.speed);
+    const run=smooth(2.45,4.5,this.speed), sprint=smooth(5.1,7.6,this.speed); this.runNow=run;
     const length=(2.05+run*.99)*(1-sprint)+3.73*sprint;
     this.cycle=(this.cycle+dt*min(speed,9.5)/length)%1;
     sample(c.Idle,(this.time/c.Idle.duration)%1,p);
@@ -133,43 +237,280 @@ export class TravellerMotion {
       this.air+=dt;
       const jump=.28+.33*sat((5.4-(pl.vy||0))/10.8);
       sample(c.Jump,jump,q);q[0]=min(1.04,q[0]);
-      blendAll(p,q,smooth(0,.10,this.air));
-    } else this.air=0;
+      this.jumpPhase=jump; this.jumpW=smooth(0,.22,this.air);   // (over 7 frames: in 3 the arms swung 48 degrees a frame)
+      blendAll(p,q,this.jumpW);
+    } else {
+      this.air=0;
+      // (down again, the tucked legs come down over a few frames rather than in one)
+      this.jumpW=(this.jumpW||0)*Math.exp(-dt*(pl.flying||pl.swimming?30:6));
+      if(this.jumpW>.01){sample(c.Jump,this.jumpPhase,q);q[0]=min(1.04,q[0]);blendAll(p,q,this.jumpW);}
+    }
     if(pl.landed>1.9 && !this.previousGround) {
       this.landing=0;this.force=sat((pl.landed-1.6)/9);
     }
     this.previousGround=pl.onGround;
     this.landing+=dt;
-    if(this.landing<.89 && pl.onGround){
+    this.brace=0;
+    // (the landing's crouch eased in and out at 20/s: leaving the ground mid-crouch (a jump, a ledge) let the hips
+    // spring up 27-46 cm in a frame, and touching down swung the legs 40 degrees in one)
+    const landing=this.landing<.89 && pl.onGround?this.force*smooth(0,.095,this.landing)*(1-smooth(.32,.89,this.landing))*(1-.52*run):0;
+    this.landW+=(landing-this.landW)*(1-Math.exp(-dt*10));
+    if(this.landW>.002){
       sample(c.Landing,(39+min(1,this.landing/.89)*44)/(c.Landing.frames-1),q);
       q[0]=min(q[0],1.08);
-      blendAll(p,q,this.force*smooth(0,.095,this.landing)*(1-smooth(.32,.89,this.landing))*(1-.52*run));
+      blendAll(p,q,this.landW);
+      // a hard landing: a hand goes down to the ground
+      if(pl.onGround) this.brace=landing*smooth(.45,.8,this.force);
     }
     const fly=sat(pl.flyBlend || 0);
     if(fly>0){
       soar(q,pl,fu,this.time,1-smooth(.1,.86,this.take));
       blendAll(p,q,smooth(0,1,fly));
     }
-    this.gesture(dt,world,cam,pl,fu,u);
+    const sword=fu[8]>.01;
+    // the brace as the body takes it: critically damped (14/s) toward the landing's, nothing with the sword out or in the
+    // air (so drawing the sword, a jump or a ledge eases it out rather than cutting it), and less while the braced arm
+    // leads a cast (H2 review 1, 3, 4)
+    { const c=this.cast, lead=this.gestures&&c.kind>=0&&c.lead===0?c.weight:0;
+      const want=pl.onGround&&!sword?this.brace*(1-.8*lead):0, w=14, y=this.braceE-want, tmp=(this.braceV+w*y)*dt, ex=Math.exp(-w*dt);
+      this.braceE=max(0,want+(y+tmp)*ex); this.braceV=(this.braceV-w*tmp)*ex; }
+    // how much a cast's stance may move the legs: standing, on the ground, no sword (each eased, so nothing jumps on
+    // take-off, landing or drawing the sword), and less on a slope (the feet move over a level plane)
+    const ease=1-Math.exp(-dt*8);
+    this.ground+=((pl.onGround?1:0)-this.ground)*ease;
+    this.unsword+=((sword?0:1)-this.unsword)*ease;
+    this.stand=this.gestures?this.cast.weight*(1-fly)*(1-smooth(.4,1.4,this.speed))*this.ground*this.unsword:0;
+    this.slopeK=1-smooth(.14,.36,world?.groundSlope||0);
+    if(this.gestures) this.casting(dt,world,cam,pl,fu,u,run,fly,sword);
+    else this.gesture(dt,world,cam,pl,fu,u);
+    // The hands: what the cast asks for, else relaxed at rest, a loose fist running, the sword hand closed on the hilt.
+    if(this.hands.on) {
+      const cast=this.gestures?this.cast:null;
+      for(let side=0;side<2;side++) {
+        this.hands.set(side,RELAXED,FIST,.75*run*(1-fly));
+        if(fly>0) this.hands.mix(side,FLAT,.55*fly);
+        const a=cast?.arm[side];
+        if(a && a.w>.02 && !sword) {
+          this.hands.mix(side,a.shape,min(1,a.w*1.6));
+          if(a.mix>0) this.hands.mix(side,a.shape2,a.mix*min(1,a.w*1.6));
+        }
+        this.hands.flutter[side]=a && !sword?a.flutter:0;
+      }
+      if(palm) this.hands.mix(1,GRIP,palm[3]*sat(fu[8]*2));
+      this.hands.step(dt,p,this.time);
+    }
     if(palm) {
       const amount=palm[3]*sat(fu[8]*2);
-      quaternion(q,11,0,palm[4],0);
-      overlay(p,q,11,amount);
+      if(this.gestures && palm.length>=11) {
+        // the body turns into the cut: the swing's trunk turn spread down the spine (the hips taking some), and its
+        // lean, so the shoulders bring the arm through and the wrist leads the blade
+        for(const [i,share] of [[0,.15],[9,.25],[10,.3],[11,.3]]) { quaternion(q,i,palm[10]*share*.8*amount,palm[4]*share*amount,0); this.turn(p,q,i); }
+      } else {
+        quaternion(q,11,0,palm[4],0);
+        overlay(p,q,11,amount);
+      }
       if(palm[5]) {
         const s=sin(palm[5]*.5), c=cos(palm[5]*.5);
         const x=p[1],y=p[2],z=p[3],w=p[4];
         p[1]=c*x+s*z;p[2]=c*y+s*w;p[3]=c*z-s*x;p[4]=c*w-s*y;
       }
     }
+    this.snapshot.set(p);
     this.skeleton(u,palm,fu);
+    // A hard landing with a hand put down: the hips drop and the back bends over it, the feet kept where they were
+    // (a second pass with the legs solved to the first pass's ankles).
+    // A cast's stance works the same way: the hips shift over the feet, the feet set apart, a foot steps, a recoil
+    // rocks the hips back; only standing (walking and flying keep the clips' and flight's own legs).
+    const brace=this.gestures?this.cast.brace:0, stand=this.stand, st=this.cast.stance, F=this.feet;
+    // the feet's offsets this frame (set apart and stepped, by how much the stance holds) and the lift each gets from
+    // its own movement, so a foot that moves is off the ground while it does
+    let moved=0;
+    for(let k=0;k<2;k++){
+      const ox=st.fx[k]*stand*this.slopeK, oz=st.fz[k]*stand*this.slopeK;
+      const speed=dt>1e-4?hypot(ox-F.ox[k],oz-F.oz[k])/dt:0;
+      F.ox[k]=ox;F.oz[k]=oz;F.lift[k]+=(min(.06,speed*.12)-F.lift[k])*(1-Math.exp(-dt*14));
+      moved+=abs(ox)+abs(oz);
+    }
+    const hx=(st.x+st.rx)*stand, hz=(st.z+st.rz)*stand;
+    // (sink: the hips go down over planted feet, knees out; toe: up onto the toes, heels lifting)
+    // (the sink as applied changes at 1.2 m/s at most, so leaving the ground mid-crouch does not drop it at once)
+    const want=this.cast.body.sink*stand*this.slopeK, most=1.2*dt;
+    this.sinkNow+=max(-most,min(most,want-this.sinkNow));
+    const sink=this.sinkNow, toe=this.cast.body.toe*stand;
+    moved+=abs(hx)+abs(hz)+sink+toe;
+    // (only when something moves: a held storm or a light field stands as the clips have it, in one pass)
+    if(brace>.01 || (stand>.01 && moved>1e-3)) {
+      const j=this.joints, g=this.global;
+      for(let k=0;k<2;k++){const a=k?7:3;
+        for(let l=0;l<3;l++){F.at[3*k+l]=j[3*a+l];F.knee[3*k+l]=j[3*a-3+l]-(j[3*a-6+l]+j[3*a+l])*.5;}
+        for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];
+        F.reach[k]=hypot(j[3*a]-j[3*a-6],j[3*a+1]-j[3*a-5],j[3*a+2]-j[3*a-4]);
+        F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
+        // (knees forward over the toes more than out: knees far out stretch the robe between them into a hoop)
+        F.knee[3*k]+=(k?1:-1)*min(.12,sink*.5); F.knee[3*k+2]-=sink*2;
+        if(brace>.001){
+          F.knee[3*k]*=1-brace; F.knee[3*k+2]-=.3*brace;
+          if(k===1){
+            // (the right knee down: its foot back and up on its toes, the knee pointing down and forward)
+            F.at[5]+=(j[2]+hz+KNEEL.back-F.at[5])*brace; F.knee[4]-=KNEEL.knee*brace;
+            const a=-KNEEL.heel*brace, r=this.q[5], f=this.q[4];
+            r[0]=sin(a*.5);r[1]=0;r[2]=0;r[3]=cos(a*.5);
+            f[0]=F.rot[4];f[1]=F.rot[5];f[2]=F.rot[6];f[3]=F.rot[7];
+            qmul(r,f,f); for(let l=0;l<4;l++)F.rot[4+l]=f[l];
+          }
+        }
+        if(toe>1e-4){
+          // the foot pitched so its toes stay on the ground as the heel lifts (about the body's x axis)
+          const a=-Math.asin(min(.9,toe/.13))*.5, r=this.q[5], f=this.q[4];
+          r[0]=sin(a);r[1]=0;r[2]=0;r[3]=cos(a);
+          f[0]=F.rot[4*k];f[1]=F.rot[4*k+1];f[2]=F.rot[4*k+2];f[3]=F.rot[4*k+3];
+          qmul(r,f,f); for(let l=0;l<4;l++)F.rot[4*k+l]=f[l];
+        }
+      }
+      // the second pass starts again from the pose before the first pass's solves (the arms would blend twice)
+      p.set(this.snapshot);
+      this.root[0]=hx; this.root[1]=hz;
+      // a bow from the hips, the whole body over the feet as the first pass planted them (the legs solved to them)
+      const hinge=this.cast.body.hinge*stand;
+      if(hinge>.001){ quaternion(this.temp,0,-hinge,0,0); this.turn(p,this.temp,0); }
+      // hips drop a little as the feet set apart, and as far as either leg needs to reach its foot from where the
+      // hips have moved (a nearly straight leg would otherwise drag its planted foot)
+      let drop=.35*abs(F.ox[0]-F.ox[1])*.5+sink-toe;
+      for(let k=0;k<2;k++){
+        const h=k?5:1, b=this.bind, L=.99*(hypot(b[3*h+3]-b[3*h],b[3*h+4]-b[3*h+1],b[3*h+5]-b[3*h+2])+hypot(b[3*h+6]-b[3*h+3],b[3*h+7]-b[3*h+4],b[3*h+8]-b[3*h+5]));
+        const across=hypot(j[3*h]+hx-F.at[3*k],j[3*h+2]+hz-F.at[3*k+2]), up=j[3*h+1]-drop-F.at[3*k+1];
+        drop+=max(0,up-sqrt(max(0,L*L-across*across)));
+      }
+      p[0]-=drop;
+      if(brace>.001){
+        // (a bow from the hips, the hips back over the heels, and only a little straight drop: the shoulder comes
+        // down far enough for the hand to reach the ground, and the knees are not pushed apart into the robe)
+        p[0]-=BRACE_BODY.drop*brace; this.root[1]+=BRACE_BODY.back*brace;
+        quaternion(q,0,-BRACE_BODY.hinge*brace,0,0); this.turn(p,q,0);
+        quaternion(q,9,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,9);
+        quaternion(q,10,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,10);
+        // (the gaze kept up: the neck and head turned back against the bow, the eyes a little below the horizon)
+        const bow=(BRACE_BODY.hinge+2*BRACE_BODY.bend)*brace*BRACE_BODY.gaze*.5;
+        quaternion(q,16,bow,0,0); this.turn(p,q,16);
+        quaternion(q,17,bow,0,0); this.turn(p,q,17);
+      }
+      this.plant=max(brace,stand);
+      this.skeleton(u,palm,fu);
+      this.plant=0; this.root[0]=this.root[1]=0;
+    }
+    this.trail(dt,u);
+    // (each arm as it is drawn this frame, solved or not, so the first frame a cast solves it turns from there)
+    { const Now=this.armNow, g=this.global; for(let side=0;side<2;side++){ const arm=side?21:13; for(let n=0;n<3;n++)for(let l=0;l<4;l++)Now[12*side+4*n+l]=g[4*(arm+n)+l]; Now[24+side]=1; } }
+    // the skirt drapes between the knees as far as they are spread past where they stand (a squat with the knees out
+    // would stretch it into a hoop following each thigh): shader, Traveller vs
+    { const j=this.joints, b=this.bind, gap=abs(j[6]-j[18])-abs(b[6]-b[18]);
+      this.drape+=(smooth(.01,.12,gap)-this.drape)*(1-Math.exp(-dt*20));
+      u[36]=this.drape;u[37]=u[38]=u[39]=0; }
+    // the palms a frame on (the powers run before the traveller each frame, so what they launch from this frame's
+    // palm lands where the hand is drawn)
+    for(let k=0;k<6;k++)this.ahead[k]=2*this.palms[k]-this.before[k];
     u[0]=pl.x;u[1]=pl.y;u[2]=pl.z;u[3]=pl.yaw;
     u[4]=fu[12];u[5]=fu[13];u[6]=fu[14];u[7]=fu[15];
     u[8]=this.time;u[9]=fly;u[10]=fu[18];u[11]=0;
-    const j=this.joints;
-    u[12]=j[45];u[13]=j[46];u[14]=j[47];
-    u[16]=j[69];u[17]=j[70];u[18]=j[71];
+    const j=this.joints, palms=this.palms;
+    // (the light a few centimetres out from each palm, on its open side)
+    if(this.gestures) { const N=this.palmN; for(let l=0;l<3;l++){u[12+l]=palms[l]+.04*N[l];u[16+l]=palms[3+l]+.04*N[3+l];} }
+    else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
+    // (ball lightning held: the lead hand's light is the orb itself, HELD.orb over the open palm; u[37] says which hand,
+    // 1 left 2 right, and the hand light's core is drawn the orb's size: gpu/wgsl/traveller.js)
+    // (and the Ice held: a small crystal of frost the same way, HELD.frost; u[38] the size the core is drawn)
+    const kept=this.gestures && this.cast.after<0 ? (this.cast.kind===5 && this.cast.ability==='orb' ? HELD.orb : this.cast.kind===4 ? HELD.frost : null) : null;
+    if(kept) {
+      const L=this.cast.lead, N=this.palmN, d=kept.r+kept.gap;
+      for(let l=0;l<3;l++)u[12+4*L+l]=palms[3*L+l]+d*N[3*L+l];
+      u[37]=1+L; u[38]=kept.r;
+    }
+    u[40]=u[41]=u[42]=u[43]=0;
+    if(this.gestures && this.cast.kind>=0) {
+      // the stream: from the casting palm toward the aim (Storm held: up, calling; a bolt landing: to the aim)
+      const C=this.cast, side=C.lead, a=C.aim, k=3*side;
+      let x=a[0]-palms[k], y=a[1]-palms[k+1], z=a[2]-palms[k+2];
+      // (the way and how far it is; Storm held: 3 m up; only a Storm strike's stream reaches the aim: w + 2)
+      const strike=C.kind===5 && C.ability!=='orb' && C.strike<=.4;
+      if(C.kind===5 && C.ability!=='orb' && !strike){x=0;y=3;z=0;}
+      u[40]=x;u[41]=y;u[42]=z;u[43]=1+side+(strike?2:0);
+    }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
+  }
+  // Sleeves trail fast moves: each is a lightly damped spring driven by how fast the forearm moves in the body's own
+  // axes, so running and turning are left to the wind and only gestures show. (The hair had one too, but the hair
+  // weighted to the head carries no loose share, so it moved nothing: dropped.)
+  trail(dt,u) {
+    const j=this.joints, T=this.lag;
+    for(let k=0;k<2;k++){
+      const at=[14,22][k]*3, l=T[k], o=28+4*k;
+      if(!l.seen){l.px=j[at];l.py=j[at+1];l.pz=j[at+2];l.seen=true;}
+      const inv=dt>1e-4?1/dt:0, cap=k===2?4:7;
+      let vx=(j[at]-l.px)*inv, vy=(j[at+1]-l.py)*inv, vz=(j[at+2]-l.pz)*inv;
+      const sp=hypot(vx,vy,vz); if(sp>cap){vx*=cap/sp;vy*=cap/sp;vz*=cap/sp;}
+      l.px=j[at];l.py=j[at+1];l.pz=j[at+2];
+      const tau=k===2?.035:.05, most=k===2?.07:.12, w=k===2?11:13, z=.42;
+      // (substeps keep the spring stable at any frame time)
+      const n=Math.max(1,Math.ceil(dt/.012)), h=dt/n;
+      for(let s=0;s<n;s++) for(let a=0;a<3;a++){
+        const goal=-[vx,vy,vz][a]*tau;
+        l.v[a]+=(w*w*(goal-l.x[a])-2*z*w*l.v[a])*h; l.x[a]+=l.v[a]*h;
+      }
+      // (the state itself held to the reach, and the lag shown only as far as a cast or a brace moves that arm and
+      // not while running: the run's own arm swing kept the sleeves at their reach most of a sprint)
+      const len=hypot(l.x[0],l.x[1],l.x[2]); if(len>most) for(let a=0;a<3;a++){l.x[a]*=most/len;l.v[a]*=.5;}
+      const side=k, gate=(this.gestures?max(this.cast.arm[side].w,side===0?this.cast.brace:0):1)*(1-this.runNow);
+      u[o]=l.x[0]*gate;u[o+1]=l.x[1]*gate;u[o+2]=l.x[2]*gate;u[o+3]=0;
+    }
+  }
+  // The palm centres in the world (where the casting hand's effects can start from).
+  handsInWorld(pl,out,what=this.palms,direction=false) {
+    const c=cos(pl.yaw), s=sin(pl.yaw), q=what;
+    for(let k=0;k<2;k++){const x=q[3*k],y=q[3*k+1],z=q[3*k+2],o=direction?0:1;out[3*k]=pl.x*o+c*x-s*z;out[3*k+1]=pl.y*o+y;out[3*k+2]=pl.z*o+s*x+c*z;}
+    return out;
+  }
+  // The cast (game/gestures.js): what the power does, through the arms, the hands and the torso.
+  casting(dt,world,cam,pl,fu,u,run,fly,sword) {
+    const cast=this.cast;
+    // the sword drawn mid-cast: the cast eases out (its arms still solved as they go, its light going with them) and
+    // takes no new wishes; once gone it is reset
+    if(sword) {
+      cast.fade(dt);
+      u[15]=cast.arm[0].glow;u[19]=cast.arm[1].glow;u[23]=cast.weight>.004?cast.weight:0;
+      if(cast.weight<=.004){cast.reset();u[15]=u[19]=0;u[20]=u[21]=u[22]=u[23]=0;this.action=-1;this.charge=0;}
+      // (the body's brace eases out on its own spring, not cut)
+      cast.brace=this.braceE*(1-fly);
+      return;
+    }
+    cast.brace=this.braceE*(1-fly);
+    // (a new cast forgets which way round the last one's blends went: the shortest way to start)
+    if(cast.kind<0) this.castWas=false;
+    else if(!this.castWas){ this.castWas=true; for(let i=0;i<24;i++)this.paths[i]=i%4===3?1:0; }
+    { const j=this.joints, B=cast.braceAt; B[0]=j[36]-BRACE_REACH.out; B[1]=BRACE_REACH.y; B[2]=j[38]-BRACE_REACH.ahead; B[3]=1;
+      const F=cast.freeAt; F[0]=j[60]+BALANCE.out; F[1]=j[61]-BALANCE.down; F[2]=j[62]+BALANCE.back; F[3]=1; }
+    cast.step(dt,world,pl,cam,this.time);
+    const b=cast.body, p=this.pose, t=this.temp;
+    // a crouch, from the landing clip, under the arms
+    if(b.crouch>.005){ sample(this.clips.Landing,52/(this.clips.Landing.frames-1),t); t[0]=min(t[0],p[0]); blendLegs(p,t,min(.85,b.crouch)*(1-fly)); }
+    // the torso turns toward the aim (spread over the spine), leans, the head follows and bows
+    const twist=b.twist*(1-.5*fly), lean=(b.lean+cast.stance.lean*this.stand)*(1-fly);
+    // (a turn about +x tips the top back, about +y turns the front to the left)
+    // (and a turn about +z tips the top to the left: a side bend toward the lead arm)
+    const bend=-b.side*(cast.lead?1:-1)*(1-fly);
+    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,-lean*share,-twist*share,bend*share); this.turn(p,t,i); }
+    quaternion(t,16,.5*(b.lookUp*.6-b.bow),-.4*b.look,0); this.turn(p,t,16);
+    quaternion(t,17,.5*(b.lookUp*.6-b.bow),-.3*b.look,0); this.turn(p,t,17);
+    const w=cast.weight;
+    u[15]=cast.arm[0].glow*(.72+cast.charge*.45);u[19]=cast.arm[1].glow*(.72+cast.charge*.45);
+    if(cast.kind>=0){u[20]=cast.tint[0];u[21]=cast.tint[1];u[22]=cast.tint[2];}
+    u[23]=w>.004?w:0;
+    this.action=cast.kind;this.charge=cast.charge;this.release=cast.after<0?0:cast.after;
+  }
+  // p[i] = t[i] (a turn in the parent's frame) after p[i]
+  turn(p,t,i) {
+    const k=1+4*i, a=[t[k],t[k+1],t[k+2],t[k+3]], b=[p[k],p[k+1],p[k+2],p[k+3]], o=qmul(a,b,[0,0,0,0]);
+    p[k]=o[0];p[k+1]=o[1];p[k+2]=o[2];p[k+3]=o[3];
   }
   gesture(dt,world,cam,pl,fu,u) {
     const a=world.castKind??-1, tap=world.castTap??-1;
@@ -232,11 +573,12 @@ export class TravellerMotion {
   }
   skeleton(u,palm,fu) {
     const p=this.pose, g=this.global, bind=this.bind, j=this.joints;
-    for(let b=0;b<COUNT;b++){
+    const grip=palm && this.hands.on, amount=palm?palm[3]*sat(fu[8]*2):0;
+    for(let b=0;b<this.count;b++){
       const parent=this.parent[b], k=b*4, i=b*3, m=PALETTE_OFFSET+b*16;
       let x=p[k+1],y=p[k+2],z=p[k+3],w=p[k+4];
       if(parent<0) {
-        j[i]=0;j[i+1]=p[0];j[i+2]=0;
+        j[i]=this.root[0];j[i+1]=p[0];j[i+2]=this.root[1];
       } else {
         const a=parent*4,r=PALETTE_OFFSET+parent*16;
         const dx=bind[i],dy=bind[i+1],dz=bind[i+2];
@@ -244,7 +586,23 @@ export class TravellerMotion {
         j[i+1]=u[r+1]*dx+u[r+5]*dy+u[r+9]*dz+u[r+13];
         j[i+2]=u[r+2]*dx+u[r+6]*dy+u[r+10]*dz+u[r+14];
         if(b===21 && palm) {
-          this.reach(palm,u,palm[3]*sat(fu[8]*2));
+          // (the cast's arm first, the sword's reach over it as the cast lets the arm go: drawing the sword mid-cast
+          // swung the right arm 90-170 degrees in a frame, review 2)
+          const A=this.cast.arm[1], solved=this.gestures&&A.w>.002;
+          if(solved) this.solveArm(1);
+          this.reach(palm,u,amount*(solved?1-A.w:1));
+          if(solved) this.slewArm(1,false,ARM_SLEW.hold);
+          x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
+        } else if((b===13 || b===21) && this.gestures && this.cast.arm[b===21?1:0].w>.002) {
+          this.solveArm(b===21?1:0);
+          x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
+        } else if((b===1 || b===5) && this.plant>0) {
+          this.solveLeg(b===5?1:0,this.plant);
+          x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
+        } else if(b===23 && grip && this.blade && amount>0) {
+          this.closeOnHilt(amount);
+          // (the hand closing on the hilt as the sword takes it from a cast turns no faster than a held arm)
+          if(this.gestures&&this.cast.arm[1].w>.002) this.slewHand(1,ARM_SLEW.hold);
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
         }
         const X=g[a],Y=g[a+1],Z=g[a+2],W=g[a+3];
@@ -258,6 +616,276 @@ export class TravellerMotion {
       for(let l=0;l<3;l++)u[m+12+l]=j[i+l]-u[m+l]*bind[i]-u[m+4+l]*bind[i+1]-u[m+8+l]*bind[i+2];
       u[m+15]=1;
     }
-    if(palm)for(let k=0;k<3;k++)fu[20+k]=palm[3]*(j[69+k]+.34*(j[69+k]-j[66+k])-palm[k]);
+    // the palm centres (in a closed hand: where the hilt passes)
+    const c=this.palms, v=this.v[7];
+    if(this.plant===0) this.before.set(c);
+    for(let side=0;side<2;side++) {
+      const h=side?23:15, q=this.q[5];
+      q[0]=g[4*h];q[1]=g[4*h+1];q[2]=g[4*h+2];q[3]=g[4*h+3];
+      rotate(q,this.rest[side].offset,v);
+      for(let l=0;l<3;l++)c[3*side+l]=j[3*h+l]+v[l];
+      rotate(q,this.rest[side].palm,v);
+      for(let l=0;l<3;l++)this.palmN[3*side+l]=v[l];
+      // the index finger's last joint, a little out along it (v1: the palm)
+      const tip=this.hands.on?(side?37:27):-1;
+      if(tip>=0){q[0]=g[4*tip];q[1]=g[4*tip+1];q[2]=g[4*tip+2];q[3]=g[4*tip+3];rotate(q,this.rest[side].along,v);for(let l=0;l<3;l++)this.tips[3*side+l]=j[3*tip+l]+v[l]*.035;}
+      else for(let l=0;l<3;l++)this.tips[3*side+l]=c[3*side+l];
+    }
+    if(grip) for(let k=0;k<3;k++)fu[20+k]=palm[3]*(c[3+k]+GRIP_ALONG*this.blade[k]-palm[k]);
+    else if(palm)for(let k=0;k<3;k++)fu[20+k]=palm[3]*(j[69+k]+.34*(j[69+k]-j[66+k])-palm[k]);
+  }
+  // Two bones to a wrist place with the elbow toward a pole, then the hand to a finger direction and palm direction.
+  // The upper arm and forearm keep the elbow's hinge; half the hand's roll goes to the forearm so the wrist never
+  // wraps. Blended over the animation by the arm's weight.
+  solveArm(side) {
+    const A=this.cast.arm[side], arm=side?21:13, sh=arm-1, b=this.bind, j=this.joints, g=this.global, p=this.pose, v=this.v, q=this.q;
+    const S=this.v8[4], m=side?1:-1; S[0]=j[3*arm];S[1]=j[3*arm+1];S[2]=j[3*arm+2];
+    const ua=v[0], fa=v[1];
+    for(let l=0;l<3;l++){ua[l]=b[3*arm+3+l]-b[3*arm+l];fa[l]=b[3*arm+6+l]-b[3*arm+3+l];}
+    const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
+    // the wrist goes from where the animation has it toward the wish by the arm's weight, and the solve is given to the
+    // arm early (by 0.3 of the weight): blending the turns themselves at a partial weight, between an arm hanging and
+    // an arm raised, swung the wrist out behind the back on its way up (review 1)
+    const C=this.cw, Qa=this.cq1, Qf=this.cq2, wr=smooth(0,.3,A.w);
+    Qa[0]=g[4*sh];Qa[1]=g[4*sh+1];Qa[2]=g[4*sh+2];Qa[3]=g[4*sh+3];
+    for(let l=0;l<4;l++)Qf[l]=p[1+4*arm+l]; qmul(Qa,Qf,Qa);
+    rotate(Qa,ua,C); for(let l=0;l<3;l++)C[l]=S[l]+C[l]*la;
+    for(let l=0;l<4;l++)Qf[l]=p[5+4*arm+l]; qmul(Qa,Qf,Qa);
+    rotate(Qa,fa,this.cw2); for(let l=0;l<3;l++)C[l]+=this.cw2[l]*lb;
+    // the wrist stays outside the body (and the hand's length more in front of it)
+    const W=this.v8[3]; for(let l=0;l<3;l++)W[l]=C[l]+(A.p[l]-C[l])*A.w;
+    W[1]-=this.sinkNow*A.w;      // (the hands go down with the hips as a cast sinks: they were out of reach above a deep sink)
+    this.keepOut(W,.06);
+    (A.target||(A.target=new Float64Array(3))).set(W);     // (where the wrist is solved to, after all that: the tests)
+    const dT=v[2]; for(let l=0;l<3;l++)dT[l]=W[l]-S[l];
+    let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
+    d=max(abs(la-lb)+.03,min((la+lb)*.992,d));
+    // the elbow: down, out and a little back, or out when the hand is high
+    const high=smooth(1.45,1.9,A.p[1]), pole=v[3];
+    pole[0]=m*(.65+.3*high);pole[1]=-.6*(1-high)-.05;pole[2]=.3*(1-high)-.15*high;
+    // (the palm turns the elbow too, so the shoulder takes part of the hand's roll: palm down, the elbow out; palm
+    // up, the elbow in toward the side)
+    pole[0]+=m*-.5*A.palm[1];
+    unit3(pole);
+    // (a pole along the arm fixes no plane: toward a second one as it nears that, smoothly)
+    const along=abs(dot3(pole,dT));
+    if(along>.9){
+      const k=smooth(.9,.99,along), second=abs(dT[1])<.9?[0,-1,0]:[m,0,0];
+      for(let l=0;l<3;l++)pole[l]+=(second[l]-pole[l])*k;
+      unit3(pole);
+    }
+    ortho(dT,pole);
+    const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
+    const e=v[4], ft=v[5], hinge=v[6];
+    // an elbow that would sink into the body swings out instead
+    const E=this.v8[2];
+    for(let l=0;l<3;l++)E[l]=S[l]+la*(cosA*dT[l]+sinA*pole[l]);
+    // (by how deep it would go, eased at 12/s from last frame's: a hard switch popped the elbow 60 degrees in a frame)
+    { const want=smooth(0,.2,this.keepOut(E,.05,true)), was=this.swingOut[side];
+      const k=was+(want-was)*(1-Math.exp(-this.dtNow*12)); this.swingOut[side+2]=k;
+      if(k>.001){ pole[0]+=m*1.4*k; ortho(dT,pole); } }
+    // (the elbow's way turns at most 0.3 rad a frame, against last frame's as the arm is solved more than once a
+    // frame: a palm turned over, or a hand sweeping overhead, would roll the upper arm right round in a frame)
+    { const L=this.poles[side], N=this.poles[side+2];
+      if(L[3]){ const gap=Math.acos(max(-1,min(1,dot3(L,pole))));
+        if(gap>.3){ const k=.3/gap; for(let l=0;l<3;l++)pole[l]=L[l]+(pole[l]-L[l])*k; ortho(dT,pole); } }
+      N[0]=pole[0];N[1]=pole[1];N[2]=pole[2];N[3]=1; }
+    for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
+    for(let l=0;l<3;l++)ft[l]=dT[l]*d-e[l];
+    unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
+    const rest=cross3(ua,FORWARD,this.v8[0]);unit3(rest);
+    const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
+    const Garm=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
+    const Gfore=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
+    const R=this.rest[side], palmT=ortho(A.along,copy(A.palm,this.v8[3]));
+    const Ghand=frames(R.along,R.palm,A.along,palmT,q[2]);
+    // the hand's roll about the forearm, half taken by the forearm: the angle about the forearm from where the rest
+    // palm would face on the untwisted forearm to where the palm is asked to face, both seen across the forearm (a
+    // twist read from the whole hand turn is unsteady when the wrist bends far). Unwrapped against last frame's and at
+    // most 20 degrees a frame; kept as it was while the palm faces along the forearm.
+    const now=rotate(Gfore,R.palm,this.v8[2]), ax=ft;
+    const a1=dot3(now,ax), a2=dot3(palmT,ax);
+    const px=now[0]-ax[0]*a1, py=now[1]-ax[1]*a1, pz=now[2]-ax[2]*a1, tx=palmT[0]-ax[0]*a2, ty=palmT[1]-ax[1]*a2, tz=palmT[2]-ax[2]*a2;
+    const crossDot=(py*tz-pz*ty)*ax[0]+(pz*tx-px*tz)*ax[1]+(px*ty-py*tx)*ax[2];
+    const was=this.roll[side];
+    let roll=was;
+    if(hypot(px,py,pz)>.25 && hypot(tx,ty,tz)>.25){
+      roll=Math.atan2(crossDot,px*tx+py*ty+pz*tz);
+      // (not unwrapped: a palm asked right round from the forearm's rest reads near +-180 degrees and settles either
+      // side, and unwrapping wound the roll on past a full turn; across 180 it comes back through zero instead)
+      roll=was+max(-.35,min(.35,roll-was));
+    }
+    this.rollN[side]=roll;
+    const share=max(-1.22,min(1.22,roll*.5));
+    const tw=q[3], sn=sin(share*.5); tw[0]=ft[0]*sn;tw[1]=ft[1]*sn;tw[2]=ft[2]*sn;tw[3]=cos(share*.5);
+    qmul(tw,Gfore,Gfore);
+    const gs=q[3]; gs[0]=-g[4*sh];gs[1]=-g[4*sh+1];gs[2]=-g[4*sh+2];gs[3]=g[4*sh+3];
+    const local=q[4], t=this.temp;
+    qmul(gs,Garm,local); t.set(local,1+4*arm);
+    qmul(qconj(Garm,gs),Gfore,local); t.set(local,5+4*arm);
+    this.steady(p,1+4*arm,t,1+4*arm,wr,side*3); this.steady(p,5+4*arm,t,5+4*arm,wr,side*3+1);
+    // the hand blended as it is seen, not in its parent's frame: the animation's hand and the asked hand turn into
+    // each other along the shortest way in the world, whatever the forearm under it is doing as it blends
+    const G=this.q6, H=this.q7;
+    G[0]=g[4*sh];G[1]=g[4*sh+1];G[2]=g[4*sh+2];G[3]=g[4*sh+3];
+    const pa=this.q8; for(let l=0;l<4;l++)pa[l]=p[1+4*arm+l]; qmul(G,pa,G);
+    for(let l=0;l<4;l++)pa[l]=p[5+4*arm+l]; qmul(G,pa,G);              // the forearm as blended
+    for(let l=0;l<4;l++)pa[l]=p[9+4*arm+l]; qmul(G,pa,H);              // the animation's hand
+    this.steady(H,0,Ghand,0,A.w,side*3+2);
+    qmul(qconj(G,pa),H,local); for(let l=0;l<4;l++)p[9+4*arm+l]=local[l];
+    this.slewArm(side,true);
+  }
+  // a hand's world turn G brought within WRIST_MOST of its forearm's (Gf) (bind directions: the forearm's fa, the hand's along)
+  wristIn(Gf,fa,G,along) {
+    const W1=this.wl1, W2=this.wl2, Q=this.wq;
+    rotate(Gf,fa,W1); rotate(G,along,W2);
+    const c=max(-1,min(1,dot3(W1,W2))), a=Math.acos(c);
+    if(a<=WRIST_MOST) return;
+    cross3(W2,W1,Q); const l=hypot(Q[0],Q[1],Q[2]);
+    if(l>1e-6){ const t=(a-WRIST_MOST)*.5, sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); }
+  }
+  // No joint of the arm turns faster than a quick arm can (ARM_SLEW, rad/s), from where last frame left it, seen in the
+  // world, each joint after its parent: the solve's answer can leap a long way as a hand sweeps past the shoulder or the
+  // weight rises fast (into a release, a throw, up to 30 rad/s: H8 and the review; the flips this held back once are
+  // handled by the shortest way and the elbow's eased pole). And (wrist) no wrist bends further than WRIST_MOST from
+  // its forearm as drawn: a hand asked fingers-up while the forearm was still coming up folded back 175 degrees; the
+  // hand may turn past its slew to stay so. Also after the sword's reach takes over a cast's arm.
+  slewArm(side,wrist,rate=this.cast.after>=0?ARM_SLEW.release:ARM_SLEW.hold) {
+    const arm=side?21:13, sh=arm-1, g=this.global, p=this.pose, b=this.bind, q=this.q, R=this.rest[side];
+    const fa=this.v[1]; for(let l=0;l<3;l++)fa[l]=b[3*arm+6+l]-b[3*arm+3+l]; unit3(fa);
+    const Was=this.armWas, Now=this.armNow, most=rate*this.dtNow, Gp=this.q6, Gj=this.q7, pa=this.q8, local=q[4];
+    Gp[0]=g[4*sh];Gp[1]=g[4*sh+1];Gp[2]=g[4*sh+2];Gp[3]=g[4*sh+3];
+    for(let n=0;n<3;n++){
+      const i=1+4*arm+4*n, o=12*side+4*n;
+      for(let l=0;l<4;l++)pa[l]=p[i+l];
+      qmul(Gp,pa,Gj);
+      if(Was[24+side]) this.slew(Gj,0,Was,o,most);
+      if(n===2 && wrist) this.wristIn(Gp,fa,Gj,R.along);
+      for(let l=0;l<4;l++)Now[o+l]=Gj[l];
+      qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
+      for(let l=0;l<4;l++)Gp[l]=Gj[l];
+    }
+    Now[24+side]=1;
+  }
+  // The hand alone held to `rate` (its forearm already drawn this frame).
+  slewHand(side,rate) {
+    const arm=side?21:13, g=this.global, p=this.pose, Was=this.armWas, Now=this.armNow, o=12*side+8, i=9+4*arm;
+    if(!Was[24+side]) return;
+    const Gp=this.q6, Gj=this.q7, pa=this.q8, local=this.q[4];
+    for(let l=0;l<4;l++){Gp[l]=g[4*(arm+1)+l];pa[l]=p[i+l];}
+    qmul(Gp,pa,Gj); this.slew(Gj,0,Was,o,rate*this.dtNow);
+    for(let l=0;l<4;l++)Now[o+l]=Gj[l];
+    qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
+  }
+  qcopy(a,i,o){ o[0]=a[i];o[1]=a[i+1];o[2]=a[i+2];o[3]=a[i+3]; return o; }
+  // a[i..] turned from b[j..] by at most `most` radians
+  slew(a,i,b,j,most) {
+    let d=a[i]*b[j]+a[i+1]*b[j+1]+a[i+2]*b[j+2]+a[i+3]*b[j+3];
+    const sg=d<0?-1:1; d=abs(d);
+    const ang=2*Math.acos(min(1,d));
+    if(ang<=most) return;
+    // slerp from b toward a by most/ang
+    const t=most/ang, th=ang*.5, s0=sin((1-t)*th)/sin(th), s1=sin(t*th)/sin(th);
+    for(let l=0;l<4;l++)a[i+l]=b[j+l]*sg*s0+a[i+l]*s1;
+    const n=hypot(a[i],a[i+1],a[i+2],a[i+3]); for(let l=0;l<4;l++)a[i+l]/=n;
+  }
+  // A leg to an ankle place (the first pass's), the knee forward, the foot kept as it was turned.
+  solveLeg(side,weight) {
+    const hip=side?5:1, b=this.bind, j=this.joints, g=this.global, p=this.pose, v=this.v, q=this.q, F=this.feet;
+    const S=this.v8[4]; S[0]=j[3*hip];S[1]=j[3*hip+1];S[2]=j[3*hip+2];
+    const ua=v[0], fa=v[1];
+    for(let l=0;l<3;l++){ua[l]=b[3*hip+3+l]-b[3*hip+l];fa[l]=b[3*hip+6+l]-b[3*hip+3+l];}
+    const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
+    const dT=v[2]; for(let l=0;l<3;l++)dT[l]=F.at[3*side+l]-S[l];
+    let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
+    // (no tighter than the first pass's own leg: an unmoved leg keeps its knee exactly)
+    d=max(abs(la-lb)+.03,min(max((la+lb)*.995,F.reach[side]),d));
+    // the knee the way the clip had it (the first pass), so an unmoved leg is the clip's own
+    const pole=v[3]; pole[0]=F.knee[3*side];pole[1]=F.knee[3*side+1];pole[2]=F.knee[3*side+2];
+    if(hypot(pole[0],pole[1],pole[2])<.01){pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1;}
+    unit3(pole); if(abs(dot3(pole,dT))>.98){pole[0]=0;pole[1]=0;pole[2]=-1;} ortho(dT,pole);
+    const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
+    const e=v[4], ft=v[5], hinge=v[6];
+    for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}
+    unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
+    const rest=cross3(ua,BACKWARD,this.v8[0]);unit3(rest);
+    const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
+    const Gthigh=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
+    const Gshin=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
+    const Gfoot=q[2]; for(let l=0;l<4;l++)Gfoot[l]=F.rot[4*side+l];
+    const gs=q[3]; gs[0]=-g[0];gs[1]=-g[1];gs[2]=-g[2];gs[3]=g[3];
+    const local=q[4], t=this.temp;
+    qmul(gs,Gthigh,local); t.set(local,1+4*hip);
+    qmul(qconj(Gthigh,gs),Gshin,local); t.set(local,5+4*hip);
+    qmul(qconj(Gshin,gs),Gfoot,local); t.set(local,9+4*hip);
+    for(let k=hip;k<=hip+2;k++)overlay(p,t,k,min(1,weight*4));
+  }
+  // Push a point (model space) out of the body by `margin`: the torso and the robe below it as an ellipse about the
+  // spine (wider and deeper as the robe flares toward the hem), the head as a ball. With `test`, only say how far in.
+  keepOut(q,margin,test=false) {
+    const j=this.joints, hy=j[1], ny=j[16*3+1];
+    let deepest=0;
+    if(q[1]<ny+.02) {
+      const t=sat((q[1]-hy)/max(.1,ny-hy)), cx=j[0]+(j[48]-j[0])*t, cz=j[2]+(j[50]-j[2])*t;
+      const below=max(0,hy-q[1]);
+      const rx=(q[1]>ny-.12?.17:.21)+below*.22+margin, rz=.15+below*.20+margin;
+      const dx=(q[0]-cx)/rx, dz=(q[2]-cz)/rz, r=hypot(dx,dz);
+      if(r<1){
+        deepest=1-r;
+        if(!test){
+          // out the way it already is from the spine (or forward, from dead centre)
+          const k=r>1e-3?1/r:0, ux=r>1e-3?dx:0, uz=r>1e-3?dz:-1;
+          q[0]=cx+ux*(r>1e-3?k:1)*rx; q[2]=cz+uz*(r>1e-3?k:1)*rz;
+        }
+      }
+    }
+    const hx=j[51],hy2=j[52]+.09,hz=j[53], dx=q[0]-hx, dy=q[1]-hy2, dz=q[2]-hz, r=hypot(dx,dy,dz), R=.14+margin;
+    if(r<R){
+      deepest=max(deepest,1-r/R);
+      if(!test&&r>1e-4){q[0]=hx+dx/r*R;q[1]=hy2+dy/r*R;q[2]=hz+dz/r*R;}
+    }
+    // in a brace the thighs too, hip to knee (and the robe over them): the hand went in under the thigh's drape
+    if(this.cast.brace>.01) for(const h of [1,5]){
+      const a=3*h, b=3*h+3, ex=j[b]-j[a], ey=j[b+1]-j[a+1], ez=j[b+2]-j[a+2], el=ex*ex+ey*ey+ez*ez;
+      const t=sat(((q[0]-j[a])*ex+(q[1]-j[a+1])*ey+(q[2]-j[a+2])*ez)/max(1e-6,el));
+      const cx=j[a]+ex*t, cy=j[a+1]+ey*t, cz=j[a+2]+ez*t, dx=q[0]-cx, dy=q[1]-cy, dz=q[2]-cz, r=hypot(dx,dy,dz), R=.14+margin;
+      if(r<R){
+        deepest=max(deepest,1-r/R);
+        if(!test&&r>1e-4){q[0]=cx+dx/r*R;q[1]=cy+dy/r*R;q[2]=cz+dz/r*R;}
+      }
+    }
+    return deepest;
+  }
+  // a[i..] turned toward b[j..] by w, along the same way round as last frame (slot): two rotations that come to
+  // face each other no longer swap which way round the blend goes, which turned a hand right over in a frame
+  steady(a,i,b,j,w,slot) {
+    const r=this.q6r, ax=a[i],ay=a[i+1],az=a[i+2],aw=a[i+3];
+    // r = b * conj(a)
+    const bx=b[j],by=b[j+1],bz=b[j+2],bw=b[j+3];
+    r[0]=bw*-ax+bx*aw+by*-az-bz*-ay; r[1]=bw*-ay+by*aw+bz*-ax-bx*-az; r[2]=bw*-az+bz*aw+bx*-ay-by*-ax; r[3]=bw*aw+bx*ax+by*ay+bz*az;
+    const P=this.paths, k=4*slot;
+    // (the way it went last frame, so the blend never swaps sides; back to the shortest way only where the swap
+    // cannot show: near no weight or near full weight, where r^w and (-r)^w are nearly the same turn)
+    if(r[0]*P[k]+r[1]*P[k+1]+r[2]*P[k+2]+r[3]*P[k+3]<0){r[0]=-r[0];r[1]=-r[1];r[2]=-r[2];r[3]=-r[3];}
+    if(r[3]<0 && (w<.06 || w>.94)){r[0]=-r[0];r[1]=-r[1];r[2]=-r[2];r[3]=-r[3];}
+    P[k]=r[0];P[k+1]=r[1];P[k+2]=r[2];P[k+3]=r[3];
+    // r^w (the long way round when r.w < 0), then times a
+    const ang=2*Math.acos(max(-1,min(1,r[3]))), sn=sin(ang*.5), part=ang*w;
+    let ux=0,uy=0,uz=0; if(sn>1e-6){ux=r[0]/sn;uy=r[1]/sn;uz=r[2]/sn;}
+    const s2=sin(part*.5), c2=cos(part*.5), qx=ux*s2, qy=uy*s2, qz=uz*s2, qw=c2;
+    a[i]=qw*ax+qx*aw+qy*az-qz*ay; a[i+1]=qw*ay+qy*aw+qz*ax-qx*az; a[i+2]=qw*az+qz*aw+qx*ay-qy*ax; a[i+3]=qw*aw-qx*ax-qy*ay-qz*az;
+    const l=hypot(a[i],a[i+1],a[i+2],a[i+3]); a[i]/=l;a[i+1]/=l;a[i+2]/=l;a[i+3]/=l;
+  }
+  // The sword hand turns at the wrist so the hilt runs through the closed fist the way the blade points.
+  closeOnHilt(amount) {
+    const g=this.global, p=this.pose, q=this.q, v=this.v, t=this.temp;
+    const fore=q[0]; fore[0]=g[88];fore[1]=g[89];fore[2]=g[90];fore[3]=g[91];
+    const local=q[1]; local[0]=p[93];local[1]=p[94];local[2]=p[95];local[3]=p[96];
+    const now=qmul(fore,local,q[2]), axis=rotate(now,this.rest[1].axis,v[0]);
+    const turn=arc(unit3(axis),this.blade,q[3]);
+    qmul(turn,now,now);
+    qmul(qconj(fore,q[3]),now,q[4]);
+    t.set(q[4],93);
+    overlay(p,t,23,amount);
   }
 }
