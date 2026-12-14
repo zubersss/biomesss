@@ -5377,3 +5377,20 @@ cell pulled to the target in 2.5 s.
   release. In the hill's lee, reversed cells average 0 -> 9.5 and the slowest u goes 3.5 -> -2.4 m/s. Stirred
   calm decays; storm energy is the same as before; no NaN. A 60 m hot patch draws in 4.2 m/s, against 4.5 from
   (w / hBL) R / 2.
+
+## Carried by the air: the fireball feels the air it flies through (2026-12-14, physics round W2, claude/phys-wind)
+Thrown bodies already met the air with quadratic drag (folk.js, KINDS.vt), and sparks and leaves ride the wind grid
+on the GPU. The fireball felt nothing but a hand-made `drift` toward a held stream, and never the weather's wind.
+- **drag** (`game/drag.js`): a = -k |v - u| (v - u), k = rho_a Cd A / (2 m). The step v_rel / (1 + k |v_rel| dt)
+  is exact along a line, so it never overshoots at any frame rate. `aimThrow` finds the throw that lands on the
+  mark through still air with drag (Newton's method, stepped as the game steps).
+- **fireball** (`game/powers.js`): a sphere (Cd 0.47) with a bulk density of 60 kg/m3 (a loose burning mass) has
+  k = 0.0035 / r per m. The air u is sim.windAt where the ball is and, inside a held stream's area, the stream
+  joined as powerWind joins it. The ball is aimed with aimThrow, so it leaves the hand faster (41.6 against 34.5
+  m/s for a 1 m ball thrown 100 m) and slows. `?drag=0` restores the old `drift`.
+- **Twin** (`tools/tests/drag.test.mjs`): still-air speed exact at 30 and 60 Hz, distance within 1 %. Crosswind
+  drift 0.949 m against the analytic 0.945. The aim lands within 0.2 mm at 30 Hz and 0.2 m at 60 Hz. A 1 m ball
+  thrown 100 m across a 12 m/s wind drifts 6.2 m. feel.test still lands a still-air throw within 1.5 m of its mark
+  and bends one across a gust more than 6 m.
+- **Cost**: CPU only, at most three balls. Each frame and ball: one windAt and an 8-brush loop. Each throw: aimThrow,
+  under 40 simulated flights of 90 steps, well under a millisecond. Nothing on the GPU.

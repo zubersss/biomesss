@@ -78,9 +78,11 @@ import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
+import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
-const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
+const BMV = [0, 0];
+const BV = [0, 0, 0], BU = [0, 0, 0];   // (a fireball's velocity and the air's, for the drag: rewritten)                // (a move through the bends: one array, rewritten)
 // ?airmotion=0 restores the previous wind, airborne motion and mist together. (Not ?air=0: the cloud-push and
 // cloud-gather rig scripts already read &air.)
 export const AIR_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('airmotion') !== '0';
@@ -290,7 +292,14 @@ export const HOT = { white: 3000 };
 // thing does; and RAIN or a POUR it flies through puts it out bit by bit: it shrinks by `wet` of itself a second in
 // the thick of it (by how hard it rains), burns and bursts the smaller for it, and gone below `fizzle` of the
 // smallest size it goes out in a puff of steam.
-export const FIREBALL = { size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
+// (physics round W2, with ?drag=0 for the old: in place of `drift`, the air it flies through drags on it, a =
+// -k |v - u| (v - u) (game/drag.js), u the air where it is: the wind grid's (sim.windAt: the weather's wind, the
+// land's shaping, what powers left moving) and, within a held stream's area, the stream's, joined as the wind stage
+// joins them. A sphere's `cd` of 0.47 and a bulk density `rho` of 60 kg/m3 (a loose burning mass, between straw and
+// charcoal) give k = 3 x 1.2 x 0.47 / (8 r 60) = 0.0035 / r per m: a ball of 1 m runs 280 m to lose all but 1/e of
+// its speed through the air, so a 12 m/s crosswind bends a 100 m throw some 5 m, a big ball less. It is aimed to
+// come down on the mark through still air with that drag (aimThrow), so it leaves the hand faster and slows)
+export const FIREBALL = { rho: 60, cd: 0.47, size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
   burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5,
   drift: [0.6, 50], wet: 0.7, fizzle: 0.5 };
 // Fire out (Fire's third button): every flame and hot spot within `wide` times the area chosen goes out and
@@ -1701,6 +1710,11 @@ export class Powers {
     if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
     const T = FIREBALL.flight[0] + hyp(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
     bl.vx = (tx - bl.x) / T; bl.vz = (tz - bl.z) / T; bl.vy = (ty - bl.y) / T + 4.9 * T;
+    if (DRAG) {
+      const d = hyp(tx - bl.x, tz - bl.z), [va, vu] = aimThrow(d, ty - bl.y, T, ballK(bl.r, FIREBALL.rho, FIREBALL.cd));
+      if (d > 1e-3) { bl.vx = (tx - bl.x) / d * va; bl.vz = (tz - bl.z) / d * va; }
+      bl.vy = vu;
+    }
   }
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
@@ -1741,6 +1755,7 @@ export class Powers {
           if (this._ballAir(bl, d)) { this._puff(bl.x, bl.z, Math.max(4, bl.r * 3), 0.5, 6, 0, 0); this._endBall(bl); continue; }
           this.pullAt(bl.x, bl.z, g); bl.vx += g[0] * d; bl.vz += g[1] * d;
           bl.vy -= 9.8 * this.weightAt(bl.x, bl.z) * d;
+          if (DRAG) { const u = this._ballWind(bl); BV[0] = bl.vx; BV[1] = bl.vy; BV[2] = bl.vz; dragStep(BV, u, ballK(bl.r, FIREBALL.rho, FIREBALL.cd), d); bl.vx = BV[0]; bl.vy = BV[1]; bl.vz = BV[2]; }
           this.bendMove(bl.x, bl.z, bl.vx * d, bl.vz * d, BMV); bl.x += BMV[0]; bl.y += bl.vy * d; bl.z += BMV[1];      // (through a bend: see BEND)
         }
         // a black hole it reaches swallows it whole
@@ -1788,7 +1803,7 @@ export class Powers {
       const R = Math.max(b[o + 2], 1), f = 1 - smoothstep(0.5, 1, hyp(b[o] - bl.x, b[o + 1] - bl.z) / R);
       if (f <= 0) continue;
       if (kind === 1) {
-        if (b[o + 7] >= 0.5 || up > Math.max(R, 20)) continue;
+        if (DRAG || b[o + 7] >= 0.5 || up > Math.max(R, 20)) continue;       // (with drag the air does it: _ballWind)
         const ux = b[o + 4], uz = b[o + 5], ul = hyp(ux, uz); if (ul < 0.5) continue;
         const v = Math.min(s, FIREBALL.drift[1]), along = (bl.vx * ux + bl.vz * uz) / ul;
         if (along < v) { const dv = (v - along) * (1 - Math.exp(-d * FIREBALL.drift[0] * f)); bl.vx += ux / ul * dv; bl.vz += uz / ul * dv; }
@@ -1798,6 +1813,23 @@ export class Powers {
     const e = Math.exp(-d * FIREBALL.wet * wet);
     bl.r *= e; bl.burstR *= e; bl.power *= e;
     return bl.r < FIREBALL.size[0] * FIREBALL.fizzle;
+  }
+  // The air a fireball flies through (with DRAG, see FIREBALL): the wind grid's where it is and, within a held
+  // stream's area (up to the stream's own size off the ground, at least 20 m, as `drift` was), the stream's, each
+  // counting by how firmly it holds there, as the wind stage's powerWind joins them. Returns [x, y, z] m/s (rewritten).
+  _ballWind(bl) {
+    const w = this.windAt(bl.x, bl.z, this._w) || this._w, b = this.b, up = bl.y - this._height(bl.x, bl.z);
+    const wx = w[0] || 0, wz = w[1] || 0;
+    let sx = 0, sz = 0, F = 0;
+    for (let k = 0; k < 8; k++) {
+      const o = k * 12; if (b[o + 3] !== 1 || b[o + 6] <= 0 || b[o + 7] >= 0.5) continue;
+      const R = Math.max(b[o + 2], 1), f = 1 - smoothstep(0.5, 1, hyp(b[o] - bl.x, b[o + 1] - bl.z) / R);
+      if (f <= 0 || up > Math.max(R, 20)) continue;
+      sx += b[o + 4] * b[o + 6] * f; sz += b[o + 5] * b[o + 6] * f; F += f;
+    }
+    const hold = Math.min(F, 1);
+    BU[0] = F > 0 ? wx + (sx / F - wx) * hold : wx; BU[1] = 0; BU[2] = F > 0 ? wz + (sz / F - wz) * hold : wz;
+    return BU;
   }
   _endBall(bl) {
     const k = this.balls.indexOf(bl); if (k >= 0) this.balls.splice(k, 1);
