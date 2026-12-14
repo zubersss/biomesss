@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { TravellerMotion, PALETTE_OFFSET, TRAVELLER_FLOATS, MAX_JOINTS } from '../../src/game/traveller.js';
+import { TravellerMotion, PALETTE_OFFSET, TRAVELLER_FLOATS, MAX_JOINTS, ARM_SLEW } from '../../src/game/traveller.js';
 import { SHAPES, GRIP, RELAXED } from '../../src/game/hands.js';
 import { figTip } from '../../src/gpu/figure.js';
 import { ABILITIES } from '../../src/game/powers.js';
@@ -228,7 +228,8 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
   for (let i = 14; i >= 0; i--) { pl.flyBlend = i / 15; watch(1); } pl.flying = false; pl.onGround = true; pl.landed = 6; watch(1); pl.landed = 0; watch(10);
   world.castKind = -1; world.castLetGo = 8; watch(1); world.castLetGo = -1; watch(60);
   // (a power changed mid-hold swings the arm across on its spring: up to 6 m/s of hand, never a jump)
-  assert.ok(most < .20, 'largest step of a hand in one frame ' + most.toFixed(3));
+  // (and up to 12 m/s into a release: a throw's hand, H8 and the review)
+  assert.ok(most < .41, 'largest step of a hand in one frame ' + most.toFixed(3));
   // footwork: in a wide gravity stance and through a fireball's step and throw the feet stay on the ground while
   // the hips move over them, and the recoil settles back to nothing
   {
@@ -315,7 +316,7 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
   // reckoned from its hand)
   {
     const send = { tornado: 1, fireball: 1, throw: 1, grow: 1 };
-    let worstPalm = 0, worstJump = 0, where = '', wherePalm = '';
+    let worstPalm = 0, worstJump = 0, worstCap = 25, where = '', wherePalm = '';
     for (const aim of [[2, 4, 200], [18, 4, 200], [10, 4, 214]])
       for (let kind = 0; kind < 10; kind++)
         for (const ab of [...ABILITIES[kind].map(a => a.key), ...(kind === 2 ? ['surge'] : [])]) {
@@ -325,7 +326,10 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
           // (the digits seen from their hand, the rest in the world: a finger closing as the hand turns is not a pop)
           const rel = (g, b) => { if (b < 24) return g.subarray(4*b, 4*b+4); const h = 4 * (r.meta.names[b].startsWith('Left') ? 15 : 23), x = -g[h], y = -g[h+1], z = -g[h+2], w = g[h+3], X = g[4*b], Y = g[4*b+1], Z = g[4*b+2], W = g[4*b+3];
             return [w*X+x*W+y*Z-z*Y, w*Y+y*W+z*X-x*Z, w*Z+z*W+x*Y-y*X, w*W-x*X-y*Y-z*Z]; };
-          const jumps = label => { const g = r.motion.global; for (let b = 0; b < r.motion.count; b++) { const A = rel(g, b), B = rel(last, b), d = Math.abs(A[0]*B[0]+A[1]*B[1]+A[2]*B[2]+A[3]*B[3]); const a = 2 * Math.acos(Math.min(1, d)) * 180 / Math.PI; if (a > worstJump) { worstJump = a; where = label + ' ' + r.meta.names[b]; } } last = g.slice(); };
+          const jumps = label => { const g = r.motion.global; for (let b = 0; b < r.motion.count; b++) { const A = rel(g, b), B = rel(last, b), d = Math.abs(A[0]*B[0]+A[1]*B[1]+A[2]*B[2]+A[3]*B[3]); const a = 2 * Math.acos(Math.min(1, d)) * 180 / Math.PI;
+            // (an arm's own joints are held to its slew, faster into a release; everything else to 25 degrees)
+            const arm = [13, 14, 15, 21, 22, 23].includes(b), cap = arm ? (r.motion.cast.after >= 0 ? ARM_SLEW.release : ARM_SLEW.hold) * 180 / Math.PI / 30 + 3 + (b === 15 || b === 23 ? 15 : 0) : 25;   // (a hand may turn 15 degrees more, to keep its wrist within WRIST_MOST)
+            if (a - cap > worstJump - worstCap) { worstJump = a; worstCap = cap; where = label + ' ' + r.meta.names[b]; } } last = g.slice(); };
           const step = (n, label) => { for (let i = 0; i < n; i++) { r.frames(1); jumps(label); } };
           r.world.castKind = kind; r.world.castAbility = ab === 'surge' ? '' : ab; r.world.castForm = form; r.world.castCharge = .8;
           r.world.castDir = new Float64Array([.6, -.8, 0]);
@@ -343,8 +347,8 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
           r.world.castKind = -1; r.world.castSent = false; r.world.castLetGo = kind; r.world.castLetGoAbility = ab === 'surge' ? '' : ab; step(1, 'release ' + kind + ab); r.world.castLetGo = -1; step(30, 'release ' + kind + ab);
         }
     assert.ok(worstPalm < 30, 'a palm solved ' + worstPalm.toFixed(1) + ' degrees off the palm asked (' + wherePalm + ')');
-    assert.ok(worstJump < 25, 'a joint turned ' + worstJump.toFixed(1) + ' degrees in a frame (' + where + ')');
-    console.log('casts: palms within ' + worstPalm.toFixed(1) + ' degrees of asked; largest joint turn in a frame ' + worstJump.toFixed(1) + ' degrees');
+    assert.ok(worstJump < worstCap, 'a joint turned ' + worstJump.toFixed(1) + ' degrees in a frame (' + where + ', at most ' + worstCap.toFixed(0) + ')');
+    console.log('casts: palms within ' + worstPalm.toFixed(1) + ' degrees of asked; the closest a joint came to its cap: ' + worstJump.toFixed(1) + ' of ' + worstCap.toFixed(0) + ' degrees in a frame (' + where + ')');
   }
   // a hard landing (H2 review 1, 4, 5): the left hand goes down to the ground; a jump or a ledge in the middle of it lifts
   // the hips no faster than the jump itself climbs; the sword drawn in it eases the brace out (no hips left low, no

@@ -27,7 +27,7 @@ const BRACE = { p: [-.30, .10, -.30], along: [-.25, -.15, -1], palm: [0, -1, 0] 
 // what they pull.
 const RECOIL = [.55, .3, .3, .5, .2, .45, 0, 0, 0, .45];
 const SPREAD_OFF = [{ 7: [.15, 0] }, { 1: [-.3, 0], 2: [-.3, .07], 9: [.15, -.15] }];
-const HAND_MOST = 6, HAND_TURN = 8, HAND_FLICK = 14, HAND_FLICK_MOST = 9;   // (the hand turning and moving into a release, rad/s and m/s: H8)
+const HAND_MOST = 6, HAND_TURN = 8, HAND_FLICK = 14, HAND_FLICK_MOST = 12;   // (the hand turning and moving into a release, rad/s and m/s: H8)
 const FOLLOW = [.42, .5, .55, .45, .42, .45, .6, .5, .45, .42];
 
 // One arm's wish: wrist position, finger direction, palm direction (aim frame, x out from its own side), shape.
@@ -144,7 +144,7 @@ export class Cast {
       this.charge += (sat(world.castCharge || 0) - this.charge) * (1 - exp(-dt * 9));
       if (world.castSent) { if (this.sent < 0) this.sent = 0; else this.sent += dt; } else this.sent = -1;
       if (world.castDir && world.castDir[2] > 0) this.dirSeen = true;
-      this.weight += (1 - this.weight) * (1 - exp(-dt * 10));
+      this.weight += (1 - this.weight) * (1 - exp(-dt * 14));
     } else if (letGo >= 0 && (this.after < 0 || letGo !== this.kind)) {
       // let go (or a tap that came and went within the frame): the follow-through starts now
       if (letGo !== this.kind) {
@@ -157,11 +157,13 @@ export class Cast {
       const pull = (letGo === GRAVITY && this.ability !== 'throw') || letGo === SPACE;
       this.recoil.v -= RECOIL[letGo] * (.4 + this.charge) * (this.ability === 'fireball' ? 0 : pull ? -1 : 1);
       if (world.castLetGoAbility !== undefined) this.ability = world.castLetGoAbility || this.ability;
-      this.weight += (1 - this.weight) * (1 - exp(-dt * 10));
+      this.weight += (1 - this.weight) * (1 - exp(-dt * 14));
     } else if (this.kind >= 0) {
       this.after = this.after < 0 ? 0 : this.after + dt;
-      // follow-through holds the weight, then it settles away
+      // follow-through holds the weight (and keeps raising it: a tap left the arm at 0.73, and the blend then went the
+      // long way round as it settled), then it settles away
       if (this.after > FOLLOW[this.kind]) this.weight *= exp(-dt * 5.5);
+      else this.weight += (1 - this.weight) * (1 - exp(-dt * 14));
       if (this.weight < .003) { this.kind = -1; this.weight = 0; }
     }
     this.held = held >= 0;
@@ -268,7 +270,7 @@ export class Cast {
       { const q = arm.q, t = this._qt, d = Math.abs(q[0] * t[0] + q[1] * t[1] + q[2] * t[2] + q[3] * t[3]), gap = 2 * Math.acos(min(1, d));
         slerpTo(q, t, min(1 - exp(-dt * (this.after >= 0 ? 30 : 14)), gap > 1e-4 ? (this.after >= 0 ? HAND_FLICK : HAND_TURN) * dt / gap : 1)); }
       turnVec(arm.q, X_AXIS, arm.along); turnVec(arm.q, Y_AXIS, arm.palm);
-      arm.w += (max(wish.w * W, reach, free) - arm.w) * (1 - exp(-dt * (brace > 0 || free > 0 ? 16 : 9)));
+      arm.w += (max(wish.w * W, reach, free) - arm.w) * (1 - exp(-dt * 16));   // (16/s: the arm the cast's by a quarter second, review 1)
       arm.glow += (wish.glow * W - arm.glow) * (1 - exp(-dt * 12));
       arm.shape = wish.shape; arm.shape2 = wish.shape2; arm.mix = wish.mix; arm.flutter = wish.flutter * W;
       if (brace > wish.w * W) { arm.shape = SPREAD; arm.shape2 = FLAT; arm.mix = .4; }
@@ -353,8 +355,8 @@ export class Cast {
         if (ab === 'fireball') {
           // the ball held up on the lead hand (it sits on the palm: Powers._inHand), drawn back as it grows, the torso
           // turned away, the off hand guarding toward the aim
-          L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(.3, .1, 1).face(0, 1, -.1).hand(CUP, CLAW, .5);
-          O.at(.14, 1.32, .34).dir(0, .9, .4).face(0, .1, 1).hand(FLAT);
+          L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(.3, .45, -.55).face(0, .7, .7).hand(CUP, CLAW, .5);   // (the fingers back over the shoulder, the palm up and a little out: a tray over a vertical forearm bent the wrist past what it can, review 8)
+          O.at(.14, 1.32, .34).dir(0, .45, 1).face(0, .2, -.1).hand(FLAT);
           g.twist = -.38 * ch; g.hipF = -.05 * ch; g.hipS = .03 * ch;
           if (!held) {
             // step and throw: wind back high, whip through toward the aim, the hand opening at the release, and on across
@@ -387,7 +389,7 @@ export class Cast {
         // both hands low off to the lead side, scooping water up from below in a slow flowing loop, the body bent
         // over toward them
         const u = .5 - .5 * cos(t * 2.3), lift = (.5 + .5 * ch) * u;
-        L.at(.48 + .04 * u, .80 + .22 * lift, .22 + .06 * u); O.at(-.06 + .04 * u, .80 + .22 * lift, .36 + .06 * u);
+        L.at(.42 + .04 * u, .84 + .22 * lift, .24 + .06 * u); O.at(-.06 + .04 * u, .84 + .22 * lift, .36 + .06 * u);
         for (const w of [L, O]) w.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP);
         g.side = .20; g.lean = .16; g.sink = .06;
         O.glow = .9;
@@ -441,7 +443,7 @@ export class Cast {
           // the heave: from the chest out along the aim, then the lead hand steers it
           const s = this.sent, a = ease(0, .14, s), b = ease(.14, .45, s);
           for (const w of [L, O]) w.at(.10, 1.30, .14).toward(.15, 1.34 + se * .32, .48 * ce, a).dir(0, ce, -se).face(0, se, ce).hand(FLAT);
-          O.toward(.24, 1.05, .10, b).hand(RELAXED);
+          O.toward(.24, 1.05, .10, b).dirTo(0, -1, .2, b).faceTo(-1, 0, 0, b).hand(RELAXED);   // (lowered, the fingers continuing the forearm: review 8)
           g.lean = .16 * a * (1 - .5 * b); g.crouch = .12 * (1 - a); g.step = .18 * a; g.hipF = .10 * a * (1 - .4 * b);
           break;
         }
@@ -457,12 +459,12 @@ export class Cast {
         // the gather: arms spread wide and low, clawed palms down, pressing the world toward the ground as it comes,
         // the body sinking under the weight of it
         const shake = .010 * ch * sin(t * 23);
-        for (const w of [L, O]) w.at(.54, .92 - .06 * ch + shake, .14).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, FIST, .3 + .7 * ch);
+        for (const w of [L, O]) w.at(.46, .92 - .06 * ch + shake, .18).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, FIST, .3 + .7 * ch);
         g.lean = .06 + .06 * ch; g.wide = .05; g.sink = .12 + .10 * ch; g.hinge = .30 * ch;
         if (!held) {
           // let go: what was gathered is pressed down; a deep wide crouch, both palms driving down and out
           const s = k(0, .12);
-          for (const w of [L, O]) w.toward(.46, .62, .18, s).dir(.6, 0, 1).face(0, -1, 0).hand(FLAT, SPREAD, .5);
+          for (const w of [L, O]) w.toward(.32, .76, .40, s).dir(.6, 0, 1).face(0, -1, 0).hand(FLAT, SPREAD, .5);   // (ahead of the bow: beside the hips it was out of reach)
           // (the height taken more by the bend forward than by the knees: knees spread wide balloon the robe)
           g.wide = .05 + .01 * s; g.lean = .12 + .10 * s; g.sink = .24 + .10 * s; g.hinge = .30 + .60 * s;
         }
@@ -493,14 +495,14 @@ export class Cast {
           break;
         }
         // one arm high, a finger to the sky; the other points at the aim
-        L.at(.12, 1.97, .05).dir(0, 1, 0).face(-1, 0, .1).hand(POINT);
+        L.at(.12, 1.90, .05).dir(0, 1, 0).face(-1, 0, .1).hand(POINT);
         this.point(O, .45).face(0, -ce, se).hand(POINT);
         O.glow = .5;
         // a strike: the raised arm snaps down to point at the target as the bolt lands
         if (!held) {
           // let go, the call: the raised arm thrusts higher, the pointing arm drops low and out
           const p = k(0, .08);
-          L.toward(.16, 2.02, .02, p); O.toward(.42, .98, .02, p).dir(.6, -1, 0).face(-1, -.2, .3).hand(SPREAD);
+          L.toward(.16, 1.93, .02, p); O.toward(.42, .98, .02, p).dir(.6, -1, 0).face(-1, -.2, .3).hand(SPREAD);
           g.lookUp = .35 * p; g.lean = -.05 * p;
           break;
         }
@@ -515,7 +517,7 @@ export class Cast {
       case MIST: {
         // arms wide and low, rising and falling with slow breath; fingers loose and fluttering
         const u = .5 - .5 * cos(t * 1.9);
-        for (const w of [L, O]) w.at(.56 + .04 * u, .90 + .10 * u, .06).dir(1, -.4, .25).face(0, -1, .25).hand(SPREAD);
+        for (const w of [L, O]) w.at(.48 + .04 * u, .92 + .10 * u, .10).dir(1, -.4, .25).face(0, -1, .25).hand(SPREAD);
         g.sink = .06;
         L.flutter = O.flutter = .8; O.glow = 1; g.hipS = .03 * sin(t * .95); g.wide = .04;
         if (!held) { const p = k(0, .25); for (const w of [L, O]) w.toward(.60, .90, .14, p).face(lerp(0, .2, p), lerp(-1, 0, p), lerp(.25, 1, p)); this.pointOut(L, p, .5); g.sink = .06 * p; }
@@ -536,7 +538,7 @@ export class Cast {
           for (const w of [L, O]) w.at(.26, 1.25 + .70 * p, .14).dir(0, 1, .2).face(0, -.2, 1).hand(RELAXED, SPREAD, p);
           g.lookUp = .25 * p; g.lean = -.06 * p; O.glow = 1;
           // let go: both arms thrust straight up, as the trees will
-          if (!held) { const q = k(0, .1); for (const w of [L, O]) w.toward(.20, 2.08, .06, q).dirTo(0, 1, 0, q); }
+          if (!held) { const q = k(0, .1); for (const w of [L, O]) w.toward(.20, 1.95, .06, q).dirTo(0, 1, 0, q); }
           break;
         }
         if (ab === 'grow' && this.sent >= 0) {

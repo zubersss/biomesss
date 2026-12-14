@@ -1,0 +1,46 @@
+// Wrists a wrist can do (the full review's blocker 1 and minor 8): every power, aimed ahead, left and right, tapped and
+// held, at 24, 30 and 36 frames a second: at 0.25 s the casting wrist is within 0.15 m of where the cast asks it
+// (once the arm is given to the cast), and on every frame no wrist bends further than 90 degrees from its forearm.
+// node tools/tests/wrists.test.mjs [--table]
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { TravellerMotion, TRAVELLER_FLOATS } from '../../src/game/traveller.js';
+
+const bin = gunzipSync(readFileSync(new URL('../../site/assets/hero/traveller-v4.bin.gz', import.meta.url)));
+const meta = JSON.parse(bin.toString('utf8', 4, 4 + bin.readUInt32LE(0)));
+const AIMS = { ahead: [2, 0, -12], left: [-10, 0, -2], right: [10, 0, -2] };
+const ang = (a, b) => Math.acos(Math.max(-1, Math.min(1, (a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (Math.hypot(...a) * Math.hypot(...b) || 1)))) * 180 / Math.PI;
+// the bend of a wrist: the forearm (elbow to wrist) against the hand (wrist to the middle finger's knuckle)
+function bend(j, side) {
+  const e = (side ? 22 : 14) * 3, w = (side ? 23 : 15) * 3, m = (side ? 38 : 28) * 3;
+  return ang([j[w] - j[e], j[w + 1] - j[e + 1], j[w + 2] - j[e + 2]], [j[m] - j[w], j[m + 1] - j[w + 1], j[m + 2] - j[w + 2]]);
+}
+let worstBend = 0, worstOff = 0, whereBend = '', whereOff = '';
+const rows = [];
+for (const fps of [24, 30, 36]) for (const [aimName, aim] of Object.entries(AIMS)) for (let kind = 0; kind < 10; kind++) for (const tap of [true, false]) {
+  const m = new TravellerMotion(meta, bin.buffer, bin.byteOffset + 4096);
+  const pl = { x: 0, y: 0, z: 0, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0 }, u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
+  const w = { castKind: -1, castTap: -1, castCharge: 0, castLetGo: -1, castAim: new Float64Array(aim) };
+  const dt = 1 / fps, step = () => m.step(dt, pl, fu, w, { yaw: 0, pitch: 0 }, u);
+  for (let i = 0; i < 10; i++) step();
+  const label = `${kind} ${aimName} ${tap ? 'tap' : 'hold'} ${fps} fps`;
+  let t = 0, checked = false;
+  if (tap) { w.castLetGo = kind; w.castLetGoTap = true; w.castTap = kind; step(); w.castLetGo = -1; w.castTap = -1; t = dt; }
+  else { w.castKind = kind; w.castCharge = .8; }
+  for (; t < 1.2; t += dt) {
+    step();
+    for (const s of [0, 1]) { const b = bend(m.joints, s); if (b > 90 && process.argv.includes('--table')) rows.push(label + ' ' + t.toFixed(2) + ' ' + (s ? 'R' : 'L') + ' ' + b.toFixed(0)); if (b > worstBend) { worstBend = b; whereBend = label + ' at ' + t.toFixed(2) + ' s, ' + (s ? 'right' : 'left'); } }
+    if (!checked && t >= .25 - 1e-6) {
+      checked = true;
+      const c = m.cast, A = c.arm[c.lead], j = m.joints, h = (c.lead ? 23 : 15) * 3;
+      const off = Math.hypot(j[h] - A.p[0], j[h + 1] - A.p[1], j[h + 2] - A.p[2]); if (process.argv.includes('--offs') && off > .15) console.log('OFF', label, off.toFixed(2), 'w', A.w.toFixed(2)); if (off > worstOff) { worstOff = off; whereOff = label + ' (weight ' + A.w.toFixed(2) + ')'; }
+    }
+  }
+  if (!tap) { w.castKind = -1; w.castLetGo = kind; step(); w.castLetGo = -1; for (let i = 0; i < 30; i++) { step(); for (const s of [0, 1]) { const b = bend(m.joints, s); if (b > worstBend) { worstBend = b; whereBend = label + ' let go, ' + (s ? 'right' : 'left'); } } } }
+}
+if (rows.length) { const by = {}; for (const r of rows) { const f = r.split(' '); const k = f.slice(0, 5).join(' ') + ' ' + f[6]; by[k] = Math.max(by[k] || 0, +f.at(-1)); } console.log(Object.entries(by).map(([k, v]) => k + ' ' + v).join('\n')); }
+console.log('wrists: bent at most ' + worstBend.toFixed(0) + ' degrees (' + whereBend + '); the casting wrist at 0.25 s at most ' + (worstOff * 100).toFixed(1) + ' cm from its wish (' + whereOff + ')');
+assert.ok(worstOff <= .15, 'a wrist ' + worstOff.toFixed(3) + ' m from its wish at 0.25 s (' + whereOff + ')');
+assert.ok(worstBend <= 90, 'a wrist bent ' + worstBend.toFixed(0) + ' degrees (' + whereBend + ')');
+console.log('wrists: all passed');
