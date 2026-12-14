@@ -92,7 +92,9 @@ await reset();
 await reset();
 {
   const S0 = await h.read('S'), ks = cellsIn(200, 540, 12);
-  h.brush(0, { kind: 2, x: 200, z: 540, r: 12, s: 3000, mode: 1 }); await h.run(150); h.clearBrushes(); await h.run(150);
+  h.brush(0, { kind: 2, x: 200, z: 540, r: 12, s: 3000, mode: 1 }); await h.run(150); h.clearBrushes();
+  // (until the fire has burnt out there: bloom held where it still burns is held back, and the fire eats what grows)
+  for (let t = 0; t < 40; t++) { await h.run(30); const S = await h.read('S'); if (!ks.some(k => S[k * 4 + 3] > 0.01)) break; }
   const S1 = await h.read('S');
   h.brush(0, { kind: 9, x: 200, z: 540, r: 12, s: 1, mode: 0 }); await h.run(150); h.clearBrushes();
   const S2 = await h.read('S');
