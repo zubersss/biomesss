@@ -5354,7 +5354,8 @@ only. Deep snow was walked on like rock. Snow melted ten times faster than the h
 ground under it was pulled to 0 C for nothing.
 - **The air's vertical speed** (`game/lift.js`; the makings from `PROBE` outBuf[16] and outBuf[13].zw, and a sixth
   vec4 per body from `FOLK_PROBE`):
-  - ridge lift: w = V . grad h at the ground (slope across 6 m), times (100/(100+z))^2;
+  - ridge lift: the wind up the slope of the surface the air meets (land, or the water on it), V . grad h /
+    sqrt(1 + |grad h|^2), read across 6, 48 and 192 m; each band fades as (a/(a+z))^2 over its own baseline a (review fix);
   - thermal: Deardorff's w* = (g/T x h (Tground - Tair)/(rho cp) x zi)^(1/3), with h 10 W/m2K, zi 1000 m and the
     ground's excess over a 72 m patch (at most 30 K), shaped by Lenschow's 1.34 (z/zi)^(1/3)(1 - 0.8 z/zi);
   - a fire's plume: the wind grid's heat, exp(-z/260 m) as the clouds read it;
@@ -5364,7 +5365,8 @@ ground under it was pulled to 0 C for nothing.
   A power's own updraft (whirl, lift) is left out: it is already the pull up, and would be counted twice.
 - **What feels it**: a flyer is carried by the same share as the wind, min(0.6, 0.015 |air|). A falling player's
   drag, and a thrown folk body's drag, is now k |v - w| (v - w) against the moving air.
-- **Deep snow** (`player.js`): the feet sink min(0.6 x depth, 0.35 m), coming in between 0.1 and 0.2 m of snow.
+- **Deep snow** (`player.js`): the feet sink min(0.6 x depth, 0.35 m), coming in between 0.1 and 0.2 m of snow
+  (0.6 is a gameplay value: a boot alone packs snow to about half, a third of the depth).
   Pace x 1/(1 + sink/0.25 m); a jump's speed x sqrt(0.4/(0.4 + sink)).
 - **Latent heat** (`meltOf`, `GROUND`): a metre of snow takes 333 x 334000 J/m2. The ground's skin holds
   160 J/(m2 K) (its 0.25/s warming over the 40 W/(m2 K) it trades with air and sky), so LATENT = 6.96e5 K/m. The melt
@@ -5376,6 +5378,8 @@ ground under it was pulled to 0 C for nothing.
     steps, and 9.7 -> 1.3 at 4/30 s. The old melt changed with the schedule; the new one does not. The ground stays
     near 1 C.
   - Melt per 10 s with the skin held at 800 / 1200 / 2000 / 3000 K: 1.9 / 3.3 / 7.7 / 38 cm (29 at 4/30 s steps).
+    At 800 and 1200 K it is the skin's own heat handed over in 0.4 s (an effective 400 W/(m2 K)); the flame's law
+    takes over only above about 1570 C.
   - Held fire, in steady state: melt = heat put in / rho L, at 6-560 kW/m2 over the power's range.
   - The falls, the flyer climbs and the snow laws agree at 20, 30 and 60 fps.
   - Rig (`tools/tests/lift-and-snow.js`, SwiftShader, 640 x 360), lab, 12 m/s from the south: the ridge lift at the
@@ -5398,3 +5402,15 @@ ground under it was pulled to 0 C for nothing.
   - Thermals give a mean lift over all sun-warmed ground, with no sinking air between columns.
   - Folk do not feel rain downdrafts or the gust front.
   - At white heat the slowest schedule melts about a quarter less (a step can pass on no more than the skin holds).
+- **Review fixes** (the lead's review of 6bac896, folded into round L2):
+  - GROUND takes the melt's and the thaw's heat right after reading T, from the same temperature, so no later cooling
+    can leave a snowy cell below 0 C (it could: 212 C to -25 C on the slowest schedule).
+  - Ridge lift in three bands (above). The particles' windward lift uses the same law, from the finest band (the
+    only slope a particle has), in place of 0.55 V . grad h over 20 m.
+  - Height for the air over water is taken from the water's surface (player and folk); the slopes are the surface's.
+  - The gust front reads the rain 150 m away in eight ways and takes the steepest one-sided fall (rainEdge), so it
+    reaches the downdraft's speed at any edge.
+  - Ice thaws paid for, like snow, with the heat the snow leaves (it thawed some 900 times faster than the heat paid);
+    melt water is a third of the snow's depth (was 0.35).
+  - inWater is measured from the sunk feet (deep dry snow counted as water, with phantom splashes).
+  - FOLK_OUT 7 (two vec4 for the air); city-life, folk-act, folk-cost and heavy-page take the stride from FOLK_OUT.

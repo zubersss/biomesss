@@ -127,7 +127,8 @@ export class Player {
     let wx = input.moveX * cos + input.moveY * sin, wz = input.moveX * sin - input.moveY * cos;
     const wl = Math.hypot(wx, wz) || 1; wx /= wl; wz /= wl;
 
-    this.inWater = Math.max(0, around.solid + around.water - this.y);
+    // (water over the feet, from where the feet are: in deep snow they are down in it, which is not water)
+    this.inWater = Math.max(0, around.solid + around.water - (this.y + this.sink));
     this.swimming = around.water > 1.25 && this.y < around.solid + around.water - 1.0;
     // (deep snow: the feet go down into it, and walking and jumping out of it is heavy going: game/lift.js)
     const sink = this.swimming ? 0 : snowSink(around.snow || 0);

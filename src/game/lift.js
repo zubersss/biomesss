@@ -22,8 +22,9 @@ export const LIFT = typeof location === 'undefined' || new URLSearchParams(locat
 
 const G = 9.81;
 export const AIR = {
-  hill: 100,          // m: the half-width of the hills the ridge lift comes off (the lab's hill is some 150 m round, its
-                      // steep faces about 100 m across), so at 100 m over the slope a quarter of the lift is left
+  // m: the ridge lift is read off the slope across three baselines, each band of it fading over its own length: the
+  // slope under the body (a wall, a rock step, a crater's rim), a hillside, a mountain's flank (wgsl/sim.js RIDGE)
+  bands: [6, 48, 192],
   zi: 1000,           // m: the depth of the layer a sunny day's convection mixes (a typical afternoon's)
   hc: 10,             // W/(m2 K): what the ground gives the air for each degree it is warmer, by convection alone
                       // (McAdams: 5.7 + 3.8 u in a 1 m/s breeze)
@@ -41,10 +42,22 @@ export const AIR = {
   edge: 150,          // m: the probe reads the rain this far to each side for which way the gust front runs
 };
 
-// The ridge lift at `hag` m over the ground, from w0 = V . grad h at the ground (m/s): w0 (a / (a + z))^2. (The
-// disturbance a hill makes in the flow over it dies away over about its own width; this square is a chosen shape for
-// that decay, not a solved flow.)
-export function ridgeUp(w0, hag) { const a = AIR.hill, z = Math.max(0, hag); return w0 * (a / (a + z)) * (a / (a + z)); }
+// The ridge lift at `hag` m over the surface the air meets (the land, or the water on it), from the wind up the slope
+// read across each of AIR.bands (m/s: wgsl/sim.js RIDGE, ridgeAt). The finest is the surface's own slope, exact at the
+// ground (the air cannot go into it); each band is what its slope adds to the next coarser one, the coarsest all of its
+// own, and each fades as (a / (a + z))^2 over its own baseline a: a small steep step lifts the air only near it, a
+// mountain's flank far up. (The disturbance a feature makes in the flow over it dies away over about its own width;
+// this square is a chosen shape for that, not a solved flow.)
+export function ridgeUp(w, hag) {
+  if (!w) return 0;
+  const z = Math.max(0, hag), B = AIR.bands; let up = 0;
+  for (let i = 0; i < B.length; i++) { const a = B[i], k = a / (a + z); up += ((w[i] || 0) - (i + 1 < B.length ? (w[i + 1] || 0) : 0)) * k * k; }
+  return up;
+}
+// The wind up a slope (gx, gz: its rise toward +x, +z) as the air takes it: V . grad h at a gentle slope, never more
+// than the wind itself however steep the face (V . grad h / sqrt(1 + |grad h|^2), the wind's part along the face that
+// goes up). The CPU copy of ridgeAt.
+export function slopeUp(vx, vz, gx, gz) { const w = (vx * gx + vz * gz) / Math.sqrt(1 + gx * gx + gz * gz); return Number.isFinite(w) ? w : 0; }
 // Deardorff's convective speed (m/s) over ground `warm` K warmer than the air, which is at `tAir` degrees C.
 export function convective(warm, tAir) {
   const dT = Math.min(Math.max(warm, 0), AIR.warmMost), T = Math.max(tAir + 273.15, 150);
@@ -75,6 +88,16 @@ export function rainDown(rain, hag) { return -downSpeed(rain) * Math.min(1, Math
 // down the rain's slope (away from the shaft), as fast as the air came down where the rain's edge is sharp (the rain
 // falls from all of it to nothing over 150 m), not at all under the middle of the shaft, where it is still coming down;
 // what the downdraft has not yet turned at `hag` (above 300 m: nothing). Into o[0], o[1] (m/s).
+// How the rain falls off toward the edge of its shaft, as the probe reads it (wgsl/sim.js PROBE): the rain at the body
+// and 150 m away in eight ways; the way it falls off most, by how much over 150 m (o[0], o[1]: the slope toward more
+// rain, m/s of water per m). A one-sided difference, so the edge of a shaft is read in full whichever way it runs.
+export const EDGE_WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071]];
+export function rainEdge(centre, sides, o) {
+  let best = 0, bx = 0, bz = 0;
+  for (let i = 0; i < 8; i++) { const d = centre - sides[i]; if (d > best) { best = d; bx = EDGE_WAYS[i][0]; bz = EDGE_WAYS[i][1]; } }
+  o[0] = -bx * best / AIR.edge; o[1] = -bz * best / AIR.edge;
+  return o;
+}
 export function rainOutflow(rain, gx, gz, hag, o) {
   o[0] = 0; o[1] = 0;
   const g = Math.hypot(gx || 0, gz || 0), W = downSpeed(rain);
@@ -84,18 +107,20 @@ export function rainOutflow(rain, gx, gz, hag, o) {
   o[0] = -gx / g * u; o[1] = -gz / g * u;
   return o;
 }
-// All of it: the vertical speed of the air (m/s) at `hag` m over the ground. ridge0: V . grad h at the ground, m/s;
+// All of it: the vertical speed of the air (m/s) at `hag` m over the surface. ridges: the wind up the slope across
+// each of AIR.bands, m/s;
 // warm: how much warmer the ground round about is than the air, K; tAir: the air's temperature, C; heat: the wind grid's
 // heat there, m/s; rain: m/s of water.
-export function airUp(ridge0, warm, tAir, heat, rain, hag) {
+export function airUp(ridges, warm, tAir, heat, rain, hag) {
   if (!LIFT) return 0;
-  const w = ridgeUp(ridge0 || 0, hag) + thermalUp(convective(warm || 0, tAir || 0), hag) + plumeUp(heat || 0, hag) + rainDown(rain || 0, hag);
+  const w = ridgeUp(ridges, hag) + thermalUp(convective(warm || 0, tAir || 0), hag) + plumeUp(heat || 0, hag) + rainDown(rain || 0, hag);
   return Number.isFinite(w) ? Math.max(-30, Math.min(30, w)) : 0;
 }
 
 // ---- deep snow
-// A step packs the snow under it: snow at a third of water's density (the simulation's) packed to about 0.8 under a
-// boot gives 0.6 of its depth; and the leg finds a firm footing no deeper than 0.35 m (a calf's depth: under it the old
+// A step goes down into it: 0.6 of its depth, a value chosen for the game, not derived (a boot packs snow of a third of
+// water's density to about half, which alone would give a third of the depth; the leg also pushes the snow aside and
+// the body sinks as it wades); and the leg finds a firm footing no deeper than 0.35 m (a calf's depth: under it the old
 // snow has settled hard). Snow thinner than 0.1 m is packed flat at once and not felt; up to 0.2 m the sinking comes in.
 export const SNOW = { share: 0.6, most: 0.35, from: 0.1, full: 0.2, stride: 0.25, push: 0.4 };
 export function snowSink(snow) {
@@ -118,6 +143,8 @@ export function snowJump(sink) { return Math.sqrt(SNOW.push / (SNOW.push + Math.
 // 40 / 0.25 = 160 J/(m2 K). Melting a metre of snow therefore cools it by LATENT degrees.
 export const MELT = { rhoSnow: 1000 / 3, fusion: 334000, skin: 160, hold: 0.4 };
 export const LATENT = MELT.rhoSnow * MELT.fusion / MELT.skin;
+// ... and for each metre of ice (917 kg/m3) thawed
+export const LATENT_ICE = 917 * MELT.fusion / MELT.skin;
 // What a hot cell gives the snow on it, W/m2: a flame's (or white-hot ground's) radiation and convection at its
 // temperature t (C), q = eps sigma (T^4 - 273^4) + h (T - 273), eps 0.9, h 25 W/(m2 K).
 export const FLAME = { eps: 0.9, sigma: 5.670e-8, h: 25 };
@@ -130,9 +157,20 @@ export function flameFlux(t) {
 // (0.4 s: the 2.5 a second the old pull to 0 C ran at, so the ground is held as near 0 C as before), or, where it is
 // hotter (a flame tapped on it, white heat), the flame's flux over the step, whichever is more; never more than all the
 // heat it holds, so it never overshoots below 0 C. Held steadily, a fire's melt is the heat it puts in over rho L.
+export function meltHeat(t, dt) {
+  const T = Math.max(t, 0);
+  return Math.min(T, Math.max(T * Math.min(dt / MELT.hold, 1), flameFlux(T) * dt / MELT.skin));
+}
 export function meltStep(snow, t, dt) {
   const T = Math.max(t, 0), rate = (0.00004 * T + 0.0000004 * T * T) * dt;
   if (!LIFT) return Math.min(snow, rate);
-  const heat = Math.min(T, Math.max(T * Math.min(dt / MELT.hold, 1), flameFlux(T) * dt / MELT.skin));
-  return Math.min(snow, rate, heat / LATENT);
+  return Math.min(snow, rate, meltHeat(t, dt) / LATENT);
+}
+// The CPU copy of thawOf: ice thawed in the step, with the heat the snow on it leaves (the old rate, 1.2 mm/s a degree,
+// capped by the heat as the snow's melt is)
+export function thawStep(ice, snow, t, dt) {
+  const rate = Math.max(t, 0) * 0.0012 * dt;
+  if (!LIFT) return Math.min(ice, rate);
+  const left = Math.max(meltHeat(t, dt) - meltStep(snow, t, dt) * LATENT, 0);
+  return Math.min(ice, rate, left / LATENT_ICE);
 }

@@ -13,6 +13,7 @@
 // Usage: node tools/tests/city-life.mjs
 let seed = 12345; Math.random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const prairie = await import('../../src/world/places/prairie.js');
+const { FOLK_POINTS, FOLK_OUT } = await import('../../src/gpu/wgsl/sim.js');      // (numbers the simulation answers per creature: FOLK_OUT x 4)
 const { buildView } = await import('../../src/world/build.js');
 const { GameMap } = await import('../../src/world/map.js');
 const { packWorld } = await import('../../src/world/stream.js');
@@ -48,12 +49,12 @@ const brushes = new Float32Array(96), Pw = new Powers(brushes); Pw.setMap(map);
 }
 // the simulation's stand-in: every asked spot answered calm (its ground, no water, fire, wind or pull, gravity 1),
 // except what `trouble` adds
-const sim = { resetGen: 0, folkGot: -1, folkSeq: 0, folkData: new Float32Array(448 * 20), folkPoints: new Float32Array(449 * 4), folkN: 0, addFuel() {} };
+const sim = { resetGen: 0, folkGot: -1, folkSeq: 0, folkData: new Float32Array(FOLK_POINTS * FOLK_OUT * 4), folkPoints: new Float32Array((FOLK_POINTS + 1) * 4), folkN: 0, addFuel() {} };
 let trouble = null;
 const answer = () => {
   const p = sim.folkPoints, d = sim.folkData;
   for (let s = 0; s < sim.folkN; s++) {
-    const x = p[(s + 1) * 4], z = p[(s + 1) * 4 + 1], a = s * 20;
+    const x = p[(s + 1) * 4], z = p[(s + 1) * 4 + 1], a = s * FOLK_OUT * 4;
     d.fill(0, a, a + 20); d[a] = map.solidAt(x, z); d[a + 4] = 15; d[a + 8] = 1;
     if (trouble) trouble(x, z, d, a);
   }

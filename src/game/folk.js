@@ -352,7 +352,7 @@ export class Folk {
     this._cut = new FolkCut(this); this._sw = null;      // the Sword's cuts through them (folkcut.js), and the Sword
     // what the simulation says is at a creature's spot, for its moves (one object, rewritten for each); the bodies near
     // the player in their grid (CROWD); the trees' trunks round the player (TREES, made when first needed)
-    this._fa = { ground: 0, surface: 0, wx: 0, wz: 0, g: 1, px: 0, py: 0, pz: 0, sx: 0, sz: 0, depth: 0, ice: 0, snow: 0, fx: 0, fz: 0, mu: LAND.mu };
+    this._fa = { ground: 0, surface: 0, wx: 0, wz: 0, g: 1, px: 0, py: 0, pz: 0, sx: 0, sz: 0, depth: 0, ice: 0, snow: 0, fx: 0, fz: 0, mu: LAND.mu, upRs: [0, 0, 0] };
     const nc = CROWD.n * CROWD.n;
     this._hb = { head: new Int16Array(nc).fill(-1), next: new Int16Array(CROWD.most), cellOf: new Int16Array(CROWD.most), L: new Array(CROWD.most).fill(null),
       rad: new Float32Array(CROWD.most), tall: new Float32Array(CROWD.most), m: 0, x0: 0, z0: 0 };
@@ -1228,11 +1228,11 @@ export class Folk {
     // ---- what the simulation says is here
     const a = this._answer(c, sim), d = sim.folkData;
     let depth = 0, fire = 0, temp = 10, ice = 0, wx = 0, wz = 0, g = 1, px = 0, py = 0, pz = 0, flat = 0, fx = 0, fz = 0, sx = 0, sz = 0, snow = 0;
-    let upR = 0, upW = 0, upH = 0, upT = 10;      // (the makings of the air's rise there: game/lift.js airUp)
+    let upR = 0, upR1 = 0, upR2 = 0, upW = 0, upH = 0, upT = 10;      // (the makings of the air's rise there: game/lift.js airUp)
     if (a >= 0) {
       depth = d[a + 1]; ice = d[a + 2]; fire = d[a + 3]; temp = d[a + 4]; wx = d[a + 6]; wz = d[a + 7]; g = d[a + 8]; px = d[a + 9]; py = d[a + 10]; pz = d[a + 11];
       flat = d[a + 13]; fx = d[a + 14]; fz = d[a + 15]; sx = d[a + 16]; sz = d[a + 17]; snow = d[a + 18];
-      upR = d[a + 20]; upW = d[a + 21]; upH = d[a + 22]; upT = d[a + 23];
+      upR = d[a + 20]; upW = d[a + 21]; upH = d[a + 22]; upT = d[a + 23]; upR1 = d[a + 24]; upR2 = d[a + 25];
       // the surface as it is now (sand blown, a crater): the map's look-up is coarse there
       c.fix += ((d[a] - map.solidAt(c.qx, c.qz)) - c.fix) * 0.3;
     }
@@ -1297,7 +1297,7 @@ export class Folk {
     if (up && (c.air || c.state === 'down' || c.heat > 0.3)) { c.climb = null; if (!c.air) { c.air = true; c.vy = 0; c.spin = (rnd() - 0.5) * 4; } }
     const f = this._fa;
     f.ground = ground; f.surface = surface; f.wx = wx; f.wz = wz; f.g = g; f.px = px; f.py = py; f.pz = pz; f.sx = sx; f.sz = sz; f.depth = depth;
-    f.upR = upR; f.upW = upW; f.upH = upH; f.upT = upT;
+    f.upR = upR; f.upW = upW; f.upH = upH; f.upT = upT; f.upRs[0] = upR; f.upRs[1] = upR1; f.upRs[2] = upR2;
     f.ice = ice; f.snow = snow; f.fx = fx; f.fz = fz;
     // (the ground's friction, for one that lands or lies: LAND, by the sand the map has here)
     f.mu = c.air || c.state === 'down' || c.dead ? groundMu(ice, snow, map.layers ? map._bilinear(map.layers, c.x, c.z, 4, 0) : 0, depth) : LAND.mu;
@@ -1624,7 +1624,8 @@ export class Folk {
     // its way through the air, so no frame rate overshoots it (the player's own body, AIR_K, the same way). The air's
     // own rise or fall at its height (game/lift.js airUp: up a windward slope, over warm ground, over a fire) counts
     // as the wind does: a light body thrown into rising air falls slower, or rises
-    { const wy = f.upR === undefined ? 0 : airUp(f.upR, f.upW, f.upT, f.upH, 0, c.y - f.ground);
+    // (its height over the surface the air meets: the water, where it is deep enough to swim)
+    { const wy = f.upRs ? airUp(f.upRs, f.upW, f.upT, f.upH, 0, c.y - (f.surface === undefined ? f.ground : f.surface)) : 0;
       const rx = c.vx - f.wx, rz = c.vz - f.wz, ry = c.vy - wy, k = 1 / (1 + ka * hyp3(rx, ry, rz) * dt); c.vx = f.wx + rx * k; c.vy = wy + ry * k; c.vz = f.wz + rz * k; }
     if (inF > 0) {
       const k = inF * light;

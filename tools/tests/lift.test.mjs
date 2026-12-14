@@ -3,16 +3,26 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Player, JUMP, G, AIR_K, WALK } from '../../src/game/player.js';
-import { airUp, ridgeUp, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowPace, snowJump, meltStep, flameFlux, LATENT, MELT, AIR } from '../../src/game/lift.js';
+import { airUp, ridgeUp, slopeUp, rainEdge, EDGE_WAYS, thawStep, meltHeat, LATENT_ICE, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowPace, snowJump, meltStep, flameFlux, LATENT, MELT, AIR } from '../../src/game/lift.js';
 
 const still = { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: false };
 const flat = (h, o = {}) => ({ solid: h, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, heightAt: () => h, top: 1400, ...o });
 const near = (a, b, tol, what) => assert.ok(Math.abs(a - b) <= tol, `${what}: ${a} vs ${b}`);
 
 test('the laws: ridge lift is V.grad h at the ground and fades over the hill, thermals and downdrafts as stated', () => {
-  near(ridgeUp(3.6, 0), 3.6, 1e-12, 'ridge at the ground');
-  near(ridgeUp(3.6, AIR.hill), 0.9, 1e-12, 'a quarter at one half-width up');
-  assert.ok(ridgeUp(-2, 30) < 0, 'sinking in the lee');
+  // a uniform slope reads the same across every baseline: all of it at the ground, fading over the coarsest
+  near(ridgeUp([3.6, 3.6, 3.6], 0), 3.6, 1e-12, 'ridge at the ground');
+  near(ridgeUp([3.6, 3.6, 3.6], 192), 0.9, 1e-12, 'a quarter one coarse baseline up');
+  assert.ok(ridgeUp([-2, -2, -2], 30) < 0, 'sinking in the lee');
+  // a 9 m wall (steep at 6 m, nothing at 48 m): its lift stays near it (the review: 5.5 m/s at 30 m with one 100 m fade)
+  const wall = [slopeUp(12, 0, 1.5, 0), 0, 0];
+  assert.ok(ridgeUp(wall, 30) < 0.4, 'a small steep step lifts the air only near it: ' + ridgeUp(wall, 30));
+  // a mountain's flank, the same slope at every baseline: at 300 m it keeps (192/492)^2 of its lift
+  assert.ok(ridgeUp([4, 4, 4], 300) > 0.5, 'a big slope lifts far up: ' + ridgeUp([4, 4, 4], 300));
+  // never more than the wind however steep: V . grad h / sqrt(1 + |grad h|^2)
+  near(slopeUp(12, 0, 0.3, 0), 12 * 0.3 / Math.sqrt(1.09), 1e-12, 'a gentle slope');
+  assert.ok(slopeUp(12, 0, Math.tan(70 * Math.PI / 180), 0) < 12, 'a 70 degree face: less than the wind');
+  assert.equal(slopeUp(NaN, 0, 1, 0), 0);
   // w* over ground 10 K warmer than air at 12 C: (9.81 / 285.15 x 10 x 10 / 1206 x 1000)^(1/3) = 1.42 m/s
   near(convective(10, 12), Math.cbrt(9.81 / 285.15 * 10 * 10 / 1206 * 1000), 1e-12, 'w*');
   near(convective(10, 12), 1.42, 0.01, 'w* in m/s');
@@ -29,11 +39,18 @@ test('the laws: ridge lift is V.grad h at the ground and fades over the hill, th
   assert.ok(ordinary > 2 && ordinary < 6, 'ordinary rain: ' + ordinary);
   assert.ok(downSpeed(2 / 3.6e6 / AIR.rainScale) >= 2 - 1e-9 && downSpeed(1e-3) > 10, 'light rain 2 m/s, a storm over 10');
   // the gust front: out from under the rain, as fast as the air came down where the rain's edge is sharp
-  const o = [0, 0];
-  rainOutflow(1e-3, -1e-3 / 150, 0, 0, o);       // (rain falling off to nothing toward +x over 150 m)
-  near(o[0], downSpeed(1e-3), 1e-9, 'gust front at the ground'); near(o[1], 0, 0, 'along the rain\'s slope');
-  rainOutflow(1e-3, 0, 0, 0, o); assert.equal(o[0], 0, 'none under the middle of the shaft');
-  rainOutflow(1e-3, -1e-3 / 150, 0, 300, o); near(o[0], 0, 0, 'none 300 m up');
+  // the gust front, from the rain as the probe reads it (the body and 150 m away in eight ways, rainEdge): at the edge of
+  // a shaft, whichever way the edge runs, as fast as the air came down; none under its middle
+  const o = [0, 0], shaft = (x, z) => (Math.hypot(x, z) < 400 ? 1e-3 : 0);
+  const probe = (x, z) => { rainEdge(shaft(x, z), EDGE_WAYS.map(([dx, dz]) => shaft(x + dx * AIR.edge, z + dz * AIR.edge)), o);
+    let most = shaft(x, z); for (const [dx, dz] of EDGE_WAYS) most = Math.max(most, shaft(x + dx * AIR.edge, z + dz * AIR.edge)); return most; };
+  for (const [x, z] of [[350, 0], [0, 350], [250, 250], [-350, 0]]) {
+    const most = probe(x, z), out = [0, 0]; rainOutflow(most, o[0], o[1], 0, out);
+    near(Math.hypot(out[0], out[1]), downSpeed(1e-3), 1e-9, `gust front at the edge (${x}, ${z})`);
+    assert.ok(out[0] * x + out[1] * z > 0, 'running out from under the shaft');
+  }
+  probe(0, 0); rainOutflow(1e-3, o[0], o[1], 0, o); near(Math.hypot(o[0], o[1]), 0, 0, 'none under the middle of the shaft');
+  probe(350, 0); rainOutflow(1e-3, o[0], o[1], 300, o); near(o[0], 0, 0, 'none 300 m up');
   rainOutflow(NaN, NaN, 1, 0, o); assert.ok(Number.isFinite(o[0]) && Number.isFinite(o[1]), 'never NaN');
   near(rainDown(1, 0), 0, 0, 'it cannot flow into the ground');
   for (const v of [NaN, Infinity, -Infinity, undefined]) assert.ok(Number.isFinite(airUp(v, v, v, v, v, v)), 'never NaN: ' + v);
@@ -143,4 +160,26 @@ test('snow under a flame melts at the flame\'s radiation and convection, and nev
   }
   assert.ok(per10Cm(3000) > 30, 'white heat melts deep snow fast');
   function per10Cm(TK) { let m = 0; for (let s = 0; s < 10 - 1e-9; s += 1 / 30) m += meltStep(10, TK - 273.15, 1 / 30); return m * 100; }
+});
+
+test('ice thaws paid for too, with what the snow on it leaves; and the ground never ends below 0 C', () => {
+  near(LATENT_ICE, 917 * 334000 / 160, 1e-6, 'K per m of ice');
+  // ice in sun 10.9 K over freezing for an hour, the skin stepped as GROUND steps it: the old rate thawed some 4 m an hour
+  let T = 0, ice = 1; const dt = 1 / 30;
+  for (let t = 0; t < 3600; t += dt) { const T0 = T; T += (10.9 - T) * (1 - Math.exp(-dt * 0.25)); const m = thawStep(ice, 0, T0, dt); T -= m * LATENT_ICE; ice -= m; }
+  assert.ok(1 - ice < 0.01 && 1 - ice > 0.002, 'ice thawed in an hour of sun: ' + ((1 - ice) * 100).toFixed(2) + ' cm');
+  // snow and ice on one cell share the heat: never more than it has
+  for (const t0 of [1, 50, 500, 2000]) for (const dt2 of [1 / 30, 4 / 30]) {
+    const used = meltStep(1, t0, dt2) * LATENT + thawStep(1, 1, t0, dt2) * LATENT_ICE;
+    assert.ok(used <= meltHeat(t0, dt2) * (1 + 1e-9) && used <= t0 + 1e-9, `heat used ${used} at ${t0} C`);
+  }
+  // GROUND's order (the review's case: schedule 2, a snowy cell at 212 C and 500 C, cooled after by the sun): taken first
+  // from the step's own temperature, the melt cannot drive it below 0 C
+  for (const t0 of [212, 500]) { const dt2 = 4 / 30; let T2 = t0 - meltStep(1, t0, dt2) * LATENT; assert.ok(T2 >= -1e-9, t0 + ' C -> ' + T2);
+    T2 += (-2 - T2) * (1 - Math.exp(-dt2 * 0.25)); assert.ok(T2 > -2, 'then cooled toward the sun only'); }
+});
+test('the feet in deep snow are not in water', () => {
+  const p = new Player(); p.place(0, 10.5, 0); const a = flat(10.5, { snow: 0.6 });
+  for (let i = 0; i < 30; i++) p.update(1 / 30, still, 0, a);
+  assert.ok(p.y < 10.5 - 0.3, 'sunk'); assert.equal(p.inWater, 0, 'and dry');
 });

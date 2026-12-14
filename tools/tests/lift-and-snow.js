@@ -53,7 +53,7 @@ if (map.meta.id === 'lab') {
   for (const z of [320, 300, 280, 260, 245, 230, 215, 200]) {
     await h.stand(384, z, 0, 0.3, 6); await play(4);
     const p = sim.probe;
-    face.push({ z, ground: r3(p[0]), wind: r3(Math.hypot(p[4], p[5])), ridge0: r3(p[64]), warm: r3(p[65]), heat: r3(p[66]) });
+    face.push({ z, ground: r3(p[0]), wind: r3(Math.hypot(p[4], p[5])), ridge0: r3(p[64]), ridge48: r3(p[68]), ridge192: r3(p[69]), warm: r3(p[65]), heat: r3(p[66]) });      // (the wind up the slope across 6, 48, 192 m)
   }
   out.face = face;
   // high on the face (where the lift is most on this build): a flyer hovers 30 m over it for five seconds, letting go
