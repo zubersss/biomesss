@@ -1,0 +1,82 @@
+// Drifting sand and snow without a GPU (round G2, game/drift.js, the CPU twin of GRANULAR's pickup): Owen's flux and
+// its threshold, the speed-up, and a strip of cells along the wind over a dune: scoured on the windward face, laid
+// down in the lee, the crest walking down wind, nothing made or lost, the same at the phone's schedule as every frame.
+// Run: node tools/tests/drift.test.mjs
+import { DRIFT, USTAR_PER_U, owenFlux, loadEq, relax, stripStep } from '../../src/game/drift.js';
+import { GRANULAR } from '../../src/gpu/wgsl/sim.js';
+let ok = true;
+const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
+const near = (a, b, e) => Math.abs(a - b) <= e;
+
+check('u* = 0.4 u / ln(10 / 1e-4) = 0.0347 u', near(USTAR_PER_U, 0.03474, 1e-5), { USTAR_PER_U });
+check('dry sand starts to move at 6.3 m/s (u*t 0.22), fresh snow at 5.8 (0.20)', near(DRIFT.sand.ust / USTAR_PER_U, 6.33, 0.01) && near(DRIFT.snow.ust / USTAR_PER_U, 5.76, 0.01), {});
+check('no flux at or below the threshold, none for nonsense', owenFlux(0.22, 0.22) === 0 && owenFlux(0.1, 0.22) === 0 && owenFlux(NaN, 0.22) === 0, {});
+const q12 = owenFlux(USTAR_PER_U * 12, 0.22);
+// (field fluxes at u* 0.4: 0.01..0.03 kg/m/s, e.g. Sherman & Li 2012)
+check('at 12 m/s Owen carries 0.017 kg/m/s', near(q12, 0.0166, 0.0005), { q12 });
+check('far over the threshold the flux goes as u*^3', near(owenFlux(4, 0.22) / owenFlux(2, 0.22), 8, 0.1), {});
+let mono = true; for (let u = 6; u < 40; u += 0.5) if (owenFlux(USTAR_PER_U * (u + 0.5), 0.22) < owenFlux(USTAR_PER_U * u, 0.22)) mono = false;
+check('the flux never falls as the wind rises', mono, {});
+check('sped up 1.35e4 times, the load at 12 m/s is the 14 mm the game has shown (build 1123: 14.1)', near(loadEq(12, 10, DRIFT.sand), 14.0, 0.2), { eq: loadEq(12, 10, DRIFT.sand) });
+check('the relaxation is a share 0..1, larger the faster the wind', relax(0.1, 10, DRIFT.sand) > relax(0.1, 2, DRIFT.sand) && relax(0.1, 10, DRIFT.sand) < 1 && relax(0, 10, DRIFT.sand) === 0, {});
+check('the shader takes the twin\'s numbers', GRANULAR.includes(String(USTAR_PER_U)) && GRANULAR.includes('0.22, 1600.0') && GRANULAR.includes('0.2, 300.0') && GRANULAR.includes(String(DRIFT.speedup * 1000)), {});
+
+// ---- a dune in a strip of 3 m cells along a 12 m/s wind
+// The wind over it as the stage has it (uS): faster climbing the windward face, slower in the lee of the crest (the
+// face that falls steeper than 0.12 in the wind's direction shelters the cells behind it, for some three cells).
+const cell = 3, n = 120;
+const windOver = (h, u0) => {
+  const u = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const up = i > 0 ? h[i - 1] : h[i], up3 = i > 2 ? h[i - 3] : h[0], dn = i < n - 1 ? h[i + 1] : h[i];
+    const rise = (dn - up) / (2 * cell);
+    const shade = Math.max((up - h[i]) / cell, (up3 - h[i]) / (3 * cell)) - 0.12;
+    u[i] = u0 * Math.min(Math.max(1 + 1.3 * rise, 0.75), 1.35) * (1 - 0.8 * Math.min(Math.max(shade * 3.5, 0), 1));
+  }
+  return u;
+};
+const dune = () => Array.from({ length: n }, (_, i) => 1 + 4 * Math.exp(-((((i - 40) * cell) / 24) ** 2)));     // sand over the rock (m)
+const run = (secs, dt) => {
+  const bed = dune(), air = new Array(n).fill(0), m0 = bed.reduce((s, b) => s + b, 0);
+  const eqIn = loadEq(12, Math.min(12, 0.45 * cell / dt), DRIFT.sand);
+  let gone = 0, came = 0;
+  for (let t = 0; t < secs - 1e-9; t += dt) {
+    const u = windOver(bed, 12);
+    // (what blows in at the up wind end carries the load of a flat bed at this wind: the dune is in a sand sea)
+    const inflow = eqIn * Math.min(12, 0.45 * cell / dt) * dt / cell;
+    came += inflow; gone += stripStep(bed, air, u, dt, cell, DRIFT.sand, inflow);
+  }
+  const m1 = bed.reduce((s, b) => s + b, 0) + air.reduce((s, a) => s + a, 0) / 1000;
+  return { bed, air, balance: (m1 - m0) - (came - gone) / 1000, m0 };
+};
+const a = run(60, 4 / 30);
+const b0 = dune(), crest0 = b0.indexOf(Math.max(...b0)), crest1 = a.bed.indexOf(Math.max(...a.bed));
+let windward = 0, lee = 0;
+for (let i = 0; i < n; i++) { const d = a.bed[i] - b0[i]; if (i >= crest0 - 10 && i <= crest0 - 4) windward += d; if (i > crest0 && i <= crest0 + 7) lee += d; }
+check('a minute of 12 m/s wind: the windward face (4..10 cells up wind of the crest) is scoured and the lee (1..7 down wind) filled', windward < -0.05 && lee > 0.05, { windward, lee });
+// (centre of mass of the dune above the flat, cells)
+const com = b => { let s = 0, w = 0; for (let i = 0; i < n; i++) { const e = Math.max(b[i] - 1, 0); s += e * i; w += e; } return s / w; };
+check('the dune walks down wind', com(a.bed) > com(b0) + 0.02 && crest1 >= crest0, { com0: com(b0), com1: com(a.bed), crest0, crest1 });
+check('nothing made or lost: bed + air + what left - what came stays (m of bed x cells, 1e-9)', Math.abs(a.balance) < 1e-9 * a.m0, { balance: a.balance });
+let finite = true; for (const v of [...a.bed, ...a.air]) if (!Number.isFinite(v) || v < -1e-12) finite = false;
+check('every value a number, none below nought', finite, {});
+// the same minute every frame and at the phone's four frames a step: the dune moves alike
+const c = run(60, 1 / 30);
+const moved = x => com(x.bed) - com(b0);
+check('every frame or every fourth, the dune moves within 15 % alike', near(moved(c) / moved(a), 1, 0.15), { phone: moved(a), every: moved(c) });
+// calm: what is in the air comes down within a few seconds and none is taken up
+{
+  const bed = new Array(n).fill(1), air = new Array(n).fill(20);
+  for (let t = 0; t < 5; t += 4 / 30) stripStep(bed, air, new Array(n).fill(0), 4 / 30, cell);
+  check('in a calm the air lets its load down within 5 s (to under 1 %: an e-fold of L_s / w_fall = 1 s)', Math.max(...air) < 0.2, { air: Math.max(...air) });
+}
+// below the threshold nothing is taken up
+{
+  const bed = new Array(n).fill(1), air = new Array(n).fill(0);
+  for (let t = 0; t < 10; t += 4 / 30) stripStep(bed, air, new Array(n).fill(6), 4 / 30, cell);
+  check('at 6 m/s (under 6.3) the bed does not move', bed.every(v => v === 1) && air.every(v => v === 0), {});
+}
+// snow drifts too, more of it for its lower density
+check('fresh snow at 12 m/s carries more depth than sand (300 against 1600 kg/m3)', loadEq(12, 10, DRIFT.snow) > loadEq(12, 10, DRIFT.sand), {});
+console.log(ok ? 'all passed' : 'SOME FAILED');
+if (!ok) process.exitCode = 1;

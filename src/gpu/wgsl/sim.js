@@ -1,4 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
+import { DRIFT, USTAR_PER_U } from '../../game/drift.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -49,6 +50,9 @@ export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(lo
 // sheet's slump and the window's rim; lifted water moved by sides): the Slam presses its old hollow again.
 export const MEMORY = typeof location === 'undefined' || new URLSearchParams(location.search).get('memory') !== '0';
 export const CRATERS = MEMORY;
+// ?drift=0 builds the sand and snow's pickup as before round G2 (Owen's flux, game/drift.js)
+export const DRIFTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('drift') !== '0';
+const f32s = x => { const t = String(x); return /[.e]/.test(t) ? t : t + '.0'; };
 export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
 // brush in hand. Keep it inline in the sum so the big sand and ground stages compile as before.
@@ -1044,6 +1048,18 @@ ${SIM_COMMON}
 // and k f of 1: 4096 x 20000 x 16 = 1.3e9, 4096 x 2^19 = 2.1e9)
 const RIM_MM = 16.0; const RIM_K = 524288.0; const RIM_CAP = 20000.0;
 
+// Drifting (game/drift.js, round G2): Owen's saltation flux, kg/m/s, for a friction velocity us over a bed whose
+// threshold is ust: C (rho_air / g) us^3 (1 - ust^2 / us^2), nought below it.
+fn owenFlux(us : f32, ust : f32) -> f32 {
+  if (us <= ust) { return 0.0; }
+  return ${f32s(DRIFT.C * DRIFT.rhoAir / DRIFT.g)} * us * us * us * (1.0 - (ust * ust) / (us * us));
+}
+// The load the air carries in equilibrium (mm of bed) in a wind of u m/s carried on at uT, over a bed of density rho:
+// the flux sped up as game/drift.js DRIFT.speedup says, over rho uT
+fn loadEq(u : f32, uT : f32, ust : f32, rho : f32) -> f32 { return ${f32s(DRIFT.speedup * 1000)} * owenFlux(${f32s(USTAR_PER_U)} * u, ust) / (rho * max(uT, 0.5)); }
+// The share of the way there in dt at the carrying speed uT, for grains that fall at wf (saturation length L_s)
+fn relaxOf(dt : f32, uT : f32, wf : f32) -> f32 { return 1.0 - exp(-dt * (max(uT, 0.0) + wf) / ${f32s(DRIFT.Ls)}); }
+
 // Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
 fn tanSand(hold : f32, slide : f32, g : f32) -> f32 {
@@ -1315,6 +1331,19 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   es *= 1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z);
   // (a heavy load cannot stay up: it is dumped close to where it was lifted, which is what builds a bank down wind)
   var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - uS / 7.0) + min(carried / 30.0, 1.5) * max(0.0, 1.0 - uS / 26.0)), 0.0, 1.0) * low;
+  // (the speed the air carries it on from cell to cell at: the transport's limit, 0.45 of a cell a step)
+  let uT = min(u, 0.45 * cell / baseDt());
+  ${DRIFTS ? `// Round G2 (game/drift.js): the air's load goes toward what Owen's flux carries at this wind, over the saturation
+  // length, instead of the pickup above and a drop that grew with the load. Where the wind slows (the lee of a crest,
+  // the shelter of a wall: uS) what it can no longer carry comes down; it takes up only from open, dry sand (roots
+  // hold it), but lays down anywhere. The threshold is the sand's own (u*t 0.22 m/s: 6.3 m/s at 10 m), and a crest's
+  // lip adds to the wind as before. Nothing is made or lost: what the air gains the bed loses.
+  {
+    let eqS = loadEq(max(${SAND_MOTION ? 'uS + crest' : 'uS'}, uLift), uT, ${f32s(DRIFT.sand.ust)}, ${f32s(DRIFT.sand.rho)});
+    let dS = (eqS - carried) * relaxOf(dt, uT, ${f32s(DRIFT.sand.fall)});
+    es = min(max(dS, 0.0) * openSand * dry * (1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z)), sand * 1000.0);
+    ds = max(-dS, 0.0) * low;
+  }` : ''}
   if (under > 0.5) {      // running water: scours above about 0.7 m/s, drops its load below about 0.4 m/s
     es = min(14.0 * pow(max(sw - 0.7, 0.0), 2.0) * dt * step(x0.z, 0.5), sand * 400.0);
     ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
@@ -1324,7 +1353,15 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // crests; a storm still strips it)
   var en = min(0.3 * pow(max(uLift - 6.0, 0.0), 2.0) * dt * bare, snow * 400.0);
   en *= (1.0 - smoothstep(-1.5, 0.0, s0.y)) * (1.0 - min(s0.x * 2.0, 1.0));     // (wet snow, near melting, sticks: it does not blow)
-  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
+  ${DRIFTS ? 'var' : 'let'} dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
+  ${DRIFTS ? `// (round G2: fresh snow drifts by the same law, threshold u*t 0.20 m/s, 300 kg/m3: drifts build behind what
+  // shelters it; wet snow near melting is not taken up)
+  {
+    let eqN = loadEq(uLift, uT, ${f32s(DRIFT.snow.ust)}, ${f32s(DRIFT.snow.rho)});
+    let dN = (eqN - a.y) * relaxOf(dt, uT, ${f32s(DRIFT.snow.fall)});
+    en = min(max(dN, 0.0) * bare * (1.0 - smoothstep(-1.5, 0.0, s0.y)) * (1.0 - min(s0.x * 2.0, 1.0)), snow * 1000.0);
+    dn = max(-dN, 0.0) * low;
+  }` : ''}
   // leaves: off the ground when dry, and torn from the crowns
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
   let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 6.5)), 0.0, 1.0) * low;
