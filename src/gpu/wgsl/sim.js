@@ -2,6 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../g
 import { GUSTS, GUST, gustVelWGSL } from '../../game/gusts.js';
 import { TREELOAD, TREE, uCrit } from '../../game/treeload.js';
 import { WINDWATER, WW } from '../../game/windwater.js';
+import { SHEAR, PROFILE, shearWGSL, speedAt as shearSpeed } from '../../game/shear.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -1630,7 +1631,10 @@ fn groundCell(id : vec3u) -> u32 {
   // the crowns (game/treeload.js, ForestGALES-like): they go down within seconds over it, never under it. The wind
   // here is the air's with the powers' streams and whirls in it, u above, so a held stream fells the trees in its
   // path at once; the marks are awake while one that fast is held, Sim.writeUniforms)
-  if (canopy > 0.05 && u > ${uCrit().toFixed(2)}) { flat = min(flat + dt * ${TREE.rate.toFixed(2)} * (u * u / ${(uCrit() ** 2).toFixed(2)} - 1.0), 1.0); }` : ''}
+  // (U_crit is at the crowns, 13 m above the forest's displacement; the grid's wind is at 10 m above it: round W9's
+  // log law between, game/shear.js)
+  let uCr = u * ${SHEAR ? 'log(13.0 / SHEAR_Z0) / log(10.0 / SHEAR_Z0)' : '1.0'};
+  if (canopy > 0.05 && uCr > ${uCrit().toFixed(2)}) { flat = min(flat + dt * ${TREE.rate.toFixed(2)} * (uCr * uCr / ${(uCrit() ** 2).toFixed(2)} - 1.0), 1.0); }` : ''}
   // (at rest the crowns are already no higher than this allows: they only fall without bloom or rewind, and a value
   // that rounded above the bound on its way into 16 bits rounds to the same again)
   if (!marksRest) { canopy = min(canopy, 1.0 - 0.9 * smoothstep(0.5, 1.0, flat)); }
@@ -2110,7 +2114,7 @@ fn particleLook(kind : i32, life : f32${PLANT_MOTION ? ', own : f32' : ''}) -> L
 //     and closes the gate on new puffs as the total nears a few screens' worth.
 export const BIG_POOL = 512, BLOB_POOL = 3072;
 export const PARTICLES = /* wgsl */`
-${SIM_COMMON}${SINGLE_RING}
+${SIM_COMMON}${SINGLE_RING}${shearWGSL()}
 ${FLORA}
 ${PARTICLE_STRUCT}
 @group(1) @binding(0) var tH : texture_2d<f32>;
@@ -2677,7 +2681,11 @@ fn fieldAt(q : vec2f) -> f32 {
   // (a lift carries things up some twenty metres and holds them there: it does not fling them into the sky)
   if (gr.x < 1.0) { gr.x = mix(gr.x, 1.0, smoothstep(18.0, 28.0, hag)); }
   let wh = funnel(q, hag);
-  let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
+  let wF = textureSampleLevel(tWind, sLin, uv, 0.0);
+  // (round W9: the grid's wind is the wind 10 m up (above the forest's displacement); a particle feels it at its own
+  // height, slower near the ground and faster and turned to the right above, game/shear.js. The powers' streams
+  // stay as the power drives them)
+  let pw = powerWind(q, ${SHEAR ? 'shearAt(wF.xy, max(hag, 0.0), SHEAR_Z0, SHEAR_D)' : 'wF.xy'});
   ${AIR_MOTION && SAND_MOTION ? `// air driven up a windward face spills upward, and sinks into the lee: from the slope under the particle (the
   // patch already sampled), fading off 20 m above the ground. (ChatGPT's change kept this in the wind grid's .w, which
   // the clouds read as rising heat: every windy hillside lifted them.)

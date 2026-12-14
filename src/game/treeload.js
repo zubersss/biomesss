@@ -14,9 +14,9 @@
 // snaps) at M_crit = C_reg x stem mass = 120 Nm/kg x 1700 kg = 204 kNm (Nicoll et al. 2006 give C_reg of 100 to 160
 // for conifers on mineral soils), Cd A = 25 m2 at that speed (the streamlining already in it), the centre of the
 // load z = 13 m up, and G = 1.4 for the gusts and the swaying that add to the mean moment. That gives some 27 m/s at
-// the crowns: within the 20 to 35 m/s these models give for mature trees. The grid's wind stands for its layer, which
-// is taken as the crowns' height. Over it the trees go down within seconds, at `rate` x ((U / U_crit)2 - 1) of the
-// way a second; under it never. The weather alone does not reach it (the places' winds, even at their squalls, stay
+// the crowns: within the 20 to 35 m/s these models give for mature trees. The grid's wind is the wind 10 m above the
+// forest's displacement (round W9, game/shear.js); the ground stage takes it to the crowns, 13 m, by the log law.
+// Over it the trees go down within seconds, at `rate` x ((U / U_crit)2 - 1) of the way a second; under it never. The weather alone does not reach it (the places' winds, even at their squalls, stay
 // under 20 m/s); a held Wind stream or a Storm's gusts do, and fell the trees in their path.
 export const TREELOAD = typeof location === 'undefined' || new URLSearchParams(location.search).get('treeload') !== '0';
 export const TREE = { rho: 1.2, uRef: 8, leanRef: 1 - Math.exp(-0.05 * 8), vogel: -0.7, leanMax: 1.2,

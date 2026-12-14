@@ -11,6 +11,7 @@ import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMA
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { TREELOAD, uCrit } from '../game/treeload.js';
+import { landOf } from '../game/shear.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
@@ -160,12 +161,12 @@ export class Sim {
       for (let k = 0; k < SCHEDULES.length; k++) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
         if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + ' x' + period, [this.lU, sp.layout],
-          sp.code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
+          this._shearSub(sp.code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)))));
         // (the second form: if this GPU refuses it, the stage keeps its one form)
         if (sp.alt && !pipes.has(key + '|b')) {
           try {
             pipes.set(key + '|b', await computePipeline(this.device, sp.name + ' x' + period + ' written out', [this.lU, sp.layout],
-              sp.alt.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
+              this._shearSub(sp.alt.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)))));
           } catch (e) { console.warn('sim: the written-out form of ' + sp.name + ' was refused; the loop is kept', e); sp.alt = null; }
         }
       }
@@ -807,6 +808,9 @@ export class Sim {
   static get SCHEDULES() { return SCHEDULES.length; }
 
   // world: { time, dt, brushes: Float32Array(8*12), wind:[x,z], gust, rain, sunDir, sea:{tide, swell, period, dir} }
+  // The place's roughness length and displacement (round W9, game/shear.js), put into the stages that use them as
+  // constants: they are the place's own and never change while it is loaded
+  _shearSub(code) { const l = landOf(this.map.meta); return code.replaceAll('SHEAR_Z0', l.z0.toFixed(6)).replaceAll('SHEAR_D', l.d.toFixed(3)); }
   writeUniforms(world) {
     if (world.wind) { if (!this._weatherWind) this._weatherWind = [0, 0]; this._weatherWind[0] = world.wind[0]; this._weatherWind[1] = world.wind[1]; }
     const u = this.ubo.data, m = this.map.meta;

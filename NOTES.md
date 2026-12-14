@@ -5534,3 +5534,25 @@ total energy, which the mean wind dominates.
 - **Plume**: the inflow is drawn by the cell's own heat source, not by heat carried along the trail. w holds heat
   only (the baked terrain's rise no longer rides in it). The 12 s memory holds only in moving air
   (smoothstep(1, 4, |v|)); over a fire put out in still air the heat goes in 0.15 s.
+
+## Wind with height (2026-12-14, physics round W9, claude/phys-wind)
+- **Model** (`game/shear.js`): the grid holds the wind 10 m above the forest's displacement d (Wu's Cd for the water
+  is given at 10 m, W8). Under 100 m it follows the log law ln((z - d) / z0) / ln(10 / z0); a 1/7 power law runs from
+  100 m to the boundary layer's top at 1 km; it is flat above. Inside a forest (under h = d / 0.7) it falls as
+  exp(-2.5 (1 - z / h)), 8 % of the top's at the ground. z0 by place: desert 0.001, snow 0.0005, prairie and lab
+  0.03, jungle 1 m with d 21 m. The wind turns 25 degrees to the right (Ekman) with ln z, from 10 m to 1 km.
+- **Readers**, arithmetic only, no new loads:
+  - Particles take the wind at their own height. z0 and d go into the stages as constants (Sim._shearSub, like
+    STAGE_PERIOD); streams stay as the power drives them. This covers rain too.
+  - The fireball's drag (`_ballWind`) and the flyer in the air (`main.js`) use their own height; on its feet the
+    body keeps its tuning.
+  - Chimney smoke bends more as it climbs (open land, z0 0.03, chimney 5 m up).
+  - The ground stage takes the grid's wind to the crowns, 13 m, for W7's U_crit.
+  - The clouds drift with the wind at 1 km, turned 25 degrees right of the wind now, at the owner's three tenths:
+    on the prairie 0.3 x 1.94 U = 0.58 U, where before it was 0.48 U + 0.45 along the place's own wind.
+- **Left alone**: the grass and flowers' lean (tuned against the grid's wind at the grass), and the plants' crowns
+  (the reference height is at the crowns: 1.045 at 13 m over grass).
+- `?shear=0` restores the old.
+- **Twin** (`tools/tests/shear.test.mjs`): the log law is exact; there is no step at 100 m; the veer is 0 / 12.5 /
+  25 degrees at 10 / 100 / 1000 m, to the right; the cloud-height wind is 1.94 x the 10 m wind over grass (850 hPa
+  over land is about 2), 1.71 over snow, 2.77 over forest; 8 % at the forest floor; the WGSL matches the CPU to 1e-5.

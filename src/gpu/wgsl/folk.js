@@ -5,6 +5,7 @@
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
 import { gustFewWGSL } from '../../game/gusts.js';
+import { SHEAR, shearWGSL } from '../../game/shear.js';
 
 // Shared by every folk shader: the uniforms (the place, the clothes' colours, the animal table), turns, the light.
 const HEAD = /* wgsl */`
@@ -1957,10 +1958,13 @@ struct SOut {
 }
 const SEGS = 8u;
 ${gustFewWGSL(3)}
+${shearWGSL()}
 fn plumeAt(t : f32, foot : vec3f, lean : vec2f, H : f32, seed : f32, time : f32) -> vec3f {
   // it rises straight from the chimney a little way, then bends down the wind; it sways as it goes
   let wob = vec2f(sin(time * 0.7 + seed * 40.0 + t * 5.0), cos(time * 0.53 + seed * 23.0 + t * 4.3)) * t * H * 0.07;
-  let drift = lean * pow(t, 1.7) * H + wob;
+  // (round W9: higher up the wind is faster and turned to the right, game/shear.js; a village stands in open land, z0
+  // 0.03 m, its chimney some 5 m up: the column bends over more as it climbs)
+  let drift = ${SHEAR ? 'shearAt(lean, 5.0 + t * H, 0.03, 0.0)' : 'lean'} * pow(t, 1.7) * H + wob;
   return foot + vec3f(drift.x, t * H * (1.0 - 0.25 * min(length(lean), 2.0) * t * t), drift.y);
 }
 @vertex fn vs(@builtin(vertex_index) vid : u32, @location(0) s0 : vec4f, @location(1) s1 : vec4f) -> SOut {

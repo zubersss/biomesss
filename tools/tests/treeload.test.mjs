@@ -8,6 +8,7 @@
 // node tools/tests/treeload.test.mjs (exits 1 on a failure)
 import { TREE, uCrit, leanAt, fellStep } from '../../src/game/treeload.js';
 import { gustAt } from '../../src/game/gusts.js';
+import { speedAt, landOf } from '../../src/game/shear.js';
 import { GROUND } from '../../src/gpu/wgsl/sim.js';
 const fails = [], out = {};
 const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' ' + JSON.stringify(info))); if (!ok) fails.push(name); };
@@ -27,12 +28,12 @@ check('fell: the same at 60 Hz', Math.abs(fellStep(31, 1 / 30) - 2 * fellStep(31
 const places = { desert: [[6.0, 1.7], 0.3], jungle: [[2.2, 0.9], 0.4], prairie: [[5.4, 1.4], 0.6], snow: [[4.5, 1.0], 0.35] };
 out.weather = {};
 for (const [k, [w, g]] of Object.entries(places)) {
-  const f = 1.48, wx = w[0] * f, wz = w[1] * f, gs = g * 1.6; let over = 0, top = 0;
+  const f = 1.48 * speedAt(13, landOf({ id: k }).z0), wx = w[0] * f, wz = w[1] * f, gs = g * 1.6; let over = 0, top = 0;   // (at the crowns: W9)
   for (let i = 0; i < 64; i++) for (let j = 0; j < 64; j++) { const U = Math.hypot(wx, wz) * gustAt(i * 31, j * 31, wx, wz, gs, 0, 0); top = Math.max(top, U); if (U > uc) over++; }
   out.weather[k] = { strongest: +top.toFixed(1), overShare: over / 4096 };
 }
 check('weather: no place\'s own wind fells a tree', Object.values(out.weather).every(v => v.overShare === 0), out.weather);
-check('shader: the ground stage fells at U_crit with this rate', GROUND.includes(`u > ${uc.toFixed(2)}`) && GROUND.includes(`dt * ${TREE.rate.toFixed(2)} * (u * u / ${(uc ** 2).toFixed(2)} - 1.0)`), {});
+check('shader: the ground stage fells at U_crit with this rate', GROUND.includes(`uCr > ${uc.toFixed(2)}`) && GROUND.includes(`dt * ${TREE.rate.toFixed(2)} * (uCr * uCr / ${(uc ** 2).toFixed(2)} - 1.0)`), {});
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
 console.log('treeload: all pass');

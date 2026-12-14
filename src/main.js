@@ -13,6 +13,8 @@ import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { windAt as gustWindAt } from './game/gusts.js';
+import { SHEAR, landOf, windAtHeight } from './game/shear.js';
+const FLY_W = [0, 0];        // (the flyer's wind at its height, rewritten)
 const DEVIL_W = [0, 0];      // (a dust devil's wind, rewritten)
 import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
@@ -596,6 +598,9 @@ function frame(t, interval) {
     feetQ.gx = nearQ ? pr[62] : 0; feetQ.gz = nearQ ? pr[63] : 0;
     waterQ.level = pr[1] > 0.02 ? pr[0] + pr[1] : -Infinity; waterQ.x = pr[60]; waterQ.z = pr[61];
     around.solid = floorNow(player.x, player.z); around.floorAt = BODY ? floorNow : null; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
+    // (round W9: in the air the flyer feels the wind of its own height, game/shear.js: faster and turned to the right
+    // as it climbs. On its feet the body's push and the robe stay as they were tuned, against the grid's own wind)
+    if (SHEAR && !player.onGround) { const l = landOf(map.meta), hw = windAtHeight(pr[4], pr[5], Math.max(player.y - around.solid, 0) + 1, l.z0, l.d, FLY_W); around.windX = hw[0]; around.windZ = hw[1]; }
     around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);

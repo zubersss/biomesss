@@ -34,6 +34,7 @@ import { GpuTimer } from './timer.js';
 import { LoadUnit } from './unit.js';
 import { FarLight } from './farlight.js';
 import { Cuts } from './cuts.js';
+import { SHEAR, PROFILE, landOf, windAtHeight } from '../game/shear.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
 export const RES_STEPS = [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
@@ -1426,7 +1427,12 @@ export class Engine {
   _skyPowers(world) {
     const fx = this.skyFx, b = world.brushes, sk = world.sky || {}, st = fx.storm, dt = world.dt || 1 / 30;
     const wpos = this.worldPos, wx = wpos ? wpos[0] : this.frameUBO.data[380], wz = wpos ? wpos[1] : this.frameUBO.data[381];
-    const wb = world.windBase || world.wind, wbl = Math.hypot(wb[0], wb[1]) || 1, sp = (Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5) * CLOUD_DRIFT;
+    // (round W9: the clouds go with the wind at their own height, over the boundary layer's top: its speed there
+    // (game/shear.js, 1.9 times the 10 m wind over grass) turned 25 degrees to the right of the wind now, still at the
+    // owner's three tenths. ?shear=0: as before, along the place's own wind)
+    let wb = world.windBase || world.wind, sp = (Math.hypot(world.wind[0], world.wind[1]) * 1.6 + 1.5) * CLOUD_DRIFT;
+    if (SHEAR) { const l = landOf(this.map && this.map.meta); wb = windAtHeight(world.wind[0], world.wind[1], PROFILE.top, l.z0, l.d, this._cloudW || (this._cloudW = [0, 0])); sp = Math.hypot(wb[0], wb[1]) * CLOUD_DRIFT; }
+    const wbl = Math.hypot(wb[0], wb[1]) || 1;
     const dr = this.cloudDrift;
     // (kept whole, in doubles: each noise that reads it gets it reduced by its own tile, see _skyUniforms; wrapped at
     // one tile of the weather map, the fine noise and the high layers, which tile otherwise, jumped)

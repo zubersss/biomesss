@@ -79,10 +79,11 @@ import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
+import { SHEAR, landOf, windAtHeight } from './shear.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
-const BV = [0, 0, 0], BU = [0, 0, 0];   // (a fireball's velocity and the air's, for the drag: rewritten)
+const BV = [0, 0, 0], BU = [0, 0, 0], BH = [0, 0];   // (a fireball's velocity and the air's, for the drag: rewritten)
 // ?airmotion=0 restores the previous wind, airborne motion and mist together. (Not ?air=0: the cloud-push and
 // cloud-gather rig scripts already read &air.)
 export const AIR_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('airmotion') !== '0';
@@ -1833,7 +1834,10 @@ export class Powers {
       sx += b[o + 4] * b[o + 6] * f; sz += b[o + 5] * b[o + 6] * f; F += f;
     }
     const hold = Math.min(F, 1);
-    BU[0] = F > 0 ? wx + (sx / F - wx) * hold : wx; BU[1] = 0; BU[2] = F > 0 ? wz + (sz / F - wz) * hold : wz;
+    // (round W9: the weather's wind at the ball's own height, game/shear.js; the streams as the power drives them)
+    let ax = wx, az = wz;
+    if (SHEAR && this.map) { const l = landOf(this.map.meta), hw = windAtHeight(wx, wz, Math.max(up, 0), l.z0, l.d, BH); ax = hw[0]; az = hw[1]; }
+    BU[0] = F > 0 ? ax + (sx / F - ax) * hold : ax; BU[1] = 0; BU[2] = F > 0 ? az + (sz / F - az) * hold : az;
     return BU;
   }
   _endBall(bl) {
