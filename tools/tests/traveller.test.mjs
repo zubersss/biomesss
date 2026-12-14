@@ -149,7 +149,7 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
   }
   assert.equal(poses.size,10);
   // Check the original equipment animation still tracks the palm for both stances (v2: the fist's centre).
-  const anchor=new Float32Array(9), actual=new Float32Array(3), clock=[0];
+  const anchor=new Float32Array(11), actual=new Float32Array(3), clock=[0];
   fu[8]=1;fu[0]=pl.x;fu[1]=pl.y;fu[2]=pl.z;
   for(const stance of [1,2])for(let k=0;k<=10;k++)for(let phase=0;phase<=20;phase++) {
     fu[11]=stance;fu[10]=k;fu[9]=phase/20;

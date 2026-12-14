@@ -56,7 +56,7 @@ export class Traveller {
     this.motion=new TravellerMotion(meta,bytes,4096);
     this.clock=new Float32Array(1);
     this.hands=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
-    this.palm=new Float32Array(9);
+    this.palm=new Float32Array(11);
     this.ubo=this.own(uniformBuffer(device,'traveller pose',TRAVELLER_FLOATS));
     const upload=(label,offset,n,usage)=>{
       const b=this.own(device.createBuffer({label,size:Math.ceil(n/4)*4,usage:usage|GPUBufferUsage.COPY_DST}));

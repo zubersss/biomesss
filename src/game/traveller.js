@@ -258,8 +258,14 @@ export class TravellerMotion {
     }
     if(palm) {
       const amount=palm[3]*sat(fu[8]*2);
-      quaternion(q,11,0,palm[4],0);
-      overlay(p,q,11,amount);
+      if(this.gestures && palm.length>=11) {
+        // the body turns into the cut: the swing's trunk turn spread down the spine (the hips taking some), and its
+        // lean, so the shoulders bring the arm through and the wrist leads the blade
+        for(const [i,share] of [[0,.15],[9,.25],[10,.3],[11,.3]]) { quaternion(q,i,palm[10]*share*.8*amount,palm[4]*share*amount,0); this.turn(p,q,i); }
+      } else {
+        quaternion(q,11,0,palm[4],0);
+        overlay(p,q,11,amount);
+      }
       if(palm[5]) {
         const s=sin(palm[5]*.5), c=cos(palm[5]*.5);
         const x=p[1],y=p[2],z=p[3],w=p[4];

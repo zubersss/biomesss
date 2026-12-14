@@ -5480,3 +5480,20 @@ Time        0.76   0.78   0.83   0.68   0.68   0.80   0.76   0.75   -      0.69
 Space       0.83   0.78   0.71   0.70   0.68   0.69   0.75   0.75   0.69   -   
 most alike at the release: Water/Time 0.831 (limit 0.85)
 ```
+
+### H6: cuts that land
+- The swing table (gpu/figure.js) was eased with a smoothstep in every segment, so the blade stopped dead on every
+  key, the blow's at phase 0.5 included: at the hit the tip was standing still. The keys are now joined by a cubic
+  (Hermite; the tangent at each inner key the slope between its neighbours, 1.5 x at the blow's key so the speed
+  peaks there and not in the frames either side, still at the first and the last). The same sum runs in the shader
+  (`keyAt`) and on the CPU (`swingKey`, used by `figTip`, so the trail still leaves the tip that is drawn).
+  Overshoot past the keys: 8 degrees at most (the chop's arm), read as follow-through.
+- The thrusts' blow key was the end of the arm's swing with the wrist cancelling it; it is now mid-extension, still
+  driving (realm I a 40 -> 12, w 20 -> 45; realm II a 50 -> 13, w 20 -> 42).
+- The wrist leads in the chops and the sweeps: their wrist keys are read 0.04 of the swing behind the arm's
+  (`WRIST_LAG`); a thrust drives with the wrist locked.
+- The traveller turns into the cut: the swing's trunk turn is spread down the spine and the hips (15/25/30/30 %) with
+  its lean, instead of all of it on the top of the spine (`figTip` out[9..10]; `?gest=0` keeps the old).
+- `tools/tests/sword-cuts.test.mjs`: the tip's speed from `figTip`, played as the Sword plays each cut (realm I blows
+  from the hit on, realm II wound up through an intent; realm II read while the sword is in the hand), peaks on the hit
+  frame for all six: chop 84, side slash 117, thrust 32 m/s (realm I); 82, 132, 31 (realm II). Before: 0 at the hit.
