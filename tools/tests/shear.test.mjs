@@ -33,6 +33,9 @@ const grass = landOf({ id: 'prairie' }), snow = landOf({ id: 'snow' }), forest =
     const a = va * Math.min(Math.max(Math.log(Math.max(z - d, 10) / 10) / Math.log(100), 0), 1); return [(wx * Math.cos(a) - wz * Math.sin(a)) * s, (wx * Math.sin(a) + wz * Math.cos(a)) * s]; };
   let worst = 0; for (const z of [1, 8, 40, 150, 600, 2000]) for (const L of [grass, forest]) { const a = wg(7, -3, z, L.z0, L.d), b = windAtHeight(7, -3, z, L.z0, L.d); worst = Math.max(worst, Math.hypot(a[0] - b[0], a[1] - b[1])); }
   out.shaderErr = worst; check('shader: the WGSL matches the CPU to 1e-4 m/s', worst < 1e-4, out); }
+// the jungle floor (the lead's check): as a share of the grid's wind, at 0, 1, 2 and 5 m
+out.jungleFloor = [0, 1, 2, 5].map(z => +speedAt(z, forest.z0, forest.d).toFixed(3));
+check('jungle: the floor keeps some 8 % of the grid\'s wind, rising into the crowns', out.jungleFloor[0] > 0.05 && out.jungleFloor[3] > out.jungleFloor[0], out.jungleFloor);
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
 console.log('shear: all pass');
