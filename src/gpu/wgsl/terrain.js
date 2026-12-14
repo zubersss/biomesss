@@ -1,4 +1,6 @@
 import { FINE_PHYS } from './sim.js';
+import { WAKE, KELVIN_WGSL } from '../../game/wake.js';
+import { WAKES } from '../../game/splash.js';
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
@@ -53,6 +55,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 // How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
 // earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
 // fades in with its first 5 mm
+${KELVIN_WGSL}
 fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0))' : '0.125 * d'}; }   // (?fine=0: d is a share 0..1)
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
@@ -71,6 +74,11 @@ fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0
     let d = vec2f(printDrawn(fx.x) - printDrawn(f0.x), printDrawn(fz.x) - printDrawn(f0.x)) * -4.0 + vec2f(fx.y - f0.y, fz.y - f0.y) * 5.0;
     n = normalize(n + vec3f(-d.x, 0.0, -d.y) * near);
   }
+  ${WAKES ? `// the player's wake on the water (game/wake.js; F.grass[0].w: speed through the water, 0 out of it)
+  if (F.grass[0].w > ${WAKE.least} && v.water > 0.02) {
+    let wk = kelvinWake(xz - F.player.xz, vec2f(sin(F.player.w), -cos(F.player.w)), F.grass[0].w, v.water);
+    n = normalize(n + vec3f(-wk.y, 0.0, -wk.z));
+  }` : ''}
   let uv = xz / F.map.x;
   let L = textureSampleLevel(tL, sLin, uv, 0.0);
   let Vw = textureSampleLevel(tV, sLin, uv, 0.0);

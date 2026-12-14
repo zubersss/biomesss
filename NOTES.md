@@ -5380,3 +5380,26 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
 - **Cost** (FINE: 512^2 texels, every frame): wet texels about 35 ALU more (c^2, four mirror selects, foam), no new
   loads; dry texels a little less; two filtered reads only on print cells. Ground pixels near the player: 3 x printDrawn
   and the foam mix, no new reads. Not timed on the phone.
+
+## Wakes and splashes (physics round F2, branch claude/phys-fine)
+- **The wake** (`game/wake.js`: WGSL `KELVIN_WGSL` drawn in `painted.js` and, for the plain test grounds, `terrain.js`;
+  JS twin `kelvinAt`): Kelvin's pattern by stationary phase behind the player moving through water. A point x behind,
+  y beside: p = tan psi from 2 (y/x) p^2 - p + y/x = 0 (none outside y/x = 1/sqrt 8, 19.47 deg); phase
+  k0 (x - y p) sqrt(1 + p^2), k0 = g / U^2; slope from the wavenumber (the phase's gradient). Transverse wavelength
+  2 pi U^2 / g. Height 0.3 U^2 / 2g x smoothstep(0.1, 0.5, U / sqrt(g 0.5 m)) / sqrt(1 + r / 0.5 m), cusp held to 2.5x,
+  drawn to 14 m. Depth Froude number U / sqrt(g h) opens the wedge (Havelock) to a Mach cone asin(sqrt(g h) / U) past 1
+  (the deep crests stretched onto it: an approximation). Divergent waves under some 25 cm are not drawn. Speed through
+  the water in F.grass[0].w (u[259], read by nothing before; main.js `world.wakeSpeed`). Bodies other than the player
+  leave none yet (no lane for them in the frame).
+- **Splashes** (`splashOf`): Fr = V^2 / (g D), D = 0.45 m x size. Crown height H = 0.25 D Fr = 0.25 V^2 / g; rim
+  R = 0.75 D Fr^(1/4); no crown under We = rho V^2 D / sigma of 30, always over 300. The spray's z is 2 g H / 7^2 (its
+  fastest drop leaves at sqrt(2 g H)), capped at 1.2 (3 m); drops born as z x min(1, R^2 / 0.45) (`PARTICLES`).
+- **Rig** (`tools/tests/wake-splash.js`, lab, 640 x 360): villager at 8 m/s, crown top 1.34 m (?wake=0) -> 1.45 m
+  (0.25 V^2 / g = 1.63), drops at most 184 -> 211; wake-on against wake-off 446 -> 2875 pixels over 3/255.
+  Node twin `tools/tests/wake.test.mjs`: half-angle 19.47 deg at 0.8, 1.5, 2.5 m/s; transverse wavelength within 2%;
+  tallest on the cusp line; slope = gradient of height; Havelock cone; Froude growth; splash numbers.
+  `splash.test.mjs` updated to the new sizes.
+- **Switch**: `?wake=0` (old splash sizes, no wake).
+- **Cost**: the wake only while the player moves through water (a uniform branch, the same for every pixel): per water
+  pixel within 14 m some 60 ALU (2 sqrt, 4 sin/cos, a pow), no texture reads; nothing otherwise. Splashes: one multiply
+  per spray birth test. Not timed on the phone.

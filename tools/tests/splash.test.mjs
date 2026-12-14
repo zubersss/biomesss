@@ -5,6 +5,7 @@
 // Run: node tools/tests/splash.test.mjs
 let seed = 99; Math.random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const { Splashes, SPLASH } = await import('../../src/game/splash.js');
+const { splashOf } = await import('../../src/game/wake.js');
 const { Folk } = await import('../../src/game/folk.js');
 const W = await import('../../src/gpu/wgsl/sim.js');
 let fails = 0;
@@ -13,9 +14,10 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
 // the slots
 const S = new Splashes();
 S.add(10, 20, 12, 1);
-check(Math.abs(S.a[2] - 1) < 1e-6 && S.a[0] === 10 && S.a[1] === 20 && S.a[3] > 1, `a villager striking at 12 m/s: size ${S.a[2].toFixed(2)}, radius ${S.a[3].toFixed(2)} m`);
+// (sized by its Froude number from physics round F2, game/wake.js: a 3.7 m crown, held to the spray's 1.2, a 0.81 m rim)
+check(Math.abs(S.a[2] - Math.min(SPLASH.most, splashOf(12, 1).z)) < 1e-6 && S.a[0] === 10 && S.a[1] === 20 && Math.abs(S.a[3] - splashOf(12, 1).R) < 1e-6, `a villager striking at 12 m/s: size ${S.a[2].toFixed(2)}, radius ${S.a[3].toFixed(2)} m`);
 S.add(30, 40, 6, 0.3);
-check(S.a[4] === 30 && S.a[6] > 0 && S.a[6] < 0.2, `a rabbit at 6 m/s takes the other slot, smaller (${S.a[6].toFixed(2)})`);
+check(S.a[4] === 30 && S.a[6] > 0 && S.a[6] < S.a[2] && S.a[7] < S.a[3], `a rabbit at 6 m/s takes the other slot, smaller (${S.a[6].toFixed(2)}, rim ${S.a[7].toFixed(2)} m)`);
 S.add(50, 60, 2, 1);
 check(S.a[0] === 10 && S.a[4] === 30, 'a slow touch (2 m/s) makes none');
 S.add(70, 80, 30, 3);

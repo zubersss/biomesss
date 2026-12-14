@@ -757,8 +757,9 @@ function frame(t, interval) {
   world.footX = player.x + cy * side; world.footZ = player.z + sy * side; world.footYaw = player.yaw;
   world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
+  world.wakeSpeed = player.inWater > 0.05 ? player.speed : 0;          // (the wake drawn behind: painted.js kelvinWake)
   // flying (or high in the air after it), the feet touch nothing: no prints, no stir, no grass pushed aside
-  if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; }
+  if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; world.wakeSpeed = 0; }
   // what is heard: the surroundings as the simulation reports them
   if (sim.probeReady) {
     heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);   // (flying fast, the air rushes past)

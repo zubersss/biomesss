@@ -1,4 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
+import { WAKES } from '../../game/splash.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -2192,7 +2193,7 @@ fn fieldAt(q : vec2f) -> f32 {
     if (i >= ${BIG_POOL + BLOB_POOL}u && r6 >= 0.57 && r6 < 0.6) {
       for (var k = 0; k < 2; k++) {
         let sp = U.splash[k];
-        if (sp.z <= 0.0 || r3 > 0.05 * sp.z * U.rainAt.z || distance(sp.xy, cam.xz) > 115.0) { continue; }
+        if (sp.z <= 0.0 || r3 > 0.05 * sp.z * U.rainAt.z${WAKES ? ' * min(1.0, sp.w * sp.w / 0.45)' : ''} || distance(sp.xy, cam.xz) > 115.0) { continue; }   // (F2: drops as the crown's area, game/wake.js)
         let ra = r1 * 6.2832; let at = sp.xy + vec2f(cos(ra), sin(ra)) * sqrt(r2) * sp.w;
         let sw = surface(at);
         if (sw.y < 0.05) { break; }

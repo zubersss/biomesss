@@ -1,5 +1,7 @@
 import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP, DITHER } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
+import { WAKE, KELVIN_WGSL } from '../../game/wake.js';
+import { WAKES } from '../../game/splash.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, FINE_PHYS } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
@@ -293,6 +295,7 @@ ${DITHER}
 // How deep a print is drawn (m), from how deep it is (m): until physics round "fine" every print was drawn as one in
 // earth, its slope as if 12.5 cm deep; so a print keeps that look until it is truly deeper (a trench in snow), and
 // fades in with its first 5 mm
+${KELVIN_WGSL}
 fn printDrawn(d : f32) -> f32 { return ${FINE_PHYS ? 'max(d, 0.125 * clamp(d / 0.005, 0.0, 1.0))' : '0.125 * d'}; }   // (?fine=0: d is a share 0..1)
 fn farShade(fl : vec4f, dist : f32) -> vec2f {
   let w = smoothstep(60.0, 600.0, dist);
@@ -1747,6 +1750,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // (a pond in the lee is calmer than open water; a current roughens it)
     let rf = (0.35 + 1.25 * gust) * (0.75 + 0.25 * F.wind.w);
     let rough = (0.05 + 0.04 * F.wind.z * 0.2) * mix(1.0, rf, 0.6) + 0.13 * smoothstep(0.5, 5.0, speed);
+    ${WAKES ? `// the player's wake (F.grass[0].w: speed through the water, 0 when out of it or still: the branch is the same
+    // for every pixel of the picture, and costs nothing then)
+    if (F.grass[0].w > ${WAKE.least}) {
+      let wk = kelvinWake(xz - F.player.xz, vec2f(sin(F.player.w), -cos(F.player.w)), F.grass[0].w, depth);
+      waveTilt += wk.yz * (1.0 - smoothstep(0.3, 1.2, px * 8.0));
+    }` : ''}
     var wn = normalize(vec3f((w1.x + w2.x * 0.6) * rough - waveTilt.x, 1.0, (w1.y + w2.y * 0.6) * rough - waveTilt.y));
     // ---- Colab AAA JONSWAP FFT Spectral Water Waves & Crest Foam (seamless 8 s loop, 0 texture slots!)
     let hasWaterP = arrayLength(&waterPack) >= 65536u;
