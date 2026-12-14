@@ -91,3 +91,24 @@ test('a fireball in flight moves with the window', () => {
   P.shift(384, 0);
   assert.ok(Math.abs(bl.x - (x - 384)) < 1e-9 && Math.abs(bl.lx - (lx - 384)) < 1e-9, `${bl.x} ${bl.lx}`);
 });
+
+test('a fireball across crowns an earlier one burnt flies through them (they were met in the air, invisible)', () => {
+  // (review of round 3: a burnt tree's crown is gone as drawn; the trunks knew nothing of it, and every fireball
+  // thrown over a wood it had burnt burst in mid-air on crowns no longer there)
+  const map = mapOf([{ name: 'broadleaf', x: 500, z: 470 }]), P = new Powers(new Float32Array(96));
+  P.setMap(map); P.trunks = new Trunks(); P.trunks.setMap(map);
+  // (main.js steps the trunks each frame after the powers)
+  const frame = () => { P._balls(1 / 30); P.trunks.step(1 / 30, P); };
+  const fly = () => { const bl = P._newBall(player, 20); P._inHand(bl, player, 0, -1); P._loose(bl, 500, 440, 0, false, 0, 0, 0); for (let i = 0; i < 400 && P.balls.length; i++) frame(); return P.lastBurst; };
+  const a = fly();
+  assert.ok(a && a.hit === 'tree', 'the first bursts in the crown: ' + JSON.stringify(a));
+  for (let i = 0; i < 90; i++) frame();       // (its patch burns out, FIREBALL.burn s, and the crown with it)
+  const b = fly();
+  assert.ok(b && b.hit === '' && Math.abs(b.z - 440) < 3, 'the second flies on to the ground at its aim: ' + JSON.stringify(b));
+  // a fireball that bursts on water burns nothing
+  const W = new Trunks(); W.setMap(map); const Q = new Powers(new Float32Array(96)); Q.setMap(map); Q.trunks = W; Q.waterAt = () => 1;
+  const bl = Q._newBall(player, 20); Q._inHand(bl, player, 0, -1); Q._loose(bl, 500, 440, 0, false, 0, 0, 0);
+  for (let i = 0; i < 400 && Q.balls.length; i++) { Q._balls(1 / 30); W.step(1 / 30, Q); }
+  for (let i = 0; i < 90; i++) W.step(1 / 30, Q);
+  assert.ok(W.wayHit(500, 8.5, 450, 500, 8.5, 490, 1) >= 0, 'the crown is still there');
+});

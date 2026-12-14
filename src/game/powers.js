@@ -1813,6 +1813,9 @@ export class Powers {
       const h = this._pulse(whirl ? FIREBALL.whirl : FIREBALL.burn, x, z, R, 2, 0, 0, FIREBALL.heat * pw, 1, y, 1);
       h.tag = 'burst'; h.ride = whirl || null;
       this._pulse(STRIKE_S, x, z, Math.max(2, R * 0.4), 6, 0, 0, 0.45 * pw, 0, y, 1);
+      // (the crowns over the patch burn with it: once it has burnt, the trees there are not met in the air again, nor
+      // their trunks above the tenth left of them; not over water, nor where a whirl carries the patch away)
+      if (!whirl && !onWater && !((this.waterAt(x, z) || 0) > 0.05) && this.trunks && this.trunks.burnt) this.trunks.burnt(x, z, R, FIREBALL.burn);
     }
     this._pulse(R * 2.2 / RING_SPEED + 0.25, x, z, R * 2.2, 15, 0, 0, FIREBALL.ring * pw, R * 0.3, bl.y, 0, undefined, undefined, RING_SPEED);
     if (onWater) for (let k = 0; k < 4; k++) { const a = k * 1.5708 + rnd() * 1.2; this._puff(x + Math.cos(a) * R * 0.6, z + Math.sin(a) * R * 0.6, Math.max(4, R * 0.7), 0.85, 12, Math.cos(a) * 1.5, Math.sin(a) * 1.5); }

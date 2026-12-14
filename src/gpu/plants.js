@@ -3006,7 +3006,7 @@ const newCutTree = () => ({ on: false, born: 0, ki: 0, i: -1, ax: 0, az: 0, y: 0
 const hypP = (a, b) => Math.sqrt(a * a + b * b);
 
 export class Plants {
-  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; this.cutDraws = 0; }
+  constructor(engine) { this.engine = engine; this.kinds = []; this.count = 0; this.draws = 0; this.tris = 0; this.groves = null; this.cutDraws = 0; this.onGrow = null; }
 
   // The far groves (see above): built once from the coarse world, drawn chunk by chunk.
   async loadGroves(map, hdrFormat, depthState) {
@@ -3513,7 +3513,10 @@ export class Plants {
     else { if (i < this._dirtyLo[id]) this._dirtyLo[id] = i; if (i > this._dirtyHi[id]) this._dirtyHi[id] = i; }
   }
   _setSize(ki, c, i, size) {
-    if (i < 0 || i * 4 + 2 >= this._data.length) return; this._data[i * 4 + 2] = size; this._dirty(ki, c, i);
+    if (i < 0 || i * 4 + 2 >= this._data.length) return;
+    const was = this._data[i * 4 + 2]; this._data[i * 4 + 2] = size; this._dirty(ki, c, i);
+    // (a tree grown bigger: the game's trunks reach as far as it now stands out, game/trunks.js grew)
+    if (size > was && this.onGrow) this.onGrow(i, size);
     // (a chunk's smallest tree, for the trees from afar: one growing back or made smaller must not fall between them)
     const sm = this.kinds[ki] && this.kinds[ki].small; if (sm && size > 0 && c >= 0 && c < sm.length && size < sm[c]) sm[c] = size;
   }

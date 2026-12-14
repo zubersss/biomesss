@@ -9,7 +9,7 @@ import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player, BODY } from './game/player.js';
-import { FollowCamera, coverWaterLevel } from './game/camera.js';
+import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
@@ -125,16 +125,15 @@ powers.waterAt = (x, z) => {
   const nw = s.coverN, c = s.map.cell * (s.n / nw);
   return s.coverWater[Math.max(0, Math.min(nw - 1, Math.floor(z / c))) * nw + Math.max(0, Math.min(nw - 1, Math.floor(x / c)))] || 0;
 };
-// The water's surface for the camera's eye (m; -Infinity where there is none; game/camera.js): near the player, the
-// level the probe last found under them (its floor and the depth over it, a frame or two old, exact); anywhere, the
-// level over a cell of the coarse report read back about twice a second (coverWaterLevel). The higher of the two: the
-// eye is never left just under the water, where there is no picture to see.
-camera.waterAt = (x, z) => {
-  let lv = Math.abs(x - waterQ.x) + Math.abs(z - waterQ.z) < 24 ? waterQ.level : -Infinity;
-  const s = engine && engine.sim;
-  if (s && s.coverWater && s.map) { const w = coverWaterLevel(s.coverWater, s.coverN, s.n / s.coverN, s.map, x, z); if (w > lv) lv = w; }
-  return lv;
-};
+// The water's surface for the camera's eye (m; -Infinity where there is none; game/camera.js): near the player, where
+// the probe last found water under them, the level it found (its floor and the depth over it, a frame or two old,
+// exact); elsewhere, and where the probe found none (the player on a bank, the eye swung out over the pond), the level
+// over a cell of the coarse report read back about twice a second (coverWaterLevel: exact for a level surface, a shore
+// in the cell or not). Until the review of round 3 the higher of the two was taken near the player, and the coarse
+// level then counted a dry bank in its cell as a quarter water: over a river between high banks it stood metres above
+// the river, and the eye was lifted to it, looking straight down at the swimmer's head.
+const coverLevel = (x, z) => { const s = engine && engine.sim; return s && s.coverWater && s.map ? coverWaterLevel(s.coverWater, s.coverN, s.n / s.coverN, s.map, x, z) : -Infinity; };
+camera.waterAt = (x, z) => eyeWaterLevel(waterQ, x, z, coverLevel);
 camera.trunks = trunks; powers.trunks = trunks;
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
@@ -342,6 +341,8 @@ async function play(placeId) {
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '');
     folk = params.has('nofolk') ? null : new Folk(map, far);
     powers.bodies = folk ? folk.creatures : null;       // (a fireball bursts on the people and animals it flies into)
+    // (a tree grown giant reaches further out of its cell than any a map grows: the trunks are told as its size is written)
+    if (engine.plants) engine.plants.onGrow = (i, size) => trunks.grew(i, size);
     if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
@@ -550,7 +551,7 @@ function followWindow() {
   map.world.x0 = stream.x0; map.world.z0 = stream.z0;
   engine.shift(dx, dz);
   player.x -= dx; player.z -= dz;
-  camera.shift(dx, dz); powers.shift(dx, dz);
+  camera.shift(dx, dz); powers.shift(dx, dz); trunks.shift(dx, dz);
   for (const v of devils) { v.x -= dx; v.z -= dz; }
   if (bench) bench.shift(dx, dz);
   if (folk) folk.shift(dx, dz);
@@ -655,6 +656,7 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  trunks.step(dt, powers);       // (what the black hole tore out, fireballs burnt, bloom and rewind brought back: game/trunks.js)
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
@@ -929,7 +931,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
+  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); trunks.clearMarks(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 // (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)
