@@ -95,7 +95,7 @@ export class Cast {
     // a recoil (a spring kicked back by big releases)
     this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
     this.recoil = { x: 0, v: 0 }; this._sink = { v: 0 };
-    this.aim = new Float64Array(3); this.brace = 0; this.bolt = new Float64Array(3); this.boltOn = false;
+    this.aim = new Float64Array(3); this.brace = 0; this.braceAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
     this._along = new Float64Array(3); this._palm = new Float64Array(3); this._pk = new Wish();
     this.reset();
   }
@@ -219,20 +219,26 @@ export class Cast {
       toModel(wish.p, m, c, s, arm.goal);
       // a hand braced on the ground (a hard landing): the left, low and forward, palm down
       const brace = side === 0 ? this.brace : 0;
+      // (the hand all the way to the ground once the brace is half in; how hard the landing was only says how much of
+      // the arm is given over to it. The goal is taken at once as the brace begins, not sprung from where it was.)
+      const reach = min(1, brace * 2);
       if (brace > 0) {
-        const B = BRACE;
-        for (let i = 0; i < 3; i++) arm.goal[i] += (B.p[i] - arm.goal[i]) * brace;
-      }
+        // (under the shoulder as it was last frame, a little forward and out: wherever the bow takes the shoulder the
+        // hand can reach the ground there; BRACE.p when the shoulder is not known)
+        const B = this.braceAt[3] ? this.braceAt : BRACE.p;
+        for (let i = 0; i < 3; i++) arm.goal[i] += (B[i] - arm.goal[i]) * reach;
+        if (!arm.braced) { arm.braced = true; arm.p.set(arm.goal); arm.v.fill(0); }
+      } else arm.braced = false;
       if (arm.fresh) { arm.p.set(arm.goal); arm.v.fill(0); arm.fresh = false; }
       { // (a hand never travels faster than HAND_MOST m/s, however far the next pose: a power changed mid-hold swings the
         // arm across rather than snapping it)
         const x0 = arm.p[0], y0 = arm.p[1], z0 = arm.p[2];
-        spring(arm.p, arm.v, arm.goal, wish.w > 0 ? 22 : 12, dt);
+        spring(arm.p, arm.v, arm.goal, wish.w > 0 || brace > 0 ? 22 : 12, dt);
         const d = hypot(arm.p[0] - x0, arm.p[1] - y0, arm.p[2] - z0), most = HAND_MOST * dt;
         if (d > most) { const k = most / d; arm.p[0] = x0 + (arm.p[0] - x0) * k; arm.p[1] = y0 + (arm.p[1] - y0) * k; arm.p[2] = z0 + (arm.p[2] - z0) * k; for (let i = 0; i < 3; i++) arm.v[i] *= k; }
       }
       normalize(toModel(wish.along, m, c, s, along)); normalize(toModel(wish.palm, m, c, s, palm));
-      if (brace > 0) for (let i = 0; i < 3; i++) { along[i] += (BRACE.along[i] - along[i]) * brace; palm[i] += (BRACE.palm[i] - palm[i]) * brace; }
+      if (brace > 0) for (let i = 0; i < 3; i++) { along[i] += (BRACE.along[i] - along[i]) * reach; palm[i] += (BRACE.palm[i] - palm[i]) * reach; }
       // (a palm asked to face nearly the way the fingers point has no roll of its own: keep last frame's palm, off the
       // fingers; then the whole hand turns toward the wish as one rotation, never through a flip)
       arm.asked[0] = palm[0]; arm.asked[1] = palm[1]; arm.asked[2] = palm[2];
@@ -244,7 +250,7 @@ export class Cast {
       { const q = arm.q, t = this._qt, d = Math.abs(q[0] * t[0] + q[1] * t[1] + q[2] * t[2] + q[3] * t[3]), gap = 2 * Math.acos(min(1, d));
         slerpTo(q, t, min(1 - exp(-dt * 14), gap > 1e-4 ? HAND_TURN * dt / gap : 1)); }
       turnVec(arm.q, X_AXIS, arm.along); turnVec(arm.q, Y_AXIS, arm.palm);
-      arm.w += (max(wish.w * W, brace) - arm.w) * (1 - exp(-dt * (brace > 0 ? 16 : 9)));
+      arm.w += (max(wish.w * W, reach) - arm.w) * (1 - exp(-dt * (brace > 0 ? 16 : 9)));
       arm.glow += (wish.glow * W - arm.glow) * (1 - exp(-dt * 12));
       arm.shape = wish.shape; arm.shape2 = wish.shape2; arm.mix = wish.mix; arm.flutter = wish.flutter * W;
       if (brace > wish.w * W) { arm.shape = SPREAD; arm.shape2 = FLAT; arm.mix = .4; }

@@ -5617,3 +5617,33 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   the legs), none past 2 x; for every other power the drape never stretches more than without it (Fire's, Storm's,
   Time's and Space's steps, fore and aft, stretch 2.1-2.9 x as they did before), and walking never drapes.
 - Silhouettes: worst 0.831 (Ice/Mist held, 30 degrees left; their robes now drape alike), limit 0.85.
+
+### H2 review (12 items)
+1. Brace stuck with the sword out: already fixed in 70020c2 (gate on !sword, reset clears it). Now the brace is one
+   eased value (below) that goes to nothing with the sword out, so drawing it on landing frame 3 eases the brace out
+   rather than cutting it. traveller.test: the brace is gone with the sword out, and drawing and sheathing it steps the
+   hips no more than the same landing without it.
+2. The elbow's swing out of the body is continuous: smooth(0, .2, depth), eased at 12/s per arm from last frame's.
+3. The brace as the body takes it (`braceE`): critically damped at 14/s toward the landing's, the hips' drop, the bow
+   and the spine bend all driven by it, and 80 % less while the left arm leads a cast. A power held through a hard
+   landing: worst joint turn 27 degrees in a frame (a toe at touchdown; was 46), the wrist at most 0.2 m a frame.
+4. In the air the brace eases out, and so does the landing clip's crouch (its weight eased in and out at 10/s; it was
+   cut when the feet left the ground, lifting the hips 27-46 cm in a frame). Taking off mid-brace: the hips rise at
+   most 9.6 cm a frame (a 5 m/s jump climbs 17). Also the jump clip comes in over 0.22 s and goes at 6/s (stepping
+   off swung the arms 48 degrees a frame; touchdown the legs 40): touchdown's worst is now 28.
+5. The hand reaches the ground: it goes down under the left shoulder as it was last frame (6 cm out, 10 cm ahead, to
+   0.10 m; BRACE_REACH), all the way once the brace is half in (the landing's force only weighs the arm), its goal
+   taken at once when the brace begins; the body bows from the hips (BRACE_BODY: pelvis 1.2 rad, two spine joints
+   0.3 each, hips back 14 cm) and drops 0.38 m at full brace. Lowest left hand 0.139 m (traveller.test; the GPU rig
+   logs `lowestLeftHand`), the shoulder down to 0.60.
+6. The knees in a brace come in under the body and forward (the first pass's knee offset across scaled by 1 - brace),
+   so they stay 0.17-0.20 m apart, not 0.40. The straight drop is more than the review's 0.10-0.12 (the bow alone
+   left the shoulder at 0.76 and the hand at 0.29): with the knees together it does not stretch the robe into a sack.
+7. keepOut has the thighs (hip to knee, 0.14 m + margin) while braced.
+8. The sleeves' springs: their state held to the reach (12 cm), and shown only as far as a cast or the brace works
+   that arm, and not while running.
+9. The sleeve term leaves the hands' skin alone (1 - weight on the hands and digits) and moves no vertex more than 6 cm.
+10. The hair spring is gone (it moved nothing); its vec4 is the skirt's drape (see above).
+11. Already fixed in 70020c2: the pose is snapshotted before the first pass and restored before the second.
+12. The GPU rig shoots the landing from its left side (yaw -90 degrees, at 0.5, 2.6 m) and the front too, and logs the
+    lowest the left hand goes.

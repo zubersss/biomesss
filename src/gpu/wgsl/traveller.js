@@ -66,8 +66,11 @@ struct Out {
     // A wave runs down the loose panels as the hands release their charge.
     let pulse=B.effect.y*4.0*(1.0-B.effect.y);
     p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
-    // Sleeves trail the arms through fast moves (springs on the CPU: traveller.js).
-    p+=n.w*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u));
+    // Sleeves trail the arms through fast moves (springs on the CPU: traveller.js); not the hands' skin (a vertex on
+    // the hand or a digit keeps none of it: the cuff's edge stretched over the hand) and at most 6 cm.
+    let onHand=dot(select(vec4f(0.0),vec4f(1.0),(j==vec4u(15u))|(j==vec4u(23u))|(j>=vec4u(24u))),w);
+    let sleeve=n.w*(1.0-onHand)*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u));
+    p+=sleeve*min(1.0,.06/max(length(sleeve),1e-4));
     p.x+=loose*(trail.x+ripple);
     p.z+=loose*(trail.y+ripple*0.56);
     p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);

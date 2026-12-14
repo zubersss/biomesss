@@ -11,6 +11,11 @@ const { sin, cos, min, max, sqrt, hypot, abs } = Math;
 const GRIP_ALONG = 0;
 const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
 export const MAX_JOINTS = 44;
+// A hard landing's brace (at full): the hips drop this far straight, go back this far, the pelvis bows forward and the
+// two lower spine joints each bend this much more (m, rad).
+// ... and the hand goes down under the left shoulder, this far out and ahead of it, to this height (m).
+export const BRACE_REACH = { out: .06, ahead: .10, y: .10 };
+export const BRACE_BODY = { drop: .42, back: .12, hinge: 1.2, bend: .30 };
 // 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
 // (the lag of each, model space), 36 the skirt (x: how far it drapes between the knees), 40 the stream's way from the casting palm and which hand, then a matrix
 // per joint.
@@ -185,7 +190,7 @@ export class TravellerMotion {
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
     this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.drape=0; this.plant=0; this.root=new Float32Array(2);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2);
     this.reset();
   }
   reset() {
@@ -198,14 +203,14 @@ export class TravellerMotion {
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
     // (the elbows' ways as the last frame left them)
-    for(let sd=0;sd<2;sd++){ if(this.poles[sd+2][3])this.poles[sd].set(this.poles[sd+2]); this.roll[sd]=this.rollN[sd]; }
+    for(let sd=0;sd<2;sd++){ if(this.poles[sd+2][3])this.poles[sd].set(this.poles[sd+2]); this.roll[sd]=this.rollN[sd]; this.swingOut[sd]=this.swingOut[sd+2]; }
     this.armWas.set(this.armNow); this.armNow[24]=this.armNow[25]=0;
     dt=min(.1,max(0,dt)); this.dtNow=dt;
     const c=this.clips, p=this.pose, q=this.temp;
     this.time+=dt;
     const speed=pl.speed||0;
     this.speed+=(speed-this.speed)*(1-Math.exp(-dt*12));
-    const run=smooth(2.45,4.5,this.speed), sprint=smooth(5.1,7.6,this.speed);
+    const run=smooth(2.45,4.5,this.speed), sprint=smooth(5.1,7.6,this.speed); this.runNow=run;
     const length=(2.05+run*.99)*(1-sprint)+3.73*sprint;
     this.cycle=(this.cycle+dt*min(speed,9.5)/length)%1;
     sample(c.Idle,(this.time/c.Idle.duration)%1,p);
@@ -222,12 +227,12 @@ export class TravellerMotion {
       this.air+=dt;
       const jump=.28+.33*sat((5.4-(pl.vy||0))/10.8);
       sample(c.Jump,jump,q);q[0]=min(1.04,q[0]);
-      this.jumpPhase=jump; this.jumpW=smooth(0,.10,this.air);
+      this.jumpPhase=jump; this.jumpW=smooth(0,.22,this.air);   // (over 7 frames: in 3 the arms swung 48 degrees a frame)
       blendAll(p,q,this.jumpW);
     } else {
       this.air=0;
       // (down again, the tucked legs come down over a few frames rather than in one)
-      this.jumpW=(this.jumpW||0)*Math.exp(-dt*(pl.flying||pl.swimming?30:10));
+      this.jumpW=(this.jumpW||0)*Math.exp(-dt*(pl.flying||pl.swimming?30:6));
       if(this.jumpW>.01){sample(c.Jump,this.jumpPhase,q);q[0]=min(1.04,q[0]);blendAll(p,q,this.jumpW);}
     }
     if(pl.landed>1.9 && !this.previousGround) {
@@ -236,13 +241,16 @@ export class TravellerMotion {
     this.previousGround=pl.onGround;
     this.landing+=dt;
     this.brace=0;
-    if(this.landing<.89 && pl.onGround){
+    // (the landing's crouch eased in and out at 20/s: leaving the ground mid-crouch (a jump, a ledge) let the hips
+    // spring up 27-46 cm in a frame, and touching down swung the legs 40 degrees in one)
+    const landing=this.landing<.89 && pl.onGround?this.force*smooth(0,.095,this.landing)*(1-smooth(.32,.89,this.landing))*(1-.52*run):0;
+    this.landW+=(landing-this.landW)*(1-Math.exp(-dt*10));
+    if(this.landW>.002){
       sample(c.Landing,(39+min(1,this.landing/.89)*44)/(c.Landing.frames-1),q);
       q[0]=min(q[0],1.08);
-      const land=this.force*smooth(0,.095,this.landing)*(1-smooth(.32,.89,this.landing))*(1-.52*run);
-      blendAll(p,q,land);
+      blendAll(p,q,this.landW);
       // a hard landing: a hand goes down to the ground
-      this.brace=land*smooth(.45,.8,this.force);
+      if(pl.onGround) this.brace=landing*smooth(.45,.8,this.force);
     }
     const fly=sat(pl.flyBlend || 0);
     if(fly>0){
@@ -250,6 +258,12 @@ export class TravellerMotion {
       blendAll(p,q,smooth(0,1,fly));
     }
     const sword=fu[8]>.01;
+    // the brace as the body takes it: critically damped (14/s) toward the landing's, nothing with the sword out or in the
+    // air (so drawing the sword, a jump or a ledge eases it out rather than cutting it), and less while the braced arm
+    // leads a cast (H2 review 1, 3, 4)
+    { const c=this.cast, lead=this.gestures&&c.kind>=0&&c.lead===0?c.weight:0;
+      const want=pl.onGround&&!sword?this.brace*(1-.8*lead):0, w=14, y=this.braceE-want, tmp=(this.braceV+w*y)*dt, ex=Math.exp(-w*dt);
+      this.braceE=max(0,want+(y+tmp)*ex); this.braceV=(this.braceV-w*tmp)*ex; }
     // how much a cast's stance may move the legs: standing, on the ground, no sword (each eased, so nothing jumps on
     // take-off, landing or drawing the sword), and less on a slope (the feet move over a level plane)
     const ease=1-Math.exp(-dt*8);
@@ -297,7 +311,7 @@ export class TravellerMotion {
     // (a second pass with the legs solved to the first pass's ankles).
     // A cast's stance works the same way: the hips shift over the feet, the feet set apart, a foot steps, a recoil
     // rocks the hips back; only standing (walking and flying keep the clips' and flight's own legs).
-    const brace=this.gestures&&!sword?this.cast.brace:0, stand=this.stand, st=this.cast.stance, F=this.feet;
+    const brace=this.gestures?this.cast.brace:0, stand=this.stand, st=this.cast.stance, F=this.feet;
     // the feet's offsets this frame (set apart and stepped, by how much the stance holds) and the lift each gets from
     // its own movement, so a foot that moves is off the ground while it does
     let moved=0;
@@ -324,6 +338,7 @@ export class TravellerMotion {
         F.at[3*k]+=F.ox[k]; F.at[3*k+2]+=F.oz[k]; F.at[3*k+1]+=F.lift[k]+toe;
         // (knees forward over the toes more than out: knees far out stretch the robe between them into a hoop)
         F.knee[3*k]+=(k?1:-1)*min(.12,sink*.5); F.knee[3*k+2]-=sink*2;
+        if(brace>.001){ F.knee[3*k]*=1-brace; F.knee[3*k+2]-=.3*brace; }
         if(toe>1e-4){
           // the foot pitched so its toes stay on the ground as the heel lifts (about the body's x axis)
           const a=-Math.asin(min(.9,toe/.13))*.5, r=this.q[5], f=this.q[4];
@@ -348,9 +363,12 @@ export class TravellerMotion {
       }
       p[0]-=drop;
       if(brace>.001){
-        p[0]-=.24*brace;
-        quaternion(q,9,-.30*brace,0,0); this.turn(p,q,9);
-        quaternion(q,10,-.30*brace,0,0); this.turn(p,q,10);
+        // (a bow from the hips, the hips back over the heels, and only a little straight drop: the shoulder comes
+        // down far enough for the hand to reach the ground, and the knees are not pushed apart into the robe)
+        p[0]-=BRACE_BODY.drop*brace; this.root[1]+=BRACE_BODY.back*brace;
+        quaternion(q,0,-BRACE_BODY.hinge*brace,0,0); this.turn(p,q,0);
+        quaternion(q,9,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,9);
+        quaternion(q,10,-BRACE_BODY.bend*brace,0,0); this.turn(p,q,10);
       }
       this.plant=max(brace,stand);
       this.skeleton(u,palm,fu);
@@ -404,8 +422,11 @@ export class TravellerMotion {
         const goal=-[vx,vy,vz][a]*tau;
         l.v[a]+=(w*w*(goal-l.x[a])-2*z*w*l.v[a])*h; l.x[a]+=l.v[a]*h;
       }
-      const len=hypot(l.x[0],l.x[1],l.x[2]); const c=len>most?most/len:1;
-      u[o]=l.x[0]*c;u[o+1]=l.x[1]*c;u[o+2]=l.x[2]*c;u[o+3]=0;
+      // (the state itself held to the reach, and the lag shown only as far as a cast or a brace moves that arm and
+      // not while running: the run's own arm swing kept the sleeves at their reach most of a sprint)
+      const len=hypot(l.x[0],l.x[1],l.x[2]); if(len>most) for(let a=0;a<3;a++){l.x[a]*=most/len;l.v[a]*=.5;}
+      const side=k, gate=(this.gestures?max(this.cast.arm[side].w,side===0?this.cast.brace:0):1)*(1-this.runNow);
+      u[o]=l.x[0]*gate;u[o+1]=l.x[1]*gate;u[o+2]=l.x[2]*gate;u[o+3]=0;
     }
   }
   // The palm centres in the world (where the casting hand's effects can start from).
@@ -423,9 +444,12 @@ export class TravellerMotion {
       cast.fade(dt);
       u[15]=cast.arm[0].glow;u[19]=cast.arm[1].glow;u[23]=cast.weight>.004?cast.weight:0;
       if(cast.weight<=.004){cast.reset();u[15]=u[19]=0;u[20]=u[21]=u[22]=u[23]=0;this.action=-1;this.charge=0;}
+      // (the body's brace eases out on its own spring, not cut)
+      cast.brace=this.braceE*(1-fly);
       return;
     }
-    cast.brace=this.brace*(1-fly);
+    cast.brace=this.braceE*(1-fly);
+    { const j=this.joints, B=cast.braceAt; B[0]=j[36]-BRACE_REACH.out; B[1]=BRACE_REACH.y; B[2]=j[38]-BRACE_REACH.ahead; B[3]=1; }
     cast.step(dt,world,pl,cam,this.time);
     const b=cast.body, p=this.pose, t=this.temp;
     // a crouch, from the landing clip, under the arms
@@ -599,7 +623,10 @@ export class TravellerMotion {
     // an elbow that would sink into the body swings out instead
     const E=this.v8[2];
     for(let l=0;l<3;l++)E[l]=S[l]+la*(cosA*dT[l]+sinA*pole[l]);
-    if(this.keepOut(E,.05,true)>0){ pole[0]+=m*1.4; ortho(dT,pole); }
+    // (by how deep it would go, eased at 12/s from last frame's: a hard switch popped the elbow 60 degrees in a frame)
+    { const want=smooth(0,.2,this.keepOut(E,.05,true)), was=this.swingOut[side];
+      const k=was+(want-was)*(1-Math.exp(-this.dtNow*12)); this.swingOut[side+2]=k;
+      if(k>.001){ pole[0]+=m*1.4*k; ortho(dT,pole); } }
     // (the elbow's way turns at most 0.3 rad a frame, against last frame's as the arm is solved more than once a
     // frame: a palm turned over, or a hand sweeping overhead, would roll the upper arm right round in a frame)
     { const L=this.poles[side], N=this.poles[side+2];
@@ -730,6 +757,16 @@ export class TravellerMotion {
     if(r<R){
       deepest=max(deepest,1-r/R);
       if(!test&&r>1e-4){q[0]=hx+dx/r*R;q[1]=hy2+dy/r*R;q[2]=hz+dz/r*R;}
+    }
+    // in a brace the thighs too, hip to knee (and the robe over them): the hand went in under the thigh's drape
+    if(this.cast.brace>.01) for(const h of [1,5]){
+      const a=3*h, b=3*h+3, ex=j[b]-j[a], ey=j[b+1]-j[a+1], ez=j[b+2]-j[a+2], el=ex*ex+ey*ey+ez*ez;
+      const t=sat(((q[0]-j[a])*ex+(q[1]-j[a+1])*ey+(q[2]-j[a+2])*ez)/max(1e-6,el));
+      const cx=j[a]+ex*t, cy=j[a+1]+ey*t, cz=j[a+2]+ez*t, dx=q[0]-cx, dy=q[1]-cy, dz=q[2]-cz, r=hypot(dx,dy,dz), R=.14+margin;
+      if(r<R){
+        deepest=max(deepest,1-r/R);
+        if(!test&&r>1e-4){q[0]=cx+dx/r*R;q[1]=cy+dy/r*R;q[2]=cz+dz/r*R;}
+      }
     }
     return deepest;
   }

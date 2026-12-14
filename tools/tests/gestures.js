@@ -5,7 +5,8 @@
 // &near=0 for the play-distance frames alone, &playAt=release&playDist=4.5 for them 0.15 s after letting go at 4.5 m
 // (&playAt=both: held and let go). &aims=all casts each at the aim ahead, left, right and behind (or a list of those).
 // Every frame stepped is checked for a joint turning more than 25 degrees in it (at 30 fps; a digit reckoned from its
-// hand): `jumps` in the result lists each cast and aim that did, with the joint and the time.
+// hand): `jumps` in the result lists each cast and aim that did, with the joint and the time. The landing is also shot
+// from its left side and from the front (the braced hand is the left), and its row logs the lowest the left hand goes.
 g.pause(true);
 const { engine: E, gpu, player: P, camera: C, world: W, map } = g;
 const dev = gpu.device, params = new URLSearchParams(location.search), T = E.traveller;
@@ -65,7 +66,7 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
   if (only && !only.includes(cast)) continue;
   const name = aimName === 'ahead' ? cast : cast + '@' + aimName;
   const aim = new Float64Array([x + AIMS[aimName][0], y, z + AIMS[aimName][1]]);
-  let last = null, worst = 0, worstAt = '';
+  let last = null, worst = 0, worstAt = '', lowHand = 9;
   Object.assign(P, { x, z, y, yaw: 0, vx: 0, vy: 0, vz: 0, stride: 0, speed: 0, windX: 0, windZ: 0, onGround: true, flying: false, airSpeed: 0, flyBlend: 0, altitude: 0, landed: 0 });
   M.reset();
   const shots = ev.shots ?? (ev.tap ? [.05, .12, .2, .3, .45, .7] : [.1, .4, .9, ev.up + .05, ev.up + .15, ev.up + .3, ev.up + .7, ev.up + 1.3]);
@@ -93,12 +94,20 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
         const a = 2 * Math.acos(d) * 180 / Math.PI;
         if (a > worst) { worst = a; worstAt = 'joint ' + b + ' at ' + t.toFixed(2) + ' s'; }
       }
-      last = gl.slice(0, 4 * n); }
-    if (next < shots.length && t >= shots[next] - 1e-6) { if (params.get('near') !== '0') await picture(name + '-' + String(next).padStart(2, '0'), near); next++; }
+      last = gl.slice(0, 4 * n); lowHand = Math.min(lowHand, M.joints[15 * 3 + 1]); }
+    if (next < shots.length && t >= shots[next] - 1e-6) {
+      if (params.get('near') !== '0') await picture(name + '-' + String(next).padStart(2, '0'), near);
+      if (cast === 'land' && params.get('near') !== '0') {
+        await picture(name + '-left-' + String(next).padStart(2, '0'), { ...near, yaw: -Math.PI / 2, at: .5, dist: 2.6 });
+        await picture(name + '-front-' + String(next).padStart(2, '0'), { ...near, yaw: Math.PI, at: .5, dist: 2.6 });
+      }
+      next++;
+    }
     if (params.get('play') !== '0') peaks.forEach((pk, i) => { if (Math.abs(t - pk) < 1 / 60) pending.push(name + '-play' + (i ? '-' + i : '')); });
     while (pending.length) await picture(pending.shift(), play);
   }
   rows[name] = { frames: shots.length, jump: +worst.toFixed(1), at: worstAt };
+  if (cast === 'land') rows[name].lowestLeftHand = +lowHand.toFixed(3);
   if (worst > 25) jumps.push(name + ': ' + worst.toFixed(1) + ' degrees, ' + worstAt);
 }
 W.castKind = W.castLetGo = -1; W.castAim = null;

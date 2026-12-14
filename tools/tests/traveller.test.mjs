@@ -330,6 +330,26 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     assert.ok(worstJump < 25, 'a joint turned ' + worstJump.toFixed(1) + ' degrees in a frame (' + where + ')');
     console.log('casts: palms within ' + worstPalm.toFixed(1) + ' degrees of asked; largest joint turn in a frame ' + worstJump.toFixed(1) + ' degrees');
   }
+  // a hard landing (H2 review 1, 4, 5): the left hand goes down to the ground; a jump or a ledge in the middle of it lifts
+  // the hips no faster than the jump itself climbs; the sword drawn in it eases the brace out (no hips left low, no
+  // pop as the sword goes away)
+  {
+    const hard = () => { const r = rig(2, true); r.frames(20); r.pl.onGround = false; r.frames(12); r.pl.onGround = true; r.pl.landed = 9; r.frames(1); r.pl.landed = 0; return r; };
+    let r = hard(), low = 9; for (let i = 0; i < 30; i++) { r.frames(1); low = Math.min(low, r.j[15 * 3 + 1]); }
+    assert.ok(low <= .15, 'the braced hand comes down to ' + low.toFixed(3) + ' m');
+    r = hard(); r.frames(7); let hip = r.j[1], step = 0;
+    r.pl.onGround = false; r.pl.vy = 5; for (let i = 0; i < 10; i++) { r.frames(1); step = Math.max(step, Math.abs(r.j[1] - hip)); hip = r.j[1]; }
+    assert.ok(step < .12, 'taking off mid-brace the hips step ' + step.toFixed(3) + ' m in a frame');
+    // (against the same landing without the sword: the landing's own crouch moves the hips fast)
+    const steps = sword => { const r = hard(); r.frames(2); if (sword) r.fu[8] = 1; let hip = r.j[1], step = 0;
+      for (let i = 0; i < 30; i++) { r.frames(1); step = Math.max(step, Math.abs(r.j[1] - hip)); hip = r.j[1]; }
+      if (sword) assert.ok(r.motion.cast.brace < .01 && r.motion.braceE < .01, 'the brace stays with the sword out: ' + r.motion.braceE.toFixed(3));
+      r.fu[8] = 0; for (let i = 0; i < 10; i++) { r.frames(1); step = Math.max(step, Math.abs(r.j[1] - hip)); hip = r.j[1]; }
+      return step; };
+    const bare = steps(false), drawn = steps(true);
+    assert.ok(drawn <= bare + .02, 'drawing and sheathing the sword through a landing steps the hips ' + drawn.toFixed(3) + ' m in a frame (' + bare.toFixed(3) + ' without)');
+    console.log('hard landing: hand down to ' + low.toFixed(3) + ' m');
+  }
   // a closed hand really is closed: every fingertip nearer the palm than at rest
   assert.ok(SHAPES[GRIP][4] > SHAPES[RELAXED][4] + 1);
 }
