@@ -42,7 +42,7 @@ const ss = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1);
 // A grid nx by nz of 3 m cells of tall grass (fuel 0.8), the air 15 C, the sun's warmth 20 C, the wind U m/s along +x,
 // the fuel's moisture m; lit at (lx, lz). fog(t): a thick fog over it all from then. Returns the time each cell caught,
 // its peak fire and its fuel left, sampled each second.
-function burn({ U = 8, ang = 0, dt = 1 / 30, secs = 60, m = 0.06, nx = 80, nz = 48, lx = 6, lz0, fog = () => 0, rng = mulberry(7) }) {
+function burn({ U = 8, ang = 0, dt = 1 / 30, secs = 60, m = 0.06, nx = 80, nz = 48, lx = 6, lz0, fog = () => 0, rng = mulberry(7), tap = null }) {
   const n = nx * nz, cell = 3, Tair = 15, Tsun = 20, fan = Math.min(U / 14, 2), P = dt * 30, res = ROTH[GRASS].res;
   let T = new Float32Array(n).fill(Tsun), F = new Float32Array(n), Fu = new Float32Array(n).fill(0.8);
   const caught = new Float64Array(n).fill(-1), peak = new Float32Array(n);
@@ -62,15 +62,17 @@ function burn({ U = 8, ang = 0, dt = 1 / 30, secs = 60, m = 0.06, nx = 80, nz = 
       }
       const TignC = 280 + 2000 * Math.min(Math.max(mf - 0.04, 0), 0.3);
       const room = Math.min(Math.max(1 - Tc / (950 + 280 * Math.min(fan, 1.25)), 0), 1);
-      const lit = s0F > 0 && s0F < CATCH.held, preheat = front > 0 && s0F < CATCH.held && fuel > 0.01;
+      const lit = s0F > 0 && s0F < CATCH.held && mf < ROTH[GRASS].mx, preheat = front > 0 && s0F < CATCH.held && fuel > 0.01;
       Tc += preheat || lit ? 0 : lap * 0.0015 * P;
       if (preheat) Tc = Math.min(Tc + front * (TignC - Tair) * dt, Math.max(Tc, TignC + 1));
       const burnable = fuel;
       if (Tc > TignC && burnable > 0.01) { fire += dt * 1.3 * (1 + 0.9 * fan) * (1 - fire) * Math.min(burnable * 4, 1); fire = Math.max(fire, CATCH.seed); }
-      fire -= dt * fire * (0.3 + 2.5 * (burnable <= 0.01 ? 1 : 0));
+      fire -= dt * fire * (0.3 + 2.5 * (burnable <= 0.01 ? 1 : 0) + (mf >= ROTH[GRASS].mx ? 3 : 0));
       fire = Math.min(Math.max(fire, 0), 1);
       if (fire > 0) { const x = Math.max(front, along(hdm, -hdm[1], -hdm[2]) / cell, 1 / 600); fuel = Math.max(fuel - dt * fire * x / (1 + x * res), 0); }
       Tc += dt * fire * 220 * (1 + 0.5 * fan) * room;
+      // (a Fire cast: while it acts within `tap.r` cells of the lit cell it burns there, its own fuel, and heats the ground)
+      if (tap && t < tap.life && Math.hypot(i - lx, j - lz) <= tap.r) { fire = Math.max(fire, 1); Tc = Math.max(Tc, 900); }
       if (!(preheat || lit)) Tc += (Tsun - Tc) * (1 - Math.exp(-dt * (0.25 + 0.01 * U)));
       if (fogHere > 0) { fire = Math.max(fire - fire * fogHere * dt * (1.2 + 1.3 * thick), 0); Tc += (Math.min(Tc, Tair - 3) - Tc) * fogHere * Math.min(1, dt * 0.3); }
       T2[c] = half(Math.min(Math.max(Tc, -60), 16000), preheat || lit ? rng() : undefined); F2[c] = half(fire); Fu[c] = half(fuel, fire > 0 ? rng() : undefined);
@@ -162,4 +164,19 @@ test('the place\'s fine fuel: an hour\'s lag after the air, soaked by rain in mi
     near(off, wet * Math.exp(-1), 0.005, 'an hour later, dt ' + dt);
   }
   const f = new Fuel1h(20, 0.4); for (const v of [NaN, Infinity]) assert.ok(Number.isFinite(f.step(v, v, v, v)), 'never NaN');
+});
+
+test('a Fire cast shows fire for its life on fuel at extinction, then goes out and spreads nothing; on dry grass it spreads', () => {
+  const count = (r, f) => { let n = 0; for (let c = 0; c < r.caught.length; c++) if (f(c)) n++; return n; };
+  const tapLife = 2, near = (r, c) => Math.hypot(c % r.nx - r.lx, Math.floor(c / r.nx) - r.lz) <= 1.5;
+  // during the cast: fire where it acts, at fuel past extinction
+  const during = burn({ U: 4, m: 0.27, secs: 1.5, tap: { r: 1, life: tapLife } });
+  assert.ok(count(during, c => during.fire[c] > 0.5) >= 4, 'it shows fire while cast');
+  // a few seconds after it ends: out, and nothing beyond the cast's own cells caught
+  const after = burn({ U: 4, m: 0.27, secs: tapLife + 4, tap: { r: 1, life: tapLife } });
+  assert.equal(count(after, c => after.fire[c] > 0.05), 0, 'out within four seconds of the cast');
+  assert.equal(count(after, c => after.caught[c] >= 0 && !near(after, c)), 0, 'spread to no cell');
+  // the same cast on dry tall grass: the fire carries on and spreads
+  const dry = burn({ U: 4, m: 0.06, secs: tapLife + 20, tap: { r: 1, life: tapLife } });
+  assert.ok(count(dry, c => dry.caught[c] >= 0 && !near(dry, c)) > 3, 'on dry grass it spreads');
 });

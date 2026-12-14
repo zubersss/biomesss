@@ -8,6 +8,10 @@
 // ?spread=0: the spread as it was (125 degrees a second from each burning neighbour, times its own wind and slope rule).
 // ?plume=0: the plume's source as it was (the ground's temperature, (T - 60) 0.02 m/s and more over white heat)
 export const HEAT_PLUME = typeof location === 'undefined' || new URLSearchParams(location.search).get('plume') !== '0';
+// ?powerfuel=0: only what the fuel can carry burns, even under a Fire cast. With it (the game's choice), the Fire power is
+// its own fuel: where it acts it burns whatever the moisture, and its plume is a set release (PLUME.power), so a cast
+// shows fire and a rising plume in every biome; once it ends the cell lives or dies by Rothermel and the moisture.
+export const POWER_FUEL = typeof location === 'undefined' || new URLSearchParams(location.search).get('powerfuel') !== '0';
 export const SPREAD = typeof location === 'undefined' || new URLSearchParams(location.search).get('spread') !== '0';
 
 // Anderson's fuel models in Rothermel's units: the fine dead load lb/ft2 (1 h fuels; the models' heavier classes, which
@@ -153,7 +157,9 @@ export function byram(model, m, R) { return reaction(model, m) * R * ROTH[model]
 // ground that is not burning (a power's heat, white heat) by convection, h (T - Tair) with h 25 W/(m2 K) as game/lift.js
 // flameFlux has it, plus the share of its radiation the air within a wind cell takes up (`absorbed`, 0.3: a guess at the
 // smoke-laden air's optical depth over 12 m, labelled)
-export const PLUME = { convective: 0.7, h: 25, absorbed: 0.3, cell: 12, most: 26, sun: 30 };
+// power: a Fire cast's own release that lifts the air, kW/m2 (a set number, a game choice: the convective share of dry tall
+// grass's reaction intensity, 0.7 x 550)
+export const PLUME = { convective: 0.7, h: 25, absorbed: 0.3, cell: 12, most: 26, sun: 30, power: 385 };
 export function airHeat(model, m, fire, temp, tAir) {
   const fireQ = PLUME.convective * reaction(model, m) * Math.min(Math.max(fire, 0), 1);
   // (only what is beyond the sun's warmth, 30 K over the air: that is the thermals' own, game/lift.js convective)

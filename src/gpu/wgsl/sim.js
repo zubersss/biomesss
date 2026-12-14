@@ -1,6 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { LIFT, LATENT, LATENT_ICE, MELT, AIR, FLAME } from '../../game/lift.js';
-import { SPREAD, ROTH, UNDER_CANOPY, SOAKED, SPOT, CATCH, PLUME, HEAT_PLUME, BTU_FT2_MIN } from '../../game/fire.js';
+import { SPREAD, ROTH, UNDER_CANOPY, SOAKED, SPOT, CATCH, PLUME, HEAT_PLUME, BTU_FT2_MIN, POWER_FUEL } from '../../game/fire.js';
 import { WET, PEN, GRIP } from '../../game/wet.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -1566,7 +1566,7 @@ fn groundCell(id : vec3u) -> u32 {
   // does, and while a lit cell comes to that, it neither cools to the air nor spreads its warmth to its cold
   // neighbours (the front's flux is far above both: Rothermel's rate is the net of them). Until the review of L2 a
   // caught cell cooled below ignition before it burnt, and the front was a ghost that left the grass unburnt
-  let lit = s0.w > 0.0 && s0.w < ${CATCH.held} && covered < 0.5;
+  let lit = s0.w > 0.0 && s0.w < ${CATCH.held} && covered < 0.5 && mf < ${ROTH[0].mx.toFixed(3)};
   let preheat = front > 0.0 && s0.w < ${CATCH.held} && covered < 0.5 && s0.z + l0.z + x0.y > 0.01;
   T += select(lap * 0.0015 * PERIOD, 0.0, preheat || lit) + heatIn * dt * room;
   if (preheat) { T = min(T + front * (TignS - Tamb) * dt, max(T, TignS + 1.0)); }` : 'T += lap * 0.0015 * PERIOD + heatIn * dt * room;'}
@@ -1579,7 +1579,7 @@ fn groundCell(id : vec3u) -> u32 {
   if (T > Tign && burnable > 0.01 && tq.y < 0.05) { fire += dt * 1.3 * (1.0 + 0.9 * fan) * (1.0 - fire) * min(burnable * 4.0, 1.0); }
   ${SPREAD ? `if (T > Tign && burnable > 0.01 && tq.y < 0.05) { fire = max(fire, ${CATCH.seed}); }      // (it catches: game/fire.js CATCH)` : ''}
   // (a hard wind blows a small flame out, but only makes a big one roar)
-  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.25 * max(u - 22.0, 0.0) * (1.0 - smoothstep(0.2, 0.55, fire)));
+  fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.25 * max(u - 22.0, 0.0) * (1.0 - smoothstep(0.2, 0.55, fire))${SPREAD ? ` + 3.0 * step(${ROTH[0].mx.toFixed(3)}, mf)` : ''});      // (fuel past its moisture of extinction holds no flame of its own)
   fire = clamp(fire, 0.0, 1.0);
   ${SPREAD ? `// (a cell's grass burns as the front crosses it, its size over the rate the front came in at (front: that rate over
   // the size, from the neighbour still burning behind it; a lit cell with none, as fast as the fire backs), and then the
@@ -1620,7 +1620,7 @@ fn groundCell(id : vec3u) -> u32 {
     if (cellRand(p, 81u) < chance) { fire = max(fire, ${CATCH.seed}); T = max(T, Tign + 100.0); }
   }` : 'T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));'}
   // the fire power
-  var pourNear = 0.0;
+  var pourNear = 0.0; var powerFire = 0.0;
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     // (the water power's pour or surge near by: for the water that wears bare ground away, below)
@@ -1636,11 +1636,13 @@ fn groundCell(id : vec3u) -> u32 {
         // a FIREBALL in the air (powers.js FIREBALL, mode 2): it heats the ground only where it skims it (its
         // strength above 1 says how much)
         T += max(b.d.z - 1.0, 0.0) * dt * areaOf(d2, b.p.z * 2.0);
+        powerFire = max(powerFire, min(max(b.d.z - 1.0, 0.0), 1.0) * areaOf(d2, b.p.z));
       } else if (b.d.w > 0.5) {
         // the heat that is HELD (and the patch a fireball leaves burning): it may go on up to the new ceiling, and
         // past the old one it takes better (ground that glows soaks it up), so that held at the full on a small area
         // it gets to the top in six or seven seconds, against the cooling
         let f = areaOf(d2, b.p.z); T += b.d.z * dt * f * (1.0 + 0.6 * smoothstep(1200.0, 3000.0, T)); char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0);
+        powerFire = max(powerFire, f);
         // WHITE HEAT is felt from afar: heat held hard on a small area (more than 1200 degrees a second) warms what
         // stands round it out to three times as far: at the full, enough to set dry grass, trees and houses
         // alight two areas away
@@ -1648,12 +1650,17 @@ fn groundCell(id : vec3u) -> u32 {
       } else {
         // a tapped flame: as hot as it ever got, no hotter (the old ceiling is its own now)
         let f = areaOf(d2, b.p.z); T = max(T, min(T + b.d.z * dt * f, 1600.0)); char = min(char + f * dt * 0.00012 * b.d.z * (1.0 - covered), 1.0);
+        powerFire = max(powerFire, f);
       }
     }
     // the ice power: deep cold over its area, and no fire lives in it
     // (how cold, by how much of the power is used: a touch of it is a frost; all of it, the deepest cold there is)
     if (b.p.w == 5.0) { let f = areaOf(strokeDist(b, q), b.p.z * 1.25); let k = clamp(b.d.w, 0.0, 1.0); T = min(T, mix(T, mix(-4.0, -45.0, k), f * (1.0 - exp(-dt * (0.45 + 1.1 * k))))); fire = max(fire - fire * f * dt * (1.0 + 5.0 * k), 0.0); }
   }
+  ${POWER_FUEL ? `// (the Fire power is its own fuel: where it acts it burns, whatever the fuel's moisture, a game choice: a cast always
+  // shows fire where it lands. Once it ends the cell lives or dies by Rothermel and the moisture, and it spreads only by
+  // Rothermel. ?powerfuel=0: only what the fuel can carry burns. game/fire.js POWER_FUEL)
+  fire = max(fire, powerFire * (1.0 - underWater));` : ''}
   // the sun warms what it falls on, most on slopes that face it; the land's shadow, cloud and snow keep it cool
   let nrm = normalize(vec3f((hN4.x - hN4.y) / (2.0 * cell), 1.0, (hN4.z - hN4.w) / (2.0 * cell)));
   let sunOn = max(dot(nrm, normalize(U.sun.xyz)), 0.0) * (1.0 - smoothstep(0.3, 1.5, textureSampleLevel(tSh, sLin, uv, 0.0).y))
@@ -1990,7 +1997,11 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     let mf = fuelMoist(tAirH, U.sky.y, sC.x, 0.0, 0.0, Tc);
     let sL = textureSampleLevel(tS, sLin, uv - vec2f(e, 0.0), 0.0); let sR = textureSampleLevel(tS, sLin, uv + vec2f(e, 0.0), 0.0);
     let sD = textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0); let sU = textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0);
-    src = plumeSource(airHeat(model, mf, sC.w, Tc, tAirH), tAirH);
+    // (a Fire cast's own heat, a set release whatever the fuel, so its plume reads the same in every biome: game/fire.js
+    // POWER_FUEL, PLUME.power)
+    var qPower = 0.0;
+    ${POWER_FUEL ? `for (var bi = 0; bi < 8; bi++) { let b = U.brushes[bi]; if (b.p.w == 2.0 && b.d.w < 2.5) { qPower = max(qPower, ${PLUME.power.toFixed(1)} * areaOf(strokeDist(b, q), b.p.z + ${(PLUME.cell / 2).toFixed(1)})); } }` : ''}
+    src = plumeSource(max(airHeat(model, mf, sC.w, Tc, tAirH), qPower), tAirH);
     // (the draw: 0.03 m/s2 for each kW/m2 of difference across two cells, up to 400: a cell all alight beside cold
     // ground draws the air in as hard as the old law did at its 600 K bound)
     let gQ = vec2f(airHeat(model, mf, sR.w, sR.y, tAirH) - airHeat(model, mf, sL.w, sL.y, tAirH), airHeat(model, mf, sU.w, sU.y, tAirH) - airHeat(model, mf, sD.w, sD.y, tAirH));

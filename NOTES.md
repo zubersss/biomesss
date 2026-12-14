@@ -5521,3 +5521,17 @@ damp of the air. Heat over 80 C dried ground for nothing. Wet ground gave the sa
     soaked ground.
   - There is no day cycle and each place's humidity is fixed, so in play it moves only after rain over the whole place.
   - Cost: a new uniform lane (SIM_FUEL), no texture or stage.
+- **A Fire cast is its own fuel** (the lead's call, a game choice; `?powerfuel=0` for the honest-only rule):
+  - While a Fire brush acts on a cell (held, a tapped flame, a fireball's skim or its burning patch), the cell burns,
+    whatever its fuel's moisture.
+  - Its plume is a set release, 385 kW/m2 (0.7 of dry tall grass's reaction intensity), so a cast reads the same in
+    every biome.
+  - It still dries (paid) and burns what fuel it touches.
+  - Once the cast ends, the cell lives or dies by Rothermel and the moisture: fuel past its moisture of extinction
+    holds no flame of its own (it goes out at 3 a second more and is not kept lit), and the cast spreads only by
+    Rothermel.
+  - Twin: a cast on fuel past extinction burns while cast, is out four seconds after, and spreads to no cell; on dry
+    tall grass it spreads.
+  - Found by the jungle check: a tap on the jungle's open damp floor (fuel moisture 0.247, extinction 0.25) showed
+    nothing. Part of that was a bug in L3: the paid boil-off boiled the water table's damp floor, which comes back
+    every step; fixed, only the water above the floor is boiled.
