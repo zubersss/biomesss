@@ -5518,8 +5518,8 @@ total energy, which the mean wind dominates.
 - **Increments**: the grid is given gNow - gThen each step (exact at any frame rate) and the target asks for gNow,
   both scaled by how much wind the land lets through.
 - **Calibration**: on the grid itself (`tools/tests/gust-grid.test.mjs`, 10 minutes at 30 and 60 Hz, 16 spots) the
-  held 3 s gust factor goes as 1 + 3.25 I. I = min(0.45 gustiness, 0.18): desert 0.135, snow 0.158, jungle and
-  prairie 0.18 (the prairie was the gustiest).
+  held 3 s gust factor goes as 1 + 3.25 I. I = min(0.45 gustiness, 0.165): desert 0.135 (held 1.51 at 30 Hz, 1.50
+  at 60), snow 0.158, jungle and prairie 0.165 (the prairie was the gustiest; at 0.18 it held 1.63).
 - **Cost**: the 12 modes are now worked out twice a cell (now and a step ago): 24 cosines and some 100 multiply-adds
   a cell, about 0.1 ms a frame at 65k cells on the S23. No loads.
 - **Fireball aim** (`game/drag.js`, `powers.js`): T comes from the way there in 3-D, within the ball's life.

@@ -30,7 +30,7 @@ export const GUSTS = typeof location === 'undefined' || new URLSearchParams(loca
 // L: the length scale (m); lambdaMax: the longest wavelength (m); cell: the grid's (the shortest is two of them);
 // bands, perBand: the modes; iPerGust, iMax: intensity sigma_u / U = min(iPerGust x gustiness, iMax) (calibrated on
 // the grid itself: tools/tests/gusts.test.mjs)
-export const GUST = { L: 170, lambdaMax: 1000, iPerGust: 0.45, iMax: 0.18, cell: 12, bands: 6, perBand: 2 };
+export const GUST = { L: 170, lambdaMax: 1000, iPerGust: 0.45, iMax: 0.165, cell: 12, bands: 6, perBand: 2 };
 // Each mode: [k along, k across (1/m, in the place's wind frame), a / |k|, phase]. Its velocity (per unit intensity x
 // speed) is (a / |k|) cos(k . xi + phase) (|k across|, -sign(k across) k along): along the crests, |that| = a.
 export function gustModes(G = GUST) {
