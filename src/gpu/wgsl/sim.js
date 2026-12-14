@@ -465,6 +465,11 @@ fn thawStep(t0 : f32, t1 : f32, L : f32) -> f32 {
   if (h1 >= L) { return h1 - L; }
   return -b + (h1 + b) / (1.0 + L / b);
 }
+// How frozen hard damp ground is, 0..1: as much as the band under nought says its pores' ice has formed, with water in
+// its pores (wet over 0.15, fully by 0.4), not under water (game/powerground.js frozenOf). For whatever reads the
+// ground as wet or as slippery (mud, the foot's grip, drying): frozen ground is neither mud nor wet to dry, and is
+// slick as ice (mu about 0.1).
+fn frozenOf(t : f32, wet : f32, underWater : f32) -> f32 { return clamp(-t / ${f32s(PG.band)}, 0.0, 1.0) * smoothstep(0.15, 0.4, wet) * (1.0 - underWater); }
 ` : ''}// A crater being dug this step (U.crater, game/crater.js craterShape): how the surface changes here (m), below nought
 // in the bowl, above it on the lip. A paraboloid from the floor up to the rim's crest at R; outside, what was thrown out
 // thins as the cube of the distance, to nothing at the lip's reach. The lip's scale makes the grid's cells hold
@@ -1866,7 +1871,9 @@ fn groundCell(id : vec3u) -> u32 {
   // wet (the pores' water), some 50 x wet degrees' worth, goes into melting or comes out of freezing, and the
   // temperature there says how much of the ice has melted. So the sun, a fire or a spring warming frozen damp ground
   // first melt its ice, and the Ice power or the air freezing it first take that heat out; a bolt's thousands of
-  // degrees pay the same small toll.
+  // degrees pay the same small toll. (Spent last, from what the step left: after the snow's melt and the water's ice,
+  // which take their latent heat from the ground first: the lift round's meltOf x LATENT and thawOf x LATENT_ICE,
+  // taken off T where the step begins. The soil's ice is theta x wet of the top's water: one budget.)
   if (s0.x > 0.02) { T = thawStep(s0.y, T, ${f32s(PG.latent)} * s0.x); }
   ` : ''}T = clamp(T, -60.0, 16000.0);
   // sand that gets hot enough while dry fuses to glass
@@ -1952,7 +1959,7 @@ fn groundCell(id : vec3u) -> u32 {
   // kicks none up (the sand and snow stage reads the grip over 1 as cemented). Frozen: as much as the band under nought
   // says its ice has formed (all of it at -1 degree and below: see thawStep), with water in the pores (wet over 0.15,
   // fully by 0.4); not under water, which freezes as the water stage's ice.)
-  let frozen = clamp(-T / ${f32s(PG.band)}, 0.0, 1.0) * smoothstep(0.15, 0.4, wet) * (1.0 - underWater);
+  let frozen = frozenOf(T, wet, underWater);
   hold += frozen * 4.0;` : ''}
   ${LIQUIDS ? `// (a thin fast sheet running over sand does not let it stand steep, as damp sand does: it slumps under the
   // flow (the grains float on the sheet, their weight eased by the water's lift), so its grip goes as the sheet's wash.
