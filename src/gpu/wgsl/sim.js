@@ -1669,9 +1669,16 @@ fn groundCell(id : vec3u) -> u32 {
   // dryRate. Its sun is its own: the slope's facing and the land's shade. Until round L3 it dried in some four minutes
   // whatever the sun or the damp of the air; now a few hours in a summer noon, not at all in a still, damp night)
   let Edry = penmanE(netRadiation(sunOn, sky.y), Tamb, U.sky.y, length(U.wind.xy));
-  wet -= dt * Edry / ${PEN.film} * clamp(wet, 0.0, 1.0) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));` :
+  wet -= dt * Edry / ${PEN.film} * clamp(wet, 0.0, 1.0) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));
+  // (and the heat the skin holds beyond what the sun and the air give it, a fire's or a power's, boils the water off,
+  // handed over in ${MELT.hold} s as snow takes it, and paid: ${(1000 * PEN.lambda / MELT.skin).toExponential(3)} degrees of the skin for each metre of
+  // water, game/wet.js boilStep. Until round L3 heat over 80 C dried it at 0.00008 a second a degree for nothing; now
+  // a grass fire's heat dries a soaked skin in some three minutes, and while it does the ground is held cool and the
+  // grass does not catch)
+  let boilOff = min(clamp(wet, 0.0, 1.0) * ${PEN.film} * (1.0 - underWater), max(T - max(Tsun, Tamb), 0.0) * min(dt / ${MELT.hold.toFixed(2)}, 1.0) / ${(1000 * PEN.lambda / MELT.skin).toExponential(4)});
+  T -= boilOff * ${(1000 * PEN.lambda / MELT.skin).toExponential(4)}; wet -= boilOff / ${PEN.film};` :
   'wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));'}
-  wet -= dt * 0.00008 * max(T - 80.0, 0.0);
+  ${WET ? '' : 'wet -= dt * 0.00008 * max(T - 80.0, 0.0);'}
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
   // shore, a wet swale; strong heat still bakes it dry)
   wet = max(wet, textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T)));

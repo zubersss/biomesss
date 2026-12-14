@@ -3,6 +3,8 @@
 // these numbers; player.js and folk.js the grip.
 // ?wet=0: as it was (a puddle at 20 C gone at 86 mm an hour, open water 7 mm, wet ground dry in some four minutes; the
 // same grip wet or dry).
+import { MELT } from './lift.js';
+const MELT_SKIN = MELT.skin, MELT_HOLD = MELT.hold;
 export const WET = typeof location === 'undefined' || new URLSearchParams(location.search).get('wet') !== '0';
 
 export const PEN = {
@@ -40,10 +42,21 @@ export function penman(rn, tAir, rh, u) {
 // pores, not standing: the second stage of soil drying), so wetness w falls at E / film x w a second.
 export function dryRate(E, w) { return E / PEN.film * Math.min(Math.max(w, 0), 1); }
 
+// The water a hot skin boils off its wet ground in a step, m: the heat it holds beyond what the sun and the air give
+// it (`excess` K: a fire's, a power's) handed over in the same 0.4 s as snow takes it (game/lift.js MELT.hold), over
+// rho_w lambda / (the skin's 160 J/m2 K) degrees for each metre; never more than the water there (wet x film). The skin
+// pays that heat (wgsl/sim.js GROUND).
+export const BOIL = 1000 * PEN.lambda / MELT_SKIN;
+export function boilStep(wet, excess, dt) {
+  return Math.min(Math.min(Math.max(wet, 0), 1) * PEN.film, Math.max(excess, 0) * Math.min(dt / MELT_HOLD, 1) / BOIL);
+}
+
 // ---- grip
-// A foot (or a body) can push off the ground no harder than mu g: walking, turning and stopping are held to that
-// acceleration. A shoe on dry earth and grass about 0.9, on wet grass and mud about 0.35 (slip-resistance tables for
-// rubber soles; grass and mud vary widely); in between with how wet the skin is.
+// A foot can push off the ground no harder than mu g before it slips, so the player takes up the speed it wants at a rate
+// that goes with mu (player.js: its grip rate times mu / mu dry, dry ground as it always was; a cap at mu g itself
+// would bind on dry ground too and change how every walk feels). A shoe on dry earth and grass about 0.9, on wet grass
+// and mud about 0.35 (slip-resistance tables for rubber soles; grass and mud vary widely); in between with how wet the
+// skin is.
 export const GRIP = { dry: 0.9, wet: 0.35, g: 9.81 };
 export function footMu(wet) { return WET ? GRIP.dry + (GRIP.wet - GRIP.dry) * Math.min(Math.max(wet, 0), 1) : Infinity; }
 // A body sliding (a thrown villager's skid): the folk's dry ground friction (folk.js LAND.mu, 0.6) falls to about 0.35

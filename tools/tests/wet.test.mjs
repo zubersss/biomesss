@@ -2,7 +2,7 @@
 // ground for the player and for a skidding body. node --test tools/tests/wet.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { penman, netRadiation, esat, esatSlope, dryRate, footMu, PEN, GRIP } from '../../src/game/wet.js';
+import { penman, netRadiation, esat, esatSlope, dryRate, footMu, boilStep, BOIL, PEN, GRIP } from '../../src/game/wet.js';
 import { Player, WALK } from '../../src/game/player.js';
 import { groundMu, LAND } from '../../src/game/folk.js';
 
@@ -58,4 +58,17 @@ test('a skidding body goes further on soaked ground', () => {
   near(groundMu(0, 0, 0, 0, 0), LAND.mu, 1e-12, 'dry: as always');
   near(groundMu(0, 0, 0, 0, 1), 0.35, 1e-12, 'soaked');
   assert.equal(groundMu(0.1, 0, 0, 0, 1), LAND.ice, 'ice is ice, wet or not');
+});
+
+test('a fire\'s heat boils the wet off, paid for, in minutes, the same at every schedule', () => {
+  near(BOIL, 1000 * 2.45e6 / 160, 1e-6, 'K of the skin per m of water');
+  // a soaked skin under a grass fire's 220 K/s of heat (35 kW/m2), the sun's warmth 20 C: as GROUND steps it
+  const run = dt => { let T = 20, wet = 1, t = 0, Tmax = 20;
+    while (wet > 0.01 && t < 1000) { T += 220 * dt; const w = boilStep(wet, T - 20, dt); T -= w * BOIL; wet -= w / PEN.film; t += dt; Tmax = Math.max(Tmax, T); }
+    return { t, Tmax }; };
+  const r = [1 / 30, 2 / 30, 4 / 30].map(run);
+  // heat in over rho_w lambda: 2.5 mm x 2.45e9 J/m3 / 35.2 kW/m2 = 174 s
+  for (const x of r) { near(x.t, 0.99 * PEN.film * BOIL / 220, 5, 'dried in'); assert.ok(x.Tmax < 20 + 220 * 0.4 + 30, 'held cool while it dries: ' + x.Tmax); }
+  assert.equal(boilStep(1, 0, 1 / 30), 0, 'no heat beyond the sun, no boiling');
+  assert.ok(boilStep(0.001, 1e6, 1) <= 0.001 * PEN.film + 1e-15, 'never more than the water there');
 });
