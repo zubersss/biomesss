@@ -5768,3 +5768,24 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   stretches 2.10 / 3.18 times, not 3.56 / 5.94 (hand-webs.test). A distance split of the middle/ring skin in
   pack-hands (baked, 2.5 mm band) made TWO 7.04 times: not kept, the pack stays v4. Realm II's chop keeps its tip
   above the ground (3.5 cm at the lowest of every swing).
+
+### Garbage a frame on the cast path (the lead's rule: no closures, no doubles across calls that are not inlined)
+- tools/tests/pose-identity.test.mjs (fixture tools/tests/fixtures/pose-identity.f64.gz, recorded before any of
+  this): a fixed script at 30 and 60 fps, every joint's quaternion, the hands' shapes and the cast arms per frame,
+  within 1e-9. tools/tests/cast-garbage.test.mjs: young-generation growth with a 64 MB young generation (a scavenge
+  in a window hid the garbage before), idle / casting / sword: 5250 / 5080 / 3600 bytes a frame -> 112-176 /
+  376-467 / 186-218 (caps 250 / 600 / 300: the same code varies about 60 B run to run with what V8 inlines).
+- Do not bring these back:
+  - Math.hypot in traveller.js and gestures.js. V8 did not reduce it in this code: each call left 80-130 bytes (the
+    helpers measured alone). Written out as sqrt of the squares; a small helper function made it worse (it is not
+    inlined into these large functions, so its arguments and result are boxed instead).
+  - Plain JS arrays among the vectors the helpers take (rotate, unit3, cross3, qmul ...). Mixed with Float32/Float64
+    arrays they make those helpers' element reads generic, and a generic read of a double is boxed. Every vector the
+    arm sees is a typed array (the hands' rest frames, v / v8, the sleeves' lag, frames()' A3 / C3, X_AXIS / Y_AXIS).
+  - One poseOf switch for every power. Each power has its own small method (_poseWind ... _poseSpace), the time in
+    this._t and the release keys in _kf (a closure made each call was garbage); in a small method V8 inlines the
+    wish's chained calls, in the switch it boxed their numbers.
+  - Arrays made per call (turn's three, [joint, share] pairs, trail's [vx,vy,vz][a], fromFrame's c, solveArm's second
+    pole, subarray views in Hands.step and gpu/traveller.js), for-in over the goal and body (keyed stores boxed),
+    RegExp tests of the form each frame, doubles passed or returned where a field does (quaternion's QA, slew's
+    slewMost, keepOut's deepest).
