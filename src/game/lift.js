@@ -83,21 +83,22 @@ export function downSpeed(rain) {
 }
 // The downdraft at `hag` m (below nought): full from 300 m up, slowing to nothing at the ground (w z / 300).
 export function rainDown(rain, hag) { return -downSpeed(rain) * Math.min(1, Math.max(0, hag) / AIR.outflow); }
+// How the rain changes toward the edge of its shaft, as the probe reads it (wgsl/sim.js PROBE): the rain at the body
+// and 150 m away in eight ways; the way it changes most, either way, by how much over 150 m (o[0], o[1]: the slope
+// toward more rain, m/s of water per m). One-sided, so the edge of a shaft is read in full whichever way it runs, and
+// within 150 m outside it the gust front still runs out (beyond that the probe's samples no longer reach the shaft).
+export const EDGE_WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071]];
+export function rainEdge(centre, sides, o) {
+  let best = 0, bx = 0, bz = 0;
+  for (let i = 0; i < 8; i++) { const d = sides[i] - centre; if (Math.abs(d) > Math.abs(best)) { best = d; bx = EDGE_WAYS[i][0]; bz = EDGE_WAYS[i][1]; } }
+  o[0] = bx * best / AIR.edge; o[1] = bz * best / AIR.edge;
+  return o;
+}
 // The gust front: the downdraft turned along the ground, spreading out from under the rain. `rain`: the most rain at
 // the body or 150 m to any side of it (m/s); gx, gz: how the rain grows toward +x and +z (m/s of water per m). It runs
 // down the rain's slope (away from the shaft), as fast as the air came down where the rain's edge is sharp (the rain
 // falls from all of it to nothing over 150 m), not at all under the middle of the shaft, where it is still coming down;
 // what the downdraft has not yet turned at `hag` (above 300 m: nothing). Into o[0], o[1] (m/s).
-// How the rain falls off toward the edge of its shaft, as the probe reads it (wgsl/sim.js PROBE): the rain at the body
-// and 150 m away in eight ways; the way it falls off most, by how much over 150 m (o[0], o[1]: the slope toward more
-// rain, m/s of water per m). A one-sided difference, so the edge of a shaft is read in full whichever way it runs.
-export const EDGE_WAYS = [[1, 0], [-1, 0], [0, 1], [0, -1], [0.7071, 0.7071], [-0.7071, 0.7071], [0.7071, -0.7071], [-0.7071, -0.7071]];
-export function rainEdge(centre, sides, o) {
-  let best = 0, bx = 0, bz = 0;
-  for (let i = 0; i < 8; i++) { const d = centre - sides[i]; if (d > best) { best = d; bx = EDGE_WAYS[i][0]; bz = EDGE_WAYS[i][1]; } }
-  o[0] = -bx * best / AIR.edge; o[1] = -bz * best / AIR.edge;
-  return o;
-}
 export function rainOutflow(rain, gx, gz, hag, o) {
   o[0] = 0; o[1] = 0;
   const g = Math.hypot(gx || 0, gz || 0), W = downSpeed(rain);

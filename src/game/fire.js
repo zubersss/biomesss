@@ -1,54 +1,104 @@
-// How fast a grass fire runs (physics round L2, "fire that spreads like fire"): Rothermel's (1972) spread model with
-// Albini's (1976) corrections, for Anderson's fuel model 1 (short grass, a foot tall), which the meadows, prairie and
-// desert scrub are. wgsl/sim.js GROUND heats a cell beside a burning one at the rate that brings it to ignition in
-// (its size / this spread rate): Rothermel's own reading of spread, the heat to ignite the fuel ahead (rho_b eps Q_ig)
-// delivered by the front's propagating flux (I_R xi (1 + phi_w + phi_s)).
+// How fast a fire runs over the ground (physics round L2, "fire that spreads like fire"): Rothermel's (1972) spread
+// model with Albini's (1976) corrections, for two of Anderson's fuel models: tall grass (3) in the open, which the
+// meadows, prairie and desert scrub are, and hardwood litter (9) under the trees' crowns, which the jungle's and the
+// snow forest's floors are. wgsl/sim.js GROUND brings a cell beside a burning one to ignition in (its size / the spread
+// toward it): Rothermel's own reading of spread, the heat to ignite the fuel ahead (rho_b eps Q_ig) delivered by the
+// front's propagating flux (I_R xi (1 + phi)). The shape: an ellipse about its head, R(theta) = R_head (1 - e) /
+// (1 - e cos theta), its length to breadth from the effective midflame wind (Anderson 1983).
 // ?spread=0: the spread as it was (125 degrees a second from each burning neighbour, times its own wind and slope rule).
 export const SPREAD = typeof location === 'undefined' || new URLSearchParams(location.search).get('spread') !== '0';
 
-// Anderson's fuel model 1 in Rothermel's units: load lb/ft2, surface to volume 1/ft, depth ft, dead fuel moisture of
-// extinction, heat content BTU/lb, total and effective mineral content, particle density lb/ft3.
-export const FUEL = { w0: 0.034, sigma: 3500, depth: 1.0, mx: 0.12, heat: 8000, st: 0.0555, se: 0.010, rhoP: 32 };
-// The midflame wind is this share of the wind the grid holds (some 10 m up): Albini and Baughman's adjustment for
-// fuel standing in the open, 0.36 for short grass (rounded to 0.4: the grid's wind is lower than 20 ft over open land).
-export const MIDFLAME = 0.4;
-// The wetness of the ground (0 dry .. 1 soaked) as the dead fine fuel's moisture content (a fraction of its dry
-// weight): 4 per cent on a dry day, 34 soaked (fine dead grass holds about a third of its weight after rain).
-export const fuelMoisture = wet => 0.04 + 0.30 * Math.min(Math.max(wet, 0), 1);
+// Anderson's fuel models in Rothermel's units: the fine dead load lb/ft2 (1 h fuels; the models' heavier classes, which
+// a passing front hardly burns, are left out), surface to volume 1/ft, depth ft, dead fuel moisture of extinction, heat
+// content BTU/lb; total and effective mineral content and particle density are Rothermel's standard values for all.
+// `wind`: the midflame wind as a share of the open 10 m wind (Albini and Baughman 1979: unsheltered fuel 0.36 of the
+// 20 ft wind, 0.31 of the 10 m one; under a closed canopy about 0.1 to 0.2: 0.15).
+export const FUELS = [
+  { name: 'tall grass (3)', w0: 0.1382, sigma: 1500, depth: 2.5, mx: 0.25, heat: 8000, wind: 0.31 },
+  { name: 'hardwood litter (9)', w0: 0.1341, sigma: 2500, depth: 0.2, mx: 0.25, heat: 8000, wind: 0.15 },
+];
+export const GRASS = 0, LITTER = 1;
+// a cell is litter under this much canopy (wgsl/sim.js GROUND's x0.y: leaves still on the trees, 0..1)
+export const UNDER_CANOPY = 0.25;
+const ST = 0.0555, SE = 0.010, RHO_P = 32, FT_MIN = 0.3048 / 60;          // (ft/min in m/s)
 
-const FT_MIN = 0.3048 / 60;          // ft/min in m/s
-const F = FUEL, beta = F.w0 / F.depth / F.rhoP, rhoB = F.w0 / F.depth;
-const betaOp = 3.348 * Math.pow(F.sigma, -0.8189), A = 133 * Math.pow(F.sigma, -0.7913);
-const gMax = Math.pow(F.sigma, 1.5) / (495 + 0.0594 * Math.pow(F.sigma, 1.5));
-const gamma = gMax * Math.pow(beta / betaOp, A) * Math.exp(A * (1 - beta / betaOp));
-const etaS = Math.min(1, 0.174 * Math.pow(F.se, -0.19));
-const wn = F.w0 * (1 - F.st);
-const xi = Math.exp((0.792 + 0.681 * Math.sqrt(F.sigma)) * (beta + 0.1)) / (192 + 0.2595 * F.sigma);
-const eps = Math.exp(-138 / F.sigma);
-// the reaction intensity with no moisture (BTU/ft2/min) and the spread with no wind or slope, less its moisture terms
-export const ROTH = {
-  ir0: gamma * wn * F.heat * etaS,
-  // R0 = k0 etaM / Q_ig, in ft/min with Q_ig in BTU/lb
-  k0: gamma * wn * F.heat * etaS * xi / (rhoB * eps),
-  // phi_w = cw U^b (U in ft/min), phi_s = cs tan^2
-  cw: 7.47 * Math.exp(-0.133 * Math.pow(F.sigma, 0.55)) * Math.pow(beta / betaOp, -0.715 * Math.exp(-3.59e-4 * F.sigma)),
-  b: 0.02526 * Math.pow(F.sigma, 0.54),
-  cs: 5.275 * Math.pow(beta, -0.3),
-};
-// Rothermel's moisture damping for the fuel's moisture m against its moisture of extinction (none past it).
-export function etaM(m) { const r = Math.max(m / F.mx, 0); return r >= 1 ? 0 : Math.max(0, 1 - 2.59 * r + 5.11 * r * r - 3.52 * r * r * r); }
-// The spread (m/s) with the wind along the way `along` m/s (the grid's wind; below nought it does not help) and the
-// ground rising `tan` along it (falling: no help), the fuel `wet` (0..1).
-export function spreadRate(along, tan, wet) {
-  const m = fuelMoisture(wet), em = etaM(m);
-  if (!(em > 0)) return 0;
-  const qig = 250 + 1116 * m;
-  const r0 = ROTH.k0 * em / qig;
+// Rothermel's terms for a fuel model that do not change with moisture, wind or slope
+function rothermel(F) {
+  const beta = F.w0 / F.depth / RHO_P, rhoB = F.w0 / F.depth;
+  const betaOp = 3.348 * Math.pow(F.sigma, -0.8189), A = 133 * Math.pow(F.sigma, -0.7913);
+  const gMax = Math.pow(F.sigma, 1.5) / (495 + 0.0594 * Math.pow(F.sigma, 1.5));
+  const gamma = gMax * Math.pow(beta / betaOp, A) * Math.exp(A * (1 - beta / betaOp));
+  const etaS = Math.min(1, 0.174 * Math.pow(SE, -0.19)), wn = F.w0 * (1 - ST);
+  const xi = Math.exp((0.792 + 0.681 * Math.sqrt(F.sigma)) * (beta + 0.1)) / (192 + 0.2595 * F.sigma);
+  const eps = Math.exp(-138 / F.sigma);
+  return {
+    mx: F.mx, wind: F.wind,
+    ir0: gamma * wn * F.heat * etaS,                          // reaction intensity with no moisture, BTU/ft2/min
+    k0: gamma * wn * F.heat * etaS * xi / (rhoB * eps),       // R0 = k0 etaM / Q_ig, ft/min with Q_ig in BTU/lb
+    cw: 7.47 * Math.exp(-0.133 * Math.pow(F.sigma, 0.55)) * Math.pow(beta / betaOp, -0.715 * Math.exp(-3.59e-4 * F.sigma)),
+    b: 0.02526 * Math.pow(F.sigma, 0.54),                     // phi_w = cw U^b, U in ft/min
+    cs: 5.275 * Math.pow(beta, -0.3),                         // phi_s = cs tan^2
+    res: 384 / F.sigma * 60,                                  // Anderson's (1969) flame residence time, s
+  };
+}
+export const ROTH = FUELS.map(rothermel);
+
+// Rothermel's moisture damping for a fuel's moisture m against its moisture of extinction mx (none past it).
+export function etaM(m, mx) { const r = Math.max(m / mx, 0); return r >= 1 ? 0 : Math.max(0, 1 - 2.59 * r + 5.11 * r * r - 3.52 * r * r * r); }
+
+// ---- the dead fine fuel's moisture (a fraction of its dry weight)
+// At rest with the air: Simard's (1968) equilibrium moisture content, from the air's temperature (C) and relative
+// humidity (0..1), as the US fire danger rating system takes it for 1 h fuels.
+export function emc(tAir, rh) {
+  const H = Math.min(Math.max(rh, 0), 1) * 100, T = Math.min(Math.max(tAir, -40), 60) * 1.8 + 32;
+  const e = H < 10 ? 0.03229 + 0.281073 * H - 0.000578 * H * T : H < 50 ? 2.22749 + 0.160107 * H - 0.01478 * T : 21.0606 + 0.005565 * H * H - 0.00035 * H * T - 0.483199 * H;
+  return Math.max(e, 0.5) / 100;
+}
+// And what else wets it, each at once (the fine fuel has no store of its own in the simulation: a 1 h fuel takes some
+// tens of minutes to come to a change, and the game takes it at once, a game choice): the soil's wetness a little (8 per
+// cent at soaked ground); soaked ground (a pour, standing water), falling rain and a thick fog soak it (to 30 per cent,
+// past every model's extinction); frozen ground (the Ice power's cold) the same. `wet` the ground's wetness 0..1,
+// `rain` m/s of water (the game's), `fog` 0..1, `temp` the ground's temperature C.
+export const SOAKED = 0.30;
+const ss = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+export function fuelMoisture(tAir, rh, wet, rain, fog, temp) {
+  let m = emc(tAir, rh) + 0.08 * Math.min(Math.max(wet, 0), 1);
+  const soak = Math.max(ss(0.6, 1, wet), ss(0, 1e-4, rain), ss(0.1, 0.6, fog), ss(0, -10, temp));
+  m = Math.max(m, SOAKED * soak);
+  return Number.isFinite(m) ? m : SOAKED;
+}
+
+// ---- the spread
+// The head's spread (m/s), its way (o[1], o[2]) and the ellipse's eccentricity (o[3]): the wind (wx, wz: the open wind
+// with the powers', m/s) and the ground's rise (gx, gz, rise per metre) add as Rothermel's vectors (phi_w along the wind,
+// phi_s up the slope); the effective midflame wind that gives their sum sets the ellipse's length to breadth (Anderson
+// 1983: LB = 0.936 e^(0.2566 U) + 0.461 e^(-0.1548 U) - 0.397, U in mi/h). Into o[0..3]; returns o.
+export function head(model, m, wx, wz, gx, gz, o) {
+  const R = ROTH[model], em = etaM(m, R.mx);
+  o[0] = 0; o[1] = 1; o[2] = 0; o[3] = 0;
+  if (!(em > 0)) return o;
+  const r0 = R.k0 * em / (250 + 1116 * m);
+  const ws = Math.hypot(wx, wz) || 0;
   // (the wind limit: past it the midflame wind does no more. Rothermel's 0.9 I_R stops a grass fire near 2 m/s, which
-  // real grass fires outrun; Andrews, Cruz and Rothermel 2013 give 96.8 I_R^(1/3) ft/min, some 5.6 m/s at midflame)
-  const U = Math.min(Math.max(along, 0) * MIDFLAME / FT_MIN, 96.8 * Math.cbrt(ROTH.ir0 * em));
-  const t = Math.max(tan, 0);
-  return r0 * (1 + ROTH.cw * Math.pow(U, ROTH.b) + ROTH.cs * t * t) * FT_MIN;
+  // real grass fires outrun; Andrews, Cruz and Rothermel 2013 give 96.8 I_R^(1/3) ft/min)
+  const U = Math.min(ws * R.wind / FT_MIN, 96.8 * Math.cbrt(R.ir0 * em));
+  const pw = U > 0 ? R.cw * Math.pow(U, R.b) : 0, t2 = gx * gx + gz * gz, ps = R.cs * t2;
+  const vx = (ws > 0 ? pw * wx / ws : 0) + (t2 > 0 ? ps * gx / Math.sqrt(t2) : 0), vz = (ws > 0 ? pw * wz / ws : 0) + (t2 > 0 ? ps * gz / Math.sqrt(t2) : 0);
+  const phi = Math.hypot(vx, vz);
+  o[0] = r0 * (1 + phi) * FT_MIN;
+  if (phi > 0) { o[1] = vx / phi; o[2] = vz / phi; }
+  const ue = phi > 0 ? Math.pow(phi / R.cw, 1 / R.b) / 88 : 0;            // ft/min to mi/h
+  const lb = Math.max(1, 0.936 * Math.exp(0.2566 * ue) + 0.461 * Math.exp(-0.1548 * ue) - 0.397);
+  o[3] = Math.sqrt(lb * lb - 1) / lb;
+  return o;
+}
+// The spread along a way (ux, uz unit) from the head's: R_head (1 - e) / (1 - e cos theta), the ignition point at a focus.
+export function along(h, ux, uz) { const c = ux * h[1] + uz * h[2]; return h[0] * (1 - h[3]) / (1 - h[3] * c); }
+// The plain rate along the wind with a slope along it (the twins and the tables): the head's spread.
+const H = [0, 0, 0, 0];
+export function spreadRate(windAlong, tan, m, model = GRASS) {
+  if (!Number.isFinite(windAlong) || !Number.isFinite(tan) || !Number.isFinite(m)) return 0;
+  return head(model, m, Math.max(windAlong, 0), 0, Math.max(tan, 0), 0, H)[0];
 }
 
 // Spot fires (wgsl/sim.js GROUND): a cell beyond the front's reach catches from the embers in the smoke over it by chance,
@@ -56,6 +106,6 @@ export function spreadRate(along, tan, wet) {
 // derived: the smoke's units are not firebrands, so this is chosen to give a grass fire an occasional spot fire a few tens
 // of metres ahead of its head (grass throws few, short-lived embers), not a second front.
 export const SPOT = { rate: 0.002 };
-// How long the flames stand in a spot of grass once the front has passed: Anderson's (1969) residence time, 384 / sigma
-// minutes with sigma in 1/ft (wgsl/sim.js GROUND burns a cell's fuel over its size / spread plus this).
-export const FIRE_RES = 384 / FUEL.sigma * 60;
+// A cell lit (by the front, an ember or a power) starts at this much fire and stays out of the air's cooling until it
+// burns at `held`: from there its own heat holds it over ignition (220 fire room K/s against the cooling, wgsl/sim.js)
+export const CATCH = { seed: 0.3, held: 0.5 };

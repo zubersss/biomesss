@@ -50,6 +50,9 @@ test('the laws: ridge lift is V.grad h at the ground and fades over the hill, th
     assert.ok(out[0] * x + out[1] * z > 0, 'running out from under the shaft');
   }
   probe(0, 0); rainOutflow(1e-3, o[0], o[1], 0, o); near(Math.hypot(o[0], o[1]), 0, 0, 'none under the middle of the shaft');
+  // out past the edge it runs on, as far as the probe reads (150 m); beyond, nothing
+  { const most = probe(450, 0), out = [0, 0]; rainOutflow(most, o[0], o[1], 0, out); near(out[0], downSpeed(1e-3), 1e-9, 'past the edge'); }
+  { const most = probe(600, 0), out = [0, 0]; rainOutflow(most, o[0], o[1], 0, out); near(Math.hypot(out[0], out[1]), 0, 0, 'far out'); }
   probe(350, 0); rainOutflow(1e-3, o[0], o[1], 300, o); near(o[0], 0, 0, 'none 300 m up');
   rainOutflow(NaN, NaN, 1, 0, o); assert.ok(Number.isFinite(o[0]) && Number.isFinite(o[1]), 'never NaN');
   near(rainDown(1, 0), 0, 0, 'it cannot flow into the ground');

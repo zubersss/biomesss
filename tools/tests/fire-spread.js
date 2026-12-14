@@ -16,21 +16,30 @@ await h.run(10);
 h.clearBrushes();
 const out = { case: which, openWind: g.world.wind.map(v => +v.toFixed(2)), windAtFire: [+W[wk].toFixed(2), +W[wk + 1].toFixed(2)], wet: +(wet / k0).toFixed(3), fuel: +(fuel / k0).toFixed(3), at: [] };
 let t = 0;
-for (const T of [10, 20, 30]) {
+// every two seconds: where the front is, and each caught cell's peak fire and the fuel it had and has
+const peak = new Float32Array(n * n), fuel0 = new Float32Array(n * n).fill(-1), fuelNow = new Float32Array(n * n);
+for (let T = 2; T <= 30; T += 2) {
   await h.run(Math.round((T - t) * 30)); t = T;
   const S = await h.read('S'), Xf = await h.read('X');
   let x1 = X, x0 = X, z1 = Z, burning = 0;
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i, x = (i + 0.5) * cell, z = (j + 0.5) * cell;
     if (Math.hypot(x - X, z - Z) > 200) continue;
+    if (fuel0[c] < 0) fuel0[c] = S0[c * 4 + 2];
+    peak[c] = Math.max(peak[c], S[c * 4 + 3]); fuelNow[c] = S[c * 4 + 2];
     const caught = S[c * 4 + 3] > 0.1 || Xf[c * 4] > 0.05; if (!caught) continue;
     if (S[c * 4 + 3] > 0.1) burning++;
     if (Math.abs(z - Z) < 6) { x1 = Math.max(x1, x); x0 = Math.min(x0, x); }
     if (Math.abs(x - X) < 6) z1 = Math.max(z1, z); }
-  out.at.push({ t: T, head: +(x1 - X).toFixed(1), back: +(X - x0).toFixed(1), flank: +(z1 - Z).toFixed(1), burning });
+  if (T % 10 === 0) out.at.push({ t: T, head: +(x1 - X).toFixed(1), back: +(X - x0).toFixed(1), flank: +(z1 - Z).toFixed(1), burning });
   if (T === 20) await h.shot('burning');
 }
 const a = out.at[0], b = out.at[2];
 out.rate = { head: +((b.head - a.head) / 20).toFixed(3), back: +((b.back - a.back) / 20).toFixed(3), flank: +((b.flank - a.flank) / 20).toFixed(3) };
+// the cells caught: how hard they burnt, and the share of their fuel used (of those with fuel to burn)
+let caughtN = 0, hard = 0, used = 0, spots = 0;
+for (let c = 0; c < n * n; c++) if (peak[c] > 0.1 && fuel0[c] > 0.05) { caughtN++; if (peak[c] >= 0.5) hard++; used += 1 - fuelNow[c] / fuel0[c];
+  const x = (c % n + 0.5) * cell; if (x - X > b.head + 6) spots++; }
+out.caught = { cells: caughtN, peakOver05: hard, meanFuelUsed: +(used / Math.max(caughtN, 1)).toFixed(3), spotsAheadOfHead: spots };
 out.pass = !g.gpu.errors;
 out.errors = g.gpu.errors;
 return out;

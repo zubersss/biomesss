@@ -5448,3 +5448,26 @@ every cell down wind at 55 degrees a second for each unit, a continuous preheate
   - Spotting is a set rate.
   - Wet ground past 0.27 stops a grass fire spreading. Before, it only slowed it.
   - The fire's indraft no longer steers its spread (Rothermel's wind is the ambient).
+- **The review of L2, fixed** (the lead's twins of groundCell in the GPU's order found the carrying broken):
+  - A caught cell is seeded at fire 0.3 and kept out of the air's cooling (and of spreading its warmth) until it burns
+    at 0.5. From there its own heat holds it. Before, caught cells peaked at fire 0.13-0.23 and went out, and the
+    head was a ghost that left the grass unburnt.
+  - A cell warming toward ignition gets no warmth from its neighbours spread off (lap) and none is spread off a front
+    cell. Its temperature, and a burning cell's fuel, are rounded at random into 16 bits, so a calm front's 0.08 K a
+    step is not lost. Before, calm and light-wind fronts stalled.
+  - Spot fires light the cell directly (fire 0.3, 100 K over ignition), only where the smoke carries embers.
+  - Two fuel models: tall grass (3) in the open, hardwood litter (9) under the crowns. The fine fuel's moisture is
+    Simard's equilibrium with the air (the place's humidity), plus 8 per cent at soaked soil. Soaked ground, rain, a
+    thick fog and frost soak it to 30 per cent at once (a game choice: a 1 h fuel takes tens of minutes). Mist puts a
+    grass fire out through it with the existing quench.
+  - Shape: an ellipse, R(theta) = R_head (1 - e)/(1 - e cos theta), with Anderson's 1983 length to breadth from the
+    effective midflame wind. The wind and the slope add as Rothermel's vectors. The wind is the grid's three cells up
+    the open wind's way, with the powers' winds (portal and gravity's too). Midflame 0.31 of the 10 m wind in the open,
+    0.15 under a canopy.
+  - Grid L/B: the 8-neighbour grid carries each cell's ellipse along eight ways, an octagon inside it, so the burnt
+    shape is longer and narrower than Anderson's: 5.3 against 3.7 at 8 m/s in the twin.
+  - Fuel use: a cell burns over its size over the spread (at least the backing rate) plus the residence time.
+  - Twin (`fire-spread.test.mjs`, 6 tests: lap, cooling, own heat, 16 bits, 1/30-4/30 s), head against Rothermel:
+    calm 0.025 / 0.025; 2 m/s 0.150 / 0.143; 4 m/s 0.334 / 0.318; 8 m/s 0.788, 0.788, 0.732 / 0.751.
+  - Every cell caught long enough ago peaks over 0.5 and uses its fuel. Thick fog: none burning 4 s after it falls.
+  - Not charged: on the slowest schedule, the snow the melt cap leaves in the last part of a step.

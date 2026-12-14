@@ -40,6 +40,7 @@ assert.strictEqual(outside(gran), outside(GRANULAR), 'sand and snow outside its 
 
 const ground = unrollAll(GROUND, [['for (var i = 0; i < 4; i++) {', 'var heatIn = 0.0; var lap = 0.0;']]);
 assert.ok(ground, 'ground state written out');
-for (const k of [0, 1, 2, 3]) assert.ok(ground.includes(`lap += sn[${k}].y - T;`) && ground.includes(`let hn = hN4[${k}];`), 'ground copy ' + k);
+// (round L2's spread: a neighbour that is part of the front spreads no warmth, so lap's line takes a select)
+for (const k of [0, 1, 2, 3]) assert.ok((ground.includes(`lap += sn[${k}].y - T;`) || ground.includes(`lap += select(sn[${k}].y - T, 0.0, sn[${k}].w <`)) && ground.includes(`let hn = hN4[${k}];`), 'ground copy ' + k);
 assert.ok(ground.includes('for (var i = 0; i < 4; i++) { let sp = U.sources[i];'), 'the springs loop after it is kept');
 console.log('unroll: ok (sand and snow', gran.length - GRANULAR.length, 'chars more; ground state', ground.length - GROUND.length, ')');

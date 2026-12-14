@@ -1,6 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { LIFT, LATENT, LATENT_ICE, MELT, AIR, FLAME } from '../../game/lift.js';
-import { SPREAD, ROTH, MIDFLAME, FUEL, SPOT, FIRE_RES } from '../../game/fire.js';
+import { SPREAD, ROTH, UNDER_CANOPY, SOAKED, SPOT, CATCH } from '../../game/fire.js';
 import { WET, PEN, GRIP } from '../../game/wet.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -1367,17 +1367,35 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 // firmly the ground grips loose sand.
 export const GROUND = /* wgsl */`
 ${SIM_COMMON}
-${SPREAD ? `// Rothermel's spread for short grass (game/fire.js spreadRate, the same numbers), m/s: the wind along the way (m/s,
-// the grid's), the ground's rise along it, the ground's wetness 0..1
-fn spreadRate(along : f32, rise : f32, wet : f32) -> f32 {
-  let mf = 0.04 + 0.30 * clamp(wet, 0.0, 1.0);
-  let r = mf / ${FUEL.mx};
-  let em = 1.0 - 2.59 * r + 5.11 * r * r - 3.52 * r * r * r;
-  if (r >= 1.0 || em <= 0.0) { return 0.0; }
-  let r0 = ${ROTH.k0.toFixed(4)} * em / (250.0 + 1116.0 * mf);
-  let U = min(max(along, 0.0) * ${(MIDFLAME / (0.3048 / 60)).toFixed(4)}, 96.8 * pow(${ROTH.ir0.toFixed(4)} * em, 1.0 / 3.0));
-  let t = max(rise, 0.0);
-  return r0 * (1.0 + ${ROTH.cw.toExponential(6)} * pow(max(U, 1e-6), ${ROTH.b.toFixed(6)}) + ${ROTH.cs.toFixed(4)} * t * t) * ${(0.3048 / 60).toExponential(6)};
+${SPREAD ? `// Rothermel's spread (game/fire.js head, the same numbers) for fuel model 0 (tall grass) or 1 (hardwood litter), the
+// fuel's moisture m, the wind w (the open wind with the powers', m/s) and the ground's rise g: the head's spread (m/s),
+// its way (.yz) and the ellipse's eccentricity (.w)
+fn headOf(model : i32, m : f32, w : vec2f, g : vec2f) -> vec4f {
+  let mx = select(${ROTH.map(r => r.mx.toFixed(3)).join(', ')}, model == 1);
+  let r = m / mx; let em = 1.0 - 2.59 * r + 5.11 * r * r - 3.52 * r * r * r;
+  if (r >= 1.0 || em <= 0.0) { return vec4f(0.0, 1.0, 0.0, 0.0); }
+  let k0 = select(${ROTH.map(r => r.k0.toExponential(6)).join(', ')}, model == 1); let ir0 = select(${ROTH.map(r => r.ir0.toExponential(6)).join(', ')}, model == 1);
+  let cw = select(${ROTH.map(r => r.cw.toExponential(6)).join(', ')}, model == 1); let b = select(${ROTH.map(r => r.b.toExponential(6)).join(', ')}, model == 1);
+  let cs = select(${ROTH.map(r => r.cs.toExponential(6)).join(', ')}, model == 1); let waf = select(${ROTH.map(r => r.wind.toFixed(3)).join(', ')}, model == 1);
+  let r0 = k0 * em / (250.0 + 1116.0 * m);
+  let ws = length(w); let U = min(ws * waf * ${(60 / 0.3048).toFixed(4)}, 96.8 * pow(ir0 * em, 1.0 / 3.0));
+  let pw = select(0.0, cw * pow(max(U, 1e-6), b), U > 0.0); let gl = length(g); let ps = cs * gl * gl;
+  let v = select(vec2f(0.0), w / max(ws, 1e-6) * pw, ws > 0.0) + select(vec2f(0.0), g / max(gl, 1e-6) * ps, gl > 0.0);
+  let phi = length(v);
+  let ue = select(0.0, pow(phi / cw, 1.0 / b) / 88.0, phi > 0.0);
+  let lb = max(1.0, 0.936 * exp(0.2566 * ue) + 0.461 * exp(-0.1548 * ue) - 0.397);
+  return vec4f(finiteOr(r0 * (1.0 + phi) * ${(0.3048 / 60).toExponential(6)}, 0.0), select(vec2f(1.0, 0.0), v / max(phi, 1e-6), phi > 0.0), sqrt(lb * lb - 1.0) / lb);
+}
+// The spread along the way u (unit) from the head's: R_head (1 - e) / (1 - e cos theta)
+fn spreadAlong(hd : vec4f, u : vec2f) -> f32 { return hd.x * (1.0 - hd.w) / (1.0 - hd.w * dot(u, hd.yz)); }
+// The dead fine fuel's moisture (game/fire.js fuelMoisture): Simard's equilibrium with the air (tAir C, rh 0..1), the
+// soil's wetness a little, and soaked by soaked ground, rain, a thick fog or frost, at once
+fn fuelMoist(tAir : f32, rh : f32, wet : f32, rain : f32, fog : f32, temp : f32) -> f32 {
+  let H = clamp(rh, 0.0, 1.0) * 100.0; let F = clamp(tAir, -40.0, 60.0) * 1.8 + 32.0;
+  var e = 21.0606 + 0.005565 * H * H - 0.00035 * H * F - 0.483199 * H;
+  if (H < 10.0) { e = 0.03229 + 0.281073 * H - 0.000578 * H * F; } else if (H < 50.0) { e = 2.22749 + 0.160107 * H - 0.01478 * F; }
+  let soak = max(max(smoothstep(0.6, 1.0, wet), smoothstep(0.0, 1e-4, rain)), max(smoothstep(0.1, 0.6, fog), smoothstep(0.0, -10.0, temp)));
+  return max(max(e, 0.5) / 100.0 + 0.08 * clamp(wet, 0.0, 1.0), ${SOAKED.toFixed(2)} * soak);
 }` : ''}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;
@@ -1444,14 +1462,26 @@ fn groundCell(id : vec3u) -> u32 {
   let Tamb = max(U.b.y - U.b.z * max(h0, 0.0), -40.0);          // (no colder than -40 on the highest peaks of a world)
   let hN4 = vec4f(textureLoad(tH, pL, 0).r, textureLoad(tH, pR, 0).r, textureLoad(tH, pD, 0).r, textureLoad(tH, pU, 0).r);
   var heatIn = 0.0; var lap = 0.0; var front = 0.0;
-  ${SPREAD ? `// (the wind Rothermel's spread takes: the open wind, as the 0.4 of it at midflame is reckoned from, with the powers'
-  // own winds, not the grid's wind beside a fire: there the fire's own draught pulls the air in toward it, turning the
-  // wind round just ahead of the front, and the head ran at a third of Rothermel's rate.
-  // Worked out only beside a fire, or in a cell one has warmed: elsewhere nought, as the spread that needs it)
-  var open = vec2f(0.0);
-  if (max(max(sn[0].w, sn[1].w), max(sn[2].w, sn[3].w)) > 0.0 || T > Tamb + 15.0) { open = powerWind(q, U.wind.xy).v + whirlAt(q, 1.0).xy; }` : ''}
+  ${SPREAD ? `// (worked out only where a fire is or has been near: elsewhere nought, as the spread that needs it)
+  // the fuel: hardwood litter under the crowns, tall grass in the open (game/fire.js FUELS); its moisture from the air,
+  // the soil, the rain, a fog and frost (fuelMoisture); the head of the fire that would come at this cell: Rothermel's
+  // vectors of the wind and of this cell's slope, the wind the grid's three cells up the open wind's way, outside the
+  // fire's own draught (beside a fire it pulls the air in and turns the wind round), with the powers' own winds
+  var hd = vec4f(0.0); var mf = ${SOAKED.toFixed(2)}; var model = 0;
+  if (max(max(sn[0].w, sn[1].w), max(sn[2].w, sn[3].w)) > 0.0 || T > Tamb + 15.0 || s0.w > 0.0) {
+    model = select(0, 1, x0.y > ${UNDER_CANOPY});
+    let rainF = textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w;
+    mf = fuelMoist(Tamb, U.sky.y, wet, rainF, select(0.0, fogAt(q), U.more.w > 0.0), T);
+    let od = U.wind.xy / max(length(U.wind.xy), 0.1);
+    let gu = textureSampleLevel(tWind, sLin, uv - od * 36.0 / (cell * f32(n)), 0.0).xy;
+    let open = powerWind(q, gu).v + whirlAt(q, 1.0).xy + portalWind(q) + gravAir(q);
+    hd = headOf(model, mf, open, vec2f(hN4.y - hN4.x, hN4.w - hN4.z) / (2.0 * cell));
+  }
+  let TignS = 280.0 + 2000.0 * clamp(mf - 0.04, 0.0, 0.3);       // (wetter fuel takes more heat to catch: as 280 + 600 wet did)` : ''}
   for (var i = 0; i < 4; i++) {
-    lap += sn[i].y - T;
+    ${SPREAD ? `// (a neighbour warming toward ignition, or just lit, is part of the front: its warmth reaches ahead in Rothermel's
+    // flux, so it does not spread to this cell as well; spread twice, the head ran a seventh fast in a light wind)
+    lap += select(sn[i].y - T, 0.0, sn[i].w < ${CATCH.held} && sn[i].y > Tamb + 15.0 && (sn[i].w > 0.0 || T < sn[i].y));` : 'lap += sn[i].y - T;'}
     let toMe = -E[i];
     let hn = hN4[i];
     // (round 2: a real grass fire in a strong wind is a long narrow tongue, 3 to 8 times as long as it is wide, and
@@ -1466,7 +1496,7 @@ fn groundCell(id : vec3u) -> u32 {
     // fireWinds and four exp2s)
     ${SPREAD ? `// (a burning neighbour brings this cell to ignition in its size over Rothermel's spread along the way from it:
     // the most of them, not their sum, so a front runs as fast as the fire does and no faster, whatever the grid)
-    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadRate(dot(toMe, open), (h0 - hN4[i]) / cell, wet) / cell); }` : `
+    if (sn[i].w > 0.0) { front = max(front, smoothstep(0.0, 0.1, sn[i].w) * spreadAlong(hd, toMe) / cell); }` : `
     if (sn[i].w > 0.0) {
       let wf = fireWind(dot(toMe, wnd.xy), u);
       let dh = (h0 - hn) / cell;
@@ -1486,7 +1516,7 @@ fn groundCell(id : vec3u) -> u32 {
     let D = array<vec2i, 4>(vec2i(-1, -1), vec2i(1, -1), vec2i(-1, 1), vec2i(1, 1));
     for (var i = 0; i < 4; i++) {
       let pc = clamp(p + D[i], vec2i(0), m); let fc = textureLoad(tS, pc, 0).w;
-      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadRate(dot(-vec2f(D[i]) * 0.7071, open), (h0 - textureLoad(tH, pc, 0).r) / (cell * 1.4142), wet) / (cell * 1.4142)); }
+      if (fc > 0.0) { front = max(front, smoothstep(0.0, 0.1, fc) * spreadAlong(hd, -vec2f(D[i]) * 0.7071) / (cell * 1.4142)); }
     }
   }
   front *= 0.75 + 0.5 * hash21(vec2f(p) * 0.618 + 17.0);` : `if (T > Tamb + 15.0) {
@@ -1496,29 +1526,37 @@ fn groundCell(id : vec3u) -> u32 {
   }`}
   // flames only get so hot: the nearer the ground is to flame heat, the less a fire next door adds
   let room = clamp(1.0 - T / (950.0 + 280.0 * min(fan, 1.25)), 0.0, 1.0);
-  T += lap * 0.0015 * PERIOD + heatIn * dt * room;
-  ${SPREAD ? `// the front's heat: from the air's temperature to the point of ignition (280 + 600 wet, below) at \`front\` of that a
-  // second, so it catches (size / spread) after the fire comes next to it. It warms fuel that has not caught yet
-  // only, and while it does the cell does not cool to the air (the front's flux is far above what the air takes)
-  let preheat = front > 0.0 && s0.w < 0.05 && covered < 0.5 && s0.z + l0.z + x0.y > 0.01;
-  if (preheat) { T = min(T + front * (280.0 + 600.0 * wet - Tamb) * dt, max(T, 281.0 + 600.0 * wet)); }` : ''}
+  ${SPREAD ? `// the front's heat: from the air's temperature to the point of ignition at \`front\` of that a second, so a cell
+  // catches (size / spread) after the fire comes next to it, whatever its neighbours and the step. It warms fuel that
+  // has not caught yet, and keeps on until the cell burns at ${CATCH.held} (from there its own heat holds it); while it
+  // does, and while a lit cell comes to that, it neither cools to the air nor spreads its warmth to its cold
+  // neighbours (the front's flux is far above both: Rothermel's rate is the net of them). Until the review of L2 a
+  // caught cell cooled below ignition before it burnt, and the front was a ghost that left the grass unburnt
+  let lit = s0.w > 0.0 && s0.w < ${CATCH.held} && covered < 0.5;
+  let preheat = front > 0.0 && s0.w < ${CATCH.held} && covered < 0.5 && s0.z + l0.z + x0.y > 0.01;
+  T += select(lap * 0.0015 * PERIOD, 0.0, preheat || lit) + heatIn * dt * room;
+  if (preheat) { T = min(T + front * (TignS - Tamb) * dt, max(T, TignS + 1.0)); }` : 'T += lap * 0.0015 * PERIOD + heatIn * dt * room;'}
   // ---- fire
   let litter = min(l0.z * 8.0, 1.0);
   let burnable = (fuel + litter + canopy * smoothstep(0.4, 0.8, fire)) * (1.0 - covered);
-  let Tign = 280.0 + 600.0 * wet;
+  ${SPREAD ? 'let Tign = TignS;' : 'let Tign = 280.0 + 600.0 * wet;'}
   // (not where time is being turned back: until round 3 the rewind gave the grass back while the ground was still
   // hotter than this, and the burnt ring blazed again under REWIND x2)
   if (T > Tign && burnable > 0.01 && tq.y < 0.05) { fire += dt * 1.3 * (1.0 + 0.9 * fan) * (1.0 - fire) * min(burnable * 4.0, 1.0); }
+  ${SPREAD ? `if (T > Tign && burnable > 0.01 && tq.y < 0.05) { fire = max(fire, ${CATCH.seed}); }      // (it catches: game/fire.js CATCH)` : ''}
   // (a hard wind blows a small flame out, but only makes a big one roar)
   fire -= dt * fire * (0.3 + 2.5 * step(burnable, 0.01) + 8.0 * covered + 3.0 * wet * wet + 0.25 * max(u - 22.0, 0.0) * (1.0 - smoothstep(0.2, 0.55, fire)));
   fire = clamp(fire, 0.0, 1.0);
   ${SPREAD ? `// (a cell's grass burns as the front crosses it, its size over the rate the front came in at (front: that rate over
-  // the size, from the neighbour still burning behind it; a spot fire with none, the calm rate), and then for the
-  // flames' residence time, Anderson's 384 / sigma minutes (${FIRE_RES.toFixed(1)} s for short grass): all of a full cell's
+  // the size, from the neighbour still burning behind it; a lit cell with none, as fast as the fire backs), and then the
+  // flames' residence time, Anderson's 384 / sigma minutes (${ROTH[0].res.toFixed(1)} s for tall grass, ${ROTH[1].res.toFixed(1)} for litter): all of a full cell's
   // fuel in (1 / front + residence). Until round L2 it burnt out in some 18 s whatever the fire did, and a calm fire,
   // a tenth of a metre in four seconds, died before it crossed a cell)
-  let crossing = max(max(front, spreadRate(0.0, 0.0, wet) / cell), 1.0 / 600.0);
-  fuel = max(fuel - dt * fire * crossing / (1.0 + crossing * ${FIRE_RES.toFixed(3)}), 0.0);` : 'fuel = max(fuel - dt * 0.055 * (1.0 + 0.6 * fan) * fire, 0.0);'}
+  if (fire > 0.0) {
+    let crossing = max(max(front, spreadAlong(hd, -hd.yz) / cell), 1.0 / 600.0);      // (its own fire crosses it at least as fast as it backs)
+    let res = select(${ROTH.map(r => r.res.toFixed(2)).join(', ')}, model == 1);
+    fuel = max(fuel - dt * fire * crossing / (1.0 + crossing * res), 0.0);
+  }` : 'fuel = max(fuel - dt * 0.055 * (1.0 + 0.6 * fan) * fire, 0.0);'}
   canopy = max(canopy - dt * 0.18 * fire * smoothstep(0.4, 0.8, fire) - stripOf(canopy, u), 0.0);
   char = min(char + dt * fire * 0.3, 1.0);
   T += dt * fire * 220.0 * (1.0 + 0.5 * fan) * room;
@@ -1535,11 +1573,17 @@ fn groundCell(id : vec3u) -> u32 {
   // reach, by chance, at ${SPOT.rate} a second for each unit of the smoke's embers, damped by the fuel's moisture as
   // the spread is (a firebrand's chance to light fine fuel falls to nothing as it nears its moisture of extinction).
   // The rate is set, not derived: so that grass spots now and then a few tens of metres ahead, as grass fires do)
-  if (front <= 0.0 && fire < 0.05 && burnable > 0.01 && covered < 0.5 && tq.y < 0.05) {
-    let mf = 0.04 + 0.30 * clamp(wet, 0.0, 1.0); let rm = mf / ${FUEL.mx};
+  // The fuel's moisture its own (beyond the front's reach it was not worked out), and a cell that catches is lit at
+  // once (${CATCH.seed} of a fire, well over ignition): set to ignition and no more, the same step's cooling and the next
+  // step's warmth spread to its neighbours took it back, and no ember ever caught (the review of L2). Only where the
+  // smoke carries embers (it costs nothing elsewhere)
+  if (a0.w > 0.0 && front <= 0.0 && fire < 0.05 && burnable > 0.01 && covered < 0.5 && tq.y < 0.05) {
+    let spotModel = select(0, 1, x0.y > ${UNDER_CANOPY});
+    let ms = fuelMoist(Tamb, U.sky.y, wet, textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w, select(0.0, fogAt(q), U.more.w > 0.0), T);
+    let rm = ms / select(${ROTH.map(r => r.mx.toFixed(3)).join(', ')}, spotModel == 1);
     let catchable = select(max(1.0 - 2.59 * rm + 5.11 * rm * rm - 3.52 * rm * rm * rm, 0.0), 0.0, rm >= 1.0);
     let chance = 1.0 - exp(-dt * a0.w * ${SPOT.rate} * catchable * min(fuel + litter, 1.0) * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z)));
-    if (cellRand(p, 81u) < chance) { T = max(T, Tign + 1.0); }
+    if (cellRand(p, 81u) < chance) { fire = max(fire, ${CATCH.seed}); T = max(T, Tign + 100.0); }
   }` : 'T += a0.w * dt * 55.0 * (1.0 - wet) * min(fuel + litter, 1.0) * (1.0 - covered) * room * (1.0 - smoothstep(1.0, 6.0, textureLoad(tM, p, 0).z));'}
   // the fire power
   var pourNear = 0.0;
@@ -1582,7 +1626,7 @@ fn groundCell(id : vec3u) -> u32 {
             * textureSampleLevel(tK, sLin, skyUV(q), 0.0).y;
   let Tsun = Tamb - 1.5 + 16.0 * sunOn * mix(0.8 - 0.4 * wet, 0.15, max(snowy, step(0.02, v0.z))) * (1.0 - 0.7 * underWater);
   // cooling toward the air (water keeps its heat far longer); water boils off heat, snow soaks it up while it melts
-  ${SPREAD ? 'if (!preheat) { T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater))); }' :
+  ${SPREAD ? 'if (!(preheat || lit)) { T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater))); }' :
   'T += (Tsun - T) * (1.0 - exp(-dt * (0.25 + 0.01 * u) * (1.0 - 0.9 * underWater)));'}
   // (a spring's water comes out of the ground at about four degrees, whatever the air: it warms its own ring only.
   // Until round 2 this was T = max(T, 4 * falloff), which outside every ring is max(T, 0): on every map with springs
@@ -1784,6 +1828,11 @@ fn groundCell(id : vec3u) -> u32 {
     let back = k * (1.0 - smoothstep(0.5 * Tign, Tign, T));
     fuel = mix(fuel, orig.x, back); canopy = mix(canopy, orig.y, back);
   }
+  ${SPREAD ? `// (a cell warming toward ignition gains less a step than a 16-bit float holds near 280 C in a calm, 0.08 of a degree
+  // against steps of 0.25: rounded at random, so it is not lost, see dither16)
+  if (preheat || lit) { T = sign(T) * dither16(abs(T), cellRand(p, 83u)); }
+  // (and a calm fire burns less of its fuel a step than a 16-bit float holds near a full cell: the same)
+  if (fire > 0.0) { fuel = dither16(fuel, cellRand(p, 84u)); }` : ''}
   textureStore(oS, p, vec4f(clamp(finiteOr(wet, 0.0), 0.0, 1.0), T, fuel, fire));
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
   // (lava set hard is rock: it is part of the ground now)
@@ -2016,14 +2065,16 @@ ${LIFT ? RIDGE : ''}
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
   let rainC = textureSampleLevel(tK, sLin, skyUV(c), 0.0).x;
-  ${LIFT ? `// (and the rain ${AIR.edge} m away in eight ways: the way it falls off most is the way a downdraft's gust front runs,
+  ${LIFT ? `// (and the rain ${AIR.edge} m away in eight ways: the way it changes most is the way a downdraft's gust front runs,
   // by how much over ${AIR.edge} m, and the most rain round about sets its strength: game/lift.js rainEdge, rainOutflow)
   var rainG = vec2f(0.0); var rainMost = rainC; var edge = 0.0;
   for (var k = 0; k < 8; k++) {
     let a = f32(k) * 0.7854; let way = vec2f(cos(a), sin(a));
     let side = textureSampleLevel(tK, sLin, skyUV(c + way * ${AIR.edge.toFixed(1)}), 0.0).x;
     rainMost = max(rainMost, side);
-    if (rainC - side > edge) { edge = rainC - side; rainG = -way * edge / ${AIR.edge.toFixed(1)}; }
+    // (the most rain falls off either way: toward a side with less, under the shaft's edge; from a side with more, out
+    // past it, where the gust front runs on)
+    if (abs(side - rainC) > edge) { edge = abs(side - rainC); rainG = way * (side - rainC) / ${AIR.edge.toFixed(1)}; }
   }
   rainMost += U.wind.w;` : 'let rainG = vec2f(0.0);'}
   outBuf[13] = vec4f(finiteOr(rainC + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, finiteOr(rainG.x, 0.0), finiteOr(rainG.y, 0.0));
@@ -2656,10 +2707,12 @@ fn fieldAt(q : vec2f) -> f32 {
   // patch already sampled), fading off 20 m above the ground. (ChatGPT's change kept this in the wind grid's .w, which
   // the clouds read as rising heat: every windy hillside lifted them.)
   ${LIFT ? `// (the same law as the flyer and the folk feel, game/lift.js ridgeUp and slopeUp: the wind up the slope as the air takes
-  // it, fading over its baseline. A particle has only the slope under it, the finest of the three, so that band alone:
-  // reading the coarser slopes for every particle would cost more loads than the lift is worth; until round "lift" this
-  // was 0.55 V . grad h fading over 20 m, a law of its own, and a flyer rose where the snow beside it sank)
-  let oroK = ${AIR.bands[0].toFixed(1)} / (${AIR.bands[0].toFixed(1)} + max(hag, 0.0));
+  // it, fading over its baseline. A particle has only the slope under it (reading the coarser ones for every particle
+  // would cost more loads than the lift is worth), taken as the slope of the land round it, the coarsest band: on a
+  // broad slope that is the flyer's lift; on a small step it lifts too far up, which a particle does not show. Until
+  // round "lift" this was 0.55 V . grad h fading over 20 m, a law of its own, and a flyer rose where the snow beside
+  // it sank; the review of "lift" found the finest band's fade gave particles a fifteenth of the flyer's lift)
+  let oroK = ${AIR.bands[2].toFixed(1)} / (${AIR.bands[2].toFixed(1)} + max(hag, 0.0));
   let oro = finiteOr(dot(pw.v, bed.yz) / sqrt(1.0 + dot(bed.yz, bed.yz)), 0.0) * oroK * oroK;` :
   'let oro = clamp(0.55 * dot(pw.v, bed.yz), -1.6, 4.5) * exp(-max(hag, 0.0) / 20.0);'}
   let wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z + oro);` : `
