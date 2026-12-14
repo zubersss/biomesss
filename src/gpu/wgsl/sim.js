@@ -5,6 +5,11 @@ import { WINDWATER, WW } from '../../game/windwater.js';
 import { SHEAR, PROFILE, shearWGSL, speedAt as shearSpeed } from '../../game/shear.js';
 import { DOWNBURST, BURST_WGSL, F_PEAK, AT_TEN, DUSTWALL, WALL, BURST } from '../../game/downburst.js';
 export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
+import { DRIFT, USTAR_PER_U, SNOW_RHO } from '../../game/drift.js';
+import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
+import { SLAM_MARK, CRATER } from '../../game/crater.js';
+import { PG } from '../../game/powerground.js';
+import { AVAL } from '../../game/avalanche.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -28,7 +33,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
-export const SIM_FLOATS = SIM_CFD + 4;
+export const SIM_CRATER = SIM_CFD + 4;                                                    // and `crater`
+export const SIM_FLOATS = SIM_CRATER + 8;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -50,6 +56,22 @@ export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(lo
 // ?liquid=0 for the water of build 1125. The solver's volume, outflow caps and ice exchange stay its own.
 export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(location.search).get('liquid') !== '0';
 // ?plants=0 restores build 1127. Leaves, broken twigs and petals share the existing pool.
+// ?memory=0 builds the shaders before the ground's memory round (craters, game/crater.js; the desert's pickup, the
+// sheet's slump and the window's rim; lifted water moved by sides): the Slam presses its old hollow again.
+export const MEMORY = typeof location === 'undefined' || new URLSearchParams(location.search).get('memory') !== '0';
+export const CRATERS = MEMORY;
+// ?avalanche=0 builds the snow's slides before round G6 (game/avalanche.js: release and a dense flow)
+export const AVALANCHE = typeof location === 'undefined' || new URLSearchParams(location.search).get('avalanche') !== '0';
+// ?wetsand=0 builds the sand's grip before the wet-sand slide law (round G4w; the fine helper's prints and mud use the
+// same switch: game/wetsand.js on its branch)
+export const WETSAND = typeof location === 'undefined' || new URLSearchParams(location.search).get('wetsand') !== '0';
+// ?powerground=0 builds the ground before round G4 (what the powers leave on the ground: game/powerground.js)
+export const POWERGROUND = typeof location === 'undefined' || new URLSearchParams(location.search).get('powerground') !== '0';
+// ?slopes=0 builds the ground state before round G3 (the earth the powers moved does not slump: game/slopes.js)
+export const SLOPES = typeof location === 'undefined' || new URLSearchParams(location.search).get('slopes') !== '0';
+// ?drift=0 builds the sand and snow's pickup as before round G2 (Owen's flux, game/drift.js)
+export const DRIFTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('drift') !== '0';
+const f32s = x => { const t = String(x); return /[.e]/.test(t) ? t : t + '.0'; };
 export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
 // brush in hand. Keep it inline in the sum so the big sand and ground stages compile as before.
@@ -129,6 +151,10 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
+${CRATERS ? `  crater : array<vec4f, 2>,      // a crater being dug (game/crater.js): x, z, its radius R (m), - | the floor below the land and
+                                 // the rim's crest above it (m), the shape's raised part summed over the cells (m), which pass
+                                 // runs this step (1 the ground state's bowl, 2 the sand and snow's, 4 and 8 their lips: see
+                                 // Sim._craterLanes)` : ''}
 }
 // The baked terrain wind turned to the wind blowing now and scaled to its strength
 fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
@@ -319,7 +345,25 @@ fn lightAt(q : vec2f) -> vec2f {
   return o;
 }
 // Gravity made heavy by a power, read from the power itself (the gravity field is too coarse for a small crater):
-// x: how hard it bears down here, in g beyond normal; y: the same just outside its rim (where the ground is pushed up).
+${CRATERS ? `// x: how hard it bears down here, in g beyond normal; y: the same just outside its rim (where the ground is pushed up);
+// z, w: the same without the slams (with the craters, a slam's hollow is the crater it digs: game/crater.js).
+fn heavyAt(q : vec2f) -> vec4f {
+  var h = vec4f(0.0);
+  if (U.rainAt.w <= 0.0) { return h; }
+  for (var i = 0; i < 8; i++) {
+    let b = U.brushes[i];
+    if (b.p.w != 4.0) { continue; }
+    var s = 0.0;
+    let slam = b.d.w > 0.5 && b.d.w < 1.5 && b.e.w > ${f32s(SLAM_MARK * 0.5)};      // (the Slam's own pulse: game/crater.js SLAM_MARK)
+    if (b.d.w > 0.5 && b.d.w < 1.5) { s = b.d.z; } else if (b.d.w > 2.5) { s = max(b.e.w, 0.0) * b.d.z; }
+    if (s <= 0.0) { continue; }
+    let d = distance(q, b.p.xy) / max(b.p.z, 0.01);
+    let o = vec2f(s * (1.0 - smoothstep(0.5, 1.0, d)), s * smoothstep(0.8, 1.05, d) * (1.0 - smoothstep(1.05, 1.5, d)));
+    h += vec4f(o, select(o, vec2f(0.0), slam${CRATERS ? '' : ' && false'}));
+  }
+  return min(h, vec4f(5.5));          // (slams tapped one on another do not add up without end)
+}
+` : `// x: how hard it bears down here, in g beyond normal; y: the same just outside its rim (where the ground is pushed up).
 fn heavyAt(q : vec2f) -> vec2f {
   var h = vec2f(0.0);
   if (U.rainAt.w <= 0.0) { return h; }
@@ -334,7 +378,7 @@ fn heavyAt(q : vec2f) -> vec2f {
   }
   return min(h, vec2f(5.5));          // (slams tapped one on another do not add up without end)
 }
-// Ice broken up by heavy gravity this step (m of ice): it lies where it was, as rubble.
+`}// Ice broken up by heavy gravity this step (m of ice): it lies where it was, as rubble.
 // (a ring of force or a bolt breaks it too, and a lift prises it loose)
 fn shatterOf(q : vec2f, ice : f32) -> f32 {
   if (ice <= 0.0) { return 0.0; }
@@ -427,7 +471,65 @@ fn portalWind(q : vec2f) -> vec2f {
   return v * U.portal[0].w;
 }
 
-// A bolt of lightning striking here, 0..1: its heat is what it does.// A bolt of lightning striking here, 0..1: its heat is what it does.
+${CRATERS ? `${POWERGROUND ? `// The ground's temperature after a step that, without the ice in its pores, would take it from t0 to t1, with L
+// degrees' worth of latent heat in the band of ${PG.band} degree under nought (game/powerground.js thawStep).
+fn thawStep(t0 : f32, t1 : f32, L : f32) -> f32 {
+  let b = ${f32s(PG.band)};
+  // (the enthalpy in degrees: t, plus the latent heat taken in through the band)
+  let h0 = t0 + L * clamp((t0 + b) / b, 0.0, 1.0);
+  let h1 = h0 + (t1 - t0);
+  if (h1 <= -b) { return h1; }
+  if (h1 >= L) { return h1 - L; }
+  return -b + (h1 + b) / (1.0 + L / b);
+}
+// How frozen hard damp ground is, 0..1: as much as the band under nought says its pores' ice has formed, with water in
+// its pores (wet over 0.15, fully by 0.4), not under water (game/powerground.js frozenOf). For whatever reads the
+// ground as wet or as slippery (mud, the foot's grip, drying): frozen ground is neither mud nor wet to dry, and is
+// slick as ice (mu about 0.1).
+fn frozenOf(t : f32, wet : f32, underWater : f32) -> f32 { return clamp(-t / ${f32s(PG.band)}, 0.0, 1.0) * smoothstep(0.15, 0.4, wet) * (1.0 - underWater); }
+` : ''}${AVALANCHE ? `// Round G6 (game/avalanche.js speedStep): the speed of a dense flow h m deep after dt on a slope th (radians, falling
+// that way), Voellmy-Salm: u' = g (sin - mu cos) - g u^2 / (xi h). Exact over the step while it gathers speed toward its
+// terminal speed; implicit in the drag while it slows.
+const AV_UMAX = ${f32s(AVAL.umax)};
+fn avSpeed(u : f32, h : f32, th : f32, dt : f32) -> f32 {
+  let acc = ${f32s(AVAL.g)} * (sin(th) - ${f32s(AVAL.mu)} * cos(th)); let drag = ${f32s(AVAL.g / AVAL.xi)} / h;
+  if (acc > 0.0) { let ut = sqrt(acc / drag); let r = tanh(sqrt(acc * drag) * dt); return ut * (u + ut * r) / (ut + u * r); }
+  let v = u + acc * dt; return select(0.0, v / (1.0 + drag * v * dt), v > 0.0);
+}
+` : ''}// A crater being dug this step (U.crater, game/crater.js craterShape): how the surface changes here (m), below nought
+// in the bowl, above it on the lip. A paraboloid from the floor up to the rim's crest at R; outside, what was thrown out
+// thins as the cube of the distance, to nothing at the lip's reach. The lip's scale makes the grid's cells hold
+// exactly what the bowl lost (worked out on the CPU for this grid: Sim._craterLanes).
+fn craterAt(q : vec2f) -> f32 {
+  let c = U.crater[0]; let k = U.crater[1];
+  let x = distance(q, c.xy) / max(c.z, 0.01);
+  if (x < 1.0) { return -k.x + (k.x + k.y) * x * x; }
+  if (x >= ${f32s(CRATER.reach)}) { return 0.0; }
+  let a3 = ${f32s(1 / CRATER.reach ** 3)};
+  return k.y * (1.0 / (x * x * x) - a3) / (1.0 - a3);
+}
+// The crater is dug in two passes (Sim._craterLanes): the bowl first, each stage adding up what it took out (the
+// ground state the earth, the sand and snow stage the snow and sand, in 1/CRATER_FIX m over the cells: groundMem);
+// then the lip, everything the shape raises, scaled so that it holds exactly that: the sum over U.crater[1].z, the
+// shape's raised part summed over the grid's cells (worked out on the CPU). So whatever lay there, a crush's hollow,
+// an older crater, a rewind, sand, the lip holds what the bowl really lost.
+const CRATER_FIX = 262144.0;
+fn craterLipScale(earth : u32, cover : u32) -> f32 { return (f32(earth) + f32(cover)) / CRATER_FIX / max(U.crater[1].z, 1e-6); }
+// (the change a pass makes: the bowl's in the first, the lip's, scaled, in the second)
+fn craterPass(dz : f32, dig : bool, lipK : f32) -> f32 { return select(max(dz, 0.0) * lipK, min(dz, 0.0), dig); }
+// (the cover of sand and snow from which a lip is laid as that cover, not as earth: both stages ask the same of the
+// same old layers, so what one leaves the other does)
+const CRATER_COVER = 0.02;
+// A cell's layers (sand, snow, leaves, ash) once a crater's change dz is made in them: the snow first and then the
+// sand taken out of the bowl (the earth under them is the ground state's), the lip laid as the snow or sand that lies there.
+fn craterLay(l : vec4f, dz : f32) -> vec4f {
+  if (dz < 0.0) { let tn = min(l.y, -dz); let ts = min(l.x, -dz - tn); return l - vec4f(ts, tn, 0.0, 0.0); }
+  if (dz > 0.0 && l.x + l.y >= CRATER_COVER) { return l + select(vec4f(dz, 0.0, 0.0, 0.0), vec4f(0.0, dz, 0.0, 0.0), l.y > 0.02); }
+  return l;
+}
+` : ''}${SLOPES ? `// The steepest the earth the powers move stands (rise over run: 38.7 degrees; game/slopes.js)
+const TAN_EARTH = ${f32s(SLOPE_TAN.tan)};
+` : ''}// A bolt of lightning striking here, 0..1: its heat is what it does.// A bolt of lightning striking here, 0..1: its heat is what it does.
 fn strikeAt(q : vec2f) -> f32 {
   var o = 0.0;
   if (U.more.y <= 0.0) { return o; }
@@ -944,7 +1046,7 @@ fn depthCell(id : vec3u) -> bool {
   }
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
-  d += meltOf(l.y, s.y) * 0.35;
+  d += meltOf(l.y, s.y) * ${f32s(SNOW_RHO / 1000)};          // (snow of SNOW_RHO melts to this much water: game/drift.js)
   // soaking into the ground, drying, boiling
   // (a pond or a lake the map was made with stands on its own water table: only what lies over the level it was made
   // at soaks away, as a flood does. Until build 1145 a pond on sand sank half a metre an hour, tools/tests/water-honest.js)
@@ -1019,13 +1121,40 @@ ${SIM_COMMON}
 @group(1) @binding(14) var oA : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(15) var oM : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(16) var oH : texture_storage_2d<r32float, write>;
+${MEMORY ? `// the rim of a world's window (see the transport below): sand, snow and leaves the wind took out over it (in 1/RIM_MM
+// mm, summed over the rim's cells), and how fast the air came in over it (the sum of the cells' k f, in 1/RIM_K):
+// the last run's, and this run's (cleared before it: Sim.step)
+@group(1) @binding(17) var<storage, read_write> groundMem : array<atomic<u32>>;      // what a crater's bowl took out (see craterAt)
+@group(1) @binding(18) var<storage, read> rimLast : array<u32>;
+@group(1) @binding(19) var<storage, read_write> rimNow : array<atomic<u32>>;
+// (the sums must fit 32 bits: a world's window has at most 4 x 1024 cells on its rim, each counted at most RIM_CAP mm
+// and k f of 1: 4096 x 20000 x 16 = 1.3e9, 4096 x 2^19 = 2.1e9)
+const RIM_MM = 16.0; const RIM_K = 524288.0; const RIM_CAP = 20000.0;
+// (the least load, mm over a pair of cells, a side carries: game/drift.js DRIFT.gate, scaled with morfac)
+const GATE = ${f32s(DRIFT.gate * DRIFT.morfac)};
 
-// Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
+` : ''}${DRIFTS ? `// Drifting (game/drift.js, round G2): Owen's saltation flux, kg/m/s, for a friction velocity us over a bed whose
+// threshold is ust: C (rho_air / g) us^3 (1 - ust^2 / us^2), nought below it.
+fn owenFlux(us : f32, ust : f32) -> f32 {
+  if (us <= ust) { return 0.0; }
+  return ${f32s(DRIFT.C * DRIFT.rhoAir / DRIFT.g)} * us * us * us * (1.0 - (ust * ust) / (us * us));
+}
+// The load the air carries in equilibrium (mm of bed) in a wind of u m/s carried on at uT, over a bed of density rho:
+// the flux sped up morfac times (game/drift.js), over rho uT
+fn loadEq(u : f32, uT : f32, ust : f32, rho : f32) -> f32 { return ${f32s(DRIFT.morfac * 1000)} * owenFlux(${f32s(USTAR_PER_U)} * u, ust) / (rho * max(uT, 0.5)); }
+// The share of the way there in dt at the carrying speed uT, for grains that fall at wf (saturation length L_s)
+fn relaxOf(dt : f32, uT : f32, wf : f32) -> f32 { return 1.0 - exp(-dt * (max(uT, 0.0) + wf) / ${f32s(DRIFT.Ls)}); }
+
+` : ''}// Steepest slope each material holds (as rise over run). "hold" is how firmly the ground state grips the sand
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
 fn tanSand(hold : f32, slide : f32, g : f32) -> f32 {
   let base = mix(0.66, ${SAND_MOTION ? '0.51' : '0.57'}, slide);
-  // (fused to glass it stands steep, but not as a pillar: sand dug out round it or blown onto it still slides)
-  return min(base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);
+  ${WETSAND ? `// (round G4w: the grip under 1 adds to the angle (roots, and damp sand's cohesion as a height over a cell: see
+  // GROUND's hold); below nought the sand is saturated: at rest it stands as dry sand does under water, and once moving
+  // it flows as a liquid, at 0.18 (10 degrees): quicksand, a beach's swash)
+  if (hold < -0.5) { return mix(0.66, 0.18, slide) / pow(clamp(g, 0.2, 5.0), 0.8); }
+  return min(base + ${f32s(2.2 * 0.66)} * min(hold, 1.0) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);` : `// (fused to glass it stands steep, but not as a pillar: sand dug out round it or blown onto it still slides)
+  return min(base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);`}
 }
 fn tanSnow(slide : f32, g : f32) -> f32 { return mix(0.84, 0.34, slide) / pow(clamp(g, 0.2, 5.0), 0.8); }
 fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> f32 {
@@ -1039,8 +1168,27 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // (every read is written out: reads inside a loop cost far more on the phone)
   let x0 = textureLoad(tX, p, 0);
   let gnd = array<f32, 5>(textureLoad(tGround, p, 0).r, textureLoad(tGround, pL, 0).r, textureLoad(tGround, pR, 0).r, textureLoad(tGround, pD, 0).r, textureLoad(tGround, pU, 0).r);
-  let lay = array<vec4f, 5>(textureLoad(tL, p, 0), textureLoad(tL, pL, 0), textureLoad(tL, pR, 0), textureLoad(tL, pD, 0), textureLoad(tL, pU, 0));
-  let mob = array<vec4f, 5>(textureLoad(tM, p, 0), textureLoad(tM, pL, 0), textureLoad(tM, pR, 0), textureLoad(tM, pD, 0), textureLoad(tM, pU, 0));
+  ${CRATERS ? 'var' : 'let'} lay = array<vec4f, 5>(textureLoad(tL, p, 0), textureLoad(tL, pL, 0), textureLoad(tL, pR, 0), textureLoad(tL, pD, 0), textureLoad(tL, pU, 0));
+${CRATERS ? `  // ---- a crater dug this step (game/crater.js; once, on the run Sim._craterLanes picks, which reads the same layers as
+  // the ground state's run that dug its earth). Out of the bowl, the snow first and then the sand, as deep as the bowl
+  // goes; the lip is laid as the snow or sand already lying there (where none lies, the ground state raised earth).
+  // (Done to the five cells' layers before anything moves them, each cell and its neighbours alike, so that a pair
+  // of cells still sees the same two heights for its slide: taken after the slides, a face's sand that slid out this
+  // step was not there to take, and the lip came out 2 % more than the bowl on the lab's dunes.)
+  let cf = u32(U.crater[1].w);
+  if ((cf & 10u) != 0u) {
+    let dig = (cf & 2u) != 0u;
+    var lipK = 0.0;
+    if (!dig) { lipK = craterLipScale(atomicLoad(&groundMem[0]), atomicLoad(&groundMem[1])); }
+    let own = lay[0].x + lay[0].y;
+    lay[0] = craterLay(lay[0], craterPass(craterAt(cellPos(P[0])), dig, lipK)); lay[1] = craterLay(lay[1], craterPass(craterAt(cellPos(P[1])), dig, lipK));
+    lay[2] = craterLay(lay[2], craterPass(craterAt(cellPos(P[2])), dig, lipK)); lay[3] = craterLay(lay[3], craterPass(craterAt(cellPos(P[3])), dig, lipK));
+    lay[4] = craterLay(lay[4], craterPass(craterAt(cellPos(P[4])), dig, lipK));
+    // (what this cell gave up, counted at random up or down in proportion: see dither16)
+    let taken = own - (lay[0].x + lay[0].y);
+    if (dig && taken > 0.0) { atomicAdd(&groundMem[1], u32(taken * CRATER_FIX + cellRand(p, 11u))); }
+  }
+` : ''}  let mob = array<vec4f, 5>(textureLoad(tM, p, 0), textureLoad(tM, pL, 0), textureLoad(tM, pR, 0), textureLoad(tM, pD, 0), textureLoad(tM, pU, 0));
   let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let depth = v0.w;
@@ -1056,6 +1204,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
+  ${AVALANCHE ? `// (round G6: snow that flows as an avalanche, its speed in M.y as 2 + u / AV_UMAX; what flows in from each side and
+  // its momentum, what flows out, and the steepest drop of the snow's surface to a neighbour)
+  let flowing0 = mob[0].y > 1.5; let u0Old = select(0.0, (mob[0].y - 2.0) * AV_UMAX, flowing0);
+  var flowIn = 0.0; var momIn = 0.0; var flowOut = 0.0; var steepDrop = 0.0;` : ''}
   // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
   // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
   var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
@@ -1097,11 +1249,24 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
-    let ss = max(max(mob[0].y, mob[i].y), trig * 0.5);
+    let ss = ${AVALANCHE ? 'min(max(max(mob[0].y, mob[i].y), trig * 0.5), 1.0)' : 'max(max(mob[0].y, mob[i].y), trig * 0.5)'};
     let ts = tanSnow(ss, gi.x);
     let rn = min((0.04 + 0.19 * ss) * PERIOD, 0.2) * side;
     let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
-    let outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); let inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
+    ${AVALANCHE ? 'var' : 'let'} outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); ${AVALANCHE ? 'var' : 'let'} inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
+    ${AVALANCHE ? `// (round G6: snow flowing as an avalanche leaves by the sides that fall away from it, at its own speed across them:
+    // u cos(theta) of the slope down that side (a slope running across the grid's sides crosses two, and sends up to
+    // root 2 too much), no more than a quarter of the cell's snow a side (four sides never send out more than it holds: at the phone's step, 3 m cells, a flow so moves no faster than 5.6 m/s); both cells of a side work it out from the same old
+    // values. What comes in brings its speed with it.)
+    let dropN = (hn0 + leanN) - hnn;
+    steepDrop = max(steepDrop, dropN);
+    let dtS = baseDt() * side;
+    if (flowing0 && dropN > 0.0) { outN = min(lay[0].y * keep[0] * u0Old * dtS / cell * cell / sqrt(dropN * dropN + cell * cell), lay[0].y * keep[0] * 0.25); flowOut += outN; }
+    if (mob[i].y > 1.5 && dropN < 0.0) {
+      let ui = (mob[i].y - 2.0) * AV_UMAX;
+      inN = min(lay[i].y * keep[i] * ui * dtS / cell * cell / sqrt(dropN * dropN + cell * cell), lay[i].y * keep[i] * 0.25);
+      flowIn += inN; momIn += inN * ui;
+    }` : ''}
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
@@ -1117,7 +1282,157 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // looking back up wind lost a fifth of what a storm lifted, and made sand out of nothing where two winds met.)
   // Only the wind moves what hangs in the air; what gravity gathers travels on the ground.
   // Nothing leaves a cell that is under water (there the sand rides the water), but it may be blown in.
-  let aC = textureLoad(tA, p, 0);
+${MEMORY ? `  let aC = textureLoad(tA, p, 0);
+  let aL = textureLoad(tA, pL, 0); let aR = textureLoad(tA, pR, 0); let aD = textureLoad(tA, pD, 0); let aU = textureLoad(tA, pU, 0);
+  var a = aC;
+  let dryC = step(depth, 0.05);
+  // The water a power has lifted (M.w, m) moves by the same sides as what the wind carries, and how high it all hangs
+  // (M.z) goes with the mass that carries it. (Until this round both were looked up a step up wind, bilinearly: where
+  // the air ran together, as it does into a whirl, the look-ups spread over more ground than the cell, and lifted
+  // water was lost; where it ran apart, made.) What settles this step is taken out first, from the old values: it is
+  // what the water stage gives back to the water under it.
+  // (each neighbour lets down as its own time runs: where time is bent, the water stage under it gives back by that
+  // cell's time, not this one's)
+  var tsN = vec4f(TS);
+  if (U.more.x > 0.0) { tsN = vec4f(timeAt(cellPos(pL)).x, timeAt(cellPos(pR)).x, timeAt(cellPos(pD)).x, timeAt(cellPos(pU)).x); }
+  let settleN = (vec4f(1.0) - smoothstep(vec4f(0.3), vec4f(1.2), vec4f(mob[1].z, mob[2].z, mob[3].z, mob[4].z))) * clamp(baseDt() * tsN * 6.0, vec4f(0.0), vec4f(1.0));
+  let wl = vec4f(mob[1].w, mob[2].w, mob[3].w, mob[4].w) * (vec4f(1.0) - settleN);
+  let wc0 = mob[0].w * (1.0 - settleOf(mob[0].z));
+  var wair = wc0; var loft = mob[0].z;
+  var byWater = 0.0;            // sand that running water brought in less what it took out (mm)
+  let wo = U.world.z > 0.0;
+  let rimCell = p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1;
+  if (dot(aC + aL + aR + aD + aU, vec4f(1.0)) + (wc0 + dot(wl, vec4f(1.0))) * 1000.0 > GATE || (wo && rimCell)) {
+    let q0 = cellPos(p); let e = 0.5 / f32(n); let hc = 0.5 * cell;
+    // the wind at the middle of each side (both cells that share a side work it out at the same spot)
+    var wL = textureSampleLevel(tWind, sLin, uv - vec2f(e, 0.0), 0.0).xy; var wR = textureSampleLevel(tWind, sLin, uv + vec2f(e, 0.0), 0.0).xy;
+    var wD = textureSampleLevel(tWind, sLin, uv - vec2f(0.0, e), 0.0).xy; var wU = textureSampleLevel(tWind, sLin, uv + vec2f(0.0, e), 0.0).xy;
+    if (U.streams[0].w + U.streams[2].w + U.streams[4].w + U.streams[6].w > 0.0) {
+      wL = powerWind(q0 - vec2f(hc, 0.0), wL).v; wR = powerWind(q0 + vec2f(hc, 0.0), wR).v;
+      wD = powerWind(q0 - vec2f(0.0, hc), wD).v; wU = powerWind(q0 + vec2f(0.0, hc), wU).v;
+    }
+    if (U.whirls[0].w + U.whirls[1].w + U.whirls[2].w + U.whirls[3].w > 0.0) {
+      wL += whirlAt(q0 - vec2f(hc, 0.0), 0.0).xy; wR += whirlAt(q0 + vec2f(hc, 0.0), 0.0).xy;
+      wD += whirlAt(q0 - vec2f(0.0, hc), 0.0).xy; wU += whirlAt(q0 + vec2f(0.0, hc), 0.0).xy;
+    }
+    if (U.portal[0].w + U.rainAt.w + U.extra[3].w > 0.0) {
+      wL += portalWind(q0 - vec2f(hc, 0.0)) + gravAir(q0 - vec2f(hc, 0.0)); wR += portalWind(q0 + vec2f(hc, 0.0)) + gravAir(q0 + vec2f(hc, 0.0));
+      wD += portalWind(q0 - vec2f(0.0, hc)) + gravAir(q0 - vec2f(0.0, hc)); wU += portalWind(q0 + vec2f(0.0, hc)) + gravAir(q0 + vec2f(0.0, hc));
+    }
+    // no more than 0.45 of a cell a step each way, so that a cell can never send out more than it has
+    // (at each side the air moves at the time there: slowed time slows what it carries)
+    // (by a portal's exit the air blows out on all four sides: there each side gets less, so that the four together
+    // never send out more than the cell holds; both cells of a side work its limit out at the same spot)
+    var limS = vec4f(0.45);
+    if (U.portal[0].w > 0.0) {
+      let ex = U.portal[0].xy + U.portal[1].zw * U.a.z; let rr = max(U.portal[0].z, 0.5);
+      limS -= 0.21 * vec4f(1.0 - smoothstep(1.4, 2.6, distance(q0 - vec2f(hc, 0.0), ex) / rr), 1.0 - smoothstep(1.4, 2.6, distance(q0 + vec2f(hc, 0.0), ex) / rr),
+                           1.0 - smoothstep(1.4, 2.6, distance(q0 - vec2f(0.0, hc), ex) / rr), 1.0 - smoothstep(1.4, 2.6, distance(q0 + vec2f(0.0, hc), ex) / rr));
+    }
+    let lim = limS * cell / baseDt(); let k = baseDt() / cell;
+    var tsd = vec4f(1.0);
+    if (U.more.x > 0.0) { tsd = min(vec4f(timeAt(q0 - vec2f(hc, 0.0)).x, timeAt(q0 + vec2f(hc, 0.0)).x, timeAt(q0 - vec2f(0.0, hc)).x, timeAt(q0 + vec2f(0.0, hc)).x), vec4f(1.0)); }
+    let fL0 = clamp(wL.x, -lim.x, lim.x) * tsd.x; let fR0 = clamp(wR.x, -lim.y, lim.y) * tsd.y; let fD0 = clamp(wD.y, -lim.z, lim.z) * tsd.z; let fU0 = clamp(wU.y, -lim.w, lim.w) * tsd.w;
+    // (what blows along near the ground cannot climb a cliff or a butte's wall: it piles against it into a ramp;
+    // only what a whirl or a lift holds high goes over. Both cells of a side see the same two heights and lofts.)
+    let hC = gnd[0] + lay[0].x + lay[0].y;
+    let hN = vec4f(gnd[1] + lay[1].x + lay[1].y, gnd[2] + lay[2].x + lay[2].y, gnd[3] + lay[3].x + lay[3].y, gnd[4] + lay[4].x + lay[4].y);
+    let lf4 = vec4f(max(mob[0].z, mob[1].z), max(mob[0].z, mob[2].z), max(mob[0].z, mob[3].z), max(mob[0].z, mob[4].z));
+    let climb = vec4f((hC - hN.x) * sign(fL0), (hN.y - hC) * sign(fR0), (hC - hN.z) * sign(fD0), (hN.w - hC) * sign(fU0));
+    let over = 1.0 - smoothstep(vec4f(0.8 * cell), vec4f(1.4 * cell), climb) * (1.0 - smoothstep(vec4f(2.0), vec4f(6.0), lf4));
+    // (a side carries only where the two cells together hold at least the gate's load: both judge it from the same pair,
+    // so what one sends the other receives; it was the five cells' sum, judged by each cell for itself, at 0.02 mm, over
+    // the loads Owen's flux gives near the threshold, and what crossed the edge of the judged region was lost)
+    let gate = step(vec4f(GATE), vec4f(dot(aC + aL, vec4f(1.0)) + (wc0 + wl.x) * 1000.0, dot(aC + aR, vec4f(1.0)) + (wc0 + wl.y) * 1000.0,
+                                       dot(aC + aD, vec4f(1.0)) + (wc0 + wl.z) * 1000.0, dot(aC + aU, vec4f(1.0)) + (wc0 + wl.w) * 1000.0));
+    let fL = fL0 * over.x * gate.x; let fR = fR0 * over.y * gate.y; let fD = fD0 * over.z * gate.z; let fU = fU0 * over.w * gate.w;
+    let vL = textureLoad(tV, pL, 0); let vR = textureLoad(tV, pR, 0); let vD = textureLoad(tV, pD, 0); let vU = textureLoad(tV, pU, 0);
+    let dryN = vec4f(step(vL.w, 0.05), step(vR.w, 0.05), step(vD.w, 0.05), step(vU.w, 0.05));
+    // (at the rim of the map nothing comes in and nothing goes out: what the wind brings to the rim stays there,
+    // under the wall of storm, so that a long blow does not carry the map's sand and snow away)
+    // (the rim of a world's window lets it out, on into the world beyond, where it is not followed)
+    let inL = select(1.0, 0.0, p.x == 0); let inR = select(1.0, 0.0, p.x == n - 1); let inD = select(1.0, 0.0, p.y == 0); let inU = select(1.0, 0.0, p.y == n - 1);
+    let wo = U.world.z > 0.0;
+    let exL = select(inL, 1.0, wo); let exR = select(inR, 1.0, wo); let exD = select(inD, 1.0, wo); let exU = select(inU, 1.0, wo);
+    let outK = k * (max(-fL, 0.0) * exL + max(fR, 0.0) * exR + max(-fD, 0.0) * exD + max(fU, 0.0) * exU);
+    a = aC + k * (max(fL, 0.0) * aL * dryN.x * inL + max(-fR, 0.0) * aR * dryN.y * inR + max(fD, 0.0) * aD * dryN.z * inD + max(-fU, 0.0) * aU * dryN.w * inU)
+           - outK * aC * dryC;
+    // (the rim of a world's window: what the wind takes out over it goes on into the world beyond, unfollowed; and as
+    // much comes in on the far side, out of the same world: the sides where the wind blows in bring, between them,
+    // what the sides where it blew out let go on the last run, shared by how fast the air comes in over each (the sums
+    // of both, rimLast, kept by the rim's cells on that run). Until this round nothing came in, and a desert blown
+    // over for minutes lost its sand out of the down wind side. Sand, snow and leaves; embers die on the way.)
+    var rimIn = vec3f(0.0);
+    if (wo && rimCell) {
+      let inK = k * (max(fL, 0.0) * (1.0 - inL) + max(-fR, 0.0) * (1.0 - inR) + max(fD, 0.0) * (1.0 - inD) + max(-fU, 0.0) * (1.0 - inU));
+      let rimK = k * (max(-fL, 0.0) * (1.0 - inL) + max(fR, 0.0) * (1.0 - inR) + max(-fD, 0.0) * (1.0 - inD) + max(fU, 0.0) * (1.0 - inU));
+      let sumIn = f32(rimLast[3]) / RIM_K;
+      if (inK > 0.0 && sumIn > 1e-6) { rimIn = vec3f(f32(rimLast[0]), f32(rimLast[1]), f32(rimLast[2])) / RIM_MM * (inK / sumIn); }
+      a += vec4f(rimIn, 0.0);
+      // (counted at random up or down, in proportion, so that small amounts add up on average: see dither16)
+      let gone = min(rimK * aC.xyz * dryC, vec3f(RIM_CAP)) * RIM_MM;
+      if (gone.x + gone.y + gone.z > 0.0) {
+        atomicAdd(&rimNow[0], u32(gone.x + cellRand(p, 7u))); atomicAdd(&rimNow[1], u32(gone.y + cellRand(p, 8u))); atomicAdd(&rimNow[2], u32(gone.z + cellRand(p, 9u)));
+      }
+      if (inK > 0.0) { atomicAdd(&rimNow[3], u32(min(inK, 1.0) * RIM_K + cellRand(p, 10u))); }
+    }
+    
+    // lifted water: by the same sides (it hangs above the ground, so water under it does not stop it)
+    let wIn4 = vec4f(max(fL, 0.0) * inL, max(-fR, 0.0) * inR, max(fD, 0.0) * inD, max(-fU, 0.0) * inU) * k;
+    wair = wc0 + dot(wIn4, wl) - outK * wc0;
+    // how high it hangs: the height each side brings, weighted by the mass (mm) it brings with it; what leaves takes
+    // the cell's own height, so a cell's height changes only by what comes in (bounded by the heights round it)
+    let mIn = wIn4 * (vec4f(dot(aL.xyz, vec3f(1.0)) * dryN.x, dot(aR.xyz, vec3f(1.0)) * dryN.y, dot(aD.xyz, vec3f(1.0)) * dryN.z, dot(aU.xyz, vec3f(1.0)) * dryN.w) + wl * 1000.0);
+    let mNew = dot(aC.xyz, vec3f(1.0)) * (1.0 - outK * dryC) + wc0 * 1000.0 * (1.0 - outK) + dot(mIn, vec4f(1.0)) + dot(rimIn, vec3f(1.0));
+    let loftN = vec4f(mob[1].z, mob[2].z, mob[3].z, mob[4].z);
+    if (mNew > 1e-3) {
+      loft = clamp(mob[0].z + dot(mIn, loftN - vec4f(mob[0].z)) / mNew, min(mob[0].z, min(min(loftN.x, loftN.y), min(loftN.z, loftN.w))), max(mob[0].z, max(max(loftN.x, loftN.y), max(loftN.z, loftN.w))));
+    }
+    // sand under water rides the water: by the same sides, at the water's speed there (the mean of the two cells'),
+    // between cells that are both under water. (It was looked up a step up stream, which made and lost sand where a
+    // current spread or narrowed.)
+    if (depth > 0.05) {
+      // (a quarter of a cell a step each side at most, so that the four sides together never send out more than the cell
+      // holds: the wind's 0.45 a side relies on its field being smooth across a cell; a current's need not be)
+      let wLim = vec4f(0.25 * cell / baseDt());
+      let uw = clamp(vec4f(0.5 * (v0.x + vL.x), 0.5 * (v0.x + vR.x), 0.5 * (v0.y + vD.y), 0.5 * (v0.y + vU.y)), -wLim, wLim) * tsd * (vec4f(1.0) - dryN) * gate;
+      byWater = k * (max(uw.x, 0.0) * aL.x * inL + max(-uw.y, 0.0) * aR.x * inR + max(uw.z, 0.0) * aD.x * inD + max(-uw.w, 0.0) * aU.x * inU
+                   - (max(-uw.x, 0.0) * exL + max(uw.y, 0.0) * exR + max(-uw.z, 0.0) * exD + max(uw.w, 0.0) * exU) * aC.x);
+    }
+  }
+  
+  let loftIn = loft;            // (the height it came with, before this step lets it down: a gather's core bears up from it)
+  if (g0 < 0.0) { loft = min(loft + (-g0) * dt * 9.0, 24.0); } else { loft = max(loft - dt * (1.5 + 9.0 * g0), 0.0); }
+  // where winds clash, what they carry is thrown up
+  if (pw.up > 1.5) { loft = max(loft, min(loft + pw.up * dt * 0.8 + dt * (1.5 + 9.0 * max(g0, 0.0)), 22.0)); }
+  ${DOWNBURST && DUSTWALL ? `// (round W11: a downburst's gust front lifts what its outflow picked up into a wall: the head rises at a third of
+  // the outflow there, to twice the outflow's depth, game/downburst.js WALL; the 1.5 m/s fall is held off while it does)
+  if (U.extra[3].z > 0.0) {
+    for (var i = 0; i < 4; i++) {
+      let sa = U.streams[i * 2]; let se = U.streams[i * 2 + 1]; if (sa.w <= 0.0 || se.w <= 0.0) { continue; }
+      let dd = distance(cellPos(p), sa.xy); let x = dd / max(se.w, 1.0);
+      let wh = ${WALL.rise} * burstAt(dd, se.w, sa.w, 10.0) * smoothstep(${WALL.from.toFixed(2)}, ${(WALL.from + 0.3).toFixed(2)}, x) * (1.0 - smoothstep(${(WALL.to - 0.5).toFixed(2)}, ${WALL.to.toFixed(2)}, x));
+      if (wh > 0.0) { loft = max(loft, min(loft + dt * (wh + 1.5 + 9.0 * max(g0, 0.0)), min(${WALL.headZm.toFixed(1)} * max(${BURST.zmShare} * se.w, ${BURST.zmMin.toFixed(1)}), ${WALL.top.toFixed(1)}))); }
+    }
+  }` : ''}
+  // a whirl carries what is in its air up its column
+  if (whirl.w > 0.0) { loft = max(loft, mob[0].z); loft = max(loft, min(loft + whirl.z * dt * 0.9 + dt * (1.5 + 9.0 * max(g0, 0.0)) * min(whirl.w * 3.0, 1.0), 40.0 * min(whirl.w, 1.0))); }
+  // (gravity made heavy presses it down, a whirl's column too: under twice the weight nothing hangs higher than
+  // 6 m, under five times 1 m)
+  if (g0 > 1.5) { loft = min(loft, 24.0 / (g0 * g0)); }
+  // the middle of a gather held a while bears up what is in its air (dust, snow, leaves, the water it draws up);
+  // let go, it all comes down where it hung
+  let gc = gatherCore(cellPos(p));
+  if (gc.y > 0.0) { loft = max(loft, min(loftIn + dt * 8.0, gc.y)); }
+  let low = 1.0 - smoothstep(0.3, 1.2, loft);                    // 1 when nothing is being held up here
+
+  let bare = step(depth, 0.01);
+  let dry = 1.0 - min(s0.x * 1.15, 0.97);
+  // under water the sand in transport rides the water, not the wind
+  let under = step(0.05, depth);
+  let sw = length(v0.xy);
+  let carried = a.x + byWater;
+` : `  let aC = textureLoad(tA, p, 0);
   let aL = textureLoad(tA, pL, 0); let aR = textureLoad(tA, pR, 0); let aD = textureLoad(tA, pD, 0); let aU = textureLoad(tA, pU, 0);
   var a = aC;
   let dryC = step(depth, 0.05);
@@ -1204,8 +1519,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let vw = v0.xy; let sw = length(vw);
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
   let carried = mix(a.x, aWater + (a.x - aC.x), under);
+`}
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
-  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02);     // (not under snow, glass or ice)
+  let openSand = bare * step(snow, 0.01) * step(x0.z, 0.5) * step(v0.z, 0.02)${POWERGROUND ? ' * (1.0 - smoothstep(1.0, 2.0, x0.w))' : ''};     // (not under snow, glass or ice${POWERGROUND ? ', nor frozen hard (round G4: the grip over 1)' : ''})
   // (the shape of the ground: the wind speeds up climbing a windward face and drops in the lee of a crest or a wall
   // for several times its height; so the windward side is scoured and the lee fills: dunes walk, drifts build)
   var uS = u;
@@ -1228,7 +1544,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // (what counts for picking things up: the wind, or how hard winds are clashing here; a storm digs three times as fast)
   let uLift = max(uS, pw.clash * 0.9);
   // More pickup in a gust off a crest. Same 7 m/s threshold on the flat and same rate in a full storm.
-  ${SAND_MOTION ? `let pickup = mix(0.44, 0.60, smoothstep(12.0, 25.0, uLift)) * pow(max(max(uS + crest, uLift) - 7.0, 0.0), 2.0);
+  // (The flat's rate is build 1123's again, 0.2 mm/s for each (m/s)^2 over the threshold, rising to 0.6 in a storm:
+  // build 1124 raised it to 0.44 everywhere with the crest's, and a desert under a steady wind blew away more than
+  // twice as fast. The crest keeps its bonus, through the wind it adds.)
+  ${SAND_MOTION ? `let pickup = ${MEMORY ? '0.2 * (1.0 + 2.0 * smoothstep(12.0, 25.0, uLift))' : 'mix(0.44, 0.60, smoothstep(12.0, 25.0, uLift))'} * pow(max(max(uS + crest, uLift) - 7.0, 0.0), 2.0);
   var es = min(pickup * dt * openSand * dry, sand * 400.0);`
     : 'var es = min(0.2 * pow(max(uLift - 7.0, 0.0), 2.0) * (1.0 + 2.0 * smoothstep(12.0, 25.0, uLift)) * dt * openSand * dry, sand * 400.0);'}
   // (what grows there holds the sand down: a bloomed patch stands while the bare dune round it blows away; burn it
@@ -1236,6 +1555,22 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   es *= 1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z);
   // (a heavy load cannot stay up: it is dumped close to where it was lifted, which is what builds a bank down wind)
   var ds = carried * clamp(dt * (0.10 + 1.8 * max(0.0, 1.0 - uS / 7.0) + min(carried / 30.0, 1.5) * max(0.0, 1.0 - uS / 26.0)), 0.0, 1.0) * low;
+  ${DRIFTS ? `// (the speed the air carries it on from cell to cell at: the transport's limit, 0.45 of a cell a step)
+  // (each side carries its own component no faster than the transport's limit: off the axes the two together)
+  let uT = length(clamp(wnd.xy, vec2f(-0.45 * cell / baseDt()), vec2f(0.45 * cell / baseDt())));
+  // Round G2 (game/drift.js): the air's load goes toward what Owen's flux carries at this wind, over the saturation
+  // length, instead of the pickup above and a drop that grew with the load. Where the wind slows (the lee of a crest,
+  // the shelter of a wall: uS) what it can no longer carry comes down; it takes up only from open, dry sand (roots
+  // hold it), but lays down anywhere. The threshold is the sand's own (u*t 0.22 m/s: 6.3 m/s at 10 m), and a crest's
+  // lip adds to the wind as before. Nothing is made or lost: what the air gains the bed loses.
+  {
+    let eqS = loadEq(max(${SAND_MOTION ? 'uS + crest' : 'uS'}, uLift), uT, ${f32s(DRIFT.sand.ust)}, ${f32s(DRIFT.sand.rho)});
+    let dS = (eqS - carried) * relaxOf(dt, uT, ${f32s(DRIFT.sand.fall)});
+    // (no more than 40 % of the bed a step, as before: with a slide's knock, at most half, and the lift, at most half
+    // again of the bed, they never take more than there is)
+    es = min(max(dS, 0.0) * openSand * dry * (1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z)), sand * 400.0);
+    ds = max(-dS, 0.0) * low;
+  }` : ''}
   if (under > 0.5) {      // running water: scours above about 0.7 m/s, drops its load below about 0.4 m/s
     es = min(14.0 * pow(max(sw - 0.7, 0.0), 2.0) * dt * step(x0.z, 0.5), sand * 400.0);
     ds = carried * clamp(dt * (0.05 + 2.5 * max(0.0, 1.0 - sw / 0.4)), 0.0, 1.0);
@@ -1245,7 +1580,15 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // crests; a storm still strips it)
   var en = min(0.3 * pow(max(uLift - 6.0, 0.0), 2.0) * dt * bare, snow * 400.0);
   en *= (1.0 - smoothstep(-1.5, 0.0, s0.y)) * (1.0 - min(s0.x * 2.0, 1.0));     // (wet snow, near melting, sticks: it does not blow)
-  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
+  ${DRIFTS ? 'var' : 'let'} dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
+  ${DRIFTS ? `// (round G2: fresh snow drifts by the same law, threshold u*t 0.20 m/s, 300 kg/m3: drifts build behind what
+  // shelters it; wet snow near melting is not taken up)
+  {
+    let eqN = loadEq(uLift, uT, ${f32s(DRIFT.snow.ust)}, ${f32s(DRIFT.snow.rho)});
+    let dN = (eqN - a.y) * relaxOf(dt, uT, ${f32s(DRIFT.snow.fall)});
+    en = min(max(dN, 0.0) * bare * (1.0 - smoothstep(-1.5, 0.0, s0.y)) * (1.0 - min(s0.x * 2.0, 1.0)), snow * 400.0);
+    dn = max(-dN, 0.0) * low;
+  }` : ''}
   // leaves: off the ground when dry, and torn from the crowns
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
   let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 6.5)), 0.0, 1.0) * low;
@@ -1254,7 +1597,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // step's at the phone's, a step of 4/30 s; until build 1145 they were a step's at any schedule, so 4x as much a second
   // ran every frame)
   let kick = falloff(distance(cellPos(p), U.foot.xy), 2.6) * clamp(U.c1.y / 6.0, 0.0, 1.0) * U.c1.x * bare * (dt * 7.5);
-  let kl = min(leaves * 1000.0 * 0.3, kick * 6.0); let kn = min(snow * 400.0, kick * 1.5 * step(0.02, snow));
+  let kl = min(leaves * 1000.0 * 0.3, kick * 6.0); let kn = min(${DRIFTS ? 'max(snow * 500.0 - en, 0.0)' : 'snow * 400.0'}, kick * 1.5 * step(0.02, snow));
   // A slide also knocks fines loose, counted in mm like the kick. Pay for both from the bed left after
   // the wind and any lift, even where the three coincide on a thin layer.
   ${SAND_MOTION ? `let ks = min(max(sand * 500.0 - es, 0.0), (kick * 1.35 + min(moveSand * 2.0, dt * 1.5)) * openSand * dry);`
@@ -1270,12 +1613,15 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
   // (what comes down is exactly what the water stage adds to the water under it: same amount, same old values)
-  wair = max(wair - mob[0].w * settleOf(mob[0].z), 0.0) + depth * lf + depth * spoutOf(cellPos(p)) + depth * clashLiftOf(cellPos(p)) + depth * splashOf(cellPos(p)) + depth * gc.x;
+  wair = max(wair${MEMORY ? '' : ' - mob[0].w * settleOf(mob[0].z)'}, 0.0) + depth * lf + depth * spoutOf(cellPos(p)) + depth * clashLiftOf(cellPos(p)) + depth * splashOf(cellPos(p)) + depth * gc.x;
 
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
   let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
-  snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough
+  ${MEMORY ? `// snowfall when it is cold enough: the water that falls, as snow of SNOW_RHO (game/drift.js, 350 kg/m3: snow that has
+  // settled a little; the same the melt gives back, 0.35 m of water a metre, and the wind drifts). Until this round it
+  // came down at 3 times its water and melted at 0.35: each freeze and thaw made 5 % more water.
+  snow += rainHere * dt * ${f32s(1000 / SNOW_RHO)} * step(s0.y, 0.5);` : 'snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough'}
   leaves -= burnLeavesOf(lay[0].z, s0.w);
   ash += s0.w * 0.0012 * dt;
   ash += a.w * 0.00006 * dt;                                    // soot falls out of the smoke down wind
@@ -1332,8 +1678,42 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let slideS = max(mob[0].x * exp(-dt * 2.2), clamp(moveSand / 0.006, 0.0, 1.0));
   // (snow that is running throws up a cloud of powder: an avalanche smokes)
   let powder = min(max(snow, 0.0), moveSnow * 0.02 * step(0.3, mob[0].y));     // (a small share of the snow: the cloud is mostly air)
-  if (powder > 0.0) { snow -= powder; air.y += powder * 1000.0; loft = max(loft, 3.0); }
-  let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
+  ${MEMORY ? `// (it hangs at 3 m as it is thrown up; what already hung there keeps its own height: the cell's height is the two's,
+  // weighted by their mass. Until this round every step a slope kept running set the whole cloud over it back to 3 m,
+  // and nothing over 1.2 m comes down, so the powder over a long avalanche hung there as long as it ran: on the lab's
+  // hill two fifths of its snow, in a calm, coming down only when the snow stopped running)
+  if (powder > 0.0) { let mAir = max(air.x + air.y + air.z, 0.0); snow -= powder; air.y += powder * 1000.0; loft = (loft * mAir + 3.0 * powder * 1000.0) / (mAir + powder * 1000.0); }` : 'if (powder > 0.0) { snow -= powder; air.y += powder * 1000.0; loft = max(loft, 3.0); }'}
+  ${AVALANCHE ? 'var' : 'let'} slideN = max(${AVALANCHE ? 'min(mob[0].y, 1.0)' : 'mob[0].y'} * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
+  ${AVALANCHE ? `// ---- round G6 (game/avalanche.js): a slab releases where the load on its weak layer, with what a trigger adds,
+  // outgrows the layer (Foehn's index S = tau_p / (tau + dtau) under 1: tau = rho g h sin cos, over 0.3 m of snow on 30
+  // to 50 degrees), and the flow runs at its Voellmy-Salm speed: gaining g (sin - mu cos), losing g u^2 / (xi h), out onto
+  // the flat until it stops; the snow it runs over goes with it, the speed weighted by mass. Only where snow lies deep
+  // or flows: nothing on bare ground.
+  if (lay[0].y > ${f32s(AVAL.minDepth)} || flowing0 || flowIn > 0.0) {
+    let th = atan2(steepDrop, cell);
+    var going = flowing0; var u = u0Old;
+    if (!going && lay[0].y > ${f32s(AVAL.minDepth)}) {
+      let deg = degrees(th);
+      if (deg >= ${f32s(AVAL.minSlope)} && deg <= ${f32s(AVAL.maxSlope)}) {
+        let tau = ${f32s(AVAL.rho * AVAL.g)} * lay[0].y * sin(th) * cos(th);
+        // (what triggers add at the weak layer: a foot on it some ${AVAL.foot} Pa (Foehn: a skier 0.2..0.6 kPa near the
+        // surface), heavy gravity its own weight again, a ring of force or a bolt the blast's ${AVAL.blast} Pa)
+        let foot = falloff(distance(cellPos(p), U.foot.xy), 2.5) * U.c1.x * ${f32s(AVAL.foot)};
+        let dtau = foot + tau * max(heavyAt(cellPos(p)).x, 0.0) + (shockAt(cellPos(p)).z + strikeAt(cellPos(p))) * ${f32s(AVAL.blast)};
+        if (${f32s(AVAL.tauP)} < tau + dtau) { going = true; u = 0.0; }
+      }
+    }
+    if (going) {
+      u = avSpeed(u, max(lay[0].y, 1e-3), th, dt);
+      if (u < ${f32s(AVAL.stopU)} && sin(th) <= ${f32s(AVAL.mu)} * cos(th)) { going = false; u = 0.0; }
+    }
+    // (the speed of what is here after: its own flow's, if it flows, and what came in, by mass; what lay at rest goes
+    // with what runs over it, entrained)
+    let keepF = max(lay[0].y - flowOut, 0.0);
+    let massF = keepF + flowIn;
+    if (flowIn > 0.0) { u = (u * select(0.0, keepF, going) + momIn) / max(massF, 1e-6); going = true; }
+    if (going && u > 0.0) { slideN = 2.0 + min(u / AV_UMAX, 1.0); }
+  }` : ''}
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
   let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
   textureStore(oL, p, stored);
@@ -1370,7 +1750,8 @@ ${SIM_COMMON}
 @group(1) @binding(16) var oX : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(17) var oG : texture_storage_2d<r32float, write>;      // the ground as it is now
 @group(1) @binding(18) var oE : texture_storage_2d<rgba16float, write>;
-@group(1) @binding(19) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)
+${CRATERS || SLOPES || POWERGROUND ? `@group(1) @binding(19) var<storage, read_write> groundMem : array<atomic<u32>>;      // a crater's sums (see craterAt); [2] the earth slid (G3); [3..6] a crush's rim (G4)
+@group(1) @binding(20) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)` : `@group(1) @binding(19) var<storage, read_write> wOut : array<u32>;     // the tile words it leaves for the water (see REST)`}
 ${REST}
 
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(workgroup_id) wid : vec3u, @builtin(local_invocation_index) li : u32) {
@@ -1544,7 +1925,11 @@ fn groundCell(id : vec3u) -> u32 {
     // its spread after about three seconds, 126 m2 burning at 3 s and still at 5 s, where it went on to 225 m2. Thin
     // fog, as the whole map's bank is at most, is as it was)
     let thickFog = smoothstep(0.3, 0.65, fogHere);
-    wet += (1.0 - wet) * fogHere * dt * mix(0.35, 0.9, thickFog);
+    ${POWERGROUND ? `// (round G4: fog wets what it lies on only as fast as its droplets settle and drip: 0.05..0.5 mm of water an hour
+    // (fog deposition), here x10, a game's choice, labelled: 5 mm an hour at full fog, which the ground takes as its
+    // rain does (400 x the water in m: 2.5 mm soaks dry ground): some half an hour to soak it. It puts fires out by
+    // cooling them and by its own quench below, not by soaking the ground in seconds as it did until this round.)
+    wet += (1.0 - wet) * fogHere * dt * ${f32s(PG.fogWet)};` : 'wet += (1.0 - wet) * fogHere * dt * mix(0.35, 0.9, thickFog);'}
     T = mix(T, min(T, Tamb - 3.0), fogHere * min(1.0, dt * 0.3));
     fire = max(fire - fire * fogHere * dt * mix(1.2, 2.5, thickFog), 0.0);
     // bloom: what grew here grows back, the crowns of burnt trees too, and char and soot weather away; the soil is
@@ -1576,7 +1961,17 @@ fn groundCell(id : vec3u) -> u32 {
   // held at full on a small area gets there in some ten seconds; a bolt of lightning and a tapped flame stop at
   // 1600 as before. Ground that hot is dry at once, any sand on it is glass, it glows white (the terrain's shader),
   // drives the air up hard (the wind's stage) and takes a quarter of a minute to stop glowing.)
-  T = clamp(T, -60.0, 16000.0);
+  ${POWERGROUND ? `// ---- round G4 (game/powerground.js): the water in damp ground freezes and thaws at 0 degrees, and that takes heat.
+  // The step's change of heat (in degrees of the ground's own heat capacity, C 2.0 MJ/m3K) is spent through the
+  // ground's enthalpy: in the band of 1 degree under nought the water's latent heat, rho_w L theta = 334 MJ/m3 x 0.3
+  // wet (the pores' water), some 50 x wet degrees' worth, goes into melting or comes out of freezing, and the
+  // temperature there says how much of the ice has melted. So the sun, a fire or a spring warming frozen damp ground
+  // first melt its ice, and the Ice power or the air freezing it first take that heat out; a bolt's thousands of
+  // degrees pay the same small toll. (Spent last, from what the step left: after the snow's melt and the water's ice,
+  // which take their latent heat from the ground first: the lift round's meltOf x LATENT and thawOf x LATENT_ICE,
+  // taken off T where the step begins. The soil's ice is theta x wet of the top's water: one budget.)
+  if (s0.x > 0.02) { T = thawStep(s0.y, T, ${f32s(PG.latent)} * s0.x); }
+  ` : ''}T = clamp(T, -60.0, 16000.0);
   // sand that gets hot enough while dry fuses to glass
   if (T > 1000.0 && l0.x > 0.05 && wet < 0.25) { glass = min(glass + dt * (T - 1000.0) * 0.006, 1.0); }
 
@@ -1612,9 +2007,28 @@ fn groundCell(id : vec3u) -> u32 {
   let press = max(heavy - 0.6, 0.0);
   let soft = clamp(0.3 + l0.x * 1.2 + l0.y * 2.0, 0.3, 1.0);
   // (the second mark is how far down the ground has gone; where it was pushed up round a hollow, it is below nought)
+  // (a slam's hollow is the crater it digs, below: only a crush held presses one)
   var down = e0.y;
-  if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
-  else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }
+  ${CRATERS && POWERGROUND ? `// (round G4, game/powerground.js: of the hollow a crush presses, only the first ${PG.compact} m is the ground giving up its
+  // pores (the top ~3 m of loose ground losing some 15 %); the rest is a bearing failure: the ground under the load is
+  // pushed out sideways and comes up round it as a heaved rim. Each run adds up what it pushed out (groundMem[5]) and
+  // the rim's shape over its cells (heavyAt's ring, [6]); the next run raises the rim by exactly that, over that
+  // ([3], [4], the last run's: Sim.step moves them across before the run). Glass does not yield. Until this round the
+  // hollow went nowhere and its ring held a tenth of it.)
+  let pressD = max(hv.z - 0.6, 0.0) * (1.0 - step(0.5, glass));
+  let dPress = down;
+  if (pressD > 0.0) { down = max(down, min(pressD * soft, down + dt * pressD * 1.3)); }
+  let pushed = max(down - dPress, 0.0) - min(max(down - dPress, 0.0), max(${f32s(PG.compact)} - max(dPress, 0.0), 0.0));
+  if (pushed > 0.0) { atomicAdd(&groundMem[5], u32(pushed * CRATER_FIX + cellRand(p, 71u))); }
+  if (hv.w > 0.0) {
+    atomicAdd(&groundMem[6], u32(hv.w * ${f32s(PG.ringFix)} + cellRand(p, 72u)));
+    let ringSum = f32(atomicLoad(&groundMem[4])) / ${f32s(PG.ringFix)};
+    if (ringSum > 0.0) { down -= hv.w * (f32(atomicLoad(&groundMem[3])) / CRATER_FIX) / ringSum; }
+  }` : CRATERS ? `let pressD = max(hv.z - 0.6, 0.0);
+  if (pressD > 0.0) { down = max(down, min(pressD * soft, down + dt * pressD * 1.3)); }
+  else if (hv.w > 0.3 && down <= 0.02) { down = min(down, max(-hv.w * 0.3 * soft, down - dt * hv.w * 0.5)); }` :
+  `if (press > 0.0) { down = max(down, min(press * soft, down + dt * press * 1.3)); }
+  else if (hv.y > 0.3 && down <= 0.02) { down = min(down, max(-hv.y * 0.3 * soft, down - dt * hv.y * 0.5)); }`}
   // glass breaks under the weight and is sand again (and in a ring of force)
   let fused = max(glass, 0.0);
   let broke = min(fused, dt * (max(heavy - 0.8, 0.0) * 1.6 + shock * 6.0));
@@ -1626,7 +2040,26 @@ fn groundCell(id : vec3u) -> u32 {
   // them again.)
   if (broke > 0.0 && glass < 0.15) { glass = -min(0.4 + 0.6 * fused, 1.0); }
   else if (glass < 0.0) { glass = min(glass + dt * (0.004 + 0.03 * smoothstep(7.0, 20.0, u)), 0.0); }
-  hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
+  ${WETSAND ? `// (round G4w: the grip is roots and damp sand's cohesion, no longer wetness itself. Bridges of water between the
+  // grains hold them (capillary cohesion, c up to ~1 kPa: Lu & Likos), most at some tenths of the pores full and none
+  // dry or full (= wetsand.js capillary()). A cohesive face stands upright to H_c = 4 c / gamma tan(45 + phi / 2) =
+  // 4 x 1000 / 18600 x 1.86 = 0.40 m: so damp sand adds 0.40 m x c / c_max to the height a face holds, over a cell an
+  // angle of 0.40 c / cell (3 m cells: 33 to 38 degrees); a step of a print's size stands, a tall slope does not. Until
+  // this round any damp sand stood at 65 degrees however tall. Saturated (under water, under a running sheet, or
+  // wetter than 0.97) it is marked below nought: see tanSand.)
+  let capW = smoothstep(0.03, 0.2, wet) * (1.0 - smoothstep(0.7, 0.97, wet));      // = wetsand.js capillary()
+  let saturated = max(max(underWater, step(0.97, wet)), ${LIQUIDS ? 'step(0.5, wash)' : '0.0'});
+  hold = select(min(0.5 * smoothstep(0.2, 0.7, fuel) + ${f32s(0.40 / (2.2 * 0.66))} * capW / cell, 1.0), -1.0, saturated > 0.5) + max(glass, 0.0) * 4.0;`
+  : `hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0)${LIQUIDS && MEMORY ? ' * (1.0 - wash)' : ''} + max(glass, 0.0) * 4.0;`}
+  ${POWERGROUND ? `// (round G4: damp ground frozen hard is cemented, as glass is: it stands, the wind takes none of its sand and a foot
+  // kicks none up (the sand and snow stage reads the grip over 1 as cemented). Frozen: as much as the band under nought
+  // says its ice has formed (all of it at -1 degree and below: see thawStep), with water in the pores (wet over 0.15,
+  // fully by 0.4); not under water, which freezes as the water stage's ice.)
+  let frozen = frozenOf(T, wet, underWater);
+  hold += frozen * 4.0;` : ''}
+  ${LIQUIDS ? `// (a thin fast sheet running over sand does not let it stand steep, as damp sand does: it slumps under the
+  // flow (the grains float on the sheet, their weight eased by the water's lift), so its grip goes as the sheet's wash.
+  // Until this round the sheet's soaking made the bed it scoured hold steeper.)` : ''}
   // the lift heaves the ground a little (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
@@ -1689,12 +2122,73 @@ fn groundCell(id : vec3u) -> u32 {
   }
   // ---- the ground pressed down or heaved up changes only so fast against its neighbours: no shaft one cell wide,
   // no spike (only what changed this step is held back, so this cannot swing to and fro)
-  if (down != e0.y) {
-    let eN = vec4f(textureLoad(tE, pL, 0).y, textureLoad(tE, pR, 0).y, textureLoad(tE, pD, 0).y, textureLoad(tE, pU, 0).y);
+  ${SLOPES ? `// (the neighbours' marks and the land as built here and round, read once for this and the earth's slide below)
+  var eN4 = vec4f(0.0); var gN4 = vec4f(0.0); var g0c = 0.0;
+  if (!marksRest) {
+    eN4 = vec4f(textureLoad(tE, pL, 0).y, textureLoad(tE, pR, 0).y, textureLoad(tE, pD, 0).y, textureLoad(tE, pU, 0).y);
+    gN4 = vec4f(textureLoad(tGround0, pL, 0).r, textureLoad(tGround0, pR, 0).r, textureLoad(tGround0, pD, 0).r, textureLoad(tGround0, pU, 0).r);
+    g0c = textureLoad(tGround0, p, 0).r;
+  }
+  ` : ''}if (down != e0.y) {
+    let eN = ${SLOPES ? 'eN4' : 'vec4f(textureLoad(tE, pL, 0).y, textureLoad(tE, pR, 0).y, textureLoad(tE, pD, 0).y, textureLoad(tE, pU, 0).y)'};
     let stepMax = 1.2 * cell;
     down = clamp(down, min(e0.y, max(max(eN.x, eN.y), max(eN.z, eN.w)) - stepMax), max(e0.y, min(min(eN.x, eN.y), min(eN.z, eN.w)) + stepMax));
   }
   down = finiteOr(down, e0.y);
+${CRATERS ? `  // ---- a crater (game/crater.js), in two passes on the runs Sim._craterLanes picks (see craterAt). The bowl: the snow
+  // and the sand go first (the sand and snow stage takes those, from these same layers), then the earth under them, as
+  // deep again as the bowl but never below its floor under the land as built (one dug into another as deep digs nothing
+  // more there; game/crater.js bowlDown); what it takes is added up. The lip, on a later run: everything the shape
+  // raises, scaled to hold what the bowl took; earth where no sand or snow lies (elsewhere that stage lays it as the
+  // sand or snow there). The crater's own walls are no steeper than 0.8, so they are not held back against their
+  // neighbours as the marks above are.
+  let cf = u32(U.crater[1].w);
+  if ((cf & 5u) != 0u) {
+    let dz = craterAt(q);
+    let cover = l0.x + l0.y;
+    let d0 = down;
+    if ((cf & 1u) != 0u && dz < 0.0) {
+      down = min(down + max(-dz - cover, 0.0), max(down, -dz));
+      // (fresh earth: what grew in the bowl is thrown out with it, trees fall)
+      fuel = 0.0; flat = 1.0; crack = 1.0;
+    }
+    if ((cf & 4u) != 0u && dz > 0.0) {
+      let rise = dz * craterLipScale(atomicLoad(&groundMem[0]), atomicLoad(&groundMem[1]));
+      if (cover < CRATER_COVER) { down -= rise; }
+      // (what grew under the lip is buried: 30 cm of thrown ground and none shows)
+      fuel *= 1.0 - smoothstep(0.05, 0.3, rise);
+    }
+    // (stored as a 16-bit float, rounded up or down at random so that the volume holds on average: see dither16; and
+    // what the bowl took counted so, after the rounding, as it is stored)
+    if (down != d0) { down = sign(down) * dither16(abs(down), cellRand(p, 66u)); }
+    if ((cf & 1u) != 0u && down > d0) { atomicAdd(&groundMem[0], u32((down - d0) * CRATER_FIX + cellRand(p, 69u))); }
+  }
+` : ''}  ${SLOPES ? `// ---- round G3 (game/slopes.js): the earth the powers moved slumps to its angle of rest. Between each pair of cells
+  // whose solid surfaces differ by more than a cell times TAN_EARTH (0.8: gravel and broken ground stand at 38..40
+  // degrees), or than the land as built differs there if that is more, a share of the excess runs down, worked out by
+  // both cells from the same old values, so that what one gives the other takes. Only loose ground moves: what a power
+  // raised (the marks below nought) slides off, and a hole a power dug (above nought) takes in its wall, no further than
+  // to fill it back to the land as it was; where the marks are nought the relief is the land's own and never moves (a
+  // cliff, a hill's steep face). Worked only while the marks are awake (a power that makes them acts, or the earth slid
+  // on the last run: groundMem[2], Sim._craterLanes); a twentieth of the excess a step, as slowed or stopped time
+  // has it at the side the two share (as the sand's slides).
+  if (!marksRest) {
+    let dh = vec4f(g0c - e0.y) - (gN4 - eN4);          // > 0: this cell stands higher
+    let dh0 = vec4f(g0c) - gN4;                          // (the same of the land as built)
+    let excess = max(abs(dh) - max(vec4f(cell * TAN_EARTH), abs(dh0)), vec4f(0.0));
+    // (what may move between the two: the higher one's raised earth and the lower one's hole; a quarter of it a pair,
+    // so that four neighbours together cannot overfill a hole)
+    let loose = select(max(-eN4, vec4f(0.0)) + vec4f(max(e0.y, 0.0)), vec4f(max(-e0.y, 0.0)) + max(eN4, vec4f(0.0)), dh > vec4f(0.0));
+    // (no more than a fifth of the excess a run however coarse the schedule: more overshoots into a checkerboard)
+    var rate = vec4f(min(${f32s(SLOPE_TAN.rate)} * PERIOD, 0.2));
+    if (U.more.x > 0.0) {
+      let hc = 0.5 * cell;
+      rate *= min(vec4f(timeAt(q - vec2f(hc, 0.0)).x, timeAt(q + vec2f(hc, 0.0)).x, timeAt(q - vec2f(0.0, hc)).x, timeAt(q + vec2f(0.0, hc)).x), vec4f(1.0));
+    }
+    let give = min(excess * rate, loose * ${f32s(SLOPE_TAN.share)}) * sign(dh);
+    let slid = give.x + give.y + give.z + give.w;
+    if (slid != 0.0) { let dn = down + slid; down = sign(dn) * dither16(abs(dn), cellRand(p, 67u)); atomicMax(&groundMem[2], 1u); }
+  }` : ''}
   // ---- rewind: the spot goes back to how it was when the map was made (cracks close, hollows and domes level, burnt
   // trees stand again, char and glass are gone, the fire is out, the ground's heat is the air's)
   if (tq.y > 0.0) {
@@ -1712,7 +2206,7 @@ fn groundCell(id : vec3u) -> u32 {
   textureStore(oX, p, vec4f(char, canopy, glass, hold));
   // (lava set hard is rock: it is part of the ground now)
   if (!marksRest) {
-    textureStore(oG, p, vec4f(textureLoad(tGround0, p, 0).r - down, 0.0, 0.0, 0.0));
+    textureStore(oG, p, vec4f(${SLOPES ? 'g0c' : 'textureLoad(tGround0, p, 0).r'} - down, 0.0, 0.0, 0.0));
     textureStore(oE, p, vec4f(crack, down, flat, taken));
   }
   return select(0u, 1u, T > 0.0);
@@ -2479,8 +2973,8 @@ fn fieldAt(q : vec2f) -> f32 {
         let few = U.rainAt.z;       // closes as the small particles together cover more than a few screens' worth
         let onWater = step(0.05, sf.y);
         ${IMPACTS || LIQUIDS ? 'let ice = textureSampleLevel(tV, sLin, uv, 0.0).z;' : ''}
-        w[1] = (a.x * 0.25 + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few;
-        w[2] = (a.y * 0.03 + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, ${IMPACTS || LIQUIDS ? 'ice' : 'textureSampleLevel(tV, sLin, uv, 0.0).z'}) + step(0.3, xx.z)) * 2.0) * few;
+        w[1] = (a.x * ${DRIFTS ? f32s(0.25 * DRIFT.picture / DRIFT.morfac) : '0.25'} + windy * 0.5 + lifting * 0.15 + mm.x * 0.3) * (1.0 - onWater) * few;
+        w[2] = (${DRIFTS ? `min(a.y * ${f32s(0.03 * DRIFT.snowPicture / DRIFT.morfac)}, ${f32s(DRIFT.snowCap)})` : 'a.y * 0.03'} + mm.y * 0.4 + rainNow * cold + frosty * 0.0012 + hvy.x * (step(0.05, ${IMPACTS || LIQUIDS ? 'ice' : 'textureSampleLevel(tV, sLin, uv, 0.0).z'}) + step(0.3, xx.z)) * 2.0) * few;
         w[3] = a.z * 0.06 * few * (1.0 - smoothstep(60.0, 150.0, s.y)); w[4] = (rainNow * (1.0 - cold) + pouring * 0.4) * few;
         w[5] = a.w * 0.002 * few;
         ${IMPACTS ? `// The travelling edge carries what it hits. Only a little dust leaves damp or rooted soil.

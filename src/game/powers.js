@@ -77,6 +77,7 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
+import { Craters, CRATER, SLAM_MARK, burstEnergy, slamEnergy } from './crater.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 import { DRAG, ballK, dragStep, aimThrow } from './drag.js';
 import { SHEAR, landOf, windAtHeight } from './shear.js';
@@ -560,6 +561,7 @@ export class Powers {
     // tail: one that does not fade over its second half fades over its last `tail` s instead)
     this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, age: 0, held: false, args: new Float32Array(12) }));
     this._mine = null;                        // (the lasting thing this cast keeps up while it is held: a gravity field)
+    this.craters = new Craters();             // what strikes the ground hard enough digs a crater (game/crater.js; the simulation takes them)
     this.balls = []; this._ball = null; this._ballNo = 0;      // fireballs in the hand and in the air (see FIREBALL); the one this cast holds
     this.lastBurst = null;                    // where the last fireball burst: { x, y, z, r, water, whirl, no, hit ('tree', 'body' or '') }
     this.wb = new WaterBalls(); this._wbOut = null; this._wbKeep = 0;     // the balls of water the Gather makes of the clouds (game/waterball.js); the one this cast sent
@@ -659,6 +661,7 @@ export class Powers {
     const b = this.b;
     for (let i = 0; i < 8; i++) { const k = i * 12; b[k] -= dx; b[k + 1] -= dz; b[k + 8] -= dx; b[k + 9] -= dz; }
     for (const p of this.pulses) { p.args[0] -= dx; p.args[1] -= dz; p.args[10] -= dx; p.args[11] -= dz; }
+    this.craters.shift(dx, dz);
     this.sky.rainX -= dx; this.sky.rainZ -= dz; this.reticle.x -= dx; this.reticle.z -= dz;
     this.hole.x -= dx; this.hole.z -= dz; this.watch.x -= dx; this.watch.z -= dz;
     for (let i = 0; i < 4; i++) { this.bolts[i * 4] -= dx; this.bolts[i * 4 + 2] -= dz; this.bolts2[i * 4] -= dx; this.bolts2[i * 4 + 2] -= dz; }
@@ -681,7 +684,7 @@ export class Powers {
     this.sword.shift(dx, dz);
   }
   reset() {
-    this.b.fill(0); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
+    this.b.fill(0); this.craters.clear(); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
     this._bolts.length = 0; this._fogs.length = 0; this._chain = null; this.flash = 0; this._volley = null; this.orb.on = false; this.orb.near = null; this._ffT = this._rwT = 0;
     this._banks.length = 0; this._bank = null; this._slot.fill(null); this.banks.fill(0); this.bankIn.fill(0); this.clears.fill(0); this.wide.fill(0);
     for (const c of this._clears) { c.by = -1; c.k = 0; c.on = false; }
@@ -930,8 +933,12 @@ export class Powers {
     const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
     this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, giant ? GIANT.burn * power : power, 0, y, 1);
     // and a ring of force runs out from where it struck: a small one (the giant's: a blast)
-    if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
-    else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
+    if (giant) {
+      this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
+      // (the giant digs a crater where it strikes, not under water, where its blast spends itself: game/crater.js
+      // CRATER.giant; a plain bolt's pit would be under a cell)
+      if (!((this.waterAt(bx, bz) || 0) > 0.05)) this.craters.add(bx, bz, CRATER.giant * power);
+    } else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
     // (the volley's bolts in the new look, every other in the old: see BOLT, PLAIN)
     const bt = { x: bx, y, z: bz, age: 0, nu: quiet, life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life, size: giant ? GIANT.size : 1,
       top: top > 0 ? top : quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };
@@ -1885,6 +1892,9 @@ export class Powers {
       // (the crowns over the patch burn with it: once it has burnt, the trees there are not met in the air again, nor
       // their trunks above the tenth left of them; not over water, nor where a whirl carries the patch away)
       if (!whirl && !onWater && !((this.waterAt(x, z) || 0) > 0.05) && this.trunks && this.trunks.burnt) this.trunks.burnt(x, z, R, FIREBALL.burn);
+      // (one that bursts on the ground, not over water nor in a whirl's air, digs a crater: game/crater.js burstEnergy;
+      // one that bursts higher than its own size couples too little of its blast into the ground to matter)
+      if (!whirl && !onWater && !((this.waterAt(x, z) || 0) > 0.05) && bl.y - y < bl.r * 2) this.craters.add(x, z, burstEnergy(R));
     }
     this._pulse(R * 2.2 / RING_SPEED + 0.25, x, z, R * 2.2, 15, 0, 0, FIREBALL.ring * pw, R * 0.3, bl.y, 0, undefined, undefined, RING_SPEED);
     if (onWater) for (let k = 0; k < 4; k++) { const a = k * 1.5708 + rnd() * 1.2; this._puff(x + Math.cos(a) * R * 0.6, z + Math.sin(a) * R * 0.6, Math.max(4, R * 0.7), 0.85, 12, Math.cos(a) * 1.5, Math.sin(a) * 1.5); }
@@ -2409,7 +2419,8 @@ export class Powers {
             this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
           }
         } else if (i === GRAVITY) {
-          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, SLAM_MARK); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          this.craters.add(ax, az, slamEnergy(rr, 5.5 * f));      // (its hollow is a crater: game/crater.js; its pulse is marked so)
           // (its ring starts at the slam's rim and runs out from there)
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
         }

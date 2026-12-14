@@ -1,4 +1,6 @@
 // Start-up and the frame loop.
+import { flowingCells, carryVelocity, CARRY } from './game/avalanche.js';
+import { AVALANCHE } from './gpu/wgsl/sim.js';
 import { Shell, screenMode } from './ui/shell.js';
 import { TouchControls } from './ui/touch.js';
 import { Pacer } from './core/pacer.js';
@@ -97,6 +99,8 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
+world.craters = powers.craters;
+let avPrev = null, avPrevT = 0, avFlow = null;       // (round G6: the cover's last read-back and where snow is running)      // (the craters what strikes the ground digs: game/crater.js, taken by gpu/sim.js)
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
@@ -586,7 +590,21 @@ function frame(t, interval) {
     if (seg && seg.fly && input !== touch) { if (!pilot || pilot.seg !== seg) pilot = new FlightPilot(seg); pilot.drive(bench.elapsed - bench.segStart, dt, input, player, camera); }
   }
   const sim = engine.sim, pr = sim.probe;
-  if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
+  if (sim.coverFresh) {
+    sim.coverFresh = false;
+    // (round G6: where the cover changed faster than a flow's between two read-backs, snow is running: game/avalanche.js)
+    if (AVALANCHE) { const now = performance.now() / 1000; if (avPrev) avFlow = flowingCells(avPrev, sim.cover, now - avPrevT); avPrev = Float32Array.from(sim.cover); avPrevT = now; }
+    map.setLive(sim.cover, sim.coverN);
+  }
+  // a body standing in a running avalanche is carried down the slope at the flow's speed (game/avalanche.js CARRY)
+  if (AVALANCHE && avFlow && player.onGround) {
+    const cn = sim.coverN, ci = Math.floor(player.x / map.size * cn), cj = Math.floor(player.z / map.size * cn);
+    if (ci >= 0 && cj >= 0 && ci < cn && cj < cn && avFlow[cj * cn + ci]) {
+      const e = map.cell, gx = (map.solidAt(player.x + e, player.z) - map.solidAt(player.x - e, player.z)) / (2 * e), gz = (map.solidAt(player.x, player.z + e) - map.solidAt(player.x, player.z - e)) / (2 * e);
+      const [vx, vz] = carryVelocity(sim.cover[cj * cn + ci], gx, gz), k = Math.min(1, dt / CARRY.grip);
+      player.vx += (vx - player.vx) * k; player.vz += (vz - player.vz) * k;
+    }
+  }
   if (sim.probeReady) {
     // (the probe's floor is where the player stood when the simulation was asked, a frame or more ago, and the player
     // moves again before it is used: it is carried from where it was asked along the surface's own rise there (pr[60..63]),

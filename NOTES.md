@@ -5348,6 +5348,37 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   No GPU errors. Nine suites plus unroll, ground-pack, traveller, powers and powers2 passed.
   Terrain vertex reads unchanged at 32/52/28. Phone frame time and memory headroom still unknown.
 
+## Ground that remembers, a desert that keeps its sand, drift and slopes (physics rounds G1-G3, 2026-12-14, claude/phys-ground)
+?memory=0&drift=0&slopes=0 prints every shader of wgsl/sim.js as a150854 did (comments stripped; checked by a script).
+- **Craters (G1, game/crater.js)**: a simple crater's shape, by the game's proportions: paraboloid bowl, floor 0.152 of
+  the width below the land, rim crest 0.048 above it (Pike measures 0.160 / 0.036), an ejecta lip thinning as
+  (r/R)^-3 to 3R. Size from the energy that throws the ground out, R = (E / (0.3622 rho g))^(1/4), rho 1600. The giant
+  bolt's 3e7 J is a stated game value; a fireball's burst digs about twice the radius of the Kinney & Graham field
+  rule (a diameter rule), by choice; the Slam's is its extra weight on the top metre of ground. Dug in two passes of
+  the ground state and the sand and snow stage (Sim._craterLanes): the bowl, snow and sand first, then earth no deeper
+  than its floor under the land as built; each stage adds up what it took (groundMem, fixed point); then the lip,
+  scaled to hold exactly that. The Slam's pulse carries SLAM_MARK; heavy fields, Crushing and a landed Throw press
+  their hollow as before. No crater on water. Rig (lab): giant on bare ground -2.38 m (floor -2.59 cell-sampled), lip
+  0.74 m, dug 220.7 = lip 220.7 m3; on the dunes 1.35 %; the Slam 269.8 = 269.8 (its old hollow: rim held 47 %).
+- **The desert keeps its sand**: flat pickup back to build 1123's rate; a thin fast sheet slumps sand; the rim of a
+  world's window brings in up wind what it let out on the last run (rimNow / rimLast). Lifted water (M.w) and sand
+  under water move by sides (donor cell) instead of a bilinear look-up up wind; the loft (M.z) goes with the mass that
+  carries it. Two filtered samples a cell less. Whirl over the lab pond 60 s: lifted water held 21 -> 1230 m3, the
+  water in all -18.4 % -> -2.7 % (the rest not yet traced).
+- **Drift (G2, game/drift.js)**: Owen's form q = C (rho_air / g) u*^3 (1 - u*t^2 / u*^2), C 2.6 (White), u* = 0.0347 u
+  (log law from 10 m, effective saltation roughness 1e-4 m), thresholds 0.22 m/s sand (6.3 m/s), 0.20 snow (5.8). The
+  air's load relaxes to q / (rho_bed u) over L_s = 2 m; thrown load settles in about a second whatever the factor.
+  **MORFAC = 100** (?morfac=N, at least 1): the morphological acceleration of the bed's exchange with the air, applied
+  to the drift as a whole (the air's load included) so that what blasts, feet and slides throw into the same field
+  lands one for one and nothing is made: a strong wind's lee fills about 3 cm a minute on sand (0.3 mm a minute real).
+  The grains drawn are a stated picture of the flux (sand 1300 / morfac a mm, at its birth cap from 7.3 m/s as
+  before; snow 13000 / morfac, held at 1, the old look at 10 m/s). A side between two cells carries only where the
+  pair holds 1e-7 x morfac mm (judged alike by both). One snow, 350 kg/m3, falls, melts (0.35) and drifts.
+- **Slopes (G3, game/slopes.js)**: the earth the powers moved slumps to 0.8 (38.7 degrees), pair by pair, a twentieth
+  of the excess a step over the steeper of that and the land's own relief: where the marks are nought nothing moves.
+  Awake while a power that makes marks acts and then while the earth still slides (groundMem[2] read back, up to 2 s).
+- Still to do: S23 Ultra BIOMES COSTS; ice in the slide heights (one more load a cell, not paid for).
+
 ## Wind that remembers (2026-12-14, physics round "wind", helper branch claude/phys-wind)
 The wind grid forgot what it was given. A stream power's wake was gone within a cell or two of its rim, and no
 eddy formed behind a hill. The review found three reasons: the bilinear look-up smeared the air (a diffusion of
