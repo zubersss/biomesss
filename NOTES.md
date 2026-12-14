@@ -5810,7 +5810,9 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
 - MERGE NOTE: the traveller UBO grew 11 vec4 (AIR_OFFSET 44); PALETTE_OFFSET moved 44 -> 88, TRAVELLER_FLOATS 748 -> 792.
 - ?clothair=0: the robe's pendulum and the painted ripples as before. ?heroWind=x,z sets the air at the hero alone
   (the rigs' pictures).
-- clothair.test: (a) 46.1 deg against 45.8 predicted; (b) a 10 m/s gust lifts the sleeve 7.6 cm; (c) still air
+- The hem moves at most 12 cm and a sleeve 10 cm (what a skinned skirt shows without tearing; honest drag swings a
+  free panel 25 cm in 10 m/s), and only skin a hand's width out from the leg (not the boots and legs inside).
+- clothair.test: (a) 46.1 deg against 45.8 predicted; (b) a 10 m/s gust lifts the sleeve 5.5 cm; (c) still air
   5e-15 m at 30 and 60 fps; (d) finite through a 40 m/s gust, a 500 m jump, dt 0.1; (e) 5 us a step on the desktop;
-  (f) a 10 m/s side wind: lee panels 24 cm out, the windward one held at 4 cm. cast-garbage runs it in a 6 m/s wind:
+  (f) a 10 m/s side wind: lee panels 8 cm out, the windward one held at 1.3 cm. cast-garbage runs it in a 6 m/s wind:
   no more garbage.

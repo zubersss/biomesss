@@ -81,7 +81,9 @@ struct Out {
       let arms=share(j,w,13u,14u)+share(j,w,21u,22u);
       var off=vec3f(0.0); var amp=0.0;
       if (legs>.3) {
-        let down=clamp((1.02-rest.y)/.94,0.0,1.0);
+        // (the robe, not the legs and boots inside it: only skin a hand's width or more out from the leg moves)
+        let fromLeg=length(vec2f(abs(rest.x)-.1,rest.z));
+        let down=clamp((1.02-rest.y)/.94,0.0,1.0)*smoothstep(.09,.16,fromLeg);
         let a=atan2(rest.x,rest.z)*(6.0/6.2831853); let i0=u32(floor(a+6.0))%6u; let i1=(i0+1u)%6u; let fa=fract(a+6.0);
         let h=mix(B.air[2u+i0],B.air[2u+i1],fa);
         off=h.xyz*down; amp=h.w*down;

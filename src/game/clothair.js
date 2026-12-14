@@ -28,8 +28,8 @@ export const AIR = { rho: 1.2, g: 9.81, cp: 1005, T: 293, sub: 1 / 120, flutterH
 // the most the node may be off its rest place, m
 const H = (x) => ({ kind: 0, bone: 11, a: [x, 1.47, 0.11], t: [x, 1.02, 0.13], A: 0.0055, m: 0.009, Cd: 1.1, most: 0.45 });
 const P = (k) => { const az = k * PI / 3, sx = sin(az), cz = cos(az);
-  return { kind: 1, bone: 0, a: [0.17 * sx, 1.0, 0.13 * cz], t: [0.30 * sx, 0.08, 0.24 * cz], n: [sx, 0, cz], A: 0.2, m: 0.04, Cd: 1.2, most: 0.35 }; };
-const S = (side) => ({ kind: 2, bone: side ? 22 : 14, side, a: [side ? 0.35 : -0.35, 1.27, -0.06], t: [side ? 0.37 : -0.37, 1.0, -0.08], A: 0.05, m: 0.01, Cd: 1.2, most: 0.14 });
+  return { kind: 1, bone: 0, a: [0.17 * sx, 1.0, 0.13 * cz], t: [0.30 * sx, 0.08, 0.24 * cz], n: [sx, 0, cz], A: 0.2, m: 0.04, Cd: 1.2, most: 0.12 }; };   // (most: what a skinned skirt shows without tearing, not a limit of the air)
+const S = (side) => ({ kind: 2, bone: side ? 22 : 14, side, a: [side ? 0.35 : -0.35, 1.27, -0.06], t: [side ? 0.37 : -0.37, 1.0, -0.08], A: 0.05, m: 0.01, Cd: 1.2, most: 0.10 });
 export const NODES = [H(-0.06), H(0.06), P(0), P(1), P(2), P(3), P(4), P(5), S(0), S(1)];
 export const AIR_VEC4 = NODES.length + 1;
 const SKIRT_IN = 0.85;
