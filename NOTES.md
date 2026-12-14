@@ -5418,3 +5418,10 @@ the play distance). No GPU errors in any run.
 - **Transitions**: stance weight = cast weight x (1 - flight) x standing (fades out from 0.4 to 1.4 m/s) x on the
   ground, so take-off, landing and walking off blend the clips' and flight's legs back in; the arms already ride
   springs (H1). Tests: feet stay down within 2 cm, feet set apart, recoil kicks and settles.
+
+### Lead's fixes after round 1
+- Fingertips folded into spikes in fist, grip and claw: the split between a digit's two joints now blends over 4 cm
+  (from 1.6 cm before the knuckle to 2.4 cm past it) so a curl bends the finger as an arc; the second joint's curl is
+  capped at 1.05 rad (it carries both outer bones) and fist and grip take more at the knuckle. Pack 10,639,769 bytes.
+- The hand light tinted the whole robe during casts (Bloom turned the hero green): its falloff is now
+  `w / (1 + 110 r^2)` cut to nothing between 0.12 and 0.30 m, about the forearm.

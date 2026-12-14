@@ -67,9 +67,10 @@ struct Out {
   return o;
 }
 
+// The hand's light on the cloth: about as far as the forearm and no further, so a cast does not tint the whole robe.
 fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
-  let d=p-hand.xyz;
-  return hand.w/(1.0+dot(d,d)*29.0);
+  let d=p-hand.xyz; let r=length(d);
+  return hand.w/(1.0+r*r*110.0)*(1.0-smoothstep(.12,.30,r));
 }
 @fragment fn fs(v:Out) -> @location(0) vec4f {
   var albedo=v.tangent.rgb*v.tangent.rgb;

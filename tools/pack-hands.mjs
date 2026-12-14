@@ -123,7 +123,7 @@ for (const m of meta.lod) {
         // beyond the base (the thumb's base is in the palm: it takes the ball of the thumb more gently)
         const gate = l.thumb ? smooth(-.004, .03, t) : smooth(-.008, .01, t);
         const reach = 1 - smooth(l.thumb ? .02 : .016, l.thumb ? .032 : .026, r);
-        return { l, near: Math.exp(-((r / sigma) ** 2)), gate: gate * reach * sat(1 - (t - l.len - .02) / .03), split: smooth(knuckle - .010, knuckle + .010, t) };
+        return { l, near: Math.exp(-((r / sigma) ** 2)), gate: gate * reach * sat(1 - (t - l.len - .02) / .03), split: smooth(knuckle - .016, knuckle + .024, t) };
       });
       const total = near.reduce((s, n) => s + n.near, 0);
       if (total < 1e-9) continue;
