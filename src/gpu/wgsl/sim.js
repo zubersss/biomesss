@@ -39,6 +39,8 @@ export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // w
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
 export const CENSUS_SLOTS = 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
+// (the probe's answers: 16 vec4 as ever, then H9's at the casting palm, outBuf[18] (17 and 16 kept for other branches))
+export const PROBE_VEC4 = 19;
 // ?impact=0 keeps the build 1124 response, independently of ?sand=0.
 export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('impact') !== '0';
 // ?liquid=0 for the water of build 1125. The solver's volume, outflow caps and ice exchange stay its own.
@@ -1847,7 +1849,7 @@ ${SIM_COMMON}
 @group(1) @binding(8) var tA : texture_2d<f32>;
 @group(1) @binding(9) var tK : texture_2d<f32>;
 @group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> outBuf : array<vec4f, 16>;
+@group(1) @binding(11) var<storage, read_write> outBuf : array<vec4f, ${PROBE_VEC4}>;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -1887,10 +1889,17 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
-  // (.z: the player's plume, the wind grid's heat-rise w where they stand, m/s, the same air that lifts the smoke:
-  // the hero's cloth and hair rise in it, game/clothair.js; H9)
+  // (.w: the player's plume, the wind grid's heat-rise w where they stand, m/s, the same air that lifts the smoke:
+  // the hero's cloth and hair rise in it, game/clothair.js; H9. .z is the fine helper's (trodden) on another branch)
   outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0,
-                     finiteOr(textureSampleLevel(tWind, sLin, c / size, 0.0).w, 0.0), 0.0);
+                     0.0, finiteOr(textureSampleLevel(tWind, sLin, c / size, 0.0).w, 0.0));
+  // (H9) the air at the casting palm (probes[3], z 1 while a Wind or Storm cast's arm is up; else skipped): the
+  // power's gust there, x z and up, and w 1 (game/clothair.js: the casting sleeve and the near lock of hair)
+  let pq = U.probes[3];
+  if (pq.z > 0.5) {
+    let wP = textureSampleLevel(tWind, sLin, pq.xy / size, 0.0); let pwP = powerWind(pq.xy, wP.xy);
+    outBuf[18] = vec4f(finiteOr(pwP.v.x, 0.0), finiteOr(pwP.v.y, 0.0), finiteOr(pwP.up, 0.0), 1.0);
+  } else { outBuf[18] = vec4f(0.0); }
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
   // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
   // the floor from there to wherever the player has got to by the time the answer is used)

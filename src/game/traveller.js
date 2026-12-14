@@ -39,7 +39,7 @@ export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
 const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 // (?clothair=0: the cloth and hair as before H9, the robe's pendulum and the painted ripples)
 const CLOTH_AIR = query?.get('clothair') !== '0';
-const STILL_AIR = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1 };
+const STILL_AIR = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1, palm: 0, palmX: 0, palmY: 0, palmZ: 0, palmWx: 0, palmWz: 0, palmW: 0 };
 // ?gest=0: the one static pose per power of before, for comparison.
 export const NEW_GESTURES = !query || query.get('gest') !== '0';
 // The rest-pose frame of each hand (pack v1 has none in its header): the way the fingers point and the palm faces.

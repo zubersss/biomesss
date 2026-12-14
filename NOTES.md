@@ -5793,7 +5793,7 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
 ### H9: the cloth and hair in the world's air (game/clothair.js)
 - Ten pendulums on the skeleton: two locks of hair down the back (1 cm x 0.55 m, 9 g, A 0.0055 m^2, Cd 1.1), six hem
   panels round the waist (a light robe, 0.2 kg/m^2: 0.5 x 0.4 m, 40 g, A 0.2 m^2 seen face-on, Cd 1.2), two sleeves
-  (elbow to cuff, 10 g, 0.05 m^2). Each hangs a fixed length from its anchor, pulled by gravity along its own skinned
+  (elbow to cuff, 0.5 x 0.5 m of the same cloth: 50 g, 0.1 m^2 seen side-on). Each hangs a fixed length from its anchor, pulled by gravity along its own skinned
   rest direction (so still air and a still body leave it exactly where the mesh has it, and it is a true pendulum
   against the air: a 5 m/s side wind holds a lock at atan(D/W), 46 degrees), dragged by 0.5 rho Cd A |v_rel| v_rel
   (implicit per substep, h <= 1/120 s), Gravity's pull and gravity on its mass. The hem is kept out of the legs and
@@ -5801,7 +5801,10 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   windward side bunches, the lee side blows out); hair and sleeves out of the torso; no node pushed nearer than the
   mesh's own rest place already is.
 - The air: world.heroAir (main.js) = the PROBE lane at the player (wind with the powers' gusts, whirls, downbursts
-  and portals; outBuf[13].z, new, pr[54]: the wind grid's heat-rise w, the plume that lifts the smoke) and the pulls;
+  and portals; outBuf[13].w, new, pr[55]: the wind grid's heat-rise w, the plume that lifts the smoke (.z = pr[54] is
+  the fine helper's 'trodden' on the lead's branch)) and the pulls; and the casting palm's own air: probes[3] is the
+  casting palm while a Wind or Storm cast's arm is up (its .z 1), outBuf[18] = pr[72..75] the powerWind there (x, z,
+  up, 1 if valid; the probe buffer is 19 vec4, PROBE_VEC4), on the casting sleeve and its side's lock within 0.5 m;
   world.heroFire = a held fireball, a point heat source w(z) = (g Q / (rho cp T))^(1/3) z^(-1/3) for the hair and
   the casting sleeve within 0.5 m (Q0 20 kW GAME FACTOR, by the ball's area).
 - The shader: each loose vertex goes with its pendulum by how far down it hangs (hem: six panels blended by bearing,
@@ -5814,5 +5817,6 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   free panel 25 cm in 10 m/s), and only skin a hand's width out from the leg (not the boots and legs inside).
 - clothair.test: (a) 46.1 deg against 45.8 predicted; (b) a 10 m/s gust lifts the sleeve 5.5 cm; (c) still air
   5e-15 m at 30 and 60 fps; (d) finite through a 40 m/s gust, a 500 m jump, dt 0.1; (e) 5 us a step on the desktop;
-  (f) a 10 m/s side wind: lee panels 8 cm out, the windward one held at 1.3 cm. cast-garbage runs it in a 6 m/s wind:
+  (f) a 10 m/s side wind: lee panels 8 cm out, the windward one held at 1.3 cm; (g) casting Wind (18 m/s at the
+  palm) lifts the casting sleeve 5.3 cm against -0.2 in a 2 m/s breeze alone, the other sleeve exactly as without. cast-garbage runs it in a 6 m/s wind:
   no more garbage.

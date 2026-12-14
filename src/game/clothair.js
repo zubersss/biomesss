@@ -3,13 +3,13 @@
 //   F = 0.5 rho Cd A |v_rel| v_rel,  v_rel = air - node velocity (the world's wind at the hero, the plume's w, and the
 //   held fireball's own plume near the casting arm and the hair).
 // The air is the world's: the player PROBE lane (wgsl/sim.js PROBE: horizontal wind with the powers' gusts, whirls,
-// downbursts and portals in it; outBuf[13].z the plume's w), Gravity's pull as a body force on every mass. Still air
+// downbursts and portals in it; outBuf[13].w the plume's w; outBuf[18] the power's air at the casting palm), Gravity's pull as a body force on every mass. Still air
 // and a still body leave every node exactly where the mesh has it (the hang is along the skinned rest direction), so
 // the cloth then looks as it always did; a 5 m/s wind deflects a lock of hair by atan(D / W).
 //   hair: two locks down the back (1 cm x 0.55 m of hair each: A 0.0055 m^2, 9 g, Cd 1.1)
 //   hem: six panels round the waist (a light robe, 0.2 kg/m^2: 0.5 x 0.4 m panels, A 0.2 m^2, 40 g, Cd 1.2, the area
 //     the air sees the panel's own face to it, at least a fifth)
-//   sleeves: elbow to cuff (A 0.05 m^2, 10 g, Cd 1.2)
+//   sleeves: elbow to cuff (0.5 x 0.5 m of the robe's cloth, 50 g; 0.1 m^2 of it seen side-on, Cd 1.2)
 // Substeps no longer than 1/120 s; drag integrated implicitly (v_rel / (1 + k |v_rel| h): it cannot overshoot);
 // lengths held by projection (stable at any dt); the hem kept out of the legs and the hair and sleeves out of the
 // torso, by no more than the mesh itself is in them; every value checked finite. No allocation a frame.
@@ -22,6 +22,8 @@ export const AIR = { rho: 1.2, g: 9.81, cp: 1005, T: 293, sub: 1 / 120, flutterH
   // the held fireball, a point heat source: w(z) = (g Q / (rho cp T))^(1/3) z^(-1/3) above it, within `reach` m
   // GAME FACTOR Q0: a ball of flame 0.22 m across (0.15 m^2 at about 130 kW/m^2) gives 20 kW, the area as the ball grows
   fireQ0: 20000, fireReach: 0.5,
+  // the casting palm's own air (a Wind or Storm cast) reaches the sleeve and lock within this, m
+  palmReach: 0.5,
   // the flutter's size per pascal of dynamic pressure, m (GAME FACTOR: 15 Pa, a 5 m/s wind, ripples a panel 1.5 cm)
   flutterPerPa: 0.001, flutterMost: 0.03 };
 // kind 0 hair, 1 hem, 2 sleeve; bone; anchor and tip in the bind pose (model space, m: +z back); A m^2; m kg; Cd;
@@ -29,12 +31,14 @@ export const AIR = { rho: 1.2, g: 9.81, cp: 1005, T: 293, sub: 1 / 120, flutterH
 const H = (x) => ({ kind: 0, bone: 11, a: [x, 1.47, 0.11], t: [x, 1.02, 0.13], A: 0.0055, m: 0.009, Cd: 1.1, most: 0.45 });
 const P = (k) => { const az = k * PI / 3, sx = sin(az), cz = cos(az);
   return { kind: 1, bone: 0, a: [0.17 * sx, 1.0, 0.13 * cz], t: [0.30 * sx, 0.08, 0.24 * cz], n: [sx, 0, cz], A: 0.2, m: 0.04, Cd: 1.2, most: 0.12 }; };   // (most: what a skinned skirt shows without tearing, not a limit of the air)
-const S = (side) => ({ kind: 2, bone: side ? 22 : 14, side, a: [side ? 0.35 : -0.35, 1.27, -0.06], t: [side ? 0.37 : -0.37, 1.0, -0.08], A: 0.05, m: 0.01, Cd: 1.2, most: 0.10 });
+const S = (side) => ({ kind: 2, bone: side ? 22 : 14, side, a: [side ? 0.35 : -0.35, 1.27, -0.06], t: [side ? 0.37 : -0.37, 1.0, -0.08], A: 0.1, m: 0.05, Cd: 1.2, most: 0.10 });
 export const NODES = [H(-0.06), H(0.06), P(0), P(1), P(2), P(3), P(4), P(5), S(0), S(1)];
 export const AIR_VEC4 = NODES.length + 1;
 const SKIRT_IN = 0.85;
 // (the nodes' numbers in typed arrays: plain arrays and doubles handed to calls make garbage every frame)
 const NA = new Float64Array(NODES.flatMap(d => d.a)), NT = new Float64Array(NODES.flatMap(d => d.t)), NN = new Float64Array(NODES.flatMap(d => d.n || [0, 0, 0]));
+// (which arm's side a node is on: the sleeves', and the locks' by their x)
+const SIDE_OF = new Int8Array(NODES.map(d => d.kind === 2 ? d.side : d.kind === 0 ? (d.a[0] > 0 ? 1 : 0) : -1));
 const KIND = new Int8Array(NODES.map(d => d.kind)), BONE = new Int8Array(NODES.map(d => d.bone)), SIDE = new Int8Array(NODES.map(d => d.side ?? -1)), MOST = new Float64Array(NODES.map(d => d.most));     // a vec4 a node (offset in model space, flutter size) and one more (phase, on)
 
 export class AirCloth {
@@ -108,6 +112,12 @@ export class AirCloth {
         if (F[4] > 0 && (kind === 0 || (kind === 2 && SIDE[i] === castSide))) {
           const hx = x[o] - F[0], hz = x[o + 2] - F[2], up = x[o + 1] - F[1], r2 = hx * hx + hz * hz, R = AIR.fireReach;
           if (up > 0 && r2 < R * R) { const fall = 1 - r2 / (R * R); wy += F[3] * Math.cbrt(1 / max(up, 0.05)) * fall * fall; }
+        }
+        // (the power's own air at the casting palm, outBuf[18], for the casting sleeve and the lock of hair on its side,
+        // as near as they are to the palm, within AIR.palmReach)
+        if (air.palm > 0 && castSide >= 0 && (kind === 2 || kind === 0) && SIDE_OF[i] === castSide) {
+          const hx = x[o] - air.palmX, hy = x[o + 1] - air.palmY, hz = x[o + 2] - air.palmZ, r = sqrt(hx * hx + hy * hy + hz * hz), R = AIR.palmReach;
+          if (r < R) { const k = 1 - r / R; wx += (air.palmWx - wx) * k; wz += (air.palmWz - wz) * k; wy += air.palmW * k; }
         }
         // drag, implicit: the speed relative to the air shrinks as 1 / (1 + k |v_rel| h)
         let rx = wx - v[o], ry = wy - v[o + 1], rz = wz - v[o + 2]; const sp = sqrt(rx * rx + ry * ry + rz * rz);

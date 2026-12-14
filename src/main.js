@@ -57,7 +57,7 @@ const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
 const castHandAt = new Float64Array(3);
 const handBall = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0 };
-const heroAir = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1 }, heroFire = { x: 0, y: 0, z: 0, r: 0 };
+const heroAir = { wx: 0, wz: 0, w: 0, pullX: 0, pullY: 0, pullZ: 0, gravity: 1, palm: 0, palmX: 0, palmY: 0, palmZ: 0, palmWx: 0, palmWz: 0, palmW: 0 }, heroFire = { x: 0, y: 0, z: 0, r: 0 };
 // (?heroWind=x,z: the air at the hero alone set to that wind, m/s, for the rigs' pictures of the cloth: H9)
 const HERO_WIND = (params.get('heroWind') || '').split(',').map(Number);
 const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
@@ -679,9 +679,12 @@ function frame(t, interval) {
   // (a ball of water the Gather holds: the hands cup about it (game/gestures.js), and a small one is drawn between them,
   // HELD.water, shrinking into the stream over HELD.water.shrink s once it is sent; the ball itself is where it was)
   // (H9: the air at the hero for their cloth and hair, game/clothair.js: the PROBE lane's wind (the powers' gusts,
-  // whirls, downbursts and portals in it), the plume's w (pr[54]), Gravity's pull and gravity; and a held fireball)
+  // whirls, downbursts and portals in it), the plume's w (pr[55]), Gravity's pull and gravity; and a held fireball)
   { const A = heroAir, pr = engine.sim.probe, ok = engine.sim.probeReady;
-    A.wx = around.windX || 0; A.wz = around.windZ || 0; A.w = ok ? (pr[54] || 0) : 0;
+    A.wx = around.windX || 0; A.wz = around.windZ || 0; A.w = ok ? (pr[55] || 0) : 0;
+    // (the power's air at the casting palm, where the CPU asked for it: pr[72..75], valid when pr[75] is 1)
+    const hand = world.heroCastHand, palm = ok && pr[75] > .5 && !!hand;
+    A.palm = palm ? 1 : 0; if (palm) { A.palmX = hand[0]; A.palmY = hand[1]; A.palmZ = hand[2]; A.palmWx = pr[72]; A.palmWz = pr[73]; A.palmW = pr[74]; }
     if (HERO_WIND.length === 2 && HERO_WIND.every(Number.isFinite)) { A.wx = HERO_WIND[0]; A.wz = HERO_WIND[1]; }
     A.pullX = around.pullX || 0; A.pullY = around.pullY || 0; A.pullZ = around.pullZ || 0; A.gravity = around.gravity ?? 1;
     world.heroAir = A;
@@ -817,6 +820,10 @@ function frame(t, interval) {
   input.take(t0);
   if (input !== touch) input.flyPressed = false;          // (the benchmark's driver does not clear this itself)
   sim.probePoints[0] = player.x; sim.probePoints[1] = player.z; sim.probePoints[2] = camera.aim.x; sim.probePoints[3] = camera.aim.z;
+  // (H9: the fourth, the casting palm while a Wind or Storm cast's arm is up: the power's own air there, for the
+  // casting sleeve; outBuf[18], pr[72..75])
+  { const hand = world.heroCastHand, on = !!hand && (world.castKind === 0 || world.castKind === 5) && (world.heroCastW || 0) > 0;
+    sim.palmProbe = on ? 1 : 0; if (on) { sim.probePoints[6] = hand[0]; sim.probePoints[7] = hand[2]; } }
   // (the third spot the simulation is asked about: the one the powers watch, a whirl walking by itself; and what it
   // says of the aim and of that spot, for the powers: water, heat, fire)
   { const w = powers.watch, a = powers.aimIs; sim.probePoints[4] = w.on ? w.x : player.x; sim.probePoints[5] = w.on ? w.z : player.z;

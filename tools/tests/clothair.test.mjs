@@ -62,6 +62,17 @@ for (const fps of [30, 60]) {
   const lee = iOf(1, 2), wind = iOf(1, 4);   // (120 degrees: right side, lee of a wind blowing to +x? the wind blows toward +x: lee is +x)
   assert.ok(c.off[3 * lee] > c.off[3 * wind] + .02, 'the lee side blows out further than the windward side');
 }
+// (g) a Wind cast's own gust at the casting palm (outBuf[18]): the casting (right) sleeve rises more than in the
+// prevailing wind alone; the other sleeve no differently
+{
+  const j = S.j, u = S.u, palm = { x: u[0] + j[69], y: u[1] + j[70], z: u[2] + j[71] };
+  const base = { ...still, wx: 2 }, gust = { ...base, palm: 1, palmX: palm.x, palmY: palm.y, palmZ: palm.z, palmWx: 18, palmWz: 0, palmW: 1 };
+  const a = new AirCloth(), b = new AirCloth(); run(a, S, base, 120, 1 / 30, null, 1); run(b, S, gust, 120, 1 / 30, null, 1);
+  const R = 3 * iOf(2, 1), L = 3 * iOf(2, 0), up = c => c.off[R + 1], left = c => Math.hypot(c.off[L], c.off[L + 1], c.off[L + 2]);
+  rows.push(`(g) the right sleeve casting Wind (18 m/s at the palm) rises ${(up(b) * 100).toFixed(1)} cm, in the prevailing 2 m/s alone ${(up(a) * 100).toFixed(1)} cm; the left sleeve ${(left(b) * 100).toFixed(2)} against ${(left(a) * 100).toFixed(2)} cm`);
+  assert.ok(up(b) > up(a) + .005, 'the cast lifts its sleeve no more than the wind');
+  assert.ok(Math.abs(left(b) - left(a)) < 1e-9, 'the other sleeve moves with the cast');
+}
 // (d) not finite never: a 40 m/s gust, a jump of 500 m, dt 0.1
 {
   const c = new AirCloth(); run(c, S, { ...still, wx: 40, wz: -30, w: 12 }, 60, 1 / 30);
