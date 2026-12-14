@@ -4,6 +4,7 @@ import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 import { SLAM_MARK, CRATER } from '../../game/crater.js';
 import { PG, CRUSH_RING } from '../../game/powerground.js';
 import { AVAL } from '../../game/avalanche.js';
+import { FINES, alphaOf, stokes } from '../../game/fines.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -65,6 +66,9 @@ export const POWERGROUND = typeof location === 'undefined' || new URLSearchParam
 export const SLOPES = typeof location === 'undefined' || new URLSearchParams(location.search).get('slopes') !== '0';
 // ?drift=0 builds the sand and snow's pickup as before round G2 (Owen's flux, game/drift.js)
 export const DRIFTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('drift') !== '0';
+// ?fines=0 builds the sand and snow stage as before round G7 (fine dust in suspension, game/fines.js). It needs the
+// ground's memory round's transport and Owen's flux: with ?memory=0 or ?drift=0 it is off too.
+export const FINES_ON = MEMORY && DRIFTS && (typeof location === 'undefined' || new URLSearchParams(location.search).get('fines') !== '0');
 const f32s = x => { const t = String(x); return /[.e]/.test(t) ? t : t + '.0'; };
 export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
@@ -1124,6 +1128,21 @@ ${MEMORY ? `// the rim of a world's window (see the transport below): sand, snow
 const RIM_MM = 16.0; const RIM_K = 524288.0; const RIM_CAP = 20000.0;
 // (the least load, mm over a pair of cells, a side carries: game/drift.js DRIFT.gate, scaled with morfac)
 const GATE = ${f32s(DRIFT.gate * DRIFT.morfac)};
+${FINES_ON ? `// ---- round G7 (game/fines.js): the fine dust the air holds up, a word a cell: its load (um of the bed's sand, not mm:
+// a millimetre's thousandths would be below a 16-bit float's normal range) and the depth of its layer (m), the last
+// run's and this run's. The rim of a world's window counts the fines it lets out in rimNow[4], in 1/FINES_RIM um
+// (4096 x 54 um x 16384 = 3.6e9: fits).
+@group(1) @binding(20) var<storage, read> finesLast : array<u32>;
+@group(1) @binding(21) var<storage, read_write> finesNow : array<u32>;
+const FINES_RIM = 16384.0;
+fn finesAt(p : vec2i) -> vec2f { return unpack2x16float(finesLast[u32(p.y) * u32(U.a.w) + u32(p.x)]); }
+// The dust knocked up a second (um of bed) under a wind u (m/s at 10 m): sandblasting, alpha x Owen's sand flux, in
+// real time (no MORFAC: the air's load is not the bed's shape). = fines.js emission()
+fn finesEmit(u : f32) -> f32 { return ${f32s(alphaOf() * 1e6 / FINES.rhoBed)} * owenFlux(${f32s(USTAR_PER_U)} * u, ${f32s(DRIFT.sand.ust)}); }
+// The share that settles out in dt from a layer h m deep (Stokes' ${(stokes() * 100).toFixed(1)} cm/s for ${FINES.d * 1e6} um), and that rain of r mm/h
+// washes out. = fines.js settleShare()
+fn finesSettle(dt : f32, h : f32, r : f32) -> f32 { return 1.0 - exp(-dt * (${f32s(stokes())} / max(h, ${f32s(FINES.start)}) + ${f32s(FINES.washA)} * pow(max(r, 0.0), ${f32s(FINES.washB)}))); }
+` : ''}
 
 ` : ''}${DRIFTS ? `// Drifting (game/drift.js, round G2): Owen's saltation flux, kg/m/s, for a friction velocity us over a bed whose
 // threshold is ust: C (rho_air / g) us^3 (1 - ust^2 / us^2), nought below it.
@@ -1294,7 +1313,10 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
   var byWater = 0.0;            // sand that running water brought in less what it took out (mm)
   let wo = U.world.z > 0.0;
   let rimCell = p.x == 0 || p.y == 0 || p.x == n - 1 || p.y == n - 1;
-  if (dot(aC + aL + aR + aD + aU, vec4f(1.0)) + (wc0 + dot(wl, vec4f(1.0))) * 1000.0 > GATE || (wo && rimCell)) {
+${FINES_ON ? `  // (round G7: the fine dust, here and round, as its last run left it: load (um) and its layer's depth (m))
+  let fiC = finesAt(p); let fiL = finesAt(pL); let fiR = finesAt(pR); let fiD = finesAt(pD); let fiU = finesAt(pU);
+  var fines = fiC.x; var finesH = fiC.y;
+` : ''}  if (dot(aC + aL + aR + aD + aU, vec4f(1.0)) + (wc0 + dot(wl, vec4f(1.0))) * 1000.0${FINES_ON ? ' + (fiC.x + fiL.x + fiR.x + fiD.x + fiU.x) * 0.001' : ''} > GATE || (wo && rimCell)) {
     let q0 = cellPos(p); let e = 0.5 / f32(n); let hc = 0.5 * cell;
     // the wind at the middle of each side (both cells that share a side work it out at the same spot)
     var wL = textureSampleLevel(tWind, sLin, uv - vec2f(e, 0.0), 0.0).xy; var wR = textureSampleLevel(tWind, sLin, uv + vec2f(e, 0.0), 0.0).xy;
@@ -1367,11 +1389,31 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
         atomicAdd(&rimNow[0], u32(gone.x + cellRand(p, 7u))); atomicAdd(&rimNow[1], u32(gone.y + cellRand(p, 8u))); atomicAdd(&rimNow[2], u32(gone.z + cellRand(p, 9u)));
       }
       if (inK > 0.0) { atomicAdd(&rimNow[3], u32(min(inK, 1.0) * RIM_K + cellRand(p, 10u))); }
-    }
+${FINES_ON ? `      // (the fine dust likewise: what blows out over the rim, and as much in on the far side; it hangs high, so a cliff
+      // at the rim does not hold it back, nor water under it)
+      let rimKF = k * (max(-fL0, 0.0) * (1.0 - inL) + max(fR0, 0.0) * (1.0 - inR) + max(-fD0, 0.0) * (1.0 - inD) + max(fU0, 0.0) * (1.0 - inU));
+      let inKF = k * (max(fL0, 0.0) * (1.0 - inL) + max(-fR0, 0.0) * (1.0 - inR) + max(fD0, 0.0) * (1.0 - inD) + max(-fU0, 0.0) * (1.0 - inU));
+      if (inKF > 0.0 && sumIn > 1e-6) { fines += f32(rimLast[4]) / FINES_RIM * (inKF / sumIn); }
+      let goneF = min(rimKF, 1.0) * fiC.x * FINES_RIM;
+      if (goneF > 0.0) { atomicAdd(&rimNow[4], u32(goneF + cellRand(p, 12u))); }
+      fines -= min(rimKF, 1.0) * fiC.x;
+` : ''}    }
     
     // lifted water: by the same sides (it hangs above the ground, so water under it does not stop it)
     let wIn4 = vec4f(max(fL, 0.0) * inL, max(-fR, 0.0) * inR, max(fD, 0.0) * inD, max(-fU, 0.0) * inU) * k;
     wair = wc0 + dot(wIn4, wl) - outK * wc0;
+${FINES_ON ? `    // (round G7: the fine dust by the same sides, as the lifted water goes: it hangs high, so neither a cliff nor water
+    // under it holds it back. A side carries where the pair holds the gate's load of it, judged alike by both cells;
+    // the layer's depth goes with the mass, as the loft does. What leaves over the rim of a world's window: above.)
+    let gateF = step(vec4f(GATE * 1000.0), vec4f(fiC.x + fiL.x, fiC.x + fiR.x, fiC.x + fiD.x, fiC.x + fiU.x));
+    let fsL = fL0 * gateF.x; let fsR = fR0 * gateF.y; let fsD = fD0 * gateF.z; let fsU = fU0 * gateF.w;
+    let fInM = k * vec4f(max(fsL, 0.0) * inL * fiL.x, max(-fsR, 0.0) * inR * fiR.x, max(fsD, 0.0) * inD * fiD.x, max(-fsU, 0.0) * inU * fiU.x);
+    let fOut = k * (max(-fsL, 0.0) * inL + max(fsR, 0.0) * inR + max(-fsD, 0.0) * inD + max(fsU, 0.0) * inU);
+    fines += dot(fInM, vec4f(1.0)) - fOut * fiC.x;
+    if (fines > 1e-6) {
+      let hFN = vec4f(fiL.y, fiR.y, fiD.y, fiU.y);
+      finesH = clamp(fiC.y + dot(fInM, hFN - vec4f(fiC.y)) / fines, min(fiC.y, min(min(hFN.x, hFN.y), min(hFN.z, hFN.w))), max(fiC.y, max(max(hFN.x, hFN.y), max(hFN.z, hFN.w))));
+    }` : ''}
     // how high it hangs: the height each side brings, weighted by the mass (mm) it brings with it; what leaves takes
     // the cell's own height, so a cell's height changes only by what comes in (bounded by the heights round it)
     let mIn = wIn4 * (vec4f(dot(aL.xyz, vec3f(1.0)) * dryN.x, dot(aR.xyz, vec3f(1.0)) * dryN.y, dot(aD.xyz, vec3f(1.0)) * dryN.z, dot(aU.xyz, vec3f(1.0)) * dryN.w) + wl * 1000.0);
@@ -1593,7 +1635,24 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
   let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
-  ${MEMORY ? `// snowfall when it is cold enough: the water that falls, as snow of SNOW_RHO (game/drift.js, 350 kg/m3: snow that has
+${FINES_ON ? `  // ---- round G7 (game/fines.js finesStep): the fine dust. Saltating sand knocks it loose from open, dry sand
+  // (sandblasting: alpha x Owen's flux, in real time; roots hold it as they hold the sand), and it is paid for out of
+  // the bed's sand; it starts in the saltation layer (${FINES.start} m) and mixes with what hangs here by mass; the layer
+  // deepens at kappa u* (the wind's turbulence) + w* (the day's convection, ${FINES.wStar} m/s) to the mixed layer's ${FINES.top} m;
+  // it settles at Stokes' speed over the layer's depth and the rain washes it out, and what comes down lies as sand
+  // again. Nothing made or lost.
+  let fUp = min(finesEmit(max(uS, uLift)) * dt * openSand * dry * (1.0 - 0.85 * smoothstep(0.15, 0.6, s0.z)), max(sand, 0.0) * 1e5);
+  let fAll = max(fines, 0.0) + fUp;
+  if (fAll > 0.0) {
+    finesH = (max(fines, 0.0) * finesH + fUp * ${f32s(FINES.start)}) / fAll;
+    finesH = min(finesH + dt * (${f32s(FINES.kappa * USTAR_PER_U)} * u + ${f32s(FINES.wStar)}), ${f32s(FINES.top)});
+  }
+  let fDown = fAll * finesSettle(dt, finesH, rainHere * 3.6e6);
+  fines = fAll - fDown;
+  sand += (fDown - fUp) * 1e-6;
+  // (stored as 16-bit floats, the load rounded at random in proportion: see dither16)
+  finesNow[u32(p.y) * u32(n) + u32(p.x)] = pack2x16float(vec2f(dither16(finiteOr(fines, 0.0), cellRand(p, 13u)), clamp(finiteOr(finesH, ${f32s(FINES.start)}), 0.0, ${f32s(FINES.top)})));
+` : ''}  ${MEMORY ? `// snowfall when it is cold enough: the water that falls, as snow of SNOW_RHO (game/drift.js, 350 kg/m3: snow that has
   // settled a little; the same the melt gives back, 0.35 m of water a metre, and the wind drifts). Until this round it
   // came down at 3 times its water and melted at 0.35: each freeze and thaw made 5 % more water.
   snow += rainHere * dt * ${f32s(1000 / SNOW_RHO)} * step(s0.y, 0.5);` : 'snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough'}
