@@ -53,6 +53,9 @@ export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(lo
 // sheet's slump and the window's rim; lifted water moved by sides): the Slam presses its old hollow again.
 export const MEMORY = typeof location === 'undefined' || new URLSearchParams(location.search).get('memory') !== '0';
 export const CRATERS = MEMORY;
+// ?wetsand=0 builds the sand's grip before the wet-sand slide law (round G4w; the fine helper's prints and mud use the
+// same switch: game/wetsand.js on its branch)
+export const WETSAND = typeof location === 'undefined' || new URLSearchParams(location.search).get('wetsand') !== '0';
 // ?powerground=0 builds the ground before round G4 (what the powers leave on the ground: game/powerground.js)
 export const POWERGROUND = typeof location === 'undefined' || new URLSearchParams(location.search).get('powerground') !== '0';
 // ?slopes=0 builds the ground state before round G3 (the earth the powers moved does not slump: game/slopes.js)
@@ -1112,8 +1115,12 @@ fn relaxOf(dt : f32, uT : f32, wf : f32) -> f32 { return 1.0 - exp(-dt * (max(uT
 // (damp sand stands steep, glass does not move at all); "slide" is how much of it is already moving.
 fn tanSand(hold : f32, slide : f32, g : f32) -> f32 {
   let base = mix(0.66, ${SAND_MOTION ? '0.51' : '0.57'}, slide);
-  // (fused to glass it stands steep, but not as a pillar: sand dug out round it or blown onto it still slides)
-  return min(base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);
+  ${WETSAND ? `// (round G4w: the grip under 1 adds to the angle (roots, and damp sand's cohesion as a height over a cell: see
+  // GROUND's hold); below nought the sand is saturated: at rest it stands as dry sand does under water, and once moving
+  // it flows as a liquid, at 0.18 (10 degrees): quicksand, a beach's swash)
+  if (hold < -0.5) { return mix(0.66, 0.18, slide) / pow(clamp(g, 0.2, 5.0), 0.8); }
+  return min(base + ${f32s(2.2 * 0.66)} * min(hold, 1.0) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);` : `// (fused to glass it stands steep, but not as a pillar: sand dug out round it or blown onto it still slides)
+  return min(base * (1.0 + 2.2 * min(hold, 1.0)) + max(hold - 1.0, 0.0) * 60.0, 2.5) / pow(clamp(g, 0.2, 5.0), 0.8);`}
 }
 fn tanSnow(slide : f32, g : f32) -> f32 { return mix(0.84, 0.34, slide) / pow(clamp(g, 0.2, 5.0), 0.8); }
 fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> f32 {
@@ -1911,7 +1918,17 @@ fn groundCell(id : vec3u) -> u32 {
   // them again.)
   if (broke > 0.0 && glass < 0.15) { glass = -min(0.4 + 0.6 * fused, 1.0); }
   else if (glass < 0.0) { glass = min(glass + dt * (0.004 + 0.03 * smoothstep(7.0, 20.0, u)), 0.0); }
-  hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0)${LIQUIDS && MEMORY ? ' * (1.0 - wash)' : ''} + max(glass, 0.0) * 4.0;
+  ${WETSAND ? `// (round G4w: the grip is roots and damp sand's cohesion, no longer wetness itself. Bridges of water between the
+  // grains hold them (capillary cohesion, c up to ~1 kPa: Lu & Likos), most at some tenths of the pores full and none
+  // dry or full (= wetsand.js capillary()). A cohesive face stands upright to H_c = 4 c / gamma tan(45 + phi / 2) =
+  // 4 x 1000 / 18600 x 1.86 = 0.40 m: so damp sand adds 0.40 m x c / c_max to the height a face holds, over a cell an
+  // angle of 0.40 c / cell (3 m cells: 33 to 38 degrees); a step of a print's size stands, a tall slope does not. Until
+  // this round any damp sand stood at 65 degrees however tall. Saturated (under water, under a running sheet, or
+  // wetter than 0.97) it is marked below nought: see tanSand.)
+  let capW = smoothstep(0.03, 0.2, wet) * (1.0 - smoothstep(0.7, 0.97, wet));      // = wetsand.js capillary()
+  let saturated = max(max(underWater, step(0.97, wet)), ${LIQUIDS ? 'step(0.5, wash)' : '0.0'});
+  hold = select(min(0.5 * smoothstep(0.2, 0.7, fuel) + ${f32s(0.40 / (2.2 * 0.66))} * capW / cell, 1.0), -1.0, saturated > 0.5) + max(glass, 0.0) * 4.0;`
+  : `hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0)${LIQUIDS && MEMORY ? ' * (1.0 - wash)' : ''} + max(glass, 0.0) * 4.0;`}
   ${POWERGROUND ? `// (round G4: damp ground frozen hard is cemented, as glass is: it stands, the wind takes none of its sand and a foot
   // kicks none up (the sand and snow stage reads the grip over 1 as cemented). Frozen: as much as the band under nought
   // says its ice has formed (all of it at -1 degree and below: see thawStep), with water in the pores (wet over 0.15,
