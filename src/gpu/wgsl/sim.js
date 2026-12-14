@@ -1714,6 +1714,9 @@ export const WIND_MEMORY = typeof location === 'undefined' || new URLSearchParam
 // degrees off square to the wind (so gusts come as patches, not endless bars), with amplitude sqrt(2 x the
 // spectrum's variance over the mode's step) of sigma and a fixed phase (a cosine's variance is a2 / 2). Worked out
 // here once; the shader and the twin (tools/tests/gusts.test.mjs) read the same table.
+// ?plume=0 keeps the heat in wind.w where it rose (round W5; see WIND)
+export const PLUME = typeof location === 'undefined' || new URLSearchParams(location.search).get('plume') !== '0';
+export const PLUME_TAU = 12;
 export const GUSTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('gusts') !== '0';
 export const GUST = { L: 170, iPerGust: 0.6, kapLo: 0.05, cell: 12, n: 12 };
 export function gustModes(G = GUST) {
@@ -1773,10 +1776,11 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   let cL = textureLoad(tWind, max(p + vec2i(-1, 0), vec2i(0)), 0); let cR = textureLoad(tWind, min(p + vec2i(1, 0), m), 0);
   let cD = textureLoad(tWind, max(p + vec2i(0, -1), vec2i(0)), 0); let cU = textureLoad(tWind, min(p + vec2i(0, 1), m), 0);
 ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the air at the cell's corners, and the limiter's fourth cell)
-  let cLD = textureLoad(tWind, clamp(p + vec2i(-1, -1), vec2i(0), m), 0).xy; let cRD = textureLoad(tWind, clamp(p + vec2i(1, -1), vec2i(0), m), 0).xy;
-  let cLU = textureLoad(tWind, clamp(p + vec2i(-1, 1), vec2i(0), m), 0).xy; let cRU = textureLoad(tWind, clamp(p + vec2i(1, 1), vec2i(0), m), 0).xy;
+  let cLD = textureLoad(tWind, clamp(p + vec2i(-1, -1), vec2i(0), m), 0); let cRD = textureLoad(tWind, clamp(p + vec2i(1, -1), vec2i(0), m), 0);
+  let cLU = textureLoad(tWind, clamp(p + vec2i(-1, 1), vec2i(0), m), 0); let cRU = textureLoad(tWind, clamp(p + vec2i(1, 1), vec2i(0), m), 0);
   // carried along by itself
   let adv = textureSampleLevel(tWind, sLin, uv - c0.xy * dt / size, 0.0);
+  var wMc = adv.w;      // (the rising heat, carried the same way: see PLUME)
   // (round "wind": the look-up alone smears the air as a diffusion of about u x cell / 2, 180 m2/s at 30 m/s, and a
   // stream's wake or an eddy was gone within a few cells. MacCormack's correction takes the smear back out: carry
   // back, carry that forward again, and add half the difference. For a look-up less than a cell back, with the
@@ -1788,9 +1792,11 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   var v = adv.xy - 0.5 * (fa.x * (cL.xy + cR.xy - 2.0 * c0.xy) + fa.y * (cD.xy + cU.xy - 2.0 * c0.xy));
   {
     let bx = c0.x > 0.0; let bz = c0.y > 0.0;
-    let nx = select(cR.xy, cL.xy, bx); let nz = select(cU.xy, cD.xy, bz);
+    let nx = select(cR, cL, bx); let nz = select(cU, cD, bz);
     let nd = select(select(cRU, cLU, bx), select(cRD, cLD, bx), bz);
-    v = clamp(v, min(min(c0.xy, nx), min(nz, nd)), max(max(c0.xy, nx), max(nz, nd)));
+    let lo4 = min(min(c0, nx), min(nz, nd)); let hi4 = max(max(c0, nx), max(nz, nd));
+    v = clamp(v, lo4.xy, hi4.xy);
+    wMc = clamp(adv.w - 0.5 * (fa.x * (cL.w + cR.w - 2.0 * c0.w) + fa.y * (cD.w + cU.w - 2.0 * c0.w)), lo4.w, hi4.w);
   }
 ` : `  let adv = textureSampleLevel(tWind, sLin, uv - c0.xy * dt / size, 0.0);
   var v = adv.xy;
@@ -1900,7 +1906,17 @@ ${WIND_MEMORY ? `  // The weather holds the air near the ground to its own wind,
                  textureSampleLevel(tS, sLin, uv + vec2f(0.0, e), 0.0).y - textureSampleLevel(tS, sLin, uv - vec2f(0.0, e), 0.0).y);
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;`}
   // (over white-hot ground harder still: up to 26 m/s)
-  var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;
+  ${PLUME && WIND_MEMORY ? `// (round W5: the heat that has risen drifts off with the wind and keeps rising as it goes, a plume that leans down
+  // wind, in place of being pulled back to its own cell's in 0.15 s. Over its source it comes to the source's rise as
+  // fast as before (a fifth a step); elsewhere it is what the air carried in (MacCormack, limited, above), eased away
+  // in PLUME_TAU s. A bent-over plume rises as z = 1.6 F^1/3 x^2/3 / U (Briggs), x = U t, so its rise w = dz/dt
+  // slows as t^-1/3: to 0.46 of its first second's by 10 s and 0.37 by 20 s. An exponential of 12 s keeps 0.47 at
+  // 10 s and then lets go faster, so a plume ends within some 150 m of its fire at 12 m/s. The baked terrain's rise
+  // (cfdUp) is held to what it settled at before, so it does not build up under the longer memory)
+  let src = clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0);
+  let cfdBase = cfdUp * 0.25 * dt / (1.0 - pow(0.8, PERIOD));
+  let carried = (wMc - cfdBase) * exp(-dt / ${PLUME_TAU.toFixed(1)});
+  var up = max(carried, mix(carried, src, 1.0 - pow(0.8, PERIOD))) + cfdBase;` : `var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;`}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else

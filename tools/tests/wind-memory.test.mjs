@@ -7,10 +7,11 @@
 //   hill       a steady 12 m/s wind past the lab's hill at (384, 150): reversed air behind it (an eddy)
 //   bounded    2 minutes of calm, and of a storm with gusts: the grid's kinetic energy stays bounded, no NaN
 //   updraft    a hot patch (heat in wind.w) draws the air in by the mass it lifts: inflow ~ (up / H_BL) R / 2
+//   plume      a fire's rising heat in a 12 m/s wind drifts off down wind (round W5): how far it stays over 30 %
 // The twin rounds every stored value to 16 bits as the GPU's rgba16float texture does. It is a model of the shader,
 // not the shader: tools/tests/wind-wake.js measures the game itself.
 //   node tools/tests/wind-memory.test.mjs          (prints the numbers; exits 1 on a failure)
-import { WIND_KEEP as KEEP0 } from '../../src/gpu/wgsl/sim.js';
+import { WIND_KEEP as KEEP0, PLUME_TAU } from '../../src/gpu/wgsl/sim.js';
 // (KEEP='{"eps":0.1}' tries other numbers; ONLY=wake,hill runs some of the scenarios)
 const WIND_KEEP = Object.assign({}, KEEP0, process.env.KEEP ? JSON.parse(process.env.KEEP) : {});
 import { generate, meta } from '../../src/world/places/lab.js';
@@ -49,7 +50,7 @@ export function step(g, env, mode = 'new') {
     const k = (j * N + i) * 4, x = (i + 0.5) * CW, z = (j + 0.5) * CW;
     const C = c => at(w, i, j, c), L = c => at(w, i - 1, j, c), R = c => at(w, i + 1, j, c), D = c => at(w, i, j - 1, c), U = c => at(w, i, j + 1, c);
     sample(w, x - C(0) * dt, z - C(1) * dt, adv);
-    let vx = adv[0], vz = adv[1];
+    let vx = adv[0], vz = adv[1], wMc = adv[3];
     if (mode === 'new') {
       // MacCormack in one pass (see the shader), then the limiter over the four cells the look-up fell between
       const fx = Math.min(Math.abs(C(0)) * dt / CW, 1), fz = Math.min(Math.abs(C(1)) * dt / CW, 1), ax = fx * (1 - fx), az = fz * (1 - fz);
@@ -61,6 +62,8 @@ export function step(g, env, mode = 'new') {
         const lo = Math.min(a, b, d, e), hi = Math.max(a, b, d, e);
         if (c === 0) vx = Math.min(hi, Math.max(lo, vx)); else vz = Math.min(hi, Math.max(lo, vz));
       }
+      { const a = C(3), b = at(w, i + si, j, 3), d = at(w, i, j + sj, 3), e = at(w, i + si, j + sj, 3);
+        wMc = Math.min(Math.max(a, b, d, e), Math.max(Math.min(a, b, d, e), adv[3] - 0.5 * (ax * (L(3) + R(3) - 2 * C(3)) + az * (D(3) + U(3) - 2 * C(3))))); }
     }
     if (env.only === 'advect') { o[k] = f16(vx); o[k + 1] = f16(vz); o[k + 2] = 0; o[k + 3] = 0; continue; }
     let div = (R(0) - L(0) + U(1) - D(1)) / (2 * CW);
@@ -119,7 +122,8 @@ export function step(g, env, mode = 'new') {
       const e = CW, gT = [(env.heat(x + e, z) - env.heat(x - e, z)) / 0.02, (env.heat(x, z + e) - env.heat(x, z - e)) / 0.02];   // (temperature from the updraft it gave)
       vx += Math.min(600, Math.max(-600, gT[0])) * 0.02 * dt; vz += Math.min(600, Math.max(-600, gT[1])) * 0.02 * dt;
     }
-    const up = adv[3] + (Tup - adv[3]) * 0.2;
+    let up = adv[3] + (Tup - adv[3]) * 0.2;
+    if (mode === 'new') { const carried = wMc * Math.exp(-dt / PLUME_TAU); up = Math.max(carried, carried + (Tup - carried) * 0.2); }
     const sp = Math.hypot(vx, vz); if (sp > 70) { vx *= 70 / sp; vz *= 70 / sp; }
     o[k] = f16(vx); o[k + 1] = f16(vz); o[k + 2] = f16(Math.min(4000, Math.max(-4000, pr))); o[k + 3] = f16(up);
   }
@@ -174,6 +178,15 @@ function bounded(mode, storm) {
   for (let s = 0; s < 30 * 120; s++) { step(g, env, mode); env.drift[0] += env.wind[0] * DT; env.drift[1] += env.wind[1] * DT; if (s % 300 === 299) es.push(energy(g)); }
   return { energy: es.map(e => +(e / 1e6).toFixed(3)), finite: finite(g), grows: es[es.length - 1] > 1.5 * Math.max(...es.slice(0, 4)) };
 }
+// a fire's heat (a 24 m patch rising at 10 m/s) in a steady 12 m/s wind: how far down wind of the patch's edge the
+// rising air is still over 30 % of the source's
+function plume(mode) {
+  const g = makeGrid(), env = { wind: [12, 0], gust: 0, terrain: false, drift: [0, 0], heat: (x, z) => Math.hypot(x - 200, z - 384) < 24 ? 10 : 0 };
+  fill(g, 12, 0);
+  for (let s = 0; s < 30 * 30; s++) step(g, env, mode);
+  let far = 0; for (let i = 0; i < N; i++) { const x = (i + 0.5) * CW; if (x <= 224) continue; if (g.w[(32 * N + i) * 4 + 3] > 3) far = Math.max(far, x - 224); }
+  return { reach: far, finite: finite(g) };
+}
 function updraft(mode) {
   const g = makeGrid(), R = 60, up = 12, env = { wind: [0.01, 0], gust: 0, terrain: false, drift: [0, 0], heat: (x, z) => Math.hypot(x - 384, z - 384) < R ? up : 0 };
   fill(g, 0.01, 0);
@@ -188,7 +201,7 @@ if (process.argv[1] && import.meta.url.endsWith(process.argv[1].split('/').pop()
 function main() {
 const res = {}, fails = [];
 const ONLY = process.env.ONLY ? process.env.ONLY.split(',') : null, MODES = process.env.MODES ? process.env.MODES.split(',') : ['old', 'new'];
-const RUNS = { carry, wake, hill, calm: m => bounded(m, false), storm: m => bounded(m, true), updraft };
+const RUNS = { carry, wake, hill, calm: m => bounded(m, false), storm: m => bounded(m, true), updraft, plume };
 for (const mode of MODES) { res[mode] = {}; for (const [k, f] of Object.entries(RUNS)) if (!ONLY || ONLY.includes(k)) res[mode][k] = f(mode); }
 if (ONLY || !res.old || !res.new) { console.log(JSON.stringify(res)); process.exit(0); }
 
@@ -201,6 +214,7 @@ want('wake: the air runs on 100 m past the rim after the stream stops', N_.wake.
 want('hill: reversed air behind the hill', N_.hill.reversedCellsMean >= 1);
 want('calm: bounded, finite', !N_.calm.grows && N_.calm.finite);
 want('storm: bounded, finite', !N_.storm.grows && N_.storm.finite);
+want('plume: the heat drifts 60 to 250 m down wind of its fire (it stayed within a cell)', N_.plume.reach >= 60 && N_.plume.reach <= 250 && O_.plume.reach < 30);
 want('updraft: inflow within a factor 2 of (up/H) R/2', N_.updraft.inflow > 0.5 * N_.updraft.theory && N_.updraft.inflow < 2 * N_.updraft.theory);
 if (fails.length) { console.log('FAILED:\n ' + fails.join('\n ')); process.exit(1); }
 console.log('wind-memory: all pass');

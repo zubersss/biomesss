@@ -5412,3 +5412,16 @@ at 0.3 the wind swung between 0.7 and 1.3 times its mean with no spectrum behind
   0.443). The gust at a spot depends only on the air's drift, so it is the same at any frame rate.
 - **Cost**: 12 cosines and 12 multiply-adds a cell in place of two value noises (8 hashes): about +40 ALU a cell at
   65k cells every frame, well under 0.05 ms on the S23. No texture loads.
+
+## Heat that drifts: a fire's plume leans down wind (2026-12-14, physics round W5, claude/phys-wind)
+wind.w (the heat rising, read by the clouds and the particles) was pulled to its own cell's source a fifth every step
+(in some 0.15 s), so a fire's rising air stood over the fire in any wind and never trailed off down it.
+- **WIND** (`gpu/wgsl/sim.js`, `PLUME_TAU`): w is carried like the wind (the same one-pass MacCormack and limiter,
+  no new loads: the corners were already read). Over a source it still comes to the source's rise at a fifth a
+  step. Elsewhere it keeps what the air carried in, eased away in 12 s. A bent-over plume's rise slows as t^-1/3
+  (Briggs), to 0.46 by 10 s; the exponential keeps 0.47 at 10 s and ends the plume within about 150 m at 12 m/s.
+  The baked terrain rise (cfdUp) is held to its old settled value so it does not build up. wind.w still means heat
+  only. `?plume=0` restores the old.
+- **Twin** (`wind-memory.test.mjs`, plume): a 24 m patch rising at 10 m/s in a 12 m/s wind stays over 3 m/s for
+  0 -> 130 m past its edge.
+- **Cost**: about 15 ALU a cell. No loads (the four corners are now read as whole texels, which costs the same).
