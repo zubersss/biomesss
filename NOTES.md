@@ -5439,3 +5439,16 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   `tools/tests/wetsand.test.mjs`: the grip's shape, the repose angles, mud, and that the shaders carry it.
 - **Switch** `?wetsand=0`. **Cost**: a few ALU per cell in the ground state (two smoothsteps), one in FINE on print cells;
   nothing in the picture. Not rigged: the print slump and the mud (their twins are tested); not timed on the phone.
+
+## Ice under load (physics round F5, branch claude/phys-fine)
+- **Thin ice gives way** (`game/iceload.js`, WATER_DEPTH): Gold's rule P < A h^2 (P kg, h cm; A 17.5 kg/cm2 where
+  sheets failed, 3.5 for safe going): 80 kg goes through under 2.1 cm, is safe on 4.8 cm. The plate's characteristic
+  length (E h^3 / (12 (1 - nu^2) rho_w g))^(1/4) is some 0.8 m at 2 cm, so it breaks over a couple of metres: the water's
+  3 m cell under the foot, where water lies under the ice; its ice becomes water (mass kept) and refreezes as open
+  water does.
+- **Rig** (`tools/tests/ice-load.js`, lab pond, ice written in, the foot on it 10 steps; ?iceload=0 -> new): 1.5 cm
+  sheet 0.010 (melting) -> 0 (gone through); 5 cm sheet 0.0444 -> 0.0444 (holds; the lab's air melts some). Node twin
+  `tools/tests/iceload.test.mjs`.
+- **Not done**: the snow path (trodden snow packed, so walking along a trail is easier): the player does not read the
+  fine window back; that needs a lane in the probe. Cracks drawn on ice between 2.1 and 4.8 cm.
+- **Switch** `?iceload=0`. **Cost**: one compare and a box test per iced cell in the water stage; nothing else.

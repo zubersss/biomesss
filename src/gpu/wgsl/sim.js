@@ -2,6 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../g
 import { WAKES } from '../../game/splash.js';
 import { FLOATS, DRIFT } from '../../game/float.js';
 import { WETSAND, WET, CAPILLARY_WGSL } from '../../game/wetsand.js';
+import { ICELOAD, iceFails } from '../../game/iceload.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -962,6 +963,9 @@ fn depthCell(id : vec3u) -> bool {
     let melt = min(ice, warm * 0.00012 * dt);
     ice -= melt; d += melt;
     ice -= shatterOf(q, v0.z);
+    ${ICELOAD ? `// (ice too thin for the player's weight gives way in the cell under the foot and is water again: game/iceload.js,
+    // F5; it freezes over again as open water does)
+    if (ice < ${iceFails().toFixed(4)} && d > 0.02 && U.c1.x > 0.5 && all(abs(q - U.foot.xy) < vec2f(0.5 * U.a.z))) { d += ice; ice = 0.0; }` : ''}
   }
   let eaten = swallowOf(q, false);
   d *= 1.0 - eaten; ice *= 1.0 - eaten;
