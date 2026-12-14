@@ -9,16 +9,27 @@ const n = map.n, cell = map.cell, A = cell * cell, out = {}, fails = [], on = ne
 const want = (name, ok, info) => { if (!ok) fails.push(name + ' ' + JSON.stringify(info)); };
 sim.setSchedule(2); sim.reset(); powers.reset(); h.clearBrushes(); world.time = 0; world.dt = 1 / 30; world.wind = [0.01, 0]; world.rain = 0; world.gust = 0;
 // (let what stands past its angle of rest at the start run first: the hill settles before the test)
-await h.run(900);
-const H0 = await h.read('H'), L0 = await h.read('L'), M0 = await h.read('M');
-// a loaded slope: steepest drop to a neighbour 32..45 degrees, over 0.5 m of snow, nothing running; the highest such
+await h.run(300);
+const G = await h.read('G'), M0 = await h.read('M');
+// a slope of the land itself at 32..42 degrees, high on the hill, nothing running; there a slab of 1 m of snow is laid
 let best = -1, bestH = -1e9;
 for (let j = 2; j < n - 2; j++) for (let i = 2; i < n - 2; i++) {
-  const k = j * n + i; if (L0[k * 4 + 1] < 0.5 || M0[k * 4 + 1] > 0.3) continue;
-  const drop = Math.max(H0[k] - H0[k - 1], H0[k] - H0[k + 1], H0[k] - H0[k - n], H0[k] - H0[k + n]), deg = Math.atan(drop / cell) * 180 / Math.PI;
-  if (deg >= 32 && deg <= 45 && H0[k] > bestH) { bestH = H0[k]; best = k; }
+  const k = j * n + i; if (M0[k * 4 + 1] > 0.3) continue;
+  const drop = Math.max(G[k] - G[k - 1], G[k] - G[k + 1], G[k] - G[k - n], G[k] - G[k + n]), deg = Math.atan(drop / cell) * 180 / Math.PI;
+  if (deg >= 32 && deg <= 42 && G[k] > bestH) { bestH = G[k]; best = k; }
 }
-if (best < 0) throw Error('no loaded slope found');
+if (best < 0) throw Error('no slope of 32..42 degrees found');
+{
+  const f32a = new Float32Array(1), u32a = new Uint32Array(f32a.buffer);
+  const half = x => { f32a[0] = x; const b = u32a[0], sg = (b >>> 16) & 0x8000, e = ((b >>> 23) & 0xff) - 127 + 15, m = b & 0x7fffff; if (e <= 0) return sg; if (e >= 31) return sg | 0x7c00; return sg | (e << 10) | (m >> 13); };
+  const L = await h.read('L'), bi = best % n, bj = Math.floor(best / n);
+  for (let j = -5; j <= 5; j++) for (let i = -5; i <= 5; i++) { const k = (bj + j) * n + bi + i; if (Math.hypot(i, j) <= 5) L[k * 4 + 1] = Math.max(L[k * 4 + 1], 1.0); }
+  const d = new Uint16Array(L.length); for (let k = 0; k < L.length; k++) d[k] = half(L[k]);
+  for (const t of sim.fields.L.tex) gpu.device.queue.writeTexture({ texture: t }, d, { bytesPerRow: n * 8 }, [n, n, 1]); sim.wake?.();
+  await h.run(4);
+}
+const H0 = await h.read('H'), L0 = await h.read('L');
+bestH = H0[best];
 const X = (best % n + 0.5) * cell, Z = (Math.floor(best / n) + 0.5) * cell;
 out.release = { at: [+X.toFixed(1), +Z.toFixed(1)], top: +bestH.toFixed(1), snow: +L0[best * 4 + 1].toFixed(2) };
 const total = async () => { const L = await h.read('L'), Aa = await h.read('A'); let s = 0; for (let k = 0; k < n * n; k++) s += L[k * 4 + 1] * A + Aa[k * 4 + 1] / 1000 * A; return s; };
