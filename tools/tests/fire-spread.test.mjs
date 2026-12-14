@@ -4,7 +4,7 @@
 // schedules. node --test tools/tests/fire-spread.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { spreadRate, etaM, fuelMoisture, FUEL, MIDFLAME } from '../../src/game/fire.js';
+import { spreadRate, etaM, fuelMoisture, FUEL, MIDFLAME, FIRE_RES } from '../../src/game/fire.js';
 
 test('Rothermel for short grass: calm, wind, slope, moisture', () => {
   const calm = spreadRate(0, 0, 0);
@@ -28,9 +28,11 @@ test('Rothermel for short grass: calm, wind, slope, moisture', () => {
 // The twin: an n x n grid of 3 m cells, wind along +x, flat, dry, every cell grass. Each step: a cell not yet burning
 // takes the most of its eight neighbours' smoothstep(0, 0.1, fire) spread / distance; its temperature rises by that
 // times (Tign - Tair) a second; past Tign it catches and its fire grows as GROUND grows it.
+// Each cell's grass (1, full) burns at front / (1 + front x residence) while it burns, with the calm rate's front where
+// none burns behind it, as GROUND burns it; with no fuel left the fire dies as GROUND's does (2.5 a second).
 function burn(U, dt, secs) {
   const n = 64, cell = 3, Tair = 15, Tign = 280, fan = Math.min(U / 14, 2);
-  let fire = new Float32Array(n * n), T = new Float32Array(n * n).fill(Tair);
+  let fire = new Float32Array(n * n), T = new Float32Array(n * n).fill(Tair); const fuel = new Float32Array(n * n).fill(1);
   const lit = (n / 2) * n + 8; fire[lit] = 1; T[lit] = 600;
   const ss = x => { const t = Math.min(Math.max(x / 0.1, 0), 1); return t * t * (3 - 2 * t); };
   const caught = new Float64Array(n * n).fill(-1); caught[lit] = 0;
@@ -44,7 +46,10 @@ function burn(U, dt, secs) {
         front = Math.max(front, ss(fn) * spreadRate(along, 0, 0) / (cell * d));
       }
       if (front > 0 && fire[c] < 0.05) T2[c] = Math.min(T[c] + front * (Tign - Tair) * dt, Math.max(T[c], Tign + 1));
-      if (T2[c] > Tign) { f2[c] += dt * 1.3 * (1 + 0.9 * fan) * (1 - fire[c]); if (caught[c] < 0) caught[c] = t; }
+      if (T2[c] > Tign && fuel[c] > 0.01) { f2[c] += dt * 1.3 * (1 + 0.9 * fan) * (1 - fire[c]); if (caught[c] < 0) caught[c] = t; }
+      const cross = Math.max(front, spreadRate(0, 0, 0) / cell, 1 / 600);
+      fuel[c] = Math.max(fuel[c] - dt * fire[c] * cross / (1 + cross * FIRE_RES), 0);
+      f2[c] -= dt * f2[c] * (0.3 + 2.5 * (fuel[c] <= 0.01 ? 1 : 0)); f2[c] = Math.min(Math.max(f2[c], 0), 1);
     }
     fire = f2; T = T2;
   }
@@ -63,5 +68,11 @@ test('the grid carries Rothermel\'s rate: the head runs at it, within a tenth, a
     for (const r of got) assert.ok(Math.abs(r - want) < 0.12 * want, `wind ${U}: head ${r.toFixed(3)} m/s against Rothermel's ${want.toFixed(3)}`);
     assert.ok(Math.max(...got) - Math.min(...got) < 0.08 * want, 'the same at every schedule: ' + got.map(r => r.toFixed(3)).join(' '));
   }
+});
+test('a calm fire creeps on cell by cell instead of dying in the first (its cells burn while the front crosses them)', () => {
+  const { caught, n, lit } = burn(0, 1 / 30, 400), row = lit - 8;
+  let reach = 0; for (let i = 8; i < n; i++) if (caught[row + i] >= 0) reach = i - 8;
+  const want = spreadRate(0, 0, 0) * 400 / 3;
+  assert.ok(reach >= 2 && Math.abs(reach - want) <= 1.5, `cells reached in 400 s: ${reach}, Rothermel ${want.toFixed(1)}`);
 });
 if (process.env.SHOW) for (const U of [8, 4]) console.log('wind', U, 'Rothermel', spreadRate(U, 0, 0).toFixed(3), 'grid', [1 / 30, 2 / 30, 4 / 30].map(dt => headRate(U, dt, Math.min(60, 40 / spreadRate(U, 0, 0)))).map(r => r.toFixed(3)).join(' / '));
