@@ -4,8 +4,9 @@
 // (the game's snow is one material of 350 kg/m3, snow settled a little: what falls, what melts (0.35 m of water a
 // metre, wgsl/sim.js meltOf's use) and what drifts are the same snow; fresh powder is lighter, 50..150)
 // with u* the friction velocity, from the wind by the log law u* = kappa u / ln(z / z0), kappa = 0.4, the wind taken
-// at z = 10 m over a bed of roughness z0 = 1e-4 m (sand about d / 30; fresh snow 1e-4 .. 1e-3): u* = 0.0347 u.
-// C = 2.6 (Owen's, as Sorensen 2004 fits it). Thresholds: dry sand of 0.25 mm u*t = 0.22 m/s (Bagnold 1941: the wind
+// at z = 10 m over an effective roughness z0 = 1e-4 m: the roughness of a bed under saltation, raised by the grains in
+// the air (Owen's effect; the still bed's d / 30 would be 8.3e-6 m for 0.25 mm sand), and that of snow: u* = 0.0347 u.
+// C = 2.6, White's (1979) coefficient for this form. Thresholds: dry sand of 0.25 mm u*t = 0.22 m/s (Bagnold 1941: the wind
 // at 10 m 6.3 m/s); fresh snow 0.20 m/s (Li & Pomeroy 1997: 0.15..0.25), packed snow far more.
 // The load in the air (as a depth of bed, mm) moves with the wind, so in equilibrium it is q / (rho_bed u) with u the
 // speed it is carried at. It does not jump to that: the air takes up grains, or drops them, over the saturation length
@@ -24,12 +25,16 @@
 // down. Same law, same threshold, same lee, and nothing made or lost. 100 by default (a minute of play is 100 of
 // wind: drifts of some 3 cm a minute in a strong wind on sand, more on snow); ?morfac=N to set it (1 is real time).
 // PICTURE: the grains drawn are a picture of the flux, not one each: their birth weight per mm of load is
-// picture / morfac (wgsl/sim.js PARTICLES), so the picture is the same at any morfac and the grains stream at 12 m/s
-// as thickly as they have since build 1124 (the birth cap per cell is reached from about 9 m/s).
-const ask = typeof location === 'undefined' ? NaN : +new URLSearchParams(location.search).get('morfac');
+// picture / morfac (wgsl/sim.js PARTICLES), so the picture is the same at any morfac. Sand's reaches its birth cap per
+// cell from about 7.3 m/s, as the old law's did (build 1124 on); snow's, which has no such cap, is held at 1 (a birth
+// every time) and set to the old look at 10 m/s (its weight there then 2.4, 1 now; at 8 m/s 0.6 then, 0.46 now).
+const ask = typeof location === 'undefined' ? NaN : +(new URLSearchParams(location.search).get('morfac') ?? NaN);
 export const DRIFT = { C: 2.6, rhoAir: 1.2, g: 9.81, kappa: 0.4, zRef: 10, z0: 1e-4,
   sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: 350, fall: 0.7 }, Ls: 2.0, snowRho: 350,
-  morfac: Number.isFinite(ask) && ask >= 1 ? Math.min(ask, 1e5) : 100, picture: 400 };
+  morfac: Number.isFinite(ask) && ask > 0 ? Math.min(Math.max(ask, 1), 1e5) : 100, picture: 1300, snowPicture: 13000, snowCap: 1,
+  // (the air's load below which a side between two cells carries nothing: a hundred-thousandth of a millimetre at
+  // morfac 100, scaled with it, far under any load the wind carries; see wgsl/sim.js GRANULAR's transport)
+  gate: 1e-7 };
 
 export const USTAR_PER_U = DRIFT.kappa / Math.log(DRIFT.zRef / DRIFT.z0);
 
@@ -56,7 +61,9 @@ export function stripStep(bed, air, u, dt, cell, mat = DRIFT.sand, inflow = 0, m
     if (d > 0) d = Math.min(d, bed[i] * 1000);
     air[i] += d; bed[i] -= d / 1000;
   }
-  const f = air.map((a, i) => a * Math.min(u[i], lim) * dt / cell), out = f[n - 1];
+  // (a side between two cells carries only where the two together hold at least the gate's load, both judging alike)
+  const eps = DRIFT.gate * morfac;
+  const f = air.map((a, i) => (i === n - 1 || air[i] + air[i + 1] >= eps ? 1 : 0) * a * Math.min(u[i], lim) * dt / cell), out = f[n - 1];
   for (let i = n - 1; i > 0; i--) air[i] += f[i - 1] - f[i];
   air[0] += inflow - f[0];
   return out;

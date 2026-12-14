@@ -1,7 +1,7 @@
 // Craters without a GPU (physics round "ground"): the shape and its balance, the size from the energy, the lip's
 // scale on a grid of cells, which run of each stage digs one (gpu/sim.js Sim._craterLanes), and the powers that
 // dig them. Run: node tools/tests/crater.test.mjs
-import { CRATER, SLAM_MARK, craterRadius, craterShape, lipScale, bowlDown, burstEnergy, slamEnergy, Craters } from '../../src/game/crater.js';
+import { CRATER, SLAM_MARK, craterRadius, craterShape, lipScale, lipShapeSum, bowlDown, digTwin, burstEnergy, slamEnergy, Craters } from '../../src/game/crater.js';
 import { GRANULAR, GROUND } from '../../src/gpu/wgsl/sim.js';
 import { readFileSync } from 'node:fs';
 import { Sim, SCHEDULES } from '../../src/gpu/sim.js';
@@ -32,16 +32,14 @@ check('a fireball\'s biggest burst (14 m) digs 3.25 m (the game\'s choice: about
 check('a Slam at full over 12 m digs 9.1 m, over 50 m 18.6 m', near(craterRadius(slamEnergy(12, 5.5)), 9.10, 0.01) && near(craterRadius(slamEnergy(50, 5.5)), 18.58, 0.01), {});
 check('nothing for no energy or not a number', craterRadius(0) === 0 && craterRadius(NaN) === 0 && craterRadius(-5) === 0, {});
 
-// ---- the lip on a grid: the cells hold exactly what the bowl lost (also by the rim of the window)
+// ---- the lip on a grid: the cells hold exactly what the bowl took (also by the rim of the window), as the two passes do
 let worst = 0, scales = [];
 for (const [x, z, R] of [[400.3, 401.1, 8.75], [384, 384, 3.34], [91.7, 200.2, 19.1], [5, 300, 9.3], [760, 760, 8.75], [400, 400, 4.6]]) {
-  const s = lipScale(x, z, R, 256, 3); scales.push(+s.toFixed(3));
-  let b = 0, l = 0;
-  for (let j = 0; j < 256; j++) for (let i = 0; i < 256; i++) { const d = Math.hypot((i + 0.5) * 3 - x, (j + 0.5) * 3 - z) / R, c = craterShape(d, s); if (d < 1) b += c; else l += c; }
-  worst = Math.max(worst, Math.abs(b + l) / Math.max(-b, 1e-9));
+  const r = digTwin(new Float64Array(256 * 256), new Float64Array(256 * 256), 256, 3, x, z, R); scales.push(+lipScale(x, z, R, 256, 3).toFixed(3));
+  worst = Math.max(worst, Math.abs(r.laid - r.took) / r.took);
 }
-check('on a 3 m grid, the lip\'s cells hold the bowl\'s within 1e-9, by the window\'s rim too', worst < 1e-9, { worst, scales });
-check('the scale is near 1 for a crater some cells wide in the open', near(lipScale(400.3, 401.1, 8.75, 256, 3), 1, 0.05), {});
+check('on a 3 m grid, the lip holds what the bowl took within 1e-9, by the window\'s rim too', worst < 1e-9, { worst, scales });
+check('the lip\'s scale is near 1 for a crater some cells wide in the open', near(lipScale(400.3, 401.1, 8.75, 256, 3), 1, 0.05), {});
 
 // ---- which run of each stage digs it
 const fake = (k) => {
@@ -52,25 +50,26 @@ for (let k = 0; k < SCHEDULES.length; k++) {
   const sim = fake(k), u = new Float32Array(SIM_FLOATS), world = { craters: new Craters() };
   const st = sim.stageOf[k];
   const runs = (name, s) => s % st[name].period === st[name].phase;
-  let groundAt = -1, sandAt = -1, nG = 0, nS = 0, between = 0;
-  for (let s = 0; s < 24; s++) {
+  const at = [-1, -1, -1, -1], count = [0, 0, 0, 0]; let lipSum = 0;
+  for (let s = 0; s < 32; s++) {
     sim.steps = s;
     if (s === 1) world.craters.add(400, 400, CRATER.giant);
     Sim.prototype._craterLanes.call(sim, world, u);
     const fl = u[SIM_CRATER + 7];
-    if (fl & 1) { nG++; groundAt = s; }
-    if (fl & 2) { nS++; sandAt = s; }
-    if (groundAt >= 0 && sandAt < 0 && s > groundAt && runs('sand and snow', s) && !(fl & 2)) between++;
+    for (let b = 0; b < 4; b++) if (fl & (1 << b)) { count[b]++; at[b] = s; lipSum = u[SIM_CRATER + 6]; }
   }
-  // (in a step both stages run, the sand and snow runs first and both read the layers as they stood before it)
-  check(`schedule ${k}: dug once by each stage, the sand and snow on its first run from the ground state's step on`,
-    nG === 1 && nS === 1 && sandAt >= groundAt && between === 0 && runs('ground state', groundAt) && runs('sand and snow', sandAt), { nG, nS, groundAt, sandAt, between });
-  check(`schedule ${k}: the crater's numbers are a radius, a floor and a crest, the lip's scale near 1`, near(u[SIM_CRATER + 2], 8.52, 0.01) && near(u[SIM_CRATER + 4], f * u[SIM_CRATER + 2], 1e-3) && near(u[SIM_CRATER + 3], 1, 0.05), { u: Array.from(u.slice(SIM_CRATER, SIM_CRATER + 8)) });
+  // (the sand's runs strictly between the ground's bowl and its own: none; the lip's ground run after the sand's bowl;
+  // then the sand's first run from there. In a step both run, the sand and snow runs first and both read the same layers)
+  const firstFrom = (name, s0) => { for (let s = s0; s < 64; s++) if (runs(name, s)) return s; return -1; };
+  const ok4 = count.every(c => c === 1) && at[0] >= 1 && runs('ground state', at[0]) && at[1] === firstFrom('sand and snow', at[0])
+    && at[2] === firstFrom('ground state', at[1] + 1) && at[3] === firstFrom('sand and snow', at[2]);
+  check(`schedule ${k}: the bowl and the lip, each by one run of each stage, in that order`, ok4, { at, count });
+  check(`schedule ${k}: the crater's numbers are a radius, a floor and a crest, and the shape's raised sum`, near(u[SIM_CRATER + 2], 8.52, 0.01) && near(u[SIM_CRATER + 4], f * u[SIM_CRATER + 2], 1e-3) && near(lipSum, lipShapeSum(400, 400, u[SIM_CRATER + 2], 256, 3), 1e-3), { u: Array.from(u.slice(SIM_CRATER, SIM_CRATER + 8)) });
 }
 {
   const sim = fake(2), u = new Float32Array(SIM_FLOATS), world = { craters: new Craters() };
   world.craters.add(400, 400, burstEnergy(3));
-  let any = false; for (let s = 0; s < 8; s++) { sim.steps = s; if (Sim.prototype._craterLanes.call(sim, world, u)) any = true; }
+  let any = false; for (let s = 0; s < 8; s++) { sim.steps = s; if (Sim.prototype._craterLanes.call(sim, world, u).digging) any = true; }
   check('one smaller than a cell is not dug', !any && u[SIM_CRATER + 7] === 0, {});
 }
 
@@ -88,26 +87,27 @@ for (let k = 0; k < SCHEDULES.length; k++) {
   check('reset clears what is waiting', p.craters.list.length === 0, {});
 }
 
-// ---- craters dug one into another (the review: repeated Slams stacked floors of -5.6 / -11.2 / -28 m)
+// ---- craters dug into whatever lies there (the review: the lip must hold what the bowl really took): the twin of the
+// two passes, on cover, after a crush's hollow, after the window moved (the CPU keeps nothing), after a rewind
 {
-  // the ground state's rule on bare ground (no sand or snow), cell for cell, with the CPU's lip scale
-  const N = 96, cs = 3, down = new Float64Array(N * N), prior = new Float32Array(N * N);
-  const dig = (x, z, R) => {
-    const s = lipScale(x, z, R, N, cs, prior); if (!(s > 0)) return false;
-    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
-      const d = Math.hypot((i + 0.5) * cs - x, (j + 0.5) * cs - z) / R, k = j * N + i; if (d >= CRATER.reach) continue;
-      const v = craterShape(d, d < 1 ? 1 : s) * R;
-      down[k] = v < 0 ? bowlDown(down[k], -v) : down[k] - v;
-    }
-    return true;
+  const N = 96, cs = 3, R = 9.1, at = (i, j) => [(i + 0.5) * cs, (j + 0.5) * cs];
+  const cases = {
+    'two giants 6 m apart on 5 m of sand': () => { const d = new Float64Array(N * N), c = new Float64Array(N * N).fill(5); return [d, c, [[140, 140, 8.52], [146, 140, 8.52]]]; },
+    'two Slams on 1 m of snow': () => { const d = new Float64Array(N * N), c = new Float64Array(N * N).fill(1); return [d, c, [[140, 140, R], [140, 140, R]]]; },
+    'a crush\'s hollow, then a Slam': () => { const d = new Float64Array(N * N), c = new Float64Array(N * N);
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const [x, z] = at(i, j); d[j * N + i] = 4.9 * Math.max(0, 1 - Math.hypot(x - 140, z - 140) / 25); } return [d, c, [[140, 140, R]]]; },
+    'a Slam, the window moved, the same Slam': () => { const d = new Float64Array(N * N), c = new Float64Array(N * N); return [d, c, [[140, 140, R], [140, 140, R]]]; },
+    'a Slam, half rewound, a Slam': () => { const d = new Float64Array(N * N), c = new Float64Array(N * N); digTwin(d, c, N, cs, 140, 140, R); for (let k = 0; k < N * N; k++) d[k] *= 0.5; return [d, c, [[140, 140, R]]]; },
   };
-  // (one dug over another's raised lip may dig once more, to its own floor under the land as built; then no more)
-  const a = dig(140, 140, 9.1), b = dig(140, 140, 9.1), c = dig(146, 140, 9.1); dig(146, 140, 9.1); const d2 = dig(146, 140, 9.1);
-  let net = 0, dugV = 0, deepest = 0; for (let k = 0; k < N * N; k++) { net += down[k]; if (down[k] > 0) dugV += down[k]; deepest = Math.max(deepest, down[k]); }
-  check('a crater dug again where one as deep is digs nothing; one beside it digs what it adds, to its floor and no further', a && !b && c && !d2, { a, b, c, d2 });
-  check('the floor never goes below one bowl under the land as built', deepest <= CRATER.floor * 9.1 + 1e-6, { deepest, floor: CRATER.floor * 9.1 });
-  check('and what the lips hold is what the bowls lost (1e-4 of it)', Math.abs(net) < 1e-4 * dugV, { net, dugV });
-  check('the shader caps the bowl the same way', GROUND.includes('down = min(down + max(-dz - cover, 0.0), max(down, -dz));'), {});
+  for (const [name, make] of Object.entries(cases)) {
+    const [d, c, digs] = make(); let worst = 0, deepest = 0; const d0 = Float64Array.from(d);
+    for (const [x, z, r] of digs) { const t = digTwin(d, c, N, cs, x, z, r); if (t.took > 0) worst = Math.max(worst, Math.abs(t.laid - t.took) / t.took); }
+    for (let k = 0; k < N * N; k++) deepest = Math.max(deepest, d[k] - Math.max(d0[k], 0));
+    check(name + ': the lip holds what the bowl took (1e-9), the earth no deeper than a bowl below the land as built', worst < 1e-9 && deepest <= CRATER.floor * Math.max(...digs.map(q => q[2])) + 1e-9, { worst, deepest });
+  }
+  const d = new Float64Array(N * N), c = new Float64Array(N * N); digTwin(d, c, N, cs, 140, 140, R); const again = digTwin(d, c, N, cs, 140, 140, R);
+  check('the same crater again on bare ground digs nothing and lays nothing', again.took < 1e-9 && again.laid < 1e-9, again);
+  check('the shader caps the bowl the same way (game/crater.js bowlDown)', GROUND.includes('down = min(down + max(-dz - cover, 0.0), max(down, -dz));'), {});
 }
 // ---- the Slam's pulse alone is a crater: a heavy field, Crushing, and a landed Throw press their hollow as before
 {
@@ -120,7 +120,9 @@ for (let k = 0; k < SCHEDULES.length; k++) {
   check('a Crushing field (mode 1, s 4, last 0) still presses: hv.z > 0', heavy(1, 4, 0).z > 0 && heavy(1, 1, 0).z > 0, {});
   check('a landed Throw\'s pulse (mode 1, last 0) still presses', /this\._pulse\(0\.5, a\[0\], a\[1\], a\[2\] \* 0\.7, 4, 0, 0, 3 \* k, 1, a\[8\], 0\)/.test(src) && heavy(1, 3, 0).z > 0, {});
   check('the Slam (mode 1, last SLAM_MARK) does not press: hv.z = 0, hv.x as before', heavy(1, 5.5, SLAM_MARK).z === 0 && heavy(1, 5.5, SLAM_MARK).x === 5.5, {});
-  check('a giant bolt digs no lake bed', /if \(giant && !\(\(this\.waterAt\(bx, bz\) \|\| 0\) > 0\.05\)\) this\.craters\.add/.test(src), {});
+  { const P = new Powers(new Float32Array(96)); P.waterAt = () => 1; P._strike(300, 300, 1, 0, 1, 'giant');
+    const rings = P.pulses.filter(q => q.t > 0 && q.args[3] === 15).map(q => q.args[2]);
+    check('a giant bolt on water digs no bed, and sends its own ring only (not the plain bolt\'s 7 m one)', P.craters.list.length === 0 && rings.length === 1 && rings[0] > 7, { rings, craters: P.craters.list.length }); }
 }
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;

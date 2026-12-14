@@ -3,7 +3,7 @@
 // down in the lee, the crest walking down wind, nothing made or lost, the same at the phone's schedule as every frame.
 // Run: node tools/tests/drift.test.mjs
 import { DRIFT, USTAR_PER_U, owenFlux, loadEq, relax, stripStep } from '../../src/game/drift.js';
-import { GRANULAR, WATER_DEPTH } from '../../src/gpu/wgsl/sim.js';
+import { GRANULAR, WATER_DEPTH, PARTICLES } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
 const near = (a, b, e) => Math.abs(a - b) <= e;
@@ -19,7 +19,9 @@ let mono = true; for (let u = 6; u < 40; u += 0.5) if (owenFlux(USTAR_PER_U * (u
 check('the flux never falls as the wind rises', mono, {});
 check('morfac 100 by default: the load at 12 m/s is 100 times the real 0.00104 mm', DRIFT.morfac === 100 && near(loadEq(12, 10, DRIFT.sand), 0.1039, 0.001) && near(loadEq(12, 10, DRIFT.sand, 1), 0.001039, 1e-5), { eq: loadEq(12, 10, DRIFT.sand) });
 check('a strong wind\'s lee fills by q morfac / (rho_bed L_s) = 3.1 cm a minute at 12 m/s', near(owenFlux(USTAR_PER_U * 12, 0.22) * DRIFT.morfac / (1600 * DRIFT.Ls) * 60, 0.031, 0.001), {});
-check('the grains\' picture reaches the birth cap (0.036) from about 9 m/s whatever morfac', near(0.25 * DRIFT.picture / DRIFT.morfac * loadEq(9.2, 9.2, DRIFT.sand), 0.036, 0.004), {});
+check('the sand\'s picture reaches its birth cap (0.036) from about 7.3 m/s, as the old law did, whatever morfac', near(0.25 * DRIFT.picture / DRIFT.morfac * loadEq(7.3, 7.3, DRIFT.sand), 0.036, 0.004), {});
+check('the snow\'s picture is 1 (a birth every time) at 10 m/s, as the old look, and capped there', near(0.03 * DRIFT.snowPicture / DRIFT.morfac * loadEq(10, 10, DRIFT.snow), 1, 0.01) && DRIFT.snowCap === 1
+  && PARTICLES.includes('min(a.y * ' + String(0.03 * DRIFT.snowPicture / DRIFT.morfac)), {});
 check('the relaxation is a share 0..1, larger the faster the wind', relax(0.1, 10, DRIFT.sand) > relax(0.1, 2, DRIFT.sand) && relax(0.1, 10, DRIFT.sand) < 1 && relax(0, 10, DRIFT.sand) === 0, {});
 check('the shader takes the twin\'s numbers', GRANULAR.includes(String(USTAR_PER_U)) && GRANULAR.includes('0.22, 1600.0') && GRANULAR.includes('0.2, 350.0') && GRANULAR.includes(String(DRIFT.morfac * 1000) + '.0'), {});
 
@@ -86,5 +88,13 @@ check('fresh snow at 12 m/s carries more depth than sand (350 against 1600 kg/m3
 // one snow: what falls, what melts back and what drifts weigh the same (no water made by a freeze and thaw)
 { const m = /snow \+= rainHere \* dt \* ([0-9.e-]+) \* step/.exec(GRANULAR), melt = /d \+= meltOf\(l\.y, s\.y\) \* ([0-9.]+);/.exec(WATER_DEPTH);
   check('snowfall at 1000 / 350 its water, melt at 0.35: a freeze and thaw gives back what fell (1e-6)', !!m && !!melt && Math.abs(+m[1] * +melt[1] - 1) < 1e-6 && DRIFT.snow.rho === DRIFT.snowRho, { fall: m && m[1], melt: melt && melt[1] }); }
+// near the threshold, with the gate between cells: nothing made or lost, and at morfac 1 sand still moves at 8 m/s
+{ for (const [u0, mf] of [[6.5, 100], [8, 1], [12, 1]]) {
+    const bed = new Array(n).fill(1), air = new Array(n).fill(0), m0 = n; let gone = 0;
+    for (let t = 0; t < 30; t += 4 / 30) gone += stripStep(bed, air, new Array(n).fill(u0).map((v, i) => v * (1 + 0.1 * Math.sin(i / 7))), 4 / 30, cell, DRIFT.sand, 0, mf);
+    const m1 = bed.reduce((s, b) => s + b, 0) + air.reduce((s, a) => s + a, 0) / 1000 + gone / 1000, moved = gone + air.reduce((s, a) => s + a, 0);
+    check(`at ${u0} m/s, morfac ${mf}: nothing made or lost across the gated sides (1e-12), and sand moves`, Math.abs(m1 - m0) < 1e-12 * m0 && moved > 0, { d: m1 - m0, moved });
+  } }
+check('the shader gates each side by the pair, at the twin\'s load', GRANULAR.includes('let gate = step(vec4f(GATE)') && GRANULAR.includes('const GATE = ' + String(DRIFT.gate * DRIFT.morfac)), {});
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;

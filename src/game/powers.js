@@ -920,10 +920,12 @@ export class Powers {
     const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
     this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, giant ? GIANT.burn * power : power, 0, y, 1);
     // and a ring of force runs out from where it struck: a small one (the giant's: a blast)
-    if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
-    // (the giant digs a crater where it strikes: game/crater.js CRATER.giant; a plain bolt's pit would be under a cell)
-    if (giant && !((this.waterAt(bx, bz) || 0) > 0.05)) this.craters.add(bx, bz, CRATER.giant * power);      // (not under water: its blast spends itself there)
-    else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
+    if (giant) {
+      this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
+      // (the giant digs a crater where it strikes, not under water, where its blast spends itself: game/crater.js
+      // CRATER.giant; a plain bolt's pit would be under a cell)
+      if (!((this.waterAt(bx, bz) || 0) > 0.05)) this.craters.add(bx, bz, CRATER.giant * power);
+    } else if (!quiet) this._pulse(0.4, bx, bz, 7, 15, 0, 0, 0.35 * power, 0, y, 0, undefined, undefined, RING_SPEED);
     // (the volley's bolts in the new look, every other in the old: see BOLT, PLAIN)
     const bt = { x: bx, y, z: bz, age: 0, nu: quiet, life: quiet ? BOLT.life : giant ? GIANT.life : PLAIN.life, size: giant ? GIANT.size : 1,
       top: top > 0 ? top : quiet ? BOLT.top : giant ? GIANT.top : PLAIN.top, n: 0, s: [0, 0, 0, 0, 0, 0, 0, 0], seed: Math.floor(rnd() * 997) };

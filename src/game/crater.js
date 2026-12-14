@@ -61,36 +61,53 @@ export function craterShape(x, lip = 1) {
 }
 
 // How far down a bowl takes the earth at a cell already `prior` m down (below nought: raised by an earlier lip), for a
-// bowl `deep` m below the land as built there: as deep again, but never below the bowl's own floor under the land as
-// built (as the old hollow's max: a crater dug into one already as deep digs nothing more there). The ground state
-// does the same with the cell's own mark (wgsl/sim.js GROUND), less the sand and snow over it, which go first.
-export function bowlDown(prior, deep) { return Math.min(prior + deep, Math.max(prior, deep)); }
+// bowl `deep` m below the land as built there, after `cover` m of sand and snow have gone: as deep again, but never
+// below the bowl's own floor under the land as built (as the old hollow's max: a crater dug into one already as deep
+// digs nothing more there). The ground state's rule (wgsl/sim.js GROUND).
+export function bowlDown(prior, deep, cover = 0) { return Math.min(prior + Math.max(deep - cover, 0), Math.max(prior, deep)); }
 
-// The lip's scale that makes the cells of a grid (n x n cells of `cell` m, cell centres at (i + 0.5) cell) hold exactly
-// what the bowl lost, for a crater of radius R at (x, z): the shape above is balanced over the plane, but a grid of
-// cells three metres wide sums a bowl of a few cells some per cent off it, a crater by the window's rim loses part
-// of its lip, and one dug into an earlier one digs less (prior: how far each cell is already down from craters, m;
-// with it, what this one digs is added to it). 0 when the grid holds no lip, or the bowl digs nothing.
-export function lipScale(x, z, R, n, cell, prior = null) {
+// The shape's raised part summed over the cells of a grid (n x n cells of `cell` m, centres at (i + 0.5) cell), m: the
+// lip is laid as this shape scaled by what the bowl really took over this sum (the simulation adds up what it took:
+// wgsl/sim.js craterAt), so that it holds exactly that whatever lay there, by the window's rim too.
+export function lipShapeSum(x, z, R, n, cell) {
   const a = CRATER.reach * R, i0 = Math.max(0, Math.floor((x - a) / cell)), i1 = Math.min(n - 1, Math.ceil((x + a) / cell));
   const j0 = Math.max(0, Math.floor((z - a) / cell)), j1 = Math.min(n - 1, Math.ceil((z + a) / cell));
-  let bowl = 0, lip = 0;
-  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const d = Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - z) / R;
-    const v = craterShape(d, 1) * R, k = j * n + i;
-    if (d >= 1) { lip += v; continue; }
-    if (!prior) { bowl += v; continue; }
-    // (below the old land the bowl digs; above it, between the floor's crossing and the crest, it raises as the lip does)
-    if (v < 0) bowl -= bowlDown(prior[k], -v) - prior[k]; else bowl += v;
+  let lip = 0;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) lip += Math.max(craterShape(Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - z) / R) * R, 0);
+  return lip;
+}
+// The lip's scale for a bowl dug whole into bare flat land (the shape alone, without what lay there): near 1.
+export function lipScale(x, z, R, n, cell) {
+  const a = CRATER.reach * R, i0 = Math.max(0, Math.floor((x - a) / cell)), i1 = Math.min(n - 1, Math.ceil((x + a) / cell));
+  const j0 = Math.max(0, Math.floor((z - a) / cell)), j1 = Math.min(n - 1, Math.ceil((z + a) / cell));
+  let bowl = 0;
+  for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) bowl -= Math.min(craterShape(Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - z) / R) * R, 0);
+  const lip = lipShapeSum(x, z, R, n, cell);
+  return lip > 0 ? bowl / lip : 0;
+}
+
+// The CPU twin of the two passes (wgsl/sim.js GROUND and GRANULAR, cell for cell, without the 16-bit rounding): on an
+// n x n grid of the marks `down` (m, how far the earth is below the land as built), sand and snow lying `cover` (m;
+// the lip is laid as cover where at least CRATER_COVER of it lies), dig the bowl, add up what it took, lay the lip.
+// Returns what the bowl took and what the lip holds (m x cells).
+export const CRATER_COVER = 0.02;
+export function digTwin(down, cover, n, cell, x, z, R) {
+  const lipSum = lipShapeSum(x, z, R, n, cell);
+  const shape = (i, j) => craterShape(Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - z) / R) * R;
+  let took = 0, laid = 0;
+  const c0 = Float64Array.from(cover);
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, v = shape(i, j); if (!(v < 0)) continue;
+    const t = Math.min(cover[k], -v); cover[k] -= t; took += t;
+    const d = bowlDown(down[k], -v, c0[k]); took += d - down[k]; down[k] = d;
   }
-  const s = lip > 0 ? -bowl / lip : 0;
-  if (prior && s > 0) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-    const d = Math.hypot((i + 0.5) * cell - x, (j + 0.5) * cell - z) / R, k = j * n + i;
-    if (d >= CRATER.reach) continue;
-    const v = craterShape(d, d < 1 ? 1 : s) * R;
-    prior[k] = v < 0 ? bowlDown(prior[k], -v) : prior[k] - v;
+  const s = lipSum > 0 ? took / lipSum : 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+    const k = j * n + i, v = shape(i, j); if (!(v > 0)) continue;
+    if (cover[k] >= CRATER_COVER) cover[k] += v * s; else down[k] -= v * s;
+    laid += v * s;
   }
-  return s;
+  return { took, laid };
 }
 
 // The craters waiting for the simulation (window metres). The powers add them; the simulation takes one at a time.
