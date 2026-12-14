@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { DRIFT, USTAR_PER_U } from '../../game/drift.js';
+import { DRIFT, USTAR_PER_U, SNOW_RHO } from '../../game/drift.js';
 import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 import { SLAM_MARK, CRATER } from '../../game/crater.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -995,7 +995,7 @@ fn depthCell(id : vec3u) -> bool {
   }
   d = max(d, 0.0);
   // melting snow becomes water (snow is about a third as dense)
-  d += meltOf(l.y, s.y) * 0.35;
+  d += meltOf(l.y, s.y) * ${f32s(SNOW_RHO / 1000)};          // (snow of SNOW_RHO melts to this much water: game/drift.js)
   // soaking into the ground, drying, boiling
   // (a pond or a lake the map was made with stands on its own water table: only what lies over the level it was made
   // at soaks away, as a flood does. Until build 1145 a pond on sand sank half a metre an hour, tools/tests/water-honest.js)
@@ -1529,7 +1529,7 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
   ${MEMORY ? `// snowfall when it is cold enough: the water that falls, as snow of SNOW_RHO (game/drift.js, 350 kg/m3: snow that has
   // settled a little; the same the melt gives back, 0.35 m of water a metre, and the wind drifts). Until this round it
   // came down at 3 times its water and melted at 0.35: each freeze and thaw made 5 % more water.
-  snow += rainHere * dt * ${f32s(1000 / DRIFT.snowRho)} * step(s0.y, 0.5);` : 'snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough'}
+  snow += rainHere * dt * ${f32s(1000 / SNOW_RHO)} * step(s0.y, 0.5);` : 'snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough'}
   leaves -= burnLeavesOf(lay[0].z, s0.w);
   ash += s0.w * 0.0012 * dt;
   ash += a.w * 0.00006 * dt;                                    // soot falls out of the smoke down wind

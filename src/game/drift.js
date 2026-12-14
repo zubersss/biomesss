@@ -28,9 +28,13 @@
 // picture / morfac (wgsl/sim.js PARTICLES), so the picture is the same at any morfac. Sand's reaches its birth cap per
 // cell from about 7.3 m/s, as the old law's did (build 1124 on); snow's, which has no such cap, is held at 1 (a birth
 // every time) and set to the old look at 10 m/s (its weight there then 2.4, 1 now; at 8 m/s 0.6 then, 0.46 now).
+// THE GAME'S ONE SNOW DENSITY, kg/m3: snow settled a little. What falls (1000 / SNOW_RHO its water), what melts (the
+// water stage gives back SNOW_RHO / 1000 a metre), what drifts and what other rounds count (latent heat, prints) is
+// this snow.
+export const SNOW_RHO = 350;
 const ask = typeof location === 'undefined' ? NaN : +(new URLSearchParams(location.search).get('morfac') ?? NaN);
 export const DRIFT = { C: 2.6, rhoAir: 1.2, g: 9.81, kappa: 0.4, zRef: 10, z0: 1e-4,
-  sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: 350, fall: 0.7 }, Ls: 2.0, snowRho: 350,
+  sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: SNOW_RHO, fall: 0.7 }, Ls: 2.0, snowRho: SNOW_RHO,
   morfac: Number.isFinite(ask) && ask > 0 ? Math.min(Math.max(ask, 1), 1e5) : 100, picture: 1300, snowPicture: 13000, snowCap: 1,
   // (the air's load below which a side between two cells carries nothing: a hundred-thousandth of a millimetre at
   // morfac 100, scaled with it, far under any load the wind carries; see wgsl/sim.js GRANULAR's transport)
