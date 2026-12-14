@@ -9,9 +9,9 @@ await h.run(240);           // (the wind grid comes to the wind)
 const W = await h.read('wind'), nw = Math.sqrt(W.length / 4);
 const S0 = await h.read('S'), X0 = await h.read('X');
 // (the meadow has groves: under a crown the fuel is litter, game/fire.js, which creeps. Lit where the grass is open, with
-// 60 m of open grass down wind of it, near the meadow's middle)
+// 60 m of open grass down wind of it, the nearest such to the meadow's middle)
 { let best = null; const at = (x, z) => (Math.floor(z / cell) * n + Math.floor(x / cell));
-  for (let dz = -60; dz <= 60; dz += 3) for (let dx = -60; dx <= 60; dx += 3) { const x = 170 + dx, z = 560 + dz; let ok = true;
+  for (let dz = -240; dz <= 240; dz += 6) for (let dx = -150; dx <= 400; dx += 6) { const x = 170 + dx, z = 560 + dz; if (x < 40 || x > 660 || z < 40 || z > 720) continue; let ok = true;
     for (let s = 0; s <= 60 && ok; s += 3) for (let w = -9; w <= 9 && ok; w += 3) { const c = at(x + s, z + w); if (X0[c * 4 + 1] > 0.05 || S0[c * 4 + 2] < 0.3) ok = false; }
     if (ok && (!best || Math.hypot(dx, dz) < best.d)) best = { x, z, d: Math.hypot(dx, dz) }; }
   if (best) { X = best.x; Z = best.z; } }
