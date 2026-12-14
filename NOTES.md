@@ -5516,3 +5516,21 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   ~5% of the wind with the surface current, inside the 3-5% seen... at its top.
 - **Snow density**: F6 packs from 350 kg/m3, the ground round's SNOW_RHO (game/drift.js, not on this branch): written
   1000/350 and 350/500 here; take the import at the merge.
+
+## Rain on water (physics round F8, branch claude/phys-fine)
+- **Drops** (`game/rainwater.js`, FINE `rainDrops`): Marshall-Palmer N(D) = 8000 exp(-L D) per m3 per mm, L = 4.1 R^-0.21
+  (R mm/h); median drop D0 = 3.67 / L (1.45 mm at 10 mm/h); Atlas' terminal speed 9.65 - 10.3 exp(-0.6 D); drops a m2 a
+  second N0 (9.65 / L - 10.3 / (L + 0.6)) (4200 at 10 mm/h). Each opens F2's splash crater at drop size, R_c = 0.75 D
+  Fr^(1/4) (7 mm at 10 mm/h), pushing aside half a sphere of water, a third of it under a Weber number of 30-300.
+- **Per cell, not per drop**: n = flux x cell x dt drops expected a step; one hashed draw (p = 1 - e^-n) says whether any
+  struck and carries n / p of them: the push averages exactly the rain's, the cost is the same at any rain and nothing
+  while it does not rain. Balanced against the four round it as before (the level stays); only where the water is
+  deeper than a crater (puddle films under 2 cm are dry to the window anyway).
+- **Rig** (`tools/tests/rain-water.js`, lab pond, ?rainwater=0 -> new): ripple RMS calm 0.005 mm; 10 mm/h 0 -> 0.108;
+  50 mm/h 0 -> 0.63; mean level 0.006 mm. (The old push hardly acted at these rates and did not grow with the rain.)
+  Node twin `tools/tests/rainwater.test.mjs`: L and D0, the speeds, the drops' water against the rain rate (within 25%
+  at 1, 10, 50 mm/h), craters, the shader's law.
+- **Leaf drift**: `surfaceDrift` (float.js) is now a 3% stand-in for the wind round's windwater.js surfaceDrift (swap the
+  import at the merge); float-drift.js holds a leaf's drift beyond the current at 3-5% of the wind: 4.3% at 5 m/s,
+  4.7% at 10 m/s.
+- **Switch** `?rainwater=0`. **Cost**: in rain, per wet texel a pow, two exps and the existing five hashes.

@@ -40,7 +40,7 @@ for (const [E, swim] of [[1.7, true], [0.27, false]]) {
 // drift on the water
 {
   let v = [0, 0]; for (let k = 0; k < 300; k++) v = driftStep(v[0], v[1], 0.2, 0, 6, 0, 1 / 30, false);
-  check('a leaf drifts at the current plus 1.5% of the wind (0.2 + 0.09 m/s; the surface current hook is 0 here)', Math.abs(v[0] - (0.2 + 0.015 * 6)) < 1e-6 && Math.abs(v[1]) < 1e-9, v);
+  check('a leaf drifts at the current, the surface current (3%) and its 1.5% leeway: 0.2 + 0.27 m/s, 4.5% of the wind', Math.abs(v[0] - (0.2 + (0.015 + SURFACE_DRIFT) * 6)) < 1e-6 && SURFACE_DRIFT === 0.03 && Math.abs(v[1]) < 1e-9, v);
   let a = [0, 0], b = [0, 0]; for (let k = 0; k < 30; k++) a = driftStep(a[0], a[1], 0.5, 0, 0, 0, 1 / 30, true); for (let k = 0; k < 60; k++) b = driftStep(b[0], b[1], 0.5, 0, 0, 0, 1 / 60, true);
   check('a twig takes on the current over its 1 s, the same at 30 and 60 frames a second', Math.abs(a[0] - b[0]) < 1e-12 && Math.abs(a[0] - 0.5 * (1 - Math.exp(-1))) < 1e-9, { a, b });
 }

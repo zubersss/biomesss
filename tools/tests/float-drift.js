@@ -1,14 +1,14 @@
 // Things that float (physics round F3), on the lab pond: what lies on the water drifts with the current and a few per
 // cent of the wind (game/float.js driftStep). Leaves and twigs are laid on the still pond in a steady 5 m/s wind; their
 // mean speed downwind over 3 s is measured. A leaf should go at 1.5% of the wind, a twig at 1%, plus the water's
-// wind-driven surface current (the hook, ?surfdrift=, 0 on this branch) and the pond's own current (measured).
+// wind-driven surface current (the stand-in's 3%, ?surfdrift= to change it) and the pond's own current (measured).
 // node tools/phys.cjs tools/tests/float-drift.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --w 640 --h 360
 // Add &float=0 for the drift as it was. Exits 1 when it fails.
 if (g.map.meta.id !== 'lab') throw Error('Use ?place=lab');
 const sim = g.engine.sim, dev = g.gpu.device, out = {}, fails = [];
 const want = (name, ok, info) => { if (!ok) fails.push(name + ' ' + JSON.stringify(info)); };
-// (?fdwind= sets the wind, ?surfdrift= the wind round's surface current as a share of it: 0 on this branch)
-const P = new URLSearchParams(location.search), W = +(P.get('fdwind') || 5), SD = +(P.get('surfdrift') || 0);
+// (?fdwind= sets the wind, ?surfdrift= the wind round's surface current as a share of it: the stand-in's 3% unless set)
+const P = new URLSearchParams(location.search), W = +(P.get('fdwind') || 5), SD = P.get('surfdrift') === null ? 0.03 : +P.get('surfdrift');
 g.world.wind = [W, 0]; g.world.gust = 0; g.world.rain = 0;
 h.clearBrushes();
 const X = 420, Z = 640;
@@ -41,6 +41,7 @@ out.leaves = mean(0, N / 2); out.twigs = mean(N / 2, N);
 out.expect = { wind: W, surfaceDrift: SD, leaves: +(cur + (0.015 + SD) * W).toFixed(3), twigs: +(cur + (0.01 + SD) * W).toFixed(3) };
 want('leaves drift at the current, the surface drift and 1.5% of the wind (within 0.05 m/s)', Math.abs(out.leaves.speed - out.expect.leaves) < 0.05 && out.leaves.alive > 100, out);
 want('twigs drift at the current, the surface drift and 1% of the wind (within 0.05 m/s)', Math.abs(out.twigs.speed - out.expect.twigs) < 0.05 && out.twigs.alive > 100, out);
+want('a leaf\'s drift beyond the current is 3 to 5% of the wind (with the surface current)', SD !== 0.03 || ((out.leaves.speed - cur) / W >= 0.03 && (out.leaves.speed - cur) / W <= 0.05), { share: (out.leaves.speed - cur) / W });
 want('every particle a number', !out.leaves.bad && !out.twigs.bad, out);
 out.errors = g.gpu.errors || 0;
 want('no GPU errors', !out.errors, out.errors);

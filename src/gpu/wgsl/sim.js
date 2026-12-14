@@ -1,6 +1,7 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { WAKES } from '../../game/splash.js';
 import { FLOATS, FLOAT_DRIFT, SURFACE_DRIFT } from '../../game/float.js';
+import { RAINWATER, DROPS_WGSL } from '../../game/rainwater.js';
 import { WETSAND, SAND_WET } from '../../game/wetsand.js';
 import { ICELOAD, iceFails, ICE } from '../../game/iceload.js';
 // ?pack=0: snow under a boot sinks to 0.6 of its depth as in round 1 (F6: it packs from 350 to 500 kg/m3)
@@ -3466,6 +3467,7 @@ fn pushOf(q : vec2f, c : vec2f, r : f32, wet : vec4<bool>) -> f32 {
   let bD = select(b0, falloff(distance(q - vec2f(0.0, CELL), c), r), wet.z); let bU = select(b0, falloff(distance(q + vec2f(0.0, CELL), c), r), wet.w);
   return (4.0 * b0 - bL - bR - bD - bU) / max(4.0 * (1.0 - falloff(CELL, r)), 0.05);
 }
+${DROPS_WGSL}
 fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let p = vec2i(id.xy);
@@ -3576,13 +3578,24 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean
     // level has almost no restoring force, so any imbalance carried it onto one stop or the other)
-    let pDrop = min(rain * 900.0, 0.05) * dt * 30.0;
+    ${RAINWATER ? `// (F8, game/rainwater.js: Marshall and Palmer's drops at this rain, each pushing aside its crater's water; per cell
+    // n drops are expected this step, one draw says whether any struck and carries the water of n of them (n / p), so
+    // the pond takes exactly the rain's push on average; only where the water is deeper than a crater)
+    if (rain > 0.0) {
+      let rd = rainDrops(rain);
+      let nDrops = rd.x * CELL * CELL * dt; let pHit = 1.0 - exp(-nDrops);
+      let tq = q + U.a.y * 7.13; let th = 1.0 - pHit;
+      let drop = step(th, hashf(tq));
+      let around = step(th, hashf(tq + vec2f(CELL, 0.0))) + step(th, hashf(tq - vec2f(CELL, 0.0))) + step(th, hashf(tq + vec2f(0.0, CELL))) + step(th, hashf(tq - vec2f(0.0, CELL)));
+      let dh = rd.y / (CELL * CELL) * nDrops / max(pHit, 1e-6);
+      vel -= (drop - 0.25 * around) * dh / max(dt, 1e-6) * smoothstep(rd.z, 2.0 * rd.z, water);
+    }` : `let pDrop = min(rain * 900.0, 0.05) * dt * 30.0;
     if (pDrop > 0.0) {
       let tq = q + U.a.y * 7.13; let th = 1.0 - pDrop;
       let drop = step(th, hashf(tq));
       let around = step(th, hashf(tq + vec2f(CELL, 0.0))) + step(th, hashf(tq - vec2f(CELL, 0.0))) + step(th, hashf(tq + vec2f(0.0, CELL))) + step(th, hashf(tq - vec2f(0.0, CELL)));
       vel -= (drop - 0.25 * around) * 0.5;
-    }
+    }`}
     // (the wind raises short crests that lie across it and run down wind, bigger over open water, not a random fizz)
     ${LIQUIDS ? `// As the current outruns shallow waves, short crests rise even in still air.
     // Break their phase up over rough water rather than raising an even comb across the stream.
