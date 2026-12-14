@@ -20,6 +20,6 @@ g.pause(true); await h.run(12);
 await h.stand(sx, sz, yaw, 0.1, 6);
 out.before = [+Math.hypot(pr[4], pr[5]).toFixed(2), +(pr[54] || 0).toFixed(2)];
 const w = await cast(WIND, 30);
-out.wind = { most: Math.max(...w.map(r => r[0])), mostW: Math.max(...w.map(r => r[1])), trace: w.filter((_, i) => i % 5 === 0) };
+out.wind = { most: Math.max(...w.map(r => r[0])), mostW: Math.max(...w.map(r => r[1])), trace: w.filter((_, i) => i % 5 === 0).map(r => r.join('/')).join(' ') };
 await h.shot('after-wind');
 return out;
