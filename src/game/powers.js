@@ -280,7 +280,9 @@ export const HOT = { white: 3000 };
 // and stands on its fire for `whirl` s, the burning patch going where the whirl goes: a fire whirl. Where it comes
 // down it BURSTS: the ground within `burst` m (by the area chosen and how
 // long it was held) is heated at `heat` degrees a second for `burn` s (what can burn, burns; sand fuses; ice and
-// snow go), a ring of force runs out, sparks fly; on water, steam.
+// snow go), a ring of force runs out, sparks fly; on water, steam. It bursts as soon, in the air, where it flies into
+// a tree's crown or trunk (not the one it was thrown from under) or a person or an animal (Powers._ballHits): the
+// treetop is lit, not the ground beyond it.
 // In the AIR it meets the other powers' weather (from build 1049): the player's own WIND, a held stream or a gust
 // (not a whirl, which takes it in), blows it along: its speed the way the wind blows eases toward the wind's own, at
 // most `drift[1]` m/s, `drift[0]` of the way a second at the wind's middle (less toward its rim; only within the
@@ -298,6 +300,25 @@ export const FIREBALL = { size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110],
 // burning). It ends fireballs in the air there and the patches they left burning; where it meets fire, heat or
 // water it leaves a puff of steam.
 export const FIREOUT = { wide: 2, life: 4 };
+// The people and animals a fireball flies into (bodies: game/folk.js creatures, each an upright from its feet, y, to its
+// head, K.h x scale; a person 0.3 m x scale round, an animal half as round as it is high, at least 0.25 m): how far
+// along the way from (x0, y0, z0) to (x1, y1, z1), 0..1, it first comes within r of one, or -1 (out.i: which). Those
+// gone, or out of sight in a house, are not there to meet.
+export function bodyOnWay(list, x0, y0, z0, x1, y1, z1, r, out) {
+  const wx = x1 - x0, wz = z1 - z0, l2 = wx * wx + wz * wz, m = r + 2;
+  const ax = Math.min(x0, x1) - m, bx = Math.max(x0, x1) + m, az = Math.min(z0, z1) - m, bz = Math.max(z0, z1) + m;
+  let best = 2;
+  for (let n = 0; n < list.length; n++) {
+    const c = list[n];
+    if (c.gone || c.hidden || c.inside || c.x < ax || c.x > bx || c.z < az || c.z > bz) continue;
+    const sc = c.scale || 1, h = (c.K && c.K.h > 0 ? c.K.h : 1.7) * sc, rad = (c.kind <= 3 ? 0.3 * sc : Math.max(0.25, 0.5 * h)) + r;
+    const t = l2 > 1e-9 ? Math.max(0, Math.min(1, ((c.x - x0) * wx + (c.z - z0) * wz) / l2)) : 1;
+    if (t >= best) continue;
+    const qx = x0 + wx * t - c.x, qz = z0 + wz * t - c.z, y = y0 + (y1 - y0) * t, dy = y < c.y ? c.y - y : y > c.y + h ? y - c.y - h : 0;
+    if (qx * qx + qz * qz + dy * dy < rad * rad) { best = t; if (out) out.i = n; }
+  }
+  return best > 1 ? -1 : best;
+}
 // BLOOM'S ABILITIES (round 3). The owner (builds 906 to 950): "make the grass growing ability more powerful make it be
 // able to revive the dead and grow trees beyond normal height and taller grass", and the round's goal: growth that
 // spreads over seconds, not a switch. The bloom brush (kind 9) carries which it is in its mode: 0 held, 1 the slid
@@ -527,9 +548,12 @@ export class Powers {
     this.pulses = PULSE_SLOTS.map(slot => ({ slot, t: 0, T: 1, grow: 0, keep: false, vx: 0, vz: 0, wob: 0, linger: false, gust: false, no: 0, tag: '', tail: 0, age: 0, held: false, args: new Float32Array(12) }));
     this._mine = null;                        // (the lasting thing this cast keeps up while it is held: a gravity field)
     this.balls = []; this._ball = null; this._ballNo = 0;      // fireballs in the hand and in the air (see FIREBALL); the one this cast holds
-    this.lastBurst = null;                    // where the last fireball burst: { x, y, z, r, water, whirl, no }
+    this.lastBurst = null;                    // where the last fireball burst: { x, y, z, r, water, whirl, no, hit ('tree', 'body' or '') }
     this.wb = new WaterBalls(); this._wbOut = null; this._wbKeep = 0;     // the balls of water the Gather makes of the clouds (game/waterball.js); the one this cast sent
     this.waterAt = () => 0;                   // the water standing at a spot, m (the game sets this, from the simulation's coarse report)
+    // What a fireball in the air bursts on before the ground (the game sets these): the trees (game/trunks.js Trunks: their
+    // crowns and trunks) and the people and animals (game/folk.js creatures, as bodyOnWay reads them); null: none.
+    this.trunks = null; this.bodies = null; this._bodyHit = { i: -1 };
     this._no = 0;
     this.active = -1;                         // the power being held, or -1
     this.charge = 0;                          // how much of it is used, 0..1
@@ -639,6 +663,7 @@ export class Powers {
     if (this.blink) { this.blink.x -= dx; this.blink.z -= dz; }
     for (const b of this.bends) { b.ax -= dx; b.az -= dz; b.bx -= dx; b.bz -= dz; }
     for (const b of this.wb.list) { b.x -= dx; b.z -= dz; }
+    for (const bl of this.balls) { bl.x -= dx; bl.z -= dz; if (bl.px !== undefined) { bl.px -= dx; bl.pz -= dz; } if (bl.lx !== undefined) { bl.lx -= dx; bl.lz -= dz; } }
     { const f = this._fol; f.x -= dx; f.z -= dz; f.px -= dx; f.pz -= dz; }
     this.sword.shift(dx, dz);
   }
@@ -1670,7 +1695,7 @@ export class Powers {
   }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
-    bl.inHand = false;
+    bl.inHand = false; bl.lx = bl.x; bl.lz = bl.z;       // (where it left the hand: the tree over it there is let be)
     if (hasDir) { const d = FIREBALL.range[0] + (FIREBALL.range[1] - FIREBALL.range[0]) * mag; tx = bl.x + dx * d; tz = bl.z + dz * d; }
     // (it is aimed at the ground, or the water, that is there; aimed at the sky, at that point in the air)
     if (hasDir || !this._sky) ty = this._height(tx, tz) + (this.waterAt(tx, tz) || 0);
@@ -1697,7 +1722,7 @@ export class Powers {
       const bl = L[n];
       if (!bl.p || bl.p.t <= 0 || bl.p.tag !== 'fireball') { bl.p = this._pulse(1e6, bl.x, bl.z, bl.r, 2, 0, 0, 1, 2, bl.y, 0, undefined, undefined, 0, true); bl.p.tag = 'fireball'; }
       if (!bl.inHand) {
-        const d = dt * this.timeAt(bl.x, bl.z).scale;
+        const d = dt * this.timeAt(bl.x, bl.z).scale, x0 = bl.x, y0 = bl.y, z0 = bl.z;
         bl.age += d;
         // the still middle of a gather catches it and holds it up; a gather that flies carries it along
         let held = false;
@@ -1725,6 +1750,8 @@ export class Powers {
         for (const p of this.pulses) if (p.t > 0 && p.args[3] === 1 && p.args[7] >= 0.5 && p.args[6] > 0 && hyp(p.args[0] - bl.x, p.args[1] - bl.z) < p.args[2] * 0.45) wh = p;
         if (!wh && b[3] === 1 && b[7] >= 0.5 && b[6] > 0 && hyp(b[0] - bl.x, b[1] - bl.z) < b[2] * 0.45) wh = { args: b, vx: 0, vz: 0 };
         if (wh) { bl.x = wh.args[0]; bl.z = wh.args[1]; this._burst(bl, false, wh); continue; }
+        // a tree it flies into, its crown or its trunk, or a person or an animal: it bursts there, where it met it
+        if (!held && this._ballHits(bl, x0, y0, z0)) { this._burst(bl, false); continue; }
         const water = this.waterAt(bl.x, bl.z) || 0;
         if (bl.y - bl.r * 0.4 <= this._height(bl.x, bl.z) + water || bl.age > FIREBALL.life || bl.caught > FIREBALL.carry) { this._burst(bl, water > 0.05); continue; }
       }
@@ -1738,6 +1765,18 @@ export class Powers {
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));
       bl.p.t = bl.p.T;
     }
+  }
+  // Whether a fireball that flew from (x0, y0, z0) to where it is this frame met a tree (this.trunks: its crown, or its
+  // trunk) or a body (this.bodies: within half its radius of one) on the way; if so it is put back to where it met the
+  // first of them (bl.hit: 'tree' or 'body').
+  _ballHits(bl, x0, y0, z0) {
+    let t = 2, what = '';
+    const T = this.trunks, L = this.bodies;
+    if (T) { const u = T.wayHit(x0, y0, z0, bl.x, bl.y, bl.z, bl.r, bl.lx, bl.lz); if (u >= 0) { t = u; what = 'tree'; } }
+    if (L && L.length) { const u = bodyOnWay(L, x0, y0, z0, bl.x, bl.y, bl.z, bl.r * 0.5, this._bodyHit); if (u >= 0 && u < t) { t = u; what = 'body'; } }
+    if (!what) return false;
+    bl.x = x0 + (bl.x - x0) * t; bl.y = y0 + (bl.y - y0) * t; bl.z = z0 + (bl.z - z0) * t; bl.hit = what;
+    return true;
   }
   // What the other powers' weather does to a fireball in the air over d s (see FIREBALL): true when it has gone out
   _ballAir(bl, d) {
@@ -1777,7 +1816,7 @@ export class Powers {
     }
     this._pulse(R * 2.2 / RING_SPEED + 0.25, x, z, R * 2.2, 15, 0, 0, FIREBALL.ring * pw, R * 0.3, bl.y, 0, undefined, undefined, RING_SPEED);
     if (onWater) for (let k = 0; k < 4; k++) { const a = k * 1.5708 + rnd() * 1.2; this._puff(x + Math.cos(a) * R * 0.6, z + Math.sin(a) * R * 0.6, Math.max(4, R * 0.7), 0.85, 12, Math.cos(a) * 1.5, Math.sin(a) * 1.5); }
-    this.lastBurst = { x, y: bl.y, z, r: R, water: !!onWater, whirl: !!whirl, no: bl.no };
+    this.lastBurst = { x, y: bl.y, z, r: R, water: !!onWater, whirl: !!whirl, no: bl.no, hit: bl.hit || '' };
   }
   // Fire out, the game's part (the simulation's is the brush: see FIREOUT): fireballs in the air within r of (x, z)
   // go out in a puff, and the patches that bursts left burning there end. Returns how many things it ended.

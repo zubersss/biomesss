@@ -9,7 +9,8 @@ import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player, BODY } from './game/player.js';
-import { FollowCamera } from './game/camera.js';
+import { FollowCamera, coverWaterLevel } from './game/camera.js';
+import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
@@ -38,6 +39,7 @@ const pacer = new Pacer();
 const events = new EventLog();
 const player = new Player();
 const camera = new FollowCamera();
+const trunks = new Trunks();         // (trees' trunks and crowns in the way of the player, the eye and a fireball: game/trunks.js)
 
 const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'jungle', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null, stream = null;
@@ -57,6 +59,8 @@ const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pul
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
 // (the floor the probe last reported, where it was asked and how the surface rose there: see frame())
 const feetQ = { x: 0, z: 0, y: 0, gx: 0, gz: 0 };
+// (and the water's surface it found there: -Infinity where there is none)
+const waterQ = { level: -Infinity, x: 0, z: 0 };
 const floorNow = (x, z) => sword.floorAt(x, z, feetQ.y + feetQ.gx * (x - feetQ.x) + feetQ.gz * (z - feetQ.z), false);
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const SKY = 1400;                 // a flyer goes no higher than this over the sea (or over 0 m on a map without one)
@@ -121,6 +125,17 @@ powers.waterAt = (x, z) => {
   const nw = s.coverN, c = s.map.cell * (s.n / nw);
   return s.coverWater[Math.max(0, Math.min(nw - 1, Math.floor(z / c))) * nw + Math.max(0, Math.min(nw - 1, Math.floor(x / c)))] || 0;
 };
+// The water's surface for the camera's eye (m; -Infinity where there is none; game/camera.js): near the player, the
+// level the probe last found under them (its floor and the depth over it, a frame or two old, exact); anywhere, the
+// level over a cell of the coarse report read back about twice a second (coverWaterLevel). The higher of the two: the
+// eye is never left just under the water, where there is no picture to see.
+camera.waterAt = (x, z) => {
+  let lv = Math.abs(x - waterQ.x) + Math.abs(z - waterQ.z) < 24 ? waterQ.level : -Infinity;
+  const s = engine && engine.sim;
+  if (s && s.coverWater && s.map) { const w = coverWaterLevel(s.coverWater, s.coverN, s.n / s.coverN, s.map, x, z); if (w > lv) lv = w; }
+  return lv;
+};
+camera.trunks = trunks; powers.trunks = trunks;
 // what the newer powers show: bolts, mist (and the height of its floors), a bolt's flash, the holes of space
 // (x, y, z, radius each; filled from the powers each frame)
 let bankSeen = 0; const bankWhat = { x: 0, z: 0, r: 0, kind: 'mist', harm: 0, fromPlayer: false };
@@ -295,7 +310,7 @@ async function play(placeId) {
     if (governor) governor.saveLevels();
     if (stream) { stream.destroy(); stream = null; }
     if (engine) engine.destroy();
-    engine = null; map = null; folk = null; governor = null; powers.setMap(null);
+    engine = null; map = null; folk = null; governor = null; powers.setMap(null); trunks.setMap(null); powers.bodies = null;
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     // (the city, for the owner and for tests: ?at=city opens the game on the bluff above it, ?at=square on its market
     // square. The home village is found on the home map as ever and handed to the folk of the window built there.)
@@ -304,7 +319,7 @@ async function play(placeId) {
       far.start = [map.meta.start[0] + map.world.x0, map.meta.start[1] + map.world.z0]; far.home = new Folk(map).homeVillage();
       map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land at the city'), far.corner);
     }
-    powers.setMap(map); powers.reset();
+    powers.setMap(map); powers.reset(); trunks.setMap(map);
     setPlace(map.meta);
     around.top = Math.max(0, map.meta.seaLevel) + SKY;
     // a place that is a world: the window follows the player through it (unless told to stay, for tests), the far
@@ -326,6 +341,7 @@ async function play(placeId) {
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '');
     folk = params.has('nofolk') ? null : new Folk(map, far);
+    powers.bodies = folk ? folk.creatures : null;       // (a fireball bursts on the people and animals it flies into)
     if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
     engine.onGpuDone = (no, ms) => {
       const total = performance.now() - frameStart[no & 63];
@@ -572,12 +588,13 @@ function frame(t, interval) {
     feetQ.y = pr[0]; feetQ.x = pr[60]; feetQ.z = pr[61];
     const nearQ = BODY && Math.abs(pr[60] - player.x) + Math.abs(pr[61] - player.z) < 8;
     feetQ.gx = nearQ ? pr[62] : 0; feetQ.gz = nearQ ? pr[63] : 0;
+    waterQ.level = pr[1] > 0.02 ? pr[0] + pr[1] : -Infinity; waterQ.x = pr[60]; waterQ.z = pr[61];
     around.solid = floorNow(player.x, player.z); around.floorAt = BODY ? floorNow : null; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
     around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
-  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
+  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; waterQ.level = -Infinity; }
   around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
   // (the slope as the Sword's cuts left it: a floor levelled into a steep hill is walked as level)
   const slopeAt = BODY ? (x, z) => sword.floorAt(x, z, map.solidAt(x, z), false) : (x, z) => map.solidAt(x, z);
@@ -609,6 +626,8 @@ function frame(t, interval) {
   if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; player.hitWall(ox, oz); } }
   // and inside a cut, its walls
   if (sword.count && sword.pushOut(player.x, player.z, player.y, 0.35)) { player.x += sword.push[0]; player.z += sword.push[1]; player.hitWall(sword.push[0], sword.push[1]); }
+  // and trees' trunks (game/trunks.js; a cut tree is gone)
+  player.bump(trunks);
   // A world: the window the simulation holds follows the player.
   pageW.fill(0); const tWin = performance.now(); if (stream) followWindow(); pageW[0] = performance.now() - tWin;
   // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes

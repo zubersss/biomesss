@@ -12,6 +12,8 @@ export const BODY = typeof location === 'undefined' || new URLSearchParams(locat
 // The air's grip on a falling body: k v|v| with k = g / 55^2, so a fall tends to 55 m/s (a person spread out in the air)
 // instead of stopping dead there; a jump loses about one per cent of its height to it.
 export const AIR_K = G / (55 * 55);
+// The body against what stands in the way (a tree's trunk): this round, this tall (m).
+export const BODY_R = 0.35, BODY_TALL = 1.8;
 
 // Flying. The speed grows with the height above the ground, so the whole map can be crossed from high up.
 export const FLY = {
@@ -91,6 +93,15 @@ export class Player {
     const l = Math.hypot(ox, oz); if (l < 1e-6) return;
     const nx = ox / l, nz = oz / l, into = this.vx * nx + this.vz * nz;
     if (into < 0) { this.vx -= nx * into; this.vz -= nz * into; this.speed = Math.hypot(this.vx, this.vz); }
+  }
+  // Trees' trunks in the way (game/trunks.js; the game calls this after update): pushed out of them, and the way into
+  // them lost as at a wall, so the player stops at a trunk and slides round it. Flying high over the trees (40 m up)
+  // there are none to look for.
+  bump(trunks) {
+    if (!trunks || (this.flying && this.altitude > 40)) return false;
+    if (!trunks.pushOut(this.x, this.y, this.z, BODY_R, BODY_TALL)) return false;
+    const p = trunks.push; this.x += p[0]; this.z += p[1]; this.hitWall(p[0], p[1]);
+    return true;
   }
   update(dt, input, camYaw, around, camPitch = 0) {
     // (the fly button: take off; in flight, fast flight; in fast flight, land)
