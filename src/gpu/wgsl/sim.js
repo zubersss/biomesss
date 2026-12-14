@@ -21,7 +21,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 // (the far grass's four lanes, `flora4`, come last: SIM_FAR is where they start)
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
-export const SIM_FLOATS = SIM_SPLASH + 8;
+export const SIM_CFD = SIM_SPLASH + 8;                                                    // and `cfd`
+export const SIM_FLOATS = SIM_CFD + 4;
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -46,9 +47,15 @@ export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(lo
 export const PLANT_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('plants') !== '0';
 // The shape of one running ring, shared by the existing shock sum and the stages that already have a
 // brush in hand. Keep it inline in the sum so the big sand and ground stages compile as before.
+// (a stage that runs every 2nd or 4th frame sees the front only every 5.6 m at the phone's pace, and a band some 3 m
+// wide left rings of blasted and untouched sand, grass and crowns. So it takes the whole stretch the front has run since
+// that stage's last run, as thin as it is wide, so each cell gets the same push in all as at every frame: until build
+// 1145 it was the band where the front is now only. RING_RUN is powers.js RING_SPEED. A stage run every frame sees
+// exactly the band it always did)
 const RING_BAND = /* wgsl */`
     let rel = q - b.p.xy; let d = length(rel);
-    var band = (1.0 - smoothstep(0.0, 3.2, abs(d - b.d.w))) * (1.0 - 0.6 * clamp(d / max(b.p.z, 1.0), 0.0, 1.0)) * (1.0 - smoothstep(b.p.z, b.p.z * 1.1, d)) * b.d.z;
+    let swept = RING_RUN * U.a.x * (PERIOD - 1.0);
+    var band = (1.0 - smoothstep(0.0, 3.2, max(d - b.d.w, 0.0) + max(b.d.w - swept - d, 0.0))) * (3.2 / (3.2 + swept)) * (1.0 - 0.6 * clamp(d / max(b.p.z, 1.0), 0.0, 1.0)) * (1.0 - smoothstep(b.p.z, b.p.z * 1.1, d)) * b.d.z;
     let away = rel / max(d, 0.3);
     if (b.e.w > 0.0) { band *= smoothstep(b.e.w - 0.12, b.e.w + 0.02, dot(away, b.d.xy)); }`;
 const SINGLE_RING = IMPACTS ? /* wgsl */`
@@ -112,7 +119,13 @@ struct Sim {
                                  // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
   splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
+  cfd : vec4f,                   // the wind blowing now against the place's own, which a world's baked terrain wind was worked
+                                 // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
+                                 // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
+                                 // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
 }
+// The baked terrain wind turned to the wind blowing now and scaled to its strength
+fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
 @group(0) @binding(0) var<uniform> U : Sim;
 
 const G0 = 9.81;
@@ -120,6 +133,7 @@ const G0 = 9.81;
 const WATER_PULL = 2.5;
 // A stage that runs every 2nd or 4th frame advances its fields by that many steps at once.
 const PERIOD = STAGE_PERIOD;
+const RING_RUN = 42.0;
 // How fast time runs at the cell (or particle) being worked on: 1 normally; the time power slows it, stops it or
 // hurries it. Each stage sets it for its cell before anything else (see timeAt); what moves from one cell to the
 // next is worked out at the side the two share instead, with baseDt, so that nothing is made or lost.
@@ -165,9 +179,9 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
 // whirls, they are worked out wherever wind is felt). Inside a stream's area the air is brought to the stream's speed
 // and direction. Where streams overlap, each counts by how firmly it holds there; what they cancel of each other
 // does not vanish: it goes up, and churns (a wall of rising air where two winds meet head on).
-struct PWind { v : vec2f, up : f32, clash : f32 }
+struct PWind { v : vec2f, up : f32, clash : f32, hold : f32 }
 fn powerWind(q : vec2f, field : vec2f) -> PWind {
-  if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0); }      // (no driven wind anywhere)
+  if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0, 0.0); }      // (no driven wind anywhere)
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
@@ -175,9 +189,9 @@ fn powerWind(q : vec2f, field : vec2f) -> PWind {
     if (f <= 0.0) { continue; }
     S += U.streams[i * 2 + 1].xy * (a.w * f); F += f; M += a.w * f;
   }
-  var o : PWind; o.v = field; o.up = 0.0; o.clash = 0.0;
+  var o : PWind; o.v = field; o.up = 0.0; o.clash = 0.0; o.hold = 0.0;
   if (F > 0.0) {
-    let hold = min(F, 1.0);
+    let hold = min(F, 1.0); o.hold = hold;
     // against the wind that is already there it has to fight too
     let mean = S / F; let ml = length(mean);
     let against = max(-dot(field, mean) / max(ml, 0.1), 0.0) * (1.0 - hold) * hold * 2.0;
@@ -465,9 +479,13 @@ fn fireWind(along : f32, u : f32) -> f32 {
 }
 // Water that soaks into the ground this step (m).
 fn soakOf(depth : f32, wet : f32, sand : f32, ice : f32) -> f32 {
-  let porous = 0.25 + 0.75 * clamp(sand * 2.0, 0.0, 1.0);
-  // (soaked ground still passes water down, slowly: a pool on a dune sinks away over minutes, a flood loses some to its bed)
-  return min(depth, (0.0016 * (1.0 - wet) + 0.00015) * porous * stepDt()) * step(ice, 0.02);
+  let sandy = clamp(sand * 2.0, 0.0, 1.0);
+  let porous = 0.25 + 0.75 * sandy;
+  // (soaked ground still passes water down, slowly: a pool on a dune sinks away over minutes, a flood loses some to its
+  // bed. A pond or a lake on soil or rock does not: its bed is sealed with its own silt and it keeps its level. Until
+  // build 1145 every built pond sank some 0.2 m an hour this way)
+  let seep = 0.00015 * max(sandy, 1.0 - smoothstep(0.05, 0.3, depth));
+  return min(depth, (0.0016 * (1.0 - wet) + seep) * porous * stepDt()) * step(ice, 0.02);
 }
 // Water that freezes (positive) or ice that thaws (negative) this step (m).
 fn freezeOf(depth : f32, ice : f32, temp : f32, speed : f32) -> f32 {
@@ -478,7 +496,8 @@ fn freezeOf(depth : f32, ice : f32, temp : f32, speed : f32) -> f32 {
 // Water that boils or dries off this step (m).
 fn evapOf(depth : f32, temp : f32) -> f32 {
   let boil = max(temp - 100.0, 0.0) * 0.0012;
-  let dry = max(temp, 0.0) * 0.0000012;
+  // (a puddle dries in minutes, as it always did; open water loses some 7 mm an hour at 20 C, not 9 cm)
+  let dry = max(temp, 0.0) * (0.0000001 + 0.0000011 * (1.0 - smoothstep(0.02, 0.2, depth)));
   return min(depth, (boil + dry) * stepDt());
 }
 // Leaves torn from the crowns this step (fraction of a full crown).
@@ -671,7 +690,8 @@ fn fluxCell(id : vec3u) {
   let h0 = s0 + d0;
   let uv = (vec2f(p) + 0.5) / f32(n);
   let grav = gravityAt(cellPos(p), textureSampleLevel(tGrav, sLin, uv, 0.0));
-  let wnd = powerWind(cellPos(p), textureSampleLevel(tWind, sLin, uv, 0.0).xy).v + whirlAt(cellPos(p), 1.0).xy;
+  let pwf = powerWind(cellPos(p), textureSampleLevel(tWind, sLin, uv, 0.0).xy); let whw = whirlAt(cellPos(p), 1.0).xy;
+  let wnd = pwf.v + whw;
   // (reversed gravity: the water floats, and is taken up into the air (liftOf, next stage). It does not run uphill
   // toward the highest water round it, as it once did: that fed every bump from its neighbours, the smallest bumps
   // fastest, and a lifted pond broke into one-cell spires. A tenth of its weight is kept, so that it stays one smooth
@@ -690,7 +710,14 @@ fn fluxCell(id : vec3u) {
   // pond up in a mound with cliffs 7 m a cell (tools/tests/water-spikes.js); now it leans into a low swell and runs
   // in as a whirl
   let gpl = length(grav.yw);
-  var side = grav.yw * (min(1.0, WATER_PULL / max(gpl, 1e-4)) * d0) + wnd * length(wnd) * 0.006;
+  var side = grav.yw * (min(1.0, WATER_PULL / max(gpl, 1e-4)) * d0);
+  // the wind's drag on the surface. A breeze drags lightly (the plain air's stress is a hundred times what it is on a
+  // real lake, so a breeze is still seen to set the water drifting), the wind power and a whirl as hard as ever. It
+  // acts only on the water that stands above the lip toward each side: until build 1145 it pushed on every side, the
+  // wind's push alone had nothing to stand against at a dry bank, and a breeze pumped a lake up and over its lee shore
+  let cdw = mix(0.0002, 0.006, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));
+  let wst = wnd * length(wnd) * cdw;
+  let lip = min(dflow / max(d0, 1e-4), vec4f(1.0));
   // the water power sends what it pours (and what is already there) the way it is pointed
   let q = cellPos(p); var hpush = vec2f(0.0);
   for (var i = 0; i < 8; i++) {
@@ -713,12 +740,15 @@ fn fluxCell(id : vec3u) {
     let ex = U.portal[0].xy + U.portal[1].zw * U.a.z; let r = q - ex; let dr = length(r);
     side += r / max(dr, 0.5) * 6.0 * U.portal[0].w * min(d0, 1.0) * (1.0 - smoothstep(0.6, 1.2, dr / max(U.portal[0].z, 0.5))) * smoothstep(0.0, 0.3, dr / max(U.portal[0].z, 0.5));
   }
-  let push = vec4f(-side.x, side.x, -side.y, side.y) * cell;
+  let push = (vec4f(-side.x, side.x, -side.y, side.y) + vec4f(-wst.x, wst.x, -wst.y, wst.y) * lip) * cell;
   // friction: thin sheets of water drag on the ground, deep water hardly at all
   let speed = length(v0.xy);
   // (deeper water coasts on for many metres; a thin film still drags)
   let dmf = max(d0, 0.03);
-  let fr = exp(-dt * (0.12 + 0.5 * (1.0 - smoothstep(0.02, 0.08, d0)) + 0.03 * speed / pow(dmf, 1.333)));
+  // (the flat drag fades out in water deeper than a hand: until build 1145 it held every river to some 3 cm/s, and
+  // only the bed's own roughness, the last term, now sets how fast a river runs; a little is kept so that a pond's
+  // sloshing still dies away)
+  let fr = exp(-dt * (0.01 + 0.11 * (1.0 - smoothstep(0.05, 0.3, d0)) + 0.5 * (1.0 - smoothstep(0.02, 0.08, d0)) + 0.03 * speed / pow(dmf, 1.333)));
   // (slowed time: the water keeps its way and only goes slower; hurried time does not hurry it, it could not keep up)
   let tsw = select(1.0, clamp(timeAt(q).x, 0.0, 1.0), U.more.x > 0.0);
   var f = textureLoad(tF, p, 0) * pow(fr, tsw) + tsw * dt * (dflow * g * dh + push * step(0.002, d0));
@@ -899,7 +929,9 @@ fn depthCell(id : vec3u) -> bool {
   // melting snow becomes water (snow is about a third as dense)
   d += meltOf(l.y, s.y) * 0.35;
   // soaking into the ground, drying, boiling
-  d -= soakOf(d, s.x, l.x, v0.z);
+  // (a pond or a lake the map was made with stands on its own water table: only what lies over the level it was made
+  // at soaks away, as a flood does. Until build 1145 a pond on sand sank half a metre an hour, tools/tests/water-honest.js)
+  d -= soakOf(max(d - textureLoad(tL0, p, 0).z, 0.0), s.x, l.x, v0.z);
   d -= evapOf(d, s.y);
   // freezing and thawing
   var ice = v0.z;
@@ -1731,11 +1763,14 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   // ---- Colab AAA 3D Navier-Stokes Terrain CFD Wind (Layer 0 ground: Venturi canyon jets, peak acceleration, lee shelter, LES turbulence!)
   if (U.world.z > 0.0 && arrayLength(&windCfd) >= 1048576u) {
     let cf = cfdGroundAt(q + U.world.xy, U.world.z);
-    let cfdV = (cf.xy * 2.0 - 1.0) * 24.0;
-    cfdUp = (cf.z * 2.0 - 1.0) * 10.0;
+    // (the bake was for the place's own wind: a squall or a veer of the weather turns and strengthens it, as the rest
+    // of the target above. Until build 1145 the baked flow stood still in 72% of the target, so a squall reached the
+    // ground at about a quarter of its strength)
+    let cfdV = cfdTurn((cf.xy * 2.0 - 1.0) * 24.0);
+    cfdUp = (cf.z * 2.0 - 1.0) * 10.0 * U.cfd.z;
     let cfdTurb = cf.w;
     let gustMod = clamp(0.72 + 0.36 * gust + 0.28 * cfdTurb * (vnoise(gq * 3.7 + vec2f(4.3, 1.9)) - 0.35), 0.35, 1.9);
-    want = mix(want, cfdV * gustMod, 0.72);
+    want = mix(want, cfdV * gustMod, 0.72 * U.cfd.w);
   }
   v += (want - v) * (1.0 - exp(-dt / 2.5));
   // trees slow the air
@@ -1754,7 +1789,8 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
   let pw = powerWind(q, v);
   v = mix(v, pw.v, 1.0 - exp(-dt * 3.5));
-  up += pw.up * dt * 3.0;
+  // (.w is the heat rising, as the clouds and the particles read it: a clash's churn and a whirl's lift are added by
+  // each of them from pw.up and whirlAt themselves. Until build 1145 both were written here as well, and counted twice)
   ${IMPACTS ? `// One short push into the existing air grid. Its pressure and drag carry and slow the wake.
   // The coarse grid takes the strongest live front only. The finer impacts still add all of them.
   if (U.world.w > 0.0) {
@@ -1769,7 +1805,6 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   for (var i = 0; i < 4; i++) {
     let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = q - w.xy; let d = length(r);
-    up += w.w * 0.3 * areaOf(d, max(w.z, cw)) * dt;
     // (physics-gpt also spun the grid's air round each whirl here; every reader of the grid adds whirlAt's own swirl
     // on top, so inside the core the turn was counted twice, and it was gone a second after release all the same)
     v -= r / max(d, 1.0) * w.w * 0.25 * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));
@@ -1829,7 +1864,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
     let wh = whirlAt(q, 1.0);
     let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
-    let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w); let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+    // (the player feels all the air the particles do: a portal's rush and a downburst's or a gather's air as well,
+    // from build 1146)
+    let wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w); let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
     outBuf[i * 4] = vec4f(solid, depth, v.z, s.y);
     outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
     outBuf[i * 4 + 2] = vec4f(gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w, s.w);
@@ -2195,6 +2232,9 @@ fn fieldAt(q : vec2f) -> f32 {
         if (b.p.w == 0.0) { continue; }
         ${IMPACTS ? `// Already visiting every brush here. A ring's edge goes beyond its stroke, so test it first.
         if (b.p.w == 15.0 && b.d.z > 0.0) { front += ringForce(b, q); continue; }` : ''}
+        // (a bolt's sparks run out over the water it strikes, 28 m round, beyond its own area: tested before the area's
+        // own test, which until build 1145 kept them inside the strike's few metres)
+        if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); continue; }
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
         if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); }
@@ -2203,8 +2243,7 @@ fn fieldAt(q : vec2f) -> f32 {
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
         else if (b.p.w == 5.0) { frosty += f * (0.25 + 0.75 * clamp(b.d.w, 0.0, 1.0)); }
         else if (b.p.w == 4.0 && (b.d.w < 0.5 || b.d.w > 1.5)) { lifting += f * select(1.0, max(-b.e.w, 0.0), b.d.w > 2.5); }
-        // the newer powers show themselves: sparks where a bolt strikes (and all over water it strikes), motes of bloom
-        else if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); }
+        // the newer powers show themselves: motes of bloom (and sparks where a bolt strikes, above)
         // (per square metre fewer the wider it is: a whole field of them read as a pale disc laid on the land)
         else if (b.p.w == 9.0) { motes += f * b.d.z * 0.1 * clamp(12.0 / max(b.p.z, 1.0), 0.02, 1.0); }
       }
@@ -2508,9 +2547,11 @@ fn fieldAt(q : vec2f) -> f32 {
     if (own > 0.98) {
       want = vec3f(want.x * 0.36, want.y, want.z * 0.36);
     } else {
-      // A leaf slips sideways as it falls, then stalls and tips back the other way.
+      // A leaf slips sideways as it falls, then stalls and tips back the other way: each leaf along its own heading
+      // (until build 1145 every leaf in the world swung along x)
       let sway = 4.0 * abs(fract(pt.life * 0.92 + own * 7.0) - 0.5) - 1.0;
-      want += vec3f(1.8 * sway, (0.5 - abs(sway)) * 1.5, (own - 0.5) * 2.2 * sway);
+      let lh = vec2f(cos(own * 40.0), sin(own * 40.0));
+      want += vec3f(1.8 * sway * lh.x, (0.5 - abs(sway)) * 1.5, 1.8 * sway * lh.y);
     }
   }` : ''}
   ${AIR_MOTION ? `// Neighbours ride the same rolls of air. A little individual flutter remains.
@@ -2520,7 +2561,9 @@ fn fieldAt(q : vec2f) -> f32 {
   let eddy = sin(airQ.y * 0.51 + pt.pos.y * 0.35 - time * 2.1 + own * 1.5);
   let toss = sin(airQ.x * 0.46 - airQ.y * 0.29 - time * 2.3 + own * 1.3);
   let flutter = cos(pt.pos.x * 0.33 - time * 1.9 + own * 6.28);
-  want += vec3f(eddy * (1.0 + gustRoll), toss * (0.5 + gustRoll) + gustRoll * 0.48, flutter + eddy * gustRoll) * gusty;` :
+  // (the rolls toss things up a little more than down near the ground, where they tumble off it; higher up they toss
+  // both ways alike: until build 1145 that lift held at every height, and leaves and petals climbed out of sight in a gale)
+  want += vec3f(eddy * (1.0 + gustRoll), toss * (0.5 + gustRoll) + gustRoll * 0.48 * exp(-max(hag, 0.0) / 12.0), flutter + eddy * gustRoll) * gusty;` :
   'want += vec3f(sin(pt.pos.z * 0.31 + time * 1.7 + own * 6.28), sin(pt.pos.x * 0.27 + time * 1.3 + own * 12.6) * 0.5, cos(pt.pos.x * 0.33 - time * 1.9 + own * 3.1)) * gusty;'}
   // a petal in a storm is carried slower than the air itself moves (it tumbles and catches), is tossed up, and
   // swirls every which way: so a field's petals stay in the air, and in view, for a while
@@ -3540,7 +3583,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let sh = shockAt(q);
     let b = i * ${FOLK_OUT}u;
     outF[b] = vec4f(solid, depth, ice, fire);
-    outF[b + 1u] = vec4f(temp, wet, pw.v + wh.xy);
+    outF[b + 1u] = vec4f(temp, wet, pw.v + wh.xy + portalWind(q) + gravAir(q));
     outF[b + 2u] = vec4f(gr.x, gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w);
     outF[b + 3u] = vec4f(chr, flat, v.x, v.y);
     outF[b + 4u] = vec4f(sh.xy, at(tL, q).y, fuel);
