@@ -4,6 +4,8 @@
 // &only=wind,fire.ball to limit the casts, &play=0 to leave out the play-distance frames, &gest=0 for the old gestures,
 // &near=0 for the play-distance frames alone, &playAt=release&playDist=4.5 for them 0.15 s after letting go at 4.5 m
 // (&playAt=both: held and let go). &aims=all casts each at the aim ahead, left, right and behind (or a list of those).
+// What the hands hold is drawn as the game draws it (game/held.js): a fireball kept in the claw through the real
+// Powers (Fireball), the ball of water between the palms (gravity.ball), the orb's light (storm.orb, by the traveller).
 // Every frame stepped is checked for a joint turning more than 25 degrees in it (at 30 fps; a digit reckoned from its
 // hand): `jumps` in the result lists each cast and aim that did, with the joint and the time. The landing is also shot
 // from its left side and from the front (the braced hand is the left), and its row logs the lowest the left hand goes.
@@ -21,9 +23,9 @@ W.time = 0; W.dt = g.scene.dt = g.scene.playerDt = 1 / 30;
 // [name, power, ability, form, events]. Times in s from the press; `up` lets go; `sent` what left the hand; `strike` a bolt.
 const CASTS = [
   ['wind', 0, '', 'Whirl', { up: 1.1 }], ['wind.tornado', 0, 'tornado', 'Tornado', { sent: .8, up: 1.6 }],
-  ['fire', 1, '', 'Heat', { up: 1.1 }], ['fire.ball', 1, 'fireball', 'Fireball', { up: 1.1 }], ['fire.out', 1, 'out', 'Fire out', { up: 1.1 }],
+  ['fire', 1, '', 'Heat', { up: 1.1 }], ['fire.ball', 1, 'fireball', 'Fireball', { up: 1.1, fireball: true }], ['fire.out', 1, 'out', 'Fire out', { up: 1.1 }],
   ['water', 2, '', 'Pour', { up: 1.1 }], ['gravity', 3, '', 'Gather', { up: 1.1 }], ['gravity.throw', 3, 'throw', 'Throw', { sent: .7, up: 1.4 }],
-  ['gravity.hole', 3, 'hole', 'Black hole', { up: 1.1 }], ['gravity.heavy', 3, 'fields', 'Field: heavy', { up: 1.1 }],
+  ['gravity.hole', 3, 'hole', 'Black hole', { up: 1.1 }], ['gravity.ball', 3, '', 'Gather', { up: 1.1, ball: true }], ['gravity.heavy', 3, 'fields', 'Field: heavy', { up: 1.1 }],
   ['gravity.light', 3, 'fields', 'Field: light', { up: 1.1 }], ['ice', 4, '', 'Ice', { up: 1.1 }], ['storm', 5, '', 'Storm', { strike: .7, up: 1.3 }],
   ['storm.orb', 5, 'orb', 'Ball lightning', { up: 1.1 }], ['mist', 6, '', 'Mist', { up: 1.1 }], ['bloom', 7, '', 'Bloom', { up: 1.1 }],
   ['bloom.grow', 7, 'grow', 'Overgrowth', { sent: .7, up: 1.4 }], ['bloom.revive', 7, 'revive', 'Revive', { up: 1.1 }],
@@ -60,7 +62,8 @@ async function picture(name, view) {
 }
 const near = { yaw: params.has('yaw') ? +params.get('yaw') : Math.PI * .78, pitch: .08, dist: +(params.get('dist') || 3.0), at: +(params.get('at') || 1.05) };
 const play = { yaw: 0, pitch: .22, dist: +(params.get('playDist') || 6.2), at: 1.72, fov: C.fov, play: true };
-let cpu = 0, steps = 0;
+let cpu = 0, steps = 0, rigBall = null;
+const HELD_WATER_R = .13;   // (game/held.js HELD.water.r)
 await picture('warm', near);     // (the first frame after the rig takes the camera is not yet its own)
 for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CASTS) {
   if (only && !only.includes(cast)) continue;
@@ -88,6 +91,19 @@ for (const aimName of aimList) for (const [cast, kind, ability, form, ev] of CAS
     W.castAim = aim; W.castDir = new Float64Array([0, -1, W.castSent ? 1 : 0]);
     E.robe.step(1 / 30, P, u); g.scene.playerDt = 1 / 30;
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
+    // (the held things, as main.js and Powers draw them)
+    W.castBall = held && !!ev.ball;
+    { const H = W.heroHands; W.handBall = W.castBall && H ? { x: (H[0] + H[3]) / 2, y: (H[1] + H[4]) / 2, z: (H[2] + H[5]) / 2, r: HELD_WATER_R, wob: .3, form: 1, vx: 0, vz: 0, ice: 0 } : null; }
+    if (ev.fireball && g.powers) {
+      const Pw = g.powers, c = M.cast;
+      if (held && c.kind >= 0 && W.heroHands) {
+        if (!rigBall) { Pw.reset(); rigBall = Pw._newBall(P, 20); }
+        Pw.castHand = W.heroCastHand; Pw.castPalm = W.heroCastPalm; Pw.castW = W.heroCastW;
+        Pw._inHand(rigBall, P, 0, -1); Pw._balls(0);
+        const L = c.lead, H = W.heroHands; Pw.holdOnHand(H[3 * L], H[3 * L + 1], H[3 * L + 2], W.heroPalmN.subarray(3 * L, 3 * L + 3));
+        const q = rigBall.p, a = q.args; Pw._set(q.slot, a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[10], a[11], a[8], a[9]);
+      } else if (rigBall) { Pw.reset(); rigBall = null; }
+    }
     { const gl = M.global, n = M.count || 0;
       if (last) for (let b = 0; b < n; b++) {
         const A = turnOf(gl, b), B = turnOf(last, b), d = Math.min(1, Math.abs(A[0] * B[0] + A[1] * B[1] + A[2] * B[2] + A[3] * B[3]));

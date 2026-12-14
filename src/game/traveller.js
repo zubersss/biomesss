@@ -3,6 +3,7 @@
 // quaternion per joint relative to the bind pose. The clips animate the first 24; the fingers are posed here.
 // The player owns travel, collision and jump height. No root travel is added by an animation.
 import { Hands, RELAXED, FIST, GRIP, FLAT } from './hands.js';
+import { HELD } from './held.js';
 import { Cast } from './gestures.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
@@ -408,6 +409,13 @@ export class TravellerMotion {
     // (the light a few centimetres out from each palm, on its open side)
     if(this.gestures) { const N=this.palmN; for(let l=0;l<3;l++){u[12+l]=palms[l]+.04*N[l];u[16+l]=palms[3+l]+.04*N[3+l];} }
     else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
+    // (ball lightning held: the lead hand's light is the orb itself, HELD.orb over the open palm; u[37] says which hand,
+    // 1 left 2 right, and the hand light's core is drawn the orb's size: gpu/wgsl/traveller.js)
+    if(this.gestures && this.cast.kind===5 && this.cast.ability==='orb' && this.cast.after<0) {
+      const L=this.cast.lead, N=this.palmN, d=HELD.orb.r+HELD.orb.gap;
+      for(let l=0;l<3;l++)u[12+4*L+l]=palms[3*L+l]+d*N[3*L+l];
+      u[37]=1+L;
+    }
     u[40]=u[41]=u[42]=u[43]=0;
     if(this.gestures && this.cast.kind>=0) {
       // the stream: from the casting palm toward the aim (Storm held: up, calling; a bolt landing: to the aim)

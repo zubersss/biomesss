@@ -12,6 +12,7 @@ import { Player, BODY } from './game/player.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
+import { HELD } from './game/held.js';
 import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
@@ -55,6 +56,7 @@ const seenForms = new Set();
 const frameStart = new Float64Array(64);
 const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120), busy: new Ring(120), lastTotal: 20, late: 0, frames: 0 };
 const castHandAt = new Float64Array(3);
+const handBall = { x: 0, y: 0, z: 0, r: 0, wob: .3, form: 1, vx: 0, vz: 0, ice: 0, on: false, shrink: 0 };
 const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
   heightAt: (x, z) => map.solidAt(x, z), top: 1400 };
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
@@ -658,6 +660,7 @@ function frame(t, interval) {
   const swordOn = input.sel === SWORD || sword.held;
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   world.fromHand ??= (x, y, z) => powers.fromHand(x, y, z);
+  world.holdOnHand ??= (x, y, z, n) => powers.holdOnHand(x, y, z, n);
   // (the hand is handed over relative to the player and put back on the player as they are now, so running does not
   // leave the held fireball a frame behind; and with how far the arm has come up, which blends it onto the palm)
   { const r = world.heroCastHandRel; powers.castHand = r ? (castHandAt[0] = player.x + r[0], castHandAt[1] = player.y + r[1], castHandAt[2] = player.z + r[2], castHandAt) : null; }
@@ -669,6 +672,14 @@ function frame(t, interval) {
   world.castAbility = powers.ability; world.castForm = powers.form; world.castSent = powers.sent;
   world.castLetGo = powers.letGo; world.castLetGoAbility = powers.letGoAbility; world.castLetGoTap = powers.letGoTap;
   world.castAim = powers.aimAt; world.castDir = powers.aimDir;
+  // (a ball of water the Gather holds: the hands cup about it (game/gestures.js), and a small one is drawn between them,
+  // HELD.water, shrinking into the stream over HELD.water.shrink s once it is sent; the ball itself is where it was)
+  world.castBall = powers.active === 3 && !!powers.wb.hand;
+  { const H = world.heroHands, hb = handBall;
+    if (world.castBall && H) { hb.shrink = 0; hb.on = true; }
+    else if (hb.on) { hb.shrink += dt; if (hb.shrink >= HELD.water.shrink || !H) hb.on = false; }
+    if (hb.on && H) { hb.x = (H[0] + H[3]) * .5; hb.y = (H[1] + H[4]) * .5; hb.z = (H[2] + H[5]) * .5; hb.r = HELD.water.r * (1 - hb.shrink / HELD.water.shrink); }
+    world.handBall = hb.on && H ? hb : null; }
   // (a bolt of the storm being held, near where it is aimed: not every bolt in the world)
   { const bolt = powers.active === 5 ? powers.thunder.find(t => Math.hypot(t.x - powers.aimAt[0], t.z - powers.aimAt[2]) < Math.max(30, powers.reticle.r || 0)) : null;
     world.castStrike = !!bolt; world.castStrikeAt = bolt ? [bolt.x, powers.aimAt[1], bolt.z] : null; }

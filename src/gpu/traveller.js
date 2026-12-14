@@ -114,6 +114,7 @@ export class Traveller {
       scene.world.heroCastPalm=casting?this.palmN.subarray(3*c.lead,3*c.lead+3):null;
       // what the powers let go this frame starts from the palm as drawn (Powers.fromHand, via main.js)
       if(casting) scene.world.fromHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2]);
+      if(casting) scene.world.holdOnHand?.(this.hands[3*c.lead],this.hands[3*c.lead+1],this.hands[3*c.lead+2],this.palmN.subarray(3*c.lead,3*c.lead+3));
     }
     // Hysteresis stops the cloth changing topology back and forth near a threshold.
     const x=pl.x-cam.x, y=pl.y+.94-cam.y, z=pl.z-cam.z;

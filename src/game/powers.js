@@ -78,6 +78,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
+import { HELD } from './held.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
@@ -293,7 +294,7 @@ export const HOT = { white: 3000 };
 // the thick of it (by how hard it rains), burns and bursts the smaller for it, and gone below `fizzle` of the
 // smallest size it goes out in a puff of steam.
 export const FIREBALL = { size: [0.8, 3.2], flight: [0.9, 50], range: [15, 110], most: 3, life: 10,
-  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5, small: 0.25, grow: 0.15,
+  burst: [3, 14], heat: 2600, burn: 2.4, whirl: 8, ring: 0.4, carry: 14, hand: 1.5, small: HELD.fireball.r, grow: HELD.fireball.grow,
   drift: [0.6, 50], wet: 0.7, fizzle: 0.5 };
 // Fire out (Fire's third button): every flame and hot spot within `wide` times the area chosen goes out and
 // cools, for as long as the pad is held and `life` s after a tap or letting go (long enough for the embers still
@@ -1700,13 +1701,16 @@ export class Powers {
     bl.r = clamp(bl.burstR * 0.23, FIREBALL.size[0], FIREBALL.size[1]);
     // (with the traveller drawn, it sits on the casting hand's palm, just clear of it: main.js gives this.castHand,
     // the palm in the world, from the frame before; game/gestures.js holds that hand up under the ball)
-    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand;
+    bl.x = player.x + dx * 0.9; bl.z = player.z + dz * 0.9; bl.y = player.y + FIREBALL.hand; bl.handDrawn = false;
     const h = this.castHand, n = this.castPalm;
     if (h && hyp(h[0] - player.x, h[2] - player.z) < 2) {
       // (on the palm's side, its edge a few centimetres off the skin; out along the aim where the palm faces the body;
       // moved onto the palm as the arm comes up, castW, so it does not jump there when the arm is half way)
-      const out = bl.r * 0.85 + 0.03, nx = n ? n[0] : dx, ny = n ? Math.max(0, n[1]) : 0.3, nz = n ? n[2] : dz;
-      const k = 1 / (Math.hypot(nx, ny, nz) || 1), fwd = Math.max(0, nx * k * dx + nz * k * dz) < 0.2 ? 1 : 0;
+      // (H7: drawn small in the cupped claw, HELD.fireball: its centre r + gap out along the palm's normal, its surface
+      // a few centimetres off the skin; how big it is in the game is bl.r as ever)
+      bl.handDrawn = true;
+      const out = FIREBALL.small + HELD.fireball.gap, nx = n ? n[0] : dx, ny = n ? Math.max(0, n[1]) : 0.3, nz = n ? n[2] : dz;
+      const k = 1 / (Math.hypot(nx, ny, nz) || 1), fwd = n ? 0 : 1;      // (on the palm itself: the claw holds it there)
       const on = this.castW === undefined ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
       bl.x += (h[0] + (nx * k + dx * fwd) * out - bl.x) * on; bl.z += (h[2] + (nz * k + dz * fwd) * out - bl.z) * on;
       bl.y += (Math.max(player.y + 0.6, h[1] + ny * k * out) - bl.y) * on;
@@ -1726,6 +1730,17 @@ export class Powers {
     }
     L[0] = x; L[1] = y; L[2] = z;
   }
+  // ... and a fireball still held, drawn small in the claw (HELD.fireball), goes onto this frame's palm as drawn (x, y,
+  // z; its normal n), as it is drawn after the powers run: a hand turning fast left it a few centimetres off its skin
+  holdOnHand(x, y, z, n) {
+    const bl = this.balls.find(b => b.inHand && b.handDrawn); if (!bl) return;
+    const l = Math.hypot(n[0], n[1], n[2]) || 1, ny = Math.max(0, n[1]) / l, k = Math.hypot(n[0] / l, ny, n[2] / l) || 1;
+    const out = FIREBALL.small + HELD.fireball.gap, on = this.castW === undefined ? 1 : clamp((this.castW - 0.05) / 0.5, 0, 1);
+    const tx = x + n[0] / l / k * out, ty = y + ny / k * out, tz = z + n[2] / l / k * out;
+    bl.x += (tx - bl.x) * on; bl.y += (ty - bl.y) * on; bl.z += (tz - bl.z) * on;
+    const a = bl.p && bl.p.args; if (a) { a[0] = bl.x; a[1] = bl.z; a[8] = bl.y; a[10] = bl.x; a[11] = bl.z; }
+    bl.px = bl.x; bl.pz = bl.z;
+  }
   // ... and is thrown: in an arc that comes down at (tx, ty, tz), or, slid, the way (dx, dz) as far as it was slid
   _loose(bl, tx, tz, ty, hasDir, dx, dz, mag) {
     bl.inHand = false;
@@ -1736,7 +1751,7 @@ export class Powers {
     // over FIREBALL.grow s on its way; only the drawn size grows: what it hits and burns is as big as ever)
     const h = this.castHand, n = this.castPalm;
     if (h && hyp(h[0] - bl.x, h[2] - bl.z) < 2.5) {
-      const off = FIREBALL.small + 0.05, nl = n ? Math.hypot(n[0], n[1], n[2]) || 1 : 1;
+      const off = FIREBALL.small + HELD.fireball.gap, nl = n ? Math.hypot(n[0], n[1], n[2]) || 1 : 1;
       const nx = n ? n[0] / nl : dx, ny = n ? n[1] / nl : 0, nz = n ? n[2] / nl : dz;
       bl.x = h[0] + nx * off; bl.y = h[1] + ny * off; bl.z = h[2] + nz * off; bl.grown = 0;
     }
@@ -1807,7 +1822,9 @@ export class Powers {
       const a = bl.p.args, up = bl.y - this._height(bl.x, bl.z);
       const fresh = bl.px === undefined || hyp(bl.x - bl.px, bl.z - bl.pz) > FOLLOW.longest;
       // (the drawn size: grown out of the hand over its first FIREBALL.grow s, if it left the traveller's hand)
-      const drawnR = bl.grown === undefined ? bl.r : FIREBALL.small + (bl.r - FIREBALL.small) * smoothstep(0, 1, bl.grown / FIREBALL.grow);
+      const drawnR = bl.inHand ? (bl.handDrawn ? FIREBALL.small : bl.r)
+        : bl.grown === undefined ? bl.r : FIREBALL.small + (bl.r - FIREBALL.small) * smoothstep(0, 1, bl.grown / FIREBALL.grow);
+      bl.drawnR = drawnR;
       a[0] = bl.x; a[1] = bl.z; a[2] = drawnR; a[8] = bl.y; a[9] = 0; a[10] = fresh ? bl.x : bl.px; a[11] = fresh ? bl.z : bl.pz;
       bl.px = bl.x; bl.pz = bl.z;
       a[6] = 1 + (bl.inHand ? 0 : FIREBALL.heat * 0.25 * clamp(1 - up / (3 * bl.r), 0, 1));

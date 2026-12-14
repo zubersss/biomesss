@@ -5692,3 +5692,19 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   (`notes/hero-powers/robe-inpaint-v4-mask-on-model.jpg`, `...-mask-atlas.jpg`; before and after with the wider first
   mask: `...-before-after.jpg`). The chest and shoulders' fold shading and the front panel stay; some darker hem spots
   stay (below the floor kept for the sash). v3 removed, v1 the fallback.
+
+### H7 (part 2): what the hands hold, drawn in the hands (the lead's sizes, game/held.js)
+- The fireball held is drawn r 0.11 m in the cupped claw, its centre 0.14 m out along the lead palm's normal (its
+  surface 3 cm off the skin), and once let go grows to its own size over 0.25 s (FIREBALL.small / grow now read from
+  HELD). After the traveller draws the frame, Powers.holdOnHand puts it on this frame's palm as drawn (from the palm
+  a frame on alone, a hand turning fast left it 0.3-5.7 cm off). Its size in the game (what it hits, burns, bursts)
+  is bl.r as ever.
+- The ball of water the Gather holds: the hands cup about it in front of the chest, palms facing (BALL_HANDS), and a
+  sphere r 0.13 m is drawn half way between the palms (main.js world.handBall, a third instance of the water balls'
+  own draw, WB_MAX 3), shrinking away over 0.15 s once sent. The ball itself still hangs at the aim.
+- Ball lightning held: the lead hand's light is the orb, 0.12 m out over the open palm (its surface 4 cm off), its
+  core drawn r 0.08 and a little brighter (u[37] says which hand); the cloth is lit from there.
+- Gravity's fists press 4 cm over the hand light's ring (the light 4 cm out from the palm, palm down).
+- `tools/tests/held.test.mjs`: every frame of each hold once the arm is up, aimed ahead, left, right and behind:
+  water 4.0-4.1 cm, orb 4.0, gravity 4.0, fireball (the real Powers and traveller together) 3.0 cm, all within 2-6.
+- The GPU rig draws them as the game does (the fireball through the real Powers; `gravity.ball` holds a ball).

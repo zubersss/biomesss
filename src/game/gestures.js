@@ -16,6 +16,9 @@ export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, STORM = 5, MIS
 // Hand light colours, as before (traveller.js GESTURES), and how long each power's follow-through lasts, s.
 const TINT = [[.41, .90, 1], [1, .24, .035], [.075, .50, 1], [.55, .21, 1], [.40, .80, 1], [.67, .77, 1], [.70, .94, .97], [.27, 1, .26], [1, .68, .18], [.35, .33, 1]];
 // The hand put down in a hard landing, model space (+x right, -z forward).
+// Where the wrists go (aim frame, each hand its own side) for the palms to hold HELD.water between them, 2-6 cm off
+// its surface (tools/tests/held.test.mjs).
+export const BALL_HANDS = { x: .185, y: 1.24, z: .30 };
 const BRACE = { p: [-.30, .10, -.30], along: [-.25, -.15, -1], palm: [0, -1, 0] };
 // How hard each power's release kicks the hips back (m/s into the recoil spring), times (0.4 + charge).
 const RECOIL = [.55, .3, .3, .5, .2, .45, 0, 0, 0, .45];
@@ -131,6 +134,7 @@ export class Cast {
       }
       this.kind = held; this.hold += dt;
       this.ability = world.castAbility || ''; this.form = world.castForm || '';
+      this.ball = !!world.castBall;
       this.charge += (sat(world.castCharge || 0) - this.charge) * (1 - exp(-dt * 9));
       if (world.castSent) { if (this.sent < 0) this.sent = 0; else this.sent += dt; } else this.sent = -1;
       if (world.castDir && world.castDir[2] > 0) this.dirSeen = true;
@@ -411,6 +415,15 @@ export class Cast {
           for (const w of [L, O]) w.at(.10, 1.30, .14).toward(.15, 1.34 + se * .32, .48 * ce, a).dir(0, ce, -se).face(0, se, ce).hand(FLAT);
           O.toward(.24, 1.05, .10, b).hand(RELAXED);
           g.lean = .16 * a * (1 - .5 * b); g.crouch = .12 * (1 - a); g.step = .18 * a; g.hipF = .10 * a * (1 - .4 * b);
+          break;
+        }
+        if (this.ball && held) {
+          // a ball of water held (the Gather squeezed one out of the clouds): both hands cupped about it in front of
+          // the chest, palms facing each other at its surface (HELD.water, drawn between them: main.js), the ball's
+          // own slow wobble in the hands
+          const b = BALL_HANDS, sway = .015 * sin(t * 1.7);
+          for (const w of [L, O]) w.at(b.x, b.y + sway, b.z).dir(.15, .25, 1).face(-1, .15, 0).hand(CUP);
+          g.lean = .05; g.lookUp = .1; O.glow = .6;
           break;
         }
         // the gather: arms spread wide and low, clawed palms down, pressing the world toward the ground as it comes,
