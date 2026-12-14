@@ -11,10 +11,10 @@ sim.setSchedule(2); sim.reset(); powers.reset(); h.clearBrushes(); world.time = 
 // (let what stands past its angle of rest at the start run first: the hill settles before the test)
 await h.run(300);
 const G = await h.read('G'), M0 = await h.read('M');
-// a slope of the land itself at 32..42 degrees, high on the hill, nothing running; there a slab of 1 m of snow is laid
+// a slope of the land itself at 32..42 degrees, high on the hill; there a slab of 1 m of snow is laid
 let best = -1, bestH = -1e9;
 for (let j = 2; j < n - 2; j++) for (let i = 2; i < n - 2; i++) {
-  const k = j * n + i; if (M0[k * 4 + 1] > 0.3) continue;
+  const k = j * n + i;
   const drop = Math.max(G[k] - G[k - 1], G[k] - G[k + 1], G[k] - G[k - n], G[k] - G[k + n]), deg = Math.atan(drop / cell) * 180 / Math.PI;
   if (deg >= 32 && deg <= 42 && G[k] > bestH) { bestH = G[k]; best = k; }
 }
