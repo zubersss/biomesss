@@ -5206,3 +5206,33 @@ Wind put all the tree litter into a layer a few metres off the ground. Twigs did
   particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
 - **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
   32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.
+
+## Wind that remembers (2026-12-14, physics round "wind", helper branch claude/phys-wind)
+The wind grid forgot what it was given. A stream power's wake was gone within a cell or two of its rim, and no
+eddy formed behind a hill. The review found three reasons: the bilinear look-up smeared the air (a diffusion of
+about u x cell / 2, 180 m2/s at 30 m/s), a 4 %-a-step blend toward the neighbours (another ~43 m2/s), and every
+cell pulled to the target in 2.5 s.
+- **WIND** (`gpu/wgsl/sim.js`, numbers in `WIND_KEEP`):
+  1. MacCormack in one pass. For a look-up under a cell back, carry-back-and-forward reduces to taking
+     f (1 - f) / 2 of the second difference across the cell, per axis (Lax-Wendroff along a line). Then a limiter
+     clamps to the four cells the look-up fell between: no new highs or lows.
+  2. Vorticity confinement, eps 0.25 x |weather's wind| x (N x turn), from the 3 x 3 block. It is not applied
+     inside a whirl's own area, where whirlAt already turns the air. Sized by the carrying wind, as the smear it
+     makes up for is. In the usual cell x |turn| form, the twin's stirred calm grew without end.
+  3. Large-scale renewal only. Half the cell plus half its four neighbours' mean is relaxed toward the target in
+     hBL / |wind| (80 m; 4 to 60 s). The plain four-neighbour mean would feed a checkerboard. Where the land shapes
+     the air, cells are still held at 2.5 s in proportion to how far the target stands from the weather's wind.
+     Every cell also has 0.01/s of friction.
+  4. An updraft draws air in: the pressure's divergence gains clamp(w, 0, 14) / hBL. This replaces the pull toward
+     hot ground (four reads of the S field fewer).
+  5. In the full lee of a crest (lee 1: the land up wind rises at 0.39 or more over the spot), the target runs
+     back at 20 % of the wind, as separated flow does near the ground behind steep hills. Before, it slowed to 12 %.
+  `?windmem=0` restores the build before.
+- **Cost**: texture loads per cell are unchanged at 19. tWind goes 6 -> 10 (the four corners); tS goes 5 -> 1.
+  ALU rises by about 60 flops a cell. At 65k cells every frame that is about 4 MFLOP, well under 0.05 ms on the
+  S23's GPU. No new bindings, passes or textures.
+- **Twin** (`tools/tests/wind-memory.test.mjs`, old -> new): a carried 4 m/s hump keeps 0.78 -> 2.98 m/s. A
+  25 m/s stream's air stays over 30 % past its rim 16 -> 40 m while held and 16 -> 124 m in the 20 s after
+  release. In the hill's lee, reversed cells average 0 -> 9.5 and the slowest u goes 3.5 -> -2.4 m/s. Stirred
+  calm decays; storm energy is the same as before; no NaN. A 60 m hot patch draws in 4.2 m/s, against 4.5 from
+  (w / hBL) R / 2.

@@ -11,6 +11,8 @@
 // Shots: the dust and sand the wake carries, 1.5 s and 4 s after the stream is let go (-wake1, -wake2).
 // node tools/phys.cjs tools/tests/wind-wake.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --out shots/wake.png --w 640 --h 360
 // Run it on the build before as well: the numbers are what to compare; it exits 1 when it fails.
+// (each step of the whole simulation takes about a quarter of a second under SwiftShader, so the parts can be run
+// apart: &parts=wake,eddy,storm in the url (wake includes the calm and the shots); all of them by default)
 if (g.map.meta.id !== 'lab') throw Error('Use ?place=lab');
 g.pause(true);
 const { engine, world, gpu } = g, dev = gpu.device, out = {}, fails = [];
@@ -21,7 +23,10 @@ let nan = 0;
 const readWind = async () => { const w = await h.read('wind'); for (let k = 0; k < w.length; k++) if (!Number.isFinite(w[k])) { nan++; break; } return w; };
 const energy = w => { let e = 0; for (let k = 0; k < nw * nw; k++) e += 0.5 * (w[k * 4] ** 2 + w[k * 4 + 1] ** 2); return e * cw * cw; };
 world.rain = 0; h.clearBrushes();
+const parts = (new URLSearchParams(location.search).get('parts') || 'wake,eddy,storm').split(',');
+const say = m => console.log('row wind-wake: ' + m);
 
+if (parts.includes('wake')) {
 // ---- wake: the stream at (640, 220) blowing north (+z) along the dunes; its rim at z = 250
 const SX = 640, SZ = 220, SR = 30, SS = 25, rim = SZ + SR;
 const reach = w => { let far = 0; for (let z = rim + cw / 2; z < 760; z += cw) { let u = 0; for (let x = SX - cw; x <= SX + cw; x += cw) u = Math.max(u, w[idx(x, z) + 1]); if (u > 0.3 * SS) far = Math.max(far, z - rim); } return Math.round(far); };
@@ -44,6 +49,9 @@ for (let t = 0; t < 12; t++) { await h.run(300); ec.push(Math.round(energy(await
 out.calm = { energyK: ec };
 want('calm: the stirred air settles (energy does not grow)', ec[ec.length - 1] <= Math.max(ec[0], 1) && nan === 0, out.calm);
 
+say('wake and calm done');
+}
+if (parts.includes('eddy')) {
 // ---- eddy behind the hill: 12 m/s from the west
 world.wind = [12, 0]; world.gust = 0;
 await h.run(1800);
@@ -61,15 +69,21 @@ for (let t = 0; t < 30; t++) {
 out.eddy = { reversedCellsMean: +(revSum / frames).toFixed(2), reversedCellsMost: revMax, slowestU: +minU.toFixed(2) };
 want('eddy: the air runs back somewhere in the hill\'s lee', out.eddy.reversedCellsMean >= 1 && out.eddy.slowestU < -0.5, out.eddy);
 
+say('eddy done');
+}
+if (parts.includes('storm')) {
 // ---- storm: 2 minutes of a gusty 28.6 m/s wind
 world.wind = [26, 12]; world.gust = 0.8;
 const es = [];
 for (let t = 0; t < 12; t++) { await h.run(300); es.push(Math.round(energy(await readWind()) / 1e3)); }
 out.storm = { energyK: es };
 want('storm: bounded', Math.max(...es.slice(6)) <= 1.5 * Math.max(...es.slice(0, 3)), out.storm);
+say('storm done');
+}
 out.nanReads = nan;
 want('no value that is not a number', nan === 0, { nan });
 
+if (parts.includes('wake')) {
 // ---- shots: the wake carrying dust, drawn
 world.wind = [0.01, 0]; world.gust = 0;
 await h.run(300);
@@ -79,6 +93,7 @@ h.brush(0, { kind: 1, x: SX, z: SZ, r: SR, s: SS, dx: 0, dz: 1, mode: 0 });
 for (let i = 0; i < 150; i++) await frame();
 h.clearBrushes();
 for (let i = 0; i < 120; i++) await frame(i === 44 ? 'wake1' : i === 119 ? 'wake2' : null);
+}
 out.pass = fails.length === 0;
 if (fails.length) out.fails = fails;
 return out;
