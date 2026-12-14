@@ -3,6 +3,7 @@ import { DRIFT, USTAR_PER_U, SNOW_RHO } from '../../game/drift.js';
 import { SLOPES as SLOPE_TAN } from '../../game/slopes.js';
 import { SLAM_MARK, CRATER } from '../../game/crater.js';
 import { PG } from '../../game/powerground.js';
+import { AVAL } from '../../game/avalanche.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -53,6 +54,8 @@ export const LIQUIDS = typeof location === 'undefined' || new URLSearchParams(lo
 // sheet's slump and the window's rim; lifted water moved by sides): the Slam presses its old hollow again.
 export const MEMORY = typeof location === 'undefined' || new URLSearchParams(location.search).get('memory') !== '0';
 export const CRATERS = MEMORY;
+// ?avalanche=0 builds the snow's slides before round G6 (game/avalanche.js: release and a dense flow)
+export const AVALANCHE = typeof location === 'undefined' || new URLSearchParams(location.search).get('avalanche') !== '0';
 // ?wetsand=0 builds the sand's grip before the wet-sand slide law (round G4w; the fine helper's prints and mud use the
 // same switch: game/wetsand.js on its branch)
 export const WETSAND = typeof location === 'undefined' || new URLSearchParams(location.search).get('wetsand') !== '0';
@@ -470,6 +473,15 @@ fn thawStep(t0 : f32, t1 : f32, L : f32) -> f32 {
 // ground as wet or as slippery (mud, the foot's grip, drying): frozen ground is neither mud nor wet to dry, and is
 // slick as ice (mu about 0.1).
 fn frozenOf(t : f32, wet : f32, underWater : f32) -> f32 { return clamp(-t / ${f32s(PG.band)}, 0.0, 1.0) * smoothstep(0.15, 0.4, wet) * (1.0 - underWater); }
+` : ''}${AVALANCHE ? `// Round G6 (game/avalanche.js speedStep): the speed of a dense flow h m deep after dt on a slope th (radians, falling
+// that way), Voellmy-Salm: u' = g (sin - mu cos) - g u^2 / (xi h). Exact over the step while it gathers speed toward its
+// terminal speed; implicit in the drag while it slows.
+const AV_UMAX = ${f32s(AVAL.umax)};
+fn avSpeed(u : f32, h : f32, th : f32, dt : f32) -> f32 {
+  let acc = ${f32s(AVAL.g)} * (sin(th) - ${f32s(AVAL.mu)} * cos(th)); let drag = ${f32s(AVAL.g / AVAL.xi)} / h;
+  if (acc > 0.0) { let ut = sqrt(acc / drag); let r = tanh(sqrt(acc * drag) * dt); return ut * (u + ut * r) / (ut + u * r); }
+  let v = u + acc * dt; return select(0.0, v / (1.0 + drag * v * dt), v > 0.0);
+}
 ` : ''}// A crater being dug this step (U.crater, game/crater.js craterShape): how the surface changes here (m), below nought
 // in the bowl, above it on the lip. A paraboloid from the floor up to the rim's crest at R; outside, what was thrown out
 // thins as the cube of the distance, to nothing at the lip's reach. The lip's scale makes the grid's cells hold
@@ -1175,6 +1187,10 @@ ${CRATERS ? `  // ---- a crater dug this step (game/crater.js; once, on the run 
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
+  ${AVALANCHE ? `// (round G6: snow that flows as an avalanche, its speed in M.y as 2 + u / AV_UMAX; what flows in from each side and
+  // its momentum, what flows out, and the steepest drop of the snow's surface to a neighbour)
+  let flowing0 = mob[0].y > 1.5; let u0Old = select(0.0, (mob[0].y - 2.0) * AV_UMAX, flowing0);
+  var flowIn = 0.0; var momIn = 0.0; var flowOut = 0.0; var steepDrop = 0.0;` : ''}
   // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
   // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
   var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
@@ -1216,11 +1232,24 @@ ${CRATERS ? `  // ---- a crater dug this step (game/crater.js; once, on the run 
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
-    let ss = max(max(mob[0].y, mob[i].y), trig * 0.5);
+    let ss = ${AVALANCHE ? 'min(max(max(mob[0].y, mob[i].y), trig * 0.5), 1.0)' : 'max(max(mob[0].y, mob[i].y), trig * 0.5)'};
     let ts = tanSnow(ss, gi.x);
     let rn = min((0.04 + 0.19 * ss) * PERIOD, 0.2) * side;
     let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
-    let outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); let inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
+    ${AVALANCHE ? 'var' : 'let'} outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); ${AVALANCHE ? 'var' : 'let'} inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
+    ${AVALANCHE ? `// (round G6: snow flowing as an avalanche leaves by the sides that fall away from it, at its own speed across them:
+    // u cos(theta) of the slope down that side (a slope running across the grid's sides crosses two, and sends up to
+    // root 2 too much), no more than a quarter of the cell's snow a side (four sides never send out more than it holds: at the phone's step, 3 m cells, a flow so moves no faster than 5.6 m/s); both cells of a side work it out from the same old
+    // values. What comes in brings its speed with it.)
+    let dropN = (hn0 + leanN) - hnn;
+    steepDrop = max(steepDrop, dropN);
+    let dtS = baseDt() * side;
+    if (flowing0 && dropN > 0.0) { outN = min(lay[0].y * keep[0] * u0Old * dtS / cell * cell / sqrt(dropN * dropN + cell * cell), lay[0].y * keep[0] * 0.25); flowOut += outN; }
+    if (mob[i].y > 1.5 && dropN < 0.0) {
+      let ui = (mob[i].y - 2.0) * AV_UMAX;
+      inN = min(lay[i].y * keep[i] * ui * dtS / cell * cell / sqrt(dropN * dropN + cell * cell), lay[i].y * keep[i] * 0.25);
+      flowIn += inN; momIn += inN * ui;
+    }` : ''}
     snow += inN - outN; moveSnow += inN + outN;
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
@@ -1617,7 +1646,37 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
   // and nothing over 1.2 m comes down, so the powder over a long avalanche hung there as long as it ran: on the lab's
   // hill two fifths of its snow, in a calm, coming down only when the snow stopped running)
   if (powder > 0.0) { let mAir = max(air.x + air.y + air.z, 0.0); snow -= powder; air.y += powder * 1000.0; loft = (loft * mAir + 3.0 * powder * 1000.0) / (mAir + powder * 1000.0); }` : 'if (powder > 0.0) { snow -= powder; air.y += powder * 1000.0; loft = max(loft, 3.0); }'}
-  let slideN = max(mob[0].y * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
+  ${AVALANCHE ? 'var' : 'let'} slideN = max(${AVALANCHE ? 'min(mob[0].y, 1.0)' : 'mob[0].y'} * exp(-dt * 1.2), clamp(moveSnow / 0.004, 0.0, 1.0));
+  ${AVALANCHE ? `// ---- round G6 (game/avalanche.js): a slab releases where the load on its weak layer, with what a trigger adds,
+  // outgrows the layer (Foehn's index S = tau_p / (tau + dtau) under 1: tau = rho g h sin cos, over 0.3 m of snow on 30
+  // to 50 degrees), and the flow runs at its Voellmy-Salm speed: gaining g (sin - mu cos), losing g u^2 / (xi h), out onto
+  // the flat until it stops; the snow it runs over goes with it, the speed weighted by mass. Only where snow lies deep
+  // or flows: nothing on bare ground.
+  if (lay[0].y > ${f32s(AVAL.minDepth)} || flowing0 || flowIn > 0.0) {
+    let th = atan2(steepDrop, cell);
+    var going = flowing0; var u = u0Old;
+    if (!going && lay[0].y > ${f32s(AVAL.minDepth)}) {
+      let deg = degrees(th);
+      if (deg >= ${f32s(AVAL.minSlope)} && deg <= ${f32s(AVAL.maxSlope)}) {
+        let tau = ${f32s(AVAL.rho * AVAL.g)} * lay[0].y * sin(th) * cos(th);
+        // (what triggers add at the weak layer: a foot on it some ${AVAL.foot} Pa (Foehn: a skier 0.2..0.6 kPa near the
+        // surface), heavy gravity its own weight again, a ring of force or a bolt the blast's ${AVAL.blast} Pa)
+        let foot = falloff(distance(cellPos(p), U.foot.xy), 2.5) * U.c1.x * ${f32s(AVAL.foot)};
+        let dtau = foot + tau * max(heavyAt(cellPos(p)).x, 0.0) + (shockAt(cellPos(p)).z + strikeAt(cellPos(p))) * ${f32s(AVAL.blast)};
+        if (${f32s(AVAL.tauP)} < tau + dtau) { going = true; u = 0.0; }
+      }
+    }
+    if (going) {
+      u = avSpeed(u, max(lay[0].y, 1e-3), th, dt);
+      if (u < ${f32s(AVAL.stopU)} && sin(th) <= ${f32s(AVAL.mu)} * cos(th)) { going = false; u = 0.0; }
+    }
+    // (the speed of what is here after: its own flow's, if it flows, and what came in, by mass; what lay at rest goes
+    // with what runs over it, entrained)
+    let keepF = max(lay[0].y - flowOut, 0.0);
+    let massF = keepF + flowIn;
+    if (flowIn > 0.0) { u = (u * select(0.0, keepF, going) + momIn) / max(massF, 1e-6); going = true; }
+    if (going && u > 0.0) { slideN = 2.0 + min(u / AV_UMAX, 1.0); }
+  }` : ''}
   // stored as 16-bit floats, rounded at random so that small changes are not lost (see dither16)
   let stored = vec4f(dither16(sand, cellRand(p, 1u)), dither16(snow, cellRand(p, 2u)), dither16(leaves, cellRand(p, 3u)), max(ash, 0.0));
   textureStore(oL, p, stored);
