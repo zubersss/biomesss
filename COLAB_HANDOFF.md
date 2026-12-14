@@ -163,7 +163,34 @@ We already tracked down the **4 exact root causes** in the engine (zero extra ra
 
 ---
 
-## 6. Upcoming High-Impact Colab Upgrades (After Clouds v4.2)
+## 6. Water Mega-Studio v2 (`tools/colab/bake_water_v2.ipynb` -> `waterpack_v2.bin.gz`) — Ready to Integrate After Colab Run!
+
+Co-authored by Claude (Cells 1–3 oceanographic JONSWAP+Elfouhaily choppy Gerstner wave & curl-advected lacy foam solver) and Antigravity (Cells 4–6 1B-photon chromatic RGB caustics, 200M-photon 64-bounce 4-biome underwater radiative transfer + 4-bounce rough-water GGX Fresnel & shore surf LUT, Studio Contact Sheet + BMWT v2 packer).
+
+- **Drive output:** `G:\My Drive\biomesss_water_v2\waterpack_v2.bin.gz` + `G:\My Drive\biomesss_water_v2\preview_water_v2.png` + `status.txt` (`ALL DONE for water v2 (ckpts_v2)`).
+- **64-Byte Header (`<4sIIIIIIIIIIIfffI`, little-endian, whole file gzipped):**
+  - `0: "BMWT"`, `4: ver=2`, `8: flags=7`, `12: wave_n=256`, `16: wave_frames=32`, `20: caust_n=256`, `24: caust_frames=32`, `28: optics_w=256`, `32: optics_h=256`, `36: seed`, `40..44: 0, 0`, `48: loop_sec (f32 = 8.0)`, `52: max_slope (f32)`, `56: max_height_m (f32)`, `60: 0`.
+  - **Payload:** `delta_rgba(WATER_WAVE)` (`8,388,608 B`) + `delta_rgba(WATER_CAUST)` (`8,388,608 B`) + `WATER_OPTICS` raw (`262,144 B`, NOT delta-coded).
+- **Hardware GPU Bindings in `src/gpu/engine.js` & `src/gpu/wgsl/painted.js` (21/24 frag, 7/24 vert — FASTER than v1's 16 SSBO loads!):**
+  - `@binding(28) tWaterWave : texture_3d<f32>` (`256x256x32 rgba8unorm`, `vf`, wrap XYZ sampler):
+    - `slope_xz = (tex.rg * 2.0 - 1.0) * maxSlope` | `height_m = (tex.b * 2.0 - 1.0) * maxHeightM` | `lacy_foam = tex.a`
+    - Sample dual-cascade (e.g. `18–24 m` swell + `37°`-rotated `7.5 m` chop) with `w = fract(t / loopSec)`; apply subtle deep-water vertical wave displacement in `vs` (`smoothstep(0.35, 1.5, depth)`).
+  - `@binding(29) tWaterCaust : texture_3d<f32>` (`256x256x32 rgba8unorm`, `f`, wrap XYZ sampler):
+    - `caust_hdr_rgb = (3.0 * tex.rgb) / max(1.0 - tex.rgb, 0.08)` (`CAUST_SOFT_K = 3.0`, mean `1.0` sits near `64/255`!)
+    - `swash_lace = tex.a` (multiply with Block 3 shore surf & whitecaps!)
+  - `@binding(30) tWaterOptics : texture_2d<f32>` (`256x256 rgba8unorm`, `f`, linear clamp-to-edge sampler):
+    - **Rows `0..127` (Biomes `0=Prairie, 1=Desert, 2=Snow, 3=Jungle`):** `u = sqrt(clamp(depth / 12.0, 0.0, 1.0))`
+      - In-scatter + crest SSS: `v = (biome * 32.0 + 0.5 + 15.0 * clamp(sunDir.y, 0.0, 1.0)) / 256.0` → `inscatter = rgb * 0.35`, `crestSSS = a`
+      - Transmittance + shoal: `v = (biome * 32.0 + 16.5 + 15.0 * clamp(sunDir.y, 0.0, 1.0)) / 256.0` → `T_rgb = rgb`, `shoal = a`
+    - **Rows `128..191` (4-Bounce Rough-Water GGX Fresnel):** `u = clamp(nv, 0.0, 1.0)`, `v = (128.5 + 63.0 * clamp((alpha - 0.005) / 0.645, 0.0, 1.0)) / 256.0`
+      - `R = F_rough`, `G = refl_y_bias`, `B = glint_boost (1.0 + 0.85 * B)`, `A = 1.0 - F_rough`
+    - **Rows `192..255` (Shoreline Breaking Surf & Swash):** `u = fract(shore_phase)`, `v = (192.5 + 63.0 * clamp(depth / 1.50, 0.0, 1.0)) / 256.0`
+      - `R = breaker_lip_foam`, `G = trailing_swash_lace`, `B = shoaling_crest_boost`, `A = wet_swash_sheen`
+- Once `waterpack_v2.bin.gz` is validated & deployed to `site/assets/aaa/waterpack_v2.bin.gz`, remove superseded `site/assets/aaa/waterpack_v1.bin.gz`!
+
+---
+
+## 7. Upcoming High-Impact Colab Upgrades (After Clouds v4.2 & Water v2)
 
 From the user's feedback across the session, the next highest-impact Colab Pro upgrades (keeping S23 Ultra at 30 fps) are:
 1. **Photorealistic Ground & Terrain Mega-PBR + Realistic Lighting/Color Overhaul:**
@@ -177,7 +204,7 @@ From the user's feedback across the session, the next highest-impact Colab Pro u
 
 ---
 
-## 7. Exact Build, Test & Deploy Commands (PowerShell)
+## 8. Exact Build, Test & Deploy Commands (PowerShell)
 
 Always run all tests and build cleanly **before** deploying:
 
