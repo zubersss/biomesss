@@ -354,7 +354,9 @@ export class TravellerMotion {
     // the torso turns toward the aim (spread over the spine), leans, the head follows and bows
     const twist=b.twist*(1-.5*fly), lean=b.lean*(1-fly);
     // (a turn about +x tips the top back, about +y turns the front to the left)
-    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,-lean*share,-twist*share,0); this.turn(p,t,i); }
+    // (and a turn about +z tips the top to the left: a side bend toward the lead arm)
+    const bend=-b.side*(cast.lead?1:-1)*(1-fly);
+    for(const [i,share] of [[9,.3],[10,.35],[11,.35]]) { quaternion(t,i,-lean*share,-twist*share,bend*share); this.turn(p,t,i); }
     quaternion(t,16,.5*(b.lookUp*.6-b.bow),-.4*b.look,0); this.turn(p,t,16);
     quaternion(t,17,.5*(b.lookUp*.6-b.bow),-.3*b.look,0); this.turn(p,t,17);
     const w=cast.weight;

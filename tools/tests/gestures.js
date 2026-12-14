@@ -1,7 +1,8 @@
 // Film strips of the traveller casting each power and ability (game/gestures.js) in the game's own picture: frames
 // through the charge, the release and the settle, and one at the normal play distance.
 // node tools/phys.cjs tools/tests/gestures.js --url "?place=lab&look=prairie&nogov&nofolk&nostream&unroll=0" --w 480 --h 480 --out shots/gest.png
-// &only=wind,fire.ball to limit the casts, &play=0 to leave out the play-distance frames, &gest=0 for the old gestures.
+// &only=wind,fire.ball to limit the casts, &play=0 to leave out the play-distance frames, &gest=0 for the old gestures,
+// &near=0 for the play-distance frames alone, &playAt=release&playDist=4.5 for them 0.15 s after letting go at 4.5 m.
 g.pause(true);
 const { engine: E, gpu, player: P, camera: C, world: W, map } = g;
 const dev = gpu.device, params = new URLSearchParams(location.search), T = E.traveller;
@@ -45,7 +46,7 @@ async function picture(name, view) {
   await window.__shot(name);
 }
 const near = { yaw: params.has('yaw') ? +params.get('yaw') : Math.PI * .78, pitch: .08, dist: +(params.get('dist') || 3.0), at: +(params.get('at') || 1.05) };
-const play = { yaw: 0, pitch: .22, dist: 6.2, at: 1.72, fov: C.fov, play: true };
+const play = { yaw: 0, pitch: .22, dist: +(params.get('playDist') || 6.2), at: 1.72, fov: C.fov, play: true };
 let cpu = 0, steps = 0;
 await picture('warm', near);     // (the first frame after the rig takes the camera is not yet its own)
 for (const [name, kind, ability, form, ev] of CASTS) {
@@ -53,7 +54,8 @@ for (const [name, kind, ability, form, ev] of CASTS) {
   Object.assign(P, { x, z, y, yaw: 0, vx: 0, vy: 0, vz: 0, stride: 0, speed: 0, windX: 0, windZ: 0, onGround: true, flying: false, airSpeed: 0, flyBlend: 0, altitude: 0, landed: 0 });
   M.reset();
   const shots = ev.shots ?? (ev.tap ? [.05, .12, .2, .3, .45, .7] : [.1, .4, .9, ev.up + .05, ev.up + .15, ev.up + .3, ev.up + .7, ev.up + 1.3]);
-  const peak = ev.land !== undefined ? ev.land + .15 : ev.tap ? .2 : ev.up - .1;
+  // (&playAt=release: the play-distance frame 0.15 s after letting go, as tools/tests/silhouettes.mjs measures)
+  const peak = ev.land !== undefined ? ev.land + .15 : params.get('playAt') === 'release' ? ev.up + .15 : ev.tap ? .2 : ev.up - .1;
   let t = 0, next = 0;
   for (let f = 0; t < shots.at(-1) + 1e-6; f++) {
     t = f / 30;
@@ -69,7 +71,7 @@ for (const [name, kind, ability, form, ev] of CASTS) {
     W.castAim = aim; W.castDir = new Float64Array([0, -1, W.castSent ? 1 : 0]);
     E.robe.step(1 / 30, P, u); g.scene.playerDt = 1 / 30;
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
-    if (next < shots.length && t >= shots[next] - 1e-6) { await picture(name + '-' + String(next).padStart(2, '0'), near); next++; }
+    if (next < shots.length && t >= shots[next] - 1e-6) { if (params.get('near') !== '0') await picture(name + '-' + String(next).padStart(2, '0'), near); next++; }
     if (params.get('play') !== '0' && Math.abs(t - peak) < 1 / 60) await picture(name + '-play', play);
   }
   rows[name] = { frames: shots.length };

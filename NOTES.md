@@ -5444,3 +5444,39 @@ the play distance). No GPU errors in any run.
 - `tools/tests/hand-launch.test.mjs`: Powers and TravellerMotion run together for all 24 releases (every power and
   ability but the Sword); what leaves is within 10 cm of the palm as drawn (fireball start 5.0 cm, the rest 0), and
   the frame-ahead estimate Powers aims from was off by 13.7 cm at most (a double tap's first tap from rest).
+
+### H5: tell them apart
+`tools/tests/silhouettes.test.mjs` poses each power with the real motion, skins the near mesh on the CPU, sees it through the game camera at 4.5 m (behind, pitch 0.22) as a figure-only mask and compares every pair by IoU at the anticipation (held 0.9 s) and the release (0.15 s after). From behind, anything done in front of the chest disappears into the robe, so the releases were given outlines of their own: Wind sweeps both arms out level; Fire thrusts the lead arm up and out with the other pulled back and the body turned; Water pushes both arms off to the lead side with a side bend; Gravity presses down in a deep wide crouch; Ice chops down across with the other arm flung back; Storm thrusts the raised arm higher and drops the other low and out; Mist stays wide and low; Bloom lifts both arms straight up; Time swings the clock hand out level and turns after it; Space tears both hands up and out in a Y. Release IoU, before -> after (worst pair): Fire/Water 0.952 -> Water/Time 0.831; the test fails above 0.85. Sheets: `notes/hero-powers/silhouettes-before-after.png` (masks: before held, before release, after held, after release), `releases-play.jpg` (the game picture at 4.5 m).
+
+Release IoU before:
+```
+Release (0.15 s after letting go), IoU
+            Wind   Fire  Water Gravit    Ice  Storm   Mist  Bloom   Time  Space
+Wind        -      0.94   0.94   0.87   0.76   0.89   0.80   0.92   0.88   0.90
+Fire        0.94   -      0.95   0.87   0.74   0.88   0.81   0.92   0.91   0.90
+Water       0.94   0.95   -      0.88   0.75   0.87   0.80   0.95   0.89   0.90
+Gravity     0.87   0.87   0.88   -      0.80   0.82   0.80   0.90   0.82   0.87
+Ice         0.76   0.74   0.75   0.80   -      0.70   0.72   0.74   0.70   0.72
+Storm       0.89   0.88   0.87   0.82   0.70   -      0.75   0.87   0.90   0.86
+Mist        0.80   0.81   0.80   0.80   0.72   0.75   -      0.79   0.77   0.82
+Bloom       0.92   0.92   0.95   0.90   0.74   0.87   0.79   -      0.87   0.91
+Time        0.88   0.91   0.89   0.82   0.70   0.90   0.77   0.87   -      0.87
+Space       0.90   0.90   0.90   0.87   0.72   0.86   0.82   0.91   0.87   -   
+most alike at the release: Fire/Water 0.952 (limit 0.85)
+```
+Release IoU after:
+```
+Release (0.15 s after letting go), IoU
+            Wind   Fire  Water Gravit    Ice  Storm   Mist  Bloom   Time  Space
+Wind        -      0.82   0.78   0.72   0.71   0.77   0.82   0.76   0.76   0.83
+Fire        0.82   -      0.79   0.69   0.66   0.76   0.81   0.78   0.78   0.78
+Water       0.78   0.79   -      0.72   0.70   0.73   0.81   0.74   0.83   0.71
+Gravity     0.72   0.69   0.72   -      0.82   0.68   0.72   0.68   0.68   0.70
+Ice         0.71   0.66   0.70   0.82   -      0.70   0.69   0.64   0.68   0.68
+Storm       0.77   0.76   0.73   0.68   0.70   -      0.76   0.75   0.80   0.69
+Mist        0.82   0.81   0.81   0.72   0.69   0.76   -      0.73   0.76   0.75
+Bloom       0.76   0.78   0.74   0.68   0.64   0.75   0.73   -      0.75   0.75
+Time        0.76   0.78   0.83   0.68   0.68   0.80   0.76   0.75   -      0.69
+Space       0.83   0.78   0.71   0.70   0.68   0.69   0.75   0.75   0.69   -   
+most alike at the release: Water/Time 0.831 (limit 0.85)
+```
