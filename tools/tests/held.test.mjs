@@ -85,10 +85,13 @@ for (const aim of AIMS) {
 // a storm's call up to the sky it comes from; (3) the hand at its fastest within a frame of it (30 fps).
 // SLACK holds the ones not there yet, at what they reach now: a cap that may only come down.
 const SLACK = {
-  Tornado: { deg: 18, frames: 1 }, Fire: { deg: 47, frames: 1 }, Water: { deg: 48, frames: 1 }, Throw: { deg: 37, frames: 1 },
-  'Gravity field': { deg: 19, frames: 1 }, Ice: { deg: 33, frames: 1 }, 'Ball lightning': { deg: 16, frames: 1 },
-  Mist: { deg: 55, frames: 1 }, Bloom: { deg: 86, frames: 2 }, Overgrowth: { deg: 41, frames: 3 }, Revive: { deg: 34, frames: 1 },
-  Space: { deg: 14, frames: 1 },
+  Tornado: { deg: 17, frames: 1 }, Fire: { deg: 40, frames: 1 }, Water: { deg: 42, frames: 1 }, Throw: { deg: 37, frames: 1 },
+  'Gravity field': { deg: 18, frames: 1 }, 'Ball lightning': { deg: 17, frames: 1 },
+  Mist: { deg: 56, frames: 1 }, Bloom: { deg: 76, frames: 2 }, Overgrowth: { deg: 36, frames: 3 }, Revive: { deg: 33, frames: 1 },
+  Space: { deg: 13, frames: 1 },
+  // (raised, review 5 against H8: the chop's raise keyed over 0.12 s, so the ice leaves 0.067 s in, mid-raise, the
+  // hand still going up; the hand is fastest two frames later, at the top of the raise)
+  Ice: { deg: 51, frames: 2 },
 };
 {
 const player = { x: 500, y: 3, z: 500, yaw: 0, speed: 0, onGround: true, flying: false, flyBlend: 0, vy: 0, inWater: 0 };

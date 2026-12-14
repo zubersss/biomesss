@@ -108,6 +108,15 @@ for (let a = 0; a < ANGLES.length; a++) {
   }
 }
 if (sheet > 0) png(process.argv[sheet + 1], rows);
+// (review 5) each power's own release shows: its silhouette 0.15 s after the release unlike its own hold, from every
+// angle (a release that only moved the hands within the hold's outline read as nothing happening)
+const SELF = .85, selfWorst = NAMES.map(() => 0);
+for (let a = 0; a < ANGLES.length; a++) {
+  const h = table(-1, a).ms, r = table(.15, a).ms;
+  NAMES.forEach((_, k) => { selfWorst[k] = Math.max(selfWorst[k], iou(h[k], r[k])); });
+}
+console.log('hold vs release, most alike over the angles: ' + NAMES.map((n, k) => n + ' ' + selfWorst[k].toFixed(2)).join(', '));
+if (!process.argv.includes('--measure')) NAMES.forEach((n, k) => assert.ok(selfWorst[k] <= SELF, n + "'s release looks like its hold: IoU " + selfWorst[k].toFixed(3)));
 // height reads from behind even when the arms do not: Gravity's release takes the head down 30 cm or more, Bloom's
 // rises onto the toes
 const still = pose(-1, -1).head, rel = table(.15, 0).heads;
