@@ -5534,3 +5534,15 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   import at the merge); float-drift.js holds a leaf's drift beyond the current at 3-5% of the wind: 4.3% at 5 m/s,
   4.7% at 10 m/s.
 - **Switch** `?rainwater=0`. **Cost**: in rain, per wet texel a pow, two exps and the existing five hashes.
+
+## Prints that fill with the drift (physics round F9, branch claude/phys-fine)
+- **Fill** (`game/printfill.js`, FINE `printFill`): a print in sand or snow is a small lee: the saltation flux over it,
+  Owen's q = C (rho_air / g) u*^3 (1 - u*t^2 / u*^2), drops out over the saturation length L_s = 2 m, so it fills at
+  morfac q / (rho_bed L_s) m/s, linear, whatever its length: on sand some 3 cm a minute at 12 m/s (morfac 100), none
+  under the threshold (6.3 m/s), snow faster. DRIFT, USTAR_PER_U and owenFlux are copies of the ground round's
+  game/drift.js (claude/phys-ground), same names and signatures: swap for its import at the merge.
+- **Rig** (`tools/tests/print-fill.js`, a 3 cm sand print on a lab dune, 12 m/s asked, 9.96 m/s in the field there, 20 s;
+  ?fill=0 -> new): 0.0232 -> 0.0225 m left (Owen at that wind: 0.0248). At this wind the old rate happens to agree; it
+  filled below the threshold and grew only linearly with the wind. Node twin `tools/tests/printfill.test.mjs`
+  (u* = 0.0347 u, q = 0.0165 kg/m/s at 12 m/s, 3.1 cm/min, none at threshold, the u*^3 growth, the shader).
+- **Switch** `?fill=0`. **Cost**: on print cells only, a few ALU.

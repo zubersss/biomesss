@@ -2,6 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../g
 import { WAKES } from '../../game/splash.js';
 import { FLOATS, FLOAT_DRIFT, SURFACE_DRIFT } from '../../game/float.js';
 import { RAINWATER, DROPS_WGSL } from '../../game/rainwater.js';
+import { FILL, FILL_WGSL } from '../../game/printfill.js';
 import { WETSAND, SAND_WET } from '../../game/wetsand.js';
 import { ICELOAD, iceFails, ICE } from '../../game/iceload.js';
 // ?pack=0: snow under a boot sinks to 0.6 of its depth as in round 1 (F6: it packs from 350 to 500 kg/m3)
@@ -3468,6 +3469,7 @@ fn pushOf(q : vec2f, c : vec2f, r : f32, wet : vec4<bool>) -> f32 {
   return (4.0 * b0 - bL - bR - bD - bU) / max(4.0 * (1.0 - falloff(CELL, r)), 0.05);
 }
 ${DROPS_WGSL}
+${FILL_WGSL}
 fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let p = vec2i(id.xy);
@@ -3503,9 +3505,11 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     // hardly. Warmer, rain washes the rim in, as before: a cloudburst fills a print in seconds)
     let snowing = select(0.0, rain * SNOW_PER_WATER, st.y <= 0.5) * min(2.0 * tread / PRINT_LONG, 1.0);
     let washing = select(rain, 0.0, st.y <= 0.5) * 300.0;
-    // (wind over 5 m/s carries loose snow and sand along the surface and drops it in any hollow: build 1053's rate, now
-    // on loose ground only; packed earth does not drift)
-    let drifting = 0.002 * max(wind - 5.0, 0.0) * max(snowy, sandy);
+    // (wind carries loose snow and sand along the surface and drops it in any hollow: a print fills at the flux it
+    // traps, morfac x Owen's q / (rho_bed L_s), m/s (F9, game/printfill.js); packed earth does not drift. ?fill=0: build
+    // 1053's 0.002 of the print a second per m/s of wind over 5 m/s, on loose ground)
+    let drifting = ${FILL ? '0.0' : '0.002 * max(wind - 5.0, 0.0) * max(snowy, sandy)'};
+    let driftFill = ${FILL ? 'printFill(wind, sandy, snowy)' : '0.0'};
     // (in sand near saturation the print slumps and fills from below as the water lets the grains flow: F4)
     let slumping = ${WETSAND ? `${SAND_WET.slump.toFixed(3)} * sandy * smoothstep(${SAND_WET.floodFrom.toFixed(3)}, ${SAND_WET.flooded.toFixed(3)}, wetS)` : '0.0'};
     let fading = EARTH_FADE * (1.0 - max(snowy, sandy));
@@ -3518,7 +3522,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     let give = snowPart + mix(soil, min(sand, mix(SAND_PRINT, DAMP_SAND_PRINT, smoothstep(0.1, 0.5, wetS))), sandy) * (1.0 - smoothstep(0.005, 0.02, vw.z));
     // (water running over sand carries grains into a print and fills it; still water does not)
     let flowFill = 0.5 * sandy * smoothstep(0.05, 0.3, length(vw.xy)) * step(0.005, vw.w);
-    tread = min(max(tread - snowing * snowy * dt, 0.0) * max(1.0 - dt * (drifting + washing + flowFill + fading), 0.0), snowPart + SAND_PRINT);
+    tread = min(max(tread - (snowing * snowy + driftFill) * dt, 0.0) * max(1.0 - dt * (drifting + washing + flowFill + fading), 0.0), snowPart + SAND_PRINT);
     // (saturated sand's walls fall to their slope at once, but the hollow stays: the print slumps to SLUMP_FLOOR of
     // what the sand takes now, and no further, until something fills it)
     if (slumping > 0.0) { tread = max(tread * max(1.0 - dt * slumping, 0.0), min(tread, SLUMP_FLOOR * give)); }
