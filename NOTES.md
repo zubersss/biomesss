@@ -5426,19 +5426,13 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   GPU particles: ~12 ALU per leaf on water, no reads. Not timed on the phone.
 
 ## Wet sand and mud (physics round F4, branch claude/phys-fine)
-- **Grip** (`game/wetsand.js` capillary, in GROUND's `hold`, both places it is set): water holds sand by the bridges
-  between its grains: none dry, full from 20% to 70% wet, none again by 97% (the pores full, the grains float apart).
-  Until now the grip rose with wetness all the way, so sand on the point of flooding stood steepest. Repose (sand stage
-  tanSand, at rest): dry 33 deg, damp up to 65 deg, saturated back to 33 (and running, 27).
+- **The grip's curve** (`game/wetsand.js` capillary): water holds sand by the bridges between its grains: none dry,
+  full from 20% to 70% wet, none again by 97%. The ground round's slide law takes the curve (as cohesion over a
+  face's height, ~1 kPa: a 0.4 m face); GROUND itself is not changed here.
 - **Prints in saturated sand** (FINE): slump and fill from below at 0.5 of their depth a second (wet sand 70-97%).
-- **Mud** (`game/player.js`, `mudKeep`): wet bare soil (wetness 55-95%, no sand or snow over it) keeps 65% of the
-  player's speed (walking in mud costs some half as much work again: the boot sinks and is held). The probe's
-  wetness (pr[7]) is passed in `around.wet`.
-- **Rig** (`tools/tests/wet-sand.js`, a 3 m heap on a lab dune, 10 s, ?wetsand=0 -> new): slope over the
-  neighbours dry 0.54 -> 0.54, damp (40%) 0.82 -> 0.82, saturated 0.83 -> 0.40. Node twin
-  `tools/tests/wetsand.test.mjs`: the grip's shape, the repose angles, mud, and that the shaders carry it.
-- **Switch** `?wetsand=0`. **Cost**: a few ALU per cell in the ground state (two smoothsteps), one in FINE on print cells;
-  nothing in the picture. Not rigged: the print slump and the mud (their twins are tested); not timed on the phone.
+- **Mud** (`game/player.js`, `mudKeep`): wet bare soil (wetness 55-95%, less than 2-10 cm of sand or snow depth over
+  it) keeps 65% of the player's speed. The probe's wetness (pr[7]) is passed in `around.wet`.
+- Node twin `tools/tests/wetsand.test.mjs`. **Switch** `?wetsand=0`. **Cost**: one multiply-add on print cells in FINE.
 
 ## Ice under load (physics round F5, branch claude/phys-fine)
 - **Thin ice gives way** (`game/iceload.js`, WATER_DEPTH): Gold's rule P < A h^2 (P kg, h cm; A 17.5 kg/cm2 where

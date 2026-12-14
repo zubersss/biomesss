@@ -1,12 +1,11 @@
-// WET SAND AND MUD (physics round F4). How water in the ground changes how it holds and how it is walked, shared by
-// the ground state (gpu/wgsl/sim.js GROUND: sand's grip), the fine window (FINE: prints in saturated sand) and the
-// player (game/player.js: mud), with tools/tests/wetsand.test.mjs.
+// WET SAND AND MUD (physics round F4). How water in the ground changes how it holds and how it is walked: the curve of
+// the grip water gives sand (capillary: the ground round's slide law takes it, as cohesion over a face's height), the
+// fine window (FINE: prints in saturated sand) and the player (game/player.js: mud), with tools/tests/wetsand.test.mjs.
 //
 // Sand holds by the bridges of water between its grains (capillary cohesion): none dry, the most at some tenths of
 // its pores full, and none again as they fill (the bridges merge; full, the water bears on the grains and they float
 // apart: quicksand, a beach's swash line). So its grip rises from 3% to 20% wetness, holds to 70% and falls to
-// nothing by 97%. (Until F4 it rose with wetness all the way: sand on the point of flooding stood steepest.)
-// ?wetsand=0 restores that.
+// nothing by 97%. ?wetsand=0 turns F4 off (the print slump and the mud here; the ground round's grip uses the name too).
 export const WETSAND = typeof location === 'undefined' || new URLSearchParams(location.search).get('wetsand') !== '0';
 export const WET = {
   bridgeFrom: 0.03, bridgeFull: 0.2,     // wetness where the bridges form, and where they hold fully
