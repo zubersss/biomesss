@@ -58,6 +58,7 @@
 // Coordinates are the window's (like the player's); villages are kept in world metres so they stay put as the
 // window moves. What befell a village (houses broken or burnt, people swallowed, what it knows) is remembered for as
 // long as the game runs.
+import { floatStep, restDepth, FLOAT, FLOATS } from './float.js';
 import { clamp, smoothstep } from '../core/math.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
@@ -69,6 +70,7 @@ import { FolkCut } from './folkcut.js';
 const BM = [0, 0];                    // (a move through the Space power's bends: one array, rewritten)
 import { CLIMB, makeFor, towardTree, climbStep, climbPose } from './monkeys.js';
 import { CITIES, planCity, CityLife } from './city.js';
+const FS = { y: 0, vy: 0 };
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 const G = 9.8;
@@ -1378,7 +1380,14 @@ export class Folk {
     if (!deep && !c.swim && (rim || lip)) {
       c.air = true; c.vy = clamp(line, -30, 8); c.lipT = 0; c.feet = feet && !rim;
     } else {
-      c.y = deep ? f.surface - K.h * 0.55 * c.scale : under;
+      if (deep && FLOATS) {
+        // (afloat: lifted as it displaces water, slowed by it, kicking if it can: game/float.js. Standing or treading
+        // water its height is its extent; knocked down it lies, as deep as its chest. It goes no lower than the bed)
+        const swimming = c.state !== 'down' && c.state !== 'frozen', E = (swimming ? 1 : FLOAT.chest) * K.h * c.scale;
+        const rest = f.surface - restDepth(E, swimming);
+        FS.y = c.y - rest; FS.vy = c.fvy || 0; floatStep(FS, dt, E, swimming, under - rest);
+        c.y = rest + FS.y; c.fvy = FS.vy;
+      } else { c.y = deep ? f.surface - K.h * 0.55 * c.scale : under; c.fvy = 0; }
       c.gvy = deep ? 0 : clamp((c.y - y0) / dt, -30, 8);
     }
     c.swim = deep;
@@ -1637,7 +1646,10 @@ export class Folk {
       if (f.depth > 0.5) {
         // (it splashes: the bigger and the faster, the more; a grown villager is 1, by how hard a wind must blow to throw it)
         if (this._spl) this._spl.add(c.x, c.z, hit, clamp(K.knock / WHIRL_HOLD.man, 0.3, 1.6) * c.scale);
-        c.y = water - K.h * 0.55 * c.scale; c.air = false; c.vy = 0; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
+        // (afloat, it goes on down as far as its speed and the water's drag take it: game/float.js; ?float=0 set it at
+        // its waterline at once)
+        if (FLOATS) { c.y = Math.max(c.y, water - K.h * c.scale); c.fvy = c.vy; } else c.y = water - K.h * 0.55 * c.scale;
+        c.air = false; c.vy = 0; c.wet = 1; c.heat = 0; this._alarm(c, c.x - c.vx, c.z - c.vz, 1);
         c.vx *= 0.3; c.vz *= 0.3; return;
       }
       // on the land (LAND): the hit's friction, then a bounce if it was hard enough, else down (or on its feet). The hit

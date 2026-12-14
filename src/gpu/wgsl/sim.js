@@ -1,5 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { WAKES } from '../../game/splash.js';
+import { FLOATS, DRIFT } from '../../game/float.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -2649,6 +2650,9 @@ fn fieldAt(q : vec2f) -> f32 {
   }
   if (gone || snuffed) { life = 0.0; }
   if (burntUp) { life = min(life, 0.25); }
+  ${FLOATS ? `// (a leaf, petal or blade lying wet on the water is held by it: it stays on the surface, below, until the wind
+  // blows hard enough to tear spray off the water too, some 12 m/s (F3). Until then one gust lifted it into the air)
+  if ((kind == 3 || kind == 11 || kind == 15) && sf.y > 0.03 && pt.pos.y <= sf.x + 0.035 && tp.y <= 0.3 && length(wnd.xy) < 12.0) { pos.y = min(pos.y, sf.x + 0.01); }` : ''}
   ${SAND_MOTION ? `// Predict contact on the patch already sampled. A grain gives up speed to the slope on each
   // hop, the wind can feed the next one. No hops in water, stopped or reversed time or across a doorway.
   if (kind == 1 && own <= ${GLASS_GRIT} && dtp > 0.0 && tp.y <= 0.3 && U.portal[0].w <= 0.0) {
@@ -2667,7 +2671,15 @@ fn fieldAt(q : vec2f) -> f32 {
       pos.y = sf.x + 0.03;
       ${PLANT_MOTION ? `let wood = kind == 3 && own > 0.98;
       if (sf.y > 0.03) {
-        v = vec3f(sf.z, 0.0, sf.w);
+        ${FLOATS ? `// afloat (game/float.js driftStep, F3): it takes on the current's speed and, the leeway, a few per cent of the
+        // wind's, over the water's drag time; from its speed at the start of the step (lying in the water it does not
+        // feel the pull of the air a leaf in flight does: the leeway is that)
+        let lee = select(${DRIFT.leafLeeway.toFixed(4)}, ${DRIFT.twigLeeway.toFixed(4)}, wood); let tauW = select(${DRIFT.leafTau.toFixed(4)}, ${DRIFT.twigTau.toFixed(4)}, wood);
+        let afloat = pt.vel.xz + (vec2f(sf.z, sf.w) + lee * wnd.xy - pt.vel.xz) * (1.0 - exp(-dtp / tauW));
+        v = vec3f(afloat.x, 0.0, afloat.y);
+        // (and it moved this step at that speed, not at the speed the air would have given it: not when time runs back
+        // or it came through a doorway, which set where it is themselves)
+        if (tp.y <= 0.3 && distance(pos.xz, pt.pos.xz) < 2.0) { pos = vec3f(pt.pos.x + afloat.x * dtp, pos.y, pt.pos.z + afloat.y * dtp); }` : 'v = vec3f(sf.z, 0.0, sf.w);'}
       } else if (wood && v.y < -3.5) {
         v = vec3f(v.x * 0.43, -v.y * 0.21, v.z * 0.43);
       } else if (length(wnd.xy) < select(select(7.0, 4.8, kind == 11), 18.0, wood)) {

@@ -5403,3 +5403,24 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
 - **Cost**: the wake only while the player moves through water (a uniform branch, the same for every pixel): per water
   pixel within 14 m some 60 ALU (2 sqrt, 4 sin/cos, a pow), no texture reads; nothing otherwise. Splashes: one multiply
   per spray birth test. Not timed on the phone.
+
+## Things that float (physics round F3, branch claude/phys-fine)
+- **Bodies** (`game/float.js` floatStep, used by `game/folk.js` for villagers and animals in deep water): a column of
+  extent E (upright: its height; knocked down, lying: its chest, 0.16 of it), density 985 kg/m3. Per unit volume:
+  a = [g (rho/rhoB)(d/E) - g + kick - (rho/rhoB)(Cd'/2E)|v|v - 2 zeta omega v] / (1 + Ca d/E), d = clamp(dRest - y, 0, E).
+  Cd' = 3 (Cd 1 of a tumbling body on three times its mean section: a feet-first jump at 8 m/s goes ~2-3 m down);
+  Ca = 0.5; zeta = 0.15 (radiated waves, strokes); a swimmer kicks to rest at 0.55 E under (chin up), one knocked down
+  rests as its density says (98.5% under). Substeps of 1/120 s, drag implicit: the same at 15 to 144 fps. The bed
+  stops it. A plunge keeps its entry speed (it was set at its waterline with no speed); walking into deep water it rises.
+- **What lies on the water** (`PARTICLES`; twin `driftStep`): leaves, petals and blades take on the current plus a
+  leeway of the wind (leaf 3%, twig 2%) over the water's drag time (0.3 s, 1 s), from their speed at the start of the
+  step, and move at that speed; held on the surface until 12 m/s of wind. Until now a leaf took the current's speed,
+  moved at the air-pushed one, and a gust lifted it off.
+- **Rig** (`tools/tests/float-drift.js`, lab pond, 5 m/s wind, 0.02 m/s current; ?float=0 -> new): leaves 1.007 ->
+  0.163 m/s (0.17 expected), twigs 0.085 -> 0.105 (0.12). Node twin `tools/tests/float.test.mjs`: rest, bob periods
+  (2.93 s upright, within 3%), plunge 1.5-3.5 m and settling, frame-rate independence, the bed, drift, the shader's
+  numbers, and a villager thrown into a 3 m pond through folk.js (_fly, then the float).
+- **Not done**: logs and debris (none exist as objects yet; clods sink), bobbing on the ripples (the particles do not
+  read the fine window), bodies' sideways drag (folk.js's current pull kept).
+- **Switch**: `?float=0`. **Cost**: CPU, a few dozen flops per body in deep water per frame (up to 8 substeps);
+  GPU particles: ~12 ALU per leaf on water, no reads. Not timed on the phone.
