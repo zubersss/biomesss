@@ -8,7 +8,7 @@ import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
-import { Player } from './game/player.js';
+import { Player, BODY } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
@@ -55,6 +55,9 @@ const stat = { interval: new Ring(120), js: new Ring(120), total: new Ring(120),
 const around = { solid: 0, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, flowX: 0, flowZ: 0, shockX: 0, shockZ: 0,
   heightAt: (x, z) => map.solidAt(x, z), top: 1400 };
 const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the simulation reported them (before the lift's ceiling)
+// (the floor the probe last reported, where it was asked and how the surface rose there: see frame())
+const feetQ = { x: 0, z: 0, y: 0, gx: 0, gz: 0 };
+const floorNow = (x, z) => sword.floorAt(x, z, feetQ.y + feetQ.gx * (x - feetQ.x) + feetQ.gz * (z - feetQ.z), false);
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const SKY = 1400;                 // a flyer goes no higher than this over the sea (or over 0 m on a map without one)
 let pilot = null, flown = false, cityTold = false;      // (cityTold: the word about the city has been said, once a visit to the page)
@@ -561,15 +564,25 @@ function frame(t, interval) {
   const sim = engine.sim, pr = sim.probe;
   if (sim.coverFresh) { sim.coverFresh = false; map.setLive(sim.cover, sim.coverN); }
   if (sim.probeReady) {
-    around.solid = sword.floorAt(player.x, player.z, pr[0], false); around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
+    // (the probe's floor is where the player stood when the simulation was asked, a frame or more ago, and the player
+    // moves again before it is used: it is carried from where it was asked along the surface's own rise there (pr[60..63]),
+    // to where the player starts the frame and, in Player.update, to where they end it. So the feet neither sink
+    // climbing nor hover going down a slope. Asked more than 8 m away (a jump to another place, the window moved): as
+    // it came)
+    feetQ.y = pr[0]; feetQ.x = pr[60]; feetQ.z = pr[61];
+    const nearQ = BODY && Math.abs(pr[60] - player.x) + Math.abs(pr[61] - player.z) < 8;
+    feetQ.gx = nearQ ? pr[62] : 0; feetQ.gz = nearQ ? pr[63] : 0;
+    around.solid = floorNow(player.x, player.z); around.floorAt = BODY ? floorNow : null; around.water = pr[1]; around.ice = pr[2]; around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
     around.pullX = pr[8]; lifted.up = pr[9]; around.pullZ = pr[10];
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
-  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
+  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
   around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
-  around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
-  around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
+  // (the slope as the Sword's cuts left it: a floor levelled into a steep hill is walked as level)
+  const slopeAt = BODY ? (x, z) => sword.floorAt(x, z, map.solidAt(x, z), false) : (x, z) => map.solidAt(x, z);
+  around.slopeX = (slopeAt(player.x + 0.7, player.z) - slopeAt(player.x - 0.7, player.z)) / 1.4;
+  around.slopeZ = (slopeAt(player.x, player.z + 0.7) - slopeAt(player.x, player.z - 0.7)) / 1.4;
   // The lift has a ceiling: from 18 m to 28 m above the ground what lifts the player (light gravity, a whirl's
   // updraft) fades away, and the air there slows their rise and fall, so they come to float near the top instead of
   // flying off into the sky
@@ -593,9 +606,9 @@ function frame(t, interval) {
   if (player.fast !== frame.fast) { frame.fast = player.fast; if (player.fast && !bench) { events.mark('fast flight'); shell.toast('Fast flight · 6x · tap the wing again to land', 3500); } }
   touch.setFlying(player.flying, player.fast);
   // standing houses are solid
-  if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; } }
+  if (folk) { const [ox, oz] = folk.pushOut(player.x, player.z, player.y); if (ox || oz) { player.x += ox; player.z += oz; player.hitWall(ox, oz); } }
   // and inside a cut, its walls
-  if (sword.count && sword.pushOut(player.x, player.z, player.y, 0.35)) { player.x += sword.push[0]; player.z += sword.push[1]; }
+  if (sword.count && sword.pushOut(player.x, player.z, player.y, 0.35)) { player.x += sword.push[0]; player.z += sword.push[1]; player.hitWall(sword.push[0], sword.push[1]); }
   // A world: the window the simulation holds follows the player.
   pageW.fill(0); const tWin = performance.now(); if (stream) followWindow(); pageW[0] = performance.now() - tWin;
   // The rim of the map (of a world: of the world) is a wall of storm: the air closes in and the wind there pushes

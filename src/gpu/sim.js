@@ -615,7 +615,7 @@ export class Sim {
       const q = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
       this.cover[q] = m.cover[mk]; this.coverWater[q] = 0; this.coverWind[q * 2] = m.meta.wind[0]; this.coverWind[q * 2 + 1] = m.meta.wind[1];
     }
-    this.coverGen = (this.coverGen || 0) + 1;            // (a read-back already on its way is about where the window was)
+    this.coverGen = (this.coverGen || 0) + 1; this.coverWindOk = false;            // (a read-back already on its way is about where the window was)
     this.probeReady = false; this.probeHold = 3;
     this.wake?.();
   }
@@ -1062,6 +1062,9 @@ export class Sim {
         // (read before the window last moved: about somewhere else)
         if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
         cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
+        // (coverFresh is cleared by the frame that takes the cover, before the powers ask about the wind: the wind read
+        // back stays good until the window moves; build 1144 and before, the powers always got the map's own wind)
+        if (cr.gen === (this.coverGen || 0)) this.coverWindOk = true;
       }, () => { cr.busy = false; });
     }
     const fr = this._folkPending;
@@ -1083,7 +1086,7 @@ export class Sim {
       // after a jump to another place, the answers still on their way are about the old one: let them pass
       if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;
       // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
-      let all = 0; for (let k = 17; k < 31; k++) all += c[k];
+      let all = 0; for (let k = 17; k < 32; k++) all += c[k];      // (kinds 1..15: torn blades, 15, were left out until build 1145)
       this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       // ... and capped: new puffs are born freely up to one screen's worth, and not at all from two and a half.
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
@@ -1096,7 +1099,7 @@ export class Sim {
   windAt(x, z, out = [0, 0]) {
     const nw = this.coverN, c = this.map.cell * (this.n / nw), w = this.coverWind;
     const i = Math.max(0, Math.min(nw - 1, Math.floor(x / c))), j = Math.max(0, Math.min(nw - 1, Math.floor(z / c))), k = (j * nw + i) * 2;
-    if (this.coverFresh) { out[0] = w[k]; out[1] = w[k + 1]; } else { out[0] = this.map.meta.wind[0]; out[1] = this.map.meta.wind[1]; }
+    if (this.coverWindOk) { out[0] = w[k]; out[1] = w[k + 1]; } else { out[0] = this.map.meta.wind[0]; out[1] = this.map.meta.wind[1]; }
     return out;
   }
 

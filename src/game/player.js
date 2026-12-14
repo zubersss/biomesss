@@ -5,6 +5,13 @@ import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
+// ?body=0: the body as it moved until build 1138 (each frame's step as it was: a jump's height changed with the frame
+// rate, a fall stopped dead at 55 m/s, fast flight could pass through a thin ridge, a wall left the run in the legs;
+// main.js: the floor sampled where the player stood a frame or more ago, and slopes blind to the Sword's cuts).
+export const BODY = typeof location === 'undefined' || new URLSearchParams(location.search).get('body') !== '0';
+// The air's grip on a falling body: k v|v| with k = g / 55^2, so a fall tends to 55 m/s (a person spread out in the air)
+// instead of stopping dead there; a jump loses about one per cent of its height to it.
+export const AIR_K = G / (55 * 55);
 
 // Flying. The speed grows with the height above the ground, so the whole map can be crossed from high up.
 export const FLY = {
@@ -69,11 +76,21 @@ export class Player {
   //   bends   what bends space here (the powers: Powers.bendMove), or none
   // A frame's move, as the Space power's bends carry it (around.bends: the powers, see Powers.bendMove; none: as it is)
   // (bentX, bentZ: how much further than its own move the bends carried this frame's, m: the folk near by go with it)
-  _move(around, dt) {
+  // (vy0: the upward speed at the start of the step. Moved by the mean of the two, a body under steady gravity follows
+  // its arc exactly at any frame rate: by the end speed alone, a jump came out 6 per cent low at 30 fps, 17 at 10)
+  _move(around, dt, vy0 = this.vy) {
     let mx = this.vx * dt, mz = this.vz * dt;
     this.bentX = 0; this.bentZ = 0;
     if (around.bends) { const o = around.bends.bendMove(this.x, this.z, mx, mz, MV); this.bentX = o[0] - mx; this.bentZ = o[1] - mz; mx = o[0]; mz = o[1]; }
-    this.x += mx; this.y += this.vy * dt; this.z += mz;
+    this.x += mx; this.y += (BODY ? 0.5 * (vy0 + this.vy) : this.vy) * dt; this.z += mz;
+  }
+  // Pushed out of a wall (a house, a cut's side) by (ox, oz): the way into it is lost too, so the legs stop running
+  // into it and the body slides along it.
+  hitWall(ox, oz) {
+    if (!BODY) return;
+    const l = Math.hypot(ox, oz); if (l < 1e-6) return;
+    const nx = ox / l, nz = oz / l, into = this.vx * nx + this.vz * nz;
+    if (into < 0) { this.vx -= nx * into; this.vz -= nz * into; this.speed = Math.hypot(this.vx, this.vz); }
   }
   update(dt, input, camYaw, around, camPitch = 0) {
     // (the fly button: take off; in flight, fast flight; in fast flight, land)
@@ -135,16 +152,20 @@ export class Player {
 
     const g = G * around.gravity;
     if (input.jumpPressed && (this.onGround || this.swimming)) { this.vy = JUMP; this.onGround = false; }
+    const vy0 = this.vy;
     this.vy += (-g + around.pullY) * dt;
+    // (the air's grip on a body in the air: exact for the step, v / (1 + k|v| dt), so no frame rate can overshoot it)
+    if (BODY && !this.onGround && !this.swimming) this.vy /= 1 + AIR_K * Math.abs(this.vy) * dt;
     if (this.swimming) { // float toward the surface
       const surface = around.solid + around.water - 1.15;
       this.vy = damp(this.vy, (surface - this.y) * 4, 6, dt);
     }
     this.vy = clamp(this.vy, -55, 40);
 
-    this._move(around, dt);
+    this._move(around, dt, vy0);
     this.landed = 0;
-    const floor = around.solid;
+    // (around.floorAt: the floor wherever the move has ended, main.js; else the one under where it began)
+    const floor = BODY && around.floorAt ? around.floorAt(this.x, this.z) : around.solid;
     if (this.y <= floor) {
       if (!this.onGround && this.vy < -2) this.landed = -this.vy;
       this.y = floor; if (this.vy < 0) this.vy = 0; this.onGround = true; this.airTime = 0;
@@ -201,7 +222,38 @@ export class Player {
     const vh = 150 * fast, vv = 120 * Math.sqrt(fast);
     this.vx = clamp(this.vx, -vh, vh); this.vy = clamp(this.vy, -vv, vv); this.vz = clamp(this.vz, -vh, vh);
 
+    const x0 = this.x, y0 = this.y, z0 = this.z;
     this._move(around, dt);
+    // (the whole way flown this frame, not only where it ends: at fast flight's speeds a frame's move is tens of metres,
+    // and a thin ridge or a spire between its ends was flown through, or the end landing inside a cliff lifted the flyer
+    // to its top in one frame. Looked at every 1.5 m, end included: where the way goes under land that rises gently it
+    // is lifted over it; a face rising more than one and a half times as steeply as the way along it stops the flyer at
+    // its foot, and what of their speed went into it is turned along it, so a steep face is climbed slowly and a sheer
+    // one not at all: they look up, or hold jump, and climb it)
+    if (BODY && around.heightAt) {
+      const dx = this.x - x0, dz = this.z - z0, d = Math.hypot(dx, dz);
+      if (d > 1e-4) {
+        const n = Math.min(64, Math.ceil(d / 1.5)), y1 = this.y, step = d / n;
+        let lift = 0, py = y0, pf = around.heightAt(x0, z0) + FLY.low;
+        for (let i = 1; i <= n; i++) {
+          const t = i / n, sx = x0 + dx * t, sz = z0 + dz * t, f = around.heightAt(sx, sz) + FLY.low;
+          const sy = y0 + (y1 - y0) * t + lift;
+          if (sy < f) {
+            const s = (f - Math.max(py, pf)) / step;
+            if (s > 1.5) {
+              this.x = x0 + dx * (i - 1) / n; this.z = z0 + dz * (i - 1) / n; this.y = Math.max(py, pf);
+              const ux = dx / d, uz = dz / d, nl = Math.hypot(s, 1), nx = -s * ux / nl, ny = 1 / nl, nz = -s * uz / nl;
+              const into = this.vx * nx + this.vy * ny + this.vz * nz;
+              if (into < 0) { this.vx -= into * nx; this.vy -= into * ny; this.vz -= into * nz; }
+              lift = -1; break;
+            }
+            lift += f - sy;
+          }
+          py = y0 + (y1 - y0) * t + lift; pf = f;
+        }
+        if (lift > 0) this.y = y1 + lift;
+      }
+    }
     // skim the ground: what would take the flyer into it is taken off, so a slope flown into is slid up or along
     const solid = around.heightAt ? around.heightAt(this.x, this.z) : around.solid, floor = solid + FLY.low;
     if (this.y < floor) {

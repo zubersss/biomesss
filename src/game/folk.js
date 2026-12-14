@@ -114,7 +114,15 @@ export function skid(c, dt, ice, snow, depth) {
 
 // what the drawing takes (see gpu/folk.js)
 export const MAX_CREATURES = 256, CREATURE_FLOATS = 24, MAX_HOUSES = 160, HOUSE_FLOATS = 16, MAX_SHOTS = 64, SHOT_FLOATS = 8;      // (houses: 160 since the city, whose quarters hold 123 pieces between them)
+// A body pushed out of a wall by (ox, oz) loses the way it had into it (a thrown one slides along the wall instead of
+// pressing on into it every frame); the way along it and away from it is kept.
+function wallHit(c, ox, oz) {
+  const l = Math.sqrt(ox * ox + oz * oz); if (l < 1e-6) return;
+  const nx = ox / l, nz = oz / l, into = c.vx * nx + c.vz * nz;
+  if (into < 0) { c.vx -= nx * into; c.vz -= nz * into; }
+}
 const SLOT_HOUSE = MAX_CREATURES, SLOT_SHOT = MAX_CREATURES + MAX_HOUSES;      // probe slots: creatures, houses, shots
+if (SLOT_SHOT + MAX_SHOTS > FOLK_POINTS) throw new Error('folk probe slots: ' + (SLOT_SHOT + MAX_SHOTS) + ' > FOLK_POINTS ' + FOLK_POINTS);
 
 export const VILLAGER = 0, CHILD = 1, SPEAR = 2, ARCHER = 3;
 export const DEER = 10, WOLF = 11, GOAT = 12, CAMEL = 13, BISON = 14, HORSE = 15, RABBIT = 16, BEAR = 17, BIRD = 18, SHEEP = 19, MONKEY = 20;
@@ -2031,7 +2039,8 @@ export class Folk {
       this.hits.push({ x: s.vx / sp, z: s.vz / sp, push, up: push * 0.35, hurt: s.kind === 1 ? 0.8 : 0.5, what: ['arrow', 'spear', 'stone', 'arrow'][s.kind], burn: s.kind === 3 });
       s.gone = true; return;
     }
-    const floor = map.solidAt(s.x, s.z);
+    // (on the floor as the Sword left it: an arrow over a cut falls into it, as the cut pieces of a shot do, folkcut.js)
+    const floor = this._sw ? this._sw.floorAt(s.x, s.z, map.solidAt(s.x, s.z), false) : map.solidAt(s.x, s.z);
     if (s.y <= floor) {
       if (s.kind === 2 && !s.bounced) { s.bounced = true; s.y = floor + 0.05; s.vy = Math.abs(s.vy) * 0.3; s.vx *= 0.4; s.vz *= 0.4; return; }
       s.y = floor + (s.kind === 2 ? 0.08 : 0.25); s.stuck = 1;
@@ -2046,9 +2055,12 @@ export class Folk {
       // against a hundred and thirty houses a frame)
       const dx = c.x - h.x, dz = c.z - h.z, R = h.reach;
       if (dx > R || dx < -R || dz > R || dz < -R || h.damage > 0.7) continue;
-      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; } continue; }
+      // (over the roof: a bird circling, a body thrown over the village. Until build 1145 they were pushed sideways to
+      // the house's rim at any height, as the player never was: pushOut)
+      if (c.y > h.y + h.hh + 1.5) continue;
+      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; wallHit(c, BOX[0], BOX[1]); } continue; }
       const d = hyp(dx, dz), r = h.rad + 0.4;
-      if (d < r && d > 0.01) { c.x = h.x + dx / d * r; c.z = h.z + dz / d * r; }
+      if (d < r && d > 0.01) { const ox = h.x + dx / d * r - c.x, oz = h.z + dz / d * r - c.z; c.x += ox; c.z += oz; wallHit(c, ox, oz); }
     }
     const m = 30, s = this.map.size;
     if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) { if (!c.village) c.gone = true; c.x = clamp(c.x, m, s - m); c.z = clamp(c.z, m, s - m); }

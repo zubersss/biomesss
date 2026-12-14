@@ -1191,8 +1191,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
   let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 6.5)), 0.0, 1.0) * low;
   let torn = stripOf(x0.y, u) * 60.0;
-  // the player running through loose stuff kicks it up
-  let kick = falloff(distance(cellPos(p), U.foot.xy), 2.6) * clamp(U.c1.y / 6.0, 0.0, 1.0) * U.c1.x * bare;
+  // the player running through loose stuff kicks it up (as much a second at every schedule: the amounts below are a
+  // step's at the phone's, a step of 4/30 s; until build 1145 they were a step's at any schedule, so 4x as much a second
+  // ran every frame)
+  let kick = falloff(distance(cellPos(p), U.foot.xy), 2.6) * clamp(U.c1.y / 6.0, 0.0, 1.0) * U.c1.x * bare * (dt * 7.5);
   let kl = min(leaves * 1000.0 * 0.3, kick * 6.0); let kn = min(snow * 400.0, kick * 1.5 * step(0.02, snow));
   // A slide also knocks fines loose, counted in mm like the kick. Pay for both from the bed left after
   // the wind and any lift, even where the three coincide on a thin layer.
@@ -1529,7 +1531,9 @@ fn groundCell(id : vec3u) -> u32 {
   wet += (1.0 - wet) * min(dt * (underWater * 4.0 + wash * 13.0), 1.0);` :
   'wet += (1.0 - wet) * underWater * min(dt * 4.0, 1.0);'}
   let sky = textureSampleLevel(tK, sLin, skyUV(q), 0.0);
-  wet += ((sky.x + U.wind.w) * 400.0 + meltOf(l0.y, s0.y) * 40.0) * dt * (1.0 - wet);
+  // (meltOf is already this step's melt: times 40 x the phone's step, 4/30 s, so melt wets as fast at every schedule;
+  // until build 1145 it was times dt again, as dt squared)
+  wet += ((sky.x + U.wind.w) * 400.0 * dt + meltOf(l0.y, s0.y) * (40.0 * 4.0 / 30.0)) * (1.0 - wet);
   wet -= wet * dt * (0.004 + 0.0006 * max(T, 0.0) + 0.0004 * u) * (1.0 - underWater) * mix(1.0, 0.25, smoothstep(0.1, 0.4, l0.x));
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
@@ -1758,7 +1762,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     if (hit.z > 0.0) {
       let impulse = min(6.0, 165.0 * dt * hit.z) * min(timeAt(q).x, 1.0);
       v += hit.xy * (impulse / max(hit.z, 0.001));
-      up += impulse * 0.28;
+      // (no updraft into .w: the clouds read it as rising heat, and the particles get the ring's lift directly)
     }
   }` : ''}
   // The sharp core is still worked out directly (whirlAt).
@@ -1766,12 +1770,8 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = q - w.xy; let d = length(r);
     up += w.w * 0.3 * areaOf(d, max(w.z, cw)) * dt;
-    ${AIR_MOTION ? `// Spin the surrounding air too. Drive it towards a bounded speed, so its turn
-    // travels on with the wind after release without continually adding speed at the core.
-    let radius = max(w.z, cw);
-    let tangent = vec2f(-r.y, r.x) / max(d, radius * 0.55);
-    let spin = min(0.38 * w.w, 13.0) * min(w.z / cw, 1.0);
-    v += tangent * (spin - dot(v, tangent)) * areaOf(d, radius * 2.0) * min(dt * 3.5, 1.0);` : ''}
+    // (physics-gpt also spun the grid's air round each whirl here; every reader of the grid adds whirlAt's own swirl
+    // on top, so inside the core the turn was counted twice, and it was gone a second after release all the same)
     v -= r / max(d, 1.0) * w.w * 0.25 * areaOf(d, w.z * 2.5) * (1.0 - areaOf(d, w.z)) * (1.0 - exp(-dt * 2.0));
   }
   let sp = length(v); if (sp > 70.0) { v *= 70.0 / sp; }
@@ -1852,6 +1852,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
   outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
+  // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
+  // the floor from there to wherever the player has got to by the time the answer is used)
+  let q0 = U.probes[0].xy;
+  let rise = vec2f(bil(tH, q0 + vec2f(0.5, 0.0)).r - bil(tH, q0 - vec2f(0.5, 0.0)).r, bil(tH, q0 + vec2f(0.0, 0.5)).r - bil(tH, q0 - vec2f(0.0, 0.5)).r);
+  outBuf[15] = vec4f(q0, finiteOr(rise.x, 0.0), finiteOr(rise.y, 0.0));
 }
 `;
 
@@ -2057,9 +2062,12 @@ fn fieldAt(q : vec2f) -> f32 {
   return o;
 }
 
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) nwg : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }
+  // (petals and torn blades are born only above this slot, so that a field in a storm cannot use up every particle: a
+  // share of the slots stepped, not a fixed 20000, which the phone's particle level, 16384 slots, never reached)
+  let petalFrom = (nwg.x * 64u * 20000u) / 65536u;
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
   let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
@@ -2241,7 +2249,7 @@ fn fieldAt(q : vec2f) -> f32 {
           let hit = blow * few;
           w[1] += hit * 0.25 * (1.0 - onWater);
           w[3] += hit * 0.085 * xx.y * (1.0 - smoothstep(60.0, 150.0, s.y));
-          if (i >= 20000u) { w[15] += hit * 0.10 * grassHere; }
+          if (i >= petalFrom) { w[15] += hit * 0.10 * grassHere; }
           w[14] = hit * 0.34 * smoothstep(0.02, 0.22, sf.y);
         }` : 'w[1] += dusty * 0.5 * (1.0 - onWater) * few;'}
         // (the wind power over frozen ground throws up powder, not the place's dust: as a gather does, below. Round 2:
@@ -2283,11 +2291,11 @@ fn fieldAt(q : vec2f) -> f32 {
           w[1] = max(w[1], g * 0.014 * (1.0 - onWater) * (1.0 - cold)); w[2] = max(w[2], g * 0.014 * (1.0 - onWater) * cold);
           w[3] += g * 0.008 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
           // (blades off the grass, where it stands)
-          if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
+          if (i >= petalFrom) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
         }
         w[12] = (sparks + motes + glints) * few;
         // (added to the gather's own blades above: until build 1058 this line came after them and wrote over them)
-        if (i >= 20000u) { w[15] += blades * few; }
+        if (i >= petalFrom) { w[15] += blades * few; }
         // ... and the looks a whirl called for are born thickly, along two arms that wind in to its foot and turn with
         // it: dust off dry ground, powder off snow, leaves from under trees, blades off the grass, water off water
         // (a waterspout), flames off a fire (a fire whirl). The stronger it turns, the more it lifts; when much else
@@ -2299,7 +2307,7 @@ fn fieldAt(q : vec2f) -> f32 {
           w[1] = max(w[1], wl * 0.02 * (1.0 - onWater) * (1.0 - cold) * (0.4 + 0.6 * clamp(a.x * 3.0, 0.0, 1.0)));
           w[2] = max(w[2], wl * 0.02 * (1.0 - onWater) * cold);
           w[3] += wl * 0.01 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
-          if (i >= 20000u) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
+          if (i >= petalFrom) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
           w[8] += wl * 0.03 * clamp(s.w, 0.0, 1.0);
         }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
@@ -2309,7 +2317,7 @@ fn fieldAt(q : vec2f) -> f32 {
         // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
         // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
         // field in a storm cannot use up every particle there is.
-        if (i >= 20000u) {
+        if (i >= petalFrom) {
           let fb = textureSampleLevel(tB, sLin, uv, 0.0);
           let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
           if (bloom > 0.003) {
@@ -2359,7 +2367,7 @@ fn fieldAt(q : vec2f) -> f32 {
             }` : ''}
           }
           case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1; v.y += hvy.x * (2.0 + 5.0 * r4);       // (shards of shattered ice leap up)
-                   if (r2 * w[2] < rainNow * cold * U.rainAt.z) { hgt = max(cam.y - sf.x, 0.0) + 9.0 + r5 * 16.0; v.y = -1.0; life = 9.0; } }     // falling from the sky
+                   if (r2 * w[2] < rainNow * cold * U.rainAt.z) { let eyeH = max(cam.y - sf.x, 0.0); hgt = mix(max(eyeH - 20.0, 0.0), eyeH + 16.0, r5); v.y = -1.0; life = 9.0; } }     // falling from the sky (from 20 m under the eye to 16 m over it: until build 1138, 9 to 25 m over it, and in its 9 s a flake falls 8 m, so none was ever seen against the land)
           case 3 { hgt = mix(0.2 + r5 * 3.0, mm.z * (0.4 + 0.8 * r5), lofted); life = 5.0 + 6.0 * r1; }
           case 4 { hgt = max(cam.y - sf.x, 0.0) + 8.0 + r5 * 16.0; life = 4.0; v = vec3f(wnd.x * 0.6, -9.0, wnd.y * 0.6); }
           case 5 { hgt = 0.3 + r5; life = 2.0 + 3.0 * r1; v.y += 2.5; }
@@ -3483,7 +3491,7 @@ fn main(@builtin(global_invocation_id) id : vec3u) {
 //   2: gravity (1 as usual), pull x, pull up (with a whirl's updraft), pull z
 //   3: char (most), flattened (most), water's flow x, z
 //   4: a ring of force's push x, z, snow depth, fuel (least: a house burnt out has none left)
-export const FOLK_POINTS = 448, FOLK_OUT = 5;
+export const FOLK_POINTS = 480, FOLK_OUT = 5;      // (256 creatures + 160 houses + 64 shots: 448 until build 1145 left the last 32 shots unasked)
 export const FOLK_PROBE = /* wgsl */`
 ${SIM_COMMON}
 @group(1) @binding(0) var tH : texture_2d<f32>;

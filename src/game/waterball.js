@@ -11,6 +11,7 @@
 
 // The ball's size by the clouds in it (n; a fair cloud is 1): first + per x cube root of n, never over most (m).
 const WBM = [0, 0];                // (a move through the bends: one array, rewritten)
+const WPULL = [0, 0];               // (a gather's pull on a ball in flight: one array, rewritten)
 export const WATER_BALL = { r: [6, 10, 40], follow: 3.5, grow: 0.6, speed: [35, 80], toss: 6, fall: 9.8, steer: 2.5, life: 30, wobble: [0.35, 1.0],
   keep: 3, freeze: 1, boil: 0.3, puff: 0.3, blow: 0.5 };
 // What the other powers do to a ball (round 3; until build 1016 nothing could: choosing another power let the held
@@ -114,11 +115,17 @@ export class WaterBalls {
         }
         continue;
       }
-      // flying: steered while the thumb stays down, falling in an arc
-      if (b.steer) { const k = Math.min(1, dt * WATER_BALL.steer); b.vx += (b.steer.dx * b.steer.v - b.vx) * k; b.vz += (b.steer.dz * b.steer.v - b.vz) * k; }
-      b.vy -= WATER_BALL.fall * dt;
-      if (bends) { bends.bendMove(b.x, b.z, b.vx * dt, b.vz * dt, WBM); b.x += WBM[0]; b.z += WBM[1]; } else { b.x += b.vx * dt; b.z += b.vz * dt; }
-      b.y += b.vy * dt;
+      // flying: steered while the thumb stays down, falling in an arc. As a fireball is (from build 1145): its time is
+      // the time where it flies (slowed, stopped, sped), it is as heavy as gravity is there (floats where things are
+      // weightless, slams down under a crush) and a gather draws it in. Until then it fell at full weight and full time.
+      const d = bends && bends.timeAt ? dt * Math.max(0, bends.timeAt(b.x, b.z).scale) : dt;
+      if (b.steer) { const k = Math.min(1, d * WATER_BALL.steer); b.vx += (b.steer.dx * b.steer.v - b.vx) * k; b.vz += (b.steer.dz * b.steer.v - b.vz) * k; }
+      if (bends && bends.weightAt) {
+        b.vy -= WATER_BALL.fall * bends.weightAt(b.x, b.z) * d;
+        bends.pullAt(b.x, b.z, WPULL); b.vx += WPULL[0] * d; b.vz += WPULL[1] * d;
+      } else b.vy -= WATER_BALL.fall * d;
+      if (bends) { bends.bendMove(b.x, b.z, b.vx * d, b.vz * d, WBM); b.x += WBM[0]; b.z += WBM[1]; } else { b.x += b.vx * d; b.z += b.vz * d; }
+      b.y += b.vy * d;
       const g = ground(b.x, b.z), out = size > 0 && (b.x < 0 || b.z < 0 || b.x > size || b.z > size);
       if (b.y - 0.5 * b.r <= g || out || b.age > WATER_BALL.life) {
         const bu = { x: clamp(b.x, 1, size > 0 ? size - 1 : 1e9), z: clamp(b.z, 1, size > 0 ? size - 1 : 1e9), y: g, r: b.r, n: b.n, ice: b.ice };
