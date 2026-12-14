@@ -34,11 +34,13 @@ for (const [name, [x, z]] of Object.entries(sites)) out[name] = { steepest: stee
 for (const [name, [x, z]] of Object.entries(steps)) { const k = ci(z) * n + ci(x); out[name] = { face: +(H[k - 1] - H[k]).toFixed(3), built: +(0.66 * cell + 0.35).toFixed(3) }; }
 h.look(330, 405, 0, 0.45, 18);
 await h.shot('heaps');
+// (a heap or a face that has run settles at the running angle, 0.51 dry, as build 1124 has it: so damp sand's
+// cohesion shows as what it adds to that, 0.40 m over a 3 m cell: 0.133, and as 0.40 m more face)
 if (on) {
-  want('dry sand stands no steeper than its 33 degrees (0.66, within 0.08)', out.dry.steepest <= 0.74, out.dry);
-  want('a tall damp heap stands at about 38 degrees (0.79, within 0.08), not 65', Math.abs(out.damp.steepest - 0.79) <= 0.08, out.damp);
+  want('dry sand stands no steeper than its 33 degrees at rest (0.66)', out.dry.steepest <= 0.68, out.dry);
+  want('a tall damp heap stands 0.40 m a cell (0.133) steeper than a dry one, within 0.04: not the 65 degrees of before', Math.abs(out.damp.steepest - out.dry.steepest - 0.40 / cell) <= 0.04, { damp: out.damp, dry: out.dry });
   want('saturated sand, once moving, flows far flatter (under 0.5)', out.soaked.steepest < 0.5, out.soaked);
-  want('a damp step 0.35 m over the dry angle stands; a dry one slumps', out.stepDamp.face >= out.stepDamp.built - 0.03 && out.stepDry.face < out.stepDry.built - 0.1, { damp: out.stepDamp, dry: out.stepDry });
+  want('a damp face stands 0.40 m higher than a dry one, within 0.06 (the cohesive height)', Math.abs(out.stepDamp.face - out.stepDry.face - 0.40) <= 0.06, { damp: out.stepDamp, dry: out.stepDry });
 }
 out.wetsand = on;
 out.errors = gpu.errors || 0; want('no GPU errors', !out.errors, out.errors);
