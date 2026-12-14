@@ -5470,11 +5470,11 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   and a path forms. **The player** reads the print under the feet (PROBE: the fine window's x at the player's cell and
   its four neighbours, max, in `pr[54]` = `around.tread`): only the snow not yet packed, snow x (1 - tread / (0.3 snow)),
   slows walking.
-- **Contract for the lift round** (feet in snow; rewritten in the review of 2ab06bd: two numbers, game/player.js),
-  S the snow's depth (m), tread = `around.tread` = pr[54], the print where the NEXT foot lands (m):
-  `snowStand(S, treadSnow)` = max(min(0.3 S, 0.35), treadSnow): how deep the foot stands under the snow's surface, at
-  the floor of a fresh print or of the path, never above it (treadSnow: tread less the ground's few cm);
-  `snowWork(S, tread)` = max(0, min(0.3 S, 0.35) - tread): the sinking still to do (m), a whole step's on fresh snow,
+- **Contract for the lift round** (feet in snow; rewritten in the review of 2ab06bd to match the lift helper's split,
+  a3f987a; game/player.js), S the snow's depth (m), tread = `around.tread` = pr[54], the print where the NEXT foot lands:
+  `snowStand(S, tread)` = max(min(0.3 S, 0.35), min(tread, S)): how deep the foot stands under the snow's surface, at
+  the floor of a fresh print or of the path, never above it, never under the snow;
+  `snowSink(S, tread)` = max(0, min(0.3 S, 0.35) - tread): the sinking still to do (m), a whole step's on fresh snow,
   none on a trodden path; it slows the going and loosens the jump. 0.3 = 1 - 350/500, SNOW_SINK (round 1's 0.6).
 - **Cracks** (FINE, painted): ice between Gold's failing 2.1 cm and safe 4.8 cm thickness under 80 kg cracks round
   the player's foot out over 2.5 of its bending length (E h^3 / (12 (1 - nu^2) rho g))^(1/4) (0.8 m at 2 cm, 1.4 m at

@@ -33,10 +33,15 @@ sim.off.add('sand and snow');
     w.nextFootX = p.x + ns; w.nextFootZ = p.z - ahead;
     await h.run(1);
     if (f > 6) most = Math.max(most, sim.probe[54] || 0);
-    if (f % 9 === 8) { const Fi = await h.read('Fi'); deepest = Math.max(deepest, Fi[fineAt(null, w.footX, w.footZ)]); }
   }
-  w.footDown = 0; w.footX = w.footZ = -1e4; w.nextFootX = w.nextFootZ = undefined; await h.run(2);
-  out.walk = { most: +most.toFixed(4), stamp: +deepest.toFixed(4) }; }
+  w.footDown = 0; w.footX = w.footZ = -1e4; await h.run(2);
+  // (the stamps the walk left: the deepest print along its line; and, as a control, the next foot set on it: the
+  // probe must read it, or a zero above would prove nothing)
+  const Fi = await h.read('Fi'); let at = null;
+  for (let d = 0; d < 3.2; d += 0.05) for (const sx of [-0.11, 0.11]) { const v = Fi[fineAt(null, x0 + sx, z0 - d)]; if (v > deepest) { deepest = v; at = [x0 + sx, z0 - d]; } }
+  if (at) { w.nextFootX = at[0]; w.nextFootZ = at[1]; await h.run(6); await new Promise(r => setTimeout(r, 100)); await h.run(2); }
+  const control = sim.probe[54] || 0; w.nextFootX = w.nextFootZ = undefined;
+  out.walk = { most: +most.toFixed(4), stamp: +deepest.toFixed(4), control: +control.toFixed(4), snow: +snowAt(x0, z0).toFixed(3) }; }
 const s0 = await snowNow(); const first = await step(); const s1 = await snowNow(); const second = await step(); const s2 = await snowNow();
 out.snowAt = [s0, s1, s2].map(v => +v.toFixed(4));
 sim.off.delete('sand and snow');
@@ -48,7 +53,7 @@ out.first = +first.toFixed(4); out.second = +second.toFixed(4); out.expect = +(M
 out.probe = +(sim.probe[54] || 0).toFixed(4);
 want('the first step sinks 0.3 of the snow (within 15%)', Math.abs(out.first / out.expect - 1) < 0.15, out);
 want('a second step on the packed snow makes it no deeper', out.second <= out.first + 1e-4, out);
-want('walking through fresh snow, the next foot reads under 10% of a stamp', out.walk.stamp > 0.05 && out.walk.most < 0.1 * out.walk.stamp, out.walk);
+want('walking through fresh snow, the next foot reads under 10% of a stamp', out.walk.stamp > 0.02 && Math.abs(out.walk.control / out.walk.stamp - 1) < 0.2 && out.walk.most < 0.1 * out.walk.stamp, out.walk);
 want('the probe reads the print under the feet (within 20%)', Math.abs(out.probe / out.first - 1) < 0.2, out);
 out.errors = g.gpu.errors || 0;
 want('no GPU errors', !out.errors, out.errors);

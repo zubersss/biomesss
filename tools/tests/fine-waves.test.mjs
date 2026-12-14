@@ -111,8 +111,8 @@ check('prints: 10 cm of snow over earth takes a 3.5 cm print (a boot packs snow 
 {
   const { SNOW_SINK: PS } = await import('../../src/game/player.js');
   check('the player and the fine window agree how far a boot sinks in snow', Math.abs(PS - SNOW_SINK) < 1e-12);
-  const { snowStand, snowWork } = await import('../../src/game/player.js');
-  check('the snow contract: fresh snow, a whole step of work and the foot at the step\'s floor; a trodden path, no work and the foot at the path\'s floor (never above it)', Math.abs(snowWork(0.5, 0) - 0.15) < 1e-12 && Math.abs(snowWork(0.5, 0.15)) < 1e-12 && Math.abs(snowStand(0.5, 0) - 0.15) < 1e-12 && Math.abs(snowStand(0.5, 0.15) - 0.15) < 1e-12 && snowStand(2, 0.35) === 0.35);
+  const { snowStand, snowSink } = await import('../../src/game/player.js');
+  check('the snow contract: fresh snow, a whole step of work and the foot at the step\'s floor; a trodden path, no work and the foot at the path\'s floor (never above it)', Math.abs(snowSink(0.5, 0) - 0.15) < 1e-12 && Math.abs(snowSink(0.5, 0.15)) < 1e-12 && Math.abs(snowStand(0.5, 0) - 0.15) < 1e-12 && Math.abs(snowStand(0.5, 0.15) - 0.15) < 1e-12 && snowStand(2, 0.35) === 0.35 && Math.abs(snowStand(0.1, 0.12) - 0.1) < 1e-12);
   check('walking fresh snow is as heavy as before packing (the next foot reads no print), a trodden path as packed snow', FINE.length > 0 && (await import('../../src/gpu/wgsl/sim.js')).PROBE.includes('U.footDir.zw'));
   check('the fine window keeps a print as deep as the deeper of it and the new step: a path does not deepen', FINE.includes('tread = max(tread, give * clamp(U.foot.z, 0.0, 1.0) * boot);'));
   check('the probe reads the print where the next foot lands (one cell)', (await import('../../src/gpu/wgsl/sim.js')).PROBE.includes('let fc = vec2i(floor(U.footDir.zw'));

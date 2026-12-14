@@ -9,12 +9,13 @@ import { WETSAND, mudKeep } from './wetsand.js';
 // 1 - 350/500 of the snow's depth (FINE's SNOW_SINK)
 const PACK = typeof location === 'undefined' || new URLSearchParams(location.search).get('pack') !== '0';
 export const SNOW_SINK = 1 - 350 / 500;      // (350: the ground round's SNOW_RHO, game/drift.js: take its import at the merge)
-// THE CONTRACT for the feet in snow (the lift round), two numbers, S the snow's depth (m), tread the print where the
-// foot lands (m, around.tread = pr[54]; its snow part, tread less the ground's few cm, for standDepth):
-//   how deep the foot stands under the snow's surface: at the print's or the path's floor, never above it
-//   the work of sinking still to do: on fresh snow a whole step's, on a trodden path none (it drives the going and jumps)
-export function snowStand(S, treadSnow) { return Math.max(Math.min(SNOW_SINK * Math.max(S, 0), 0.35), Math.max(treadSnow, 0)); }
-export function snowWork(S, tread) { return Math.max(0, Math.min(SNOW_SINK * Math.max(S, 0), 0.35) - Math.max(tread, 0)); }
+// THE CONTRACT for the feet in snow (the lift round's split, a3f987a), two numbers, S the snow's depth (m), tread the
+// print where the next foot lands (m, around.tread = pr[54]):
+//   snowStand: how deep the foot stands under the snow's surface: at a fresh print's floor or the path's, never above
+//   it, and never under the snow (a print deeper than its snow is the ground's)
+//   snowSink: the sinking still to do: on fresh snow a whole step's, on a trodden path none (it drives the going and jumps)
+export function snowStand(S, tread) { return Math.max(Math.min(SNOW_SINK * Math.max(S, 0), 0.35), Math.min(Math.max(tread, 0), Math.max(S, 0))); }
+export function snowSink(S, tread) { return Math.max(0, Math.min(SNOW_SINK * Math.max(S, 0), 0.35) - Math.max(tread, 0)); }
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
 // ?body=0: the body as it moved until build 1138 (each frame's step as it was: a jump's height changed with the frame
 // rate, a fall stopped dead at 55 m/s, fast flight could pass through a thin ridge, a wall left the run in the legs;
@@ -144,7 +145,7 @@ export class Player {
       const snow = around.snow || 0, sand = around.sand || 0;
       // (on a trodden path the snow is already packed to bear the boot (F6: around.tread, the print under the feet):
       // only the share not yet packed is heavy going)
-      const full = Math.min(SNOW_SINK * snow, 0.35), loose = PACK ? snow * (full > 1e-4 ? snowWork(snow, around.tread || 0) / full : 1) : snow;
+      const full = Math.min(SNOW_SINK * snow, 0.35), loose = PACK ? snow * (full > 1e-4 ? snowSink(snow, around.tread || 0) / full : 1) : snow;
       if (loose > 0.05) top /= 1 + 1.4 * Math.min(loose, 0.8);
       if (WETSAND) top *= mudKeep(around.wet || 0, sand, snow, around.ice || 0, around.water || 0, around.leaves || 0, Number.isFinite(around.temp) ? around.temp : 10);      // mud (F4: game/wetsand.js)
       if (sand > 0.2) { const uphill = Math.max(0, wx * (around.slopeX || 0) + wz * (around.slopeZ || 0)); top *= 1 - Math.min(0.45, uphill * 1.2); }
