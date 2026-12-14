@@ -25,7 +25,7 @@ let X = g.player.x, Z = g.player.z; {
 const out = { grove: [Math.round(X), Math.round(Z)], honest, vmax: V };
 let nan = 0;
 world.windBase = [6, 0]; world.wind = [6, 0];
-h.look(X, Z + 110, 0, 0.6, 50);
+h.look(X, Z + 150, 0, 0.45, 70);
 await h.run(60);
 for (let i = 0; i < 4; i++) await step(i === 3 ? 'tw-before' : null);
 // the walk: from 2.5 R west of the grove to 2.5 R east of it, three steps at a time
@@ -34,6 +34,9 @@ let cx = X - 2.5 * R; const n3 = 3;
 while (cx < X + 2.5 * R) {
   wl[0] = cx; wl[1] = Z; wl[2] = R; wl[3] = V; go[0] = GO; go[1] = 0; go[2] = 1;
   await h.run(n3); cx += GO * world.dt * n3;
+  // (a frame drawn every three steps: a tree's spring takes its lean only when drawn, and a felled one lies the way it
+  // leaned when it went; with none drawn while it walks, every felled tree took the wind of after as it came into view)
+  await step();
 }
 wl[3] = 0; go[2] = 0;
 await h.run(20);
