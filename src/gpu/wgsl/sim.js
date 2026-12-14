@@ -1496,7 +1496,10 @@ ${MEMORY ? `  let aC = textureLoad(tA, p, 0);
   // ---- melting, burning, ash
   snow -= meltOf(lay[0].y, s0.y);
   let rainHere = textureSampleLevel(tK, sLin, skyUV(cellPos(p)), 0.0).x + U.wind.w;
-  snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough
+  ${MEMORY ? `// snowfall when it is cold enough: the water that falls, as snow of SNOW_RHO (game/drift.js, 350 kg/m3: snow that has
+  // settled a little; the same the melt gives back, 0.35 m of water a metre, and the wind drifts). Until this round it
+  // came down at 3 times its water and melted at 0.35: each freeze and thaw made 5 % more water.
+  snow += rainHere * dt * ${f32s(1000 / DRIFT.snowRho)} * step(s0.y, 0.5);` : 'snow += rainHere * dt * 3.0 * step(s0.y, 0.5);               // snowfall when it is cold enough'}
   leaves -= burnLeavesOf(lay[0].z, s0.w);
   ash += s0.w * 0.0012 * dt;
   ash += a.w * 0.00006 * dt;                                    // soot falls out of the smoke down wind

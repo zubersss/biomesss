@@ -1,6 +1,8 @@
 // DRIFTING SAND AND SNOW (physics round G2). The wind moves a bed of loose grains by saltation: grains hop, and each
 // one that lands knocks others up. How much it carries, a mass per metre of width per second, is Owen's (1964) flux
 //   q = C (rho_air / g) u*^3 (1 - u*t^2 / u*^2)          (kg/m/s, nought below the threshold u*t)
+// (the game's snow is one material of 350 kg/m3, snow settled a little: what falls, what melts (0.35 m of water a
+// metre, wgsl/sim.js meltOf's use) and what drifts are the same snow; fresh powder is lighter, 50..150)
 // with u* the friction velocity, from the wind by the log law u* = kappa u / ln(z / z0), kappa = 0.4, the wind taken
 // at z = 10 m over a bed of roughness z0 = 1e-4 m (sand about d / 30; fresh snow 1e-4 .. 1e-3): u* = 0.0347 u.
 // C = 2.6 (Owen's, as Sorensen 2004 fits it). Thresholds: dry sand of 0.25 mm u*t = 0.22 m/s (Bagnold 1941: the wind
@@ -26,7 +28,7 @@
 // as thickly as they have since build 1124 (the birth cap per cell is reached from about 9 m/s).
 const ask = typeof location === 'undefined' ? NaN : +new URLSearchParams(location.search).get('morfac');
 export const DRIFT = { C: 2.6, rhoAir: 1.2, g: 9.81, kappa: 0.4, zRef: 10, z0: 1e-4,
-  sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: 300, fall: 0.7 }, Ls: 2.0,
+  sand: { ust: 0.22, rho: 1600, fall: 2.0 }, snow: { ust: 0.20, rho: 350, fall: 0.7 }, Ls: 2.0, snowRho: 350,
   morfac: Number.isFinite(ask) && ask >= 1 ? Math.min(ask, 1e5) : 100, picture: 400 };
 
 export const USTAR_PER_U = DRIFT.kappa / Math.log(DRIFT.zRef / DRIFT.z0);

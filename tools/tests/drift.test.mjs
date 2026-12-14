@@ -3,7 +3,7 @@
 // down in the lee, the crest walking down wind, nothing made or lost, the same at the phone's schedule as every frame.
 // Run: node tools/tests/drift.test.mjs
 import { DRIFT, USTAR_PER_U, owenFlux, loadEq, relax, stripStep } from '../../src/game/drift.js';
-import { GRANULAR } from '../../src/gpu/wgsl/sim.js';
+import { GRANULAR, WATER_DEPTH } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
 const near = (a, b, e) => Math.abs(a - b) <= e;
@@ -21,7 +21,7 @@ check('morfac 100 by default: the load at 12 m/s is 100 times the real 0.00104 m
 check('a strong wind\'s lee fills by q morfac / (rho_bed L_s) = 3.1 cm a minute at 12 m/s', near(owenFlux(USTAR_PER_U * 12, 0.22) * DRIFT.morfac / (1600 * DRIFT.Ls) * 60, 0.031, 0.001), {});
 check('the grains\' picture reaches the birth cap (0.036) from about 9 m/s whatever morfac', near(0.25 * DRIFT.picture / DRIFT.morfac * loadEq(9.2, 9.2, DRIFT.sand), 0.036, 0.004), {});
 check('the relaxation is a share 0..1, larger the faster the wind', relax(0.1, 10, DRIFT.sand) > relax(0.1, 2, DRIFT.sand) && relax(0.1, 10, DRIFT.sand) < 1 && relax(0, 10, DRIFT.sand) === 0, {});
-check('the shader takes the twin\'s numbers', GRANULAR.includes(String(USTAR_PER_U)) && GRANULAR.includes('0.22, 1600.0') && GRANULAR.includes('0.2, 300.0') && GRANULAR.includes(String(DRIFT.morfac * 1000) + '.0'), {});
+check('the shader takes the twin\'s numbers', GRANULAR.includes(String(USTAR_PER_U)) && GRANULAR.includes('0.22, 1600.0') && GRANULAR.includes('0.2, 350.0') && GRANULAR.includes(String(DRIFT.morfac * 1000) + '.0'), {});
 
 // ---- a dune in a strip of 3 m cells along a 12 m/s wind
 // The wind over it as the stage has it (uS): faster climbing the windward face, slower in the lee of the crest (the
@@ -82,6 +82,9 @@ check('every frame or every fourth, the dune moves within 15 % alike', near(move
   check('at 6 m/s (under 6.3) the bed does not move', bed.every(v => v === 1) && air.every(v => v === 0), {});
 }
 // snow drifts too, more of it for its lower density
-check('fresh snow at 12 m/s carries more depth than sand (300 against 1600 kg/m3)', loadEq(12, 10, DRIFT.snow) > loadEq(12, 10, DRIFT.sand), {});
+check('fresh snow at 12 m/s carries more depth than sand (350 against 1600 kg/m3)', loadEq(12, 10, DRIFT.snow) > loadEq(12, 10, DRIFT.sand), {});
+// one snow: what falls, what melts back and what drifts weigh the same (no water made by a freeze and thaw)
+{ const m = /snow \+= rainHere \* dt \* ([0-9.e-]+) \* step/.exec(GRANULAR), melt = /d \+= meltOf\(l\.y, s\.y\) \* ([0-9.]+);/.exec(WATER_DEPTH);
+  check('snowfall at 1000 / 350 its water, melt at 0.35: a freeze and thaw gives back what fell (1e-6)', !!m && !!melt && Math.abs(+m[1] * +melt[1] - 1) < 1e-6 && DRIFT.snow.rho === DRIFT.snowRho, { fall: m && m[1], melt: melt && melt[1] }); }
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;
