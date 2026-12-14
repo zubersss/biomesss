@@ -3,18 +3,26 @@
 // caught (burning, or charred), measured between 10 and 30 s after the light so its catching does not count.
 //   node tools/phys.cjs tools/tests/fire-spread.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0&case=wind" --out shot.png --w 640 --h 360
 const n = g.map.n, cell = g.map.cell, which = new URLSearchParams(location.search).get('case') || 'wind';
-const X = 170, Z = 560, U = which === 'calm' ? 0 : 8;
+let X = 170, Z = 560; const U = which === 'calm' ? 0 : 8;
 g.world.windBase = [U, 0]; g.world.wind = [U, 0]; g.world.gust = 0; g.weather.gust = 0; g.weather.cloud = -1; g.world.sky.cloudiness = 0;
 await h.run(240);           // (the wind grid comes to the wind)
-const W = await h.read('wind'), nw = Math.sqrt(W.length / 4), wk = (Math.floor(Z / g.map.size * nw) * nw + Math.floor(X / g.map.size * nw)) * 4;
-const S0 = await h.read('S');
+const W = await h.read('wind'), nw = Math.sqrt(W.length / 4);
+const S0 = await h.read('S'), X0 = await h.read('X');
+// (the meadow has groves: under a crown the fuel is litter, game/fire.js, which creeps. Lit where the grass is open, with
+// 60 m of open grass down wind of it, near the meadow's middle)
+{ let best = null; const at = (x, z) => (Math.floor(z / cell) * n + Math.floor(x / cell));
+  for (let dz = -60; dz <= 60; dz += 3) for (let dx = -60; dx <= 60; dx += 3) { const x = 170 + dx, z = 560 + dz; let ok = true;
+    for (let s = 0; s <= 60 && ok; s += 3) for (let w = -9; w <= 9 && ok; w += 3) { const c = at(x + s, z + w); if (X0[c * 4 + 1] > 0.05 || S0[c * 4 + 2] < 0.3) ok = false; }
+    if (ok && (!best || Math.hypot(dx, dz) < best.d)) best = { x, z, d: Math.hypot(dx, dz) }; }
+  if (best) { X = best.x; Z = best.z; } }
+const wk = (Math.floor(Z / g.map.size * nw) * nw + Math.floor(X / g.map.size * nw)) * 4;
 let wet = 0, fuel = 0, k0 = 0;
 for (let j = -6; j <= 6; j++) for (let i = -6; i <= 6; i++) { const k = ((Math.floor(Z / cell) + j) * n + Math.floor(X / cell) + i) * 4; wet += S0[k]; fuel += S0[k + 2]; k0++; }
 h.look(X - 30, Z - 20, 2.2, 0.6, 16);
 h.brush(0, { kind: 2, x: X, z: Z, r: 3, s: 9000 });
 await h.run(10);
 h.clearBrushes();
-const out = { case: which, openWind: g.world.wind.map(v => +v.toFixed(2)), windAtFire: [+W[wk].toFixed(2), +W[wk + 1].toFixed(2)], wet: +(wet / k0).toFixed(3), fuel: +(fuel / k0).toFixed(3), at: [] };
+const out = { case: which, site: [X, Z], canopy: +X0[(Math.floor(Z / cell) * n + Math.floor(X / cell)) * 4 + 1].toFixed(3), openWind: g.world.wind.map(v => +v.toFixed(2)), windAtFire: [+W[wk].toFixed(2), +W[wk + 1].toFixed(2)], wet: +(wet / k0).toFixed(3), fuel: +(fuel / k0).toFixed(3), at: [] };
 let t = 0;
 // every two seconds: where the front is, and each caught cell's peak fire and the fuel it had and has
 const peak = new Float32Array(n * n), fuel0 = new Float32Array(n * n).fill(-1), fuelNow = new Float32Array(n * n);
