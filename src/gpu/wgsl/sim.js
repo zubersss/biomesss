@@ -2539,7 +2539,8 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(12) var tGr : texture_2d<f32>;         // grass: how tall it stands (a hard wind mows it: the blades fly)
 @group(1) @binding(13) var sLin : sampler;
 @group(1) @binding(14) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(15) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(15) var<storage, read_write> census : array<atomic<u32>, 32>;
+${FINES_ON ? `@group(1) @binding(16) var<storage, read> finesHere : array<u32>;      // round G7: the fine dust, as the sand and snow stage left it` : ''}     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -2795,6 +2796,7 @@ fn fieldAt(q : vec2f) -> f32 {
       // the powers show where they act, whatever the ground is: dust in a hard wind, flames, falling water, motes lifting
       var windy = 0.0; var flamy = 0.0; var flamyAll = 0.0; var pouring = 0.0; var splash = 0.0; var lifting = 0.0; var frosty = 0.0;
       var sparks = 0.0; ${IMPACTS ? 'var front = vec3f(0.0);' : 'var dusty = 0.0;'} var motes = 0.0; var glints = 0.0; var snuff = 0.0;
+      ${FINES_ON ? 'var fineW = 0.0; var fineH = 0.0;' : ''}
       // heavy gravity throws up dust (most at its rim); the black hole tears loose whatever is round it
       let hvy = heavyAt(q);
       let bh = U.extra[0];
@@ -2932,6 +2934,16 @@ fn fieldAt(q : vec2f) -> f32 {
         // flames are small plain particles, and there are many of them
         // (added to a fire whirl's own flames above: build 1054 wrote over them here)
         w[8] += (s.w * 0.4 + flamy * 0.3) * few;
+        ${FINES_ON ? `// (round G7, game/fines.js: the fine dust the air holds up, drawn as motes of dust hanging through its layer, as
+        // thickly as it hides what is 30 m off: extinction 0.6 m2/g x its concentration, Koschmieder; a tenth of a
+        // mote's chance at the thickest, so that a wall of it does not take every place there is)
+        {
+          let fc = clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1));
+          let fd = unpack2x16float(finesHere[u32(fc.y) * u32(U.a.w) + u32(fc.x)]);
+          let conc = max(fd.x, 0.0) * ${f32s(1e-6 * FINES.rhoBed)} / max(fd.y, ${f32s(FINES.start)});
+          fineW = (1.0 - exp(-600.0 * conc * 30.0)) * 0.1 * few; fineH = fd.y;
+          w[1] += fineW;
+        }` : ''}
         // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
         // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
         // field in a storm cannot use up every particle there is.
@@ -2983,6 +2995,9 @@ fn fieldAt(q : vec2f) -> f32 {
               hgt = 0.04 + r5 * r5 * (0.22 + 0.55 * r5) * (1.0 - 0.75 * slide);
               v = vec3f(along.x, wnd.w + clamp(dot(bed.yz, along), -3.0, 1.0) + 0.65 + 2.0 * r5 + 3.2 * kick, along.y);
             }` : ''}
+            ${FINES_ON ? `// (the fine dust's motes, the first share of the dust's chance: anywhere up its layer near the eye, drifting with
+            // the wind and falling at their own slow speed; they live longer)
+            if (pick < fineW) { let eyeUp = max(cam.y - sf.x, 0.0); hgt = r5 * min(fineH, eyeUp + 40.0); life = 5.0 + 4.0 * r1; v = vec3f(wnd.x, wnd.w - ${f32s(stokes())}, wnd.y); }` : ''}
           }
           case 2 { hgt = mix(0.1 + r5 * 1.6, mm.z * (0.4 + 0.8 * r5), lofted); life = 4.0 + 4.0 * r1; v.y += hvy.x * (2.0 + 5.0 * r4);       // (shards of shattered ice leap up)
                    if (r2 * w[2] < rainNow * cold * U.rainAt.z) { let eyeH = max(cam.y - sf.x, 0.0); hgt = mix(max(eyeH - 20.0, 0.0), eyeH + 16.0, r5); v.y = -1.0; life = 9.0; } }     // falling from the sky (from 20 m under the eye to 16 m over it: until build 1138, 9 to 25 m over it, and in its 9 s a flake falls 8 m, so none was ever seen against the land)
