@@ -1,4 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
+import { GUSTS, GUST, GUST_MODES } from '../../game/gusts.js';
+export { GUSTS, GUST, gustModes } from '../../game/gusts.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1699,40 +1701,11 @@ const wk = k => (Number.isInteger(WIND_KEEP[k]) ? WIND_KEEP[k].toFixed(1) : Stri
 // ?windmem=0 keeps the wind of the build before round "wind" (bilinear carry, every cell pulled to the target in
 // 2.5 s, the pull toward hot ground), for comparison on the phone.
 export const WIND_MEMORY = typeof location === 'undefined' || new URLSearchParams(location.search).get('windmem') !== '0';
-// Gusts with a real spectrum (physics round W3; ?gusts=0 keeps the old two layers of value noise). The along-wind
-// gusts are frozen in the air and carried with it (Taylor: a pattern drifting at the mean wind, U.drift.zw), and
-// their variance is spread over wavelength as the Kaimal spectrum spreads it:
-//   k S(k) / sigma2 = 4 kap / (1 + 6 kap)^(5/3),  kap = k L / (2 pi)  (the IEC 61400-1 form; it integrates to 1)
-// with L = 5.67 z the length scale near the ground (IEC: 8.1 x 0.7 z), z = 30 m the middle of the grid's layer: 170 m
-// (the old noise's own scale). Turbulence intensity I = sigma_u / U is iPerGust x the weather's gustiness, at most
-// 0.35. Over open land the 3 s gust over 10 minutes is measured at 1.4 to 1.6 times the mean (about 1 + 3 I, I 0.14
-// to 0.2, Wieringa 1973); the grid holds none of the gusts under 24 m that make a good part of that peak, so I is set
-// where the gusts it does hold give that factor themselves (the twin: 1.39 at the desert's gustiness 0.3, I 0.18;
-// 1.53 at the jungle's 0.4, I 0.24). The spectrum is cut where the grid cannot hold it (a wavelength of two cells,
-// 24 m; 8 % of the variance lies beyond) and below kap 0.05 (3.4 km: the weather's own slow turns in main.js
-// turnWeather carry those minutes). `n` modes, equal steps of log kap, each a plane wave whose crests lean up to 40
-// degrees off square to the wind (so gusts come as patches, not endless bars), with amplitude sqrt(2 x the
-// spectrum's variance over the mode's step) of sigma and a fixed phase (a cosine's variance is a2 / 2). Worked out
-// here once; the shader and the twin (tools/tests/gusts.test.mjs) read the same table.
+// The gusts (physics round W3): see game/gusts.js, shared with everything on the CPU that feels the wind.
 // ?heatadv=0 (or ?plume=0) keeps the heat in wind.w where it rose (round W5; see WIND)
 export const PLUME = typeof location === 'undefined' || !['heatadv', 'plume'].some(k => new URLSearchParams(location.search).get(k) === '0');
 export const PLUME_TAU = 12;
-export const GUSTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('gusts') !== '0';
-export const GUST = { L: 170, iPerGust: 0.6, kapLo: 0.05, cell: 12, n: 12 };
-export function gustModes(G = GUST) {
-  const kapHi = G.L / (2 * G.cell), lo = Math.log(G.kapLo), hi = Math.log(kapHi), out = [];
-  let r = 0x9e3779b9;
-  const rnd = () => { r ^= r << 13; r >>>= 0; r ^= r >>> 17; r ^= r << 5; r >>>= 0; return r / 4294967296; };
-  for (let i = 0; i < G.n; i++) {
-    const a = lo + (hi - lo) * i / G.n, b = lo + (hi - lo) * (i + 1) / G.n, kap = Math.exp(0.5 * (a + b));
-    const F = x => -Math.pow(1 + 6 * Math.exp(x), -2 / 3);          // (the integral of the spectrum: the bin's variance exactly)
-    const amp = Math.sqrt(2 * (F(b) - F(a))), k = 2 * Math.PI * kap / G.L;
-    const lean = (rnd() * 2 - 1) * 40 * Math.PI / 180, phase = rnd() * 2 * Math.PI;
-    out.push([k * Math.cos(lean), k * Math.sin(lean), amp, phase]);
-  }
-  return out;
-}
-const GUST_WGSL = `const GUSTK = array<vec4f, ${GUST.n}>(${gustModes().map(m => `vec4f(${m.map(x => x.toPrecision(7)).join(', ')})`).join(', ')});`;
+const GUST_WGSL = `const GUSTK = array<vec4f, ${GUST.n}>(${GUST_MODES.map(m => `vec4f(${m.map(x => x.toPrecision(7)).join(', ')})`).join(', ')});`;
 
 // The wind near the ground, 12 m to a cell: carried along by itself, kept from piling up by a pressure term,
 // steered and sheltered by the land, slowed by trees, drawn in under rising heat, and pushed by the wind power.

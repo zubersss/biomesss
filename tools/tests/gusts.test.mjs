@@ -6,7 +6,7 @@
 //   spectrum  the variance in each decade of wavelength against the Kaimal spectrum's share of it (within 25 %)
 //   rate      the gust at a spot depends only on how far the air has drifted: the same at 30 and at 60 Hz
 // node tools/tests/gusts.test.mjs (exits 1 on a failure)
-import { GUST, gustModes } from '../../src/gpu/wgsl/sim.js';
+import { GUST, gustModes, gustAt } from '../../src/game/gusts.js';
 const M = gustModes(), fails = [], out = {};
 const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' ' + JSON.stringify(info))); if (!ok) fails.push(name); };
 // the shader's gu at along-wind a, across-wind c (the air's drift already taken off)
@@ -49,6 +49,11 @@ for (const gustiness of [0.3, 0.4]) {
 { // frame rate: the gust at a spot after 7 s of drift, stepped at 30 and at 60 Hz
   let d30 = 0, d60 = 0; for (let i = 0; i < 7 * 30; i++) d30 += U / 30; for (let i = 0; i < 7 * 60; i++) d60 += U / 60;
   check('rate: the same gust at 30 and 60 Hz', Math.abs(gu(-d30, 5) - gu(-d60, 5)) < 1e-9, { d30, d60 });
+}
+{ // the CPU's gustAt is the shader's own sum (round W6: what feels the wind on the CPU reads it)
+  const x = 333, z = 477, dx = 900, dz = 150, wx = 9, wz = -4, bl = Math.hypot(wx, wz), ax = x - dx, az = z - dz;
+  const a = (ax * wx + az * wz) / bl, c = (-ax * wz + az * wx) / bl, want = Math.max(1 + Math.min(GUST.iPerGust * 0.4, 0.35) * gu(a, c), 0.2);
+  check('gustAt: the shader\'s gust at a spot', Math.abs(gustAt(x, z, wx, wz, 0.4, dx, dz) - want) < 1e-12, { got: gustAt(x, z, wx, wz, 0.4, dx, dz), want });
 }
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
