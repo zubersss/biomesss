@@ -96,5 +96,9 @@ check('fresh snow at 12 m/s carries more depth than sand (350 against 1600 kg/m3
     check(`at ${u0} m/s, morfac ${mf}: nothing made or lost across the gated sides (1e-12), and sand moves`, Math.abs(m1 - m0) < 1e-12 * m0 && moved > 0, { d: m1 - m0, moved });
   } }
 check('the shader gates each side by the pair, at the twin\'s load', GRANULAR.includes('let gate = step(vec4f(GATE)') && GRANULAR.includes('const GATE = ' + String(DRIFT.gate * DRIFT.morfac)), {});
+// a thin bed: no more than 40 % of it a step, in the twin as in the shader
+{ const bed = [2e-5, 2e-5, 2e-5], air = [0, 0, 0];
+  stripStep(bed, air, [12, 12, 12], 4 / 30, cell, DRIFT.sand, 0, 100);
+  check('a bed of 0.02 mm at 12 m/s, morfac 100: a step takes 40 % of it (twin), as the shader caps it', Math.abs(bed[1] - 1.2e-5) < 1e-12 && GRANULAR.includes('sand * 400.0);'), { bed }); }
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;

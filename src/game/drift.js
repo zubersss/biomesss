@@ -62,7 +62,7 @@ export function stripStep(bed, air, u, dt, cell, mat = DRIFT.sand, inflow = 0, m
   for (let i = 0; i < n; i++) {
     const uT = Math.min(u[i], lim), eq = loadEq(u[i], uT, mat, morfac), k = relax(dt, uT, mat);
     let d = (eq - air[i]) * k;                            // > 0: taken up from the bed, < 0: laid down
-    if (d > 0) d = Math.min(d, bed[i] * 1000);
+    if (d > 0) d = Math.min(d, bed[i] * 400);          // (no more than 40 % of the bed a step, as the stage)
     air[i] += d; bed[i] -= d / 1000;
   }
   // (a side between two cells carries only where the two together hold at least the gate's load, both judging alike)
