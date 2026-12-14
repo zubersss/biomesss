@@ -1,7 +1,7 @@
 // Avalanches without a GPU (round G6, game/avalanche.js, the twin of GRANULAR's snow flow): Foehn's release index,
 // the Voellmy-Salm speed against its terminal speed, a slab down a 35-degree slope onto the flat (speed, run-out alpha,
 // nothing made or lost), at every frame and at the phone's step. Run: node tools/tests/avalanche.test.mjs
-import { AVAL, stability, terminalSpeed, speedStep, flowStep } from '../../src/game/avalanche.js';
+import { AVAL, CARRY, stability, terminalSpeed, speedStep, flowStep, flowingCells, carryVelocity } from '../../src/game/avalanche.js';
 import { GRANULAR } from '../../src/gpu/wgsl/sim.js';
 let ok = true;
 const check = (name, cond, info) => { if (!cond) ok = false; console.log((cond ? 'PASS ' : 'FAIL ') + name + (cond ? '' : '  ' + JSON.stringify(info))); };
@@ -36,5 +36,11 @@ check('at the phone\'s step: the same speed; the run-out shorter (a quarter of a
 check('nothing made or lost (1e-12 m x cells)', Math.abs(a.dm) < 1e-12 && Math.abs(b.dm) < 1e-12, { a: a.dm, b: b.dm });
 check('the shader: speed in M.y as 2 + u / ' + AVAL.umax + ', Foehn\'s index, Voellmy\'s step, a quarter a side',
   GRANULAR.includes('slideN = 2.0 + min(u / AV_UMAX, 1.0);') && GRANULAR.includes('if (' + AVAL.tauP + '.0 < tau + dtau)') && GRANULAR.includes('fn avSpeed(') && GRANULAR.includes('lay[0].y * keep[0] * 0.25); flowOut += outN;'), {});
+// bodies: a flowing cell is told from snowfall and drift by how fast the cover changes between read-backs (0.5 s)
+{ const prev = new Float32Array([1, 1, 1, 1]), now = new Float32Array([1 + 0.003 * 0.5, 1 + 0.001 * 0.5, 1 - 0.3 * 0.5, 1 + 0.2 * 0.5]);
+  const f = flowingCells(prev, now, 0.5);
+  check('the heaviest snowfall and a walking dune are not a flow; snow leaving or arriving at 0.2..0.3 m/s is', f[0] === 0 && f[1] === 0 && f[2] === 1 && f[3] === 1, Array.from(f));
+  const [vx, vz] = carryVelocity(1, Math.tan(35 * Math.PI / 180), 0);
+  check('a body in a flow 1 m deep on 35 deg is carried down it at the flow\'s 24.8 m/s; on the flat not at all', near(vx, -24.8, 0.05) && vz === 0 && carryVelocity(1, 0.1, 0)[0] === 0, { vx, vz }); }
 console.log(ok ? 'all passed' : 'SOME FAILED');
 if (!ok) process.exitCode = 1;

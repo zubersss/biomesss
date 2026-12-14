@@ -58,3 +58,24 @@ export function flowStep(g, h, u, run, dt, cell) {
     if (run[i] && u[i] === 0) run[i] = 0;
   }
 }
+
+// BODIES CAUGHT IN IT (A4). The flow's speed is not read back; the cover is (sand, snow and ice over the ground, a
+// coarse grid, about twice a second: gpu/sim.js cover). Where the cover changes faster than `running` m/s between two
+// read-backs, something is flowing there: snowfall is some 0.003 m/s at its heaviest, a dune's crest some 0.001, a flow
+// 1 m deep moving a cell a second tens of times that. A body there is carried down the slope at the flow's speed for
+// that depth and slope (terminalSpeed), easing toward it over `grip` s.
+export const CARRY = { running: 0.05, grip: 0.4 };
+// Which cells of two read-backs of the cover (n x n, `dt` s apart) are flowing: 1 / 0.
+export function flowingCells(prev, now, dt) {
+  const out = new Uint8Array(now.length);
+  if (!prev || prev.length !== now.length || !(dt > 0)) return out;
+  for (let k = 0; k < now.length; k++) if (Math.abs(now[k] - prev[k]) / dt > CARRY.running) out[k] = 1;
+  return out;
+}
+// The push on a body standing where a flow `depth` m deep runs down a surface whose rise is (gx, gz) (m per m): the
+// velocity (vx, vz) it is carried at, down the slope. Nought where it is too flat to run.
+export function carryVelocity(depth, gx, gz) {
+  const s = Math.hypot(gx, gz); if (!(s > 1e-6) || !(depth > 0)) return [0, 0];
+  const u = terminalSpeed(depth, Math.atan(s));
+  return [-gx / s * u, -gz / s * u];
+}
