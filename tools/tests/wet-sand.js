@@ -1,5 +1,5 @@
 // Wet sand holds as far as it really does (round G4w): three heaps of sand on the lab's flat ground, 9 m tall over 3 x 3
-// cells, one dry, one damp (half its pores full), one saturated, and a damp and a dry step of 0.35 m over the dry angle;
+// cells (no roots: the fuel under them cleared), one dry, one damp (half its pores full), one saturated, and a damp and a dry step of 0.35 m over the dry angle;
 // 10 s at the phone's schedule. Then the steepest each stands at, and the steps. Before / after: add &wetsand=0.
 // node tools/phys.cjs tools/tests/wet-sand.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --out /tmp/ws.png --w 640 --h 360
 g.pause(true);
@@ -17,13 +17,13 @@ const put = (name, arr) => { const d = new Uint16Array(arr.length); for (let k =
 const sites = { dry: [270, 380, 0.0], damp: [330, 380, 0.5], soaked: [390, 380, 1.0] }, ci = (x) => Math.floor(x / cell);
 for (const [x, z, w] of Object.values(sites)) for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) {
   const k = (ci(z) + j) * n + ci(x) + i;
-  S[k * 4] = w; L[k * 4 + 1] = 0;
+  S[k * 4] = w; S[k * 4 + 2] = 0; L[k * 4 + 1] = 0;
   if (Math.abs(i) <= 1 && Math.abs(j) <= 1) L[k * 4] = 9;
 }
 // the steps: 0.35 m higher than the dry angle allows across one cell side, a row of cells
 const steps = { stepDry: [270, 440, 0.0], stepDamp: [330, 440, 0.5] };
 for (const [x, z, w] of Object.values(steps)) for (let j = -8; j <= 8; j++) for (let i = -8; i <= 8; i++) {
-  const k = (ci(z) + j) * n + ci(x) + i; S[k * 4] = w; L[k * 4 + 1] = 0; L[k * 4] = i < 0 ? 1 + 0.66 * cell + 0.35 : 1;
+  const k = (ci(z) + j) * n + ci(x) + i; S[k * 4] = w; S[k * 4 + 2] = 0; L[k * 4 + 1] = 0; L[k * 4] = i < 0 ? 1 + 0.66 * cell + 0.35 : 1;
 }
 put('L', L); put('S', S);
 await h.run(300);
