@@ -5733,3 +5733,34 @@ standing 21-26 us; so casting is 1.5-1.8x idle here and 4-8x the v1 traveller.
   The other powers keep their kicks (game factors), and the pulls (the Gather and the black hole, Space) lean toward
   what they pull. A 0.8 m fireball at 30 m/s: 11.8 cm; a 3.2 m one: 15.0 cm (traveller.test).
 - Silhouettes worst 0.846 (limit 0.85).
+
+### The full review of e82a0be, folded into H8 (14 items)
+- Blocker 1 (060437e): a tap's follow-through keeps raising the cast weight (it stalled at 0.73 and the blends went
+  the long way round as it settled); steady() keeps its side and only takes the short way near 0 or 1; Bloom's lift
+  1.80 m. wrists.test: every power x ahead/left/right x tap/hold x 24/30/36 fps, the casting wrist within 0.15 m of its
+  wish at 0.25 s, no wrist past 90 degrees (74 at most: WRIST_MOST), and every ability held, sent and let go.
+- 2 (40731b4): the sword drawn mid-cast: the cast arm solved first, the sword's reach blended by draw x (1 - arm.w),
+  slewed; the cast fades at 6/s. 3: already H7's (fwd = n ? 0 : 1, the centre at palm + n (r + gap)).
+- 4 (8f7b197): Mist's stream is a faint haze, two wide strips fanning to +-0.3 m, 1.5 m at most, not Space's thread.
+- 5 (d1824e5): the releases that did not show. Mist sweeps both arms forward and out, palms down to out, a step in;
+  Water drives both palms forward and out to the lead side, stepping in; Time's clock circle 0.20 m and its release
+  both palms out at the aim ('stop'); Ice raises the blade hand over 0.12 s above the shoulder, standing out of the
+  crouch, then chops; Wind stirs in front of the chest and sweeps level at the shoulders to the lead side, palms
+  leading, the torso -0.4 to +0.4; Storm's call bends away from the raised arm. The release's hand spring 40/s.
+  silhouettes.test: each power's hold vs its release + 0.15 s, IoU <= 0.85 at every angle (worst Water 0.84).
+- 6-7 (ef1ed5a): realm I's blows played from BLOW_FROM 0.3 (sword.js), three frames of raise (two for the thrust);
+  the chop's T 0.44 (0.4 put the tip at 47.5 m/s, past 45); at the hit the chop's blade level with the tip falling,
+  the slash's level. The thrusts (rows 3, 13) chamber at the hip and drive the level blade along its own line with a
+  lunge (ln < 0 leans forward), the tip 0.82 / 0.89 m past rest, within 14 / 13 degrees of the blade, 14 / 10.7 m/s.
+- H8 limits (3502db9): Cast latches the aim and the slide, world-fixed, on the release frame until the cast fades
+  (review 9); the launch table at 30 and 60 fps, every power fastest within a frame of its launch but Ice (+2: its
+  raise is 0.12 s, the wait 0.067 s), SLACK the worse of the two; the fireball's momentum the same with the hand to
+  wait for and without (4144 / 4142 / 4145); a recoil moves the hips 15.0 cm at most, and none at all with the sword
+  out or in the three-point landing.
+- 10-11 (d41d037): the elbow's way and the forearm's roll turn at most POLE_TURN 9 and ROLL_TURN 10.5 rad/s (rates);
+  the roll takes the short way across +-180 degrees, eased into its cap, within 1.5 turns of zero.
+- 12 (57d5bdd): a crouch plants the ankles no lower than standing (kept while nothing crouches): 1.6 cm at most.
+- 13-14 (6e80c1e): POINT and TWO curl the other fingers in a fan (0.9 / 1.4 / 1.9 rad): the fused finger skin
+  stretches 2.10 / 3.18 times, not 3.56 / 5.94 (hand-webs.test). A distance split of the middle/ring skin in
+  pack-hands (baked, 2.5 mm band) made TWO 7.04 times: not kept, the pack stays v4. Realm II's chop keeps its tip
+  above the ground (3.5 cm at the lowest of every swing).
