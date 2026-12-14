@@ -26,6 +26,25 @@ const r3 = v => (v === undefined || v === null ? null : +(+v).toFixed(3));
 idle();
 
 if (map.meta.id === 'lab') {
+  // ---- a snowfield in warm sun: the lab's snowy hill with the air at 30 C at sea level (24 C at the hill's foot,
+  // about 10 C on its top), 20 s of play after 5 s to warm. A clear sky and a breeze: no rain to fall as snow on the
+  // ground the snow holds near 0 C, no wind to drift it; only the cells with snow at the start are counted
+  g.world.windBase = [0.5, 0]; g.world.wind = [0.5, 0]; g.weather.cloud = -1; g.world.sky.cloudiness = 0;
+  map.meta.airTemp = 30;
+  await h.stand(384, 330, 0, 0.3, 6);
+  let mask = null;
+  const snowIn = (L, S) => { let v = 0, t = 0, k = 0; if (!mask) { mask = new Uint8Array(n * n); for (let c = 0; c < n * n; c++) { const x = (c % n + 0.5) * cell, z = (Math.floor(c / n) + 0.5) * cell;
+      mask[c] = Math.hypot(x - 384, (z - 150) * 1.2) < 150 && L[c * 4 + 1] > 0.05 ? 1 : 0; } }
+    for (let c = 0; c < n * n; c++) if (mask[c]) { v += L[c * 4 + 1]; if (L[c * 4 + 1] > 0.01) { t += S[c * 4 + 1]; k++; } }
+    return { v: v * cell * cell, T: k ? t / k : null, cells: k }; };
+  await play(300);
+  const a = snowIn(await h.read('L'), await h.read('S'));
+  await play(600);
+  const b = snowIn(await h.read('L'), await h.read('S'));
+  out.sky = { rainHere: r3(sim.probe[52] * 1000), cloudiness: r3(g.world.sky.cloudiness) };
+  const area = a.cells * cell * cell;
+  out.melt = { snowM3: r3(a.v), cells: a.cells, meltedM3: r3(a.v - b.v), cmPerHour: r3((a.v - b.v) / Math.max(area, 1) * 100 * 3600 / 20), groundUnderSnowC: [r3(a.T), r3(b.T)] };
+  map.meta.airTemp = 12; g.weather.cloud = 0.5;
   // ---- a 12 m/s wind from the south (toward -z): the hill at (384, 150) has its windward face to the south
   g.world.windBase = [0, -12]; g.world.wind = [0, -12]; g.world.gust = 0; g.weather.gust = 0; g.weather.clock = 0;
   await h.stand(384, 330, 0, 0.3, 6);
@@ -50,25 +69,6 @@ if (map.meta.id === 'lab') {
   await h.shot('flyer');
   pl.stopFlying();
 
-  // ---- a snowfield in warm sun: the lab's snowy hill with the air at 30 C at sea level (24 C at the hill's foot,
-  // about 10 C on its top), 20 s of play after 5 s to warm. A clear sky and a breeze: no rain to fall as snow on the
-  // ground the snow holds near 0 C, no wind to drift it; only the cells with snow at the start are counted
-  g.world.windBase = [0.5, 0]; g.world.wind = [0.5, 0]; g.weather.cloud = -1; g.world.sky.cloudiness = 0;
-  map.meta.airTemp = 30;
-  await h.stand(384, 330, 0, 0.3, 6);
-  let mask = null;
-  const snowIn = (L, S) => { let v = 0, t = 0, k = 0; if (!mask) { mask = new Uint8Array(n * n); for (let c = 0; c < n * n; c++) { const x = (c % n + 0.5) * cell, z = (Math.floor(c / n) + 0.5) * cell;
-      mask[c] = Math.hypot(x - 384, (z - 150) * 1.2) < 150 && L[c * 4 + 1] > 0.05 ? 1 : 0; } }
-    for (let c = 0; c < n * n; c++) if (mask[c]) { v += L[c * 4 + 1]; if (L[c * 4 + 1] > 0.01) { t += S[c * 4 + 1]; k++; } }
-    return { v: v * cell * cell, T: k ? t / k : null, cells: k }; };
-  await play(150);
-  const a = snowIn(await h.read('L'), await h.read('S'));
-  await play(600);
-  const b = snowIn(await h.read('L'), await h.read('S'));
-  out.sky = { rainHere: r3(sim.probe[52] * 1000), cloudiness: r3(g.world.sky.cloudiness) };
-  const area = a.cells * cell * cell;
-  out.melt = { snowM3: r3(a.v), cells: a.cells, meltedM3: r3(a.v - b.v), cmPerHour: r3((a.v - b.v) / Math.max(area, 1) * 100 * 3600 / 20), groundUnderSnowC: [r3(a.T), r3(b.T)] };
-  map.meta.airTemp = 12; g.weather.cloud = 0.5;
   const pass = out.lift ? (best.ridge0 > 2 && out.flyer.climbed > 1.5 && out.melt.meltedM3 >= 0 && out.melt.groundUnderSnowC[1] < 2) : true;
   out.pass = pass && !g.gpu.errors;
 } else {
