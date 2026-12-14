@@ -1754,8 +1754,10 @@ export class Powers {
       // (the time by the way there in three dimensions, and within the ball's life; a throw no faster than half again
       // the same throw without drag, nor than FIREBALL.most: review of W2, a mark in the sky 2 km off asked 1e7 m/s)
       const d = hyp(tx - bl.x, tz - bl.z), dy = ty - bl.y, T3 = Math.min(FIREBALL.flight[0] + Math.hypot(d, dy) / FIREBALL.flight[1], FIREBALL.life * 0.9);
-      const most = Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
-      const [va, vu] = aimThrow(d, dy, T3, ballK(bl.r, FIREBALL.rho, FIREBALL.cd), 9.8, 1 / 30, most);
+      // (a mark below is thrown down to, no faster than FIREBALL.fastest; a longer flight, a lob, is looked for up to
+      // the ball's life when the time by the way would need a throw over the cap: drag.js aimThrow)
+      const most = dy < 0 ? FIREBALL.fastest : Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
+      const [va, vu] = aimThrow(d, dy, T3, ballK(bl.r, FIREBALL.rho, FIREBALL.cd), 9.8, 1 / 30, most, FIREBALL.life * 0.9);
       if (d > 1e-3) { bl.vx = (tx - bl.x) / d * va; bl.vz = (tz - bl.z) / d * va; } else { bl.vx = bl.vz = 0; }
       bl.vy = vu;
     }

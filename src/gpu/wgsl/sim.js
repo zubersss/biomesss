@@ -848,9 +848,12 @@ fn fluxCell(id : vec3u) {
   // acts only on the water that stands above the lip toward each side: until build 1145 it pushed on every side, the
   // wind's push alone had nothing to stand against at a dry bank, and a breeze pumped a lake up and over its lee shore
   ${WINDWATER ? `// (round W8, game/windwater.js: the honest stress tau / rho_w = 1.2e-3 Cd U2, Cd = (0.8 + 0.065 U) 1e-3 (Wu 1982),
-  // and a power's stream or whirl presses ${WW.kStream} times as hard, so it is seen to shove the water aside)
+  // and a power's stream or whirl presses ${WW.kStream} times as hard, so it is seen to shove the water aside. Only
+  // the power's: a dust devil (whirls 1 and 2) is nature's and presses as its wind does: the review of W6-W8)
   let uw = length(wnd);
-  let cdw = ${WW.rhoRatio.toExponential(3)} * (0.8 + 0.065 * uw) * 1e-3 * mix(1.0, ${WW.kStream.toFixed(1)}, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));` : `let cdw = mix(0.0002, 0.006, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));`}
+  let w0 = U.whirls[0]; let w3 = U.whirls[3]; let cq = cellPos(p);
+  let mine = max(select(0.0, areaOf(distance(cq, w0.xy), w0.z), w0.w > 0.0), select(0.0, areaOf(distance(cq, w3.xy), w3.z), w3.w > 0.0));
+  let cdw = ${WW.rhoRatio.toExponential(3)} * (0.8 + 0.065 * uw) * 1e-3 * mix(1.0, ${WW.kStream.toFixed(1)}, max(pwf.hold, smoothstep(2.0, 8.0, length(whw)) * mine));` : `let cdw = mix(0.0002, 0.006, max(pwf.hold, smoothstep(2.0, 8.0, length(whw))));`}
   let wst = wnd * length(wnd) * cdw;
   let lip = min(dflow / max(d0, 1e-4), vec4f(1.0));
   // the water power sends what it pours (and what is already there) the way it is pointed
@@ -2334,7 +2337,9 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   let src = clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0);
   // (the air drawn in is that which rises out of the layer from this cell's own heat: the review of W5 found the
   // carried heat counted all along a plume's trail, drawing air in at 1 m/s 60 m down wind of a fire)
-  var div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(src, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
+  // (?heatadv=0 takes the cell's held heat, c0.w, as before W5; and the baked terrain's rise, cfdUp, is read only
+  // there: since the review of W5 the heat lane holds heat alone)
+  var div = (cR.x - cL.x + cU.y - cD.y) / (2.0 * cw)${WIND_MEMORY ? ` + clamp(${PLUME ? 'src' : 'c0.w'}, 0.0, ${wk('upCap')}) / ${wk('hBL')}` : ''};
   ${DOWNBURST ? `// (round W10: a downburst's outflow spreads out of the air its column brings down, div u = 2 U exp(-x2) / (R F(1.12))
   // for its profile, at the grid's 10 m: that much the pressure takes as supplied from above and does not push back against)
   if (U.extra[3].z > 0.0) {
@@ -2355,15 +2360,16 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
   let gq = (q - U.drift.zw * 0.8) / 170.0;
   ${GUSTS && WIND_MEMORY ? `// (the Kaimal gusts, game/gusts.js: a field of velocity frozen in the air that has drifted, laid on the place's own
   // wind (U.cfd's turn takes the wind now back to it) at the world position, divergence free so that the pressure
-  // leaves it be. gNow is it now, gThen where this air was a step ago: the grid is given the difference each step
-  // (below), so it holds the gusts as they pass whatever its slow hold, the same at any frame rate; and the target
-  // asks for them too. gust: its part along the wind, as a factor, for what only scales)
+  // leaves it be. The target asks for it (below), and the grid's own carrying moves what it holds along with the
+  // pattern. (Until the review of W6-W8 the grid was also given the pattern's change at a fixed point each step,
+  // gNow - gThen: but that change is the pattern's drift, which the carrying already makes, so the gusts moved twice
+  // over and the grid held 1.9 times their variance, half out of step with them.) gust: its part along the wind,
+  // as a factor, for what only scales)
   let b0 = vec2f(bd.x * U.cfd.x + bd.y * U.cfd.y, -bd.x * U.cfd.y + bd.y * U.cfd.x);
-  let gS = min(${GUST.iPerGust} * U.wind.z, ${GUST.iMax}) * bl;
-  let gx = q + U.world.xy - U.drift.zw; let gx0 = gx + base * dt;
-  let gl0 = gustVel(vec2f(dot(gx, b0), dot(gx, vec2f(-b0.y, b0.x)))); let gl1 = gustVel(vec2f(dot(gx0, b0), dot(gx0, vec2f(-b0.y, b0.x))));
+  let gS = min(${GUST.iPerGust} * U.wind.z, ${GUST.iMax}) * bl * (${GUST.grid[0].toFixed(4)} + ${GUST.grid[1].toFixed(5)} * min(bl, 40.0));
+  let gx = q + U.world.xy - U.drift.zw;
+  let gl0 = gustVel(vec2f(dot(gx, b0), dot(gx, vec2f(-b0.y, b0.x))));
   let gNow = (b0 * gl0.x + vec2f(-b0.y, b0.x) * gl0.y) * gS;
-  let gThen = (b0 * gl1.x + vec2f(-b0.y, b0.x) * gl1.y) * gS;
   let gust = max(1.0 + dot(gNow, bd) / bl, 0.2);` : GUSTS ? `// (W3's gusts, a scale on the wind: with ?windmem=0 only)
   var gu = 0.0;
   {
@@ -2407,7 +2413,9 @@ ${WIND_MEMORY ? `  // (and the four corners of the 3 x 3 block: the turn of the 
     let cfdV = cfdTurn((cf.xy * 2.0 - 1.0) * 24.0);
     cfdUp = (cf.z * 2.0 - 1.0) * 10.0 * U.cfd.z;
     let cfdTurb = cf.w;
-    let gustMod = clamp(0.72 + 0.36 * gust + 0.28 * cfdTurb * (vnoise(gq * 3.7 + vec2f(4.3, 1.9)) - 0.35), 0.35, 1.9);
+    // (with the Kaimal gusts the target is given them as a velocity, gNow below, over this too: so the gust's own
+    // scale is left out of it, its mean 1 kept: the review of W6-W8 found the along-wind gust counted twice here)
+    let gustMod = clamp(0.72 + ${GUSTS && WIND_MEMORY ? '0.36' : '0.36 * gust'} + 0.28 * cfdTurb * (vnoise(gq * 3.7 + vec2f(4.3, 1.9)) - 0.35), 0.35, 1.9);
     want = mix(want, cfdV * gustMod, 0.72 * U.cfd.w);
   }
   var conf = vec2f(0.0);
@@ -2427,10 +2435,9 @@ ${WIND_MEMORY ? `  // (through the target: the crowns' drag of 0.9 c a second wa
   // from the weather's own wind, as a share of it) each cell is held to that shape at the old rate, so the land
   // reads as clearly as it did; (c) every cell is held at 0.01 a second (plain friction): nothing can grow for ever.
   // (each as 1 - exp(-dt k): the same at every schedule and frame rate)
-  ${GUSTS ? `// (the gusts: as much as the land lets the wind through here, none in a full lee; the grid is given how they
-  // changed since the last step, which needs no hold to keep them)
-  let gSh = clamp(length(want) / max(bl, 0.5), 0.0, 1.6);
-  v += (gNow - gThen) * gSh;` : ''}
+  ${GUSTS ? `// (the gusts: as much as the land lets the wind through here, a fifth of it in a full lee, where the target is
+  // the lee's backflow)
+  let gSh = clamp(length(want) / max(bl, 0.5), 0.0, 1.6);` : ''}
   let large = 0.5 * v + 0.125 * (cL.xy + cR.xy + cD.xy + cU.xy);
   {
     let wx0 = bd * bl${GUSTS ? '' : ' * gust'};
@@ -2947,7 +2954,7 @@ fn fieldAt(q : vec2f) -> f32 {
         if (b.p.w == 6.0) { sparks += b.d.z * ((1.0 - smoothstep(0.0, b.p.z, distance(q, b.p.xy))) * 12.0 + step(0.05, sf.y) * areaOf(distance(q, b.p.xy), 28.0) * 2.5); continue; }
         let f = areaOf(strokeDist(b, q), b.p.z);
         if (f <= 0.0) { continue; }
-        if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); ${WINDWATER ? `spume += f * b.e.w * smoothstep(13.0, 17.0, b.d.z) * min(pow(b.d.z / 30.0, 3.41), 2.0);` : ''} }
+        if (b.p.w == 1.0) { windy += f * b.e.w * clamp((b.d.z - 9.0) / 30.0, 0.0, 1.0); ${WINDWATER ? `spume += f * b.e.w * smoothstep(13.0, 17.0, b.d.z) * min(0.7 * pow(b.d.z / 30.0, 3.41), 1.0);` : ''} }
         // (Fire out makes no flames: it ends them; and a fireball's are its own, born in the air: see above)
         else if (b.p.w == 2.0) { if (b.d.w > 2.5) { snuff += f; } else { let hot = smoothstep(0.06, 0.3, b.e.w); flamy += f * hot * (1.0 - step(0.01, sf.y)); flamyAll += f * hot; } }      // (a touch of heat makes no flames: it only warms)
         else if (b.p.w == 3.0) { pouring += f * b.e.w; splash += f * b.e.w * step(b.p.z, 40.0); }
@@ -3089,7 +3096,9 @@ fn fieldAt(q : vec2f) -> f32 {
         if (i < ${512 + 3072}u) { w[7] = (mm.w * 4.0 + (${WINDWATER ? 'spume' : 'windy'} * 0.6 + lifting * 0.3 + gd.z * 0.15) * onWater) * few + wl * 0.03 * onWater; }
         // (round W8: the spray a wind tears off the water is spindrift from breaking crests, which begin at some 13 to
         // 17 m/s and cover the sea as U^3.41 above that (whitecap cover, Monahan & O'Muircheartaigh 1980): a stream's
-        // spray comes as that, one at 30 m/s as much as before, none from a stream under 13 m/s)
+        // spray comes as that, one at 30 m/s as much as before (0.7), no more than the old most (1, reached at 33 m/s),
+        // none from a stream under 13 m/s. Until the review of W6-W8 it was 1.43 times the old at 30 m/s and twice
+        // it by 38: the particles' budget was set for the old)
         ${IMPACTS ? `// Reserve the large drops for water actually suspended above the surface. Low spray falls freely.
         if (w[7] > 0.0) {
           let mist = w[7] * (1.0 - smoothstep(0.25, 1.8, mm.z));

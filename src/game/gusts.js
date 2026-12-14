@@ -4,13 +4,12 @@
 // wavelength as the Kaimal spectrum spreads it:
 //   k S(k) / sigma2 = 4 kap / (1 + 6 kap)^(5/3),  kap = k L / (2 pi)  (the IEC 61400-1 form; it integrates to 1)
 // with L = 5.67 z the length scale near the ground (IEC: 8.1 x 0.7 z), z = 30 m the middle of the grid's layer: 170 m
-// (the old noise's own scale). Turbulence intensity I = sigma_u / U is iPerGust x the weather's gustiness, at most
-// 0.35. Over open land the 3 s gust over 10 minutes is measured at 1.4 to 1.6 times the mean (about 1 + 3 I, I 0.14
-// to 0.2, Wieringa 1973); the grid holds none of the gusts under 24 m that make a good part of that peak, so I is set
-// where the gusts it does hold give that factor themselves (the twin: 1.39 at the desert's gustiness 0.3, I 0.18;
-// 1.53 at the jungle's 0.4, I 0.24). The spectrum is cut where the grid cannot hold it (a wavelength of two cells,
-// 24 m; 8 % of the variance lies beyond) and below kap 0.05 (3.4 km: the weather's own slow turns in main.js
-// turnWeather carry those minutes). `n` modes, equal steps of log kap, each a plane wave whose crests lean up to 40
+// (the old noise's own scale). Turbulence intensity I = sigma_u / U is iPerGust (0.45) x the weather's gustiness, at
+// most iMax (0.165): over open land I is 0.14 to 0.2 and the 3 s gust over 10 minutes 1.4 to 1.6 times the mean
+// (Wieringa 1973). The grid holds that I (GUST.grid: what it is asked for over what it loses), and with it a gust
+// factor of 1.39 at gustiness 0.35 (tools/tests/gust-grid.test.mjs); the gusts under 24 m it cannot hold are the
+// plants' own overlay. The spectrum is cut where the grid cannot hold it (a wavelength of two cells, 24 m; 8 % of
+// the variance lies beyond) and at 1 km (kap 0.17; main.js turnWeather's slow turns carry the minutes beyond). `n` modes, equal steps of log kap, each a plane wave whose crests lean up to 40
 // degrees off square to the wind (so gusts come as patches, not endless bars), with amplitude sqrt(2 x the
 // spectrum's variance over the mode's step) of sigma and a fixed phase (a cosine's variance is a2 / 2). Worked out
 // here once: the wind stage (gpu/wgsl/sim.js WIND), gustAt below and the twin (tools/tests/gusts.test.mjs) all
@@ -30,7 +29,14 @@ export const GUSTS = typeof location === 'undefined' || new URLSearchParams(loca
 // L: the length scale (m); lambdaMax: the longest wavelength (m); cell: the grid's (the shortest is two of them);
 // bands, perBand: the modes; iPerGust, iMax: intensity sigma_u / U = min(iPerGust x gustiness, iMax) (calibrated on
 // the grid itself: tools/tests/gusts.test.mjs)
-export const GUST = { L: 170, lambdaMax: 1000, iPerGust: 0.45, iMax: 0.165, cell: 12, bands: 6, perBand: 2 };
+// grid: what the wind stage asks of its target over the field it is to hold, grid[0] + grid[1] x the wind's speed
+// (m/s). Its carrying (MacCormack's limiter over the four upwind cells) and its large-scale hold take a share off
+// every gust as it passes: with the weather's gustiness 0.35 the grid held a turbulence intensity of 0.124 in a 10 m/s
+// wind against the 0.158 it was asked for, and asked for 1.27 times that, 0.155 at 10 m/s and 0.148 at 25, the same
+// at 30 and 60 Hz (tools/tests/gust-grid.test.mjs, the review of W6-W8). The line through those two measures (1.295
+// at 10 m/s, 1.356 at 25) asks for what it holds.
+export const GUST = { L: 170, lambdaMax: 1000, iPerGust: 0.45, iMax: 0.165, cell: 12, bands: 6, perBand: 2, grid: [1.254, 0.00407] };
+export const gridGain = U => GUST.grid[0] + GUST.grid[1] * Math.min(Math.max(U, 0), 40);
 // Each mode: [k along, k across (1/m, in the place's wind frame), a / |k|, phase]. Its velocity (per unit intensity x
 // speed) is (a / |k|) cos(k . xi + phase) (|k across|, -sign(k across) k along): along the crests, |that| = a.
 export function gustModes(G = GUST) {
@@ -97,12 +103,17 @@ ${ms.map(m => `  g += ${f(m[2])} * cos(${f(m[0])} * xi.x + ${f(m[1])} * xi.y + $
 }`;
 }
 // For a shader with no read of the grid that draws many vertices (round W6): fn gustFew(q : vec2f) -> f32, the factor
-// on the wind's speed at world position q from the 3 strongest modes, laid on the world's x axis (the frame has no
-// place's wind; laid on the wind now they would swing round with each veer): the big gusts, 3 cosines a call.
+// on the wind's speed at world position q from the 3 strongest modes, laid on the place's own wind as the grid lays
+// them (the frame's worldx[1].zw, the engine's: the review of W6-W8 found them laid on the world's x axis, 15 degrees
+// off the grid's, so the smoke and the trees gusted out of step; the wind now where a place has none): the big
+// gusts, 3 cosines a call.
 export function gustFewWGSL(n = 3) {
   return GUSTS ? `${gustVelWGSL(n, 'gustFewVel')}
 fn gustFew(q : vec2f) -> f32 {
-  let g = gustFewVel(q - F.drift.zw) * min(${GUST.iPerGust} * F.wind.w, ${GUST.iMax});
-  return max(1.0 + dot(g, normalize(F.wind.xy + vec2f(1e-4, 0.0))), 0.2);
+  let wd = normalize(F.wind.xy + vec2f(1e-4, 0.0)); let pw = F.worldx[1].zw;
+  let b0 = select(wd, pw / max(length(pw), 1e-6), dot(pw, pw) > 1e-8); let n0 = vec2f(-b0.y, b0.x);
+  let xi = q - F.drift.zw; let gl = gustFewVel(vec2f(dot(xi, b0), dot(xi, n0)));
+  let g = (b0 * gl.x + n0 * gl.y) * min(${GUST.iPerGust} * F.wind.w, ${GUST.iMax});
+  return max(1.0 + dot(g, wd), 0.2);
 }` : `fn gustFew(q : vec2f) -> f32 { return 1.0; }`;
 }

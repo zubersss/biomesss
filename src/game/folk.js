@@ -83,6 +83,12 @@ const G = 9.8;
 // the air at the foot, which the funnel's own air feels too, held it in as well; the air's drag is now its own, KINDS.vt)
 // wh: the whirls as main.js keeps them (world.whirls: x, z, radius, speed of the air, four of them); o: four numbers
 // out, the air's x, z and up (m/s) and how far inside a funnel it is (0 outside).
+// What crushes, as the folk tell it from the simulation's answer: gravity half again its own (where it presses the
+// ground's mark at 0.45 a second and more), a ring of force (shock over 0.05) or a sideways pull of a gather past
+// 25 m/s2 (where it starts working plants loose). The wind fells by the same mark, and is none of these.
+// (A house's answer has the mark from five spots over its floor and these from its middle: a crush at one corner is
+// read at the middle's.)
+export const crushing = (g, shock, px, pz) => g > 1.5 || shock > 0.05 || hyp(px, pz) > 25;
 export const WHIRL_HOLD = { side: 3.4, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
 export function funnelAir(wh, x, z, hag, o) {
   o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
@@ -1147,7 +1153,9 @@ export class Folk {
       // timber is spent
       if (h.char > 0.6 && h.fire > 0.5 && HOUSE[h.style].fuel > 0) h.damage = Math.min(0.62, h.damage + h.fire * dt * 0.06);
       if (h.burnt > 0.5) h.damage = Math.max(h.damage, 0.55 + 0.45 * smoothstep(0.5, 0.9, h.burnt));
-      if (flat > 0.3 || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
+      // (the flat mark breaks it only as a crush makes it, not as the wind's felling does: the wind breaks a house by
+      // the rule below, past 42 m/s; see crushing)
+      if ((flat > 0.3 && crushing(g, shock, d[a + 9], d[a + 11])) || g > 2.2) h.damage = Math.max(h.damage, clamp(Math.max(flat, (g - 2.2) / 2) * 1.3, 0, 1));
       if (wind > 42) h.damage = Math.min(1, h.damage + (wind - 42) / 30 * dt);
       // a hard sideways pull of gravity (a gather, the black hole) drags it apart: at a gather's first full strength
       // (34 m/s2) it creaks and loses a little over many seconds; one held to the full (75) has it down in three
@@ -1289,7 +1297,10 @@ export class Folk {
         c.air = true; c.vy = Math.max(c.vy, 2 + Math.max(0, lift) * 0.15 + shock * SHOCK.up * am); c.spin = (rnd() - 0.5) * 8; c.lipT = 0;
         this._alarm(c, c.x - wx, c.z - wz, 0.6);
       } else if (!c.air && (wind > K.knock || shock > 0.18) && c.state !== 'down') { this._knock(c, 0.08 + shock * 0.4); }
-      if (flat > 0.35 || g > 2.4) { this._hurt(c, (Math.max(flat, (g - 2.4) / 2)) * dt * 3, true); if (c.state !== 'down') this._knock(c, 0.2); }
+      // (crushed: the ground's 'flat' mark only while something that crushes acts there, heavy gravity, a ring of
+      // force or a gather's pull. The mark stays once made and the wind's felling makes it too (W7), so neither a
+      // felled wood long after the wind nor the wind itself hurts by it: the review of W6-W8)
+      if ((flat > 0.35 && crushing(g, shock, px, pz)) || g > 2.4) { this._hurt(c, (Math.max(flat, (g - 2.4) / 2)) * dt * 3, true); if (c.state !== 'down') this._knock(c, 0.2); }
     }
     // ---- moving
     // (a monkey up a tree that is thrown, or knocked down, falls out of it)

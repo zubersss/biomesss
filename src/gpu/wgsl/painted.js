@@ -1133,7 +1133,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let band = 0.5 + 0.5 * sin((al / 55.0 + bend) * 6.2832);
         // (in clusters a couple of hundred metres across with calm between: bands everywhere at once read as corduroy)
         gust = smoothstep(0.3, 1.0, band) * smoothstep(0.52, 0.78, flNoise(vec2f(cr / 210.0, al / 170.0), 60u) * 0.75 + flNoise(vec2f(cr / 70.0, al / 60.0), 61u) * 0.25);
-        ${GUSTS ? 'gust *= smoothstep(0.85, 1.15, wl / max(F.wind.z, 0.5));' : ''}
+        // (beyond the window there is no grid to say where the air runs faster, and the bands are as they are: the
+        // review of W6-W8 found them held to half there, smoothstep(0.85, 1.15, 1), a seam at the window's edge)
+        ${GUSTS ? 'gust *= select(smoothstep(0.85, 1.15, wl / max(F.wind.z, 0.5)), 1.0, beyond);' : ''}
         gustK = gust * smoothstep(1.0, 7.0, wl) * (1.0 - smoothstep(25.0, 60.0, px));
       }
       let gWeight = smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));

@@ -23,8 +23,11 @@ export const stressOf = (U, hold = 0) => WW.rhoRatio * cdWu(U) * U * U * (1 + (W
 // wind and the deeper water back). It goes as the water's friction velocity, sqrt(tau / rho_w) (Wu 1975: some 0.55
 // times the air's, 2 to 3 % of U; set here to 3 % at 10 m/s), so under a Wind stream, whose stress is kStream
 // times, it is sqrt(kStream) times the honest drift; held to DRIFT.most, about what
-// the short steep waves such a wind raises let the surface carry. This is the water's current only: a floating
-// thing adds its own leeway (the wind on the part of it above the water) on top. hold: how much of it is a stream
+// the short steep waves such a wind raises let the surface carry. hold: how much of it is a stream.
+// (A reference only, for the tests and the pond rig: nothing in the game adds it. What floats is moved by the fine
+// helper's leeway, 3 % of the wind for a leaf and 2 % for a twig on top of the water's own current, which is the
+// one total for floating things: this drift is already inside those few per cent, and is never added to them; the
+// review of W6-W8.)
 export const DRIFT = { atTen: 0.03, most: 1.5 };
 const DRIFT_K = DRIFT.atTen * 10 / Math.sqrt(1.2e-3 * (0.8 + 0.65) * 1e-3 * 100);
 export function surfaceDrift(wx, wz, hold = 0, out = [0, 0]) {

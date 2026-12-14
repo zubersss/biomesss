@@ -18,7 +18,7 @@ import { WIND_KEEP as KEEP0, PLUME_TAU } from '../../src/gpu/wgsl/sim.js';
 // (KEEP='{"eps":0.1}' tries other numbers; ONLY=wake,hill runs some of the scenarios)
 const WIND_KEEP = Object.assign({}, KEEP0, process.env.KEEP ? JSON.parse(process.env.KEEP) : {});
 import { generate, meta } from '../../src/world/places/lab.js';
-import { gustVec } from '../../src/game/gusts.js';
+import { gustVec, gridGain } from '../../src/game/gusts.js';
 
 const N = 64, NH = 256, CELL = 3, SIZE = NH * CELL, CW = SIZE / N, DT = 1 / 30, C2 = 2500;
 // (round 16 bits at random, in proportion, as the shader's dither16 does for the wind: review item 6)
@@ -76,17 +76,20 @@ export function step(g, env, mode = 'new') {
     }
     if (env.only === 'advect') { o[k] = f16(vx); o[k + 1] = f16(vz); o[k + 2] = 0; o[k + 3] = 0; continue; }
     let div = (R(0) - L(0) + U(1) - D(1)) / (2 * CW);
-    if (mode === 'new') div += Math.min(Math.max(C(3), 0), K.upCap) / K.hBL;
+    // (as the shader: the air drawn in is what rises out of the layer from this cell's own heat, its source, not the
+    // carried heat of a plume's trail: the review of W6-W8 found the twin still on the carried)
+    const src = env.heat ? Math.min(Math.max(env.heat(x, z), 0), K.upCap) : 0;
+    if (mode === 'new') { div += src / K.hBL; g.sink = (j === 0 && i === 0 ? 0 : g.sink || 0) + src * CW * CW; }
     vx -= dt * (R(2) - L(2)) / (2 * CW); vz -= dt * (U(2) - D(2)) / (2 * CW);
     let pr = (adv[2] * 0.6 + 0.1 * (L(2) + R(2) + D(2) + U(2))) * 0.985 ** P - dt * c2 * div;
     if (mode === 'old') { const a = 1 - 0.96 ** P; vx += (0.25 * (L(0) + R(0) + D(0) + U(0)) - vx) * a; vz += (0.25 * (L(1) + R(1) + D(1) + U(1)) - vz) * a; }
     // the target: the weather's wind, gusts, the land
     const gqx = (x - env.drift[0] * 0.8) / 170, gqz = (z - env.drift[1] * 0.8) / 170;
-    // (new: the gusts as a velocity, divergence free, laid on the place's own wind (env.windBase); the grid is given
-    // how they changed since the last step: review of W3)
+    // (new: the gusts as a velocity, divergence free, laid on the place's own wind (env.windBase), asked for by the
+    // target; the grid's carrying moves them with the pattern: the review of W6-W8 dropped the increment it was given)
     const gust = mode === 'new' ? 1 : 1 + env.gust * (vnoise(gqx, gqz) * 1.4 + vnoise(gqx * 2.7 + 9, gqz * 2.7 + 9) * 0.6 - 1);
     const wb = env.windBase || base, gN = gustVec(x, z, wb[0], wb[1], bl, env.gust, env.drift[0], env.drift[1], [0, 0]);
-    const gT = gustVec(x, z, wb[0], wb[1], bl, env.gust, env.drift[0] - base[0] * dt, env.drift[1] - base[1] * dt, [0, 0]);
+    const gg = gridGain(bl); gN[0] *= gg; gN[1] *= gg;      // (what the stage asks of its target: GUST.grid)
     let wantX = bd[0] * bl * gust, wantZ = bd[1] * bl * gust;
     if (env.terrain !== false) {
       const h0 = heightAt(x, z), dvx = vx + bd[0] * 0.5, dvz = vz + bd[1] * 0.5, dl = Math.max(Math.hypot(dvx, dvz), 1e-3), dx = mode === 'new' ? bd[0] : dvx / dl, dz = mode === 'new' ? bd[1] : dvz / dl;
@@ -107,7 +110,6 @@ export function step(g, env, mode = 'new') {
     // hold, 0.4 / (0.4 + 0.9 c): review item 4)
     if (mode === 'new' && cano > 0) { const f = 1 / (1 + 2.25 * cano); wantX *= f; wantZ *= f; }
     const gSh = Math.min(1.6, Math.max(0, Math.hypot(wantX, wantZ) / Math.max(bl, 0.5)));
-    if (mode === 'new') { vx += (gN[0] - gT[0]) * gSh; vz += (gN[1] - gT[1]) * gSh; }
     g.want[(j * N + i) * 2] = wantX + (mode === 'new' ? gN[0] * gSh : 0); g.want[(j * N + i) * 2 + 1] = wantZ + (mode === 'new' ? gN[1] * gSh : 0);
     if (mode === 'old') { const kk = 1 - Math.exp(-dt / 2.5); vx += (wantX - vx) * kk; vz += (wantZ - vz) * kk; }
     else {
@@ -153,7 +155,8 @@ export function step(g, env, mode = 'new') {
       vx += Math.min(600, Math.max(-600, gT[0])) * 0.02 * dt; vz += Math.min(600, Math.max(-600, gT[1])) * 0.02 * dt;
     }
     let up = adv[3] + (Tup - adv[3]) * 0.2;
-    if (mode === 'new') { const carried = wMc * Math.exp(-dt / PLUME_TAU); up = Math.max(carried, carried + (Tup - carried) * 0.2); }
+    // (as the shader: the long memory only for air that moves, over a fire put out in still air the heat goes in 0.15 s)
+    if (mode === 'new') { const tauW = 0.15 + (PLUME_TAU - 0.15) * smoothstep(1, 4, Math.hypot(C(0), C(1))), carried = wMc * Math.exp(-dt / tauW); up = Math.max(carried, carried + (Tup - carried) * (1 - 0.8 ** P)); }
     const sp = Math.hypot(vx, vz); if (sp > 70) { vx *= 70 / sp; vz *= 70 / sp; }
     o[k] = mode === 'new' ? f16d(vx) : f16(vx); o[k + 1] = mode === 'new' ? f16d(vz) : f16(vz); o[k + 2] = f16(Math.min(4000, Math.max(-4000, pr))); o[k + 3] = f16(up);
   }
@@ -247,7 +250,13 @@ function plume(mode) {
   fill(g, 12, 0);
   for (let s = 0; s < 30 * 30; s++) step(g, env, mode);
   let far = 0; for (let i = 0; i < N; i++) { const x = (i + 0.5) * CW; if (x <= 224) continue; if (g.w[(32 * N + i) * 4 + 3] > 3) far = Math.max(far, x - 224); }
-  return { reach: far, finite: finite(g) };
+  // the air the pressure draws in (m3/s), against what the fire's own cells lift out of the layer
+  let own = 0; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) own += Math.min(env.heat((i + 0.5) * CW, (j + 0.5) * CW), WIND_KEEP.upCap) * CW * CW;
+  // and a fire put out in still air: how long until the heat over it is under a tenth
+  let out = null;
+  if (mode === 'new') { const h = makeGrid(), e2 = { ...env, wind: [0.01, 0] }; fill(h, 0.01, 0); for (let s = 0; s < 60; s++) step(h, e2, mode);
+    const w0 = h.w[(32 * N + 16) * 4 + 3]; e2.heat = () => 0; let t = 0; while (t < 5 && h.w[(32 * N + 16) * 4 + 3] > 0.1 * w0) { step(h, e2, mode); t += DT; } out = +t.toFixed(3); }
+  return { reach: far, sink: mode === 'new' ? Math.round(g.sink) : null, own: Math.round(own), fireOut: out, finite: finite(g) };
 }
 function updraft(mode) {
   const g = makeGrid(), R = 60, up = 12, env = { wind: [0.01, 0], gust: 0, terrain: false, drift: [0, 0], heat: (x, z) => Math.hypot(x - 384, z - 384) < R ? up : 0 };
@@ -280,6 +289,7 @@ want('storm: bounded, finite', !N_.storm.grows && N_.storm.finite);
 for (const k of ['w12', 'w20', 'w12p2', 'w20p2']) want(`${k}: no cell faster than 1.6 x 1.8 x the wind, the departure from the target not growing, finite`, N_[k].top <= N_[k].limit && !N_[k].grows && N_[k].finite);
 want('forest: the air under the crowns runs as it did (within 25 %)', Math.abs(N_.forest.speedInside - O_.forest.speedInside) < 0.25 * O_.forest.speedInside);
 want('plume: the heat drifts 60 to 250 m down wind of its fire (it stayed within a cell)', N_.plume.reach >= 60 && N_.plume.reach <= 250 && O_.plume.reach < 30);
+want('plume: the air drawn in is what the fire\'s own cells lift (its trail adds none), and over a fire put out in still air the heat is gone in under half a second', N_.plume.sink === N_.plume.own && N_.plume.fireOut !== null && N_.plume.fireOut < 0.5);
 want('updraft: inflow within a factor 2 of (up/H) R/2', N_.updraft.inflow > 0.5 * N_.updraft.theory && N_.updraft.inflow < 2 * N_.updraft.theory);
 if (fails.length) { console.log('FAILED:\n ' + fails.join('\n ')); process.exit(1); }
 console.log('wind-memory: all pass');

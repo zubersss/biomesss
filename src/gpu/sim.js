@@ -10,9 +10,12 @@ import { shiftArray, TILE_CELLS } from '../world/stream.js';
 import { CLOUD_SEEDS, CLOUD_BODY, CLOUD_COLS, CLOUD_BLOCKS, VOL_N, VOL_L, SEEDMAP_N, CP_FLOATS, COL_N } from './wgsl/cloudbody.js';
 import { CLOUD_FAR_MAP, FAR_MAP_N } from './wgsl/cloudfar.js';
 import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
-import { TREELOAD, uCrit } from '../game/treeload.js';
+import { TREELOAD, uCrit, canFell } from '../game/treeload.js';
+import { INFLOW } from '../game/tornado.js';
 import { landOf } from '../game/shear.js';
-import { DOWNBURST, BURST_MODE } from '../game/downburst.js';
+import { DOWNBURST, BURST_MODE, heightShare } from '../game/downburst.js';
+// (a downburst's outflow at the crowns, 13 m, for canFell)
+const BURST13 = { mode: BURST_MODE, share: R => heightShare(13, R) };
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, SIM_CFD, SIM_WHIRLGO, SIM_CRATER, CRATERS, SLOPES, MEMORY, POWERGROUND, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
@@ -956,10 +959,10 @@ export class Sim {
     for (let i = 0; i < MAX_BRUSHES; i++) { if (b[i * 12 + 3] === 3) anyWater = 1; else if (b[i * 12 + 3] === 5) anyIce = 2; }
     const { digging } = this._craterLanes(world, u);
     const calm = !mTime && !mStrike && !light && !(u[SIM_PORTAL + 3] > 0) && !digging;
-    // (round W7: and while a wind brush is held near the speed that fells trees, game/treeload.js; or a whirl that fast)
-    let fells = 0;
-    if (TREELOAD) { for (let i = 0; i < MAX_BRUSHES; i++) if (b[i * 12 + 3] === 1 && b[i * 12 + 6] > 0.8 * uCrit()) fells = 1;
-      const wl = world.whirls; if (wl) for (let i = 0; i < 4; i++) if (wl[i * 4 + 3] > 0.8 * uCrit()) fells = 1; }
+    // (round W7: and while a power drives the air at the crowns past the speed that fells trees, game/treeload.js
+    // canFell: the review of W6-W8 made it what can fell, not 0.8 of it of any wind brush, which woke the marks for a
+    // Storm's gusts that never could)
+    const fells = TREELOAD && canFell(b, world.whirls, world.whirlGo, world.wind || [0, 0], landOf(this.map && this.map.meta).z0, INFLOW, DOWNBURST ? BURST13 : null) ? 1 : 0;
     const acting = heavy || light || drag || mStrike || mBloom || mTime || u[SIM_EXTRA + 3] > 0 || anyWater === 1 || digging || fells;
     // (round G3: once the powers that make marks stop, the marks stay awake while the earth still slides, the ground
     // state's own word on its last run (groundMem[2], read back: _slidRead), up to 60 steps, two seconds. Not through

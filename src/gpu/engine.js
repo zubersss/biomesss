@@ -620,6 +620,8 @@ export class Engine {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    // (the place's own wind, as a direction: the frame the gusts are laid on, as the wind grid lays them; gusts.js gustFew)
+    { const mw = this.sim && this.sim.map && this.sim.map.meta && this.sim.map.meta.wind, l = mw ? Math.hypot(mw[0], mw[1]) : 0; u[422] = l > 1e-3 ? mw[0] / l : 0; u[423] = l > 1e-3 ? mw[1] / l : 0; }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));

@@ -7,7 +7,7 @@
 //   aim         aimThrow's throw lands on the mark through still air, stepped as the game steps it
 //   fireball    a 1 m fireball (FIREBALL's rho and cd) thrown 100 m across a 12 m/s crosswind drifts 3 to 10 m
 // node tools/tests/drag.test.mjs (exits 1 on a failure)
-import { dragStep, ballK, aimThrow } from '../../src/game/drag.js';
+import { dragStep, ballK, aimThrow, landsAt } from '../../src/game/drag.js';
 import { FIREBALL } from '../../src/game/powers.js';
 const fails = [], out = {};
 const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name + (ok ? '' : ' ' + JSON.stringify(info))); if (!ok) fails.push(name); };
@@ -45,12 +45,29 @@ const check = (name, ok, info) => { console.log((ok ? 'PASS ' : 'FAIL ') + name 
   let worst = 0, over = 0, nan = 0;
   for (const r of [0.8, 1.6, 3.2]) for (let d = 0; d <= 2500; d += 50) for (let dy = -1000; dy <= 2500; dy += 100) {
     const T3 = Math.min(FIREBALL.flight[0] + Math.hypot(d, dy) / FIREBALL.flight[1], FIREBALL.life * 0.9);
-    const most = Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
-    const [va, vu] = aimThrow(d, dy, T3, ballK(r, FIREBALL.rho, FIREBALL.cd), 9.8, 1 / 30, most), sp = Math.hypot(va, vu);
+    const most = dy < 0 ? FIREBALL.fastest : Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
+    const [va, vu] = aimThrow(d, dy, T3, ballK(r, FIREBALL.rho, FIREBALL.cd), 9.8, 1 / 30, most, FIREBALL.life * 0.9), sp = Math.hypot(va, vu);
     if (!Number.isFinite(sp)) nan++; worst = Math.max(worst, sp); if (sp > most + 1e-6) over++;
   }
   out.reach = { fastest: +worst.toFixed(1), overCap: over, nan };
   check('reach: no throw over its cap (FIREBALL.fastest at most), none not a number', over === 0 && nan === 0 && worst <= FIREBALL.fastest + 1e-6, out.reach);
+}
+{ // (review of W6-W8) no cliff: along the level and to marks 60 m up and 60 m down, a 1.6 m ball, as Powers._loose
+  // aims and caps it, comes down no nearer for a further mark (within a metre), and a 185 m mark is reached
+  const r = 1.6, k = ballK(r, FIREBALL.rho, FIREBALL.cd), rows = {}; let bad = 0;
+  for (const dy of [0, 60, -60]) {
+    let prev = -Infinity; const row = [];
+    for (let d = 10; d <= 400; d += 5) {
+      const T3 = Math.min(FIREBALL.flight[0] + Math.hypot(d, dy) / FIREBALL.flight[1], FIREBALL.life * 0.9);
+      const most = dy < 0 ? FIREBALL.fastest : Math.min(1.5 * Math.hypot(d / T3, dy / T3 + 4.9 * T3), FIREBALL.fastest);
+      const [va, vu] = aimThrow(d, dy, T3, k, 9.8, 1 / 30, most, FIREBALL.life * 0.9), x = landsAt(va, vu, dy, k, 9.8, 1 / 30, FIREBALL.life);
+      if (x < prev - 1) bad++; prev = Math.max(prev, x); if (d % 25 === 10) row.push([d, Math.round(x)]);
+    }
+    rows[dy] = row;
+  }
+  out.monotone = { notMonotone: bad, rows };
+  const at185 = out.monotone.rows[0].find(q => q[0] === 185);
+  check('landing distance never falls as the mark goes further, and a level 185 m mark is reached (within 2 m)', bad === 0 && at185 && Math.abs(at185[1] - 185) <= 2, out.monotone);
 }
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }

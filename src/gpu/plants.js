@@ -2278,8 +2278,9 @@ ${FIELD_READ}
   var st = sway[gi];
   let last = swayAt[gi];
   // (round W7: a tree the wind has felled lies the way it fell: its spring holds the lean it had, which the drawing
-  // takes as the way it went down)
-  let lying = ${TREELOAD ? 'tree && marks.z > 0.5 && last + 1u == frame' : 'false'};
+  // takes as the way it went down. Its lean is kept whether or not it was drawn last frame: until the review of
+  // W6-W8 one out of view for a frame was stood up again to today's wind, and lay down along that)
+  let lying = ${TREELOAD ? 'tree && marks.z > 0.5 && last != 0u' : 'false'};
   if (lying) { st = vec4f(st.xy, 0.0, 0.0); }
   else if (last + 1u == frame) {
     // one frame of a damped spring toward 'want', worked out exactly (so it holds at any frame time and any stiffness)

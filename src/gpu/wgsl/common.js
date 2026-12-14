@@ -84,7 +84,7 @@ struct Frame {
                         // place is one map, not a world); 1 when the window can move
   sky : array<vec4f, 8>,     // the clouds and sky (slots 384..415, see the list at the top of wgsl/clouds.js)
   worldx : array<vec4f, 4>,  // the far world: [0].x the far shape (1: in full; 0: worldShape skipped beyond the window, the far knob's top step), slot 416;
-                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); [2], [3] the Space power's
+                             // [1].xy the doorways of space's facings (yaw; slots 420, 421); [1].zw the place's own wind, a direction (slots 422, 423; 0: none); [2], [3] the Space power's
                              // bend (slots 424..431, game/bendwarp.js): a.x, a.z, u.x, u.z | length, k, half width, on (0: none)
   // mist over a wide area (slots 432..459; Powers.wideFog fills them): banks of fog and the clearings other powers
   // make in them. 0, 1: a bank: its middle x, z; radius (m); how much it hides a metre (0: none). 2: for each bank, how

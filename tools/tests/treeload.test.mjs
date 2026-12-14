@@ -6,7 +6,9 @@
 //             x 1.6), times the Kaimal gust at 4096 spots: the share of spots over U_crit is nought in every place
 //   shader    the ground stage's felling and the facts' lean carry these same numbers
 // node tools/tests/treeload.test.mjs (exits 1 on a failure)
-import { TREE, uCrit, leanAt, fellStep } from '../../src/game/treeload.js';
+import { TREE, uCrit, leanAt, fellStep, canFell } from '../../src/game/treeload.js';
+import { INFLOW } from '../../src/game/tornado.js';
+import { BURST_MODE, heightShare } from '../../src/game/downburst.js';
 import { gustAt } from '../../src/game/gusts.js';
 import { speedAt, landOf } from '../../src/game/shear.js';
 import { GROUND } from '../../src/gpu/wgsl/sim.js';
@@ -34,6 +36,22 @@ for (const [k, [w, g]] of Object.entries(places)) {
 }
 check('weather: no place\'s own wind fells a tree', Object.values(out.weather).every(v => v.overShare === 0), out.weather);
 check('shader: the ground stage fells at U_crit with this rate', GROUND.includes(`uCr > ${uc.toFixed(2)}`) && GROUND.includes(`dt * ${TREE.rate.toFixed(2)} * (uCr * uCr / ${(uc ** 2).toFixed(2)} - 1.0)`), {});
+{ // (review of W6-W8) the marks wake for what can fell: a brush of each kind alone, the weather's wind 13.5 m/s
+  const z0 = id => landOf({ id }).z0, B13 = { mode: BURST_MODE, share: R => heightShare(13, R) }, w = [13.5, 0];
+  const brush = (s, mode = 0, R = 0) => { const b = new Float32Array(96); b[3] = 1; b[6] = s; b[7] = mode; b[10] = R; return b; };
+  const whirl = s => new Float32Array([0, 0, 36, s, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  const none = new Float32Array(96);
+  out.wake = {
+    weather: canFell(none, null, null, w, z0('desert'), INFLOW, B13),
+    stormGustsDesert: canFell(brush(25, 0.25), null, null, w, z0('desert'), INFLOW, B13),
+    stormGustsJungle: canFell(brush(25, 0.25), null, null, w, z0('jungle'), INFLOW, B13),
+    stream40: canFell(brush(40), null, null, w, z0('desert'), INFLOW, B13),
+    burstFull: canFell(brush(33.75, BURST_MODE, 200), null, null, w, z0('desert'), INFLOW, B13),
+    tornado: canFell(none, whirl(70), null, w, z0('desert'), INFLOW, B13),
+    devil: canFell(none, new Float32Array([0, 0, 9, 17, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), null, [0, 0], z0('desert'), INFLOW, B13) };
+  const k = out.wake;
+  check('marks wake for what can fell: not the weather, nor a Storm\'s gusts over the desert (they can over the jungle); a 40 m/s stream, a full downburst, the Tornado', !k.weather && !k.stormGustsDesert && k.stormGustsJungle && k.stream40 && k.burstFull && k.tornado && !k.devil, k);
+}
 console.log(JSON.stringify(out));
 if (fails.length) { console.log('FAILED: ' + fails.join('; ')); process.exit(1); }
 console.log('treeload: all pass');
