@@ -1,13 +1,14 @@
 // Bodies that hit things (physics round 3, folk.js): the folk on ledges and slopes (LEDGE, _slope, slide), the air's
 // drag by each kind's area for its weight and a ring of force that throws along the ground (KINDS.vt, SHOCK), bodies
-// against each other (CROWD), quick time cut into steps that keep bodies out of houses (SUB), shots that hit bodies
-// and trees' trunks (SHOT_HIT, TREES), and birds killed in the air that fall (DEAD). Each against a made-up map and a
-// made-up simulation that answers the folk's probe as the GPU would.
+// against each other (CROWD), quick time cut into steps that keep bodies out of houses and slide them round them
+// (SUB, _keepOut), shots that hit bodies and trees' trunks (SHOT_HIT, TREES), and birds killed in the air that fall
+// (DEAD). Each against a made-up map and a made-up simulation that answers the folk's probe as the GPU would; the
+// ledge and the houses at several frame rates and paces of time (PACES).
 // node --test tools/tests/folk-bodies.test.mjs
 import assert from 'node:assert/strict';
 import test from 'node:test';
 let seed = 777; Math.random = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-const { Folk, VILLAGER, ARCHER, BISON, RABBIT, BIRD, groundMu, skid, LAND } = await import('../../src/game/folk.js');
+const { Folk, VILLAGER, ARCHER, BISON, RABBIT, BIRD, DEER, WOLF, HORSE, groundMu, skid, LAND, SUB } = await import('../../src/game/folk.js');
 const { FOLK_POINTS, FOLK_OUT } = await import('../../src/gpu/wgsl/sim.js');
 
 const size = 3072, cell = 3, n = size / cell, DT = 1 / 30, G = 9.8;
@@ -18,7 +19,9 @@ const fakePowers = scale => ({ b: new Float32Array(96), thunder: [], fogs: new F
   timeAt: () => ({ scale, rewind: 0 }), throughPortal: () => null });
 // A world with no villages or herds of its own; the player at (px, pz). probe(c) gives what the simulation says at a
 // creature's spot ({ ice, snow, sx, sz, wx, wz }), answered every frame (the land's height its own: no correction).
+// o.dt: the frame's length (1/30 s by default); o.time: the Time power's pace there.
 function world(height, o = {}) {
+  const DT = o.dt || 1 / 30;
   const map = makeMap(height, o.plants || null), F = new Folk(map); F.villages = []; F._roam = () => {};
   const sim = { resetGen: 0, folkGot: o.probe ? 1e9 : -1, folkSeq: 0, folkData: new Float32Array(FOLK_POINTS * FOLK_OUT * 4), folkPoints: new Float32Array((FOLK_POINTS + 1) * 4), folkN: 0, addFuel() {} };
   const px = o.px ?? 1000, pz = o.pz ?? 1060;
@@ -34,7 +37,7 @@ function world(height, o = {}) {
       d[a + 16] = p.sx || 0; d[a + 17] = p.sz || 0; d[a + 18] = p.snow || 0; d[a + 19] = 1;
     }
   };
-  return { map, F, sim, player, ctx,
+  return { map, F, sim, player, ctx, DT,
     put(kind, x, z) { const c = F.spawn(kind, x, z, {}); c.x = x; c.z = z; c.y = height(x, z); c.gx = x; c.gz = z; c.t = 999; c.chore = 0; c.action = 0; return c; },
     // knocked out cold: it lies where it is put, whatever happens to it
     out(c) { c.state = 'down'; c.out = 999; c.t = 999; c.tilt = 1; },
@@ -42,6 +45,19 @@ function world(height, o = {}) {
     run(secs, each) { for (let i = 0, k = Math.round(secs / DT); i < k; i++) this.step(each); } };
 }
 const flat = () => 20;
+const rough = (x, z) => 20 + 0.4 * Math.sin(x * 1.3) * Math.cos(z * 1.1) + 0.3 * Math.sin(x * 0.37 + z * 0.71);
+// the frame rates and paces of time a body's step must not hang on: 30 fps, 20 fps, 10 fps, and the Time power x4
+// and x12 (whose steps are cut in up to four: SUB)
+const PACES = [['30 fps', {}], ['20 fps', { dt: 0.05 }], ['10 fps', { dt: 0.1 }], ['time x4', { time: 4 }], ['time x12', { time: 12 }], ['time x12 at 10 fps', { time: 12, dt: 0.1 }]];
+// a round house of radius 3.5 at (x, z), as a village's
+function house(w, x, z, k = 0) {
+  const v = { houses: [], fear: 0, angry: 0, people: [] };
+  const h = { v, i: k, style: 1, x, z, y: 20, yaw: 0, w: 6, d: 5, hh: 2.6, seed: 0.5, found: 0.5, rad: 3.5, smoke: false, damage: 0, burnt: 0, char: 0, fire: 0, lit: false, blamed: false,
+    outT: 0, ice: 0, snowRoof: 0, slot: w.F.houseSlots.pop(), since: -1, long: false, reach: 4.4 };
+  w.F.houses.push(h); v.houses.push(h); return h;
+}
+// one running flat out from a threat behind it (to -x), kept running
+const flee = c => { c.t = 99; if (c.state !== 'down') { c.state = 'flee'; c.threatX = c.x - 50; c.threatZ = c.z; } };
 
 // ---------------------------------------------------------------------------------------------------- ledges and slopes
 test('a body skidding off a 6 m step flies off it, lands well beyond the edge and is down (it was snapped down the step)', () => {
@@ -60,7 +76,6 @@ test('a body skidding off a 6 m step flies off it, lands well beyond the edge an
 });
 
 test('runners on rough ground never leave it, and a body sliding fast over it hardly hops', () => {
-  const rough = (x, z) => 20 + 0.4 * Math.sin(x * 1.3) * Math.cos(z * 1.1) + 0.3 * Math.sin(x * 0.37 + z * 0.71);
   const w = world(rough);
   const runners = [];
   for (let i = 0; i < 6; i++) { const c = w.put(VILLAGER, 990 + i * 3, 1000 - i * 4); c.state = 'flee'; c.threatX = c.x - 50; c.threatZ = c.z; c.t = 99; c.hid = true; runners.push(c); }
@@ -72,6 +87,63 @@ test('runners on rough ground never leave it, and a body sliding fast over it ha
   });
   assert.ok(runners.every(c => c.x > 1020), 'they ran');
   assert.ok(hops <= 1, `the slider left the ground ${hops} times`);
+});
+
+test('deer, horses and wolves running flat out over rough ground stay on their feet at any frame rate and under time x4 and x12', () => {
+  // (until the review of round 3 the ledge's test was the ground's drop under a step alone: the step's length went
+  // into it, and under time x12 a herd fleeing over this ground left it again and again and was knocked down coming
+  // down, its speed halved)
+  for (const [pace, o] of PACES) {
+    for (const kind of [DEER, HORSE, WOLF]) {
+      const w = world(rough, o), tm = o.time || 1;
+      const cs = []; for (let i = 0; i < 4; i++) { const c = w.put(kind, 990 + i * 3, 1000 - i * 4); flee(c); c.hid = true; cs.push(c); }
+      const secs = 4 / Math.sqrt(tm);
+      let air = 0, down = 0;
+      w.run(secs, () => { for (const c of cs) { if (c.air) air++; if (c.state === 'down') down++; flee(c); } });
+      assert.equal(down, 0, `${pace}, kind ${kind}: knocked down`);
+      assert.equal(air, 0, `${pace}, kind ${kind}: off the ground`);
+      const sp = cs.reduce((s, c) => s + (c.x - 990), 0) / cs.length / secs / tm, run = cs[0].K.run;
+      assert.ok(sp > 0.85 * run, `${pace}, kind ${kind}: ran ${sp.toFixed(1)} m/s of the land's time (its run ${run})`);
+    }
+  }
+});
+
+test('a deer running off a 1.8 m bank comes down on its feet and runs on; off a 25 m cliff it falls and is knocked down', () => {
+  for (const [pace, o] of PACES) {
+    for (const [drop, hard] of [[1.8, false], [25, true]]) {
+      const w = world((x, z) => (x < 1000 ? 20 + drop : 20), o);
+      const c = w.put(DEER, 990, 1000); c.scale = 1; flee(c); c.hid = true;
+      let left = false, landed = -1, before = 0, after = 0, downT = -1;
+      w.run(hard ? 6 : 3, t => {
+        if (c.air && !left) { left = true; before = c.vx; }
+        if (left && !c.air && landed < 0) landed = t;
+        if (landed >= 0 && t - landed < 0.5) after = Math.max(after, c.vx);
+        if (c.state === 'down' && downT < 0) downT = t;
+        if (!hard || downT < 0) flee(c);
+      });
+      // (under time x12 at 10 fps its step is 3.3 m, which does not tell a 1.8 m bank from a slope of 1 in 2 under
+      // it: it runs down that)
+      const step = w.ctx.dt * (o.time || 1), coarse = step / Math.min(SUB.most, Math.ceil(step / SUB.dt)) * c.K.run > 2;
+      assert.ok((coarse && !hard) || (left && landed > 0), `${pace}, ${drop} m: it left the ground at the edge and came down`);
+      if (hard) { assert.ok(downT >= 0, `${pace}: off the cliff it was knocked down`); continue; }
+      assert.ok(downT < 0 && c.state === 'flee', `${pace}: on its feet (${c.state})`);
+      if (left) assert.ok(after > 0.9 * before, `${pace}: it ran on at ${after.toFixed(1)} m/s (${before.toFixed(1)} as it left the bank)`);
+      assert.ok(c.x > 1015, `${pace}: and on (x ${c.x.toFixed(1)})`);
+    }
+  }
+});
+
+test('a body sliding over a crest flies off it alike at any frame rate or time: past a kink down to a slope of 3 it does, to 1 it does not', () => {
+  for (const [pace, o] of PACES) {
+    for (const [p, flies] of [[3, true], [1, false]]) {
+      for (const off of [0, 0.15, 0.3]) {
+        const w = world((x, z) => (x < 1000 ? 45 : 45 - Math.min((x - 1000) * p, 25)), o);
+        const c = w.put(VILLAGER, 998.5 + off, 1000); w.out(c); c.skid = true; c.vx = 9; c.vz = 0;
+        let left = false; w.run(1.5 / Math.sqrt(o.time || 1), () => { if (c.air) left = true; });
+        assert.equal(left, flies, `${pace}, slope ${p}, from ${(998.5 + off).toFixed(2)}: ${left ? 'flew' : 'held to the ground'}`);
+      }
+    }
+  }
 });
 
 test('lying on a 35 degree icy slope a body slides away down it, faster and faster; on a 10 degree earth slope it stops', () => {
@@ -196,6 +268,29 @@ test('under time x12 villagers flung at 20 m/s at a ring of houses are stopped b
   assert.ok(far < 13, `those flung at a house got ${far.toFixed(1)} m out (its wall 11.5 m, its middle 15 m)`);
   assert.ok(worst >= -1e-6, `deepest inside a house at a frame's end: ${(-worst).toFixed(2)} m`);
   assert.ok(between.every(c => Math.hypot(c.x - 1000, c.z - 1000) > 20), 'those flung between the houses went on');
+});
+
+test('a villager whose way lies behind a round house goes round it, and one fleeing through it runs on past it, at 30 fps and under time x12', () => {
+  // (in round 3 the way swept into a house stopped dead at its wall: a walker on the wall stayed there, its way along
+  // it lost, as the push out from its end never did)
+  for (const [pace, o] of [['30 fps', {}], ['time x12', { time: 12 }], ['time x12 at 10 fps', { time: 12, dt: 0.1 }]]) {
+    const w = world(flat, o), h = house(w, 1000, 1000), tm = o.time || 1;
+    const walker = w.put(VILLAGER, 990, 1000.5); walker.state = 'calm'; walker.gx = 1012; walker.gz = 1000.5; walker.t = 60;
+    let near = 1e9, inside = 0;
+    w.run(20 / tm, () => {
+      near = Math.min(near, Math.hypot(walker.x - 1012, walker.z - 1000.5)); walker.gx = 1012; walker.gz = 1000.5;
+      inside = Math.max(inside, h.rad + 0.4 - 1e-6 - Math.hypot(walker.x - h.x, walker.z - h.z));
+    });
+    assert.ok(near < 7, `${pace}: the walker came within ${near.toFixed(1)} m of its goal behind the house (its wall 3.9 m round)`);
+    assert.ok(walker.x > 1004, `${pace}: it went round to the far side (x ${walker.x.toFixed(1)})`);
+    assert.ok(inside <= 0, `${pace}: never inside the house (${inside.toFixed(3)} m in)`);
+    for (const off of [0.3, 1, 2]) {
+      const w2 = world(flat, o); house(w2, 1000, 1000);
+      const c = w2.put(VILLAGER, 990, 1000 + off); c.hid = true; flee(c);
+      w2.run(6 / Math.sqrt(tm), () => flee(c));
+      assert.ok(c.x > 1008, `${pace}: fleeing at ${off} m off the house's middle it got by it (x ${c.x.toFixed(1)})`);
+    }
+  }
 });
 
 // ---------------------------------------------------------------------------------------------------- shots

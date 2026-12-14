@@ -143,10 +143,20 @@ const SL = [0, 0];                    // (the ground's rise under a body, x and 
 // threw everything up at 2 + 4 times its strength, and pushed it along at 20 m/s2 whatever it weighed.
 const KA_MAN = G / (50 * 50);
 export const SHOCK = { push: 66, up: 1.5, most: 2.5 };
-// A walker or a sliding body whose ground falls away under it faster than it was following the ground (more than
-// `drop` m in a step: a cliff, a dune's lee, a cut bank) leaves it, going on as it went; `rearm` s after it last came
-// down (or left the ground) it takes twice that drop, so it does not hop on rough ground at speed.
-export const LEDGE = { drop: 0.6, rearm: 0.25, tap: 1.5 };
+// A walker or a sliding body whose ground falls away under it faster than it was following the ground (a cliff, a
+// dune's lee, a cut bank) leaves it, going on as it went. The gap is the ground's fall below the line it was on (its
+// rise or fall last step, gvy) over a step of dt s and s m, and it leaves only where that is more than both
+//   G dt^2 / 2 + bend s: what its weight follows in the step anyway, and the ground turning down by `bend` (m a metre)
+//     under it: past a crest steeper than that, a cliff's lip;
+//   dt sqrt(2 G drop): the ground taking more than that off its rise or fall at once, as much as it gains falling
+//     `drop` m: so its flight off the lip would carry it more than `drop` m over the ground.
+// So it does not hang on the step's length (nor the frame rate, nor the Time power): at a kink of the ground the gap
+// under a step is the kink times the step's length; on smooth rough ground it goes as the length squared, which `bend`
+// outgrows. (Until the review of round 3 it was the gap alone, over 0.6 m: under time x12 or at 20 fps deer, wolves
+// and horses running on ordinary ground left it, and coming down were knocked over.) One on its own feet takes its own
+// height for `drop`, and comes down on its feet and runs on, unless it falls hard (_fly). `rearm` s after it last came
+// down (or left the ground) it needs twice that gap, so it does not hop on rough ground at speed.
+export const LEDGE = { drop: 0.6, bend: 1.2, rearm: 0.25, tap: 1.5 };
 // Quick time (the Time power, up to RUSH.sim times): a body's step longer than `dt` s is cut into as many as `most`
 // steps, the houses kept out after each.
 export const SUB = { dt: 1 / 20, most: 4 };
@@ -1082,8 +1092,8 @@ export class Folk {
       state: 'calm', t: rnd() * 4, gx: x, gz: z, action: 0, actionT: 0, look: 0, mark: 0, markT: 0,
       hp: K.hp, heat: 0, char: 0, frozen: 0, wet: 0, depth: 0, swim: false, hurt: 0, zap: 0, tilt: 0, tumble: 0, spin: 0, air: false, skid: false, hidden: false, inside: null,
       // (how fast it rose or fell following the ground last step, and how long since it last left or came down on it:
-      // LEDGE; a bird killed in the air, and how long it lies: DEAD)
-      gvy: 0, lipT: 9, dead: false, lieT: 0,
+      // LEDGE, and whether it left it on its own feet; a bird killed in the air, and how long it lies: DEAD)
+      gvy: 0, lipT: 9, feet: false, dead: false, lieT: 0,
       threatX: x, threatZ: z, cool: 1 + rnd() * 2, slot: this.freeSlots.pop(), since: this._seq, fix: 0, gone: false, out: 0, lastHp: K.hp,
       qx: x, qz: z, slow: 1, rise: 0, limp: 0, alert: 0, startle: 0, actDur: 10, fo: [(rnd() - 0.5) * 2, (rnd() - 0.5) * 2], chore: 0, choreT: 0, greeted: false, cowered: false,
       // awareness, proof and blame: how it perceives the player now (0 not, 1 hears, 2 sees) and how long since it
@@ -1309,7 +1319,7 @@ export class Folk {
     }
     // ---- the body's look
     const climbing = !!c.climb && c.climb.mode !== 'to';
-    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = (c.air || c.skid) && !K.bird ? 0 : sp;     // (skidding on its side it does not run)
+    const sp = climbing ? c.climbSp || 0 : hyp(c.vx, c.vz); c.speed = ((c.air && !c.feet) || c.skid) && !K.bird ? 0 : sp;     // (skidding on its side it does not run; off a ledge on its feet it does)
     if (!frozenHard && !K.bird && !c.skid) c.phase += folkPhaseRate(c.kind, sp, c.scale) * dt;
     if (sp > 0.25 && !climbing && !c.air && c.state !== 'down' && !frozenHard && c.action !== 2) c.yaw = lerpA(c.yaw, yawTo(c.vx, c.vz), Math.min(1, dt * 6));
     // (lying while down; getting up, the body comes up off the ground over the action's course)
@@ -1356,12 +1366,16 @@ export class Folk {
     // standing in deep water it swims, its head above it
     const deep = depth > K.h * 0.55 * c.scale;
     const under = this._ground(c, c.x, c.z);
-    // (off a ledge: where it would be, following the ground as it did last step, against the ground now; walked off
-    // the rim of a cut it falls in, LEDGE or not)
-    const gap = y0 + c.gvy * dt - under;
+    // (off a ledge: where it would be, following the ground as it did last step, against the ground now, LEDGE; walked
+    // off the rim of a cut it falls in, LEDGE or not. One on its own feet does not run on up off a crest, its legs
+    // hold it to the ground: it leaves only where the ground falls away below it)
+    const feet = c.state !== 'down' && c.state !== 'frozen', line = feet ? Math.min(c.gvy, 0) : c.gvy, gap = y0 + line * dt - under;
     c.lipT += dt;
-    if (!deep && !c.swim && ((gap > (c.lipT < LEDGE.rearm ? 2 : 1) * LEDGE.drop) || (under < c.y - 1 && under < this.map.solidAt(c.x, c.z) + c.fix - 0.5))) {
-      c.air = true; c.vy = clamp(c.gvy, -30, 8); c.lipT = 0;
+    const k = c.lipT < LEDGE.rearm ? 2 : 1, drop = feet ? Math.max(LEDGE.drop, K.h * c.scale) : LEDGE.drop;
+    const lip = gap > k * (0.5 * G * dt * dt + LEDGE.bend * hyp(c.vx, c.vz) * dt) && gap > k * dt * Math.sqrt(2 * G * drop);
+    const rim = under < c.y - 1 && under < this.map.solidAt(c.x, c.z) + c.fix - 0.5;
+    if (!deep && !c.swim && (rim || lip)) {
+      c.air = true; c.vy = clamp(line, -30, 8); c.lipT = 0; c.feet = feet && !rim;
     } else {
       c.y = deep ? f.surface - K.h * 0.55 * c.scale : under;
       c.gvy = deep ? 0 : clamp((c.y - y0) / dt, -30, 8);
@@ -1613,11 +1627,12 @@ export class Folk {
     // (no higher than 45 m over the land: the lift's own ceiling is lower)
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
     this._go(c, c.vx * dt, c.vz * dt); c.y += c.vy * dt;
-    c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
-    c.action = c.K.person ? 1 : 0;
+    // (one that went off a ledge on its own feet, LEDGE, does not tumble or flail: it bounds down)
+    if (!c.feet || c.state === 'down') { c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4; c.action = c.K.person ? 1 : 0; }
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;
     if (c.y <= water) {
-      const hit = -c.vy;
+      const hit = -c.vy, feet = c.feet && c.state !== 'down' && c.state !== 'frozen';
+      c.feet = false;
       if (f.depth > 0.5) {
         // (it splashes: the bigger and the faster, the more; a grown villager is 1, by how hard a wind must blow to throw it)
         if (this._spl) this._spl.add(c.x, c.z, hit, clamp(K.knock / WHIRL_HOLD.man, 0.3, 1.6) * c.scale);
@@ -1629,6 +1644,11 @@ export class Folk {
       // goes out along the normal: on a hillside a fall becomes a slide down it.
       const sl = this._slope(c, c.x, c.z, floor), nl = Math.sqrt(1 + sl[0] * sl[0] + sl[1] * sl[1]), nx = -sl[0] / nl, ny = 1 / nl, nz = -sl[1] / nl;
       const vn = c.vx * nx + c.vy * ny + c.vz * nz, into = Math.max(-vn, 0);
+      // (one that went off a ledge on its own feet comes down on them, unless it fell as hard as knocks anyone down:
+      // more than 7 m/s faster than it ran down the ground before it left (2.5 m below the way it was going; not its
+      // run down a slope, nor into a rise: it runs up that). Its way along the level kept, its rise or fall the
+      // ground's, no alarm; it runs on)
+      if (feet && Math.min(c.gvy, 0) - c.vy <= 7) { c.y = floor; c.air = false; c.vy = 0; c.lipT = 0; c.gvy = clamp(c.vx * sl[0] + c.vz * sl[1], -30, 8); return; }
       let tx = c.vx - vn * nx, ty = c.vy - vn * ny, tz = c.vz - vn * nz;
       const h = hyp3(tx, ty, tz), mu = f.mu === undefined ? LAND.mu : f.mu;
       const cut = Math.min(h, LAND.grab * (mu / LAND.mu) * (1 + LAND.bounce) * into), k = h > 1e-6 ? (h - cut) / h : 0;
@@ -2226,10 +2246,13 @@ export class Folk {
   }
 
   // keeps creatures out of the houses (unless hiding in one) and inside the window. (x0, z0): where it was before this
-  // step: one that was outside a house and whose way this step runs into it is stopped where its way meets the wall
-  // (round 3), not pushed out of whichever side is nearer its end, which past the middle is the far one
+  // step: one that was outside a round house (or on its wall) and whose way this step runs into it meets the wall
+  // where its way does (round 3), not pushed out of whichever side is nearer its end, which past the middle is the far
+  // one; the rest of its way goes on along the wall (only the part into it is lost), so a walker on an errand or a
+  // runner whose way lies behind a house slides round it, as it did when it was pushed out from its end
   _keepOut(c, x0 = c.x, z0 = c.z) {
-    const mx = c.x - x0, mz = c.z - z0, ml = Math.abs(mx) + Math.abs(mz);
+    // (its way this step, as far as the houses before have left it)
+    let mx = c.x - x0, mz = c.z - z0, ml = Math.abs(mx) + Math.abs(mz);
     for (const h of this.houses) {
       // (first the cheap test, which nearly every house fails: with a city awake this runs for a hundred people
       // against a hundred and thirty houses a frame)
@@ -2238,21 +2261,30 @@ export class Folk {
       // (over the roof: a bird circling, a body thrown over the village. Until build 1145 they were pushed sideways to
       // the house's rim at any height, as the player never was: pushOut)
       if (c.y > h.y + h.hh + 1.5) continue;
-      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; wallHit(c, BOX[0], BOX[1]); } continue; }
+      if (h.long) { if (boxOut(h, c.x, c.z, 0.4)) { c.x += BOX[0]; c.z += BOX[1]; wallHit(c, BOX[0], BOX[1]); mx = c.x - x0; mz = c.z - z0; ml = Math.abs(mx) + Math.abs(mz); } continue; }
       const r = h.rad + 0.4;
       if (ml > 1e-6) {
+        // (on the wall within a hair, as the last step left it, counts as outside: its way is swept from the wall)
         const qx = x0 - h.x, qz = z0 - h.z, q2 = qx * qx + qz * qz - r * r;
-        if (q2 >= 0) {
+        if (q2 >= -1e-6 * r * r) {
           const a = mx * mx + mz * mz, b = qx * mx + qz * mz, disc = b * b - a * q2;
           if (b < 0 && disc > 0) {
-            const t = (-b - Math.sqrt(disc)) / a;
-            if (t < 1) { const ex = qx + mx * t, ez = qz + mz * t; c.x = h.x + ex; c.z = h.z + ez; wallHit(c, ex, ez); }
+            const t = Math.max(0, (-b - Math.sqrt(disc)) / a);
+            if (t < 1) {
+              // where its way meets the wall, then the rest of its way less the part into the wall: along the wall's
+              // tangent there, which keeps clear of the house
+              const ex = qx + mx * t, ez = qz + mz * t, el = hyp(ex, ez) || r, nx = ex / el, nz = ez / el;
+              let rx = mx * (1 - t), rz = mz * (1 - t); const rn = rx * nx + rz * nz;
+              if (rn < 0) { rx -= rn * nx; rz -= rn * nz; }
+              c.x = h.x + nx * r + rx; c.z = h.z + nz * r + rz; wallHit(c, nx, nz);
+              mx = c.x - x0; mz = c.z - z0; ml = Math.abs(mx) + Math.abs(mz);
+            }
           }
           continue;
         }
       }
       const d = hyp(c.x - h.x, c.z - h.z);
-      if (d < r && d > 0.01) { const ox = h.x + (c.x - h.x) / d * r - c.x, oz = h.z + (c.z - h.z) / d * r - c.z; c.x += ox; c.z += oz; wallHit(c, ox, oz); }
+      if (d < r && d > 0.01) { const ox = h.x + (c.x - h.x) / d * r - c.x, oz = h.z + (c.z - h.z) / d * r - c.z; c.x += ox; c.z += oz; wallHit(c, ox, oz); mx = c.x - x0; mz = c.z - z0; ml = Math.abs(mx) + Math.abs(mz); }
     }
     const m = 30, s = this.map.size;
     if (c.x < m || c.z < m || c.x > s - m || c.z > s - m) { if (!c.village) c.gone = true; c.x = clamp(c.x, m, s - m); c.z = clamp(c.z, m, s - m); }
@@ -2304,7 +2336,8 @@ export class Folk {
     if (dx >= R || dx <= -R || dz >= R || dz <= -R) return;
     const d2 = dx * dx + dz * dz; if (d2 >= R * R) return;
     if (a.y >= b.y + tb || b.y >= a.y + ta) return;                   // (one passes over the other)
-    const standA = !a.air && !(a.state === 'down' && a.skid), standB = !b.air && !(b.state === 'down' && b.skid);
+    // (one off a ledge on its own feet, LEDGE, is still on them)
+    const standA = (!a.air || a.feet) && !(a.state === 'down' && a.skid), standB = (!b.air || b.feet) && !(b.state === 'down' && b.skid);
     if (standA && standB && (a.crowd || b.crowd)) return;              // (the city's crowd keeps its own lanes)
     const d = Math.sqrt(d2), nx = d > 1e-4 ? dx / d : 1, nz = d > 1e-4 ? dz / d : 0;
     const wa = 1 / heftOf(a), wb = 1 / heftOf(b), ws = wa + wb, over = R - d;
