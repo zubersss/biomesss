@@ -111,8 +111,11 @@ check('prints: 10 cm of snow over earth takes a 3.5 cm print (a boot packs snow 
 {
   const { SNOW_SINK: PS } = await import('../../src/game/player.js');
   check('the player and the fine window agree how far a boot sinks in snow', Math.abs(PS - SNOW_SINK) < 1e-12);
+  const { snowStand, snowWork } = await import('../../src/game/player.js');
+  check('the snow contract: fresh snow, a whole step of work and the foot at the step\'s floor; a trodden path, no work and the foot at the path\'s floor (never above it)', Math.abs(snowWork(0.5, 0) - 0.15) < 1e-12 && Math.abs(snowWork(0.5, 0.15)) < 1e-12 && Math.abs(snowStand(0.5, 0) - 0.15) < 1e-12 && Math.abs(snowStand(0.5, 0.15) - 0.15) < 1e-12 && snowStand(2, 0.35) === 0.35);
+  check('walking fresh snow is as heavy as before packing (the next foot reads no print), a trodden path as packed snow', FINE.length > 0 && (await import('../../src/gpu/wgsl/sim.js')).PROBE.includes('U.footDir.zw'));
   check('the fine window keeps a print as deep as the deeper of it and the new step: a path does not deepen', FINE.includes('tread = max(tread, give * clamp(U.foot.z, 0.0, 1.0) * boot);'));
-  check('the probe reads the print under the feet', (await import('../../src/gpu/wgsl/sim.js')).PROBE.includes('trodden = max(trodden, textureLoad(tFi'));
+  check('the probe reads the print where the next foot lands (one cell)', (await import('../../src/gpu/wgsl/sim.js')).PROBE.includes('let fc = vec2i(floor(U.footDir.zw'));
 }
 // cracks on ice (F6): between the load's failing and safe thicknesses, from the foot over 2.5 bending lengths
 check('ice cracks between Gold\'s failing (2.1 cm) and safe (4.8 cm) thicknesses under 80 kg', Math.abs(num('ICE_FAIL') - 0.0214) < 1e-4 && Math.abs(num('ICE_SAFE') - 0.0478) < 1e-4 && num('ICE_HEAL') === 600);
@@ -134,6 +137,17 @@ check('ice cracks between Gold\'s failing (2.1 cm) and safe (4.8 cm) thicknesses
     worst = Math.max(worst, Math.abs(sum) / mag);
   }
   check('the wading and splash push moves no water on an irregular pond, at its bank too (sum under 1e-9 of its peak)', worst < 1e-9 && FINE.includes('fn pushOf('), { worst });
+}
+// the print's cap (the review of F6): a trench in 0.44 m of snow over earth melts out with its snow to 5 mm at most; a
+// mud print with no snow keeps its 2 cm as the ground dries (FINE's holdCap, as it is written)
+{
+  const sm = (a, b, x) => { const t = Math.min(Math.max((x - a) / (b - a), 0), 1); return t * t * (3 - 2 * t); };
+  const cap = (snow, sand, ice) => Math.min(SNOW_SINK * snow, 0.35) + (1 - sm(0, 0.015, snow)) * (MUD + (Math.min(sand, SAND) - MUD) * sm(0.005, 0.03, sand)) * (1 - sm(0.005, 0.02, ice));
+  let tr = Math.min(SNOW_SINK * 0.44, 0.35) + EARTH * (1 - sm(0.03, 0.15, 0.44));
+  for (let snow = 0.44; snow >= 0; snow -= 0.0005) tr = Math.min(tr, cap(Math.max(snow, 0), 0, 0));
+  check('a trench in 0.44 m of snow over earth melts out to 5 mm at most', tr <= 0.005 + 1e-9, { tr });
+  check('a mud print keeps its 2 cm with no snow, and none is held under ice', cap(0, 0, 0) >= 0.02 - 1e-9 && cap(0, 0, 0.03) < 1e-9);
+  check('the fine window caps as tested', FINE.includes('let holdCap = snowPart + (1.0 - smoothstep(0.0, 0.015, snow)) * mix(MUD_PRINT, min(sand, SAND_PRINT), sandy) * iceGate;'));
 }
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exitCode = ok ? 0 : 1;

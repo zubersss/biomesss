@@ -838,7 +838,10 @@ export class Sim {
     u[36] = this.fineOrigin[0]; u[37] = this.fineOrigin[1]; u[38] = this.finePrev[0]; u[39] = this.finePrev[1];
     u[40] = world.footX; u[41] = world.footZ; u[42] = world.footDown; u[43] = world.wade; u[44] = pl.onGround ? 1 : 0; u[45] = pl.speed;
     // (and the way that foot points, for the print's heel and toe: the player's heading, 0 looking toward -z)
-    { const fy = Number.isFinite(world.footYaw) ? world.footYaw : 0; u[SIM_FOOT] = Math.sin(fy); u[SIM_FOOT + 1] = -Math.cos(fy); }
+    { const fy = Number.isFinite(world.footYaw) ? world.footYaw : 0; u[SIM_FOOT] = Math.sin(fy); u[SIM_FOOT + 1] = -Math.cos(fy);
+      // (where the next foot lands, for the probe's reading of the snow's packing there; else the player's own place)
+      const nx = world.nextFootX, nz = world.nextFootZ, ok = Number.isFinite(nx) && Number.isFinite(nz);
+      u[SIM_FOOT + 2] = ok ? nx : pl.x; u[SIM_FOOT + 3] = ok ? nz : pl.z; }
     // (the bodies afloat that bob, F7: game/folk.js)
     if (world.bobs) u.set(world.bobs, SIM_BOBS); else u.fill(0, SIM_BOBS, SIM_BOBS + 8);
     // for counting what the particles cover: the picture's size, and the gate on new big puffs

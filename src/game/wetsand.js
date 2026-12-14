@@ -22,9 +22,15 @@ export function capillary(s) { return smooth(SAND_WET.bridgeFrom, SAND_WET.bridg
 // pond keeps its wetness 1), not where it wades (wading has its own slowing), not on fallen leaves (the litter of a
 // forest floor holds the boot up): ice and water depth in m, leaves in m of litter. (Grass, rock and roads are not
 // told apart from bare soil here: the probe has no lane for them.)
-export function mudKeep(wet, sand, snow, ice = 0, water = 0, leaves = 0) {
+export function mudKeep(wet, sand, snow, ice = 0, water = 0, leaves = 0, temp = 10) {
   if (ice > 0.005 || water >= 0.02 || leaves > 0.01) return 1;
-  return 1 - SAND_WET.mud * smooth(0.55, 0.95, wet) * (1 - smooth(0.02, 0.1, sand + snow));
+  return 1 - SAND_WET.mud * smooth(0.55, 0.95, wet) * (1 - smooth(0.02, 0.1, sand + snow)) * (1 - frozenOf(temp, wet, 0));
 }
 // The WGSL of capillary(), with the same numbers.
 export const CAPILLARY_WGSL = `fn capillary(s : f32) -> f32 { return smoothstep(${SAND_WET.bridgeFrom.toFixed(3)}, ${SAND_WET.bridgeFull.toFixed(3)}, s) * (1.0 - smoothstep(${SAND_WET.floodFrom.toFixed(3)}, ${SAND_WET.flooded.toFixed(3)}, s)); }`;
+
+// Frozen ground (wet soil under -0.5 to -2 C binds hard): a stand-in, with the same name and signature, for the ground
+// round's frozenOf (claude/phys-ground): swap for its import at the merge. It takes no mud print and does not hold the
+// boot (the review of F6). T deg C, wet 0..1, underWater 0..1.
+export function frozenOf(T, wet, underWater = 0) { return smooth(-0.5, -2, T) * smooth(0.15, 0.4, wet) * (1 - Math.min(Math.max(underWater, 0), 1)); }
+export const FROZEN_WGSL = `fn frozenOf(T : f32, wet : f32, underWater : f32) -> f32 { return smoothstep(-0.5, -2.0, T) * smoothstep(0.15, 0.4, wet) * (1.0 - clamp(underWater, 0.0, 1.0)); }`;

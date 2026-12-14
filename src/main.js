@@ -597,8 +597,11 @@ function frame(t, interval) {
     // (ice floats on the water under it: a sheet that bears the player (game/iceload.js) is stood on at the water's
     // surface, where it is drawn; broken, or too thin, the floor is the bed again and the player is in the water, and
     // swims where it is deep. Until F5's review the player waded on the bed under any sheet)
-    if (ICELOAD && around.ice >= iceFails() && around.water > 0.02) {
-      const sheet = around.water; around.solid += sheet; around.water = 0;
+    // (only from at or near its top, or jumping or flying onto it: a swimmer under the edge of a floe meets it as a wall,
+    // and is not lifted a metre and a half through it in a frame, the review of F6)
+    around.sheet = 0;
+    if (ICELOAD && around.ice >= iceFails() && around.water > 0.02 && (player.y >= around.solid + around.water - 0.45 || player.vy > 0.5 || player.flying)) {
+      const sheet = around.water; around.solid += sheet; around.water = 0; around.sheet = sheet;
       if (around.floorAt) around.floorAt = (x, z) => floorNow(x, z) + sheet;      // (the body's own floor, likewise)
     }
     around.windX = pr[4]; around.windZ = pr[5]; lifted.gravity = pr[6];
@@ -606,8 +609,8 @@ function frame(t, interval) {
     // the water's current where the player is (m/s), and the push of a ring of force running past (0..1 or so)
     around.flowX = clamp(pr[56] || 0, -20, 20); around.flowZ = clamp(pr[57] || 0, -20, 20);
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
-  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; waterQ.level = -Infinity; }
-  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0; around.wet = sim.probeReady ? pr[7] : 0; around.tread = sim.probeReady ? pr[54] : 0; around.leaves = sim.probeReady ? pr[14] : 0;
+  } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.sheet = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; waterQ.level = -Infinity; }
+  around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0; around.wet = sim.probeReady ? pr[7] : 0; around.tread = sim.probeReady ? pr[54] : 0; around.leaves = sim.probeReady ? pr[14] : 0; around.temp = sim.probeReady ? pr[3] : 10;
   // (the slope as the Sword's cuts left it: a floor levelled into a steep hill is walked as level)
   const slopeAt = BODY ? (x, z) => sword.floorAt(x, z, map.solidAt(x, z), false) : (x, z) => map.solidAt(x, z);
   around.slopeX = (slopeAt(player.x + 0.7, player.z) - slopeAt(player.x - 0.7, player.z)) / 1.4;
@@ -765,6 +768,10 @@ function frame(t, interval) {
   const stepNo = Math.floor(player.stride / 0.72);
   const side = (stepNo & 1) ? 0.11 : -0.11, cy = Math.cos(player.yaw), sy = Math.sin(player.yaw);
   world.footX = player.x + cy * side; world.footZ = player.z + sy * side; world.footYaw = player.yaw;
+  // (and where the next foot will land, for the probe's reading of how packed the snow is there (F6 review): the one
+  // just put down would read the walker's own fresh print as a path for half a stride)
+  { const ahead = 0.72 - (player.stride - stepNo * 0.72), ns = (stepNo & 1) ? -0.11 : 0.11;
+    world.nextFootX = player.x + sy * ahead + cy * ns; world.nextFootZ = player.z - cy * ahead + sy * ns; }
   world.footDown = (stepNo !== lastStep && player.onGround) ? 1 : (player.landed > 0 ? 1 : 0); lastStep = stepNo;
   world.wade = player.inWater > 0.05 ? Math.min(1, player.speed / 3) : 0;
   // (the wake drawn behind, painted.js kelvinWake: the player's speed through the water, its velocity less the
@@ -772,7 +779,8 @@ function frame(t, interval) {
   { const rx = player.vx - (around.flowX || 0), rz = player.vz - (around.flowZ || 0);
     world.wakeSpeed = player.inWater > 0.05 ? packWake(Math.hypot(rx, rz), Math.atan2(rx, -rz)) : 0; }
   // flying (or high in the air after it), the feet touch nothing: no prints, no stir, no grass pushed aside
-  if (player.flying || player.y - around.solid > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; world.wakeSpeed = 0; }
+  // (high over the water's surface, not over the bed: a swimmer in deep water still has feet, the review of F6)
+  if (player.flying || player.y - (around.solid + Math.max(around.water || 0, 0)) > 2) { world.footX = world.footZ = -1e4; world.footDown = 0; world.wade = 0; world.wakeSpeed = 0; }
   // what is heard: the surroundings as the simulation reports them
   if (sim.probeReady) {
     heard.wind = Math.max(Math.hypot(pr[4], pr[5]), player.flying ? (player.airSpeed || 0) * 0.6 : 0);   // (flying fast, the air rushes past)
@@ -800,6 +808,7 @@ function frame(t, interval) {
 
   // the people and animals: they feel the powers, perceive what the player does (their flight and their casts from
   // the player and the powers; a leap through space told here) and answer; blows that reach the player knock them back
+  if (world.bobs) world.bobs.fill(0);        // (the bodies afloat that bob: folk fills them again if it runs here)
   if (folk) {
     const tFolk = performance.now(); folk.update({ dt, player, cam: camera, powers, sim: engine.sim, world, leap }); pageW[1] = performance.now() - tFolk;
     // (a new fog bank up to 400 m across: those near where it was cast (a sent one rolls in there) stop and puzzle at

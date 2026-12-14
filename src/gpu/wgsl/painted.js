@@ -1232,7 +1232,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
     ${ICELOAD ? `// (cracks where the player stood on a sheet that bears but bends: the fine window's -w on ice, F6; dark lines
     // of the same noise as the veins, only near enough to draw)
-    let cracks = fineFoam * (1.0 - smoothstep(0.008, 0.03 + px * 0.2, abs(ki.b - ki.a))) * (1.0 - smoothstep(0.1, 0.5, px));
+    let cracks = fineFoam * step(0.01, Vw.z) * (1.0 - smoothstep(0.008, 0.03 + px * 0.2, abs(ki.b - ki.a))) * (1.0 - smoothstep(0.1, 0.5, px));
     iceC = mix(iceC, iceC * 0.35, clamp(cracks, 0.0, 1.0));` : ''}
     c = mix(c, iceC, ice);
     // a dusting of snow on the ice lies in drifts
@@ -1941,7 +1941,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // current and bursts over some 8 s. Broken into flecks by the same moving noise)
     // (drawn only where it is more than the froth above, at that froth's strength: the window's foam is the same flow's,
     // carried and lasting, not a second coat; so near the player the water looks as it does beyond the window)
-    let carried = max(fineFoam * smoothstep(0.004, 0.034, depth) * smoothstep(0.3, 0.7, foamN) * (0.40 + 0.34 * wpFade) - foam, 0.0);
+    // (on open water only: on ice the same lane holds its cracks, the review of F6)
+    let carried = max(fineFoam * (1.0 - step(0.01, Vw.z)) * smoothstep(0.004, 0.034, depth) * smoothstep(0.3, 0.7, foamN) * (0.40 + 0.34 * wpFade) - foam, 0.0);
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + carried + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
   }

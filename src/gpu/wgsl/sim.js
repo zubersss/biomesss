@@ -3,7 +3,7 @@ import { WAKES } from '../../game/splash.js';
 import { FLOATS, FLOAT_DRIFT, SURFACE_DRIFT } from '../../game/float.js';
 import { RAINWATER, DROPS_WGSL } from '../../game/rainwater.js';
 import { FILL, FILL_WGSL } from '../../game/printfill.js';
-import { WETSAND, SAND_WET } from '../../game/wetsand.js';
+import { WETSAND, SAND_WET, FROZEN_WGSL } from '../../game/wetsand.js';
 import { ICELOAD, iceFails, ICE } from '../../game/iceload.js';
 // ?pack=0: snow under a boot sinks to 0.6 of its depth as in round 1 (F6: it packs from 350 to 500 kg/m3)
 const PACK = typeof location === 'undefined' || new URLSearchParams(location.search).get('pack') !== '0';
@@ -136,9 +136,10 @@ struct Sim {
                                  // out for: x, y the cosine and sine of the turn from that to this; z how much stronger it
                                  // blows now; w how far the baked flow still holds (1 near its own heading, 0 when the wind
                                  // has turned a right angle or more). Read where the baked wind is (WIND, CLOUD_BODY)
-  footDir : vec4f,               // the way the foot just put down points (the player's heading): x, z (a unit vector); -, -
-  bobs : array<vec4f, 2>,        // bodies afloat near the player that bob (F7: game/folk.js): x, z; their rise (m/s, down < 0);
-                                 // the radius of their waterline (m; 0: none)
+  footDir : vec4f,               // the way the foot just put down points (the player's heading): x, z (a unit vector); where the
+                                 // next foot will land x, z (F6: the probe reads the snow's packing there)
+  bobs : array<vec4f, 2>,        // bodies afloat near the player that bob (F7: game/folk.js): x, z; their rise (m/s, down < 0)
+                                 // times their waterline's share of the waves they make; their waterplane's area (m2; 0: none)
 }
 // The baked terrain wind turned to the wind blowing now and scaled to its strength
 fn cfdTurn(v : vec2f) -> vec2f { return vec2f(v.x * U.cfd.x - v.y * U.cfd.y, v.x * U.cfd.y + v.y * U.cfd.x) * U.cfd.z; }
@@ -1919,14 +1920,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
-  // (z: the deepest print in the fine window's cell under the player and the four round it, m: how much the snow there is
-  // already packed, F6)
-  let fc = vec2i(floor(c / ${FINE_CELL}));
-  var trodden = 0.0;
-  for (var k = 0; k < 5; k++) {
-    let o = select(select(select(select(vec2i(0, 0), vec2i(1, 0), k == 1), vec2i(-1, 0), k == 2), vec2i(0, 1), k == 3), vec2i(0, -1), k == 4);
-    trodden = max(trodden, textureLoad(tFi, (((fc + o) % ${FINE_N}) + ${FINE_N}) % ${FINE_N}, 0).x);
-  }
+  // (z: the print in the fine window's cell where the player's next foot will land, m: how much the snow there is already
+  // packed, F6. Read there and not round the player: the foot just put down is a print too, and read the walker's own
+  // fresh print as a path for half of every stride: the review of F6)
+  let fc = vec2i(floor(U.footDir.zw / ${FINE_CELL}));
+  let trodden = ${FINE_PHYS ? `textureLoad(tFi, ((fc % ${FINE_N}) + ${FINE_N}) % ${FINE_N}, 0).x` : '0.0'};      // (?fine=0: no prints in metres)
   outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, finiteOr(trodden, 0.0), 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
   // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
@@ -2686,7 +2684,9 @@ fn fieldAt(q : vec2f) -> f32 {
   if (burntUp) { life = min(life, 0.25); }
   ${FLOATS ? `// (a leaf, petal or blade lying wet on the water is held by it: it stays on the surface, below, until the wind
   // blows hard enough to tear spray off the water too, some 12 m/s (F3). Until then one gust lifted it into the air)
-  if ((kind == 3 || kind == 11 || kind == 15) && sf.y > 0.03 && pt.pos.y <= sf.x + 0.3 && tp.y <= 0.3 && length(wnd.xy) < 12.0) { pos.y = min(pos.y, sf.x + 0.01); }` : ''}
+  // (from up to 0.3 m over the level, where a crest may lift it, only if it was afloat already (no fall last step); one
+  // coming down from the air is taken when it reaches the water, as before: the review of F6)
+  if ((kind == 3 || kind == 11 || kind == 15) && sf.y > 0.03 && pt.pos.y <= sf.x + select(0.035, 0.3, pt.vel.y == 0.0) && tp.y <= 0.3 && length(wnd.xy) < 12.0) { pos.y = min(pos.y, sf.x + 0.01); }` : ''}
   ${SAND_MOTION ? `// Predict contact on the patch already sampled. A grain gives up speed to the slope on each
   // hop, the wind can feed the next one. No hops in water, stopped or reversed time or across a doorway.
   if (kind == 1 && own <= ${GLASS_GRIT} && dtp > 0.0 && tp.y <= 0.3 && U.portal[0].w <= 0.0) {
@@ -3452,6 +3452,8 @@ const EARTH_FADE = 0.001;
 const ICE_FAIL = ${iceFails().toFixed(4)};
 const ICE_SAFE = ${iceFails(ICE.load, ICE.safeA).toFixed(4)};
 const ICE_HEAL = 600.0;
+// How fast the water at a bobbing body's waterline is drawn to its speed (/s): see the bobs below
+const BOB_COUPLE = 6.0;
 // The boot: 28 cm heel to toe, 10 cm across. A cell is wider than the boot, so each half-axis is widened by half a
 // cell (the print a cell can show is the boot smeared over that cell); the toe presses 15% less than the heel.
 const BOOT_HALF_LONG = 0.14;
@@ -3470,6 +3472,7 @@ fn pushOf(q : vec2f, c : vec2f, r : f32, wet : vec4<bool>) -> f32 {
 }
 ${DROPS_WGSL}
 ${FILL_WGSL}
+${FROZEN_WGSL}
 fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 43758.5453); }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   let p = vec2i(id.xy);
@@ -3514,15 +3517,22 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     let slumping = ${WETSAND ? `${SAND_WET.slump.toFixed(3)} * sandy * smoothstep(${SAND_WET.floodFrom.toFixed(3)}, ${SAND_WET.flooded.toFixed(3)}, wetS)` : '0.0'};
     let fading = EARTH_FADE * (1.0 - max(snowy, sandy));
     // (what the ground here takes now: ice takes no print, but the snow lying on it does)
-    let soil = mix(EARTH_PRINT, MUD_PRINT, smoothstep(0.15, 0.6, wetS));
+    // (soil frozen hard takes no more than dry earth's mark: wetsand.js frozenOf, the ground round's)
+    let soil = mix(EARTH_PRINT, MUD_PRINT, smoothstep(0.15, 0.6, wetS) * (1.0 - frozenOf(st.y, wetS, 0.0)));
     // (the ground under it: sand where it lies, soil elsewhere, mixed over the sand's first 3 cm (the review: the larger
     // of the two let soil's 2 cm win over damp sand's 1 cm). A print is capped only where its snow has gone: by the snow
     // left and the deepest a ground print gets; wetting or drying the ground does not rewrite an old print)
     let snowPart = min(SNOW_SINK * snow, SNOW_DEEPEST);
-    let give = snowPart + mix(soil, min(sand, mix(SAND_PRINT, DAMP_SAND_PRINT, smoothstep(0.1, 0.5, wetS))), sandy) * (1.0 - smoothstep(0.005, 0.02, vw.z));
+    let iceGate = 1.0 - smoothstep(0.005, 0.02, vw.z);
+    // (the ground's own print under snow: a boot in more than some 3 to 15 cm of snow does not reach it)
+    let give = snowPart + mix(soil, min(sand, mix(SAND_PRINT, DAMP_SAND_PRINT, smoothstep(0.1, 0.5, wetS))), sandy) * iceGate * (1.0 - smoothstep(0.03, 0.15, snow));
     // (water running over sand carries grains into a print and fills it; still water does not)
     let flowFill = 0.5 * sandy * smoothstep(0.05, 0.3, length(vw.xy)) * step(0.005, vw.w);
-    tread = min(max(tread - (snowing * snowy + driftFill) * dt, 0.0) * max(1.0 - dt * (drifting + washing + flowFill + fading), 0.0), snowPart + SAND_PRINT);
+    // (capped by what is there to hold it (the review of F6): while snow lies, by the snow's own part, so a trench melts
+    // out with its snow; the ground's share opens only under 1.5 cm of snow, where the snow's own is under 5 mm: a trench
+    // in snow over earth melts out to 5 mm at most; with no snow, the deepest a mud or sand print gets; under ice, none)
+    let holdCap = snowPart + (1.0 - smoothstep(0.0, 0.015, snow)) * mix(MUD_PRINT, min(sand, SAND_PRINT), sandy) * iceGate;
+    tread = min(max(tread - (snowing * snowy + driftFill) * dt, 0.0) * max(1.0 - dt * (drifting + washing + flowFill + fading), 0.0), holdCap);
     // (saturated sand's walls fall to their slope at once, but the hollow stays: the print slumps to SLUMP_FLOOR of
     // what the sand takes now, and no further, until something fills it)
     if (slumping > 0.0) { tread = max(tread * max(1.0 - dt * slumping, 0.0), min(tread, SLUMP_FLOOR * give)); }
@@ -3540,6 +3550,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   // (what w held last step, if it held the same thing as it will now: foam on water (kept as -w, so no reader takes
   // one for the other), the trail on dry ground (+w))
   var lastW = 0.0;
+  var crackWas = 0.0;                                    // (what the ice's cracks were last step: their own guard)
   if (water > 0.02) {
     // (a cell that was dry until now starts calm; a dry neighbour mirrors this cell: no slope across the bank, so a
     // ring meets it as a wall and runs back whole instead of dying at the shore)
@@ -3575,9 +3586,14 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     for (var k = 0; k < 2; k++) { let sp = U.splash[k]; if (sp.z > 0.0) {
       let sz = sp.z${WAKES ? ' * min(1.0, sp.w * sp.w / 0.45)' : ''}; let sw = max(sp.w, ${WAKES ? '0.5' : '0.0'});
       vel -= sz * pushOf(q, sp.xy, sw, wetN) * dt * 9.0; splashed += sz * falloff(distance(q, sp.xy), sw); } }
-    ${FLOATS ? `// (a floating body that bobs moves the water touching its waterline with it, and the rings run out from there:
-    // the water's vertical speed there is drawn to the body's over a tenth of a second, F7)
-    for (var k = 0; k < 2; k++) { let bb = U.bobs[k]; if (bb.w > 0.0) { vel += (bb.z - vel) * falloff(distance(q, bb.xy), max(bb.w, 0.5)) * min(dt * 10.0, 1.0); } }` : ''}
+    ${FLOATS ? `// (a floating body that bobs moves the water at its waterline with it, and the rings run out from there, F7: the
+    // water's vertical speed over a disc of the waterplane's area (two cells across at the least) is drawn toward the
+    // body's at BOB_COUPLE, by the share of the disc the body fills. BOB_COUPLE is set so the rings carry off what the
+    // bob's own damping takes from it (game/float.js's 0.15 of critical: 0.84 W against 0.90 upright, 1.6 against 2.1
+    // lying, a 0.2 m/s bob, tools/tests/bobrings.test.mjs); the rise comes already weighted by its waterline's share)
+    for (var k = 0; k < 2; k++) { let bb = U.bobs[k]; if (bb.w > 0.0) {
+      let bR = max(sqrt(bb.w / 3.14159265), 0.5);
+      vel += (bb.z - vel) * falloff(distance(q, bb.xy), bR) * min(dt * BOB_COUPLE, 1.0) * min(1.0, bb.w / (0.94 * bR * bR)); } }` : ''}
     // (a drop pushes its cell down and lifts the four round it by a quarter as much each: pushed one way only, rain
     // pressed a whole pond down onto the stop at -0.25 m, where it lay flat and showed no rings. Balanced cell by
     // cell, not by the drops' expected rate: a hash's share over a threshold is a few per cent off, and a pond's mean
@@ -3628,11 +3644,11 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     hgt = 0.0; vel = DRY; foam = 0.0;
     ${ICELOAD ? `// (on ice: its cracks, -w, where the player stands on a sheet that bears but bends: F6)
     if (vw.z > 0.005) {
-      let crackWas = select(0.0, max(-f0.w, 0.0), f0.z > 0.5 * DRY);
+      crackWas = select(0.0, max(-f0.w, 0.0), f0.z > 0.5 * DRY);
       let bend = pow(5.0e9 * vw.z * vw.z * vw.z / (12.0 * (1.0 - 0.33 * 0.33) * 1000.0 * G0), 0.25);
-      let strain = clamp((ICE_SAFE - vw.z) / (ICE_SAFE - ICE_FAIL), 0.0, 1.0);
+      // (Gold's rule and the bending length are a floating sheet's: on ice lying on the ground, no cracks, the review)
+      let strain = clamp((ICE_SAFE - vw.z) / (ICE_SAFE - ICE_FAIL), 0.0, 1.0) * smoothstep(0.02, 0.05, vw.w);
       foam = max(crackWas * exp(-dt / ICE_HEAL), strain * falloff(distance(q, U.foot.xy), 2.5 * bend) * U.c1.x);
-      lastW = crackWas;
     }` : ''}
     // grass and loose things brushed aside where the player passes
     // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
@@ -3647,7 +3663,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   var treadS = 0.0; if (tread > 0.0005) { treadS = dither16(tread, cellRand(p, 71u)); if (tread <= f0.x) { treadS = min(treadS, f0.x); } }
   var wS = 0.0;
   if (water > 0.02) { if (foam > 0.002) { wS = dither16(foam, cellRand(p, 72u)); if (foam <= lastW) { wS = min(wS, lastW); } wS = -wS; } }
-  else if (foam > 0.002) { wS = dither16(foam, cellRand(p, 72u)); if (foam <= lastW) { wS = min(wS, lastW); } wS = -wS; }   // (cracks in ice)
+  else if (foam > 0.002) { wS = dither16(foam, cellRand(p, 72u)); if (foam <= crackWas) { wS = min(wS, crackWas); } wS = -wS; }   // (cracks in ice)
   else if (brushed > 0.002) { wS = dither16(brushed, cellRand(p, 72u)); if (brushed <= lastW) { wS = min(wS, lastW); } }
   textureStore(oFi, p, vec4f(treadS, hgt, vel, wS));
 }

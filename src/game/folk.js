@@ -499,7 +499,8 @@ export class Folk {
     this._whirls = (ctx.world && ctx.world.whirls) || null;   // (the whirls: what one of them throws, it carries round: _fly)
     this._spl = (ctx.world && ctx.world.splashes) || null;
     // (the two bodies afloat that bob hardest this step, for the fine window's rings: F7, filled in _walk)
-    if (ctx.world) { this._bobs = ctx.world.bobs || (ctx.world.bobs = new Float32Array(8)); this._bobs.fill(0); }   // (one thrown into water splashes: _fly, game/splash.js)
+    if (ctx.world) { this._bobs = ctx.world.bobs || (ctx.world.bobs = new Float32Array(8)); this._bobs.fill(0); }
+    // (main.js also clears them each frame before folk runs, so a place without folk keeps none from the last: review)   // (one thrown into water splashes: _fly, game/splash.js)
     // the world as it was again (the menu's reset): everything is put back
     if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
@@ -1372,7 +1373,8 @@ export class Folk {
     // standing in deep water it swims, its head above it
     // (one lying in the water floats as deep as its chest and a little more; until F3's review every body counted the
     // water deep from a swimmer's waist, and one lying drifting ashore dropped most of a metre onto the bed at once)
-    const lying = FLOATS && c.state === 'down';
+    // (frozen as it lay, it is held lying, and its water counted deep by that too: the review of F6)
+    const lying = FLOATS && (c.state === 'down' || (c.state === 'frozen' && c.fE > 0 && !c.fSwim));
     const deep = lying ? depth > restDepth(FLOAT.chest * K.h * c.scale, false) + 0.05 : depth > K.h * 0.55 * c.scale;
     const under = this._ground(c, c.x, c.z);
     // (off a ledge: where it would be, following the ground as it did last step, against the ground now, LEDGE; walked
@@ -1400,10 +1402,13 @@ export class Folk {
         c.fE = E; c.fSwim = swimming;
         floatStep(FS, dt, E, swimming, under - rest);
         c.y = rest + FS.y; c.fvy = FS.vy;
-        // (bobbing: the two that move fastest up or down are told to the fine window, F7; its waterline's radius, about
-        // a quarter of its height upright, half its length lying)
-        const bb = this._bobs;
-        if (bb && Math.abs(FS.vy) > 0.03) { const k = Math.abs(bb[2]) <= Math.abs(bb[6]) ? 0 : 4; if (Math.abs(FS.vy) > Math.abs(bb[k + 2])) { bb[k] = c.x; bb[k + 1] = c.z; bb[k + 2] = FS.vy; bb[k + 3] = (swimming ? 0.25 : 0.5) * K.h * c.scale; } }
+        // (bobbing: the two that move fastest up or down are told to the fine window, F7: their rise times their
+        // waterline's share of the waves they make (as float.js weighs its damping: all at rest, none wholly under or
+        // out), and their waterplane's area: upright some 0.08 m2 for a grown body (a chest's section), lying its length
+        // by a fifth of it)
+        const bb = this._bobs, Hb = K.h * c.scale, sw = Math.min(Math.max(restDepth(E, swimming) - FS.y, 0), E) / E, sR = restDepth(E, swimming) / E;
+        const wave = Math.min(1, sw * (1 - sw) / Math.max(sR * (1 - sR), 1e-4)), rise = FS.vy * wave;
+        if (bb && Math.abs(rise) > 0.03) { const k = Math.abs(bb[2]) <= Math.abs(bb[6]) ? 0 : 4; if (Math.abs(rise) > Math.abs(bb[k + 2])) { bb[k] = c.x; bb[k + 1] = c.z; bb[k + 2] = rise; bb[k + 3] = swimming ? 0.08 * (Hb / 1.7) * (Hb / 1.7) : 0.2 * Hb * Hb; } }
       } else if (deep && FLOATS && c.state === 'frozen' && c.fE > 0 && !c.fSwim) {
         // (frozen as it lay in the water, it is held where it lies: until the review it took a swimmer's place, 0.2 to
         // 0.6 m lower)

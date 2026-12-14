@@ -5470,9 +5470,12 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   and a path forms. **The player** reads the print under the feet (PROBE: the fine window's x at the player's cell and
   its four neighbours, max, in `pr[54]` = `around.tread`): only the snow not yet packed, snow x (1 - tread / (0.3 snow)),
   slows walking.
-- **Contract for the lift round** (feet sinking in snow): the boot sinks max(0, min(0.3 S, 0.35) - tread) more, S the
-  snow's depth (m), tread = `around.tread` (m, the print already there); a fresh step sinks min(0.3 S, 0.35), on a
-  trodden path nothing. (min(0.6 S, 0.35) was round 1's: replace 0.6 by 1 - 350/500 = 0.3, SNOW_SINK in player.js.)
+- **Contract for the lift round** (feet in snow; rewritten in the review of 2ab06bd: two numbers, game/player.js),
+  S the snow's depth (m), tread = `around.tread` = pr[54], the print where the NEXT foot lands (m):
+  `snowStand(S, treadSnow)` = max(min(0.3 S, 0.35), treadSnow): how deep the foot stands under the snow's surface, at
+  the floor of a fresh print or of the path, never above it (treadSnow: tread less the ground's few cm);
+  `snowWork(S, tread)` = max(0, min(0.3 S, 0.35) - tread): the sinking still to do (m), a whole step's on fresh snow,
+  none on a trodden path; it slows the going and loosens the jump. 0.3 = 1 - 350/500, SNOW_SINK (round 1's 0.6).
 - **Cracks** (FINE, painted): ice between Gold's failing 2.1 cm and safe 4.8 cm thickness under 80 kg cracks round
   the player's foot out over 2.5 of its bending length (E h^3 / (12 (1 - nu^2) rho g))^(1/4) (0.8 m at 2 cm, 1.4 m at
   4 cm), stronger the thinner; stored as -w on iced cells (no grass there, no foam), healing over 10 minutes; drawn as
@@ -5517,6 +5520,27 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
 - **Snow density**: F6 packs from 350 kg/m3, the ground round's SNOW_RHO (game/drift.js, not on this branch): written
   1000/350 and 350/500 here; take the import at the merge.
 
+## Review of 207c841..2ab06bd (F6, F7 and their fixes; branch claude/phys-fine)
+- **Where the next foot lands** (majors): the probe's pr[54] (`around.tread`) reads the print one cell at the NEXT
+  foot's place (U.footDir.zw, from main.js's stride: 0.72 m steps, 0.11 m to a side), not under the player: a walker
+  read its own fresh print as a path for half a stride. Rig snow-path.js: 3 m straight through fresh snow, pr[54] at
+  most RIG_WALK_MOST m against stamps of RIG_WALK_STAMP m (under 10%). The snow contract is two numbers (F6 above).
+- **Bob rings by energy** (major): the forcing is weighted by the waterplane area, S / (0.94 R^2), and by the share of
+  the waterline under (folk.js: the rise times it); BOB_COUPLE 6 /s makes the rings' radiated power, which goes as
+  the coupling squared, match the energy floatStep's linear damping takes: node twin `bobrings.test.mjs`, upright
+  0.837 W against 0.900, lying 1.649 against 2.080.
+- **Minors**: frozen lying bodies counted deep by their chest (float.test.mjs: held floating in 0.5 and 0.8 m of water;
+  dropped 0.20 and 0.56 m onto the bed before); a deep swimmer's feet measured from the water's surface; an ice floe
+  is a floor only from its top (y >= top - 0.45, or jumping or flying; flight's floor is the sheet), a wall from under
+  it; the print cap by material (snow part + ground part x (1 - smoothstep(0.03, 0.15, snow)), and none on ice: a
+  trench in 0.44 m of snow over earth melts out to <= 5 mm); leaves held on the surface from 0.3 m only when already
+  afloat; cracks only on a sheet that floats (x smoothstep(0.02, 0.05, water under)); frozen soil (frozenOf, a stand-in
+  on pr[3]'s temperature) gives no mud and keeps no print; painted splits foam and cracks by the ice; ?fine=0 writes
+  trodden 0; the crack's own variable; world.bobs cleared on a place change.
+- **Leaf drift** (float-drift.js measures each floater's own current, the water's velocity where it is at both ends):
+  the leeway alone, leaf RIG_LEAF5 / twig RIG_TWIG5 of the wind at 5 m/s, RIG_LEAF10 / RIG_TWIG10 at 10 m/s (1.5% / 1%
+  asked, within 0.2%); with the 2.5% surface-current stand-in a leaf ~4% of the wind in all, a twig ~3.5%.
+
 ## Rain on water (physics round F8, branch claude/phys-fine)
 - **Drops** (`game/rainwater.js`, FINE `rainDrops`): Marshall-Palmer N(D) = 8000 exp(-L D) per m3 per mm, L = 4.1 R^-0.21
   (R mm/h); median drop D0 = 3.67 / L (1.45 mm at 10 mm/h); Atlas' terminal speed 9.65 - 10.3 exp(-0.6 D); drops a m2 a
@@ -5536,11 +5560,14 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
 - **Switch** `?rainwater=0`. **Cost**: in rain, per wet texel a pow, two exps and the existing five hashes.
 
 ## Prints that fill with the drift (physics round F9, branch claude/phys-fine)
-- **Fill** (`game/printfill.js`, FINE `printFill`): a print in sand or snow is a small lee: the saltation flux over it,
-  Owen's q = C (rho_air / g) u*^3 (1 - u*t^2 / u*^2), drops out over the saturation length L_s = 2 m, so it fills at
-  morfac q / (rho_bed L_s) m/s, linear, whatever its length: on sand some 3 cm a minute at 12 m/s (morfac 100), none
-  under the threshold (6.3 m/s), snow faster. DRIFT, USTAR_PER_U and owenFlux are copies of the ground round's
-  game/drift.js (claude/phys-ground), same names and signatures: swap for its import at the merge.
+- **Fill** (`game/printfill.js`, FINE `printFill`; reframed in the review): the wind's work runs at morfac (100) times
+  real, as the ground round's drifts do, so a print fills at the same pace: dh/dt = morfac q TRAP / (rho_bulk L_print),
+  q Owen's flux C (rho_air / g) u*^3 (1 - u*t^2 / u*^2), u* = USTAR_PER_U u. TRAP, the share of the passing flux that
+  comes down in a depression shallower than a saltation hop, is taken as L_print / L_s = 0.3 m / 2 m = 0.15 (a hop is
+  about a print long; the air gives up what it can no longer carry over L_s): the same numbers as before, now named.
+  On sand some 3 cm a minute at 12 m/s, none under the threshold (6.3 m/s); snow by the same law with snow's numbers
+  (rho 350, u*t 0.20: faster). DRIFT, USTAR_PER_U, owenFlux and loadEq (signature only) are stand-ins with the ground
+  round's game/drift.js names and signatures: swap for its import at the merge.
 - **Rig** (`tools/tests/print-fill.js`, a 3 cm sand print on a lab dune, 12 m/s asked, 9.96 m/s in the field there, 20 s;
   ?fill=0 -> new): 0.0232 -> 0.0225 m left (Owen at that wind: 0.0248). At this wind the old rate happens to agree; it
   filled below the threshold and grew only linearly with the wind. Node twin `tools/tests/printfill.test.mjs`
