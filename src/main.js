@@ -93,6 +93,7 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
+world.craters = powers.craters;      // (the craters what strikes the ground digs: game/crater.js, taken by gpu/sim.js)
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
