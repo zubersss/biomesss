@@ -4006,6 +4006,11 @@ the future and past look ... just make it speed or reverse things".
   uniform made every cell of the sky not a number, through `areaOf`) and the sky's rain call likewise.
 - `tools/tests/sound.test.mjs`: a stand-in for the browser's audio that throws as it does; build 950's sound.js
   fails it (the owner's exact error), this passes.
+  (2026-12-13: all 27 `*.test.mjs` run in this container: `sound.test.mjs` fails here, on `colab-worlds` too
+  (`ctx.createConvolver is not a function`: the stand-in has no convolver, which the sound has since used), and
+  `powers2.test.mjs` fails about one run in 40 on "then slid, the whirl walks off as a tornado and takes its fire
+  along" (`powers.js` draws on `Math.random`; neither file was changed by the cloud work). Neither is among the 9
+  suites a deploy needs.)
 - The banner "This phone refused some Sword graphics: lines faces: L0- L1+ | lids: L0- L1+" on the S23: the phone
   refuses the first form of the Sword's cut lines and builds the second (`cuts.js`, the chain of plainer forms), which
   draws the same lines. A form that builds is no longer shown to the player (`engine.gpuQuiet`, the console only); a
@@ -4498,7 +4503,7 @@ The owner's pictures: cracked ground that looked "horrible", and from high up on
   2.6 ms of 24.6, so at most a few tenths of a millisecond, and only over a playa. Not timed on the phone.
 - Checks: naga and Dawn (Chrome's compiler) pass; pictures from the rig (Dawn + lavapipe), not seen on a phone.
 
-## Clouds seen from above hide what stands under them (2026-12-13, builds 1117-1119, after the owner's report on build 1115)
+## Clouds seen from above hide what stands under them (2026-12-13, builds 1117-1123, after the owner's report on build 1115)
 The owner: "houses & trees below a cloud remain visible through the cloud", flying over the clouds and looking down.
 All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up in `src/gpu/engine.js`; the readers in
 `common.js` are unchanged. Every change is gated to rays going down from an eye over the clouds' base (`fromAbove`,
@@ -4522,12 +4527,38 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
 - **Hilly land (snow): a column map.** Where the clouds follow the land up and down, the band is 700 m+ tall and a ray
   slanting down runs 1.5-3 km through it: 8 steps of 200-450 m stepped over the far and sideways heaps. Two small
   compute stages after the cloud body (`cloudbody.js CLOUD_COLS`, `CLOUD_BLOCKS`; sim fields CC 128x128 and CK
-  32x32, once in 4 frames, about 0.6 million 4-byte loads) write each column's and each 192 m block's lowest and
+  32x32, once in 4 frames, about 0.7 million 4-byte loads) write each column's and each 192 m block's lowest and
   highest cloud, from the very copy of the volume the march reads. A ray from over the clouds cuts its stretch into
-  at most 12 segments, keeps only the heights its block's cloud reaches, and lays its 8 steps there (`colMarch`).
-  No volume read more; at most 12 loads of the 4 KB map. `?cl_colmap=0`: as before. Chosen from four designs
-  modelled offline (a seed-map prescan, ending the band at the land, this map, and re-laying the same reads); on the
-  rig the map gave snow 0.90 hidden, re-laying the same reads 0.81.
+  at most 12 segments, keeps only the heights its block's cloud reaches, and lays its 8 steps there (in the band's
+  one loop in `fs`). No volume read more; at most 12 loads of the 4 KB map. `?cl_colmap=0`: as before. Chosen from
+  four designs modelled offline (a seed-map prescan, ending the band at the land, this map, and re-laying the same
+  reads); on the rig the map gave snow 0.90 hidden, re-laying the same reads 0.81.
+- **After a review of the column map (builds 1122-1123):** (1) a bug: the storms' towers are not in the map, and a ray
+  that met no cloud of the body, or none past a tower, drew the murk and the rain in front of the tower; the towers
+  that begin before the band's end are now drawn there. (2) The band had two loops, each with its own copy of the step
+  and of the towers' march (the shader a quarter larger): one loop again, either layout. (3) A ray running more than
+  2.3 km through the band has segments longer than a block: those take a second, wider range (the cloud within 240 m
+  of the block) from the same load (CK .zw). (4) After skipped air the skin's bisection and the stepped-over search
+  start from where the kept part begins. (5) An eye in the first wisps of a cloud keeps the map until half deep in it
+  (`COL_EYE`; before, the whole picture changed layout at the first wisp, with nothing yet hiding it). (6) The test's
+  reference is marched without the map (`engine.cloudRefNoCol`, `R.hv.z`): before, both sides shared the map.
+- **A faint mist under the eye (build 1121, `OVER_CAP`):** the search moved a sample into a thin low cloud and let it
+  stand for the whole step: a solid grey patch where the reference has mist (snow, 350 m, steep). The sample now
+  stands for no more than the body's own depth over the ray. Partly fixed: a see-through veil, still denser than the
+  reference (a helper's pictures: 15.5 against 18.5 mean difference from the reference at the spot).
+- **The far sky's heaps, a scan (build 1123, OFF: `?cl_farscan=1`):** past the near box a ray from above gets 3 far
+  steps of 1-5 km, and far heaps settle into veils (jungle and snow at 700 m, the picture's top third: fewer and
+  thinner heaps than the reference). Two designs were modelled; the better (`cloudfar.js`, a 32x32 map of the seed
+  map's lowest base and highest top a block, walked along the ray, the seed map read every 90 m only where the ray's
+  heights meet cloud, up to 24 reads) gave 0.24 -> 0.64-0.84 in its model. On the rig (700 m, pitch 0.35; the
+  picture's horizon strip against the reference's, mean difference): prairie 3.7 -> 2.6 and jungle 5.8 -> 4.1, the
+  far heaps lumpy up to the haze line as the reference's where the far steps leave a pale smooth veil; desert 5.9 ->
+  6.1, the far heaps a little over the mesas' ridges; snow: a few far heaps back but with hard, holey outlines, and a
+  tree showing by half on 1.2 % -> 2.4 % of the dense pixels. No seam, blocks or speckle in any. Its cost on the
+  phone is not measured (up to 18 more reads of the seed map a far ray from above). So it ships switched off; the
+  small map's stage runs either way (0.1 million loads once in 4 frames). Open: softer runs (the density's own ramp
+  instead of in/out) for the snow's outlines; the mid-far strip (rows 110-160 of 360), unchanged by the scan, is
+  where the pictures still differ most from the reference.
 - **The history (CLOUD_RESOLVE):** the march writes its share in layer 1 .w; the resolve divides it out, blends the
   distances by the share each frame keeps, clamps the history's distance to this frame's neighbourhood, and reads it
   with the same filter as the share (`DFIX`). The eye-skim thresholds (`EYE0/EYE1`) apply only over a top.
@@ -4536,15 +4567,551 @@ All in `src/gpu/wgsl/clouds.js` (VOL_MARCH, CLOUD_RESOLVE) and the band set-up i
   - prairie, 350 m, steep (pitch 1.1): 0.65 / 43 % -> 0.93 / 4 %
   - prairie, 500 m, pitch 0.6: 0.50 / 59 % -> 0.88 / 7 % (moving and turning: 0.47 / 67 % -> 0.87 / 10 %)
   - prairie, 1000 m, pitch 0.9, a storm 9 km behind: 0.73 / 26 % -> 0.86 / 10 %
-  - snow, 700 m, pitch 0.6: 0.34 / 82 % -> 0.68 / 33 % before the column map -> 0.90 / 4.6 % with it
-  - jungle, 700 m, pitch 0.6 (before the column map): 0.89 / 7 %
+  - snow, 700 m, pitch 0.6: 0.34 / 82 % -> 0.68 / 33 % before the column map -> 0.90 / 4.6 % with it (moving:
+    0.90 / 5.9 %). Against the reference without the map (build 1122 on): the map off 0.68 / 33 %, on 0.88 / 7.7 %.
+  - with the column map (build 1120, the reference with the map too): prairie 350 m steep 0.99 / 0 %, jungle 700 m
+    0.89 / 6.7 % -> 0.97 / 0.4 %, desert 700 m 0.82 / 15 % -> 0.96 / 0.3 %.
+  - build 1123 against the reference without the map: prairie 500 m pitch 0.6, the map off 0.88 / 7.0 % (moving
+    0.86 / 10.3 %), on 0.97 / 0.6 % (moving 0.96 / 0.5 %); at 700 m, pitch 0.35 (more of the picture far off): prairie
+    0.96 / 0.2 %, jungle 0.95 / 0.7 %, desert 0.95 / 0.8 %, snow 0.94 / 4.2 %.
+  - build 1123, an eye near the clouds' tops (prairie, 620-730 m with the tops at 777 m, pitch 0.6): 0.97 / 0.2 %
+    against the reference's 0.99; with the map off (`cl_coleye=0`, which switches it off for every eye) 0.85 / 11 %.
+    Nothing odd round the eye in the pictures.
+  - build 1123, a storm 3.5 km AHEAD in view (prairie, 1000 m, pitch 0.45, `storm=-3500`): 0.97 / 0.1 %, the map off
+    0.68 / 31 %. The tower, its dark foot and the heaps before it stand as in the reference.
   - snow, 350 m, steep: already hidden before (0.99); the cloud now starts at the right distance (2 m off, was 20 m).
-- **Knobs:** `?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0` is the old march
-  and history in the same build. Cheapest cuts if the phone pays too much: `?cl_overcol=1`, `?cl_far2=0`.
+  - cost on the rig's software GPU (build 1120, 1204x540, from 700 m, 8 steps): the march 5-7 % dearer with the column
+    map than without (noise 3-6 %); the two map stages 4 ms on the frames they run against the cloud body's 83 ms.
+    From the ground the pictures of builds 1120 and 1122 are the same (horizon, sunward, up).
+  - cost on the rig's software GPU, build 1123, the default against the old-knobs string below, two runs each
+    (the untouched stages spread 20 % between runs of one variant, so only the far scan's figure is certain):
+    the march from the ground 100.0 / 115.6 ms against 100.9 / 102.5 (+6 %), looking up 142.9 / 154.2 against
+    129.9 / 142.2 (+9 %, and above the old in every pair on two commits), from 700 m +3 to +5 %; the history the
+    same. The old string switches the gates off when the shader is built, the default tests them for every ray: on a
+    software GPU that may be the difference, **the phone has to say** (the same two addresses there). With
+    `cl_farscan=1` the march from 700 m is +34 % (about 40 ms of 120): it stays off. The three map stages (columns
+    3.5-4, blocks 1.1-1.2, far map 0.7 ms) run once in 4 frames: 1.4 ms a frame against the cloud body's 88.
+- **Knobs:** `?cl_kgdown=0.7&cl_over=0&cl_farpre=0&cl_dfix=0&cl_eye0=0.1&cl_eye1=0.6&cl_topdown=0&cl_colmap=0&cl_overcap=0`
+  is the old march and history in the same build. Cheapest cuts if the phone pays too much: `?cl_colmap=0`,
+  `?cl_overcol=1`, `?cl_far2=0`.
 - **Checks:** the 9 unit suites and `vs-count.mjs` pass; naga and Dawn compile the march, resolve and shadow; the rig
   draws with no shader or pipeline errors. Ground views: unchanged by construction (gates), checked on the rig.
-- **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
-  (5-15 degrees), and one with a storm on.
+- **Not measured: the cost on the phone.** Wanted: BIOMES COSTS reports with the plain address and with the old-knobs
+  string added, each standing on the ground looking at the sky, and flying over the clouds looking ahead and down
+  (5-15 degrees); and one with a storm on.
+
+## The clouds' baked pack: v4.2 replaces v3 (2026-12-13, build 1126)
+`site/assets/clouds/cloudpack_v4.bin.gz` (BMCL v4, flags 31, 12.0 MB; v3 was 7.9 MB and is removed, with its name in
+`cloudnoise.js PACK_URLS`). 16 hero clouds in a 256x64x256 atlas (v3: 8 in 256x64x128; the atlas is read by the cloud
+body's compute stage only, `cloudbody.js` `isV4`), shape 128^3, detail 64^3, weather 256^2, LUTs 64x64x32 and
+64x64x16 half floats. Baked on Colab on a T4 (120 million photons, not the A100's 400), seed 42.
+- **How it got here:** the owner's Drive through the Google Drive connector. The connector downloads at most 10 MB a
+  file and the pack is 12.0 MB, so the pack was rebuilt from the bake's checkpoints (`ckpts_v42/`: 16 `hero_NN.npy`
+  of 1 MB, `stage2_vols.npz` 9.7 MB, `stage3_luts.npz` 1.6 MB) with the notebook's own packing code (cell 6): the
+  result is 12,046,331 bytes, the very size of the file on Drive. A later bake over the limit: the same way, or make
+  the notebook write its pack in two files.
+- **Checked:** the bake's `status.txt` ends in ALL DONE (v4.2, `ckpts_v42`); `preview_cloud_v4.png` looked at (16
+  clouds of the four kinds, lit sensibly in the four scenes; the two storm anvils reach the box's top and side, see
+  the pictures below); header in Node (magic, version 4, flags 31, sizes, length 28,049,472); the 9 unit suites and
+  `vs-count.mjs`.
+- **In the game (the rig, build 1126, 802 x 360):** from the ground (prairie, looking along the land, toward the sun
+  and from 500 m) the heaps are bigger, rounder and whiter than v3's and the sky fuller at the same `cloudcover`; no
+  boxes, flat cuts, stripes or speckle, and the console has no 404 for the pack any more. From over the clouds
+  (`cloud-occlusion.js`, 8 steps, still, against the reference of 48 without the column map): prairie H=500 pitch 0.6
+  meanA 0.992, a tree shows by a tenth in 0.01 % of the dense pixels (reference 0.995); snow H=700 pitch 0.6 0.973 and
+  1.46 % (0.995); a storm 3.5 km ahead (H=1000, pitch 0.45, storm=-3500) 0.991 and 0.01 % (0.994; the column map off:
+  0.842 and 11.6 %). The dense pixels are about twice v3's (fuller heaps), so these are not like for like with the
+  rows above. Jungle `high1000` and `layer`: a soft deck with lobed gaps; in `layer160` faint upright streaks low on
+  the nearest wall of cloud at the picture's left edge, in `layer300` a few pixels of frayed fringe on heap edges
+  against the land (small; not looked into).
+- **A storm seen from over the clouds: the heaps under it are storm-dark, and the test's reference is not.** In the
+  storm-ahead view the heaps round the tower's foot (some 900 m across, the storm's heavy columns) are dark slate with
+  a lumpy edge against the white field, and the reference picture has them white. Not the march, the rain or the
+  tower: with the rain off or the tower off the dark patch is the same; with `heavyCol`, the volume's own heaviness
+  and the far steps' all 0 it is gone and the view is the reference's (three scratch builds, the rig). The reference
+  is drawn first, before `R.hv.x` is raised (see the test's header), so it shows the field without a storm's shade.
+  The dark patch is the game's storm shading (builds 950 to 1016: a heavy column's belly dark, and an ordinary heap
+  under a storm is all belly: `hk.y` is counted over the storm column's own height), seen from above for the first
+  time now that the heaps are drawn from there at all (the old knobs with the v4 pack: meanA 0.276, most of the field
+  missing). The same with the v3 pack, smaller. Whether heaps under a storm should be lighter seen from above is the
+  owner's taste (asked 2026-12-13); if so: fade the two floors (`OD_MAX * hk.y`, `HSUN * hk.y`) and the far steps'
+  `hLow` by `fromAbove` / `farW`, which leaves every view from the ground as it is.
+  Also ruled out on the way: more far steps (`far=24`) and `cl_farpre=0` leave the patch as it is.
+
+## Water v2 pack: the Colab notebook, part 1 (2026-12-13)
+`tools/colab/bake_water_v2.ipynb` bakes `waterpack_v2.bin.gz` (magic BMWT, version 2): three textures to replace the
+v1 storage buffer (wave 256x256x32 rgba8: slopes, height, foam; caustics 256x256x32; optics LUTs 256x256). Cells 1-3
+are written and tested here (a CPU smoke test, `DRY_RUN`, and a full 512 -> 256 x 32 run on the CPU, 67 s); cells 4-6
+(caustics, optics, contact sheet + packing) are marked placeholders for the owner's other tool (Antigravity). **No
+game code reads the pack yet**: `painted.js`, `aaapacks.js` and `engine.js` are untouched until a baked pack exists
+and its preview has been looked at.
+- **The header is 64 bytes: `"<4sIIIIIIIIIIIfffI"`** (eleven u32 after the magic). The brief's string had twelve,
+  which is 68 bytes; every other pack keeps its data at byte 64. Offsets: version 4, flags 8, wave_n 12, wave_frames
+  16, caust_n 20, caust_frames 24, optics_w 28, optics_h 32, seed 36, loop_sec f32 48, max_slope f32 52, max_height_m
+  f32 56. Payload: delta-coded wave (as v1's `undeltaRGBA`), delta-coded caustics, optics as it is. The loader to
+  write must follow these; `write_waterpack_v2()` in cell 2 writes and re-reads the file.
+- **Decode:** slope = (byte / 255 * 2 - 1) * max_slope (R = dH/dx, G = dH/dz), height = (B / 255 * 2 - 1) *
+  max_height_m about the mean water level, A = foam. Arrays are [frame, row = z, column = x, RGBA]. The tile is 24 m.
+- **The flipbook's clock (decided here, not in the brief):** 32 frames in 8 s cannot carry the exact dispersion of
+  waves under ~1.5 m (they turn 9-33 times a loop): neighbouring frames' slopes correlated 0.09 and the GPU's linear
+  blend between frames lost 26 % of the RMS slope four times a second (the ripples, and caustics traced through them,
+  would boil). Waves up to 4 turns a loop (the swell, the wind sea's peak) keep the exact dispersion; shorter ones are
+  eased to about 5.4 turns with a random spread, so they still travel. Now 0.36 and 17 %; the rest is the long waves
+  carrying the ripples about. The shader can level it with slope gain = 1 / sqrt(1 - 2 f (1 - f) (1 - FRAME_CORR)),
+  f the fraction between two frames (FRAME_CORR is logged by the bake; 0.36 in the test run).
+- **Test run's numbers (seed 42):** RMS slope 0.343 at frame 0, choppiness 1.10, foam cover 8-9 %, max_slope 1.10,
+  max_height 0.71 m, the loop's last step 1.03 x a usual one, foam one loop on differs by 0.00 %.
+
+## The Jungle's frame: what it sends, and the first exact savings (2026-12-13, build 1131)
+The owner asked for 30 fps held in the hardest place, the Jungle, **with the same picture or a better one**. No phone
+report for the Jungle exists (the last by-part report is the prairie's, build 426), so this round starts with counts
+from the rig (device-independent) and with savings that leave the picture the same to the pixel; what the phone pays
+for each part comes from the owner's next Costs run, which now weighs the Jungle under its roof.
+- **Two tools.** `tools/tests/frame-census.js`: one frame's draws by pipeline (draw calls, instances, triangles,
+  vertices of unindexed draws, compute work groups) at five standpoints. `tools/tests/stills-exact.js`: stills that
+  repeat exactly (the game's Reset, clocks set, 6 simulation steps and 12 frames counted at each standpoint), to hold
+  two builds against each other pixel by pixel; the build's number in the corner is hidden. Two builds with the same
+  picture gave 0 differing pixels of 650,160 in all five views, so the rig repeats itself. A run takes 26 minutes
+  alone (5 minutes a view on the software GPU); three rig programs at once time out at the start.
+- **What a Jungle frame sent, build 1127, 1204 x 540** (triangles; then corners of unindexed draws):
+  start glade 2.33 M + 0.90 M; under the roof (canopy 0.9, window [1717, 2002]) 2.82 M; looking up there 3.30 M;
+  60 m up 2.05 M; 300 m up 1.74 M. By part at the start: far groves 134,188 cards = 1,207,692 triangles in 4 draws;
+  solid plants 741,321 (11,146 instances, 28 draws); flowers and grass squares 254,144; the land 98,816 (193 pieces);
+  tree shadows 52,586 quads in 103 draws; trees from afar 52,572 cards in 76 draws; particles 65,536 cards (262,144
+  corners) alive or not. Under the roof: solid plants 1,043,992; leaf cards (cutout) 231,260; far groves 1,267,191.
+  The prairie frame the phone last timed by part held 355 thousand triangles.
+- **Saved, each the same picture** (five views, old build against new: 0 pixels differ in four, 1 pixel by 1/255 in
+  the fifth):
+  1. *Far groves in squares of 768 m, not 3072* (`GROVE_CHUNK`): the eye's own square was always "in view", so a
+     fifth to a quarter of the cards sent stood behind or beside the eye. 134,188 -> 106,935 cards at the start
+     (1.21 M -> 0.96 M triangles), 140,799 -> 109,312 under the roof; 15 to 26 draws for 4 to 7.
+     **The 105 thousand left are all in the view's wedge**, out to the groves' reach: 0.95 M triangles of cards a few
+     pixels tall, the largest block of every Jungle frame. Fewer triangles for a card under some pixels tall would
+     change pixels (slightly), so it waits for the phone's 'far groves' row and the owner.
+  2. *Tree shadows and the trees from afar as four-corner strips*, not six corners: the same two triangles and
+     diagonal; 315 thousand corners each -> 210 thousand, of shaders that read 20 to 27 textures a corner.
+  3. *The clouds read once a corner where they were read twice*: the plants' vertex shader called `cloudsBetween`
+     and then `airBetween`, which calls it again with the same arguments (4 to 8 smooth reads each time):
+     `airBetweenWith` takes the value already read. The trees from afar called `airBetween` twice a corner (for
+     black and for white): `airBetweenPair` gives both from one set of reads. Same arithmetic, same order.
+  Not measured on the phone: whether its compiler already folded the double reads.
+- **The Costs run in the Jungle** (`?bench=costs&place=jungle`) stood in the start glade (the test spot's
+  coordinates), where no leaf card is in view. Now `COST_SPOTS.jungle`: under the roof at window [1717, 2002], yaw
+  1.8 (the stills' 'forest'), then 300 m up toward the glade, and three more rows in the two calm legs
+  (`FOREST_PARTS`): `leafCards` (the cutout draws; the land behind them is shaded instead, read it beside the land's
+  row), `farTrees` (the one-card trees), `treeShadows`. Draw skips only, no pipeline is made. 15 parts a leg (16 is
+  the most), 6.2 minutes (rehearsed with `tools/bench-dry.cjs costs "&benchplace=jungle"`, whose check now knows the
+  Jungle's rows). The other places' runs are as they were.
+- **Found by reading, not done yet** (a team of readers, each checked by a second; `tools/workflows/` has the way):
+  all claimed the same picture unless said.
+  - *The land under leaf litter*: under the closed forest the litter line replaces the ground's colour whole
+    (`mix(c, litter, 1.0)` where `L.z >= 0.04`), yet the grass-colour block before it runs its 20 to 44 hashes on
+    every forest-floor pixel (`painted.js`, the block from "tall grass" to the litter line). A gate on
+    `smoothstep(0.0, 0.04, L.z) < 1.0` round what only feeds the colour; `gustK`, `grown` and `canopy` are used
+    later and must stay. A change of the land shader's shape: the phone must A/B it (the build 426 lesson).
+  - *Leaf cards are shaded several times over*: a card's fragment has `discard` and writes depth, so it gets no
+    early depth test against other cards; by a reader's own raster 1.2 to 3.0 screens are shaded in full for 0.3 to
+    0.6 screens of visible foliage. A depth-only pass of the cards first, then colour at depth `equal` with no
+    discard, would shade each visible pixel once (two more pipelines, the cards' corners twice; a driver risk).
+  - *Solid plants nearer first*: the chunks are drawn in stored order, which at the Jungle's start bearing is back
+    to front. No discard there, so nearer-first lets the depth test drop what is hidden.
+  - *A plant wholly out of view runs its whole vertex shader*: 30 to 56 % of the solid plants' corners belong to
+    instances outside the view (chunks of 96 m that straddle its edge). A per-instance test before the texture reads
+    needs a safe bound on how far wind, gravity, a ring's shove and felling can move a corner; not while the hole
+    pulls (`F.hole.w`) or the plant is flattened (`tE.z`).
+  - *Sand and snow in a place with neither*: 8.63 ms a run on the phone at build 1076 (2.19 a frame, all of it on
+    one frame in four); in the Jungle every neighbour pair's slide is exactly nought. As a third form under the
+    load-time trial (`shader forms`), which keeps a form only if the phone runs it a tenth faster.
+  - *The clouds' picture is read for points no cloud can stand before*: **dropped, its premise was wrong.** The
+    reader took the base as 1100 m (`CLOUDS.jungle.base`); the code never reads that for the base and puts it at the
+    ground's mean + 100 m in every place (`engine.js`, `cloudbody.js`), so the least distance to a cloud is near
+    nought for an eye on the ground, and murk, rain shafts and smoke break any bound in the very frames that are
+    heavy. What is left of it is a measurement: nobody knows what all the reads of the clouds' picture cost the phone.
+  - Small: three reads on far land whose results are overwritten (`tWind`, `tB`, the two `tX` taps); the land's
+    vertices read 28 texels of which 16 are distinct; the particles' 65,536 cards when none is alive (needs an
+    indirect draw, none is used yet).
+  - Changes the picture, so the owner's: trees handed to their one-card form at twice the size on screen (far
+    broadleaf meshes about 600 thousand triangles -> 130 thousand); ASTC packs.
+
+## The Jungle's speed, round 2: work that was multiplied by nought (2026-12-13, build 1132)
+
+All of it is work whose result the shader itself threw away; none changes what a pixel is worked out from.
+
+- **Proof of the picture.** `tools/tests/stills-exact.js`, build 1131 against this one, 1204 x 540: the Jungle's five
+  views (start, forest, forest-up, 60 m, 300 m) **0 of 650,160 pixels differ in each**; snow, prairie and desert,
+  the start and 60 m up: 0 pixels differ in all six. (Round 1 against build 1127 in those three places: 0 pixels
+  in five views, one pixel by 1/255 in the desert from 60 m.)
+  The land's shader alone, old source against new with the same inputs (`tools/tests/ground-gates.js ?ab=/src0`,
+  now with `?at=x,z,yaw` for a standpoint of one's own, the engine's own form of the shader, and the dithered end
+  of fs it had not known since build 1080): under the roof at [1717, 2002] 92 to 93 % of the land's pixels are
+  the same to the last bit and the rest differ by 3e-8 to 2.4e-7 of the picture's HDR value, which is one step of
+  a 32-bit float; no pixel differs at 8 bits. (Why not bit for bit: `mix(c, litter, 1.0)` is worked as
+  `c + (litter - c)`, so the old litter colour carried the last bit of the grass colour it replaced.)
+- **The frame's triangles** (same views, `?nogov`): start 2,405,279 -> 2,024,642; forest 2,838,635 -> 2,447,819;
+  forest-up 3,323,912 -> 2,951,852; 60 m 2,184,030 -> 1,807,344; 300 m 1,901,895 -> 1,525,209.
+- **What was done.**
+  1. *The land under fallen leaves* (`painted.js`, "tall grass"): where the litter replaces the ground's colour
+     whole (`litterK` = 1), the grass's colour is not worked out: its patchwork, mottle, lean, gust sheen and rim.
+     One branch (`bare`), as the reader's sceptic asked; `gustK`, `grown` and `canopy`, used later, still are. The
+     gust's band is worked out where the grass shows or flowers stand (`bare || B.x > 0.004`), and the flowers'
+     field `tB` is read once, not twice. On the forest floor at the Costs spot (counted from the shader's own
+     text, old source and new) the grass and flower hashes fall from 30.8 to 0.09 a pixel of land and the
+     patchwork's from 1.94 to 0.16; the texture reads stay 28.3.
+  2. *Three small ones in the same shader*: the sand's sheen and grain glints only where sand, snow or playa mud
+     give them a weight (`sheenW != 0.0`; four `pow` and two `smoothstep` a pixel elsewhere); the broken glass's
+     sparkle only where there is glass; the two values the rock's streaks are read with, inside the streaks' own
+     branch.
+     **`?litter=0` builds the shader without all four gates** (the tests are written `true`), for the phone to
+     weigh them: build 426's lesson is that a change of the land shader's shape can cost this phone's compiler
+     several times what it saves, and nothing but the phone shows it. If a Costs run of this build shows the
+     land's row dearer than build 1131's, run it again with `&litter=0`.
+  3. *The trees' shadows* (`TREE_SHADOWS` vs): the shadow's darkness was a product of cheap factors and two reads
+     of the clouds, worked at each of the four corners and then tested against 0.01. Now the cheap factors alone
+     are tested first (under 0.005: both cloud factors are 1 at most, so the old test would have failed too):
+     under a closed roof (`leafy` 1), at night and for a tree not shown, no cloud is read.
+  4. *The plants' leaf cards* (`PLANTS` vs, cutout form): a card's corner leaves with its own colour and is lit
+     in the fragment shader, yet the corner's light (`nl`, `through`, `skyL`, `hotSpot` with its `pow(.., 48)`)
+     was worked out before it left. That block now stands after the cards' return; the same lines, the same
+     order, for everything that is not a card.
+  5. *Far groves no further than a card can be seen* (`drawGroves`): the cards' own shader lets a card go under
+     0.6 of a pixel tall (`px`). The tallest card of a place stands 1.2 x 1.5 times its kind's height (11 m
+     pines, 8 m broad-leaved, 10 m palms), so beyond `tallMax / (0.6 x F.misc.w)` no card of a square can be
+     drawn, and the squares are not sent. On the rig's picture: 105 to 109 thousand cards -> 64 to 66 thousand
+     in all five views. On the phone at 0.75 MP the limit is 11.8 km of the Jungle's 16 km reach, so less; and
+     nothing once the governor's far knob has pulled the reach under it (see below).
+- **The Costs report says more** (`core/bench.js`): after each leg's parts, a line *stage by stage, everything
+  on*: every stopwatch slot's ms a frame at the fastest clock, and for a stage of the simulation what one run
+  costs and in what share of frames it runs. Summed over the leg's blocks with everything on; no more work on
+  the GPU and no longer a run. It is what prices the sand stage in the Jungle, the clouds' march against their
+  history, glow and beams, each of which the parts' table cannot show. And a leg with more than 16 parts now
+  says which were left out (they were dropped without a word; the Jungle has 15).
+- **What the readers' final ranking says** (thirteen agents; every claim checked by a second; full text in the
+  session, the gist here):
+  - **No number in round 1 or 2 is the phone's.** All counts were taken with `?nogov`, level 0. On the prairie at
+    build 426 the phone ended at sharpness 6, plants 3, far 3, the simulation in turns of 4. At those levels the
+    Jungle's frame is another frame: the groves reach 16000 x 0.36 x 0.35 x 1.2 = 2.4 km (a few per cent of the
+    cards counted here), far meshes hand over to their card at 180 to 255 m (about 130 thousand triangles, not
+    600 thousand), grass ends at 31 m. **The phone's Jungle report decides everything below**; the levels it
+    holds are in its two lines 'quality held still' and 'those levels'.
+  - *Next, if the report's `shader forms:` line shows the load-time trial works on the phone and the sand stage
+    costs about 4 ms a run or more in the Jungle*: a third form of 'sand and snow' with one guard a neighbour
+    pair, `if (any(vec4f(lay[0].xy, lay[i].xy) != vec4f(0.0)))` round the slides (both cells without sand and
+    snow: all four slips are exactly nought), made by an exact-text transform as `unroll.js` makes the written-out
+    form, and kept only if the trial finds it a tenth faster. Not a place-level switch: snowfall and powers add
+    sand or snow at run time. This stage lands whole on one frame in four: it is the late frame.
+  - *Then the trees' solid side*: the closed clumps of the far crowns drawn with their hidden half culled
+    (`cullMode: 'front'`: clumps wind clockwise, tubes the other way; trunks and limbs are open and stay
+    two-sided), 225 to 245 thousand triangles in the forest at level 0. To be looked at before it is trusted: a
+    crown wilting in heat, the eye inside a crown, a mirrored view.
+  - *Then the one-card trees*: the quad fitted to the baked tree's own outline in its cell.
+  - *Only if 'trees from afar' + 'the trees' shadows' stay over about 1.5 ms*: per-tree values worked once a
+    tree in a compute pass, not at each corner. *Only if the cards prove to get no early depth test among
+    themselves and cost 1.5 ms or more*: a depth-only pass of the leaf cards first.
+  - Dropped after the second look: smaller targets at the low sharpness steps (the phone's own figures say
+    undrawn area is not paid for), ASTC packs (lossy), a rest gate for the sand stage (it would never hold on
+    the Jungle's floor), ending the clouds' rays at the land (halos), sorting tree instances, finer chunks.
+  - **A fault found on the way, measured, and mended only behind a switch (build 1133, `?edge=1`)**: the plants'
+    chunk test has no room sideways (`seen(centre - half, .., 96)`), so the crown of a tree in the corner of a
+    chunk that is itself just out of view is missing at the picture's edge and comes in whole as the view turns
+    on: a hole of sky in the forest's wall, then leaves. `tools/tests/edge-crowns.js` scans a whole turn with the
+    engine's own planes and test: in the Jungle's thickest forest 31 of the 3,101 trees within 200 m are left out
+    at some heading while a point of their crown is in the picture (30 broadleaves, one kapok; the worst reaches
+    7 % of the picture's width in), each for a few degrees; on the prairie's start, none. Stills of the five worst
+    headings, old against mended: **one shows at all**, 372 pixels of 650,160 at the right rim; in the other four
+    nearer crowns hide it. The mend (`Plants._rim`: a chunk of trees within 200 m that fails the square's test is
+    asked again with the box its crowns really fill, and one still out hands over its shadows alone) takes 30 of
+    the 31. Its price is why it is off: a chunk of that forest holds a hundred broadleaves, so the crowns' box is
+    the square and 11.6 m on every side, three or four more chunks are let in at a heading, 350 trees for the one
+    that shows: **6.4 % more triangles in the frame** (2,137,309 -> 2,275,032 at the heading that shows; a flat
+    margin costs the same). It becomes worth it when a tree out of view no longer costs its corners: the per-tree
+    pass above, or trees sorted within their chunk. The phone can weigh it meanwhile: a Costs run with `&edge=1`.
+  - For the owner's eye, not same-picture: trees handed to their baked card at twice the size on screen (the
+    card is baked from the leafy near tree, the far mesh is six blobs: it may look better, and frees most of the
+    far meshes' triangles); near or far mesh chosen per tree, not per 96 m chunk; a little of what the litter
+    gate frees spent on the forest floor itself, which is one two-tone mix today.
+
+## The ground's materials: nine real scans in place of the AI pictures (2026-12-13, build 1134)
+
+The owner: "ground textures still don't look up to par and the lighting/colors feel a bit bright and cartoony"
+(handoff, section 6, item 1). This is the ground half. **No line of any shader changed, and the GPU holds exactly
+what it held** (two arrays of eight 512 x 512 tiles with all their mips on the phone); what changed is the file
+the tiles are read from, and which of its layers the Prairie is handed.
+
+- **What was wrong with `pbrpack_v3.bin`.** Its eight layers were AI pictures: round cartoon cobbles for the
+  Jungle's rock, one maple leaf stamped in rows for the forest floor, a cliff photographed from the side with its
+  own shadows in it for the sandstone. Their height, roughness and AO maps do not meet themselves across the
+  tile's edges (`pack_ground.py check`: 51 seams flagged, steps of 45 to 160 of 255 across the wrap in the height
+  and AO of every layer; the snow's showed as a grid of straight lines). And **the Prairie was drawn with the
+  Jungle's two materials**: the land's shader tells the Jungle by its trees' style (`isJungle = F.crown.w > 1.5 &&
+  F.crown.w < 2.5`), and `CROWN_STYLE` in `plants.js` gives the Prairie's trees the Jungle's style (2). So the
+  Prairie's open ground was the forest's leaf litter and its rock the Jungle's mossy cobbles, dark against the
+  pale rock beyond the pack's reach.
+- **What ships: `site/assets/aaa/pbrpack_v4.bin`**, 9,594,340 bytes (v3: 6,302,358), the layout of v3 (`BMPB`
+  version 3) with nine layers of 1024 x 1024. Every source is CC0 (public domain), from two libraries only:
+
+  | layer | material | scan | laid |
+  |---|---|---|---|
+  | 0 | sand | ambientCG Ground055S | 1.5 m of ripples on 2.5 m, turned so the ripples lie across the wind |
+  | 1 | sandstone | Poly Haven sandstone_cracks | 2 x 2 on 4.2 m, the photograph's light taken out, eight drawn beds |
+  | 2 | dried mud | Poly Haven mud_cracked_dry_03 | 2 x 2 on 2.6 m |
+  | 3 | dry earth | ambientCG Ground109 | 2.8 m on 2.8 m |
+  | 4 | grey rock | ambientCG Rock023 | once on 4.2 m |
+  | 5 | snow | Poly Haven snow_02, wind ridges from ambientCG Snow008A | 2 x 2 on 3.8 m, twigs and dents covered |
+  | 6 | jungle rock | ambientCG Rock050, a moss film | once on 4.2 m |
+  | 7 | forest floor | Poly Haven dry_decay_leaves | 2.0 m on 3.6 m |
+  | 8 | prairie ground | ambientCG Ground072 (soil strewn with straw) | 1.75 m on 3.6 m |
+
+- **The loader** (`src/gpu/aaapacks.js`). `groundLayersFor(place, layers in the file)` says which layer fills
+  each of the shader's eight materials: a file of eight is taken as it is; from a file of nine the Prairie takes
+  the ninth as its slot 7 and the grey rock (4) as its slot 6, every other place the first eight. A layer that
+  fills no slot of the place is not decoded (the Prairie decodes 21 images, the others 24). **One ground file is
+  asked for, never two**: `pbrpack_v4.bin`, or with **`?ground=3`** the old `pbrpack_v3.bin`, for the owner to
+  compare the two on the phone. (v3 stays in `site/` for that alone: an exception to the handoff's "remove the
+  superseded pack", to be ended, with the `?ground=3` branch, once the owner has accepted v4.) If the file does
+  not come the ground is drawn without materials; there is no silent second choice. The loader's answer carries
+  `groundPack` ('pbrpack_v4.bin, 9 layers, 9594340 bytes' | '... v3 ...' | 'none'), **printed in the Costs
+  report's head** ('; ground ...') and in `ground-look.js`'s log, so a phone report says which ground it weighed.
+- **Why a real scan looked flat at first, and `cavity`.** The shader does not show the pack's colour; it carries
+  the pack's detail onto the land's own painted colour (`pbrMatch`, `painted.js`). Worked through: a texel shows
+  its own darkness only where it is darker than 0.526 of the land's painted luminance (the clamp's upper end);
+  brighter texels come out as 0.82 of the land's and 0.24 of their own, a quarter of their contrast. The AI
+  pictures had near-black cracks (stored 1st percentile 0.03) and dark AO (snow's mean 0.55); a scan with its
+  shade properly taken out has neither, and the first candidates showed a third to a half of v3's detail (model:
+  sd / mean of the displayed value 0.05 to 0.10 against 0.18 to 0.24). Mended in the pack, not the shader: the
+  pack tool's new `cavity` (the albedo times the scan's own AO to a power) with `contrast` and `ao_gain`, layer
+  by layer, and `albedo_gain` set so that the ground near the eye is as bright as it was (table below).
+- **The phone does no more work.** Same shader, same textures, same reads. The one branch the pack's values
+  switch is the specular one (`pbrSpec > 0.005`: roughness under 0.833, or 0.891 for slots 5 and 6); the share
+  of each material that takes it, at the 512 the phone reads, old pack against new: forest floor 9.7 % -> 7.1 %,
+  jungle rock 100 -> 100 (the Jungle, the dearest place, takes it less); prairie ground 9.7 -> 8.2; dry earth
+  0 -> 0; sandstone 31.7 -> 0; dried mud 0.6 -> 1.2; sand 83.7 -> 98.5 and the Snow's grey rock 75.6 -> 98.6
+  (one `pow` on a few more pixels of two places with room to spare; mean weight 0.0078 -> 0.0088 and 0.0060 ->
+  0.0058). Dry earth and grey rock carry one roughness, the old picture's mean, for this. **At load**: 3,291,982
+  bytes more are fetched on a first visit (the packs of a first load go from 33.5-35.2 MB to 36.8-38.5 MB); of the
+  9.59 MB, 1.57 MB (layer 8) is fetched and not decoded in the Desert, the Snow and the Jungle, and 2.30 MB (layers
+  6 and 7) in the Prairie; the file stays in memory for the session as v3's did (3.3 MB more); decoding takes
+  about a sixth longer (a reviewer's libwebp, one thread: 440 ms for v3's 24 images, 510 ms for v4's). Decoded
+  memory on the GPU is unchanged. **Unmeasured until the owner's Costs run**: the phone itself.
+- **Brightness of the near ground, old pack against new** (the same views with both on the rig, build 1133
+  against 1134 with the shipped file; mean 8-bit luma of the picture's lower half, new over old, `walk` then
+  `feet`):
+
+  | material | view | new / old | |
+  |---|---|---|---|
+  | sand | desert dune | 1.005, 1.008 | |
+  | sandstone, the level shelf in the sun | desert start | 0.956, 0.976 | the outlier among like for like |
+  | sandstone, a cliff in shade | desert cliff | 1.005, 0.986 | |
+  | sandstone, a cliff in the sun | desert cliff2 | 0.957, 0.951 | |
+  | dried mud | desert playa | 0.979, 0.976 | |
+  | dry earth | desert hard; snow bare | 1.019, 1.016; 1.015, 1.012 | |
+  | grey rock | snow rock (a face) | 1.000, 1.007 | |
+  | snow | snow start; snow snow | 1.019, 1.020; 1.021, 1.020 | |
+  | forest floor | jungle floor; bare; start | 1.023, 1.031; 1.030, 1.038; 0.998, 0.994 | |
+  | prairie ground | prairie bare; start | 1.017, 1.020; 1.009, 1.012 (`game` 1.002) | |
+  | **the Prairie's rock** | prairie rock | **1.285, 1.297** (`game` 1.229) | another material, see below |
+
+  So like for like the near ground is within 4 % of what it was (5 % on the sandstone in the sun; in linear light
+  that is 10 to 12 %). **The Prairie's rock is the exception and is meant**: it was the Jungle's dark wet rock and
+  is the grey rock now, a quarter to three tenths brighter, which brings it level with the land around it (a
+  verifier: the near rock was 0.27 to 0.32 against 0.38 for the land past the pack's reach, now 0.36 to 0.39; the
+  dark disc round the player is gone). The same outcrop drawn with layer 6 by a scratch build (`take[6] = 4` left
+  out): 1.026, 1.035, a dark mossy rock without a grid; kept for the Jungle, not for the Prairie. (Its `game`
+  still was not taken: the run met its time limit.) The Jungle's own rock views (under water) are 1.001.
+  The pictures are also **calmer**: the spread of L* over the ground fell on the sandstone (8.9 -> 5.3 on the
+  shelf, 10.3 -> 5.2 on the sunlit cliff, 9.2 -> 7.1 in shade), the sand (4.6 -> 3.6), the mud (12.8 -> 10.5), the
+  Prairie's ground (3.2 -> 2.0) and the Snow's rock (6.1 -> 4.9), and is as it was elsewhere: the old pictures'
+  fat dark lines and inked shadows are what went.
+- **What the stills show and what they do not.** By eye, old over new at every view (`walk`, `feet`): clearly
+  more real are the Desert's shelf (smooth pink slabs with fat shadows became cracked sandstone), both cliffs
+  (the inked smears of a photographed cliff's own shadows became a rock face with thin partings), the dune, the
+  playa (the doubled dark lines went), the hard ground and the Snow's bare ground (dark blots and straight seam
+  lines went), the snow (the grid of lines went), the Snow's rock (cracked clay became fractured rock) and the
+  Prairie (no leaf stamps, no cobbles). **Different rather than better at the rig's levels**: the forest floor
+  (the repeating leaf is gone; what shows is irregular two-tone patches, not litter one could name) and the
+  Prairie's ground (plain). And the rig cannot show the phone's near ground: see `ground-look.js`'s head. With
+  `?nogov` a still is drawn at 962 x 432 and stretched, on the pack's levels 2 to 4; the phone draws 546 to 1093
+  rows, 0.9 to 1.9 levels finer near the player, trilinear, and v4 differs from v3 most in exactly those levels
+  (relief of the normals at level 0, a reviewer's measure at a 35 degree sun: sand 15.9 % against v3's 4.5,
+  sandstone 17.5 against 1.7, mud 14.7 against 6.7). So close-ups were taken too (`near` with `&res=0`: level 0
+  on the rig's screen, the old pack beside for the Desert, the Prairie's ground and the Snow's bare ground). In
+  them: the sandstone is a gritty cracked surface where the old was smooth slabs with shadow gullies; the sand's
+  ripples are finer and sharper (the old showed a cross-hatch of blots and a straight seam); the hard ground and
+  the Snow's bare ground lost straight seam lines and painted tufts; the Prairie's ground is straw and twigs on
+  soil where the old was maple leaves; the Prairie's rock is a crisp jointed slab. Less sure: on the playa the
+  scan's dense fine cracks lie under the land's own drawn cracks (the shader's, the same with both packs), busier
+  than the old; the forest floor at level 0 is overlapping leaves one can recognise, but flat, in two tones (the
+  transfer keeps the land's green); the jungle rock at four to five times magnification shows its single-texel
+  lichen specks as blocks, nearer than any game camera comes. Nothing in them is broken: no seam, no grid, no
+  relief the wrong way up. (The angular pale patches on the Snow's bare ground are the land's own paint, there
+  with both packs.)
+  **So the first few metres on the phone are the owner's to judge**, against `?ground=3` at the same spot: sand,
+  sandstone, playa and the Prairie's ground first.
+- **Colour** (CIELAB on the same stills). The sandstone scan is more orange than the picture it replaces, as the
+  far mesas are (which have no pack); with its saturation taken down (`albedo_sat` 0.80) the rock near the eye is
+  still **10 to 16 % stronger in colour and 6 degrees more orange** than it was (chroma 17.4 -> 19.8 on the cliff
+  in shade, 18.9 -> 22.0 on the shelf, 27.0 -> 29.7 on the sunlit cliff, where the hue moved 1.5 degrees). Left
+  there for the owner's eye in the colour round, not matched further. Elsewhere chroma moved by 1.6 or less
+  (sand +1.1, mud +0.9, forest floor +1.0 to +1.6, snow and grey rock down by under 1). The Prairie's ground
+  turned 4 to 9 degrees from brown toward olive (hue 94 -> 103 without the grass), the leaf litter is tinted
+  toward the old brown; under the forest's roof the land's own green still leads (the shader's transfer), so the
+  floor reads olive, as before.
+- **Known limits, left as they are** (each would need the shader, which this round did not touch):
+  - *Sandstone lies flat and stands as cliffs with the same tile.* Beds give a cliff its layers and a rock shelf
+    stripes. The beds are now mostly relief and thin partings with a little tone (`bedding ... 1.6 ... tone 0.6`):
+    on the Desert's opening shelf they read as long cracks all running one way, and a cliff has less layer
+    contrast than the old photograph of a cliff had. The mend is a slot of its own for walls (`wallMode`), not a
+    better picture.
+  - *The Prairie's open ground is plain beyond a couple of metres* (its straw is fine detail; the mips average
+    it away). Right material, little to look at; the grass covers most of it in play.
+  - *The Jungle's rock is hardly ever seen dry*: in its home only the rims of the lakes' bowls are rock (0.06 %
+    of the cells), under water. It was looked at on the Prairie's outcrop with a scratch build that leaves the
+    Prairie on layer 6. Laid 2 x 2 (life size) its cracks came back every 2.1 m as a grid; it is laid once now.
+  - *The grey rock has straight joints* (the scan's own): on the Prairie's level outcrop they can read as laid
+    slabs. On the Snow's valley sides, upright, they read as beds.
+  - The Prairie's ground and the forest floor are laid at about twice life size (1.75 m and 2.0 m of scan on a
+    3.6 m tile), for something to show at the distances the game's camera keeps; from 0.7 m the straw reads as
+    chips.
+  - Only the Prairie has `game` camera stills; the other places were judged from `walk`, `feet` and `near`.
+  - Layers 1, 2 and 5 are laid 2 x 2 and so repeat every half tile; no still shows a grid (the shader's warp).
+  - The seams between a cliff's facets in `wallMode` are the shader's, as before.
+- **The tools** (`tools/aaa/`, Python with numpy and Pillow; nothing of them ships):
+  `python3 -I tools/aaa/ground_build.py tools/aaa/ground_v4.json <empty work folder> <out.bin>` fetches the scans
+  (`ground_fetch.py`: Poly Haven and ambientCG only, https only, **every file held to the sha256 pinned in the
+  recipe**, a zip's pictures alone written out), prepares four of them (`ground_v4_prep.py`: sandstone de-lit and
+  bedded, snow cleaned and ridged, jungle rock healed and mossed), builds (`pack_ground.py build`: resample with
+  wrap-around taps, `cavity`, de-lighting, the WebP's colour loss undone ahead of the encoder for the normals;
+  fails on a seam or a normal of the wrong sign) and checks the file read back. Run from an empty folder with
+  fresh downloads it gives the shipped file byte for byte (`_pack_sha256`; with the versions in `_built_with`),
+  and run a second time over the same folder it gives it again; a reviewer's own rebuild, in another folder, of
+  the candidate before the last was byte for byte mine too. (On this one machine: other versions of Pillow or
+  libwebp may encode differently, hence `_built_with`.) `pack_ground.py` also has `sheet` (every map, lit, tiled
+  3 x 3), `check`, `extract` and `selftest`.
+  `tools/tests/ground-pack.test.mjs` (127 checks, no GPU): the layer table; the two facts that make the Prairie
+  need it (pinned: `CROWN_STYLE`, and the shader's whole choice of material as one hashed text); the shipped
+  files; the recipe and the pack held to each other by two hashes (`_pack_sha256`, `_recipe_sha256`: a recipe
+  edited without a rebuild fails); and **the real `loadAAAPacks` on a stub device**, both ways of handing the
+  pack to the GPU, four places, both packs: which layer lands in which tile, one file asked for, what is
+  decoded, what is reported. Twelve deliberate breakages of loader, shader, style table and file all fail it.
+  `tools/tests/ground-look.js` (rig): the same views of each material before and after; cameras `walk`, `feet`,
+  `game`, and `near` (0.7 m over the ground; with `&res=0` the pack's level 0 fills the rig's screen).
+- **What the four reviewers and their verifiers changed** (loader, tools, picture, phone; each finding checked by
+  a second agent): the loader's silent fall-back to v3 taken out and the loaded file reported; the unit test
+  rebuilt round the real loader (11 of 12 breakages had passed the first one); sha256 pins on every download
+  (ambientCG serves its zips through a redirect to a storage host); the build made able to fail; the jungle
+  rock's grid; the sandstone's saturation and stripes; the leaf litter's lost brown; roughness held to the old
+  pack's so that no place takes the specular branch more than a few points oftener; and the sentences above about
+  brightness, load cost and what the rig's stills can show, each first written more favourably than the
+  measurements allow.
+- **Left for the next part** (the lighting and colour half; it needs the owner's eye, so nothing was changed):
+  the rig's stills are not over-bright by the numbers (mean about 100 of 255, 99th percentile 222 or under), so
+  the tone curve was left alone; what reads as "cartoony" is more likely saturation and the painted land colour
+  than exposure. For speed, noted in passing: the far trees' impostor cards are 13.1 % opaque, the rest of each
+  card is drawn for nothing.
+
+## The Jungle's speed, round 3: leaves lit once, plants read once (2026-12-14, build 1135, after the owner's report on build 1133)
+
+The owner's Costs report of build 1133 in the Jungle is kept whole in `tools/workflows/phone-1133-jungle.txt`. The
+phone held resolution 6, plants 3, far 3, clouds 3, simulation 2, particles 0; on the ground the frame took
+46.62 ms against a budget of 33.4. The parts by what leaving each out saves: land 32.75 ms (the land's own pixels
+and what it hides: it is the floor every other part's pixels are tested against), trees 24.19, plants of all kinds
+22.76, clouds 12.74, leaf cards 7.72 +- 0.19, trees from afar 5.39 +- 0.42, tree shadows 4.91 +- 0.98, flowers 1.29,
+sky 0.86, far groves 0.63. Hovering 300 m: 45.59 ms, trees from afar 6.64, shadows nothing measurable, leaf cards
+0.41. The sharpness sweep gives the picture's pass as 21.8 ms + 14.2 ms a megapixel: two thirds of it does not
+shrink with the picture, so it is work a plant or a corner, or pixels hidden behind others.
+
+- **What the phone does with a shader that may discard** (from the open driver's source, Mesa's freedreno/turnip,
+  which documents the chip's depth modes: [lrz.html](https://docs.mesa3d.org/drivers/freedreno/hw/lrz.html),
+  [MR 5298](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/5298),
+  [MR 25345](https://gitlab.freedesktop.org/mesa/mesa/-/merge_requests/25345),
+  [Igalia on LRZ](https://blogs.igalia.com/dpiliaiev/adreno-lrz/)): a fragment shader that can `discard` and writes
+  depth runs before its pixel's depth test (early coarse test only, then the shader, then the fine test), and
+  writes nothing into the coarse depth. So leaf cards hide nothing from each other: each card's pixels in front of
+  the land and the trunks are lit in full, then most are thrown away. The phone runs Qualcomm's own driver, not
+  Mesa, and Qualcomm's Snapdragon game developer guide (as a reviewer quoted it) is blunter: early depth rejection
+  is off for any shader that uses discard. Mesa's turnip also notes that Qualcomm's driver turns the coarse test
+  off for a depth test of 'equal'. Only a shader without discard is sure to be tested before it runs.
+- **Counting it** (`tools/tests/frag-census.js`, new, with `tools/tests/keep-pipelines.init.js` and
+  `tools/phys.cjs --init`): one frame of the game replayed with each pipeline of the picture's pass swapped for a
+  stand-in that counts the pixels its fragment shader runs on, in the phone's way (a part that discards and writes
+  depth counted against the depth of the parts that do not) and the ideal way (every pixel against all drawn before
+  it). At the Costs spot, the phone's picture (1162 x 644, 748,328 pixels), its levels, the let-go settled:
+  | part (build 1134) | pixels shaded | of which a pixel's nearest | draws |
+  |---|---|---|---|
+  | leaf cards | 2,073,721 (2.77 pictures) | 254,299 pixels touched; ideal order 1,346,691 | 8 |
+  | solid plants | 693,484 | 307,695 | 25 |
+  | flowers | 208,151 | 180,701 | 22 |
+  | land | 153,567 | 153,566 | 1 |
+  | trees from afar | 87,782 | 16,840; ideal 30,720 | 92 |
+  | tree shadows | 1,470 | 305 | 117 |
+  From 300 m up the far cards are the pixels: 3,637,224 shaded (4.86 pictures) on 278,973, ideal 1,538,493; the
+  shadows 818,421 on 150,498.
+- **A flaw in this round's first counts.** The plants' level sets how far trees are let go (`treeLetGo` 2 at plants
+  3), but the engine eases toward it over about a second (`Plants.glide`), and the census tools counted two to five
+  frames after setting the levels: let-go about 1.35, too many groves, too few far cards. `frame-census.js`,
+  `frag-census.js`, `quad-fill.js` and `view-share.js` now wait for the settled value (`settle()`) and print it. Settled,
+  at the Costs spot: 3,887 trees as meshes, 34,407 far cards, 34,546 shadow quads.
+- **What was done** (each has a switch that gives the old way, for the phone to weigh it):
+  1. *Plant facts* (`?facts=0`). Every plant's vertex shader read the fields at its foot (height, soil, burn, shade,
+     wind, marks, paint, gravel, moisture: 12 texel loads, the height bilinear) at every corner of its mesh: a
+     broadleaf's 184 triangles read them 552 times. Now a compute pass (`PLANT_FACTS`, run before the picture's
+     pass) reads them once for each plant about to be drawn and writes a row of 96 bytes; the solid and cutout
+     pipelines take the rows as their instance buffer. The trees cut by the Sword keep the old form (few, and their
+     rows are their own). The values are the same texels read the same way, so the picture is the same to the bit.
+     The pass has its own stopwatch, `pass: plant facts`, in the Costs report.
+  2. *Nearest first* (`?nearfirst=0`). The solid plants (trunks, limbs, solid crowns: nothing that discards) within
+     250 m are drawn a chunk at a time, nearest chunk first, so the depth test takes what a nearer trunk covers
+     before it is lit. Farther chunks are joined into one draw as before (each chunk on its own cost 98 draw calls
+     more from 300 m up).
+  3. *Far trees, the fourth corner* (`?farflat=0`). A far tree's card is a strip of four corners; its two triangles
+     take their flat values (colour, light, the air between it and the eye, the view cell) from their first
+     corner. Corner 3 is first in no triangle, whichever way the first corner is read (Vulkan's, the phone's: 0 and
+     1; the WebGPU spec's text: 0 and 2), so it now stops once its place is known: the sky's picture and the clouds
+     are read a quarter less. (Stopping corner 2 too would halve them on the phone, but could draw wrong trees on a
+     browser that takes the spec's reading: a reviewer's catch.)
+  4. *Leaf cards lit once* (`?cover=0`). The leaf cards are drawn twice. First with a shader that only decides
+     whether the pixel is leaf (the same texture read and cut-off as before) and writes the nearest leaf's depth,
+     no colour; its vertex shader stops at the place (a pipeline constant, `COVER_ONLY`: no colour, air or clouds).
+     Then with the full shader, depth tested for equal and not written, and no discard: the first pass has already
+     decided, and a shader without discard is tested before it runs on any driver. The place is `@invariant` in
+     both, so their depths agree to the bit. A leaf at exactly the depth of something drawn before it (the land, a
+     trunk, another leaf) now wins that pixel; before, the first drawn did.
+     The leaf cards' runs that near-first leaves apart are joined again where their rows follow on (they are not
+     sorted, so splitting them gained nothing).
+- **Proof of the picture** (`tools/tests/stills-exact.js`, build 1134 against this one, 1204 x 540): changes 1 to 3
+  in their first form (corners 2 and 3 stopped, every chunk within reach on its own, both more than now): the
+  Jungle's forest and 300 m views 0 of 650,160 pixels differ. The build as shipped, with 4: Jungle 300 m 0; Jungle
+  forest 25 pixels (20 by 1/255, the largest 7/255; likely the invariant place rounding a few leaf edges otherwise,
+  and ties at one depth now going to the last drawn; a lost leaf would differ by far more). Snow and desert at the
+  start and 60 m up: 0. Prairie: start 0, 60 m up 3 pixels by 1/255. With all four switches off
+  (`?facts=0&nearfirst=0&farflat=0&cover=0`): the Jungle's forest and 300 m views 0 pixels differ.
+- **The census again, this build** (same spot, same levels): leaf cards' first pass 2,073,945 pixels, with a
+  shader that reads one texel and decides; their **full shader 201,544 pixels** (was 2,073,721: ten times fewer,
+  each pixel once but 2). Solid plants 601,494 (was 693,484: 13 % fewer, nearest first). Everything else the same
+  to within a few pixels. From 300 m up nothing changes (there are no leaf cards). Draw calls in the picture's
+  pass: 311 on the ground (was 280: the leaf cards' 6 twice, and solid chunks within 250 m on their own), 283 from
+  300 m up (283). The forest still from stills-exact: 2,447,819 triangles sent, 374 draws -> 2,679,079 and 408
+  (the leaf cards' triangles are sent twice; the first time their vertex shader stops at the place).
+- **Not done, and why.**
+  - *The shadows* (4.91 ms on the ground, nothing from 300 m up). On the ground almost no shadow pixel is drawn
+    (349 in the whole picture: under the roof within 190 m the shader drops them, and beyond, the trees in front
+    hide them), and 300 m up 45 thousand quads with 849 thousand pixels cost nothing measurable. So the cost is
+    neither pixels nor the vertex shader as such; it is per quad that leaves the vertex shader and lands behind the
+    forest (about 175 ns each: likely the chip running the corners again for every tile the quad touches). Doing
+    each tree's shadow once in a compute pass (as the facts) would cut that; it moves arithmetic, not only reads,
+    so it may not be exact to the bit. Next round, with this report's answer to whether the facts helped.
+  - *The far cards' squares fitted to the tree* (a reader's design: each impostor cell's safe box made at load
+    from the uploaded pack; a third fewer card pixels). Not exact to the bit (the rasteriser rounds moved corners
+    differently); waits for the phone to show the cards are pixel-bound.
+  - The readers of the leaf cards, the solid plants' view cull and the simulation and clouds did not finish (their
+    budget ran out); the census above covers the leaf cards; the other two are open.
+- **In the Costs report** the facts pass has its own line, `pass: plant facts`, counted in the picture's group
+  (the reads it does were the picture pass's before). With the leaf cards left out by the Costs run, plants that
+  have nothing but leaf cards get no rows either, so the leaf cards' line weighs their facts too.
+- **Reviewed** by two agents, one for the logic and one for the WebGPU spec and the phone's driver; what they
+  changed is in 3 and 4 above, and `destroy()` frees the two new buffers.
+- **Phone switches added**: `?facts=0`, `?nearfirst=0` (not `?near=0`: that is the land's fine grains, build 1053; the
+  first form of this round used it and the all-off check caught it), `?farflat=0`, `?cover=0`. New tools: `frag-census.js`,
+  `keep-pipelines.init.js`, `quad-fill.js`, `view-share.js`; `phys.cjs --init <file>`.
 
 ## Sand runs down the face and skips off the crest (2026-12-13, physics-gpt, build 1124)
 A slide used to put motes up to a metre above the face, already at wind speed. In a crosswind they covered the dune

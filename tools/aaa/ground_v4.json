@@ -1,0 +1,456 @@
+{
+ "note": "ground pack v4, nine layers: the shader's eight materials and, ninth, the Prairie's open ground (the loader hands it to the Prairie as slot 7, and the grey rock as its slot 6: src/gpu/aaapacks.js groundLayersFor). Built by tools/aaa/ground_build.py; every scan is CC0 (Poly Haven, ambientCG).",
+ "size": 1024,
+ "quality": [
+  89,
+  89,
+  85
+ ],
+ "max_mb": null,
+ "precompensate": true,
+ "layers": [
+  {
+   "name": "0 sand Ground055S",
+   "source": "ambientCG Ground055S (photogrammetry), 1.5 m, drawn on 2.5 m",
+   "license": "CC0 1.0",
+   "url": "https://ambientcg.com/view?id=Ground055S",
+   "albedo": "src/s0_Ground055S/Ground055S_1K-JPG_Color.jpg",
+   "height": "src/s0_Ground055S/Ground055S_1K-JPG_Displacement.jpg",
+   "rough": "src/s0_Ground055S/Ground055S_1K-JPG_Roughness.jpg",
+   "ao": "src/s0_Ground055S/Ground055S_1K-JPG_AmbientOcclusion.jpg",
+   "normal": "src/s0_Ground055S/Ground055S_1K-JPG_NormalDX.jpg",
+   "normal_convention": "dx",
+   "rotate": 270,
+   "repeat": 1,
+   "albedo_tint": [
+    1.35315,
+    1.1445999999999998,
+    1.1998900000000001
+   ],
+   "normal_strength": 1.2,
+   "rough_gain": 1.4,
+   "ao_gain": 1.8,
+   "contrast": 2.0,
+   "cavity": 1.0
+  },
+  {
+   "name": "1 sandstone sandstone_cracks + beds",
+   "source": "Poly Haven sandstone_cracks, 2.0 m, 2 x 2 on 4.2 m",
+   "license": "CC0 1.0",
+   "url": "https://polyhaven.com/a/sandstone_cracks",
+   "albedo": "prep/s1_sandstone_beds/albedo.png",
+   "height": "prep/s1_sandstone_beds/height.png",
+   "rough": "prep/s1_sandstone_beds/rough.png",
+   "ao": "prep/s1_sandstone_beds/ao.png",
+   "normal": "prep/s1_sandstone_beds/normal_dx.png",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 0.76,
+   "albedo_tint": [
+    1.0,
+    0.7,
+    0.78
+   ],
+   "normal_strength": 1.3,
+   "ao_gain": 1.2,
+   "albedo_sat": 0.8,
+   "note": "prepared by ground_v4_prep.py sandstone, then bedding 1.6 8 7 2 1.0 0.6: de-lit, blotches flattened, laid 2 x 2, eight drawn beds along the rows (a thin dark parting, relief, and a little tone and tint: the tile also lies flat on the rock shelf, where beds of different shade are stripes); the maps are already in the final layout",
+   "contrast": 1.4,
+   "height_levels": "none",
+   "cavity": 1.0,
+   "_colour_note": "the scan is more orange than the picture it replaces, as the far mesas are; its saturation is taken down to bring the rock near the eye toward what it was. Measured on the engine's stills (CIELAB, old pack -> this): chroma 17.4 -> 19.8 on a cliff in shade, 18.9 -> 22.0 on the level shelf, 27.0 -> 29.7 on a cliff in the sun (10 to 16 % stronger), hue 6 degrees toward orange on the first two and 1.5 on the third, L* 0.1 to 1.5 lower"
+  },
+  {
+   "name": "2 dried mud mud_cracked_dry_03",
+   "source": "Poly Haven mud_cracked_dry_03, 1.5 m, 2 x 2 on 2.6 m",
+   "license": "CC0 1.0",
+   "url": "https://polyhaven.com/a/mud_cracked_dry_03",
+   "albedo": "src/s2_mud_cracked_dry_03/mud_cracked_dry_03_diff_1k.jpg",
+   "height": "src/v4png_mud_cracked_dry_03/mud_cracked_dry_03_disp_1k.png",
+   "rough": "src/s2_mud_cracked_dry_03/mud_cracked_dry_03_rough_1k.jpg",
+   "ao": "src/s2_mud_cracked_dry_03/mud_cracked_dry_03_ao_1k.jpg",
+   "normal": "src/v4png_mud_cracked_dry_03/mud_cracked_dry_03_nor_dx_1k.png",
+   "normal_convention": "dx",
+   "repeat": 2,
+   "albedo_gain": 0.84,
+   "albedo_sat": 0.55,
+   "normal_strength": 0.5,
+   "rough_gain": 1.14,
+   "ao_gain": 1.0,
+   "cavity": 1.5,
+   "contrast": 1.3
+  },
+  {
+   "name": "3 dry earth Ground109",
+   "source": "ambientCG Ground109 (photogrammetry), 2.8 m, drawn on 2.8 m",
+   "license": "CC0 1.0",
+   "url": "https://ambientcg.com/view?id=Ground109",
+   "albedo": "src/s3_Ground109/Ground109_1K-JPG_Color.jpg",
+   "height": "src/s3_Ground109/Ground109_1K-JPG_Displacement.jpg",
+   "rough": 0.92,
+   "ao": "src/s3_Ground109/Ground109_1K-JPG_AmbientOcclusion.jpg",
+   "normal": "src/s3_Ground109/Ground109_1K-JPG_NormalDX.jpg",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 0.682,
+   "albedo_sat": 0.7,
+   "albedo_tint": [
+    1.08,
+    1.0,
+    0.9
+   ],
+   "delight": 0.5,
+   "delight_radius": 0.08,
+   "delight_chroma": 0.6,
+   "normal_strength": 1.0,
+   "contrast": 1.3,
+   "cavity": 1.0,
+   "_rough_note": "one roughness everywhere, the mean of the picture this replaces, none of which was under 0.833 where the shader's specular branch switches on: with the scan's own map a twentieth of this layer would be"
+  },
+  {
+   "name": "4 grey rock Rock023",
+   "source": "ambientCG Rock023 (photogrammetry), size not published (taken as 1.5 to 3 m), drawn on 4.2 m: bedded, jointed grey rock",
+   "license": "CC0 1.0",
+   "url": "https://ambientcg.com/view?id=Rock023",
+   "albedo": "src/s4_Rock023/Rock023_1K-JPG_Color.jpg",
+   "height": "src/s4_Rock023/Rock023_1K-JPG_Displacement.jpg",
+   "rough": 0.82,
+   "ao": "src/s4_Rock023/Rock023_1K-JPG_AmbientOcclusion.jpg",
+   "normal": "src/s4_Rock023/Rock023_1K-JPG_NormalDX.jpg",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 0.58,
+   "albedo_tint": [
+    0.97,
+    1.0,
+    1.04
+   ],
+   "normal_strength": 0.8,
+   "ao_gain": 2.5,
+   "note": "the scan as it is; its own AO deepened and laid into the colour",
+   "cavity": 1.5,
+   "contrast": 1.4,
+   "_rough_note": "one roughness everywhere, the mean of the picture this replaces: the scan's own map is nearly flat (0.61, sd 0.03), smoother than that picture's, and does not meet itself across the tile's left and right edges"
+  },
+  {
+   "name": "5 snow snow_02 + Snow008A ridges",
+   "source": "Poly Haven snow_02 (2.0 m, laid 2 x 2 on 3.8 m by the prep script) with wind ridges from ambientCG Snow008A (procedural)",
+   "license": "CC0 1.0",
+   "url": "https://polyhaven.com/a/snow_02 ; https://ambientcg.com/view?id=Snow008A",
+   "note": "prepared by ground_v4_prep.py snow ... src/s5_Snow008A 1.1: marks covered, halos flattened, normal re-centred, ridges added; the maps are already in the final layout. rough_gain and height_gain are set so that the shader's glint lights about as many pixels as on v3",
+   "albedo": "prep/s5_snow_02_sastrugi/albedo.png",
+   "height": "prep/s5_snow_02_sastrugi/height.png",
+   "rough": "prep/s5_snow_02_sastrugi/rough.png",
+   "ao": null,
+   "normal": "prep/s5_snow_02_sastrugi/normal_dx.png",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 1.5,
+   "normal_strength": 1.0,
+   "rough_gain": 0.6,
+   "height_depth": 0.02,
+   "ao_gain": 0.8,
+   "height_gain": 1.25,
+   "contrast": 1.5,
+   "cavity": 0.25
+  },
+  {
+   "name": "6 jungle rock Rock050 + moss film",
+   "source": "ambientCG Rock050 (photogrammetry), size not published (taken as about 2 m), drawn once over 4.2 m (about twice life size)",
+   "license": "CC0 1.0",
+   "url": "https://ambientcg.com/view?id=Rock050",
+   "note": "prepared by ground_v4_prep.py rock ... 0.12 0.84 1: lichen dots and scars healed, a dark moss film over about 12 % of the area. Laid once over the tile: laid 2 x 2 (life size) its cracks came back every 2.1 m, a grid the eye finds",
+   "albedo": "prep/s6_Rock050/albedo.png",
+   "height": "prep/s6_Rock050/height.png",
+   "rough": "prep/s6_Rock050/rough.png",
+   "ao": "prep/s6_Rock050/ao.png",
+   "normal": "prep/s6_Rock050/normal_dx.png",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 0.9,
+   "albedo_tint": [
+    0.95,
+    1.0,
+    0.92
+   ],
+   "normal_strength": 1.0,
+   "albedo_sat": 0.75,
+   "contrast": 1.8,
+   "ao_gain": 2.5,
+   "cavity": 2.0
+  },
+  {
+   "name": "7 forest floor dry_decay_leaves",
+   "source": "Poly Haven dry_decay_leaves, 2.0 m, drawn on 3.6 m (leaves 1.8 x life size)",
+   "license": "CC0 1.0",
+   "url": "https://polyhaven.com/a/dry_decay_leaves",
+   "albedo": "src/s7_dry_decay_leaves/dry_decay_leaves_diff_1k.jpg",
+   "height": "src/v4png_dry_decay_leaves/dry_decay_leaves_disp_1k.png",
+   "rough": "src/s7_dry_decay_leaves/dry_decay_leaves_rough_1k.jpg",
+   "ao": "src/s7_dry_decay_leaves/dry_decay_leaves_ao_1k.jpg",
+   "normal": "src/v4png_dry_decay_leaves/dry_decay_leaves_nor_dx_1k.png",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 0.7,
+   "albedo_sat": 0.8,
+   "normal_strength": 1.2,
+   "rough_gain": 1.125,
+   "albedo_tint": [
+    1.0,
+    0.95,
+    0.9
+   ],
+   "ao_gain": 2.2,
+   "_rough_note": "below 0.833 the shader's specular branch switches on for this slot; 9.7 % of the old pack's layer was below it at the phone's 512, this one is kept at or under that",
+   "contrast": 2.0,
+   "cavity": 1.0
+  },
+  {
+   "name": "8 prairie ground Ground072",
+   "source": "ambientCG Ground072 (photogrammetry), 1.75 m, drawn on 3.6 m (the Prairie takes it as slot 7): soil strewn with straw-coloured chips, about twice life size so that they read as dead stalks at the phone's 512 texels",
+   "license": "CC0 1.0",
+   "url": "https://ambientcg.com/view?id=Ground072",
+   "albedo": "src/s8_Ground072/Ground072_1K-JPG_Color.jpg",
+   "height": "src/s8_Ground072/Ground072_1K-JPG_Displacement.jpg",
+   "rough": "src/s8_Ground072/Ground072_1K-JPG_Roughness.jpg",
+   "ao": "src/s8_Ground072/Ground072_1K-JPG_AmbientOcclusion.jpg",
+   "normal": "src/s8_Ground072/Ground072_1K-JPG_NormalDX.jpg",
+   "normal_convention": "dx",
+   "repeat": 1,
+   "albedo_gain": 0.4,
+   "albedo_sat": 0.85,
+   "delight": 0.5,
+   "delight_radius": 0.08,
+   "normal_strength": 1.2,
+   "rough_gain": 1.7,
+   "cavity": 1.5,
+   "ao_gain": 2.1,
+   "contrast": 1.8,
+   "_rough_note": "below 0.833 the shader's specular branch switches on for this slot; 9.7 % of the old pack's layer was below it at the phone's 512, this one is kept at or under that"
+  }
+ ],
+ "_sources": [
+  {
+   "dir": "src/s0_Ground055S",
+   "from": "ambientcg",
+   "id": "Ground055S",
+   "file": "Ground055S_1K-JPG.zip",
+   "sha256": {
+    "Ground055S_1K-JPG.zip": "fd6e6e18af63b517533122c933c4b47de8d0a1b27199287e40f0219610664fe7"
+   }
+  },
+  {
+   "dir": "src/s1_sandstone_cracks",
+   "from": "polyhaven",
+   "id": "sandstone_cracks",
+   "res": "1k",
+   "format": "jpg",
+   "maps": [
+    "Diffuse",
+    "Rough",
+    "AO"
+   ],
+   "sha256": {
+    "sandstone_cracks_diff_1k.jpg": "cf381bbcf60aac570ce895719025a2b7adae7c03369b3d545b4f52f94e57e0e9",
+    "sandstone_cracks_rough_1k.jpg": "4995b3ce148ceef48ea3bc0b83a8799fd0bf38e00c75677ff2de857a7d4cbdbb",
+    "sandstone_cracks_ao_1k.jpg": "b2b0577e85c1ae95d088cc06e5d013730a98b75dc9735b72b76268299b387b87"
+   }
+  },
+  {
+   "dir": "src/v4png_sandstone_cracks",
+   "from": "polyhaven",
+   "id": "sandstone_cracks",
+   "res": "1k",
+   "format": "png",
+   "maps": [
+    "Displacement",
+    "nor_dx"
+   ],
+   "sha256": {
+    "sandstone_cracks_disp_1k.png": "392254d0851e84d1750a679a7add8f96d4043c3634763758f738762a55d3c8c2",
+    "sandstone_cracks_nor_dx_1k.png": "dcab5d2b017e3f6c72fd98b43da817f8e7535d7a669e5ef241c9dfabcdf34b14"
+   }
+  },
+  {
+   "dir": "src/s2_mud_cracked_dry_03",
+   "from": "polyhaven",
+   "id": "mud_cracked_dry_03",
+   "res": "1k",
+   "format": "jpg",
+   "maps": [
+    "Diffuse",
+    "Rough",
+    "AO"
+   ],
+   "sha256": {
+    "mud_cracked_dry_03_diff_1k.jpg": "b49e3d76bbb142c30ce938327f42ffdfd465429dd694fb5c2b731de08d7f6310",
+    "mud_cracked_dry_03_rough_1k.jpg": "1974f1d5eab7f00fafa8dad778ceb60829d87d47c92c12cdff75e272ee651362",
+    "mud_cracked_dry_03_ao_1k.jpg": "45f3733f24c1f43a6a2ed195f3d422687d84a5a58032d34e11be15da7d94b899"
+   }
+  },
+  {
+   "dir": "src/v4png_mud_cracked_dry_03",
+   "from": "polyhaven",
+   "id": "mud_cracked_dry_03",
+   "res": "1k",
+   "format": "png",
+   "maps": [
+    "Displacement",
+    "nor_dx"
+   ],
+   "sha256": {
+    "mud_cracked_dry_03_disp_1k.png": "94bf67ad8ccdedb47f90a13117fa91e1d4c64e1d7a9b7e97d8969d20443ec9ae",
+    "mud_cracked_dry_03_nor_dx_1k.png": "f6978cbc4a0a69c19067d73583eaa88b6b336992cb4e5c25928c3aec2b9b3148"
+   }
+  },
+  {
+   "dir": "src/s3_Ground109",
+   "from": "ambientcg",
+   "id": "Ground109",
+   "file": "Ground109_1K-JPG.zip",
+   "sha256": {
+    "Ground109_1K-JPG.zip": "be2cdb97845d895bddcf75f3d7a307301e1cb22dee2c41c47b9af0b64ee0db3d"
+   }
+  },
+  {
+   "dir": "src/s4_Rock023",
+   "from": "ambientcg",
+   "id": "Rock023",
+   "file": "Rock023_1K-JPG.zip",
+   "sha256": {
+    "Rock023_1K-JPG.zip": "8793a32778c79cd62eb26a200c85b3747d119e7c570a7318bd124fb8342a7b04"
+   }
+  },
+  {
+   "dir": "src/s5_snow_02",
+   "from": "polyhaven",
+   "id": "snow_02",
+   "res": "1k",
+   "format": "jpg",
+   "maps": [
+    "Diffuse",
+    "Rough"
+   ],
+   "sha256": {
+    "snow_02_diff_1k.jpg": "523a4e69c90b96d787dd69b897f29a2b3761a017024405c60aa630d1e8e9009a",
+    "snow_02_rough_1k.jpg": "b6dea8039ac2a5beaed6fd41834fb55540cc76b492edd1d48ba2da2f30f1cb75"
+   }
+  },
+  {
+   "dir": "src/v4png_snow_02",
+   "from": "polyhaven",
+   "id": "snow_02",
+   "res": "1k",
+   "format": "png",
+   "maps": [
+    "Displacement",
+    "nor_dx"
+   ],
+   "sha256": {
+    "snow_02_disp_1k.png": "7ea857f5b1f4c3f4cf99471fbd9e4b5885d25e5e79296a9d9aedd39bbf7035c4",
+    "snow_02_nor_dx_1k.png": "51eb591aaa7d391d5219f9cf5f8e8e52ceac09e1eec6f38c83b12976865b5ce7"
+   }
+  },
+  {
+   "dir": "src/s5_Snow008A",
+   "from": "ambientcg",
+   "id": "Snow008A",
+   "file": "Snow008A_1K-JPG.zip",
+   "sha256": {
+    "Snow008A_1K-JPG.zip": "4a7e4951af99115ab0b8cc3d383f24929936463f01b51d2c6d6ba450f6dbe1b5"
+   }
+  },
+  {
+   "dir": "src/s6_Rock050",
+   "from": "ambientcg",
+   "id": "Rock050",
+   "file": "Rock050_1K-JPG.zip",
+   "sha256": {
+    "Rock050_1K-JPG.zip": "c4c6ca085ad782c402263118f4e45b0b61498542d38a3078c519cdc15a688f1f"
+   }
+  },
+  {
+   "dir": "src/s7_dry_decay_leaves",
+   "from": "polyhaven",
+   "id": "dry_decay_leaves",
+   "res": "1k",
+   "format": "jpg",
+   "maps": [
+    "Diffuse",
+    "Rough",
+    "AO"
+   ],
+   "sha256": {
+    "dry_decay_leaves_diff_1k.jpg": "0dfdb176dff08d921391852ac150da7ddc82920035914fd667b3cab456fdf7a0",
+    "dry_decay_leaves_rough_1k.jpg": "4eae17d47309d24bcfbd8861619fbea6853c7c8d947c6ffa933d6ba350f519e8",
+    "dry_decay_leaves_ao_1k.jpg": "0823261a38b2aeb65160f8381b8bc09d2bbc38bd4da5bec541cc0285d77c8484"
+   }
+  },
+  {
+   "dir": "src/v4png_dry_decay_leaves",
+   "from": "polyhaven",
+   "id": "dry_decay_leaves",
+   "res": "1k",
+   "format": "png",
+   "maps": [
+    "Displacement",
+    "nor_dx"
+   ],
+   "sha256": {
+    "dry_decay_leaves_disp_1k.png": "2509dab4c800f37c29dce8d728cbe33b197e7b77b54acfc1da3190eae78c0115",
+    "dry_decay_leaves_nor_dx_1k.png": "2fed2cdb2c95a2bccfcab3eb8e2e730a830b83a7c19e699e0d481215de84fed3"
+   }
+  },
+  {
+   "dir": "src/s8_Ground072",
+   "from": "ambientcg",
+   "id": "Ground072",
+   "file": "Ground072_1K-JPG.zip",
+   "sha256": {
+    "Ground072_1K-JPG.zip": "fadb9a7c9709bdf17694f73fc48c70987316761caf9d2abcf416cfcb25cd02a3"
+   }
+  }
+ ],
+ "_prep": [
+  [
+   "sandstone",
+   "src/s1_sandstone_cracks",
+   "src/v4png_sandstone_cracks",
+   "prep/s1_sandstone_cracks"
+  ],
+  [
+   "bedding",
+   "prep/s1_sandstone_cracks/albedo.png",
+   "prep/s1_sandstone_cracks/normal_dx.png",
+   "src/v4png_sandstone_cracks/sandstone_cracks_disp_1k.png",
+   "src/s1_sandstone_cracks/sandstone_cracks_rough_1k.jpg",
+   "src/s1_sandstone_cracks/sandstone_cracks_ao_1k.jpg",
+   "prep/s1_sandstone_beds",
+   "1.6",
+   "8",
+   "7",
+   "2",
+   "1.0",
+   "0.6"
+  ],
+  [
+   "snow",
+   "src/s5_snow_02",
+   "src/v4png_snow_02",
+   "prep/s5_snow_02_sastrugi",
+   "src/s5_Snow008A",
+   "1.1"
+  ],
+  [
+   "rock",
+   "src/s6_Rock050",
+   "prep/s6_Rock050",
+   "0.12",
+   "0.84",
+   "1"
+  ]
+ ],
+ "_pack_sha256": "ce4bee74ddfc669cf8f044f8cb78284589d74b1e44dd6f77d3266e4368bbbaa8",
+ "_built_with": "Python 3.13.18, numpy 2.5.3, Pillow 13.0.0, libwebp 1.6.0: with these the build gives _pack_sha256 byte for byte",
+ "_recipe_sha256": "9a7b1d02e2f138c5828bb1742d73d27d1848f9691396f4212b069d957ad83555"
+}

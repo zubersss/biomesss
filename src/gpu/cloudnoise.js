@@ -1,10 +1,11 @@
 // The noise volumes, 3D Hero Cloud Archetype Atlas, and spectral multi-scattering LUTs the clouds are made of.
-// Loads offline Colab-baked pack (prefers site/assets/clouds/cloudpack_v3.bin.gz from bake_clouds_v3.ipynb,
+// Loads offline Colab-baked pack (site/assets/clouds/cloudpack_v4.bin.gz from bake_clouds_v4.ipynb, v4.2;
 // falls back cleanly to cloudpack.bin.gz v1/v2 or instant GPU procedural generation when absent or ?cl_pack=0):
 //   shape       3D 128^3       r: smooth cumulus billows; g, b, a: pre-baked smooth 3D UV-space normals
 //   detail      3D 64^3        r: smooth cauliflower; g: feathery wisps; b: 256/384-ray 3D volumetric AO; a: cirrus
 //   weather     2D 256^2       smooth synoptic weather & cirrus fronts
-//   heroAtlas   3D 256x64x128  8 A100/H100 moist-air simulated 3D meteorological hero cloud archetypes (4x2 of 64^3)
+//   heroAtlas   3D 256x64x256  16 sculpted 3D hero cloud archetypes (4x4 of 64^3: 4 humilis, 4 mediocris, 4 congestus,
+//                              stratobank, lenticular, 2 supercell anvils); a v3 pack's is 256x64x128 (4x2)
 //   scatterLut  3D 64x64x32    (rgba16float) Chromatic R/G/B direct + low-order Mie solar & silver-lining corona + powder
 //   scatterAmb  3D 64x64x16    (rgba16float) Chromatic R/G/B 64-bounce deep multi-scattering + cool sky shift + sky up
 import { L, layout, bindGroup, computePipeline, toHalf } from './util.js';
@@ -47,7 +48,8 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   }
   return new Uint8Array(dst.buffer);
 }
-const PACK_URLS = ['./assets/clouds/cloudpack_v4.bin.gz', './assets/clouds/cloudpack_v3.bin.gz', './assets/clouds/cloudpack.bin.gz'];
+// (one pack is deployed; the v3 file is gone from the site, so it is not asked for either: no second fetch on a miss)
+const PACK_URLS = ['./assets/clouds/cloudpack_v4.bin.gz', './assets/clouds/cloudpack.bin.gz'];
 const PACK_MAGIC = 0x4C434D42; // 'BMCL' little-endian
 
 const GEN = /* wgsl */`

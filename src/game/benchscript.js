@@ -211,6 +211,11 @@ export function checkScript(place = 'test') {
 // own switches (engine.parts, sim.rest): skipping a draw changes no shader, so nothing is compiled during the run.
 export const COST_PARTS = ['terrain', 'farLand', 'trees', 'groves', 'plants', 'flowers', 'folkNear', 'folkFar', 'sky', 'clouds', 'particles', 'rest'];
 export const HEAVY_PARTS = ['particles', 'clouds', 'sky', 'terrain', 'plants', 'trees', 'flowers', 'rest'];
+// (a forest's own layers, weighed apart where a place names them (the Jungle): the leaf cards, bushes and ferns drawn
+// after the land; the trees from afar, one card each; the trees' shadows. Each is part of 'trees' and 'plants' above;
+// never timed alone on the phone before build 1131. With the leaf cards off the land behind them is shaded instead:
+// read that row beside the land's.)
+export const FOREST_PARTS = ['leafCards', 'farTrees', 'treeShadows'];
 // (t s into the segment, held for hold s; area: the slider's place; yaw: off the spot's own bearing, so that the fire
 // and the freeze do not meet; the storm last)
 const HEAVY_CASTS = [[0.5, FIRE, 3, 0.8, -0.4], [4.5, ICE, 3, 0.8, 0.4], [8.5, GROW, 2, 0.8, 0], [11.5, MIST, 3, 1, 0], [15.5, TIME, 2, 1, 0],
@@ -220,6 +225,9 @@ const COST_SPOTS = {
   snow: { at: [1392, 1716], yaw: 0.72, pitch: 0.04, to: [1800, 1150] },
   desert: { at: [734, 2236], yaw: 0.82, pitch: 0.16, to: [1536, 1536] },
   test: { at: [1536, 1500], yaw: 0.6, pitch: 0.2, to: [1536, 1000] },
+  // (under the roof, 500 m from the glade the Jungle starts in, where the forest stands thickest within reach of it
+  // (canopy 0.9: tools/tests/stills-exact.js 'forest', the same spot and bearing); then up, toward the glade)
+  jungle: { at: [1717, 2002], yaw: 1.8, pitch: 0.04, to: [1536, 1536], parts: [...COST_PARTS, ...FOREST_PARTS] },
 };
 // settle: seconds the governor is first left at work at the ground spot to find the phone's own levels (when it had
 // none remembered for the place); quality is frozen from the first block on.
@@ -227,8 +235,8 @@ export function costsScript(place = 'test', { settle = 0 } = {}) {
   const p = COST_SPOTS[place] || COST_SPOTS.test;
   return [
     ...(settle > 0 ? [{ name: 'the governor finds its levels', dur: settle, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : []),
-    { name: 'on the ground: each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: COST_PARTS, leg: 'on the ground', sweep: true } },
-    { name: 'up to 300 m, then each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: COST_PARTS, leg: 'hovering 300 m up', wait: true } },
+    { name: 'on the ground: each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch, costs: { parts: p.parts || COST_PARTS, leg: 'on the ground', sweep: true } },
+    { name: 'up to 300 m, then each part off and on', dur: 1, at: p.at, yaw: p.yaw, face: p.yaw, pitch: 0.1, fly: { to: p.to, hold: { height: 300 } }, costs: { parts: p.parts || COST_PARTS, leg: 'hovering 300 m up', wait: true } },
     { name: 'every power over the whole map, the storm last', dur: 34, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch,
       casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...(dir ? { dir } : {}) })) },
     { name: 'under the storm: each part off and on', dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: 'under a storm over the whole map, every power cast', sweep: false } },
