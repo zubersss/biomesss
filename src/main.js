@@ -349,6 +349,16 @@ async function play(placeId) {
 
     const m = map.meta;
     if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
+    // The crest in tools/tests/sand-motion.js. Keep the normal start for benchmarks and the home village.
+    else if (m.id === 'desert' && params.get('at') === 'dune' && !params.has('bench')) {
+      const x = 1714, z = 1543;
+      player.place(x, map.solidAt(x, z), z, 0.40);
+    }
+    // Facing the grove in the desert run of plant-motion.js, twenty metres from the gust.
+    else if (m.id === 'desert' && params.get('at') === 'palms' && !params.has('bench')) {
+      const x = 822, z = 2012;
+      player.place(x, map.solidAt(x, z), z, 0);
+    }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
     // the simulation is asked about the player's own spot from the first step (not the map's corner)

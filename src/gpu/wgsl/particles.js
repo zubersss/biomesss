@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { PARTICLE_STRUCT, GLASS_GRIT } from './sim.js';
+import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
 // The look of each card (its colour, lit and seen through the air, its size and the way it faces) does not depend on
@@ -49,6 +49,8 @@ fn paceAt(xz : vec2f) -> f32 {
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
     case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
+             ${SAND_MOTION ? `// A mix of darker grains and sun-catching flecks, stable for the life of each grain.
+             col = vec4f(col.rgb * (0.48 + 1.22 * fract(own * 23.0)), 0.68);` : ''}
              // glass grit (broken glass the wind carries, sim.js GLASS_GRIT): clear sea-green flakes, tumbling, each
              // flashing white now and then as a face turns to the sun
              if (own > ${GLASS_GRIT}) {
@@ -95,10 +97,16 @@ fn paceAt(xz : vec2f) -> f32 {
   }
   // sizes come from the rule shared with the count of what the particles cover: at least a pixel or two wide,
   // and never more than a set share of the picture, however near
-  var lk = particleLook(kind, pt.life);
+  var lk = particleLook(kind, pt.life${PLANT_MOTION ? ', own' : ''});
   if (kind == 1 && own > ${GLASS_GRIT}) { lk.size = vec2f(0.05, 0.065); lk.minPx = 2.0; }
   // (where what the wind tears loose is dry grass, not leaves, it is a thin blade, not a flake)
-  if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }
+  ${PLANT_MOTION ? `if (kind == 3) {
+    if (own > 0.98) {
+      shape = 7.0; col = vec4f(vec3f(0.21, 0.10, 0.036) * (0.7 + 0.6 * fract(own * 370.0)), 1.0);
+    } else if (own < 0.5 && F.leaf.a < 0.5) {
+      lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4;
+    } else { shape = 8.0; }
+  }` : 'if (kind == 3 && F.leaf.a < 0.5) { lk.size = vec2f(0.025, 0.18); lk.minPx = 1.4; }'}
   // Keep water spray (kind 6) as crisp shimmering liquid spray droplets, NOT smoke puffs!
   if (kind == 6) { shape = 3.0; lk.size = vec2f(0.07 + 0.05 * own); col = vec4f(0.86, 0.92, 0.97, 0.48); }
   ${hasFx ? `// Colab 3D Navier-Stokes 64-Frame Volumetric Fluid Flipbooks:
@@ -126,7 +134,7 @@ fn paceAt(xz : vec2f) -> f32 {
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
   // (blown sand far off is a haze of grains, as falling snow is, below: round 2, the sand round the Tornado's foot read
   // as large flakes; to a half by 60 m, glass grit as it was)
-  if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w)); }
+  if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= ${SAND_MOTION ? 'mix(1.0, 0.26, smoothstep(10.0, 48.0, centre.w))' : 'mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w))'}; }
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
@@ -169,10 +177,16 @@ fn paceAt(xz : vec2f) -> f32 {
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
     }
     shape = 0.0;
-  } else if (shape == 1.0 || shape == 5.0) {    // a leaf or a petal tumbles (with time and its own number: the same at every corner)
-    let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;
+  } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? ' || shape == 7.0 || shape == 8.0' : ''}) {    // tumbling
+    ${PLANT_MOTION ? `let spin = select(own, fract(own * 391.0), shape == 7.0);
+    let a = F.cam.w * (2.0 + spin * 5.0) * step(0.2, length(pt.vel)) + spin * 40.0;` :
+    'let a = F.cam.w * (2.0 + own * 5.0) * step(0.2, length(pt.vel)) + own * 40.0;'}
     let c = cos(a); let s = sin(a);
     let r2 = right * c + up * s; up = (up * c - right * s) * (0.35 + 0.65 * abs(cos(a * 0.7 + own * 9.0))); right = r2;
+    ${PLANT_MOTION ? `if (shape == 8.0 || shape == 5.0) {
+      // The turned face darkens, then catches the light as it rolls over.
+      col = vec4f(col.rgb * (0.81 + c * 0.27), col.a);
+    }` : ''}
   }
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
@@ -287,6 +301,16 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
   }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
   else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
+  ${PLANT_MOTION ? `else if (sh == 7) { // a snapped fork with a tapered stem
+    let x = v.uv.x; let y = v.uv.y;
+    let stem = abs(x + 0.33 * max(y, 0.0)) - (0.195 - 0.08 * y);
+    let fork = max(abs(x - (y + 0.18) * 1.1) - 0.13, abs(y - 0.15) - 0.35);
+    a = clamp(0.5 - min(stem, fork) / max(fw.x + fw.y, 1e-4), 0.0, 1.0);
+  } else if (sh == 8) { // pointed at both ends, bent a little to one side
+    let y2 = v.uv.y * v.uv.y;
+    let edge = abs(v.uv.x + 0.22 * y2) + 0.8 * y2;
+    a = clamp(0.5 + (0.78 - edge) / max(fw.x + 1.6 * abs(v.uv.y) * fw.y, 1e-4), 0.0, 1.0);
+  }` : ''}
   else if (sh == 2) { a = (1.0 - abs(v.uv.x)) * (1.0 - v.uv.y * v.uv.y); }
   else if (sh == 3) { a = smoothstep(1.0, 0.75, r) * (0.75 + 0.5 * smoothstep(0.9, 0.2, distance(v.uv, vec2f(-0.3, 0.35)))); }
   else { a = smoothstep(1.0, 0.35, r); }

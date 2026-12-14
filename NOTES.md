@@ -5112,3 +5112,97 @@ shrink with the picture, so it is work a plant or a corner, or pixels hidden beh
 - **Phone switches added**: `?facts=0`, `?nearfirst=0` (not `?near=0`: that is the land's fine grains, build 1053; the
   first form of this round used it and the all-off check caught it), `?farflat=0`, `?cover=0`. New tools: `frag-census.js`,
   `keep-pipelines.init.js`, `quad-fill.js`, `view-share.js`; `phys.cjs --init <file>`.
+
+- **Not measured: the cost on the phone.** Wanted: a BIOMES COSTS report flying over the clouds looking ahead and down
+  (5-15 degrees), and one with a storm on.
+
+## Sand runs down the face and skips off the crest (2026-12-13, physics-gpt, build 1124)
+A slide used to put motes up to a metre above the face, already at wind speed. In a crosswind they covered the dune
+in a pale sheet. The sand in the fields could move downhill while the grains all went the other way.
+- **The bed** (`src/gpu/wgsl/sim.js`): the slope at rest stays 0.66. Once running, 0.51 from 0.57, with the old grip, paired
+  transfers and limits. A slide and a runner kick fines out of the bed into the air. The five heights the wind already
+  reads pick out a sharp lip. More sand lifts there and in moderate gusts, same threshold on the flat and same storm rate.
+- **The grains**: the four heights read for contact give the slope too. A low start down the face, a kick away from the
+  foot, shorter hops as speed is lost unless the wind feeds them. Smaller streaks, flecks of light and shade, fewer
+  births far off, leaving room for other kinds. Same passes, schedules, buffers and texture reads in the code.
+- **Rig** (`tools/tests/sand-motion.js`, SwiftShader, 816 x 384, turns of 4, `&nogov&nofolk&nostream&unroll=0`,
+  old -> new): on the desert ridge at step 12, 55 -> 600 grains in view without a power (1.11 -> 8.04 m3 airborne
+  over the window). In the lab's 10 m/s crosswind, grains within 35 cm of the surface 2839 -> 16386 with 57720 -> 23819
+  in all. After a 38 m/s gust and 1.2 s to settle, bed plus air changed -0.0177% -> -0.0176%.
+- **Timing**: lab medians in ms/run, sand and snow 320 -> 193, particles 172 -> 139, particles air 64 -> 52,
+  picture 1172 -> 1145. On the ridge, respectively 3341 -> 3221, 141 -> 172, 28 -> 46 and 2598 -> 3146.
+  Desert draws and particles came out dearer. Only three pictures each, the old desert run overlapped unit tests,
+  and even the lab's times varied widely. No phone speed inferred.
+- **Checks**: looked at both sets of pictures, no GPU errors. Nine suites and unroll pass, `vs-count` unchanged
+  (32/52/28 against af06ecd). `?place=desert&at=dune` starts on the test crest, add `&sand=0` for the old shaders.
+  Still wanted: S23 Ultra BIOMES COSTS for both settings, including the sand and snow form kept. Not measured on the
+  phone, no long-run dune migration or all-powers check.
+
+## The powers' rings carry spray, powder and leaves (2026-12-13, physics-gpt, build 1125)
+A ring passed before new grains could pick up speed. It raised tan dust on snow and left round blue clumps on water.
+- **The push** (`src/gpu/wgsl/sim.js`): the rings already sent by Slam, Gust, strikes, bursts and releases launch
+  what they hit out and up. Low lifted water breaks into falling drops. Cold ground throws powder, damp roots hold
+  dust, grass loses some height, crowns and flowers shed leaves and petals. Thinned dense leaf births after the
+  first pictures hid the player. Water flows out under the old stability cap. The strongest ring drives a short gust
+  on the coarse wind field (one spare uniform lane, `gpu/sim.js`). No extra passes, loops or texture reads.
+- **Rig** (`tools/tests/power-impact.js`, lab, 816 x 384, turns of four, 10 m Gravity Slam, old -> new, within 30 m):
+  pond at 1/3 s, small splash drops 0 -> 3666, fastest wind 3.21 -> 6.99 m/s. Another 1.4 s on, 0 drops and 3.22 m/s.
+  No lone half-metre water spikes at either sample. Tan dust on snow 1385 -> 0. After the meadow hit, leaves
+  25019 -> 8608. SwiftShader medians ms/run: wind 2.00 -> 1.83, water flux 31.71 -> 29.26, flowers 55.69 -> 44.80,
+  particles 225 -> 172, picture 1367 -> 1288. Even unchanged stages varied widely. No speed claim.
+- **Checks**: inspected six picture pairs, no GPU errors. `?impact=0` matches 1124's shaders. Nine suites, unroll,
+  powers and powers2, vertex counts 32/52/28 unchanged. No phone timing, repeated-cast stress or all-powers pass yet.
+
+## The surge carries its ripples and breaks over the bed (2026-12-13, physics-gpt, build 1126)
+A fast shallow surge looked much like a still pond. The pack's waves and caustics also slid by local velocity
+times the whole time played, stretching across neighbouring currents.
+- **Water** (`sim.js` and `painted.js` in gpu/wgsl): carry ripple height and vertical speed from upstream out of
+  the four neighbours in hand, a quarter cell at most, less on longer steps. A current outrunning shallow waves
+  raises broken crests and foam. Nearby spray skips out of fast shallows. Running water wets even thin margins,
+  colours with stirred sand and leaves a blue-grey slush line on snow. Pack waves travel by accumulated wind.
+  Same solver for depth, steps and buffers. Cut the first trial's stripes and wave strength. Sharing the ripple
+  reads with foam saves two texture samples per water pixel.
+- **Rig** (`tools/tests/liquid-motion.js`, lab with prairie paint, 816 x 384, turns of four, before -> after):
+  10 m surge on the dune at 0.6 s, ripple cells over 1 cm 0 -> 1912, water in the test square 145.66 -> 145.70 m3.
+  Another 0.87 s on, peak flow 5.82 -> 5.76 m/s. On snow, two cells over half wet left with less than 12 mm
+  of water, up from none. No ripple hit the 25 cm stop in the six samples.
+- **Times** (SwiftShader medians, ms/run): fine detail 47.37 -> 36.66, ground 165.72 -> 115, particles
+  176.79 -> 101.16, picture 3290 -> 2329. The previous trial drew in 3985 and even unchanged water flux varied
+  30.48 -> 20.74. Six pictures each, large machine variation, no speed claim.
+- **Checks**: looked at all six pairs, zero GPU errors. Nine suites, shore, waterball and unroll pass, vertex
+  reads 32/52/28 unchanged. `?liquid=0` matches 1125. S23 Ultra BIOMES COSTS, prolonged floods and long sessions
+  unmeasured. The sand tint represents local stirring only.
+
+## The air keeps some of the whirl (2026-12-13, physics-gpt, build 1127)
+The funnel carried nearly the whole pool up in one bunch, much of it dust even on the meadow. Let go and
+there was hardly any turn in the air below. A small puff of mist kept its launch speed its whole life.
+- **Wind** (`gpu/wgsl/sim.js`): push the surrounding air towards a limited turning speed. Converging air and
+  uphill slopes lift, the back of the gust comes down. Neighbouring particles ride the same rolls, with some
+  flutter. A gust lifts powder and fines, roots and wet ground hold back dust. Limit petals and brush dust in
+  the funnel. Small mist puffs yield to the weather after their throw (`game/powers.js`). No extra steps,
+  buffers or texture reads.
+- **Rig** (`tools/tests/air-motion.js`, lab, 816 x 384, turns of four, within 30 m, old -> new): meadow whirl
+  at 28 steps, dust 33713 -> 629, leaves 2147 -> 9158. 13 steps after release, peak tangential air speed
+  2.96 -> 7.37 m/s and particles circling above 6 m/s 2228 -> 16216. After the dune gust, grains over 3 m
+  above the initial bed 354 -> 914. Little change to see in powder against snow. Mist unit test against a
+  headwind, after 8 s 24.8 m forward -> 5.0 m back.
+- **Checks**: looked at six pairs, no GPU errors. SwiftShader medians ms/run wind 2.65 -> 2.67, particles
+  171.52 -> 177.45, picture 1995 -> 1965. Nine suites, unroll, powers, powers2, whirl and mist carry pass.
+  Vertex reads 32/52/28 unchanged. `?air=0` for 1126. No phone timings or smoke plume picture yet.
+
+## A gust through the crowns (2026-12-13, physics-gpt, build 1128)
+Wind put all the tree litter into a layer a few metres off the ground. Twigs did not fly at all.
+- **Foliage** (`gpu/wgsl/sim.js`, `particles.js`): distinguish leaves torn from the canopy from those on
+  the ground. The last two hundredths of a leaf's own number give a broken twig under a sharp shock or
+  high wind. It spins, falls faster, skips on landing and floats with the current. Leaves slip from side
+  to side as they fall. Smaller leaves and petals turn dark and light. Forks and pointed leaves use the
+  existing cards, with sizes counted by the governor too. No new slots, passes or texture reads.
+- **Rig** (`tools/tests/plant-motion.js`, 816 x 384, turns of four, before -> after): 34 m/s for 11 steps
+  over the lab canopy, 1226 leaf slots used both ways, 0 -> 25 of them twigs. Foliage over 4 m above the
+  original surface 0 -> 828. The 18 m/s gust in the daisies snapped none. In the desert grove
+  (`?place=desert&at=palms`), 904 slots both ways, 0 -> 20 twigs and 0 -> 647 pieces over 4 m.
+- **Times**: SwiftShader lab medians ms/run particles 184.86 -> 193.48, flowers 54.68 -> 52.84,
+  particles air 52.63 -> 77.93, picture 2317 -> 2259. Four draws. In the grove particles 112.1 -> 99.35,
+  particles air 34.39 -> 41.19 and picture 5031 -> 4698 for just one draw. Check particles air on the phone.
+- **Checks**: inspected paired shots, no GPU errors. Nine suites and unroll pass. Vertex reads unchanged
+  32/52/28, `?plants=0` matches 1127. No S23 Ultra numbers yet. Crown positions are estimates from the canopy field.

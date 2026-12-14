@@ -81,6 +81,9 @@ import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
 const BMV = [0, 0];                // (a move through the bends: one array, rewritten)
+// ?airmotion=0 restores the previous wind, airborne motion and mist together. (Not ?air=0: the cloud-push and
+// cloud-gather rig scripts already read &air.)
+export const AIR_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('airmotion') !== '0';
 
 export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9, SWORD = 10;
 export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space', 'Sword'];     // (5: LIGHTNING inside the code; the player sees Storm)
@@ -1480,6 +1483,14 @@ export class Powers {
       // in slow time everything about it is slow; in fast forward it thins fast; rewound, it fades away
       const sdt = dt * slow;
       p.x += (0.8 * wx + p.vx + gx) * sdt; p.z += (0.8 * wz + p.vz + gz) * sdt;
+      // The launch used to drive a small puff at full speed for all thirty seconds. Let the
+      // surrounding air take over after the throw, including a breeze blowing back towards us.
+      // (a bank's own way goes as its bulk and the air's grip on it as its face: a puff of 7 m loses it at the rate
+      // ChatGPT's change chose, a thrown bank of 30 m coasts four times as long and still arrives)
+      if (AIR_MOTION && p.T - p.life > 1.5 && (p.vx || p.vz)) {
+        const drag = 1 / (1 + sdt * (0.8 + 0.05 * Math.min(u, 20)) * clamp(7 / Math.max(p.r, 1), 0.12, 1.5));
+        p.vx *= drag; p.vz *= drag;
+      }
       // it spreads by itself (slower as it thins) and faster in a gale; spread wider it is thinner (as much mist
       // over a wider area)
       const grow = (0.4 * Math.max(0, p.d) + spread) * dt * pace, r1 = Math.min(FOG.widest, p.r + grow);

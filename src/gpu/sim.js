@@ -13,6 +13,7 @@ import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
+import { IMPACTS } from './wgsl/sim.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -889,8 +890,16 @@ export class Sim {
       const o = SIM_FOGS + i * 4; u[o] = fw[j * 4]; u[o + 1] = fw[j * 4 + 1]; u[o + 2] = fw[j * 4 + 2]; u[o + 3] = fw[j * 4 + 3]; anyFog = 1; i--;
     }
     // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
-    let mTime = 0, mStrike = 0, mBloom = 0;
-    for (let i = 0; i < MAX_BRUSHES; i++) { const kind = b[i * 12 + 3]; if (b[i * 12 + 6] <= 0) continue; if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1; }
+    let mTime = 0, mStrike = 0, mBloom = 0, ring = 0, strongest = 0;
+    for (let i = 0; i < MAX_BRUSHES; i++) {
+      const k = i * 12, kind = b[k + 3], strength = b[k + 6];
+      if (strength <= 0) continue;
+      if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1;
+      if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
+        ring = i + 1; strongest = strength;
+      }
+    }
+    u[SIM_WORLD + 3] = ring;     // spare lane: one-based brush for the wind, zero when the last ring has passed
     u[SIM_MORE] = mTime; u[SIM_MORE + 1] = mStrike; u[SIM_MORE + 2] = mBloom; u[SIM_MORE + 3] = anyFog;
     // the two doorways of space: what lies or flows at the foot of the first (a disk of PORTAL_DISK x its half-width)
     // comes out at the foot of the second, a whole number of cells away; and the doorways' facings (for the
