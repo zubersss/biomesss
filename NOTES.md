@@ -5499,3 +5499,25 @@ damp of the air. Heat over 80 C dried ground for nothing. Wet ground gave the sa
     moisture; soaked ground stops them).
   - Night air does not lay dew.
   - The grip is a rate, not a cap at mu g.
+
+## The fire's head in every direction; the place's fine fuel (2026-12-14, physics rounds L4 and L5)
+- **L4** (`game/fire.js` alongGrid, GROUND spreadGrid): each of the grid's eight ways takes the fastest of the
+  cell's ellipse within 22.5 degrees of it.
+  - Uncorrected, a fire with the wind 22.5 degrees off the grid's axes ran its head at 0.21 of Rothermel's rate at
+    10 m/s, and 0.69 at 5 m/s (the twin).
+  - Now the head runs at 1.00-1.14 of the rate at 4 and 8 m/s, at 0, 22.5 and 45 degrees.
+  - The price: the burnt shape is fatter than Anderson's, L/B 0.5-0.7 of his (2.3 against 3.7 at 8 m/s on the axis),
+    back rates 0.8-1.2 (0.58 at 10 m/s).
+  - The cause: eight ways cannot hold a long, thin ellipse lying between two of them. A sweep of the correction's power
+    (0.25, 0.5, 1) at 2, 5 and 10 m/s and 0, 22.5 and 45 degrees found none with head and L/B both within a quarter;
+    the lead chose the head (p = 1).
+  - Knight moves (16 ways) were tried and dropped: the front is carried as heat that adds up, so a farther source that
+    lights first warms the cell before the nearer one finishes it, and the head ran 40 per cent fast.
+  - Cost: three spreadAlong a neighbour, near a fire only; no loads, no state.
+- **L5** (`game/fire.js` Fuel1h, main.js, U.fuel.x): the place's dead fine fuel as one store, in game time.
+  - It moves toward Simard's equilibrium with the place's air and humidity with the 1 h fuels' lag (an hour), and
+    toward 30 per cent in ten minutes (a set value) while rain falls over the whole place (world.rain).
+  - Each cell adds its own air (the cooling with height), its soil's wetness, and the at-once soaks of fog, frost and
+    soaked ground.
+  - There is no day cycle and each place's humidity is fixed, so in play it moves only after rain over the whole place.
+  - Cost: a new uniform lane (SIM_FUEL), no texture or stage.
