@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { Player, JUMP, G, AIR_K, WALK } from '../../src/game/player.js';
-import { airUp, ridgeUp, convective, thermalUp, plumeUp, rainDown, snowSink, snowPace, snowJump, meltStep, LATENT, MELT, AIR } from '../../src/game/lift.js';
+import { airUp, ridgeUp, convective, thermalUp, plumeUp, rainDown, downSpeed, rainOutflow, snowSink, snowPace, snowJump, meltStep, LATENT, MELT, AIR } from '../../src/game/lift.js';
 
 const still = { moveX: 0, moveY: 0, sprint: false, jumpPressed: false, jumpHeld: false, flyPressed: false, descend: false };
 const flat = (h, o = {}) => ({ solid: h, water: 0, ice: 0, windX: 0, windZ: 0, gravity: 1, pullX: 0, pullY: 0, pullZ: 0, slopeX: 0, slopeZ: 0, heightAt: () => h, top: 1400, ...o });
@@ -21,9 +21,21 @@ test('the laws: ridge lift is V.grad h at the ground and fades over the hill, th
   assert.equal(thermalUp(1.4, 0), 0); assert.equal(thermalUp(1.4, 1200), 0);
   near(thermalUp(1, 100), 1.34 * Math.cbrt(0.1) * 0.92, 1e-12, 'Lenschow at z = zi / 10');
   near(plumeUp(10, AIR.plume), 10 / Math.E, 1e-12, 'plume');
-  assert.equal(rainDown(0, 300), 0);
-  near(rainDown(AIR.cloudburst, 300), -Math.sqrt(2 * 9.81 * 1000 * 3 / 285), 1e-9, 'a cloudburst downdraft');
-  near(rainDown(1, 0), 0, 0, 'it spreads out at the ground');
+  near(rainDown(0, 300), 0, 0, 'no rain, no downdraft');
+  // the game's rain read as real rain (1/36): a power's storm, 1 mm/s in the game, is a 100 mm an hour cloudburst
+  near(rainDown(1e-3, 300), -Math.sqrt(2 * 9.81 * 1000 * 3 / 285), 1e-9, 'a cloudburst downdraft');
+  near(rainDown(1e-3, 150), rainDown(1e-3, 300) / 2, 1e-9, 'slowing over the lowest 300 m');
+  const ordinary = downSpeed(10 / 3.6e6 / AIR.rainScale);       // (10 mm an hour of real rain)
+  assert.ok(ordinary > 2 && ordinary < 6, 'ordinary rain: ' + ordinary);
+  assert.ok(downSpeed(2 / 3.6e6 / AIR.rainScale) >= 2 - 1e-9 && downSpeed(1e-3) > 10, 'light rain 2 m/s, a storm over 10');
+  // the gust front: out from under the rain, as fast as the air came down where the rain's edge is sharp
+  const o = [0, 0];
+  rainOutflow(1e-3, -1e-3 / 150, 0, 0, o);       // (rain falling off to nothing toward +x over 150 m)
+  near(o[0], downSpeed(1e-3), 1e-9, 'gust front at the ground'); near(o[1], 0, 0, 'along the rain\'s slope');
+  rainOutflow(1e-3, 0, 0, 0, o); assert.equal(o[0], 0, 'none under the middle of the shaft');
+  rainOutflow(1e-3, -1e-3 / 150, 0, 300, o); near(o[0], 0, 0, 'none 300 m up');
+  rainOutflow(NaN, NaN, 1, 0, o); assert.ok(Number.isFinite(o[0]) && Number.isFinite(o[1]), 'never NaN');
+  near(rainDown(1, 0), 0, 0, 'it cannot flow into the ground');
   for (const v of [NaN, Infinity, -Infinity, undefined]) assert.ok(Number.isFinite(airUp(v, v, v, v, v, v)), 'never NaN: ' + v);
 });
 
@@ -53,7 +65,7 @@ test('a flyer hovering in rising air is carried up by the same share of the air 
   const w = thermalUp(convective(12, 20), 100); assert.ok(w > 0.5, 'thermal at 100 m ' + w);
   assert.ok(hover(30, 0, w).vy > 0, 'a calm thermal lifts a hovering flyer');
   // heavy rain under a storm cloud presses a flyer down
-  assert.ok(hover(30, 0, rainDown(AIR.cloudburst, 150)).vy < -1, 'a downdraft');
+  assert.ok(hover(30, 0, rainDown(1e-3, 400)).vy < -1, 'a downdraft');
 });
 
 test('deep snow: the feet go down into it, walking is slower and jumps lower, as the laws say, at 20, 30, 60 fps', () => {

@@ -9,7 +9,7 @@ import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player, BODY } from './game/player.js';
-import { airUp } from './game/lift.js';
+import { airUp, rainOutflow } from './game/lift.js';
 import { FollowCamera, coverWaterLevel, eyeWaterLevel } from './game/camera.js';
 import { Trunks } from './game/trunks.js';
 import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
@@ -62,6 +62,7 @@ const lifted = { gravity: 1, up: 0 };      // gravity and the pull upward as the
 const feetQ = { x: 0, z: 0, y: 0, gx: 0, gz: 0 };
 // (and the water's surface it found there: -Infinity where there is none)
 const waterQ = { level: -Infinity, x: 0, z: 0 };
+const gustFront = [0, 0];          // (the gust front under heavy rain, m/s: game/lift.js rainOutflow)
 const floorNow = (x, z) => sword.floorAt(x, z, feetQ.y + feetQ.gx * (x - feetQ.x) + feetQ.gz * (z - feetQ.z), false);
 const EDGE = 150;                 // metres from the map's rim where the storm wall begins
 const SKY = 1400;                 // a flyer goes no higher than this over the sea (or over 0 m on a map without one)
@@ -599,8 +600,13 @@ function frame(t, interval) {
   } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.floorAt = null; around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; waterQ.level = -Infinity; }
   around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
   // the air's own rise or fall at the player's height (game/lift.js: the wind up the slope, the ground's warmth, a fire's
-  // heat, the rain: wgsl/sim.js PROBE's last four numbers and the rain here)
-  around.airUp = sim.probeReady ? airUp(pr[64], pr[65], pr[67], pr[66], pr[52], player.y - around.solid) : 0;
+  // heat, the rain: wgsl/sim.js PROBE's last four numbers and the rain here), and under heavy rain the gust front: its
+  // downdraft turned along the ground, carrying the player out from under it as the wind does
+  if (sim.probeReady) {
+    const hag = player.y - around.solid, tAir = Math.max(map.meta.airTemp - sim.lapse * Math.max(around.solid, 0), -40);
+    around.airUp = airUp(pr[64], pr[65], tAir, pr[66], pr[52], hag);
+    rainOutflow(pr[67], pr[54], pr[55], hag, gustFront); around.windX += gustFront[0]; around.windZ += gustFront[1];
+  } else around.airUp = 0;
   // (the slope as the Sword's cuts left it: a floor levelled into a steep hill is walked as level)
   const slopeAt = BODY ? (x, z) => sword.floorAt(x, z, map.solidAt(x, z), false) : (x, z) => map.solidAt(x, z);
   around.slopeX = (slopeAt(player.x + 0.7, player.z) - slopeAt(player.x - 0.7, player.z)) / 1.4;

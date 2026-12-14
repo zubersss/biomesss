@@ -5,7 +5,8 @@
 //   node tools/phys.cjs tools/tests/lift-and-snow.js --port 8130 --url "?place=snow&nofolk&nogov&unroll=0" --out shot.png --w 640 --h 360
 // The game is played frame by frame without drawing (as powers2-phys.js): each frame is a thirtieth of a second.
 const e = g.engine, sim = e.sim, pl = g.player, T = g.touch, map = g.map, n = map.n, cell = map.cell;
-const out = { place: map.meta.id, lift: !/lift=0/.test(location.search) };
+// (lift: the build has this round's laws and they are on; the base has no probe numbers past the 64th)
+const out = { place: map.meta.id, lift: !/lift=0/.test(location.search) && sim.probe.length > 64 };
 let vt = performance.now();
 const realFrame = e.frame;
 const noDraw = function () { this.frameNo++; const no = this.frameNo; Promise.resolve().then(() => this.onGpuDone && this.onGpuDone(no, 5)); };
@@ -36,8 +37,9 @@ if (map.meta.id === 'lab') {
     face.push({ z, ground: r3(p[0]), wind: r3(Math.hypot(p[4], p[5])), ridge0: r3(p[64]), warm: r3(p[65]), heat: r3(p[66]) });
   }
   out.face = face;
-  // the best spot for lift: a flyer hovers 30 m over it for five seconds, letting go of everything
-  const best = face.reduce((a, b) => ((b.ridge0 || 0) > (a.ridge0 || 0) ? b : a), face[0]);
+  // high on the face (where the lift is most on this build): a flyer hovers 30 m over it for five seconds, letting go
+  // of everything. The same spot on every build
+  const best = face.find(f => f.z === 200);
   await h.stand(384, best.z, 0, 0.3, 6);
   const y0 = map.solidAt(384, best.z) + 30;
   pl.place(384, y0, best.z, 0); pl.takeOff(); pl.vy = 0; pl.y = y0;
@@ -49,20 +51,25 @@ if (map.meta.id === 'lab') {
   pl.stopFlying();
 
   // ---- a snowfield in warm sun: the lab's snowy hill with the air at 30 C at sea level (24 C at the hill's foot,
-  // about 10 C on its top), 20 s of play after 5 s to warm
-  g.world.windBase = [3, 1]; g.world.wind = [3, 1];
+  // about 10 C on its top), 20 s of play after 5 s to warm. A clear sky and a breeze: no rain to fall as snow on the
+  // ground the snow holds near 0 C, no wind to drift it; only the cells with snow at the start are counted
+  g.world.windBase = [0.5, 0]; g.world.wind = [0.5, 0]; g.weather.cloud = -1; g.world.sky.cloudiness = 0;
   map.meta.airTemp = 30;
   await h.stand(384, 330, 0, 0.3, 6);
-  const snowIn = (L, S) => { let v = 0, t = 0, k = 0; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const c = j * n + i, x = (i + 0.5) * cell, z = (j + 0.5) * cell;
-    if (Math.hypot(x - 384, (z - 150) * 1.2) > 150) continue; v += L[c * 4 + 1]; if (L[c * 4 + 1] > 0.05) { t += S[c * 4 + 1]; k++; } } return { v: v * cell * cell, T: k ? t / k : null, cells: k }; };
+  let mask = null;
+  const snowIn = (L, S) => { let v = 0, t = 0, k = 0; if (!mask) { mask = new Uint8Array(n * n); for (let c = 0; c < n * n; c++) { const x = (c % n + 0.5) * cell, z = (Math.floor(c / n) + 0.5) * cell;
+      mask[c] = Math.hypot(x - 384, (z - 150) * 1.2) < 150 && L[c * 4 + 1] > 0.05 ? 1 : 0; } }
+    for (let c = 0; c < n * n; c++) if (mask[c]) { v += L[c * 4 + 1]; if (L[c * 4 + 1] > 0.01) { t += S[c * 4 + 1]; k++; } }
+    return { v: v * cell * cell, T: k ? t / k : null, cells: k }; };
   await play(150);
   const a = snowIn(await h.read('L'), await h.read('S'));
   await play(600);
   const b = snowIn(await h.read('L'), await h.read('S'));
+  out.sky = { rainHere: r3(sim.probe[52] * 1000), cloudiness: r3(g.world.sky.cloudiness) };
   const area = a.cells * cell * cell;
   out.melt = { snowM3: r3(a.v), cells: a.cells, meltedM3: r3(a.v - b.v), cmPerHour: r3((a.v - b.v) / Math.max(area, 1) * 100 * 3600 / 20), groundUnderSnowC: [r3(a.T), r3(b.T)] };
-  map.meta.airTemp = 12;
-  const pass = out.lift ? (best.ridge0 > 2 && out.flyer.climbed > 1.5 && out.melt.groundUnderSnowC[1] < 2) : true;
+  map.meta.airTemp = 12; g.weather.cloud = 0.5;
+  const pass = out.lift ? (best.ridge0 > 2 && out.flyer.climbed > 1.5 && out.melt.meltedM3 >= 0 && out.melt.groundUnderSnowC[1] < 2) : true;
   out.pass = pass && !g.gpu.errors;
 } else {
   // ---- deep snow underfoot: the deepest snow near the start, flat enough to stand on

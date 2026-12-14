@@ -12,8 +12,9 @@
 //   plume   what rises over a fire: the wind grid's heat (.w, m/s, as the particles and the clouds already read it),
 //           fading over 260 m as the clouds take it (wgsl/sim.js CLOUDS)
 //   rain    under heavy rain the air is cooled by what evaporates into it and sinks (a downdraft): from the cloud's
-//           base it falls as fast as that cooling's buoyancy over the height takes it, sqrt(2 g H dT / T), and it
-//           spreads out along the ground in the last hundred metres or so
+//           base it falls as fast as that cooling's buoyancy over the height takes it, sqrt(2 g H dT / T). It cannot
+//           flow into the ground: over the lowest 300 m it slows to nothing and turns, spreading out from under the
+//           rain along the ground as a gust front about as fast as it fell (rainOutflow)
 // A power's own updraft (a whirl's lift, a gravity lift) is not here: it already acts on the bodies as an acceleration
 // (the probe's pull up), and counting it as air too would count it twice.
 // ?lift=0: the air as it was (no vertical air, snow under the feet as hard as rock, snow melting with no heat taken).
@@ -31,8 +32,13 @@ export const AIR = {
   plume: 260,         // m: the plume fades over this (the clouds' own reading of the heat)
   base: 1000,         // m: a rain cloud's base, the height the downdraft falls through
   wetBulb: 3,         // K: how far evaporation can cool the air under the cloud (to its wet-bulb temperature)
-  cloudburst: 2.8e-5, // m/s of water (100 mm an hour): rain this hard or harder cools the air under it as far as it goes
-  outflow: 100,       // m: in the last this many metres the downdraft turns and spreads along the ground
+  cloudburst: 100 / 3.6e6,  // m/s of water (100 mm an hour): rain this hard or harder cools the air under it as far as it goes
+  // the game's rain is sized to wet the ground in seconds, not hours: a light shower lays 0.4 mm a second, a power's
+  // storm about 1 mm, a freeze's snow 2.4 mm (game/powers.js). Read as the real rain it stands for, a power's storm at
+  // 1 mm/s is a cloudburst of 100 mm an hour: the game's rain is 36 times the real
+  rainScale: 1 / 36,
+  outflow: 300,       // m: in the lowest this many metres the downdraft slows to nothing and turns along the ground
+  edge: 150,          // m: the probe reads the rain this far to each side for which way the gust front runs
 };
 
 // The ridge lift at `hag` m over the ground, from w0 = V . grad h at the ground (m/s): w0 (a / (a + z))^2. (The
@@ -54,12 +60,29 @@ export function thermalUp(wStar, hag) {
 }
 // The fire's plume at `hag` m, from the wind grid's heat there (m/s).
 export function plumeUp(heat, hag) { return heat > 0 ? heat * Math.exp(-Math.max(0, hag) / AIR.plume) : 0; }
-// The downdraft (m/s, below nought) under rain falling `rain` m/s of water, at `hag` m. How far the air is cooled grows
-// with how much rain there is to evaporate, to the wet bulb at a cloudburst and beyond.
-export function rainDown(rain, hag) {
+// The downdraft's speed aloft (m/s, above nought) under the game's rain `rain` (m/s of water, as the simulation has
+// it). How far the air is cooled grows with how much real rain there is to evaporate, to the wet bulb at a cloudburst
+// and beyond: 2 mm an hour 2 m/s, 10 mm 4.5 m/s, 100 mm and more 14 m/s.
+export function downSpeed(rain) {
   if (!(rain > 0)) return 0;
-  const cool = AIR.wetBulb * Math.min(1, rain / AIR.cloudburst), w = Math.sqrt(2 * G * AIR.base * cool / 285);
-  return -w * Math.min(1, Math.max(0, hag) / AIR.outflow);
+  const cool = AIR.wetBulb * Math.min(1, rain * AIR.rainScale / AIR.cloudburst);
+  return Math.sqrt(2 * G * AIR.base * cool / 285);
+}
+// The downdraft at `hag` m (below nought): full from 300 m up, slowing to nothing at the ground (w z / 300).
+export function rainDown(rain, hag) { return -downSpeed(rain) * Math.min(1, Math.max(0, hag) / AIR.outflow); }
+// The gust front: the downdraft turned along the ground, spreading out from under the rain. `rain`: the most rain at
+// the body or 150 m to any side of it (m/s); gx, gz: how the rain grows toward +x and +z (m/s of water per m). It runs
+// down the rain's slope (away from the shaft), as fast as the air came down where the rain's edge is sharp (the rain
+// falls from all of it to nothing over 150 m), not at all under the middle of the shaft, where it is still coming down;
+// what the downdraft has not yet turned at `hag` (above 300 m: nothing). Into o[0], o[1] (m/s).
+export function rainOutflow(rain, gx, gz, hag, o) {
+  o[0] = 0; o[1] = 0;
+  const g = Math.hypot(gx || 0, gz || 0), W = downSpeed(rain);
+  if (!LIFT || !(g > 0) || !(W > 0)) return o;
+  const u = W * Math.min(1, g * AIR.edge / rain) * (1 - Math.min(1, Math.max(0, hag) / AIR.outflow));
+  if (!Number.isFinite(u)) return o;
+  o[0] = -gx / g * u; o[1] = -gz / g * u;
+  return o;
 }
 // All of it: the vertical speed of the air (m/s) at `hag` m over the ground. ridge0: V . grad h at the ground, m/s;
 // warm: how much warmer the ground round about is than the air, K; tAir: the air's temperature, C; heat: the wind grid's

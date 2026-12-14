@@ -1906,7 +1906,14 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
-  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
+  let rainC = textureSampleLevel(tK, sLin, skyUV(c), 0.0).x;
+  ${LIFT ? `// (and the rain ${AIR.edge} m to each side: which way a downdraft's gust front runs, and the most rain round about, for
+  // its strength: game/lift.js rainOutflow)
+  let rainE = textureSampleLevel(tK, sLin, skyUV(c + vec2f(${AIR.edge.toFixed(1)}, 0.0)), 0.0).x; let rainW = textureSampleLevel(tK, sLin, skyUV(c - vec2f(${AIR.edge.toFixed(1)}, 0.0)), 0.0).x;
+  let rainN = textureSampleLevel(tK, sLin, skyUV(c + vec2f(0.0, ${AIR.edge.toFixed(1)})), 0.0).x; let rainS = textureSampleLevel(tK, sLin, skyUV(c - vec2f(0.0, ${AIR.edge.toFixed(1)})), 0.0).x;
+  let rainG = vec2f(rainE - rainW, rainN - rainS) / ${(2 * AIR.edge).toFixed(1)};
+  let rainMost = max(max(max(rainC, rainE), max(rainW, rainN)), rainS) + U.wind.w;` : 'let rainG = vec2f(0.0);'}
+  outBuf[13] = vec4f(finiteOr(rainC + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, finiteOr(rainG.x, 0.0), finiteOr(rainG.y, 0.0));
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
   // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
   // the floor from there to wherever the player has got to by the time the answer is used)
@@ -1916,9 +1923,9 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // the makings of the air's vertical speed where the player is (game/lift.js airUp): the wind up the slope at the
   // ground, V . grad h (m/s; the slope across 6 m, two cells: the wind grid's 12 m cells already carry the flow over
   // the land, and what it leaves out is the slope under the body), how much warmer the ground round about is than the
-  // air (K), the heat rising there (m/s), the air's temperature (C)
+  // air (K), the heat rising there (m/s), the most rain at the player or 150 m to a side (m/s of water)
   ${LIFT ? `let slope = vec2f(bil(tH, q0 + vec2f(3.0, 0.0)).r - bil(tH, q0 - vec2f(3.0, 0.0)).r, bil(tH, q0 + vec2f(0.0, 3.0)).r - bil(tH, q0 - vec2f(0.0, 3.0)).r) / 6.0;
-  outBuf[16] = vec4f(finiteOr(dot(wind0, slope), 0.0), finiteOr(warm / max(nears, 1e-3), 0.0), finiteOr(heat0, 0.0), airTempAt(bil(tH, q0).r));` : 'outBuf[16] = vec4f(0.0);'}
+  outBuf[16] = vec4f(finiteOr(dot(wind0, slope), 0.0), finiteOr(warm / max(nears, 1e-3), 0.0), finiteOr(heat0, 0.0), finiteOr(rainMost, 0.0));` : 'outBuf[16] = vec4f(0.0);'}
 }
 `;
 
