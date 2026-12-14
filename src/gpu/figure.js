@@ -132,10 +132,11 @@ export function buildFigure() {
   cone(v, idx, -0.31, 0, 1.42, 0.82, 0.085, 0.145, 4, 16, 7);
   cone(v, idx, 0.31, 0, 1.42, 0.82, 0.085, 0.145, 5, 16, 7);
   hood(v, idx);
+  const accessoryFirst = idx.length;
   blade(v, idx);                                                // the Sword: 12 triangles of blade,
   box(v, idx, -0.022, 0.022, BLADE_TOP, -0.05, -0.095, 0.095, 7);   // 12 of guard
   box(v, idx, -0.015, 0.015, -0.05, 0.11, -0.015, 0.015, 7);       // and 12 of grip, in the fist
-  return { vertices: new Float32Array(v), indices: new Uint16Array(idx) };
+  return { vertices: new Float32Array(v), indices: new Uint16Array(idx), accessoryFirst };
 }
 
 // ---- the swings (DESIGN.md 8.1). Degrees, but ln in radians. Rows 0..10 are SWING_* (row 0: realm I's sword held at
@@ -178,7 +179,7 @@ ${SKY}
 // xyz + facing ; stride (m), speed (m/s), off the ground 0..1, flying 0..1 ; the Sword: drawn, swing phase, swing
 // kind, realm ; the robe: how far its hem is carried (x, y, z m, the figure's own axes: x right, z back), how hard it
 // flutters ; x how far the figure is crouched by a landing 0..1, y how fast it flies over its cruise (fast flight)
-struct Fig { pos : vec4f, anim : vec4f, sword : vec4f, cloth : vec4f, more : vec4f }
+struct Fig { pos : vec4f, anim : vec4f, sword : vec4f, cloth : vec4f, more : vec4f, attachment : vec4f }
 @group(1) @binding(0) var<uniform> O : Fig;
 @group(1) @binding(1) var tSh : texture_2d<f32>;      // light: the top of the land's shadow, and of the shade under crowns
 @group(1) @binding(2) var sLin : sampler;
@@ -300,6 +301,7 @@ fn finishVs(q0 : vec3f, nn0 : vec3f, part : f32, lean0 : f32, go : f32, ph : f32
   let rq = vec3f(q.x * cr + (q.y - 0.95) * sr, 0.95 - q.x * sr + (q.y - 0.95) * cr, q.z);
   let rn = vec3f(nn.x * cr + nn.y * sr, -nn.x * sr + nn.y * cr, nn.z);
   q = rq; nn = rn;
+  if (part > 5.5 && part < 7.5) { q += O.attachment.xyz; }
   let c = cos(O.pos.w); let s = sin(O.pos.w);
   let w = vec3f(c * q.x - s * q.z, q.y, s * q.x + c * q.z) + O.pos.xyz;
   var o : VOut;
@@ -522,7 +524,7 @@ export function figTip(fu, clock, out, frac = 1) {
     const e0 = row === 14 ? 0.9 : 0.75; let u1 = Math.min(1, Math.max(0, (q - e0) / (1 - e0))); u1 = u1 * u1 * (3 - 2 * u1);
     hand = row >= 10 ? u0 * (1 - u1) : (row === 8 || row === 9) ? 0 : 1;
   }
-  const dy = BLADE_TOP + (BLADE_TIP - BLADE_TOP) * Math.min(vis, 1) * frac;     // the tip (or a point frac along the blade), below the fist
+  const dy = frac === null ? 0 : BLADE_TOP + (BLADE_TIP - BLADE_TOP) * Math.min(vis, 1) * frac;
   // in the hand: Ma = my(c) mz(b) mx(a), Mw = mx(w) my(r)
   _ang[0] = cR; rot(1, _a); _ang[0] = bR; rot(2, _b); mul(_a, _b, _c); _ang[0] = aR; rot(0, _a); mul(_c, _a, _m);   // _m = Ma
   _ang[0] = wr; rot(0, _a); _ang[0] = rl; rot(1, _b); mul(_a, _b, _n);                                         // _n = Mw
@@ -541,6 +543,12 @@ export function figTip(fu, clock, out, frac = 1) {
   w[1] += Math.abs(Math.sin(ph)) * 0.05 * go;
   w[1] += Math.sin(time * 2.2) * 0.035 * fly * (1 - spd);
   { const r = (fu[18] || 0) * fly, cr = Math.cos(r), sr = Math.sin(r), x = w[0], y = w[1] - 0.95; w[0] = x * cr + y * sr; w[1] = 0.95 - x * sr + y * cr; }
+  // The rig can ask for the old animation's local palm position, including the turn.
+  if (frac === null) {
+    out[0]=w[0]; out[1]=w[1]; out[2]=w[2]; out[3]=hand; out[4]=tw; out[5]=spin;
+    return hand > 0;
+  }
+  if (fu.length >= 24) { w[0]+=fu[20]; w[1]+=fu[21]; w[2]+=fu[22]; }
   const c = Math.cos(fu[3]), s = Math.sin(fu[3]);
   out[0] = c * w[0] - s * w[2] + fu[0]; out[1] = w[1] + fu[1]; out[2] = s * w[0] + c * w[2] + fu[2];
   return true;
