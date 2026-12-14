@@ -381,12 +381,17 @@ fn wp2Tap(base : u32, uvIn : vec2f) -> vec4f {
 // w the foam. Between two frames the blend is milder than either frame (their slopes are alike only so far: the
 // bake's frame correlation c, WP2_CORR), so the slopes are scaled back up by 1 / sqrt(1 - 2 f (1 - f) (1 - c)):
 // as steep half-way as on a frame, and no shimmer four times a second.
-fn wp2Wave(uv : vec2f, tSec : f32) -> vec4f {
+// (w: the whitecaps, 0 to 1: each frame's foam is taken past the threshold first and the two then blended, so the
+// cover is the same between frames as on them; blended first, a crest one texel wide fell short of the threshold
+// half-way and the whitecaps pulsed four times a second)
+fn wp2Wave(uv : vec2f, tSec : f32, thr : f32) -> vec4f {
   let ft = fract(tSec * 0.125) * 32.0; let fr = fract(ft);
   let f0 = u32(floor(ft)) & 31u; let f1 = (f0 + 1u) & 31u;
-  let w = mix(wp2Tap(f0 * 65536u, uv), wp2Tap(f1 * 65536u, uv), fr);
+  let a = wp2Tap(f0 * 65536u, uv); let b = wp2Tap(f1 * 65536u, uv);
+  let w = mix(a, b, fr);
   let keep = inverseSqrt(max(1.0 - 2.0 * fr * (1.0 - fr) * (1.0 - WP2_CORR), 0.25));
-  return vec4f((w.xy * 2.0 - 1.0) * WP2_MAX_SLOPE * keep, (w.z * 2.0 - 1.0) * WP2_MAX_H, w.w);
+  let cap = mix(smoothstep(thr - 0.03, thr + 0.03, a.w), smoothstep(thr - 0.03, thr + 0.03, b.w), fr);
+  return vec4f((w.xy * 2.0 - 1.0) * WP2_MAX_SLOPE * keep, (w.z * 2.0 - 1.0) * WP2_MAX_H, cap);
 }
 // The caustics: how bright the sun is on the bed under the waves, red, green and blue apart (the water bends them by
 // slightly different amounts), 1 on average (photons are only moved about, never made). Stored as c = I / (I + 3), so
@@ -1738,9 +1743,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let hasWaterP = arrayLength(&waterPack) >= 65536u;
     var wpFoam = 0.0;
     let wpFade = 1.0 - smoothstep(0.18, 0.95, px);
-    ${wv === 2 ? `// (the wind sea's slopes grow with the wind: their variance is 0.003 + 0.00512 U, U in m/s (Cox and Munk), and the
-    // pack was baked at 7 m/s; so 0.61 of its slopes in the Jungle's 2.2 m/s, 0.93 in the desert's 6, 1.3 at 14 m/s)
-    let wpWind = clamp(sqrt((0.003 + 0.00512 * max(F.wind.z, 0.0)) / 0.03884), 0.4, 1.6);` : ''}
+    ${wv === 2 ? `// (the wind sea's slopes grow with the wind. The pack holds only the waves 0.19 to 24 m long, where Cox and Munk's
+    // clean-sea law (0.003 + 0.00512 U) is mostly the capillaries' (drawn apart, by rough); for that band the
+    // Elfouhaily et al. (1997) spectrum, at the fetch that gives the bake's 6 m peak at 7 m/s, has an RMS slope going
+    // as (U / 7)^0.22 to 1.5%: 0.79 of the baked slopes at the Jungle's 2.4 m/s, 0.95 at the prairie's 5.6, 1.17 at 14)
+    let wpWind = clamp(pow(max(F.wind.z, 0.5) / 7.0, 0.22), 0.5, 1.4);
+    // (whitecaps cover W = 3.84e-6 U^3.41 of the sea (Monahan and O'Muircheartaigh): 0.3% at 7 m/s, 1% at 10, 3% at 14.
+    // The foam as the shader reads it (bilinear, at whole frames) is past t on A(t) of the water, measured on the pack;
+    // t = -0.0439 L^2 - 0.542 L - 0.694, L = ln W, gives A(t) = W to 0.007 in t from 0.2% to 5%)
+    let wcW = 3.84e-6 * pow(max(F.wind.z, 0.01), 3.41);
+    let wcL = log(clamp(wcW, 0.002, 0.06));
+    let wcThr = (-0.04386 * wcL - 0.5424) * wcL - 0.6942;` : ''}
     let wpAmp = 0.42 * rf${wv === 2 ? ' * wpWind' : ''} + 0.18 * smoothstep(0.4, 4.0, speed);
     if (hasWaterP && wpFade > 0.01) {
       ${LIQUIDS ? `// Accumulated wind travel for the long waves. Multiplying a local current by elapsed
@@ -1750,7 +1763,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       var wpS = vec2f(0.0);
       ${wv === 2 ? `// (v2: the pack's waves on their own 24 m tile, their slopes as they are: an RMS of 0.32 where v1's read 0.38;
       // a normal leans down the slope, so against it: v2 keeps the slope where v1 kept the normal's lean)
-      let w2 = wp2Wave((xz + wpOff) / 24.0, t); wpS = -w2.xy; wpFoam = w2.w;` :
+      let w2 = wp2Wave((xz + wpOff) / 24.0, t, wcThr); wpS = -w2.xy;
+      // (below 0.19% of the water, the whitest crests' own cover (about 6.7 m/s), not every crest breaks: the share
+      // W / 0.0019 of 1.5 m cells, picked by a fixed hash where the water is, breaks; the rest stay unbroken)
+      let wcC = bitcast<vec2u>(vec2i(floor((xz + wpOff) / 1.5)));
+      var wcH = wcC.x * 1664525u + wcC.y * 1013904223u; wcH = (wcH ^ (wcH >> 16u)) * 0x7feb352du; wcH = wcH ^ (wcH >> 15u);
+      wpFoam = w2.w * step(f32(wcH & 0xffffu) / 65536.0, wcW / 0.0019);` :
       'let wpData = waterPackAt((xz + wpOff) / 14.0, t); wpS = wpData.xy * 2.0 - 1.0; wpFoam = wpData.z;'}
       let fftSlope = wpS * wpAmp * wpFade * smoothstep(0.02, 0.18, depth);
       wn = normalize(wn + vec3f(fftSlope.x, 0.0, fftSlope.y));
@@ -1792,9 +1810,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         ${wv === 2 ? `// (v2: the very waves above traced onto the bed in colour, on the same tile; 1 on average, so the shallows
         // are no brighter overall, as the plain caustics below are; v1 added about half the sun again)
         let ci = min(wp2Caust(cXZ / 24.0, t), vec3f(3.5));
-        // (the net was traced onto beds 1.6 to 3 m down under the full waves: shallower, the light has had less way to
-        // gather, the shadowgraph's contrast growing with the depth, and gentler waves than usual gather it less)
-        let cGain = min(depth / 1.6, 1.0) * clamp(wpAmp / 0.42, 0.3, 1.0);
+        // (the net was traced under the pack's full slopes onto beds 1.65 to 3.15 m down. A shadowgraph's contrast goes
+        // with the rays' bend times their way down, slope x path: forward-mapped through the pack's own waves its std
+        // over the net's follows 1.1 tanh(0.75 x), x the drawn waves' share of the pack's (wpAmp) times the refracted
+        // sun's slant path, to 0.05 for x from 0.4 to 3; the first form capped depth and strength apart, and was about
+        // twice too strong in 0.4 to 1.6 m)
+        let cGain = 1.1 * tanh(0.75 * wpAmp * depth * 1.335 / sqrt(max(1.7822 - dot(sunDir.xz, sunDir.xz), 0.78)));
         bed += c * sunC * direct * farS.y * (ci - 1.0) * cGain * cK * wpFade;` : `let pc = waterPackAt(cXZ / 11.0, t).w;
         let brightP = clamp(pc * (1.85 + 1.15 * pc), 0.28, 2.85);
         bed += c * sunC * direct * farS.y * (brightP - 0.85) * cK * wpFade;`}
@@ -1871,13 +1892,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let fN1 = textureSampleLevel(tNoise, sTri, (xz - flow * offA * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.53, 0.29) + jA, lodW).b;
     let fN2 = textureSampleLevel(tNoise, sTri, (xz - flow * offB * 0.6) / 3.1 + fract(F.world.xy / 3.1) + vec2f(0.19, 0.83) + jB, lodW).b;`}
     let foamN = 0.5 + (mix(fN2, fN1, wA) - 0.5) * nrmW;
-    ${wv === 2 ? `// (v2's foam is the breaking crests' and the lace they leave: 1.0 on 1.8% of the tile, above 0.76 on 3%. Whitecaps
-    // cover W = 3.84e-6 U^3.41 of the sea (Monahan and O'Muircheartaigh, U in m/s: 0.3% at 7, 1% at 10, 3% at 14): up to
-    // 1.8% the crests at 1.0 are shown at W / 1.8% (none to speak of below 8 m/s), past it the threshold falls to take
-    // in the lace, to 0.76 at 14 m/s; v1's hardly ever showed)
-    let wcW = 3.84e-6 * pow(max(F.wind.z, 0.01), 3.41);
-    let wcThr = mix(0.99, 0.70, smoothstep(12.0, 15.0, F.wind.z));
-    let wcFoam = smoothstep(wcThr - 0.06, wcThr, wpFoam) * 0.9 * clamp(wcW / 0.018, 0.0, 1.0);` :
+    ${wv === 2 ? `// (v2: the whitecaps cover W of the water (above), white where they are: an area, not a faint veil over every
+    // crest; the first form of 1160 still called an opacity a cover, and showed a twelfth of W)
+    let wcFoam = wpFoam * 0.9;` :
     'let wcFoam = smoothstep(0.24, 0.74, wpFoam) * 0.42 * smoothstep(3.5, 14.0, F.wind.z);'}
     let fftFoam = select(0.0, wcFoam * wpFade * smoothstep(0.18, 0.9, depth), hasWaterP);
     ${LIQUIDS ? `// The current overruns shallow waves first. The fine window gives the real crests

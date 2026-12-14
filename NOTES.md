@@ -4717,26 +4717,36 @@ the notebook's preview renderer, not the pack.)
   on the rig in all four biomes (deepest water near the start, a shot from the bank and one from 40 m up; no GPU errors).
 - **Not used yet**: the table's GGX Fresnel and shore-surf blocks; the bake's wind runs 0.35 rad from +x (the game's
   DUNE_DIR is 0.273 rad, 4.4 degrees off; not turned).
-- **Build 1160: the water's physics, refined** (the review's physics lens; all in the v2 path, v1 kept as it was to
-  compare). The waves' slopes grow with the prevailing wind by Cox and Munk (slope variance 0.003 + 0.00512 U, the pack
-  baked at 7 m/s): 0.61 of the baked slopes in the Jungle's 2.2 m/s, 0.82 on the snow's 4.5, 0.89 on the prairie's 5.4,
-  0.93 on the desert's 6, 1.3 at 14 m/s. The caustics get the waves' frame-blend gain with their own correlation (0.132,
-  measured on this bake's frames: half-way between frames the plain blend had a quarter less contrast, two faint nets
-  four times a second); they are shifted along the refracted sun (depth x tan of its angle in the water, where 0.48 tan
-  in the air was right only 30 degrees up: 0.65 of it at noon, 1.6 times it low); and their contrast grows with the
-  depth to the 1.6 m the net was traced at (the shadowgraph's law) and with the drawn waves' strength (floor 0.3). Deep
-  water takes its biome's hue from the table's own back-scatter (rows biome * 32 + 8..15, 3 m and 12 m, normalised to
-  the old colours' luminance): pond and lake, prairie (0.046, 0.157, 0.117) and (0.019, 0.082, 0.055), desert (0.030,
-  0.151, 0.219) and (0.009, 0.078, 0.119), snow (0.034, 0.146, 0.263) and (0.011, 0.073, 0.161), Jungle (0.044, 0.163,
-  0.060) and (0.018, 0.084, 0.027), mixed channel by channel, L = L_bed T + L_deep (1 - T) (it was all weighted by
-  green's T). Whitecaps follow Monahan and O'Muircheartaigh, W = 3.84e-6 U^3.41 of the water: the crests at full foam
-  (1.8% of the tile) shown at W / 1.8% up to 12 m/s, then the threshold falls to take in the lace (3% at 14 m/s); none
-  to speak of below 8 m/s, so the maps' prevailing winds (2.2 to 6 m/s) show none, as real water would. The first
-  form of 1158 called a mean opacity a cover (0.0776 x 0.42 x the ramp) and drew a faint grey lace at every wind.
-  `?optics=0` still keeps the old colours (and the old deep colour).
+- **Build 1160: the water's physics, refined** (the 1158 review's physics lens, then a second review of the first form
+  of these changes, whose four findings are fixed here; all in the v2 path, v1 kept as it was to compare). The winds
+  below are F.wind.z, |wind| (Jungle 2.38, snow 4.61, prairie 5.58, desert 6.24 m/s), which the weather scales by 0.77
+  to 1.48. **Waves**: the slopes grow with the wind as the resolved band of the Elfouhaily et al. (1997) spectrum does
+  (0.19 to 24 m, at the fetch that gives the bake's 6 m peak at 7 m/s): (U / 7)^0.22 to 1.5%, 0.79 of the baked slopes
+  in the Jungle, 0.95 on the prairie, 1.17 at 14 m/s. (The first form used Cox and Munk's clean-sea law, whose wind
+  sensitivity is mostly the capillaries', drawn apart by `rough`: about twice too steep for the band.) **Caustics**:
+  the frame-blend gain with their own correlation (0.134, measured on the pack: half-way between frames the plain
+  blend had a quarter less contrast, two faint nets four times a second); shifted along the refracted sun (depth x
+  tan of its angle in the water, where 0.48 tan in the air was right only 30 degrees up: 0.65 of it at noon, 1.6 times
+  it low); and their contrast follows the shadowgraph's law, a function of slope x path alone: forward-mapped with
+  Snell through the pack's own slopes, std = 1.1 tanh(0.75 x) of the net's, x = wpAmp x the refracted sun's slant
+  path (0.27 at 1 m under the usual waves, 0.42 at 1.6 m, 0.78 at 3.5 m). The first form capped depth (1.6 m, not the
+  1.65 to 3.15 m the net was traced at) and strength (against 0.42, not the pack's full slopes) apart, and was about
+  twice too strong in 0.4 to 1.6 m. **Deep water** takes its biome's hue from the table: the back-scatter rows are a
+  column over a black bed, L_inf (1 - T), so the hue is back-scatter / (1 - T^2) at 12 m (T^2 there 0.001 to 0.06),
+  normalised to the old colours' luminance: lake (pond x 1.97), prairie (0.018, 0.082, 0.054), desert (0.009, 0.078,
+  0.121), snow (0.011, 0.073, 0.167), Jungle (0.018, 0.084, 0.027); mixed channel by channel, L = L_bed T + L_deep
+  (1 - T) (it was all weighted by green's T; the first form took the pond's hue at 3 m and so counted its (1 - T)
+  twice). **Whitecaps** cover W = 3.84e-6 U^3.41 of the water (Monahan and O'Muircheartaigh: 0.3% at 7 m/s, 1.8% at 12,
+  3.1% at 14) as an area, white where they are: the foam as the shader reads it (bilinear) is past t on A(t) of the
+  water, measured on the pack (0.19% past 0.99, 1% past 0.877, 5% past 0.535), t = -0.0439 L^2 - 0.542 L - 0.694 with
+  L = ln W (to 0.007); each frame is taken past t before the two are blended, so the cover holds between frames; below
+  0.19% (6.7 m/s) only W / 0.0019 of 1.5 m cells break, picked by a fixed hash. The first form of 1158 called a mean
+  opacity a cover (0.0776 x 0.42 x the ramp) and drew a faint grey lace at every wind; the first form of 1160 still
+  did (0.9 x W / 1.8% over a threshold of 0.99 on the blended foam): it showed about a twelfth of W and pulsed 3.7 : 1
+  four times a second. `?optics=0` still keeps the old colours (and the old deep colour).
   Loader: both frame correlations are now measured on the pack's own frames as it is read (slopes 0.366, caustics 0.134,
-  every 16th texel, about 50 ms once a page), so a rebake brings its own; a v2 pack that downloads but is refused is
-  remembered and not fetched again on the next place (the game falls back to v1 once). The Costs report gains a `url:`
+  every 16th texel, about 50 ms once a page), so a rebake brings its own; a v2 pack that downloads but is refused, or
+  will not inflate, is remembered and not fetched again on the next place (the game falls back to v1 once). The Costs report gains a `url:`
   line, the page's switches, so a report says which form of the water it measured.
 
 ## The Jungle's frame: what it sends, and the first exact savings (2026-12-13, build 1131)
