@@ -2,7 +2,9 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../g
 import { WAKES } from '../../game/splash.js';
 import { FLOATS, FLOAT_DRIFT } from '../../game/float.js';
 import { WETSAND, WET } from '../../game/wetsand.js';
-import { ICELOAD, iceFails } from '../../game/iceload.js';
+import { ICELOAD, iceFails, ICE } from '../../game/iceload.js';
+// ?pack=0: snow under a boot sinks to 0.6 of its depth as in round 1 (F6: it packs from 350 to 500 kg/m3)
+const PACK = typeof location === 'undefined' || new URLSearchParams(location.search).get('pack') !== '0';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1858,8 +1860,9 @@ ${SIM_COMMON}
 @group(1) @binding(7) var tGrav : texture_2d<f32>;
 @group(1) @binding(8) var tA : texture_2d<f32>;
 @group(1) @binding(9) var tK : texture_2d<f32>;
-@group(1) @binding(10) var sLin : sampler;
-@group(1) @binding(11) var<storage, read_write> outBuf : array<vec4f, 16>;
+@group(1) @binding(10) var tFi : texture_2d<f32>;      // the fine window: the print under the player's feet (F6)
+@group(1) @binding(11) var sLin : sampler;
+@group(1) @binding(12) var<storage, read_write> outBuf : array<vec4f, 16>;
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
   let f = q / U.a.z - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
@@ -1885,7 +1888,8 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     outBuf[i * 4 + 3] = vec4f(l.x, l.y, l.z, mm.z);
   }
   // The last place is used differently: it is the player's surroundings added up, for the sound.
-  //   fire near, running water near, sliding sand and snow near, sand and snow in the air near | rain here, boiling near, -, -
+  //   fire near, running water near, sliding sand and snow near, sand and snow in the air near | rain here, boiling near,
+  //   the print under the feet (m), -
   let c = U.probes[0].xy;
   var fire = 0.0; var water = 0.0; var slide = 0.0; var storm = 0.0; var boil = 0.0;
   for (var j = 0; j < 8; j++) { for (var i = 0; i < 8; i++) {
@@ -1899,7 +1903,15 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     boil += step(100.0, s.y) * step(0.01, w.w) * near;
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
-  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
+  // (z: the deepest print in the fine window's cell under the player and the four round it, m: how much the snow there is
+  // already packed, F6)
+  let fc = vec2i(floor(c / ${FINE_CELL}));
+  var trodden = 0.0;
+  for (var k = 0; k < 5; k++) {
+    let o = select(select(select(select(vec2i(0, 0), vec2i(1, 0), k == 1), vec2i(-1, 0), k == 2), vec2i(0, 1), k == 3), vec2i(0, -1), k == 4);
+    trodden = max(trodden, textureLoad(tFi, (((fc + o) % ${FINE_N}) + ${FINE_N}) % ${FINE_N}, 0).x);
+  }
+  outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, finiteOr(trodden, 0.0), 0.0);
   outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
   // where the player's answers were asked, and how the solid surface rises there (across a metre: main.js carries
   // the floor from there to wherever the player has got to by the time the answer is used)
@@ -3391,10 +3403,12 @@ const C2_MIN = 0.2;
 // splashes are one-signed, and with banks that mirror they once lifted a pond's mean a quarter of a metre in a minute.
 // It shifts a metre-long ripple's frequency by under 1%)
 const LEVEL_PULL = 0.5;
-// What a foot presses into the ground (m): fresh snow packs to some 0.4 of its depth under a boot (a trench in deep
-// snow, never deeper than a shin); dry sand gives way some 3 cm (damp, 1 cm: it holds), wet soil 2 cm, dry earth half a
+// What a foot presses into the ground (m): snow lies at the game's 350 kg/m3 and a boot packs it to 500 (F6), so it
+// sinks 1 - 350/500 = 0.3 of the snow's depth (a trench in deep snow, never deeper than a shin), and snow already
+// packed by a print takes no more: a trodden path. (The snow's mass, in the sand-and-snow field, is not changed: it is
+// packed, not taken away.) dry sand gives way some 3 cm (damp, 1 cm: it holds), wet soil 2 cm, dry earth half a
 // centimetre; snow over the ground takes its print on top of the ground's.
-const SNOW_SINK = 0.6;
+const SNOW_SINK = ${PACK ? '1.0 - 350.0 / 500.0' : '0.6'};
 const SNOW_DEEPEST = 0.35;
 const SAND_PRINT = 0.03;
 const MUD_PRINT = 0.02;
@@ -3407,6 +3421,13 @@ const SNOW_PER_WATER = 1000.0 / 350.0;
 const PRINT_LONG = 0.3;
 // An earth print, which nothing fills, softens away over some 40 minutes (and the cells that hold prints stay few).
 const EARTH_FADE = 0.001;
+// Ice under the player (game/iceload.js): it gives way under ICE_FAIL (the water stage), bears safely over ICE_SAFE,
+// and between them cracks round the foot, out over 2.5 of the sheet's bending length (E h^3 / (12 (1 - nu^2) rho g))^(1/4)
+// (E 5 GPa, nu 0.33): stored as -w on iced cells (no grass grows there, no foam floats there). Cracks heal as the ice
+// freezes on, over some 10 minutes.
+const ICE_FAIL = ${iceFails().toFixed(4)};
+const ICE_SAFE = ${iceFails(ICE.load, ICE.safeA).toFixed(4)};
+const ICE_HEAL = 600.0;
 // The boot: 28 cm heel to toe, 10 cm across. A cell is wider than the boot, so each half-axis is widened by half a
 // cell (the print a cell can show is the boot smeared over that cell); the toe presses 15% less than the heel.
 const BOOT_HALF_LONG = 0.14;
@@ -3545,6 +3566,14 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   } else {
     // dry ground: no ripple, and the mark that tells the water beside it a bank is here
     hgt = 0.0; vel = DRY; foam = 0.0;
+    ${ICELOAD ? `// (on ice: its cracks, -w, where the player stands on a sheet that bears but bends: F6)
+    if (vw.z > 0.005) {
+      let crackWas = select(0.0, max(-f0.w, 0.0), f0.z > 0.5 * DRY);
+      let bend = pow(5.0e9 * vw.z * vw.z * vw.z / (12.0 * (1.0 - 0.33 * 0.33) * 1000.0 * G0), 0.25);
+      let strain = clamp((ICE_SAFE - vw.z) / (ICE_SAFE - ICE_FAIL), 0.0, 1.0);
+      foam = max(crackWas * exp(-dt / ICE_HEAL), strain * falloff(distance(q, U.foot.xy), 2.5 * bend) * U.c1.x);
+      lastW = crackWas;
+    }` : ''}
     // grass and loose things brushed aside where the player passes
     // (grass brushed aside stays bent for a minute and more: a trail is left through tall grass)
     lastW = select(0.0, max(f0.w, 0.0), f0.z > 0.5 * DRY);
@@ -3558,6 +3587,7 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
   var treadS = 0.0; if (tread > 0.0005) { treadS = dither16(tread, cellRand(p, 71u)); if (tread <= f0.x) { treadS = min(treadS, f0.x); } }
   var wS = 0.0;
   if (water > 0.02) { if (foam > 0.002) { wS = dither16(foam, cellRand(p, 72u)); if (foam <= lastW) { wS = min(wS, lastW); } wS = -wS; } }
+  else if (foam > 0.002) { wS = dither16(foam, cellRand(p, 72u)); if (foam <= lastW) { wS = min(wS, lastW); } wS = -wS; }   // (cracks in ice)
   else if (brushed > 0.002) { wS = dither16(brushed, cellRand(p, 72u)); if (brushed <= lastW) { wS = min(wS, lastW); } }
   textureStore(oFi, p, vec4f(treadS, hgt, vel, wS));
 }

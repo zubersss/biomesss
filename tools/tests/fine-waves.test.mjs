@@ -106,6 +106,15 @@ function carried(d, ux, uz, steps, c2fn) {
 const SNOW_SINK = num('SNOW_SINK'), SNOW_DEEPEST = num('SNOW_DEEPEST'), SAND = num('SAND_PRINT'), MUD = num('MUD_PRINT'), EARTH = num('EARTH_PRINT');
 const give = (snow, sand, wet) => Math.min(SNOW_SINK * snow, SNOW_DEEPEST) + Math.max(Math.min(sand, SAND), EARTH + (MUD - EARTH) * Math.min(Math.max((wet - 0.15) / 0.45, 0), 1));
 check('prints: deep snow a 35 cm trench over the earth\'s 5 mm, dry sand 3 cm, wet soil 2 cm, dry earth 5 mm', Math.abs(give(1.5, 0, 0) - 0.355) < 1e-9 && give(0, 1, 0) === 0.03 && Math.abs(give(0, 0, 1) - 0.02) < 1e-9 && give(0, 0, 0) === 0.005);
-check('prints: 10 cm of snow over earth takes a 6.5 cm print', Math.abs(give(0.1, 0, 0) - 0.065) < 1e-9);
+check('prints: 10 cm of snow over earth takes a 3.5 cm print (a boot packs snow from 350 to 500 kg/m3: 0.3 of it)', Math.abs(SNOW_SINK - (1 - 350 / 500)) < 1e-12 && Math.abs(give(0.1, 0, 0) - 0.035) < 1e-9);
+// the path (F6): a second step in a print takes no more (snow packed to 500 bears the boot); the player's going
+{
+  const { SNOW_SINK: PS } = await import('../../src/game/player.js');
+  check('the player and the fine window agree how far a boot sinks in snow', Math.abs(PS - SNOW_SINK) < 1e-12);
+  check('the fine window keeps a print as deep as the deeper of it and the new step: a path does not deepen', FINE.includes('tread = max(tread, give * clamp(U.foot.z, 0.0, 1.0) * boot);'));
+  check('the probe reads the print under the feet', (await import('../../src/gpu/wgsl/sim.js')).PROBE.includes('trodden = max(trodden, textureLoad(tFi'));
+}
+// cracks on ice (F6): between the load's failing and safe thicknesses, from the foot over 2.5 bending lengths
+check('ice cracks between Gold\'s failing (2.1 cm) and safe (4.8 cm) thicknesses under 80 kg', Math.abs(num('ICE_FAIL') - 0.0214) < 1e-4 && Math.abs(num('ICE_SAFE') - 0.0478) < 1e-4 && num('ICE_HEAL') === 600);
 console.log(ok ? 'all passed' : 'SOME FAILED');
 process.exitCode = ok ? 0 : 1;

@@ -5,6 +5,10 @@ import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
 import { WETSAND, mudKeep } from './wetsand.js';
+// ?pack=0: the trodden path is as heavy going as fresh snow (F6). A boot packs snow from 350 to 500 kg/m3: it sinks
+// 1 - 350/500 of the snow's depth (FINE's SNOW_SINK)
+const PACK = typeof location === 'undefined' || new URLSearchParams(location.search).get('pack') !== '0';
+export const SNOW_SINK = 1 - 350 / 500;
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
 // ?body=0: the body as it moved until build 1138 (each frame's step as it was: a jump's height changed with the frame
 // rate, a fall stopped dead at 55 m/s, fast flight could pass through a thin ridge, a wall left the run in the legs;
@@ -132,7 +136,10 @@ export class Player {
     // deep snow is heavy going (at knee depth about half speed); soft sand gives underfoot going uphill
     if (this.onGround && !this.swimming) {
       const snow = around.snow || 0, sand = around.sand || 0;
-      if (snow > 0.05) top /= 1 + 1.4 * Math.min(snow, 0.8);
+      // (on a trodden path the snow is already packed to bear the boot (F6: around.tread, the print under the feet):
+      // only the share not yet packed is heavy going)
+      const loose = PACK ? snow * (1 - Math.min(Math.max((around.tread || 0) / Math.max(SNOW_SINK * snow, 1e-3), 0), 1)) : snow;
+      if (loose > 0.05) top /= 1 + 1.4 * Math.min(loose, 0.8);
       if (WETSAND) top *= mudKeep(around.wet || 0, sand, snow);      // mud (F4: game/wetsand.js)
       if (sand > 0.2) { const uphill = Math.max(0, wx * (around.slopeX || 0) + wz * (around.slopeZ || 0)); top *= 1 - Math.min(0.45, uphill * 1.2); }
     }

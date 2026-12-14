@@ -2,6 +2,7 @@ import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP, DITHER } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
 import { WAKE, KELVIN_WGSL } from '../../game/wake.js';
 import { WAKES } from '../../game/splash.js';
+import { ICELOAD } from '../../game/iceload.js';
 import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, FINE_PHYS } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
@@ -1226,6 +1227,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let veins = (1.0 - smoothstep(0.012, 0.05 + px * 0.2, abs(ki.r - ki.g))) * (1.0 - smoothstep(0.3, 1.0, px));
     var iceC = mix(vec3f(0.78, 0.89, 0.96), vec3f(0.16, 0.44, 0.70), 1.0 - exp(-Vw.z * 0.5));
     iceC = mix(iceC, vec3f(0.92, 0.97, 1.0), veins * 0.65 + 0.10 * ki.b);
+    ${ICELOAD ? `// (cracks where the player stood on a sheet that bears but bends: the fine window's -w on ice, F6; dark lines
+    // of the same noise as the veins, only near enough to draw)
+    let cracks = fineFoam * (1.0 - smoothstep(0.008, 0.03 + px * 0.2, abs(ki.b - ki.a))) * (1.0 - smoothstep(0.1, 0.5, px));
+    iceC = mix(iceC, iceC * 0.35, clamp(cracks, 0.0, 1.0));` : ''}
     c = mix(c, iceC, ice);
     // a dusting of snow on the ice lies in drifts
     // (from afar the drifts' edges are soft: a hard edge drawn a few pixels across made scales of the ice far off)

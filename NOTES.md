@@ -5452,3 +5452,25 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
 - **Not done**: the snow path (trodden snow packed, so walking along a trail is easier): the player does not read the
   fine window back; that needs a lane in the probe. Cracks drawn on ice between 2.1 and 4.8 cm.
 - **Switch** `?iceload=0`. **Cost**: one compare and a box test per iced cell in the water stage; nothing else.
+
+## Packed snow, a trodden path, and cracks in ice (physics round F6, branch claude/phys-fine)
+- **Packing** (FINE): snow lies at the game's 350 kg/m3; a boot packs it to 500, so a print is 1 - 350/500 = 0.3 of
+  the snow's depth (round 1's 0.6 assumed packing to 875), capped at 35 cm, on top of the ground's own. The snow's mass
+  (the sand-and-snow field) is not touched. A second step on a print takes no more: the packed snow bears the boot,
+  and a path forms. **The player** reads the print under the feet (PROBE: the fine window's x at the player's cell and
+  its four neighbours, max, in `pr[54]` = `around.tread`): only the snow not yet packed, snow x (1 - tread / (0.3 snow)),
+  slows walking.
+- **Contract for the lift round** (feet sinking in snow): the boot sinks max(0, min(0.3 S, 0.35) - tread) more, S the
+  snow's depth (m), tread = `around.tread` (m, the print already there); a fresh step sinks min(0.3 S, 0.35), on a
+  trodden path nothing. (min(0.6 S, 0.35) was round 1's: replace 0.6 by 1 - 350/500 = 0.3, SNOW_SINK in player.js.)
+- **Cracks** (FINE, painted): ice between Gold's failing 2.1 cm and safe 4.8 cm thickness under 80 kg cracks round
+  the player's foot out over 2.5 of its bending length (E h^3 / (12 (1 - nu^2) rho g))^(1/4) (0.8 m at 2 cm, 1.4 m at
+  4 cm), stronger the thinner; stored as -w on iced cells (no grass there, no foam), healing over 10 minutes; drawn as
+  dark lines of the ice's vein noise. (Thinner than 2.1 cm it gives way: F5.)
+- **Rigs** (lab; ?pack=0&iceload=0 -> new): `tools/tests/snow-path.js`, snow 0.44 m held still: first print 0.273 ->
+  0.139 m (0.3 x 0.44 + 5 mm = 0.137), second step on it 0.273 -> 0.139 (no deeper), the probe reads 0.139.
+  `tools/tests/ice-load.js` (sheets over 3 x 3 cells): 1.5 cm 0.010 -> 0 (gone through), 6 cm holds and does not crack,
+  3 cm holds and cracks 0 -> 0.91 under the foot. Node: `fine-waves.test.mjs` (the sink, player and window agree, the
+  probe lane, the crack thicknesses), `iceload.test.mjs`.
+- **Switches** `?pack=0`, `?iceload=0`. **Cost**: FINE, on iced dry cells only, a pow and a falloff (~15 ALU); the
+  probe 5 texel loads once a step; painted, on ice pixels near the player, ~6 ALU, no new reads.
