@@ -4,6 +4,7 @@
 import { clamp, damp, smoothstep, wrapAngle } from '../core/math.js';
 const MV = [0, 0];                  // (the bend's answer for a move: one array, rewritten)
 
+import { WETSAND, mudKeep } from './wetsand.js';
 export const WALK = 1.9, RUN = 4.8, SPRINT = 8.0, JUMP = 5.4, G = 9.81;
 // ?body=0: the body as it moved until build 1138 (each frame's step as it was: a jump's height changed with the frame
 // rate, a fall stopped dead at 55 m/s, fast flight could pass through a thin ridge, a wall left the run in the legs;
@@ -132,6 +133,7 @@ export class Player {
     if (this.onGround && !this.swimming) {
       const snow = around.snow || 0, sand = around.sand || 0;
       if (snow > 0.05) top /= 1 + 1.4 * Math.min(snow, 0.8);
+      if (WETSAND) top *= mudKeep(around.wet || 0, sand, snow);      // mud (F4: game/wetsand.js)
       if (sand > 0.2) { const uphill = Math.max(0, wx * (around.slopeX || 0) + wz * (around.slopeZ || 0)); top *= 1 - Math.min(0.45, uphill * 1.2); }
     }
     this.gait = top < 0.1 ? 0 : top <= WALK + 0.01 ? 1 : top <= RUN + 0.01 ? 2 : 3;

@@ -5424,3 +5424,18 @@ Ripples in the fine window ran at one speed in every depth (c^2 = 60 x 0.25^2 = 
   read the fine window), bodies' sideways drag (folk.js's current pull kept).
 - **Switch**: `?float=0`. **Cost**: CPU, a few dozen flops per body in deep water per frame (up to 8 substeps);
   GPU particles: ~12 ALU per leaf on water, no reads. Not timed on the phone.
+
+## Wet sand and mud (physics round F4, branch claude/phys-fine)
+- **Grip** (`game/wetsand.js` capillary, in GROUND's `hold`, both places it is set): water holds sand by the bridges
+  between its grains: none dry, full from 20% to 70% wet, none again by 97% (the pores full, the grains float apart).
+  Until now the grip rose with wetness all the way, so sand on the point of flooding stood steepest. Repose (sand stage
+  tanSand, at rest): dry 33 deg, damp up to 65 deg, saturated back to 33 (and running, 27).
+- **Prints in saturated sand** (FINE): slump and fill from below at 0.5 of their depth a second (wet sand 70-97%).
+- **Mud** (`game/player.js`, `mudKeep`): wet bare soil (wetness 55-95%, no sand or snow over it) keeps 65% of the
+  player's speed (walking in mud costs some half as much work again: the boot sinks and is held). The probe's
+  wetness (pr[7]) is passed in `around.wet`.
+- **Rig** (`tools/tests/wet-sand.js`, a 3 m heap on a lab dune, 10 s, ?wetsand=0 -> new): slope over the
+  neighbours dry 0.54 -> 0.54, damp (40%) 0.82 -> 0.82, saturated 0.83 -> 0.40. Node twin
+  `tools/tests/wetsand.test.mjs`: the grip's shape, the repose angles, mud, and that the shaders carry it.
+- **Switch** `?wetsand=0`. **Cost**: a few ALU per cell in the ground state (two smoothsteps), one in FINE on print cells;
+  nothing in the picture. Not rigged: the print slump and the mud (their twins are tested); not timed on the phone.

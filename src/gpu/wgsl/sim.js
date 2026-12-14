@@ -1,6 +1,7 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
 import { WAKES } from '../../game/splash.js';
 import { FLOATS, DRIFT } from '../../game/float.js';
+import { WETSAND, WET, CAPILLARY_WGSL } from '../../game/wetsand.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1331,6 +1332,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 // firmly the ground grips loose sand.
 export const GROUND = /* wgsl */`
 ${SIM_COMMON}
+${CAPILLARY_WGSL}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tL : texture_2d<f32>;
 @group(1) @binding(2) var tV : texture_2d<f32>;
@@ -1581,7 +1583,8 @@ fn groundCell(id : vec3u) -> u32 {
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
-  var hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
+  // (F4: the water's grip is the bridges between the grains, game/wetsand.js: most when damp, none dry or saturated)
+  var hold = min(${WETSAND ? 'capillary(wet)' : 'wet'} * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
 
   // ---- gravity made heavy bears down. Soft ground is pressed into a hollow, deeper the harder and longer it is
   // pressed; hard ground gives less and cracks; whatever grows there is flattened. All of it stays.
@@ -1606,7 +1609,7 @@ fn groundCell(id : vec3u) -> u32 {
   // them again.)
   if (broke > 0.0 && glass < 0.15) { glass = -min(0.4 + 0.6 * fused, 1.0); }
   else if (glass < 0.0) { glass = min(glass + dt * (0.004 + 0.03 * smoothstep(7.0, 20.0, u)), 0.0); }
-  hold = min(wet * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
+  hold = min(${WETSAND ? 'capillary(wet)' : 'wet'} * (1.0 - underWater) + 0.5 * smoothstep(0.2, 0.7, fuel) * (1.0 - underWater), 1.0) + max(glass, 0.0) * 4.0;
   // the lift heaves the ground a little (and cracks it), and pulls what grows there out by the roots
   let lt = lightAt(q);
   if (lt.x > 0.0 && down > -lt.y) { down = max(-lt.y, down - dt * lt.x * 1.0); }
@@ -3427,7 +3430,9 @@ fn hashf(q : vec2f) -> f32 { return fract(sin(dot(q, vec2f(127.1, 311.7))) * 437
     // (wind over 5 m/s carries loose snow and sand along the surface and drops it in any hollow: build 1053's rate, now
     // on loose ground only; packed earth does not drift)
     let drifting = 0.002 * max(wind - 5.0, 0.0) * max(snowy, sandy);
-    tread = max(tread - snowing * snowy * dt, 0.0) * max(1.0 - dt * (drifting + washing), 0.0);
+    // (in sand near saturation the print slumps and fills from below as the water lets the grains flow: F4)
+    let slumping = ${WETSAND ? `${WET.slump.toFixed(3)} * sandy * smoothstep(${WET.floodFrom.toFixed(3)}, ${WET.flooded.toFixed(3)}, wetS)` : '0.0'};
+    tread = max(tread - snowing * snowy * dt, 0.0) * max(1.0 - dt * (drifting + washing + slumping), 0.0);
     if (stamp) {
       let soil = mix(EARTH_PRINT, MUD_PRINT, smoothstep(0.15, 0.6, wetS));
       // (ice takes no print, but the snow lying on it does)
