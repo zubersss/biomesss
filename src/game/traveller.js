@@ -118,7 +118,7 @@ const dot3=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
 function cross3(a,b,o) { const x=a[1]*b[2]-a[2]*b[1], y=a[2]*b[0]-a[0]*b[2], z=a[0]*b[1]-a[1]*b[0]; o[0]=x;o[1]=y;o[2]=z; return o; }
 function unit3(a) { const n=sqrt(a[0]*a[0]+a[1]*a[1]+a[2]*a[2]), l=n>1e-12?n:1; a[0]/=l;a[1]/=l;a[2]/=l; return a; }
 // The rotation that takes the orthonormal frame (a, b, a x b) onto (c, d, c x d), as a quaternion.
-const A3=[[0,0,0],[0,0,0],[0,0,0]], C3=[[0,0,0],[0,0,0],[0,0,0]], M9=new Float64Array(9);
+const A3=[new Float64Array(3),new Float64Array(3),new Float64Array(3)], C3=[new Float64Array(3),new Float64Array(3),new Float64Array(3)], M9=new Float64Array(9);
 function frames(a,b,c,d,o) {
   const A=A3, C=C3, m=M9;
   for(let k=0;k<3;k++){A[0][k]=a[k];A[1][k]=b[k];C[0][k]=c[k];C[1][k]=d[k];}
@@ -132,10 +132,10 @@ function frames(a,b,c,d,o) {
   const l=sqrt(o[0]*o[0]+o[1]*o[1]+o[2]*o[2]+o[3]*o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
 }
 // Orthonormalise b against a (both unit afterwards).
-function ortho(a,b) { const d=dot3(a,b); b[0]-=a[0]*d;b[1]-=a[1]*d;b[2]-=a[2]*d; return unit3(b); }
+function ortho(a,b) { const d=(a[0]*b[0]+a[1]*b[1]+a[2]*b[2]); b[0]-=a[0]*d;b[1]-=a[1]*d;b[2]-=a[2]*d; return unit3(b); }
 // The shortest turn taking unit a onto unit b.
 function arc(a,b,o) {
-  const d=dot3(a,b); cross3(a,b,o); o[3]=1+d;
+  const d=(a[0]*b[0]+a[1]*b[1]+a[2]*b[2]); cross3(a,b,o); o[3]=1+d;
   if(o[3]<1e-6){ o[0]=-a[1];o[1]=a[0];o[2]=0;o[3]=0; if(sqrt(o[0]*o[0]+o[1]*o[1])<1e-6){o[0]=0;o[1]=-a[2];o[2]=a[1];} }
   const l=sqrt(o[0]*o[0]+o[1]*o[1]+o[2]*o[2]+o[3]*o[3]); for(let k=0;k<4;k++)o[k]/=l; return o;
 }
@@ -194,20 +194,22 @@ export class TravellerMotion {
     this.rest=[0,1].map(side=>{
       const r=HAND_REST[side], g=meta.grips?.[side], h=side?23:15, b=this.bind;
       const mid=this.hands.on?meta.digits[side*5+2].j:-1;
-      const along=mid>=0?unit3([b[3*mid]-b[3*h],b[3*mid+1]-b[3*h+1],b[3*mid+2]-b[3*h+2]]):r.along.slice();
-      const palm=ortho(along,(g?g.palm:r.palm).slice());
+      const along=mid>=0?unit3(new Float64Array([b[3*mid]-b[3*h],b[3*mid+1]-b[3*h+1],b[3*mid+2]-b[3*h+2]])):new Float64Array(r.along);
+      const palm=ortho(along,new Float64Array(g?g.palm:r.palm));
       const centre=(g?g.centre:r.centre), axis=(g?g.axis:r.axis);
-      return {along,palm,offset:[centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]],axis:axis.slice()};
+      // (all Float64Array, like every other vector the arm's helpers see: plain arrays among them made their reads
+      // generic, and a generic read of a double is boxed)
+      return {along,palm,offset:new Float64Array([centre[0]-b[3*h],centre[1]-b[3*h+1],centre[2]-b[3*h+2]]),axis:new Float64Array(axis)};
     });
     this.palms=new Float32Array(6); this.before=new Float32Array(6); this.ahead=new Float32Array(6); this.palmN=new Float32Array(6); this.tips=new Float32Array(6);
     this.blade=null;
     this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
     this.q6=new Float32Array(4); this.q6r=new Float64Array(4); this.paths=new Float64Array(24).fill(0).map((_,i)=>i%4===3?1:0); this.q7=new Float32Array(4); this.q8=new Float32Array(4);
-    this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
-    this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
+    this.v=[0,1,2,3,4,5,6,7].map(()=>new Float64Array(3));
+    this.v8=[0,1,2,3,4].map(()=>new Float64Array(3));
     this.roll=[0,0]; this.rollN=[0,0]; this.armWas=new Float64Array(26); this.wl1=new Float64Array(3); this.cw=new Float64Array(3); this.cw2=new Float64Array(3); this.cq1=new Float32Array(4); this.cq2=new Float32Array(4); this.wl2=new Float64Array(3); this.wq=new Float64Array(4); this.wq2=new Float64Array(4); this.wq3=new Float64Array(4); this.wq4=new Float64Array(4); this.armNow=new Float64Array(26); this.poles=[0,1,2,3].map(()=>new Float64Array(4));
     this.feet={at:new Float32Array(6),rot:new Float32Array(8),knee:new Float32Array(6),reach:new Float32Array(2),ox:[0,0],oz:[0,0],lift:[0,0]};
-    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.ankleY=new Float32Array(3);
+    this.snapshot=new Float32Array(this.pose.length); this.ground=1; this.unsword=1; this.stand=0; this.slopeK=1; this.sinkNow=0; this.landW=0; this.braceE=0; this.braceV=0; this.drape=0; this.runNow=0; this.swingOut=[0,0,0,0]; this.plant=0; this.root=new Float32Array(2); this.slewMost=.5; this.slewMost=0; this.ankleY=new Float32Array(3);
     this.reset();
   }
   reset() {
@@ -215,7 +217,7 @@ export class TravellerMotion {
     this.action=-1;this.press=0;this.weight=0;this.release=1;this.held=false;this.charge=0;
     this.previousFly=false;this.previousGround=true;this.jumpW=0;this.jumpPhase=.3;
     this.cast?.reset();
-    this.lag=[0,1,2].map(()=>({x:[0,0,0],v:[0,0,0],seen:false,px:0,py:0,pz:0}));
+    this.lag=[0,1,2].map(()=>({x:new Float64Array(3),v:new Float64Array(3),seen:false,px:.5,py:.5,pz:.5}));
     if(this.hands){this.hands.set(0,RELAXED);this.hands.set(1,RELAXED);this.hands.snap();}
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
@@ -681,7 +683,7 @@ export class TravellerMotion {
     pole[0]+=m*-.5*A.palm[1];
     unit3(pole);
     // (a pole along the arm fixes no plane: toward a second one as it nears that, smoothly)
-    const along=abs(dot3(pole,dT));
+    const along=abs((pole[0]*dT[0]+pole[1]*dT[1]+pole[2]*dT[2]));
     if(along>.9){
       const k=smooth(.9,.99,along), down=abs(dT[1])<.9;   // (the second pole straight down, or out to the side: no array made)
       pole[0]+=((down?0:m)-pole[0])*k; pole[1]+=((down?-1:0)-pole[1])*k; pole[2]+=(0-pole[2])*k;
@@ -701,7 +703,7 @@ export class TravellerMotion {
     // more than once a frame: a palm turned over, or a hand sweeping overhead, would roll the upper arm right round in
     // a frame; review 10: a rate, alike at any frame rate)
     { const L=this.poles[side], N=this.poles[side+2], most=POLE_TURN*this.dtNow;
-      if(L[3]){ const gap=Math.acos(max(-1,min(1,dot3(L,pole))));
+      if(L[3]){ const gap=Math.acos(max(-1,min(1,(L[0]*pole[0]+L[1]*pole[1]+L[2]*pole[2]))));
         if(gap>most){ const k=most/gap; for(let l=0;l<3;l++)pole[l]=L[l]+(pole[l]-L[l])*k; ortho(dT,pole); } }
       N[0]=pole[0];N[1]=pole[1];N[2]=pole[2];N[3]=1; }
     for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
@@ -718,7 +720,7 @@ export class TravellerMotion {
     // twist read from the whole hand turn is unsteady when the wrist bends far). Unwrapped against last frame's and at
     // most 20 degrees a frame; kept as it was while the palm faces along the forearm.
     const now=rotate(Gfore,R.palm,this.v8[2]), ax=ft;
-    const a1=dot3(now,ax), a2=dot3(palmT,ax);
+    const a1=(now[0]*ax[0]+now[1]*ax[1]+now[2]*ax[2]), a2=(palmT[0]*ax[0]+palmT[1]*ax[1]+palmT[2]*ax[2]);
     const px=now[0]-ax[0]*a1, py=now[1]-ax[1]*a1, pz=now[2]-ax[2]*a1, tx=palmT[0]-ax[0]*a2, ty=palmT[1]-ax[1]*a2, tz=palmT[2]-ax[2]*a2;
     const crossDot=(py*tz-pz*ty)*ax[0]+(pz*tx-px*tz)*ax[1]+(px*ty-py*tx)*ax[2];
     const was=this.roll[side];
@@ -755,7 +757,7 @@ export class TravellerMotion {
   wristIn(Gf,fa,G,along) {
     const W1=this.wl1, W2=this.wl2, Q=this.wq;
     rotate(Gf,fa,W1); rotate(G,along,W2);
-    const c=max(-1,min(1,dot3(W1,W2))), a=Math.acos(c);
+    const c=max(-1,min(1,(W1[0]*W2[0]+W1[1]*W2[1]+W1[2]*W2[2]))), a=Math.acos(c);
     if(a<=WRIST_MOST) return;
     cross3(W2,W1,Q); const l=sqrt(Q[0]*Q[0]+Q[1]*Q[1]+Q[2]*Q[2]);
     if(l>1e-6){ const t=(a-WRIST_MOST)*.5, sn=sin(t)/l; Q[0]*=sn;Q[1]*=sn;Q[2]*=sn;Q[3]=cos(t); qmul(Q,G,G); }
@@ -775,7 +777,7 @@ export class TravellerMotion {
       const i=1+4*arm+4*n, o=12*side+4*n;
       for(let l=0;l<4;l++)pa[l]=p[i+l];
       qmul(Gp,pa,Gj);
-      if(Was[24+side]) this.slew(Gj,0,Was,o,most);
+      if(Was[24+side]){ this.slewMost=most; this.slew(Gj,0,Was,o); }
       if(n===2 && wrist) this.wristIn(Gp,fa,Gj,R.along);
       for(let l=0;l<4;l++)Now[o+l]=Gj[l];
       qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
@@ -789,13 +791,15 @@ export class TravellerMotion {
     if(!Was[24+side]) return;
     const Gp=this.q6, Gj=this.q7, pa=this.q8, local=this.q[4];
     for(let l=0;l<4;l++){Gp[l]=g[4*(arm+1)+l];pa[l]=p[i+l];}
-    qmul(Gp,pa,Gj); this.slew(Gj,0,Was,o,rate*this.dtNow);
+    qmul(Gp,pa,Gj); this.slewMost=rate*this.dtNow; this.slew(Gj,0,Was,o);
     for(let l=0;l<4;l++)Now[o+l]=Gj[l];
     qmul(qconj(Gp,pa),Gj,local); for(let l=0;l<4;l++)p[i+l]=local[l];
   }
   qcopy(a,i,o){ o[0]=a[i];o[1]=a[i+1];o[2]=a[i+2];o[3]=a[i+3]; return o; }
   // a[i..] turned from b[j..] by at most `most` radians
-  slew(a,i,b,j,most) {
+  // (the most in this.slewMost, not an argument: a double passed into a call that is not inlined is boxed)
+  slew(a,i,b,j) {
+    const most=this.slewMost;
     let d=a[i]*b[j]+a[i+1]*b[j+1]+a[i+2]*b[j+2]+a[i+3]*b[j+3];
     const sg=d<0?-1:1; d=abs(d);
     const ang=2*Math.acos(min(1,d));
@@ -819,7 +823,7 @@ export class TravellerMotion {
     // the knee the way the clip had it (the first pass), so an unmoved leg is the clip's own
     const pole=v[3]; pole[0]=F.knee[3*side];pole[1]=F.knee[3*side+1];pole[2]=F.knee[3*side+2];
     if(sqrt(pole[0]*pole[0]+pole[1]*pole[1]+pole[2]*pole[2])<.01){pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1;}
-    unit3(pole); if(abs(dot3(pole,dT))>.98){pole[0]=0;pole[1]=0;pole[2]=-1;} ortho(dT,pole);
+    unit3(pole); if(abs((pole[0]*dT[0]+pole[1]*dT[1]+pole[2]*dT[2]))>.98){pole[0]=0;pole[1]=0;pole[2]=-1;} ortho(dT,pole);
     const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
     const e=v[4], ft=v[5], hinge=v[6];
     for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}

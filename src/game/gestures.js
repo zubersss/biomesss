@@ -56,7 +56,7 @@ function toModel(v, m, c, s, out) {
   out[0] = x * c + z * s; out[1] = y; out[2] = x * s - z * c;
   return out;
 }
-const X_AXIS = [1, 0, 0], Y_AXIS = [0, 1, 0];
+const X_AXIS = new Float64Array([1, 0, 0]), Y_AXIS = new Float64Array([0, 1, 0]);
 // b made perpendicular to unit a, and unit; never zero (a fallback perpendicular if b lies along a)
 function orthoTo(a, b) {
   const d = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -106,7 +106,7 @@ export class Cast {
     // a recoil (a spring kicked back by big releases)
     this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
     this.recoil = { x: 0, v: 0 }; this._sink = { v: 0 };
-    this.aim = new Float64Array(3); this._aimW = new Float64Array(3); this._dirW = new Float64Array(3); this._latched = false; this.brace = 0; this.braceAt = new Float64Array(4); this.freeAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
+    this._t = .5; this._t = 0; this.aim = new Float64Array(3); this._aimW = new Float64Array(3); this._dirW = new Float64Array(3); this._latched = false; this.brace = 0; this.braceAt = new Float64Array(4); this.freeAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
     this._along = new Float64Array(3); this._palm = new Float64Array(3); this._pk = new Wish();
     this.reset();
   }
@@ -189,7 +189,8 @@ export class Cast {
       R.x = (y + tmp) * ex; R.v = (R.v - w * tmp) * ex;
       if (Math.abs(R.x) > RECOIL_SPRING.most) { R.x = Math.sign(R.x) * RECOIL_SPRING.most; R.v = 0; }
     }
-    if (/^Field: (heavy|crushing)/.test(this.form)) this.level = 2; else if (/^Field: (weightless|light)/.test(this.form)) this.level = 0;
+    // (string tests, not regular expressions: a RegExp test made garbage every frame)
+    { const f = this.form; if (f.startsWith('Field: heavy') || f.startsWith('Field: crushing')) this.level = 2; else if (f.startsWith('Field: weightless') || f.startsWith('Field: light')) this.level = 0; }
     const W = this.weight;
     const g = this.goal;
     g.twist = g.lean = g.bow = g.look = g.lookUp = g.crouch = g.side = g.hipF = g.hipS = g.wide = g.step = g.sink = g.toe = g.hinge = 0;
@@ -200,7 +201,7 @@ export class Cast {
     const az = atan2(T[0], -T[2]), flat = sqrt(T[0]*T[0]+T[2]*T[2]);
     // (an aim right behind keeps the side it came from: no flip from one shoulder to the other as it crosses)
     // (what was slid and sent travels along the slide: the send and its follow-through face that way)
-    const D = latched ? this._dirW : world.castDir, slid = D && D[2] > 0 && (this.sent >= 0 || this.ability === 'fireball' || /Chain/.test(this.form));
+    const D = latched ? this._dirW : world.castDir, slid = D && D[2] > 0 && (this.sent >= 0 || this.ability === 'fireball' || this.form.includes('Chain'));
     let az2 = az;
     if (slid) { const c0 = cos(pl.yaw), s0 = sin(pl.yaw), mx = c0 * D[0] + s0 * D[1], mz = -s0 * D[0] + c0 * D[1]; az2 = atan2(mx, -mz); }
     // (an aim right behind keeps the side it came from; an aim straight up or down, or at the feet, has no bearing)
@@ -320,300 +321,322 @@ export class Cast {
     const o = SPREAD_OFF[this.after < 0 ? 0 : 1][this.kind];
     if (o) { this.goal.twist += o[0]; this.goal.side += o[1]; }
   }
+  // (each power its own method, small enough that V8 inlines the wish's calls in it: one huge switch boxed their
+  // numbers, garbage every frame; the time in _t, not an argument)
   poseOf(t) {
-    const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, r = this.after;
-    const held = r < 0, ab = this.ability, e = this.e, se = sin(e), ce = cos(e);
+    this._t = t;
+    const L = this.wish[0], O = this.wish[1];
     L.w = O.w = 1; L.glow = 1; O.glow = .55;
-    // keyframes after release: k(a, b) is 0 before a, 1 after b
-    const k = (a, b) => held ? 0 : ease(a * .15, b * .15, r);
     switch (this.kind) {
-      case WIND: {
-        if (ab === 'tornado') {
-          // one arm high, the hand circling overhead; the other points where it walks
-          const a = t * 7.5;
-          L.at(.10 + .07 * cos(a), 1.96, .06 + .07 * sin(a)).dir(0, 1, .15).face(0, -.3, 1).hand(SPREAD, CLAW, .45);
-          this.point(O, .44, -.05).face(0, -ce, se).hand(POINT);
-          if (this.sent >= 0) O.toward(.17, 1.45 + se * .46, ce * .46, 1);
-          g.lean = -.05; L.glow = 1; O.glow = .5; g.wide = .06; g.hipS = -.03;
-          break;
-        }
-        // stir: both hands in a level circle at chest height, palms out
-        // stir: both arms out wide and level, the hands turning the air in circles, palms out
-        const a = t * (2.6 + 3.4 * ch), rad = .05 + .06 * ch, open = ease(.04, .3, h);
-        L.at(.16 + .20 * open + rad * cos(a), 1.42 + rad * .6 * sin(a), .34 - .06 * open + rad * sin(a)).dir(.6, 0, 1).face(-.8, 0, .5).hand(FLAT, SPREAD, .6);
-        O.at(.16 + .20 * open + rad * cos(a + PI), 1.42 - rad * .6 * sin(a), .34 - .06 * open - rad * sin(a + PI)).dir(1, .3, .4).face(0, .05, 1).hand(FLAT, SPREAD, .6);
-        O.glow = .9;
-        if (!held) {
-          // the sweep (review 5): both arms wound across to the off side, then swept level at the shoulders across to
-          // the lead side, palms leading, the torso turning with them from -0.4 to +0.4 (the lead hand 0.8 m, the off
-          // hand crossing the chest after it)
-          const p = k(0, .5);
-          L.toward(.72, 1.46, -.04, p).dir(lerp(-.6, 1, p), -.06, lerp(.8, .1, p)).face(lerp(-1, 1, p), 0, lerp(.3, .1, p)).hand(FLAT, SPREAD, .3);
-          O.toward(-.24, 1.44, .40, p).dir(lerp(1, -.6, p), .1, .8).face(lerp(1, -1, p), 0, .3).hand(FLAT, SPREAD, .3);
-          g.twist = lerp(-.4, .4, p); g.lean = .05 * p; g.hipF = .05 * p; g.lookUp = .1 * p; g.side = -.12 * p; g.step = .14 * p;
-        }
-        g.wide += .05; if (held) g.hipF = -.03;
-        break;
-      }
-      case FIRE: {
-        if (ab === 'out') {
-          // smother: both palms press down and out
-          const press = .03 * sin(t * 3.1);
-          for (const w of [L, O]) w.at(.31, 1.04 - press - .05 * k(0, .12), .30).dir(.25, 0, 1).face(0, -1, .1).hand(FLAT, SPREAD, .5);
-          g.crouch = .35 + .1 * k(0, .12); g.lean = .14; O.glow = 1; g.wide = .07; g.hipF = .03;
-          break;
-        }
-        if (ab === 'fireball') {
-          // the ball held up on the lead hand (it sits on the palm: Powers._inHand), drawn back as it grows, the torso
-          // turned away, the off hand guarding toward the aim
-          L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(.3, .45, -.55).face(0, .7, .7).hand(CUP, CLAW, .5);   // (the fingers back over the shoulder, the palm up and a little out: a tray over a vertical forearm bent the wrist past what it can, review 8)
-          O.at(.14, 1.32, .34).dir(0, .45, 1).face(0, .2, -.1).hand(FLAT);
-          g.twist = -.38 * ch; g.hipF = -.05 * ch; g.hipS = .03 * ch;
-          if (!held) {
-            // step and throw: wind back high, whip through toward the aim, the hand opening at the release, and on across
-            const a = k(0, .07), b = k(.06, .17), c = k(.16, .42);
-            L.toward(.32, 1.47, -.10, a).toward(.15, 1.40 + se * .3, .46 * ce, b).toward(-.06, 1.06, .34, c);
-            if (b > .5) { this.pointOut(L, b, .5, .25); L.hand(SPREAD); } else L.hand(CUP);
-            O.toward(.20, 1.15, .05, b);
-            g.twist = lerp(-.42, .45, b) * (1 - .5 * c); g.lean = .14 * b;
-            // step into the throw with the other foot, the weight going over it
-            g.step = .22 * ease(0, .12, r); g.hipF = lerp(-.05, .10, b); g.hipS = lerp(.03, -.02, b);
-          }
-          break;
-        }
-        // the heat gathers in the lead hand, cocked back high behind the shoulder (it shows past the hair from
-        // behind), the off arm out toward the aim to sight along; it trembles as it builds
-        const quiver = .012 * ch * sin(t * 19);
-        L.at(.42, 1.86 + quiver, -.12).dir(.3, .9, .4).face(0, -.2, 1).hand(CLAW, SPREAD, .4);
-        O.at(.20, 1.36, .40).dir(0, .2, 1).face(-1, -.3, 0).hand(FLAT);
-        g.lean = -.04; g.hipF = -.03; g.wide = .04; g.twist = -.25 * ease(0, .3, h);
-        if (!held) {
-          // the thrust: the lead arm drives out and up past the aim's side, fingers flung open; the other pulls back low
-          const p = k(0, .08);
-                    this.pointOut(L, p, .55).hand(SPREAD);
-          O.toward(.34, 1.02, -.26, p).dir(0, -1, -.4).face(-1, 0, 0).hand(FIST);
-          g.twist = .55 * p; g.lean = .14 * p; g.hipF = .09 * p; g.step = .18 * p; g.side = .12 * p;
-        }
-        break;
-      }
-      case WATER: {
-        // both hands low off to the lead side, scooping water up from below in a slow flowing loop, the body bent
-        // over toward them
-        const u = .5 - .5 * cos(t * 2.3), lift = (.5 + .5 * ch) * u;
-        L.at(.42 + .04 * u, .84 + .22 * lift, .24 + .06 * u); O.at(-.06 + .04 * u, .84 + .22 * lift, .36 + .06 * u);
-        for (const w of [L, O]) w.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP);
-        g.side = .20; g.lean = .16; g.sink = .06;
-        O.glow = .9;
-        if (/Surge/.test(this.form)) {
-          const s = .5 - .5 * cos(t * 3.4);
-          for (const w of [L, O]) w.at(.22, 1.05 + .2 * s, .18 + .32 * s).dir(0, lerp(-.6, .1, s), 1).face(-.8 * sin(PI * s), cos(PI * s), .2).hand(RELAXED, FLAT, s);
-        }
-        if (!held) {
-          // a wave: scooped low, then pushed out and away to the lead side, wrists leading, fingers trailing; the body
-          // leans over with it (from behind: both arms to one side, the robe tilting)
-          // (review 5: both palms driven forward and out to the lead side, half a metre, the body stepping in after them)
-          const s = k(0, .3), d = k(.12, .5);
-          L.toward(.52, 1.22, .40, s); O.toward(.12, 1.20, .50, s);   // (within reach of each shoulder)
-          for (const w of [L, O]) w.dir(lerp(.6, .2, s), lerp(.2, 1, d), lerp(1, .2, s)).face(lerp(.05, .35, s), lerp(1, 0, s), lerp(0, 1, s)).hand(RELAXED, FLAT, d);
-          g.lean = .16 + .10 * s; g.crouch = .14 * s; g.hipF = .10 * s; g.hipS = .06 * s; g.side = .20 - .3 * s; g.step = .22 * s; g.sink = .06 * (1 - s);
-        }
-        g.wide += .05; if (held) g.hipF = -.02 + .03 * u;
-        break;
-      }
-      case GRAVITY: {
-        if (ab === 'hole') {
-          // both hands cup a sphere and squeeze it
-          const half = .15 - .05 * ch + .01 * sin(t * 5);
-          for (const w of [L, O]) w.at(half, 1.32 + .14 * se, .34 + .04 * ce).dir(-.2, .35, 1).face(-1, .15, 0).hand(CUP, CLAW, .3 + .4 * ch);
-          O.glow = 1; g.crouch = .08; g.wide = .06;
-          // let go: the hands snap together, crushing what they held
-          if (!held) { const p = k(0, .1); for (const w of [L, O]) w.toward(.05, 1.32 + .14 * se, .40 + .04 * ce, p).face(-1, 0, 0); }
-          break;
-        }
-        if (ab === 'fields') {
-          const heavy = this.level === 2, both = /crushing|weightless/.test(this.form);
-          if (heavy) {
-            // heavy, crushing: palm down, pressing
-            const p = .5 - .5 * cos(t * 2.6);
-            L.at(.22, 1.16 - .10 * p, .36).dir(0, 0, 1).face(0, -1, .1).hand(FLAT, SPREAD, .3);
-            if (both) O.at(.22, 1.16 - .10 * p, .32).dir(0, 0, 1).face(0, -1, .1).hand(FLAT, SPREAD, .3);
-            g.crouch = both ? .35 : .15; g.wide = .08;
-          } else {
-            // light, weightless: palm up, raising
-            const p = ease(0, 1.2, h) * (.8 + .2 * sin(t * 2));
-            L.at(.24, 1.0 + .45 * p, .30).dir(0, .3, 1).face(0, 1, 0).hand(RELAXED, SPREAD, .5);
-            if (both) O.at(.24, 1.0 + .45 * p, .28).dir(0, .3, 1).face(0, 1, 0).hand(RELAXED, SPREAD, .5);
-            g.lookUp = .2;
-          }
-          if (!both) O.at(.24, 1.0, .08).hand(RELAXED);
-          // let go: one last push down (heavy) or lift (light), the palm square to it
-          if (!held) { const p = k(0, .1); L.toward(.22, heavy ? .92 : 1.62, .36, p).face(0, heavy ? -1 : 1, 0); if (both) O.toward(.22, heavy ? .92 : 1.62, .32, p).face(0, heavy ? -1 : 1, 0); }
-          break;
-        }
-        if (ab === 'throw' && this.sent >= 0) {
-          // the heave: from the chest out along the aim, then the lead hand steers it
-          const s = this.sent, a = ease(0, .14, s), b = ease(.14, .45, s);
-          for (const w of [L, O]) w.at(.10, 1.30, .14).toward(.15, 1.34 + se * .32, .48 * ce, a).dir(0, ce, -se).face(0, se, ce).hand(FLAT);
-          O.toward(.24, 1.05, .10, b).dirTo(0, -1, .2, b).faceTo(-1, 0, 0, b).hand(RELAXED);   // (lowered, the fingers continuing the forearm: review 8)
-          g.lean = .16 * a * (1 - .5 * b); g.crouch = .12 * (1 - a); g.step = .18 * a; g.hipF = .10 * a * (1 - .4 * b);
-          break;
-        }
-        if (this.ball && held) {
-          // a ball of water held (the Gather squeezed one out of the clouds): both hands cupped about it in front of
-          // the chest, palms facing each other at its surface (HELD.water, drawn between them: main.js), the ball's
-          // own slow wobble in the hands
-          const b = BALL_HANDS, sway = .015 * sin(t * 1.7);
-          for (const w of [L, O]) w.at(b.x, b.y + sway, b.z).dir(.15, .25, 1).face(-1, .15, 0).hand(CUP);
-          g.lean = .05; g.lookUp = .1; O.glow = .6;
-          break;
-        }
-        // the gather: arms spread wide and low, clawed palms down, pressing the world toward the ground as it comes,
-        // the body sinking under the weight of it
-        const shake = .010 * ch * sin(t * 23);
-        for (const w of [L, O]) w.at(.46, .92 - .06 * ch + shake, .18).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, FIST, .3 + .7 * ch);
-        g.lean = .06 + .06 * ch; g.wide = .05; g.sink = .12 + .10 * ch; g.hinge = .30 * ch;
-        if (!held) {
-          // let go: what was gathered is pressed down; a deep wide crouch, both palms driving down and out
-          const s = k(0, .12);
-          for (const w of [L, O]) w.toward(.30, .80, .38, s).dir(.6, 0, 1).face(0, -1, 0).hand(FLAT, SPREAD, .5);   // (ahead of the bow: beside the hips it was out of reach)
-          // (the height taken more by the bend forward than by the knees: knees spread wide balloon the robe)
-          g.wide = .05 + .01 * s; g.lean = .12 + .10 * s; g.sink = .24 + .10 * s; g.hinge = .30 + .60 * s;
-        }
-        break;
-      }
-      case ICE: {
-        // (the lead, after review 5: the raise is the hold's) crouched, the blade hand raised over HELD.ice.raise s from
-        // the press to stand above the shoulder, fingers stiff together like a blade; the other low and back
-        const up = ease(0, HELD.ice.raise, h), a = sin(t * 2.4);
-        L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(SPREAD, BLADE, .3);
-        L.toward(.20 + .03 * a, 1.80, .12, up).dirTo(0, .3, .95, up).faceTo(-1, 0, 0, up).hand(BLADE);
-        O.at(.30, 1.02, -.12).dir(0, -1, -.2).face(-1, 0, 0).hand(RELAXED);
-        g.crouch = .30 - .18 * up; g.lean = .10 - .06 * up; g.wide = .09; g.hipF = .03; L.glow = 1;
-        if (!held) {
-          // the chop, sharply down toward the aim, from as high as the hand got (a tap let go early chops from lower);
-          // the other arm flies up and back for balance as the blade hand cuts down across, the body dropping into it
-          const a2 = held ? 0 : ease(0, .03, r);
-          this.pointOut(L, a2, .5).faceTo(-1, 0, 0, a2);
-          O.toward(.36, 1.40, -.24, a2).dir(.5, .6, -.6).face(-1, 0, -.5).hand(BLADE);
-          g.crouch = .12 + .28 * a2; g.lean = .04 + .18 * a2; g.hipF = .03 + .07 * a2; g.twist = -.3 * a2;
-        }
-        break;
-      }
-      case STORM: {
-        if (ab === 'orb') {
-          // cupped hands hold the orb, then push it out
-          L.at(.20, 1.24, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.10, 1.14, .30).dir(0, .1, 1).face(-.6, .7, 0).hand(RELAXED);
-          if (!held) { const p = k(0, .14); for (const w of [L, O]) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, ce, -se).face(0, se, ce).hand(CUP, FLAT, p); this.pointOut(L, p, .52); g.hipF = .06 * p; }
-          O.glow = 1; g.wide = .05;
-          break;
-        }
-        // one arm high, a finger to the sky; the other points at the aim
-        L.at(.12, 1.90, .05).dir(0, 1, 0).face(-1, 0, .1).hand(POINT);
-        this.point(O, .45).face(0, -ce, se).hand(POINT);
-        O.glow = .5;
-        // a strike: the raised arm snaps down to point at the target as the bolt lands
-        if (!held) {
-          // let go, the call: the raised arm thrusts higher, the pointing arm drops low and out
-          const p = k(0, .08);
-          L.toward(.16, 1.93, .02, p); O.toward(.42, .98, .02, p).dir(.6, -1, 0).face(-1, -.2, .3).hand(SPREAD);
-          g.lookUp = .35 * p; g.lean = -.05 * p; g.side = -.16 * p; g.toe = .05 * p;
-          break;
-        }
-        const s = ease(0, .06, this.strike) * (1 - ease(.32, .55, this.strike)) * (this.strike < .55 ? 1 : 0);
-        if (s > 0) {
-          const pk = this._pk; this.point(pk, .47);
-          L.toward(pk.p[0], pk.p[1], pk.p[2], s).dir(lerp(0, pk.along[0], s), lerp(1, pk.along[1], s), lerp(0, pk.along[2], s)).face(lerp(-1, 0, s), -ce * s, lerp(.1, se, s));
-          g.lean = .08 * s;
-        }
-        break;
-      }
-      case MIST: {
-        // arms wide and low, rising and falling with slow breath; fingers loose and fluttering
-        const u = .5 - .5 * cos(t * 1.9);
-        for (const w of [L, O]) w.at(.40 + .04 * u, .90 + .10 * u, .14).dir(1, -.4, .25).face(0, -1, .25).hand(SPREAD);
-        g.sink = .06;
-        L.flutter = O.flutter = .8; O.glow = 1; g.hipS = .03 * sin(t * .95); g.wide = .04;
-        // let go (review 5): both arms sweep forward and out, low, the palms turning from down to out, a small step in
-        if (!held) { const p = k(0, .4); for (const w of [L, O]) w.toward(.58, 1.24, .26, p).dir(lerp(1, 0, p), lerp(-.4, -.2, p), lerp(.25, 1, p)).face(lerp(0, .2, p), lerp(-1, 0, p), lerp(.25, 1, p)); g.sink = .06 * (1 - p); g.step = .18 * p; g.hipF = .06 * p; g.lean = .18 * p; g.bow = .2 * p; }
-        break;
-      }
-      case BLOOM: {
-        if (ab === 'revive') {
-          // both hands open over the ground, head bowed
-          for (const w of [L, O]) w.at(.20, .93, .38).dir(.1, -.1, 1).face(0, -1, .1).hand(SPREAD);
-          g.lean = .30; g.bow = .45; g.crouch = .25; O.glow = 1; g.wide = .07; g.hipF = -.06;
-          // let go: both hands press down into the ground, fingers down with them
-          if (!held) { const q = k(0, .1); for (const w of [L, O]) w.toward(.22, .70, .40, q).dirTo(0, -1, .3, q).faceTo(0, -.3, -1, q); }
-          break;
-        }
-        if (ab === 'giant') {
-          // both arms rise high
-          const p = ease(0, 1, h * .8 + ch * .5);
-          for (const w of [L, O]) w.at(.26, 1.25 + .70 * p, .14).dir(0, 1, .2).face(0, -.2, 1).hand(RELAXED, SPREAD, p);
-          g.lookUp = .25 * p; g.lean = -.06 * p; O.glow = 1;
-          // let go: both arms thrust straight up, as the trees will
-          if (!held) { const q = k(0, .1); for (const w of [L, O]) w.toward(.20, 1.95, .06, q).dirTo(0, 1, 0, q); }
-          break;
-        }
-        if (ab === 'grow' && this.sent >= 0) {
-          // one arm sweeps low the way it runs
-          const s = ease(0, .07, this.sent);
-          L.at(.36, .92, -.04).toward(.12, .88, .48, s).dir(lerp(.6, 0, s), lerp(-.2, 0, s), 1).face(0, -1, .1).hand(FLAT, SPREAD, .4);
-          O.at(.26, 1.05, .05).hand(RELAXED);
-          g.lean = .18 * s; g.crouch = .12; g.step = .16 * s; g.hipF = .05 * s;
-          break;
-        }
-        // hands rising from low at the sides, palms turning up as they come, lifting what grows
-        const p = ease(.1, .95, ch);
-        for (const w of [L, O]) w.at(.46 + .04 * p, .80 + .40 * p, .10).dir(.6, .2, .5).face(-.7 * sin(PI * p), lerp(-.3, 1, p), .3).hand(RELAXED, SPREAD, .3 + .7 * p);
-        g.lean = -.12 * p; g.lookUp = .3 * p;
-        O.glow = 1; g.toe = .07 * p; g.lookUp = .12 * p;
-        if (!held) {
-          // the lift: both arms rise straight up, palms up, the head after them
-          const q = k(0, .28);
-          for (const w of [L, O]) w.toward(.12, 1.80, .06, q).dir(0, 1, .1).face(0, .3, 1).hand(SPREAD);
-          g.lean = -.06 * q; g.lookUp = .4 * q; g.crouch = 0; g.toe = .09;
-        }
-        break;
-      }
-      case TIME: {
-        if (this.tap && !held) {
-          // stop: a flat hand, palm out to the aim
-          const p = k(0, .1);
-          L.at(.18, 1.30, .25).toward(.15, 1.42 + .2 * se, .42, p).dir(0, 1, .1).face(0, 0, 1).hand(FLAT);
-          O.at(.08, 1.30, .26).dir(-1, .2, 0).face(0, 0, -1).hand(FLAT);
-          break;
-        }
-        // the lead hand draws circles like a clock hand, index and middle out; the other flat at the chest
-        const speed = /Rewind/.test(this.form) ? -2.6 : /Slow/.test(this.form) ? .9 : /Fast/.test(this.form) ? 5.2 : 2.2;
-        // one arm out level to the side, its two fingers drawing a clock's circle at the end of it; the other flat at
-        // the chest; the body already turning slowly the way the hand goes
-        const a = t * speed, R = .20 + .03 * ch;   // (review 5: a circle that reads from play distance)
-        L.at(.56, 1.64 + cos(a) * R, .06 + sin(a) * R).dir(1, cos(a) * .4, sin(a) * .4).face(0, -.2, 1).hand(POINT);
-        O.at(.08, 1.30, .26).dir(-1, .2, 0).face(0, 0, -1).hand(FLAT);
-        O.glow = .3; g.hipS = .015 * sin(a); g.twist = -.25 - .25 * sin(t * .8 * Math.sign(speed)); g.lean = .05;
-        if (!held) {
-          // let go (review 5): 'stop', both palms out flat to the aim, the arms straight, the body squared to it
-          const p = k(0, .3);
-          this.pushOut(L, p, .56, .35).hand(FLAT); O.toward(.17, 1.58 + .2 * se, .50, p).dirTo(0, 1, .1, p).faceTo(0, 0, 1, p).hand(FLAT);
-          g.twist = lerp(g.twist, 0, p); g.lean = -.06 * p; g.hipF = -.03 * p; O.glow = .3 + .6 * p;
-        }
-        break;
-      }
-      case SPACE: {
-        // both hands hook into the air and pull it apart, tearing an opening; let go, they push through
-        const open = ease(0, .7, h * .6 + ch * .6);
-        for (const w of [L, O]) w.at(.05 + .24 * open, 1.88, .24 - .08 * open).dir(.1, 1, .3).face(lerp(-.2, 1, open), 0, lerp(1, .2, open)).hand(HOOK, SPREAD, .4);
-        g.lookUp = .2; g.lean = -.04;
-        O.glow = 1; g.wide = .06;
-        if (!held) {
-          // let go: the opening torn wide, both hands flung up and out (a Y from behind), leaning back into it
-          const p = k(0, .12);
-          for (const w of [L, O]) w.toward(.56, 1.82, .06, p).face(1, 0, 0).dir(.2, 1, .1).hand(HOOK, SPREAD, p);
-          g.lean = -.14 * p; g.lookUp = .25 * p; g.hipF = -.03 * p;
-        }
-        break;
-      }
+      case WIND: this._poseWind(); break;
+      case FIRE: this._poseFire(); break;
+      case WATER: this._poseWater(); break;
+      case GRAVITY: this._poseGravity(); break;
+      case ICE: this._poseIce(); break;
+      case STORM: this._poseStorm(); break;
+      case MIST: this._poseMist(); break;
+      case BLOOM: this._poseBloom(); break;
+      case TIME: this._poseTime(); break;
+      case SPACE: this._poseSpace(); break;
     }
+  }
+  // keyframes after release: 0 before a, 1 after b (in 0.15 of the time they were keyed in)
+  _kf(a, b) { return this.after < 0 ? 0 : ease(a * .15, b * .15, this.after); }
+  _poseWind() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, held = this.after < 0, ab = this.ability, se = sin(this.e), ce = cos(this.e), t = this._t;
+    if (ab === 'tornado') {
+      // one arm high, the hand circling overhead; the other points where it walks
+      const a = t * 7.5;
+      L.at(.10 + .07 * cos(a), 1.96, .06 + .07 * sin(a)).dir(0, 1, .15).face(0, -.3, 1).hand(SPREAD, CLAW, .45);
+      this.point(O, .44, -.05).face(0, -ce, se).hand(POINT);
+      if (this.sent >= 0) O.toward(.17, 1.45 + se * .46, ce * .46, 1);
+      g.lean = -.05; L.glow = 1; O.glow = .5; g.wide = .06; g.hipS = -.03;
+      return;
+    }
+    // stir: both hands in a level circle at chest height, palms out
+    // stir: both arms out wide and level, the hands turning the air in circles, palms out
+    const a = t * (2.6 + 3.4 * ch), rad = .05 + .06 * ch, open = ease(.04, .3, h);
+    L.at(.16 + .20 * open + rad * cos(a), 1.42 + rad * .6 * sin(a), .34 - .06 * open + rad * sin(a)).dir(.6, 0, 1).face(-.8, 0, .5).hand(FLAT, SPREAD, .6);
+    O.at(.16 + .20 * open + rad * cos(a + PI), 1.42 - rad * .6 * sin(a), .34 - .06 * open - rad * sin(a + PI)).dir(1, .3, .4).face(0, .05, 1).hand(FLAT, SPREAD, .6);
+    O.glow = .9;
+    if (!held) {
+      // the sweep (review 5): both arms wound across to the off side, then swept level at the shoulders across to
+      // the lead side, palms leading, the torso turning with them from -0.4 to +0.4 (the lead hand 0.8 m, the off
+      // hand crossing the chest after it)
+      const p = this._kf(0, .5);
+      L.toward(.72, 1.46, -.04, p).dir(lerp(-.6, 1, p), -.06, lerp(.8, .1, p)).face(lerp(-1, 1, p), 0, lerp(.3, .1, p)).hand(FLAT, SPREAD, .3);
+      O.toward(-.24, 1.44, .40, p).dir(lerp(1, -.6, p), .1, .8).face(lerp(1, -1, p), 0, .3).hand(FLAT, SPREAD, .3);
+      g.twist = lerp(-.4, .4, p); g.lean = .05 * p; g.hipF = .05 * p; g.lookUp = .1 * p; g.side = -.12 * p; g.step = .14 * p;
+    }
+    g.wide += .05; if (held) g.hipF = -.03;
+    return;
+  }
+  _poseFire() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, r = this.after, held = this.after < 0, ab = this.ability, se = sin(this.e), ce = cos(this.e), t = this._t;
+    if (ab === 'out') {
+      // smother: both palms press down and out
+      const press = .03 * sin(t * 3.1);
+      for (const w of this.wish) w.at(.31, 1.04 - press - .05 * this._kf(0, .12), .30).dir(.25, 0, 1).face(0, -1, .1).hand(FLAT, SPREAD, .5);
+      g.crouch = .35 + .1 * this._kf(0, .12); g.lean = .14; O.glow = 1; g.wide = .07; g.hipF = .03;
+      return;
+    }
+    if (ab === 'fireball') {
+      // the ball held up on the lead hand (it sits on the palm: Powers._inHand), drawn back as it grows, the torso
+      // turned away, the off hand guarding toward the aim
+      L.at(.28, 1.40 + .05 * ch, .22 - .22 * ch).dir(.3, .45, -.55).face(0, .7, .7).hand(CUP, CLAW, .5);   // (the fingers back over the shoulder, the palm up and a little out: a tray over a vertical forearm bent the wrist past what it can, review 8)
+      O.at(.14, 1.32, .34).dir(0, .45, 1).face(0, .2, -.1).hand(FLAT);
+      g.twist = -.38 * ch; g.hipF = -.05 * ch; g.hipS = .03 * ch;
+      if (!held) {
+        // step and throw: wind back high, whip through toward the aim, the hand opening at the release, and on across
+        const a = this._kf(0, .07), b = this._kf(.06, .17), c = this._kf(.16, .42);
+        L.toward(.32, 1.47, -.10, a).toward(.15, 1.40 + se * .3, .46 * ce, b).toward(-.06, 1.06, .34, c);
+        if (b > .5) { this.pointOut(L, b, .5, .25); L.hand(SPREAD); } else L.hand(CUP);
+        O.toward(.20, 1.15, .05, b);
+        g.twist = lerp(-.42, .45, b) * (1 - .5 * c); g.lean = .14 * b;
+        // step into the throw with the other foot, the weight going over it
+        g.step = .22 * ease(0, .12, r); g.hipF = lerp(-.05, .10, b); g.hipS = lerp(.03, -.02, b);
+      }
+      return;
+    }
+    // the heat gathers in the lead hand, cocked back high behind the shoulder (it shows past the hair from
+    // behind), the off arm out toward the aim to sight along; it trembles as it builds
+    const quiver = .012 * ch * sin(t * 19);
+    L.at(.42, 1.86 + quiver, -.12).dir(.3, .9, .4).face(0, -.2, 1).hand(CLAW, SPREAD, .4);
+    O.at(.20, 1.36, .40).dir(0, .2, 1).face(-1, -.3, 0).hand(FLAT);
+    g.lean = -.04; g.hipF = -.03; g.wide = .04; g.twist = -.25 * ease(0, .3, h);
+    if (!held) {
+      // the thrust: the lead arm drives out and up past the aim's side, fingers flung open; the other pulls back low
+      const p = this._kf(0, .08);
+                this.pointOut(L, p, .55).hand(SPREAD);
+      O.toward(.34, 1.02, -.26, p).dir(0, -1, -.4).face(-1, 0, 0).hand(FIST);
+      g.twist = .55 * p; g.lean = .14 * p; g.hipF = .09 * p; g.step = .18 * p; g.side = .12 * p;
+    }
+    return;
+  }
+  _poseWater() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, ch = this.charge, held = this.after < 0, t = this._t;
+    // both hands low off to the lead side, scooping water up from below in a slow flowing loop, the body bent
+    // over toward them
+    const u = .5 - .5 * cos(t * 2.3), lift = (.5 + .5 * ch) * u;
+    L.at(.42 + .04 * u, .84 + .22 * lift, .24 + .06 * u); O.at(-.06 + .04 * u, .84 + .22 * lift, .36 + .06 * u);
+    for (const w of this.wish) w.dir(.6, .2, 1).face(.05, 1, 0).hand(CUP);
+    g.side = .20; g.lean = .16; g.sink = .06;
+    O.glow = .9;
+    if (this.form.includes('Surge')) {
+      const s = .5 - .5 * cos(t * 3.4);
+      for (const w of this.wish) w.at(.22, 1.05 + .2 * s, .18 + .32 * s).dir(0, lerp(-.6, .1, s), 1).face(-.8 * sin(PI * s), cos(PI * s), .2).hand(RELAXED, FLAT, s);
+    }
+    if (!held) {
+      // a wave: scooped low, then pushed out and away to the lead side, wrists leading, fingers trailing; the body
+      // leans over with it (from behind: both arms to one side, the robe tilting)
+      // (review 5: both palms driven forward and out to the lead side, half a metre, the body stepping in after them)
+      const s = this._kf(0, .3), d = this._kf(.12, .5);
+      L.toward(.52, 1.22, .40, s); O.toward(.12, 1.20, .50, s);   // (within reach of each shoulder)
+      for (const w of this.wish) w.dir(lerp(.6, .2, s), lerp(.2, 1, d), lerp(1, .2, s)).face(lerp(.05, .35, s), lerp(1, 0, s), lerp(0, 1, s)).hand(RELAXED, FLAT, d);
+      g.lean = .16 + .10 * s; g.crouch = .14 * s; g.hipF = .10 * s; g.hipS = .06 * s; g.side = .20 - .3 * s; g.step = .22 * s; g.sink = .06 * (1 - s);
+    }
+    g.wide += .05; if (held) g.hipF = -.02 + .03 * u;
+    return;
+  }
+  _poseGravity() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, held = this.after < 0, ab = this.ability, se = sin(this.e), ce = cos(this.e), t = this._t;
+    if (ab === 'hole') {
+      // both hands cup a sphere and squeeze it
+      const half = .15 - .05 * ch + .01 * sin(t * 5);
+      for (const w of this.wish) w.at(half, 1.32 + .14 * se, .34 + .04 * ce).dir(-.2, .35, 1).face(-1, .15, 0).hand(CUP, CLAW, .3 + .4 * ch);
+      O.glow = 1; g.crouch = .08; g.wide = .06;
+      // let go: the hands snap together, crushing what they held
+      if (!held) { const p = this._kf(0, .1); for (const w of this.wish) w.toward(.05, 1.32 + .14 * se, .40 + .04 * ce, p).face(-1, 0, 0); }
+      return;
+    }
+    if (ab === 'fields') {
+      const heavy = this.level === 2, both = this.form.includes('crushing') || this.form.includes('weightless');
+      if (heavy) {
+        // heavy, crushing: palm down, pressing
+        const p = .5 - .5 * cos(t * 2.6);
+        L.at(.22, 1.16 - .10 * p, .36).dir(0, 0, 1).face(0, -1, .1).hand(FLAT, SPREAD, .3);
+        if (both) O.at(.22, 1.16 - .10 * p, .32).dir(0, 0, 1).face(0, -1, .1).hand(FLAT, SPREAD, .3);
+        g.crouch = both ? .35 : .15; g.wide = .08;
+      } else {
+        // light, weightless: palm up, raising
+        const p = ease(0, 1.2, h) * (.8 + .2 * sin(t * 2));
+        L.at(.24, 1.0 + .45 * p, .30).dir(0, .3, 1).face(0, 1, 0).hand(RELAXED, SPREAD, .5);
+        if (both) O.at(.24, 1.0 + .45 * p, .28).dir(0, .3, 1).face(0, 1, 0).hand(RELAXED, SPREAD, .5);
+        g.lookUp = .2;
+      }
+      if (!both) O.at(.24, 1.0, .08).hand(RELAXED);
+      // let go: one last push down (heavy) or lift (light), the palm square to it
+      if (!held) { const p = this._kf(0, .1); L.toward(.22, heavy ? .92 : 1.62, .36, p).face(0, heavy ? -1 : 1, 0); if (both) O.toward(.22, heavy ? .92 : 1.62, .32, p).face(0, heavy ? -1 : 1, 0); }
+      return;
+    }
+    if (ab === 'throw' && this.sent >= 0) {
+      // the heave: from the chest out along the aim, then the lead hand steers it
+      const s = this.sent, a = ease(0, .14, s), b = ease(.14, .45, s);
+      for (const w of this.wish) w.at(.10, 1.30, .14).toward(.15, 1.34 + se * .32, .48 * ce, a).dir(0, ce, -se).face(0, se, ce).hand(FLAT);
+      O.toward(.24, 1.05, .10, b).dirTo(0, -1, .2, b).faceTo(-1, 0, 0, b).hand(RELAXED);   // (lowered, the fingers continuing the forearm: review 8)
+      g.lean = .16 * a * (1 - .5 * b); g.crouch = .12 * (1 - a); g.step = .18 * a; g.hipF = .10 * a * (1 - .4 * b);
+      return;
+    }
+    if (this.ball && held) {
+      // a ball of water held (the Gather squeezed one out of the clouds): both hands cupped about it in front of
+      // the chest, palms facing each other at its surface (HELD.water, drawn between them: main.js), the ball's
+      // own slow wobble in the hands
+      const b = BALL_HANDS, sway = .015 * sin(t * 1.7);
+      for (const w of this.wish) w.at(b.x, b.y + sway, b.z).dir(.15, .25, 1).face(-1, .15, 0).hand(CUP);
+      g.lean = .05; g.lookUp = .1; O.glow = .6;
+      return;
+    }
+    // the gather: arms spread wide and low, clawed palms down, pressing the world toward the ground as it comes,
+    // the body sinking under the weight of it
+    const shake = .010 * ch * sin(t * 23);
+    for (const w of this.wish) w.at(.46, .92 - .06 * ch + shake, .18).dir(1, -.3, .3).face(0, -1, .1).hand(CLAW, FIST, .3 + .7 * ch);
+    g.lean = .06 + .06 * ch; g.wide = .05; g.sink = .12 + .10 * ch; g.hinge = .30 * ch;
+    if (!held) {
+      // let go: what was gathered is pressed down; a deep wide crouch, both palms driving down and out
+      const s = this._kf(0, .12);
+      for (const w of this.wish) w.toward(.30, .80, .38, s).dir(.6, 0, 1).face(0, -1, 0).hand(FLAT, SPREAD, .5);   // (ahead of the bow: beside the hips it was out of reach)
+      // (the height taken more by the bend forward than by the knees: knees spread wide balloon the robe)
+      g.wide = .05 + .01 * s; g.lean = .12 + .10 * s; g.sink = .24 + .10 * s; g.hinge = .30 + .60 * s;
+    }
+    return;
+  }
+  _poseIce() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, r = this.after, held = this.after < 0, t = this._t;
+    // (the lead, after review 5: the raise is the hold's) crouched, the blade hand raised over HELD.ice.raise s from
+    // the press to stand above the shoulder, fingers stiff together like a blade; the other low and back
+    const up = ease(0, HELD.ice.raise, h), a = sin(t * 2.4);
+    L.at(.08 + .24 * a, .93, .38).dir(.5 * cos(t * 2.4), -.05, 1).face(0, -1, .05).hand(SPREAD, BLADE, .3);
+    L.toward(.20 + .03 * a, 1.80, .12, up).dirTo(0, .3, .95, up).faceTo(-1, 0, 0, up).hand(BLADE);
+    O.at(.30, 1.02, -.12).dir(0, -1, -.2).face(-1, 0, 0).hand(RELAXED);
+    g.crouch = .30 - .18 * up; g.lean = .10 - .06 * up; g.wide = .09; g.hipF = .03; L.glow = 1;
+    if (!held) {
+      // the chop, sharply down toward the aim, from as high as the hand got (a tap let go early chops from lower);
+      // the other arm flies up and back for balance as the blade hand cuts down across, the body dropping into it
+      const a2 = held ? 0 : ease(0, .03, r);
+      this.pointOut(L, a2, .5).faceTo(-1, 0, 0, a2);
+      O.toward(.36, 1.40, -.24, a2).dir(.5, .6, -.6).face(-1, 0, -.5).hand(BLADE);
+      g.crouch = .12 + .28 * a2; g.lean = .04 + .18 * a2; g.hipF = .03 + .07 * a2; g.twist = -.3 * a2;
+    }
+    return;
+  }
+  _poseStorm() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, held = this.after < 0, ab = this.ability, se = sin(this.e), ce = cos(this.e);
+    if (ab === 'orb') {
+      // cupped hands hold the orb, then push it out
+      L.at(.20, 1.24, .34).dir(0, .25, 1).face(0, 1, 0).hand(SPREAD, CUP, .3); O.at(.10, 1.14, .30).dir(0, .1, 1).face(-.6, .7, 0).hand(RELAXED);
+      if (!held) { const p = this._kf(0, .14); for (const w of this.wish) w.toward(.12, 1.32 + .3 * se, .52 * ce, p).dir(0, ce, -se).face(0, se, ce).hand(CUP, FLAT, p); this.pointOut(L, p, .52); g.hipF = .06 * p; }
+      O.glow = 1; g.wide = .05;
+      return;
+    }
+    // one arm high, a finger to the sky; the other points at the aim
+    L.at(.12, 1.90, .05).dir(0, 1, 0).face(-1, 0, .1).hand(POINT);
+    this.point(O, .45).face(0, -ce, se).hand(POINT);
+    O.glow = .5;
+    // a strike: the raised arm snaps down to point at the target as the bolt lands
+    if (!held) {
+      // let go, the call: the raised arm thrusts higher, the pointing arm drops low and out
+      const p = this._kf(0, .08);
+      L.toward(.16, 1.93, .02, p); O.toward(.42, .98, .02, p).dir(.6, -1, 0).face(-1, -.2, .3).hand(SPREAD);
+      g.lookUp = .35 * p; g.lean = -.05 * p; g.side = -.16 * p; g.toe = .05 * p;
+      return;
+    }
+    const s = ease(0, .06, this.strike) * (1 - ease(.32, .55, this.strike)) * (this.strike < .55 ? 1 : 0);
+    if (s > 0) {
+      const pk = this._pk; this.point(pk, .47);
+      L.toward(pk.p[0], pk.p[1], pk.p[2], s).dir(lerp(0, pk.along[0], s), lerp(1, pk.along[1], s), lerp(0, pk.along[2], s)).face(lerp(-1, 0, s), -ce * s, lerp(.1, se, s));
+      g.lean = .08 * s;
+    }
+    return;
+  }
+  _poseMist() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, held = this.after < 0, t = this._t;
+    // arms wide and low, rising and falling with slow breath; fingers loose and fluttering
+    const u = .5 - .5 * cos(t * 1.9);
+    for (const w of this.wish) w.at(.40 + .04 * u, .90 + .10 * u, .14).dir(1, -.4, .25).face(0, -1, .25).hand(SPREAD);
+    g.sink = .06;
+    L.flutter = O.flutter = .8; O.glow = 1; g.hipS = .03 * sin(t * .95); g.wide = .04;
+    // let go (review 5): both arms sweep forward and out, low, the palms turning from down to out, a small step in
+    if (!held) { const p = this._kf(0, .4); for (const w of this.wish) w.toward(.58, 1.24, .26, p).dir(lerp(1, 0, p), lerp(-.4, -.2, p), lerp(.25, 1, p)).face(lerp(0, .2, p), lerp(-1, 0, p), lerp(.25, 1, p)); g.sink = .06 * (1 - p); g.step = .18 * p; g.hipF = .06 * p; g.lean = .18 * p; g.bow = .2 * p; }
+    return;
+  }
+  _poseBloom() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, held = this.after < 0, ab = this.ability;
+    if (ab === 'revive') {
+      // both hands open over the ground, head bowed
+      for (const w of this.wish) w.at(.20, .93, .38).dir(.1, -.1, 1).face(0, -1, .1).hand(SPREAD);
+      g.lean = .30; g.bow = .45; g.crouch = .25; O.glow = 1; g.wide = .07; g.hipF = -.06;
+      // let go: both hands press down into the ground, fingers down with them
+      if (!held) { const q = this._kf(0, .1); for (const w of this.wish) w.toward(.22, .70, .40, q).dirTo(0, -1, .3, q).faceTo(0, -.3, -1, q); }
+      return;
+    }
+    if (ab === 'giant') {
+      // both arms rise high
+      const p = ease(0, 1, h * .8 + ch * .5);
+      for (const w of this.wish) w.at(.26, 1.25 + .70 * p, .14).dir(0, 1, .2).face(0, -.2, 1).hand(RELAXED, SPREAD, p);
+      g.lookUp = .25 * p; g.lean = -.06 * p; O.glow = 1;
+      // let go: both arms thrust straight up, as the trees will
+      if (!held) { const q = this._kf(0, .1); for (const w of this.wish) w.toward(.20, 1.95, .06, q).dirTo(0, 1, 0, q); }
+      return;
+    }
+    if (ab === 'grow' && this.sent >= 0) {
+      // one arm sweeps low the way it runs
+      const s = ease(0, .07, this.sent);
+      L.at(.36, .92, -.04).toward(.12, .88, .48, s).dir(lerp(.6, 0, s), lerp(-.2, 0, s), 1).face(0, -1, .1).hand(FLAT, SPREAD, .4);
+      O.at(.26, 1.05, .05).hand(RELAXED);
+      g.lean = .18 * s; g.crouch = .12; g.step = .16 * s; g.hipF = .05 * s;
+      return;
+    }
+    // hands rising from low at the sides, palms turning up as they come, lifting what grows
+    const p = ease(.1, .95, ch);
+    for (const w of this.wish) w.at(.46 + .04 * p, .80 + .40 * p, .10).dir(.6, .2, .5).face(-.7 * sin(PI * p), lerp(-.3, 1, p), .3).hand(RELAXED, SPREAD, .3 + .7 * p);
+    g.lean = -.12 * p; g.lookUp = .3 * p;
+    O.glow = 1; g.toe = .07 * p; g.lookUp = .12 * p;
+    if (!held) {
+      // the lift: both arms rise straight up, palms up, the head after them
+      const q = this._kf(0, .28);
+      for (const w of this.wish) w.toward(.12, 1.80, .06, q).dir(0, 1, .1).face(0, .3, 1).hand(SPREAD);
+      g.lean = -.06 * q; g.lookUp = .4 * q; g.crouch = 0; g.toe = .09;
+    }
+    return;
+  }
+  _poseTime() {
+    const L = this.wish[0], O = this.wish[1], g = this.goal, ch = this.charge, held = this.after < 0, se = sin(this.e), t = this._t;
+    if (this.tap && !held) {
+      // stop: a flat hand, palm out to the aim
+      const p = this._kf(0, .1);
+      L.at(.18, 1.30, .25).toward(.15, 1.42 + .2 * se, .42, p).dir(0, 1, .1).face(0, 0, 1).hand(FLAT);
+      O.at(.08, 1.30, .26).dir(-1, .2, 0).face(0, 0, -1).hand(FLAT);
+      return;
+    }
+    // the lead hand draws circles like a clock hand, index and middle out; the other flat at the chest
+    const f = this.form, speed = f.includes('Rewind') ? -2.6 : f.includes('Slow') ? .9 : f.includes('Fast') ? 5.2 : 2.2;
+    // one arm out level to the side, its two fingers drawing a clock's circle at the end of it; the other flat at
+    // the chest; the body already turning slowly the way the hand goes
+    const a = t * speed, R = .20 + .03 * ch;   // (review 5: a circle that reads from play distance)
+    L.at(.56, 1.64 + cos(a) * R, .06 + sin(a) * R).dir(1, cos(a) * .4, sin(a) * .4).face(0, -.2, 1).hand(POINT);
+    O.at(.08, 1.30, .26).dir(-1, .2, 0).face(0, 0, -1).hand(FLAT);
+    O.glow = .3; g.hipS = .015 * sin(a); g.twist = -.25 - .25 * sin(t * .8 * Math.sign(speed)); g.lean = .05;
+    if (!held) {
+      // let go (review 5): 'stop', both palms out flat to the aim, the arms straight, the body squared to it
+      const p = this._kf(0, .3);
+      this.pushOut(L, p, .56, .35).hand(FLAT); O.toward(.17, 1.58 + .2 * se, .50, p).dirTo(0, 1, .1, p).faceTo(0, 0, 1, p).hand(FLAT);
+      g.twist = lerp(g.twist, 0, p); g.lean = -.06 * p; g.hipF = -.03 * p; O.glow = .3 + .6 * p;
+    }
+    return;
+  }
+  _poseSpace() {
+    const O = this.wish[1], g = this.goal, h = this.hold, ch = this.charge, held = this.after < 0;
+    // both hands hook into the air and pull it apart, tearing an opening; let go, they push through
+    const open = ease(0, .7, h * .6 + ch * .6);
+    for (const w of this.wish) w.at(.05 + .24 * open, 1.88, .24 - .08 * open).dir(.1, 1, .3).face(lerp(-.2, 1, open), 0, lerp(1, .2, open)).hand(HOOK, SPREAD, .4);
+    g.lookUp = .2; g.lean = -.04;
+    O.glow = 1; g.wide = .06;
+    if (!held) {
+      // let go: the opening torn wide, both hands flung up and out (a Y from behind), leaning back into it
+      const p = this._kf(0, .12);
+      for (const w of this.wish) w.toward(.56, 1.82, .06, p).face(1, 0, 0).dir(.2, 1, .1).hand(HOOK, SPREAD, p);
+      g.lean = -.14 * p; g.lookUp = .25 * p; g.hipF = -.03 * p;
+    }
+    return;
   }
 }
