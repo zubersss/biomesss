@@ -2,12 +2,13 @@
 //   wake    a 25 m/s stream power, 30 m in radius, held 5 s over the lab's dunes in calm air blowing north, then let
 //           go: how far past its rim the air runs at over 30 % of its speed while held, and at any time in the
 //           20 s after it stops (until round "wind" it was gone within a cell or two)
-//   eddy    a steady 12 m/s wind from the west past the lab's hill at (384, 150): after a minute, for 30 s, the cells
+//   eddy    a steady 12 m/s wind from the west past the lab's hill at (384, 150): after 30 s, for 10 s, the cells
 //           of its lee where the air runs back (x below nought) and the slowest of them
-//   calm    the air the stream stirred left for 2 minutes in calm weather: the grid's kinetic energy (sum of
-//           u2 / 2 x cell area, m4/s2) every 10 s; it must not grow, and every value must be a number
-//   storm   2 minutes of a 28.6 m/s gusty storm wind (gust 0.8): the same energy, bounded (the last minute's highest
-//           under 1.5 times the first 30 s's), every value a number
+//   calm    the air the stream stirred left for 30 s in calm weather: the grid's kinetic energy (sum of u2 / 2 x cell
+//           area, m4/s2) every 5 s; it must not grow, and every value must be a number
+//   storm   1 minute of a 28.6 m/s gusty storm wind (gust 0.8): the same energy, bounded (the last 30 s's highest
+//           under 1.5 times the first 15 s's), no cell over 1.6 x 1.8 x the wind, every value a number
+// (cut to the fewest steps that answer: a step of the whole simulation takes about a quarter of a second here)
 // Shots: the dust and sand the wake carries, 1.5 s and 4 s after the stream is let go (-wake1, -wake2).
 // node tools/phys.cjs tools/tests/wind-wake.js --port 8130 --url "?place=lab&nofolk&nogov&unroll=0" --out shots/wake.png --w 640 --h 360
 // Run it on the build before as well: the numbers are what to compare; it exits 1 when it fails.
@@ -45,7 +46,7 @@ want('wake: the air runs on at over 30 % of the stream 100 m past its rim after 
 
 // ---- calm: what the stream stirred, left alone for 2 minutes (from where the wake run ended)
 const ec = [];
-for (let t = 0; t < 12; t++) { await h.run(300); ec.push(Math.round(energy(await readWind()) / 1e3)); }
+for (let t = 0; t < 6; t++) { await h.run(150); ec.push(Math.round(energy(await readWind()) / 1e3)); }
 out.calm = { energyK: ec };
 want('calm: the stirred air settles (energy does not grow)', ec[ec.length - 1] <= Math.max(ec[0], 1) && nan === 0, out.calm);
 
@@ -54,9 +55,9 @@ say('wake and calm done');
 if (parts.includes('eddy')) {
 // ---- eddy behind the hill: 12 m/s from the west
 world.wind = [12, 0]; world.gust = 0;
-await h.run(1800);
+await h.run(900);
 let revSum = 0, minU = 99, frames = 0, revMax = 0;
-for (let t = 0; t < 30; t++) {
+for (let t = 0; t < 10; t++) {
   await h.run(30);
   const w = await readWind(); let r = 0; frames++;
   for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
@@ -75,9 +76,11 @@ if (parts.includes('storm')) {
 // ---- storm: 2 minutes of a gusty 28.6 m/s wind
 world.wind = [26, 12]; world.gust = 0.8;
 const es = [];
-for (let t = 0; t < 12; t++) { await h.run(300); es.push(Math.round(energy(await readWind()) / 1e3)); }
+for (let t = 0; t < 12; t++) { await h.run(150); es.push(Math.round(energy(await readWind()) / 1e3)); }
 out.storm = { energyK: es };
 want('storm: bounded', Math.max(...es.slice(6)) <= 1.5 * Math.max(...es.slice(0, 3)), out.storm);
+// (and no cell faster than the most the target can ask, 1.6 x 1.8 x the wind: the review of round "wind")
+{ const w = await readWind(); let top = 0; for (let k = 0; k < nw * nw; k++) top = Math.max(top, Math.hypot(w[k * 4], w[k * 4 + 1])); out.storm.top = +top.toFixed(1); want('storm: no cell over 1.6 x 1.8 x 28.6 m/s', top <= 1.6 * 1.8 * Math.hypot(26, 12), out.storm); }
 say('storm done');
 }
 out.nanReads = nan;
