@@ -15,6 +15,8 @@ const lerp = (a, b, t) => a + (b - a) * t;
 export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, STORM = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9;
 // Hand light colours, as before (traveller.js GESTURES), and how long each power's follow-through lasts, s.
 const TINT = [[.41, .90, 1], [1, .24, .035], [.075, .50, 1], [.55, .21, 1], [.40, .80, 1], [.67, .77, 1], [.70, .94, .97], [.27, 1, .26], [1, .68, .18], [.35, .33, 1]];
+// The hand put down in a hard landing, model space (+x right, -z forward).
+const BRACE = { p: [-.30, .10, -.30], along: [-.25, -.15, -1], palm: [0, -1, 0] };
 const FOLLOW = [.42, .5, .55, .45, .42, .45, .6, .5, .45, .42];
 
 // One arm's wish: wrist position, finger direction, palm direction (aim frame, x out from its own side), shape.
@@ -51,7 +53,7 @@ export class Cast {
       along: new Float64Array([0, -1, 0]), palm: new Float64Array([1, 0, 0]), w: 0, glow: 0, fresh: true }));
     this.body = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0 };
     this.goal = { twist: 0, lean: 0, bow: 0, look: 0, lookUp: 0, crouch: 0, side: 0 };
-    this.aim = new Float64Array(3);
+    this.aim = new Float64Array(3); this.brace = 0;
     this._along = new Float64Array(3); this._palm = new Float64Array(3); this._pk = new Wish();
     this.reset();
   }
@@ -123,15 +125,23 @@ export class Cast {
     for (let k = 0; k < 2; k++) {
       const wish = k === 0 ? lead : off, side = k === 0 ? this.lead : 1 - this.lead, arm = this.arm[side], m = side === 1 ? 1 : -1;
       toModel(wish.p, m, c, s, arm.goal);
+      // a hand braced on the ground (a hard landing): the left, low and forward, palm down
+      const brace = side === 0 ? this.brace : 0;
+      if (brace > 0) {
+        const B = BRACE;
+        for (let i = 0; i < 3; i++) arm.goal[i] += (B.p[i] - arm.goal[i]) * brace;
+      }
       if (arm.fresh) { arm.p.set(arm.goal); arm.v.fill(0); arm.fresh = false; }
       spring(arm.p, arm.v, arm.goal, wish.w > 0 ? 22 : 12, dt);
       normalize(toModel(wish.along, m, c, s, along)); normalize(toModel(wish.palm, m, c, s, palm));
+      if (brace > 0) for (let i = 0; i < 3; i++) { along[i] += (BRACE.along[i] - along[i]) * brace; palm[i] += (BRACE.palm[i] - palm[i]) * brace; }
       const r = 1 - exp(-dt * 14);
       for (let i = 0; i < 3; i++) { arm.along[i] += (along[i] - arm.along[i]) * r; arm.palm[i] += (palm[i] - arm.palm[i]) * r; }
       normalize(arm.along); normalize(arm.palm);
-      arm.w += (wish.w * W - arm.w) * (1 - exp(-dt * 9));
+      arm.w += (max(wish.w * W, brace) - arm.w) * (1 - exp(-dt * (brace > 0 ? 16 : 9)));
       arm.glow += (wish.glow * W - arm.glow) * (1 - exp(-dt * 12));
       arm.shape = wish.shape; arm.shape2 = wish.shape2; arm.mix = wish.mix; arm.flutter = wish.flutter * W;
+      if (brace > wish.w * W) { arm.shape = SPREAD; arm.shape2 = FLAT; arm.mix = .4; }
     }
     this.tint = this.kind >= 0 ? TINT[this.kind] : TINT[0];
   }

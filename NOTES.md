@@ -5391,3 +5391,16 @@ a few times that on the phone. Terrain vertex reads unchanged. Rigs: `tools/test
 Pictures (SwiftShader, place=lab): `notes/hero-powers/hand-shapes.jpg` (eleven shapes, front, palm, side),
 `sword-grip.jpg` (carry and swing), `casts-*.jpg` (22 casts, eight frames through charge, release and settle, and
 the play distance). No GPU errors in any run.
+
+### H2: hands that touch (same branch)
+- **Body volumes** (`TravellerMotion.keepOut`): the IK wrist target is kept 6 cm outside an ellipse round the spine
+  (17-21 cm across, 15 cm deep, flaring 20-22 cm per metre below the hips with the robe) and a 14 cm ball round the
+  head. An elbow that would sink into those volumes swings its pole outward.
+- **Ground contact**: a hard landing (force > 0.45) puts the left hand down, palm flat, fingers spread. To let it reach,
+  a second skeleton pass drops the hips up to 24 cm and bends the back, with two-bone leg IK holding the ankles (and
+  feet) where the first pass had them (`solveLeg`). Only when landing; costs one more skeleton pass for those frames.
+- **Sleeves and hair trail fast moves**: three lightly damped springs (zeta 0.42, substeps of 12 ms or less) driven by
+  the forearms' and the head top's velocity in the body's own axes, so running and turning stay the wind's. The uniform
+  gains three vec4 (palette offset 28 -> 40); the vertex shader moves loose vertices (`n.w`) by their share of the
+  arm or head joints. No new stage or draw.
+- Rig: `tools/tests/gestures.js ... &only=land&yaw=-2.3&dist=2.4&at=.95`.

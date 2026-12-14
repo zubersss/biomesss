@@ -7,9 +7,14 @@ ${FRAME}
 struct Body {
   origin : vec4f, cloth : vec4f, motion : vec4f, left : vec4f, right : vec4f, glow : vec4f,
   effect : vec4f,
+  sleeveL : vec4f, sleeveR : vec4f, hair : vec4f,
   bone : array<mat4x4f,44>
 }
 @group(1) @binding(0) var<uniform> B : Body;
+// How much of a vertex follows joints a and b.
+fn share(j: vec4u, w: vec4f, a: u32, b: u32) -> f32 {
+  return dot(select(vec4f(0.0), vec4f(1.0), (j == vec4u(a)) | (j == vec4u(b))), w);
+}
 fn turn(p: vec3f) -> vec3f {
   let c=cos(B.origin.w); let s=sin(B.origin.w);
   return vec3f(c*p.x-s*p.z, p.y, s*p.x+c*p.z);
@@ -48,6 +53,8 @@ struct Out {
     // A wave runs down the loose panels as the hands release their charge.
     let pulse=B.effect.y*4.0*(1.0-B.effect.y);
     p+=loose*B.glow.w*pulse*vec3f(rest.x*.21,.09,.10);
+    // Sleeves trail the arms and hair the head through fast moves (springs on the CPU: traveller.js).
+    p+=n.w*(B.sleeveL.xyz*share(j,w,13u,14u)+B.sleeveR.xyz*share(j,w,21u,22u)+B.hair.xyz*(share(j,w,16u,17u)+share(j,w,18u,19u)));
     p.x+=loose*(trail.x+ripple);
     p.z+=loose*(trail.y+ripple*0.56);
     p.y+=loose*(min(wind.y,.13)+0.62*dot(trail,trail)+ripple*.38);

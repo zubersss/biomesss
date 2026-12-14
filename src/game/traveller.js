@@ -9,9 +9,11 @@ const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
 const { sin, cos, min, max, sqrt, hypot, abs } = Math;
 // How far along the blade from the fist's centre the sword's own origin sits, m.
 const GRIP_ALONG = 0;
-const FORWARD = [0,0,-1];
+const FORWARD = [0,0,-1], BACKWARD = [0,0,1];
 export const MAX_JOINTS = 44;
-export const PALETTE_OFFSET = 28;
+// 0 origin, 4 cloth, 8 motion, 12 left hand, 16 right hand, 20 glow, 24 effect, 28 left sleeve, 32 right sleeve,
+// 36 hair (the lag of each, model space), then a matrix per joint.
+export const PALETTE_OFFSET = 40;
 export const TRAVELLER_FLOATS = PALETTE_OFFSET + 16*MAX_JOINTS;
 const query = typeof location === 'undefined' ? null : new URLSearchParams(location.search);
 // ?gest=0: the one static pose per power of before, for comparison.
@@ -179,6 +181,7 @@ export class TravellerMotion {
     this.q=[0,1,2,3,4,5].map(()=>new Float32Array(4));
     this.v=[0,1,2,3,4,5,6,7].map(()=>[0,0,0]);
     this.v8=[0,1,2,3,4].map(()=>[0,0,0]);
+    this.feet={at:new Float32Array(6),rot:new Float32Array(8)}; this.plant=0;
     this.reset();
   }
   reset() {
@@ -186,6 +189,7 @@ export class TravellerMotion {
     this.action=-1;this.press=0;this.weight=0;this.release=1;this.held=false;this.charge=0;
     this.previousFly=false;this.previousGround=true;
     this.cast?.reset();
+    this.lag=[0,1,2].map(()=>({x:[0,0,0],v:[0,0,0],seen:false,px:0,py:0,pz:0}));
     if(this.hands){this.hands.set(0,RELAXED);this.hands.set(1,RELAXED);this.hands.snap();}
   }
   step(dt, pl, fu, world, cam, u, palm=null) {
@@ -218,10 +222,14 @@ export class TravellerMotion {
     }
     this.previousGround=pl.onGround;
     this.landing+=dt;
+    this.brace=0;
     if(this.landing<.89 && pl.onGround){
       sample(c.Landing,(39+min(1,this.landing/.89)*44)/(c.Landing.frames-1),q);
       q[0]=min(q[0],1.08);
-      blendAll(p,q,this.force*smooth(0,.095,this.landing)*(1-smooth(.32,.89,this.landing))*(1-.52*run));
+      const land=this.force*smooth(0,.095,this.landing)*(1-smooth(.32,.89,this.landing))*(1-.52*run);
+      blendAll(p,q,land);
+      // a hard landing: a hand goes down to the ground
+      this.brace=land*smooth(.45,.8,this.force);
     }
     const fly=sat(pl.flyBlend || 0);
     if(fly>0){
@@ -258,6 +266,20 @@ export class TravellerMotion {
       }
     }
     this.skeleton(u,palm,fu);
+    // A hard landing with a hand put down: the hips drop and the back bends over it, the feet kept where they were
+    // (a second pass with the legs solved to the first pass's ankles).
+    const plant=this.gestures?this.cast.brace:0;
+    if(plant>.01) {
+      const j=this.joints, g=this.global, F=this.feet;
+      for(let k=0;k<2;k++){const a=k?7:3;for(let l=0;l<3;l++)F.at[3*k+l]=j[3*a+l];for(let l=0;l<4;l++)F.rot[4*k+l]=g[4*a+l];}
+      p[0]-=.24*plant;
+      quaternion(q,9,-.30*plant,0,0); this.turn(p,q,9);
+      quaternion(q,10,-.30*plant,0,0); this.turn(p,q,10);
+      this.plant=plant;
+      this.skeleton(u,palm,fu);
+      this.plant=0;
+    }
+    this.trail(dt,u);
     u[0]=pl.x;u[1]=pl.y;u[2]=pl.z;u[3]=pl.yaw;
     u[4]=fu[12];u[5]=fu[13];u[6]=fu[14];u[7]=fu[15];
     u[8]=this.time;u[9]=fly;u[10]=fu[18];u[11]=0;
@@ -266,6 +288,28 @@ export class TravellerMotion {
     else { u[12]=j[45];u[13]=j[46];u[14]=j[47];u[16]=j[69];u[17]=j[70];u[18]=j[71]; }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
+  }
+  // Sleeves and hair trail fast moves: each is a lightly damped spring driven by how fast the forearm (or the top of
+  // the head) moves in the body's own axes, so running and turning are left to the wind and only gestures show.
+  trail(dt,u) {
+    const j=this.joints, T=this.lag;
+    for(let k=0;k<3;k++){
+      const at=[14,22,19][k]*3, l=T[k], o=28+4*k;
+      if(!l.seen){l.px=j[at];l.py=j[at+1];l.pz=j[at+2];l.seen=true;}
+      const inv=dt>1e-4?1/dt:0, cap=k===2?4:7;
+      let vx=(j[at]-l.px)*inv, vy=(j[at+1]-l.py)*inv, vz=(j[at+2]-l.pz)*inv;
+      const sp=hypot(vx,vy,vz); if(sp>cap){vx*=cap/sp;vy*=cap/sp;vz*=cap/sp;}
+      l.px=j[at];l.py=j[at+1];l.pz=j[at+2];
+      const tau=k===2?.035:.05, most=k===2?.07:.12, w=k===2?11:13, z=.42;
+      // (substeps keep the spring stable at any frame time)
+      const n=Math.max(1,Math.ceil(dt/.012)), h=dt/n;
+      for(let s=0;s<n;s++) for(let a=0;a<3;a++){
+        const goal=-[vx,vy,vz][a]*tau;
+        l.v[a]+=(w*w*(goal-l.x[a])-2*z*w*l.v[a])*h; l.x[a]+=l.v[a]*h;
+      }
+      const len=hypot(l.x[0],l.x[1],l.x[2]); const c=len>most?most/len:1;
+      u[o]=l.x[0]*c;u[o+1]=l.x[1]*c;u[o+2]=l.x[2]*c;u[o+3]=0;
+    }
   }
   // The palm centres in the world (where the casting hand's effects can start from).
   handsInWorld(pl,out) {
@@ -277,6 +321,7 @@ export class TravellerMotion {
   casting(dt,world,cam,pl,fu,u,run,fly,sword) {
     const cast=this.cast;
     if(sword) { cast.reset(); u[15]=u[19]=0;u[20]=u[21]=u[22]=u[23]=0;this.action=-1;this.charge=0;return; }
+    cast.brace=this.brace*(1-fly);
     cast.step(dt,world,pl,cam,this.time);
     const b=cast.body, p=this.pose, t=this.temp;
     // a crouch, from the landing clip, under the arms
@@ -377,6 +422,9 @@ export class TravellerMotion {
         } else if((b===13 || b===21) && this.gestures && this.cast.arm[b===21?1:0].w>.002) {
           this.solveArm(b===21?1:0);
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
+        } else if((b===1 || b===5) && this.plant>0) {
+          this.solveLeg(b===5?1:0,this.plant);
+          x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
         } else if(b===23 && grip && this.blade && amount>0) {
           this.closeOnHilt(amount);
           x=p[k+1];y=p[k+2];z=p[k+3];w=p[k+4];
@@ -412,7 +460,10 @@ export class TravellerMotion {
     const ua=v[0], fa=v[1];
     for(let l=0;l<3;l++){ua[l]=b[3*arm+3+l]-b[3*arm+l];fa[l]=b[3*arm+6+l]-b[3*arm+3+l];}
     const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
-    const dT=v[2]; for(let l=0;l<3;l++)dT[l]=A.p[l]-S[l];
+    // the wrist stays outside the body (and the hand's length more in front of it)
+    const W=this.v8[3]; W[0]=A.p[0];W[1]=A.p[1];W[2]=A.p[2];
+    this.keepOut(W,.06);
+    const dT=v[2]; for(let l=0;l<3;l++)dT[l]=W[l]-S[l];
     let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
     d=max(abs(la-lb)+.03,min((la+lb)*.992,d));
     // the elbow: down, out and a little back, or out when the hand is high
@@ -422,7 +473,14 @@ export class TravellerMotion {
     ortho(dT,pole);
     const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
     const e=v[4], ft=v[5], hinge=v[6];
-    for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}
+    for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
+    // an elbow that would sink into the body swings out instead
+    const E=this.v8[2]; E[0]=S[0]+e[0];E[1]=S[1]+e[1];E[2]=S[2]+e[2];
+    if(this.keepOut(E,.05,true)>0){
+      pole[0]+=m*1.4; ortho(dT,pole);
+      for(let l=0;l<3;l++)e[l]=la*(cosA*dT[l]+sinA*pole[l]);
+    }
+    for(let l=0;l<3;l++)ft[l]=dT[l]*d-e[l];
     unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
     const rest=cross3(ua,FORWARD,this.v8[0]);unit3(rest);
     const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
@@ -441,6 +499,59 @@ export class TravellerMotion {
     qmul(qconj(Garm,gs),Gfore,local); t.set(local,5+4*arm);
     qmul(qconj(Gfore,gs),Ghand,local); t.set(local,9+4*arm);
     for(let k=arm;k<=arm+2;k++)overlay(p,t,k,A.w);
+  }
+  // A leg to an ankle place (the first pass's), the knee forward, the foot kept as it was turned.
+  solveLeg(side,weight) {
+    const hip=side?5:1, b=this.bind, j=this.joints, g=this.global, p=this.pose, v=this.v, q=this.q, F=this.feet;
+    const S=this.v8[4]; S[0]=j[3*hip];S[1]=j[3*hip+1];S[2]=j[3*hip+2];
+    const ua=v[0], fa=v[1];
+    for(let l=0;l<3;l++){ua[l]=b[3*hip+3+l]-b[3*hip+l];fa[l]=b[3*hip+6+l]-b[3*hip+3+l];}
+    const la=hypot(ua[0],ua[1],ua[2]), lb=hypot(fa[0],fa[1],fa[2]); unit3(ua);unit3(fa);
+    const dT=v[2]; for(let l=0;l<3;l++)dT[l]=F.at[3*side+l]-S[l];
+    let d=hypot(dT[0],dT[1],dT[2]); unit3(dT);
+    d=max(abs(la-lb)+.03,min((la+lb)*.995,d));
+    const pole=v[3]; pole[0]=(side?1:-1)*.25;pole[1]=0;pole[2]=-1; ortho(dT,pole);
+    const cosA=max(-1,min(1,(la*la+d*d-lb*lb)/(2*la*d))), sinA=sqrt(1-cosA*cosA);
+    const e=v[4], ft=v[5], hinge=v[6];
+    for(let l=0;l<3;l++){e[l]=la*(cosA*dT[l]+sinA*pole[l]);ft[l]=dT[l]*d-e[l];}
+    unit3(e);unit3(ft);cross3(pole,dT,hinge);unit3(hinge);
+    const rest=cross3(ua,BACKWARD,this.v8[0]);unit3(rest);
+    const w1=this.v8[1], w2=this.v8[2], copy=(a,o)=>{o[0]=a[0];o[1]=a[1];o[2]=a[2];return o;};
+    const Gthigh=frames(ua,ortho(ua,copy(rest,w1)),e,ortho(e,copy(hinge,w2)),q[0]);
+    const Gshin=frames(fa,ortho(fa,copy(rest,w1)),ft,ortho(ft,copy(hinge,w2)),q[1]);
+    const Gfoot=q[2]; for(let l=0;l<4;l++)Gfoot[l]=F.rot[4*side+l];
+    const gs=q[3]; gs[0]=-g[0];gs[1]=-g[1];gs[2]=-g[2];gs[3]=g[3];
+    const local=q[4], t=this.temp;
+    qmul(gs,Gthigh,local); t.set(local,1+4*hip);
+    qmul(qconj(Gthigh,gs),Gshin,local); t.set(local,5+4*hip);
+    qmul(qconj(Gshin,gs),Gfoot,local); t.set(local,9+4*hip);
+    for(let k=hip;k<=hip+2;k++)overlay(p,t,k,min(1,weight*4));
+  }
+  // Push a point (model space) out of the body by `margin`: the torso and the robe below it as an ellipse about the
+  // spine (wider and deeper as the robe flares toward the hem), the head as a ball. With `test`, only say how far in.
+  keepOut(q,margin,test=false) {
+    const j=this.joints, hy=j[1], ny=j[16*3+1];
+    let deepest=0;
+    if(q[1]<ny+.02) {
+      const t=sat((q[1]-hy)/max(.1,ny-hy)), cx=j[0]+(j[48]-j[0])*t, cz=j[2]+(j[50]-j[2])*t;
+      const below=max(0,hy-q[1]);
+      const rx=(q[1]>ny-.12?.17:.21)+below*.22+margin, rz=.15+below*.20+margin;
+      const dx=(q[0]-cx)/rx, dz=(q[2]-cz)/rz, r=hypot(dx,dz);
+      if(r<1){
+        deepest=1-r;
+        if(!test){
+          // out the way it already is from the spine (or forward, from dead centre)
+          const k=r>1e-3?1/r:0, ux=r>1e-3?dx:0, uz=r>1e-3?dz:-1;
+          q[0]=cx+ux*(r>1e-3?k:1)*rx; q[2]=cz+uz*(r>1e-3?k:1)*rz;
+        }
+      }
+    }
+    const hx=j[51],hy2=j[52]+.09,hz=j[53], dx=q[0]-hx, dy=q[1]-hy2, dz=q[2]-hz, r=hypot(dx,dy,dz), R=.14+margin;
+    if(r<R){
+      deepest=max(deepest,1-r/R);
+      if(!test&&r>1e-4){q[0]=hx+dx/r*R;q[1]=hy2+dy/r*R;q[2]=hz+dz/r*R;}
+    }
+    return deepest;
   }
   // The sword hand turns at the wrist so the hilt runs through the closed fist the way the blade points.
   closeOnHilt(amount) {

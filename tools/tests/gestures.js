@@ -24,6 +24,8 @@ const CASTS = [
   ['bloom.grow', 7, 'grow', 'Overgrowth', { sent: .7, up: 1.4 }], ['bloom.revive', 7, 'revive', 'Revive', { up: 1.1 }],
   ['bloom.giant', 7, 'giant', 'Giant trees', { up: 1.1 }], ['time', 8, '', 'Slow time', { up: 1.1 }], ['time.stop', 8, '', 'Stop time', { up: .1, tap: true }],
   ['space', 9, '', 'Bend', { up: 1.1 }],
+  // no power: a hard landing, one hand put down to the ground
+  ['land', -1, '', '', { up: 0, land: .5, shots: [.45, .55, .62, .7, .8, 1.0, 1.3, 1.6] }],
 ];
 const only = params.get('only') ? params.get('only').split(',') : null;
 const M = T.motion, u = E.figUBO.data, rows = {}, aim = new Float64Array([x + 2.5, y, z - 10]);
@@ -42,7 +44,7 @@ async function picture(name, view) {
   if (gpu.framesShown === shown || gpu.errors || gpu.lost) throw Error('frame failed ' + name);
   await window.__shot(name);
 }
-const near = { yaw: Math.PI * .78, pitch: .08, dist: 3.0, at: 1.05 };
+const near = { yaw: params.has('yaw') ? +params.get('yaw') : Math.PI * .78, pitch: .08, dist: +(params.get('dist') || 3.0), at: +(params.get('at') || 1.05) };
 const play = { yaw: 0, pitch: .22, dist: 6.2, at: 1.72, fov: C.fov, play: true };
 let cpu = 0, steps = 0;
 await picture('warm', near);     // (the first frame after the rig takes the camera is not yet its own)
@@ -50,16 +52,20 @@ for (const [name, kind, ability, form, ev] of CASTS) {
   if (only && !only.includes(name)) continue;
   Object.assign(P, { x, z, y, yaw: 0, vx: 0, vy: 0, vz: 0, stride: 0, speed: 0, windX: 0, windZ: 0, onGround: true, flying: false, airSpeed: 0, flyBlend: 0, altitude: 0, landed: 0 });
   M.reset();
-  const shots = ev.tap ? [.05, .12, .2, .3, .45, .7] : [.1, .4, .9, ev.up + .05, ev.up + .15, ev.up + .3, ev.up + .7, ev.up + 1.3];
-  const peak = ev.tap ? .2 : ev.up - .1;
+  const shots = ev.shots ?? (ev.tap ? [.05, .12, .2, .3, .45, .7] : [.1, .4, .9, ev.up + .05, ev.up + .15, ev.up + .3, ev.up + .7, ev.up + 1.3]);
+  const peak = ev.land !== undefined ? ev.land + .15 : ev.tap ? .2 : ev.up - .1;
   let t = 0, next = 0;
   for (let f = 0; t < shots.at(-1) + 1e-6; f++) {
     t = f / 30;
-    const held = t < ev.up;
+    const held = t < ev.up && kind >= 0;
+    if (ev.land !== undefined) {
+      const air = t < ev.land;
+      P.onGround = !air; P.vy = air ? -9 : 0; P.landed = Math.abs(t - ev.land) < 1 / 60 ? 9 : 0; P.y = y + (air ? 9 * (ev.land - t) * .5 : 0);
+    }
     W.castKind = held ? kind : -1; W.castCharge = held ? Math.min(1, t / 1.0) : 0;
     W.castAbility = held ? ability : ''; W.castForm = held ? form : '';
     W.castSent = held && ev.sent !== undefined && t >= ev.sent; W.castStrike = ev.strike !== undefined && Math.abs(t - ev.strike) < 1 / 60;
-    W.castLetGo = !held && t - 1 / 30 < ev.up ? kind : -1; W.castLetGoAbility = ability; W.castLetGoTap = !!ev.tap; W.castTap = -1;
+    W.castLetGo = kind >= 0 && !held && t - 1 / 30 < ev.up ? kind : -1; W.castLetGoAbility = ability; W.castLetGoTap = !!ev.tap; W.castTap = -1;
     W.castAim = aim; W.castDir = new Float64Array([0, -1, W.castSent ? 1 : 0]);
     E.robe.step(1 / 30, P, u); g.scene.playerDt = 1 / 30;
     const t0 = performance.now(); T.step(E, g.scene, u); cpu += performance.now() - t0; steps++;
