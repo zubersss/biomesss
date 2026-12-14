@@ -391,6 +391,32 @@ for (const [version, gestures] of [[1, false], [2, true]]) {
     assert.ok(worst <= ARM_SLEW.hold * 180 / Math.PI / 30 + 1 && move <= .3, 'the sword drawn mid-cast: ' + worst.toFixed(1) + ' degrees, ' + move.toFixed(2) + ' m in a frame');
     console.log('the sword drawn mid-cast: the right arm ' + worst.toFixed(1) + ' degrees and the wrist ' + (move * 100).toFixed(0) + ' cm a frame at most');
   }
+  // the recoil (H8 d): what is let go rocks the hips back no more than 0.15 m, however hard it is thrown; and it leaves
+  // the sword-out pose and the three-point landing as they are (a kick in either changes no joint)
+  {
+    let most = 0;
+    for (let kind = 0; kind < 10; kind++) for (const thrown of [0, 4144, 1e7]) {
+      const r = rig(2, true); r.frames(10); r.world.castKind = kind; r.world.castCharge = 1; r.frames(25);
+      r.world.castKind = -1; r.world.castLetGo = kind; r.world.castThrown = thrown; r.frames(1); r.world.castLetGo = -1; r.world.castThrown = 0;
+      for (let i = 0; i < 30; i++) { r.frames(1); const st = r.motion.cast.stance; most = Math.max(most, Math.hypot(st.rx, st.rz) * r.motion.stand); }
+    }
+    assert.ok(most <= .15 + 1e-9, 'a recoil moves the hips ' + most.toFixed(3) + ' m');
+    const twins = (setup, kickAt) => {
+      const a = setup(), b = setup(); let diff = 0;
+      for (let i = 0; i < 30; i++) { if (i === kickAt) a.world.castThrown = 1e7; a.step(); b.step(); a.world.castThrown = 0;
+        for (let k = 0; k < a.j.length; k++) diff = Math.max(diff, Math.abs(a.j[k] - b.j[k])); }
+      return diff;
+    };
+    const swordOut = () => { const r = rig(2, true), palm = new Float32Array(9), clock = [0];
+      r.step = () => { r.fu[7] = 0; r.fu[8] = 1; r.fu[0] = r.pl.x; r.fu[1] = r.pl.y; r.fu[2] = r.pl.z; r.fu[3] = r.pl.yaw; const att = figTip(r.fu, clock, palm, null);
+        r.motion.blade = att ? palm.subarray(6, 9) : null; r.motion.step(1 / 30, r.pl, r.fu, r.world, r.cam, r.u, att ? palm : null); };
+      for (let i = 0; i < 30; i++) r.step(); return r; };
+    const landing = () => { const r = rig(2, true); r.frames(20); r.pl.onGround = false; r.frames(12); r.pl.onGround = true; r.pl.landed = 9; r.frames(1); r.pl.landed = 0; r.step = () => r.frames(1); return r; };
+    const dSword = twins(swordOut, 2), dLand = twins(landing, 1);
+    assert.ok(dSword < 1e-6, 'a recoil moves the sword-out pose ' + dSword.toFixed(4) + ' m');
+    assert.ok(dLand < 1e-6, 'a recoil moves the three-point landing ' + dLand.toFixed(4) + ' m');
+    console.log('recoil: the hips back ' + (most * 100).toFixed(1) + ' cm at most; the sword-out pose and the landing untouched (' + dSword.toExponential(1) + ', ' + dLand.toExponential(1) + ' m)');
+  }
   // a closed hand really is closed: every fingertip nearer the palm than at rest
   assert.ok(SHAPES[GRIP][4] > SHAPES[RELAXED][4] + 1);
 }

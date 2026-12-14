@@ -104,7 +104,7 @@ export class Cast {
     // a recoil (a spring kicked back by big releases)
     this.stance = { x: 0, z: 0, fx: [0, 0], fz: [0, 0], foot: 1, latched: false, dx: 0, dz: -1, rx: 0, rz: 0, lean: 0 };
     this.recoil = { x: 0, v: 0 }; this._sink = { v: 0 };
-    this.aim = new Float64Array(3); this.brace = 0; this.braceAt = new Float64Array(4); this.freeAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
+    this.aim = new Float64Array(3); this._aimW = new Float64Array(3); this._dirW = new Float64Array(3); this._latched = false; this.brace = 0; this.braceAt = new Float64Array(4); this.freeAt = new Float64Array(4); this.bolt = new Float64Array(3); this.boltOn = false;
     this._along = new Float64Array(3); this._palm = new Float64Array(3); this._pk = new Wish();
     this.reset();
   }
@@ -116,7 +116,7 @@ export class Cast {
     if (this.stance) { const st = this.stance; st.x = st.z = st.rx = st.rz = st.lean = 0; st.fx[0] = st.fx[1] = st.fz[0] = st.fz[1] = 0; st.latched = false; }
     if (this.recoil) this.recoil.x = this.recoil.v = 0;
     if (this._sink) this._sink.v = 0;
-    this.brace = 0; this.bearing = 0;
+    this.brace = 0; this.bearing = 0; this._latched = false;
   }
   // world: castKind (held, -1), castTap (tapped this frame), castCharge, castAbility, castForm, castSent,
   // castLetGo (power let go this frame), castLetGoAbility, castLetGoTap, castStrike (a bolt landed this frame),
@@ -125,7 +125,10 @@ export class Cast {
     const held = world.castKind >= 0 && world.castKind < 10 ? world.castKind : -1;
     const letGo = world.castLetGo >= 0 && world.castLetGo < 10 ? world.castLetGo : world.castTap >= 0 && world.castTap < 10 ? world.castTap : -1;
     // where the power acts, in the body's own axes (+x right, -z forward, from the feet)
-    const A = world.castAim;
+    // (H8, review 9: what was let go keeps the aim and the slide of its release frame, world-fixed, until the cast
+    // has faded: the follow-through and the bearing do not swing after a cursor or a slide that moves on)
+    const latched = this._latched && held < 0 && this.kind >= 0;
+    const A = latched ? this._aimW : world.castAim;
     if (A) {
       const dx = A[0] - pl.x, dy = A[1] - pl.y, dz = A[2] - pl.z, c = cos(pl.yaw), s = sin(pl.yaw);
       this.aim[0] = c * dx + s * dz; this.aim[1] = dy; this.aim[2] = -s * dx + c * dz;
@@ -138,7 +141,7 @@ export class Cast {
         if (held !== this.kind || this.after >= 0) { this.hold = 0; this.charge = 0; this.sent = -1; this.strike = 9; this.dirSeen = false; this.level = 1; }
         this.after = -1; this.tap = false;
       }
-      this.kind = held; this.hold += dt;
+      this.kind = held; this.hold += dt; this._latched = false;
       this.ability = world.castAbility || ''; this.form = world.castForm || '';
       this.ball = !!world.castBall;
       this.charge += (sat(world.castCharge || 0) - this.charge) * (1 - exp(-dt * 9));
@@ -154,6 +157,9 @@ export class Cast {
       // (the release frame itself holds the pose: what is let go leaves the hand where it is; the follow-through
       // starts on the next frame)
       this.kind = letGo; this.after = -1e-6; this.tap = !!world.castLetGoTap || world.castTap === letGo;
+      if (world.castAim) this._aimW.set(world.castAim); else { this._aimW[0] = pl.x + 20 * sin(pl.yaw); this._aimW[1] = pl.y; this._aimW[2] = pl.z - 20 * cos(pl.yaw); }
+      if (world.castDir) this._dirW.set(world.castDir); else this._dirW.fill(0);
+      this._latched = true;
       const pull = (letGo === GRAVITY && this.ability !== 'throw') || letGo === SPACE;
       this.recoil.v -= RECOIL[letGo] * (.4 + this.charge) * (this.ability === 'fireball' ? 0 : pull ? -1 : 1);
       if (world.castLetGoAbility !== undefined) this.ability = world.castLetGoAbility || this.ability;
@@ -164,7 +170,7 @@ export class Cast {
       // long way round as it settled), then it settles away
       if (this.after > FOLLOW[this.kind]) this.weight *= exp(-dt * 5.5);
       else this.weight += (1 - this.weight) * (1 - exp(-dt * 14));
-      if (this.weight < .003) { this.kind = -1; this.weight = 0; }
+      if (this.weight < .003) { this.kind = -1; this.weight = 0; this._latched = false; }
     }
     this.held = held >= 0;
     // (a bolt of this cast's own storm kicks the recoil, the first of a burst only: chain lightning and volleys strike
@@ -192,7 +198,7 @@ export class Cast {
     const az = atan2(T[0], -T[2]), flat = hypot(T[0], T[2]);
     // (an aim right behind keeps the side it came from: no flip from one shoulder to the other as it crosses)
     // (what was slid and sent travels along the slide: the send and its follow-through face that way)
-    const D = world.castDir, slid = D && D[2] > 0 && (this.sent >= 0 || this.ability === 'fireball' || /Chain/.test(this.form));
+    const D = latched ? this._dirW : world.castDir, slid = D && D[2] > 0 && (this.sent >= 0 || this.ability === 'fireball' || /Chain/.test(this.form));
     let az2 = az;
     if (slid) { const c0 = cos(pl.yaw), s0 = sin(pl.yaw), mx = c0 * D[0] + s0 * D[1], mz = -s0 * D[0] + c0 * D[1]; az2 = atan2(mx, -mz); }
     // (an aim right behind keeps the side it came from; an aim straight up or down, or at the feet, has no bearing)
@@ -548,7 +554,7 @@ export class Cast {
         }
         if (ab === 'grow' && this.sent >= 0) {
           // one arm sweeps low the way it runs
-          const s = ease(0, .3, this.sent);
+          const s = ease(0, .07, this.sent);
           L.at(.36, .92, -.04).toward(.12, .88, .48, s).dir(lerp(.6, 0, s), lerp(-.2, 0, s), 1).face(0, -1, .1).hand(FLAT, SPREAD, .4);
           O.at(.26, 1.05, .05).hand(RELAXED);
           g.lean = .18 * s; g.crouch = .12; g.step = .16 * s; g.hipF = .05 * s;

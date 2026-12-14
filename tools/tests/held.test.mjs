@@ -84,10 +84,10 @@ for (const aim of AIMS) {
 // fireball), along the slide (sends), down (presses), up (growth), across (the hands squeezing or pulling apart), and
 // a storm's call up to the sky it comes from; (3) the hand at its fastest within a frame of it (30 fps).
 // SLACK holds the ones not there yet, at what they reach now: a cap that may only come down.
-const SLACK = {
-  Tornado: { deg: 17, frames: 1 }, Fire: { deg: 40, frames: 1 }, Water: { deg: 42, frames: 1 }, Throw: { deg: 37, frames: 1 },
+const SLACK = {    // (the worse of 30 and 60 fps)
+  Wind: { deg: 21, frames: 1 }, Tornado: { deg: 23, frames: 1 }, Fire: { deg: 45, frames: 1 }, Water: { deg: 46, frames: 1 }, Throw: { deg: 37, frames: 1 },
   'Gravity field': { deg: 18, frames: 1 }, 'Ball lightning': { deg: 17, frames: 1 },
-  Mist: { deg: 56, frames: 1 }, Bloom: { deg: 76, frames: 2 }, Overgrowth: { deg: 36, frames: 3 }, Revive: { deg: 33, frames: 1 },
+  Mist: { deg: 56, frames: 1 }, Bloom: { deg: 82, frames: 1 }, Overgrowth: { deg: 18, frames: 1 }, Revive: { deg: 40, frames: 1 },
   Space: { deg: 13, frames: 1 },
   // (raised, review 5 against H8: the chop's raise keyed over 0.12 s, so the ice leaves 0.067 s in, mid-raise, the
   // hand still going up; the hand is fastest two frames later, at the top of the raise)
@@ -98,6 +98,11 @@ const player = { x: 500, y: 3, z: 500, yaw: 0, speed: 0, onGround: true, flying:
 const aim = { x: 503, y: 3, z: 476, hit: true };
 const ang = (a, b) => { const l = Math.hypot(...a) * Math.hypot(...b); return Math.acos(Math.max(-1, Math.min(1, (a[0]*b[0]+a[1]*b[1]+a[2]*b[2]) / (l || 1)))) * 57.3; };
 const launchRows = [];
+// (and, with no traveller drawn, what is thrown leaves at once from the body: its speed must be the same, H8)
+const speeds = {};
+for (const [FPS, HAND] of [[30, true], [60, true], [30, false]]) {
+const DT = 1 / FPS, K = FPS / 30;
+if (HAND) launchRows.push('at ' + FPS + ' fps:');
 for (let sel = 0; sel < ABILITIES.length; sel++) { if (sel === SWORD) continue; for (let sub = 0; sub < ABILITIES[sel].length; sub++) {
   const P = new Powers(new Float32Array(96)), M = new TravellerMotion(meta, bin.buffer, bin.byteOffset + 4096), u = new Float32Array(TRAVELLER_FLOATS), fu = new Float32Array(24);
   const input = { sel, area: 0.2, cast: { down: false, pressed: false, released: false, heldMs: 0, dx: 0, dy: 0, hasDir: false, mag: 1, peak: 1 } };
@@ -105,31 +110,35 @@ for (let sel = 0; sel < ABILITIES.length; sel++) { if (sel === SWORD) continue; 
   const on = ABILITIES[sel][sub].on || ''; input.area = on === 'small' ? 0 : .2;
   const log = []; let rel = -1, f = 0, lead = 1, from = 1e9;
   const step = () => {
-    P.update(1 / 30, input, player, aim, 0, 3072); input.cast.pressed = input.cast.released = false;
+    P.update(DT, input, player, aim, 0, 3072); input.cast.pressed = input.cast.released = false;
     Object.assign(world, { castKind: P.active, castTap: P.tapped, castCharge: P.charge, castAbility: P.ability, castForm: P.form, castSent: P.sent,
       castLetGo: P.letGo, castLetGoAbility: P.letGoAbility, castLetGoTap: P.letGoTap, castAim: P.aimAt, castDir: P.aimDir, castThrown: P.thrown });
     const ball = P._loosed;
-    M.step(1 / 30, player, fu, world, { yaw: 0, pitch: 0 }, u);
+    M.step(DT, player, fu, world, { yaw: 0, pitch: 0 }, u);
     M.handsInWorld(player, hands); M.handsInWorld(player, ahead, M.ahead); M.handsInWorld(player, normals, M.palmN, true);
     const c = M.cast, act = c.kind >= 0; if (act) lead = c.lead;
+    if (HAND) {
     P.castHand = act ? ahead.subarray(3 * c.lead, 3 * c.lead + 3) : null; P.castPalm = act ? normals.subarray(3 * c.lead, 3 * c.lead + 3) : null; P.castW = act ? c.arm[c.lead].w : 0;
     if (act) P.fromHand(hands[3*c.lead], hands[3*c.lead+1], hands[3*c.lead+2]);
     if (act) P.holdOnHand(hands[3*c.lead], hands[3*c.lead+1], hands[3*c.lead+2], normals.subarray(3*c.lead, 3*c.lead+3));
+    }
+    if (P.thrown > 0) { const k = ABILITIES[sel][sub].name + (HAND ? ' ' + FPS : ' bare'); speeds[k] = Math.max(speeds[k] || 0, P.thrown); }
     const launched = P.launch[3] ? [...P.launch.slice(0, 3)] : null;
     const L = lead, j = M.joints, e = (L ? 22 : 14) * 3, w = (L ? 23 : 15) * 3;
     // forearm elbow->wrist in model axes = world (yaw 0)
     log.push({ f, asked: (() => { const a = M.cast.arm[L].asked; const c0 = Math.cos(player.yaw), s0 = Math.sin(player.yaw); return [c0*a[0]-s0*a[2], a[1], s0*a[0]+c0*a[2]]; })(), palm: [hands[3*L], hands[3*L+1], hands[3*L+2]], n: [normals[3*L], normals[3*L+1], normals[3*L+2]], fore: [j[w]-j[e], j[w+1]-j[e+1], j[w+2]-j[e+2]], fing: (() => { const m = (L ? 38 : 28) * 3; return [j[m]-j[w], j[m+1]-j[w+1], j[m+2]-j[w+2]]; })(), launched, ball: ball ? [ball.vx, ball.vy, ball.vz] : null, aimAt: [...P.aimAt] });
     if (launched && rel < 0 && f >= from) rel = f; f++;
   };
-  for (let i = 0; i < 20; i++) step();
+  for (let i = 0; i < 20 * K; i++) step();
   const c = input.cast;
   if (on === 'double') { c.down = true; c.pressed = true; c.heldMs = 0; step(); c.heldMs = 120; c.down = false; c.released = true; step(); }
   rel = -1; c.down = true; c.pressed = true; c.heldMs = 0; c.hasDir = false; c.dx = c.dy = 0; c.mag = c.peak = 0;
-  for (let i = 0; i < (on === 'send' ? 17 : 24); i++) { c.heldMs = i * 33.3; step(); }
-  if (on === 'send') { from = f; c.hasDir = true; c.dy = 1; c.mag = c.peak = .6; for (let i = 0; i < 6; i++) { c.heldMs += 33.3; step(); } }
+  for (let i = 0; i < (on === 'send' ? 17 : 24) * K; i++) { c.heldMs = i * 1000 / FPS; step(); }
+  if (on === 'send') { from = f; c.hasDir = true; c.dy = 1; c.mag = c.peak = .6; for (let i = 0; i < 6 * K; i++) { c.heldMs += 1000 / FPS; step(); } }
   if (on !== 'send') from = f;
   c.down = false; c.released = true; step(); c.hasDir = false;
-  for (let i = 0; i < 20; i++) step();
+  for (let i = 0; i < 20 * K; i++) step();
+  if (!HAND) continue;
   if (rel < 0) { assert.fail(ABILITIES[sel][sub].name + ': nothing left the hand'); }
   const R = log[rel], name = ABILITIES[sel][sub].name, toAim = [R.aimAt[0]-R.palm[0], R.aimAt[1]-R.palm[1], R.aimAt[2]-R.palm[2]];
   const KIND = { Fireball: 'ball', Throw: 'send', Tornado: 'send', Overgrowth: 'send', Gather: 'down', 'Black hole': 'across', 'Fire out': 'down', 'Gravity field': /heavy|crushing/i.test(P.form + world.castForm) ? 'down' : 'up', Revive: 'down', Bloom: 'up', 'Giant trees': 'up', Space: 'across', Storm: 'up' };
@@ -138,7 +147,7 @@ for (let sel = 0; sel < ABILITIES.length; sel++) { if (sel === SWORD) continue; 
   const dist = Math.hypot(R.launched[0]-R.palm[0], R.launched[1]-R.palm[1], R.launched[2]-R.palm[2]);
   const aF = ang(dir, R.fore), aN = ang(dir, R.n), aA = ang(dir, R.asked), aG = ang(dir, R.fing), best = Math.min(aF, aN, aG);
   // hand speed around release
-  const sp = []; for (let k = Math.max(1, rel - 5); k < Math.min(log.length, rel + 9); k++) sp.push([k, Math.hypot(...log[k].palm.map((v, i) => v - log[k-1].palm[i])) * 30]);
+  const sp = []; for (let k = Math.max(1, rel - 5 * K); k < Math.min(log.length, rel + 9 * K); k++) sp.push([k, Math.hypot(...log[k].palm.map((v, i) => v - log[k-1].palm[i])) * FPS]);
   const peak = sp.reduce((a, b) => b[1] > a[1] ? b : a);
   const gap = peak[0] - rel, cap = SLACK[name] || { deg: 10, frames: 1 };
   launchRows.push(`${name.padEnd(16)} starts ${(dist * 100).toFixed(1)} cm from the palm; ${best.toFixed(0)} deg off the forearm, the fingers or the palm (fingers ${aG.toFixed(0)}, forearm ${aF.toFixed(0)}, palm ${aN.toFixed(0)}); the hand fastest ${gap >= 0 ? '+' : ''}${gap} frames from it`);
@@ -146,7 +155,15 @@ for (let sel = 0; sel < ABILITIES.length; sel++) { if (sel === SWORD) continue; 
   if (!process.argv.includes("--measure")) assert.ok(best <= cap.deg, name + ': ' + best.toFixed(0) + ' degrees off the hand (at most ' + cap.deg + ')');
   if (!process.argv.includes("--measure")) assert.ok(Math.abs(gap) <= cap.frames, name + ': the hand is fastest ' + gap + ' frames from the release (at most ' + cap.frames + ')');
 } }
+}
 console.log(launchRows.join('\n'));
+{ const names = [...new Set(Object.keys(speeds).map(k => k.replace(/ (30|60|bare)$/, '')))];
+  for (const n of names) {
+    const a = speeds[n + ' 30'], b = speeds[n + ' 60'], o = speeds[n + ' bare'];
+    console.log(`${n}: momentum thrown ${a?.toFixed(1)} (30 fps), ${b?.toFixed(1)} (60 fps), ${o?.toFixed(1)} with no hand to wait for`);
+    assert.ok(a && o && Math.abs(a / o - 1) < .01 && Math.abs(b / o - 1) < .01, n + ': what is thrown leaves at another speed when it waits for the hand');
+  }
+  assert.ok(names.includes('Fireball'), 'a fireball was thrown'); }
 }
 console.log(rows.join('\n'));
 console.log('held: all passed (every surface held 2-6 cm from the palm; every power leaves from the hand: the table above)');
