@@ -5385,3 +5385,17 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   slid, dragged, to and fro, a Throw landing); on the lab GPU rim / pushed 1.000 held, 0.989 slid, 0.975 dragged,
   1.000 Throw. **Two crushes at once**: the whole push goes on the strongest one's ring (nothing made or lost, but the
   second has no rim of its own).
+
+## Avalanches (physics round G6, 2026-12-14, claude/phys-ground, game/avalanche.js; ?avalanche=0 restores the old)
+- **Release**: Föhn's stability index S = tau_p / (tau + delta tau) on slopes of 30..50 degrees under at least 0.3 m
+  of snow, tau_p 1.5 kPa (a weak layer's shear strength), the load of the snow (350 kg/m3) along the slope; a ring of
+  force or a bolt adds 2 kPa, a foot 300 Pa.
+- **Flow**: Voellmy-Salm, mu 0.2, xi 1500 m/s2; the speed kept in M.y as 2 + u / 60; each side carries u cos(theta),
+  at most a quarter of the cell's snow a run (5.6 m/s on 3 m cells at the phone's step). Twin: terminal 24.8 m/s, the
+  flow 22.6, alpha 25 degrees at every step, 29 at the phone's; nothing made or lost.
+- **Lab rig** (tools/tests/avalanche-rig.js, ring of force on a 1 m slab high on the hill, 30 s at schedule 2):
+  released 73,000 m2 (the lab's hill is unstable at 1.5 kPa once struck), fastest 21.4 m/s, run-out 211 m, alpha 28
+  degrees (base: none released, alpha of the slab's slump 37). **The snow's budget**: -1.42 % over 30 s, against
+  -0.45 % with ?avalanche=0. With &cold=1 (the air 30 degrees colder, so nothing melts) -0.03 % against +0.007 %:
+  the gap is melt, the avalanche carrying snow down into warmer ground where it melts faster. Physical, not a leak.
+- Bodies on a running avalanche are carried (main.js, through the cover's read-back of the flow, over 0.05 m/s).
