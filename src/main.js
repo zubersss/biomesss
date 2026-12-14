@@ -339,7 +339,7 @@ async function play(placeId) {
     if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
     await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
     const cTag = engine.cloudPackBaked ? (engine.cloudNoise?.packVer >= 4 ? 'v4' : engine.cloudNoise?.packVer >= 3 ? 'v3.5' : engine.cloudNoise?.packVer >= 2 ? 'v2' : 'v1') : '';
-    const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? (engine.aaa.waterVer === 2 ? 'phys+forest+w2' : 'phys+forest') : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
+    const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? (engine.aaa.waterVer === 2 ? 'phys+forest+w2' : 'phys+forest') : engine.aaa?.hasWater ? (engine.aaa.waterVer === 2 ? 'water+forest+w2' : 'water+forest') : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     shell.setVersionTag(cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '');
     folk = params.has('nofolk') ? null : new Folk(map, far);
     powers.bodies = folk ? folk.creatures : null;       // (a fireball bursts on the people and animals it flies into)
@@ -389,6 +389,7 @@ async function play(placeId) {
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
+    world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
     if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
@@ -667,6 +668,8 @@ function frame(t, interval) {
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   trunks.step(dt, powers);       // (what the black hole tore out, fireballs burnt, bloom and rewind brought back: game/trunks.js)
+  world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
+  scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
@@ -909,9 +912,11 @@ async function startBenchmark(kind) {
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         'ua: ' + navigator.userAgent,
+        // (the page's switches: two runs with different ones, ?waterpack=1, ?optics=0, ?ground=3, can be told apart)
+        'url: ' + (location.search || '(no switches)'),
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,
-        `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
+        `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}; water ${engine.aaa ? engine.aaa.waterPack : 'none'}`,
         folk ? (c => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + ' creatures, ' + engine.folk.nHouses + ' houses' : '-'}`)(folk.count()) : 'folk: off',
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,

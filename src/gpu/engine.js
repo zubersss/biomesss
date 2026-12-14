@@ -18,6 +18,7 @@ import { DEVILS, HOLE, DEVIL_VERTS } from './wgsl/devils.js';
 import { STREAKS, STREAK_SEG, STREAK_N } from './wgsl/streaks.js';
 import { POST, GLOW, BLUR, SHAFTS_ON, GLOW_ON } from './wgsl/post.js';
 import { buildFigure, FIGURE, SWING_KEYS, SWING_KEYS_VEC4, Robe } from './figure.js';
+import { Traveller, travellerAsset } from './traveller.js';
 import { SwordFx } from './swordfx.js';
 import { WaterBallView } from './waterball.js';
 import { FolkDraw } from './folk.js';
@@ -169,7 +170,7 @@ export class Engine {
     const editTex = label => { const t = device.createTexture({ label, size: [EDIT_N, EDIT_N], format: 'rg16float', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC | GPUTextureUsage.COPY_DST }); t.view = t.createView(); return t; };
     this.editTex = editTex('cloud marks'); this.editNew = editTex('cloud marks new');
     const usePbrTex = (gpu.texLimit || 16) >= 18;
-    const [cloudNoise, aaa] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map.meta.id, usePbrTex)]);
+    const [cloudNoise, aaa, traveller] = await Promise.all([makeCloudNoise(device), loadAAAPacks(device, map.meta.id, usePbrTex), travellerAsset()]);
     this.cloudNoise = cloudNoise;
     this.aaa = aaa;
     this.aaaPacksLoaded = aaa.activeCount > 0;
@@ -294,7 +295,7 @@ export class Engine {
         this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
         ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
-    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex) : TERRAIN, {
+    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, this.aaa.water) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
@@ -386,7 +387,8 @@ export class Engine {
     this.figIB = device.createBuffer({ label: 'figure index', size: Math.ceil(fig.indices.byteLength / 4) * 4, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST });
     device.queue.writeBuffer(this.figIB, 0, fig.indices);
     this.figCount = fig.indices.length;
-    this.figUBO = uniformBuffer(device, 'figure', 20);         // (8..11: the Sword's pose, sword.pose; 12..19: the robe, Robe)
+    this.figAccessory = fig.accessoryFirst;
+    this.figUBO = uniformBuffer(device, 'figure', 24);         // (8..11: sword.pose, 12..19: Robe, 20..22: palm offset)
     this.robe = new Robe();
     this.figKeys = uniformBuffer(device, 'figure swings', SWING_KEYS_VEC4 * 4); this.figKeys.data.set(SWING_KEYS); device.queue.writeBuffer(this.figKeys, 0, this.figKeys.data);   // (the Sword's swings, figure.js: written once)
     this.lFig = layout(device, 'figure', [L.ubo(0, 'vf'), L.tex(1, 'f'), L.samp(2, 'f'), L.ubo(3, 'v'), L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f')]);
@@ -395,6 +397,14 @@ export class Engine {
     this.pFig = await renderPipeline(device, 'figure', [this.lFrame, this.lFig], FIGURE, {
       buffers: [{ arrayStride: 28, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32' }] }],
       targets: [{ format: this.hdrFormat }], depth: depthState, cullMode: 'none' });   // (the robe is a single sheet, seen from both sides)
+    if (traveller) {
+      this.traveller = new Traveller();
+      try { await this.traveller.load(this, traveller, depthState); }
+      catch (err) {
+        this.traveller.destroy(); this.traveller = null;
+        console.warn('Traveller unavailable, using the original robe', err.message);
+      }
+    }
     // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
     this.folk = new FolkDraw(this);
     await this.folk.load(map, this.hdrFormat, depthState);
@@ -632,6 +642,7 @@ export class Engine {
     fu[0] = pl.x; fu[1] = pl.y; fu[2] = pl.z; fu[3] = pl.yaw; fu[4] = pl.stride; fu[5] = pl.flying ? (pl.airSpeed || 0) : pl.speed; fu[6] = pl.onGround ? 0 : 1; fu[7] = pl.flyBlend || 0;
     const sw = scene.world.sword; if (sw) fu.set(sw.pose, 8); else { fu[8] = 0; fu[9] = 0; fu[10] = 0; fu[11] = 0; }
     this.robe.step(scene.dt || 1 / 30, pl, fu);
+    this.traveller?.step(this, scene, fu);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene.player);
     this.waterBalls?.prepare(scene.world.waterBalls);
@@ -724,10 +735,7 @@ export class Engine {
     // (the Sword: cut bodies and tree pieces, the figure, then the cuts' faces, all before the land, so that what
     // stands in a cut shows and the land fails over the opening: DESIGN.md 3.6)
     if (this.parts.sword !== false) { this.folk.drawCut?.(mp, c); this.plants.drawCut?.(mp, c); }
-    if (this.parts.figure) {
-      mp.setPipeline(this.pFig); mp.setBindGroup(1, this.bgFig[this.sim.schedule * Sim.CYCLE + this.sim.phase]); mp.setVertexBuffer(0, this.figVB); mp.setIndexBuffer(this.figIB, 'uint16');
-      mp.drawIndexed(this.figCount); c.draws++; c.tris += this.figCount / 3;
-    }
+    if (this.parts.figure) this.drawFigure(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
     if (this.cuts) this.cuts.draw(mp, c);
     this.waterBalls?.draw(mp, c);
     if (nInst) {
@@ -748,6 +756,7 @@ export class Engine {
     }
     if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), STREAK_N); c.draws++; c.tris += STREAK_N * STREAK_SEG * 2; }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
+    if (this.parts.figure) this.traveller?.drawLight(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
     if (wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0)) { mp.setPipeline(this.pDevil); mp.setBindGroup(1, this.bgDevil); mp.draw(DEVIL_VERTS, 4); c.draws++; c.tris += DEVIL_VERTS / 3 * 4; }
@@ -1511,7 +1520,20 @@ export class Engine {
     await this.device.queue.onSubmittedWorkDone();
   }
 
+  drawFigure(pass, set, c) {
+    let first = 0;
+    if (this.traveller) {
+      this.traveller.draw(pass, set, c);
+      if (this.figUBO.data[8] <= 0) return;
+      first = this.figAccessory;
+    }
+    pass.setPipeline(this.pFig); pass.setBindGroup(1, this.bgFig[set]);
+    pass.setVertexBuffer(0, this.figVB); pass.setIndexBuffer(this.figIB, 'uint16');
+    pass.drawIndexed(this.figCount - first, 1, first); c.draws++; c.tris += (this.figCount - first) / 3;
+  }
+
   destroy() {
+    this.traveller?.destroy(); this.traveller = null;
     this.cuts?.destroy(); this.swordfx?.destroy?.(); this.waterBalls?.destroy(); this.cuts = this.swordfx = this.waterBalls = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy(); this.portal?.destroy(); this.aaa?.destroy(); this.aaa = null;
