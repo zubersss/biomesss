@@ -2,6 +2,7 @@
 import * as T from 'three';
 import {forest} from './forest.js';
 import {avatar} from './traveller.js';
+import {weather} from './weather.js';
 import {lowLod,terrainDetail} from '../core/mobile.js';
 
 function landscape(scene,map){
@@ -61,6 +62,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   landscape(scene,map);
   forest(scene,map,renderer);
   const pose=avatar(scene,asset),floor=around.floorAt;
+  const air=weather(scene,map.meta.id==='snow');
   const style=document.createElement('style');
   style.textContent='.tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}';
   document.head.appendChild(style);
@@ -100,6 +102,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
       renderer.shadowMap.needsUpdate=true;
     }
     pose(dt,player,camera);
+    air?.update(dt,player,ms);
     renderer.render(scene,eye);
     elapsed+=ms;
     if(++frames===15){
@@ -108,6 +111,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
     }
   },dispose(){
     style.remove();
+    air?.dispose();
     const resources=new Set();
     scene.traverse(o=>{
       if(o.geometry)resources.add(o.geometry);

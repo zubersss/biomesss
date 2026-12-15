@@ -1,0 +1,43 @@
+import {phaseOn} from './mobile.js';
+export const weatherOn=phaseOn(4,'fx');
+export const rainDemo=typeof location!=='undefined' && new URLSearchParams(location.search).get('weather')==='storm';
+
+// Evaluate headroom at 45 Hz. On a 30 Hz paced display ignore deliberate waits,
+// using completed work time and counting missed presentation deadlines instead.
+export class WeatherBudget{
+  scale=1;
+  busy=0;
+  stable=0;
+  average=1/60;
+  update(seconds,work=0,target=1/30){
+    if(seconds<=0||seconds>.2)return;
+    const paced=target>1/45 && seconds<target*1.22;
+    const cost=paced?(work||1/60):Math.max(seconds,work);
+    this.average+=(Math.min(.10,cost)-this.average)*.14;
+    if(this.average>1/45){
+      this.stable=0;
+      if((this.busy+=seconds)>.38){
+        this.scale=Math.max(.25,this.scale-.25);
+        this.busy=0;
+      }
+    }else{
+      this.busy=0;
+      if(this.average<1/52 && (this.stable+=seconds)>2){
+        this.scale=Math.min(1,this.scale+.125);
+        this.stable=0;
+      }
+    }
+  }
+  prepare(u,s,rain,cold){
+    const p=s.player;
+    this.update(s.playerDt,s.workSeconds,s.frameTarget);
+    const wet=Math.max(0,Math.min(1,rainDemo?1:Math.max(rain||0,s.world.rain||0)));
+    const fly=p.flying?Math.min(1,Math.max(0,(p.airSpeed-5)/27)):0;
+    const motes=Math.round((p.onGround?48:0)*(1-wet)*this.scale);
+    const streaks=Math.ceil(14*fly*this.scale);
+    u[417]=motes;u[418]=streaks;u[419]=cold?-wet:wet;
+    u[422]=fly;u[423]=Math.atan2(p.vy||0,Math.hypot(p.vx||0,p.vz||0));
+    u[79]=Math.atan2(p.vx||0,-p.vz||0);
+    return motes+streaks+Math.round(184*wet*this.scale);
+  }
+}

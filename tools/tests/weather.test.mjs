@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import {WeatherBudget} from '../../src/core/weather.js';
+import {weatherSeeds} from '../weather-seeds.mjs';
+
+const b=new WeatherBudget(),u=new Float32Array(596);
+const frame={player:{onGround:true},world:{},playerDt:1/30,workSeconds:.013};
+for(let i=0;i<120;i++)b.prepare(u,frame,0,false);
+assert.equal(b.scale,1);
+assert.equal(b.prepare(u,frame,0,false),48);
+assert.equal(b.prepare(u,frame,1,true),184);
+assert.equal(u[419],-1);
+for(let i=0;i<90;i++)b.update(1/30,.027);
+assert.equal(b.scale,.25);
+assert.equal(b.prepare(u,frame,1,true),46);
+for(let i=0;i<480;i++)b.update(1/30,.014);
+assert.equal(b.scale,1);
+for(let i=0;i<60;i++)b.update(1/38,0,1/60);
+assert.ok(b.scale<1);
+for(let i=0;i<850;i++)b.update(1/60,0,1/60);
+frame.player={flying:true,airSpeed:65,vz:-64,vy:1};
+assert.equal(b.prepare(u,frame,1,false),198);
+assert.ok(u.every(Number.isFinite));
+const seeds=weatherSeeds();
+assert.equal(seeds.length,1024);
+assert.ok(seeds.every(n=>Number.isFinite(n)&&n>=0&&n<=1));
+assert.deepEqual(seeds,weatherSeeds());

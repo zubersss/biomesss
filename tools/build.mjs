@@ -2,6 +2,7 @@
 // Usage: node tools/build.mjs
 import { build } from 'esbuild';
 import { generateLODs } from './tree-lods.mjs';
+import { weatherSeeds } from './weather-seeds.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
@@ -47,7 +48,8 @@ if (fs.existsSync(workerDir)) {
 let gameJs = '';
 if (fs.existsSync(path.join(root, 'src', 'main.js'))) {
   const r = await build({ ...common, splitting:true, chunkNames:'[name].[hash]', entryPoints: [path.join(root, 'src', 'main.js')],
-    define: { ...common.define, __WORKERS__: JSON.stringify(workers), __TREES__: JSON.stringify(await generateLODs()) } });
+    define: { ...common.define, __WORKERS__: JSON.stringify(workers), __TREES__: JSON.stringify(await generateLODs()),
+      __WEATHER__:JSON.stringify(weatherSeeds()) } });
   gameJs = outName(r.metafile, 'main.js');
 }
 

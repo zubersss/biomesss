@@ -685,6 +685,8 @@ function frame(t, interval) {
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
   scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
+  scene.workSeconds = stat.lastTotal * .001;
+  scene.frameTarget = pacer.target * .001;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
@@ -864,6 +866,7 @@ async function startBenchmark(kind) {
   // the quick check and the Costs run go where the work is: the newest place (the full benchmark stays on the test ground for now)
   const where = params.get('benchplace') || params.get('place') || (kind === 'check' || costs ? 'prairie' : 'test');
   await play(kind === 'full' ? 'test' : where);
+  if (glMode) return;
   if (!playing) return;
   touch.setEnabled(false);
   // (the governor knows a benchmark is on: it remembers no levels from it; the full benchmark starts from the defaults)

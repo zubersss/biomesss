@@ -9,6 +9,8 @@ import { timeShown } from '../game/powers.js';
 import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
+import { WeatherBudget,weatherOn } from '../core/weather.js';
+import { WEATHER } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
@@ -447,6 +449,18 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
     this._rings = new Float32Array(16); this._times = new Float32Array(16);
+    if (weatherOn) {
+      this.weatherBudget=new WeatherBudget();
+      const seeds=new Float32Array(__WEATHER__);
+      this.weatherVB=device.createBuffer({label:'weather instances',size:seeds.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
+      device.queue.writeBuffer(this.weatherVB,0,seeds);
+      this.pWeather=await renderPipeline(device,'wind and precipitation',[this.lFrame],WEATHER,{
+        topology:'triangle-strip',
+        buffers:[{arrayStride:16,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32x4'}]}],
+        targets:[{format:this.hdrFormat,blend:{color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}}],
+        depth:{format:'depth32float',depthWriteEnabled:false,depthCompare:'greater'}
+      });
+    }
     // ---- the Sword's light (swordfx.js): one pipeline, drawn only while there is any
     this.swordfx = new SwordFx(this);
     try { await this.swordfx.load(this.hdrFormat, depthState); }
@@ -622,6 +636,8 @@ export class Engine {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    this.weatherCount=this.weatherBudget && this.parts.particles
+      ? this.weatherBudget.prepare(u,scene,this.sim.probe[52],this.map.meta.id==='snow') : 0;
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
@@ -756,6 +772,10 @@ export class Engine {
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
+    }
+    if (this.weatherCount) {
+      mp.setPipeline(this.pWeather); mp.setVertexBuffer(0,this.weatherVB);
+      mp.draw(8,this.weatherCount); c.draws++; c.tris+=this.weatherCount*6;
     }
     if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), STREAK_N); c.draws++; c.tris += STREAK_N * STREAK_SEG * 2; }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
