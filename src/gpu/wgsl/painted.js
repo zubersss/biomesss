@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from '
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village } from '../../core/mobile.js';
+import { village, meadow } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -1130,6 +1130,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // together into strokes of colour further off and into a wash of the field's mixed colour far away. The dabs
   // lean with the wind as the flowers do, so a far field ripples as the wind passes over it. The giants (dandelion,
   // daisy, sunflower) are painted the same way, a metre to a flower, in their own colours.
+  ${meadow ? 'var flowerMask=0.0;' : ''}
   if (F.flora[0].w > 0.5) {
     if (B.x > 0.004) {
       // (looked up a cell at a time, a little off by a noise: else the rim of a field of giants is a stair of 3 m steps)
@@ -1150,6 +1151,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // Painted always as faces, a field looked at against the sun was brown blots round a ring of green backs)
         if (kind == 3) { let sx = normalize(F.sunDir.xz + vec2f(1e-4, 0.0)); face = smoothstep(-0.25, 0.25, view.y * 0.5 + dot(view.xz, sx) * 0.87); eye = mix(vec3f(0.20, 0.30, 0.09), eye, face); eyeR = mix(0.62, eyeR, face); }
       }
+      ${meadow ? `if (kind == 0) {
+        eyeR = 0.23;
+        headH = tall;
+      } else if (kind == 3) {
+        c0=vec3f(0.87,0.49,0.046); c1=c0; c2=c0;
+      }` : ''}
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
       // (a giant's dabs, a metre and more across, are drawn with edges as soft as a pixel is wide, out to where a
       // pixel spans nearly two of them: as strokes of noise further in they were worms of green across a field)
@@ -1161,7 +1168,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
       // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
       // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
-      let rise = select(0.0, 1.0 - smoothstep(0.5 * max(headH, 0.1), 1.5 * max(headH, 0.1), px), kind > 0);
+      let rise = select(0.0, 1.0 - smoothstep(0.5 * max(headH, 0.1), 1.5 * max(headH, 0.1), px), ${meadow ? 'headH > 0.0' : 'kind > 0'});
       if (rise > 0.0) {
         let lv = length(view.xz);
         q += view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0) * headH * 0.92 * rise;
@@ -1175,7 +1182,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (0.42 from straight above until build 903: from 250 m a sunflower field was a faint stain. Looked down on, a
       // field of giants is mostly heads: they stand a metre and more across, a cell of 1.3 m apart)
       // (a dandelion's puffs are thinner, see-through balls with their leaves low between them: fewer show)
-      let headsShow = mix(0.9, 0.72, smoothstep(0.12, 0.8, view.y)) * select(1.0, 0.72, kind == 1);
+      let headsShow = mix(0.9, ${meadow ? '0.51' : '0.72'}, smoothstep(0.12, 0.8, view.y)) * select(1.0, 0.72, kind == 1);
       if (kind > 0) { fcol = mix(stems * select(0.8, 1.1, kind == 1), fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
@@ -1231,7 +1238,21 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           // (a giant's: its rim as soft as a pixel is wide, about the same area whatever the pixel)
           if (kind > 0) { a = clamp((rad + 0.5 * px - dd) / max(px, 0.3 * rad), 0.0, 1.0); }
           if (a <= dcov) { continue; }
-          ${village ? `// Keep the far meadow from reading as solid round discs. Only
+          ${meadow ? `// Match the petal notches to the close models. Fold the
+          // projected head into sectors instead of taking more texture taps.
+          if (kind != 1) {
+            let relative = px/rad;
+            let shaped=1.0-smoothstep(0.20,0.65,relative);
+            if (shaped > 0.0) {
+              let o=(q-mid)/rad;
+              let folded=abs(o+vec2f(o.y,-o.x)*((r4-0.5)*1.25));
+              let gap=min(min(folded.x,folded.y),abs(folded.x-folded.y)*0.707);
+              let cut=smoothstep(0.30,0.90,dd/rad)*(1.0-smoothstep(0.025,0.18,gap));
+              a*=1.0-0.88*cut*shaped;
+            }
+            if (kind>1) { a *= 0.84+0.16*r4; }
+            if (a <= dcov) { continue; }
+          }` : village ? `// Keep the far meadow from reading as solid round discs. Only
           // resolve the breaks between petals while they span several pixels.
           if (kind == 0 && px < 0.29 * rad) {
             let d = abs(q-mid) / rad;
@@ -1242,7 +1263,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           }` : ''}
           let r = fract(r4 * 7.31 + 0.13);
           var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
-          dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;
+          ${meadow ? `let softness=max(0.5*px,0.04*rad);
+          let centre=select(1.0-smoothstep(rad*eyeR-softness,rad*eyeR+softness,dd),0.0,kind==1);
+          let depthTone=0.82+0.28*fract(r4*13.7)+0.15*(q.y-mid.y)/rad;
+          dcol=mix(dc*depthTone,eye,centre);
+          dcov=a;` : `dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;`}
           if (kind > 0) {
             let o = (q - mid) / rad; let o2 = min(dot(o, o), 1.0);
             let ball = vec3f(o.x, sqrt(1.0 - o2), o.y);
@@ -1253,6 +1278,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // (a giant field: where no head is, its leaves in the heads' shade, not the open grass)
         // (a dandelion's leaves lie low in the open, in the sun: a lit green, or its field was grey frost from the air)
         if (kind > 0) { dcol = mix(stems * (select(0.36, 0.9, kind == 1) + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
+        ${meadow ? `else {
+          // A bloom smaller than a pixel contributes tint rather than flashing.
+          let tiny=smoothstep(0.52,1.45,px/headR);
+          dcol=mix(dcol,fcol,tiny*0.65);
+          dcov=mix(dcov,cover,tiny*0.68);
+        }` : ''}
         fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
       }
       // their state: petals gone (stems and leaves are left), dried, charred, frosted
@@ -1260,7 +1291,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
       let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
       let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
-      let atFeet = inSquare * select(1.0 - smoothstep(5.0, 15.0, dist), 1.0, kind > 0);
+      let atFeet = inSquare * select(${meadow ? '1.0 - 0.45*smoothstep(8.0, 34.0, dist)' : '1.0 - smoothstep(5.0, 15.0, dist)'}, 1.0, kind > 0);
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
       fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
@@ -1283,6 +1314,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (none on cliffs, fresh rock walls, chasms; rock hides the map's own, not what bloom grew there: bloom raises the
       // grass wherever it raises the flowers, so the grass says which)
       cover *= (1.0 - rockAmt * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
+      ${meadow ? `// Soil material was painted back over the distant petals,
+      // turning the field brown wherever it reached the ground LOD.
+      flowerMask=clamp(cover*B.y,0.0,1.0);
+      if (kind>1) { fcol*=1.13; }` : ''}
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
   }
@@ -1413,7 +1448,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
   let hasPbr = ${usePbrTex ? 'textureDimensions(tPbrAlb).x >= 64u' : 'arrayLength(&pbrAtlas) >= 2000000u'};
-  let pbrK = (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let pbrK = (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K}${meadow ? ' * (1.0 - flowerMask)' : ''};
   let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
   if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));

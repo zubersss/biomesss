@@ -12,7 +12,8 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village } from '../core/mobile.js';
+import { wildlife, village, meadow } from '../core/mobile.js';
+import petals from './petals.json' with {type:'json'};
 import { meadowModel } from './village-models.js';
 import shapes from './wildlife-meshes.json' with {type:'json'};
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND, GRASS_FAR } from './wgsl/sim.js';
@@ -23,7 +24,7 @@ import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL,
 const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 // (the eye's height over the ground between which the giants' square shrinks away: m)
-const GIANT_UP = [25, 45];
+const GIANT_UP = meadow ? [38, 84] : [25, 45];
 // The tall grass (kind 4) has a square of its own too, of the finest cells: centered tightly round the player so turning
 // 360 degrees NEVER swings the near grass away or makes grass beside/behind the player vanish!
 const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: 9, mid: 18, back: 15 };
@@ -86,9 +87,38 @@ function cuppedFlower(m, ox, oz, h, f) {
   }
 }
 
+// Quaternius Crops 3 and 4, kept in petal groups through decimation.
+// All corners of a petal must come away together when the wind pulls it.
+function cropFlower(m, ox, oz, h, f, plain) {
+  const flower=petals[f];
+  const angle=f*0.69+0.23, c=Math.cos(angle),s=Math.sin(angle);
+  for (let j=0; j<flower.length; j++) {
+    const petal=flower[j], ids=new Map();
+    const order=((j*3+f)%4)*0.23+0.08;
+    for (const p of petal) {
+      const face=[];
+      for(let i=0; i<9; i+=3) {
+        const key=p[i]+','+p[i+1]+','+p[i+2];
+        if (!ids.has(key)) {
+          const x=p[i]*.001,z=p[i+2]*.001,r=Math.hypot(x,z);
+          ids.set(key,m.vert(ox,h,oz,1.12*(x*c-z*s),p[i+1]*.00066,1.12*(x*s+z*c),1,order,f,r));
+        }
+        face.push(ids.get(key));
+      }
+      if (!plain) m.tri(...face);
+    }
+    if (plain) {
+      // Collapse the source petal to its base and two shoulder points.
+      const sorted=[...ids.values()].sort((a,b)=>m.v[10*a+9]-m.v[10*b+9]);
+      const angleOf=i=>Math.atan2(m.v[i*10+5],m.v[i*10+3])-angle-j*Math.PI/2;
+      const rim=sorted.slice(2).sort((a,b)=>Math.sin(angleOf(a))-Math.sin(angleOf(b)));
+      m.tri(sorted[0],rim[0],rim.at(-1));
+    }
+  }
+}
 function small(detail) {
   const m = builder(0);
-  if (village && detail === 0) return meadowModel(m,false);
+  if (village && !meadow && detail === 0) return meadowModel(m,false);
   if (detail === 2) {
     m.stem(0.013, 2, 0, 0, 0, 0.9);
     const rim = [0, 1, 2, 3, 4].map(j => m.vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j / 5, 0, 0.75));
@@ -108,7 +138,8 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.30 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    if (wildlife && !plain && f===1) cuppedFlower(m,ox,oz,hRel,f);
+    if (meadow && f<2) cropFlower(m,ox,oz,hRel,f,plain);
+    else if (wildlife && !plain && (meadow || f===1)) cuppedFlower(m,ox,oz,hRel,f);
     else for (let j = 0; j < 6; j++) {                                 // fuller 6-petal cupped blossom with drooping tips
       const a = j / 6 * Math.PI * 2 + f * 0.7;
       const at = (da, r, tone, y = 0) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j / 6, f, tone);
@@ -342,6 +373,8 @@ struct VOut {
     if (part == 1) {
       var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
+      ${meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
+      c *= 0.76+0.25*a2.w+0.12*r;` : ''}
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
   } else if (kind == ${GRASS_KIND}) {
     // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
@@ -383,6 +416,10 @@ struct VOut {
   let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
+  ${meadow ? `if (kind==2 || kind==3) {
+    let distant=smoothstep(18.0,62.0,distance(i0.xyz,F.cam.xyz));
+    col *= 1.0 - distant * select(0.50,0.40,part==1);
+  }` : ''}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   let litCol = col * airM.rgb;
@@ -644,7 +681,9 @@ export class Flowers {
       // Generous slope-aware vertical AABB margin so wide Ring 0 / Ring 1 tiles on hillsides NEVER frustum-cull when turning!
       const yPad = Math.max(10, q.tileM * 0.55);
       if (!inView(planes, x0, z0, q.tileM, g - yPad, g + (giants ? Math.max(24, yPad) : Math.max(16, yPad)))) continue;
-      const fx = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx * fx + fz * fz), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
+      const fx = cx - cam.x, fz = cz - cam.z;
+      const up = meadow && sort < 2 ? this.flowerAltitude : 0;
+      const far = Math.sqrt(fx * fx + fz * fz + up * up), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
       if (hole) {
         // (a ring: a tile or two left out between this one and the last listed are listed after all, so that the run
         // of tiles is drawn in one call: a call costs the phone more than their few corners, most of them of
@@ -680,9 +719,8 @@ export class Flowers {
     // where tiny ones in rows would only flicker into stripes)
     // (full near grass up to 18 m altitude so hovering at 15 m keeps complete 360-degree grass with zero vanishing!)
     const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
-    // (the giants, metres tall with heads a metre or more across, stay drawn one by one far higher: from 25 to 45 m
-    // their square shrinks away. The owner (2026-12-06): "the flowers look horrible flying above them they dont render
-    // till im close to them". Above that the painting stands them up: see painted.js)
+    this.flowerAltitude = above;
+    // Tall flowers stay visible for longer but use the cheapest mesh in flight.
     const lowG = 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
     // (none drawn one by one: the painting must not leave room for them either)
     if (low <= 0 && lowG <= 0) { sim.floraOn = false; sim.giantsOn = false; sim.grassOn = false; this.fade = 0; this.fade2 = 0; this.fade3 = 0; }
@@ -690,15 +728,15 @@ export class Flowers {
     sim.flora4[4] = this.mid3[0]; sim.flora4[5] = this.mid3[1];       // (the near grass's own stage reads its middle here)
     this._rings(cam, look, planes, reach, above);
   }
-  // reach: the small flowers' and the grass's (less from 8 m over the ground, none from 22 m); lowG: the giants' height
-  // share (1 to 25 m up, none from 45 m); rG: the governor's share alone
+  // reach is the grass and small flower radius. rG is the governor's share.
   _near(cam, look, planes, reach, lowG = 1, rG = reach) {
     const sim = this.engine.sim;
     // (the giants' square keeps the governor's share, and shrinks to nothing as the eye rises through GIANT_UP)
-    this.fade = SMALL.half * reach; this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
+    const smallReach = meadow ? Math.max(reach, Math.min(rG,0.70)*lowG) : reach;
+    this.fade = SMALL.half * smallReach; this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
     // (the grass's round field: within its square wherever its middle lies in the middle tile)
     this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
-    if (reach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     if (!(this.fade2 > 2)) this.fade2 = 0;

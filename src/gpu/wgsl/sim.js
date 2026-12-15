@@ -1,4 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
+import { scatter, meadow } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -2060,9 +2061,11 @@ fn fieldAt(q : vec2f) -> f32 {
   return o;
 }
 
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) groups : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }
+  // A fixed 20000 offset previously put petals beyond the last slot on low.
+  let vegetation = i >= ${scatter ? 'min(20000u, groups.x * 20u)' : '20000u'};
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
   let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
@@ -2244,7 +2247,7 @@ fn fieldAt(q : vec2f) -> f32 {
           let hit = blow * few;
           w[1] += hit * 0.25 * (1.0 - onWater);
           w[3] += hit * 0.085 * xx.y * (1.0 - smoothstep(60.0, 150.0, s.y));
-          if (i >= 20000u) { w[15] += hit * 0.10 * grassHere; }
+          if (vegetation) { w[15] += hit * 0.10 * grassHere; }
           w[14] = hit * 0.34 * smoothstep(0.02, 0.22, sf.y);
         }` : 'w[1] += dusty * 0.5 * (1.0 - onWater) * few;'}
         // (the wind power over frozen ground throws up powder, not the place's dust: as a gather does, below. Round 2:
@@ -2285,11 +2288,11 @@ fn fieldAt(q : vec2f) -> f32 {
           w[1] = max(w[1], g * 0.014 * (1.0 - onWater) * (1.0 - cold)); w[2] = max(w[2], g * 0.014 * (1.0 - onWater) * cold);
           w[3] += g * 0.008 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
           // (blades off the grass, where it stands)
-          if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
+          if (vegetation) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
         }
         w[12] = (sparks + motes + glints) * few;
         // (added to the gather's own blades above: until build 1058 this line came after them and wrote over them)
-        if (i >= 20000u) { w[15] += blades * few; }
+        if (vegetation) { w[15] += blades * few; }
         // ... and the looks a whirl called for are born thickly, along two arms that wind in to its foot and turn with
         // it: dust off dry ground, powder off snow, leaves from under trees, blades off the grass, water off water
         // (a waterspout), flames off a fire (a fire whirl). The stronger it turns, the more it lifts; when much else
@@ -2301,7 +2304,7 @@ fn fieldAt(q : vec2f) -> f32 {
           w[1] = max(w[1], wl * 0.02 * (1.0 - onWater) * (1.0 - cold) * (0.4 + 0.6 * clamp(a.x * 3.0, 0.0, 1.0)));
           w[2] = max(w[2], wl * 0.02 * (1.0 - onWater) * cold);
           w[3] += wl * 0.01 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
-          if (i >= 20000u) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
+          if (vegetation) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
           w[8] += wl * 0.03 * clamp(s.w, 0.0, 1.0);
         }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
@@ -2311,7 +2314,7 @@ fn fieldAt(q : vec2f) -> f32 {
         // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
         // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
         // field in a storm cannot use up every particle there is.
-        if (i >= 20000u) {
+        if (vegetation) {
           let fb = textureSampleLevel(tB, sLin, uv, 0.0);
           let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
           if (bloom > 0.003) {
@@ -2480,7 +2483,10 @@ fn fieldAt(q : vec2f) -> f32 {
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -2.6; gusty = 0.5; }          // (-1.7 until round 2: the hot smoke rises faster)
-    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
+    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9;
+      if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; }
+      ${meadow ? 'else if (fract(own * 6.0) < 0.12) { drag = 3.6; fall = 0.08; gusty = 1.25; }' : ''}
+    }
     case 12 { drag = select(1.2, 0.8, own < 0.33); fall = select(select(-0.3, -1.0, own > 0.66), 1.5, own < 0.33); gusty = 0.6; }
     case 13 { drag = 0.15; fall = 0.0; gusty = 0.0; }
     case 14 { drag = 0.2; fall = 0.0; gusty = 0.1; }

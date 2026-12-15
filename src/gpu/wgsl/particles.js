@@ -1,4 +1,5 @@
 import { FRAME, SKY } from './common.js';
+import { scatter, meadow } from '../../core/mobile.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
@@ -45,6 +46,16 @@ fn paceAt(xz : vec2f) -> f32 {
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
+  let centre = toClip(pt.pos);
+  ${scatter ? `// Leave generous margins for billboards, streaks and steam.
+  // A bent lane may pull a corner back into the frame.
+  if (F.worldx[3].w <= 0.0) {
+    let cloudlet = kind == 9 || kind == 10 || kind > 15;
+    let margin = select(0.29,0.68,cloudlet) * max(0.0,centre.w) * max(1.0,F.viewport.y*F.viewport.z);
+    if (centre.w <= 0.0 || max(abs(centre.x),abs(centre.y)) > centre.w+margin) {
+      cards[ii].rise=hidden; return;
+    }
+  }` : ''}
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
@@ -126,9 +137,25 @@ fn paceAt(xz : vec2f) -> f32 {
     fxPhase = 0.25 + 0.74 * clamp(1.0 - pt.life / 5.5, 0.0, 1.0);
     col.a *= 0.85;
   }` : ''}
-  let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  ${meadow ? `// A fraction of the released material is finer, slower pollen.
+  if (kind == 11 && shape != 6.0 && fract(own*6.0)<0.12) {
+    shape = 0.0; size=vec2f(max(0.009,px*1.04));
+    col=vec4f(1.32,0.87,0.32,0.78);
+  }` : ''}
+  ${scatter ? `let pressure=F.misc.z;
+  if (pressure > 0.001) {
+    // Reduce the area of overlapping soft effects first. Keep the
+    // size of individual close petals and droplets.
+    let soft=kind == 6 || kind == 8 || kind == 9 || kind == 10 || kind > 15;
+    if (soft) { size *= 1.0 - pressure*0.26; }
+    if (!soft && kind!=11) {
+      let spare = smoothstep(4.0,32.0,centre.w)*pressure;
+      size *= 1.0 - spare*0.20;
+      fade *= 1.0 - spare*0.28;
+    }
+  }` : ''}
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
@@ -295,9 +322,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
   }
   else if (sh == 5) {                           // a petal: broad at one end
-    let k = 0.75 + 0.5 * step(0.0, v.uv.y);
-    let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;
+    ${meadow ? `let k = 1.0;
+    let axis = v.uv.x + 0.19 * (1.0-v.uv.y*v.uv.y);
+    let q = axis*axis*(1.35+0.86*v.uv.y)+v.uv.y*v.uv.y;` : `let k = 0.75 + 0.5 * step(0.0, v.uv.y);
+    let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;`}
     a = clamp((1.0 - q) / max(2.0 * (abs(v.uv.x) * fw.x + abs(v.uv.y) * k * fw.y), 1e-4) + 0.5, 0.0, 1.0);
+    ${meadow ? 'return vec4f(v.color.rgb * (0.80 + 0.18*smoothstep(0.0,0.42,abs(axis)) - 0.16*v.uv.y) * v.color.a * a, v.color.a * a);' : ''}
   }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
   else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }

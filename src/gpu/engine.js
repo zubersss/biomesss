@@ -10,6 +10,8 @@ import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn } from '../core/weather.js';
+import { ScatterBudget } from '../core/scatter.js';
+import { scatter } from '../core/mobile.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,lightSky} from '../core/mobile.js';
 import { WEATHER } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
@@ -415,6 +417,7 @@ export class Engine {
     // ---- particles (with optional Colab 3D Navier-Stokes 6-Point Volumetric Fluid Flipbooks!)
     // (each particle's card: its look worked out once per particle by PARTICLE_LOOK, read by the drawing's corners)
     const hasFluidFx = !!this.aaa.hasFluidFx;
+    this.scatter = scatter && cappedDisplay ? new ScatterBudget() : null;
     this.partCards = device.createBuffer({ label: 'particle cards', size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true)]);
     this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
@@ -624,7 +627,8 @@ export class Engine {
     u[60] = w; u[61] = h; u[62] = 1 / w; u[63] = 1 / h;
     u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.hc; u[67] = 0;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
-    u[72] = this.frameNo; u[73] = scene.dt; u[74] = 1; u[75] = 2 * Math.tan(cam.fov / 2) / h;
+    const visiblePool = this.scatter ? this.scatter.update(this.sim,scene) : this.sim.particleCount;
+    u[72] = this.frameNo; u[73] = scene.dt; u[74] = this.scatter ? this.scatter.pressure : 0; u[75] = 2 * Math.tan(cam.fov / 2) / h;
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
     u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
     u[76] = cam.view[0]; u[77] = cam.view[4]; u[78] = cam.view[8]; u[80] = cam.view[1]; u[81] = cam.view[5]; u[82] = cam.view[9];
@@ -757,7 +761,7 @@ export class Engine {
     if (this.parts.particles && this.parts.sim) {
       const ap = enc.beginComputePass(timer ? timer.compute(this._tPartAir) : undefined);
       ap.setPipeline(this.pPartAir); ap.setBindGroup(0, this.bgPartAirFrame[cur]); ap.setBindGroup(1, this.bgPartAir);
-      ap.dispatchWorkgroups(Math.ceil(this.sim.particleCount / 64)); ap.end();
+      ap.dispatchWorkgroups(Math.ceil(visiblePool / 64)); ap.end();
     }
 
     // ---- the view through a doorway of space (from the eye carried through it), before the picture that shows it
@@ -802,7 +806,7 @@ export class Engine {
     if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c, this.parts);
     if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
     if (this.parts.particles && this.parts.sim) {
-      mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, this.sim.particleCount); c.draws++; c.tris += this.sim.particleCount * 2;
+      mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, visiblePool); c.draws++; c.tris += visiblePool * 2;
     }
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather); mp.setVertexBuffer(0,this.weatherVB);

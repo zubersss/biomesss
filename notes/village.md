@@ -1,5 +1,9 @@
 # Village assets
 
+Build 1158 restores the earlier branched trees. `?trees=block` selects the 1157 crowns for comparison. The screenshots in the village study are from 1157.
+
+The new petals are extracted from the [CC0 Ultimate Crops Pack](https://quaternius.com/packs/ultimatecrops.html) by Quaternius. The [two GitHub source meshes](https://github.com/trebeljahr/quaternius-showcase/tree/e47a86cdc6a7c57ea8c8e515602953da2e24c50e/public/glb/crops_pack) are Flower_3 and Flower_4. Run `node tools/petals.mjs /path/to/public/glb/crops_pack` to verify the Git objects and extract the upper surfaces. These share a clump with the Kenney cup credited in wildlife.md. `?meadow=0` returns to the previous flowers, `?scatter=0` to the previous particle budget and pool rules.
+
 Models by Quaternius. The [GitHub distribution](https://github.com/trebeljahr/quaternius-showcase/tree/e47a86cdc6a7c57ea8c8e515602953da2e24c50e/public/glb) lists all three packs as CC0 in its [asset manifest](https://github.com/trebeljahr/quaternius-showcase/blob/e47a86cdc6a7c57ea8c8e515602953da2e24c50e/LICENSES.md).
 
 - [Modular Men](https://quaternius.com/packs/ultimatemodularcharacters.html) supplies Farmer and Adventurer.
