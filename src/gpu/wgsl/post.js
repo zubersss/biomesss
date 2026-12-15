@@ -1,5 +1,5 @@
 import { DITHER } from './common.js';
-import { bypass } from '../../core/mobile.js';
+import { bypass, directPicture } from '../../core/mobile.js';
 // The look (?grade=0: the plain tone curve as before build 1053; ?vib=, ?con=, ?tone=, ?vig=, ?glare= each strength):
 // vibrance (the duller colours given more of their own colour, the vivid ones left alone), a gentle S of contrast round
 // the middle, the shade a touch cool and the light a touch warm (white kept white), the corners a little darker, and a
@@ -17,46 +17,51 @@ const SHAFT_K = knob('shafts', 1).toFixed(4);
 export const GLOW_ON = GRADE && knob('glow', 1) > 0;
 const GLOW_K = knob('glow', 1).toFixed(4);
 // The last pass: stretches the picture to the screen, and maps bright light into what a screen can show.
-export const POST = /* wgsl */`
-${DITHER}
-// uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
-// time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
-// along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
-// (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
-// | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
-// eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
-// the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
-// part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
-// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
-@group(0) @binding(0) var<uniform> U : P;
-@group(0) @binding(1) var tColor : texture_2d<f32>;
-@group(0) @binding(2) var sLin : sampler;
-@group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
-@group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
-@group(0) @binding(5) var tLut3D : texture_3d<f32>;     // (Colab AAA 32^3 Biome Cinema 3D Color Grading LUT)
-struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
-// The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
-// reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
-// or a cloud in front of the sun takes its share away). Nine reads a frame, not nine a pixel.
-@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  var vis = 0.0;
-  if (U.sun.z > 0.0 && U.sun.w > 0.0 && ${GLARE} > 0.0) {
-    let used = vec2f(textureDimensions(tColor)) * U.scale.xy;
-    let c = U.sun.xy * used;
-    let r = U.misc.x;
-    for (var a = -1; a <= 1; a++) {
-      for (var b = -1; b <= 1; b++) {
-        let q = clamp(c + vec2f(f32(a), f32(b)) * r, vec2f(0.0), used - 1.0);
-        let l = dot(textureLoad(tColor, vec2i(q), 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
-        vis += smoothstep(0.18, 0.65, l / U.sun.w);
-      }
-    }
-    vis *= U.sun.z / 9.0;
-  }
-  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
+// The ACES curve used before 6a8aebe. Build one shader variant per page.
+const originalTone = knob('aces', directPicture ? 1 : 0) > 0;
+const colorFunctions = originalTone ? /* wgsl */`
+fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display gamma
+  let a = x * (2.51 * x + 0.03);
+  let b = x * (2.43 * x + 0.59) + 0.14;
+  return pow(clamp(a / b, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
 }
+// the same curve on one number (the sharpen's lumas: one pow, not three)
+fn tonemap1(x : f32) -> f32 {
+  let a = x * (2.51 * x + 0.03);
+  let b = x * (2.43 * x + 0.59) + 0.14;
+  return pow(clamp(a / b, 0.0, 1.0), 1.0 / 2.2);
+}
+const LUMA = vec3f(0.2126, 0.7152, 0.0722);
+// The look, on the tone-mapped colour (0..1, as the screen shows it). Worked out on the phone at a few dozen sums a
+// pixel, under the cost of reading the picture this pass already pays.
+fn look(o : vec3f, uv : vec2f) -> vec3f {
+  // Colab AAA Biome Cinema 3D Color Grading LUT (1 hardware-trilinear fetch replacing ~35 ALU ops per full-res pixel!)
+  let d = uv - 0.5;
+  let vig = 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  if (${GRADE ? '1.0' : '0.0'} > 0.5 && textureDimensions(tLut3D).x >= 16u) {
+    let lutN = f32(textureDimensions(tLut3D).x);
+    let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
+    return clamp(textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb * vig, vec3f(0.0), vec3f(1.0));
+  }
+  let l = dot(o, LUMA);
+  // vibrance: a dull colour gets up to VIB more of its own colour, a vivid one hardly any (no neon), black and near
+  // black none (no coloured noise in the dark)
+  let mx = max(o.r, max(o.g, o.b)); let mn = min(o.r, min(o.g, o.b));
+  let sat = (mx - mn) / max(mx, 1e-4);
+  var c = clamp(vec3f(l) + (o - vec3f(l)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.02, 0.25, l)), vec3f(0.0), vec3f(1.0));
+  // contrast: a gentle S about the middle (black stays black, white stays white)
+  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
+  // the shade a little cooler and the lit a little warmer: the painter's warm light and coloured shade. The brightest
+  // (snow, cloud tops, the sun) are left white, not cream.
+  let l2 = dot(c, LUMA);
+  let shade = 1.0 - smoothstep(0.0, 0.5, l2);
+  let light = smoothstep(0.42, 0.75, l2) * (1.0 - smoothstep(0.82, 0.98, l2));
+  c *= 1.0 + ${TONE} * (shade * vec3f(-0.035, -0.005, 0.045) + light * vec3f(0.035, 0.008, -0.04));
+  // the corners a little darker (on the screen's own shape: a wide oval)
+  c *= vig;
+  return clamp(c, vec3f(0.0), vec3f(1.0));
+}
+` : /* wgsl */`
 // Cinematic AgX filmic tone mapping (Unreal Engine 5 / Blender 4 cinema look): naturally desaturates intense sunlight &
 // bright foliage highlights instead of clipping into cartoony neon lime-yellow, while deepening shadows cleanly!
 fn agxDefaultContrastApprox(x : vec3f) -> vec3f {
@@ -119,6 +124,48 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
   c = mix(c, vec3f(c.r * 0.96, c.g * 0.92, c.b * 1.03), smoothstep(0.04, 0.22, gEx) * 0.42);
   return clamp(c * vig, vec3f(0.0), vec3f(1.0));
 }
+`;
+export const POST = /* wgsl */`
+${DITHER}
+// uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
+// time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
+// along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
+// (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
+// | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
+// eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
+// the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
+// part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
+// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
+@group(0) @binding(0) var<uniform> U : P;
+@group(0) @binding(1) var tColor : texture_2d<f32>;
+@group(0) @binding(2) var sLin : sampler;
+@group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
+@group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
+@group(0) @binding(5) var tLut3D : texture_3d<f32>;     // (Colab AAA 32^3 Biome Cinema 3D Color Grading LUT)
+struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
+// The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
+// reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
+// or a cloud in front of the sun takes its share away). Nine reads a frame, not nine a pixel.
+@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  var vis = 0.0;
+  if (U.sun.z > 0.0 && U.sun.w > 0.0 && ${GLARE} > 0.0) {
+    let used = vec2f(textureDimensions(tColor)) * U.scale.xy;
+    let c = U.sun.xy * used;
+    let r = U.misc.x;
+    for (var a = -1; a <= 1; a++) {
+      for (var b = -1; b <= 1; b++) {
+        let q = clamp(c + vec2f(f32(a), f32(b)) * r, vec2f(0.0), used - 1.0);
+        let l = dot(textureLoad(tColor, vec2i(q), 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
+        vis += smoothstep(0.18, 0.65, l / U.sun.w);
+      }
+    }
+    vis *= U.sun.z / 9.0;
+  }
+  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
+}
+${colorFunctions}
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   // the Sword's seam (DESIGN.md 8.3; all 0 without the Sword, and then this is the picture as before): s across its
   // line, t along it; beyond the line, between the rift's ends and inside its band, the picture slides along it

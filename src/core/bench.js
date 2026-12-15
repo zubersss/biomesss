@@ -340,6 +340,7 @@ export class Benchmark {
         if (++c.f >= SETTLE_F) { c.phase = c.resume || 'parts'; c.resume = null; c.f = 0; }
         return;
       case 'parts':
+        if (!c.p && !c.b && !c.f) this.legs[c.leg].picture = this.h.pictureInfo?.();
         if (c.f === 0) this.h.setCostPart(c.parts[c.p], ABBA[c.b] === 1);
         if (c.f >= DROP) this.curTag = c.leg * 128 + c.p * 8 + c.b;
         if (++c.f >= BLOCK) {
@@ -633,6 +634,7 @@ Benchmark.prototype.costsReport = function () {
     L.push(`-- ${t.name}, from ${mmss(t.at)}; everything on: ${f2(t.on)} ms of work --`);
     const pace=costPacing(this,g);
     if(pace)L.push(`  all-on game cadence ${f2(pace.fps)} fps, p95 ${f2(pace.p95)} ms, ${pace.late}/${pace.n} late frames`);
+    if (this.legs[g].picture) L.push('  ' + this.legs[g].picture);
     const cl = this.legs[g].clouds;
     if (cl) L.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L.push(`  ${(info.partNames && info.partNames[r.part]) || r.part}: ${f2(r.ms)} ± ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ''}`);

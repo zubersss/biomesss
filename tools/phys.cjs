@@ -19,10 +19,11 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
     const g = window.__game; const msg = document.getElementById('message');
     if (msg && msg.style.display === 'flex') return 'problem';
     if (document.getElementById('loading').style.display === 'flex') return false;
-    return g && g.gpu && (g.gpu.framesShown || 0) >= 1 ? 'ok' : false;
+    return g && g.gpu && (g.gpu.readback ? g.gpu.framesShown : g.engine?.frameNo) >= 1 ? 'ok' : false;
   }, null, { timeout: 180000 }).then(h => h.jsonValue()).catch(() => 'timeout');
   if (state !== 'ok') { console.log('start failed:', state, await p.evaluate(() => document.getElementById('msgDetail').textContent.slice(0, 2000))); console.log(logs.join('\n')); await b.close(); process.exit(1); }
   const t0 = Date.now();
+  if (arg('trace')) await b.startTracing(p, { path: arg('trace'), categories: ['blink.user_timing', 'devtools.timeline', 'gpu'] });
   const shots = [];
   await p.exposeFunction('__shot', async name => { const f = arg('out', '/tmp/phys.png').replace(/\.png$/, (name ? '-' + name : '') + '.png'); await p.screenshot({ path: f }); shots.push(f); });
   let result;
@@ -33,7 +34,13 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
         // run n steps of the simulation without drawing
         async run(n) { g.pause(true); await g.engine.simulate(n, g.world); },
         // draw k frames and wait until they are on screen
-        async show(k = 2) { g.pause(false); const start = g.gpu.framesShown || 0; await new Promise(r => { const t = setInterval(() => { if ((g.gpu.framesShown || 0) >= start + k) { clearInterval(t); r(); } }, 50); }); g.pause(true); },
+        async show(k = 2) {
+          const count = () => (g.gpu.readback ? g.gpu.framesShown : g.engine.frameNo) || 0;
+          const start = count(); g.pause(false);
+          await new Promise(r => { const t = setInterval(() => { if (count() >= start + k) { clearInterval(t); r(); } }, 50); });
+          g.pause(true);
+          if (!g.gpu.readback) await g.gpu.device.queue.onSubmittedWorkDone();
+        },
         async shot(name) { await h.show(2); await window.__shot(name || ''); },
         look(x, z, yaw, pitch = 0.3, dist) { g.player.x = x; g.player.z = z; g.player.y = g.map.solidAt(x, z); g.player.vx = g.player.vz = g.player.vy = 0; g.player.onGround = true; g.camera._fx = undefined; g.camera.yaw = yaw; g.camera.pitch = pitch; if (dist) g.camera.dist = dist;
           g.engine.sim.jumpTo(x, z);
@@ -53,6 +60,7 @@ const arg = (name, def) => { const i = process.argv.indexOf('--' + name); return
       return await fn(g, h);
     }, body);
   } catch (e) { result = 'TEST THREW: ' + e.message; }
+  if (arg('trace')) await b.stopTracing();
   console.log(JSON.stringify(result, null, 1));
   console.log('took', ((Date.now() - t0) / 1000).toFixed(1), 's; shots:', shots.join(' '));
   if (logs.length) console.log(logs.slice(0, 30).join('\n'));

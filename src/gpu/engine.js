@@ -1,5 +1,5 @@
 // The engine: owns every GPU resource, steps the simulation and draws the picture.
-// Everything is created in load(); a frame creates no resources and compiles nothing.
+// Resources are created during load. Only a surface resize replaces the picture targets.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
@@ -10,7 +10,7 @@ import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn } from '../core/weather.js';
-import {cappedDisplay,phoneScales,bypass} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture} from '../core/mobile.js';
 import { WEATHER } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -135,16 +135,9 @@ export class Engine {
     progress(0.05, 'Sending the land to the graphics chip');
 
     // ---- canvas and picture targets
-    const cv = gpu.canvas;
-    // The canvas holds at most about 3 megapixels; in full screen the phone would otherwise ask for 4.4, and the
-    // benchmark showed the last pass alone costing 0.9 ms there. The browser stretches the rest, which costs nothing.
-    const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
-    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, cappedDisplay);
-    this.cw = Math.max(16, Math.round(cssW * dpr)); this.ch = Math.max(16, Math.round(cssH * dpr));
-    if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; this.canvasW = this.cw; this.canvasH = this.ch; this._fitCanvas(); }
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
-    this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
-    this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
+    this._pictureSize();
+    this._fitCanvas();
     // the clouds' picture: marched at a quarter of the main one's size along each side (two layers: light and
     // see-through, distance), settled into one of two histories that take turns (three layers: the same two, and
     // the shadow map), which everything drawn afterwards reads. The histories are at half the size: each frame's
@@ -485,22 +478,15 @@ export class Engine {
     // a quarter of the main one's size each way (the bright light, and the beams on frames the sun is on the screen or
     // near it) and one an eighth (the bright light spread wider), worked out after the main picture in one pass of two
     // steps, and laid over it by the last pass (?glow=0, ?shafts=0 off; 2: twice as strong)
-    const SU = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    this.shaftW = Math.ceil(this.cw / 4); this.shaftH = Math.ceil(this.ch / 4);
-    this.shaftTex = texture2D(device, 'glow and sun beams', this.shaftW, this.shaftH, 'rgba16float', SU);
-    this.glowW = Math.ceil(this.cw / 8); this.glowH = Math.ceil(this.ch / 8);
-    this.glowTex = texture2D(device, 'glow spread', this.glowW, this.glowH, 'rgba16float', SU);
     this.shaftUBO = uniformBuffer(device, 'glow and sun beams', 32);
     this.blurUBO = uniformBuffer(device, 'glow spread', 8);
     this.lShaft = layout(device, 'glow and sun beams', [L.ubo(0, 'c'), L.tex(1, 'c'), L.samp(2, 'c'), L.store(3, 'rgba16float')]);
-    this.bgShaft = bindGroup(device, 'glow and sun beams', this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
     this.pShaft = await computePipeline(device, 'glow and sun beams', [this.lShaft], GLOW);
-    this.bgBlur = bindGroup(device, 'glow spread', this.lShaft, [this.blurUBO, this.shaftTex.view, this.sLin, this.glowTex.view]);
     this.pBlur = await computePipeline(device, 'glow spread', [this.lShaft], BLUR);
     this.parts.shafts = SHAFTS_ON; this.parts.glow = GLOW_ON; this._shaftOn = false; this._glowOn = false;
     // (the vertex stage reads the picture too: nine reads at the sun's disc, once a frame, for whether the sun shows)
     this.lPost = layout(device, 'post', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'f'), L.tex(3, 'f'), L.tex(4, 'f'), L.tex(5, 'f', 'float', '3d')]);
-    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view, this.aaa.lutTex.view]);
+    this._pictureTargets();
     this.pPost = await renderPipeline(device, 'post', [this.lPost], POST, { targets: [{ format: gpu.format }] });
 
     // pass descriptors, reused every frame
@@ -530,18 +516,53 @@ export class Engine {
       // the stage whose time tells how fast the GPU is clocked: it does the same work whatever is on screen
       this.clockSlot = names.indexOf('sim: light');      // (light: every frame, a fixed sun, no powers; water depth now rests on dry tiles)
     }
+    if (directPicture && !gpu.readback && typeof ResizeObserver === 'function') {
+      // Chrome hides its bars over several events. Reallocate only at the final
+      // size, before acquiring the next surface. The cloud budget stays fixed.
+      this.watchSize = new ResizeObserver(() => { this.resizeAfter = performance.now() + 120; });
+      this.watchSize.observe(gpu.canvas);
+    }
     progress(1, 'Ready');
   }
 
+  _pictureSize() {
+    const cv = this.gpu.canvas, w = Math.max(1, cv.clientWidth), h = Math.max(1, cv.clientHeight);
+    const ratio = pixelRatio(window.devicePixelRatio, w, h, cappedDisplay);
+    const cw = Math.max(16, Math.round(w * ratio)), ch = Math.max(16, Math.round(h * ratio));
+    if (cw === this.cw && ch === this.ch) return false;
+    this.cw = cw; this.ch = ch;
+    return true;
+  }
+
+  _pictureTargets() {
+    const device = this.device;
+    this.color?.destroy(); this.depth?.destroy(); this.shaftTex?.destroy(); this.glowTex?.destroy();
+    this.color = texture2D(device, 'picture', this.cw, this.ch, this.hdrFormat, USE.target);
+    this.depth = texture2D(device, 'depth', this.cw, this.ch, 'depth32float', GPUTextureUsage.RENDER_ATTACHMENT);
+    const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
+    this.shaftW = Math.ceil(this.cw / 4); this.shaftH = Math.ceil(this.ch / 4);
+    this.shaftTex = texture2D(device, 'glow and sun beams', this.shaftW, this.shaftH, 'rgba16float', usage);
+    this.glowW = Math.ceil(this.cw / 8); this.glowH = Math.ceil(this.ch / 8);
+    this.glowTex = texture2D(device, 'glow spread', this.glowW, this.glowH, 'rgba16float', usage);
+    this.bgShaft = bindGroup(device, 'glow and sun beams', this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this.bgBlur = bindGroup(device, 'glow spread', this.lShaft, [this.blurUBO, this.shaftTex.view, this.sLin, this.glowTex.view]);
+    this.bgPost = bindGroup(device, 'post', this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view, this.aaa.lutTex.view]);
+    if (this._mainPass) {
+      this._mainPass.colorAttachments[0].view = this.color.view;
+      this._mainPass.depthStencilAttachment.view = this.depth.view;
+    }
+  }
+
   setResolution(level) { this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level)); this._canvasDirty = true; }
-  // At the two lowest sharpness steps the canvas shrinks to the picture's size and the browser stretches it to the
+  // On phones and at the two lowest desktop steps, fit the canvas to the picture and let the browser scale it to the
   // screen: the pass to the screen then works 0.75 MP, not 3. (Only on a change of step, never per frame; this.cw/ch
   // and the targets stay as they are; not with the read-back presenter, which sizes the canvas itself. Done at the
   // start of the next frame, before its getCurrentTexture: resizing after a frame was submitted, in the same task,
   // would drop the frame being presented and show it black.)
   _fitCanvas() {
     const gpu = this.gpu; if (!gpu || gpu.readback || !this.cw) return;
-    const fit = !cappedDisplay && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    const fit = directPicture || (!cappedDisplay && this.resLevel >= 5);
+    const w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
     if (w === this.canvasW && h === this.canvasH) return;
     this.canvasW = w; this.canvasH = h; gpu.canvas.width = w; gpu.canvas.height = h;
   }
@@ -557,6 +578,14 @@ export class Engine {
     const pm = this.pageMarks || (this.pageMarks = new Float64Array(5)); pm[0] = performance.now();   // (page-work marks for the benchmark: start, prepared, encoded, before and after the submit)
     const { device, gpu } = this;
     if (gpu.lost) return;
+    if (this.resizeAfter && pm[0] >= this.resizeAfter) {
+      this.resizeAfter = 0;
+      if (this._pictureSize()) {
+        this._pictureTargets();
+        this._canvasDirty = true;
+        this.onPictureResize?.();
+      }
+    }
     if (this._canvasDirty) { this._canvasDirty = false; this._fitCanvas(); }
     const cam = scene.camera, w = this.renderW, h = this.renderH;
     // (shown: the clock the picture sways, ripples and flickers by, F.cam.w: it runs at the pace of the world's one
@@ -1556,6 +1585,8 @@ export class Engine {
   }
 
   destroy() {
+    this.watchSize?.disconnect();
+    this.onPictureResize = null;
     this.traveller?.destroy(); this.traveller = null;
     this.cuts?.destroy(); this.swordfx?.destroy?.(); this.waterBalls?.destroy(); this.cuts = this.swordfx = this.waterBalls = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();

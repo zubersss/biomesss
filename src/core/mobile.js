@@ -9,6 +9,9 @@ const phone = typeof navigator !== 'undefined' &&
 export const cappedDisplay = phone;
 // Compare resolution handling alone. The old vegetation shaders were removed.
 export const protectResolution = phone && q.get('restore') !== '0';
+// Before the mobile changes the browser scaled the presented scene once at
+// low resolution. Keep the current DPR ceiling even with that path restored.
+export const directPicture = phone && q.get('direct') !== '0';
 export const film = phaseOn(5,'pp');
 export const bypass = q.get('pp') === '0';
 export const phoneScales = [1,.96,.92,.87,.82,.75,.68];

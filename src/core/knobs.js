@@ -17,8 +17,8 @@
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-import {cappedDisplay,protectResolution} from './mobile.js';
-export const KNOBS_VERSION = protectResolution ? 4 : cappedDisplay ? 3 : 2;
+import {cappedDisplay,protectResolution,directPicture} from './mobile.js';
+export const KNOBS_VERSION = protectResolution ? (directPicture ? 5 : 4) : cappedDisplay ? 3 : 2;
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
 // (the far knob's 4th level keeps the 3rd's reaches and turns the far land's worldShape off beyond the window)
@@ -47,6 +47,10 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   // The old 3 MP canvas at its last step still had 750k scene pixels.
   // A small 1.5x phone canvas can start below that even at full resolution.
   governor.compactPixels = protectResolution && engine.cw*engine.ch <= 750000 ? resolution : null;
+  if (directPicture) engine.onPictureResize = () => {
+    governor.compactPixels = protectResolution && engine.cw*engine.ch <= 750000 ? resolution : null;
+    governor.settle();
+  };
   governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
     apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.

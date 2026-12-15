@@ -99,6 +99,7 @@ function run(parts, opts = {}) {
     levels: () => [0, 1], setPart() {}, teleport() {}, mark() {},
     ref: () => 0.5, ready: () => true, resLevels: RES.length,
     setCostPart: (name, v) => { on[name] = v; },
+    pictureInfo: () => 'scene 1122x554, canvas 1122x554, CSS 748x370, 1 to 1',
     setRes: l => { res = l >= 0 ? l : 6; },
     cloudProbe: opts.cloudProbe ? () => opts.cloudProbe(n) : undefined,
     info: () => { infoCalls++; return { title: 'COSTS', build: 'test', target: 33.4, refresh: 16.7, ref: 0.5, unitRef, cap: 11, lines: [], counts: 'c', census: 'none' }; },
@@ -146,6 +147,7 @@ function run(parts, opts = {}) {
   // (3 ms fixed, plus the land's 2.0 and the sky's 0.25 that stay on through the sweep, plus the scene's creep)
   check('costs run: the sweep finds picture = 5.25 ms + 8 ms per MP (scene creep aside)', f && near(f.a, 5.25, 0.2) && near(f.b, 8, 0.15), f);
   const rep = b.report();
+  check('Costs includes the actual scene and surface size before the sweep', rep.includes('scene 1122x554, canvas 1122x554, CSS 748x370, 1 to 1'));
   check('costs run: the report lists every part and the sweep, and ends with no errors', ['terrain', 'sky', 'rest', 'clouds'].every(p => rep.includes(`  ${p}: `)) && rep.includes('-- sharpness, on the ground') && rep.includes('picture pass = ') && rep.includes('errors: none'), rep);
   console.log(rep.split('\n').filter(l => l.startsWith('  ') || l.startsWith('--')).join('\n'));
   // the leg stage by stage, over its frames with everything on (the picture: 3 + 8 x 0.75 MP + the land's 2.0 + the
