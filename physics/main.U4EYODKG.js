@@ -17,9 +17,9 @@ var PLACES = [
 ];
 var UA = navigator.userAgent || "";
 var IS_IOS = /iPhone|iPad|iPod/.test(UA) || navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
-var media = (q) => {
+var media = (q2) => {
   try {
-    return matchMedia(q).matches;
+    return matchMedia(q2).matches;
   } catch (e) {
     return false;
   }
@@ -435,12 +435,12 @@ function bendAtPoint(p, x, z, res) {
   const rx = x - p[0], rz = z - p[1], t = rx * p[2] + rz * p[3], s = Math.abs(rx * p[3] - rz * p[2]);
   const L3 = p[4], k = p[5], r = 1 / k - 1, D = L3 * r, w0 = p[6] * (1 - BENDW.edge), w1 = bendSide(p[6], D);
   if (s >= w1) return res;
-  const F = Math.max(L3, BENDW.run * Math.abs(D)), q = D / F;
+  const F = Math.max(L3, BENDW.run * Math.abs(D)), q2 = D / F;
   const e = Math.min(BENDW.knee, 0.25 * L3), eF = BENDW.kneeF * F;
   if (t <= -e || t >= L3 + F + eF) return res;
   const G5 = (1 - ss(w0, w1, s)) * p[7];
-  const o = r * hk(t, e) - (r + q) * hk(t - L3, e) + q * hk(t - L3 - F, eF);
-  const d = r * hd(t, e) - (r + q) * hd(t - L3, e) + q * hd(t - L3 - F, eF);
+  const o = r * hk(t, e) - (r + q2) * hk(t - L3, e) + q2 * hk(t - L3 - F, eF);
+  const d = r * hd(t, e) - (r + q2) * hd(t - L3, e) + q2 * hd(t - L3 - F, eF);
   res[0] = G5 * o;
   res[1] = 1 + G5 * d;
   res[2] = G5;
@@ -964,16 +964,16 @@ var Sword = class {
       const o = i * REC, f = r[o + R_FLAGS] | 0;
       if (r[o + R_KIND] !== K_LINE || !(f & F_JOIN_B) || f & (F_FOLDED | F_PENDING)) continue;
       for (let j = 0; j < this.count; j++) {
-        const q = j * REC, g = r[q + R_FLAGS] | 0;
-        if (j === i || r[q + R_KIND] !== K_LINE || !(g & F_JOIN_A) || g & (F_FOLDED | F_PENDING)) continue;
-        if (Math.abs(r[q + R_X0] - r[o + R_X1]) > 1e-3 || Math.abs(r[q + R_Z0] - r[o + R_Z1]) > 1e-3) continue;
-        if (r[q + R_HALF] !== r[o + R_HALF] || r[q + R_DEPTH] !== r[o + R_DEPTH]) break;
-        if ((f & SAME) !== (g & SAME) || !(f & F_RELEASED) && Math.abs(r[q + R_BORN] - r[o + R_BORN]) > 0.5 || r[q + R_HOLD] !== r[o + R_HOLD]) break;
-        const a1 = Math.atan2(r[o + R_Z1] - r[o + R_Z0], r[o + R_X1] - r[o + R_X0]), a2 = Math.atan2(r[q + R_Z1] - r[q + R_Z0], r[q + R_X1] - r[q + R_X0]);
+        const q2 = j * REC, g = r[q2 + R_FLAGS] | 0;
+        if (j === i || r[q2 + R_KIND] !== K_LINE || !(g & F_JOIN_A) || g & (F_FOLDED | F_PENDING)) continue;
+        if (Math.abs(r[q2 + R_X0] - r[o + R_X1]) > 1e-3 || Math.abs(r[q2 + R_Z0] - r[o + R_Z1]) > 1e-3) continue;
+        if (r[q2 + R_HALF] !== r[o + R_HALF] || r[q2 + R_DEPTH] !== r[o + R_DEPTH]) break;
+        if ((f & SAME) !== (g & SAME) || !(f & F_RELEASED) && Math.abs(r[q2 + R_BORN] - r[o + R_BORN]) > 0.5 || r[q2 + R_HOLD] !== r[o + R_HOLD]) break;
+        const a1 = Math.atan2(r[o + R_Z1] - r[o + R_Z0], r[o + R_X1] - r[o + R_X0]), a2 = Math.atan2(r[q2 + R_Z1] - r[q2 + R_Z0], r[q2 + R_X1] - r[q2 + R_X0]);
         if (Math.abs(wrap(a2 - a1)) > 2 * Math.PI / 180) break;
-        r[o + R_X1] = r[q + R_X1];
-        r[o + R_Z1] = r[q + R_Z1];
-        r[o + R_Y] = Math.max(r[o + R_Y], r[q + R_Y]);
+        r[o + R_X1] = r[q2 + R_X1];
+        r[o + R_Z1] = r[q2 + R_Z1];
+        r[o + R_Y] = Math.max(r[o + R_Y], r[q2 + R_Y]);
         r[o + R_FLAGS] = f & ~F_JOIN_B | g & F_JOIN_B;
         this.mitre[i * 2 + 1] = this.mitre[j * 2 + 1];
         if (j === this._fly.last) this._fly.last = i;
@@ -1009,11 +1009,11 @@ var Sword = class {
   }
   // Joins record j to record i (j's A at i's B): flags and the mitres at the joint (the tangent of half the turn)
   _join(i, j) {
-    const r = this.records, o = i * REC, q = j * REC;
-    const a1 = Math.atan2(r[o + R_Z1] - r[o + R_Z0], r[o + R_X1] - r[o + R_X0]), a2 = Math.atan2(r[q + R_Z1] - r[q + R_Z0], r[q + R_X1] - r[q + R_X0]);
+    const r = this.records, o = i * REC, q2 = j * REC;
+    const a1 = Math.atan2(r[o + R_Z1] - r[o + R_Z0], r[o + R_X1] - r[o + R_X0]), a2 = Math.atan2(r[q2 + R_Z1] - r[q2 + R_Z0], r[q2 + R_X1] - r[q2 + R_X0]);
     const turn2 = -wrap(a2 - a1), m = Math.tan(turn2 / 2);
     r[o + R_FLAGS] = r[o + R_FLAGS] | 0 | F_JOIN_B;
-    r[q + R_FLAGS] = r[q + R_FLAGS] | 0 | F_JOIN_A;
+    r[q2 + R_FLAGS] = r[q2 + R_FLAGS] | 0 | F_JOIN_A;
     this.mitre[i * 2 + 1] = m;
     this.mitre[j * 2] = m;
     this.gen++;
@@ -1070,11 +1070,11 @@ var Sword = class {
       p.vz += nz * 2;
       if (P._puff) {
         P._puff(p.x - nx * p.r * 0.5, p.z - nz * p.r * 0.5, p.r, p.d, p.life, p.vx - nx * 4, p.vz - nz * 4);
-        const q = fogs[fogs.length - 1];
-        if (q) {
-          q._cutAt = this._frame;
-          q.rise = p.rise;
-          q.steam = p.steam;
+        const q2 = fogs[fogs.length - 1];
+        if (q2) {
+          q2._cutAt = this._frame;
+          q2.rise = p.rise;
+          q2.steam = p.steam;
         }
       }
       p.x += nx * p.r * 0.5;
@@ -1262,8 +1262,8 @@ var Sword = class {
     if (this._qn) {
       let n = 0;
       while (n < this._qn && this.nEvents < MAX_EVENTS) {
-        const o = n * EV, q = this.nEvents * EV;
-        for (let k = 0; k < EV; k++) this.events[q + k] = this._q[o + k];
+        const o = n * EV, q2 = this.nEvents * EV;
+        for (let k = 0; k < EV; k++) this.events[q2 + k] = this._q[o + k];
         this._cpuCut(this.events, this.nEvents);
         this.nEvents++;
         n++;
@@ -1335,9 +1335,9 @@ var Sword = class {
       }
     }
     for (let i = 0; i < this._nfl && this.nFx < MAX_FX; i++) {
-      const o = i * FX, q = this.nFx * FX, f = this.fx, l = this._fl;
-      for (let k = 0; k < FX; k++) f[q + k] = l[o + k];
-      f[q + 1] = this._flA[i] / this._flT[i];
+      const o = i * FX, q2 = this.nFx * FX, f = this.fx, l = this._fl;
+      for (let k = 0; k < FX; k++) f[q2 + k] = l[o + k];
+      f[q2 + 1] = this._flA[i] / this._flT[i];
       this.nFx++;
     }
     this._inTick = false;
@@ -1407,10 +1407,10 @@ var Sword = class {
     const miss = aim.hit === false;
     if (realm === 1 && ab === 3) {
       this._dashAim(ax, ay, az, player2, value, miss);
-      const q = this._aq;
-      ax = q[0];
-      ay = q[1];
-      az = q[2];
+      const q2 = this._aq;
+      ax = q2[0];
+      ay = q2[1];
+      az = q2[2];
     } else if (realm === 1) {
       const dx = ax - player2.x, dz = az - player2.z, d = hyp(dx, dz);
       if (d > REACH1) {
@@ -1482,9 +1482,9 @@ var Sword = class {
   // While held: the preview, the meter, and the held abilities' own work
   // The meter's words, made only when what they say changes (no garbage while a stroke is held)
   _meter(kind, v) {
-    const q = kind * 1e6 + Math.round(v * 10);
-    if (q !== this._meterQ) {
-      this._meterQ = q;
+    const q2 = kind * 1e6 + Math.round(v * 10);
+    if (q2 !== this._meterQ) {
+      this._meterQ = q2;
       this._meterS = kind === 0 ? v.toFixed(0) + " m" : kind === 1 ? "at " + v.toFixed(1) + " m" : kind === 2 ? "depth " + swordSlider(this._s.realm, this._s.ab, this._areaNow).short : kind === 3 ? "radius " + swordSlider(this._s.realm, this._s.ab, this._areaNow).short : kind === 5 ? "too far" : "beyond the line";
     }
     this.meter = this._meterS;
@@ -2315,11 +2315,11 @@ var Sword = class {
         p.vz += nx * 2;
         if (P._puff) {
           P._puff(p.x, p.z, p.r, p.d, p.life, p.vx + nz * 4, p.vz - nx * 4);
-          const q = P._fogs[P._fogs.length - 1];
-          if (q) {
-            q._warded = true;
-            q.rise = p.rise;
-            q.steam = p.steam;
+          const q2 = P._fogs[P._fogs.length - 1];
+          if (q2) {
+            q2._warded = true;
+            q2.rise = p.rise;
+            q2.steam = p.steam;
           }
         }
       }
@@ -2605,12 +2605,12 @@ var Sword = class {
         const b = this._boxOf(i, 2);
         const i0 = Math.max(0, Math.floor(b[0] / cell)), j0 = Math.max(0, Math.floor(b[1] / cell)), i1 = Math.min(B_N - 1, Math.floor(b[2] / cell)), j1 = Math.min(B_N - 1, Math.floor(b[3] / cell));
         for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
-          const q = j * B_N + ii;
-          if (pass === 0) off[q]++;
-          else if (!all2[q]) {
-            const at = this._bFill[q]++;
+          const q2 = j * B_N + ii;
+          if (pass === 0) off[q2]++;
+          else if (!all2[q2]) {
+            const at = this._bFill[q2]++;
             if (at < B_POOL) pool[at] = i;
-            else all2[q] = 1;
+            else all2[q2] = 1;
           }
         }
       }
@@ -2622,12 +2622,12 @@ var Sword = class {
     this._buckets();
     const cell = this._bCell, bi = Math.min(B_N - 1, Math.max(0, Math.floor(x / cell))), bj = Math.min(B_N - 1, Math.max(0, Math.floor(z / cell)));
     let y = ground;
-    const q = bj * B_N + bi;
-    if (this._bAll[q]) {
+    const q2 = bj * B_N + bi;
+    if (this._bAll[q2]) {
       for (let i = 0; i < this.count; i++) y = this._floorOf(i, x, z, ground, all2, y);
       return y;
     }
-    const a = this._bOff[q], b = this._bOff[q + 1];
+    const a = this._bOff[q2], b = this._bOff[q2 + 1];
     for (let n = a; n < b; n++) y = this._floorOf(this._bPool[n], x, z, ground, all2, y);
     return y;
   }
@@ -2710,8 +2710,8 @@ var Sword = class {
     this._buckets();
     const cell = this._bCell, bi = Math.floor(x / cell), bj = Math.floor(z / cell);
     if (bi < 0 || bj < 0 || bi >= B_N || bj >= B_N) return 0;
-    const q = bj * B_N + bi, rec = this.records, every = this._bAll[q];
-    const a = every ? 0 : this._bOff[q], b = every ? this.count : this._bOff[q + 1];
+    const q2 = bj * B_N + bi, rec = this.records, every = this._bAll[q2];
+    const a = every ? 0 : this._bOff[q2], b = every ? this.count : this._bOff[q2 + 1];
     let pushed = 0, inside = false;
     for (let n = a; n < b; n++) {
       const i = every ? n : this._bPool[n], o = i * REC, k = rec[o + R_KIND], f = rec[o + R_FLAGS] | 0, half = rec[o + R_HALF];
@@ -2788,15 +2788,15 @@ var Sword = class {
   // sky as far as that along its bearing. (Its own small call: in cast, this grew the frame's code past what the
   // engine optimises whole, and a number a frame was boxed.)
   _dashAim(ax, ay, az, player2, value, miss) {
-    const q = this._aq, reach = value < IAIDO_REACH ? value : IAIDO_REACH;
+    const q2 = this._aq, reach = value < IAIDO_REACH ? value : IAIDO_REACH;
     const dx = ax - player2.x, dz = az - player2.z, d = hyp(dx, dz);
-    q[0] = ax;
-    q[1] = ay;
-    q[2] = az;
+    q2[0] = ax;
+    q2[1] = ay;
+    q2[2] = az;
     if (d > reach || miss && d > 1) {
-      q[0] = player2.x + dx / d * reach;
-      q[2] = player2.z + dz / d * reach;
-      q[1] = this.floorAt(q[0], q[2], this._ground(q[0], q[2]), true);
+      q2[0] = player2.x + dx / d * reach;
+      q2[2] = player2.z + dz / d * reach;
+      q2[1] = this.floorAt(q2[0], q2[2], this._ground(q2[0], q2[2]), true);
     }
   }
   _march(cam, map2) {
@@ -2866,8 +2866,8 @@ var Sword = class {
       if (K !== void 0 && K.h > 0) kh = K.h;
       const two = !person && kh >= 0.6, n = two ? 2 : 1, hl = two ? 0.45 * kh * sc : 0, fx2 = Math.sin(yw) * hl, fz = -Math.cos(yw) * hl;
       const rad = (two ? Math.max(0.2, 0.28 * kh) : person ? 0.3 : Math.max(0.15, 0.4 * kh)) * sc;
-      for (let q = 0; q < n; q++) {
-        const sgn = q === 0 ? 1 : -1, top = c.y + kh * sc * (q === 0 ? 1 : 0.8), best = T[0];
+      for (let q2 = 0; q2 < n; q2++) {
+        const sgn = q2 === 0 ? 1 : -1, top = c.y + kh * sc * (q2 === 0 ? 1 : 0.8), best = T[0];
         this._rayCyl(cam.x, cam.y, cam.z, cam.dx, cam.dy, cam.dz, c.x + fx2 * sgn, c.z + fz * sgn, rad, c.y, top, t0, best);
         if (T[1] < best) {
           T[0] = T[1];
@@ -3008,10 +3008,10 @@ var WATER_BALL = {
 var WATER_BURST = { wide: 2.2, r: [25, 80], secs: 1.6, rate: 0.9, per: 0.12, most: 5, ring: 0.6 };
 var clamp2 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ballRadius = (n) => Math.min(WATER_BALL.r[0] + WATER_BALL.r[1] * Math.cbrt(Math.max(n, 0.1)), WATER_BALL.r[2]);
-function brushOn(b, dt, q, k) {
-  const kind = q[k + 3], s = q[k + 6], mode = q[k + 7];
+function brushOn(b, dt, q2, k) {
+  const kind = q2[k + 3], s = q2[k + 6], mode = q2[k + 7];
   if (!(s > 0) || kind !== 1 && kind !== 2 && kind !== 5) return;
-  const ox = q[k] - b.x, oz = q[k + 1] - b.z, reach = q[k + 2] + b.r;
+  const ox = q2[k] - b.x, oz = q2[k + 1] - b.z, reach = q2[k + 2] + b.r;
   if (ox * ox + oz * oz > reach * reach) return;
   if (kind === 5) b.ice = Math.min(1, b.ice + dt * (0.4 + 0.6 * clamp2(mode, 0, 1)) / WATER_BALL.freeze);
   else if (kind === 2 && mode < 2.5) {
@@ -3023,7 +3023,7 @@ function brushOn(b, dt, q, k) {
       b.boiled += n;
     }
   } else if (kind === 1 && mode < 0.5) {
-    const dx = q[k + 4], dz = q[k + 5], L3 = Math.sqrt(dx * dx + dz * dz);
+    const dx = q2[k + 4], dz = q2[k + 5], L3 = Math.sqrt(dx * dx + dz * dz);
     if (L3 < 1e-3) return;
     const a = WATER_BALL.blow * s * dt / L3;
     if (b.held) {
@@ -3271,7 +3271,7 @@ function abilityOn(power, on) {
 }
 function newsLine(power) {
   const a = ABILITIES[power];
-  return a && a.length > 1 ? a.slice(1).map((q) => q.tip).join(" \xB7 ") : "";
+  return a && a.length > 1 ? a.slice(1).map((q2) => q2.tip).join(" \xB7 ") : "";
 }
 var TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
 var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.5 };
@@ -3703,19 +3703,19 @@ var Powers = class {
     if (slot === 0 && this._sky) {
       this.b[3] = 0;
       this.b[6] = 0;
-      const q = this.skyB;
-      q[0] = x;
-      q[1] = z;
-      q[2] = r;
-      q[3] = kind;
-      q[4] = dx;
-      q[5] = dz;
-      q[6] = s;
-      q[7] = mode;
-      q[8] = x0;
-      q[9] = z0;
-      q[10] = y;
-      q[11] = last;
+      const q2 = this.skyB;
+      q2[0] = x;
+      q2[1] = z;
+      q2[2] = r;
+      q2[3] = kind;
+      q2[4] = dx;
+      q2[5] = dz;
+      q2[6] = s;
+      q2[7] = mode;
+      q2[8] = x0;
+      q2[9] = z0;
+      q2[10] = y;
+      q2[11] = last;
       return;
     }
     const b = this.b, k = slot * 12;
@@ -3753,22 +3753,22 @@ var Powers = class {
     const L3 = this.pulses;
     let free = null, soon = null, oldest = null, lasting = 0;
     for (let i = 0; i < L3.length; i++) {
-      const q = L3[i];
-      if (q.t <= 0) {
-        if (!free || high || q.t < free.t) free = q;
+      const q2 = L3[i];
+      if (q2.t <= 0) {
+        if (!free || high || q2.t < free.t) free = q2;
         continue;
       }
-      if (q.gust || q.linger) {
+      if (q2.gust || q2.linger) {
         lasting++;
-        if (q.linger && (!oldest || q.no < oldest.no)) oldest = q;
-      } else if (!soon || q.t < soon.t) soon = q;
+        if (q2.linger && (!oldest || q2.no < oldest.no)) oldest = q2;
+      } else if (!soon || q2.t < soon.t) soon = q2;
     }
     let p;
     if (high || linger) p = lasting >= LASTING_MOST && oldest ? oldest : free || soon || oldest;
     else p = free || (soon && soon.t < 0.5 ? soon : oldest) || soon;
     if (!p) {
       p = L3[0];
-      for (const q of L3) if (q.t < p.t) p = q;
+      for (const q2 of L3) if (q2.t < p.t) p = q2;
     }
     p.t = seconds;
     p.T = seconds;
@@ -3892,12 +3892,12 @@ var Powers = class {
       if (b[o2 + 3] === 9 && Math.round(b[o2 + 7]) === 4 && b[o2 + 6] > 0 && (best < 0 || b[o2 + 6] > b[best * 12 + 6])) best = k;
     }
     if (best < 0) return null;
-    const o = best * 12, q = this._rvSpot || (this._rvSpot = { x: 0, z: 0, r: 0, s: 0 });
-    q.x = b[o];
-    q.z = b[o + 1];
-    q.r = b[o + 2];
-    q.s = b[o + 6];
-    return q;
+    const o = best * 12, q2 = this._rvSpot || (this._rvSpot = { x: 0, z: 0, r: 0, s: 0 });
+    q2.x = b[o];
+    q2.z = b[o + 1];
+    q2.r = b[o + 2];
+    q2.s = b[o + 6];
+    return q2;
   }
   // ---- the doorways, as the game, the folk and the drawing ask about them. k: 0 the way in, 1 the way out.
   // How far (m) a spot lies in front of portal k (behind: below 0). Unchanged by a window move.
@@ -4108,7 +4108,7 @@ var Powers = class {
       bt.s[o + 1] = gy + 9 * this._crown(px, pz);
       bt.s[o + 2] = pz;
       bt.n++;
-      if (this.pulses.some((q) => q.t <= 0)) this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
+      if (this.pulses.some((q2) => q2.t <= 0)) this._pulse(STRIKE_S, px, pz, 1.5 + 1.5 * power, 6, 0, 0, power * BOLT.share, 0, gy, 1);
       this.thunder.push({ x: px, z: pz, power: power * BOLT.share });
     }
   }
@@ -4353,15 +4353,15 @@ var Powers = class {
       st.soak = soak > 0 ? Math.min(1, (st.soak || 0) + dt * Math.max(pace, 0) * Math.min(soak, 1) / STORM_GREEN.fill) : (st.soak || 0) * Math.exp(-dt * Math.abs(pace) / STORM_GREEN.keep);
       st.next -= dt * pace;
       if (st.next <= 0) {
-        const pw = 0.4 + 0.6 * st.s, a = rnd() * 6.2832, q = Math.sqrt(rnd());
+        const pw = 0.4 + 0.6 * st.s, a = rnd() * 6.2832, q2 = Math.sqrt(rnd());
         const under = st.whole || st.r > STORM.near && hyp2(player2.x - st.x, player2.z - st.z) < st.r;
         let bx, bz;
         if (under && (st.whole || rnd() < 0.7)) {
-          const d = st.whole && rnd() > 0.7 ? STORM.near + q * 700 : 15 + q * (STORM.near - 15);
+          const d = st.whole && rnd() > 0.7 ? STORM.near + q2 * 700 : 15 + q2 * (STORM.near - 15);
           bx = player2.x + Math.cos(a) * d;
           bz = player2.z + Math.sin(a) * d;
         } else {
-          const d = q * st.r * 0.9;
+          const d = q2 * st.r * 0.9;
           bx = st.x + Math.cos(a) * d;
           bz = st.z + Math.sin(a) * d;
         }
@@ -4371,8 +4371,8 @@ var Powers = class {
       }
       st.sheet = (st.sheet ?? rnd() * SHEET.every[0]) - dt * pace;
       if (st.sheet <= 0) {
-        const a = rnd() * 6.2832, q = Math.sqrt(rnd()), under = st.whole || hyp2(player2.x - st.x, player2.z - st.z) < st.r;
-        const d = under ? q * Math.min(st.whole ? SHEET.near : st.r, SHEET.near) : q * st.r * 0.9, cx = under ? player2.x : st.x, cz = under ? player2.z : st.z;
+        const a = rnd() * 6.2832, q2 = Math.sqrt(rnd()), under = st.whole || hyp2(player2.x - st.x, player2.z - st.z) < st.r;
+        const d = under ? q2 * Math.min(st.whole ? SHEET.near : st.r, SHEET.near) : q2 * st.r * 0.9, cx = under ? player2.x : st.x, cz = under ? player2.z : st.z;
         let sx = cx + Math.cos(a) * d, sz = cz + Math.sin(a) * d;
         if (!st.whole) {
           const ox = sx - st.x, oz = sz - st.z, ol = hyp2(ox, oz), m = 0.9 * st.r;
@@ -4474,14 +4474,14 @@ var Powers = class {
     const b = this.b, o = this.storms, j = 3 * STORM_FLOATS;
     let k = -1, fall = 0, call = 0;
     for (let i = 0; i < 8; i++) {
-      const q2 = i * 12, kind = b[q2 + 3], s = b[q2 + 6];
+      const q3 = i * 12, kind = b[q3 + 3], s = b[q3 + 6];
       if (s <= 0 || kind !== 7 && kind !== 5) continue;
       let f = 0, c = 0;
       if (kind === 7) {
         f = s;
-        c = clamp(b[q2 + 11], 0, 1);
-      } else if (b[q2 + 4] === 0 && b[q2 + 5] === 0) {
-        const w = clamp(b[q2 + 7], 0, 1) * smoothstep(ICE_SNOW.from, ICE_SNOW.full, b[q2 + 2]);
+        c = clamp(b[q3 + 11], 0, 1);
+      } else if (b[q3 + 4] === 0 && b[q3 + 5] === 0) {
+        const w = clamp(b[q3 + 7], 0, 1) * smoothstep(ICE_SNOW.from, ICE_SNOW.full, b[q3 + 2]);
         f = ICE_SNOW.fall * w * Math.sqrt(w);
         c = 0.3 * w;
       }
@@ -4497,10 +4497,10 @@ var Powers = class {
       this._fallAge = 0;
       return;
     }
-    const q = k * 12, r = b[q + 2], whole = r >= 1e5 - 1;
+    const q2 = k * 12, r = b[q2 + 2], whole = r >= 1e5 - 1;
     this._fallAge += dt;
-    o[j] = b[q];
-    o[j + 1] = b[q + 1];
+    o[j] = b[q2];
+    o[j + 1] = b[q2 + 1];
     o[j + 2] = r;
     o[j + 3] = Math.max(call, 0.01);
     o[j + 4] = o[j + 3];
@@ -4537,7 +4537,7 @@ var Powers = class {
   _bankAt(x, z, r, whole, life, sent = false) {
     let p = null;
     if (!sent) {
-      for (const q of this._banks) if (whole ? q.whole : !q.whole && !q.sent && hyp2(q.x - x, q.z - z) < 0.5 * Math.max(r, q.r) && q.r < 2 * r && r < 2 * q.r) p = q;
+      for (const q2 of this._banks) if (whole ? q2.whole : !q2.whole && !q2.sent && hyp2(q2.x - x, q2.z - z) < 0.5 * Math.max(r, q2.r) && q2.r < 2 * r && r < 2 * q2.r) p = q2;
     }
     if (p) {
       p.d = this._shown(p);
@@ -4549,10 +4549,10 @@ var Powers = class {
         if (this._bank === this._banks[i]) this._bank = null;
         this._banks.splice(i, 1);
       }
-      const live = this._banks.filter((q) => !q.wait && !q.going);
+      const live = this._banks.filter((q2) => !q2.wait && !q2.going);
       if (live.length >= BANK.most) {
         let v = live[0];
-        for (const q of live) if ((q.whole ? 1 : 0) < (v.whole ? 1 : 0) || (q.whole ? 1 : 0) === (v.whole ? 1 : 0) && this._shown(q) < this._shown(v)) v = q;
+        for (const q2 of live) if ((q2.whole ? 1 : 0) < (v.whole ? 1 : 0) || (q2.whole ? 1 : 0) === (v.whole ? 1 : 0) && this._shown(q2) < this._shown(v)) v = q2;
         if (this._shown(v) > 0.03) {
           v.d = this._shown(v);
           v.T = 2.5;
@@ -4565,7 +4565,7 @@ var Powers = class {
           if (this._bank === v) this._bank = null;
         }
       }
-      if (this._banks.filter((q) => !q.wait).length >= BANK.most) p.wait = true;
+      if (this._banks.filter((q2) => !q2.wait).length >= BANK.most) p.wait = true;
       this._banks.push(p);
       this.bankNo++;
       this.bankNew = p;
@@ -4750,14 +4750,14 @@ var Powers = class {
       W[o + 3] = felt * B2[o + 3] * B2[o + 3];
     }
     for (let k = 0; k < BANK.clears; k++) {
-      const o = k * 4, q = (BANK.most + k) * 4;
+      const o = k * 4, q2 = (BANK.most + k) * 4;
       if (!(O[o + 3] > 0)) continue;
       let t = 0;
       for (let j = 0; j < BANK.most; j++) if (W[j * 4 + 3] > 0) t += W[j * 4 + 3] * areaOf2(hyp2(O[o] - W[j * 4], O[o + 1] - W[j * 4 + 1]), W[j * 4 + 2]);
-      W[q] = O[o];
-      W[q + 1] = O[o + 1];
-      W[q + 2] = O[o + 2];
-      W[q + 3] = -O[o + 3] * Math.min(1, t);
+      W[q2] = O[o];
+      W[q2 + 1] = O[o + 1];
+      W[q2 + 2] = O[o + 2];
+      W[q2 + 3] = -O[o + 3] * Math.min(1, t);
     }
   }
   // The banks and clearings as the picture wants them (the frame's `mist`, 28 numbers; see wgsl/common.js), for an
@@ -4769,12 +4769,12 @@ var Powers = class {
     const B2 = this.banks, I = this.bankIn, O = this.clears;
     let any = false;
     for (let k = 0; k < BANK.most; k++) {
-      const o = k * 4, t = B2[o + 3], r = B2[o + 2], q = r > 0 ? I[k] / r : 0;
+      const o = k * 4, t = B2[o + 3], r = B2[o + 2], q2 = r > 0 ? I[k] / r : 0;
       m[o] = B2[o];
       m[o + 1] = B2[o + 1];
       m[o + 2] = r;
       m[o + 3] = t > 0 ? (BANK.dense + BANK.denser * (1 - smoothstep(50, 250, r))) * t * t : 0;
-      m[8 + k * 2] = 1 / Math.max(1 - q * q, 1e-3);
+      m[8 + k * 2] = 1 / Math.max(1 - q2 * q2, 1e-3);
       m[9 + k * 2] = I[k];
       m[20 + k] = 0;
       m[22 + k] = 0;
@@ -4791,16 +4791,16 @@ var Powers = class {
       m[25 + k] = ey - over + deep;
     }
     for (let k = 0; k < BANK.clears; k++) {
-      const o = k * 4, q = 12 + o, kk = O[o + 3];
+      const o = k * 4, q2 = 12 + o, kk = O[o + 3];
       let take = 0;
       if (kk > 0) for (let j = 0; j < BANK.most; j++) {
         const d2 = ((O[o] - m[j * 4]) ** 2 + (O[o + 1] - m[j * 4 + 1]) ** 2) / Math.max(m[j * 4 + 2] ** 2, 1);
         take += m[j * 4 + 3] * clamp(m[8 + j * 2] * (1 - d2), 0, 1);
       }
-      m[q] = O[o];
-      m[q + 1] = O[o + 1];
-      m[q + 2] = O[o + 2];
-      m[q + 3] = kk * take;
+      m[q2] = O[o];
+      m[q2 + 1] = O[o + 1];
+      m[q2 + 2] = O[o + 2];
+      m[q2 + 3] = kk * take;
     }
     m[24] = this.clock.look;
     return any;
@@ -4809,9 +4809,9 @@ var Powers = class {
   // the one that brush already has, or a free one.
   _clear2(by, x, z, r, much, dt) {
     let c = null;
-    for (const q of this._clears) if (q.by === by) c = q;
+    for (const q2 of this._clears) if (q2.by === by) c = q2;
     if (!c) {
-      for (const q of this._clears) if (!c && q.by < 0) c = q;
+      for (const q2 of this._clears) if (!c && q2.by < 0) c = q2;
     }
     if (!c) return;
     if (!c.on) c.k = Math.min(much, c.k + BANK.open * dt);
@@ -4843,8 +4843,8 @@ var Powers = class {
             wx += b[o + 4] * s * at;
             wz += b[o + 5] * s * at;
           } else if (at > 0) {
-            const nx = ox / Math.max(d, 0.3), nz = oz / Math.max(d, 0.3), q = d / Math.max(b[o + 2] * 0.33, 0.5);
-            const v = s * q / (0.5 + 0.5 * q * q) * at;
+            const nx = ox / Math.max(d, 0.3), nz = oz / Math.max(d, 0.3), q2 = d / Math.max(b[o + 2] * 0.33, 0.5);
+            const v = s * q2 / (0.5 + 0.5 * q2 * q2) * at;
             wx += (-nz - 0.15 * nx) * v;
             wz += (nx - 0.15 * nz) * v;
             const core = 1 - smoothstep(0.1, 0.6, d / Math.max(b[o + 2], 0.01));
@@ -5126,7 +5126,7 @@ var Powers = class {
   // what hangs in it), now flying the way (dx, dz), and the wind that carries what it holds along with it (see
   // THROW). One flies at a time.
   _throw(x, z, r, y, s, mt, dx, dz, mag) {
-    for (const q of this.pulses) if (q.t > 0 && (q.tag === "throw" || q.tag === "throwWind")) q.t = 0;
+    for (const q2 of this.pulses) if (q2.t > 0 && (q2.tag === "throw" || q2.tag === "throwWind")) q2.t = 0;
     const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
     const p = this._pulse(THROW.life, x, z, r, 4, 0, 0, s, 2, y, mt, void 0, void 0, 0, true, false, true);
     p.tag = "throw";
@@ -5142,7 +5142,7 @@ var Powers = class {
   // oldest in the air bursts where it is to make room; none if all are in hands.
   _newBall(player2, R) {
     if (this.balls.length >= FIREBALL.most) {
-      const old = this.balls.find((q) => !q.inHand);
+      const old = this.balls.find((q2) => !q2.inHand);
       if (!old) return null;
       this._burst(old, false);
     }
@@ -5353,11 +5353,11 @@ var Powers = class {
   // A gravity field at (x, z), r wide, of a level (see FIELD). `most` stand at once: one more ends the oldest; one
   // laid with its middle inside another takes that one's place.
   _field(x, z, r, y, level) {
-    const all2 = this.pulses.filter((q) => q.t > 0 && q.tag === "field");
-    for (const q of all2) if (hyp2(q.args[0] - x, q.args[1] - z) < q.args[2]) q.t = 0;
-    const left = all2.filter((q) => q.t > 0).sort((a, b) => a.no - b.no);
+    const all2 = this.pulses.filter((q2) => q2.t > 0 && q2.tag === "field");
+    for (const q2 of all2) if (hyp2(q2.args[0] - x, q2.args[1] - z) < q2.args[2]) q2.t = 0;
+    const left = all2.filter((q2) => q2.t > 0).sort((a, b) => a.no - b.no);
     while (left.length >= FIELD.most) left.shift().t = 0;
-    for (const q of all2) if (q.t <= 0) this._clear(q.slot);
+    for (const q2 of all2) if (q2.t <= 0) this._clear(q2.slot);
     const L3 = FIELD.levels[level];
     const p = this._pulse(FIELD.life, x, z, r, 4, 0, 0, L3.s, L3.mode, y, L3.mode ? 0 : -1, void 0, void 0, 0, true, false, true);
     p.tag = "field";
@@ -6134,16 +6134,16 @@ var Powers = class {
       if (b[o + 3] !== 1 || b[o + 7] < 0.5 || b[o + 6] <= 0) continue;
       let wx = 0, wz = 0;
       for (let j = 0; j < 8; j++) {
-        const q = j * 12;
-        if (j === k || b[q + 3] !== 1 || b[q + 7] > 0.5 || b[q + 6] <= 0) continue;
-        const d = hyp2(b[o] - b[q], b[o + 1] - b[q + 1]) / Math.max(b[q + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
-        wx += b[q + 4] * b[q + 6] * f;
-        wz += b[q + 5] * b[q + 6] * f;
+        const q2 = j * 12;
+        if (j === k || b[q2 + 3] !== 1 || b[q2 + 7] > 0.5 || b[q2 + 6] <= 0) continue;
+        const d = hyp2(b[o] - b[q2], b[o + 1] - b[q2 + 1]) / Math.max(b[q2 + 2], 0.01), f = 1 - clamp((d - 0.5) / 0.5, 0, 1);
+        wx += b[q2 + 4] * b[q2 + 6] * f;
+        wz += b[q2 + 5] * b[q2 + 6] * f;
       }
       const w = hyp2(wx, wz);
       if (w <= 0) continue;
       b[o + 6] *= 1 - clamp(w / (b[o + 6] * 1.1), 0, 0.85);
-      const p = this.pulses.find((q) => q.slot === k);
+      const p = this.pulses.find((q2) => q2.slot === k);
       if (p && p.t > 0) {
         p.args[0] += wx * dt * 0.6;
         p.args[1] += wz * dt * 0.6;
@@ -6163,9 +6163,9 @@ var Powers = class {
     this._skyFall(dt);
     this._balls(dt);
     this._waterBalls(dt, i, c, ax, ay, az, mapSize, sel);
-    if (!hint && this.wb.list.some((q) => q.sent)) hint = "Water ball";
-    if (!hint && this.balls.length && !this.balls[0].inHand) hint = this.balls.some((q) => q.caught > 0) ? "Fireball: caught" : "Fireball";
-    if (!hint && this.pulses.some((q) => q.t > 0 && q.tag === "burst" && q.ride)) hint = "Fire whirl";
+    if (!hint && this.wb.list.some((q2) => q2.sent)) hint = "Water ball";
+    if (!hint && this.balls.length && !this.balls[0].inHand) hint = this.balls.some((q2) => q2.caught > 0) ? "Fireball: caught" : "Fireball";
+    if (!hint && this.pulses.some((q2) => q2.t > 0 && q2.tag === "burst" && q2.ride)) hint = "Fire whirl";
     if (hole.on) {
       hole.age += dt * this.timeAt(hole.x, hole.z).scale * (hole.held ? HOLE.slow : 1);
       const a = hole.age, L3 = hole.life;
@@ -6192,17 +6192,17 @@ var Powers = class {
     {
       const L3 = this._bolts, X = this.boltx;
       for (let k = 0; k < L3.length; k++) {
-        const bt = L3[L3.length - 1 - k], to = k < 4 ? this.bolts : this.bolts2, o = (k & 3) * 4, q = k * 12;
+        const bt = L3[L3.length - 1 - k], to = k < 4 ? this.bolts : this.bolts2, o = (k & 3) * 4, q2 = k * 12;
         to[o] = bt.x;
         to[o + 1] = bt.y;
         to[o + 2] = bt.z;
         to[o + 3] = Math.max(bt.age, 1e-3);
-        X[q] = bt.size;
-        X[q + 1] = bt.top;
-        X[q + 2] = bt.n;
-        X[q + 3] = bt.seed;
-        for (let j = 0; j < 8; j++) X[q + 4 + j] = bt.s[j];
-        X[q + 7] = bt.nu ? 1 : 0;
+        X[q2] = bt.size;
+        X[q2 + 1] = bt.top;
+        X[q2 + 2] = bt.n;
+        X[q2 + 3] = bt.seed;
+        for (let j = 0; j < 8; j++) X[q2 + 4 + j] = bt.s[j];
+        X[q2 + 7] = bt.nu ? 1 : 0;
       }
     }
     this.flash = Math.max(0, this.flash - dt * 4);
@@ -6696,9 +6696,9 @@ var TouchControls = class {
       this.elDepth.style.display = on ? "" : "none";
     }
     if (!on || !this.depth) return;
-    const a = this.depthArea, q = Math.round(a * 200);
-    if (this.elDepth._q === q) return;
-    this.elDepth._q = q;
+    const a = this.depthArea, q2 = Math.round(a * 200);
+    if (this.elDepth._q === q2) return;
+    this.elDepth._q = q2;
     this.elDepthFill.style.height = 4 + a * 96 + "%";
     this.elDepthKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.depth.w).toFixed(1)}px)`;
     const v = this.cutDepth, label = "depth " + (v < 10 ? v.toFixed(0) : String(Math.round(v / 5) * 5)) + " m";
@@ -6722,9 +6722,9 @@ var TouchControls = class {
   }
   _showSize() {
     this._showDepth();
-    const a = this.area, q = Math.round(a * 200);
-    if (this.elSize._q === q) return;
-    this.elSize._q = q;
+    const a = this.area, q2 = Math.round(a * 200);
+    if (this.elSize._q === q2) return;
+    this.elSize._q = q2;
     this.elSizeFill.style.height = 4 + a * 96 + "%";
     this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
     const label = this.sword ? swordSlider(this.realm, this.ability, a).label : sizeLabel(a, this.sel);
@@ -6782,8 +6782,8 @@ var TouchControls = class {
   _swordTurn(now, dt) {
     const c = this.cast, k = dt / 52e-4;
     if (this._castSlot >= 0 && c.moved) {
-      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), q = this.safe;
-      const L3 = q.l, T = q.t, R = this.W - q.r, B2 = this.H - q.b;
+      const x = this._castPX, y = this._castPY, z = 32 * (this.s || 1), q2 = this.safe;
+      const L3 = q2.l, T = q2.t, R = this.W - q2.r, B2 = this.H - q2.b;
       const right = Math.max(R - z, this._castX), bottom = Math.max(B2 - z, this._castY), left = Math.min(L3 + z, this._castX), top = Math.min(T + z, this._castY);
       if (x > right) this.lookDX += Math.min(1, (x - right) / Math.max(1, R - right)) * EDGE_TURN * k;
       if (x < left) this.lookDX -= Math.min(1, (left - x) / Math.max(1, left - L3)) * EDGE_TURN * k;
@@ -6864,7 +6864,7 @@ var TouchControls = class {
       if (d > R * 0.32) c.moved = true;
       c.hasDir = false;
       c.mag = 0;
-      const b = this._swordBtn || (this._swordBtn = this.buttons.find((q) => q.kind === "sword")), over = b && (x - b.cx) ** 2 + (y - b.cy) ** 2 < b.r * b.r * 1.3;
+      const b = this._swordBtn || (this._swordBtn = this.buttons.find((q2) => q2.kind === "sword")), over = b && (x - b.cx) ** 2 + (y - b.cy) ** 2 < b.r * b.r * 1.3;
       if (over && !this._overSword) this._overSword = now;
       else if (!over) {
         this._overSword = 0;
@@ -7054,12 +7054,12 @@ var TouchControls = class {
   // draws in, not in a longer ring)
   setCharge(v) {
     const el = this.elPad.firstChild;
-    const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
-    if (el._q !== q) {
-      el._q = q;
-      el.style.setProperty("--c", q * 9 + "deg");
-      el.style.opacity = q ? "1" : "0";
-      this.elMeter.textContent = q ? Math.round(q * 2.5) + "%" : "";
+    const q2 = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
+    if (el._q !== q2) {
+      el._q = q2;
+      el.style.setProperty("--c", q2 * 9 + "deg");
+      el.style.opacity = q2 ? "1" : "0";
+      this.elMeter.textContent = q2 ? Math.round(q2 * 2.5) + "%" : "";
     }
   }
   // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q is the sub-abilities button (then 1-5 arm one; Q again: regular), [ and ] change the size,
@@ -7086,7 +7086,7 @@ var TouchControls = class {
       }
     } else if (k === "tab" || k === "p") {
       if (down && !this.sub) {
-        if (this.sword) this.setAbility((SWORD_KEPT.findIndex((q) => q[0] === this.realm && q[1] === this.ability) + 1) % SWORD_KEPT.length);
+        if (this.sword) this.setAbility((SWORD_KEPT.findIndex((q2) => q2[0] === this.realm && q2[1] === this.ability) + 1) % SWORD_KEPT.length);
         else this.setPage(this.page + 1);
       }
       if (k === "tab") e.preventDefault();
@@ -8309,8 +8309,8 @@ var Quaternion = class {
    * @param {Quaternion} q - The quaternion to compute the angle with.
    * @return {number} The angle in radians.
    */
-  angleTo(q) {
-    return 2 * Math.acos(Math.abs(clamp3(this.dot(q), -1, 1)));
+  angleTo(q2) {
+    return 2 * Math.acos(Math.abs(clamp3(this.dot(q2), -1, 1)));
   }
   /**
    * Rotates this quaternion by a given angular step to the given quaternion.
@@ -8320,11 +8320,11 @@ var Quaternion = class {
    * @param {number} step - The angular step in radians.
    * @return {Quaternion} A reference to this quaternion.
    */
-  rotateTowards(q, step) {
-    const angle = this.angleTo(q);
+  rotateTowards(q2, step) {
+    const angle = this.angleTo(q2);
     if (angle === 0) return this;
     const t = Math.min(1, step / angle);
-    this.slerp(q, t);
+    this.slerp(q2, t);
     return this;
   }
   /**
@@ -8417,8 +8417,8 @@ var Quaternion = class {
    * @param {Quaternion} q - The quaternion.
    * @return {Quaternion} A reference to this quaternion.
    */
-  multiply(q) {
-    return this.multiplyQuaternions(this, q);
+  multiply(q2) {
+    return this.multiplyQuaternions(this, q2);
   }
   /**
    * Pre-multiplies this quaternion by the given one.
@@ -8426,8 +8426,8 @@ var Quaternion = class {
    * @param {Quaternion} q - The quaternion.
    * @return {Quaternion} A reference to this quaternion.
    */
-  premultiply(q) {
-    return this.multiplyQuaternions(q, this);
+  premultiply(q2) {
+    return this.multiplyQuaternions(q2, this);
   }
   /**
    * Multiplies the given quaternions and stores the result in this instance.
@@ -8912,9 +8912,9 @@ var Vector3 = class {
    * @param {Quaternion} q - The Quaternion.
    * @return {Vector3} A reference to this vector.
    */
-  applyQuaternion(q) {
+  applyQuaternion(q2) {
     const vx = this.x, vy = this.y, vz = this.z;
-    const qx = q.x, qy = q.y, qz = q.z, qw = q.w;
+    const qx = q2.x, qy = q2.y, qz = q2.z, qw = q2.w;
     const tx = 2 * (qy * vz - qz * vy);
     const ty = 2 * (qz * vx - qx * vz);
     const tz = 2 * (qx * vy - qy * vx);
@@ -10957,17 +10957,17 @@ var Vector4 = class {
    * @param {Quaternion} q - The Quaternion to set.
    * @return {Vector4} A reference to this vector.
    */
-  setAxisAngleFromQuaternion(q) {
-    this.w = 2 * Math.acos(q.w);
-    const s = Math.sqrt(1 - q.w * q.w);
+  setAxisAngleFromQuaternion(q2) {
+    this.w = 2 * Math.acos(q2.w);
+    const s = Math.sqrt(1 - q2.w * q2.w);
     if (s < 1e-4) {
       this.x = 1;
       this.y = 0;
       this.z = 0;
     } else {
-      this.x = q.x / s;
-      this.y = q.y / s;
-      this.z = q.z / s;
+      this.x = q2.x / s;
+      this.y = q2.y / s;
+      this.z = q2.z / s;
     }
     return this;
   }
@@ -11726,8 +11726,8 @@ var Matrix4 = class _Matrix4 {
    * @param {Quaternion} q - The Quaternion.
    * @return {Matrix4} A reference to this matrix.
    */
-  makeRotationFromQuaternion(q) {
-    return this.compose(_zero, q, _one);
+  makeRotationFromQuaternion(q2) {
+    return this.compose(_zero, q2, _one);
   }
   /**
    * Sets the rotation component of the transformation matrix, looking from `eye` towards
@@ -12683,8 +12683,8 @@ var Euler = class _Euler {
    * @param {boolean} [update=true] - Whether the internal `onChange` callback should be executed or not.
    * @return {Euler} A reference to this Euler instance.
    */
-  setFromQuaternion(q, order, update) {
-    _matrix$2.makeRotationFromQuaternion(q);
+  setFromQuaternion(q2, order, update) {
+    _matrix$2.makeRotationFromQuaternion(q2);
     return this.setFromRotationMatrix(_matrix$2, order, update);
   }
   /**
@@ -13033,8 +13033,8 @@ var Object3D = class _Object3D extends EventDispatcher {
    * @param {Quaternion} q - The quaternion.
    * @return {Object3D} A reference to this instance.
    */
-  applyQuaternion(q) {
-    this.quaternion.premultiply(q);
+  applyQuaternion(q2) {
+    this.quaternion.premultiply(q2);
     return this;
   }
   /**
@@ -13068,8 +13068,8 @@ var Object3D = class _Object3D extends EventDispatcher {
    *
    * @param {Quaternion} q - The Quaternion
    */
-  setRotationFromQuaternion(q) {
-    this.quaternion.copy(q);
+  setRotationFromQuaternion(q2) {
+    this.quaternion.copy(q2);
   }
   /**
    * Rotates the 3D object along an axis in local space.
@@ -13960,12 +13960,12 @@ var _colorKeywords = {
 };
 var _hslA = { h: 0, s: 0, l: 0 };
 var _hslB = { h: 0, s: 0, l: 0 };
-function hue2rgb(p, q, t) {
+function hue2rgb(p, q2, t) {
   if (t < 0) t += 1;
   if (t > 1) t -= 1;
-  if (t < 1 / 6) return p + (q - p) * 6 * t;
-  if (t < 1 / 2) return q;
-  if (t < 2 / 3) return p + (q - p) * 6 * (2 / 3 - t);
+  if (t < 1 / 6) return p + (q2 - p) * 6 * t;
+  if (t < 1 / 2) return q2;
+  if (t < 2 / 3) return p + (q2 - p) * 6 * (2 / 3 - t);
   return p;
 }
 var Color = class {
@@ -14071,10 +14071,10 @@ var Color = class {
       this.r = this.g = this.b = l;
     } else {
       const p = l <= 0.5 ? l * (1 + s) : l + s - l * s;
-      const q = 2 * l - p;
-      this.r = hue2rgb(q, p, h + 1 / 3);
-      this.g = hue2rgb(q, p, h);
-      this.b = hue2rgb(q, p, h - 1 / 3);
+      const q2 = 2 * l - p;
+      this.r = hue2rgb(q2, p, h + 1 / 3);
+      this.g = hue2rgb(q2, p, h);
+      this.b = hue2rgb(q2, p, h - 1 / 3);
     }
     ColorManagement.colorSpaceToWorking(this, colorSpace);
     return this;
@@ -16406,8 +16406,8 @@ var BufferGeometry = class _BufferGeometry extends EventDispatcher {
    * @param {Quaternion} q - The Quaternion to apply.
    * @return {BufferGeometry} A reference to this instance.
    */
-  applyQuaternion(q) {
-    _m1.makeRotationFromQuaternion(q);
+  applyQuaternion(q2) {
+    _m1.makeRotationFromQuaternion(q2);
     this.applyMatrix4(_m1);
     return this;
   }
@@ -25095,13 +25095,13 @@ var Ring = class {
     return k ? s / k : 0;
   }
   // q in 0..1 over the newest k values (sorts a scratch copy; no allocation).
-  quantile(q, k = this.count) {
+  quantile(q2, k = this.count) {
     k = Math.min(k, this.count);
     if (!k) return 0;
     const s = this._scratch.subarray(0, k);
     for (let j = 0; j < k; j++) s[j] = this.last(j);
     s.sort();
-    return s[Math.min(k - 1, Math.floor(q * k))];
+    return s[Math.min(k - 1, Math.floor(q2 * k))];
   }
 };
 var EventLog = class {
@@ -25135,8 +25135,8 @@ function summarize(values) {
   const s = Float64Array.from(values).sort();
   let sum = 0;
   for (let i = 0; i < n; i++) sum += s[i];
-  const q = (p) => s[Math.min(n - 1, Math.floor(p * n))];
-  return { n, mean: sum / n, min: s[0], p50: q(0.5), p95: q(0.95), p99: q(0.99), max: s[n - 1] };
+  const q2 = (p) => s[Math.min(n - 1, Math.floor(p * n))];
+  return { n, mean: sum / n, min: s[0], p50: q2(0.5), p95: q2(0.95), p99: q2(0.99), max: s[n - 1] };
 }
 
 // src/core/governor.js
@@ -26350,8 +26350,8 @@ var WorldStream = class {
       if (k === "cover") {
         const ly = job.next.layers, ice = job.next.ice;
         for (let j = r0; j < r1; j++) for (let i = 0; i < TILE_CELLS; i++) {
-          const q = j * n + t.ci + i;
-          dst[q] = ly[q * 4] + ly[q * 4 + 1] + (ice ? ice[q] : 0);
+          const q2 = j * n + t.ci + i;
+          dst[q2] = ly[q2 * 4] + ly[q2 * 4 + 1] + (ice ? ice[q2] : 0);
         }
         continue;
       }
@@ -26411,10 +26411,10 @@ function movePlants(pl, dx, dz, size, extra) {
     const each = (fn) => {
       for (const [s, ch] of runs) {
         const d = s.p.data, ox = s.ox, oz = s.oz;
-        for (let c = 0; c < ch.length; c += 4) for (let q = ch[c], e = ch[c] + ch[c + 1]; q < e; q++) {
-          const x = d[q * 4] + ox, z = d[q * 4 + 1] + oz;
+        for (let c = 0; c < ch.length; c += 4) for (let q2 = ch[c], e = ch[c] + ch[c + 1]; q2 < e; q2++) {
+          const x = d[q2 * 4] + ox, z = d[q2 * 4 + 1] + oz;
           if (x < 0 || z < 0 || x >= size || z >= size) continue;
-          fn((z / CHUNK | 0) * perRow + (x / CHUNK | 0), x, z, d[q * 4 + 2], d[q * 4 + 3]);
+          fn((z / CHUNK | 0) * perRow + (x / CHUNK | 0), x, z, d[q2 * 4 + 2], d[q2 * 4 + 3]);
         }
       }
     };
@@ -26429,11 +26429,11 @@ function movePlants(pl, dx, dz, size, extra) {
       }
     }
     each((c, x, z, sz, o) => {
-      const q = at[c]++ * 4;
-      out[q] = x;
-      out[q + 1] = z;
-      out[q + 2] = sz;
-      out[q + 3] = o;
+      const q2 = at[c]++ * 4;
+      out[q2] = x;
+      out[q2 + 1] = z;
+      out[q2 + 2] = sz;
+      out[q2 + 3] = o;
     });
     first = p;
     kinds.push({ name, chunks: new Float32Array(chunks) });
@@ -27222,7 +27222,7 @@ var CloudSeeds = class {
     this.low = [90, 320];
     this.tallK = [0.95, 0.62, 0.38];
     {
-      const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null, lo = q && q.get("cl_low"), tk = q && q.get("cl_tallk");
+      const q2 = typeof location !== "undefined" ? new URLSearchParams(location.search) : null, lo = q2 && q2.get("cl_low"), tk = q2 && q2.get("cl_tallk");
       if (lo) this.low = lo.split(",").map(Number);
       if (tk) this.tallK = tk.split(",").map(Number);
     }
@@ -27304,12 +27304,12 @@ var CloudSeeds = class {
   }
   // (a corner of the slow noise, eased between two of its steps; a method, not a closure: no garbage each frame)
   _at2(a, b, n, w, k) {
-    const L3 = REGION_L, p = mod(a, L3), q = mod(b, L3);
-    return seedHash(p, q, n, 7 + k) * (1 - w) + seedHash(p, q, n + 1, 7 + k) * w;
+    const L3 = REGION_L, p = mod(a, L3), q2 = mod(b, L3);
+    return seedHash(p, q2, n, 7 + k) * (1 - w) + seedHash(p, q2, n + 1, 7 + k) * w;
   }
   // Works one seed out afresh from the weather, its own life, the storms and the powers' marks.
-  one(q) {
-    const G5 = SEED_GRID, C2 = SEED_CELL, i = q % G5, j = q / G5 | 0, d = this.data, o = q * SEED_FLOATS, P = this.place, env = this.env;
+  one(q2) {
+    const G5 = SEED_GRID, C2 = SEED_CELL, i = q2 % G5, j = q2 / G5 | 0, d = this.data, o = q2 * SEED_FLOATS, P = this.place, env = this.env;
     const T = 420 + 480 * seedHash(i, j, 0, 1), ph = this.clock / T + seedHash(i, j, 0, 2), gen = Math.floor(ph), l = ph - gen;
     const life = ss2(0, 0.12, l) * (1 - ss2(0.86, 1, l));
     let jx = 0.14 + 0.72 * seedHash(i, j, gen, 3), jz = 0.14 + 0.72 * seedHash(i, j, gen, 4);
@@ -27338,11 +27338,11 @@ var CloudSeeds = class {
         pz = dz * pull;
       }
     }
-    const dtm = this.clock - this._at[q];
-    this._at[q] = this.clock;
-    let wet = Math.max(this.wet[q] * Math.exp(-dtm / SOAK.tau), wetNow);
+    const dtm = this.clock - this._at[q2];
+    this._at[q2] = this.clock;
+    let wet = Math.max(this.wet[q2] * Math.exp(-dtm / SOAK.tau), wetNow);
     if (wet < 0.01) wet = 0;
-    this.wet[q] = wet;
+    this.wet[q2] = wet;
     cov = cov + (0.95 - cov) * Math.min(1, storm * 1.6);
     const pick3 = seedHash(i, j, gen, 11), tall = seedHash(i, j, gen, 10);
     const build = ss2(0.35, 0.85, kind);
@@ -27374,14 +27374,14 @@ var CloudSeeds = class {
     }
     r = r + (C2 * 0.95 - r) * Math.min(1, storm * 1.3);
     h = h + (820 - h) * Math.min(1, storm * 1.2);
-    let b = this.burn[q], g = this.gather[q];
+    let b = this.burn[q2], g = this.gather[q2];
     if (b > 0 || g > 0) {
       const keep = Math.exp(-dtm / MARK_TAU), lose = dtm / (4 * MARK_TAU);
       b = Math.max(0, b * keep - lose);
       g = Math.max(0, g * keep - lose);
-      if ((this.burn[q] > 0 || this.gather[q] > 0) && b <= 0 && g <= 0) this.marked--;
-      this.burn[q] = b;
-      this.gather[q] = g;
+      if ((this.burn[q2] > 0 || this.gather[q2] > 0) && b <= 0 && g <= 0) this.marked--;
+      this.burn[q2] = b;
+      this.gather[q2] = g;
     }
     let s = on * ss2(0, 0.3, life);
     r *= 0.6 + 0.4 * life;
@@ -27407,28 +27407,28 @@ var CloudSeeds = class {
     d[o + 5] = -(reg - 0.5) * 8 + this.deckUp * (0.75 + 0.5 * seedHash(i, j, gen, 13)) * upper - 5 * storm - SOAK.low * wet + 12 * (lump - 0.5) + lift;
     d[o + 6] = deck;
     d[o + 7] = lump;
-    if (this.freed[q]) d[o + 4] = 0;
+    if (this.freed[q2]) d[o + 4] = 0;
   }
   // All of them at once (at the start, after Reset, and when the place's figures change).
   all() {
-    for (let q = 0; q < SEED_COUNT; q++) this.one(q);
+    for (let q2 = 0; q2 < SEED_COUNT; q2++) this.one(q2);
     this.dirty0 = 0;
     this.dirty1 = SEED_COUNT;
     this.band();
   }
   // A seed changed out of turn (a cloud taken off the grid, a cell left empty): the engine sends it this frame.
-  touch(q) {
-    this.touched.push(q);
+  touch(q2) {
+    this.touched.push(q2);
   }
   // The cell a body left: empty as a burnt one, for the weather's own cloud to grow in over some minutes.
-  emptied(q) {
-    const had = this.burn[q] > 0 || this.gather[q] > 0;
-    this.burn[q] = 1;
-    this.gather[q] = 0;
+  emptied(q2) {
+    const had = this.burn[q2] > 0 || this.gather[q2] > 0;
+    this.burn[q2] = 1;
+    this.gather[q2] = 0;
     if (!had) this.marked++;
-    this._at[q] = this.clock;
-    this.one(q);
-    this.touch(q);
+    this._at[q2] = this.clock;
+    this.one(q2);
+    this.touch(q2);
   }
   // How far the land lifts a cloud's base at a spot of the drifting frame (as one() has it: `follow`), and the
   // lowest a base may stand there against the layer's (14 m clear of the land's mean).
@@ -27462,7 +27462,7 @@ var CloudSeeds = class {
   band() {
     const d = this.data;
     let lo = 0, hi = 0;
-    for (let q = 0, o = 0, n = SEED_COUNT + this.nFree; q < n; q++, o += SEED_FLOATS) if (d[o + 4] > 4e-3) {
+    for (let q2 = 0, o = 0, n = SEED_COUNT + this.nFree; q2 < n; q2++, o += SEED_FLOATS) if (d[o + 4] > 4e-3) {
       lo = Math.min(lo, d[o + 5]);
       hi = Math.max(hi, d[o + 5] + d[o + 3]);
     }
@@ -27562,21 +27562,21 @@ var CloudSeeds = class {
     const G5 = SEED_GRID, C2 = SEED_CELL, d = this.data;
     const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach = R + C2;
     if (reach * 2 >= SEED_PERIOD) {
-      for (let q = 0; q < SEED_COUNT; q++) this._mark(q, 1, burn, gather, heal, dt);
+      for (let q2 = 0; q2 < SEED_COUNT; q2++) this._mark(q2, 1, burn, gather, heal, dt);
       return;
     }
     const i0 = Math.floor((fx2 - reach) / C2), i1 = Math.floor((fx2 + reach) / C2), j0 = Math.floor((fz - reach) / C2), j1 = Math.floor((fz + reach) / C2);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const q = mod(j, G5) * G5 + mod(i, G5), o = q * SEED_FLOATS;
+      const q2 = mod(j, G5) * G5 + mod(i, G5), o = q2 * SEED_FLOATS;
       let dx = d[o] - fx2, dz = d[o + 1] - fz;
       dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
       dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
       const f = 1 - ss2(0.35, 1, Math.hypot(dx, dz) / (R + 0.6 * d[o + 2]));
-      if (f > 0) this._mark(q, f, burn, gather, heal, dt);
+      if (f > 0) this._mark(q2, f, burn, gather, heal, dt);
     }
   }
-  _mark(q, f, burn, gather, heal, dt) {
-    let b = this.burn[q], g = this.gather[q];
+  _mark(q2, f, burn, gather, heal, dt) {
+    let b = this.burn[q2], g = this.gather[q2];
     const had = b > 0 || g > 0;
     const db = Math.min(1, burn * f * dt), dg = Math.min(1, gather * f * dt);
     const eat = Math.min(db, g), fill = Math.min(dg, b);
@@ -27587,13 +27587,13 @@ var CloudSeeds = class {
     g *= k;
     if (b < 2e-3) b = 0;
     if (g < 2e-3) g = 0;
-    this.burn[q] = b;
-    this.gather[q] = g;
+    this.burn[q2] = b;
+    this.gather[q2] = g;
     if (!had && (b > 0 || g > 0)) {
       this.marked++;
-      this._at[q] = this.clock;
+      this._at[q2] = this.clock;
     } else if (had && b <= 0 && g <= 0) this.marked--;
-    this.one(q);
+    this.one(q2);
   }
   // The menu's Reset: the powers' marks and the storms go; the weather is as its clock has it.
   reset() {
@@ -27741,16 +27741,16 @@ var CloudBodies = class {
     this.fed = 0;
   }
   // Takes the cloud of cell q off the grid: a body from now on. Its slot, or -1 (no cloud there, or no room).
-  wake(q) {
-    const sd = this.seeds, d = sd.data, o = q * SEED_FLOATS;
-    if (sd.freed[q] || d[o + 4] < 0.3 || d[o + 6] > 0.5) return -1;
+  wake(q2) {
+    const sd = this.seeds, d = sd.data, o = q2 * SEED_FLOATS;
+    if (sd.freed[q2] || d[o + 4] < 0.3 || d[o + 6] > 0.5) return -1;
     if (this.n >= FREE_MAX) {
       this._makeRoom();
       return -1;
     }
     const k = this.n++, f = (SEED_COUNT + k) * SEED_FLOATS;
     for (let i = 0; i < SEED_FLOATS; i++) d[f + i] = d[o + i];
-    this.home[k] = q;
+    this.home[k] = q2;
     this.vx[k] = 0;
     this.vz[k] = 0;
     this.y[k] = 0;
@@ -27777,9 +27777,9 @@ var CloudBodies = class {
     this.b0[k] = d[o + 5];
     this.rest[k] = 0;
     this.out[k] = 0;
-    sd.freed[q] = k + 1;
+    sd.freed[q2] = k + 1;
     d[o + 4] = 0;
-    sd.touch(q);
+    sd.touch(q2);
     sd.nFree = this.n;
     this.moved = true;
     return k;
@@ -27796,11 +27796,11 @@ var CloudBodies = class {
   // A body goes: the cell it left stands empty for some minutes (as a burnt one does), then the weather's own cloud
   // grows there. The last body takes its slot.
   _remove(k, heat = true) {
-    const sd = this.seeds, d = sd.data, q = this.home[k], last = this.n - 1, H = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
+    const sd = this.seeds, d = sd.data, q2 = this.home[k], last = this.n - 1, H = this.head, f0 = (SEED_COUNT + k) * SEED_FLOATS;
     if (heat) this._heat(d[f0], d[f0 + 1], d[f0 + 2] + HOT2.margin, this.y[k] < -2);
-    if (q >= 0) {
-      sd.freed[q] = 0;
-      sd.emptied(q);
+    if (q2 >= 0) {
+      sd.freed[q2] = 0;
+      sd.emptied(q2);
     }
     if (H.k === k) {
       H.on = false;
@@ -27871,13 +27871,13 @@ var CloudBodies = class {
       const i0 = Math.floor((Math.min(fx2, ex) - rc - C2) / C2), i1 = Math.floor((Math.max(fx2, ex) + rc + C2) / C2), j0 = Math.floor((Math.min(fz, ez) - rc - C2) / C2), j1 = Math.floor((Math.max(fz, ez) + rc + C2) / C2);
       if ((i1 - i0 + 1) * (j1 - j0 + 1) > 1600) continue;
       for (let j = j0; j <= j1; j++) for (let ii = i0; ii <= i1; ii++) {
-        const q = mod2(j, G5) * G5 + mod2(ii, G5), s = q * SEED_FLOATS;
-        if (sd.freed[q] || d[s + 4] < 0.3) continue;
+        const q2 = mod2(j, G5) * G5 + mod2(ii, G5), s = q2 * SEED_FLOATS;
+        if (sd.freed[q2] || d[s + 4] < 0.3) continue;
         const bx = wrap2(d[s] - fx2), bz = wrap2(d[s + 1] - fz);
         const t = L3 > 0 ? clamp5(bx * F[o + 5] + bz * F[o + 6], 0, L3) : 0;
         const reach = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
         if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach) {
-          const k = this.wake(q);
+          const k = this.wake(q2);
           if (k >= 0) this.onlyF[k] = kind === F_BODY ? 1 : 0;
         }
       }
@@ -28133,7 +28133,7 @@ var CloudBodies = class {
       x = mod2(x + vx * dk, SEED_PERIOD);
       z = mod2(z + vz * dk, SEED_PERIOD);
       if (this.onlyF[k] && w <= 0 && this.home[k] >= 0 && this.out[k] <= 0 && vx * vx + vz * vz < 2.5) {
-        const q = this.home[k] * SEED_FLOATS, ex = wrap2(d[q] - x), ez = wrap2(d[q + 1] - z);
+        const q2 = this.home[k] * SEED_FLOATS, ex = wrap2(d[q2] - x), ez = wrap2(d[q2 + 1] - z);
         if (ex * ex + ez * ez < GLIDE.home * GLIDE.home) {
           this.vx[k] = vx;
           this.vz[k] = vz;
@@ -28146,9 +28146,9 @@ var CloudBodies = class {
         x = mod2(x + ex * a, SEED_PERIOD);
         z = mod2(z + ez * a, SEED_PERIOD);
         glide = true;
-        this.r0[k] += (d[q + 2] - this.r0[k]) * a;
-        this.h0[k] += (d[q + 3] - this.h0[k]) * a;
-        this.b0[k] += (d[q + 5] - this.b0[k]) * a;
+        this.r0[k] += (d[q2 + 2] - this.r0[k]) * a;
+        this.h0[k] += (d[q2 + 3] - this.h0[k]) * a;
+        this.b0[k] += (d[q2 + 5] - this.b0[k]) * a;
       }
       if (tf !== 1 && this.driftV) {
         x = mod2(x + (tf - 1) * this.driftV[0] * dt, SEED_PERIOD);
@@ -28293,11 +28293,11 @@ var CloudBodies = class {
   // Body k, standing where the cell it left would have its cloud, is that cell's cloud again: nothing changes in the
   // sky (GLIDE).
   _homeQuiet(k) {
-    const sd = this.seeds, q = this.home[k];
+    const sd = this.seeds, q2 = this.home[k];
     this.home[k] = -1;
-    sd.freed[q] = 0;
-    sd.one(q);
-    sd.touch(q);
+    sd.freed[q2] = 0;
+    sd.one(q2);
+    sd.touch(q2);
     this._remove(k, false);
     this.moved = true;
   }
@@ -28305,11 +28305,11 @@ var CloudBodies = class {
   // (the volume follows fast there too, where the cloud is back: until build 950 the whole box followed fast while any
   // body moved; since then only round the bodies (HOT), and _remove marks only where this one was)
   _home(k) {
-    const sd = this.seeds, q = this.home[k], o = q * SEED_FLOATS, d = sd.data;
+    const sd = this.seeds, q2 = this.home[k], o = q2 * SEED_FLOATS, d = sd.data;
     this.home[k] = -1;
-    sd.freed[q] = 0;
-    sd.one(q);
-    sd.touch(q);
+    sd.freed[q2] = 0;
+    sd.one(q2);
+    sd.touch(q2);
     this._heat(d[o], d[o + 1], d[o + 2] + HOT2.margin, false);
     this.out[k] = 1;
     this._remove(k);
@@ -28737,7 +28737,7 @@ var CloudPush = class {
         const lk = this._lk[i];
         if (lk <= 0 || bd.isP[i] || bd.head.on && i === bd.head.k) continue;
         let near = false;
-        for (let q2 = 0; q2 < m; q2++) if (Math.hypot(this._lx[i] - R[q2 * 4], this._lz[i] - R[q2 * 4 + 1]) < R[q2 * 4 + 2] + 0.5 * this._lr[i]) {
+        for (let q3 = 0; q3 < m; q3++) if (Math.hypot(this._lx[i] - R[q3 * 4], this._lz[i] - R[q3 * 4 + 1]) < R[q3 * 4 + 2] + 0.5 * this._lr[i]) {
           near = true;
           break;
         }
@@ -28749,20 +28749,20 @@ var CloudPush = class {
         }
       }
       if (best < 0) break;
-      const q = m++ * 4;
-      R[q] = this._lx[best];
-      R[q + 1] = this._lz[best];
-      R[q + 2] = Math.max(RC.width * this._lr[best], 60);
-      R[q + 3] = this._lk[best];
+      const q2 = m++ * 4;
+      R[q2] = this._lx[best];
+      R[q2 + 1] = this._lz[best];
+      R[q2 + 2] = Math.max(RC.width * this._lr[best], 60);
+      R[q2 + 3] = this._lk[best];
     }
     for (let i = 0; i < bd.n && m > 0; i++) {
       const lk = this._lk[i];
       if (lk <= 0 || bd.isP[i] || bd.head.on && i === bd.head.k) continue;
-      for (let q = 0; q < m * 4; q += 4) {
-        const dd = Math.hypot(this._lx[i] - R[q], this._lz[i] - R[q + 1]);
-        if (dd < R[q + 2] + 0.5 * this._lr[i]) {
-          R[q + 2] = Math.min(Math.max(R[q + 2], dd + RC.width * this._lr[i]), RC.wide);
-          R[q + 3] = Math.max(R[q + 3], lk);
+      for (let q2 = 0; q2 < m * 4; q2 += 4) {
+        const dd = Math.hypot(this._lx[i] - R[q2], this._lz[i] - R[q2 + 1]);
+        if (dd < R[q2 + 2] + 0.5 * this._lr[i]) {
+          R[q2 + 2] = Math.min(Math.max(R[q2 + 2], dd + RC.width * this._lr[i]), RC.wide);
+          R[q2 + 3] = Math.max(R[q2 + 3], lk);
           break;
         }
       }
@@ -28780,10 +28780,10 @@ var CloudPush = class {
     } else this._fallAge = 0;
     if (m > 0 && P && P.storms) {
       this._rainAge += dt;
-      for (let q = 0; q < m * 4; q += 4) {
+      for (let q2 = 0; q2 < m * 4; q2 += 4) {
         const i = this._free(P, 0);
         if (i < 0) break;
-        this._rainIn(P, i, R[q], R[q + 1], R[q + 2], RC.call[0] + (RC.call[1] - RC.call[0]) * R[q + 3], RC.fall * R[q + 3], this._rainAge, false);
+        this._rainIn(P, i, R[q2], R[q2 + 1], R[q2 + 2], RC.call[0] + (RC.call[1] - RC.call[0]) * R[q2 + 3], RC.fall * R[q2 + 3], this._rainAge, false);
       }
     } else this._rainAge = 0;
     if (!P || typeof P._strike !== "function") return;
@@ -29006,11 +29006,11 @@ async function initGPU(canvas2, opt = {}) {
   }
   if (!adapter) throw new Problem("The graphics chip was not offered", "The browser has WebGPU but did not hand over the graphics chip. Closing other tabs and reloading sometimes helps.");
   const info = adapter.info || {};
-  const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("");
-  const bare = q.has("bare"), without = (q.get("without") || "").split(",");
+  const q2 = typeof location !== "undefined" ? new URLSearchParams(location.search) : new URLSearchParams("");
+  const bare = q2.has("bare"), without = (q2.get("without") || "").split(",");
   const features = bare ? [] : WANTED.filter((f) => adapter.features.has(f) && !without.includes(f));
   const lim = adapter.limits;
-  const tex16 = bare || q.has("tex16");
+  const tex16 = bare || q2.has("tex16");
   const requiredLimits = {
     maxStorageTexturesPerShaderStage: Math.min(8, lim.maxStorageTexturesPerShaderStage),
     maxStorageBuffersPerShaderStage: Math.min(10, lim.maxStorageBuffersPerShaderStage),
@@ -29103,6 +29103,13 @@ function readbackPresent(gpu2, encoder, texture, w, h) {
   };
 }
 
+// src/core/mobile.js
+var q = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+var through = Number(q.get("phase")) || Infinity;
+var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
+var terrainDetail = phaseOn(2, "terrain");
+var lowLod = q.get("lod") === "low";
+
 // src/gpu/terrainlod.js
 var GRID = 16;
 var LEAF = 16;
@@ -29193,8 +29200,10 @@ var TerrainLOD = class {
       this._wSize = world2.size;
     }
   }
+  // Keep the tested edge relationships. Apply the lower budget to the whole
+  // hierarchy so the CPU and the morph in the vertex stage stay in lockstep.
   setDetail(range0) {
-    this.range0 = range0;
+    this.range0 = terrainDetail && lowLod ? Math.min(27.5, range0) : range0;
   }
   // The root square centred on the world, in the coordinates of the window whose corner is at (x0, z0) in it.
   // (Every corner is a whole number of leaves: the window moves in steps of 384 m.)
@@ -29377,8 +29386,8 @@ var TerrainLOD = class {
       const o = 4 + i * 8, ax = c[o], az = c[o + 1], bx = c[o + 2] - ax, bz = c[o + 3] - az, L22 = bx * bx + bz * bz;
       const t = L22 > 1e-6 ? Math.min(1, Math.max(0, ((mx - ax) * bx + (mz - az) * bz) / L22)) : 0;
       const e = Math.hypot(mx - ax - bx * t, mz - az - bz * t), r = c[o + 4];
-      const q = c[o + 5] > 0.5 ? Math.abs(e - r) : Math.max(e - r, 0);
-      if (q < dc) dc = q;
+      const q2 = c[o + 5] > 0.5 ? Math.abs(e - r) : Math.max(e - r, 0);
+      if (q2 < dc) dc = q2;
     }
     const d = Math.sqrt(d2), de = Math.min(d, d * c[1] + c[2] * Math.max(dc - hd2, 0));
     return de * de;
@@ -37047,7 +37056,7 @@ var Sim = class _Sim {
     this.grassBuf = device.createBuffer({ label: "grass near", size: GRASS_GRID * GRASS_GRID * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC });
     this.flora4 = new Float32Array(16);
     this.farOn = [false, false];
-    this.farBuf = GRASS_FAR.map((q, k) => device.createBuffer({ label: "grass ring " + k, size: q.grid * q.grid * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC }));
+    this.farBuf = GRASS_FAR.map((q2, k) => device.createBuffer({ label: "grass ring " + k, size: q2.grid * q2.grid * 64, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_SRC }));
     this.farBuf0 = this.farBuf[0];
     this.farBuf1 = this.farBuf[1];
     const kn = n;
@@ -37201,10 +37210,10 @@ var Sim = class _Sim {
       case "L": {
         const d = new Uint16Array(W * 4);
         for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) {
-          const q = k * 4;
-          d[o] = h16(lyB[q]);
-          d[o + 1] = h16(lyB[q + 1]);
-          d[o + 2] = h16(lyB[q + 2]);
+          const q2 = k * 4;
+          d[o] = h16(lyB[q2]);
+          d[o + 1] = h16(lyB[q2 + 1]);
+          d[o + 2] = h16(lyB[q2 + 2]);
         }
         return d;
       }
@@ -37279,15 +37288,15 @@ var Sim = class _Sim {
       }
       case "wind": {
         const d = new Uint16Array(W * 4), wx = toHalf(map2.meta.wind[0]), wz = toHalf(map2.meta.wind[1]);
-        for (let q = 0; q < W; q++) {
-          d[q * 4] = wx;
-          d[q * 4 + 1] = wz;
+        for (let q2 = 0; q2 < W; q2++) {
+          d[q2 * 4] = wx;
+          d[q2 * 4 + 1] = wz;
         }
         return d;
       }
       case "grav": {
         const d = new Uint16Array(W * 4), one2 = toHalf(1);
-        for (let q = 0; q < W; q++) d[q * 4] = one2;
+        for (let q2 = 0; q2 < W; q2++) d[q2 * 4] = one2;
         return d;
       }
       // lit everywhere to begin with; the shadows grow in over the first frames
@@ -37318,10 +37327,10 @@ var Sim = class _Sim {
       case "L0": {
         const d = new Uint16Array(W * 4);
         for (let j = 0, o = 0; j < h; j++) for (let k = (j0 + j) * n + i0, e = k + w; k < e; k++, o += 4) {
-          const q = k * 4;
-          d[o] = h16(lyB[q]);
-          d[o + 1] = h16(lyB[q + 1]);
-          d[o + 2] = h16(lyB[q + 3]);
+          const q2 = k * 4;
+          d[o] = h16(lyB[q2]);
+          d[o + 1] = h16(lyB[q2 + 1]);
+          d[o + 2] = h16(lyB[q2 + 3]);
           d[o + 3] = ice ? h16(iceB[k]) : 0;
         }
         return d;
@@ -37465,9 +37474,9 @@ var Sim = class _Sim {
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
     const enc1 = device.createCommandEncoder({ label: "window moves 1" }), enc2 = device.createCommandEncoder({ label: "window moves 2" }), othOf = {};
     const s = this.steps, k = this.schedule;
-    const q = this.moveQuery && !this._moveQBusy ? this.moveQuery : null;
-    const stamp = (enc, i, end) => enc.beginComputePass({ label: "window move copies", timestampWrites: end ? { querySet: q, endOfPassWriteIndex: i } : { querySet: q, beginningOfPassWriteIndex: i } }).end();
-    if (q) {
+    const q2 = this.moveQuery && !this._moveQBusy ? this.moveQuery : null;
+    const stamp = (enc, i, end) => enc.beginComputePass({ label: "window move copies", timestampWrites: end ? { querySet: q2, endOfPassWriteIndex: i } : { querySet: q2, beginningOfPassWriteIndex: i } }).end();
+    if (q2) {
       stamp(enc1, 0, false);
       stamp(enc2, 2, false);
     }
@@ -37484,7 +37493,7 @@ var Sim = class _Sim {
       moved(enc1, st.tex, this.scratch[fmt], n, 1, di, dj);
       enc1.copyTextureToTexture({ texture: this.scratch[fmt] }, { texture: st.tex }, [n, n, 1]);
     }
-    if (q) stamp(enc1, 1, true);
+    if (q2) stamp(enc1, 1, true);
     device.queue.submit([enc1.finish()]);
     const job = this._ahead, ready = job && job.key === this._aheadKey(dx, dz) && job.i >= job.list.length && this._isMap(job.next) ? job.data : null;
     this._ahead = null;
@@ -37493,13 +37502,13 @@ var Sim = class _Sim {
       this.writeRect(it.field ? othOf[it.name] : it.still.tex, it.fn, it.depth, it.bytes, data, it.r);
     }
     if (this.kept.size) this._restore(dx, dz, othOf);
-    if (q) {
+    if (q2) {
       stamp(enc2, 3, true);
-      enc2.resolveQuerySet(q, 0, 4, this.moveQBuf, 0);
+      enc2.resolveQuerySet(q2, 0, 4, this.moveQBuf, 0);
       enc2.copyBufferToBuffer(this.moveQBuf, 0, this.moveQRead, 0, 32);
     }
     device.queue.submit([enc2.finish()]);
-    if (q) {
+    if (q2) {
       this._moveQBusy = true;
       const rb = this.moveQRead;
       rb.mapAsync(GPUMapMode.READ).then(() => {
@@ -37528,11 +37537,11 @@ var Sim = class _Sim {
     const m = this.map, cn = m.size / m.cell / nw;
     for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
       if (!(ci > 0 ? i >= nw - ci : ci < 0 ? i < -ci : false) && !(cj > 0 ? j >= nw - cj : cj < 0 ? j < -cj : false)) continue;
-      const q2 = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
-      this.cover[q2] = m.cover[mk];
-      this.coverWater[q2] = 0;
-      this.coverWind[q2 * 2] = m.meta.wind[0];
-      this.coverWind[q2 * 2 + 1] = m.meta.wind[1];
+      const q3 = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
+      this.cover[q3] = m.cover[mk];
+      this.coverWater[q3] = 0;
+      this.coverWind[q3 * 2] = m.meta.wind[0];
+      this.coverWind[q3 * 2 + 1] = m.meta.wind[1];
     }
     this.coverGen = (this.coverGen || 0) + 1;
     this.probeReady = false;
@@ -37715,13 +37724,13 @@ var Sim = class _Sim {
         for (let gj = 0; gj < C2; gj += G5) for (let gi = 0; gi < C2; gi += G5) {
           let hit = false;
           for (let j = gj; j < gj + G5 && !hit; j++) for (let i = gi; i < gi + G5 && !hit; i++) {
-            const q = (j * C2 + i) * 8, k = (r.j0 + j) * n + r.i0 + i;
+            const q2 = (j * C2 + i) * 8, k = (r.j0 + j) * n + r.i0 + i;
             if (hb) {
-              const v = hb[q] | hb[q + 1] << 8;
+              const v = hb[q2] | hb[q2 + 1] << 8;
               if (v < 32768 && v > thr[bl ? bl[k] : 0]) hit = true;
             }
             if (!hit && hg) {
-              const v = hg[q] | hg[q + 1] << 8;
+              const v = hg[q2] | hg[q2 + 1] << 8;
               if (v < 32768 && v > thr[tl ? tl[k] : 0]) hit = true;
             }
           }
@@ -38527,30 +38536,30 @@ var PortalView = class {
     const n = e.parts.terrain ? L22.select(VP, eye[0], eye[2], eye[1], e.parts.farLand === false) : 0;
     if (n) e.device.queue.writeBuffer(this.instVB, 0, L22.inst, 0, n * 4);
     this.pieces = n;
-    const q = this.ubo.data;
-    q.set(u.subarray(0, FRAME_FLOATS));
-    q.set(VP, 0);
-    q.set(this._inv, 16);
-    q[32] = eye[0];
-    q[33] = eye[1];
-    q[34] = eye[2];
-    q[60] = this.w;
-    q[61] = this.h;
-    q[62] = 1 / this.w;
-    q[63] = 1 / this.h;
-    q[64] = L22.range0;
-    q[66] = L22.hc;
-    q[75] = 2 * Math.tan(cam.fov / 2) / (sy * this.h);
+    const q2 = this.ubo.data;
+    q2.set(u.subarray(0, FRAME_FLOATS));
+    q2.set(VP, 0);
+    q2.set(this._inv, 16);
+    q2[32] = eye[0];
+    q2[33] = eye[1];
+    q2[34] = eye[2];
+    q2[60] = this.w;
+    q2[61] = this.h;
+    q2[62] = 1 / this.w;
+    q2[63] = 1 / this.h;
+    q2[64] = L22.range0;
+    q2[66] = L22.hc;
+    q2[75] = 2 * Math.tan(cam.fov / 2) / (sy * this.h);
     const V = this._V;
-    q[76] = V[0];
-    q[77] = V[4];
-    q[78] = V[8];
-    q[80] = V[1];
-    q[81] = V[5];
-    q[82] = V[9];
-    q[87] = 1e3;
-    q.set(cam.viewProj, 460);
-    e.device.queue.writeBuffer(this.ubo, 0, q);
+    q2[76] = V[0];
+    q2[77] = V[4];
+    q2[78] = V[8];
+    q2[80] = V[1];
+    q2[81] = V[5];
+    q2[82] = V[9];
+    q2[87] = 1e3;
+    q2.set(cam.viewProj, 460);
+    e.device.queue.writeBuffer(this.ubo, 0, q2);
   }
   // The pass that draws the view (before the main picture; cur: the cloud history this frame reads).
   encode(enc, cur, c) {
@@ -39502,7 +39511,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
   let nFar = textureSample(tNoise, sTri, wuv(xz, 331.0) + vec2f(0.37, 0.11));
   let nMid = textureSample(tNoise, sTri, wuv(xz, 41.0));
-  let nNear = textureSample(tNoise, sTri, wuv(xz, 4.7));
+  ${terrainDetail ? `let surfaceDetail=1.-smoothstep(${lowLod ? "44.,88." : "82.,157."},dist);
+  var nNear = vec4f(.5);
+  let uvDetail=wuv(xz,4.7);
+  let gradX=dpdx(uvDetail);let gradY=dpdy(uvDetail);
+  if(surfaceDetail>0.){nNear=mix(nNear,textureSampleGrad(tNoise,sTri,uvDetail,gradX,gradY),surfaceDetail);}` : "let surfaceDetail=1.; let nNear = textureSample(tNoise, sTri, wuv(xz, 4.7));"}
   let wd = F.wind.xy;
   let along = dot(xz, wd);
   // sand ripples: big ones a couple of metres apart that show from afar, fine ones under the feet
@@ -39720,7 +39733,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
   // (and the ground the earth power drew up: fresh rock)
-  let rockAmt = max(max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
+  let elevation=max(0.,ground-F.map.w);
+  let highland=smoothstep(48.,355.,elevation+(nFar.g-.5)*68.);
+  let ledge=${terrainDetail ? "smoothstep(.50,1.19,slope+.085*highland+.16*(nMid.b-.5))" : "smoothstep(.95,1.3,slope)"};
+  let rockAmt = max(max(P.r, ledge * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
   // streaks down the fall line of steep ground (the weathering of rock faces; the gullies snow keeps to on them),
   // read along whichever diagonal runs nearer the slope's contour (one alone runs along the contour on some faces,
   // and its streaks became stripes along the slope). In world metres.
@@ -39786,6 +39802,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // growth: the ground under grass and scrub, straw-dry or green
   let turf = mix(F.pal[9].rgb, F.pal[10].rgb, P.a) * (0.8 + 0.4 * nNear.g);
   c = mix(c, turf, clamp(S.z * 1.3, 0.0, 1.0) * (0.5 + 0.5 * P.a) * (1.0 - rockAmt));
+  ${terrainDetail ? `// Lowland green, high dry meadow and sediment bands on exposed cuts.
+  let meadow=clamp(S.z*1.65,0.,1.)*(1.-rockAmt);
+  c*=mix(vec3f(1.),mix(vec3f(.88,1.07,.91),vec3f(1.13,1.01,.82),highland),meadow);
+  let beds=abs(fract(ground*.155+.41*nMid.g+.72*nFar.a)-.5);
+  c*=1.+rockAmt*surfaceDetail*(.085-.17*smoothstep(.23,.48,beds));` : ""}
 
   // ---- sand
   // (its edge read through a little noise, where there is some sand to speak of: a thin drift over the wadi's floor,
@@ -39975,7 +39996,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
   // (grass bloom has grown stands up through the snow: hidden under it, it showed only where the clumps are drawn one by
   // one near the eye, a patch that moved with the eye)
-  let snow = snowCover * (1.0 - 0.85 * grown);
+  let snow = snowCover * (1.0 - 0.85 * grown)${terrainDetail ? " * (1. - .41*ledge*(1.-highland*.77)*(1.-smoothstep(.14,.6,L.y)))" : ""};
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
@@ -40277,8 +40298,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
   let hasPbr = ${usePbrTex ? "textureDimensions(tPbrAlb).x >= 64u" : "arrayLength(&pbrAtlas) >= 2000000u"};
-  let pbrK = (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
-  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
+  let pbrK = surfaceDetail * (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let nearK = surfaceDetail * (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
   if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
     let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);
@@ -40332,7 +40353,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let pNx = pb.nrm.x * pNrmW * pbrK;
     let pNz = pb.nrm.y * pNrmW * pbrK;
     let pTilt = select(vec2f(pNx, pNz), wd * pNx + vec2f(-wd.y, wd.x) * pNz, pTile == 0u);
-    n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));
+    ${terrainDetail ? `let wallAxis=select(vec3f(1.,0.,0.),vec3f(0.,0.,1.),abs(n.x)>abs(n.z));
+    let delta=select(vec3f(pTilt.x,0.,pTilt.y),wallAxis*pNx+vec3f(0.,pNz,0.),wallMode);
+    n=normalize(n+delta-n*dot(n,delta));` : "n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));"}
     // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, twigs, leaf litter, ripples & cracks
     cav *= mix(1.0, 0.42 + 0.64 * pb.ao, pbrK * 0.86);
     let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
@@ -41616,7 +41639,7 @@ function kapok(far = false) {
   for (let b = 0; b < (far ? 0 : 6); b++) {
     const az = b / 6 * Math.PI * 2 + 0.4, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.11, sz = ca * 0.11;
     const top = [ca * 0.56, 5.2 + 0.6 * (b % 2), sa * 0.56], out = [ca * (3.1 + 0.45 * (b % 3)), -0.25, sa * (3.1 + 0.45 * (b % 3))], foot = [ca * 0.44, -0.35, sa * 0.44];
-    const p = [top, out, foot].map((q) => [m.vert(q[0] + sx, q[1], q[2] + sz, -sa, 0.2, ca, 0, 12.2), m.vert(q[0] - sx, q[1], q[2] - sz, sa, 0.2, -ca, 0, 12.4)]);
+    const p = [top, out, foot].map((q2) => [m.vert(q2[0] + sx, q2[1], q2[2] + sz, -sa, 0.2, ca, 0, 12.2), m.vert(q2[0] - sx, q2[1], q2[2] - sz, sa, 0.2, -ca, 0, 12.4)]);
     m.tri(p[0][0], p[1][0], p[2][0]);
     m.tri(p[0][1], p[2][1], p[1][1]);
     m.quad(p[0][0], p[0][1], p[1][1], p[1][0]);
@@ -41910,9 +41933,9 @@ function reed() {
     m.tri(a, bb, t);
     if (b % 3 === 0) {
       const hx = bx + dx * out * len2 * 2, hz = bz + dz * out * len2 * 2, hy = len2 * 0.86;
-      const p = m.vert(hx - sx * 0.035, hy, hz - sz * 0.035, 0, 1, 0, 0.9, 3.05), q = m.vert(hx + sx * 0.035, hy, hz + sz * 0.035, 0, 1, 0, 0.9, 3.05);
-      m.tri(p, q, m.vert(hx, hy + 0.2, hz, 0, 1, 0, 1, 3.05));
-      m.tri(q, p, m.vert(hx, hy - 0.1, hz, 0, 1, 0, 0.85, 3.05));
+      const p = m.vert(hx - sx * 0.035, hy, hz - sz * 0.035, 0, 1, 0, 0.9, 3.05), q2 = m.vert(hx + sx * 0.035, hy, hz + sz * 0.035, 0, 1, 0, 0.9, 3.05);
+      m.tri(p, q2, m.vert(hx, hy + 0.2, hz, 0, 1, 0, 1, 3.05));
+      m.tri(q2, p, m.vert(hx, hy - 0.1, hz, 0, 1, 0, 0.85, 3.05));
     }
   }
   return m;
@@ -43697,7 +43720,7 @@ function buildGroves(coarse, least = 0.3) {
     a.push(x, z, coarseHeightAt(coarse, x, z), Math.min(c, 0.999) + 2 * what);
   }
   const all2 = [], chunks = [];
-  for (const [b, a] of [...buckets.entries()].sort((p, q) => p[0] - q[0])) {
+  for (const [b, a] of [...buckets.entries()].sort((p, q2) => p[0] - q2[0])) {
     chunks.push(all2.length / 4, a.length / 4, (b % per + 0.5) * GROVE_CHUNK, (Math.floor(b / per) + 0.5) * GROVE_CHUNK);
     for (const v of a) all2.push(v);
   }
@@ -44197,7 +44220,7 @@ var Plants = class {
     if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4;
     for (const k of this.kinds) {
-      const nk = pl.kinds.find((q) => q.name === k.name);
+      const nk = pl.kinds.find((q2) => q2.name === k.name);
       k.chunks = nk ? nk.chunks : new Float32Array(0);
     }
     this._chunkSizes(pl.data);
@@ -44258,8 +44281,8 @@ var Plants = class {
     else z1 += sz;
     const y0 = lod.yMin, y1 = lod.yMax;
     for (let i = 0; i < 16; i += 4) {
-      const a = p[i], b = p[i + 1], q = p[i + 2];
-      if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + q * (q > 0 ? z1 : z0) + p[i + 3] < 0) return false;
+      const a = p[i], b = p[i + 1], q2 = p[i + 2];
+      if (a * (a > 0 ? x1 : x0) + b * (b > 0 ? y1 : y0) + q2 * (q2 > 0 ? z1 : z0) + p[i + 3] < 0) return false;
     }
     return true;
   }
@@ -44349,8 +44372,8 @@ var Plants = class {
         tris += run.opaqueCount / 3 * count;
       }
       if (run.cutoutCount && cr && !noCards) {
-        const q = (nc - 1) * 5;
-        if (nc && cr[q] === run.cutoutFirst && cr[q + 1] === run.cutoutCount && cr[q + 2] === run.baseVertex && cr[q + 3] + cr[q + 4] === at) cr[q + 4] += count;
+        const q2 = (nc - 1) * 5;
+        if (nc && cr[q2] === run.cutoutFirst && cr[q2 + 1] === run.cutoutCount && cr[q2 + 2] === run.baseVertex && cr[q2 + 3] + cr[q2 + 4] === at) cr[q2 + 4] += count;
         else if (nc * 5 + 5 <= cr.length) {
           cr[nc * 5] = run.cutoutFirst;
           cr[nc * 5 + 1] = run.cutoutCount;
@@ -44728,10 +44751,10 @@ var Plants = class {
     this._regrowTick(dt);
     if (sword2) this._giantTick(sword2, dt);
     this._fall(sword2, dt);
-    const D = this._data, q = this.engine.device.queue;
+    const D = this._data, q2 = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) {
       const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id];
-      q.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4);
+      q2.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4);
       this._dirtyLo[id] = -1;
       this.cutStats.uploads++;
     }
@@ -45232,8 +45255,8 @@ var Plants = class {
   _regrowAdd(ki, i, ax, az, size, secs) {
     const L3 = this._regrow || (this._regrow = []);
     let e = null;
-    for (const q of L3) if (!q.on) {
-      e = q;
+    for (const q2 of L3) if (!q2.on) {
+      e = q2;
       break;
     }
     if (!e) {
@@ -45290,13 +45313,13 @@ var Plants = class {
       if (b[o + 3] !== 9 || b[o + 6] <= 0 || Math.round(b[o + 7]) !== 5) continue;
       const ax = b[o] + wp[0], az = b[o + 1] + wp[1];
       let g = null;
-      for (const q of G5) if (q.on && hypP(q.ax - ax, q.az - az) < 8) {
-        g = q;
+      for (const q2 of G5) if (q2.on && hypP(q2.ax - ax, q2.az - az) < 8) {
+        g = q2;
         break;
       }
       if (!g) {
-        for (const q of G5) if (!q.on) {
-          g = q;
+        for (const q2 of G5) if (!q2.on) {
+          g = q2;
           break;
         }
         if (!g && G5.length < G_PLACES) {
@@ -45305,7 +45328,7 @@ var Plants = class {
         }
         if (!g) {
           g = G5[0];
-          for (const q of G5) if (q.t0 < g.t0) g = q;
+          for (const q2 of G5) if (q2.t0 < g.t0) g = q2;
         }
         g.on = true;
         g.ax = ax;
@@ -45396,7 +45419,7 @@ var Plants = class {
       this._stageDirty = true;
       this._stumpsDirty = true;
     }
-    const warm = !!(sw && sw.warm > 0), R = this._stage, q = this.engine.device.queue;
+    const warm = !!(sw && sw.warm > 0), R = this._stage, q2 = this.engine.device.queue;
     if (this._stumpsDirty) {
       const FS = this._firstS, NS = this._countS, base = MAX_CUT_TREES * 2;
       let n2 = 0;
@@ -45422,7 +45445,7 @@ var Plants = class {
         }
         this._countF[ki] = base + n2 - this._firstF[ki];
       }
-      if (n2) q.writeBuffer(this.cutBuf, base * PIECE * 4, R, base * PIECE, n2 * PIECE);
+      if (n2) q2.writeBuffer(this.cutBuf, base * PIECE * 4, R, base * PIECE, n2 * PIECE);
       this._nStumpRows = n2;
       this._stumpsDirty = false;
     }
@@ -45462,7 +45485,7 @@ var Plants = class {
         this._warmed = true;
       }
     }
-    if (n) q.writeBuffer(this.cutBuf, 0, R, 0, n * PIECE);
+    if (n) q2.writeBuffer(this.cutBuf, 0, R, 0, n * PIECE);
     this._nPieces = n + (this._nStumpRows || 0);
     this._stageDirty = false;
   }
@@ -45513,10 +45536,10 @@ var Plants = class {
     for (const T of this.cutTreesList) if (T.on) T.i = this._again(T.ki, T.ax, T.az, T.size0 || T.size, wp);
     for (let s = 0; s < this.nStumps; s++) if (this._stumpKi[s] >= 0) this._stumpI[s] = this._again(this._stumpKi[s], this._stumpAbs[s * 2], this._stumpAbs[s * 2 + 1], this._stumpSize0[s] || this._stumpSize[s], wp);
     for (let h = 0; h < this.nHidden; h++) if (this._hidKi[h] >= 0) this._hidI[h] = this._again(this._hidKi[h], this._hidAbs[h * 2], this._hidAbs[h * 2 + 1], this._hidSize[h], wp);
-    const D = this._data, q = this.engine.device.queue;
+    const D = this._data, q2 = this.engine.device.queue;
     for (let j = 0; j < this._nDirty; j++) {
       const id = this._dirtyList[j], lo = this._dirtyLo[id], hi = this._dirtyHi[id];
-      q.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4);
+      q2.writeBuffer(this.inst, lo * 16, D, lo * 4, (hi - lo + 1) * 4);
       this._dirtyLo[id] = -1;
     }
     this._nDirty = 0;
@@ -45568,10 +45591,10 @@ var RINGS = [
   { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: 36, up1: 82, bridge: 4 },
   { ...GRASS_FAR[1], ahead: 36, back: 46, reach: 185, mesh: 6, up0: 78, up1: 165, bridge: 6 }
 ];
-for (const q of [SMALL, GIANT2, GRASS, ...RINGS]) {
-  q.tileM = q.tile * q.cell;
-  q.tiles = q.grid / q.tile;
-  q.half = q.tiles * q.tileM / 2;
+for (const q2 of [SMALL, GIANT2, GRASS, ...RINGS]) {
+  q2.tileM = q2.tile * q2.cell;
+  q2.tiles = q2.grid / q2.tile;
+  q2.half = q2.tiles * q2.tileM / 2;
 }
 var AIR_SETS = [SMALL, GIANT2, GRASS, ...RINGS];
 var SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND];
@@ -46063,7 +46086,7 @@ var Flowers = class {
     this.pAir = await computePipeline(device, "flowers air", [this.lAirFrame, this.lAir], FLOWER_AIR);
     this.bgAirFrame = cloudHist.map((t, i) => bindGroup(device, "flowers air frame " + i, this.lAirFrame, [frameUBO, t.view, sCloudPic]));
     const qs = AIR_SETS;
-    this.airPart = qs.map((q) => Math.ceil(q.tiles * q.tiles * 4 / 256) * 256);
+    this.airPart = qs.map((q2) => Math.ceil(q2.tiles * q2.tiles * 4 / 256) * 256);
     this.airBase = [];
     let airAll = 0;
     for (const part of this.airPart) {
@@ -46073,14 +46096,14 @@ var Flowers = class {
     this.airTiles = new Uint32Array(airAll / 4);
     this.airTileBuf = device.createBuffer({ label: "flowers air tiles", size: this.airTiles.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
     this.airN = qs.map(() => 0);
-    this._seenTile = new Uint8Array(Math.max(...qs.map((q) => q.tiles * q.tiles)));
+    this._seenTile = new Uint8Array(Math.max(...qs.map((q2) => q2.tiles * q2.tiles)));
     const ins = [sim.flowerBuf, sim.giantBuf, sim.grassBuf, ...sim.farBuf];
-    this.airBuf = qs.map((q, k) => device.createBuffer({ label: "flowers air " + k, size: q.grid * q.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
-    this.bgAir = qs.map((q, k) => bindGroup(device, "flowers air " + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
+    this.airBuf = qs.map((q2, k) => device.createBuffer({ label: "flowers air " + k, size: q2.grid * q2.grid * 16, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.VERTEX }));
+    this.bgAir = qs.map((q2, k) => bindGroup(device, "flowers air " + k, this.lAir, [ins[k], this.airBuf[k], { buffer: this.airTileBuf, offset: this.airBase[k], size: this.airPart[k] }]));
     this.list = new Int32Array(SMALL.tiles * SMALL.tiles * 2);
     this.list2 = new Int32Array(GIANT2.tiles * GIANT2.tiles * 2 * 3);
     this.list3 = new Int32Array(GRASS.tiles * GRASS.tiles * 2);
-    this.listF = RINGS.map((q) => new Int32Array(q.tiles * q.tiles * 2));
+    this.listF = RINGS.map((q2) => new Int32Array(q2.tiles * q2.tiles * 2));
     const most = Math.max(this.list.length, this.list2.length, this.list3.length, ...this.listF.map((l) => l.length));
     this._key = new Float64Array(most / 2);
     this._tmp = new Int32Array(most);
@@ -46198,60 +46221,60 @@ var Flowers = class {
   // (hole: for a ring, the finer grass inside it: [x, z of its middle, the radius it fades out within, the width of
   // its rim]; tiles wholly inside that, where the ring has no tufts, are left out. ringMesh: which of its three meshes
   // a ring is drawn with)
-  _square(q, list, sort, cam, look, planes, fade, mid, simArr, hole, ringMesh) {
+  _square(q2, list, sort, cam, look, planes, fade, mid, simArr, hole, ringMesh) {
     const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
     const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
-    const ahead = Math.min(q.ahead, Math.max(0, fade - q.back));
+    const ahead = Math.min(q2.ahead, Math.max(0, fade - q2.back));
     const px = cam.x + look.dx / hl * ahead, pz = cam.z + look.dz / hl * ahead;
-    let tx = Math.floor(px / q.tileM) - q.tiles / 2, tz = Math.floor(pz / q.tileM) - q.tiles / 2;
-    let mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
+    let tx = Math.floor(px / q2.tileM) - q2.tiles / 2, tz = Math.floor(pz / q2.tileM) - q2.tiles / 2;
+    let mx = (tx + q2.tiles / 2) * q2.tileM, mz = (tz + q2.tiles / 2) * q2.tileM;
     if (sort >= 2) {
-      tx = Math.round(px / q.tileM - q.tiles / 2);
-      tz = Math.round(pz / q.tileM - q.tiles / 2);
+      tx = Math.round(px / q2.tileM - q2.tiles / 2);
+      tz = Math.round(pz / q2.tileM - q2.tiles / 2);
       mx = px;
       mz = pz;
     }
     mid[0] = mx;
     mid[1] = mz;
-    simArr[0] = tx * q.tile;
-    simArr[1] = tz * q.tile;
+    simArr[0] = tx * q2.tile;
+    simArr[1] = tz * q2.tile;
     if (hole) {
       simArr[2] = mx;
       simArr[3] = mz;
     } else {
-      simArr[2] = q.cell;
+      simArr[2] = q2.cell;
       simArr[3] = fade;
     }
     let k = 0, lastT = -9;
-    for (let j = 0; j < q.tiles; j++) for (let i = 0; i < q.tiles; i++) {
-      const x0 = (tx + i) * q.tileM, z0 = (tz + j) * q.tileM, cx = x0 + q.tileM / 2, cz = z0 + q.tileM / 2;
-      const ex = Math.max(Math.abs(cx - mx) - q.tileM / 2, 0), ez = Math.max(Math.abs(cz - mz) - q.tileM / 2, 0);
+    for (let j = 0; j < q2.tiles; j++) for (let i = 0; i < q2.tiles; i++) {
+      const x0 = (tx + i) * q2.tileM, z0 = (tz + j) * q2.tileM, cx = x0 + q2.tileM / 2, cz = z0 + q2.tileM / 2;
+      const ex = Math.max(Math.abs(cx - mx) - q2.tileM / 2, 0), ez = Math.max(Math.abs(cz - mz) - q2.tileM / 2, 0);
       if (ex * ex + ez * ez > fade * fade) continue;
       if (hole && hole[2] > 0) {
-        const hx = Math.abs(cx - hole[0]) + q.tileM / 2, hz = Math.abs(cz - hole[1]) + q.tileM / 2, hr = hole[2] - hole[3];
+        const hx = Math.abs(cx - hole[0]) + q2.tileM / 2, hz = Math.abs(cz - hole[1]) + q2.tileM / 2, hr = hole[2] - hole[3];
         if (hr > 0 && hx * hx + hz * hz < hr * hr) continue;
       }
-      const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
+      const bits = this._kinds(x0, z0, q2.tileM) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
-      const yPad = Math.max(10, q.tileM * 0.55);
-      if (!inView(planes, x0, z0, q.tileM, g - yPad, g + (giants ? Math.max(24, yPad) : Math.max(16, yPad)))) continue;
-      const fx2 = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx2 * fx2 + fz * fz), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
+      const yPad = Math.max(10, q2.tileM * 0.55);
+      if (!inView(planes, x0, z0, q2.tileM, g - yPad, g + (giants ? Math.max(24, yPad) : Math.max(16, yPad)))) continue;
+      const fx2 = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx2 * fx2 + fz * fz), detail = hole ? ringMesh : far < q2.near ? 0 : far < q2.mid ? 1 : 2;
       if (hole) {
-        const t = j * q.tiles + i;
-        if (t - lastT > 1 && t - lastT <= q.bridge + 1) for (let u = lastT + 1; u < t; u++) {
-          const off = u * q.tile * q.tile;
+        const t = j * q2.tiles + i;
+        if (t - lastT > 1 && t - lastT <= q2.bridge + 1) for (let u = lastT + 1; u < t; u++) {
+          const off = u * q2.tile * q2.tile;
           this._key[k / 2] = detail * 1e6 + GRASS_KIND * 1e5 + off;
           list[k++] = off;
-          list[k++] = q.mesh * 3 + detail;
+          list[k++] = q2.mesh * 3 + detail;
         }
         lastT = t;
       }
       for (let kind = first; kind <= last; kind++) if (bits & 1 << kind) {
-        const off = (j * q.tiles + i) * q.tile * q.tile;
+        const off = (j * q2.tiles + i) * q2.tile * q2.tile;
         this._key[k / 2] = detail * 1e6 + kind * 1e5 + off;
         list[k++] = off;
-        list[k++] = (hole ? q.mesh : kind) * 3 + detail;
+        list[k++] = (hole ? q2.mesh : kind) * 3 + detail;
       }
     }
     const nT = k / 2, key2 = this._key, tmp = this._tmp;
@@ -46336,8 +46359,8 @@ var Flowers = class {
     const meshes = RING_MESH[ringLevel(reach)];
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
-      const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
-      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
+      const q2 = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q2.up0) / (q2.up1 - q2.up0)));
+      const fade = Math.min(q2.reach, q2.half - q2.tileM / 2) * up, o = k * 8;
       this.fadeF[k] = fade;
       f4[o + 4] = hx;
       f4[o + 5] = hz;
@@ -46348,7 +46371,7 @@ var Flowers = class {
         this._hole[1] = hz;
         this._hole[2] = hr;
         this._hole[3] = k ? 22 : 9;
-        this.countF[k] = this._square(q, this.listF[k], 3 + k, cam, look, planes, fade, this.midF[k], this._f4[k], this._hole, meshes[k]);
+        this.countF[k] = this._square(q2, this.listF[k], 3 + k, cam, look, planes, fade, this.midF[k], this._f4[k], this._hole, meshes[k]);
         sim.farOn[k] = this.countF[k] > 0;
         hx = this.midF[k][0];
         hz = this.midF[k][1];
@@ -46382,12 +46405,12 @@ var Flowers = class {
     const seen = this._seenTile, tiles = this.airTiles;
     let any = false;
     for (let s = 0; s < AIR_SETS.length; s++) {
-      const count = s === 0 ? this.count : s === 1 ? this.count2 : s === 2 ? this.count3 : this.countF[s - 3], list = s === 0 ? this.list : s === 1 ? this.list2 : s === 2 ? this.list3 : this.listF[s - 3], q = AIR_SETS[s];
+      const count = s === 0 ? this.count : s === 1 ? this.count2 : s === 2 ? this.count3 : this.countF[s - 3], list = s === 0 ? this.list : s === 1 ? this.list2 : s === 2 ? this.list3 : this.listF[s - 3], q2 = AIR_SETS[s];
       this.airN[s] = 0;
       if (!count || !(s >= 2 ? show2.grass : show2.flowers)) continue;
-      const per = q.tile * q.tile, base = this.airBase[s] / 4;
+      const per = q2.tile * q2.tile, base = this.airBase[s] / 4;
       let n = 0;
-      seen.fill(0, 0, q.tiles * q.tiles);
+      seen.fill(0, 0, q2.tiles * q2.tiles);
       for (let k = 0; k < count; k++) {
         const off = list[k * 2], t = off / per;
         if (!seen[t]) {
@@ -46405,9 +46428,9 @@ var Flowers = class {
     cp.setBindGroup(0, this.bgAirFrame[cur]);
     for (let s = 0; s < AIR_SETS.length; s++) {
       if (!this.airN[s]) continue;
-      const q = AIR_SETS[s];
+      const q2 = AIR_SETS[s];
       cp.setBindGroup(1, this.bgAir[s]);
-      cp.dispatchWorkgroups(q.tile * q.tile / 64, this.airN[s]);
+      cp.dispatchWorkgroups(q2.tile * q2.tile / 64, this.airN[s]);
     }
     cp.end();
   }
@@ -46427,9 +46450,9 @@ var Flowers = class {
     sets[3][0] = this.countF[0];
     sets[4][0] = this.countF[1];
     this.trisFar = 0;
-    for (const [count, list, buf, q, s] of sets) {
+    for (const [count, list, buf, q2, s] of sets) {
       if (!count || !(s >= 2 ? show2.grass : show2.flowers)) continue;
-      const per = q.tile * q.tile;
+      const per = q2.tile * q2.tile;
       pass.setVertexBuffer(1, buf);
       pass.setVertexBuffer(2, this.airBuf[s]);
       let run = null, first = 0, n = 0;
@@ -47213,7 +47236,7 @@ function hood(out, idx) {
     out.push(p[0], p[1], p[2], nx, ny, nz, 9 + 0.4 * p[3]);
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
-    const p = at(i, j), q = at(i + 1, j + 1), front = Math.min(p[4], q[4], at(i + 1, j)[4], at(i, j + 1)[4]);
+    const p = at(i, j), q2 = at(i + 1, j + 1), front = Math.min(p[4], q2[4], at(i + 1, j)[4], at(i, j + 1)[4]);
     if (front < 0.16 && p[3] >= 0.3) continue;
     const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
     idx.push(a, b, c, b, d, c);
@@ -47685,21 +47708,21 @@ function figTip(fu, clock2, out, frac = 1) {
   if (two && kind === 0) row = 8;
   if (two && (kind === 1 || kind === 2 || kind === 3)) row = 10 + kind;
   if (two && kind === 7) row = 14;
-  const q = Math.min(1, Math.max(0, fu[9]));
-  const i = (q >= 0.2) + (q >= 0.4) + (q >= 0.5) + (q >= 0.6), lo = KEY_PH[i], hi = KEY_PH[i + 1];
-  let t = Math.min(1, Math.max(0, (q - lo) / (hi - lo)));
+  const q2 = Math.min(1, Math.max(0, fu[9]));
+  const i = (q2 >= 0.2) + (q2 >= 0.4) + (q2 >= 0.5) + (q2 >= 0.6), lo = KEY_PH[i], hi = KEY_PH[i + 1];
+  let t = Math.min(1, Math.max(0, (q2 - lo) / (hi - lo)));
   t = t * t * (3 - 2 * t);
   _ang[0] = t;
   keys(row, i);
   const walkR = row === 0 ? 0.5 : row === 8 ? 1 : 0;
   const aR = _p[0] + rArm * walkR, bR = _p[1], cR = _p[2], wr = _p[3], rl = _p[4], tw = _p[5], lean = lean0 + _p[9];
-  const spin = kind === 6 ? q * 6.2831853 : 0;
+  const spin = kind === 6 ? q2 * 6.2831853 : 0;
   let hand = 1;
   if (two) {
-    let u0 = Math.min(1, Math.max(0, q / 0.2));
+    let u0 = Math.min(1, Math.max(0, q2 / 0.2));
     u0 = u0 * u0 * (3 - 2 * u0);
     const e0 = row === 14 ? 0.9 : 0.75;
-    let u1 = Math.min(1, Math.max(0, (q - e0) / (1 - e0)));
+    let u1 = Math.min(1, Math.max(0, (q2 - e0) / (1 - e0)));
     u1 = u1 * u1 * (3 - 2 * u1);
     hand = row >= 10 ? u0 * (1 - u1) : row === 8 || row === 9 ? 0 : 1;
   }
@@ -47842,7 +47865,7 @@ function blend(a, i, b, j, t) {
   a[i + 3] = w * inv;
 }
 function sample(c, phase, out) {
-  const q = sat(phase) * (c.frames - 1), lo = Math.floor(q), a = lo * STRIDE, b = min(lo + 1, c.frames - 1) * STRIDE, t = q - lo;
+  const q2 = sat(phase) * (c.frames - 1), lo = Math.floor(q2), a = lo * STRIDE, b = min(lo + 1, c.frames - 1) * STRIDE, t = q2 - lo;
   const src = c.data;
   out[0] = src[a] * (1 - t) + src[b] * t;
   for (let i = 1; i < STRIDE; i += 4) {
@@ -47925,7 +47948,7 @@ var TravellerMotion = class {
   }
   step(dt, pl, fu, world2, cam, u, palm2 = null) {
     dt = min(0.1, max(0, dt));
-    const c = this.clips, p = this.pose, q = this.temp;
+    const c = this.clips, p = this.pose, q2 = this.temp;
     this.time += dt;
     const speed = pl.speed || 0;
     this.speed += (speed - this.speed) * (1 - Math.exp(-dt * 12));
@@ -47935,15 +47958,15 @@ var TravellerMotion = class {
     sample(c.Idle, this.time / c.Idle.duration % 1, p);
     const walk = smooth2(0.04, 1.25, this.speed);
     if (walk > 0) {
-      sample(c.Walk, this.cycle, q);
-      blendAll(p, q, walk);
+      sample(c.Walk, this.cycle, q2);
+      blendAll(p, q2, walk);
       if (run > 0) {
-        sample(c.Run, this.cycle, q);
-        blendAll(p, q, run);
+        sample(c.Run, this.cycle, q2);
+        blendAll(p, q2, run);
       }
       if (sprint > 0) {
-        sample(c.Sprint, this.cycle, q);
-        blendAll(p, q, sprint);
+        sample(c.Sprint, this.cycle, q2);
+        blendAll(p, q2, sprint);
       }
     }
     if (pl.flying && !this.previousFly) this.take = 0;
@@ -47952,9 +47975,9 @@ var TravellerMotion = class {
     if (!pl.onGround && !pl.flying && !pl.swimming) {
       this.air += dt;
       const jump = 0.28 + 0.33 * sat((5.4 - (pl.vy || 0)) / 10.8);
-      sample(c.Jump, jump, q);
-      q[0] = min(1.04, q[0]);
-      blendAll(p, q, smooth2(0, 0.1, this.air));
+      sample(c.Jump, jump, q2);
+      q2[0] = min(1.04, q2[0]);
+      blendAll(p, q2, smooth2(0, 0.1, this.air));
     } else this.air = 0;
     if (pl.landed > 1.9 && !this.previousGround) {
       this.landing = 0;
@@ -47963,20 +47986,20 @@ var TravellerMotion = class {
     this.previousGround = pl.onGround;
     this.landing += dt;
     if (this.landing < 0.89 && pl.onGround) {
-      sample(c.Landing, (39 + min(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q);
-      q[0] = min(q[0], 1.08);
-      blendAll(p, q, this.force * smooth2(0, 0.095, this.landing) * (1 - smooth2(0.32, 0.89, this.landing)) * (1 - 0.52 * run));
+      sample(c.Landing, (39 + min(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q2);
+      q2[0] = min(q2[0], 1.08);
+      blendAll(p, q2, this.force * smooth2(0, 0.095, this.landing) * (1 - smooth2(0.32, 0.89, this.landing)) * (1 - 0.52 * run));
     }
     const fly = sat(pl.flyBlend || 0);
     if (fly > 0) {
-      soar(q, pl, fu, this.time, 1 - smooth2(0.1, 0.86, this.take));
-      blendAll(p, q, smooth2(0, 1, fly));
+      soar(q2, pl, fu, this.time, 1 - smooth2(0.1, 0.86, this.take));
+      blendAll(p, q2, smooth2(0, 1, fly));
     }
     this.gesture(dt, world2, cam, pl, fu, u);
     if (palm2) {
       const amount = palm2[3] * sat(fu[8] * 2);
-      quaternion(q, 11, 0, palm2[4], 0);
-      overlay(p, q, 11, amount);
+      quaternion(q2, 11, 0, palm2[4], 0);
+      overlay(p, q2, 11, amount);
       if (palm2[5]) {
         const s = sin(palm2[5] * 0.5), c2 = cos(palm2[5] * 0.5);
         const x = p[1], y = p[2], z = p[3], w = p[4];
@@ -48072,25 +48095,25 @@ var TravellerMotion = class {
   // Retarget the original carry animation in shoulder space. Reach with a bent elbow.
   // A small residual goes to the prop so the mesh never has to stretch to match another rig.
   reach(palm2, u, amount) {
-    const p = this.pose, q = this.temp, j = this.joints, bind = this.bind;
+    const p = this.pose, q2 = this.temp, j = this.joints, bind = this.bind;
     const x = palm2[0] - j[63], y = palm2[1] - j[64], z = palm2[2] - j[65], r = PALETTE_OFFSET + 20 * 16;
     const X = u[r] * x + u[r + 1] * y + u[r + 2] * z, Y = u[r + 4] * x + u[r + 5] * y + u[r + 6] * z, Z = u[r + 8] * x + u[r + 9] * y + u[r + 10] * z;
     const dist = Math.hypot(X, Y, Z), bend = 0.12 + 1.52 * (1 - smooth2(0.25, 0.59, dist));
-    quaternion(q, 22, bend);
-    quaternion(q, 23);
+    quaternion(q2, 22, bend);
+    quaternion(q2, 23);
     const vy = (bind[70] - bind[67]) * 1.34, vz = (bind[71] - bind[68]) * 1.34;
     const a = bind[66] - bind[63] + (bind[69] - bind[66]) * 1.34;
     const b = bind[67] - bind[64] + vy * cos(bend) - vz * sin(bend);
     const c = bind[68] - bind[65] + vy * sin(bend) + vz * cos(bend);
     const i = 1 + 21 * 4;
-    q[i] = b * Z - c * Y;
-    q[i + 1] = c * X - a * Z;
-    q[i + 2] = a * Y - b * X;
-    q[i + 3] = Math.hypot(a, b, c) * dist + a * X + b * Y + c * Z;
-    const len2 = Math.hypot(q[i], q[i + 1], q[i + 2], q[i + 3]);
-    if (len2 < 1e-6) quaternion(q, 21, Math.PI);
-    else for (let k = 0; k < 4; k++) q[i + k] /= len2;
-    for (let k = 21; k <= 23; k++) overlay(p, q, k, amount);
+    q2[i] = b * Z - c * Y;
+    q2[i + 1] = c * X - a * Z;
+    q2[i + 2] = a * Y - b * X;
+    q2[i + 3] = Math.hypot(a, b, c) * dist + a * X + b * Y + c * Z;
+    const len2 = Math.hypot(q2[i], q2[i + 1], q2[i + 2], q2[i + 3]);
+    if (len2 < 1e-6) quaternion(q2, 21, Math.PI);
+    else for (let k = 0; k < 4; k++) q2[i + k] /= len2;
+    for (let k = 21; k <= 23; k++) overlay(p, q2, k, amount);
   }
   skeleton(u, palm2, fu) {
     const p = this.pose, g = this.global, bind = this.bind, j = this.joints;
@@ -48818,15 +48841,15 @@ var SwordFx = class {
     }
     this.count = n;
     if (!n) return;
-    const q = this.e.device.queue;
-    q.writeBuffer(this.buf, 0, d.buffer, 0, n * FX2 * 4);
+    const q2 = this.e.device.queue;
+    q2.writeBuffer(this.buf, 0, d.buffer, 0, n * FX2 * 4);
     this.bytes = n * FX2 * 4;
     if (slots) {
-      q.writeBuffer(this.buf, SFX_TRAIL_BASE * 16, d.buffer, SFX_TRAIL_BASE * 16, slots * SFX_FLY_HIST * 16);
+      q2.writeBuffer(this.buf, SFX_TRAIL_BASE * 16, d.buffer, SFX_TRAIL_BASE * 16, slots * SFX_FLY_HIST * 16);
       this.bytes += slots * SFX_FLY_HIST * 16;
     }
     if (this.tipN >= 2 && pushed) {
-      q.writeBuffer(this.buf, SFX_TIP_BASE * 16, d.buffer, SFX_TIP_BASE * 16, SFX_TIP_N * 32);
+      q2.writeBuffer(this.buf, SFX_TIP_BASE * 16, d.buffer, SFX_TIP_BASE * 16, SFX_TIP_N * 32);
       this.bytes += SFX_TIP_N * 32;
     }
   }
@@ -51201,8 +51224,8 @@ function pelvisDir(P, d) {
 function pelvisPt(P, p) {
   return add([P[SWAY], 0.92 - P[DROP], 0], pelvisDir(P, sub(p, P0)));
 }
-function pelvisInv(P, q) {
-  return add(P0, rY(rZ(sub(q, [P[SWAY], 0.92 - P[DROP], 0]), -P[PROLL]), -P[PYAW]));
+function pelvisInv(P, q2) {
+  return add(P0, rY(rZ(sub(q2, [P[SWAY], 0.92 - P[DROP], 0]), -P[PROLL]), -P[PYAW]));
 }
 function chestDir(P, d) {
   return pelvisDir(P, rX(rZ(rY(d, P[TWIST]), P[BEND2]), -P[LEAN]));
@@ -51210,8 +51233,8 @@ function chestDir(P, d) {
 function chestPt(P, p) {
   return pelvisPt(P, add(SP, rX(rZ(rY(sub(p, SP), P[TWIST]), P[BEND2]), -P[LEAN])));
 }
-function chestInv(P, q) {
-  return add(SP, rY(rZ(rX(sub(pelvisInv(P, q), SP), P[LEAN]), -P[BEND2]), -P[TWIST]));
+function chestInv(P, q2) {
+  return add(SP, rY(rZ(rX(sub(pelvisInv(P, q2), SP), P[LEAN]), -P[BEND2]), -P[TWIST]));
 }
 function chestInvDir(P, d) {
   return rY(rZ(rX(rY(rZ(d, -P[PROLL]), -P[PYAW]), P[LEAN]), -P[BEND2]), -P[TWIST]);
@@ -51555,10 +51578,10 @@ function attack(P, o) {
   P[OZ] = -0.15 * thr * on;
   legIK(P, -1, [-0.13, 0.08 + 0.1 * Math.sin(PI * smooth3(0.3, 0.5, at)) * on, -(0.12 + 0.28 * smooth3(0.3, 0.5, at)) * on - P[OZ]], 0);
   legIK(P, 1, [0.13, 0.08, 0.2 * on - P[OZ]], 0);
-  const behind = [0.24, 1.66, 0.32], over = [0.06, 1.62, -0.42], through = [-0.12, 0.98, -0.36];
+  const behind = [0.24, 1.66, 0.32], over = [0.06, 1.62, -0.42], through2 = [-0.12, 0.98, -0.36];
   let rh = lerp3(handPt(P, 1), behind, wind);
   rh = lerp3(rh, over, smooth3(0.45, 0.53, at));
-  rh = lerp3(rh, through, smooth3(0.53, 0.66, at));
+  rh = lerp3(rh, through2, smooth3(0.53, 0.66, at));
   rh = lerp3(rh, [0.24, 0.86, -0.04], rec);
   armIK(P, 1, rh, [1, 0.2 + 0.6 * wind, 0.3]);
   const lh = lerp3(lerp3([-0.24, 0.86, -0.04], [-0.12, 1.45, -0.52], wind), [-0.3, 0.95, 0.1], thr);
@@ -51741,13 +51764,13 @@ function lying(P, o, k) {
   const a = fall * PI / 2;
   rootAbout(P, a, 0, [0, 0, 0.12]);
 }
-function rootAbout(P, pitch, roll, q) {
+function rootAbout(P, pitch, roll, q2) {
   P[RP] = pitch;
   P[RR] = roll;
-  const r = rX(rZ(q, roll), pitch);
-  P[OX] = q[0] - r[0];
-  P[OY] = q[1] - r[1];
-  P[OZ] = q[2] - r[2];
+  const r = rX(rZ(q2, roll), pitch);
+  P[OX] = q2[0] - r[0];
+  P[OY] = q2[1] - r[1];
+  P[OZ] = q2[2] - r[2];
 }
 function rootPelvis(P, pitch, at) {
   P[RP] = pitch;
@@ -52046,13 +52069,13 @@ var PeoplePoser = class {
       if (air > 0 && a !== 5) airborne(P, ctx, air * live);
       if (a !== 5 && tilt > 1e-3) lying(P, ctx, tilt);
       if (air > 0 || Math.abs(tumble) > 0.01) {
-        const q = [0, 0.9, 0], r2 = rX(rZ(q, tumble), tumble * 0.5 + P[RP]);
+        const q2 = [0, 0.9, 0], r2 = rX(rZ(q2, tumble), tumble * 0.5 + P[RP]);
         const pre = [P[OX], P[OY], P[OZ]];
         P[RR] += tumble;
         P[RP] += tumble * 0.5;
-        P[OX] = pre[0] + q[0] - r2[0];
-        P[OY] = pre[1] + q[1] - r2[1];
-        P[OZ] = pre[2] + q[2] - r2[2];
+        P[OX] = pre[0] + q2[0] - r2[0];
+        P[OY] = pre[1] + q2[1] - r2[1];
+        P[OZ] = pre[2] + q2[2] - r2[2];
       }
       if (m) {
         m.shown.set(P);
@@ -52619,7 +52642,7 @@ function tube2(m, part, pts, seg, { ref = null, phase = 0 } = {}) {
   const n = pts.length;
   const dir = norm(sub2(pts[n - 1].p, pts[0].p));
   const R = ref || (Math.abs(dir[0]) < 0.9 ? [1, 0, 0] : [0, 0, 1]);
-  const rr2 = (q) => Array.isArray(q.r) ? (q.r[0] + q.r[1]) / 2 : q.r;
+  const rr2 = (q2) => Array.isArray(q2.r) ? (q2.r[0] + q2.r[1]) / 2 : q2.r;
   const rings = [];
   for (let i = 0; i < n; i++) {
     const { p, r, w = 0 } = pts[i];
@@ -52794,7 +52817,7 @@ function buildPeople(fine = true) {
     { p: [0, 1.728, 0], r: 0.12 },
     { p: [0, 1.835, 0], r: 0.104 },
     { p: [0, 1.845, 0], r: 0 }
-  ].filter((q, i) => fine || i !== 2), S(8, 5), { ref: [1, 0, 0] });
+  ].filter((q2, i) => fine || i !== 2), S(8, 5), { ref: [1, 0, 0] });
   blob(m, 7, [0, 1.635, 4e-3], [0.128, 0.13, 0.136], S(8, 5), S(4, 2), { phase: Math.PI / 2 });
   tube2(m, 8, [{ p: [0, 1.04, 0], r: [0.152, 0.106], w: 0 }, { p: [0, 0.86, 0], r: [0.19, 0.14], w: 0.25 }, { p: [0, 0.48, 0], r: [0.23, 0.18], w: 0.65 }, { p: [0, 0.1, 0], r: [0.275, 0.225], w: 1 }], S(14, 6), { ref: [1, 0, 0], phase: Math.PI / S(14, 6) });
   tube2(m, 9, [{ p: [0, 1.43, 0], r: [0.13, 0.095] }, { p: [0, 1.535, 0], r: [0.078, 0.072] }], S(10, 5), { ref: [1, 0, 0] });
@@ -53229,7 +53252,7 @@ function buildHouses() {
 function buildFarHouse() {
   const v = [], C2 = [[-1, -1], [1, -1], [1, 1], [-1, 1]];
   const tri2 = (...p) => {
-    for (const q of p) v.push(...q);
+    for (const q2 of p) v.push(...q2);
   };
   const quad = (a, b, c, d) => tri2(a, b, c, a, c, d);
   for (let i = 0; i < 4; i++) {
@@ -53714,8 +53737,8 @@ var FolkDraw = class {
     this._nMarks = nm;
     this._nHouses = nhv;
     this._nShots = Math.min(Math.max(this.nShots | 0, 0), MAX_SHOTS);
-    const q = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
-    if (nc) q.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
+    const q2 = this.device.queue, nc = fam[0] + fam[1] + fam[2] + fam[3];
+    if (nc) q2.writeBuffer(this.bCreatures, 0, rows, 0, nc * CREATURE_FLOATS);
     if (fam[0]) {
       const now = this.engine.time || 0, fno = this.engine.frameNo || 0, odd = fno & 1, PF = this._posedFrame, P2 = this._people, PC = this._posed, PA = this._posedAt;
       const most = this.poseMost | 0, every = most > 0 && fam[0] > most ? Math.min(8, Math.ceil(fam[0] / most)) : 1;
@@ -53753,12 +53776,12 @@ var FolkDraw = class {
         P2[o + 4] *= this._fadeP[i];
       }
       this.posedNow = posed;
-      q.writeBuffer(this.bPeople, 0, P2, 0, fam[0] * PERSON_FLOATS);
+      q2.writeBuffer(this.bPeople, 0, P2, 0, fam[0] * PERSON_FLOATS);
     }
-    if (nhv) q.writeBuffer(this.bHouses, 0, HR2, 0, nhv * HOUSE_FLOATS);
-    if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
-    if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
-    if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
+    if (nhv) q2.writeBuffer(this.bHouses, 0, HR2, 0, nhv * HOUSE_FLOATS);
+    if (this._nShots) q2.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
+    if (ns) q2.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
+    if (nm) q2.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
     const vn = this._v;
     vn[0] = Math.min(Math.max(this.nFar | 0, 0), MAX_FAR);
     vn[1] = Math.min(Math.max(this.nGround | 0, 0), MAX_GROUND);
@@ -53766,11 +53789,11 @@ var FolkDraw = class {
     vn[3] = Math.min(Math.max(this.nSmoke | 0, 0), MAX_SMOKE);
     if (this.bFar) {
       this._prepareGround(cx, cy, cz, vn[1], P);
-      if (vn[0]) q.writeBuffer(this.bFar, 0, this.far, 0, vn[0] * FAR_FLOATS);
-      if (vn[1]) q.writeBuffer(this.bGround, 0, this._gFar, 0, vn[1] * DRAW_FLOATS);
-      if (this._nNear) q.writeBuffer(this.bGroundNear, 0, this._gNear, 0, this._nNear * DRAW_FLOATS);
-      if (vn[2]) q.writeBuffer(this.bFences, 0, this.fences, 0, vn[2] * FENCE_FLOATS);
-      if (vn[3]) q.writeBuffer(this.bSmoke, 0, this.smoke, 0, vn[3] * SMOKE_FLOATS);
+      if (vn[0]) q2.writeBuffer(this.bFar, 0, this.far, 0, vn[0] * FAR_FLOATS);
+      if (vn[1]) q2.writeBuffer(this.bGround, 0, this._gFar, 0, vn[1] * DRAW_FLOATS);
+      if (this._nNear) q2.writeBuffer(this.bGroundNear, 0, this._gNear, 0, this._nNear * DRAW_FLOATS);
+      if (vn[2]) q2.writeBuffer(this.bFences, 0, this.fences, 0, vn[2] * FENCE_FLOATS);
+      if (vn[3]) q2.writeBuffer(this.bSmoke, 0, this.smoke, 0, vn[3] * SMOKE_FLOATS);
     }
     this._prepareCut(cam);
   }
@@ -53841,7 +53864,7 @@ var FolkDraw = class {
       N3[fam] = fam === 1 ? na : na - N3[1];
     }
     N3[0] = np;
-    const q = this.device.queue;
+    const q2 = this.device.queue;
     if (warm) {
       const wx = cam.x + (cam.dx || 0) * 4, wy = cam.y + (cam.dy || 0) * 4 - 1, wz = cam.z + (cam.dz || 1) * 4;
       if (!N3[0]) {
@@ -53867,8 +53890,8 @@ var FolkDraw = class {
         na++;
       }
     }
-    if (np) q.writeBuffer(this.bCutPeople, 0, P, 0, np * (PF + 4));
-    if (na) q.writeBuffer(this.bCutBeasts, 0, A, 0, na * 32);
+    if (np) q2.writeBuffer(this.bCutPeople, 0, P, 0, np * (PF + 4));
+    if (na) q2.writeBuffer(this.bCutBeasts, 0, A, 0, na * 32);
     let H = this.cutHouses, S = this.cutShots, nH = nh, nS = ns;
     if (warm && !nH) {
       H = this._warmH || (this._warmH = new Float32Array(HOUSE_CUT_FLOATS));
@@ -53894,8 +53917,8 @@ var FolkDraw = class {
       S[11] = 1;
       nS = 1;
     }
-    if (nH) q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
-    if (nS) q.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
+    if (nH) q2.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+    if (nS) q2.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
     N3[3] = nH;
     N3[4] = nS;
   }
@@ -56898,23 +56921,23 @@ var Cuts = class {
   // given boxes.
   _enqueue(x0, z0, x1, z1, half, depth, y, kind, a0, a1, flags, mode, push, trough, clip, nClip = 0) {
     if (this.qCount >= Q_RULES) return false;
-    const slot = (this.qHead + this.qCount) % Q_RULES, q = this.qRule, b = slot * 16;
-    q[b] = x0;
-    q[b + 1] = z0;
-    q[b + 2] = x1;
-    q[b + 3] = z1;
-    q[b + 4] = half;
-    q[b + 5] = depth;
-    q[b + 6] = y;
-    q[b + 7] = kind;
-    q[b + 8] = a0;
-    q[b + 9] = a1;
-    q[b + 10] = flags;
-    q[b + 11] = mode;
-    q[b + 12] = push;
-    q[b + 13] = trough;
-    q[b + 14] = 0;
-    q[b + 15] = 0;
+    const slot = (this.qHead + this.qCount) % Q_RULES, q2 = this.qRule, b = slot * 16;
+    q2[b] = x0;
+    q2[b + 1] = z0;
+    q2[b + 2] = x1;
+    q2[b + 3] = z1;
+    q2[b + 4] = half;
+    q2[b + 5] = depth;
+    q2[b + 6] = y;
+    q2[b + 7] = kind;
+    q2[b + 8] = a0;
+    q2[b + 9] = a1;
+    q2[b + 10] = flags;
+    q2[b + 11] = mode;
+    q2[b + 12] = push;
+    q2[b + 13] = trough;
+    q2[b + 14] = 0;
+    q2[b + 15] = 0;
     const start = this.rTail;
     this._clipTo = clip;
     this._nClip = nClip;
@@ -57037,8 +57060,8 @@ var Cuts = class {
       for (let i2 = rs; i2 < re; i2++) need += this._tilesOf(i2);
       const whole = budget + need <= this.frameTiles && nRects + (re - rs) <= FRAME_RECTS;
       if (!whole && nR > 0) break;
-      const q = this.qRule, b = slot * 16, rd = this.ruleData, o = nR * 16;
-      for (let j = 0; j < 16; j++) rd[o + j] = q[b + j];
+      const q2 = this.qRule, b = slot * 16, rd = this.ruleData, o = nR * 16;
+      for (let j = 0; j < 16; j++) rd[o + j] = q2[b + j];
       let i = rs;
       for (; i < re; i++) {
         const t = this._tilesOf(i);
@@ -57062,8 +57085,8 @@ var Cuts = class {
       nR++;
       if (i < re) {
         this.qRs[slot] = i;
-        q[b + 12] = 0;
-        q[b + 13] = 0;
+        q2[b + 12] = 0;
+        q2[b + 13] = 0;
         break;
       }
       this.qHead = (this.qHead + 1) % Q_RULES;
@@ -57092,14 +57115,14 @@ var Cuts = class {
   // window is dropped, and the incoming strips (and the pieces of them restored from kept data, sim.lastKept) are
   // noted for the next frame's re-bake.
   shift(dx, dz) {
-    const S = this.size, q = this.qRule;
+    const S = this.size, q2 = this.qRule;
     for (let c = 0; c < this.qCount; c++) {
       const b = (this.qHead + c) % Q_RULES * 16;
-      q[b] -= dx;
-      q[b + 1] -= dz;
-      if ((q[b + 7] | 0) === K_LINE || (q[b + 7] | 0) === K_VOID) {
-        q[b + 2] -= dx;
-        q[b + 3] -= dz;
+      q2[b] -= dx;
+      q2[b + 1] -= dz;
+      if ((q2[b + 7] | 0) === K_LINE || (q2[b + 7] | 0) === K_VOID) {
+        q2[b + 2] -= dx;
+        q2[b + 3] -= dz;
       }
     }
     const r = this.qRect;
@@ -57431,7 +57454,7 @@ var Cuts = class {
       const x = r[o + R_X0], z = r[o + R_Z0], gy = this._ground(x, z), R = half;
       const dist = Math.max(1, Math.hypot(cam.x - x, cam.y - gy, cam.z - z)), hair = (f & F_PENDING) !== 0 || 2 * R < 2 * pxAt1m * dist;
       if (!this._seen(x - R - 2, Math.min(gy - depth, r[o + R_A0]) - 60, z - R - 2, x + R + 2, gy + 40, z + R + 2)) return;
-      for (let q = 0; q < 4; q++) this._push(i, q, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0, 0);
+      for (let q2 = 0; q2 < 4; q2++) this._push(i, q2, 0, (hair ? P_HAIR : 0) | P_SHAFT, 0, 0, 0, 0);
     } else if (kind === K_LEVEL) {
       if (f & F_PENDING) return;
       if (this.capDirty) {
@@ -57910,7 +57933,7 @@ var Engine = class {
     this.cloudBand = [0, 0];
     this.cloudBase = 0;
     {
-      const q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null, b = q && +q.get("cloudbase"), x = q && +q.get("cloudext"), n = q && q.get("cloudnear");
+      const q2 = typeof location !== "undefined" ? new URLSearchParams(location.search) : null, b = q2 && +q2.get("cloudbase"), x = q2 && +q2.get("cloudext"), n = q2 && q2.get("cloudnear");
       this.cloudBaseM = b > 0 ? b : CLOUD_BASE;
       this.cloudExt = x > 0 ? x : CLOUD_EXT;
       this.cloudNear = n !== null && n !== "" && +n >= 0 ? +n : CLOUD_NEAR;
@@ -58128,11 +58151,11 @@ var Engine = class {
     const bp = this._bendP ??= new Float32Array(8);
     {
       let b = null, best = 0.01;
-      for (const q of scene2.world.bends || []) {
-        const s = Math.abs(Math.log(q.k)) * q.on;
+      for (const q2 of scene2.world.bends || []) {
+        const s = Math.abs(Math.log(q2.k)) * q2.on;
         if (s > best) {
           best = s;
-          b = q;
+          b = q2;
         }
       }
       if (!b || !bendParams(b, bp)) bp.fill(0);
@@ -58317,7 +58340,7 @@ var Engine = class {
     p[3] = (h - 0.5) / this.ch;
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
-    this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
+    this.sharpen ??= ((q2) => q2 === null ? 0.07 : +q2 || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
     p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
     this._sunGlare(sky, cam, w, h, p);
@@ -58681,24 +58704,24 @@ var Engine = class {
     this._shaftOn = k > 0;
     if (!this._shaftOn && !this._glowOn) return;
     const sw = Math.max(1, Math.ceil(w / 4)), sh = Math.max(1, Math.ceil(h / 4));
-    const q = this.shaftUBO.data, sc = sky.sunColor, H = sky.skyHorizon, Mi = sky.skyMid || H;
+    const q2 = this.shaftUBO.data, sc = sky.sunColor, H = sky.skyHorizon, Mi = sky.skyMid || H;
     const lum = (c) => 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-    q.set(cam.invViewProj, 0);
-    q[18] = this._shaftOn ? 1 : 0;
-    q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
-    q[20] = sw;
-    q[21] = sh;
-    q[22] = 1 / sw;
-    q[23] = 1 / sh;
-    q[24] = p[0];
-    q[25] = p[1];
-    q[26] = p[2];
-    q[27] = p[3];
-    q[28] = p[4];
-    q[29] = 1;
-    q[30] = 0.35;
-    q[31] = 4;
-    this.device.queue.writeBuffer(this.shaftUBO, 0, q);
+    q2.set(cam.invViewProj, 0);
+    q2[18] = this._shaftOn ? 1 : 0;
+    q2[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
+    q2[20] = sw;
+    q2[21] = sh;
+    q2[22] = 1 / sw;
+    q2[23] = 1 / sh;
+    q2[24] = p[0];
+    q2[25] = p[1];
+    q2[26] = p[2];
+    q2[27] = p[3];
+    q2[28] = p[4];
+    q2[29] = 1;
+    q2[30] = 0.35;
+    q2[31] = 4;
+    this.device.queue.writeBuffer(this.shaftUBO, 0, q2);
     p[25] = sw / this.shaftW;
     p[26] = sh / this.shaftH;
     p[27] = k;
@@ -58811,9 +58834,9 @@ var Engine = class {
     const tx = -sny, ty = snx;
     let t0 = tx * s[0] + ty * s[1], t1 = tx * s[2] + ty * s[3];
     if (t0 > t1) {
-      const q = t0;
+      const q2 = t0;
       t0 = t1;
-      t1 = q;
+      t1 = q2;
     }
     p[12] = t0;
     p[13] = t1;
@@ -59051,20 +59074,20 @@ var Engine = class {
     bd.driftV = this._driftV;
     bd.flyY = scene2.player ? scene2.player.y - (this.groundMean + this.cloudBaseM) : NaN;
     bd.step((scene2.dt || 1 / 30) * Math.min(scene2.pace ?? 1, 3), this.cloudForces, this.cloudForceN);
-    const q = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
+    const q2 = this.sim.device.queue, buf = this.sim.cloudSeedBuf, D = sd.data, a = sd.dirty0, b = sd.dirty1;
     if (b > a) {
       const e = Math.min(b, SEED_COUNT);
-      q.writeBuffer(buf, a * SEED_FLOATS * 4, D.buffer, D.byteOffset + a * SEED_FLOATS * 4, (e - a) * SEED_FLOATS * 4);
-      if (b > SEED_COUNT) q.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
+      q2.writeBuffer(buf, a * SEED_FLOATS * 4, D.buffer, D.byteOffset + a * SEED_FLOATS * 4, (e - a) * SEED_FLOATS * 4);
+      if (b > SEED_COUNT) q2.writeBuffer(buf, 0, D.buffer, D.byteOffset, (b - SEED_COUNT) * SEED_FLOATS * 4);
       sd.dirty0 = sd.dirty1 = 0;
     }
     if (sd.touched.length) {
-      for (const t of sd.touched) q.writeBuffer(buf, t * SEED_FLOATS * 4, D.buffer, D.byteOffset + t * SEED_FLOATS * 4, SEED_FLOATS * 4);
+      for (const t of sd.touched) q2.writeBuffer(buf, t * SEED_FLOATS * 4, D.buffer, D.byteOffset + t * SEED_FLOATS * 4, SEED_FLOATS * 4);
       sd.touched.length = 0;
     }
     const nb2 = Math.max(bd.n, this._bodiesSent);
     if (nb2 > 0 && (bd.moved || bd.n !== this._bodiesSent)) {
-      q.writeBuffer(buf, SEED_COUNT * SEED_FLOATS * 4, D.buffer, D.byteOffset + SEED_COUNT * SEED_FLOATS * 4, nb2 * SEED_FLOATS * 4);
+      q2.writeBuffer(buf, SEED_COUNT * SEED_FLOATS * 4, D.buffer, D.byteOffset + SEED_COUNT * SEED_FLOATS * 4, nb2 * SEED_FLOATS * 4);
       this._bodiesSent = bd.n;
     }
     const under = cl.under || VOL_UNDER;
@@ -59128,7 +59151,7 @@ var Engine = class {
       cp[o + 2] = r;
       cp[o + 3] = full * now;
     }
-    q.writeBuffer(this.sim.cloudParamBuf, 0, cp);
+    q2.writeBuffer(this.sim.cloudParamBuf, 0, cp);
     let stormy = (wsky.rainCall || 0) > 0 || fx2.storm[3] > 0.01;
     if (fx2.storms) {
       for (let i = 3; i < fx2.storms.length; i += 12) if (fx2.storms[i] > 0) stormy = true;
@@ -59487,10 +59510,10 @@ var Engine = class {
       const j = i * STORM_FLOATS3;
       if (!(fs[j + 3] > 0.02) || fs[j + 11] > 0 || !(fs[j + 2] >= 150)) continue;
       for (let k = 0; k < STORMS; k++) {
-        const q = k * STORM_FLOATS3;
-        if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;
-        const reach = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
-        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach && fs[j + 3] * fs[j + 2] > gsc) {
+        const q2 = k * STORM_FLOATS3;
+        if (!(fs[q2 + 3] > 0.02) || !(fs[q2 + 11] > 0)) continue;
+        const reach = fs[q2 + 9] > 0 || fs[q2 + 2] >= 5e4 ? 1e9 : fs[q2 + 2] + fs[j + 2];
+        if (Math.hypot(fs[q2] - fs[j], fs[q2 + 1] - fs[j + 1]) < reach && fs[j + 3] * fs[j + 2] > gsc) {
           gsc = fs[j + 3] * fs[j + 2];
           gb = j;
         }
@@ -59680,8 +59703,8 @@ var NP2 = PAGE_PARTS.length;
 var IN_JS = 7;
 function abba(m) {
   const d = [];
-  for (let q = 0; q + 4 <= m.length; q += 4) {
-    const a1 = m[q], b1 = m[q + 1], b2 = m[q + 2], a2 = m[q + 3];
+  for (let q2 = 0; q2 + 4 <= m.length; q2 += 4) {
+    const a1 = m[q2], b1 = m[q2 + 1], b2 = m[q2 + 2], a2 = m[q2 + 3];
     if ([a1, b1, b2, a2].every(Number.isFinite)) d.push((a1 + a2 - b1 - b2) / 2);
   }
   if (!d.length) return null;
@@ -59955,7 +59978,7 @@ var Benchmark = class {
   }
   // The world's window moved by (dx, dz) metres: every place in the script is now that much nearer the corner.
   shift(dx, dz) {
-    const m = (q) => q && [q[0] - dx, q[1] - dz, ...q.slice(2)];
+    const m = (q2) => q2 && [q2[0] - dx, q2[1] - dz, ...q2.slice(2)];
     for (const s of this.script) {
       if (s.at) s.at = m(s.at);
       if (s.go) s.go = s.go.map(m);
@@ -60063,11 +60086,11 @@ var Benchmark = class {
         this.cAcc[o + g] += w;
       }
       if (ABBA[tag & 7] === 1) {
-        const leg = tag >> 7, nt = this.slotGroup.length, q = leg * nt;
+        const leg = tag >> 7, nt = this.slotGroup.length, q2 = leg * nt;
         this.lFrames[leg]++;
         for (let k = 0; k < nt && k < ms.length; k++) if (this.slotGroup[k] >= 0 && (ran ? ran[k] : ms[k] > 0)) {
-          this.lSlot[q + k] += ms[k] * clock2;
-          this.lRuns[q + k]++;
+          this.lSlot[q2 + k] += ms[k] * clock2;
+          this.lRuns[q2 + k]++;
         }
       }
     } else {
@@ -60428,8 +60451,8 @@ var Benchmark = class {
       if (ref > 0) for (let k = i0; k + 30 <= i1; k += 10) {
         const c = clockOf(k, k + 30);
         let sum = 0, cnt = 0;
-        for (let q = k; q < k + 30; q++) if (this.busy[q] > 0) {
-          sum += this.busy[q];
+        for (let q2 = k; q2 < k + 30; q2++) if (this.busy[q2] > 0) {
+          sum += this.busy[q2];
           cnt++;
         }
         if (cnt && c) peak = Math.max(peak, sum / cnt * Math.min(1, c));
@@ -60733,7 +60756,7 @@ var Sound = class {
     this.revWet.connect(this.master);
     this._loadAudioPack();
     const bufs = { white: noiseBuffer(ctx, 3, "white"), pink: noiseBuffer(ctx, 4, "pink"), brown: noiseBuffer(ctx, 4, "brown"), crackle: crackleBuffer(ctx, 4) };
-    const voice = (name, buf, type, freq, q) => {
+    const voice = (name, buf, type, freq, q2) => {
       const src = ctx.createBufferSource();
       src.buffer = bufs[buf];
       src.loop = true;
@@ -60741,7 +60764,7 @@ var Sound = class {
       const f = ctx.createBiquadFilter();
       f.type = type;
       f.frequency.value = freq;
-      f.Q.value = q;
+      f.Q.value = q2;
       const g = ctx.createGain();
       g.gain.value = 0;
       src.connect(f);
@@ -60873,10 +60896,10 @@ var Sound = class {
     this._to(this.humOsc[1].frequency, 57.4 * lift, 0.2);
     this._to(this.humOsc[2].frequency, 110.6 * lift, 0.2);
   }
-  _hit(name, hz, q, peak, dur) {
+  _hit(name, hz, q2, peak, dur) {
     const v = this.v[name], t = this.ctx.currentTime;
     v.f.frequency.setValueAtTime(hz, t);
-    v.f.Q.setValueAtTime(q, t);
+    v.f.Q.setValueAtTime(q2, t);
     v.g.gain.cancelScheduledValues(t);
     v.g.gain.setValueAtTime(1e-4, t);
     v.g.gain.linearRampToValueAtTime(peak, t + 6e-3);
@@ -61756,7 +61779,7 @@ function planRoads(W, vs, seed) {
       const d = Math.hypot(vs[j].x - a.x, vs[j].z - a.z);
       if (d < 2600) near.push([d, j]);
     }
-    near.sort((p, q) => p[0] - q[0]);
+    near.sort((p, q2) => p[0] - q2[0]);
     for (const [, j] of near.slice(0, a.size === 2 ? 2 : 1)) {
       const key2 = Math.min(i, j) + ":" + Math.max(i, j);
       if (done.has(key2)) continue;
@@ -61796,8 +61819,8 @@ function layout2(v, place) {
   const ca = Math.cos(v.dir || 0), sa = Math.sin(v.dir || 0);
   const P = (u, s) => [ca * u - sa * s, sa * u + ca * s];
   const free = (x, z, rad) => houses.every((h) => Math.hypot(h.x - x, h.z - z) > h.rad + rad + 2.5) && fields.every((f) => {
-    const q = toField(f, x, z);
-    return Math.abs(q[0]) > f.hl + rad + 1.5 || Math.abs(q[1]) > f.hw + rad + 1.5;
+    const q2 = toField(f, x, z);
+    return Math.abs(q2[0]) > f.hl + rad + 1.5 || Math.abs(q2[1]) > f.hw + rad + 1.5;
   });
   const house = (style, x, z, faceX, faceZ, spin = 0) => {
     const S = SIZES[style], w = S.w[0] + r() * (S.w[1] - S.w[0]), d = S.d[0] + r() * (S.d[1] - S.d[0]), hh = S.h[0] + r() * (S.h[1] - S.h[0]);
@@ -61816,8 +61839,8 @@ function layout2(v, place) {
   const field = (x, z, hl, hw, kind, yaw = v.dir || 0) => {
     const f = { x, z, yaw, hl, hw, kind, seed: r() };
     const ok = houses.every((h) => {
-      const q = toField(f, h.x, h.z);
-      return Math.abs(q[0]) > hl + h.rad + 3 || Math.abs(q[1]) > hw + h.rad + 3;
+      const q2 = toField(f, h.x, h.z);
+      return Math.abs(q2[0]) > hl + h.rad + 3 || Math.abs(q2[1]) > hw + h.rad + 3;
     }) && fields.every((g) => Math.abs(g.x - x) > 1e9 || !overlap(f, g));
     if (ok) fields.push(f);
     return ok ? f : null;
@@ -61877,8 +61900,8 @@ function layout2(v, place) {
     yardR = Math.max(16, span * 0.35);
     path(P(u0 - 120 - r() * 80, 0), P(u0 + span + 120 + r() * 80, 0), 3.4);
     for (const h of houses) if (h.style !== 4) {
-      const q = toPlan(v.dir, h.x, h.z);
-      path([h.x, h.z], P(q[0], 0), 1.5, h);
+      const q2 = toPlan(v.dir, h.x, h.z);
+      path([h.x, h.z], P(q2[0], 0), 1.5, h);
     }
     if (prairie) {
       for (const sd of shore ? [1] : [-1, 1]) {
@@ -61944,8 +61967,8 @@ function layout2(v, place) {
   }
   fields.unshift({ x: 0, z: 0, yaw: v.dir || 0, hl: yardR * (v.plan === "road" || v.plan === "shore" ? 1.5 : 1), hw: yardR, kind: F_YARD, seed: r() });
   for (const f of fields) if (FENCED[f.kind]) {
-    const c = Math.cos(f.yaw), s = Math.sin(f.yaw), q = toField(f, 0, 0);
-    const gate = Math.abs(q[0]) / f.hl > Math.abs(q[1]) / f.hw ? q[0] > 0 ? 1 : 3 : q[1] > 0 ? 2 : 0;
+    const c = Math.cos(f.yaw), s = Math.sin(f.yaw), q2 = toField(f, 0, 0);
+    const gate = Math.abs(q2[0]) / f.hl > Math.abs(q2[1]) / f.hw ? q2[0] > 0 ? 1 : 3 : q2[1] > 0 ? 2 : 0;
     const C2 = [[-f.hl, -f.hw], [f.hl, -f.hw], [f.hl, f.hw], [-f.hl, f.hw]].map(([a, b]) => [f.x + c * a - s * b, f.z + s * a + c * b]);
     for (let k = 0; k < 4; k++) {
       const A = C2[k], Bp = C2[(k + 1) % 4];
@@ -61971,11 +61994,11 @@ function toPlan(dir, x, z) {
 function overlap(f, g) {
   const corners = (a) => {
     const c = Math.cos(a.yaw), s = Math.sin(a.yaw);
-    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p, q]) => [a.x + c * p * (a.hl + 1) - s * q * (a.hw + 1), a.z + s * p * (a.hl + 1) + c * q * (a.hw + 1)]);
+    return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([p, q2]) => [a.x + c * p * (a.hl + 1) - s * q2 * (a.hw + 1), a.z + s * p * (a.hl + 1) + c * q2 * (a.hw + 1)]);
   };
   const inside = (a, pts) => pts.some(([x, z]) => {
-    const q = toField(a, x, z);
-    return Math.abs(q[0]) < a.hl + 1 && Math.abs(q[1]) < a.hw + 1;
+    const q2 = toField(a, x, z);
+    return Math.abs(q2[0]) < a.hl + 1 && Math.abs(q2[1]) < a.hw + 1;
   });
   return inside(f, corners(g)) || inside(g, corners(f)) || Math.hypot(f.x - g.x, f.z - g.z) < Math.min(f.hl, f.hw) + Math.min(g.hl, g.hw);
 }
@@ -62068,8 +62091,8 @@ function planErrand(c, X, r) {
       for (let k = 0; k < n; k++) {
         const p = inField(f, u, vv);
         if (X.wet(p[0], p[1]) > 0.1) break;
-        const q = inField(f, u + 0.1 * along, vv);
-        steps.push({ x: p[0], z: p[1], work: P.HOE, dur: rr(r, 7, 14), fx: q[0], fz: q[1], near: 0.6 });
+        const q2 = inField(f, u + 0.1 * along, vv);
+        steps.push({ x: p[0], z: p[1], work: P.HOE, dur: rr(r, 7, 14), fx: q2[0], fz: q2[1], near: 0.6 });
         u += along * Math.min(0.5, 3 / Math.max(f.hl, 1));
       }
     } else if (kind === "wood") {
@@ -62307,13 +62330,13 @@ var FolkCut = class {
     this.calls = [];
   }
   clear() {
-    for (const q of this.halves) q.on = false;
-    for (const q of this.houseHalves) {
-      if (q.on && q.h) q.h.cut = false;
-      q.on = false;
-      q.h = null;
+    for (const q2 of this.halves) q2.on = false;
+    for (const q2 of this.houseHalves) {
+      if (q2.on && q2.h) q2.h.cut = false;
+      q2.on = false;
+      q2.h = null;
     }
-    for (const q of this.shotHalves) q.on = false;
+    for (const q2 of this.shotHalves) q2.on = false;
     this._nCand = 0;
     this.hurt.length = 0;
   }
@@ -62369,7 +62392,7 @@ var FolkCut = class {
     if (F.lost) {
       for (const e of F.lost) for (const c of made) if (c && c.lostId === e.id) e.on = false;
     }
-    for (const q of this.halves) q.lost = 0;
+    for (const q2 of this.halves) q2.lost = 0;
     Object.assign(this.stats, stats);
   }
   clearWarm() {
@@ -62384,7 +62407,7 @@ var FolkCut = class {
   }
   get live() {
     let n = 0;
-    for (const q of this.halves) if (q.on) n++;
+    for (const q2 of this.halves) if (q2.on) n++;
     return n;
   }
   // ---------------------------------------------------------------------------------------------------------------
@@ -62549,10 +62572,10 @@ var FolkCut = class {
   // A free half, or the oldest one
   _take(except) {
     let best = null;
-    for (const q of this.halves) {
-      if (q === except) continue;
-      if (!q.on) return q;
-      if (!best || q.born < best.born) best = q;
+    for (const q2 of this.halves) {
+      if (q2 === except) continue;
+      if (!q2.on) return q2;
+      if (!best || q2.born < best.born) best = q2;
     }
     return best;
   }
@@ -62566,111 +62589,111 @@ var FolkCut = class {
     b.born = ++this.serial;
     const B2 = this._body[c.kind] || this._body[0], lying2 = this._lying(c);
     for (let side2 = 0; side2 < 2; side2++) {
-      const q = side2 ? b : a, sg = side2 ? -1 : 1;
-      q.sid = q.born;
-      q.person = !!c.K.person;
-      q.kind = c.kind;
-      q.fam = c.K.person ? 0 : c.kind === 16 || c.kind === 18 ? 2 : 1;
-      q.s = c.scale;
-      q.H = B2.height;
-      q.R = c.K.person ? 0.25 : 0.5 * Math.max(B2.width, B2.length);
-      this._rowOf(c, q.row);
-      q.P0[0] = c.x;
-      q.P0[1] = c.y;
-      q.P0[2] = c.z;
-      setYaw(q.M0, c.yaw);
+      const q2 = side2 ? b : a, sg = side2 ? -1 : 1;
+      q2.sid = q2.born;
+      q2.person = !!c.K.person;
+      q2.kind = c.kind;
+      q2.fam = c.K.person ? 0 : c.kind === 16 || c.kind === 18 ? 2 : 1;
+      q2.s = c.scale;
+      q2.H = B2.height;
+      q2.R = c.K.person ? 0.25 : 0.5 * Math.max(B2.width, B2.length);
+      this._rowOf(c, q2.row);
+      q2.P0[0] = c.x;
+      q2.P0[1] = c.y;
+      q2.P0[2] = c.z;
+      setYaw(q2.M0, c.yaw);
       if (lying2 && !c.K.person) {
         const m = this._M, Z = this._M2;
         setAxis(Z, 0, 0, 1, 1.5708);
-        mul5(m, q.M0, Z);
-        q.M0.set(m);
+        mul5(m, q2.M0, Z);
+        q2.M0.set(m);
         const mid = B2.middle * c.scale, low = mid - B2.width * 0.5 * c.scale;
-        q.P0[0] += -mid * q.M0[1];
-        q.P0[1] += mid * (1 - q.M0[4]) - low;
-        q.P0[2] += -mid * q.M0[7];
+        q2.P0[0] += -mid * q2.M0[1];
+        q2.P0[1] += mid * (1 - q2.M0[4]) - low;
+        q2.P0[2] += -mid * q2.M0[7];
       }
-      q.P.set(q.P0);
-      q.M.set(q.M0);
-      const nx = P[o] * sg, ny = P[o + 1] * sg, nz = P[o + 2] * sg, d = P[o + 3] * sg, M = q.M0;
-      q.pl[0] = M[0] * nx + M[3] * ny + M[6] * nz;
-      q.pl[1] = M[1] * nx + M[4] * ny + M[7] * nz;
-      q.pl[2] = M[2] * nx + M[5] * ny + M[8] * nz;
-      q.pl[3] = (nx * c.x + ny * c.y + nz * c.z + d) / q.s;
-      q.pl2.fill(0);
-      this._settle(q, -nx, -ny, -nz, dx, dz, delay, c.y);
+      q2.P.set(q2.P0);
+      q2.M.set(q2.M0);
+      const nx = P[o] * sg, ny = P[o + 1] * sg, nz = P[o + 2] * sg, d = P[o + 3] * sg, M = q2.M0;
+      q2.pl[0] = M[0] * nx + M[3] * ny + M[6] * nz;
+      q2.pl[1] = M[1] * nx + M[4] * ny + M[7] * nz;
+      q2.pl[2] = M[2] * nx + M[5] * ny + M[8] * nz;
+      q2.pl[3] = (nx * c.x + ny * c.y + nz * c.z + d) / q2.s;
+      q2.pl2.fill(0);
+      this._settle(q2, -nx, -ny, -nz, dx, dz, delay, c.y);
       if (lying2) {
-        q.mode = 5;
-        q.kt = 0;
-        q.kx = -nx * 0.35;
-        q.kz = -nz * 0.35;
-        q.spin = 0;
+        q2.mode = 5;
+        q2.kt = 0;
+        q2.kx = -nx * 0.35;
+        q2.kz = -nz * 0.35;
+        q2.spin = 0;
       }
-      q.lost = c.lostId || 0;
-      q.rv = 0;
-      q.going = false;
+      q2.lost = c.lostId || 0;
+      q2.rv = 0;
+      q2.going = false;
     }
   }
   // How a half moves (by the plane's lie; k: the way its own side lies from the plane, world, unit), and where its
   // middle is in its frame
-  _settle(q, kx, ky, kz, dx, dz, delay, y0) {
-    const s = q.s, pl = q.pl, H = q.H;
+  _settle(q2, kx, ky, kz, dx, dz, delay, y0) {
+    const s = q2.s, pl = q2.pl, H = q2.H;
     const kfx = -pl[0], kfy = -pl[1], kfz = -pl[2];
-    const hx = q.person ? 0.25 : this._body[q.kind].width * 0.5, hz = q.person ? 0.15 : this._body[q.kind].length * 0.5, hy = H * 0.5;
+    const hx = q2.person ? 0.25 : this._body[q2.kind].width * 0.5, hz = q2.person ? 0.15 : this._body[q2.kind].length * 0.5, hy = H * 0.5;
     const Rk = Math.abs(kfx) * hx + Math.abs(kfy) * hy + Math.abs(kfz) * hz;
     const sc = -(pl[0] * 0 + pl[1] * hy + pl[2] * 0 + pl[3]);
     const off = Math.max(0.05, (Rk - sc) * 0.5);
-    q.al[0] = kfx * off;
-    q.al[1] = hy + kfy * off;
-    q.al[2] = kfz * off;
-    apply2(q.M0, q.al[0] * s, q.al[1] * s, q.al[2] * s, q.A0, 0);
-    q.A0[0] += q.P0[0];
-    q.A0[1] += q.P0[1];
-    q.A0[2] += q.P0[2];
-    q.t = 0;
-    q.delay = STILL + (delay || 0);
-    q.dx = dx;
-    q.dz = dz;
-    q.y0 = y0;
-    q.sink = 0;
-    q.sinkV = 0;
-    q.fell = 0;
-    q.kt = -1;
-    q.kx = 0;
-    q.kz = 0;
-    q.spin = 0;
-    q.fade = 1;
-    q.age = 0;
-    q.rest = false;
-    q.restDt = 0;
-    q.restH = Math.max(0.08, (q.person ? 0.18 : hx) * s);
-    q.edge = (q.person ? 0.3 : Math.max(hx, hz)) * s;
+    q2.al[0] = kfx * off;
+    q2.al[1] = hy + kfy * off;
+    q2.al[2] = kfz * off;
+    apply2(q2.M0, q2.al[0] * s, q2.al[1] * s, q2.al[2] * s, q2.A0, 0);
+    q2.A0[0] += q2.P0[0];
+    q2.A0[1] += q2.P0[1];
+    q2.A0[2] += q2.P0[2];
+    q2.t = 0;
+    q2.delay = STILL + (delay || 0);
+    q2.dx = dx;
+    q2.dz = dz;
+    q2.y0 = y0;
+    q2.sink = 0;
+    q2.sinkV = 0;
+    q2.fell = 0;
+    q2.kt = -1;
+    q2.kx = 0;
+    q2.kz = 0;
+    q2.spin = 0;
+    q2.fade = 1;
+    q2.age = 0;
+    q2.rest = false;
+    q2.restDt = 0;
+    q2.restH = Math.max(0.08, (q2.person ? 0.18 : hx) * s);
+    q2.edge = (q2.person ? 0.3 : Math.max(hx, hz)) * s;
     const ny = Math.abs(ky), up = ky > 0;
     if (ny >= 0.7) {
       if (up) {
-        q.mode = 1;
+        q2.mode = 1;
       } else {
-        q.mode = 2;
-        q.wait = 0.4;
-        this._toppleAbout(q, dx, dz);
+        q2.mode = 2;
+        q2.wait = 0.4;
+        this._toppleAbout(q2, dx, dz);
       }
     } else if (ny <= 0.3) {
-      q.mode = 3;
-      q.wait = 0;
-      this._toppleAbout(q, kx, kz);
+      q2.mode = 3;
+      q2.wait = 0;
+      this._toppleAbout(q2, kx, kz);
     } else if (up) {
       const l = hyp4(kx, kz) || 1;
-      q.dx = kx / l;
-      q.dz = kz / l;
-      q.mode = 4;
+      q2.dx = kx / l;
+      q2.dz = kz / l;
+      q2.mode = 4;
     } else {
-      q.mode = 3;
-      q.wait = 0;
-      this._toppleAbout(q, kx, kz);
+      q2.mode = 3;
+      q2.wait = 0;
+      this._toppleAbout(q2, kx, kz);
     }
   }
   // falls over toward (fx, fz), about the outer edge of its foot. (A four-legged half rolls onto its side instead,
   // the side away from the plane where the cut runs along it; and the halves slide a little apart.)
-  _toppleAbout(q, fx2, fz) {
+  _toppleAbout(q2, fx2, fz) {
     let l = hyp4(fx2, fz);
     if (l < 1e-6) {
       fx2 = 1;
@@ -62679,24 +62702,24 @@ var FolkCut = class {
     }
     fx2 /= l;
     fz /= l;
-    q.sx = 0;
-    q.sz = 0;
-    if (!q.person) {
-      const rx = q.M0[0], rz = q.M0[6], rl = hyp4(rx, rz) || 1;
+    q2.sx = 0;
+    q2.sz = 0;
+    if (!q2.person) {
+      const rx = q2.M0[0], rz = q2.M0[6], rl = hyp4(rx, rz) || 1;
       const sg = (fx2 * rx + fz * rz) / rl;
-      q.sx = fx2 * 0.35 * q.s;
-      q.sz = fz * 0.35 * q.s;
-      const side2 = Math.abs(sg) > 0.2 ? Math.sign(sg) : q.row[7] > 0.5 ? 1 : -1;
+      q2.sx = fx2 * 0.35 * q2.s;
+      q2.sz = fz * 0.35 * q2.s;
+      const side2 = Math.abs(sg) > 0.2 ? Math.sign(sg) : q2.row[7] > 0.5 ? 1 : -1;
       fx2 = rx / rl * side2;
       fz = rz / rl * side2;
     }
-    const foot = (q.person ? 0.18 : this._body[q.kind].width * 0.5) * q.s;
-    q.ax = fz;
-    q.az = -fx2;
-    q.px = q.A0[0] + fx2 * foot;
-    q.py = q.y0;
-    q.pz = q.A0[2] + fz * foot;
-    q.lean = q.person ? LEAN2 : 1.45;
+    const foot = (q2.person ? 0.18 : this._body[q2.kind].width * 0.5) * q2.s;
+    q2.ax = fz;
+    q2.az = -fx2;
+    q2.px = q2.A0[0] + fx2 * foot;
+    q2.py = q2.y0;
+    q2.pz = q2.A0[2] + fz * foot;
+    q2.lean = q2.person ? LEAN2 : 1.45;
   }
   // The frozen row a creature is drawn by (as Folk.fill writes it)
   _rowOf(c, C2) {
@@ -62765,9 +62788,9 @@ var FolkCut = class {
     dz /= l;
     const c = Math.cos(h.yaw), s = Math.sin(h.yaw);
     for (let side2 = 0; side2 < 2; side2++) {
-      const q = side2 ? b : a, sg = side2 ? -1 : 1;
-      q.h = h;
-      const R = q.row;
+      const q2 = side2 ? b : a, sg = side2 ? -1 : 1;
+      q2.h = h;
+      const R = q2.row;
       R[0] = h.x;
       R[1] = h.y;
       R[2] = h.z;
@@ -62785,39 +62808,39 @@ var FolkCut = class {
       R[14] = h.found;
       R[15] = 0;
       const nx = pl[0] * sg, ny = pl[1] * sg, nz = pl[2] * sg, d = pl[3] * sg;
-      q.pl[0] = c * nx + s * nz;
-      q.pl[1] = ny;
-      q.pl[2] = -s * nx + c * nz;
-      q.pl[3] = nx * h.x + ny * h.y + nz * h.z + d;
-      q.pl2.fill(0);
-      q.x0 = q.x = h.x;
-      q.y0 = q.y = h.y;
-      q.z0 = q.z = h.z;
-      q.t = 0;
-      q.delay = STILL + ev[o + V_DELAY];
-      q.drop = 0;
-      q.dropV = 0;
+      q2.pl[0] = c * nx + s * nz;
+      q2.pl[1] = ny;
+      q2.pl[2] = -s * nx + c * nz;
+      q2.pl[3] = nx * h.x + ny * h.y + nz * h.z + d;
+      q2.pl2.fill(0);
+      q2.x0 = q2.x = h.x;
+      q2.y0 = q2.y = h.y;
+      q2.z0 = q2.z = h.z;
+      q2.t = 0;
+      q2.delay = STILL + ev[o + V_DELAY];
+      q2.drop = 0;
+      q2.dropV = 0;
       const up = -ny;
       if (Math.abs(ny) >= 0.7) {
-        q.mode = up > 0 ? 0 : 1;
-        q.dx = dx;
-        q.dz = dz;
-        q.yc = -(pl[0] * h.x + pl[2] * h.z + pl[3]) / pl[1];
+        q2.mode = up > 0 ? 0 : 1;
+        q2.dx = dx;
+        q2.dz = dz;
+        q2.yc = -(pl[0] * h.x + pl[2] * h.z + pl[3]) / pl[1];
       } else {
-        q.mode = 2;
+        q2.mode = 2;
         const lx = -nx, lz = -nz, ll = hyp4(lx, lz) || 1;
-        q.dx = lx / ll;
-        q.dz = lz / ll;
+        q2.dx = lx / ll;
+        q2.dz = lz / ll;
       }
     }
     return true;
   }
   _takeHouse(except) {
     let best = null;
-    for (const q of this.houseHalves) {
-      if (q === except) continue;
-      if (!q.on) return q;
-      if (!best || q.born < best.born) best = q;
+    for (const q2 of this.houseHalves) {
+      if (q2 === except) continue;
+      if (!q2.on) return q2;
+      if (!best || q2.born < best.born) best = q2;
     }
     if (best.h) {
       best.h.cut = false;
@@ -62855,16 +62878,16 @@ var FolkCut = class {
       }
     }
     for (let side2 = 0; side2 < 2; side2++) {
-      const q = this._takeShot();
-      q.on = true;
-      q.born = ++this.serial;
+      const q2 = this._takeShot();
+      q2.on = true;
+      q2.born = ++this.serial;
       const sg = side2 ? -1 : 1, mx = nx * sg, my = ny * sg, mz = nz * sg, md = d * sg;
-      q.pl[0] = mx * Xx + my * Xy + mz * Xz;
-      q.pl[1] = mx * Yx + my * Yy + mz * Yz;
-      q.pl[2] = mx * Zx + my * Zy + mz * Zz;
-      q.pl[3] = mx * s.x + my * s.y + mz * s.z + md;
-      q.pl2.fill(0);
-      const R = q.row;
+      q2.pl[0] = mx * Xx + my * Xy + mz * Xz;
+      q2.pl[1] = mx * Yx + my * Yy + mz * Yz;
+      q2.pl[2] = mx * Zx + my * Zy + mz * Zz;
+      q2.pl[3] = mx * s.x + my * s.y + mz * s.z + md;
+      q2.pl2.fill(0);
+      const R = q2.row;
       R[0] = s.x;
       R[1] = s.y;
       R[2] = s.z;
@@ -62873,19 +62896,19 @@ var FolkCut = class {
       R[5] = Yy;
       R[6] = Yz;
       R[7] = 1;
-      q.vx = s.vx * 0.25 - mx * 1.6;
-      q.vy = Math.max(0, s.vy * 0.2) + 1.2 - my * 1.6;
-      q.vz = s.vz * 0.25 - mz * 1.6;
-      q.wx = (side2 ? -1 : 1) * (3 + Math.random() * 3);
-      q.wz = (Math.random() - 0.5) * 4;
-      q.life = 0;
-      q.stuck = false;
-      q.len = len2;
-      q.delay = 0;
+      q2.vx = s.vx * 0.25 - mx * 1.6;
+      q2.vy = Math.max(0, s.vy * 0.2) + 1.2 - my * 1.6;
+      q2.vz = s.vz * 0.25 - mz * 1.6;
+      q2.wx = (side2 ? -1 : 1) * (3 + Math.random() * 3);
+      q2.wz = (Math.random() - 0.5) * 4;
+      q2.life = 0;
+      q2.stuck = false;
+      q2.len = len2;
+      q2.delay = 0;
       const hl = hyp4(Yx, Yz);
-      q.hx = hl > 1e-4 ? Yx / hl : 0;
-      q.hz = hl > 1e-4 ? Yz / hl : 1;
-      q.ph = Math.atan2(Yy, hl);
+      q2.hx = hl > 1e-4 ? Yx / hl : 0;
+      q2.hz = hl > 1e-4 ? Yz / hl : 1;
+      q2.ph = Math.atan2(Yy, hl);
     }
     s.gone = true;
     s.stuck = 0;
@@ -62893,9 +62916,9 @@ var FolkCut = class {
   }
   _takeShot() {
     let best = null;
-    for (const q of this.shotHalves) {
-      if (!q.on) return q;
-      if (!best || q.born < best.born) best = q;
+    for (const q2 of this.shotHalves) {
+      if (!q2.on) return q2;
+      if (!best || q2.born < best.born) best = q2;
     }
     return best;
   }
@@ -62903,36 +62926,36 @@ var FolkCut = class {
   _knockPieces(ev, k, plane) {
     const pl = this._pl, made = this._made;
     let any = false;
-    for (const q of this.halves) {
-      if (!q.on || q.born > made) continue;
-      const ax = this._anchorX(q), ay = this._anchorY(q), az = this._anchorZ(q), R = q.H * q.s * 0.55;
+    for (const q2 of this.halves) {
+      if (!q2.on || q2.born > made) continue;
+      const ax = this._anchorX(q2), ay = this._anchorY(q2), az = this._anchorZ(q2), R = q2.H * q2.s * 0.55;
       if (!eventHits(ev, k, ax, ay - R, ay + R, az, R) || ay - R >= plane) continue;
       eventPlane(ev, k, ax, ay, az, 0.5, pl);
       const side2 = pl[0] * ax + pl[1] * ay + pl[2] * az + pl[3] >= 0 ? 1 : -1;
-      if (this._settled(q)) this._bake(q);
-      else this._foldKnock(q);
-      if (!q.person && q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
-        const o = this._take(q);
-        this._copyHalf(o, q);
+      if (this._settled(q2)) this._bake(q2);
+      else this._foldKnock(q2);
+      if (!q2.person && q2.pl2[0] === 0 && q2.pl2[1] === 0 && q2.pl2[2] === 0) {
+        const o = this._take(q2);
+        this._copyHalf(o, q2);
         o.on = true;
         o.born = ++this.serial;
-        this._secondPlane(q, pl, 1);
+        this._secondPlane(q2, pl, 1);
         this._secondPlane(o, pl, -1);
-        this._knock(q, -pl[0], -pl[2]);
+        this._knock(q2, -pl[0], -pl[2]);
         this._knock(o, pl[0], pl[2]);
-      } else this._knock(q, pl[0] * side2, pl[2] * side2);
+      } else this._knock(q2, pl[0] * side2, pl[2] * side2);
       this.stats.knocked++;
       any = true;
     }
-    for (const q of this.houseHalves) {
-      if (!q.on || q.born > made) continue;
-      const H = q.row[6] + 2;
-      if (!eventHits(ev, k, q.x, q.y, q.y + H, q.z, 0.35 * hyp4(q.row[4], q.row[5])) || q.y >= plane) continue;
-      eventPlane(ev, k, q.x, q.y + H * 0.5, q.z, 0.5, pl);
-      const side2 = pl[0] * q.x + pl[2] * q.z + pl[1] * (q.y + 1) + pl[3] >= 0 ? 1 : -1;
-      if (q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
-        const c = Math.cos(q.row[3]), s = Math.sin(q.row[3]);
-        const nx = c * pl[0] + s * pl[2], nz = -s * pl[0] + c * pl[2], d = pl[0] * q.x + pl[1] * q.y + pl[2] * q.z + pl[3];
+    for (const q2 of this.houseHalves) {
+      if (!q2.on || q2.born > made) continue;
+      const H = q2.row[6] + 2;
+      if (!eventHits(ev, k, q2.x, q2.y, q2.y + H, q2.z, 0.35 * hyp4(q2.row[4], q2.row[5])) || q2.y >= plane) continue;
+      eventPlane(ev, k, q2.x, q2.y + H * 0.5, q2.z, 0.5, pl);
+      const side2 = pl[0] * q2.x + pl[2] * q2.z + pl[1] * (q2.y + 1) + pl[3] >= 0 ? 1 : -1;
+      if (q2.pl2[0] === 0 && q2.pl2[1] === 0 && q2.pl2[2] === 0) {
+        const c = Math.cos(q2.row[3]), s = Math.sin(q2.row[3]);
+        const nx = c * pl[0] + s * pl[2], nz = -s * pl[0] + c * pl[2], d = pl[0] * q2.x + pl[1] * q2.y + pl[2] * q2.z + pl[3];
         let o = null;
         for (const f of this.houseHalves) if (!f.on) {
           o = f;
@@ -62941,23 +62964,23 @@ var FolkCut = class {
         if (o) {
           o.on = true;
           o.born = ++this.serial;
-          o.h = q.h;
-          o.row.set(q.row);
-          o.pl.set(q.pl);
-          o.x0 = q.x0;
-          o.y0 = q.y0;
-          o.z0 = q.z0;
-          o.x = q.x;
-          o.y = q.y;
-          o.z = q.z;
-          o.mode = q.mode;
-          o.dx = q.dx;
-          o.dz = q.dz;
-          o.t = q.t;
-          o.delay = q.delay;
-          o.yc = q.yc;
-          o.drop = q.drop;
-          o.dropV = q.dropV;
+          o.h = q2.h;
+          o.row.set(q2.row);
+          o.pl.set(q2.pl);
+          o.x0 = q2.x0;
+          o.y0 = q2.y0;
+          o.z0 = q2.z0;
+          o.x = q2.x;
+          o.y = q2.y;
+          o.z = q2.z;
+          o.mode = q2.mode;
+          o.dx = q2.dx;
+          o.dz = q2.dz;
+          o.t = q2.t;
+          o.delay = q2.delay;
+          o.yc = q2.yc;
+          o.drop = q2.drop;
+          o.dropV = q2.dropV;
           o.pl2[0] = nx * side2;
           o.pl2[1] = pl[1] * side2;
           o.pl2[2] = nz * side2;
@@ -62966,186 +62989,186 @@ var FolkCut = class {
           o.z0 -= pl[2] * side2 * 2;
         }
         const g = -side2;
-        q.pl2[0] = nx * g;
-        q.pl2[1] = pl[1] * g;
-        q.pl2[2] = nz * g;
-        q.pl2[3] = d * g;
+        q2.pl2[0] = nx * g;
+        q2.pl2[1] = pl[1] * g;
+        q2.pl2[2] = nz * g;
+        q2.pl2[3] = d * g;
       }
-      q.x0 += pl[0] * side2 * 2;
-      q.z0 += pl[2] * side2 * 2;
+      q2.x0 += pl[0] * side2 * 2;
+      q2.z0 += pl[2] * side2 * 2;
       this.stats.knocked++;
       any = true;
     }
-    for (const q of this.shotHalves) {
-      if (!q.on) continue;
-      const R = q.row;
+    for (const q2 of this.shotHalves) {
+      if (!q2.on) continue;
+      const R = q2.row;
       if (!eventHits(ev, k, R[0], R[1] - 0.5, R[1] + 0.5, R[2], 0.6) || R[1] - 0.5 >= plane) continue;
       eventPlane(ev, k, R[0], R[1], R[2], 0.5, pl);
       const side2 = pl[0] * R[0] + pl[1] * R[1] + pl[2] * R[2] + pl[3] >= 0 ? 1 : -1;
-      q.vx += pl[0] * side2 * 4;
-      q.vz += pl[2] * side2 * 4;
-      q.vy += 2.5;
-      q.stuck = false;
-      q.life = Math.min(q.life, 8);
+      q2.vx += pl[0] * side2 * 4;
+      q2.vz += pl[2] * side2 * 4;
+      q2.vy += 2.5;
+      q2.stuck = false;
+      q2.life = Math.min(q2.life, 8);
       this.stats.knocked++;
       any = true;
     }
     return any;
   }
-  _copyHalf(o, q) {
-    o.sid = q.sid;
-    o.row.set(q.row);
-    o.person = q.person;
-    o.fam = q.fam;
-    o.kind = q.kind;
-    o.s = q.s;
-    o.H = q.H;
-    o.R = q.R;
-    o.pl.set(q.pl);
-    o.pl2.set(q.pl2);
-    o.P0.set(q.P0);
-    o.M0.set(q.M0);
-    o.P.set(q.P);
-    o.M.set(q.M);
-    o.al.set(q.al);
-    o.A0.set(q.A0);
-    o.mode = q.mode;
-    o.delay = q.delay;
-    o.t = q.t;
-    o.dx = q.dx;
-    o.dz = q.dz;
-    o.edge = q.edge;
-    o.restH = q.restH;
-    o.y0 = q.y0;
-    o.ax = q.ax;
-    o.az = q.az;
-    o.px = q.px;
-    o.py = q.py;
-    o.pz = q.pz;
-    o.sx = q.sx;
-    o.sz = q.sz;
-    o.lean = q.lean;
-    o.wait = q.wait;
-    o.sink = q.sink;
-    o.sinkV = q.sinkV;
-    o.fell = q.fell;
-    o.kt = q.kt;
-    o.kx = q.kx;
-    o.kz = q.kz;
-    o.spin = q.spin;
-    o.fade = q.fade;
-    o.age = q.age;
+  _copyHalf(o, q2) {
+    o.sid = q2.sid;
+    o.row.set(q2.row);
+    o.person = q2.person;
+    o.fam = q2.fam;
+    o.kind = q2.kind;
+    o.s = q2.s;
+    o.H = q2.H;
+    o.R = q2.R;
+    o.pl.set(q2.pl);
+    o.pl2.set(q2.pl2);
+    o.P0.set(q2.P0);
+    o.M0.set(q2.M0);
+    o.P.set(q2.P);
+    o.M.set(q2.M);
+    o.al.set(q2.al);
+    o.A0.set(q2.A0);
+    o.mode = q2.mode;
+    o.delay = q2.delay;
+    o.t = q2.t;
+    o.dx = q2.dx;
+    o.dz = q2.dz;
+    o.edge = q2.edge;
+    o.restH = q2.restH;
+    o.y0 = q2.y0;
+    o.ax = q2.ax;
+    o.az = q2.az;
+    o.px = q2.px;
+    o.py = q2.py;
+    o.pz = q2.pz;
+    o.sx = q2.sx;
+    o.sz = q2.sz;
+    o.lean = q2.lean;
+    o.wait = q2.wait;
+    o.sink = q2.sink;
+    o.sinkV = q2.sinkV;
+    o.fell = q2.fell;
+    o.kt = q2.kt;
+    o.kx = q2.kx;
+    o.kz = q2.kz;
+    o.spin = q2.spin;
+    o.fade = q2.fade;
+    o.age = q2.age;
     o.rest = false;
     o.restDt = 0;
-    o.lost = q.lost;
-    o.rv = q.rv;
-    o.going = q.going;
+    o.lost = q2.lost;
+    o.rv = q2.rv;
+    o.going = q2.going;
   }
   // Whether the halves of the lost one `id` still lie somewhere (it comes back by them, not from nowhere)
   hasBody(id) {
     if (!(id > 0)) return false;
-    for (const q of this.halves) if (q.on && !q.going && q.lost === id) return true;
+    for (const q2 of this.halves) if (q2.on && !q2.going && q2.lost === id) return true;
     return false;
   }
   // Bloom's Revive (or a rewind) has held over half q long enough: its halves fade, and the one they were stands up whole
   // between them, back in its village (Folk.revive)
-  _rejoin(q) {
-    let x = this._anchorX(q), z = this._anchorZ(q), n = 1;
-    if (q.lost > 0) {
-      for (const o of this.halves) if (o !== q && o.on && !o.going && o.lost === q.lost) {
+  _rejoin(q2) {
+    let x = this._anchorX(q2), z = this._anchorZ(q2), n = 1;
+    if (q2.lost > 0) {
+      for (const o of this.halves) if (o !== q2 && o.on && !o.going && o.lost === q2.lost) {
         o.going = true;
         x += this._anchorX(o);
         z += this._anchorZ(o);
         n++;
       }
     }
-    q.going = true;
-    this.folk.revive(q.lost, x / n, z / n, q.kind);
+    q2.going = true;
+    this.folk.revive(q2.lost, x / n, z / n, q2.kind);
   }
   // the second plane, from the world plane pl (sg: which side it keeps), in the half's frame as it is now
-  _secondPlane(q, pl, sg) {
-    const M = q.M, nx = pl[0] * sg, ny = pl[1] * sg, nz = pl[2] * sg, d = pl[3] * sg;
-    q.pl2[0] = M[0] * nx + M[3] * ny + M[6] * nz;
-    q.pl2[1] = M[1] * nx + M[4] * ny + M[7] * nz;
-    q.pl2[2] = M[2] * nx + M[5] * ny + M[8] * nz;
-    q.pl2[3] = (nx * q.P[0] + ny * q.P[1] + nz * q.P[2] + d) / q.s;
+  _secondPlane(q2, pl, sg) {
+    const M = q2.M, nx = pl[0] * sg, ny = pl[1] * sg, nz = pl[2] * sg, d = pl[3] * sg;
+    q2.pl2[0] = M[0] * nx + M[3] * ny + M[6] * nz;
+    q2.pl2[1] = M[1] * nx + M[4] * ny + M[7] * nz;
+    q2.pl2[2] = M[2] * nx + M[5] * ny + M[8] * nz;
+    q2.pl2[3] = (nx * q2.P[0] + ny * q2.P[1] + nz * q2.P[2] + d) / q2.s;
   }
   // where it is now becomes where it starts from: it lies as it is, and only falls from here
-  _bake(q) {
-    q.P0.set(q.P);
-    q.M0.set(q.M);
-    apply2(q.M0, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, q.A0, 0);
-    q.A0[0] += q.P0[0];
-    q.A0[1] += q.P0[1];
-    q.A0[2] += q.P0[2];
-    q.mode = 5;
-    q.t = 0;
-    q.delay = 0;
-    q.sink = 0;
-    q.sinkV = 0;
-    q.kt = -1;
-    q.kx = 0;
-    q.kz = 0;
-    q.spin = 0;
-    q.rest = false;
+  _bake(q2) {
+    q2.P0.set(q2.P);
+    q2.M0.set(q2.M);
+    apply2(q2.M0, q2.al[0] * q2.s, q2.al[1] * q2.s, q2.al[2] * q2.s, q2.A0, 0);
+    q2.A0[0] += q2.P0[0];
+    q2.A0[1] += q2.P0[1];
+    q2.A0[2] += q2.P0[2];
+    q2.mode = 5;
+    q2.t = 0;
+    q2.delay = 0;
+    q2.sink = 0;
+    q2.sinkV = 0;
+    q2.kt = -1;
+    q2.kx = 0;
+    q2.kz = 0;
+    q2.spin = 0;
+    q2.rest = false;
   }
   // has it finished its own coming apart (lying, or at rest)?
-  _settled(q) {
-    if (q.mode === 5 || q.rest) return true;
-    const tau = q.t - q.delay;
-    if (q.mode === 2 || q.mode === 3) return tau > (q.mode === 2 ? q.wait : 0) + TOPPLE + 0.3 && q.sinkV === 0;
-    return tau > 2.5 && q.sinkV === 0;
+  _settled(q2) {
+    if (q2.mode === 5 || q2.rest) return true;
+    const tau = q2.t - q2.delay;
+    if (q2.mode === 2 || q2.mode === 3) return tau > (q2.mode === 2 ? q2.wait : 0) + TOPPLE + 0.3 && q2.sinkV === 0;
+    return tau > 2.5 && q2.sinkV === 0;
   }
   // an earlier push, done or under way, made part of where it starts from (so a new one does not snap it back)
-  _foldKnock(q) {
-    if (q.kt < 0) return;
-    const e = ease(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
-    const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
+  _foldKnock(q2) {
+    if (q2.kt < 0) return;
+    const e = ease(q2.kt / 0.45), mx = q2.kx * e, mz = q2.kz * e, th = q2.spin * e;
+    const ax = q2.A0[0] + mx, az = q2.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
     const turn2 = (x, z, out) => {
       out[0] = c * x + sn * z;
       out[1] = -sn * x + c * z;
     };
     const t = this._t2 || (this._t2 = new Float64Array(2));
-    turn2(q.px + mx - ax, q.pz + mz - az, t);
-    q.px = ax + t[0];
-    q.pz = az + t[1];
-    turn2(q.ax, q.az, t);
-    q.ax = t[0];
-    q.az = t[1];
-    turn2(q.dx, q.dz, t);
-    q.dx = t[0];
-    q.dz = t[1];
-    turn2(q.sx, q.sz, t);
-    q.sx = t[0];
-    q.sz = t[1];
+    turn2(q2.px + mx - ax, q2.pz + mz - az, t);
+    q2.px = ax + t[0];
+    q2.pz = az + t[1];
+    turn2(q2.ax, q2.az, t);
+    q2.ax = t[0];
+    q2.az = t[1];
+    turn2(q2.dx, q2.dz, t);
+    q2.dx = t[0];
+    q2.dz = t[1];
+    turn2(q2.sx, q2.sz, t);
+    q2.sx = t[0];
+    q2.sz = t[1];
     setAxis(this._M2, 0, 1, 0, th);
-    mul5(this._M, this._M2, q.M0);
-    q.M0.set(this._M);
-    q.A0[0] = ax;
-    q.A0[2] = az;
-    q.kt = -1;
-    q.kx = 0;
-    q.kz = 0;
-    q.spin = 0;
+    mul5(this._M, this._M2, q2.M0);
+    q2.M0.set(this._M);
+    q2.A0[0] = ax;
+    q2.A0[2] = az;
+    q2.kt = -1;
+    q2.kx = 0;
+    q2.kz = 0;
+    q2.spin = 0;
   }
-  _knock(q, nx, nz) {
+  _knock(q2, nx, nz) {
     const l = hyp4(nx, nz) || 1;
-    q.kt = 0;
-    q.kx = nx / l * 2;
-    q.kz = nz / l * 2;
-    q.spin = (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.6);
+    q2.kt = 0;
+    q2.kx = nx / l * 2;
+    q2.kz = nz / l * 2;
+    q2.spin = (Math.random() < 0.5 ? -1 : 1) * (0.6 + Math.random() * 0.6);
   }
-  _anchorX(q) {
-    const M = q.M, s = q.s;
-    return q.P[0] + (M[0] * q.al[0] + M[1] * q.al[1] + M[2] * q.al[2]) * s;
+  _anchorX(q2) {
+    const M = q2.M, s = q2.s;
+    return q2.P[0] + (M[0] * q2.al[0] + M[1] * q2.al[1] + M[2] * q2.al[2]) * s;
   }
-  _anchorY(q) {
-    const M = q.M, s = q.s;
-    return q.P[1] + (M[3] * q.al[0] + M[4] * q.al[1] + M[5] * q.al[2]) * s;
+  _anchorY(q2) {
+    const M = q2.M, s = q2.s;
+    return q2.P[1] + (M[3] * q2.al[0] + M[4] * q2.al[1] + M[5] * q2.al[2]) * s;
   }
-  _anchorZ(q) {
-    const M = q.M, s = q.s;
-    return q.P[2] + (M[6] * q.al[0] + M[7] * q.al[1] + M[8] * q.al[2]) * s;
+  _anchorZ(q2) {
+    const M = q2.M, s = q2.s;
+    return q2.P[2] + (M[6] * q2.al[0] + M[7] * q2.al[1] + M[8] * q2.al[2]) * s;
   }
   // The ward: hostile creatures inside it are severed (a vertical plane through their middle along the blades' way),
   // and shots inside it are cut
@@ -63343,9 +63366,9 @@ var FolkCut = class {
     const dx = bx - ax, dz = bz - az;
     if (Math.abs(dx) + Math.abs(dz) < 1e-9) return null;
     let t0 = ends === 1 ? -1e9 : 0, t1 = 1e9;
-    const edge = (p, q) => {
-      if (Math.abs(p) < 1e-12) return q >= 0;
-      const t = q / p;
+    const edge = (p, q2) => {
+      if (Math.abs(p) < 1e-12) return q2 >= 0;
+      const t = q2 / p;
       if (p < 0) {
         if (t > t1) return false;
         if (t > t0) t0 = t;
@@ -63368,59 +63391,59 @@ var FolkCut = class {
   bodies(dt, sw) {
     const F = this.folk, map2 = F.map;
     this._frame = this._frame + 1 | 0;
-    for (const q of this.halves) {
-      if (!q.on) continue;
-      if (q.rest && ((this._frame ^ q.born) & 7) !== 0) {
-        q.restDt += dt;
+    for (const q2 of this.halves) {
+      if (!q2.on) continue;
+      if (q2.rest && ((this._frame ^ q2.born) & 7) !== 0) {
+        q2.restDt += dt;
         continue;
       }
-      if (q.rest) {
-        const d = q.restDt + dt;
-        q.restDt = 0;
-        this._half(q, d, sw, map2);
-      } else this._half(q, dt, sw, map2);
+      if (q2.rest) {
+        const d = q2.restDt + dt;
+        q2.restDt = 0;
+        this._half(q2, d, sw, map2);
+      } else this._half(q2, dt, sw, map2);
     }
-    for (const q of this.houseHalves) if (q.on) this._houseHalf(q, dt, sw, map2);
-    for (const q of this.shotHalves) if (q.on) this._shotHalf(q, dt, sw, map2);
+    for (const q2 of this.houseHalves) if (q2.on) this._houseHalf(q2, dt, sw, map2);
+    for (const q2 of this.shotHalves) if (q2.on) this._shotHalf(q2, dt, sw, map2);
   }
   _floor(sw, map2, x, z) {
     const g = map2.solidAt(x, z);
     return sw ? sw.floorAt(x, z, g, true) : g;
   }
-  _half(q, dt0, sw, map2) {
-    const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
+  _half(q2, dt0, sw, map2) {
+    const ax0 = this._anchorX(q2), az0 = this._anchorZ(q2);
     const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp9(tm.scale, 0, RUSH.sim) : 1;
-    if (q.going) {
-      q.fade -= dt0 / 0.35;
-      if (q.fade <= 0) {
-        q.on = false;
+    if (q2.going) {
+      q2.fade -= dt0 / 0.35;
+      if (q2.fade <= 0) {
+        q2.on = false;
         return;
       }
     } else {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(ax0, az0) : 0;
-      q.rv = rv > 0 ? q.rv + dt0 : 0;
-      if (q.rv >= REVIVE.rejoin) this._rejoin(q);
+      q2.rv = rv > 0 ? q2.rv + dt0 : 0;
+      if (q2.rv >= REVIVE.rejoin) this._rejoin(q2);
     }
-    q.age += dt0;
-    if (q.age > LIFE) {
-      q.on = false;
+    q2.age += dt0;
+    if (q2.age > LIFE) {
+      q2.on = false;
       return;
     }
     const dt = dt0 * scale;
     if (dt <= 0) return;
-    q.t += dt;
+    q2.t += dt;
     const dragged = this._drag(sw, ax0, az0, dt);
     if (dragged) {
       const g = this._g2;
-      q.A0[0] += g[0];
-      q.A0[2] += g[1];
-      if (q.px !== void 0) {
-        q.px += g[0];
-        q.pz += g[1];
+      q2.A0[0] += g[0];
+      q2.A0[2] += g[1];
+      if (q2.px !== void 0) {
+        q2.px += g[0];
+        q2.pz += g[1];
       }
     }
-    const tau = q.t - q.delay, R = this._M, M2 = this._M2;
-    let Ax = q.A0[0], Ay = q.A0[1], Az = q.A0[2];
+    const tau = q2.t - q2.delay, R = this._M, M2 = this._M2;
+    let Ax = q2.A0[0], Ay = q2.A0[1], Az = q2.A0[2];
     let target = this._floor(sw, map2, Ax, Az);
     if (tau <= 0) {
       R[0] = 1;
@@ -63432,16 +63455,16 @@ var FolkCut = class {
       R[6] = 0;
       R[7] = 0;
       R[8] = 1;
-    } else if (q.mode === 1 || q.mode === 4) {
-      const along = q.mode === 1 ? 2 * tau : Math.min(tau * tau, 2 + 2 * Math.max(0, tau - 1.4));
-      Ax += q.dx * along;
-      Az += q.dz * along;
-      const tf = q.mode === 1 ? tau - q.edge / 2 : along >= q.edge ? tau - Math.sqrt(q.edge) : -1;
+    } else if (q2.mode === 1 || q2.mode === 4) {
+      const along = q2.mode === 1 ? 2 * tau : Math.min(tau * tau, 2 + 2 * Math.max(0, tau - 1.4));
+      Ax += q2.dx * along;
+      Az += q2.dz * along;
+      const tf = q2.mode === 1 ? tau - q2.edge / 2 : along >= q2.edge ? tau - Math.sqrt(q2.edge) : -1;
       if (tf > 0) {
         const tip = Math.min(LEAN2, 3.2 * tf);
-        setAxis(R, q.dz, 0, -q.dx, tip);
-        target = this._floor(sw, map2, Ax, Az) + q.restH - q.A0[1];
-        this._fall(q, dt, target);
+        setAxis(R, q2.dz, 0, -q2.dx, tip);
+        target = this._floor(sw, map2, Ax, Az) + q2.restH - q2.A0[1];
+        this._fall(q2, dt, target);
       } else {
         R[0] = 1;
         R[1] = 0;
@@ -63453,16 +63476,16 @@ var FolkCut = class {
         R[7] = 0;
         R[8] = 1;
       }
-      Ay += q.sink;
-    } else if (q.mode === 2 || q.mode === 3) {
-      const tt = tau - (q.mode === 2 ? q.wait : 0), th = tt > 0 ? q.lean * Math.min(1, tt / TOPPLE * (tt / TOPPLE)) : 0;
-      setAxis(R, q.ax, 0, q.az, th);
-      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease(tt / TOPPLE);
-      Ax = q.px + R[0] * rx + R[1] * ry + R[2] * rz + q.sx * e;
-      Ay = q.py + R[3] * rx + R[4] * ry + R[5] * rz;
-      Az = q.pz + R[6] * rx + R[7] * ry + R[8] * rz + q.sz * e;
-      this._fall(q, dt, this._floor(sw, map2, q.px, q.pz) - q.y0);
-      Ay += q.sink;
+      Ay += q2.sink;
+    } else if (q2.mode === 2 || q2.mode === 3) {
+      const tt = tau - (q2.mode === 2 ? q2.wait : 0), th = tt > 0 ? q2.lean * Math.min(1, tt / TOPPLE * (tt / TOPPLE)) : 0;
+      setAxis(R, q2.ax, 0, q2.az, th);
+      const rx = Ax - q2.px, ry = Ay - q2.py, rz = Az - q2.pz, e = ease(tt / TOPPLE);
+      Ax = q2.px + R[0] * rx + R[1] * ry + R[2] * rz + q2.sx * e;
+      Ay = q2.py + R[3] * rx + R[4] * ry + R[5] * rz;
+      Az = q2.pz + R[6] * rx + R[7] * ry + R[8] * rz + q2.sz * e;
+      this._fall(q2, dt, this._floor(sw, map2, q2.px, q2.pz) - q2.y0);
+      Ay += q2.sink;
     } else {
       R[0] = 1;
       R[1] = 0;
@@ -63473,30 +63496,30 @@ var FolkCut = class {
       R[6] = 0;
       R[7] = 0;
       R[8] = 1;
-      this._fall(q, dt, Math.min(0, this._floor(sw, map2, Ax, Az) + q.restH * 0.5 - q.A0[1]));
-      Ay += q.sink;
+      this._fall(q2, dt, Math.min(0, this._floor(sw, map2, Ax, Az) + q2.restH * 0.5 - q2.A0[1]));
+      Ay += q2.sink;
     }
-    if (q.kt >= 0) {
-      q.kt += dt;
-      const e = ease(q.kt / 0.45);
-      Ax += q.kx * e;
-      Az += q.kz * e;
+    if (q2.kt >= 0) {
+      q2.kt += dt;
+      const e = ease(q2.kt / 0.45);
+      Ax += q2.kx * e;
+      Az += q2.kz * e;
       Ay += 2.4 * e * (1 - e);
-      setAxis(M2, 0, 1, 0, q.spin * e);
+      setAxis(M2, 0, 1, 0, q2.spin * e);
       mul5(this._v3 || (this._v3 = new Float64Array(9)), M2, R);
       R.set(this._v3);
     }
-    if (q.sink < -8 && sw && sw.floorAt(Ax, Az, map2.solidAt(Ax, Az), true) < map2.solidAt(Ax, Az) - 1e3) {
-      q.on = false;
+    if (q2.sink < -8 && sw && sw.floorAt(Ax, Az, map2.solidAt(Ax, Az), true) < map2.solidAt(Ax, Az) - 1e3) {
+      q2.on = false;
       return;
     }
-    mul5(q.M, R, q.M0);
+    mul5(q2.M, R, q2.M0);
     const v = this._v;
-    apply2(q.M, q.al[0] * q.s, q.al[1] * q.s, q.al[2] * q.s, v, 0);
-    q.P[0] = Ax - v[0];
-    q.P[1] = Ay - v[1];
-    q.P[2] = Az - v[2];
-    q.rest = tau > 3 && q.sinkV === 0 && (q.kt < 0 || q.kt > 0.5) && q.fade >= 1 && !dragged;
+    apply2(q2.M, q2.al[0] * q2.s, q2.al[1] * q2.s, q2.al[2] * q2.s, v, 0);
+    q2.P[0] = Ax - v[0];
+    q2.P[1] = Ay - v[1];
+    q2.P[2] = Az - v[2];
+    q2.rest = tau > 3 && q2.sinkV === 0 && (q2.kt < 0 || q2.kt > 0.5) && q2.fade >= 1 && !dragged;
   }
   // How far the pull of gravity at (x, z) drags a piece lying there this frame: into this._g2 (x, z, m); false: none.
   _drag(sw, x, z, dt) {
@@ -63510,27 +63533,27 @@ var FolkCut = class {
     return true;
   }
   // falls (gravity) toward target (an offset in y; up at once if the ground rose)
-  _fall(q, dt, target) {
-    if (q.sink > target + 1e-3) {
-      q.sinkV += G3 * dt;
-      q.sink = Math.max(target, q.sink - q.sinkV * dt);
-      if (q.sink === target) q.sinkV = 0;
+  _fall(q2, dt, target) {
+    if (q2.sink > target + 1e-3) {
+      q2.sinkV += G3 * dt;
+      q2.sink = Math.max(target, q2.sink - q2.sinkV * dt);
+      if (q2.sink === target) q2.sinkV = 0;
     } else {
-      q.sink = target;
-      q.sinkV = 0;
+      q2.sink = target;
+      q2.sinkV = 0;
     }
   }
-  _houseHalf(q, dt0, sw, map2) {
-    const h = q.h;
+  _houseHalf(q2, dt0, sw, map2) {
+    const h = q2.h;
     if (!h || !h.v || !h.v.on) {
-      q.on = false;
+      q2.on = false;
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
-    q.t += dt;
+    const tm = sw ? sw.timeAt(q2.x0, q2.z0) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
+    q2.t += dt;
     {
-      const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
+      const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q2.x0, q2.z0) : 0;
       if (rv > 0) {
         h.cut = false;
         h.damage = Math.max(h.damage, 1);
@@ -63538,73 +63561,73 @@ var FolkCut = class {
         return;
       }
     }
-    if (this._drag(sw, q.x0, q.z0, dt)) {
-      q.x0 += this._g2[0];
-      q.z0 += this._g2[1];
+    if (this._drag(sw, q2.x0, q2.z0, dt)) {
+      q2.x0 += this._g2[0];
+      q2.z0 += this._g2[1];
     }
-    const tau = q.t - q.delay;
-    let x = q.x0, y = q.y0, z = q.z0;
+    const tau = q2.t - q2.delay;
+    let x = q2.x0, y = q2.y0, z = q2.z0;
     if (tau > 0) {
-      if (q.mode === 0) {
+      if (q2.mode === 0) {
         const e = ease(tau);
-        x += q.dx * 3 * e;
-        z += q.dz * 3 * e;
+        x += q2.dx * 3 * e;
+        z += q2.dz * 3 * e;
         if (tau > 0.7) {
-          const tgt = this._floor(sw, map2, x, z) - q.yc;
-          if (q.drop > tgt) {
-            q.dropV += G3 * dt;
-            q.drop = Math.max(tgt, q.drop - q.dropV * dt);
+          const tgt = this._floor(sw, map2, x, z) - q2.yc;
+          if (q2.drop > tgt) {
+            q2.dropV += G3 * dt;
+            q2.drop = Math.max(tgt, q2.drop - q2.dropV * dt);
           }
         }
-        y += q.drop;
-      } else if (q.mode === 2) {
+        y += q2.drop;
+      } else if (q2.mode === 2) {
         const e = ease(tau);
-        x += q.dx * 0.5 * e;
-        z += q.dz * 0.5 * e;
+        x += q2.dx * 0.5 * e;
+        z += q2.dz * 0.5 * e;
         y -= Math.min(1, tau / 8);
       }
     }
-    q.x = x;
-    q.y = y;
-    q.z = z;
+    q2.x = x;
+    q2.y = y;
+    q2.z = z;
     if (tau > 8) {
       h.cut = false;
       h.damage = 1;
       for (const o of this.houseHalves) if (o.on && o.h === h) o.on = false;
     }
   }
-  _shotHalf(q, dt0, sw, map2) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
-    q.life += dt;
-    if (q.life > 10) {
-      R[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
+  _shotHalf(q2, dt0, sw, map2) {
+    const R = q2.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
+    q2.life += dt;
+    if (q2.life > 10) {
+      R[7] = Math.max(0, 1 - (q2.life - 10) / 1.5);
       if (R[7] < 0.05) {
-        q.on = false;
+        q2.on = false;
         return;
       }
     }
-    if (q.stuck || dt <= 0) return;
-    q.vy -= G3 * dt;
-    R[0] += q.vx * dt;
-    R[1] += q.vy * dt;
-    R[2] += q.vz * dt;
-    q.ph += q.wx * dt;
-    const yaw = q.wz * dt, cy = Math.cos(yaw), sy = Math.sin(yaw), hx = q.hx * cy - q.hz * sy;
-    q.hz = q.hx * sy + q.hz * cy;
-    q.hx = hx;
-    const cp = Math.cos(q.ph);
-    R[4] = q.hx * cp;
-    R[5] = Math.sin(q.ph);
-    R[6] = q.hz * cp;
+    if (q2.stuck || dt <= 0) return;
+    q2.vy -= G3 * dt;
+    R[0] += q2.vx * dt;
+    R[1] += q2.vy * dt;
+    R[2] += q2.vz * dt;
+    q2.ph += q2.wx * dt;
+    const yaw = q2.wz * dt, cy = Math.cos(yaw), sy = Math.sin(yaw), hx = q2.hx * cy - q2.hz * sy;
+    q2.hz = q2.hx * sy + q2.hz * cy;
+    q2.hx = hx;
+    const cp = Math.cos(q2.ph);
+    R[4] = q2.hx * cp;
+    R[5] = Math.sin(q2.ph);
+    R[6] = q2.hz * cp;
     const fl = this._floor(sw, map2, R[0], R[2]);
     if (R[1] <= fl + 0.04) {
       R[1] = fl + (R[3] === 2 ? 0.06 : 0.03);
-      R[4] = q.hx;
-      R[6] = q.hz;
+      R[4] = q2.hx;
+      R[6] = q2.hz;
       R[5] = 0;
-      q.ph = 0;
-      q.stuck = true;
-      q.life = Math.max(q.life, 0);
+      q2.ph = 0;
+      q2.stuck = true;
+      q2.life = Math.max(q2.life, 0);
     }
   }
   // ---------------------------------------------------------------------------------------------------------------
@@ -63615,80 +63638,80 @@ var FolkCut = class {
     let n = 0;
     const C2 = draw.cuts;
     for (let i = 0; i < MAX_HALVES; i++) {
-      const q = this.halves[i];
-      if (!q.on) continue;
+      const q2 = this.halves[i];
+      if (!q2.on) continue;
       const o = n * CUT_FLOATS;
       n++;
-      C2.set(q.row, o);
-      C2[o + 24] = q.P[0];
-      C2[o + 25] = q.P[1];
-      C2[o + 26] = q.P[2];
-      for (let k = 0; k < 9; k++) C2[o + 27 + k] = q.M[k];
+      C2.set(q2.row, o);
+      C2[o + 24] = q2.P[0];
+      C2[o + 25] = q2.P[1];
+      C2[o + 26] = q2.P[2];
+      for (let k = 0; k < 9; k++) C2[o + 27 + k] = q2.M[k];
       for (let k = 0; k < 4; k++) {
-        C2[o + 36 + k] = q.pl[k];
-        C2[o + 40 + k] = q.pl2[k];
+        C2[o + 36 + k] = q2.pl[k];
+        C2[o + 40 + k] = q2.pl2[k];
       }
       C2[o + 44] = i;
-      C2[o + 45] = q.sid;
-      C2[o + 46] = Math.max(0, q.fade);
-      C2[o + 47] = q.fam;
+      C2[o + 45] = q2.sid;
+      C2[o + 46] = Math.max(0, q2.fade);
+      C2[o + 47] = q2.fam;
     }
     draw.nCuts = n;
     let m = 0;
     const H = draw.cutHouses;
-    for (const q of this.houseHalves) {
-      if (!q.on) continue;
+    for (const q2 of this.houseHalves) {
+      if (!q2.on) continue;
       const o = m * HOUSE_CUT_FLOATS;
       m++;
-      H.set(q.row, o);
-      H[o] = q.x;
-      H[o + 1] = q.y;
-      H[o + 2] = q.z;
+      H.set(q2.row, o);
+      H[o] = q2.x;
+      H[o + 1] = q2.y;
+      H[o + 2] = q2.z;
       for (let k = 0; k < 4; k++) {
-        H[o + 16 + k] = q.pl[k];
-        H[o + 20 + k] = q.pl2[k];
+        H[o + 16 + k] = q2.pl[k];
+        H[o + 20 + k] = q2.pl2[k];
       }
     }
     draw.nCutHouses = m;
     let s = 0;
     const S = draw.cutShots;
-    for (const q of this.shotHalves) {
-      if (!q.on) continue;
+    for (const q2 of this.shotHalves) {
+      if (!q2.on) continue;
       const o = s * SHOT_CUT_FLOATS;
       s++;
-      S.set(q.row, o);
+      S.set(q2.row, o);
       for (let k = 0; k < 4; k++) {
-        S[o + 8 + k] = q.pl[k];
-        S[o + 12 + k] = q.pl2[k];
+        S[o + 8 + k] = q2.pl[k];
+        S[o + 12 + k] = q2.pl2[k];
       }
     }
     draw.nCutShots = s;
   }
   // The window moved by (dx, dz)
   shift(dx, dz) {
-    for (const q of this.halves) if (q.on) {
-      q.P0[0] -= dx;
-      q.P0[2] -= dz;
-      q.P[0] -= dx;
-      q.P[2] -= dz;
-      q.A0[0] -= dx;
-      q.A0[2] -= dz;
-      q.px -= dx;
-      q.pz -= dz;
-      q.row[0] -= dx;
-      q.row[2] -= dz;
+    for (const q2 of this.halves) if (q2.on) {
+      q2.P0[0] -= dx;
+      q2.P0[2] -= dz;
+      q2.P[0] -= dx;
+      q2.P[2] -= dz;
+      q2.A0[0] -= dx;
+      q2.A0[2] -= dz;
+      q2.px -= dx;
+      q2.pz -= dz;
+      q2.row[0] -= dx;
+      q2.row[2] -= dz;
     }
-    for (const q of this.houseHalves) if (q.on) {
-      q.x0 -= dx;
-      q.z0 -= dz;
-      q.x -= dx;
-      q.z -= dz;
-      q.row[0] -= dx;
-      q.row[2] -= dz;
+    for (const q2 of this.houseHalves) if (q2.on) {
+      q2.x0 -= dx;
+      q2.z0 -= dz;
+      q2.x -= dx;
+      q2.z -= dz;
+      q2.row[0] -= dx;
+      q2.row[2] -= dz;
     }
-    for (const q of this.shotHalves) if (q.on) {
-      q.row[0] -= dx;
-      q.row[2] -= dz;
+    for (const q2 of this.shotHalves) if (q2.on) {
+      q2.row[0] -= dx;
+      q2.row[2] -= dz;
     }
   }
 };
@@ -63958,7 +63981,7 @@ function planCity(site, seed) {
   });
   const piece = (style, a, b, face, w, d, hh, o = {}) => {
     const ea = face & 1 ? w / 2 : d / 2, eb = face & 1 ? d / 2 : w / 2, gap = o.gap === void 0 ? 1.2 : o.gap;
-    for (const q of pieces) if (Math.abs(q.a - a) < q.ea + ea + gap && Math.abs(q.b - b) < q.eb + eb + gap) return null;
+    for (const q2 of pieces) if (Math.abs(q2.a - a) < q2.ea + ea + gap && Math.abs(q2.b - b) < q2.eb + eb + gap) return null;
     for (const t of taken) if (Math.abs(t.a - a) < t.ea + ea && Math.abs(t.b - b) < t.eb + eb) return null;
     if (!o.onStreet && onStreet(a, b, ea, eb, 0.5)) return null;
     const [x, z] = P(a, b), f = FACE[face];
@@ -64056,7 +64079,7 @@ function planCity(site, seed) {
     if (cb < 0 && Math.abs(ca) < hl + 3 || cb > 150 && Math.abs(ca - 13) < hl + 16) return;
     const hits = (t) => Math.abs(t.a - ca) < t.ea + hl + 3 && Math.abs(t.b - cb) < t.eb + hw + 3;
     if (taken.some(hits) || pieces.some(hits) || grounds.some((g) => g.kind === F_GARDEN && hits(g)) || laid.some(hits)) return;
-    if (roadAB.some((q) => Math.abs(q[0] - ca) < hl + 4 && Math.abs(q[1] - cb) < hw + 4)) return;
+    if (roadAB.some((q2) => Math.abs(q2[0] - ca) < hl + 4 && Math.abs(q2[1] - cb) < hw + 4)) return;
     const k = r();
     if (k < empty) return;
     laid.push(ground(ca, cb, hl, hw, k < 0.45 ? F_WHEAT : k < 0.67 ? F_GREEN : k < 0.82 ? F_PLOUGH : F_PASTURE));
@@ -64090,7 +64113,7 @@ function planCity(site, seed) {
       if (at > e0 + 0.5 && at < e1 - 0.5 && fixed >= lo - 0.5 && fixed <= hi + 0.5) cuts.push(at);
     }
     if (s.busy === 3) cuts.push(-27, 27);
-    cuts.sort((p, q) => p - q);
+    cuts.sort((p, q2) => p - q2);
     let prev = -1, was = NaN;
     for (const t of cuts) {
       if (t === was) continue;
@@ -64109,18 +64132,18 @@ function planCity(site, seed) {
     const q0 = node(214, 0);
     link(node(190, 0), q0, 6, 2);
     for (const sb of [-1, 1]) {
-      const q = node(214, 62 * sb);
-      link(q0, q, 6, 2);
-      link(q, node(190, 84 * sb), 4, 1);
+      const q2 = node(214, 62 * sb);
+      link(q0, q2, 6, 2);
+      link(q2, node(190, 84 * sb), 4, 1);
     }
   }
   link(node(0, -165), node(0, -300), 3.4, 1);
   {
     let prev = node(-205, 0);
     for (let i = road.length - 2; i >= 0 && i >= road.length - 4; i--) {
-      const [a, b] = toAB(road[i][0], road[i][1]), q = node(a, b);
-      link(prev, q, 4, 0.5);
-      prev = q;
+      const [a, b] = toAB(road[i][0], road[i][1]), q2 = node(a, b);
+      link(prev, q2, 4, 0.5);
+      prev = q2;
     }
   }
   const n = nodes.length, dist = new Float64Array(n * n).fill(1e9), next = new Uint8Array(n * n).fill(255);
@@ -64174,40 +64197,40 @@ function planCity(site, seed) {
   });
   const nearest = (a, b) => {
     let best = Q3[0], bd = 1e9;
-    for (const q of Q3) {
-      const d = Math.hypot(q.a - a, q.b - b);
+    for (const q2 of Q3) {
+      const d = Math.hypot(q2.a - a, q2.b - b);
       if (d < bd) {
         bd = d;
-        best = q;
+        best = q2;
       }
     }
     return best;
   };
   for (const h of pieces) {
-    const q = nearest(h.a, h.b);
-    h.x -= q.x;
-    h.z -= q.z;
-    q.lay.houses.push(h);
+    const q2 = nearest(h.a, h.b);
+    h.x -= q2.x;
+    h.z -= q2.z;
+    q2.lay.houses.push(h);
   }
   for (const f of grounds) {
-    const q = nearest(f.a, f.b);
-    f.x -= q.x;
-    f.z -= q.z;
-    if (f.kind === F_YARD) q.lay.fields.unshift(f);
-    else q.lay.fields.push(f);
-    if (f === pasture) q.lay.pasture = f;
+    const q2 = nearest(f.a, f.b);
+    f.x -= q2.x;
+    f.z -= q2.z;
+    if (f.kind === F_YARD) q2.lay.fields.unshift(f);
+    else q2.lay.fields.push(f);
+    if (f === pasture) q2.lay.pasture = f;
     if (f.kind === F_GARDEN || f === pasture) {
       const c = Math.cos(f.yaw), s = Math.sin(f.yaw), C2 = [[-f.hl, -f.hw], [f.hl, -f.hw], [f.hl, f.hw], [-f.hl, f.hw]].map(([p, t]) => [f.x + c * p - s * t, f.z + s * p + c * t]);
       for (let k = 0; k < 4; k++) {
         const A = C2[k], B2 = C2[(k + 1) % 4], L3 = Math.hypot(B2[0] - A[0], B2[1] - A[1]), ns = Math.max(1, Math.round(L3 / 5.5));
         for (let j = 0; j < ns; j++) {
           if (k === 0 && j === ns >> 1 && f === pasture) continue;
-          q.lay.fenceAll.push({ ax: A[0] + (B2[0] - A[0]) * j / ns, az: A[1] + (B2[1] - A[1]) * j / ns, bx: A[0] + (B2[0] - A[0]) * (j + 1) / ns, bz: A[1] + (B2[1] - A[1]) * (j + 1) / ns, f });
+          q2.lay.fenceAll.push({ ax: A[0] + (B2[0] - A[0]) * j / ns, az: A[1] + (B2[1] - A[1]) * j / ns, bx: A[0] + (B2[0] - A[0]) * (j + 1) / ns, bz: A[1] + (B2[1] - A[1]) * (j + 1) / ns, f });
         }
       }
     }
   }
-  for (const q of Q3) q.lay.fences = q.lay.fenceAll;
+  for (const q2 of Q3) q2.lay.fences = q2.lay.fenceAll;
   for (const p of paths) {
     p.ax -= Q3[0].x;
     p.az -= Q3[0].z;
@@ -64238,7 +64261,7 @@ var CITY_ON = 1e3;
 var CITY_OFF = 1350;
 var hyp5 = (a, b) => Math.sqrt(a * a + b * b);
 var rnd2 = Math.random;
-var byDist = (p, q) => p.pd - q.pd;
+var byDist = (p, q2) => p.pd - q2.pd;
 var CityLife = class {
   constructor(folk2, plan) {
     this.folk = folk2;
@@ -64385,10 +64408,10 @@ var CityLife = class {
     for (let i = 0; i < 24 && crowd < this.capCrowd && f.freeSlots.length > 28; i++) if (this.spawn(pl)) crowd++;
     this.awake = awake;
     this.crowd = crowd;
-    for (const q of P.quarters) if (q.on && q.people.length) {
+    for (const q2 of P.quarters) if (q2.on && q2.people.length) {
       let m = 0;
-      for (const c of q.people) if (!c.gone && (c.stock || !c.crowd && c.village === q)) q.people[m++] = c;
-      q.people.length = m;
+      for (const c of q2.people) if (!c.gone && (c.stock || !c.crowd && c.village === q2)) q2.people[m++] = c;
+      q2.people.length = m;
     }
   }
   // a new walker somewhere on the net (by how long and how busy each piece of street is), out of the player's way
@@ -64426,11 +64449,11 @@ var CityLife = class {
   // ---- crowd to awake: a villager of the nearest quarter that is awake (none: it stays crowd)
   wake(c, touched = false) {
     let best = null, bd = 1e9;
-    for (const q of this.plan.quarters) if (q.on) {
-      const d = hyp5(q.lx - c.x, q.lz - c.z);
+    for (const q2 of this.plan.quarters) if (q2.on) {
+      const d = hyp5(q2.lx - c.x, q2.lz - c.z);
       if (d < bd) {
         bd = d;
-        best = q;
+        best = q2;
       }
     }
     if (!best) return false;
@@ -64909,7 +64932,7 @@ var Folk = class {
     if (W) this.roads = planRoads(W, this.villages, seed);
     if (site) {
       this.city = new CityLife(this, planCity(site, seed));
-      for (const q of this.city.plan.quarters) this.villages.push(q);
+      for (const q2 of this.city.plan.quarters) this.villages.push(q2);
     }
   }
   // The home village as planned here, for a game of the same place that opens elsewhere (its window does not hold the
@@ -64947,7 +64970,7 @@ var Folk = class {
       }
       cand.push([pen + this._wooded(x, z, 45) * 100 + (this._giants(x, z, 40) ? 60 : 0) + (this._giants(x, z, 75) ? 40 : 0) + (this._inSight(sx, sz, x, z) ? 0 : 90) - wet * 30, x, z]);
     }
-    cand.sort((p, q) => p[0] - q[0]);
+    cand.sort((p, q2) => p[0] - q2[0]);
     let best = null, bs = 1e9;
     for (const [sc0, x, z] of cand.slice(0, 60)) {
       const v = { id: "home", seed: 1234567 + ((this.map.meta.seed || 7) | 0), home: true };
@@ -65755,7 +65778,7 @@ var Folk = class {
       if (c) {
         c.knows = v.knows;
         v.people.push(c);
-        c.home = h && h.style !== 4 ? h : v.houses.find((q) => q.style !== 4) || null;
+        c.home = h && h.style !== 4 ? h : v.houses.find((q2) => q2.style !== 4) || null;
       }
     }
     if (st.pop === null) st.pop = want;
@@ -66694,8 +66717,8 @@ var Folk = class {
   revive(id, x, z, kind) {
     let e = null;
     if (this.lost && id > 0) {
-      for (const q of this.lost) if (q.on && q.id === id) {
-        e = q;
+      for (const q2 of this.lost) if (q2.on && q2.id === id) {
+        e = q2;
         break;
       }
     }
@@ -68179,13 +68202,13 @@ function inCloud(seeds, base, ox, oz, x, y, z) {
     let dx = d[o] - fx2, dz = d[o + 1] - fz;
     dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
     dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-    const r = d[o + 2], q = (dx * dx + dz * dz) / (r * r);
-    if (q >= RIM2) continue;
+    const r = d[o + 2], q2 = (dx * dx + dz * dz) / (r * r);
+    if (q2 >= RIM2) continue;
     const y0 = base + d[o + 5], h = d[o + 3], fl = d[o + 6];
     if (y < y0 || y > y0 + h) continue;
-    let dome = q < 0.5 ? Math.sqrt(1 - 2 * q) : 0;
+    let dome = q2 < 0.5 ? Math.sqrt(1 - 2 * q2) : 0;
     if (fl > 0.5 || y > y0 + h * dome) dome = Math.max(dome, shoulders(dx / r, dz / r, d[o + 7]));
-    const dd = Math.sqrt(q);
+    const dd = Math.sqrt(q2);
     if (fl > 0.5) {
       const e = Math.min(1, Math.max(0, (dd - 0.6) / 0.4)), u = Math.min(1, Math.max(0, (dome - 0.05) / 0.35));
       if (d[o + 4] * (1 - e * e * (3 - 2 * e)) * (0.35 + 0.65 * u * u * (3 - 2 * u)) < DECK_MIN) continue;
@@ -68867,19 +68890,19 @@ function updateWhirls(dt) {
   {
     const seeds = engine.cloudSeeds, wp = engine.worldPos, dr = engine.cloudDrift, by = engine.cloudBaseHere || 0, rf = scene.whirlRoof;
     const ox = (dr ? dr[0] : 0) - (wp ? wp[0] : 0), oz = (dr ? dr[1] : 0) - (wp ? wp[1] : 0);
-    for (let q = 0; q < 2; q++) {
-      const o = q * 12, R = 0.8 * Math.min(sd[o + 2], 400);
+    for (let q2 = 0; q2 < 2; q2++) {
+      const o = q2 * 12, R = 0.8 * Math.min(sd[o + 2], 400);
       let over = 0;
       if (seeds && by > 0 && sd[o + 3] > 0) for (let k = 0; k < 5; k++) {
         const dx = k === 1 ? R : k === 2 ? -R : 0, dz = k === 3 ? R : k === 4 ? -R : 0;
         if (inCloud(seeds, engine.cloudBase, ox, oz, sd[o] + dx, by + 60, sd[o + 1] + dz)) over += 0.2;
       }
-      rf[q * 3] += (over - rf[q * 3]) * Math.min(1, dt * 1.5);
+      rf[q2 * 3] += (over - rf[q2 * 3]) * Math.min(1, dt * 1.5);
     }
   }
-  if (!forced.whirl) for (let q = 0; q < 2; q++) {
-    const o = q * 12;
-    if (scene.whirlOn[q * 3] === 2 && sd[o + 3] > 0 && sd[o + 2] < 100) {
+  if (!forced.whirl) for (let q2 = 0; q2 < 2; q2++) {
+    const o = q2 * 12;
+    if (scene.whirlOn[q2 * 3] === 2 && sd[o + 3] > 0 && sd[o + 2] < 100) {
       sd[o + 2] *= 0.75;
       sd[o + 3] = Math.min(sd[o + 3] * 1.35, Math.max(60, sd[o + 3]));
     }
@@ -69641,7 +69664,7 @@ window.__game = { cloudPush, play: (id) => {
   return stream;
 }, follow() {
   if (stream) followWindow();
-}, devils, forced, setSun, startBenchmark: (q) => startBenchmark(q), setClock(fn) {
+}, devils, forced, setSun, startBenchmark: (q2) => startBenchmark(q2), setClock(fn) {
   clock = fn;
 }, get bench() {
   return bench;
