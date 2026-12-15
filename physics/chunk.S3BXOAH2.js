@@ -29017,6 +29017,7 @@ var crisp = q.has("crisp") ? q.get("crisp") !== "0" : phone;
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
+var aerial = phaseOn(6, "aerial");
 
 // src/game/traveller.js
 var sat = (x) => Math.max(0, Math.min(1, x));
@@ -29511,6 +29512,7 @@ export {
   film,
   bypass,
   phoneScales,
+  aerial,
   PALETTE_OFFSET,
   TRAVELLER_FLOATS,
   TravellerMotion,
