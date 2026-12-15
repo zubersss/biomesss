@@ -29018,6 +29018,10 @@ var protectResolution = phone && q.get("restore") !== "0";
 var directPicture = phone && q.get("direct") !== "0";
 var wildlife = q.get("wild") !== "0";
 var pilot = q.get("pilot") !== "0";
+var closeFlight = pilot && q.get("chase") === "1";
+var clarity = directPicture && protectResolution && q.get("clarity") !== "0";
+var lightSky = phone && q.get("budget") === "1";
+var village = q.get("village") !== "0";
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
@@ -29551,6 +29555,10 @@ export {
   directPicture,
   wildlife,
   pilot,
+  closeFlight,
+  clarity,
+  lightSky,
+  village,
   film,
   bypass,
   phoneScales,
