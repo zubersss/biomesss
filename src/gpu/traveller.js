@@ -3,6 +3,15 @@ import { Sim } from './sim.js';
 import { figTip } from './figure.js';
 import { TravellerMotion, TRAVELLER_FLOATS } from '../game/traveller.js';
 import { TRAVELLER, HAND_LIGHT } from './wgsl/traveller.js';
+import { pilot } from '../core/mobile.js';
+
+export function travellerLevel(pixels, previous, detailed = pilot) {
+  if (pixels > (previous === 0 ? 280 : 320)) return 0;
+  // Only the final mesh has collapsed UVs. Keep the cloth and face maps
+  // through normal chase distances, with a dead band on both transitions.
+  if (pixels < (detailed ? (previous===2 ? 48 : 37) : (previous===2 ? 102 : 81))) return 2;
+  return 1;
+}
 
 const ASSET = './assets/hero/traveller-v1.bin.gz';
 const active = typeof location === 'undefined' || new URLSearchParams(location.search).get('hero') !== '0';
@@ -91,9 +100,7 @@ export class Traveller {
     // Hysteresis stops the cloth changing topology back and forth near a threshold.
     const x=pl.x-cam.x, y=pl.y+.94-cam.y, z=pl.z-cam.z;
     const pixels=e.renderH*.91/(Math.tan(cam.fov*.5)*Math.sqrt(x*x+y*y+z*z+.001));
-    if(pixels>(this.level===0?280:320))this.level=0;
-    else if(pixels<(this.level===2?102:81))this.level=2;
-    else this.level=1;
+    this.level=travellerLevel(pixels,this.level);
     u[11]=this.level===2?1:0;
     e.device.queue.writeBuffer(this.ubo,0,u);
   }

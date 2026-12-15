@@ -13,6 +13,7 @@ export const protectResolution = phone && q.get('restore') !== '0';
 // low resolution. Keep the current DPR ceiling even with that path restored.
 export const directPicture = phone && q.get('direct') !== '0';
 export const wildlife = q.get('wild') !== '0';
+export const pilot = q.get('pilot') !== '0';
 export const film = phaseOn(5,'pp');
 export const bypass = q.get('pp') === '0';
 export const phoneScales = [1,.96,.92,.87,.82,.75,.68];

@@ -1,6 +1,7 @@
 // The traveller's 24-joint skeleton, in game axes (+X right, +Y up, -Z forward).
 // A sample has the height of the pelvis and one quaternion per joint relative to the bind pose.
 // The player owns travel, collision and jump height. No root travel is added by an animation.
+import { pilot } from '../core/mobile.js';
 const sat = x => Math.max(0,Math.min(1,x));
 const smooth = (a,b,x) => { const t=sat((x-a)/(b-a)); return t*t*(3-2*t); };
 const { sin, cos, min, max, sqrt } = Math;
@@ -60,12 +61,12 @@ function resetPose(out) {
 
 // Flight is authored from the rest skeleton. The motion follows speed, climb rate and turn,
 // with different lead and trailing sides, rather than sampling a pre-recorded animation.
-function soar(p, player, fu, clock, liftOff) {
+function soar(p, player, fu, clock, liftOff, flight) {
   resetPose(p);
   const speed=player.airSpeed || player.speed || 0;
-  const glide=smooth(1.2,19,speed), fast=fu[17], bank=fu[18];
+  const glide=pilot ? flight.glide : smooth(1.2,19,speed), fast=fu[17], bank=fu[18];
   const bob=sin(clock*2.35), sweep=sin(clock*2.35-.82);
-  const climb=Math.atan2(player.vy||0,max(8,player.speed||0));
+  const climb=pilot ? flight.climb : Math.atan2(player.vy||0,max(8,player.speed||0));
   const pitch=-.065-glide*(.93+.28*fast)+climb*.58;
   p[0]=1.105+.054*bob*(1-glide)+.065*liftOff;
   quaternion(p,0,pitch,bank*.10,-bank*.95);
@@ -80,7 +81,24 @@ function soar(p, player, fu, clock, liftOff) {
   quaternion(p,5,-.10+.055*bob,0,-.085*glide);
   quaternion(p,6,-.27+.15*glide+.035*sweep);
   quaternion(p,7,-.12-.26*glide);
-  // A broad balancing reach on the left, the other hand held low. Fold in at speed.
+  if (pilot) {
+    // Both arms start in an A pose. A small counter-rotation brings them
+    // near the hips at rest. Lead a turn from the shoulder, then follow
+    // with the forearm. Keep the wrists nearly in line with the forearms.
+    const spread=.22+.34*liftOff+glide*(.74-.60*fast);
+    const trail=glide*(.31+.055*fast);
+    for(let side=-1;side<=1;side+=2){
+      const shoulder=side<0 ? 12 : 20;
+      const steer=side*bank;
+      quaternion(p,shoulder,0,side*(.035+trail*.16),side*(.08*spread+.045*steer));
+      quaternion(p,shoulder+1,.035-trail+.038*sweep+.11*steer,
+        side*(.06+.12*glide), side*(spread-.46+.19*steer+.022*bob));
+      quaternion(p,shoulder+2,.29-.16*glide+.045*sweep+.06*steer,0,-side*.07);
+      quaternion(p,shoulder+3,-.055+.028*glide,side*(.06+.10*glide),side*.025);
+    }
+    return;
+  }
+  // Original flight for ?pilot=0.
   const wide=(.65*glide+.36*liftOff)*(1-.74*fast);
   quaternion(p,13,.20+(2.23+.28*fast)*glide+.06*bob,-.18*glide,-.07-wide-.22*bank);
   quaternion(p,14,.32-.17*glide+.08*sweep,0,.13);
@@ -106,6 +124,7 @@ export class TravellerMotion {
     this.reset();
   }
   reset() {
+    this.glide=0;this.climb=0;
     this.time=0;this.cycle=0;this.speed=0;this.air=0;this.take=0;this.landing=2;this.force=0;
     this.action=-1;this.press=0;this.weight=0;this.release=1;this.held=false;this.charge=0;
     this.previousFly=false;this.previousGround=true;
@@ -147,9 +166,15 @@ export class TravellerMotion {
     }
     const fly=sat(pl.flyBlend || 0);
     if(fly>0){
-      soar(q,pl,fu,this.time,1-smooth(.1,.86,this.take));
+      if(pilot) {
+        // Straight ascents should read as lifting off, never as a forward dive.
+        const follow=1-Math.exp(-dt*8.5);
+        this.glide+=(smooth(1.2,19,speed)-this.glide)*follow;
+        this.climb+=(Math.atan2(pl.vy||0,max(8,speed))*this.glide-this.climb)*follow;
+      }
+      soar(q,pl,fu,this.time,1-smooth(.1,.86,this.take),this);
       blendAll(p,q,smooth(0,1,fly));
-    }
+    } else this.glide=this.climb=0;
     this.gesture(dt,world,cam,pl,fu,u);
     if(palm) {
       const amount=palm[3]*sat(fu[8]*2);
@@ -168,6 +193,17 @@ export class TravellerMotion {
     const j=this.joints;
     u[12]=j[45];u[13]=j[46];u[14]=j[47];
     u[16]=j[69];u[17]=j[70];u[18]=j[71];
+    if(pilot) {
+      // The rig ends at the wrist. Project the palm offset using the actual
+      // hand orientation so glows and trails follow the hand through banking.
+      for(let hand=15;hand<=23;hand+=8) {
+        const b=hand*3, m=PALETTE_OFFSET+16*hand, i=hand===15?12:16;
+        const x=(this.bind[b]-this.bind[b-3])*.31;
+        const y=(this.bind[b+1]-this.bind[b-2])*.31;
+        const z=(this.bind[b+2]-this.bind[b-1])*.31;
+        for(let k=0;k<3;k++)u[i+k]+=u[m+k]*x+u[m+k+4]*y+u[m+k+8]*z;
+      }
+    }
     u[24]=this.charge;u[25]=smooth(0,.43,this.release);u[26]=this.action;
     u[27]=fly*smooth(13,41,pl.airSpeed||0);
   }
@@ -194,7 +230,7 @@ export class TravellerMotion {
     const lift=.09*undulate+.18*strength, attack=1-smooth(.01,.21,this.press);
     const push=(held?0:1-smooth(0,.18,this.release))*.25;
     const view=cam.yaw-pl.yaw, twist=max(-.67,min(.67,-Math.atan2(sin(view),cos(view))))+style[6];
-    const up=max(-.54,min(.78,-cam.pitch))+.88*fu[7];
+    const up=max(-.54,min(.78,-cam.pitch))+(pilot ? this.glide*(.94+.25*fu[17]-.54*this.climb) : .88)*fu[7];
     quaternion(t,11,-.07*strength-push*.36,twist,.045*undulate);
     overlay(p,t,11,w*.8);
     quaternion(t,17,.11+up*.38,-style[6]*.78,0);
@@ -204,7 +240,7 @@ export class TravellerMotion {
       const effort=smooth(.1,.94,reach);
       quaternion(t,i,reach+effort*(up+lift+push-.66*attack),-.2*side*effort,side*(style[k+1]-.43+.14*attack));
       quaternion(t,i+1,style[k+2]+.66*attack-push,0,-side*.10);
-      quaternion(t,i+2,-.31*effort,side*.17,side*.06);
+      quaternion(t,i+2,(pilot?-.16:-.31)*effort,side*.17,side*.06);
       overlay(p,t,i,w);overlay(p,t,i+1,w);overlay(p,t,i+2,w);
       u[side<0?15:19]=w*max(.14,effort)*(.72+strength*.45+push*2);
     }

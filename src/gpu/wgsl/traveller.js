@@ -1,4 +1,5 @@
 import { FRAME, SKY } from './common.js';
+import { pilot } from '../../core/mobile.js';
 
 // One skinned draw. The albedo is sRGB. The second map packs tangent normal XY,
 // roughness and metalness. Both already carry their mip levels in the asset.
@@ -39,7 +40,11 @@ struct Out {
   if (n.w>0.005) {
     let fly=B.motion.y;
     let ground=smoothstep(0.0,0.15,p.y);
-    let loose=n.w*mix(ground,1.0,fly);
+    // The authoring mask covers the outside of both sleeves including some
+    // hand vertices. Remove the wrist's skin weight from loose fabric.
+    ${pilot ? `let wrist=dot(w,select(vec4f(0.),vec4f(1.),(j==vec4u(15u)) | (j==vec4u(23u))));
+    let loose=n.w*mix(ground,1.0,fly)*(1.0-smoothstep(.04,.64,wrist));` :
+    'let loose=n.w*mix(ground,1.0,fly);'}
     let wind=B.cloth.xyz;
     let tm=B.motion.x;
     let wave=sin(10.0*rest.x+7.0*rest.y-tm*5.5)+0.44*sin(16.0*rest.z+9.0*rest.y-tm*8.2);
@@ -68,7 +73,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   var albedo=v.tangent.rgb*v.tangent.rgb;
   var surface=vec4f(.5,.5,.82,0.);
   if(B.motion.w<.5) {
-    albedo=textureSample(colourMap,materialSampler,v.uv).rgb;
+    albedo=${pilot ? 'textureSampleBias(colourMap,materialSampler,v.uv,-0.38)' : 'textureSample(colourMap,materialSampler,v.uv)'}.rgb;
     surface=textureSample(surfaceMap,materialSampler,v.uv);
   }
   let baseN=normalize(v.normal);

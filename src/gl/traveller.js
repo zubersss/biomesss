@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {pilot} from '../core/mobile.js';
 import {TravellerMotion,TRAVELLER_FLOATS,PALETTE_OFFSET} from '../game/traveller.js';
 
 export function avatar(scene,asset){
@@ -43,7 +44,7 @@ export function avatar(scene,asset){
       uniform sampler2D albedo;
       varying vec2 coord; varying float light;
       void main(){
-        gl_FragColor=vec4(texture2D(albedo,coord).rgb*light,1.);
+        gl_FragColor=vec4(texture2D(albedo,coord${pilot?',-0.38':''}).rgb*light,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`

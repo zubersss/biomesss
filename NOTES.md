@@ -5294,3 +5294,8 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
 
 - Added /wildlife/ as an independent mobile viewer for the CC0 Quaternius stag, deer, wolf and horse. Removed unused clips and resampled the four retained actions. Models load on selection only, about 0.51 to 0.55 MB each. The separate WebGPU and WebGL2 viewer caps DPR at 1.5. None of its assets or code are required for the game. /wildlife/?webgl=1 selects WebGL2 for comparison.
 - Checked all four models and four poses in local Chromium on both backends, landscape 748 × 298 and portrait 390 × 805, including pause, resume, rotation and reset. The game main chunk remains main.JA4Z4HRR.js as in 1154. Use the same 1154 prairie frames, checks and timings above. The viewer measures no in-game cost and the phone FPS remains unverified.
+
+## Flight camera and traveller · 2026-12-15 · physics-gpt · build 1156
+
+- ?pilot=0 restores the old camera, texture filtering, distance thresholds and poses. Eased in the chase view, retained the textured middle mesh for smaller silhouettes and adjusted the albedo mip bias. Relaxed the elbows, smoothed the bank response and kept sleeve motion off the wrists. Corrected the casting pitch and palm position. No extra passes or texture reads. The staged chase now uses 14000 triangles instead of 3959 for the player, close view remains 28494.
+- Checked nine paired flight and ground poses at 960 × 492. Zero GPU errors. Median SwiftShader ms for picture 2905 to 2547, clouds 89 to 86, cloud sim 4.06 to 4.05. Software timing noise exceeds any expected gain. All 9 suites plus 9 checks passed, terrain reads unchanged at 32/52/28. Still need actual phone Costs during play.
