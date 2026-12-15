@@ -56,6 +56,8 @@ if (fs.existsSync(path.join(root, 'src', 'main.js'))) {
 // Standalone study. Do not add the sample models or renderer to a game chunk.
 await build({entryPoints:['src/wildlife-preview.js'], bundle:true, format:'esm',
   target:'es2022', minify:true, outfile:path.join(dist,'wildlife','preview.js')});
+await build({entryPoints:['src/collection.js'], bundle:true, format:'esm',
+  target:'es2022', minify:true, outfile:path.join(dist,'collection','preview.js')});
 const indexPath = path.join(dist, 'index.html');
 let html = fs.readFileSync(indexPath, 'utf8');
 html = html.replaceAll('%BUILD%', String(info.build)).replaceAll('%SHA%', info.sha).replaceAll('%DATE%', info.date).replaceAll('%GAME_JS%', gameJs);
