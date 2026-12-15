@@ -15,11 +15,14 @@ import {
   Triangle,
   Vector2,
   Vector3,
+  WeatherBudget,
+  define_WEATHER_default,
   define_WORKERS_default,
   lowLod,
   phaseOn,
-  terrainDetail
-} from "./chunk.MP3BOSKC.js";
+  terrainDetail,
+  weatherOn
+} from "./chunk.HCEZGRV6.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -25945,6 +25948,77 @@ var PortalView = class {
   }
 };
 
+// src/gpu/wgsl/weather.js
+var WEATHER = (
+  /* wgsl */
+  `
+${FRAME}
+struct WeatherVertex {
+  @builtin(position) pos:vec4f,
+  @location(0) shape:vec2f,
+  @location(1) light:vec4f
+}
+@vertex fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32,
+               @location(0) seed:vec4f)->WeatherVertex{
+  let age=F.cam.w;
+  let right=F.camRight.xyz;
+  let up=F.camUp.xyz;
+  let side=f32(i%2u)*2.-1.;
+  let t=f32(i/2u)/3.;
+  let v=t*2.-1.;
+  var p=F.player.xyz;
+  let air=F.wind.xy*min(10.,F.wind.z);
+  let counts=F.worldx[0];
+  var rgba=vec4f(0.);
+  if(f32(id)<counts.y){
+    // Anchor a repeating volume in world space. Slow settling and a lateral
+    // gust create drifting arcs even when the camera is stationary.
+    let y=fract(seed.z-age*(.041+.017*seed.w));
+    let drift=air*age*.14+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
+    let d=(fract(seed.xy+(drift-p.xz)/14.)-.5)*14.;
+    p+=vec3f(d.x,.12+3.2*y,d.y);
+    let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.92);
+    p+=r*(right*side+up*v);
+    let fade=smoothstep(0.,.18,min(1.-y,y))*(1.-smoothstep(4.8,7.,length(d)));
+    rgba=vec4f(mix(vec3f(.91,.68,.31),vec3f(1.7,1.45,.88),seed.w),.52*fade);
+  }else if(f32(id)<counts.y+counts.z){
+    let fast=F.worldx[1].z;
+    let az=F.camRight.w;
+    let el=F.worldx[1].w;
+    let forward=vec3f(sin(az)*cos(el),sin(el),-cos(az)*cos(el));
+    let a=fract(age*(1.8+seed.w)+seed.z);
+    let signK=select(-1.,1.,id%2u==0u);
+    let across=signK*(.61+1.4*seed.x+.19*t*t);
+    let curve=.15*sin(seed.y*39.+t*2.+age*2.);
+    p+=vec3f(0.,1.,0.)+forward*(3.-5.*a-t*(1.6+fast*2.));
+    p+=right*(across+side*(.007+.004*fast))+up*((seed.y-.5)*2.+curve);
+    let eyeDepth=dot(p-F.cam.xyz,cross(up,right));
+    rgba=vec4f(.81,1.09,1.25,.37*fast*sin(3.14159*a)*smoothstep(.9,2.8,eyeDepth));
+  }else{
+    let snow=counts.w<0.;
+    let speed=select(12.+5.*seed.w,1.25+seed.w,snow);
+    let fall=fract(seed.z+age*(speed/12.));
+    let gust=air*age*.56+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
+    let d=(fract(seed.xy+(gust-F.cam.xz)/18.)-.5)*18.;
+    p=F.cam.xyz+vec3f(d.x,(.5-fall)*12.,d.y);
+    let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
+    p+=right*r*side+v*select(vec3f(.56*air.x,-speed,.56*air.y)*.013,up*r*1.45,snow);
+    let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
+    rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
+  }
+  var o:WeatherVertex;
+  o.pos=toClip(p);
+  o.shape=vec2f(side,v);
+  o.light=rgba;
+  return o;
+}
+@fragment fn fs(i:WeatherVertex)->@location(0) vec4f{
+  let a=i.light.a*max(0.,1.-dot(i.shape,i.shape));
+  return vec4f(i.light.rgb*a,a);
+}
+`
+);
+
 // src/gpu/farlight.js
 var WG = 8;
 var PASSES_PER_FRAME = 1;
@@ -44012,6 +44086,18 @@ var Engine = class {
     });
     this._rings = new Float32Array(16);
     this._times = new Float32Array(16);
+    if (weatherOn) {
+      this.weatherBudget = new WeatherBudget();
+      const seeds = new Float32Array(define_WEATHER_default);
+      this.weatherVB = device.createBuffer({ label: "weather instances", size: seeds.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
+      device.queue.writeBuffer(this.weatherVB, 0, seeds);
+      this.pWeather = await renderPipeline(device, "wind and precipitation", [this.lFrame], WEATHER, {
+        topology: "triangle-strip",
+        buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
+        targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
+        depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
+      });
+    }
     this.swordfx = new SwordFx(this);
     try {
       await this.swordfx.load(this.hdrFormat, depthState);
@@ -44315,6 +44401,7 @@ var Engine = class {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
+    this.weatherCount = this.weatherBudget && this.parts.particles ? this.weatherBudget.prepare(u, scene2, this.sim.probe[52], this.map.meta.id === "snow") : 0;
     u.set(bp, 424);
     u.set(cam.viewProj, 460);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
@@ -44515,6 +44602,13 @@ var Engine = class {
       mp.draw(4, this.sim.particleCount);
       c.draws++;
       c.tris += this.sim.particleCount * 2;
+    }
+    if (this.weatherCount) {
+      mp.setPipeline(this.pWeather);
+      mp.setVertexBuffer(0, this.weatherVB);
+      mp.draw(8, this.weatherCount);
+      c.draws++;
+      c.tris += this.weatherCount * 6;
     }
     if (scene2.fx && scene2.fx.streaks) {
       mp.setPipeline(this.pStreaks);
@@ -50724,7 +50818,7 @@ var WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
 var CARRY = { near: 9, tall: 6 };
 var TOUCH = { body: 0.42, tall: 1.8, nudge: 1, up: 0.32, knock: 3.2, hurt: 7 };
 var BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
-var WEATHER = { wide: 60, whole: 400 };
+var WEATHER2 = { wide: 60, whole: 400 };
 var SAW = {
   fly: "They saw you fly.",
   blink: "They saw you vanish into thin air.",
@@ -51447,7 +51541,7 @@ var Folk = class {
       if (v) v.hitBy = id;
       if (h.herd) h.herd.hitBy = id;
     }
-    const whole = e.r > WEATHER.whole, wide = e.r > WEATHER.wide;
+    const whole = e.r > WEATHER2.whole, wide = e.r > WEATHER2.wide;
     const sx = e.x - e.x0, sz = e.z - e.z0, s2 = sx * sx + sz * sz;
     for (const c of this.creatures) {
       if (c.gone || c.hidden) continue;
@@ -54614,7 +54708,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.5OIMUFZ7.js"),
+    import("./fallback.DCQC4VOZ.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -55154,6 +55248,8 @@ function frame(t, interval) {
   world.castTap = powers.tapped;
   world.castCharge = powers.charge;
   scene.playerDt = dt;
+  scene.workSeconds = stat.lastTotal * 1e-3;
+  scene.frameTarget = pacer.target * 1e-3;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
   if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
@@ -55484,6 +55580,7 @@ async function startBenchmark(kind) {
   const quick = kind === "quick", costs = kind === "costs";
   const where = params.get("benchplace") || params.get("place") || (kind === "check" || costs ? "prairie" : "test");
   await play(kind === "full" ? "test" : where);
+  if (glMode) return;
   if (!playing) return;
   touch.setEnabled(false);
   governor.benching = true;
