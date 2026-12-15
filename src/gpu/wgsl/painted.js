@@ -5,7 +5,7 @@ import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
-import { terrainDetail, lowLod } from '../../core/mobile.js';
+import { terrainDetail, lowLod, aerial } from '../../core/mobile.js';
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
 // ?litter=0: the grass's colour worked out under fallen leaves too, as until build 1131 (the same picture: for the
@@ -1048,14 +1048,34 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let gWeight = smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
       if (bare) {
         var fine7 = 0.0;
-        if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }
+        ${aerial ? 'fine7 = (nMid.a - .5) * .19;' :
+        'if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }'}
         var dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
         // (overgrown, the ground is the canes' own dark green, as the grass stage paints them (wgsl/sim.js, its mean): until
         // round 3 it stayed the meadow's straw and green, so from the air the canes stood on golden ground and the patch
         // ended at the edge of the drawn clumps. One mix; the sample above already read it)
         dry = mix(dry, 0.12, 0.85 * ovg);
         var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
-        // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
+        ${aerial ? `// Use the mip-filtered fields already in registers. This replaces
+        // four exponential weights per pixel and the two clump noise octaves.
+        // Larger swales stay visible when the individual tufts are subpixel.
+        let straw = smoothstep(.32,.84,dry+.16*(nFar.g-.5));
+        let distant = smoothstep(.055,.62,px);
+        let swale = (nFar.a-.5)*.52 + (nMid.g-.5)*.33;
+        let tufts = (nMid.b-.5)*.48 + (nNear.a-.5)*.33;
+        let tint = mix(vec3f(.83,1.01,.77),vec3f(1.09,1.01,.85),straw);
+        gc *= tint * (1.03+swale*(.36+.48*distant)+tufts*(1.-smoothstep(.6,2.8,px)));
+        // Local wind pushes the grain into silvery bands. Keep the phase
+        // continuous across window shifts and filter before it can shimmer.
+        let lean = flWind(xz,wnd);
+        let flow = min(1.,length(lean)*.095);
+        let band = flNoise((gw-F.drift.xy)/6.5,4u);
+        // Use the fine and intermediate channels for short connected streaks
+        // of grass. LOD filtering takes out the narrowest ones from above.
+        let fibre = (nNear.b-.5)*1.08+(nNear.r-.5)*.42;
+        let grain = fibre * (1.-smoothstep(.23,.80,px)) * smoothstep(.02,.10,px);
+        gc *= .93+flow*(.04+.37*band)+(nMid.a-.5)*.15+grain;
+        ` : `// a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
         // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)
         if (px > 0.15) { gc *= vec3f(1.0) + (grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0) - 1.0) * 1.6 * smoothstep(0.15, 0.8, px); }
         // Seen from the air, 50 to 300 m up, a sward is not a felt: clumps a metre or two across with darker hollows
@@ -1069,17 +1089,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           // (the hollows a little bluer, as shade is; the tops a little straw)
           gc *= vec3f(1.0) + mot * vec3f(0.42, 0.38, 0.30);
         }
-        gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
+        gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);`}
         if (gustOn) {
           let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
           let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - 0.5 * view.y) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
           gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
         }
         let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
-        gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
+        gc *= 1.0 - ${aerial ? '.31' : '0.42'} * smoothstep(0.3, 9.0, rim3);
         // (and where the rings' tufts stand, out to some 180 m, the ground between them is the grass's own shade, a
         // little greener: lit as open ground it was a pale floor that made the tufts stand apart)
-        gc *= mix(vec3f(1.0), vec3f(0.70, 0.76, 0.68), (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
+        gc *= mix(vec3f(1.0), ${aerial ? 'vec3f(.82,.88,.78)' : 'vec3f(0.70, 0.76, 0.68)'}, (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
         c = mix(c, gc, gWeight);
       }
       canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
@@ -1417,7 +1437,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
   let hasPbr = ${usePbrTex ? 'textureDimensions(tPbrAlb).x >= 64u' : 'arrayLength(&pbrAtlas) >= 2000000u'};
-  let pbrK = surfaceDetail * (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let pbrK = surfaceDetail * (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - ${aerial ? '.76' : '0.48'} * canopy) * ${NEAR_K};
   let nearK = surfaceDetail * (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
   if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
@@ -1623,7 +1643,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // 0.8 of slope) is never water at all: wet dark rock and sand, the darkening of wet ground above. Until build 950
     // it was 2 mm to 2.5 cm everywhere. A far lake or river is deeper and looks as it did.)
     let farK = smoothstep(0.25, 2.0, px);
-    let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
+    // A shallow film between living blades is partly obscured from above.
+    // The simulated water depth and the appearance of open water are unchanged.
+    let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK)${aerial ? ' * (1.-.78*canopy*(1.-smoothstep(.015,.16,depth)))' : ''};
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 ${LIQUIDS ? '* (1.0 - smoothstep(0.35, 1.7, speed)) ' : ''}+ flow * 0.6;

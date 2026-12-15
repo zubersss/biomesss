@@ -8,7 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { phaseOn } from '../core/mobile.js';
+import { phaseOn, aerial } from '../core/mobile.js';
 const fineFoliage = phaseOn(3, 'foliage');
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
@@ -82,7 +82,10 @@ function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spr
     const pitch = layer === 0 ? -0.14 + 0.22 * jit(i, salt + 2) : layer === 1 ? 0.16 + 0.26 * jit(i, salt + 3) : 0.46 + 0.22 * jit(i, salt + 4);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const rOff = (layer === 2 ? 0.14 : 0.24) * (0.75 + 0.40 * Math.abs(jit(i, salt + 5)));
-    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.20 : layer === 0 ? -0.22 : 0.0) * ry, c[2] - sa * rx * rOff];
+    // Let the side shoots overlap the central leader when seen from above.
+    const oakLeaf = aerial && part===25;
+    const start = oakLeaf ? rOff+.20 : rOff;
+    const root = [c[0] - ca * rx * start, c[1] + (layer === 2 ? 0.20 : layer === 0 ? -0.22 : 0.0) * ry, c[2] - sa * rx * start];
     const len = rx * spread * (layer === 2 ? 1.18 : 1.38) * (0.86 + 0.28 * Math.abs(jit(i, salt + 6)));
     const w = rx * spread * (layer === 1 ? 1.30 : layer === 2 ? 1.14 : 1.26) * (0.86 + 0.26 * Math.abs(jit(i, salt + 7)));
     // Steep crossed roll on layer 1 (+-62 deg) gives full sculpted volume from eye-level horizontal views (zero flat pancakes!)
@@ -90,7 +93,7 @@ function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spr
       : layer === 0 ? ((i & 1) ? 0.50 : -0.50) + 0.16 * jit(i, salt + 8)
       : 0.36 * jit(i, salt + 8);
     const tone = part + 0.20 + 0.74 * ((i * 0.37 + salt * 0.19) % 1);
-    branchCard(m, root, [ca * cp, sp, sa * cp], w, len, layer === 0 ? 0.34 : 0.16, 0.40, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w*(oakLeaf?1.24:1), len*(oakLeaf?1.11:1), layer === 0 ? 0.34 : 0.16, 0.40, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
   }
 }
 // Solid 3D opaque tapering central rachis/midrib spine (u = -1 -> NEVER alpha-discarded!).
@@ -646,21 +649,36 @@ function oak(far = false) {
     [[0.2, 8.4, 0.4], [0.5, 11.4, 0.7], 2.7, 1.8],
   ];
   const cC = [0.2, 9.8, 0.0], cR = [5.8, 3.6, 5.8];
+  if(aerial && far){
+    // A low poly fork and two irregular leaf masses per limb. Keep these
+    // opaque for early depth rejection, within the original triangle count.
+    branches.forEach(([mid,tip,rx,ry],i)=>{
+      limb(m,fork,tip,.19,24,.12,.40,3);
+      const a=jit(i,13)*1.5;
+      clump(m,[tip[0],tip[1]+.37,tip[2]],rx*1.07,ry*1.04,25,.70,1,6,31+i*2.7,.35);
+      clump(m,[mid[0]+a,mid[1]+1.75,mid[2]+jit(i,16)*1.3],rx*.91,ry*.96,25,.63,1,6,9+i*1.4,.31);
+    });
+    return m;
+  }
   if (far) {
     branches.forEach(([, tip]) => limb(m, fork, tip, 0.22, 24, 0.12, 0.40));
     branches.forEach(([, tip, rx, ry], i) => clump(m, [tip[0], tip[1] + 0.6, tip[2]], rx * 1.15, ry * 1.10, 25, 0.64 + 0.05 * i, 2, 6, 22 + i * 2.9, 0.28));
     return m;
   }
   branches.forEach(([mid, tip, rx, ry], i) => {
-    tube(m, [[fork[0], fork[1], fork[2], 0.26], [mid[0], mid[1], mid[2], 0.18], [tip[0], tip[1], tip[2], 0.10]], 5, 24, u => 0.12 + 0.30 * u);
+    tube(m, [[fork[0], fork[1], fork[2], 0.26], [mid[0], mid[1], mid[2], 0.18], [tip[0], tip[1], tip[2], 0.10]], aerial?4:5, 24, u => 0.12 + 0.30 * u);
     const az = Math.atan2(tip[2] - fork[2], tip[0] - fork[0]);
     for (const da of [-0.66, 0.62]) {
-      const sub = [mid[0] + Math.cos(az + da) * 2.25, mid[1] + 1.65, mid[2] + Math.sin(az + da) * 2.25];
-      limb(m, mid, sub, 0.095, 24, 0.26, 0.48);
+      const angle = az + (aerial && da<0 ? -1.42 : da);
+      const sub = [mid[0] + Math.cos(angle) * 2.25, mid[1] + 1.65 + (aerial ? .57*jit(i,da) : 0), mid[2] + Math.sin(angle) * 2.25];
+      limb(m, mid, sub, 0.095, 24, 0.26, 0.48,aerial?3:4);
       speedCluster(m, [sub[0], sub[1] + 0.25, sub[2]], rx * 0.76, ry * 0.72, 3, cC, cR, 25, 0.64 + 0.04 * i, 31 + i * 5.3 + da * 4, 1.02, 0.20);
     }
     speedCluster(m, [tip[0], tip[1] + 0.45, tip[2]], rx * 0.96, ry * 0.88, 3, cC, cR, 25, 0.72 + 0.05 * i, 19 + i * 3.7, 1.04, 0.22);
   });
+  // Reinvest the vertices saved on thin stems in the inner crown. This is
+  // the part most visible to a player banking directly over the fork.
+  if(aerial) speedCluster(m,[.1,9.15,-.4],2.55,1.75,5,cC,cR,25,.62,57,1.07,.18);
   return m;
 }
 
@@ -2694,13 +2712,15 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let pxUV = max(length(dX), length(dY)) / 8.0;
     let lod = clamp(log2(max(pxUV * dim, 1.0)), 0.0, 3.0);
     let ta = textureSampleLevel(tImpAlb, sImp, uv, impL, lod);
-    if (ta.a < 0.42) { discard; }
+    if (ta.a < ${aerial ? 'select(.42,.32,impL==8)' : '0.42'}) { discard; }
     let tn = textureSampleLevel(tImpNrm, sImp, uv, impL, lod);
     let nLoc = normalize(tn.rgb * 2.0 - 1.0);
     let ax = v.eD.xy;
     let N = normalize(vec3f(ax.x * nLoc.x - ax.y * nLoc.z, nLoc.y, ax.y * nLoc.x + ax.x * nLoc.z));
     let ao = mix(0.45, 1.06, tn.a);
     var alb = (ta.rgb * ta.rgb) * v.cA.rgb;
+    ${aerial ? `// Warm the sun-facing oak crowns toward the mid-distance boughs.
+    if(impL==8){alb *= vec3f(1.33,1.13,.94)*(.94+.22*max(0.,N.y));}` : ''}
     alb = mix(alb, vec3f(0.26, 0.19, 0.09), (1.0 - v.eD.z) * 0.85);
     alb = mix(alb, vec3f(0.40, 0.29, 0.12), v.tr.y * 0.80);
     if (v.eD.w > 0.02) {

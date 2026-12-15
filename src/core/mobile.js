@@ -12,3 +12,5 @@ export const crisp = q.has('crisp') ? q.get('crisp') !== '0' : phone;
 export const film = phaseOn(5,'pp');
 export const bypass = q.get('pp') === '0';
 export const phoneScales = [1,.96,.92,.87,.82,.75,.68];
+// Same-build comparison for flight views, independent of the canvas scale.
+export const aerial = phaseOn(6,'aerial');

@@ -30,6 +30,25 @@ export const BLOCK = 30, DROP = 10, SETTLE_F = 45, SWEEP_F = 60, SWEEP_DROP = 20
 // reads. On the test rig a still view's clouds hold 12 frames or more nearly everywhere and change by a few percent;
 // grain the history does not take out shows as a large change and as specks (pixels that change by over a quarter).
 export const CLOUD_GAP = 8;
+// Wall-clock cadence, separate from clock-normalized GPU work. Compute this
+// once when formatting Costs. Exclude transitions, warmup and the MP sweep.
+export function costPacing(bench,leg){
+  const intervals=[];
+  const lateAt=bench._target+bench._refresh*.5;
+  let elapsed=0,late=0;
+  for(let i=1;i<bench.n;i++){
+    const tag=bench.costTag[i],ms=bench.interval[i];
+    if(tag<0 || tag>=SWEEP_TAG || (tag>>7)!==leg || !ABBA[tag&7] ||
+       bench.costTag[i-1]!==tag || !(ms>0))continue;
+    intervals.push(ms);
+    elapsed+=ms;
+    if(ms>lateAt)late++;
+  }
+  if(!intervals.length)return null;
+  intervals.sort((a,b)=>a-b);
+  const n=intervals.length;
+  return {fps:1000*n/elapsed,p95:intervals[Math.ceil(n*.95)-1],n,late};
+}
 export function cloudCheck(a, b) {
   if (!a || !b || a.w !== b.w || a.h !== b.h) return null;
   let n = 0, held = 0, sum = 0, dif = 0;
@@ -612,6 +631,8 @@ Benchmark.prototype.costsReport = function () {
   for (let g = 0; g < this.legs.length; g++) {
     const t = this.costTable(g);
     L.push(`-- ${t.name}, from ${mmss(t.at)}; everything on: ${f2(t.on)} ms of work --`);
+    const pace=costPacing(this,g);
+    if(pace)L.push(`  all-on game cadence ${f2(pace.fps)} fps, p95 ${f2(pace.p95)} ms, ${pace.late}/${pace.n} late frames`);
     const cl = this.legs[g].clouds;
     if (cl) L.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L.push(`  ${(info.partNames && info.partNames[r.part]) || r.part}: ${f2(r.ms)} ± ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ''}`);

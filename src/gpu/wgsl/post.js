@@ -1,5 +1,5 @@
 import { DITHER } from './common.js';
-import {bypass,crisp,film} from '../../core/mobile.js';
+import {bypass,crisp,film,aerial} from '../../core/mobile.js';
 // The look (?grade=0: the plain tone curve as before build 1053; ?vib=, ?con=, ?tone=, ?vig=, ?glare= each strength):
 // vibrance (the duller colours given more of their own colour, the vivid ones left alone), a gentle S of contrast round
 // the middle, the shade a touch cool and the light a touch warm (white kept white), the corners a little darker, and a
@@ -186,7 +186,11 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let contrast = smoothstep(.15,.43,mx-mn);
     let spike = abs(lo-(n+s+w+e)*.25);
     let isolated = smoothstep(.10,.28,spike) * contrast;
-    let k = mix(-amp * U.grade.z * (1.-.8*contrast), .066, isolated);` :
+    ${aerial ? `// Only when enlarging the scene. Preserve medium contrast
+    // leaf edges while leaving isolated tips and bright sky boundaries alone.
+    let gain = min(.134,U.grade.z*(1.+.31*smoothstep(.04,.32,1.-U.scale.x)));
+    let k = mix(-amp * gain * (1.-.86*contrast), .066, isolated);` :
+    'let k = mix(-amp * U.grade.z * (1.-.8*contrast), .066, isolated);'}` :
     'let k = -amp * U.grade.z;'}
     // (the sharpened luma over the centre's: (lo + k (n + s + w + e)) / (1 + 4k) / lo. Near black amp is near 0 as
     // well, so the floor on lo only keeps the division finite; a ratio under 0 is black, as the colour form clamped)
