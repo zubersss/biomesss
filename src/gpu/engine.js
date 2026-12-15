@@ -10,7 +10,7 @@ import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn } from '../core/weather.js';
-import {cappedDisplay,phoneScales,bypass,directPicture} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,lightSky} from '../core/mobile.js';
 import { WEATHER } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -146,7 +146,9 @@ export class Engine {
     // (no bigger than at the resolution's third step, RES_STEPS[2]: above it, sharper pictures do not make the clouds
     // dearer (they cost 1.6-2.6x as much at full sharpness), and the targets are not cleared and stored whole for
     // the quarter of them used at the phone's floor; the clouds there come out a little softer than the land)
-    this.halfW = Math.ceil(this.cw * .4); this.halfH = Math.ceil(this.ch * .4);
+    // Optional S23 test. Reduce only the sky history and march dimensions.
+    const historyScale = lightSky ? .30 : .40;
+    this.halfW = Math.ceil(this.cw * historyScale); this.halfH = Math.ceil(this.ch * historyScale);
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n, out = false) => {

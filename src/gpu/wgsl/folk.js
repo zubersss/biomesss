@@ -2,7 +2,8 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife } from '../../core/mobile.js';
+import { wildlife, village } from '../../core/mobile.js';
+import { tailoring, architecture, paving } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
 
@@ -228,7 +229,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f, @location(7) i4 : vec4f, @location(8) i5 : vec4f,
   @location(9) i6 : vec4f, @location(10) i7 : vec4f, @location(11) i8 : vec4f, @location(12) i9 : vec4f, @location(13) i10 : vec4f, @location(14) i11 : vec4f) -> PVOut {
   var o : PVOut;
-  let part = i32(pw.x + 0.5); let wgt = pw.y;
+  let part = i32(pw.x + 0.5)${village ? ' % 32' : ''}; let wgt = pw.y;
   let flags = i32(i2.w + 0.5); let kind = flags % 4; let weapon = (flags / 4) % 4; let prop = flags / 16;
   let dist = distance(F.cam.xyz, i0.xyz);
   if (dist > 640.0) { o.pos = hidden(); return o; }
@@ -437,6 +438,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   o.colA = cA * pop; o.colB = cB * pop; o.split = sp; o.colC = cC * pop;
   o.fx = vec4f(heat, clamp(i1.w, 0.0, 1.0), frozen, clamp(i2.y, 0.0, 1.0));
   o.fx2 = vec4f(clamp(i2.z, -1.0, 1.0), gloss, seed, f32(part));
+  ${village ? tailoring : ''}
   o.dress = vec4f(f32(pat), f32(face), far, f32(biome));
   o.lu = vec2f(landLit(wpos), upper);
   return o;
@@ -476,7 +478,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var gP = v.fx2.y;
   let isClothP = part == 0 || (part >= 2 && part <= 9);
   let isWoodP = part == 10 || part == 11 || part == 14 || part == 15 || part == 24;
-  if (isClothP || isWoodP) {
+  if (${village ? 'isWoodP' : 'isClothP || isWoodP'}) {
     let pUv = vec2f(atan2(l.x, l.z + 1e-4) * 0.65 + l.x * 1.4, l.y * select(2.6, 3.2, isWoodP));
     let ar = artSurface(a, nP, pUv, select(5, 7, isWoodP), pwArt * 2.8, select(0.76, 0.80, isWoodP), select(0.45, 0.48, isWoodP), gP);
     a = ar.alb; nP = ar.nrm; gP = ar.gloss;
@@ -1466,7 +1468,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     base *= mix(0.70, 1.0, smoothstep(0.0, 0.9, L.y)) * mix(0.72, 1.0, smoothstep(0.0, 0.52, max(Hw - L.y, 0.0)));
   }
   // Subtle sky reflection glint on dark glass window panes
-  if (win > 1.5 && part == 0 && wallish) {
+  if (${village ? 'pwG >= 0.14 && ' : ''}win > 1.5 && part == 0 && wallish) {
     let refl = reflect(-normalize(toEye), n);
     base = mix(base, skyBase(refl) * 0.42 + base * 0.65, 0.55);
     gloss = max(gloss, 0.85);
@@ -1478,7 +1480,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     if (cr < 0.05 * d1 && fract(L.y * 0.7 + u * 0.13) < 0.7) { base *= 0.2; }
   }
   // Colab AI Round 2 WorldArt PBR for architecture (Adobe stucco, Cabin timber, Stone masonry, Roof shingles/thatch, Tent cloth!)
-  if (part != 7 && win < 1.5) {
+  if (${village ? 'pwG < 0.18 && ' : ''}part != 7 && win < 1.5) {
     var hLayer = 7; var hScale = 2.2; var hAlbW = 0.78; var hNrmW = 0.55;
     if (style == 0) { hLayer = select(6, 7, part == 3); hScale = 2.4; }
     else if (style == 4) { hLayer = select(select(8, 7, part == 3), 9, part == 1 || part == 2); hScale = 1.8; }
@@ -1493,6 +1495,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let arH = artSurface(base, n, hUv, hLayer, pwG / hScale, hAlbW, hNrmW, gloss);
     base = arH.alb; n = arH.nrm; gloss = arH.gloss;
   }
+  ${village ? architecture : ''}
   // soot (and a burning roof blackens), ice, snow on the roof
   let roofish = part == 1 || part == 2 || part == 12;
   let soot = clamp(v.fx.x + select(0.0, v.fx.y * 0.7, roofish), 0.0, 1.0);
@@ -1879,6 +1882,7 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
     col = earth * (0.9 + 0.2 * mott);
     if (hw > 1.2) { col *= 1.0 - 0.15 * (1.0 - smoothstep(0.15, 0.45, abs(abs(v.loc.y) - hw * 0.45))) * (1.0 - smoothstep(0.3, 0.6, mpp)); }
     a *= 0.85 * smoothstep(0.0, 0.5, mott + 0.35);
+    ${village ? paving : ''}
   } else if (kind == 6) {
     // trodden ground round the houses: a rough round patch, thinning out at its rim
     let r = length(vec2f(v.loc.x / hl, v.loc.y / hw));

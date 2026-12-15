@@ -4,6 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from '
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
+import { village } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -1230,6 +1231,15 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           // (a giant's: its rim as soft as a pixel is wide, about the same area whatever the pixel)
           if (kind > 0) { a = clamp((rad + 0.5 * px - dd) / max(px, 0.3 * rad), 0.0, 1.0); }
           if (a <= dcov) { continue; }
+          ${village ? `// Keep the far meadow from reading as solid round discs. Only
+          // resolve the breaks between petals while they span several pixels.
+          if (kind == 0 && px < 0.29 * rad) {
+            let d = abs(q-mid) / rad;
+            let cleft = min(min(d.x,d.y), abs(d.x-d.y)*0.707);
+            let split = smoothstep(0.32,0.76,dd/rad)*(1.0-smoothstep(0.09,0.29,px/rad));
+            a *= 0.88 - split * 0.64 * (1.0-smoothstep(0.0,0.105,cleft));
+            if (a <= dcov) { continue; }
+          }` : ''}
           let r = fract(r4 * 7.31 + 0.13);
           var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
           dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;

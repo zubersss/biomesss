@@ -12,7 +12,8 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife } from '../core/mobile.js';
+import { wildlife, village } from '../core/mobile.js';
+import { meadowModel } from './village-models.js';
 import shapes from './wildlife-meshes.json' with {type:'json'};
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND, GRASS_FAR } from './wgsl/sim.js';
 
@@ -87,6 +88,7 @@ function cuppedFlower(m, ox, oz, h, f) {
 
 function small(detail) {
   const m = builder(0);
+  if (village && detail === 0) return meadowModel(m,false);
   if (detail === 2) {
     m.stem(0.013, 2, 0, 0, 0, 0.9);
     const rim = [0, 1, 2, 3, 4].map(j => m.vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j / 5, 0, 0.75));
@@ -204,6 +206,7 @@ function sunflower(detail) {
 // Adreno 740 Early-Z, ZERO glowing 5.5m pop-in bubble, 100% seamless RDR2 meadow transition from 0m to 185m!).
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
+  if (village && detail === 0) return meadowModel(m,true);
   const blades = [9, 6, 4][detail], wide = [0.024, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
     const az = b * 2.39996 + 0.35 + (b % 3) * 0.14;
@@ -349,6 +352,7 @@ struct VOut {
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
     c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
+    ${village ? 'c = c * vec3f(0.92,1.02,1.10) + vec3f(0.022,0.029,0.012) * (1.0-t);' : ''}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -365,7 +369,7 @@ struct VOut {
     // sunflower: deep yellow rays, a dark middle with a lighter ring
     if (part == 0) { c = vec3f(0.25, 0.40, 0.12) * (0.7 + 0.4 * a2.w); }
     else if (part == 3) { c = vec3f(0.14, 0.33, 0.08) * (0.75 + 0.45 * a2.w); }
-    else if (part == 1) { c = vec3f(1.0, 0.70, 0.03) * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
+    else if (part == 1) { c = ${village ? 'vec3f(0.87, 0.49, 0.046)' : 'vec3f(1.0, 0.70, 0.03)'} * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
     else { c = mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w); }
   }
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried

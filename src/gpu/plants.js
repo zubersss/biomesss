@@ -8,6 +8,8 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
+import { village } from '../core/mobile.js';
+import { plantModel } from './village-models.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -3095,7 +3097,7 @@ export class Plants {
     };
     const verts = [], idx = [];
     for (const k of pl.kinds) {
-      const m = BUILD[k.name](); if (!m) continue;
+      const m = (village && plantModel(k.name)) || BUILD[k.name](); if (!m) continue;
       const isTree = (REACH[k.name] || 0) > 1000;
       const pm = partitionMesh(m, isTree);
       const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: pm.idx.length, opaqueCount: pm.opaqueCount, cutoutFirst: idx.length + pm.opaqueCount, cutoutCount: pm.cutoutCount, trunkCount: pm.trunkCount, baseVertex: verts.length / 10, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };

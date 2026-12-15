@@ -34,7 +34,9 @@ for(let i=0;i<120;i++){
   }
   camera.update(1/30,0,0,p,2.1,()=>0);
 }
-assert.ok(camera.flyDist>=5.9&&camera.flyDist<11.6);
+assert.ok(camera.flyDist>13 && camera.flyDist<16);
+globalThis.location={search:'?chase=1'};
+assert.equal((await import('../../src/core/mobile.js?chase')).closeFlight,true);
 assert.equal(travellerLevel(62,1),1);
 assert.equal(travellerLevel(62,1,false),2);
 assert.equal(travellerLevel(40,1),1);

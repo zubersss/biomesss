@@ -1,7 +1,7 @@
 // Third-person camera: follows over the right shoulder, the right thumb turns it, and the middle of the picture
 // is the aim. It stays above the ground and comes closer when something is in the way.
-// Flight pulls back gently with speed and altitude. Keep the figure readable on a phone.
-import { pilot } from '../core/mobile.js';
+// Keep the wide view from 1155. ?chase=1 brings the flight camera in.
+import { closeFlight } from '../core/mobile.js';
 import { clamp, damp, smoothstep, lookAt, perspectiveZO, perspectiveNO, mul, invert, mat4 } from '../core/math.js';
 import { bendUnwarp } from './bendwarp.js';
 
@@ -38,7 +38,7 @@ export class FollowCamera {
     this._d = this.dist;
     this.zeroToOne = true;                     // depth range of the graphics API
     this.fly = 0;                              // 0 walking .. 1 flying: eases between the two ways of following
-    this.flyDist = pilot ? 5.9 : 8;
+    this.flyDist = closeFlight ? 5.9 : 8;
     this.altitude = 0;                         // height of the eye over the ground under it, m
     this._flying = false; this._level = 0;
     this.fovScale = 1;                         // the field of view is multiplied by this (the Sword's steadier aim and punch)
@@ -99,7 +99,7 @@ export class FollowCamera {
     // in flight: further back the faster and the higher
     const speed = player.airSpeed === undefined ? player.speed : player.airSpeed;
     const far = clamp(0.55 * smoothstep(0, 300, player.altitude || 0) + 0.45 * clamp(speed / 60, 0, 1), 0, 1);
-    this.flyDist = damp(this.flyDist, pilot ? 5.9 + 5.6 * far : 8 + 22 * far, 1.5, dt);
+    this.flyDist = damp(this.flyDist, closeFlight ? 5.9 + 5.6 * far : 8 + 22 * far, 1.5, dt);
     const back = this.dist + (this.flyDist - this.dist) * this.fly + (this.pull || 0);
     const shoulder = 0.55, lift = 0.12 * back * this.fly;      // (in flight the point looked at is raised: the eye is a little above)
     this.tx = this._fx + rx * shoulder; this.ty = this._fy + 1.72 + lift; this.tz = this._fz + rz * shoulder;

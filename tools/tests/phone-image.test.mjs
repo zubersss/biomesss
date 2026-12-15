@@ -27,7 +27,7 @@ assert.doesNotMatch(POST,/isolated/);
 assert.match(POST,/let k = -amp \* U.grade.z/);
 const {Governor}=await import('../../src/core/governor.js');
 const {addKnobs,KNOBS_VERSION}=await import('../../src/core/knobs.js');
-assert.equal(KNOBS_VERSION,5);
+assert.equal(KNOBS_VERSION,6);
 globalThis.window={devicePixelRatio:3.75};
 Object.assign(e.gpu.canvas,{clientWidth:748,clientHeight:298});
 e.setResolution(0);
@@ -48,6 +48,18 @@ const device={cw:1124,ch:447,resLevel:0,setResolution(l){this.resLevel=l;},sim:{
 addKnobs(g,device,{resSteps:RES_STEPS});
 const k=g.knob('resolution');
 assert.equal(k,g.compactPixels);
+assert.equal(k.levels,3);
+const pinned = new Governor({memory:false});
+addKnobs(pinned,device,{resSteps:RES_STEPS,params:new URLSearchParams('clarity=1')});
+assert.equal(pinned.knob('resolution').levels,1);
+for(const knob of pinned.knobs)if(knob.kind!=='pixels')knob.level=knob.levels-1;
+pinned.work=40;pinned.util=pinned.utilLong=.96;pinned.frame=180;pinned.wait=0;
+pinned._updateWork(true);
+assert.equal(pinned.knob('resolution').level,0,'Saturation keeps the requested full picture');
+assert.equal(device.resLevel,0);
+const manual = new Governor({memory:false});
+addKnobs(manual,device,{resSteps:RES_STEPS,params:new URLSearchParams('res=4')});
+assert.equal(manual.knob('resolution').levels,7);
 // Isolate pixels with graphics detail already at minimum, as on the S23.
 for(const knob of g.knobs)if(knob!==k)knob.level=knob.levels-1;
 g.work=24.1;g.util=g.utilLong=.72;g.frame=180;g.wait=0;

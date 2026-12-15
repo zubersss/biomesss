@@ -14,6 +14,12 @@ export const protectResolution = phone && q.get('restore') !== '0';
 export const directPicture = phone && q.get('direct') !== '0';
 export const wildlife = q.get('wild') !== '0';
 export const pilot = q.get('pilot') !== '0';
+export const closeFlight = pilot && q.get('chase') === '1';
+// On a phone, limit automatic reductions to the first two small steps.
+// Explicit bench sweeps still sample every level.
+export const clarity = directPicture && protectResolution && q.get('clarity') !== '0';
+export const lightSky = phone && q.get('budget') === '1';
+export const village = q.get('village') !== '0';
 export const film = phaseOn(5,'pp');
 export const bypass = q.get('pp') === '0';
 export const phoneScales = [1,.96,.92,.87,.82,.75,.68];
