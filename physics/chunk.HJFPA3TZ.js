@@ -29015,6 +29015,7 @@ var lowLod = q.get("lod") === "low";
 var phone = typeof navigator !== "undefined" && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 0);
 var cappedDisplay = phone;
 var protectResolution = phone && q.get("restore") !== "0";
+var directPicture = phone && q.get("direct") !== "0";
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
@@ -29510,6 +29511,7 @@ export {
   lowLod,
   cappedDisplay,
   protectResolution,
+  directPicture,
   film,
   bypass,
   phoneScales,

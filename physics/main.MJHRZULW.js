@@ -20,10 +20,11 @@ import {
   cappedDisplay,
   define_WEATHER_default,
   define_WORKERS_default,
+  directPicture,
   phoneScales,
   protectResolution,
   weatherOn
-} from "./chunk.TAMKMJ6Z.js";
+} from "./chunk.HJFPA3TZ.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -12291,7 +12292,7 @@ var Governor = class {
 };
 
 // src/core/knobs.js
-var KNOBS_VERSION = protectResolution ? 4 : cappedDisplay ? 3 : 2;
+var KNOBS_VERSION = protectResolution ? directPicture ? 5 : 4 : cappedDisplay ? 3 : 2;
 var PLANT_REACH = [1, 0.72, 0.5, 0.36];
 var TREE_LET_GO = [1, 1.25, 1.6, 2];
 var LAND_DETAIL = [1, 0.8, 0.65, 0.65];
@@ -12324,6 +12325,10 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     apply: (l) => engine2.setResolution(l)
   });
   governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
+  if (directPicture) engine2.onPictureResize = () => {
+    governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
+    governor2.settle();
+  };
   governor2.addKnob({
     name: "particles",
     kind: "work",
@@ -34242,48 +34247,55 @@ var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
 var GLOW_ON = GRADE && knob2("glow", 1) > 0;
 var GLOW_K = knob2("glow", 1).toFixed(4);
-var POST = (
+var originalTone = knob2("aces", directPicture ? 1 : 0) > 0;
+var colorFunctions = originalTone ? (
   /* wgsl */
   `
-${DITHER}
-// uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
-// time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
-// along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
-// (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
-// | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
-// eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
-// the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
-// part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
-// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
-struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
-@group(0) @binding(0) var<uniform> U : P;
-@group(0) @binding(1) var tColor : texture_2d<f32>;
-@group(0) @binding(2) var sLin : sampler;
-@group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
-@group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
-@group(0) @binding(5) var tLut3D : texture_3d<f32>;     // (Colab AAA 32^3 Biome Cinema 3D Color Grading LUT)
-struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
-// The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
-// reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
-// or a cloud in front of the sun takes its share away). Nine reads a frame, not nine a pixel.
-@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
-  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
-  var vis = 0.0;
-  if (U.sun.z > 0.0 && U.sun.w > 0.0 && ${GLARE} > 0.0) {
-    let used = vec2f(textureDimensions(tColor)) * U.scale.xy;
-    let c = U.sun.xy * used;
-    let r = U.misc.x;
-    for (var a = -1; a <= 1; a++) {
-      for (var b = -1; b <= 1; b++) {
-        let q = clamp(c + vec2f(f32(a), f32(b)) * r, vec2f(0.0), used - 1.0);
-        let l = dot(textureLoad(tColor, vec2i(q), 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
-        vis += smoothstep(0.18, 0.65, l / U.sun.w);
-      }
-    }
-    vis *= U.sun.z / 9.0;
-  }
-  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
+fn tonemap(x : vec3f) -> vec3f {        // filmic curve (ACES fit), then display gamma
+  let a = x * (2.51 * x + 0.03);
+  let b = x * (2.43 * x + 0.59) + 0.14;
+  return pow(clamp(a / b, vec3f(0.0), vec3f(1.0)), vec3f(1.0 / 2.2));
 }
+// the same curve on one number (the sharpen's lumas: one pow, not three)
+fn tonemap1(x : f32) -> f32 {
+  let a = x * (2.51 * x + 0.03);
+  let b = x * (2.43 * x + 0.59) + 0.14;
+  return pow(clamp(a / b, 0.0, 1.0), 1.0 / 2.2);
+}
+const LUMA = vec3f(0.2126, 0.7152, 0.0722);
+// The look, on the tone-mapped colour (0..1, as the screen shows it). Worked out on the phone at a few dozen sums a
+// pixel, under the cost of reading the picture this pass already pays.
+fn look(o : vec3f, uv : vec2f) -> vec3f {
+  // Colab AAA Biome Cinema 3D Color Grading LUT (1 hardware-trilinear fetch replacing ~35 ALU ops per full-res pixel!)
+  let d = uv - 0.5;
+  let vig = 1.0 - ${VIG} * smoothstep(0.25, 1.0, dot(d, d) * 2.0);
+  if (${GRADE ? "1.0" : "0.0"} > 0.5 && textureDimensions(tLut3D).x >= 16u) {
+    let lutN = f32(textureDimensions(tLut3D).x);
+    let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
+    return clamp(textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb * vig, vec3f(0.0), vec3f(1.0));
+  }
+  let l = dot(o, LUMA);
+  // vibrance: a dull colour gets up to VIB more of its own colour, a vivid one hardly any (no neon), black and near
+  // black none (no coloured noise in the dark)
+  let mx = max(o.r, max(o.g, o.b)); let mn = min(o.r, min(o.g, o.b));
+  let sat = (mx - mn) / max(mx, 1e-4);
+  var c = clamp(vec3f(l) + (o - vec3f(l)) * (1.0 + ${VIB} * (1.0 - sat) * smoothstep(0.02, 0.25, l)), vec3f(0.0), vec3f(1.0));
+  // contrast: a gentle S about the middle (black stays black, white stays white)
+  c = c + (c * c * (3.0 - 2.0 * c) - c) * ${CON};
+  // the shade a little cooler and the lit a little warmer: the painter's warm light and coloured shade. The brightest
+  // (snow, cloud tops, the sun) are left white, not cream.
+  let l2 = dot(c, LUMA);
+  let shade = 1.0 - smoothstep(0.0, 0.5, l2);
+  let light = smoothstep(0.42, 0.75, l2) * (1.0 - smoothstep(0.82, 0.98, l2));
+  c *= 1.0 + ${TONE} * (shade * vec3f(-0.035, -0.005, 0.045) + light * vec3f(0.035, 0.008, -0.04));
+  // the corners a little darker (on the screen's own shape: a wide oval)
+  c *= vig;
+  return clamp(c, vec3f(0.0), vec3f(1.0));
+}
+`
+) : (
+  /* wgsl */
+  `
 // Cinematic AgX filmic tone mapping (Unreal Engine 5 / Blender 4 cinema look): naturally desaturates intense sunlight &
 // bright foliage highlights instead of clipping into cartoony neon lime-yellow, while deepening shadows cleanly!
 fn agxDefaultContrastApprox(x : vec3f) -> vec3f {
@@ -34346,6 +34358,51 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
   c = mix(c, vec3f(c.r * 0.96, c.g * 0.92, c.b * 1.03), smoothstep(0.04, 0.22, gEx) * 0.42);
   return clamp(c * vig, vec3f(0.0), vec3f(1.0));
 }
+`
+);
+var POST = (
+  /* wgsl */
+  `
+${DITHER}
+// uv scale x, y (part of the texture in use), uv max x, y | exposure, hurt (0..1), sharpen, grey 0..1 (the Sword's stopped
+// time) | the Sword's seam on the screen: its line n.uv = c (n.x, n.y, c; n = 0: no line, the whole screen) and the shift
+// along it (uv) | the rift's two ends as places t0, t1 along the line, and the half-width of the band that shears (uv)
+// (The Space power's bend is not drawn here: the world itself is drawn bent, see game/bendwarp.js.)
+// | the sun on the screen: its place (uv, 0..1 down the screen), how far it is inside the screen (0..1; 0: behind the
+// eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
+// the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
+// part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
+// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
+struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
+@group(0) @binding(0) var<uniform> U : P;
+@group(0) @binding(1) var tColor : texture_2d<f32>;
+@group(0) @binding(2) var sLin : sampler;
+@group(0) @binding(3) var tShaft : texture_2d<f32>;     // (GLOW: the bright light (rgb) and the sun's beams (a), a quarter size)
+@group(0) @binding(4) var tGlow : texture_2d<f32>;      // (BLUR: the bright light spread wider, an eighth size)
+@group(0) @binding(5) var tLut3D : texture_3d<f32>;     // (Colab AAA 32^3 Biome Cinema 3D Color Grading LUT)
+struct FsOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) @interpolate(flat) sunVis : f32 }
+// The screen-filling triangle. Its three corners also look, once for the whole screen, at whether the sun shows: nine
+// reads of the picture over the sun's disc, each counted by how bright it is against the disc unhidden (the land, a tree
+// or a cloud in front of the sun takes its share away). Nine reads a frame, not nine a pixel.
+@vertex fn vs(@builtin(vertex_index) i : u32) -> FsOut {
+  let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u));
+  var vis = 0.0;
+  if (U.sun.z > 0.0 && U.sun.w > 0.0 && ${GLARE} > 0.0) {
+    let used = vec2f(textureDimensions(tColor)) * U.scale.xy;
+    let c = U.sun.xy * used;
+    let r = U.misc.x;
+    for (var a = -1; a <= 1; a++) {
+      for (var b = -1; b <= 1; b++) {
+        let q = clamp(c + vec2f(f32(a), f32(b)) * r, vec2f(0.0), used - 1.0);
+        let l = dot(textureLoad(tColor, vec2i(q), 0).rgb, vec3f(0.2126, 0.7152, 0.0722));
+        vis += smoothstep(0.18, 0.65, l / U.sun.w);
+      }
+    }
+    vis *= U.sun.z / 9.0;
+  }
+  return FsOut(vec4f(p * 2.0 - 1.0, 0.0, 1.0), vec2f(p.x, 1.0 - p.y), vis);
+}
+${colorFunctions}
 @fragment fn fs(v : FsOut) -> @location(0) vec4f {
   // the Sword's seam (DESIGN.md 8.3; all 0 without the Sword, and then this is the picture as before): s across its
   // line, t along it; beyond the line, between the rift's ends and inside its band, the picture slides along it
@@ -43636,21 +43693,9 @@ var Engine = class {
     const { device, gpu: gpu2 } = this;
     this.map = map2;
     progress(0.05, "Sending the land to the graphics chip");
-    const cv = gpu2.canvas;
-    const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
-    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, cappedDisplay);
-    this.cw = Math.max(16, Math.round(cssW * dpr));
-    this.ch = Math.max(16, Math.round(cssH * dpr));
-    if (!gpu2.readback) {
-      cv.width = this.cw;
-      cv.height = this.ch;
-      this.canvasW = this.cw;
-      this.canvasH = this.ch;
-      this._fitCanvas();
-    }
     this.hdrFormat = gpu2.features.has("rg11b10ufloat-renderable") ? "rg11b10ufloat" : "rgba16float";
-    this.color = texture2D(device, "picture", this.cw, this.ch, this.hdrFormat, USE.target);
-    this.depth = texture2D(device, "depth", this.cw, this.ch, "depth32float", GPUTextureUsage.RENDER_ATTACHMENT);
+    this._pictureSize();
+    this._fitCanvas();
     this.halfW = Math.ceil(this.cw * 0.4);
     this.halfH = Math.ceil(this.ch * 0.4);
     this.cloudW = Math.ceil(this.halfW / 2);
@@ -44097,26 +44142,17 @@ var Engine = class {
     this.portal = new PortalView(this);
     await this.portal.load(map2, W, this._lodHeights);
     this.postUBO = uniformBuffer(device, "post", 32);
-    const SU = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
-    this.shaftW = Math.ceil(this.cw / 4);
-    this.shaftH = Math.ceil(this.ch / 4);
-    this.shaftTex = texture2D(device, "glow and sun beams", this.shaftW, this.shaftH, "rgba16float", SU);
-    this.glowW = Math.ceil(this.cw / 8);
-    this.glowH = Math.ceil(this.ch / 8);
-    this.glowTex = texture2D(device, "glow spread", this.glowW, this.glowH, "rgba16float", SU);
     this.shaftUBO = uniformBuffer(device, "glow and sun beams", 32);
     this.blurUBO = uniformBuffer(device, "glow spread", 8);
     this.lShaft = layout(device, "glow and sun beams", [L.ubo(0, "c"), L.tex(1, "c"), L.samp(2, "c"), L.store(3, "rgba16float")]);
-    this.bgShaft = bindGroup(device, "glow and sun beams", this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
     this.pShaft = await computePipeline(device, "glow and sun beams", [this.lShaft], GLOW);
-    this.bgBlur = bindGroup(device, "glow spread", this.lShaft, [this.blurUBO, this.shaftTex.view, this.sLin, this.glowTex.view]);
     this.pBlur = await computePipeline(device, "glow spread", [this.lShaft], BLUR);
     this.parts.shafts = SHAFTS_ON;
     this.parts.glow = GLOW_ON;
     this._shaftOn = false;
     this._glowOn = false;
     this.lPost = layout(device, "post", [L.ubo(0, "vf"), L.tex(1, "vf"), L.samp(2, "f"), L.tex(3, "f"), L.tex(4, "f"), L.tex(5, "f", "float", "3d")]);
-    this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view, this.aaa.lutTex.view]);
+    this._pictureTargets();
     this.pPost = await renderPipeline(device, "post", [this.lPost], POST, { targets: [{ format: gpu2.format }] });
     this._mainPass = {
       label: "picture",
@@ -44153,13 +44189,51 @@ var Engine = class {
       this._tFacts = nS + 12;
       this.clockSlot = names.indexOf("sim: light");
     }
+    if (directPicture && !gpu2.readback && typeof ResizeObserver === "function") {
+      this.watchSize = new ResizeObserver(() => {
+        this.resizeAfter = performance.now() + 120;
+      });
+      this.watchSize.observe(gpu2.canvas);
+    }
     progress(1, "Ready");
+  }
+  _pictureSize() {
+    const cv = this.gpu.canvas, w = Math.max(1, cv.clientWidth), h = Math.max(1, cv.clientHeight);
+    const ratio = pixelRatio(window.devicePixelRatio, w, h, cappedDisplay);
+    const cw = Math.max(16, Math.round(w * ratio)), ch = Math.max(16, Math.round(h * ratio));
+    if (cw === this.cw && ch === this.ch) return false;
+    this.cw = cw;
+    this.ch = ch;
+    return true;
+  }
+  _pictureTargets() {
+    const device = this.device;
+    this.color?.destroy();
+    this.depth?.destroy();
+    this.shaftTex?.destroy();
+    this.glowTex?.destroy();
+    this.color = texture2D(device, "picture", this.cw, this.ch, this.hdrFormat, USE.target);
+    this.depth = texture2D(device, "depth", this.cw, this.ch, "depth32float", GPUTextureUsage.RENDER_ATTACHMENT);
+    const usage = GPUTextureUsage.STORAGE_BINDING | GPUTextureUsage.TEXTURE_BINDING;
+    this.shaftW = Math.ceil(this.cw / 4);
+    this.shaftH = Math.ceil(this.ch / 4);
+    this.shaftTex = texture2D(device, "glow and sun beams", this.shaftW, this.shaftH, "rgba16float", usage);
+    this.glowW = Math.ceil(this.cw / 8);
+    this.glowH = Math.ceil(this.ch / 8);
+    this.glowTex = texture2D(device, "glow spread", this.glowW, this.glowH, "rgba16float", usage);
+    this.bgShaft = bindGroup(device, "glow and sun beams", this.lShaft, [this.shaftUBO, this.color.view, this.sLin, this.shaftTex.view]);
+    this.bgBlur = bindGroup(device, "glow spread", this.lShaft, [this.blurUBO, this.shaftTex.view, this.sLin, this.glowTex.view]);
+    this.bgPost = bindGroup(device, "post", this.lPost, [this.postUBO, this.color.view, this.sLin, this.shaftTex.view, this.glowTex.view, this.aaa.lutTex.view]);
+    if (this._mainPass) {
+      this._mainPass.colorAttachments[0].view = this.color.view;
+      this._mainPass.depthStencilAttachment.view = this.depth.view;
+    }
   }
   setResolution(level) {
     this.resLevel = Math.max(0, Math.min(RES_STEPS.length - 1, level));
     this._canvasDirty = true;
   }
-  // At the two lowest sharpness steps the canvas shrinks to the picture's size and the browser stretches it to the
+  // On phones and at the two lowest desktop steps, fit the canvas to the picture and let the browser scale it to the
   // screen: the pass to the screen then works 0.75 MP, not 3. (Only on a change of step, never per frame; this.cw/ch
   // and the targets stay as they are; not with the read-back presenter, which sizes the canvas itself. Done at the
   // start of the next frame, before its getCurrentTexture: resizing after a frame was submitted, in the same task,
@@ -44167,7 +44241,8 @@ var Engine = class {
   _fitCanvas() {
     const gpu2 = this.gpu;
     if (!gpu2 || gpu2.readback || !this.cw) return;
-    const fit = !cappedDisplay && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    const fit = directPicture || !cappedDisplay && this.resLevel >= 5;
+    const w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
     if (w === this.canvasW && h === this.canvasH) return;
     this.canvasW = w;
     this.canvasH = h;
@@ -44192,6 +44267,14 @@ var Engine = class {
     pm[0] = performance.now();
     const { device, gpu: gpu2 } = this;
     if (gpu2.lost) return;
+    if (this.resizeAfter && pm[0] >= this.resizeAfter) {
+      this.resizeAfter = 0;
+      if (this._pictureSize()) {
+        this._pictureTargets();
+        this._canvasDirty = true;
+        this.onPictureResize?.();
+      }
+    }
     if (this._canvasDirty) {
       this._canvasDirty = false;
       this._fitCanvas();
@@ -45691,6 +45774,8 @@ var Engine = class {
     c.tris += (this.figCount - first) / 3;
   }
   destroy() {
+    this.watchSize?.disconnect();
+    this.onPictureResize = null;
     this.traveller?.destroy();
     this.traveller = null;
     this.cuts?.destroy();
@@ -46229,6 +46314,7 @@ var Benchmark = class {
         }
         return;
       case "parts":
+        if (!c.p && !c.b && !c.f) this.legs[c.leg].picture = this.h.pictureInfo?.();
         if (c.f === 0) this.h.setCostPart(c.parts[c.p], ABBA[c.b] === 1);
         if (c.f >= DROP2) this.curTag = c.leg * 128 + c.p * 8 + c.b;
         if (++c.f >= BLOCK) {
@@ -46629,6 +46715,7 @@ Benchmark.prototype.costsReport = function() {
     L3.push(`-- ${t.name}, from ${mmss(t.at)}; everything on: ${f2(t.on)} ms of work --`);
     const pace = costPacing(this, g);
     if (pace) L3.push(`  all-on game cadence ${f2(pace.fps)} fps, p95 ${f2(pace.p95)} ms, ${pace.late}/${pace.n} late frames`);
+    if (this.legs[g].picture) L3.push("  " + this.legs[g].picture);
     const cl = this.legs[g].clouds;
     if (cl) L3.push(`  clouds' history, held still: cloud over ${Math.round(100 * cl.cloud)}% of the view; ${Math.round(100 * cl.held)}% of it holds 12+ frames; it changes ${(100 * cl.change).toFixed(1)}% in ${CLOUD_GAP} frames; specks ${(100 * cl.specks).toFixed(1)}%`);
     for (const r of t.rows) L3.push(`  ${info.partNames && info.partNames[r.part] || r.part}: ${f2(r.ms)} \xB1 ${f2(r.spread)}${r.where && Math.abs(r.msWhere) >= 0.05 ? ` (most in ${r.where}: ${f2(r.msWhere)})` : ""}`);
@@ -54354,6 +54441,11 @@ function airAim(seeds, band, base, ox, oz, ex, ey, ez, dx, dy, dz, limit, ground
 // src/main.js
 var BEND_P2 = new Float32Array(8);
 var params = new URLSearchParams(location.search);
+var traceFrames = params.get("trace") === "1";
+function traceMark(name) {
+  performance.mark(name);
+  performance.clearMarks(name);
+}
 var movement = params.get("physics") !== "0";
 var canvas = document.getElementById("view");
 var shell = new Shell();
@@ -54703,7 +54795,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.F5SFUJH3.js"),
+    import("./fallback.3K6Y5XN4.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -54819,6 +54911,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       memory: memoryAllowed(params, gpu.software),
       onChange: (k, from, to, why, info) => {
         events.mark(`quality: ${k.name} ${from}>${to} (${why})`);
+        if (traceFrames) traceMark(`Biomesss ${k.name} ${from} to ${to}`);
         if (bench && bench.running && why !== "kept") bench.note(`${k.name} ${from} > ${to}: ${why}` + (info && info.gain !== void 0 ? ` (${info.gain.toFixed(2)} ms of work)` : "") + `  [work ${governor.work.toFixed(1)} of ceiling ${governor.cap.toFixed(1)}, clock ${Math.round(governor.clock * 100)}%, GPU busy ${Math.round(governor.util * 100)}%]`);
       }
     });
@@ -55510,6 +55603,7 @@ function frame(t, interval) {
   world.time = Math.max(0, world.time + world.dt * shownPace);
   world.sunDir = scene.sky.sunDir;
   hazeFloor.update(scene.sky, heightAt, camera.x, camera.z, dt);
+  if (traceFrames) traceMark("Biomesss encode start");
   const tEng = performance.now();
   engine.frame(scene);
   {
@@ -55522,6 +55616,7 @@ function frame(t, interval) {
     }
   }
   const js = performance.now() - real0;
+  if (traceFrames) traceMark("Biomesss submitted");
   stat.interval.push(interval);
   stat.js.push(js);
   if (interval > pacer.target + pacer.refresh * 0.5 && stat.frames > 10) stat.late++;
@@ -55617,6 +55712,7 @@ async function startBenchmark(kind) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}`,
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => {
