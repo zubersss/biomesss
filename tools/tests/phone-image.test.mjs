@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 // Enable the phone profile before the renderer and quality modules are read.
-globalThis.location={search:'?crisp=1&phase=5'};
+globalThis.location={search:''};
+Object.defineProperty(globalThis,'navigator',{value:{maxTouchPoints:5,userAgent:'Android'},configurable:true});
 const {Engine,RES_STEPS,pixelRatio}=await import('../../src/gpu/engine.js');
 const {POST,GLOW,GLOW_ON,SHAFTS_ON}=await import('../../src/gpu/wgsl/post.js');
 const {phoneScales}=await import('../../src/core/mobile.js');
@@ -20,9 +21,41 @@ for(let i=0;i<RES_STEPS.length;i++){
   assert.ok(e.renderW<=e.cw && e.renderH<=e.ch);
 }
 assert.equal(GLOW_ON,true);
-assert.equal(SHAFTS_ON,false);
-assert.match(GLOW,/m \+= highlight\(tap\)/);
-assert.match(POST,/isolated/);
+assert.equal(SHAFTS_ON,true);
+assert.doesNotMatch(GLOW,/m \+= highlight\(tap\)/);
+assert.doesNotMatch(POST,/isolated/);
+assert.match(POST,/let k = -amp \* U.grade.z/);
+const {Governor}=await import('../../src/core/governor.js');
+const {addKnobs,KNOBS_VERSION}=await import('../../src/core/knobs.js');
+assert.equal(KNOBS_VERSION,4);
+const g=new Governor({memory:false});
+const device={cw:1124,ch:447,resLevel:0,setResolution(l){this.resLevel=l;},sim:{setSchedule(){},maxParticles:65536}};
+addKnobs(g,device,{resSteps:RES_STEPS});
+const k=g.knob('resolution');
+assert.equal(k,g.compactPixels);
+// Isolate pixels with graphics detail already at minimum, as on the S23.
+for(const knob of g.knobs)if(knob!==k)knob.level=knob.levels-1;
+g.work=24.1;g.util=g.utilLong=.72;g.frame=180;g.wait=0;
+g._updateWork(false);
+assert.equal(device.resLevel,0);
+assert.equal(g.trial,null);
+// Saturation is still allowed to lower resolution, one step at a time.
+g.util=g.utilLong=.91;
+g._updateWork(false);
+assert.equal(device.resLevel,1);
+g.trial=null;g.wait=0;g.frame+=600;
+g.util=g.utilLong=.56;g.work=18;
+g._updateWork(false);
+assert.equal(device.resLevel,0);
+g.trial=null;g.wait=0;g.lateRecent=5;
+g._updateWork(true);
+assert.equal(device.resLevel,1);
+const large=new Governor({memory:false});
+addKnobs(large,{...device,cw:1800,ch:900,resLevel:0},{resSteps:RES_STEPS});
+assert.equal(large.compactPixels,null);
+globalThis.location.search='?restore=0';
+const legacy=await import('../../src/core/mobile.js?legacy');
+assert.equal(legacy.protectResolution,false);
 globalThis.location.search='?pp=0';
 const off=await import('../../src/core/mobile.js?bypass');
 assert.equal(off.bypass,true);

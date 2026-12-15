@@ -1,5 +1,5 @@
 import { DITHER } from './common.js';
-import {bypass,crisp,film,aerial} from '../../core/mobile.js';
+import { bypass } from '../../core/mobile.js';
 // The look (?grade=0: the plain tone curve as before build 1053; ?vib=, ?con=, ?tone=, ?vig=, ?glare= each strength):
 // vibrance (the duller colours given more of their own colour, the vivid ones left alone), a gentle S of contrast round
 // the middle, the shade a touch cool and the light a touch warm (white kept white), the corners a little darker, and a
@@ -9,8 +9,8 @@ const knob = (name, def) => { const v = QS && QS.get(name); return (v !== null &
 const GRADE = !bypass && knob('grade', 1) > 0;
 const VIB = (GRADE ? knob('vib', 0.08) : 0).toFixed(4), CON = (GRADE ? knob('con', 0.10) : 0).toFixed(4);
 const TONE = (GRADE ? knob('tone', 0.75) : 0).toFixed(4), VIG = (GRADE ? knob('vig', 0.14) : 0).toFixed(4);
-const GLARE = (GRADE && !film ? knob('glare', 1) : 0).toFixed(4);
-export const SHAFTS_ON = GRADE && !film && knob('shafts', 1) > 0;
+const GLARE = (GRADE ? knob('glare', 1) : 0).toFixed(4);
+export const SHAFTS_ON = GRADE && knob('shafts', 1) > 0;
 const SHAFT_K = knob('shafts', 1).toFixed(4);
 // the glow round bright light (fire, lava, lightning, the Sword's blade, the sun and its glitter on water): ?glow=0
 // off, ?glow=2 twice as strong
@@ -181,17 +181,7 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let mn = min(lo, min(min(n, s), min(w, e)));
     let mx = max(lo, max(max(n, s), max(w, e)));
     let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
-    ${crisp ? `// Use the same four neighbours as CAS. A lone, high-contrast
-    // pixel is more likely a subpixel grass tip than a resolved edge.
-    let contrast = smoothstep(.15,.43,mx-mn);
-    let spike = abs(lo-(n+s+w+e)*.25);
-    let isolated = smoothstep(.10,.28,spike) * contrast;
-    ${aerial ? `// Only when enlarging the scene. Preserve medium contrast
-    // leaf edges while leaving isolated tips and bright sky boundaries alone.
-    let gain = min(.134,U.grade.z*(1.+.31*smoothstep(.04,.32,1.-U.scale.x)));
-    let k = mix(-amp * gain * (1.-.86*contrast), .066, isolated);` :
-    'let k = mix(-amp * U.grade.z * (1.-.8*contrast), .066, isolated);'}` :
-    'let k = -amp * U.grade.z;'}
+    let k = -amp * U.grade.z;
     // (the sharpened luma over the centre's: (lo + k (n + s + w + e)) / (1 + 4k) / lo. Near black amp is near 0 as
     // well, so the floor on lo only keeps the division finite; a ratio under 0 is black, as the colour form clamped)
     let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
@@ -234,24 +224,20 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
 // The bright light in a quarter-size texel's 4 x 4 pixels: their mean (four smooth reads, each the mean of 2 x 2), the
 // part of it over the glow's start (eased in over its softness: no edge where the glow begins), held to the brightest
 // a texel may glow (a speck of the sun's glitter on water would flicker as a big blot), in the picture's own light.
-fn highlight(m : vec3f) -> vec3f {
-  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
-  let k = U.glow.z;
-  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
-  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
-  return m * (min(over, U.glow.w) / max(x, 1e-4));
-}
 fn bright(uv : vec2f) -> vec3f {
   let d = 1.0 / vec2f(textureDimensions(tColor));
   let c = U.scale.xy * uv;
   var m = vec3f(0.0);
   for (var i = 0; i < 4; i++) {
     let o = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * d;
-    // Threshold each half-resolution sample before reducing to the next mip.
-    let tap = textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
-    m += ${film ? 'highlight(tap)' : 'tap'};
+    m += textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
   }
-  return ${film ? 'm * .25' : 'highlight(m * .25)'};
+  m *= 0.25;
+  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
+  let k = U.glow.z;
+  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
+  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
+  return m * (min(over, U.glow.w) / max(x, 1e-4));
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }

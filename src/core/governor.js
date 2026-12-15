@@ -83,6 +83,7 @@ export class Governor {
     // The ceiling: ms of work at full clock per frame that the warm phone can sustain (from the benchmark's ladder).
     this.capCool = opt.cap ?? 11.0;
     this.cap = this.capCool;
+    this.compactPixels = null;
     this.fill = opt.fill ?? 0.8;              // share of the ceiling to use
     this.satUtil = opt.satUtil ?? 0.80;       // GPU busy for more than this share of the frame, for half a second: no faster clock left
     this.ref = 0;                             // time of the reference stage at full clock, ms (0 = not known)
@@ -347,6 +348,16 @@ export class Governor {
     if (this.trial) { this._trialWork(late, saturated); return; }
     if (this.wait > 0) { this.wait--; if (!saturated) return; }
 
+    // Normalized work can exceed the heat budget even when the GPU has
+    // time left at the current clock. Shed optional detail first on a small
+    // phone canvas. Saturation or repeated late frames can still lower it.
+    const compact = this.compactPixels;
+    if (compact && compact.level > compact.min && this.frame >= compact.blockedUntil &&
+        this.frame - this.lastTrouble > 150 && this.lateRecent < 1 &&
+        this.util < .65 && this.utilLong < .65) {
+      this._begin(compact, compact.level-1, +1, 'recover phone resolution', this.work);
+      return;
+    }
     // Far over the ceiling (the start view, a take-off): jump, rather than a step a second.
     if (this.work > this.cap * OVERLOAD && this._jump()) return;
     if (saturated) {
@@ -354,7 +365,10 @@ export class Governor {
       this.cap = Math.max(3, Math.min(this.cap, this.work));
       this._stepDown('the GPU has no faster clock left', this.work, 'gpu'); return;
     }
-    if (this.work > this.cap * 0.9) { this._stepDown('over the work ceiling', this.work, 'gpu'); return; }
+    if (this.work > this.cap * 0.9) {
+      this._stepDown('over the work ceiling', this.work, 'gpu', lateOften ? null : compact);
+      return;
+    }
     if (lateOften && this.frame >= this.lateHold) {
       // Late frames with room on the GPU: slow page work, bursts (a screen full of see-through layers), or something
       // outside the game. Try the cheapest saving; it is kept only if the late frames stop.
@@ -544,14 +558,14 @@ export class Governor {
   // cause: 'gpu' (too much GPU work: never page knobs), 'page' (only page knobs), 'late' (late frames with room on
   // the GPU: GPU knobs, judged by the late frames), or none (the fallback decides from the page's share of the time).
   // Returns false when there was nothing left to try.
-  _stepDown(why, before = this.work, cause = '') {
+  _stepDown(why, before = this.work, cause = '', spare = null) {
     const pageBound = cause ? cause === 'page' : this._pageBound();
-    const best = this._pick(pageBound);
+    const best = this._pick(pageBound, spare);
     if (!best) {
       // Nothing left that is known to help: what was ruled out stays ruled out until its time is up (it was found
       // to save nothing), and the governor waits a while before looking again.
       this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
-      this.wait = 240; this.lastReason = why + ', nothing left to give up';
+      this.wait = spare ? 15 : 240; this.lastReason = why + ', nothing left to give up';
       return false;
     }
     this._backoff(best);
@@ -559,10 +573,10 @@ export class Governor {
     return true;
   }
   // The knob to step down: the least look lost per ms saved.
-  _pick(pageBound) {
+  _pick(pageBound, spare = null) {
     let best = null, bestR = 0;
     for (const k of this.knobs) {
-      if (k.level >= k.levels - 1) continue;
+      if (k === spare || k.level >= k.levels - 1) continue;
       if (pageBound !== (k.kind === 'page')) continue;            // slow page: only page knobs. Otherwise: never them.
       if (this.kindBlocked[k.kind] > this.frame) continue;
       if (k.uselessUntil > this.frame) continue;
@@ -583,6 +597,7 @@ export class Governor {
     const fit = this.cap * this.fill;
     let best = null, bestTo = 0, bestR = 0;
     for (const k of this.knobs) {
+      if (k === this.compactPixels) continue; // Only allow a measured single step on this canvas.
       if (k.level >= k.levels - 1 || k.kind === 'page' || this.kindBlocked[k.kind] > this.frame || k.uselessUntil > this.frame) continue;
       let to = k.level + 1, loss = k.loss[k.level], save;
       if (k.pixels) {

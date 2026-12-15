@@ -9,8 +9,6 @@
 // keeping painted.js strictly inside the 16-texture mobile budget for locked 30 fps on Samsung Galaxy S23 Ultra.
 // Pass ?aaa=0 in the URL to disable all AAA packs for instant A/B comparison.
 
-import {aerial} from '../core/mobile.js';
-import {oakSpray} from './oakSpray.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
 const MAGIC_WA = 0x41574D42; // 'BMWA' (WorldArt: Flora, Fauna, Villages & Hero AI PBR 2D-Array!)
@@ -450,8 +448,7 @@ async function parseFoliagePack(device, buf) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          if (t===0 && ver===3 && aerial) jobs.push(oakSpray(dstN));
-          else jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }

@@ -12,7 +12,6 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import {crisp,aerial} from '../core/mobile.js';
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND, GRASS_FAR } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
@@ -43,16 +42,6 @@ const SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND], SORT_LAST = [0, 3
 // GPU). One mesh for a whole ring, so that its tiles, neighbours in the buffer, are drawn in few calls.
 const RING_MESH = [[0, 1], [1, 1], [1, 2], [1, 2]];
 function ringLevel(reach) { return reach >= 0.9 ? 0 : reach >= 0.6 ? 1 : reach >= 0.42 ? 2 : 3; }
-export function outerReach(above) {
-  const k=Math.min(1,Math.max(0,(above-4)/38));
-  return .78-.43*k*(2-k);
-}
-// The ring triangles stop reading as grass once a blade spans only
-// a few pixels in a diving view. Ease them into the ground's shading.
-export function tuftVisibility(above,metresPerPixel){
-  const k=Math.max(0,Math.min(1,(above*metresPerPixel-.04)/.13));
-  return 1-k*k*(3-2*k);
-}
 
 function builder(kind) {
   const v = [], idx = [];
@@ -198,7 +187,7 @@ function grassClump(detail) {
   const blades = [9, 6, 4][detail], wide = [0.024, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
     const az = b * 2.39996 + 0.35 + (b % 3) * 0.14;
-    const {out,len}=bladeShape(b,aerial);
+    const out = 0.12 + ((b * 5) % 5) * 0.055, len = 0.50 + ((b * 7) % 7) * 0.092;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
     const rad0 = 0.02 + Math.sqrt((b + 0.5) / blades) * 0.15;
     const bx = dx * rad0, bz = dz * rad0;
@@ -233,26 +222,16 @@ function grassClump(detail) {
 // ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3.84 m): broad curving blades spread over the cell
 function tuft(span, wide, counts) {
   return detail => {
-    const m = builder(GRASS_KIND), blades = counts[detail];
-    const w = tuftWidth(wide,counts[0],blades,aerial);
+    const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
       const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len = 0.70 + ((b * 3) % 5) * 0.085;
       const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.14 + ((b * 5) % 4) * 0.06;
       const a = m.vert(bx - sx * w, 0, bz - sz * w, -1, 0, 0, 0, 1, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 1, 0, 0, 0, 1, b, 0);
-      const lean = aerial ? 1.62 : 1.35;
-      m.tri(a, c, m.vert(bx - sz * out * lean, len, bz + sx * out * lean, 0, 0, 0, 0, 1, b, 1));
+      m.tri(a, c, m.vert(bx - sz * out * 1.35, len, bz + sx * out * 1.35, 0, 0, 0, 0, 1, b, 1));
     }
     return m;
   };
-}
-// Computed once per prototype. The painted meadow carries the coverage that
-// would otherwise be recovered by stretching the last few triangles.
-export function bladeShape(b,enabled){
-  return enabled ? {out:.085+((b*3+1)%5)*.025,len:.42+((b*3+2)%7)*.056} : {out:.12,len:.50};
-}
-export function tuftWidth(wide,full,count,enabled){
-  return enabled ? Math.min(.112,wide*.57*Math.sqrt(full/count)) : wide*full/count;
 }
 const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [10, 6, 4]), tuft(RINGS[1].cell, 0.22, [8, 5, 3])];
 
@@ -350,15 +329,6 @@ struct VOut {
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
     c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
-    ${aerial ? `// The rings represent a group of blades. Fade their dark root
-    // shading out with projected width as the group resolves into the turf.
-    let taper = smoothstep(.018,.108,distance(world,F.cam.xyz)*F.misc.w);
-    let tuft = green*vec3f(.89,.96,.83)*(.76+.19*t);
-    c = mix(c,tuft, .21*a2.y+(.78-.11*a2.y)*taper);` : crisp ? `// Resolve blades narrower than a pixel toward the meadow colour.
-    // Keep blade shading in reach and suppress flickering bright tips from above.
-    let footprint = distance(world, F.cam.xyz) * F.misc.w;
-    let meadow = smoothstep(.032, .16, footprint);
-    c = mix(c, green * (.66 + .16*t), meadow * .85);` : ''}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -395,8 +365,7 @@ struct VOut {
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-  let bladeMode = ${aerial ? '-1.0-smoothstep(.014,.094,distance(world,F.cam.xyz)*F.misc.w)' : crisp ? '-1.0-smoothstep(.032,.16,distance(world,F.cam.xyz)*F.misc.w)' : '-1.0'};
-  o.uv = vec4f(across, t, select(0.0, bladeMode, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
@@ -412,7 +381,7 @@ struct VOut {
     let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
     let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
     let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
-    return vec4f(v.color * mix(curve * midrib * rootAO + dew, .93, -mode-1.0) + v.airA, 1.0);
+    return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
   }
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
   let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
@@ -719,17 +688,14 @@ export class Flowers {
     this._f4 = this._f4 || [f4.subarray(0, 4), f4.subarray(8, 12)];          // (made once: no garbage a frame)
     if (this.farOff || !(this.map.tall || this.anyGrown)) { f4[7] = 0; f4[15] = 0; return; }
     const meshes = RING_MESH[ringLevel(reach)];
-    const visibility = aerial ? tuftVisibility(above,2*Math.tan(cam.fov*.5)/this.engine.renderH) : 1;
     // (what lies inside the first ring: the near grass, if it is drawn at all)
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
-      const airFade = aerial && k===1 ? outerReach(above) :
-        crisp && k===1 ? 1-.56*Math.min(1,Math.max(0,(above-5)/32)) : 1;
-      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up * airFade * visibility, o = k * 8;
+      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
       this.fadeF[k] = fade;
       f4[o + 4] = hx; f4[o + 5] = hz; f4[o + 6] = hr; f4[o + 7] = fade;
-      if (fade > 0) {
+      if (up > 0) {
         this._hole[0] = hx; this._hole[1] = hz; this._hole[2] = hr; this._hole[3] = k ? 22 : 9;
         this.countF[k] = this._square(q, this.listF[k], 3 + k, cam, look, planes, fade, this.midF[k], this._f4[k], this._hole, meshes[k]);
         sim.farOn[k] = this.countF[k] > 0;

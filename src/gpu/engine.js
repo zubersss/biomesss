@@ -10,7 +10,7 @@ import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn } from '../core/weather.js';
-import {crisp,phoneScales,film,bypass} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass} from '../core/mobile.js';
 import { WEATHER } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -39,7 +39,7 @@ import { FarLight } from './farlight.js';
 import { Cuts } from './cuts.js';
 
 // Steps of picture size, as a fraction of the canvas along each side.
-export const RES_STEPS = crisp ? phoneScales : [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+export const RES_STEPS = cappedDisplay ? phoneScales : [1.0, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 // The clouds: steps along each ray at each quality level (the governor's 'clouds' knob), and their shadow map
 // (texels a side, metres a texel).
 // The clouds: steps through the band they stand in at each quality level (the governor's 'clouds' knob); the murk and
@@ -119,7 +119,7 @@ const markReach = r => Math.min(MARK.most, Math.max(MARK.least, MARK.k * r + MAR
 export class Engine {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device;
-    this.resLevel = crisp ? 0 : 2;
+    this.resLevel = cappedDisplay ? 0 : 2;
     this.plantReach = 1;              // how far grass and scrub are drawn, as a share of their full reach
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
@@ -139,8 +139,7 @@ export class Engine {
     // The canvas holds at most about 3 megapixels; in full screen the phone would otherwise ask for 4.4, and the
     // benchmark showed the last pass alone costing 0.9 ms there. The browser stretches the rest, which costs nothing.
     const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
-    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 0;
-    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, mobile);
+    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, cappedDisplay);
     this.cw = Math.max(16, Math.round(cssW * dpr)); this.ch = Math.max(16, Math.round(cssH * dpr));
     if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; this.canvasW = this.cw; this.canvasH = this.ch; this._fitCanvas(); }
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';
@@ -542,7 +541,7 @@ export class Engine {
   // would drop the frame being presented and show it black.)
   _fitCanvas() {
     const gpu = this.gpu; if (!gpu || gpu.readback || !this.cw) return;
-    const fit = !crisp && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    const fit = !cappedDisplay && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
     if (w === this.canvasW && h === this.canvasH) return;
     this.canvasW = w; this.canvasH = h; gpu.canvas.width = w; gpu.canvas.height = h;
   }
@@ -652,8 +651,7 @@ export class Engine {
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
-    p[6] = bypass ? 0 : crisp ? Math.min(.12,Math.max(0,this.sharpen))*(1+.28*ss(1,.68,w/this.cw))
-      : this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;
+    p[6] = !bypass && this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene.world.sword, cam, scene.player, p);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
@@ -913,7 +911,7 @@ export class Engine {
     q[18] = this._shaftOn ? 1 : 0; q[19] = Math.max(0.05, 0.5 * (lum(H) + lum(Mi)) + 0.25 * lum(sc));
     q[20] = sw; q[21] = sh; q[22] = 1 / sw; q[23] = 1 / sh;
     q[24] = p[0]; q[25] = p[1]; q[26] = p[2]; q[27] = p[3];
-    q[28] = p[4]; q[29] = film ? 1.65 : 1.0; q[30] = film ? .24 : .35; q[31] = 4.0;
+    q[28] = p[4]; q[29] = 1.0; q[30] = 0.35; q[31] = 4.0;
     this.device.queue.writeBuffer(this.shaftUBO, 0, q);
     p[25] = sw / this.shaftW; p[26] = sh / this.shaftH; p[27] = k;
     if (this._glowOn) {

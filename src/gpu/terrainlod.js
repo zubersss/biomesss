@@ -8,7 +8,6 @@
 // open: from 300 m up the land under the eye is drawn as coarsely as the screen can show, on the ground nothing changes.
 // Each node is tested against the view with its own height range, from a min/max pyramid of the coarse world.
 
-import { terrainDetail, lowLod } from '../core/mobile.js';
 export const GRID = 16;                // quads along one side of the mesh (one quadrant of a node)
 const LEAF = 16;                       // metres: size of the finest node
 const LEVELS = 11;                     // node sizes 16 m .. 16384 m (13 for a world: up to 65536 m)
@@ -87,9 +86,7 @@ export class TerrainLOD {
     this._wx0 = 0; this._wz0 = 0; this._wSize = map.size; this._cx = 0; this._cz = 0;
     if (world) { this._wx0 = world.x0; this._wz0 = world.z0; this._wSize = world.size; }
   }
-  // Keep the tested edge relationships. Apply the lower budget to the whole
-  // hierarchy so the CPU and the morph in the vertex stage stay in lockstep.
-  setDetail(range0) { this.range0 = terrainDetail && lowLod ? Math.min(27.5,range0) : range0; }
+  setDetail(range0) { this.range0 = range0; }
   // The root square centred on the world, in the coordinates of the window whose corner is at (x0, z0) in it.
   // (Every corner is a whole number of leaves: the window moves in steps of 384 m.)
   setWindow(worldSize, x0, z0) {
