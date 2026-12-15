@@ -103,7 +103,9 @@ export class Player {
 
     // a strong sideways pull of gravity takes the feet from under the player
     // ... and there is little grip on ice
-    const grip = (this.onGround ? (around.ice > 0.04 ? 1.4 : 11) : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
+    // Keep momentum in a sprint, but stop promptly and give reversing a firmer push.
+    const response = !around.movement ? 11 : top < .12 ? 16 : this.vx*wx + this.vz*wz < 0 ? 14 : input.sprint ? 8.5 : 12;
+    const grip = (this.onGround ? (around.ice > 0.04 ? 1.4 : response) : this.swimming ? 3 : 1.6) / (1 + Math.hypot(around.pullX, around.pullZ) * 0.2);
     // a current carries whoever stands in it: hardly at the ankles, more the deeper, all of it swimming. The player
     // walks or swims against it as on ground that moves (a drag toward the current, never a jump), and still water
     // slows no more than wading does
@@ -144,7 +146,7 @@ export class Player {
 
     this._move(around, dt);
     this.landed = 0;
-    const floor = around.solid;
+    const floor = around.movement ? around.floorAt(this.x,this.z) : around.solid;
     if (this.y <= floor) {
       if (!this.onGround && this.vy < -2) this.landed = -this.vy;
       this.y = floor; if (this.vy < 0) this.vy = 0; this.onGround = true; this.airTime = 0;
@@ -201,9 +203,13 @@ export class Player {
     const vh = 150 * fast, vv = 120 * Math.sqrt(fast);
     this.vx = clamp(this.vx, -vh, vh); this.vy = clamp(this.vy, -vv, vv); this.vz = clamp(this.vz, -vh, vh);
 
+    const x0=this.x, y0=this.y, z0=this.z;
     this._move(around, dt);
-    // skim the ground: what would take the flyer into it is taken off, so a slope flown into is slid up or along
-    const solid = around.heightAt ? around.heightAt(this.x, this.z) : around.solid, floor = solid + FLY.low;
+    // Sweep the path as well as the end point. A fast flyer can cross several
+    // terrain cells in one frame, even when both ends are clear.
+    const solid = around.heightAt ? around.heightAt(this.x, this.z) : around.solid;
+    let floor = solid + FLY.low;
+    if(around.collision) floor=Math.max(floor,around.collision.skim(x0,y0,z0,this.x,this.y,this.z,FLY.low));
     if (this.y < floor) {
       this.y = floor;
       let gx = around.slopeX || 0, gz = around.slopeZ || 0;

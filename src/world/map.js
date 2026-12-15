@@ -39,6 +39,13 @@ export class GameMap {
     return a00 + (a10 - a00) * u + (a01 - a00 + (a11 - a01 - a10 + a00) * u) * v;
   }
   groundAt(x, z) { return this._bilinear(this.ground, x, z); }
+  // Transfer only the local height correction from the delayed GPU sample.
+  // Never drag it across a teleport, a streaming edge or an entire hillside.
+  probeCorrection(x,z,sim) {
+    if(!sim.probeReady || !Number.isFinite(sim.probeX))return 0;
+    const d=Math.hypot(x-sim.probeX,z-sim.probeZ);
+    return d>=this.cell?0:(sim.probe[0]-this.solidAt(sim.probeX,sim.probeZ))*(1-d/this.cell);
+  }
   // Solid surface: ground plus sand and snow (as last read back from the GPU; as built until the first read-back).
   // Beyond the window of a world: the world's, coarsely.
   solidAt(x, z) {

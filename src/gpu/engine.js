@@ -85,6 +85,9 @@ const editBound = (b, keep, lose, add) => {
   return v > 0 ? Math.min(1, Math.floor(v * 2048 + 0.01) / 2048) : 0;
 };
 const MAX_CANVAS_PIXELS = 3.0e6;
+export function pixelRatio(dpr, width, height, mobile) {
+  return Math.min(dpr || 1, mobile ? 1.5 : 4, Math.sqrt(MAX_CANVAS_PIXELS/(width*height)));
+}
 // The sky's colours under a storm's full gloom (_stormGloom): grey-blue, as a share of the open sky's brightness (its
 // top, the band over the horizon, and the horizon and the haze). A real storm's underside lets through a few
 // hundredths of the sun and a fraction of the open sky's light; these keep the land and the sky beyond readable on the
@@ -132,9 +135,9 @@ export class Engine {
     const cv = gpu.canvas;
     // The canvas holds at most about 3 megapixels; in full screen the phone would otherwise ask for 4.4, and the
     // benchmark showed the last pass alone costing 0.9 ms there. The browser stretches the rest, which costs nothing.
-    let dpr = Math.min(window.devicePixelRatio || 1, 4);
     const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
-    if (cssW * cssH * dpr * dpr > MAX_CANVAS_PIXELS) dpr = Math.sqrt(MAX_CANVAS_PIXELS / (cssW * cssH));
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
+    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, mobile);
     this.cw = Math.max(16, Math.round(cssW * dpr)); this.ch = Math.max(16, Math.round(cssH * dpr));
     if (!gpu.readback) { cv.width = this.cw; cv.height = this.ch; this.canvasW = this.cw; this.canvasH = this.ch; this._fitCanvas(); }
     this.hdrFormat = gpu.features.has('rg11b10ufloat-renderable') ? 'rg11b10ufloat' : 'rgba16float';

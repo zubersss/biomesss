@@ -5218,3 +5218,16 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   clouds step 4.78 -> 4.14. Inspected all three meshes, movement, casting and a prairie pose film.
   No GPU errors. Nine suites plus unroll, ground-pack, traveller, powers and powers2 passed.
   Terrain vertex reads unchanged at 32/52/28. Phone frame time and memory headroom still unknown.
+
+## Mobile movement (2026-12-15, physics-gpt, build 1146)
+- Ground contact follows the destination with the nearby GPU probe correction. Firmer stops and reversals,
+  softer sprint starts. Keep the original ice, bend, swimming and flight controller. The camera checks
+  ridges and eases out of obstructions. Fast flight sweeps across intervening cells.
+- Three geometry and three-mesh-bvh on a 3 × 3 set of 32-cell chunks. One worker builds, the game checks
+  candidates against live height and cuts. Old data expires when the window moves. No new pass or draw.
+  Mobile DPR capped at 1.5 beneath the pixel cap. `?physics=0` restores motion, `?bvh=0` skips the worker,
+  `?collisionDebug=1` times tree traversal in around.collision.report(), also timed in Costs.
+- Lab 640 × 320, two views, 9 tiles loaded. Draws 8/10 both ways, observed no image change while still.
+  SwiftShader mean picture 1709.94 -> 2118.89 ms, to screen 20.75 -> 24.94. Variable software load.
+  Nine suites, flight across maps, ground pack, collision, unroll passed. Vertex reads unchanged 32/52/28.
+  No GPU errors. The S23 CPU and GPU costs remain to be measured.

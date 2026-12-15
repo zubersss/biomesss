@@ -1016,6 +1016,7 @@ export class Sim {
     for (const r of this.probeRead) if (!r.busy) {
       enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, this.probeBytes);
       enc.copyBufferToBuffer(this.censusBuf, 0, r.buf, this.probeBytes, CENSUS_SLOTS * 4);
+      r.x = this.probePoints[0]; r.z = this.probePoints[1];
       this._pending = r; break;
     }
     // what the people and animals asked about, to a free read-back buffer
@@ -1078,6 +1079,7 @@ export class Sim {
     r.buf.mapAsync(GPUMapMode.READ).then(() => {
       const range = r.buf.getMappedRange();
       this.probe.set(new Float32Array(range, 0, this.probeBytes / 4));
+      this.probeX = r.x; this.probeZ = r.z;
       const c = this.census; c.set(new Uint32Array(range, this.probeBytes, CENSUS_SLOTS));
       r.buf.unmap(); r.busy = false;
       // after a jump to another place, the answers still on their way are about the old one: let them pass

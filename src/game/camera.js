@@ -106,10 +106,21 @@ export class FollowCamera {
     // pull the eye back as far as the ground allows
     let want = back * (1 + Math.min(0.5, player.speed * 0.02) * (1 - this.fly));
     let free = want;
+    if(this.collision && !bent) {
+      free=this.collision.cameraLimit(this.tx,this.ty,this.tz,-fx,-fy,-fz,want,.35+.4*this.fly);
+    }
     const steps = this.fly > 0 ? 16 : 8;
     for (let i = 1; i <= steps; i++) {
       const d = want * i / steps, ex = this.tx - fx * d, ey = this.ty - fy * d, ez = this.tz - fz * d;
-      if (ey < heightAt(ex, ez) + 0.35 + 0.4 * this.fly) { free = Math.max(0.8, want * (i - 1) / steps); break; }
+      if (ey < heightAt(ex, ez) + 0.35 + 0.4 * this.fly) {
+        let lo=want*(i-1)/steps,hi=d;
+        if(this.collision)for(let k=0;k<4;k++){
+          const mid=(lo+hi)*.5;
+          if(this.ty-fy*mid<heightAt(this.tx-fx*mid,this.tz-fz*mid)+.35+.4*this.fly)hi=mid;
+          else lo=mid;
+        }
+        free=Math.min(free,Math.max(.8,lo)); break;
+      }
     }
     // (and in front of the doorway just come out of: no further back than 0.3 m before its plane)
     if (this.wallK >= 0 && this.portals) {

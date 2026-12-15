@@ -2,7 +2,7 @@
 // and keys, and the quick check's flight flown by itself over every map (each built as the game builds it).
 // Run: node tools/tests/flight.test.mjs [--quick]   (--quick: the flight over the maps is left out)
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Player, FLY, flySpeed, G } from '../../src/game/player.js';
 import { FollowCamera } from '../../src/game/camera.js';
 import { Powers, GRAVITY } from '../../src/game/powers.js';
@@ -291,9 +291,9 @@ for (const id of quick ? [] : ['prairie', 'desert', 'snow', 'test']) {
   const scene = checkScript(id).at(-1);
   const others = checkScript(id).slice(0, -1).map(s => s.name);
   if (!scene || scene.name !== FLIGHT_NAME || !scene.fly) { check(`${id}: the quick check ends with the flight`, false, scene && scene.name); continue; }
-  const place = await import(path.join(root, 'src/world/places', id + '.js'));
-  const { GameMap } = await import(path.join(root, 'src/world/map.js'));
-  const { buildView } = await import(path.join(root, 'src/world/build.js'));
+  const place = await import(pathToFileURL(path.join(root, 'src/world/places', id + '.js')));
+  const { GameMap } = await import('../../src/world/map.js');
+  const { buildView } = await import('../../src/world/build.js');
   // (as the game builds it: for a world, its home window with the margin the game gives it)
   const meta = place.meta, out = buildView(place, null, 7, meta.world ? 64 : 0, false);
   const map = new GameMap({ meta, ...out }), heightAt = (x, z) => map.solidAt(x, z);

@@ -1,6 +1,7 @@
 // Start-up and the frame loop.
 import { Shell, screenMode } from './ui/shell.js';
 import { TouchControls } from './ui/touch.js';
+import { TerrainCollision } from './world/terrainCollision.js';
 import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
@@ -31,6 +32,7 @@ import { FX_RING } from './game/sword.js';
 import { clamp, smoothstep } from './core/math.js';
 
 const params = new URLSearchParams(location.search);
+const movement = params.get('physics') !== '0';
 const canvas = document.getElementById('view');
 const shell = new Shell();
 const touch = new TouchControls(document.getElementById('touch'));
@@ -261,6 +263,8 @@ function problem(e) {
 
 const heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);     // (cuts included: the aim falls into them)
 around.heightAt = heightAt;           // (flight's floor too: over a levelled hill, down into a cleft: review core-06)
+around.movement = movement;
+around.floorAt = (x,z) => sword.floorAt(x,z,map.solidAt(x,z)+map.probeCorrection(x,z,engine.sim),false);
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
 async function play(placeId) {
@@ -291,6 +295,7 @@ async function play(placeId) {
     playing = false;
     if (governor) governor.saveLevels();
     if (stream) { stream.destroy(); stream = null; }
+    around.collision?.destroy(); around.collision = camera.collision = null;
     if (engine) engine.destroy();
     engine = null; map = null; folk = null; governor = null; powers.setMap(null);
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
@@ -361,6 +366,15 @@ async function play(placeId) {
     }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
+    if (movement) {
+      let worker = null;
+      if (params.get('bvh') !== '0') {
+        try { worker = new Worker(new URL(__WORKERS__.collision, import.meta.url), {type:'module'}); }
+        catch (err) { console.warn('Terrain worker unavailable', err.message); }
+      }
+      around.collision = camera.collision = new TerrainCollision(map,heightAt,worker,params.has('collisionDebug') || params.has('bench'));
+      around.collision.update(player.x,player.z);
+    }
     // the simulation is asked about the player's own spot from the first step (not the map's corner)
     engine.sim.jumpTo(player.x, player.z); engine.sim.probeHold = 0;
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
@@ -531,6 +545,7 @@ function followWindow() {
   const [dx, dz] = stream.move(map, wx, wz);
   map.world.x0 = stream.x0; map.world.z0 = stream.z0;
   engine.shift(dx, dz);
+  around.collision?.clear();
   player.x -= dx; player.z -= dz;
   camera.shift(dx, dz); powers.shift(dx, dz);
   for (const v of devils) { v.x -= dx; v.z -= dz; }
@@ -569,8 +584,17 @@ function frame(t, interval) {
     around.shockX = clamp(pr[58] || 0, -2, 2); around.shockZ = clamp(pr[59] || 0, -2, 2);
   } else { around.solid = sword.floorAt(player.x, player.z, map.solidAt(player.x, player.z), false); around.water = 0; around.flowX = around.flowZ = around.shockX = around.shockZ = 0; }
   around.snow = sim.probeReady ? pr[13] : 0; around.sand = sim.probeReady ? pr[12] : 0;
-  around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
-  around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
+  if(around.collision){
+    around.collision.update(player.x,player.z); around.collision.frames++;
+    around.solid=around.floorAt(player.x,player.z);
+  }
+  if (movement && sword.count) {
+    around.slopeX = (heightAt(player.x+.7,player.z)-heightAt(player.x-.7,player.z))/1.4;
+    around.slopeZ = (heightAt(player.x,player.z+.7)-heightAt(player.x,player.z-.7))/1.4;
+  } else {
+    around.slopeX = (map.solidAt(player.x + 0.7, player.z) - map.solidAt(player.x - 0.7, player.z)) / 1.4;
+    around.slopeZ = (map.solidAt(player.x, player.z + 0.7) - map.solidAt(player.x, player.z - 0.7)) / 1.4;
+  }
   // The lift has a ceiling: from 18 m to 28 m above the ground what lifts the player (light gravity, a whirl's
   // updraft) fades away, and the air there slows their rise and fall, so they come to float near the top instead of
   // flying off into the sky
@@ -867,6 +891,7 @@ async function startBenchmark(kind) {
       title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
+        around.collision?.report() || 'terrain collision: legacy',
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,
