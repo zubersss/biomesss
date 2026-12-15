@@ -20,3 +20,11 @@ node tools/phys.cjs tools/tests/picture-capture.js --init ../capture-init.js --t
 ```
 
 The picture viewport and canvas should agree after the resize. The [Perfetto trace viewer](https://ui.perfetto.dev/) can open the local Chrome trace. Look for the two Biomesss user timing marks around CPU command preparation and submission. A phone Costs report is needed for actual frame cadence. No inspector library or trace upload is included in the production game.
+
+## Standalone wildlife comparison
+
+The `wildlife/` page loads one selected model at a time and keeps the other models out of normal gameplay. The [Ultimate Animated Animal Pack by Quaternius](https://quaternius.com/packs/ultimateanimatedanimals.html) is CC0. The four GLBs were adapted from [this pinned conversion](https://github.com/trebeljahr/quaternius-showcase/tree/e47a86cdc6a7c57ea8c8e515602953da2e24c50e/public/glb/animals_pack). See its [model license list](https://github.com/trebeljahr/quaternius-showcase/blob/e47a86cdc6a7c57ea8c8e515602953da2e24c50e/LICENSES.md).
+
+Use `node tools/wildlife-preview.mjs path/to/animals_pack` to regenerate them. This keeps four motions, adjusts the material roughness and metallic response, removes unused data and resamples the keys. The tool checks Git hashes before reading each file. The viewer uses a transparent background, one contact shadow and one animal. A standalone test cannot establish the cost of a herd in the world.
+
+The model review used Blender locally. The object and bounding box functions from [Blender MCP](https://github.com/ahujasid/blender-mcp) provided geometry measurements. The [Lemo Opuscar camera guide](https://github.com/lemomo-ai/lemo-opuscar/blob/main/DIRECTOR.md) informed the full-body comparisons. The app does not load these tools.
