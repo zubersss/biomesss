@@ -16,18 +16,14 @@ import {
   Vector2,
   Vector3,
   WeatherBudget,
-  aerial,
   bypass,
-  crisp,
+  cappedDisplay,
   define_WEATHER_default,
   define_WORKERS_default,
-  film,
-  lowLod,
-  phaseOn,
   phoneScales,
-  terrainDetail,
+  protectResolution,
   weatherOn
-} from "./chunk.S3BXOAH2.js";
+} from "./chunk.TAMKMJ6Z.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -11544,6 +11540,7 @@ var Governor = class {
     this.target = opt.target ?? 33.333;
     this.capCool = opt.cap ?? 11;
     this.cap = this.capCool;
+    this.compactPixels = null;
     this.fill = opt.fill ?? 0.8;
     this.satUtil = opt.satUtil ?? 0.8;
     this.ref = 0;
@@ -11936,6 +11933,11 @@ var Governor = class {
       this.wait--;
       if (!saturated) return;
     }
+    const compact = this.compactPixels;
+    if (compact && compact.level > compact.min && this.frame >= compact.blockedUntil && this.frame - this.lastTrouble > 150 && this.lateRecent < 1 && this.util < 0.65 && this.utilLong < 0.65) {
+      this._begin(compact, compact.level - 1, 1, "recover phone resolution", this.work);
+      return;
+    }
     if (this.work > this.cap * OVERLOAD && this._jump()) return;
     if (saturated) {
       this.cap = Math.max(3, Math.min(this.cap, this.work));
@@ -11943,7 +11945,7 @@ var Governor = class {
       return;
     }
     if (this.work > this.cap * 0.9) {
-      this._stepDown("over the work ceiling", this.work, "gpu");
+      this._stepDown("over the work ceiling", this.work, "gpu", lateOften ? null : compact);
       return;
     }
     if (lateOften && this.frame >= this.lateHold) {
@@ -12167,12 +12169,12 @@ var Governor = class {
   // cause: 'gpu' (too much GPU work: never page knobs), 'page' (only page knobs), 'late' (late frames with room on
   // the GPU: GPU knobs, judged by the late frames), or none (the fallback decides from the page's share of the time).
   // Returns false when there was nothing left to try.
-  _stepDown(why, before = this.work, cause = "") {
+  _stepDown(why, before = this.work, cause = "", spare = null) {
     const pageBound = cause ? cause === "page" : this._pageBound();
-    const best = this._pick(pageBound);
+    const best = this._pick(pageBound, spare);
     if (!best) {
       this.kindBlocked.pixels = this.kindBlocked.work = this.kindBlocked.page = 0;
-      this.wait = 240;
+      this.wait = spare ? 15 : 240;
       this.lastReason = why + ", nothing left to give up";
       return false;
     }
@@ -12181,10 +12183,10 @@ var Governor = class {
     return true;
   }
   // The knob to step down: the least look lost per ms saved.
-  _pick(pageBound) {
+  _pick(pageBound, spare = null) {
     let best = null, bestR = 0;
     for (const k of this.knobs) {
-      if (k.level >= k.levels - 1) continue;
+      if (k === spare || k.level >= k.levels - 1) continue;
       if (pageBound !== (k.kind === "page")) continue;
       if (this.kindBlocked[k.kind] > this.frame) continue;
       if (k.uselessUntil > this.frame) continue;
@@ -12209,6 +12211,7 @@ var Governor = class {
     const fit = this.cap * this.fill;
     let best = null, bestTo = 0, bestR = 0;
     for (const k of this.knobs) {
+      if (k === this.compactPixels) continue;
       if (k.level >= k.levels - 1 || k.kind === "page" || this.kindBlocked[k.kind] > this.frame || k.uselessUntil > this.frame) continue;
       let to = k.level + 1, loss = k.loss[k.level], save;
       if (k.pixels) {
@@ -12288,7 +12291,7 @@ var Governor = class {
 };
 
 // src/core/knobs.js
-var KNOBS_VERSION = crisp ? 3 : 2;
+var KNOBS_VERSION = protectResolution ? 4 : cappedDisplay ? 3 : 2;
 var PLANT_REACH = [1, 0.72, 0.5, 0.36];
 var TREE_LET_GO = [1, 1.25, 1.6, 2];
 var LAND_DETAIL = [1, 0.8, 0.65, 0.65];
@@ -12310,16 +12313,17 @@ function memoryAllowed(params2, software) {
 }
 function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map((s) => s * s);
-  governor2.addKnob({
+  const resolution = governor2.addKnob({
     name: "resolution",
     kind: "pixels",
     levels: resSteps.length,
     level: engine2.resLevel,
-    loss: crisp ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
+    loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
     apply: (l) => engine2.setResolution(l)
   });
+  governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
   governor2.addKnob({
     name: "particles",
     kind: "work",
@@ -22958,10 +22962,8 @@ var TerrainLOD = class {
       this._wSize = world2.size;
     }
   }
-  // Keep the tested edge relationships. Apply the lower budget to the whole
-  // hierarchy so the CPU and the morph in the vertex stage stay in lockstep.
   setDetail(range0) {
-    this.range0 = terrainDetail && lowLod ? Math.min(27.5, range0) : range0;
+    this.range0 = range0;
   }
   // The root square centred on the world, in the coordinates of the window whose corner is at (x0, z0) in it.
   // (Every corner is a whole number of leaves: the window moves in steps of 384 m.)
@@ -26937,11 +26939,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // ---- noise, at three sizes (read first: these need to know how big a pixel is on the ground)
   let nFar = textureSample(tNoise, sTri, wuv(xz, 331.0) + vec2f(0.37, 0.11));
   let nMid = textureSample(tNoise, sTri, wuv(xz, 41.0));
-  ${terrainDetail ? `let surfaceDetail=1.-smoothstep(${lowLod ? "44.,88." : "82.,157."},dist);
-  var nNear = vec4f(.5);
-  let uvDetail=wuv(xz,4.7);
-  let gradX=dpdx(uvDetail);let gradY=dpdy(uvDetail);
-  if(surfaceDetail>0.){nNear=mix(nNear,textureSampleGrad(tNoise,sTri,uvDetail,gradX,gradY),surfaceDetail);}` : "let surfaceDetail=1.; let nNear = textureSample(tNoise, sTri, wuv(xz, 4.7));"}
+  let nNear = textureSample(tNoise, sTri, wuv(xz, 4.7));
   let wd = F.wind.xy;
   let along = dot(xz, wd);
   // sand ripples: big ones a couple of metres apart that show from afar, fine ones under the feet
@@ -27159,10 +27157,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
   // rock: sandstone in level bands, darker seams between them, streaks down the steep faces
   // (and the ground the earth power drew up: fresh rock)
-  let elevation=max(0.,ground-F.map.w);
-  let highland=smoothstep(48.,355.,elevation+(nFar.g-.5)*68.);
-  let ledge=${terrainDetail ? "smoothstep(.50,1.19,slope+.085*highland+.16*(nMid.b-.5))" : "smoothstep(.95,1.3,slope)"};
-  let rockAmt = max(max(P.r, ledge * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
+  let rockAmt = max(max(P.r, smoothstep(0.95, 1.3, slope) * (1.0 - P.b)), smoothstep(0.6, 2.6, -E.y) * 0.9);
   // streaks down the fall line of steep ground (the weathering of rock faces; the gullies snow keeps to on them),
   // read along whichever diagonal runs nearer the slope's contour (one alone runs along the contour on some faces,
   // and its streaks became stripes along the slope). In world metres.
@@ -27228,11 +27223,6 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // growth: the ground under grass and scrub, straw-dry or green
   let turf = mix(F.pal[9].rgb, F.pal[10].rgb, P.a) * (0.8 + 0.4 * nNear.g);
   c = mix(c, turf, clamp(S.z * 1.3, 0.0, 1.0) * (0.5 + 0.5 * P.a) * (1.0 - rockAmt));
-  ${terrainDetail ? `// Lowland green, high dry meadow and sediment bands on exposed cuts.
-  let meadow=clamp(S.z*1.65,0.,1.)*(1.-rockAmt);
-  c*=mix(vec3f(1.),mix(vec3f(.88,1.07,.91),vec3f(1.13,1.01,.82),highland),meadow);
-  let beds=abs(fract(ground*.155+.41*nMid.g+.72*nFar.a)-.5);
-  c*=1.+rockAmt*surfaceDetail*(.085-.17*smoothstep(.23,.48,beds));` : ""}
 
   // ---- sand
   // (its edge read through a little noise, where there is some sand to speak of: a thin drift over the wadi's floor,
@@ -27355,33 +27345,14 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let gWeight = smoothstep(0.02, 0.12, gk) * (0.2 + 0.8 * alive) * (1.0 - rockAmt * (1.0 - grown)) * (1.0 - sandCover * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
       if (bare) {
         var fine7 = 0.0;
-        ${aerial ? "fine7 = (nMid.a - .5) * .19;" : "if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }"}
+        if (px < 6.0) { fine7 = (flNoise(gw / 7.0, 56u) - 0.5) * 0.12 * (1.0 - smoothstep(2.0, 6.0, px)); }
         var dry = clamp(0.42 + (flNoise(gw / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gw / 31.0, 55u) - 0.5) * 0.30 + fine7 + clamp(hollow * 0.08, -0.25, 0.25) + farDry, 0.0, 1.0);
         // (overgrown, the ground is the canes' own dark green, as the grass stage paints them (wgsl/sim.js, its mean): until
         // round 3 it stayed the meadow's straw and green, so from the air the canes stood on golden ground and the patch
         // ended at the edge of the drawn clumps. One mix; the sample above already read it)
         dry = mix(dry, 0.12, 0.85 * ovg);
         var gc = mix(F.grass[0].rgb, F.grass[1].rgb, dry) * (0.84 + 0.32 * nNear.g) * (0.94 + 0.12 * nMid.r);
-        ${aerial ? `// Use the mip-filtered fields already in registers. This replaces
-        // four exponential weights per pixel and the two clump noise octaves.
-        // Larger swales stay visible when the individual tufts are subpixel.
-        let straw = smoothstep(.32,.84,dry+.16*(nFar.g-.5));
-        let distant = smoothstep(.055,.62,px);
-        let swale = (nFar.a-.5)*.52 + (nMid.g-.5)*.33;
-        let tufts = (nMid.b-.5)*.48 + (nNear.a-.5)*.33;
-        let tint = mix(vec3f(.83,1.01,.77),vec3f(1.09,1.01,.85),straw);
-        gc *= tint * (1.03+swale*(.36+.48*distant)+tufts*(1.-smoothstep(.6,2.8,px)));
-        // Local wind pushes the grain into silvery bands. Keep the phase
-        // continuous across window shifts and filter before it can shimmer.
-        let lean = flWind(xz,wnd);
-        let flow = min(1.,length(lean)*.095);
-        let band = flNoise((gw-F.drift.xy)/6.5,4u);
-        // Use the fine and intermediate channels for short connected streaks
-        // of grass. LOD filtering takes out the narrowest ones from above.
-        let fibre = (nNear.b-.5)*1.08+(nNear.r-.5)*.42;
-        let grain = fibre * (1.-smoothstep(.23,.80,px)) * smoothstep(.02,.10,px);
-        gc *= .93+flow*(.04+.37*band)+(nMid.a-.5)*.15+grain;
-        ` : `// a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
+        // a patchwork of grasses, from afar (near the eye it would only stain the clumps' ground)
         // (half as much again since build 917: from 200 m up the stands were too alike to tell apart)
         if (px > 0.15) { gc *= vec3f(1.0) + (grassPatch(gw + (vec2f(nMid.g, nFar.b) - 0.5) * 40.0) - 1.0) * 1.6 * smoothstep(0.15, 0.8, px); }
         // Seen from the air, 50 to 300 m up, a sward is not a felt: clumps a metre or two across with darker hollows
@@ -27395,17 +27366,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           // (the hollows a little bluer, as shade is; the tops a little straw)
           gc *= vec3f(1.0) + mot * vec3f(0.42, 0.38, 0.30);
         }
-        gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);`}
+        gc *= 0.88 + 0.30 * min(length(floraLean(gw, flWind(xz, wnd), F.drift.xy)), 1.0);
         if (gustOn) {
           let lookAlong = abs(dot(wdir, view.xz / max(length(view.xz), 1e-3)));
           let sheen = gust * smoothstep(1.0, 7.0, wl) * (0.45 + 0.55 * lookAlong) * (1.0 - 0.5 * view.y) * (1.0 - smoothstep(25.0, 60.0, px)) * smoothstep(0.3, 1.5, px);
           gc = mix(gc, gc * vec3f(1.30, 1.25, 1.08) + vec3f(0.025, 0.025, 0.02), sheen * 0.65);
         }
         let rim3 = F.flora[7].z - distance(xz, F.flora[7].xy);       // (round, as the clumps' own rim)
-        gc *= 1.0 - ${aerial ? ".31" : "0.42"} * smoothstep(0.3, 9.0, rim3);
+        gc *= 1.0 - 0.42 * smoothstep(0.3, 9.0, rim3);
         // (and where the rings' tufts stand, out to some 180 m, the ground between them is the grass's own shade, a
         // little greener: lit as open ground it was a pale floor that made the tufts stand apart)
-        gc *= mix(vec3f(1.0), ${aerial ? "vec3f(.82,.88,.78)" : "vec3f(0.70, 0.76, 0.68)"}, (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
+        gc *= mix(vec3f(1.0), vec3f(0.70, 0.76, 0.68), (1.0 - smoothstep(0.3, 9.0, rim3)) * (1.0 - smoothstep(120.0, 200.0, dist)) * smoothstep(0.05, 0.3, gk));
         c = mix(c, gc, gWeight);
       }
       canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
@@ -27441,7 +27412,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, vec3f(0.30, 0.29, 0.28), smoothstep(0.012, 0.05, L.w) * 0.7);
   // (grass bloom has grown stands up through the snow: hidden under it, it showed only where the clumps are drawn one by
   // one near the eye, a patch that moved with the eye)
-  let snow = snowCover * (1.0 - 0.85 * grown)${terrainDetail ? " * (1. - .41*ledge*(1.-highland*.77)*(1.-smoothstep(.14,.6,L.y)))" : ""};
+  let snow = snowCover * (1.0 - 0.85 * grown);
   c = mix(c, vec3f(0.92, 0.94, 0.98), snow);
   c *= 1.0 - 0.32 * tread * clamp((L.x + L.y) * 8.0 + wet, 0.0, 1.0);                                   // footprints
   c *= 1.0 - 0.52 * wet * (1.0 - snow);                                                                 // wet is darker
@@ -27743,8 +27714,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
   let hasPbr = ${usePbrTex ? "textureDimensions(tPbrAlb).x >= 64u" : "arrayLength(&pbrAtlas) >= 2000000u"};
-  let pbrK = surfaceDetail * (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - ${aerial ? ".76" : "0.48"} * canopy) * ${NEAR_K};
-  let nearK = surfaceDetail * (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
+  let pbrK = (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
   if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
     let smoothG = max(sandCover * (1.0 - 0.5 * wet), snow);
@@ -27798,9 +27769,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let pNx = pb.nrm.x * pNrmW * pbrK;
     let pNz = pb.nrm.y * pNrmW * pbrK;
     let pTilt = select(vec2f(pNx, pNz), wd * pNx + vec2f(-wd.y, wd.x) * pNz, pTile == 0u);
-    ${terrainDetail ? `let wallAxis=select(vec3f(1.,0.,0.),vec3f(0.,0.,1.),abs(n.x)>abs(n.z));
-    let delta=select(vec3f(pTilt.x,0.,pTilt.y),wallAxis*pNx+vec3f(0.,pNz,0.),wallMode);
-    n=normalize(n+delta-n*dot(n,delta));` : "n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));"}
+    n = normalize(n + vec3f(pTilt.x, 0.0, pTilt.y));
     // GPU-baked AI micro-AO carves crisp crevice shadows between rocks, twigs, leaf litter, ripples & cracks
     cav *= mix(1.0, 0.42 + 0.64 * pb.ao, pbrK * 0.86);
     let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
@@ -27949,9 +27918,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // 0.8 of slope) is never water at all: wet dark rock and sand, the darkening of wet ground above. Until build 950
     // it was 2 mm to 2.5 cm everywhere. A far lake or river is deeper and looks as it did.)
     let farK = smoothstep(0.25, 2.0, px);
-    // A shallow film between living blades is partly obscured from above.
-    // The simulated water depth and the appearance of open water are unchanged.
-    let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK)${aerial ? " * (1.-.78*canopy*(1.-smoothstep(.015,.16,depth)))" : ""};
+    let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 ${LIQUIDS ? "* (1.0 - smoothstep(0.35, 1.7, speed)) " : ""}+ flow * 0.6;
@@ -28210,7 +28177,6 @@ function makeNoise(N3 = 256) {
 }
 
 // src/gpu/plants.js
-var fineFoliage = phaseOn(3, "foliage");
 var CROWN = [1.05, 9.6, 0];
 var LEAN_CROWN = [3.6, 7.2, 0];
 var JUNGLE_CROWN = [0.75, 10.8, 0];
@@ -28300,14 +28266,12 @@ function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spr
     const pitch = layer === 0 ? -0.14 + 0.22 * jit(i, salt + 2) : layer === 1 ? 0.16 + 0.26 * jit(i, salt + 3) : 0.46 + 0.22 * jit(i, salt + 4);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const rOff = (layer === 2 ? 0.14 : 0.24) * (0.75 + 0.4 * Math.abs(jit(i, salt + 5)));
-    const oakLeaf = aerial && part === 25;
-    const start = oakLeaf ? rOff + 0.2 : rOff;
-    const root = [c[0] - ca * rx * start, c[1] + (layer === 2 ? 0.2 : layer === 0 ? -0.22 : 0) * ry, c[2] - sa * rx * start];
+    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.2 : layer === 0 ? -0.22 : 0) * ry, c[2] - sa * rx * rOff];
     const len2 = rx * spread * (layer === 2 ? 1.18 : 1.38) * (0.86 + 0.28 * Math.abs(jit(i, salt + 6)));
     const w = rx * spread * (layer === 1 ? 1.3 : layer === 2 ? 1.14 : 1.26) * (0.86 + 0.26 * Math.abs(jit(i, salt + 7)));
     const roll = layer === 1 ? (i & 1 ? 1.08 : -1.08) + 0.14 * jit(i, salt + 8) : layer === 0 ? (i & 1 ? 0.5 : -0.5) + 0.16 * jit(i, salt + 8) : 0.36 * jit(i, salt + 8);
     const tone = part + 0.2 + 0.74 * ((i * 0.37 + salt * 0.19) % 1);
-    branchCard(m, root, [ca * cp, sp, sa * cp], w * (oakLeaf ? 1.24 : 1), len2 * (oakLeaf ? 1.11 : 1), layer === 0 ? 0.34 : 0.16, 0.4, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w, len2, layer === 0 ? 0.34 : 0.16, 0.4, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
   }
 }
 function solidRachis(m, pts, r0, r1, az, part, wind0, wind1, frac = 0.85, stride = 1) {
@@ -28894,32 +28858,21 @@ function oak(far = false) {
     [[0.2, 8.4, 0.4], [0.5, 11.4, 0.7], 2.7, 1.8]
   ];
   const cC = [0.2, 9.8, 0], cR = [5.8, 3.6, 5.8];
-  if (aerial && far) {
-    branches.forEach(([mid, tip, rx, ry], i) => {
-      limb(m, fork, tip, 0.19, 24, 0.12, 0.4, 3);
-      const a = jit(i, 13) * 1.5;
-      clump(m, [tip[0], tip[1] + 0.37, tip[2]], rx * 1.07, ry * 1.04, 25, 0.7, 1, 6, 31 + i * 2.7, 0.35);
-      clump(m, [mid[0] + a, mid[1] + 1.75, mid[2] + jit(i, 16) * 1.3], rx * 0.91, ry * 0.96, 25, 0.63, 1, 6, 9 + i * 1.4, 0.31);
-    });
-    return m;
-  }
   if (far) {
     branches.forEach(([, tip]) => limb(m, fork, tip, 0.22, 24, 0.12, 0.4));
     branches.forEach(([, tip, rx, ry], i) => clump(m, [tip[0], tip[1] + 0.6, tip[2]], rx * 1.15, ry * 1.1, 25, 0.64 + 0.05 * i, 2, 6, 22 + i * 2.9, 0.28));
     return m;
   }
   branches.forEach(([mid, tip, rx, ry], i) => {
-    tube(m, [[fork[0], fork[1], fork[2], 0.26], [mid[0], mid[1], mid[2], 0.18], [tip[0], tip[1], tip[2], 0.1]], aerial ? 4 : 5, 24, (u) => 0.12 + 0.3 * u);
+    tube(m, [[fork[0], fork[1], fork[2], 0.26], [mid[0], mid[1], mid[2], 0.18], [tip[0], tip[1], tip[2], 0.1]], 5, 24, (u) => 0.12 + 0.3 * u);
     const az = Math.atan2(tip[2] - fork[2], tip[0] - fork[0]);
     for (const da of [-0.66, 0.62]) {
-      const angle = az + (aerial && da < 0 ? -1.42 : da);
-      const sub3 = [mid[0] + Math.cos(angle) * 2.25, mid[1] + 1.65 + (aerial ? 0.57 * jit(i, da) : 0), mid[2] + Math.sin(angle) * 2.25];
-      limb(m, mid, sub3, 0.095, 24, 0.26, 0.48, aerial ? 3 : 4);
+      const sub3 = [mid[0] + Math.cos(az + da) * 2.25, mid[1] + 1.65, mid[2] + Math.sin(az + da) * 2.25];
+      limb(m, mid, sub3, 0.095, 24, 0.26, 0.48);
       speedCluster(m, [sub3[0], sub3[1] + 0.25, sub3[2]], rx * 0.76, ry * 0.72, 3, cC, cR, 25, 0.64 + 0.04 * i, 31 + i * 5.3 + da * 4, 1.02, 0.2);
     }
     speedCluster(m, [tip[0], tip[1] + 0.45, tip[2]], rx * 0.96, ry * 0.88, 3, cC, cR, 25, 0.72 + 0.05 * i, 19 + i * 3.7, 1.04, 0.22);
   });
-  if (aerial) speedCluster(m, [0.1, 9.15, -0.4], 2.55, 1.75, 5, cC, cR, 25, 0.62, 57, 1.07, 0.18);
   return m;
 }
 function ponderosa(far = false) {
@@ -29783,7 +29736,7 @@ fn smallReachOf(part : i32) -> f32 {
   if (kind >= 2) { reach = smallReachOf(part) * F.air.w; }
   let tallK = select(1.2, treeTallOf(part), kind <= 1);
   let pxSize = tallK * size / max(toCam * F.misc.w * select(1.0, max(F.fine.w, 1.0), kind <= 1), 1e-4);
-  let shown = select(smoothstep(${fineFoliage ? "1.8, 4.2" : "2.5, 5.0"}, pxSize), step(mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)), pxSize), kind <= 1 && HAND_FAR);
+  let shown = select(smoothstep(2.5, 5.0, pxSize), step(mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)), pxSize), kind <= 1 && HAND_FAR);
   if (toCam > reach || shown <= 0.0) { var gone : VOut; gone.pos = vec4f(2.0, 2.0, 2.0, 1.0); return gone; }
   ${facts ? `let S = fS;
   let X = vec4f(fXs.x, fXs.y, 0.0, 0.0);
@@ -30549,20 +30502,6 @@ ${FIELD_READ}
   let run = runs[lo + 1u];
   let inst = places[run.x + (s - run.z)];
   let base = inst.xy;
-  let ground = fieldBilinear(tH, base).r;
-  ${fineFoliage ? `// Test each plant inside a visible group before fetching its eight surface fields.
-  // Bound even the tallest kapok and allow for wind. A bent view is nonlinear.
-  if (F.worldx[3].w == 0.0) {
-    let clip = F.viewProj * vec4f(base.x, ground + inst.z * 12.0, base.y, 1.0);
-    let radius = 25.0 * inst.z + 5.0;
-    let scale = 2.0 / max(F.misc.w * F.viewport.y, 0.001);
-    let pad = radius * (1.0 + scale * max(1.0, F.viewport.y / F.viewport.x));
-    if (max(abs(clip.x), abs(clip.y)) > clip.w + pad || inst.z <= 0.0) {
-      var hidden : PlantFact;
-      facts[s] = hidden;
-      return;
-    }
-  }` : ""}
   let uv = base / F.map.x;
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
@@ -30573,7 +30512,7 @@ ${FIELD_READ}
   f.S = textureSampleLevel(tS, sLin, uv, 0.0);
   f.xs = vec4f(X.x, X.y, Sh.x, Sh.w);
   f.gp = vec4f(gr.x, gr.y, gr.w, textureSampleLevel(tPaint, sLin, uv, 0.0).a);
-  f.hw = vec4f(ground, textureSampleLevel(tWind, sLin, uv, 0.0).xy, textureSampleLevel(tM, sLin, uv, 0.0).z);
+  f.hw = vec4f(fieldBilinear(tH, base).r, textureSampleLevel(tWind, sLin, uv, 0.0).xy, textureSampleLevel(tM, sLin, uv, 0.0).z);
   f.e = vec4f(marks.z, marks.w, 0.0, 0.0);
   facts[s] = f;
 }
@@ -30628,7 +30567,7 @@ const TALL = array<f32, 14>(
   let h = fieldBilinear(tH, base).r;
   let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   let mpp = toCam * F.misc.w * max(F.fine.w, 1.0);
-  let shown = smoothstep(${fineFoliage ? "3.5, 6.0" : FAR_ON ? "1.4, 2.4" : "2.5, 5.0"}, TALL[sp] * size / max(mpp, 1e-4));
+  let shown = smoothstep(${FAR_ON ? FAR_PX.min.toFixed(1) : "2.5"}, ${FAR_ON ? (FAR_PX.min + 1).toFixed(1) : "5.0"}, TALL[sp] * size / max(mpp, 1e-4));
   if (shown <= 0.0) { return o; }
   let uv = base / F.map.x;
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
@@ -31072,15 +31011,13 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let pxUV = max(length(dX), length(dY)) / 8.0;
     let lod = clamp(log2(max(pxUV * dim, 1.0)), 0.0, 3.0);
     let ta = textureSampleLevel(tImpAlb, sImp, uv, impL, lod);
-    if (ta.a < ${aerial ? "select(.42,.32,impL==8)" : "0.42"}) { discard; }
+    if (ta.a < 0.42) { discard; }
     let tn = textureSampleLevel(tImpNrm, sImp, uv, impL, lod);
     let nLoc = normalize(tn.rgb * 2.0 - 1.0);
     let ax = v.eD.xy;
     let N = normalize(vec3f(ax.x * nLoc.x - ax.y * nLoc.z, nLoc.y, ax.y * nLoc.x + ax.x * nLoc.z));
     let ao = mix(0.45, 1.06, tn.a);
     var alb = (ta.rgb * ta.rgb) * v.cA.rgb;
-    ${aerial ? `// Warm the sun-facing oak crowns toward the mid-distance boughs.
-    if(impL==8){alb *= vec3f(1.33,1.13,.94)*(.94+.22*max(0.,N.y));}` : ""}
     alb = mix(alb, vec3f(0.26, 0.19, 0.09), (1.0 - v.eD.z) * 0.85);
     alb = mix(alb, vec3f(0.40, 0.29, 0.12), v.tr.y * 0.80);
     if (v.eD.w > 0.02) {
@@ -33081,14 +33018,6 @@ var RING_MESH = [[0, 1], [1, 1], [1, 2], [1, 2]];
 function ringLevel(reach) {
   return reach >= 0.9 ? 0 : reach >= 0.6 ? 1 : reach >= 0.42 ? 2 : 3;
 }
-function outerReach(above) {
-  const k = Math.min(1, Math.max(0, (above - 4) / 38));
-  return 0.78 - 0.43 * k * (2 - k);
-}
-function tuftVisibility(above, metresPerPixel) {
-  const k = Math.max(0, Math.min(1, (above * metresPerPixel - 0.04) / 0.13));
-  return 1 - k * k * (3 - 2 * k);
-}
 function builder(kind) {
   const v = [], idx = [];
   const m = {
@@ -33259,7 +33188,7 @@ function grassClump(detail) {
   const blades = [9, 6, 4][detail], wide = [0.024, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
     const az = b * 2.39996 + 0.35 + b % 3 * 0.14;
-    const { out, len: len2 } = bladeShape(b, aerial);
+    const out = 0.12 + b * 5 % 5 * 0.055, len2 = 0.5 + b * 7 % 7 * 0.092;
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
     const rad0 = 0.02 + Math.sqrt((b + 0.5) / blades) * 0.15;
     const bx = dx * rad0, bz = dz * rad0;
@@ -33297,24 +33226,16 @@ function grassClump(detail) {
 }
 function tuft(span, wide, counts) {
   return (detail) => {
-    const m = builder(GRASS_KIND), blades = counts[detail];
-    const w = tuftWidth(wide, counts[0], blades, aerial);
+    const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
       const bx = Math.cos(az) * rad, bz = Math.sin(az) * rad, tw = b * 1.7 + 0.9, len2 = 0.7 + b * 3 % 5 * 0.085;
       const sx = Math.cos(tw), sz = Math.sin(tw), out = 0.14 + b * 5 % 4 * 0.06;
       const a = m.vert(bx - sx * w, 0, bz - sz * w, -1, 0, 0, 0, 1, b, 0), c = m.vert(bx + sx * w, 0, bz + sz * w, 1, 0, 0, 0, 1, b, 0);
-      const lean = aerial ? 1.62 : 1.35;
-      m.tri(a, c, m.vert(bx - sz * out * lean, len2, bz + sx * out * lean, 0, 0, 0, 0, 1, b, 1));
+      m.tri(a, c, m.vert(bx - sz * out * 1.35, len2, bz + sx * out * 1.35, 0, 0, 0, 0, 1, b, 1));
     }
     return m;
   };
-}
-function bladeShape(b, enabled) {
-  return enabled ? { out: 0.085 + (b * 3 + 1) % 5 * 0.025, len: 0.42 + (b * 3 + 2) % 7 * 0.056 } : { out: 0.12, len: 0.5 };
-}
-function tuftWidth(wide, full, count, enabled) {
-  return enabled ? Math.min(0.112, wide * 0.57 * Math.sqrt(full / count)) : wide * full / count;
 }
 var BUILD2 = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [10, 6, 4]), tuft(RINGS[1].cell, 0.22, [8, 5, 3])];
 var FLOWER_DRAW = (
@@ -33413,15 +33334,6 @@ struct VOut {
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
     c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
-    ${aerial ? `// The rings represent a group of blades. Fade their dark root
-    // shading out with projected width as the group resolves into the turf.
-    let taper = smoothstep(.018,.108,distance(world,F.cam.xyz)*F.misc.w);
-    let tuft = green*vec3f(.89,.96,.83)*(.76+.19*t);
-    c = mix(c,tuft, .21*a2.y+(.78-.11*a2.y)*taper);` : crisp ? `// Resolve blades narrower than a pixel toward the meadow colour.
-    // Keep blade shading in reach and suppress flickering bright tips from above.
-    let footprint = distance(world, F.cam.xyz) * F.misc.w;
-    let meadow = smoothstep(.032, .16, footprint);
-    c = mix(c, green * (.66 + .16*t), meadow * .85);` : ""}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -33458,8 +33370,7 @@ struct VOut {
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-  let bladeMode = ${aerial ? "-1.0-smoothstep(.014,.094,distance(world,F.cam.xyz)*F.misc.w)" : crisp ? "-1.0-smoothstep(.032,.16,distance(world,F.cam.xyz)*F.misc.w)" : "-1.0"};
-  o.uv = vec4f(across, t, select(0.0, bladeMode, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
@@ -33475,7 +33386,7 @@ struct VOut {
     let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
     let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
     let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
-    return vec4f(v.color * mix(curve * midrib * rootAO + dew, .93, -mode-1.0) + v.airA, 1.0);
+    return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
   }
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
   let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
@@ -33860,18 +33771,16 @@ var Flowers = class {
       return;
     }
     const meshes = RING_MESH[ringLevel(reach)];
-    const visibility = aerial ? tuftVisibility(above, 2 * Math.tan(cam.fov * 0.5) / this.engine.renderH) : 1;
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
-      const airFade = aerial && k === 1 ? outerReach(above) : crisp && k === 1 ? 1 - 0.56 * Math.min(1, Math.max(0, (above - 5) / 32)) : 1;
-      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up * airFade * visibility, o = k * 8;
+      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
       this.fadeF[k] = fade;
       f4[o + 4] = hx;
       f4[o + 5] = hz;
       f4[o + 6] = hr;
       f4[o + 7] = fade;
-      if (fade > 0) {
+      if (up > 0) {
         this._hole[0] = hx;
         this._hole[1] = hz;
         this._hole[2] = hr;
@@ -34328,8 +34237,8 @@ var VIB = (GRADE ? knob2("vib", 0.08) : 0).toFixed(4);
 var CON = (GRADE ? knob2("con", 0.1) : 0).toFixed(4);
 var TONE = (GRADE ? knob2("tone", 0.75) : 0).toFixed(4);
 var VIG = (GRADE ? knob2("vig", 0.14) : 0).toFixed(4);
-var GLARE = (GRADE && !film ? knob2("glare", 1) : 0).toFixed(4);
-var SHAFTS_ON = GRADE && !film && knob2("shafts", 1) > 0;
+var GLARE = (GRADE ? knob2("glare", 1) : 0).toFixed(4);
+var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
 var GLOW_ON = GRADE && knob2("glow", 1) > 0;
 var GLOW_K = knob2("glow", 1).toFixed(4);
@@ -34499,15 +34408,7 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let mn = min(lo, min(min(n, s), min(w, e)));
     let mx = max(lo, max(max(n, s), max(w, e)));
     let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
-    ${crisp ? `// Use the same four neighbours as CAS. A lone, high-contrast
-    // pixel is more likely a subpixel grass tip than a resolved edge.
-    let contrast = smoothstep(.15,.43,mx-mn);
-    let spike = abs(lo-(n+s+w+e)*.25);
-    let isolated = smoothstep(.10,.28,spike) * contrast;
-    ${aerial ? `// Only when enlarging the scene. Preserve medium contrast
-    // leaf edges while leaving isolated tips and bright sky boundaries alone.
-    let gain = min(.134,U.grade.z*(1.+.31*smoothstep(.04,.32,1.-U.scale.x)));
-    let k = mix(-amp * gain * (1.-.86*contrast), .066, isolated);` : "let k = mix(-amp * U.grade.z * (1.-.8*contrast), .066, isolated);"}` : "let k = -amp * U.grade.z;"}
+    let k = -amp * U.grade.z;
     // (the sharpened luma over the centre's: (lo + k (n + s + w + e)) / (1 + 4k) / lo. Near black amp is near 0 as
     // well, so the floor on lo only keeps the division finite; a ratio under 0 is black, as the colour form clamped)
     let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
@@ -34545,24 +34446,20 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
 // The bright light in a quarter-size texel's 4 x 4 pixels: their mean (four smooth reads, each the mean of 2 x 2), the
 // part of it over the glow's start (eased in over its softness: no edge where the glow begins), held to the brightest
 // a texel may glow (a speck of the sun's glitter on water would flicker as a big blot), in the picture's own light.
-fn highlight(m : vec3f) -> vec3f {
-  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
-  let k = U.glow.z;
-  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
-  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
-  return m * (min(over, U.glow.w) / max(x, 1e-4));
-}
 fn bright(uv : vec2f) -> vec3f {
   let d = 1.0 / vec2f(textureDimensions(tColor));
   let c = U.scale.xy * uv;
   var m = vec3f(0.0);
   for (var i = 0; i < 4; i++) {
     let o = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * d;
-    // Threshold each half-resolution sample before reducing to the next mip.
-    let tap = textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
-    m += ${film ? "highlight(tap)" : "tap"};
+    m += textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
   }
-  return ${film ? "m * .25" : "highlight(m * .25)"};
+  m *= 0.25;
+  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
+  let k = U.glow.z;
+  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
+  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
+  return m * (min(over, U.glow.w) / max(x, 1e-4));
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }
@@ -40643,67 +40540,6 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
-// src/gpu/oakSpray.js
-function oakSpray(size) {
-  const color = new Uint8ClampedArray(size * size * 4);
-  const normal = new Uint8ClampedArray(color.length);
-  const mask = new Uint8ClampedArray(color.length);
-  let state = 272921;
-  const rnd4 = () => (state = Math.imul(1664525, state) + 1013904223 >>> 0) / 4294967296;
-  function leaf(x, y, angle, radius, aspect, light, twig2 = false) {
-    const cs = Math.cos(angle), sn = Math.sin(angle);
-    const r = radius * size, cx = x * size, cy = y * size;
-    const x0 = Math.max(0, Math.floor(cx - r)), x1 = Math.min(size, Math.ceil(cx + r));
-    const y0 = Math.max(0, Math.floor(cy - r)), y1 = Math.min(size, Math.ceil(cy + r));
-    const tint = rnd4(), sway = (rnd4() - 0.5) * 0.62;
-    const red = twig2 ? 91 : 76 + 34 * tint, green = twig2 ? 68 : 112 + 21 * tint, blue = twig2 ? 47 : 39 + 15 * tint;
-    for (let b = y0; b < y1; b++) for (let a = x0; a < x1; a++) {
-      const dx = a + 0.5 - cx, dy = b + 0.5 - cy;
-      const u = (cs * dx + sn * dy) / r, v = (-sn * dx + cs * dy) / (r * aspect);
-      const d = u * u + v * v;
-      if (d > 1) continue;
-      const i = 4 * (b * size + a);
-      const tone = light * (0.9 + 0.13 * u + 0.1 * (1 - d) + 0.1 * (Math.abs(v) < 0.09));
-      color[i] = red * tone;
-      color[i + 1] = green * tone;
-      color[i + 2] = blue * tone;
-      color[i + 3] = 255;
-      normal[i] = 128 + 88 * (cs * u * 0.43 - sn * (v * 0.67 + sway));
-      normal[i + 1] = 128 + 88 * (sn * u * 0.43 + cs * (v * 0.67 + sway));
-      normal[i + 2] = Math.min(255, 92 + 118 * light);
-      normal[i + 3] = 255;
-      mask[i] = 255;
-      mask[i + 1] = twig2 ? 0 : 136 + 63 * tint;
-      mask[i + 3] = 255;
-    }
-  }
-  function twig(x, y, u, v, thickness) {
-    const r = Math.hypot(u - x, v - y) * 0.56;
-    leaf((x + u) * 0.5, (y + v) * 0.5, Math.atan2(v - y, u - x), r, thickness / r, 0.82, true);
-  }
-  twig(0.5, 1, 0.485, 0.16, 0.012);
-  for (let layer = 0; layer < 3; layer++) for (let j = 0; j < 13; j++) {
-    const k = (j + 0.35) / 13;
-    const side2 = (j + layer) % 2 === 0 ? -1 : 1;
-    const bx = 0.5 - 0.015 * k, by = 0.94 - k * 0.69;
-    const span = (0.21 + 0.17 * Math.sin(k * 3.45)) * (0.82 + 0.18 * rnd4()) * (1 - layer * 0.12);
-    const ex = bx + side2 * span, ey = by - 0.13 - rnd4() * 0.13;
-    twig(bx, by, ex, ey, 4e-3);
-    for (let group = 0; group < 6; group++) {
-      const t = 0.12 + group * 0.16;
-      const cx = bx + (ex - bx) * t + (rnd4() - 0.5) * 0.06;
-      const cy = by + (ey - by) * t + (rnd4() - 0.5) * 0.12;
-      const light = 0.48 + layer * 0.17 + t * 0.15 + rnd4() * 0.22;
-      const n = 17 + Math.floor(12 * rnd4());
-      for (let j2 = 0; j2 < n; j2++) {
-        const a = rnd4() * Math.PI * 2, r = 0.066 * Math.sqrt(rnd4());
-        leaf(cx + Math.cos(a) * r, cy + Math.sin(a) * r, a + 0.9 * rnd4(), 0.012 + 0.019 * rnd4(), 0.42 + 0.21 * rnd4(), light * (0.7 + 0.55 * rnd4()));
-      }
-    }
-  }
-  return [color, normal, mask];
-}
-
 // src/gpu/aaapacks.js
 var MAGIC_WP = 1347898690;
 var MAGIC_PB = 1112558914;
@@ -41168,8 +41004,7 @@ async function parseFoliagePack(device, buf) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          if (t === 0 && ver === 3 && aerial) jobs.push(oakSpray(dstN));
-          else jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -43731,7 +43566,7 @@ var Cuts = class {
 };
 
 // src/gpu/engine.js
-var RES_STEPS = crisp ? phoneScales : [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+var RES_STEPS = cappedDisplay ? phoneScales : [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 var VOL_STEPS = [15, 12, 10, 8];
 var FAR_STEPS = [6, 5, 4, 3];
 var CLOUD_DRIFT = 0.3;
@@ -43786,7 +43621,7 @@ var Engine = class {
   constructor(gpu2) {
     this.gpu = gpu2;
     this.device = gpu2.device;
-    this.resLevel = crisp ? 0 : 2;
+    this.resLevel = cappedDisplay ? 0 : 2;
     this.plantReach = 1;
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
@@ -43803,8 +43638,7 @@ var Engine = class {
     progress(0.05, "Sending the land to the graphics chip");
     const cv = gpu2.canvas;
     const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
-    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 0;
-    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, mobile);
+    const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, cappedDisplay);
     this.cw = Math.max(16, Math.round(cssW * dpr));
     this.ch = Math.max(16, Math.round(cssH * dpr));
     if (!gpu2.readback) {
@@ -44333,7 +44167,7 @@ var Engine = class {
   _fitCanvas() {
     const gpu2 = this.gpu;
     if (!gpu2 || gpu2.readback || !this.cw) return;
-    const fit = !crisp && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    const fit = !cappedDisplay && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
     if (w === this.canvasW && h === this.canvasH) return;
     this.canvasW = w;
     this.canvasH = h;
@@ -44562,7 +44396,7 @@ var Engine = class {
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
-    p[6] = bypass ? 0 : crisp ? Math.min(0.12, Math.max(0, this.sharpen)) * (1 + 0.28 * ss5(1, 0.68, w / this.cw)) : this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
+    p[6] = !bypass && this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
@@ -44946,8 +44780,8 @@ var Engine = class {
     q[26] = p[2];
     q[27] = p[3];
     q[28] = p[4];
-    q[29] = film ? 1.65 : 1;
-    q[30] = film ? 0.24 : 0.35;
+    q[29] = 1;
+    q[30] = 0.35;
     q[31] = 4;
     this.device.queue.writeBuffer(this.shaftUBO, 0, q);
     p[25] = sw / this.shaftW;
@@ -54869,7 +54703,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.KC7VBXV5.js"),
+    import("./fallback.F5SFUJH3.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);

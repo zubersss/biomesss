@@ -29013,11 +29013,11 @@ var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
 var lowLod = q.get("lod") === "low";
 var phone = typeof navigator !== "undefined" && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 0);
-var crisp = q.has("crisp") ? q.get("crisp") !== "0" : phone;
+var cappedDisplay = phone;
+var protectResolution = phone && q.get("restore") !== "0";
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
-var aerial = phaseOn(6, "aerial");
 
 // src/game/traveller.js
 var sat = (x) => Math.max(0, Math.min(1, x));
@@ -29508,11 +29508,11 @@ export {
   phaseOn,
   terrainDetail,
   lowLod,
-  crisp,
+  cappedDisplay,
+  protectResolution,
   film,
   bypass,
   phoneScales,
-  aerial,
   PALETTE_OFFSET,
   TRAVELLER_FLOATS,
   TravellerMotion,
