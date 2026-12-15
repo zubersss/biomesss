@@ -16,6 +16,7 @@ import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
 import { initGPU, Problem } from './gpu/device.js';
+import { travellerAsset } from './gpu/traveller.js';
 import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { STEAM_TAG } from './gpu/wgsl/common.js';
@@ -267,13 +268,42 @@ around.movement = movement;
 around.floorAt = (x,z) => sword.floorAt(x,z,map.solidAt(x,z)+map.probeCorrection(x,z,engine.sim),false);
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
+let compatibility = null;
+let glMode = !navigator.gpu || params.get('webgl') === '1';
+async function explore(placeId) {
+  glMode = true;
+  pacer.stop();
+  compatibility?.dispose();
+  around.collision?.destroy();
+  camera.collision = around.collision = null;
+  const [gl, asset, land] = await Promise.all([
+    import('./gl/fallback.js'), travellerAsset(),
+    loadMap(placeId,f=>shell.loading('Loading',0.1+.75*f,'Building the land'))
+  ]);
+  map = land;
+  around.heightAt = around.floorAt = (x,z)=>map.solidAt(x,z);
+  if (movement) {
+    let worker = null;
+    if (params.get('bvh') !== '0') {
+      try {worker = new Worker(new URL(__WORKERS__.collision, import.meta.url), {type:'module'});} catch {}
+    }
+    camera.collision = around.collision = new TerrainCollision(map,around.heightAt,worker);
+  }
+  compatibility = gl.explore({canvas,map,asset,around,player,camera,touch,shell});
+  shell.loaded(); shell.inGame(true); touch.layout();
+  shell.toast('WebGL2 exploration · Walk, jump and fly. World powers require WebGPU.',8000);
+  playing = true; paused = false;
+  pacer.start((t,ms)=>{if(!paused && !document.hidden)compatibility.draw(t,ms);});
+}
 async function play(placeId) {
   try {
     bench = null; touch.setEnabled(true);
     shell.hideStart();
     shell.loading('Loading', 0.02, 'Starting the graphics');
     await shell.enterPlay();
+    if (glMode) return await explore(placeId);
     if (!gpu) {
+      try {
       gpu = await initGPU(canvas, { present: params.get('present'), onError: (kind, text) => {
         events.mark('gpu ' + kind);
         if (bench) bench.errors.push('graphics ' + kind + ': ' + text.slice(0, 200));
@@ -284,6 +314,11 @@ async function play(placeId) {
           ? 'The phone took the graphics chip away from the page. Reload to carry on.' : 'The graphics chip reported an error. Please send the text below to Claude.',
           gpuErrors.map((t, i) => (i ? 'then: ' : 'first: ') + t.trim()).join('\n\n') + where));
       } });
+      } catch (err) {
+        if (!canvas.getContext('webgl2')) throw err;
+        console.warn('WebGPU startup failed, entering exploration', err);
+        return await explore(placeId);
+      }
     }
     await pacer.calibrate();
     shell.loading('Loading', 0.08, 'Building the land');
@@ -823,6 +858,7 @@ const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLan
   flowers: 'flowers and grass squares', folkNear: 'folk and houses near', folkFar: 'villages afar', sky: 'sky', clouds: 'clouds (march and history)', particles: 'particles', rest: 'resting tiles (sim; negative: it saves)',
   leafCards: 'leaf cards, bushes, ferns (the land behind them shows instead)', farTrees: 'trees from afar (one card each)', treeShadows: "the trees' shadows" };
 async function startBenchmark(kind) {
+  if (glMode) {shell.toast('The simulation benchmark requires WebGPU.',4000);return;}
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
   const quick = kind === 'quick', costs = kind === 'costs';
   // the quick check and the Costs run go where the work is: the newest place (the full benchmark stays on the test ground for now)
@@ -922,6 +958,8 @@ function finishBenchmark() {
 }
 shell.onBenchmark = kind => { sound.start(); startBenchmark(kind); };
 shell.onMenu = act => {
+  if (compatibility && act === 'reset') { compatibility.reset(); paused=false; return; }
+  if (compatibility && act === 'quit') { compatibility.dispose(); compatibility=null; around.collision?.destroy(); camera.collision=around.collision=null; map=null; }
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
@@ -939,5 +977,5 @@ document.addEventListener('visibilitychange', () => {
 window.__game = { cloudPush, play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
-if (params.has('bench')) startBenchmark(params.get('bench') || 'full');
+if (params.has('bench') && navigator.gpu && params.get('webgl') !== '1') startBenchmark(params.get('bench') || 'full');
 else if (params.has('place')) play(params.get('place'));

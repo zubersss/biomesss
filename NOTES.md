@@ -5242,3 +5242,10 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
 - Two lab views at 640 × 320. Seen the exposed slope beneath the snow. Draws 8/10 as before,
   SwiftShader picture mean 2118.89 -> 1809.73 ms, not a phone estimate. Nine tests plus collision,
   ground pack, unroll pass, no WebGPU errors. Terrain loads unchanged 32/52/28.
+
+## Phase 3 · foliage and compatibility (2026-12-15, physics-gpt, build 1148)
+
+- WebGPU retains its interactive biome species, field sampling, grouped instanced draws and impostors. Added a conservative projected bound per plant in the existing facts step, earlier retirement of tiny tree shadows, and denser small plants. Skip the new bound for bent space. Compare ?foliage=0 or ?phase=2.
+- ?webgl=1 or missing WebGPU starts a reduced exploration mode. Shared movement, terrain worker, touch controls and rig. No simulation powers, dynamic world streaming or GPU benchmark in this mode. InstancedMesh2 handles trees with BVH, three render levels, two shadow levels, and a single far card. tools/tree-lods.mjs adds generateLODs around ez-tree's generator at build time. ?lod=low reduces reach and terrain resolution and skips shadow rendering. Base MSAA off, DPR capped at 1.5. Larger shared JS chunk, no second renderer running on WebGPU.
+- npm run models:mobile scans site/assets for GLBs and writes to site/assets/mobile with Meshopt and 1024px WebP. MODEL_TEXTURE=ktx2 requires KTX-Software. No source GLBs currently in the game. Verified the CLI on a synthetic GLB. The packed rig is unchanged.
+- 9 suites + 3 checks passed, vertex reads unchanged at 32/52/28. Prairie, 640x320 SwiftShader, same 160/148 draws and triangle counts in ground and hill pairs. Picture mean 3643 to 4016 ms, particle sim 140 to 149 ms, cloud draw 67 to 74 ms, screen 15 to 20 ms with other checks running. These software timings cannot predict phone cost. GL screenshot inspected at 960x480 on a 640x320 viewport. Check S23 costs on device.

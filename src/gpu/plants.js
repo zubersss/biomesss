@@ -8,6 +8,8 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
+import { phaseOn } from '../core/mobile.js';
+const fineFoliage = phaseOn(3, 'foliage');
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
   V_TYPE, V_KIND, V_X0, V_Z0, V_X1, V_Z1, V_HALF, V_Y, V_REACH, V_DELAY, V_A1, V_FLAGS } from '../game/sword.js';
 
@@ -1377,7 +1379,7 @@ fn smallReachOf(part : i32) -> f32 {
   if (kind >= 2) { reach = smallReachOf(part) * F.air.w; }
   let tallK = select(1.2, treeTallOf(part), kind <= 1);
   let pxSize = tallK * size / max(toCam * F.misc.w * select(1.0, max(F.fine.w, 1.0), kind <= 1), 1e-4);
-  let shown = select(smoothstep(2.5, 5.0, pxSize), step(mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)), pxSize), kind <= 1 && HAND_FAR);
+  let shown = select(smoothstep(${fineFoliage ? '1.8, 4.2' : '2.5, 5.0'}, pxSize), step(mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)), pxSize), kind <= 1 && HAND_FAR);
   if (toCam > reach || shown <= 0.0) { var gone : VOut; gone.pos = vec4f(2.0, 2.0, 2.0, 1.0); return gone; }
   ${facts ? `let S = fS;
   let X = vec4f(fXs.x, fXs.y, 0.0, 0.0);
@@ -2171,6 +2173,20 @@ ${FIELD_READ}
   let run = runs[lo + 1u];
   let inst = places[run.x + (s - run.z)];
   let base = inst.xy;
+  let ground = fieldBilinear(tH, base).r;
+  ${fineFoliage ? `// Test each plant inside a visible group before fetching its eight surface fields.
+  // Bound even the tallest kapok and allow for wind. A bent view is nonlinear.
+  if (F.worldx[3].w == 0.0) {
+    let clip = F.viewProj * vec4f(base.x, ground + inst.z * 12.0, base.y, 1.0);
+    let radius = 25.0 * inst.z + 5.0;
+    let scale = 2.0 / max(F.misc.w * F.viewport.y, 0.001);
+    let pad = radius * (1.0 + scale * max(1.0, F.viewport.y / F.viewport.x));
+    if (max(abs(clip.x), abs(clip.y)) > clip.w + pad || inst.z <= 0.0) {
+      var hidden : PlantFact;
+      facts[s] = hidden;
+      return;
+    }
+  }` : ''}
   let uv = base / F.map.x;
   let X = textureSampleLevel(tX, sLin, uv, 0.0);
   let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);
@@ -2181,7 +2197,7 @@ ${FIELD_READ}
   f.S = textureSampleLevel(tS, sLin, uv, 0.0);
   f.xs = vec4f(X.x, X.y, Sh.x, Sh.w);
   f.gp = vec4f(gr.x, gr.y, gr.w, textureSampleLevel(tPaint, sLin, uv, 0.0).a);
-  f.hw = vec4f(fieldBilinear(tH, base).r, textureSampleLevel(tWind, sLin, uv, 0.0).xy, textureSampleLevel(tM, sLin, uv, 0.0).z);
+  f.hw = vec4f(ground, textureSampleLevel(tWind, sLin, uv, 0.0).xy, textureSampleLevel(tM, sLin, uv, 0.0).z);
   f.e = vec4f(marks.z, marks.w, 0.0, 0.0);
   facts[s] = f;
 }
@@ -2235,7 +2251,7 @@ const TALL = array<f32, 14>(
   let h = fieldBilinear(tH, base).r;
   let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   let mpp = toCam * F.misc.w * max(F.fine.w, 1.0);
-  let shown = smoothstep(${FAR_ON ? FAR_PX.min.toFixed(1) : '2.5'}, ${FAR_ON ? (FAR_PX.min + 1).toFixed(1) : '5.0'}, TALL[sp] * size / max(mpp, 1e-4));
+  let shown = smoothstep(${fineFoliage ? '3.5, 6.0' : FAR_ON ? '1.4, 2.4' : '2.5, 5.0'}, TALL[sp] * size / max(mpp, 1e-4));
   if (shown <= 0.0) { return o; }
   let uv = base / F.map.x;
   let X = textureSampleLevel(tX, sLin, uv, 0.0);

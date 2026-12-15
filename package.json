@@ -4,13 +4,17 @@
   "type": "module",
   "scripts": {
     "build": "node tools/build.mjs",
+    "models:mobile": "node tools/optimize-models.mjs",
     "serve": "node tools/serve.mjs 8080 dist",
     "publish": "tools/publish.sh"
   },
   "devDependencies": {
+    "@gltf-transform/cli": "4.5.1",
     "esbuild": "^0.25.0"
   },
   "dependencies": {
+    "@dgreenheck/ez-tree": "1.1.0",
+    "@three.ez/instanced-mesh": "0.3.16",
     "three": "0.187.0",
     "three-mesh-bvh": "0.10.1"
   }

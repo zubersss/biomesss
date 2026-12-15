@@ -1,0 +1,124 @@
+// Lazy WebGL2 exploration renderer. Uses the same map worker, avatar, input and movement.
+import * as T from 'three';
+import {forest} from './forest.js';
+import {avatar} from './traveller.js';
+import {lowLod,terrainDetail} from '../core/mobile.js';
+
+function landscape(scene,map){
+  const tile=map.size/16, n=lowLod?16:32;
+  const grain=new Uint8Array(128*128*4);
+  for(let k=0;k<grain.length;k+=4){
+    const v=166+Math.floor(Math.abs(Math.sin(k*22.31)*6539)%90);
+    grain[k]=grain[k+1]=grain[k+2]=v;grain[k+3]=255;
+  }
+  const flecks=new T.DataTexture(grain,128,128);
+  flecks.wrapS=flecks.wrapT=T.RepeatWrapping;
+  flecks.repeat.set(16,16);flecks.magFilter=T.LinearFilter;flecks.minFilter=T.LinearMipmapLinearFilter;
+  flecks.generateMipmaps=true;flecks.needsUpdate=true;
+  const mat=new T.MeshLambertMaterial({vertexColors:true,map:flecks});
+  const grass=new T.Color(map.meta.id==='jungle'?0x53803f:0x99a455);
+  const rock=new T.Color(0x87796a),sand=new T.Color(0xdbb776),snow=new T.Color(0xf3f5fe);
+  const c=new T.Color(),water=new T.Color(0x477e92);
+  for(let z=0;z<16;z++)for(let x=0;x<16;x++){
+    const g=new T.PlaneGeometry(tile,tile,n,n).rotateX(-Math.PI/2);
+    const p=g.attributes.position, colors=new Float32Array(p.count*3);
+    const cx=(x+.5)*tile,cz=(z+.5)*tile;
+    for(let i=0;i<p.count;i++){
+      const a=p.getX(i)+cx,b=p.getZ(i)+cz,h=map.solidAt(a,b);
+      const wet=map._bilinear(map.layers,a,b,4,3);
+      p.setY(i,h+wet);
+      c.copy(grass).lerp(sand,Math.min(1,map._bilinear(map.layers,a,b,4,0)*2));
+      c.multiplyScalar(.76+.14*Math.sin(a*.114+b*.073)+.12*Math.cos(b*.18-a*.12));
+      if(terrainDetail){
+        const slope=Math.hypot(map.solidAt(a+3,b)-h,map.solidAt(a,b+3)-h)/3;
+        c.lerp(rock,T.MathUtils.smoothstep(slope,.35,.95));
+        c.lerp(snow,Math.min(1,map._bilinear(map.layers,a,b,4,1)*6)*(1-T.MathUtils.smoothstep(slope,.4,1)));
+      }
+      c.lerp(water,Math.min(1,wet*3)).toArray(colors,i*3);
+    }
+    g.setAttribute('color',new T.BufferAttribute(colors,3));
+    g.computeVertexNormals();
+    const patch=new T.Mesh(g,mat);
+    patch.position.set(cx,0,cz);patch.receiveShadow=true;scene.add(patch);
+  }
+}
+
+export function explore({canvas,map,asset,around,player,camera,touch,shell}){
+  const renderer=new T.WebGLRenderer({canvas,antialias:false,alpha:false});
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+  const scene=new T.Scene(),eye=new T.PerspectiveCamera(65,1,.05,700);
+  scene.background=new T.Color(0xb8d5df);
+  scene.fog=new T.FogExp2(scene.background,.0038);
+  const sun=new T.DirectionalLight(0xffecc8,1.85);
+  scene.add(sun,sun.target,new T.HemisphereLight(0xeaf5ff,0xb2a384,1.6));
+  sun.castShadow=true;
+  sun.shadow.mapSize.set(512,512);
+  Object.assign(sun.shadow.camera,{left:-65,right:65,bottom:-65,top:65,far:320});
+  sun.shadow.camera.updateProjectionMatrix();
+  sun.shadow.normalBias=.15;
+  renderer.shadowMap.enabled=!lowLod;
+  renderer.shadowMap.autoUpdate=false;
+  landscape(scene,map);
+  forest(scene,map,renderer);
+  const pose=avatar(scene,asset),floor=around.floorAt;
+  const style=document.createElement('style');
+  style.textContent='.tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}';
+  document.head.appendChild(style);
+  camera.zeroToOne=false;camera.far=700;
+  let width=0,height=0,frames=0,elapsed=0;
+  function reset(){
+    const [x,z]=map.meta.start;
+    player.place(x,floor(x,z),z,map.meta.startYaw||0);
+    camera.snap(player);
+    renderer.shadowMap.needsUpdate=true;
+  }
+  reset();
+  return {reset,draw(t,ms){
+    if(canvas.clientWidth!==width || canvas.clientHeight!==height){
+      width=canvas.clientWidth;height=canvas.clientHeight;
+      if(!width||!height)return;
+      renderer.setSize(width,height,false);
+    }
+    const dt=Math.min(.05,ms*.001),{x,z}=player;
+    around.collision?.update(x,z);
+    around.solid=floor(x,z);
+    around.water=map._bilinear(map.layers,x,z,4,3);
+    around.slopeX=(floor(x+.7,z)-floor(x-.7,z))/1.4;
+    around.slopeZ=(floor(x,z+.7)-floor(x,z-.7))/1.4;
+    player.update(dt,touch,camera.yaw,around,camera.pitch);
+    player.stormWall(dt,map.size,80,null);
+    touch.setFlying(player.flying,player.fast);
+    camera.update(dt,touch.lookDX,touch.lookDY,player,width/Math.max(1,height),floor);
+    touch.take(t);
+    eye.matrixWorld.fromArray(camera.view).invert();
+    eye.matrixWorld.decompose(eye.position,eye.quaternion,eye.scale);
+    eye.projectionMatrix.fromArray(camera.proj);
+    eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
+    if(renderer.shadowMap.needsUpdate||Math.hypot(x-sun.target.position.x,z-sun.target.position.z)>25){
+      sun.target.position.set(x,around.solid,z);
+      sun.position.set(x+62,around.solid+115,z+48);
+      renderer.shadowMap.needsUpdate=true;
+    }
+    pose(dt,player,camera);
+    renderer.render(scene,eye);
+    elapsed+=ms;
+    if(++frames===15){
+      if(shell.meterOn)shell.meter(`WebGL2 · ${(15000/elapsed).toFixed(1)} fps · ${renderer.info.render.calls} draws`);
+      frames=elapsed=0;
+    }
+  },dispose(){
+    style.remove();
+    const resources=new Set();
+    scene.traverse(o=>{
+      if(o.geometry)resources.add(o.geometry);
+      if(o.material){
+        resources.add(o.material);
+        if(o.material.map)resources.add(o.material.map);
+        if(o.material.uniforms?.albedo)resources.add(o.material.uniforms.albedo.value);
+      }
+      if(o.isInstancedMesh)resources.add(o);
+    });
+    for(const r of resources)r.dispose();
+    sun.shadow.dispose();renderer.dispose();
+  }};
+}

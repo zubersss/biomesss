@@ -1,6 +1,7 @@
 // Builds the static site into dist/: copies site/, bundles src/ into hashed files, stamps the build number.
 // Usage: node tools/build.mjs
 import { build } from 'esbuild';
+import { generateLODs } from './tree-lods.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execSync } from 'node:child_process';
@@ -45,8 +46,8 @@ if (fs.existsSync(workerDir)) {
 }
 let gameJs = '';
 if (fs.existsSync(path.join(root, 'src', 'main.js'))) {
-  const r = await build({ ...common, entryPoints: [path.join(root, 'src', 'main.js')],
-    define: { ...common.define, __WORKERS__: JSON.stringify(workers) } });
+  const r = await build({ ...common, splitting:true, chunkNames:'[name].[hash]', entryPoints: [path.join(root, 'src', 'main.js')],
+    define: { ...common.define, __WORKERS__: JSON.stringify(workers), __TREES__: JSON.stringify(await generateLODs()) } });
   gameJs = outName(r.metafile, 'main.js');
 }
 
