@@ -29016,6 +29016,7 @@ var phone = typeof navigator !== "undefined" && (/Android|iPhone|iPad|iPod|Mobil
 var cappedDisplay = phone;
 var protectResolution = phone && q.get("restore") !== "0";
 var directPicture = phone && q.get("direct") !== "0";
+var wildlife = q.get("wild") !== "0";
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
@@ -29512,6 +29513,7 @@ export {
   cappedDisplay,
   protectResolution,
   directPicture,
+  wildlife,
   film,
   bypass,
   phoneScales,

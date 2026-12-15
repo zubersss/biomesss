@@ -23,8 +23,9 @@ import {
   directPicture,
   phoneScales,
   protectResolution,
-  weatherOn
-} from "./chunk.HJFPA3TZ.js";
+  weatherOn,
+  wildlife
+} from "./chunk.5CYDCP6Z.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -33001,6 +33002,9 @@ var Plants = class {
   }
 };
 
+// src/gpu/wildlife-meshes.json
+var wildlife_meshes_default = { cup: { vertices: [501, 357, 866, -99, 7, 171, -499, 357, 866, 99, 7, 171, 198, 7, 0, 501, 357, -866, 99, 7, -171, 1001, 357, 0, -198, 7, 0, -499, 357, -866, -999, 357, 0, -99, 7, -171], faces: [0, 1, 2, 1, 0, 3, 4, 5, 6, 5, 4, 7, 8, 9, 10, 9, 8, 11, 2, 8, 10, 8, 2, 1, 11, 5, 9, 5, 11, 6, 0, 4, 3, 4, 0, 7] } };
+
 // src/gpu/flowers.js
 var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
 var GIANT2 = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
@@ -33060,6 +33064,20 @@ function builder(kind) {
   };
   return m;
 }
+function cuppedFlower(m, ox, oz, h, f) {
+  const { vertices, faces } = wildlife_meshes_default.cup;
+  for (let j = 0; j < faces.length; j += 6) {
+    const ids = /* @__PURE__ */ new Map();
+    for (let i = j; i < j + 6; i++) {
+      const k = faces[i] * 3;
+      if (!ids.has(k)) {
+        const x = vertices[k] * 1e-3, y = vertices[k + 1] * 1e-3, z = vertices[k + 2] * 1e-3;
+        ids.set(k, m.vert(ox, h, oz, x, y, z, 1, j / 36, f, y > 0.1 ? 1 : 0.22));
+      }
+      m.idx.push(ids.get(k));
+    }
+  }
+}
 function small(detail) {
   const m = builder(0);
   if (detail === 2) {
@@ -33086,7 +33104,8 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    for (let j = 0; j < 6; j++) {
+    if (wildlife && !plain && f === 1) cuppedFlower(m, ox, oz, hRel, f);
+    else for (let j = 0; j < 6; j++) {
       const a = j / 6 * Math.PI * 2 + f * 0.7;
       const at = (da, r, tone, y = 0) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j / 6, f, tone);
       if (plain) m.tri(at(0, 0.06, 0.1, 0.02), at(-0.38, 0.96, 0.85, 0.04), at(0.38, 0.96, 0.85, 0.04));
@@ -36040,7 +36059,35 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
-@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  if (v.fx2.w > 3.5 && v.fx2.w < 4.5) {          // eyes
+    let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
+    if (dot(e, e) < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) { base = vec3f(0.03, 0.025, 0.02); }
+  }
+  var w = v;
+  if (v.fx2.y < -5.0) {
+    // a jaguar's coat: rosettes (dark rings round a middle a shade darker than the coat) on its body and neck, solid
+    // spots on its head, legs and tail (cells of jittered points in the part's own unit frame; the nearest point's
+    // distance, of the eight cells round it)
+    w.fx2.y += 10.0;
+    let solid = (v.fx2.w > 3.5 && v.fx2.w < 13.5 && !(v.fx2.w > 11.5 && v.fx2.w < 12.5)) || v.fx2.w > 19.5;
+    let P = v.loc * select(vec3f(9.0, 9.0, 5.5), vec3f(7.0, 7.0, 7.0), solid) + vec3f(v.fx2.z * 13.0);
+    let b0 = floor(P - 0.5); var best = 9.0;
+    for (var k = 0; k < 8; k++) {
+      let c = b0 + vec3f(f32(k & 1), f32((k >> 1) & 1), f32((k >> 2) & 1));
+      let j = c + 0.5 + (vec3f(hash3(c), hash3(c + 7.1), hash3(c + 3.7)) - 0.5) * 0.6;
+      best = min(best, distance(P, j));
+    }
+    let pale = v.split > 0.0;                      // (the pale belly and throat: fewer, smaller marks)
+    var dark = 0.0;
+    if (solid) { dark = 1.0 - smoothstep(0.17, 0.21, best); }
+    else { dark = smoothstep(0.15, 0.18, best) * (1.0 - smoothstep(0.28, 0.31, best)); if (best < 0.16) { base *= 0.82; } }
+    if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
+    base = mix(base, base * 0.12, dark);
+  }
+  return creatureShade(w, base);
+}` : `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   var w = v;
   var isEye = false;
@@ -36086,7 +36133,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.36;
   }
   return creatureShadeN(w, base, nB, furS);
-}
+}`}
 `
 );
 var SMALL2 = (
@@ -36251,7 +36298,14 @@ ${CREATURE_OUT}
   o.lu = vec2f(landLit(wpos), 0.6);
   return o;
 }
-@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's eyes
+    let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
+    if (dot(e, e) < 0.00018 && v.loc.z > -0.2) { base = vec3f(0.03); }
+  }
+  return creatureShade(v, base);
+}` : `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's glossy eyes with catchlight
     let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
@@ -36270,7 +36324,7 @@ ${CREATURE_OUT}
     base = ar.alb * mix(0.76, 1.05, smoothstep(-0.45, 0.35, nS.y)); nS = ar.nrm; furSm = 0.38;
   }
   return creatureShadeN(v, base, nS, furSm);
-}
+}`}
 `
 );
 var HOUSES = (
@@ -38436,12 +38490,21 @@ var ANIMALS = {
     ears: [0.16, 0.085, 0.8, 0.3],
     horns: [1, 0.58, 0, 0],
     misc: [0.3, 0, 0, 1],
-    coat: { all: [0.42, 0.27, 0.16], snow: [0.36, 0.29, 0.22] },
-    trot: 2.2,
-    second: { all: [0.78, 0.73, 0.64], snow: [0.76, 0.73, 0.68] },
-    pattern: 1,
-    dark: [0.09, 0.075, 0.06],
-    hump: 0,
+    ...wildlife ? {
+      coat: { all: [0.55, 0.38, 0.24], snow: [0.46, 0.38, 0.3] },
+      trot: 2.2,
+      second: { all: [0.92, 0.88, 0.8], snow: [0.88, 0.85, 0.8] },
+      pattern: 1,
+      dark: [0.12, 0.1, 0.08],
+      hump: 0
+    } : {
+      coat: { all: [0.42, 0.27, 0.16], snow: [0.36, 0.29, 0.22] },
+      trot: 2.2,
+      second: { all: [0.78, 0.73, 0.64], snow: [0.76, 0.73, 0.68] },
+      pattern: 1,
+      dark: [0.09, 0.075, 0.06],
+      hump: 0
+    },
     shape: [0.12, 0.3, 0.06, 0.08],
     gait: [4, 2.1, 1, 0]
   },
@@ -38458,10 +38521,17 @@ var ANIMALS = {
     ears: [0.14, 0.085, 0.14, 0],
     horns: [0, 0, 0, 0],
     misc: [0.9, 0, 0, 0],
-    coat: { snow: [0.4, 0.4, 0.41], desert: [0.58, 0.42, 0.24], prairie: [0.46, 0.36, 0.25], jungle: [0.64, 0.43, 0.16] },
-    trot: 2.5,
-    second: { snow: [0.74, 0.73, 0.71], desert: [0.78, 0.7, 0.54], prairie: [0.74, 0.68, 0.56], jungle: [0.8, 0.72, 0.56] },
-    pattern: 1,
+    ...wildlife ? {
+      coat: { snow: [0.55, 0.55, 0.55], desert: [0.76, 0.57, 0.34], prairie: [0.64, 0.51, 0.37], jungle: [0.8, 0.56, 0.22] },
+      trot: 2.5,
+      second: { snow: [0.88, 0.87, 0.85], desert: [0.92, 0.84, 0.68], prairie: [0.88, 0.81, 0.68], jungle: [0.93, 0.86, 0.7] },
+      pattern: 1
+    } : {
+      coat: { snow: [0.4, 0.4, 0.41], desert: [0.58, 0.42, 0.24], prairie: [0.46, 0.36, 0.25], jungle: [0.64, 0.43, 0.16] },
+      trot: 2.5,
+      second: { snow: [0.74, 0.73, 0.71], desert: [0.78, 0.7, 0.54], prairie: [0.74, 0.68, 0.56], jungle: [0.8, 0.72, 0.56] },
+      pattern: 1
+    },
     dark: { snow: [0.16, 0.15, 0.15], desert: [0.3, 0.22, 0.15], prairie: [0.22, 0.18, 0.15], jungle: [0.07, 0.05, 0.04] },
     hump: 0,
     shape: [0.18, 0.34, 0.08, -0.04],
@@ -38506,12 +38576,21 @@ var ANIMALS = {
     ears: [0.07, 0.05, 0.6, 0.4],
     horns: [0, 0, 0, 0],
     misc: [0.3, 0, 0, 0],
-    coat: { all: [0.62, 0.48, 0.31] },
-    trot: 2.6,
-    second: [0.74, 0.62, 0.46],
-    pattern: 1,
-    dark: [0.3, 0.22, 0.14],
-    hump: 0.5,
+    ...wildlife ? {
+      coat: { all: [0.78, 0.62, 0.42] },
+      trot: 2.6,
+      second: [0.88, 0.76, 0.58],
+      pattern: 1,
+      dark: [0.38, 0.28, 0.18],
+      hump: 0.5
+    } : {
+      coat: { all: [0.62, 0.48, 0.31] },
+      trot: 2.6,
+      second: [0.74, 0.62, 0.46],
+      pattern: 1,
+      dark: [0.3, 0.22, 0.14],
+      hump: 0.5
+    },
     shape: [0.04, 0.32, -0.04, -0.06],
     gait: [2, 1.9, 6, 0]
   },
@@ -38528,12 +38607,21 @@ var ANIMALS = {
     ears: [0.1, 0.07, 1.3, 0.3],
     horns: [3, 0.38, 0, 0],
     misc: [0.8, 1, 0, 0],
-    coat: { all: [0.22, 0.14, 0.085] },
-    trot: 2.8,
-    second: [0.1, 0.07, 0.048],
-    pattern: 2,
-    dark: [0.05, 0.045, 0.04],
-    hump: 0.35,
+    ...wildlife ? {
+      coat: { all: [0.31, 0.2, 0.12] },
+      trot: 2.8,
+      second: [0.13, 0.09, 0.06],
+      pattern: 2,
+      dark: [0.07, 0.06, 0.05],
+      hump: 0.35
+    } : {
+      coat: { all: [0.22, 0.14, 0.085] },
+      trot: 2.8,
+      second: [0.1, 0.07, 0.048],
+      pattern: 2,
+      dark: [0.05, 0.045, 0.04],
+      hump: 0.35
+    },
     shape: [0.22, 0.1, 0.22, -0.18],
     gait: [0, 1.7, 4, 0]
   },
@@ -38550,12 +38638,21 @@ var ANIMALS = {
     ears: [0.13, 0.06, 0.2, 0.1],
     horns: [0, 0, 0, 0],
     misc: [0.7, 0, 0, 1],
-    coat: { all: [0.32, 0.16, 0.078] },
-    trot: 3.5,
-    second: [0.8, 0.78, 0.75],
-    pattern: 0,
-    dark: [0.045, 0.038, 0.035],
-    hump: 0,
+    ...wildlife ? {
+      coat: { all: [0.42, 0.21, 0.1] },
+      trot: 3.5,
+      second: [0.9, 0.9, 0.88],
+      pattern: 0,
+      dark: [0.05, 0.04, 0.04],
+      hump: 0
+    } : {
+      coat: { all: [0.32, 0.16, 0.078] },
+      trot: 3.5,
+      second: [0.8, 0.78, 0.75],
+      pattern: 0,
+      dark: [0.045, 0.038, 0.035],
+      hump: 0
+    },
     shape: [0.1, 0.1, 0.08, 0.1],
     gait: [0, 2.2, 3, 0]
   },
@@ -38572,12 +38669,21 @@ var ANIMALS = {
     ears: [0.1, 0.13, 0.65, 0],
     horns: [0, 0, 0, 0],
     misc: [0, 0, 0, 1],
-    coat: { all: [0.26, 0.17, 0.105], desert: [0.34, 0.24, 0.15], snow: [0.22, 0.15, 0.1] },
-    trot: 2.5,
-    second: { all: [0.4, 0.3, 0.2], snow: [0.48, 0.4, 0.3] },
-    pattern: 0,
-    dark: [0.08, 0.06, 0.045],
-    hump: 0.14,
+    ...wildlife ? {
+      coat: { all: [0.36, 0.24, 0.15], desert: [0.46, 0.33, 0.21], snow: [0.3, 0.21, 0.14] },
+      trot: 2.5,
+      second: { all: [0.52, 0.4, 0.28], snow: [0.62, 0.52, 0.4] },
+      pattern: 0,
+      dark: [0.1, 0.08, 0.06],
+      hump: 0.14
+    } : {
+      coat: { all: [0.26, 0.17, 0.105], desert: [0.34, 0.24, 0.15], snow: [0.22, 0.15, 0.1] },
+      trot: 2.5,
+      second: { all: [0.4, 0.3, 0.2], snow: [0.48, 0.4, 0.3] },
+      pattern: 0,
+      dark: [0.08, 0.06, 0.045],
+      hump: 0.14
+    },
     shape: [0.06, 0.02, 0.12, 0.04],
     gait: [3, 1.5, 7, 0]
   },
@@ -38979,10 +39085,10 @@ function buildBeasts(fine = true) {
     seg,
     { ref: [1, 0, 0], phase: Math.PI / seg }
   );
-  barrel(0, S(14, 6), S([-0.5, -0.475, -0.4, -0.27, -0.1, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
-  barrel(1, S(12, 5), S([-0.5, -0.45, -0.28, 0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
-  tube2(m, 2, [{ p: [0, -0.3, 0], r: 1 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1, 0], r: 0 }], S(10, 5));
-  tube2(m, 3, S([0, 0.2, 0.4, 0.6, 0.8, 1], [0, 0.5, 1]).map((y) => ({ p: [0, y, 0], r: 1 })), S(10, 4), { ref: [1, 0, 0], phase: Math.PI / 10 });
+  barrel(0, S(wildlife ? 10 : 14, 6), S([-0.5, -0.475, -0.4, -0.27, -0.1, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
+  barrel(1, S(wildlife ? 8 : 12, 5), S([-0.5, -0.45, -0.28, 0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
+  tube2(m, 2, [{ p: [0, -0.3, 0], r: 1 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1, 0], r: 0 }], S(wildlife ? 7 : 10, 5));
+  tube2(m, 3, S(wildlife ? [0, 0.25, 0.5, 0.75, 1] : [0, 0.2, 0.4, 0.6, 0.8, 1], [0, 0.5, 1]).map((y) => ({ p: [0, y, 0], r: 1 })), S(wildlife ? 7 : 10, 4), { ref: [1, 0, 0], phase: Math.PI / (wildlife ? 7 : 10) });
   {
     const rows = S([0, 0.33, 0.67, 1], [0, 1]).map((s) => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
     const nrm2 = [[-1, 0, -0.3], [1, 0, -0.3], [1, 0, 0.6], [-1, 0, 0.6]];
@@ -39009,14 +39115,14 @@ function buildBeasts(fine = true) {
       ],
       [{ p: [0, 0.1, 0.5], r: 0 }, { p: [0, 0.04, 0.2], r: [0.5, 0.48] }, { p: [0, 0.03, -0.4], r: [0.44, 0.36] }, { p: [0, 0, -0.51], r: 0 }]
     ),
-    S(10, 4),
+    S(wildlife ? 7 : 10, 4),
     { ref: [1, 0, 0], phase: Math.PI / 2 }
   );
-  if (fine) tube2(m, 5, [{ p: [0, -0.2, 0.12], r: 0 }, { p: [0, -0.25, 0], r: [0.3, 0.11] }, { p: [0, -0.3, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 6, { ref: [1, 0, 0] });
+  if (fine) tube2(m, 5, [{ p: [0, -0.2, 0.12], r: 0 }, { p: [0, -0.25, 0], r: [0.3, 0.11] }, { p: [0, -0.3, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], wildlife ? 5 : 6, { ref: [1, 0, 0] });
   for (const s of [-1, 1]) tube2(m, 6, S(
     [{ p: [0, -0.05, 0], r: [0.3, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1, 0], r: 0, w: s }],
     [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1, 0], r: 0, w: s }]
-  ), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  ), S(wildlife ? 4 : 6, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   for (const s of [-1, 1]) {
     tube2(m, 7, [
       { p: [s * 0.1, -0.05, 0.02], r: 0.085 },
@@ -39042,14 +39148,36 @@ function buildBeasts(fine = true) {
     tube2(m, 10, pts, 3, { ref: [1, 0, 0] });
   }
   tube2(m, 11, [{ p: [0, -0.3, -0.18], r: 0.1 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], S(4, 3));
-  tube2(m, 13, S([0, 0.25, 0.5, 0.75, 1], [0, 0.5, 1]).map((z) => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(7, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  tube2(m, 13, S([0, 0.25, 0.5, 0.75, 1], [0, 0.5, 1]).map((z) => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(wildlife ? 5 : 7, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   const legS = S([0, 0.35, 0.72, 1, 1.3, 1.7, 2, 2.3, 2.6, 2.84, 2.96, 3], [0, 1, 2, 2.8, 3]);
   for (let li = 0; li < 4; li++) {
-    tube2(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(8, 3), { ref: [1, 0, 0], phase: Math.PI / S(8, 3) });
+    tube2(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(wildlife ? 6 : 8, 3), { ref: [1, 0, 0], phase: Math.PI / S(wildlife ? 6 : 8, 3) });
   }
   return m;
 }
 function buildSmall() {
+  if (!wildlife) return small1153();
+  const m = mesh();
+  blob(m, 0, [0, 0.165, 0], [0.062, 0.058, 0.15], 6, 2, { axis: "z", phase: Math.PI / 6 });
+  octa(m, 1, [0, 0.215, -0.165], 0.045);
+  tube2(m, 2, [{ p: [0, 0.212, -0.2], r: 0.016 }, { p: [0, 0.205, -0.255], r: 0 }], 3, { ref: [1, 0, 0] });
+  m.face([[-0.05, 0.17, 0.12], [0.05, 0.17, 0.12], [0.07, 0.16, 0.27], [-0.07, 0.16, 0.27]], [0, 1, 0], 3, 0, true);
+  for (const s of [-1, 1]) {
+    m.face([[s * 0.04, 0.19, -0.065], [s * 0.25, 0.19, -0.06], [s * 0.25, 0.19, 0.075], [s * 0.04, 0.19, 0.09]], [0, 1, 0], 4, s, true);
+    m.face([[s * 0.25, 0.19, -0.06], [s * 0.44, 0.19, -5e-3], [s * 0.45, 0.19, 0.045], [s * 0.25, 0.19, 0.075]], [0, 1, 0], 5, s, true);
+    tube2(m, 6, [{ p: [s * 0.025, 0.12, 0.01], r: 8e-3, w: s }, { p: [s * 0.03, 0, 0], r: 0, w: s }], 3);
+  }
+  blob(m, 10, [0, 0.13, 0.03], [0.072, 0.08, 0.135], 6, 2, { axis: "z", phase: Math.PI / 6 });
+  blob(m, 11, [0, 0.22, -0.125], [0.046, 0.05, 0.062], 4, 2, { axis: "z", phase: Math.PI / 4 });
+  for (const s of [-1, 1]) {
+    tube2(m, 12, [{ p: [s * 0.022, 0.255, -0.12], r: [0.018, 9e-3], w: s }, { p: [s * 0.028, 0.34, -0.12], r: [0.025, 0.01], w: s }, { p: [s * 0.032, 0.42, -0.115], r: 0, w: s }], 3, { ref: [1, 0, 0] });
+    tube2(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 5e-3, -0.1], r: 0 }], 3);
+    tube2(m, 14, [{ p: [s * 0.05, 0.1, 0.1], r: 0.036 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 3);
+  }
+  octa(m, 15, [0, 0.15, 0.17], 0.032);
+  return m;
+}
+function small1153() {
   const m = mesh();
   blob(m, 0, [0, 0.165, 0], [0.064, 0.058, 0.155], 10, 4, { axis: "z", phase: Math.PI / 10 });
   blob(m, 1, [0, 0.215, -0.162], [0.042, 0.042, 0.052], 8, 3, { axis: "z", phase: Math.PI / 8 });
@@ -54795,7 +54923,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.3K6Y5XN4.js"),
+    import("./fallback.4O6Y5VAW.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
