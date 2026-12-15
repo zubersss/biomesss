@@ -16,13 +16,17 @@ import {
   Vector2,
   Vector3,
   WeatherBudget,
+  bypass,
+  crisp,
   define_WEATHER_default,
   define_WORKERS_default,
+  film,
   lowLod,
   phaseOn,
+  phoneScales,
   terrainDetail,
   weatherOn
-} from "./chunk.HCEZGRV6.js";
+} from "./chunk.WN3NRO56.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -12283,7 +12287,7 @@ var Governor = class {
 };
 
 // src/core/knobs.js
-var KNOBS_VERSION = 2;
+var KNOBS_VERSION = crisp ? 3 : 2;
 var PLANT_REACH = [1, 0.72, 0.5, 0.36];
 var TREE_LET_GO = [1, 1.25, 1.6, 2];
 var LAND_DETAIL = [1, 0.8, 0.65, 0.65];
@@ -12310,7 +12314,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     kind: "pixels",
     levels: resSteps.length,
     level: engine2.resLevel,
-    loss: [1, 1.5, 2.5, 4, 6, 9],
+    loss: crisp ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
     apply: (l) => engine2.setResolution(l)
@@ -33356,6 +33360,11 @@ struct VOut {
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
     c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
+    ${crisp ? `// Resolve blades narrower than a pixel toward the meadow colour.
+    // Keep blade shading in reach and suppress flickering bright tips from above.
+    let footprint = distance(world, F.cam.xyz) * F.misc.w;
+    let meadow = smoothstep(.032, .16, footprint);
+    c = mix(c, green * (.66 + .16*t), meadow * .85);` : ""}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -33392,7 +33401,8 @@ struct VOut {
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  let bladeMode = ${crisp ? "-1.0-smoothstep(.032,.16,distance(world,F.cam.xyz)*F.misc.w)" : "-1.0"};
+  o.uv = vec4f(across, t, select(0.0, bladeMode, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
@@ -33408,7 +33418,7 @@ struct VOut {
     let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
     let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
     let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
-    return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
+    return vec4f(v.color * mix(curve * midrib * rootAO + dew, .93, -mode-1.0) + v.airA, 1.0);
   }
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
   let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
@@ -33796,7 +33806,8 @@ var Flowers = class {
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
-      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
+      const airFade = crisp && k === 1 ? 1 - 0.56 * Math.min(1, Math.max(0, (above - 5) / 32)) : 1;
+      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up * airFade, o = k * 8;
       this.fadeF[k] = fade;
       f4[o + 4] = hx;
       f4[o + 5] = hz;
@@ -34254,13 +34265,13 @@ var knob2 = (name, def) => {
   const v = QS2 && QS2.get(name);
   return v !== null && v !== "" && isFinite(+v) ? +v : def;
 };
-var GRADE = knob2("grade", 1) > 0;
+var GRADE = !bypass && knob2("grade", 1) > 0;
 var VIB = (GRADE ? knob2("vib", 0.08) : 0).toFixed(4);
 var CON = (GRADE ? knob2("con", 0.1) : 0).toFixed(4);
 var TONE = (GRADE ? knob2("tone", 0.75) : 0).toFixed(4);
 var VIG = (GRADE ? knob2("vig", 0.14) : 0).toFixed(4);
-var GLARE = (GRADE ? knob2("glare", 1) : 0).toFixed(4);
-var SHAFTS_ON = GRADE && knob2("shafts", 1) > 0;
+var GLARE = (GRADE && !film ? knob2("glare", 1) : 0).toFixed(4);
+var SHAFTS_ON = GRADE && !film && knob2("shafts", 1) > 0;
 var SHAFT_K = knob2("shafts", 1).toFixed(4);
 var GLOW_ON = GRADE && knob2("glow", 1) > 0;
 var GLOW_K = knob2("glow", 1).toFixed(4);
@@ -34412,7 +34423,7 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
       c0 += (q.rgb * 0.35 + wide * 0.65) * U.glow.z * ${GLOW_K} * U.grade.x;
     }
   }
-  var o = tonemap(c0);
+  var o = ${bypass ? "pow(clamp(c0,vec3f(0.),vec3f(1.)),vec3f(1./2.2))" : "tonemap(c0)"};
   // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on tonemapped values so the sun and the bright sky cannot halo. Worked on the luma alone (each tap's
@@ -34430,13 +34441,18 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let mn = min(lo, min(min(n, s), min(w, e)));
     let mx = max(lo, max(max(n, s), max(w, e)));
     let amp = sqrt(clamp(min(mn, 1.0 - mx) / max(mx, 1e-4), 0.0, 1.0));
-    let k = -amp * U.grade.z;
+    ${crisp ? `// Use the same four neighbours as CAS. A lone, high-contrast
+    // pixel is more likely a subpixel grass tip than a resolved edge.
+    let contrast = smoothstep(.15,.43,mx-mn);
+    let spike = abs(lo-(n+s+w+e)*.25);
+    let isolated = smoothstep(.10,.28,spike) * contrast;
+    let k = mix(-amp * U.grade.z * (1.-.8*contrast), .066, isolated);` : "let k = -amp * U.grade.z;"}
     // (the sharpened luma over the centre's: (lo + k (n + s + w + e)) / (1 + 4k) / lo. Near black amp is near 0 as
     // well, so the floor on lo only keeps the division finite; a ratio under 0 is black, as the colour form clamped)
     let r = (lo + k * (n + s + w + e)) / ((1.0 + 4.0 * k) * max(lo, 1e-4));
     o = clamp(o * max(r, 0.0), vec3f(0.0), vec3f(1.0));
   }
-  o = look(o, v.uv);
+  ${bypass ? "" : "o = look(o, v.uv);"}
   o = mix(o, vec3f(dot(o, vec3f(0.2126, 0.7152, 0.0722))), U.grade.w * side);   // the Sword's stopped time: grey
   // struck: the rim of the picture flushes red for a moment
   let rim = smoothstep(0.25, 0.75, length((v.uv - 0.5) * vec2f(1.0, 1.3)));
@@ -34468,20 +34484,24 @@ fn rayUp(uv : vec2f) -> f32 {           // the height of the eye's ray through a
 // The bright light in a quarter-size texel's 4 x 4 pixels: their mean (four smooth reads, each the mean of 2 x 2), the
 // part of it over the glow's start (eased in over its softness: no edge where the glow begins), held to the brightest
 // a texel may glow (a speck of the sun's glitter on water would flicker as a big blot), in the picture's own light.
+fn highlight(m : vec3f) -> vec3f {
+  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
+  let k = U.glow.z;
+  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
+  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
+  return m * (min(over, U.glow.w) / max(x, 1e-4));
+}
 fn bright(uv : vec2f) -> vec3f {
   let d = 1.0 / vec2f(textureDimensions(tColor));
   let c = U.scale.xy * uv;
   var m = vec3f(0.0);
   for (var i = 0; i < 4; i++) {
     let o = vec2f(f32(i & 1) * 2.0 - 1.0, f32(i >> 1u) * 2.0 - 1.0) * d;
-    m += textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
+    // Threshold each half-resolution sample before reducing to the next mip.
+    let tap = textureSampleLevel(tColor, sLin, min(c + o, U.scale.zw), 0.0).rgb;
+    m += ${film ? "highlight(tap)" : "tap"};
   }
-  m *= 0.25;
-  let x = dot(m, vec3f(0.2126, 0.7152, 0.0722)) * U.glow.x;
-  let k = U.glow.z;
-  let soft = clamp(x - U.glow.y + k, 0.0, 2.0 * k);
-  let over = max(soft * soft / (4.0 * k), x - U.glow.y);
-  return m * (min(over, U.glow.w) / max(x, 1e-4));
+  return ${film ? "m * .25" : "highlight(m * .25)"};
 }
 @compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
   if (f32(id.x) >= U.size.x || f32(id.y) >= U.size.y) { return; }
@@ -43588,7 +43608,7 @@ var Cuts = class {
 };
 
 // src/gpu/engine.js
-var RES_STEPS = [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
+var RES_STEPS = crisp ? phoneScales : [1, 0.9, 0.8, 0.72, 0.64, 0.56, 0.5];
 var VOL_STEPS = [15, 12, 10, 8];
 var FAR_STEPS = [6, 5, 4, 3];
 var CLOUD_DRIFT = 0.3;
@@ -43643,7 +43663,7 @@ var Engine = class {
   constructor(gpu2) {
     this.gpu = gpu2;
     this.device = gpu2.device;
-    this.resLevel = 2;
+    this.resLevel = crisp ? 0 : 2;
     this.plantReach = 1;
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
@@ -43660,7 +43680,7 @@ var Engine = class {
     progress(0.05, "Sending the land to the graphics chip");
     const cv = gpu2.canvas;
     const cssW = Math.max(1, cv.clientWidth), cssH = Math.max(1, cv.clientHeight);
-    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 1;
+    const mobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 0;
     const dpr = pixelRatio(window.devicePixelRatio, cssW, cssH, mobile);
     this.cw = Math.max(16, Math.round(cssW * dpr));
     this.ch = Math.max(16, Math.round(cssH * dpr));
@@ -43674,8 +43694,8 @@ var Engine = class {
     this.hdrFormat = gpu2.features.has("rg11b10ufloat-renderable") ? "rg11b10ufloat" : "rgba16float";
     this.color = texture2D(device, "picture", this.cw, this.ch, this.hdrFormat, USE.target);
     this.depth = texture2D(device, "depth", this.cw, this.ch, "depth32float", GPUTextureUsage.RENDER_ATTACHMENT);
-    this.halfW = Math.ceil(this.cw * RES_STEPS[2] / 2);
-    this.halfH = Math.ceil(this.ch * RES_STEPS[2] / 2);
+    this.halfW = Math.ceil(this.cw * 0.4);
+    this.halfH = Math.ceil(this.ch * 0.4);
     this.cloudW = Math.ceil(this.halfW / 2);
     this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N);
@@ -44190,7 +44210,7 @@ var Engine = class {
   _fitCanvas() {
     const gpu2 = this.gpu;
     if (!gpu2 || gpu2.readback || !this.cw) return;
-    const fit = this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
+    const fit = !crisp && this.resLevel >= 5, w = fit ? this.renderW : this.cw, h = fit ? this.renderH : this.ch;
     if (w === this.canvasW && h === this.canvasH) return;
     this.canvasW = w;
     this.canvasH = h;
@@ -44419,7 +44439,7 @@ var Engine = class {
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
-    p[6] = this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
+    p[6] = bypass ? 0 : crisp ? Math.min(0.12, Math.max(0, this.sharpen)) * (1 + 0.28 * ss5(1, 0.68, w / this.cw)) : this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
@@ -44803,8 +44823,8 @@ var Engine = class {
     q[26] = p[2];
     q[27] = p[3];
     q[28] = p[4];
-    q[29] = 1;
-    q[30] = 0.35;
+    q[29] = film ? 1.65 : 1;
+    q[30] = film ? 0.24 : 0.35;
     q[31] = 4;
     this.device.queue.writeBuffer(this.shaftUBO, 0, q);
     p[25] = sw / this.shaftW;
@@ -54708,7 +54728,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.DCQC4VOZ.js"),
+    import("./fallback.O7DH6RR2.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
