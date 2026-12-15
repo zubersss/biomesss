@@ -17,7 +17,8 @@
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-export const KNOBS_VERSION = 2;     // 2: clouds and far got a 4th level; the clock's yardstick is calibrated by a mean, not a median
+import {crisp} from './mobile.js';
+export const KNOBS_VERSION = crisp ? 3 : 2; // Discard remembered levels for the old phone pixel costs.
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
 // (the far knob's 4th level keeps the 3rd's reaches and turns the far land's worldShape off beyond the window)
@@ -42,7 +43,7 @@ export function memoryAllowed(params, software) {
 export function addKnobs(governor, engine, { params = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map(s => s * s);
   governor.addKnob({ name: 'resolution', kind: 'pixels', levels: resSteps.length, level: engine.resLevel,
-    loss: [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
+    loss: crisp ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
   governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
     apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.

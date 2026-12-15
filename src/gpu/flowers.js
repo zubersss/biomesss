@@ -12,6 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
+import {crisp} from '../core/mobile.js';
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND, GRASS_FAR } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
@@ -329,6 +330,11 @@ struct VOut {
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
     c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
+    ${crisp ? `// Resolve blades narrower than a pixel toward the meadow colour.
+    // Keep blade shading in reach and suppress flickering bright tips from above.
+    let footprint = distance(world, F.cam.xyz) * F.misc.w;
+    let meadow = smoothstep(.032, .16, footprint);
+    c = mix(c, green * (.66 + .16*t), meadow * .85);` : ''}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -365,7 +371,8 @@ struct VOut {
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
-  o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  let bladeMode = ${crisp ? '-1.0-smoothstep(.032,.16,distance(world,F.cam.xyz)*F.misc.w)' : '-1.0'};
+  o.uv = vec4f(across, t, select(0.0, bladeMode, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
@@ -381,7 +388,7 @@ struct VOut {
     let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
     let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
     let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
-    return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
+    return vec4f(v.color * mix(curve * midrib * rootAO + dew, .93, -mode-1.0) + v.airA, 1.0);
   }
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
   let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
@@ -692,7 +699,8 @@ export class Flowers {
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
-      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
+      const airFade = crisp && k===1 ? 1-.56*Math.min(1,Math.max(0,(above-5)/32)) : 1;
+      const fade = Math.min(q.reach, q.half - q.tileM / 2) * up * airFade, o = k * 8;
       this.fadeF[k] = fade;
       f4[o + 4] = hx; f4[o + 5] = hz; f4[o + 6] = hr; f4[o + 7] = fade;
       if (up > 0) {

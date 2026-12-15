@@ -3,6 +3,7 @@ import * as T from 'three';
 import {forest} from './forest.js';
 import {avatar} from './traveller.js';
 import {weather} from './weather.js';
+import {finish} from './post.js';
 import {lowLod,terrainDetail} from '../core/mobile.js';
 
 function landscape(scene,map){
@@ -63,6 +64,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   forest(scene,map,renderer);
   const pose=avatar(scene,asset),floor=around.floorAt;
   const air=weather(scene,map.meta.id==='snow');
+  const composer=finish(renderer,scene,eye);
   const style=document.createElement('style');
   style.textContent='.tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}';
   document.head.appendChild(style);
@@ -80,6 +82,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
       width=canvas.clientWidth;height=canvas.clientHeight;
       if(!width||!height)return;
       renderer.setSize(width,height,false);
+      composer?.setSize(width,height,false);
     }
     const dt=Math.min(.05,ms*.001),{x,z}=player;
     around.collision?.update(x,z);
@@ -103,7 +106,8 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
     }
     pose(dt,player,camera);
     air?.update(dt,player,ms);
-    renderer.render(scene,eye);
+    if(composer)composer.render(dt);
+    else renderer.render(scene,eye);
     elapsed+=ms;
     if(++frames===15){
       if(shell.meterOn)shell.meter(`WebGL2 · ${(15000/elapsed).toFixed(1)} fps · ${renderer.info.render.calls} draws`);
@@ -112,6 +116,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   },dispose(){
     style.remove();
     air?.dispose();
+    composer?.dispose();
     const resources=new Set();
     scene.traverse(o=>{
       if(o.geometry)resources.add(o.geometry);
