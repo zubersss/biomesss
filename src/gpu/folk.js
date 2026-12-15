@@ -4,6 +4,7 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
+import { wildlife } from '../core/mobile.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
 import { Sim } from './sim.js';
 import { PEOPLE, BEASTS, SMALL, HOUSES, SHOTS, SHADOWS, MARKS, FAR_HOUSES, FIELDS, FIELDS_NEAR, FENCES, SMOKE, PEOPLE_CUT, BEASTS_CUT, SMALL_CUT, HOUSES_CUT, SHOTS_CUT } from './wgsl/folk.js';
@@ -118,15 +119,26 @@ const ANIMALS = {
     body: [1.10, 0.44, 0.34, 0.92], chest: [-0.27, 0.02, 1.06, 0.58], neck: [-0.47, 0.11, 0.52, 0.085], neckA: [0.45, 0.22, 0.055, 0],
     head: [0.32, 0.080, 0.46, 0.62], legs: [-0.39, 0.38, 0.10, 0.040], legs2: [-0.06, 0.02, 0.10, 0], tail: [0.16, 0.045, 0.35, 0.70],
     ears: [0.16, 0.085, 0.80, 0.30], horns: [1, 0.58, 0, 0], misc: [0.3, 0, 0, 1],
-    coat: { all: [0.42, 0.27, 0.16], snow: [0.36, 0.29, 0.22] }, trot: 2.2,
-    second: { all: [0.78, 0.73, 0.64], snow: [0.76, 0.73, 0.68] }, pattern: 1, dark: [0.09, 0.075, 0.06], hump: 0,
+    ...(wildlife ? {
+      coat: { all: [0.55, 0.38, 0.24], snow: [0.46, 0.38, 0.30] }, trot: 2.2,
+      second: { all: [0.92, 0.88, 0.80], snow: [0.88, 0.85, 0.80] }, pattern: 1, dark: [0.12, 0.10, 0.08], hump: 0,
+    } : {
+      coat: { all: [0.42, 0.27, 0.16], snow: [0.36, 0.29, 0.22] }, trot: 2.2,
+      second: { all: [0.78, 0.73, 0.64], snow: [0.76, 0.73, 0.68] }, pattern: 1, dark: [0.09, 0.075, 0.06], hump: 0,
+    }),
     shape: [0.12, 0.30, 0.06, 0.08], gait: [4, 2.1, 1, 0] },
   11: { // wolf, jackal, coyote
     body: [0.94, 0.38, 0.28, 0.62], chest: [-0.23, 0.03, 1.18, 0.50], neck: [-0.38, 0.08, 0.28, 0.13], neckA: [0.95, 1.25, 0.095, 0],
     head: [0.33, 0.092, 0.38, 0.08], legs: [-0.31, 0.32, 0.085, 0.039], legs2: [0.0, 0.02, 0.14, 1], tail: [0.46, 0.06, 1.0, 1.15],
     ears: [0.14, 0.085, 0.14, 0.0], horns: [0, 0, 0, 0], misc: [0.9, 0, 0, 0],
-    coat: { snow: [0.40, 0.40, 0.41], desert: [0.58, 0.42, 0.24], prairie: [0.46, 0.36, 0.25], jungle: [0.64, 0.43, 0.16] }, trot: 2.5,
-    second: { snow: [0.74, 0.73, 0.71], desert: [0.78, 0.70, 0.54], prairie: [0.74, 0.68, 0.56], jungle: [0.80, 0.72, 0.56] }, pattern: 1,
+    ...(wildlife ? {
+      coat: { snow: [0.55, 0.55, 0.55], desert: [0.76, 0.57, 0.34], prairie: [0.64, 0.51, 0.37], jungle: [0.80, 0.56, 0.22] }, trot: 2.5,
+      second: { snow: [0.88, 0.87, 0.85], desert: [0.92, 0.84, 0.68], prairie: [0.88, 0.81, 0.68], jungle: [0.93, 0.86, 0.70] }, pattern: 1,
+    } : {
+      coat: { snow: [0.40, 0.40, 0.41], desert: [0.58, 0.42, 0.24], prairie: [0.46, 0.36, 0.25], jungle: [0.64, 0.43, 0.16] }, trot: 2.5,
+      second: { snow: [0.74, 0.73, 0.71], desert: [0.78, 0.70, 0.54], prairie: [0.74, 0.68, 0.56], jungle: [0.80, 0.72, 0.56] }, pattern: 1,
+    }),
+
     dark: { snow: [0.16, 0.15, 0.15], desert: [0.30, 0.22, 0.15], prairie: [0.22, 0.18, 0.15], jungle: [0.07, 0.05, 0.04] }, hump: 0,
     shape: [0.18, 0.34, 0.08, -0.04], gait: [1, 2.2, { all: 2, jungle: 9 }, 0],
     // (in the jungle the hunter is a big cat, a jaguar: a rounder head, small round ears, a long thin tail with its
@@ -144,26 +156,43 @@ const ANIMALS = {
     body: [1.55, 0.66, 0.54, 1.55], chest: [-0.40, 0.0, 1.0, 0.60], neck: [-0.70, -0.05, 1.00, 0.12], neckA: [2.05, 0.10, 0.085, 0],
     head: [0.46, 0.11, 0.62, 0.05], legs: [-0.50, 0.52, 0.17, 0.055], legs2: [-0.08, 0.0, 0.06, 3], tail: [0.50, 0.03, 1.2, 1.4],
     ears: [0.07, 0.05, 0.6, 0.4], horns: [0, 0, 0, 0], misc: [0.3, 0, 0, 0],
-    coat: { all: [0.62, 0.48, 0.31] }, trot: 2.6, second: [0.74, 0.62, 0.46], pattern: 1, dark: [0.30, 0.22, 0.14], hump: 0.50,
+    ...(wildlife ? {
+      coat: { all: [0.78, 0.62, 0.42] }, trot: 2.6, second: [0.88, 0.76, 0.58], pattern: 1, dark: [0.38, 0.28, 0.18], hump: 0.50,
+    } : {
+      coat: { all: [0.62, 0.48, 0.31] }, trot: 2.6, second: [0.74, 0.62, 0.46], pattern: 1, dark: [0.30, 0.22, 0.14], hump: 0.50,
+    }),
     shape: [0.04, 0.32, -0.04, -0.06], gait: [2, 1.9, 6, 0] },
   14: { // bison
     body: [1.80, 0.95, 0.80, 1.05], chest: [-0.45, 0.12, 1.25, 0.90], neck: [-0.85, -0.05, 0.30, 0.28], neckA: [1.85, 2.05, 0.24, 0],
     head: [0.55, 0.25, 0.75, 1.0], legs: [-0.55, 0.60, 0.20, 0.062], legs2: [-0.15, -0.05, 0.08, 0], tail: [0.50, 0.04, 1.3, 1.45],
     ears: [0.10, 0.07, 1.3, 0.3], horns: [3, 0.38, 0, 0], misc: [0.8, 1, 0, 0],
-    coat: { all: [0.22, 0.14, 0.085] }, trot: 2.8, second: [0.10, 0.07, 0.048], pattern: 2, dark: [0.05, 0.045, 0.04], hump: 0.35,
+    ...(wildlife ? {
+      coat: { all: [0.31, 0.20, 0.12] }, trot: 2.8, second: [0.13, 0.09, 0.06], pattern: 2, dark: [0.07, 0.06, 0.05], hump: 0.35,
+    } : {
+      coat: { all: [0.22, 0.14, 0.085] }, trot: 2.8, second: [0.10, 0.07, 0.048], pattern: 2, dark: [0.05, 0.045, 0.04], hump: 0.35,
+    }),
     shape: [0.22, 0.10, 0.22, -0.18], gait: [0, 1.7, 4, 0] },
   15: { // horse
     body: [1.50, 0.68, 0.48, 1.18], chest: [-0.37, 0.04, 1.06, 0.70], neck: [-0.64, 0.13, 0.80, 0.135], neckA: [0.62, 0.85, 0.09, 0.15],
     head: [0.58, 0.11, 0.60, 1.12], legs: [-0.50, 0.52, 0.14, 0.054], legs2: [-0.05, 0.02, 0.10, 0], tail: [0.80, 0.065, 0.75, 1.40],
     ears: [0.13, 0.06, 0.2, 0.1], horns: [0, 0, 0, 0], misc: [0.7, 0, 0, 1],
-    coat: { all: [0.32, 0.16, 0.078] }, trot: 3.5, second: [0.80, 0.78, 0.75], pattern: 0, dark: [0.045, 0.038, 0.035], hump: 0,
+    ...(wildlife ? {
+      coat: { all: [0.42, 0.21, 0.10] }, trot: 3.5, second: [0.90, 0.90, 0.88], pattern: 0, dark: [0.05, 0.04, 0.04], hump: 0,
+    } : {
+      coat: { all: [0.32, 0.16, 0.078] }, trot: 3.5, second: [0.80, 0.78, 0.75], pattern: 0, dark: [0.045, 0.038, 0.035], hump: 0,
+    }),
     shape: [0.10, 0.10, 0.08, 0.10], gait: [0, 2.2, 3, 0] },
   17: { // bear
     body: [1.30, 0.80, 0.70, 0.84], chest: [-0.30, 0.08, 1.14, 0.75], neck: [-0.58, 0.06, 0.24, 0.24], neckA: [1.20, 1.45, 0.19, 0],
     head: [0.42, 0.21, 0.42, 0.25], legs: [-0.40, 0.42, 0.20, 0.095], legs2: [-0.10, -0.04, 0.0, 2], tail: [0.08, 0.05, 0.9, 1.0],
     ears: [0.10, 0.13, 0.65, 0.0], horns: [0, 0, 0, 0], misc: [0, 0, 0, 1],
-    coat: { all: [0.26, 0.17, 0.105], desert: [0.34, 0.24, 0.15], snow: [0.22, 0.15, 0.10] }, trot: 2.5,
-    second: { all: [0.40, 0.30, 0.20], snow: [0.48, 0.40, 0.30] }, pattern: 0, dark: [0.08, 0.06, 0.045], hump: 0.14,
+    ...(wildlife ? {
+      coat: { all: [0.36, 0.24, 0.15], desert: [0.46, 0.33, 0.21], snow: [0.30, 0.21, 0.14] }, trot: 2.5,
+      second: { all: [0.52, 0.40, 0.28], snow: [0.62, 0.52, 0.40] }, pattern: 0, dark: [0.10, 0.08, 0.06], hump: 0.14,
+    } : {
+      coat: { all: [0.26, 0.17, 0.105], desert: [0.34, 0.24, 0.15], snow: [0.22, 0.15, 0.10] }, trot: 2.5,
+      second: { all: [0.40, 0.30, 0.20], snow: [0.48, 0.40, 0.30] }, pattern: 0, dark: [0.08, 0.06, 0.045], hump: 0.14,
+    }),
     shape: [0.06, 0.02, 0.12, 0.04], gait: [3, 1.5, 7, 0] },
   19: { // sheep
     body: [0.95, 0.56, 0.50, 0.62], chest: [-0.22, 0.02, 1.0, 0.50], neck: [-0.42, 0.08, 0.18, 0.10], neckA: [1.0, 0.9, 0.08, 0],
@@ -431,12 +460,12 @@ function buildBeasts(fine = true) {
   // 0 body, 1 forequarters: a barrel 0.5 round, 1 long, its ends rounded (the shader gives each kind its outline)
   const barrel = (part, seg, zs) => tube(m, part, zs.map(z => { const r = 0.245 * Math.pow(Math.max(0, 1 - Math.pow(Math.abs(2 * z), 3)), 0.42); return { p: [0, 0, z], r: r < 1e-3 ? 0 : r }; }),
     seg, { ref: [1, 0, 0], phase: Math.PI / seg });
-  barrel(0, S(14, 6), S([-0.5, -0.475, -0.40, -0.27, -0.10, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
-  barrel(1, S(12, 5), S([-0.5, -0.45, -0.28, 0.0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
+  barrel(0, S(wildlife ? 10 : 14, 6), S([-0.5, -0.475, -0.40, -0.27, -0.10, 0.08, 0.24, 0.37, 0.45, 0.49, 0.5], [-0.5, -0.43, -0.15, 0.22, 0.44, 0.5]));
+  barrel(1, S(wildlife ? 8 : 12, 5), S([-0.5, -0.45, -0.28, 0.0, 0.25, 0.42, 0.5], [-0.5, -0.35, 0.2, 0.5]));
   // 2 hump
-  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(10, 5));
+  tube(m, 2, [{ p: [0, -0.3, 0], r: 1.0 }, { p: [0, 0.4, 0], r: 0.78 }, { p: [0, 1.0, 0], r: 0 }], S(wildlife ? 7 : 10, 5));
   // 3 neck (rings round the unit circle, from its base at 0 to its tip at 1)
-  tube(m, 3, S([0, 0.2, 0.4, 0.6, 0.8, 1.0], [0, 0.5, 1.0]).map(y => ({ p: [0, y, 0], r: 1 })), S(10, 4), { ref: [1, 0, 0], phase: Math.PI / 10 });
+  tube(m, 3, S(wildlife ? [0, 0.25, 0.5, 0.75, 1.0] : [0, 0.2, 0.4, 0.6, 0.8, 1.0], [0, 0.5, 1.0]).map(y => ({ p: [0, y, 0], r: 1 })), S(wildlife ? 7 : 10, 4), { ref: [1, 0, 0], phase: Math.PI / (wildlife ? 7 : 10) });
   // 12 mane: a thin crest along the neck
   { const rows = S([0, 0.33, 0.67, 1.0], [0, 1.0]).map(s => [[-1, s, 0], [1, s, 0], [1, s, 1], [-1, s, 1]]);
     const nrm = [[-1, 0, -0.3], [1, 0, -0.3], [1, 0, 0.6], [-1, 0, 0.6]];
@@ -446,11 +475,11 @@ function buildBeasts(fine = true) {
   tube(m, 4, S([{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.10, 0.44], r: [0.30, 0.30] }, { p: [0, 0.06, 0.30], r: [0.48, 0.46] }, { p: [0, 0.03, 0.06], r: [0.50, 0.48] },
     { p: [0, 0.02, -0.18], r: [0.46, 0.42] }, { p: [0, 0.03, -0.40], r: [0.44, 0.36] }, { p: [0, 0.0, -0.49], r: [0.24, 0.2] }, { p: [0, 0.0, -0.51], r: 0 }],
     [{ p: [0, 0.10, 0.50], r: 0 }, { p: [0, 0.04, 0.2], r: [0.5, 0.48] }, { p: [0, 0.03, -0.40], r: [0.44, 0.36] }, { p: [0, 0.0, -0.51], r: 0 }]),
-    S(10, 4), { ref: [1, 0, 0], phase: Math.PI / 2 });
-  if (fine) tube(m, 5, [{ p: [0, -0.20, 0.12], r: 0 }, { p: [0, -0.25, 0.0], r: [0.30, 0.11] }, { p: [0, -0.30, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], 6, { ref: [1, 0, 0] });
+    S(wildlife ? 7 : 10, 4), { ref: [1, 0, 0], phase: Math.PI / 2 });
+  if (fine) tube(m, 5, [{ p: [0, -0.20, 0.12], r: 0 }, { p: [0, -0.25, 0.0], r: [0.30, 0.11] }, { p: [0, -0.30, -0.38], r: [0.24, 0.08] }, { p: [0, -0.28, -0.47], r: 0 }], wildlife ? 5 : 6, { ref: [1, 0, 0] });
   // 6 ears (weight: the side, -1 left, 1 right), built at the origin
   for (const s of [-1, 1]) tube(m, 6, S([{ p: [0, -0.05, 0], r: [0.30, 0.18], w: s }, { p: [0, 0.45, 0], r: [0.5, 0.26], w: s }, { p: [0, 1.0, 0], r: 0, w: s }],
-    [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1.0, 0], r: 0, w: s }]), S(6, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+    [{ p: [0, -0.05, 0], r: [0.4, 0.2], w: s }, { p: [0, 1.0, 0], r: 0, w: s }]), S(wildlife ? 4 : 6, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   // 7 antlers: a beam each side, with tines
   for (const s of [-1, 1]) {
     tube(m, 7, [{ p: [s * 0.10, -0.05, 0.02], r: 0.085 }, { p: [s * 0.36, 0.36, 0.12], r: 0.075 }, { p: [s * 0.54, 0.74, 0.06], r: 0.06 }, { p: [s * 0.56, 1.04, -0.10], r: 0.04 },
@@ -477,19 +506,44 @@ function buildBeasts(fine = true) {
   // 11 beard (in the head's frame)
   tube(m, 11, [{ p: [0, -0.30, -0.18], r: 0.10 }, { p: [0, -0.55, -0.22], r: 0.065 }, { p: [0, -0.78, -0.24], r: 0 }], S(4, 3));
   // 13 tail (rings round the unit circle along z, from its root at 0 to its tip at 1)
-  tube(m, 13, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(z => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(7, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
+  tube(m, 13, S([0, 0.25, 0.5, 0.75, 1.0], [0, 0.5, 1.0]).map(z => ({ p: [0, 0, z], r: 1 })).concat([{ p: [0, 0, 1.08], r: 0 }]), S(wildlife ? 5 : 7, 3), { ref: [1, 0, 0], phase: Math.PI / 4 });
   // 20..23 legs: left fore, right fore, left hind, right hind. Each is a jointed column the shader bends to put its
   // foot where the gait wants it: y runs from 0 at the hip down to -3 at the ground, a unit down each bone (the
   // upper leg, the cannon, the pastern and hoof, or the paw); the rings are unit circles the shader sizes.
   const legS = S([0, 0.35, 0.72, 1.0, 1.3, 1.7, 2.0, 2.3, 2.6, 2.84, 2.96, 3.0], [0, 1.0, 2.0, 2.8, 3.0]);
   for (let li = 0; li < 4; li++) {
-    tube(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(8, 3), { ref: [1, 0, 0], phase: Math.PI / S(8, 3) });
+    tube(m, 20 + li, legS.map((s, i) => ({ p: [0, -s, 0], r: i === legS.length - 1 ? 0 : 1, w: s })), S(wildlife ? 6 : 8, 3), { ref: [1, 0, 0], phase: Math.PI / S(wildlife ? 6 : 8, 3) });
   }
   return m;
 }
 
 // Birds and rabbits, in metres for a size of 1 (see SMALL in wgsl/folk.js).
 function buildSmall() {
+  if (!wildlife) return small1153();
+  const m = mesh();
+  // ---- a bird (a crow's size; the shader grows ravens, hawks and vultures)
+  blob(m, 0, [0, 0.165, 0.0], [0.062, 0.058, 0.15], 6, 2, { axis: 'z', phase: Math.PI / 6 });
+  octa(m, 1, [0, 0.215, -0.165], 0.045);
+  tube(m, 2, [{ p: [0, 0.212, -0.20], r: 0.016 }, { p: [0, 0.205, -0.255], r: 0 }], 3, { ref: [1, 0, 0] });
+  m.face([[-0.05, 0.17, 0.12], [0.05, 0.17, 0.12], [0.07, 0.16, 0.27], [-0.07, 0.16, 0.27]], [0, 1, 0], 3, 0, true);
+  for (const s of [-1, 1]) {
+    m.face([[s * 0.04, 0.19, -0.065], [s * 0.25, 0.19, -0.06], [s * 0.25, 0.19, 0.075], [s * 0.04, 0.19, 0.09]], [0, 1, 0], 4, s, true);
+    m.face([[s * 0.25, 0.19, -0.06], [s * 0.44, 0.19, -0.005], [s * 0.45, 0.19, 0.045], [s * 0.25, 0.19, 0.075]], [0, 1, 0], 5, s, true);
+    tube(m, 6, [{ p: [s * 0.025, 0.12, 0.01], r: 0.008, w: s }, { p: [s * 0.03, 0.0, 0.0], r: 0, w: s }], 3);
+  }
+  // ---- a rabbit
+  blob(m, 10, [0, 0.13, 0.03], [0.072, 0.080, 0.135], 6, 2, { axis: 'z', phase: Math.PI / 6 });
+  blob(m, 11, [0, 0.22, -0.125], [0.046, 0.050, 0.062], 4, 2, { axis: 'z', phase: Math.PI / 4 });
+  for (const s of [-1, 1]) {
+    tube(m, 12, [{ p: [s * 0.022, 0.255, -0.12], r: [0.018, 0.009], w: s }, { p: [s * 0.028, 0.34, -0.12], r: [0.025, 0.010], w: s }, { p: [s * 0.032, 0.42, -0.115], r: 0, w: s }], 3, { ref: [1, 0, 0] });
+    tube(m, 13, [{ p: [s * 0.03, 0.12, -0.08], r: 0.016 }, { p: [s * 0.032, 0.005, -0.10], r: 0 }], 3);
+    tube(m, 14, [{ p: [s * 0.05, 0.10, 0.10], r: 0.036 }, { p: [s * 0.055, 0.012, -0.01], r: 0 }], 3);
+  }
+  octa(m, 15, [0, 0.15, 0.17], 0.032);
+  return m;
+}
+
+function small1153() {
   const m = mesh();
   // ---- a sculpted bird (smooth aerodynamic body, swept tapered feathered wings & fanned tail)
   blob(m, 0, [0, 0.165, 0.0], [0.064, 0.058, 0.155], 10, 4, { axis: 'z', phase: Math.PI / 10 });

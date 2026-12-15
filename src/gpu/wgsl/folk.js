@@ -2,6 +2,7 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
+import { wildlife } from '../../core/mobile.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
 
@@ -950,7 +951,35 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
   o.lu = vec2f(landLit(wpos), upper);
   return o;
 }
-@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  if (v.fx2.w > 3.5 && v.fx2.w < 4.5) {          // eyes
+    let e = vec2f(abs(v.loc.x) - 0.40, v.loc.y - 0.17);
+    if (dot(e, e) < 0.006 && v.loc.z > -0.12 && v.loc.z < 0.1) { base = vec3f(0.03, 0.025, 0.02); }
+  }
+  var w = v;
+  if (v.fx2.y < -5.0) {
+    // a jaguar's coat: rosettes (dark rings round a middle a shade darker than the coat) on its body and neck, solid
+    // spots on its head, legs and tail (cells of jittered points in the part's own unit frame; the nearest point's
+    // distance, of the eight cells round it)
+    w.fx2.y += 10.0;
+    let solid = (v.fx2.w > 3.5 && v.fx2.w < 13.5 && !(v.fx2.w > 11.5 && v.fx2.w < 12.5)) || v.fx2.w > 19.5;
+    let P = v.loc * select(vec3f(9.0, 9.0, 5.5), vec3f(7.0, 7.0, 7.0), solid) + vec3f(v.fx2.z * 13.0);
+    let b0 = floor(P - 0.5); var best = 9.0;
+    for (var k = 0; k < 8; k++) {
+      let c = b0 + vec3f(f32(k & 1), f32((k >> 1) & 1), f32((k >> 2) & 1));
+      let j = c + 0.5 + (vec3f(hash3(c), hash3(c + 7.1), hash3(c + 3.7)) - 0.5) * 0.6;
+      best = min(best, distance(P, j));
+    }
+    let pale = v.split > 0.0;                      // (the pale belly and throat: fewer, smaller marks)
+    var dark = 0.0;
+    if (solid) { dark = 1.0 - smoothstep(0.17, 0.21, best); }
+    else { dark = smoothstep(0.15, 0.18, best) * (1.0 - smoothstep(0.28, 0.31, best)); if (best < 0.16) { base *= 0.82; } }
+    if (pale) { dark *= 1.0 - smoothstep(0.1, 0.2, best); }
+    base = mix(base, base * 0.12, dark);
+  }
+  return creatureShade(w, base);
+}` : `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   var w = v;
   var isEye = false;
@@ -996,7 +1025,7 @@ fn bodyTurn(n : vec3f, z : f32, half : f32, bend : f32, pitch : f32) -> vec3f { 
     base = ar.alb * bellyAO; nB = ar.nrm; furS = 0.36;
   }
   return creatureShadeN(w, base, nB, furS);
-}
+}`}
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1162,7 +1191,14 @@ ${CREATURE_OUT}
   o.lu = vec2f(landLit(wpos), 0.6);
   return o;
 }
-@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
+  var base = select(v.colA, v.colB, v.split > 0.0);
+  if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's eyes
+    let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
+    if (dot(e, e) < 0.00018 && v.loc.z > -0.2) { base = vec3f(0.03); }
+  }
+  return creatureShade(v, base);
+}` : `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   if (v.fx2.w > 10.5 && v.fx2.w < 11.5) {        // a rabbit's glossy eyes with catchlight
     let e = vec2f(abs(v.loc.x) - 0.042, v.loc.y - 0.245);
@@ -1181,7 +1217,7 @@ ${CREATURE_OUT}
     base = ar.alb * mix(0.76, 1.05, smoothstep(-0.45, 0.35, nS.y)); nS = ar.nrm; furSm = 0.38;
   }
   return creatureShadeN(v, base, nS, furSm);
-}
+}`}
 `;
 
 // ---------------------------------------------------------------------------------------------------------------

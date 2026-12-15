@@ -12,6 +12,8 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
+import { wildlife } from '../core/mobile.js';
+import shapes from './wildlife-meshes.json' with {type:'json'};
 import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL, GIANT_TALL, GIANT_HEAD, GRASS_GRID, GRASS_TILE, GRASS_CELL, GRASS_KIND, GRASS_FAR } from './wgsl/sim.js';
 
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
@@ -66,6 +68,23 @@ function builder(kind) {
 
 // ---- the place's small flowers: a clump of three (two in the plain one), each a stem, leaves, five petals and a
 // middle; far off, one flower with a bigger five-cornered head
+// One folded Kenney flower among the open blossoms. Duplicate seam points
+// per petal so a gust can still detach a pair of triangles as a single petal.
+function cuppedFlower(m, ox, oz, h, f) {
+  const {vertices,faces}=shapes.cup;
+  for(let j=0; j<faces.length; j+=6){
+    const ids=new Map();
+    for(let i=j; i<j+6; i++) {
+      const k=faces[i]*3;
+      if(!ids.has(k)) {
+        const x=vertices[k]*.001, y=vertices[k+1]*.001, z=vertices[k+2]*.001;
+        ids.set(k,m.vert(ox,h,oz,x,y,z,1,j/36,f,y>.1 ? 1 : .22));
+      }
+      m.idx.push(ids.get(k));
+    }
+  }
+}
+
 function small(detail) {
   const m = builder(0);
   if (detail === 2) {
@@ -87,7 +106,8 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.30 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    for (let j = 0; j < 6; j++) {                                      // fuller 6-petal cupped blossom with drooping tips
+    if (wildlife && !plain && f===1) cuppedFlower(m,ox,oz,hRel,f);
+    else for (let j = 0; j < 6; j++) {                                 // fuller 6-petal cupped blossom with drooping tips
       const a = j / 6 * Math.PI * 2 + f * 0.7;
       const at = (da, r, tone, y = 0) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j / 6, f, tone);
       if (plain) m.tri(at(0, 0.06, 0.1, 0.02), at(-0.38, 0.96, 0.85, 0.04), at(0.38, 0.96, 0.85, 0.04));
