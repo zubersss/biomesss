@@ -16,6 +16,7 @@ import {
   Vector2,
   Vector3,
   WeatherBudget,
+  blockTrees,
   bypass,
   cappedDisplay,
   clarity,
@@ -24,13 +25,15 @@ import {
   define_WORKERS_default,
   directPicture,
   lightSky,
+  meadow,
   phoneScales,
   pilot,
   protectResolution,
+  scatter,
   village,
   weatherOn,
   wildlife
-} from "./chunk.Y4FOQQZ4.js";
+} from "./chunk.2A5J443R.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -17483,9 +17486,11 @@ fn fieldAt(q : vec2f) -> f32 {
   return o;
 }
 
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u) {
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) groups : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }
+  // A fixed 20000 offset previously put petals beyond the last slot on low.
+  let vegetation = i >= ${scatter ? "min(20000u, groups.x * 20u)" : "20000u"};
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
   let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
@@ -17667,7 +17672,7 @@ fn fieldAt(q : vec2f) -> f32 {
           let hit = blow * few;
           w[1] += hit * 0.25 * (1.0 - onWater);
           w[3] += hit * 0.085 * xx.y * (1.0 - smoothstep(60.0, 150.0, s.y));
-          if (i >= 20000u) { w[15] += hit * 0.10 * grassHere; }
+          if (vegetation) { w[15] += hit * 0.10 * grassHere; }
           w[14] = hit * 0.34 * smoothstep(0.02, 0.22, sf.y);
         }` : "w[1] += dusty * 0.5 * (1.0 - onWater) * few;"}
         // (the wind power over frozen ground throws up powder, not the place's dust: as a gather does, below. Round 2:
@@ -17708,11 +17713,11 @@ fn fieldAt(q : vec2f) -> f32 {
           w[1] = max(w[1], g * 0.014 * (1.0 - onWater) * (1.0 - cold)); w[2] = max(w[2], g * 0.014 * (1.0 - onWater) * cold);
           w[3] += g * 0.008 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
           // (blades off the grass, where it stands)
-          if (i >= 20000u) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
+          if (vegetation) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
         }
         w[12] = (sparks + motes + glints) * few;
         // (added to the gather's own blades above: until build 1058 this line came after them and wrote over them)
-        if (i >= 20000u) { w[15] += blades * few; }
+        if (vegetation) { w[15] += blades * few; }
         // ... and the looks a whirl called for are born thickly, along two arms that wind in to its foot and turn with
         // it: dust off dry ground, powder off snow, leaves from under trees, blades off the grass, water off water
         // (a waterspout), flames off a fire (a fire whirl). The stronger it turns, the more it lifts; when much else
@@ -17724,7 +17729,7 @@ fn fieldAt(q : vec2f) -> f32 {
           w[1] = max(w[1], wl * 0.02 * (1.0 - onWater) * (1.0 - cold) * (0.4 + 0.6 * clamp(a.x * 3.0, 0.0, 1.0)));
           w[2] = max(w[2], wl * 0.02 * (1.0 - onWater) * cold);
           w[3] += wl * 0.01 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
-          if (i >= 20000u) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
+          if (vegetation) { w[15] += wl * 0.016 * clamp(grassHere, 0.0, 1.0) * (1.0 - onWater); }
           w[8] += wl * 0.03 * clamp(s.w, 0.0, 1.0);
         }
         // flames have a thousand places of their own beyond the big soft kinds' five hundred (a fire is mostly flame)
@@ -17734,7 +17739,7 @@ fn fieldAt(q : vec2f) -> f32 {
         // petals: wherever flowers still have theirs and something is tearing at them (the same things, and as hard, as in
         // the flowers' own stage), and now and then one on the breeze. The first slots never become petals, so that a
         // field in a storm cannot use up every particle there is.
-        if (i >= 20000u) {
+        if (vegetation) {
           let fb = textureSampleLevel(tB, sLin, uv, 0.0);
           let bloom = fb.x * fb.y * (1.0 - smoothstep(0.3, 0.6, fb.z));
           if (bloom > 0.003) {
@@ -17903,7 +17908,10 @@ fn fieldAt(q : vec2f) -> f32 {
     case 7 { drag = 3.0; fall = 0.0; gusty = 0.3; }
     case 8 { drag = 2.5; fall = -3.2; gusty = 0.6; }
     case 9 { drag = 1.5; fall = -2.6; gusty = 0.5; }          // (-1.7 until round 2: the hot smoke rises faster)
-    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9; if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; } }       // (a dandelion's seed hardly falls at all)
+    case 11 { drag = 2.3; fall = 0.55; gusty = 1.9;
+      if (own >= 0.5 && own < 0.6667) { drag = 1.5; fall = 0.10; gusty = 1.2; }
+      ${meadow ? "else if (fract(own * 6.0) < 0.12) { drag = 3.6; fall = 0.08; gusty = 1.25; }" : ""}
+    }
     case 12 { drag = select(1.2, 0.8, own < 0.33); fall = select(select(-0.3, -1.0, own > 0.66), 1.5, own < 0.33); gusty = 0.6; }
     case 13 { drag = 0.15; fall = 0.0; gusty = 0.0; }
     case 14 { drag = 0.2; fall = 0.0; gusty = 0.1; }
@@ -21342,7 +21350,7 @@ struct Frame {
   viewport : vec4f,     // w, h, 1/w, 1/h of the picture being drawn
   lod : vec4f,          // range of finest level, morph start fraction, the height the levels are chosen by (terrainlod.js), how far the view moved this frame (half-size pixels of the clouds' history, eased: cloudCrisp)
   player : vec4f,       // xyz, facing
-  misc : vec4f,         // frame number, dt, exposure, metres per pixel at one metre away
+  misc : vec4f,         // frame number, dt, particle pressure, metres per pixel at one metre away
   camRight : vec4f,
   camUp : vec4f,
   fine : vec4f,         // the fine window: width in metres, centre x, centre z, -
@@ -25973,6 +25981,29 @@ var PortalView = class {
   }
 };
 
+// src/core/scatter.js
+var ScatterBudget = class {
+  pressure = 0;
+  hold = 0;
+  lastCount = 0;
+  update(sim, scene2) {
+    const dt = Math.min(0.1, Math.max(0, scene2.playerDt || 0));
+    const target = scene2.frameTarget || 1 / 30;
+    const late = dt > target * 1.22 || scene2.workSeconds > target * 0.84;
+    let seen = 0;
+    for (let i = 1; i <= 15; i++) seen += sim.census[i];
+    this.lastCount = seen;
+    const load2 = Math.min(1, Math.max(seen / 4e3, sim.seeThrough / 1.3, sim.puffs / 0.65));
+    if (late && load2 > 0.17) this.hold = 0.34;
+    else this.hold = Math.max(0, this.hold - dt);
+    const aim = this.hold > 0 ? Math.min(1, load2 * 1.6) : 0;
+    const k = aim > this.pressure ? Math.min(1, dt * 9) : dt * 2.4;
+    this.pressure += (aim - this.pressure) * k;
+    if (this.pressure < 5e-3) this.pressure = 0;
+    return Math.ceil(sim.particleCount * (1 - 0.32 * this.pressure) / 64) * 64;
+  }
+};
+
 // src/gpu/wgsl/weather.js
 var WEATHER = (
   /* wgsl */
@@ -27458,6 +27489,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // together into strokes of colour further off and into a wash of the field's mixed colour far away. The dabs
   // lean with the wind as the flowers do, so a far field ripples as the wind passes over it. The giants (dandelion,
   // daisy, sunflower) are painted the same way, a metre to a flower, in their own colours.
+  ${meadow ? "var flowerMask=0.0;" : ""}
   if (F.flora[0].w > 0.5) {
     if (B.x > 0.004) {
       // (looked up a cell at a time, a little off by a noise: else the rim of a field of giants is a stair of 3 m steps)
@@ -27478,6 +27510,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // Painted always as faces, a field looked at against the sun was brown blots round a ring of green backs)
         if (kind == 3) { let sx = normalize(F.sunDir.xz + vec2f(1e-4, 0.0)); face = smoothstep(-0.25, 0.25, view.y * 0.5 + dot(view.xz, sx) * 0.87); eye = mix(vec3f(0.20, 0.30, 0.09), eye, face); eyeR = mix(0.62, eyeR, face); }
       }
+      ${meadow ? `if (kind == 0) {
+        eyeR = 0.23;
+        headH = tall;
+      } else if (kind == 3) {
+        c0=vec3f(0.87,0.49,0.046); c1=c0; c2=c0;
+      }` : ""}
       let big = cs / ${FLORA_CELL};                   // (a giant's dab is seen from that much further off)
       // (a giant's dabs, a metre and more across, are drawn with edges as soft as a pixel is wide, out to where a
       // pixel spans nearly two of them: as strokes of noise further in they were worms of green across a field)
@@ -27489,7 +27527,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
       // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
       // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
-      let rise = select(0.0, 1.0 - smoothstep(0.5 * max(headH, 0.1), 1.5 * max(headH, 0.1), px), kind > 0);
+      let rise = select(0.0, 1.0 - smoothstep(0.5 * max(headH, 0.1), 1.5 * max(headH, 0.1), px), ${meadow ? "headH > 0.0" : "kind > 0"});
       if (rise > 0.0) {
         let lv = length(view.xz);
         q += view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0) * headH * 0.92 * rise;
@@ -27503,7 +27541,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (0.42 from straight above until build 903: from 250 m a sunflower field was a faint stain. Looked down on, a
       // field of giants is mostly heads: they stand a metre and more across, a cell of 1.3 m apart)
       // (a dandelion's puffs are thinner, see-through balls with their leaves low between them: fewer show)
-      let headsShow = mix(0.9, 0.72, smoothstep(0.12, 0.8, view.y)) * select(1.0, 0.72, kind == 1);
+      let headsShow = mix(0.9, ${meadow ? "0.51" : "0.72"}, smoothstep(0.12, 0.8, view.y)) * select(1.0, 0.72, kind == 1);
       if (kind > 0) { fcol = mix(stems * select(0.8, 1.1, kind == 1), fcol, headsShow) * (0.75 + 0.5 * nNear.r); }
       // (the small flowers are sparse over the grass: from a little way off a tint of colour, not a carpet)
       // (and their mixed colour is muted: three bright colours mixed read as a grey-violet stain from afar)
@@ -27559,7 +27597,21 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           // (a giant's: its rim as soft as a pixel is wide, about the same area whatever the pixel)
           if (kind > 0) { a = clamp((rad + 0.5 * px - dd) / max(px, 0.3 * rad), 0.0, 1.0); }
           if (a <= dcov) { continue; }
-          ${village ? `// Keep the far meadow from reading as solid round discs. Only
+          ${meadow ? `// Match the petal notches to the close models. Fold the
+          // projected head into sectors instead of taking more texture taps.
+          if (kind != 1) {
+            let relative = px/rad;
+            let shaped=1.0-smoothstep(0.20,0.65,relative);
+            if (shaped > 0.0) {
+              let o=(q-mid)/rad;
+              let folded=abs(o+vec2f(o.y,-o.x)*((r4-0.5)*1.25));
+              let gap=min(min(folded.x,folded.y),abs(folded.x-folded.y)*0.707);
+              let cut=smoothstep(0.30,0.90,dd/rad)*(1.0-smoothstep(0.025,0.18,gap));
+              a*=1.0-0.88*cut*shaped;
+            }
+            if (kind>1) { a *= 0.84+0.16*r4; }
+            if (a <= dcov) { continue; }
+          }` : village ? `// Keep the far meadow from reading as solid round discs. Only
           // resolve the breaks between petals while they span several pixels.
           if (kind == 0 && px < 0.29 * rad) {
             let d = abs(q-mid) / rad;
@@ -27570,7 +27622,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           }` : ""}
           let r = fract(r4 * 7.31 + 0.13);
           var dc = c2; if (r < tone.x) { dc = c0; } else if (r < tone.y) { dc = c1; }
-          dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;
+          ${meadow ? `let softness=max(0.5*px,0.04*rad);
+          let centre=select(1.0-smoothstep(rad*eyeR-softness,rad*eyeR+softness,dd),0.0,kind==1);
+          let depthTone=0.82+0.28*fract(r4*13.7)+0.15*(q.y-mid.y)/rad;
+          dcol=mix(dc*depthTone,eye,centre);
+          dcov=a;` : `dcol = mix(dc * (0.80 + 0.30 * fract(r4 * 13.7)), eye, step(dd, rad * eyeR)); dcov = a;`}
           if (kind > 0) {
             let o = (q - mid) / rad; let o2 = min(dot(o, o), 1.0);
             let ball = vec3f(o.x, sqrt(1.0 - o2), o.y);
@@ -27581,6 +27637,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // (a giant field: where no head is, its leaves in the heads' shade, not the open grass)
         // (a dandelion's leaves lie low in the open, in the sun: a lit green, or its field was grey frost from the air)
         if (kind > 0) { dcol = mix(stems * (select(0.36, 0.9, kind == 1) + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
+        ${meadow ? `else {
+          // A bloom smaller than a pixel contributes tint rather than flashing.
+          let tiny=smoothstep(0.52,1.45,px/headR);
+          dcol=mix(dcol,fcol,tiny*0.65);
+          dcov=mix(dcov,cover,tiny*0.68);
+        }` : ""}
         fcol = mix(fcol, dcol, fine * step(0.001, dcov)); cover = mix(cover, dcov, fine);
       }
       // their state: petals gone (stems and leaves are left), dried, charred, frosted
@@ -27588,7 +27650,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
       let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
       let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
-      let atFeet = inSquare * select(1.0 - smoothstep(5.0, 15.0, dist), 1.0, kind > 0);
+      let atFeet = inSquare * select(${meadow ? "1.0 - 0.45*smoothstep(8.0, 34.0, dist)" : "1.0 - smoothstep(5.0, 15.0, dist)"}, 1.0, kind > 0);
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
       fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;
       fcol = mix(fcol, vec3f(0.40, 0.29, 0.12), smoothstep(0.05, 0.5, B.z) * 0.85);
@@ -27611,6 +27673,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (none on cliffs, fresh rock walls, chasms; rock hides the map's own, not what bloom grew there: bloom raises the
       // grass wherever it raises the flowers, so the grass says which)
       cover *= (1.0 - rockAmt * (1.0 - grown)) * (1.0 - smoothstep(0.7, 1.3, slope)) * (1.0 - smoothstep(1.5, 3.0, abs(E.y)));
+      ${meadow ? `// Soil material was painted back over the distant petals,
+      // turning the field brown wherever it reached the ground LOD.
+      flowerMask=clamp(cover*B.y,0.0,1.0);
+      if (kind>1) { fcol*=1.13; }` : ""}
       c = mix(c, fcol, clamp(cover, 0.0, 1.0));
     }
   }
@@ -27741,7 +27807,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // PBR cost to ~0 ms on S23 Ultra, and skips duplicate procedural nearK micro-noise when AI PBR is active!
   var pbrGlint = 0.0; var pbrSpec = 0.0;
   let hasPbr = ${usePbrTex ? "textureDimensions(tPbrAlb).x >= 64u" : "arrayLength(&pbrAtlas) >= 2000000u"};
-  let pbrK = (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K};
+  let pbrK = (1.0 - smoothstep(0.14, 0.34, px)) * (1.0 - glass) * (1.0 - ice) * (1.0 - 0.48 * canopy) * ${NEAR_K}${meadow ? " * (1.0 - flowerMask)" : ""};
   let nearK = (1.0 - smoothstep(0.025, 0.08, px)) * ${NEAR_K} * select(1.0, 1.0 - smoothstep(0.35, 0.85, pbrK), hasPbr);
   if (nearK > 0.005) {
     let nF = textureSampleLevel(tNoise, sTri, wuv(xz, 0.83) + vec2f(0.43, 0.91), log2(max(px * 256.0 / 0.83, 1.0)));
@@ -31654,7 +31720,7 @@ var Plants = class {
     };
     const verts = [], idx = [];
     for (const k of pl.kinds) {
-      const m = village && plantModel(k.name) || BUILD[k.name]();
+      const m = (TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name) || BUILD[k.name]();
       if (!m) continue;
       const isTree = (REACH4[k.name] || 0) > 1e3;
       const pm = partitionMesh(m, isTree);
@@ -33173,13 +33239,16 @@ var Plants = class {
   }
 };
 
+// src/gpu/petals.json
+var petals_default = [[[[859, 224, 90, 935, 300, -126, 814, 236, -315], [210, 0, -241, 446, 92, 336, 383, 91, -404], [446, 92, 336, 210, 0, -241, 260, 0, 219], [859, 224, 90, 383, 91, -404, 446, 92, 336], [383, 91, -404, 859, 224, 90, 814, 236, -315]], [[-119, 200, 889, 96, 234, 995, 288, 220, 865], [260, 0, 219, -349, 91, 430, 458, 91, 375], [-349, 91, 430, 260, 0, 219, -221, 0, 251], [458, 91, 375, -119, 200, 889, 288, 220, 865], [-119, 200, 889, 458, 91, 375, -349, 91, 430]], [[-846, 249, -143, -948, 302, 70, -827, 259, 264], [-221, 0, 251, -417, 91, -362, -382, 91, 445], [-417, 91, -362, -221, 0, 251, -244, 0, -199], [-382, 91, 445, -417, 91, -362, -827, 259, 264], [-827, 259, 264, -417, 91, -362, -846, 249, -143]], [[175, 342, -857, -35, 399, -961, -232, 345, -849], [210, 0, -241, -428, 92, -401, -244, 0, -199], [380, 91, -409, -428, 92, -401, 210, 0, -241], [-232, 345, -849, 380, 91, -409, 175, 342, -857], [380, 91, -409, -232, 345, -849, -428, 92, -401]]], [[[768, 282, 209, 384, 96, -395, 445, 96, 330], [384, 96, -395, 768, 282, 209, 715, 282, -351], [889, 634, 87, 942, 726, -124, 844, 634, -307], [209, 0, -238, 445, 96, 330, 384, 96, -395], [445, 96, 330, 209, 0, -238, 258, 0, 220], [889, 634, 87, 715, 282, -351, 768, 282, 209], [715, 282, -351, 889, 634, 87, 844, 634, -307]], [[449, 96, 378, -342, 96, 432, 366, 249, 726], [-229, 250, 768, 366, 249, 726, -342, 96, 432], [-115, 634, 884, 94, 726, 945, 281, 634, 853], [258, 0, 220, -342, 96, 432, 449, 96, 378], [-342, 96, 432, 258, 0, 220, -221, 0, 251], [-115, 634, 884, 366, 249, 726, -229, 250, 768]], [[-418, 96, -353, -738, 288, 350, -384, 95, 439], [-738, 288, 350, -418, 96, -353, -765, 288, -245], [-876, 634, -136, -942, 726, 71, -855, 634, 260], [-221, 0, 251, -418, 96, -353, -384, 95, 439], [-418, 96, -353, -221, 0, 251, -244, 0, -196], [-876, 634, -136, -738, 288, 350, -765, 288, -245], [-738, 288, 350, -876, 634, -136, -855, 634, 260]], [[-324, 223, -756, 372, 96, -408, 271, 223, -765], [372, 96, -408, -324, 223, -756, -421, 96, -400], [170, 634, -872, -36, 726, -945, -227, 634, -864], [209, 0, -238, -421, 96, -400, -244, 0, -196], [372, 96, -408, -421, 96, -400, 209, 0, -238]]]];
+
 // src/gpu/wildlife-meshes.json
 var wildlife_meshes_default = { cup: { vertices: [501, 357, 866, -99, 7, 171, -499, 357, 866, 99, 7, 171, 198, 7, 0, 501, 357, -866, 99, 7, -171, 1001, 357, 0, -198, 7, 0, -499, 357, -866, -999, 357, 0, -99, 7, -171], faces: [0, 1, 2, 1, 0, 3, 4, 5, 6, 5, 4, 7, 8, 9, 10, 9, 8, 11, 2, 8, 10, 8, 2, 1, 11, 5, 9, 5, 11, 6, 0, 4, 3, 4, 0, 7] } };
 
 // src/gpu/flowers.js
 var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
 var GIANT2 = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
-var GIANT_UP = [25, 45];
+var GIANT_UP = meadow ? [38, 84] : [25, 45];
 var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: 9, mid: 18, back: 15 };
 var RINGS = [
   { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: 36, up1: 82, bridge: 4 },
@@ -33249,9 +33318,35 @@ function cuppedFlower(m, ox, oz, h, f) {
     }
   }
 }
+function cropFlower(m, ox, oz, h, f, plain) {
+  const flower = petals_default[f];
+  const angle = f * 0.69 + 0.23, c = Math.cos(angle), s = Math.sin(angle);
+  for (let j = 0; j < flower.length; j++) {
+    const petal = flower[j], ids = /* @__PURE__ */ new Map();
+    const order = (j * 3 + f) % 4 * 0.23 + 0.08;
+    for (const p of petal) {
+      const face = [];
+      for (let i = 0; i < 9; i += 3) {
+        const key2 = p[i] + "," + p[i + 1] + "," + p[i + 2];
+        if (!ids.has(key2)) {
+          const x = p[i] * 1e-3, z = p[i + 2] * 1e-3, r = Math.hypot(x, z);
+          ids.set(key2, m.vert(ox, h, oz, 1.12 * (x * c - z * s), p[i + 1] * 66e-5, 1.12 * (x * s + z * c), 1, order, f, r));
+        }
+        face.push(ids.get(key2));
+      }
+      if (!plain) m.tri(...face);
+    }
+    if (plain) {
+      const sorted = [...ids.values()].sort((a, b) => m.v[10 * a + 9] - m.v[10 * b + 9]);
+      const angleOf = (i) => Math.atan2(m.v[i * 10 + 5], m.v[i * 10 + 3]) - angle - j * Math.PI / 2;
+      const rim = sorted.slice(2).sort((a, b) => Math.sin(angleOf(a)) - Math.sin(angleOf(b)));
+      m.tri(sorted[0], rim[0], rim.at(-1));
+    }
+  }
+}
 function small(detail) {
   const m = builder(0);
-  if (village && detail === 0) return meadowModel(m, false);
+  if (village && !meadow && detail === 0) return meadowModel(m, false);
   if (detail === 2) {
     m.stem(0.013, 2, 0, 0, 0, 0.9);
     const rim = [0, 1, 2, 3, 4].map((j) => m.vert(0, 0.9, 0, Math.cos(j / 5 * Math.PI * 2) * 1.45, 0, Math.sin(j / 5 * Math.PI * 2) * 1.45, 1, j / 5, 0, 0.75));
@@ -33276,7 +33371,8 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    if (wildlife && !plain && f === 1) cuppedFlower(m, ox, oz, hRel, f);
+    if (meadow && f < 2) cropFlower(m, ox, oz, hRel, f, plain);
+    else if (wildlife && !plain && (meadow || f === 1)) cuppedFlower(m, ox, oz, hRel, f);
     else for (let j = 0; j < 6; j++) {
       const a = j / 6 * Math.PI * 2 + f * 0.7;
       const at = (da, r, tone, y = 0) => m.vert(ox, hRel, oz, Math.cos(a + da) * r, y, Math.sin(a + da) * r, 1, j / 6, f, tone);
@@ -33521,6 +33617,8 @@ struct VOut {
     if (part == 1) {
       var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
+      ${meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
+      c *= 0.76+0.25*a2.w+0.12*r;` : ""}
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
   } else if (kind == ${GRASS_KIND}) {
     // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
@@ -33562,6 +33660,10 @@ struct VOut {
   let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
+  ${meadow ? `if (kind==2 || kind==3) {
+    let distant=smoothstep(18.0,62.0,distance(i0.xyz,F.cam.xyz));
+    col *= 1.0 - distant * select(0.50,0.40,part==1);
+  }` : ""}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
   let litCol = col * airM.rgb;
@@ -33871,7 +33973,9 @@ var Flowers = class {
       const g = this.map.solidAt(cx, cz);
       const yPad = Math.max(10, q.tileM * 0.55);
       if (!inView(planes, x0, z0, q.tileM, g - yPad, g + (giants ? Math.max(24, yPad) : Math.max(16, yPad)))) continue;
-      const fx2 = cx - cam.x, fz = cz - cam.z, far = Math.sqrt(fx2 * fx2 + fz * fz), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
+      const fx2 = cx - cam.x, fz = cz - cam.z;
+      const up = meadow && sort < 2 ? this.flowerAltitude : 0;
+      const far = Math.sqrt(fx2 * fx2 + fz * fz + up * up), detail = hole ? ringMesh : far < q.near ? 0 : far < q.mid ? 1 : 2;
       if (hole) {
         const t = j * q.tiles + i;
         if (t - lastT > 1 && t - lastT <= q.bridge + 1) for (let u = lastT + 1; u < t; u++) {
@@ -33929,6 +34033,7 @@ var Flowers = class {
       return;
     }
     const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
+    this.flowerAltitude = above;
     const lowG = 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
     if (low <= 0 && lowG <= 0) {
       sim.floraOn = false;
@@ -33942,14 +34047,14 @@ var Flowers = class {
     sim.flora4[5] = this.mid3[1];
     this._rings(cam, look, planes, reach, above);
   }
-  // reach: the small flowers' and the grass's (less from 8 m over the ground, none from 22 m); lowG: the giants' height
-  // share (1 to 25 m up, none from 45 m); rG: the governor's share alone
+  // reach is the grass and small flower radius. rG is the governor's share.
   _near(cam, look, planes, reach, lowG = 1, rG = reach) {
     const sim = this.engine.sim;
-    this.fade = SMALL.half * reach;
+    const smallReach = meadow ? Math.max(reach, Math.min(rG, 0.7) * lowG) : reach;
+    this.fade = SMALL.half * smallReach;
     this.fade2 = lowG > 0 ? GIANT2.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
     this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
-    if (reach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
+    if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT2, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     if (!(this.fade2 > 2)) this.fade2 = 0;
@@ -40781,6 +40886,16 @@ fn paceAt(xz : vec2f) -> f32 {
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
+  let centre = toClip(pt.pos);
+  ${scatter ? `// Leave generous margins for billboards, streaks and steam.
+  // A bent lane may pull a corner back into the frame.
+  if (F.worldx[3].w <= 0.0) {
+    let cloudlet = kind == 9 || kind == 10 || kind > 15;
+    let margin = select(0.29,0.68,cloudlet) * max(0.0,centre.w) * max(1.0,F.viewport.y*F.viewport.z);
+    if (centre.w <= 0.0 || max(abs(centre.x),abs(centre.y)) > centre.w+margin) {
+      cards[ii].rise=hidden; return;
+    }
+  }` : ""}
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
@@ -40862,9 +40977,25 @@ fn paceAt(xz : vec2f) -> f32 {
     fxPhase = 0.25 + 0.74 * clamp(1.0 - pt.life / 5.5, 0.0, 1.0);
     col.a *= 0.85;
   }` : ""}
-  let centre = toClip(pt.pos);
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  ${meadow ? `// A fraction of the released material is finer, slower pollen.
+  if (kind == 11 && shape != 6.0 && fract(own*6.0)<0.12) {
+    shape = 0.0; size=vec2f(max(0.009,px*1.04));
+    col=vec4f(1.32,0.87,0.32,0.78);
+  }` : ""}
+  ${scatter ? `let pressure=F.misc.z;
+  if (pressure > 0.001) {
+    // Reduce the area of overlapping soft effects first. Keep the
+    // size of individual close petals and droplets.
+    let soft=kind == 6 || kind == 8 || kind == 9 || kind == 10 || kind > 15;
+    if (soft) { size *= 1.0 - pressure*0.26; }
+    if (!soft && kind!=11) {
+      let spare = smoothstep(4.0,32.0,centre.w)*pressure;
+      size *= 1.0 - spare*0.20;
+      fade *= 1.0 - spare*0.28;
+    }
+  }` : ""}
   // big soft puffs fade out right in front of the eye instead of filling the picture
   if (kind == 6 || (kind >= 8 && kind != 11)) { fade *= smoothstep(1.0, 4.0, centre.w); }
   if (kind == 1) { fade *= smoothstep(0.8, 2.5, centre.w); }                // and blown sand does not streak across the lens
@@ -41032,9 +41163,12 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     a = clamp((1.0 - d) / max(1.5 * fw.x + fw.y, 1e-4) + 0.5, 0.0, 1.0);
   }
   else if (sh == 5) {                           // a petal: broad at one end
-    let k = 0.75 + 0.5 * step(0.0, v.uv.y);
-    let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;
+    ${meadow ? `let k = 1.0;
+    let axis = v.uv.x + 0.19 * (1.0-v.uv.y*v.uv.y);
+    let q = axis*axis*(1.35+0.86*v.uv.y)+v.uv.y*v.uv.y;` : `let k = 0.75 + 0.5 * step(0.0, v.uv.y);
+    let q = v.uv.x * v.uv.x + v.uv.y * v.uv.y * k;`}
     a = clamp((1.0 - q) / max(2.0 * (abs(v.uv.x) * fw.x + abs(v.uv.y) * k * fw.y), 1e-4) + 0.5, 0.0, 1.0);
+    ${meadow ? "return vec4f(v.color.rgb * (0.80 + 0.18*smoothstep(0.0,0.42,abs(axis)) - 0.16*v.uv.y) * v.color.a * a, v.color.a * a);" : ""}
   }
   // a dandelion's seed: a soft round tuft with a thin stalk hanging from it
   else if (sh == 6) { a = max(smoothstep(0.62, 0.25, length(v.uv - vec2f(0.0, 0.32))), step(abs(v.uv.x), 0.07) * step(v.uv.y, 0.3) * step(-0.95, v.uv.y) * 0.8); }
@@ -44544,6 +44678,7 @@ var Engine = class {
     this.cuts = new Cuts(this);
     await this.cuts.load(this.hdrFormat, depthState);
     const hasFluidFx = !!this.aaa.hasFluidFx;
+    this.scatter = scatter && cappedDisplay ? new ScatterBudget() : null;
     this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true)]);
     this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
@@ -44820,9 +44955,10 @@ var Engine = class {
     u[69] = scene2.player.y;
     u[70] = scene2.player.z;
     u[71] = scene2.player.yaw;
+    const visiblePool = this.scatter ? this.scatter.update(this.sim, scene2) : this.sim.particleCount;
     u[72] = this.frameNo;
     u[73] = scene2.dt;
-    u[74] = 1;
+    u[74] = this.scatter ? this.scatter.pressure : 0;
     u[75] = 2 * Math.tan(cam.fov / 2) / h;
     u[84] = 128;
     u[85] = (this.sim.fineOrigin[0] + 256) * 0.25;
@@ -45062,7 +45198,7 @@ var Engine = class {
       ap.setPipeline(this.pPartAir);
       ap.setBindGroup(0, this.bgPartAirFrame[cur]);
       ap.setBindGroup(1, this.bgPartAir);
-      ap.dispatchWorkgroups(Math.ceil(this.sim.particleCount / 64));
+      ap.dispatchWorkgroups(Math.ceil(visiblePool / 64));
       ap.end();
     }
     this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
@@ -45122,9 +45258,9 @@ var Engine = class {
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts);
       mp.setBindGroup(1, this.bgParts);
-      mp.draw(4, this.sim.particleCount);
+      mp.draw(4, visiblePool);
       c.draws++;
-      c.tris += this.sim.particleCount * 2;
+      c.tris += visiblePool * 2;
     }
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather);
@@ -55258,7 +55394,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.QO4OEHEE.js"),
+    import("./fallback.3NL4DRZH.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);

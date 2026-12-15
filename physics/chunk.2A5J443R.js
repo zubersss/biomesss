@@ -29022,6 +29022,9 @@ var closeFlight = pilot && q.get("chase") === "1";
 var clarity = directPicture && protectResolution && q.get("clarity") !== "0";
 var lightSky = phone && q.get("budget") === "1";
 var village = q.get("village") !== "0";
+var meadow = q.get("meadow") !== "0";
+var scatter = q.get("scatter") !== "0";
+var blockTrees = village && q.get("trees") === "block";
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
@@ -29559,6 +29562,9 @@ export {
   clarity,
   lightSky,
   village,
+  meadow,
+  scatter,
+  blockTrees,
   film,
   bypass,
   phoneScales,
