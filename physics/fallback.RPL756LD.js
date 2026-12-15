@@ -89,10 +89,11 @@ import {
   film,
   lowLod,
   phaseOn,
+  pilot,
   rainDemo,
   terrainDetail,
   weatherOn
-} from "./chunk.5CYDCP6Z.js";
+} from "./chunk.7QGR7Q2H.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -2358,7 +2359,7 @@ function avatar(scene, asset) {
       uniform sampler2D albedo;
       varying vec2 coord; varying float light;
       void main(){
-        gl_FragColor=vec4(texture2D(albedo,coord).rgb*light,1.);
+        gl_FragColor=vec4(texture2D(albedo,coord${pilot ? ",-0.38" : ""}).rgb*light,1.);
         #include <tonemapping_fragment>
         #include <colorspace_fragment>
       }`

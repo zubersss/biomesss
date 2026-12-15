@@ -29017,6 +29017,7 @@ var cappedDisplay = phone;
 var protectResolution = phone && q.get("restore") !== "0";
 var directPicture = phone && q.get("direct") !== "0";
 var wildlife = q.get("wild") !== "0";
+var pilot = q.get("pilot") !== "0";
 var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
@@ -29096,12 +29097,12 @@ function resetPose(out) {
   out.fill(0);
   for (let i = 4; i < STRIDE; i += 4) out[i] = 1;
 }
-function soar(p, player, fu, clock, liftOff) {
+function soar(p, player, fu, clock, liftOff, flight) {
   resetPose(p);
   const speed = player.airSpeed || player.speed || 0;
-  const glide = smooth(1.2, 19, speed), fast = fu[17], bank = fu[18];
+  const glide = pilot ? flight.glide : smooth(1.2, 19, speed), fast = fu[17], bank = fu[18];
   const bob = sin(clock * 2.35), sweep = sin(clock * 2.35 - 0.82);
-  const climb = Math.atan2(player.vy || 0, max(8, player.speed || 0));
+  const climb = pilot ? flight.climb : Math.atan2(player.vy || 0, max(8, player.speed || 0));
   const pitch = -0.065 - glide * (0.93 + 0.28 * fast) + climb * 0.58;
   p[0] = 1.105 + 0.054 * bob * (1 - glide) + 0.065 * liftOff;
   quaternion(p, 0, pitch, bank * 0.1, -bank * 0.95);
@@ -29115,6 +29116,25 @@ function soar(p, player, fu, clock, liftOff) {
   quaternion(p, 5, -0.1 + 0.055 * bob, 0, -0.085 * glide);
   quaternion(p, 6, -0.27 + 0.15 * glide + 0.035 * sweep);
   quaternion(p, 7, -0.12 - 0.26 * glide);
+  if (pilot) {
+    const spread = 0.22 + 0.34 * liftOff + glide * (0.74 - 0.6 * fast);
+    const trail = glide * (0.31 + 0.055 * fast);
+    for (let side = -1; side <= 1; side += 2) {
+      const shoulder = side < 0 ? 12 : 20;
+      const steer = side * bank;
+      quaternion(p, shoulder, 0, side * (0.035 + trail * 0.16), side * (0.08 * spread + 0.045 * steer));
+      quaternion(
+        p,
+        shoulder + 1,
+        0.035 - trail + 0.038 * sweep + 0.11 * steer,
+        side * (0.06 + 0.12 * glide),
+        side * (spread - 0.46 + 0.19 * steer + 0.022 * bob)
+      );
+      quaternion(p, shoulder + 2, 0.29 - 0.16 * glide + 0.045 * sweep + 0.06 * steer, 0, -side * 0.07);
+      quaternion(p, shoulder + 3, -0.055 + 0.028 * glide, side * (0.06 + 0.1 * glide), side * 0.025);
+    }
+    return;
+  }
   const wide = (0.65 * glide + 0.36 * liftOff) * (1 - 0.74 * fast);
   quaternion(p, 13, 0.2 + (2.23 + 0.28 * fast) * glide + 0.06 * bob, -0.18 * glide, -0.07 - wide - 0.22 * bank);
   quaternion(p, 14, 0.32 - 0.17 * glide + 0.08 * sweep, 0, 0.13);
@@ -29138,6 +29158,8 @@ var TravellerMotion = class {
     this.reset();
   }
   reset() {
+    this.glide = 0;
+    this.climb = 0;
     this.time = 0;
     this.cycle = 0;
     this.speed = 0;
@@ -29200,9 +29222,14 @@ var TravellerMotion = class {
     }
     const fly = sat(pl.flyBlend || 0);
     if (fly > 0) {
-      soar(q2, pl, fu, this.time, 1 - smooth(0.1, 0.86, this.take));
+      if (pilot) {
+        const follow = 1 - Math.exp(-dt * 8.5);
+        this.glide += (smooth(1.2, 19, speed) - this.glide) * follow;
+        this.climb += (Math.atan2(pl.vy || 0, max(8, speed)) * this.glide - this.climb) * follow;
+      }
+      soar(q2, pl, fu, this.time, 1 - smooth(0.1, 0.86, this.take), this);
       blendAll(p, q2, smooth(0, 1, fly));
-    }
+    } else this.glide = this.climb = 0;
     this.gesture(dt, world, cam, pl, fu, u);
     if (palm) {
       const amount = palm[3] * sat(fu[8] * 2);
@@ -29237,6 +29264,15 @@ var TravellerMotion = class {
     u[16] = j[69];
     u[17] = j[70];
     u[18] = j[71];
+    if (pilot) {
+      for (let hand = 15; hand <= 23; hand += 8) {
+        const b = hand * 3, m = PALETTE_OFFSET + 16 * hand, i = hand === 15 ? 12 : 16;
+        const x = (this.bind[b] - this.bind[b - 3]) * 0.31;
+        const y = (this.bind[b + 1] - this.bind[b - 2]) * 0.31;
+        const z = (this.bind[b + 2] - this.bind[b - 1]) * 0.31;
+        for (let k = 0; k < 3; k++) u[i + k] += u[m + k] * x + u[m + k + 4] * y + u[m + k + 8] * z;
+      }
+    }
     u[24] = this.charge;
     u[25] = smooth(0, 0.43, this.release);
     u[26] = this.action;
@@ -29279,7 +29315,7 @@ var TravellerMotion = class {
     const lift = 0.09 * undulate + 0.18 * strength, attack = 1 - smooth(0.01, 0.21, this.press);
     const push = (held ? 0 : 1 - smooth(0, 0.18, this.release)) * 0.25;
     const view = cam.yaw - pl.yaw, twist = max(-0.67, min(0.67, -Math.atan2(sin(view), cos(view)))) + style[6];
-    const up = max(-0.54, min(0.78, -cam.pitch)) + 0.88 * fu[7];
+    const up = max(-0.54, min(0.78, -cam.pitch)) + (pilot ? this.glide * (0.94 + 0.25 * fu[17] - 0.54 * this.climb) : 0.88) * fu[7];
     quaternion(t, 11, -0.07 * strength - push * 0.36, twist, 0.045 * undulate);
     overlay(p, t, 11, w * 0.8);
     quaternion(t, 17, 0.11 + up * 0.38, -style[6] * 0.78, 0);
@@ -29289,7 +29325,7 @@ var TravellerMotion = class {
       const effort = smooth(0.1, 0.94, reach);
       quaternion(t, i, reach + effort * (up + lift + push - 0.66 * attack), -0.2 * side * effort, side * (style[k + 1] - 0.43 + 0.14 * attack));
       quaternion(t, i + 1, style[k + 2] + 0.66 * attack - push, 0, -side * 0.1);
-      quaternion(t, i + 2, -0.31 * effort, side * 0.17, side * 0.06);
+      quaternion(t, i + 2, (pilot ? -0.16 : -0.31) * effort, side * 0.17, side * 0.06);
       overlay(p, t, i, w);
       overlay(p, t, i + 1, w);
       overlay(p, t, i + 2, w);
@@ -29514,6 +29550,7 @@ export {
   protectResolution,
   directPicture,
   wildlife,
+  pilot,
   film,
   bypass,
   phoneScales,

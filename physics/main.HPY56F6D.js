@@ -22,10 +22,11 @@ import {
   define_WORKERS_default,
   directPicture,
   phoneScales,
+  pilot,
   protectResolution,
   weatherOn,
   wildlife
-} from "./chunk.5CYDCP6Z.js";
+} from "./chunk.7QGR7Q2H.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -13314,7 +13315,7 @@ var FollowCamera = class {
     this._d = this.dist;
     this.zeroToOne = true;
     this.fly = 0;
-    this.flyDist = 8;
+    this.flyDist = pilot ? 5.9 : 8;
     this.altitude = 0;
     this._flying = false;
     this._level = 0;
@@ -13403,7 +13404,7 @@ var FollowCamera = class {
     this.dz = fz;
     const speed = player2.airSpeed === void 0 ? player2.speed : player2.airSpeed;
     const far = clamp(0.55 * smoothstep(0, 300, player2.altitude || 0) + 0.45 * clamp(speed / 60, 0, 1), 0, 1);
-    this.flyDist = damp(this.flyDist, 8 + 22 * far, 1.5, dt);
+    this.flyDist = damp(this.flyDist, pilot ? 5.9 + 5.6 * far : 8 + 22 * far, 1.5, dt);
     const back = this.dist + (this.flyDist - this.dist) * this.fly + (this.pull || 0);
     const shoulder = 0.55, lift = 0.12 * back * this.fly;
     this.tx = this._fx + rx * shoulder;
@@ -22608,7 +22609,10 @@ struct Out {
   if (n.w>0.005) {
     let fly=B.motion.y;
     let ground=smoothstep(0.0,0.15,p.y);
-    let loose=n.w*mix(ground,1.0,fly);
+    // The authoring mask covers the outside of both sleeves including some
+    // hand vertices. Remove the wrist's skin weight from loose fabric.
+    ${pilot ? `let wrist=dot(w,select(vec4f(0.),vec4f(1.),(j==vec4u(15u)) | (j==vec4u(23u))));
+    let loose=n.w*mix(ground,1.0,fly)*(1.0-smoothstep(.04,.64,wrist));` : "let loose=n.w*mix(ground,1.0,fly);"}
     let wind=B.cloth.xyz;
     let tm=B.motion.x;
     let wave=sin(10.0*rest.x+7.0*rest.y-tm*5.5)+0.44*sin(16.0*rest.z+9.0*rest.y-tm*8.2);
@@ -22637,7 +22641,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   var albedo=v.tangent.rgb*v.tangent.rgb;
   var surface=vec4f(.5,.5,.82,0.);
   if(B.motion.w<.5) {
-    albedo=textureSample(colourMap,materialSampler,v.uv).rgb;
+    albedo=${pilot ? "textureSampleBias(colourMap,materialSampler,v.uv,-0.38)" : "textureSample(colourMap,materialSampler,v.uv)"}.rgb;
     surface=textureSample(surfaceMap,materialSampler,v.uv);
   }
   let baseN=normalize(v.normal);
@@ -22750,6 +22754,11 @@ struct Thread {
 );
 
 // src/gpu/traveller.js
+function travellerLevel(pixels, previous, detailed = pilot) {
+  if (pixels > (previous === 0 ? 280 : 320)) return 0;
+  if (pixels < (detailed ? previous === 2 ? 48 : 37 : previous === 2 ? 102 : 81)) return 2;
+  return 1;
+}
 var ASSET = "./assets/hero/traveller-v1.bin.gz";
 var active = typeof location === "undefined" || new URLSearchParams(location.search).get("hero") !== "0";
 async function travellerAsset() {
@@ -22846,9 +22855,7 @@ var Traveller = class {
     this.motion.step(scene2.playerDt ?? scene2.dt ?? 1 / 30, pl, fu, scene2.world, cam, u, attached ? this.palm : null);
     const x = pl.x - cam.x, y = pl.y + 0.94 - cam.y, z = pl.z - cam.z;
     const pixels = e.renderH * 0.91 / (Math.tan(cam.fov * 0.5) * Math.sqrt(x * x + y * y + z * z + 1e-3));
-    if (pixels > (this.level === 0 ? 280 : 320)) this.level = 0;
-    else if (pixels < (this.level === 2 ? 102 : 81)) this.level = 2;
-    else this.level = 1;
+    this.level = travellerLevel(pixels, this.level);
     u[11] = this.level === 2 ? 1 : 0;
     e.device.queue.writeBuffer(this.ubo, 0, u);
   }
@@ -54626,7 +54633,7 @@ var around = {
 var lifted = { gravity: 1, up: 0 };
 var EDGE2 = 150;
 var SKY2 = 1400;
-var pilot = null;
+var pilot2 = null;
 var flown = false;
 var cityTold = false;
 var folk = null;
@@ -54923,7 +54930,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.4O6Y5VAW.js"),
+    import("./fallback.RPL756LD.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -55339,8 +55346,8 @@ function frame(t, interval) {
     }
     const seg = bench.script[bench.segIndex];
     if (seg && seg.fly && input !== touch) {
-      if (!pilot || pilot.seg !== seg) pilot = new FlightPilot(seg);
-      pilot.drive(bench.elapsed - bench.segStart, dt, input, player, camera);
+      if (!pilot2 || pilot2.seg !== seg) pilot2 = new FlightPilot(seg);
+      pilot2.drive(bench.elapsed - bench.segStart, dt, input, player, camera);
     }
   }
   const sim = engine.sim, pr = sim.probe;
@@ -55849,7 +55856,7 @@ async function startBenchmark(kind) {
       } else engine.parts[name] = on;
     },
     cloudProbe: () => engine.cloudProbe(),
-    ready: (seg) => !seg.fly || !!(pilot && pilot.seg === seg && pilot.holding),
+    ready: (seg) => !seg.fly || !!(pilot2 && pilot2.seg === seg && pilot2.holding),
     resLevels: RES_STEPS.length,
     setRes: (l) => {
       if (l >= 0) {
