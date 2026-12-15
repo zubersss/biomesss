@@ -5231,3 +5231,14 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
   SwiftShader mean picture 1709.94 -> 2118.89 ms, to screen 20.75 -> 24.94. Variable software load.
   Nine suites, flight across maps, ground pack, collision, unroll passed. Vertex reads unchanged 32/52/28.
   No GPU errors. The S23 CPU and GPU costs remain to be measured.
+
+## Terrain and biome transitions (2026-12-15, physics-gpt, build 1147)
+- Blend exposed rock by steepness, elevation and local breakup. Dry the upland grass, show bands and
+  steer the existing normal map along cliff faces. Thin snow clings less to steep low slopes.
+  Fade detail normals and the near noise tap from 82 to 157 m. No new textures, passes or draws.
+- `?terrain=0` or `?phase=1` for the prior terrain, `?lod=low` limits the whole quadtree to a
+  27.5 m first reach and fades normals at 44 to 88 m. A first attempt at per-level reach changes
+  opened seams at low resolution and was removed. The tested reach ratios stay intact.
+- Two lab views at 640 × 320. Seen the exposed slope beneath the snow. Draws 8/10 as before,
+  SwiftShader picture mean 2118.89 -> 1809.73 ms, not a phone estimate. Nine tests plus collision,
+  ground pack, unroll pass, no WebGPU errors. Terrain loads unchanged 32/52/28.
