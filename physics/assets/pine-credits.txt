@@ -1,0 +1,14 @@
+Biomesss snow pine trial
+
+Pine medium 1 by LOLIPOP
+https://sketchfab.com/lolipop_1707
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+
+Source from Vestige, pine_pine_medium_1_lod2
+https://github.com/milnet01/Vestige/tree/899166bdf6ace74cfd5c223f9853a68011b328b4/assets/models/nature/gameready/pine
+https://github.com/milnet01/Vestige/blob/899166bdf6ace74cfd5c223f9853a68011b328b4/ASSET_LICENSES.md
+
+Adapted for Biomesss with scale, normals, wind weights, simplified woody geometry,
+resized textures and offline projections of the canopy and distant tree.
+The artist and the source project do not endorse this adaptation.

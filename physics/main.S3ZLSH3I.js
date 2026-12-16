@@ -30017,7 +30017,12 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
 ${HOT_WGSL}
 `
 );
-function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = "cutout", folMode = 0, facts = false, cover = false) {
+function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = "cutout", folMode = 0, facts = false, cover = false, pine2 = false) {
+  const card = pine2 ? `if (part == 5) {
+        let mid = a.w >= 2.0;
+        o.leaf.y = a.w - select(0.0, 2.0, mid);
+        o.leaf.z = select(5.0, 2.0, mid);
+      }` : "";
   const solid = mode === "solid";
   const procVineWGSL = (
     /* wgsl */
@@ -30320,6 +30325,7 @@ ${cover ? `  if (COVER_ONLY) {
       else if (part == 35) { folL = 10; }
       else if (part == 32) { folL = 11; }
       o.leaf = vec4f(a.z, a.w, f32(folL), 100.0);
+      ${card}
       o.airA = vec4f(0.0, 0.0, 0.0, distance(F.cam.xyz, world));
     }
     return o;
@@ -30406,6 +30412,7 @@ ${cover ? `  if (COVER_ONLY) {
     let fireG = clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
     o.color = c;
     o.leaf = vec4f(a.z, a.w, f32(folL), 100.0 + fireG);
+    ${card}
     return o;
   }`}
 
@@ -30713,7 +30720,7 @@ fn shadePlant(v : VOut) -> vec4f {
   var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.62;
   ${folMode === 2 ? `
   let pxUV = max(length(dX.xy), length(dY.xy));
-  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${pine2 ? "select(8.0, 4.0, rawLayer == 2)" : "8.0"});
   let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
   if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
   let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
@@ -30785,7 +30792,15 @@ fn shadePlant(v : VOut) -> vec4f {
   let nrmFade = 1.0 - smoothstep(45.0, 150.0, distW);
   let N = normalize(wn0 + (tg * nx + bt * nz) * 0.62 * nrmFade);
 
-  if (rawLayer == 1 || rawLayer == 7 || rawLayer == 8) {
+  ${pine2 ? `if (rawLayer == 2 || rawLayer == 5) {
+    // Keep the lower needles in shade. Snow gathers on upward-facing
+    // tufts, leaving the branch structure visible in the middle views.
+    let cover = smoothstep(0.12,0.67,min(v.color.r,min(v.color.g,v.color.b)));
+    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72));
+    let needles = mix(vec3f(0.012,0.040,0.024), ta.rgb*ta.rgb*vec3f(.46,.55,.80), .64);
+    let scorch = smoothstep(.01,.08,v.color.r-v.color.g);
+    alb = mix(mix(needles, v.color, scorch),vec3f(.77,.82,.91),frosting*.89);
+  } else ` : ""}if (rawLayer == 1 || rawLayer == 7 || rawLayer == 8) {
     let snowAmt = smoothstep(0.35, 0.78, min(v.color.r, min(v.color.g, v.color.b)));
     if (snowAmt > 0.02) {
       let ridgeSnow = smoothstep(0.14, 0.62, N.y + 0.15 * (microAO - 0.75)) * snowAmt;
@@ -30820,7 +30835,7 @@ fn shadePlant(v : VOut) -> vec4f {
   if (r.a < 0.5) { discard; }
   return vec4f(r.rgb, 1.0);
 }
-${cover ? plantsCover(folMode) : ""}`}
+${cover ? plantsCover(folMode, pine2) : ""}`}
 `
   );
   if (!cover || solid) return out;
@@ -30837,9 +30852,9 @@ ${cover ? plantsCover(folMode) : ""}`}
   return vec4f(shadePlant(v).rgb, 1.0);
 }`);
 }
-function plantsCover(folMode) {
+function plantsCover(folMode, pine2) {
   const tex = `let pxUV = max(length(dX.xy), length(dY.xy));
-    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, 8.0);
+    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${pine2 ? "select(8.0, 4.0, rawLayer == 2)" : "8.0"});
     let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
     if (ta.a < cut) { discard; }`;
   return `@fragment fn fsCover(v : VOut) -> @location(0) vec4f {
@@ -31880,8 +31895,10 @@ var Plants = class {
       return { idx: op.concat(cut), opaqueCount: op.length, cutoutCount: cut.length, trunkCount: tEnd || op.length };
     };
     const verts = [], idx = [];
+    const snowPine = this.engine.aaa?.pine;
     for (const k of pl.kinds) {
-      const m = (TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name) || BUILD[k.name]();
+      const trial = k.name === "pine" && snowPine;
+      const m = trial && trial.close || (TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name) || BUILD[k.name]();
       if (!m) continue;
       const isTree = (REACH4[k.name] || 0) > 1e3;
       const pm = partitionMesh(m, isTree);
@@ -31899,10 +31916,14 @@ var Plants = class {
       for (const x of m.v) verts.push(x);
       for (const i of pm.idx) idx.push(i);
       if (FAR[k.name]) {
-        const f = FAR[k.name].build();
+        const f = trial ? trial.mid : FAR[k.name].build();
         extent(f.v);
         const pf = partitionMesh(f, isTree);
         kind.far = { firstIndex: idx.length, indexCount: pf.idx.length, opaqueCount: pf.opaqueCount, cutoutFirst: idx.length + pf.opaqueCount, cutoutCount: pf.cutoutCount, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
+        if (trial) {
+          kind.far.beyond = 40;
+          kind.far.byHeight = true;
+        }
         for (const x of f.v) verts.push(x);
         for (const i of pf.idx) idx.push(i);
       }
@@ -31936,8 +31957,8 @@ var Plants = class {
     const facts = this.facts = FACTS_ON;
     const pSolidSrc = plantsShader(this._farLo, this._farHi, "solid", 0, facts);
     const cover = this.cover = COVER_ON;
-    const pCutoutSrc = plantsShader(this._farLo, this._farHi, "cutout", folMode, facts, cover);
-    const pCutSrc = plantsCut(facts || cover ? plantsShader(this._farLo, this._farHi, "cutout", folMode) : pCutoutSrc);
+    const pCutoutSrc = plantsShader(this._farLo, this._farHi, "cutout", folMode, facts, cover, !!snowPine);
+    const pCutSrc = plantsCut(facts || cover ? plantsShader(this._farLo, this._farHi, "cutout", folMode, false, false, !!snowPine) : pCutoutSrc);
     const plantBufs = [
       { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }] },
       facts ? { arrayStride: FACT_FLOATS * 4, stepMode: "instance", attributes: [3, 4, 5, 6, 7, 8].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: "float32x4" })) } : { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "float32x4" }] }
@@ -32214,6 +32235,8 @@ var Plants = class {
       const tree = k.reach > 1e3;
       if (tree && noTrees) continue;
       const ch = k.chunks, far = k.reach * (tree ? 1 : scale) + half * 1.42, big = k.big;
+      const rise = k.far?.byHeight ? above : 0;
+      const midAt = k.far ? k.far.beyond * k.far.beyond - rise * rise : Infinity;
       let run = null, first = 0, count = 0, runD = 0;
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
@@ -32226,7 +32249,7 @@ var Plants = class {
             if (rim) shadowOnly(k, c, i);
             continue;
           }
-          if (k.small[c] * 7 * k.tall / ((Math.sqrt(d2) + half * 1.42) * mpp) < farHi) noteFar(k, ch[i], ch[i + 1]);
+          if (k.small[c] * 7 * k.tall / ((Math.sqrt(d2) + half * 1.42 + rise) * mpp) < farHi) noteFar(k, ch[i], ch[i + 1]);
           const g = big[c] * letGo * k.tall + half * 1.42;
           if (d2 > g * g) {
             note(k, ch[i], ch[i + 1]);
@@ -32242,7 +32265,7 @@ var Plants = class {
             continue;
           }
         }
-        const m = k.far && d2 > k.far.beyond * k.far.beyond ? k.far : k;
+        const m = d2 > midAt ? k.far : k;
         if (count && m === run && ch[i] === first + count && (!NEAR_ON || d2 > NEAR_JOIN * NEAR_JOIN && runD > NEAR_JOIN * NEAR_JOIN)) count += ch[i + 1];
         else {
           if (count) emitRun(run, k, tree, first, count, runD);
@@ -41523,6 +41546,48 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
+// src/gpu/pine.js
+function pineTrial(biome, query) {
+  return biome === "snow" && query.get("pine") === "1" && query.get("trees") !== "block";
+}
+function unpackPine(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const get = (i) => dv.getUint32(4 * i, true);
+  if (bytes.length < 64 || get(0) !== 827214160) throw Error("Bad pine header");
+  let at = 64;
+  const mesh2 = (k) => {
+    const n = get(k), count = get(k + 1), trunk = get(k + 2);
+    if (!n || n > 4096 || count % 3 || count > 12e3 || trunk % 3 || !trunk || trunk >= count || at + n * 40 + count * 2 > bytes.length) throw Error("Bad pine mesh");
+    const v = new Float32Array(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + at + n * 40));
+    at += n * 40;
+    const idx = Array.from(new Uint16Array(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + at + count * 2)));
+    at += count * 2;
+    if (!v.every(Number.isFinite) || idx.some((i) => i >= n)) throw Error("Bad pine vertex");
+    return { v, idx, trunk };
+  };
+  const close = mesh2(1), mid = mesh2(4), images = [];
+  for (let i = 7; i < 16; i++) {
+    const length = get(i);
+    if (length < 16 || at + length > bytes.length) throw Error("Missing pine texture");
+    images.push(bytes.subarray(at, at + length));
+    at += length;
+  }
+  if (at !== bytes.length) throw Error("Extra pine data");
+  return { close, mid, images };
+}
+async function readPine(fetchBin2, decode, folSize, impSize) {
+  try {
+    const bytes = await fetchBin2("./assets/pine-v1.bin", false);
+    if (!bytes) return null;
+    const { close, mid, images } = unpackPine(bytes);
+    const maps = await Promise.all(images.map((b, i) => decode(b, i < 6 ? folSize : impSize)));
+    return { close, mid, nearMaps: maps.slice(0, 3), midMaps: maps.slice(3, 6), farMaps: maps.slice(6) };
+  } catch (error) {
+    console.warn("Using original pine", error.message);
+    return null;
+  }
+}
+
 // src/gpu/aaapacks.js
 var MAGIC_WP = 1347898690;
 var MAGIC_PB = 1112558914;
@@ -41990,7 +42055,7 @@ async function parseWorldArtPack(device, buf) {
   artNrmTex.view = artNrmTex.createView({ dimension: "2d-array" });
   return { hasArt, artN: aN, artAlbTex, artNrmTex };
 }
-async function parseFoliagePack(device, buf) {
+async function parseFoliagePack(device, buf, pine2) {
   let LAYERS = 8, folVer = 0;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
@@ -42021,7 +42086,8 @@ async function parseFoliagePack(device, buf) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          const replacement = pine2 && ver === 3 && (t === 5 ? pine2.nearMaps : t === 2 ? pine2.midMaps : null);
+          jobs.push(replacement || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -42216,7 +42282,7 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
   barkNrmTex.view = barkNrmTex.createView({ dimension: "2d-array" });
   return { hasBark: true, barkN: dstN, barkAlbTex, barkNrmTex, own: true };
 }
-async function parseImpostorPack(device, buf) {
+async function parseImpostorPack(device, buf, pine2) {
   const LAYERS = 12;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
@@ -42243,7 +42309,7 @@ async function parseImpostorPack(device, buf) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          jobs.push(pine2 && t === 1 ? pine2.farMaps : Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -42442,7 +42508,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === "desert" || biomeId === "prairie" || biomeId === "snow" || biomeId === "jungle";
   const fetchFirst = async (a, b) => await fetchBin(a, false) || await fetchBin(b, false);
-  const [wpBuf, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
+  const trial = !off && typeof location !== "undefined" && pineTrial(biomeId, new URLSearchParams(location.search));
+  const [wpBuf, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
@@ -42450,14 +42517,16 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin("./assets/aaa/forest_bark_v1.bin", false),
     fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
-    fetchBin("./assets/aaa/fluidfx_v1.bin", false)
+    fetchBin("./assets/aaa/fluidfx_v1.bin", false),
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize()) : null
   ]);
+  const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im, fx2] = await Promise.all([
     uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
-    parseFoliagePack(device, fgBuf),
-    parseImpostorPack(device, imBuf),
+    parseFoliagePack(device, fgBuf, pine2),
+    parseImpostorPack(device, imBuf, pine2),
     parseFluidFxPack(device, fxBuf)
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
@@ -42506,6 +42575,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     hasPbr,
     pbrVer: pb.pbrVer,
     groundStatus: ground.status,
+    pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
@@ -55864,7 +55934,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
     const aTag = engine.aaa?.hasWater && engine.aaa?.hasFluidFx ? "phys+forest" : engine.aaa?.hasWater ? "water+forest" : engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "";
-    shell.setVersionTag(engine.aaa?.hasPbr ? packTag : [packTag, "basic ground"].filter(Boolean).join(" \xB7 "));
+    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && "basic ground", engine.aaa?.pine && "pine trial"].filter(Boolean).join(" \xB7 "));
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
     engine.onGpuDone = (no, ms) => {
@@ -55904,6 +55974,9 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       const sx = far.x - map.world.x0, sz = far.z - map.world.z0;
       player.place(sx, map.solidAt(sx, sz), sz, far.yaw);
       camera.yaw = far.yaw;
+    } else if (m.id === "snow" && params.get("at") === "pines" && !params.has("bench")) {
+      player.place(1010, map.solidAt(1010, 2240), 2240, 0.6);
+      camera.yaw = 0.6;
     } else if (m.id === "desert" && params.get("at") === "dune" && !params.has("bench")) {
       const x = 1714, z = 1543;
       player.place(x, map.solidAt(x, z), z, 0.4);
@@ -56760,6 +56833,7 @@ async function startBenchmark(kind) {
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
+        ...map.meta.id === "snow" ? [engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
