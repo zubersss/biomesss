@@ -28,12 +28,14 @@ import {
   GLBufferAttribute,
   HalfFloatType,
   HemisphereLight,
+  IcosahedronGeometry,
   InstancedBufferAttribute,
   InstancedBufferGeometry,
   InstancedInterleavedBuffer,
   IntType,
   InterleavedBuffer,
   InterleavedBufferAttribute,
+  LIGHT,
   Layers,
   LinearFilter,
   LinearMipmapLinearFilter,
@@ -55,6 +57,7 @@ import {
   PALETTE_OFFSET,
   PerspectiveCamera,
   PlaneGeometry,
+  PointLight,
   Quaternion,
   REVISION,
   RGBAFormat,
@@ -71,6 +74,7 @@ import {
   ShaderChunk,
   ShaderMaterial,
   Sphere,
+  SunLight,
   TRAVELLER_FLOATS,
   Texture,
   TravellerMotion,
@@ -87,19 +91,22 @@ import {
   WebGLRenderer,
   WebGLUtils,
   WindWake,
+  dawn,
   define_TREES_default,
   film,
   fluidSlices,
   fluidUrl,
+  lightPower,
   lowLod,
   phaseOn,
   pilot,
+  radiusOf,
   rainDemo,
   tempest,
   terrainDetail,
   weatherOn,
   windProfile
-} from "./chunk.BXID4PNA.js";
+} from "./chunk.7BVAD2ON.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -16253,7 +16260,15 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   scene.background = new Color(12113375);
   scene.fog = new FogExp2(scene.background, 38e-4);
   const sun = new DirectionalLight(16772296, 1.85);
-  scene.add(sun, sun.target, new HemisphereLight(15398399, 11707268, 1.6));
+  scene.add(sun, sun.target, dawn ? new HemisphereLight(12770303, 12294004, 1.35) : new HemisphereLight(15398399, 11707268, 1.6));
+  const globe = lightPower ? new SunLight() : null;
+  let point, bulb;
+  if (globe) {
+    point = new PointLight(16756313, 0, 12);
+    bulb = new Mesh(new IcosahedronGeometry(0.24, 1), new MeshBasicMaterial({ color: 16768395 }));
+    scene.add(point, bulb);
+    touch.setSel(LIGHT);
+  }
   sun.castShadow = true;
   sun.shadow.mapSize.set(512, 512);
   Object.assign(sun.shadow.camera, { left: -65, right: 65, bottom: -65, top: 65, far: 320 });
@@ -16267,7 +16282,7 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   const air = weather(scene, map);
   const composer = finish(renderer, scene, eye);
   const style = document.createElement("style");
-  style.textContent = ".tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}";
+  style.textContent = (globe ? ".tc-btn.tc-sun," : ".tc-pad,.tc-size,.tc-aim,") + ".tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter{display:none!important}";
   document.head.appendChild(style);
   camera.zeroToOne = false;
   camera.far = 700;
@@ -16276,6 +16291,7 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
     const [x, z] = map.meta.start;
     player.place(x, floor(x, z), z, map.meta.startYaw || 0);
     camera.snap(player);
+    globe?.reset();
     renderer.shadowMap.needsUpdate = true;
   }
   reset();
@@ -16297,6 +16313,20 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
     player.stormWall(dt, map.size, 80, null);
     touch.setFlying(player.flying, player.fast);
     camera.update(dt, touch.lookDX, touch.lookDY, player, width / Math.max(1, height), floor);
+    if (globe) {
+      const c = touch.cast, a = camera.yaw, sn = Math.sin(a), cs = Math.cos(a);
+      const d = camera.aim.hit ? Math.min(24, Math.hypot(camera.aim.x - x, camera.aim.z - z)) : 6;
+      const r = radiusOf(touch.area, LIGHT);
+      if (c.pressed) globe.place(map, x + sn * d, z - cs * d, r);
+      if (c.down) globe.aim(dt, x + sn * d, z - cs * d, r, Math.min(1, c.heldMs / 2200));
+      if (c.released && c.hasDir) globe.launch(c.dx * cs + c.dy * sn, c.dx * sn - c.dy * cs, 12 + 24 * c.mag);
+      globe.update(dt, map);
+      point.position.set(globe.x, globe.y, globe.z);
+      point.intensity = globe.power * 47;
+      point.distance = globe.radius;
+      bulb.visible = globe.power > 0;
+      bulb.position.copy(point.position);
+    }
     touch.take(t);
     eye.matrixWorld.fromArray(camera.view).invert();
     eye.matrixWorld.decompose(eye.position, eye.quaternion, eye.scale);
