@@ -11,6 +11,7 @@ export const steadySky = dawn && q.get('steady') !== '0';
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const relief = rayBake && q.get('relief') !== '0' && !q.has('ground');
+export const transport = relief && q.get('transport') !== '0';
 export const forestLight = dawn && q.get('forestlight') !== '0' && q.get('imp') !== '1024' && q.get('canopy') !== '0';
 export const boughs = dawn && q.get('boughs') !== '0' && q.get('treefar') !== '0' && q.get('trees') !== 'block';
 export const orbit = dawn && q.get('orbit') !== '0';

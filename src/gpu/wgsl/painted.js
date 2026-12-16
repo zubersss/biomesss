@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from '
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, mobileLand, relief } from '../../core/mobile.js';
+import { village, meadow, mobileLand, relief, transport } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -1479,6 +1479,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   c *= farTone;
+  ${transport?`// Finer relief no longer resolves in flight. Use the already
+  // filtered, world-anchored 41 and 331 metre bands instead of
+  // looking up the close material again at a larger scale.
+  let reliefFar=smoothstep(.13,.65,px)*(1.-max(ice,glass))*(1.-.74*canopy);
+  let strata=(nMid.r-nMid.b)*.28+(nFar.g-nFar.r)*.32;
+  c*=1.+reliefFar*clamp(strata,-.15,.15);`:''}
   // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
   // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Loam & Grass Thatch,
   //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Rainforest Floor
@@ -1507,8 +1513,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     } else if (mudK > 0.34) {
       pTile = 2u; pScale = 2.6; pNrmW = 0.62; pAlbW = 0.88;
     } else if (sandCover > 0.42) {
-      pTile = 0u; pScale = 2.5; pNrmW = 0.58 * (1.0 - 0.55 * tread); pAlbW = 0.84;
-      pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
+      pTile = 0u; pScale = ${transport?'3.25':'2.5'}; pNrmW = 0.58 * (1.0 - 0.55 * tread); pAlbW = 0.84;
+      ${transport?`// Move the grid origin in whole tiles. At the 10 km world
+      // offset a single float increment used to cover several close pixels.
+      let centre=floor(F.cam.xz);
+      let offset=F.world.xy+centre;
+      let delta=v.detailOffset+fract(F.cam.xz);
+      let side=vec2f(-wd.y,wd.x);
+      let origin=fract(vec2f(dot(offset,wd),dot(offset,side))/pScale);
+      // Uneven wind combs out short ridges. Both warps are world-locked.
+      pCoord=vec2f(dot(delta,wd),dot(delta,side))+origin*pScale+
+        .38*(nMid.gb-.5)+.135*(nNear.ab-.5);`:`pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));`}
     } else if (rockAmt > 0.34 || slope > 0.48) {
       pTile = select(select(4u, 6u, isJungle), 1u, isDesert);
       pScale = 4.2; pNrmW = 0.74; pAlbW = 0.90;
@@ -1524,17 +1539,18 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(px * 0.68 * baseNf / pScale, 1.0)), 0.0);
+    let lodP = max(log2(max(${transport?'microPx * .94':'px * 0.68'} * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
     let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
-    let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
+    let lodP = log2(max(${transport?'microPx * 1.22':'px'} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
     let pb = pbrMipTap(pTile, pUv, lodP);`}
     // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;
     let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.015);
-    let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * 0.82 + 0.24, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
+    // Match exposure without dividing away most of the material grain.
+    let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * ${transport?'0.63 + 0.39':'0.82 + 0.24'}, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
     let pbrTint = c * clamp(pbrLuma * 2.8, 0.38, 1.48);
     c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)

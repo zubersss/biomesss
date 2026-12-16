@@ -47,7 +47,9 @@ ok(plants.includes('this.engine.farView[3] = CROWN_STYLE[map.meta.id] || 2;'), '
   const a = painted.indexOf('var pTile = 3u;'), b = a < 0 ? -1 : painted.indexOf('pTile = 7u;', a), c = b < 0 ? -1 : painted.indexOf('}', b);
   const block = c < 0 ? '' : painted.slice(a, c + 1).replace(/\s+/g, ' ');
   const pin = createHash('sha256').update(block).digest('hex');
-  ok(pin === '32978981de2f3068ead8b64689b902fa2bfbe5217f84fa1396daf401bdcb9bba', `the ground shader chooses its material as it did when groundLayersFor was written (now ${pin})`);
+  // Transport changes the sand UV and scale. Sand still uses slot 0,
+  // desert rock slot 1, and only jungle uses slot 7 for ground cover.
+  ok(pin === 'd5395b7dd6deb6eef6fe9929b1e67694d3acbde4d1bf17ad8ad226d742724902', `unexpected change to ground material selection (now ${pin})`);
 }
 
 // ---- the shipped files
