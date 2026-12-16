@@ -6,16 +6,19 @@ import {
   DoubleSide,
   FrontSide,
   Line3,
+  MAX_WAKES,
   Matrix4,
   Plane,
   REVISION,
   Ray,
+  STRIDE,
   TRAVELLER_FLOATS,
   TravellerMotion,
   Triangle,
   Vector2,
   Vector3,
   WeatherBudget,
+  WindWake,
   blockTrees,
   bypass,
   cappedDisplay,
@@ -24,6 +27,8 @@ import {
   define_WEATHER_default,
   define_WORKERS_default,
   directPicture,
+  fluidSlices,
+  fluidUrl,
   homes,
   meadow,
   mobileLand,
@@ -34,10 +39,12 @@ import {
   scatter,
   skyScale,
   startResolution,
+  tempest,
   village,
   weatherOn,
-  wildlife
-} from "./chunk.GNWGUY7Z.js";
+  wildlife,
+  windProfile
+} from "./chunk.BXID4PNA.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -15326,8 +15333,8 @@ function layout(device, label, entries) {
   l.entries = entries;
   return l;
 }
-function bindGroup(device, label, layout3, resources) {
-  return device.createBindGroup({ label, layout: layout3, entries: resources.map((r, i) => ({
+function bindGroup(device, label, layout3, resources2) {
+  return device.createBindGroup({ label, layout: layout3, entries: resources2.map((r, i) => ({
     binding: layout3.entries[i].binding,
     resource: r instanceof GPUBuffer ? { buffer: r } : r
   })) });
@@ -26034,14 +26041,133 @@ var ScatterBudget = class {
 };
 
 // src/gpu/wgsl/weather.js
-var WEATHER = (
+var resources = (
   /* wgsl */
   `
+struct Puff { centre:vec4f, motion:vec4f, tip:vec4f }
+struct Wake { counts:vec4f, cloud:array<Puff,${MAX_WAKES}> }
+@group(1) @binding(0) var<uniform> W:Wake;
+@group(1) @binding(1) var fluid:texture_2d_array<f32>;
+@group(1) @binding(2) var linearFx:sampler;
+@group(1) @binding(3) var eddies:texture_2d<f32>;
+@group(1) @binding(4) var repeatFx:sampler;
+`
+);
+var drawWake = (tile) => (
+  /* wgsl */
+  `
+  if(id>=u32(W.counts.x)){
+    let a=W.cloud[id-u32(W.counts.x)];
+    let age=a.motion.x;
+    let kind=a.motion.w;
+    let trail=kind==1.;
+    let mist=trail || kind==2.;
+    let clip=toClip(a.centre.xyz);
+    if(trail){
+      // Each pair of tips belongs to the same world-space trail. Shorten
+      // segments near the lens before perspective division during fast turns.
+      let front=toClip(a.tip.xyz);
+      if(max(clip.w,front.w)<1. || a.motion.z<=0.){
+        o.pos=vec4f(2.,2.,0.,1.);
+        return o;
+      }
+      let tail=mix(clip,front,clamp((1.-clip.w)/max(.001,front.w-clip.w),0.,1.));
+      let lead=mix(front,clip,clamp((1.-front.w)/max(.001,clip.w-front.w),0.,1.));
+      let middle=mix(tail,lead,t);
+      // Derive the width direction at the node. Two strips sharing the
+      // same point must agree there, including in a steep bank.
+      let origin=toClip(F.player.xyz+vec3f(0.,.92,0.));
+      let d=(origin.xy/max(origin.w,.1)-middle.xy/middle.w)*F.viewport.xy;
+      let across=vec2f(-d.y,d.x)*inverseSqrt(max(1.,dot(d,d)));
+      let at=mix(age,a.tip.w,t);
+      let r=min(.067*middle.w,a.centre.w*(.13+.87*smoothstep(.0,.42,at)));
+      let offset=side*across*r*2.*F.viewport.zw/F.misc.w;
+      o.pos=middle+vec4f(offset,0.,0.);
+      o.shape=vec2f(side,at);
+      o.info=vec4f(floor(30.+17.*sin(F.cam.w*2.4)),1.,1.,.032);
+      let alpha=a.motion.z*smoothstep(1.,3.8,middle.w)*smoothstep(0.,.06,at)*(1.-smoothstep(.48,1.,at));
+      let hue=select(vec3f(.69,.92,1.14),vec3f(.23,.55,.88),W.counts.w>.5);
+      o.light=vec4f(hue*(.58+.31*F.sunColor.a),alpha);
+      return o;
+    }
+    let depth=clip.w;
+    let heightAtEye=max(.0001,F.misc.w*F.viewport.y*depth);
+    let radius=min(a.centre.w,heightAtEye*.148);
+    let near=smoothstep(.85,4.2,depth);
+    let dist=1.-smoothstep(85.,165.,depth);
+    if(near*dist<.001 || abs(clip.x)>1.38*depth || abs(clip.y)>1.38*depth){
+      o.pos=vec4f(2.,2.,0.,1.);
+      return o;
+    }
+    let halfY=select(.52,1.02,kind>=2.);
+    let twist=a.motion.y*select(.72,1.62,kind==3.);
+    let axis=vec2f(cos(twist),sin(twist));
+    let offset=radius*(side*axis+halfY*v*vec2f(-axis.y,axis.x));
+    o.pos=toClipWhole(a.centre.xyz+right*offset.x+up*offset.y,a.centre.xyz);
+    let texels=${tile}.;
+    let lod=clamp(log2(max(1.,texels*F.misc.w*depth/(2.*radius*halfY))),0.,2.);
+    let cell=floor(min(age*64.,63.));
+    let layer=select(2.,3.,mist);
+    o.info=vec4f(cell,layer,lod,.5*exp2(ceil(lod))/texels);
+    o.shape=vec2f(side*select(1.,-1.,twist<0.),v);
+    let spin0=a.motion.y/(.38+age);
+    o.noise=o.shape*vec2f(.47,.33)+vec2f(spin0*3.+age*.25,spin0-age*.36);
+    let ambient=F.skyHorizon.rgb*.52+F.skyTop.rgb*.16;
+    let light=ambient+F.sunColor.rgb*(.48*F.sunColor.a*(1.-.7*F.skyTop.w));
+    let sand=mix(F.pal[11].rgb,vec3f(.93,.64,.38),.28);
+    let powder=select(sand,vec3f(.54,.72,.97),W.counts.w>.5);
+    let reflectance=select(powder,vec3f(.79,.94,1.09),mist);
+    let col=reflectance*(light+select(.06,.26,mist));
+    o.light=vec4f(col,a.motion.z*near*dist);
+    return o;
+  }
+`
+);
+var shadeWake = (
+  /* wgsl */
+  `
+  if(i.info.y>0.){
+    let cell=u32(i.info.x);
+    let corner=vec2f(f32(cell&7u),f32(cell>>3u));
+    let trail=i.info.y==1.;
+    var uv=select(i.shape*vec2f(.5,-.5)+.5,vec2f(.5+i.shape.x*.35,.32+i.shape.y*.55),trail);
+    var turbulence=vec4f(.5);
+    if(!trail){
+      // Reuse the terrain's tiled field to disturb each volume's outline.
+      // The phase moves with that parcel, independent of the camera.
+      turbulence=textureSampleLevel(eddies,repeatFx,i.noise,i.info.z+1.);
+      uv+=(turbulence.rg-.5)*.21;
+    }
+    let local=clamp(uv,vec2f(i.info.w),vec2f(1.-i.info.w));
+    let f=textureSampleLevel(fluid,linearFx,(corner+local)*.125,select(i32(i.info.y),3,trail),i.info.z);
+    if(trail){
+      let centre=max(0.,1.-i.shape.x*i.shape.x);
+      let a=i.light.a*centre*centre*(.62+.38*f.a);
+      let core=1.-smoothstep(0.,.25,abs(i.shape.x));
+      return vec4f((i.light.rgb+.35*core)*a,a);
+    }
+    let sun=vec2f(dot(F.sunDir.xyz,F.camRight.xyz),dot(F.sunDir.xyz,F.camUp.xyz));
+    let lit=clamp(.56+.53*f.b+.44*dot(sun,f.rg-.5),.38,1.3);
+    let feather=1.-smoothstep(.02,.66,dot(i.shape,i.shape));
+    let detail=smoothstep(.15,.86,mix(turbulence.a,turbulence.b,.32));
+    let alpha=i.light.a*f.a*feather*detail;
+    return vec4f(i.light.rgb*lit*alpha,alpha);
+  }
+`
+);
+function weatherShader(fit = null, fxN = 0) {
+  const pollen = fit ? `F.drift.zw*${fit.pollen}-F.world.xy` : "air*age*.14";
+  const fall = fit ? `F.drift.zw*select(${fit.rain},${fit.snow},snow)-F.world.xy` : "air*age*.56";
+  return (
+    /* wgsl */
+    `
 ${FRAME}
+${fxN ? resources : ""}
 struct WeatherVertex {
   @builtin(position) pos:vec4f,
   @location(0) shape:vec2f,
   @location(1) light:vec4f
+  ${fxN ? ", @location(2) @interpolate(flat) info:vec4f, @location(3) noise:vec2f" : ""}
 }
 @vertex fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32,
                @location(0) seed:vec4f)->WeatherVertex{
@@ -26051,15 +26177,17 @@ struct WeatherVertex {
   let side=f32(i%2u)*2.-1.;
   let t=f32(i/2u)/3.;
   let v=t*2.-1.;
+  var o:WeatherVertex;
+  ${fxN ? drawWake(fxN / 8) : ""}
   var p=F.player.xyz;
-  let air=F.wind.xy*min(10.,F.wind.z);
+  let air=${fxN && fit ? "W.counts.yz" : "F.wind.xy*min(10.,F.wind.z)"};
   let counts=F.worldx[0];
   var rgba=vec4f(0.);
   if(f32(id)<counts.y){
     // Anchor a repeating volume in world space. Slow settling and a lateral
     // gust create drifting arcs even when the camera is stationary.
     let y=fract(seed.z-age*(.041+.017*seed.w));
-    let drift=air*age*.14+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
+    let drift=${pollen}+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
     let d=(fract(seed.xy+(drift-p.xz)/14.)-.5)*14.;
     p+=vec3f(d.x,.12+3.2*y,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.92);
@@ -26083,26 +26211,27 @@ struct WeatherVertex {
     let snow=counts.w<0.;
     let speed=select(12.+5.*seed.w,1.25+seed.w,snow);
     let fall=fract(seed.z+age*(speed/12.));
-    let gust=air*age*.56+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
+    let gust=${fall}+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
     let d=(fract(seed.xy+(gust-F.cam.xz)/18.)-.5)*18.;
     p=F.cam.xyz+vec3f(d.x,(.5-fall)*12.,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
-    p+=right*r*side+v*select(vec3f(.56*air.x,-speed,.56*air.y)*.013,up*r*1.45,snow);
+    p+=right*r*side+v*select(vec3f(${fit?.rain ?? 0.56}*air.x,-speed,${fit?.rain ?? 0.56}*air.y)*.013,up*r*1.45,snow);
     let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
-  var o:WeatherVertex;
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;
   return o;
 }
 @fragment fn fs(i:WeatherVertex)->@location(0) vec4f{
+  ${fxN ? shadeWake : ""}
   let a=i.light.a*max(0.,1.-dot(i.shape,i.shape));
   return vec4f(i.light.rgb*a,a);
 }
 `
-);
+  );
+}
 
 // src/gpu/farlight.js
 var WG = 8;
@@ -41324,7 +41453,7 @@ var PART_CARD = (
 struct PartCard { side : vec4f, rise : vec4f, color : vec4f }
 `
 );
-function particleLookShader(hasFx = false) {
+function particleLookShader(hasFx = false, fluidV2 = false) {
   return (
     /* wgsl */
     `
@@ -41474,6 +41603,17 @@ fn paceAt(xz : vec2f) -> f32 {
   // drawn at all (the haze has it); near flakes are as they were
   // (to a third by 50 m since build 937, flakes a half larger: the owner could barely see a freeze's snow)
   if (kind == 2) { fade *= mix(1.0, 0.33, smoothstep(12.0, 50.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
+  ${fluidV2 ? `// Rain and snowfall enter 8-25 m above the eye. Hide the birth
+  // plane and leave distant precipitation to the storm haze. Ground
+  // impacts and snow torn from the ground keep their immediate response.
+  if (kind == 2 || kind == 4) {
+    let rain=kind==4;
+    let birth=select(9.,4.,rain)-pt.life;
+    fade *= smoothstep(0.,select(.86,.42,rain),birth);
+    fade *= 1.-smoothstep(14.,select(74.,54.,rain),centre.w);
+    size *= 1.-.38*smoothstep(8.,39.,centre.w);
+    if(fade<.008){cards[ii].rise=hidden;return;}
+  }` : ""}
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
@@ -41564,7 +41704,7 @@ fn paceAt(xz : vec2f) -> f32 {
   );
 }
 var PARTICLE_LOOK = particleLookShader(false);
-function particleDrawShader(hasFx = false) {
+function particleDrawShader(hasFx = false, fluidV2 = false) {
   return (
     /* wgsl */
     `
@@ -41602,14 +41742,18 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let layer = clamp(sh - 10, 0, 3);
     let fr = u32(clamp(v.phase, 0.0, 0.999) * 63.99);
     let c01 = v.uv * 0.5 + 0.5;
-    let uv = (vec2f(f32(fr & 7u), f32(fr >> 3u)) + clamp(vec2f(c01.x, 1.0 - c01.y), vec2f(0.015), vec2f(0.985))) * 0.125;
     let dim = f32(textureDimensions(tFluidFx).x);
     let lod = clamp(log2(max(max(fw.x, fw.y) * 0.0625 * dim, 1.0)), 0.0, 2.0);
+    let border = ${fluidV2 ? "4.0 * exp2(ceil(lod)) / dim" : "0.015"};
+    let uv = (vec2f(f32(fr & 7u), f32(fr >> 3u)) + clamp(vec2f(c01.x, 1.0 - c01.y), vec2f(border), vec2f(1.0-border))) * 0.125;
     let fx = textureSampleLevel(tFluidFx, sFol, uv, layer, lod);
     if (layer == 0) {
       let lum = max(v.color.r, max(v.color.g, v.color.b));
       let fireC = (fx.rgb * fx.rgb * 1.45 + fx.rgb * 0.35) * (lum * 2.15);
-      return vec4f(fireC, 0.0);
+      ${fluidV2 ? `// The integration encoded both emission and absorption. Absorb a
+      // little of the background so a flame also reads against bright snow.
+      let absorption = fx.a * min(0.36, 1.25 * lum);
+      return vec4f(fireC * vec3f(1.12,0.92,0.72), absorption);` : "return vec4f(fireC, 0.0);"}
     }
     let sR = dot(F.sunDir.xyz, F.camRight.xyz);
     let sU = dot(F.sunDir.xyz, F.camUp.xyz);
@@ -42576,6 +42720,19 @@ async function parseFluidFxPack(device, buf) {
   fluidFxTex.view = fluidFxTex.createView({ dimension: "2d-array" });
   return { hasFluidFx, fxN: fN, fluidFxTex };
 }
+async function loadFluid(device, bytes, trial) {
+  if (trial && fluidSlices(bytes)) {
+    try {
+      const pack = await parseFluidFxPack(device, bytes);
+      pack.fluidV2 = pack.hasFluidFx;
+      return pack;
+    } catch (err) {
+      console.warn("Fluid v2 decode failed", err);
+    }
+  }
+  const base = trial ? await fetchBin("./assets/aaa/fluidfx_v1.bin", false) : bytes;
+  return parseFluidFxPack(device, base);
+}
 async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === "desert" || biomeId === "prairie" || biomeId === "snow" || biomeId === "jungle";
@@ -42589,7 +42746,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin("./assets/aaa/forest_bark_v1.bin", false),
     fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
-    fetchBin("./assets/aaa/fluidfx_v1.bin", false),
+    fetchBin(tempest ? fluidUrl : "./assets/aaa/fluidfx_v1.bin", false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0") : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
@@ -42599,7 +42756,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf, pine2),
     parseImpostorPack(device, imBuf, pine2),
-    parseFluidFxPack(device, fxBuf)
+    loadFluid(device, fxBuf, !off && tempest)
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
@@ -42641,6 +42798,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     impAlbTex: im.impAlbTex,
     impNrmTex: im.impNrmTex,
     fluidFxTex: fx2.fluidFxTex,
+    fluidV2: !!fx2.fluidV2,
     hasGI,
     hasWind,
     hasLut,
@@ -45189,14 +45347,14 @@ var Engine = class {
     this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true)]);
     this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
-    this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], particleDrawShader(hasFluidFx), {
+    this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
     this.lPartAirFrame = layout(device, "particles air frame", [L.ubo(0, "c"), L.tex(1, "c", "float", "2d-array"), L.samp(2, "c")]);
     this.lPartAir = layout(device, "particles air", [L.buf(0, "c", true), L.buf(1, "c")]);
-    this.pPartAir = await computePipeline(device, "particles air", [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx));
+    this.pPartAir = await computePipeline(device, "particles air", [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, "particles air frame " + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
     this.bgPartAir = bindGroup(device, "particles air", this.lPartAir, [this.sim.particleBuf, this.partCards]);
     this.lDevil = layout(device, "devils", [L.tex(0, "f"), L.samp(1, "f")]);
@@ -45218,7 +45376,22 @@ var Engine = class {
       const seeds = new Float32Array(define_WEATHER_default);
       this.weatherVB = device.createBuffer({ label: "weather instances", size: seeds.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
       device.queue.writeBuffer(this.weatherVB, 0, seeds);
-      this.pWeather = await renderPipeline(device, "wind and precipitation", [this.lFrame], WEATHER, {
+      const groups = [this.lFrame];
+      if (aaa.fluidV2) {
+        const lWake = layout(device, "fluid wake", [
+          L.ubo(0, "v"),
+          L.tex(1, "f", "float", "2d-array"),
+          L.samp(2, "f"),
+          L.tex(3, "f"),
+          L.samp(4, "f")
+        ]);
+        this.wake = new WindWake(map2, this.sim);
+        this.wakeBuffer = uniformBuffer(device, "wind volumes", this.wake.data.length);
+        this.bgWake = bindGroup(device, "fluid wake", lWake, [this.wakeBuffer, aaa.fluidFxTex.view, this.sFol, this.noiseTex.view, this.sTri]);
+        groups.push(lWake);
+      }
+      const airShader = weatherShader(windProfile(map2.meta.id), aaa.fluidV2 ? aaa.fxN : 0);
+      this.pWeather = await renderPipeline(device, "wind and precipitation", groups, airShader, {
         topology: "triangle-strip",
         buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
         targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
@@ -45568,6 +45741,15 @@ var Engine = class {
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
     this.weatherCount = this.weatherBudget && this.parts.particles ? this.weatherBudget.prepare(u, scene2, this.sim.probe[52], this.map.meta.id === "snow") : 0;
+    if (this.wake) {
+      if (this.parts.particles) {
+        const scale = this.weatherBudget.scale * (1 - 0.7 * u[74]);
+        const count = this.wake.update(scene2.dt, scene2.player, wnd, Math.abs(u[419]), scale, scene2.whirls, this.sim.streams, this._rings);
+        this.wake.data[0] = this.weatherCount;
+        this.weatherCount += count;
+        if (this.weatherCount) device.queue.writeBuffer(this.wakeBuffer, 0, this.wake.data, 0, 4 + STRIDE * count);
+      } else this.wake.reset();
+    }
     u.set(bp, 424);
     u.set(cam.viewProj, 460);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
@@ -45775,6 +45957,7 @@ var Engine = class {
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather);
       mp.setVertexBuffer(0, this.weatherVB);
+      if (this.bgWake) mp.setBindGroup(1, this.bgWake);
       mp.draw(8, this.weatherCount);
       c.draws++;
       c.tris += this.weatherCount * 6;
@@ -45849,6 +46032,7 @@ var Engine = class {
   shift(dx, dz) {
     const map2 = this.map, n = map2.n, sim = this.sim;
     sim.shift(dx, dz);
+    this.wake?.shift(dx, dz);
     if (map2.paint) {
       const di = Math.round(dx / map2.cell), dj = Math.round(dz / map2.cell), enc = this.device.createCommandEncoder({ label: "ground kinds move" }), sc = sim.scratch["rgba8unorm"];
       enc.copyTextureToTexture({ texture: this.paintTex, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: sc, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [n - Math.abs(di), n - Math.abs(dj), 1]);
@@ -46912,6 +47096,8 @@ var Engine = class {
     this.plants = null;
     this.flowers = null;
     this.folk = null;
+    this.wake = null;
+    this.bgWake = null;
   }
 };
 
@@ -52009,7 +52195,7 @@ var WORD = { every: 0.5, reach: 25, takes: 1.5, said: 150, apart: 3.5 };
 var CARRY = { near: 9, tall: 6 };
 var TOUCH = { body: 0.42, tall: 1.8, nudge: 1, up: 0.32, knock: 3.2, hurt: 7 };
 var BLAME = { memory: 3, on: 6, foe: 20, close: 6, lost: 8 };
-var WEATHER2 = { wide: 60, whole: 400 };
+var WEATHER = { wide: 60, whole: 400 };
 var SAW = {
   fly: "They saw you fly.",
   blink: "They saw you vanish into thin air.",
@@ -52732,7 +52918,7 @@ var Folk = class {
       if (v) v.hitBy = id;
       if (h.herd) h.herd.hitBy = id;
     }
-    const whole = e.r > WEATHER2.whole, wide = e.r > WEATHER2.wide;
+    const whole = e.r > WEATHER.whole, wide = e.r > WEATHER.wide;
     const sx = e.x - e.x0, sz = e.z - e.z0, s2 = sx * sx + sz * sz;
     for (const c of this.creatures) {
       if (c.gone || c.hidden) continue;
@@ -55904,7 +56090,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.DMVORSAX.js"),
+    import("./fallback.XXJ7FJ7P.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -56006,7 +56192,12 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
     const aTag = engine.aaa?.hasWater && engine.aaa?.hasFluidFx ? "phys+forest" : engine.aaa?.hasWater ? "water+forest" : engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "";
-    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && "basic ground", engine.aaa?.pine && (engine.aaa.pine.canopy ? "snow canopy" : "pine trial")].filter(Boolean).join(" \xB7 "));
+    shell.setVersionTag([
+      packTag,
+      !engine.aaa?.hasPbr && "basic ground",
+      engine.aaa?.pine && (engine.aaa.pine.canopy ? "snow canopy" : "pine trial"),
+      tempest && (engine.aaa?.fluidV2 ? "Tempest" : "fluid fallback")
+    ].filter(Boolean).join(" \xB7 "));
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
     engine.onGpuDone = (no, ms) => {
@@ -56065,6 +56256,22 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       player.place(x, map.solidAt(x, z), z, 0);
     } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
+    if (devils[0].demo) {
+      devils[0].demo = false;
+      devils[0].life = 0;
+      scene.whirlOn[1] = 0;
+    }
+    if (params.get("demo") === "vortex" && !params.has("bench") && (m.id === "snow" && params.get("at") === "pines" || m.id === "desert" && params.get("at") === "dune")) {
+      const v = devils[0];
+      v.x = player.x + 23 * Math.sin(player.yaw) - 8;
+      v.z = player.z - 23 * Math.cos(player.yaw) - 2;
+      v.T = 22;
+      v.life = 17;
+      v.wob = 3.1;
+      v.s = 0.7;
+      v.demo = true;
+      scene.whirlOn[1] = m.id === "snow" ? 3 : 0;
+    }
     if (movement) {
       let worker = null;
       if (params.get("bvh") !== "0") {
@@ -56186,10 +56393,14 @@ function updateWhirls(dt) {
     }
     const s = v.life > 0 ? v.s : 0;
     const k = (i + 1) * 4;
+    if (v.demo && v.life <= 0) {
+      v.demo = false;
+      scene.whirlOn[i + 1] = 0;
+    }
     sd[k] = v.x;
     sd[k + 1] = v.z;
     sd[k + 2] = 9;
-    sd[k + 3] = s * 17;
+    sd[k + 3] = s * (v.demo ? 30 : 17);
     vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
   }
   sd[3] = 0;
@@ -56914,6 +57125,9 @@ async function startBenchmark(kind) {
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
+        ...tempest || windProfile(map.meta.id) ? [
+          `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
+        ] : [],
         folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
@@ -56979,6 +57193,7 @@ shell.onMenu = (act2) => {
   } else if (act2 === "reset" && engine) {
     if (folk) folk.reset();
     engine.sim.reset();
+    engine.wake?.reset();
     engine.flowers.clearGrown();
     powers.reset();
     engine.cuts?.reset();

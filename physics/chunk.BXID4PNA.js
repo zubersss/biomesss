@@ -413,7 +413,7 @@ function ceilPowerOfTwo(value) {
 function floorPowerOfTwo(value) {
   return Math.pow(2, Math.floor(Math.log(value) / Math.LN2));
 }
-function setQuaternionFromProperEuler(q2, a, b, c, order) {
+function setQuaternionFromProperEuler(q3, a, b, c, order) {
   const cos2 = Math.cos;
   const sin2 = Math.sin;
   const c2 = cos2(b / 2);
@@ -426,22 +426,22 @@ function setQuaternionFromProperEuler(q2, a, b, c, order) {
   const s3_1 = sin2((c - a) / 2);
   switch (order) {
     case "XYX":
-      q2.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
+      q3.set(c2 * s13, s2 * c1_3, s2 * s1_3, c2 * c13);
       break;
     case "YZY":
-      q2.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
+      q3.set(s2 * s1_3, c2 * s13, s2 * c1_3, c2 * c13);
       break;
     case "ZXZ":
-      q2.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
+      q3.set(s2 * c1_3, s2 * s1_3, c2 * s13, c2 * c13);
       break;
     case "XZX":
-      q2.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
+      q3.set(c2 * s13, s2 * s3_1, s2 * c3_1, c2 * c13);
       break;
     case "YXY":
-      q2.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
+      q3.set(s2 * c3_1, c2 * s13, s2 * s3_1, c2 * c13);
       break;
     case "ZYZ":
-      q2.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
+      q3.set(s2 * s3_1, s2 * c3_1, c2 * s13, c2 * c13);
       break;
     default:
       warn("MathUtils: .setQuaternionFromProperEuler() encountered an unknown order: " + order);
@@ -1669,8 +1669,8 @@ var Quaternion = class {
    * @param {Quaternion} q - The quaternion to compute the angle with.
    * @return {number} The angle in radians.
    */
-  angleTo(q2) {
-    return 2 * Math.acos(Math.abs(clamp(this.dot(q2), -1, 1)));
+  angleTo(q3) {
+    return 2 * Math.acos(Math.abs(clamp(this.dot(q3), -1, 1)));
   }
   /**
    * Rotates this quaternion by a given angular step to the given quaternion.
@@ -1680,11 +1680,11 @@ var Quaternion = class {
    * @param {number} step - The angular step in radians.
    * @return {Quaternion} A reference to this quaternion.
    */
-  rotateTowards(q2, step) {
-    const angle = this.angleTo(q2);
+  rotateTowards(q3, step) {
+    const angle = this.angleTo(q3);
     if (angle === 0) return this;
     const t = Math.min(1, step / angle);
-    this.slerp(q2, t);
+    this.slerp(q3, t);
     return this;
   }
   /**
@@ -1777,8 +1777,8 @@ var Quaternion = class {
    * @param {Quaternion} q - The quaternion.
    * @return {Quaternion} A reference to this quaternion.
    */
-  multiply(q2) {
-    return this.multiplyQuaternions(this, q2);
+  multiply(q3) {
+    return this.multiplyQuaternions(this, q3);
   }
   /**
    * Pre-multiplies this quaternion by the given one.
@@ -1786,8 +1786,8 @@ var Quaternion = class {
    * @param {Quaternion} q - The quaternion.
    * @return {Quaternion} A reference to this quaternion.
    */
-  premultiply(q2) {
-    return this.multiplyQuaternions(q2, this);
+  premultiply(q3) {
+    return this.multiplyQuaternions(q3, this);
   }
   /**
    * Multiplies the given quaternions and stores the result in this instance.
@@ -2272,9 +2272,9 @@ var Vector3 = class {
    * @param {Quaternion} q - The Quaternion.
    * @return {Vector3} A reference to this vector.
    */
-  applyQuaternion(q2) {
+  applyQuaternion(q3) {
     const vx = this.x, vy = this.y, vz = this.z;
-    const qx = q2.x, qy = q2.y, qz = q2.z, qw = q2.w;
+    const qx = q3.x, qy = q3.y, qz = q3.z, qw = q3.w;
     const tx = 2 * (qy * vz - qz * vy);
     const ty = 2 * (qz * vx - qx * vz);
     const tz = 2 * (qx * vy - qy * vx);
@@ -4317,17 +4317,17 @@ var Vector4 = class {
    * @param {Quaternion} q - The Quaternion to set.
    * @return {Vector4} A reference to this vector.
    */
-  setAxisAngleFromQuaternion(q2) {
-    this.w = 2 * Math.acos(q2.w);
-    const s = Math.sqrt(1 - q2.w * q2.w);
+  setAxisAngleFromQuaternion(q3) {
+    this.w = 2 * Math.acos(q3.w);
+    const s = Math.sqrt(1 - q3.w * q3.w);
     if (s < 1e-4) {
       this.x = 1;
       this.y = 0;
       this.z = 0;
     } else {
-      this.x = q2.x / s;
-      this.y = q2.y / s;
-      this.z = q2.z / s;
+      this.x = q3.x / s;
+      this.y = q3.y / s;
+      this.z = q3.z / s;
     }
     return this;
   }
@@ -5416,8 +5416,8 @@ var Matrix4 = class _Matrix4 {
    * @param {Quaternion} q - The Quaternion.
    * @return {Matrix4} A reference to this matrix.
    */
-  makeRotationFromQuaternion(q2) {
-    return this.compose(_zero, q2, _one);
+  makeRotationFromQuaternion(q3) {
+    return this.compose(_zero, q3, _one);
   }
   /**
    * Sets the rotation component of the transformation matrix, looking from `eye` towards
@@ -6373,8 +6373,8 @@ var Euler = class _Euler {
    * @param {boolean} [update=true] - Whether the internal `onChange` callback should be executed or not.
    * @return {Euler} A reference to this Euler instance.
    */
-  setFromQuaternion(q2, order, update) {
-    _matrix$2.makeRotationFromQuaternion(q2);
+  setFromQuaternion(q3, order, update) {
+    _matrix$2.makeRotationFromQuaternion(q3);
     return this.setFromRotationMatrix(_matrix$2, order, update);
   }
   /**
@@ -6723,8 +6723,8 @@ var Object3D = class _Object3D extends EventDispatcher {
    * @param {Quaternion} q - The quaternion.
    * @return {Object3D} A reference to this instance.
    */
-  applyQuaternion(q2) {
-    this.quaternion.premultiply(q2);
+  applyQuaternion(q3) {
+    this.quaternion.premultiply(q3);
     return this;
   }
   /**
@@ -6758,8 +6758,8 @@ var Object3D = class _Object3D extends EventDispatcher {
    *
    * @param {Quaternion} q - The Quaternion
    */
-  setRotationFromQuaternion(q2) {
-    this.quaternion.copy(q2);
+  setRotationFromQuaternion(q3) {
+    this.quaternion.copy(q3);
   }
   /**
    * Rotates the 3D object along an axis in local space.
@@ -7908,12 +7908,12 @@ var _colorKeywords = {
 };
 var _hslA = { h: 0, s: 0, l: 0 };
 var _hslB = { h: 0, s: 0, l: 0 };
-function hue2rgb(p, q2, t) {
+function hue2rgb(p, q3, t) {
   if (t < 0) t += 1;
   if (t > 1) t -= 1;
-  if (t < 1 / 6) return p + (q2 - p) * 6 * t;
-  if (t < 1 / 2) return q2;
-  if (t < 2 / 3) return p + (q2 - p) * 6 * (2 / 3 - t);
+  if (t < 1 / 6) return p + (q3 - p) * 6 * t;
+  if (t < 1 / 2) return q3;
+  if (t < 2 / 3) return p + (q3 - p) * 6 * (2 / 3 - t);
   return p;
 }
 var Color = class {
@@ -8019,10 +8019,10 @@ var Color = class {
       this.r = this.g = this.b = l;
     } else {
       const p = l <= 0.5 ? l * (1 + s) : l + s - l * s;
-      const q2 = 2 * l - p;
-      this.r = hue2rgb(q2, p, h + 1 / 3);
-      this.g = hue2rgb(q2, p, h);
-      this.b = hue2rgb(q2, p, h - 1 / 3);
+      const q3 = 2 * l - p;
+      this.r = hue2rgb(q3, p, h + 1 / 3);
+      this.g = hue2rgb(q3, p, h);
+      this.b = hue2rgb(q3, p, h - 1 / 3);
     }
     ColorManagement.colorSpaceToWorking(this, colorSpace);
     return this;
@@ -10436,8 +10436,8 @@ var BufferGeometry = class _BufferGeometry extends EventDispatcher {
    * @param {Quaternion} q - The Quaternion to apply.
    * @return {BufferGeometry} A reference to this instance.
    */
-  applyQuaternion(q2) {
-    _m1.makeRotationFromQuaternion(q2);
+  applyQuaternion(q3) {
+    _m1.makeRotationFromQuaternion(q3);
     this.applyMatrix4(_m1);
     return this;
   }
@@ -17423,9 +17423,9 @@ var Line3 = class {
     const p1 = this.start;
     const p2 = line.start;
     const q1 = this.end;
-    const q2 = line.end;
+    const q22 = line.end;
     _d1.subVectors(q1, p1);
-    _d2.subVectors(q2, p2);
+    _d2.subVectors(q22, p2);
     _r.subVectors(p1, p2);
     const a = _d1.dot(_d1);
     const e = _d2.dot(_d2);
@@ -29033,6 +29033,61 @@ var film = phaseOn(5, "pp");
 var bypass = q.get("pp") === "0";
 var phoneScales = [1, 0.96, 0.92, 0.87, 0.82, 0.75, 0.68];
 
+// src/core/weather.js
+var weatherOn = phaseOn(4, "fx");
+var q2 = new URLSearchParams(typeof location === "undefined" ? "" : location.search);
+var tempest = weatherOn && q2.get("tempest") === "1" && q2.get("aaa") !== "0";
+var windFit = {
+  desert: { pollen: 0.57276, rain: 0.69427, snow: 0.67591 },
+  prairie: { pollen: 0.54698, rain: 0.67842, snow: 0.6557 },
+  snow: { pollen: 0.58328, rain: 0.68581, snow: 0.67122 },
+  jungle: { pollen: 0.33297, rain: 0.53387, snow: 0.46706 }
+};
+var windProfile = (id) => weatherOn && (q2.get("windfit") === "1" || tempest && q2.get("windfit") !== "0") ? windFit[id] : null;
+var rainDemo = typeof location !== "undefined" && new URLSearchParams(location.search).get("weather") === "storm";
+var rainStrength = (rate) => Math.max(0, Math.min(1, rate * 1300));
+var WeatherBudget = class {
+  scale = 1;
+  busy = 0;
+  stable = 0;
+  average = 1 / 60;
+  update(seconds, work = 0, target = 1 / 30) {
+    if (seconds <= 0 || seconds > 0.2) return;
+    const paced = target > 1 / 45 && seconds < target * 1.22;
+    const cost = paced ? work || 1 / 60 : Math.max(seconds, work);
+    this.average += (Math.min(0.1, cost) - this.average) * 0.14;
+    if (this.average > 1 / 45) {
+      this.stable = 0;
+      if ((this.busy += seconds) > 0.38) {
+        this.scale = Math.max(0.25, this.scale - 0.25);
+        this.busy = 0;
+      }
+    } else {
+      this.busy = 0;
+      if (this.average < 1 / 52 && (this.stable += seconds) > 2) {
+        this.scale = Math.min(1, this.scale + 0.125);
+        this.stable = 0;
+      }
+    }
+  }
+  prepare(u, s, rain, cold) {
+    const p = s.player;
+    this.update(s.playerDt, s.workSeconds, s.frameTarget);
+    const rate = Math.max(rain || 0, s.world.rain || 0);
+    const wet = rainDemo ? 1 : tempest ? rainStrength(rate) : Math.max(0, Math.min(1, rate));
+    const fly = p.flying ? Math.min(1, Math.max(0, (p.airSpeed - 5) / 27)) : 0;
+    const motes = Math.round((p.onGround ? 48 : 0) * (1 - wet) * this.scale);
+    const streaks = Math.ceil(14 * fly * this.scale);
+    u[417] = motes;
+    u[418] = streaks;
+    u[419] = cold ? -wet : wet;
+    u[422] = fly;
+    u[423] = Math.atan2(p.vy || 0, Math.hypot(p.vx || 0, p.vz || 0));
+    u[79] = Math.atan2(p.vx || 0, -p.vz || 0);
+    return motes + streaks + Math.round(184 * wet * this.scale);
+  }
+};
+
 // src/game/traveller.js
 var sat = (x) => Math.max(0, Math.min(1, x));
 var smooth = (a, b, x) => {
@@ -29085,7 +29140,7 @@ function blend(a, i, b, j, t) {
   a[i + 3] = w * inv;
 }
 function sample(c, phase, out) {
-  const q2 = sat(phase) * (c.frames - 1), lo = Math.floor(q2), a = lo * STRIDE, b = min(lo + 1, c.frames - 1) * STRIDE, t = q2 - lo;
+  const q3 = sat(phase) * (c.frames - 1), lo = Math.floor(q3), a = lo * STRIDE, b = min(lo + 1, c.frames - 1) * STRIDE, t = q3 - lo;
   const src = c.data;
   out[0] = src[a] * (1 - t) + src[b] * t;
   for (let i = 1; i < STRIDE; i += 4) {
@@ -29189,7 +29244,7 @@ var TravellerMotion = class {
   }
   step(dt, pl, fu, world, cam, u, palm = null) {
     dt = min(0.1, max(0, dt));
-    const c = this.clips, p = this.pose, q2 = this.temp;
+    const c = this.clips, p = this.pose, q3 = this.temp;
     this.time += dt;
     const speed = pl.speed || 0;
     this.speed += (speed - this.speed) * (1 - Math.exp(-dt * 12));
@@ -29199,15 +29254,15 @@ var TravellerMotion = class {
     sample(c.Idle, this.time / c.Idle.duration % 1, p);
     const walk = smooth(0.04, 1.25, this.speed);
     if (walk > 0) {
-      sample(c.Walk, this.cycle, q2);
-      blendAll(p, q2, walk);
+      sample(c.Walk, this.cycle, q3);
+      blendAll(p, q3, walk);
       if (run > 0) {
-        sample(c.Run, this.cycle, q2);
-        blendAll(p, q2, run);
+        sample(c.Run, this.cycle, q3);
+        blendAll(p, q3, run);
       }
       if (sprint > 0) {
-        sample(c.Sprint, this.cycle, q2);
-        blendAll(p, q2, sprint);
+        sample(c.Sprint, this.cycle, q3);
+        blendAll(p, q3, sprint);
       }
     }
     if (pl.flying && !this.previousFly) this.take = 0;
@@ -29216,9 +29271,9 @@ var TravellerMotion = class {
     if (!pl.onGround && !pl.flying && !pl.swimming) {
       this.air += dt;
       const jump = 0.28 + 0.33 * sat((5.4 - (pl.vy || 0)) / 10.8);
-      sample(c.Jump, jump, q2);
-      q2[0] = min(1.04, q2[0]);
-      blendAll(p, q2, smooth(0, 0.1, this.air));
+      sample(c.Jump, jump, q3);
+      q3[0] = min(1.04, q3[0]);
+      blendAll(p, q3, smooth(0, 0.1, this.air));
     } else this.air = 0;
     if (pl.landed > 1.9 && !this.previousGround) {
       this.landing = 0;
@@ -29227,9 +29282,9 @@ var TravellerMotion = class {
     this.previousGround = pl.onGround;
     this.landing += dt;
     if (this.landing < 0.89 && pl.onGround) {
-      sample(c.Landing, (39 + min(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q2);
-      q2[0] = min(q2[0], 1.08);
-      blendAll(p, q2, this.force * smooth(0, 0.095, this.landing) * (1 - smooth(0.32, 0.89, this.landing)) * (1 - 0.52 * run));
+      sample(c.Landing, (39 + min(1, this.landing / 0.89) * 44) / (c.Landing.frames - 1), q3);
+      q3[0] = min(q3[0], 1.08);
+      blendAll(p, q3, this.force * smooth(0, 0.095, this.landing) * (1 - smooth(0.32, 0.89, this.landing)) * (1 - 0.52 * run));
     }
     const fly = sat(pl.flyBlend || 0);
     if (fly > 0) {
@@ -29238,14 +29293,14 @@ var TravellerMotion = class {
         this.glide += (smooth(1.2, 19, speed) - this.glide) * follow;
         this.climb += (Math.atan2(pl.vy || 0, max(8, speed)) * this.glide - this.climb) * follow;
       }
-      soar(q2, pl, fu, this.time, 1 - smooth(0.1, 0.86, this.take), this);
-      blendAll(p, q2, smooth(0, 1, fly));
+      soar(q3, pl, fu, this.time, 1 - smooth(0.1, 0.86, this.take), this);
+      blendAll(p, q3, smooth(0, 1, fly));
     } else this.glide = this.climb = 0;
     this.gesture(dt, world, cam, pl, fu, u);
     if (palm) {
       const amount = palm[3] * sat(fu[8] * 2);
-      quaternion(q2, 11, 0, palm[4], 0);
-      overlay(p, q2, 11, amount);
+      quaternion(q3, 11, 0, palm[4], 0);
+      overlay(p, q3, 11, amount);
       if (palm[5]) {
         const s = sin(palm[5] * 0.5), c2 = cos(palm[5] * 0.5);
         const x = p[1], y = p[2], z = p[3], w = p[4];
@@ -29350,25 +29405,25 @@ var TravellerMotion = class {
   // Retarget the original carry animation in shoulder space. Reach with a bent elbow.
   // A small residual goes to the prop so the mesh never has to stretch to match another rig.
   reach(palm, u, amount) {
-    const p = this.pose, q2 = this.temp, j = this.joints, bind = this.bind;
+    const p = this.pose, q3 = this.temp, j = this.joints, bind = this.bind;
     const x = palm[0] - j[63], y = palm[1] - j[64], z = palm[2] - j[65], r = PALETTE_OFFSET + 20 * 16;
     const X = u[r] * x + u[r + 1] * y + u[r + 2] * z, Y = u[r + 4] * x + u[r + 5] * y + u[r + 6] * z, Z = u[r + 8] * x + u[r + 9] * y + u[r + 10] * z;
     const dist = Math.hypot(X, Y, Z), bend = 0.12 + 1.52 * (1 - smooth(0.25, 0.59, dist));
-    quaternion(q2, 22, bend);
-    quaternion(q2, 23);
+    quaternion(q3, 22, bend);
+    quaternion(q3, 23);
     const vy = (bind[70] - bind[67]) * 1.34, vz = (bind[71] - bind[68]) * 1.34;
     const a = bind[66] - bind[63] + (bind[69] - bind[66]) * 1.34;
     const b = bind[67] - bind[64] + vy * cos(bend) - vz * sin(bend);
     const c = bind[68] - bind[65] + vy * sin(bend) + vz * cos(bend);
     const i = 1 + 21 * 4;
-    q2[i] = b * Z - c * Y;
-    q2[i + 1] = c * X - a * Z;
-    q2[i + 2] = a * Y - b * X;
-    q2[i + 3] = Math.hypot(a, b, c) * dist + a * X + b * Y + c * Z;
-    const len = Math.hypot(q2[i], q2[i + 1], q2[i + 2], q2[i + 3]);
-    if (len < 1e-6) quaternion(q2, 21, Math.PI);
-    else for (let k = 0; k < 4; k++) q2[i + k] /= len;
-    for (let k = 21; k <= 23; k++) overlay(p, q2, k, amount);
+    q3[i] = b * Z - c * Y;
+    q3[i + 1] = c * X - a * Z;
+    q3[i + 2] = a * Y - b * X;
+    q3[i + 3] = Math.hypot(a, b, c) * dist + a * X + b * Y + c * Z;
+    const len = Math.hypot(q3[i], q3[i + 1], q3[i + 2], q3[i + 3]);
+    if (len < 1e-6) quaternion(q3, 21, Math.PI);
+    else for (let k = 0; k < 4; k++) q3[i + k] /= len;
+    for (let k = 21; k <= 23; k++) overlay(p, q3, k, amount);
   }
   skeleton(u, palm, fu) {
     const p = this.pose, g = this.global, bind = this.bind, j = this.joints;
@@ -29422,49 +29477,366 @@ var TravellerMotion = class {
   }
 };
 
-// src/core/weather.js
-var weatherOn = phaseOn(4, "fx");
-var rainDemo = typeof location !== "undefined" && new URLSearchParams(location.search).get("weather") === "storm";
-var WeatherBudget = class {
-  scale = 1;
-  busy = 0;
-  stable = 0;
-  average = 1 / 60;
-  update(seconds, work = 0, target = 1 / 30) {
-    if (seconds <= 0 || seconds > 0.2) return;
-    const paced = target > 1 / 45 && seconds < target * 1.22;
-    const cost = paced ? work || 1 / 60 : Math.max(seconds, work);
-    this.average += (Math.min(0.1, cost) - this.average) * 0.14;
-    if (this.average > 1 / 45) {
-      this.stable = 0;
-      if ((this.busy += seconds) > 0.38) {
-        this.scale = Math.max(0.25, this.scale - 0.25);
-        this.busy = 0;
+// src/core/wake.js
+var MAX_WAKES = 48;
+var STRIDE2 = 12;
+var GROUND = 0;
+var VAPOUR = 1;
+var SPRAY = 2;
+var LIFT = 3;
+var clamp2 = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(x, hi));
+var WindWake = class {
+  constructor(map, sim = null) {
+    this.map = map;
+    this.sim = sim;
+    this.snow = map.meta.id === "snow";
+    this.desert = map.meta.id === "desert";
+    this.wind = new Float32Array(2);
+    this.data = new Float32Array(4 + STRIDE2 * MAX_WAKES);
+    this.puffs = Array.from({ length: MAX_WAKES }, () => ({
+      x: 0,
+      y: 0,
+      z: 0,
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      age: 0,
+      life: 0,
+      size: 0,
+      alpha: 0,
+      spin: 0,
+      kind: 0,
+      side: 0
+    }));
+    this.reset();
+  }
+  reset() {
+    this.count = this.next = this.air = this.skirt = this.power = 0;
+    this.seed = 1831565813;
+    for (const puff of this.puffs) puff.life = 0;
+    this.lastX = this.lastY = this.lastZ = NaN;
+  }
+  shift(dx, dz) {
+    for (const puff of this.puffs) {
+      puff.x -= dx;
+      puff.z -= dz;
+    }
+    this.lastX -= dx;
+    this.lastZ -= dz;
+  }
+  random() {
+    this.seed = Math.imul(this.seed, 1664525) + 1013904223 >>> 0;
+    return this.seed / 4294967296;
+  }
+  emit(x, y, z, vx, vy, vz, life, size, opacity, kind, side = 0) {
+    const puff = this.puffs[this.next];
+    this.next = (this.next + 1) % MAX_WAKES;
+    puff.x = x;
+    puff.y = y;
+    puff.z = z;
+    puff.vx = vx;
+    puff.vy = vy;
+    puff.vz = vz;
+    puff.life = life;
+    puff.age = 0;
+    puff.size = size;
+    puff.alpha = opacity;
+    puff.kind = kind;
+    puff.side = side;
+    puff.spin = (this.random() - 0.5) * 0.78;
+  }
+  // Sample ground cover once at birth. Loose material over water becomes spray.
+  ground(x, z, vx, vz, up, radius, opacity, lift = false) {
+    const m = this.map;
+    if (!m.inside(x, z, 1)) return;
+    const water = this.sim?.coverFresh ? m._coarse(this.sim.coverWater, this.sim.coverN, x, z) : m._bilinear(m.layers, x, z, 4, 3);
+    const wet = water > 0.12 && !this.snow;
+    const y = m.solidAt(x, z) + (wet ? water : 0);
+    const canopy = m._bilinear(m.soil, x, z, 4, 3);
+    const opacityHere = opacity * (1 - 0.55 * clamp2(canopy));
+    this.emit(
+      x,
+      y + radius * 0.13,
+      z,
+      vx,
+      up,
+      vz,
+      lift ? 1.65 : 1.1 + this.random() * 0.82,
+      radius,
+      opacityHere,
+      wet ? SPRAY : lift ? LIFT : GROUND
+    );
+  }
+  // Follow an actual stream, funnel, or force ring. Only the closest
+  // energetic source within the active area gets extra resolved spray.
+  source(p, whirls, streams, rings) {
+    let best = 0, wx = 0, wz = 0, r = 0, speed = 0, mode = 0, dirX = 0, dirZ = 0;
+    for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+      const src = j === 0 ? whirls : j === 1 ? streams : rings;
+      if (!src) continue;
+      const k = i * (j === 1 ? 8 : 4), s = src[k + 3] * (j === 2 ? 34 : 1);
+      if (!(s > 5)) continue;
+      const x = src[k], z = src[k + 1], rad = src[k + 2];
+      const range = Math.hypot(x - p.x, z - p.z);
+      if (range > 140 + Math.min(120, rad) || rad < 0.4) continue;
+      const w2 = Math.min(s, 60) / (range + 12);
+      if (w2 > best) {
+        best = w2;
+        wx = x;
+        wz = z;
+        r = Math.min(85, rad);
+        speed = Math.min(s, 44);
+        mode = j;
+        if (j === 1) {
+          dirX = src[k + 4];
+          dirZ = src[k + 5];
+        }
       }
+    }
+    if (!best) return;
+    const a = this.random() * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
+    const w = clamp2(speed / 30, 0.25, 1.3);
+    if (mode === 1) {
+      const length = Math.max(0.01, Math.hypot(dirX, dirZ));
+      const along = (this.random() - 0.6) * 1.52 * r, across = (this.random() - 0.5) * r;
+      this.ground(
+        wx + (dirX * along - dirZ * across) / length,
+        wz + (dirZ * along + dirX * across) / length,
+        dirX * speed * 0.6 / length,
+        dirZ * speed * 0.6 / length,
+        1.3 * w,
+        clamp2(0.3 * r, 1.25, 4.8),
+        0.66 * w
+      );
+    } else if (mode === 0) {
+      const ring = r * (0.21 + this.random() * 0.45);
+      this.ground(
+        wx + dx * ring,
+        wz + dz * ring,
+        -dz * speed * 0.35,
+        dx * speed * 0.35,
+        1.85 * w,
+        clamp2(r * (0.38 + 0.17 * this.random()), 1.6, 6),
+        0.59 * w,
+        true
+      );
     } else {
-      this.busy = 0;
-      if (this.average < 1 / 52 && (this.stable += seconds) > 2) {
-        this.scale = Math.min(1, this.scale + 0.125);
-        this.stable = 0;
+      this.ground(wx + r * dx, wz + r * dz, dx * speed * 0.42, dz * speed * 0.42, 1.9 * w, clamp2(r * 0.21, 1.1, 4.8), 0.73 * w);
+    }
+  }
+  advance(a, dt, breeze, whirls) {
+    const aloft = a.kind === VAPOUR;
+    let wx = breeze[0], wz = breeze[1];
+    if (!aloft && this.sim?.coverFresh) {
+      this.sim.windAt(a.x, a.z, this.wind);
+      wx = 0.25 * wx + 0.75 * this.wind[0];
+      wz = 0.25 * wz + 0.75 * this.wind[1];
+    }
+    const floor = aloft ? -Infinity : this.map.solidAt(a.x, a.z);
+    let pull = 0;
+    if (whirls && !aloft) for (let i = 0; i < 16; i += 4) {
+      const s = whirls[i + 3], r = whirls[i + 2];
+      if (s <= 0 || r <= 0) continue;
+      const dx = a.x - whirls[i], dz = a.z - whirls[i + 1];
+      const d = Math.hypot(dx, dz);
+      if (d >= r * 1.15) continue;
+      const edge = clamp2(2 - 2 * d / (r * 1.15));
+      const f = edge * edge * (3 - 2 * edge);
+      const h = clamp2((a.y - floor) / clamp2(r * 2.6, 16, 260), 0, 1.2);
+      const ring = r * 0.33 * (0.5 + 2.1 * h);
+      const speed = Math.min(s, 45);
+      const turn = speed * Math.min(d / Math.max(ring, 0.3), ring / Math.max(d, 0.3));
+      const radial = clamp2((ring - d) * 3, -speed * 0.7, speed * 0.7);
+      if (a.kind === LIFT && d > 0.05) {
+        const angle = turn * dt / Math.max(d, 0.3);
+        const scale = Math.max(0.01, d + radial * dt) / d;
+        const c = scale * Math.cos(angle), sine = scale * Math.sin(angle);
+        wx = wx * (1 - 0.9 * f) + f * ((c - 1) * dx - sine * dz) / dt;
+        wz = wz * (1 - 0.9 * f) + f * ((c - 1) * dz + sine * dx) / dt;
+      } else {
+        const weight = f / Math.max(0.2, d);
+        wx += (dx * radial - dz * turn) * weight;
+        wz += (dz * radial + dx * turn) * weight;
+      }
+      const lift = speed * 0.42 * (1 - 0.75 * clamp2((h - 0.7) / 0.45));
+      a.vy += (lift - a.vy) * f * Math.min(1, dt * 5);
+      pull = Math.max(pull, f);
+    }
+    const drag = 1 - Math.exp(-dt * ((aloft ? 1.85 : a.kind === LIFT ? 3.8 : 1.45) + 9 * pull));
+    const response = a.kind === LIFT ? Math.max(pull, drag) : drag;
+    a.vx += (wx - a.vx) * response;
+    a.vz += (wz - a.vz) * response;
+    a.vy += ((a.kind === SPRAY ? -2.4 : aloft ? 0.16 : -0.48) - a.vy * 0.65) * dt;
+    a.x += a.vx * dt;
+    a.z += a.vz * dt;
+    a.y += a.vy * dt;
+    if (!aloft) {
+      if (!this.map.inside(a.x, a.z, 1)) {
+        a.life = 0;
+        return;
+      }
+      const next = this.map.solidAt(a.x, a.z);
+      if (next - floor > 2.2) {
+        a.life = 0;
+        return;
+      }
+      if (a.y < next + 0.035) {
+        a.y = next + 0.035;
+        a.vy = Math.max(0, a.vy);
+        const grip = Math.exp(-1.85 * dt);
+        a.vx *= grip;
+        a.vz *= grip;
+      }
+    }
+    a.age += dt;
+    if (a.age >= a.life) a.life = 0;
+  }
+  // Wingtip condensation and terrain downwash start at different heights.
+  // Give the ground two outward jets that diverge in the slipstream.
+  fly(p, speed) {
+    const n = Math.hypot(p.vx, p.vz);
+    const dx = n > 0.1 ? p.vx / n : Math.sin(p.yaw), dz = n > 0.1 ? p.vz / n : -Math.cos(p.yaw);
+    const down = clamp2(1 - p.altitude / 12);
+    for (let side = -1; side <= 1; side += 2) {
+      const rx = -dz * side, rz = dx * side;
+      const x = p.x + rx * 0.83, z = p.z + rz * 0.83;
+      const spread = 0.95 + speed * 1.9;
+      this.emit(
+        x,
+        p.y + 0.92 + 0.09 * this.random(),
+        z,
+        p.vx * 0.23 + rx * spread,
+        p.vy * 0.19 + 0.15,
+        p.vz * 0.23 + rz * spread,
+        0.66,
+        0.17 + 0.21 * speed,
+        0.65 * speed,
+        VAPOUR,
+        side
+      );
+      if (down > 0) {
+        const out = 2 + 4.5 * speed;
+        this.ground(
+          x,
+          z,
+          rx * out + p.vx * 0.09,
+          rz * out + p.vz * 0.09,
+          0.9 + 1.3 * speed,
+          1.5 + 1.95 * speed,
+          (0.48 + 0.48 * speed) * down
+        );
       }
     }
   }
-  prepare(u, s, rain, cold) {
-    const p = s.player;
-    this.update(s.playerDt, s.workSeconds, s.frameTarget);
-    const wet = Math.max(0, Math.min(1, rainDemo ? 1 : Math.max(rain || 0, s.world.rain || 0)));
-    const fly = p.flying ? Math.min(1, Math.max(0, (p.airSpeed - 5) / 27)) : 0;
-    const motes = Math.round((p.onGround ? 48 : 0) * (1 - wet) * this.scale);
-    const streaks = Math.ceil(14 * fly * this.scale);
-    u[417] = motes;
-    u[418] = streaks;
-    u[419] = cold ? -wet : wet;
-    u[422] = fly;
-    u[423] = Math.atan2(p.vy || 0, Math.hypot(p.vx || 0, p.vz || 0));
-    u[79] = Math.atan2(p.vx || 0, -p.vz || 0);
-    return motes + streaks + Math.round(184 * wet * this.scale);
+  gust(p, breeze, wet) {
+    const len = Math.hypot(breeze[0], breeze[1]);
+    if (len < 0.01) return;
+    const dx = breeze[0] / len, dz = breeze[1] / len;
+    const along = 18 * this.random() - 14, across = (this.random() - 0.5) * 45;
+    const drift = 0.6 + this.random() * 0.3;
+    this.ground(
+      p.x + along * dx - across * dz,
+      p.z + along * dz + across * dx,
+      breeze[0] * drift,
+      breeze[1] * drift,
+      0.38 + 0.53 * this.random(),
+      2.6 + this.random() * 2.6,
+      (0.32 + 0.32 * wet) * (0.8 + 0.2 * this.random())
+    );
+  }
+  update(seconds, p, breeze, wet, scale, whirls, streams, rings) {
+    if (Math.abs(p.x - this.lastX) > 60 || Math.abs(p.z - this.lastZ) > 60 || Math.abs(p.y - this.lastY) > 60) this.reset();
+    this.lastX = p.x;
+    this.lastY = p.y;
+    this.lastZ = p.z;
+    const dt = clamp2(seconds, 0, 0.0667);
+    const speed = p.flying ? clamp2((p.airSpeed - 6) / 24) : 0;
+    if (speed > 0) {
+      this.air += (7 + 6 * speed) * scale * dt;
+      if (this.air >= 1) {
+        this.air--;
+        this.fly(p, speed);
+      }
+    }
+    if ((this.snow || this.desert) && p.altitude < 38) {
+      const strength = Math.max(wet, clamp2((Math.hypot(breeze[0], breeze[1]) - 5.5) * 0.3));
+      this.skirt += strength * 10 * scale * dt;
+      if (this.skirt >= 1) {
+        this.skirt--;
+        this.gust(p, breeze, wet);
+      }
+    }
+    this.power += 14 * scale * dt;
+    if (this.power >= 1) {
+      this.power--;
+      this.source(p, whirls, streams, rings);
+    }
+    const u = this.data;
+    u[1] = breeze[0];
+    u[2] = breeze[1];
+    u[3] = this.snow ? 1 : 0;
+    let count = 0, left = 0, right = 0;
+    for (let i = 0; i < MAX_WAKES; i++) {
+      const a = this.puffs[(this.next + i) % MAX_WAKES];
+      if (a.life <= 0) continue;
+      if (dt > 0) this.advance(a, dt, breeze, whirls);
+      if (a.life <= 0) continue;
+      const age = a.age / a.life, v = a.kind === VAPOUR;
+      const k = 4 + STRIDE2 * count++;
+      u[k] = a.x;
+      u[k + 1] = a.y;
+      u[k + 2] = a.z;
+      u[k + 3] = v ? a.size : a.size * (0.52 + 0.86 * Math.sqrt(age));
+      u[k + 4] = age;
+      u[k + 5] = a.spin * (0.38 + age);
+      u[k + 6] = a.alpha * (v ? 1 : Math.min(1, age * 6) * clamp2((1 - age) * 1.8)) * (0.7 + 0.3 * scale);
+      u[k + 7] = a.kind;
+      if (v) {
+        const prev = a.side < 0 ? left : right;
+        if (prev) this.link(prev, a.x, a.y, a.z, age);
+        if (a.side < 0) left = k;
+        else right = k;
+      }
+    }
+    if (left || right) {
+      const n = Math.hypot(p.vx, p.vz);
+      const rx = (n > 0.1 ? -p.vz / n : Math.cos(p.yaw)) * 0.83;
+      const rz = (n > 0.1 ? p.vx / n : Math.sin(p.yaw)) * 0.83;
+      if (left) this.link(left, p.x - rx, p.y + 0.92, p.z - rz, 0);
+      if (right) this.link(right, p.x + rx, p.y + 0.92, p.z + rz, 0);
+      if (speed === 0) {
+        if (left) u[left + 6] = 0;
+        if (right) u[right + 6] = 0;
+      }
+    }
+    this.count = count;
+    return count;
+  }
+  link(k, x, y, z, age) {
+    const u = this.data;
+    u[k + 8] = x;
+    u[k + 9] = y;
+    u[k + 10] = z;
+    u[k + 11] = age;
   }
 };
+
+// src/core/fluid.js
+function fluidSlices(bytes) {
+  if (!bytes || bytes.byteLength < 96) return null;
+  const h = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  if (h.getUint32(0, true) !== 1481002306 || h.getUint32(4, true) !== 1 || h.getUint32(12, true) !== 1024 || h.getUint32(16, true) !== 4 || h.getUint32(20, true) !== 8 || h.getUint32(24, true) !== 64) return null;
+  const slices = [];
+  let offset = 96;
+  for (let i = 0; i < 8; i++) {
+    const size = h.getUint32(64 + 4 * i, true);
+    if (size < 12 || offset + size > bytes.length || h.getUint32(offset, true) !== 1179011410 || h.getUint32(offset + 8, true) !== 1346520407) return null;
+    slices.push(bytes.subarray(offset, offset + size));
+    offset += size;
+  }
+  return offset === bytes.length ? slices : null;
+}
+var fluidUrl = "./assets/aaa/fluidfx_v2.bin";
 
 export {
   define_TREES_default,
@@ -29576,12 +29948,19 @@ export {
   film,
   bypass,
   phoneScales,
+  weatherOn,
+  tempest,
+  windProfile,
+  rainDemo,
+  WeatherBudget,
   PALETTE_OFFSET,
   TRAVELLER_FLOATS,
   TravellerMotion,
-  weatherOn,
-  rainDemo,
-  WeatherBudget
+  MAX_WAKES,
+  STRIDE2 as STRIDE,
+  WindWake,
+  fluidSlices,
+  fluidUrl
 };
 /*! Bundled license information:
 

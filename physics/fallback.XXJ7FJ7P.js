@@ -66,6 +66,7 @@ import {
   RedIntegerFormat,
   RepeatWrapping,
   SRGBColorSpace,
+  STRIDE,
   Scene,
   ShaderChunk,
   ShaderMaterial,
@@ -85,15 +86,20 @@ import {
   WebGLRenderTarget,
   WebGLRenderer,
   WebGLUtils,
+  WindWake,
   define_TREES_default,
   film,
+  fluidSlices,
+  fluidUrl,
   lowLod,
   phaseOn,
   pilot,
   rainDemo,
+  tempest,
   terrainDetail,
-  weatherOn
-} from "./chunk.GNWGUY7Z.js";
+  weatherOn,
+  windProfile
+} from "./chunk.BXID4PNA.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -10790,9 +10796,155 @@ registerShaderChunks();
 loadPlugin(MeshSurfaceEmitterPlugin);
 console.log("%c Particle system powered by three.quarks. https://quarks.art/", "font-size: 14px; font-weight: bold;");
 
+// src/gl/wake.js
+async function opacityAtlas(signal) {
+  const response = await fetch(fluidUrl, { signal });
+  if (!response.ok) throw Error("fluid pack unavailable");
+  const layers = fluidSlices(new Uint8Array(await response.arrayBuffer()));
+  if (!layers) throw Error("invalid fluid pack");
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 1024;
+  const ctx = canvas.getContext("2d");
+  for (let layer = 0; layer < 2; layer++) {
+    const image = await createImageBitmap(
+      new Blob([layers[5 + 2 * layer]], { type: "image/webp" }),
+      { resizeWidth: 512, resizeHeight: 512, resizeQuality: "high" }
+    );
+    ctx.drawImage(image, 0, 512 * layer);
+    image.close();
+  }
+  const atlas = new CanvasTexture(canvas);
+  atlas.flipY = false;
+  return atlas;
+}
+function flightWake(scene, map) {
+  const abort = new AbortController(), pool = new WindWake(map);
+  const geometry = new InstancedBufferGeometry();
+  geometry.setIndex([0, 1, 2, 2, 1, 3]);
+  geometry.setAttribute("position", new Float32BufferAttribute([-1, -1, 0, 1, -1, 0, -1, 1, 0, 1, 1, 0], 3));
+  const batch = new InstancedInterleavedBuffer(pool.data.subarray(4), STRIDE);
+  batch.setUsage(DynamicDrawUsage);
+  geometry.setAttribute("centre", new InterleavedBufferAttribute(batch, 4, 0));
+  geometry.setAttribute("motion", new InterleavedBufferAttribute(batch, 4, 4));
+  geometry.setAttribute("tip", new InterleavedBufferAttribute(batch, 4, 8));
+  const material = new ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { atlas: { value: null }, powder: { value: new Color(pool.snow ? 12966908 : 14064474) } },
+    vertexShader: `
+      attribute vec4 centre,motion,tip;
+      uniform vec3 powder;
+      varying vec4 tint;
+      varying vec2 coord,corner;
+      varying float trail;
+      void main(){
+        vec4 eye=modelViewMatrix*vec4(centre.xyz,1.);
+        float depth=-eye.z;
+        bool mist=motion.w==1.||motion.w==2.;
+        float radius=min(centre.w,max(0.,depth)*.17);
+        vec2 q=position.xy;
+        q.y*=motion.w==0.?.53:.90;
+        vec2 axis=vec2(cos(motion.y),sin(motion.y));
+        eye.xy+=radius*mat2(axis,vec2(-axis.y,axis.x))*q;
+        gl_Position=projectionMatrix*eye;
+        coord=position.xy*vec2(motion.y<0.?-.5:.5,-.5)+.5;
+        float frame=floor(min(63.,motion.x*64.));
+        corner=vec2(mod(frame,8.),floor(frame/8.)+(mist?8.:0.));
+        tint=vec4(mist?vec3(.75,.89,1.):powder,motion.z*smoothstep(.85,4.,depth));
+        trail=motion.w==1.?1.:0.;
+        if(trail>0.){
+          if(powder.b>powder.r)tint.rgb=vec3(.24,.55,.88);
+          vec4 front=modelViewMatrix*vec4(tip.xyz,1.);
+          vec4 tail=modelViewMatrix*vec4(centre.xyz,1.);
+          tail=mix(tail,front,clamp((1.+tail.z)/max(.001,tail.z-front.z),0.,1.));
+          front=mix(front,tail,clamp((1.+front.z)/max(.001,front.z-tail.z),0.,1.));
+          vec2 axis=front.xy/max(.1,-front.z)-tail.xy/max(.1,-tail.z);
+          vec2 normal=vec2(-axis.y,axis.x)*inversesqrt(max(.00001,dot(axis,axis)));
+          eye=mix(tail,front,.5+.5*position.y);
+          float age=mix(motion.x,tip.w,.5+.5*position.y);
+          eye.xy+=normal*position.x*min(centre.w*(.38+.62*smoothstep(0.,.24,age)),max(0.,-eye.z)*.067);
+          gl_Position=projectionMatrix*eye;
+          coord=vec2(.5+.5*position.x,.32+age*.55);
+          tint.a=motion.z*smoothstep(1.,3.8,-eye.z)*smoothstep(0.,.06,age)*(1.-smoothstep(.48,1.,age));
+        }
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D atlas;
+      varying vec4 tint;
+      varying vec2 coord,corner;
+      varying float trail;
+      void main(){
+        vec2 st=(corner+clamp(coord,.032,.968))/vec2(8.,16.);
+        float lod=clamp(log2(max(1.,64.*max(fwidth(coord.x),fwidth(coord.y)))),0.,2.);
+        float a=textureLod(atlas,st,lod).r;
+        vec2 edge=abs(coord-.5);
+        gl_FragColor=vec4(tint.rgb,tint.a*a*(1.-smoothstep(.005,.165,dot(edge,edge)))*.69);
+        if(trail>0.){
+          float falloff=max(0.,1.-4.*edge.x*edge.x);
+          gl_FragColor.a=tint.a*falloff*falloff*(.62+.38*a);
+          gl_FragColor.rgb+=vec3(.35*(1.-smoothstep(0.,.125,edge.x)));
+        }
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `
+  });
+  const cloud = new Mesh(geometry, material);
+  cloud.visible = false;
+  geometry.boundingSphere = new Sphere();
+  scene.add(cloud);
+  opacityAtlas(abort.signal).then((texture) => {
+    if (abort.signal.aborted) texture.dispose();
+    else material.uniforms.atlas.value = texture;
+  }).catch((err) => {
+    if (!abort.signal.aborted) console.warn("Wake unavailable", err.message);
+  });
+  return {
+    update(dt, p, wind, wet, scale) {
+      if (!material.uniforms.atlas.value) return;
+      geometry.instanceCount = pool.update(dt, p, wind, wet, scale, null, null, null);
+      cloud.visible = geometry.instanceCount > 0;
+      if (cloud.visible) {
+        const sphere = geometry.boundingSphere;
+        sphere.center.set(p.x, p.y, p.z);
+        let far = 0;
+        for (let j2 = 4; j2 < 4 + STRIDE * pool.count; j2 += STRIDE) {
+          const u = pool.data;
+          far = Math.max(far, Math.hypot(p.x - u[j2], p.y - u[j2 + 1], p.z - u[j2 + 2]) + u[j2 + 3] * 1.42);
+        }
+        sphere.radius = far;
+        batch.needsUpdate = true;
+      }
+    },
+    dispose() {
+      abort.abort();
+      scene.remove(cloud);
+      material.uniforms.atlas.value?.dispose();
+      geometry.dispose();
+      material.dispose();
+    }
+  };
+}
+
 // src/gl/weather.js
-function weather(scene, cold) {
+var DriftGrid = class extends GridEmitter {
+  constructor(options, wind, weight) {
+    super(options);
+    this.dx = wind[0] * weight;
+    this.dz = wind[1] * weight;
+  }
+  initialize(particle) {
+    super.initialize(particle);
+    particle.velocity.x += this.dx;
+    particle.velocity.y += this.dz;
+  }
+};
+function weather(scene, land) {
   if (!weatherOn) return null;
+  const cold = land.meta.id === "snow", fit = windProfile(land.meta.id);
+  const wake = tempest ? flightWake(scene, land) : null;
   const batch = new BatchedRenderer({ target: "mobile" }), budget = new WeatherBudget();
   const image = document.createElement("canvas");
   image.width = image.height = 32;
@@ -10805,10 +10957,11 @@ function weather(scene, cold) {
   const material = new MeshBasicMaterial({ map, transparent: true, depthWrite: false });
   scene.add(batch);
   const systems = [];
-  function emit(width, life, speed, size, color2, mode, settings) {
+  function emit(width, life, speed, size, color2, mode, settings, drift) {
     const rate = new ConstantValue(0);
+    const options = { width, height: width, row: 100, column: 100 };
     const system = new ParticleSystem({
-      shape: new GridEmitter({ width, height: width, row: 100, column: 100 }),
+      shape: drift ? new DriftGrid(options, land.meta.wind, drift) : new GridEmitter(options),
       startLife: new ConstantValue(life),
       startSpeed: new ConstantValue(speed),
       startColor: new ConstantColor(new Vector4(...color2)),
@@ -10827,7 +10980,7 @@ function weather(scene, cold) {
     systems.push(system);
     return { rate, source: system.emitter };
   }
-  const dust = rainDemo ? null : emit(13, 3, 0.18, 0.058, [1, 0.85, 0.44, 0.58], RenderMode.BillBoard);
+  const dust = rainDemo ? null : emit(13, 3, 0.18, 0.058, [1, 0.85, 0.44, 0.58], RenderMode.BillBoard, void 0, fit?.pollen);
   const rain = rainDemo ? emit(
     15,
     cold ? 4 : 0.85,
@@ -10835,7 +10988,8 @@ function weather(scene, cold) {
     cold ? 0.07 : 0.043,
     [0.8, 0.91, 1, 0.68],
     cold ? RenderMode.BillBoard : RenderMode.StretchedBillBoard,
-    { speedFactor: 0.016, lengthFactor: 1 }
+    { speedFactor: 0.016, lengthFactor: 1 },
+    cold ? fit?.snow : fit?.rain
   ) : null;
   const trail = emit(
     1.9,
@@ -10862,9 +11016,11 @@ function weather(scene, cold) {
       trail.source.position.set(p.x, p.y + 1, p.z);
       trail.rate.value = p.flying && p.airSpeed > 7 ? 15 * budget.scale : 0;
       batch.update(dt);
+      wake?.update(dt, p, land.meta.wind, rainDemo ? 1 : 0, budget.scale);
       last = (performance.now() - start) * 1e-3;
     },
     dispose() {
+      wake?.dispose();
       for (const system of systems) system.dispose();
       map.dispose();
       material.dispose();
@@ -16108,7 +16264,7 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   landscape(scene, map);
   forest(scene, map, renderer);
   const pose = avatar(scene, asset), floor = around.floorAt;
-  const air = weather(scene, map.meta.id === "snow");
+  const air = weather(scene, map);
   const composer = finish(renderer, scene, eye);
   const style = document.createElement("style");
   style.textContent = ".tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}";
