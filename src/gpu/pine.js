@@ -33,21 +33,25 @@ export function unpackPine(bytes) {
   return {close,mid,images,canopy};
 }
 
-export async function readPine(fetchBin,decode,folSize,impSize,canopy=false) {
+export async function readPine(fetchBin,decode,folSize,impSize,canopy=false,lazyFar=false) {
   try {
     const bytes=await fetchBin(canopy?'./assets/pine-v2.bin':'./assets/pine-v1.bin',false);
     if(!bytes)return null;
     const pack=unpackPine(bytes);
     if(pack.canopy!==canopy)throw Error('Unexpected pine version');
     const {close,mid,images}=pack;
-    const maps=await Promise.all(images.map((b,i)=>decode(b,i<6||(i>=9&&i<12)?folSize:impSize)));
-    const foliage={5:maps.slice(0,3),2:maps.slice(3,6)}, far={1:maps.slice(6,9)};
-    if(canopy){
-      foliage[4]=maps.slice(9,12);
-      far[5]=maps.slice(12,15);
-      far[6]=maps.slice(15,18);
+    const maps=await Promise.all(images.map((b,i)=>i<6||(i>=9&&i<12)?decode(b,folSize):
+      lazyFar?null:decode(b,impSize)));
+    const foliage={5:maps.slice(0,3),2:maps.slice(3,6)},far={};
+    if(canopy)foliage[4]=maps.slice(9,12);
+    // Skip up to nine 512px decodes when the traced atlas is present.
+    const slots=canopy?{1:6,5:12,6:15}:{1:6};
+    if(!lazyFar)for(const k in slots)far[k]=maps.slice(slots[k],slots[k]+3);
+    function fallback(t){
+      const i=slots[t];
+      return i===undefined?null:Promise.all(images.slice(i,i+3).map(b=>decode(b,impSize)));
     }
-    return {close,mid,canopy,foliage,far};
+    return {close,mid,canopy,foliage,far,fallback};
   } catch(error) {
     console.warn('Using original pine',error.message);
     return null;

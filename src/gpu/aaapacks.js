@@ -11,7 +11,8 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow } from '../core/mobile.js';
+import { rayBake, valleyFlow, forestLight } from '../core/mobile.js';
+import { forestLayers } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
@@ -681,7 +682,18 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
 async function parseImpostorPack(device, buf, pine) {
   const LAYERS = 12;
   let dstN = 1, mips = 1, layers = null;
-  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
+  if(forestLight && typeof createImageBitmap === 'function'){
+    const selected=forestLayers(buf,pine?.canopy);
+    if(selected){
+      try{
+        layers=await Promise.all(selected.map(planes=>Promise.all(planes.map(bytes=>decodeWebpRGBA(bytes,512)))));
+        dstN=512; mips=4;
+      }catch(error){console.warn('Forest lighting fallback',error.message);}
+    }
+    if(buf && !layers && buf[4]!==1)buf=await fetchBin('./assets/aaa/tree_impostors_v1.bin',false);
+  }
+  const traced=!!layers;
+  if (!traced && buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_IM && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
@@ -699,7 +711,7 @@ async function parseImpostorPack(device, buf, pine) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          jobs.push(pine?.far[t] ||
+          jobs.push(pine?.far[t] || pine?.fallback?.(t) ||
             Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
@@ -788,7 +800,7 @@ async function parseImpostorPack(device, buf, pine) {
   }
   impAlbTex.view = impAlbTex.createView({ dimension: '2d-array' });
   impNrmTex.view = impNrmTex.createView({ dimension: '2d-array' });
-  return { hasImpostors, impN: iN, impAlbTex, impNrmTex };
+  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced };
 }
 
 // 4x Real 3D CUDA Navier-Stokes Volumetric Fluid Flipbooks (fluidfx_v1.bin, BMFX v1):
@@ -906,10 +918,10 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin('./assets/aaa/worldart_v1.bin', false),
     fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
-    fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
+    forestLight ? fetchFirst('./assets/aaa/forest_light.bin','./assets/aaa/tree_impostors_v1.bin') : fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
     fetchBin(tempest ? fluidUrl : './assets/aaa/fluidfx_v1.bin', false),
-    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0') : null,
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0',forestLight) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx] = await Promise.all([
@@ -954,6 +966,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
     barkAlbTex: bk.barkAlbTex, barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
+    forestLight:im.traced,
     fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun, radiance: !!wp?.bakeSun,

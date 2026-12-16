@@ -915,15 +915,15 @@ function banana(leaves = 9, segs = 4) {
 // ---- 6. UNDERGROWTH PLANTS (Leafy Woodland Bush, Forest Floor Sword Fern, Alpine Juniper Shrub, Desert Scrub, Aloe, Reed, Grass) ----
 
 // Dense Woodland & Tropical Leafy Bush (part 32, kind = 2, folLayer 11): 4 woody twigs + 7 lush leafy sprays (~58 tris!)
-function bush() {
+function bush(compact=false) {
   const m = meshBuilder();
   const cC = [0, 0.72, 0], cR = [1.18, 0.85, 1.18];
-  for (let b = 0; b < 4; b++) {
+  for (let b = 0; b < (compact?2:4); b++) {
     const az = b * 1.5708 + 0.35 * (b & 1), el = 0.54 + 0.20 * (b & 1), len = 0.72 + 0.16 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len, Math.sin(el) * len, Math.sin(az) * Math.cos(el) * len], 0.036, 32 + 0.02, 0.0, 0.30);
   }
-  for (let i = 0; i < 7; i++) {
-    const tier = i < 5 ? 0 : 1;
+  for (let i = 0; i < (compact?4:7); i++) {
+    const tier = i < (compact?3:5) ? 0 : 1;
     const az = i * 2.39996 + 0.4, pitch = tier === 0 ? 0.14 + 0.16 * (i % 3) : 0.56 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const len = tier === 0 ? 1.28 + 0.22 * (i % 3) : 0.96 + 0.16 * (i % 2);
@@ -966,15 +966,15 @@ function woodfern() {
 }
 
 // Alpine Mountain Juniper Shrub (part 9, kind = 2, folLayer 1): 4 gnarled stems + 7 snow-catching needle sprays (~58 tris!)
-function shrub() {
+function shrub(compact=false) {
   const m = meshBuilder();
   const cC = [0, 0.38, 0], cR = [1.05, 0.54, 1.05];
-  for (let b = 0; b < 4; b++) {
+  for (let b = 0; b < (compact?2:4); b++) {
     const az = b * 1.5708 + 0.25, el = 0.36 + 0.18 * (b & 1), len = 0.52 + 0.12 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len, Math.sin(el) * len, Math.sin(az) * Math.cos(el) * len], 0.032, 9 + 0.02, 0.0, 0.28);
   }
-  for (let i = 0; i < 7; i++) {
-    const tier = i < 5 ? 0 : 1;
+  for (let i = 0; i < (compact?4:7); i++) {
+    const tier = i < (compact?3:5) ? 0 : 1;
     const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.08 + 0.12 * (i % 2) : 0.46 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const len = tier === 0 ? 1.04 + 0.14 * (i % 3) : 0.74 + 0.12 * (i % 2);
@@ -3153,7 +3153,13 @@ export class Plants {
     const canopy = !!snowPine?.canopy;
     for (const k of pl.kinds) {
       const trial = k.name === 'pine' && snowPine;
-      const m = (trial && trial.close) || ((TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name)) || BUILD[k.name](); if (!m) continue;
+      // A shrub with four flexible sprays and two stems takes 32 triangles.
+      // Counting the cover and colour draws it fits the old 64-triangle cost.
+      const sprays = this.engine.aaa?.forestLight && this.engine.aaa?.folVer===3 &&
+        (k.name==='bush'||k.name==='shrub');
+      const m = (trial && trial.close) || (sprays && BUILD[k.name](true)) ||
+        ((TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name)) || BUILD[k.name]();
+      if (!m) continue;
       const isTree = (REACH[k.name] || 0) > 1000;
       const pm = partitionMesh(m, isTree);
       const kind = { name: k.name, chunks: k.chunks, firstIndex: idx.length, indexCount: pm.idx.length, opaqueCount: pm.opaqueCount, cutoutFirst: idx.length + pm.opaqueCount, cutoutCount: pm.cutoutCount, trunkCount: pm.trunkCount, baseVertex: verts.length / 10, reach: REACH[k.name], far: null, tall: (TREE_TALL[k.name] || 7) / 7, shadow: SHADOW_SP[k.name] };

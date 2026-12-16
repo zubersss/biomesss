@@ -1,0 +1,173 @@
+{
+  "gpu": "NVIDIA L4",
+  "rate": 2.73,
+  "source": "32b4271b7eccd3ff8ed4649d5450085591c274c2",
+  "digests": {
+    "aaa/tree_impostors_v1.bin": "5eeff79d908121cecd18ef9713342bd61bb21d07d183b05f51c1176e85db8788",
+    "pine-v2.bin": "992f181aa97e615d0e72d1c0527d6b42eada8bfe28cf2616b9d9824f2415dc30"
+  },
+  "sha256": "6838af48bb193f6d72441ea033d7c5f70838bd3dc10e06ddecc168858c3f5776",
+  "stats": {
+    "palm": {
+      "backend": "OptiX",
+      "probes": 139650,
+      "rays": 572006400,
+      "before": 0.1103,
+      "after": 0.1244,
+      "visibility": 0.8862,
+      "light": 0.9049,
+      "seconds": 56.83
+    },
+    "pine": {
+      "backend": "OptiX",
+      "probes": 172991,
+      "rays": 708571136,
+      "before": 0.1405,
+      "after": 0.1585,
+      "visibility": 0.8729,
+      "light": 0.8923,
+      "seconds": 0.44
+    },
+    "thorn": {
+      "backend": "OptiX",
+      "probes": 221429,
+      "rays": 906973184,
+      "before": 0.1796,
+      "after": 0.2026,
+      "visibility": 0.871,
+      "light": 0.904,
+      "seconds": 0.5
+    },
+    "broadleaf": {
+      "backend": "OptiX",
+      "probes": 252533,
+      "rays": 1034375168,
+      "before": 0.2107,
+      "after": 0.2379,
+      "visibility": 0.8785,
+      "light": 0.9071,
+      "seconds": 0.5
+    },
+    "kapok": {
+      "backend": "OptiX",
+      "probes": 172323,
+      "rays": 705835008,
+      "before": 0.1388,
+      "after": 0.1566,
+      "visibility": 0.8934,
+      "light": 0.9205,
+      "seconds": 0.45
+    },
+    "douglas": {
+      "backend": "OptiX",
+      "probes": 144175,
+      "rays": 590540800,
+      "before": 0.1154,
+      "after": 0.1303,
+      "visibility": 0.8711,
+      "light": 0.8936,
+      "seconds": 0.43
+    },
+    "larch": {
+      "backend": "OptiX",
+      "probes": 103620,
+      "rays": 424427520,
+      "before": 0.0756,
+      "after": 0.0852,
+      "visibility": 0.8631,
+      "light": 0.8853,
+      "seconds": 0.43
+    },
+    "birch": {
+      "backend": "OptiX",
+      "probes": 113930,
+      "rays": 466657280,
+      "before": 0.0811,
+      "after": 0.0914,
+      "visibility": 0.8912,
+      "light": 0.9068,
+      "seconds": 0.43
+    },
+    "oak": {
+      "backend": "OptiX",
+      "probes": 217300,
+      "rays": 890060800,
+      "before": 0.1731,
+      "after": 0.1956,
+      "visibility": 0.8326,
+      "light": 0.8839,
+      "seconds": 0.5
+    },
+    "ponderosa": {
+      "backend": "OptiX",
+      "probes": 172926,
+      "rays": 708304896,
+      "before": 0.1389,
+      "after": 0.1568,
+      "visibility": 0.8389,
+      "light": 0.8757,
+      "seconds": 0.44
+    },
+    "leanpalm": {
+      "backend": "OptiX",
+      "probes": 139676,
+      "rays": 572112896,
+      "before": 0.107,
+      "after": 0.1207,
+      "visibility": 0.8911,
+      "light": 0.9005,
+      "seconds": 0.43
+    },
+    "junglepalm": {
+      "backend": "OptiX",
+      "probes": 129585,
+      "rays": 530780160,
+      "before": 0.1023,
+      "after": 0.1155,
+      "visibility": 0.8946,
+      "light": 0.9081,
+      "seconds": 0.44
+    },
+    "alpine": {
+      "backend": "OptiX",
+      "probes": 50803,
+      "rays": 208089088,
+      "before": 0.1748,
+      "after": 0.1966,
+      "visibility": 0.8699,
+      "light": 0.8639,
+      "seconds": 3.3
+    },
+    "fir": {
+      "backend": "OptiX",
+      "probes": 41938,
+      "rays": 171778048,
+      "before": 0.143,
+      "after": 0.1609,
+      "visibility": 0.8909,
+      "light": 0.889,
+      "seconds": 0.4
+    },
+    "tamarack": {
+      "backend": "OptiX",
+      "probes": 42924,
+      "rays": 175816704,
+      "before": 0.1465,
+      "after": 0.1651,
+      "visibility": 0.8856,
+      "light": 0.8821,
+      "seconds": 0.4
+    }
+  },
+  "estimate": 0.059,
+  "seconds": 77.55,
+  "mobile": {
+    "sha256": "0ff3a5b036c7259968af75e095c8a82af6c014c94994fb7b46de28fd946be37c",
+    "repairs": [
+      4567,
+      3709,
+      4128
+    ],
+    "bytes": 4255474
+  }
+}
