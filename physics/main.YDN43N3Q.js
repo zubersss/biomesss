@@ -104,6 +104,7 @@ import {
   blockTrees,
   boughs,
   bypass,
+  canopyFit,
   canopyMist,
   cappedDisplay,
   carryArc,
@@ -178,7 +179,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.CNMP2NYB.js";
+} from "./chunk.2D2ZQLEI.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6562,11 +6563,13 @@ function memoryAllowed(params2, software) {
 function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map((s) => s * s);
   const limit = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
+  const forestStart = canopyFit && phonePace && engine2.map?.meta?.id === "jungle" && !params2.has("res") && !params2.has("nogov") && params2.get("clarity") !== "1";
+  const start = forestStart && engine2.resLevel === 2 && engine2.cw * engine2.ch * pixels[2] > 56e4 ? 3 : engine2.resLevel;
   const resolution = governor2.addKnob({
     name: "resolution",
     kind: "pixels",
     levels: Math.min(limit, resSteps.length),
-    level: Math.min(limit - 1, engine2.resLevel),
+    level: Math.min(limit - 1, start),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
@@ -6598,7 +6601,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     name: "plants",
     kind: "work",
     levels: 4,
-    level: phonePace ? 2 : 0,
+    level: forestStart ? 3 : phonePace ? 2 : 0,
     loss: [2, 5, 8],
     gain: 0.4,
     apply: (l) => {
@@ -26636,8 +26639,11 @@ var IMP_BAKED_SPHERES = {
   leanpalm: [3.393, 5.06, -0.167, 6.587],
   junglepalm: [0.515, 7.042, -0.19, 7.673]
 };
-function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false) {
+function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false, fit = false) {
   const veil = canopyMist && useImp;
+  const viewCell = `let dL = normalize(vec3f(ax.x * D.x + ax.y * D.z, max(D.y, 0.001), -ax.y * D.x + ax.x * D.z));
+    let oct = clamp(hemiOctEncode(dL), vec2f(0.0), vec2f(0.999));
+    let cell = floor(oct * 8.0);`;
   const layer3 = IMP_LAYER_OF_SP.slice();
   if (understorey) {
     layer3[5] = 1;
@@ -26664,6 +26670,7 @@ ${FRAME}
 @group(1) @binding(7) var tImpAlb : texture_2d_array<f32>; // Colab 12-Species 8x8 Hemispherical Octahedral Impostor RGB+Alpha
 @group(1) @binding(8) var tImpNrm : texture_2d_array<f32>; // Colab Impostor Local-Space Normal XYZ + Baked Multi-Bounce Canopy AO
 @group(1) @binding(9) var sImp : sampler;
+${fit ? "@group(1) @binding(10) var<storage,read> viewBounds:array<u32>;" : ""}
 ${FIELD_READ}
 ${SKY}
 ${TREE_COLOUR}
@@ -26762,7 +26769,12 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let U = cross(D, R);
     let rad = sph.w * sc;
     var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
-    let k = off[cr];
+    ${fit ? `${viewCell}
+    let pack=viewBounds[u32(impL)*64u+u32(cell.y)*8u+u32(cell.x)];
+    let box=vec4f(vec4u(pack,pack>>8u,pack>>16u,pack>>24u)&vec4u(255u))*(1./128.);
+    // Clip only transparent margins. Position and UV use the same
+    // corners so the visible leaves stay at their exact world size.
+    let k=mix(box.xy,box.zw,off[cr]);` : "let k = off[cr];"}
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
     o.q = k; // 0..1 quad UV inside impostor cell!
@@ -26776,9 +26788,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     ${stop}
     ${readS} ${readSh}
     // Camera direction in tree's rotated local frame -> 8x8 hemispherical octahedral cell (gx, gy)
-    let dL = normalize(vec3f(ax.x * D.x + ax.y * D.z, max(D.y, 0.001), -ax.y * D.x + ax.x * D.z));
-    let oct = clamp(hemiOctEncode(dL), vec2f(0.0), vec2f(0.999));
-    let cell = floor(oct * 8.0);
+    ${fit ? "" : viewCell}
     let dist = distance(F.cam.xyz, C);
     let litC = 1.0 - smoothstep(0.0, 1.4, Sh.x - C.y);
     let hot = hotSpot(D, sunDir);
@@ -27526,15 +27536,16 @@ var Plants = class {
     if (FAR_ON) {
       const impAlb = (aaa.impAlbTex || aaa.folAlbTex).view;
       const impNrm = (aaa.impNrmTex || aaa.folNrmTex).view;
-      this.farLayout = layout(device, "trees from afar", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v"), L.tex(7, "f", "float", "2d-array"), L.tex(8, "f", "float", "2d-array"), L.samp(9, "f")]);
+      const fit = !!(hasImp && aaa.impBounds);
+      this.farLayout = layout(device, "trees from afar", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v"), L.tex(7, "f", "float", "2d-array"), L.tex(8, "f", "float", "2d-array"), L.samp(9, "f"), ...fit ? [L.buf(10, "v", true)] : []]);
       this.farGroups = [];
       for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.farGroups.push(bindGroup(
         device,
         `trees far ${k}.${c}`,
         this.farLayout,
-        [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, sim.viewAt("E", c, k), impAlb, impNrm, this.engine.sFol]
+        [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, sim.viewAt("E", c, k), impAlb, impNrm, this.engine.sFol, ...fit ? [aaa.impBounds] : []]
       ));
-      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy, aaa.understorey) : TREE_FAR;
+      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy, aaa.understorey, fit) : TREE_FAR;
       this.pFar = await renderPipeline(device, "trees from afar", [lFrame, this.farLayout], fSrc, {
         buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
         targets: [{ format: hdrFormat }],
@@ -37163,6 +37174,32 @@ function readAtlas(buf, magic, version, n, size = 512) {
   return off === buf.length ? layers : null;
 }
 var frondLayers = (buf) => readAtlas(buf, 1313230146, 1, 2);
+function includeTreeMip(boxes, layer3, rgba, side) {
+  const n = side / 8, half = 64 / n;
+  for (let cell = 0; cell < 64; cell++) {
+    const x0 = (cell & 7) * n, y0 = (cell >> 3) * n;
+    const left = Math.max(x0 - 1, 0), right = Math.min(x0 + n, side - 1);
+    let xMin = n + 1, xMax = -2, yMin = n + 1, yMax = -2;
+    for (let y = Math.max(0, y0 - 1); y <= Math.min(side - 1, y0 + n); y++) {
+      const row = y * side * 4 + 3;
+      let a = left, b = right;
+      while (a <= b && rgba[row + a * 4] < 90) a++;
+      if (a > b) continue;
+      while (b > a && rgba[row + b * 4] < 90) b--;
+      xMin = Math.min(xMin, a - x0);
+      xMax = Math.max(xMax, b - x0);
+      yMin = Math.min(yMin, y - y0);
+      yMax = y - y0;
+    }
+    if (xMax < xMin) continue;
+    const index = layer3 * 64 + cell, old = boxes[index];
+    const u0 = Math.min(old ? old & 255 : 128, (2 * xMin - 1) * half);
+    const v0 = Math.min(old ? old >>> 8 & 255 : 128, 128 - (2 * yMax + 3) * half);
+    const u1 = Math.max(old >>> 16 & 255, (2 * xMax + 3) * half);
+    const v1 = Math.max(old >>> 24, 128 - (2 * yMin - 1) * half);
+    boxes[index] = (u0 <= 2 ? 0 : u0) | (v0 <= 2 ? 0 : v0) << 8 | (u1 >= 126 ? 128 : u1) << 16 | (v1 >= 126 ? 128 : v1) << 24;
+  }
+}
 function forestLayers(buf, snow = false) {
   const layers = readAtlas(buf, 1296649538, 2, 15);
   if (!layers) return null;
@@ -38083,6 +38120,7 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
   const hasImpostors = !!layers;
   const iN = hasImpostors ? dstN : 1;
   const iMips = hasImpostors ? mips : 1;
+  const boxes = traced && canopyFit ? new Uint32Array(LAYERS * 64) : null;
   const impAlbTex = device.createTexture({
     label: "aaa 8x8 octahedral tree impostor albedo+alpha 2d-array",
     size: [iN, iN, LAYERS],
@@ -38134,6 +38172,7 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
           upA = new Uint8ClampedArray(curA);
           for (let i = 3; i < cnt * 4; i += 4) upA[i] = Math.min(255, Math.round(curA[i] * mult));
         }
+        if (boxes) includeTreeMip(boxes, t, upA, sz);
         device.queue.writeTexture({ texture: impAlbTex, mipLevel: m, origin: [0, 0, t] }, upA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
         device.queue.writeTexture({ texture: impNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
         if (m + 1 >= iMips || sz <= 16) break;
@@ -38177,7 +38216,8 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
   }
   impAlbTex.view = impAlbTex.createView({ dimension: "2d-array" });
   impNrmTex.view = impNrmTex.createView({ dimension: "2d-array" });
-  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced, understorey };
+  const impBounds = boxes ? makeBuf(device, "tree view bounds", boxes) : null;
+  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced, understorey, impBounds };
 }
 async function parseFluidFxPack(device, buf, sun = null) {
   let dstN = 1, mips = 1, layers = null;
@@ -38380,6 +38420,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex,
     impNrmTex: im.impNrmTex,
+    impBounds: im.impBounds,
     forestLight: im.traced,
     understorey: im.understorey,
     fluidFxTex: fx2.fluidFxTex,
@@ -38435,6 +38476,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       }
       im.impAlbTex.destroy();
       im.impNrmTex.destroy();
+      im.impBounds?.destroy();
       fx2.fluidFxTex.destroy();
     }
   };
@@ -51759,7 +51801,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.RZSQTWBJ.js"),
+    import("./fallback.MUQEC6BJ.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -52858,6 +52900,7 @@ async function startBenchmark(kind) {
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
+        ...engine.aaa.impBounds ? ["Distant trees \xB7 fitted to visible leaves"] : [],
         ...engine.aaa.skyProfile ? ["Atmospheric scattering \xB7 dusk to moonlight"] : [],
         ...engine.aaa.corona ? [`Light \xB7 visual only \xB7 steady=${+steadySky} twilight=${+twilight}`] : [],
         ...tempest || windProfile(map.meta.id) ? [

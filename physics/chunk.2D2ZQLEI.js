@@ -6143,6 +6143,7 @@ var pilot = q.get("pilot") !== "0";
 var closeFlight = pilot && q.get("chase") === "1";
 var clarity = directPicture && protectResolution && q.get("clarity") !== "0";
 var phonePace = directPicture && q.get("pace") !== "0";
+var canopyFit = boughs && (q.get("canopyfit") === "1" || phonePace && q.get("canopyfit") !== "0");
 var mobileLand = phonePace && q.get("fastland") !== "0";
 var skyScale = phone && q.get("budget") === "1" ? 0.3 : phonePace && q.get("budget") !== "0" ? 0.26 : 0.4;
 var startResolution = phonePace && !q.has("res") && q.get("clarity") !== "1" ? 2 : 0;
@@ -36672,6 +36673,7 @@ export {
   closeFlight,
   clarity,
   phonePace,
+  canopyFit,
   mobileLand,
   skyScale,
   startResolution,
