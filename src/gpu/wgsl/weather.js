@@ -115,7 +115,7 @@ const shadeWake=/* wgsl */`
 
 // The wind fit uses the accumulated distance travelled since map load,
 // so a turn in the wind changes the slope without teleporting the motes.
-export function weatherShader(fit=null,fxN=0){
+export function weatherShader(fit=null,fxN=0,star=false){
   const pollen=fit?`F.drift.zw*${fit.pollen}-F.world.xy`:'air*age*.14';
   const fall=fit?`F.drift.zw*select(${fit.rain},${fit.snow},snow)-F.world.xy`:'air*age*.56';
   return /* wgsl */`
@@ -149,7 +149,7 @@ struct WeatherVertex {
       let a=clock*(1.4+.4*seed.x)+k*2.4;
       let r=scale*(1.55+seed.w+.42*sin(a*1.4));
       point+=r*vec3f(cos(a),.77*sin(a+k*.52),sin(a));
-      radius=scale*.18;
+      radius=scale*${star&&fxN?'(.038+.075*seed.y)':'.18'};
     }
     o.pos=toClipWhole(point+radius*(side*right+v*up),centre);
     o.shape=vec2f(side,v);
@@ -211,6 +211,32 @@ struct WeatherVertex {
       return vec4f(vec3f(2.9,1.5,.4)*amt*max(0.,1.-d2),0.);
     }
     let d=sqrt(d2);
+    ${star && fxN?`
+    // Emission and extinction are integrated offline for each frame.
+    // Only the orb uses these taps. Use the existing weather binding.
+    let t=fract(i.light.y*.355)*64.;
+    let frame=floor(t);
+    let next=frame+1.-64.*step(63.,frame);
+    let uv=clamp(vec2f(i.shape.x,-i.shape.y)*1.21+.5,vec2f(.035),vec2f(.965));
+    let a=vec2f(frame-8.*floor(frame/8.),floor(frame/8.));
+    let b=vec2f(next-8.*floor(next/8.),floor(next/8.));
+    var field=vec3f(0.);
+    if(d<.408){
+      let sampleA=textureSampleLevel(fluid,linearFx,(a+uv)*.125,4,0.).rgb;
+      let sampleB=textureSampleLevel(fluid,linearFx,(b+uv)*.125,4,0.).rgb;
+      field=mix(sampleA*sampleA,sampleB*sampleB,fract(t));
+    }
+    let edge=1.-smoothstep(.335,.408,d);
+    let plume=field.r*edge;
+    let sun=field.g;
+    let arches=field.b*edge;
+    let glow=max(0.,1.-d);
+    // Keep the cooler surface visible through the surrounding glow.
+    let core=sun*(vec3f(2.55,.60,.08)+sun*sun*vec3f(5.,4.7,3.3));
+    let rays=vec3f(1.,.215,.018)*(plume*1.42+arches*.73)+vec3f(1.,.69,.21)*arches*arches*4.6;
+    let air=vec3f(1.,.405,.094)*(.6+.2*i.light.z)*glow*glow/(.13+9.*d2);
+    return vec4f(air*amt*mix(.056,.53,smoothstep(.09,.28,d))+(core+rays)*sqrt(amt),min(1.,amt)*smoothstep(.014,.11,sun));
+    `:`
     let a=atan2(i.shape.y,i.shape.x+.00001);
     let corona=.19+.018*sin(a*7.+i.light.y*3.)+.009*cos(a*11.-i.light.y*5.);
     let flame=1.-smoothstep(.0,.051,abs(d-corona));
@@ -219,6 +245,7 @@ struct WeatherVertex {
     let glow=scatter*scatter/(.045+8.*d2);
     let hdr=vec3f(1.,.38,.075)*(glow*.78+flame*1.65)+core*vec3f(6.,5.,3.2);
     return vec4f(hdr*amt,core*min(1.,amt));
+    `}
   }`:''}
   ${fxN?shadeWake:''}
   let a=i.light.a*max(0.,1.-dot(i.shape,i.shape));

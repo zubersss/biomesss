@@ -11,7 +11,7 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight, relief } from '../core/mobile.js';
+import { rayBake, valleyFlow, forestLight, relief, corona } from '../core/mobile.js';
 import { forestLayers } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
@@ -815,14 +815,13 @@ async function parseImpostorPack(device, buf, pine) {
 // 4x Real 3D CUDA Navier-Stokes Volumetric Fluid Flipbooks (fluidfx_v1.bin, BMFX v1):
 //   4 layers x 8x8 (64 frames): 0:Blackbody Fire | 1:6-pt Smoke | 2:6-pt Swirling Dust | 3:6-pt Splash/Steam
 //   Capped at 3 mip levels so neighboring 8x8 flipbook cells NEVER bleed!
-async function parseFluidFxPack(device, buf) {
-  const LAYERS = 4;
+async function parseFluidFxPack(device, buf, sun = null) {
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_FX && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-      if (count >= 1 && count <= LAYERS && srcN >= 128 && buf.byteLength >= 64 + count * 8) {
+      if (count >= 1 && count <= 4 && srcN >= 128 && buf.byteLength >= 64 + count * 8) {
         dstN = Math.min(fxRequestedSize(), srcN);
         mips = Math.min(3, Math.max(1, Math.floor(Math.log2(dstN / 8)) - 1));
         let off = 64 + count * 8;
@@ -840,6 +839,9 @@ async function parseFluidFxPack(device, buf) {
       }
     }
   }
+  const hasCorona=!!sun && layers?.length===4;
+  if(hasCorona)layers.push([sun,sun]);
+  const LAYERS=hasCorona?5:4;
   const hasFluidFx = !!layers;
   const fN = hasFluidFx ? dstN : 1;
   const fMips = hasFluidFx ? mips : 1;
@@ -870,7 +872,7 @@ async function parseFluidFxPack(device, buf) {
             const x0 = x << 1, x1 = x0 + 1;
             const i00 = (y0 + x0) << 2, i10 = (y0 + x1) << 2, i01 = (y1 + x0) << 2, i11 = (y1 + x1) << 2;
             const d = (y * hsz + x) << 2;
-            if (t === 0) {
+            if (t === 0 || t === 4) {
               for (let c = 0; c < 4; c++) nxt[d + c] = (cur[i00 + c] + cur[i10 + c] + cur[i01 + c] + cur[i11 + c] + 2) >> 2;
             } else {
               const w00 = cur[i00 + 3] + 1, w10 = cur[i10 + 3] + 1, w01 = cur[i01 + 3] + 1, w11 = cur[i11 + 3] + 1;
@@ -889,15 +891,20 @@ async function parseFluidFxPack(device, buf) {
     device.queue.writeTexture({ texture: fluidFxTex }, def, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
   }
   fluidFxTex.view = fluidFxTex.createView({ dimension: '2d-array' });
-  return { hasFluidFx, fxN: fN, fluidFxTex };
+  return { hasFluidFx, fxN: fN, fluidFxTex, hasCorona };
 }
 
 // Never keep two fluid textures on the GPU. A missing or broken trial pack
 // falls back to the earlier effects even on a partially refreshed site.
-async function loadFluid(device, bytes, trial) {
+async function loadFluid(device, bytes, trial, star) {
   if (trial && fluidSlices(bytes)) {
     try {
-      const pack = await parseFluidFxPack(device,bytes);
+      let sun=null;
+      if(star){
+        try{sun=await decodeWebpRGBA(star,fxRequestedSize());}
+        catch(err){console.warn('Using analytic corona',err.message);}
+      }
+      const pack = await parseFluidFxPack(device,bytes,sun);
       pack.fluidV2 = pack.hasFluidFx;
       return pack;
     } catch (err) {
@@ -928,7 +935,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
@@ -938,6 +945,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
     fetchBin(tempest ? fluidUrl : './assets/aaa/fluidfx_v1.bin', false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0',forestLight) : null,
+    corona && tempest ? fetchBin('./assets/aaa/corona.webp',false) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx] = await Promise.all([
@@ -945,7 +953,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf, pine),
     parseImpostorPack(device, imBuf, pine),
-    loadFluid(device,fxBuf,!off && tempest),
+    loadFluid(device,fxBuf,!off && tempest,star),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
@@ -984,6 +992,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
     forestLight:im.traced,
     fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
+    corona:!!fx.hasCorona,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun, radiance: !!wp?.bakeSun,
     valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft) : null,

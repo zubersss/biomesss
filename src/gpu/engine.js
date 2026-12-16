@@ -464,7 +464,7 @@ export class Engine {
         this.bgWake=bindGroup(device,'fluid wake',lWake,[this.wakeBuffer,aaa.fluidFxTex.view,this.sFol,this.noiseTex.view,this.sTri]);
         groups.push(lWake);
       }
-      const airShader=weatherShader(windProfile(map.meta.id),aaa.fluidV2 ? aaa.fxN : 0);
+      const airShader=weatherShader(windProfile(map.meta.id),aaa.fluidV2 ? aaa.fxN : 0,aaa.corona);
       this.pWeather=await renderPipeline(device,'wind and precipitation',groups,airShader,{
         topology:'triangle-strip',
         buffers:[{arrayStride:16,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32x4'}]}],

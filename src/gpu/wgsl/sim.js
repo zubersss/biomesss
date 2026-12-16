@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, valleyFlow, lightPower } from '../../core/mobile.js';
+import { scatter, meadow, valleyFlow, lightPower, lightHeat } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1460,6 +1460,16 @@ fn groundCell(id : vec3u) -> u32 {
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  ${lightHeat?`
+  // Warm the surface and let meltOf and freezeOf exchange snow and ice
+  // with water in the normal solver. Capped below boiling and ignition.
+  if(U.probes[0].w>0.){
+    let d=q-U.probes[1].zw;
+    let r=clamp(.56*U.probes[2].z,4.,18.);
+    let k=max(0.,1.-dot(d,d)/(r*r));
+    let flux=U.probes[0].w*k*k;
+    T+=min(max(0.,88.-T),dt*83.*flux);
+  }`:''}
   // ---- the newer powers
   let newer = U.more.x + U.more.y + U.more.z + U.more.w + U.portal[0].w;
   var shock = 0.0; var grow = 0.0; var fogHere = 0.0;

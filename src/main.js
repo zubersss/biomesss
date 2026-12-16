@@ -1022,6 +1022,7 @@ async function startBenchmark(kind) {
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? ['Valley wind · fair and squall · 5/25/100/300 m'] : []),
         ...(engine.aaa.forestLight ? ['Forest light · 64 directions per tree'] : []),
+        ...(engine.aaa.corona ? ['Light · traced solar loops'] : []),
         ...(tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id)?'on':'off'}, fluids ${engine.aaa.fluidV2?'v2':engine.aaa.hasFluidFx?'v1':'off'} at ${engine.aaa.fxN}, wake ${engine.wake?.count||0}`
         ] : []),
