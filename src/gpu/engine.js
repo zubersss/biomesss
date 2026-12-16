@@ -15,7 +15,8 @@ import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
 import { scatter, lightPower, castShadow } from '../core/mobile.js';
 import { writeCaster } from './lamp-shadow.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace} from '../core/mobile.js';
+import { skyRays } from '../game/daylight.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky} from '../core/mobile.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -630,7 +631,9 @@ export class Engine {
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; this.flowers.noRings(); }
     this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn || this.flowers.farCount > 0) && (this.plantReach ?? 1) > 0.36);   // (village yards, paths and crops for the grass: look-5; off at the plants knob's lowest level)
     const u = this.frameUBO.data, sky = scene.sky;
-    u.set(cam.viewProj, 0); u.set(cam.invViewProj, 16);
+    u.set(cam.viewProj, 0);
+    if(steadySky)skyRays(u,cam);else u.set(cam.invViewProj, 16);
+    u[39]=sky.twilight||0;
     u[32] = cam.x; u[33] = cam.y; u[34] = cam.z; u[35] = this.shown;
     u[36] = sky.sunDir[0]; u[37] = sky.sunDir[1]; u[38] = sky.sunDir[2];
     u[40] = sky.sunColor[0]; u[41] = sky.sunColor[1]; u[42] = sky.sunColor[2]; u[43] = sky.sunColor[3];
@@ -1098,7 +1101,7 @@ export class Engine {
     r.set(this._prevVP, 0); r.set(this._prevCU, 16);
     // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
     // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
-    r[20] = shiftX; r[21] = shiftZ; r[22] = 0.1; r[23] = fresh ? 0 : 1;
+    r[20] = shiftX; r[21] = shiftZ; r[22] = steadySky ? .06 : .1; r[23] = fresh ? 0 : 1;
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = cl.bounce === undefined ? 0.3 : cl.bounce;
     // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the

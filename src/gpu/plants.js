@@ -1684,7 +1684,7 @@ ${cover ? `  if (COVER_ONLY) {
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
   var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
-  o.color = airBetweenWith(col, world, view, distW, cb);
+  o.color = airBetweenWith(col+c*lampFill(world), world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
   //                     3:Ringed Palm, 4:Smooth Pale Kapok, 5:Mossy Rainforest Mahogany, 6:TreeFern/Banana
@@ -2612,7 +2612,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     o.sL = vec4f(sunC * litC * hot, through);
     o.fA = vec4f(hz0, cell.x); o.fB = vec4f(hz1, cell.y);
     o.eD = vec4f(ax.x, ax.y, alive, coldSnow);
-    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), 0.0);
+    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), lampFill(C).r);
     return o;
   }
 
@@ -2751,7 +2751,7 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
-    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * ao;
+    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;
     return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);
   }
 

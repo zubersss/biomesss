@@ -31,7 +31,7 @@ const wind=async (label,nsteps)=>{
 const low=await wind('calm',4);
 g.powers.light.place(m,x,z,20,.92);
 const high=await wind('warm',5);
-if(actual&&high-low<.65)throw Error('heated plume did not appear');
+if(actual&&Math.abs(high-low)>.45)throw Error('Light disturbed the wind');
 p.takeOff();p.y+=1.5;p.altitude=1.5;p.flyBlend=1;p.vy=0;p.vx=23;p.vz=-28;
 p.airSpeed=p.speed=36;
 w.rain=1/1300;w.sky.squall=1;

@@ -22,4 +22,4 @@ assert.match(source,/let arches/);
 assert.doesNotMatch(base,/let arches/);
 assert.doesNotMatch(weatherShader(null,0,true),/let arches/);
 assert.equal(source.match(/@binding/g).length,base.match(/@binding/g).length);
-assert.match(GROUND,/let flux=U.probes/);
+assert.doesNotMatch(GROUND,/let flux=U.probes/,'Light cannot warm the terrain');

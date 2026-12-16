@@ -422,7 +422,7 @@ struct VOut {
   }` : ''}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  let litCol = col * airM.rgb;
+  let litCol = (col+c*lampFill(world)) * airM.rgb;
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});

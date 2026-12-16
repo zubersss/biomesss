@@ -6,7 +6,7 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
-import { phonePace, mobileLand, dawn, lightPower, castShadow, lightHeat } from './core/mobile.js';
+import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -101,7 +101,6 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
-world.light=powers.light;
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
@@ -186,7 +185,8 @@ function setPlace(meta) {
   scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, farHaze: s.farHaze || 16000, exposure: s.exposure || 0.72, leaf: s.leaf || null,
     clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
   hazeFloor.floor = null;
-  scene.daylight=dawn?new Daylight(scene.sky,setSun,params.get('hour')==='dusk'):null;
+  const hour=params.get('hour');
+  scene.daylight=dawn?new Daylight(scene.sky,setSun,hour==='dusk'||hour==='night',twilight,hour==='night'):null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
@@ -985,7 +985,7 @@ async function startBenchmark(kind) {
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
     pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` +
-      (testLight && powers.light.power > 0 ? `, Light ${Math.round(100*powers.light.charge)}%, ${Math.hypot(powers.light.x-player.x,powers.light.z-player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} heat=${+lightHeat}` : ''),
+      (testLight && powers.light.power > 0 ? `, Light ${Math.round(100*powers.light.charge)}%, ${Math.hypot(powers.light.x-player.x,powers.light.z-player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} spread=${+wideLight}` : ''),
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => { if (name === 'rest') { if ('rest' in engine.sim) engine.sim.rest = on; } else engine.parts[name] = on; },
@@ -1026,7 +1026,7 @@ async function startBenchmark(kind) {
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? ['Valley wind · fair and squall · 5/25/100/300 m'] : []),
         ...(engine.aaa.forestLight ? ['Forest light · 64 directions per tree'] : []),
-        ...(engine.aaa.corona ? ['Light · traced solar loops'] : []),
+        ...(engine.aaa.corona ? [`Light · visual only · steady=${+steadySky} twilight=${+twilight}`] : []),
         ...(tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id)?'on':'off'}, fluids ${engine.aaa.fluidV2?'v2':engine.aaa.hasFluidFx?'v1':'off'} at ${engine.aaa.fxN}, wake ${engine.wake?.count||0}`
         ] : []),

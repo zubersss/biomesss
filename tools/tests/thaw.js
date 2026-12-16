@@ -24,16 +24,18 @@ await h.run(4);
 const before=await check('before');
 powers.light.place(m,x*m.cell,z*m.cell,18,1);
 await h.run(72);
-const warm=await check('warm');
-if(location.search.includes('expectMelt')){
-  if(warm.near<before.near+25 || warm.near>93 || warm.fire!==0)throw Error('bad heat');
-  if(warm.snow+warm.ice>=before.snow+before.ice-.002)throw Error('no melt');
+const lit=await check('lit');
+if(before.ice<.02||powers.light.power<1)throw Error('need frozen cell under active Light');
+function untouched(s){
+  if(Math.abs(s.near-before.near)>.5||s.fire!==0||s.water>before.water+.001||
+     s.ice<before.ice-.001||s.snow<before.snow-.001)throw Error('Light changed frozen cell');
 }
+untouched(lit);
+await h.shot('lit');
 powers.light.reset();
 await h.run(20);
-const cool=await check('cool');
-if(location.search.includes('expectMelt')&&cool.near>=warm.near)throw Error('no cooling');
-await h.shot('melt');
+untouched(await check('clear'));
+await h.shot('ice');
 if(tm)tm.onResult=prev;
 for(const k in time)time[k]=Math.round(100*time[k].reduce((a,b)=>a+b)/time[k].length)/100;
 console.log('row timing',JSON.stringify(time));

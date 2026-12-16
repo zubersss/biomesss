@@ -201,13 +201,13 @@ export const ABILITIES = [
     { key: 'giant', name: 'Giant trees', on: 'small', tip: 'smallest size, hold on trees: giant trees' }],
   [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
   [{ key: '', name: 'Sword' }], [{ key: '', name: 'Light' },
-    {key:'sunshift',name:'Day and dusk',on:'double',tip:'Double tap for day or dusk'}]];
+    {key:'sunshift',name:'Time of day',on:'double',tip:'Double tap for dusk, night and day'}]];
 // The entry of a power's row that a gesture reaches ('send', 'double', 'small'), and its place; -1 if none.
 export function abilityOn(power, on) { const a = ABILITIES[power]; if (!a) return -1; for (let k = 1; k < a.length; k++) if (a[k].on === on) return k; return -1; }
 // What is new for a power, in one line the game says (after the power's name) the first time the power is chosen in
 // a visit ("hold, then slide: throw it · ..."); '' while it has none.
 export function newsLine(power) {
-  if (power === LIGHT) return 'Tap to place · hold to brighten · flick to send · double tap for day or dusk';
+  if (power === LIGHT) return 'Tap to place · hold to brighten · flick to send · double tap to change the sky';
   const a = ABILITIES[power]; return a && a.length > 1 ? a.slice(1).map(q => q.tip).join(' · ') : '';
 }
 // The Tornado (Wind's second button): held, a whirl spins up where it is aimed, to `speed` m/s by how long it is
@@ -2265,10 +2265,8 @@ export class Powers {
             else {this._tapAt=this._padT;this._tapSel=LIGHT;this._tapNo=this._no;}
           }
           if (hasDir) l.launch(dx,dz,12+24*slid);
-          this._pulse(R/RING_SPEED+.25,l.x,l.z,R,15,0,0,.07+.19*this.charge,
-            R*.12,l.y,0,undefined,undefined,RING_SPEED);
           this.tapped=LIGHT;
-          hint=l.change?'Day and dusk':hasDir?'Sun in flight':'Light';
+          hint=l.change?'Time of day':hasDir?'Sun in flight':'Light';
         }
         this.active=-1; this.charge=0; this._hold=null;this.sub=0;this.ability='';this._clear(0);
       }

@@ -919,8 +919,7 @@ export class Sim {
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
     // Probe positions use xy only. Reuse the spare zw lanes for wind inputs.
-    u[po+2]=squallWeight(world);u[po+3]=world.light?.power||0;
-    if(u[po+3]){u[po+6]=world.light.x;u[po+7]=world.light.z;u[po+10]=world.light.radius;}
+    u[po+2]=squallWeight(world);
     u[po+11]=pl.flying?Math.max(0,1-(pl.altitude||0)/14)*Math.min(1,.16+(pl.airSpeed||0)/30):0;
     u[po+14]=pl.vx||0;u[po+15]=pl.vz||0;
     // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state

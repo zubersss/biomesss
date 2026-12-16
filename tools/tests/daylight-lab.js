@@ -57,6 +57,13 @@ d.update(3);
 await pose('dusk');
 if(Math.abs(w.sunDir[1]-Math.sin(.075))>.0001)throw Error('dusk');
 await tap();await tap();
+if(d.blue){
+  if(d.target!==2)throw Error('night missed');
+  d.update(5);await pose('night');
+  if(Math.abs(w.sunDir[1]-Math.sin(.355))>.0001)throw Error('moon');
+  await tap();await tap();
+  d.update(5);
+}
 if(d.target!==0)throw Error('did not restore the day');
 d.update(5);
 if(Math.abs(w.sunDir[1]-high)>.0001)throw Error('angle changed');

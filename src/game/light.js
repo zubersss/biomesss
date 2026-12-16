@@ -1,5 +1,5 @@
 // One floating sun. A cast follows the aim, then coasts to rest over the
-// actual surface. Its short thermal gust is sent through the usual wind rings.
+// actual surface. The visual source never writes a simulation brush.
 const sat=x=>Math.min(1,Math.max(0,x));
 export class SunLight {
   constructor(){

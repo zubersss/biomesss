@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, valleyFlow, lightPower, lightHeat } from '../../core/mobile.js';
+import { scatter, meadow, valleyFlow } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1460,16 +1460,6 @@ fn groundCell(id : vec3u) -> u32 {
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
-  ${lightHeat?`
-  // Warm the surface and let meltOf and freezeOf exchange snow and ice
-  // with water in the normal solver. Capped below boiling and ignition.
-  if(U.probes[0].w>0.){
-    let d=q-U.probes[1].zw;
-    let r=clamp(.56*U.probes[2].z,4.,18.);
-    let k=max(0.,1.-dot(d,d)/(r*r));
-    let flux=U.probes[0].w*k*k;
-    T+=min(max(0.,88.-T),dt*83.*flux);
-  }`:''}
   // ---- the newer powers
   let newer = U.more.x + U.more.y + U.more.z + U.more.w + U.portal[0].w;
   var shock = 0.0; var grow = 0.0; var fogHere = 0.0;
@@ -1791,16 +1781,6 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     let slip=travel/max(25.,length(travel));
     v+=(r+.28*slip)*dt*15.*k*k;
     up+=dt*4.*k*clamp(dot(r,r)-.36,-.36,1.);
-  }`:''}
-  ${lightPower?`// Warm air spirals up into the light. Feed the existing particle
-  // velocity field so snow, loose petals and smoke all feel the same draft.
-  if(U.probes[0].w>0.){
-    let offset=q-U.probes[1].zw;
-    let radius=max(1.5*cw,min(U.probes[2].z*.65,18.));
-    let r2=dot(offset,offset)/(radius*radius);
-    let strength=U.probes[0].w*max(0.,1.-r2);
-    up+=strength*strength*dt*4.5;
-    v+=(vec2f(-offset.y,offset.x)*.8-offset)*strength*dt*.32;
   }`:''}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
@@ -2522,13 +2502,6 @@ fn fieldAt(q : vec2f) -> f32 {
   let wh = funnel(q, hag);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
   var wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
-  ${lightPower?`
-  if(U.probes[0].w>0.){
-    // Resolve the central thermal plume below the wind grid resolution.
-    let r=(q-U.probes[1].zw)/clamp(.48*U.probes[2].z,2.,10.);
-    let k=max(0.,1.-dot(r,r))*max(0.,1.-hag/18.)*U.probes[0].w;
-    wnd+=vec4f(vec2f(-r.y,r.x)*2.4,0.,1.65)*k;
-  }`:''}
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   ${SAND_MOTION ? 'var carry = 1.0;' : ''}
   switch kind {

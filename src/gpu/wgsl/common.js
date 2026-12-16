@@ -1,6 +1,6 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, steadySky, twilight } from '../../core/mobile.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const FRAME_FLOATS = (lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
@@ -26,7 +26,7 @@ struct Frame {
   viewProj : mat4x4f,
   invViewProj : mat4x4f,
   cam : vec4f,          // eye xyz, time
-  sunDir : vec4f,       // toward the sun
+  sunDir : vec4f,       // toward the key light, twilight amount (0 noon, .65 dusk, 1 night)
   sunColor : vec4f,     // rgb, strength
   skyTop : vec4f,       // rgb; w: how deep in a storm's gloom the eye stands 0..1 (engine.js _stormGloom)
   skyHorizon : vec4f,
@@ -115,6 +115,20 @@ struct Frame {
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 ${castShadow?CASTER:''}
+// The size control sets the lit radius. Widen the soft centre as the
+// radius grows so a large cast still lights the edges of the clearing.
+fn lampFalloff(d2:f32,r:f32)->f32{
+  let edge=max(0.,1.-d2/(r*r));
+  let core=1.8+.185*r;
+  return 5.6*F.lamp.w*edge*edge/(1.+d2/(core*core));
+}
+fn lampFill(world:vec3f)->vec3f{
+  ${wideLight?`if(F.lamp.w>0.){
+    let d=world-F.lamp.xyz;
+    return vec3f(1.,.57,.225)*lampFalloff(dot(d,d),F.lampInfo.x)*.61;
+  }`:''}
+  return vec3f(0.);
+}
 // Keep shadow lookup off pixels outside the local light. A finite area
 // source avoids an infinite hot spot at contact. The last metre fades out.
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
@@ -136,13 +150,15 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   }
   let edge=1.-d2/(r*r);
   let direct=max(0.,dot(dir,normal)*.85+.15);
-  let diffuse=(.13+direct)*vis;
+  let diffuse=${wideLight?'(.36+.72*direct)*vis':'(.13+direct)*vis'};
   let hv=normalize(dir+normalize(F.cam.xyz-world)+.0001);
   let nh=max(0.,dot(normal,hv));
   let nh4=nh*nh*nh*nh;
   let spec=nh4*nh4*nh4*.083*vis;
   let tint=mix(vec3f(1.,.39,.09),vec3f(1.,.63,.245),F.lampInfo.y);
-  return (base*diffuse+spec)*tint*(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.));
+  let glow=(base*diffuse+spec)*tint*${wideLight?'lampFalloff(d2,r)':'(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.))'};
+  // Keep shape on white fabric and ice under a fully charged lamp.
+  return glow${wideLight?'/(1.+.28*max(glow.r,glow.g))':''};
   `:'return vec3f(0.);'}
 }
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -296,7 +312,8 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
+  let source=F.sunColor.rgb${twilight?'*(1.-.85*smoothstep(.65,1.,F.sunDir.w))':''};
+  c += source * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {
@@ -405,15 +422,32 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // fewer frames' worth of the march, and punched its rims' grain into blocks a march pixel across, the crumbly rims of
 // the owner's recordings, "patchy abd static like" (the investigator "gravity and clouds", round 3: with the curve off
 // while turning, the rim on the rig was clean and soft). Back within a few frames of stopping.)
+// The same light on both sides of the horizon. Compress the radiance of
+// the cloud itself before applying coverage so the low-opacity rim stays soft.
+fn cloudTone(c:vec4f)->vec4f {
+  ${twilight?`if(F.sunDir.w>0.){
+    let a=max(1.-c.a,.035);
+    let energy=dot(c.rgb,vec3f(.27,.65,.08));
+    let low=smoothstep(0.,.65,F.sunDir.w);
+    let tint=mix(vec3f(1.),vec3f(.207,.239,.286),smoothstep(.65,1.,F.sunDir.w));
+    return vec4f(c.rgb*mix(vec3f(1.),tint/(1.+.52*energy/a),low),c.a);
+  }`:''}
+  return c;
+}
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
+  ${steadySky ? `// Match the edge response in flight and at rest. The old
+  // hard knee magnified a small opacity change into a flashing patch.
+  let gain=${CRISP}*.66*(1.-smoothstep(4600.,10500.,d0));
+  let opacity=min(1.,A*(1.+gain*A*(1.-A))+.06*smoothstep(.7,.96,A));
+  return vec4f(c.rgb*(opacity/max(A,.0001)),1.-opacity);` : `
   let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z)) * (1.0 - smoothstep(3.0, 10.0, F.lod.w));
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
   // Dense cloud cores (>= 55% opaque) seal fully to 100% opaque even while flying/turning so houses, trees & roads
   // below never ghost through solid clouds, while soft outer rims (< 50%) stay smooth and anti-aliased.
   let solidCore = smoothstep(0.44, 0.78, A);
   let A2 = max(mix(A, smoothstep(0.0, 0.72, A), k), solidCore);
-  return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
+  return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);`}
 }
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
@@ -432,7 +466,7 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudCrisp(c0, d0, d);
+  let c = cloudTone(cloudCrisp(c0, d0, d));
   // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
   // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
   let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);

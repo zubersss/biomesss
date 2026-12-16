@@ -4,7 +4,7 @@ import {forest} from './forest.js';
 import {avatar} from './traveller.js';
 import {weather} from './weather.js';
 import {finish} from './post.js';
-import {lowLod,terrainDetail,dawn,lightPower} from '../core/mobile.js';
+import {lowLod,terrainDetail,dawn,lightPower,wideLight,twilight} from '../core/mobile.js';
 import {SunLight} from '../game/light.js';
 import {LIGHT,radiusOf} from '../game/powers.js';
 
@@ -54,7 +54,21 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   scene.background=new T.Color(0xb8d5df);
   scene.fog=new T.FogExp2(scene.background,.0038);
   const sun=new T.DirectionalLight(0xffecc8,1.85);
-  scene.add(sun,sun.target,dawn?new T.HemisphereLight(0xc2dbff,0xbb9774,1.35):new T.HemisphereLight(0xeaf5ff,0xb2a384,1.6));
+  const fill=dawn?new T.HemisphereLight(0xc2dbff,0xbb9774,1.35):new T.HemisphereLight(0xeaf5ff,0xb2a384,1.6);
+  scene.add(sun,sun.target,fill);
+  const hour=new URLSearchParams(location.search).get('hour');
+  const skies=[0xb8d5df,0xa67471,0x283854].map(x=>new T.Color(x));
+  const keys=[0xffecc8,0xff9b65,0x86acff].map(x=>new T.Color(x));
+  let target=twilight?(hour==='night'?2:hour==='dusk'?1:0):0,value=target,lastTap=-Infinity;
+  function grade(){
+    const a=value>1?1:0,t=value-a,k=t*t*(3-2*t);
+    scene.background.lerpColors(skies[a],skies[a+1],k);
+    scene.fog.color.copy(scene.background);
+    sun.color.lerpColors(keys[a],keys[a+1],k);
+    sun.intensity=1.85-.69*value;
+    fill.intensity=1.35-.53*value;
+  }
+  if(twilight)grade();
   const globe=lightPower?new SunLight():null;
   let point,bulb;
   if(globe){
@@ -110,11 +124,22 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
       const r=radiusOf(touch.area,LIGHT);
       if(c.pressed)globe.place(map,x+sn*d,z-cs*d,r);
       if(c.down)globe.aim(dt,x+sn*d,z-cs*d,r,Math.min(1,c.heldMs/2200));
-      if(c.released&&c.hasDir)globe.launch(c.dx*cs+c.dy*sn,c.dx*sn-c.dy*cs,12+24*c.mag);
+      if(c.released){
+        if(c.cancelled)globe.reset();
+        else if(c.hasDir)globe.launch(c.dx*cs+c.dy*sn,c.dx*sn-c.dy*cs,12+24*c.mag);
+        else if(twilight&&c.heldMs<250){
+          if(t-lastTap<360){target=(target+1)%3;lastTap=-Infinity;}
+          else lastTap=t;
+        }
+      }
       globe.update(dt,map);
       point.position.set(globe.x,globe.y,globe.z);
-      point.intensity=globe.power*47;point.distance=globe.radius;
+      point.intensity=globe.power*(wideLight?47+.085*globe.radius*globe.radius:47);point.distance=globe.radius;
       bulb.visible=globe.power>0;bulb.position.copy(point.position);
+    }
+    if(value!==target){
+      value+=Math.sign(target-value)*Math.min(Math.abs(target-value),dt/5);
+      grade();
     }
     touch.take(t);
     eye.matrixWorld.fromArray(camera.view).invert();

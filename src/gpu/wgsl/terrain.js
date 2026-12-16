@@ -1,6 +1,7 @@
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
+import { twilight } from '../../core/mobile.js';
 
 // The ground and the water on it are one surface, drawn plainly: grey land, and each material in its own flat
 // colour so the physics can be seen. Shading is from the true shape of the triangles (no normal maps yet).
@@ -150,6 +151,55 @@ fn timeSky(col : vec3f) -> vec3f {
   if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
   return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
 }
+// A direction fixed in the world stays on the same star as the eye turns.
+// Stereographic coordinates have no wrap seam above the horizon. The
+// footprint follows the pixel angle so distant pinpricks don't blink.
+${twilight?`
+fn nightSky(rd:vec3f)->vec3f {
+  let amount=F.sunDir.w;
+  if(amount<=0.){return skyColor(rd);}
+  let night=smoothstep(.65,1.,amount);
+  let s=clamp(dot(rd,F.sunDir.xyz),0.,1.);
+  let radius=.025;
+  let r2=2.*(1.-s)/(radius*radius);
+  let pixel=max(.02,F.misc.w/radius);
+  var light=skyBase(rd)*(.95-.19*night);
+  if(night<1.){
+    let disc=1.-smoothstep(.75,1.,(1.-s)/.00018);
+    light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*(1.-night);
+  }
+  if(night>0.){
+    let halo=.34/(1.+r2*.11)+.038/(1.+r2*.002);
+    light+=vec3f(.52,.72,1.)*halo*night;
+    if(r2<1.+3.*pixel){
+      let right=normalize(vec3f(-F.sunDir.z,0.,F.sunDir.x));
+      let uv=vec2f(dot(rd,right),dot(rd,cross(right,F.sunDir.xyz)))/radius;
+      let face=normalize(vec3f(uv,sqrt(max(.001,1.-r2))));
+      let side=dot(face,vec3f(-.79,.29,.54));
+      let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
+      let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));
+      light=mix(light,lit,night*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
+    }
+  }
+  if(rd.y>.025 && r2>2.){
+    let uv=rd.xz*(38./(1.+rd.y));
+    let id=vec2u(vec2i(floor(uv))+vec2i(64));
+    var h=id.x*124914721u+id.y*29943829u;
+    h=(h^(h>>16u))*2246822519u;h^=h>>13u;
+    let lane=1.-smoothstep(.04,.45,abs(dot(rd,vec3f(-.42,.46,.78))));
+    let fade=smoothstep(.025,.38,rd.y)*amount*amount;
+    if((h&255u)<u32(17.+34.*lane)){
+      let p=fract(uv)-.5-(vec2f(f32((h>>8u)&255u),f32((h>>16u)&255u))/255.-.5)*.62;
+      let w=clamp(F.misc.w*28./(1.+rd.y),.023,.095);
+      let b=f32(h>>24u)/255.;
+      let star=1.-smoothstep(0.,w*(1.2+.72*b),length(p));
+      light+=mix(vec3f(.66,.81,1.),vec3f(1.,.85,.73),f32(h&4095u)/4095.)*star*(.15+1.2*b*b*b)*fade;
+    }
+    light+=vec3f(.012,.014,.031)*lane*lane*fade;
+  }
+  return light;
+}
+`:''}
 // The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
@@ -163,7 +213,8 @@ fn timeSky(col : vec3f) -> vec3f {
   if (A > 0.003) { let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0); cl = cloudCrisp(cl, d.x / A * 1000.0, d); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
-  let col = fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0);
+  cl=cloudTone(cl);
+  let col = fogBanks(timeSky(${twilight?'nightSky':'skyColor'}(dir) * cl.a + cl.rgb), -dir, 2500.0);
   // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
   // contours; picDitherHdr in common.js)
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
