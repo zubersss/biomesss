@@ -156,23 +156,30 @@ function stubDevice() {
   return { device, log };
 }
 let runs = 0;
-async function load({ place, tex, search, missing = false }) {
+async function load({ place, tex, search, missing = false, issues = [], revisit = false }) {
   const file = search.includes('ground=3') ? 'pbrpack_v3.bin' : 'pbrpack_v4.bin';
   const bytes = read('site/assets/aaa/' + file), p = pack('site/assets/aaa/' + file);
   blobId.clear();
   for (const bl of p.blobs) blobId.set(sha1(bytes.subarray(bl.off, bl.off + bl.len)), bl.t * 10 + bl.k + 1);
   decodes = []; fetched = [];
+  const requests = [];
   globalThis.location = { search };
-  globalThis.fetch = async (url) => {
+  globalThis.fetch = async (url, init) => {
     fetched.push(url);
     const m = /^\.\/assets\/aaa\/(pbrpack_v\d+\.bin)$/.exec(url);
-    if (!m || missing) return { ok: false };              // the other packs: absent (their parsers make neutral textures)
+    if (!m || missing) return { ok: false, status: 404 }; // absent files have neutral textures
+    const issue = issues[requests.length];
+    requests.push(init?.cache || 'default');
+    if (issue === 'network') throw new TypeError('offline');
+    if (typeof issue === 'number') return {ok:false,status:issue};
     const b = read('site/assets/aaa/' + m[1]);
-    return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.byteLength) };
+    const end = b.byteOffset + b.byteLength - (issue === 'short' ? 1 : 0);
+    return { ok: true, arrayBuffer: async () => b.buffer.slice(b.byteOffset, end) };
   };
   const mod = await import(`../../src/gpu/aaapacks.js?run=${runs++}`);   // a fresh module: its fetch cache starts empty
   const { device, log } = stubDevice();
   const aaa = await mod.loadAAAPacks(device, place, tex);
+  if (revisit) await mod.loadAAAPacks(stubDevice().device, place, tex);
   const tiles = [];        // per tile: the layer its albedo, its normal and its height+roughness came from
   if (tex) {
     for (let t = 0; t < 8; t++) {
@@ -185,7 +192,7 @@ async function load({ place, tex, search, missing = false }) {
     for (let t = 0; t * stride < d.length; t++) tiles.push([d[t * stride] & 255, d[t * stride + 1] & 255, d[t * stride] >>> 24, (d[t * stride + 1] >>> 16) & 255]);
   }
   const layerOf = tiles.map(x => (x && x[0] % 10 === 1 && x[1] === x[0] + 1 && x[2] === x[0] + 2 && x[3] === x[0] + 2) ? (x[0] - 1) / 10 : -1);
-  return { aaa, log, layerOf, file, decodes: decodes.slice(), fetched: fetched.filter(u => /pbrpack/.test(u)) };
+  return { aaa, log, layerOf, file, requests, decodes: decodes.slice(), fetched: fetched.filter(u => /pbrpack/.test(u)) };
 }
 const realLog = console.warn;
 for (const tex of [true, false]) {
@@ -215,7 +222,30 @@ for (const tex of [true, false]) {
   console.warn = realLog;
   ok(r.fetched.length === 1 && r.fetched[0] === './assets/aaa/pbrpack_v4.bin', `${how}, pack missing: asked for once, nothing in its place (${r.fetched.join(', ')})`);
   ok(r.aaa.hasPbr === false && r.aaa.groundPack === 'none' && r.decodes.length === 0, `${how}, pack missing: reported as none (${r.aaa.groundPack})`);
+  ok(r.aaa.groundStatus === 'HTTP 404', 'permanent HTTP failure recorded');
 }
+// A transient failure, a partial response, an intentional opt-out and an
+// unavailable server must all be distinguishable in the phone report.
+const probe = (issues, search = '', revisit = false) => load({place:'prairie',tex:true,issues,search,revisit});
+console.warn = () => {};
+for (const issue of [503, 'network', 'short']) {
+  const r = await probe([issue]);
+  ok(same(r.requests, ['default','reload']), `${issue}: one fresh retry`);
+  ok(r.fetched.every(u => u === './assets/aaa/pbrpack_v4.bin'), 'no substitution');
+  ok(r.aaa.hasPbr && r.aaa.groundStatus.startsWith('recovered after '), `${issue}: visible recovery`);
+  ok(r.decodes.length === 21 && r.layerOf[7] === 8, `${issue}: no partial decode or changed layers`);
+}
+const failed = await probe(['short',503]);
+ok(!failed.aaa.hasPbr && failed.requests.length === 2 && failed.aaa.groundStatus.endsWith('then HTTP 503'), 'stop on second failure');
+const off = await probe([], '?aaa=0');
+ok(!off.aaa.hasPbr && !off.fetched.length && off.aaa.groundStatus.includes('disabled'), 'disabled packs stay off');
+const before = await probe([503], '?packretry=0');
+ok(before.aaa.groundStatus === 'HTTP 503' && before.fetched.length === 1 && !before.aaa.hasPbr, 'compare single request');
+const saved = await probe([503], '?ground=3', true);
+ok(saved.fetched.length === 2 && saved.aaa.groundPack.startsWith('pbrpack_v3.bin'), 'reuse recovered v3 file across loads');
+const clean = await probe([], '', true);
+ok(clean.aaa.groundStatus === 'ready' && clean.fetched.length === 1, 'healthy load still fetches once');
+console.warn = realLog;
 delete globalThis.location;
 
 console.log(failures ? `ground-pack: ${failures} FAILED of ${checks}` : `ground-pack: ${checks} checks PASS`);

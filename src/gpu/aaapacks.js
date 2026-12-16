@@ -27,7 +27,7 @@ function aaaDisabled() {
 // The ground's eight materials. v4: photo-scanned surfaces (CC0, Poly Haven and ambientCG), built by
 // tools/aaa/ground_build.py in the layout of v3, so nothing on the GPU changes: the same textures, sizes, reads and
 // cost (the download is 9.59 MB where v3's was 6.30 MB). ?ground=3 loads the pictures of v3 instead, to compare the
-// two on the phone. One file is asked for, never both: if it does not come, the ground is drawn without materials,
+// two on the phone. Only the chosen file is requested. If recovery fails, the ground is drawn without materials,
 // and `groundPack` in the loader's answer says so (it is printed in the Costs report).
 function groundPackUrl() {
   const v = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('ground');
@@ -197,45 +197,91 @@ export function groundLayersFor(biomeId, cnt) {
   return take;
 }
 
-async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biomeId = '') {
-  const LAYERS = 8;
-  const count = LAYERS;
-  let dstN = 1, decoded = null, pbrVer = 0, fileLayers = 0;
-  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
-    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
-    const ver = dv.getUint32(4, true);
-    if (dv.getUint32(0, true) === MAGIC_PB && (ver === 2 || ver === 3)) {
-      pbrVer = ver;
-      const srcN = dv.getUint32(12, true);
-      const cnt = dv.getUint32(16, true);
-      if (cnt >= 1 && cnt <= 16 && srcN >= 64 && buf.byteLength >= 64 + cnt * 12) {
-        const take = groundLayersFor(biomeId, cnt);
-        fileLayers = cnt;
-        const shown = Math.min(cnt, LAYERS);   // as many tiles as before for a file of eight or fewer; eight for more
-        dstN = Math.min(pbrRequestedSize(), srcN);
-        const tileTexels = (dstN * dstN * 341) / 256;
-        if (!usePbrTex && dstN === 1024 && shown * tileTexels * 8 > Math.min(maxBindBytes || 134217728, 120000000)) dstN = 512;
-        let off = 64 + cnt * 12;
-        const jobs = new Array(cnt).fill(null);
-        let ok = true;
-        for (let t = 0; t < cnt; t++) {
-          const lenA = dv.getUint32(64 + t * 12, true);
-          const lenB = dv.getUint32(64 + t * 12 + 4, true);
-          const lenC = dv.getUint32(64 + t * 12 + 8, true);
-          if (off + lenA + lenB + lenC > buf.byteLength) { ok = false; break; }
-          const bA = buf.subarray(off, off + lenA); off += lenA;
-          const bB = buf.subarray(off, off + lenB); off += lenB;
-          const bC = buf.subarray(off, off + lenC); off += lenC;
-          // a layer that fills none of this place's eight slots is not decoded (the Prairie skips 6 and 7)
-          if (take.includes(t)) jobs[t] = Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]);
-        }
-        if (ok) {
-          const got = await Promise.all(jobs);
-          decoded = take.slice(0, shown).map(t => got[t]);
+// Validate all offsets before scheduling any image decodes. Even a 200
+// response can be incomplete. Only retain a complete, decoded file for
+// reuse on later biome changes.
+function groundHeader(bytes) {
+  if (bytes.byteLength < 64) return null;
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const version = dv.getUint32(4, true), size = dv.getUint32(12, true), layers = dv.getUint32(16, true);
+  if (dv.getUint32(0, true) !== MAGIC_PB || (version !== 2 && version !== 3) ||
+      size < 64 || layers < 1 || layers > 16 || bytes.byteLength < 64 + layers * 12) return null;
+  let end = 64 + layers * 12;
+  for (let i = 0; i < layers * 3; i++) {
+    const length = dv.getUint32(64 + i * 4, true);
+    if (!length) return null;
+    end += length;
+  }
+  return end === bytes.byteLength ? { dv, version, size, layers } : null;
+}
+
+async function decodeGround(bytes, header, biome, maxSize) {
+  const { dv, version, size, layers } = header;
+  const take = groundLayersFor(biome, layers);
+  const dstN = Math.min(maxSize, size);
+  let off = 64 + layers * 12;
+  const jobs = new Array(layers);
+  for (let t = 0; t < layers; t++) {
+    const images = [];
+    const used = take.includes(t);
+    for (let i = 0; i < 3; i++) {
+      const len = dv.getUint32(64 + t * 12 + 4 * i, true);
+      if (used) images.push(decodeWebpRGBA(bytes.subarray(off, off + len), dstN));
+      off += len;
+    }
+    if (used) jobs[t] = Promise.all(images);
+  }
+  const got = await Promise.all(jobs);
+  const decoded = take.slice(0, Math.min(layers, 8)).map(t => got[t]);
+  return { decoded, dstN, pbrVer: version, fileLayers: layers, bytes: bytes.byteLength };
+}
+
+async function readGround(biome, usePbrTex, maxBindBytes) {
+  if (typeof createImageBitmap !== 'function') return { status: 'image decoder unavailable' };
+  if (typeof fetch !== 'function') return { status: 'fetch unavailable' };
+  const url = groundPackUrl();
+  const retry = typeof location === 'undefined' || new URLSearchParams(location.search).get('packretry') !== '0';
+  let first = '';
+  for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
+    let reason = 'network error';
+    let bytes = _cache.get(url);
+    try {
+      if (!bytes) {
+        const response = await fetch(url, attempt ? { cache: 'reload' } : undefined);
+        if (response.ok) bytes = new Uint8Array(await response.arrayBuffer());
+        else {
+          reason = 'HTTP ' + (response.status || 'error');
+          if ((response.status !== 408 && !(response.status >= 500)) || response.headers?.has('retry-after')) {
+            return { status: first ? first + ' then ' + reason : reason };
+          }
         }
       }
+      if (bytes) {
+        const header = groundHeader(bytes);
+        if (header) {
+          let maxSize = pbrRequestedSize();
+          const tileBytes = maxSize * maxSize * 341 / 256 * 8;
+          if (!usePbrTex && maxSize === 1024 && Math.min(header.layers, 8) * tileBytes > Math.min(maxBindBytes || 134217728, 120000000)) maxSize = 512;
+          reason = 'image decode failed';
+          const data = await decodeGround(bytes, header, biome, maxSize);
+          _cache.set(url, bytes);
+          return { ...data, status: first ? 'recovered after ' + first : 'ready' };
+        }
+        reason = 'invalid ground file (' + bytes.byteLength + ' bytes)';
+      }
+    } catch (error) {
+      console.warn('Ground pack:', reason, error?.message);
     }
+    _cache.delete(url);
+    if (first) return { status: first + ' then ' + reason };
+    first = reason;
   }
+  return { status: first };
+}
+
+function uploadGround(device, pack, usePbrTex) {
+  const count = 8;
+  const { decoded, dstN = 1, pbrVer, fileLayers } = pack;
   const hasPbr = !!decoded;
   // On GPUs with >= 18 sampled textures (S23 Ultra grants 24, iPhone/desktop 24+), upload PBR terrain materials into
   // real hardware-swizzled, full-mipmapped 2D texture arrays (10x faster than unswizzled SSBO on Adreno 740!).
@@ -305,7 +351,7 @@ async function parsePbrPackV2(device, buf, maxBindBytes, usePbrTex = true, biome
   }
   pbrAlbTex.view = pbrAlbTex.createView({ dimension: '2d-array' });
   pbrNrmTex.view = pbrNrmTex.createView({ dimension: '2d-array' });
-  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: hasPbr ? buf.byteLength : 0, dstN: hasPbr ? dstN : 1, count, data: packed, pbrAlbTex, pbrNrmTex };
+  return { hasPbr, pbrVer: hasPbr ? pbrVer : 0, layers: hasPbr ? fileLayers : 0, bytes: pack.bytes || 0, dstN, count, data: packed, pbrAlbTex, pbrNrmTex };
 }
 
 function parseWaterPack(buf) {
@@ -820,9 +866,9 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
   const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
-  const [wpBuf, pbBuf, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, null, null, null, null, null, null, null] : await Promise.all([
+  const [wpBuf, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
-    fetchBin(groundPackUrl(), false),
+    readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
     fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
@@ -832,7 +878,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   ]);
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im, fx] = await Promise.all([
-    parsePbrPackV2(device, pbBuf, device.limits?.maxStorageBufferBindingSize, usePbrTex, biomeId),
+    uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf),
     parseImpostorPack(device, imBuf),
@@ -875,6 +921,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
     fluidFxTex: fx.fluidFxTex,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
+    groundStatus: ground.status,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
