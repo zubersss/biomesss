@@ -166,6 +166,7 @@ import {
   startResolution,
   steadySky,
   stillClouds,
+  swath,
   swordAreaFor,
   swordSlider,
   taperAt,
@@ -182,7 +183,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.GXUSYVIT.js";
+} from "./chunk.TEFZLD5G.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -10570,15 +10571,20 @@ fn floraHold(kind : i32) -> vec3f {
 ${fields ? `// One moving phase for the ground, petals and every grass ring. The
 // local velocity still determines the bend direction inside a vortex.
 fn meadowFront(p:vec2f) -> f32 {
-  let phase = dot(p,vec2f(0.212,0.059)) + 1.37 * sin(dot(p,vec2f(-0.034,0.108)));
-  return smoothstep(0.14,0.97,0.5 + 0.5 * sin(phase));
+  ${swath ? `// Fold long fronts around smaller, oblique gusts. Avoid a
+  // repeating zigzag across the whole valley as the eye climbs.
+  let fold=sin(dot(p,vec2f(.035,.069)))+sin(dot(p,vec2f(.013,-.102)));
+  let broad=sin(dot(p,vec2f(.089,.028))+1.54*fold);
+  let ripple=sin(dot(p,vec2f(.232,-.081))-.72*fold+.89*broad);
+  return smoothstep(-.68,.89,broad*.64+ripple*.36);` : `let phase = dot(p,vec2f(0.212,0.059)) + 1.37 * sin(dot(p,vec2f(-0.034,0.108)));
+  return smoothstep(0.14,0.97,0.5 + 0.5 * sin(phase));`}
 }
 fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
   let p=q-drift;
   let gust=meadowFront(p);
   let ripple=flNoise(p/5.8,4u);
   let sp=length(wnd);
-  let load=(1.0-exp(-sp*0.066))*(0.26+0.53*ripple+1.16*gust);
+  let load=(1.0-exp(-sp*0.066))*(${swath ? "0.26+.35*ripple+1.46*gust" : "0.26+0.53*ripple+1.16*gust"});
   let pressure=smoothstep(8.0,29.0,sp);
   return wnd/max(sp,0.01)*min(0.98, mix(load,0.80+0.18*ripple,pressure));
 }
@@ -13115,6 +13121,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
   ${giant ? "" : "scale *= 1.0 - bare;"}
+  ${swath && !giant ? "scale*=smoothstep(.18,1.5,distance(q,U.cam.xz)+max(0.,U.cam.y-h-1.3));" : ""}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -13210,7 +13217,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // middle goes smoothly with the eye, not in steps with the square's tiles: a step made the whole rim jump)
   let mid = ${near ? "U.flora4[1].xy" : `U.flora4[${far * 2}].zw`};
   let rim = sq.w - distance(q, mid);
-  ${near ? "let grow = smoothstep(0.3, 9.0, rim);" : `// (a ring: its tufts grow in where the finer grass inside it shrinks away, and shrink away at its own rim, so that
+  ${swath ? near ? `// Retire clumps at slightly different distances, so the
+  // eye never sees a single moving line where all tips change scale.
+  let grow = smoothstep(.1,4.7,rim-r2*5.2);` : `let rimIn=hole.z-distance(q,hole.xy);
+  let band=${far ? "22." : "9."};
+  let grow=smoothstep(.25,${far ? "44." : "18."},rim)*(1.-smoothstep(.02,.72,rimIn/band-.27*r1));` : near ? "let grow = smoothstep(0.3, 9.0, rim);" : `// (a ring: its tufts grow in where the finer grass inside it shrinks away, and shrink away at its own rim, so that
   // nowhere is there a line where one gives way to the other)
   let rimIn = hole.z - distance(q, hole.xy);
   let grow = smoothstep(0.5, ${far ? "50.0" : "22.0"}, rim) * (1.0 - smoothstep(${far ? "4.0, 22.0" : "2.0, 9.0"}, rimIn)) * ${R.lift};`}
@@ -13234,6 +13245,19 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
   // (wider in overgrowth: the player walks in a green lane through canes over their head)
   let part = 1.25 + 1.1 * over;
   if (da < part) { let k = 1.0 - da / part; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
+  ${swath ? `// A temporary corridor between the follow camera and the
+  // traveller, separate from the persistent trail at the feet.
+  let line=U.foot.xy-U.cam.xz;
+  let eyeDelta=q-U.cam.xz;
+  if (dot(eyeDelta,eyeDelta)<81. && U.cam.y-h<3.6) {
+    let t=clamp(dot(eyeDelta,line)/max(.01,dot(line,line)),0.,1.);
+    let off=eyeDelta-t*line;
+    let partK=(1.-smoothstep(.17,1.38-.64*t,length(off)))*
+      (1.-smoothstep(1.0,1.9,U.cam.y-h-1.15*tall));
+    lean+=off/max(.12,length(off))*partK*.91;
+    flat=max(flat,.84*partK);
+    tall*=1.-.52*partK;
+  }` : ""}
   // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
   // both sides: the slope of the brushed value points across the trail, so each clump leans away from the middle, as it
   // was pushed when the player went by (the idea from Bonkahe/DetailEnviromentInteractions, MIT; no code taken).
@@ -22005,7 +22029,7 @@ var fieldColour = (
         let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+(nFar.a-.5)*.34+(nMid.g-.5)*.11+
           clamp(hollow*.08,-.25,.25)+farDry,0.0,1.0);
         let straw=${fields ? "clamp(dry*dry*1.18+.05-.18*wet,0.0,1.0)" : "dry"};
-        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(straw,.12,.85*ovg));
+        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(${swath ? "straw*(.68+.32*straw)" : "straw"},.12,.85*ovg));
         gc *= (.84+.32*nNear.g)*(.9+.2*nMid.r);
         let detail=smoothstep(.04,.25,px);
         let grain=(nMid.b-.5)*.22+(nMid.a-.5)*.17;
@@ -22017,9 +22041,21 @@ var fieldColour = (
         gc+=gustK*(.42+.58*nMid.a)*vec3f(.086,.101,.023)*alive;` : "gc*=.88+.30*lean;"}
         let sheen=gustK*(.45+.55*abs(dot(windDir,view.xz)))*(1.0-.5*view.y)*smoothstep(.3,1.5,px);
         gc=mix(gc,gc*vec3f(1.16,1.16,1.08)+vec3f(.05,.06,.055),sheen);
-        let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
+        ${swath ? `// At distance the ground carries the same backlit band
+        // as the physical blades. Vary with the actual slope and exposure.
+        let tufts=clamp(.52+.82*(nMid.g-.5)+.65*(nFar.r-.5),0.,1.);
+        let tip=mix(vec3f(.23,.43,.042),vec3f(.71,.60,.087),straw);
+        let glint=gustK*gustK*(.16+.72*tufts);
+        let thickness=smoothstep(.06,.56,gk)*alive;
+        gc=mix(gc,tip,glint*.42*thickness);
+        let angle=clamp(dot(n,F.sunDir.xyz),0.,1.);
+        gc*=.67+.31*angle+.16*tufts+.23*glint;
+        let tuftDetail=mix(nMid.b,nFar.b,smoothstep(.35,1.7,px));
+        gc*=1.+(tuftDetail-.5)*.51*smoothstep(.06,.40,px);
+        let under=smoothstep(.25,13.,F.flora[7].z-distance(xz,F.flora[7].xy));
+        gc*=mix(.87,.63,under);` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
         gc*=1.0-.42*under;
-        gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));
+        gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));`}
         c=mix(c,gc,coverage);
       }
       canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.0-smoothstep(300.0,900.0,dist));
@@ -23423,8 +23459,25 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let patchWeight=(1.0-fine)*smoothstep(0.05,0.59,B.x);
         let ribbon=smoothstep(0.21,0.79,nMid.r*0.65+nNear.a*0.35);
         let driftColour=c0*tone.x+c1*(tone.y-tone.x)+c2*(1.0-tone.y);
-        fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
-        cover=max(cover,patchWeight*(0.13+0.23*ribbon));
+        ${swath ? `// Mip-filtered flecks keep the head/leaf contrast in a
+        // meadow visible after individual stems are smaller than a pixel.
+        let clump=mix(nMid.b,nFar.b,smoothstep(1.2,3.2,px));
+        let speck=smoothstep(.25,.84,clump+.09*(ribbon-.5));
+        // Petal groups. Break the grid up with the same soil noise.
+        // Fade to the integrated area before a group aliases.
+        let bed=q*.94+nMid.ga*.80+nFar.rg;
+        let cell=floor(bed);
+        let seed0=flHash(vec2i(cell),39u);
+        let offset=vec2f(seed0,fract(seed0*73.7))-.5;
+        let local=bed-cell-.5-.48*offset;
+        let radius=.048+.058*fract(seed0*31.8);
+        let spread=.024+.125*min(px,1.);
+        let petal=1.-smoothstep(radius-spread,radius+spread,dot(local,local));
+        let cluster=mix(petal,.28,smoothstep(.39,1.55,px));
+        let drift=driftColour*(.89+.17*ribbon+.18*speck+.12*cluster);
+        fcol=mix(fcol,drift,patchWeight*.76);
+        cover=max(cover,patchWeight*(.048+.136*ribbon+.195*speck+.236*cluster));` : `fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
+        cover=max(cover,patchWeight*(0.13+0.23*ribbon));`}
       } else {
         cover*=1.0+0.19*(1.0-fine);
       }` : ""}
@@ -29366,6 +29419,26 @@ function fieldBlades(m, level) {
   }
   return m;
 }
+function fieldSpray(m, level, outer) {
+  const count = (outer ? [8, 6, 4] : [14, 11, 9])[level];
+  const spread = outer ? 1.86 : 0.61;
+  const width = outer ? 0.073 : 0.035;
+  for (let i = 0; i < count; i++) {
+    const a = i * 2.399963 + 0.61, rad = spread * Math.sqrt(((i * 7 + 3) % 17 + 0.45) / 17);
+    const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
+    const u = Math.cos(1.18 + a), v = Math.sin(1.18 + a);
+    const source = (i % 2 ? meadow_shapes_default.thin : meadow_shapes_default.tall)[i];
+    const height = 0.36 + 0.62 * source[6] * 1e-3;
+    const w = width * (0.85 + 0.09 * (i % 4));
+    const vert = (ox, t, oz, across) => m.vert(ox, t, oz, across, 0, 0, 0, 1, i, t);
+    m.tri(
+      vert(x - w * u, 0, z - w * v, -1),
+      vert(x + w * u, 0, z + w * v, 1),
+      vert(x + 1e-3 * (source[4] - source[0]), height, z + 1e-3 * (source[5] - source[1]), 0)
+    );
+  }
+  return m;
+}
 function fieldCup(m, x, z, h, f) {
   const p = meadow_shapes_default.cup;
   for (let j = 0; j < 5; j++) {
@@ -29419,13 +29492,13 @@ var petals_default = [[[[859, 224, 90, 935, 300, -126, 814, 236, -315], [210, 0,
 var wildlife_meshes_default = { cup: { vertices: [501, 357, 866, -99, 7, 171, -499, 357, 866, 99, 7, 171, 198, 7, 0, 501, 357, -866, 99, 7, -171, 1001, 357, 0, -198, 7, 0, -499, 357, -866, -999, 357, 0, -99, 7, -171], faces: [0, 1, 2, 1, 0, 3, 4, 5, 6, 5, 4, 7, 8, 9, 10, 9, 8, 11, 2, 8, 10, 8, 2, 1, 11, 5, 9, 5, 11, 6, 0, 4, 3, 4, 0, 7] } };
 
 // src/gpu/flowers.js
-var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
+var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: swath ? 12 : 18, back: 5 };
 var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 var GIANT_UP = meadow ? [38, 84] : [25, 45];
-var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: 9, mid: 18, back: 15 };
+var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: swath ? 7.3 : 9, mid: swath ? 14 : 18, back: 15 };
 var RINGS = [
-  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: 36, up1: 82, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: 185, mesh: 6, up0: 78, up1: 165, bridge: 6 }
+  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: swath ? 20 : 36, up1: swath ? 58 : 82, bridge: 4 },
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: swath ? 145 : 185, mesh: 6, up0: swath ? 24 : 78, up1: swath ? 88 : 165, bridge: 6 }
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) {
   q.tileM = q.tile * q.cell;
@@ -29436,7 +29509,7 @@ var AIR_SETS = [SMALL, GIANT, GRASS, ...RINGS];
 var SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_LAST = [0, 3, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_BITS = [1, 14, 1 << GRASS_KIND, 1 << GRASS_KIND, 1 << GRASS_KIND];
-var RING_MESH = [[0, 1], [1, 1], [1, 2], [1, 2]];
+var RING_MESH = [[0, 1], [1, 1], [1, 2], [swath ? 2 : 1, 2]];
 function ringLevel(reach) {
   return reach >= 0.9 ? 0 : reach >= 0.6 ? 1 : reach >= 0.42 ? 2 : 3;
 }
@@ -29697,6 +29770,7 @@ function grassClump(detail) {
 }
 function tuft(span, wide, counts) {
   return (detail) => {
+    if (swath) return fieldSpray(builder(GRASS_KIND), detail, span > 2);
     const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
@@ -29724,7 +29798,7 @@ struct VOut {
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
               @location(7) airM : vec4f, @location(8) airA : vec4f) -> VOut {
   var o : VOut;
-  let scale = i0.w;
+  var scale = i0.w;
   let code = i32(a2.x + 0.5); let part = code % 4;
   let kind = i32(floor(i3.z)); let own = fract(i3.z) / 0.99;
   if (scale <= 0.0 || code / 4 != kind) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
@@ -29806,11 +29880,21 @@ struct VOut {
   } else if (kind == ${GRASS_KIND}) {
     // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
     // natural sage-olive & warm wheat-ochre blade variety, subtle golden seed-head tips, ZERO neon lime glow!
-    let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    let rootShade = mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y);
+    let green = mix(F.grass[0].rgb, F.grass[1].rgb, ${swath ? "i3.x*(.68+.32*i3.x)" : "i3.x"});
+    let rootShade = ${swath ? "mix(.26+.82*t*(.5+.5*t),.64+.38*t,a2.y)" : "mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y)"};
     let hueVar = mix(vec3f(0.88, 1.00, 0.92), vec3f(1.12, 1.02, 0.80), r);
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
-    c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
+    ${swath ? `// In bright, bending grass the tips catch a broad golden
+    // band. The underside stays green in all three distances.
+    let crest = smoothstep(.18,.61,length(i1.xy));
+    let fringe = smoothstep(.48,.99,t);
+    let tip = mix(vec3f(.23,.43,.042),vec3f(.71,.60,.087),i3.x);
+    c = mix(c,tip,fringe*(.17+.27*crest+.13*i3.y));
+    c*=.81+.37*crest+.08*t;
+    // A whole blade occupies a fraction of a pixel from the air.
+    // Keep its average colour near the ground instead of a dark dot.
+    let farBlade=a2.y*smoothstep(18.,72.,distance(i0.xyz,F.cam.xyz));
+    c=mix(c,green*(1.06+.18*crest),.87*farBlade);` : "c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));"}
     ${fields ? `let lightEdge=smoothstep(.13,.64,length(i1.xy))*t;
     c *= vec3f(.86,1.01,.82)+lightEdge*vec3f(.33,.21,.04);
     c += vec3f(.069,.071,.014)*lightEdge;
@@ -30148,6 +30232,12 @@ var Flowers = class {
       tz = Math.round(pz / q.tileM - q.tiles / 2);
       mx = px;
       mz = pz;
+    } else if (swath) {
+      const ix = Math.round(px / q.cell) - q.grid / 2, iz = Math.round(pz / q.cell) - q.grid / 2;
+      tx = ix / q.tile;
+      tz = iz / q.tile;
+      mx = (ix + q.grid / 2) * q.cell;
+      mz = (iz + q.grid / 2) * q.cell;
     }
     mid[0] = mx;
     mid[1] = mz;
@@ -30251,10 +30341,11 @@ var Flowers = class {
   // reach is the grass and small flower radius. rG is the governor's share.
   _near(cam, look, planes, reach, lowG = 1, rG = reach) {
     const sim = this.engine.sim;
-    const smallReach = meadow ? Math.max(reach, Math.min(rG, 0.7) * lowG) : reach;
+    const smallReach = swath ? Math.max(reach, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach, Math.min(rG, 0.7) * lowG) : reach;
     this.fade = SMALL.half * smallReach;
     this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
-    this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
+    const bladeReach = swath ? Math.min(1, reach * 1.2) : reach;
+    this.fade3 = Math.min(GRASS.half * bladeReach, GRASS.half - GRASS.tileM / 2);
     if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
@@ -52349,7 +52440,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.GDRMI3XO.js"),
+    import("./fallback.Y2MRR2CH.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -52518,13 +52609,14 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     if (params.get("at") === "canopy" && !params.has("bench") && (m.id === "snow" || dawn && map.world)) {
       const metres = Number(params.get("height"));
-      const rise = Number.isFinite(metres) && metres >= 50 && metres <= 300 ? metres : 200;
+      const floor = m.id === "prairie" ? 5 : 50;
+      const rise = Number.isFinite(metres) && metres >= floor && metres <= 300 ? metres : 200;
       player.takeOff();
       player.y += rise;
       player.altitude = rise;
       player.vy = 0;
       player.flyBlend = 1;
-      camera.pitch = rise === 300 ? 0.81 : 0.61;
+      camera.pitch = rise < 50 ? 0.39 : rise === 300 ? 0.81 : 0.61;
     }
     camera.snap(player);
     if (devils[0].demo) {
