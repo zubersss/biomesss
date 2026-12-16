@@ -138,6 +138,7 @@ import {
   protectResolution,
   rayBake,
   relief,
+  sameHomes,
   scatter,
   sizeLabel,
   skyScale,
@@ -157,7 +158,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.KFHMOJGE.js";
+} from "./chunk.4QEYIOJP.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -30584,12 +30585,43 @@ function unpackVillage(buf) {
   }
   return { people, houses, strip: new Uint8Array(buf, offset) };
 }
-async function loadVillage(device) {
+function addHomeLods(houses, buf) {
+  const a = new Uint16Array(buf);
+  if (a[0] !== 18508 || a[1] !== 1 || a[2] !== houses.v.length / 8 || a[3] !== houses.idx.length)
+    throw Error("Village detail levels do not match buildings");
+  let p = 4;
+  const idx = [], ranges = [];
+  for (let i = 0; i < styles.length * 2; i++) {
+    const count = a[p++];
+    if (!count || count % 3 || p + count > a.length || count > houses.ranges[i % styles.length + 1].count)
+      throw Error("Invalid village index range");
+    ranges.push({ start: houses.idx.length + idx.length, count });
+    for (let j = 0; j < count; j++) {
+      const v = a[p++];
+      if (v >= a[2] || houses.v[v * 8 + 4] !== styles[i % styles.length]) throw Error("Invalid building vertex");
+      idx.push(v);
+    }
+  }
+  if (p !== a.length) throw Error("Extra village data");
+  houses.idx.push(...idx);
+  houses.ranges.push(...ranges);
+}
+async function loadVillage(device, extended = false) {
   let bitmap, texture;
   try {
-    const r = await fetch("./assets/village-v1.bin");
+    const [r, detail] = await Promise.all([
+      fetch("./assets/village-v1.bin"),
+      extended ? fetch("./assets/village-lods.bin").catch(() => null) : null
+    ]);
     if (!r.ok) throw Error("Village HTTP " + r.status);
     const { people, houses, strip } = unpackVillage(await r.arrayBuffer());
+    if (detail?.ok) {
+      try {
+        addHomeLods(houses, await detail.arrayBuffer());
+      } catch (e) {
+        console.warn("Using full village models", e);
+      }
+    }
     bitmap = await createImageBitmap(new Blob([strip], { type: "image/webp" }), { colorSpaceConversion: "none" });
     if (bitmap.width !== 768 || bitmap.height !== 2048) throw Error("Bad village texture dimensions");
     texture = device.createTexture({
@@ -30614,20 +30646,26 @@ async function loadVillage(device) {
   }
 }
 var HomeRows = class {
-  constructor(capacity) {
-    this.data = new Float32Array(capacity * 16);
+  constructor(capacity, stride = 16, levels = 0) {
+    this.stride = stride;
+    this.levels = levels;
+    this.data = new Float32Array(capacity * stride);
     this.slot = new Uint8Array(capacity);
-    this.ends = new Uint32Array(1 + styles.length);
+    this.ends = new Uint32Array(1 + styles.length * Math.max(1, levels));
   }
   sort(rows, count, x, y, z) {
-    const { data, slot, ends } = this;
+    const { data, slot, ends, stride, levels } = this;
     ends.fill(0);
     for (let i = 0; i < count; i++) {
-      const a = i * 16, dx = rows[a] - x, dy = rows[a + 1] - y, dz = rows[a + 2] - z;
-      const near = dx * dx + dy * dy + dz * dz < homeRadius * homeRadius;
+      const a = i * stride, dx = rows[a] - x, dy = rows[a + 1] - y, dz = rows[a + 2] - z;
+      const d2 = dx * dx + dy * dy + dz * dz;
       let style = rows[a + 7];
       if (style === 2 && rows[a + 8] * 7.13 % 1 > 0.53) style = 1;
-      const j = near && rows[a + 9] < 0.5 ? 1 + styles.indexOf(style) : 0;
+      let j = 1 + styles.indexOf(style);
+      if (levels) {
+        if (rows[a + 9] >= 0.94) j = 0;
+        else if (j && levels === 3) j += styles.length * (d2 < 132 * 132 ? 0 : d2 < 339 * 339 ? 1 : 2);
+      } else if (d2 >= homeRadius * homeRadius || rows[a + 9] >= 0.5) j = 0;
       slot[i] = j;
       ends[j]++;
     }
@@ -30638,8 +30676,8 @@ var HomeRows = class {
       at += n;
     }
     for (let i = 0; i < count; i++) {
-      const dst = 16 * ends[slot[i]]++;
-      for (let k = 0; k < 16; k++) data[dst + k] = rows[16 * i + k];
+      const dst = stride * ends[slot[i]]++;
+      for (let k = 0; k < stride; k++) data[dst + k] = rows[stride * i + k];
     }
     return data;
   }
@@ -35315,7 +35353,7 @@ var FolkDraw = class {
   }
   async load(map2, hdrFormat, depthState) {
     const { device, engine: engine2 } = this, sim = engine2.sim;
-    const loading = homes ? loadVillage(device) : null;
+    const loading = homes ? loadVillage(device, sameHomes) : null;
     const id = map2.meta && map2.meta.id;
     const placeIx = id === "desert" ? 1 : id === "snow" ? 2 : id === "jungle" ? 3 : 0, place = PLACES2[placeIx];
     this.ubo = uniformBuffer(device, "folk", 4 + 160 + 704);
@@ -35345,7 +35383,9 @@ var FolkDraw = class {
     if (art) {
       this.mHomes = upload("close village buildings", art.houses);
       this.homeRanges = art.houses.ranges;
-      this.homeRows = new HomeRows(MAX_HOUSES);
+      const levels = sameHomes ? this.homeRanges.length > 6 ? 3 : 1 : 0;
+      this.homeRows = new HomeRows(MAX_HOUSES, HOUSE_FLOATS, levels);
+      if (levels) this.homeCutRows = new HomeRows(MAX_HOUSE_HALVES, HOUSE_CUT_FLOATS, levels);
     }
     if (village) {
       const m = dressPeople(original, art?.people);
@@ -35867,7 +35907,10 @@ var FolkDraw = class {
       S[11] = 1;
       nS = 1;
     }
-    if (nH) q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+    if (nH) {
+      if (this.homeCutRows) H = this.homeCutRows.sort(H, nH, cam.x, cam.y, cam.z);
+      q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+    }
     if (nS) q.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
     N3[3] = nH;
     N3[4] = nS;
@@ -36012,28 +36055,7 @@ var FolkDraw = class {
       c.tris += this.shown[f === 3 ? 5 : f] * fam[f];
       this.stats.idxVerts += m.count * fam[f];
     }
-    if (this._nHouses) {
-      const ends = this.homeRows?.ends;
-      pass.setPipeline(this.pHouses);
-      pass.setVertexBuffer(1, this.bHouses);
-      let firstHouse = 0, lastMesh = null;
-      for (let j = 0; j < (ends?.length ?? 1); j++) {
-        const n = (ends ? ends[j] : this._nHouses) - firstHouse;
-        if (!n) continue;
-        const m = j ? this.mHomes : this.mHouses;
-        if (m !== lastMesh) {
-          pass.setVertexBuffer(0, m.vb);
-          pass.setIndexBuffer(m.ib, m.format);
-          lastMesh = m;
-        }
-        const count = j ? this.homeRanges[j].count : m.count;
-        pass.drawIndexed(count, n, j ? this.homeRanges[j].start : 0, 0, firstHouse);
-        c.draws++;
-        c.tris += (j ? count / 3 : this.shown[3]) * n;
-        this.stats.idxVerts += count * n;
-        firstHouse += n;
-      }
-    }
+    if (this._nHouses) this._drawHomes(pass, c, this.pHouses, this.bHouses, this.homeRows, this._nHouses);
     if (this._nShots) {
       const m = this.mShots;
       pass.setPipeline(this.pShots);
@@ -36048,6 +36070,28 @@ var FolkDraw = class {
   }
   // The halves of what the Sword cut (in the main pass after the folk; sword-ground's hook calls it): one draw per twin
   // that has any
+  _drawHomes(pass, c, pipe, buf, rows, total) {
+    const ends = rows?.ends;
+    pass.setPipeline(pipe);
+    pass.setVertexBuffer(1, buf);
+    let first = 0, previous = null;
+    for (let j = 0; j < (ends?.length ?? 1); j++) {
+      const n = (ends ? ends[j] : total) - first;
+      if (!n) continue;
+      const m = j ? this.mHomes : this.mHouses;
+      if (m !== previous) {
+        pass.setVertexBuffer(0, m.vb);
+        pass.setIndexBuffer(m.ib, m.format);
+        previous = m;
+      }
+      const count = j ? this.homeRanges[j].count : m.count;
+      pass.drawIndexed(count, n, j ? this.homeRanges[j].start : 0, 0, first);
+      c.draws++;
+      c.tris += (j ? count / 3 : this.shown[3]) * n;
+      this.stats.idxVerts += count * n;
+      first += n;
+    }
+  }
   drawCut(pass, c) {
     const N3 = this._cutN;
     if (!this.pPeopleCut || !(N3[0] + N3[1] + N3[2] + N3[3] + N3[4]) || !this._on("folkNear")) return;
@@ -36055,7 +36099,7 @@ var FolkDraw = class {
     if (N3[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N3[0], 0, this.shown[0]);
     if (N3[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N3[1], 0, this.shown[1]);
     if (N3[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N3[2], N3[1], this.shown[2]);
-    if (N3[3]) this._drawCutOne(pass, c, this.pHousesCut, this.mHouses, this.bCutHouses, N3[3], 0, this.shown[3]);
+    if (N3[3]) this._drawHomes(pass, c, this.pHousesCut, this.bCutHouses, this.homeCutRows, N3[3]);
     if (N3[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N3[4], 0, this.shown[4]);
   }
   _drawCutOne(pass, c, pipe, m, buf, n, first, shown) {
@@ -50952,7 +50996,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.P75VSPUW.js"),
+    import("./fallback.M6GTCOH3.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);

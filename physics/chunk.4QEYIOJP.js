@@ -6127,6 +6127,7 @@ var skyScale = phone && q.get("budget") === "1" ? 0.3 : phonePace && q.get("budg
 var startResolution = phonePace && !q.has("res") && q.get("clarity") !== "1" ? 2 : 0;
 var village = q.get("village") !== "0";
 var homes = village && q.get("homes") !== "0";
+var sameHomes = homes && q.get("samehomes") !== "0";
 var meadow = q.get("meadow") !== "0";
 var scatter = q.get("scatter") !== "0";
 var blockTrees = village && q.get("trees") === "block";
@@ -36449,6 +36450,7 @@ export {
   startResolution,
   village,
   homes,
+  sameHomes,
   meadow,
   scatter,
   blockTrees,
