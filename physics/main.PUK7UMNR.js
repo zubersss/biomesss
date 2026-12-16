@@ -151,7 +151,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.F3ZJEAR4.js";
+} from "./chunk.WBGWBXKL.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6633,6 +6633,44 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   return governor2;
 }
 
+// src/game/daylight.js
+var keys = ["sunColor", "skyTop", "skyMid", "skyHorizon", "fog"];
+var low = 0.075;
+var tint = [[1, 1, 1, 0.78], [0.21, 0.33, 0.54], [0.45, 0.44, 0.56], [0.92, 0.59, 0.48], [0.45, 0.44, 0.56]];
+var Daylight = class {
+  constructor(sky, setSun2, dusk = false) {
+    this.sky = sky;
+    this.high = Math.asin(Math.min(1, sky.sunDir[1]));
+    this.azimuth = Math.atan2(sky.sunDir[0], -sky.sunDir[2]);
+    this.original = keys.map((key2) => sky[key2].slice());
+    sky.skyMid = sky.skyMid.slice();
+    setSun2(low);
+    this.dusk = keys.map((key2, i) => sky[key2].map((v, j) => v * (tint[i][j] ?? 1)));
+    this.value = this.target = +dusk;
+    this.apply();
+  }
+  toggle() {
+    this.target = 1 - this.target;
+  }
+  update(dt) {
+    const gap = this.target - this.value;
+    if (!gap || dt <= 0) return;
+    this.value += Math.sign(gap) * Math.min(Math.abs(gap), dt / 5);
+    this.apply();
+  }
+  apply() {
+    const k = this.value * this.value * (3 - 2 * this.value), s = this.sky;
+    const el = this.high + (low - this.high) * k;
+    s.sunDir[0] = Math.sin(this.azimuth) * Math.cos(el);
+    s.sunDir[1] = Math.sin(el);
+    s.sunDir[2] = -Math.cos(this.azimuth) * Math.cos(el);
+    for (let i = 0; i < keys.length; i++) {
+      const dst = s[keys[i]], a = this.original[i], b = this.dusk[i];
+      for (let j = 0; j < a.length; j++) dst[j] = a[j] + k * (b[j] - a[j]);
+    }
+  }
+};
+
 // src/world/noise.js
 var smooth = (a, b, x) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -6893,11 +6931,11 @@ var WorldStream = class {
   _newJob(map2, x0, z0, key2) {
     const n = this.n, di = (x0 - this.x0) / this.cell, dj = (z0 - this.z0) / this.cell;
     if (!this.spare) this.spare = {};
-    const keys2 = Object.keys(CH).filter((k) => map2[k]).concat(["cover"]);
+    const keys3 = Object.keys(CH).filter((k) => map2[k]).concat(["cover"]);
     const tiles = this._incoming(x0, z0).map(([ti, tj]) => ({ d: this.tile(ti, tj).data, ci: (ti * STEP - x0) / this.cell, cj: (tj * STEP - z0) / this.cell }));
     const next = { n, meta: map2.meta, size: map2.size, cell: map2.cell, world: map2.world };
     for (const k of Object.keys(CH)) next[k] = null;
-    return { key: key2, map: map2, x0, z0, di, dj, keys: keys2, tiles, next, at: 0, row: 0, done: false };
+    return { key: key2, map: map2, x0, z0, di, dj, keys: keys3, tiles, next, at: 0, row: 0, done: false };
   }
   // One band of rows of one array of the job.
   _aheadBand(job) {
@@ -9019,8 +9057,8 @@ var CloudBodies = class {
     this.r0[k] += (r - this.r0[k]) * a;
     this.h0[k] += (h - this.h0[k]) * a;
     this.s0[k] += (Math.min(2, 1.2 + 0.8 * heavy + sq) - this.s0[k]) * a;
-    const lift = sd.liftAt ? sd.liftAt(H.x, H.z) : 0, low = -22 * clamp3(n / 10, 0, 1);
-    this.b0[k] = lift + low + 0.3 * (hN - h) * sq;
+    const lift = sd.liftAt ? sd.liftAt(H.x, H.z) : 0, low2 = -22 * clamp3(n / 10, 0, 1);
+    this.b0[k] = lift + low2 + 0.3 * (hN - h) * sq;
     d[f] = H.x;
     d[f + 1] = H.z;
     d[f + 2] = this.r0[k] * (0.5 + 0.5 * keep);
@@ -14019,9 +14057,9 @@ var ValleyWind = class {
     const a = this.data, i = offset + 4 * (z * 256 + x), j = i + layer;
     for (let c = 0; c < 4; c++) {
       const p = i + c, q = j + c;
-      const low = mix(mix(a[p], a[p + 4], t), mix(a[p + 1024], a[p + 1028], t), v);
+      const low2 = mix(mix(a[p], a[p + 4], t), mix(a[p + 1024], a[p + 1028], t), v);
       const high = mix(mix(a[q], a[q + 4], t), mix(a[q + 1024], a[q + 1028], t), v);
-      out[c] = mix(low, high, h);
+      out[c] = mix(low2, high, h);
     }
   }
   sample(out, x, z, height, weather2 = 0) {
@@ -16765,7 +16803,7 @@ function apply(M, v) {
   v[1] = M[1] * x + M[4] * y + M[7] * z;
   v[2] = M[2] * x + M[5] * y + M[8] * z;
 }
-function keys(row, i) {
+function keys2(row, i) {
   const t = _ang[0];
   for (let prm = 0; prm < NP; prm++) {
     const k = (row * NP + prm) * NK + i;
@@ -16860,7 +16898,7 @@ function figTip(fu, clock2, out, frac = 1) {
   let t = Math.min(1, Math.max(0, (q - lo) / (hi - lo)));
   t = t * t * (3 - 2 * t);
   _ang[0] = t;
-  keys(row, i);
+  keys2(row, i);
   const walkR = row === 0 ? 0.5 : row === 8 ? 1 : 0;
   const aR = _p[0] + rArm * walkR, bR = _p[1], cR = _p[2], wr = _p[3], rl = _p[4], tw = _p[5], lean = lean0 + _p[9];
   const spin = kind === 6 ? q * 6.2831853 : 0;
@@ -20849,7 +20887,7 @@ var FarLight = class {
     this.sun = null;
   }
   _params(reach) {
-    const u = new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
+    const u = this._row ??= new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
     u[0] = this.n;
     u[1] = this.cell;
     u[2] = this.size;
@@ -20872,12 +20910,17 @@ var FarLight = class {
     if (!this.active || this.off) return;
     const wp = this.engine.worldPos, s = sunDir;
     const sunMoved = !this.sun || Math.abs(s[0] - this.sun[0]) + Math.abs(s[1] - this.sun[1]) + Math.abs(s[2] - this.sun[2]) > 4e-3;
-    if (sunMoved || !this.win || this.win[0] !== wp[0] || this.win[1] !== wp[1]) {
-      this.sun = [s[0], s[1], s[2]];
-      this.win = [wp[0], wp[1]];
+    if (sunMoved && (now || !this.sun || this.next < 0) || !this.win || this.win[0] !== wp[0] || this.win[1] !== wp[1]) {
+      this.sun ??= [0, 0, 0];
+      this.win ??= [0, 0];
+      this.sun[0] = s[0];
+      this.sun[1] = s[1];
+      this.sun[2] = s[2];
+      this.win[0] = wp[0];
+      this.win[1] = wp[1];
       const climb = Math.max(s[1], 0.02) / Math.max(Math.hypot(s[0], s[2]), 1e-3);
       this.reaches = Math.min(10, Math.max(1, Math.ceil(Math.log2(this.relief / (climb * this.cell) + 1))));
-      const all3 = new Float32Array(64 * 13);
+      const all3 = this._block ??= new Float32Array(64 * 13);
       for (let i = 0; i < 12; i++) all3.set(this._params(i >= 1 && i <= 10 ? 1 << i - 1 : 0), i * 64);
       this.device.queue.writeBuffer(this.ubo, 0, all3);
       this.next = 0;
@@ -21320,8 +21363,20 @@ fn farGIAt(xz : vec2f) -> FarGI {
   var o : FarGI;
   o.gi = min(a.rgb * a.rgb * 2.0, vec3f(1.8));
   o.ao = a.a;
-  o.bn = normalize(b.rgb * 2.0 - 1.0 + vec3f(0.0, 1e-4, 0.0));
-  o.cav = b.a;
+  if(F.raySun.w>=3.){
+    let xzDir=b.rb*2.-1.;
+    o.bn=normalize(vec3f(xzDir.x,sqrt(max(.0001,1.-dot(xzDir,xzDir))),xzDir.y));
+    let angles=(vec4u(w00.y,w10.y,w01.y,w11.y)>>vec4u(8u))&vec4u(255u);
+    let low=vec4f(angles&vec4u(15u))/15.;
+    let mid=vec4f(angles>>vec4u(4u))/15.;
+    let fSun=clamp((F.sunDir.y-.075)/max(.06,F.raySun.y-.075),0.,1.);
+    let trans=mix(low,mid,smoothstep(0.,.5,fSun));
+    let proj=mix(mix(trans.x,trans.y,u.x),mix(trans.z,trans.w,u.x),u.y);
+    o.cav=mix(proj,b.a,smoothstep(.5,1.,fSun));
+  }else{
+    o.bn = normalize(b.rgb * 2.0 - 1.0 + vec3f(0.0, 1e-4, 0.0));
+    o.cav = b.a;
+  }
   return o;
 }
 // Colab AI Photorealistic 8-Material Mipmapped Terrain PBR lookup (SDXL + Marigold AI Normals/Roughness/AO, 0 texture slots!)
@@ -22633,7 +22688,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if(F.raySun.w>0.){
       // BMRT stores solar visibility instead of cavity. Release the static
       // penumbra as the live sun moves away from its baked direction.
-      let matchSun=smoothstep(.90,.998,dot(F.raySun.xyz,sunDir));
+      let matchSun=select(smoothstep(.90,.998,dot(F.raySun.xyz,sunDir)),1.,F.raySun.w>=3.);
       let sh=1.-(1.-v.bnCav.w)*matchSun*.89;
       farS=vec2f(farS.x*mix(.75,1.,v.giAo.a),farS.y*sh);
       skyLUse*=vec3f(.86,.96,1.11);
@@ -28861,17 +28916,17 @@ var Flowers = class {
       sim.grassOn = false;
       return;
     }
-    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
+    const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low2 = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
     this.flowerAltitude = above;
     const lowG = 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
-    if (low <= 0 && lowG <= 0) {
+    if (low2 <= 0 && lowG <= 0) {
       sim.floraOn = false;
       sim.giantsOn = false;
       sim.grassOn = false;
       this.fade = 0;
       this.fade2 = 0;
       this.fade3 = 0;
-    } else this._near(cam, look, planes, reach * low, lowG, reach);
+    } else this._near(cam, look, planes, reach * low2, lowG, reach);
     sim.flora4[4] = this.mid3[0];
     sim.flora4[5] = this.mid3[1];
     this._rings(cam, look, planes, reach, above);
@@ -34625,8 +34680,8 @@ function houseMesh() {
       const edge = (A, B2) => {
         for (let j = 0; j < A.length - 1; j++) h.quad(A[j], A[j + 1], B2[j + 1], B2[j]);
       };
-      const low = rows[0].map((p) => h.vert([p[0], p[1] - t, p[2]], 2, zone)), lowT = rows[0].map((p) => h.vert(p, 2, zone));
-      edge(lowT, low);
+      const low2 = rows[0].map((p) => h.vert([p[0], p[1] - t, p[2]], 2, zone)), lowT = rows[0].map((p) => h.vert(p, 2, zone));
+      edge(lowT, low2);
       if (closeHigh) {
         const L22 = rows.length - 1;
         edge(rows[L22].map((p) => h.vert(p, 2, zone)), rows[L22].map((p) => h.vert([p[0], p[1] - t, p[2]], 2, zone)));
@@ -34722,8 +34777,8 @@ function buildHouses() {
     }
     const zs = [-D / 2 - 0.4, 0, D / 2 + 0.4];
     for (let i = 0; i < 4; i++) {
-      const a = prof[i], b = prof[i + 1], low = a[1] < b[1] ? a : b, high = a[1] < b[1] ? b : a;
-      h.slab([zs.map((z) => [low[0], low[1], z]), zs.map((z) => [high[0], high[1], z])], 0.15, 3);
+      const a = prof[i], b = prof[i + 1], low2 = a[1] < b[1] ? a : b, high = a[1] < b[1] ? b : a;
+      h.slab([zs.map((z) => [low2[0], low2[1], z]), zs.map((z) => [high[0], high[1], z])], 0.15, 3);
     }
     h.box(-0.25, 0.25, 7.25, 7.45, -D / 2 - 0.4, D / 2 + 0.4, 12, 3, 3);
   }
@@ -34829,10 +34884,10 @@ function buildHouses() {
     for (let i = N3; i > 0; i--) edge.push(N3 * (N3 + 1) + i);
     for (let j = N3; j > 0; j--) edge.push(j * (N3 + 1));
     const top = edge.map((k) => hv[k]);
-    const low = edge.map((k) => h.vert([h.v[hv[k] * 8], 0, h.v[hv[k] * 8 + 2]], 8, 6));
+    const low2 = edge.map((k) => h.vert([h.v[hv[k] * 8], 0, h.v[hv[k] * 8 + 2]], 8, 6));
     for (let i = 0; i < top.length; i++) {
       const j = (i + 1) % top.length;
-      h.quad(top[i], top[j], low[j], low[i]);
+      h.quad(top[i], top[j], low2[j], low2[i]);
     }
     const planks = [[-0.25, -0.18, 0.5, 0.5, 0.35], [0.15, 0.1, -0.6, 0.45, 0.62], [0.05, -0.28, 1.2, 0.38, 0.5], [-0.12, 0.24, 2, 0.42, 0.75]];
     for (const [cx, cz, a, len2, y] of planks) {
@@ -36244,10 +36299,10 @@ function decode(buf, start, n, stride) {
 function readRadiance(buf, biome) {
   if (!buf || buf.byteLength < 64) return null;
   const v = new DataView(buf.buffer, buf.byteOffset, 64);
-  const version = v.getUint32(4, true), valley = version === 3;
+  const version = v.getUint32(4, true), path = version === 4, valley = version === 3 || path;
   if (!valley && version !== 2) return null;
   const start = 64 + giBytes + lutBytes;
-  if (buf.byteLength !== start + (valley ? 4.5 : 4) * layer2) return null;
+  if (buf.byteLength !== start + (valley ? 4.5 : 4) * layer2 + (path ? giBytes / 8 : 0)) return null;
   const header = [1414679874, version, 512, 1024, 32, 9216, 3072];
   if (!header.every((x, i) => v.getUint32(4 * i, true) === x)) return null;
   if (String.fromCharCode(...buf.subarray(40, 56)).replace(/\0+$/, "") !== biome) return null;
@@ -36267,6 +36322,7 @@ function readRadiance(buf, biome) {
     lutRaw: decode(buf, 64 + giBytes, lutBytes, 4),
     windRaw,
     aloft: valley ? decode(buf, start + 3 * layer2, layer2 * 1.5, 4) : null,
+    sunPath: path ? buf.subarray(start + 4.5 * layer2) : null,
     bakeSun: sun
   };
 }
@@ -37222,7 +37278,12 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const lighting = async () => {
     if (!validBiome) return null;
     if (rayBake) {
-      const rays2 = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=3`), biomeId);
+      const rays2 = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=4`), biomeId);
+      if (rays2?.sunPath && new URLSearchParams(location.search).get("sunpath") !== "0") {
+        const gi = new Uint8Array(rays2.giInterleaved.buffer);
+        for (let i = 0; i < rays2.sunPath.length; i++) gi[8 * i + 5] = rays2.sunPath[i];
+        rays2.bakeSun[3] = 3;
+      }
       if (rays2) return rays2;
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
@@ -43660,13 +43721,13 @@ function siteScore(w, x, z, place) {
   let ring2 = 0;
   for (const [dx, dz] of DIRS12) ring2 += w.h(x + dx * 450, z + dz * 450);
   ring2 /= 12;
-  const low = clamp((ring2 - h0) / 25, -1, 1);
+  const low2 = clamp((ring2 - h0) / 25, -1, 1);
   const wet = wdir ? 1 - wd / 400 : 0;
   let s = 1.2 * (1 - rise / 7) + (edge > 0 && edge < 0.75 ? 0.9 * Math.min(1, edge * 3) : 0);
   if (place === "desert") s += wdir ? 2.8 * wet + 0.6 : -0.3;
   else s += 2 * wet;
-  s += low * (place === "snow" ? 1.4 : 0.5);
-  return { s, wd, wdir, edge, low, rise, h0 };
+  s += low2 * (place === "snow" ? 1.4 : 0.5);
+  return { s, wd, wdir, edge, low: low2, rise, h0 };
 }
 function levelWay(w, x, z) {
   let best = 0, bd = Infinity;
@@ -44569,9 +44630,9 @@ var FolkCut = class {
         setAxis(Z, 0, 0, 1, 1.5708);
         mul5(m, q.M0, Z);
         q.M0.set(m);
-        const mid = B2.middle * c.scale, low = mid - B2.width * 0.5 * c.scale;
+        const mid = B2.middle * c.scale, low2 = mid - B2.width * 0.5 * c.scale;
         q.P0[0] += -mid * q.M0[1];
-        q.P0[1] += mid * (1 - q.M0[4]) - low;
+        q.P0[1] += mid * (1 - q.M0[4]) - low2;
         q.P0[2] += -mid * q.M0[7];
       }
       q.P.set(q.P0);
@@ -50451,18 +50512,7 @@ function setPlace(meta) {
     clouds: meta.clouds || CLOUDS2[meta.id] || CLOUDS2.plain
   };
   hazeFloor.floor = null;
-  if (dawn && params.get("hour") === "dusk") {
-    setSun(0.075);
-    const a = scene.sky;
-    a.skyMid = a.skyMid.slice();
-    for (let i = 0; i < 3; i++) {
-      a.skyTop[i] *= [0.21, 0.33, 0.54][i];
-      a.skyMid[i] *= [0.45, 0.44, 0.56][i];
-      a.skyHorizon[i] *= [0.92, 0.59, 0.48][i];
-      a.fog[i] *= [0.45, 0.44, 0.56][i];
-    }
-    a.sunColor[3] *= 0.78;
-  }
+  scene.daylight = dawn ? new Daylight(scene.sky, setSun, params.get("hour") === "dusk") : null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]];
   world.gust = w.gust;
@@ -50604,7 +50654,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.RR2MBIHR.js"),
+    import("./fallback.V7XIKJ3G.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51197,6 +51247,10 @@ function frame(t, interval) {
   world.castKind = powers.active;
   world.castTap = powers.tapped;
   world.castCharge = powers.charge;
+  if (scene.daylight) {
+    if (powers.light.change) scene.daylight.toggle();
+    scene.daylight.update(dt);
+  }
   scene.playerDt = dt;
   scene.workSeconds = stat.lastTotal * 1e-3;
   scene.frameTarget = pacer.target * 1e-3;

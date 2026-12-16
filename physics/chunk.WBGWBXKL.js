@@ -2723,6 +2723,7 @@ var SunLight = class {
     this.reset();
   }
   reset() {
+    this.change = false;
     this.time = this.life = this.power = this.charge = this.delay = 0;
     this.x = this.y = this.z = this.vx = this.vy = this.vz = 0;
     this.radius = 12;
@@ -3088,7 +3089,10 @@ var ABILITIES = [
   [{ key: "", name: "Time" }],
   [{ key: "", name: "Space" }],
   [{ key: "", name: "Sword" }],
-  [{ key: "", name: "Light" }]
+  [
+    { key: "", name: "Light" },
+    { key: "sunshift", name: "Day and dusk", on: "double", tip: "Double tap for day or dusk" }
+  ]
 ];
 function abilityOn(power, on) {
   const a = ABILITIES[power];
@@ -3097,7 +3101,7 @@ function abilityOn(power, on) {
   return -1;
 }
 function newsLine(power) {
-  if (power === LIGHT) return "Tap to place a sun \xB7 hold to brighten \xB7 flick to send it";
+  if (power === LIGHT) return "Tap to place \xB7 hold to brighten \xB7 flick to send \xB7 double tap for day or dusk";
   const a = ABILITIES[power];
   return a && a.length > 1 ? a.slice(1).map((q3) => q3.tip).join(" \xB7 ") : "";
 }
@@ -5721,6 +5725,7 @@ var Powers = class {
       hint = whole && (i === TIME || i === MIST) ? WHOLE_HINT[this.form] ??= this.form + " \xB7 whole map" : this.form;
     }
     if (!gathering) hole.charge = 0;
+    this.light.change = false;
     if (i === LIGHT) {
       if (c.pressed) this.light.place(this.map, ax, az, R);
       if (c.down) this.light.aim(dt, ax, az, R, this.charge);
@@ -5728,6 +5733,14 @@ var Powers = class {
         if (c.cancelled) this.light.reset();
         else {
           const l = this.light;
+          if (!hasDir && c.heldMs <= TAP_MS2) {
+            if (able === "sunshift") l.change = true;
+            else {
+              this._tapAt = this._padT;
+              this._tapSel = LIGHT;
+              this._tapNo = this._no;
+            }
+          }
           if (hasDir) l.launch(dx, dz, 12 + 24 * slid);
           this._pulse(
             R / RING_SPEED2 + 0.25,
@@ -5746,11 +5759,13 @@ var Powers = class {
             RING_SPEED2
           );
           this.tapped = LIGHT;
-          hint = hasDir ? "Sun in flight" : "Light";
+          hint = l.change ? "Day and dusk" : hasDir ? "Sun in flight" : "Light";
         }
         this.active = -1;
         this.charge = 0;
         this._hold = null;
+        this.sub = 0;
+        this.ability = "";
         this._clear(0);
       }
     }
