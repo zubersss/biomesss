@@ -495,9 +495,8 @@ async function parseFoliagePack(device, buf, pine) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          // The snow map has no banana or palm. Reuse these two layers
-          // and their mip generator without disturbing juniper in layer 1.
-          const replacement = pine && ver === 3 && (t === 5 ? pine.nearMaps : t === 2 ? pine.midMaps : null);
+          // Snow has no banana, palm or desert scrub. Keep juniper in layer 1.
+          const replacement = pine && ver === 3 && pine.foliage[t];
           jobs.push(replacement || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
@@ -695,7 +694,7 @@ async function parseImpostorPack(device, buf, pine) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          jobs.push(pine && t === 1 ? pine.farMaps :
+          jobs.push(pine?.far[t] ||
             Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
@@ -881,7 +880,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
     fetchBin('./assets/aaa/fluidfx_v1.bin', false),
-    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize()) : null,
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0') : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const wp = parseWorldPack(wpBuf);
@@ -930,7 +929,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fluidFxTex: fx.fluidFxTex,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     groundStatus: ground.status,
-    pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid } : null,
+    pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid, canopy: pine.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',

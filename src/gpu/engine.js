@@ -297,7 +297,7 @@ export class Engine {
         this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
         ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
-    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex) : TERRAIN, {
+    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, undefined, aaa.pine?.canopy) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],

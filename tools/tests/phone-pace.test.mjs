@@ -111,6 +111,11 @@ for(const hw of [true,false]){
   for(const feature of ['waterPackAt','flowerMask','airBetween','groundMark','waveLap','F.rings','F.bolts','F.orb','F.times','crownAt'])assert.ok(fs(fast).includes(feature),feature);
   const taps=s=>fs(s).match(/texture(Sample|Load)/g).length;
   assert.ok(taps(fast)<taps(original));
+  const snow=terrainPainted(hw,true,true);
+  assert.ok(!/\bdiscard\b/.test(fs(snow)));
+  assert.equal(taps(snow),taps(fast)-3);
+  assert.equal(snow.slice(0,snow.indexOf('@fragment fn fs')),fast.slice(0,fast.indexOf('@fragment fn fs')));
+  assert.ok(fs(snow).includes('smoothstep(2.1, 4.9, dist * F.misc.w'));
 }
 Object.defineProperty(globalThis,'navigator',{value:{maxTouchPoints:0,userAgent:'Desktop'},configurable:true});
 assert.equal((await profile('desktop')).phonePace,false);

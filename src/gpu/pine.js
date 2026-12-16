@@ -7,8 +7,9 @@ export function pineTrial(biome, query) {
 export function unpackPine(bytes) {
   const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
   const get=i=>dv.getUint32(4*i,true);
-  if(bytes.length<64 || get(0)!==0x314e4950) throw Error('Bad pine header');
-  let at=64;
+  if(bytes.length<64 || (get(0)!==0x314e4950 && get(0)!==0x324e4950))throw Error('Bad pine header');
+  const canopy=get(0)===0x324e4950, end=canopy?25:16;
+  let at=end*4;
   const mesh=k=>{
     const n=get(k),count=get(k+1),trunk=get(k+2);
     if(!n||n>4096||count%3||count>12000||trunk%3||!trunk||trunk>=count||
@@ -21,25 +22,54 @@ export function unpackPine(bytes) {
     return {v,idx,trunk};
   };
   const close=mesh(1),mid=mesh(4),images=[];
-  for(let i=7;i<16;i++){
+  for(let i=7;i<end;i++){
     const length=get(i);
     if(length<16 || at+length>bytes.length)throw Error('Missing pine texture');
     images.push(bytes.subarray(at,at+length));
     at+=length;
   }
   if(at!==bytes.length)throw Error('Extra pine data');
-  return {close,mid,images};
+  return {close,mid,images,canopy};
 }
 
-export async function readPine(fetchBin,decode,folSize,impSize) {
+export async function readPine(fetchBin,decode,folSize,impSize,canopy=false) {
   try {
-    const bytes=await fetchBin('./assets/pine-v1.bin',false);
+    const bytes=await fetchBin(canopy?'./assets/pine-v2.bin':'./assets/pine-v1.bin',false);
     if(!bytes)return null;
-    const {close,mid,images}=unpackPine(bytes);
-    const maps=await Promise.all(images.map((b,i)=>decode(b,i<6?folSize:impSize)));
-    return {close,mid,nearMaps:maps.slice(0,3),midMaps:maps.slice(3,6),farMaps:maps.slice(6)};
+    const pack=unpackPine(bytes);
+    if(pack.canopy!==canopy)throw Error('Unexpected pine version');
+    const {close,mid,images}=pack;
+    const maps=await Promise.all(images.map((b,i)=>decode(b,i<6||(i>=9&&i<12)?folSize:impSize)));
+    const foliage={5:maps.slice(0,3),2:maps.slice(3,6)}, far={1:maps.slice(6,9)};
+    if(canopy){
+      foliage[4]=maps.slice(9,12);
+      far[5]=maps.slice(12,15);
+      far[6]=maps.slice(15,18);
+    }
+    return {close,mid,canopy,foliage,far};
   } catch(error) {
     console.warn('Using original pine',error.message);
     return null;
   }
+}
+
+// Replace only the closed cones of the two middle meshes. The native
+// trunks keep their roots, indices and damage behaviour. The four UV
+// islands are shared with the pine template. The top is the last 9 verts.
+export function firCrown(mesh,template,larch) {
+  const v=mesh.v,idx=mesh.idx;
+  idx.length=mesh.trunk;
+  const base=v.length/10,first=template.idx[template.trunk];
+  const end=template.v.length/10;
+  for(let i=first;i<end;i++){
+    const [x,y,z,nx,ny,nz,,,,u]=template.v.subarray(i*10,i*10+10);
+    const top=i>=end-9;
+    const radius=top?4.8/3.86:7.4/4.93;
+    const scale=radius*(larch?.60:1);
+    const dy=top?19.05-(10.65-y)*2.65:12.5+(y-6.82)*radius;
+    const h=larch?1.7+(dy-5.6)*(11.3/13.8):dy;
+    v.push(x*scale,h,z*scale,nx,ny,nz,Math.min(.93,h/(larch?13:19.4)),larch?21.45:19.45,template.v[i*10+8],u);
+  }
+  for(let i=template.trunk;i<template.idx.length;i++)idx.push(base+template.idx[i]-first);
+  return mesh;
 }
