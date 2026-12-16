@@ -144,12 +144,13 @@ import {
   taperAt,
   tempest,
   timeShown,
+  valleyFlow,
   village,
   weatherOn,
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.7BVAD2ON.js";
+} from "./chunk.QFPV77X7.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -7405,6 +7406,9 @@ var Player = class {
     const climb = Math.max(5, 0.6 * cruise);
     if (input.jumpHeld) wy += climb;
     if (input.descend) wy -= climb;
+    if (around2.thermal && !input.jumpHeld && !input.descend) {
+      wy += around2.thermal * Math.min(1, mag) * smoothstep(2, 14, this.airSpeed);
+    }
     wy = Math.min(wy, (top - this.y) * 1.5);
     const wind = Math.hypot(around2.windX, around2.windZ), carried = Math.min(0.6, wind * 0.015);
     wx += around2.windX * carried;
@@ -11309,15 +11313,33 @@ ${SIM_COMMON}${SINGLE_RING}
 @group(1) @binding(5) var oWind : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(6) var<storage, read> windCfd : array<u32>; // Colab AAA 4x512^2 3D Navier-Stokes Terrain CFD Wind (0 texture slots!)
 
-fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
-  let g = fract(worldXZ / worldSize) * 512.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+fn cfdTap(g:vec2f, bank:u32) -> vec4f {
+  let fl = floor(g); let i = vec2i(fl); let f = g - fl;
   let x0 = u32(i.x & 511); let x1 = (x0 + 1u) & 511u;
   let y0 = u32(i.y & 511); let y1 = (y0 + 1u) & 511u;
-  let c00 = unpack4x8unorm(windCfd[(y0 << 9u) + x0]);
-  let c10 = unpack4x8unorm(windCfd[(y0 << 9u) + x1]);
-  let c01 = unpack4x8unorm(windCfd[(y1 << 9u) + x0]);
-  let c11 = unpack4x8unorm(windCfd[(y1 << 9u) + x1]);
+  let c00 = unpack4x8unorm(windCfd[bank+(y0 << 9u) + x0]);
+  let c10 = unpack4x8unorm(windCfd[bank+(y0 << 9u) + x1]);
+  let c01 = unpack4x8unorm(windCfd[bank+(y1 << 9u) + x0]);
+  let c11 = unpack4x8unorm(windCfd[bank+(y1 << 9u) + x1]);
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
+  let far=fract(worldXZ/worldSize)*512.-.5;
+  ${valleyFlow ? `
+  if(arrayLength(&windCfd)==786432u){
+    let q=worldXZ-9216.;
+    let d=min(q,3072.-q);
+    let edge=min(d.x,d.y);
+    if(edge>0.){
+      let uv=clamp(q/6.-.5,vec2f(0.),vec2f(510.999));
+      let squall=U.probes[0].z;
+      var local=cfdTap(uv,select(262144u,524288u,squall>=1.));
+      if(squall>0. && squall<1.){local=mix(local,cfdTap(uv,524288u),squall);}
+      if(edge>=150.){return local;}
+      return mix(cfdTap(far,0u),local,smoothstep(0.,150.,edge));
+    }
+  }` : ""}
+  return cfdTap(far,0u);
 }
 
 const C2 = 2500.0;      // square of the speed at which pressure evens out (m2/s2)
@@ -11373,13 +11395,20 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   var want = wd * bl * gust * speedup * (1.0 - 0.88 * lee);
   var cfdUp = 0.0;
   // ---- Colab AAA 3D Navier-Stokes Terrain CFD Wind (Layer 0 ground: Venturi canyon jets, peak acceleration, lee shelter, LES turbulence!)
-  if (U.world.z > 0.0 && arrayLength(&windCfd) >= 1048576u) {
+  if (U.world.z > 0.0 && arrayLength(&windCfd) >= 786432u) {
     let cf = cfdGroundAt(q + U.world.xy, U.world.z);
     let cfdV = (cf.xy * 2.0 - 1.0) * 24.0;
     cfdUp = (cf.z * 2.0 - 1.0) * 10.0;
     let cfdTurb = cf.w;
     let gustMod = clamp(0.72 + 0.36 * gust + 0.28 * cfdTurb * (vnoise(gq * 3.7 + vec2f(4.3, 1.9)) - 0.35), 0.35, 1.9);
-    want = mix(want, cfdV * gustMod, 0.72);
+    ${valleyFlow ? `
+    // The five-metre layer already includes terrain and canopy drag.
+    // The live solver applies both again. Keep most of its prevailing
+    // wind here so uncovered sand can still lift in an ordinary gust.
+    let home=abs(q+U.world.xy-10752.);
+    let valley=select(0.,1.-smoothstep(1386.,1536.,max(home.x,home.y)),arrayLength(&windCfd)==786432u);
+    want=mix(want,cfdV*gustMod,mix(.72,.32,valley));` : `
+    want = mix(want, cfdV * gustMod, 0.72);`}
   }
   v += (want - v) * (1.0 - exp(-dt / 2.5));
   // trees slow the air
@@ -11393,6 +11422,27 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   // (over white-hot ground harder still: up to 26 m/s)
   var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;
+  ${valleyFlow ? `// Drive the same field that bends grass, kicks up loose grains
+  // and ripples water. Fade out softly at 14 m over the local surface.
+  if(U.probes[2].w>0.){
+    let travel=U.probes[3].zw;
+    let offset=q-U.probes[0].xy+travel*.065;
+    let r=offset/max(cw,6.);
+    let k=max(0.,1.-.36*dot(r,r))*U.probes[2].w;
+    let slip=travel/max(25.,length(travel));
+    v+=(r+.28*slip)*dt*15.*k*k;
+    up+=dt*4.*k*clamp(dot(r,r)-.36,-.36,1.);
+  }` : ""}
+  ${lightPower ? `// Warm air spirals up into the light. Feed the existing particle
+  // velocity field so snow, loose petals and smoke all feel the same draft.
+  if(U.probes[0].w>0.){
+    let offset=q-U.probes[1].zw;
+    let radius=max(1.5*cw,min(U.probes[2].z*.65,18.));
+    let r2=dot(offset,offset)/(radius*radius);
+    let strength=U.probes[0].w*max(0.,1.-r2);
+    up+=strength*strength*dt*4.5;
+    v+=(vec2f(-offset.y,offset.x)*.8-offset)*strength*dt*.32;
+  }` : ""}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
@@ -12101,7 +12151,14 @@ fn fieldAt(q : vec2f) -> f32 {
   if (gr.x < 1.0) { gr.x = mix(gr.x, 1.0, smoothstep(18.0, 28.0, hag)); }
   let wh = funnel(q, hag);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
-  let wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
+  var wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
+  ${lightPower ? `
+  if(U.probes[0].w>0.){
+    // Resolve the central thermal plume below the wind grid resolution.
+    let r=(q-U.probes[1].zw)/clamp(.48*U.probes[2].z,2.,10.);
+    let k=max(0.,1.-dot(r,r))*max(0.,1.-hag/18.)*U.probes[0].w;
+    wnd+=vec4f(vec2f(-r.y,r.x)*2.4,0.,1.65)*k;
+  }` : ""}
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   ${SAND_MOTION ? "var carry = 1.0;" : ""}
   switch kind {
@@ -13939,6 +13996,74 @@ function unrollAll(code, loops) {
   return c;
 }
 
+// src/core/valley.js
+var clamp6 = (x) => Math.max(0, Math.min(1, x));
+var ease = (x) => x * x * (3 - 2 * x);
+var mix = (a, b, k) => a + (b - a) * k;
+var layer = 256 * 256 * 4;
+function squallWeight(world2) {
+  return clamp6(Math.max(world2?.sky?.squall || 0, (world2?.rain || 0) * 1300));
+}
+var ValleyWind = class {
+  constructor(data) {
+    if (data.length !== 6 * layer) throw Error("Wind layer count");
+    this.data = data;
+    this.fair = new Float32Array(4);
+    this.wet = new Float32Array(4);
+    this.pilot = new Float32Array(4);
+    this.plume = new Float32Array(4);
+    this.weather = new Float32Array(4);
+  }
+  read(out, offset, x, z, t, v, h) {
+    const a = this.data, i = offset + 4 * (z * 256 + x), j = i + layer;
+    for (let c = 0; c < 4; c++) {
+      const p = i + c, q = j + c;
+      const low = mix(mix(a[p], a[p + 4], t), mix(a[p + 1024], a[p + 1028], t), v);
+      const high = mix(mix(a[q], a[q + 4], t), mix(a[q + 1024], a[q + 1028], t), v);
+      out[c] = mix(low, high, h);
+    }
+  }
+  sample(out, x, z, height, weather2 = 0) {
+    const edge = Math.min(x, z, 3072 - x, 3072 - z);
+    if (edge <= 0 || height <= 5 || height >= 520) {
+      out.fill(0);
+      return 0;
+    }
+    const u = Math.min(254.9999, Math.max(0, x / 12 - 0.5)), v = Math.min(254.9999, Math.max(0, z / 12 - 0.5));
+    const a = height > 100 ? layer : 0;
+    const h = ease(clamp6(a ? (height - 100) / 200 : (height - 25) / 75));
+    const ix = u | 0, iz = v | 0, storm = clamp6(weather2);
+    this.read(this.fair, a, ix, iz, u - ix, v - iz, h);
+    if (storm > 0) this.read(this.wet, a + 3 * layer, ix, iz, u - ix, v - iz, h);
+    for (let c = 0; c < 4; c++) {
+      const n = mix(this.fair[c], this.wet[c], storm) / 255;
+      out[c] = c === 3 ? n : (n - 0.5) * (c === 2 ? 20 : 48);
+    }
+    return ease(clamp6(edge / 150)) * ease(clamp6((height - 5) / 20)) * ease(clamp6((520 - height) / 220));
+  }
+  // Preserve active local gusts at low altitude. In cruise, crosswind, lift
+  // and sink from the valley replace the surface sample under the flyer.
+  flight(p, around2, world2, origin) {
+    const a = this.pilot;
+    const k = this.sample(a, p.x + origin[0] - 9216, p.z + origin[1] - 9216, p.altitude, squallWeight(world2));
+    around2.thermal = 0;
+    if (k <= 0) return;
+    const phase = 0.034 * (p.x + origin[0]) + 0.017 * (p.z + origin[1]) + world2.time * 1.8;
+    const flutter = Math.sin(phase) * 0.63 + Math.sin(phase * 1.76) * 0.37;
+    const gust = 1 + 0.32 * flutter * a[3];
+    around2.windX = mix(around2.windX, a[0] * gust, k);
+    around2.windZ = mix(around2.windZ, a[1] * gust, k);
+    around2.thermal = k * Math.max(-2.8, Math.min(3.6, a[2] + a[3] * flutter * 0.85));
+  }
+  windAt(out, x, z, height, base, storm, origin) {
+    const k = this.sample(out, x + origin[0] - 9216, z + origin[1] - 9216, height, storm);
+    out[0] = mix(base[0], out[0], k);
+    out[1] = mix(base[1], out[1], k);
+    out[2] *= k;
+    out[3] *= k;
+  }
+};
+
 // src/gpu/sim.js
 var F16 = "rgba16float";
 var R32 = "r32float";
@@ -15171,6 +15296,16 @@ var Sim = class _Sim {
       u[po + i * 4] = this.probePoints[i * 2];
       u[po + i * 4 + 1] = this.probePoints[i * 2 + 1];
     }
+    u[po + 2] = squallWeight(world2);
+    u[po + 3] = world2.light?.power || 0;
+    if (u[po + 3]) {
+      u[po + 6] = world2.light.x;
+      u[po + 7] = world2.light.z;
+      u[po + 10] = world2.light.radius;
+    }
+    u[po + 11] = pl.flying ? Math.max(0, 1 - (pl.altitude || 0) / 14) * Math.min(1, 0.16 + (pl.airSpeed || 0) / 30) : 0;
+    u[po + 14] = pl.vx || 0;
+    u[po + 15] = pl.vz || 0;
     const off = this.off, restOk = this._rest && !(off.size && (off.has("water flux") || off.has("water depth") || off.has("sand and snow") || off.has("ground state")));
     let anyWater = 0, anyIce = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
@@ -17518,14 +17653,14 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   if (sU === dU && sV === dV && sW === dW) return srcBytes;
   const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
   const dst = new Uint16Array(dU * dV * dW * 4);
-  const clamp8 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
+  const clamp9 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
   const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
   for (let z = 0; z < dW; z++) {
-    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp8(Math.floor(fz), sW - 1), z1 = clamp8(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp9(Math.floor(fz), sW - 1), z1 = clamp9(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
     for (let y = 0; y < dV; y++) {
-      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp8(Math.floor(fy), sV - 1), y1 = clamp8(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp9(Math.floor(fy), sV - 1), y1 = clamp9(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
       for (let x = 0; x < dU; x++) {
-        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp8(Math.floor(fx2), sU - 1), x1 = clamp8(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
+        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp9(Math.floor(fx2), sU - 1), x1 = clamp9(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
         const di = ((z * dV + y) * dU + x) * 4;
         for (let c = 0; c < 4; c++) {
           const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
@@ -23130,16 +23265,16 @@ function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spr
   for (let i = 0; i < count; i++) {
     const az = i * 2.39996 + salt * 1.7 + 0.28 * jit(salt + i, 1);
     const ca = Math.cos(az), sa = Math.sin(az);
-    const layer = i % 3;
-    const pitch = layer === 0 ? -0.14 + 0.22 * jit(i, salt + 2) : layer === 1 ? 0.16 + 0.26 * jit(i, salt + 3) : 0.46 + 0.22 * jit(i, salt + 4);
+    const layer3 = i % 3;
+    const pitch = layer3 === 0 ? -0.14 + 0.22 * jit(i, salt + 2) : layer3 === 1 ? 0.16 + 0.26 * jit(i, salt + 3) : 0.46 + 0.22 * jit(i, salt + 4);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
-    const rOff = (layer === 2 ? 0.14 : 0.24) * (0.75 + 0.4 * Math.abs(jit(i, salt + 5)));
-    const root = [c[0] - ca * rx * rOff, c[1] + (layer === 2 ? 0.2 : layer === 0 ? -0.22 : 0) * ry, c[2] - sa * rx * rOff];
-    const len2 = rx * spread * (layer === 2 ? 1.18 : 1.38) * (0.86 + 0.28 * Math.abs(jit(i, salt + 6)));
-    const w = rx * spread * (layer === 1 ? 1.3 : layer === 2 ? 1.14 : 1.26) * (0.86 + 0.26 * Math.abs(jit(i, salt + 7)));
-    const roll = layer === 1 ? (i & 1 ? 1.08 : -1.08) + 0.14 * jit(i, salt + 8) : layer === 0 ? (i & 1 ? 0.5 : -0.5) + 0.16 * jit(i, salt + 8) : 0.36 * jit(i, salt + 8);
+    const rOff = (layer3 === 2 ? 0.14 : 0.24) * (0.75 + 0.4 * Math.abs(jit(i, salt + 5)));
+    const root = [c[0] - ca * rx * rOff, c[1] + (layer3 === 2 ? 0.2 : layer3 === 0 ? -0.22 : 0) * ry, c[2] - sa * rx * rOff];
+    const len2 = rx * spread * (layer3 === 2 ? 1.18 : 1.38) * (0.86 + 0.28 * Math.abs(jit(i, salt + 6)));
+    const w = rx * spread * (layer3 === 1 ? 1.3 : layer3 === 2 ? 1.14 : 1.26) * (0.86 + 0.26 * Math.abs(jit(i, salt + 7)));
+    const roll = layer3 === 1 ? (i & 1 ? 1.08 : -1.08) + 0.14 * jit(i, salt + 8) : layer3 === 0 ? (i & 1 ? 0.5 : -0.5) + 0.16 * jit(i, salt + 8) : 0.36 * jit(i, salt + 8);
     const tone = part + 0.2 + 0.74 * ((i * 0.37 + salt * 0.19) % 1);
-    branchCard(m, root, [ca * cp, sp, sa * cp], w, len2, layer === 0 ? 0.34 : 0.16, 0.4, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
+    branchCard(m, root, [ca * cp, sp, sa * cp], w, len2, layer3 === 0 ? 0.34 : 0.16, 0.4, crownC, crownR, tone, wind * 0.68, wind, roll, (i & 1) === 1, upBias);
   }
 }
 function solidRachis(m, pts, r0, r1, az, part, wind0, wind1, frac = 0.85, stride = 1) {
@@ -32544,12 +32679,12 @@ var PULL = 34;
 var LIFT = 35;
 var N = 36;
 var PI = Math.PI;
-var clamp6 = (x, a, b) => x < a ? a : x > b ? b : x;
+var clamp7 = (x, a, b) => x < a ? a : x > b ? b : x;
 var smooth2 = (a, b, x) => {
-  const t = clamp6((x - a) / (b - a), 0, 1);
+  const t = clamp7((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
-var mix = (a, b, t) => a + (b - a) * t;
+var mix2 = (a, b, t) => a + (b - a) * t;
 var wrap2 = (a) => {
   while (a > PI) a -= 2 * PI;
   while (a < -PI) a += 2 * PI;
@@ -32583,9 +32718,9 @@ var rZ = (v, a) => {
 };
 var limb2 = (v, sw, ro, tw, side) => rX(rZ(rY(v, tw * side), ro * side), sw);
 var limbInv = (v, sw, ro, tw, side) => rY(rZ(rX(v, -sw), -ro * side), -tw * side);
-var lerp3 = (a, b, t) => [mix(a[0], b[0], t), mix(a[1], b[1], t), mix(a[2], b[2], t)];
+var lerp3 = (a, b, t) => [mix2(a[0], b[0], t), mix2(a[1], b[1], t), mix2(a[2], b[2], t)];
 function slerp(a0, b0, t) {
-  const a = nrm(a0), b = nrm(b0), d = clamp6(dot(a, b), -1, 1);
+  const a = nrm(a0), b = nrm(b0), d = clamp7(dot(a, b), -1, 1);
   if (d > 0.9995) return nrm(lerp3(a, b, t));
   let w = sub(b, mul3(a, d));
   if (d < -0.995) {
@@ -32639,12 +32774,12 @@ function armIK(P, side, target, pole) {
   let d = sub(T, S);
   let D = len(d);
   const dn = D > 1e-5 ? mul3(d, 1 / D) : [0, -1, 0];
-  D = clamp6(D, 0.06, L1 + L2 - 2e-3);
+  D = clamp7(D, 0.06, L1 + L2 - 2e-3);
   const pl = chestInvDir(P, pole);
   let pn = sub(pl, mul3(dn, dot(pl, dn)));
   if (len(pn) < 1e-4) pn = Math.abs(dn[1]) < 0.9 ? [0, 1, 0] : [0, 0, 1];
   pn = nrm(pn);
-  const cA = clamp6((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), sA = Math.sqrt(1 - cA * cA);
+  const cA = clamp7((L1 * L1 + D * D - L2 * L2) / (2 * L1 * D), -1, 1), sA = Math.sqrt(1 - cA * cA);
   const u = nrm(add(mul3(dn, cA), mul3(pn, sA)));
   armFrom(P, side, u, sub(add(S, mul3(dn, D)), add(S, mul3(u, L1))), mul3(pn, -1));
 }
@@ -32656,7 +32791,7 @@ function armFrom(P, side, u, f0, hint) {
   if (len(n) < 1e-4) n = Math.abs(u[2]) < 0.9 ? [0, 0, -1] : [0, 1, 0];
   n = nrm(sub(n, mul3(u, dot(n, u))));
   const x = cross(u, n);
-  const b = Math.asin(clamp6(u[0], -1, 1)), a = Math.atan2(-u[2], -u[1]), c = Math.atan2(-n[0], x[0]);
+  const b = Math.asin(clamp7(u[0], -1, 1)), a = Math.atan2(-u[2], -u[1]), c = Math.atan2(-n[0], x[0]);
   P[A] = a;
   P[A + 1] = b * side;
   P[A + 3] = c * side;
@@ -32672,7 +32807,7 @@ function armDirs(P, side) {
 }
 function blendPose(Q3, P, k) {
   const dl = armDirs(Q3, -1), dr = armDirs(Q3, 1), el = armDirs(P, -1), er = armDirs(P, 1);
-  for (let i = 0; i < N; i++) if (i !== WL && i !== WR) P[i] = mix(Q3[i], P[i], k);
+  for (let i = 0; i < N; i++) if (i !== WL && i !== WR) P[i] = mix2(Q3[i], P[i], k);
   armFrom(P, -1, slerp(dl[0], el[0], k), slerp(dl[1], el[1], k), slerp(dl[2], el[2], k));
   armFrom(P, 1, slerp(dr[0], er[0], k), slerp(dr[1], er[1], k), slerp(dr[2], er[2], k));
   if (k < 0.5) {
@@ -32687,7 +32822,7 @@ function wristFor(P, side, dir) {
   const g = rY(f, -pr);
   return pack2(wrap2(Math.atan2(g[1], -g[2])), pr);
 }
-var pack2 = (a, b) => Math.floor(clamp6(a + 4, 0, 7.996) * 256) * 2048 + Math.floor(clamp6(b + 4, 0, 7.996) * 256);
+var pack2 = (a, b) => Math.floor(clamp7(a + 4, 0, 7.996) * 256) * 2048 + Math.floor(clamp7(b + 4, 0, 7.996) * 256);
 var WRIST0 = pack2(0, 0);
 var THIGH = 0.42;
 var SHIN = 0.42;
@@ -32695,10 +32830,10 @@ function legIK(P, side, target, foot) {
   const G5 = side < 0 ? LL : RL;
   const hip = pelvisPt(P, [0.095 * side, 0.92, 0]);
   const d = rY(rZ(sub(target, hip), -P[PROLL]), -P[PYAW]);
-  const D = clamp6(len(d), 0.2, THIGH + SHIN - 1e-3);
-  const kn = -(PI - Math.acos(clamp6((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
+  const D = clamp7(len(d), 0.2, THIGH + SHIN - 1e-3);
+  const kn = -(PI - Math.acos(clamp7((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
   const ey = -THIGH - SHIN * Math.cos(kn), ez = -SHIN * Math.sin(kn);
-  const b = Math.asin(clamp6(d[0] / -ey, -0.9, 0.9));
+  const b = Math.asin(clamp7(d[0] / -ey, -0.9, 0.9));
   const sw = wrap2(Math.atan2(d[2], d[1]) - Math.atan2(ez, ey * Math.cos(b)));
   P[G5] = sw;
   P[G5 + 1] = b * side;
@@ -32715,34 +32850,34 @@ var PROP_AXE = 6;
 function gait(P, o) {
   const { ph, spd, mv, run, t, seed } = o;
   const L3 = 0.8 + 0.45 * Math.min(spd, 7);
-  const beta = mix(0.52, 0.27, run);
-  const lift = mix(0.075, 0.22 + 0.035 * spd, run);
+  const beta = mix2(0.52, 0.27, run);
+  const lift = mix2(0.075, 0.22 + 0.035 * spd, run);
   const ms = PI * beta, cyc = ph - ms;
   const walkDrop = 0.03 + 0.035 * (1 - Math.cos(2 * cyc)) / 2, runDrop = 0.07 + 0.05 * (1 + Math.cos(2 * cyc)) / 2;
   const wsh = Math.sin(t * 0.21 + seed * 17) + 0.6 * Math.sin(t * 0.13 + seed * 5);
   const ws = smooth2(-0.6, 0.6, wsh) * 2 - 1;
   const idle = 1 - mv;
-  P[DROP] = mv * mix(walkDrop, runDrop, run) + idle * (0.012 + 6e-3 * Math.abs(ws));
-  P[SWAY] = -mv * mix(0.028, 0.012, run) * Math.cos(cyc) + idle * 0.035 * ws;
-  P[PYAW] = -mv * mix(0.13, 0.2, run) * Math.cos(ph) + idle * 0.05 * ws;
-  P[PROLL] = -mv * mix(0.06, 0.04, run) * Math.cos(cyc) + idle * 0.05 * ws;
-  P[TWIST] = mv * mix(0.24, 0.42, run) * Math.cos(ph) - idle * 0.04 * ws;
+  P[DROP] = mv * mix2(walkDrop, runDrop, run) + idle * (0.012 + 6e-3 * Math.abs(ws));
+  P[SWAY] = -mv * mix2(0.028, 0.012, run) * Math.cos(cyc) + idle * 0.035 * ws;
+  P[PYAW] = -mv * mix2(0.13, 0.2, run) * Math.cos(ph) + idle * 0.05 * ws;
+  P[PROLL] = -mv * mix2(0.06, 0.04, run) * Math.cos(cyc) + idle * 0.05 * ws;
+  P[TWIST] = mv * mix2(0.24, 0.42, run) * Math.cos(ph) - idle * 0.04 * ws;
   P[BEND] = -P[PROLL] * 0.6;
-  P[LEAN] = mv * mix(0.05, 0.24, run) + idle * 0.02;
-  const br = Math.sin(t * mix(1.6, 4.5, o.puff) + seed * 9);
+  P[LEAN] = mv * mix2(0.05, 0.24, run) + idle * 0.02;
+  const br = Math.sin(t * mix2(1.6, 4.5, o.puff) + seed * 9);
   P[SHRUG] = 7e-3 * br * (1 + 2 * o.puff);
   P[LEAN] += 8e-3 * br * idle;
   P[HY] = -(P[PYAW] + P[TWIST]) * 0.75;
   P[HP] = -P[LEAN] * 0.55 + mv * 0.03 * Math.cos(2 * cyc);
   P[HR] = -P[BEND] * 0.5 - P[PROLL] * 0.3;
-  const wide = mix(0.11, 0.075, run);
+  const wide = mix2(0.11, 0.075, run);
   for (const side of [-1, 1]) {
     const u = ((ph / (2 * PI) + (side > 0 ? 0.5 : 0)) % 1 + 1) % 1;
     let f, y = 0.08, pitch;
     if (u < beta) {
       const k = u / beta;
       f = beta * L3 * (0.5 - k);
-      pitch = 0.22 * (1 - smooth2(0, 0.18, k)) - 0.55 * smooth2(0.55, 1, k) * mix(1, 0.6, run);
+      pitch = 0.22 * (1 - smooth2(0, 0.18, k)) - 0.55 * smooth2(0.55, 1, k) * mix2(1, 0.6, run);
     } else {
       const s = (u - beta) / (1 - beta), e = s * s * (3 - 2 * s);
       f = beta * L3 * (e - 0.5) - run * 0.28 * Math.sin(PI * s) * (1 - s) * Math.min(1, spd / 4);
@@ -32751,12 +32886,12 @@ function gait(P, o) {
     }
     const restF = 0.012 + 0.035 * (0.5 - 0.5 * side * ws) * (0.6 + 0.8 * hash(seed * 3 + side));
     f = f * mv + restF * idle;
-    y = mix(0.08, y, mv);
+    y = mix2(0.08, y, mv);
     y += Math.max(0, -Math.sin(pitch)) * 0.12 * mv + Math.max(0, Math.sin(pitch)) * 0.05 * mv;
     const x = side * (wide * mv + (0.105 + 0.02 * hash(seed * 7)) * idle);
     legIK(P, side, [x, y, -f], pitch * mv);
   }
-  const amp = mv * mix(0.32, 0.85, run), elb = 0.14 + mv * mix(0.18, 1.45, run);
+  const amp = mv * mix2(0.32, 0.85, run), elb = 0.14 + mv * mix2(0.18, 1.45, run);
   P[LA] = -amp * Math.cos(ph) + idle * 0.03 * Math.sin(t * 0.9 + seed * 10);
   P[LA + 1] = 0.07 + 0.08 * run;
   P[LA + 2] = elb + mv * 0.15 * Math.max(0, -Math.cos(ph));
@@ -32887,7 +33022,7 @@ function act(P, a, o) {
   }
 }
 function blendLimb(P, at, keep, k) {
-  for (let i = 0; i < 4; i++) P[at + i] = mix(P[at + i], keep[i], k);
+  for (let i = 0; i < 4; i++) P[at + i] = mix2(P[at + i], keep[i], k);
 }
 function attack(P, o) {
   const at = o.at, w = o.weapon;
@@ -32936,7 +33071,7 @@ function attack(P, o) {
     P[OZ] = -0.28 * k2;
     legIK(P, -1, [-0.14, 0.08, -(0.28 * ready + 0.32 * k2) - P[OZ]], 0);
     legIK(P, 1, [0.14, 0.08, 0.25 * ready - P[OZ]], 0);
-    const dir = nrm([0, mix(0.15, 0.02, k2), -1]);
+    const dir = nrm([0, mix2(0.15, 0.02, k2), -1]);
     let rh2 = lerp3([0.22, 1, -0.14], [0.17, 1.08, 0.16], k1 * ready);
     rh2 = lerp3(rh2, [0.08, 1.2, -0.62], k2);
     armIK(P, 1, rh2, [1, -0.5, 0.4]);
@@ -32993,7 +33128,7 @@ function chore(P, o) {
     const rest = [0.12, 1.12, -0.28];
     let rh = lerp3(rest, up, lift);
     rh = lerp3(rh, down, hit);
-    const pitch = mix(mix(-0.45, 2.3, lift), -0.85, hit);
+    const pitch = mix2(mix2(-0.45, 2.3, lift), -0.85, hit);
     const dir = [-0.08 * lift, Math.sin(pitch), -Math.cos(pitch)];
     armIK(P, 1, rh, [1, -0.3, 0.4]);
     P[WR] = wristFor(P, 1, dir);
@@ -33130,7 +33265,7 @@ function lying(P, o, k) {
   Q3[HY] = hash(s * 23) > 0.5 ? 0.7 : -0.7;
   Q3[HP] = -0.1;
   Q3[SHRUG] = 0.01 * Math.sin(o.t * 1.4 + s * 9);
-  const fall = smooth2(0, 1, k), mid = Math.sin(PI * clamp6(k, 0, 1));
+  const fall = smooth2(0, 1, k), mid = Math.sin(PI * clamp7(k, 0, 1));
   Q3[WL] = P[WL];
   Q3[WR] = P[WR];
   const P02 = P.slice();
@@ -33162,7 +33297,7 @@ function rootPelvis(P, pitch, at) {
   P[OZ] = at[2] - r[2];
 }
 function getUp(P, o) {
-  const g = clamp6(o.at, 0, 1), s = o.seed;
+  const g = clamp7(o.at, 0, 1), s = o.seed;
   const a = smooth2(0, 0.38, g), b = smooth2(0.34, 0.66, g), c = smooth2(0.62, 1, g);
   const Q3 = new Float32Array(N);
   lying(Q3, o, 1);
@@ -33173,21 +33308,21 @@ function getUp(P, o) {
   sit[LEAN] = 0.25 * a;
   sit[HY] = Q3[HY] * (1 - a);
   sit[HP] = 0.2 * a;
-  sit[LL] = PI / 2 - pitch + mix(Q3[LL], 0.15, a);
-  sit[LL + 1] = mix(Q3[LL + 1], 0.1, a);
-  sit[LL + 2] = mix(Q3[LL + 2], -0.5, a);
-  sit[LL + 3] = mix(Q3[LL + 3], 0.2, a);
-  sit[RL] = PI / 2 - pitch + mix(Q3[RL], 0.4, a);
-  sit[RL + 1] = mix(Q3[RL + 1], 0.12, a);
-  sit[RL + 2] = mix(Q3[RL + 2], -1.4, a);
-  sit[RL + 3] = mix(Q3[RL + 3], 0.3, a);
-  sit[LA] = mix(Q3[LA], -0.5, a);
-  sit[LA + 1] = mix(Q3[LA + 1], 0.25, a);
-  sit[LA + 2] = mix(Q3[LA + 2], 0.2, a);
-  sit[RA] = mix(Q3[RA], -0.5, a);
-  sit[RA + 1] = mix(Q3[RA + 1], 0.25, a);
-  sit[RA + 2] = mix(Q3[RA + 2], 0.2, a);
-  rootPelvis(sit, pitch, [0, mix(0.12, 0.14, a), mix(1.04, 0.8, a)]);
+  sit[LL] = PI / 2 - pitch + mix2(Q3[LL], 0.15, a);
+  sit[LL + 1] = mix2(Q3[LL + 1], 0.1, a);
+  sit[LL + 2] = mix2(Q3[LL + 2], -0.5, a);
+  sit[LL + 3] = mix2(Q3[LL + 3], 0.2, a);
+  sit[RL] = PI / 2 - pitch + mix2(Q3[RL], 0.4, a);
+  sit[RL + 1] = mix2(Q3[RL + 1], 0.12, a);
+  sit[RL + 2] = mix2(Q3[RL + 2], -1.4, a);
+  sit[RL + 3] = mix2(Q3[RL + 3], 0.3, a);
+  sit[LA] = mix2(Q3[LA], -0.5, a);
+  sit[LA + 1] = mix2(Q3[LA + 1], 0.25, a);
+  sit[LA + 2] = mix2(Q3[LA + 2], 0.2, a);
+  sit[RA] = mix2(Q3[RA], -0.5, a);
+  sit[RA + 1] = mix2(Q3[RA + 1], 0.25, a);
+  sit[RA + 2] = mix2(Q3[RA + 2], 0.2, a);
+  rootPelvis(sit, pitch, [0, mix2(0.12, 0.14, a), mix2(1.04, 0.8, a)]);
   const kn = new Float32Array(N);
   kn[LEAN] = 0.35;
   kn[HP] = 0.1;
@@ -33205,23 +33340,23 @@ function getUp(P, o) {
   const st = P.slice();
   const out = new Float32Array(N);
   for (let i = 0; i < N; i++) {
-    let v = mix(sit[i], kn[i], b);
-    v = mix(v, st[i], c);
+    let v = mix2(sit[i], kn[i], b);
+    v = mix2(v, st[i], c);
     out[i] = v;
   }
   out[WL] = c > 0.5 ? st[WL] : WRIST0;
   out[WR] = c > 0.5 ? st[WR] : WRIST0;
   if (b > 0 && b < 1) {
     const push = Math.sin(PI * b);
-    out[RA] = mix(out[RA], -0.2, push);
-    out[RA + 1] = mix(out[RA + 1], 0.3, push);
-    out[RA + 2] = mix(out[RA + 2], 0.05, push);
+    out[RA] = mix2(out[RA], -0.2, push);
+    out[RA + 1] = mix2(out[RA + 1], 0.3, push);
+    out[RA + 2] = mix2(out[RA + 2], 0.05, push);
   }
   out[HY] += 0.3 * Math.sin(PI * c) * (s > 0.5 ? 1 : -1);
   P.set(out);
 }
 function airborne(P, o, k) {
-  const { t, seed } = o, sp = clamp6(Math.abs(o.spin) / 6, 0, 1);
+  const { t, seed } = o, sp = clamp7(Math.abs(o.spin) / 6, 0, 1);
   const Q3 = P.slice();
   const f = t * 6 + seed * 30;
   Q3[LA] = 1.5 + 0.5 * Math.sin(f) * (0.4 + sp);
@@ -33358,11 +33493,11 @@ var PeoplePoser = class {
     const slow = (row[r + 23] - slot) * 16;
     const scale = row[r + 20] > 0 ? row[r + 20] : 1;
     let a = Math.round(row[r + 10]);
-    const at = clamp6(row[r + 11], 0, 1);
-    const heat = clamp6(row[r + 13], 0, 1), frozen = clamp6(row[r + 16], 0, 1);
+    const at = clamp7(row[r + 11], 0, 1);
+    const heat = clamp7(row[r + 13], 0, 1), frozen = clamp7(row[r + 16], 0, 1);
     const extra = Math.round(row[r + 15]);
     const weapon = Math.round(row[r + 21]);
-    const tilt = clamp6(row[r + 8], 0, 1), tumble = row[r + 9];
+    const tilt = clamp7(row[r + 8], 0, 1), tumble = row[r + 9];
     const up = row[r + 1] - row[r + 22];
     const m = slot > 0 && slot < this.minds.length ? this.minds[slot] : null;
     if (m && m.seed !== seed) {
@@ -33371,7 +33506,7 @@ var PeoplePoser = class {
     }
     let dt = 0;
     if (m) {
-      dt = m.t0 < 0 ? 0 : clamp6(now - m.t0, 0, 0.2) * slow;
+      dt = m.t0 < 0 ? 0 : clamp7(now - m.t0, 0, 0.2) * slow;
       m.t0 = now;
     }
     const live = 1 - smooth2(0.1, 0.6, frozen);
@@ -33382,12 +33517,12 @@ var PeoplePoser = class {
     if (m) {
       m.spd += (spdRaw - m.spd) * Math.min(1, dt * 8);
       spd = m.spd;
-      m.puff = clamp6(m.puff + (spd > 3 ? dt * 0.25 : -dt * 0.05), 0, 1);
+      m.puff = clamp7(m.puff + (spd > 3 ? dt * 0.25 : -dt * 0.05), 0, 1);
     }
     const yaw = row[r + 3];
     if (m) {
       const rate = m.yaw === null || dt <= 0 ? 0 : wrap2(yaw - m.yaw) / dt;
-      m.turn += (clamp6(rate, -6, 6) - m.turn) * Math.min(1, dt * 6);
+      m.turn += (clamp7(rate, -6, 6) - m.turn) * Math.min(1, dt * 6);
       m.yaw = yaw;
       if (dt > 0) {
         const ds = wrap2(tumble - m.lastTumble) / dt;
@@ -33409,10 +33544,10 @@ var PeoplePoser = class {
       P.set(m.shown);
     } else {
       gait(P, ctx);
-      P[HY] += -clamp6(ctx.look, -1, 1) * 1 + (1 - mvx) * 0.35 * Math.sin(t * 0.31 + seed * 50) * Math.sin(t * 0.17 + seed * 3);
+      P[HY] += -clamp7(ctx.look, -1, 1) * 1 + (1 - mvx) * 0.35 * Math.sin(t * 0.31 + seed * 50) * Math.sin(t * 0.17 + seed * 3);
       if (Math.abs(turn2) > 0.05) {
-        P[HY] += clamp6(turn2 * 0.22, -0.5, 0.5);
-        P[BEND] += clamp6(-turn2 * spd * 0.03, -0.18, 0.18);
+        P[HY] += clamp7(turn2 * 0.22, -0.5, 0.5);
+        P[BEND] += clamp7(-turn2 * spd * 0.03, -0.18, 0.18);
       }
       carry(P, ctx);
       if (a === 0 || a === 6) load(P, ctx);
@@ -33438,7 +33573,7 @@ var PeoplePoser = class {
         if (m.blend < 1) blendPose(B2, P, smooth2(0, 1, m.blend));
       } else act(P, a, ctx);
       if (extra === 20 && a !== 5) swim(P, ctx);
-      const hurt = clamp6(row[r + 18], 0, 1);
+      const hurt = clamp7(row[r + 18], 0, 1);
       if (hurt > 0) {
         P[LEAN] -= 0.25 * hurt;
         P[HP] -= 0.3 * hurt;
@@ -33474,10 +33609,10 @@ var PeoplePoser = class {
     W[o + 4] = scale;
     W[o + 5] = seed;
     W[o + 6] = heat;
-    W[o + 7] = clamp6(row[r + 14], 0, 1);
+    W[o + 7] = clamp7(row[r + 14], 0, 1);
     W[o + 8] = frozen;
-    W[o + 9] = clamp6(row[r + 17], 0, 1);
-    W[o + 10] = clamp6(row[r + 18], 0, 1);
+    W[o + 9] = clamp7(row[r + 17], 0, 1);
+    W[o + 10] = clamp7(row[r + 18], 0, 1);
     W[o + 11] = kind + 4 * (hideWeapon ? 0 : weapon) + 16 * prop;
     W[o + 12] = P[RP];
     W[o + 13] = P[RR];
@@ -36070,24 +36205,29 @@ var PARTICLE_DRAW = particleDrawShader(false);
 // src/gpu/radiance.js
 var giBytes = (512 ** 2 + 1024 ** 2) * 8;
 var lutBytes = 32 ** 3 * 4;
-var windBytes = 512 ** 2 * 16;
+var layer2 = 512 ** 2 * 4;
 function decode(buf, start, n, stride) {
   const a = new Uint8Array(buf.subarray(start, start + n));
   for (let i = stride; i < n; i++) a[i] += a[i - stride];
   return a;
 }
 function readRadiance(buf, biome) {
-  if (buf?.byteLength !== 64 + giBytes + lutBytes + windBytes) return null;
+  if (!buf || buf.byteLength < 64) return null;
   const v = new DataView(buf.buffer, buf.byteOffset, 64);
-  const header = [1414679874, 2, 512, 1024, 32, 9216, 3072];
+  const version = v.getUint32(4, true), valley = version === 3;
+  if (!valley && version !== 2) return null;
+  const start = 64 + giBytes + lutBytes;
+  if (buf.byteLength !== start + (valley ? 4.5 : 4) * layer2) return null;
+  const header = [1414679874, version, 512, 1024, 32, 9216, 3072];
   if (!header.every((x, i) => v.getUint32(4 * i, true) === x)) return null;
   if (String.fromCharCode(...buf.subarray(40, 56)).replace(/\0+$/, "") !== biome) return null;
   const sun = new Float32Array([v.getFloat32(28, true), v.getFloat32(32, true), v.getFloat32(36, true), 1]);
   if (!(Math.abs(Math.hypot(sun[0], sun[1], sun[2]) - 1) < 2e-3)) return null;
+  const windRaw = decode(buf, start, (valley ? 3 : 4) * layer2, 4);
   return {
     giN: 1024,
     windN: 512,
-    windLayers: 4,
+    windLayers: valley ? 3 : 4,
     lutN: 32,
     worldSize: 21504,
     giGain: 2,
@@ -36095,7 +36235,8 @@ function readRadiance(buf, biome) {
     upMax: 10,
     giInterleaved: new Uint32Array(decode(buf, 64, giBytes, 8).buffer),
     lutRaw: decode(buf, 64 + giBytes, lutBytes, 4),
-    windRaw: decode(buf, 64 + giBytes + lutBytes, windBytes, 4),
+    windRaw,
+    aloft: valley ? decode(buf, start + 3 * layer2, layer2 * 1.5, 4) : null,
     bakeSun: sun
   };
 }
@@ -36183,16 +36324,16 @@ function parseWorldPack(buf) {
   const upMax = dv.getFloat32(44, true) || 10;
   const giBytes2 = giN * giN * 4;
   const bnBytes = giN * giN * 4;
-  const windBytes2 = windLayers * windN * windN * 4;
+  const windBytes = windLayers * windN * windN * 4;
   const lutBytes2 = lutN * lutN * lutN * 4;
-  if (buf.byteLength < 64 + giBytes2 + bnBytes + windBytes2 + lutBytes2) return null;
+  if (buf.byteLength < 64 + giBytes2 + bnBytes + windBytes + lutBytes2) return null;
   let off = 64;
   const giRaw = new Uint8Array(buf.subarray(off, off + giBytes2));
   off += giBytes2;
   const bnRaw = new Uint8Array(buf.subarray(off, off + bnBytes));
   off += bnBytes;
-  const windRaw = new Uint8Array(buf.subarray(off, off + windBytes2));
-  off += windBytes2;
+  const windRaw = new Uint8Array(buf.subarray(off, off + windBytes));
+  off += windBytes;
   const lutRaw = new Uint8Array(buf.subarray(off, off + lutBytes2));
   if (flags & 16) {
     undeltaRGBA(giRaw);
@@ -37037,7 +37178,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const lighting = async () => {
     if (!validBiome) return null;
     if (rayBake) {
-      const rays2 = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz`), biomeId);
+      const rays2 = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=3`), biomeId);
       if (rays2) return rays2;
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
@@ -37109,6 +37250,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun,
     radiance: !!wp?.bakeSun,
+    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft) : null,
     groundStatus: ground.status,
     pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid, canopy: pine2.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
@@ -39691,6 +39833,7 @@ var Engine = class {
           L.samp(4, "f")
         ]);
         this.wake = new WindWake(map2, this.sim);
+        this.wake.valley = aaa.valley;
         this.wakeBuffer = uniformBuffer(device, "wind volumes", this.wake.data.length);
         this.bgWake = bindGroup(device, "fluid wake", lWake, [this.wakeBuffer, aaa.fluidFxTex.view, this.sFol, this.noiseTex.view, this.sTri]);
         groups.push(lWake);
@@ -40049,7 +40192,7 @@ var Engine = class {
     if (this.wake) {
       if (this.parts.particles) {
         const scale = this.weatherBudget.scale * (1 - 0.7 * u[74]);
-        const count = this.wake.update(scene2.dt, scene2.player, wnd, Math.abs(u[419]), scale, scene2.whirls, this.sim.streams, this._rings);
+        const count = this.wake.update(scene2.dt, scene2.player, wnd, Math.abs(u[419]), scale, scene2.whirls, this.sim.streams, this._rings, squallWeight(scene2.world));
         this.wake.data[0] = this.weatherCount;
         this.weatherCount += count;
         if (this.weatherCount) device.queue.writeBuffer(this.wakeBuffer, 0, this.wake.data, 0, 4 + STRIDE * count);
@@ -43939,9 +44082,9 @@ var LIFE = 600;
 var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
-var clamp7 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ease = (t) => {
-  const k = clamp7(t, 0, 1);
+var clamp8 = (x, a, b) => x < a ? a : x > b ? b : x;
+var ease2 = (t) => {
+  const k = clamp8(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
 function setYaw(M, yaw) {
@@ -44511,7 +44654,7 @@ var FolkCut = class {
     C2[10] = c.action;
     C2[11] = c.actionT;
     C2[12] = c.look;
-    C2[13] = clamp7(c.heat, 0, 1);
+    C2[13] = clamp8(c.heat, 0, 1);
     C2[14] = c.char;
     C2[15] = 0;
     C2[16] = c.frozen;
@@ -44896,7 +45039,7 @@ var FolkCut = class {
   // an earlier push, done or under way, made part of where it starts from (so a new one does not snap it back)
   _foldKnock(q) {
     if (q.kt < 0) return;
-    const e = ease(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
+    const e = ease2(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
     const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
     const turn2 = (x, z, out) => {
       out[0] = c * x + sn * z;
@@ -45097,7 +45240,7 @@ var FolkCut = class {
         if (c.gone) continue;
         let qx = x, qz = z;
         if (has && s2 > 0.01) {
-          const t = clamp7(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
+          const t = clamp8(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
           qx = x0 + sx * t;
           qz = z0 + sz * t;
         }
@@ -45186,7 +45329,7 @@ var FolkCut = class {
   }
   _half(q, dt0, sw, map2) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp7(tm.scale, 0, RUSH.sim) : 1;
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp8(tm.scale, 0, RUSH.sim) : 1;
     if (q.going) {
       q.fade -= dt0 / 0.35;
       if (q.fade <= 0) {
@@ -45254,7 +45397,7 @@ var FolkCut = class {
     } else if (q.mode === 2 || q.mode === 3) {
       const tt = tau - (q.mode === 2 ? q.wait : 0), th = tt > 0 ? q.lean * Math.min(1, tt / TOPPLE * (tt / TOPPLE)) : 0;
       setAxis(R, q.ax, 0, q.az, th);
-      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease(tt / TOPPLE);
+      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease2(tt / TOPPLE);
       Ax = q.px + R[0] * rx + R[1] * ry + R[2] * rz + q.sx * e;
       Ay = q.py + R[3] * rx + R[4] * ry + R[5] * rz;
       Az = q.pz + R[6] * rx + R[7] * ry + R[8] * rz + q.sz * e;
@@ -45275,7 +45418,7 @@ var FolkCut = class {
     }
     if (q.kt >= 0) {
       q.kt += dt;
-      const e = ease(q.kt / 0.45);
+      const e = ease2(q.kt / 0.45);
       Ax += q.kx * e;
       Az += q.kz * e;
       Ay += 2.4 * e * (1 - e);
@@ -45324,7 +45467,7 @@ var FolkCut = class {
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp7(tm.scale, 0, RUSH.sim) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp8(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
     {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
@@ -45343,7 +45486,7 @@ var FolkCut = class {
     let x = q.x0, y = q.y0, z = q.z0;
     if (tau > 0) {
       if (q.mode === 0) {
-        const e = ease(tau);
+        const e = ease2(tau);
         x += q.dx * 3 * e;
         z += q.dz * 3 * e;
         if (tau > 0.7) {
@@ -45355,7 +45498,7 @@ var FolkCut = class {
         }
         y += q.drop;
       } else if (q.mode === 2) {
-        const e = ease(tau);
+        const e = ease2(tau);
         x += q.dx * 0.5 * e;
         z += q.dz * 0.5 * e;
         y -= Math.min(1, tau / 8);
@@ -45371,7 +45514,7 @@ var FolkCut = class {
     }
   }
   _shotHalf(q, dt0, sw, map2) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp7(tm.scale, 0, RUSH.sim) : 1);
+    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp8(tm.scale, 0, RUSH.sim) : 1);
     q.life += dt;
     if (q.life > 10) {
       R[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
@@ -50160,6 +50303,7 @@ var world = {
 };
 world.splashes = new Splashes();
 var powers = new Powers(brushes);
+world.light = powers.light;
 var cloudPush = new CloudPush();
 world.sword = powers.sword;
 world.waterBalls = powers.wb.list;
@@ -50415,7 +50559,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.GJZ4EAEF.js"),
+    import("./fallback.RX5JA6QP.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -50566,15 +50710,6 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     } else if (m.id === "snow" && ["pines", "canopy"].includes(params.get("at")) && !params.has("bench")) {
       player.place(1010, map.solidAt(1010, 2240), 2240, 0.6);
       camera.yaw = 0.6;
-      if (params.get("at") === "canopy") {
-        player.takeOff();
-        const rise = params.get("height") === "300" ? 300 : 200;
-        player.y += rise;
-        player.altitude = rise;
-        player.vy = 0;
-        player.flyBlend = 1;
-        camera.pitch = rise === 300 ? 0.81 : 0.61;
-      }
     } else if (m.id === "desert" && params.get("at") === "dune" && !params.has("bench")) {
       const x = 1714, z = 1543;
       player.place(x, map.solidAt(x, z), z, 0.4);
@@ -50582,6 +50717,15 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       const x = 822, z = 2012;
       player.place(x, map.solidAt(x, z), z, 0);
     } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (params.get("at") === "canopy" && !params.has("bench") && (m.id === "snow" || dawn && map.world)) {
+      const rise = params.get("height") === "300" ? 300 : 200;
+      player.takeOff();
+      player.y += rise;
+      player.altitude = rise;
+      player.vy = 0;
+      player.flyBlend = 1;
+      camera.pitch = rise === 300 ? 0.81 : 0.61;
+    }
     camera.snap(player);
     if (devils[0].demo) {
       devils[0].demo = false;
@@ -50931,6 +51075,8 @@ function frame(t, interval) {
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt);
   }
   const wasFlying = player.flying;
+  around.thermal = 0;
+  if (wasFlying && engine.aaa.valley) engine.aaa.valley.flight(player, around, world, engine.worldPos);
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
   world.splashes.step(dt);
   if (player.inWater > 0.05 && plungeIn <= 0.05 && plungeVy < -3) world.splashes.add(player.x, player.z, -plungeVy, 1);
@@ -51465,6 +51611,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
+        ...engine.aaa.valley ? ["Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
         ] : [],

@@ -6103,6 +6103,7 @@ var through = Number(q.get("phase")) || Infinity;
 var dawn = q.get("dawn") === "1";
 var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
+var valleyFlow = rayBake && q.get("flow") !== "0";
 var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
 var lowLod = q.get("lod") === "low";
@@ -36081,6 +36082,14 @@ var WindWake = class {
   advance(a, dt, breeze, whirls) {
     const aloft = a.kind === VAPOUR;
     let wx = breeze[0], wz = breeze[1];
+    if (aloft && this.valley) {
+      const v = this.valley.plume;
+      this.valley.windAt(v, a.x, a.z, a.y - this.map.solidAt(a.x, a.z), breeze, this.squall, this.sim.worldPos);
+      wx = v[0];
+      wz = v[1];
+      a.vy += (v[2] - a.vy) * (1 - Math.exp(-1.65 * dt));
+      a.spin += v[3] * dt * (a.side < 0 ? -1 : 1);
+    }
     if (!aloft && this.sim?.coverFresh) {
       this.sim.windAt(a.x, a.z, this.wind);
       wx = 0.25 * wx + 0.75 * this.wind[0];
@@ -36198,7 +36207,8 @@ var WindWake = class {
       (0.32 + 0.32 * wet) * (0.8 + 0.2 * this.random())
     );
   }
-  update(seconds, p, breeze, wet, scale, whirls, streams, rings) {
+  update(seconds, p, breeze, wet, scale, whirls, streams, rings, squall = 0) {
+    this.squall = squall;
     if (Math.abs(p.x - this.lastX) > 60 || Math.abs(p.z - this.lastZ) > 60 || Math.abs(p.y - this.lastY) > 60) this.reset();
     this.lastX = p.x;
     this.lastY = p.y;
@@ -36229,6 +36239,12 @@ var WindWake = class {
     u[1] = breeze[0];
     u[2] = breeze[1];
     u[3] = this.snow ? 1 : 0;
+    if (this.valley && p.altitude > 5) {
+      const v = this.valley.weather;
+      this.valley.windAt(v, p.x, p.z, p.altitude, breeze, squall, this.sim.worldPos);
+      u[1] = v[0];
+      u[2] = v[1];
+    }
     let count = 0, left = 0, right = 0;
     for (let i = 0; i < MAX_WAKES; i++) {
       const a = this.puffs[(this.next + i) % MAX_WAKES];
@@ -36403,6 +36419,7 @@ export {
   dawn,
   rayBake,
   lightPower,
+  valleyFlow,
   phaseOn,
   terrainDetail,
   lowLod,
