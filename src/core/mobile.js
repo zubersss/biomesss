@@ -8,6 +8,8 @@ export const castShadow = lightPower && q.get('castshadow') !== '0';
 export const wideLight = lightPower && q.get('spread') !== '0';
 export const twilight = dawn && q.get('twilight') !== '0';
 export const steadySky = dawn && q.get('steady') !== '0';
+export const nightAir = twilight && q.get('nightair') !== '0';
+export const stillClouds = steadySky && q.get('balance') !== '0';
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const relief = rayBake && q.get('relief') !== '0' && !q.has('ground');

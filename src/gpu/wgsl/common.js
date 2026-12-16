@@ -1,6 +1,6 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow, wideLight, steadySky, twilight } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, steadySky, twilight, nightAir } from '../../core/mobile.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const FRAME_FLOATS = (lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
@@ -424,13 +424,25 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // while turning, the rim on the rig was clean and soft). Back within a few frames of stopping.)
 // The same light on both sides of the horizon. Compress the radiance of
 // the cloud itself before applying coverage so the low-opacity rim stays soft.
-fn cloudTone(c:vec4f)->vec4f {
+fn cloudTone(c:vec4f,up:f32)->vec4f {
   ${twilight?`if(F.sunDir.w>0.){
     let a=max(1.-c.a,.035);
     let energy=dot(c.rgb,vec3f(.27,.65,.08));
     let low=smoothstep(0.,.65,F.sunDir.w);
+    ${nightAir?`// Through a longer path, the sky behind a thin cloud and
+    // the light scattered from it converge. This also keeps distant
+    // patches near the horizon from standing out as black squares.
+    let moon=smoothstep(.65,1.,F.sunDir.w);
+    let dusk=mix(vec3f(1.06,.97,.94),vec3f(.129,.165,.223),moon);
+    let l=c.rgb*dusk/(1.+(.54+.24*moon)*energy/a);
+    let edge=1.-smoothstep(.008,.157,abs(up));
+    let cover=max(0.,1.-c.a);
+    let horizon=mix(F.skyMid.rgb,F.skyHorizon.rgb,.47)*cover;
+    let bounce=(F.skyTop.rgb*.095+F.skyMid.rgb*.088)*cover;
+    let lit=mix(l+bounce,horizon,edge*mix(.48,.72,moon));
+    return vec4f(mix(c.rgb,lit,low),c.a);`:`
     let tint=mix(vec3f(1.),vec3f(.207,.239,.286),smoothstep(.65,1.,F.sunDir.w));
-    return vec4f(c.rgb*mix(vec3f(1.),tint/(1.+.52*energy/a),low),c.a);
+    return vec4f(c.rgb*mix(vec3f(1.),tint/(1.+.52*energy/a),low),c.a);`}
   }`:''}
   return c;
 }
@@ -466,7 +478,7 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudTone(cloudCrisp(c0, d0, d));
+  let c = cloudTone(cloudCrisp(c0, d0, d),(world.y-F.cam.y)/max(dist,.01));
   // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
   // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
   let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);

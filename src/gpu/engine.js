@@ -16,7 +16,8 @@ import { ScatterBudget } from '../core/scatter.js';
 import { scatter, lightPower, castShadow } from '../core/mobile.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds} from '../core/mobile.js';
+import {depthPhase} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
@@ -647,7 +648,8 @@ export class Engine {
     u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.hc; u[67] = 0;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
     const visiblePool = this.scatter ? this.scatter.update(this.sim,scene) : this.sim.particleCount;
-    u[72] = this.frameNo; u[73] = scene.dt; u[74] = this.scatter ? this.scatter.pressure : 0; u[75] = 2 * Math.tan(cam.fov / 2) / h;
+    u[72] = stillClouds ? depthPhase(this.frameNo) : this.frameNo;
+    u[73] = scene.dt; u[74] = this.scatter ? this.scatter.pressure : 0; u[75] = 2 * Math.tan(cam.fov / 2) / h;
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
     u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
     u[76] = cam.view[0]; u[77] = cam.view[4]; u[78] = cam.view[8]; u[80] = cam.view[1]; u[81] = cam.view[5]; u[82] = cam.view[9];
