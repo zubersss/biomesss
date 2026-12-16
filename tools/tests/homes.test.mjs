@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
-import {unpackVillage,HomeRows,localOutfit,loadVillage} from '../../src/gpu/homes.js';
+import {unpackVillage,HomeRows,localOutfit,loadVillage,addHomeLods} from '../../src/gpu/homes.js';
 import {dressPeople} from '../../src/gpu/village-models.js';
 import {HOUSES,PEOPLE,BEASTS,SMALL} from '../../src/gpu/wgsl/folk.js';
 
@@ -43,6 +43,39 @@ const result=sort.sort(rows,8,0,0,0);
 assert.deepEqual(Array.from(sort.ends),[3,4,5,6,7,8]);
 assert.deepEqual(Array.from(result.filter((x,i)=>!(i%16))),[3,6,7,2,1,4,5,0]);
 assert.equal(result,sort.sort(rows,1,100,0,0));
+// Near walls and separated wall pieces select the same material at all
+// three distances. Keep both clipping planes intact when batching by mesh.
+const lod=Uint8Array.from(await readFile(new URL('assets/village-lods.bin',site))).buffer;
+assert.throws(()=>addHomeLods(houses,lod.slice(0,-2)));
+assert.equal(houses.ranges.length,6);
+const vertices=houses.v;
+addHomeLods(houses,lod);
+assert.equal(houses.v,vertices);
+assert.equal(houses.ranges.length,16);
+for(let i=6;i<16;i++){
+  const {count,start}=houses.ranges[i];
+  assert.ok(count<=3*(i>10?250:600));
+  const near=houses.ranges[(i-1)%5+1];
+  const set=new Set(houses.idx.slice(near.start,near.start+near.count));
+  assert.ok(houses.idx.slice(start,start+count).every(v=>set.has(v)));
+}
+const intact=new HomeRows(8,16,3),split=new HomeRows(8,24,3);
+const parts=new Float32Array(24*8);
+for(let i=0;i<8;i++){
+  parts.set(rows.subarray(i*16,i*16+16),i*24);
+  for(let j=16;j<24;j++)parts[i*24+j]=100*i+j;
+}
+for(const y of [0,200,410]){
+  const a=intact.sort(rows,8,0,y,0),b=split.sort(parts,8,0,y,0);
+  assert.deepEqual(split.slot,intact.slot);
+  assert.equal(intact.ends[0],1);
+  assert.equal(intact.slot[0],y===0?5:y===200?10:15);
+  for(let i=0;i<8;i++){
+    assert.deepEqual(a.subarray(i*16,i*16+16),b.subarray(i*24,i*24+16));
+    for(let j=16;j<24;j++)assert.equal(b[24*i+j],100*b[24*i]+j);
+  }
+}
+assert.equal(split.ends.at(-1),8);
 assert.deepEqual(Array.from(sort.ends),[1,1,1,1,1,1]);
 const pose=new Float32Array(48);
 for(let i=0;i<4;i++){pose[47]=(i&1)*512;pose[5]=i>1?.05:0;assert.equal(localOutfit(pose,0),i);}

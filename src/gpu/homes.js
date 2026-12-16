@@ -1,6 +1,6 @@
-// Close-range art only. Source and license in site/assets/village-credits.txt.
-// Each new style uses a contiguous range in a shared buffer. Slot 0 keeps
-// the original distant, damaged, tent and well meshes.
+// Source and license in site/assets/village-credits.txt. Each building
+// uses the same vertices and UVs for the original and the two lighter
+// index ranges. Slot zero holds wells, tents and collapsed buildings.
 const styles=[0,1,2,3,6];
 export const homeRadius=100;
 export function unpackVillage(buf) {
@@ -39,12 +39,39 @@ export function unpackVillage(buf) {
   return {people,houses,strip:new Uint8Array(buf,offset)};
 }
 
-export async function loadVillage(device) {
+export function addHomeLods(houses,buf){
+  const a=new Uint16Array(buf);
+  if(a[0]!==0x484c||a[1]!==1||a[2]!==houses.v.length/8||a[3]!==houses.idx.length)
+    throw Error('Village detail levels do not match buildings');
+  let p=4;
+  const idx=[],ranges=[];
+  for(let i=0;i<styles.length*2;i++){
+    const count=a[p++];
+    if(!count||count%3||p+count>a.length||count>houses.ranges[i%styles.length+1].count)
+      throw Error('Invalid village index range');
+    ranges.push({start:houses.idx.length+idx.length,count});
+    for(let j=0;j<count;j++){
+      const v=a[p++];
+      if(v>=a[2]||houses.v[v*8+4]!==styles[i%styles.length])throw Error('Invalid building vertex');
+      idx.push(v);
+    }
+  }
+  if(p!==a.length)throw Error('Extra village data');
+  houses.idx.push(...idx);
+  houses.ranges.push(...ranges);
+}
+
+export async function loadVillage(device,extended=false) {
   let bitmap,texture;
   try{
-    const r=await fetch('./assets/village-v1.bin');
+    const [r,detail]=await Promise.all([fetch('./assets/village-v1.bin'),
+      extended ? fetch('./assets/village-lods.bin').catch(()=>null) : null]);
     if(!r.ok)throw Error('Village HTTP '+r.status);
     const {people,houses,strip}=unpackVillage(await r.arrayBuffer());
+    if(detail?.ok){
+      try{addHomeLods(houses,await detail.arrayBuffer());}
+      catch(e){console.warn('Using full village models',e);}
+    }
     bitmap=await createImageBitmap(new Blob([strip],{type:'image/webp'}),{colorSpaceConversion:'none'});
     if(bitmap.width!==768 || bitmap.height!==2048)throw Error('Bad village texture dimensions');
     texture=device.createTexture({label:'Village materials',size:[512,512,4],format:'rgba8unorm-srgb',mipLevelCount:10,
@@ -65,29 +92,37 @@ export async function loadVillage(device) {
 // The row cache and offsets are allocated once. Keep instance order stable
 // within a style and never submit all the imported geometry for every house.
 export class HomeRows {
-  constructor(capacity) {
-    this.data=new Float32Array(capacity*16);
+  constructor(capacity,stride=16,levels=0) {
+    this.stride=stride;
+    this.levels=levels;
+    this.data=new Float32Array(capacity*stride);
     this.slot=new Uint8Array(capacity);
-    this.ends=new Uint32Array(1+styles.length);
+    this.ends=new Uint32Array(1+styles.length*Math.max(1,levels));
   }
   sort(rows,count,x,y,z) {
-    const {data,slot,ends}=this;
+    const {data,slot,ends,stride,levels}=this;
     ends.fill(0);
     for(let i=0;i<count;i++){
-      const a=i*16, dx=rows[a]-x, dy=rows[a+1]-y, dz=rows[a+2]-z;
-      const near=dx*dx+dy*dy+dz*dz<homeRadius*homeRadius;
+      const a=i*stride, dx=rows[a]-x, dy=rows[a+1]-y, dz=rows[a+2]-z;
+      const d2=dx*dx+dy*dy+dz*dz;
       let style=rows[a+7];
       // A prairie hamlet often contains just one house type. Keep the
       // doorway facing the path, with a stable mix of two roof profiles.
       if(style===2 && rows[a+8]*7.13%1>.53)style=1;
-      const j=near && rows[a+9]<.5 ? 1+styles.indexOf(style) : 0;
+      let j=1+styles.indexOf(style);
+      if(levels){
+        if(rows[a+9]>=.94)j=0;
+        // A six metre wall spans about 20 and 8 pixels respectively
+        // on the target phone. The texture's mips keep fading throughout.
+        else if(j&&levels===3)j+=styles.length*(d2<132*132?0:d2<339*339?1:2);
+      }else if(d2>=homeRadius*homeRadius||rows[a+9]>=.5)j=0;
       slot[i]=j;ends[j]++;
     }
     let at=0;
     for(let i=0;i<ends.length;i++){const n=ends[i];ends[i]=at;at+=n;}
     for(let i=0;i<count;i++){
-      const dst=16*ends[slot[i]]++;
-      for(let k=0;k<16;k++)data[dst+k]=rows[16*i+k];
+      const dst=stride*ends[slot[i]]++;
+      for(let k=0;k<stride;k++)data[dst+k]=rows[stride*i+k];
     }
     return data;
   }

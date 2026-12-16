@@ -39,6 +39,7 @@ export const skyScale = phone && q.get('budget') === '1' ? .30 :
 export const startResolution = phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
 export const village = q.get('village') !== '0';
 export const homes = village && q.get('homes') !== '0';
+export const sameHomes = homes && q.get('samehomes') !== '0';
 export const meadow = q.get('meadow') !== '0';
 export const scatter = q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';

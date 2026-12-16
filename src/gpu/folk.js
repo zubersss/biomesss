@@ -4,7 +4,7 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
-import { wildlife, village, homes } from '../core/mobile.js';
+import { wildlife, village, homes, sameHomes } from '../core/mobile.js';
 import { loadVillage, HomeRows, localOutfit } from './homes.js';
 import { dressPeople, outfitIndex, outfits } from './village-models.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
@@ -914,7 +914,7 @@ export class FolkDraw {
 
   async load(map, hdrFormat, depthState) {
     const { device, engine } = this, sim = engine.sim;
-    const loading = homes ? loadVillage(device) : null;
+    const loading = homes ? loadVillage(device,sameHomes) : null;
     const id = map.meta && map.meta.id;
     const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : id === 'jungle' ? 3 : 0, place = PLACES[placeIx];
     // the place, its clothes and its animals
@@ -945,7 +945,9 @@ export class FolkDraw {
     if (art) {
       this.mHomes = upload('close village buildings', art.houses);
       this.homeRanges = art.houses.ranges;
-      this.homeRows = new HomeRows(MAX_HOUSES);
+      const levels=sameHomes ? (this.homeRanges.length>6?3:1) : 0;
+      this.homeRows = new HomeRows(MAX_HOUSES,HOUSE_FLOATS,levels);
+      if(levels)this.homeCutRows=new HomeRows(MAX_HOUSE_HALVES,HOUSE_CUT_FLOATS,levels);
     }
     if (village) {
       const m = dressPeople(original, art?.people);
@@ -1318,7 +1320,10 @@ export class FolkDraw {
     let H = this.cutHouses, S = this.cutShots, nH = nh, nS = ns;
     if (warm && !nH) { H = this._warmH || (this._warmH = new Float32Array(HOUSE_CUT_FLOATS)); H.fill(0); H[0] = cam.x + (cam.dx || 0) * 6; H[1] = cam.y - 1; H[2] = cam.z + (cam.dz || 1) * 6; H[4] = 6; H[5] = 5; H[6] = 2.6; H[7] = 1; H[19] = 1; nH = 1; }
     if (warm && !nS) { S = this._warmS || (this._warmS = new Float32Array(SHOT_CUT_FLOATS)); S.fill(0); S[0] = cam.x + (cam.dx || 0) * 3; S[1] = cam.y; S[2] = cam.z + (cam.dz || 1) * 3; S[6] = 1; S[7] = 1; S[11] = 1; nS = 1; }
-    if (nH) q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+    if (nH) {
+      if(this.homeCutRows)H=this.homeCutRows.sort(H,nH,cam.x,cam.y,cam.z);
+      q.writeBuffer(this.bCutHouses, 0, H, 0, nH * HOUSE_CUT_FLOATS);
+    }
     if (nS) q.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
     N[3] = nH; N[4] = nS;
   }
@@ -1410,24 +1415,7 @@ export class FolkDraw {
       }
       pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f]; this.stats.idxVerts += m.count * fam[f];
     }
-    if (this._nHouses) {
-      const ends=this.homeRows?.ends;
-      pass.setPipeline(this.pHouses); pass.setVertexBuffer(1, this.bHouses);
-      let firstHouse=0, lastMesh=null;
-      for(let j=0; j<(ends?.length ?? 1); j++) {
-        const n=(ends ? ends[j] : this._nHouses)-firstHouse;
-        if (!n) continue;
-        const m=j ? this.mHomes : this.mHouses;
-        if (m!==lastMesh) {
-          pass.setVertexBuffer(0,m.vb); pass.setIndexBuffer(m.ib,m.format);
-          lastMesh=m;
-        }
-        const count=j ? this.homeRanges[j].count : m.count;
-        pass.drawIndexed(count,n,j ? this.homeRanges[j].start : 0,0,firstHouse);
-        c.draws++; c.tris+=(j ? count/3 : this.shown[3])*n; this.stats.idxVerts+=count*n;
-        firstHouse+=n;
-      }
-    }
+    if (this._nHouses) this._drawHomes(pass,c,this.pHouses,this.bHouses,this.homeRows,this._nHouses);
     if (this._nShots) {
       const m = this.mShots;
       pass.setPipeline(this.pShots); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bShots); pass.setIndexBuffer(m.ib, m.format);
@@ -1436,13 +1424,31 @@ export class FolkDraw {
   }
   // The halves of what the Sword cut (in the main pass after the folk; sword-ground's hook calls it): one draw per twin
   // that has any
+  _drawHomes(pass,c,pipe,buf,rows,total){
+    const ends=rows?.ends;
+    pass.setPipeline(pipe);pass.setVertexBuffer(1,buf);
+    let first=0,previous=null;
+    for(let j=0;j<(ends?.length??1);j++){
+      const n=(ends?ends[j]:total)-first;
+      if(!n)continue;
+      const m=j?this.mHomes:this.mHouses;
+      if(m!==previous){
+        pass.setVertexBuffer(0,m.vb);pass.setIndexBuffer(m.ib,m.format);
+        previous=m;
+      }
+      const count=j?this.homeRanges[j].count:m.count;
+      pass.drawIndexed(count,n,j?this.homeRanges[j].start:0,0,first);
+      c.draws++;c.tris+=(j?count/3:this.shown[3])*n;this.stats.idxVerts+=count*n;
+      first+=n;
+    }
+  }
   drawCut(pass, c) {
     const N = this._cutN; if (!this.pPeopleCut || !(N[0] + N[1] + N[2] + N[3] + N[4]) || !this._on('folkNear')) return;
     pass.setBindGroup(1, this._group());
     if (N[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N[0], 0, this.shown[0]);
     if (N[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N[1], 0, this.shown[1]);
     if (N[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N[2], N[1], this.shown[2]);
-    if (N[3]) this._drawCutOne(pass, c, this.pHousesCut, this.mHouses, this.bCutHouses, N[3], 0, this.shown[3]);
+    if (N[3]) this._drawHomes(pass,c,this.pHousesCut,this.bCutHouses,this.homeCutRows,N[3]);
     if (N[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N[4], 0, this.shown[4]);
   }
   _drawCutOne(pass, c, pipe, m, buf, n, first, shown) {
