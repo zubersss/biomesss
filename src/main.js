@@ -6,7 +6,8 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
-import { phonePace, mobileLand } from './core/mobile.js';
+import { phonePace, mobileLand, dawn, lightPower } from './core/mobile.js';
+import { LIGHT } from './game/powers.js';
 import { tempest, windProfile } from './core/weather.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
@@ -147,6 +148,7 @@ const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpe
 // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
 const leap = { how: '', x: 0, y: 0, z: 0 };
 const scene = {
+  light: powers.light,
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), whirlRoof: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
 };
@@ -181,6 +183,18 @@ function setPlace(meta) {
   scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, farHaze: s.farHaze || 16000, exposure: s.exposure || 0.72, leaf: s.leaf || null,
     clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
   hazeFloor.floor = null;
+  if(dawn && params.get('hour')==='dusk'){
+    setSun(.075);
+    const a=scene.sky;
+    a.skyMid=a.skyMid.slice();
+    for(let i=0;i<3;i++){
+      a.skyTop[i]*=[.21,.33,.54][i];
+      a.skyMid[i]*=[.45,.44,.56][i];
+      a.skyHorizon[i]*=[.92,.59,.48][i];
+      a.fog[i]*=[.45,.44,.56][i];
+    }
+    a.sunColor[3]*=.78;
+  }
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
@@ -300,7 +314,7 @@ async function explore(placeId) {
   }
   compatibility = gl.explore({canvas,map,asset,around,player,camera,touch,shell});
   shell.loaded(); shell.inGame(true); touch.layout();
-  shell.toast('WebGL2 exploration · Walk, jump and fly. World powers require WebGPU.',8000);
+  shell.toast(lightPower?'WebGL2 · Tap the sun pad to cast Light. Hold to brighten.':'WebGL2 exploration · Walk, jump and fly. World powers require WebGPU.',8000);
   playing = true; paused = false;
   pacer.start((t,ms)=>{if(!paused && !document.hidden)compatibility.draw(t,ms);});
 }
@@ -372,7 +386,8 @@ async function play(placeId) {
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '';
     shell.setVersionTag([packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial'),
-      tempest && (engine.aaa?.fluidV2 ? 'Tempest' : 'fluid fallback')].filter(Boolean).join(' · '));
+      tempest && (engine.aaa?.fluidV2 ? 'Tempest' : 'fluid fallback'),
+      engine.aaa?.radiance && 'Dawn'].filter(Boolean).join(' · '));
     folk = params.has('nofolk') ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
     engine.onGpuDone = (no, ms) => {
@@ -406,8 +421,9 @@ async function play(placeId) {
       camera.yaw = .6;
       if (params.get('at') === 'canopy') {
         player.takeOff();
-        player.y += 200; player.altitude = 200; player.vy = 0; player.flyBlend = 1;
-        camera.pitch = .61;
+        const rise=params.get('height')==='300'?300:200;
+        player.y += rise; player.altitude = rise; player.vy = 0; player.flyBlend = 1;
+        camera.pitch = rise===300?.81:.61;
       }
     }
     // The crest in tools/tests/sand-motion.js. Keep the normal start for benchmarks and the home village.
@@ -451,6 +467,13 @@ async function play(placeId) {
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
+    if(lightPower && params.get('demo')==='light' && !params.has('bench')){
+      touch.setSel(LIGHT);
+      touch.area=.57;
+      const a=camera.yaw;
+      powers.light.place(map,player.x+3.6*Math.sin(a)+1.8*Math.cos(a),
+        player.z-3.6*Math.cos(a)+1.8*Math.sin(a),17,.92);
+    }
     world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
@@ -976,6 +999,7 @@ async function startBenchmark(kind) {
         `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
+        ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id)?'on':'off'}, fluids ${engine.aaa.fluidV2?'v2':engine.aaa.hasFluidFx?'v1':'off'} at ${engine.aaa.fxN}, wake ${engine.wake?.count||0}`
         ] : []),

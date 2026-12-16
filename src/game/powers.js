@@ -77,6 +77,7 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
+import { SunLight } from './light.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
@@ -85,7 +86,8 @@ const BMV = [0, 0];                // (a move through the bends: one array, rewr
 export const AIR_MOTION = typeof location === 'undefined' || new URLSearchParams(location.search).get('air') !== '0';
 
 export const WIND = 0, FIRE = 1, WATER = 2, GRAVITY = 3, ICE = 4, LIGHTNING = 5, MIST = 6, BLOOM = 7, TIME = 8, SPACE = 9, SWORD = 10;
-export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space', 'Sword'];     // (5: LIGHTNING inside the code; the player sees Storm)
+export const LIGHT = 11;
+export const NAMES = ['Wind', 'Fire', 'Water', 'Gravity', 'Ice', 'Storm', 'Mist', 'Bloom', 'Time', 'Space', 'Sword', 'Light'];
 const TAP_MS = 240;          // released sooner than this: a tap
 const GROW_S = 2.2;          // seconds for a held power to reach full strength
 const REACH = 150;           // how far the aim may be from the player, m
@@ -104,7 +106,7 @@ export const LIMIT = 50;     // a power that is not wide reaches 50 m at most: i
 export const WHOLE = 0.95;   // from here up on the size slider: the whole map (the wide powers only)
 // Which powers are wide: their size slider runs from 4 m to 1500 m and then the whole map, as the wind's does (in
 // the order of NAMES). Gravity and fire stay at 50 m (the owner's word), and space.
-export const WIDE = [true, false, true, false, true, true, true, true, true, false, false];
+export const WIDE = [true, false, true, false, true, true, true, true, true, false, false, false];
 export const CRUSH_REACH = 50;        // crushing does nothing further out than this, m
 // The black hole: area under (m), held for (s), lasts (s), pulls from (m), leaves a hole (m deep). It is the far end
 // of the gather: it pulls from far further than the widest gather held to the full, and harder at every distance
@@ -198,12 +200,15 @@ export const ABILITIES = [
     { key: 'revive', name: 'Revive', on: 'double', tip: 'double tap and hold: revive the fallen' },
     { key: 'giant', name: 'Giant trees', on: 'small', tip: 'smallest size, hold on trees: giant trees' }],
   [{ key: '', name: 'Time' }], [{ key: '', name: 'Space' }],
-  [{ key: '', name: 'Sword' }]];
+  [{ key: '', name: 'Sword' }], [{ key: '', name: 'Light' }]];
 // The entry of a power's row that a gesture reaches ('send', 'double', 'small'), and its place; -1 if none.
 export function abilityOn(power, on) { const a = ABILITIES[power]; if (!a) return -1; for (let k = 1; k < a.length; k++) if (a[k].on === on) return k; return -1; }
 // What is new for a power, in one line the game says (after the power's name) the first time the power is chosen in
 // a visit ("hold, then slide: throw it · ..."); '' while it has none.
-export function newsLine(power) { const a = ABILITIES[power]; return a && a.length > 1 ? a.slice(1).map(q => q.tip).join(' · ') : ''; }
+export function newsLine(power) {
+  if (power === LIGHT) return 'Tap to place a sun · hold to brighten · flick to send it';
+  const a = ABILITIES[power]; return a && a.length > 1 ? a.slice(1).map(q => q.tip).join(' · ') : '';
+}
 // The Tornado (Wind's second button): held, a whirl spins up where it is aimed, to `speed` m/s by how long it is
 // held, `wide` times the area chosen across (no wider than `most` m: what makes it a tornado is that it travels and
 // carries, not its width). Slid, it leaves the hand and walks the way the thumb went at `walk` m/s (by how far the
@@ -531,6 +536,7 @@ export class Powers {
     this.waterAt = () => 0;                   // the water standing at a spot, m (the game sets this, from the simulation's coarse report)
     this._no = 0;
     this.active = -1;                         // the power being held, or -1
+    this.light = new SunLight();
     this.charge = 0;                          // how much of it is used, 0..1
     this.might = 0;                           // a gather held on past its full strength: how far it has built, 0..1 (see GATHER)
     this.over = 0;                            // (always 0: nothing builds past full any more but the gather's might; kept for those who read it)
@@ -640,6 +646,7 @@ export class Powers {
     for (const b of this.wb.list) { b.x -= dx; b.z -= dz; }
     { const f = this._fol; f.x -= dx; f.z -= dz; f.px -= dx; f.pz -= dz; }
     this.sword.shift(dx, dz);
+    this.light.shift(dx, dz);
   }
   reset() {
     this.b.fill(0); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
@@ -650,6 +657,7 @@ export class Powers {
     this._ends.length = 0; this._pr = 0; this._plife = 0; this._hold = null; this.blink = null; this.bends.length = 0;
     this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset(); this.wb.reset(); this._wbOut = null; this._wbKeep = 0;
+    this.light.reset();
     this.clock.pace = 1; this.clock.look = 0;
     this._fol.on = false;
   }
@@ -1852,7 +1860,7 @@ export class Powers {
     // and mist act on the clouds there (their held brush is the sky brush, which only the clouds read: engine
     // _cloudEdits), the black hole forms there and a blink goes there; water and ice fall from there onto the ground
     // under it, and lightning and growth act on that ground
-    const air = this.air, sky = !!(air && air.on && pw !== SWORD && pw !== SPACE && !whole);
+    const air = this.air, sky = !!(air && air.on && pw !== SWORD && pw !== SPACE && pw !== LIGHT && !whole);
     this._sky = sky && (pw === WIND || pw === FIRE || pw === GRAVITY || pw === TIME || pw === MIST);
     this.skyB[6] = 0;
     if (sky) { ax = air.x; az = air.z; }
@@ -1861,7 +1869,10 @@ export class Powers {
       const wd = this.map && this.map.world, x0 = wd ? -wd.x0 : 0, z0 = wd ? -wd.z0 : 0, sz = wd ? wd.size : mapSize, m = BEND.rim;
       ax = clamp(ax, x0 + m, x0 + sz - m); az = clamp(az, z0 + m, z0 + sz - m);
     }
-    else if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
+    else if (pw === LIGHT && !player.flying && (dist > 24 || aim.hit === false)) {
+      const d=aim.hit===false?6:24;
+      ax=player.x+Math.sin(camYaw)*d;az=player.z-Math.cos(camYaw)*d;
+    } else if (dist > REACH) { ax = player.x + ddx / dist * REACH; az = player.z + ddz / dist * REACH; }
     // (flying, an aim at the open sky that meets nothing acts on the ground under it)
     const ay = sky ? (this._sky ? air.y : this._height(ax, az)) : player.flying && aim.hit === false ? this._height(ax, az) : aim.y;
     const R = whole ? 1e5 : radiusOf(area, pw), Rs = whole ? R_MAX : R;           // Rs: the size that strengths are scaled by
@@ -1923,7 +1934,9 @@ export class Powers {
       const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
       this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
-      if (i === WIND && able === 'tornado') {
+      if (i === LIGHT) {
+        this.form = hasDir ? 'Send light' : 'Gather light';
+      } else if (i === WIND && able === 'tornado') {
         // The Tornado (see TORNADO): it spins up where it is aimed; slid, it leaves the hand where it stands (where
         // it is aimed, if the thumb slid at once) and walks that way, steered while the thumb stays down
         const Rt = Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, b = this.b;
@@ -2238,9 +2251,26 @@ export class Powers {
       hint = whole && (i === TIME || i === MIST) ? (WHOLE_HINT[this.form] ??= this.form + ' · whole map') : this.form;   // (made once each)
     }
     if (!gathering) hole.charge = 0;
+    if (i === LIGHT) {
+      if (c.pressed) this.light.place(this.map,ax,az,R);
+      if (c.down) this.light.aim(dt,ax,az,R,this.charge);
+      if (c.released) {
+        if (c.cancelled) this.light.reset();
+        else {
+          const l=this.light;
+          if (hasDir) l.launch(dx,dz,12+24*slid);
+          this._pulse(R/RING_SPEED+.25,l.x,l.z,R,15,0,0,.07+.19*this.charge,
+            R*.12,l.y,0,undefined,undefined,RING_SPEED);
+          this.tapped=LIGHT;
+          hint=hasDir?'Sun in flight':'Light';
+        }
+        this.active=-1; this.charge=0; this._hold=null; this._clear(0);
+      }
+    }
+    this.light.update(dt,this.map);
     if (i === SWORD || (i < 0 && sel === SWORD)) hint = this.sword.cast(dt, input, player, aim, cam, mapSize) || hint;
     if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
-    if (c.released && i >= 0 && i !== SWORD) {
+    if (c.released && i >= 0 && i !== SWORD && i !== LIGHT) {
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {

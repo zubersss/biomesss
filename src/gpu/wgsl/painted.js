@@ -285,20 +285,24 @@ fn farShade(fl : vec4f, dist : f32) -> vec2f {
 }
 // Colab AAA 4-Bounce World GI + 384-Ray Sky AO + Directional Bent Normal + Multi-Scale Cavity (0 texture slots!)
 struct FarGI { gi : vec3f, ao : f32, bn : vec3f, cav : f32 }
-fn farGICell(i : vec2i, n : i32) -> vec2u {
+fn farGICell(i : vec2i, n : i32, offset : i32) -> vec2u {
   var c = i;
   if (any(i < vec2i(0)) || any(i >= vec2i(n))) {
     let p = 2 * n;
     c = ((i % vec2i(p)) + vec2i(p)) % vec2i(p);
     c = select(c, vec2i(p - 1) - c, c >= vec2i(n));
   }
-  return farGI[c.y * n + c.x];
+  return farGI[offset+c.y * n + c.x];
 }
 fn farGIAt(xz : vec2f) -> FarGI {
-  let n = i32(sqrt(f32(arrayLength(&farGI))) + 0.5);
-  let f = (xz + F.world.xy) / (F.world.z / f32(n)) - 0.5; let fl = floor(f); let i = vec2i(fl); let u = f - fl;
-  let w00 = farGICell(i, n); let w10 = farGICell(i + vec2i(1, 0), n);
-  let w01 = farGICell(i + vec2i(0, 1), n); let w11 = farGICell(i + vec2i(1, 1), n);
+  let coord=xz+F.world.xy;
+  let home=F.raySun.w>0. && all(coord>=vec2f(9216.)) && all(coord<vec2f(12288.));
+  let n=select(1024,512,F.raySun.w>0. && !home);
+  let offset=select(0,262144,home);
+  let f=select(coord*(f32(n)/F.world.z),(coord-9216.)/3.,home)-.5;
+  let fl = floor(f); let i = vec2i(fl); let u = f - fl;
+  let w00 = farGICell(i, n, offset); let w10 = farGICell(i + vec2i(1, 0), n, offset);
+  let w01 = farGICell(i + vec2i(0, 1), n, offset); let w11 = farGICell(i + vec2i(1, 1), n, offset);
   let a = mix(mix(unpack4x8unorm(w00.x), unpack4x8unorm(w10.x), u.x), mix(unpack4x8unorm(w01.x), unpack4x8unorm(w11.x), u.x), u.y);
   let b = mix(mix(unpack4x8unorm(w00.y), unpack4x8unorm(w10.y), u.x), mix(unpack4x8unorm(w01.y), unpack4x8unorm(w11.y), u.x), u.y);
   var o : FarGI;
@@ -1614,9 +1618,19 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // 4-bounce physically colored terrain radiosity (warm canyon terracotta glow, icy azure snow bowls, lush jungle fill!)
     let giCol = v.giAo.rgb * dynSky * (1.05 + 0.55 * (1.0 - direct));
     bounce = mix(bounce, giCol, 0.90);
-    // Multi-scale terrain cavity sharpens sunlit ridges & deepens gullies at all distances
-    let giCav = 1.0 + (v.bnCav.w - 0.5) * 0.66;
-    farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
+    if(F.raySun.w>0.){
+      // BMRT stores solar visibility instead of cavity. Release the static
+      // penumbra as the live sun moves away from its baked direction.
+      let matchSun=smoothstep(.90,.998,dot(F.raySun.xyz,sunDir));
+      let sh=1.-(1.-v.bnCav.w)*matchSun*.89;
+      farS=vec2f(farS.x*mix(.75,1.,v.giAo.a),farS.y*sh);
+      skyLUse*=vec3f(.86,.96,1.11);
+      let sunHeight=smoothstep(.025,.45,sunDir.y);
+      bounce=mix(bounce,giCol*(1.12+.4*(1.-sh)),.75)*(.28+.72*sunHeight);
+    }else{
+      let giCav = 1.0 + (v.bnCav.w - 0.5) * 0.66;
+      farS = vec2f(farS.x * giCav, farS.y * mix(1.0, giCav, 0.45));
+    }
   }
   var col = c * (sunC * direct * farS.y + (skyLUse * skyShare + bounce) * open * farS.x * cav);
   // a sheen where the light skims the sand, glints off single grains near by, and a hard shine on wet ground and glass
@@ -1874,6 +1888,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
 
   // ---- the air in between
+  col += sunLamp(v.world,n,c,true);
   col = airBetween(col, v.world, view, dist);
   // the mark of the chosen power
   let mark = groundMark(xz, px);

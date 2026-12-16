@@ -1,7 +1,8 @@
 // Optional snow trial. The normal load never requests the study asset.
 // Preprocessed from the licensed gallery model by tools/pack-pine.mjs.
 export function pineTrial(biome, query) {
-  return biome === 'snow' && query.get('pine') === '1' && query.get('trees') !== 'block';
+  return biome === 'snow' && (query.get('pine') === '1' ||
+    (query.get('dawn') === '1' && query.get('pine') !== '0')) && query.get('trees') !== 'block';
 }
 
 export function unpackPine(bytes) {

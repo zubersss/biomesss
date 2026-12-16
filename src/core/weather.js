@@ -1,7 +1,7 @@
-import {phaseOn} from './mobile.js';
+import {phaseOn,dawn} from './mobile.js';
 export const weatherOn=phaseOn(4,'fx');
 const q=new URLSearchParams(typeof location==='undefined'?'':location.search);
-export const tempest=weatherOn && q.get('tempest')==='1' && q.get('aaa')!=='0';
+export const tempest=weatherOn && (q.get('tempest')==='1'||(dawn&&q.get('tempest')!=='0')) && q.get('aaa')!=='0';
 // Fraction of integrated wind travel for the decorative near-field motes.
 // Derived from the four maps in tools/colab/results/particle-reference.json.
 export const windFit={

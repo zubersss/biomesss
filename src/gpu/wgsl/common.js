@@ -1,6 +1,7 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-export const FRAME_FLOATS = 596;
+import { lightPower } from '../../core/mobile.js';
+export const FRAME_FLOATS = lightPower ? 864 : 608;
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -105,8 +106,41 @@ struct Frame {
   bolts2 : array<vec4f, 4>,
   boltx : array<vec4f, 24>,
   orb : array<vec4f, 2>,
+  raySun : vec4f,    // baked sun xyz and presence
+  lamp : vec4f,      // world position, strength
+  lampInfo : vec4f,  // radius, charge, age, first instance
+  ${lightPower?'lampMask : array<vec4u,64>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+// Keep shadow lookup off pixels outside the local light. A finite area
+// source avoids an infinite hot spot at contact. The last metre fades out.
+fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
+  ${lightPower?`
+  let d=F.lamp.xyz-world;
+  let d2=dot(d,d);
+  let r=F.lampInfo.x;
+  if(F.lamp.w<=0. || d2>=r*r){return vec3f(0.);}
+  var vis=1.;
+  if(surface){
+    let local=clamp(8.-d.xz*(8./r),vec2f(0.),vec2f(15.999));
+    let i=vec2u(local);
+    let packed=F.lampMask[i.y*4u+i.x/4u][i.x%4u];
+    let a=unpack4x8unorm(packed);
+    let w=fract(local);
+    vis=.12+.88*mix(mix(a.x,a.y,w.x),mix(a.z,a.w,w.x),w.y);
+  }
+  let dir=d*inverseSqrt(max(d2,.001));
+  let edge=1.-d2/(r*r);
+  let direct=max(0.,dot(dir,normal)*.85+.15);
+  let diffuse=(.13+direct)*vis;
+  let hv=normalize(dir+normalize(F.cam.xyz-world)+.0001);
+  let nh=max(0.,dot(normal,hv));
+  let nh4=nh*nh*nh*nh;
+  let spec=nh4*nh4*nh4*.083*vis;
+  let tint=mix(vec3f(1.,.39,.09),vec3f(1.,.63,.245),F.lampInfo.y);
+  return (base*diffuse+spec)*tint*(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.));
+  `:'return vec3f(0.);'}
+}
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
 // world is drawn moved along the lane (as a move in x, z). bendWarp: where a point is drawn, the player's own move
 // taken off (so the player and the eye stay put and the world is bent round them). toClip: a point of the world onto
@@ -169,6 +203,7 @@ fn groundMark(xz : vec2f, px : f32) -> vec4f {
   if (kind == 2) { c = vec3f(1.0, 0.60, 0.29); } else if (kind == 3) { c = vec3f(0.43, 0.71, 1.0); } else if (kind == 4) { c = vec3f(0.73, 0.60, 1.0); } else if (kind == 5) { c = vec3f(0.84, 0.96, 1.0); }
   else if (kind == 6) { c = vec3f(1.0, 0.95, 0.48); } else if (kind == 7) { c = vec3f(0.86, 0.91, 0.96); } else if (kind == 8) { c = vec3f(0.50, 0.88, 0.42); }
   else if (kind == 9) { c = vec3f(1.0, 0.82, 0.45); } else if (kind == 10) { c = vec3f(0.62, 0.52, 1.0); }
+  else if (kind == 12) { c=vec3f(1.,.75,.29)*select(1.,.12,F.lamp.w>0.); }
   let glow = F.reticle2.w;
   let o = xz - F.reticle.xy; let d = length(o); let R = F.reticle.z;
   let w = max(px * 1.1, min(R, 80.0) * 0.004);         // half the width of its lines: never thinner than about a pixel

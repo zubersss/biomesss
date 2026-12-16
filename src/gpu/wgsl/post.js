@@ -113,7 +113,7 @@ fn look(o : vec3f, uv : vec2f) -> vec3f {
     let lutN = f32(textureDimensions(tLut3D).x);
     let coord = (clamp(o, vec3f(0.0), vec3f(1.0)) * (lutN - 1.0) + 0.5) / lutN;
     let lutC = textureSampleLevel(tLut3D, sLin, coord, 0.0).rgb;
-    c = mix(c, lutC, 0.28);
+    c = mix(c, lutC, mix(.28,.78,U.glow.w));
   } else if (${VIB} > 0.001) {
     let mx = max(c.r, max(c.g, c.b)); let mn = min(c.r, min(c.g, c.b));
     let sat = (mx - mn) / max(mx, 1e-4);
@@ -135,7 +135,7 @@ ${DITHER}
 // eye or off it), its disc's light in the picture as drawn when nothing hides it | the sun's colour x its strength, and
 // the screen's width over its height | the reach of the taps that see whether the sun shows (picture texels), the
 // part of the glow's quarter-size picture in use (uv), and the sun's beams' strength (0: not worked out this frame) |
-// the part of the glow's eighth-size picture in use (uv), the glow's strength (0: not worked out this frame), unused
+// the part of the glow's eighth-size picture in use (uv), the glow's strength, the Dawn LUT flag
 struct P { scale : vec4f, grade : vec4f, seam : vec4f, band : vec4f, sun : vec4f, sunC : vec4f, misc : vec4f, glow : vec4f }
 @group(0) @binding(0) var<uniform> U : P;
 @group(0) @binding(1) var tColor : texture_2d<f32>;

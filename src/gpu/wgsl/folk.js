@@ -55,7 +55,7 @@ fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, gl
   col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.4) * 0.11;
   let hv = normalize(L + view);
   col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 42.0) * gloss * 0.36 * lit;
-  return airBetween(col + glow, world, view, dist);
+  return airBetween(col + glow + sunLamp(world,n,albedo,false), world, view, dist);
 }
 `;
 

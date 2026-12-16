@@ -70,7 +70,7 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   fresh(); }
 
 // ---- the abilities and the pad's grammar: every power has its own self first; nothing is reached by holding past full
-{ check('every power, and the Sword, has its own self first, and each ability a name, a gesture and a tip', ABILITIES.length === 11 && ABILITIES.every(a => a.length >= 1 && a[0].key === '' && a.slice(1).every(q => q.name && q.tip && ['send', 'double', 'small'].includes(q.on))), ABILITIES);
+{ check('every power, and the Sword, has its own self first, and each ability a name, a gesture and a tip', ABILITIES.length === 12 && ABILITIES[11][0].name === 'Light' && ABILITIES.every(a => a.length >= 1 && a[0].key === '' && a.slice(1).every(q => q.name && q.tip && ['send', 'double', 'small'].includes(q.on))), ABILITIES);
   check('the keys of a power\'s abilities differ, and no two of them share a gesture', ABILITIES.every(a => new Set(a.map(q => q.key)).size === a.length && new Set(a.slice(1).map(q => q.on)).size === a.length - 1), ABILITIES);
   check('what is new, in one line, says how', newsLine(WIND) === 'hold, then slide: a tornado walks off' && /overgrowth/.test(newsLine(BLOOM)) && /revive/.test(newsLine(BLOOM)) && /giant trees/.test(newsLine(BLOOM)) && /double tap and hold: gravity fields/.test(newsLine(GRAVITY)), [newsLine(WIND), newsLine(GRAVITY), newsLine(BLOOM)]);
   fresh(); press(WIND, 0.5, 2600); keep(8000);

@@ -21,7 +21,9 @@ const GESTURES = [
   [.52,1.02,.28, .52,1.02,.28, .0, .70,.94,.97], // Mist
   [.62,.48,1.00, .62,.48,1.00, .0, .27,1.0,.26], // Bloom
   [.03,.31,.73, 1.71,.16,.33, -.28, 1.0,.68,.18], // Time
-  [1.36,.56,.24, 1.39,.56,.26, .04, .35,.33,1.0] // Space
+  [1.36,.56,.24, 1.39,.56,.26, .04, .35,.33,1.0], // Space
+  null,
+  [.81,.47,.91, 1.62,.20,.38, -.16, 1.0,.61,.19] // Light
 ];
 
 function quaternion(p, i, x=0, y=0, z=0) {
@@ -209,7 +211,7 @@ export class TravellerMotion {
   }
   gesture(dt,world,cam,pl,fu,u) {
     const a=world.castKind??-1, tap=world.castTap??-1;
-    const held=a>=0 && a<GESTURES.length, pulse=tap>=0 && tap<GESTURES.length;
+    const held=!!GESTURES[a], pulse=!!GESTURES[tap];
     if(held || pulse) {
       const kind=held?a:tap;
       if(kind!==this.action || !this.held){this.press=0;this.weight=min(this.weight,.32);this.charge=0;}

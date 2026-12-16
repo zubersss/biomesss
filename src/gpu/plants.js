@@ -2090,6 +2090,7 @@ fn shadePlant(v : VOut) -> vec4f {
   let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
   let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
+  col += sunLamp(v.wpos,N,alb,false)*microAO;
   let fireG = max(v.leaf.w - 100.0, 0.0);
   col += vec3f(3.2, 1.0, 0.18) * fireG;
   if (F.fx.w > 0.0) { col = timeTint(col, v.wpos.xz); }

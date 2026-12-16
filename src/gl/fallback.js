@@ -4,7 +4,9 @@ import {forest} from './forest.js';
 import {avatar} from './traveller.js';
 import {weather} from './weather.js';
 import {finish} from './post.js';
-import {lowLod,terrainDetail} from '../core/mobile.js';
+import {lowLod,terrainDetail,dawn,lightPower} from '../core/mobile.js';
+import {SunLight} from '../game/light.js';
+import {LIGHT,radiusOf} from '../game/powers.js';
 
 function landscape(scene,map){
   const tile=map.size/16, n=lowLod?16:32;
@@ -52,7 +54,14 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   scene.background=new T.Color(0xb8d5df);
   scene.fog=new T.FogExp2(scene.background,.0038);
   const sun=new T.DirectionalLight(0xffecc8,1.85);
-  scene.add(sun,sun.target,new T.HemisphereLight(0xeaf5ff,0xb2a384,1.6));
+  scene.add(sun,sun.target,dawn?new T.HemisphereLight(0xc2dbff,0xbb9774,1.35):new T.HemisphereLight(0xeaf5ff,0xb2a384,1.6));
+  const globe=lightPower?new SunLight():null;
+  let point,bulb;
+  if(globe){
+    point=new T.PointLight(0xffae59,0,12);
+    bulb=new T.Mesh(new T.IcosahedronGeometry(.24,1),new T.MeshBasicMaterial({color:0xffdd8b}));
+    scene.add(point,bulb); touch.setSel(LIGHT);
+  }
   sun.castShadow=true;
   sun.shadow.mapSize.set(512,512);
   Object.assign(sun.shadow.camera,{left:-65,right:65,bottom:-65,top:65,far:320});
@@ -66,7 +75,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   const air=weather(scene,map);
   const composer=finish(renderer,scene,eye);
   const style=document.createElement('style');
-  style.textContent='.tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}';
+  style.textContent=(globe?'.tc-btn.tc-sun,':'.tc-pad,.tc-size,.tc-aim,')+'.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter{display:none!important}';
   document.head.appendChild(style);
   camera.zeroToOne=false;camera.far=700;
   let width=0,height=0,frames=0,elapsed=0;
@@ -74,6 +83,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
     const [x,z]=map.meta.start;
     player.place(x,floor(x,z),z,map.meta.startYaw||0);
     camera.snap(player);
+    globe?.reset();
     renderer.shadowMap.needsUpdate=true;
   }
   reset();
@@ -94,6 +104,18 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
     player.stormWall(dt,map.size,80,null);
     touch.setFlying(player.flying,player.fast);
     camera.update(dt,touch.lookDX,touch.lookDY,player,width/Math.max(1,height),floor);
+    if(globe){
+      const c=touch.cast,a=camera.yaw,sn=Math.sin(a),cs=Math.cos(a);
+      const d=camera.aim.hit?Math.min(24,Math.hypot(camera.aim.x-x,camera.aim.z-z)):6;
+      const r=radiusOf(touch.area,LIGHT);
+      if(c.pressed)globe.place(map,x+sn*d,z-cs*d,r);
+      if(c.down)globe.aim(dt,x+sn*d,z-cs*d,r,Math.min(1,c.heldMs/2200));
+      if(c.released&&c.hasDir)globe.launch(c.dx*cs+c.dy*sn,c.dx*sn-c.dy*cs,12+24*c.mag);
+      globe.update(dt,map);
+      point.position.set(globe.x,globe.y,globe.z);
+      point.intensity=globe.power*47;point.distance=globe.radius;
+      bulb.visible=globe.power>0;bulb.position.copy(point.position);
+    }
     touch.take(t);
     eye.matrixWorld.fromArray(camera.view).invert();
     eye.matrixWorld.decompose(eye.position,eye.quaternion,eye.scale);

@@ -1,4 +1,5 @@
 import {FRAME} from './common.js';
+import {lightPower} from '../../core/mobile.js';
 
 import {MAX_WAKES} from '../../core/wake.js';
 
@@ -135,6 +136,26 @@ struct WeatherVertex {
   let t=f32(i/2u)/3.;
   let v=t*2.-1.;
   var o:WeatherVertex;
+  ${lightPower?`
+  if(F.lamp.w>0. && f32(id)>=F.lampInfo.w){
+    let k=f32(id)-F.lampInfo.w;
+    let clock=F.lampInfo.z;
+    let centre=F.lamp.xyz;
+    let far=distance(centre,F.cam.xyz);
+    let scale=max(.26+.14*F.lampInfo.y,far*F.misc.w*1.55);
+    var point=centre;
+    var radius=scale*5.6;
+    if(k>0.){
+      let a=clock*(1.4+.4*seed.x)+k*2.4;
+      let r=scale*(1.55+seed.w+.42*sin(a*1.4));
+      point+=r*vec3f(cos(a),.77*sin(a+k*.52),sin(a));
+      radius=scale*.18;
+    }
+    o.pos=toClipWhole(point+radius*(side*right+v*up),centre);
+    o.shape=vec2f(side,v);
+    o.light=vec4f(k,clock,F.lampInfo.y,-F.lamp.w);
+    return o;
+  }`:''}
   ${fxN?drawWake(fxN/8):''}
   var p=F.player.xyz;
   let air=${fxN&&fit?'W.counts.yz':'F.wind.xy*min(10.,F.wind.z)'};
@@ -182,6 +203,23 @@ struct WeatherVertex {
   return o;
 }
 @fragment fn fs(i:WeatherVertex)->@location(0) vec4f{
+  ${lightPower?`
+  if(i.light.w<0.){
+    let d2=dot(i.shape,i.shape);
+    let amt=-i.light.w;
+    if(i.light.x>.5){
+      return vec4f(vec3f(2.9,1.5,.4)*amt*max(0.,1.-d2),0.);
+    }
+    let d=sqrt(d2);
+    let a=atan2(i.shape.y,i.shape.x+.00001);
+    let corona=.19+.018*sin(a*7.+i.light.y*3.)+.009*cos(a*11.-i.light.y*5.);
+    let flame=1.-smoothstep(.0,.051,abs(d-corona));
+    let core=1.-smoothstep(.12,.18,d);
+    let scatter=max(0.,1.-d);
+    let glow=scatter*scatter/(.045+8.*d2);
+    let hdr=vec3f(1.,.38,.075)*(glow*.78+flame*1.65)+core*vec3f(6.,5.,3.2);
+    return vec4f(hdr*amt,core*min(1.,amt));
+  }`:''}
   ${fxN?shadeWake:''}
   let a=i.light.a*max(0.,1.-dot(i.shape,i.shape));
   return vec4f(i.light.rgb*a,a);

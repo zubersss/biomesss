@@ -109,6 +109,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
     let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
     col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));
   }
+  col+=sunLamp(v.world,n,albedo,false);
   return vec4f(airBetween(col,v.world,view,dist),1.0);
 }
 `;

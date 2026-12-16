@@ -12,7 +12,7 @@ import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
 import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter } from '../core/mobile.js';
+import { scatter, lightPower } from '../core/mobile.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace} from '../core/mobile.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
@@ -448,7 +448,7 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
     this._rings = new Float32Array(16); this._times = new Float32Array(16);
-    if (weatherOn) {
+    if (weatherOn || lightPower) {
       this.weatherBudget=new WeatherBudget();
       const seeds=new Float32Array(__WEATHER__);
       this.weatherVB=device.createBuffer({label:'weather instances',size:seeds.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
@@ -682,7 +682,7 @@ export class Engine {
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);
     u[416] = this.farShape ?? 1;
-    this.weatherCount=this.weatherBudget && this.parts.particles
+    this.weatherCount=weatherOn && this.weatherBudget && this.parts.particles
       ? this.weatherBudget.prepare(u,scene,this.sim.probe[52],this.map.meta.id==='snow') : 0;
     if (this.wake) {
       if (this.parts.particles) {
@@ -692,6 +692,12 @@ export class Engine {
         this.weatherCount+=count;
         if(this.weatherCount)device.queue.writeBuffer(this.wakeBuffer,0,this.wake.data,0,4+WAKE_STRIDE*count);
       } else this.wake.reset();
+    }
+    if(this.aaa.bakeSun)u.set(this.aaa.bakeSun,596);
+    u[603]=0;
+    if(lightPower && scene.light?.power>0){
+      scene.light.write(u,this.frameUBO.u32,this.weatherCount);
+      this.weatherCount+=10;
     }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
@@ -714,6 +720,7 @@ export class Engine {
     this._swordSeam(scene.world.sword, cam, scene.player, p);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
+    p[31]=this.aaa.radiance?1:0;
     device.queue.writeBuffer(this.postUBO, 0, p);
 
     const pl = scene.player, fu = this.figUBO.data;

@@ -1,6 +1,6 @@
 // The powers' own logic, without the game: feeds it thumbs and reads the brushes it writes.
 // Run: node tools/tests/powers.test.mjs
-import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, timeSide, GATHER, gatherReach, BEND, freezeSpread, FREEZE_SPREAD } from '../../src/game/powers.js';
+import { Powers, radiusOf, areaFor, sizeLabel, WHOLE, WIDE, BANK, CRUSH_REACH, LIMIT, NAMES, STORM, STORM_FLOATS, STORM_SLOTS, GUST, WIND, FIRE, WATER, GRAVITY, ICE, LIGHTNING, MIST, BLOOM, TIME, SPACE, SWORD, LIGHT, timeSide, GATHER, gatherReach, BEND, freezeSpread, FREEZE_SPREAD } from '../../src/game/powers.js';
 import { Player } from '../../src/game/player.js';
 import { BENDW, bendSide } from '../../src/game/bendwarp.js';
 const brushes = new Float32Array(96), P = new Powers(brushes);
@@ -163,7 +163,7 @@ const puffs = () => { const o = []; for (let k = 0; k < 8; k++) if (P.fogs[k * 4
 const at = (x, z) => { aim.x = x; aim.z = z; };
 const lastBolt = () => P.thunder[P.thunder.length - 1];
 
-check('eleven powers, named, in this order (the sixth is the Storm, the Sword last)', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Storm,Mist,Bloom,Time,Space,Sword' && SWORD === 10 && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
+check('Light follows the previous eleven powers without changing their IDs', NAMES.join() === 'Wind,Fire,Water,Gravity,Ice,Storm,Mist,Bloom,Time,Space,Sword,Light' && LIGHT === 11 && SWORD === 10 && WIND === 0 && FIRE === 1 && WATER === 2 && GRAVITY === 3 && ICE === 4 && LIGHTNING === 5 && MIST === 6 && BLOOM === 7 && TIME === 8 && SPACE === 9, NAMES);
 P.reset(); at(500, 470);
 
 // ---- the storm power (LIGHTNING inside the code)

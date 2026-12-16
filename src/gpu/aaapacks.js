@@ -11,6 +11,8 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
+import { rayBake } from '../core/mobile.js';
+import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
@@ -889,8 +891,16 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
   const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
   const trial = !off && typeof location !== 'undefined' && pineTrial(biomeId, new URLSearchParams(location.search));
-  const [wpBuf, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
-    validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
+  const lighting = async () => {
+    if (!validBiome) return null;
+    if (rayBake) {
+      const rays = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz`),biomeId);
+      if (rays) return rays;
+    }
+    return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
+  };
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+    lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
     fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin'),
@@ -901,7 +911,6 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0') : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
-  const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im, fx] = await Promise.all([
     uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
@@ -946,6 +955,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
     fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
+    bakeSun: wp?.bakeSun, radiance: !!wp?.bakeSun,
     groundStatus: ground.status,
     pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid, canopy: pine.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,

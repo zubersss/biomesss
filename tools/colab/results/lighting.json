@@ -1,0 +1,131 @@
+{
+  "source": "2d5a09575ce309298a8a5aaea6383ac4229f3ad6",
+  "inputs": {
+    "home_inputs.bin.gz": "1b1483c6da2b5561278cbb002f98eda82bcf812480360bb8e7737f075eee390d",
+    "world_inputs_1024.bin.gz": "a164fee7e913eb81a1acbcf7154b10836e28a810f40b0f66e96602eb4ff9605e"
+  },
+  "gpu": "NVIDIA L4",
+  "stats": {
+    "snow-world": {
+      "seconds": 10.2,
+      "size": 512,
+      "paths": 8192,
+      "disk": 192,
+      "delta": 0.000891,
+      "sky": 0.7503,
+      "sun": 0.6034,
+      "bounce": [
+        0.0774,
+        0.083,
+        0.0964
+      ]
+    },
+    "snow-home": {
+      "seconds": 41.7,
+      "size": 1024,
+      "paths": 8192,
+      "disk": 192,
+      "delta": 0.000702,
+      "sky": 0.8952,
+      "sun": 0.955,
+      "bounce": [
+        0.0474,
+        0.0509,
+        0.0569
+      ]
+    },
+    "prairie-world": {
+      "seconds": 0.9,
+      "size": 512,
+      "paths": 4096,
+      "disk": 192,
+      "delta": 0.000918,
+      "sky": 0.9049,
+      "sun": 0.8689,
+      "bounce": [
+        0.0047,
+        0.0074,
+        0.0025
+      ]
+    },
+    "prairie-home": {
+      "seconds": 3.8,
+      "size": 1024,
+      "paths": 4096,
+      "disk": 192,
+      "delta": 0.000759,
+      "sky": 0.9404,
+      "sun": 0.9235,
+      "bounce": [
+        0.0025,
+        0.0043,
+        0.0013
+      ]
+    },
+    "desert-world": {
+      "seconds": 1.7,
+      "size": 512,
+      "paths": 4096,
+      "disk": 192,
+      "delta": 0.001121,
+      "sky": 0.9493,
+      "sun": 0.8852,
+      "bounce": [
+        0.0232,
+        0.0127,
+        0.0076
+      ]
+    },
+    "desert-home": {
+      "seconds": 12.0,
+      "size": 1024,
+      "paths": 4096,
+      "disk": 192,
+      "delta": 0.001216,
+      "sky": 0.9421,
+      "sun": 0.8835,
+      "bounce": [
+        0.03,
+        0.0166,
+        0.0093
+      ]
+    },
+    "jungle-world": {
+      "seconds": 0.8,
+      "size": 512,
+      "paths": 4096,
+      "disk": 192,
+      "delta": 0.001073,
+      "sky": 0.2941,
+      "sun": 0.3428,
+      "bounce": [
+        0.0247,
+        0.0467,
+        0.0127
+      ]
+    },
+    "jungle-home": {
+      "seconds": 8.5,
+      "size": 1024,
+      "paths": 4096,
+      "disk": 192,
+      "delta": 0.000752,
+      "sky": 0.3567,
+      "sun": 0.4188,
+      "bounce": [
+        0.0225,
+        0.0425,
+        0.0116
+      ]
+    }
+  },
+  "version": 1,
+  "sha256": {
+    "radiance_snow.raw": "cf9a29729cd400cae55ef2bcb1b3d95293b81e921614a36f740e5b203e5a1548",
+    "radiance_prairie.raw": "62522d7eb64d0c5c5ce4b5635a359510c6a8d9aab2cff61fd23e603180851196",
+    "radiance_desert.raw": "91c6a5d14ce39691dc539bfda655c145538dfdc1bae5a9b81a0b400801f1bd47",
+    "radiance_jungle.raw": "8b24ce1b11a3b594a31a1ea351f5294c3b0accbe510deb1a31996fcee66c2842"
+  },
+  "estimate": 0.067,
+  "seconds": 88.54
+}
