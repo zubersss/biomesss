@@ -26,6 +26,28 @@ export function fieldBlades(m,level) {
   return m;
 }
 
+// Distant tufts occupy more ground, but a blade is still a blade. Keep
+// their widths independent of how many the governor can afford. The
+// painted surface supplies the missing coverage between narrow silhouettes.
+export function fieldSpray(m,level,outer) {
+  const count=(outer ? [8,6,4] : [14,11,9])[level];
+  const spread=outer ? 1.86 : .61;
+  const width=outer ? .073 : .035;
+  for(let i=0;i<count;i++) {
+    // A fixed sequence keeps the first blades when the level changes.
+    const a=i*2.399963+.61, rad=spread*Math.sqrt(((i*7+3)%17+.45)/17);
+    const x=Math.cos(a)*rad,z=Math.sin(a)*rad;
+    const u=Math.cos(1.18+a),v=Math.sin(1.18+a);
+    const source=(i%2 ? shapes.thin : shapes.tall)[i];
+    const height=.36+.62*source[6]*.001;
+    const w=width*(.85+.09*(i%4));
+    const vert=(ox,t,oz,across)=>m.vert(ox,t,oz,across,0,0,0,1,i,t);
+    m.tri(vert(x-w*u,0,z-w*v,-1), vert(x+w*u,0,z+w*v,1),
+      vert(x+.001*(source[4]-source[0]),height,z+.001*(source[5]-source[1]),0));
+  }
+  return m;
+}
+
 // Five groups of three facets. Shared rim positions need separate indices
 // between groups so blowing away one petal never stretches its neighbours.
 export function fieldCup(m,x,z,h,f) {

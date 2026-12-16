@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, fields, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
+import { scatter, meadow, fields, swath, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -594,15 +594,21 @@ fn floraHold(kind : i32) -> vec3f {
 ${fields ? `// One moving phase for the ground, petals and every grass ring. The
 // local velocity still determines the bend direction inside a vortex.
 fn meadowFront(p:vec2f) -> f32 {
-  let phase = dot(p,vec2f(0.212,0.059)) + 1.37 * sin(dot(p,vec2f(-0.034,0.108)));
-  return smoothstep(0.14,0.97,0.5 + 0.5 * sin(phase));
+  ${swath ? `// Fold long fronts around smaller, oblique gusts. Avoid a
+  // repeating zigzag across the whole valley as the eye climbs.
+  let fold=sin(dot(p,vec2f(.035,.069)))+sin(dot(p,vec2f(.013,-.102)));
+  let broad=sin(dot(p,vec2f(.089,.028))+1.54*fold);
+  let ripple=sin(dot(p,vec2f(.232,-.081))-.72*fold+.89*broad);
+  return smoothstep(-.68,.89,broad*.64+ripple*.36);`
+  : `let phase = dot(p,vec2f(0.212,0.059)) + 1.37 * sin(dot(p,vec2f(-0.034,0.108)));
+  return smoothstep(0.14,0.97,0.5 + 0.5 * sin(phase));`}
 }
 fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
   let p=q-drift;
   let gust=meadowFront(p);
   let ripple=flNoise(p/5.8,4u);
   let sp=length(wnd);
-  let load=(1.0-exp(-sp*0.066))*(0.26+0.53*ripple+1.16*gust);
+  let load=(1.0-exp(-sp*0.066))*(${swath ? '0.26+.35*ripple+1.46*gust' : '0.26+0.53*ripple+1.16*gust'});
   let pressure=smoothstep(8.0,29.0,sp);
   return wnd/max(sp,0.01)*min(0.98, mix(load,0.80+0.18*ripple,pressure));
 }
@@ -3182,6 +3188,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
   ${giant ? '' : 'scale *= 1.0 - bare;'}
+  ${swath && !giant ? 'scale*=smoothstep(.18,1.5,distance(q,U.cam.xz)+max(0.,U.cam.y-h-1.3));' : ''}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -3282,7 +3289,13 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // middle goes smoothly with the eye, not in steps with the square's tiles: a step made the whole rim jump)
   let mid = ${near ? 'U.flora4[1].xy' : `U.flora4[${far * 2}].zw`};
   let rim = sq.w - distance(q, mid);
-  ${near ? 'let grow = smoothstep(0.3, 9.0, rim);'
+  ${swath ? near ? `// Retire clumps at slightly different distances, so the
+  // eye never sees a single moving line where all tips change scale.
+  let grow = smoothstep(.1,4.7,rim-r2*5.2);`
+    : `let rimIn=hole.z-distance(q,hole.xy);
+  let band=${far ? '22.' : '9.'};
+  let grow=smoothstep(.25,${far?'44.':'18.'},rim)*(1.-smoothstep(.02,.72,rimIn/band-.27*r1));`
+    : near ? 'let grow = smoothstep(0.3, 9.0, rim);'
     : `// (a ring: its tufts grow in where the finer grass inside it shrinks away, and shrink away at its own rim, so that
   // nowhere is there a line where one gives way to the other)
   let rimIn = hole.z - distance(q, hole.xy);
@@ -3307,6 +3320,19 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
   // (wider in overgrowth: the player walks in a green lane through canes over their head)
   let part = 1.25 + 1.1 * over;
   if (da < part) { let k = 1.0 - da / part; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
+  ${swath ? `// A temporary corridor between the follow camera and the
+  // traveller, separate from the persistent trail at the feet.
+  let line=U.foot.xy-U.cam.xz;
+  let eyeDelta=q-U.cam.xz;
+  if (dot(eyeDelta,eyeDelta)<81. && U.cam.y-h<3.6) {
+    let t=clamp(dot(eyeDelta,line)/max(.01,dot(line,line)),0.,1.);
+    let off=eyeDelta-t*line;
+    let partK=(1.-smoothstep(.17,1.38-.64*t,length(off)))*
+      (1.-smoothstep(1.0,1.9,U.cam.y-h-1.15*tall));
+    lean+=off/max(.12,length(off))*partK*.91;
+    flat=max(flat,.84*partK);
+    tall*=1.-.52*partK;
+  }` : ''}
   // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
   // both sides: the slope of the brushed value points across the trail, so each clump leans away from the middle, as it
   // was pushed when the player went by (the idea from Bonkahe/DetailEnviromentInteractions, MIT; no code taken).

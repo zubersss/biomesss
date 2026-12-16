@@ -437,10 +437,11 @@ async function play(placeId) {
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     if (params.get('at')==='canopy' && !params.has('bench') && (m.id==='snow' || (dawn && map.world))) {
       const metres=Number(params.get('height'));
-      const rise=Number.isFinite(metres)&&metres>=50&&metres<=300 ? metres : 200;
+      const floor=m.id==='prairie' ? 5 : 50;
+      const rise=Number.isFinite(metres)&&metres>=floor&&metres<=300 ? metres : 200;
       player.takeOff();
       player.y+=rise;player.altitude=rise;player.vy=0;player.flyBlend=1;
-      camera.pitch=rise===300?.81:.61;
+      camera.pitch=rise<50 ? .39 : rise===300 ? .81 : .61;
     }
     camera.snap(player);
     // A repeatable, short fly-by for the two phone comparison links.

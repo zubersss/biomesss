@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, blossom
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, fields, mobileLand, relief, transport } from '../../core/mobile.js';
+import { village, meadow, fields, swath, mobileLand, relief, transport } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -1331,8 +1331,26 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let patchWeight=(1.0-fine)*smoothstep(0.05,0.59,B.x);
         let ribbon=smoothstep(0.21,0.79,nMid.r*0.65+nNear.a*0.35);
         let driftColour=c0*tone.x+c1*(tone.y-tone.x)+c2*(1.0-tone.y);
-        fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
-        cover=max(cover,patchWeight*(0.13+0.23*ribbon));
+        ${swath ? `// Mip-filtered flecks keep the head/leaf contrast in a
+        // meadow visible after individual stems are smaller than a pixel.
+        let clump=mix(nMid.b,nFar.b,smoothstep(1.2,3.2,px));
+        let speck=smoothstep(.25,.84,clump+.09*(ribbon-.5));
+        // Petal groups. Break the grid up with the same soil noise.
+        // Fade to the integrated area before a group aliases.
+        let bed=q*.94+nMid.ga*.80+nFar.rg;
+        let cell=floor(bed);
+        let seed0=flHash(vec2i(cell),39u);
+        let offset=vec2f(seed0,fract(seed0*73.7))-.5;
+        let local=bed-cell-.5-.48*offset;
+        let radius=.048+.058*fract(seed0*31.8);
+        let spread=.024+.125*min(px,1.);
+        let petal=1.-smoothstep(radius-spread,radius+spread,dot(local,local));
+        let cluster=mix(petal,.28,smoothstep(.39,1.55,px));
+        let drift=driftColour*(.89+.17*ribbon+.18*speck+.12*cluster);
+        fcol=mix(fcol,drift,patchWeight*.76);
+        cover=max(cover,patchWeight*(.048+.136*ribbon+.195*speck+.236*cluster));`
+        : `fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
+        cover=max(cover,patchWeight*(0.13+0.23*ribbon));`}
       } else {
         cover*=1.0+0.19*(1.0-fine);
       }` : ''}

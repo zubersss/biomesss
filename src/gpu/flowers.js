@@ -12,8 +12,8 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields } from '../core/mobile.js';
-import { fieldBlades, fieldCup, fieldRays, down } from './meadow-forms.js';
+import { wildlife, village, meadow, fields, swath } from '../core/mobile.js';
+import { fieldBlades, fieldCup, fieldRays, fieldSpray, down } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
 import { meadowModel } from './village-models.js';
 import shapes from './wildlife-meshes.json' with {type:'json'};
@@ -22,19 +22,19 @@ import { FLORA_GRID, FLORA_TILE, FLORA_CELL, GIANT_GRID, GIANT_TILE, GIANT_CELL,
 // The two squares. ahead: how far ahead of the eye the square's middle lies (little of it is wasted behind);
 // near, mid: tiles nearer than `near` are drawn with the full mesh, to `mid` with a plain one, beyond with the plainest.
 // back: drawn smaller (the governor's reach), how far behind the eye the field still reaches.
-const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: 18, back: 5 };
+const SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: 15, near: 7, mid: swath ? 12 : 18, back: 5 };
 const GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
 // (the eye's height over the ground between which the giants' square shrinks away: m)
 const GIANT_UP = meadow ? [38, 84] : [25, 45];
 // The tall grass (kind 4) has a square of its own too, of the finest cells: centered tightly round the player so turning
 // 360 degrees NEVER swings the near grass away or makes grass beside/behind the player vanish!
-const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: 9, mid: 18, back: 15 };
+const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: swath ? 7.3 : 9, mid: swath ? 14 : 18, back: 15 };
 // The grass further off (the owner: "the grass should be visible from the whole map or whatever can render in your
 // visual field up to 200 meters"): two rings of bigger cells beyond the near square, centered smoothly so rotating the
 // camera NEVER leaves bare patches or disappearing seams!
 const RINGS = [
-  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: 36, up1: 82, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: 185, mesh: 6, up0: 78, up1: 165, bridge: 6 },
+  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: swath ? 20 : 36, up1: swath ? 58 : 82, bridge: 4 },
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: swath ? 145 : 185, mesh: 6, up0: swath ? 24 : 78, up1: swath ? 88 : 165, bridge: 6 },
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 // (per sort of square, 0 small flowers, 1 giants, 2 tall grass, 3 and 4 the grass's two rings: its first and last
@@ -45,7 +45,7 @@ const SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND], SORT_LAST = [0, 3
 // three meshes, of fewer and broader blades (far off, breadth stands in for number): the knob's level says which each
 // ring is drawn with (so a level really spares corners: an instance left out by chance would still be handed to the
 // GPU). One mesh for a whole ring, so that its tiles, neighbours in the buffer, are drawn in few calls.
-const RING_MESH = [[0, 1], [1, 1], [1, 2], [1, 2]];
+const RING_MESH = [[0, 1], [1, 1], [1, 2], [swath ? 2 : 1, 2]];
 function ringLevel(reach) { return reach >= 0.9 ? 0 : reach >= 0.6 ? 1 : reach >= 0.42 ? 2 : 3; }
 
 function builder(kind) {
@@ -282,6 +282,7 @@ function grassClump(detail) {
 // ---- grass further off: one tuft for a whole cell of a ring (1.2 m, then 3.84 m): broad curving blades spread over the cell
 function tuft(span, wide, counts) {
   return detail => {
+    if (swath) return fieldSpray(builder(GRASS_KIND),detail,span>2);
     const m = builder(GRASS_KIND), blades = counts[detail], w = wide * counts[0] / blades;
     for (let b = 0; b < blades; b++) {
       const fr = (b + 0.5) / blades, az = b * 2.39996 + 0.4, rad = span * 0.5 * Math.sqrt(fr);
@@ -308,7 +309,7 @@ struct VOut {
               @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f,
               @location(7) airM : vec4f, @location(8) airA : vec4f) -> VOut {
   var o : VOut;
-  let scale = i0.w;
+  var scale = i0.w;
   let code = i32(a2.x + 0.5); let part = code % 4;
   let kind = i32(floor(i3.z)); let own = fract(i3.z) / 0.99;
   if (scale <= 0.0 || code / 4 != kind) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
@@ -391,11 +392,22 @@ struct VOut {
   } else if (kind == ${GRASS_KIND}) {
     // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
     // natural sage-olive & warm wheat-ochre blade variety, subtle golden seed-head tips, ZERO neon lime glow!
-    let green = mix(F.grass[0].rgb, F.grass[1].rgb, i3.x);
-    let rootShade = mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y);
+    let green = mix(F.grass[0].rgb, F.grass[1].rgb, ${swath ? 'i3.x*(.68+.32*i3.x)' : 'i3.x'});
+    let rootShade = ${swath ? 'mix(.26+.82*t*(.5+.5*t),.64+.38*t,a2.y)' : 'mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y)'};
     let hueVar = mix(vec3f(0.88, 1.00, 0.92), vec3f(1.12, 1.02, 0.80), r);
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
-    c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
+    ${swath ? `// In bright, bending grass the tips catch a broad golden
+    // band. The underside stays green in all three distances.
+    let crest = smoothstep(.18,.61,length(i1.xy));
+    let fringe = smoothstep(.48,.99,t);
+    let tip = mix(vec3f(.23,.43,.042),vec3f(.71,.60,.087),i3.x);
+    c = mix(c,tip,fringe*(.17+.27*crest+.13*i3.y));
+    c*=.81+.37*crest+.08*t;
+    // A whole blade occupies a fraction of a pixel from the air.
+    // Keep its average colour near the ground instead of a dark dot.
+    let farBlade=a2.y*smoothstep(18.,72.,distance(i0.xyz,F.cam.xyz));
+    c=mix(c,green*(1.06+.18*crest),.87*farBlade);`
+    : 'c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));'}
     ${fields ? `let lightEdge=smoothstep(.13,.64,length(i1.xy))*t;
     c *= vec3f(.86,1.01,.82)+lightEdge*vec3f(.33,.21,.04);
     c += vec3f(.069,.071,.014)*lightEdge;
@@ -692,6 +704,14 @@ export class Flowers {
     // middle is nearest to it (never more than half a tile off: `fade` leaves that room). In steps with the tiles the
     // whole rim jumped a tile's width at once as the eye walked or turned.)
     if (sort >= 2) { tx = Math.round(px / q.tileM - q.tiles / 2); tz = Math.round(pz / q.tileM - q.tiles / 2); mx = px; mz = pz; }
+    else if (swath) {
+      // A whole flower tile moves the edge 7–21 m in a single frame.
+      // Scroll by one lattice cell instead, keeping the world seed fixed
+      // and matching the centre computed by FLOWERS_NEAR and GIANTS_NEAR.
+      const ix = Math.round(px / q.cell) - q.grid / 2, iz = Math.round(pz / q.cell) - q.grid / 2;
+      tx = ix / q.tile; tz = iz / q.tile;
+      mx = (ix + q.grid / 2) * q.cell; mz = (iz + q.grid / 2) * q.cell;
+    }
     mid[0] = mx; mid[1] = mz;
     simArr[0] = tx * q.tile; simArr[1] = tz * q.tile;
     if (hole) { simArr[2] = mx; simArr[3] = mz; } else { simArr[2] = q.cell; simArr[3] = fade; }
@@ -763,10 +783,11 @@ export class Flowers {
   _near(cam, look, planes, reach, lowG = 1, rG = reach) {
     const sim = this.engine.sim;
     // (the giants' square keeps the governor's share, and shrinks to nothing as the eye rises through GIANT_UP)
-    const smallReach = meadow ? Math.max(reach, Math.min(rG,0.70)*lowG) : reach;
+    const smallReach = swath ? Math.max(reach, Math.min(.69,rG*1.48)*lowG) : meadow ? Math.max(reach, Math.min(rG,0.70)*lowG) : reach;
     this.fade = SMALL.half * smallReach; this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
     // (the grass's round field: within its square wherever its middle lies in the middle tile)
-    this.fade3 = Math.min(GRASS.half * reach, GRASS.half - GRASS.tileM / 2);
+    const bladeReach=swath ? Math.min(1,reach*1.20) : reach;
+    this.fade3 = Math.min(GRASS.half * bladeReach, GRASS.half - GRASS.tileM / 2);
     if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
     if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);

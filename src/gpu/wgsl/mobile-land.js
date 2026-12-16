@@ -2,7 +2,7 @@
 // Use the same simulation fields, close-up materials, weather and lighting.
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
-import { fields } from '../../core/mobile.js';
+import { fields, swath } from '../../core/mobile.js';
 
 export const fieldColour = /* wgsl */`
       let windSpeed=length(wnd);
@@ -23,7 +23,7 @@ export const fieldColour = /* wgsl */`
         let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+(nFar.a-.5)*.34+(nMid.g-.5)*.11+
           clamp(hollow*.08,-.25,.25)+farDry,0.0,1.0);
         let straw=${fields ? 'clamp(dry*dry*1.18+.05-.18*wet,0.0,1.0)' : 'dry'};
-        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(straw,.12,.85*ovg));
+        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(${swath?'straw*(.68+.32*straw)':'straw'},.12,.85*ovg));
         gc *= (.84+.32*nNear.g)*(.9+.2*nMid.r);
         let detail=smoothstep(.04,.25,px);
         let grain=(nMid.b-.5)*.22+(nMid.a-.5)*.17;
@@ -35,9 +35,21 @@ export const fieldColour = /* wgsl */`
         gc+=gustK*(.42+.58*nMid.a)*vec3f(.086,.101,.023)*alive;` : 'gc*=.88+.30*lean;'}
         let sheen=gustK*(.45+.55*abs(dot(windDir,view.xz)))*(1.0-.5*view.y)*smoothstep(.3,1.5,px);
         gc=mix(gc,gc*vec3f(1.16,1.16,1.08)+vec3f(.05,.06,.055),sheen);
-        let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
+        ${swath ? `// At distance the ground carries the same backlit band
+        // as the physical blades. Vary with the actual slope and exposure.
+        let tufts=clamp(.52+.82*(nMid.g-.5)+.65*(nFar.r-.5),0.,1.);
+        let tip=mix(vec3f(.23,.43,.042),vec3f(.71,.60,.087),straw);
+        let glint=gustK*gustK*(.16+.72*tufts);
+        let thickness=smoothstep(.06,.56,gk)*alive;
+        gc=mix(gc,tip,glint*.42*thickness);
+        let angle=clamp(dot(n,F.sunDir.xyz),0.,1.);
+        gc*=.67+.31*angle+.16*tufts+.23*glint;
+        let tuftDetail=mix(nMid.b,nFar.b,smoothstep(.35,1.7,px));
+        gc*=1.+(tuftDetail-.5)*.51*smoothstep(.06,.40,px);
+        let under=smoothstep(.25,13.,F.flora[7].z-distance(xz,F.flora[7].xy));
+        gc*=mix(.87,.63,under);` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
         gc*=1.0-.42*under;
-        gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));
+        gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));`}
         c=mix(c,gc,coverage);
       }
       canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.0-smoothstep(300.0,900.0,dist));
