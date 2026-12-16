@@ -9,11 +9,12 @@ import { timeShown } from '../game/powers.js';
 import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
-import { WeatherBudget,weatherOn } from '../core/weather.js';
+import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
+import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
 import { ScatterBudget } from '../core/scatter.js';
 import { scatter } from '../core/mobile.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace} from '../core/mobile.js';
-import { WEATHER } from './wgsl/weather.js';
+import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
@@ -421,7 +422,7 @@ export class Engine {
     this.partCards = device.createBuffer({ label: 'particle cards', size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true)]);
     this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
-    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx), {
+    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
@@ -429,7 +430,7 @@ export class Engine {
     // compute), a frame group per cloud history picture, and the particles read, the cards written
     this.lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
     this.lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c')]);
-    this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx));
+    this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, 'particles air frame ' + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
     this.bgPartAir = bindGroup(device, 'particles air', this.lPartAir, [this.sim.particleBuf, this.partCards]);
 
@@ -452,7 +453,17 @@ export class Engine {
       const seeds=new Float32Array(__WEATHER__);
       this.weatherVB=device.createBuffer({label:'weather instances',size:seeds.byteLength,usage:GPUBufferUsage.VERTEX|GPUBufferUsage.COPY_DST});
       device.queue.writeBuffer(this.weatherVB,0,seeds);
-      this.pWeather=await renderPipeline(device,'wind and precipitation',[this.lFrame],WEATHER,{
+      const groups=[this.lFrame];
+      if (aaa.fluidV2) {
+        const lWake=layout(device,'fluid wake',[L.ubo(0,'v'),L.tex(1,'f','float','2d-array'),L.samp(2,'f'),
+          L.tex(3,'f'),L.samp(4,'f')]);
+        this.wake=new WindWake(map,this.sim);
+        this.wakeBuffer=uniformBuffer(device,'wind volumes',this.wake.data.length);
+        this.bgWake=bindGroup(device,'fluid wake',lWake,[this.wakeBuffer,aaa.fluidFxTex.view,this.sFol,this.noiseTex.view,this.sTri]);
+        groups.push(lWake);
+      }
+      const airShader=weatherShader(windProfile(map.meta.id),aaa.fluidV2 ? aaa.fxN : 0);
+      this.pWeather=await renderPipeline(device,'wind and precipitation',groups,airShader,{
         topology:'triangle-strip',
         buffers:[{arrayStride:16,stepMode:'instance',attributes:[{shaderLocation:0,offset:0,format:'float32x4'}]}],
         targets:[{format:this.hdrFormat,blend:{color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}}}],
@@ -673,6 +684,15 @@ export class Engine {
     u[416] = this.farShape ?? 1;
     this.weatherCount=this.weatherBudget && this.parts.particles
       ? this.weatherBudget.prepare(u,scene,this.sim.probe[52],this.map.meta.id==='snow') : 0;
+    if (this.wake) {
+      if (this.parts.particles) {
+        const scale=this.weatherBudget.scale*(1-.7*u[74]);
+        const count=this.wake.update(scene.dt,scene.player,wnd,Math.abs(u[419]),scale,scene.whirls,this.sim.streams,this._rings);
+        this.wake.data[0]=this.weatherCount;
+        this.weatherCount+=count;
+        if(this.weatherCount)device.queue.writeBuffer(this.wakeBuffer,0,this.wake.data,0,4+WAKE_STRIDE*count);
+      } else this.wake.reset();
+    }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
@@ -814,6 +834,7 @@ export class Engine {
     }
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather); mp.setVertexBuffer(0,this.weatherVB);
+      if(this.bgWake)mp.setBindGroup(1,this.bgWake);
       mp.draw(8,this.weatherCount); c.draws++; c.tris+=this.weatherCount*6;
     }
     if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), STREAK_N); c.draws++; c.tris += STREAK_N * STREAK_SEG * 2; }
@@ -863,6 +884,7 @@ export class Engine {
   shift(dx, dz) {
     const map = this.map, n = map.n, sim = this.sim;
     sim.shift(dx, dz);
+    this.wake?.shift(dx,dz);
     // the ground's kinds, as the pictures that never change are moved (through the scratch picture of its format)
     if (map.paint) {
       const di = Math.round(dx / map.cell), dj = Math.round(dz / map.cell), enc = this.device.createCommandEncoder({ label: 'ground kinds move' }), sc = sim.scratch['rgba8unorm'];
@@ -1608,5 +1630,6 @@ export class Engine {
     // (and lets go of the old place's CPU side: the map's arrays, the simulation's kept pieces, the plants', flowers'
     // and folk's blocks, so they can be freed while the next place is built)
     this.map = null; this.sim = null; this.plants = null; this.flowers = null; this.folk = null;
+    this.wake = null; this.bgWake = null;
   }
 }

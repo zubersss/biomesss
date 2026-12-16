@@ -1,0 +1,28 @@
+{
+  "stage": "reference",
+  "backend": "cupy",
+  "biomes": {
+    "desert": {
+      "pollen": 0.57276,
+      "rain": 0.69427,
+      "snow": 0.67591
+    },
+    "prairie": {
+      "pollen": 0.54698,
+      "rain": 0.67842,
+      "snow": 0.6557
+    },
+    "snow": {
+      "pollen": 0.58328,
+      "rain": 0.68581,
+      "snow": 0.67122
+    },
+    "jungle": {
+      "pollen": 0.33297,
+      "rain": 0.53387,
+      "snow": 0.46706
+    }
+  },
+  "samples_per_effect": 1048576,
+  "elapsed_seconds": 130.82
+}

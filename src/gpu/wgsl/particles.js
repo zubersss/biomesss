@@ -19,7 +19,7 @@ const PART_CARD = /* wgsl */`
 struct PartCard { side : vec4f, rise : vec4f, color : vec4f }
 `;
 
-export function particleLookShader(hasFx = false) {
+export function particleLookShader(hasFx = false, fluidV2 = false) {
 return /* wgsl */`
 ${FRAME}
 ${PARTICLE_STRUCT}
@@ -167,6 +167,17 @@ fn paceAt(xz : vec2f) -> f32 {
   // drawn at all (the haze has it); near flakes are as they were
   // (to a third by 50 m since build 937, flakes a half larger: the owner could barely see a freeze's snow)
   if (kind == 2) { fade *= mix(1.0, 0.33, smoothstep(12.0, 50.0, centre.w)) * (1.0 - smoothstep(200.0, 320.0, centre.w)); }
+  ${fluidV2 ? `// Rain and snowfall enter 8-25 m above the eye. Hide the birth
+  // plane and leave distant precipitation to the storm haze. Ground
+  // impacts and snow torn from the ground keep their immediate response.
+  if (kind == 2 || kind == 4) {
+    let rain=kind==4;
+    let birth=select(9.,4.,rain)-pt.life;
+    fade *= smoothstep(0.,select(.86,.42,rain),birth);
+    fade *= 1.-smoothstep(14.,select(74.,54.,rain),centre.w);
+    size *= 1.-.38*smoothstep(8.,39.,centre.w);
+    if(fade<.008){cards[ii].rise=hidden;return;}
+  }` : ''}
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
@@ -258,7 +269,7 @@ fn paceAt(xz : vec2f) -> f32 {
 }
 export const PARTICLE_LOOK = particleLookShader(false);
 
-export function particleDrawShader(hasFx = false) {
+export function particleDrawShader(hasFx = false, fluidV2 = false) {
 return /* wgsl */`
 ${FRAME}
 ${PARTICLE_STRUCT}
@@ -294,14 +305,18 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
     let layer = clamp(sh - 10, 0, 3);
     let fr = u32(clamp(v.phase, 0.0, 0.999) * 63.99);
     let c01 = v.uv * 0.5 + 0.5;
-    let uv = (vec2f(f32(fr & 7u), f32(fr >> 3u)) + clamp(vec2f(c01.x, 1.0 - c01.y), vec2f(0.015), vec2f(0.985))) * 0.125;
     let dim = f32(textureDimensions(tFluidFx).x);
     let lod = clamp(log2(max(max(fw.x, fw.y) * 0.0625 * dim, 1.0)), 0.0, 2.0);
+    let border = ${fluidV2 ? '4.0 * exp2(ceil(lod)) / dim' : '0.015'};
+    let uv = (vec2f(f32(fr & 7u), f32(fr >> 3u)) + clamp(vec2f(c01.x, 1.0 - c01.y), vec2f(border), vec2f(1.0-border))) * 0.125;
     let fx = textureSampleLevel(tFluidFx, sFol, uv, layer, lod);
     if (layer == 0) {
       let lum = max(v.color.r, max(v.color.g, v.color.b));
       let fireC = (fx.rgb * fx.rgb * 1.45 + fx.rgb * 0.35) * (lum * 2.15);
-      return vec4f(fireC, 0.0);
+      ${fluidV2 ? `// The integration encoded both emission and absorption. Absorb a
+      // little of the background so a flame also reads against bright snow.
+      let absorption = fx.a * min(0.36, 1.25 * lum);
+      return vec4f(fireC * vec3f(1.12,0.92,0.72), absorption);` : 'return vec4f(fireC, 0.0);'}
     }
     let sR = dot(F.sunDir.xyz, F.camRight.xyz);
     let sU = dot(F.sunDir.xyz, F.camUp.xyz);

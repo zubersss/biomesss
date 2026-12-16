@@ -7,6 +7,7 @@ import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand } from './core/mobile.js';
+import { tempest, windProfile } from './core/weather.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
@@ -370,7 +371,8 @@ async function play(placeId) {
     const cTag = engine.cloudPackBaked ? (engine.cloudNoise?.packVer >= 4 ? 'v4' : engine.cloudNoise?.packVer >= 3 ? 'v3.5' : engine.cloudNoise?.packVer >= 2 ? 'v2' : 'v1') : '';
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '';
-    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial')].filter(Boolean).join(' · '));
+    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && 'basic ground', engine.aaa?.pine && (engine.aaa.pine.canopy ? 'snow canopy' : 'pine trial'),
+      tempest && (engine.aaa?.fluidV2 ? 'Tempest' : 'fluid fallback')].filter(Boolean).join(' · '));
     folk = params.has('nofolk') ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
     engine.onGpuDone = (no, ms) => {
@@ -420,6 +422,20 @@ async function play(placeId) {
     }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     camera.snap(player);
+    // A repeatable, short fly-by for the two phone comparison links.
+    // Use the existing ground whirl and its simulation slot. No cutscene,
+    // forced power, camera motion or persistent weather change.
+    if (devils[0].demo) {
+      devils[0].demo=false; devils[0].life=0; scene.whirlOn[1]=0;
+    }
+    if (params.get('demo')==='vortex' && !params.has('bench') &&
+        ((m.id==='snow' && params.get('at')==='pines') || (m.id==='desert' && params.get('at')==='dune'))) {
+      const v=devils[0];
+      v.x=player.x+23*Math.sin(player.yaw)-8;
+      v.z=player.z-23*Math.cos(player.yaw)-2;
+      v.T=22; v.life=17; v.wob=3.1; v.s=.7; v.demo=true;
+      scene.whirlOn[1]=m.id==='snow'?3:0;
+    }
     if (movement) {
       let worker = null;
       if (params.get('bvh') !== '0') {
@@ -512,7 +528,8 @@ function updateWhirls(dt) {
     const s = v.life > 0 ? v.s : 0;
     // (slots 1 and 2 of the whirls; slots 0 and 3 are the wind power's own)
     const k = (i + 1) * 4;
-    sd[k] = v.x; sd[k + 1] = v.z; sd[k + 2] = 9; sd[k + 3] = s * 17; vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
+    if (v.demo && v.life<=0) { v.demo=false; scene.whirlOn[i+1]=0; }
+    sd[k] = v.x; sd[k + 1] = v.z; sd[k + 2] = 9; sd[k + 3] = s * (v.demo?30:17); vy[i + 1] = s > 0 ? map.solidAt(v.x, v.z) : 0;
   }
   // the wind power's whirls: the one being held, and one let go that is still dying away (from the brushes)
   // (held0, held1: whether each is the one being held, at the aim, or one that goes by itself: a tornado sent)
@@ -959,6 +976,9 @@ async function startBenchmark(kind) {
         `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
+        ...(tempest || windProfile(map.meta.id) ? [
+          `wind fit ${windProfile(map.meta.id)?'on':'off'}, fluids ${engine.aaa.fluidV2?'v2':engine.aaa.hasFluidFx?'v1':'off'} at ${engine.aaa.fxN}, wake ${engine.wake?.count||0}`
+        ] : []),
         folk ? (c => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + ' creatures, ' + engine.folk.nHouses + ' houses' : '-'}`)(folk.count()) : 'folk: off',
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1000).toFixed(0)}k, ground pieces ${engine.counts.instances}`,
@@ -990,7 +1010,7 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
+  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.wake?.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
   else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 // (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)

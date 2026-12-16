@@ -1,0 +1,13 @@
+biome,effect,baseline,fit,baseline_RMSE_m,fit_RMSE_m
+desert,pollen,0.14,0.57276,8.2968,1.8194
+desert,rain,0.56,0.69427,0.739,0.4493
+desert,snow,0.56,0.67591,2.6624,1.5414
+prairie,pollen,0.14,0.54698,6.8739,0.9117
+prairie,rain,0.56,0.67842,0.574,0.3387
+prairie,snow,0.56,0.6557,1.7776,0.7714
+snow,pollen,0.14,0.58328,6.8636,3.0837
+snow,rain,0.56,0.68581,0.7124,0.585
+snow,snow,0.56,0.67122,3.2043,2.8092
+jungle,pollen,0.14,0.33297,1.4596,0.4924
+jungle,rain,0.56,0.53387,0.1393,0.1323
+jungle,snow,0.56,0.46706,0.7977,0.4438

@@ -63,7 +63,7 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   landscape(scene,map);
   forest(scene,map,renderer);
   const pose=avatar(scene,asset),floor=around.floorAt;
-  const air=weather(scene,map.meta.id==='snow');
+  const air=weather(scene,map);
   const composer=finish(renderer,scene,eye);
   const style=document.createElement('style');
   style.textContent='.tc-pad,.tc-size,.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter,.tc-aim{display:none!important}';

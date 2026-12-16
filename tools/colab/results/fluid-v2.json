@@ -1,0 +1,44 @@
+{
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "torch": "2.14.1+cu130",
+  "grid": [
+    448,
+    560,
+    448
+  ],
+  "pressure": 96,
+  "substeps": 16,
+  "details": {
+    "dust": {
+      "seconds": 1719.87,
+      "peak": 0.29351806640625,
+      "mean": 0.193878173828125,
+      "substeps": 1088
+    },
+    "fire": {
+      "seconds": 2288.05,
+      "peak": 0.2969970703125,
+      "mean": 0.2666339874267578,
+      "substeps": 1440
+    },
+    "smoke": {
+      "seconds": 1696.76,
+      "peak": 0.2200927734375,
+      "mean": 0.13561725616455078,
+      "substeps": 1088
+    },
+    "splash": {
+      "seconds": 1680.01,
+      "peak": 0.31317138671875,
+      "mean": 0.1945648193359375,
+      "substeps": 1088
+    }
+  },
+  "seed": 1165,
+  "price_per_hour": 9.59,
+  "session_elapsed": 7473.32,
+  "estimate": 19.908,
+  "peakGiB": 24.72,
+  "sha256": "4f523fad97dfaff1f1b35cb64cf79946e8312d37d279e8f69bc9055d1aa5686a",
+  "bytes": 508668
+}

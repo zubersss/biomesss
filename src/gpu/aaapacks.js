@@ -10,6 +10,8 @@
 // Pass ?aaa=0 in the URL to disable all AAA packs for instant A/B comparison.
 
 import { pineTrial, readPine } from './pine.js';
+import { tempest } from '../core/weather.js';
+import { fluidUrl, fluidSlices } from '../core/fluid.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
 const MAGIC_WA = 0x41574D42; // 'BMWA' (WorldArt: Flora, Fauna, Villages & Hero AI PBR 2D-Array!)
@@ -866,6 +868,22 @@ async function parseFluidFxPack(device, buf) {
   return { hasFluidFx, fxN: fN, fluidFxTex };
 }
 
+// Never keep two fluid textures on the GPU. A missing or broken trial pack
+// falls back to the earlier effects even on a partially refreshed site.
+async function loadFluid(device, bytes, trial) {
+  if (trial && fluidSlices(bytes)) {
+    try {
+      const pack = await parseFluidFxPack(device,bytes);
+      pack.fluidV2 = pack.hasFluidFx;
+      return pack;
+    } catch (err) {
+      console.warn('Fluid v2 decode failed',err);
+    }
+  }
+  const base = trial ? await fetchBin('./assets/aaa/fluidfx_v1.bin',false) : bytes;
+  return parseFluidFxPack(device,base);
+}
+
 export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
@@ -879,7 +897,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin('./assets/aaa/forest_bark_v1.bin', false),
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
-    fetchBin('./assets/aaa/fluidfx_v1.bin', false),
+    fetchBin(tempest ? fluidUrl : './assets/aaa/fluidfx_v1.bin', false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0') : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
@@ -889,7 +907,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf, pine),
     parseImpostorPack(device, imBuf, pine),
-    parseFluidFxPack(device, fxBuf),
+    loadFluid(device,fxBuf,!off && tempest),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
@@ -926,7 +944,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
     barkAlbTex: bk.barkAlbTex, barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
-    fluidFxTex: fx.fluidFxTex,
+    fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     groundStatus: ground.status,
     pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid, canopy: pine.canopy } : null,

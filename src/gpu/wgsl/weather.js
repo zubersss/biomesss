@@ -1,14 +1,130 @@
 import {FRAME} from './common.js';
 
-// One strip batch for wind ribbons, pollen, rain and snow. F.worldx spare
-// lanes hold the counts, signed rain amount, flight speed and elevation.
-// camRight.w carries the direction of motion. No depth copies or samplers.
-export const WEATHER=/* wgsl */`
+import {MAX_WAKES} from '../../core/wake.js';
+
+const resources=/* wgsl */`
+struct Puff { centre:vec4f, motion:vec4f, tip:vec4f }
+struct Wake { counts:vec4f, cloud:array<Puff,${MAX_WAKES}> }
+@group(1) @binding(0) var<uniform> W:Wake;
+@group(1) @binding(1) var fluid:texture_2d_array<f32>;
+@group(1) @binding(2) var linearFx:sampler;
+@group(1) @binding(3) var eddies:texture_2d<f32>;
+@group(1) @binding(4) var repeatFx:sampler;
+`;
+
+// Projected footprint sets both the radius limit and atlas mip. Keep a
+// half texel inside the selected cell even at the coarsest trilinear tap.
+const drawWake=tile=>/* wgsl */`
+  if(id>=u32(W.counts.x)){
+    let a=W.cloud[id-u32(W.counts.x)];
+    let age=a.motion.x;
+    let kind=a.motion.w;
+    let trail=kind==1.;
+    let mist=trail || kind==2.;
+    let clip=toClip(a.centre.xyz);
+    if(trail){
+      // Each pair of tips belongs to the same world-space trail. Shorten
+      // segments near the lens before perspective division during fast turns.
+      let front=toClip(a.tip.xyz);
+      if(max(clip.w,front.w)<1. || a.motion.z<=0.){
+        o.pos=vec4f(2.,2.,0.,1.);
+        return o;
+      }
+      let tail=mix(clip,front,clamp((1.-clip.w)/max(.001,front.w-clip.w),0.,1.));
+      let lead=mix(front,clip,clamp((1.-front.w)/max(.001,clip.w-front.w),0.,1.));
+      let middle=mix(tail,lead,t);
+      // Derive the width direction at the node. Two strips sharing the
+      // same point must agree there, including in a steep bank.
+      let origin=toClip(F.player.xyz+vec3f(0.,.92,0.));
+      let d=(origin.xy/max(origin.w,.1)-middle.xy/middle.w)*F.viewport.xy;
+      let across=vec2f(-d.y,d.x)*inverseSqrt(max(1.,dot(d,d)));
+      let at=mix(age,a.tip.w,t);
+      let r=min(.067*middle.w,a.centre.w*(.13+.87*smoothstep(.0,.42,at)));
+      let offset=side*across*r*2.*F.viewport.zw/F.misc.w;
+      o.pos=middle+vec4f(offset,0.,0.);
+      o.shape=vec2f(side,at);
+      o.info=vec4f(floor(30.+17.*sin(F.cam.w*2.4)),1.,1.,.032);
+      let alpha=a.motion.z*smoothstep(1.,3.8,middle.w)*smoothstep(0.,.06,at)*(1.-smoothstep(.48,1.,at));
+      let hue=select(vec3f(.69,.92,1.14),vec3f(.23,.55,.88),W.counts.w>.5);
+      o.light=vec4f(hue*(.58+.31*F.sunColor.a),alpha);
+      return o;
+    }
+    let depth=clip.w;
+    let heightAtEye=max(.0001,F.misc.w*F.viewport.y*depth);
+    let radius=min(a.centre.w,heightAtEye*.148);
+    let near=smoothstep(.85,4.2,depth);
+    let dist=1.-smoothstep(85.,165.,depth);
+    if(near*dist<.001 || abs(clip.x)>1.38*depth || abs(clip.y)>1.38*depth){
+      o.pos=vec4f(2.,2.,0.,1.);
+      return o;
+    }
+    let halfY=select(.52,1.02,kind>=2.);
+    let twist=a.motion.y*select(.72,1.62,kind==3.);
+    let axis=vec2f(cos(twist),sin(twist));
+    let offset=radius*(side*axis+halfY*v*vec2f(-axis.y,axis.x));
+    o.pos=toClipWhole(a.centre.xyz+right*offset.x+up*offset.y,a.centre.xyz);
+    let texels=${tile}.;
+    let lod=clamp(log2(max(1.,texels*F.misc.w*depth/(2.*radius*halfY))),0.,2.);
+    let cell=floor(min(age*64.,63.));
+    let layer=select(2.,3.,mist);
+    o.info=vec4f(cell,layer,lod,.5*exp2(ceil(lod))/texels);
+    o.shape=vec2f(side*select(1.,-1.,twist<0.),v);
+    let spin0=a.motion.y/(.38+age);
+    o.noise=o.shape*vec2f(.47,.33)+vec2f(spin0*3.+age*.25,spin0-age*.36);
+    let ambient=F.skyHorizon.rgb*.52+F.skyTop.rgb*.16;
+    let light=ambient+F.sunColor.rgb*(.48*F.sunColor.a*(1.-.7*F.skyTop.w));
+    let sand=mix(F.pal[11].rgb,vec3f(.93,.64,.38),.28);
+    let powder=select(sand,vec3f(.54,.72,.97),W.counts.w>.5);
+    let reflectance=select(powder,vec3f(.79,.94,1.09),mist);
+    let col=reflectance*(light+select(.06,.26,mist));
+    o.light=vec4f(col,a.motion.z*near*dist);
+    return o;
+  }
+`;
+
+const shadeWake=/* wgsl */`
+  if(i.info.y>0.){
+    let cell=u32(i.info.x);
+    let corner=vec2f(f32(cell&7u),f32(cell>>3u));
+    let trail=i.info.y==1.;
+    var uv=select(i.shape*vec2f(.5,-.5)+.5,vec2f(.5+i.shape.x*.35,.32+i.shape.y*.55),trail);
+    var turbulence=vec4f(.5);
+    if(!trail){
+      // Reuse the terrain's tiled field to disturb each volume's outline.
+      // The phase moves with that parcel, independent of the camera.
+      turbulence=textureSampleLevel(eddies,repeatFx,i.noise,i.info.z+1.);
+      uv+=(turbulence.rg-.5)*.21;
+    }
+    let local=clamp(uv,vec2f(i.info.w),vec2f(1.-i.info.w));
+    let f=textureSampleLevel(fluid,linearFx,(corner+local)*.125,select(i32(i.info.y),3,trail),i.info.z);
+    if(trail){
+      let centre=max(0.,1.-i.shape.x*i.shape.x);
+      let a=i.light.a*centre*centre*(.62+.38*f.a);
+      let core=1.-smoothstep(0.,.25,abs(i.shape.x));
+      return vec4f((i.light.rgb+.35*core)*a,a);
+    }
+    let sun=vec2f(dot(F.sunDir.xyz,F.camRight.xyz),dot(F.sunDir.xyz,F.camUp.xyz));
+    let lit=clamp(.56+.53*f.b+.44*dot(sun,f.rg-.5),.38,1.3);
+    let feather=1.-smoothstep(.02,.66,dot(i.shape,i.shape));
+    let detail=smoothstep(.15,.86,mix(turbulence.a,turbulence.b,.32));
+    let alpha=i.light.a*f.a*feather*detail;
+    return vec4f(i.light.rgb*lit*alpha,alpha);
+  }
+`;
+
+// The wind fit uses the accumulated distance travelled since map load,
+// so a turn in the wind changes the slope without teleporting the motes.
+export function weatherShader(fit=null,fxN=0){
+  const pollen=fit?`F.drift.zw*${fit.pollen}-F.world.xy`:'air*age*.14';
+  const fall=fit?`F.drift.zw*select(${fit.rain},${fit.snow},snow)-F.world.xy`:'air*age*.56';
+  return /* wgsl */`
 ${FRAME}
+${fxN?resources:''}
 struct WeatherVertex {
   @builtin(position) pos:vec4f,
   @location(0) shape:vec2f,
   @location(1) light:vec4f
+  ${fxN?', @location(2) @interpolate(flat) info:vec4f, @location(3) noise:vec2f':''}
 }
 @vertex fn vs(@builtin(vertex_index) i:u32,@builtin(instance_index) id:u32,
                @location(0) seed:vec4f)->WeatherVertex{
@@ -18,15 +134,17 @@ struct WeatherVertex {
   let side=f32(i%2u)*2.-1.;
   let t=f32(i/2u)/3.;
   let v=t*2.-1.;
+  var o:WeatherVertex;
+  ${fxN?drawWake(fxN/8):''}
   var p=F.player.xyz;
-  let air=F.wind.xy*min(10.,F.wind.z);
+  let air=${fxN&&fit?'W.counts.yz':'F.wind.xy*min(10.,F.wind.z)'};
   let counts=F.worldx[0];
   var rgba=vec4f(0.);
   if(f32(id)<counts.y){
     // Anchor a repeating volume in world space. Slow settling and a lateral
     // gust create drifting arcs even when the camera is stationary.
     let y=fract(seed.z-age*(.041+.017*seed.w));
-    let drift=air*age*.14+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
+    let drift=${pollen}+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
     let d=(fract(seed.xy+(drift-p.xz)/14.)-.5)*14.;
     p+=vec3f(d.x,.12+3.2*y,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.92);
@@ -50,22 +168,23 @@ struct WeatherVertex {
     let snow=counts.w<0.;
     let speed=select(12.+5.*seed.w,1.25+seed.w,snow);
     let fall=fract(seed.z+age*(speed/12.));
-    let gust=air*age*.56+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
+    let gust=${fall}+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
     let d=(fract(seed.xy+(gust-F.cam.xz)/18.)-.5)*18.;
     p=F.cam.xyz+vec3f(d.x,(.5-fall)*12.,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
-    p+=right*r*side+v*select(vec3f(.56*air.x,-speed,.56*air.y)*.013,up*r*1.45,snow);
+    p+=right*r*side+v*select(vec3f(${fit?.rain??.56}*air.x,-speed,${fit?.rain??.56}*air.y)*.013,up*r*1.45,snow);
     let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
-  var o:WeatherVertex;
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;
   return o;
 }
 @fragment fn fs(i:WeatherVertex)->@location(0) vec4f{
+  ${fxN?shadeWake:''}
   let a=i.light.a*max(0.,1.-dot(i.shape,i.shape));
   return vec4f(i.light.rgb*a,a);
 }
 `;
+}
