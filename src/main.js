@@ -641,7 +641,10 @@ function followWindow() {
   if (wx === stream.x0 && wz === stream.z0) return;
   if (!stream.ready(wx, wz)) return;
   const pre = stream.prepared;
-  if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) { stream.prepare(map, wx, wz); return; }
+  if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) {
+    stream.prepare(map,wx,wz,phonePace && params.get('plantprep')!=='0');
+    return;
+  }
   // (then, a couple of ms a frame, the window's arrays as they will be, and what the fields' strips coming in will
   // hold: the move frame itself then only swaps the arrays and writes the strips; once both are done, a call costs
   // nothing. The frame that finishes them does not move as well.)
@@ -1027,7 +1030,8 @@ async function startBenchmark(kind) {
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         around.collision?.report() || 'terrain collision: legacy',
-        ...(flow ? [`Flow finish · ${Math.round(player.altitude)} m · ${engine.renderW}×${engine.renderH} scene · twilight ${(scene.sky.twilight||0).toFixed(2)}`] : []),
+        ...(flow ? [`Flow finish · ${Math.round(player.altitude)} m · ${engine.renderW}×${engine.renderH} scene · twilight ${(scene.sky.twilight||0).toFixed(2)}`,
+          `Phone · plantprep=${+(phonePace && params.get('plantprep')!=='0')} startfit=${+(phonePace && params.get('startfit')!=='0')}`] : []),
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,

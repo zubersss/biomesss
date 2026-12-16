@@ -11,6 +11,7 @@
 //  --check: also compares, byte for byte, the map's arrays after every move, every strip written to the GPU and
 //  the flowers' grown blocks with what the old way of moving (all at once) gives; exits 1 on any difference;
 //  --noahead: nothing worked out ahead, all of it on the move frame: the fallback, and makeRect's own cost;
+//  --plantprep: spread the plant rebuild across the same frames as the other preparation;
 //  --nowarm: skip the harness's warm-up (stream.warm and sim.warmMove), for before/after)
 // The mock device offers 'timestamp-query' and makes up time stamps (3 ms shifted, 5 ms back), so the move's copy
 // timing (sim.moveCopyMs, read back after the move) runs here too.
@@ -187,7 +188,7 @@ for (let m = 0; m < MOVES; m++) {
   const [a, b] = pattern[m % pattern.length], wx = stream.x0 + a * STEP, wz = stream.z0 + b * STEP;
   for (const [ti, tj] of stream._incoming(wx, wz)) tileFor(ti, tj);
   if (!stream.ready(wx, wz)) throw new Error('tiles not ready');
-  const pre0 = performance.now(); stream.prepare(map, wx, wz); const prepMs = performance.now() - pre0;
+  const pre0 = performance.now(); stream.prepare(map, wx, wz, args.includes('--plantprep')); const prepMs = performance.now() - pre0;
   // the frames between prepare and the move, as followWindow makes them (when the sources have them)
   let between = 0, betweenMax = 0, betweenN = 0;
   const tick = () => {
@@ -205,6 +206,11 @@ for (let m = 0; m < MOVES; m++) {
   let ref = null;
   if (CHECK) {
     ref = { arrays: {}, grown: oldFlowersShift(flowers, wx - stream.x0, wz - stream.z0) };
+    if(args.includes('--plantprep')){
+      const pre=stream.prepared;
+      ref.plants=stream.prepare(map,wx,wz).plants;
+      stream.prepared=pre;
+    }
     const copy = {}; for (const k of [...CH, 'cover']) if (map[k]) copy[k] = map[k].slice();
     oldMove(copy, wx, wz); ref.arrays = copy;
     written.length = 0;
@@ -219,6 +225,12 @@ for (let m = 0; m < MOVES; m++) {
   if (CHECK) {
     for (const [k, a] of Object.entries(ref.arrays)) if (!sameBytes(a, map[k])) bad.push(`move ${m}: map.${k} differs from the old way`);
     if (!sameBytes(ref.grown, flowers.grown)) bad.push(`move ${m}: flowers' grown blocks differ`);
+    if(ref.plants){
+      const pl=map.plants;
+      if(!sameBytes(ref.plants.data,pl.data)||ref.plants.kinds.length!==pl.kinds.length||
+          ref.plants.kinds.some((k,i)=>pl.kinds[i]?.name!==k.name||!sameBytes(k.chunks,pl.kinds[i].chunks)))
+        bad.push(`move ${m}: plant data or chunk order differs`);
+    }
     // every strip written as makeRect gives it now, from the moved map (the old way worked them out after the move)
     const want = new Map(); for (const it of sim._shiftList(dx, dz)) want.set(it.name + ' ' + JSON.stringify(it.r), it);
     let n = 0;

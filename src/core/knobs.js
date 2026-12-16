@@ -48,6 +48,7 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   // Only the initial choice changes. All levels stay available for play.
   const forestStart=canopyFit && phonePace && engine.map?.meta?.id==='jungle' &&
     !params.has('res') && !params.has('nogov') && params.get('clarity')!=='1';
+  const responsive=phonePace && params.get('startfit')!=='0';
   const start=forestStart && engine.resLevel===2 && engine.cw*engine.ch*pixels[2]>560000 ? 3 : engine.resLevel;
   const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: Math.min(limit-1,start),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
@@ -57,10 +58,20 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   if (phonePace && !params.has('res')) governor.phonePixels = resolution;
   if (directPicture) engine.onPictureResize = () => {
     governor.compactPixels = protectResolution && engine.cw*engine.ch <= 750000 ? resolution : null;
+    // Android often reports the smaller browser area during load and
+    // enters fullscreen on the first tap, after addKnobs has already run.
+    if(responsive && forestStart && governor.frame<45 && resolution.level===2 &&
+        engine.cw*engine.ch*pixels[2]>560000)governor.force('resolution',3);
     governor.settle();
   };
   governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
-    apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
+    apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; },
+    context: responsive ? (ctx,k)=>{
+      // The probe measures actual screen coverage. Testing a quarter
+      // pool over empty air can mistake an unrelated hitch for its cost.
+      if(engine.sim.seeThrough<.025 || (governor.utilLong<.94 && governor.lateRecent<.03))
+        k.uselessUntil=Math.max(k.uselessUntil,governor.frame+2);
+    } : null });
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
   governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
   // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost: a body is lit at its
@@ -84,7 +95,10 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   // the view through a doorway of space: fewer pixels and coarser land, then a plain swirl
   if (engine.portal) governor.addKnob({ name: 'portals', kind: 'work', levels: 3, level: 0, loss: PORTAL_UNSEEN, gain: 0.3, rankGain: 0.5,
     apply: l => { engine.portal.scale = PORTAL_SCALE[l]; engine.portal.coarse = PORTAL_COARSE[l]; },
-    context: (ctx, k) => { k.loss = engine.portal.seen ? PORTAL_LOSS : PORTAL_UNSEEN; } });
+    context: (ctx, k) => {
+      k.loss = engine.portal.seen ? PORTAL_LOSS : PORTAL_UNSEEN;
+      if(responsive && !engine.portal.seen)k.uselessUntil=Math.max(k.uselessUntil,governor.frame+2);
+    } });
   if (params.has('sched')) governor.force('simulation', +params.get('sched'));
   return governor;
 }

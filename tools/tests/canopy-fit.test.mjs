@@ -11,10 +11,11 @@ const [{Governor},{addKnobs},{canopyFit}]=await Promise.all([
 assert.ok(canopyFit);
 function start(place,query='',cw=1235,ch=576){
   const g=new Governor({memory:false});
-  const engine={cw,ch,map:{meta:{id:place}},resLevel:2,plants:{count:5},
+  const engine={cw,ch,map:{meta:{id:place}},resLevel:2,plants:{count:5},portal:{seen:false},
     setResolution(level){this.resLevel=level;},sim:{maxParticles:65536,setSchedule(){}}};
   addKnobs(g,engine,{params:new URLSearchParams(query),resSteps:[1,.96,.92,.87,.82,.75,.68]});
   assert.equal(engine.sim.particleCount,65536);
+  g.scene=engine;
   return g;
 }
 const jungle=start('jungle');
@@ -23,6 +24,21 @@ assert.equal(jungle.knob('plants').level,3);
 assert.equal(jungle.knob('resolution').min,0);
 assert.equal(jungle.knob('plants').min,0);
 assert.equal(start('jungle','',1080,430).knob('resolution').level,2);
+for(const query of ['','startfit=0','res=2','nogov']){
+  const g=start('jungle',query,1124,447);
+  g.scene.cw=1235;g.scene.ch=576;g.scene.onPictureResize();
+  assert.equal(g.knob('resolution').level,query?2:3);
+}
+const g=start('jungle');
+g.utilLong=1;g.lateRecent=.12;g.frame=48;
+const particles=g.knob('particles'),portals=g.knob('portals');
+g.scene.sim.seeThrough=0;
+particles.context({},particles);portals.context({},portals);
+assert.ok(particles.uselessUntil>g.frame&&portals.uselessUntil>g.frame);
+g.frame+=3;
+g.scene.sim.seeThrough=.6;g.scene.portal.seen=true;
+particles.context({},particles);portals.context({},portals);
+assert.ok(particles.uselessUntil<g.frame&&portals.uselessUntil<g.frame);
 assert.equal(start('jungle','clarity=1').knob('resolution').level,0);
 for(const g of [start('prairie'),start('jungle','nogov'),start('jungle','res=2')]){
   assert.equal(g.knob('resolution').level,2);

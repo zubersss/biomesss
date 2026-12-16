@@ -164,6 +164,7 @@ export class WorldStream {
     }
     const dx = x0 - this.x0, dz = z0 - this.z0;
     const pre = this.prepared && this.prepared.x0 === x0 && this.prepared.z0 === z0 && this.prepared.from === map.plants ? this.prepared : this.prepare(map, x0, z0);
+    if(pre.work)finishPlants(pre,Infinity);
     map.sources = pre.sources; if (map.plants) map.plants = pre.plants;
     this.prepared = null;
     this.x0 = x0; this.z0 = z0; this.moves++;
@@ -176,6 +177,11 @@ export class WorldStream {
   // what took most of the move frame (about 50 MB moved through memory). Holds a second set of the arrays (about
   // 48 MB on the prairie), kept from move to move.
   ahead(map, x0, z0, until) {
+    const pre=this.prepared;
+    if(pre?.work && pre.from===map.plants && pre.x0===x0 && pre.z0===z0){
+      finishPlants(pre,until);
+      if(pre.work || performance.now()>until)return false;
+    }
     const key = this._jobKey(x0, z0);
     let job = this.job;
     if (!job || job.key !== key || job.map !== map) {
@@ -242,13 +248,15 @@ export class WorldStream {
   }
   // The springs and plants the window will hold after a move to (x0, z0): they never change, so this is worked out
   // as soon as the tiles are ready, ahead of the move (it is the slow part).
-  prepare(map, x0, z0) {
+  prepare(map, x0, z0, spread=false) {
     const dx = x0 - this.x0, dz = z0 - this.z0, inc = this._incoming(x0, z0);
     const sources = [];
     for (const s of map.sources) { const x = s.x - dx, z = s.z - dz; if (x >= 0 && z >= 0 && x < this.size && z < this.size) sources.push({ ...s, x, z }); }
     for (const [ti, tj] of inc) for (const s of this.tile(ti, tj).data.sources) sources.push({ ...s, x: s.x + ti * STEP - x0, z: s.z + tj * STEP - z0 });
-    const plants = map.plants ? movePlants(map.plants, dx, dz, this.size, inc.map(([ti, tj]) => ({ pl: this.tile(ti, tj).data.plants, ox: ti * STEP - x0, oz: tj * STEP - z0 }))) : null;
-    return (this.prepared = { x0, z0, from: map.plants, sources, plants });
+    const work = map.plants ? plantBatches(map.plants, dx, dz, this.size, inc.map(([ti, tj]) => ({ pl: this.tile(ti, tj).data.plants, ox: ti * STEP - x0, oz: tj * STEP - z0 }))) : null;
+    const pre=this.prepared={x0,z0,from:map.plants,sources,plants:null,work};
+    if(!spread && work)finishPlants(pre,Infinity);
+    return pre;
   }
 }
 
@@ -264,6 +272,18 @@ export function shiftArray(a, n, ch, di, dj) {
 // The window's plants after a move of (dx, dz) m: those still in it moved along, and those of the tiles coming in
 // (each with its corner in the window, ox, oz), sorted into chunks again.
 export function movePlants(pl, dx, dz, size, extra) {
+  const pre={work:plantBatches(pl,dx,dz,size,extra)};
+  finishPlants(pre,Infinity);
+  return pre.plants;
+}
+function finishPlants(pre,until){
+  do{
+    const step=pre.work.next();
+    if(step.done){pre.plants=step.value;pre.work=null;return;}
+  }while(until===Infinity || performance.now()<until);
+}
+function* plantBatches(pl, dx, dz, size, extra) {
+  let batch=0;
   const perRow = Math.ceil(size / CHUNK), nc = perRow * perRow;
   const names = pl.kinds.map(k => k.name);
   for (const e of extra) if (e.pl) for (const k of e.pl.kinds) if (!names.includes(k.name)) names.push(k.name);
@@ -277,18 +297,37 @@ export function movePlants(pl, dx, dz, size, extra) {
     count.fill(0);
     const runs = [];
     for (const s of srcs) { if (!s.p) continue; const kd = s.p.kinds.find(k => k.name === name); if (kd) runs.push([s, kd.chunks]); }
-    const each = (fn) => {
-      for (const [s, ch] of runs) { const d = s.p.data, ox = s.ox, oz = s.oz;
-        for (let c = 0; c < ch.length; c += 4) for (let q = ch[c], e = ch[c] + ch[c + 1]; q < e; q++) {
-          const x = d[q * 4] + ox, z = d[q * 4 + 1] + oz;
-          if (x < 0 || z < 0 || x >= size || z >= size) continue;
-          fn(((z / CHUNK) | 0) * perRow + ((x / CHUNK) | 0), x, z, d[q * 4 + 2], d[q * 4 + 3]);
-        } }
-    };
-    each(c => count[c]++);
-    const chunks = []; let p = first;
-    for (let c = 0; c < nc; c++) { at[c] = p; if (count[c]) { chunks.push(p, count[c], ((c % perRow) + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK); p += count[c]; } }
-    each((c, x, z, sz, o) => { const q = at[c]++ * 4; out[q] = x; out[q + 1] = z; out[q + 2] = sz; out[q + 3] = o; });
+    const chunks=[];
+    let p=first;
+    // Yield between chunks. A large stand of one species can occupy most
+    // of the window, so splitting only by species still stalls a frame.
+    for(let pass=0;pass<2;pass++){
+      if(pass)for(let c=0;c<nc;c++){
+        at[c]=p;
+        if(count[c]){
+          chunks.push(p,count[c],((c%perRow)+.5)*CHUNK,(Math.floor(c/perRow)+.5)*CHUNK);
+          p+=count[c];
+        }
+      }
+      for(const [s,ch] of runs){
+        const d=s.p.data,ox=s.ox,oz=s.oz;
+        for(let i=0;i<ch.length;i+=4){
+          const end=ch[i]+ch[i+1];
+          for(let q=4*ch[i];q<4*end;q+=4){
+            const x=d[q]+ox,z=d[q+1]+oz;
+            if(x<0 || z<0 || x>=size || z>=size)continue;
+            const c=((z/CHUNK)|0)*perRow+((x/CHUNK)|0);
+            if(!pass)count[c]++;
+            else{
+              const j=at[c]++*4;
+              out[j]=x;out[j+1]=z;out[j+2]=d[q+2];out[j+3]=d[q+3];
+            }
+          }
+          batch+=ch[i+1];
+          if(batch>=8192){batch=0;yield;}
+        }
+      }
+    }
     first = p;
     kinds.push({ name, chunks: new Float32Array(chunks) });
   }
