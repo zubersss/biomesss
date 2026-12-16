@@ -308,8 +308,20 @@ fn farGIAt(xz : vec2f) -> FarGI {
   var o : FarGI;
   o.gi = min(a.rgb * a.rgb * 2.0, vec3f(1.8));
   o.ao = a.a;
-  o.bn = normalize(b.rgb * 2.0 - 1.0 + vec3f(0.0, 1e-4, 0.0));
-  o.cav = b.a;
+  if(F.raySun.w>=3.){
+    let xzDir=b.rb*2.-1.;
+    o.bn=normalize(vec3f(xzDir.x,sqrt(max(.0001,1.-dot(xzDir,xzDir))),xzDir.y));
+    let angles=(vec4u(w00.y,w10.y,w01.y,w11.y)>>vec4u(8u))&vec4u(255u);
+    let low=vec4f(angles&vec4u(15u))/15.;
+    let mid=vec4f(angles>>vec4u(4u))/15.;
+    let fSun=clamp((F.sunDir.y-.075)/max(.06,F.raySun.y-.075),0.,1.);
+    let trans=mix(low,mid,smoothstep(0.,.5,fSun));
+    let proj=mix(mix(trans.x,trans.y,u.x),mix(trans.z,trans.w,u.x),u.y);
+    o.cav=mix(proj,b.a,smoothstep(.5,1.,fSun));
+  }else{
+    o.bn = normalize(b.rgb * 2.0 - 1.0 + vec3f(0.0, 1e-4, 0.0));
+    o.cav = b.a;
+  }
   return o;
 }
 // Colab AI Photorealistic 8-Material Mipmapped Terrain PBR lookup (SDXL + Marigold AI Normals/Roughness/AO, 0 texture slots!)
@@ -1621,7 +1633,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if(F.raySun.w>0.){
       // BMRT stores solar visibility instead of cavity. Release the static
       // penumbra as the live sun moves away from its baked direction.
-      let matchSun=smoothstep(.90,.998,dot(F.raySun.xyz,sunDir));
+      let matchSun=select(smoothstep(.90,.998,dot(F.raySun.xyz,sunDir)),1.,F.raySun.w>=3.);
       let sh=1.-(1.-v.bnCav.w)*matchSun*.89;
       farS=vec2f(farS.x*mix(.75,1.,v.giAo.a),farS.y*sh);
       skyLUse*=vec3f(.86,.96,1.11);

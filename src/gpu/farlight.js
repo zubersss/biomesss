@@ -224,7 +224,7 @@ export class FarLight {
   clear() { this.device.queue.writeBuffer(this.buf, 0, new Uint32Array(this.n * this.n).fill(0x80ffffff)); this.sun = null; }
 
   _params(reach) {
-    const u = new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
+    const u = this._row ??= new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
     u[0] = this.n; u[1] = this.cell; u[2] = this.size; u[3] = Math.max(s[1], 0) / hl;
     u[4] = s[0] / hl; u[5] = s[2] / hl; u[6] = reach; u[7] = this.ridgeScale || 1;
     const wp = this.engine.worldPos; u[8] = wp[0]; u[9] = wp[1]; u[10] = this.engine.map.size;
@@ -239,12 +239,18 @@ export class FarLight {
     if (!this.active || this.off) return;
     const wp = this.engine.worldPos, s = sunDir;
     const sunMoved = !this.sun || Math.abs(s[0] - this.sun[0]) + Math.abs(s[1] - this.sun[1]) + Math.abs(s[2] - this.sun[2]) > 0.004;
-    if (sunMoved || !this.win || this.win[0] !== wp[0] || this.win[1] !== wp[1]) {
-      this.sun = [s[0], s[1], s[2]]; this.win = [wp[0], wp[1]];
+    // Finish a sweep before sampling a newer angle, or a smooth sunset
+    // would keep dispatching only its first step. A map shift still takes
+    // effect immediately. Reuse the upload scratch through the whole change.
+    if ((sunMoved && (now || !this.sun || this.next < 0)) ||
+        !this.win || this.win[0] !== wp[0] || this.win[1] !== wp[1]) {
+      this.sun ??= [0,0,0];this.win ??= [0,0];
+      this.sun[0]=s[0];this.sun[1]=s[1];this.sun[2]=s[2];
+      this.win[0]=wp[0];this.win[1]=wp[1];
       // (as many reaches as the shadow of the world's highest land over its lowest can be long)
       const climb = Math.max(s[1], 0.02) / Math.max(Math.hypot(s[0], s[2]), 1e-3);
       this.reaches = Math.min(10, Math.max(1, Math.ceil(Math.log2(this.relief / (climb * this.cell) + 1))));
-      const all = new Float32Array(64 * 13);
+      const all = this._block ??= new Float32Array(64 * 13);
       for (let i = 0; i < 12; i++) all.set(this._params(i >= 1 && i <= 10 ? 1 << (i - 1) : 0), i * 64);
       this.device.queue.writeBuffer(this.ubo, 0, all);
       this.next = 0;

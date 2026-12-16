@@ -50,6 +50,16 @@ with ZipFile(sys.argv[1]) as archive:
         else:
             encoded = base[start:start+wind**2*layers*4]
             version = 2
+        if len(sys.argv)>3:
+            with ZipFile(sys.argv[3]) as sun:
+                path = f'sunpath_{biome}.bin'
+                report_sun = json.loads(sun.read('sunpath.json'))
+                profile = sun.read(path)
+                assert report_sun['source']==report['source']
+                assert hashlib.sha256(profile).hexdigest()==report_sun['sha256'][path]
+                assert len(profile)==512**2+1024**2
+                encoded += profile
+                version = 4
         body = (raw[:4] + struct.pack('<I',version) + raw[8:64] + delta(raw[64:end],8) +
                 delta(raw[end:],4) + encoded)
         packed = gzip.compress(body, compresslevel=6, mtime=0)
@@ -58,3 +68,5 @@ with ZipFile(sys.argv[1]) as archive:
     (Path(__file__).parent / 'colab/results/lighting.json').write_text(json.dumps(report, indent=2)+'\n', encoding='utf8',newline='\n')
     if len(sys.argv)>2:
         (Path(__file__).parent / 'colab/results/valley-wind.json').write_text(json.dumps(stats, indent=2)+'\n',encoding='utf8',newline='\n')
+    if len(sys.argv)>3:
+        (Path(__file__).parent / 'colab/results/sunpath.json').write_text(json.dumps(report_sun,indent=2)+'\n',encoding='utf8',newline='\n')

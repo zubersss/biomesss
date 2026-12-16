@@ -907,7 +907,14 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const lighting = async () => {
     if (!validBiome) return null;
     if (rayBake) {
-      const rays = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=3`),biomeId);
+      const rays = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=4`),biomeId);
+      if(rays?.sunPath && new URLSearchParams(location.search).get('sunpath')!=='0'){
+        // Bent normals point into the sky. The two horizontal components
+        // determine y, freeing a byte for two low solar positions.
+        const gi=new Uint8Array(rays.giInterleaved.buffer);
+        for(let i=0;i<rays.sunPath.length;i++)gi[8*i+5]=rays.sunPath[i];
+        rays.bakeSun[3]=3;
+      }
       if (rays) return rays;
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));

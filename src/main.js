@@ -8,6 +8,7 @@ import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand, dawn, lightPower } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
+import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
@@ -184,18 +185,7 @@ function setPlace(meta) {
   scene.sky = { sunDir: norm(s.sunDir), sunColor: s.sunColor.slice(), skyTop: s.skyTop.slice(), skyHorizon: s.skyHorizon.slice(), skyMid: mid, fog: s.fog.slice(), hazeHeight: s.hazeHeight || 260, hazeFloor: s.hazeFloor || 0, farHaze: s.farHaze || 16000, exposure: s.exposure || 0.72, leaf: s.leaf || null,
     clouds: meta.clouds || CLOUDS[meta.id] || CLOUDS.plain };
   hazeFloor.floor = null;
-  if(dawn && params.get('hour')==='dusk'){
-    setSun(.075);
-    const a=scene.sky;
-    a.skyMid=a.skyMid.slice();
-    for(let i=0;i<3;i++){
-      a.skyTop[i]*=[.21,.33,.54][i];
-      a.skyMid[i]*=[.45,.44,.56][i];
-      a.skyHorizon[i]*=[.92,.59,.48][i];
-      a.fog[i]*=[.45,.44,.56][i];
-    }
-    a.sunColor[3]*=.78;
-  }
+  scene.daylight=dawn?new Daylight(scene.sky,setSun,params.get('hour')==='dusk'):null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]]; world.gust = w.gust;
   world.sky.cloudiness = w.cloudiness; world.sky.humidity = w.humidity; world.shed = w.shed === undefined ? 1 : w.shed;
@@ -746,6 +736,10 @@ function frame(t, interval) {
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
   const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
+  if(scene.daylight){
+    if(powers.light.change)scene.daylight.toggle();
+    scene.daylight.update(dt);
+  }
   scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
   scene.workSeconds = stat.lastTotal * .001;
   scene.frameTarget = pacer.target * .001;

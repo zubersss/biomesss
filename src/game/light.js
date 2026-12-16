@@ -8,6 +8,7 @@ export class SunLight {
     this.reset();
   }
   reset(){
+    this.change=false;
     this.time=this.life=this.power=this.charge=this.delay=0;
     this.x=this.y=this.z=this.vx=this.vy=this.vz=0;
     this.radius=12;
