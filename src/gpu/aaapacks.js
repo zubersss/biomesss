@@ -11,7 +11,8 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake } from '../core/mobile.js';
+import { rayBake, valleyFlow } from '../core/mobile.js';
+import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
@@ -894,7 +895,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const lighting = async () => {
     if (!validBiome) return null;
     if (rayBake) {
-      const rays = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz`),biomeId);
+      const rays = readRadiance(await fetchBin(`./assets/aaa/radiance_${biomeId}.bin.gz?v=3`),biomeId);
       if (rays) return rays;
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
@@ -956,6 +957,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun, radiance: !!wp?.bakeSun,
+    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft) : null,
     groundStatus: ground.status,
     pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid, canopy: pine.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,

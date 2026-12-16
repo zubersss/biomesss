@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow } from '../../core/mobile.js';
+import { scatter, meadow, valleyFlow, lightPower } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1662,15 +1662,33 @@ ${SIM_COMMON}${SINGLE_RING}
 @group(1) @binding(5) var oWind : texture_storage_2d<rgba16float, write>;
 @group(1) @binding(6) var<storage, read> windCfd : array<u32>; // Colab AAA 4x512^2 3D Navier-Stokes Terrain CFD Wind (0 texture slots!)
 
-fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
-  let g = fract(worldXZ / worldSize) * 512.0 - 0.5; let fl = floor(g); let i = vec2i(fl); let f = g - fl;
+fn cfdTap(g:vec2f, bank:u32) -> vec4f {
+  let fl = floor(g); let i = vec2i(fl); let f = g - fl;
   let x0 = u32(i.x & 511); let x1 = (x0 + 1u) & 511u;
   let y0 = u32(i.y & 511); let y1 = (y0 + 1u) & 511u;
-  let c00 = unpack4x8unorm(windCfd[(y0 << 9u) + x0]);
-  let c10 = unpack4x8unorm(windCfd[(y0 << 9u) + x1]);
-  let c01 = unpack4x8unorm(windCfd[(y1 << 9u) + x0]);
-  let c11 = unpack4x8unorm(windCfd[(y1 << 9u) + x1]);
+  let c00 = unpack4x8unorm(windCfd[bank+(y0 << 9u) + x0]);
+  let c10 = unpack4x8unorm(windCfd[bank+(y0 << 9u) + x1]);
+  let c01 = unpack4x8unorm(windCfd[bank+(y1 << 9u) + x0]);
+  let c11 = unpack4x8unorm(windCfd[bank+(y1 << 9u) + x1]);
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
+  let far=fract(worldXZ/worldSize)*512.-.5;
+  ${valleyFlow?`
+  if(arrayLength(&windCfd)==786432u){
+    let q=worldXZ-9216.;
+    let d=min(q,3072.-q);
+    let edge=min(d.x,d.y);
+    if(edge>0.){
+      let uv=clamp(q/6.-.5,vec2f(0.),vec2f(510.999));
+      let squall=U.probes[0].z;
+      var local=cfdTap(uv,select(262144u,524288u,squall>=1.));
+      if(squall>0. && squall<1.){local=mix(local,cfdTap(uv,524288u),squall);}
+      if(edge>=150.){return local;}
+      return mix(cfdTap(far,0u),local,smoothstep(0.,150.,edge));
+    }
+  }`:''}
+  return cfdTap(far,0u);
 }
 
 const C2 = 2500.0;      // square of the speed at which pressure evens out (m2/s2)
@@ -1726,13 +1744,20 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   var want = wd * bl * gust * speedup * (1.0 - 0.88 * lee);
   var cfdUp = 0.0;
   // ---- Colab AAA 3D Navier-Stokes Terrain CFD Wind (Layer 0 ground: Venturi canyon jets, peak acceleration, lee shelter, LES turbulence!)
-  if (U.world.z > 0.0 && arrayLength(&windCfd) >= 1048576u) {
+  if (U.world.z > 0.0 && arrayLength(&windCfd) >= 786432u) {
     let cf = cfdGroundAt(q + U.world.xy, U.world.z);
     let cfdV = (cf.xy * 2.0 - 1.0) * 24.0;
     cfdUp = (cf.z * 2.0 - 1.0) * 10.0;
     let cfdTurb = cf.w;
     let gustMod = clamp(0.72 + 0.36 * gust + 0.28 * cfdTurb * (vnoise(gq * 3.7 + vec2f(4.3, 1.9)) - 0.35), 0.35, 1.9);
-    want = mix(want, cfdV * gustMod, 0.72);
+    ${valleyFlow?`
+    // The five-metre layer already includes terrain and canopy drag.
+    // The live solver applies both again. Keep most of its prevailing
+    // wind here so uncovered sand can still lift in an ordinary gust.
+    let home=abs(q+U.world.xy-10752.);
+    let valley=select(0.,1.-smoothstep(1386.,1536.,max(home.x,home.y)),arrayLength(&windCfd)==786432u);
+    want=mix(want,cfdV*gustMod,mix(.72,.32,valley));`:`
+    want = mix(want, cfdV * gustMod, 0.72);`}
   }
   v += (want - v) * (1.0 - exp(-dt / 2.5));
   // trees slow the air
@@ -1746,6 +1771,27 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
   v += clamp(gT, vec2f(-600.0), vec2f(600.0)) * 0.02 * dt;
   // (over white-hot ground harder still: up to 26 m/s)
   var up = mix(adv.w, clamp((Tc - 60.0) * 0.02, 0.0, 14.0) + clamp((Tc - 2500.0) * 0.0016, 0.0, 12.0), 0.2) + cfdUp * 0.25 * dt;
+  ${valleyFlow?`// Drive the same field that bends grass, kicks up loose grains
+  // and ripples water. Fade out softly at 14 m over the local surface.
+  if(U.probes[2].w>0.){
+    let travel=U.probes[3].zw;
+    let offset=q-U.probes[0].xy+travel*.065;
+    let r=offset/max(cw,6.);
+    let k=max(0.,1.-.36*dot(r,r))*U.probes[2].w;
+    let slip=travel/max(25.,length(travel));
+    v+=(r+.28*slip)*dt*15.*k*k;
+    up+=dt*4.*k*clamp(dot(r,r)-.36,-.36,1.);
+  }`:''}
+  ${lightPower?`// Warm air spirals up into the light. Feed the existing particle
+  // velocity field so snow, loose petals and smoke all feel the same draft.
+  if(U.probes[0].w>0.){
+    let offset=q-U.probes[1].zw;
+    let radius=max(1.5*cw,min(U.probes[2].z*.65,18.));
+    let r2=dot(offset,offset)/(radius*radius);
+    let strength=U.probes[0].w*max(0.,1.-r2);
+    up+=strength*strength*dt*4.5;
+    v+=(vec2f(-offset.y,offset.x)*.8-offset)*strength*dt*.32;
+  }`:''}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
@@ -2465,7 +2511,14 @@ fn fieldAt(q : vec2f) -> f32 {
   if (gr.x < 1.0) { gr.x = mix(gr.x, 1.0, smoothstep(18.0, 28.0, hag)); }
   let wh = funnel(q, hag);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
-  let wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
+  var wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
+  ${lightPower?`
+  if(U.probes[0].w>0.){
+    // Resolve the central thermal plume below the wind grid resolution.
+    let r=(q-U.probes[1].zw)/clamp(.48*U.probes[2].z,2.,10.);
+    let k=max(0.,1.-dot(r,r))*max(0.,1.-hag/18.)*U.probes[0].w;
+    wnd+=vec4f(vec2f(-r.y,r.x)*2.4,0.,1.65)*k;
+  }`:''}
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   ${SAND_MOTION ? 'var carry = 1.0;' : ''}
   switch kind {

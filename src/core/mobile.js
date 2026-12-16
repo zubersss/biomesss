@@ -4,6 +4,7 @@ const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1';
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
+export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const phaseOn = (step, flag) => through >= step && q.get(flag) !== '0';
 export const terrainDetail = phaseOn(2,'terrain');
 export const lowLod = q.get('lod') === 'low';

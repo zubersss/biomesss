@@ -14,6 +14,7 @@ import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SI
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
+import { squallWeight } from '../core/valley.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
 const BYTES = { rgba16float: 8, r32float: 4, rgba32float: 16, rgba8unorm: 4 };
@@ -917,6 +918,11 @@ export class Sim {
     if (world.hole) u.set(world.hole, SIM_EXTRA);
     const po = SIM_HEAD + MAX_BRUSHES * 12 + 16;
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
+    // Probe positions use xy only. Reuse the spare zw lanes for wind inputs.
+    u[po+2]=squallWeight(world);u[po+3]=world.light?.power||0;
+    if(u[po+3]){u[po+6]=world.light.x;u[po+7]=world.light.z;u[po+10]=world.light.radius;}
+    u[po+11]=pl.flying?Math.max(0,1-(pl.altitude||0)/14)*Math.min(1,.16+(pl.airSpeed||0)/30):0;
+    u[po+14]=pl.vx||0;u[po+15]=pl.vz||0;
     // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state
     // leave the marks alone? Not while a stage of theirs is switched off, nor for two runs after a wake; the water
     // not while time is bent, a portal is open, a bolt or a ring of force or a lift acts anywhere (those are rare and

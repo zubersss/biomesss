@@ -99,6 +99,7 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
+world.light=powers.light;
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
@@ -419,12 +420,6 @@ async function play(placeId) {
     else if (m.id === 'snow' && ['pines','canopy'].includes(params.get('at')) && !params.has('bench')) {
       player.place(1010, map.solidAt(1010, 2240), 2240, .6);
       camera.yaw = .6;
-      if (params.get('at') === 'canopy') {
-        player.takeOff();
-        const rise=params.get('height')==='300'?300:200;
-        player.y += rise; player.altitude = rise; player.vy = 0; player.flyBlend = 1;
-        camera.pitch = rise===300?.81:.61;
-      }
     }
     // The crest in tools/tests/sand-motion.js. Keep the normal start for benchmarks and the home village.
     else if (m.id === 'desert' && params.get('at') === 'dune' && !params.has('bench')) {
@@ -437,6 +432,12 @@ async function play(placeId) {
       player.place(x, map.solidAt(x, z), z, 0);
     }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (params.get('at')==='canopy' && !params.has('bench') && (m.id==='snow' || (dawn && map.world))) {
+      const rise=params.get('height')==='300'?300:200;
+      player.takeOff();
+      player.y+=rise;player.altitude=rise;player.vy=0;player.flyBlend=1;
+      camera.pitch=rise===300?.81:.61;
+    }
     camera.snap(player);
     // A repeatable, short fly-by for the two phone comparison links.
     // Use the existing ground whirl and its simulation slot. No cutscene,
@@ -698,6 +699,8 @@ function frame(t, interval) {
     // (a flyer's own flight steadies them there; this is for those carried up)
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
   const wasFlying = player.flying;
+  around.thermal=0;
+  if (wasFlying && engine.aaa.valley) engine.aaa.valley.flight(player,around,world,engine.worldPos);
   // (while the camera is still on the far side of a doorway the player has gone through, the stick works the way
   // the camera looks carried through the doorway)
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
@@ -1000,6 +1003,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
+        ...(engine.aaa.valley ? ['Valley wind · fair and squall · 5/25/100/300 m'] : []),
         ...(tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id)?'on':'off'}, fluids ${engine.aaa.fluidV2?'v2':engine.aaa.hasFluidFx?'v1':'off'} at ${engine.aaa.fxN}, wake ${engine.wake?.count||0}`
         ] : []),

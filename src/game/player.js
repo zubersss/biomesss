@@ -183,6 +183,11 @@ export class Player {
     const climb = Math.max(5, 0.6 * cruise);
     if (input.jumpHeld) wy += climb;
     if (input.descend) wy -= climb;
+    // Lift and sink are controllable in cruise. Holding a climb or descent
+    // overrides them, and releasing the stick still permits a stable hover.
+    if (around.thermal && !input.jumpHeld && !input.descend) {
+      wy += around.thermal*Math.min(1,mag)*smoothstep(2,14,this.airSpeed);
+    }
     // near the top the climb eases off
     wy = Math.min(wy, (top - this.y) * 1.5);
     // the wind carries a flyer: hardly in a breeze, more than half its speed in a storm

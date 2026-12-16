@@ -11,6 +11,7 @@ import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
 import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
 import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
+import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
 import { scatter, lightPower } from '../core/mobile.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace} from '../core/mobile.js';
@@ -458,6 +459,7 @@ export class Engine {
         const lWake=layout(device,'fluid wake',[L.ubo(0,'v'),L.tex(1,'f','float','2d-array'),L.samp(2,'f'),
           L.tex(3,'f'),L.samp(4,'f')]);
         this.wake=new WindWake(map,this.sim);
+        this.wake.valley=aaa.valley;
         this.wakeBuffer=uniformBuffer(device,'wind volumes',this.wake.data.length);
         this.bgWake=bindGroup(device,'fluid wake',lWake,[this.wakeBuffer,aaa.fluidFxTex.view,this.sFol,this.noiseTex.view,this.sTri]);
         groups.push(lWake);
@@ -687,7 +689,7 @@ export class Engine {
     if (this.wake) {
       if (this.parts.particles) {
         const scale=this.weatherBudget.scale*(1-.7*u[74]);
-        const count=this.wake.update(scene.dt,scene.player,wnd,Math.abs(u[419]),scale,scene.whirls,this.sim.streams,this._rings);
+        const count=this.wake.update(scene.dt,scene.player,wnd,Math.abs(u[419]),scale,scene.whirls,this.sim.streams,this._rings,squallWeight(scene.world));
         this.wake.data[0]=this.weatherCount;
         this.weatherCount+=count;
         if(this.weatherCount)device.queue.writeBuffer(this.wakeBuffer,0,this.wake.data,0,4+WAKE_STRIDE*count);
