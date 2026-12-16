@@ -26,7 +26,7 @@ import { SCHEDULES } from './gpu/sim.js';
 import { STEAM_TAG } from './gpu/wgsl/common.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
-import { testScript, quickScript, checkScript, costsScript, FlightPilot, swordSegment } from './game/benchscript.js';
+import { testScript, quickScript, checkScript, costsScript, flowScript, FlightPilot, swordSegment } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
 import { cityStart } from './game/city.js';
 import { HazeFloor } from './game/air.js';
@@ -430,7 +430,8 @@ async function play(placeId) {
     }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     if (params.get('at')==='canopy' && !params.has('bench') && (m.id==='snow' || (dawn && map.world))) {
-      const rise=params.get('height')==='300'?300:200;
+      const metres=Number(params.get('height'));
+      const rise=Number.isFinite(metres)&&metres>=50&&metres<=300 ? metres : 200;
       player.takeOff();
       player.y+=rise;player.altitude=rise;player.vy=0;player.flyBlend=1;
       camera.pitch=rise===300?.81:.61;
@@ -952,9 +953,9 @@ const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLan
 async function startBenchmark(kind) {
   if (glMode) {shell.toast('The simulation benchmark requires WebGPU.',4000);return;}
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
-  const quick = kind === 'quick', costs = kind === 'costs';
+  const quick = kind === 'quick', costs = kind === 'costs', flow = kind === 'flow';
   // the quick check and the Costs run go where the work is: the newest place (the full benchmark stays on the test ground for now)
-  const where = params.get('benchplace') || params.get('place') || (kind === 'check' || costs ? 'prairie' : 'test');
+  const where = params.get('benchplace') || params.get('place') || (kind === 'check' || costs || flow ? 'prairie' : 'test');
   await play(kind === 'full' ? 'test' : where);
   if (glMode) return;
   if (!playing) return;
@@ -984,7 +985,8 @@ async function startBenchmark(kind) {
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
   // Either optional test fills the fourth and final Costs slot.
   const testLight = lightPower && params.get('benchlight') === '1' && !params.has('benchsword');
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light:testLight }) : testScript(+(params.get('benchsecs') || 600));
+  const script = flow ? flowScript(map.meta.id, lightPower) :
+    quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light:testLight }) : testScript(+(params.get('benchsecs') || 600));
   if (params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob('resolution');
   let resKept = -1;
@@ -1021,10 +1023,11 @@ async function startBenchmark(kind) {
     teleport: (x, z, yaw) => { camVia = -1; camera.wallK = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
     mark: label => events.mark(label),
     info: () => ({
-      title: kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
+      title: flow ? 'FLOW' : kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         around.collision?.report() || 'terrain collision: legacy',
+        ...(flow ? [`Flow finish · ${Math.round(player.altitude)} m · ${engine.renderW}×${engine.renderH} scene · twilight ${(scene.sky.twilight||0).toFixed(2)}`] : []),
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,
@@ -1032,7 +1035,8 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
-        ...(engine.aaa.valley ? ['Valley wind · fair and squall · 5/25/100/300 m'] : []),
+        ...(engine.aaa.valley ? [engine.aaa.valley.front ?
+          'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),
         ...(engine.aaa.forestLight ? ['Forest light · 64 directions per tree'] : []),
         ...(engine.aaa.corona ? [`Light · visual only · steady=${+steadySky} twilight=${+twilight}`] : []),
         ...(tempest || windProfile(map.meta.id) ? [

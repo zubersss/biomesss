@@ -11,7 +11,8 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport } from '../core/mobile.js';
+import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts } from '../core/mobile.js';
+import { Front, FRONT_BYTES, SURFACE_OFFSET } from '../core/front.js';
 import { forestLayers,frondLayers } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
@@ -942,7 +943,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
@@ -954,6 +955,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0',forestLight) : null,
     corona && tempest ? fetchBin('./assets/aaa/corona.webp',false) : null,
     boughs && forestLight && biomeId==='jungle' ? fetchBin('./assets/aaa/fronds.bin',false) : null,
+    fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx] = await Promise.all([
@@ -968,7 +970,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
 
   // Neutral fallback buffers (1 element; shaders check arrayLength(buf) to enable seamlessly!)
   const giBuf = makeBuf(device, 'aaa far GI + bent normals', wp ? wp.giInterleaved : new Uint32Array([0xff000000, 0x80ff8080]));
-  const windBuf = makeBuf(device, 'aaa 3d cfd wind', wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([0x00808080]));
+  const front=atmWind?.length===FRONT_BYTES&&wp?.aloft&&wp.windRaw.byteLength===SURFACE_OFFSET ? new Front(atmWind) : null;
+  const windBuf = makeBuf(device, 'aaa 3d cfd wind', front ? front.extend(wp.windRaw) : wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([0x00808080]));
   const pbrBuf = makeBuf(device, 'aaa ai pbr terrain atlas', pb.data ? pb.data : new Uint32Array([0xc0808080, 0xff808080]));
   const waterBuf = makeBuf(device, 'aaa fft water + caustics', wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([0x80008080]));
 
@@ -1003,7 +1006,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     corona:!!fx.hasCorona,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun, radiance: !!wp?.bakeSun,
-    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft) : null,
+    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft,front) : null,
     groundStatus: ground.status,
     pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid, canopy: pine.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,

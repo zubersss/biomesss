@@ -95,7 +95,7 @@ export class FlightPilot {
         if (player.altitude > high - 10) { this.holdYaw = toward(to); next(f.hold ? 'hold' : 'across'); }
         break;
       case 'hold':            // (hold only) let go: a hover at the height, looking across toward `to`, the height kept
-        yaw = this.holdYaw; pitch = 0.1;
+        yaw = this.holdYaw; pitch = f.hold.pitch ?? 0.1;
         rise = player.altitude < high - 15;
         break;
       case 'across': {        // level at the height, at full speed
@@ -247,6 +247,24 @@ export function costsScript(place = 'test', { settle = 0, light = false } = {}) 
       { name: 'Light on and off', face:p.yaw, pitch:.32, dur:1,
         costs:{ parts:['lamp'], leg:'charged Light nearby', sweep:false } },
     ] : []),
+  ];
+}
+
+// One minute of actual play. Leave the governor and the sky running
+// throughout, including the climb through the storm. No part switches.
+export function flowScript(place, light) {
+  const p = COST_SPOTS[place] || COST_SPOTS.prairie;
+  const spot = { face:p.yaw, pitch:.16 };
+  const hold = (power, seconds, dir, t=.6) => ({ t, power, hold:seconds, dir, area:.23, pitch:.16 });
+  return [
+    { ...spot, name:light?'Charge Light':'At rest', at:p.at, yaw:p.yaw, dur:7,
+      casts:light?[{ t:1, power:11, hold:3, area:.57, pitch:.32 }]:[] },
+    { ...spot, name:'Whirl and release', dur:7, casts:[hold(WIND,4.5)] },
+    { ...spot, name:'Gather and release', dur:7, casts:[hold(GRAV,4.5)] },
+    { ...spot, name:'Lift and crush', dur:7, casts:[hold(GRAV,2.5,[0,1]), hold(GRAV,2,[0,-1],4)] },
+    { ...spot, name:'Crosswind', dur:5, casts:[hold(WIND,3.5,[1,0])] },
+    { ...spot, name:'Storm', dur:8, casts:[{ t:.5, power:BOLT, hold:5.3, pitch:.08, area:1 }] },
+    { name:'Climb through the storm', dur:19, fly:{ to:p.to, hold:{ height:300, pitch:.6 } } },
   ];
 }
 

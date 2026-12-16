@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, valleyFlow, orbit, localForces } from '../../core/mobile.js';
+import { scatter, meadow, valleyFlow, orbit, localForces, fronts } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -1684,10 +1684,21 @@ fn cfdTap(g:vec2f, bank:u32) -> vec4f {
   let c11 = unpack4x8unorm(windCfd[bank+(y1 << 9u) + x1]);
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
+${fronts?`fn frontCell(q:vec2f)->vec4f{
+  let grid=clamp(q/48.-.5,vec2f(0.),vec2f(63.));
+  let p=min(vec2u(grid),vec2u(62u));
+  let w=grid-vec2f(p);
+  let i=786432u+p.y*64u+p.x;
+  let a=mix(unpack4x8unorm(windCfd[i]),unpack4x8unorm(windCfd[i+1u]),w.x);
+  let b=mix(unpack4x8unorm(windCfd[i+64u]),unpack4x8unorm(windCfd[i+65u]),w.x);
+  let f=mix(a,b,w.y);
+  // Signed 6,6,12 units per metre/second to the legacy 24,24,10 scale.
+  return vec4f((f.xyz*255.-128.)/vec3f(288.,288.,240.)+.5,f.w);
+}`:''}
 fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
   let far=fract(worldXZ/worldSize)*512.-.5;
   ${valleyFlow?`
-  if(arrayLength(&windCfd)==786432u){
+  if(arrayLength(&windCfd)==786432u${fronts?' || arrayLength(&windCfd)==790528u':''}){
     let q=worldXZ-9216.;
     let d=min(q,3072.-q);
     let edge=min(d.x,d.y);
@@ -1696,6 +1707,10 @@ fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
       let squall=U.probes[0].z;
       var local=cfdTap(uv,select(262144u,524288u,squall>=1.));
       if(squall>0. && squall<1.){local=mix(local,cfdTap(uv,524288u),squall);}
+      ${fronts?`if(arrayLength(&windCfd)==790528u){
+        let cell=frontCell(q);
+        local=mix(local,cell,.48+.26*cell.w);
+      }`:''}
       if(edge>=150.){return local;}
       return mix(cfdTap(far,0u),local,smoothstep(0.,150.,edge));
     }
@@ -1767,7 +1782,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     // The live solver applies both again. Keep most of its prevailing
     // wind here so uncovered sand can still lift in an ordinary gust.
     let home=abs(q+U.world.xy-10752.);
-    let valley=select(0.,1.-smoothstep(1386.,1536.,max(home.x,home.y)),arrayLength(&windCfd)==786432u);
+    let valley=select(0.,1.-smoothstep(1386.,1536.,max(home.x,home.y)),arrayLength(&windCfd)==786432u${fronts?' || arrayLength(&windCfd)==790528u':''});
     want=mix(want,cfdV*gustMod,mix(.72,.32,valley));`:`
     want = mix(want, cfdV * gustMod, 0.72);`}
   }

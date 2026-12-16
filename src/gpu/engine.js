@@ -634,6 +634,10 @@ export class Engine {
     if (this.parts.plants && nInst) this.flowers.prepare(cam, scene.world.cam, this.lod._planes, this.plantReach); else { this.flowers.count = 0; this.flowers.count2 = 0; this.flowers.count3 = 0; this.sim.floraOn = false; this.sim.giantsOn = false; this.sim.grassOn = false; this.flowers.noRings(); }
     this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn || this.flowers.farCount > 0) && (this.plantReach ?? 1) > 0.36);   // (village yards, paths and crops for the grass: look-5; off at the plants knob's lowest level)
     const u = this.frameUBO.data, sky = scene.sky;
+    const front=this.aaa.valley?.front;
+    if(front?.prepare(scene.world.time,squallWeight(scene.world))){
+      device.queue.writeBuffer(this.aaa.windBuf,this.aaa.windBuf.size-front.surface.byteLength,front.surface);
+    }
     u.set(cam.viewProj, 0);
     if(steadySky)skyRays(u,cam);else u.set(cam.invViewProj, 16);
     u[39]=sky.twilight||0;

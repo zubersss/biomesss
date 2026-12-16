@@ -10,9 +10,11 @@ export function squallWeight(world){
   return clamp(Math.max(world?.sky?.squall||0,(world?.rain||0)*1300));
 }
 export class ValleyWind {
-  constructor(data){
+  constructor(data,front=null){
     if(data.length!==6*layer)throw Error('Wind layer count');
     this.data=data;
+    this.front=front;
+    this.gust=new Float32Array(4);
     this.fair=new Float32Array(4);
     this.wet=new Float32Array(4);
     this.pilot=new Float32Array(4);
@@ -41,18 +43,27 @@ export class ValleyWind {
       const n=mix(this.fair[c],this.wet[c],storm)/255;
       out[c]=c===3?n:(n-.5)*(c===2?20:48);
     }
+    if(this.front){
+      const wind=this.front.sample(this.gust,x,z,height,storm);
+      const weight=.56+.26*wind[3];
+      out[0]=mix(out[0],wind[0],weight);
+      out[1]=mix(out[1],wind[1],weight);
+      out[2]=mix(out[2],wind[2],weight);
+      out[3]=Math.max(out[3]*.61,wind[3]);
+    }
     return ease(clamp(edge/150))*ease(clamp((height-5)/20))*ease(clamp((520-height)/220));
   }
   // Preserve active local gusts at low altitude. In cruise, crosswind, lift
   // and sink from the valley replace the surface sample under the flyer.
   flight(p,around,world,origin){
     const a=this.pilot;
+    if(this.front)this.front.setTime(world.time);
     const k=this.sample(a,p.x+origin[0]-9216,p.z+origin[1]-9216,p.altitude,squallWeight(world));
     around.thermal=0;
     if(k<=0)return;
     const phase=.034*(p.x+origin[0])+.017*(p.z+origin[1])+world.time*1.8;
     const flutter=Math.sin(phase)*.63+Math.sin(phase*1.76)*.37;
-    const gust=1+.32*flutter*a[3];
+    const gust=1+(this.front ? .11 : .32)*flutter*a[3];
     around.windX=mix(around.windX,a[0]*gust,k);
     around.windZ=mix(around.windZ,a[1]*gust,k);
     // A relaxed grip still holds altitude. Momentum in forward flight

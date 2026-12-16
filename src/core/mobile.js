@@ -12,6 +12,7 @@ export const nightAir = twilight && q.get('nightair') !== '0';
 export const stillClouds = steadySky && q.get('balance') !== '0';
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
+export const fronts = valleyFlow && q.get('front') !== '0';
 export const relief = rayBake && q.get('relief') !== '0' && !q.has('ground');
 export const transport = relief && q.get('transport') !== '0';
 export const forestLight = dawn && q.get('forestlight') !== '0' && q.get('imp') !== '1024' && q.get('canopy') !== '0';
