@@ -13,7 +13,8 @@ import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
 import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower } from '../core/mobile.js';
+import { scatter, lightPower, castShadow } from '../core/mobile.js';
+import { writeCaster } from './lamp-shadow.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace} from '../core/mobile.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
@@ -698,7 +699,7 @@ export class Engine {
     if(this.aaa.bakeSun)u.set(this.aaa.bakeSun,596);
     if(this.aaa.micro)u[599]+=1;
     u[603]=0;
-    if(lightPower && scene.light?.power>0){
+    if(lightPower && scene.light?.power>0 && this.parts.lamp!==false){
       scene.light.write(u,this.frameUBO.u32,this.weatherCount);
       this.weatherCount+=10;
     }
@@ -709,9 +710,6 @@ export class Engine {
     this.marchW = cwv; this.marchH = chv;
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
-    device.queue.writeBuffer(this.frameUBO, 0, u);
-    // the view through a doorway of space, if one is in view (its own uniforms and choice of land)
-    const portals = scene.world && scene.world.portals; this.portal.prepare(portals, u, cam, w, h);
 
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
@@ -731,6 +729,10 @@ export class Engine {
     const sw = scene.world.sword; if (sw) fu.set(sw.pose, 8); else { fu[8] = 0; fu[9] = 0; fu[10] = 0; fu[11] = 0; }
     this.robe.step(scene.dt || 1 / 30, pl, fu);
     this.traveller?.step(this, scene, fu);
+    if (castShadow && u[603]>0) writeCaster(u, this.parts.figure && this.traveller?.motion, pl.yaw);
+    device.queue.writeBuffer(this.frameUBO, 0, u);
+    // Prepare both views from the same animation sample.
+    const portals = scene.world && scene.world.portals; this.portal.prepare(portals, u, cam, w, h);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene.player);
     this.waterBalls?.prepare(scene.world.waterBalls);

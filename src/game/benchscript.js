@@ -231,7 +231,7 @@ const COST_SPOTS = {
 };
 // settle: seconds the governor is first left at work at the ground spot to find the phone's own levels (when it had
 // none remembered for the place); quality is frozen from the first block on.
-export function costsScript(place = 'test', { settle = 0 } = {}) {
+export function costsScript(place = 'test', { settle = 0, light = false } = {}) {
   const p = COST_SPOTS[place] || COST_SPOTS.test;
   return [
     ...(settle > 0 ? [{ name: 'the governor finds its levels', dur: settle, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : []),
@@ -240,6 +240,13 @@ export function costsScript(place = 'test', { settle = 0 } = {}) {
     { name: 'every power over the whole map, the storm last', dur: 34, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch,
       casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...(dir ? { dir } : {}) })) },
     { name: 'under the storm: each part off and on', dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: 'under a storm over the whole map, every power cast', sweep: false } },
+    // Finish the normal route first. Casting another power ends the storm.
+    ...(light ? [
+      { name: 'charge Light nearby', at: p.at, yaw:p.yaw, face:p.yaw, pitch:.32, dur:4,
+        casts:[{ t:.7, power:11, hold:2.5, area:.57, pitch:.32 }] },
+      { name: 'Light on and off', face:p.yaw, pitch:.32, dur:1,
+        costs:{ parts:['lamp'], leg:'charged Light nearby', sweep:false } },
+    ] : []),
   ];
 }
 

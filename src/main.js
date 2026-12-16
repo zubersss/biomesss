@@ -6,7 +6,7 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
-import { phonePace, mobileLand, dawn, lightPower } from './core/mobile.js';
+import { phonePace, mobileLand, dawn, lightPower, castShadow, lightHeat } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -938,6 +938,7 @@ shell.onChoose = id => { sound.start(); play(id); };
 // kind: 'full' (ten minutes), 'check' (a few minutes, no ladder), 'costs' (about five and a half minutes: what each part costs,
 // quality held still), 'quick' (seconds, for trying the benchmark itself)
 const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLand: 'far land (beyond the window)', trees: 'trees', groves: 'far groves', plants: 'plants (all, trees too)',
+  lamp: 'Light drawing only (same simulation)',
   flowers: 'flowers and grass squares', folkNear: 'folk and houses near', folkFar: 'villages afar', sky: 'sky', clouds: 'clouds (march and history)', particles: 'particles', rest: 'resting tiles (sim; negative: it saves)',
   leafCards: 'leaf cards, bushes, ferns (the land behind them shows instead)', farTrees: 'trees from afar (one card each)', treeShadows: "the trees' shadows" };
 async function startBenchmark(kind) {
@@ -973,7 +974,9 @@ async function startBenchmark(kind) {
   }
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
-  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle }) : testScript(+(params.get('benchsecs') || 600));
+  // Either optional test fills the fourth and final Costs slot.
+  const testLight = lightPower && params.get('benchlight') === '1' && !params.has('benchsword');
+  const script = quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light:testLight }) : testScript(+(params.get('benchsecs') || 600));
   if (params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob('resolution');
   let resKept = -1;
@@ -981,7 +984,8 @@ async function startBenchmark(kind) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}`,
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` +
+      (testLight && powers.light.power > 0 ? `, Light ${Math.round(100*powers.light.charge)}%, ${Math.hypot(powers.light.x-player.x,powers.light.z-player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} heat=${+lightHeat}` : ''),
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => { if (name === 'rest') { if ('rest' in engine.sim) engine.sim.rest = on; } else engine.parts[name] = on; },

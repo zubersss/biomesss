@@ -4,6 +4,7 @@ const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1';
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
+export const castShadow = lightPower && q.get('castshadow') !== '0';
 export const lightHeat = lightPower && q.get('heat') !== '0';
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';

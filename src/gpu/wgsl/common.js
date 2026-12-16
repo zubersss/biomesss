@@ -1,7 +1,8 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower } from '../../core/mobile.js';
-export const FRAME_FLOATS = lightPower ? 864 : 608;
+import { lightPower, castShadow } from '../../core/mobile.js';
+import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
+export const FRAME_FLOATS = (lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -110,8 +111,10 @@ struct Frame {
   lamp : vec4f,      // world position, strength
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower?'lampMask : array<vec4u,64>,':''}
+  ${castShadow?'caster : array<vec4f,9>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+${castShadow?CASTER:''}
 // Keep shadow lookup off pixels outside the local light. A finite area
 // source avoids an infinite hot spot at contact. The last metre fades out.
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
@@ -120,6 +123,7 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   let d2=dot(d,d);
   let r=F.lampInfo.x;
   if(F.lamp.w<=0. || d2>=r*r){return vec3f(0.);}
+  let dir=d*inverseSqrt(max(d2,.001));
   var vis=1.;
   if(surface){
     let local=clamp(8.-d.xz*(8./r),vec2f(0.),vec2f(15.999));
@@ -128,8 +132,8 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
     let a=unpack4x8unorm(packed);
     let w=fract(local);
     vis=.12+.88*mix(mix(a.x,a.y,w.x),mix(a.z,a.w,w.x),w.y);
+    ${castShadow?'vis*=travellerShade(-dir,sqrt(max(.001,d2)));':''}
   }
-  let dir=d*inverseSqrt(max(d2,.001));
   let edge=1.-d2/(r*r);
   let direct=max(0.,dot(dir,normal)*.85+.15);
   let diffuse=(.13+direct)*vis;
