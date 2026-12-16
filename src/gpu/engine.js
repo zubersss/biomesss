@@ -923,7 +923,9 @@ export class Engine {
   // filled): everything on the GPU that is held in window coordinates moves along with it.
   shift(dx, dz) {
     const map = this.map, n = map.n, sim = this.sim;
+    const tShift=performance.now();
     sim.shift(dx, dz);
+    this.shiftSimMs=performance.now()-tShift;
     this.wake?.shift(dx,dz);
     // the ground's kinds, as the pictures that never change are moved (through the scratch picture of its format)
     if (map.paint) {
@@ -943,7 +945,9 @@ export class Engine {
     this.worldPos[0] += dx; this.worldPos[1] += dz;
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     if (this.portal) this.portal.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    const tPlants=performance.now();
     this.plants.reload(map.plants);
+    this.shiftPlantsMs=performance.now()-tPlants;
     this.flowers.shift(dx, dz);
     // (pieces of the land kept while the window was away come back with their flowers and grass: mark them grown again)
     const gb = sim.grownBack;

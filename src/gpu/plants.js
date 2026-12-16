@@ -3304,6 +3304,52 @@ export class Plants {
 
   // The window has moved: its plants are new (pl: as map.plants). The places are written again (into a bigger
   // buffer when they no longer fit), and each kind takes its new chunks.
+  // A large jungle window can contain over 750,000 plants. Prepare its
+  // size and lookup tables off the move frame, never editing the live ones.
+  prepareReload(pl,until) {
+    if(!this.pipeline || !this.pCut || !pl || EDGE_ON)return true;
+    if(this._incoming?.pl!==pl){
+      this._incoming={pl,work:this._indexPlants(pl),ready:null};
+    }
+    const job=this._incoming;
+    if(job.ready)return true;
+    do{
+      const step=job.work.next();
+      if(step.done){job.ready=step.value;job.work=null;break;}
+    }while(performance.now()<until);
+    return !!job.ready;
+  }
+  *_indexPlants(pl){
+    const n=pl.data.length/4, step=pl.chunk||64;
+    if(!this._spareSizes || this._spareSizes.length<n)this._spareSizes=new Float32Array(Math.ceil(n*1.05));
+    const sizes=this._spareSizes, index=new Map();
+    // Include dormant kinds too, even when that mesh wasn't loaded.
+    for(let a=0;a<n;a+=16384){
+      const end=Math.min(a+16384,n);
+      for(let i=a;i<end;i++)sizes[i]=pl.data[4*i+2];
+      yield;
+    }
+    let count=0;
+    for(const kind of this.kinds){
+      const ch=pl.kinds.find(k=>k.name===kind.name)?.chunks;
+      const length=ch ? ch.length/4 : 0, grid=new Map();
+      const big=new Float32Array(length), small=new Float32Array(length);
+      for(let c=0;c<length;c++){
+        const a=ch[c*4],end=a+ch[c*4+1];
+        let hi=0,lo=1e9;
+        if(kind.reach>1000)for(let i=a;i<end;i++){
+          const v=sizes[i];
+          hi=Math.max(hi,v);if(v>0)lo=Math.min(lo,v);
+        }
+        big[c]=hi;small[c]=lo<1e9?lo:0;
+        grid.set(Math.floor(ch[c*4+2]/step)*100003+Math.floor(ch[c*4+3]/step),c);
+        count+=end-a;
+        if(count>=8192){count=0;yield;}
+      }
+      index.set(kind.name,{big,small,grid});
+    }
+    return {sizes,index};
+  }
   reload(pl) {
     if (!this.pipeline || !pl) return;
     const { device } = this.engine;
@@ -3315,9 +3361,15 @@ export class Plants {
     if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4;
     for (const k of this.kinds) { const nk = pl.kinds.find(q => q.name === k.name); k.chunks = nk ? nk.chunks : new Float32Array(0); }
-    this._chunkSizes(pl.data);
+    const ready=this._incoming?.pl===pl ? this._incoming.ready : null;
+    this._incoming=null;
+    if(ready)for(const k of this.kinds){
+      const info=ready.index.get(k.name);
+      k.big=info.big;k.small=info.small;k.ext=null;
+    }
+    else this._chunkSizes(pl.data);
     this._pl = pl;
-    this.reapplyCuts();
+    this.reapplyCuts(ready);
   }
 
   // The biggest plant in each chunk of each kind (for letting a whole chunk of trees go at once)
@@ -3603,12 +3655,16 @@ export class Plants {
     this._shadow(pl);
   }
   // the places as drawn (sizes zeroed where cut), each kind's chunks by where they are, and which ranges to upload
-  _shadow(pl) {
+  _shadow(pl,ready) {
     // (the places themselves carry the zeroes, so that the Sword's aim (sword.aimAt) passes through cut trunks; the
     // sizes as the map has them are kept aside, for standing them up again)
     this._data = pl.data; const n4 = pl.data.length >> 2;
-    if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
-    for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    if(ready){
+      this._spareSizes=this._size0;this._size0=ready.sizes;
+    }else{
+      if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
+      for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    }
     // (which places have their map size kept by _keep: none yet, in these new places)
     if (!this._keptAt || this._keptAt.length < n4) this._keptAt = new Uint32Array(n4); else this._keptAt.fill(0);
     if (!this._kept) this._kept = [];
@@ -3616,6 +3672,7 @@ export class Plants {
     this._dirtyLo = new Int32Array(n).fill(-1); this._dirtyHi = new Int32Array(n); this._dirtyList = new Int32Array(n); this._nDirty = 0;
     this._chunkStep = pl.chunk || 64;
     for (const k of this.kinds) {
+      if(ready){k.grid=ready.index.get(k.name).grid;continue;}
       const m = k.grid = new Map(), ch = k.chunks, st = this._chunkStep;
       for (let c = 0; c < ch.length / 4; c++) m.set(Math.floor(ch[c * 4 + 2] / st) * 100003 + Math.floor(ch[c * 4 + 3] / st), c);
     }
@@ -4137,9 +4194,9 @@ export class Plants {
     }
   }
   // After the window moved (reload): the cut ones are found again in the new places (within 0.5 m) and zeroed
-  reapplyCuts() {
+  reapplyCuts(ready) {
     if (!this.pCut || !this._pl) return;
-    this._shadow(this._pl);
+    this._shadow(this._pl,ready);
     const wp = this.engine.worldPos || [0, 0];
     // (the new places came over with the sizes as they stand, which _shadow took for the map's own: where a tree's
     // own was kept (a giant, or one growing back), it is put back. Without this, every move of the window grew the

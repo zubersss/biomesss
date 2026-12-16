@@ -49,6 +49,7 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   const forestStart=canopyFit && phonePace && engine.map?.meta?.id==='jungle' &&
     !params.has('res') && !params.has('nogov') && params.get('clarity')!=='1';
   const responsive=phonePace && params.get('startfit')!=='0';
+  const poolFit=responsive && params.get('poolfit')!=='0';
   const start=forestStart && engine.resLevel===2 && engine.cw*engine.ch*pixels[2]>560000 ? 3 : engine.resLevel;
   const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: Math.min(limit-1,start),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
@@ -64,14 +65,18 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
         engine.cw*engine.ch*pixels[2]>560000)governor.force('resolution',3);
     governor.settle();
   };
-  governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
+  const particles=governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
     apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; },
     context: responsive ? (ctx,k)=>{
       // The probe measures actual screen coverage. Testing a quarter
       // pool over empty air can mistake an unrelated hitch for its cost.
-      if(engine.sim.seeThrough<.025 || (governor.utilLong<.94 && governor.lateRecent<.03))
+      // lateRecent is a fading count per 90 frames, not a fraction.
+      const comfortable=poolFit ? governor.utilLong<1 && governor.lateRecent<3 :
+        governor.utilLong<.94 && governor.lateRecent<.03;
+      if(engine.sim.seeThrough<.025 || comfortable)
         k.uselessUntil=Math.max(k.uselessUntil,governor.frame+2);
     } : null });
+  if(poolFit)governor.phoneParticles=particles;
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
   governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
   // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost: a body is lit at its

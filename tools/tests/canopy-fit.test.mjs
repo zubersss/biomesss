@@ -39,6 +39,38 @@ g.frame+=3;
 g.scene.sim.seeThrough=.6;g.scene.portal.seen=true;
 particles.context({},particles);portals.context({},portals);
 assert.ok(particles.uselessUntil<g.frame&&portals.uselessUntil<g.frame);
+// Replay two isolated late frames followed by healthy Whirl coverage.
+// At 84% busy the two early misses must not cut down the particle pool.
+function route(query){
+  const gov=start('jungle',query);
+  gov.least=65536;
+  gov.setReference(.15);
+  gov.setContextSource(c=>{c.place='jungle';});
+  for(let i=0;i<360;i++){
+    gov.scene.sim.seeThrough=i<235?0:.4;
+    gov.workSample(28,.15);
+    gov.update(i===32||i===70?50:33.34,6,44,16.67);
+    gov.least=Math.min(gov.least,gov.scene.sim.particleCount);
+  }
+  return gov;
+}
+const stable=route('');
+assert.equal(stable.least,65536);
+assert.equal(route('poolfit=0').least,16384);
+// Genuine pressure can still halve the pool. A trial restores full
+// density after the GPU has room again, even at a low thermal estimate.
+let firstDrop=0;
+for(let i=0;i<80&&!firstDrop;i++){
+  stable.workSample(36,.15);
+  stable.update(50,6,62,16.67);
+  firstDrop=stable.knob('particles').level;
+}
+assert.equal(firstDrop,1);
+for(let i=0;i<540;i++){
+  stable.workSample(26,.15);
+  stable.update(33.34,5,42,16.67);
+}
+assert.equal(stable.scene.sim.particleCount,65536);
 assert.equal(start('jungle','clarity=1').knob('resolution').level,0);
 for(const g of [start('prairie'),start('jungle','nogov'),start('jungle','res=2')]){
   assert.equal(g.knob('resolution').level,2);

@@ -63,3 +63,37 @@ assert.ok(old.work&&!old.plants);
 assert.deepEqual(pre.plants,movePlants(source,0,384,size,[]));
 assert.deepEqual(source.data,before);
 console.log('Plant order, chunk positions, cancelled moves and per-frame batches verified.');
+
+// Exercise the real renderer's window swap, including an abandoned
+// precomputation, a changed tree and an unloaded mesh.
+const {Plants}=await import('../../src/gpu/plants.js');
+function renderer(){
+  const device={queue:{writeBuffer(){}}};
+  return Object.assign(new Plants({device}),{
+    pipeline:true,pCut:true,inst:{size:32*1024*1024},cutTreesList:[],nStumps:0,nHidden:0,
+    kinds:[{name:'oak',reach:9000},{name:'birch',reach:9000},{name:'absent',reach:9000}],
+  });
+}
+const live=renderer(),control=renderer();
+live.reload(source);
+control.reload(source);
+for(const dx of [384,-384,0]){
+  const next=movePlants(source,dx,0,size,extra);
+  const current=live._size0.slice(0,live.count);
+  assert.equal(live.prepareReload(source,-1),false);
+  let steps=0;
+  while(!live.prepareReload(next,-1))assert.ok(++steps<200);
+  assert.ok(steps>1);
+  assert.deepEqual(current,live._size0.slice(0,live.count));
+  live.reload(next);control.reload(next);
+  assert.deepEqual(live._size0.slice(0,live.count),control._size0.slice(0,control.count));
+  for(let i=0;i<live.kinds.length;i++)for(const key of ['big','small','chunks','grid','chunkBase']){
+    assert.deepEqual(live.kinds[i][key],control.kinds[i][key]);
+  }
+  const k=live.kinds[0],index=k.chunks[0];
+  const saved=live._size0[index];
+  live._setSize(0,0,index,0);
+  assert.equal(live._size0[index],saved);
+  live._setSize(0,0,index,saved);
+}
+console.log('Live and prepared renderer indices match.');

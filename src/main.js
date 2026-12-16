@@ -649,7 +649,9 @@ function followWindow() {
   // hold: the move frame itself then only swaps the arrays and writes the strips; once both are done, a call costs
   // nothing. The frame that finishes them does not move as well.)
   const key = stream.x0 + ',' + stream.z0 + '>' + wx + ',' + wz, until = performance.now() + AHEAD_MS;
-  if (!stream.ahead(map, wx, wz, until) || !engine.sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until)) { followWindow.ahead = null; return; }
+  if (!stream.ahead(map, wx, wz, until) ||
+      (phonePace && params.get('plantprep')!=='0' && params.get('indexprep')!=='0' && !engine.plants.prepareReload(pre.plants,until)) ||
+      !engine.sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until)) { followWindow.ahead = null; return; }
   if (followWindow.ahead !== key) { followWindow.ahead = key; return; }
   // (what the player changed in the pieces about to leave is copied out: a frame or two)
   if (!engine.sim.keepReady(wx, wz)) return;
@@ -665,7 +667,9 @@ function followWindow() {
   if (folk) folk.shift(dx, dz);
   for (let i = 0; i < 4; i++) { world.whirls[i * 4] -= dx; world.whirls[i * 4 + 1] -= dz; }
   world.splashes.shift(dx, dz);
-  events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
+  const move=`${(performance.now()-t).toFixed(1)} ms total, sim ${engine.shiftSimMs.toFixed(1)} ms, plants ${engine.shiftPlantsMs.toFixed(1)} ms`;
+  events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${move})`);
+  if(bench?.running && params.get('bench')==='flow')bench.note('window move · '+move);
 }
 function showGrain(a){
   camera.inspectGround(a.x,a.y,a.z,.0254,1.25,canvas.clientWidth/Math.max(1,canvas.clientHeight));
@@ -1031,7 +1035,8 @@ async function startBenchmark(kind) {
       lines: [
         around.collision?.report() || 'terrain collision: legacy',
         ...(flow ? [`Flow finish · ${Math.round(player.altitude)} m · ${engine.renderW}×${engine.renderH} scene · twilight ${(scene.sky.twilight||0).toFixed(2)}`,
-          `Phone · plantprep=${+(phonePace && params.get('plantprep')!=='0')} startfit=${+(phonePace && params.get('startfit')!=='0')}`] : []),
+          `Phone · plantprep=${+(phonePace && params.get('plantprep')!=='0')} startfit=${+(phonePace && params.get('startfit')!=='0')}`,
+          `Pool recovery ${governor.phoneParticles?'on':'off'} · plant index ahead ${phonePace && params.get('plantprep')!=='0' && params.get('indexprep')!=='0'?'on':'off'}`] : []),
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,

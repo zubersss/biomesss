@@ -372,6 +372,15 @@ export class Governor {
     if (this.trial) { this._trialWork(late, saturated); return; }
     if (this.wait > 0) { this.wait--; if (!saturated) return; }
 
+    // Test the next denser pool after a busy spell. Actual headroom and
+    // steady cadence can return before the long-run heat estimate moves.
+    const pool=this.phoneParticles;
+    if(pool && pool.level>0 && this.frame>=pool.blockedUntil &&
+        this.lateRecent<.5 && this.util<.86 && this.utilLong<.86){
+      this._begin(pool,pool.level-1,+1,'recover phone particles',this.work);
+      return;
+    }
+
     // Normalized work can exceed the heat budget even when the GPU has
     // time left at the current clock. Shed optional detail first on a small
     // phone canvas. Saturation or repeated late frames can still lower it.
@@ -432,7 +441,8 @@ export class Governor {
     if (this.heldAt >= t.start) t.held = true;
     // A step up fits only if the phone answers it with a faster clock: still busier than 78 % of the frame at the end
     // of the trial means it had none to give.
-    let full = saturated || (t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78);
+    let full = t.dir>0 && k===this.phoneParticles ? this.util>.96 && this.utilLong>.94 :
+      saturated || (t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78);
     const lateFail = t.lateDuring >= 2 + t.lateBefore * (age - t.settle) / 90 * 1.5;
     // The clock still well under its recent best: give the phone time to clock up (twice 30 frames at most).
     if (t.dir > 0 && full && !lateFail && this._lagging() && t.ext < 60) { if (age >= t.settle + t.measure + t.ext) t.ext += 30; full = false; }
@@ -630,7 +640,8 @@ export class Governor {
         save = this.work * (1 - k.pixels[to] / k.pixels[k.level]);
       } else {
         let need = this.work - fit - k.gainMs[k.level]; save = this._rankGain(k, k.level);
-        while (to < k.levels - 1 && to - k.level < 3 && need > 0) { need -= k.gainMs[to]; loss += k.loss[to]; save += this._rankGain(k, to); to++; }
+        const steps=k===this.phoneParticles ? 1 : 3;
+        while (to < k.levels - 1 && to - k.level < steps && need > 0) { need -= k.gainMs[to]; loss += k.loss[to]; save += this._rankGain(k, to); to++; }
       }
       const r = loss / Math.max(save, 0.05);
       if (!best || r < bestR) { best = k; bestTo = to; bestR = r; }
