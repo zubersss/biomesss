@@ -6115,6 +6115,8 @@ var castShadow = lightPower && q.get("castshadow") !== "0";
 var wideLight = lightPower && q.get("spread") !== "0";
 var twilight = dawn && q.get("twilight") !== "0";
 var steadySky = dawn && q.get("steady") !== "0";
+var nightAir = twilight && q.get("nightair") !== "0";
+var stillClouds = steadySky && q.get("balance") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
 var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
@@ -36512,6 +36514,8 @@ export {
   wideLight,
   twilight,
   steadySky,
+  nightAir,
+  stillClouds,
   corona,
   valleyFlow,
   relief,

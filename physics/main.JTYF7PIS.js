@@ -134,6 +134,7 @@ import {
   mobileLand,
   mul,
   newsLine,
+  nightAir,
   orbit,
   perspectiveNO,
   perspectiveZO,
@@ -151,6 +152,7 @@ import {
   spinWord,
   startResolution,
   steadySky,
+  stillClouds,
   swordAreaFor,
   swordSlider,
   taperAt,
@@ -165,7 +167,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.PAPH7BOI.js";
+} from "./chunk.BTKDJFKN.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -16302,13 +16304,25 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // while turning, the rim on the rig was clean and soft). Back within a few frames of stopping.)
 // The same light on both sides of the horizon. Compress the radiance of
 // the cloud itself before applying coverage so the low-opacity rim stays soft.
-fn cloudTone(c:vec4f)->vec4f {
+fn cloudTone(c:vec4f,up:f32)->vec4f {
   ${twilight ? `if(F.sunDir.w>0.){
     let a=max(1.-c.a,.035);
     let energy=dot(c.rgb,vec3f(.27,.65,.08));
     let low=smoothstep(0.,.65,F.sunDir.w);
+    ${nightAir ? `// Through a longer path, the sky behind a thin cloud and
+    // the light scattered from it converge. This also keeps distant
+    // patches near the horizon from standing out as black squares.
+    let moon=smoothstep(.65,1.,F.sunDir.w);
+    let dusk=mix(vec3f(1.06,.97,.94),vec3f(.129,.165,.223),moon);
+    let l=c.rgb*dusk/(1.+(.54+.24*moon)*energy/a);
+    let edge=1.-smoothstep(.008,.157,abs(up));
+    let cover=max(0.,1.-c.a);
+    let horizon=mix(F.skyMid.rgb,F.skyHorizon.rgb,.47)*cover;
+    let bounce=(F.skyTop.rgb*.095+F.skyMid.rgb*.088)*cover;
+    let lit=mix(l+bounce,horizon,edge*mix(.48,.72,moon));
+    return vec4f(mix(c.rgb,lit,low),c.a);` : `
     let tint=mix(vec3f(1.),vec3f(.207,.239,.286),smoothstep(.65,1.,F.sunDir.w));
-    return vec4f(c.rgb*mix(vec3f(1.),tint/(1.+.52*energy/a),low),c.a);
+    return vec4f(c.rgb*mix(vec3f(1.),tint/(1.+.52*energy/a),low),c.a);`}
   }` : ""}
   return c;
 }
@@ -16344,7 +16358,7 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudTone(cloudCrisp(c0, d0, d));
+  let c = cloudTone(cloudCrisp(c0, d0, d),(world.y-F.cam.y)/max(dist,.01));
   // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
   // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
   let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);
@@ -17902,6 +17916,11 @@ var TerrainLOD = class {
   }
 };
 
+// src/core/cloud-phase.js
+var counter = [0, 1220, 3804, 2584];
+var depthPhase = (frame2) => counter[frame2 & 3];
+var depthSample = (byte) => Math.round(127.5 + (byte - 127.5) * 0.46);
+
 // src/gpu/cloudnoise.js
 var SHAPE_GRAD_GAIN = 16;
 var LUT_U = 32;
@@ -18333,7 +18352,7 @@ async function makeCloudNoise(device) {
   scatterAmb.view = scatterAmb.createView();
   const blue = device.createTexture({ label: "cloud blue noise", size: [64, 64], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const bb = atob(BLUE64), bn = new Uint8Array(bb.length);
-  for (let i = 0; i < bb.length; i++) bn[i] = bb.charCodeAt(i);
+  for (let i = 0; i < bb.length; i++) bn[i] = stillClouds ? depthSample(bb.charCodeAt(i)) : bb.charCodeAt(i);
   device.queue.writeTexture({ texture: blue }, bn, { bytesPerRow: 64 }, [64, 64]);
   blue.view = blue.createView();
   const out = { shape, detail, weather: weather2, blue, scatterLut, scatterAmb, heroAtlas };
@@ -20266,42 +20285,51 @@ fn nightSky(rd:vec3f)->vec3f {
   if(amount<=0.){return skyColor(rd);}
   let night=smoothstep(.65,1.,amount);
   let s=clamp(dot(rd,F.sunDir.xyz),0.,1.);
-  let radius=.025;
+  let radius=${nightAir ? ".033" : ".025"};
   let r2=2.*(1.-s)/(radius*radius);
   let pixel=max(.02,F.misc.w/radius);
-  var light=skyBase(rd)*(.95-.19*night);
+  var light=skyBase(rd)*(.95-${nightAir ? ".35" : ".19"}*night);
   if(night<1.){
     let disc=1.-smoothstep(.75,1.,(1.-s)/.00018);
     light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*(1.-night);
   }
   if(night>0.){
-    let halo=.34/(1.+r2*.11)+.038/(1.+r2*.002);
+    let halo=${nightAir ? ".58/(1.+r2*.24)+.052/(1.+r2*.006)" : ".34/(1.+r2*.11)+.038/(1.+r2*.002)"};
     light+=vec3f(.52,.72,1.)*halo*night;
     if(r2<1.+3.*pixel){
       let right=normalize(vec3f(-F.sunDir.z,0.,F.sunDir.x));
       let uv=vec2f(dot(rd,right),dot(rd,cross(right,F.sunDir.xyz)))/radius;
       let face=normalize(vec3f(uv,sqrt(max(.001,1.-r2))));
-      let side=dot(face,vec3f(-.79,.29,.54));
+      let side=dot(face,vec3f(${nightAir ? "-.54,.23,.81" : "-.79,.29,.54"}));
       let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
       let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));
       light=mix(light,lit,night*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
     }
   }
   if(rd.y>.025 && r2>2.){
-    let uv=rd.xz*(38./(1.+rd.y));
+    let uv=rd.xz*(${nightAir ? "56." : "38."}/(1.+rd.y));
     let id=vec2u(vec2i(floor(uv))+vec2i(64));
     var h=id.x*124914721u+id.y*29943829u;
     h=(h^(h>>16u))*2246822519u;h^=h>>13u;
     let lane=1.-smoothstep(.04,.45,abs(dot(rd,vec3f(-.42,.46,.78))));
     let fade=smoothstep(.025,.38,rd.y)*amount*amount;
-    if((h&255u)<u32(17.+34.*lane)){
+    if((h&255u)<u32(${nightAir ? "18.+68." : "17.+34."}*lane)){
       let p=fract(uv)-.5-(vec2f(f32((h>>8u)&255u),f32((h>>16u)&255u))/255.-.5)*.62;
-      let w=clamp(F.misc.w*28./(1.+rd.y),.023,.095);
+      let w=clamp(F.misc.w*${nightAir ? "47." : "28."}/(1.+rd.y),.023,${nightAir ? ".119" : ".095"});
       let b=f32(h>>24u)/255.;
-      let star=1.-smoothstep(0.,w*(1.2+.72*b),length(p));
+      ${nightAir ? `let p2=dot(p,p)/(w*w);
+      let star=.9/(1.+2.3*p2*p2)+.1/(1.+p2*.62);` : "let star=1.-smoothstep(0.,w*(1.2+.72*b),length(p));"}
       light+=mix(vec3f(.66,.81,1.),vec3f(1.,.85,.73),f32(h&4095u)/4095.)*star*(.15+1.2*b*b*b)*fade;
     }
-    light+=vec3f(.012,.014,.031)*lane*lane*fade;
+    ${nightAir ? `// A broad dust lane and wisps share a stationary frame
+    // with the stars. They fade with elevation and cloud transmission.
+    let along=dot(rd,vec3f(.74,.67,0.));
+    let across=dot(rd,vec3f(-.42,.46,.78));
+    let fold=across+.043*sin(9.*along)+.025*sin(47.*across+33.*along);
+    let haze=1.-smoothstep(.03,.26,abs(fold));
+    let veil=smoothstep(.0,.096,abs(fold+.015));
+    let ribbon=lane*lane*(.4+.6*veil)*(.18+.82*haze);
+    light+=vec3f(.042,.047,.089)*ribbon*fade;` : "light+=vec3f(.012,.014,.031)*lane*lane*fade;"}
   }
   return light;
 }
@@ -20319,7 +20347,16 @@ fn nightSky(rd:vec3f)->vec3f {
   if (A > 0.003) { let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0); cl = cloudCrisp(cl, d.x / A * 1000.0, d); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
-  cl=cloudTone(cl);
+  cl=cloudTone(cl,dir.y);
+  ${nightAir ? `// The lunar disc is occulted by the same column that
+  // scatters its halo. Thin veils glow, dense banks absorb the light.
+  if(F.sunDir.w>.65 && cl.a<.998){
+    let separation=max(0.,1.-dot(dir,F.sunDir.xyz));
+    let rim=(1.-cl.a)*(.21+.79*cl.a);
+    let halo=.52/(1.+separation*220.)+.067/(1.+separation*37.);
+    let silver=smoothstep(.65,1.,F.sunDir.w)*rim*halo;
+    cl=vec4f(cl.rgb+vec3f(.76,.84,1.)*silver,cl.a);
+  }` : ""}
   let col = fogBanks(timeSky(${twilight ? "nightSky" : "skyColor"}(dir) * cl.a + cl.rgb), -dir, 2500.0);
   // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
   // contours; picDitherHdr in common.js)
@@ -40657,7 +40694,7 @@ var Engine = class {
     u[70] = scene2.player.z;
     u[71] = scene2.player.yaw;
     const visiblePool = this.scatter ? this.scatter.update(this.sim, scene2) : this.sim.particleCount;
-    u[72] = this.frameNo;
+    u[72] = stillClouds ? depthPhase(this.frameNo) : this.frameNo;
     u[73] = scene2.dt;
     u[74] = this.scatter ? this.scatter.pressure : 0;
     u[75] = 2 * Math.tan(cam.fov / 2) / h;
@@ -51153,7 +51190,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.6RCL4SEC.js"),
+    import("./fallback.B7VDNGK6.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
