@@ -1,0 +1,53 @@
+import {scenes} from './captures.js';
+import {picker} from './picker.js';
+
+const figure = document.querySelector('figure');
+const range = document.querySelector('#split');
+const modes = [...document.querySelectorAll('.switch button')];
+const go = document.querySelector('#go');
+const choices = scenes.map(s => {
+  const b = document.createElement('button');
+  b.dataset.key = s.id;
+  b.textContent = s.name;
+  return b;
+});
+document.querySelector('.choose').append(...choices);
+
+function position(percent) {
+  range.value = percent;
+  range.setAttribute('aria-valuetext', percent + '% earlier, ' + (100 - percent) + '% updated');
+  figure.style.setProperty('--split', percent + '%');
+  document.querySelector('.divider').hidden = percent === 0 || percent === 100;
+  const split = percent === 0 || percent === 100 ? percent : 50;
+  for (const b of modes) b.setAttribute('aria-pressed', String(+b.dataset.percent === split));
+}
+range.oninput = () => position(+range.value);
+for (const b of modes) b.onclick = () => position(+b.dataset.percent);
+
+picker({
+  buttons: choices,
+  select(key) {
+    const s = scenes.find(s => s.id === key);
+    figure.style.aspectRatio = s.w + ' / ' + s.h;
+    modes[0].textContent = s.labels[0];
+    modes[2].textContent = s.labels[1];
+    document.querySelector('.note').textContent = s.desc;
+    go.textContent = s.action + ' ↗';
+    go.href = '../' + s.path;
+    position(50);
+  },
+  load(key) {
+    const s = scenes.find(s => s.id === key);
+    return Promise.all(['a','b'].map(async (side,i) => {
+      const im = new Image();
+      im.src = 'shots/' + s.id + '-' + side + '.webp';
+      im.alt = s.name + ' · ' + s.labels[i];
+      await im.decode();
+      if (im.naturalWidth !== s.w || im.naturalHeight !== s.h) throw Error('Mismatched image size');
+      return im;
+    }));
+  },
+  render(images) {
+    document.querySelector('.layers').replaceChildren(...images);
+  },
+});

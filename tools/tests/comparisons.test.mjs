@@ -1,0 +1,47 @@
+// Run with node tools/tests/comparisons.test.mjs
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {scenes} from '../../site/compare/captures.js';
+
+const root = new URL('../../site/compare/', import.meta.url);
+const read = file => readFileSync(new URL(file, root));
+assert.ok(scenes.length >= 12);
+assert.equal(new Set(scenes.map(s => s.id)).size, scenes.length);
+for (const s of scenes) {
+  assert.match(s.id, /^[a-z0-9-]+$/);
+  assert.match(s.path, /^\?place=(desert|snow|prairie|jungle)&/);
+  assert.equal(new URLSearchParams(s.path).get('dawn'), '1');
+  const frames = ['a','b'].map(side => read('shots/'+s.id+'-'+side+'.webp'));
+  assert.ok(!frames[0].equals(frames[1]), 'identical images for '+s.id);
+  for (const b of frames) {
+    assert.equal(b.readUInt32LE(4)+8, b.length);
+    assert.equal(b.toString('ascii',8,16),'WEBPVP8L');
+    const size = b.readUInt32LE(21);
+    assert.equal((size & 16383) + 1, s.w);
+    assert.equal(((size >>> 14) & 16383) + 1, s.h);
+  }
+}
+
+for (const path of ['index.html','motion/index.html']) {
+  const html = read(path).toString();
+  assert.doesNotMatch(html, /file:|data:image|DATAJSON|localhost/i);
+  for (const [,name] of html.matchAll(/(?:src|href)="([^"]+\.(?:css|js))"/g)) {
+    assert.ok(readFileSync(new URL(name, new URL(path,root))).length);
+  }
+}
+const powers = [...read('motion/index.html').toString().matchAll(/data-key="([a-z]+)"/g)].map(m=>m[1]);
+assert.deepEqual(powers,['whirl','gather','up','down','stream']);
+for (const power of powers) {
+  const [a,b] = ['before','after'].map(v=>read('motion/tracks-'+power+'-'+v+'.bin'));
+  for (const track of [a,b]) {
+    assert.equal(track.length, 90*384*3*2);
+    for (let f=0;f<90;f++) {
+      let visible = 0;
+      for (let i=0;i<384;i++) if (track.readInt16LE((f*384+i)*6) !== -32768) visible++;
+      assert.ok(visible > 0, power+' has no particles at frame '+f);
+    }
+  }
+  assert.ok(!a.equals(b), 'identical replays for '+power);
+  assert.ok(!a.subarray(0,2304).equals(a.subarray(-2304)), 'no movement for '+power);
+}
+console.log('Verified', scenes.length,'capture pairs and',powers.length,'paired replays');
