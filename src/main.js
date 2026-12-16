@@ -6,6 +6,7 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
+import { phonePace, mobileLand } from './core/mobile.js';
 import { loadMap } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
@@ -910,7 +911,7 @@ async function startBenchmark(kind) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}`,
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? '1 to 1' : 'scaled'}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}`,
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => { if (name === 'rest') { if ('rest' in engine.sim) engine.sim.rest = on; } else engine.parts[name] = on; },

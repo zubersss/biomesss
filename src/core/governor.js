@@ -84,6 +84,8 @@ export class Governor {
     this.capCool = opt.cap ?? 11.0;
     this.cap = this.capCool;
     this.compactPixels = null;
+    this.phonePixels = null;
+    this.phoneLastDrop = -1000;
     this.fill = opt.fill ?? 0.8;              // share of the ceiling to use
     this.satUtil = opt.satUtil ?? 0.80;       // GPU busy for more than this share of the frame, for half a second: no faster clock left
     this.ref = 0;                             // time of the reference stage at full clock, ms (0 = not known)
@@ -158,7 +160,10 @@ export class Governor {
   get clock() { return this.ref > 0 && this.lastRef > 0 ? Math.min(1, this.ref / this.lastRef) : 0; }
 
   // Forgets recent readings (after the benchmark has been adding load of its own) and waits for fresh ones.
-  settle() { this.busy.clear(); this.works.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame; }
+  settle() {
+    this.busy.clear(); this.works.clear(); this.trial = null; this.wait = 30; this.lastTrouble = this.frame;
+    this.phoneLastDrop = this.frame; // ignore stale intervals from a resize or benchmark
+  }
   // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
   setReference(ms) { if (ms > 0) this.ref = ms; }
   // The full-clock time from the readings of the loading burst: the mean of those of the last 24 that are at most 1.5x
@@ -262,6 +267,25 @@ export class Governor {
     const byWork = this._work();
     if (this._dirty && !this.trial && this.frame - this._savedAt > 300) this.saveLevels();
     if (!this.enabled || this.frame < 45) return;     // (the first second and a half after loading settles by itself)
+    // A normalized timing trial can be rejected while GPU clocks are
+    // changing. On a phone, real sustained misses take priority over a
+    // failed estimate. Use a fresh 30-frame window after each change.
+    const rp = this.phonePixels;
+    if (rp && rp.level < rp.levels-1 && !this.trial && this.frame-this.phoneLastDrop >= 45 &&
+        late && this.interval.count >= 30 && this.js.mean(30) < this.target*.5 &&
+        (!byWork || this.utilLong > .68)) {
+      let misses=0;
+      for (let i=0; i<30; i++) if (this.interval.last(i)>this.target+refresh*.5) misses++;
+      if (misses >= 6) {
+        const from=rp.level;
+        rp.level++; rp.apply(rp.level); this.phoneLastDrop=this.frame;
+        this.lastTrouble=this.frame;
+        rp.blockedUntil=Math.max(rp.blockedUntil,this.frame+180);
+        this._changed('down'); this.wait=SETTLE; this.changes++; this._dirty=true;
+        this.onChange(rp,from,rp.level,'sustained phone misses',null);
+        return;
+      }
+    }
     if (byWork) this._updateWork(late);
     else if (this.ref > 0) return;                    // a stopwatch is there: wait for its first readings
     else this._updateTime(late || total > this.target);
@@ -623,6 +647,7 @@ export class Governor {
 
   _begin(knob, to, dir, why, before, mode = '') {
     const from = knob.level, c = this.ctx;
+    if (knob === this.phonePixels && dir < 0) this.phoneLastDrop = this.frame;
     if (dir > 0 && knob.jumpedFrom >= 0 && to <= knob.jumpedFrom) knob.jumpedFrom = -1;
     knob.level = to; knob.apply(to);
     if (dir > 0) knob.lastUp = this.frame;

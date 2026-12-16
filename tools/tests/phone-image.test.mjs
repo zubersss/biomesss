@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 // Enable the phone profile before the renderer and quality modules are read.
-globalThis.location={search:''};
+globalThis.location={search:'?pace=0'}; // build 1160 comparison path
 Object.defineProperty(globalThis,'navigator',{value:{maxTouchPoints:5,userAgent:'Android'},configurable:true});
 const {Engine,RES_STEPS,pixelRatio}=await import('../../src/gpu/engine.js');
 const {POST,GLOW,GLOW_ON,SHAFTS_ON}=await import('../../src/gpu/wgsl/post.js');

@@ -4,7 +4,8 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from '
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow } from '../../core/mobile.js';
+import { village, meadow, mobileLand } from '../../core/mobile.js';
+import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -236,7 +237,7 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `;
 
-export function terrainPainted(usePbrTex = true) {
+export function terrainPainted(usePbrTex = true, fast = mobileLand) {
   return /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
@@ -620,8 +621,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       wn = normalize(mix(wn, ws.xyz, near3));
     }
     // (and the smaller shapes the coarse world has no room for)
+    ${fast ? 'if (wpx < 24.0) {' : ''}
     let rs = reliefSlope(xz, fw, outsideBy(xz), wpx, wpxD);
-    wn = normalize(wn - vec3f(rs.x, 0.0, rs.y) * wn.y);
+    wn = normalize(wn - vec3f(rs.x, 0.0, rs.y) * wn.y ${fast ? '* (1.0 - smoothstep(12.0, 24.0, wpx))' : ''});
+    ${fast ? '}' : ''}
     n = normalize(mix(n, wn, wk));
   }
   let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
@@ -954,7 +957,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
   // sand on the move: where the wind over open dry sand is strong enough to lift it, pale wisps of it skim the
   // ground the way the wind goes (two copies of the pattern take turns sliding, so it never has to jump back)
-  let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  ${fast ? `var wv = F.wind.xy * F.wind.z;
+  if (winRead) { wv=textureSampleLevel(tWind,sLin,uv,0.0).xy; }` : 'let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;'}
   let blowing = smoothstep(6.5, 14.0, length(wv)) * sandCover * (1.0 - wet) * (1.0 - clamp(X.z, 0.0, 1.0));
   if (blowing > 0.01) {
     let T = 2.6; let f0 = fract(F.cam.w / T); let f1 = fract(F.cam.w / T + 0.5);
@@ -981,13 +985,14 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let litterK = smoothstep(0.0, 0.04, L.z);
   let bare = ${LITTER_GATE ? 'litterK < 1.0' : 'true'};
   var B = vec4f(0.0);
-  if (F.flora[0].w > 0.5) {
+  if (F.flora[0].w > 0.5 ${fast ? '&& !beyond' : ''}) {
     B = textureSampleLevel(tB, sLin, uv, 0.0);
     if (beyond) { B.x = 0.0; }
     B.x *= 1.0 - wkM;
   }
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
+  ${fast ? 'var fieldLean=vec2f(0.0);' : ''}
   {
     var gr = 0.0; var ovg = 0.0;
     if (winRead) {
@@ -1001,6 +1006,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       }
     }
     let gk = mix(gr, farTall, wkM);
+    ${fast ? `// Bloom can grow flowers on ground without grass, too.
+    if ((gk>.02 && px<1.7) || B.x>.004) {
+      fieldLean=floraLean(xz+F.world.xy,flWind(xz,wv),F.drift.xy);
+    }` : ''}
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let gw = xz + F.world.xy;
@@ -1011,6 +1020,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // From 300 m that spares the 7 m octave beyond about 0.9 km and the gusts beyond about 3 km; near the feet the
       // patchwork)
       let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
+      ${fast ? fieldColour : `
       let wl = length(wnd);
       // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
       // (most when looked at along the wind or against it), in clusters that come and go; far too broad to flicker
@@ -1070,6 +1080,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         c = mix(c, gc, gWeight);
       }
       canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
+      `}
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -1164,7 +1175,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
-      if (strokes > 0.0) { q = q - floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy) * tall; }
+      if (strokes > 0.0) { q = q - ${fast ? 'fieldLean' : 'floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)'} * tall; }
       // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
       // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
       // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
@@ -1173,7 +1184,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let lv = length(view.xz);
         q += view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0) * headH * 0.92 * rise;
       }
-      let tone = floraTone(xz + F.world.xy);
+      ${fast ? `var tone = vec2f(.33,.67);
+      if (kind==0) { tone=floraTone(xz+F.world.xy); }` : 'let tone = floraTone(xz + F.world.xy);'}
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
@@ -1193,7 +1205,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       if (kind == 0 && carpet > 0.0) { fcol = mix(fcol, (c0 + c1 + c2) / 3.0, 0.45 * carpet); }
       if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65 + 0.2 * carpet); }
       var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(mix(0.24, 0.75, carpet), 1.0, kind > 0);
-      if (strokes > 0.0) {
+      ${fast ? fieldStrokes : `if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
@@ -1218,7 +1230,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // On average as much as the wash further off covers, so that no ring shows where the one gives way to the other)
         let scov = smoothstep(-0.15, 0.45, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.55 * max(B.x, 0.25) / max(view.y, 0.14))) * 1.15;
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(mix(0.22, 0.75, carpet), 1.0, kind > 0), strokes);
-      }
+      }`}
       if (kind > 0) { cover *= mix(0.92, 0.85, smoothstep(0.1, 0.9, view.y)); }      // (0.85, 0.6 until build 903)
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
@@ -1338,7 +1350,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let o1 = vec2f(cos(an), sin(an)) * (1.2 + 3.0 * nMid.b) / F.map.z;
     var xb = 0.0;
     if (farW > 0.0) {
+      ${fast ? 'if (winRead) {' : ''}
       xb = 0.5 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y);
+      ${fast ? '}' : ''}
       if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
       // (far over a world the coarse cells grow smaller than a pixel along the line of sight, and read one to a pixel
       // they line up into stripes running away from the eye: a second read, thrown along the line of sight by as far as
@@ -1414,7 +1428,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       var topN = normalize(mix(n, cr.n.xyz, detail * cr.n.w));
       // (further off, where single crowns are too small, the canopy still has a grain: clumps of crowns a few times as
       // wide, each lit on its sunny side, and darker hollows between them)
-      if (detail < 1.0) {
+      if (detail < 1.0 ${fast ? '&& kTop > 0.1 && px < 4.5 * s' : ''}) {
         let cl = crownAt(q + vec2f(17.0, 5.0), s * 3.2, 2.0, max(kTop, 0.3) * 1.2, vec2f(0.0));
         let grain = 1.0 - smoothstep(1.6 * s, 4.5 * s, px);
         // (only as thickly as the trees stand: over a thin scatter the clumps' bumps fell on the bare sand between
@@ -1620,7 +1634,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (the sky in it worked out only where something shines: on dry ground both would add exactly nothing, and the sky
   // is costly. The air's own look at the sky, in airBetween, is then the one left on most of the ground)
   if (shine > 0.0) {
-    col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
+    col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + ${fast ? 'mix(F.skyHorizon.rgb, F.skyTop.rgb, clamp(reflect(-view,n).y,0.0,1.0))' : 'skyColor(reflect(-view, n))'} * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
   }
   // glass mirrors the sky at a glancing angle
   if (glass > 0.0) {
@@ -1653,6 +1667,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // it was 2 mm to 2.5 cm everywhere. A far lake or river is deeper and looks as it did.)
     let farK = smoothstep(0.25, 2.0, px);
     let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
+    ${fast ? phoneWater : `
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 ${LIQUIDS ? '* (1.0 - smoothstep(0.35, 1.7, speed)) ' : ''}+ flow * 0.6;
@@ -1818,6 +1833,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
+    `}
   }
   // fire glows, and ground hot enough glows too
   // (the glow of the fire on the ground flickers. Round 2: burning ground glows orange-red in patches, as embers and

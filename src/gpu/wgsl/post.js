@@ -211,7 +211,7 @@ ${colorFunctions}
     }
   }
   var o = ${bypass ? 'pow(clamp(c0,vec3f(0.),vec3f(1.)),vec3f(1./2.2))' : 'tonemap(c0)'};
-  // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
+  // sharpen (for reduced phone pictures and the last two desktop steps, where the browser stretches the picture; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on tonemapped values so the sun and the bright sky cannot halo. Worked on the luma alone (each tap's
   // luma put through the curve, one pow instead of three; the centre's luma the same way, so a flat patch of any

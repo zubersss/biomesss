@@ -17,8 +17,8 @@
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-import {cappedDisplay,protectResolution,directPicture,clarity} from './mobile.js';
-export const KNOBS_VERSION = clarity ? 6 : protectResolution ? (directPicture ? 5 : 4) : cappedDisplay ? 3 : 2;
+import {cappedDisplay,protectResolution,directPicture,clarity,phonePace} from './mobile.js';
+export const KNOBS_VERSION = phonePace ? 7 : clarity ? 6 : protectResolution ? (directPicture ? 5 : 4) : cappedDisplay ? 3 : 2;
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
 // (the far knob's 4th level keeps the 3rd's reaches and turns the far land's worldShape off beyond the window)
@@ -42,12 +42,13 @@ export function memoryAllowed(params, software) {
 
 export function addKnobs(governor, engine, { params = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map(s => s * s);
-  const limit = clarity && !params.has('res') ? (params.get('clarity') === '1' ? 1 : 3) : resSteps.length;
-  const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: engine.resLevel,
+  const limit = clarity && !params.has('res') ? (params.get('clarity') === '1' ? 1 : phonePace ? 5 : 3) : resSteps.length;
+  const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: Math.min(limit-1,engine.resLevel),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
   // The old 3 MP canvas at its last step still had 750k scene pixels.
   // A small 1.5x phone canvas can start below that even at full resolution.
   governor.compactPixels = protectResolution && engine.cw*engine.ch <= 750000 ? resolution : null;
+  if (phonePace && !params.has('res')) governor.phonePixels = resolution;
   if (directPicture) engine.onPictureResize = () => {
     governor.compactPixels = protectResolution && engine.cw*engine.ch <= 750000 ? resolution : null;
     governor.settle();
@@ -55,15 +56,18 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   governor.addKnob({ name: 'particles', kind: 'work', levels: 3, level: 0, loss: [3, 6], gain: 0.3,
     apply: l => { engine.sim.particleCount = engine.sim.maxParticles >> l; } });
   // The simulation starts "in turns of 2": the eye cannot tell, and it is the last thing spare capacity is spent on.
-  governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
+  governor.addKnob({ name: 'simulation', kind: 'work', levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: l => engine.sim.setSchedule(l) });
   // the clouds: fewer steps along each ray (they settle over a few more frames; little is lost: a body is lit at its
   // skin whatever the steps, see VOL_MARCH; the fewest steps make thin wisps fainter)
-  governor.addKnob({ name: 'clouds', kind: 'work', levels: 4, level: 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
+  // The ground has less sky than flight. Never infer a 15-step flight budget
+  // from a quiet start on the prairie. Respect an explicit cloud comparison.
+  const phoneClouds = phonePace && !params.has('clouds');
+  governor.addKnob({ name: 'clouds', kind: 'work', levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? 2 : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
   // grass and scrub drawn less far, and trees let go while they still look bigger
-  if (engine.plants && engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: 0, loss: [2, 5, 8], gain: 0.4,
+  if (engine.plants && engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: phonePace ? 2 : 0, loss: [2, 5, 8], gain: 0.4,
     apply: l => { engine.plantReach = PLANT_REACH[l]; engine.treeLetGo = TREE_LET_GO[l]; } });
   // the far costs: far land detail, far groves, far folk; last, the far land's ridge light beyond the window
-  governor.addKnob({ name: 'far', kind: 'work', levels: 4, level: 0, loss: FAR_GROUND, gain: 0.5, rankGain: FAR_RANK_GROUND,
+  governor.addKnob({ name: 'far', kind: 'work', levels: 4, level: phonePace ? 3 : 0, loss: FAR_GROUND, gain: 0.5, rankGain: FAR_RANK_GROUND,
     apply: l => { engine.landDetail = LAND_DETAIL[l]; engine.groveReach = GROVE_REACH[l]; engine.farFolk = FAR_FOLK[l]; engine.farShape = FAR_SHAPE[l]; },
     context: (ctx, k) => { const high = ctx.above > HIGH; k.loss = high ? FAR_HIGH : FAR_GROUND; k.rankGain = high ? FAR_RANK_HIGH : FAR_RANK_GROUND; } });
   // the Sword's cuts drawn coarser: longer pieces; at level 2 records beyond 1200 m as hairlines (sword light sheds

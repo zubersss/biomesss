@@ -15,10 +15,17 @@ export const directPicture = phone && q.get('direct') !== '0';
 export const wildlife = q.get('wild') !== '0';
 export const pilot = q.get('pilot') !== '0';
 export const closeFlight = pilot && q.get('chase') === '1';
-// On a phone, limit automatic reductions to the first two small steps.
+// The earlier phone preset stops at 92%. The pace preset can reduce
+// further for sustained misses, and clarity=1 keeps the full canvas.
 // Explicit bench sweeps still sample every level.
 export const clarity = directPicture && protectResolution && q.get('clarity') !== '0';
-export const lightSky = phone && q.get('budget') === '1';
+// Budget the volume independently of the scene. Keep the old toggles for
+// same-device comparisons. The desktop and WebGL paths keep their settings.
+export const phonePace = directPicture && q.get('pace') !== '0';
+export const mobileLand = phonePace && q.get('fastland') !== '0';
+export const skyScale = phone && q.get('budget') === '1' ? .30 :
+  phonePace && q.get('budget') !== '0' ? .26 : .40;
+export const startResolution = phonePace && !q.has('res') && q.get('clarity') !== '1' ? 2 : 0;
 export const village = q.get('village') !== '0';
 export const homes = village && q.get('homes') !== '0';
 export const meadow = q.get('meadow') !== '0';

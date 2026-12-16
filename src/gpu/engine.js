@@ -12,7 +12,7 @@ import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn } from '../core/weather.js';
 import { ScatterBudget } from '../core/scatter.js';
 import { scatter } from '../core/mobile.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,lightSky} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace} from '../core/mobile.js';
 import { WEATHER } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -121,7 +121,7 @@ const markReach = r => Math.min(MARK.most, Math.max(MARK.least, MARK.k * r + MAR
 export class Engine {
   constructor(gpu) {
     this.gpu = gpu; this.device = gpu.device;
-    this.resLevel = cappedDisplay ? 0 : 2;
+    this.resLevel = cappedDisplay ? startResolution : 2;
     this.plantReach = 1;              // how far grass and scrub are drawn, as a share of their full reach
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
@@ -148,8 +148,8 @@ export class Engine {
     // (no bigger than at the resolution's third step, RES_STEPS[2]: above it, sharper pictures do not make the clouds
     // dearer (they cost 1.6-2.6x as much at full sharpness), and the targets are not cleared and stored whole for
     // the quarter of them used at the phone's floor; the clouds there come out a little softer than the land)
-    // Optional S23 test. Reduce only the sky history and march dimensions.
-    const historyScale = lightSky ? .30 : .40;
+    // Budget the cloud work independently of the main scene's resolution.
+    const historyScale = skyScale;
     this.halfW = Math.ceil(this.cw * historyScale); this.halfH = Math.ceil(this.ch * historyScale);
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
@@ -677,6 +677,7 @@ export class Engine {
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
+    this.marchW = cwv; this.marchH = chv;
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
     this._skyUniforms(u, scene, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
@@ -686,7 +687,10 @@ export class Engine {
     const p = this.postUBO.data;
     p[0] = w / this.cw; p[1] = h / this.ch; p[2] = (w - 0.5) / this.cw; p[3] = (h - 0.5) / this.ch; p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene.fx ? scene.fx.flash : 0)); p[5] = scene.hurt || 0;
     this.sharpen ??= (q => q === null ? 0.07 : +q || 0)(typeof location !== 'undefined' ? new URLSearchParams(location.search).get('sharpen') : null);
-    p[6] = !bypass && this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss(0.9, 0.5, w / this.cw) : 0;
+    // Use the existing contrast-limited filter only on reduced pictures.
+    const sharpMix = phonePace ? ss(1, .86, RES_STEPS[this.resLevel]) :
+      this.resLevel >= 5 ? ss(.9, .5, w / this.cw) : 0;
+    p[6] = !bypass && this.sharpen > 0 ? this.sharpen * sharpMix : 0;
     this._swordSeam(scene.world.sword, cam, scene.player, p);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
