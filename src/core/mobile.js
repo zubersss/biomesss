@@ -45,6 +45,7 @@ export const clarity = directPicture && protectResolution && q.get('clarity') !=
 // Budget the volume independently of the scene. Keep the old toggles for
 // same-device comparisons. The desktop and WebGL paths keep their settings.
 export const phonePace = directPicture && q.get('pace') !== '0';
+export const canopyFit = boughs && (q.get('canopyfit') === '1' || (phonePace && q.get('canopyfit') !== '0'));
 export const mobileLand = phonePace && q.get('fastland') !== '0';
 export const skyScale = phone && q.get('budget') === '1' ? .30 :
   phonePace && q.get('budget') !== '0' ? .26 : .40;

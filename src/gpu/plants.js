@@ -2474,8 +2474,11 @@ const IMP_BAKED_SPHERES = {
 };
 
 // flat: corner 3 of the strip stops once its place is known (below, "the fourth corner")
-function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false) {
+function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false, fit = false) {
   const veil=canopyMist && useImp;
+  const viewCell=`let dL = normalize(vec3f(ax.x * D.x + ax.y * D.z, max(D.y, 0.001), -ax.y * D.x + ax.x * D.z));
+    let oct = clamp(hemiOctEncode(dL), vec2f(0.0), vec2f(0.999));
+    let cell = floor(oct * 8.0);`;
   const layer=IMP_LAYER_OF_SP.slice();
   if(understorey){layer[5]=1;layer[6]=5;layer[1]=layer[7]=-1;}
   const minPx = canopy || (boughs && useImp) ? CANOPY_PX.min : FAR_PX.min;
@@ -2504,6 +2507,7 @@ ${FRAME}
 @group(1) @binding(7) var tImpAlb : texture_2d_array<f32>; // Colab 12-Species 8x8 Hemispherical Octahedral Impostor RGB+Alpha
 @group(1) @binding(8) var tImpNrm : texture_2d_array<f32>; // Colab Impostor Local-Space Normal XYZ + Baked Multi-Bounce Canopy AO
 @group(1) @binding(9) var sImp : sampler;
+${fit?'@group(1) @binding(10) var<storage,read> viewBounds:array<u32>;':''}
 ${FIELD_READ}
 ${SKY}
 ${TREE_COLOUR}
@@ -2602,7 +2606,12 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let U = cross(D, R);
     let rad = sph.w * sc;
     var off = array<vec2f, 4>(vec2f(1.0, 0.0), vec2f(0.0, 0.0), vec2f(1.0, 1.0), vec2f(0.0, 1.0));
-    let k = off[cr];
+    ${fit?`${viewCell}
+    let pack=viewBounds[u32(impL)*64u+u32(cell.y)*8u+u32(cell.x)];
+    let box=vec4f(vec4u(pack,pack>>8u,pack>>16u,pack>>24u)&vec4u(255u))*(1./128.);
+    // Clip only transparent margins. Position and UV use the same
+    // corners so the visible leaves stay at their exact world size.
+    let k=mix(box.xy,box.zw,off[cr]);`:'let k = off[cr];'}
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
     o.q = k; // 0..1 quad UV inside impostor cell!
@@ -2616,9 +2625,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     ${stop}
     ${readS} ${readSh}
     // Camera direction in tree's rotated local frame -> 8x8 hemispherical octahedral cell (gx, gy)
-    let dL = normalize(vec3f(ax.x * D.x + ax.y * D.z, max(D.y, 0.001), -ax.y * D.x + ax.x * D.z));
-    let oct = clamp(hemiOctEncode(dL), vec2f(0.0), vec2f(0.999));
-    let cell = floor(oct * 8.0);
+    ${fit?'':viewCell}
     let dist = distance(F.cam.xyz, C);
     let litC = 1.0 - smoothstep(0.0, 1.4, Sh.x - C.y);
     let hot = hotSpot(D, sunDir);
@@ -3279,11 +3286,12 @@ export class Plants {
     if (FAR_ON) {
       const impAlb = (aaa.impAlbTex || aaa.folAlbTex).view;
       const impNrm = (aaa.impNrmTex || aaa.folNrmTex).view;
-      this.farLayout = layout(device, 'trees from afar', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'f', 'float', '2d-array'), L.tex(8, 'f', 'float', '2d-array'), L.samp(9, 'f')]);
+      const fit=!!(hasImp && aaa.impBounds);
+      this.farLayout = layout(device, 'trees from afar', [L.tex(0, 'v', 'unfilterable-float'), L.tex(1, 'v'), L.tex(2, 'v'), L.tex(3, 'v'), L.tex(4, 'v'), L.samp(5, 'v'), L.tex(6, 'v'), L.tex(7, 'f', 'float', '2d-array'), L.tex(8, 'f', 'float', '2d-array'), L.samp(9, 'f'), ...(fit?[L.buf(10,'v',true)]:[])]);
       this.farGroups = [];
       for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.farGroups.push(bindGroup(device, `trees far ${k}.${c}`, this.farLayout,
-        [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, sim.viewAt('E', c, k), impAlb, impNrm, this.engine.sFol]));
-      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy, aaa.understorey) : TREE_FAR;
+        [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, sim.viewAt('E', c, k), impAlb, impNrm, this.engine.sFol, ...(fit?[aaa.impBounds]:[])]));
+      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy, aaa.understorey, fit) : TREE_FAR;
       this.pFar = await renderPipeline(device, 'trees from afar', [lFrame, this.farLayout], fSrc, {
         buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
         targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none', topology: 'triangle-strip' });

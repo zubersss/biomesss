@@ -17,7 +17,7 @@
 //   swordDetail   the Sword's faces and light: 0 full, 1 longer pieces and fewer afterimages, 2 far cuts as hairlines   0 | 1 | 2
 
 // Bump when the table's levels change meaning: levels remembered under an older version are then ignored.
-import {cappedDisplay,protectResolution,directPicture,clarity,phonePace} from './mobile.js';
+import {cappedDisplay,protectResolution,directPicture,clarity,phonePace,canopyFit} from './mobile.js';
 export const KNOBS_VERSION = phonePace ? 7 : clarity ? 6 : protectResolution ? (directPicture ? 5 : 4) : cappedDisplay ? 3 : 2;
 
 const PLANT_REACH = [1, 0.72, 0.5, 0.36], TREE_LET_GO = [1, 1.25, 1.6, 2];
@@ -43,7 +43,13 @@ export function memoryAllowed(params, software) {
 export function addKnobs(governor, engine, { params = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map(s => s * s);
   const limit = clarity && !params.has('res') ? (params.get('clarity') === '1' ? 1 : phonePace ? 5 : 3) : resSteps.length;
-  const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: Math.min(limit-1,engine.resLevel),
+  // A cold jungle start can reallocate the canvas twice during a cast.
+  // Start one step above the measured steady resolution on larger phones.
+  // Only the initial choice changes. All levels stay available for play.
+  const forestStart=canopyFit && phonePace && engine.map?.meta?.id==='jungle' &&
+    !params.has('res') && !params.has('nogov') && params.get('clarity')!=='1';
+  const start=forestStart && engine.resLevel===2 && engine.cw*engine.ch*pixels[2]>560000 ? 3 : engine.resLevel;
+  const resolution = governor.addKnob({ name: 'resolution', kind: 'pixels', levels: Math.min(limit,resSteps.length), level: Math.min(limit-1,start),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9], gain: 0.5, pixels, apply: l => engine.setResolution(l) });
   // The old 3 MP canvas at its last step still had 750k scene pixels.
   // A small 1.5x phone canvas can start below that even at full resolution.
@@ -64,7 +70,7 @@ export function addKnobs(governor, engine, { params = new URLSearchParams(), res
   const phoneClouds = phonePace && !params.has('clouds');
   governor.addKnob({ name: 'clouds', kind: 'work', levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? 2 : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: l => { engine.cloudQuality = l; } });
   // grass and scrub drawn less far, and trees let go while they still look bigger
-  if (engine.plants && engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: phonePace ? 2 : 0, loss: [2, 5, 8], gain: 0.4,
+  if (engine.plants && engine.plants.count) governor.addKnob({ name: 'plants', kind: 'work', levels: 4, level: forestStart ? 3 : phonePace ? 2 : 0, loss: [2, 5, 8], gain: 0.4,
     apply: l => { engine.plantReach = PLANT_REACH[l]; engine.treeLetGo = TREE_LET_GO[l]; } });
   // the far costs: far land detail, far groves, far folk; last, the far land's ridge light beyond the window
   governor.addKnob({ name: 'far', kind: 'work', levels: 4, level: phonePace ? 3 : 0, loss: FAR_GROUND, gain: 0.5, rankGain: FAR_RANK_GROUND,

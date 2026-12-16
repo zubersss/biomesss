@@ -11,10 +11,10 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts, afterglow, wood } from '../core/mobile.js';
+import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts, afterglow, wood, canopyFit } from '../core/mobile.js';
 import { atmosphere, woodland } from './woodland.js';
 import { Front, FRONT_BYTES, SURFACE_OFFSET } from '../core/front.js';
-import { forestLayers,frondLayers } from './forest-light.js';
+import { forestLayers,frondLayers,includeTreeMip } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
@@ -739,6 +739,7 @@ async function parseImpostorPack(device, buf, pine, fronds) {
   const hasImpostors = !!layers;
   const iN = hasImpostors ? dstN : 1;
   const iMips = hasImpostors ? mips : 1;
+  const boxes=traced && canopyFit ? new Uint32Array(LAYERS*64) : null;
   const impAlbTex = device.createTexture({
     label: 'aaa 8x8 octahedral tree impostor albedo+alpha 2d-array',
     size: [iN, iN, LAYERS],
@@ -783,6 +784,7 @@ async function parseImpostorPack(device, buf, pine, fronds) {
           upA = new Uint8ClampedArray(curA);
           for (let i = 3; i < cnt * 4; i += 4) upA[i] = Math.min(255, Math.round(curA[i] * mult));
         }
+        if(boxes)includeTreeMip(boxes,t,upA,sz);
         device.queue.writeTexture({ texture: impAlbTex, mipLevel: m, origin: [0, 0, t] }, upA, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
         device.queue.writeTexture({ texture: impNrmTex, mipLevel: m, origin: [0, 0, t] }, curN, { bytesPerRow: sz * 4, rowsPerImage: sz }, [sz, sz, 1]);
         if (m + 1 >= iMips || sz <= 16) break;
@@ -818,7 +820,8 @@ async function parseImpostorPack(device, buf, pine, fronds) {
   }
   impAlbTex.view = impAlbTex.createView({ dimension: '2d-array' });
   impNrmTex.view = impNrmTex.createView({ dimension: '2d-array' });
-  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced, understorey };
+  const impBounds=boxes ? makeBuf(device,'tree view bounds',boxes) : null;
+  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced, understorey, impBounds };
 }
 
 // 4x Real 3D CUDA Navier-Stokes Volumetric Fluid Flipbooks (fluidfx_v1.bin, BMFX v1):
@@ -1009,7 +1012,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     artAlbTex: wa.artAlbTex, artNrmTex: wa.artNrmTex,
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
     barkAlbTex: bk.barkAlbTex, barkNrmTex: bk.barkNrmTex,
-    impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
+    impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex, impBounds: im.impBounds,
     forestLight:im.traced,understorey:im.understorey,
     fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
     corona:!!fx.hasCorona,
@@ -1039,7 +1042,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       wa.artAlbTex.destroy(); wa.artNrmTex.destroy();
       fg.folAlbTex.destroy(); fg.folNrmTex.destroy();
       if (bk.own) { bk.barkAlbTex.destroy(); bk.barkNrmTex.destroy(); }
-      im.impAlbTex.destroy(); im.impNrmTex.destroy();
+      im.impAlbTex.destroy(); im.impNrmTex.destroy(); im.impBounds?.destroy();
       fx.fluidFxTex.destroy();
     },
   };

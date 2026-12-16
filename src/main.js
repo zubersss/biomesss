@@ -1038,6 +1038,7 @@ async function startBenchmark(kind) {
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?
           'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),
         ...(engine.aaa.forestLight ? ['Forest light · 64 directions per tree'] : []),
+        ...(engine.aaa.impBounds ? ['Distant trees · fitted to visible leaves'] : []),
         ...(engine.aaa.skyProfile ? ['Atmospheric scattering · dusk to moonlight'] : []),
         ...(engine.aaa.corona ? [`Light · visual only · steady=${+steadySky} twilight=${+twilight}`] : []),
         ...(tempest || windProfile(map.meta.id) ? [
