@@ -133,6 +133,7 @@ import {
   forestLight,
   fronts,
   gatherReach,
+  grains,
   homes,
   invert,
   lightPower,
@@ -146,6 +147,7 @@ import {
   newsLine,
   nightAir,
   orbit,
+  packing,
   perspectiveNO,
   perspectiveZO,
   phonePace,
@@ -180,7 +182,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.IDJ5YBGV.js";
+} from "./chunk.GXUSYVIT.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -9848,6 +9850,102 @@ function readbackPresent(gpu2, encoder, texture, w, h) {
   };
 }
 
+// src/gpu/wgsl/grains.js
+var latitude = (
+  /* wgsl */
+  `
+fn grainLatitude(seed:f32)->f32 {
+  var n=u32(seed*1048576.);
+  n=(n^(n>>16u))*0x7feb352du;
+  n=(n^(n>>15u))*0x846ca68bu;
+  return f32(n>>8u)*(2./16777216.)-1.;
+}
+`
+);
+var pickup = (
+  /* wgsl */
+  `
+  if (gc.x>0.0 && bare>0.0 && g0>=0.0) {
+    let exposed=max(vec2f(sand,snow),vec2f(0.0));
+    let free=vec2f(openSand*dry,bare*step(v0.z,0.02));
+    let room=max(vec2f(0.0),vec2f(0.27,0.57)-air.xy*.001);
+    let taken=min(exposed*.24,room*min(1.0,2.7*gc.x))*free;
+    sand-=taken.x;
+    snow-=taken.y;
+    air+=vec4f(taken*1000.0,0.0,0.0);
+  }
+`
+);
+var gatherShape = (
+  /* wgsl */
+  `
+    if (solid && mPower>0.0) {
+      let compact=select(.36,.99,flake);
+      let power=smoothstep(.0,.53,mPower);
+      let radius=clamp(b.p.z*.215,.8,7.5)*(.44+.56*power);
+      let latitude=grainLatitude(own);
+      let distanceRatio=.14+.86*sqrt(u1);
+      let radius3=radius*distanceRatio;
+      let goal=radius3*sqrt(max(0.,1.-latitude*latitude));
+      let lock=1.-smoothstep(.23,.50,d/max(.5,b.p.z));
+      let fit=lock*smoothstep(0.,16.,b.d.z)*power;
+      // Reference the aim, so points on opposite sides of a slope still
+      // agree on the same centre. Do not aim below the current ground.
+      let above=clamp(b.e.z-ground,-.65*radius,2.*radius);
+      let lift=max(.22,above+1.70*radius+.6+latitude*radius3);
+      grain=vec3f(lift,fit,compact);
+      shell.z=mix(shell.z,goal,fit);
+      shell.w=max(shell.w,fit);
+    }
+`
+);
+var bindGrain = (
+  /* wgsl */
+  `
+  if (grain.y>.0 && shell.w>=grip && shell.w>0.) {
+    let r=max(length(shell.xy),.01);
+    let dir=shell.xy/r;
+    let cohesive=grain.z;
+    let spin=mix(2.1+1.4*own,.84,cohesive);
+    let rad=clamp((shell.z-r)*mix(4.,8.6,cohesive),-17.,12.);
+    let spill=(1.-cohesive)*smoothstep(.53,.90,own);
+    let tangent=vec2f(-dir.y,dir.x)*min(13.,spin*r);
+    let v2=tangent+dir*(rad+spill*2.7);
+    let vy=clamp((grain.x-hag)*5.8,-9.,17.)-spill*6.;
+    want=mix(want,vec3f(v2.x,vy,v2.y),grain.y*(.80+.20*cohesive));
+    drag=max(drag,grain.y*(7.+7.*cohesive));
+    age=mix(age,.11,grain.y);
+  }
+`
+);
+var releaseGrain = (
+  /* wgsl */
+  `
+  if (solid && dtp>0. && tp.y<=.3) {
+    if (grain.y>.68 && bh.w<=0.) {
+      life=select(11.,10.18+.38*own,flake);
+    } else if (pt.life>9.0 && pt.life<=11.0 && shell.w<.1) {
+      // Short ballistic fall together, then feather out. A gust, new force
+      // or an impact can split the clump before it reaches the ground.
+      let kick=!flake && pt.life>=11.;
+      let timer=select(pt.life,10.05+.43*own,kick);
+      let shear=length(v.xz-pt.vel.xz);
+      let cohesion=smoothstep(0.,.66,timer-9.)*(1.-smoothstep(1.,4.,shear));
+      var freeVel=pt.vel+(gr.yzw-vec3f(0.,G0*gr.x,0.))*dtp;
+      if(kick) {
+        // Release the stored tangential motion with a small outward fan.
+        let outward=vec2f(pt.vel.z,-pt.vel.x)/max(.6,length(pt.vel.xz));
+        let fan=outward*(1.8+3.6*fract(50.*own));
+        freeVel+=vec3f(fan.x,2.4*own-2.1,fan.y);
+      }
+      v=mix(v,freeVel,cohesion*(1.-min(1.,grip+bh.w)));
+      life=timer-dtp*(1.+.26*shear);
+      if (life<=9.) { life=1.15+.60*own; }
+    }
+  }
+`
+);
+
 // src/gpu/wgsl/columns.js
 var PROFILE_WGSL = (
   /*wgsl*/
@@ -10918,7 +11016,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
   // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
   var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
-  if (abs(g0 - 1.0) > 0.02 || dot(grav.yw, grav.yw) > 0.0025) {
+  ${packing ? `// At the quiet centre and outer rim a cell can be still while
+  // its neighbour pulls. Both must evaluate their shared face.
+  let facePull=U.sun.w>1.5${localForces ? " && !outsidePower(cellPos(p),U.reach[0])" : ""};` : ""}
+  if (${packing ? "facePull || " : ""}abs(g0 - 1.0) > 0.02 || dot(grav.yw, grav.yw) > 0.0025) {
     let e = 0.5 / f32(n);
     let qc = cellPos(p); let hcg = 0.5 * cell;
     gF[1] = gravityAt(qc - vec2f(hcg, 0.0), textureSampleLevel(tGrav, sLin, uv - vec2f(e, 0.0), 0.0)); gF[2] = gravityAt(qc + vec2f(hcg, 0.0), textureSampleLevel(tGrav, sLin, uv + vec2f(e, 0.0), 0.0));
@@ -10952,13 +11053,18 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // stuff can climb no slope much steeper than it can stand: it heaps, it does not build walls)
     let lean0 = cell * dot(gi.yw, E[i]) / (G0 * clamp(gi.x, 0.35, 5.0));
     let lean = clamp(lean0, -cell * (tp + 0.8), cell * (tp + 0.8));
+    ${packing ? `// Limit the mobile skin under a gather, on both sides of
+    // this face. Avalanches and slides on natural slopes still run deep.
+    let gathering=U.sun.w>1.5 && abs(lean0)>.5*cell;
+    if(gathering && abs(hs0-hsn)<tp*cell){rs=min(rs,.008*PERIOD*side);}` : ""}
     let outS = slip(hs0 + lean, hsn, lay[0].x * keep[0], tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x * keep[i], tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(max(mob[0].y, mob[i].y), trig * 0.5);
     let ts = tanSnow(ss, gi.x);
-    let rn = min((0.04 + 0.19 * ss) * PERIOD, 0.2) * side;
+    var rn = min((0.04 + 0.19 * ss) * PERIOD, 0.2) * side;
+    ${packing ? "if(gathering && abs(hn0-hnn)<ts*cell){rn=min(rn,.0055*PERIOD*side);}" : ""}
     let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
     let outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); let inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
@@ -11058,6 +11164,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // (the shape of the ground: the wind speeds up climbing a windward face and drops in the lee of a crest or a wall
   // for several times its height; so the windward side is scoured and the lee fills: dunes walk, drifts build)
   var uS = u;
+  ${packing ? "var lee = 0.0;" : ""}
   ${SAND_MOTION ? "var crest = 0.0;" : ""}
   if (u > 6.0 || dot(aC.xyz, vec3f(1.0)) > 0.01) {
     let wd = wnd.xy / max(u, 0.1); let upw = vec2i(i32(round(-wd.x)), i32(round(-wd.y)));
@@ -11069,6 +11176,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     // (only the slope too small for the 12 m wind grid to see: the grid already speeds the air up over hills)
     let riseFine = (hd - h1) / (2.0 * cell) - (hd3 - h3) / (6.0 * cell);
     let shade = max((h1 - h0s) / cell, (h3 - h0s) / (3.0 * cell)) - 0.12;
+    ${packing ? "lee = smoothstep(.0,.44,shade)*smoothstep(2.,8.,u);" : ""}
     uS = u * clamp(1.0 + 1.3 * riseFine, 0.75, 1.35) * (1.0 - 0.8 * clamp(shade * 3.5, 0.0, 1.0));
     ${SAND_MOTION ? `// A sharp break from rising to falling ground loosens the lip. The same five heights
     // distinguish it from a smooth flank. Only in a breeze, never digging harder in a storm.
@@ -11093,7 +11201,10 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // crests; a storm still strips it)
   var en = min(0.3 * pow(max(uLift - 6.0, 0.0), 2.0) * dt * bare, snow * 400.0);
   en *= (1.0 - smoothstep(-1.5, 0.0, s0.y)) * (1.0 - min(s0.x * 2.0, 1.0));     // (wet snow, near melting, sticks: it does not blow)
-  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;
+  ${packing ? `// Fresh powder sticks in the lee of a ridge. Dense suspended
+  // parcels settle together when the power releases them.
+  let settle = 1.35*lee + 1.9*smoothstep(9.,120.,a.y);
+  let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0) + settle), 0.0, 1.0) * low;` : "let dn = a.y * clamp(dt * (0.06 + 1.2 * max(0.0, 1.0 - uS / 5.0)), 0.0, 1.0) * low;"}
   // leaves: off the ground when dry, and torn from the crowns
   let el = min(1.5 * max(uLift - 6.5, 0.0) * dt * bare * step(s0.x, 0.6), leaves * 400.0);
   let dl = a.z * clamp(dt * (0.25 + 2.0 * max(0.0, 1.0 - u / 6.5)), 0.0, 1.0) * low;
@@ -11111,6 +11222,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   snow += (dn - en - kn) * 0.001 - ln;
   leaves += (dl - el - kl) * 0.001 - ll;
   var air = vec4f(carried - ds + es + ks + ls * 1000.0, a.y - dn + en + kn + ln * 1000.0, a.z - dl + el + kl + torn + ll * 1000.0, a.w);
+  ${packing ? pickup : ""}
   // embers: thrown up by fire, carried on, dying out
   air.w = a.w * exp(-dt * 0.4) + s0.w * (0.3 + 0.12 * u) * dt * 6.0;
   // lifted water: taken from the water under it, and let down again when the lift ends
@@ -11817,6 +11929,7 @@ var PARTICLE_STRUCT = (
   /* wgsl */
   `
 struct Particle { pos : vec3f, life : f32, vel : vec3f, kind : f32 }
+${packing ? latitude : ""}
 // How big a particle of each kind is: half-size in metres, the fewest pixels it may be drawn at, and the most,
 // as a share of the picture's height. Drawing and counting both use this, so they cannot disagree.
 // The cap on size is what keeps a puff near the eye from covering the whole picture.
@@ -11916,6 +12029,7 @@ ${orbit ? `// Per invocation. The strongest nearby column supplies the local
 // coordinate frame, while overlapping fields still contribute velocity.
 var<private> axis : vec4f; // offset from centre, coupling, falloff
 var<private> shell : vec4f; // offset from gather, particle's radius, coupling
+${packing ? "var<private> grain : vec3f;" : ""}
 ${columns ? PROFILE_WGSL : ""}
 ` : ""}
 fn funnel(q : vec2f, hag : f32) -> vec4f {
@@ -11995,7 +12109,7 @@ fn gatherDraw(q : vec2f) -> vec4f {
 // shell of even density seen from the side, a tan box with straight sides and a flat top, sand-coloured with a blue
 // rim of spray, from 3 s of any gather on sand or water and for a second after letting go (the investigator "gravity
 // and clouds", round 3: it kept its colour with the clouds in their debug colours). A few operations a particle.
-fn gatherBall(q : vec2f, own : f32) -> vec4f {
+fn gatherBall(q : vec2f, own : f32${packing ? ", solid:bool, flake:bool, ground:f32" : ""}) -> vec4f {
   var o = vec4f(0.0);
   ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
@@ -12009,6 +12123,7 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
     let u1 = fract(own * 7.31 + 0.13); let u2 = fract(own * 13.7 + 0.71);
     let rho = Rb * ${orbit ? "(.22+.73*sqrt(u1))" : "u1"};
     ${orbit ? "shell=vec4f(-r,rho,mid*smoothstep(0.,12.,b.d.z));" : ""}
+    ${packing ? "let mPower=clamp(b.e.w,0.,1.); grain=vec3f(0.);" + gatherShape : ""}
     ${columns ? `let R=max(.5,b.p.z);
     captured=atSection(1u,d/R,parcelH/R,U.shelter[2+i/4][i%4]);
     turbulence=max(turbulence,captured.w*mid);` : ""}
@@ -12086,7 +12201,13 @@ fn fieldAt(q : vec2f) -> f32 {
           gMid = b.p.xy; gFar = gatherReach(b) * 2.0; gAt = true; break;
         }
       }
-      if (gAt) { q = gMid + vec2f(cos(ang), sin(ang)) * (0.04 + 0.96 * r2) * gFar; }
+      if (gAt) {
+        ${packing ? `// Give the actual material over the centre some of
+        // the spawn opportunities previously spent beyond the draw range.
+        let focus = U.extra[0].w<=0. && r5<.28;
+        let frac=select(.04+.96*r2,.011+.108*r2,focus);
+        q=gMid+vec2f(cos(ang),sin(ang))*frac*gFar;` : "q = gMid + vec2f(cos(ang), sin(ang)) * (0.04 + 0.96 * r2) * gFar;"}
+      }
     }
     // A WHIRL of the wind power's (from build 1054; whirls slots 0 and 3) within sight (particles live within 120 m of
     // the eye) draws a share of them likewise: a quarter of the dead small ones look for their place under it, all
@@ -12279,6 +12400,11 @@ fn fieldAt(q : vec2f) -> f32 {
           let arm = smoothstep(0.2, 0.9, sin(atan2(rel.y, rel.x) * 3.0 + length(rel) * 0.07 - time * 1.4));
           let g = gd.z * (0.04 + 0.96 * arm) * few;
           w[1] = max(w[1], g * 0.014 * (1.0 - onWater) * (1.0 - cold)); w[2] = max(w[2], g * 0.014 * (1.0 - onWater) * cold);
+          ${packing ? `if (gd.w>0.0) {
+            let feeding=smoothstep(.25,1.5,mm.z)*(1.-onWater)*few;
+            w[1]=max(w[1],feeding*.18*smoothstep(.1,6.,a.x));
+            w[2]=max(w[2],feeding*.22*smoothstep(.1,6.,a.y));
+          }` : ""}
           w[3] += g * 0.008 * clamp(xx.y + a.z * 4.0, 0.0, 1.0);
           // (blades off the grass, where it stands)
           if (vegetation) { w[15] += g * 0.012 * clamp(grassHere, 0.0, 1.0); }
@@ -12559,12 +12685,13 @@ fn fieldAt(q : vec2f) -> f32 {
   // (and it draws what flies in from twice as far as it draws the ground, turning as it comes: gatherDraw; in the
   // middle what arrives hangs from the first, as a ball of its own, and ages a third as fast: the ball grows dense)
   var age = 1.0;
+  ${packing ? "let flake=kind==2; let solid=flake || (kind==1 && own<=" + GLASS_GRIT + ");" : ""}
   if (U.sun.w > 1.5) {
     let gd = gatherDraw(q);
     want += vec3f(gd.x, 0.0, gd.y);
     // (each to its own place in the ball: gatherBall. The hang max(gc.y (0.5 + 0.5 own), gd.w (0.3 + 0.7 own)) until
     // build 1016: a slab with a flat top)
-    let gb = gatherBall(q, own);
+    let gb = gatherBall(q, own${packing ? ",solid,flake,sf.x" : ""});
     want += vec3f(gb.x, 0.0, gb.y);
     let hang = gb.z;
     if (hang > 0.0) { want.y += clamp((hang - hag) * 1.5, -3.0, 7.0) + pullDown; age = 0.34; }
@@ -12600,6 +12727,7 @@ fn fieldAt(q : vec2f) -> f32 {
     orbitDelta=shell.xy;
     grip=shell.w;
     drag=max(drag,6.4*grip);
+    ${packing ? bindGrain : ""}
   }
   ${columns ? `if(turbulence>.003){
     let wobble=min(1.65,turbulence*3.1)*min(1.,gusty+.1);
@@ -12631,6 +12759,7 @@ fn fieldAt(q : vec2f) -> f32 {
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dtp - G0 * max(gr.x, 0.0) * dtp * step(mm.z, 0.5); }
   v += vec3f(gr.y, gr.z, gr.w) * dtp${orbit ? "*(1.-shell.w*.94)" : ""};
   var life = pt.life - dtp * age;
+  ${packing ? releaseGrain : ""}
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
   ${orbit ? `// Transport velocity with the rotating frame. Straight Cartesian
@@ -12699,6 +12828,14 @@ fn fieldAt(q : vec2f) -> f32 {
     }
     // a spark of a bolt that comes down hard skips off the ground, slower each time, and dies glowing where it lies
     // (until build 1058 it slid along it at whatever speed it struck)
+    ${packing ? `else if (flake && pt.life>9. && sf.y<.03 && tp.y<=.3) {
+      // Compact on impact. A few fragments kick outward. Only the field
+      // deposits mass, so a companion grain never adds a second deposit.
+      let split=step(0.74,own)*clamp(-v.y*.13,0.,1.);
+      pos.y=sf.x+.025;
+      v=vec3f(v.x*.18+split*2.6*sin(own*122.),split*2.3,v.z*.18+split*2.6*cos(own*122.));
+      life=.33+split*.47;
+    }` : ""}
     else if (kind == 12 && own < 0.33 && v.y < -1.0) { pos.y = sf.x + 0.03; v = vec3f(v.x * 0.55, -v.y * 0.4, v.z * 0.55); }
     // a clod a strike threw up (from build 1062): it sinks in water; on the land it bounces lower and drags more than a
     // spark, then lies a moment where it stopped and is gone
@@ -15859,7 +15996,15 @@ var Sim = class _Sim {
     }
     return n;
   }
-  // Call after the frame's commands were submitted: starts reading the probe values back (they arrive a frame or two later).
+  // Kind zero never represents a live particle. Reuse those two slots
+  // in this frame's pending readback for the indirect count and coverage.
+  countGrains(enc, ids) {
+    const r = this._pending;
+    if (!r) return;
+    enc.copyBufferToBuffer(ids, 4, r.buf, this.probeBytes, 4);
+    enc.copyBufferToBuffer(ids, 16, r.buf, this.probeBytes + 64, 4);
+  }
+  // Start the probe reads after the frame has been submitted.
   afterSubmit() {
     const tr = this.censusRead;
     if (tr && tr.pending) {
@@ -15931,7 +16076,7 @@ var Sim = class _Sim {
       if (this.probeHold > 0) this.probeHold--;
       else this.probeReady = true;
       let all2 = 0;
-      for (let k = 17; k < 31; k++) all2 += c[k];
+      for (let k = 16; k < 31; k++) all2 += c[k];
       this.seeThrough = all2 / 65536;
       this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
@@ -21183,6 +21328,98 @@ var ScatterBudget = class {
     return Math.ceil(sim.particleCount * (1 - 0.32 * this.pressure) / 64) * 64;
   }
 };
+
+// src/gpu/wgsl/grain-draw.js
+var GRAIN_BATCH = 9;
+var GRAIN_LIMIT = 2048;
+function grainBuffer(device) {
+  const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT;
+  const b = device.createBuffer({ label: "Loose grains", size: 20 + 4 * GRAIN_LIMIT, usage });
+  device.queue.writeBuffer(b, 0, new Uint32Array([4, 0, 4, 0]));
+  return b;
+}
+var grainList = (
+  /* wgsl */
+  `
+@group(1) @binding(2) var<storage,read_write> extraGrains:array<atomic<u32>>;
+`
+);
+var grainCollect = (
+  /* wgsl */
+  `
+  // Do not spawn another sheet of storm rain, smoke or fire. Fine
+  // particles are useful only close enough to resolve the space between.
+  let powder = kind==2 || (kind==1 && own<=$GRIT);
+  let plant = kind==11 || kind==15 || (kind==3 && own<.98);
+  if ((powder || plant) && centre.w>1. && centre.w<64. && shown.a>.047) {
+    let rank=fract(f32(ii)*.618034);
+    let pressure=clamp(F.misc.z,0.,1.);
+    let reach=select(45.,64.,plant);
+    let lod=(1.-smoothstep(19.,reach,centre.w))*(1.-pressure*.87);
+    if (rank<lod && max(abs(centre.x),abs(centre.y)) < 1.08*centre.w) {
+      let first=atomicAdd(&extraGrains[1],${GRAIN_BATCH}u);
+      if(first<${GRAIN_LIMIT * GRAIN_BATCH}u) {
+        atomicStore(&extraGrains[5u+first/${GRAIN_BATCH}u],ii);
+        // Projected area estimate in the existing counter's units.
+        let diam=clamp(size.x/max(px,.0001)*.8,1.5,5.3);
+        let copies=select(9.,6.,plant);
+        let petals=select(0.,3.*size.x*size.y/max(px*px,.000001),plant);
+        atomicAdd(&extraGrains[4],u32(round((diam*diam*copies+petals)*65536.*F.viewport.z*F.viewport.w)));
+      } else {
+        atomicMin(&extraGrains[1],${GRAIN_LIMIT * GRAIN_BATCH}u);
+      }
+    }
+  }
+`
+);
+var grainDraw = (
+  /* wgsl */
+  `
+@group(1) @binding(4) var<storage,read> grainIds:array<u32>;
+fn grainVertex(vi:u32, instance:u32) -> VOut {
+  let parent=grainIds[5u+instance/${GRAIN_BATCH}u];
+  let j=instance%${GRAIN_BATCH}u;
+  let pt=parts[parent];
+  let card=cards[parent];
+  let kind=i32(pt.kind);
+  let seed=fract(pt.kind);
+  let rnd=fract(vec3f(.131,.739,.547)*f32(j+1u) + vec3f(7.1,17.73,5.17)*seed);
+  let offset=2.*rnd-1.;
+  let plant=kind>2;
+  let packed=kind==2 && pt.life>9. && pt.life<11.;
+  // Move each mote in world space. A tighter separation under compression
+  // gives way to differential settling and slip in the loose spray.
+  let speed=min(dot(pt.vel,pt.vel)*.004,1.);
+  let extent=select(.26+.16*speed,.62+.50*speed,plant);
+  let spread=select(extent,.16,packed);
+  let drift=fract(pt.life*.57+seed);
+  let curve=4.*drift*(1.-drift);
+  let rel=vec3f(offset.x+curve*offset.z*.43,offset.y*(.72+.28*curve),offset.z-curve*offset.x*.43);
+  let pos=pt.pos+rel*spread-pt.vel*((rnd.x-.23)*select(.024,.004,packed));
+  let corner = vec2f(f32(vi&1u)*2.-1.,f32((vi>>1u)&1u)*2.-1.);
+  let px=max(.001,distance(F.cam.xyz,pos)*F.misc.w);
+  let minHalf=px*select(.70,.86,plant || packed);
+  let halfSize=clamp(length(card.side.xyz)*(.26+.28*rnd.y),minHalf,px*2.65);
+  var side=F.camRight.xyz*halfSize;
+  var up=F.camUp.xyz*halfSize;
+  var shape=0.;
+  if (plant && j<3u && card.side.w!=0.) {
+    side=card.side.xyz*(.34+.32*rnd.y);
+    up=card.rise.xyz*(.39+.3*rnd.z);
+    shape=card.side.w;
+  }
+  let tint=mix(.72,1.28,rnd.z);
+  let alpha=card.color.a*select(.71,.54,plant)*(1.-smoothstep(29.,64.,distance(F.cam.xyz,pos)));
+  var o:VOut;
+  o.pos=toClip(pos+side*corner.x+up*corner.y);
+  o.uv=corner;
+  o.color=vec4f(card.color.rgb*tint,max(.0001,alpha));
+  o.shape=shape;
+  o.phase=0.;
+  return o;
+}
+`
+);
 
 // src/gpu/wgsl/weather.js
 var resources = (
@@ -32910,7 +33147,12 @@ fn canon(style : i32) -> vec3f {
     if (zone == 5) { q.y = p0.y * heap; } else if (zone == 6) { q.y = -h3.z - 0.1; } else { q.y = p0.y * Hw * 0.8 * d2; }
   }
   let loc = q;
-  if (a.w > 0.5 && (a.w < 2.0 || roof)) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  if (a.w > 0.5 && (a.w < 2.0 || roof)) {
+    ${packing ? `// More settles on the sheltered eave. Use the same position
+    // for coincident vertices so the seams stay shut.
+    let slope=clamp(dot(toWorld(q,h0.w).xz,F.wind.xy)*1.8/max(W,D),-1.,1.);
+    q.y+=clamp(h3.y,0.,1.)*(.16+.075*slope);` : "q.y += clamp(h3.y, 0.0, 1.0) * 0.14;"}
+  }
   ${homes ? `let code=i32(a.w);
   o.sheet=vec3f(f32(code & 1023)*0.5,f32((code >> 10) & 1023)*0.5,f32(code >> 20));` : ""}
   if (!rubble) {
@@ -33138,7 +33380,8 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   base = mix(base, vec3f(0.035, 0.03, 0.028), smoothstep(0.35, 1.0, soot) * 0.9);
   base = mix(base, vec3f(0.72, 0.85, 0.97), v.fx.z * 0.7); gloss += v.fx.z * 0.9;
   let snowy = v.fx.w * smoothstep(0.3, 0.6, n.y) * select(0.0, 1.0, roofish || (style == 0 && part != 8));
-  base = mix(base, vec3f(0.92, 0.94, 0.97), clamp(snowy * (1.2 - 0.4 * hash3(floor(v.world * 2.0))), 0.0, 1.0));
+  ${packing ? `let cap=clamp(snowy*(1.03-.23*dot(n.xz,F.wind.xy)),0.,1.);
+  base=mix(base,vec3f(.82,.90,1.)*(.93+.07*n.y),cap);` : "base = mix(base, vec3f(0.92, 0.94, 0.97), clamp(snowy * (1.2 - 0.4 * hash3(floor(v.world * 2.0))), 0.0, 1.0));"}
   // burning: the windows and door glow orange and flicker; a heap's embers glow
   let fl = 0.6 + 0.4 * sin(t * 17.0 + seed * 30.0 + L.x * 2.0) * sin(t * 6.3 + L.y * 3.0);
   let glow = v.fx.y * glowAt * fl * vec3f(3.0, 1.1, 0.22);
@@ -37067,6 +37310,7 @@ ${SKY}
 ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
+${grains ? grainList : ""}
 // How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
 // stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
 fn paceAt(xz : vec2f) -> f32 {
@@ -37108,7 +37352,15 @@ fn paceAt(xz : vec2f) -> f32 {
                let tw = pow(max(sin(F.cam.w * (7.0 + own * 40.0) + own * 300.0), 0.0), 12.0);
                col = vec4f(mix(vec3f(0.36, 0.78, 0.70), vec3f(0.62, 0.95, 0.90), fract(own * 37.0)) * (1.0 + 3.5 * tw) + vec3f(1.6) * tw, 0.85); shape = 1.0;
              } }
-    case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
+    case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85);
+      ${packing ? `// The rotating snow's tangent and latitude give a soft
+      // normal without a density lookup. Keep some blue sky in shadow.
+      if (pt.life>9. && pt.life<11.) {
+        let up=grainLatitude(own);
+        let n=vec3f(pt.vel.z,0.,-pt.vel.x)/max(.06,length(pt.vel.xz))*sqrt(max(0.,1.-up*up))+vec3f(0.,up,0.);
+        let sun=clamp(.45+.61*dot(n,F.sunDir.xyz),0.,1.);
+        col=vec4f(mix(vec3f(.39,.57,.81),vec3f(1.,.985,.94),sun),.97);
+      }` : ""} }
     case 3 { shape = 1.0;
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
              col = vec4f(mix(F.leaf.rgb, mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), F.leaf.a) * (0.75 + 0.5 * fract(own * 3.1)), 1.0); }
@@ -37179,6 +37431,7 @@ fn paceAt(xz : vec2f) -> f32 {
   }` : ""}
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  ${packing ? "if (kind==2 && pt.life>9. && pt.life<11.) { size*=1.28; }" : ""}
   ${orbit ? `// A petal's full face is visible at rest. In fast flow, the
   // curled edge and its changing orientation reduce projected area.
   if(kind==3 || kind==11 || kind==15){
@@ -37218,7 +37471,7 @@ fn paceAt(xz : vec2f) -> f32 {
   ${fluidV2 ? `// Rain and snowfall enter 8-25 m above the eye. Hide the birth
   // plane and leave distant precipitation to the storm haze. Ground
   // impacts and snow torn from the ground keep their immediate response.
-  if (kind == 2 || kind == 4) {
+  if (${packing ? "(kind == 2 && pt.life<=9.)" : "kind == 2"} || kind == 4) {
     let rain=kind==4;
     let birth=select(9.,4.,rain)-pt.life;
     fade *= smoothstep(0.,select(.86,.42,rain),birth);
@@ -37315,6 +37568,7 @@ fn paceAt(xz : vec2f) -> f32 {
     }
   }
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
+  ${grains ? grainCollect.replace("$GRIT", String(GLASS_GRIT)) : ""}
 }
 `
   );
@@ -37333,8 +37587,10 @@ ${PART_CARD}
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
 struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
+${grains ? grainDraw : ""}
 // (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  ${grains ? "if(vi>=4u) { return grainVertex(vi,ii); }" : ""}
   var o : VOut;
   let rise = cards[ii].rise;
   if (rise.w > 0.5) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
@@ -41247,18 +41503,20 @@ var Engine = class {
     const hasFluidFx = !!this.aaa.hasFluidFx;
     this.scatter = scatter && cappedDisplay ? new ScatterBudget() : null;
     this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
-    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true)]);
-    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
+    this.grainIds = grains ? grainBuffer(device) : null;
+    const grainBinding = grains ? [this.grainIds] : [];
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true), ...grains ? [L.buf(4, "v", true)] : []]);
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards, ...grainBinding]);
     this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "greater" }
     });
     this.lPartAirFrame = layout(device, "particles air frame", [L.ubo(0, "c"), L.tex(1, "c", "float", "2d-array"), L.samp(2, "c")]);
-    this.lPartAir = layout(device, "particles air", [L.buf(0, "c", true), L.buf(1, "c")]);
+    this.lPartAir = layout(device, "particles air", [L.buf(0, "c", true), L.buf(1, "c"), ...grains ? [L.buf(2, "c")] : []]);
     this.pPartAir = await computePipeline(device, "particles air", [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, "particles air frame " + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
-    this.bgPartAir = bindGroup(device, "particles air", this.lPartAir, [this.sim.particleBuf, this.partCards]);
+    this.bgPartAir = bindGroup(device, "particles air", this.lPartAir, [this.sim.particleBuf, this.partCards, ...grainBinding]);
     this.lDevil = layout(device, "devils", [L.tex(0, "f"), L.samp(1, "f")]);
     this.bgDevil = bindGroup(device, "devils", this.lDevil, [this.noiseTex.view, this.sTri]);
     this.pDevil = await renderPipeline(device, "devils", [this.lFrame, this.lDevil], DEVILS, {
@@ -41811,12 +42069,17 @@ var Engine = class {
     this.cloudCur = prev;
     if (this.parts.plants && nInst && (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount)) this.flowers.encodeAir(enc, cur, this.parts, timer ? this._airDesc ??= () => this.timer.compute(this._tAir) : void 0);
     if (this.parts.particles && this.parts.sim) {
+      if (grains) {
+        enc.clearBuffer(this.grainIds, 4, 4);
+        enc.clearBuffer(this.grainIds, 16, 4);
+      }
       const ap = enc.beginComputePass(timer ? timer.compute(this._tPartAir) : void 0);
       ap.setPipeline(this.pPartAir);
       ap.setBindGroup(0, this.bgPartAirFrame[cur]);
       ap.setBindGroup(1, this.bgPartAir);
       ap.dispatchWorkgroups(Math.ceil(visiblePool / 64));
       ap.end();
+      if (grains) this.sim.countGrains(enc, this.grainIds);
     }
     this.portal.encode(enc, this.bgFrames.indexOf(this.bgFrame), c);
     if (this.cuts) this.cuts.prepare(cam, scene2.world.sword, w, h);
@@ -41879,6 +42142,11 @@ var Engine = class {
       mp.draw(4, visiblePool);
       c.draws++;
       c.tris += visiblePool * 2;
+      if (grains) {
+        mp.drawIndirect(this.grainIds, 0);
+        c.draws++;
+        c.tris += 2 * this.sim.census[0];
+      }
     }
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather);
@@ -45054,6 +45322,16 @@ function swordSegment(at = [1536, 1536], yaw = 0.6) {
     },
     { name: "the Sword: its drawing off and on", dur: 1, at, yaw, face: yaw, pitch: 0.12, costs: { parts: ["sword"], leg: "the Sword", sweep: false } }
   ];
+}
+
+// src/core/roof-snow.js
+function roofSnow(depth, dt, temp5, wind, shock, g, snow, fire) {
+  const cold = clamp((1.5 - temp5) * 0.45, 0, 1);
+  const source = clamp(snow * 5, 0, 1);
+  const catchRate = 0.27 * source * cold * clamp(1.5 - wind / 16, 0, 1);
+  const melt = 0.058 * clamp(temp5, 0, 12) + fire;
+  const strip = 0.031 * Math.max(wind - 12, 0) + Math.max(0, 0.45 - g) * 0.84 + shock * 0.52;
+  return clamp(depth + dt * (catchRate * (1 - depth) - melt - strip * depth), 0, 1);
 }
 
 // src/game/villages.js
@@ -49596,7 +49874,7 @@ var Folk = class {
       }
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
       if (temp5 > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp5 / 10));
-      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp5 > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
+      h.snowRoof = packing ? roofSnow(h.snowRoof, dt, temp5, wind, shock, g, d[a + 18], h.fire) : this.place.snow ? clamp(h.snowRoof + (temp5 > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
     }
     for (let k = 0; k < this._nEv; k++) {
       const e = this._evs[k], dd = hyp5(e.x - h.x, e.z - h.z);
@@ -52071,7 +52349,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.NASGUKYR.js"),
+    import("./fallback.GDRMI3XO.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -53178,6 +53456,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         ...fields ? ["Meadow \xB7 tall ribbons and wildflowers \xB7 fields=1"] : [],
+        ...dawn ? [`Gather \xB7 packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],

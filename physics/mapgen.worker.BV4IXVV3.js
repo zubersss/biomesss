@@ -3456,6 +3456,8 @@ var sameHomes = homes && q.get("samehomes") !== "0";
 var wallCore = sameHomes && q.get("interior") !== "0";
 var meadow = q.get("meadow") !== "0";
 var fields = meadow && (q.get("fields") === "1" || dawn && q.get("fields") !== "0");
+var packing = orbit && q.get("packing") !== "0";
+var grains = dawn && q.get("grains") !== "0";
 var scatter2 = q.get("scatter") !== "0";
 var blockTrees = village && q.get("trees") === "block";
 var film = phaseOn(5, "pp");
