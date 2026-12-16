@@ -1,23 +1,31 @@
 # Art candidates for the phone
 
-This is a separate study at `/physics/collection/`. The game never loads it. Use the category buttons and the model selector to switch. Drag to orbit, pinch to zoom, and spin to measure the presentation rate for one isolated asset, capped near 30 fps. The numbers in the viewer are for that mesh. No terrain, simulation, villages or clouds are running here.
+This is a separate study at `/physics/collection/`. The game uses a compact derivative of the close village art. It never loads this viewer or its GLBs. Drag to orbit, pinch to zoom, and spin to measure the presentation rate for one isolated asset, capped near 30 fps. No terrain, simulation, villages or clouds are running here.
+
+Wildlife opens the original [animated Quaternius pack](../site/wildlife/) with its own credits and controls. The static deer and wolf remain available only for comparison at `/physics/collection/?animals=0#wolf`.
 
 ## Measured models
 
-Each file uses WebP textures with a 1024 px maximum edge. Each entry uses one material except the people, the roundhouse and the trees, which use two. Models are loaded on selection. The previous model and its textures are disposed on switching.
+Each file uses WebP textures with a 1024 px maximum edge. Models are loaded on selection. The previous model and its textures are disposed on switching.
 
 | Views | Mesh triangles | Recommendation |
 | --- | ---: | --- |
 | Maple | 14,577 near, 2,584 mid, 36 source billboard | Reserve the full version for a few foreground trees. Use the mid version for a first in-game trial. |
 | Pine | 4,425 near, 1,253 mid, 16 source billboard | First choice to try in the snow biome. |
 | Fir | 6,813 near, 2,278 mid, 20 source billboard | Use in small groups near paths. |
-| Farmer, weaver | 1,052 and 1,187 | Test the assembled figures against existing carrying and walking poses before switching. |
-| Roundhouse, courtyard | 1,101 and 1,600 | Strong first candidates for a structural pass. Match door, footprint, roof, damage and distant silhouettes. |
+| Farmer, weaver, herder, dyer | 1,052, 1,187, 1,030, 1,187 | Near villagers in the WebGPU preview. |
+| Roundhouse, courtyard, adobe, lodge, hall | 1,101, 1,600, 1,386, 1,872, 2,028 | Near houses. The two timber buildings combine walls with two additional prop meshes each. |
 | Three paving samples | 2 per sample | Adapt one material to the existing sloped road surfaces. The study shows flat swatches. |
 | Fern, dandelion, shrub, water lilies | 784, 3,180, 7,590 and 10,680 | Limit the large plants to focal points, or bake into the existing leaf and flower batches. |
 | Wolf, deer | 696 and 306 | The wolf's coat shows up clearly. The deer still has a visibly angular silhouette at close range. |
 
 The three tree billboard counts come from the source glTF index counts. Only the two 3D levels are in the viewer. These are static studies. The game needs skinning, motion, damage support, and an actual Costs comparison for each family. Large areas of overlapping leaves can cost more than their triangle counts suggest.
+
+## In the game
+
+Run `node tools/pack-village.mjs` to rebuild `site/assets/village-v1.bin` from the collection GLBs. Include [the artwork credit](../site/assets/village-credits.txt) with the binary. The converter fits the buildings to their existing footprints and maps each figure to the existing pose solver. One packed download contains the quantized meshes and four 512 px material layers with ten offline mip levels. The WebGPU renderer binds a single texture array for this art. It sorts the visible instances into preallocated rows. Every occupied range is drawn once.
+
+Use `?homes=0` for the previous models. The same fallback works if the file fails to load. Details switch at 45 m for villagers and 100 m for houses. Expect a silhouette change there. Tents, wells, half-destroyed buildings, separated pieces, and the far village use their previous models. Test village walking, a close approach from above and a damaged village on the phone. The reduced WebGL2 exploration mode has no village simulation.
 
 ## Asset sources and changes
 
@@ -39,6 +47,10 @@ The three plants `fern_02_a`, `dandelion_01_c` and `shrub_02_a` are [Poly Haven]
 | --- | --- | --- |
 | Farmer | m_pants_tunic_short, head_beard | tunic_01_02, pers_face_a |
 | Weaver | f_dress, dudette_head_a | dress_female_01_01, hele_fem_c |
+| Herder | m_pants_tunic_short, dude_head | gaul/tunic_noble_02_01, han_c |
+| Dyer | f_dress, dudette_head_a | celt/dress_female_02_03, maur_fem_b |
+| Adobe | kush_house_1 | kush_struct |
+| Lodge, hall | gaul_house_a and gaul_house_b with matching props_1 and props_new | celt_struct_1, celt_prop_1, celt_props_new |
 | Roundhouse | brit_house_01, brit_house_a_props_1 | brit_struct_1, celt_struct_1_norm, celt_prop_1 |
 | Courtyard | han_house_b | han_struct_02, han_struct_02_norm |
 | Pavers, stone, slabs | flat sample planes | aegean_anatolia/paving_01, alpine_arctic/paving_stones_01, medit_city_pavement and their normal maps |

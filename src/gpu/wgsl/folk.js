@@ -2,10 +2,13 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village } from '../../core/mobile.js';
-import { tailoring, architecture, paving } from './settlement.js';
+import { wildlife, village, homes } from '../../core/mobile.js';
+import { tailoring, architecture, paving, villageMap } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
+
+const personPaint = homes ? /* wgsl */`let du=dpdx(l.xy); let dv=dpdy(l.xy);
+  if (part == 27) { base *= localPaint(l.xy,du,dv,0); }` : '';
 
 // Shared by every folk shader: the uniforms (the place, the clothes' colours, the animal table), turns, the light.
 const HEAD = /* wgsl */`
@@ -144,6 +147,7 @@ fn creatureShade(v : CVOut, base : vec3f) -> vec4f { return creatureShadeN(v, ba
 export const PEOPLE = /* wgsl */`
 ${HEAD}
 ${ART_BIND}
+${villageMap}
 struct PVOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -229,7 +233,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f, @location(7) i4 : vec4f, @location(8) i5 : vec4f,
   @location(9) i6 : vec4f, @location(10) i7 : vec4f, @location(11) i8 : vec4f, @location(12) i9 : vec4f, @location(13) i10 : vec4f, @location(14) i11 : vec4f) -> PVOut {
   var o : PVOut;
-  let part = i32(pw.x + 0.5)${village ? ' % 32' : ''}; let wgt = pw.y;
+  let part = i32(pw.x)${village ? ' % 32' : ''}; let wgt = pw.y;
   let flags = i32(i2.w + 0.5); let kind = flags % 4; let weapon = (flags / 4) % 4; let prop = flags / 16;
   let dist = distance(F.cam.xyz, i0.xyz);
   if (dist > 640.0) { o.pos = hidden(); return o; }
@@ -256,7 +260,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var show = true;
   if (part == 6) { show = hat == 1 || hat == 2; }
   else if (part == 7) { show = hat >= 10; }
-  else if (part == 8) { show = robe > 0.0; }
+  else if (part == 8) { show = robe > 0.0 || pw.x >= 8388608.0; }
   else if (part == 9) { show = scarf; }
   else if (part == 10) { show = weapon == 1; }
   else if (part >= 11 && part <= 13) { show = weapon == 2; }
@@ -287,7 +291,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     q = vec3f(q.x * kx * select(1.0, 1.06, fem && q.y < 1.02), q.y, q.z * mix(1.0, st, 0.6 * smoothstep(0.86, 1.05, q.y) * (1.0 - smoothstep(1.12, 1.3, q.y))));
   }
   if (part == 7) { q = coverShape(q, hat, flaps); }
-  if (part == 8 && wgt > 0.3) {
+  if (part == 8 && wgt > 0.3 && pw.x < 8388608.0) {
     let k = (wgt - 0.25) / 0.75;
     let hy = mix(0.86, robe, k);
     let flare = mix(0.78, 1.0, (0.96 - robe) / 0.86);
@@ -447,6 +451,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   let part = i32(v.fx2.w + 0.5); let pat = i32(v.dress.x + 0.5); let face = i32(v.dress.y + 0.5); let near = v.dress.z < 0.6;
   let l = v.loc;
+  ${personPaint}
   if (part == 0 && near) {
     // the body's clothes: a belt, a vest open in front, braces, an apron, a sash, fur trim, an open neck
     let front = l.z < 0.0;
@@ -1232,7 +1237,9 @@ ${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
 export const HOUSES = /* wgsl */`
 ${HEAD}
 ${ART_BIND}
+${villageMap}
 struct HOut {
+  ${homes ? '@location(11) sheet : vec3f,' : ''}
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) loc : vec3f,                       // where on the house, m, in its own frame (before damage)
@@ -1261,11 +1268,11 @@ fn canon(style : i32) -> vec3f {
   // to the village's middle), and asleep ones are drawn as far houses; so the cut is across the land too, with room
   // for a house standing off its village's middle and the eye behind the player: seen from high up, no hole is left in
   // the ring of far houses)
-  if ((own >= 0 && own != style) || length(h0.xz - F.cam.xz) > 1800.0) { o.pos = hidden(); return o; }
+  if ((own >= 0 && own != style && a.w < 2.0) || length(h0.xz - F.cam.xz) > 1800.0) { o.pos = hidden(); return o; }
   let W = max(h1.x, 0.5); let D = max(h1.y, 0.5); let Hw = max(h1.z, 0.3);
   let seed = h2.x; let dmg = clamp(h2.y, 0.0, 1.0);
   let d1 = smoothstep(0.05, 0.6, dmg); let d2 = smoothstep(0.5, 1.0, dmg);
-  let cn = canon(style);
+  let cn = canon(select(style,own,a.w > 2.0));
   let sx = W / cn.x; let sz = D / cn.y; let sy = Hw / cn.z;
   let rubble = own < 0;
   if (rubble && d2 < 0.01) { o.pos = hidden(); return o; }
@@ -1286,7 +1293,9 @@ fn canon(style : i32) -> vec3f {
     if (zone == 5) { q.y = p0.y * heap; } else if (zone == 6) { q.y = -h3.z - 0.1; } else { q.y = p0.y * Hw * 0.8 * d2; }
   }
   let loc = q;
-  if (a.w > 0.5) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  if (a.w > 0.5 && (a.w < 2.0 || roof)) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  ${homes ? `let code=i32(a.w);
+  o.sheet=vec3f(f32(code & 1023)*0.5,f32((code >> 10) & 1023)*0.5,f32(code >> 20));` : ''}
   if (!rubble) {
     // damaged: the walls lean and crack, the roof sags in the middle; then all of it comes down to stumps
     let fx = clamp(2.0 * loc.x / W, -1.0, 1.0); let fz = clamp(2.0 * loc.z / D, -1.0, 1.0);
@@ -1328,6 +1337,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   // the face's own (flat) normal, toward the eye
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   pwG = max(length(fwidth(v.loc)), 1e-4);
+  ${homes ? 'let du=dpdx(v.sheet.xy); let dv=dpdy(v.sheet.xy);' : ''}
   let toEye = F.cam.xyz - v.world;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let style = i32(v.info.x + 0.5); let part = i32(v.info.y + 0.5); let seed = v.info.z; let dmg = v.info.w;
@@ -1344,6 +1354,13 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   var base = vec3f(0.6); var glowAt = 0.0; var gloss = 0.03;
   let doorU = select((h2 - 0.5) * W * 0.25, 0.0, style == 2);     // (the timber house's porch is over the middle)
   var win = 0.0;
+  ${homes ? `if (v.sheet.z > 0.5) {
+    let paint=localPaint(v.sheet.xy,du,dv,i32(v.sheet.z+0.5));
+    let foot=mix(0.48,1.0,smoothstep(-0.12,0.62,L.y));
+    let eaves=select(1.0,1.0-0.22*smoothstep(0.65,1.0,L.y/Hw),wallish && part==0);
+    base=paint*foot*eaves*(0.91+0.17*h1);
+    glowAt=select(0.0,0.85,wallish && L.y>0.4 && L.y<Hw && paint.g<0.07);
+  } else {` : ''}
   let stone = vec3f(0.47, 0.45, 0.42) * mix(0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0), 1.0, smoothstep(0.08, 0.16, pwG));
   if (part == 8 || part == 9 || part == 10) {
     // rubble: earth, broken planks, posts; embers glow in it while it burns
@@ -1496,6 +1513,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     base = arH.alb; n = arH.nrm; gloss = arH.gloss;
   }
   ${village ? architecture : ''}
+  ${homes ? '}' : ''}
   // soot (and a burning roof blackens), ice, snow on the roof
   let roofish = part == 1 || part == 2 || part == 12;
   let soot = clamp(v.fx.x + select(0.0, v.fx.y * 0.7, roofish), 0.0, 1.0);
@@ -2105,6 +2123,9 @@ const CUT_FS1 = /* wgsl */`
   let faceN = normalize(v.cutN);`;
 function cutCreatures(text, label, people) {
   let t = text;
+  // This draw uses the original mesh. Keep texture derivatives out of
+  // its nonuniform, early-return fragment path.
+  if (people && homes) t = must(t, personPaint, '', label);
   // the output: the body point and the planes
   if (people) t = must(t, `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows\n}`,
     `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows${cutOut(11, false)}`, label);

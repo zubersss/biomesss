@@ -7,7 +7,7 @@ import {EXTTextureWebP} from '@gltf-transform/extensions';
 const path=new URL('../../site/collection/',import.meta.url);
 const names=(await readdir(path)).filter(s=>s.endsWith('.glb'));
 const io=new NodeIO().registerExtensions([EXTTextureWebP]);
-assert.equal(names.length,19);
+assert.equal(names.length,24);
 const counts={};
 for (const name of names) {
   const data=await readFile(new URL(name,path));

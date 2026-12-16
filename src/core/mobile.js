@@ -20,6 +20,7 @@ export const closeFlight = pilot && q.get('chase') === '1';
 export const clarity = directPicture && protectResolution && q.get('clarity') !== '0';
 export const lightSky = phone && q.get('budget') === '1';
 export const village = q.get('village') !== '0';
+export const homes = village && q.get('homes') !== '0';
 export const meadow = q.get('meadow') !== '0';
 export const scatter = q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';

@@ -1,10 +1,27 @@
 import { palette } from '../village-data.js';
+import { homes } from '../../core/mobile.js';
+
+export const villageMap = homes ? /* wgsl */`
+@group(1) @binding(7) var tVillage : texture_2d_array<f32>;
+fn localPaint(uv:vec2f, dx:vec2f, dy:vec2f, layer:i32) -> vec3f {
+  let footprint = max(dot(dx,dx),dot(dy,dy));
+  let level = clamp(0.5 * log2(max(1.0,footprint)), 0.0, select(6.0,4.0,layer==0));
+  return textureSampleLevel(tVillage,sArt,uv/512.0,layer,level).rgb;
+}` : '';
 
 // The source colours share the eight-float vertex layout with the old
 // distance mesh. Use the village dyes on cloth, hair and skin.
 export const tailoring = /* wgsl */`
   let fabric = i32(pw.x + 0.5) / 32;
-  if (fabric > 0) {
+  ${homes ? `if (pw.x >= 8388608.0) {
+    let uv = (i32(pw.x) >> 5) & 262143;
+    o.loc = vec3f(f32(uv & 511)+0.5, f32(uv >> 9)+0.5, 0.0);
+    let cloth = select(0.0, 0.61, part==0 || part==8 || ((part==2 || part==3) && q.y>0.22));
+    let dye = mix(vec3f(0.40,0.74,0.95),vec3f(1.0,0.48,0.29),h5);
+    o.colA = mix(vec3f(1.0),dye*(vec3f(0.32)+top*2.2),cloth)*pop;
+    o.colB = o.colA;
+    o.fx2.w = 27.0;
+  } else` : ''} if (fabric > 0) {
     var shade = vec3f(0.3);
     switch (fabric) {
       case 1: { shade = skin * vec3f(0.96,0.87,0.81); }

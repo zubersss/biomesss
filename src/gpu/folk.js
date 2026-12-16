@@ -4,7 +4,8 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
-import { wildlife, village } from '../core/mobile.js';
+import { wildlife, village, homes } from '../core/mobile.js';
+import { loadVillage, HomeRows, localOutfit } from './homes.js';
 import { dressPeople, outfitIndex, outfits } from './village-models.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
 import { Sim } from './sim.js';
@@ -913,6 +914,7 @@ export class FolkDraw {
 
   async load(map, hdrFormat, depthState) {
     const { device, engine } = this, sim = engine.sim;
+    const loading = homes ? loadVillage(device) : null;
     const id = map.meta && map.meta.id;
     const placeIx = id === 'desert' ? 1 : id === 'snow' ? 2 : id === 'jungle' ? 3 : 0, place = PLACES[placeIx];
     // the place, its clothes and its animals
@@ -937,8 +939,16 @@ export class FolkDraw {
     };
     const original = buildPeople();
     this.mPeople = upload('folk people', original);
+    const art = await loading;
+    this.homeTexture = art?.texture;
+    this.pickOutfit = art ? localOutfit : outfitIndex;
+    if (art) {
+      this.mHomes = upload('close village buildings', art.houses);
+      this.homeRanges = art.houses.ranges;
+      this.homeRows = new HomeRows(MAX_HOUSES);
+    }
     if (village) {
-      const m = dressPeople(original);
+      const m = dressPeople(original, art?.people);
       this.dressed = upload('village outfits', m);
       this.ranges = m.ranges;
       this.byOutfit = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
@@ -963,11 +973,13 @@ export class FolkDraw {
     this.bPeople = device.createBuffer({ label: 'folk people poses', size: MAX_CREATURES * PERSON_FLOATS * 4, usage: VB });
     // what the shaders read: uniforms, land shadow, height, plus Round 2 WorldArt 2D-array PBR textures!
     this.layout = layout(device, 'folk', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'),
-      L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f')]);
+      L.tex(4, 'f', 'float', '2d-array'), L.tex(5, 'f', 'float', '2d-array'), L.samp(6, 'f'),
+      L.tex(7, 'f', 'float', '2d-array')]);
+    const homeView = this.homeTexture?.createView({dimension:'2d-array'}) ?? engine.aaa.artAlbTex.view;
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k),
-        engine.aaa.artAlbTex.view, engine.aaa.artNrmTex.view, engine.sTri]));
+        engine.aaa.artAlbTex.view, engine.aaa.artNrmTex.view, engine.sTri, homeView]));
     // pipelines
     const lay = [engine.lFrame, this.layout];
     const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }, { shaderLocation: 1, offset: 12, format: 'float32x3' }, { shaderLocation: 2, offset: 24, format: 'float32x2' }] };
@@ -1200,18 +1212,21 @@ export class FolkDraw {
       if (this.dressed && nFine) {
         const ends = this.outfitEnds, len = nFine * PERSON_FLOATS;
         ends.fill(0);
-        for (let o=0; o<len; o+=PERSON_FLOATS) ends[outfitIndex(P,o)]++;
+        for (let o=0; o<len; o+=PERSON_FLOATS) ends[this.pickOutfit(P,o)]++;
         let at=0;
         for (let j=0; j<ends.length; j++) { const n=ends[j]; ends[j]=at; at+=n; }
         for (let o=0; o<len; o+=PERSON_FLOATS) {
-          const offset=ends[outfitIndex(P,o)]++ * PERSON_FLOATS;
+          const offset=ends[this.pickOutfit(P,o)]++ * PERSON_FLOATS;
           for (let k=0; k<PERSON_FLOATS; k++) this.byOutfit[offset+k]=P[o+k];
         }
         for (let k=0; k<len; k++) P[k]=this.byOutfit[k];
       }
       q.writeBuffer(this.bPeople, 0, P, 0, fam[0] * PERSON_FLOATS);
     }
-    if (nhv) q.writeBuffer(this.bHouses, 0, HR, 0, nhv * HOUSE_FLOATS);
+    if (nhv) {
+      const rows=this.homeRows ? this.homeRows.sort(HR,nhv,cx,cy,cz) : HR;
+      q.writeBuffer(this.bHouses, 0, rows, 0, nhv * HOUSE_FLOATS);
+    }
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
     if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
     if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
@@ -1396,9 +1411,22 @@ export class FolkDraw {
       pass.drawIndexed(m.count, fam[f], 0, 0, first[f]); c.draws++; c.tris += this.shown[f === 3 ? 5 : f] * fam[f]; this.stats.idxVerts += m.count * fam[f];
     }
     if (this._nHouses) {
-      const m = this.mHouses;
-      pass.setPipeline(this.pHouses); pass.setVertexBuffer(0, m.vb); pass.setVertexBuffer(1, this.bHouses); pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, this._nHouses); c.draws++; c.tris += this.shown[3] * this._nHouses; this.stats.idxVerts += m.count * this._nHouses;
+      const ends=this.homeRows?.ends;
+      pass.setPipeline(this.pHouses); pass.setVertexBuffer(1, this.bHouses);
+      let firstHouse=0, lastMesh=null;
+      for(let j=0; j<(ends?.length ?? 1); j++) {
+        const n=(ends ? ends[j] : this._nHouses)-firstHouse;
+        if (!n) continue;
+        const m=j ? this.mHomes : this.mHouses;
+        if (m!==lastMesh) {
+          pass.setVertexBuffer(0,m.vb); pass.setIndexBuffer(m.ib,m.format);
+          lastMesh=m;
+        }
+        const count=j ? this.homeRanges[j].count : m.count;
+        pass.drawIndexed(count,n,j ? this.homeRanges[j].start : 0,0,firstHouse);
+        c.draws++; c.tris+=(j ? count/3 : this.shown[3])*n; this.stats.idxVerts+=count*n;
+        firstHouse+=n;
+      }
     }
     if (this._nShots) {
       const m = this.mShots;
@@ -1466,7 +1494,8 @@ export class FolkDraw {
 
   destroy() {
     for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
-    for (const m of [this.dressed, this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) { m.vb.destroy(); m.ib.destroy(); }
+    this.homeTexture?.destroy();
+    for (const m of [this.dressed, this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses, this.mHomes]) if (m) { m.vb.destroy(); m.ib.destroy(); }
     for (const b of [this.ubo, this.bCreatures, this.bHouses, this.bShots, this.bShadows, this.bMarks, this.bPeople, this.bCutPeople, this.bCutBeasts, this.bCutHouses, this.bCutShots]) b?.destroy();
   }
 }

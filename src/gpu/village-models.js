@@ -22,7 +22,7 @@ export function outfitIndex(rows, o) {
 
 // Add the existing handheld pieces unchanged, including their weights.
 // Separate index ranges let the game draw only the outfits actually in view.
-export function dressPeople(props) {
+export function dressPeople(props, people) {
   const m = { v:[], idx:[], ranges:[] };
   const accessories = [];
   for (let i=0; i<props.idx.length; i+=3) {
@@ -37,9 +37,13 @@ export function dressPeople(props) {
     }
     return propMap.get(id);
   });
-  for (const name of outfits) {
-    const mesh = unpackModel(name), start=m.idx.length, base=m.v.length/8;
-    for (const [x,y,z,nx,ny,nz,part,w,material] of mesh.v) m.v.push(x,y,z,nx,ny,nz,part+32*material,w);
+  for (let i=0; i<outfits.length; i++) {
+    const mesh = people ? people[i] : unpackModel(outfits[i]), start=m.idx.length, base=m.v.length/8;
+    if (people) {
+      for (const f of mesh.v) m.v.push(f);
+    } else {
+      for (const [x,y,z,nx,ny,nz,part,w,material] of mesh.v) m.v.push(x,y,z,nx,ny,nz,part+32*material,w);
+    }
     for (const id of mesh.idx) m.idx.push(base+id);
     m.idx.push(...handheld);
     m.ranges.push({start,count:m.idx.length-start});

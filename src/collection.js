@@ -5,8 +5,8 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 const items = {
   Trees: {'maple-near':'Maple · near',maple:'Maple · mid','pine-near':'Pine · near',pine:'Pine · mid','fir-near':'Fir · near',fir:'Fir · mid'},
-  People: {farmer:'Farmer',weaver:'Weaver'},
-  Houses: {cottage:'Roundhouse',courtyard:'Courtyard'},
+  People: {farmer:'Farmer',weaver:'Weaver',herder:'Herder',dyer:'Dyer'},
+  Houses: {cottage:'Roundhouse',courtyard:'Courtyard',adobe:'Adobe',lodge:'Lodge',hall:'Hall'},
   Roads: {stone:'Stone path',pavers:'Paving',slabs:'City street'},
   Plants: {lily:'Water lilies',dandelion:'Dandelion',fern:'Fern',shrub:'Shrub'},
   Wildlife: {wolf:'Wolf',deer:'Deer'}
@@ -14,6 +14,9 @@ const items = {
 const get=s=>document.querySelector(s);
 const canvas=get('canvas'), choices=get('#model'), buttons=[...document.querySelectorAll('nav button')];
 const params=new URLSearchParams(location.search);
+// Keep old deer/wolf bookmarks working and load only one viewer at a time.
+const animated=params.get('animals')!=='0';
+const wildlifeURL='../wildlife/'+(params.get('webgl')==='1'?'?webgl=1':'');
 const scene=new T.Scene(), camera=new T.PerspectiveCamera(34,1,.03,80);
 const controls=new OrbitControls(camera,canvas);
 controls.enablePan=false; controls.minPolarAngle=.15;controls.maxPolarAngle=1.65;
@@ -120,6 +123,7 @@ async function show(id){
   }
 }
 function select(name,id) {
+  if(name==='Wildlife' && animated){location.assign(wildlifeURL);return;}
   group=name;
   for(const b of buttons)b.setAttribute('aria-pressed',b.textContent===group);
   choices.replaceChildren(...Object.entries(items[group]).map(([key,title])=>new Option(title,key)));
@@ -144,4 +148,5 @@ async function start(){
   new ResizeObserver(resize).observe(canvas);resize();requestAnimationFrame(paint);
 }
 get('#about').onclick=()=>get('dialog').showModal();
-start().catch(e=>{get('#message').textContent='3D unavailable. Try Chrome with WebGL2.';console.error(e);});
+if(animated && Object.hasOwn(items.Wildlife,location.hash.slice(1)))location.replace(wildlifeURL);
+else start().catch(e=>{get('#message').textContent='3D unavailable. Try Chrome with WebGL2.';console.error(e);});
