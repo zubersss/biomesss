@@ -468,17 +468,27 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
 // along every cloud's edge laid over the land, which from 250 m up, looking down on the heaps, was most of their
 // outline: the owner's "glitchy and patchy". The distances only where there is cloud.)
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
+  return cloudLayer(world,dist,false);
+}
+fn cloudLayer(world : vec3f, dist : f32, corner:bool) -> vec4f {
   let clip = F.picVP * vec4f(bendWarp(world), 1.0);      // (where it is drawn: the Space power's bend)
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
-  if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
+  // A crown can straddle the edge of the image. Extend the edge
+  // sample over its offscreen corner to keep the visible rim covered.
+  if (max(abs(ndc.x), abs(ndc.y)) > select(1.02,1.6,corner)) { return vec4f(0.0); }
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
-  let c0 = skyPicSmooth(uv, 0);
+  return cloudSheet(uv,dist,(world.y-F.cam.y)/max(dist,.01),corner);
+}
+fn cloudSheet(uv:vec2f,dist:f32,up:f32,quick:bool)->vec4f{
+  var c0:vec4f;
+  if(quick){c0=textureSampleLevel(tSkyPic,sSkyPic,uv,0,0.);}else{c0=skyPicSmooth(uv,0);}
   let A0 = 1.0 - c0.a;
   if (A0 < 0.003) { return vec4f(0.0); }
-  let d = skyPicSmooth(uv, 1);
+  var d:vec4f;
+  if(quick){d=textureSampleLevel(tSkyPic,sSkyPic,uv,1,0.);}else{d=skyPicSmooth(uv,1);}
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudTone(cloudCrisp(c0, d0, d),(world.y-F.cam.y)/max(dist,.01));
+  let c = cloudTone(cloudCrisp(c0,d0,d),up);
   // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
   // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
   let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);
@@ -567,11 +577,13 @@ fn airBetweenWith(col0 : vec3f, world : vec3f, view : vec3f, dist : f32, cb : ve
 // what it adds (the trees from afar: two airBetween calls at every corner were ten to eighteen reads, now five to nine).
 struct AirPair { zero : vec3f, one : vec3f }
 fn airBetweenPair(world : vec3f, view : vec3f, dist : f32) -> AirPair {
+  return airPairWithLayer(world,view,dist,cloudsBetween(world,dist));
+}
+fn airPairWithLayer(world : vec3f, view : vec3f, dist : f32, cb:vec4f) -> AirPair {
   var c0 = vec3f(0.0); var c1 = vec3f(1.0);
   if (F.fx.w > 0.0) { c0 = timeTint(c0, world.xz); c1 = timeTint(c1, world.xz); }
   if (!skyShadeDone) { let s = cloudShadowQuick(world); let k = mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); c0 *= k; c1 *= k; }
   c0 = hazeOver(c0, world, view, dist); c1 = hazeOver(c1, world, view, dist);
-  let cb = cloudsBetween(world, dist);
   c0 = c0 * (1.0 - cb.a) + cb.rgb; c1 = c1 * (1.0 - cb.a) + cb.rgb;
   return AirPair(fogBanks(c0, view, dist), fogBanks(c1, view, dist));
 }

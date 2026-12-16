@@ -2,7 +2,7 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village, homes } from '../../core/mobile.js';
+import { wildlife, village, homes, wallCore } from '../../core/mobile.js';
 import { tailoring, architecture, paving, villageMap } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
@@ -2207,7 +2207,32 @@ fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, 
     let mid = vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5));
     let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims);
     let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims);
-    if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) { return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), normalize(select(v.cutN, v.cutN2, s2 && !s1)), v.world, v.lit, 0.02, vec3f(0.0)), 1.0); }
+    if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) {
+      let side=s2 && !s1;
+      let normal=normalize(select(v.cutN,v.cutN2,side));
+      ${wallCore?`// Project each visible point back onto the exposed plane.
+      // All triangles on a wall use the same local metre coordinates.
+      let plane=select(v.cut,v.cut2,side);
+      let de=dot(plane.xyz,eye)+plane.w;
+      let t=clamp(de/max(de-select(cd1,cd2,side),.00001),0.,1.);
+      let pt=mix(eye,v.cutp,t);
+      let hit=mix(F.cam.xyz,v.world,t);
+      let timber=pt.y>=v.dims.z-.11 || abs(pt.y-.24)<.085 || cs==1;
+      let stone=pt.y<.16 || (cs==4 && !timber);
+      let board=select(vec3f(.29,.218,.147),vec3f(.36,.22,.11),timber);
+      var shade=select(board,vec3f(.23,.205,.168),stone);
+      let layer=select(select(6,7,timber),8,stone);
+      let u=select(pt.x,pt.z,abs(plane.x)>abs(plane.z));
+      let uv=select(vec2f(u,pt.y),pt.xz,abs(plane.y)>.82);
+      let fillet=abs(fract(uv.x*.74+v.info.z)-.5);
+      let frame=(1.-smoothstep(.024,.059,fillet))*(1.-smoothstep(.055,.19,pwG));
+      shade=mix(shade,vec3f(.116,.067,.033),frame);
+      let tex=artSurface(shade,normal,uv*.5,layer,.5*pwG,.93,.42,.018);
+      let charred=clamp(v.fx.x+v.fx.y*.25,0.,1.);
+      let fill=tex.alb*mix(.46,.89,smoothstep(-.05,.63,pt.y))*(1.-.85*charred);
+      return vec4f(shadeLit(fill,tex.nrm,hit,v.lit,tex.gloss,vec3f(0.)),1.);`:
+        'return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), normal, v.world, v.lit, 0.02, vec3f(0.0)), 1.0);'}
+    }
   }
   let style = i32(v.info.x + 0.5);`, label);
   return t;

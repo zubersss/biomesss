@@ -17,6 +17,7 @@ export const transport = relief && q.get('transport') !== '0';
 export const forestLight = dawn && q.get('forestlight') !== '0' && q.get('imp') !== '1024' && q.get('canopy') !== '0';
 export const boughs = dawn && q.get('boughs') !== '0' && q.get('treefar') !== '0' && q.get('trees') !== 'block';
 export const orbit = dawn && q.get('orbit') !== '0';
+export const canopyMist = boughs && q.get('veil') !== '0';
 export const localForces = dawn && q.get('bounds') !== '0';
 export const phaseOn = (step, flag) => through >= step && q.get(flag) !== '0';
 export const terrainDetail = phaseOn(2,'terrain');
@@ -46,6 +47,7 @@ export const startResolution = phonePace && !q.has('res') && q.get('clarity') !=
 export const village = q.get('village') !== '0';
 export const homes = village && q.get('homes') !== '0';
 export const sameHomes = homes && q.get('samehomes') !== '0';
+export const wallCore = sameHomes && q.get('interior') !== '0';
 export const meadow = q.get('meadow') !== '0';
 export const scatter = q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';

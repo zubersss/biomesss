@@ -5448,3 +5448,9 @@ The owner supplied Chinese_Swordsman_AllAnims.glb and asked for a different flig
 - The simulation skips distant grid cells and particles outside the reach of all active sources of each kind. Includes the outer path of captured debris, the downburst and the lift above a singularity. Three rectangles cost 48 bytes in the existing uniforms. No new dispatch, render pass or per-frame allocation.
 - On ?dawn=1 compare &bounds=0. tools/tests/reach-lab.js dispatched 12 force functions at 262,144 locations on SwiftShader with overlapping powers. Both outputs hashed to f777493bc60621125d24942f18dde1bb22fdcdeec1da818c82d37978dd7a7c63. Six warm dispatches took 504–514 ms before and 164–170 ms after. Those are isolated software timings. Phone frame times remain to be measured.
 - 42 tests passed. Terrain vertex reads held at 32/52/28.
+
+## Treetops through cloud and exposed walls · 2026-12-16 · physics-gpt
+
+- Distant crowns viewed from above interpolate cloud coverage across the corners. One or two bilinear reads at each corner replace the former four or eight reads at each of three vertices. Visible edges on crowns over four pixels refine coverage with one or two fragment reads. Haze and local light stay flat. Fog and portal views keep the prior projection. Try ?place=jungle&dawn=1&at=canopy&height=200 and compare &veil=0.
+- Exposed house interiors use the intersection with the wall to anchor masonry, timber and plaster from the existing atlas. Two material reads on the new faces, zero on intact houses. Compare &interior=0. No extra passes, draw calls, model uploads or CPU updates.
+- 43 test files passed. No change to terrain vertex reads. Matched WebGPU shader renders on SwiftShader used the village mesh, an inclined view through split walls, and an isolated 580-tree cloud edge. Device frame times still need a phone test.

@@ -8,7 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { village, blockTrees, boughs } from '../core/mobile.js';
+import { village, blockTrees, boughs, canopyMist } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
 import { firCrown } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -2475,6 +2475,7 @@ const IMP_BAKED_SPHERES = {
 
 // flat: corner 3 of the strip stops once its place is known (below, "the fourth corner")
 function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false) {
+  const veil=canopyMist && useImp;
   const layer=IMP_LAYER_OF_SP.slice();
   if(understorey){layer[5]=1;layer[6]=5;layer[1]=layer[7]=-1;}
   const minPx = canopy || (boughs && useImp) ? CANOPY_PX.min : FAR_PX.min;
@@ -2520,7 +2521,8 @@ struct FOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,
   @location(10) @interpolate(flat) lU : vec4f,
   @location(11) @interpolate(flat) lD : vec4f,
   @location(12) @interpolate(flat) lS : vec4f,
-  @location(13) @interpolate(flat) cB : vec4f }
+  @location(13) @interpolate(flat) cB : vec4f
+  ${veil?', @location(14) veil : vec4f':''} }
 // 14 species procedural far shapes (palm, pine, thorn, broadleaf, kapok, fern, banana, douglas, larch, birch, oak, ponderosa, leanpalm, junglepalm)
 const FT = array<vec4f, 28>(
   vec4f(0.0, 0.0, 0.0, 0.0), vec4f(${CROWN[1].toFixed(2)}, 0.22, 0.0, 0.0),
@@ -2604,6 +2606,13 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
     o.q = k; // 0..1 quad UV inside impostor cell!
+    ${veil?`// Each corner sees its own part of the cloud sheet. Only the
+    // sheet varies across this quad. Keep local light and haze flat.
+    let above=F.cam.y>C.y+45. && F.fx.z<=0. && F.portals[0].w<=0.;
+    if(above){
+      let corner=C+R*q.x+U*q.y;
+      o.veil=cloudLayer(corner,distance(F.cam.xyz,corner),true);
+    }`:''}
     ${stop}
     ${readS} ${readSh}
     // Camera direction in tree's rotated local frame -> 8x8 hemispherical octahedral cell (gx, gy)
@@ -2614,7 +2623,10 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let litC = 1.0 - smoothstep(0.0, 1.4, Sh.x - C.y);
     let hot = hotSpot(D, sunDir);
     let through = pow(max(dot(-D, sunDir), 0.0), 3.0) * 0.55;
-    let hzP = airBetweenPair(C, D, dist); let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
+    ${veil?`var layer=vec4f(0.);
+    if(!above){layer=cloudsBetween(C,dist);}else{o.cB=vec4f(dist,-D.y,pxSize,0.);}
+    let hzP=airPairWithLayer(C,D,dist,layer);`:'let hzP = airBetweenPair(C, D, dist);'}
+    let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
     let hu = fract(own * 7.31) - 0.5;
     let tint = vec3f(1.0 + 0.18 * hu, 1.0 + 0.04 * hu, 1.0 - 0.20 * hu) * (0.86 + 0.28 * own);
     let coldSnow = select(0.0, (1.0 - smoothstep(-3.0, 1.2, S.y)) * alive, isConf);
@@ -2762,7 +2774,15 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
     let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;
-    return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);
+    ${veil?`// Refine visible edges only. Flat regions and tiny trees
+    // keep the interpolated colour, saving the fragment texture reads.
+    var sheet=v.veil;
+    if(v.cB.z>4. && sheet.a>.001 && sheet.a<.999){
+      let coord=min(v.pos.xy*F.viewport.zw*F.sky[0].xy,F.sky[0].zw);
+      sheet=cloudSheet(coord,v.cB.x,v.cB.y,true);
+    }
+    return vec4f((v.fA.rgb + v.fB.rgb * col)*(1.-sheet.a)+sheet.rgb, 1.0);`:
+      'return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);'}
   }
 
   // ---- PATH B: 14-Species Procedural Distant Silhouette Fallback ----
