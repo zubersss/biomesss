@@ -11,10 +11,11 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const imp = p => import(pathToFileURL(path.join(ROOT, p)).href);
 
 const { WORLD, view } = await imp('src/world/region.js');
-const { buildView } = await imp('src/world/build.js');
+const { buildView, homeView } = await imp('src/world/build.js');
 
 const BIOMES = ['desert', 'prairie', 'snow', 'jungle'];
-const N = Number(process.argv[2]) || 1024;
+const local = process.argv[2] === '--home';
+const N = local ? 1024 : Number(process.argv[2]) || 1024;
 const CELL = WORLD / N; // 21 m per cell at 1024 across 21504 m world (exact match with farLight coarse world!)
 
 const clamp01 = x => (x < 0 ? 0 : x > 1 ? 1 : x);
@@ -75,11 +76,38 @@ function computeAlbedo(meta, d) {
 
 const chunks = [];
 const manifest = { version: 1, worldSize: WORLD, n: N, cell: CELL, biomes: [] };
+// --home exports the exact start window used by mapgen.worker with the
+// same guard cells. Crown dimensions are optical proxies in metres.
+if (local) Object.assign(manifest,{version:2,cell:3});
+const crowns={pine:[12,2.6],douglas:[17,3.1],larch:[11,2.7],birch:[10,2.9],
+  oak:[11,5.2],ponderosa:[14,2.8],broadleaf:[14,4.8],kapok:[29,9],
+  palm:[10,3.5],leanpalm:[9,3.6],junglepalm:[13,4],thorn:[6,3.2]};
+function canopyHeight(d) {
+  const heights=new Uint8Array(N*N);
+  const a=d.plants.data;
+  for(const kind of d.plants.kinds){
+    const tree=crowns[kind.name];
+    if(!tree)continue;
+    const c=kind.chunks;
+    for(let i=0;i<c.length;i+=4)for(let j=c[i];j<c[i]+c[i+1];j++){
+      const x=a[4*j]/3-.5,z=a[4*j+1]/3-.5,k=a[4*j+2];
+      const r=tree[1]*k/3+.45;
+      for(let iz=Math.max(0,Math.ceil(z-r));iz<=Math.min(N-1,z+r);iz++)
+        for(let ix=Math.max(0,Math.ceil(x-r));ix<=Math.min(N-1,x+r);ix++){
+          const t=((ix-x)**2+(iz-z)**2)/(r*r);
+          if(t>=1)continue;
+          const h=tree[0]*k*(.32+.68*Math.sqrt(1-t));
+          heights[iz*N+ix]=Math.max(heights[iz*N+ix],Math.min(255,Math.round(5*h)));
+        }
+    }
+  }
+  return heights;
+}
 
 for (const id of BIOMES) {
   const t0 = Date.now();
   const place = await imp(`src/world/places/${id}.js`);
-  const d = buildView(place, view(0, 0, N, CELL), 7, 0, true);
+  const d = local ? buildView(place,homeView(place.meta),7,64,false) : buildView(place, view(0, 0, N, CELL), 7, 0, true);
   const { height, albedo, canopy, hMin, hMax } = computeAlbedo(place.meta, d);
   const sky = place.meta.sky || {};
   manifest.biomes.push({
@@ -97,6 +125,12 @@ for (const id of BIOMES) {
   chunks.push(Buffer.from(height.buffer, height.byteOffset, height.byteLength));
   chunks.push(Buffer.from(albedo.buffer, albedo.byteOffset, albedo.byteLength));
   chunks.push(Buffer.from(canopy.buffer, canopy.byteOffset, canopy.byteLength));
+  if(local) {
+    manifest.biomes.at(-1).origin=[d.view.x0,d.view.z0];
+    const top=canopyHeight(d);
+    chunks.push(Buffer.from(top.buffer));
+    console.log(id,'tree samples',top.reduce((s,h)=>s+(h>0),0));
+  }
   console.log(`Exported ${id.padEnd(8)} (${N}x${N}) height [${hMin.toFixed(1)}..${hMax.toFixed(1)} m] in ${Date.now() - t0} ms`);
 }
 
@@ -108,7 +142,7 @@ hdr.writeUInt32LE(jsonBuf.length, 4);
 const raw = Buffer.concat([hdr, jsonBuf, ...chunks]);
 const gz = zlib.gzipSync(raw, { level: 9 });
 
-const outName = N === 512 ? 'world_inputs.bin.gz' : `world_inputs_${N}.bin.gz`;
+const outName = local ? 'home_inputs.bin.gz' : N === 512 ? 'world_inputs.bin.gz' : `world_inputs_${N}.bin.gz`;
 const outPath = path.join(ROOT, 'tools/colab', outName);
 fs.writeFileSync(outPath, gz);
 console.log(`Wrote ${outPath} | raw=${(raw.length / 1e6).toFixed(2)} MB -> gz=${(gz.length / 1e6).toFixed(2)} MB`);
