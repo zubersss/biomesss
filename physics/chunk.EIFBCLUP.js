@@ -6118,6 +6118,7 @@ var through = Number(q.get("phase")) || Infinity;
 var dawn = q.get("dawn") === "1";
 var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
+var castShadow = lightPower && q.get("castshadow") !== "0";
 var lightHeat = lightPower && q.get("heat") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
@@ -36438,6 +36439,7 @@ export {
   dawn,
   rayBake,
   lightPower,
+  castShadow,
   lightHeat,
   corona,
   valleyFlow,

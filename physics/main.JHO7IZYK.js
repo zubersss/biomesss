@@ -102,6 +102,7 @@ import {
   blockTrees,
   bypass,
   cappedDisplay,
+  castShadow,
   clamp,
   clarity,
   closeFlight,
@@ -154,7 +155,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.NJSVNR7A.js";
+} from "./chunk.EIFBCLUP.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -15750,8 +15751,62 @@ var Sim = class _Sim {
   }
 };
 
+// src/gpu/lamp-shadow.js
+var joints = [0, 11, 19, 3, 7, 13, 15, 21, 23];
+var widths = [0.225, 0.192, 0.137, 0.163, 0.163, 0.116, 0.076, 0.116, 0.076];
+var SHADOW_FLOATS = 4 * joints.length;
+function writeCaster(u, motion, yaw) {
+  const start = u.length - SHADOW_FLOATS;
+  if (!motion) {
+    u[start + 3] = 0;
+    return;
+  }
+  const j = motion.joints, c = Math.cos(yaw), s = Math.sin(yaw);
+  const x = u[68] - u[600], y = u[69] - u[601], z = u[70] - u[602];
+  for (let i = 0; i < joints.length; i++) {
+    const b = joints[i] * 3, p = start + 4 * i;
+    u[p] = x + c * j[b] - s * j[b + 2];
+    u[p + 1] = y + j[b + 1] - (i === 3 || i === 4 ? 0.12 : 0);
+    u[p + 2] = z + s * j[b] + c * j[b + 2];
+    u[p + 3] = widths[i];
+  }
+}
+var CASTER = (
+  /* wgsl */
+  `
+fn limbShade(a:vec4f,b:vec4f,ray:vec3f,len:f32,source:f32)->f32{
+  let ab=b-a;
+  let axis=ab.xyz-ray*dot(ab.xyz,ray);
+  let t=clamp(-dot(a.xyz,axis)/max(.00001,dot(axis,axis)),0.,1.);
+  let p=a+t*ab;
+  let at=dot(p.xyz,ray);
+  let r=p.w;
+  let gap=length(p.xyz-ray*at);
+  let blur=.028+source*clamp(1.-at/len,0.,1.);
+  let coverage=1.-smoothstep(r-blur,r+blur,gap);
+  let within=smoothstep(-r,0.,len-at)*smoothstep(.05,.4,at);
+  return coverage*within*min(1.,r*r/(blur*blur));
+}
+fn travellerShade(ray:vec3f,len:f32)->f32{
+  let hip=F.caster[0];
+  let nearest=hip.xyz-ray*clamp(dot(hip.xyz,ray),0.,len);
+  if(hip.w<=0. || dot(nearest,nearest)>2.89){return 1.;}
+  let size=.14+.19*F.lampInfo.y;
+  let neck=F.caster[1];
+  let body=max(limbShade(hip,neck,ray,len,size),limbShade(neck,F.caster[2],ray,len,size));
+  let robe=max(limbShade(hip,F.caster[3],ray,len,size),limbShade(hip,F.caster[4],ray,len,size));
+  let arms=max(limbShade(F.caster[5],F.caster[6],ray,len,size),limbShade(F.caster[7],F.caster[8],ray,len,size));
+  // The deformed snow can sit a little below the height under the feet.
+  // Fade contact out with actual separation, including during takeoff.
+  let foot=.5*(F.caster[3].xyz+F.caster[4].xyz)-ray*len;
+  let contact=.62*(1.-smoothstep(.008,.225,dot(foot,foot)));
+  return 1.-max(contact,.89*max(body,max(robe,arms)));
+}
+`
+);
+
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = lightPower ? 864 : 608;
+var FRAME_FLOATS = (lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
 var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var CRISP = (() => {
   const v = QS && QS.get("cl_crisp");
@@ -15864,8 +15919,10 @@ struct Frame {
   lamp : vec4f,      // world position, strength
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower ? "lampMask : array<vec4u,64>," : ""}
+  ${castShadow ? "caster : array<vec4f,9>," : ""}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
+${castShadow ? CASTER : ""}
 // Keep shadow lookup off pixels outside the local light. A finite area
 // source avoids an infinite hot spot at contact. The last metre fades out.
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
@@ -15874,6 +15931,7 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   let d2=dot(d,d);
   let r=F.lampInfo.x;
   if(F.lamp.w<=0. || d2>=r*r){return vec3f(0.);}
+  let dir=d*inverseSqrt(max(d2,.001));
   var vis=1.;
   if(surface){
     let local=clamp(8.-d.xz*(8./r),vec2f(0.),vec2f(15.999));
@@ -15882,8 +15940,8 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
     let a=unpack4x8unorm(packed);
     let w=fract(local);
     vis=.12+.88*mix(mix(a.x,a.y,w.x),mix(a.z,a.w,w.x),w.y);
+    ${castShadow ? "vis*=travellerShade(-dir,sqrt(max(.001,d2)));" : ""}
   }
-  let dir=d*inverseSqrt(max(d2,.001));
   let edge=1.-d2/(r*r);
   let direct=max(0.,dot(dir,normal)*.85+.15);
   let diffuse=(.13+direct)*vis;
@@ -40448,7 +40506,7 @@ var Engine = class {
     if (this.aaa.bakeSun) u.set(this.aaa.bakeSun, 596);
     if (this.aaa.micro) u[599] += 1;
     u[603] = 0;
-    if (lightPower && scene2.light?.power > 0) {
+    if (lightPower && scene2.light?.power > 0 && this.parts.lamp !== false) {
       scene2.light.write(u, this.frameUBO.u32, this.weatherCount);
       this.weatherCount += 10;
     }
@@ -40460,9 +40518,6 @@ var Engine = class {
     this.marchH = chv;
     this._cloudPix = h / (2 * hhv);
     this._skyUniforms(u, scene2, hwv, hhv, cwv, chv);
-    device.queue.writeBuffer(this.frameUBO, 0, u);
-    const portals = scene2.world && scene2.world.portals;
-    this.portal.prepare(portals, u, cam, w, h);
     const p = this.postUBO.data;
     p[0] = w / this.cw;
     p[1] = h / this.ch;
@@ -40497,6 +40552,10 @@ var Engine = class {
     }
     this.robe.step(scene2.dt || 1 / 30, pl, fu);
     this.traveller?.step(this, scene2, fu);
+    if (castShadow && u[603] > 0) writeCaster(u, this.parts.figure && this.traveller?.motion, pl.yaw);
+    device.queue.writeBuffer(this.frameUBO, 0, u);
+    const portals = scene2.world && scene2.world.portals;
+    this.portal.prepare(portals, u, cam, w, h);
     device.queue.writeBuffer(this.figUBO, 0, fu);
     this.swordfx?.prepare(sw, cam, scene2.player);
     this.waterBalls?.prepare(scene2.world.waterBalls);
@@ -43729,7 +43788,7 @@ var COST_SPOTS = {
   // (canopy 0.9: tools/tests/stills-exact.js 'forest', the same spot and bearing); then up, toward the glade)
   jungle: { at: [1717, 2002], yaw: 1.8, pitch: 0.04, to: [1536, 1536], parts: [...COST_PARTS, ...FOREST_PARTS] }
 };
-function costsScript(place = "test", { settle: settle2 = 0 } = {}) {
+function costsScript(place = "test", { settle: settle2 = 0, light = false } = {}) {
   const p = COST_SPOTS[place] || COST_SPOTS.test;
   return [
     ...settle2 > 0 ? [{ name: "the governor finds its levels", dur: settle2, at: p.at, yaw: p.yaw, face: p.yaw, pitch: p.pitch }] : [],
@@ -43744,7 +43803,26 @@ function costsScript(place = "test", { settle: settle2 = 0 } = {}) {
       pitch: p.pitch,
       casts: HEAVY_CASTS.map(([t, power, hold, area, dy, dir]) => ({ t, power, hold, area, yaw: p.yaw + dy, pitch: 0.08, ...dir ? { dir } : {} }))
     },
-    { name: "under the storm: each part off and on", dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: "under a storm over the whole map, every power cast", sweep: false } }
+    { name: "under the storm: each part off and on", dur: 1, face: p.yaw, pitch: p.pitch, costs: { parts: HEAVY_PARTS, leg: "under a storm over the whole map, every power cast", sweep: false } },
+    // Finish the normal route first. Casting another power ends the storm.
+    ...light ? [
+      {
+        name: "charge Light nearby",
+        at: p.at,
+        yaw: p.yaw,
+        face: p.yaw,
+        pitch: 0.32,
+        dur: 4,
+        casts: [{ t: 0.7, power: 11, hold: 2.5, area: 0.57, pitch: 0.32 }]
+      },
+      {
+        name: "Light on and off",
+        face: p.yaw,
+        pitch: 0.32,
+        dur: 1,
+        costs: { parts: ["lamp"], leg: "charged Light nearby", sweep: false }
+      }
+    ] : []
   ];
 }
 function quickScript(seconds = 12) {
@@ -50797,7 +50875,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.5KGQ6OKU.js"),
+    import("./fallback.WLTKD6KM.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51730,6 +51808,7 @@ var PART_NAMES = {
   trees: "trees",
   groves: "far groves",
   plants: "plants (all, trees too)",
+  lamp: "Light drawing only (same simulation)",
   flowers: "flowers and grass squares",
   folkNear: "folk and houses near",
   folkFar: "villages afar",
@@ -51785,7 +51864,8 @@ async function startBenchmark(kind) {
   }
   const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
   const drawParts = ["terrain", "plants", "figure", "folk", "sky", "particles", "clouds"];
-  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle }) : testScript(+(params.get("benchsecs") || 600));
+  const testLight = lightPower && params.get("benchlight") === "1" && !params.has("benchsword");
+  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light: testLight }) : testScript(+(params.get("benchsecs") || 600));
   if (params.has("benchsword")) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob("resolution");
   let resKept = -1;
@@ -51793,7 +51873,7 @@ async function startBenchmark(kind) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}`,
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` + (testLight && powers.light.power > 0 ? `, Light ${Math.round(100 * powers.light.charge)}%, ${Math.hypot(powers.light.x - player.x, powers.light.z - player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} heat=${+lightHeat}` : ""),
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => {
