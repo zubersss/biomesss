@@ -26735,7 +26735,7 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `
 );
-function terrainPainted(usePbrTex = true, fast = mobileLand) {
+function terrainPainted(usePbrTex = true, fast = mobileLand, canopy = false) {
   return (
     /* wgsl */
     `
@@ -27169,9 +27169,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   if (F.farMat.y > 0.0 && px > 0.12 && !beyond) {
     let rr = clamp(px / F.map.y * 0.7, 0.9, 2.6) / F.map.z;
     let an = nNear.r * 6.2832 + nMid.b * 3.0;
-    let o1 = vec2f(cos(an), sin(an)) * rr; let o2 = vec2f(-o1.y, o1.x);
-    L.y = 0.25 * (textureSampleLevel(tL, sLin, uv + o1, 0.0).y + textureSampleLevel(tL, sLin, uv - o1, 0.0).y
-                + textureSampleLevel(tL, sLin, uv + o2, 0.0).y + textureSampleLevel(tL, sLin, uv - o2, 0.0).y);
+    let o1 = vec2f(cos(an), sin(an)) * rr;
+    let pair = textureSampleLevel(tL, sLin, uv + o1, 0.0).y + textureSampleLevel(tL, sLin, uv - o1, 0.0).y;
+    ${canopy && fast ? `// Reuse the central bilinear sample on phones. The axis rotates in
+    // world space, so panning the camera doesn't reshuffle the filter.
+    L.y = (L.y + pair) * (1.0 / 3.0);` : `let o2 = vec2f(-o1.y, o1.x);
+    L.y = 0.25 * (pair + textureSampleLevel(tL, sLin, uv + o2, 0.0).y + textureSampleLevel(tL, sLin, uv - o2, 0.0).y);`}
   }
   // (beyond the edge: plain ground of the place's own kind, nothing that has happened, none of the map's landmarks;
   // across a band at the edge the map's own ground turns into it, so that no straight line shows where the map ends)
@@ -27843,7 +27846,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (per pixel near forests: 2 reads of the canopy for its soft edge, 3 more along the line of sight and toward the sun,
   // and the 4 nearest crowns' hashes worked out)
   if (F.crown.w > 0.5) {
-    let farW = smoothstep(0.6, 1.6, dist * F.misc.w * max(F.fine.w, 1.0));
+    // The snow trial keeps real tree positions down to about one effective
+    // pixel. Wait until they are 2-5 pixels tall to paint the stand below.
+    let farW = smoothstep(${canopy ? "2.1, 4.9" : "0.6, 1.6"}, dist * F.misc.w * max(F.fine.w, 1.0));
     // (two taps at a reach and a turn that wander, so that the forest's edge is soft over some metres; then cut
     // with noise, so that it runs ragged in and out instead of along the cells' straight lines)
     let an = nMid.a * 6.2832 + nNear.r * 2.0;
@@ -28052,10 +28057,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let farL4 = farLightAt(xz);
   lit *= mix(farL4.y, farL4.x, wk);
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
-  let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(0.7, 1.8, dist * F.misc.w * max(F.fine.w, 1.0)));
+  let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(${canopy ? "2.1, 4.9" : "0.7, 1.8"}, dist * F.misc.w * max(F.fine.w, 1.0)));
   // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
   if (leafy > 0.001) {
-    let nL = textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g;
+    let nL = ${canopy ? "nMid.g" : "textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g"};
     lit *= 1.0 - leafy * (0.38 + 0.44 * smoothstep(0.34, 0.64, nNear.r * 0.45 + nL * 0.55 + 0.05 * sin(F.cam.w * 1.7 + xz.x * 0.9 + xz.y * 0.6)));
   }
   let foot = F.player.xz - sunDir.xz / max(sunDir.y, 0.08) * max(F.player.y - ground, 0.0);
@@ -28578,6 +28583,74 @@ function meadowModel(m, grass2) {
   }
   for (const i of idx) m.idx.push(i);
   return m;
+}
+
+// src/gpu/pine.js
+function pineTrial(biome, query) {
+  return biome === "snow" && query.get("pine") === "1" && query.get("trees") !== "block";
+}
+function unpackPine(bytes) {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  const get = (i) => dv.getUint32(4 * i, true);
+  if (bytes.length < 64 || get(0) !== 827214160 && get(0) !== 843991376) throw Error("Bad pine header");
+  const canopy = get(0) === 843991376, end = canopy ? 25 : 16;
+  let at = end * 4;
+  const mesh2 = (k) => {
+    const n = get(k), count = get(k + 1), trunk = get(k + 2);
+    if (!n || n > 4096 || count % 3 || count > 12e3 || trunk % 3 || !trunk || trunk >= count || at + n * 40 + count * 2 > bytes.length) throw Error("Bad pine mesh");
+    const v = new Float32Array(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + at + n * 40));
+    at += n * 40;
+    const idx = Array.from(new Uint16Array(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + at + count * 2)));
+    at += count * 2;
+    if (!v.every(Number.isFinite) || idx.some((i) => i >= n)) throw Error("Bad pine vertex");
+    return { v, idx, trunk };
+  };
+  const close = mesh2(1), mid = mesh2(4), images = [];
+  for (let i = 7; i < end; i++) {
+    const length = get(i);
+    if (length < 16 || at + length > bytes.length) throw Error("Missing pine texture");
+    images.push(bytes.subarray(at, at + length));
+    at += length;
+  }
+  if (at !== bytes.length) throw Error("Extra pine data");
+  return { close, mid, images, canopy };
+}
+async function readPine(fetchBin2, decode, folSize, impSize, canopy = false) {
+  try {
+    const bytes = await fetchBin2(canopy ? "./assets/pine-v2.bin" : "./assets/pine-v1.bin", false);
+    if (!bytes) return null;
+    const pack = unpackPine(bytes);
+    if (pack.canopy !== canopy) throw Error("Unexpected pine version");
+    const { close, mid, images } = pack;
+    const maps = await Promise.all(images.map((b, i) => decode(b, i < 6 || i >= 9 && i < 12 ? folSize : impSize)));
+    const foliage = { 5: maps.slice(0, 3), 2: maps.slice(3, 6) }, far = { 1: maps.slice(6, 9) };
+    if (canopy) {
+      foliage[4] = maps.slice(9, 12);
+      far[5] = maps.slice(12, 15);
+      far[6] = maps.slice(15, 18);
+    }
+    return { close, mid, canopy, foliage, far };
+  } catch (error) {
+    console.warn("Using original pine", error.message);
+    return null;
+  }
+}
+function firCrown(mesh2, template, larch2) {
+  const v = mesh2.v, idx = mesh2.idx;
+  idx.length = mesh2.trunk;
+  const base = v.length / 10, first = template.idx[template.trunk];
+  const end = template.v.length / 10;
+  for (let i = first; i < end; i++) {
+    const [x, y, z, nx, ny, nz, , , , u] = template.v.subarray(i * 10, i * 10 + 10);
+    const top = i >= end - 9;
+    const radius = top ? 4.8 / 3.86 : 7.4 / 4.93;
+    const scale = radius * (larch2 ? 0.6 : 1);
+    const dy = top ? 19.05 - (10.65 - y) * 2.65 : 12.5 + (y - 6.82) * radius;
+    const h = larch2 ? 1.7 + (dy - 5.6) * (11.3 / 13.8) : dy;
+    v.push(x * scale, h, z * scale, nx, ny, nz, Math.min(0.93, h / (larch2 ? 13 : 19.4)), larch2 ? 21.45 : 19.45, template.v[i * 10 + 8], u);
+  }
+  for (let i = template.trunk; i < template.idx.length; i++) idx.push(base + template.idx[i] - first);
+  return mesh2;
 }
 
 // src/gpu/plants.js
@@ -29884,6 +29957,7 @@ var TREE_SPHERES = (() => {
 })();
 var FAR_PX = { min: 1.4, lo: 7.5, hi: 11.5 };
 var FAR_PX_IMP = { min: 1.4, lo: 14.5, hi: 20.5 };
+var CANOPY_PX = { min: 1.2, lo: 20, hi: 27 };
 var FAR_ON = !(typeof location !== "undefined" && new URLSearchParams(location.search).get("treefar") === "0");
 var EDGE_ON = typeof location !== "undefined" && new URLSearchParams(location.search).get("edge") === "1";
 var FACTS_ON = !(typeof location !== "undefined" && new URLSearchParams(location.search).get("facts") === "0");
@@ -30020,9 +30094,12 @@ ${HOT_WGSL}
 function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = "cutout", folMode = 0, facts = false, cover = false, pine2 = false) {
   const card = pine2 ? `if (part == 5) {
         let mid = a.w >= 2.0;
-        o.leaf.y = a.w - select(0.0, 2.0, mid);
+        o.leaf.y = a.w - select(0.0, ${pine2.canopy ? "select(2.0, 4.0, a.w >= 4.0)" : "2.0"}, mid);
         o.leaf.z = select(5.0, 2.0, mid);
-      }` : "";
+      }${pine2.canopy ? ` else if ((part == 19 || part == 21) && a.w >= 2.0) {
+        o.leaf.y = a.w - select(2.0, 4.0, a.w >= 4.0);
+        o.leaf.z = 4.0;
+      }` : ""}` : "";
   const solid = mode === "solid";
   const procVineWGSL = (
     /* wgsl */
@@ -30172,6 +30249,12 @@ fn smallReachOf(part : i32) -> f32 {
   let flat = marks.z; let taken = marks.w;
   ${facts ? `let P = vec4f(0.0, 0.0, 0.0, fGp.w);` : `let P = textureSampleLevel(tPaint, sLin, uv, 0.0);`}
   var p = p0; var o : VOut;
+  ${pine2?.canopy ? `// The overhead view stays inside the branches when seen from
+  // the side. Open it only as the camera sees down between boughs.
+  if (conf && a.w >= 4.0) {
+    let overhead = smoothstep(0.24, 0.82, (F.cam.y - h) / max(toCam, 0.01));
+    p.x *= overhead; p.z *= overhead;
+  }` : ""}
   let pCr = palmCrownOf(part);
 
   var alive = 1.0;
@@ -30372,6 +30455,12 @@ ${cover ? `  if (COVER_ONLY) {
     c = mix(c, vec3f(0.46, 0.39, 0.22) * (0.85 + 0.3 * th), smoothstep(0.55, 1.0, a.x) * (0.15 + 0.45 * (1.0 - clamp(P.a, 0.0, 1.0))) * (0.5 + fract(own * 3.31)));
     if (n0.y > 0.99) { c = mix(vec3f(0.18, 0.11, 0.055), vec3f(0.28, 0.18, 0.095), th) * (0.85 + 0.3 * own); }
   }
+  ${pine2?.canopy ? `if (isCard && a.w >= 2.0 && conf) {
+    // A whole projected bough needs one weather state across the card.
+    // Its per-needle slope is in the packed map, independent of the fold.
+    c = vec3f((1.0 - smoothstep(-3.0, 1.2, S.y)) * alive, clamp(X.x * 1.3, 0.0, 1.0), f32(part == 21));
+    formAO = 1.0;
+  }` : ""}
   if (!treeP) {
     c = mix(c, vec3f(0.035, 0.03, 0.028), clamp(X.x * 1.3, 0.0, 1.0));
     c *= 1.0 - 0.3 * clamp(S.x, 0.0, 1.0) * f32(kind >= 2);
@@ -30720,7 +30809,7 @@ fn shadePlant(v : VOut) -> vec4f {
   var alb = v.color; var nx = 0.0; var nz = 0.0; var microAO = 1.0; var sssMask = 0.62;
   ${folMode === 2 ? `
   let pxUV = max(length(dX.xy), length(dY.xy));
-  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${pine2 ? "select(8.0, 4.0, rawLayer == 2)" : "8.0"});
+  let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${foliageLod(pine2)});
   let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
   if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }
   let tn = textureSampleLevel(tFolNrm, sFol, cardUV, layer, lod);
@@ -30792,11 +30881,18 @@ fn shadePlant(v : VOut) -> vec4f {
   let nrmFade = 1.0 - smoothstep(45.0, 150.0, distW);
   let N = normalize(wn0 + (tg * nx + bt * nz) * 0.62 * nrmFade);
 
-  ${pine2 ? `if (rawLayer == 2 || rawLayer == 5) {
+  ${pine2?.canopy ? `if (rawLayer == 2 || rawLayer == 4) {
+    let green = mix(vec3f(.017,.036,.026),vec3f(.049,.069,.019),v.color.b);
+    let exposed = smoothstep(.18,.81,tn.a);
+    let tips = (green + ta.rgb * ta.rgb * .56) * (.49 + .87 * exposed);
+    let frost = v.color.r * (.009 + .34 * exposed * exposed) * microAO;
+    alb = mix(mix(tips,vec3f(.76,.83,.92),frost),vec3f(.035,.03,.028),v.color.g);
+    sssMask = .33;
+  } else ` : ""}${pine2 ? `if (rawLayer == 2 || rawLayer == 5) {
     // Keep the lower needles in shade. Snow gathers on upward-facing
     // tufts, leaving the branch structure visible in the middle views.
     let cover = smoothstep(0.12,0.67,min(v.color.r,min(v.color.g,v.color.b)));
-    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72));
+    let frosting = cover*smoothstep(0.22,0.85,N.y+0.18*(ta.a-0.72))${pine2.canopy ? " * (0.27 + 0.46 * microAO)" : ""};
     let needles = mix(vec3f(0.012,0.040,0.024), ta.rgb*ta.rgb*vec3f(.46,.55,.80), .64);
     let scorch = smoothstep(.01,.08,v.color.r-v.color.g);
     alb = mix(mix(needles, v.color, scorch),vec3f(.77,.82,.91),frosting*.89);
@@ -30852,9 +30948,13 @@ ${cover ? plantsCover(folMode, pine2) : ""}`}
   return vec4f(shadePlant(v).rgb, 1.0);
 }`);
 }
+function foliageLod(pine2) {
+  if (pine2?.canopy) return "select(8.0, 4.0, rawLayer == 2 || rawLayer == 4)";
+  return pine2 ? "select(8.0, 4.0, rawLayer == 2)" : "8.0";
+}
 function plantsCover(folMode, pine2) {
   const tex = `let pxUV = max(length(dX.xy), length(dY.xy));
-    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${pine2 ? "select(8.0, 4.0, rawLayer == 2)" : "8.0"});
+    let lod = clamp(log2(max(pxUV * f32(dim), 1.0)), 0.0, ${foliageLod(pine2)});
     let ta = textureSampleLevel(tFolAlb, sFol, cardUV, layer, lod);
     if (ta.a < cut) { discard; }`;
   return `@fragment fn fsCover(v : VOut) -> @location(0) vec4f {
@@ -31174,7 +31274,8 @@ var IMP_BAKED_SPHERES = {
   leanpalm: [3.393, 5.06, -0.167, 6.587],
   junglepalm: [0.515, 7.042, -0.19, 7.673]
 };
-function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON) {
+function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false) {
+  const minPx = canopy ? CANOPY_PX.min : FAR_PX.min;
   const stop = flat ? "if (cr == 3u) { return o; }" : "";
   const lateS = flat ? "" : "let S = textureSampleLevel(tS, sLin, uv, 0.0);";
   const earlySh = flat ? "" : "let Sh = textureSampleLevel(tSh, sLin, uv, 0.0);";
@@ -31253,8 +31354,8 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
   let h = fieldBilinear(tH, base).r;
   let toCam = distance(vec3f(base.x, h, base.y), F.cam.xyz);
   let pxSize = TALL[sp] * size / max(toCam * F.misc.w * max(F.fine.w, 1.0), 1e-4);
-  if (pxSize >= mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)) || pxSize < ${FAR_PX.min.toFixed(1)}) { return o; }
-  let fade = mix(0.55, 1.0, smoothstep(${FAR_PX.min.toFixed(1)}, ${(FAR_PX.min + 1).toFixed(1)}, pxSize));
+  if (pxSize >= mix(${farLo.toFixed(1)}, ${farHi.toFixed(1)}, fract(own * 17.17)) || pxSize < ${minPx.toFixed(1)}) { return o; }
+  let fade = mix(0.55, 1.0, smoothstep(${minPx.toFixed(1)}, ${(minPx + 1).toFixed(1)}, pxSize));
   let uv = base / F.map.x;
   let marks = textureSampleLevel(tE, sLin, uv, 0.0);
   if (marks.w > 0.01 || marks.z > 0.3) { return o; }
@@ -31430,7 +31531,7 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let pxUV = max(length(dX), length(dY)) / 8.0;
     let lod = clamp(log2(max(pxUV * dim, 1.0)), 0.0, 3.0);
     let ta = textureSampleLevel(tImpAlb, sImp, uv, impL, lod);
-    if (ta.a < 0.42) { discard; }
+    if (ta.a < ${canopy ? "0.36" : "0.42"}) { discard; }
     let tn = textureSampleLevel(tImpNrm, sImp, uv, impL, lod);
     let nLoc = normalize(tn.rgb * 2.0 - 1.0);
     let ax = v.eD.xy;
@@ -31440,8 +31541,12 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     alb = mix(alb, vec3f(0.26, 0.19, 0.09), (1.0 - v.eD.z) * 0.85);
     alb = mix(alb, vec3f(0.40, 0.29, 0.12), v.tr.y * 0.80);
     if (v.eD.w > 0.02) {
-      let topSnow = smoothstep(0.18, 0.62, N.y) * v.eD.w;
-      alb = mix(alb, vec3f(0.84, 0.88, 0.94), topSnow * 0.86);
+      ${canopy ? `// At distance normals average toward straight up. Use the
+      // baked exposure to keep snow on tips and shade inside the crown.
+      let tips = smoothstep(0.59, 0.94, tn.a);
+      let snow = smoothstep(0.20, 0.95, N.y) * (0.06 + 0.47 * tips) * v.eD.w;
+      alb = mix(alb, vec3f(0.76, 0.83, 0.92), snow);` : `let topSnow = smoothstep(0.18, 0.62, N.y) * v.eD.w;
+      alb = mix(alb, vec3f(0.84, 0.88, 0.94), topSnow * 0.86);`}
     }
     alb *= 1.0 - 0.20 * clamp(v.tr.x, 0.0, 1.0);
     alb = mix(alb, vec3f(0.035, 0.03, 0.028), v.tr.z);
@@ -31896,6 +32001,7 @@ var Plants = class {
     };
     const verts = [], idx = [];
     const snowPine = this.engine.aaa?.pine;
+    const canopy = !!snowPine?.canopy;
     for (const k of pl.kinds) {
       const trial = k.name === "pine" && snowPine;
       const m = trial && trial.close || (TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name) || BUILD[k.name]();
@@ -31917,11 +32023,17 @@ var Plants = class {
       for (const i of pm.idx) idx.push(i);
       if (FAR[k.name]) {
         const f = trial ? trial.mid : FAR[k.name].build();
+        const fir = canopy && (k.name === "douglas" || k.name === "larch");
+        if (fir) firCrown(f, snowPine.mid, k.name === "larch");
         extent(f.v);
         const pf = partitionMesh(f, isTree);
         kind.far = { firstIndex: idx.length, indexCount: pf.idx.length, opaqueCount: pf.opaqueCount, cutoutFirst: idx.length + pf.opaqueCount, cutoutCount: pf.cutoutCount, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
         if (trial) {
           kind.far.beyond = 40;
+          kind.far.byHeight = true;
+        }
+        if (fir) {
+          kind.far.beyond = k.name === "douglas" ? 54 : 42;
           kind.far.byHeight = true;
         }
         for (const x of f.v) verts.push(x);
@@ -31942,8 +32054,10 @@ var Plants = class {
     const aaa = this.engine.aaa || {};
     const hasImp = !!aaa.hasImpostors;
     const folMode = aaa.hasFoliage ? aaa.folVer >= 3 ? 2 : 1 : 0;
-    this._farLo = hasImp ? FAR_PX_IMP.lo : FAR_PX.lo;
-    this._farHi = hasImp ? FAR_PX_IMP.hi : FAR_PX.hi;
+    const pixels = canopy ? CANOPY_PX : hasImp ? FAR_PX_IMP : FAR_PX;
+    this._farLo = pixels.lo;
+    this._farHi = pixels.hi;
+    this._farMin = pixels.min;
     const barkAlb = (aaa.barkAlbTex || aaa.artAlbTex).view;
     const barkNrm = (aaa.barkNrmTex || aaa.artNrmTex).view;
     this.layout = layout(device, "plants", [L.tex(0, "v", "unfilterable-float"), L.tex(1, "v"), L.tex(2, "v"), L.tex(3, "v"), L.tex(4, "v"), L.samp(5, "v"), L.tex(6, "v"), L.tex(7, "v"), L.tex(8, "v"), L.tex(9, "v"), L.tex(10, "f", "float", "2d-array"), L.tex(11, "f", "float", "2d-array"), L.samp(12, "f"), L.tex(13, "f", "float", "2d-array"), L.tex(14, "f", "float", "2d-array"), L.samp(15, "f")]);
@@ -31957,8 +32071,8 @@ var Plants = class {
     const facts = this.facts = FACTS_ON;
     const pSolidSrc = plantsShader(this._farLo, this._farHi, "solid", 0, facts);
     const cover = this.cover = COVER_ON;
-    const pCutoutSrc = plantsShader(this._farLo, this._farHi, "cutout", folMode, facts, cover, !!snowPine);
-    const pCutSrc = plantsCut(facts || cover ? plantsShader(this._farLo, this._farHi, "cutout", folMode, false, false, !!snowPine) : pCutoutSrc);
+    const pCutoutSrc = plantsShader(this._farLo, this._farHi, "cutout", folMode, facts, cover, snowPine);
+    const pCutSrc = plantsCut(facts || cover ? plantsShader(this._farLo, this._farHi, "cutout", folMode, false, false, snowPine) : pCutoutSrc);
     const plantBufs = [
       { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }] },
       facts ? { arrayStride: FACT_FLOATS * 4, stepMode: "instance", attributes: [3, 4, 5, 6, 7, 8].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: "float32x4" })) } : { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "float32x4" }] }
@@ -32031,7 +32145,7 @@ var Plants = class {
         this.farLayout,
         [sim.viewAt("H", c, k), sim.viewAt("S", c, k), sim.viewAt("X", c, k), sim.viewAt("wind", c, k), sim.viewAt("Sh", c, k), sLin, sim.viewAt("E", c, k), impAlb, impNrm, this.engine.sFol]
       ));
-      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true) : TREE_FAR;
+      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy) : TREE_FAR;
       this.pFar = await renderPipeline(device, "trees from afar", [lFrame, this.farLayout], fSrc, {
         buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
         targets: [{ format: hdrFormat }],
@@ -32146,7 +32260,7 @@ var Plants = class {
     const noTrees = parts && parts.trees === false;
     const farLo = this._farLo || FAR_PX.lo, farHi = this._farHi || FAR_PX.hi;
     const mpp = Math.max(u[75] * Math.max(u[87], 1), 1e-9);
-    const letGo = 7 / ((FAR_ON ? farLo : 2.5) * mpp), letFar = 7 / (FAR_PX.min * mpp);
+    const letGo = 7 / ((FAR_ON ? farLo : 2.5) * mpp), letFar = 7 / ((this._farMin || FAR_PX.min) * mpp);
     let draws = 0, tris = 0;
     const so = this._solidRuns, sd = this._solidD;
     let nso = 0;
@@ -41546,48 +41660,6 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
-// src/gpu/pine.js
-function pineTrial(biome, query) {
-  return biome === "snow" && query.get("pine") === "1" && query.get("trees") !== "block";
-}
-function unpackPine(bytes) {
-  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const get = (i) => dv.getUint32(4 * i, true);
-  if (bytes.length < 64 || get(0) !== 827214160) throw Error("Bad pine header");
-  let at = 64;
-  const mesh2 = (k) => {
-    const n = get(k), count = get(k + 1), trunk = get(k + 2);
-    if (!n || n > 4096 || count % 3 || count > 12e3 || trunk % 3 || !trunk || trunk >= count || at + n * 40 + count * 2 > bytes.length) throw Error("Bad pine mesh");
-    const v = new Float32Array(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + at + n * 40));
-    at += n * 40;
-    const idx = Array.from(new Uint16Array(bytes.buffer.slice(bytes.byteOffset + at, bytes.byteOffset + at + count * 2)));
-    at += count * 2;
-    if (!v.every(Number.isFinite) || idx.some((i) => i >= n)) throw Error("Bad pine vertex");
-    return { v, idx, trunk };
-  };
-  const close = mesh2(1), mid = mesh2(4), images = [];
-  for (let i = 7; i < 16; i++) {
-    const length = get(i);
-    if (length < 16 || at + length > bytes.length) throw Error("Missing pine texture");
-    images.push(bytes.subarray(at, at + length));
-    at += length;
-  }
-  if (at !== bytes.length) throw Error("Extra pine data");
-  return { close, mid, images };
-}
-async function readPine(fetchBin2, decode, folSize, impSize) {
-  try {
-    const bytes = await fetchBin2("./assets/pine-v1.bin", false);
-    if (!bytes) return null;
-    const { close, mid, images } = unpackPine(bytes);
-    const maps = await Promise.all(images.map((b, i) => decode(b, i < 6 ? folSize : impSize)));
-    return { close, mid, nearMaps: maps.slice(0, 3), midMaps: maps.slice(3, 6), farMaps: maps.slice(6) };
-  } catch (error) {
-    console.warn("Using original pine", error.message);
-    return null;
-  }
-}
-
 // src/gpu/aaapacks.js
 var MAGIC_WP = 1347898690;
 var MAGIC_PB = 1112558914;
@@ -42086,7 +42158,7 @@ async function parseFoliagePack(device, buf, pine2) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          const replacement = pine2 && ver === 3 && (t === 5 ? pine2.nearMaps : t === 2 ? pine2.midMaps : null);
+          const replacement = pine2 && ver === 3 && pine2.foliage[t];
           jobs.push(replacement || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
@@ -42309,7 +42381,7 @@ async function parseImpostorPack(device, buf, pine2) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          jobs.push(pine2 && t === 1 ? pine2.farMaps : Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          jobs.push(pine2?.far[t] || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -42518,7 +42590,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
     fetchBin("./assets/aaa/fluidfx_v1.bin", false),
-    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize()) : null
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0") : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const wp = parseWorldPack(wpBuf);
@@ -42575,7 +42647,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     hasPbr,
     pbrVer: pb.pbrVer,
     groundStatus: ground.status,
-    pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid } : null,
+    pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid, canopy: pine2.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
@@ -44976,7 +45048,7 @@ var Engine = class {
       ]
     ));
     const depthState = { format: "depth32float", depthWriteEnabled: true, depthCompare: "greater" };
-    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex) : TERRAIN, {
+    this.pTerrain = await renderPipeline(device, "terrain", [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, void 0, aaa.pine?.canopy) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x2" }] },
         { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 1, offset: 0, format: "float32x4" }] }
@@ -55934,7 +56006,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
     const aTag = engine.aaa?.hasWater && engine.aaa?.hasFluidFx ? "phys+forest" : engine.aaa?.hasWater ? "water+forest" : engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "";
-    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && "basic ground", engine.aaa?.pine && "pine trial"].filter(Boolean).join(" \xB7 "));
+    shell.setVersionTag([packTag, !engine.aaa?.hasPbr && "basic ground", engine.aaa?.pine && (engine.aaa.pine.canopy ? "snow canopy" : "pine trial")].filter(Boolean).join(" \xB7 "));
     folk = params.has("nofolk") ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has("nogov");
     engine.onGpuDone = (no, ms) => {
@@ -55974,9 +56046,17 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       const sx = far.x - map.world.x0, sz = far.z - map.world.z0;
       player.place(sx, map.solidAt(sx, sz), sz, far.yaw);
       camera.yaw = far.yaw;
-    } else if (m.id === "snow" && params.get("at") === "pines" && !params.has("bench")) {
+    } else if (m.id === "snow" && ["pines", "canopy"].includes(params.get("at")) && !params.has("bench")) {
       player.place(1010, map.solidAt(1010, 2240), 2240, 0.6);
       camera.yaw = 0.6;
+      if (params.get("at") === "canopy") {
+        player.takeOff();
+        player.y += 200;
+        player.altitude = 200;
+        player.vy = 0;
+        player.flyBlend = 1;
+        camera.pitch = 0.61;
+      }
     } else if (m.id === "desert" && params.get("at") === "dune" && !params.has("bench")) {
       const x = 1714, z = 1543;
       player.place(x, map.solidAt(x, z), z, 0.4);
@@ -56833,7 +56913,7 @@ async function startBenchmark(kind) {
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
-        ...map.meta.id === "snow" ? [engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
+        ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         folk ? ((c) => `folk at the end: ${c.villages} villages awake, ${c.houses} houses, ${c.people} people, ${c.animals} animals, ${c.shots} things in flight; drawn ${engine.folk ? engine.folk.nCreatures + " creatures, " + engine.folk.nHouses + " houses" : "-"}`)(folk.count()) : "folk: off"
       ],
       counts: `drawing passes ${engine.counts.passes}, simulation stages this frame ${engine.counts.stages}, draw calls ${engine.counts.draws}, triangles ${(engine.counts.tris / 1e3).toFixed(0)}k, ground pieces ${engine.counts.instances}`,

@@ -1,14 +1,19 @@
 Biomesss snow pine trial
 
-Pine medium 1 by LOLIPOP
+Pine medium 1 and Christmas tree 2 by LOLIPOP
 https://sketchfab.com/lolipop_1707
 Creative Commons Attribution 4.0 International
 https://creativecommons.org/licenses/by/4.0/
 
 Source from Vestige, pine_pine_medium_1_lod2
 https://github.com/milnet01/Vestige/tree/899166bdf6ace74cfd5c223f9853a68011b328b4/assets/models/nature/gameready/pine
+Fir source, fir_christmas_tree_2_lod2
+https://github.com/milnet01/Vestige/tree/899166bdf6ace74cfd5c223f9853a68011b328b4/assets/models/nature/gameready/fir
 https://github.com/milnet01/Vestige/blob/899166bdf6ace74cfd5c223f9853a68011b328b4/ASSET_LICENSES.md
 
 Adapted for Biomesss with scale, normals, wind weights, simplified woody geometry,
 resized textures and offline projections of the canopy and distant tree.
+Version 2 reshapes the boughs, adds inner sprays, adjusts the colour and
+light exposure and fits fir projections to the Douglas fir and larch.
+The distant tree maps include sky visibility estimated from 3D samples.
 The artist and the source project do not endorse this adaptation.
