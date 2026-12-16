@@ -1,11 +1,12 @@
 import {FRAME} from './common.js';
-import {lightPower} from '../../core/mobile.js';
+import {lightPower,motes} from '../../core/mobile.js';
+import {MOTE_FLOATS} from '../../core/motes.js';
 
 import {MAX_WAKES} from '../../core/wake.js';
 
 const resources=/* wgsl */`
 struct Puff { centre:vec4f, motion:vec4f, tip:vec4f }
-struct Wake { counts:vec4f, cloud:array<Puff,${MAX_WAKES}> }
+struct Wake { counts:vec4f, cloud:array<Puff,${MAX_WAKES}>${motes?`, gust:array<vec4f,${MOTE_FLOATS/4}>`:''} }
 @group(1) @binding(0) var<uniform> W:Wake;
 @group(1) @binding(1) var fluid:texture_2d_array<f32>;
 @group(1) @binding(2) var linearFx:sampler;
@@ -77,7 +78,7 @@ const drawWake=tile=>/* wgsl */`
     let sand=mix(F.pal[11].rgb,vec3f(.93,.64,.38),.28);
     let powder=select(sand,vec3f(.54,.72,.97),W.counts.w>.5);
     let reflectance=select(powder,vec3f(.79,.94,1.09),mist);
-    let col=reflectance*(light+select(.06,.26,mist));
+    let col=reflectance*(light+select(.06,.26,mist)${motes?'+lampFill(a.centre.xyz)*.36':''});
     o.light=vec4f(col,a.motion.z*near*dist);
     return o;
   }
@@ -118,6 +119,7 @@ const shadeWake=/* wgsl */`
 export function weatherShader(fit=null,fxN=0,star=false){
   const pollen=fit?`F.drift.zw*${fit.pollen}-F.world.xy`:'air*age*.14';
   const fall=fit?`F.drift.zw*select(${fit.rain},${fit.snow},snow)-F.world.xy`:'air*age*.56';
+  const local=motes&&fxN&&fit;
   return /* wgsl */`
 ${FRAME}
 ${fxN?resources:''}
@@ -157,6 +159,7 @@ struct WeatherVertex {
     return o;
   }`:''}
   ${fxN?drawWake(fxN/8):''}
+  ${local?'let seedOffset=W.gust[id*2u].xyz;':''}
   var p=F.player.xyz;
   let air=${fxN&&fit?'W.counts.yz':'F.wind.xy*min(10.,F.wind.z)'};
   let counts=F.worldx[0];
@@ -164,9 +167,9 @@ struct WeatherVertex {
   if(f32(id)<counts.y){
     // Anchor a repeating volume in world space. Slow settling and a lateral
     // gust create drifting arcs even when the camera is stationary.
-    let y=fract(seed.z-age*(.041+.017*seed.w));
+    let y=fract(seed.z-age*(.041+.017*seed.w)${local?'+seedOffset.z':''});
     let drift=${pollen}+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
-    let d=(fract(seed.xy+(drift-p.xz)/14.)-.5)*14.;
+    let d=(fract(seed.xy+(drift-p.xz)/14.${local?'+seedOffset.xy':''})-.5)*14.;
     p+=vec3f(d.x,.12+3.2*y,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.92);
     p+=r*(right*side+up*v);
@@ -188,15 +191,17 @@ struct WeatherVertex {
   }else{
     let snow=counts.w<0.;
     let speed=select(12.+5.*seed.w,1.25+seed.w,snow);
-    let fall=fract(seed.z+age*(speed/12.));
+    let fall=fract(seed.z+age*(speed/12.)${local?'+seedOffset.z':''});
     let gust=${fall}+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
-    let d=(fract(seed.xy+(gust-F.cam.xz)/18.)-.5)*18.;
+    let d=(fract(seed.xy+(gust-F.cam.xz)/18.${local?'+seedOffset.xy':''})-.5)*18.;
     p=F.cam.xyz+vec3f(d.x,(.5-fall)*12.,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
-    p+=right*r*side+v*select(vec3f(${fit?.rain??.56}*air.x,-speed,${fit?.rain??.56}*air.y)*.013,up*r*1.45,snow);
+    let streak=vec3f(${fit?.rain??.56}*air.x,-speed,${fit?.rain??.56}*air.y)${local?'+W.gust[id*2u+1u].xyz':''};
+    p+=right*r*side+v*select(streak*.013,up*r*1.45,snow);
     let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
+  ${local?`if(F.lamp.w>0.){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}`:''}
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;

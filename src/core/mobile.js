@@ -18,6 +18,8 @@ export const transport = relief && q.get('transport') !== '0';
 export const forestLight = dawn && q.get('forestlight') !== '0' && q.get('imp') !== '1024' && q.get('canopy') !== '0';
 export const boughs = dawn && q.get('boughs') !== '0' && q.get('treefar') !== '0' && q.get('trees') !== 'block';
 export const orbit = dawn && q.get('orbit') !== '0';
+export const columns = orbit && q.get('columns') !== '0';
+export const motes = columns && q.get('motes') !== '0';
 export const canopyMist = boughs && q.get('veil') !== '0';
 export const localForces = dawn && q.get('bounds') !== '0';
 export const phaseOn = (step, flag) => through >= step && q.get(flag) !== '0';

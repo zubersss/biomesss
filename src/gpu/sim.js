@@ -15,7 +15,9 @@ import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
 import { squallWeight } from '../core/valley.js';
-import { localForces } from '../core/mobile.js';
+import { localForces, columns } from '../core/mobile.js';
+import { columnCover, columnBytes } from '../core/columns.js';
+import { SIM_LIVE } from './wgsl/sim.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -284,6 +286,7 @@ export class Sim {
     this.fineOrigin = [0, 0]; this.finePrev = [0, 0];
 
     this.ubo = uniformBuffer(device, 'sim', SIM_FLOATS);
+    if(columns)device.queue.writeBuffer(this.ubo,SIM_LIVE*4,columnBytes);
     this.lU = layout(device, 'sim uniforms', [L.ubo(0, 'c')]);
     this.bgU = bindGroup(device, 'sim uniforms', this.lU, [this.ubo]);
     const G = { f: this.tGround, type: UNF };
@@ -876,6 +879,7 @@ export class Sim {
     u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
     if(localForces)powerReach(u,SIM_SPLASH+8,b,wl,st,world.hole);
+    if(columns)columnCover(u,SIM_LIVE-16,this.map,wl,st,b);
     u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4); u.set(this.flora3, SIM_FLORA + 8); u.set(this.flora4, SIM_FAR);
     // what came down into water just now (game/splash.js): the spray it throws up, the ring it sends out
     if (world.splashes) u.set(world.splashes.a, SIM_SPLASH); else u.fill(0, SIM_SPLASH, SIM_SPLASH + 8);
@@ -940,7 +944,7 @@ export class Sim {
     u[SIM_REST + 1] = restOk && this.wakeRuns['water flux'] === 0 ? 1 : 0;
     u[SIM_REST + 2] = restOk && !marks && this.marksQuiet >= 2 ? 1 : 0;
     u[SIM_REST + 3] = anyWater + anyIce;
-    this.device.queue.writeBuffer(this.ubo, 0, u);
+    this.device.queue.writeBuffer(this.ubo, 0, u, 0, SIM_LIVE);
   }
 
   // The trial of a stage's two forms (see alts): each run's time from the frame's stopwatch goes to the form that ran

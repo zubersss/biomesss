@@ -1,7 +1,8 @@
 // The action radius and speed of game powers are in metres and m/s.
 // A small persistent pool carries the offline volumes through the live map.
 // Keep the ordinary grains, droplets, petals and sparks in the GPU simulation.
-import {orbit} from './mobile.js';
+import {orbit,columns} from './mobile.js';
+import {readColumn,shelter} from './columns.js';
 import {columnAir,carryArc} from './orbit.js';
 export const MAX_WAKES = 48;
 export const STRIDE = 12;
@@ -9,7 +10,7 @@ const GROUND = 0, VAPOUR = 1, SPRAY = 2, LIFT = 3;
 const clamp = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(x, hi));
 
 export class WindWake {
-  constructor(map, sim = null) {
+  constructor(map, sim = null, extra = 0) {
     this.map = map;
     this.sim = sim;
     this.snow = map.meta.id === 'snow';
@@ -17,8 +18,10 @@ export class WindWake {
     // Vector lookups and stream data are reused each frame.
     this.wind = new Float32Array(2);
     this.column=new Float32Array(7);
+    this.pressure=new Float32Array(4);
+    this.gravity=new Float32Array(6);
     this.arc=new Float32Array(4);
-    this.data = new Float32Array(4 + STRIDE * MAX_WAKES);
+    this.data = new Float32Array(4 + STRIDE * MAX_WAKES + extra);
     this.puffs = Array.from({length: MAX_WAKES}, () => ({
       x:0,y:0,z:0,vx:0,vy:0,vz:0,age:0,life:0,size:0,alpha:0,spin:0,kind:0,side:0
     }));
@@ -79,10 +82,25 @@ export class WindWake {
         if(j===1){dirX=src[k+4];dirZ=src[k+5];}
       }
     }
+    const field=this.gravity;
+    if(columns && field[3]>0){
+      const range=Math.hypot(field[0]-p.x,field[1]-p.z);
+      if(range<140+field[2] && field[3]/(range+12)>best){
+        wx=field[0];wz=field[1];r=Math.min(85,field[2]);
+        speed=field[3];mode=3;best=1;
+      }
+    }
     if(!best)return;
     const a=this.random()*Math.PI*2,dx=Math.cos(a),dz=Math.sin(a);
     const w=clamp(speed/30,.25,1.3);
-    if(mode===1){
+    if(mode===3){
+      const pull=field[4]===2;
+      const radius=r*(pull?.58+this.random()*.38:.22+this.random()*.47);
+      const radial=speed*(pull?-.27:field[4]===0?-.08:.24);
+      const turn=pull?speed*.19:0;
+      this.ground(wx+dx*radius,wz+dz*radius,dx*radial-dz*turn,dz*radial+dx*turn,
+        (field[4]===1?1.2:3.2)*w,clamp(.16*r,.75,3),.38*w,true);
+    }else if(mode===1){
       const length=Math.max(.01,Math.hypot(dirX,dirZ));
       const along=(this.random()-.6)*1.52*r,across=(this.random()-.5)*r;
       this.ground(wx+(dirX*along-dirZ*across)/length,wz+(dirZ*along+dirX*across)/length,
@@ -109,10 +127,10 @@ export class WindWake {
       this.sim.windAt(a.x,a.z,this.wind);
       wx=.25*wx+.75*this.wind[0]; wz=.25*wz+.75*this.wind[1];
     }
-    const floor=aloft?-Infinity:this.map.solidAt(a.x,a.z);
+    const floor=aloft&&!columns?-Infinity:this.map.solidAt(a.x,a.z);
     let pull=0;
-    if(whirls&&!aloft&&orbit){
-      const col=columnAir(whirls,a.x,a.z,a.y-floor,this.column);
+    if(whirls&&(!aloft||columns)&&orbit){
+      const col=columnAir(whirls,a.x,a.z,a.y-floor,this.column,this.map);
       pull=col[6];
       if(pull>0){
         wx=wx*(1-.87*pull)+col[0];
@@ -151,6 +169,25 @@ export class WindWake {
       const lift=speed*.42*(1-.75*clamp((h-.7)/.45));
       a.vy+=(lift-a.vy)*f*Math.min(1,dt*5);
       pull=Math.max(pull,f);
+    }
+    const g=this.gravity;
+    if(columns&&g[3]>0){
+      const dx=a.x-g[0],dz=a.z-g[1],d=Math.sqrt(dx*dx+dz*dz);
+      const r=d/g[2],h=Math.max(0,a.y-floor)/g[2],gather=g[4]===2;
+      const intensity=clamp((gather?1.25:1.05)-r,0,.45)/.45*clamp((2.4-h)*1.6);
+      if(intensity>pull){
+        const m=readColumn(this.pressure,gather?1:2,r,h,g[5]);
+        const v=g[3],inv=1/Math.max(.08,d),w=intensity*clamp(v/16);
+        const inward=gather?clamp((.22*g[2]-d)*3.6,-.7*v,.48*v)+m[0]*v*.17:
+          (g[4]===0?-1:1)*v*(.095+.39*m[0]);
+        const tangent=gather?Math.min(d*4.1,v*(.26+.35*m[1])):0;
+        wx+=((dx*inward-dz*tangent)*inv-wx)*w;
+        wz+=((dz*inward+dx*tangent)*inv-wz)*w;
+        const up=gather?clamp((.32*g[2]+.09*g[2]*m[2]-a.y+floor)*2.5,-5,9):
+          (g[4]===0?1:-1)*v*(.21+.27*Math.abs(m[2]));
+        a.vy+=(up-a.vy)*w*(1-Math.exp(-6.2*dt));
+        if(gather){this.column[4]=dx;this.column[5]=dz;pull=w;}
+      }
     }
     const drag=1-Math.exp(-dt*((aloft?1.85:a.kind===LIFT?3.8:1.45)+9*pull));
     const response=a.kind===LIFT?Math.max(pull,drag):drag;
@@ -204,12 +241,33 @@ export class WindWake {
       breeze[0]*drift,breeze[1]*drift,.38+.53*this.random(),2.6+this.random()*2.6,
       (.32+.32*wet)*(.8+.2*this.random()));
   }
-  update(seconds,p,breeze,wet,scale,whirls,streams,rings,squall=0) {
+  update(seconds,p,breeze,wet,scale,whirls,streams,rings,squall=0,brushes=null) {
     this.squall=squall;
     if(Math.abs(p.x-this.lastX)>60 || Math.abs(p.z-this.lastZ)>60 ||
        Math.abs(p.y-this.lastY)>60)this.reset();
     this.lastX=p.x; this.lastY=p.y; this.lastZ=p.z;
     const dt=clamp(seconds,0,.0667);
+    if(columns){
+      // Share the existing 48 slots between all sources. Choose the
+      // most influential gravity field near the viewer once per frame.
+      const field=this.gravity;
+      field[3]=0;
+      let best=0;
+      if(brushes)for(let j=0;j<96;j+=12){
+        if(brushes[j+3]!==4 || brushes[j+6]<=0)continue;
+        const direction=brushes[j+11],held=brushes[j+7]>2.5;
+        if(held && !direction)continue;
+        const mode=held?(direction>0?1:0):brushes[j+7];
+        const x=brushes[j],z=brushes[j+1],r=Math.max(.5,brushes[j+2]);
+        const strength=Math.min(42,brushes[j+6]*(held?Math.abs(direction)*9:mode===2?1:10));
+        const dist=Math.hypot(x-p.x,z-p.z);
+        const score=strength/(12+dist);
+        if(dist>160+r || score<=best)continue;
+        best=score;
+        field[0]=x;field[1]=z;field[2]=r;field[3]=strength;
+        field[4]=mode;field[5]=shelter(this.map,x,z);
+      }
+    }
     const speed=p.flying?clamp((p.airSpeed-6)/24):0;
     if(speed>0){
       this.air+=(7+6*speed)*scale*dt;

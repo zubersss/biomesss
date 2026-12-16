@@ -43,7 +43,7 @@ check(F._spl.a[2] > 0.5 && Math.abs(F._spl.a[0] - c.x) < 1, `and splashes where 
 // the uniforms: the struct as WGSL lays it out
 const body = W.SIM_COMMON.match(/struct Sim \{([\s\S]*?)\n\}/)[1];
 const fields = [...body.matchAll(/^\s*(\w+)\s*:\s*(array<[^>]+>|\w+)\s*,/gm)].map(m => [m[1], m[2].trim()]);
-const floats = (t) => { if (t === 'vec4f') return 4; if (t === 'mat4x4f') return 16; const a = t.match(/^array<(\w+),\s*(\d+)>$/); if (a) return (a[1] === 'Brush' ? 12 : floats(a[1])) * +a[2]; throw new Error('type ' + t); };
+const floats = (t) => { if (t === 'vec4f'||t==='vec4u') return 4; if (t === 'mat4x4f') return 16; const a = t.match(/^array<(\w+),\s*(\d+)>$/); if (a) return (a[1] === 'Brush' ? 12 : floats(a[1])) * +a[2]; throw new Error('type ' + t); };
 let off = 0; const at = {};
 for (const [name, t] of fields) { at[name] = off; off += floats(t); }
 check(at.brushes === W.SIM_HEAD && at.flora4 === W.SIM_FAR && at.splash === W.SIM_SPLASH && off === W.SIM_FLOATS,

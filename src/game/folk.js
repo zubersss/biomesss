@@ -83,8 +83,8 @@ const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a 
 // wh: the whirls as main.js keeps them (world.whirls: x, z, radius, speed of the air, four of them); o: four numbers
 // out, the air's x, z and up (m/s) and how far inside a funnel it is (0 outside).
 export const WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
-export function funnelAir(wh, x, z, hag, o) {
-  if(orbit)return columnAir(wh,x,z,hag,o);
+export function funnelAir(wh, x, z, hag, o, map=null) {
+  if(orbit)return columnAir(wh,x,z,hag,o,map);
   o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
   if (!wh) return o;
   for (let i = 0; i < 4; i++) {
@@ -1444,7 +1444,7 @@ export class Folk {
     // caught in a whirl's funnel: carried round it and up it (WHIRL_HOLD), a heavy beast less than a light one. Inside
     // it the funnel's own air bears it up (a share of its weight, the lighter the more), in place of the whirl's lift
     // at the foot, which threw it (that alone shot it straight up to the ceiling below, round nothing)
-    const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW);
+    const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW, this.map);
     const inF = wf[3] > 0.02 ? Math.min(wf[3], 1) : 0, light = clamp(WHIRL_HOLD.man / Math.max(K.knock, 1), 0.4, 1.6);
     const borne = Math.min(WHIRL_HOLD.bear * inF * light, 0.95);
     c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;

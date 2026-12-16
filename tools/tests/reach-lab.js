@@ -3,12 +3,14 @@
 // Sample a 512 m square at one metre spacing. Keep a fast crosswind,
 // two whirls, a singularity and multiple simultaneous gravity casts.
 import * as w from '../../src/gpu/wgsl/sim.js';
-import {localForces} from '../../src/core/mobile.js';
+import {columnBytes} from '../../src/core/columns.js';
+import {columns,localForces} from '../../src/core/mobile.js';
 import {powerReach} from '../../src/core/power-reach.js';
 
 const grid=512;
 function uniforms(){
   const u=new Float32Array(w.SIM_FLOATS);
+  if(columns)new Uint8Array(u.buffer,w.SIM_LIVE*4).set(columnBytes);
   u.set([1/30,4,1,grid]);u[15]=2;u[35]=1;
   u.set([290,220,6,1],w.SIM_EXTRA);
   u.set([1,1,1,1],w.SIM_EXTRA+12);
