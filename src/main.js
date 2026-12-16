@@ -6,11 +6,11 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
-import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky } from './core/mobile.js';
+import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
-import { loadMap } from './world/map.js';
+import { loadMap, mapWorker } from './world/map.js';
 import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
@@ -365,7 +365,7 @@ async function play(placeId) {
     if (map.world) {
       const f = new Float32Array(map.world.coarse.data.buffer); let hi = -1e9; for (let k = 0; k < f.length; k += 4) if (f[k] > hi) hi = f[k];
       around.top = Math.max(around.top, hi + 700);
-      if (!params.has('nostream')) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, () => new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' }));
+      if (!params.has('nostream')) stream = new WorldStream(map.meta, map.world.x0, map.world.z0, mapWorker);
     }
     engine = new Engine(gpu);
     engine.noTimer = params.has('notimer');
@@ -414,6 +414,12 @@ async function play(placeId) {
       player.place(x+6,map.solidAt(x+6,z+6),z+6,0);
     }
     else if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
+    else if (m.id === 'prairie' && dawn && !params.has('bench') && params.get('at')==='sunflowers') {
+      // Approach the open edge of the first stand, facing the seed discs.
+      const x=1582, z=1464;
+      player.place(x,map.solidAt(x,z),z,1.41);
+      camera.pitch=.095;
+    }
     else if (m.id === 'snow' && ['pines','canopy'].includes(params.get('at')) && !params.has('bench')) {
       player.place(1010, map.solidAt(1010, 2240), 2240, .6);
       camera.yaw = .6;
@@ -1043,6 +1049,7 @@ async function startBenchmark(kind) {
         `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
+        ...(fields ? ['Meadow · tall ribbons and wildflowers · fields=1'] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?
           'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),

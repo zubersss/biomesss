@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, valleyFlow, orbit, localForces, fronts, columns } from '../../core/mobile.js';
+import { scatter, meadow, fields, valleyFlow, orbit, localForces, fronts, columns } from '../../core/mobile.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
@@ -559,6 +559,9 @@ export const GRASS_FAR = [
   { grid: 96, tile: 8, cell: 384 / 320, lift: 1.05 },      // to about 45 m: a tuft every 1.2 m
   { grid: 104, tile: 8, cell: 384 / 100, lift: 1.12 },     // to about 200 m: a tuft every 3.84 m
 ];
+// Keep the instance and ground representations on the same seed and
+// occupancy test as they trade places. The live layer can exceed one.
+export const blossomDensity = fields ? '0.69' : '0.5';
 export const FLORA = /* wgsl */`
 fn flPcg(v : u32) -> u32 { let s = v * 747796405u + 2891336453u; let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u; return (w >> 22u) ^ w; }
 fn flHash(i : vec2i, k : u32) -> f32 { return f32(flPcg((u32(i.x) * 1597334677u) ^ (u32(i.y) * 3812015801u) ^ (k * 2891336453u + 77u))) / 4294967296.0; }
@@ -570,8 +573,8 @@ fn flNoise(q : vec2f, k : u32) -> f32 {
 // below x it is the first colour, below y the second, else the third.
 fn floraTone(q : vec2f) -> vec2f {
   let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
-  let first = 0.08 + 0.84 * smoothstep(0.32, 0.68, a);
-  let second = (1.0 - first) * (0.12 + 0.76 * smoothstep(0.32, 0.68, flNoise(q / 25.0, 3u)));
+  let first = ${fields ? '0.025 + 0.95 * smoothstep(0.45, 0.64, a)' : '0.08 + 0.84 * smoothstep(0.32, 0.68, a)'};
+  let second = (1.0 - first) * (${fields ? '0.04 + 0.92 * smoothstep(0.34, 0.54,' : '0.12 + 0.76 * smoothstep(0.32, 0.68,'} flNoise(q / 25.0, 3u)));
   return vec2f(first, first + second);
 }
 // Which kind of flower grows at a spot (from the map): 0 the place's small flowers, 1 giant dandelion, 2 giant daisy, 3 sunflower.
@@ -587,7 +590,24 @@ fn floraHold(kind : i32) -> vec3f {
 // (drift: how far the waves have travelled, summed a frame at a time by the game: one pattern that crosses the whole
 // field at the speed of the gusts. Worked out from the local wind and the clock, neighbours drift apart as the game
 // runs on, and after a few minutes the waves turn to shimmer.)
-fn floraLean(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
+${fields ? `// One moving phase for the ground, petals and every grass ring. The
+// local velocity still determines the bend direction inside a vortex.
+fn meadowFront(p:vec2f) -> f32 {
+  let phase = dot(p,vec2f(0.212,0.059)) + 1.37 * sin(dot(p,vec2f(-0.034,0.108)));
+  return smoothstep(0.14,0.97,0.5 + 0.5 * sin(phase));
+}
+fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
+  let p=q-drift;
+  let gust=meadowFront(p);
+  let ripple=flNoise(p/5.8,4u);
+  let sp=length(wnd);
+  let load=(1.0-exp(-sp*0.066))*(0.26+0.53*ripple+1.16*gust);
+  let pressure=smoothstep(8.0,29.0,sp);
+  return wnd/max(sp,0.01)*min(0.98, mix(load,0.80+0.18*ripple,pressure));
+}
+fn floraLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f { return meadowLean(q,wnd,drift); }
+fn floraLeanNear(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f { return meadowLean(q,wnd,drift); }
+` : `fn floraLean(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
   let sp = length(wnd); let dir = wnd / max(sp, 0.01);
   let wave = flNoise((q - drift) / 6.5, 4u) + 0.35 * flNoise((q - drift * 1.6) / 2.1, 5u);
   return dir * (1.0 - exp(-sp * 0.06)) * (0.22 + 0.95 * wave);
@@ -601,7 +621,7 @@ fn floraLeanNear(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
   let wave = flNoise((q - drift) / 6.5, 4u) + 0.35 * flNoise((q - drift * 1.6) / 2.1, 5u);
   let g = smoothstep(0.35, 1.05, wave);
   return dir * min((1.0 - exp(-sp * 0.06)) * (0.35 + 1.47 * g * g), 0.95);
-}
+}`}
 `;
 
 // (the same, with the cell's own time: for stages whose changes all stay in the cell)
@@ -3100,7 +3120,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let b = textureSampleLevel(tB, sLin, uv, 0.0);
   // the thicker they grow here, the likelier this cell has one (the giants: from about half thickness up, every cell;
   // the small flowers stay sparse even where they grow thickest, the grass between them shows)
-  if (${giant ? 'smoothstep(0.0, 0.45, b.x)' : 'b.x * 0.5'} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
+  if (${giant ? 'smoothstep(0.0, 0.45, b.x)' : 'b.x * ' + blossomDensity} <= 0.01 + 0.98 * r3) { flowers[slot] = o; return; }
   let s = textureSampleLevel(tS, sLin, uv, 0.0);
   let e = textureSampleLevel(tE, sLin, uv, 0.0);
   let v = textureSampleLevel(tV, sLin, uv, 0.0);
@@ -3271,6 +3291,7 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
   let gq = q + U.world.xy;
   var dry = clamp(0.42 + (flNoise(gq / 173.0, 57u) - 0.5) * 0.7 + (flNoise(gq / 31.0, 55u) - 0.5) * 0.30 + (flNoise(gq / 7.0, 56u) - 0.5) * 0.12 + (r3 - 0.5) * 0.25 + clamp((h - sh.z) * 0.08, -0.25, 0.25), 0.0, 1.0);   // (as the ground is painted: see painted.js)
   dry = mix(dry, 0.06 + 0.12 * r3, 0.85 * over);           // (overgrowth is lush and dark green)
+  ${fields ? 'dry = clamp(dry * dry * 1.18 + 0.05 - 0.18 * s.x, 0.0, 1.0);' : ''}
   dry = mix(dry, 0.9 + 0.1 * r3, vil.y);
   o.a = vec4f(q.x, y, q.y, tall);
   o.b = vec4f(lean, flat, lit);

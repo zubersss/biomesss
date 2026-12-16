@@ -1,10 +1,10 @@
 import { FRAME, FIELD_READ, SKY, MARK, CLOUD_DIP, DITHER } from './common.js';
 import { CLOUD_SAMPLE } from './clouds.js';
-import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from './sim.js';
+import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, blossomDensity } from './sim.js';
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, mobileLand, relief, transport } from '../../core/mobile.js';
+import { village, meadow, fields, mobileLand, relief, transport } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -1263,7 +1263,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let sunH = normalize(F.sunDir.xyz + vec3f(0.0, 1e-3, 0.0));
         for (var j = 0; j < 2; j++) { for (var i = 0; i < 2; i++) {
           let g = g0 + vec2i(i, j);
-          if (select(B.x * 0.5, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
+          if (select(B.x * ${blossomDensity}, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
           let r4 = flHash(g, 14u + seed);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
           let rad = headR * (0.72 + 0.6 * r4) * select(1.0, 0.82, kind == 1);
@@ -1325,6 +1325,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
       let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
       let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
+      ${fields ? `// Beyond a single resolved head, trade its area for a drift
+      // of colour. Wind, water, frost, fire and detachment still apply below.
+      if (kind == 0) {
+        let patchWeight=(1.0-fine)*smoothstep(0.05,0.59,B.x);
+        let ribbon=smoothstep(0.21,0.79,nMid.r*0.65+nNear.a*0.35);
+        let driftColour=c0*tone.x+c1*(tone.y-tone.x)+c2*(1.0-tone.y);
+        fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
+        cover=max(cover,patchWeight*(0.13+0.23*ribbon));
+      } else {
+        cover*=1.0+0.19*(1.0-fine);
+      }` : ''}
       let atFeet = inSquare * select(${meadow ? '1.0 - 0.45*smoothstep(8.0, 34.0, dist)' : '1.0 - smoothstep(5.0, 15.0, dist)'}, 1.0, kind > 0);
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
       fcol = mix(stems, fcol, smoothstep(0.0, 0.6, B.y)); cover *= 0.3 + 0.7 * B.y;

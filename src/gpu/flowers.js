@@ -12,7 +12,8 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow } from '../core/mobile.js';
+import { wildlife, village, meadow, fields } from '../core/mobile.js';
+import { fieldBlades, fieldCup, fieldRays, down } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
 import { meadowModel } from './village-models.js';
 import shapes from './wildlife-meshes.json' with {type:'json'};
@@ -139,6 +140,7 @@ function small(detail) {
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.30 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
     if (meadow && f<2) cropFlower(m,ox,oz,hRel,f,plain);
+    else if (fields && !plain) fieldCup(m,ox,oz,hRel,f);
     else if (wildlife && !plain && (meadow || f===1)) cuppedFlower(m,ox,oz,hRel,f);
     else for (let j = 0; j < 6; j++) {                                 // fuller 6-petal cupped blossom with drooping tips
       const a = j / 6 * Math.PI * 2 + f * 0.7;
@@ -179,12 +181,14 @@ function dandelion(detail) {
     m.tri(m.vert(-dz * 0.07, 0.012, dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dz * 0.07, 0.012, -dx * 0.07, 0, 0, 0, 3, 0, 0, 0.2), m.vert(dx * len, 0.035, dz * len, 0, 0, 0, 3, 0, 0, 1));
   }
   if (detail === 0) ball(m, 0.2, 2, 1);                                // what is left when the down has gone
-  ball(m, 1.0, 1, detail === 2 ? 1 : 0);                               // (round until far off: with eight faces it reads as a spike)
+  ball(m, fields && !detail ? .84 : 1.0, 1, detail === 2 ? 1 : 0);
+  if (fields && detail===0) down(m);
   return m;
 }
 
 // A sculpted head of gracefully arched ray petals round a middle, facing up (the shader turns it toward the sun).
 function rays(m, count, inner, side, detail) {
+  if (fields) return fieldRays(m, inner > .35, detail);
   for (let j = 0; j < count; j++) {
     const a = j / count * Math.PI * 2, half = Math.PI / count;
     const flutter = (j % 2 ? 0.035 : -0.025);
@@ -230,18 +234,20 @@ function sunflower(detail) {
   // (its dark middle a little under half its width, as a real one's: at 0.62 of it (until build 903) a field seen from
   // the air was brown blots)
   rays(m, [16, 9, 6][detail], 0.42, 0.74, detail);
-  disc(m, 0.46, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
+  if (fields) disc(m, .465, [.18, .13, .08][detail], [11, 5, 4][detail]);
+  else disc(m, 0.46, [0.07, 0.06, 0.05][detail], [8, 5, 4][detail]);
   return m;
 }
 // ---- tall grass: pure 3D sculpted curving botanical meadow blades across ALL LODs (ZERO alpha-test discard -> full
 // Adreno 740 Early-Z, ZERO glowing 5.5m pop-in bubble, 100% seamless RDR2 meadow transition from 0m to 185m!).
 function grassClump(detail) {
   const m = builder(GRASS_KIND);
+  if (fields) return fieldBlades(m,detail);
   if (village && detail === 0) return meadowModel(m,true);
   const blades = [9, 6, 4][detail], wide = [0.024, 0.032, 0.056][detail];
   for (let b = 0; b < blades; b++) {
     const az = b * 2.39996 + 0.35 + (b % 3) * 0.14;
-    const out = 0.12 + ((b * 5) % 5) * 0.055, len = 0.50 + ((b * 7) % 7) * 0.092;
+    const out = 0.12, len = 0.50; // original clumps for the comparison
     const dx = Math.cos(az), dz = Math.sin(az), sx = -dz, sz = dx;
     const rad0 = 0.02 + Math.sqrt((b + 0.5) / blades) * 0.15;
     const bx = dx * rad0, bz = dz * rad0;
@@ -287,7 +293,7 @@ function tuft(span, wide, counts) {
     return m;
   };
 }
-const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, 0.075, [10, 6, 4]), tuft(RINGS[1].cell, 0.22, [8, 5, 3])];
+const BUILD = [small, dandelion, daisy, sunflower, grassClump, tuft(RINGS[0].cell, fields ? 0.092 : 0.075, [10, 6, 4]), tuft(RINGS[1].cell, fields ? 0.255 : 0.22, [8, 5, 3])];
 
 export const FLOWER_DRAW = /* wgsl */`
 ${FRAME}
@@ -323,7 +329,12 @@ struct VOut {
   // and hangs its head its own way when wilted
   let time = F.cam.w;
   var lean = i1.xy;
-  lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0) * select(1.0, 0.5, kind > 0);
+  ${fields ? `// A small sideways ripple on the windward edge. All corners
+  // of a stem share one phase, even when it goes flat.
+  let flex=sin(time*(1.54+r*1.7)+r*40.0);
+  lean+=vec2f(-lean.y,lean.x)*flex*select(.088,.16,kind==4);
+  lean+=vec2f(.019,-.009)*flex;`
+  : 'lean += vec2f(sin(time * (1.7 + r * 1.3) + r * 40.0), cos(time * (1.3 + r2) + r2 * 17.0)) * 0.03 * (1.0 + length(lean) * 3.0) * select(1.0, 0.5, kind > 0);'}
   lean += vec2f(cos(r * 6.2832), sin(r * 6.2832)) * wilt * 0.45;
   let l2 = min(dot(lean, lean), 1.3);
   var side = lean * hgt * t * t;
@@ -337,6 +348,7 @@ struct VOut {
     // each petal has its turn to go as they are torn off
     let keep = step(a2.y + r * 0.08, petals * 1.08 + 0.0005);
     if (kind == 1) {
+      ${fields ? 'if (dot(hl0,hl0)>.96) { hl*=.58+.42*keep; }' : ''}
       // a puffball: as its down goes the ball thins and draws in, a little unevenly, until only the knob is left
       hl *= (0.2 + 0.8 * pow(petals, 0.6)) * (1.0 - 0.4 * (1.0 - petals) * a2.y) * smoothstep(0.0, 0.06, petals) * (1.0 - 0.5 * smoothstep(0.3, 0.9, scorch));
     } else {
@@ -352,7 +364,7 @@ struct VOut {
     let sun2 = F.sunDir.xz / max(length(F.sunDir.xz), 0.01);
     let turn = (r2 - 0.5) * 0.7; let ct = cos(turn); let st = sin(turn);
     let f = vec2f(sun2.x * ct - sun2.y * st, sun2.x * st + sun2.y * ct);
-    let tilt = select(0.45, 1.05, kind == 3) + wilt * 0.9;
+    let tilt = select(0.45, 1.05, kind == 3) + wilt * 0.9${fields ? ' + (r-.5)*.46 + .12*flex*length(lean)' : ''};
     let al = dot(hl.xz, f); let ac = hl.xz - f * al;
     let al2 = al * cos(tilt) + hl.y * sin(tilt);
     hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
@@ -384,13 +396,18 @@ struct VOut {
     let hueVar = mix(vec3f(0.88, 1.00, 0.92), vec3f(1.12, 1.02, 0.80), r);
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));
-    c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;
+    ${fields ? `let lightEdge=smoothstep(.13,.64,length(i1.xy))*t;
+    c *= vec3f(.86,1.01,.82)+lightEdge*vec3f(.33,.21,.04);
+    c += vec3f(.069,.071,.014)*lightEdge;
+    c=mix(c,vec3f(.64,.51,.19),hl0.y*(.37+.48*i3.x));`
+    : 'c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;'}
     ${village ? 'c = c * vec3f(0.92,1.02,1.10) + vec3f(0.022,0.029,0.012) * (1.0-t);' : ''}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
     else if (part == 3) { c = vec3f(0.16, 0.38, 0.09) * (0.75 + 0.4 * a2.w); }
-    else if (part == 1) { c = vec3f(0.94, 0.96, 0.98) * (0.66 + 0.38 * a2.w) * (0.92 + 0.12 * r2); }
+    else if (part == 1) { c = vec3f(0.94, 0.96, 0.98) * (0.66 + 0.38 * a2.w) * (0.92 + 0.12 * r2);
+      ${fields ? 'c *= .62+.34*max(0.0,dot(hl0,F.sunDir.xyz))+.13*a2.w;' : ''} }
     else { c = vec3f(0.66, 0.62, 0.42) * (0.7 + 0.4 * a2.w); }
   } else if (kind == 2) {
     // daisy: white rays, a yellow middle
@@ -402,8 +419,8 @@ struct VOut {
     // sunflower: deep yellow rays, a dark middle with a lighter ring
     if (part == 0) { c = vec3f(0.25, 0.40, 0.12) * (0.7 + 0.4 * a2.w); }
     else if (part == 3) { c = vec3f(0.14, 0.33, 0.08) * (0.75 + 0.45 * a2.w); }
-    else if (part == 1) { c = ${village ? 'vec3f(0.87, 0.49, 0.046)' : 'vec3f(1.0, 0.70, 0.03)'} * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
-    else { c = mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w); }
+    else if (part == 1) { c = ${fields ? 'mix(vec3f(.87,.22,.009),vec3f(1.0,.72,.052),a2.w)' : village ? 'vec3f(0.87, 0.49, 0.046)' : 'vec3f(1.0, 0.70, 0.03)'} * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
+    else { c = ${fields ? 'mix(vec3f(.038,.012,.006),vec3f(.23,.087,.012),a2.w)' : 'mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w)'}; }
   }
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
@@ -418,7 +435,7 @@ struct VOut {
   var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
   ${meadow ? `if (kind==2 || kind==3) {
     let distant=smoothstep(18.0,62.0,distance(i0.xyz,F.cam.xyz));
-    col *= 1.0 - distant * select(0.50,0.40,part==1);
+    col *= 1.0 - distant * select(0.50,${fields ? '0.18' : '0.40'},part==1);
   }` : ''}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
@@ -427,6 +444,9 @@ struct VOut {
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
   o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  ${fields ? `if (part==2 && kind==3) {
+    o.uv = vec4f(hl0.xz/.465,2.0,1.0-smoothstep(5.0,17.0,distance(i0.xyz,F.cam.xyz)));
+  }` : ''}
   if (F.fx.z > 0.0) {
     o.color = fogBanks(litCol + airA.rgb, view, distance(F.cam.xyz, world)) - airA.rgb;
   }
@@ -444,6 +464,17 @@ struct VOut {
     let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
     return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
   }
+  ${fields ? `if (mode > 1.5 && v.uv.w>0.0) {
+    // Local coordinates hold the pattern still when a head nods. Retire
+    // the florets while they are still wider than a distant pixel.
+    let r2=dot(v.uv.xy,v.uv.xy);
+    let p=(v.uv.xy+vec2f(v.uv.y,-v.uv.x)*r2*.31)*9.0;
+    let cell=fract(p+vec2f(.5*floor(p.y),0.0))-.5;
+    let fleck=1.0-smoothstep(.022,.20,dot(cell,cell));
+    let ring=smoothstep(.49,.75,r2)*(1.0-smoothstep(.80,1.02,r2));
+    let seed=.69+.63*fleck+.72*ring;
+    return vec4f(v.color*mix(1.0,seed,v.uv.w)+v.airA,1.0);
+  }` : ''}
   // ---- Mode 0: Sculpted 3D Petals & Stems (velvety cupped gradient from dark throat to sunlit translucent rim)
   let petalGrad = select(1.0, 0.80 + 0.28 * smoothstep(-0.6, 0.9, v.uv.x), v.uv.w > 0.5);
   return vec4f(v.color * petalGrad + v.airA, 1.0);

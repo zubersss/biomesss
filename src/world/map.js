@@ -3,6 +3,14 @@
 // { size, x0, z0: the window's corner in it, coarse: the whole world coarsely, packed }.
 import { packWorld, coarseHeight } from './stream.js';
 import { WORLD } from './region.js';
+import { fields } from '../core/mobile.js';
+
+// Home, the coarse horizon and every strip we stream in must grow the same meadow.
+export function mapWorker() {
+  const url = new URL(__WORKERS__.mapgen, import.meta.url);
+  if (fields) url.searchParams.set('fields', '1');
+  return new Worker(url, { type: 'module' });
+}
 export class GameMap {
   constructor(data) {
     this.meta = data.meta; this.n = data.meta.n; this.size = data.meta.size; this.cell = this.size / this.n;
@@ -60,7 +68,7 @@ export class GameMap {
 // of the window to build instead, in world m, on the grid the window moves by.
 export function loadMap(id, onProgress, corner = null) {
   const build = (msg, report) => new Promise((resolve, reject) => {
-    const w = new Worker(new URL(__WORKERS__.mapgen, import.meta.url), { type: 'module' });
+    const w = mapWorker();
     w.onmessage = e => {
       const d = e.data;
       if (d.error) { w.terminate(); reject(new Error(d.error)); }

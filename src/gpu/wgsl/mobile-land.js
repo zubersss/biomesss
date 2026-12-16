@@ -2,26 +2,37 @@
 // Use the same simulation fields, close-up materials, weather and lighting.
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
+import { fields } from '../../core/mobile.js';
 
 export const fieldColour = /* wgsl */`
       let windSpeed=length(wnd);
       let windDir=F.wind.xy;
-      let band=dot(gw-F.drift.xy,windDir)/55.0 + nFar.g*1.5 + m1.r*.9;
+      ${fields ? `// Reuse the bend already needed by the flowers. At distance
+      // the broad front replaces the high frequency eddies.
+      let slopeWind=length(fieldLean);
+      var wave=smoothstep(0.12,0.60,slopeWind);
+      if (px>=1.7 && B.x<=0.004) { wave=meadowFront(gw-F.drift.xy); }
+      gustK=wave*smoothstep(0.2,5.6,windSpeed)*(1.0-smoothstep(6.0,17.0,px));`
+      : `let band=dot(gw-F.drift.xy,windDir)/55.0 + nFar.g*1.5 + m1.r*.9;
       let wave=smoothstep(.3,1.0,.5+.5*sin(band*6.2832));
-      gustK=wave*smoothstep(.45,.76,nFar.a)*smoothstep(1.0,7.0,windSpeed)*(1.0-smoothstep(25.0,60.0,px));
+      gustK=wave*smoothstep(.45,.76,nFar.a)*smoothstep(1.0,7.0,windSpeed)*(1.0-smoothstep(25.0,60.0,px));`}
       let coverage=smoothstep(.02,.12,gk)*(.2+.8*alive)*(1.0-rockAmt*(1.0-grown))*
         (1.0-sandCover*(1.0-grown))*(1.0-smoothstep(.7,1.3,slope))*(1.0-smoothstep(1.5,3.0,abs(E.y)));
       if (bare && coverage>.001) {
         // Keep the large-scale biome colour aligned with the near blades.
         let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+(nFar.a-.5)*.34+(nMid.g-.5)*.11+
           clamp(hollow*.08,-.25,.25)+farDry,0.0,1.0);
-        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(dry,.12,.85*ovg));
+        let straw=${fields ? 'clamp(dry*dry*1.18+.05-.18*wet,0.0,1.0)' : 'dry'};
+        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(straw,.12,.85*ovg));
         gc *= (.84+.32*nNear.g)*(.9+.2*nMid.r);
         let detail=smoothstep(.04,.25,px);
         let grain=(nMid.b-.5)*.22+(nMid.a-.5)*.17;
         gc*=vec3f(1.0)+detail*(vec3f(grain)+(nFar.g-.5)*vec3f(.28,.08,-.14));
         let lean=mix(min(length(fieldLean),1.0),min(windSpeed*.042,1.0),smoothstep(.45,1.7,px));
-        gc*=.88+.30*lean;
+        ${fields ? `// Fine thatch in the troughs, sunlit tips along the crests.
+        let fibre=dot(nNear.rg-.5,windDir)*.24+(nMid.g-.5)*.19;
+        gc*=.80+.28*lean+fibre*(1.0-smoothstep(.18,.84,px));
+        gc+=gustK*(.42+.58*nMid.a)*vec3f(.086,.101,.023)*alive;` : 'gc*=.88+.30*lean;'}
         let sheen=gustK*(.45+.55*abs(dot(windDir,view.xz)))*(1.0-.5*view.y)*smoothstep(.3,1.5,px);
         gc=mix(gc,gc*vec3f(1.16,1.16,1.08)+vec3f(.05,.06,.055),sheen);
         let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));

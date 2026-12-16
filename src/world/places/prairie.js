@@ -17,6 +17,7 @@ import { fbm, smooth } from '../noise.js';
 import { WORLD, HOME } from '../region.js';
 import { scatter } from '../scatter.js';
 import { giantField } from '../giants.js';
+import { fields } from '../../core/mobile.js';
 import { drain } from '../settle.js';
 import { prairieWorld, homeDist, START, CREEK } from './prairie-world.js';
 export { CREEK };
@@ -39,9 +40,11 @@ export const meta = {
     gravelDark: [0.24, 0.22, 0.19], gravelLight: [0.38, 0.35, 0.30], turfDry: [0.35, 0.29, 0.14], turfGreen: [0.080, 0.148, 0.052] },
   // the small flowers: bluebonnet blue, paintbrush red, coreopsis yellow; open heads standing as high as the short grass round them
   // (small and not too bright: from a little way off a meadow is grass with a tint of colour over it, not confetti)
-  flowers: { colors: [[0.24, 0.32, 0.68], [0.72, 0.26, 0.14], [0.82, 0.65, 0.18]], centre: [0.24, 0.13, 0.04], stem: [0.10, 0.19, 0.06], cup: 0.25, head: 0.075, height: 0.55 },
+  flowers: fields ? { colors: [[0.19, 0.26, 0.96], [1.0, 0.072, 0.032], [1.0, 0.59, 0.032]], centre: [0.51, 0.18, 0.016], stem: [0.059, 0.19, 0.025], cup: 0.16, head: 0.115, height: 1.05 }
+    : { colors: [[0.24, 0.32, 0.68], [0.72, 0.26, 0.14], [0.82, 0.65, 0.18]], centre: [0.24, 0.13, 0.04], stem: [0.10, 0.19, 0.06], cup: 0.25, head: 0.075, height: 0.55 },
   // the tall grass: natural RDR2 sage-green in the swales, warm sunlit wheat-gold on the crests (no neon!)
-  grass: { green: [0.072, 0.148, 0.048], dry: [0.38, 0.32, 0.16] },
+  grass: fields ? { green: [0.046, 0.215, 0.037], dry: [0.49, 0.387, 0.094] }
+    : { green: [0.072, 0.148, 0.048], dry: [0.38, 0.32, 0.16] },
 };
 
 // A lattice of C channels with its nodes at whole multiples of `step` metres of the world (so that every view that
@@ -331,7 +334,8 @@ export function generate(v, seed, progress, info) {
         if (g.lob) { const a = Math.atan2(z - g.z, x - g.x); GF.kind = g.kind; GF.x = g.x; GF.z = g.z; GF.r = g.r * (1 + g.lob[0] * Math.cos(2 * a + g.lob[1]) + g.lob[2] * Math.cos(3 * a + g.lob[3])); gf = giantField(GFL, x, z, patch); }
         else gf = giantField([g], x, z, patch);
       }
-      const giant = gf ? gf[1] : 0, off = gf ? 1 - gf[2] : 1;
+      let giant = gf ? gf[1] : 0;
+      const off = gf ? 1 - gf[2] : 1;
       // ---- small flowers: in the meadows, and a carpet round the start
       // (the carpet's edge runs out in lobes and its flowers grow in drifts: a round patch of one even colour, thickest
       // in its middle, reads from the air as a disc laid on the grass)
@@ -347,8 +351,14 @@ export function generate(v, seed, progress, info) {
       // tall grass and of short; shorter among the flowers, short turf under the giants and on shores and rock
       const ex = expA[k], expanse = smooth(0.0, 0.22, ex), short = smooth(-0.05, -0.25, ex);
       let grass = Math.min(1, 0.56 + 0.22 * sw - 0.1 * cr + 0.27 * expanse - 0.2 * short + 0.18 * vm + 0.08 * cv + 0.2 * wetN - 0.22 * hill - 0.15 * bench + 0.15 * foot);
-      grass *= 1 - 0.62 * Math.min(1, bloomHere * 1.4);
-      grass = grass * (1 - giant) + 0.10 * giant;
+      if (fields) {
+        grass = Math.min(1, 0.14 + 1.06 * grass);
+        grass *= 1 - 0.38 * Math.min(1, bloomHere * 1.4);
+        grass += (0.33 + 0.10 * sw - grass) * giant;
+      } else {
+        grass *= 1 - 0.62 * Math.min(1, bloomHere * 1.4);
+        grass = grass * (1 - giant) + 0.10 * giant;
+      }
       grass = Math.max(grass, 0.9 * marsh);
       const rd = rvD[k], rq = rvQ[k], rh = rd < Infinity ? R.half[Math.floor(rq)] : 0, rbar = rd < Infinity ? rvBar[k] : 0;
       grass *= open * (1 - 0.7 * shore) * (rock > 0.02 ? 1 - 0.55 * smooth(0.02, 0.2, rock) : 1) * (1 - 0.7 * e) * (1 - 0.85 * rbar);
@@ -424,6 +434,20 @@ export function generate(v, seed, progress, info) {
       const woodUnder = Math.min(1, (groveWood * 1.15 + ponderosa * 0.75 + wetN * 0.45) * open * off * (1 - 0.7 * marsh) * cityKeep);
       const bush = Math.min(1, woodUnder * (0.55 + 0.45 * smooth(-0.2, 0.25, swl[k])) + about * 0.45 * off * cityKeep);
       const wfern = Math.min(1, (birch * 0.90 + groveWood * 0.68 + ponderosa * 0.48) * (0.45 + 0.55 * smooth(-0.1, 0.3, wetN + 0.15)) * open * off * cityKeep);
+      if (fields && (bl > 0 || giant > 0 || grass > 0.22)) {
+        // Reuse the world's drainage, slope, cover and small landforms. Moist, sunny
+        // margins support taller stands. Leave dry gaps and openings through a field.
+        const light = 1 - 0.91 * Math.min(1, oak + birch + ponderosa);
+        const site = open * light * cityKeep * (1 - inBed) * (1 - smooth(0.32, 0.72, sl))
+          * (1 - smooth(0.54, 0.94, wet)) * (1 - shore) * (1 - marsh);
+        const moisture = smooth(0.04, 0.35, wet);
+        const sweep = smooth(-0.24, 0.23, 0.66 * swl[k] + 0.68 * det[k] + 0.38 * patch);
+        if (giant > 0) {
+          giant *= site * Math.min(1, 0.20 + 0.81 * smooth(-0.31, 0.18, patch + 0.22 * swl[k]) + 0.18 * moisture);
+        }
+        const bank = smooth(0.24, 0.60, grass) * (0.08 + 0.56 * moisture) * off * (1 - e);
+        bl = site * Math.min(1, bl * (1.03 + 0.62 * sweep) + smooth(0.52, 0.93, sweep) * bank);
+      }
       soil[k * 4] = water > 0 ? 0 : Math.min(1, Math.max(grass * 0.85, bl * 0.45, giant * 0.55, reed * 0.5, shrub * 0.5, scrub * 0.6, ponderosa * 0.6)) * (1 - inBed);
       soil[k * 4 + 1] = rock; soil[k * 4 + 2] = damp[k] / 255; soil[k * 4 + 3] = water > 0 ? 0 : Math.min(1, thorn * 0.55 + ponderosa * 0.65);
       veg[k * 8] = Math.round(255 * Math.min(1, oak));

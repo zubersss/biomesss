@@ -1,0 +1,80 @@
+// Adapted from Quaternius Stylized Nature MegaKit. See tools/aaa/prepare-fields.mjs.
+import shapes from './meadow-shapes.json' with {type:'json'};
+
+// Two-sided ribbons share a single winding. Spend the old reversed faces
+// on a second layer of wispy stems. Only the close mesh needs seed awns.
+export function fieldBlades(m,level) {
+  const count=[18,10,4][level], curved=[10,4,0][level];
+  for(let i=0;i<count;i++) {
+    const layout=i%2 ? shapes.thin : shapes.tall;
+    const [x,z,mx,mz,tx,tz,h,az]=layout[(i*5)%layout.length];
+    const width=[.023,.036,.077][level]*(i%2 ? .84 : 1.10);
+    const u=Math.cos(az*.001)*width,v=Math.sin(az*.001)*width;
+    const height=.23+h*.00082;
+    const point=(a,b,t,w,s,seed=0)=>m.vert(a*.00136+u*w,t*height,b*.00136+v*w,s,seed,0,0,0,i,t);
+    const a=point(x,z,0,-1,-1), b=point(x,z,0,1,1);
+    if(i<curved) {
+      const c=point(mx,mz,.54,-.72,-1),d=point(mx,mz,.54,.72,1);
+      m.tri(a,b,d);m.tri(a,d,c);m.tri(c,d,point(tx,tz,1,0,0));
+      if(!level && (i===0 || i===7)) {
+        const p=point(tx,tz,.97,0,0,1), end=point(tx,tz,1.16,.45,0,1);
+        m.tri(p,point(tx,tz,1.055,-.66,-1,1),end);
+        m.tri(p,point(tx,tz,1.065,.85,1,1),end);
+      }
+    } else m.tri(a,b,point(tx,tz,1,0,0));
+  }
+  return m;
+}
+
+// Five groups of three facets. Shared rim positions need separate indices
+// between groups so blowing away one petal never stretches its neighbours.
+export function fieldCup(m,x,z,h,f) {
+  const p=shapes.cup;
+  for(let j=0;j<5;j++) {
+    const order=(j*3%5)*.19+.04;
+    const root=m.vert(x,h,z,0,0,0,1,order,f,.05);
+    let last;
+    for(let i=0;i<=3;i++) {
+      const k=(j*9 + i*3) % p.length;
+      const r=i===0||i===3 ? .82:1;
+      const rim=m.vert(x,h,z,p[k]*.0033*r,p[k+1]*.00165*r,p[k+2]*.0033*r,1,order,f,r);
+      if(i) m.tri(root,last,rim);
+      last=rim;
+    }
+  }
+}
+
+// Each ray comes away as a unit. The base tucks behind the seed disc.
+// Slightly overlapping shoulders and successive rings of different length
+// keep the sunlit petals readable head-on as well as from above.
+export function fieldRays(m, sunflower, detail) {
+  const count=(sunflower ? [19,10,6] : [15,8,5])[detail];
+  const width=Math.PI/count, core=sunflower ? .43 : .25;
+  for(let i=0;i<count;i++) {
+    const a=i*2*width, stagger=i%2, drop=(i*.61803399+.08)%1;
+    const curl=Math.sin(i*2.29)*.062;
+    const at=(u,r,h,t)=>m.vert(0,1,0,Math.cos(a+u*width)*r,h,Math.sin(a+u*width)*r,1,drop,0,t);
+    const foot=at(0,core*.79,-.018,.06);
+    const tip=1.08-stagger*.12+curl;
+    if(detail>0) {
+      m.tri(foot,at(-1.08,tip,.018+curl,.95),at(1.08,tip,.065+curl,.86));
+    } else {
+      const rise=.046+curl+.048*stagger;
+      const l=at(-1.35,.69,rise,.59), r=at(1.38,.71,rise+.043,.72);
+      const end=at(.15,tip,curl-.074+.09*stagger,1);
+      const shoulder=at(-.74,tip*.92,curl-.01+.08*stagger,.86);
+      m.tri(foot,l,r);m.tri(l,shoulder,r);m.tri(shoulder,end,r);
+    }
+  }
+}
+
+// The down is grouped into radial fans so a half-stripped puffball
+// breaks into irregular tufts instead of just shrinking in diameter.
+export function down(m) {
+  for(let i=0;i<34;i++) {
+    const a=i*2.39996,y=(i+.5)/17-1,s=Math.sqrt(1-y*y);
+    const x=s*Math.cos(a),z=s*Math.sin(a),order=(i*.381966+.09)%1;
+    const point=(r,w,t)=>m.vert(0,1,0,r*x-w*Math.sin(a),r*y,r*z+w*Math.cos(a),1,order,0,t);
+    m.tri(point(.64,0,.23),point(.99,-.11,.91),point(1.035,.10,1));
+  }
+}
