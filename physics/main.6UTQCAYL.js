@@ -6564,6 +6564,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   const pixels = resSteps.map((s) => s * s);
   const limit = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
   const forestStart = canopyFit && phonePace && engine2.map?.meta?.id === "jungle" && !params2.has("res") && !params2.has("nogov") && params2.get("clarity") !== "1";
+  const responsive = phonePace && params2.get("startfit") !== "0";
   const start = forestStart && engine2.resLevel === 2 && engine2.cw * engine2.ch * pixels[2] > 56e4 ? 3 : engine2.resLevel;
   const resolution = governor2.addKnob({
     name: "resolution",
@@ -6579,6 +6580,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   if (phonePace && !params2.has("res")) governor2.phonePixels = resolution;
   if (directPicture) engine2.onPictureResize = () => {
     governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
+    if (responsive && forestStart && governor2.frame < 45 && resolution.level === 2 && engine2.cw * engine2.ch * pixels[2] > 56e4) governor2.force("resolution", 3);
     governor2.settle();
   };
   governor2.addKnob({
@@ -6590,7 +6592,11 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     gain: 0.3,
     apply: (l) => {
       engine2.sim.particleCount = engine2.sim.maxParticles >> l;
-    }
+    },
+    context: responsive ? (ctx, k) => {
+      if (engine2.sim.seeThrough < 0.025 || governor2.utilLong < 0.94 && governor2.lateRecent < 0.03)
+        k.uselessUntil = Math.max(k.uselessUntil, governor2.frame + 2);
+    } : null
   });
   governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
   const phoneClouds = phonePace && !params2.has("clouds");
@@ -6657,6 +6663,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     },
     context: (ctx, k) => {
       k.loss = engine2.portal.seen ? PORTAL_LOSS : PORTAL_UNSEEN;
+      if (responsive && !engine2.portal.seen) k.uselessUntil = Math.max(k.uselessUntil, governor2.frame + 2);
     }
   });
   if (params2.has("sched")) governor2.force("simulation", +params2.get("sched"));
@@ -6946,6 +6953,7 @@ var WorldStream = class {
     }
     const dx = x0 - this.x0, dz = z0 - this.z0;
     const pre = this.prepared && this.prepared.x0 === x0 && this.prepared.z0 === z0 && this.prepared.from === map2.plants ? this.prepared : this.prepare(map2, x0, z0);
+    if (pre.work) finishPlants(pre, Infinity);
     map2.sources = pre.sources;
     if (map2.plants) map2.plants = pre.plants;
     this.prepared = null;
@@ -6961,6 +6969,11 @@ var WorldStream = class {
   // what took most of the move frame (about 50 MB moved through memory). Holds a second set of the arrays (about
   // 48 MB on the prairie), kept from move to move.
   ahead(map2, x0, z0, until) {
+    const pre = this.prepared;
+    if (pre?.work && pre.from === map2.plants && pre.x0 === x0 && pre.z0 === z0) {
+      finishPlants(pre, until);
+      if (pre.work || performance.now() > until) return false;
+    }
     const key2 = this._jobKey(x0, z0);
     let job = this.job;
     if (!job || job.key !== key2 || job.map !== map2) {
@@ -7036,7 +7049,7 @@ var WorldStream = class {
   }
   // The springs and plants the window will hold after a move to (x0, z0): they never change, so this is worked out
   // as soon as the tiles are ready, ahead of the move (it is the slow part).
-  prepare(map2, x0, z0) {
+  prepare(map2, x0, z0, spread = false) {
     const dx = x0 - this.x0, dz = z0 - this.z0, inc = this._incoming(x0, z0);
     const sources = [];
     for (const s of map2.sources) {
@@ -7044,8 +7057,10 @@ var WorldStream = class {
       if (x >= 0 && z >= 0 && x < this.size && z < this.size) sources.push({ ...s, x, z });
     }
     for (const [ti, tj] of inc) for (const s of this.tile(ti, tj).data.sources) sources.push({ ...s, x: s.x + ti * STEP - x0, z: s.z + tj * STEP - z0 });
-    const plants = map2.plants ? movePlants(map2.plants, dx, dz, this.size, inc.map(([ti, tj]) => ({ pl: this.tile(ti, tj).data.plants, ox: ti * STEP - x0, oz: tj * STEP - z0 }))) : null;
-    return this.prepared = { x0, z0, from: map2.plants, sources, plants };
+    const work = map2.plants ? plantBatches(map2.plants, dx, dz, this.size, inc.map(([ti, tj]) => ({ pl: this.tile(ti, tj).data.plants, ox: ti * STEP - x0, oz: tj * STEP - z0 }))) : null;
+    const pre = this.prepared = { x0, z0, from: map2.plants, sources, plants: null, work };
+    if (!spread && work) finishPlants(pre, Infinity);
+    return pre;
   }
 };
 function shiftArray(a, n, ch, di, dj) {
@@ -7055,6 +7070,22 @@ function shiftArray(a, n, ch, di, dj) {
   else if (di < 0) for (let j = 0; j < n; j++) a.copyWithin((j * n - di) * ch, j * n * ch, ((j + 1) * n + di) * ch);
 }
 function movePlants(pl, dx, dz, size, extra) {
+  const pre = { work: plantBatches(pl, dx, dz, size, extra) };
+  finishPlants(pre, Infinity);
+  return pre.plants;
+}
+function finishPlants(pre, until) {
+  do {
+    const step2 = pre.work.next();
+    if (step2.done) {
+      pre.plants = step2.value;
+      pre.work = null;
+      return;
+    }
+  } while (until === Infinity || performance.now() < until);
+}
+function* plantBatches(pl, dx, dz, size, extra) {
+  let batch = 0;
   const perRow = Math.ceil(size / CHUNK), nc = perRow * perRow;
   const names = pl.kinds.map((k) => k.name);
   for (const e of extra) if (e.pl) {
@@ -7074,33 +7105,41 @@ function movePlants(pl, dx, dz, size, extra) {
       const kd = s.p.kinds.find((k) => k.name === name);
       if (kd) runs.push([s, kd.chunks]);
     }
-    const each = (fn) => {
-      for (const [s, ch] of runs) {
-        const d = s.p.data, ox = s.ox, oz = s.oz;
-        for (let c = 0; c < ch.length; c += 4) for (let q = ch[c], e = ch[c] + ch[c + 1]; q < e; q++) {
-          const x = d[q * 4] + ox, z = d[q * 4 + 1] + oz;
-          if (x < 0 || z < 0 || x >= size || z >= size) continue;
-          fn((z / CHUNK | 0) * perRow + (x / CHUNK | 0), x, z, d[q * 4 + 2], d[q * 4 + 3]);
-        }
-      }
-    };
-    each((c) => count[c]++);
     const chunks = [];
     let p = first;
-    for (let c = 0; c < nc; c++) {
-      at[c] = p;
-      if (count[c]) {
-        chunks.push(p, count[c], (c % perRow + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK);
-        p += count[c];
+    for (let pass = 0; pass < 2; pass++) {
+      if (pass) for (let c = 0; c < nc; c++) {
+        at[c] = p;
+        if (count[c]) {
+          chunks.push(p, count[c], (c % perRow + 0.5) * CHUNK, (Math.floor(c / perRow) + 0.5) * CHUNK);
+          p += count[c];
+        }
+      }
+      for (const [s, ch] of runs) {
+        const d = s.p.data, ox = s.ox, oz = s.oz;
+        for (let i = 0; i < ch.length; i += 4) {
+          const end = ch[i] + ch[i + 1];
+          for (let q = 4 * ch[i]; q < 4 * end; q += 4) {
+            const x = d[q] + ox, z = d[q + 1] + oz;
+            if (x < 0 || z < 0 || x >= size || z >= size) continue;
+            const c = (z / CHUNK | 0) * perRow + (x / CHUNK | 0);
+            if (!pass) count[c]++;
+            else {
+              const j = at[c]++ * 4;
+              out[j] = x;
+              out[j + 1] = z;
+              out[j + 2] = d[q + 2];
+              out[j + 3] = d[q + 3];
+            }
+          }
+          batch += ch[i + 1];
+          if (batch >= 8192) {
+            batch = 0;
+            yield;
+          }
+        }
       }
     }
-    each((c, x, z, sz, o) => {
-      const q = at[c]++ * 4;
-      out[q] = x;
-      out[q + 1] = z;
-      out[q + 2] = sz;
-      out[q + 3] = o;
-    });
     first = p;
     kinds.push({ name, chunks: new Float32Array(chunks) });
   }
@@ -52243,7 +52282,7 @@ function followWindow() {
   if (!stream.ready(wx, wz)) return;
   const pre = stream.prepared;
   if (!pre || pre.x0 !== wx || pre.z0 !== wz || pre.from !== map.plants) {
-    stream.prepare(map, wx, wz);
+    stream.prepare(map, wx, wz, phonePace && params.get("plantprep") !== "0");
     return;
   }
   const key2 = stream.x0 + "," + stream.z0 + ">" + wx + "," + wz, until = performance.now() + AHEAD_MS;
@@ -52890,7 +52929,10 @@ async function startBenchmark(kind) {
       cap: governor.cap,
       lines: [
         around.collision?.report() || "terrain collision: legacy",
-        ...flow ? [`Flow finish \xB7 ${Math.round(player.altitude)} m \xB7 ${engine.renderW}\xD7${engine.renderH} scene \xB7 twilight ${(scene.sky.twilight || 0).toFixed(2)}`] : [],
+        ...flow ? [
+          `Flow finish \xB7 ${Math.round(player.altitude)} m \xB7 ${engine.renderW}\xD7${engine.renderH} scene \xB7 twilight ${(scene.sky.twilight || 0).toFixed(2)}`,
+          `Phone \xB7 plantprep=${+(phonePace && params.get("plantprep") !== "0")} startfit=${+(phonePace && params.get("startfit") !== "0")}`
+        ] : [],
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
