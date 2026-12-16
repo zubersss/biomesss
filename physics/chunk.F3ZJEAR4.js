@@ -6104,6 +6104,7 @@ var dawn = q.get("dawn") === "1";
 var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
+var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
 var lowLod = q.get("lod") === "low";
@@ -36420,6 +36421,7 @@ export {
   rayBake,
   lightPower,
   valleyFlow,
+  forestLight,
   phaseOn,
   terrainDetail,
   lowLod,

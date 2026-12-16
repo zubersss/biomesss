@@ -117,6 +117,7 @@ import {
   eventPlane,
   fluidSlices,
   fluidUrl,
+  forestLight,
   gatherReach,
   homes,
   invert,
@@ -150,7 +151,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.QFPV77X7.js";
+} from "./chunk.F3ZJEAR4.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -23141,21 +23142,23 @@ function unpackPine(bytes) {
   if (at !== bytes.length) throw Error("Extra pine data");
   return { close, mid, images, canopy };
 }
-async function readPine(fetchBin2, decode2, folSize, impSize, canopy = false) {
+async function readPine(fetchBin2, decode2, folSize, impSize, canopy = false, lazyFar = false) {
   try {
+    let fallback = function(t) {
+      const i = slots[t];
+      return i === void 0 ? null : Promise.all(images.slice(i, i + 3).map((b) => decode2(b, impSize)));
+    };
     const bytes = await fetchBin2(canopy ? "./assets/pine-v2.bin" : "./assets/pine-v1.bin", false);
     if (!bytes) return null;
     const pack = unpackPine(bytes);
     if (pack.canopy !== canopy) throw Error("Unexpected pine version");
     const { close, mid, images } = pack;
-    const maps = await Promise.all(images.map((b, i) => decode2(b, i < 6 || i >= 9 && i < 12 ? folSize : impSize)));
-    const foliage = { 5: maps.slice(0, 3), 2: maps.slice(3, 6) }, far = { 1: maps.slice(6, 9) };
-    if (canopy) {
-      foliage[4] = maps.slice(9, 12);
-      far[5] = maps.slice(12, 15);
-      far[6] = maps.slice(15, 18);
-    }
-    return { close, mid, canopy, foliage, far };
+    const maps = await Promise.all(images.map((b, i) => i < 6 || i >= 9 && i < 12 ? decode2(b, folSize) : lazyFar ? null : decode2(b, impSize)));
+    const foliage = { 5: maps.slice(0, 3), 2: maps.slice(3, 6) }, far = {};
+    if (canopy) foliage[4] = maps.slice(9, 12);
+    const slots = canopy ? { 1: 6, 5: 12, 6: 15 } : { 1: 6 };
+    if (!lazyFar) for (const k in slots) far[k] = maps.slice(slots[k], slots[k] + 3);
+    return { close, mid, canopy, foliage, far, fallback };
   } catch (error) {
     console.warn("Using original pine", error.message);
     return null;
@@ -24169,15 +24172,15 @@ function banana(leaves = 9, segs = 4) {
   }
   return m;
 }
-function bush() {
+function bush(compact = false) {
   const m = meshBuilder();
   const cC = [0, 0.72, 0], cR = [1.18, 0.85, 1.18];
-  for (let b = 0; b < 4; b++) {
+  for (let b = 0; b < (compact ? 2 : 4); b++) {
     const az = b * 1.5708 + 0.35 * (b & 1), el = 0.54 + 0.2 * (b & 1), len2 = 0.72 + 0.16 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len2, Math.sin(el) * len2, Math.sin(az) * Math.cos(el) * len2], 0.036, 32 + 0.02, 0, 0.3);
   }
-  for (let i = 0; i < 7; i++) {
-    const tier = i < 5 ? 0 : 1;
+  for (let i = 0; i < (compact ? 4 : 7); i++) {
+    const tier = i < (compact ? 3 : 5) ? 0 : 1;
     const az = i * 2.39996 + 0.4, pitch = tier === 0 ? 0.14 + 0.16 * (i % 3) : 0.56 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const len2 = tier === 0 ? 1.28 + 0.22 * (i % 3) : 0.96 + 0.16 * (i % 2);
@@ -24238,15 +24241,15 @@ function woodfern() {
   }
   return m;
 }
-function shrub() {
+function shrub(compact = false) {
   const m = meshBuilder();
   const cC = [0, 0.38, 0], cR = [1.05, 0.54, 1.05];
-  for (let b = 0; b < 4; b++) {
+  for (let b = 0; b < (compact ? 2 : 4); b++) {
     const az = b * 1.5708 + 0.25, el = 0.36 + 0.18 * (b & 1), len2 = 0.52 + 0.12 * (b & 1);
     limb(m, [0, 0.02, 0], [Math.cos(az) * Math.cos(el) * len2, Math.sin(el) * len2, Math.sin(az) * Math.cos(el) * len2], 0.032, 9 + 0.02, 0, 0.28);
   }
-  for (let i = 0; i < 7; i++) {
-    const tier = i < 5 ? 0 : 1;
+  for (let i = 0; i < (compact ? 4 : 7); i++) {
+    const tier = i < (compact ? 3 : 5) ? 0 : 1;
     const az = i * 2.39996 + 0.3, pitch = tier === 0 ? 0.08 + 0.12 * (i % 2) : 0.46 + 0.16 * (i % 2);
     const cp = Math.cos(pitch), sp = Math.sin(pitch);
     const len2 = tier === 0 ? 1.04 + 0.14 * (i % 3) : 0.74 + 0.12 * (i % 2);
@@ -26531,7 +26534,8 @@ var Plants = class {
     const canopy = !!snowPine?.canopy;
     for (const k of pl.kinds) {
       const trial = k.name === "pine" && snowPine;
-      const m = trial && trial.close || (TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name) || BUILD[k.name]();
+      const sprays = this.engine.aaa?.forestLight && this.engine.aaa?.folVer === 3 && (k.name === "bush" || k.name === "shrub");
+      const m = trial && trial.close || sprays && BUILD[k.name](true) || (TREE_TALL[k.name] ? blockTrees : village) && plantModel(k.name) || BUILD[k.name]();
       if (!m) continue;
       const isTree = (REACH3[k.name] || 0) > 1e3;
       const pm = partitionMesh(m, isTree);
@@ -36202,6 +36206,32 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
+// src/gpu/forest-light.js
+function forestLayers(buf, snow = false) {
+  if (!buf || buf.length < 244) return null;
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.length);
+  if (v.getUint32(0, true) !== 1296649538 || v.getUint32(4, true) !== 2 || v.getUint32(12, true) !== 512 || v.getUint32(16, true) !== 15 || v.getUint32(20, true) !== 8) return null;
+  let off = 244;
+  const layers = [];
+  for (let t = 0; t < 15; t++) {
+    const row = [];
+    for (let i = 0; i < 3; i++) {
+      const n = v.getUint32(64 + 12 * t + i * 4, true);
+      if (n < 16 || off + n > buf.length || v.getUint32(off, true) !== 1179011410 || v.getUint32(off + 8, true) !== 1346520407) return null;
+      row.push(buf.subarray(off, off + n));
+      off += n;
+    }
+    layers.push(row);
+  }
+  if (off !== buf.length) return null;
+  if (snow) {
+    layers[1] = layers[12];
+    layers[5] = layers[13];
+    layers[6] = layers[14];
+  }
+  return layers.slice(0, 12);
+}
+
 // src/gpu/radiance.js
 var giBytes = (512 ** 2 + 1024 ** 2) * 8;
 var lutBytes = 32 ** 3 * 4;
@@ -36938,7 +36968,21 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
 async function parseImpostorPack(device, buf, pine2) {
   const LAYERS = 12;
   let dstN = 1, mips = 1, layers = null;
-  if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
+  if (forestLight && typeof createImageBitmap === "function") {
+    const selected = forestLayers(buf, pine2?.canopy);
+    if (selected) {
+      try {
+        layers = await Promise.all(selected.map((planes) => Promise.all(planes.map((bytes) => decodeWebpRGBA(bytes, 512)))));
+        dstN = 512;
+        mips = 4;
+      } catch (error) {
+        console.warn("Forest lighting fallback", error.message);
+      }
+    }
+    if (buf && !layers && buf[4] !== 1) buf = await fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
+  }
+  const traced = !!layers;
+  if (!traced && buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_IM && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
@@ -36962,7 +37006,7 @@ async function parseImpostorPack(device, buf, pine2) {
           off += lenB;
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
-          jobs.push(pine2?.far[t] || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          jobs.push(pine2?.far[t] || pine2?.fallback?.(t) || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -37065,7 +37109,7 @@ async function parseImpostorPack(device, buf, pine2) {
   }
   impAlbTex.view = impAlbTex.createView({ dimension: "2d-array" });
   impNrmTex.view = impNrmTex.createView({ dimension: "2d-array" });
-  return { hasImpostors, impN: iN, impAlbTex, impNrmTex };
+  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced };
 }
 async function parseFluidFxPack(device, buf) {
   const LAYERS = 4;
@@ -37189,10 +37233,10 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin("./assets/aaa/worldart_v1.bin", false),
     fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin"),
     fetchBin("./assets/aaa/forest_bark_v1.bin", false),
-    fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
+    forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
     fetchBin(tempest ? fluidUrl : "./assets/aaa/fluidfx_v1.bin", false),
-    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0") : null
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0", forestLight) : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx2] = await Promise.all([
@@ -37241,6 +37285,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex,
     impNrmTex: im.impNrmTex,
+    forestLight: im.traced,
     fluidFxTex: fx2.fluidFxTex,
     fluidV2: !!fx2.fluidV2,
     hasGI,
@@ -50559,7 +50604,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.RX5JA6QP.js"),
+    import("./fallback.RR2MBIHR.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51612,6 +51657,7 @@ async function startBenchmark(kind) {
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? ["Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
+        ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
         ] : [],
