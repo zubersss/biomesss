@@ -6124,6 +6124,7 @@ var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
+var localForces = dawn && q.get("bounds") !== "0";
 var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
 var lowLod = q.get("lod") === "low";
@@ -36523,6 +36524,7 @@ export {
   forestLight,
   boughs,
   orbit,
+  localForces,
   phaseOn,
   terrainDetail,
   lowLod,

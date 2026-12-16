@@ -128,6 +128,7 @@ import {
   homes,
   invert,
   lightPower,
+  localForces,
   lookAt,
   mat4,
   meadow,
@@ -167,7 +168,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.BTKDJFKN.js";
+} from "./chunk.OIFKDLQP.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -7173,8 +7174,8 @@ var GameMap = class {
     this.world = null;
   }
   // Takes over the latest read-back of what lies on the ground (a coarse grid of sand + snow + ice depths).
-  setLive(cover, n) {
-    this.live = cover;
+  setLive(cover2, n) {
+    this.live = cover2;
     this.liveN = n;
   }
   _coarse(a, n, x, z) {
@@ -9786,7 +9787,7 @@ var FINE_N = 512;
 var FINE_CELL = 0.25;
 var SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 var SIM_SPLASH = SIM_FAR + 16;
-var SIM_FLOATS = SIM_SPLASH + 8;
+var SIM_FLOATS = SIM_SPLASH + 8 + (localForces ? 12 : 0);
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
 var SIM_PORTAL = SIM_MORE + 4;
@@ -9881,8 +9882,12 @@ struct Sim {
                                  // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
   splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
+  ${localForces ? "reach : array<vec4f, 3>," : ""}
 }
 @group(0) @binding(0) var<uniform> U : Sim;
+${localForces ? `fn outsidePower(q:vec2f, rect:vec4f)->bool{
+  return any(q<rect.xy) || any(q>rect.zw);
+}` : ""}
 
 const G0 = 9.81;
 // (the most sideways pull water feels from a gravity power, m/s2: it stands no steeper than WATER_PULL / G0)
@@ -9927,6 +9932,7 @@ fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32) -> vec4f {
 fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
   var v = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return v; }          // (no whirl anywhere: nothing to work out)
+  ${localForces ? "if(outsidePower(q,U.reach[1])){return v;}" : ""}
   for (var i = 0; i < 4; i++) { let w = U.whirls[i]; if (w.w > 0.0) { v += oneWhirl(q, w.xy, w.z, w.w, drawIn); } }
   return v;
 }
@@ -9937,6 +9943,7 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
 struct PWind { v : vec2f, up : f32, clash : f32 }
 fn powerWind(q : vec2f, field : vec2f) -> PWind {
   if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0); }      // (no driven wind anywhere)
+  ${localForces ? "if(outsidePower(q,U.reach[2])){return PWind(field,0.,0.);}" : ""}
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
@@ -9971,6 +9978,7 @@ fn gatherReach(b : Brush) -> f32 { return b.p.z * (1.3 + 1.3 * clamp(b.e.w, 0.0,
 fn gatherCore(q : vec2f) -> vec2f {
   var o = vec2f(0.0);
   if (U.sun.w < 1.5) { return o; }                 // (no gather anywhere)
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.e.w <= 0.0 || b.d.z <= 0.0) { continue; }
@@ -9984,6 +9992,7 @@ fn gatherCore(q : vec2f) -> vec2f {
 // lifts); y, w: a sideways pull x, z (m/s2). Worked out from the powers themselves.
 fn gravityWant(q : vec2f) -> vec4f {
   var want = vec4f(1.0, 0.0, 0.0, 0.0);
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return want;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0) { continue; }
@@ -10031,6 +10040,7 @@ fn gravityAt(q : vec2f, field : vec4f) -> vec4f {
 // How hard driven winds are clashing at a spot (m/s of wind that cancels), from the winds alone.
 fn streamClash(q : vec2f) -> f32 {
   if (U.extra[3].z <= 0.0) { return 0.0; }
+  ${localForces ? "if(outsidePower(q,U.reach[2])){return 0.;}" : ""}
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
@@ -10048,6 +10058,7 @@ fn clashLiftOf(q : vec2f) -> f32 { return clamp(streamClash(q) * stepDt() * 0.02
 fn lightAt(q : vec2f) -> vec2f {
   var o = vec2f(0.0);
   if (U.extra[3].w <= 0.0) { return o; }
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 2.5 || b.e.w >= 0.0) { continue; }
@@ -10064,6 +10075,7 @@ fn lightAt(q : vec2f) -> vec2f {
 fn heavyAt(q : vec2f) -> vec2f {
   var h = vec2f(0.0);
   if (U.rainAt.w <= 0.0) { return h; }
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return h;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0) { continue; }
@@ -10140,6 +10152,7 @@ fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 1.1, 0.0, 0.25) * port
 // and hide the land under a sheet of dust), still in the middle, where what it carries is dropped.
 fn gravAir(q : vec2f) -> vec2f {
   if (U.rainAt.w <= 0.0 && U.extra[3].w <= 0.0 && U.sun.w < 1.5) { return vec2f(0.0); }
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return vec2f(0.);}" : ""}
   var v = vec2f(0.0);
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
@@ -11751,6 +11764,7 @@ var<private> shell : vec4f; // offset from gather, particle's radius, coupling
 fn funnel(q : vec2f, hag : f32) -> vec4f {
   var o = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return o; }
+  ${localForces ? "if(outsidePower(q,U.reach[1])){return o;}" : ""}
   for (var i = 0; i < 4; i++) {
     let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = q - w.xy; let d = length(r); let R = w.z;
@@ -11786,6 +11800,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
 // A black hole draws them likewise over three quarters of its own reach, and harder (z up to 2.6; no ball).
 fn gatherDraw(q : vec2f) -> vec4f {
   var o = vec4f(0.0);
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
@@ -11820,6 +11835,7 @@ fn gatherDraw(q : vec2f) -> vec4f {
 // and clouds", round 3: it kept its colour with the clouds in their debug colours). A few operations a particle.
 fn gatherBall(q : vec2f, own : f32) -> vec4f {
   var o = vec4f(0.0);
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
@@ -11842,6 +11858,7 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
 // nought) or lighter (below) the brushes of gravity made heavier or lighter make this spot, in g.
 fn fieldAt(q : vec2f) -> f32 {
   var o = 0.0;
+  ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w > 1.5 || b.d.z <= 0.0) { continue; }
@@ -14230,6 +14247,33 @@ var ValleyWind = class {
   }
 };
 
+// src/core/power-reach.js
+function cover(target, j, x, z, r) {
+  r += 0.02;
+  target[j] = Math.min(target[j], x - r);
+  target[j + 1] = Math.min(target[j + 1], z - r);
+  target[j + 2] = Math.max(target[j + 2], x + r);
+  target[j + 3] = Math.max(target[j + 3], z + r);
+}
+function powerReach(out, base, brushes2, whirls, streams, hole) {
+  for (let i = base; i < base + 12; i += 4) {
+    out[i] = out[i + 1] = 1e9;
+    out[i + 2] = out[i + 3] = -1e9;
+  }
+  for (let i = 0; i < 96; i += 12) {
+    if (brushes2[i + 3] === 4) {
+      const r = Math.max(1, brushes2[i + 2]);
+      cover(out, base, brushes2[i], brushes2[i + 1], r * 2.6 * (brushes2[i + 7] >= 1.5 && brushes2[i + 7] <= 2.5 ? 2 : 1));
+    }
+  }
+  if (hole?.[3] > 0) cover(out, base, hole[0], hole[1], Math.max(11.5, hole[2]));
+  for (let i = 0; i < 16; i += 4) {
+    if (whirls?.[i + 3] > 0) cover(out, base + 4, whirls[i], whirls[i + 1], Math.max(0.5, whirls[i + 2] * 1.15));
+    const j = i * 2;
+    if (streams[j + 3] > 0) cover(out, base + 8, streams[j], streams[j + 1], Math.max(0.5, streams[j + 2]));
+  }
+}
+
 // src/gpu/sim.js
 var F16 = "rgba16float";
 var R32 = "r32float";
@@ -15386,6 +15430,7 @@ var Sim = class _Sim {
     u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0;
     u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
+    if (localForces) powerReach(u, SIM_SPLASH + 8, b, wl, st, world2.hole);
     u.set(this.flora, SIM_FLORA);
     u.set(this.flora2, SIM_FLORA + 4);
     u.set(this.flora3, SIM_FLORA + 8);
@@ -25079,7 +25124,7 @@ fn treeAlbedo(part : i32, kind : i32, tone : f32, ny : f32, ax : f32, own : f32,
 ${HOT_WGSL}
 `
 );
-function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = "cutout", folMode = 0, facts = false, cover = false, pine2 = false) {
+function plantsShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, mode = "cutout", folMode = 0, facts = false, cover2 = false, pine2 = false) {
   const card = pine2 ? `if (part == 5) {
         let mid = a.w >= 2.0;
         o.leaf.y = a.w - select(0.0, ${pine2.canopy ? "select(2.0, 4.0, a.w >= 4.0)" : "2.0"}, mid);
@@ -25133,9 +25178,9 @@ ${FRAME}
 @group(1) @binding(15) var sFol : sampler;                   // Clamp-to-edge hardware trilinear sampler
 ${FIELD_READ}
 ${SKY}
-${solid ? `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }` : `struct VOut { @builtin(position)${cover ? " @invariant" : ""} pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`}
+${solid ? `struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f }` : `struct VOut { @builtin(position)${cover2 ? " @invariant" : ""} pos : vec4f, @location(0) color : vec3f, @location(1) leaf : vec4f, @location(2) wnrm : vec4f, @location(3) airM : vec4f, @location(4) airA : vec4f, @location(5) wpos : vec3f }`}
 const CROWN = vec3f(${CROWN[0]}, ${CROWN[1]}, ${CROWN[2].toFixed(1)});
-const HAND_FAR = ${FAR_ON};${cover ? "\noverride COVER_ONLY : bool = false;" : ""}
+const HAND_FAR = ${FAR_ON};${cover2 ? "\noverride COVER_ONLY : bool = false;" : ""}
 
 ${TREE_COLOUR}
 fn crownForm(part : i32, q : vec3f) -> vec4f {
@@ -25379,7 +25424,7 @@ fn smallReachOf(part : i32) -> f32 {
     if (taken >= 0.999) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
   }
   o.pos = toClipWhole(world, vec3f(base.x, h, base.y));
-${cover ? `  if (COVER_ONLY) {
+${cover2 ? `  if (COVER_ONLY) {
     // (the leaf cards' first pass, plantsCover: the place, which leaf picture and where in it, and how far: no colour,
     // no air, no clouds. The place above is the same arithmetic in both pipelines, and @invariant)
     if (isCard) {
@@ -25920,10 +25965,10 @@ fn shadePlant(v : VOut) -> vec4f {
   if (r.a < 0.5) { discard; }
   return vec4f(r.rgb, 1.0);
 }
-${cover ? plantsCover(folMode, pine2) : ""}`}
+${cover2 ? plantsCover(folMode, pine2) : ""}`}
 `
   );
-  if (!cover || solid) return out;
+  if (!cover2 || solid) return out;
   const cutAt = "if (ta.a < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }", cutPf = "if (pf.alpha < cut) { return vec4f(0.0, 0.0, 0.0, 0.0); }";
   const n = out.split(cutAt).length + out.split(cutPf).length - 2;
   if (n !== (folMode === 2 ? 1 : 2)) throw new Error("plants cover: expected the leaf cut-offs in shadePlant, found " + n);
@@ -27067,9 +27112,9 @@ var Plants = class {
     ));
     const facts = this.facts = FACTS_ON;
     const pSolidSrc = plantsShader(this._farLo, this._farHi, "solid", 0, facts);
-    const cover = this.cover = COVER_ON;
-    const pCutoutSrc = plantsShader(this._farLo, this._farHi, "cutout", folMode, facts, cover, snowPine);
-    const pCutSrc = plantsCut(facts || cover ? plantsShader(this._farLo, this._farHi, "cutout", folMode, false, false, snowPine) : pCutoutSrc);
+    const cover2 = this.cover = COVER_ON;
+    const pCutoutSrc = plantsShader(this._farLo, this._farHi, "cutout", folMode, facts, cover2, snowPine);
+    const pCutSrc = plantsCut(facts || cover2 ? plantsShader(this._farLo, this._farHi, "cutout", folMode, false, false, snowPine) : pCutoutSrc);
     const plantBufs = [
       { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }] },
       facts ? { arrayStride: FACT_FLOATS * 4, stepMode: "instance", attributes: [3, 4, 5, 6, 7, 8].map((l, k) => ({ shaderLocation: l, offset: k * 16, format: "float32x4" })) } : { arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 3, offset: 0, format: "float32x4" }] }
@@ -27107,8 +27152,8 @@ var Plants = class {
     const coverDepth = { ...depthState, depthWriteEnabled: false, depthCompare: "equal" };
     [this.pSolid, this.pipeline, this.pCover, this.pCut] = await Promise.all([
       renderPipeline(device, "plants solid", [lFrame, this.layout], pSolidSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: depthState, cullMode: "none" }),
-      renderPipeline(device, "plants cutout", [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover ? coverDepth : depthState, cullMode: "none" }),
-      cover ? renderPipeline(device, "plants cover", [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: "none", fs: "fsCover", constants: { COVER_ONLY: true } }) : null,
+      renderPipeline(device, "plants cutout", [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat }], depth: cover2 ? coverDepth : depthState, cullMode: "none" }),
+      cover2 ? renderPipeline(device, "plants cover", [lFrame, this.layout], pCutoutSrc, { buffers: plantBufs, targets: [{ format: hdrFormat, writeMask: 0 }], depth: depthState, cullMode: "none", fs: "fsCover", constants: { COVER_ONLY: true } }) : null,
       renderPipeline(device, "plants cut", [lFrame, this.layout], pCutSrc, {
         buffers: [
           { arrayStride: 40, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x4" }] },
@@ -42527,10 +42572,10 @@ var Benchmark = class {
   }
   // Call at the end of each frame with what was measured. The GPU's numbers are filled in later.
   // split: the page's work by part, ms: the first IN_JS of PAGE_PARTS, then the governor's; or none.
-  record(interval, js, megapixels, events2, nowMs, cover = 0, split = null) {
+  record(interval, js, megapixels, events2, nowMs, cover2 = 0, split = null) {
     const i = this.n;
     if (i >= MAXF) return -1;
-    this.cover[i] = cover;
+    this.cover[i] = cover2;
     this.topMs[i] = 0;
     this.costTag[i] = this.curTag;
     if (this.curTag >= SWEEP_TAG) {
@@ -51190,7 +51235,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.B7VDNGK6.js"),
+    import("./fallback.4BMFQJV6.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
