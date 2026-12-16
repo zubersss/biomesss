@@ -52,6 +52,7 @@ const pacer = new Pacer();
 const events = new EventLog();
 const player = new Player();
 const camera = new FollowCamera();
+let grainView=null;
 
 const AVAILABLE = new Set(['desert', 'snow', 'prairie', 'jungle', 'test']);   // the 'lab' place is for tests: open it with ?place=lab
 let gpu = null, engine = null, map = null, governor = null, stream = null;
@@ -406,7 +407,13 @@ async function play(placeId) {
     if (params.has('nogov')) governor.enabled = false;
 
     const m = map.meta;
-    if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
+    closeGrain();
+    if(dawn && !params.has('bench') && params.get('at')==='grain' && (m.id==='snow'||m.id==='desert')){
+      const x=m.id==='snow'?1008:1764,z=m.id==='snow'?2208:1572;
+      grainView={x,z,y:0,near:camera.near};
+      player.place(x+6,map.solidAt(x+6,z+6),z+6,0);
+    }
+    else if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
     else if (m.id === 'snow' && ['pines','canopy'].includes(params.get('at')) && !params.has('bench')) {
       player.place(1010, map.solidAt(1010, 2240), 2240, .6);
       camera.yaw = .6;
@@ -470,6 +477,13 @@ async function play(placeId) {
     world.viewW = world.viewW || 1280; world.viewH = world.viewH || 720; world.pxAt1m = world.pxAt1m || 0.0015;
     if (!gpu.software || params.has('settle')) { await engine.simulate(48, world); world.time = 0; }
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+    if(grainView){
+      // The cover can settle a few centimetres while loading. Read the four
+      // cells touching this vertex once and aim from the settled surface.
+      const a=grainView;
+      a.y=await engine.sim.vertexHeight(a.x/map.cell,a.z/map.cell);
+      showGrain(a);
+    }
     // The same frames carry a burst of pure load, which makes the phone clock its GPU right up: how long the
     // reference stage takes now is its time at full clock, the yardstick the governor reads the clock from later.
     const burst = engine.timer ? (gpu.software ? 2 : 160) : 0, calFrames = burst > 2 ? 40 : 5;
@@ -488,7 +502,8 @@ async function play(placeId) {
       if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
-    if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
+    if(grainView)shell.toast('One inch above the ground · Move to return',5000);
+    else if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
     // (once, as play starts where there is a city: that it is there, and which way)
     if (!bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
@@ -640,6 +655,12 @@ function followWindow() {
   world.splashes.shift(dx, dz);
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
 }
+function showGrain(a){
+  camera.inspectGround(a.x,a.y,a.z,.0254,1.25,canvas.clientWidth/Math.max(1,canvas.clientHeight));
+}
+function closeGrain(){
+  if(grainView){camera.near=grainView.near;grainView=null;}
+}
 function frame(t, interval) {
   if (!playing || paused) return;
   // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
@@ -725,7 +746,9 @@ function frame(t, interval) {
   camera.bendP = powers.bends.length && bendParams(powers.bends[0], BEND_P) ? BEND_P : null; camera.bendAim = powers._hold !== 'bend';
   // (with the Space power chosen the aim looks as far as the eye does: a bend can be cast to anywhere in sight)
   camera.farAim = input.sel === SPACE && !input.sword;
-  camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  if(grainView && (input.lookDX||input.lookDY||input.moveX||input.moveY||input.jumpPressed||input.flyPressed||input.cast.pressed))closeGrain();
+  if(grainView)showGrain(grainView);
+  else camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   // the aim in the air beside the ground aim: a cloud the middle of the picture meets (nearer than the ground), or,
   // looking up at open sky, the clouds' base (game/airaim.js; the drawn clouds' seeds, their drift and the window)
   { const a = camera.aim, wp = engine.worldPos, dr = engine.cloudDrift;

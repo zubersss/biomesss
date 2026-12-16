@@ -66,6 +66,19 @@ export class FollowCamera {
   // where the eye looks in the world unbent, or it would run away from the eye as the fold grows).
   bendP = null; bendAim = true; _bt = [0, 0];
 
+  // A fixed inspection view for the grain comparison links. Keep the
+  // player's follow distance, pitch and collision settings intact.
+  inspectGround(x,y,z,d,pitch,aspect){
+    this.x=x;this.y=y+d;this.z=z;this.near=Math.min(.1,d*.2);this.altitude=d;
+    this.dx=0;this.dy=-Math.sin(pitch);this.dz=-Math.cos(pitch);
+    lookAt(this.view,x,this.y,z,x,this.y+this.dy,z+this.dz,0,-this.dz,this.dy);
+    perspectiveZO(this.proj,this.fov,aspect,this.near,this.far,true);
+    mul(this.viewProj,this.proj,this.view);
+    invert(this.invViewProj,this.viewProj);
+    const a=this.aim;
+    a.hit=true;a.x=x;a.y=y;a.z=z+this.dz*d/-this.dy;a.dist=d/-this.dy;
+  }
+
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player, aspect, heightAt0) {
     const bent = this.bendP && this.bendP[7] > 0;

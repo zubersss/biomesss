@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS } from '
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, mobileLand } from '../../core/mobile.js';
+import { village, meadow, mobileLand, relief } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -401,6 +401,7 @@ struct VOut {
   @location(3) shore : vec3f,      // a pond at rest near the eye: x its level times y, y how sure 0..1, z how much of it to use
   @location(4) giAo : vec4f,       // Colab AAA 4-bounce GI (rgb) + Sky AO (a), evaluated per vertex (21 m/cell -> ~50x faster!)
   @location(5) bnCav : vec4f,      // Colab AAA Bent Normal (xyz) + Multi-Scale Cavity (w; <0 when inactive)
+  ${relief?'@location(6) detailOffset:vec2f,':''}
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
@@ -467,6 +468,7 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   let hz0 = landAt(xz - vec2f(0.0, e)); let hz1 = landAt(xz + vec2f(0.0, e));
   var o : VOut;
   o.world = vec3f(xz.x, h + depth, xz.y);
+  ${relief?'o.detailOffset=xz-F.cam.xz;':''}
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.shore = shore;
@@ -658,6 +660,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let aa1 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph1));
   let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
+  ${relief?'let microPx=max(fwidth(v.detailOffset.x),fwidth(v.detailOffset.y));':''}
 
   // ---- the fields
   // (beyond the window of a world they are not read: there wk = wkM = 1, and the world's own values below replace
@@ -1544,6 +1547,44 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
     pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.18, 0.42, pTile == 5u || pTile == 6u);
     if (pTile == 5u || pTile == 0u) { pbrGlint = smoothstep(0.62, 0.95, smoothSurf * 0.65 + pb.h * 0.35) * pbrK; }
+    ${relief?`
+    // One local material, only within arm's reach. Reconstruct in camera
+    // space so tiny grains do not snap to the millimetre grid of world UVs.
+    if((F.raySun.w==2. || F.raySun.w==4.) && dist<1.7 && microPx<.004){
+      let fineAt=select(1u,7u,isDesert);
+      let tex=fract(F.cam.xz*8.)+v.detailOffset*8.;
+      let lod=max(0.,log2(max(1.,microPx*baseNf*6.4)));
+      ${usePbrTex?`let fnrm=textureSampleLevel(tPbrNrm,sTri,tex,i32(fineAt),lod);
+      let fSlope=fnrm.xy*2.-1.;
+      let fH=fnrm.z;
+      let fAo=fnrm.w;`:`let grainMat=pbrMipTap(fineAt,tex,lod);
+      let fSlope=grainMat.nrm;
+      let fH=grainMat.h;
+      let fAo=grainMat.ao;`}
+      let a=pbrK*(1.-smoothstep(.48,1.7,dist))*(1.-smoothstep(.0015,.004,microPx));
+      n=normalize(n+vec3f(fSlope.x,0.,fSlope.y)*a*.69);
+      cav*=1.-a*(1.-fAo)*.64;
+      c*=1.+a*(.26*(fH-.5)+.27*(fAo-.84));
+      pbrGlint+=smoothstep(.63,.88,fH)*a*.28;
+      // Only the inch camera can see through the normal 25 cm near plane.
+      // Resolve the smallest facets there using a finer, rotated footprint
+      // from this material. Integer basis keeps seams at camera wraps closed.
+      if(dist<.125){
+        let small=vec2f(tex.x*3.-tex.y*2.,tex.x*2.+tex.y*3.)+vec2f(.24,.41);
+        let grad=max(0.,log2(max(1.,microPx*baseNf*23.)));
+        ${usePbrTex?`let grainFine=textureSampleLevel(tPbrNrm,sTri,small,i32(fineAt),grad);
+        let f=grainFine.xy*2.-1.;
+        let faceH=grainFine.z;let faceAO=grainFine.w;`:`let grainFine=pbrMipTap(fineAt,small,grad);
+        let f=grainFine.nrm;
+        let faceH=grainFine.h;let faceAO=grainFine.ao;`}
+        let tilt=vec2f(f.x*3.+f.y*2.,-f.x*2.+f.y*3.)*.27735;
+        let weight=a*(1.-smoothstep(.046,.125,dist));
+        let facets=smoothstep(.495,.77,faceH);
+        n=normalize(n+vec3f(tilt.x,0.,tilt.y)*weight*.85);
+        c*=1.+weight*(.48*(faceH-.5)+.23*(faceAO-.96)+.13*(facets-.4));
+        pbrGlint+=facets*facets*weight*.66;
+      }
+    }`:''}
   }
   // ---- light
   let sunDir = F.sunDir.xyz;

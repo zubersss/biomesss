@@ -696,6 +696,7 @@ export class Engine {
       } else this.wake.reset();
     }
     if(this.aaa.bakeSun)u.set(this.aaa.bakeSun,596);
+    if(this.aaa.micro)u[599]+=1;
     u[603]=0;
     if(lightPower && scene.light?.power>0){
       scene.light.write(u,this.frameUBO.u32,this.weatherCount);

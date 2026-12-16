@@ -1175,6 +1175,20 @@ export class Sim {
     this.villageRowsN = k; this.villageRowsWrites++;
   }
 
+  // One-off setup for the macro view. R32, two rows aligned to 256 bytes.
+  async vertexHeight(x,z){
+    const f=this.fields.H,buffer=this.device.createBuffer({size:512,usage:GPUBufferUsage.COPY_DST|GPUBufferUsage.MAP_READ});
+    try{
+      const cmd=this.device.createCommandEncoder();
+      cmd.copyTextureToBuffer({texture:f.tex[f.curAt(this.steps,this.schedule)],origin:[x-1,z-1,0]},
+        {buffer,bytesPerRow:256},[2,2]);
+      this.device.queue.submit([cmd.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      const q=new Float32Array(buffer.getMappedRange());
+      return .25*(q[0]+q[1]+q[64]+q[65]);
+    }finally{buffer.destroy();}
+  }
+
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).
   // Returns { data: Float32Array, ch: numbers per cell }.
   async read(name) {

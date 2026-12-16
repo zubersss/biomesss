@@ -5,6 +5,7 @@ export const dawn = q.get('dawn') === '1';
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
+export const relief = rayBake && q.get('relief') !== '0' && !q.has('ground');
 export const forestLight = dawn && q.get('forestlight') !== '0' && q.get('imp') !== '1024' && q.get('canopy') !== '0';
 export const phaseOn = (step, flag) => through >= step && q.get(flag) !== '0';
 export const terrainDetail = phaseOn(2,'terrain');

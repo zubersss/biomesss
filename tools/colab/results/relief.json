@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "gpu": "NVIDIA L4",
+  "source": "32b4271b7eccd3ff8ed4649d5450085591c274c2",
+  "rate": 2.73,
+  "digest": "ce4bee74ddfc669cf8f044f8cb78284589d74b1e44dd6f77d3266e4368bbbaa8",
+  "stats": [
+    {
+      "layer": 0,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9641,
+      "variance": 0.1556,
+      "seconds": 15.96
+    },
+    {
+      "layer": 1,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9361,
+      "variance": 0.2818,
+      "seconds": 1.67
+    },
+    {
+      "layer": 2,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9342,
+      "variance": 0.2469,
+      "seconds": 1.39
+    },
+    {
+      "layer": 3,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9888,
+      "variance": 0.1392,
+      "seconds": 1.37
+    },
+    {
+      "layer": 4,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9673,
+      "variance": 0.1607,
+      "seconds": 1.38
+    },
+    {
+      "layer": 5,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9853,
+      "variance": 0.1854,
+      "seconds": 1.35
+    },
+    {
+      "layer": 6,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9615,
+      "variance": 0.274,
+      "seconds": 1.65
+    },
+    {
+      "layer": 7,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9555,
+      "variance": 0.2224,
+      "seconds": 1.59
+    },
+    {
+      "layer": 8,
+      "samples": 4096,
+      "texels": 1048576,
+      "visibility": 0.9627,
+      "variance": 0.273,
+      "seconds": 1.56
+    },
+    {
+      "layer": 9,
+      "samples": 4096,
+      "texels": 262144,
+      "visibility": 0.9699,
+      "variance": 0.2935,
+      "seconds": 11.97
+    },
+    {
+      "layer": 10,
+      "samples": 4096,
+      "texels": 262144,
+      "visibility": 0.9685,
+      "variance": 0.3018,
+      "seconds": 0.51
+    },
+    {
+      "layer": 11,
+      "samples": 4096,
+      "texels": 262144,
+      "visibility": 0.9619,
+      "variance": 0.337,
+      "seconds": 3.16
+    },
+    {
+      "layer": 12,
+      "samples": 4096,
+      "texels": 262144,
+      "visibility": 0.9406,
+      "variance": 0.3934,
+      "seconds": 0.42
+    }
+  ],
+  "sha256": "6c802e454de9ce88d05281362136882cfcd65df79f518b1aaaa77549b0af7aeb",
+  "bytes": 10957054,
+  "seconds": 47.54,
+  "estimate": 0.036
+}

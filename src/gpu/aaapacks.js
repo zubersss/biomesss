@@ -11,7 +11,7 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight } from '../core/mobile.js';
+import { rayBake, valleyFlow, forestLight, relief } from '../core/mobile.js';
 import { forestLayers } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
@@ -36,7 +36,8 @@ function aaaDisabled() {
 // cost (the download is 9.59 MB where v3's was 6.30 MB). ?ground=3 loads the pictures of v3 instead, to compare the
 // two on the phone. Only the chosen file is requested. If recovery fails, the ground is drawn without materials,
 // and `groundPack` in the loader's answer says so (it is printed in the Costs report).
-function groundPackUrl() {
+function groundPackUrl(enhanced=relief) {
+  if(enhanced)return './assets/aaa/pbrpack_v5.bin';
   const v = typeof location === 'undefined' ? '' : new URLSearchParams(location.search).get('ground');
   return v === '3' ? './assets/aaa/pbrpack_v3.bin' : './assets/aaa/pbrpack_v4.bin';
 }
@@ -201,6 +202,12 @@ export function groundLayersFor(biomeId, cnt) {
   const take = [];
   for (let t = 0; t < 8; t++) take.push(Math.min(t, cnt - 1));
   if (biomeId === 'prairie' && cnt >= 9) { take[7] = 8; take[6] = 4; }
+  // Only the desert samples slot 1, and it never uses 7. Spend the free
+  // slot on this biome's close-up relief instead of widening the atlas.
+  if(cnt===13){
+    const idx=['desert','snow','prairie','jungle'].indexOf(biomeId);
+    if(idx>=0)take[idx===0?7:1]=9+idx;
+  }
   return take;
 }
 
@@ -243,10 +250,10 @@ async function decodeGround(bytes, header, biome, maxSize) {
   return { decoded, dstN, pbrVer: version, fileLayers: layers, bytes: bytes.byteLength };
 }
 
-async function readGround(biome, usePbrTex, maxBindBytes) {
+async function readGround(biome, usePbrTex, maxBindBytes,enhanced=relief) {
   if (typeof createImageBitmap !== 'function') return { status: 'image decoder unavailable' };
   if (typeof fetch !== 'function') return { status: 'fetch unavailable' };
-  const url = groundPackUrl();
+  const url = groundPackUrl(enhanced);
   const retry = typeof location === 'undefined' || new URLSearchParams(location.search).get('packretry') !== '0';
   let first = '';
   for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
@@ -259,13 +266,14 @@ async function readGround(biome, usePbrTex, maxBindBytes) {
         else {
           reason = 'HTTP ' + (response.status || 'error');
           if ((response.status !== 408 && !(response.status >= 500)) || response.headers?.has('retry-after')) {
+            if(enhanced)return readGround(biome,usePbrTex,maxBindBytes,false);
             return { status: first ? first + ' then ' + reason : reason };
           }
         }
       }
       if (bytes) {
         const header = groundHeader(bytes);
-        if (header) {
+        if (header && (!enhanced||header.layers===13)) {
           let maxSize = pbrRequestedSize();
           const tileBytes = maxSize * maxSize * 341 / 256 * 8;
           if (!usePbrTex && maxSize === 1024 && Math.min(header.layers, 8) * tileBytes > Math.min(maxBindBytes || 134217728, 120000000)) maxSize = 512;
@@ -280,6 +288,7 @@ async function readGround(biome, usePbrTex, maxBindBytes) {
       console.warn('Ground pack:', reason, error?.message);
     }
     _cache.delete(url);
+    if(enhanced)return readGround(biome,usePbrTex,maxBindBytes,false);
     if (first) return { status: first + ' then ' + reason };
     first = reason;
   }
@@ -982,7 +991,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid, canopy: pine.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
-    groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
+    groundPack: hasPbr ? `${groundPackUrl(pb.layers===13).split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',
+    micro:hasPbr && pb.layers===13 && !!wp?.bakeSun,
     hasArt, hasFoliage, folVer: fg.folVer, hasBark, hasImpostors, hasWater, hasFluidFx, activeCount,
     giN: wp ? wp.giN : 1,
     windN: wp ? wp.windN : 1,
