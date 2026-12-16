@@ -1690,10 +1690,17 @@ export class Powers {
     for (const p of this.pulses) {
       if (p.t <= 0 || p.tag !== 'burst' || !p.ride) continue;
       const w = p.ride, on = w.args === b ? b[3] === 1 && b[7] >= 0.5 && b[6] > 0 : w.t > 0 && w.args[3] === 1;
-      if (on) { p.args[0] = p.args[10] = w.args[0]; p.args[1] = p.args[11] = w.args[1]; continue; }
-      // (a tornado let go lives on by itself: the fire stays with it)
-      const t = w.args === b ? this._tagged('tornado') : null;
-      if (t && hyp(t.args[0] - p.args[0], t.args[1] - p.args[1]) < t.args[2]) p.ride = t; else { p.ride = null; p.t = Math.min(p.t, 1); }
+      if (!on) {
+        const t = w.args === b ? this._tagged('tornado') : null;
+        if (t && hyp(t.args[0] - p.args[0], t.args[1] - p.args[1]) < t.args[2]) p.ride = t;
+        else { p.ride = null; p.t = Math.min(p.t, 1); continue; }
+      }
+      // The slots have already been written this frame. Read the actual
+      // centre sent to the GPU, including the handoff to a moving tornado.
+      // Updating just the next tick's args left the flames one frame behind.
+      const k=p.slot*12, j=p.ride.args===b ? 0 : p.ride.slot*12;
+      p.args[0]=p.args[10]=b[k]=b[k+8]=b[j];
+      p.args[1]=p.args[11]=b[k+1]=b[k+9]=b[j+1];
     }
     if (!L.length) return;
     const hole = this.hole, g = this._bg || (this._bg = [0, 0]);

@@ -246,7 +246,7 @@ const fogs = () => { const o = []; for (let k = 0; k < P.fogs.length / 4; k++) i
   check('a whirl held in its way takes it in: the fire is the whirl\'s (a burning patch under it, no ball)', hint === 'Whirl' && P.balls.length === 0 && P.lastBurst && P.lastBurst.whirl && bursts().length === 1 && near(bursts()[0].z, 470, 0.5), { hint, last: P.lastBurst, p: pulses() });
   keep(300, [1, 0], 1); letGo(); idle(60);
   { const tw = pulses().find(b => b.kind === 1 && b.mode >= 0.5), f = bursts()[0];
-    check('... then slid, the whirl walks off as a tornado and takes its fire along: a fire whirl', hint === 'Fire whirl' && tw && f && tw.x > 505 && near(f.x, tw.x, 0.6) && near(f.z, tw.z, 0.6), { hint, tw, f }); }
+    check('... then slid, the whirl walks off as a tornado and takes its fire along: a fire whirl', hint === 'Fire whirl' && tw && f && tw.x > 505 && f.x === tw.x && f.z === tw.z, { hint, tw, f }); }
   idle(30 * 9);
   check('... for eight seconds', bursts().length === 0, pulses());
   fresh(); P._open(500, 470, 0); throwBall(0.474); fly();
