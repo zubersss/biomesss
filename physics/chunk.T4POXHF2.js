@@ -6119,6 +6119,7 @@ var nightAir = twilight && q.get("nightair") !== "0";
 var stillClouds = steadySky && q.get("balance") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
+var fronts = valleyFlow && q.get("front") !== "0";
 var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
 var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
@@ -36521,6 +36522,7 @@ export {
   stillClouds,
   corona,
   valleyFlow,
+  fronts,
   relief,
   transport,
   forestLight,

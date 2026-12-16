@@ -125,6 +125,7 @@ import {
   fluidSlices,
   fluidUrl,
   forestLight,
+  fronts,
   gatherReach,
   homes,
   invert,
@@ -170,7 +171,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.4BTEMJ7K.js";
+} from "./chunk.T4POXHF2.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -2932,10 +2933,10 @@ var sphereIntersectTriangle = /* @__PURE__ */ (function() {
     lineTemp.end = c;
     const closestPoint3 = lineTemp.closestPointToPoint(center, true, closestPointTemp);
     if (closestPoint3.distanceTo(center) <= radius) return true;
-    const plane = triangle4.getPlane(planeTemp);
-    const dp = Math.abs(plane.distanceToPoint(center));
+    const plane2 = triangle4.getPlane(planeTemp);
+    const dp = Math.abs(plane2.distanceToPoint(center));
     if (dp <= radius) {
-      const pp = plane.projectPoint(center, projectedPointTemp);
+      const pp = plane2.projectPoint(center, projectedPointTemp);
       const cp = triangle4.containsPoint(pp);
       if (cp) return true;
     }
@@ -5483,13 +5484,13 @@ var TerrainCollision = class {
     for (let i = 0; i < ring.length; i += 2) {
       const x = this.cx + ring[i], z = this.cz + ring[i + 1];
       if (x < 0 || z < 0 || x * SIDE >= n || z * SIDE >= n || this.tiles.has(key(x, z))) continue;
-      const heights = new Float32Array((SIDE + 1) ** 2);
+      const heights2 = new Float32Array((SIDE + 1) ** 2);
       for (let j = 0; j <= SIDE; j++) {
         const offset = Math.min(n - 1, z * SIDE + j) * n;
-        for (let k = 0; k <= SIDE; k++) heights[j * (SIDE + 1) + k] = ground[offset + Math.min(n - 1, x * SIDE + k)];
+        for (let k = 0; k <= SIDE; k++) heights2[j * (SIDE + 1) + k] = ground[offset + Math.min(n - 1, x * SIDE + k)];
       }
       this.busy = true;
-      this.worker.postMessage({ x, z, cell, heights, side: SIDE, generation: this.generation }, [heights.buffer]);
+      this.worker.postMessage({ x, z, cell, heights: heights2, side: SIDE, generation: this.generation }, [heights2.buffer]);
       break;
     }
   }
@@ -7797,7 +7798,7 @@ var FollowCamera = class {
   _findAim(heightAt2, high = 0) {
     const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz, far = this.farAim;
     const reach = far ? FAR_AIM : high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
-    let t = this._d + 0.5, prev = t, step = 0.75;
+    let t = this._d + 0.5, prev = t, step2 = 0.75;
     a.hit = false;
     for (let i = 0; i < tries && t < reach; i++) {
       const h = heightAt2(ox + dx * t, oz + dz * t);
@@ -7813,8 +7814,8 @@ var FollowCamera = class {
         break;
       }
       prev = t;
-      t += step;
-      step *= 1.07;
+      t += step2;
+      step2 *= 1.07;
     }
     if (!a.hit) t = far ? Math.min(t, reach) : Math.min(t, 160);
     a.dist = t;
@@ -11436,10 +11437,21 @@ fn cfdTap(g:vec2f, bank:u32) -> vec4f {
   let c11 = unpack4x8unorm(windCfd[bank+(y1 << 9u) + x1]);
   return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
+${fronts ? `fn frontCell(q:vec2f)->vec4f{
+  let grid=clamp(q/48.-.5,vec2f(0.),vec2f(63.));
+  let p=min(vec2u(grid),vec2u(62u));
+  let w=grid-vec2f(p);
+  let i=786432u+p.y*64u+p.x;
+  let a=mix(unpack4x8unorm(windCfd[i]),unpack4x8unorm(windCfd[i+1u]),w.x);
+  let b=mix(unpack4x8unorm(windCfd[i+64u]),unpack4x8unorm(windCfd[i+65u]),w.x);
+  let f=mix(a,b,w.y);
+  // Signed 6,6,12 units per metre/second to the legacy 24,24,10 scale.
+  return vec4f((f.xyz*255.-128.)/vec3f(288.,288.,240.)+.5,f.w);
+}` : ""}
 fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
   let far=fract(worldXZ/worldSize)*512.-.5;
   ${valleyFlow ? `
-  if(arrayLength(&windCfd)==786432u){
+  if(arrayLength(&windCfd)==786432u${fronts ? " || arrayLength(&windCfd)==790528u" : ""}){
     let q=worldXZ-9216.;
     let d=min(q,3072.-q);
     let edge=min(d.x,d.y);
@@ -11448,6 +11460,10 @@ fn cfdGroundAt(worldXZ : vec2f, worldSize : f32) -> vec4f {
       let squall=U.probes[0].z;
       var local=cfdTap(uv,select(262144u,524288u,squall>=1.));
       if(squall>0. && squall<1.){local=mix(local,cfdTap(uv,524288u),squall);}
+      ${fronts ? `if(arrayLength(&windCfd)==790528u){
+        let cell=frontCell(q);
+        local=mix(local,cell,.48+.26*cell.w);
+      }` : ""}
       if(edge>=150.){return local;}
       return mix(cfdTap(far,0u),local,smoothstep(0.,150.,edge));
     }
@@ -11519,7 +11535,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     // The live solver applies both again. Keep most of its prevailing
     // wind here so uncovered sand can still lift in an ordinary gust.
     let home=abs(q+U.world.xy-10752.);
-    let valley=select(0.,1.-smoothstep(1386.,1536.,max(home.x,home.y)),arrayLength(&windCfd)==786432u);
+    let valley=select(0.,1.-smoothstep(1386.,1536.,max(home.x,home.y)),arrayLength(&windCfd)==786432u${fronts ? " || arrayLength(&windCfd)==790528u" : ""});
     want=mix(want,cfdV*gustMod,mix(.72,.32,valley));` : `
     want = mix(want, cfdV * gustMod, 0.72);`}
   }
@@ -14190,9 +14206,11 @@ function squallWeight(world2) {
   return clamp6(Math.max(world2?.sky?.squall || 0, (world2?.rain || 0) * 1300));
 }
 var ValleyWind = class {
-  constructor(data) {
+  constructor(data, front = null) {
     if (data.length !== 6 * layer) throw Error("Wind layer count");
     this.data = data;
+    this.front = front;
+    this.gust = new Float32Array(4);
     this.fair = new Float32Array(4);
     this.wet = new Float32Array(4);
     this.pilot = new Float32Array(4);
@@ -14224,18 +14242,27 @@ var ValleyWind = class {
       const n = mix(this.fair[c], this.wet[c], storm) / 255;
       out[c] = c === 3 ? n : (n - 0.5) * (c === 2 ? 20 : 48);
     }
+    if (this.front) {
+      const wind = this.front.sample(this.gust, x, z, height, storm);
+      const weight = 0.56 + 0.26 * wind[3];
+      out[0] = mix(out[0], wind[0], weight);
+      out[1] = mix(out[1], wind[1], weight);
+      out[2] = mix(out[2], wind[2], weight);
+      out[3] = Math.max(out[3] * 0.61, wind[3]);
+    }
     return ease(clamp6(edge / 150)) * ease(clamp6((height - 5) / 20)) * ease(clamp6((520 - height) / 220));
   }
   // Preserve active local gusts at low altitude. In cruise, crosswind, lift
   // and sink from the valley replace the surface sample under the flyer.
   flight(p, around2, world2, origin) {
     const a = this.pilot;
+    if (this.front) this.front.setTime(world2.time);
     const k = this.sample(a, p.x + origin[0] - 9216, p.z + origin[1] - 9216, p.altitude, squallWeight(world2));
     around2.thermal = 0;
     if (k <= 0) return;
     const phase = 0.034 * (p.x + origin[0]) + 0.017 * (p.z + origin[1]) + world2.time * 1.8;
     const flutter = Math.sin(phase) * 0.63 + Math.sin(phase * 1.76) * 0.37;
-    const gust = 1 + 0.32 * flutter * a[3];
+    const gust = 1 + (this.front ? 0.11 : 0.32) * flutter * a[3];
     around2.windX = mix(around2.windX, a[0] * gust, k);
     around2.windZ = mix(around2.windZ, a[1] * gust, k);
     around2.thermal = k * Math.max(-2.8, Math.min(3.6, a[2] + a[3] * flutter * 0.85));
@@ -14967,8 +14994,8 @@ var Sim = class _Sim {
   // each field's loop is slow (compiled, its tables made); this takes that off the session's first window moves.
   warmMove() {
     if (!this.map.world) return;
-    const seen = /* @__PURE__ */ new Set(), step = TILE_CELLS * this.map.cell;
-    for (const [dx, dz] of [[step, 0], [0, step]]) {
+    const seen = /* @__PURE__ */ new Set(), step2 = TILE_CELLS * this.map.cell;
+    for (const [dx, dz] of [[step2, 0], [0, step2]]) {
       for (const it of this._shiftList(dx, dz)) {
         const key2 = it.name + (dx ? " x" : " z");
         if (seen.has(key2)) continue;
@@ -15146,8 +15173,8 @@ var Sim = class _Sim {
         this._keep = null;
         return;
       }
-      const T = this.n / TILE_CELLS, step = TILE_CELLS * this.map.cell, ti = Math.round((wx - w.x0) / step), tj = Math.round((wz - w.z0) / step);
-      const bx = w.x0 / step, bz = w.z0 / step;
+      const T = this.n / TILE_CELLS, step2 = TILE_CELLS * this.map.cell, ti = Math.round((wx - w.x0) / step2), tj = Math.round((wz - w.z0) / step2);
+      const bx = w.x0 / step2, bz = w.z0 / step2;
       for (let b = 0; b < T; b++) for (let a = 0; a < T; a++) {
         const leaves = (ti > 0 ? a < ti : ti < 0 ? a >= T + ti : false) || (tj > 0 ? b < tj : tj < 0 ? b >= T + tj : false);
         if (!leaves) continue;
@@ -15218,8 +15245,8 @@ var Sim = class _Sim {
   // Puts back the kept pieces that the window (just moved by dx, dz; its new corner already in map.world) takes in
   // again, into the other copy of each field (copied over the current one after).
   _restore(dx, dz, othOf) {
-    const C2 = TILE_CELLS, T = this.n / C2, step = C2 * this.map.cell, ti = Math.round(dx / step), tj = Math.round(dz / step);
-    const w = this.map.world, bx = w.x0 / step, bz = w.z0 / step;
+    const C2 = TILE_CELLS, T = this.n / C2, step2 = C2 * this.map.cell, ti = Math.round(dx / step2), tj = Math.round(dz / step2);
+    const w = this.map.world, bx = w.x0 / step2, bz = w.z0 / step2;
     for (let b = 0; b < T; b++) for (let a = 0; a < T; a++) {
       const comes = (ti > 0 ? a >= T - ti : ti < 0 ? a < -ti : false) || (tj > 0 ? b >= T - tj : tj < 0 ? b < -tj : false);
       if (!comes) continue;
@@ -17998,14 +18025,14 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   if (sU === dU && sV === dV && sW === dW) return srcBytes;
   const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
   const dst = new Uint16Array(dU * dV * dW * 4);
-  const clamp9 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
+  const clamp10 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
   const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
   for (let z = 0; z < dW; z++) {
-    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp9(Math.floor(fz), sW - 1), z1 = clamp9(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp10(Math.floor(fz), sW - 1), z1 = clamp10(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
     for (let y = 0; y < dV; y++) {
-      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp9(Math.floor(fy), sV - 1), y1 = clamp9(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp10(Math.floor(fy), sV - 1), y1 = clamp10(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
       for (let x = 0; x < dU; x++) {
-        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp9(Math.floor(fx2), sU - 1), x1 = clamp9(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
+        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp10(Math.floor(fx2), sU - 1), x1 = clamp10(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
         const di = ((z * dV + y) * dU + x) * 4;
         for (let c = 0; c < 4; c++) {
           const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
@@ -20549,7 +20576,7 @@ var PortalView = class {
     this._eye = new Float32Array(3);
     this.noSlant = typeof location !== "undefined" && new URLSearchParams(location.search).has("noslant");
   }
-  async load(map2, W, heights) {
+  async load(map2, W, heights2) {
     const e = this.e, device = e.device;
     this.texW = e.halfW;
     this.texH = e.halfH;
@@ -20561,7 +20588,7 @@ var PortalView = class {
     this.lod.yMin = e.lod.yMin;
     this.lod.yMax = e.lod.yMax;
     this.lod.use3d = e.lod.use3d;
-    this.lod.setHeights(map2, W, heights[0], heights[1]);
+    this.lod.setHeights(map2, W, heights2[0], heights2[1]);
     this.instVB = device.createBuffer({ label: "portal terrain instances", size: this.lod.inst.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST });
     this.pSky = await renderPipeline(device, "portal sky", [e.lFrame], PORTAL_SKY, {
       targets: [{ format: e.hdrFormat }],
@@ -23910,10 +23937,10 @@ function frondPathAt(crown, fr, segs, lenScale = 1) {
   const L3 = fr.len * lenScale;
   for (let s = 0; s <= segs; s++) {
     pts.push([px, py, pz, pitch]);
-    const u = (s + 0.5) / segs, step = L3 / segs, cp = Math.cos(pitch);
-    px += cp * ca * step;
-    py += Math.sin(pitch) * step;
-    pz += cp * sa * step;
+    const u = (s + 0.5) / segs, step2 = L3 / segs, cp = Math.cos(pitch);
+    px += cp * ca * step2;
+    py += Math.sin(pitch) * step2;
+    pz += cp * sa * step2;
     pitch -= fr.droop / segs * (0.45 + 1.15 * u);
   }
   return pts;
@@ -27727,10 +27754,10 @@ var Plants = class {
   }
   // Once a frame, before drawing (sword-ground's hook): the Sword's events this frame find the trees and small plants
   // they cut; queued hits are taken (256 a frame); pieces fall; changed chunks are uploaded.
-  cutTrees(sword2, map2, step, searchOnly) {
+  cutTrees(sword2, map2, step2, searchOnly) {
     if (!this.pCut || !this._data) return;
     this._sw = sword2 || null;
-    const now = this.engine.time || 0, dt = step !== void 0 ? step : Math.min(0.1, Math.max(0, now - this._last));
+    const now = this.engine.time || 0, dt = step2 !== void 0 ? step2 : Math.min(0.1, Math.max(0, now - this._last));
     this._last = now;
     if (sword2) {
       const ev = sword2.events, n = Math.min(sword2.nEvents | 0, ev ? ev.length / EV | 0 : 0);
@@ -36829,6 +36856,94 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
+// src/core/front.js
+var plane = 64 * 64 * 4;
+var step = plane * 6;
+var bank = step * 16;
+var heights = [5, 20, 50, 100, 200, 300];
+var clamp8 = (x) => Math.max(0, Math.min(1, x));
+var mix3 = (a, b, t) => a + (b - a) * t;
+var FRONT_BYTES = 2 * bank;
+var SURFACE_OFFSET = 3 * 512 * 512 * 4;
+var CYCLE2 = 24;
+var Front = class {
+  constructor(bytes) {
+    if (bytes.length !== FRONT_BYTES) throw Error("Incorrect front data length");
+    this.bytes = bytes;
+    this.a = new Float32Array(4);
+    this.b = new Float32Array(4);
+    this.surface = new Uint8Array(plane);
+    this.last = -Infinity;
+    this.setTime(0);
+  }
+  // Linear phase interpolation keeps the wind travelling across the
+  // last-to-first boundary without pausing at those two keyframes.
+  setTime(time) {
+    const tick = time * (16 / CYCLE2), index = Math.floor(tick);
+    this.lo = (index & 15) * step;
+    this.hi = (index + 1 & 15) * step;
+    this.frac = tick - index;
+  }
+  frame(out, base, p, u, v, h) {
+    const src = this.bytes;
+    for (let c = 0; c < 4; c++) {
+      const i = base + p + c, j = i + plane;
+      const low2 = mix3(mix3(src[i], src[i + 4], u), mix3(src[i + 256], src[i + 260], u), v);
+      const high = mix3(mix3(src[j], src[j + 4], u), mix3(src[j + 256], src[j + 260], u), v);
+      out[c] = mix3(low2, high, h);
+    }
+  }
+  sample(out, x, z, y, storm) {
+    const u = Math.max(0, Math.min(63, x / 48 - 0.5));
+    const v = Math.max(0, Math.min(63, z / 48 - 0.5));
+    const i = Math.min(62, u | 0), j = Math.min(62, v | 0);
+    let layer3 = 0;
+    while (layer3 < 4 && y > heights[layer3 + 1]) layer3++;
+    const h = clamp8((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
+    const pos = 4 * (j * 64 + i) + layer3 * plane;
+    for (let k = storm >= 1 ? 1 : 0; k <= 1; k++) {
+      const offset = pos + k * bank;
+      this.frame(this.a, this.lo, offset, u - i, v - j, h);
+      this.frame(this.b, this.hi, offset, u - i, v - j, h);
+      for (let c = 0; c < 4; c++) {
+        const raw = mix3(this.a[c], this.b[c], this.frac);
+        const value = c === 3 ? raw / 255 : (raw - 128) / (c === 2 ? 12 : 6);
+        out[c] = k && storm < 1 ? mix3(out[c], value, storm) : value;
+      }
+      if (storm <= 0) break;
+    }
+    return out;
+  }
+  // The ground solver has a 2.5 s relaxation time. Feed it a 16 KiB
+  // field at 5 Hz, with a quicker response to sudden weather changes.
+  prepare(time, weather2) {
+    this.setTime(time);
+    if (Math.abs(time - this.last) < 0.2 && Math.abs(weather2 - this.wet) < 0.04) return false;
+    this.last = time;
+    this.wet = weather2;
+    const a = this.bytes, f = this.frac, field = this.surface, w = clamp8(weather2);
+    const start = w >= 1 ? bank : 0, lo = start + this.lo, hi = start + this.hi;
+    if (w === 1 || w === 0) {
+      for (let i = 0; i < plane; i++) field[i] = mix3(a[lo + i], a[hi + i], f) + 0.5;
+    } else {
+      for (let i = 0; i < plane; i++) {
+        const calm = mix3(a[lo + i], a[hi + i], f);
+        const squall = mix3(a[bank + lo + i], a[bank + hi + i], f);
+        field[i] = mix3(calm, squall, w) + 0.5;
+      }
+    }
+    return true;
+  }
+  extend(src) {
+    if (src.byteLength !== SURFACE_OFFSET) throw Error("Unexpected wind grid");
+    const ptr = new Uint8Array(SURFACE_OFFSET + plane);
+    ptr.set(src);
+    this.prepare(0, 0);
+    ptr.set(this.surface, SURFACE_OFFSET);
+    return new Uint32Array(ptr.buffer);
+  }
+};
+
 // src/gpu/forest-light.js
 function readAtlas(buf, magic, version, n) {
   let off = 64 + n * 12;
@@ -37886,7 +38001,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
@@ -37897,7 +38012,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin(tempest ? fluidUrl : "./assets/aaa/fluidfx_v1.bin", false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0", forestLight) : null,
     corona && tempest ? fetchBin("./assets/aaa/corona.webp", false) : null,
-    boughs && forestLight && biomeId === "jungle" ? fetchBin("./assets/aaa/fronds.bin", false) : null
+    boughs && forestLight && biomeId === "jungle" ? fetchBin("./assets/aaa/fronds.bin", false) : null,
+    fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx2] = await Promise.all([
@@ -37910,7 +38026,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
   const giBuf = makeBuf(device, "aaa far GI + bent normals", wp ? wp.giInterleaved : new Uint32Array([4278190080, 2164228224]));
-  const windBuf = makeBuf(device, "aaa 3d cfd wind", wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
+  const front = atmWind?.length === FRONT_BYTES && wp?.aloft && wp.windRaw.byteLength === SURFACE_OFFSET ? new Front(atmWind) : null;
+  const windBuf = makeBuf(device, "aaa 3d cfd wind", front ? front.extend(wp.windRaw) : wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
   const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb.data ? pb.data : new Uint32Array([3229646976, 4286611584]));
   const waterBuf = makeBuf(device, "aaa fft water + caustics", wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([2147516544]));
   const lN = wp ? wp.lutN : 1;
@@ -37958,7 +38075,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun,
     radiance: !!wp?.bakeSun,
-    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft) : null,
+    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft, front) : null,
     groundStatus: ground.status,
     pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid, canopy: pine2.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
@@ -40754,6 +40871,10 @@ var Engine = class {
     }
     this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn || this.flowers.farCount > 0) && (this.plantReach ?? 1) > 0.36);
     const u = this.frameUBO.data, sky = scene2.sky;
+    const front = this.aaa.valley?.front;
+    if (front?.prepare(scene2.world.time, squallWeight(scene2.world))) {
+      device.queue.writeBuffer(this.aaa.windBuf, this.aaa.windBuf.size - front.surface.byteLength, front.surface);
+    }
     u.set(cam.viewProj, 0);
     if (steadySky) skyRays(u, cam);
     else u.set(cam.invViewProj, 16);
@@ -43217,15 +43338,15 @@ Benchmark.prototype.costsReport = function() {
 };
 function smallestStep(readings) {
   const a = Float64Array.from(readings).filter((v) => v > 0).sort();
-  let step = 0, distinct = a.length ? 1 : 0;
+  let step2 = 0, distinct = a.length ? 1 : 0;
   for (let k = 1; k < a.length; k++) {
     const d = a[k] - a[k - 1];
     if (d > 5e-7) {
       distinct++;
-      if (!step || d < step) step = d;
+      if (!step2 || d < step2) step2 = d;
     }
   }
-  return { step, distinct, n: a.length };
+  return { step: step2, distinct, n: a.length };
 }
 function median2(a) {
   if (!a.length) return 0;
@@ -43894,8 +44015,8 @@ var FlightPilot = class {
     this.since += dt;
     const f = this.seg.fly, high = f.hold && f.hold.height || f.high || 300, to = f.to, back = f.back || f.to;
     const toward = (p) => Math.atan2(p[0] - player2.x, -(p[1] - player2.z));
-    const next = (step) => {
-      this.step = step;
+    const next = (step2) => {
+      this.step = step2;
       this.since = 0;
     };
     let yaw = toward(to), pitch = 0.1, moveY = 0, sprint = false, rise = false, press = false;
@@ -43922,7 +44043,7 @@ var FlightPilot = class {
         break;
       case "hold":
         yaw = this.holdYaw;
-        pitch = 0.1;
+        pitch = f.hold.pitch ?? 0.1;
         rise = player2.altitude < high - 15;
         break;
       case "across": {
@@ -44233,6 +44354,27 @@ function costsScript(place = "test", { settle: settle2 = 0, light = false } = {}
         costs: { parts: ["lamp"], leg: "charged Light nearby", sweep: false }
       }
     ] : []
+  ];
+}
+function flowScript(place, light) {
+  const p = COST_SPOTS[place] || COST_SPOTS.prairie;
+  const spot = { face: p.yaw, pitch: 0.16 };
+  const hold = (power, seconds, dir, t = 0.6) => ({ t, power, hold: seconds, dir, area: 0.23, pitch: 0.16 });
+  return [
+    {
+      ...spot,
+      name: light ? "Charge Light" : "At rest",
+      at: p.at,
+      yaw: p.yaw,
+      dur: 7,
+      casts: light ? [{ t: 1, power: 11, hold: 3, area: 0.57, pitch: 0.32 }] : []
+    },
+    { ...spot, name: "Whirl and release", dur: 7, casts: [hold(WIND3, 4.5)] },
+    { ...spot, name: "Gather and release", dur: 7, casts: [hold(GRAV, 4.5)] },
+    { ...spot, name: "Lift and crush", dur: 7, casts: [hold(GRAV, 2.5, [0, 1]), hold(GRAV, 2, [0, -1], 4)] },
+    { ...spot, name: "Crosswind", dur: 5, casts: [hold(WIND3, 3.5, [1, 0])] },
+    { ...spot, name: "Storm", dur: 8, casts: [{ t: 0.5, power: BOLT2, hold: 5.3, pitch: 0.08, area: 1 }] },
+    { name: "Climb through the storm", dur: 19, fly: { to: p.to, hold: { height: 300, pitch: 0.6 } } }
   ];
 }
 function quickScript(seconds = 12) {
@@ -44818,9 +44960,9 @@ var LIFE = 600;
 var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
-var clamp8 = (x, a, b) => x < a ? a : x > b ? b : x;
+var clamp9 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ease2 = (t) => {
-  const k = clamp8(t, 0, 1);
+  const k = clamp9(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
 function setYaw(M, yaw) {
@@ -45390,7 +45532,7 @@ var FolkCut = class {
     C2[10] = c.action;
     C2[11] = c.actionT;
     C2[12] = c.look;
-    C2[13] = clamp8(c.heat, 0, 1);
+    C2[13] = clamp9(c.heat, 0, 1);
     C2[14] = c.char;
     C2[15] = 0;
     C2[16] = c.frozen;
@@ -45576,13 +45718,13 @@ var FolkCut = class {
     return best;
   }
   // Pieces already cut, on a stroke's way: knocked 2 m along its normal; split once more where they can be
-  _knockPieces(ev, k, plane) {
+  _knockPieces(ev, k, plane2) {
     const pl = this._pl, made = this._made;
     let any = false;
     for (const q of this.halves) {
       if (!q.on || q.born > made) continue;
       const ax = this._anchorX(q), ay = this._anchorY(q), az = this._anchorZ(q), R = q.H * q.s * 0.55;
-      if (!eventHits(ev, k, ax, ay - R, ay + R, az, R) || ay - R >= plane) continue;
+      if (!eventHits(ev, k, ax, ay - R, ay + R, az, R) || ay - R >= plane2) continue;
       eventPlane(ev, k, ax, ay, az, 0.5, pl);
       const side = pl[0] * ax + pl[1] * ay + pl[2] * az + pl[3] >= 0 ? 1 : -1;
       if (this._settled(q)) this._bake(q);
@@ -45603,7 +45745,7 @@ var FolkCut = class {
     for (const q of this.houseHalves) {
       if (!q.on || q.born > made) continue;
       const H = q.row[6] + 2;
-      if (!eventHits(ev, k, q.x, q.y, q.y + H, q.z, 0.35 * hyp2(q.row[4], q.row[5])) || q.y >= plane) continue;
+      if (!eventHits(ev, k, q.x, q.y, q.y + H, q.z, 0.35 * hyp2(q.row[4], q.row[5])) || q.y >= plane2) continue;
       eventPlane(ev, k, q.x, q.y + H * 0.5, q.z, 0.5, pl);
       const side = pl[0] * q.x + pl[2] * q.z + pl[1] * (q.y + 1) + pl[3] >= 0 ? 1 : -1;
       if (q.pl2[0] === 0 && q.pl2[1] === 0 && q.pl2[2] === 0) {
@@ -45655,7 +45797,7 @@ var FolkCut = class {
     for (const q of this.shotHalves) {
       if (!q.on) continue;
       const R = q.row;
-      if (!eventHits(ev, k, R[0], R[1] - 0.5, R[1] + 0.5, R[2], 0.6) || R[1] - 0.5 >= plane) continue;
+      if (!eventHits(ev, k, R[0], R[1] - 0.5, R[1] + 0.5, R[2], 0.6) || R[1] - 0.5 >= plane2) continue;
       eventPlane(ev, k, R[0], R[1], R[2], 0.5, pl);
       const side = pl[0] * R[0] + pl[1] * R[1] + pl[2] * R[2] + pl[3] >= 0 ? 1 : -1;
       q.vx += pl[0] * side * 4;
@@ -45976,7 +46118,7 @@ var FolkCut = class {
         if (c.gone) continue;
         let qx = x, qz = z;
         if (has && s2 > 0.01) {
-          const t = clamp8(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
+          const t = clamp9(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
           qx = x0 + sx * t;
           qz = z0 + sz * t;
         }
@@ -46065,7 +46207,7 @@ var FolkCut = class {
   }
   _half(q, dt0, sw, map2) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp8(tm.scale, 0, RUSH.sim) : 1;
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp9(tm.scale, 0, RUSH.sim) : 1;
     if (q.going) {
       q.fade -= dt0 / 0.35;
       if (q.fade <= 0) {
@@ -46203,7 +46345,7 @@ var FolkCut = class {
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp8(tm.scale, 0, RUSH.sim) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
     {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
@@ -46250,7 +46392,7 @@ var FolkCut = class {
     }
   }
   _shotHalf(q, dt0, sw, map2) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp8(tm.scale, 0, RUSH.sim) : 1);
+    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
     q.life += dt;
     if (q.life > 10) {
       R[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
@@ -46897,12 +47039,12 @@ function planCity(site, seed) {
   });
   return { site, x: site.x, z: site.z, ux, uz, wx, wz, quarters: Q3, pieces, nodes, edges, next, edgeOf, weight, hub, road, gate, square: P(0, 0), bluff: site.bluff, reach: 520 };
 }
-function cityStart(placeId, at, worldSize = 21504, step = 384, windowSize = 3072) {
+function cityStart(placeId, at, worldSize = 21504, step2 = 384, windowSize = 3072) {
   const site = CITIES[placeId];
   if (!site || at !== "city" && at !== "square") return null;
   const x = at === "city" ? site.bluff[0] : site.x + 24 * site.ux, z = at === "city" ? site.bluff[1] : site.z + 24 * site.uz;
   const tx = at === "city" ? site.x : site.x - 40 * site.ux, tz = at === "city" ? site.z : site.z - 40 * site.uz;
-  const corner = (p) => Math.max(0, Math.min(worldSize - windowSize, Math.round((p - windowSize / 2) / step) * step));
+  const corner = (p) => Math.max(0, Math.min(worldSize - windowSize, Math.round((p - windowSize / 2) / step2) * step2));
   return { x, z, yaw: yawTo3(tx - x, tz - z), corner: [corner(x), corner(z)], start: null, home: null };
 }
 var LADDER3 = [[136, 48, 64], [86, 48, 64], [56, 48, 64], [16, 48, 64], [16, 32, 64], [16, 24, 64], [16, 24, 48], [16, 24, 32]];
@@ -47234,10 +47376,10 @@ var CityLife = class {
         dd = hyp4(dx, dz);
       }
       if (dd > 1e-3) {
-        const step = Math.min(dd, v * 1.5 * dt);
-        c.x += dx / dd * step;
-        c.z += dz / dd * step;
-        sp = step / dt;
+        const step2 = Math.min(dd, v * 1.5 * dt);
+        c.x += dx / dd * step2;
+        c.z += dz / dd * step2;
+        sp = step2 / dt;
         if (sp > 0.2) {
           let da = yawTo3(dx, dz) - c.yaw;
           while (da > Math.PI) da -= 2 * Math.PI;
@@ -51292,7 +51434,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.GZXWG44B.js"),
+    import("./fallback.NXL5CQMO.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51456,7 +51598,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       player.place(x, map.solidAt(x, z), z, 0);
     } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
     if (params.get("at") === "canopy" && !params.has("bench") && (m.id === "snow" || dawn && map.world)) {
-      const rise = params.get("height") === "300" ? 300 : 200;
+      const metres = Number(params.get("height"));
+      const rise = Number.isFinite(metres) && metres >= 50 && metres <= 300 ? metres : 200;
       player.takeOff();
       player.y += rise;
       player.altitude = rise;
@@ -52259,8 +52402,8 @@ async function startBenchmark(kind) {
   }
   if (kind === true) kind = "quick";
   else if (!kind) kind = "full";
-  const quick = kind === "quick", costs = kind === "costs";
-  const where = params.get("benchplace") || params.get("place") || (kind === "check" || costs ? "prairie" : "test");
+  const quick = kind === "quick", costs = kind === "costs", flow = kind === "flow";
+  const where = params.get("benchplace") || params.get("place") || (kind === "check" || costs || flow ? "prairie" : "test");
   await play(kind === "full" ? "test" : where);
   if (glMode) return;
   if (!playing) return;
@@ -52297,7 +52440,7 @@ async function startBenchmark(kind) {
   const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
   const drawParts = ["terrain", "plants", "figure", "folk", "sky", "particles", "clouds"];
   const testLight = lightPower && params.get("benchlight") === "1" && !params.has("benchsword");
-  const script = quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light: testLight }) : testScript(+(params.get("benchsecs") || 600));
+  const script = flow ? flowScript(map.meta.id, lightPower) : quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light: testLight }) : testScript(+(params.get("benchsecs") || 600));
   if (params.has("benchsword")) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob("resolution");
   let resKept = -1;
@@ -52371,7 +52514,7 @@ async function startBenchmark(kind) {
     },
     mark: (label) => events.mark(label),
     info: () => ({
-      title: kind === "check" ? "QUICK CHECK" : costs ? "COSTS" : "BENCH",
+      title: flow ? "FLOW" : kind === "check" ? "QUICK CHECK" : costs ? "COSTS" : "BENCH",
       build: window.BUILD ? window.BUILD.build + " (" + window.BUILD.sha + ")" : "?",
       target: pacer.target,
       refresh: pacer.refresh,
@@ -52380,6 +52523,7 @@ async function startBenchmark(kind) {
       cap: governor.cap,
       lines: [
         around.collision?.report() || "terrain collision: legacy",
+        ...flow ? [`Flow finish \xB7 ${Math.round(player.altitude)} m \xB7 ${engine.renderW}\xD7${engine.renderH} scene \xB7 twilight ${(scene.sky.twilight || 0).toFixed(2)}`] : [],
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? "yes" : "no"}`,
@@ -52387,7 +52531,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
-        ...engine.aaa.valley ? ["Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
+        ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
         ...engine.aaa.corona ? [`Light \xB7 visual only \xB7 steady=${+steadySky} twilight=${+twilight}`] : [],
         ...tempest || windProfile(map.meta.id) ? [
