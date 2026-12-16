@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, valleyFlow, orbit } from '../../core/mobile.js';
+import { scatter, meadow, valleyFlow, orbit, localForces } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -22,7 +22,7 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 // (the far grass's four lanes, `flora4`, come last: SIM_FAR is where they start)
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
-export const SIM_FLOATS = SIM_SPLASH + 8;
+export const SIM_FLOATS = SIM_SPLASH + 8 + (localForces ? 12 : 0);
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
 export const SIM_PORTAL = SIM_MORE + 4;                                                   // and `portal`
@@ -113,8 +113,12 @@ struct Sim {
                                  // (flora4[1].xy is so the middle of the near grass's round field: its own stage reads it there)
   splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
+  ${localForces?'reach : array<vec4f, 3>,':''}
 }
 @group(0) @binding(0) var<uniform> U : Sim;
+${localForces?`fn outsidePower(q:vec2f, rect:vec4f)->bool{
+  return any(q<rect.xy) || any(q>rect.zw);
+}`:''}
 
 const G0 = 9.81;
 // (the most sideways pull water feels from a gravity power, m/s2: it stands no steeper than WATER_PULL / G0)
@@ -159,6 +163,7 @@ fn oneWhirl(q : vec2f, c : vec2f, R : f32, speed : f32, drawIn : f32) -> vec4f {
 fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
   var v = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return v; }          // (no whirl anywhere: nothing to work out)
+  ${localForces?'if(outsidePower(q,U.reach[1])){return v;}':''}
   for (var i = 0; i < 4; i++) { let w = U.whirls[i]; if (w.w > 0.0) { v += oneWhirl(q, w.xy, w.z, w.w, drawIn); } }
   return v;
 }
@@ -169,6 +174,7 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
 struct PWind { v : vec2f, up : f32, clash : f32 }
 fn powerWind(q : vec2f, field : vec2f) -> PWind {
   if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0); }      // (no driven wind anywhere)
+  ${localForces?'if(outsidePower(q,U.reach[2])){return PWind(field,0.,0.);}':''}
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
@@ -203,6 +209,7 @@ fn gatherReach(b : Brush) -> f32 { return b.p.z * (1.3 + 1.3 * clamp(b.e.w, 0.0,
 fn gatherCore(q : vec2f) -> vec2f {
   var o = vec2f(0.0);
   if (U.sun.w < 1.5) { return o; }                 // (no gather anywhere)
+  ${localForces?'if(outsidePower(q,U.reach[0])){return o;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.e.w <= 0.0 || b.d.z <= 0.0) { continue; }
@@ -216,6 +223,7 @@ fn gatherCore(q : vec2f) -> vec2f {
 // lifts); y, w: a sideways pull x, z (m/s2). Worked out from the powers themselves.
 fn gravityWant(q : vec2f) -> vec4f {
   var want = vec4f(1.0, 0.0, 0.0, 0.0);
+  ${localForces?'if(outsidePower(q,U.reach[0])){return want;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0) { continue; }
@@ -263,6 +271,7 @@ fn gravityAt(q : vec2f, field : vec4f) -> vec4f {
 // How hard driven winds are clashing at a spot (m/s of wind that cancels), from the winds alone.
 fn streamClash(q : vec2f) -> f32 {
   if (U.extra[3].z <= 0.0) { return 0.0; }
+  ${localForces?'if(outsidePower(q,U.reach[2])){return 0.;}':''}
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
@@ -280,6 +289,7 @@ fn clashLiftOf(q : vec2f) -> f32 { return clamp(streamClash(q) * stepDt() * 0.02
 fn lightAt(q : vec2f) -> vec2f {
   var o = vec2f(0.0);
   if (U.extra[3].w <= 0.0) { return o; }
+  ${localForces?'if(outsidePower(q,U.reach[0])){return o;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 2.5 || b.e.w >= 0.0) { continue; }
@@ -296,6 +306,7 @@ fn lightAt(q : vec2f) -> vec2f {
 fn heavyAt(q : vec2f) -> vec2f {
   var h = vec2f(0.0);
   if (U.rainAt.w <= 0.0) { return h; }
+  ${localForces?'if(outsidePower(q,U.reach[0])){return h;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0) { continue; }
@@ -372,6 +383,7 @@ fn portalTake(q : vec2f) -> f32 { return clamp(baseDt() * 1.1, 0.0, 0.25) * port
 // and hide the land under a sheet of dust), still in the middle, where what it carries is dropped.
 fn gravAir(q : vec2f) -> vec2f {
   if (U.rainAt.w <= 0.0 && U.extra[3].w <= 0.0 && U.sun.w < 1.5) { return vec2f(0.0); }
+  ${localForces?'if(outsidePower(q,U.reach[0])){return vec2f(0.);}':''}
   var v = vec2f(0.0);
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
@@ -2013,6 +2025,7 @@ var<private> shell : vec4f; // offset from gather, particle's radius, coupling
 fn funnel(q : vec2f, hag : f32) -> vec4f {
   var o = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return o; }
+  ${localForces?'if(outsidePower(q,U.reach[1])){return o;}':''}
   for (var i = 0; i < 4; i++) {
     let w = U.whirls[i]; if (w.w <= 0.0) { continue; }
     let r = q - w.xy; let d = length(r); let R = w.z;
@@ -2048,6 +2061,7 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
 // A black hole draws them likewise over three quarters of its own reach, and harder (z up to 2.6; no ball).
 fn gatherDraw(q : vec2f) -> vec4f {
   var o = vec4f(0.0);
+  ${localForces?'if(outsidePower(q,U.reach[0])){return o;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
@@ -2082,6 +2096,7 @@ fn gatherDraw(q : vec2f) -> vec4f {
 // and clouds", round 3: it kept its colour with the clouds in their debug colours). A few operations a particle.
 fn gatherBall(q : vec2f, own : f32) -> vec4f {
   var o = vec4f(0.0);
+  ${localForces?'if(outsidePower(q,U.reach[0])){return o;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w < 1.5 || b.d.w > 2.5 || b.d.z <= 0.0) { continue; }
@@ -2104,6 +2119,7 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
 // nought) or lighter (below) the brushes of gravity made heavier or lighter make this spot, in g.
 fn fieldAt(q : vec2f) -> f32 {
   var o = 0.0;
+  ${localForces?'if(outsidePower(q,U.reach[0])){return o;}':''}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
     if (b.p.w != 4.0 || b.d.w > 1.5 || b.d.z <= 0.0) { continue; }
