@@ -6116,6 +6116,7 @@ var wideLight = lightPower && q.get("spread") !== "0";
 var twilight = dawn && q.get("twilight") !== "0";
 var steadySky = dawn && q.get("steady") !== "0";
 var nightAir = twilight && q.get("nightair") !== "0";
+var afterglow = nightAir && q.get("atmosphere") !== "0";
 var stillClouds = steadySky && q.get("balance") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
@@ -6123,6 +6124,7 @@ var fronts = valleyFlow && q.get("front") !== "0";
 var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
 var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
+var wood = forestLight && q.get("wood") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
 var columns = orbit && q.get("columns") !== "0";
@@ -36644,6 +36646,7 @@ export {
   twilight,
   steadySky,
   nightAir,
+  afterglow,
   stillClouds,
   corona,
   valleyFlow,
@@ -36651,6 +36654,7 @@ export {
   relief,
   transport,
   forestLight,
+  wood,
   boughs,
   orbit,
   columns,

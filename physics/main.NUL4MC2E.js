@@ -95,6 +95,7 @@ import {
   WIND,
   WeatherBudget,
   WindWake,
+  afterglow,
   benchArea,
   bendAtPoint,
   bendMost,
@@ -175,8 +176,9 @@ import {
   wideLight,
   wildlife,
   windProfile,
+  wood,
   wrapAngle
-} from "./chunk.6UUTZEFO.js";
+} from "./chunk.CNMP2NYB.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -20436,12 +20438,14 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 }
 `
 );
-var SKY_PASS = (
-  /* wgsl */
-  `
+function skyPass(scattering = false) {
+  return (
+    /* wgsl */
+    `
 ${FRAME}
 ${SKY}
 ${DITHER}
+${scattering ? "@group(1) @binding(0) var tAtmos:texture_3d<f32>;" : ""}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -20473,9 +20477,23 @@ fn nightSky(rd:vec3f)->vec3f {
   let r2=2.*(1.-s)/(radius*radius);
   let pixel=max(.02,F.misc.w/radius);
   var light=skyBase(rd)*(.95-${nightAir ? ".35" : ".19"}*night);
+  ${scattering ? `// One sample in the existing sky draw. Ground haze and
+  // portal views keep their original projection.
+  if(amount>.28 && rd.y>0.){
+    let h=normalize(rd.xz+vec2f(.00001));
+    let sun=normalize(F.sunDir.xz+vec2f(.00001));
+    let az=acos(clamp(dot(h,sun),-1.,1.))*.318309886;
+    let phase=clamp((amount-.65)/.35,0.,1.);
+    let uvw=(vec3f(az,sqrt(rd.y),phase)*vec3f(79.,47.,16.)+.5)/vec3f(80.,48.,17.);
+    let a=textureSampleLevel(tAtmos,sSkyPic,uvw,0.);
+    let lit=a.rgb*a.rgb*(1.-.58*F.skyTop.w);
+    let mixIn=smoothstep(.28,.65,amount)*smoothstep(0.,.105,rd.y);
+    light=mix(light,lit,mixIn*(.54+.14*night));
+  }` : ""}
   if(night<1.){
     let disc=1.-smoothstep(.75,1.,(1.-s)/.00018);
-    light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*(1.-night);
+    // The solar disc must set before the moon fills in at this bearing.
+    light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*${scattering ? "(1.-smoothstep(.65,.762,amount))" : "(1.-night)"};
   }
   if(night>0.){
     let halo=${nightAir ? ".58/(1.+r2*.24)+.052/(1.+r2*.006)" : ".34/(1.+r2*.11)+.038/(1.+r2*.002)"};
@@ -20485,9 +20503,28 @@ fn nightSky(rd:vec3f)->vec3f {
       let uv=vec2f(dot(rd,right),dot(rd,cross(right,F.sunDir.xyz)))/radius;
       let face=normalize(vec3f(uv,sqrt(max(.001,1.-r2))));
       let side=dot(face,vec3f(${nightAir ? "-.54,.23,.81" : "-.79,.29,.54"}));
-      let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
-      let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));
-      light=mix(light,lit,night*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
+      ${scattering ? `// Large dark plains on the light side and a faint earthlit limb.
+      // The disc spans about 30 pixels on a phone. Fade fine relief
+      // with the angular pixel size to avoid a sparkling terminator.
+      let sharp=1.-smoothstep(.055,.144,pixel);
+      let crest=sin(13.*uv.x+18.*uv.y+1.85*sin(13.*uv.y));
+      let ripple=.55*crest+.45*sin(17.*uv.x-12.*uv.y+1.7*crest);
+      let shape=uv+.035*vec2f(sin(11.*uv.y),sin(15.*uv.x))+.041*sharp*ripple;
+      let mare=min(length((shape-vec2f(-.32,.31))*vec2f(2.6,3.45)),
+                   length((shape-vec2f(-.54,-.09))*vec2f(4.3,2.55)));
+      let east=min(length((shape-vec2f(.105,.02))*vec2f(3.9,4.8)),
+                   length((shape-vec2f(.33,.235))*vec2f(5.,4.4)));
+      let edge=.14+3.*pixel;
+      let basin=1.-smoothstep(1.-edge,1.+edge,min(mare,east));
+      let rim=length(uv-vec2f(-.07,-.525));
+      let crater=smoothstep(.095,.18,rim)*(1.-smoothstep(.19,.265,rim));
+      let albedo=1.-.56*basin+.115*sharp*ripple+.24*crater;
+      let earth=vec3f(.095,.147,.246)*(.74+.32*albedo);
+      let halfLight=smoothstep(-pixel,.25+pixel,side);
+      let lit=earth+vec3f(1.08,1.04,.98)*albedo*(1.17+1.26*max(0.,side))*halfLight;` : `let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
+      let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));`}
+      let phaseLight=${scattering ? "smoothstep(.752,.95,amount)" : "night"};
+      light=mix(light,lit,phaseLight*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
     }
   }
   if(rd.y>.025 && r2>2.){
@@ -20547,7 +20584,9 @@ fn nightSky(rd:vec3f)->vec3f {
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `
-);
+  );
+}
+var SKY_PASS = skyPass();
 
 // src/gpu/wgsl/portal.js
 var TIME_SKY = SKY_PASS.slice(SKY_PASS.indexOf("fn timeSky"), SKY_PASS.indexOf("// The sky where nothing stands"));
@@ -37104,6 +37143,59 @@ struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
+// src/gpu/forest-light.js
+function readAtlas(buf, magic, version, n, size = 512) {
+  let off = 64 + n * 12;
+  if (!buf || buf.length < off) return null;
+  const v = new DataView(buf.buffer, buf.byteOffset, buf.length);
+  if (v.getUint32(0, true) !== magic || v.getUint32(4, true) !== version || v.getUint32(12, true) !== size || v.getUint32(16, true) !== n || n === 15 && v.getUint32(20, true) !== 8) return null;
+  const layers = [];
+  for (let t = 0; t < n; t++) {
+    const row = [];
+    for (let i = 0; i < 3; i++) {
+      const n2 = v.getUint32(64 + 12 * t + i * 4, true);
+      if (n2 < 16 || off + n2 > buf.length || v.getUint32(off, true) !== 1179011410 || v.getUint32(off + 8, true) !== 1346520407) return null;
+      row.push(buf.subarray(off, off + n2));
+      off += n2;
+    }
+    layers.push(row);
+  }
+  return off === buf.length ? layers : null;
+}
+var frondLayers = (buf) => readAtlas(buf, 1313230146, 1, 2);
+function forestLayers(buf, snow = false) {
+  const layers = readAtlas(buf, 1296649538, 2, 15);
+  if (!layers) return null;
+  if (snow) {
+    layers[1] = layers[12];
+    layers[5] = layers[13];
+    layers[6] = layers[14];
+  }
+  return layers.slice(0, 12);
+}
+
+// src/gpu/woodland.js
+function atmosphere(bytes, device) {
+  if (!bytes || bytes.length !== 32 + 80 * 48 * 17 * 4) return null;
+  const h = new DataView(bytes.buffer, bytes.byteOffset, 32);
+  if (![1396788546, 1, 80, 48, 17].every((x, i) => h.getUint32(i * 4, true) === x)) return null;
+  const size = [80, 48, 17];
+  const tex = device.createTexture({
+    label: "twilight scattering",
+    size,
+    dimension: "3d",
+    format: "rgba8unorm",
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  device.queue.writeTexture({ texture: tex }, bytes.subarray(32), { bytesPerRow: 320, rowsPerImage: 48 }, size);
+  return tex;
+}
+async function woodland(read, file, tag, version, size, count, fallback) {
+  const b = await read("./assets/aaa/" + file, false);
+  const magic = tag.charCodeAt(0) | tag.charCodeAt(1) << 8 | tag.charCodeAt(2) << 16 | tag.charCodeAt(3) << 24;
+  return readAtlas(b, magic, version, count, size) ? b : fallback();
+}
+
 // src/core/front.js
 var plane = 64 * 64 * 4;
 var step = plane * 6;
@@ -37191,37 +37283,6 @@ var Front = class {
     return new Uint32Array(ptr.buffer);
   }
 };
-
-// src/gpu/forest-light.js
-function readAtlas(buf, magic, version, n) {
-  let off = 64 + n * 12;
-  if (!buf || buf.length < off) return null;
-  const v = new DataView(buf.buffer, buf.byteOffset, buf.length);
-  if (v.getUint32(0, true) !== magic || v.getUint32(4, true) !== version || v.getUint32(12, true) !== 512 || v.getUint32(16, true) !== n || n === 15 && v.getUint32(20, true) !== 8) return null;
-  const layers = [];
-  for (let t = 0; t < n; t++) {
-    const row = [];
-    for (let i = 0; i < 3; i++) {
-      const n2 = v.getUint32(64 + 12 * t + i * 4, true);
-      if (n2 < 16 || off + n2 > buf.length || v.getUint32(off, true) !== 1179011410 || v.getUint32(off + 8, true) !== 1346520407) return null;
-      row.push(buf.subarray(off, off + n2));
-      off += n2;
-    }
-    layers.push(row);
-  }
-  return off === buf.length ? layers : null;
-}
-var frondLayers = (buf) => readAtlas(buf, 1313230146, 1, 2);
-function forestLayers(buf, snow = false) {
-  const layers = readAtlas(buf, 1296649538, 2, 15);
-  if (!layers) return null;
-  if (snow) {
-    layers[1] = layers[12];
-    layers[5] = layers[13];
-    layers[6] = layers[14];
-  }
-  return layers.slice(0, 12);
-}
 
 // src/gpu/radiance.js
 var giBytes = (512 ** 2 + 1024 ** 2) * 8;
@@ -38249,19 +38310,25 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
+  const leafSize = folRequestedSize();
+  const prevLeaves = () => fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin");
+  const prevBark = () => fetchBin("./assets/aaa/forest_bark_v1.bin", false);
+  const prevTrees = () => forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
+  const prevFronds = () => fetchBin("./assets/aaa/fronds.bin", false);
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
-    fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin"),
-    fetchBin("./assets/aaa/forest_bark_v1.bin", false),
-    forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
+    wood && leafSize === 512 ? woodland(fetchBin, "forest_foliage_mobile.bin", "BMFG", 3, 512, 12, prevLeaves) : prevLeaves(),
+    wood && barkRequestedSize() === 512 ? woodland(fetchBin, "forest_bark_mobile.bin", "BMBK", 1, 512, 6, prevBark) : prevBark(),
+    wood ? woodland(fetchBin, "forest_light_v2.bin", "BMIM", 2, 512, 15, prevTrees) : prevTrees(),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
     fetchBin(tempest ? fluidUrl : "./assets/aaa/fluidfx_v1.bin", false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0", forestLight) : null,
     corona && tempest ? fetchBin("./assets/aaa/corona.webp", false) : null,
-    boughs && forestLight && biomeId === "jungle" ? fetchBin("./assets/aaa/fronds.bin", false) : null,
-    fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null
+    boughs && forestLight && biomeId === "jungle" ? wood ? woodland(fetchBin, "fronds_v2.bin", "BMFN", 1, 512, 2, prevFronds) : prevFronds() : null,
+    fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
+    afterglow && validBiome ? fetchBin(`./assets/aaa/atmosphere_${biomeId}.bin`, false) : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx2] = await Promise.all([
@@ -38293,6 +38360,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     [lN, lN, lN]
   );
   lutTex.view = lutTex.createView();
+  const skyProfile = atmosphere(skyBytes, device);
   const hasGI = !!wp, hasWind = !!wp, hasLut = !!wp, hasPbr = pb.hasPbr, hasArt = wa.hasArt, hasFoliage = fg.hasFoliage, hasBark = bk.hasBark, hasImpostors = im.hasImpostors, hasWater = !!wt, hasFluidFx = fx2.hasFluidFx;
   const activeCount = (hasGI ? 1 : 0) + (hasPbr ? 1 : 0) + (hasArt ? 1 : 0) + (hasFoliage ? 1 : 0) + (hasBark ? 1 : 0) + (hasImpostors ? 1 : 0) + (hasWater ? 1 : 0) + (hasFluidFx ? 1 : 0);
   return {
@@ -38301,6 +38369,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pbrBuf,
     waterBuf,
     lutTex,
+    skyProfile,
     pbrAlbTex: pb.pbrAlbTex,
     pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex,
@@ -38353,6 +38422,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       pbrBuf.destroy();
       waterBuf.destroy();
       lutTex.destroy();
+      skyProfile?.destroy();
       pb.pbrAlbTex.destroy();
       pb.pbrNrmTex.destroy();
       wa.artAlbTex.destroy();
@@ -40742,7 +40812,10 @@ var Engine = class {
     await this.flowers.load(map2, this.hdrFormat, depthState);
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, "Preparing the sky");
-    this.pSky = await renderPipeline(device, "sky", [this.lFrame], SKY_PASS, {
+    const profile = aaa.skyProfile;
+    const skyLayout = profile ? layout(device, "atmosphere", [L.tex(0, "f", "float", "3d")]) : null;
+    this.skyGroup = profile ? bindGroup(device, "atmosphere", skyLayout, [profile.createView()]) : null;
+    this.pSky = await renderPipeline(device, "sky", profile ? [this.lFrame, skyLayout] : [this.lFrame], profile ? skyPass(true) : SKY_PASS, {
       targets: [{ format: this.hdrFormat }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" }
     });
@@ -41487,6 +41560,7 @@ var Engine = class {
     if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c, this.parts);
     if (this.parts.sky) {
       mp.setPipeline(this.pSky);
+      if (this.skyGroup) mp.setBindGroup(1, this.skyGroup);
       mp.draw(3);
       c.draws++;
       c.tris++;
@@ -44720,14 +44794,14 @@ var DIRS12 = Array.from({ length: 12 }, (_, k) => [Math.cos(k * Math.PI / 6), Ma
 function siteScore(w, x, z, place) {
   const h0 = w.h(x, z);
   if (w.water(x, z) > 0.02 || w.rock(x, z) > 0.5 || w.canopy(x, z) > 0.35) return null;
-  let rise = 0, wood = w.canopy(x, z);
+  let rise = 0, wood2 = w.canopy(x, z);
   for (const [dx, dz] of DIRS12) {
     const px = x + dx * 60, pz = z + dz * 60;
     rise = Math.max(rise, Math.abs(w.h(px, pz) - h0));
     if (w.water(x + dx * 45, z + dz * 45) > 0.02 || w.rock(px, pz) > 0.6) return null;
-    wood += w.canopy(px, pz);
+    wood2 += w.canopy(px, pz);
   }
-  if (rise > 7 || wood / 13 > 0.3) return null;
+  if (rise > 7 || wood2 / 13 > 0.3) return null;
   if (place === "snow" && rise < 0.08) return null;
   let wd = Infinity, wdir = null;
   for (const r of [80, 125, 180, 250, 330]) {
@@ -45051,15 +45125,15 @@ function overlap(f, g) {
 var FOOT = [[0, 0], [1, 1], [1, -1], [-1, 1], [-1, -1]];
 function houseFits(r, L3, hx, hz) {
   const cy = Math.cos(L3.yaw), sy = Math.sin(L3.yaw);
-  let lo = 1e9, hi = -1e9, wet = 0, wood = 0;
+  let lo = 1e9, hi = -1e9, wet = 0, wood2 = 0;
   for (const [cx, cz] of FOOT) {
     const px = hx + cx * L3.w / 2 * cy - cz * L3.d / 2 * sy, pz = hz + cx * L3.w / 2 * sy + cz * L3.d / 2 * cy, h = r.h(px, pz);
     lo = Math.min(lo, h);
     hi = Math.max(hi, h);
     wet = Math.max(wet, r.water(px, pz));
-    wood = Math.max(wood, r.canopy(px, pz));
+    wood2 = Math.max(wood2, r.canopy(px, pz));
   }
-  return hi - lo > 3.5 || wet > 0.05 || wood > 0.45 || r.rock(hx, hz) >= 0.6 || r.giants && r.giants(hx, hz) ? null : { lo, hi };
+  return hi - lo > 3.5 || wet > 0.05 || wood2 > 0.45 || r.rock(hx, hz) >= 0.6 || r.giants && r.giants(hx, hz) ? null : { lo, hi };
 }
 function checkLayout2(lay, r, x0, z0) {
   const dry = (x, z) => r.water(x, z) <= 0.05 && r.rock(x, z) < 0.6 && !(r.giants && r.giants(x, z));
@@ -48250,11 +48324,11 @@ var Folk = class {
   _clear(x0, y0, z0, x1, y1, z1) {
     const m = this.map, dx = x1 - x0, dz = z1 - z0, dy = y1 - y0, d2 = dx * dx + dz * dz;
     const n = d2 < 144 ? 2 : d2 < 3600 ? 5 : 8, soil = m.soil;
-    let wood = 0;
+    let wood2 = 0;
     for (let k = 1; k <= n; k++) {
       const t = k / (n + 1), px = x0 + dx * t, pz = z0 + dz * t, py = y0 + dy * t, g = m.solidAt(px, pz);
       if (g > py + 0.2) return false;
-      if (soil && py - g < SENSE.crowns && m._bilinear(soil, px, pz, 4, 3) > SENSE.canopy && ++wood >= SENSE.wood) return false;
+      if (soil && py - g < SENSE.crowns && m._bilinear(soil, px, pz, 4, 3) > SENSE.canopy && ++wood2 >= SENSE.wood) return false;
     }
     if (d2 < 1) return true;
     for (const h of this.houses) {
@@ -51685,7 +51759,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.KB7Z4Q2P.js"),
+    import("./fallback.RZSQTWBJ.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -52784,6 +52858,7 @@ async function startBenchmark(kind) {
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
+        ...engine.aaa.skyProfile ? ["Atmospheric scattering \xB7 dusk to moonlight"] : [],
         ...engine.aaa.corona ? [`Light \xB7 visual only \xB7 steady=${+steadySky} twilight=${+twilight}`] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
