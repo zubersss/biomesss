@@ -25,16 +25,19 @@ import {
   define_WORKERS_default,
   directPicture,
   homes,
-  lightSky,
   meadow,
+  mobileLand,
+  phonePace,
   phoneScales,
   pilot,
   protectResolution,
   scatter,
+  skyScale,
+  startResolution,
   village,
   weatherOn,
   wildlife
-} from "./chunk.JYPTQ7TZ.js";
+} from "./chunk.GNWGUY7Z.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -11552,6 +11555,8 @@ var Governor = class {
     this.capCool = opt.cap ?? 11;
     this.cap = this.capCool;
     this.compactPixels = null;
+    this.phonePixels = null;
+    this.phoneLastDrop = -1e3;
     this.fill = opt.fill ?? 0.8;
     this.satUtil = opt.satUtil ?? 0.8;
     this.ref = 0;
@@ -11677,6 +11682,7 @@ var Governor = class {
     this.trial = null;
     this.wait = 30;
     this.lastTrouble = this.frame;
+    this.phoneLastDrop = this.frame;
   }
   // The time of the reference stage with the GPU at full clock (measured during a burst of load while loading).
   setReference(ms) {
@@ -11808,6 +11814,25 @@ var Governor = class {
     const byWork = this._work();
     if (this._dirty && !this.trial && this.frame - this._savedAt > 300) this.saveLevels();
     if (!this.enabled || this.frame < 45) return;
+    const rp = this.phonePixels;
+    if (rp && rp.level < rp.levels - 1 && !this.trial && this.frame - this.phoneLastDrop >= 45 && late && this.interval.count >= 30 && this.js.mean(30) < this.target * 0.5 && (!byWork || this.utilLong > 0.68)) {
+      let misses = 0;
+      for (let i = 0; i < 30; i++) if (this.interval.last(i) > this.target + refresh * 0.5) misses++;
+      if (misses >= 6) {
+        const from = rp.level;
+        rp.level++;
+        rp.apply(rp.level);
+        this.phoneLastDrop = this.frame;
+        this.lastTrouble = this.frame;
+        rp.blockedUntil = Math.max(rp.blockedUntil, this.frame + 180);
+        this._changed("down");
+        this.wait = SETTLE;
+        this.changes++;
+        this._dirty = true;
+        this.onChange(rp, from, rp.level, "sustained phone misses", null);
+        return;
+      }
+    }
     if (byWork) this._updateWork(late);
     else if (this.ref > 0) return;
     else this._updateTime(late || total > this.target);
@@ -12261,6 +12286,7 @@ var Governor = class {
   }
   _begin(knob3, to, dir, why, before, mode = "") {
     const from = knob3.level, c = this.ctx;
+    if (knob3 === this.phonePixels && dir < 0) this.phoneLastDrop = this.frame;
     if (dir > 0 && knob3.jumpedFrom >= 0 && to <= knob3.jumpedFrom) knob3.jumpedFrom = -1;
     knob3.level = to;
     knob3.apply(to);
@@ -12302,7 +12328,7 @@ var Governor = class {
 };
 
 // src/core/knobs.js
-var KNOBS_VERSION = clarity ? 6 : protectResolution ? directPicture ? 5 : 4 : cappedDisplay ? 3 : 2;
+var KNOBS_VERSION = phonePace ? 7 : clarity ? 6 : protectResolution ? directPicture ? 5 : 4 : cappedDisplay ? 3 : 2;
 var PLANT_REACH = [1, 0.72, 0.5, 0.36];
 var TREE_LET_GO = [1, 1.25, 1.6, 2];
 var LAND_DETAIL = [1, 0.8, 0.65, 0.65];
@@ -12324,18 +12350,19 @@ function memoryAllowed(params2, software) {
 }
 function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(), resSteps }) {
   const pixels = resSteps.map((s) => s * s);
-  const limit = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : 3 : resSteps.length;
+  const limit = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
   const resolution = governor2.addKnob({
     name: "resolution",
     kind: "pixels",
     levels: Math.min(limit, resSteps.length),
-    level: engine2.resLevel,
+    level: Math.min(limit - 1, engine2.resLevel),
     loss: cappedDisplay ? [2, 3, 4, 6, 8, 11] : [1, 1.5, 2.5, 4, 6, 9],
     gain: 0.5,
     pixels,
     apply: (l) => engine2.setResolution(l)
   });
   governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
+  if (phonePace && !params2.has("res")) governor2.phonePixels = resolution;
   if (directPicture) engine2.onPictureResize = () => {
     governor2.compactPixels = protectResolution && engine2.cw * engine2.ch <= 75e4 ? resolution : null;
     governor2.settle();
@@ -12351,15 +12378,16 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
       engine2.sim.particleCount = engine2.sim.maxParticles >> l;
     }
   });
-  governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
-  governor2.addKnob({ name: "clouds", kind: "work", levels: 4, level: 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: (l) => {
+  governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
+  const phoneClouds = phonePace && !params2.has("clouds");
+  governor2.addKnob({ name: "clouds", kind: "work", levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? 2 : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: (l) => {
     engine2.cloudQuality = l;
   } });
   if (engine2.plants && engine2.plants.count) governor2.addKnob({
     name: "plants",
     kind: "work",
     levels: 4,
-    level: 0,
+    level: phonePace ? 2 : 0,
     loss: [2, 5, 8],
     gain: 0.4,
     apply: (l) => {
@@ -12371,7 +12399,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     name: "far",
     kind: "work",
     levels: 4,
-    level: 0,
+    level: phonePace ? 3 : 0,
     loss: FAR_GROUND,
     gain: 0.5,
     rankGain: FAR_RANK_GROUND,
@@ -26373,6 +26401,119 @@ var FarLight = class {
   }
 };
 
+// src/gpu/wgsl/mobile-land.js
+var fieldColour = (
+  /* wgsl */
+  `
+      let windSpeed=length(wnd);
+      let windDir=F.wind.xy;
+      let band=dot(gw-F.drift.xy,windDir)/55.0 + nFar.g*1.5 + m1.r*.9;
+      let wave=smoothstep(.3,1.0,.5+.5*sin(band*6.2832));
+      gustK=wave*smoothstep(.45,.76,nFar.a)*smoothstep(1.0,7.0,windSpeed)*(1.0-smoothstep(25.0,60.0,px));
+      let coverage=smoothstep(.02,.12,gk)*(.2+.8*alive)*(1.0-rockAmt*(1.0-grown))*
+        (1.0-sandCover*(1.0-grown))*(1.0-smoothstep(.7,1.3,slope))*(1.0-smoothstep(1.5,3.0,abs(E.y)));
+      if (bare && coverage>.001) {
+        // Keep the large-scale biome colour aligned with the near blades.
+        let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+(nFar.a-.5)*.34+(nMid.g-.5)*.11+
+          clamp(hollow*.08,-.25,.25)+farDry,0.0,1.0);
+        var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(dry,.12,.85*ovg));
+        gc *= (.84+.32*nNear.g)*(.9+.2*nMid.r);
+        let detail=smoothstep(.04,.25,px);
+        let grain=(nMid.b-.5)*.22+(nMid.a-.5)*.17;
+        gc*=vec3f(1.0)+detail*(vec3f(grain)+(nFar.g-.5)*vec3f(.28,.08,-.14));
+        let lean=mix(min(length(fieldLean),1.0),min(windSpeed*.042,1.0),smoothstep(.45,1.7,px));
+        gc*=.88+.30*lean;
+        let sheen=gustK*(.45+.55*abs(dot(windDir,view.xz)))*(1.0-.5*view.y)*smoothstep(.3,1.5,px);
+        gc=mix(gc,gc*vec3f(1.16,1.16,1.08)+vec3f(.05,.06,.055),sheen);
+        let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
+        gc*=1.0-.42*under;
+        gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));
+        c=mix(c,gc,coverage);
+      }
+      canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.0-smoothstep(300.0,900.0,dist));
+`
+);
+var fieldStrokes = (
+  /* wgsl */
+  `
+      // At tuft and patch scale use the filtered colour and coverage already
+      // in hand. Retain individual flower positions in the resolved band.
+      if (strokes>0.0 && fine<1.0) {
+        let fleck=mix(nNear.a,nMid.b,smoothstep(.2,1.4,px));
+        let hue=select(select(c2,c1,fleck<tone.y),c0,fleck<tone.x);
+        var sc=mix(fcol,hue,select(.42,.8,kind>0))*(.84+.32*nNear.g);
+        if(kind>0) {
+          let petals=smoothstep(.24,.68,nMid.b*.6+nNear.a*.4);
+          sc=mix(stems,sc,petals);
+          sc=mix(sc,eye,eyeR*eyeR*.65*smoothstep(.05,.6,view.y));
+        }
+        fcol=mix(fcol,sc,strokes);
+        cover*=1.0+(nMid.b-.5)*.48*strokes;
+      }
+`
+);
+var phoneWater = (
+  /* wgsl */
+  `
+    let visible=wAmt*(1.0-ice);
+    if (visible>.001) {
+      let t=F.cam.w;
+      let energy=smoothstep(.045,.115,depth);
+      let up=normalize(vec3f(-waveTilt.x,1.0,-waveTilt.y));
+      let shallowSky=mix(F.skyHorizon.rgb,F.skyTop.rgb,clamp(view.y,0.0,1.0))*(.35+.65*skyMap.y);
+      let grazing=1.0-clamp(dot(up,view),0.0,1.0);
+      let film=mix(col,shallowSky,.055+.44*grazing*grazing*grazing)
+        + sunC*lit*pow(max(dot(up,hv),0.0),120.0)*.38;
+      var water=film;
+      if (energy>.001 || speed>.5 || S.y>92.0) {
+        let chop=smoothstep(.4,4.0,speed);
+        let flowDir=wd*.35*(1.0-chop)+flow*.6;
+        let phase=fract(t/3.0);
+        let p2=fract(phase+.5);
+        let lodW=log2(max(px*256.0/3.1,1.0));
+        var rip=vec4f(.5);
+        if(px<3.1) {
+          let coords=wuv(xz,3.1);
+          let a=textureSampleLevel(tNoise,sTri,coords-flowDir*(phase-.5)*.968,lodW);
+          let b=textureSampleLevel(tNoise,sTri,coords-flowDir*(p2-.5)*.968+vec2f(.31,.17),lodW);
+          rip=mix(a,b,abs(phase*2.0-1.0));
+        }
+        let detail=1.0-smoothstep(.16,.85,px);
+        var fft=vec4f(.5,.5,0.0,.42);
+        if (detail>.01 && energy>.05 && arrayLength(&waterPack)>=524288u) {
+          fft=waterPackAt((xz+F.world.xy-F.drift.zw*.016)/14.0,t);
+        }
+        let wave=(rip.rg-.5)*(.11+.20*F.wind.w+.12*chop)+(fft.xy-.5)*detail*energy*.6-waveTilt;
+        let wn=normalize(vec3f(wave.x,1.0,wave.y));
+        let nv=clamp(dot(wn,view),0.0,1.0);
+        let rd=reflect(-view,wn);
+        let refl=mix(F.skyHorizon.rgb,F.skyTop.rgb,clamp(rd.y*1.4,0.0,1.0))*(.38+.62*skyMap.y);
+        let f=1.0-nv;
+        let d=max(depth,.7*smoothstep(.15,1.2,px)*smoothstep(.04,.25,depth));
+        let tr=exp(-d*vec3f(1.6,.42,.30));
+        let deep=mix(vec3f(.01,.16,.19),vec3f(.008,.075,.15),smoothstep(1.5,6.0,depth))*
+          (sunC*(.25+.75*lit)*.35+skyL*.6);
+        let focus=clamp(1.0/max(.34,abs(1.0+waveLap*depth*.24)),.45,2.7);
+        let bed=col*(1.0+(focus-1.0)*detail*lit*(1.0-smoothstep(.8,3.0,depth)));
+        let shoal=smoothstep(.01,.1,d)*(1.0-smoothstep(.25,1.4,d))*(1.0-snow);
+        var wc=bed*tr*(1.0+.55*shoal*(.4+.6*lit))+deep*(1.0-tr.g);
+        wc=mix(wc,refl,.02+.93*f*f*f*f*f);
+        let glint=pow(max(dot(wn,hv),0.0),mix(48.0,190.0,detail));
+        wc+=sunC*lit*glint*(.18+.7*detail);
+        let breaker=smoothstep(.45,6.0,speed*speed-9.81*depth);
+        let foam=max(breaker,smoothstep(2.5,7.0,speed)*.54)*smoothstep(.43,.78,rip.b-waveLap*.05)*.66
+          + smoothstep(.24,.74,fft.z)*.42*smoothstep(3.5,14.0,F.wind.z)*detail*energy;
+        let silt=breaker*sandCover*(1.0-snow)*(1.0-smoothstep(.15,1.1,depth))*detail;
+        wc=mix(wc,vec3f(.36,.22,.10)*(skyL+sunC*lit*.55),.68*silt);
+        let steam=smoothstep(92.0,108.0,S.y)*smoothstep(.32,.65,rip.b);
+        wc=mix(wc,(sunC*(.3+.7*lit)+skyL)*.85,clamp(foam+steam*.8,0.0,1.0));
+        water=mix(film,wc,max(energy,max(chop,steam)));
+      }
+      col=mix(col,water,visible);
+    }
+`
+);
+
 // src/gpu/wgsl/painted.js
 var NEAR_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("near") === "0" ? "0.0" : "1.0";
 var HOT_K = typeof location !== "undefined" && new URLSearchParams(location.search).get("hot") === "0" ? "0.0" : "1.0";
@@ -26594,7 +26735,7 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `
 );
-function terrainPainted(usePbrTex = true) {
+function terrainPainted(usePbrTex = true, fast = mobileLand) {
   return (
     /* wgsl */
     `
@@ -26980,8 +27121,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       wn = normalize(mix(wn, ws.xyz, near3));
     }
     // (and the smaller shapes the coarse world has no room for)
+    ${fast ? "if (wpx < 24.0) {" : ""}
     let rs = reliefSlope(xz, fw, outsideBy(xz), wpx, wpxD);
-    wn = normalize(wn - vec3f(rs.x, 0.0, rs.y) * wn.y);
+    wn = normalize(wn - vec3f(rs.x, 0.0, rs.y) * wn.y ${fast ? "* (1.0 - smoothstep(12.0, 24.0, wpx))" : ""});
+    ${fast ? "}" : ""}
     n = normalize(mix(n, wn, wk));
   }
   let slope = sqrt(max(1.0 - n.y * n.y, 0.0)) / max(n.y, 0.05);        // rise over run
@@ -27314,7 +27457,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
   // sand on the move: where the wind over open dry sand is strong enough to lift it, pale wisps of it skim the
   // ground the way the wind goes (two copies of the pattern take turns sliding, so it never has to jump back)
-  let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;
+  ${fast ? `var wv = F.wind.xy * F.wind.z;
+  if (winRead) { wv=textureSampleLevel(tWind,sLin,uv,0.0).xy; }` : "let wv = textureSampleLevel(tWind, sLin, uv, 0.0).xy;"}
   let blowing = smoothstep(6.5, 14.0, length(wv)) * sandCover * (1.0 - wet) * (1.0 - clamp(X.z, 0.0, 1.0));
   if (blowing > 0.01) {
     let T = 2.6; let f0 = fract(F.cam.w / T); let f1 = fract(F.cam.w / T + 0.5);
@@ -27341,13 +27485,14 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let litterK = smoothstep(0.0, 0.04, L.z);
   let bare = ${LITTER_GATE ? "litterK < 1.0" : "true"};
   var B = vec4f(0.0);
-  if (F.flora[0].w > 0.5) {
+  if (F.flora[0].w > 0.5 ${fast ? "&& !beyond" : ""}) {
     B = textureSampleLevel(tB, sLin, uv, 0.0);
     if (beyond) { B.x = 0.0; }
     B.x *= 1.0 - wkM;
   }
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
+  ${fast ? "var fieldLean=vec2f(0.0);" : ""}
   {
     var gr = 0.0; var ovg = 0.0;
     if (winRead) {
@@ -27361,6 +27506,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       }
     }
     let gk = mix(gr, farTall, wkM);
+    ${fast ? `// Bloom can grow flowers on ground without grass, too.
+    if ((gk>.02 && px<1.7) || B.x>.004) {
+      fieldLean=floraLean(xz+F.world.xy,flWind(xz,wv),F.drift.xy);
+    }` : ""}
     if (gk > 0.02) {
       let alive = smoothstep(0.012, 0.10, S.z);
       let gw = xz + F.world.xy;
@@ -27371,6 +27520,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // From 300 m that spares the 7 m octave beyond about 0.9 km and the gusts beyond about 3 km; near the feet the
       // patchwork)
       let wnd = select(wv, F.wind.xy * F.wind.z, beyond);
+      ${fast ? fieldColour : `
       let wl = length(wnd);
       // gusts: broad bands across the wind, travelling with the waves, paler and silvery where the grass is bent over
       // (most when looked at along the wind or against it), in clusters that come and go; far too broad to flicker
@@ -27430,6 +27580,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         c = mix(c, gc, gWeight);
       }
       canopy = gWeight * alive * smoothstep(0.05, 0.4, gk) * (1.0 - smoothstep(300.0, 900.0, dist));
+      `}
     }
   }
   // (wind-packed snow has the big ripples too, fainter)
@@ -27524,7 +27675,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
-      if (strokes > 0.0) { q = q - floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy) * tall; }
+      if (strokes > 0.0) { q = q - ${fast ? "fieldLean" : "floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)"} * tall; }
       // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
       // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
       // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
@@ -27533,7 +27684,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let lv = length(view.xz);
         q += view.xz / max(lv, 1e-4) * min(lv / max(view.y, 0.12), 5.0) * headH * 0.92 * rise;
       }
-      let tone = floraTone(xz + F.world.xy);
+      ${fast ? `var tone = vec2f(.33,.67);
+      if (kind==0) { tone=floraTone(xz+F.world.xy); }` : "let tone = floraTone(xz + F.world.xy);"}
       // far away: the colours mixed as they grow here; seen low across a field the heads hide the ground between them
       var fcol = c0 * tone.x + c1 * (tone.y - tone.x) + c2 * (1.0 - tone.y);
       if (kind > 1) { fcol = mix(fcol, eye, eyeR * eyeR * 0.8); }
@@ -27553,7 +27705,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       if (kind == 0 && carpet > 0.0) { fcol = mix(fcol, (c0 + c1 + c2) / 3.0, 0.45 * carpet); }
       if (kind == 0) { fcol = mix(vec3f(dot(fcol, vec3f(0.3, 0.5, 0.2))), fcol, 0.65 + 0.2 * carpet); }
       var cover = (1.0 - exp(-0.55 * B.x / max(view.y, 0.14))) * select(mix(0.24, 0.75, carpet), 1.0, kind > 0);
-      if (strokes > 0.0) {
+      ${fast ? fieldStrokes : `if (strokes > 0.0) {
         // nearer: strokes of single colours, about a metre across
         let k = smoothstep(0.22, 0.78, flNoise(q / (0.95 * big), 21u));
         var sc = c2; if (k < tone.x) { sc = c0; } else if (k < tone.y) { sc = c1; }
@@ -27578,7 +27730,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // On average as much as the wash further off covers, so that no ring shows where the one gives way to the other)
         let scov = smoothstep(-0.15, 0.45, B.x * 1.25 - flNoise(q / (0.6 * big), 22u) * 0.75 + 0.08) * (1.0 - exp(-0.55 * max(B.x, 0.25) / max(view.y, 0.14))) * 1.15;
         fcol = mix(fcol, sc, strokes); cover = mix(cover, scov * select(mix(0.22, 0.75, carpet), 1.0, kind > 0), strokes);
-      }
+      }`}
       if (kind > 0) { cover *= mix(0.92, 0.85, smoothstep(0.1, 0.9, view.y)); }      // (0.85, 0.6 until build 903)
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
@@ -27698,7 +27850,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let o1 = vec2f(cos(an), sin(an)) * (1.2 + 3.0 * nMid.b) / F.map.z;
     var xb = 0.0;
     if (farW > 0.0) {
+      ${fast ? "if (winRead) {" : ""}
       xb = 0.5 * (textureSampleLevel(tX, sLin, uv + o1, 0.0).y + textureSampleLevel(tX, sLin, uv - o1, 0.0).y);
+      ${fast ? "}" : ""}
       if (beyond) { xb = select(xb * F.farMat.w, X.y, F.world.z > 0.0); }
       // (far over a world the coarse cells grow smaller than a pixel along the line of sight, and read one to a pixel
       // they line up into stripes running away from the eye: a second read, thrown along the line of sight by as far as
@@ -27774,7 +27928,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       var topN = normalize(mix(n, cr.n.xyz, detail * cr.n.w));
       // (further off, where single crowns are too small, the canopy still has a grain: clumps of crowns a few times as
       // wide, each lit on its sunny side, and darker hollows between them)
-      if (detail < 1.0) {
+      if (detail < 1.0 ${fast ? "&& kTop > 0.1 && px < 4.5 * s" : ""}) {
         let cl = crownAt(q + vec2f(17.0, 5.0), s * 3.2, 2.0, max(kTop, 0.3) * 1.2, vec2f(0.0));
         let grain = 1.0 - smoothstep(1.6 * s, 4.5 * s, px);
         // (only as thickly as the trees stand: over a thin scatter the clumps' bumps fell on the bare sand between
@@ -27980,7 +28134,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (the sky in it worked out only where something shines: on dry ground both would add exactly nothing, and the sky
   // is costly. The air's own look at the sky, in airBetween, is then the one left on most of the ground)
   if (shine > 0.0) {
-    col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + skyColor(reflect(-view, n)) * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
+    col += sunC * lit * shine * pow(nh, 90.0) * 2.0 + ${fast ? "mix(F.skyHorizon.rgb, F.skyTop.rgb, clamp(reflect(-view,n).y,0.0,1.0))" : "skyColor(reflect(-view, n))"} * shine * 0.10 * pow(1.0 - max(dot(n, view), 0.0), 3.0);
   }
   // glass mirrors the sky at a glancing angle
   if (glass > 0.0) {
@@ -28013,6 +28167,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // it was 2 mm to 2.5 cm everywhere. A far lake or river is deeper and looks as it did.)
     let farK = smoothstep(0.25, 2.0, px);
     let wAmt = mix(smoothstep(mix(0.002, 0.04, farK), mix(0.025, 0.30, farK), depth), pud, still) * (1.0 - smoothstep(0.35, 0.8, slope) * farK);
+    ${fast ? phoneWater : `
     // ripples: two layers of noise sliding with the wind and the current, and the rings from the fine window
     let t = F.cam.w;
     let drift = wd * 0.35 ${LIQUIDS ? "* (1.0 - smoothstep(0.35, 1.7, speed)) " : ""}+ flow * 0.6;
@@ -28176,6 +28331,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
+    `}
   }
   // fire glows, and ground hot enough glows too
   // (the glow of the fire on the ground flickers. Round 2: burning ground glows orange-red in patches, as embers and
@@ -34751,7 +34907,7 @@ ${colorFunctions}
     }
   }
   var o = ${bypass ? "pow(clamp(c0,vec3f(0.),vec3f(1.)),vec3f(1./2.2))" : "tonemap(c0)"};
-  // sharpen (only at the two lowest sharpness steps, where the browser stretches a small picture to the screen; else
+  // sharpen (for reduced phone pictures and the last two desktop steps, where the browser stretches the picture; else
   // 0 and skipped): the centre and its 4 neighbours one picture texel apart, a negative lobe limited by local contrast
   // (CAS), worked on tonemapped values so the sun and the bright sky cannot halo. Worked on the luma alone (each tap's
   // luma put through the curve, one pow instead of three; the centre's luma the same way, so a flat patch of any
@@ -44448,7 +44604,7 @@ var Engine = class {
   constructor(gpu2) {
     this.gpu = gpu2;
     this.device = gpu2.device;
-    this.resLevel = cappedDisplay ? 0 : 2;
+    this.resLevel = cappedDisplay ? startResolution : 2;
     this.plantReach = 1;
     this.counts = { passes: 0, draws: 0, tris: 0, instances: 0 };
     this.frameNo = 0;
@@ -44466,7 +44622,7 @@ var Engine = class {
     this.hdrFormat = gpu2.features.has("rg11b10ufloat-renderable") ? "rg11b10ufloat" : "rgba16float";
     this._pictureSize();
     this._fitCanvas();
-    const historyScale = lightSky ? 0.3 : 0.4;
+    const historyScale = skyScale;
     this.halfW = Math.ceil(this.cw * historyScale);
     this.halfH = Math.ceil(this.ch * historyScale);
     this.cloudW = Math.ceil(this.halfW / 2);
@@ -45239,6 +45395,8 @@ var Engine = class {
     u.set(cam.viewProj, 460);
     const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
+    this.marchW = cwv;
+    this.marchH = chv;
     this._cloudPix = h / (2 * hhv);
     this._skyUniforms(u, scene2, hwv, hhv, cwv, chv);
     device.queue.writeBuffer(this.frameUBO, 0, u);
@@ -45252,7 +45410,8 @@ var Engine = class {
     p[4] = (sky.exposure || 0.72) * (1 + 0.9 * (scene2.fx ? scene2.fx.flash : 0));
     p[5] = scene2.hurt || 0;
     this.sharpen ??= ((q) => q === null ? 0.07 : +q || 0)(typeof location !== "undefined" ? new URLSearchParams(location.search).get("sharpen") : null);
-    p[6] = !bypass && this.resLevel >= 5 && this.sharpen > 0 ? this.sharpen * ss5(0.9, 0.5, w / this.cw) : 0;
+    const sharpMix = phonePace ? ss5(1, 0.86, RES_STEPS[this.resLevel]) : this.resLevel >= 5 ? ss5(0.9, 0.5, w / this.cw) : 0;
+    p[6] = !bypass && this.sharpen > 0 ? this.sharpen * sharpMix : 0;
     this._swordSeam(scene2.world.sword, cam, scene2.player, p);
     this._sunGlare(sky, cam, w, h, p);
     this._glowAndBeams(sky, cam, w, h, p);
@@ -55568,7 +55727,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.PDW3WGQ2.js"),
+    import("./fallback.DMVORSAX.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -56485,7 +56644,7 @@ async function startBenchmark(kind) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}`,
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}`,
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => {
