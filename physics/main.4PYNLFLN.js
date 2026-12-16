@@ -135,6 +135,7 @@ import {
   pilot,
   protectResolution,
   rayBake,
+  relief,
   scatter,
   sizeLabel,
   skyScale,
@@ -151,7 +152,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.WBGWBXKL.js";
+} from "./chunk.2A6EJPES.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -7624,6 +7625,28 @@ var FollowCamera = class {
   bendP = null;
   bendAim = true;
   _bt = [0, 0];
+  // A fixed inspection view for the grain comparison links. Keep the
+  // player's follow distance, pitch and collision settings intact.
+  inspectGround(x, y, z, d, pitch, aspect) {
+    this.x = x;
+    this.y = y + d;
+    this.z = z;
+    this.near = Math.min(0.1, d * 0.2);
+    this.altitude = d;
+    this.dx = 0;
+    this.dy = -Math.sin(pitch);
+    this.dz = -Math.cos(pitch);
+    lookAt(this.view, x, this.y, z, x, this.y + this.dy, z + this.dz, 0, -this.dz, this.dy);
+    perspectiveZO(this.proj, this.fov, aspect, this.near, this.far, true);
+    mul(this.viewProj, this.proj, this.view);
+    invert(this.invViewProj, this.viewProj);
+    const a = this.aim;
+    a.hit = true;
+    a.x = x;
+    a.y = y;
+    a.z = z + this.dz * d / -this.dy;
+    a.dist = d / -this.dy;
+  }
   // heightAt(x, z): solid surface height, used to keep the eye out of the ground and to find the aim point.
   update(dt, lookDX, lookDY, player2, aspect, heightAt0) {
     const bent = this.bendP && this.bendP[7] > 0;
@@ -15672,6 +15695,24 @@ var Sim = class _Sim {
     this.villageRowsN = k;
     this.villageRowsWrites++;
   }
+  // One-off setup for the macro view. R32, two rows aligned to 256 bytes.
+  async vertexHeight(x, z) {
+    const f = this.fields.H, buffer = this.device.createBuffer({ size: 512, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ });
+    try {
+      const cmd = this.device.createCommandEncoder();
+      cmd.copyTextureToBuffer(
+        { texture: f.tex[f.curAt(this.steps, this.schedule)], origin: [x - 1, z - 1, 0] },
+        { buffer, bytesPerRow: 256 },
+        [2, 2]
+      );
+      this.device.queue.submit([cmd.finish()]);
+      await buffer.mapAsync(GPUMapMode.READ);
+      const q = new Float32Array(buffer.getMappedRange());
+      return 0.25 * (q[0] + q[1] + q[64] + q[65]);
+    } finally {
+      buffer.destroy();
+    }
+  }
   // Reads a whole field back to the CPU as plain numbers (for tests; never during play).
   // Returns { data: Float32Array, ch: numbers per cell }.
   async read(name) {
@@ -21456,6 +21497,7 @@ struct VOut {
   @location(3) shore : vec3f,      // a pond at rest near the eye: x its level times y, y how sure 0..1, z how much of it to use
   @location(4) giAo : vec4f,       // Colab AAA 4-bounce GI (rgb) + Sky AO (a), evaluated per vertex (21 m/cell -> ~50x faster!)
   @location(5) bnCav : vec4f,      // Colab AAA Bent Normal (xyz) + Multi-Scale Cavity (w; <0 when inactive)
+  ${relief ? "@location(6) detailOffset:vec2f," : ""}
 }
 
 ${LAND_WGSL}fn mirrorUV(uv : vec2f) -> vec2f { let t = fract(uv * 0.5) * 2.0; return select(t, 2.0 - t, t > vec2f(1.0)); }
@@ -21522,6 +21564,7 @@ fn shoreLevel(xz : vec2f) -> vec3f {
   let hz0 = landAt(xz - vec2f(0.0, e)); let hz1 = landAt(xz + vec2f(0.0, e));
   var o : VOut;
   o.world = vec3f(xz.x, h + depth, xz.y);
+  ${relief ? "o.detailOffset=xz-F.cam.xz;" : ""}
   o.nrm = vec3f(hx0 - hx1, 2.0 * e, hz0 - hz1);
   o.water = depth;
   o.shore = shore;
@@ -21713,6 +21756,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let aa1 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph1));
   let aa2 = 1.0 - smoothstep(0.16, 0.45, fwidth(ph2));
   let px = fwidth(xz.x) + fwidth(xz.y);                                // metres a pixel spans on the ground, roughly
+  ${relief ? "let microPx=max(fwidth(v.detailOffset.x),fwidth(v.detailOffset.y));" : ""}
 
   // ---- the fields
   // (beyond the window of a world they are not read: there wk = wkM = 1, and the world's own values below replace
@@ -22599,6 +22643,44 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     let smoothSurf = clamp(1.0 - pb.rough, 0.0, 1.0);
     pbrSpec = smoothSurf * smoothSurf * pbrK * select(0.18, 0.42, pTile == 5u || pTile == 6u);
     if (pTile == 5u || pTile == 0u) { pbrGlint = smoothstep(0.62, 0.95, smoothSurf * 0.65 + pb.h * 0.35) * pbrK; }
+    ${relief ? `
+    // One local material, only within arm's reach. Reconstruct in camera
+    // space so tiny grains do not snap to the millimetre grid of world UVs.
+    if((F.raySun.w==2. || F.raySun.w==4.) && dist<1.7 && microPx<.004){
+      let fineAt=select(1u,7u,isDesert);
+      let tex=fract(F.cam.xz*8.)+v.detailOffset*8.;
+      let lod=max(0.,log2(max(1.,microPx*baseNf*6.4)));
+      ${usePbrTex ? `let fnrm=textureSampleLevel(tPbrNrm,sTri,tex,i32(fineAt),lod);
+      let fSlope=fnrm.xy*2.-1.;
+      let fH=fnrm.z;
+      let fAo=fnrm.w;` : `let grainMat=pbrMipTap(fineAt,tex,lod);
+      let fSlope=grainMat.nrm;
+      let fH=grainMat.h;
+      let fAo=grainMat.ao;`}
+      let a=pbrK*(1.-smoothstep(.48,1.7,dist))*(1.-smoothstep(.0015,.004,microPx));
+      n=normalize(n+vec3f(fSlope.x,0.,fSlope.y)*a*.69);
+      cav*=1.-a*(1.-fAo)*.64;
+      c*=1.+a*(.26*(fH-.5)+.27*(fAo-.84));
+      pbrGlint+=smoothstep(.63,.88,fH)*a*.28;
+      // Only the inch camera can see through the normal 25 cm near plane.
+      // Resolve the smallest facets there using a finer, rotated footprint
+      // from this material. Integer basis keeps seams at camera wraps closed.
+      if(dist<.125){
+        let small=vec2f(tex.x*3.-tex.y*2.,tex.x*2.+tex.y*3.)+vec2f(.24,.41);
+        let grad=max(0.,log2(max(1.,microPx*baseNf*23.)));
+        ${usePbrTex ? `let grainFine=textureSampleLevel(tPbrNrm,sTri,small,i32(fineAt),grad);
+        let f=grainFine.xy*2.-1.;
+        let faceH=grainFine.z;let faceAO=grainFine.w;` : `let grainFine=pbrMipTap(fineAt,small,grad);
+        let f=grainFine.nrm;
+        let faceH=grainFine.h;let faceAO=grainFine.ao;`}
+        let tilt=vec2f(f.x*3.+f.y*2.,-f.x*2.+f.y*3.)*.27735;
+        let weight=a*(1.-smoothstep(.046,.125,dist));
+        let facets=smoothstep(.495,.77,faceH);
+        n=normalize(n+vec3f(tilt.x,0.,tilt.y)*weight*.85);
+        c*=1.+weight*(.48*(faceH-.5)+.23*(faceAO-.96)+.13*(facets-.4));
+        pbrGlint+=facets*facets*weight*.66;
+      }
+    }` : ""}
   }
   // ---- light
   let sunDir = F.sunDir.xyz;
@@ -36340,7 +36422,8 @@ var _cache = /* @__PURE__ */ new Map();
 function aaaDisabled() {
   return typeof location !== "undefined" && new URLSearchParams(location.search).get("aaa") === "0";
 }
-function groundPackUrl() {
+function groundPackUrl(enhanced = relief) {
+  if (enhanced) return "./assets/aaa/pbrpack_v5.bin";
   const v = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("ground");
   return v === "3" ? "./assets/aaa/pbrpack_v3.bin" : "./assets/aaa/pbrpack_v4.bin";
 }
@@ -36504,6 +36587,10 @@ function groundLayersFor(biomeId, cnt) {
     take[7] = 8;
     take[6] = 4;
   }
+  if (cnt === 13) {
+    const idx = ["desert", "snow", "prairie", "jungle"].indexOf(biomeId);
+    if (idx >= 0) take[idx === 0 ? 7 : 1] = 9 + idx;
+  }
   return take;
 }
 function groundHeader(bytes) {
@@ -36539,10 +36626,10 @@ async function decodeGround(bytes, header, biome, maxSize) {
   const decoded = take.slice(0, Math.min(layers, 8)).map((t) => got[t]);
   return { decoded, dstN, pbrVer: version, fileLayers: layers, bytes: bytes.byteLength };
 }
-async function readGround(biome, usePbrTex, maxBindBytes) {
+async function readGround(biome, usePbrTex, maxBindBytes, enhanced = relief) {
   if (typeof createImageBitmap !== "function") return { status: "image decoder unavailable" };
   if (typeof fetch !== "function") return { status: "fetch unavailable" };
-  const url = groundPackUrl();
+  const url = groundPackUrl(enhanced);
   const retry = typeof location === "undefined" || new URLSearchParams(location.search).get("packretry") !== "0";
   let first = "";
   for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
@@ -36555,13 +36642,14 @@ async function readGround(biome, usePbrTex, maxBindBytes) {
         else {
           reason = "HTTP " + (response.status || "error");
           if (response.status !== 408 && !(response.status >= 500) || response.headers?.has("retry-after")) {
+            if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, false);
             return { status: first ? first + " then " + reason : reason };
           }
         }
       }
       if (bytes) {
         const header = groundHeader(bytes);
-        if (header) {
+        if (header && (!enhanced || header.layers === 13)) {
           let maxSize = pbrRequestedSize();
           const tileBytes = maxSize * maxSize * 341 / 256 * 8;
           if (!usePbrTex && maxSize === 1024 && Math.min(header.layers, 8) * tileBytes > Math.min(maxBindBytes || 134217728, 12e7)) maxSize = 512;
@@ -36576,6 +36664,7 @@ async function readGround(biome, usePbrTex, maxBindBytes) {
       console.warn("Ground pack:", reason, error?.message);
     }
     _cache.delete(url);
+    if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, false);
     if (first) return { status: first + " then " + reason };
     first = reason;
   }
@@ -37361,7 +37450,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid, canopy: pine2.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
-    groundPack: hasPbr ? `${groundPackUrl().split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
+    groundPack: hasPbr ? `${groundPackUrl(pb.layers === 13).split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
+    micro: hasPbr && pb.layers === 13 && !!wp?.bakeSun,
     hasArt,
     hasFoliage,
     folVer: fg.folVer,
@@ -40305,6 +40395,7 @@ var Engine = class {
       } else this.wake.reset();
     }
     if (this.aaa.bakeSun) u.set(this.aaa.bakeSun, 596);
+    if (this.aaa.micro) u[599] += 1;
     u[603] = 0;
     if (lightPower && scene2.light?.power > 0) {
       scene2.light.write(u, this.frameUBO.u32, this.weatherCount);
@@ -50310,6 +50401,7 @@ var pacer = new Pacer();
 var events = new EventLog();
 var player = new Player();
 var camera = new FollowCamera();
+var grainView = null;
 var AVAILABLE = /* @__PURE__ */ new Set(["desert", "snow", "prairie", "jungle", "test"]);
 var gpu = null;
 var engine = null;
@@ -50654,7 +50746,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.V7XIKJ3G.js"),
+    import("./fallback.WIWNUMP2.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -50798,7 +50890,12 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     }
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
-    if (far) {
+    closeGrain();
+    if (dawn && !params.has("bench") && params.get("at") === "grain" && (m.id === "snow" || m.id === "desert")) {
+      const x = m.id === "snow" ? 1008 : 1764, z = m.id === "snow" ? 2208 : 1572;
+      grainView = { x, z, y: 0, near: camera.near };
+      player.place(x + 6, map.solidAt(x + 6, z + 6), z + 6, 0);
+    } else if (far) {
       const sx = far.x - map.world.x0, sz = far.z - map.world.z0;
       player.place(sx, map.solidAt(sx, sz), sz, far.yaw);
       camera.yaw = far.yaw;
@@ -50880,6 +50977,11 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       world.time = 0;
     }
     camera.update(1 / 30, 0, 0, player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+    if (grainView) {
+      const a = grainView;
+      a.y = await engine.sim.vertexHeight(a.x / map.cell, a.z / map.cell);
+      showGrain(a);
+    }
     const burst = engine.timer ? gpu.software ? 2 : 160 : 0, calFrames = burst > 2 ? 40 : 5;
     const cal = { ref: [], unit: [] };
     if (engine.timer) engine.timer.onResult = (no, ms) => {
@@ -50906,7 +51008,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     shell.loaded();
     shell.inGame(true);
     touch.layout();
-    if (!bench && !params.has("nogov")) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
+    if (grainView) shell.toast("One inch above the ground \xB7 Move to return", 5e3);
+    else if (!bench && !params.has("nogov")) shell.toast("Choose a power \xB7 set its size on the right \xB7 hold the big button and slide your thumb to send it", 7e3);
     if (!bench && folk && folk.city && !far && !cityTold) {
       cityTold = true;
       setTimeout(() => {
@@ -51105,6 +51208,15 @@ function followWindow() {
   world.splashes.shift(dx, dz);
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
 }
+function showGrain(a) {
+  camera.inspectGround(a.x, a.y, a.z, 0.0254, 1.25, canvas.clientWidth / Math.max(1, canvas.clientHeight));
+}
+function closeGrain() {
+  if (grainView) {
+    camera.near = grainView.near;
+    grainView = null;
+  }
+}
 function frame(t, interval) {
   if (!playing || paused) return;
   if (gpu.readback && gpu.readback.busy) return;
@@ -51221,7 +51333,9 @@ function frame(t, interval) {
   camera.bendP = powers.bends.length && bendParams(powers.bends[0], BEND_P) ? BEND_P : null;
   camera.bendAim = powers._hold !== "bend";
   camera.farAim = input.sel === SPACE && !input.sword;
-  camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
+  if (grainView && (input.lookDX || input.lookDY || input.moveX || input.moveY || input.jumpPressed || input.flyPressed || input.cast.pressed)) closeGrain();
+  if (grainView) showGrain(grainView);
+  else camera.update(dt, input.lookDX, input.lookDY, camVia >= 0 ? viaPlayer() : player, canvas.clientWidth / Math.max(1, canvas.clientHeight), heightAt);
   {
     const a = camera.aim, wp = engine.worldPos, dr = engine.cloudDrift;
     airAim(
