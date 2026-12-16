@@ -9,6 +9,7 @@
 // keeping painted.js strictly inside the 16-texture mobile budget for locked 30 fps on Samsung Galaxy S23 Ultra.
 // Pass ?aaa=0 in the URL to disable all AAA packs for instant A/B comparison.
 
+import { pineTrial, readPine } from './pine.js';
 const MAGIC_WP = 0x50574D42; // 'BMWP'
 const MAGIC_PB = 0x42504D42; // 'BMPB'
 const MAGIC_WA = 0x41574D42; // 'BMWA' (WorldArt: Flora, Fauna, Villages & Hero AI PBR 2D-Array!)
@@ -470,7 +471,7 @@ async function parseWorldArtPack(device, buf) {
 //     nrm: R = Marigold Normal.x, G = Normal.z, B = Overlap Micro-AO
 //     msk: R = BiRefNet Cutout Alpha, G = Subsurface Translucency, B = Roughness
 // Uses Castano/UE5 Alpha-Coverage-Preserving Mipmaps so distant tree canopies stay lush and NEVER thin out!
-async function parseFoliagePack(device, buf) {
+async function parseFoliagePack(device, buf, pine) {
   let LAYERS = 8, folVer = 0;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
@@ -494,7 +495,10 @@ async function parseFoliagePack(device, buf) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          // The snow map has no banana or palm. Reuse these two layers
+          // and their mip generator without disturbing juniper in layer 1.
+          const replacement = pine && ver === 3 && (t === 5 ? pine.nearMaps : t === 2 ? pine.midMaps : null);
+          jobs.push(replacement || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -670,7 +674,7 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
 // 12-Species 8x8 Hemispherical Octahedral 3D Tree Impostors (tree_impostors_v1.bin, BMIM v1):
 //   12 layers x 3 opaque WebP/PNG streams: alb (RGB), nrm (local-space XYZ), msk (R=Cutout Alpha, G=Canopy AO).
 //   Capped at 4 mip levels so mipmaps NEVER bleed across neighboring 8x8 octahedral view cells!
-async function parseImpostorPack(device, buf) {
+async function parseImpostorPack(device, buf, pine) {
   const LAYERS = 12;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
@@ -691,7 +695,8 @@ async function parseImpostorPack(device, buf) {
           const bA = buf.subarray(off, off + lenA); off += lenA;
           const bB = buf.subarray(off, off + lenB); off += lenB;
           const bC = buf.subarray(off, off + lenC); off += lenC;
-          jobs.push(Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          jobs.push(pine && t === 1 ? pine.farMaps :
+            Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -866,7 +871,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const off = aaaDisabled();
   const validBiome = biomeId === 'desert' || biomeId === 'prairie' || biomeId === 'snow' || biomeId === 'jungle';
   const fetchFirst = async (a, b) => (await fetchBin(a, false)) || (await fetchBin(b, false));
-  const [wpBuf, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+  const trial = !off && typeof location !== 'undefined' && pineTrial(biomeId, new URLSearchParams(location.search));
+  const [wpBuf, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
     validBiome ? fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`, true) : Promise.resolve(null),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
@@ -875,13 +881,15 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin('./assets/aaa/tree_impostors_v1.bin', false),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
     fetchBin('./assets/aaa/fluidfx_v1.bin', false),
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize()) : null,
   ]);
+  const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const wp = parseWorldPack(wpBuf);
   const [pb, wa, fg, im, fx] = await Promise.all([
     uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
-    parseFoliagePack(device, fgBuf),
-    parseImpostorPack(device, imBuf),
+    parseFoliagePack(device, fgBuf, pine),
+    parseImpostorPack(device, imBuf, pine),
     parseFluidFxPack(device, fxBuf),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
@@ -922,6 +930,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fluidFxTex: fx.fluidFxTex,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,
     groundStatus: ground.status,
+    pine: pine && hasFoliage && hasImpostors ? { close: pine.close, mid: pine.mid } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
     groundPack: hasPbr ? `${groundPackUrl().split('/').pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : 'none',

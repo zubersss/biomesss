@@ -27,6 +27,14 @@ Run `node tools/pack-village.mjs` to rebuild `site/assets/village-v1.bin` from t
 
 Use `?homes=0` for the previous models. The same fallback works if the file fails to load. Details switch at 45 m for villagers and 100 m for houses. Expect a silhouette change there. Tents, wells, half-destroyed buildings, separated pieces, and the far village use their previous models. Test village walking, a close approach from above and a damaged village on the phone. The reduced WebGL2 exploration mode has no village simulation.
 
+## Snow pine phone trial
+
+[Open the grove](https://zubersss.github.io/biomesss/physics/?place=snow&at=pines&pine=1) or [compare the same starting position](https://zubersss.github.io/biomesss/physics/?place=snow&at=pines&pine=0). The standard game stays unchanged unless the snow map and `pine=1` are selected. The WebGL2 exploration mode keeps its own forest. The snow Costs report identifies whether the trial loaded. The benchmark starts in its usual position.
+
+Run `node tools/pack-pine.mjs` to rebuild the optional [pine asset](../site/assets/pine-v1.bin) from `site/collection/pine.glb`. Keep the [LOLIPOP attribution and adaptation details](../site/assets/pine-credits.txt) with it. The converter uses Meshoptimizer on the trunk and branches. It preserves the leaf UVs, projects the same tree from four directions for the middle crown, and bakes 64 views into a 512 px sheet for far trees.
+
+The close mesh has 666 triangles. At about 40 m by chunk, including camera elevation, the renderer switches to 65. The existing two-triangle view takes over by apparent height. Snow has no palms or bananas, so their two foliage array slots can hold the trial needles and mid views. Juniper retains its own material. The same three meshes share the existing tree batches, wind, weather, visibility, shadow and damage paths. The leaf depth and colour draws both process needle triangles, so the scene triangle counts can rise near a grove. Look for changes in shape during the transitions. Douglas fir and larch keep their original artwork.
+
 ## Asset sources and changes
 
 The source files were checked against Git blob IDs from these pinned revisions. Locations are relative to the linked directories. No source scene scripts or external model hosts are required on the phone.
