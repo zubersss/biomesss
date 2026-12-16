@@ -59,7 +59,8 @@
 // window moves. What befell a village (houses broken or burnt, people swallowed, what it knows) is remembered for as
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
-import { orbit } from '../core/mobile.js';
+import { orbit, packing } from '../core/mobile.js';
+import { roofSnow } from '../core/roof-snow.js';
 import { columnAir,carryArc } from '../core/orbit.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
@@ -1062,7 +1063,8 @@ export class Folk {
       { const pull = hyp(d[a + 9], d[a + 11]); if (pull > 30) h.damage = Math.min(1, h.damage + (pull - 30) / 45 * dt * 0.35); }
       if (shock > 0.45) h.damage = Math.min(1, h.damage + (shock - 0.45) * 1.2 * dt * 6);
       if (temp > 2) h.ice = Math.max(0, h.ice - dt * 0.05 * (1 + temp / 10));
-      h.snowRoof = this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
+      h.snowRoof = packing ? roofSnow(h.snowRoof,dt,temp,wind,shock,g,d[a+18],h.fire)
+        : this.place.snow ? clamp(h.snowRoof + (temp > 3 ? -dt * 0.2 : dt * 0.02), 0, 1) : clamp(d[a + 18] * 4, 0, 1);
     }
     for (let k = 0; k < this._nEv; k++) {
       const e = this._evs[k], dd = hyp(e.x - h.x, e.z - h.z);

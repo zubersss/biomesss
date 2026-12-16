@@ -6,7 +6,7 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
-import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields } from './core/mobile.js';
+import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -1050,6 +1050,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
         ...(fields ? ['Meadow · tall ribbons and wildflowers · fields=1'] : []),
+        ...(dawn ? [`Gather · packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?
           'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),

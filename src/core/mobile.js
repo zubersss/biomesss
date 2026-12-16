@@ -56,6 +56,8 @@ export const sameHomes = homes && q.get('samehomes') !== '0';
 export const wallCore = sameHomes && q.get('interior') !== '0';
 export const meadow = q.get('meadow') !== '0';
 export const fields = meadow && (q.get('fields') === '1' || (dawn && q.get('fields') !== '0'));
+export const packing = orbit && q.get('packing') !== '0';
+export const grains = dawn && q.get('grains') !== '0';
 export const scatter = q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';
 export const film = phaseOn(5,'pp');

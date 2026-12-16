@@ -2,7 +2,7 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village, homes, wallCore } from '../../core/mobile.js';
+import { wildlife, village, homes, wallCore, packing } from '../../core/mobile.js';
 import { tailoring, architecture, paving, villageMap } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
@@ -1293,7 +1293,13 @@ fn canon(style : i32) -> vec3f {
     if (zone == 5) { q.y = p0.y * heap; } else if (zone == 6) { q.y = -h3.z - 0.1; } else { q.y = p0.y * Hw * 0.8 * d2; }
   }
   let loc = q;
-  if (a.w > 0.5 && (a.w < 2.0 || roof)) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  if (a.w > 0.5 && (a.w < 2.0 || roof)) {
+    ${packing ? `// More settles on the sheltered eave. Use the same position
+    // for coincident vertices so the seams stay shut.
+    let slope=clamp(dot(toWorld(q,h0.w).xz,F.wind.xy)*1.8/max(W,D),-1.,1.);
+    q.y+=clamp(h3.y,0.,1.)*(.16+.075*slope);`
+    : 'q.y += clamp(h3.y, 0.0, 1.0) * 0.14;'}
+  }
   ${homes ? `let code=i32(a.w);
   o.sheet=vec3f(f32(code & 1023)*0.5,f32((code >> 10) & 1023)*0.5,f32(code >> 20));` : ''}
   if (!rubble) {
@@ -1521,7 +1527,9 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   base = mix(base, vec3f(0.035, 0.03, 0.028), smoothstep(0.35, 1.0, soot) * 0.9);
   base = mix(base, vec3f(0.72, 0.85, 0.97), v.fx.z * 0.7); gloss += v.fx.z * 0.9;
   let snowy = v.fx.w * smoothstep(0.3, 0.6, n.y) * select(0.0, 1.0, roofish || (style == 0 && part != 8));
-  base = mix(base, vec3f(0.92, 0.94, 0.97), clamp(snowy * (1.2 - 0.4 * hash3(floor(v.world * 2.0))), 0.0, 1.0));
+  ${packing ? `let cap=clamp(snowy*(1.03-.23*dot(n.xz,F.wind.xy)),0.,1.);
+  base=mix(base,vec3f(.82,.90,1.)*(.93+.07*n.y),cap);`
+  : 'base = mix(base, vec3f(0.92, 0.94, 0.97), clamp(snowy * (1.2 - 0.4 * hash3(floor(v.world * 2.0))), 0.0, 1.0));'}
   // burning: the windows and door glow orange and flicker; a heap's embers glow
   let fl = 0.6 + 0.4 * sin(t * 17.0 + seed * 30.0 + L.x * 2.0) * sin(t * 6.3 + L.y * 3.0);
   let glow = v.fx.y * glowAt * fl * vec3f(3.0, 1.1, 0.22);

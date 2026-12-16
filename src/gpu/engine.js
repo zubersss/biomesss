@@ -15,7 +15,8 @@ import { MoteField, MOTE_FLOATS } from '../core/motes.js';
 import { motes } from '../core/mobile.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower, castShadow } from '../core/mobile.js';
+import { scatter, lightPower, castShadow, grains } from '../core/mobile.js';
+import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
 import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds} from '../core/mobile.js';
@@ -430,8 +431,10 @@ export class Engine {
     const hasFluidFx = !!this.aaa.hasFluidFx;
     this.scatter = scatter && cappedDisplay ? new ScatterBudget() : null;
     this.partCards = device.createBuffer({ label: 'particle cards', size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
-    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true)]);
-    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards]);
+    this.grainIds = grains ? grainBuffer(device) : null;
+    const grainBinding=grains ? [this.grainIds] : [];
+    this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true), ...(grains ? [L.buf(4,'v',true)] : [])]);
+    this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards,...grainBinding]);
     this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {
       topology: 'triangle-strip',
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
@@ -439,10 +442,10 @@ export class Engine {
     // the particles' look (PARTICLE_LOOK), run after the clouds' picture of the frame is made: its own layouts (seen by
     // compute), a frame group per cloud history picture, and the particles read, the cards written
     this.lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
-    this.lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c')]);
+    this.lPartAir = layout(device, 'particles air', [L.buf(0, 'c', true), L.buf(1, 'c'), ...(grains ? [L.buf(2,'c')] : [])]);
     this.pPartAir = await computePipeline(device, 'particles air', [this.lPartAirFrame, this.lPartAir], particleLookShader(hasFluidFx, aaa.fluidV2));
     this.bgPartAirFrame = this.cloudHist.map((t, i) => bindGroup(device, 'particles air frame ' + i, this.lPartAirFrame, [this.frameUBO, t.view, this.sCloudPic]));
-    this.bgPartAir = bindGroup(device, 'particles air', this.lPartAir, [this.sim.particleBuf, this.partCards]);
+    this.bgPartAir = bindGroup(device, 'particles air', this.lPartAir, [this.sim.particleBuf, this.partCards,...grainBinding]);
 
     // ---- dust devils
     this.lDevil = layout(device, 'devils', [L.tex(0, 'f'), L.samp(1, 'f')]);
@@ -819,9 +822,11 @@ export class Engine {
     // ---- the look of every particle (its colour, lit and through the air, and its card's size and facing), once per
     // particle instead of once per corner, from this frame's cloud picture and the particles' step (the drawing's gate)
     if (this.parts.particles && this.parts.sim) {
+      if (grains) { enc.clearBuffer(this.grainIds,4,4); enc.clearBuffer(this.grainIds,16,4); }
       const ap = enc.beginComputePass(timer ? timer.compute(this._tPartAir) : undefined);
       ap.setPipeline(this.pPartAir); ap.setBindGroup(0, this.bgPartAirFrame[cur]); ap.setBindGroup(1, this.bgPartAir);
       ap.dispatchWorkgroups(Math.ceil(visiblePool / 64)); ap.end();
+      if (grains) this.sim.countGrains(enc,this.grainIds);
     }
 
     // ---- the view through a doorway of space (from the eye carried through it), before the picture that shows it
@@ -871,6 +876,7 @@ export class Engine {
     }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, visiblePool); c.draws++; c.tris += visiblePool * 2;
+      if (grains) { mp.drawIndirect(this.grainIds,0); c.draws++; c.tris+=2*this.sim.census[0]; }
     }
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather); mp.setVertexBuffer(0,this.weatherVB);

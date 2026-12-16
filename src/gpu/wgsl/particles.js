@@ -1,5 +1,6 @@
 import { FRAME, SKY } from './common.js';
-import { scatter, meadow, wideLight, orbit } from '../../core/mobile.js';
+import { scatter, meadow, wideLight, orbit, grains, packing } from '../../core/mobile.js';
+import { grainList, grainCollect, grainDraw } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
@@ -27,6 +28,7 @@ ${SKY}
 ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
+${grains ? grainList : ''}
 // How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
 // stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
 fn paceAt(xz : vec2f) -> f32 {
@@ -68,7 +70,15 @@ fn paceAt(xz : vec2f) -> f32 {
                let tw = pow(max(sin(F.cam.w * (7.0 + own * 40.0) + own * 300.0), 0.0), 12.0);
                col = vec4f(mix(vec3f(0.36, 0.78, 0.70), vec3f(0.62, 0.95, 0.90), fract(own * 37.0)) * (1.0 + 3.5 * tw) + vec3f(1.6) * tw, 0.85); shape = 1.0;
              } }
-    case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85); }
+    case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85);
+      ${packing ? `// The rotating snow's tangent and latitude give a soft
+      // normal without a density lookup. Keep some blue sky in shadow.
+      if (pt.life>9. && pt.life<11.) {
+        let up=grainLatitude(own);
+        let n=vec3f(pt.vel.z,0.,-pt.vel.x)/max(.06,length(pt.vel.xz))*sqrt(max(0.,1.-up*up))+vec3f(0.,up,0.);
+        let sun=clamp(.45+.61*dot(n,F.sunDir.xyz),0.,1.);
+        col=vec4f(mix(vec3f(.39,.57,.81),vec3f(1.,.985,.94),sun),.97);
+      }` : ''} }
     case 3 { shape = 1.0;
              // (the place gives the leaves their colour: autumn reds and golds in a forest, green and straw from palms)
              col = vec4f(mix(F.leaf.rgb, mix(mix(vec3f(0.80, 0.28, 0.06), vec3f(0.90, 0.62, 0.10), fract(own * 7.3)), vec3f(0.55, 0.16, 0.05), step(0.7, own)), F.leaf.a) * (0.75 + 0.5 * fract(own * 3.1)), 1.0); }
@@ -139,6 +149,7 @@ fn paceAt(xz : vec2f) -> f32 {
   }` : ''}
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  ${packing?'if (kind==2 && pt.life>9. && pt.life<11.) { size*=1.28; }':''}
   ${orbit?`// A petal's full face is visible at rest. In fast flow, the
   // curled edge and its changing orientation reduce projected area.
   if(kind==3 || kind==11 || kind==15){
@@ -178,7 +189,7 @@ fn paceAt(xz : vec2f) -> f32 {
   ${fluidV2 ? `// Rain and snowfall enter 8-25 m above the eye. Hide the birth
   // plane and leave distant precipitation to the storm haze. Ground
   // impacts and snow torn from the ground keep their immediate response.
-  if (kind == 2 || kind == 4) {
+  if (${packing ? '(kind == 2 && pt.life<=9.)' : 'kind == 2'} || kind == 4) {
     let rain=kind==4;
     let birth=select(9.,4.,rain)-pt.life;
     fade *= smoothstep(0.,select(.86,.42,rain),birth);
@@ -276,6 +287,7 @@ fn paceAt(xz : vec2f) -> f32 {
     }
   }
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
+  ${grains ? grainCollect.replace('$GRIT',String(GLASS_GRIT)) : ''}
 }
 `;
 }
@@ -292,8 +304,10 @@ ${PART_CARD}
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
 struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
+${grains ? grainDraw : ''}
 // (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
+  ${grains ? 'if(vi>=4u) { return grainVertex(vi,ii); }' : ''}
   var o : VOut;
   let rise = cards[ii].rise;
   if (rise.w > 0.5) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }

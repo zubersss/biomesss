@@ -1054,7 +1054,16 @@ export class Sim {
     return n;
   }
 
-  // Call after the frame's commands were submitted: starts reading the probe values back (they arrive a frame or two later).
+  // Kind zero never represents a live particle. Reuse those two slots
+  // in this frame's pending readback for the indirect count and coverage.
+  countGrains(enc,ids) {
+    const r=this._pending;
+    if (!r) return;
+    enc.copyBufferToBuffer(ids,4,r.buf,this.probeBytes,4);
+    enc.copyBufferToBuffer(ids,16,r.buf,this.probeBytes+64,4);
+  }
+
+  // Start the probe reads after the frame has been submitted.
   afterSubmit() {
     const tr = this.censusRead;
     if (tr && tr.pending) {
@@ -1097,7 +1106,7 @@ export class Sim {
       // after a jump to another place, the answers still on their way are about the old one: let them pass
       if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;
       // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
-      let all = 0; for (let k = 17; k < 31; k++) all += c[k];
+      let all = 0; for (let k = 16; k < 31; k++) all += c[k];
       this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       // ... and capped: new puffs are born freely up to one screen's worth, and not at all from two and a half.
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));
