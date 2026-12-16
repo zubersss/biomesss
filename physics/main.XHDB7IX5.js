@@ -156,6 +156,7 @@ import {
   taperAt,
   tempest,
   timeShown,
+  transport,
   twilight,
   valleyFlow,
   village,
@@ -164,7 +165,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.7F3JRYOX.js";
+} from "./chunk.PAPH7BOI.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -22838,6 +22839,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   c = mix(c, mix(F.pal[11].rgb, vec3f(0.85, 0.82, 0.76), 0.5), clamp(ringDust, 0.0, 0.8));
 
   c *= farTone;
+  ${transport ? `// Finer relief no longer resolves in flight. Use the already
+  // filtered, world-anchored 41 and 331 metre bands instead of
+  // looking up the close material again at a larger scale.
+  let reliefFar=smoothstep(.13,.65,px)*(1.-max(ice,glass))*(1.-.74*canopy);
+  let strata=(nMid.r-nMid.b)*.28+(nFar.g-nFar.r)*.32;
+  c*=1.+reliefFar*clamp(strata,-.15,.15);` : ""}
   // ---- Colab AI Photorealistic 8-Material Mipmapped Terrain PBR (SDXL + Marigold AI Normals, Roughness, Height & AO!)
   // Tiles: 0=Desert Sand Ripples, 1=Red Sandstone Cliffs, 2=Cracked Alkali Mud, 3=Prairie Loam & Grass Thatch,
   //        4=Alpine Granite Rock, 5=Snow Sastrugi & Ice Crystals, 6=Wet Jungle Basalt, 7=Tropical Rainforest Floor
@@ -22866,8 +22873,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     } else if (mudK > 0.34) {
       pTile = 2u; pScale = 2.6; pNrmW = 0.62; pAlbW = 0.88;
     } else if (sandCover > 0.42) {
-      pTile = 0u; pScale = 2.5; pNrmW = 0.58 * (1.0 - 0.55 * tread); pAlbW = 0.84;
-      pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));
+      pTile = 0u; pScale = ${transport ? "3.25" : "2.5"}; pNrmW = 0.58 * (1.0 - 0.55 * tread); pAlbW = 0.84;
+      ${transport ? `// Move the grid origin in whole tiles. At the 10 km world
+      // offset a single float increment used to cover several close pixels.
+      let centre=floor(F.cam.xz);
+      let offset=F.world.xy+centre;
+      let delta=v.detailOffset+fract(F.cam.xz);
+      let side=vec2f(-wd.y,wd.x);
+      let origin=fract(vec2f(dot(offset,wd),dot(offset,side))/pScale);
+      // Uneven wind combs out short ridges. Both warps are world-locked.
+      pCoord=vec2f(dot(delta,wd),dot(delta,side))+origin*pScale+
+        .38*(nMid.gb-.5)+.135*(nNear.ab-.5);` : `pCoord = vec2f(dot(pCoord, wd), dot(pCoord, vec2f(-wd.y, wd.x)));`}
     } else if (rockAmt > 0.34 || slope > 0.48) {
       pTile = select(select(4u, 6u, isJungle), 1u, isDesert);
       pScale = 4.2; pNrmW = 0.74; pAlbW = 0.90;
@@ -22883,17 +22899,18 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(px * 0.68 * baseNf / pScale, 1.0)), 0.0);
+    let lodP = max(log2(max(${transport ? "microPx * .94" : "px * 0.68"} * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
     let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
-    let lodP = log2(max(px * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
+    let lodP = log2(max(${transport ? "microPx * 1.22" : "px"} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
     let pb = pbrMipTap(pTile, pUv, lodP);`}
     // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;
     let pbrLuma = max(dot(pbrLin, vec3f(0.2126, 0.7152, 0.0722)), 0.018);
     let cLum = max(dot(c, vec3f(0.2126, 0.7152, 0.0722)), 0.015);
-    let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * 0.82 + 0.24, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
+    // Match exposure without dividing away most of the material grain.
+    let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * ${transport ? "0.63 + 0.39" : "0.82 + 0.24"}, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
     let pbrTint = c * clamp(pbrLuma * 2.8, 0.38, 1.48);
     c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
@@ -36757,8 +36774,8 @@ var _cache = /* @__PURE__ */ new Map();
 function aaaDisabled() {
   return typeof location !== "undefined" && new URLSearchParams(location.search).get("aaa") === "0";
 }
-function groundPackUrl(enhanced = relief) {
-  if (enhanced) return "./assets/aaa/pbrpack_v5.bin";
+function groundPackUrl(version) {
+  if (version > 4) return "./assets/aaa/pbrpack_v" + version + ".bin";
   const v = typeof location === "undefined" ? "" : new URLSearchParams(location.search).get("ground");
   return v === "3" ? "./assets/aaa/pbrpack_v3.bin" : "./assets/aaa/pbrpack_v4.bin";
 }
@@ -36961,10 +36978,11 @@ async function decodeGround(bytes, header, biome, maxSize) {
   const decoded = take.slice(0, Math.min(layers, 8)).map((t) => got[t]);
   return { decoded, dstN, pbrVer: version, fileLayers: layers, bytes: bytes.byteLength };
 }
-async function readGround(biome, usePbrTex, maxBindBytes, enhanced = relief) {
+async function readGround(biome, usePbrTex, maxBindBytes, version = transport ? 6 : relief ? 5 : 4) {
   if (typeof createImageBitmap !== "function") return { status: "image decoder unavailable" };
   if (typeof fetch !== "function") return { status: "fetch unavailable" };
-  const url = groundPackUrl(enhanced);
+  const url = groundPackUrl(version);
+  const enhanced = version > 4;
   const retry = typeof location === "undefined" || new URLSearchParams(location.search).get("packretry") !== "0";
   let first = "";
   for (let attempt = 0; attempt < (retry ? 2 : 1); attempt++) {
@@ -36977,7 +36995,7 @@ async function readGround(biome, usePbrTex, maxBindBytes, enhanced = relief) {
         else {
           reason = "HTTP " + (response.status || "error");
           if (response.status !== 408 && !(response.status >= 500) || response.headers?.has("retry-after")) {
-            if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, false);
+            if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, version - 1);
             return { status: first ? first + " then " + reason : reason };
           }
         }
@@ -36991,7 +37009,7 @@ async function readGround(biome, usePbrTex, maxBindBytes, enhanced = relief) {
           reason = "image decode failed";
           const data = await decodeGround(bytes, header, biome, maxSize);
           _cache.set(url, bytes);
-          return { ...data, status: first ? "recovered after " + first : "ready" };
+          return { ...data, url, status: first ? "recovered after " + first : "ready" };
         }
         reason = "invalid ground file (" + bytes.byteLength + " bytes)";
       }
@@ -36999,7 +37017,7 @@ async function readGround(biome, usePbrTex, maxBindBytes, enhanced = relief) {
       console.warn("Ground pack:", reason, error?.message);
     }
     _cache.delete(url);
-    if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, false);
+    if (enhanced) return readGround(biome, usePbrTex, maxBindBytes, version - 1);
     if (first) return { status: first + " then " + reason };
     first = reason;
   }
@@ -37806,7 +37824,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid, canopy: pine2.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
     // 6302358 bytes' | 'none' (the bytes tell two builds of one name apart)
-    groundPack: hasPbr ? `${groundPackUrl(pb.layers === 13).split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
+    groundPack: hasPbr ? `${ground.url.split("/").pop()}, ${pb.layers} layers, ${pb.bytes} bytes` : "none",
     micro: hasPbr && pb.layers === 13 && !!wp?.bakeSun,
     hasArt,
     hasFoliage,
@@ -51135,7 +51153,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.6VFCZJL5.js"),
+    import("./fallback.6RCL4SEC.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);

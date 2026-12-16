@@ -6118,6 +6118,7 @@ var steadySky = dawn && q.get("steady") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
 var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
+var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
@@ -36514,6 +36515,7 @@ export {
   corona,
   valleyFlow,
   relief,
+  transport,
   forestLight,
   boughs,
   orbit,
