@@ -6181,6 +6181,11 @@ var Governor = class {
       this.wait--;
       if (!saturated) return;
     }
+    const pool = this.phoneParticles;
+    if (pool && pool.level > 0 && this.frame >= pool.blockedUntil && this.lateRecent < 0.5 && this.util < 0.86 && this.utilLong < 0.86) {
+      this._begin(pool, pool.level - 1, 1, "recover phone particles", this.work);
+      return;
+    }
     const compact = this.compactPixels;
     if (compact && compact.level > compact.min && this.frame >= compact.blockedUntil && this.frame - this.lastTrouble > 150 && this.lateRecent < 1 && this.util < 0.65 && this.utilLong < 0.65) {
       this._begin(compact, compact.level - 1, 1, "recover phone resolution", this.work);
@@ -6235,7 +6240,7 @@ var Governor = class {
     if (age <= t.settle) return;
     if (late) t.lateDuring++;
     if (this.heldAt >= t.start) t.held = true;
-    let full = saturated || t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78;
+    let full = t.dir > 0 && k === this.phoneParticles ? this.util > 0.96 && this.utilLong > 0.94 : saturated || t.dir > 0 && age >= t.settle + t.measure + t.ext && this.util > 0.78;
     const lateFail = t.lateDuring >= 2 + t.lateBefore * (age - t.settle) / 90 * 1.5;
     if (t.dir > 0 && full && !lateFail && this._lagging() && t.ext < 60) {
       if (age >= t.settle + t.measure + t.ext) t.ext += 30;
@@ -6472,7 +6477,8 @@ var Governor = class {
       } else {
         let need = this.work - fit - k.gainMs[k.level];
         save = this._rankGain(k, k.level);
-        while (to < k.levels - 1 && to - k.level < 3 && need > 0) {
+        const steps = k === this.phoneParticles ? 1 : 3;
+        while (to < k.levels - 1 && to - k.level < steps && need > 0) {
           need -= k.gainMs[to];
           loss += k.loss[to];
           save += this._rankGain(k, to);
@@ -6565,6 +6571,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   const limit = clarity && !params2.has("res") ? params2.get("clarity") === "1" ? 1 : phonePace ? 5 : 3 : resSteps.length;
   const forestStart = canopyFit && phonePace && engine2.map?.meta?.id === "jungle" && !params2.has("res") && !params2.has("nogov") && params2.get("clarity") !== "1";
   const responsive = phonePace && params2.get("startfit") !== "0";
+  const poolFit = responsive && params2.get("poolfit") !== "0";
   const start = forestStart && engine2.resLevel === 2 && engine2.cw * engine2.ch * pixels[2] > 56e4 ? 3 : engine2.resLevel;
   const resolution = governor2.addKnob({
     name: "resolution",
@@ -6583,7 +6590,7 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
     if (responsive && forestStart && governor2.frame < 45 && resolution.level === 2 && engine2.cw * engine2.ch * pixels[2] > 56e4) governor2.force("resolution", 3);
     governor2.settle();
   };
-  governor2.addKnob({
+  const particles = governor2.addKnob({
     name: "particles",
     kind: "work",
     levels: 3,
@@ -6594,10 +6601,12 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
       engine2.sim.particleCount = engine2.sim.maxParticles >> l;
     },
     context: responsive ? (ctx, k) => {
-      if (engine2.sim.seeThrough < 0.025 || governor2.utilLong < 0.94 && governor2.lateRecent < 0.03)
+      const comfortable = poolFit ? governor2.utilLong < 1 && governor2.lateRecent < 3 : governor2.utilLong < 0.94 && governor2.lateRecent < 0.03;
+      if (engine2.sim.seeThrough < 0.025 || comfortable)
         k.uselessUntil = Math.max(k.uselessUntil, governor2.frame + 2);
     } : null
   });
+  if (poolFit) governor2.phoneParticles = particles;
   governor2.addKnob({ name: "simulation", kind: "work", levels: 3, level: phonePace ? 2 : 1, loss: [0.6, 10], gain: 1.5, apply: (l) => engine2.sim.setSchedule(l) });
   const phoneClouds = phonePace && !params2.has("clouds");
   governor2.addKnob({ name: "clouds", kind: "work", levels: 4, level: phoneClouds ? 3 : 0, min: phoneClouds ? 2 : 0, loss: [1.2, 3.5, 5], gain: 0.25, apply: (l) => {
@@ -27601,6 +27610,60 @@ var Plants = class {
   }
   // The window has moved: its plants are new (pl: as map.plants). The places are written again (into a bigger
   // buffer when they no longer fit), and each kind takes its new chunks.
+  // A large jungle window can contain over 750,000 plants. Prepare its
+  // size and lookup tables off the move frame, never editing the live ones.
+  prepareReload(pl, until) {
+    if (!this.pipeline || !this.pCut || !pl || EDGE_ON) return true;
+    if (this._incoming?.pl !== pl) {
+      this._incoming = { pl, work: this._indexPlants(pl), ready: null };
+    }
+    const job = this._incoming;
+    if (job.ready) return true;
+    do {
+      const step2 = job.work.next();
+      if (step2.done) {
+        job.ready = step2.value;
+        job.work = null;
+        break;
+      }
+    } while (performance.now() < until);
+    return !!job.ready;
+  }
+  *_indexPlants(pl) {
+    const n = pl.data.length / 4, step2 = pl.chunk || 64;
+    if (!this._spareSizes || this._spareSizes.length < n) this._spareSizes = new Float32Array(Math.ceil(n * 1.05));
+    const sizes = this._spareSizes, index = /* @__PURE__ */ new Map();
+    for (let a = 0; a < n; a += 16384) {
+      const end = Math.min(a + 16384, n);
+      for (let i = a; i < end; i++) sizes[i] = pl.data[4 * i + 2];
+      yield;
+    }
+    let count = 0;
+    for (const kind of this.kinds) {
+      const ch = pl.kinds.find((k) => k.name === kind.name)?.chunks;
+      const length = ch ? ch.length / 4 : 0, grid = /* @__PURE__ */ new Map();
+      const big = new Float32Array(length), small2 = new Float32Array(length);
+      for (let c = 0; c < length; c++) {
+        const a = ch[c * 4], end = a + ch[c * 4 + 1];
+        let hi = 0, lo = 1e9;
+        if (kind.reach > 1e3) for (let i = a; i < end; i++) {
+          const v = sizes[i];
+          hi = Math.max(hi, v);
+          if (v > 0) lo = Math.min(lo, v);
+        }
+        big[c] = hi;
+        small2[c] = lo < 1e9 ? lo : 0;
+        grid.set(Math.floor(ch[c * 4 + 2] / step2) * 100003 + Math.floor(ch[c * 4 + 3] / step2), c);
+        count += end - a;
+        if (count >= 8192) {
+          count = 0;
+          yield;
+        }
+      }
+      index.set(kind.name, { big, small: small2, grid });
+    }
+    return { sizes, index };
+  }
   reload(pl) {
     if (!this.pipeline || !pl) return;
     const { device } = this.engine;
@@ -27615,9 +27678,17 @@ var Plants = class {
       const nk = pl.kinds.find((q) => q.name === k.name);
       k.chunks = nk ? nk.chunks : new Float32Array(0);
     }
-    this._chunkSizes(pl.data);
+    const ready = this._incoming?.pl === pl ? this._incoming.ready : null;
+    this._incoming = null;
+    if (ready) for (const k of this.kinds) {
+      const info = ready.index.get(k.name);
+      k.big = info.big;
+      k.small = info.small;
+      k.ext = null;
+    }
+    else this._chunkSizes(pl.data);
     this._pl = pl;
-    this.reapplyCuts();
+    this.reapplyCuts(ready);
   }
   // The biggest plant in each chunk of each kind (for letting a whole chunk of trees go at once)
   _chunkSizes(data) {
@@ -28026,11 +28097,16 @@ var Plants = class {
     this._shadow(pl);
   }
   // the places as drawn (sizes zeroed where cut), each kind's chunks by where they are, and which ranges to upload
-  _shadow(pl) {
+  _shadow(pl, ready) {
     this._data = pl.data;
     const n4 = pl.data.length >> 2;
-    if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
-    for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    if (ready) {
+      this._spareSizes = this._size0;
+      this._size0 = ready.sizes;
+    } else {
+      if (!this._size0 || this._size0.length < n4) this._size0 = new Float32Array(n4);
+      for (let i = 0; i < n4; i++) this._size0[i] = pl.data[i * 4 + 2];
+    }
     if (!this._keptAt || this._keptAt.length < n4) this._keptAt = new Uint32Array(n4);
     else this._keptAt.fill(0);
     if (!this._kept) this._kept = [];
@@ -28045,6 +28121,10 @@ var Plants = class {
     this._nDirty = 0;
     this._chunkStep = pl.chunk || 64;
     for (const k of this.kinds) {
+      if (ready) {
+        k.grid = ready.index.get(k.name).grid;
+        continue;
+      }
       const m = k.grid = /* @__PURE__ */ new Map(), ch = k.chunks, st = this._chunkStep;
       for (let c = 0; c < ch.length / 4; c++) m.set(Math.floor(ch[c * 4 + 2] / st) * 100003 + Math.floor(ch[c * 4 + 3] / st), c);
     }
@@ -28909,9 +28989,9 @@ var Plants = class {
     }
   }
   // After the window moved (reload): the cut ones are found again in the new places (within 0.5 m) and zeroed
-  reapplyCuts() {
+  reapplyCuts(ready) {
     if (!this.pCut || !this._pl) return;
-    this._shadow(this._pl);
+    this._shadow(this._pl, ready);
     const wp = this.engine.worldPos || [0, 0];
     if (this._kept.length) {
       const L3 = this._kept, D2 = this._data;
@@ -41730,7 +41810,9 @@ var Engine = class {
   // filled): everything on the GPU that is held in window coordinates moves along with it.
   shift(dx, dz) {
     const map2 = this.map, n = map2.n, sim = this.sim;
+    const tShift = performance.now();
     sim.shift(dx, dz);
+    this.shiftSimMs = performance.now() - tShift;
     this.wake?.shift(dx, dz);
     if (map2.paint) {
       const di = Math.round(dx / map2.cell), dj = Math.round(dz / map2.cell), enc = this.device.createCommandEncoder({ label: "ground kinds move" }), sc = sim.scratch["rgba8unorm"];
@@ -41752,7 +41834,9 @@ var Engine = class {
     this.worldPos[1] += dz;
     this.lod.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
     if (this.portal) this.portal.setWindow(this.worldPos[2], this.worldPos[0], this.worldPos[1]);
+    const tPlants = performance.now();
     this.plants.reload(map2.plants);
+    this.shiftPlantsMs = performance.now() - tPlants;
     this.flowers.shift(dx, dz);
     const gb = sim.grownBack;
     if (gb && gb.length) {
@@ -52286,7 +52370,7 @@ function followWindow() {
     return;
   }
   const key2 = stream.x0 + "," + stream.z0 + ">" + wx + "," + wz, until = performance.now() + AHEAD_MS;
-  if (!stream.ahead(map, wx, wz, until) || !engine.sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until)) {
+  if (!stream.ahead(map, wx, wz, until) || phonePace && params.get("plantprep") !== "0" && params.get("indexprep") !== "0" && !engine.plants.prepareReload(pre.plants, until) || !engine.sim.shiftAhead(stream.next, wx - stream.x0, wz - stream.z0, until)) {
     followWindow.ahead = null;
     return;
   }
@@ -52316,7 +52400,9 @@ function followWindow() {
     world.whirls[i * 4 + 1] -= dz;
   }
   world.splashes.shift(dx, dz);
-  events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${(performance.now() - t).toFixed(0)} ms)`);
+  const move = `${(performance.now() - t).toFixed(1)} ms total, sim ${engine.shiftSimMs.toFixed(1)} ms, plants ${engine.shiftPlantsMs.toFixed(1)} ms`;
+  events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${move})`);
+  if (bench?.running && params.get("bench") === "flow") bench.note("window move \xB7 " + move);
 }
 function showGrain(a) {
   camera.inspectGround(a.x, a.y, a.z, 0.0254, 1.25, canvas.clientWidth / Math.max(1, canvas.clientHeight));
@@ -52931,7 +53017,8 @@ async function startBenchmark(kind) {
         around.collision?.report() || "terrain collision: legacy",
         ...flow ? [
           `Flow finish \xB7 ${Math.round(player.altitude)} m \xB7 ${engine.renderW}\xD7${engine.renderH} scene \xB7 twilight ${(scene.sky.twilight || 0).toFixed(2)}`,
-          `Phone \xB7 plantprep=${+(phonePace && params.get("plantprep") !== "0")} startfit=${+(phonePace && params.get("startfit") !== "0")}`
+          `Phone \xB7 plantprep=${+(phonePace && params.get("plantprep") !== "0")} startfit=${+(phonePace && params.get("startfit") !== "0")}`,
+          `Pool recovery ${governor.phoneParticles ? "on" : "off"} \xB7 plant index ahead ${phonePace && params.get("plantprep") !== "0" && params.get("indexprep") !== "0" ? "on" : "off"}`
         ] : [],
         "ua: " + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
