@@ -11,8 +11,8 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight, relief, corona } from '../core/mobile.js';
-import { forestLayers } from './forest-light.js';
+import { rayBake, valleyFlow, forestLight, relief, corona, boughs } from '../core/mobile.js';
+import { forestLayers,frondLayers } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
@@ -688,14 +688,20 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
 // 12-Species 8x8 Hemispherical Octahedral 3D Tree Impostors (tree_impostors_v1.bin, BMIM v1):
 //   12 layers x 3 opaque WebP/PNG streams: alb (RGB), nrm (local-space XYZ), msk (R=Cutout Alpha, G=Canopy AO).
 //   Capped at 4 mip levels so mipmaps NEVER bleed across neighboring 8x8 octahedral view cells!
-async function parseImpostorPack(device, buf, pine) {
+async function parseImpostorPack(device, buf, pine, fronds) {
   const LAYERS = 12;
+  let understorey=false;
   let dstN = 1, mips = 1, layers = null;
   if(forestLight && typeof createImageBitmap === 'function'){
     const selected=forestLayers(buf,pine?.canopy);
     if(selected){
       try{
+        // There are no pine or Douglas fir instances in the jungle. Reuse
+        // those two slots for actual tree ferns and bananas at distance.
+        const extra=frondLayers(fronds);
+        if(extra){selected[1]=extra[0];selected[5]=extra[1];}
         layers=await Promise.all(selected.map(planes=>Promise.all(planes.map(bytes=>decodeWebpRGBA(bytes,512)))));
+        understorey=!!extra;
         dstN=512; mips=4;
       }catch(error){console.warn('Forest lighting fallback',error.message);}
     }
@@ -809,7 +815,7 @@ async function parseImpostorPack(device, buf, pine) {
   }
   impAlbTex.view = impAlbTex.createView({ dimension: '2d-array' });
   impNrmTex.view = impNrmTex.createView({ dimension: '2d-array' });
-  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced };
+  return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced, understorey };
 }
 
 // 4x Real 3D CUDA Navier-Stokes Volumetric Fluid Flipbooks (fluidfx_v1.bin, BMFX v1):
@@ -935,7 +941,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
@@ -946,13 +952,14 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     fetchBin(tempest ? fluidUrl : './assets/aaa/fluidfx_v1.bin', false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0',forestLight) : null,
     corona && tempest ? fetchBin('./assets/aaa/corona.webp',false) : null,
+    boughs && forestLight && biomeId==='jungle' ? fetchBin('./assets/aaa/fronds.bin',false) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx] = await Promise.all([
     uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf, pine),
-    parseImpostorPack(device, imBuf, pine),
+    parseImpostorPack(device, imBuf, pine, fronds),
     loadFluid(device,fxBuf,!off && tempest,star),
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
@@ -990,7 +997,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
     barkAlbTex: bk.barkAlbTex, barkNrmTex: bk.barkNrmTex,
     impAlbTex: im.impAlbTex, impNrmTex: im.impNrmTex,
-    forestLight:im.traced,
+    forestLight:im.traced,understorey:im.understorey,
     fluidFxTex: fx.fluidFxTex, fluidV2: !!fx.fluidV2,
     corona:!!fx.hasCorona,
     hasGI, hasWind, hasLut, hasPbr, pbrVer: pb.pbrVer,

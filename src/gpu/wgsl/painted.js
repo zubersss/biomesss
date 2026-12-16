@@ -237,7 +237,7 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `;
 
-export function terrainPainted(usePbrTex = true, fast = mobileLand, canopy = false) {
+export function terrainPainted(usePbrTex = true, fast = mobileLand, canopy = false, crowns = false) {
   return /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
@@ -1365,9 +1365,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   // (per pixel near forests: 2 reads of the canopy for its soft edge, 3 more along the line of sight and toward the sun,
   // and the 4 nearest crowns' hashes worked out)
   if (F.crown.w > 0.5) {
-    // The snow trial keeps real tree positions down to about one effective
+    // Baked views keep real tree positions down to about one effective
     // pixel. Wait until they are 2-5 pixels tall to paint the stand below.
-    let farW = smoothstep(${canopy ? '2.1, 4.9' : '0.6, 1.6'}, dist * F.misc.w * max(F.fine.w, 1.0));
+    let farW = smoothstep(${canopy || crowns ? '2.1, 4.9' : '0.6, 1.6'}, dist * F.misc.w * max(F.fine.w, 1.0));
     // (two taps at a reach and a turn that wander, so that the forest's edge is soft over some metres; then cut
     // with noise, so that it runs ragged in and out instead of along the cells' straight lines)
     let an = nMid.a * 6.2832 + nNear.r * 2.0;
@@ -1614,7 +1614,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let farL4 = farLightAt(xz);
   lit *= mix(farL4.y, farL4.x, wk);
   // under the palms: dappled shade that stirs a little (from afar the painted crowns carry the shade instead)
-  let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(${canopy ? '2.1, 4.9' : '0.7, 1.8'}, dist * F.misc.w * max(F.fine.w, 1.0)));
+  let leafy = smoothstep(0.0, 2.5, Sh.w - ground) * (1.0 - smoothstep(${canopy || crowns ? '2.1, 4.9' : '0.7, 1.8'}, dist * F.misc.w * max(F.fine.w, 1.0)));
   // (two scales of noise that do not line up: one alone repeats every few metres and tiles the shade into a lattice)
   if (leafy > 0.001) {
     let nL = ${canopy ? 'nMid.g' : 'textureSampleLevel(tNoise, sTri, wuv(xz, 11.3) + vec2f(0.29, 0.63), log2(max(px * 256.0 / 11.3, 1.0))).g'};

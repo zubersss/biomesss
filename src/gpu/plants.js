@@ -8,7 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { village, blockTrees } from '../core/mobile.js';
+import { village, blockTrees, boughs } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
 import { firCrown } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -363,6 +363,14 @@ function limb(m, from, to, r, part, w0, w1, sides = 4) {
   for (let i = 0; i < sides; i++) m.tri(first + i, tip, first + (i + 1) % sides);
 }
 // Sculpted organic clump (ONLY used for ultra-cheap FAR LOD meshes; NEVER used inside near hero trees!)
+// Keep three sheets of the original leaf spray at middle distance. One
+// faces up, one fills the side and one droops over the branch. Their UVs
+// feed the same cutout pipeline and mip chain as the close-up foliage.
+function bough(m,c,rx,ry,part,wind,salt,crown,radii,segments){
+  if(boughs){
+    speedCluster(m,c,rx,ry,3,crown,radii,part,wind,salt,1.32,.26);
+  }else clump(m,c,rx,ry,part,wind,2,segments,salt,part===23||part===25 ? .28 : part===11 ? .25 : .24);
+}
 function clump(m, c, rx, ry, part, wind, rings, seg, salt, rag = 0.24) {
   const top = m.vert(c[0], c[1] + ry, c[2], 0, 1, 0, wind, part + 0.85);
   const first = m.v.length / 10;
@@ -613,7 +621,7 @@ function birch(far = false) {
   if (far) {
     limbs.slice(0, 4).forEach(L => limb(m, L[0], L[2], 0.09, 22, 0.25, 0.55));
     [[1.8, 8.6, 0.8, 1.8, 1.6], [-1.6, 9.2, 1.1, 1.9, 1.7], [-0.9, 10.0, -1.7, 1.8, 1.6], [1.2, 10.8, -1.3, 1.9, 1.7], [0.1, 12.0, 0.2, 2.2, 1.8]].forEach((c, i) =>
-      clump(m, c, c[3], c[4], 23, 0.65 + 0.05 * i, 2, 5, 12 + i * 2.7, 0.28));
+      bough(m, c, c[3], c[4], 23, 0.65 + 0.05 * i, 12 + i * 2.7, cC, cR, 5));
     return m;
   }
   limbs.forEach(([a, mid, tip], i) => {
@@ -649,7 +657,7 @@ function oak(far = false) {
   const cC = [0.2, 9.8, 0.0], cR = [5.8, 3.6, 5.8];
   if (far) {
     branches.forEach(([, tip]) => limb(m, fork, tip, 0.22, 24, 0.12, 0.40));
-    branches.forEach(([, tip, rx, ry], i) => clump(m, [tip[0], tip[1] + 0.6, tip[2]], rx * 1.15, ry * 1.10, 25, 0.64 + 0.05 * i, 2, 6, 22 + i * 2.9, 0.28));
+    branches.forEach(([, tip, rx, ry], i) => bough(m, [tip[0], tip[1] + 0.6, tip[2]], rx * 1.15, ry * 1.10, 25, 0.64 + 0.05 * i, 22 + i * 2.9, cC, cR, 6));
     return m;
   }
   branches.forEach(([mid, tip, rx, ry], i) => {
@@ -750,7 +758,7 @@ function thorn(far = false) {
   THORN_PADS.forEach(([x, y, z, rx, ry], i) => {
     const wPad = i >= 8 ? 0.80 : i >= THORN_OUTER ? 0.75 : 0.90;
     if (far) {
-      if (i < 8) clump(m, [x, y, z], rx * 1.02, ry * 0.84, 7, wPad, 2, 6, i * 3.1 + 1.1, 0.24);
+      if (i < 8) bough(m, [x, y, z], rx * 1.02, ry * 0.84, 7, wPad, i * 3.1 + 1.1, cC, cR, 6);
       return;
     }
     // Pure airy wide horizontal feathery acacia umbrella sprays (NO blobby geometric clump core!)
@@ -798,7 +806,7 @@ function broadleaf(far = false) {
     [-3.2, 10.9, -0.7, 2.5, 1.5], [2.3, 10.2, -2.3, 2.3, 1.4], [-1.6, 10.1, 3.1, 2.3, 1.4]
   ];
   if (far) {
-    cl.slice(0, 6).forEach((c, i) => clump(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, 2, 6, i * 3.1 + 1.0, 0.25));
+    cl.slice(0, 6).forEach((c, i) => bough(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, i * 3.1 + 1.0, cC, cR, 6));
     return m;
   }
   cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 0.96, i < 5 ? 5 : 4, cC, cR, 11, 0.70 + 0.05 * i, i * 3.1 + 1.0, 1.02, 0.22));
@@ -838,7 +846,7 @@ function kapok(far = false) {
     [4.2, 27.6, -4.8, 4.2, 1.6], [0.6, 28.4, 6.0, 4.0, 1.5], [-4.6, 26.2, -1.6, 3.8, 1.5], [0.3, 29.2, 0.0, 5.2, 1.9]
   ];
   if (far) {
-    cl.forEach((c, i) => clump(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.60 + 0.05 * i, 2, 6, 7 + i * 2.3, 0.24));
+    cl.forEach((c, i) => bough(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.60 + 0.05 * i, 7 + i * 2.3, cC, cR, 6));
     return m;
   }
   cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 1.02, i === 6 ? 8 : 6, cC, cR, 13, 0.60 + 0.05 * i, 7 + i * 2.3, 1.04, 0.24));
@@ -2466,8 +2474,10 @@ const IMP_BAKED_SPHERES = {
 };
 
 // flat: corner 3 of the strip stops once its place is known (below, "the fourth corner")
-function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false) {
-  const minPx = canopy ? CANOPY_PX.min : FAR_PX.min;
+function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false) {
+  const layer=IMP_LAYER_OF_SP.slice();
+  if(understorey){layer[5]=1;layer[6]=5;layer[1]=layer[7]=-1;}
+  const minPx = canopy || (boughs && useImp) ? CANOPY_PX.min : FAR_PX.min;
 // The fourth corner. The card is a strip of four corners, two triangles, and a value marked flat is taken from a
 // triangle's first corner. Which corner is first in the second triangle is read two ways: Vulkan's (the phone's)
 // provoking vertex is corner 1 (the triangle is (1, 3, 2)); the WebGPU spec's text writes it (2, 1, 3). Corner 3 is
@@ -2533,7 +2543,7 @@ const TALL = array<f32, 14>(
   ${TREE_TALL.larch.toFixed(1)}, ${TREE_TALL.birch.toFixed(1)}, ${TREE_TALL.oak.toFixed(1)}, ${TREE_TALL.ponderosa.toFixed(1)},
   ${TREE_TALL.leanpalm.toFixed(1)}, ${TREE_TALL.junglepalm.toFixed(1)});
 const TRUNK = array<i32, 14>(0, 4, 6, 10, 12, 14, 16, 18, 20, 22, 24, 26, 28, 30);
-const IMP_LAYER = array<i32, 14>(${IMP_LAYER_OF_SP.join(', ')});
+const IMP_LAYER = array<i32, 14>(${layer.join(', ')});
 const IMP_SPHERE = array<vec4f, 14>(
 ${SP_NAMES_14.map(n => `  vec4f(${(IMP_BAKED_SPHERES[n] || TREE_SPHERES[n]).map(v => v.toFixed(3)).join(', ')})`).join(',\n')}
 );
@@ -2729,7 +2739,7 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let pxUV = max(length(dX), length(dY)) / 8.0;
     let lod = clamp(log2(max(pxUV * dim, 1.0)), 0.0, 3.0);
     let ta = textureSampleLevel(tImpAlb, sImp, uv, impL, lod);
-    if (ta.a < ${canopy ? '0.36' : '0.42'}) { discard; }
+    if (ta.a < ${canopy || boughs ? '0.36' : '0.42'}) { discard; }
     let tn = textureSampleLevel(tImpNrm, sImp, uv, impL, lod);
     let nLoc = normalize(tn.rgb * 2.0 - 1.0);
     let ax = v.eD.xy;
@@ -3176,6 +3186,7 @@ export class Plants {
         extent(f.v);
         const pf = partitionMesh(f, isTree);
         kind.far = { firstIndex: idx.length, indexCount: pf.idx.length, opaqueCount: pf.opaqueCount, cutoutFirst: idx.length + pf.opaqueCount, cutoutCount: pf.cutoutCount, baseVertex: verts.length / 10, beyond: FAR[k.name].beyond };
+        if (boughs && isTree) kind.far.byHeight=true;
         if (trial) { kind.far.beyond = 40; kind.far.byHeight = true; }
         if (fir) { kind.far.beyond = k.name === 'douglas' ? 54 : 42; kind.far.byHeight = true; }
         for (const x of f.v) verts.push(x); for (const i of pf.idx) idx.push(i);
@@ -3189,7 +3200,7 @@ export class Plants {
     const aaa = this.engine.aaa || {};
     const hasImp = !!aaa.hasImpostors;
     const folMode = aaa.hasFoliage ? (aaa.folVer >= 3 ? 2 : 1) : 0;
-    const pixels = canopy ? CANOPY_PX : hasImp ? FAR_PX_IMP : FAR_PX;
+    const pixels = canopy || (hasImp && boughs) ? CANOPY_PX : hasImp ? FAR_PX_IMP : FAR_PX;
     this._farLo = pixels.lo;
     this._farHi = pixels.hi;
     this._farMin = pixels.min;
@@ -3252,7 +3263,7 @@ export class Plants {
       this.farGroups = [];
       for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++) this.farGroups.push(bindGroup(device, `trees far ${k}.${c}`, this.farLayout,
         [sim.viewAt('H', c, k), sim.viewAt('S', c, k), sim.viewAt('X', c, k), sim.viewAt('wind', c, k), sim.viewAt('Sh', c, k), sLin, sim.viewAt('E', c, k), impAlb, impNrm, this.engine.sFol]));
-      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy) : TREE_FAR;
+      const fSrc = hasImp ? treeFarShader(this._farLo, this._farHi, true, FARFLAT_ON, canopy, aaa.understorey) : TREE_FAR;
       this.pFar = await renderPipeline(device, 'trees from afar', [lFrame, this.farLayout], fSrc, {
         buffers: [{ arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x4' }] }],
         targets: [{ format: hdrFormat }], depth: depthState, cullMode: 'none', topology: 'triangle-strip' });

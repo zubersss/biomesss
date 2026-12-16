@@ -1,13 +1,13 @@
-// Fifteen inputs but only twelve resident layers. Preserve the previous
-// species order so the same instances, damage states and LODs survive.
-export function forestLayers(buf,snow=false){
-  if(!buf||buf.length<244)return null;
+// Validate every WebP span before handing any of them to the decoder.
+function readAtlas(buf,magic,version,n){
+  let off=64+n*12;
+  if(!buf||buf.length<off)return null;
   const v=new DataView(buf.buffer,buf.byteOffset,buf.length);
-  if(v.getUint32(0,true)!==0x4d494d42||v.getUint32(4,true)!==2||
-      v.getUint32(12,true)!==512||v.getUint32(16,true)!==15||v.getUint32(20,true)!==8)return null;
-  let off=244;
+  if(v.getUint32(0,true)!==magic||v.getUint32(4,true)!==version||
+      v.getUint32(12,true)!==512||v.getUint32(16,true)!==n||
+      (n===15&&v.getUint32(20,true)!==8))return null;
   const layers=[];
-  for(let t=0;t<15;t++){
+  for(let t=0;t<n;t++){
     const row=[];
     for(let i=0;i<3;i++){
       const n=v.getUint32(64+12*t+i*4,true);
@@ -17,7 +17,14 @@ export function forestLayers(buf,snow=false){
     }
     layers.push(row);
   }
-  if(off!==buf.length)return null;
+  return off===buf.length?layers:null;
+}
+export const frondLayers=buf=>readAtlas(buf,0x4e464d42,1,2);
+// Fifteen inputs but only twelve resident layers. Preserve the previous
+// species order so the same instances, damage states and LODs survive.
+export function forestLayers(buf,snow=false){
+  const layers=readAtlas(buf,0x4d494d42,2,15);
+  if(!layers)return null;
   if(snow){layers[1]=layers[12];layers[5]=layers[13];layers[6]=layers[14];}
   return layers.slice(0,12);
 }

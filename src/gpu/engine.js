@@ -16,7 +16,7 @@ import { ScatterBudget } from '../core/scatter.js';
 import { scatter, lightPower, castShadow } from '../core/mobile.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs} from '../core/mobile.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -301,7 +301,7 @@ export class Engine {
         this.aaa.giBuf, this.aaa.pbrBuf, this.aaa.waterBuf,
         ...(usePbrTex ? [this.aaa.pbrAlbTex.view, this.aaa.pbrNrmTex.view] : [])]));
     const depthState = { format: 'depth32float', depthWriteEnabled: true, depthCompare: 'greater' };
-    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, undefined, aaa.pine?.canopy) : TERRAIN, {
+    this.pTerrain = await renderPipeline(device, 'terrain', [this.lFrame, this.lTerrain], this.painted ? terrainPainted(usePbrTex, undefined, aaa.pine?.canopy, boughs && aaa.hasImpostors) : TERRAIN, {
       buffers: [
         { arrayStride: 8, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x2' }] },
         { arrayStride: 16, stepMode: 'instance', attributes: [{ shaderLocation: 1, offset: 0, format: 'float32x4' }] }],
