@@ -92,6 +92,7 @@ import {
   Vector2,
   Vector3,
   WATER,
+  WIND,
   WeatherBudget,
   WindWake,
   benchArea,
@@ -103,10 +104,12 @@ import {
   boughs,
   bypass,
   cappedDisplay,
+  carryArc,
   castShadow,
   clamp,
   clarity,
   closeFlight,
+  columnAir,
   corona,
   cutDepthArea,
   cutDepthAt,
@@ -131,6 +134,7 @@ import {
   mobileLand,
   mul,
   newsLine,
+  orbit,
   perspectiveNO,
   perspectiveZO,
   phonePace,
@@ -144,6 +148,7 @@ import {
   sizeLabel,
   skyScale,
   smoothstep,
+  spinWord,
   startResolution,
   steadySky,
   swordAreaFor,
@@ -159,7 +164,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.65RWHFWP.js";
+} from "./chunk.7F3JRYOX.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -641,10 +646,10 @@ var TouchControls = class {
       el.style.top = cy - r + "px";
       this.buttons.push({ el, cx, cy, r, kind });
     };
-    const arc = 100 * s, angles = [200, 224, 248, 272, 296];
+    const arc2 = 100 * s, angles = [200, 224, 248, 272, 296];
     for (let i = 0; i < PER_PAGE; i++) {
       const a = angles[i] * Math.PI / 180;
-      place(this.elSel[i], px + Math.cos(a) * arc, py + Math.sin(a) * arc, rS, i);
+      place(this.elSel[i], px + Math.cos(a) * arc2, py + Math.sin(a) * arc2, rS, i);
     }
     {
       const a = 236 * Math.PI / 180, rr2 = 138 * s;
@@ -665,7 +670,7 @@ var TouchControls = class {
     this.elMeter.style.left = px - 30 + "px";
     this.elMeter.style.top = py - rPad - 24 * s + "px";
     this.padR = rPad;
-    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc - rS - 12 * s;
+    const sw = 30 * s, top = iT + 14 * s, bottom = py + Math.sin(296 * Math.PI / 180) * arc2 - rS - 12 * s;
     this.size = { x: W - iR - 14 * s - sw, y: top, w: sw, h: Math.max(60 * s, bottom - top) };
     const e = this.elSize.style;
     e.left = this.size.x + "px";
@@ -11391,7 +11396,7 @@ fn groundCell(id : vec3u) -> u32 {
 }
 `
 );
-var WIND = (
+var WIND2 = (
   /* wgsl */
   `
 ${SIM_COMMON}${SINGLE_RING}
@@ -11735,6 +11740,11 @@ fn portalTurn(v : vec3f, k : f32) -> vec3f {
 // A whirl as a particle feels it: drawn to the wall of a funnel (narrow at the ground, widening with height),
 // carried round it, and up. q: where it is on the map; hag: how high above the ground.
 // Returns its velocity sideways (x, z), upward, and how far inside the whirl it is.
+${orbit ? `// Per invocation. The strongest nearby column supplies the local
+// coordinate frame, while overlapping fields still contribute velocity.
+var<private> axis : vec4f; // offset from centre, coupling, falloff
+var<private> shell : vec4f; // offset from gather, particle's radius, coupling
+` : ""}
 fn funnel(q : vec2f, hag : f32) -> vec4f {
   var o = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return o; }
@@ -11744,12 +11754,21 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     let f = areaOf(d, R * 1.15);
     if (f <= 0.0) { continue; }
     let t = clamp(hag / clamp(R * 2.6, 16.0, 260.0), 0.0, 1.2);
+    ${orbit ? `let ring=R*(.192+.47*t);
+    let rn=r/max(d,.08);
+    let fade=f*(1.-smoothstep(.83,1.2,t));
+    let grip=fade*smoothstep(2.,14.,w.w);
+    if(grip>axis.z){axis=vec4f(r,grip,fade);}
+    let tangential=min(11.*d,w.w*min(d/max(ring,.3),ring/max(d,.3)));
+    let radial=clamp((ring-d)*4.,-w.w*.72,w.w*.57);
+    let rise=w.w*.35*(1.-.69*smoothstep(.46,1.04,t));
+    o+=vec4f((vec2f(-rn.y,rn.x)*tangential+rn*radial)*fade,rise*fade,fade);` : `
     let ring = R * 0.33 * (0.5 + 2.1 * t);
     let rn = r / max(d, 0.2);
     let round = w.w * min(d / max(ring, 0.3), ring / max(d, 0.3));
     let inout = clamp((ring - d) * 3.0, -w.w * 0.7, w.w * 0.7);
     let rise = w.w * 0.42 * (1.0 - 0.75 * smoothstep(0.7, 1.15, t));
-    o += vec4f((vec2f(-rn.y, rn.x) * round + rn * inout) * f, rise * f, f);
+    o += vec4f((vec2f(-rn.y, rn.x) * round + rn * inout) * f, rise * f, f);`}
   }
   return o;
 }
@@ -11807,7 +11826,8 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
     let H = clamp(b.p.z * 0.5, 3.0, 16.0);
     let Rb = min(b.p.z * 0.3, 1.2 * H);
     let u1 = fract(own * 7.31 + 0.13); let u2 = fract(own * 13.7 + 0.71);
-    let rho = Rb * u1;
+    let rho = Rb * ${orbit ? "(.22+.73*sqrt(u1))" : "u1"};
+    ${orbit ? "shell=vec4f(-r,rho,mid*smoothstep(0.,12.,b.d.z));" : ""}
     let hgt = H * (0.55 + 0.45 * (2.0 * u2 - 1.0) * sqrt(max(1.0 - u1 * u1, 0.0)));
     let rn = r / max(d, 0.5);
     let to = rn * clamp((d - rho) * 2.0, -10.0, 10.0) * smoothstep(0.0, 0.4, mid);
@@ -11873,12 +11893,18 @@ fn fieldAt(q : vec2f) -> f32 {
     // got a twentieth of them, and when much else was going on, next to none: the owner, "the whirl looks horrible
     // especially when a lot of stuff is happening, it doesn't whirl anything". (What each look may become: below.)
     var wAt = false; var wMid = vec2f(0.0); var wR = 0.0; var wS = 0.0;
-    if (!gAt && i >= ${BIG_POOL}u && r6 >= 0.32 && r6 < 0.57 && U.extra[3].y > 0.0) {
+    if (!gAt && i >= ${BIG_POOL}u && r6 >= 0.32 && r6 < ${orbit ? "0.64" : "0.57"} && U.extra[3].y > 0.0) {
       var w = U.whirls[0]; let w3 = U.whirls[3];
       if (w3.w > 0.0 && (w.w <= 0.0 || fract(r6 * 40.0) < 0.5)) { w = w3; }
       if (w.w > 6.0 && w.z > 1.0 && distance(w.xy, cam.xz) < 110.0 + w.z) {
         wAt = true; wMid = w.xy; wR = min(w.z, 120.0); wS = w.w;
-        q = wMid + vec2f(cos(ang), sin(ang)) * sqrt(r2) * wR;
+        ${orbit ? `// Use the existing particle pool to feed two rotating arms. Leave
+        // some candidates across the outer ring to pick up local materials.
+        let radial=.17+.78*r2;
+        let phase=time*1.4+radial*3.+.785398+select(.0,3.141593,r1>.5);
+        let theta=select(phase+(r4-.5)*.81,ang,r5>.70);
+        q=wMid+vec2f(cos(theta),sin(theta))*radial*wR;` : `
+        q = wMid + vec2f(cos(ang), sin(ang)) * sqrt(r2) * wR;`}
       }
     }
     pt.life = 0.0; pt.kind = 0.0;
@@ -12065,7 +12091,7 @@ fn fieldAt(q : vec2f) -> f32 {
         // is going on it still lifts some (the square root of the gate that holds everything else back).
         if (wAt) {
           let rel = q - wMid; let dn = length(rel) / max(wR, 1.0);
-          let arm = smoothstep(0.1, 0.9, sin(atan2(rel.y, rel.x) * 2.0 - dn * 6.0 - time * clamp(wS / max(wR, 4.0), 0.3, 3.0)));
+          let arm = smoothstep(0.1, 0.9, sin(atan2(rel.y, rel.x) * 2.0 - dn * 6.0 - time * ${orbit ? "2.8" : "clamp(wS / max(wR, 4.0), 0.3, 3.0)"}));
           wl = clamp((wS - 6.0) / 24.0, 0.0, 1.5) * areaOf(length(rel), wR) * (0.3 + 0.7 * arm) * sqrt(few);
           w[1] = max(w[1], wl * 0.02 * (1.0 - onWater) * (1.0 - cold) * (0.4 + 0.6 * clamp(a.x * 3.0, 0.0, 1.0)));
           w[2] = max(w[2], wl * 0.02 * (1.0 - onWater) * cold);
@@ -12110,7 +12136,25 @@ fn fieldAt(q : vec2f) -> f32 {
       }
       var total = 0.0;
       for (var k = 1; k < 16; k++) { total += w[k]; }
-      if (r3 < total) {
+      ${orbit ? `// Do not fill every free slot with the same clump of petals.
+      // Limit the targeted samples, leaving room for other effects.
+      // The simulated population may shrink without starving the eye.
+      var gate=total;
+      let liftingHere=(gAt || dragP>.1) && bh.w<=0.;
+      if((wAt || wh0.w>0. || liftingHere)${IMPACTS ? " && blow<.1" : ""}){
+        let budget=clamp(1024./f32(groups.x),1.,4.);
+        // Keep the rate of rain, snow, heat and spray independent of the
+        // number of loose petals. This gate only applies to ground debris.
+        let other=max(0.,total-(w[1]+w[3]+w[11]+w[15]));
+        let cap=select(.009,.0025,liftingHere)*budget;
+        gate=min(total,cap+other);
+      }
+      if(r3<gate){` : "if (r3 < total) {"}
+        ${orbit ? `if(gate<total){
+          let scale=max(0.,1.-(total-gate)/max(.00001,w[1]+w[3]+w[11]+w[15]));
+          w[1]*=scale;w[3]*=scale;w[11]*=scale;w[15]*=scale;
+          total=gate;
+        }` : ""}
         var pick = r4 * total; var kind = 1;
         for (var k = 1; k < 16; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
         let lofted = smoothstep(0.5, 2.0, mm.z);
@@ -12168,7 +12212,10 @@ fn fieldAt(q : vec2f) -> f32 {
         if (windy > 0.0 && wh0.w <= 0.0 && (kind == 1 || (kind == 2 && hgt < 2.0))) {
           v.y += min(windy, 1.0) * select(5.5, 10.0, kind == 2) * r5 * r5;
         }` : ""}
-        if (wl > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 15)) { hgt += r4 * r4 * min(wR * 0.8, 24.0); life = max(life, 3.0 + 3.0 * r1); }
+        if (wl > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 15)) {
+          hgt += r4 * r4 * min(wR * ${orbit ? "0.35" : "0.8"}, 24.0); life = max(life, 3.0 + 3.0 * r1);
+          ${orbit ? "v=mix(v,vec3f(wh0.x,wh0.z,wh0.y),min(.72,wh0.w*.72));" : ""}
+        }
         ${IMPACTS ? `// The front travels 1.4 m per frame. Waiting for drag alone let it pass before new
         // particles picked up speed. Launch along the net push, with a spread of angles and heights.
         if (blow > 0.0 && (kind <= 3 || kind == 6 || kind == 11 || kind == 14 || kind == 15)) {
@@ -12323,7 +12370,31 @@ fn fieldAt(q : vec2f) -> f32 {
   // a gravity field: made heavy, what flies is dragged down out of the air (twice the weight: 7 m/s; five times:
   // 28); made light, it rises a little and hangs
   if (U.sun.w > 0.5) { let fl = fieldAt(q); want.y -= select(fl * 1.8, fl * 7.0, fl > 0.0); }
-  if (wh.w > 0.0) { drag = max(drag, 5.0); }
+  ${orbit ? `// A grain has inertia. Let it settle into the local frame rather
+  // than adding the background wind and altitude gain to every turn.
+  var orbitDelta=axis.xy;
+  let ballast=select(1.,.52,kind==13 || (kind==3&&own>.98) || kind==4);
+  var grip=axis.z*ballast;
+  if(grip>0.){
+    let speed=.87+.21*fract(own*17.17);
+    let turn=wh.xy*speed;
+    want=vec3f(mix(want.x,turn.x,.85*grip),mix(want.y,wh.z-.55*pullDown,.58*grip),mix(want.z,turn.y,.85*grip));
+    drag=max(drag,7.8*grip);
+  }
+  // Gravity gathers particles into a rotating volume. Radial damping
+  // balances the pull at each particle's own radius. Heat and weight
+  // still affect vertical motion. Release retains the exit velocity.
+  if(shell.w>grip){
+    let r=length(shell.xy);
+    let n=shell.xy/max(r,.035);
+    let spin=vec2f(-n.y,n.x)*min(9.5,r*(2.1+1.7*own));
+    let spring=n*clamp((shell.z-r)*4.5,-9.,9.);
+    let side=mix(want.xz,spin+spring,shell.w);
+    want=vec3f(side.x,want.y,side.y);
+    orbitDelta=shell.xy;
+    grip=shell.w;
+    drag=max(drag,6.4*grip);
+  }` : "if (wh.w > 0.0) { drag = max(drag, 5.0); }"}
   // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
   var gone = false;
   let bh = U.extra[0];
@@ -12347,10 +12418,28 @@ fn fieldAt(q : vec2f) -> f32 {
   // (leaves and dry grass likewise: over a fire they burn, they do not rise from it in a cloud)
   if (kind == 11 || kind == 3) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < select(6.0, 14.0, kind == 3); }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dtp - G0 * max(gr.x, 0.0) * dtp * step(mm.z, 0.5); }
-  v += vec3f(gr.y, gr.z, gr.w) * dtp;
+  v += vec3f(gr.y, gr.z, gr.w) * dtp${orbit ? "*(1.-shell.w*.94)" : ""};
   var life = pt.life - dtp * age;
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
+  ${orbit ? `// Transport velocity with the rotating frame. Straight Cartesian
+  // steps used to add radius on every pass. The tangent half-angle
+  // rotation has unit length even on long frames and needs no trig.
+  if(grip>.001 && dtp>0. && bh.w<=0.){
+    let d2=max(.0025,dot(orbitDelta,orbitDelta));
+    let r=orbitDelta;
+    let delta=v.xz*dtp;
+    let halfAngle=clamp(.5*(r.x*delta.y-r.y*delta.x)/d2,-.65,.65);
+    let sn=2.*halfAngle/(1.+halfAngle*halfAngle);
+    let cs=1.-sn*halfAngle;
+    let radial=max(.04,1.+dot(r,delta)/d2);
+    let moved=(cs*r+sn*vec2f(-r.y,r.x))*radial-r;
+    let v1=cs*v.xz+sn*vec2f(-v.z,v.x);
+    let shift=mix(delta,moved,grip);
+    let vel=mix(v.xz,v1,grip);
+    pos=vec3f(pt.pos.x+shift.x,pos.y,pt.pos.z+shift.y);
+    v=vec3f(vel.x,v.y,vel.y);
+  }` : ""}
   if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
   // through a doorway: what crosses one from its front, inside the oval, comes out of the other's front, turned as
   // the pair turns, its speed kept
@@ -14492,7 +14581,7 @@ var Sim = class _Sim {
     const wS = this.words.ground = new Words(device, "tiles: ground", tiles, "ground state");
     this.censusRead = { buf: device.createBuffer({ label: "tiles read", size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     this.declare("gravity", GRAVITY2, [{ f: Grav, type: UNF }], [Grav]);
-    this.declare("wind", WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
+    this.declare("wind", WIND2, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
     this.declare("water flux", WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
     this.declare("water depth", WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
     const alt = (code, loops) => this.altForce === "a" ? null : unrollAll(code, loops);
@@ -15847,7 +15936,7 @@ struct Frame {
   reticle : vec4f,      // the mark on the ground for the chosen power: x, z, radius of its area (0: the whole map), power 1..4 (0: no mark)
   reticle2 : vec4f,     // the way it is sent: x, z; length of the arrow (0: none); how brightly the mark shows 0..1
   whirlY : vec4f,       // height of the ground under each whirl
-  whirlOn : vec4f,      // what each whirl stands on: 0 sand (dust), 1 water (spray), 2 fire, 3 snow or ice, 4 other ground; plus a quarter of the cloud over it (0..1)
+  whirlOn : vec4f,      // integer surface type, fractional cloud and spin data (spinWord)
   leaf : vec4f,         // the colour of leaves torn loose here (rgb); how much they vary toward yellow and brown 0..1
   streams : array<vec4f, 8>,  // winds a power drives, two entries each: x, z, radius, speed (0: none) | direction x, z, -, -
   hole : vec4f,         // the black hole: x, y, z, how hard it pulls 0..1 (0: none)
@@ -29386,7 +29475,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   // (what it stands on, the whole part; and a quarter of how much cloud hangs over it, the fraction: engine.js packs
   // main.js whirlRoof in at upload)
   let on = floor(F.whirlOn[ii] + 0.001);
-  let roof = clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0);
+  let roof = ${orbit ? "floor(fract(F.whirlOn[ii])*64.)/32." : "clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0)"};
   // (a fire whirl keeps its own look: its flames climb it, see the fragment stage)
   let tw = twister(d.w) * (1.0 - step(1.5, on) * step(on, 2.5));
   // which face of the tube, and which corner of it: two triangles a face, SEG faces round, LEVELS - 1 bands up
@@ -29407,12 +29496,12 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let height = mix(devilH, clamp(toCloud, devilH, 700.0), hang);
   // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward; a tornado's
   // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
-  let rope = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
+  let rope = ${orbit ? "R*(.192+.47*t)*1.12" : "R * 0.33 * (0.5 + 2.1 * t) * 1.25"};
   let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * roof * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
-  let width = mix(rope, funnelW, tw);
+  let width = mix(rope, funnelW, ${orbit ? "tw*(.29+.71*hang)" : "tw"});
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
-  let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
+  let centre = vec3f(d.x, F.whirlY[ii] + t * height, d.y) + vec3f(sway.x,0.,sway.y)${orbit ? "*(.28+.72*hang)" : ""};
   let th = u * 6.2832; let out = vec2f(cos(th), sin(th));
   // (its wall wobbles a little in and out round it, turning with it, so that its outline is not a lathe's)
   let wob = 1.0 + 0.10 * sin(th * 3.0 - time * 1.3 + t * 5.0 + f32(ii)) * (0.4 + 0.6 * t);
@@ -29421,7 +29510,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   o.uv = vec2f(u, t); o.world = world; o.str = str; o.on = on; o.tall = vec3f(tw, height, hang); o.nrm = out;
   // how fast its dust goes round (turns a second): the air's speed over the funnel's girth there, eased (the eye
   // cannot follow a pattern that turns many times a second; the particles show that speed)
-  o.spin = clamp(d.w / max(6.2832 * width, 1.0), 0.05, 0.6);
+  o.spin = ${orbit ? "fract(F.whirlOn[ii]*64.)" : "clamp(d.w / max(6.2832 * width, 1.0), 0.05, 0.6)"};
   return o;
 }
 @fragment fn fs(v : VOut, @builtin(front_facing) front : bool) -> @location(0) vec4f {
@@ -29430,7 +29519,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let toEye = F.cam.xyz - v.world; let dist = length(toEye); let V = toEye / dist;
   let N = vec3f(v.nrm.x, 0.0, v.nrm.y) / max(length(v.nrm), 1e-4);
   // its dust, carried round it (its near wall one way across the picture, its far wall the other) and up it
-  let u = v.uv.x - time * v.spin;
+  let u = v.uv.x - ${orbit ? "v.spin + .69*v.uv.y" : "time * v.spin"};
   let vy = v.uv.y * mix(1.0, max(v.tall.y / 110.0, 1.0), tw);
   let n1 = textureSample(tNoise, sTri, vec2f(u * 3.0, vy * 1.3 - time * 0.16)).r;
   let n2 = textureSample(tNoise, sTri, vec2f(u * 6.0 + 0.3, vy * 2.9 - time * 0.30)).g;
@@ -29441,7 +29530,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let side = length(V.xz);
   let face = abs(dot(N, V));
   let soft = mix(1.0, smoothstep(0.0, 0.5, face) * (0.75 + 0.25 * face), side);
-  var a = soft * (0.12 + 1.0 * n1 * n2 + 0.35 * band * n2) * 0.55;
+  var a = soft * ${orbit ? "(.055 + .85*n1*n2 + .56*band*band*n2)*.50" : "(0.12 + 1.0 * n1 * n2 + 0.35 * band * n2) * 0.55"};
   // (a dust devil thins away over its upper half; a tornado hanging from a cloud only where it meets the cloud, and
   // a tornado's skirt is thinner; the foot fades into the ground's own dust, not a straight edge)
   a *= smoothstep(0.0, 0.06, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));
@@ -29451,7 +29540,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   // dust over dry ground, white spray over water, powder over snow, brown-grey earth, and over fire the column glows;
   // lit on its side toward the sun, its far wall seen through the near in its own shade
   let lit = 0.25 + 0.3 * n1 + 0.45 * max(dot(N, F.sunDir.xyz), 0.0) * select(0.45, 1.0, front);
-  let light = sunC * lit + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25;
+  let light = sunC * lit + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25${orbit ? " + lampFill(v.world)*.45" : ""};
   let kind = i32(v.on + 0.5);
   var stuff = vec3f(0.78, 0.54, 0.32);
   if (kind == 1) { stuff = vec3f(0.80, 0.86, 0.92); }
@@ -36343,6 +36432,14 @@ fn paceAt(xz : vec2f) -> f32 {
   }` : ""}
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  ${orbit ? `// A petal's full face is visible at rest. In fast flow, the
+  // curled edge and its changing orientation reduce projected area.
+  if(kind==3 || kind==11 || kind==15){
+    let v2=dot(pt.vel,pt.vel);
+    let k=smoothstep(9.,144.,v2);
+    size*=1.-k*(.15+.28*fract(own*47.3));
+    fade*=1.-.2*k;
+  }` : ""}
   ${meadow ? `// A fraction of the released material is finer, slower pollen.
   if (kind == 11 && shape != 6.0 && fract(own*6.0)<0.12) {
     shape = 0.0; size=vec2f(max(0.009,px*1.04));
@@ -36437,6 +36534,10 @@ fn paceAt(xz : vec2f) -> f32 {
   // (a fair heap's shade at 0.38 of the light, as the land and plants under it since build 1065, common.js airBetween)
   if (lit > 0.5) { let cs = cloudShadowQuick(pt.pos); light *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, cs)), 1.0, cs); }
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
+  ${wideLight ? `if(lit>.5 && F.lamp.w>0.){
+    let fill=lampFill(pt.pos);
+    light+=fill/(1.+fill.x*.28);
+  }` : ""}
   var shown = vec4f(col.rgb * light, col.a);
   // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
   // behind it; a glow only dims)
@@ -40269,6 +40370,7 @@ var Engine = class {
     });
     this._rings = new Float32Array(16);
     this._times = new Float32Array(16);
+    this._spin = new Float64Array(4);
     if (weatherOn || lightPower) {
       this.weatherBudget = new WeatherBudget();
       const seeds = new Float32Array(define_WEATHER_default);
@@ -40572,7 +40674,10 @@ var Engine = class {
       u.set(scene2.whirls, 100);
       u.set(scene2.whirlY, 124);
       const on = scene2.whirlOn, rf = scene2.whirlRoof;
-      for (let i = 0; i < 4; i++) u[128 + i] = on[i] + (rf ? 0.25 * Math.min(1, Math.max(0, rf[i] || 0)) : 0);
+      for (let i = 0; i < 4; i++) {
+        const roof = rf?.[i] || 0;
+        u[128 + i] = orbit ? spinWord(this._spin, i, scene2.whirls, scene2.dt * (scene2.pace ?? 1), on[i], roof) : on[i] + 0.25 * Math.min(1, Math.max(0, roof));
+      }
     }
     if (scene2.reticle) u.set(scene2.reticle, 116);
     const lf = sky.leaf || [0.8, 0.4, 0.08, 1];
@@ -43464,7 +43569,7 @@ var Sound = class {
 };
 
 // src/game/benchscript.js
-var WIND2 = 0;
+var WIND3 = 0;
 var FIRE2 = 1;
 var WATER2 = 2;
 var GRAV = 3;
@@ -43484,7 +43589,7 @@ function testScript(totalSeconds = 600) {
       dur: 25,
       go: [[1520, 1525, "walk"], [1490, 1600], [1440, 1640, "sprint"]],
       jumpEvery: 4,
-      casts: [{ t: 6, power: WIND2 }, { t: 14, power: GRAV }, { t: 20, power: WATER2 }]
+      casts: [{ t: 6, power: WIND3 }, { t: 14, power: GRAV }, { t: 20, power: WATER2 }]
     },
     {
       name: "hollow: water, gravity, wind",
@@ -43495,7 +43600,7 @@ function testScript(totalSeconds = 600) {
       casts: [
         { t: 1, power: WATER2, hold: 16, pitch: 0.06 },
         { t: 19, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
-        { t: 29, power: WIND2, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
+        { t: 29, power: WIND3, hold: 8, pitch: 0.06, sweep: 0.3, dir: [0, 1] },
         { t: 39, power: GRAV, pitch: 0.06 },
         { t: 41, power: FIRE2, hold: 3, pitch: 0.06 }
       ]
@@ -43508,14 +43613,14 @@ function testScript(totalSeconds = 600) {
       go: [[2380, 1310, "sprint"], [2440, 1270, "sprint"]],
       face: 1.3,
       casts: [
-        { t: 12, power: WIND2, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
-        { t: 24, power: WIND2, hold: 9, pitch: 0.07 },
+        { t: 12, power: WIND3, hold: 10, pitch: 0.05, sweep: 0.35, dir: [0, 1] },
+        { t: 24, power: WIND3, hold: 9, pitch: 0.07 },
         { t: 35, power: GRAV, pitch: 0.06 },
         { t: 38, power: WATER2, hold: 6, pitch: 0.08 },
         { t: 46, power: FIRE2, hold: 8, pitch: 0.08 },
         { t: 56, power: GRAV, hold: 9, pitch: 0.07, dir: [0, 1] },
-        { t: 67, power: WIND2 },
-        { t: 70, power: WIND2 }
+        { t: 67, power: WIND3 },
+        { t: 70, power: WIND3 }
       ]
     },
     {
@@ -43528,7 +43633,7 @@ function testScript(totalSeconds = 600) {
       casts: [
         { t: 3, power: FIRE2, pitch: 0.09 },
         { t: 6, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 },
-        { t: 20, power: WIND2, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
+        { t: 20, power: WIND3, hold: 10, pitch: 0.06, sweep: 0.2, dir: [0, 1] },
         { t: 34, power: GRAV, hold: 6, pitch: 0.07, dir: [0, 1] },
         { t: 44, power: WATER2, hold: 9, pitch: 0.07, sweep: 0.4 },
         { t: 56, power: WATER2, hold: 10, pitch: 0.06, area: 0.72 },
@@ -43545,7 +43650,7 @@ function testScript(totalSeconds = 600) {
       casts: [
         { t: 4, power: GRAV, pitch: -0.02 },
         { t: 12, power: FIRE2, hold: 9, pitch: 0 },
-        { t: 24, power: WIND2, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
+        { t: 24, power: WIND3, hold: 10, pitch: -0.02, sweep: 0.4, dir: [0, 1] },
         { t: 37, power: WATER2, hold: 6, pitch: 0 },
         { t: 46, power: GRAV, hold: 9, pitch: 0 },
         { t: 58, power: GRAV, pitch: -0.05 },
@@ -43560,7 +43665,7 @@ function testScript(totalSeconds = 600) {
       face: -1.57,
       go: [[880, 1500, "run"]],
       casts: [
-        { t: 4, power: WIND2, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
+        { t: 4, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.3, dir: [0, 1] },
         { t: 15, power: GRAV, hold: 11, pitch: 0.05, dir: [0, 1] },
         { t: 28, power: WATER2, pitch: 0.06 },
         { t: 31, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
@@ -43577,17 +43682,17 @@ function testScript(totalSeconds = 600) {
       go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "sprint"], [950, 2330, "sprint"], [980, 2260, "sprint"], [920, 2200, "sprint"], [860, 2240, "sprint"], [900, 2300, "run"]],
       casts: [
         { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND2, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 10, power: WIND3, hold: 9, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
         { t: 21, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 },
         { t: 31, power: GRAV, hold: 8, pitch: 0.06, dir: [0, 1] },
         { t: 41, power: FIRE2, hold: 7, pitch: 0.05, sweep: 0.7 },
-        { t: 50, power: WIND2, hold: 10, pitch: 0.06 },
+        { t: 50, power: WIND3, hold: 10, pitch: 0.06 },
         { t: 62, power: GRAV },
         { t: 65, power: WATER2, hold: 8, pitch: 0.07, sweep: 0.3 },
         { t: 75, power: FIRE2, hold: 8, pitch: 0.06, sweep: 0.5 },
-        { t: 85, power: WIND2, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
+        { t: 85, power: WIND3, hold: 9, pitch: 0.04, sweep: 0.5, dir: [0, 1] },
         { t: 96, power: GRAV, hold: 8, pitch: 0.05, dir: [0, 1] },
-        { t: 106, power: WIND2 }
+        { t: 106, power: WIND3 }
       ]
     }
   ];
@@ -43718,7 +43823,7 @@ function checkScript(place = "test") {
       at: [1560, 1500],
       yaw: 0.9,
       face: 0.9,
-      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND2, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE3, hold: 4, pitch: 0.08, dir: [0, 1] }]
+      casts: [{ t: 2, power: FIRE2, hold: 6, pitch: 0.08 }, { t: 10, power: WIND3, hold: 6, pitch: 0.07, dir: [1, 0], area: 0.3 }, { t: 18, power: GRAV, hold: 4, pitch: 0.08, dir: [0, -1], area: 0.25 }, { t: 24, power: ICE3, hold: 4, pitch: 0.08, dir: [0, 1] }]
     },
     {
       name: "among the pines: fire, wind into it, water on it, a lift",
@@ -43726,7 +43831,7 @@ function checkScript(place = "test") {
       at: [1010, 2240],
       yaw: 0.6,
       face: 0.6,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND2, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER2, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }]
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.06, area: 0.25 }, { t: 9, power: WIND3, hold: 7, pitch: 0.05, dir: [0, 1], area: 0.3 }, { t: 18, power: WATER2, hold: 7, pitch: 0.06, area: 0.3 }, { t: 27, power: GRAV, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.1 }]
     },
     {
       name: "on the slope: a slam for a slide, a whirl in the snow, two winds",
@@ -43735,7 +43840,7 @@ function checkScript(place = "test") {
       yaw: -0.9,
       face: -0.9,
       pitch: 0,
-      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND2, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND2, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND2, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER2, hold: 6, pitch: 0.04, area: 0.3 }]
+      casts: [{ t: 2, power: GRAV, pitch: -0.02, area: 0.3 }, { t: 6, power: WIND3, hold: 7, pitch: 0.04, area: 0.22 }, { t: 15, power: WIND3, hold: 5, pitch: 0.04, dir: [1, 0], area: 0.3 }, { t: 21, power: WIND3, hold: 5, pitch: 0.04, dir: [-1, 0], area: 0.3 }, { t: 28, power: WATER2, hold: 6, pitch: 0.04, area: 0.3 }]
     },
     {
       name: "a gather that falls in on itself, and a run down the valley",
@@ -43759,9 +43864,9 @@ function checkScript(place = "test") {
       yaw: 0.785,
       face: 0.785,
       casts: [
-        { t: 1, power: WIND2, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
-        { t: 7, power: WIND2, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
-        { t: 14, power: WIND2, hold: 6, pitch: 0.1, area: 0.22 },
+        { t: 1, power: WIND3, hold: 5, pitch: 0.1, dir: [1, 0], area: 0.3, str: 0.15 },
+        { t: 7, power: WIND3, hold: 6, pitch: 0.1, dir: [1, 0], area: 0.3, str: 1 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.1, area: 0.22 },
         { t: 21, power: FIRE2, hold: 5, pitch: 0.12, dir: [0, 1], str: 0.05 },
         { t: 27, power: GRAV, hold: 5, pitch: 0.1, dir: [0, 1], area: 0.25, str: 0.9 }
       ]
@@ -43772,7 +43877,7 @@ function checkScript(place = "test") {
       at: [1752, 1662],
       yaw: 2.03,
       face: 2.03,
-      casts: [{ t: 2, power: WIND2, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND2, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.06, dir: [0, 1], area: 0.5, str: 0.28 }, { t: 9.5, power: WIND3, hold: 5, pitch: 0.06, dir: [1, 0], area: 0.5, str: 1 }]
     },
     {
       name: "tall grass: fire with the wind behind it, then water on it",
@@ -43780,7 +43885,7 @@ function checkScript(place = "test") {
       at: [1250, 1560],
       yaw: -1.2,
       face: -1.2,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND2, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE3, hold: 4, pitch: 0.08 }]
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.08, area: 0.25 }, { t: 9, power: WIND3, hold: 8, pitch: 0.06, dir: [0, 1], area: 0.4, str: 0.6 }, { t: 20, power: WATER2, hold: 9, pitch: 0.07, area: 0.5 }, { t: 31, power: ICE3, hold: 4, pitch: 0.08 }]
     },
     {
       name: "among the sunflowers: a crush, two winds against each other, a black hole",
@@ -43790,8 +43895,8 @@ function checkScript(place = "test") {
       face: 0.785,
       casts: [
         { t: 2, power: GRAV, hold: 4, pitch: 0.06, dir: [0, -1], area: 0.3 },
-        { t: 8, power: WIND2, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
-        { t: 13.5, power: WIND2, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 8, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 13.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
         { t: 20, power: GRAV, hold: 3.2, pitch: 0.08, area: 0 },
         { t: 32, power: WATER2 },
         { t: 34, power: ICE3 }
@@ -43809,7 +43914,7 @@ function checkScript(place = "test") {
       casts: [
         { t: 1, power: BOLT2, hold: 5, pitch: 0.1, area: 0.8 },
         { t: 6.5, power: MIST2, hold: 4, pitch: 0.1, area: 0.8 },
-        { t: 11.5, power: WIND2, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
+        { t: 11.5, power: WIND3, hold: 4.5, pitch: 0.1, dir: [1, 0], area: 0.6, str: 0.7 },
         { t: 17, power: GROW, hold: 4, pitch: 0.16, area: 0.6 },
         { t: 22.5, power: TIME, hold: 3, pitch: 0.12, area: 0.6 },
         { t: 27, power: TIME, hold: 3, pitch: 0.12, dir: [0, -1], area: 0.6 },
@@ -43828,7 +43933,7 @@ function checkScript(place = "test") {
       at: [985, 2140],
       yaw: -1,
       face: -1,
-      casts: [{ t: 2, power: WIND2, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
+      casts: [{ t: 2, power: WIND3, hold: 6, pitch: 0.05, area: 0.3 }, { t: 10, power: FIRE2, hold: 5, pitch: 0.1, sweep: 0.5, dir: [1, 0] }, { t: 19, power: WATER2, hold: 7, pitch: 0.1, sweep: 0.3 }, { t: 28, power: GRAV, pitch: 0.08 }]
     },
     {
       name: "dunes: wind, then water and heat close by",
@@ -43836,7 +43941,7 @@ function checkScript(place = "test") {
       at: [1500, 1420],
       yaw: 1.2,
       face: 1.2,
-      casts: [{ t: 3, power: WIND2, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1], area: 0.38 }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 29, power: GRAV, hold: 4.5, pitch: 0.06, dir: [0, 1], area: 0.3 }]
     },
     {
       name: "riverbed: a jet, ice on it, heat on the ice, a crush",
@@ -43859,9 +43964,9 @@ function checkScript(place = "test") {
       yaw: 1.2,
       face: 1.2,
       casts: [
-        { t: 2, power: WIND2, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
-        { t: 7.5, power: WIND2, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
-        { t: 14, power: WIND2, hold: 6, pitch: 0.06, area: 0.2 },
+        { t: 2, power: WIND3, hold: 5, pitch: 0.05, dir: [1, 0], area: 0.3 },
+        { t: 7.5, power: WIND3, hold: 5, pitch: 0.05, dir: [-1, 0], area: 0.3 },
+        { t: 14, power: WIND3, hold: 6, pitch: 0.06, area: 0.2 },
         { t: 22, power: GRAV, hold: 3.2, pitch: 0.07, area: 0 },
         { t: 34, power: FIRE2 },
         { t: 36, power: WATER2 },
@@ -43878,7 +43983,7 @@ function checkScript(place = "test") {
       at: [2420, 1280],
       yaw: 1.3,
       face: 1.3,
-      casts: [{ t: 3, power: WIND2, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 3, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.35, dir: [0, 1] }, { t: 12, power: WATER2, hold: 6, pitch: 0.08 }, { t: 20, power: FIRE2, hold: 8, pitch: 0.08 }, { t: 30, power: GRAV, pitch: 0.06 }]
     },
     {
       name: "meadow: fire, wind, rain",
@@ -43886,7 +43991,7 @@ function checkScript(place = "test") {
       at: [900, 2150],
       yaw: 3,
       face: 3,
-      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND2, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
+      casts: [{ t: 2, power: FIRE2, hold: 5, pitch: 0.07, sweep: 0.5 }, { t: 9, power: WIND3, hold: 7, pitch: 0.06, sweep: 0.2, dir: [0, 1] }, { t: 18, power: WATER2, hold: 8, pitch: 0.06, area: 0.72 }, { t: 28, power: GRAV, pitch: 0.06 }]
     },
     {
       name: "snow slope: heat, blizzard",
@@ -43894,7 +43999,7 @@ function checkScript(place = "test") {
       at: [1536, 800],
       yaw: 0,
       face: 0,
-      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND2, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
+      casts: [{ t: 2, power: FIRE2, hold: 7, pitch: 0 }, { t: 11, power: WIND3, hold: 8, pitch: -0.02, sweep: 0.4, dir: [0, 1] }]
     },
     {
       name: "everything at once",
@@ -43905,7 +44010,7 @@ function checkScript(place = "test") {
       go: [[900, 2330, "sprint"], [960, 2300, "sprint"], [960, 2240, "sprint"], [900, 2210, "sprint"], [850, 2250, "sprint"], [880, 2320, "run"]],
       casts: [
         { t: 2, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.6 },
-        { t: 10, power: WIND2, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
+        { t: 10, power: WIND3, hold: 7, pitch: 0.05, sweep: 0.4, dir: [0, 1] },
         { t: 19, power: WATER2, hold: 7, pitch: 0.07, sweep: 0.3 },
         { t: 28, power: FIRE2, hold: 6, pitch: 0.06, sweep: 0.5 },
         { t: 35, power: GRAV }
@@ -43923,7 +44028,7 @@ var HEAVY_CASTS = [
   [8.5, GROW, 2, 0.8, 0],
   [11.5, MIST2, 3, 1, 0],
   [15.5, TIME, 2, 1, 0],
-  [18.5, WIND2, 3, 1, 0, [1, 0]],
+  [18.5, WIND3, 3, 1, 0, [1, 0]],
   [22.5, WATER2, 4, 1, 0],
   [27.5, BOLT2, 5.3, 1, 0]
 ];
@@ -43982,7 +44087,7 @@ function quickScript(seconds = 12) {
       dur: seconds,
       go: [[0, 0, "run"]],
       relative: true,
-      casts: [{ t: 1, power: WIND2, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
+      casts: [{ t: 1, power: WIND3, hold: 2, pitch: 0.06 }, { t: 4, power: WATER2, hold: 2, pitch: 0.08 }, { t: 7, power: FIRE2, pitch: 0.08 }, { t: 9, power: GRAV, hold: 2, pitch: 0.07, dir: [0, 1] }]
     }
   ];
 }
@@ -47044,6 +47149,7 @@ var hyp5 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp32 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 var WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
 function funnelAir(wh, x, z, hag, o) {
+  if (orbit) return columnAir(wh, x, z, hag, o);
   o[0] = 0;
   o[1] = 0;
   o[2] = 0;
@@ -47066,7 +47172,8 @@ function funnelAir(wh, x, z, hag, o) {
   }
   return o;
 }
-var FW = [0, 0, 0, 0];
+var FW = new Float64Array(7);
+var arc = new Float64Array(4);
 var LAND = { grab: 0.55, mu: 0.7, bounce: 0.22, hop: 1.8, feet: 6.5, ice: 0.2, snow: 1.5, water: 2 };
 function skid(c, dt, ice, snow, depth) {
   const sp = hyp5(c.vx, c.vz);
@@ -49189,7 +49296,12 @@ var Folk = class {
       if (inF > 0.3 && Math.abs(c.spin) < 6) c.spin += 3 * dt * Math.sign(c.spin || 1);
     }
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
-    this._go(c, c.vx * dt, c.vz * dt);
+    if (orbit && wf[6] > 0) {
+      carryArc(arc, wf[4], wf[5], c.vx, c.vz, dt, wf[6] * Math.min(1, light * 1.2));
+      c.vx = arc[2];
+      c.vz = arc[3];
+      this._go(c, arc[0], arc[1]);
+    } else this._go(c, c.vx * dt, c.vz * dt);
     c.y += c.vy * dt;
     c.tumble += c.spin * dt;
     c.spin += (rnd2() - 0.5) * dt * 4;
@@ -51023,7 +51135,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.3KLZ4UMW.js"),
+    import("./fallback.6VFCZJL5.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51242,6 +51354,21 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
         17,
         0.92
       );
+    }
+    const demo = params.get("demo");
+    if (dawn && !params.has("bench") && (demo === "whirl" || demo === "gather")) {
+      const kind = demo === "whirl" ? WIND : GRAVITY;
+      const x = player.x + 25 * Math.sin(camera.yaw), z = player.z - 25 * Math.cos(camera.yaw);
+      powers.previewFlow(kind, x, z, map.solidAt(x, z));
+      if (!player.flying) {
+        player.takeOff();
+        player.y += 7;
+        player.altitude = 7;
+        player.flyBlend = 1;
+        player.vy = 0;
+      }
+      touch.setSel(kind);
+      camera.pitch = kind === WIND ? -0.1 : 0.12;
     }
     world.castKind = world.castTap = -1;
     world.castCharge = 0;

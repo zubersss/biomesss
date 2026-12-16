@@ -5007,6 +5007,14 @@ var Powers = class {
     bl.vz = (tz - bl.z) / T;
     bl.vy = (ty - bl.y) / T + 4.9 * T;
   }
+  // URL previews release one ordinary cast. The pulse fades on its own,
+  // and picking a new power, casting or changing maps works as usual.
+  previewFlow(kind, x, z, y) {
+    const wh = kind === WIND;
+    if (!wh && kind !== GRAVITY) return;
+    const p = this._pulse(12, x, z, 15, wh ? 1 : 4, 0, 0, wh ? 38 : 32, wh ? 1 : 2, y, 1, x, z, 0, true, false, true);
+    p.tail = 2;
+  }
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
     const L = this.balls, b = this.b;
@@ -6112,6 +6120,7 @@ var valleyFlow = rayBake && q.get("flow") !== "0";
 var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
+var orbit = dawn && q.get("orbit") !== "0";
 var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
 var lowLod = q.get("lod") === "low";
@@ -35941,6 +35950,56 @@ var TravellerMotion = class {
   }
 };
 
+// src/core/orbit.js
+function spinWord(phase, i, whirls, dt, kind, roof) {
+  const speed = whirls[4 * i + 3], r = whirls[4 * i + 2];
+  if (speed <= 0) {
+    phase[i] = 0;
+    return kind;
+  }
+  const turns = clamp(speed / Math.max(0.7 * Math.PI * r, 1), 0.07, 1.53);
+  phase[i] = (phase[i] + turns * dt) % 1;
+  return kind + (Math.round(clamp(roof, 0, 1) * 32) + phase[i]) / 64;
+}
+function columnAir(sources, x, z, height, out) {
+  out.fill(0);
+  if (!sources) return out;
+  for (let j = 0; j < 16; j += 4) {
+    const speed = sources[j + 3], R = sources[j + 2];
+    if (!(speed > 0 && R > 0)) continue;
+    const dx = x - sources[j], dz = z - sources[j + 1], r2 = dx * dx + dz * dz;
+    if (r2 >= 1.3225 * R * R) continue;
+    const d = Math.sqrt(r2), t = clamp(height / clamp(2.6 * R, 16, 260), 0, 1.2);
+    const f = (1 - smoothstep(0.5, 1, d / (1.15 * R))) * (1 - smoothstep(0.83, 1.2, t));
+    const grip = f * smoothstep(2, 14, speed);
+    if (grip > out[6]) {
+      out[4] = dx;
+      out[5] = dz;
+      out[6] = grip;
+    }
+    const ring = R * (0.192 + 0.47 * t);
+    const tangent = Math.min(11 * d, speed * Math.min(d / Math.max(0.3, ring), ring / Math.max(0.3, d)));
+    const radial = clamp((ring - d) * 4, -speed * 0.72, speed * 0.57);
+    const m = f / Math.max(0.08, d);
+    out[0] += (dx * radial - dz * tangent) * m;
+    out[1] += (dz * radial + dx * tangent) * m;
+    out[2] += speed * 0.35 * (1 - 0.69 * smoothstep(0.46, 1.04, t)) * f;
+    out[3] += f;
+  }
+  return out;
+}
+function carryArc(out, dx, dz, vx, vz, dt, grip) {
+  const x = vx * dt, z = vz * dt, D = Math.max(25e-4, dx * dx + dz * dz);
+  const h = clamp(0.5 * (dx * z - dz * x) / D, -0.65, 0.65);
+  const s = 2 * h / (1 + h * h), c = 1 - h * s;
+  const radial = Math.max(0.04, 1 + (dx * x + dz * z) / D);
+  out[0] = x + grip * ((dx * c - dz * s) * radial - dx - x);
+  out[1] = z + grip * ((dz * c + dx * s) * radial - dz - z);
+  out[2] = vx + grip * (vx * c - vz * s - vx);
+  out[3] = vz + grip * (vz * c + vx * s - vz);
+  return out;
+}
+
 // src/core/wake.js
 var MAX_WAKES = 48;
 var STRIDE2 = 12;
@@ -35956,6 +36015,8 @@ var WindWake = class {
     this.snow = map.meta.id === "snow";
     this.desert = map.meta.id === "desert";
     this.wind = new Float32Array(2);
+    this.column = new Float32Array(7);
+    this.arc = new Float32Array(4);
     this.data = new Float32Array(4 + STRIDE2 * MAX_WAKES);
     this.puffs = Array.from({ length: MAX_WAKES }, () => ({
       x: 0,
@@ -36106,7 +36167,16 @@ var WindWake = class {
     }
     const floor = aloft ? -Infinity : this.map.solidAt(a.x, a.z);
     let pull = 0;
-    if (whirls && !aloft) for (let i = 0; i < 16; i += 4) {
+    if (whirls && !aloft && orbit) {
+      const col = columnAir(whirls, a.x, a.z, a.y - floor, this.column);
+      pull = col[6];
+      if (pull > 0) {
+        wx = wx * (1 - 0.87 * pull) + col[0];
+        wz = wz * (1 - 0.87 * pull) + col[1];
+        a.vy += (col[2] - a.vy) * pull * (1 - Math.exp(-6 * dt));
+        a.spin += dt * 1.4 * pull;
+      }
+    } else if (whirls && !aloft) for (let i = 0; i < 16; i += 4) {
       const s = whirls[i + 3], r = whirls[i + 2];
       if (s <= 0 || r <= 0) continue;
       const dx = a.x - whirls[i], dz = a.z - whirls[i + 1];
@@ -36139,8 +36209,16 @@ var WindWake = class {
     a.vx += (wx - a.vx) * response;
     a.vz += (wz - a.vz) * response;
     a.vy += ((a.kind === SPRAY ? -2.4 : aloft ? 0.16 : -0.48) - a.vy * 0.65) * dt;
-    a.x += a.vx * dt;
-    a.z += a.vz * dt;
+    if (orbit && pull > 0) {
+      const col = this.column, move = carryArc(this.arc, col[4], col[5], a.vx, a.vz, dt, pull);
+      a.x += move[0];
+      a.z += move[1];
+      a.vx = move[2];
+      a.vz = move[3];
+    } else {
+      a.x += a.vx * dt;
+      a.z += a.vz * dt;
+    }
     a.y += a.vy * dt;
     if (!aloft) {
       if (!this.map.inside(a.x, a.z, 1)) {
@@ -36399,6 +36477,7 @@ export {
   SWORD_HINTS,
   SunLight,
   AIR_MOTION,
+  WIND,
   FIRE,
   WATER,
   GRAVITY,
@@ -36437,6 +36516,7 @@ export {
   relief,
   forestLight,
   boughs,
+  orbit,
   phaseOn,
   terrainDetail,
   lowLod,
@@ -36554,6 +36634,9 @@ export {
   PALETTE_OFFSET,
   TRAVELLER_FLOATS,
   TravellerMotion,
+  spinWord,
+  columnAir,
+  carryArc,
   MAX_WAKES,
   STRIDE2 as STRIDE,
   WindWake,
