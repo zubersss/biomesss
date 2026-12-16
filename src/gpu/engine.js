@@ -22,7 +22,7 @@ import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,
 import {depthPhase} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
-import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
+import { TERRAIN, SKY_PASS, skyPass } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
 import { makeNoise } from './noisetex.js';
 import { Plants } from './plants.js';
@@ -317,7 +317,10 @@ export class Engine {
     await this.flowers.load(map, this.hdrFormat, depthState);
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, 'Preparing the sky');
-    this.pSky = await renderPipeline(device, 'sky', [this.lFrame], SKY_PASS, {
+    const profile=aaa.skyProfile;
+    const skyLayout=profile ? layout(device,'atmosphere',[L.tex(0,'f','float','3d')]) : null;
+    this.skyGroup=profile ? bindGroup(device,'atmosphere',skyLayout,[profile.createView()]) : null;
+    this.pSky = await renderPipeline(device,'sky',profile?[this.lFrame,skyLayout]:[this.lFrame],profile?skyPass(true):SKY_PASS,{
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
     // ---- clouds: the noise (loaded before sim), the march, the settling into the history, their shadow
     // (the ground the clouds' base stands over: fixed in the world, or in a world of high ranges and low valleys a weak
@@ -861,7 +864,11 @@ export class Engine {
     // (alpha-cutout tree crowns, bushes, sword ferns, vines & distant TREE_FAR billboards draw AFTER terrain + shadows
     //  so Adreno 740 keeps full LRZ Early-Z for terrain, and hidden foliage behind hills/trunks is Early-Z culled!)
     if (this.parts.plants && this.plants.count && nInst) this.plants.drawCutout(mp, c, this.parts);
-    if (this.parts.sky) { mp.setPipeline(this.pSky); mp.draw(3); c.draws++; c.tris++; }
+    if (this.parts.sky) {
+      mp.setPipeline(this.pSky);
+      if(this.skyGroup)mp.setBindGroup(1,this.skyGroup);
+      mp.draw(3); c.draws++; c.tris++;
+    }
     if (this.parts.particles && this.parts.sim) {
       mp.setPipeline(this.pParts); mp.setBindGroup(1, this.bgParts); mp.draw(4, visiblePool); c.draws++; c.tris += visiblePool * 2;
     }

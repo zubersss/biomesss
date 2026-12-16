@@ -1,10 +1,10 @@
 // Validate every WebP span before handing any of them to the decoder.
-function readAtlas(buf,magic,version,n){
+export function readAtlas(buf,magic,version,n,size=512){
   let off=64+n*12;
   if(!buf||buf.length<off)return null;
   const v=new DataView(buf.buffer,buf.byteOffset,buf.length);
   if(v.getUint32(0,true)!==magic||v.getUint32(4,true)!==version||
-      v.getUint32(12,true)!==512||v.getUint32(16,true)!==n||
+      v.getUint32(12,true)!==size||v.getUint32(16,true)!==n||
       (n===15&&v.getUint32(20,true)!==8))return null;
   const layers=[];
   for(let t=0;t<n;t++){

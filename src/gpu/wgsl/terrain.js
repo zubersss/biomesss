@@ -129,10 +129,11 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 }
 `;
 
-export const SKY_PASS = /* wgsl */`
+export function skyPass(scattering=false){return /* wgsl */`
 ${FRAME}
 ${SKY}
 ${DITHER}
+${scattering?'@group(1) @binding(0) var tAtmos:texture_3d<f32>;':''}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -164,9 +165,23 @@ fn nightSky(rd:vec3f)->vec3f {
   let r2=2.*(1.-s)/(radius*radius);
   let pixel=max(.02,F.misc.w/radius);
   var light=skyBase(rd)*(.95-${nightAir?'.35':'.19'}*night);
+  ${scattering?`// One sample in the existing sky draw. Ground haze and
+  // portal views keep their original projection.
+  if(amount>.28 && rd.y>0.){
+    let h=normalize(rd.xz+vec2f(.00001));
+    let sun=normalize(F.sunDir.xz+vec2f(.00001));
+    let az=acos(clamp(dot(h,sun),-1.,1.))*.318309886;
+    let phase=clamp((amount-.65)/.35,0.,1.);
+    let uvw=(vec3f(az,sqrt(rd.y),phase)*vec3f(79.,47.,16.)+.5)/vec3f(80.,48.,17.);
+    let a=textureSampleLevel(tAtmos,sSkyPic,uvw,0.);
+    let lit=a.rgb*a.rgb*(1.-.58*F.skyTop.w);
+    let mixIn=smoothstep(.28,.65,amount)*smoothstep(0.,.105,rd.y);
+    light=mix(light,lit,mixIn*(.54+.14*night));
+  }`:''}
   if(night<1.){
     let disc=1.-smoothstep(.75,1.,(1.-s)/.00018);
-    light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*(1.-night);
+    // The solar disc must set before the moon fills in at this bearing.
+    light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*${scattering?'(1.-smoothstep(.65,.762,amount))':'(1.-night)'};
   }
   if(night>0.){
     let halo=${nightAir?'.58/(1.+r2*.24)+.052/(1.+r2*.006)':'.34/(1.+r2*.11)+.038/(1.+r2*.002)'};
@@ -176,9 +191,29 @@ fn nightSky(rd:vec3f)->vec3f {
       let uv=vec2f(dot(rd,right),dot(rd,cross(right,F.sunDir.xyz)))/radius;
       let face=normalize(vec3f(uv,sqrt(max(.001,1.-r2))));
       let side=dot(face,vec3f(${nightAir?'-.54,.23,.81':'-.79,.29,.54'}));
-      let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
-      let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));
-      light=mix(light,lit,night*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
+      ${scattering?`// Large dark plains on the light side and a faint earthlit limb.
+      // The disc spans about 30 pixels on a phone. Fade fine relief
+      // with the angular pixel size to avoid a sparkling terminator.
+      let sharp=1.-smoothstep(.055,.144,pixel);
+      let crest=sin(13.*uv.x+18.*uv.y+1.85*sin(13.*uv.y));
+      let ripple=.55*crest+.45*sin(17.*uv.x-12.*uv.y+1.7*crest);
+      let shape=uv+.035*vec2f(sin(11.*uv.y),sin(15.*uv.x))+.041*sharp*ripple;
+      let mare=min(length((shape-vec2f(-.32,.31))*vec2f(2.6,3.45)),
+                   length((shape-vec2f(-.54,-.09))*vec2f(4.3,2.55)));
+      let east=min(length((shape-vec2f(.105,.02))*vec2f(3.9,4.8)),
+                   length((shape-vec2f(.33,.235))*vec2f(5.,4.4)));
+      let edge=.14+3.*pixel;
+      let basin=1.-smoothstep(1.-edge,1.+edge,min(mare,east));
+      let rim=length(uv-vec2f(-.07,-.525));
+      let crater=smoothstep(.095,.18,rim)*(1.-smoothstep(.19,.265,rim));
+      let albedo=1.-.56*basin+.115*sharp*ripple+.24*crater;
+      let earth=vec3f(.095,.147,.246)*(.74+.32*albedo);
+      let halfLight=smoothstep(-pixel,.25+pixel,side);
+      let lit=earth+vec3f(1.08,1.04,.98)*albedo*(1.17+1.26*max(0.,side))*halfLight;`:
+      `let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
+      let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));`}
+      let phaseLight=${scattering?'smoothstep(.752,.95,amount)':'night'};
+      light=mix(light,lit,phaseLight*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
     }
   }
   if(rd.y>.025 && r2>2.){
@@ -239,4 +274,6 @@ fn nightSky(rd:vec3f)->vec3f {
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
 }
 `;
+}
+export const SKY_PASS=skyPass();
 export { GRID };
