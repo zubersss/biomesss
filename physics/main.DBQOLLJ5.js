@@ -24,6 +24,7 @@ import {
   define_WEATHER_default,
   define_WORKERS_default,
   directPicture,
+  homes,
   lightSky,
   meadow,
   phoneScales,
@@ -33,7 +34,7 @@ import {
   village,
   weatherOn,
   wildlife
-} from "./chunk.2A5J443R.js";
+} from "./chunk.JYPTQ7TZ.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -28313,7 +28314,7 @@ var outfits = ["MFarmer", "FMedieval", "MAdventurer", "FAdventurer"];
 function outfitIndex(rows, o) {
   return (rows[o + 47] >>> 9 & 1) + (rows[o + 11] & 2 ? 2 : 0);
 }
-function dressPeople(props) {
+function dressPeople(props, people) {
   const m = { v: [], idx: [], ranges: [] };
   const accessories = [];
   for (let i = 0; i < props.idx.length; i += 3) {
@@ -28328,9 +28329,13 @@ function dressPeople(props) {
     }
     return propMap.get(id);
   });
-  for (const name of outfits) {
-    const mesh2 = unpackModel(name), start = m.idx.length, base = m.v.length / 8;
-    for (const [x, y, z, nx, ny, nz, part, w, material] of mesh2.v) m.v.push(x, y, z, nx, ny, nz, part + 32 * material, w);
+  for (let i = 0; i < outfits.length; i++) {
+    const mesh2 = people ? people[i] : unpackModel(outfits[i]), start = m.idx.length, base = m.v.length / 8;
+    if (people) {
+      for (const f of mesh2.v) m.v.push(f);
+    } else {
+      for (const [x, y, z, nx, ny, nz, part, w, material] of mesh2.v) m.v.push(x, y, z, nx, ny, nz, part + 32 * material, w);
+    }
     for (const id of mesh2.idx) m.idx.push(base + id);
     m.idx.push(...handheld);
     m.ranges.push({ start, count: m.idx.length - start });
@@ -35409,12 +35414,133 @@ var WaterBallView = class {
   }
 };
 
+// src/gpu/homes.js
+var styles = [0, 1, 2, 3, 6];
+var homeRadius = 100;
+function unpackVillage(buf) {
+  const b = new DataView(buf);
+  if (b.getUint32(0) !== 1213156657) throw Error("Unknown village pack");
+  let offset = 4;
+  const people = [], houses = { v: [], idx: [], ranges: [null] };
+  for (let i = 0; i < 4 + styles.length; i++) {
+    const person = i < 4;
+    const m = person ? { v: [], idx: [] } : houses;
+    const base = m.v.length / 8, start = m.idx.length;
+    const nv = b.getUint16(offset, true), ni = b.getUint16(offset + 2, true);
+    if (!nv || !ni || ni % 3) throw Error("Bad village mesh size");
+    offset += 4;
+    for (let j = 0; j < nv; j++, offset += 16) {
+      const scale = person ? 12e3 : 3e3;
+      for (let a = 0; a < 6; a += 2) m.v.push(b.getInt16(offset + a, true) / scale);
+      const uv = b.getUint32(offset + 12, true);
+      if (person) {
+        for (let a = 6; a <= 8; a++) m.v.push(b.getInt8(offset + a) / 127);
+        m.v.push(8388608 + uv * 32 + b.getUint8(offset + 9), b.getUint8(offset + 10) * 0.01);
+      } else {
+        if (b.getUint8(offset + 6) !== styles[i - 4]) throw Error("Unexpected house style");
+        m.v.push(b.getUint8(offset + 8), styles[i - 4], b.getUint8(offset + 7), uv, 0);
+      }
+    }
+    for (let k = 0; k < ni; k++, offset += 2) {
+      const id = b.getUint16(offset, true);
+      if (id >= nv) throw Error("Bad village index");
+      m.idx.push(id + base);
+    }
+    if (person) people.push(m);
+    else m.ranges.push({ start, count: ni });
+  }
+  return { people, houses, strip: new Uint8Array(buf, offset) };
+}
+async function loadVillage(device) {
+  let bitmap, texture;
+  try {
+    const r = await fetch("./assets/village-v1.bin");
+    if (!r.ok) throw Error("Village HTTP " + r.status);
+    const { people, houses, strip } = unpackVillage(await r.arrayBuffer());
+    bitmap = await createImageBitmap(new Blob([strip], { type: "image/webp" }), { colorSpaceConversion: "none" });
+    if (bitmap.width !== 768 || bitmap.height !== 2048) throw Error("Bad village texture dimensions");
+    texture = device.createTexture({
+      label: "Village materials",
+      size: [512, 512, 4],
+      format: "rgba8unorm-srgb",
+      mipLevelCount: 10,
+      usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT
+    });
+    for (let z = 0; z < 4; z++) for (let m = 0; m < 10; m++) {
+      const n = 512 >> m;
+      const origin = [m ? 512 : 0, z * 512 + (m ? 512 - 2 * n : 0)];
+      device.queue.copyExternalImageToTexture({ source: bitmap, origin }, { texture, mipLevel: m, origin: [0, 0, z] }, [n, n]);
+    }
+    return { people, houses, texture };
+  } catch (e) {
+    texture?.destroy();
+    console.warn("Using the built-in village models", e);
+    return null;
+  } finally {
+    bitmap?.close();
+  }
+}
+var HomeRows = class {
+  constructor(capacity) {
+    this.data = new Float32Array(capacity * 16);
+    this.slot = new Uint8Array(capacity);
+    this.ends = new Uint32Array(1 + styles.length);
+  }
+  sort(rows, count, x, y, z) {
+    const { data, slot, ends } = this;
+    ends.fill(0);
+    for (let i = 0; i < count; i++) {
+      const a = i * 16, dx = rows[a] - x, dy = rows[a + 1] - y, dz = rows[a + 2] - z;
+      const near = dx * dx + dy * dy + dz * dz < homeRadius * homeRadius;
+      let style = rows[a + 7];
+      if (style === 2 && rows[a + 8] * 7.13 % 1 > 0.53) style = 1;
+      const j = near && rows[a + 9] < 0.5 ? 1 + styles.indexOf(style) : 0;
+      slot[i] = j;
+      ends[j]++;
+    }
+    let at = 0;
+    for (let i = 0; i < ends.length; i++) {
+      const n = ends[i];
+      ends[i] = at;
+      at += n;
+    }
+    for (let i = 0; i < count; i++) {
+      const dst = 16 * ends[slot[i]]++;
+      for (let k = 0; k < 16; k++) data[dst + k] = rows[16 * i + k];
+    }
+    return data;
+  }
+};
+function localOutfit(rows, o) {
+  const fem = rows[o + 47] >>> 9 & 1;
+  const child = (rows[o + 11] & 3) === 1;
+  return fem + (child || rows[o + 5] * 13.13 % 1 > 0.5 ? 2 : 0);
+}
+
 // src/gpu/wgsl/settlement.js
+var villageMap = homes ? (
+  /* wgsl */
+  `
+@group(1) @binding(7) var tVillage : texture_2d_array<f32>;
+fn localPaint(uv:vec2f, dx:vec2f, dy:vec2f, layer:i32) -> vec3f {
+  let footprint = max(dot(dx,dx),dot(dy,dy));
+  let level = clamp(0.5 * log2(max(1.0,footprint)), 0.0, select(6.0,4.0,layer==0));
+  return textureSampleLevel(tVillage,sArt,uv/512.0,layer,level).rgb;
+}`
+) : "";
 var tailoring = (
   /* wgsl */
   `
   let fabric = i32(pw.x + 0.5) / 32;
-  if (fabric > 0) {
+  ${homes ? `if (pw.x >= 8388608.0) {
+    let uv = (i32(pw.x) >> 5) & 262143;
+    o.loc = vec3f(f32(uv & 511)+0.5, f32(uv >> 9)+0.5, 0.0);
+    let cloth = select(0.0, 0.61, part==0 || part==8 || ((part==2 || part==3) && q.y>0.22));
+    let dye = mix(vec3f(0.40,0.74,0.95),vec3f(1.0,0.48,0.29),h5);
+    o.colA = mix(vec3f(1.0),dye*(vec3f(0.32)+top*2.2),cloth)*pop;
+    o.colB = o.colA;
+    o.fx2.w = 27.0;
+  } else` : ""} if (fabric > 0) {
     var shade = vec3f(0.3);
     switch (fabric) {
       case 1: { shade = skin * vec3f(0.96,0.87,0.81); }
@@ -35523,6 +35649,11 @@ var paving = (
 );
 
 // src/gpu/wgsl/folk.js
+var personPaint = homes ? (
+  /* wgsl */
+  `let du=dpdx(l.xy); let dv=dpdy(l.xy);
+  if (part == 27) { base *= localPaint(l.xy,du,dv,0); }`
+) : "";
 var HEAD2 = (
   /* wgsl */
   `
@@ -35650,6 +35781,7 @@ var PEOPLE = (
   `
 ${HEAD2}
 ${ART_BIND}
+${villageMap}
 struct PVOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -35735,7 +35867,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   @location(3) i0 : vec4f, @location(4) i1 : vec4f, @location(5) i2 : vec4f, @location(6) i3 : vec4f, @location(7) i4 : vec4f, @location(8) i5 : vec4f,
   @location(9) i6 : vec4f, @location(10) i7 : vec4f, @location(11) i8 : vec4f, @location(12) i9 : vec4f, @location(13) i10 : vec4f, @location(14) i11 : vec4f) -> PVOut {
   var o : PVOut;
-  let part = i32(pw.x + 0.5)${village ? " % 32" : ""}; let wgt = pw.y;
+  let part = i32(pw.x)${village ? " % 32" : ""}; let wgt = pw.y;
   let flags = i32(i2.w + 0.5); let kind = flags % 4; let weapon = (flags / 4) % 4; let prop = flags / 16;
   let dist = distance(F.cam.xyz, i0.xyz);
   if (dist > 640.0) { o.pos = hidden(); return o; }
@@ -35762,7 +35894,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var show = true;
   if (part == 6) { show = hat == 1 || hat == 2; }
   else if (part == 7) { show = hat >= 10; }
-  else if (part == 8) { show = robe > 0.0; }
+  else if (part == 8) { show = robe > 0.0 || pw.x >= 8388608.0; }
   else if (part == 9) { show = scarf; }
   else if (part == 10) { show = weapon == 1; }
   else if (part >= 11 && part <= 13) { show = weapon == 2; }
@@ -35793,7 +35925,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
     q = vec3f(q.x * kx * select(1.0, 1.06, fem && q.y < 1.02), q.y, q.z * mix(1.0, st, 0.6 * smoothstep(0.86, 1.05, q.y) * (1.0 - smoothstep(1.12, 1.3, q.y))));
   }
   if (part == 7) { q = coverShape(q, hat, flaps); }
-  if (part == 8 && wgt > 0.3) {
+  if (part == 8 && wgt > 0.3 && pw.x < 8388608.0) {
     let k = (wgt - 0.25) / 0.75;
     let hy = mix(0.86, robe, k);
     let flare = mix(0.78, 1.0, (0.96 - robe) / 0.86);
@@ -35953,6 +36085,7 @@ fn coverShape(p : vec3f, hat : i32, flaps : bool) -> vec3f {
   var base = select(v.colA, v.colB, v.split > 0.0);
   let part = i32(v.fx2.w + 0.5); let pat = i32(v.dress.x + 0.5); let face = i32(v.dress.y + 0.5); let near = v.dress.z < 0.6;
   let l = v.loc;
+  ${personPaint}
   if (part == 0 && near) {
     // the body's clothes: a belt, a vest open in front, braces, an apron, a sash, fur trim, an open neck
     let front = l.z < 0.0;
@@ -36725,7 +36858,9 @@ var HOUSES = (
   `
 ${HEAD2}
 ${ART_BIND}
+${villageMap}
 struct HOut {
+  ${homes ? "@location(11) sheet : vec3f," : ""}
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) loc : vec3f,                       // where on the house, m, in its own frame (before damage)
@@ -36754,11 +36889,11 @@ fn canon(style : i32) -> vec3f {
   // to the village's middle), and asleep ones are drawn as far houses; so the cut is across the land too, with room
   // for a house standing off its village's middle and the eye behind the player: seen from high up, no hole is left in
   // the ring of far houses)
-  if ((own >= 0 && own != style) || length(h0.xz - F.cam.xz) > 1800.0) { o.pos = hidden(); return o; }
+  if ((own >= 0 && own != style && a.w < 2.0) || length(h0.xz - F.cam.xz) > 1800.0) { o.pos = hidden(); return o; }
   let W = max(h1.x, 0.5); let D = max(h1.y, 0.5); let Hw = max(h1.z, 0.3);
   let seed = h2.x; let dmg = clamp(h2.y, 0.0, 1.0);
   let d1 = smoothstep(0.05, 0.6, dmg); let d2 = smoothstep(0.5, 1.0, dmg);
-  let cn = canon(style);
+  let cn = canon(select(style,own,a.w > 2.0));
   let sx = W / cn.x; let sz = D / cn.y; let sy = Hw / cn.z;
   let rubble = own < 0;
   if (rubble && d2 < 0.01) { o.pos = hidden(); return o; }
@@ -36779,7 +36914,9 @@ fn canon(style : i32) -> vec3f {
     if (zone == 5) { q.y = p0.y * heap; } else if (zone == 6) { q.y = -h3.z - 0.1; } else { q.y = p0.y * Hw * 0.8 * d2; }
   }
   let loc = q;
-  if (a.w > 0.5) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  if (a.w > 0.5 && (a.w < 2.0 || roof)) { q.y += clamp(h3.y, 0.0, 1.0) * 0.14; }       // snow lying on the roof
+  ${homes ? `let code=i32(a.w);
+  o.sheet=vec3f(f32(code & 1023)*0.5,f32((code >> 10) & 1023)*0.5,f32(code >> 20));` : ""}
   if (!rubble) {
     // damaged: the walls lean and crack, the roof sags in the middle; then all of it comes down to stumps
     let fx = clamp(2.0 * loc.x / W, -1.0, 1.0); let fz = clamp(2.0 * loc.z / D, -1.0, 1.0);
@@ -36821,6 +36958,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   // the face's own (flat) normal, toward the eye
   var n = normalize(cross(dpdx(v.world), dpdy(v.world)));
   pwG = max(length(fwidth(v.loc)), 1e-4);
+  ${homes ? "let du=dpdx(v.sheet.xy); let dv=dpdy(v.sheet.xy);" : ""}
   let toEye = F.cam.xyz - v.world;
   if (dot(n, toEye) < 0.0) { n = -n; }
   let style = i32(v.info.x + 0.5); let part = i32(v.info.y + 0.5); let seed = v.info.z; let dmg = v.info.w;
@@ -36837,6 +36975,13 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   var base = vec3f(0.6); var glowAt = 0.0; var gloss = 0.03;
   let doorU = select((h2 - 0.5) * W * 0.25, 0.0, style == 2);     // (the timber house's porch is over the middle)
   var win = 0.0;
+  ${homes ? `if (v.sheet.z > 0.5) {
+    let paint=localPaint(v.sheet.xy,du,dv,i32(v.sheet.z+0.5));
+    let foot=mix(0.48,1.0,smoothstep(-0.12,0.62,L.y));
+    let eaves=select(1.0,1.0-0.22*smoothstep(0.65,1.0,L.y/Hw),wallish && part==0);
+    base=paint*foot*eaves*(0.91+0.17*h1);
+    glowAt=select(0.0,0.85,wallish && L.y>0.4 && L.y<Hw && paint.g<0.07);
+  } else {` : ""}
   let stone = vec3f(0.47, 0.45, 0.42) * mix(0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0), 1.0, smoothstep(0.08, 0.16, pwG));
   if (part == 8 || part == 9 || part == 10) {
     // rubble: earth, broken planks, posts; embers glow in it while it burns
@@ -36989,6 +37134,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     base = arH.alb; n = arH.nrm; gloss = arH.gloss;
   }
   ${village ? architecture : ""}
+  ${homes ? "}" : ""}
   // soot (and a burning roof blackens), ice, snow on the roof
   let roofish = part == 1 || part == 2 || part == 12;
   let soot = clamp(v.fx.x + select(0.0, v.fx.y * 0.7, roofish), 0.0, 1.0);
@@ -37566,6 +37712,7 @@ var CUT_FS1 = (
 );
 function cutCreatures(text, label, people) {
   let t = text;
+  if (people && homes) t = must(t, personPaint, "", label);
   if (people) t = must(
     t,
     `  @location(10) @interpolate(flat) colC : vec3f,  // a third colour: a vest, a belt, an apron, fur trim, eyebrows
@@ -40035,6 +40182,7 @@ var FolkDraw = class {
   }
   async load(map2, hdrFormat, depthState) {
     const { device, engine: engine2 } = this, sim = engine2.sim;
+    const loading = homes ? loadVillage(device) : null;
     const id = map2.meta && map2.meta.id;
     const placeIx = id === "desert" ? 1 : id === "snow" ? 2 : id === "jungle" ? 3 : 0, place = PLACES2[placeIx];
     this.ubo = uniformBuffer(device, "folk", 4 + 160 + 704);
@@ -40058,8 +40206,16 @@ var FolkDraw = class {
     };
     const original = buildPeople();
     this.mPeople = upload("folk people", original);
+    const art = await loading;
+    this.homeTexture = art?.texture;
+    this.pickOutfit = art ? localOutfit : outfitIndex;
+    if (art) {
+      this.mHomes = upload("close village buildings", art.houses);
+      this.homeRanges = art.houses.ranges;
+      this.homeRows = new HomeRows(MAX_HOUSES);
+    }
     if (village) {
-      const m = dressPeople(original);
+      const m = dressPeople(original, art?.people);
       this.dressed = upload("village outfits", m);
       this.ranges = m.ranges;
       this.byOutfit = new Float32Array(MAX_CREATURES * PERSON_FLOATS);
@@ -40087,8 +40243,10 @@ var FolkDraw = class {
       L.tex(3, "v", "unfilterable-float"),
       L.tex(4, "f", "float", "2d-array"),
       L.tex(5, "f", "float", "2d-array"),
-      L.samp(6, "f")
+      L.samp(6, "f"),
+      L.tex(7, "f", "float", "2d-array")
     ]);
+    const homeView = this.homeTexture?.createView({ dimension: "2d-array" }) ?? engine2.aaa.artAlbTex.view;
     this.groups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.groups.push(bindGroup(device, `folk ${k}.${c}`, this.layout, [
@@ -40098,7 +40256,8 @@ var FolkDraw = class {
         sim.viewAt("H", c, k),
         engine2.aaa.artAlbTex.view,
         engine2.aaa.artNrmTex.view,
-        engine2.sTri
+        engine2.sTri,
+        homeView
       ]));
     const lay = [engine2.lFrame, this.layout];
     const meshBuf = { arrayStride: 32, attributes: [{ shaderLocation: 0, offset: 0, format: "float32x3" }, { shaderLocation: 1, offset: 12, format: "float32x3" }, { shaderLocation: 2, offset: 24, format: "float32x2" }] };
@@ -40418,7 +40577,7 @@ var FolkDraw = class {
       if (this.dressed && nFine) {
         const ends = this.outfitEnds, len2 = nFine * PERSON_FLOATS;
         ends.fill(0);
-        for (let o = 0; o < len2; o += PERSON_FLOATS) ends[outfitIndex(P2, o)]++;
+        for (let o = 0; o < len2; o += PERSON_FLOATS) ends[this.pickOutfit(P2, o)]++;
         let at2 = 0;
         for (let j = 0; j < ends.length; j++) {
           const n2 = ends[j];
@@ -40426,14 +40585,17 @@ var FolkDraw = class {
           at2 += n2;
         }
         for (let o = 0; o < len2; o += PERSON_FLOATS) {
-          const offset = ends[outfitIndex(P2, o)]++ * PERSON_FLOATS;
+          const offset = ends[this.pickOutfit(P2, o)]++ * PERSON_FLOATS;
           for (let k = 0; k < PERSON_FLOATS; k++) this.byOutfit[offset + k] = P2[o + k];
         }
         for (let k = 0; k < len2; k++) P2[k] = this.byOutfit[k];
       }
       q.writeBuffer(this.bPeople, 0, P2, 0, fam[0] * PERSON_FLOATS);
     }
-    if (nhv) q.writeBuffer(this.bHouses, 0, HR2, 0, nhv * HOUSE_FLOATS);
+    if (nhv) {
+      const rows2 = this.homeRows ? this.homeRows.sort(HR2, nhv, cx, cy, cz) : HR2;
+      q.writeBuffer(this.bHouses, 0, rows2, 0, nhv * HOUSE_FLOATS);
+    }
     if (this._nShots) q.writeBuffer(this.bShots, 0, this.shots, 0, this._nShots * SHOT_FLOATS);
     if (ns) q.writeBuffer(this.bShadows, 0, Sd, 0, ns * 8);
     if (nm) q.writeBuffer(this.bMarks, 0, Mk, 0, nm * 8);
@@ -40718,15 +40880,26 @@ var FolkDraw = class {
       this.stats.idxVerts += m.count * fam[f];
     }
     if (this._nHouses) {
-      const m = this.mHouses;
+      const ends = this.homeRows?.ends;
       pass.setPipeline(this.pHouses);
-      pass.setVertexBuffer(0, m.vb);
       pass.setVertexBuffer(1, this.bHouses);
-      pass.setIndexBuffer(m.ib, m.format);
-      pass.drawIndexed(m.count, this._nHouses);
-      c.draws++;
-      c.tris += this.shown[3] * this._nHouses;
-      this.stats.idxVerts += m.count * this._nHouses;
+      let firstHouse = 0, lastMesh = null;
+      for (let j = 0; j < (ends?.length ?? 1); j++) {
+        const n = (ends ? ends[j] : this._nHouses) - firstHouse;
+        if (!n) continue;
+        const m = j ? this.mHomes : this.mHouses;
+        if (m !== lastMesh) {
+          pass.setVertexBuffer(0, m.vb);
+          pass.setIndexBuffer(m.ib, m.format);
+          lastMesh = m;
+        }
+        const count = j ? this.homeRanges[j].count : m.count;
+        pass.drawIndexed(count, n, j ? this.homeRanges[j].start : 0, 0, firstHouse);
+        c.draws++;
+        c.tris += (j ? count / 3 : this.shown[3]) * n;
+        this.stats.idxVerts += count * n;
+        firstHouse += n;
+      }
     }
     if (this._nShots) {
       const m = this.mShots;
@@ -40841,7 +41014,8 @@ var FolkDraw = class {
   }
   destroy() {
     for (const b of [this.mFar, this.bFar, this.bGround, this.bGroundNear, this.bFences, this.bSmoke]) b?.destroy();
-    for (const m of [this.dressed, this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses]) if (m) {
+    this.homeTexture?.destroy();
+    for (const m of [this.dressed, this.mPeople, this.mPeopleFar, this.mBeasts, this.mBeastsFar, this.mSmall, this.mShots, this.mHouses, this.mHomes]) if (m) {
       m.vb.destroy();
       m.ib.destroy();
     }
@@ -50810,7 +50984,7 @@ function planCity(site, seed) {
   }
   piece(4, -58, -58, 0, 2.3, 2.3, 1.05, { what: "well" });
   piece(4, -58, 58, 0, 2.3, 2.3, 1.05, { what: "well" });
-  const homes = (alongA, lane, from, to, side2) => {
+  const homes2 = (alongA, lane, from, to, side2) => {
     for (let t = from + r() * 4; t < to; t += 19 + r() * 5) {
       const w = 6.5 + r() * 2, d = 5.2 + r() * 1.2, hh = 2.9 + r() * 0.8, off = lane + side2 * (2 + 1.6 + d / 2);
       const h = alongA ? piece(2, t, off, side2 > 0 ? 3 : 1, w, d, hh, { what: "home" }) : piece(2, off, t, side2 > 0 ? 2 : 0, w, d, hh, { what: "home" });
@@ -50820,10 +50994,10 @@ function planCity(site, seed) {
       else ground(g, t, 4.4, 3.6, F_GARDEN, false, h);
     }
   };
-  homes(true, -46, -146, 172, -1);
-  homes(true, 46, -146, 172, 1);
-  homes(false, -52, -146, 146, -1);
-  homes(false, 52, -146, 146, 1);
+  homes2(true, -46, -146, 172, -1);
+  homes2(true, 46, -146, 172, 1);
+  homes2(false, -52, -146, 146, -1);
+  homes2(false, 52, -146, 146, 1);
   path(0, -165, 0, -390, 3.4);
   ground(-44, -250, 26, 26, F_YARD);
   for (const [a, b] of [[-52, -240], [-38, -262], [-30, -243]]) piece(5, a, b, 0, 4.8, 4.8, 2.6, { what: "fair", onStreet: true });
@@ -55394,7 +55568,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.3NL4DRZH.js"),
+    import("./fallback.PDW3WGQ2.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
