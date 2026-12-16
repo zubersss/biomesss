@@ -15,7 +15,7 @@ import { WorldStream } from './world/stream.js';
 import { WORLD } from './world/region.js';
 import { Player } from './game/player.js';
 import { FollowCamera } from './game/camera.js';
-import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE } from './game/powers.js';
+import { Powers, NAMES, ABILITIES, newsLine, sizeLabel, benchArea, SWORD, MIST, SPACE, WIND, GRAVITY } from './game/powers.js';
 import { CloudPush } from './game/cloudpush.js';
 import { Splashes } from './game/splash.js';
 import { ABILITY_NAMES, SWORD_HINTS, swordSlider } from './game/sword.js';
@@ -471,6 +471,14 @@ async function play(placeId) {
       const a=camera.yaw;
       powers.light.place(map,player.x+3.6*Math.sin(a)+1.8*Math.cos(a),
         player.z-3.6*Math.cos(a)+1.8*Math.sin(a),17,.92);
+    }
+    const demo=params.get('demo');
+    if(dawn && !params.has('bench') && (demo==='whirl'||demo==='gather')){
+      const kind=demo==='whirl' ? WIND : GRAVITY;
+      const x=player.x+25*Math.sin(camera.yaw),z=player.z-25*Math.cos(camera.yaw);
+      powers.previewFlow(kind,x,z,map.solidAt(x,z));
+      if(!player.flying){player.takeOff();player.y+=7;player.altitude=7;player.flyBlend=1;player.vy=0;}
+      touch.setSel(kind);camera.pitch=kind===WIND ? -.10 : .12;
     }
     world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map

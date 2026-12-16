@@ -59,6 +59,8 @@
 // window moves. What befell a village (houses broken or burnt, people swallowed, what it knows) is remembered for as
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
+import { orbit } from '../core/mobile.js';
+import { columnAir,carryArc } from '../core/orbit.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
 import { folkPhaseRate, folkBody } from '../gpu/folk.js';
 import { planWorld, settleHome, planRoads, layout, coarseReader, checkLayout, houseFits, F_GARDEN, F_WHEAT, F_GREEN, F_PLOUGH, F_OASIS } from './villages.js';
@@ -82,6 +84,7 @@ const hyp = (a, b) => Math.sqrt(a * a + b * b), hyp3 = (a, b, c) => Math.sqrt(a 
 // out, the air's x, z and up (m/s) and how far inside a funnel it is (0 outside).
 export const WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
 export function funnelAir(wh, x, z, hag, o) {
+  if(orbit)return columnAir(wh,x,z,hag,o);
   o[0] = 0; o[1] = 0; o[2] = 0; o[3] = 0;
   if (!wh) return o;
   for (let i = 0; i < 4; i++) {
@@ -96,7 +99,7 @@ export function funnelAir(wh, x, z, hag, o) {
   }
   return o;
 }
-const FW = [0, 0, 0, 0];             // (funnelAir's numbers for the one being moved: one array, rewritten)
+const FW = new Float64Array(7), arc = new Float64Array(4);
 // How a thrown body meets the ground (from build 1062; until then it stopped dead where it fell, keeping a third of its
 // speed for a moment). The hit's friction takes off its way along the ground at most `grab` times the hit's own speed
 // (bounce included: Coulomb, the impulse law; `grab`, less than the skid's mu, as a tumbling body turns part of it into
@@ -1455,7 +1458,12 @@ export class Folk {
     }
     // (no higher than 45 m over the land: the lift's own ceiling is lower)
     if (c.y > f.ground + 45 && c.vy > 0) c.vy *= Math.exp(-dt * 3);
-    this._go(c, c.vx * dt, c.vz * dt); c.y += c.vy * dt;
+    if(orbit && wf[6]>0){
+      carryArc(arc,wf[4],wf[5],c.vx,c.vz,dt,wf[6]*Math.min(1,light*1.2));
+      c.vx=arc[2];c.vz=arc[3];
+      this._go(c,arc[0],arc[1]);
+    }else this._go(c,c.vx*dt,c.vz*dt);
+    c.y += c.vy * dt;
     c.tumble += c.spin * dt; c.spin += (rnd() - 0.5) * dt * 4;
     c.action = c.K.person ? 1 : 0;
     const floor = this._ground(c, c.x, c.z), water = f.depth > 0.5 ? floor + f.depth : floor;

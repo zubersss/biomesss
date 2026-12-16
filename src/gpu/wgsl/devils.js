@@ -1,4 +1,5 @@
 import { FRAME, SKY } from './common.js';
+import { orbit } from '../../core/mobile.js';
 // A whirl seen from afar (the wind power's, or a dust devil): a column of turning dust round the funnel the
 // particles ride. What the whirl really lifts is there as particles turning in its air. This is a see-through layer:
 // four columns at most.
@@ -38,7 +39,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   // (what it stands on, the whole part; and a quarter of how much cloud hangs over it, the fraction: engine.js packs
   // main.js whirlRoof in at upload)
   let on = floor(F.whirlOn[ii] + 0.001);
-  let roof = clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0);
+  let roof = ${orbit?'floor(fract(F.whirlOn[ii])*64.)/32.':'clamp((F.whirlOn[ii] - on) * 4.0, 0.0, 1.0)'};
   // (a fire whirl keeps its own look: its flames climb it, see the fragment stage)
   let tw = twister(d.w) * (1.0 - step(1.5, on) * step(on, 2.5));
   // which face of the tube, and which corner of it: two triangles a face, SEG faces round, LEVELS - 1 bands up
@@ -59,12 +60,12 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let height = mix(devilH, clamp(toCloud, devilH, 700.0), hang);
   // the funnel the particles ride (see funnel() in the simulation): narrow at the foot, widening upward; a tornado's
   // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
-  let rope = R * 0.33 * (0.5 + 2.1 * t) * 1.25;
+  let rope = ${orbit?'R*(.192+.47*t)*1.12':'R * 0.33 * (0.5 + 2.1 * t) * 1.25'};
   let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * roof * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
-  let width = mix(rope, funnelW, tw);
+  let width = mix(rope, funnelW, ${orbit?'tw*(.29+.71*hang)':'tw'});
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
-  let centre = vec3f(d.x + sway.x, F.whirlY[ii] + t * height, d.y + sway.y);
+  let centre = vec3f(d.x, F.whirlY[ii] + t * height, d.y) + vec3f(sway.x,0.,sway.y)${orbit?'*(.28+.72*hang)':''};
   let th = u * 6.2832; let out = vec2f(cos(th), sin(th));
   // (its wall wobbles a little in and out round it, turning with it, so that its outline is not a lathe's)
   let wob = 1.0 + 0.10 * sin(th * 3.0 - time * 1.3 + t * 5.0 + f32(ii)) * (0.4 + 0.6 * t);
@@ -73,7 +74,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   o.uv = vec2f(u, t); o.world = world; o.str = str; o.on = on; o.tall = vec3f(tw, height, hang); o.nrm = out;
   // how fast its dust goes round (turns a second): the air's speed over the funnel's girth there, eased (the eye
   // cannot follow a pattern that turns many times a second; the particles show that speed)
-  o.spin = clamp(d.w / max(6.2832 * width, 1.0), 0.05, 0.6);
+  o.spin = ${orbit?'fract(F.whirlOn[ii]*64.)':'clamp(d.w / max(6.2832 * width, 1.0), 0.05, 0.6)'};
   return o;
 }
 @fragment fn fs(v : VOut, @builtin(front_facing) front : bool) -> @location(0) vec4f {
@@ -82,7 +83,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let toEye = F.cam.xyz - v.world; let dist = length(toEye); let V = toEye / dist;
   let N = vec3f(v.nrm.x, 0.0, v.nrm.y) / max(length(v.nrm), 1e-4);
   // its dust, carried round it (its near wall one way across the picture, its far wall the other) and up it
-  let u = v.uv.x - time * v.spin;
+  let u = v.uv.x - ${orbit?'v.spin + .69*v.uv.y':'time * v.spin'};
   let vy = v.uv.y * mix(1.0, max(v.tall.y / 110.0, 1.0), tw);
   let n1 = textureSample(tNoise, sTri, vec2f(u * 3.0, vy * 1.3 - time * 0.16)).r;
   let n2 = textureSample(tNoise, sTri, vec2f(u * 6.0 + 0.3, vy * 2.9 - time * 0.30)).g;
@@ -93,7 +94,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let side = length(V.xz);
   let face = abs(dot(N, V));
   let soft = mix(1.0, smoothstep(0.0, 0.5, face) * (0.75 + 0.25 * face), side);
-  var a = soft * (0.12 + 1.0 * n1 * n2 + 0.35 * band * n2) * 0.55;
+  var a = soft * ${orbit?'(.055 + .85*n1*n2 + .56*band*band*n2)*.50':'(0.12 + 1.0 * n1 * n2 + 0.35 * band * n2) * 0.55'};
   // (a dust devil thins away over its upper half; a tornado hanging from a cloud only where it meets the cloud, and
   // a tornado's skirt is thinner; the foot fades into the ground's own dust, not a straight edge)
   a *= smoothstep(0.0, 0.06, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));
@@ -103,7 +104,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   // dust over dry ground, white spray over water, powder over snow, brown-grey earth, and over fire the column glows;
   // lit on its side toward the sun, its far wall seen through the near in its own shade
   let lit = 0.25 + 0.3 * n1 + 0.45 * max(dot(N, F.sunDir.xyz), 0.0) * select(0.45, 1.0, front);
-  let light = sunC * lit + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25;
+  let light = sunC * lit + F.skyTop.rgb * 0.6 + F.skyHorizon.rgb * 0.25${orbit?' + lampFill(v.world)*.45':''};
   let kind = i32(v.on + 0.5);
   var stuff = vec3f(0.78, 0.54, 0.32);
   if (kind == 1) { stuff = vec3f(0.80, 0.86, 0.92); }

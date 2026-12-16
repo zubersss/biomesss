@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION } from '../../game/powers.js';
-import { scatter, meadow, valleyFlow } from '../../core/mobile.js';
+import { scatter, meadow, valleyFlow, orbit } from '../../core/mobile.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
 //
 // Fields (all over the whole map, one texel per cell). The phone's probe showed that textures of four 32-bit
@@ -2005,6 +2005,11 @@ fn portalTurn(v : vec3f, k : f32) -> vec3f {
 // A whirl as a particle feels it: drawn to the wall of a funnel (narrow at the ground, widening with height),
 // carried round it, and up. q: where it is on the map; hag: how high above the ground.
 // Returns its velocity sideways (x, z), upward, and how far inside the whirl it is.
+${orbit?`// Per invocation. The strongest nearby column supplies the local
+// coordinate frame, while overlapping fields still contribute velocity.
+var<private> axis : vec4f; // offset from centre, coupling, falloff
+var<private> shell : vec4f; // offset from gather, particle's radius, coupling
+`:''}
 fn funnel(q : vec2f, hag : f32) -> vec4f {
   var o = vec4f(0.0);
   if (U.extra[3].y <= 0.0) { return o; }
@@ -2014,12 +2019,21 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     let f = areaOf(d, R * 1.15);
     if (f <= 0.0) { continue; }
     let t = clamp(hag / clamp(R * 2.6, 16.0, 260.0), 0.0, 1.2);
+    ${orbit?`let ring=R*(.192+.47*t);
+    let rn=r/max(d,.08);
+    let fade=f*(1.-smoothstep(.83,1.2,t));
+    let grip=fade*smoothstep(2.,14.,w.w);
+    if(grip>axis.z){axis=vec4f(r,grip,fade);}
+    let tangential=min(11.*d,w.w*min(d/max(ring,.3),ring/max(d,.3)));
+    let radial=clamp((ring-d)*4.,-w.w*.72,w.w*.57);
+    let rise=w.w*.35*(1.-.69*smoothstep(.46,1.04,t));
+    o+=vec4f((vec2f(-rn.y,rn.x)*tangential+rn*radial)*fade,rise*fade,fade);`:`
     let ring = R * 0.33 * (0.5 + 2.1 * t);
     let rn = r / max(d, 0.2);
     let round = w.w * min(d / max(ring, 0.3), ring / max(d, 0.3));
     let inout = clamp((ring - d) * 3.0, -w.w * 0.7, w.w * 0.7);
     let rise = w.w * 0.42 * (1.0 - 0.75 * smoothstep(0.7, 1.15, t));
-    o += vec4f((vec2f(-rn.y, rn.x) * round + rn * inout) * f, rise * f, f);
+    o += vec4f((vec2f(-rn.y, rn.x) * round + rn * inout) * f, rise * f, f);`}
   }
   return o;
 }
@@ -2077,7 +2091,8 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
     let H = clamp(b.p.z * 0.5, 3.0, 16.0);
     let Rb = min(b.p.z * 0.3, 1.2 * H);
     let u1 = fract(own * 7.31 + 0.13); let u2 = fract(own * 13.7 + 0.71);
-    let rho = Rb * u1;
+    let rho = Rb * ${orbit?'(.22+.73*sqrt(u1))':'u1'};
+    ${orbit?'shell=vec4f(-r,rho,mid*smoothstep(0.,12.,b.d.z));':''}
     let hgt = H * (0.55 + 0.45 * (2.0 * u2 - 1.0) * sqrt(max(1.0 - u1 * u1, 0.0)));
     let rn = r / max(d, 0.5);
     let to = rn * clamp((d - rho) * 2.0, -10.0, 10.0) * smoothstep(0.0, 0.4, mid);
@@ -2143,12 +2158,18 @@ fn fieldAt(q : vec2f) -> f32 {
     // got a twentieth of them, and when much else was going on, next to none: the owner, "the whirl looks horrible
     // especially when a lot of stuff is happening, it doesn't whirl anything". (What each look may become: below.)
     var wAt = false; var wMid = vec2f(0.0); var wR = 0.0; var wS = 0.0;
-    if (!gAt && i >= ${BIG_POOL}u && r6 >= 0.32 && r6 < 0.57 && U.extra[3].y > 0.0) {
+    if (!gAt && i >= ${BIG_POOL}u && r6 >= 0.32 && r6 < ${orbit?'0.64':'0.57'} && U.extra[3].y > 0.0) {
       var w = U.whirls[0]; let w3 = U.whirls[3];
       if (w3.w > 0.0 && (w.w <= 0.0 || fract(r6 * 40.0) < 0.5)) { w = w3; }
       if (w.w > 6.0 && w.z > 1.0 && distance(w.xy, cam.xz) < 110.0 + w.z) {
         wAt = true; wMid = w.xy; wR = min(w.z, 120.0); wS = w.w;
-        q = wMid + vec2f(cos(ang), sin(ang)) * sqrt(r2) * wR;
+        ${orbit?`// Use the existing particle pool to feed two rotating arms. Leave
+        // some candidates across the outer ring to pick up local materials.
+        let radial=.17+.78*r2;
+        let phase=time*1.4+radial*3.+.785398+select(.0,3.141593,r1>.5);
+        let theta=select(phase+(r4-.5)*.81,ang,r5>.70);
+        q=wMid+vec2f(cos(theta),sin(theta))*radial*wR;`:`
+        q = wMid + vec2f(cos(ang), sin(ang)) * sqrt(r2) * wR;`}
       }
     }
     pt.life = 0.0; pt.kind = 0.0;
@@ -2335,7 +2356,7 @@ fn fieldAt(q : vec2f) -> f32 {
         // is going on it still lifts some (the square root of the gate that holds everything else back).
         if (wAt) {
           let rel = q - wMid; let dn = length(rel) / max(wR, 1.0);
-          let arm = smoothstep(0.1, 0.9, sin(atan2(rel.y, rel.x) * 2.0 - dn * 6.0 - time * clamp(wS / max(wR, 4.0), 0.3, 3.0)));
+          let arm = smoothstep(0.1, 0.9, sin(atan2(rel.y, rel.x) * 2.0 - dn * 6.0 - time * ${orbit?'2.8':'clamp(wS / max(wR, 4.0), 0.3, 3.0)'}));
           wl = clamp((wS - 6.0) / 24.0, 0.0, 1.5) * areaOf(length(rel), wR) * (0.3 + 0.7 * arm) * sqrt(few);
           w[1] = max(w[1], wl * 0.02 * (1.0 - onWater) * (1.0 - cold) * (0.4 + 0.6 * clamp(a.x * 3.0, 0.0, 1.0)));
           w[2] = max(w[2], wl * 0.02 * (1.0 - onWater) * cold);
@@ -2380,7 +2401,25 @@ fn fieldAt(q : vec2f) -> f32 {
       }
       var total = 0.0;
       for (var k = 1; k < 16; k++) { total += w[k]; }
-      if (r3 < total) {
+      ${orbit?`// Do not fill every free slot with the same clump of petals.
+      // Limit the targeted samples, leaving room for other effects.
+      // The simulated population may shrink without starving the eye.
+      var gate=total;
+      let liftingHere=(gAt || dragP>.1) && bh.w<=0.;
+      if((wAt || wh0.w>0. || liftingHere)${IMPACTS?' && blow<.1':''}){
+        let budget=clamp(1024./f32(groups.x),1.,4.);
+        // Keep the rate of rain, snow, heat and spray independent of the
+        // number of loose petals. This gate only applies to ground debris.
+        let other=max(0.,total-(w[1]+w[3]+w[11]+w[15]));
+        let cap=select(.009,.0025,liftingHere)*budget;
+        gate=min(total,cap+other);
+      }
+      if(r3<gate){`:'if (r3 < total) {'}
+        ${orbit?`if(gate<total){
+          let scale=max(0.,1.-(total-gate)/max(.00001,w[1]+w[3]+w[11]+w[15]));
+          w[1]*=scale;w[3]*=scale;w[11]*=scale;w[15]*=scale;
+          total=gate;
+        }`:''}
         var pick = r4 * total; var kind = 1;
         for (var k = 1; k < 16; k++) { if (pick < w[k]) { kind = k; break; } pick -= w[k]; }
         let lofted = smoothstep(0.5, 2.0, mm.z);
@@ -2438,7 +2477,10 @@ fn fieldAt(q : vec2f) -> f32 {
         if (windy > 0.0 && wh0.w <= 0.0 && (kind == 1 || (kind == 2 && hgt < 2.0))) {
           v.y += min(windy, 1.0) * select(5.5, 10.0, kind == 2) * r5 * r5;
         }` : ''}
-        if (wl > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 15)) { hgt += r4 * r4 * min(wR * 0.8, 24.0); life = max(life, 3.0 + 3.0 * r1); }
+        if (wl > 0.0 && (kind == 1 || kind == 2 || kind == 3 || kind == 7 || kind == 15)) {
+          hgt += r4 * r4 * min(wR * ${orbit?'0.35':'0.8'}, 24.0); life = max(life, 3.0 + 3.0 * r1);
+          ${orbit?'v=mix(v,vec3f(wh0.x,wh0.z,wh0.y),min(.72,wh0.w*.72));':''}
+        }
         ${IMPACTS ? `// The front travels 1.4 m per frame. Waiting for drag alone let it pass before new
         // particles picked up speed. Launch along the net push, with a spread of angles and heights.
         if (blow > 0.0 && (kind <= 3 || kind == 6 || kind == 11 || kind == 14 || kind == 15)) {
@@ -2594,7 +2636,31 @@ fn fieldAt(q : vec2f) -> f32 {
   // a gravity field: made heavy, what flies is dragged down out of the air (twice the weight: 7 m/s; five times:
   // 28); made light, it rises a little and hangs
   if (U.sun.w > 0.5) { let fl = fieldAt(q); want.y -= select(fl * 1.8, fl * 7.0, fl > 0.0); }
-  if (wh.w > 0.0) { drag = max(drag, 5.0); }
+  ${orbit?`// A grain has inertia. Let it settle into the local frame rather
+  // than adding the background wind and altitude gain to every turn.
+  var orbitDelta=axis.xy;
+  let ballast=select(1.,.52,kind==13 || (kind==3&&own>.98) || kind==4);
+  var grip=axis.z*ballast;
+  if(grip>0.){
+    let speed=.87+.21*fract(own*17.17);
+    let turn=wh.xy*speed;
+    want=vec3f(mix(want.x,turn.x,.85*grip),mix(want.y,wh.z-.55*pullDown,.58*grip),mix(want.z,turn.y,.85*grip));
+    drag=max(drag,7.8*grip);
+  }
+  // Gravity gathers particles into a rotating volume. Radial damping
+  // balances the pull at each particle's own radius. Heat and weight
+  // still affect vertical motion. Release retains the exit velocity.
+  if(shell.w>grip){
+    let r=length(shell.xy);
+    let n=shell.xy/max(r,.035);
+    let spin=vec2f(-n.y,n.x)*min(9.5,r*(2.1+1.7*own));
+    let spring=n*clamp((shell.z-r)*4.5,-9.,9.);
+    let side=mix(want.xz,spin+spring,shell.w);
+    want=vec3f(side.x,want.y,side.y);
+    orbitDelta=shell.xy;
+    grip=shell.w;
+    drag=max(drag,6.4*grip);
+  }`:'if (wh.w > 0.0) { drag = max(drag, 5.0); }'}
   // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
   var gone = false;
   let bh = U.extra[0];
@@ -2618,10 +2684,28 @@ fn fieldAt(q : vec2f) -> f32 {
   // (leaves and dry grass likewise: over a fire they burn, they do not rise from it in a cloud)
   if (kind == 11 || kind == 3) { let s2 = textureSampleLevel(tS, sLin, uv, 0.0); burntUp = (s2.w > 0.12 || s2.y > 220.0) && hag < select(6.0, 14.0, kind == 3); }
   if (kind == 7) { let mm = textureSampleLevel(tM, sLin, uv, 0.0); v.y += ((sf.x + mm.z * (0.3 + 0.9 * own)) - pt.pos.y) * 5.0 * dtp - G0 * max(gr.x, 0.0) * dtp * step(mm.z, 0.5); }
-  v += vec3f(gr.y, gr.z, gr.w) * dtp;
+  v += vec3f(gr.y, gr.z, gr.w) * dtp${orbit?'*(1.-shell.w*.94)':''};
   var life = pt.life - dtp * age;
   // turned back, it goes back the way it came, at its old speed (smoke sinks into the fire, rain rises to the sky)
   var pos = pt.pos + v * dtp;
+  ${orbit?`// Transport velocity with the rotating frame. Straight Cartesian
+  // steps used to add radius on every pass. The tangent half-angle
+  // rotation has unit length even on long frames and needs no trig.
+  if(grip>.001 && dtp>0. && bh.w<=0.){
+    let d2=max(.0025,dot(orbitDelta,orbitDelta));
+    let r=orbitDelta;
+    let delta=v.xz*dtp;
+    let halfAngle=clamp(.5*(r.x*delta.y-r.y*delta.x)/d2,-.65,.65);
+    let sn=2.*halfAngle/(1.+halfAngle*halfAngle);
+    let cs=1.-sn*halfAngle;
+    let radial=max(.04,1.+dot(r,delta)/d2);
+    let moved=(cs*r+sn*vec2f(-r.y,r.x))*radial-r;
+    let v1=cs*v.xz+sn*vec2f(-v.z,v.x);
+    let shift=mix(delta,moved,grip);
+    let vel=mix(v.xz,v1,grip);
+    pos=vec3f(pt.pos.x+shift.x,pos.y,pt.pos.z+shift.y);
+    v=vec3f(vel.x,v.y,vel.y);
+  }`:''}
   if (tp.y > 0.3) { v = pt.vel; pos = pt.pos - pt.vel * baseDt() * min(tp.y, 1.0); life = pt.life - baseDt() * 1.5 * tp.y; }
   // through a doorway: what crosses one from its front, inside the oval, comes out of the other's front, turned as
   // the pair turns, its speed kept

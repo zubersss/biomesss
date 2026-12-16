@@ -1683,6 +1683,15 @@ export class Powers {
     const T = FIREBALL.flight[0] + hyp(tx - bl.x, tz - bl.z) / FIREBALL.flight[1];
     bl.vx = (tx - bl.x) / T; bl.vz = (tz - bl.z) / T; bl.vy = (ty - bl.y) / T + 4.9 * T;
   }
+  // URL previews release one ordinary cast. The pulse fades on its own,
+  // and picking a new power, casting or changing maps works as usual.
+  previewFlow(kind,x,z,y){
+    const wh=kind===WIND;
+    if(!wh&&kind!==GRAVITY)return;
+    const p=this._pulse(12,x,z,15,wh?1:4,0,0,wh?38:32,wh?1:2,y,1,x,z,0,true,false,true);
+    p.tail=2;
+  }
+
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
   _balls(dt) {
     const L = this.balls, b = this.b;

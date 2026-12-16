@@ -1,6 +1,8 @@
 // The action radius and speed of game powers are in metres and m/s.
 // A small persistent pool carries the offline volumes through the live map.
 // Keep the ordinary grains, droplets, petals and sparks in the GPU simulation.
+import {orbit} from './mobile.js';
+import {columnAir,carryArc} from './orbit.js';
 export const MAX_WAKES = 48;
 export const STRIDE = 12;
 const GROUND = 0, VAPOUR = 1, SPRAY = 2, LIFT = 3;
@@ -14,6 +16,8 @@ export class WindWake {
     this.desert = map.meta.id === 'desert';
     // Vector lookups and stream data are reused each frame.
     this.wind = new Float32Array(2);
+    this.column=new Float32Array(7);
+    this.arc=new Float32Array(4);
     this.data = new Float32Array(4 + STRIDE * MAX_WAKES);
     this.puffs = Array.from({length: MAX_WAKES}, () => ({
       x:0,y:0,z:0,vx:0,vy:0,vz:0,age:0,life:0,size:0,alpha:0,spin:0,kind:0,side:0
@@ -107,7 +111,16 @@ export class WindWake {
     }
     const floor=aloft?-Infinity:this.map.solidAt(a.x,a.z);
     let pull=0;
-    if(whirls&&!aloft)for(let i=0;i<16;i+=4){
+    if(whirls&&!aloft&&orbit){
+      const col=columnAir(whirls,a.x,a.z,a.y-floor,this.column);
+      pull=col[6];
+      if(pull>0){
+        wx=wx*(1-.87*pull)+col[0];
+        wz=wz*(1-.87*pull)+col[1];
+        a.vy+=(col[2]-a.vy)*pull*(1-Math.exp(-6*dt));
+        a.spin+=dt*1.4*pull;
+      }
+    }else if(whirls&&!aloft)for(let i=0;i<16;i+=4){
       const s=whirls[i+3],r=whirls[i+2];
       if(s<=0||r<=0)continue;
       const dx=a.x-whirls[i],dz=a.z-whirls[i+1];
@@ -143,7 +156,11 @@ export class WindWake {
     const response=a.kind===LIFT?Math.max(pull,drag):drag;
     a.vx+=(wx-a.vx)*response; a.vz+=(wz-a.vz)*response;
     a.vy+=((a.kind===SPRAY?-2.4:aloft?.16:-.48)-a.vy*.65)*dt;
-    a.x+=a.vx*dt; a.z+=a.vz*dt; a.y+=a.vy*dt;
+    if(orbit&&pull>0){
+      const col=this.column,move=carryArc(this.arc,col[4],col[5],a.vx,a.vz,dt,pull);
+      a.x+=move[0];a.z+=move[1];a.vx=move[2];a.vz=move[3];
+    }else{a.x+=a.vx*dt;a.z+=a.vz*dt;}
+    a.y+=a.vy*dt;
     if(!aloft){
       if(!this.map.inside(a.x,a.z,1)){a.life=0;return;}
       const next=this.map.solidAt(a.x,a.z);

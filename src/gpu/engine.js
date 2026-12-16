@@ -16,7 +16,8 @@ import { ScatterBudget } from '../core/scatter.js';
 import { scatter, lightPower, castShadow } from '../core/mobile.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit} from '../core/mobile.js';
+import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS } from './wgsl/terrain.js';
 import { terrainPainted } from './wgsl/painted.js';
@@ -451,6 +452,7 @@ export class Engine {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
     this._rings = new Float32Array(16); this._times = new Float32Array(16);
+    this._spin=new Float64Array(4);
     if (weatherOn || lightPower) {
       this.weatherBudget=new WeatherBudget();
       const seeds=new Float32Array(__WEATHER__);
@@ -658,8 +660,13 @@ export class Engine {
     u[92] = scene.storm || 0; u[93] = sky.hazeHeight || 260; u[94] = sky.hazeLow ?? sky.hazeFloor ?? 0; u[95] = this.plantReach;
     u[96] = sky.skyMid[0]; u[97] = sky.skyMid[1]; u[98] = sky.skyMid[2]; u[99] = sky.farHaze || 16000;
     if (scene.whirls) { u.set(scene.whirls, 100); u.set(scene.whirlY, 124);
-      // (what each whirl stands on, and a quarter of how much cloud hangs over it as the fraction: devils.js)
-      const on = scene.whirlOn, rf = scene.whirlRoof; for (let i = 0; i < 4; i++) u[128 + i] = on[i] + (rf ? 0.25 * Math.min(1, Math.max(0, rf[i] || 0)) : 0); }
+      const on=scene.whirlOn,rf=scene.whirlRoof;
+      for(let i=0;i<4;i++){
+        const roof=rf?.[i]||0;
+        u[128+i]=orbit ? spinWord(this._spin,i,scene.whirls,scene.dt*(scene.pace??1),on[i],roof) :
+          on[i]+.25*Math.min(1,Math.max(0,roof));
+      }
+    }
     if (scene.reticle) u.set(scene.reticle, 116);
     const lf = sky.leaf || [0.80, 0.40, 0.08, 1]; u[132] = lf[0]; u[133] = lf[1]; u[134] = lf[2]; u[135] = lf[3];
     u.set(this.sim.streams, 136);

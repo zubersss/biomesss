@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { scatter, meadow } from '../../core/mobile.js';
+import { scatter, meadow, wideLight, orbit } from '../../core/mobile.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
@@ -139,6 +139,14 @@ fn paceAt(xz : vec2f) -> f32 {
   }` : ''}
   let px = centre.w * F.misc.w;                 // size of one pixel in metres at this distance
   var size = clamp(lk.size, vec2f(lk.minPx * px), vec2f(px * F.viewport.y * lk.maxFrac));
+  ${orbit?`// A petal's full face is visible at rest. In fast flow, the
+  // curled edge and its changing orientation reduce projected area.
+  if(kind==3 || kind==11 || kind==15){
+    let v2=dot(pt.vel,pt.vel);
+    let k=smoothstep(9.,144.,v2);
+    size*=1.-k*(.15+.28*fract(own*47.3));
+    fade*=1.-.2*k;
+  }`:''}
   ${meadow ? `// A fraction of the released material is finer, slower pollen.
   if (kind == 11 && shape != 6.0 && fract(own*6.0)<0.12) {
     shape = 0.0; size=vec2f(max(0.009,px*1.04));
@@ -234,6 +242,10 @@ fn paceAt(xz : vec2f) -> f32 {
   // (a fair heap's shade at 0.38 of the light, as the land and plants under it since build 1065, common.js airBetween)
   if (lit > 0.5) { let cs = cloudShadowQuick(pt.pos); light *= mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, cs)), 1.0, cs); }
   if (kind == 11) { light += F.sunColor.rgb * F.sunColor.a * 0.35 * pow(max(dot(normalize(pt.pos - F.cam.xyz), F.sunDir.xyz), 0.0), 3.0); }      // the sun shines through a petal
+  ${wideLight?`if(lit>.5 && F.lamp.w>0.){
+    let fill=lampFill(pt.pos);
+    light+=fill/(1.+fill.x*.28);
+  }`:''}
   var shown = vec4f(col.rgb * light, col.a);
   // the air between the eye and it, as for everything else (smoke seen from afar fades into the haze with the land
   // behind it; a glow only dims)
