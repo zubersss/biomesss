@@ -105,6 +105,7 @@ import {
   clamp,
   clarity,
   closeFlight,
+  corona,
   cutDepthArea,
   cutDepthAt,
   damp,
@@ -121,6 +122,7 @@ import {
   gatherReach,
   homes,
   invert,
+  lightHeat,
   lightPower,
   lookAt,
   mat4,
@@ -152,7 +154,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.2A6EJPES.js";
+} from "./chunk.NJSVNR7A.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -11175,6 +11177,16 @@ fn groundCell(id : vec3u) -> u32 {
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
+  ${lightHeat ? `
+  // Warm the surface and let meltOf and freezeOf exchange snow and ice
+  // with water in the normal solver. Capped below boiling and ignition.
+  if(U.probes[0].w>0.){
+    let d=q-U.probes[1].zw;
+    let r=clamp(.56*U.probes[2].z,4.,18.);
+    let k=max(0.,1.-dot(d,d)/(r*r));
+    let flux=U.probes[0].w*k*k;
+    T+=min(max(0.,88.-T),dt*83.*flux);
+  }` : ""}
   // ---- the newer powers
   let newer = U.more.x + U.more.y + U.more.z + U.more.w + U.portal[0].w;
   var shock = 0.0; var grow = 0.0; var fogHere = 0.0;
@@ -20580,7 +20592,7 @@ var shadeWake = (
   }
 `
 );
-function weatherShader(fit = null, fxN = 0) {
+function weatherShader(fit = null, fxN = 0, star = false) {
   const pollen = fit ? `F.drift.zw*${fit.pollen}-F.world.xy` : "air*age*.14";
   const fall = fit ? `F.drift.zw*select(${fit.rain},${fit.snow},snow)-F.world.xy` : "air*age*.56";
   return (
@@ -20616,7 +20628,7 @@ struct WeatherVertex {
       let a=clock*(1.4+.4*seed.x)+k*2.4;
       let r=scale*(1.55+seed.w+.42*sin(a*1.4));
       point+=r*vec3f(cos(a),.77*sin(a+k*.52),sin(a));
-      radius=scale*.18;
+      radius=scale*${star && fxN ? "(.038+.075*seed.y)" : ".18"};
     }
     o.pos=toClipWhole(point+radius*(side*right+v*up),centre);
     o.shape=vec2f(side,v);
@@ -20678,6 +20690,32 @@ struct WeatherVertex {
       return vec4f(vec3f(2.9,1.5,.4)*amt*max(0.,1.-d2),0.);
     }
     let d=sqrt(d2);
+    ${star && fxN ? `
+    // Emission and extinction are integrated offline for each frame.
+    // Only the orb uses these taps. Use the existing weather binding.
+    let t=fract(i.light.y*.355)*64.;
+    let frame=floor(t);
+    let next=frame+1.-64.*step(63.,frame);
+    let uv=clamp(vec2f(i.shape.x,-i.shape.y)*1.21+.5,vec2f(.035),vec2f(.965));
+    let a=vec2f(frame-8.*floor(frame/8.),floor(frame/8.));
+    let b=vec2f(next-8.*floor(next/8.),floor(next/8.));
+    var field=vec3f(0.);
+    if(d<.408){
+      let sampleA=textureSampleLevel(fluid,linearFx,(a+uv)*.125,4,0.).rgb;
+      let sampleB=textureSampleLevel(fluid,linearFx,(b+uv)*.125,4,0.).rgb;
+      field=mix(sampleA*sampleA,sampleB*sampleB,fract(t));
+    }
+    let edge=1.-smoothstep(.335,.408,d);
+    let plume=field.r*edge;
+    let sun=field.g;
+    let arches=field.b*edge;
+    let glow=max(0.,1.-d);
+    // Keep the cooler surface visible through the surrounding glow.
+    let core=sun*(vec3f(2.55,.60,.08)+sun*sun*vec3f(5.,4.7,3.3));
+    let rays=vec3f(1.,.215,.018)*(plume*1.42+arches*.73)+vec3f(1.,.69,.21)*arches*arches*4.6;
+    let air=vec3f(1.,.405,.094)*(.6+.2*i.light.z)*glow*glow/(.13+9.*d2);
+    return vec4f(air*amt*mix(.056,.53,smoothstep(.09,.28,d))+(core+rays)*sqrt(amt),min(1.,amt)*smoothstep(.014,.11,sun));
+    ` : `
     let a=atan2(i.shape.y,i.shape.x+.00001);
     let corona=.19+.018*sin(a*7.+i.light.y*3.)+.009*cos(a*11.-i.light.y*5.);
     let flame=1.-smoothstep(.0,.051,abs(d-corona));
@@ -20686,6 +20724,7 @@ struct WeatherVertex {
     let glow=scatter*scatter/(.045+8.*d2);
     let hdr=vec3f(1.,.38,.075)*(glow*.78+flame*1.65)+core*vec3f(6.,5.,3.2);
     return vec4f(hdr*amt,core*min(1.,amt));
+    `}
   }` : ""}
   ${fxN ? shadeWake : ""}
   let a=i.light.a*max(0.,1.-dot(i.shape,i.shape));
@@ -37256,14 +37295,13 @@ async function parseImpostorPack(device, buf, pine2) {
   impNrmTex.view = impNrmTex.createView({ dimension: "2d-array" });
   return { hasImpostors, impN: iN, impAlbTex, impNrmTex, traced };
 }
-async function parseFluidFxPack(device, buf) {
-  const LAYERS = 4;
+async function parseFluidFxPack(device, buf, sun = null) {
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_FX && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-      if (count >= 1 && count <= LAYERS && srcN >= 128 && buf.byteLength >= 64 + count * 8) {
+      if (count >= 1 && count <= 4 && srcN >= 128 && buf.byteLength >= 64 + count * 8) {
         dstN = Math.min(fxRequestedSize(), srcN);
         mips = Math.min(3, Math.max(1, Math.floor(Math.log2(dstN / 8)) - 1));
         let off = 64 + count * 8;
@@ -37286,6 +37324,9 @@ async function parseFluidFxPack(device, buf) {
       }
     }
   }
+  const hasCorona = !!sun && layers?.length === 4;
+  if (hasCorona) layers.push([sun, sun]);
+  const LAYERS = hasCorona ? 5 : 4;
   const hasFluidFx = !!layers;
   const fN = hasFluidFx ? dstN : 1;
   const fMips = hasFluidFx ? mips : 1;
@@ -37319,7 +37360,7 @@ async function parseFluidFxPack(device, buf) {
             const x0 = x << 1, x1 = x0 + 1;
             const i00 = y0 + x0 << 2, i10 = y0 + x1 << 2, i01 = y1 + x0 << 2, i11 = y1 + x1 << 2;
             const d = y * hsz + x << 2;
-            if (t === 0) {
+            if (t === 0 || t === 4) {
               for (let c = 0; c < 4; c++) nxt[d + c] = cur[i00 + c] + cur[i10 + c] + cur[i01 + c] + cur[i11 + c] + 2 >> 2;
             } else {
               const w00 = cur[i00 + 3] + 1, w10 = cur[i10 + 3] + 1, w01 = cur[i01 + 3] + 1, w11 = cur[i11 + 3] + 1;
@@ -37344,12 +37385,20 @@ async function parseFluidFxPack(device, buf) {
     device.queue.writeTexture({ texture: fluidFxTex }, def, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
   }
   fluidFxTex.view = fluidFxTex.createView({ dimension: "2d-array" });
-  return { hasFluidFx, fxN: fN, fluidFxTex };
+  return { hasFluidFx, fxN: fN, fluidFxTex, hasCorona };
 }
-async function loadFluid(device, bytes, trial) {
+async function loadFluid(device, bytes, trial, star) {
   if (trial && fluidSlices(bytes)) {
     try {
-      const pack = await parseFluidFxPack(device, bytes);
+      let sun = null;
+      if (star) {
+        try {
+          sun = await decodeWebpRGBA(star, fxRequestedSize());
+        } catch (err) {
+          console.warn("Using analytic corona", err.message);
+        }
+      }
+      const pack = await parseFluidFxPack(device, bytes, sun);
       pack.fluidV2 = pack.hasFluidFx;
       return pack;
     } catch (err) {
@@ -37377,7 +37426,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
@@ -37386,7 +37435,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
     fetchBin(tempest ? fluidUrl : "./assets/aaa/fluidfx_v1.bin", false),
-    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0", forestLight) : null
+    trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0", forestLight) : null,
+    corona && tempest ? fetchBin("./assets/aaa/corona.webp", false) : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx2] = await Promise.all([
@@ -37394,7 +37444,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     parseWorldArtPack(device, waBuf),
     parseFoliagePack(device, fgBuf, pine2),
     parseImpostorPack(device, imBuf, pine2),
-    loadFluid(device, fxBuf, !off && tempest)
+    loadFluid(device, fxBuf, !off && tempest, star)
   ]);
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
@@ -37438,6 +37488,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     forestLight: im.traced,
     fluidFxTex: fx2.fluidFxTex,
     fluidV2: !!fx2.fluidV2,
+    corona: !!fx2.hasCorona,
     hasGI,
     hasWind,
     hasLut,
@@ -40034,7 +40085,7 @@ var Engine = class {
         this.bgWake = bindGroup(device, "fluid wake", lWake, [this.wakeBuffer, aaa.fluidFxTex.view, this.sFol, this.noiseTex.view, this.sTri]);
         groups.push(lWake);
       }
-      const airShader = weatherShader(windProfile(map2.meta.id), aaa.fluidV2 ? aaa.fxN : 0);
+      const airShader = weatherShader(windProfile(map2.meta.id), aaa.fluidV2 ? aaa.fxN : 0, aaa.corona);
       this.pWeather = await renderPipeline(device, "wind and precipitation", groups, airShader, {
         topology: "triangle-strip",
         buffers: [{ arrayStride: 16, stepMode: "instance", attributes: [{ shaderLocation: 0, offset: 0, format: "float32x4" }] }],
@@ -50746,7 +50797,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.WIWNUMP2.js"),
+    import("./fallback.5KGQ6OKU.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51826,6 +51877,7 @@ async function startBenchmark(kind) {
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? ["Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
+        ...engine.aaa.corona ? ["Light \xB7 traced solar loops"] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
         ] : [],
