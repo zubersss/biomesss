@@ -6124,6 +6124,7 @@ var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
+var canopyMist = boughs && q.get("veil") !== "0";
 var localForces = dawn && q.get("bounds") !== "0";
 var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
@@ -6143,6 +6144,7 @@ var startResolution = phonePace && !q.has("res") && q.get("clarity") !== "1" ? 2
 var village = q.get("village") !== "0";
 var homes = village && q.get("homes") !== "0";
 var sameHomes = homes && q.get("samehomes") !== "0";
+var wallCore = sameHomes && q.get("interior") !== "0";
 var meadow = q.get("meadow") !== "0";
 var scatter = q.get("scatter") !== "0";
 var blockTrees = village && q.get("trees") === "block";
@@ -36524,6 +36526,7 @@ export {
   forestLight,
   boughs,
   orbit,
+  canopyMist,
   localForces,
   phaseOn,
   terrainDetail,
@@ -36542,6 +36545,7 @@ export {
   village,
   homes,
   sameHomes,
+  wallCore,
   meadow,
   scatter,
   blockTrees,

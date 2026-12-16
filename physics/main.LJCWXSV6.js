@@ -103,6 +103,7 @@ import {
   blockTrees,
   boughs,
   bypass,
+  canopyMist,
   cappedDisplay,
   carryArc,
   castShadow,
@@ -163,12 +164,13 @@ import {
   twilight,
   valleyFlow,
   village,
+  wallCore,
   weatherOn,
   wideLight,
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.OIFKDLQP.js";
+} from "./chunk.4BTEMJ7K.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -16393,17 +16395,27 @@ fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
 // along every cloud's edge laid over the land, which from 250 m up, looking down on the heaps, was most of their
 // outline: the owner's "glitchy and patchy". The distances only where there is cloud.)
 fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
+  return cloudLayer(world,dist,false);
+}
+fn cloudLayer(world : vec3f, dist : f32, corner:bool) -> vec4f {
   let clip = F.picVP * vec4f(bendWarp(world), 1.0);      // (where it is drawn: the Space power's bend)
   if (clip.w <= 0.0) { return vec4f(0.0); }
   let ndc = clip.xy / clip.w;
-  if (max(abs(ndc.x), abs(ndc.y)) > 1.02) { return vec4f(0.0); }      // (outside the clouds' picture: none known)
+  // A crown can straddle the edge of the image. Extend the edge
+  // sample over its offscreen corner to keep the visible rim covered.
+  if (max(abs(ndc.x), abs(ndc.y)) > select(1.02,1.6,corner)) { return vec4f(0.0); }
   let uv = clamp(vec2f(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * F.sky[0].xy, vec2f(0.0), F.sky[0].zw);
-  let c0 = skyPicSmooth(uv, 0);
+  return cloudSheet(uv,dist,(world.y-F.cam.y)/max(dist,.01),corner);
+}
+fn cloudSheet(uv:vec2f,dist:f32,up:f32,quick:bool)->vec4f{
+  var c0:vec4f;
+  if(quick){c0=textureSampleLevel(tSkyPic,sSkyPic,uv,0,0.);}else{c0=skyPicSmooth(uv,0);}
   let A0 = 1.0 - c0.a;
   if (A0 < 0.003) { return vec4f(0.0); }
-  let d = skyPicSmooth(uv, 1);
+  var d:vec4f;
+  if(quick){d=textureSampleLevel(tSkyPic,sSkyPic,uv,1,0.);}else{d=skyPicSmooth(uv,1);}
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudTone(cloudCrisp(c0, d0, d),(world.y-F.cam.y)/max(dist,.01));
+  let c = cloudTone(cloudCrisp(c0,d0,d),up);
   // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
   // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
   let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);
@@ -16492,11 +16504,13 @@ fn airBetweenWith(col0 : vec3f, world : vec3f, view : vec3f, dist : f32, cb : ve
 // what it adds (the trees from afar: two airBetween calls at every corner were ten to eighteen reads, now five to nine).
 struct AirPair { zero : vec3f, one : vec3f }
 fn airBetweenPair(world : vec3f, view : vec3f, dist : f32) -> AirPair {
+  return airPairWithLayer(world,view,dist,cloudsBetween(world,dist));
+}
+fn airPairWithLayer(world : vec3f, view : vec3f, dist : f32, cb:vec4f) -> AirPair {
   var c0 = vec3f(0.0); var c1 = vec3f(1.0);
   if (F.fx.w > 0.0) { c0 = timeTint(c0, world.xz); c1 = timeTint(c1, world.xz); }
   if (!skyShadeDone) { let s = cloudShadowQuick(world); let k = mix(mix(0.38, 0.18, 1.0 - smoothstep(0.08, 0.34, s)), 1.0, s); c0 *= k; c1 *= k; }
   c0 = hazeOver(c0, world, view, dist); c1 = hazeOver(c1, world, view, dist);
-  let cb = cloudsBetween(world, dist);
   c0 = c0 * (1.0 - cb.a) + cb.rgb; c1 = c1 * (1.0 - cb.a) + cb.rgb;
   return AirPair(fogBanks(c0, view, dist), fogBanks(c1, view, dist));
 }
@@ -26309,6 +26323,7 @@ var IMP_BAKED_SPHERES = {
   junglepalm: [0.515, 7.042, -0.19, 7.673]
 };
 function treeFarShader(farLo = FAR_PX.lo, farHi = FAR_PX.hi, useImp = false, flat = FARFLAT_ON, canopy = false, understorey = false) {
+  const veil = canopyMist && useImp;
   const layer3 = IMP_LAYER_OF_SP.slice();
   if (understorey) {
     layer3[5] = 1;
@@ -26352,7 +26367,8 @@ struct FOut { @builtin(position) pos : vec4f, @location(0) q : vec2f,
   @location(10) @interpolate(flat) lU : vec4f,
   @location(11) @interpolate(flat) lD : vec4f,
   @location(12) @interpolate(flat) lS : vec4f,
-  @location(13) @interpolate(flat) cB : vec4f }
+  @location(13) @interpolate(flat) cB : vec4f
+  ${veil ? ", @location(14) veil : vec4f" : ""} }
 // 14 species procedural far shapes (palm, pine, thorn, broadleaf, kapok, fern, banana, douglas, larch, birch, oak, ponderosa, leanpalm, junglepalm)
 const FT = array<vec4f, 28>(
   vec4f(0.0, 0.0, 0.0, 0.0), vec4f(${CROWN[1].toFixed(2)}, 0.22, 0.0, 0.0),
@@ -26436,6 +26452,13 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let q = (k * 2.0 - 1.0) * rad;
     o.pos = toClipWhole(C + R * q.x + U * q.y, foot);
     o.q = k; // 0..1 quad UV inside impostor cell!
+    ${veil ? `// Each corner sees its own part of the cloud sheet. Only the
+    // sheet varies across this quad. Keep local light and haze flat.
+    let above=F.cam.y>C.y+45. && F.fx.z<=0. && F.portals[0].w<=0.;
+    if(above){
+      let corner=C+R*q.x+U*q.y;
+      o.veil=cloudLayer(corner,distance(F.cam.xyz,corner),true);
+    }` : ""}
     ${stop}
     ${readS} ${readSh}
     // Camera direction in tree's rotated local frame -> 8x8 hemispherical octahedral cell (gx, gy)
@@ -26446,7 +26469,10 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     let litC = 1.0 - smoothstep(0.0, 1.4, Sh.x - C.y);
     let hot = hotSpot(D, sunDir);
     let through = pow(max(dot(-D, sunDir), 0.0), 3.0) * 0.55;
-    let hzP = airBetweenPair(C, D, dist); let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
+    ${veil ? `var layer=vec4f(0.);
+    if(!above){layer=cloudsBetween(C,dist);}else{o.cB=vec4f(dist,-D.y,pxSize,0.);}
+    let hzP=airPairWithLayer(C,D,dist,layer);` : "let hzP = airBetweenPair(C, D, dist);"}
+    let hz0 = hzP.zero; let hz1 = hzP.one - hz0;
     let hu = fract(own * 7.31) - 0.5;
     let tint = vec3f(1.0 + 0.18 * hu, 1.0 + 0.04 * hu, 1.0 - 0.20 * hu) * (0.86 + 0.28 * own);
     let coldSnow = select(0.0, (1.0 - smoothstep(-3.0, 1.2, S.y)) * alive, isConf);
@@ -26594,7 +26620,14 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
     let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;
-    return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);
+    ${veil ? `// Refine visible edges only. Flat regions and tiny trees
+    // keep the interpolated colour, saving the fragment texture reads.
+    var sheet=v.veil;
+    if(v.cB.z>4. && sheet.a>.001 && sheet.a<.999){
+      let coord=min(v.pos.xy*F.viewport.zw*F.sky[0].xy,F.sky[0].zw);
+      sheet=cloudSheet(coord,v.cB.x,v.cB.y,true);
+    }
+    return vec4f((v.fA.rgb + v.fB.rgb * col)*(1.-sheet.a)+sheet.rgb, 1.0);` : "return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);"}
   }
 
   // ---- PATH B: 14-Species Procedural Distant Silhouette Fallback ----
@@ -33176,7 +33209,31 @@ fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, 
     let mid = vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5));
     let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims);
     let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims);
-    if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) { return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), normalize(select(v.cutN, v.cutN2, s2 && !s1)), v.world, v.lit, 0.02, vec3f(0.0)), 1.0); }
+    if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) {
+      let side=s2 && !s1;
+      let normal=normalize(select(v.cutN,v.cutN2,side));
+      ${wallCore ? `// Project each visible point back onto the exposed plane.
+      // All triangles on a wall use the same local metre coordinates.
+      let plane=select(v.cut,v.cut2,side);
+      let de=dot(plane.xyz,eye)+plane.w;
+      let t=clamp(de/max(de-select(cd1,cd2,side),.00001),0.,1.);
+      let pt=mix(eye,v.cutp,t);
+      let hit=mix(F.cam.xyz,v.world,t);
+      let timber=pt.y>=v.dims.z-.11 || abs(pt.y-.24)<.085 || cs==1;
+      let stone=pt.y<.16 || (cs==4 && !timber);
+      let board=select(vec3f(.29,.218,.147),vec3f(.36,.22,.11),timber);
+      var shade=select(board,vec3f(.23,.205,.168),stone);
+      let layer=select(select(6,7,timber),8,stone);
+      let u=select(pt.x,pt.z,abs(plane.x)>abs(plane.z));
+      let uv=select(vec2f(u,pt.y),pt.xz,abs(plane.y)>.82);
+      let fillet=abs(fract(uv.x*.74+v.info.z)-.5);
+      let frame=(1.-smoothstep(.024,.059,fillet))*(1.-smoothstep(.055,.19,pwG));
+      shade=mix(shade,vec3f(.116,.067,.033),frame);
+      let tex=artSurface(shade,normal,uv*.5,layer,.5*pwG,.93,.42,.018);
+      let charred=clamp(v.fx.x+v.fx.y*.25,0.,1.);
+      let fill=tex.alb*mix(.46,.89,smoothstep(-.05,.63,pt.y))*(1.-.85*charred);
+      return vec4f(shadeLit(fill,tex.nrm,hit,v.lit,tex.gloss,vec3f(0.)),1.);` : "return vec4f(shadeLit(vec3f(0.66, 0.55, 0.40), normal, v.world, v.lit, 0.02, vec3f(0.0)), 1.0);"}
+    }
   }
   let style = i32(v.info.x + 0.5);`, label);
   return t;
@@ -51235,7 +51292,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.4BMFQJV6.js"),
+    import("./fallback.GZXWG44B.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
