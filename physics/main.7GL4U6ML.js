@@ -123,7 +123,6 @@ import {
   gatherReach,
   homes,
   invert,
-  lightHeat,
   lightPower,
   lookAt,
   mat4,
@@ -144,18 +143,21 @@ import {
   skyScale,
   smoothstep,
   startResolution,
+  steadySky,
   swordAreaFor,
   swordSlider,
   taperAt,
   tempest,
   timeShown,
+  twilight,
   valleyFlow,
   village,
   weatherOn,
+  wideLight,
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.EIFBCLUP.js";
+} from "./chunk.KFHMOJGE.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6641,8 +6643,10 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
 var keys = ["sunColor", "skyTop", "skyMid", "skyHorizon", "fog"];
 var low = 0.075;
 var tint = [[1, 1, 1, 0.78], [0.21, 0.33, 0.54], [0.45, 0.44, 0.56], [0.92, 0.59, 0.48], [0.45, 0.44, 0.56]];
+var evening = [[0.94, 0.71, 0.51, 1], [0.062, 0.12, 0.265], [0.18, 0.22, 0.335], [0.6, 0.36, 0.26], [0.2, 0.23, 0.31]];
+var moon = [[0.54, 0.69, 1, 0.74], [0.042, 0.079, 0.18], [0.075, 0.123, 0.212], [0.22, 0.207, 0.298], [0.095, 0.134, 0.22]];
 var Daylight = class {
-  constructor(sky, setSun2, dusk = false) {
+  constructor(sky, setSun2, dusk = false, blue = false, night = false) {
     this.sky = sky;
     this.high = Math.asin(Math.min(1, sky.sunDir[1]));
     this.azimuth = Math.atan2(sky.sunDir[0], -sky.sunDir[2]);
@@ -6650,11 +6654,16 @@ var Daylight = class {
     sky.skyMid = sky.skyMid.slice();
     setSun2(low);
     this.dusk = keys.map((key2, i) => sky[key2].map((v, j) => v * (tint[i][j] ?? 1)));
-    this.value = this.target = +dusk;
+    this.blue = blue;
+    if (blue) for (let i = 0; i < keys.length; i++) {
+      const b = this.dusk[i], end = evening[i];
+      for (let j = 0; j < end.length; j++) b[j] += (end[j] - b[j]) * (i === 0 ? 0.36 : 0.72);
+    }
+    this.value = this.target = blue && night ? 2 : +dusk;
     this.apply();
   }
   toggle() {
-    this.target = 1 - this.target;
+    this.target = (this.target + 1) % (this.blue ? 3 : 2);
   }
   update(dt) {
     const gap = this.target - this.value;
@@ -6663,17 +6672,31 @@ var Daylight = class {
     this.apply();
   }
   apply() {
-    const k = this.value * this.value * (3 - 2 * this.value), s = this.sky;
-    const el = this.high + (low - this.high) * k;
+    const dark = this.value > 1, x = dark ? this.value - 1 : this.value;
+    const k = x * x * (3 - 2 * x), s = this.sky;
+    const el = dark ? low + (0.355 - low) * k : this.high + (low - this.high) * k;
+    s.twilight = dark ? 0.65 + 0.35 * k : this.blue ? 0.65 * k : 0;
     s.sunDir[0] = Math.sin(this.azimuth) * Math.cos(el);
     s.sunDir[1] = Math.sin(el);
     s.sunDir[2] = -Math.cos(this.azimuth) * Math.cos(el);
     for (let i = 0; i < keys.length; i++) {
-      const dst = s[keys[i]], a = this.original[i], b = this.dusk[i];
-      for (let j = 0; j < a.length; j++) dst[j] = a[j] + k * (b[j] - a[j]);
+      const dst = s[keys[i]], a = dark ? this.dusk[i] : this.original[i], b = dark ? moon[i] : this.dusk[i];
+      for (let j = 0; j < a.length; j++) dst[j] = a[j] + k * ((b[j] ?? a[j]) - a[j]);
     }
   }
 };
+function skyRays(out, cam) {
+  const v = cam.view, p = cam.proj;
+  for (let i = 0; i < 3; i++) {
+    out[16 + i] = v[4 * i] / p[0];
+    out[20 + i] = v[4 * i + 1] / p[5];
+    out[24 + i] = 0;
+    out[28 + i] = -v[4 * i + 2];
+  }
+  out[19] = out[23] = 0;
+  out[27] = 1 / p[14];
+  out[31] = p[10] / p[14];
+}
 
 // src/world/noise.js
 var smooth = (a, b, x) => {
@@ -11178,16 +11201,6 @@ fn groundCell(id : vec3u) -> u32 {
   if (underWater > 0.5 && T > 100.0) { T -= (T - 100.0) * min(dt * 6.0, 1.0); }
   if (snowy > 0.5 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
   if (v0.z > 0.02 && T > 0.0) { T -= T * min(dt * 2.5, 1.0); }
-  ${lightHeat ? `
-  // Warm the surface and let meltOf and freezeOf exchange snow and ice
-  // with water in the normal solver. Capped below boiling and ignition.
-  if(U.probes[0].w>0.){
-    let d=q-U.probes[1].zw;
-    let r=clamp(.56*U.probes[2].z,4.,18.);
-    let k=max(0.,1.-dot(d,d)/(r*r));
-    let flux=U.probes[0].w*k*k;
-    T+=min(max(0.,88.-T),dt*83.*flux);
-  }` : ""}
   // ---- the newer powers
   let newer = U.more.x + U.more.y + U.more.z + U.more.w + U.portal[0].w;
   var shock = 0.0; var grow = 0.0; var fogHere = 0.0;
@@ -11507,16 +11520,6 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
     let slip=travel/max(25.,length(travel));
     v+=(r+.28*slip)*dt*15.*k*k;
     up+=dt*4.*k*clamp(dot(r,r)-.36,-.36,1.);
-  }` : ""}
-  ${lightPower ? `// Warm air spirals up into the light. Feed the existing particle
-  // velocity field so snow, loose petals and smoke all feel the same draft.
-  if(U.probes[0].w>0.){
-    let offset=q-U.probes[1].zw;
-    let radius=max(1.5*cw,min(U.probes[2].z*.65,18.));
-    let r2=dot(offset,offset)/(radius*radius);
-    let strength=U.probes[0].w*max(0.,1.-r2);
-    up+=strength*strength*dt*4.5;
-    v+=(vec2f(-offset.y,offset.x)*.8-offset)*strength*dt*.32;
   }` : ""}
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
@@ -12227,13 +12230,6 @@ fn fieldAt(q : vec2f) -> f32 {
   let wh = funnel(q, hag);
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
   var wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
-  ${lightPower ? `
-  if(U.probes[0].w>0.){
-    // Resolve the central thermal plume below the wind grid resolution.
-    let r=(q-U.probes[1].zw)/clamp(.48*U.probes[2].z,2.,10.);
-    let k=max(0.,1.-dot(r,r))*max(0.,1.-hag/18.)*U.probes[0].w;
-    wnd+=vec4f(vec2f(-r.y,r.x)*2.4,0.,1.65)*k;
-  }` : ""}
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
   ${SAND_MOTION ? "var carry = 1.0;" : ""}
   switch kind {
@@ -13307,8 +13303,9 @@ var FLOOR = 80;
 var FLOOR_PULLED = 60;
 var CLOUD_EXT = 0.16;
 var Q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
+var stable = { mov: 16e-4, movmax: 0.035, relsh: 0.6, rellit: 1.19, relsky: 0.21, relbig: 230 };
 var knob = (k, d) => {
-  const v = Q && Q.get("cl_" + k), x = v !== null && v !== "" && isFinite(+v) ? +v : d;
+  const v = Q && Q.get("cl_" + k), x = v !== null && v !== "" && isFinite(+v) ? +v : steadySky ? stable[k] ?? d : d;
   return Number.isInteger(x) ? x.toFixed(1) : String(x);
 };
 var LIGHT_THIN = knob("thin", 0.25);
@@ -15372,12 +15369,6 @@ var Sim = class _Sim {
       u[po + i * 4 + 1] = this.probePoints[i * 2 + 1];
     }
     u[po + 2] = squallWeight(world2);
-    u[po + 3] = world2.light?.power || 0;
-    if (u[po + 3]) {
-      u[po + 6] = world2.light.x;
-      u[po + 7] = world2.light.z;
-      u[po + 10] = world2.light.radius;
-    }
     u[po + 11] = pl.flying ? Math.max(0, 1 - (pl.altitude || 0) / 14) * Math.min(1, 0.16 + (pl.airSpeed || 0) / 30) : 0;
     u[po + 14] = pl.vx || 0;
     u[po + 15] = pl.vz || 0;
@@ -15834,7 +15825,7 @@ struct Frame {
   viewProj : mat4x4f,
   invViewProj : mat4x4f,
   cam : vec4f,          // eye xyz, time
-  sunDir : vec4f,       // toward the sun
+  sunDir : vec4f,       // toward the key light, twilight amount (0 noon, .65 dusk, 1 night)
   sunColor : vec4f,     // rgb, strength
   skyTop : vec4f,       // rgb; w: how deep in a storm's gloom the eye stands 0..1 (engine.js _stormGloom)
   skyHorizon : vec4f,
@@ -15923,6 +15914,20 @@ struct Frame {
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 ${castShadow ? CASTER : ""}
+// The size control sets the lit radius. Widen the soft centre as the
+// radius grows so a large cast still lights the edges of the clearing.
+fn lampFalloff(d2:f32,r:f32)->f32{
+  let edge=max(0.,1.-d2/(r*r));
+  let core=1.8+.185*r;
+  return 5.6*F.lamp.w*edge*edge/(1.+d2/(core*core));
+}
+fn lampFill(world:vec3f)->vec3f{
+  ${wideLight ? `if(F.lamp.w>0.){
+    let d=world-F.lamp.xyz;
+    return vec3f(1.,.57,.225)*lampFalloff(dot(d,d),F.lampInfo.x)*.61;
+  }` : ""}
+  return vec3f(0.);
+}
 // Keep shadow lookup off pixels outside the local light. A finite area
 // source avoids an infinite hot spot at contact. The last metre fades out.
 fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
@@ -15944,13 +15949,15 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   }
   let edge=1.-d2/(r*r);
   let direct=max(0.,dot(dir,normal)*.85+.15);
-  let diffuse=(.13+direct)*vis;
+  let diffuse=${wideLight ? "(.36+.72*direct)*vis" : "(.13+direct)*vis"};
   let hv=normalize(dir+normalize(F.cam.xyz-world)+.0001);
   let nh=max(0.,dot(normal,hv));
   let nh4=nh*nh*nh*nh;
   let spec=nh4*nh4*nh4*.083*vis;
   let tint=mix(vec3f(1.,.39,.09),vec3f(1.,.63,.245),F.lampInfo.y);
-  return (base*diffuse+spec)*tint*(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.));
+  let glow=(base*diffuse+spec)*tint*${wideLight ? "lampFalloff(d2,r)" : "(F.lamp.w*edge*edge*(23.+r*.76)/(d2+3.))"};
+  // Keep shape on white fabric and ice under a fully charged lamp.
+  return glow${wideLight ? "/(1.+.28*max(glow.r,glow.g))" : ""};
   ` : "return vec3f(0.);"}
 }
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
@@ -16091,7 +16098,8 @@ fn skyBase(dir : vec3f) -> vec3f {       // without the sun's disc (for reflecti
   let s = max(dot(dir, F.sunDir.xyz), 0.0);
   let s2 = s * s; let s4 = s2 * s2; let s8 = s4 * s4; let s16 = s8 * s8; let s64 = (s16 * s16) * (s16 * s16);
   // a big soft sun: a wide warm glow low in the sky, a nearer bright one, wider when the sun is low
-  c += F.sunColor.rgb * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
+  let source=F.sunColor.rgb${twilight ? "*(1.-.85*smoothstep(.65,1.,F.sunDir.w))" : ""};
+  c += source * ((s2 * s) * (0.10 + 0.14 * low) * (1.0 - smoothstep(0.0, 0.6, up)) + (s8 * s4) * (0.16 + 0.10 * low) + (s64 * s4 * s2) * 0.5);
   return c;
 }
 fn skyColor(dir : vec3f) -> vec3f {
@@ -16200,15 +16208,32 @@ fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
 // fewer frames' worth of the march, and punched its rims' grain into blocks a march pixel across, the crumbly rims of
 // the owner's recordings, "patchy abd static like" (the investigator "gravity and clouds", round 3: with the curve off
 // while turning, the rim on the rig was clean and soft). Back within a few frames of stopping.)
+// The same light on both sides of the horizon. Compress the radiance of
+// the cloud itself before applying coverage so the low-opacity rim stays soft.
+fn cloudTone(c:vec4f)->vec4f {
+  ${twilight ? `if(F.sunDir.w>0.){
+    let a=max(1.-c.a,.035);
+    let energy=dot(c.rgb,vec3f(.27,.65,.08));
+    let low=smoothstep(0.,.65,F.sunDir.w);
+    let tint=mix(vec3f(1.),vec3f(.207,.239,.286),smoothstep(.65,1.,F.sunDir.w));
+    return vec4f(c.rgb*mix(vec3f(1.),tint/(1.+.52*energy/a),low),c.a);
+  }` : ""}
+  return c;
+}
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
+  ${steadySky ? `// Match the edge response in flight and at rest. The old
+  // hard knee magnified a small opacity change into a flashing patch.
+  let gain=${CRISP}*.66*(1.-smoothstep(4600.,10500.,d0));
+  let opacity=min(1.,A*(1.+gain*A*(1.-A))+.06*smoothstep(.7,.96,A));
+  return vec4f(c.rgb*(opacity/max(A,.0001)),1.-opacity);` : `
   let settled = smoothstep(6.0, 14.0, d.w) * (1.0 - smoothstep(0.05, 0.4, d.z)) * (1.0 - smoothstep(3.0, 10.0, F.lod.w));
   let k = ${CRISP} * (1.0 - smoothstep(4000.0, 9000.0, d0)) * settled;
   // Dense cloud cores (>= 55% opaque) seal fully to 100% opaque even while flying/turning so houses, trees & roads
   // below never ghost through solid clouds, while soft outer rims (< 50%) stay smooth and anti-aliased.
   let solidCore = smoothstep(0.44, 0.78, A);
   let A2 = max(mix(A, smoothstep(0.0, 0.72, A), k), solidCore);
-  return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);
+  return vec4f(c.rgb * (A2 / max(A, 1e-4)), 1.0 - A2);`}
 }
 // The clouds between the eye and a point dist metres off (from the clouds' picture): what they add, and how much
 // they hide of it (a). Their picture knows where along the line of sight the cloud starts and how deep its mass
@@ -16227,7 +16252,7 @@ fn cloudsBetween(world : vec3f, dist : f32) -> vec4f {
   if (A0 < 0.003) { return vec4f(0.0); }
   let d = skyPicSmooth(uv, 1);
   let d0 = d.x / A0 * 1000.0; let d1 = max(d.y / A0 * 1000.0, d0);
-  let c = cloudCrisp(c0, d0, d);
+  let c = cloudTone(cloudCrisp(c0, d0, d));
   // Seal behind dense cloud cores over 1.15x half-thickness (capped at 140 m) so objects sitting just underneath a
   // cloud's base are cleanly hidden instead of bleeding through a 2x stretched ramp.
   let span = min(max(1.15 * (d1 - d0), 24.0), 140.0);
@@ -20140,6 +20165,55 @@ fn timeSky(col : vec3f) -> vec3f {
   if (what == 3) { return mix(col, grey * vec3f(1.16, 0.96, 0.70), shown * 0.75); }
   return mix(col, grey * vec3f(0.92, 0.96, 1.06), min(shown * 1.4, 0.9));
 }
+// A direction fixed in the world stays on the same star as the eye turns.
+// Stereographic coordinates have no wrap seam above the horizon. The
+// footprint follows the pixel angle so distant pinpricks don't blink.
+${twilight ? `
+fn nightSky(rd:vec3f)->vec3f {
+  let amount=F.sunDir.w;
+  if(amount<=0.){return skyColor(rd);}
+  let night=smoothstep(.65,1.,amount);
+  let s=clamp(dot(rd,F.sunDir.xyz),0.,1.);
+  let radius=.025;
+  let r2=2.*(1.-s)/(radius*radius);
+  let pixel=max(.02,F.misc.w/radius);
+  var light=skyBase(rd)*(.95-.19*night);
+  if(night<1.){
+    let disc=1.-smoothstep(.75,1.,(1.-s)/.00018);
+    light+=F.sunColor.rgb*(disc*24.+pow(s,900.)*1.35)*(1.-night);
+  }
+  if(night>0.){
+    let halo=.34/(1.+r2*.11)+.038/(1.+r2*.002);
+    light+=vec3f(.52,.72,1.)*halo*night;
+    if(r2<1.+3.*pixel){
+      let right=normalize(vec3f(-F.sunDir.z,0.,F.sunDir.x));
+      let uv=vec2f(dot(rd,right),dot(rd,cross(right,F.sunDir.xyz)))/radius;
+      let face=normalize(vec3f(uv,sqrt(max(.001,1.-r2))));
+      let side=dot(face,vec3f(-.79,.29,.54));
+      let maria=.88+.065*sin(7.*uv.x+sin(5.*uv.y))*cos(9.*uv.y);
+      let lit=vec3f(1.02,1.07,1.16)*maria*(.13+3.4*smoothstep(-.08,.44,side));
+      light=mix(light,lit,night*(1.-smoothstep(1.-1.8*pixel,1.+1.8*pixel,r2)));
+    }
+  }
+  if(rd.y>.025 && r2>2.){
+    let uv=rd.xz*(38./(1.+rd.y));
+    let id=vec2u(vec2i(floor(uv))+vec2i(64));
+    var h=id.x*124914721u+id.y*29943829u;
+    h=(h^(h>>16u))*2246822519u;h^=h>>13u;
+    let lane=1.-smoothstep(.04,.45,abs(dot(rd,vec3f(-.42,.46,.78))));
+    let fade=smoothstep(.025,.38,rd.y)*amount*amount;
+    if((h&255u)<u32(17.+34.*lane)){
+      let p=fract(uv)-.5-(vec2f(f32((h>>8u)&255u),f32((h>>16u)&255u))/255.-.5)*.62;
+      let w=clamp(F.misc.w*28./(1.+rd.y),.023,.095);
+      let b=f32(h>>24u)/255.;
+      let star=1.-smoothstep(0.,w*(1.2+.72*b),length(p));
+      light+=mix(vec3f(.66,.81,1.),vec3f(1.,.85,.73),f32(h&4095u)/4095.)*star*(.15+1.2*b*b*b)*fade;
+    }
+    light+=vec3f(.012,.014,.031)*lane*lane*fade;
+  }
+  return light;
+}
+` : ""}
 // The sky where nothing stands in front of it, and the clouds over it (from the clouds' picture).
 @fragment fn fs(v : SOut) -> @location(0) vec4f {
   let a = F.invViewProj * vec4f(v.ndc, 1.0, 1.0);
@@ -20153,7 +20227,8 @@ fn timeSky(col : vec3f) -> vec3f {
   if (A > 0.003) { let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0); cl = cloudCrisp(cl, d.x / A * 1000.0, d); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
-  let col = fogBanks(timeSky(skyColor(dir) * cl.a + cl.rgb), -dir, 2500.0);
+  cl=cloudTone(cl);
+  let col = fogBanks(timeSky(${twilight ? "nightSky" : "skyColor"}(dir) * cl.a + cl.rgb), -dir, 2500.0);
   // (dithered against banding: the picture holds some six bits a channel, and a storm's grey sky showed them as
   // contours; picDitherHdr in common.js)
   return vec4f(col * picDitherHdr(v.pos.xy), 1.0);
@@ -25276,7 +25351,7 @@ ${cover ? `  if (COVER_ONLY) {
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
   var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
-  o.color = airBetweenWith(col, world, view, distW, cb);
+  o.color = airBetweenWith(col+c*lampFill(world), world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
   //                     3:Ringed Palm, 4:Smooth Pale Kapok, 5:Mossy Rainforest Mahogany, 6:TreeFern/Banana
@@ -26178,7 +26253,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     o.sL = vec4f(sunC * litC * hot, through);
     o.fA = vec4f(hz0, cell.x); o.fB = vec4f(hz1, cell.y);
     o.eD = vec4f(ax.x, ax.y, alive, coldSnow);
-    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), 0.0);
+    o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), lampFill(C).r);
     return o;
   }
 
@@ -26317,7 +26392,7 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
-    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * ao;
+    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;
     return vec4f(v.fA.rgb + v.fB.rgb * col, 1.0);
   }
 
@@ -28729,7 +28804,7 @@ struct VOut {
   }` : ""}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  let litCol = col * airM.rgb;
+  let litCol = (col+c*lampFill(world)) * airM.rgb;
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
@@ -40350,7 +40425,9 @@ var Engine = class {
     this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn || this.flowers.farCount > 0) && (this.plantReach ?? 1) > 0.36);
     const u = this.frameUBO.data, sky = scene2.sky;
     u.set(cam.viewProj, 0);
-    u.set(cam.invViewProj, 16);
+    if (steadySky) skyRays(u, cam);
+    else u.set(cam.invViewProj, 16);
+    u[39] = sky.twilight || 0;
     u[32] = cam.x;
     u[33] = cam.y;
     u[34] = cam.z;
@@ -41099,7 +41176,7 @@ var Engine = class {
     r.set(this._prevCU, 16);
     r[20] = shiftX;
     r[21] = shiftZ;
-    r[22] = 0.1;
+    r[22] = steadySky ? 0.06 : 0.1;
     r[23] = fresh ? 0 : 1;
     r[24] = W;
     r[25] = H;
@@ -50630,7 +50707,6 @@ var world = {
 };
 world.splashes = new Splashes();
 var powers = new Powers(brushes);
-world.light = powers.light;
 var cloudPush = new CloudPush();
 world.sword = powers.sword;
 world.waterBalls = powers.wb.list;
@@ -50733,7 +50809,8 @@ function setPlace(meta) {
     clouds: meta.clouds || CLOUDS2[meta.id] || CLOUDS2.plain
   };
   hazeFloor.floor = null;
-  scene.daylight = dawn ? new Daylight(scene.sky, setSun, params.get("hour") === "dusk") : null;
+  const hour = params.get("hour");
+  scene.daylight = dawn ? new Daylight(scene.sky, setSun, hour === "dusk" || hour === "night", twilight, hour === "night") : null;
   sound.setBiome(meta.id);
   world.wind = [meta.wind[0], meta.wind[1]];
   world.gust = w.gust;
@@ -50875,7 +50952,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.WLTKD6KM.js"),
+    import("./fallback.P75VSPUW.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -51873,7 +51950,7 @@ async function startBenchmark(kind) {
     governor,
     ref: () => governor.ref ?? calibration.ref,
     freezeQuality,
-    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` + (testLight && powers.light.power > 0 ? `, Light ${Math.round(100 * powers.light.charge)}%, ${Math.hypot(powers.light.x - player.x, powers.light.z - player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} heat=${+lightHeat}` : ""),
+    pictureInfo: () => `scene ${engine.renderW}x${engine.renderH}, canvas ${canvas.width}x${canvas.height}, CSS ${canvas.clientWidth}x${canvas.clientHeight}, ${engine.renderW === canvas.width && engine.renderH === canvas.height ? "1 to 1" : "scaled"}, cloud rays ${engine.marchW}x${engine.marchH}, pace=${+phonePace} fastland=${+mobileLand}` + (testLight && powers.light.power > 0 ? `, Light ${Math.round(100 * powers.light.charge)}%, ${Math.hypot(powers.light.x - player.x, powers.light.z - player.z).toFixed(1)} m away, castshadow=${+(castShadow && !!engine.traveller)} spread=${+wideLight}` : ""),
     pictureSlot: engine.timer ? engine._tMain : -1,
     // the Costs run: a part's switch, whether a flight has got to where it holds, the steps of sharpness
     setCostPart: (name, on) => {
@@ -51957,7 +52034,7 @@ async function startBenchmark(kind) {
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? ["Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
-        ...engine.aaa.corona ? ["Light \xB7 traced solar loops"] : [],
+        ...engine.aaa.corona ? [`Light \xB7 visual only \xB7 steady=${+steadySky} twilight=${+twilight}`] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
         ] : [],

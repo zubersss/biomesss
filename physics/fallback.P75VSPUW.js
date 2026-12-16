@@ -104,9 +104,11 @@ import {
   rainDemo,
   tempest,
   terrainDetail,
+  twilight,
   weatherOn,
+  wideLight,
   windProfile
-} from "./chunk.EIFBCLUP.js";
+} from "./chunk.KFHMOJGE.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -16260,7 +16262,21 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   scene.background = new Color(12113375);
   scene.fog = new FogExp2(scene.background, 38e-4);
   const sun = new DirectionalLight(16772296, 1.85);
-  scene.add(sun, sun.target, dawn ? new HemisphereLight(12770303, 12294004, 1.35) : new HemisphereLight(15398399, 11707268, 1.6));
+  const fill = dawn ? new HemisphereLight(12770303, 12294004, 1.35) : new HemisphereLight(15398399, 11707268, 1.6);
+  scene.add(sun, sun.target, fill);
+  const hour = new URLSearchParams(location.search).get("hour");
+  const skies = [12113375, 10908785, 2635860].map((x) => new Color(x));
+  const keys = [16772296, 16751461, 8826111].map((x) => new Color(x));
+  let target = twilight ? hour === "night" ? 2 : hour === "dusk" ? 1 : 0 : 0, value = target, lastTap = -Infinity;
+  function grade() {
+    const a = value > 1 ? 1 : 0, t = value - a, k2 = t * t * (3 - 2 * t);
+    scene.background.lerpColors(skies[a], skies[a + 1], k2);
+    scene.fog.color.copy(scene.background);
+    sun.color.lerpColors(keys[a], keys[a + 1], k2);
+    sun.intensity = 1.85 - 0.69 * value;
+    fill.intensity = 1.35 - 0.53 * value;
+  }
+  if (twilight) grade();
   const globe = lightPower ? new SunLight() : null;
   let point, bulb;
   if (globe) {
@@ -16319,13 +16335,26 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
       const r = radiusOf(touch.area, LIGHT);
       if (c.pressed) globe.place(map, x + sn * d, z - cs * d, r);
       if (c.down) globe.aim(dt, x + sn * d, z - cs * d, r, Math.min(1, c.heldMs / 2200));
-      if (c.released && c.hasDir) globe.launch(c.dx * cs + c.dy * sn, c.dx * sn - c.dy * cs, 12 + 24 * c.mag);
+      if (c.released) {
+        if (c.cancelled) globe.reset();
+        else if (c.hasDir) globe.launch(c.dx * cs + c.dy * sn, c.dx * sn - c.dy * cs, 12 + 24 * c.mag);
+        else if (twilight && c.heldMs < 250) {
+          if (t - lastTap < 360) {
+            target = (target + 1) % 3;
+            lastTap = -Infinity;
+          } else lastTap = t;
+        }
+      }
       globe.update(dt, map);
       point.position.set(globe.x, globe.y, globe.z);
-      point.intensity = globe.power * 47;
+      point.intensity = globe.power * (wideLight ? 47 + 0.085 * globe.radius * globe.radius : 47);
       point.distance = globe.radius;
       bulb.visible = globe.power > 0;
       bulb.position.copy(point.position);
+    }
+    if (value !== target) {
+      value += Math.sign(target - value) * Math.min(Math.abs(target - value), dt / 5);
+      grade();
     }
     touch.take(t);
     eye.matrixWorld.fromArray(camera.view).invert();

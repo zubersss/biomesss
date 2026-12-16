@@ -3091,7 +3091,7 @@ var ABILITIES = [
   [{ key: "", name: "Sword" }],
   [
     { key: "", name: "Light" },
-    { key: "sunshift", name: "Day and dusk", on: "double", tip: "Double tap for day or dusk" }
+    { key: "sunshift", name: "Time of day", on: "double", tip: "Double tap for dusk, night and day" }
   ]
 ];
 function abilityOn(power, on) {
@@ -3101,7 +3101,7 @@ function abilityOn(power, on) {
   return -1;
 }
 function newsLine(power) {
-  if (power === LIGHT) return "Tap to place \xB7 hold to brighten \xB7 flick to send \xB7 double tap for day or dusk";
+  if (power === LIGHT) return "Tap to place \xB7 hold to brighten \xB7 flick to send \xB7 double tap to change the sky";
   const a = ABILITIES[power];
   return a && a.length > 1 ? a.slice(1).map((q3) => q3.tip).join(" \xB7 ") : "";
 }
@@ -5742,24 +5742,8 @@ var Powers = class {
             }
           }
           if (hasDir) l.launch(dx, dz, 12 + 24 * slid);
-          this._pulse(
-            R / RING_SPEED2 + 0.25,
-            l.x,
-            l.z,
-            R,
-            15,
-            0,
-            0,
-            0.07 + 0.19 * this.charge,
-            R * 0.12,
-            l.y,
-            0,
-            void 0,
-            void 0,
-            RING_SPEED2
-          );
           this.tapped = LIGHT;
-          hint = l.change ? "Day and dusk" : hasDir ? "Sun in flight" : "Light";
+          hint = l.change ? "Time of day" : hasDir ? "Sun in flight" : "Light";
         }
         this.active = -1;
         this.charge = 0;
@@ -6119,7 +6103,9 @@ var dawn = q.get("dawn") === "1";
 var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
 var castShadow = lightPower && q.get("castshadow") !== "0";
-var lightHeat = lightPower && q.get("heat") !== "0";
+var wideLight = lightPower && q.get("spread") !== "0";
+var twilight = dawn && q.get("twilight") !== "0";
+var steadySky = dawn && q.get("steady") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
 var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
@@ -36440,7 +36426,9 @@ export {
   rayBake,
   lightPower,
   castShadow,
-  lightHeat,
+  wideLight,
+  twilight,
+  steadySky,
   corona,
   valleyFlow,
   relief,
