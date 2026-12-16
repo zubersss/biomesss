@@ -111,6 +111,9 @@ import {
   clarity,
   closeFlight,
   columnAir,
+  columnBytes,
+  columnCover,
+  columns,
   corona,
   cutDepthArea,
   cutDepthAt,
@@ -135,6 +138,7 @@ import {
   mat4,
   meadow,
   mobileLand,
+  motes,
   mul,
   newsLine,
   nightAir,
@@ -148,6 +152,7 @@ import {
   rayBake,
   relief,
   sameHomes,
+  saturate,
   scatter,
   sizeLabel,
   skyScale,
@@ -171,7 +176,7 @@ import {
   wildlife,
   windProfile,
   wrapAngle
-} from "./chunk.T4POXHF2.js";
+} from "./chunk.6UUTZEFO.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -9784,13 +9789,67 @@ function readbackPresent(gpu2, encoder, texture, w, h) {
   };
 }
 
+// src/gpu/wgsl/columns.js
+var PROFILE_WGSL = (
+  /*wgsl*/
+  `
+var<private> captured:vec4f;
+var<private> wakeFlow:vec3f;
+var<private> turbulence:f32;
+var<private> parcelH:f32;
+fn fieldWord(i:u32)->vec4f{
+  return unpack4x8unorm(U.fieldLut[i>>2u][i&3u]);
+}
+fn sectionTile(i:u32,s:vec2f)->vec4f{
+  return mix(mix(fieldWord(i),fieldWord(i+1u),s.x),
+             mix(fieldWord(i+13u),fieldWord(i+14u),s.x),s.y);
+}
+fn atSection(mode:u32,x:f32,y:f32,cover:f32)->vec4f{
+  let v=vec2f(clamp(x*10.,0.,12.),8.*sqrt(clamp(y/2.4,0.,1.)));
+  let p=min(vec2u(v),vec2u(11u,7u));
+  let i=mode*234u+13u*p.y+p.x;
+  let f=v-vec2f(p);
+  var a=sectionTile(i,f);
+  if(cover>.001){a=mix(a,sectionTile(i+117u,f),cover);}
+  return vec4f((a.xyz*255.-128.)/88.,a.w);
+}
+// Depth and shear of a driven stream. Opposing flows retain their
+// existing collision response. Each plume loses speed toward its edges.
+fn streamField(q:vec2f){
+  if(U.extra[3].z<=0.){return;}
+  ${localForces ? "if(outsidePower(q,U.reach[2])){return;}" : ""}
+  var slow=vec3f(0.);
+  var sum=0.;
+  for(var i=0;i<4;i++){
+    let a=U.streams[2*i];
+    if(a.w<=0.){continue;}
+    let rel=(q-a.xy)/max(.5,a.z);
+    if(dot(rel,rel)>=1.){continue;}
+    let aim=U.streams[2*i+1].xy;
+    let crossDir=vec2f(-aim.y,aim.x);
+    let y=parcelH/max(.5,a.z);
+    let u=atSection(3u,.5*dot(rel,aim)+.6,y,U.shelter[1][i]);
+    let k=(1.-smoothstep(.5,1.,length(rel)));
+    let side=1.-smoothstep(.15,1.,abs(dot(rel,crossDir)));
+    let density=side*(1.-smoothstep(.6,2.4,y));
+    let bend=aim*(.48*(clamp(1.3*u.x,0.,1.35)*density-1.))+crossDir*clamp(u.y,-.23,.23)*side;
+    slow+=vec3f(bend.x,clamp(u.z,-.17,.23)*density,bend.y)*a.w*k;
+    turbulence=max(turbulence,u.w*k*density);
+    sum+=k;
+  }
+  wakeFlow+=slow/max(1.,sum);
+}
+`
+);
+
 // src/gpu/wgsl/sim.js
 var SIM_HEAD = 48;
 var FINE_N = 512;
 var FINE_CELL = 0.25;
 var SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 var SIM_SPLASH = SIM_FAR + 16;
-var SIM_FLOATS = SIM_SPLASH + 8 + (localForces ? 12 : 0);
+var SIM_LIVE = SIM_SPLASH + 8 + (localForces ? 12 : 0) + (columns ? 16 : 0);
+var SIM_FLOATS = SIM_LIVE + (columns ? 936 : 0);
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
 var SIM_PORTAL = SIM_MORE + 4;
@@ -9886,6 +9945,8 @@ struct Sim {
   splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
   ${localForces ? "reach : array<vec4f, 3>," : ""}
+  ${columns ? `shelter : array<vec4f, 4>,
+  fieldLut : array<vec4u, 234>,` : ""}
 }
 @group(0) @binding(0) var<uniform> U : Sim;
 ${localForces ? `fn outsidePower(q:vec2f, rect:vec4f)->bool{
@@ -11778,6 +11839,7 @@ ${orbit ? `// Per invocation. The strongest nearby column supplies the local
 // coordinate frame, while overlapping fields still contribute velocity.
 var<private> axis : vec4f; // offset from centre, coupling, falloff
 var<private> shell : vec4f; // offset from gather, particle's radius, coupling
+${columns ? PROFILE_WGSL : ""}
 ` : ""}
 fn funnel(q : vec2f, hag : f32) -> vec4f {
   var o = vec4f(0.0);
@@ -11794,9 +11856,14 @@ fn funnel(q : vec2f, hag : f32) -> vec4f {
     let fade=f*(1.-smoothstep(.83,1.2,t));
     let grip=fade*smoothstep(2.,14.,w.w);
     if(grip>axis.z){axis=vec4f(r,grip,fade);}
-    let tangential=min(11.*d,w.w*min(d/max(ring,.3),ring/max(d,.3)));
-    let radial=clamp((ring-d)*4.,-w.w*.72,w.w*.57);
-    let rise=w.w*.35*(1.-.69*smoothstep(.46,1.04,t));
+    var tangential=min(11.*d,w.w*min(d/max(ring,.3),ring/max(d,.3)));
+    var radial=clamp((ring-d)*4.,-w.w*.72,w.w*.57);
+    var rise=w.w*.35*(1.-.69*smoothstep(.46,1.04,t));
+    ${columns ? `let flow=atSection(0u,d/max(.1,R),hag/max(.1,R),U.shelter[0][i]);
+    tangential=mix(tangential,min(11.*d,w.w*max(0.,flow.y)),.29);
+    radial+=clamp(flow.x*w.w,-3.,3.)*.55;
+    rise=mix(rise,w.w*clamp(flow.z,-.05,.55),.36*smoothstep(.04,.29,t));
+    turbulence=max(turbulence,flow.w*fade);` : ""}
     o+=vec4f((vec2f(-rn.y,rn.x)*tangential+rn*radial)*fade,rise*fade,fade);` : `
     let ring = R * 0.33 * (0.5 + 2.1 * t);
     let rn = r / max(d, 0.2);
@@ -11865,6 +11932,9 @@ fn gatherBall(q : vec2f, own : f32) -> vec4f {
     let u1 = fract(own * 7.31 + 0.13); let u2 = fract(own * 13.7 + 0.71);
     let rho = Rb * ${orbit ? "(.22+.73*sqrt(u1))" : "u1"};
     ${orbit ? "shell=vec4f(-r,rho,mid*smoothstep(0.,12.,b.d.z));" : ""}
+    ${columns ? `let R=max(.5,b.p.z);
+    captured=atSection(1u,d/R,parcelH/R,U.shelter[2+i/4][i%4]);
+    turbulence=max(turbulence,captured.w*mid);` : ""}
     let hgt = H * (0.55 + 0.45 * (2.0 * u2 - 1.0) * sqrt(max(1.0 - u1 * u1, 0.0)));
     let rn = r / max(d, 0.5);
     let to = rn * clamp((d - rho) * 2.0, -10.0, 10.0) * smoothstep(0.0, 0.4, mid);
@@ -11879,8 +11949,24 @@ fn fieldAt(q : vec2f) -> f32 {
   ${localForces ? "if(outsidePower(q,U.reach[0])){return o;}" : ""}
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w != 4.0 || b.d.w > 1.5 || b.d.z <= 0.0) { continue; }
-    o += select(-b.d.z, b.d.z, b.d.w > 0.5) * areaOf(distance(q, b.p.xy), b.p.z);
+    if (b.p.w != 4.0 || b.d.z <= 0.0) { continue; }
+    let directed=b.d.w>2.5;
+    if(b.d.w>1.5 ${columns ? "&& (!directed || b.e.w==0.)" : ""}){continue;}
+    // A held lift or crush already contributes to gravityAt. Only
+    // the displaced air is missing there. Avoid doubling its force.
+    let pushG=select(select(-b.d.z,b.d.z,b.d.w>.5),b.d.z*b.e.w,directed);
+    if(!directed){o+=pushG*areaOf(distance(q,b.p.xy),b.p.z);}
+    ${columns ? `let rel=q-b.p.xy;
+    let R=max(.5,b.p.z);
+    let d=length(rel);
+    if(d<1.2*R && parcelH<2.4*R){
+      let jet=atSection(2u,d/R,parcelH/R,U.shelter[2+i/4][i%4]);
+      let push=clamp(pushG,-3.,4.)*(1.-smoothstep(.85,1.2,d/R));
+      let z=rel/max(d,.15);
+      let slide=(z*jet.x+vec2f(-z.y,z.x)*jet.y)*push*4.;
+      wakeFlow+=vec3f(slide.x,jet.z*push*2.1,slide.y);
+      turbulence=max(turbulence,abs(push)*jet.w*.44);
+    }` : ""}
   }
   return o;
 }
@@ -12315,6 +12401,7 @@ fn fieldAt(q : vec2f) -> f32 {
   // (a lift carries things up some twenty metres and holds them there: it does not fling them into the sky)
   if (gr.x < 1.0) { gr.x = mix(gr.x, 1.0, smoothstep(18.0, 28.0, hag)); }
   let wh = funnel(q, hag);
+  ${columns ? "parcelH=max(hag,0.); streamField(q);" : ""}
   let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
   var wnd = vec4f(pw.v + wh.xy + portalWind(q) + gravAir(q), wF.z, wF.w + pw.up + wh.z);
   var drag = 3.0; var fall = 1.0; var gusty = 0.5;
@@ -12408,6 +12495,8 @@ fn fieldAt(q : vec2f) -> f32 {
   // a gravity field: made heavy, what flies is dragged down out of the air (twice the weight: 7 m/s; five times:
   // 28); made light, it rises a little and hangs
   if (U.sun.w > 0.5) { let fl = fieldAt(q); want.y -= select(fl * 1.8, fl * 7.0, fl > 0.0); }
+  ${columns ? `// Heavy debris picks up less of the short-lived eddies.
+  want+=wakeFlow*min(1.,.4+.33*drag);` : ""}
   ${orbit ? `// A grain has inertia. Let it settle into the local frame rather
   // than adding the background wind and altitude gain to every turn.
   var orbitDelta=axis.xy;
@@ -12425,14 +12514,21 @@ fn fieldAt(q : vec2f) -> f32 {
   if(shell.w>grip){
     let r=length(shell.xy);
     let n=shell.xy/max(r,.035);
-    let spin=vec2f(-n.y,n.x)*min(9.5,r*(2.1+1.7*own));
+    ${columns ? `let speed=min(14.,r*(2.95+1.75*own)+clamp(8.*captured.y,-1.5,3.));
+    let spin=vec2f(-n.y,n.x)*speed;
+    want.y+=clamp(captured.z*2.,-1.2,1.5)*shell.w;` : "let spin=vec2f(-n.y,n.x)*min(9.5,r*(2.1+1.7*own));"}
     let spring=n*clamp((shell.z-r)*4.5,-9.,9.);
     let side=mix(want.xz,spin+spring,shell.w);
     want=vec3f(side.x,want.y,side.y);
     orbitDelta=shell.xy;
     grip=shell.w;
     drag=max(drag,6.4*grip);
-  }` : "if (wh.w > 0.0) { drag = max(drag, 5.0); }"}
+  }
+  ${columns ? `if(turbulence>.003){
+    let wobble=min(1.65,turbulence*3.1)*min(1.,gusty+.1);
+    let a=vec2f(sin(.6*q.x+.19*parcelH-time*2.6),cos(.46*q.y-.27*parcelH+time*3.3));
+    want+=wobble*vec3f(a.x,.65*(a.x+a.y),a.y);
+  }` : ""}` : "if (wh.w > 0.0) { drag = max(drag, 5.0); }"}
   // the black hole draws everything in its reach toward itself, faster the nearer, turning as it falls in
   var gone = false;
   let bh = U.extra[0];
@@ -14607,6 +14703,7 @@ var Sim = class _Sim {
     this.fineOrigin = [0, 0];
     this.finePrev = [0, 0];
     this.ubo = uniformBuffer(device, "sim", SIM_FLOATS);
+    if (columns) device.queue.writeBuffer(this.ubo, SIM_LIVE * 4, columnBytes);
     this.lU = layout(device, "sim uniforms", [L.ubo(0, "c")]);
     this.bgU = bindGroup(device, "sim uniforms", this.lU, [this.ubo]);
     const G5 = { f: this.tGround, type: UNF };
@@ -15460,6 +15557,7 @@ var Sim = class _Sim {
     u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
     if (localForces) powerReach(u, SIM_SPLASH + 8, b, wl, st, world2.hole);
+    if (columns) columnCover(u, SIM_LIVE - 16, this.map, wl, st, b);
     u.set(this.flora, SIM_FLORA);
     u.set(this.flora2, SIM_FLORA + 4);
     u.set(this.flora3, SIM_FLORA + 8);
@@ -15553,7 +15651,7 @@ var Sim = class _Sim {
     u[SIM_REST + 1] = restOk && this.wakeRuns["water flux"] === 0 ? 1 : 0;
     u[SIM_REST + 2] = restOk && !marks && this.marksQuiet >= 2 ? 1 : 0;
     u[SIM_REST + 3] = anyWater + anyIce;
-    this.device.queue.writeBuffer(this.ubo, 0, u);
+    this.device.queue.writeBuffer(this.ubo, 0, u, 0, SIM_LIVE);
   }
   // The trial of a stage's two forms (see alts): each run's time from the frame's stopwatch goes to the form that ran
   // (the stopwatch's note says which); once each form has ALT_RUNS, the one with the smaller middle time is kept, the
@@ -20802,6 +20900,152 @@ var PortalView = class {
   }
 };
 
+// src/core/motes.js
+var tail = 4 + MAX_WAKES * STRIDE;
+var MOTE_FLOATS = 8 * (184 + 14);
+var wrap2 = (x) => x - Math.floor(x);
+var centre = (x) => wrap2(x) - 0.5;
+function nearby(list, stride, x, z) {
+  if (!list) return -1;
+  let k = -1, best = 0;
+  for (let i = 0; i < 4 * stride; i += stride) {
+    if (!(list[i + 3] > 0 && list[i + 2] > 0)) continue;
+    const d = Math.hypot(x - list[i], z - list[i + 1]);
+    const weight = list[i + 3] / (12 + d);
+    if (d < list[i + 2] * 1.15 + 18 && weight > best) {
+      best = weight;
+      k = i;
+    }
+  }
+  return k;
+}
+var MoteField = class {
+  constructor(seeds, fit, wake) {
+    this.seeds = seeds;
+    this.fit = fit;
+    this.wake = wake;
+    this.col = new Float32Array(7);
+    this.arc = new Float32Array(4);
+    this.coast = 0;
+    this.count = 0;
+    this.flush = false;
+  }
+  prepare(f, n, scene2, streams) {
+    if (!n) {
+      if (this.count) {
+        this.coast = 1e-3;
+        this.flush = true;
+      }
+      return 0;
+    }
+    const { whirls, player: player2 } = scene2;
+    const px = player2.x, pz = player2.z;
+    const dt = clamp(scene2.dt * (scene2.pace ?? 1), 0, 0.0667);
+    const wake = this.wake, g = wake.gravity, a = wake.data;
+    const vortex = nearby(whirls, 4, px, pz) >= 0;
+    const gravity = g[3] > 0 && Math.hypot(g[0] - px, g[1] - pz) < g[2] * 1.25 + 18;
+    const jet = nearby(streams, 8, px, pz);
+    const ground = player2.y - player2.altitude;
+    const chain = f[417] + f[418], cold = f[419] < 0, age = f[35];
+    const aloft = wake.valley?.front && player2.altitude > 5 && n > chain;
+    if (n && (vortex || gravity || jet >= 0 || aloft)) this.coast = 1.1;
+    else if (this.coast <= 0) return 0;
+    else this.coast -= dt;
+    const writes = Math.max(n, this.count);
+    for (let i = this.flush ? 0 : n; i < writes; i++) {
+      const k = tail + 8 * i;
+      a[k + 4] = a[k + 5] = a[k + 6] = 0;
+    }
+    this.flush = false;
+    this.count = n;
+    const s = this.seeds;
+    const relax = 1 - Math.exp(-7 * dt);
+    const air = scene2.world.wind;
+    for (let i = 0; i < n; i++) {
+      if (i >= f[417] && i < chain) {
+        const k2 = tail + 8 * i;
+        a[k2 + 4] = a[k2 + 5] = a[k2 + 6] = 0;
+        continue;
+      }
+      const j = 4 * i, k = tail + 8 * i;
+      const pollen = i < f[417], box2 = pollen ? 14 : 18;
+      const fit = pollen ? this.fit.pollen : cold ? this.fit.snow : this.fit.rain;
+      const ox = pollen ? px : f[32], oz = pollen ? pz : f[34];
+      const flowX = pollen ? 0.24 * Math.sin(age * 1.6 + s[j] * 21) : cold ? 0.47 * Math.sin(age + s[j + 3] * 32) : 0;
+      const flowZ = pollen ? 0.24 * Math.cos(age + s[j + 1] * 31) : cold ? 0.47 * Math.cos(age * 1.1 + s[j + 2] * 12) : 0;
+      const x = ox + box2 * centre(s[j] + a[k] + (f[366] * fit - f[380] - ox + flowX) / box2);
+      const z = oz + box2 * centre(s[j + 1] + a[k + 1] + (f[367] * fit - f[381] - oz + flowZ) / box2);
+      const start = s[j + 2] + a[k + 2];
+      const fall = cold ? 1.25 + s[j + 3] : 12 + 5 * s[j + 3];
+      const y = pollen ? player2.y + 0.12 + 3.2 * wrap2(start - age * (0.041 + 0.017 * s[j + 3])) : f[33] - 12 * centre(start + age * fall / 12);
+      const h = Math.max(0, y - ground);
+      const coupling = pollen ? 0.86 : cold ? 0.74 : 0.38;
+      let tx = 0, tz = 0, ty = 0, grip = 0, dx = 0, dz = 0;
+      if (!pollen && aloft) {
+        tx = (a[1] - air[0]) * fit;
+        tz = (a[2] - air[1]) * fit;
+      }
+      if (jet >= 0) {
+        const qx = x - streams[jet], qz = z - streams[jet + 1], r = streams[jet + 2];
+        const push = saturate(2 - 2 * Math.sqrt(qx * qx + qz * qz) / r) * streams[jet + 3] * saturate(1.5 - h / r);
+        tx += push * streams[jet + 4] * coupling;
+        tz += push * streams[jet + 5] * coupling;
+      }
+      if (vortex) {
+        const c = columnAir(whirls, x, z, h, this.col, wake.map);
+        dx = c[4];
+        dz = c[5];
+        grip = c[6] * coupling;
+        tx += c[0] * coupling;
+        tz += c[1] * coupling;
+        ty += c[2] * coupling;
+      }
+      if (gravity) {
+        const rx = x - g[0], rz = z - g[1], d = Math.sqrt(rx * rx + rz * rz);
+        const weight = saturate((1.2 - d / g[2]) * 2) * saturate(2.2 - h / g[2]) * coupling;
+        if (weight > grip) {
+          const gather = g[4] === 2;
+          const turn2 = gather ? Math.min(d * 4.2, 0.4 * g[3]) : 0;
+          const radial = gather ? clamp((0.22 * g[2] - d) * 3, -0.6 * g[3], 0.4 * g[3]) : (g[4] ? 0.21 : -0.08) * g[3];
+          const w = weight / Math.max(0.1, d);
+          tx += (rx * radial - rz * turn2) * w;
+          tz += (rz * radial + rx * turn2) * w;
+          ty += weight * (gather ? clamp((0.27 * g[2] - h) * 2, -7, 9) : (g[4] ? -0.4 : 0.37) * g[3]);
+          if (gather) {
+            dx = rx;
+            dz = rz;
+            grip = weight;
+          }
+        }
+      }
+      const gain = Math.max(relax, grip);
+      let vx = a[k + 4] + (tx - a[k + 4]) * gain, vz = a[k + 6] + (tz - a[k + 6]) * gain;
+      const vy = a[k + 5] + (ty - a[k + 5]) * relax;
+      let mx = vx * dt, mz = vz * dt;
+      if (grip > 0) {
+        const move = carryArc(this.arc, dx, dz, vx, vz, dt, grip);
+        mx = move[0];
+        mz = move[1];
+        vx = move[2];
+        vz = move[3];
+      }
+      a[k] = wrap2(a[k] + mx / box2);
+      a[k + 1] = wrap2(a[k + 1] + mz / box2);
+      a[k + 2] = wrap2(a[k + 2] + vy * dt / (pollen ? 3.2 : -12));
+      if (this.coast > 0) {
+        a[k + 4] = vx;
+        a[k + 5] = vy;
+        a[k + 6] = vz;
+      } else a[k + 4] = a[k + 5] = a[k + 6] = 0;
+    }
+    if (aloft) {
+      a[1] = air[0];
+      a[2] = air[1];
+    }
+    return tail + 8 * writes;
+  }
+};
+
 // src/core/scatter.js
 var ScatterBudget = class {
   pressure = 0;
@@ -20830,7 +21074,7 @@ var resources = (
   /* wgsl */
   `
 struct Puff { centre:vec4f, motion:vec4f, tip:vec4f }
-struct Wake { counts:vec4f, cloud:array<Puff,${MAX_WAKES}> }
+struct Wake { counts:vec4f, cloud:array<Puff,${MAX_WAKES}>${motes ? `, gust:array<vec4f,${MOTE_FLOATS / 4}>` : ""} }
 @group(1) @binding(0) var<uniform> W:Wake;
 @group(1) @binding(1) var fluid:texture_2d_array<f32>;
 @group(1) @binding(2) var linearFx:sampler;
@@ -20902,7 +21146,7 @@ var drawWake = (tile) => (
     let sand=mix(F.pal[11].rgb,vec3f(.93,.64,.38),.28);
     let powder=select(sand,vec3f(.54,.72,.97),W.counts.w>.5);
     let reflectance=select(powder,vec3f(.79,.94,1.09),mist);
-    let col=reflectance*(light+select(.06,.26,mist));
+    let col=reflectance*(light+select(.06,.26,mist)${motes ? "+lampFill(a.centre.xyz)*.36" : ""});
     o.light=vec4f(col,a.motion.z*near*dist);
     return o;
   }
@@ -20943,6 +21187,7 @@ var shadeWake = (
 function weatherShader(fit = null, fxN = 0, star = false) {
   const pollen = fit ? `F.drift.zw*${fit.pollen}-F.world.xy` : "air*age*.14";
   const fall = fit ? `F.drift.zw*select(${fit.rain},${fit.snow},snow)-F.world.xy` : "air*age*.56";
+  const local = motes && fxN && fit;
   return (
     /* wgsl */
     `
@@ -20984,6 +21229,7 @@ struct WeatherVertex {
     return o;
   }` : ""}
   ${fxN ? drawWake(fxN / 8) : ""}
+  ${local ? "let seedOffset=W.gust[id*2u].xyz;" : ""}
   var p=F.player.xyz;
   let air=${fxN && fit ? "W.counts.yz" : "F.wind.xy*min(10.,F.wind.z)"};
   let counts=F.worldx[0];
@@ -20991,9 +21237,9 @@ struct WeatherVertex {
   if(f32(id)<counts.y){
     // Anchor a repeating volume in world space. Slow settling and a lateral
     // gust create drifting arcs even when the camera is stationary.
-    let y=fract(seed.z-age*(.041+.017*seed.w));
+    let y=fract(seed.z-age*(.041+.017*seed.w)${local ? "+seedOffset.z" : ""});
     let drift=${pollen}+vec2f(sin(age*1.6+seed.x*21.),cos(age+seed.y*31.))*.24;
-    let d=(fract(seed.xy+(drift-p.xz)/14.)-.5)*14.;
+    let d=(fract(seed.xy+(drift-p.xz)/14.${local ? "+seedOffset.xy" : ""})-.5)*14.;
     p+=vec3f(d.x,.12+3.2*y,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.92);
     p+=r*(right*side+up*v);
@@ -21015,15 +21261,17 @@ struct WeatherVertex {
   }else{
     let snow=counts.w<0.;
     let speed=select(12.+5.*seed.w,1.25+seed.w,snow);
-    let fall=fract(seed.z+age*(speed/12.));
+    let fall=fract(seed.z+age*(speed/12.)${local ? "+seedOffset.z" : ""});
     let gust=${fall}+select(vec2f(0.),.47*vec2f(sin(age+seed.w*32.),cos(age*1.1+seed.z*12.)),snow);
-    let d=(fract(seed.xy+(gust-F.cam.xz)/18.)-.5)*18.;
+    let d=(fract(seed.xy+(gust-F.cam.xz)/18.${local ? "+seedOffset.xy" : ""})-.5)*18.;
     p=F.cam.xyz+vec3f(d.x,(.5-fall)*12.,d.y);
     let r=max(.008,distance(p,F.cam.xyz)*F.misc.w*.75);
-    p+=right*r*side+v*select(vec3f(${fit?.rain ?? 0.56}*air.x,-speed,${fit?.rain ?? 0.56}*air.y)*.013,up*r*1.45,snow);
+    let streak=vec3f(${fit?.rain ?? 0.56}*air.x,-speed,${fit?.rain ?? 0.56}*air.y)${local ? "+W.gust[id*2u+1u].xyz" : ""};
+    p+=right*r*side+v*select(streak*.013,up*r*1.45,snow);
     let fade=smoothstep(0.,.14,min(fall,1.-fall))*smoothstep(.6,2.2,length(d));
     rgba=vec4f(.72,.85,1.,fade*select(.34,.79,snow)*(1.-smoothstep(6.,9.,length(d))));
   }
+  ${local ? `if(F.lamp.w>0.){rgba=vec4f(rgba.rgb+lampFill(p)*.3,rgba.a);}` : ""}
   o.pos=toClip(p);
   o.shape=vec2f(side,v);
   o.light=rgba;
@@ -23619,9 +23867,9 @@ function meadowModel(m, grass2) {
       const t = Math.max(0, y * 1.45);
       m.vert(x * 1.52, t, z * 1.52, Math.sign(nx), 0, 0, 0, 0, Math.floor(x * 11 + z * 4), Math.min(1, t * 1.7));
     } else {
-      const petal = group === 3, centre = group === 4;
+      const petal = group === 3, centre2 = group === 4;
       const t = Math.max(0, y / 0.82);
-      if (!petal && !centre) {
+      if (!petal && !centre2) {
         m.vert((x + 0.115) * 0.61, t, (z + 0.195) * 0.61, 0, 0, 0, 0, 0, 0, 0.4 + 0.6 * t);
         continue;
       }
@@ -33321,7 +33569,7 @@ var smooth2 = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 var mix2 = (a, b, t) => a + (b - a) * t;
-var wrap2 = (a) => {
+var wrap3 = (a) => {
   while (a > PI) a -= 2 * PI;
   while (a < -PI) a += 2 * PI;
   return a;
@@ -33456,7 +33704,7 @@ function wristFor(P, side, dir) {
   const f = rX(limbInv(chestInvDir(P, dir), P[A], P[A + 1], P[A + 3], side), -P[A + 2]);
   const pr = Math.abs(f[2]) < 1e-6 ? 0 : Math.atan(f[0] / f[2]);
   const g = rY(f, -pr);
-  return pack2(wrap2(Math.atan2(g[1], -g[2])), pr);
+  return pack2(wrap3(Math.atan2(g[1], -g[2])), pr);
 }
 var pack2 = (a, b) => Math.floor(clamp7(a + 4, 0, 7.996) * 256) * 2048 + Math.floor(clamp7(b + 4, 0, 7.996) * 256);
 var WRIST0 = pack2(0, 0);
@@ -33470,7 +33718,7 @@ function legIK(P, side, target, foot) {
   const kn = -(PI - Math.acos(clamp7((THIGH * THIGH + SHIN * SHIN - D * D) / (2 * THIGH * SHIN), -1, 1)));
   const ey = -THIGH - SHIN * Math.cos(kn), ez = -SHIN * Math.sin(kn);
   const b = Math.asin(clamp7(d[0] / -ey, -0.9, 0.9));
-  const sw = wrap2(Math.atan2(d[2], d[1]) - Math.atan2(ez, ey * Math.cos(b)));
+  const sw = wrap3(Math.atan2(d[2], d[1]) - Math.atan2(ez, ey * Math.cos(b)));
   P[G5] = sw;
   P[G5 + 1] = b * side;
   P[G5 + 2] = kn;
@@ -34157,11 +34405,11 @@ var PeoplePoser = class {
     }
     const yaw = row[r + 3];
     if (m) {
-      const rate = m.yaw === null || dt <= 0 ? 0 : wrap2(yaw - m.yaw) / dt;
+      const rate = m.yaw === null || dt <= 0 ? 0 : wrap3(yaw - m.yaw) / dt;
       m.turn += (clamp7(rate, -6, 6) - m.turn) * Math.min(1, dt * 6);
       m.yaw = yaw;
       if (dt > 0) {
-        const ds = wrap2(tumble - m.lastTumble) / dt;
+        const ds = wrap3(tumble - m.lastTumble) / dt;
         m.spin += (ds - m.spin) * Math.min(1, dt * 4);
       }
       m.lastTumble = tumble;
@@ -40659,7 +40907,9 @@ var Engine = class {
           L.tex(3, "f"),
           L.samp(4, "f")
         ]);
-        this.wake = new WindWake(map2, this.sim);
+        const fit = windProfile(map2.meta.id);
+        this.wake = new WindWake(map2, this.sim, motes ? MOTE_FLOATS : 0);
+        if (motes && fit) this.motes = new MoteField(seeds, fit, this.wake);
         this.wake.valley = aaa.valley;
         this.wakeBuffer = uniformBuffer(device, "wind volumes", this.wake.data.length);
         this.bgWake = bindGroup(device, "fluid wake", lWake, [this.wakeBuffer, aaa.fluidFxTex.view, this.sFol, this.noiseTex.view, this.sTri]);
@@ -41028,10 +41278,11 @@ var Engine = class {
     if (this.wake) {
       if (this.parts.particles) {
         const scale = this.weatherBudget.scale * (1 - 0.7 * u[74]);
-        const count = this.wake.update(scene2.dt, scene2.player, wnd, Math.abs(u[419]), scale, scene2.whirls, this.sim.streams, this._rings, squallWeight(scene2.world));
+        const count = this.wake.update(scene2.dt, scene2.player, wnd, Math.abs(u[419]), scale, scene2.whirls, this.sim.streams, this._rings, squallWeight(scene2.world), scene2.world.brushes);
         this.wake.data[0] = this.weatherCount;
+        const extra = this.motes?.prepare(u, this.weatherCount, scene2, this.sim.streams);
         this.weatherCount += count;
-        if (this.weatherCount) device.queue.writeBuffer(this.wakeBuffer, 0, this.wake.data, 0, 4 + STRIDE * count);
+        if (this.weatherCount) device.queue.writeBuffer(this.wakeBuffer, 0, this.wake.data, 0, extra || 4 + STRIDE * count);
       } else this.wake.reset();
     }
     if (this.aaa.bakeSun) u.set(this.aaa.bakeSun, 596);
@@ -47447,8 +47698,8 @@ var BM = [0, 0];
 var hyp5 = (a, b) => Math.sqrt(a * a + b * b);
 var hyp32 = (a, b, c) => Math.sqrt(a * a + b * b + c * c);
 var WHIRL_HOLD = { side: 3, up: 1.2, bear: 0.85, foot: 0.8, man: 20 };
-function funnelAir(wh, x, z, hag, o) {
-  if (orbit) return columnAir(wh, x, z, hag, o);
+function funnelAir(wh, x, z, hag, o, map2 = null) {
+  if (orbit) return columnAir(wh, x, z, hag, o, map2);
   o[0] = 0;
   o[1] = 0;
   o[2] = 0;
@@ -49580,7 +49831,7 @@ var Folk = class {
       return;
     }
     const drag = 0.12 + (K.knock < 12 ? 0.2 : 0);
-    const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW);
+    const wf = funnelAir(this._whirls, c.x, c.z, c.y - f.ground, FW, this.map);
     const inF = wf[3] > 0.02 ? Math.min(wf[3], 1) : 0, light = clamp(WHIRL_HOLD.man / Math.max(K.knock, 1), 0.4, 1.6);
     const borne = Math.min(WHIRL_HOLD.bear * inF * light, 0.95);
     c.vx += ((f.wx - c.vx) * drag + f.px + f.sx * 20) * dt;
@@ -51434,7 +51685,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.NXL5CQMO.js"),
+    import("./fallback.KB7Z4Q2P.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);

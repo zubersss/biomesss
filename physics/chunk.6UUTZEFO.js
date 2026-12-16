@@ -6125,6 +6125,8 @@ var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
+var columns = orbit && q.get("columns") !== "0";
+var motes = columns && q.get("motes") !== "0";
 var canopyMist = boughs && q.get("veil") !== "0";
 var localForces = dawn && q.get("bounds") !== "0";
 var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
@@ -35553,17 +35555,58 @@ var WeatherBudget = class {
     const rate = Math.max(rain || 0, s.world.rain || 0);
     const wet = rainDemo ? 1 : tempest ? rainStrength(rate) : Math.max(0, Math.min(1, rate));
     const fly = p.flying ? Math.min(1, Math.max(0, (p.airSpeed - 5) / 27)) : 0;
-    const motes = Math.round((p.onGround ? 48 : 0) * (1 - wet) * this.scale);
+    const motes2 = Math.round((p.onGround ? 48 : 0) * (1 - wet) * this.scale);
     const streaks = Math.ceil(14 * fly * this.scale);
-    u[417] = motes;
+    u[417] = motes2;
     u[418] = streaks;
     u[419] = cold ? -wet : wet;
     u[422] = fly;
     u[423] = Math.atan2(p.vy || 0, Math.hypot(p.vx || 0, p.vz || 0));
     u[79] = Math.atan2(p.vx || 0, -p.vz || 0);
-    return motes + streaks + Math.round(184 * wet * this.scale);
+    return motes2 + streaks + Math.round(184 * wet * this.scale);
   }
 };
+
+// src/core/column-pack.js
+var packedColumns = "gICABnuQgAd6koAHeo+ABnqMgAV6iYAEeoiAA3qGgAN7hYACfISAAnyDgAJ9goABfoKAAYCAhxp5xYYbcc2EHWzCgxlotoIVZa2CEmSlgRBln4EOZpqADGmWgAprk4AIbo+AB3GMgAaAgIsbfsWPG3nWkSB0zo8dcMONGWy5ihZqsYgTaKuFEWimgw5oooEMaZ6ACmqafwlsln8IgICSGX+9lxl905sge9KaH3nKmBx3wZQYdbmQFXOzjBJyrYkPcaiFDXGkgwtxoIEJcpx/CICAlRaAspoWgM6eHYDUoCB/0J8efsmcG3zClxh7vJMVeraOEnmxig94rIcMeKiEC3ijgQqAgJMTgamXEoHFnBqC0Z8egtOgH4LQnh2BypsbgMSXGH+/kxR/uY4RfrSKDn2vhwx9qoQLgICNEIGhkA+Cu5UVg8uaGoTRnB2E0p0dhM+bG4TLmRmDxpUVgsGREoK8jQ+Bt4kOgbGGDoCAgw2BmoYMgrGKEITBjxWFy5MYhs+VGYbPlhiHzpYWh8qUFIfGkRKGwY4QhryKEYa2hxKAgHYMgZR4C4Omew2EtYAPhr+EEYfFhxKJyIoSisiLEYvGixGMw4oRjL+JE4y6hxaMtIUZgICABX6JgAl9iIALfIeACnyGgAh8hIAHfYSABn2DgAV+goAEfoKABH6BgAN/gYACf4GAAoCAhhJ4oYQQdZ6CDnScgQ1zloEMcpKBC3OQgQtzi4AJdYqACXeIgAZ4hoAGeoSABHuDgASAgJAdf8OQG3rUjR9zzYsdbsKJGWq4hxdosIUUZqqDEmalgg9noIANaJx/C2qYfwpslH8IgICRGX+8lRl905kfe9KYH3jKlhx1wZIYc7mPFXGzixJwrYcQcKiEDW+kggtwoIAJcJx/CICAlBaAs5kWgM6dHX/UnyB+0J4efcmbG3zClxh6vJIVebaOEnixig94rIYMd6iDCnejgQqAgJMTgamXEoHFnBmC0Z8egtOfH4HQnh2BypsbgMSXF3+/khR+uY4RfbSKDn2vhgx8qoMLgICMEIGhkA+Cu5UVg8uZGoPRnByE0pwchM+bG4PLmBiDxpUVgsGREoK8jQ+Bt4kOgbGGDoCAgw2BmoYMgrGKEITBjxWFy5MXhs+VGIbPlhiHzpYWh8qUFIfGkRKGwY4QhryKEYW2hxKAgHYMgZR4C4OmewyEtX8Phr+EEYfFhxKJyIoSisiLEYvGixGMw4oRjL+JE4y6hxaMtIQZgICBA3iEgQNzh4EFcYmABnKJgAZziIAFdYiABXaHgAR3hoAEeIWAA3iFgAN5hIADeoOAAoCAkAtmkY4NVZyJEk6hhRVPo4IVUaKBFFSggRNXnYESWZuAEVuYgA9dloAOX5OADWKRgAuAgMIXb5G7FWKcqhRaoZkUV6KPFFeiiRNXoIcTWJ6GElmchRFZmoQQW5iDD1yXgg1dlYEMgIDuJXmM5CJ0lcwbb5mzFGuaoRBpmpYPaJmRDmeXjg1nlosMZ5SJC2iThwpokYUJaZCDCICA9yqDhu4nhYrYH4WMvxaEjawQgoygDIGMmQmAi5QIf4qQBn6KjQV9iYoFfYiIBH2IhgSAgNIfh4HNHYyCwRiOg7ITj4OnD46DngyNg5gKjYOUCIyCkQeLgo4GioKLBYmCiQWJgoYFgICmDoSApA2HgKEMiYCcC4qAmAmKgJUIioCSB4qAjwaKgI0GioCLBYmAiQWJgIcEiYCFBICAkAWBgJAEgoCPBIOAjgSEgI0EhYCMBIWAiwSFgIkDhoCIA4aAhwOGgIYDhoCFA4aAgwKAgIcCgYCHAoGAhgKCgIYCgoCGAoOAhQKDgIUCg4CEAoOAhAKEgIMChICDAoSAggKEgIICgICBAnuDgQZ3hIALdoWADHeFgAt4hYALeYWACXqEgAl7g4AIfIOAB3yCgAZ9goAFfoGABICAjQhviokKZI2FDGOQgw5kkYENZpCBDWiQgA1qjYAMbI2ADG6LgApwiYAJcoiACHSGgAeAgLsUbZGxEl+coxRXoZQVVKKLFVSihxVVoIUUVZ6EE1ecgxJYmoIRWZiBEFqWgA9clIANgIDrI3mM3h9ylcgZbZmvE2manhBnmpQPZpmPDmaXjA1mlokMZpSHDGaThQtnkYQKZ5CCCYCA9CmDhuslhYrVHoSMvRWDjaoPgYyfC4CMlwl/i5MHfoqPBn2KjAV8iYkFfIiHBHyIhQSAgM8eh4HMHYuCvxiOg7ESjoOlDo6DnQuNg5cJjIOTCIuCkAeKgo0GiYKKBYmCiAWIgoYEgICkDYSApA2GgKAMiICcComAlwmKgJQIioCRB4qAjwaKgIwFiYCKBYmAiQSJgIcEiICFBICAjwSBgI8EgoCOBIOAjQSEgIwEhICLBIWAigOFgIkDhYCIA4aAhwOGgIYDhoCEAoaAgwKAgIYCgYCGAoGAhgKCgIYCgoCGAoKAhQKDgIUCg4CEAoOAhAKEgIMChICDAoSAggKEgIICgIB/AoiAfwOPgH8Gk4CAB5OAgAeSgIAHj4CABo2AgAWKgIADiICAA4aAgAKFgIABhICAAYCAbwiegHAMt4BzFMmAdxvRgHse0YB+HsuAgBzBgIEYuICBFK6AgRCmgIEMn4CBCZmAgQeAgDkZkIA8GJ2ARhaogFQUroBiE7GAbhGxgHYRsIB8EK2Afw+rgIEOqICCDaWAgwyjgIMKgIAcIoKAICCEgC4choBAFoeAUhCIgGIKiIBvBoiAdwSIgHwEiIB+BIiAgASIgIEFiICBBoCAGyOAgCAhf4AsHH+APhZ/gFEQf4BhCn+AbgZ/gHYDf4B7An+AfgJ/gH8Df4CAA3+AgASAgB0igIAhIH+ALht/gEAVf4BSD3+AYgl/gG8Ff4B3A3+AfAJ/gH4Cf4CAAn+AgAN/gIEDgIAiHX+AJht+gDIXfYBDEnyAVQ18gGUIfIBwBXyAeAR9gHwDfYB/A32AgAN9gIEDfYCCAoCAPw58gEINeIBKDHWAVgp0gGIIdIBsBnWAdAV2gHkEd4B9A3iAfwN5gIACeoCBAnuAggKAgGsEfYBsBHuAbgR5gHEDeIB0A3iAdwN4gHoCeIB8AnmAfQJ6gH4CeoB/AnuAgAJ7gIABgIB/AYWAfwWJgIALioCAC4qAgAyJgIALh4CACYaAgAiEgIAFg4CABIKAgAOBgIACgYCAAYCAdAWRgHYJn4B6DaKAfBCjgH4QoYB/EJyAgBCZgIEOkoCBC46AgQiLgIEGiICABYaAgASAgEEVkoBIFKKAUhOvgF8UuIBsFbyAdRe8gHsXuYCAFrWAgRWwgIMSq4CDD6aAgw2hgIMKgIAhIIOAJh6GgDMaiYBFFIuAVw6MgGYKjYByB42AeQWNgH4FjICABYyAgQWMgIIFjICDBoCAHSKAgCIggIAvHICAQBWAgFMPgIBjCYGAcAWBgHgDgYB8AoGAfwKBgIADgYCBA4GAgQSAgB4hgIAiIICALxuAgEEVf4BTD3+AYwl/gG8Ff4B4A3+AfAJ/gH8Cf4CAAn+AgQN/gIEDgIAiHH+AJht+gDMXfYBEEnyAVQx8gGUIfIBxBX2AeAR9gH0DfYB/A32AgAN9gIEDfoCCAoCAQA18gEINeIBLDHWAVgp0gGIIdIBsBnWAdAV2gHkEd4B9A3iAfwN5gIACeoCBAnuAggKAgGwEfYBsBHuAbgR5gHEDeIB1A3iAeAN4gHoCeIB8AnmAfQJ6gH4CeoB/AnuAgAJ7gIABjoCAC5CAgAyRgIANkYCADZGAgA2QgIANkICADI6AgAuNgIAKi4CACImAgAeHgIAFhoCABMKAgDHFgIAyx4CAMseAgDLHgIEyxoCBMcSAgTDCgIEvv4CBLbuAgSq2gIEmr4CBIaiAgRvVgIE414CCONeAgjjXgII414CCONeAgzfWgIM31YCDN9WAgzbUgIM10oCENNCAhDLNgIUwyoCBMMyAgjHNgIMxzYCDMc6AhDHOgIQxzoCEMc2AhDHNgIQxzYCFMM2AhTDMgIYuy4CHLZuAfxWdgIEWnoCCF56AgxefgIMXn4CDF5+AgxeggIMYoICEF6CAhBehgIQWooCEFqKAhRaAgH0EgYB/BIKAgQWCgIEFg4CCBYOAggWDgIIGg4CCBoOAggaEgIIGhICCB4SAggiFgIMKfIB8An2AfgJ9gH8CfoCAAn6AgAJ+gIECfoCBA36AgQN+gIEDfoCBBH6AgQV/gIEHf4CBCX2AfQF8gH4BfIB/AXyAfwF8gIABfICAAXyAgAF9gIEBfYCBAn2AgQJ9gIEDfYCBBXyAgQZ+gH8BfoB/AX2AfwF9gH8BfYCAAX2AgAF9gIABfYCAAX2AgAJ9gIECfYCBAn2AgQN9gIIDhoCACYqAgAyJgIANioCADomAgA2HgIAMiYCADoaAgAqFgIAHhYCAB4OAgAWCgIADgYCAApuAgBWggIAXoYCAGqJ/gBuhgIAYoICAGqCAgRicgIEVmICBEZSBgQ+QgIAPjICBComAgQfVgH8614CAOdaAgTjWgIE314CCOtaAgTjWgIQ51ICDN9KAgzPTgIU3z4CBM8qAgy/HgIUwy4CBMcyAgjHNgIIxzYCDMc2AgzHOgIQxzYCEMM2AhDHNgIUxzYCFMM2AhS/MgIYuy4CHLJuAfxWdgIEWnoCCF56AgxefgIMXn4CDF5+AgxeggIMYoICEGKCAhBehgIQWooCFFqOAhRSAgH0EgYB/BIKAgQWCgIEFg4CCBYOAggWDgIIGg4CCBoOAggaEgIIGhICCBoSAggiFgIMKfIB8An2AfgJ9gH8CfoCAAn6AgAJ+gIECfoCBAn6AgQN+gIEDfoCBBH6AgQV/gIEGf4CBCH2AfQF9gH4BfIB/AXyAfwF8gIABfICAAX2AgAF9gIEBfYCBAn2AgQJ9gIEDfYCBBHyAgQV+gH8BfoB/AX2AfwF9gH8BfYCAAX2AgAF9gIABfYCAAX2AgAJ9gIECfYCBAn2AgQN9gIID";
+
+// src/core/columns.js
+var columnBytes = columns ? Uint8Array.from(atob(packedColumns), (c) => c.charCodeAt(0)) : null;
+var mix = (x, y, t) => x + (y - x) * t;
+function shelter(map, x, z) {
+  if (!map?.soil) return 0;
+  const n = map.n, s = map.soil;
+  const u = Math.max(0, Math.min(n - 1, x / map.cell - 0.5)), v = Math.max(0, Math.min(n - 1, z / map.cell - 0.5));
+  const i = Math.min(n - 2, u | 0), j = Math.min(n - 2, v | 0);
+  const a = 4 * (i + j * n) + 3, b = a + 4 * n;
+  const cover = mix(mix(s[a], s[a + 4], u - i), mix(s[b], s[b + 4], u - i), v - j);
+  return Math.min(1, Math.max(0, cover * 1.5));
+}
+function columnCover(u, base, map, whirls, streams, b) {
+  for (let i = 0; i < 4; i++) {
+    const w = 4 * i, k = 8 * i;
+    u[base + i] = whirls?.[w + 3] > 0 ? shelter(map, whirls[w], whirls[w + 1]) : 0;
+    u[base + 4 + i] = streams[k + 3] > 0 ? shelter(map, streams[k], streams[k + 1]) : 0;
+  }
+  for (let i = 0; i < 8; i++) {
+    const k = 12 * i;
+    u[base + 8 + i] = b[k + 3] === 4 ? shelter(map, b[k], b[k + 1]) : 0;
+  }
+}
+function readColumn(out, mode, x, y, cover, src = columnBytes) {
+  const u = Math.min(12, Math.max(0, 10 * x));
+  const v = 8 * Math.sqrt(Math.min(1, Math.max(0, y / 2.4)));
+  const i = Math.min(11, u | 0), j = Math.min(7, v | 0);
+  let at = 4 * (mode * 234 + j * 13 + i);
+  for (let c = 0; c < 4; c++, at++) {
+    const a = mix(mix(src[at], src[at + 4], u - i), mix(src[at + 52], src[at + 56], u - i), v - j);
+    const b = at + 468;
+    const e = mix(mix(src[b], src[b + 4], u - i), mix(src[b + 52], src[b + 56], u - i), v - j);
+    const f = mix(a, e, cover);
+    out[c] = c === 3 ? f / 255 : (f - 128) / 88;
+  }
+  return out;
+}
 
 // src/game/traveller.js
 var sat2 = (x) => Math.max(0, Math.min(1, x));
@@ -35958,6 +36001,7 @@ var TravellerMotion = class {
 };
 
 // src/core/orbit.js
+var section = new Float32Array(4);
 function spinWord(phase, i, whirls, dt, kind, roof) {
   const speed = whirls[4 * i + 3], r = whirls[4 * i + 2];
   if (speed <= 0) {
@@ -35968,7 +36012,7 @@ function spinWord(phase, i, whirls, dt, kind, roof) {
   phase[i] = (phase[i] + turns * dt) % 1;
   return kind + (Math.round(clamp(roof, 0, 1) * 32) + phase[i]) / 64;
 }
-function columnAir(sources, x, z, height, out) {
+function columnAir(sources, x, z, height, out, map = null) {
   out.fill(0);
   if (!sources) return out;
   for (let j = 0; j < 16; j += 4) {
@@ -35985,12 +36029,19 @@ function columnAir(sources, x, z, height, out) {
       out[6] = grip;
     }
     const ring = R * (0.192 + 0.47 * t);
-    const tangent = Math.min(11 * d, speed * Math.min(d / Math.max(0.3, ring), ring / Math.max(0.3, d)));
-    const radial = clamp((ring - d) * 4, -speed * 0.72, speed * 0.57);
+    let tangent = Math.min(11 * d, speed * Math.min(d / Math.max(0.3, ring), ring / Math.max(0.3, d)));
+    let radial = clamp((ring - d) * 4, -speed * 0.72, speed * 0.57);
+    let rise = speed * 0.35 * (1 - 0.69 * smoothstep(0.46, 1.04, t));
+    if (columns) {
+      const a = readColumn(section, 0, d / Math.max(0.1, R), height / Math.max(0.1, R), shelter(map, sources[j], sources[j + 1]));
+      tangent += 0.29 * (Math.min(11 * d, speed * Math.max(0, a[1])) - tangent);
+      radial += clamp(a[0] * speed, -3, 3) * 0.55;
+      rise += 0.36 * smoothstep(0.04, 0.29, t) * (speed * clamp(a[2], -0.05, 0.55) - rise);
+    }
     const m = f / Math.max(0.08, d);
     out[0] += (dx * radial - dz * tangent) * m;
     out[1] += (dz * radial + dx * tangent) * m;
-    out[2] += speed * 0.35 * (1 - 0.69 * smoothstep(0.46, 1.04, t)) * f;
+    out[2] += rise * f;
     out[3] += f;
   }
   return out;
@@ -36016,15 +36067,17 @@ var SPRAY = 2;
 var LIFT = 3;
 var clamp4 = (x, lo = 0, hi = 1) => Math.max(lo, Math.min(x, hi));
 var WindWake = class {
-  constructor(map, sim = null) {
+  constructor(map, sim = null, extra = 0) {
     this.map = map;
     this.sim = sim;
     this.snow = map.meta.id === "snow";
     this.desert = map.meta.id === "desert";
     this.wind = new Float32Array(2);
     this.column = new Float32Array(7);
+    this.pressure = new Float32Array(4);
+    this.gravity = new Float32Array(6);
     this.arc = new Float32Array(4);
-    this.data = new Float32Array(4 + STRIDE2 * MAX_WAKES);
+    this.data = new Float32Array(4 + STRIDE2 * MAX_WAKES + extra);
     this.puffs = Array.from({ length: MAX_WAKES }, () => ({
       x: 0,
       y: 0,
@@ -36125,10 +36178,37 @@ var WindWake = class {
         }
       }
     }
+    const field = this.gravity;
+    if (columns && field[3] > 0) {
+      const range = Math.hypot(field[0] - p.x, field[1] - p.z);
+      if (range < 140 + field[2] && field[3] / (range + 12) > best) {
+        wx = field[0];
+        wz = field[1];
+        r = Math.min(85, field[2]);
+        speed = field[3];
+        mode = 3;
+        best = 1;
+      }
+    }
     if (!best) return;
     const a = this.random() * Math.PI * 2, dx = Math.cos(a), dz = Math.sin(a);
     const w = clamp4(speed / 30, 0.25, 1.3);
-    if (mode === 1) {
+    if (mode === 3) {
+      const pull = field[4] === 2;
+      const radius = r * (pull ? 0.58 + this.random() * 0.38 : 0.22 + this.random() * 0.47);
+      const radial = speed * (pull ? -0.27 : field[4] === 0 ? -0.08 : 0.24);
+      const turn = pull ? speed * 0.19 : 0;
+      this.ground(
+        wx + dx * radius,
+        wz + dz * radius,
+        dx * radial - dz * turn,
+        dz * radial + dx * turn,
+        (field[4] === 1 ? 1.2 : 3.2) * w,
+        clamp4(0.16 * r, 0.75, 3),
+        0.38 * w,
+        true
+      );
+    } else if (mode === 1) {
       const length = Math.max(0.01, Math.hypot(dirX, dirZ));
       const along = (this.random() - 0.6) * 1.52 * r, across = (this.random() - 0.5) * r;
       this.ground(
@@ -36172,10 +36252,10 @@ var WindWake = class {
       wx = 0.25 * wx + 0.75 * this.wind[0];
       wz = 0.25 * wz + 0.75 * this.wind[1];
     }
-    const floor = aloft ? -Infinity : this.map.solidAt(a.x, a.z);
+    const floor = aloft && !columns ? -Infinity : this.map.solidAt(a.x, a.z);
     let pull = 0;
-    if (whirls && !aloft && orbit) {
-      const col = columnAir(whirls, a.x, a.z, a.y - floor, this.column);
+    if (whirls && (!aloft || columns) && orbit) {
+      const col = columnAir(whirls, a.x, a.z, a.y - floor, this.column, this.map);
       pull = col[6];
       if (pull > 0) {
         wx = wx * (1 - 0.87 * pull) + col[0];
@@ -36210,6 +36290,27 @@ var WindWake = class {
       const lift = speed * 0.42 * (1 - 0.75 * clamp4((h - 0.7) / 0.45));
       a.vy += (lift - a.vy) * f * Math.min(1, dt * 5);
       pull = Math.max(pull, f);
+    }
+    const g = this.gravity;
+    if (columns && g[3] > 0) {
+      const dx = a.x - g[0], dz = a.z - g[1], d = Math.sqrt(dx * dx + dz * dz);
+      const r = d / g[2], h = Math.max(0, a.y - floor) / g[2], gather = g[4] === 2;
+      const intensity = clamp4((gather ? 1.25 : 1.05) - r, 0, 0.45) / 0.45 * clamp4((2.4 - h) * 1.6);
+      if (intensity > pull) {
+        const m = readColumn(this.pressure, gather ? 1 : 2, r, h, g[5]);
+        const v = g[3], inv = 1 / Math.max(0.08, d), w = intensity * clamp4(v / 16);
+        const inward = gather ? clamp4((0.22 * g[2] - d) * 3.6, -0.7 * v, 0.48 * v) + m[0] * v * 0.17 : (g[4] === 0 ? -1 : 1) * v * (0.095 + 0.39 * m[0]);
+        const tangent = gather ? Math.min(d * 4.1, v * (0.26 + 0.35 * m[1])) : 0;
+        wx += ((dx * inward - dz * tangent) * inv - wx) * w;
+        wz += ((dz * inward + dx * tangent) * inv - wz) * w;
+        const up = gather ? clamp4((0.32 * g[2] + 0.09 * g[2] * m[2] - a.y + floor) * 2.5, -5, 9) : (g[4] === 0 ? 1 : -1) * v * (0.21 + 0.27 * Math.abs(m[2]));
+        a.vy += (up - a.vy) * w * (1 - Math.exp(-6.2 * dt));
+        if (gather) {
+          this.column[4] = dx;
+          this.column[5] = dz;
+          pull = w;
+        }
+      }
     }
     const drag = 1 - Math.exp(-dt * ((aloft ? 1.85 : a.kind === LIFT ? 3.8 : 1.45) + 9 * pull));
     const response = a.kind === LIFT ? Math.max(pull, drag) : drag;
@@ -36301,13 +36402,36 @@ var WindWake = class {
       (0.32 + 0.32 * wet) * (0.8 + 0.2 * this.random())
     );
   }
-  update(seconds, p, breeze, wet, scale, whirls, streams, rings, squall = 0) {
+  update(seconds, p, breeze, wet, scale, whirls, streams, rings, squall = 0, brushes = null) {
     this.squall = squall;
     if (Math.abs(p.x - this.lastX) > 60 || Math.abs(p.z - this.lastZ) > 60 || Math.abs(p.y - this.lastY) > 60) this.reset();
     this.lastX = p.x;
     this.lastY = p.y;
     this.lastZ = p.z;
     const dt = clamp4(seconds, 0, 0.0667);
+    if (columns) {
+      const field = this.gravity;
+      field[3] = 0;
+      let best = 0;
+      if (brushes) for (let j = 0; j < 96; j += 12) {
+        if (brushes[j + 3] !== 4 || brushes[j + 6] <= 0) continue;
+        const direction = brushes[j + 11], held = brushes[j + 7] > 2.5;
+        if (held && !direction) continue;
+        const mode = held ? direction > 0 ? 1 : 0 : brushes[j + 7];
+        const x = brushes[j], z = brushes[j + 1], r = Math.max(0.5, brushes[j + 2]);
+        const strength = Math.min(42, brushes[j + 6] * (held ? Math.abs(direction) * 9 : mode === 2 ? 1 : 10));
+        const dist = Math.hypot(x - p.x, z - p.z);
+        const score = strength / (12 + dist);
+        if (dist > 160 + r || score <= best) continue;
+        best = score;
+        field[0] = x;
+        field[1] = z;
+        field[2] = r;
+        field[3] = strength;
+        field[4] = mode;
+        field[5] = shelter(this.map, x, z);
+      }
+    }
     const speed = p.flying ? clamp4((p.airSpeed - 6) / 24) : 0;
     if (speed > 0) {
       this.air += (7 + 6 * speed) * scale * dt;
@@ -36407,6 +36531,7 @@ export {
   define_WEATHER_default,
   define_WORKERS_default,
   clamp,
+  saturate,
   smoothstep,
   wrapAngle,
   damp,
@@ -36528,6 +36653,8 @@ export {
   forestLight,
   boughs,
   orbit,
+  columns,
+  motes,
   canopyMist,
   localForces,
   phaseOn,
@@ -36645,6 +36772,8 @@ export {
   windProfile,
   rainDemo,
   WeatherBudget,
+  columnBytes,
+  columnCover,
   PALETTE_OFFSET,
   TRAVELLER_FLOATS,
   TravellerMotion,
