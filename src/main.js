@@ -1041,6 +1041,7 @@ async function startBenchmark(kind) {
       ref: calibration.ref, unitRef: calibration.unit, cap: governor.cap,
       lines: [
         around.collision?.report() || 'terrain collision: legacy',
+        'Particle pipeline · ' + engine.sim.particleRoute,
         ...(flow ? [`Flow finish · ${Math.round(player.altitude)} m · ${engine.renderW}×${engine.renderH} scene · twilight ${(scene.sky.twilight||0).toFixed(2)}`,
           `Phone · plantprep=${+(phonePace && params.get('plantprep')!=='0')} startfit=${+(phonePace && params.get('startfit')!=='0')}`,
           `Pool recovery ${governor.phoneParticles?'on':'off'} · plant index ahead ${phonePace && params.get('plantprep')!=='0' && params.get('indexprep')!=='0'?'on':'off'}`] : []),

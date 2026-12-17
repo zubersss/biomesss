@@ -35,6 +35,9 @@ export const lowLod = q.get('lod') === 'low';
 const phone = typeof navigator !== 'undefined' &&
   (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints>0);
 export const cappedDisplay = phone;
+const requestedParticles = q.get('particlepath');
+export const particlePath = ['single','split','basic'].includes(requestedParticles)
+  ? requestedParticles : phone ? 'split' : 'single';
 // Compare resolution handling alone. The old vegetation shaders were removed.
 export const protectResolution = phone && q.get('restore') !== '0';
 // Before the mobile changes the browser scaled the presented scene once at

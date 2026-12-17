@@ -15,7 +15,8 @@ import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
 import { squallWeight } from '../core/valley.js';
-import { localForces, columns } from '../core/mobile.js';
+import { localForces, columns, particlePath } from '../core/mobile.js';
+import { particlePipelines } from './particle-pipeline.js';
 import { columnCover, columnBytes } from '../core/columns.js';
 import { SIM_LIVE } from './wgsl/sim.js';
 import { powerReach } from '../core/power-reach.js';
@@ -163,8 +164,16 @@ export class Sim {
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key = sp.name + '|' + period + '|' + phase;
-        if (!pipes.has(key)) pipes.set(key, await computePipeline(this.device, sp.name + ' x' + period, [this.lU, sp.layout],
-          sp.code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase))));
+        if (!pipes.has(key)) {
+          const compile = (suffix, code) => computePipeline(this.device, sp.name + ' x' + period + suffix, [this.lU, sp.layout],
+            code.replaceAll('STAGE_PERIOD', period.toFixed(1)).replaceAll('STAGE_PHASE', String(phase)));
+          if (sp.name === 'particles') {
+            const result = await particlePipelines(particlePath, sp.code, compile);
+            pipes.set(key, result.pipeline);
+            if (result.spawn) pipes.set(key + '|spawn', result.spawn);
+            this.particleRoute = result.route;
+          } else pipes.set(key, await compile('', sp.code));
+        }
         // (the second form: if this GPU refuses it, the stage keeps its one form)
         if (sp.alt && !pipes.has(key + '|b')) {
           try {
@@ -193,6 +202,7 @@ export class Sim {
         const o0 = sp.outputs[0], slabs = SLABS[sp.name] || 0;
         const pkey = sp.name + '|' + period + '|' + phase;
         set.push({ name: sp.name, pipeline: pipes.get(pkey), pipelineB: sp.alt ? pipes.get(pkey + '|b') : null, groups, outputs: sp.outputs, words: sp.words.filter(w => w.out).map(w => w.w), period, phase, slabs,
+          spawn: pipes.get(pkey + '|spawn'),
           dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8 / (slabs || 1)), 1] });
       }
       this.sets.push(set);
@@ -1000,7 +1010,10 @@ export class Sim {
       if (st.name === 'water depth') { tl.waterRuns++; if (u[SIM_REST] === 0) tl.waterFull++; }
       if (st.name === 'water depth' || st.name === 'water flux') { if (this.wakeRuns[st.name] > 0) this.wakeRuns[st.name]--; }
       else if (st.name === 'ground state') { tl.groundRuns++; if (u[SIM_REST + 2] === 1) tl.marksRested++; this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1000); }
-      if (st.name === 'particles') enc.clearBuffer(this.censusBuf);
+      if (st.name === 'particles') {
+        enc.clearBuffer(this.censusBuf);
+        if (!st.pipeline) continue;
+      }
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
       pass.setBindGroup(0, this.bgU);
@@ -1013,7 +1026,11 @@ export class Sim {
         if (timer && useB) timer.note |= alt.bit;
       }
       pass.setPipeline(useB ? st.pipelineB : st.pipeline); pass.setBindGroup(1, st.groups[c]);
-      if (st.name === 'particles') pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
+      if (st.name === 'particles') {
+        const groups = Math.ceil(this.particleCount / 64);
+        pass.dispatchWorkgroups(groups);
+        if (st.spawn) { pass.setPipeline(st.spawn); pass.dispatchWorkgroups(groups); }
+      }
       else if (st.name === 'flowers near') pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === 'giants near') pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
       else if (st.name === 'grass near') pass.dispatchWorkgroups(GRASS_GRID / 8, GRASS_GRID / 8, 1);

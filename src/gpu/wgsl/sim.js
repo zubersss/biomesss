@@ -2047,7 +2047,7 @@ fn brushedPetals(amount:f32, hold:f32, frost:f32)->f32 {
   return amount*.105*clamp(hold/.020,.36,1.)*(1.-smoothstep(.14,.69,frost));
 }
 ` : '';
-export const PARTICLES = /* wgsl */`
+const PARTICLE_START = /* wgsl */`
 ${SIM_COMMON}${SINGLE_RING}
 ${FLORA}
 ${SKIM}
@@ -2260,7 +2260,9 @@ fn fieldAt(q : vec2f) -> f32 {
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
   let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
+`;
 
+const PARTICLE_BIRTH = /* wgsl */`
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
     // (from build 1058 half the dead look on a frame, a whole group of 64 together, and each that looks has twice the
@@ -2422,7 +2424,8 @@ fn fieldAt(q : vec2f) -> f32 {
       // A ring of force raises dust. Gravity lifts whole blades.
       ${IMPACTS ? 'let blow = min(front.z, 1.0);' : 'if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }'}
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
-      let blades = grassHere * (${rooted ? 'lightAt(q).x * 0.7 + ' : 'max(length(wnd.xy) - 15.0, 0.0) * 0.06 + '}max(dragP - 45.0, 0.0) * 0.03);
+      ${rooted ? 'let upward = lightAt(q).x;' : ''}
+      let blades = grassHere * (${rooted ? 'upward * 0.7 + ' : 'max(length(wnd.xy) - 15.0, 0.0) * 0.06 + '}max(dragP - 45.0, 0.0) * 0.03);
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       ${skim ? 'var brushAir=vec3f(0.);' : ''}
@@ -2537,7 +2540,7 @@ fn fieldAt(q : vec2f) -> f32 {
             let uw = length(wnd.xy);
             fkind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
             let hold = floraHold(fkind);
-            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0 + dragP * 0.02;
+            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + ${rooted ? 'upward' : 'lightAt(q).x'} * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0 + dragP * 0.02;
             // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
             w[11] = bloom * (tearP * 1.6 ${IMPACTS ? '+ blow * 0.15 ' : ''}+ 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
             ${skim ? `brushAir=flightBrush(q);
@@ -2693,6 +2696,9 @@ fn fieldAt(q : vec2f) -> f32 {
     return;
   }
 
+`;
+
+const PARTICLE_MOVE = /* wgsl */`
   // ---- alive: ride the wind and the gravity where it is
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let q = pt.pos.xz; let uv = q / size;
@@ -2953,7 +2959,9 @@ fn fieldAt(q : vec2f) -> f32 {
     else { life = 0.0; }
   }
   if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }
-  pt.pos = pos; pt.vel = v; pt.life = life;
+  pt.pos = pos; pt.vel = v;
+`;
+const PARTICLE_COUNT = /* wgsl */`
   parts[i] = pt;
   // count it, and how much of the picture its card covers, if it is in view
   if (life > 0.0) {
@@ -2967,6 +2975,63 @@ fn fieldAt(q : vec2f) -> f32 {
   }
 }
 `;
+
+export const PARTICLES = PARTICLE_START + PARTICLE_BIRTH + PARTICLE_MOVE +
+  '  pt.life = max(life, 0.0);\n' + PARTICLE_COUNT;
+
+// Keep both halves on the same storage buffer. A slot that expires in the
+// first dispatch must wait until next frame for a chance to be born again.
+// The second dispatch clears that marker before rendering or window moves.
+export function splitParticles() {
+  return [
+    PARTICLE_START + '  if (pt.life <= 0.0) { return; }\n' + PARTICLE_MOVE +
+      '  pt.life = select(-1.0, life, life > 0.0);\n' + PARTICLE_COUNT,
+    PARTICLE_START + '  if (pt.life == -1.0) { parts[i].life = 0.0; return; }\n' + PARTICLE_BIRTH + '}\n'
+  ];
+}
+
+// Short field-driven version for drivers that also reject a split kernel.
+// Use the field textures already bound for this frame and the same renderer.
+export function basicParticles() {
+  return PARTICLE_START + /* wgsl */`
+  if (pt.life <= 0.0) {
+    if ((((i >> 6u) + u32(U.b.w)) & 1u) != 0u) { return; }
+    let r = f32(seed) / 4294967296.0;
+    let a = f32(pcg(seed)) * (6.283185 / 4294967296.0);
+    let q = cam.xz + U.camDir.xz * 15.0 + vec2f(cos(a), sin(a)) * (48.0 * sqrt(r));
+    if (any(q < vec2f(0.0)) || any(q >= vec2f(size))) { return; }
+    let uv = q / size;
+    let air = textureSampleLevel(tWind, sLin, uv, 0.0);
+    let loose = textureSampleLevel(tA, sLin, uv, 0.0);
+    let flowers = textureSampleLevel(tB, sLin, uv, 0.0);
+    let heat = textureSampleLevel(tS, sLin, uv, 0.0);
+    let rain = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
+    let gust = smoothstep(4.0, 18.0, length(air.xy));
+    let weight = loose.x*.22 + loose.y*.05 + loose.z*.06 + gust*.08 + heat.w*.1 + rain;
+    if (fract(r * 531.0) >= min(weight * U.rainAt.z, 0.4)) { return; }
+    var k = select(1.0, 2.0, loose.y > loose.x);
+    if (vegetation && flowers.x * flowers.y * gust > .01) { k = 11.0; }
+    if (heat.w > .02) { k = 5.0; }
+    let wet = rain > weight * fract(r * 71.0);
+    if (wet) { k = select(4.0, 2.0, heat.y < .5); }
+    pt.pos = vec3f(q.x, surface(q).x + select(.4, 8.0 + 8.0*r, wet), q.y);
+    pt.vel = vec3f(air.x*.4, select(1.0 + r, -1.0, wet), air.y*.4);
+    pt.kind = k + r*.85; pt.life = 1.5 + 2.0*r;
+    parts[i] = pt;
+    return;
+  }
+  let kind = i32(pt.kind); let own = fract(pt.kind);
+  let uv = pt.pos.xz / size;
+  let air = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);
+  let flow = vec3f(air.x + grav.y, air.w - fall*grav.x, air.y + grav.w);
+  let v = mix(pt.vel, flow, clamp(dt*3.0, 0.0, 1.0));
+  let pos = pt.pos + v*dt;
+  let life = select(max(0.0, pt.life-dt), 0.0, pos.y < surface(pos.xz).x || distance(pos.xz, cam.xz) > 120.0);
+  pt.pos = pos; pt.vel = v; pt.life = life;
+` + PARTICLE_COUNT;
+}
 
 // ---------------------------------------------------------------------------------------------------------
 // Flowers: their field's own stage, and the one that works out the flowers near the eye (see FLORA above).
