@@ -1,6 +1,6 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow, wideLight, classicClouds, twilight, nightAir, lantern } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twilight, nightAir, lantern } from '../../core/mobile.js';
 import { LANTERN } from './lantern.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const FRAME_FLOATS = (lantern ? 868 : lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
@@ -396,15 +396,19 @@ fn airTint(view : vec3f, a : f32) -> vec3f {
   let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92 + F.sunColor.rgb * lum * fwd * 1.3;
   return mix(mix(blue, full, F.air.x), full, a * a);
 }
-// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
-// pixels as steps along the clouds' edges against the sky).
+// Four bilinear reads. Use the same footprint for cloud light and depth.
 fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
   let size = vec2f(textureDimensions(tSkyPic).xy);
   let x = uv * size - 0.5; let i = floor(x); let f = x - i;
+  ${smoothClouds ? `// The two depths alternate every two history texels. Suppress the
+  // repeating fringe with a sliding three-texel mean on each axis.
+  // Weights are (1-f, 1, 1, f)/3, keeping the centre at the requested uv.
+  let g0 = (2.0 - f) / 3.0; let g1 = (1.0 + f) / 3.0;
+  let w1 = vec2f(1.0 / 3.0); let w3 = f / 3.0;` : `// Cubic B-spline.
   let f2 = f * f; let f3 = f2 * f;
   let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
   let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
-  let g0 = w0 + w1; let g1 = w2 + w3;
+  let g0 = w0 + w1; let g1 = w2 + w3;`}
   let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
   return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
        + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
@@ -452,7 +456,15 @@ fn cloudTone(c:vec4f,up:f32)->vec4f {
 }
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  ${!classicClouds ? `// Match the edge response in flight and at rest. The old
+  ${smoothClouds ? `// Keep the same shape when the camera starts and stops.
+  // Rescale premultiplied light and coverage together. Thin rims pass
+  // more sky in moonlight, while a fully dense column stays solid.
+  let moon=smoothstep(.65,1.,F.sunDir.w);
+  let gain=clamp(${CRISP},0.,1.)*(1.-smoothstep(4600.,10500.,d0));
+  let scale=1.+gain*(1.-A)*(.75*A-.42-.33*moon);
+  // Roll off bright sunlit folds before the final tone curve clips them.
+  let peak=max(0.,c.g-1.6*A);
+  return vec4f(c.rgb*(scale/(1.+.12*peak)),1.-A*scale);` : !classicClouds ? `// Match the edge response in flight and at rest. The old
   // hard knee magnified a small opacity change into a flashing patch.
   let gain=${CRISP}*.66*(1.-smoothstep(4600.,10500.,d0));
   let opacity=min(1.,A*(1.+gain*A*(1.-A))+.06*smoothstep(.7,.96,A));

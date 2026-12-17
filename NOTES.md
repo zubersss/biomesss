@@ -5612,3 +5612,13 @@ Compared 089fea7 (wildlife) and 5db2b4f (before Dawn). The cloud march and v4 pa
 At 161 × 75 rays over fixed volumes, both choices matched their respective reference captures pixel for pixel at all three times. With 24 frames on SwiftShader, the share of pixels changing by more than five green levels between the final two frames went from 0.57% to 0.93% at noon, 0.16% to 0.44% at dusk and held at 0.01% under moonlight. Warm median ms for the isolated sky varied across runs, 1213 → classic over two runs, day 168–302 → 183–235 ms, dusk 171–180 → 176–195 ms, night 184–305 → 193–312 ms. These are software timings. On the Galaxy, 1213 held 30.01 / 30.01 / 29.94 fps on the ground, at 300 m and in the storm. Repeat &bench=costs on 1214.
 
 77 checks passed. Terrain vertex reads unchanged. Checked still and turning cameras, and four settled in-game pairs over the prairie. Some hard edges remain in bright banks at 300 m. 56 comparison pairs and five replays checked on four viewport sizes.
+
+## 2026-12-17 · Cloud edges through turns
+
+Try ?place=prairie&dawn=1&at=sky and &hour=night. Turn, stop, then climb through the banks. Switch to &smoothclouds=0 for 1214 or &classicclouds=0 for 1213. The older numbered links keep those choices. See compare/#sky15day, #sky15night, #sky15dusk and #sky15high.
+
+Keep pre-Dawn cloud relief, use the wind displacement when reading history and keep six percent new light at rest. The existing blue noise tile now pairs neighbouring rays near ⅓ and ⅔ of a step. Cancel the extra depth rotation as the four subpixels cycle. Apply a continuous coverage curve even through turns and let more sky through thin moonlit rims. A sliding mean over three history texels on each axis reduces the repeating fringe with the same four bilinear reads. No extra steps or passes. Cloud physics and the shared march are unchanged.
+
+48-frame fixed-volume WebGPU test at 161 × 75 rays. Reproject the previous view by camera rotation and count pixels changing by over 10/255 in opacity on a 0.021 rad/frame pan. In 1214 → 1215 the share fell from 2.98% to 0.92% by day, 2.98% to 1.06% at night and 2.14% to 0.70% in the high view. From the last turning frame to 18 frames later, 10.75% → 6.15% by day and 10.75% → 6.51% at night. Warm medians for the isolated sky on SwiftShader in ms were 228 → 252, 242 → 257, 228 → 249. Timing varies with machine load. Check &bench=costs on the Galaxy. Some bright folds still look angular in the 300 m prairie view.
+
+All 93 checks passed on rerun, including a missing ConvolverNode mock added to the audio test. No change to terrain vertex reads. Verified 60 comparison pairs, five replays and both flight links on the mobile layouts.

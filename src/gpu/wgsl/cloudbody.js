@@ -70,16 +70,18 @@ export const CLOUD_EXT = 0.16;
 // shades from its sun side to its far side, a thin deck's underside is light and a thick heap's dark.
 // (a figure of the clouds' look the tests may set from the page's address, ?cl_<name>=<value>, to compare two looks
 // in one build; the game never sets them. As a WGSL float.)
-import { classicClouds } from '../../core/mobile.js';
+import { classicClouds, smoothClouds } from '../../core/mobile.js';
 const Q = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
 // The history is already reprojected through turns. Keep more of it during
 // movement and soften jumps between bright and dark sides of a cloud.
-const stable = { mov:.0016, movmax:.035, relsh:.60, rellit:1.19, relsky:.21, relbig:230 };
+const motion = { mov:.0016, movmax:.035 };
+const stable = { ...motion, relsh:.60, rellit:1.19, relsky:.21, relbig:230 };
+const overrides = smoothClouds ? motion : classicClouds ? {} : stable;
 // Use the original defaults at each call site. The near and far cloud
 // banks intentionally have different sun, shadow and relief values.
 export const knob = (k, d) => {
   const v = Q && Q.get('cl_' + k);
-  const x = v !== null && v !== '' && isFinite(+v) ? +v : classicClouds ? d : (stable[k] ?? d);
+  const x = v !== null && v !== '' && isFinite(+v) ? +v : (overrides[k] ?? d);
   return Number.isInteger(x) ? x.toFixed(1) : String(x);
 };
 export const LIGHT_THIN = knob('thin', 0.25);       // (0.15 until build 903: the owner found the clouds pale)

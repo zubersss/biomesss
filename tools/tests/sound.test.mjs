@@ -18,6 +18,7 @@ class Ctx {
   constructor() { this.state = 'running'; this.currentTime = 12.5; this.sampleRate = 8000; this.destination = {}; }
   createDynamicsCompressor() { return node({ threshold: new Param(), ratio: new Param(), attack: new Param(), release: new Param() }); }
   createGain() { return node({ gain: new Param(1) }); }
+  createConvolver() { return node({ buffer: null }); }
   createBuffer(ch, n) { const d = new Float32Array(n); return { getChannelData: () => d }; }
   createBufferSource() { return node({ playbackRate: new Param(1) }); }
   createBiquadFilter() { return node({ frequency: new Param(), Q: new Param() }); }

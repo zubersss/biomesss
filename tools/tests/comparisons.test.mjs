@@ -13,12 +13,17 @@ for (const s of scenes) {
   assert.equal(new URLSearchParams(s.path).get('dawn'), '1');
   if (s.earlier) {
     const launch = new URLSearchParams(s.path);
-    assert.equal(launch.get('classicclouds'), '1');
-    launch.set('classicclouds','0');
+    const key = launch.has('smoothclouds') ? 'smoothclouds' : 'classicclouds';
+    assert.equal(launch.get(key), '1');
+    launch.set(key,'0');
     assert.equal(s.earlier.path, '?' + launch.toString(), 'Same view for both cloud settings');
     assert.ok(s.earlier.action);
+    if (s.earlier.shot) {
+      const previous = scenes.find(o => o.id+'-b' === s.earlier.shot);
+      assert.ok(previous && previous.path === s.earlier.path.replace('smoothclouds=0','classicclouds=1'));
+    }
   }
-  const frames = ['a','b'].map(side => read('shots/'+s.id+'-'+side+'.webp'));
+  const frames = [s.earlier?.shot || s.id+'-a',s.id+'-b'].map(name => read('shots/'+name+'.webp'));
   assert.ok(!frames[0].equals(frames[1]), 'identical images for '+s.id);
   for (const b of frames) {
     assert.equal(b.readUInt32LE(4)+8, b.length);

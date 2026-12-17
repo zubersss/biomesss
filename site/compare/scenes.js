@@ -1,4 +1,4 @@
-import {scenes} from './captures.js?v=1214';
+import {scenes} from './captures.js?v=1215';
 import {picker} from './picker.js';
 
 const figure = document.querySelector('figure');
@@ -54,7 +54,8 @@ picker({
     const s = scenes.find(s => s.id === key);
     return Promise.all(['a','b'].map(async (side,i) => {
       const im = new Image();
-      im.src = 'shots/' + s.id + '-' + side + '.webp';
+      const image = side === 'a' && s.earlier?.shot || s.id + '-' + side;
+      im.src = 'shots/' + image + '.webp';
       im.alt = s.name + ' · ' + s.labels[i];
       await im.decode();
       if (im.naturalWidth !== s.w || im.naturalHeight !== s.h) throw Error('Mismatched image size');

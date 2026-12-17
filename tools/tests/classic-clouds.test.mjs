@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
+import {depthPhase, pairedDepth} from '../../src/core/cloud-phase.js';
 
 // These imports generate WGSL at module load, once per page. Use a clean
 // module graph for each link, including the compatibility link for 1213.
@@ -15,6 +16,7 @@ const snapshot=search=>JSON.parse(execFileSync(process.execPath,[
   const core=SKY.slice(SKY.indexOf('fn cloudCrisp('),SKY.indexOf('fn cloudsBetween('));
   console.log(JSON.stringify({
     mode:conf.classicClouds, weight:conf.cloudHistoryWeight,
+    smooth:conf.smoothClouds,turn:core.includes('F.lod.w'),phase:core.includes('F.sunDir.w'),
     precision:conf.steadySky,fit:conf.skyFit,depth:conf.stillClouds,edge:conf.skyfix,
     moon:sky.includes('fn nightSky('), lamp:sky.includes('localSkyAt(F.cam.xz)'),
     moving:CLOUD_RESOLVE.match(/min\\(moved [^)]*/)[0],
@@ -24,6 +26,35 @@ const snapshot=search=>JSON.parse(execFileSync(process.execPath,[
   }));`,search],{cwd:new URL('../../',import.meta.url),encoding:'utf8'}));
 
 const prairie='?place=prairie&dawn=1';
+test('Day and moonlight keep a continuous rim while turning, with the classic shadow detail',()=>{
+  const base=snapshot(prairie),classic=snapshot(prairie+'&v=1214');
+  assert(base.mode && base.smooth && !base.turn && base.phase);
+  assert(base.precision && base.fit && base.moon && base.lamp);
+  assert(!base.depth && !base.edge && !base.dense);
+  assert.equal(base.weight,.06);
+  assert.equal(base.moving,'min(moved * 0.0016, 0.035');
+  assert.deepEqual(base.banks,classic.banks);
+  assert.deepEqual(base.textures,classic.textures);
+  assert.deepEqual(base,snapshot(prairie+'&hour=night&smoothclouds=1&v=1215'));
+  assert.deepEqual(classic,snapshot(prairie+'&smoothclouds=0&v=1215'));
+  assert.deepEqual(classic,snapshot(prairie+'&classicclouds=1'));
+  assert(!snapshot(prairie+'&classicclouds=0&smoothclouds=1').smooth);
+});
+test('Each 2 by 2 footprint samples both depths without jumping across a step',()=>{
+  const offsets=[0,.5,.25,.75];
+  for(let v=0;v<256;v++){
+    const lo=pairedDepth(v,0,0),hi=pairedDepth(v,0,1);
+    assert.equal(lo,pairedDepth(v,1,1));
+    assert.equal(hi,pairedDepth(v,1,0));
+    assert.equal(hi,pairedDepth(v,63,0));
+    assert.equal(lo+pairedDepth(255-v,0,1),255);
+    assert(lo/255>.29 && lo/255<.39 && hi/255>.61 && hi/255<.71);
+    for(const a of [lo/255,hi/255])for(let i=0;i<4;i++){
+      const angle=(Math.imul(depthPhase(i)>>>2,2654435769)>>>8)/16777216;
+      assert(Math.abs((a+offsets[i]+angle)%1-a)<.0004);
+    }
+  }
+});
 test('Pre-lighting clouds keep separate near and distant banks at the same mobile budget',()=>{
   const old=snapshot(prairie+'&v=1214');
   assert(old.mode && old.dense && !old.soft);

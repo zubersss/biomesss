@@ -19,7 +19,7 @@ import { scatter, lightPower, castShadow, grains, lantern, sward } from '../core
 import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,cloudHistoryWeight} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,smoothClouds,cloudHistoryWeight} from '../core/mobile.js';
 import {depthPhase,reprojectCloud,skyCapacity,fitSky} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
@@ -666,7 +666,7 @@ export class Engine {
     u[64] = this.lod.range0; u[65] = 0.7; u[66] = this.lod.hc; u[67] = 0;
     u[68] = scene.player.x; u[69] = scene.player.y; u[70] = scene.player.z; u[71] = scene.player.yaw;
     const visiblePool = this.scatter ? this.scatter.update(this.sim,scene) : this.sim.particleCount;
-    u[72] = stillClouds ? depthPhase(this.frameNo) : this.frameNo;
+    u[72] = smoothClouds || stillClouds ? depthPhase(this.frameNo) : this.frameNo;
     u[73] = scene.dt; u[74] = this.scatter ? this.scatter.pressure : 0; u[75] = 2 * Math.tan(cam.fov / 2) / h;
     // the camera's right and up, for cards that face the eye (rows of the view matrix)
     u[84] = 128; u[85] = (this.sim.fineOrigin[0] + 256) * 0.25; u[86] = (this.sim.fineOrigin[1] + 256) * 0.25;
@@ -1149,7 +1149,9 @@ export class Engine {
     // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
     // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
     r[20] = shiftX; r[21] = shiftZ; r[22] = cloudHistoryWeight; r[23] = fresh ? 0 : 1;
-    if (skyfix) reprojectCloud(r,shiftX,shiftZ,dr[0]-driftX,dr[1]-driftZ,u[67]);
+    // Track the drifting parcel on turns too. Only the old skyfix
+    // experiment speeds up the blend with camera rotation.
+    if (smoothClouds || skyfix) reprojectCloud(r,shiftX,shiftZ,dr[0]-driftX,dr[1]-driftZ,skyfix ? u[67] : 0);
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = cl.bounce === undefined ? 0.3 : cl.bounce;
     // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the

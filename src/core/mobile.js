@@ -21,7 +21,11 @@ export const skyfix = stillClouds && q.get('skyfix') === '1';
 // Keep the approved 1213 links usable when a new preview replaces the page.
 const cloudChoice = q.get('classicclouds') ?? (q.get('v') === '1213' ? '0' : '1');
 export const classicClouds = !steadySky || (!stillClouds && cloudChoice !== '0');
-export const cloudHistoryWeight = classicClouds ? .10 : .06;
+// Explicit Classic links in the 1214 comparison still open the unmodified
+// banks. New games use their relief with continuous coverage through turns.
+export const smoothClouds = steadySky && classicClouds &&
+  (q.get('smoothclouds') ?? (q.get('v') === '1214' || q.has('classicclouds') ? '0' : '1')) !== '0';
+export const cloudHistoryWeight = classicClouds && !smoothClouds ? .10 : .06;
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const fronts = valleyFlow && q.get('front') !== '0';

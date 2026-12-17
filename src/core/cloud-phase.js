@@ -8,6 +8,13 @@ const counter=[0,1220,3804,2584];
 export const depthPhase=frame=>counter[frame&3];
 export const depthSample=(byte,range=.46)=>Math.round(127.5+(byte-127.5)*range);
 
+// Pair neighbouring rays at roughly 1/3 and 2/3 of a step. Every 2x2
+// footprint contains two of each. Retain a little blue noise to break up
+// depth bands, keeping the same depth while the four pixel positions cycle.
+export function pairedDepth(byte,x,y) {
+  return depthSample(byte,.09) + (((x ^ y) & 1) ? 41 : -41);
+}
+
 // Landscape is the playable view on touch devices. Size the long side
 // for that view even when loading starts behind the rotation prompt.
 // Borrow unused rows of the history (also home to the square shadow map)
