@@ -248,7 +248,7 @@ export class Sim {
     const Gd = this.field('G', n, R32);              // the ground as it is now (the map's ground less what gravity has pressed out of it)
     const E = this.field('E', n, F16);               // marks: cracked 0..1, pressed down (m), flattened 0..1
     const B = this.field('B', n, F16);               // flowers: how thickly they grow, petals left, scorched, frosted
-    const Gr = this.field('Gr', n, F16);             // grass: how tall it stands now 0..1 (bloom grows it, a hard wind mows it, fire burns it)
+    const Gr = this.field('Gr', n, F16);             // grass height, overgrowth, bend left by wind (x,z)
     // as the map was built: fuel, crowns, flowers, grass (what bloom and rewind bring back); never changes
     this.tOrig = texture2D(device, 'as built', n, n, 'rgba8unorm', USE.still);
     const Orig = { f: this.tOrig, type: 'float' };

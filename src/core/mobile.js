@@ -10,8 +10,11 @@ export const twilight = dawn && q.get('twilight') !== '0';
 export const steadySky = dawn && q.get('steady') !== '0';
 export const nightAir = twilight && q.get('nightair') !== '0';
 export const afterglow = nightAir && q.get('atmosphere') !== '0';
-export const stillClouds = steadySky && q.get('balance') !== '0';
-export const skyfix = stillClouds && q.get('skyfix') !== '0';
+// The wide depth sequence gives the cloud volume softer edges, especially
+// when seen from below. Keep viewport sizing independent of the sky look.
+export const skyFit = steadySky && q.get('skyfit') !== '0';
+export const stillClouds = steadySky && (q.get('balance') === '1' || (q.get('skyfix') === '1' && q.get('balance') !== '0'));
+export const skyfix = stillClouds && q.get('skyfix') === '1';
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const fronts = valleyFlow && q.get('front') !== '0';
@@ -59,6 +62,8 @@ export const meadow = q.get('meadow') !== '0';
 export const fields = meadow && (q.get('fields') === '1' || (dawn && q.get('fields') !== '0'));
 export const swath = fields && q.get('swath') !== '0';
 export const skim = swath && q.get('skim') !== '0';
+export const rooted = fields && q.get('rooted') !== '0';
+export const wild = swath && q.get('wild') !== '0';
 export const packing = orbit && q.get('packing') !== '0';
 export const grains = dawn && q.get('grains') !== '0';
 export const scatter = q.get('scatter') !== '0';

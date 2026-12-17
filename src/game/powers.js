@@ -418,6 +418,8 @@ export const RUSH = { after: 1, double: 1.2, most: 512, sim: 12, sky: 24, back: 
 const RUSH_LABEL = v => '×' + Math.pow(2, Math.max(1, Math.round(Math.log2(Math.max(v, 2)))));
 const GIANT_HOW = 'giant', QUIET = 'quiet';     // (how a bolt is struck: see _strike)
 const RING_SPEED = 42;                           // how fast a ring of force runs out, m/s
+// The gust's leading fan only shakes foliage. Other rings have fan 0 or 0.3.
+export const GUST_FAN = 0.55;
 const DRAWN = 40;                                // a bolt is drawn to a gather being held this near, m
 const FOG = { most: 8, every: 0.35, life: 30, tapLife: 10, widest: 90 };   // mist: puffs at most, one every (s) while held, how long they last (s), widest (m)
 // Mist over a wide area (a radius of more than LIMIT m) is a bank of fog, not puffs: two at most.
@@ -2329,7 +2331,7 @@ export class Powers {
             const sp = 25 + 20 * f, run = Math.min(1.4 * R, 2.6 * sp), back = run / 2;
             const p = this._pulse(0.4 + run / sp, mx - dx * back, mz - dz * back, Math.max(4, R * 0.6), 1, dx, dz, 55 * f, 0, ay, 1);
             p.vx = dx * sp; p.vz = dz * sp;
-            this._pulse(run / RING_SPEED + 0.2, mx - dx * back, mz - dz * back, Math.min(R * 1.8, run + 40), 15, dx, dz, 0.4 * f, 0, ay, 0.55, undefined, undefined, RING_SPEED);
+            this._pulse(run / RING_SPEED + 0.2, mx - dx * back, mz - dz * back, Math.min(R * 1.8, run + 40), 15, dx, dz, 0.4 * f, 0, ay, GUST_FAN, undefined, undefined, RING_SPEED);
           }
           hint = 'Gust';
         } else if (i === FIRE) {

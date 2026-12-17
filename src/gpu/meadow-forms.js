@@ -3,12 +3,12 @@ import shapes from './meadow-shapes.json' with {type:'json'};
 
 // Two-sided ribbons share a single winding. Spend the old reversed faces
 // on a second layer of wispy stems. Only the close mesh needs seed awns.
-export function fieldBlades(m,level) {
-  const count=[18,10,4][level], curved=[10,4,0][level];
+export function fieldBlades(m,level,wild=false) {
+  const count=(wild ? [15,10,6] : [18,10,4])[level], curved=(wild ? [8,3,0] : [10,4,0])[level];
   for(let i=0;i<count;i++) {
     const layout=i%2 ? shapes.thin : shapes.tall;
     const [x,z,mx,mz,tx,tz,h,az]=layout[(i*5)%layout.length];
-    const width=[.023,.036,.077][level]*(i%2 ? .84 : 1.10);
+    const width=(wild ? [.024,.032,.043] : [.023,.036,.077])[level]*(i%2 ? .84 : 1.10);
     const u=Math.cos(az*.001)*width,v=Math.sin(az*.001)*width;
     const height=.23+h*.00082;
     const point=(a,b,t,w,s,seed=0)=>m.vert(a*.00136+u*w,t*height,b*.00136+v*w,s,seed,0,0,0,i,t);
@@ -29,10 +29,10 @@ export function fieldBlades(m,level) {
 // Distant tufts occupy more ground, but a blade is still a blade. Keep
 // their widths independent of how many the governor can afford. The
 // painted surface supplies the missing coverage between narrow silhouettes.
-export function fieldSpray(m,level,outer) {
+export function fieldSpray(m,level,outer,wild=false) {
   const count=(outer ? [8,6,4] : [14,11,9])[level];
   const spread=outer ? 1.86 : .61;
-  const width=outer ? .073 : .035;
+  const width=outer ? .073 : wild ? .048 : .035;
   for(let i=0;i<count;i++) {
     // A fixed sequence keeps the first blades when the level changes.
     const a=i*2.399963+.61, rad=spread*Math.sqrt(((i*7+3)%17+.45)/17);

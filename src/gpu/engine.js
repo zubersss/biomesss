@@ -19,7 +19,7 @@ import { scatter, lightPower, castShadow, grains } from '../core/mobile.js';
 import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit} from '../core/mobile.js';
 import {depthPhase,reprojectCloud,skyCapacity,fitSky} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
@@ -161,7 +161,7 @@ export class Engine {
     const historyScale = skyScale;
     this.halfW = Math.ceil(this.cw * historyScale); this.halfH = Math.ceil(this.ch * historyScale);
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
-    if (skyfix && phonePace) skyCapacity(this,this.cw,this.ch,historyScale,SHADOW_N);
+    if (skyFit && phonePace) skyCapacity(this,this.cw,this.ch,historyScale,SHADOW_N);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n, out = false) => {
       // (copied out by the tests, on the software GPU: tools/tests/cloud-history.js; the histories also by the Costs
@@ -736,9 +736,9 @@ export class Engine {
     }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
-    if (skyfix && phonePace) fitSky(this,w,h);
-    const hwv = skyfix && phonePace ? this.skyCols : Math.min(this.halfW, Math.max(8, Math.ceil(w / 2)));
-    const hhv = skyfix && phonePace ? this.skyRows : Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
+    if (skyFit && phonePace) fitSky(this,w,h);
+    const hwv = skyFit && phonePace ? this.skyCols : Math.min(this.halfW, Math.max(8, Math.ceil(w / 2)));
+    const hhv = skyFit && phonePace ? this.skyRows : Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this.marchW = cwv; this.marchH = chv;
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)

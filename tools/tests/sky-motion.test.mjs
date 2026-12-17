@@ -1,10 +1,16 @@
 import assert from 'node:assert/strict';
 globalThis.location={search:'?dawn=1'};
 Object.defineProperty(globalThis,'navigator',{value:{maxTouchPoints:5,userAgent:'Android'},configurable:true});
-const [{skyfix,skyScale},{skyPass,SKY_PASS},{depthSample,reprojectCloud}]=await Promise.all([
+const [{skyfix,skyScale,skyFit,stillClouds},{skyPass,SKY_PASS},{depthSample,reprojectCloud}]=await Promise.all([
   import('../../src/core/mobile.js'),import('../../src/gpu/wgsl/terrain.js'),import('../../src/core/cloud-phase.js')
 ]);
-assert(skyfix);
+assert(!skyfix && !stillClouds && skyFit);
+for(const [q,balance,billow,fit] of [['&balance=1',true,false,true],['&skyfix=1',true,true,true],
+  ['&skyfix=1&balance=0',false,false,true],['&skyfit=0',false,false,false]]){
+  globalThis.location.search='?dawn=1'+q;
+  const mod=await import('../../src/core/mobile.js?flags'+q);
+  assert.deepEqual([mod.stillClouds,mod.skyfix,mod.skyFit],[balance,billow,fit]);
+}
 assert.equal(skyScale,.26);
 for(const q of ['', '?dawn=1&steady=0', '?dawn=1&skyfix=0', '?dawn=1&balance=0']){
   globalThis.location.search=q;

@@ -2,7 +2,7 @@
 // Use the same simulation fields, close-up materials, weather and lighting.
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
-import { fields, swath } from '../../core/mobile.js';
+import { fields, swath, wild } from '../../core/mobile.js';
 
 export const fieldColour = /* wgsl */`
       let windSpeed=length(wnd);
@@ -12,6 +12,10 @@ export const fieldColour = /* wgsl */`
       let slopeWind=length(fieldLean);
       var wave=smoothstep(0.12,0.60,slopeWind);
       if (px>=1.7 && B.x<=0.004) { wave=meadowFront(gw-F.drift.xy); }
+      ${wild ? `// Aerial pixels contain many grass tips. Keep their mean
+      // light level, varying gently with the length of grass below.
+      let meadowDistance=smoothstep(.16,1.96,px);
+      wave=mix(wave,.21+.24*nFar.g+.17*gk,meadowDistance*.79);` : ''}
       gustK=wave*smoothstep(0.2,5.6,windSpeed)*(1.0-smoothstep(6.0,17.0,px));`
       : `let band=dot(gw-F.drift.xy,windDir)/55.0 + nFar.g*1.5 + m1.r*.9;
       let wave=smoothstep(.3,1.0,.5+.5*sin(band*6.2832));
@@ -39,15 +43,33 @@ export const fieldColour = /* wgsl */`
         // as the physical blades. Vary with the actual slope and exposure.
         let tufts=clamp(.52+.82*(nMid.g-.5)+.65*(nFar.r-.5),0.,1.);
         let tip=mix(vec3f(.23,.43,.042),vec3f(.71,.60,.087),straw);
-        let glint=gustK*gustK*(.16+.72*tufts);
+        let glint=gustK*gustK*${wild ? '(.23+.44*tufts)' : '(.16+.72*tufts)'};
         let thickness=smoothstep(.06,.56,gk)*alive;
         gc=mix(gc,tip,glint*.42*thickness);
         let angle=clamp(dot(n,F.sunDir.xyz),0.,1.);
         gc*=.67+.31*angle+.16*tufts+.23*glint;
         let tuftDetail=mix(nMid.b,nFar.b,smoothstep(.35,1.7,px));
-        gc*=1.+(tuftDetail-.5)*.51*smoothstep(.06,.40,px);
+        ${wild ? `// Carry fine highlights into the gaps between the
+        // middle tufts. Broader bands follow the same wind as the tips.
+        var fibreBand=tuftDetail;
+        if(px<.52){
+          // Fixed roots in world space. The tips follow the actual lean
+          // and relax with the tufts instead of sliding with the camera.
+          let root=gw-fieldLean*(.11+.56*gk);
+          let grainUV=vec2f(.11*root.x+.043*root.y,.41*root.y-.16*root.x);
+          let comb=textureSampleLevel(tNoise,sTri,grainUV,log2(max(1.,px*18.)));
+          let strands=comb.b*.69+comb.a*.31;
+          gc*=1.+(strands-.5)*.54*(1.-smoothstep(.08,.52,px));
+          fibreBand=mix(strands,tuftDetail,smoothstep(.12,.52,px));
+        }
+        let edge=smoothstep(.49,.79,fibreBand)*smoothstep(.05,.42,lean);
+        gc*=.84+.32*tuftDetail;
+        gc=mix(gc,tip,(.12+.18*thickness)*edge);
+        let brushed=wave*thickness*(1.-.84*meadowDistance);
+        gc+=vec3f(.053,.078,.008)*brushed*(.43+edge);
+        ` : 'gc*=1.+(tuftDetail-.5)*.51*smoothstep(.06,.40,px);'}
         let under=smoothstep(.25,13.,F.flora[7].z-distance(xz,F.flora[7].xy));
-        gc*=mix(.87,.63,under);` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
+        gc*=mix(${wild ? '.75,.68' : '.87,.63'},under);` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
         gc*=1.0-.42*under;
         gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));`}
         c=mix(c,gc,coverage);
