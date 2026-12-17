@@ -3426,6 +3426,8 @@ var skyFit = steadySky && q.get("skyfit") !== "0";
 var stillClouds = steadySky && (q.get("balance") === "1" || q.get("skyfix") === "1" && q.get("balance") !== "0");
 var skyfix = stillClouds && q.get("skyfix") === "1";
 var cloudChoice = q.get("classicclouds") ?? (q.get("v") === "1213" ? "0" : "1");
+var classicClouds = !steadySky || !stillClouds && cloudChoice !== "0";
+var smoothClouds = steadySky && classicClouds && (q.get("smoothclouds") ?? (q.get("v") === "1214" || q.has("classicclouds") ? "0" : "1")) !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
 var fronts = valleyFlow && q.get("front") !== "0";

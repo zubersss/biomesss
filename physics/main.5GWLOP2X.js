@@ -179,6 +179,7 @@ import {
   skyFit,
   skyScale,
   skyfix,
+  smoothClouds,
   smoothstep,
   spinWord,
   startResolution,
@@ -203,7 +204,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.CBXYKADS.js";
+} from "./chunk.UNIFR2SR.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -14115,10 +14116,12 @@ var FLOOR = 80;
 var FLOOR_PULLED = 60;
 var CLOUD_EXT = 0.16;
 var Q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
-var stable = { mov: 16e-4, movmax: 0.035, relsh: 0.6, rellit: 1.19, relsky: 0.21, relbig: 230 };
+var motion = { mov: 16e-4, movmax: 0.035 };
+var stable = { ...motion, relsh: 0.6, rellit: 1.19, relsky: 0.21, relbig: 230 };
+var overrides = smoothClouds ? motion : classicClouds ? {} : stable;
 var knob = (k, d) => {
   const v = Q && Q.get("cl_" + k);
-  const x = v !== null && v !== "" && isFinite(+v) ? +v : classicClouds ? d : stable[k] ?? d;
+  const x = v !== null && v !== "" && isFinite(+v) ? +v : overrides[k] ?? d;
   return Number.isInteger(x) ? x.toFixed(1) : String(x);
 };
 var LIGHT_THIN = knob("thin", 0.25);
@@ -16763,13 +16766,13 @@ fn lampMirror(world:vec3f,ray:vec3f,fres:f32,rough:f32,px:f32)->vec3f{
 var joints = [0, 11, 19, 3, 7, 13, 15, 21, 23];
 var widths = [0.225, 0.192, 0.137, 0.163, 0.163, 0.116, 0.076, 0.116, 0.076];
 var SHADOW_FLOATS = 4 * joints.length;
-function writeCaster(u, motion, yaw) {
+function writeCaster(u, motion2, yaw) {
   const start = u.length - SHADOW_FLOATS;
-  if (!motion) {
+  if (!motion2) {
     u[start + 3] = 0;
     return;
   }
-  const j = motion.joints, c = Math.cos(yaw), s = Math.sin(yaw);
+  const j = motion2.joints, c = Math.cos(yaw), s = Math.sin(yaw);
   const x = u[68] - u[600], y = u[69] - u[601], z = u[70] - u[602];
   for (let i = 0; i < joints.length; i++) {
     const b = joints[i] * 3, p = start + 4 * i;
@@ -17198,15 +17201,19 @@ fn airTint(view : vec3f, a : f32) -> vec3f {
   let blue = hue / max(dot(hue, vec3f(0.30, 0.59, 0.11)), 0.05) * lum * 0.92 + F.sunColor.rgb * lum * fwd * 1.3;
   return mix(mix(blue, full, F.air.x), full, a * a);
 }
-// The clouds' picture read smoothly (a cubic B-spline from four reads; one read alone shows its quarter-size
-// pixels as steps along the clouds' edges against the sky).
+// Four bilinear reads. Use the same footprint for cloud light and depth.
 fn skyPicSmooth(uv : vec2f, layer : i32) -> vec4f {
   let size = vec2f(textureDimensions(tSkyPic).xy);
   let x = uv * size - 0.5; let i = floor(x); let f = x - i;
+  ${smoothClouds ? `// The two depths alternate every two history texels. Suppress the
+  // repeating fringe with a sliding three-texel mean on each axis.
+  // Weights are (1-f, 1, 1, f)/3, keeping the centre at the requested uv.
+  let g0 = (2.0 - f) / 3.0; let g1 = (1.0 + f) / 3.0;
+  let w1 = vec2f(1.0 / 3.0); let w3 = f / 3.0;` : `// Cubic B-spline.
   let f2 = f * f; let f3 = f2 * f;
   let w0 = (1.0 - 3.0 * f + 3.0 * f2 - f3) / 6.0; let w1 = (4.0 - 6.0 * f2 + 3.0 * f3) / 6.0;
   let w2 = (1.0 + 3.0 * f + 3.0 * f2 - 3.0 * f3) / 6.0; let w3 = f3 / 6.0;
-  let g0 = w0 + w1; let g1 = w2 + w3;
+  let g0 = w0 + w1; let g1 = w2 + w3;`}
   let a = min((i + w1 / g0 - 0.5) / size, F.sky[0].zw); let b = min((i + 1.5 + w3 / g1) / size, F.sky[0].zw);
   return (textureSampleLevel(tSkyPic, sSkyPic, a, layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, vec2f(b.x, a.y), layer, 0.0) * g1.x) * g0.y
        + (textureSampleLevel(tSkyPic, sSkyPic, vec2f(a.x, b.y), layer, 0.0) * g0.x + textureSampleLevel(tSkyPic, sSkyPic, b, layer, 0.0) * g1.x) * g1.y;
@@ -17254,7 +17261,15 @@ fn cloudTone(c:vec4f,up:f32)->vec4f {
 }
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  ${!classicClouds ? `// Match the edge response in flight and at rest. The old
+  ${smoothClouds ? `// Keep the same shape when the camera starts and stops.
+  // Rescale premultiplied light and coverage together. Thin rims pass
+  // more sky in moonlight, while a fully dense column stays solid.
+  let moon=smoothstep(.65,1.,F.sunDir.w);
+  let gain=clamp(${CRISP},0.,1.)*(1.-smoothstep(4600.,10500.,d0));
+  let scale=1.+gain*(1.-A)*(.75*A-.42-.33*moon);
+  // Roll off bright sunlit folds before the final tone curve clips them.
+  let peak=max(0.,c.g-1.6*A);
+  return vec4f(c.rgb*(scale/(1.+.12*peak)),1.-A*scale);` : !classicClouds ? `// Match the edge response in flight and at rest. The old
   // hard knee magnified a small opacity change into a flashing patch.
   let gain=${CRISP}*.66*(1.-smoothstep(4600.,10500.,d0));
   let opacity=min(1.,A*(1.+gain*A*(1.-A))+.06*smoothstep(.7,.96,A));
@@ -18859,6 +18874,9 @@ var TerrainLOD = class {
 var counter = [0, 1220, 3804, 2584];
 var depthPhase = (frame2) => counter[frame2 & 3];
 var depthSample = (byte2, range = 0.46) => Math.round(127.5 + (byte2 - 127.5) * range);
+function pairedDepth(byte2, x, y) {
+  return depthSample(byte2, 0.09) + ((x ^ y) & 1 ? 41 : -41);
+}
 function skyCapacity(target, width, height, scale, shadowSize) {
   const x = Math.ceil(Math.max(width, height) * scale);
   const y = Math.ceil(Math.min(width, height) * scale);
@@ -19312,7 +19330,10 @@ async function makeCloudNoise(device) {
   scatterAmb.view = scatterAmb.createView();
   const blue = device.createTexture({ label: "cloud blue noise", size: [64, 64], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const bb = atob(BLUE64), bn = new Uint8Array(bb.length);
-  for (let i = 0; i < bb.length; i++) bn[i] = stillClouds ? depthSample(bb.charCodeAt(i), skyfix ? 0.23 : 0.46) : bb.charCodeAt(i);
+  for (let i = 0; i < bb.length; i++) {
+    const v = bb.charCodeAt(i);
+    bn[i] = smoothClouds ? pairedDepth(v, i & 63, i >> 6) : stillClouds ? depthSample(v, skyfix ? 0.23 : 0.46) : v;
+  }
   device.queue.writeTexture({ texture: blue }, bn, { bytesPerRow: 64 }, [64, 64]);
   blue.view = blue.createView();
   const out = { shape, detail, weather: weather2, blue, scatterLut, scatterAmb, heroAtlas };
@@ -42968,7 +42989,7 @@ var Engine = class {
     u[70] = scene2.player.z;
     u[71] = scene2.player.yaw;
     const visiblePool = this.scatter ? this.scatter.update(this.sim, scene2) : this.sim.particleCount;
-    u[72] = stillClouds ? depthPhase(this.frameNo) : this.frameNo;
+    u[72] = smoothClouds || stillClouds ? depthPhase(this.frameNo) : this.frameNo;
     u[73] = scene2.dt;
     u[74] = this.scatter ? this.scatter.pressure : 0;
     u[75] = 2 * Math.tan(cam.fov / 2) / h;
@@ -43710,7 +43731,7 @@ var Engine = class {
     r[21] = shiftZ;
     r[22] = cloudHistoryWeight;
     r[23] = fresh ? 0 : 1;
-    if (skyfix) reprojectCloud(r, shiftX, shiftZ, dr[0] - driftX, dr[1] - driftZ, u[67]);
+    if (smoothClouds || skyfix) reprojectCloud(r, shiftX, shiftZ, dr[0] - driftX, dr[1] - driftZ, skyfix ? u[67] : 0);
     r[24] = W;
     r[25] = H;
     r[26] = cwv;
@@ -53523,7 +53544,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.6XNPFVPO.js"),
+    import("./fallback.P6IJXJIX.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -54670,7 +54691,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         ...fields ? [`Meadow \xB7 fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} \xB7 flowers out to ${Math.round(engine.flowers?.fade || 0)} m \xB7 tall heads ${Math.round(engine.flowers?.fade2 || 0)} m`] : [],
-        ...steadySky ? [`Clouds \xB7 classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : [],
+        ...steadySky ? [`Clouds \xB7 smoothclouds=${+smoothClouds} classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : [],
         ...dawn ? [`Gather \xB7 packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
