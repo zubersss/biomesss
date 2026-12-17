@@ -161,6 +161,7 @@ import {
   scatter,
   sizeLabel,
   skyScale,
+  skyfix,
   smoothstep,
   spinWord,
   startResolution,
@@ -183,7 +184,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.TEFZLD5G.js";
+} from "./chunk.OSG4OI7B.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -18350,7 +18351,28 @@ var TerrainLOD = class {
 // src/core/cloud-phase.js
 var counter = [0, 1220, 3804, 2584];
 var depthPhase = (frame2) => counter[frame2 & 3];
-var depthSample = (byte) => Math.round(127.5 + (byte - 127.5) * 0.46);
+var depthSample = (byte, range = 0.46) => Math.round(127.5 + (byte - 127.5) * range);
+function skyCapacity(target, width, height, scale, shadowSize) {
+  const x = Math.ceil(Math.max(width, height) * scale);
+  const y = Math.ceil(Math.min(width, height) * scale);
+  target.halfW = x;
+  target.halfH = y;
+  target.cloudW = Math.ceil(x / 2);
+  target.skyCapacityY = Math.max(y, Math.min(shadowSize, Math.ceil(x * 0.625)));
+  target.cloudH = Math.ceil(target.skyCapacityY / 2);
+  target.rayArea = x * y;
+}
+function fitSky(target, w, h) {
+  const fit = Math.min(0.5, target.halfW / w, target.skyCapacityY / h, Math.sqrt(target.rayArea / (w * h)));
+  target.skyCols = Math.max(1, Math.round(fit * w));
+  target.skyRows = Math.max(1, Math.round(fit * h));
+}
+function reprojectCloud(r, shiftX, shiftZ, dx, dz, move) {
+  r[20] = shiftX - dx;
+  r[21] = shiftZ - dz;
+  const u = Math.max(0, Math.min(1, (move - 0.35) / 6));
+  r[22] = 0.06 + 0.075 * u * u * (3 - 2 * u);
+}
 
 // src/gpu/cloudnoise.js
 var SHAPE_GRAD_GAIN = 16;
@@ -18783,7 +18805,7 @@ async function makeCloudNoise(device) {
   scatterAmb.view = scatterAmb.createView();
   const blue = device.createTexture({ label: "cloud blue noise", size: [64, 64], format: "r8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const bb = atob(BLUE64), bn = new Uint8Array(bb.length);
-  for (let i = 0; i < bb.length; i++) bn[i] = stillClouds ? depthSample(bb.charCodeAt(i)) : bb.charCodeAt(i);
+  for (let i = 0; i < bb.length; i++) bn[i] = stillClouds ? depthSample(bb.charCodeAt(i), skyfix ? 0.23 : 0.46) : bb.charCodeAt(i);
   device.queue.writeTexture({ texture: blue }, bn, { bytesPerRow: 64 }, [64, 64]);
   blue.view = blue.createView();
   const out = { shape, detail, weather: weather2, blue, scatterLut, scatterAmb, heroAtlas };
@@ -20683,7 +20705,7 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 }
 `
 );
-function skyPass(scattering = false) {
+function skyPass(scattering = false, edgeLight = false) {
   return (
     /* wgsl */
     `
@@ -20691,6 +20713,28 @@ ${FRAME}
 ${SKY}
 ${DITHER}
 ${scattering ? "@group(1) @binding(0) var tAtmos:texture_3d<f32>;" : ""}
+${edgeLight ? `@group(1) @binding(1) var tBillow:texture_3d<f32>;
+@group(1) @binding(2) var sBillow:sampler;
+// Carry the smaller lobes within the footprint of the cloud march. Use
+// the existing v4 density and gradient volume. Directions stay fixed
+// through camera turns and the offset follows the same moving air.
+fn billows(c:vec4f,dir:vec3f) -> vec4f {
+  let a=clamp(1.-c.a,0.,1.);
+  if(a<.005 || dir.y < -.04){return c;}
+  let wind=F.cam.xz+F.world.xy-F.sky[2].xy;
+  let p=dir*3.36+vec3f(wind.x,F.cam.y,wind.y)/512.;
+  let b=textureSampleLevel(tBillow,sBillow,p,1.);
+  let k=smoothstep(-.04,.16,dir.y)*(1.-.48*F.skyTop.w);
+  let rim=a*(1.-a);
+  let density=clamp((b.r-.49)*3.1,-.72,.72);
+  let opacity=mix(a,smoothstep(.035,.945,a+rim*density),k*.85);
+  let face=dot(1.-2.*b.gba,F.sunDir.xyz);
+  let glint=clamp(face*.49+.083*density,-.19,.21);
+  let luma=dot(c.rgb,vec3f(.27,.62,.11))/a;
+  let shadow=1.-smoothstep(.77,1.84,luma);
+  let light=1.+k*(glint*(.86+.5*rim)+.36*rim-.026-shadow*vec3f(.147,.085,.018));
+  return vec4f(c.rgb*(opacity/a)*light,1.-opacity);
+}` : ""}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -20813,6 +20857,7 @@ fn nightSky(rd:vec3f)->vec3f {
   if (A > 0.003) { let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0); cl = cloudCrisp(cl, d.x / A * 1000.0, d); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
+  ${edgeLight ? "cl=billows(cl,dir);" : ""}
   cl=cloudTone(cl,dir.y);
   ${nightAir ? `// The lunar disc is occulted by the same column that
   // scatters its halo. Thin veils glow, dense banks absorb the light.
@@ -41208,6 +41253,7 @@ var Engine = class {
     this.halfH = Math.ceil(this.ch * historyScale);
     this.cloudW = Math.ceil(this.halfW / 2);
     this.cloudH = Math.ceil(this.halfH / 2);
+    if (skyfix && phonePace) skyCapacity(this, this.cw, this.ch, historyScale, SHADOW_N);
     this.histW = Math.max(this.halfW, SHADOW_N);
     this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n, out = false) => {
@@ -41468,16 +41514,23 @@ var Engine = class {
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, "Preparing the sky");
     const profile = aaa.skyProfile;
-    const skyLayout = profile ? layout(device, "atmosphere", [L.tex(0, "f", "float", "3d")]) : null;
-    this.skyGroup = profile ? bindGroup(device, "atmosphere", skyLayout, [profile.createView()]) : null;
-    this.pSky = await renderPipeline(device, "sky", profile ? [this.lFrame, skyLayout] : [this.lFrame], profile ? skyPass(true) : SKY_PASS, {
+    this.sRepTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
+    const edgeLight = !!(skyfix && profile && cloudNoise.packVer >= 4);
+    const skyLayout = profile ? layout(device, "atmosphere", [
+      L.tex(0, "f", "float", "3d"),
+      ...edgeLight ? [L.tex(1, "f", "float", "3d"), L.samp(2, "f")] : []
+    ]) : null;
+    this.skyGroup = profile ? bindGroup(device, "atmosphere", skyLayout, [
+      profile.createView(),
+      ...edgeLight ? [cloudNoise.shape.view, this.sRepTri] : []
+    ]) : null;
+    this.pSky = await renderPipeline(device, "sky", profile ? [this.lFrame, skyLayout] : [this.lFrame], profile ? skyPass(true, edgeLight) : SKY_PASS, {
       targets: [{ format: this.hdrFormat }],
       depth: { format: "depth32float", depthWriteEnabled: false, depthCompare: "equal" }
     });
     this.cloudGround = makeCloudGround(W, map2.meta, this._windowGround());
     this.groundMean = this._cloudGroundAt();
     this._groundAt = null;
-    this.sRepTri = device.createSampler({ magFilter: "linear", minFilter: "linear", mipmapFilter: "linear", addressModeU: "repeat", addressModeV: "repeat", addressModeW: "repeat" });
     this.editUBO = uniformBuffer(device, "cloud marks", EDIT_FLOATS);
     this.lEdit = layout(device, "cloud marks", [L.tex(0, "f", "unfilterable-float"), L.ubo(1, "f")]);
     this.bgEdit = bindGroup(device, "cloud marks", this.lEdit, [this.editTex.view, this.editUBO]);
@@ -42024,7 +42077,9 @@ var Engine = class {
     }
     u.set(bp, 424);
     u.set(cam.viewProj, 460);
-    const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
+    if (skyfix && phonePace) fitSky(this, w, h);
+    const hwv = skyfix && phonePace ? this.skyCols : Math.min(this.halfW, Math.max(8, Math.ceil(w / 2)));
+    const hhv = skyfix && phonePace ? this.skyRows : Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this.marchW = cwv;
     this.marchH = chv;
@@ -42583,6 +42638,7 @@ var Engine = class {
     u[385] = hhv / H;
     u[386] = (hwv - 0.5) / W;
     u[387] = (hhv - 0.5) / H;
+    const driftX = this.cloudDrift[0], driftZ = this.cloudDrift[1];
     this._skyPowers(scene2.world);
     this._cloudBody(scene2, cl, wsky, wx, wz);
     this._stormGloom(u, scene2, wx, wz);
@@ -42628,6 +42684,7 @@ var Engine = class {
     r[21] = shiftZ;
     r[22] = steadySky ? 0.06 : 0.1;
     r[23] = fresh ? 0 : 1;
+    if (skyfix) reprojectCloud(r, shiftX, shiftZ, dr[0] - driftX, dr[1] - driftZ, u[67]);
     r[24] = W;
     r[25] = H;
     r[26] = cwv;
@@ -52440,7 +52497,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.Y2MRR2CH.js"),
+    import("./fallback.H7R7QYKC.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);

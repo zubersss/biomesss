@@ -3422,6 +3422,7 @@ var steadySky = dawn && q.get("steady") !== "0";
 var nightAir = twilight && q.get("nightair") !== "0";
 var afterglow = nightAir && q.get("atmosphere") !== "0";
 var stillClouds = steadySky && q.get("balance") !== "0";
+var skyfix = stillClouds && q.get("skyfix") !== "0";
 var corona = lightPower && q.get("corona") !== "0";
 var valleyFlow = rayBake && q.get("flow") !== "0";
 var fronts = valleyFlow && q.get("front") !== "0";
