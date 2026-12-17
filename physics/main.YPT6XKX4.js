@@ -149,6 +149,7 @@ import {
   nightAir,
   orbit,
   packing,
+  particlePath,
   penumbra,
   perspectiveNO,
   perspectiveZO,
@@ -190,7 +191,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.WQWAFBNY.js";
+} from "./chunk.OLHPYFLK.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -12003,7 +12004,7 @@ fn brushedPetals(amount:f32, hold:f32, frost:f32)->f32 {
 }
 `
 ) : "";
-var PARTICLES = (
+var PARTICLE_START = (
   /* wgsl */
   `
 ${SIM_COMMON}${SINGLE_RING}
@@ -12217,7 +12218,11 @@ fn fieldAt(q : vec2f) -> f32 {
   var pt = parts[i];
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
   let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
-
+`
+);
+var PARTICLE_BIRTH = (
+  /* wgsl */
+  `
   if (pt.life <= 0.0) {
     // ---- may be born: look at one random spot
     // (from build 1058 half the dead look on a frame, a whole group of 64 together, and each that looks has twice the
@@ -12378,7 +12383,8 @@ fn fieldAt(q : vec2f) -> f32 {
       // A ring of force raises dust. Gravity lifts whole blades.
       ${IMPACTS ? "let blow = min(front.z, 1.0);" : "if (U.more.y > 0.0) { dusty += shockAt(q).z * 0.5; }"}
       let grassHere = textureSampleLevel(tGr, sLin, uv, 0.0).x;
-      let blades = grassHere * (${rooted ? "lightAt(q).x * 0.7 + " : "max(length(wnd.xy) - 15.0, 0.0) * 0.06 + "}max(dragP - 45.0, 0.0) * 0.03);
+      ${rooted ? "let upward = lightAt(q).x;" : ""}
+      let blades = grassHere * (${rooted ? "upward * 0.7 + " : "max(length(wnd.xy) - 15.0, 0.0) * 0.06 + "}max(dragP - 45.0, 0.0) * 0.03);
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
       ${skim ? "var brushAir=vec3f(0.);" : ""}
@@ -12493,7 +12499,7 @@ fn fieldAt(q : vec2f) -> f32 {
             let uw = length(wnd.xy);
             fkind = i32(textureLoad(tKind, clamp(vec2i(q / U.a.z), vec2i(0), vec2i(i32(U.a.w) - 1)), 0).r * 255.0 + 0.5);
             let hold = floraHold(fkind);
-            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0 + dragP * 0.02;
+            let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + ${rooted ? "upward" : "lightAt(q).x"} * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0 + dragP * 0.02;
             // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
             w[11] = bloom * (tearP * 1.6 ${IMPACTS ? "+ blow * 0.15 " : ""}+ 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
             ${skim ? `brushAir=flightBrush(q);
@@ -12649,6 +12655,11 @@ fn fieldAt(q : vec2f) -> f32 {
     return;
   }
 
+`
+);
+var PARTICLE_MOVE = (
+  /* wgsl */
+  `
   // ---- alive: ride the wind and the gravity where it is
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let q = pt.pos.xz; let uv = q / size;
@@ -12906,7 +12917,12 @@ fn fieldAt(q : vec2f) -> f32 {
     else { life = 0.0; }
   }
   if (distance(pos.xz, cam.xz) > 120.0) { life = 0.0; }
-  pt.pos = pos; pt.vel = v; pt.life = life;
+  pt.pos = pos; pt.vel = v;
+`
+);
+var PARTICLE_COUNT = (
+  /* wgsl */
+  `
   parts[i] = pt;
   // count it, and how much of the picture its card covers, if it is in view
   if (life > 0.0) {
@@ -12921,6 +12937,54 @@ fn fieldAt(q : vec2f) -> f32 {
 }
 `
 );
+var PARTICLES = PARTICLE_START + PARTICLE_BIRTH + PARTICLE_MOVE + "  pt.life = max(life, 0.0);\n" + PARTICLE_COUNT;
+function splitParticles() {
+  return [
+    PARTICLE_START + "  if (pt.life <= 0.0) { return; }\n" + PARTICLE_MOVE + "  pt.life = select(-1.0, life, life > 0.0);\n" + PARTICLE_COUNT,
+    PARTICLE_START + "  if (pt.life == -1.0) { parts[i].life = 0.0; return; }\n" + PARTICLE_BIRTH + "}\n"
+  ];
+}
+function basicParticles() {
+  return PARTICLE_START + /* wgsl */
+  `
+  if (pt.life <= 0.0) {
+    if ((((i >> 6u) + u32(U.b.w)) & 1u) != 0u) { return; }
+    let r = f32(seed) / 4294967296.0;
+    let a = f32(pcg(seed)) * (6.283185 / 4294967296.0);
+    let q = cam.xz + U.camDir.xz * 15.0 + vec2f(cos(a), sin(a)) * (48.0 * sqrt(r));
+    if (any(q < vec2f(0.0)) || any(q >= vec2f(size))) { return; }
+    let uv = q / size;
+    let air = textureSampleLevel(tWind, sLin, uv, 0.0);
+    let loose = textureSampleLevel(tA, sLin, uv, 0.0);
+    let flowers = textureSampleLevel(tB, sLin, uv, 0.0);
+    let heat = textureSampleLevel(tS, sLin, uv, 0.0);
+    let rain = (textureSampleLevel(tK, sLin, skyUV(q), 0.0).x + U.wind.w) * 1300.0;
+    let gust = smoothstep(4.0, 18.0, length(air.xy));
+    let weight = loose.x*.22 + loose.y*.05 + loose.z*.06 + gust*.08 + heat.w*.1 + rain;
+    if (fract(r * 531.0) >= min(weight * U.rainAt.z, 0.4)) { return; }
+    var k = select(1.0, 2.0, loose.y > loose.x);
+    if (vegetation && flowers.x * flowers.y * gust > .01) { k = 11.0; }
+    if (heat.w > .02) { k = 5.0; }
+    let wet = rain > weight * fract(r * 71.0);
+    if (wet) { k = select(4.0, 2.0, heat.y < .5); }
+    pt.pos = vec3f(q.x, surface(q).x + select(.4, 8.0 + 8.0*r, wet), q.y);
+    pt.vel = vec3f(air.x*.4, select(1.0 + r, -1.0, wet), air.y*.4);
+    pt.kind = k + r*.85; pt.life = 1.5 + 2.0*r;
+    parts[i] = pt;
+    return;
+  }
+  let kind = i32(pt.kind); let own = fract(pt.kind);
+  let uv = pt.pos.xz / size;
+  let air = textureSampleLevel(tWind, sLin, uv, 0.0);
+  let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
+  let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);
+  let flow = vec3f(air.x + grav.y, air.w - fall*grav.x, air.y + grav.w);
+  let v = mix(pt.vel, flow, clamp(dt*3.0, 0.0, 1.0));
+  let pos = pt.pos + v*dt;
+  let life = select(max(0.0, pt.life-dt), 0.0, pos.y < surface(pos.xz).x || distance(pos.xz, cam.xz) > 120.0);
+  pt.pos = pos; pt.vel = v; pt.life = life;
+` + PARTICLE_COUNT;
+}
 var FLOWERS = (
   /* wgsl */
   `
@@ -14696,6 +14760,27 @@ var ValleyWind = class {
   }
 };
 
+// src/gpu/particle-pipeline.js
+async function particlePipelines(path, single, compile, warn = console.warn) {
+  const routes = path === "single" ? ["single", "split", "basic"] : path === "split" ? ["split", "basic"] : ["basic"];
+  for (const route of routes) {
+    try {
+      if (route === "split") {
+        const [move, birth] = splitParticles();
+        const pipeline2 = await compile(" move", move);
+        const spawn = await compile(" spawn", birth);
+        return { route, pipeline: pipeline2, spawn };
+      }
+      const pipeline = route === "single" ? await compile("", single) : await compile(" basic", basicParticles());
+      return { route, pipeline };
+    } catch (e) {
+      if (e?.name !== "GPUPipelineError" || e.reason === "validation" && !/VK_ERROR_UNKNOWN/.test(e.message)) throw e;
+      warn("Particle pipeline rejected by GPU (" + route + ")", e);
+    }
+  }
+  return { route: "off", pipeline: null };
+}
+
 // src/core/power-reach.js
 function cover(target, j, x, z, r) {
   r += 0.02;
@@ -14877,12 +14962,20 @@ var Sim = class _Sim {
       sp.layout = layout(this.device, sp.name, entries);
       for (let k = 0; k < SCHEDULES.length; k++) {
         const [period, phase] = SCHEDULES[k][sp.name] || [1, 0], key2 = sp.name + "|" + period + "|" + phase;
-        if (!pipes.has(key2)) pipes.set(key2, await computePipeline(
-          this.device,
-          sp.name + " x" + period,
-          [this.lU, sp.layout],
-          sp.code.replaceAll("STAGE_PERIOD", period.toFixed(1)).replaceAll("STAGE_PHASE", String(phase))
-        ));
+        if (!pipes.has(key2)) {
+          const compile = (suffix, code) => computePipeline(
+            this.device,
+            sp.name + " x" + period + suffix,
+            [this.lU, sp.layout],
+            code.replaceAll("STAGE_PERIOD", period.toFixed(1)).replaceAll("STAGE_PHASE", String(phase))
+          );
+          if (sp.name === "particles") {
+            const result = await particlePipelines(particlePath, sp.code, compile);
+            pipes.set(key2, result.pipeline);
+            if (result.spawn) pipes.set(key2 + "|spawn", result.spawn);
+            this.particleRoute = result.route;
+          } else pipes.set(key2, await compile("", sp.code));
+        }
         if (sp.alt && !pipes.has(key2 + "|b")) {
           try {
             pipes.set(key2 + "|b", await computePipeline(
@@ -14926,6 +15019,7 @@ var Sim = class _Sim {
           period,
           phase,
           slabs,
+          spawn: pipes.get(pkey + "|spawn"),
           dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8 / (slabs || 1)), 1]
         });
       }
@@ -16042,7 +16136,10 @@ var Sim = class _Sim {
         if (u[SIM_REST + 2] === 1) tl.marksRested++;
         this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1e3);
       }
-      if (st.name === "particles") enc.clearBuffer(this.censusBuf);
+      if (st.name === "particles") {
+        enc.clearBuffer(this.censusBuf);
+        if (!st.pipeline) continue;
+      }
       if (st.name === "folk probe") {
         this.folkPoints[0] = this.folkN;
         this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4);
@@ -16058,8 +16155,14 @@ var Sim = class _Sim {
       }
       pass.setPipeline(useB ? st.pipelineB : st.pipeline);
       pass.setBindGroup(1, st.groups[c]);
-      if (st.name === "particles") pass.dispatchWorkgroups(Math.ceil(this.particleCount / 64));
-      else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
+      if (st.name === "particles") {
+        const groups = Math.ceil(this.particleCount / 64);
+        pass.dispatchWorkgroups(groups);
+        if (st.spawn) {
+          pass.setPipeline(st.spawn);
+          pass.dispatchWorkgroups(groups);
+        }
+      } else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === "giants near") pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
       else if (st.name === "grass near") pass.dispatchWorkgroups(GRASS_GRID / 8, GRASS_GRID / 8, 1);
       else if (st.name === "grass ring 0") pass.dispatchWorkgroups(GRASS_FAR[0].grid / 8, GRASS_FAR[0].grid / 8, 1);
@@ -52689,7 +52792,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.6UHKUWTF.js"),
+    import("./fallback.DE56YZG7.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -53785,6 +53888,7 @@ async function startBenchmark(kind) {
       cap: governor.cap,
       lines: [
         around.collision?.report() || "terrain collision: legacy",
+        "Particle pipeline \xB7 " + engine.sim.particleRoute,
         ...flow ? [
           `Flow finish \xB7 ${Math.round(player.altitude)} m \xB7 ${engine.renderW}\xD7${engine.renderH} scene \xB7 twilight ${(scene.sky.twilight || 0).toFixed(2)}`,
           `Phone \xB7 plantprep=${+(phonePace && params.get("plantprep") !== "0")} startfit=${+(phonePace && params.get("startfit") !== "0")}`,

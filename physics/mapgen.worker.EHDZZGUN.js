@@ -3442,6 +3442,8 @@ var phaseOn = (step, flag) => through >= step && q.get(flag) !== "0";
 var terrainDetail = phaseOn(2, "terrain");
 var lowLod = q.get("lod") === "low";
 var phone = typeof navigator !== "undefined" && (/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || navigator.maxTouchPoints > 0);
+var requestedParticles = q.get("particlepath");
+var particlePath = ["single", "split", "basic"].includes(requestedParticles) ? requestedParticles : phone ? "split" : "single";
 var protectResolution = phone && q.get("restore") !== "0";
 var directPicture = phone && q.get("direct") !== "0";
 var wildlife = q.get("wild") !== "0";
