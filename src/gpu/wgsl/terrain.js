@@ -129,11 +129,33 @@ fn surfaceAt(xz : vec2f) -> vec2f {     // x: height of the top surface, y: wate
 }
 `;
 
-export function skyPass(scattering=false){return /* wgsl */`
+export function skyPass(scattering=false,edgeLight=false){return /* wgsl */`
 ${FRAME}
 ${SKY}
 ${DITHER}
 ${scattering?'@group(1) @binding(0) var tAtmos:texture_3d<f32>;':''}
+${edgeLight ? `@group(1) @binding(1) var tBillow:texture_3d<f32>;
+@group(1) @binding(2) var sBillow:sampler;
+// Carry the smaller lobes within the footprint of the cloud march. Use
+// the existing v4 density and gradient volume. Directions stay fixed
+// through camera turns and the offset follows the same moving air.
+fn billows(c:vec4f,dir:vec3f) -> vec4f {
+  let a=clamp(1.-c.a,0.,1.);
+  if(a<.005 || dir.y < -.04){return c;}
+  let wind=F.cam.xz+F.world.xy-F.sky[2].xy;
+  let p=dir*3.36+vec3f(wind.x,F.cam.y,wind.y)/512.;
+  let b=textureSampleLevel(tBillow,sBillow,p,1.);
+  let k=smoothstep(-.04,.16,dir.y)*(1.-.48*F.skyTop.w);
+  let rim=a*(1.-a);
+  let density=clamp((b.r-.49)*3.1,-.72,.72);
+  let opacity=mix(a,smoothstep(.035,.945,a+rim*density),k*.85);
+  let face=dot(1.-2.*b.gba,F.sunDir.xyz);
+  let glint=clamp(face*.49+.083*density,-.19,.21);
+  let luma=dot(c.rgb,vec3f(.27,.62,.11))/a;
+  let shadow=1.-smoothstep(.77,1.84,luma);
+  let light=1.+k*(glint*(.86+.5*rim)+.36*rim-.026-shadow*vec3f(.147,.085,.018));
+  return vec4f(c.rgb*(opacity/a)*light,1.-opacity);
+}` : ''}
 struct SOut { @builtin(position) pos : vec4f, @location(0) ndc : vec2f }
 @vertex fn vs(@builtin(vertex_index) i : u32) -> SOut {
   let p = vec2f(f32((i << 1u) & 2u), f32(i & 2u)) * 2.0 - 1.0;
@@ -258,6 +280,7 @@ fn nightSky(rd:vec3f)->vec3f {
   if (A > 0.003) { let d = textureSampleLevel(tSkyPic, sSkyPic, uv, 1, 0.0); cl = cloudCrisp(cl, d.x / A * 1000.0, d); }
   // (mist over a wide area is a blanket on the ground: fogBanks ends a climbing line of sight at the fog's top itself,
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
+  ${edgeLight ? 'cl=billows(cl,dir);' : ''}
   cl=cloudTone(cl,dir.y);
   ${nightAir?`// The lunar disc is occulted by the same column that
   // scatters its halo. Thin veils glow, dense banks absorb the light.

@@ -11,6 +11,7 @@ export const steadySky = dawn && q.get('steady') !== '0';
 export const nightAir = twilight && q.get('nightair') !== '0';
 export const afterglow = nightAir && q.get('atmosphere') !== '0';
 export const stillClouds = steadySky && q.get('balance') !== '0';
+export const skyfix = stillClouds && q.get('skyfix') !== '0';
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const fronts = valleyFlow && q.get('front') !== '0';

@@ -1,4 +1,4 @@
-import { stillClouds } from '../core/mobile.js';
+import { stillClouds, skyfix } from '../core/mobile.js';
 import { depthSample } from '../core/cloud-phase.js';
 // The noise volumes, 3D Hero Cloud Archetype Atlas, and spectral multi-scattering LUTs the clouds are made of.
 // Loads offline Colab-baked pack (site/assets/clouds/cloudpack_v4.bin.gz from bake_clouds_v4.ipynb, v4.2;
@@ -403,7 +403,7 @@ export async function makeCloudNoise(device) {
   heroAtlas.view = heroAtlas.createView(); scatterLut.view = scatterLut.createView(); scatterAmb.view = scatterAmb.createView();
   const blue = device.createTexture({ label: 'cloud blue noise', size: [64, 64], format: 'r8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
   const bb = atob(BLUE64), bn = new Uint8Array(bb.length);
-  for(let i=0;i<bb.length;i++)bn[i]=stillClouds?depthSample(bb.charCodeAt(i)):bb.charCodeAt(i);
+  for(let i=0;i<bb.length;i++)bn[i]=stillClouds?depthSample(bb.charCodeAt(i),skyfix ? .23 : .46):bb.charCodeAt(i);
   device.queue.writeTexture({ texture: blue }, bn, { bytesPerRow: 64 }, [64, 64]);
   blue.view = blue.createView();
 

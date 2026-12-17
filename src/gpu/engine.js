@@ -19,8 +19,8 @@ import { scatter, lightPower, castShadow, grains } from '../core/mobile.js';
 import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds} from '../core/mobile.js';
-import {depthPhase} from '../core/cloud-phase.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix} from '../core/mobile.js';
+import {depthPhase,reprojectCloud,skyCapacity,fitSky} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
 import { TERRAIN, SKY_PASS, skyPass } from './wgsl/terrain.js';
@@ -161,6 +161,7 @@ export class Engine {
     const historyScale = skyScale;
     this.halfW = Math.ceil(this.cw * historyScale); this.halfH = Math.ceil(this.ch * historyScale);
     this.cloudW = Math.ceil(this.halfW / 2); this.cloudH = Math.ceil(this.halfH / 2);
+    if (skyfix && phonePace) skyCapacity(this,this.cw,this.ch,historyScale,SHADOW_N);
     this.histW = Math.max(this.halfW, SHADOW_N); this.histH = Math.max(this.halfH, SHADOW_N);
     const layered = (label, w, h, n, out = false) => {
       // (copied out by the tests, on the software GPU: tools/tests/cloud-history.js; the histories also by the Costs
@@ -319,16 +320,19 @@ export class Engine {
     this._seen = (x, z, s) => this.lod._visibleNode(x, z, s);
     progress(0.8, 'Preparing the sky');
     const profile=aaa.skyProfile;
-    const skyLayout=profile ? layout(device,'atmosphere',[L.tex(0,'f','float','3d')]) : null;
-    this.skyGroup=profile ? bindGroup(device,'atmosphere',skyLayout,[profile.createView()]) : null;
-    this.pSky = await renderPipeline(device,'sky',profile?[this.lFrame,skyLayout]:[this.lFrame],profile?skyPass(true):SKY_PASS,{
+    this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
+    const edgeLight=!!(skyfix && profile && cloudNoise.packVer>=4);
+    const skyLayout=profile ? layout(device,'atmosphere',[L.tex(0,'f','float','3d'),
+      ...(edgeLight ? [L.tex(1,'f','float','3d'),L.samp(2,'f')] : [])]) : null;
+    this.skyGroup=profile ? bindGroup(device,'atmosphere',skyLayout,[profile.createView(),
+      ...(edgeLight ? [cloudNoise.shape.view,this.sRepTri] : [])]) : null;
+    this.pSky = await renderPipeline(device,'sky',profile?[this.lFrame,skyLayout]:[this.lFrame],profile?skyPass(true,edgeLight):SKY_PASS,{
       targets: [{ format: this.hdrFormat }], depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'equal' } });
     // ---- clouds: the noise (loaded before sim), the march, the settling into the history, their shadow
     // (the ground the clouds' base stands over: fixed in the world, or in a world of high ranges and low valleys a weak
     // share of a very wide mean of the land, eased over 40 s: never the window's own mean, see cloudground.js)
     this.cloudGround = makeCloudGround(W, map.meta, this._windowGround());
     this.groundMean = this._cloudGroundAt(); this._groundAt = null;
-    this.sRepTri = device.createSampler({ magFilter: 'linear', minFilter: 'linear', mipmapFilter: 'linear', addressModeU: 'repeat', addressModeV: 'repeat', addressModeW: 'repeat' });
     // the powers' marks on the clouds (see CLOUD_EDIT): the map the clouds read, and the one each painting is made in
     // (then copied over it)
     this.editUBO = uniformBuffer(device, 'cloud marks', EDIT_FLOATS);
@@ -732,7 +736,9 @@ export class Engine {
     }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)
-    const hwv = Math.min(this.halfW, Math.max(8, Math.ceil(w / 2))), hhv = Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
+    if (skyfix && phonePace) fitSky(this,w,h);
+    const hwv = skyfix && phonePace ? this.skyCols : Math.min(this.halfW, Math.max(8, Math.ceil(w / 2)));
+    const hhv = skyfix && phonePace ? this.skyRows : Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
     this.marchW = cwv; this.marchH = chv;
     this._cloudPix = h / (2 * hhv);         // (picture pixels to a half-size one: 1, or more over the cap)
@@ -1097,6 +1103,7 @@ export class Engine {
     u[384] = hwv / W; u[385] = hhv / H; u[386] = (hwv - 0.5) / W; u[387] = (hhv - 0.5) / H;
     // 1: the shadow map, round the point where the sun's ray from the eye meets the band the clouds stand in (on whole
     // texels: still). (`base` is that band's floor + CLOUD_DIP: what the readers take off again, see cloudShadow.)
+    const driftX=this.cloudDrift[0], driftZ=this.cloudDrift[1];
     this._skyPowers(scene.world);
     this._cloudBody(scene, cl, wsky, wx, wz);
     this._stormGloom(u, scene, wx, wz);
@@ -1137,6 +1144,7 @@ export class Engine {
     // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
     // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
     r[20] = shiftX; r[21] = shiftZ; r[22] = steadySky ? .06 : .1; r[23] = fresh ? 0 : 1;
+    if (skyfix) reprojectCloud(r,shiftX,shiftZ,dr[0]-driftX,dr[1]-driftZ,u[67]);
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = cl.bounce === undefined ? 0.3 : cl.bounce;
     // which of the four half-size pixels in each of the march's this frame takes (in a turn that crosses), and the
