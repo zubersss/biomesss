@@ -134,6 +134,7 @@ import {
   forestLight,
   fronts,
   gatherReach,
+  gpuLight,
   grains,
   homes,
   invert,
@@ -145,6 +146,7 @@ import {
   mobileLand,
   motes,
   mul,
+  naturalGrade,
   newsLine,
   nightAir,
   orbit,
@@ -191,7 +193,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.OLHPYFLK.js";
+} from "./chunk.NZGOL2L2.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6714,6 +6716,10 @@ var Daylight = class {
     this.value = this.target = blue && night ? 2 : +dusk;
     this.apply();
   }
+  useScattering(light) {
+    this.indirect = light;
+    this.apply();
+  }
   toggle() {
     this.target = (this.target + 1) % (this.blue ? 3 : 2);
   }
@@ -6734,6 +6740,21 @@ var Daylight = class {
     for (let i = 0; i < keys.length; i++) {
       const dst = s[keys[i]], a = dark ? this.dusk[i] : this.original[i], b = dark ? moon[i] : this.dusk[i];
       for (let j = 0; j < a.length; j++) dst[j] = a[j] + k * ((b[j] ?? a[j]) - a[j]);
+    }
+    const light = this.indirect;
+    if (light && s.twilight > 0.28) {
+      const pos = dark ? k * 16 : 0, idx = Math.min(15, Math.floor(pos)), w = pos - idx;
+      const f = Math.min(1, (s.twilight - 0.28) / 0.37);
+      const gain = f * f * (3 - 2 * f) * (0.67 + pos * 0.043);
+      for (let c = 0; c < 3; c++) {
+        const j = idx * 6 + c;
+        const up = (light[j] * (1 - w) + light[j + 6] * w) * gain;
+        const side = (light[j + 3] * (1 - w) + light[j + 9] * w) * gain;
+        s.skyTop[c] += up;
+        s.skyMid[c] += 0.45 * (up + side);
+        s.skyHorizon[c] += 0.64 * side;
+        s.fog[c] += 0.28 * side;
+      }
     }
   }
 };
@@ -18538,7 +18559,7 @@ var TerrainLOD = class {
 // src/core/cloud-phase.js
 var counter = [0, 1220, 3804, 2584];
 var depthPhase = (frame2) => counter[frame2 & 3];
-var depthSample = (byte, range = 0.46) => Math.round(127.5 + (byte - 127.5) * range);
+var depthSample = (byte2, range = 0.46) => Math.round(127.5 + (byte2 - 127.5) * range);
 function skyCapacity(target, width, height, scale, shadowSize) {
   const x = Math.ceil(Math.max(width, height) * scale);
   const y = Math.ceil(Math.min(width, height) * scale);
@@ -18579,14 +18600,14 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   if (sU === dU && sV === dV && sW === dW) return srcBytes;
   const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
   const dst = new Uint16Array(dU * dV * dW * 4);
-  const clamp10 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
+  const clamp11 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
   const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
   for (let z = 0; z < dW; z++) {
-    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp10(Math.floor(fz), sW - 1), z1 = clamp10(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp11(Math.floor(fz), sW - 1), z1 = clamp11(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
     for (let y = 0; y < dV; y++) {
-      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp10(Math.floor(fy), sV - 1), y1 = clamp10(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp11(Math.floor(fy), sV - 1), y1 = clamp11(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
       for (let x = 0; x < dU; x++) {
-        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp10(Math.floor(fx2), sU - 1), x1 = clamp10(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
+        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp11(Math.floor(fx2), sU - 1), x1 = clamp11(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
         const di = ((z * dV + y) * dU + x) * 4;
         for (let c = 0; c < 4; c++) {
           const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
@@ -38077,6 +38098,41 @@ ${grains ? grainDraw : ""}
 }
 var PARTICLE_DRAW = particleDrawShader(false);
 
+// src/gpu/palette.js
+var clamp8 = (x) => Math.max(0, Math.min(1, x));
+var ease2 = (x) => {
+  const t = clamp8(x);
+  return t * t * (3 - 2 * t);
+};
+var byte = (x) => Math.round(255 * clamp8(x));
+function gradePalette(lut, n, biome) {
+  if (n !== 32 || lut?.length !== 4 * n * n * n) return false;
+  const forest = biome === "jungle", cold = biome === "snow";
+  const old = biome === "desert" ? 0.48 : 0.34;
+  const step2 = (1 - old) / (n - 1);
+  for (let b = 0, i = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++, i += 4) {
+    const red = r * step2 + old * lut[i] / 255;
+    const green = g * step2 + old * lut[i + 1] / 255;
+    const blue = b * step2 + old * lut[i + 2] / 255;
+    const y = 0.2126 * red + 0.7152 * green + 0.0722 * blue;
+    const range = Math.max(red, green, blue) - Math.min(red, green, blue);
+    const leaf = ease2((green - red + 0.018) / 0.19) * ease2((green - blue) / 0.26);
+    const vivid = ease2((range - 0.19) / 0.58);
+    const dark = 1 - ease2((y - 0.14) / 0.31);
+    const chroma = 1 - 0.12 * vivid - 0.18 * dark - leaf * (forest ? 0.19 : 0.16);
+    const shoulder = ease2((y - 0.72) / 0.28);
+    const middle = y * (1 - y);
+    const tone = y + middle * (0.115 * (2 * y - 1) - leaf * (forest ? 0.24 : 0.21) - 0.055 * shoulder + 0.12 * dark);
+    const cool = middle * (1 - ease2((y - 0.16) / 0.39));
+    const warm = middle * ease2((y - 0.35) / 0.39) * (1 - shoulder) * (cold ? 0.48 : 0.62 + 0.38 * ease2(range / 0.14));
+    const shade = leaf * middle * (1 - ease2((y - 0.38) / 0.4));
+    lut[i] = byte(tone + (red - y) * chroma + 0.063 * warm - 0.029 * cool - 0.075 * shade);
+    lut[i + 1] = byte(tone + (green - y) * chroma + 0.011 * warm + 7e-3 * cool);
+    lut[i + 2] = byte(tone + (blue - y) * chroma - 0.052 * warm + 0.061 * cool + 0.104 * shade);
+  }
+  return true;
+}
+
 // src/gpu/forest-light.js
 function readAtlas(buf, magic, version, n, size = 512) {
   let off = 64 + n * 12;
@@ -38140,6 +38196,38 @@ function isAtmosphere(bytes) {
   const h = new DataView(bytes.buffer, bytes.byteOffset, 32);
   return [1396788546, 1, 80, 48, 17].every((x, i) => h.getUint32(i * 4, true) === x);
 }
+function skyIrradiance(bytes) {
+  if (!isAtmosphere(bytes)) return null;
+  const light = new Float32Array(17 * 6);
+  let upSum = 0, sideSum = 0;
+  for (let row = 1; row < 48; row++) {
+    const v = row / 47, h = v * v;
+    const area = (row === 47 ? 0.5 : 1) * v;
+    const up = h * area, side = Math.sqrt(1 - h * h) * area;
+    upSum += up;
+    sideSum += side;
+    for (let slice = 0; slice < 17; slice++) {
+      const offset = 32 + (slice * 48 + row) * 320, j = slice * 6;
+      let r = 0, g = 0, b = 0;
+      for (let x = 0; x < 80; x++) {
+        const p = offset + x * 4, w = x === 0 || x === 79 ? 0.5 : 1;
+        r += w * bytes[p] ** 2;
+        g += w * bytes[p + 1] ** 2;
+        b += w * bytes[p + 2] ** 2;
+      }
+      light[j] += r * up;
+      light[j + 1] += g * up;
+      light[j + 2] += b * up;
+      light[j + 3] += r * side;
+      light[j + 4] += g * side;
+      light[j + 5] += b * side;
+    }
+  }
+  for (let i = 0; i < light.length; i++) {
+    light[i] /= 79 * 255 ** 2 * (i % 6 < 3 ? upSum : 2 * sideSum);
+  }
+  return light;
+}
 function atmosphere(bytes, device) {
   if (!isAtmosphere(bytes)) return null;
   const size = [80, 48, 17];
@@ -38158,10 +38246,17 @@ async function woodland(read, file, tag, version, size, count, fallback) {
   const magic = tag.charCodeAt(0) | tag.charCodeAt(1) << 8 | tag.charCodeAt(2) << 16 | tag.charCodeAt(3) << 24;
   return readAtlas(b, magic, version, count, size) ? b : fallback();
 }
-function lightingPacks(read, prefer) {
-  const used = [];
+function lightingPacks(read, prefer, gpuLight2 = false) {
+  const used = [], colab = [];
   async function atlas(label, file, tag, version, size, count, previous) {
     if (prefer) {
+      if (gpuLight2 && (label === "crowns" || label === "fronds")) {
+        const data2 = await woodland(read, "gpu_" + file, tag, version, size, count, () => null);
+        if (data2) {
+          colab.push(label);
+          return data2;
+        }
+      }
       const data = await woodland(read, "pen_" + file, tag, version, size, count, () => null);
       if (data) {
         used.push(label);
@@ -38173,6 +38268,13 @@ function lightingPacks(read, prefer) {
   async function sky(biome) {
     const file = "atmosphere_" + biome + ".bin";
     if (prefer) {
+      if (gpuLight2) {
+        const data2 = await read("./assets/aaa/gpu_" + file, false);
+        if (isAtmosphere(data2)) {
+          colab.push("sky");
+          return data2;
+        }
+      }
       const data = await read("./assets/aaa/pen_" + file, false);
       if (isAtmosphere(data)) {
         used.push("sky");
@@ -38181,7 +38283,7 @@ function lightingPacks(read, prefer) {
     }
     return read("./assets/aaa/" + file, false);
   }
-  return { atlas, sky, used };
+  return { atlas, sky, used, colab };
 }
 
 // src/core/front.js
@@ -38189,7 +38291,7 @@ var plane = 64 * 64 * 4;
 var step = plane * 6;
 var bank = step * 16;
 var heights = [5, 20, 50, 100, 200, 300];
-var clamp8 = (x) => Math.max(0, Math.min(1, x));
+var clamp9 = (x) => Math.max(0, Math.min(1, x));
 var mix3 = (a, b, t) => a + (b - a) * t;
 var FRONT_BYTES = 2 * bank;
 var SURFACE_OFFSET = 3 * 512 * 512 * 4;
@@ -38227,7 +38329,7 @@ var Front = class {
     const i = Math.min(62, u | 0), j = Math.min(62, v | 0);
     let layer3 = 0;
     while (layer3 < 4 && y > heights[layer3 + 1]) layer3++;
-    const h = clamp8((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
+    const h = clamp9((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
     const pos = 4 * (j * 64 + i) + layer3 * plane;
     for (let k = storm >= 1 ? 1 : 0; k <= 1; k++) {
       const offset = pos + k * bank;
@@ -38249,7 +38351,7 @@ var Front = class {
     if (Math.abs(time - this.last) < 0.2 && Math.abs(weather2 - this.wet) < 0.04) return false;
     this.last = time;
     this.wet = weather2;
-    const a = this.bytes, f = this.frac, field = this.surface, w = clamp8(weather2);
+    const a = this.bytes, f = this.frac, field = this.surface, w = clamp9(weather2);
     const start = w >= 1 ? bank : 0, lo = start + this.lo, hi = start + this.hi;
     if (w === 1 || w === 0) {
       for (let i = 0; i < plane; i++) field[i] = mix3(a[lo + i], a[hi + i], f) + 0.5;
@@ -39302,7 +39404,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
   const leafSize = folRequestedSize(), barkSize = barkRequestedSize();
-  const light = lightingPacks(fetchBin, penumbra);
+  const light = lightingPacks(fetchBin, penumbra, gpuLight);
   const prevLeaves = () => fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin");
   const prevBark = () => fetchBin("./assets/aaa/forest_bark_v1.bin", false);
   const prevTrees = () => forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
@@ -39338,6 +39440,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb.data ? pb.data : new Uint32Array([3229646976, 4286611584]));
   const waterBuf = makeBuf(device, "aaa fft water + caustics", wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([2147516544]));
   const lN = wp ? wp.lutN : 1;
+  const natural = !!(naturalGrade && wp && gradePalette(wp.lutRaw, lN, biomeId));
   const lutTex = device.createTexture({
     label: "aaa cinema 3d lut",
     size: [lN, lN, lN],
@@ -39363,6 +39466,9 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     lutTex,
     skyProfile,
     penumbra: light.used.sort().join(", "),
+    colabLighting: light.colab.sort().join(", "),
+    natural,
+    indirectSky: light.colab.includes("sky") ? skyIrradiance(skyBytes) : null,
     pbrAlbTex: pb.pbrAlbTex,
     pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex,
@@ -46318,9 +46424,9 @@ var LIFE = 600;
 var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
-var clamp9 = (x, a, b) => x < a ? a : x > b ? b : x;
-var ease2 = (t) => {
-  const k = clamp9(t, 0, 1);
+var clamp10 = (x, a, b) => x < a ? a : x > b ? b : x;
+var ease3 = (t) => {
+  const k = clamp10(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
 function setYaw(M, yaw) {
@@ -46890,7 +46996,7 @@ var FolkCut = class {
     C2[10] = c.action;
     C2[11] = c.actionT;
     C2[12] = c.look;
-    C2[13] = clamp9(c.heat, 0, 1);
+    C2[13] = clamp10(c.heat, 0, 1);
     C2[14] = c.char;
     C2[15] = 0;
     C2[16] = c.frozen;
@@ -47275,7 +47381,7 @@ var FolkCut = class {
   // an earlier push, done or under way, made part of where it starts from (so a new one does not snap it back)
   _foldKnock(q) {
     if (q.kt < 0) return;
-    const e = ease2(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
+    const e = ease3(q.kt / 0.45), mx = q.kx * e, mz = q.kz * e, th = q.spin * e;
     const ax = q.A0[0] + mx, az = q.A0[2] + mz, c = Math.cos(th), sn = Math.sin(th);
     const turn2 = (x, z, out) => {
       out[0] = c * x + sn * z;
@@ -47476,7 +47582,7 @@ var FolkCut = class {
         if (c.gone) continue;
         let qx = x, qz = z;
         if (has && s2 > 0.01) {
-          const t = clamp9(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
+          const t = clamp10(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
           qx = x0 + sx * t;
           qz = z0 + sz * t;
         }
@@ -47565,7 +47671,7 @@ var FolkCut = class {
   }
   _half(q, dt0, sw, map2) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp9(tm.scale, 0, RUSH.sim) : 1;
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp10(tm.scale, 0, RUSH.sim) : 1;
     if (q.going) {
       q.fade -= dt0 / 0.35;
       if (q.fade <= 0) {
@@ -47633,7 +47739,7 @@ var FolkCut = class {
     } else if (q.mode === 2 || q.mode === 3) {
       const tt = tau - (q.mode === 2 ? q.wait : 0), th = tt > 0 ? q.lean * Math.min(1, tt / TOPPLE * (tt / TOPPLE)) : 0;
       setAxis(R, q.ax, 0, q.az, th);
-      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease2(tt / TOPPLE);
+      const rx = Ax - q.px, ry = Ay - q.py, rz = Az - q.pz, e = ease3(tt / TOPPLE);
       Ax = q.px + R[0] * rx + R[1] * ry + R[2] * rz + q.sx * e;
       Ay = q.py + R[3] * rx + R[4] * ry + R[5] * rz;
       Az = q.pz + R[6] * rx + R[7] * ry + R[8] * rz + q.sz * e;
@@ -47654,7 +47760,7 @@ var FolkCut = class {
     }
     if (q.kt >= 0) {
       q.kt += dt;
-      const e = ease2(q.kt / 0.45);
+      const e = ease3(q.kt / 0.45);
       Ax += q.kx * e;
       Az += q.kz * e;
       Ay += 2.4 * e * (1 - e);
@@ -47703,7 +47809,7 @@ var FolkCut = class {
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp10(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
     {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
@@ -47722,7 +47828,7 @@ var FolkCut = class {
     let x = q.x0, y = q.y0, z = q.z0;
     if (tau > 0) {
       if (q.mode === 0) {
-        const e = ease2(tau);
+        const e = ease3(tau);
         x += q.dx * 3 * e;
         z += q.dz * 3 * e;
         if (tau > 0.7) {
@@ -47734,7 +47840,7 @@ var FolkCut = class {
         }
         y += q.drop;
       } else if (q.mode === 2) {
-        const e = ease2(tau);
+        const e = ease3(tau);
         x += q.dx * 0.5 * e;
         z += q.dz * 0.5 * e;
         y -= Math.min(1, tau / 8);
@@ -47750,7 +47856,7 @@ var FolkCut = class {
     }
   }
   _shotHalf(q, dt0, sw, map2) {
-    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp9(tm.scale, 0, RUSH.sim) : 1);
+    const R = q.row, tm = sw ? sw.timeAt(R[0], R[2]) : null, dt = dt0 * (tm ? clamp10(tm.scale, 0, RUSH.sim) : 1);
     q.life += dt;
     if (q.life > 10) {
       R[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
@@ -52792,7 +52898,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.DE56YZG7.js"),
+    import("./fallback.MUTHW2RH.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -52891,6 +52997,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase];
     }
     await engine.load(map, (f, text) => shell.loading("Loading", 0.5 + f * 0.5, text));
+    if (scene.daylight && engine.aaa?.indirectSky) scene.daylight.useScattering(engine.aaa.indirectSky);
     const cTag = engine.cloudPackBaked ? engine.cloudNoise?.packVer >= 4 ? "v4" : engine.cloudNoise?.packVer >= 3 ? "v3.5" : engine.cloudNoise?.packVer >= 2 ? "v2" : "v1" : "";
     const aTag = engine.aaa?.hasWater && engine.aaa?.hasFluidFx ? "phys+forest" : engine.aaa?.hasWater ? "water+forest" : engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3 ? "forest-v3" : engine.aaa?.folVer >= 3 ? "fol-v3" : engine.aaa?.hasFoliage ? "forest-eco" : engine.aaa?.pbrVer >= 3 ? "gnd-v3" : engine.aaa?.hasArt ? "aaa-fnd" : engine.aaa?.hasPbr ? "ai-pbr" : engine.aaaPacksLoaded ? "part2" : "";
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : "";
@@ -53909,6 +54016,7 @@ async function startBenchmark(kind) {
         ...engine.aaa.impBounds ? ["Distant trees \xB7 fitted to visible leaves"] : [],
         ...engine.aaa.skyProfile ? ["Atmospheric scattering \xB7 dusk to moonlight"] : [],
         ...engine.aaa.penumbra ? ["Penumbra files \xB7 " + engine.aaa.penumbra] : [],
+        ...dawn ? ["L4 lighting \xB7 " + (engine.aaa.colabLighting || "previous") + " \xB7 natural grade " + +engine.aaa.natural] : [],
         ...engine.aaa.corona ? [`Light \xB7 visual only \xB7 steady=${+steadySky} twilight=${+twilight}`] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`

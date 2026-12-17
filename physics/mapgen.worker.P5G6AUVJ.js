@@ -3432,6 +3432,8 @@ var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var wood = forestLight && q.get("wood") !== "0";
 var penumbra = dawn && q.get("penumbra") !== "0";
+var gpuLight = penumbra && q.get("gpulight") !== "0";
+var naturalGrade = dawn && (q.get("natural") === "1" || gpuLight && q.get("natural") !== "0") && q.get("pp") !== "0" && Number(q.get("grade") || "1") > 0;
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
 var columns = orbit && q.get("columns") !== "0";

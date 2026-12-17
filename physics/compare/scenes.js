@@ -1,4 +1,4 @@
-import {scenes} from './captures.js';
+import {scenes} from './captures.js?v=1210';
 import {picker} from './picker.js';
 
 const figure = document.querySelector('figure');
@@ -28,6 +28,12 @@ picker({
   buttons: choices,
   select(key) {
     const s = scenes.find(s => s.id === key);
+    // Deep links should reveal the matching button without moving the page.
+    const list=document.querySelector('.choose');
+    const selected=list.querySelector('[aria-pressed=true]').getBoundingClientRect();
+    const box=list.getBoundingClientRect();
+    if(selected.top<box.top || selected.bottom>box.bottom)
+      list.scrollTop+=selected.top-box.top-(box.height-selected.height)/2;
     figure.style.aspectRatio = s.w + ' / ' + s.h;
     modes[0].textContent = s.labels[0];
     modes[2].textContent = s.labels[1];
