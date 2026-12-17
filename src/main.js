@@ -8,7 +8,7 @@ import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit, lantern } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
-import { sward, shoots, breeze, classicClouds, smoothClouds } from './core/mobile.js';
+import { sward, shoots, breeze, classicClouds, smoothClouds, dense, casterSafe } from './core/mobile.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -104,6 +104,7 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
 world.particleBall = powers.particleBall;
+world.castPulses = powers.pulses;
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
@@ -1035,10 +1036,11 @@ async function startBenchmark(kind) {
     }
   }
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
+  engine.sim.peakCarried=engine.sim.peakDrawn=0;
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
   // Either optional test fills the fourth and final Costs slot.
   const testLight = lightPower && params.get('benchlight') === '1' && !params.has('benchsword');
-  const script = flow ? flowScript(map.meta.id, lightPower) :
+  const script = flow ? flowScript(map.meta.id, lightPower, params.get('throws')==='1') :
     quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light:testLight }) : testScript(+(params.get('benchsecs') || 600));
   if (params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob('resolution');
@@ -1093,6 +1095,8 @@ async function startBenchmark(kind) {
         ...(fields ? [`Meadow · fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} · flowers out to ${Math.round(engine.flowers?.fade||0)} m · tall heads ${Math.round(engine.flowers?.fade2||0)} m`] : []),
         ...(steadySky ? [`Clouds · smoothclouds=${+smoothClouds} classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : []),
         ...(dawn ? [`Gather · carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
+        ...(dawn ? [`Particle detail · dense=${+dense} selfgravity=${+!casterSafe}`] : []),
+        ...(dense ? [`Peak carried · ${engine.sim.peakCarried} simulated · peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?
           'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),

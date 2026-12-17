@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } from '../../game/powers.js';
-import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry } from '../../core/mobile.js';
+import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry, casterSafe, dense } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
@@ -182,11 +182,15 @@ fn whirlAt(q : vec2f, drawIn : f32) -> vec4f {
 // does not vanish: it goes up, and churns (a wall of rising air where two winds meet head on).
 struct PWind { v : vec2f, up : f32, clash : f32 }
 fn powerWind(q : vec2f, field : vec2f) -> PWind {
+  return windFor(q,field,false);
+}
+fn windFor(q:vec2f, field:vec2f, omitThrow:bool) -> PWind {
   if (U.extra[3].z <= 0.0) { return PWind(field, 0.0, 0.0); }      // (no driven wind anywhere)
   ${localForces?'if(outsidePower(q,U.reach[2])){return PWind(field,0.,0.);}':''}
   var S = vec2f(0.0); var F = 0.0; var M = 0.0;
   for (var i = 0; i < 4; i++) {
     let a = U.streams[i * 2]; if (a.w <= 0.0) { continue; }
+    if (omitThrow && U.streams[i*2+1].w>0.) {continue;}
     let f = areaOf(distance(q, a.xy), a.z);
     if (f <= 0.0) { continue; }
     S += U.streams[i * 2 + 1].xy * (a.w * f); F += f; M += a.w * f;
@@ -434,11 +438,14 @@ fn strikeAt(q : vec2f) -> f32 {
 // xy impulse, z total pressure, w pressure that can tear roots.
 // Resolve overlapping fans individually while visiting the brushes once.
 fn frontsAt(q : vec2f) -> vec4f {
+  return frontsFor(q,false);
+}
+fn frontsFor(q:vec2f, omitGravity:bool) -> vec4f {
   var o = vec4f(0.0);
   if (U.more.y <= 0.0) { return o; }
   for (var i = 0; i < 8; i++) {
     let b = U.brushes[i];
-    if (b.p.w != 15.0 || b.d.z <= 0.0) { continue; }${RING_BAND}
+    if (b.p.w != 15.0 || b.d.z <= 0.0 || (omitGravity && b.e.w<0.)) { continue; }${RING_BAND}
     o += vec4f(away * band, band, ${rooted ? `select(band,0.,b.e.w==${GUST_FAN})` : 'band'});
   }
   return o;
@@ -1871,7 +1878,7 @@ fn heightAt(q : vec2f) -> f32 {      // solid surface at a map position (nearest
 
   // the wind a power drives: the grid is brought to it over a moment (so that it carries on down wind, pushes the
   // clouds and dies away afterwards), with the same joining of overlapping streams as everywhere else
-  let pw = powerWind(q, v);
+  let pw = windFor(q,v,${casterSafe});
   v = mix(v, pw.v, 1.0 - exp(-dt * 3.5));
   up += pw.up * dt * 3.0;
   ${IMPACTS ? `// One short push into the existing air grid. Its pressure and drag carry and slow the wake.
@@ -1954,8 +1961,13 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
     let l = textureSampleLevel(tL, sLin, uv, 0.0); let v = textureSampleLevel(tV, sLin, uv, 0.0);
     let s = textureSampleLevel(tS, sLin, uv, 0.0); let mm = textureSampleLevel(tM, sLin, uv, 0.0);
     let wh = whirlAt(q, 1.0);
-    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = powerWind(q, wF.xy);
-    let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w); let gr = gravityAt(q, textureSampleLevel(tGrav, sLin, uv, 0.0));
+    // Probe 0 drives the caster's walk and flight. The other probes,
+    // particles, terrain and folk still use the complete gravity field.
+    let caster=${casterSafe} && i==0;
+    let wF = textureSampleLevel(tWind, sLin, uv, 0.0); let pw = windFor(q, wF.xy,caster);
+    let wnd = vec4f(pw.v + wh.xy, wF.z, wF.w);
+    var gr=vec4f(1.,0.,0.,0.);
+    if(!caster){gr=gravityAt(q,textureSampleLevel(tGrav,sLin,uv,0.));}
     outBuf[i * 4] = vec4f(solid, depth, v.z, s.y);
     outBuf[i * 4 + 1] = vec4f(wnd.x, wnd.y, gr.x, s.x);
     outBuf[i * 4 + 2] = vec4f(gr.y, gr.z + (wh.z + pw.up) * 1.4, gr.w, s.w);
@@ -1977,7 +1989,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   } }
   outBuf[12] = vec4f(finiteOr(fire, 0.0), finiteOr(water, 0.0), finiteOr(slide, 0.0), finiteOr(storm, 0.0)) / 8.0;
   outBuf[13] = vec4f(finiteOr(textureSampleLevel(tK, sLin, skyUV(c), 0.0).x + U.wind.w, 0.0), finiteOr(boil, 0.0) / 8.0, 0.0, 0.0);
-  outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, shockAt(U.probes[0].xy).xy);
+  outBuf[14] = vec4f(textureSampleLevel(tV, sLin, U.probes[0].xy / size, 0.0).xy, frontsFor(U.probes[0].xy,${casterSafe}).xy);
 }
 `;
 
@@ -2072,9 +2084,10 @@ ${PARTICLE_STRUCT}
 @group(1) @binding(10) var tB : texture_2d<f32>;          // flowers: how thickly, petals left, scorched, frosted
 @group(1) @binding(11) var tKind : texture_2d<f32>;       // which kind of flower grows where (from the map)
 @group(1) @binding(12) var tGr : texture_2d<f32>;         // grass height, overgrowth and bend
-@group(1) @binding(13) var sLin : sampler;
-@group(1) @binding(14) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(15) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+${dense?'@group(1) @binding(13) var tLoose: texture_2d<f32>;':''}
+@group(1) @binding(${dense?14:13}) var sLin : sampler;
+@group(1) @binding(${dense?15:14}) var<storage, read_write> parts : array<Particle>;
+@group(1) @binding(${dense?16:15}) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);

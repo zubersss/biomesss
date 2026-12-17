@@ -3,7 +3,7 @@
 import * as w from '../../src/gpu/wgsl/sim.js';
 import {powerReach} from '../../src/core/power-reach.js';
 import {columnBytes} from '../../src/core/columns.js';
-import {columns,localForces,particlePath,particleCarry} from '../../src/core/mobile.js';
+import {columns,localForces,particlePath,particleCarry,dense} from '../../src/core/mobile.js';
 import {ParticleBall} from '../../src/game/particle-ball.js';
 
 export default async d=>{
@@ -29,7 +29,7 @@ export default async d=>{
   // shaders only samples a subset of the fields.
   const bindings=items=>d.createBindGroupLayout({entries:items.map((desc,binding)=>
     ({binding,visibility:GPUShaderStage.COMPUTE,...desc}))});
-  const groups=[bindings([{buffer:{}}]),bindings([...Array(13).fill({texture:{}}),
+  const groups=[bindings([{buffer:{}}]),bindings([...Array(dense?14:13).fill({texture:{}}),
     {sampler:{}},{buffer:{type:'storage'}},{buffer:{type:'storage'}}])];
   const layout=d.createPipelineLayout({bindGroupLayouts:groups});
   const compile=source=>{
@@ -41,7 +41,7 @@ export default async d=>{
   const carry=particleCarry?await compile(w.PARTICLE_CARRY):null;
   const group=(i,items)=>d.createBindGroup({layout:groups[i],entries:items.map((resource,binding)=>({binding,resource}))});
   const input=group(0,[{buffer:u}]);
-  const world=group(1,[zero,zero,zero,zero,zero,zero,air,gravity,zero,zero,zero,zero,zero,
+  const world=group(1,[zero,zero,zero,zero,zero,zero,air,gravity,zero,zero,zero,zero,zero,...(dense?[zero]:[]),
     d.createSampler({minFilter:'linear',magFilter:'linear'}),{buffer:pool},{buffer:counters}]);
   const seed=new Float32Array(8*N);
   for(let i=0;i<N;i++){

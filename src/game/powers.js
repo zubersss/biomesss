@@ -78,7 +78,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { SunLight, lightModes, reach, lightCharge } from './light.js';
-import { lantern, particleCarry } from '../core/mobile.js';
+import { lantern, particleCarry, casterSafe } from '../core/mobile.js';
 import { ParticleBall } from './particle-ball.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -1194,7 +1194,7 @@ export class Powers {
       this._pulse(B.secs, u.x, u.z, R, 3, 0, 0, Math.min(B.most, B.rate + B.per * u.n), 0, u.y, 1);
       // (a frozen one lands as ice: an Ice burst at full charge over 0.6 of the flood, as a tap of Ice lays it)
       if (u.ice >= 0.5) { const Ri = R * 0.6; this._pulse(B.secs + 1, u.x, u.z, Ri, 5, 0, 0, 3 * Math.min(1, Math.sqrt(12 / Ri)), 1, u.y, iceTall(Ri)); }
-      this._pulse(R * 2.2 / RING_SPEED + 0.25, u.x, u.z, R * 2.2, 15, 0, 0, B.ring, R * 0.3, u.y, 0, undefined, undefined, RING_SPEED);
+      this._pulse(R * 2.2 / RING_SPEED + 0.25, u.x, u.z, R * 2.2, 15, 0, 0, B.ring, R * 0.3, u.y, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing';
       this._found('water ball');
     }
   }
@@ -2047,7 +2047,7 @@ export class Powers {
           let p = this._mine && this._mine.t > 0 && this._mine.tag === 'field' ? this._mine : null;
           if (!p) p = this._mine = this._field(mx, mz, R, ay, lv);
           const a = p.args; a[0] = mx; a[1] = mz; a[2] = R; a[6] = L.s; a[7] = L.mode; a[8] = ay; a[9] = L.mode ? 0 : -1; p.level = lv; p.t = p.T;
-          if (lv === 3) this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (R + 30), 0, 1) * 0.6;
+          if (!casterSafe && lv === 3) this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (R + 30), 0, 1) * 0.6;
         } else if (able === 'hole') {
           // The Black hole (see HOLE): it opens where it is aimed as the pad is held, one to a cast, and follows the
           // aim for as long as the thumb stays down
@@ -2082,10 +2082,10 @@ export class Powers {
           const l = hyp(c.dx, c.dy) || 1, px = c.dx / l, py = c.dy / l;
           const crush = py < 0 && Math.abs(py) >= Math.abs(px);
           this.form = Math.abs(py) >= Math.abs(px) ? (py > 0 ? 'Lift' : 'Crush') : 'Pull';
-          if (crush) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
+          if (!casterSafe && crush) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
           this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);   // (a pull sideways neither lifts nor crushes)
           // a crush coming down hard sends a ring of force out over the ground from its rim, once
-          if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED); }
+          if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing'; }
         } else if (hole.on) {
           // held while the black hole lives: it is led (see _lead)
           this.form = 'Black hole'; this._clear(0);
@@ -2103,7 +2103,7 @@ export class Powers {
           // the mark on the ground grows with its reach, and the ground near it trembles, harder as it builds
           ringR = this._sky ? Rg : R * (1 + (GATHER.reach + GATHER.more - 1) * mt);
           if (this._sky) this.form = this.wb.hand ? 'Water ball: slide to send, let go to free' : 'Gather: clouds';
-          this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (reach + 30), 0, 1) * ch * (0.1 + 0.5 * mt);
+          if (!casterSafe) this.shake = clamp(1 - hyp(mx - player.x, mz - player.z) / (reach + 30), 0, 1) * ch * (0.1 + 0.5 * mt);
           // held on the smallest area it falls in on itself (the gather's own; one armed to be thrown does not)
           if (R <= HOLE.under && able !== 'throw') {
             hole.charge += dt;
@@ -2368,9 +2368,9 @@ export class Powers {
             this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, dx, dz, 0.25 * f, 0, ay, fan, undefined, undefined, RING_SPEED);
           }
         } else if (i === GRAVITY) {
-          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; if (!casterSafe) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
           // (its ring starts at the slam's rim and runs out from there)
-          this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED);
+          this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing';
         }
         // (wide, a cold snap of a couple of seconds: water skins over, the land frosts, a flurry of snow)
         else if (i === ICE) { this._pulse(tapOf(Rs, 2.5), mx, mz, R, 5, 0, 0, 3.0 * f * Math.min(1, Math.sqrt(12 / Rs)), f, ay, iceTall(R)); hint = beyond(R) ? 'Cold snap' : 'Ice burst';
@@ -2442,8 +2442,8 @@ export class Powers {
         // a gather that had built up, let go: what it held over its middle falls (the simulation's doing), and a
         // ring of force runs out from the heap to the rim of its area, harder the more it had built
         const mt = this.might;
-        this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, undefined, undefined, RING_SPEED);
-        this.shake = Math.max(this.shake, clamp(1 - hyp(mx - player.x, mz - player.z) / (gatherReach(R, mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
+        this._pulse(R * 1.3 / RING_SPEED + 0.25, mx, mz, R * 1.3, 15, 0, 0, 0.1 + 0.2 * mt, R * 0.25, ay, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing';
+        if (!casterSafe) this.shake = Math.max(this.shake, clamp(1 - hyp(mx - player.x, mz - player.z) / (gatherReach(R, mt) + 30), 0, 1) * (0.3 + 0.5 * mt));
         hint = 'Gather let go';
       } else if (i === MIST && this._bank) {
         // a bank let go lies half a minute more; one that was sent rolls on the way it was going
@@ -2521,8 +2521,8 @@ export class Powers {
       const a = landed.args, mt = clamp(a[9], 0, 1), k = Math.max(mt, THROW.least);
       this._clear(landed.slot);
       this._pulse(0.5, a[0], a[1], a[2] * 0.7, 4, 0, 0, 3 * k, 1, a[8], 0);
-      this._pulse(a[2] * 1.6 / RING_SPEED + 0.25, a[0], a[1], a[2] * 1.6, 15, 0, 0, 0.25 + 0.35 * k, a[2] * 0.25, a[8], 0, undefined, undefined, RING_SPEED);
-      this.shake = Math.max(this.shake, clamp(1 - hyp(a[0] - player.x, a[1] - player.z) / (gatherReach(a[2], mt) + 30), 0, 1) * (0.45 + 0.55 * k));
+      this._pulse(a[2] * 1.6 / RING_SPEED + 0.25, a[0], a[1], a[2] * 1.6, 15, 0, 0, 0.25 + 0.35 * k, a[2] * 0.25, a[8], 0, undefined, undefined, RING_SPEED).tag = 'gravityRing';
+      if (!casterSafe) this.shake = Math.max(this.shake, clamp(1 - hyp(a[0] - player.x, a[1] - player.z) / (gatherReach(a[2], mt) + 30), 0, 1) * (0.45 + 0.55 * k));
     }
     // a whirl with a wind blown through it: the wind tears at it (it weakens) and, once let go, carries it off
     const b = this.b;
@@ -2559,7 +2559,7 @@ export class Powers {
       hole.pull = clamp(a / 0.8, 0, 1) * clamp((L - a) / 0.35, 0, 1);
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
       hole.eventR = 1 + (HOLE.heart - 1) * clamp(a / HOLE.grow, 0, 1);
-      this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.2), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
+      if (!casterSafe) this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.2), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';
     }

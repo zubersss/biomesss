@@ -1,6 +1,6 @@
 import { FRAME, SKY } from './common.js';
-import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry } from '../../core/mobile.js';
-import { grainList, grainCollect, grainDraw } from './grain-draw.js';
+import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense } from '../../core/mobile.js';
+import { grainList, grainCollect, grainDraw, cardList, cardDetail, compactCards, markCard, limitOverlap, CARD_COMMAND } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
 // One pipeline for all kinds: colours are multiplied by their alpha, so alpha 0 with colour means "glow".
@@ -29,6 +29,7 @@ ${PART_CARD}
 @group(1) @binding(0) var<storage, read> parts : array<Particle>;
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
 ${grains ? grainList : ''}
+${dense ? cardList : ''}
 // How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
 // stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
 fn paceAt(xz : vec2f) -> f32 {
@@ -41,8 +42,8 @@ fn paceAt(xz : vec2f) -> f32 {
   }
   return clamp(p, 0.0, 1.0);
 }
-@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
-  let ii = gid.x;
+${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
+  let ii = gid.x;`}
   if (ii >= arrayLength(&parts)) { return; }
   ${particleCarry?`var pt=parts[ii];
   let carried=pt.life>=16.;
@@ -60,6 +61,7 @@ fn paceAt(xz : vec2f) -> f32 {
       cards[ii].rise=hidden; return;
     }
   }` : ''}
+  ${dense ? cardDetail : ''}
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
@@ -199,6 +201,7 @@ fn paceAt(xz : vec2f) -> f32 {
     size *= 1.-.38*smoothstep(8.,39.,centre.w);
     if(fade<.008){cards[ii].rise=hidden;return;}
   }` : ''}
+  ${dense ? 'fade*=visibility;' : ''}
   col.a *= fade; if (lit < 0.5) { col = vec4f(col.rgb * fade, 0.0); }
   if (fade <= 0.0) { cards[ii].rise = hidden; return; }
   var right = F.camRight.xyz; var up = F.camUp.xyz;
@@ -294,9 +297,12 @@ fn paceAt(xz : vec2f) -> f32 {
       shown.a = ca;
     }
   }
+  ${dense ? limitOverlap : ''}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
-  ${grains ? grainCollect.replace('$GRIT',String(GLASS_GRIT)) : ''}
+  ${dense ? markCard : ''}
+  ${grains ? grainCollect(dense).replace('$GRIT',String(GLASS_GRIT)) : ''}
 }
+${dense ? compactCards : ''}
 `;
 }
 export const PARTICLE_LOOK = particleLookShader(false);
@@ -312,19 +318,20 @@ ${PART_CARD}
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
 struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
-${grains ? grainDraw : ''}
+${grains ? grainDraw(dense) : ''}
 // (the card's look is made already, PARTICLE_LOOK: here only its corner is placed)
 @vertex fn vs(@builtin(vertex_index) vi : u32, @builtin(instance_index) ii : u32) -> VOut {
   ${grains ? 'if(vi>=4u) { return grainVertex(vi,ii); }' : ''}
   var o : VOut;
-  let rise = cards[ii].rise;
+  let id=${dense?`grainIds[${CARD_COMMAND+5}u+ii]`:'ii'};
+  let rise = cards[id].rise;
   if (rise.w > 0.5) { o.pos = vec4f(2.0, 2.0, 2.0, 1.0); return o; }
-  let side = cards[ii].side;
-  let p = parts[ii].pos;
+  let side = cards[id].side;
+  let p = parts[id].pos;
   let corner = vec2f(f32(vi & 1u) * 2.0 - 1.0, f32(vi >> 1u) * 2.0 - 1.0);
   o.pos = toClip(p + side.xyz * corner.x + rise.xyz * corner.y);
   o.uv = corner;
-  o.color = cards[ii].color;
+  o.color = cards[id].color;
   o.shape = side.w;
   o.phase = -rise.w;
   return o;

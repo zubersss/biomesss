@@ -15,7 +15,8 @@ import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
 import { squallWeight } from '../core/valley.js';
-import { localForces, columns, particlePath } from '../core/mobile.js';
+import { localForces, columns, particlePath, dense, casterSafe } from '../core/mobile.js';
+import { CARD_COMMAND } from './wgsl/grain-draw.js';
 import { particlePipelines, particleDriverError } from './particle-pipeline.js';
 import { columnCover, columnBytes } from '../core/columns.js';
 import { SIM_LIVE, SIM_CARRY, PARTICLE_CARRY } from './wgsl/sim.js';
@@ -318,14 +319,15 @@ export class Sim {
     this.particleBuf = device.createBuffer({ label: 'particles', size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     // the particles' own count of themselves: per kind, how many are in view and how much of the picture they cover
     this.censusBuf = device.createBuffer({ label: 'particle census', size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
-    this.census = new Uint32Array(CENSUS_SLOTS);
+    this.census = new Uint32Array(CENSUS_SLOTS+(dense?4:0));
+    this.drawnCards=0; this.peakCarried=0; this.peakDrawn=0;
     this.seeThrough = 0;          // how much of the picture all particle cards cover together, in screens (a frame or two ago)
     this.puffs = 0;               // the same for the big soft puffs alone
     this.particleGate = 1;        // how freely new big puffs may be born, 0..1
     this.smallGate = 1;           // and the small ones (sand, snow, leaves, rain, embers, lifted water)
     this.probeBuf = device.createBuffer({ label: 'probe', size: PROBES * PROBE_FLOATS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
     this.probeBytes = PROBES * PROBE_FLOATS * 4;
-    this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: this.probeBytes + CENSUS_SLOTS * 4, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
+    this.probeRead = [0, 1, 2].map(i => ({ buf: device.createBuffer({ label: 'probe read ' + i, size: this.probeBytes + this.census.byteLength, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false }));
     this.probe = new Float32Array(PROBES * PROBE_FLOATS);      // latest values (a few frames old)
     this.probePoints = new Float32Array(PROBES * 2);
     this.probeHold = 0;
@@ -372,7 +374,7 @@ export class Sim {
     this.declare('giants near', GIANTS_NEAR, [fresh(H), fresh(B), fresh(S), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.giantBuf] });
     this.declare('grass near', GRASS_NEAR, [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr), fresh(Fi)], [], { samplers: 1, buffers: [this.grassBuf, this.villageRows] });
     for (let k = 0; k < GRASS_FAR.length; k++) this.declare('grass ring ' + k, GRASS_RING[k], [fresh(H), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(M), { f: Sh }, fresh(V), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.farBuf[k], this.villageRows] });
-    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr)], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
+    this.declare('particles', PARTICLES, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(A), fresh(M), fresh(Wind), fresh(Grav), { f: K }, fresh(X), fresh(B), Kind, fresh(Gr), ...(dense?[fresh(Lf)]:[])], [], { samplers: 1, buffers: [this.particleBuf, this.censusBuf] });
     this.declare('probe', PROBE, [fresh(H), fresh(D), fresh(V), fresh(Lf), fresh(S), fresh(M), fresh(Wind), fresh(Grav), fresh(A), { f: K }], [], { samplers: 1, buffers: [this.probeBuf] });
     this.declare('folk probe', FOLK_PROBE, [fresh(H), fresh(D), fresh(V), fresh(S), fresh(X), fresh(Wind), fresh(Grav), fresh(E), fresh(Lf)], [], { samplers: 1, buffers: [this.folkIn, this.folkOut] });
     // (the far map, made from the seed map as it is finished, so the two are current together; it wraps as the seed map)
@@ -884,8 +886,8 @@ export class Sim {
     const b = world.brushes, st = this.streams; let ns = 0, heavy = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], o = ns * 8;
-      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = b[k + 7] === 0.25 ? 1 : 0; ns++; }
-      else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = 0; ns++; }
+      if (kind === 1 && b[k + 7] < 0.5 && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2]; st[o + 3] = b[k + 6]; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = b[k + 7] === 0.25 ? 1 : 0; st[o+7]=casterSafe && world.castPulses?.[i-1]?.tag==='throwWind' ? 1 : 0; ns++; }
+      else if (kind === 2 && (b[k + 4] !== 0 || b[k + 5] !== 0) && b[k + 6] > 0 && ns < 4) { st[o] = b[k]; st[o + 1] = b[k + 1]; st[o + 2] = b[k + 2] * 1.6; st[o + 3] = 13; st[o + 4] = b[k + 4]; st[o + 5] = b[k + 5]; st[o + 6] = 0; st[o+7]=0; ns++; }
       else if (kind === 4 && ((b[k + 7] > 0.5 && b[k + 7] < 1.5) || (b[k + 7] > 2.5 && b[k + 11] > 0)) && b[k + 6] > 0) heavy = 1;
     }
     for (let i = ns; i < 4; i++) st[i * 8 + 3] = 0;
@@ -930,7 +932,12 @@ export class Sim {
       const k = i * 12, kind = b[k + 3], strength = b[k + 6];
       if (strength <= 0) continue;
       if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1;
-      if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
+      // Mark only Gravity's circular fronts. Negative fan values still
+      // give the full circle in all world shaders. Keep this push out
+      // of the persistent wind grid sampled by the caster after landing.
+      if (casterSafe && kind===15 && world.castPulses?.[i-1]?.tag==='gravityRing') {
+        u[SIM_HEAD+k+11]=-1;
+      } else if (IMPACTS && kind === 15 && strength > strongest && b[k + 7] < b[k + 2] * 1.1 + 3.2) {
         ring = i + 1; strongest = strength;
       }
     }
@@ -1068,7 +1075,7 @@ export class Sim {
       enc.copyBufferToBuffer(this.probeBuf, 0, r.buf, 0, this.probeBytes);
       enc.copyBufferToBuffer(this.censusBuf, 0, r.buf, this.probeBytes, CENSUS_SLOTS * 4);
       r.x = this.probePoints[0]; r.z = this.probePoints[1];
-      this._pending = r; break;
+      r.cards=false; this._pending = r; break;
     }
     // what the people and animals asked about, to a free read-back buffer
     this._folkPending = null;
@@ -1100,6 +1107,14 @@ export class Sim {
     if (!r) return;
     enc.copyBufferToBuffer(ids,4,r.buf,this.probeBytes,4);
     enc.copyBufferToBuffer(ids,16,r.buf,this.probeBytes+64,4);
+    if(dense){
+      // Preserve the simulation's carry count. The companion count
+      // above replaces it in the normal, pre-existing readback layout.
+      const tail=this.probeBytes+CENSUS_SLOTS*4;
+      enc.copyBufferToBuffer(ids,4*(CARD_COMMAND+1),r.buf,tail,16);
+      enc.copyBufferToBuffer(this.censusBuf,0,r.buf,tail+4,4);
+      r.cards=true;
+    }
   }
 
   // Start the probe reads after the frame has been submitted.
@@ -1140,12 +1155,19 @@ export class Sim {
       const range = r.buf.getMappedRange();
       this.probe.set(new Float32Array(range, 0, this.probeBytes / 4));
       this.probeX = r.x; this.probeZ = r.z;
-      const c = this.census; c.set(new Uint32Array(range, this.probeBytes, CENSUS_SLOTS));
+      const c = this.census; c.set(new Uint32Array(range, this.probeBytes, c.length));
       r.buf.unmap(); r.busy = false;
       // after a jump to another place, the answers still on their way are about the old one: let them pass
       if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;
       // See-through layers, counted: all particle cards together, and the big soft puffs (spray, flame, smoke, steam).
       let all = 0; for (let k = 16; k < 31; k++) all += c[k];
+      if(dense && r.cards){
+        this.drawnCards=c[CENSUS_SLOTS];
+        this.peakCarried=Math.max(this.peakCarried,c[CENSUS_SLOTS+1]);
+        this.peakDrawn=Math.max(this.peakDrawn,this.drawnCards);
+        // Use the projected sizes after culling and overlap limits.
+        all=c[16]+c[CENSUS_SLOTS+3]/16;
+      }
       this.seeThrough = all / 65536; this.puffs = (c[22] + c[24] + c[25] + c[26]) / 65536;
       // ... and capped: new puffs are born freely up to one screen's worth, and not at all from two and a half.
       this.particleGate = Math.max(0, Math.min(1, (2.2 - this.puffs) / 1.4));

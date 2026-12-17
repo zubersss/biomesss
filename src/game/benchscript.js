@@ -252,7 +252,7 @@ export function costsScript(place = 'test', { settle = 0, light = false } = {}) 
 
 // One minute of actual play. Leave the governor and the sky running
 // throughout, including the climb through the storm. No part switches.
-export function flowScript(place, light) {
+export function flowScript(place, light, throws=false) {
   const p = COST_SPOTS[place] || COST_SPOTS.prairie;
   const spot = { face:p.yaw, pitch:.16 };
   const hold = (power, seconds, dir, t=.6) => ({ t, power, hold:seconds, dir, area:.23, pitch:.16 });
@@ -261,8 +261,15 @@ export function flowScript(place, light) {
       casts:light?[{ t:1, power:11, hold:3, area:.57, pitch:.32 }]:[] },
     { ...spot, name:'Whirl and release', dur:7, casts:[hold(WIND,4.5)] },
     { ...spot, name:'Gather and release', dur:7, casts:[hold(GRAV,4.5)] },
-    { ...spot, name:'Lift and crush', dur:7, casts:[hold(GRAV,2.5,[0,1]), hold(GRAV,2,[0,-1],4)] },
-    { ...spot, name:'Crosswind', dur:5, casts:[hold(WIND,3.5,[1,0])] },
+    ...(throws ? [
+      // Slide only after packing. First send it straight back past
+      // the player, then across the field while the debris is settling.
+      { ...spot, name:'Throw past camera', dur:6, casts:[{...hold(GRAV,3.35,[.03,-1],.23),slide:3,area:.39,pitch:.21}] },
+      { ...spot, name:'Throw across field', dur:6, casts:[{...hold(GRAV,3.35,[1,.12],.23),slide:3,area:.39,pitch:.21}] },
+    ] : [
+      { ...spot, name:'Lift and crush', dur:7, casts:[hold(GRAV,2.5,[0,1]), hold(GRAV,2,[0,-1],4)] },
+      { ...spot, name:'Crosswind', dur:5, casts:[hold(WIND,3.5,[1,0])] },
+    ]),
     { ...spot, name:'Storm', dur:8, casts:[{ t:.5, power:BOLT, hold:5.3, pitch:.08, area:1 }] },
     { name:'Climb through the storm', dur:19, fly:{ to:p.to, hold:{ height:300, pitch:.6 } } },
   ];

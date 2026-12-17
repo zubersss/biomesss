@@ -113,7 +113,7 @@ export class BenchDriver {
   // A cast: { t, power, hold (s; none = tap), area (0..1 on the size slider; 0.2 if none), dir: [right, up] on the pad (none: thumb stays put),
   //           realm and ability (the Sword, power 10: area is that ability's own slider place),
   //           str (how far it slides, 0..1; 1 if none),
-  //           pitch, yaw, sweep, jump }
+  //           slide (delay in seconds before moving the thumb), pitch, yaw, sweep, jump }
   update(t, dt, player, camera, nowMs) {
     const seg = this.seg; this.t = t;
     // ---- walking the waypoints
@@ -144,12 +144,15 @@ export class BenchDriver {
         if (holding.power === 10) { this.sword = true; this.realm = holding.realm || 1; this.ability = holding.ability || 0; this.area = a; this.swordAreas[(this.realm - 1) * 5 + this.ability] = a; p.cancelled = false; p.moved = !!holding.sweep; }
         else { this.sword = false; this.area = this.areaOf ? this.areaOf(a, holding.power) : a; }
         p.down = true; p.pressed = true; p.since = nowMs; p.heldMs = 0;
-        p.hasDir = !!holding.dir; p.dx = holding.dir ? holding.dir[0] : 0; p.dy = holding.dir ? holding.dir[1] : 0; p.mag = p.peak = holding.str === undefined ? 1 : holding.str;
+        p.hasDir = !!holding.dir && !holding.slide; p.dx = p.hasDir ? holding.dir[0] : 0; p.dy = p.hasDir ? holding.dir[1] : 0; p.mag = p.peak = holding.str === undefined ? 1 : holding.str;
         this._casting = holding;
         if (this.onCast) this.onCast(holding.power);
       } else this._casting = null;
     }
     if (p.down) p.heldMs = nowMs - p.since;
+    if(p.down && holding?.slide && holding.dir && t-holding.t>=holding.slide){
+      p.hasDir=true; p.dx=holding.dir[0]; p.dy=holding.dir[1];
+    }
     if (holding) {
       this.wantPitch = holding.pitch !== undefined ? holding.pitch : 0.16;
       if (holding.yaw !== undefined) wantYaw = holding.yaw;

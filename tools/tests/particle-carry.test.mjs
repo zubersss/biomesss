@@ -3,6 +3,8 @@ import test from 'node:test';
 globalThis.location={search:'?dawn=1'};
 const {Powers,GRAVITY,areaFor,SEND_MS}=await import('../../src/game/powers.js');
 const {BALL_HELD,BALL_DRIFT,BALL_THROW,DRIFT_SECONDS}=await import('../../src/game/particle-ball.js');
+const {BenchDriver}=await import('../../src/core/bench.js');
+const {flowScript}=await import('../../src/game/benchscript.js');
 
 function setup(enabled=true){
   const p=new Powers(new Float32Array(96));
@@ -27,6 +29,7 @@ test('ground gather follows aim, then drifts in the wind without another ground 
   const {p,a,tick,release}=setup();
   tick(150);
   assert.equal(a[6],BALL_HELD);
+  assert.equal(p.shake,0);
   assert.ok(a[3]>2.9 && a[3]<3.2 && a[4]>23);
   const x=a[0],r=a[3];
   release();
@@ -67,10 +70,48 @@ test('a driver rejection preserves the ordinary cast',()=>{
   assert.ok(p.pulses.some(q=>q.t>0));
 });
 test('a gravity tap does not leave a drifting ball',()=>{
-  const {tick,release,a}=setup();
+  const {tick,release,a,p}=setup();
   tick(2);
   release();
   assert.equal(a[6],0);
+  assert.equal(p.shake,0);
+  assert.ok(p.pulses.some(q=>q.tag==='gravityRing' && q.t>0));
+});
+test('when a gathered water ball lands its splash still reaches the world',()=>{
+  const {p}=setup();
+  p.wb.list.push({});
+  p.wb.update=()=>{p.wb.bursts.push({x:500,z:490,y:3,r:5,n:10,ice:0});};
+  p._waterBalls(1/30,-1,{down:false},500,3,490,3072);
+  assert.ok(p.pulses.some(q=>q.t>0 && q.args[3]===3));
+  assert.ok(p.pulses.some(q=>q.t>0 && q.args[3]===15 && q.tag==='gravityRing'));
+});
+test('phone throw route packs before the slide, then lands with a world-only shock',()=>{
+  const base=flowScript('prairie',true),stress=flowScript('prairie',true,true);
+  const seconds=script=>script.reduce((n,s)=>n+s.dur,0);
+  assert.equal(seconds(stress),seconds(base));
+  const player={x:500,y:3,z:500,inWater:0},aim={x:500,y:3,z:490,hit:true};
+  const driver=new BenchDriver(),cam={yaw:0,pitch:.16,sens:1};
+  const p=new Powers(new Float32Array(96));
+  const shots=stress.filter(seg=>seg.casts?.some(c=>c.slide));
+  assert.equal(shots.length,2);
+  for(const seg of shots){
+    driver.begin(seg);
+    let held=0,thrown=0,hit=false;
+    for(let i=0;i<Math.round(seg.dur*30);i++){
+      driver.update(i/30,1/30,player,cam,i*1000/30);
+      p.update(1/30,driver,player,aim,0,3072);
+      driver.take();
+      const mode=p.particleBall.data[6];
+      if(mode===BALL_HELD)held++;
+      if(mode===BALL_THROW){
+        assert.ok(held>65);
+        thrown++;
+      }
+      if(thrown && p.pulses.some(q=>q.tag==='gravityRing'&&q.t>0))hit=true;
+      assert.equal(p.shake,0);
+    }
+    assert.ok(held>65 && thrown>55 && hit,JSON.stringify({held,thrown,hit}));
+  }
 });
 for(const launch of [false,true])test('preview releases a '+(launch?'throw':'drifting ball'),()=>{
   const {p,a,tick,cast}=setup();
