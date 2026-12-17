@@ -105,13 +105,14 @@ import {
   radiusOf,
   rainDemo,
   reach,
+  sward,
   tempest,
   terrainDetail,
   twilight,
   weatherOn,
   wideLight,
   windProfile
-} from "./chunk.HD4CHIQO.js";
+} from "./chunk.SBBNPGMS.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -16267,6 +16268,8 @@ function landscape(scene, map, light) {
   const grass = new Color(map.meta.id === "jungle" ? 5472319 : 10069077);
   const rock = new Color(8878442), sand = new Color(14399350), snow = new Color(15988222);
   const c = new Color(), water = new Color(4685458);
+  const turf = new Color(8298307);
+  const flowers = [14266194, 16050907, 16773057, 15248690].map((rgb) => new Color(rgb));
   for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
     const g2 = new PlaneGeometry(tile, tile, n, n).rotateX(-Math.PI / 2);
     const p = g2.attributes.position, colors = new Float32Array(p.count * 3);
@@ -16277,7 +16280,15 @@ function landscape(scene, map, light) {
       const wet = map._bilinear(map.layers, a, b, 4, 3);
       if (depths) depths[i] = wet;
       p.setY(i, h + wet);
-      c.copy(grass).lerp(sand, Math.min(1, map._bilinear(map.layers, a, b, 4, 0) * 2));
+      c.copy(grass);
+      if (sward && map.tall) c.lerp(turf, 0.78 * map._bilinear(map.tall, a, b) / 255);
+      if (sward && map.bloom) {
+        const x0 = Math.min(map.n - 1, Math.max(0, Math.floor(a / map.cell)));
+        const z0 = Math.min(map.n - 1, Math.max(0, Math.floor(b / map.cell)));
+        const kind = map.bloomKind?.[z0 * map.n + x0] || 0;
+        c.lerp(flowers[kind] || flowers[0], (kind ? 0.52 : 0.18) * map._bilinear(map.bloom, a, b) / 255);
+      }
+      c.lerp(sand, Math.min(1, map._bilinear(map.layers, a, b, 4, 0) * 2));
       c.multiplyScalar(0.76 + 0.14 * Math.sin(a * 0.114 + b * 0.073) + 0.12 * Math.cos(b * 0.18 - a * 0.12));
       if (terrainDetail) {
         const slope = Math.hypot(map.solidAt(a + 3, b) - h, map.solidAt(a, b + 3) - h) / 3;

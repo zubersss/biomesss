@@ -3468,6 +3468,8 @@ var swath = fields && q.get("swath") !== "0";
 var skim = swath && q.get("skim") !== "0";
 var rooted = fields && q.get("rooted") !== "0";
 var wild = swath && q.get("wild") !== "0";
+var sward = dawn && rooted && wild && q.get("sward") !== "0";
+var shoots = boughs && q.get("shoots") !== "0" && q.get("trees") !== "block";
 var packing = orbit && q.get("packing") !== "0";
 var grains = dawn && q.get("grains") !== "0";
 var scatter2 = q.get("scatter") !== "0";

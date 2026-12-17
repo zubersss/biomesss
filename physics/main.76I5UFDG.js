@@ -170,6 +170,7 @@ import {
   saturate,
   scatter,
   shadowRadius,
+  shoots,
   sizeLabel,
   skim,
   skyFit,
@@ -180,6 +181,7 @@ import {
   startResolution,
   steadySky,
   stillClouds,
+  sward,
   swath,
   swordAreaFor,
   swordSlider,
@@ -198,7 +200,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.HD4CHIQO.js";
+} from "./chunk.SBBNPGMS.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -10587,10 +10589,10 @@ fn seaAt(q : vec2f) -> f32 {
 `
 );
 var FLORA_GRID = 160;
-var FLORA_TILE = 16;
+var FLORA_TILE = sward ? 8 : 16;
 var FLORA_CELL = 384 / (wild ? 320 : 872);
 var GIANT_GRID = 128;
-var GIANT_TILE = 16;
+var GIANT_TILE = sward ? 8 : 16;
 var GIANT_CELL = 384 / 295;
 var GIANT_TALL = [0, 2.6, 2.2, 4.2];
 var GIANT_HEAD = [0, 0.48, 0.6, 0.72];
@@ -10620,7 +10622,9 @@ fn floraTone(q : vec2f) -> vec2f {
   let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
   let first = ${fields ? "0.025 + 0.95 * smoothstep(0.45, 0.64, a)" : "0.08 + 0.84 * smoothstep(0.32, 0.68, a)"};
   let second = (1.0 - first) * (${fields ? "0.04 + 0.92 * smoothstep(0.34, 0.54," : "0.12 + 0.76 * smoothstep(0.32, 0.68,"} flNoise(q / 25.0, 3u)));
-  return vec2f(first, first + second);
+  ${sward ? `// Keep occasional contrasting wildflowers in each drift.
+  // Both representations compare the same stable seed with these cuts.
+  return vec2f(.064,.186)+.75*vec2f(first,first+second);` : "return vec2f(first, first + second);"}
 }
 // Which kind of flower grows at a spot (from the map): 0 the place's small flowers, 1 giant dandelion, 2 giant daisy, 3 sunflower.
 // (This needs a picture called tKind where it is used.)
@@ -13281,7 +13285,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
-  ${wild && !giant ? `// Skip the unused corners before looking up villages or soil.
+  ${sward ? `// The buffer scrolls in whole cells. Its live edge follows
+  // the eye continuously, independent of yaw and tile ownership.
+  let room=sq.w-distance(q,U.cam.xz);
+  if(room<=.3){flowers[slot]=o;return;}` : wild && !giant ? `// Skip the unused corners before looking up villages or soil.
   let middle=(sq.xy+vec2f(f32(GRID)*.5))*cs;
   let room=sq.w-distance(q,middle);
   if(room<=.25+6.*r2){flowers[slot]=o; return;}` : ""}
@@ -13305,15 +13312,22 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
   // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
-  ${wild && !giant ? `let fade=smoothstep(.25,14.,room-6.*r2);` : `let mid = (sq.xy + vec2f(f32(GRID) * 0.5)) * cs;
+  ${sward ? `let fade=smoothstep(.3,${giant ? "20." : "24."},room-3.*r2);` : wild && !giant ? `let fade=smoothstep(.25,14.,room-6.*r2);` : `let mid = (sq.xy + vec2f(f32(GRID) * 0.5)) * cs;
   let rim = sq.w - distance(q, mid);
   let fade=smoothstep(${giant ? "0.5, 14.0" : "0.3, 7.0"}, rim);`}
-  var scale = (${giant ? "0.82 + 0.36" : "0.72 + 0.6"} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * fade;
+  var scale = (${giant ? "0.82 + 0.36" : "0.72 + 0.6"} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * ${sward ? "sqrt(fade)" : "fade"};
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? "0.7, 1.8" : "0.08, 0.4"}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
   ${giant ? "" : "scale *= 1.0 - bare;"}
   ${swath && !giant ? "scale*=smoothstep(.18,1.5,distance(q,U.cam.xz)+max(0.,U.cam.y-h-1.3));" : ""}
+  ${sward && giant ? `// Fade only stems that would stand directly in the
+  // sightline. The plant's simulated state is untouched.
+  let lane=U.probes[0].xy-U.cam.xz;
+  let u=clamp(dot(q-U.cam.xz,lane)/max(.01,dot(lane,lane)),0.,1.);
+  let high=smoothstep(4.,7.,U.cam.y-h);
+  let gap=distance(q,U.cam.xz+lane*u);
+  scale*=mix(smoothstep(.50,1.30,gap)*smoothstep(.35,1.34,distance(q,U.cam.xz)),1.,high);` : ""}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -13334,7 +13348,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(b.y, b.z, b.w, s.w);
-  o.d = vec4f(tone, f32(kind) + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));         // (its kind, and after the point its own number)
+  o.d = vec4f(tone, f32(kind) + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  ${sward ? `// Store the stem's height separately from the fading head
+  // radius. Its projected twin comes in at the same height above grass.
+  o.d.w=scale*inverseSqrt(max(.17,fade))*(1.+.12*max(-.5,o.d.w));` : ""}
   flowers[slot] = o;
 }
 `
@@ -22441,7 +22458,7 @@ var fieldColour = (
       ${wild ? `// Aerial pixels contain many grass tips. Keep their mean
       // light level, varying gently with the length of grass below.
       let meadowDistance=smoothstep(.16,1.96,px);
-      wave=mix(wave,.21+.24*nFar.g+.17*gk,meadowDistance*.79);` : ""}
+      wave=mix(wave,.21+.24*nFar.g+.17*gk,meadowDistance*${sward ? ".29" : ".79"});` : ""}
       gustK=wave*smoothstep(0.2,5.6,windSpeed)*(1.0-smoothstep(6.0,17.0,px));` : `let band=dot(gw-F.drift.xy,windDir)/55.0 + nFar.g*1.5 + m1.r*.9;
       let wave=smoothstep(.3,1.0,.5+.5*sin(band*6.2832));
       gustK=wave*smoothstep(.45,.76,nFar.a)*smoothstep(1.0,7.0,windSpeed)*(1.0-smoothstep(25.0,60.0,px));`}
@@ -22449,7 +22466,7 @@ var fieldColour = (
         (1.0-sandCover*(1.0-grown))*(1.0-smoothstep(.7,1.3,slope))*(1.0-smoothstep(1.5,3.0,abs(E.y)));
       if (bare && coverage>.001) {
         // Keep the large-scale biome colour aligned with the near blades.
-        let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+(nFar.a-.5)*.34+(nMid.g-.5)*.11+
+        let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+${sward ? "(flNoise(gw/31.,55u)-.5)*.30+(nMid.g-.5)*.12" : "(nFar.a-.5)*.34+(nMid.g-.5)*.11"}+
           clamp(hollow*.08,-.25,.25)+farDry,0.0,1.0);
         let straw=${fields ? "clamp(dry*dry*1.18+.05-.18*wet,0.0,1.0)" : "dry"};
         var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(${swath ? "straw*(.68+.32*straw)" : "straw"},.12,.85*ovg));
@@ -22494,7 +22511,18 @@ var fieldColour = (
         gc+=vec3f(.053,.078,.008)*brushed*(.43+edge);
         ` : "gc*=1.+(tuftDetail-.5)*.51*smoothstep(.06,.40,px);"}
         let under=smoothstep(.25,13.,F.flora[7].z-distance(xz,F.flora[7].xy));
-        gc*=mix(${wild ? ".75,.68" : ".87,.63"},under);` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
+        ${sward ? `// Carry the lit shoulders and shaded bases of the physical
+        // ribbons out through the last ring using the existing mip samples.
+        let foldLight=smoothstep(.22,.78,wave+.31*(nMid.b-.5));
+        let ridge=thickness*(.14+.86*foldLight);
+        let lay=clamp(length(lodged),0.,1.);
+        let fibreLine=smoothstep(.26,.78,tuftDetail+.29*(nMid.a-.5));
+        let upLight=mix(vec3f(.158,.394,.061),vec3f(.69,.502,.108),straw);
+        let warmed=mix(gc,upLight,thickness*(.11+.18*ridge+.124*fibreLine));
+        gc=mix(gc,warmed,1.-.82*under);
+        gc*=mix(.77+.12*fibreLine+.22*ridge,.64+.07*fibreLine,under);
+        gc=mix(gc,gc*vec3f(.73,.81,.73)+vec3f(.027,.029,.009),lay*.68);
+        ` : `gc*=mix(${wild ? ".75,.68" : ".87,.63"},under);`}` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
         gc*=1.0-.42*under;
         gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));`}
         c=mix(c,gc,coverage);
@@ -23767,7 +23795,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       }
       ${meadow ? `if (kind == 0) {
         eyeR = 0.23;
-        ${wild ? "headR=F.flora[2].w*1.52; tall=F.flora[3].w*1.19; band=18.;" : ""}
+        ${sward ? "headR=F.flora[2].w*1.73; tall=F.flora[3].w*1.31; band=23.;" : wild ? "headR=F.flora[2].w*1.52; tall=F.flora[3].w*1.19; band=18.;" : ""}
         headH = tall;
       } else if (kind == 3) {
         c0=vec3f(0.87,0.49,0.046); c1=c0; c2=c0;
@@ -23778,7 +23806,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${wild ? `// Inside the model region a second projected head is hidden.
       // Limit the four-cell lookup to the handoff and the fields beyond.
       let outside=1.-smoothstep(6.,band,sq.z-distance(xz,sq.xy));` : ""}
-      let fine = select(${wild ? "outside * (1.0 - smoothstep(.16,.40,px))" : "1.0 - smoothstep(0.10 * big, 0.28 * big, px)"}, 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
+      let fine = select(${sward ? "outside * (1.0 - smoothstep(.29,.68,px))" : wild ? "outside * (1.0 - smoothstep(.16,.40,px))" : "1.0 - smoothstep(0.10 * big, 0.28 * big, px)"}, 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
       let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
@@ -23841,7 +23869,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       if (kind > 0) { cover *= mix(0.92, 0.85, smoothstep(0.1, 0.9, view.y)); }      // (0.85, 0.6 until build 903)
       ${wild ? `// Integrate the small heads' footprint as they disappear into
       // a pixel. Let Bloom thicken it without dyeing the entire meadow.
-      if(kind==0){cover*=.23+.18*carpet;}` : ""}
+      if(kind==0){cover*=${sward ? ".37+.19*carpet" : ".23+.18*carpet"};}` : ""}
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
@@ -23906,7 +23934,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         if (kind > 0) { dcol = mix(stems * (select(0.36, 0.9, kind == 1) + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
         ${meadow ? `else {
           // A bloom smaller than a pixel contributes tint rather than flashing.
-          let tiny=smoothstep(0.52,1.45,px/headR);
+          let tiny=smoothstep(${sward ? "1.28,3.1" : "0.52,1.45"},px/headR);
           dcol=mix(dcol,fcol,tiny*0.65);
           dcov=mix(dcov,cover,tiny*0.68);
         }` : ""}
@@ -23916,7 +23944,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (where they are drawn one by one a dab is the plant's leaves on the ground, not its flowers: those stand above
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
       let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
-      let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
+      let inSquare = ${sward ? "smoothstep(3.,select(25.,21.,kind>0),rim)" : "smoothstep(select(0.3, 0.5, kind > 0), band, rim)"};
       ${fields ? `// Beyond a single resolved head, trade its area for a drift
       // of colour. Wind, water, frost, fire and detachment still apply below.
       if (kind == 0) {
@@ -23926,8 +23954,16 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         ${wild ? `// Use the same mip-filtered field variation as the grass.
         // The visible heads already come from the world lattice above.
         let speck=smoothstep(.26,.85,mix(nMid.b,nFar.b,smoothstep(.48,1.9,px)));
+        ${sward ? `// Beyond individual heads, preserve drifts of the actual
+        // species. Subpixel patches converge to their mean colour.
+        let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
+        let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
+        let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);
+        let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
+        let drift=mix(driftColour,localColour,.64*(1.-smoothstep(.65,2.1,px)));
+        fcol=mix(fcol,drift*(.95+.30*bed),patchWeight*.92);` : `
         let flecks=(.016+.018*ribbon+.078*speck*speck)*patchWeight;
-        fcol=mix(fcol,driftColour*(.94+.23*speck),patchWeight*.5);
+        fcol=mix(fcol,driftColour*(.94+.23*speck),patchWeight*.5);`}
         cover=max(cover,flecks);` : swath ? `// Mip-filtered flecks keep the head/leaf contrast in a
         // meadow visible after individual stems are smaller than a pixel.
         let clump=mix(nMid.b,nFar.b,smoothstep(1.2,3.2,px));
@@ -24945,8 +24981,9 @@ function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part,
     return m.vert(px, py, pz, n[0], n[1], n[2], w, part, u, vv);
   };
   const wm = wind0 + (wind1 - wind0) * 0.52;
-  const bL = pt(0, -0.78, 0.08, -0.32, wind0);
-  const bR = pt(0, 0.78, 0.08, -0.32, wind0);
+  const baseCup = shoots && [7, 11, 13, 23, 25].includes(Math.floor(part)) ? 0 : -0.32;
+  const bL = pt(0, -0.78, 0.08, baseCup, wind0);
+  const bR = pt(0, 0.78, 0.08, baseCup, wind0);
   const mL = pt(0.52, -1, 0.14, -0.4, wm);
   const mM = pt(0.52, 0, 0.14, 0.44, wm);
   const mR = pt(0.52, 1, 0.14, -0.4, wm);
@@ -24958,6 +24995,35 @@ function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part,
   m.tri(mL, mM, tL);
   m.tri(mM, mR, tR);
   m.tri(mM, tR, tL);
+}
+function spray(m, root, parent, part, weight, length, count, salt, crown, radii) {
+  const az = Math.atan2(root[2] - parent[2], root[0] - parent[0]);
+  const thorn2 = part === 7, birch2 = part === 23;
+  for (let j = 0; j < count; j++) {
+    const k = j % 3, turn2 = (k === 0 ? 0 : k === 1 ? -1.15 : 1.21) + (j >= 3 ? 2.53 : 0);
+    const a = az + turn2 + 0.29 * jit(salt, j);
+    const pitch = (thorn2 ? 0.21 : k === 0 ? 0.69 : k === 1 ? 0.13 : 0.44) + 0.24 * jit(salt + 12, j);
+    const v = Math.cos(pitch), len2 = length * (0.97 + 0.14 * jit(salt + 31, j));
+    const roll = (thorn2 ? 0.31 : k === 0 ? 0.87 : 0.52) * ((j + salt) % 2 > 1 ? 1 : -1) + 0.26 * jit(salt + 9, j);
+    const tip = Math.min(1, weight + 0.33 + 0.15 * Math.abs(jit(salt + 7, j)));
+    branchCard(
+      m,
+      root,
+      [Math.cos(a) * v, Math.sin(pitch), Math.sin(a) * v],
+      len2 * (birch2 ? 0.87 : 0.99),
+      len2,
+      thorn2 ? 0.085 : birch2 ? 0.36 : 0.16,
+      0.23,
+      crown,
+      radii,
+      part + 0.53 + 0.27 * jit(salt + 2, j),
+      weight,
+      tip,
+      roll,
+      (salt + j & 1) === 1,
+      0.26
+    );
+  }
 }
 function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spread = 1, upBias = 0.2) {
   for (let i = 0; i < count; i++) {
@@ -25530,6 +25596,23 @@ function birch(far = false) {
     [[0.15, 9.6, 0.01], [0.25, 11.8, 1.15], [0.4, 13.1, 1.45]]
   ];
   const cC = [0.12, 9.6, 0], cR = [3.6, 4, 3.6];
+  if (shoots) {
+    const trunk = [0.12, 12.2, -0.02];
+    limbs.forEach(([a, mid, tip], i) => {
+      if (far && i % 2) return;
+      if (far) limb(m, a, tip, 0.095, 22, 0.18, 0.55);
+      else {
+        tube(m, [[...a, 0.086], [...mid, 0.048], [...tip, 0.019]], 4, 22, (t) => 0.18 + 0.44 * t);
+        const az = Math.atan2(tip[2] - a[2], tip[0] - a[0]) + (i % 2 ? -0.78 : 0.78);
+        const sub3 = [mid[0] + Math.cos(az), mid[1] + 0.65, mid[2] + Math.sin(az)];
+        limb(m, mid, sub3, 0.038, 22, 0.4, 0.59);
+        spray(m, sub3, mid, 23, 0.59, 1.87, 2, 15 + i, cC, cR);
+      }
+      spray(m, tip, mid, 23, far ? 0.55 : 0.62, far ? 2.64 : 2.12, 3, 19 + i, cC, cR);
+    });
+    spray(m, trunk, [0.15, 9, 0.35], 23, 0.32, 2.1, far ? 3 : 5, 43, cC, cR);
+    return m;
+  }
   if (far) {
     limbs.slice(0, 4).forEach((L3) => limb(m, L3[0], L3[2], 0.09, 22, 0.25, 0.55));
     [[1.8, 8.6, 0.8, 1.8, 1.6], [-1.6, 9.2, 1.1, 1.9, 1.7], [-0.9, 10, -1.7, 1.8, 1.6], [1.2, 10.8, -1.3, 1.9, 1.7], [0.1, 12, 0.2, 2.2, 1.8]].forEach((c, i) => bough(m, c, c[3], c[4], 23, 0.65 + 0.05 * i, 12 + i * 2.7, cC, cR, 5));
@@ -25564,6 +25647,23 @@ function oak(far = false) {
     [[0.2, 8.4, 0.4], [0.5, 11.4, 0.7], 2.7, 1.8]
   ];
   const cC = [0.2, 9.8, 0], cR = [5.8, 3.6, 5.8];
+  if (shoots) {
+    branches.forEach(([mid, tip, rx], i) => {
+      if (far) limb(m, fork, tip, 0.22, 24, 0.12, 0.42);
+      else {
+        tube(m, [[...fork, 0.26], [...mid, 0.18], [...tip, 0.086]], 5, 24, (t) => 0.12 + 0.3 * t);
+        const az = Math.atan2(tip[2] - fork[2], tip[0] - fork[0]);
+        for (const s of [-1, 1]) {
+          const a = az + s * 0.83;
+          const sub3 = [mid[0] + Math.cos(a) * 1.92, mid[1] + 0.74 + 0.46 * s, mid[2] + Math.sin(a) * 1.92];
+          limb(m, mid, sub3, 0.095, 24, 0.27, 0.48);
+          spray(m, sub3, mid, 25, 0.48, rx * 1.18, 3, 35 + 3 * i + s, cC, cR);
+        }
+      }
+      spray(m, tip, mid, 25, 0.42, rx * (far ? 1.7 : 1.39), far ? 3 : 4, 13 + i, cC, cR);
+    });
+    return m;
+  }
   if (far) {
     branches.forEach(([, tip]) => limb(m, fork, tip, 0.22, 24, 0.12, 0.4));
     branches.forEach(([, tip, rx, ry], i) => bough(m, [tip[0], tip[1] + 0.6, tip[2]], rx * 1.15, ry * 1.1, 25, 0.64 + 0.05 * i, 22 + i * 2.9, cC, cR, 6));
@@ -25676,10 +25776,21 @@ function thorn(far = false) {
     tube(m, [[fork[0], fork[1], fork[2], 0.14], [mid[0], mid[1], mid[2], 0.095], [end[0], end[1], end[2], 0.055]], 4, 6, (t) => 0.12 + 0.3 * t);
     for (const tw of [-0.58, 0.52]) {
       const ta = az + tw;
-      limb(m, end, [end[0] + Math.cos(ta) * 1.35, end[1] + 0.48, end[2] + Math.sin(ta) * 1.35], 0.038, 6, 0.4, 0.62);
+      limb(m, end, [end[0] + Math.cos(ta) * 1.35, end[1] + 0.48, end[2] + Math.sin(ta) * 1.35], 0.038, 6, shoots ? 0.42 : 0.4, 0.62);
     }
   }
   const cC = [0, 5.25, 0], cR = [4.9, 1.3, 4.9];
+  if (shoots) {
+    L3.forEach((end, i) => {
+      const az = Math.atan2(end[2], end[0]);
+      spray(m, end, fork, 7, 0.42, far ? 3.65 : 2.95, far ? 3 : 2, 22 + i, cC, cR);
+      if (!far) for (const tw of [-0.58, 0.52]) {
+        const bud = [end[0] + Math.cos(az + tw) * 1.35, end[1] + 0.48, end[2] + Math.sin(az + tw) * 1.35];
+        spray(m, bud, end, 7, 0.62, 2.12, 1, 41 + i + tw, cC, cR);
+      }
+    });
+    return m;
+  }
   THORN_PADS.forEach(([x, y, z, rx, ry], i) => {
     const wPad = i >= 8 ? 0.8 : i >= THORN_OUTER ? 0.75 : 0.9;
     if (far) {
@@ -25728,9 +25839,11 @@ function broadleaf(far = false) {
       tube(m, [[fork[0], fork[1], fork[2], 0.24], [mid[0], mid[1], mid[2], 0.17], [t[0], t[1], t[2], 0.1]], 5, 10, (u) => 0.14 + 0.28 * u);
       const az = Math.atan2(t[2], t[0]);
       for (const da of [-0.62, 0.6]) {
-        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.2, mid[1] + 1.55, mid[2] + Math.sin(az + da) * 2.2], 0.09, 10, 0.3, 0.52);
+        const sub3 = [mid[0] + Math.cos(az + da) * 2.2, mid[1] + 1.55, mid[2] + Math.sin(az + da) * 2.2];
+        limb(m, mid, sub3, 0.09, 10, shoots ? 0.28 : 0.3, 0.52);
+        if (shoots) spray(m, sub3, mid, 11, 0.52, 3.12, 2, 51 + i + da, [0.3, 12, 0], [6, 3.2, 6]);
       }
-    } else if (i < 4) limb(m, fork, t, 0.22, 10, 0.14, 0.42);
+    } else if (i < 4 || shoots) limb(m, fork, t, 0.22, 10, 0.14, 0.42);
   });
   const cC = [0.3, 12, 0], cR = [6, 3.2, 6];
   const cl = [
@@ -25745,10 +25858,12 @@ function broadleaf(far = false) {
     [-1.6, 10.1, 3.1, 2.3, 1.4]
   ];
   if (far) {
-    cl.slice(0, 6).forEach((c, i) => bough(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, i * 3.1 + 1, cC, cR, 6));
+    if (shoots) tips.forEach((p, i) => spray(m, p, fork, 11, 0.42, 5.08, 3, 3 + i, cC, cR));
+    else cl.slice(0, 6).forEach((c, i) => bough(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, i * 3.1 + 1, cC, cR, 6));
     return m;
   }
-  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 0.96, i < 5 ? 5 : 4, cC, cR, 11, 0.7 + 0.05 * i, i * 3.1 + 1, 1.02, 0.22));
+  if (shoots) tips.forEach((p, i) => spray(m, p, fork, 11, 0.42, 3.96, 4, 3 + i, cC, cR));
+  else cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 0.96, i < 5 ? 5 : 4, cC, cR, 11, 0.7 + 0.05 * i, i * 3.1 + 1, 1.02, 0.22));
   const vines = [[2.8, 10.1, 0.6, 6.2], [-2.2, 10.3, 1.8, 7.2], [-1.1, 9.8, -2.4, 5.4], [1.4, 10.8, -1.2, 7.6], [-2.7, 9.9, -0.4, 5.8]];
   vines.forEach(([vx, vy, vz, vl], i) => vineCurtain(m, [vx, vy, vz], vl, 0.68, 0.35, 0.92, i * 2.3 + 1.1));
   return m;
@@ -25767,7 +25882,7 @@ function kapok(far = false) {
   m.trunk = m.idx.length;
   const fork = [0.28, 21.6, 0.1];
   const tips = [[7.4, 26.2, 1.2], [-5.8, 26.6, 4.8], [-3.4, 25.8, -6.4], [4.4, 27, -5], [0.6, 27.8, 6.2], [-4.8, 25.4, -1.6]];
-  tips.forEach((t) => {
+  tips.forEach((t, i) => {
     const mid = [fork[0] + (t[0] - fork[0]) * 0.55, fork[1] + (t[1] - fork[1]) * 0.62, fork[2] + (t[2] - fork[2]) * 0.55];
     if (far) {
       limb(m, fork, t, 0.34, 12, 0.08, 0.3);
@@ -25775,8 +25890,11 @@ function kapok(far = false) {
     }
     tube(m, [[fork[0], fork[1], fork[2], 0.34], [mid[0], mid[1], mid[2], 0.22], [t[0], t[1], t[2], 0.12]], 5, 12, (u) => 0.08 + 0.26 * u);
     const az = Math.atan2(t[2], t[0]);
-    limb(m, mid, [mid[0] + Math.cos(az + 0.72) * 3.4, mid[1] + 1.4, mid[2] + Math.sin(az + 0.72) * 3.4], 0.14, 12, 0.22, 0.42);
-    limb(m, mid, [mid[0] + Math.cos(az - 0.72) * 3.4, mid[1] + 1.2, mid[2] + Math.sin(az - 0.72) * 3.4], 0.14, 12, 0.22, 0.42);
+    for (const da of [0.72, -0.72]) {
+      const sub3 = [mid[0] + Math.cos(az + da) * 3.4, mid[1] + (da > 0 ? 1.4 : 1.2), mid[2] + Math.sin(az + da) * 3.4];
+      limb(m, mid, sub3, 0.14, 12, shoots ? 0.21 : 0.22, 0.42);
+      if (shoots) spray(m, sub3, mid, 13, 0.42, 4.79, 2, 46 + i + da, [0.3, 27.8, 0], [10.6, 2.8, 10.6]);
+    }
   });
   const cC = [0.3, 27.8, 0], cR = [10.6, 2.8, 10.6];
   const cl = [
@@ -25789,10 +25907,12 @@ function kapok(far = false) {
     [0.3, 29.2, 0, 5.2, 1.9]
   ];
   if (far) {
-    cl.forEach((c, i) => bough(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.6 + 0.05 * i, 7 + i * 2.3, cC, cR, 6));
+    if (shoots) tips.forEach((p, i) => spray(m, p, fork, 13, 0.3, 6.9, 3, 21 + i, cC, cR));
+    else cl.forEach((c, i) => bough(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.6 + 0.05 * i, 7 + i * 2.3, cC, cR, 6));
     return m;
   }
-  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 1.02, i === 6 ? 8 : 6, cC, cR, 13, 0.6 + 0.05 * i, 7 + i * 2.3, 1.04, 0.24));
+  if (shoots) tips.forEach((p, i) => spray(m, p, fork, 13, 0.34, 5.92, 3, 21 + i, cC, cR));
+  else cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 1.02, i === 6 ? 8 : 6, cC, cR, 13, 0.6 + 0.05 * i, 7 + i * 2.3, 1.04, 0.24));
   for (let e = 0; e < 7; e++) {
     const az = e / 7 * Math.PI * 2 + 0.4, ca = Math.cos(az), sa = Math.sin(az);
     branchCard(m, [fork[0] + ca * 0.25, fork[1] + 0.1, fork[2] + sa * 0.25], [ca * 0.82, 0.56, sa * 0.82], 1.55, 2.45, 0.35, 0.28, [fork[0], fork[1] + 0.8, fork[2]], [2.4, 1.8, 2.4], 15 + 0.3 + 0.5 * (e / 7), 0.16, 0.45, 0.18 * jit(e, 2), (e & 1) === 1, 0.24);
@@ -26568,6 +26688,8 @@ fn smallReachOf(part : i32) -> f32 {
   var limp = 0.5;
   if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (palmP && kind == 0) { limp = 1.1 * size; } else if (palmP && kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   var gust = 1.0;
+  ${shoots ? `let sprayLeaf = isCard && (part==7 || part==11 || part==13 || part==23 || part==25);
+  if(sprayLeaf){limp=mix(1.3,.68,a.z)*size;}` : ""}
   if (kind <= 1 || straight) {
     let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
     let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
@@ -26580,7 +26702,7 @@ fn smallReachOf(part : i32) -> f32 {
   let lean = wf * bend;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
-  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12 * gust) * a.x * size; }
+  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12 * gust) * a.x * size${shoots ? " * select(1.,a.z,sprayLeaf)" : ""}; }
   if (palmP && kind == 1) {
     let rel = p0.xz - pCr.xz; let fd = rel / max(length(rel), 1e-3);
     let fdw = vec2f(ca * fd.x - sa * fd.y, sa * fd.x + ca * fd.y);
@@ -29882,14 +30004,54 @@ var Plants = class {
 var meadow_shapes_default = { tall: [[89, -21, 126, -27, 262, 25, 995, -1577], [9, 1, 22, 35, -4, 171, 995, 2920], [-33, -101, -36, -138, 28, -260, 995, 126], [34, 113, 48, 106, 63, 279, 976, 2228], [-94, -87, -105, -75, -199, -232, 976, -1365], [-66, 5, -60, 21, -219, 98, 976, -2919], [72, -75, 84, -63, -50, 19, 976, -3001], [-11, -48, -39, -50, -28, -169, 902, 228], [104, 70, 129, 91, 267, 47, 901, -2035], [101, -125, 121, -134, 257, -174, 899, 240], [-107, 111, -122, 103, -201, 210, 863, -2608], [19, -84, 26, -92, 61, -118, 609, 1050], [-144, 18, -158, 9, -202, -2, 601, 1716], [-13, 121, -32, 125, -60, 151, 520, 420]], thin: [[-44, -78, -113, -85, -210, -128, 1005, -397], [57, -62, 73, -129, 129, -219, 1005, 1309], [16, 46, 47, 111, 61, 218, 1004, -2521], [42, -162, 79, -223, 158, -294, 990, 1597], [48, 136, 89, 164, 166, 474, 881, -2992], [-140, -5, -194, 23, -283, 39, 846, -997], [28, -238, 16, -292, 22, -375, 779, 829], [-101, 158, -112, 213, -152, 286, 779, -1885], [101, 51, 151, 67, 216, 111, 734, 2931], [-13, -95, -4, -73, 5, -27, 708, -210], [-109, -134, -154, -147, -216, -189, 683, -225], [-54, -23, -210, 81, -437, 208, 446, -1346], [43, 6, 231, 8, 490, 32, 446, 2395], [-16, -125, -172, -230, -375, -392, 446, -162], [-10, 108, 6, 283, -2, 438, 402, -2370], [57, 74, 111, 99, 453, 335, 397, 2957], [20, 156, 38, 178, 78, 363, 376, -2481], [-49, 73, -43, 101, -85, 285, 374, -2043], [-59, 15, -101, 58, -348, 224, 367, -1409], [32, -111, -10, -154, -191, -391, 365, 180], [77, -30, 110, -64, 291, -210, 288, 3022], [-109, -37, -143, -34, -416, -61, 270, -631], [-109, 137, -116, 152, -205, 241, 266, -1306], [-115, -83, -130, -77, -249, -77, 253, -525]], cup: [-303, 179, -15, -216, 182, -105, -202, 189, -273, -59, 188, -263, 21, 186, -206, 113, 187, -251, 241, 186, -242, 228, 177, -34, 304, 172, 68, 294, 166, 219, 122, 167, 216, 35, 162, 333, -88, 163, 324, -162, 169, 192, -315, 172, 152] };
 
 // src/gpu/meadow-forms.js
+function stemLeaves(m, detail, sunflower2) {
+  if (detail === 2) return;
+  const n = sunflower2 ? detail ? 3 : 5 : detail ? 1 : 3;
+  for (let i = 0; i < n; i++) {
+    const a = 0.42 + i * 2.399963, dx = Math.cos(a), dz = Math.sin(a);
+    const t = (sunflower2 ? 0.25 : 0.26) + i * (sunflower2 ? 0.134 : 0.184);
+    const len2 = (sunflower2 ? 0.61 : 0.34) * (1 - 0.081 * i);
+    const point = (along, across, rise) => {
+      const width = len2 * across * (sunflower2 ? 0.37 : 0.24);
+      return m.vert(
+        dx * along * len2 - dz * width,
+        t,
+        dz * along * len2 + dx * width,
+        across,
+        rise * len2,
+        along,
+        3,
+        detail,
+        0,
+        0.3 + 0.7 * along
+      );
+    };
+    const root = point(0, 0, 0), end = point(1, 0, -0.11 + 0.052 * (i % 3));
+    const l = point(0.44, -1, 0.09), mid = point(0.42, 0, 0.22), r = point(0.43, 1, 0.105);
+    m.tri(root, l, mid);
+    m.tri(root, mid, r);
+    if (detail) {
+      m.tri(l, end, mid);
+      m.tri(mid, end, r);
+      continue;
+    }
+    const left = point(0.72, -0.64, 0.014), right = point(0.71, 0.68, 0.036), ridge = point(0.72, 0, 0.106);
+    m.tri(l, left, mid);
+    m.tri(left, ridge, mid);
+    m.tri(mid, ridge, r);
+    m.tri(ridge, right, r);
+    m.tri(left, end, ridge);
+    m.tri(ridge, end, right);
+  }
+}
 function fieldBlades(m, level, wild2 = false) {
   const count = (wild2 ? [15, 10, 6] : [18, 10, 4])[level], curved = (wild2 ? [8, 3, 0] : [10, 4, 0])[level];
   for (let i = 0; i < count; i++) {
     const layout3 = i % 2 ? meadow_shapes_default.thin : meadow_shapes_default.tall;
     const [x, z, mx, mz, tx, tz, h, az] = layout3[i * 5 % layout3.length];
-    const width = (wild2 ? [0.024, 0.032, 0.043] : [0.023, 0.036, 0.077])[level] * (i % 2 ? 0.84 : 1.1);
+    const width = (sward && wild2 ? [0.029, 0.038, 0.052] : wild2 ? [0.024, 0.032, 0.043] : [0.023, 0.036, 0.077])[level] * (i % 2 ? 0.84 : 1.1);
     const u = Math.cos(az * 1e-3) * width, v = Math.sin(az * 1e-3) * width;
-    const height = 0.23 + h * 82e-5;
+    const height = sward && wild2 ? 0.28 + h * 86e-5 : 0.23 + h * 82e-5;
     const point = (a2, b2, t, w, s, seed = 0) => m.vert(a2 * 136e-5 + u * w, t * height, b2 * 136e-5 + v * w, s, seed, 0, 0, 0, i, t);
     const a = point(x, z, 0, -1, -1), b = point(x, z, 0, 1, 1);
     if (i < curved) {
@@ -29909,13 +30071,13 @@ function fieldBlades(m, level, wild2 = false) {
 function fieldSpray(m, level, outer, wild2 = false) {
   const count = (outer ? [8, 6, 4] : [14, 11, 9])[level];
   const spread = outer ? 1.86 : 0.61;
-  const width = outer ? 0.073 : wild2 ? 0.048 : 0.035;
+  const width = sward && wild2 ? outer ? 0.105 : 0.058 : outer ? 0.073 : wild2 ? 0.048 : 0.035;
   for (let i = 0; i < count; i++) {
     const a = i * 2.399963 + 0.61, rad = spread * Math.sqrt(((i * 7 + 3) % 17 + 0.45) / 17);
     const x = Math.cos(a) * rad, z = Math.sin(a) * rad;
     const u = Math.cos(1.18 + a), v = Math.sin(1.18 + a);
     const source = (i % 2 ? meadow_shapes_default.thin : meadow_shapes_default.tall)[i];
-    const height = 0.36 + 0.62 * source[6] * 1e-3;
+    const height = (sward && wild2 ? 0.46 : 0.36) + 0.62 * source[6] * 1e-3;
     const w = width * (0.85 + 0.09 * (i % 4));
     const vert = (ox, t, oz, across) => m.vert(ox, t, oz, across, 0, 0, 0, 1, i, t);
     m.tri(
@@ -29980,12 +30142,16 @@ var wildlife_meshes_default = { cup: { vertices: [501, 357, 866, -99, 7, 171, -4
 
 // src/gpu/flowers.js
 var SMALL = { grid: FLORA_GRID, tile: FLORA_TILE, cell: FLORA_CELL, ahead: wild ? 8 : 15, near: 7, mid: wild ? 19 : swath ? 12 : 18, back: 5 };
-var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: 18, mid: 40, back: 8 };
-var GIANT_UP = meadow ? [38, 84] : [25, 45];
+var GIANT = { grid: GIANT_GRID, tile: GIANT_TILE, cell: GIANT_CELL, ahead: 44, near: sward ? 14 : 18, mid: sward ? 34 : 40, back: 8 };
+var GIANT_UP = sward ? [72, 155] : meadow ? [38, 84] : [25, 45];
+function envelope(y, full, end) {
+  const t = Math.min(1, Math.max(0, (y - full) / (end - full)));
+  return 1 - t * t * (3 - 2 * t);
+}
 var GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, near: swath ? 7.3 : 9, mid: swath ? 14 : 18, back: 15 };
 var RINGS = [
-  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: swath ? 20 : 36, up1: swath ? 58 : 82, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: swath ? 145 : 185, mesh: 6, up0: swath ? 24 : 78, up1: swath ? 88 : 165, bridge: 6 }
+  { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: sward ? 23 : swath ? 20 : 36, up1: sward ? 66 : swath ? 58 : 82, bridge: 4 },
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: sward ? 171 : swath ? 145 : 185, mesh: 6, up0: sward ? 32 : swath ? 24 : 78, up1: sward ? 112 : swath ? 88 : 165, bridge: 6 }
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) {
   q.tileM = q.tile * q.cell;
@@ -30124,8 +30290,18 @@ function small(detail) {
       const a = f * 2.1 + l * 2.6 + 0.4, dx = Math.cos(a), dz = Math.sin(a);
       m.tri(m.vert(ox - dz * 0.016, 0.02, oz + dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dz * 0.016, 0.02, oz - dx * 0.016, 0, 0, 0, 3, 0, f, 0), m.vert(ox + dx * 0.11, 0.3 * hRel, oz + dz * 0.11, 0, 0, 0, 3, 0, f, 1));
     }
-    if (meadow && f < 2) cropFlower(m, ox, oz, hRel, f, plain);
-    else if (fields && !plain) fieldCup(m, ox, oz, hRel, f);
+    if (meadow && f < 2) {
+      cropFlower(m, ox, oz, hRel, f, plain);
+      if (sward && !plain) {
+        for (let j = 0; j < 4; j++) {
+          const angle = 0.93 + j * Math.PI * 0.5;
+          const petal = (r, a, y) => m.vert(ox, hRel, oz, r * Math.cos(angle + a), y, r * Math.sin(angle + a), 1, 0.15 + 0.22 * j, f, r);
+          const base = petal(0.14, 0, 0.075), tip = petal(0.77, 0.06, 0.24);
+          m.tri(base, petal(0.59, -0.5, 0.26), tip);
+          m.tri(base, tip, petal(0.58, 0.51, 0.31));
+        }
+      }
+    } else if (fields && !plain) fieldCup(m, ox, oz, hRel, f);
     else if (wildlife && !plain && (meadow || f === 1)) cuppedFlower(m, ox, oz, hRel, f);
     else for (let j = 0; j < 6; j++) {
       const a = j / 6 * Math.PI * 2 + f * 0.7;
@@ -30206,7 +30382,8 @@ function stemLeaf(m, t, a, len2, wide, lobes) {
 function daisy(detail) {
   const m = builder(2);
   m.stem(0.024, detail);
-  if (detail === 0) {
+  if (sward) stemLeaves(m, detail, false);
+  else if (detail === 0) {
     stemLeaf(m, 0.22, 0.5, 0.34, 0.07, true);
     stemLeaf(m, 0.42, 3.4, 0.3, 0.06, true);
     stemLeaf(m, 0.6, 1.9, 0.22, 0.05, false);
@@ -30217,8 +30394,9 @@ function daisy(detail) {
 }
 function sunflower(detail) {
   const m = builder(3);
-  m.stem(0.05, detail);
-  if (detail === 0) {
+  m.stem(sward ? 0.036 : 0.05, detail);
+  if (sward) stemLeaves(m, detail, true);
+  else if (detail === 0) {
     stemLeaf(m, 0.28, 0.4, 0.62, 0.2, true);
     stemLeaf(m, 0.44, 3.3, 0.58, 0.19, true);
     stemLeaf(m, 0.6, 1.8, 0.5, 0.16, true);
@@ -30313,7 +30491,7 @@ struct VOut {
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);
   let r2 = fract(own * 13.7 + a2.z * 0.61);
   var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
-  ${wild ? "if(kind==0){ wide*=1.52; tall*=1.19; }" : ""}
+  ${sward ? "if(kind==0){ wide*=1.73; tall*=1.31; }" : wild ? "if(kind==0){ wide*=1.52; tall*=1.19; }" : ""}
   if (kind == ${GRASS_KIND}) { tall = 1.0; spread = 1.0; }
   if (kind == 1) { tall = ${GIANT_TALL[1]}; wide = ${GIANT_HEAD[1]}; spread = 1.4; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; wide = ${GIANT_HEAD[2]}; spread = 1.4; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; wide = ${GIANT_HEAD[3]}; spread = 1.4; }
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
@@ -30323,14 +30501,15 @@ struct VOut {
   if(kind==0 && part==0){
     let rel=F.cam.xz-i0.xz;
     let d=max(length(rel),.02);
-    let radius=max(abs(a0.x)*scale,min(.052,F.misc.w*d*.39)*min(1.,scale*2.));
+    let radius=${sward ? "abs(a0.x)*scale*(1.-smoothstep(14.,47.,d))" : "max(abs(a0.x)*scale,min(.052,F.misc.w*d*.39)*min(1.,scale*2.))"};
     foot=vec2f(-rel.y,rel.x)*(sign(a0.x)*radius/d);
   }` : ""}
   if (kind == ${GRASS_KIND}) { foot *= (0.55 + 0.45 * scale) / scale; }
   var hl = select(vec3f(ca * hl0.x - sa * hl0.z, hl0.y, sa * hl0.x + ca * hl0.z), vec3f(0.0), kind == ${GRASS_KIND});
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
-  let hgt = tall * scale * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
+  let heightScale = scale*(1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
+  let hgt = tall * ${sward ? "select(i3.w,heightScale,kind==4)" : "heightScale"} * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt);
   // ---- the stem: it leans with the wind it was given (bending more toward the top), nods a little by itself,
   // and hangs its head its own way when wilted
   let time = F.cam.w;
@@ -30354,6 +30533,16 @@ struct VOut {
   // flattened: it lies where it fell
   let flat = i1.z;
   side = mix(side, vec2f(cos(r * 6.2832 + 1.0), sin(r * 6.2832 + 1.0)) * hgt * t, flat); y *= 1.0 - 0.93 * flat;
+  ${sward ? `if(part==3 && (kind==2 || kind==3)){
+    // Interpolate the stem's straight segments at the petiole. These
+    // attributes encode leaf coordinates, never a flower-head offset.
+    hl=vec3f(0.);
+    let joint=select(.5*t+max(0.,t-.5),t,a2.y>.5);
+    let shift=hgt*(joint-t*t);
+    side+=lean*shift*(1.-flat);
+    y+=(scale*(hl0.y+(own-.5)*(.22*hl0.z+.07*hl0.x))-.42*l2*shift)*(1.-.93*flat);
+    side+=lean*scale*.055*hl0.z;
+  }` : ""}
   // ---- the head
   let head = wide * scale * (0.85 + 0.3 * r2);
   if (part == 1) {
@@ -30409,7 +30598,7 @@ struct VOut {
     c = green * rootShade * (0.76 + 0.42 * r2) * hueVar;
     ${swath ? `// In bright, bending grass the tips catch a broad golden
     // band. The underside stays green in all three distances.
-    let crest = smoothstep(.18,.61,length(i1.xy));
+    let crest = smoothstep(${sward ? ".12,.49" : ".18,.61"},length(i1.xy));
     let fringe = smoothstep(.48,.99,t);
     let tip = mix(vec3f(.23,.43,.042),vec3f(.71,.60,.087),i3.x);
     c = mix(c,tip,fringe*(.17+.27*crest+.13*i3.y));
@@ -30417,7 +30606,14 @@ struct VOut {
     // A whole blade occupies a fraction of a pixel from the air.
     // Keep its average colour near the ground instead of a dark dot.
     let farBlade=${wild ? "smoothstep(8.,32.,distance(i0.xyz,F.cam.xyz))*(.55+.28*a2.y)" : "a2.y*smoothstep(18.,72.,distance(i0.xyz,F.cam.xyz))"};
-    c=mix(c,green*(1.06+.18*crest),.87*farBlade);` : "c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));"}
+    c=mix(c,green*(1.06+.18*crest),.87*farBlade);
+    ${sward ? `// Broad moving bands of light, with the cool base of the
+    // tuft still visible. Lower contrast as blades become subpixel.
+    let tipSun=mix(vec3f(.235,.432,.044),vec3f(.626,.491,.106),i3.x);
+    let lightBand=(.12+.57*crest)*(.63+.37*r2);
+    c=mix(c,tipSun,fringe*lightBand);
+    c=mix(c,green*(.98+.35*crest),farBlade*farBlade);
+    c+=vec3f(.05,.097,.022)*(.32+.68*crest)*(1.-fringe);` : ""}` : "c = mix(c, F.grass[1].rgb * 1.08, smoothstep(0.76, 1.0, t) * (0.28 + 0.42 * i3.y));"}
     ${fields ? `let lightEdge=smoothstep(.13,.64,length(i1.xy))*t;
     c *= vec3f(.86,1.01,.82)+lightEdge*vec3f(.33,.21,.04);
     c += vec3f(.069,.071,.014)*lightEdge;
@@ -30446,6 +30642,16 @@ struct VOut {
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
+  ${sward ? `if(kind==2 || kind==3){
+    if(part==0){
+      let face=dot(foot,F.sunDir.xz)/max(.002,length(foot));
+      c*=vec3f(.65,.79,.74)*(.80+.32*face+.28*t);
+    }else if(part==3){
+      let face=dot(normalize(foot+vec2f(.00001)),F.sunDir.xz);
+      c=mix(vec3f(.032,.124,.023),vec3f(.139,.323,.062),.21+.68*hl0.z+.10*face);
+      c*=1.+hl0.x*.22;
+    }
+  }` : ""}
   // ---- light: realistic sunlit blades (subtle backlit translucency toward sun ONLY, NO radioactive yellow flood!)
   let sunC = F.sunColor.rgb * F.sunColor.a; let sunDir = F.sunDir.xyz;
   let view = normalize(F.cam.xyz - world);
@@ -30467,6 +30673,9 @@ struct VOut {
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
   o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  ${sward ? `if(part==3 && (kind==2 || kind==3)){
+    o.uv=vec4f(hl0.xz,1.,1.-smoothstep(4.,13.,distance(F.cam.xyz,world)));
+  }` : ""}
   ${fields ? `if (part==2 && kind==3) {
     o.uv = vec4f(hl0.xz/.465,2.0,1.0-smoothstep(5.0,17.0,distance(i0.xyz,F.cam.xyz)));
   }` : ""}
@@ -30484,9 +30693,16 @@ struct VOut {
     let curve = 1.0 - 0.20 * ac * ac;                                 // rounded botanical blade cross-section
     let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
     let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
-    let rootAO = mix(0.56, 1.04, smoothstep(0.0, 0.38, t));           // rich soil-contact root grounding
+    let rootAO = mix(${sward ? "0.76" : "0.56"}, 1.04, smoothstep(0.0, 0.38, t));
     return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
   }
+  ${sward ? `if(mode>.5 && mode<1.5){
+    let x=abs(v.uv.x);
+    let mid=1.-smoothstep(.016,.076,x);
+    let veins=1.-smoothstep(.03,.15,abs(fract(7.*v.uv.y-1.65*x)-.5));
+    let shine=(.28*mid+.083*veins*(1.-x))*v.uv.w;
+    return vec4f(v.color*(1.-.14*x+shine)+v.airA,1.);
+  }` : ""}
   ${fields ? `if (mode > 1.5 && v.uv.w>0.0) {
     // Local coordinates hold the pattern still when a head nods. Retire
     // the florets while they are still wider than a distant pixel.
@@ -30523,7 +30739,8 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   var tall = F.flora[3].w;
   if (kind == ${GRASS_KIND}) { tall = 1.0; } else if (kind == 1) { tall = ${GIANT_TALL[1]}; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; }
   let wilt = max(smoothstep(0.05, 0.5, p.c.y), p.c.z * 0.8);
-  let hgt = tall * scale * (1.0 - 0.35 * wilt) * (1.0 + 0.12 * clamp(p.d.w, -0.5, 2.5)) * (1.0 - 0.93 * p.b.z);
+  let heightScale = scale*(1.0 + 0.12 * clamp(p.d.w, -0.5, 2.5));
+  let hgt = tall * ${sward ? "select(p.d.w,heightScale,kind==4)" : "heightScale"} * (1.0 - 0.35 * wilt) * (1.0 - 0.93 * p.b.z);
   let world = p.a.xyz + vec3f(0.0, 0.5 * hgt, 0.0);
   let dist = distance(F.cam.xyz, world);
   let view = (F.cam.xyz - world) / max(dist, 1e-4);
@@ -30634,21 +30851,21 @@ var Flowers = class {
     this.listF = RINGS.map((q) => new Int32Array(q.tiles * q.tiles * 2));
     const most = Math.max(this.list.length, this.list2.length, this.list3.length, ...this.listF.map((l) => l.length));
     this._key = new Float64Array(most / 2);
-    this._tmp = new Int32Array(most);
     return true;
   }
   // Which kinds of flower grow in this square of the map (as the map was built, and where bloom has grown them since):
   // one bit per kind (and one for tall grass).
-  _kinds(x0, z0, s) {
-    const m = this.map, n = m.n, bl = m.bloom, kd = m.bloomKind, c = m.cell;
+  _kinds(x0, z0, s, wanted = 31) {
+    const m = this.map, n = m.n, bl = wanted & 15 && m.bloom, kd = m.bloomKind, c = m.cell;
     let bits = 0;
-    const tl = m.tall;
+    const tl = wanted & 1 << GRASS_KIND && m.tall;
     if (bl || tl) {
       const i0 = Math.max(0, Math.floor(x0 / c - 0.5)), i1 = Math.min(n - 1, Math.ceil((x0 + s) / c + 0.5));
       const j0 = Math.max(0, Math.floor(z0 / c - 0.5)), j1 = Math.min(n - 1, Math.ceil((z0 + s) / c + 0.5));
-      for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-        if (bl && bl[j * n + i]) bits |= 1 << (kd ? kd[j * n + i] : 0);
-        if (tl && tl[j * n + i] > 5) bits |= 1 << GRASS_KIND;
+      for (let j = j0; j <= j1; j++) for (let k = j * n + i0; k <= j * n + i1; k++) {
+        if (bl && bl[k]) bits |= 1 << (kd ? kd[k] : 0);
+        if (tl && tl[k] > 5) bits |= 1 << GRASS_KIND;
+        if ((bits & wanted) === wanted) return wanted;
       }
     }
     if (this.anyGrown) {
@@ -30752,7 +30969,7 @@ var Flowers = class {
   _square(q, list, sort, cam, look, planes, fade, mid, simArr, hole, ringMesh) {
     const giants = sort === 1, first = SORT_FIRST[sort], last = SORT_LAST[sort];
     const hl = Math.sqrt(look.dx * look.dx + look.dz * look.dz) || 1;
-    const ahead = Math.min(q.ahead, Math.max(0, fade - q.back));
+    const ahead = sward ? 0 : Math.min(q.ahead, Math.max(0, fade - q.back));
     const px = cam.x + look.dx / hl * ahead, pz = cam.z + look.dz / hl * ahead;
     let tx = Math.floor(px / q.tileM) - q.tiles / 2, tz = Math.floor(pz / q.tileM) - q.tiles / 2;
     let mx = (tx + q.tiles / 2) * q.tileM, mz = (tz + q.tiles / 2) * q.tileM;
@@ -30788,7 +31005,7 @@ var Flowers = class {
         const hx = Math.abs(cx - hole[0]) + q.tileM / 2, hz = Math.abs(cz - hole[1]) + q.tileM / 2, hr = hole[2] - hole[3];
         if (hr > 0 && hx * hx + hz * hz < hr * hr) continue;
       }
-      const bits = this._kinds(x0, z0, q.tileM) & SORT_BITS[sort];
+      const bits = this._kinds(x0, z0, q.tileM, SORT_BITS[sort]) & SORT_BITS[sort];
       if (!bits) continue;
       const g = this.map.solidAt(cx, cz);
       const yPad = Math.max(10, q.tileM * 0.55);
@@ -30814,22 +31031,20 @@ var Flowers = class {
         list[k++] = (hole ? q.mesh : kind) * 3 + detail;
       }
     }
-    const nT = k / 2, key2 = this._key, tmp = this._tmp;
-    for (let t = 0; t < nT * 2; t++) tmp[t] = list[t];
+    const nT = k / 2, key2 = this._key;
     for (let t = 1; t < nT; t++) {
-      const kk = key2[t], a = tmp[t * 2], b = tmp[t * 2 + 1];
+      const kk = key2[t], a = list[t * 2], b = list[t * 2 + 1];
       let u = t - 1;
       while (u >= 0 && key2[u] > kk) {
         key2[u + 1] = key2[u];
-        tmp[(u + 1) * 2] = tmp[u * 2];
-        tmp[(u + 1) * 2 + 1] = tmp[u * 2 + 1];
+        list[(u + 1) * 2] = list[u * 2];
+        list[(u + 1) * 2 + 1] = list[u * 2 + 1];
         u--;
       }
       key2[u + 1] = kk;
-      tmp[(u + 1) * 2] = a;
-      tmp[(u + 1) * 2 + 1] = b;
+      list[(u + 1) * 2] = a;
+      list[(u + 1) * 2 + 1] = b;
     }
-    list.set(tmp.subarray(0, nT * 2));
     return nT;
   }
   // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
@@ -30855,7 +31070,7 @@ var Flowers = class {
     }
     const above = Math.max(0, cam.y - this.map.solidAt(cam.x, cam.z)), low2 = 1 - Math.min(1, Math.max(0, (above - 18) / 24));
     this.flowerAltitude = above;
-    const lowG = 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
+    const lowG = sward ? envelope(above, GIANT_UP[0], GIANT_UP[1]) : 1 - Math.min(1, Math.max(0, (above - GIANT_UP[0]) / (GIANT_UP[1] - GIANT_UP[0])));
     if (low2 <= 0 && lowG <= 0) {
       sim.floraOn = false;
       sim.giantsOn = false;
@@ -30871,10 +31086,11 @@ var Flowers = class {
   // reach is the grass and small flower radius. rG is the governor's share.
   _near(cam, look, planes, reach2, lowG = 1, rG = reach2) {
     const sim = this.engine.sim;
-    const smallReach = swath ? Math.max(reach2, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach2, Math.min(rG, 0.7) * lowG) : reach2;
+    const smallReach = sward ? (0.65 + 0.32 * rG) * envelope(this.flowerAltitude, 31, 90) : swath ? Math.max(reach2, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach2, Math.min(rG, 0.7) * lowG) : reach2;
     this.fade = SMALL.half * smallReach;
     this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
-    const bladeReach = swath ? Math.min(1, reach2 * 1.2) : reach2;
+    if (sward) this.fade2 = GIANT.half * (0.87 + 0.11 * rG) * lowG;
+    const bladeReach = swath ? Math.min(1, reach2 * (sward ? 1.32 : 1.2)) : reach2;
     this.fade3 = Math.min(GRASS.half * bladeReach, GRASS.half - GRASS.tileM / 2);
     if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
@@ -30898,7 +31114,7 @@ var Flowers = class {
     const meshes = RING_MESH[ringLevel(reach2)];
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
-      const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
+      const q = RINGS[k], up = sward ? envelope(above, q.up0, q.up1) : 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
       const fade = Math.min(q.reach, q.half - q.tileM / 2) * up, o = k * 8;
       this.fadeF[k] = fade;
       f4[o + 4] = hx;
@@ -39089,8 +39305,10 @@ async function parseWorldArtPack(device, buf) {
   artNrmTex.view = artNrmTex.createView({ dimension: "2d-array" });
   return { hasArt, artN: aN, artAlbTex, artNrmTex };
 }
-async function parseFoliagePack(device, buf, pine2) {
+var SHOOT_SLOT = [0, -1, -1, -1, 1, -1, 2, -1, -1, 3, -1, -1];
+async function parseFoliagePack(device, buf, pine2, sprays) {
   let LAYERS = 8, folVer = 0;
+  let used = 0;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -39121,7 +39339,14 @@ async function parseFoliagePack(device, buf, pine2) {
           const bC = buf.subarray(off, off + lenC);
           off += lenC;
           const replacement = pine2 && ver === 3 && pine2.foliage[t];
-          jobs.push(replacement || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          const row = ver === 3 && sprays?.[SHOOT_SLOT[t]];
+          const original = () => Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]);
+          if (replacement) jobs.push(replacement);
+          else if (row) jobs.push(Promise.all(row.map((bytes) => decodeWebpRGBA(bytes, dstN))).then((layer3) => {
+            used++;
+            return layer3;
+          }, original));
+          else jobs.push(original());
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -39224,7 +39449,7 @@ async function parseFoliagePack(device, buf, pine2) {
   }
   folAlbTex.view = folAlbTex.createView({ dimension: "2d-array" });
   folNrmTex.view = folNrmTex.createView({ dimension: "2d-array" });
-  return { hasFoliage, folVer: hasFoliage ? folVer : 0, folN: fN, folAlbTex, folNrmTex };
+  return { hasFoliage, folVer: hasFoliage ? folVer : 0, folN: fN, folAlbTex, folNrmTex, shoots: used };
 }
 async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
   const LAYERS = 6;
@@ -39609,7 +39834,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const prevBark = () => fetchBin("./assets/aaa/forest_bark_v1.bin", false);
   const prevTrees = () => forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
   const prevFronds = () => fetchBin("./assets/aaa/fronds.bin", false);
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes, sprays] = off ? [null, { status: "disabled by aaa=0" }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
@@ -39622,13 +39847,14 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     corona && tempest ? fetchBin("./assets/aaa/corona.webp", false) : null,
     boughs && forestLight && biomeId === "jungle" ? wood ? light.atlas("fronds", "fronds_v2.bin", "BMFN", 1, 512, 2, prevFronds) : prevFronds() : null,
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
-    afterglow && validBiome ? light.sky(biomeId) : null
+    afterglow && validBiome ? light.sky(biomeId) : null,
+    shoots ? fetchBin("./assets/aaa/shoots_v1.bin", false).then((b) => readAtlas(b, 1347636546, 1, 4)) : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx2] = await Promise.all([
     uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
-    parseFoliagePack(device, fgBuf, pine2),
+    parseFoliagePack(device, fgBuf, pine2, sprays),
     parseImpostorPack(device, imBuf, pine2, fronds),
     loadFluid(device, fxBuf, !off && tempest, star)
   ]);
@@ -39666,6 +39892,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     lutTex,
     skyProfile,
     penumbra: light.used.sort().join(", "),
+    shoots: fg.shoots,
     colabLighting: light.colab.sort().join(", "),
     natural,
     indirectSky: light.colab.includes("sky") ? skyIrradiance(skyBytes) : null,
@@ -42651,6 +42878,10 @@ var Engine = class {
     u[248] = this.flowers.mid2[0];
     u[249] = this.flowers.mid2[1];
     u[250] = this.flowers.fade2;
+    if (sward) {
+      u[244] = u[248] = cam.x;
+      u[245] = u[249] = cam.z;
+    }
     u[252] = this.flowers.mid3[0];
     u[253] = this.flowers.mid3[1];
     u[254] = this.flowers.fade3;
@@ -53102,7 +53333,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.RZQOO4WX.js"),
+    import("./fallback.X63KIJNO.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -53262,6 +53493,16 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       const sx = far.x - map.world.x0, sz = far.z - map.world.z0;
       player.place(sx, map.solidAt(sx, sz), sz, far.yaw);
       camera.yaw = far.yaw;
+    } else if (m.id === "prairie" && dawn && !params.has("bench") && params.get("at") === "oak") {
+      const x = 1488.21, z = 1557.49;
+      player.place(x, map.solidAt(x, z + 5), z + 5, 0);
+      player.takeOff();
+      player.y = map.solidAt(x, z) + 7.4;
+      player.altitude = player.y - map.solidAt(x, z + 5);
+      player.vy = 0;
+      player.flyBlend = 1;
+      camera.yaw = 0;
+      camera.pitch = -0.1;
     } else if (m.id === "prairie" && dawn && !params.has("bench") && params.get("at") === "sunflowers") {
       const x = 1582, z = 1464;
       player.place(x, map.solidAt(x, z), z, 1.41);
@@ -54228,7 +54469,7 @@ async function startBenchmark(kind) {
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
-        ...fields ? [`Meadow \xB7 fields=1 rooted=${+rooted} wild=${+wild} \xB7 flowers out to ${Math.round(engine.flowers?.fade || 0)} m`] : [],
+        ...fields ? [`Meadow \xB7 fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} \xB7 flowers out to ${Math.round(engine.flowers?.fade || 0)} m \xB7 tall heads ${Math.round(engine.flowers?.fade2 || 0)} m`] : [],
         ...steadySky ? [`Clouds \xB7 skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : [],
         ...dawn ? [`Gather \xB7 packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
