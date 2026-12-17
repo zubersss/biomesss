@@ -113,7 +113,9 @@ import {
   castShadow,
   clamp,
   clarity,
+  classicClouds,
   closeFlight,
+  cloudHistoryWeight,
   columnAir,
   columnBytes,
   columnCover,
@@ -201,7 +203,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.YKJFYRCE.js";
+} from "./chunk.CBXYKADS.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -14115,7 +14117,8 @@ var CLOUD_EXT = 0.16;
 var Q = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var stable = { mov: 16e-4, movmax: 0.035, relsh: 0.6, rellit: 1.19, relsky: 0.21, relbig: 230 };
 var knob = (k, d) => {
-  const v = Q && Q.get("cl_" + k), x = v !== null && v !== "" && isFinite(+v) ? +v : steadySky ? stable[k] ?? d : d;
+  const v = Q && Q.get("cl_" + k);
+  const x = v !== null && v !== "" && isFinite(+v) ? +v : classicClouds ? d : stable[k] ?? d;
   return Number.isInteger(x) ? x.toFixed(1) : String(x);
 };
 var LIGHT_THIN = knob("thin", 0.25);
@@ -17251,7 +17254,7 @@ fn cloudTone(c:vec4f,up:f32)->vec4f {
 }
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  ${steadySky ? `// Match the edge response in flight and at rest. The old
+  ${!classicClouds ? `// Match the edge response in flight and at rest. The old
   // hard knee magnified a small opacity change into a flashing patch.
   let gain=${CRISP}*.66*(1.-smoothstep(4600.,10500.,d0));
   let opacity=min(1.,A*(1.+gain*A*(1.-A))+.06*smoothstep(.7,.96,A));
@@ -43705,7 +43708,7 @@ var Engine = class {
     r.set(this._prevCU, 16);
     r[20] = shiftX;
     r[21] = shiftZ;
-    r[22] = steadySky ? 0.06 : 0.1;
+    r[22] = cloudHistoryWeight;
     r[23] = fresh ? 0 : 1;
     if (skyfix) reprojectCloud(r, shiftX, shiftZ, dr[0] - driftX, dr[1] - driftZ, u[67]);
     r[24] = W;
@@ -53520,7 +53523,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.7K6YCEA4.js"),
+    import("./fallback.6XNPFVPO.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -53704,6 +53707,16 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       const x = 822, z = 2012;
       player.place(x, map.solidAt(x, z), z, 0);
     } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (params.get("at") === "sky" && dawn && !params.has("bench") && m.id === "prairie") {
+      const rise = params.get("height") === "300" ? 300 : 64;
+      player.takeOff();
+      player.y += rise;
+      player.altitude = rise;
+      player.vy = 0;
+      player.flyBlend = 1;
+      player.yaw = -2.77;
+      camera.pitch = -0.26;
+    }
     if (params.get("at") === "canopy" && !params.has("bench") && (m.id === "snow" || dawn && map.world)) {
       const metres = Number(params.get("height"));
       const floor = m.id === "prairie" ? 5 : 50;
@@ -54657,7 +54670,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
         ...fields ? [`Meadow \xB7 fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} \xB7 flowers out to ${Math.round(engine.flowers?.fade || 0)} m \xB7 tall heads ${Math.round(engine.flowers?.fade2 || 0)} m`] : [],
-        ...steadySky ? [`Clouds \xB7 skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : [],
+        ...steadySky ? [`Clouds \xB7 classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : [],
         ...dawn ? [`Gather \xB7 packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
