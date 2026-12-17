@@ -96,19 +96,22 @@ import {
   film,
   fluidSlices,
   fluidUrl,
+  lantern,
+  lightCharge,
   lightPower,
   lowLod,
   phaseOn,
   pilot,
   radiusOf,
   rainDemo,
+  reach,
   tempest,
   terrainDetail,
   twilight,
   weatherOn,
   wideLight,
   windProfile
-} from "./chunk.NZGOL2L2.js";
+} from "./chunk.HD4CHIQO.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -16211,7 +16214,7 @@ function finish(renderer, scene, eye) {
 }
 
 // src/gl/fallback.js
-function landscape(scene, map) {
+function landscape(scene, map, light) {
   const tile = map.size / 16, n = lowLod ? 16 : 32;
   const grain = new Uint8Array(128 * 128 * 4);
   for (let k2 = 0; k2 < grain.length; k2 += 4) {
@@ -16227,16 +16230,52 @@ function landscape(scene, map) {
   flecks.generateMipmaps = true;
   flecks.needsUpdate = true;
   const mat = new MeshLambertMaterial({ vertexColors: true, map: flecks });
+  if (light) mat.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, light);
+    shader.vertexShader = "attribute float lakeDepth; varying vec4 surfacePoint;\n" + shader.vertexShader.replace(
+      "#include <begin_vertex>",
+      `#include <begin_vertex>
+      surfacePoint=vec4((modelMatrix*vec4(transformed,1.)).xyz,lakeDepth);`
+    );
+    shader.fragmentShader = `varying vec4 surfacePoint;
+      uniform vec4 orbLight,orbZone;
+      uniform vec2 orbState;
+      ` + shader.fragmentShader.replace("#include <opaque_fragment>", `
+      vec2 off=surfacePoint.xz-orbZone.xy;
+      float signedDay=orbZone.w*(1.-smoothstep(.23,1.,dot(off,off)/max(1.,orbZone.z*orbZone.z)));
+      vec3 illumination=signedDay<0.?vec3(.096,.161,.295):vec3(1.64,1.51,1.34);
+      outgoingLight=mix(outgoingLight,diffuseColor.rgb*illumination,abs(signedDay)*.94);
+      if(orbLight.w>0.){
+        vec3 d=orbLight.xyz-surfacePoint.xyz;
+        float u=dot(d,d)/max(1.,orbLight.w*orbLight.w);
+        float f=max(0.,1.-u);
+        outgoingLight+=diffuseColor.rgb*vec3(1.,.76,.45)*(.28*orbState.x*f*f/(1.+4.*u));
+        if(surfacePoint.w>.005 && d.y>0. && f>0.){
+          vec3 viewDir=normalize(cameraPosition-surfacePoint.xyz);
+          vec2 rip=sin(surfacePoint.xz*vec2(3.7,9.)+orbState.y*vec2(.9,-1.3));
+          vec3 ray=reflect(-viewDir,normalize(vec3(.022*rip.x,1.,.039*rip.y)));
+          float t=max(0.,dot(ray,d));
+          vec3 miss=d-ray*t;
+          float radius=.33+.046*t;
+          float spot=1./(1.+dot(miss,miss)/(radius*radius));
+          outgoingLight+=vec3(1.,.75,.42)*sqrt(orbState.x)*spot*spot*f*f*
+            smoothstep(.005,.16,surfacePoint.w)*(.72+3.*pow(1.-clamp(viewDir.y,0.,1.),5.));
+        }
+      }
+      #include <opaque_fragment>`);
+  };
   const grass = new Color(map.meta.id === "jungle" ? 5472319 : 10069077);
   const rock = new Color(8878442), sand = new Color(14399350), snow = new Color(15988222);
   const c = new Color(), water = new Color(4685458);
   for (let z = 0; z < 16; z++) for (let x = 0; x < 16; x++) {
     const g2 = new PlaneGeometry(tile, tile, n, n).rotateX(-Math.PI / 2);
     const p = g2.attributes.position, colors = new Float32Array(p.count * 3);
+    const depths = light ? new Float32Array(p.count) : null;
     const cx = (x + 0.5) * tile, cz = (z + 0.5) * tile;
     for (let i = 0; i < p.count; i++) {
       const a = p.getX(i) + cx, b = p.getZ(i) + cz, h = map.solidAt(a, b);
       const wet = map._bilinear(map.layers, a, b, 4, 3);
+      if (depths) depths[i] = wet;
       p.setY(i, h + wet);
       c.copy(grass).lerp(sand, Math.min(1, map._bilinear(map.layers, a, b, 4, 0) * 2));
       c.multiplyScalar(0.76 + 0.14 * Math.sin(a * 0.114 + b * 0.073) + 0.12 * Math.cos(b * 0.18 - a * 0.12));
@@ -16248,6 +16287,7 @@ function landscape(scene, map) {
       c.lerp(water, Math.min(1, wet * 3)).toArray(colors, i * 3);
     }
     g2.setAttribute("color", new BufferAttribute(colors, 3));
+    if (depths) g2.setAttribute("lakeDepth", new BufferAttribute(depths, 1));
     g2.computeVertexNormals();
     const patch = new Mesh(g2, mat);
     patch.position.set(cx, 0, cz);
@@ -16266,11 +16306,13 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   scene.add(sun, sun.target, fill);
   const hour = new URLSearchParams(location.search).get("hour");
   const skies = [12113375, 10908785, 2635860].map((x) => new Color(x));
+  const background = new Color().copy(scene.background);
   const keys = [16772296, 16751461, 8826111].map((x) => new Color(x));
   let target = twilight ? hour === "night" ? 2 : hour === "dusk" ? 1 : 0 : 0, value = target, lastTap = -Infinity;
   function grade() {
     const a = value > 1 ? 1 : 0, t = value - a, k2 = t * t * (3 - 2 * t);
-    scene.background.lerpColors(skies[a], skies[a + 1], k2);
+    background.lerpColors(skies[a], skies[a + 1], k2);
+    scene.background.copy(background);
     scene.fog.color.copy(scene.background);
     sun.color.lerpColors(keys[a], keys[a + 1], k2);
     sun.intensity = 1.85 - 0.69 * value;
@@ -16292,13 +16334,14 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
   sun.shadow.normalBias = 0.15;
   renderer.shadowMap.enabled = !lowLod;
   renderer.shadowMap.autoUpdate = false;
-  landscape(scene, map);
+  const light = lantern ? { orbLight: { value: new Vector4() }, orbZone: { value: globe.zone }, orbState: { value: new Vector2() } } : null;
+  landscape(scene, map, light);
   forest(scene, map, renderer);
   const pose = avatar(scene, asset), floor = around.floorAt;
   const air = weather(scene, map);
   const composer = finish(renderer, scene, eye);
   const style = document.createElement("style");
-  style.textContent = (globe ? ".tc-btn.tc-sun," : ".tc-pad,.tc-size,.tc-aim,") + ".tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter{display:none!important}";
+  style.textContent = (lantern ? "" : globe ? ".tc-btn.tc-sun," : ".tc-pad,.tc-size,.tc-aim,") + ".tc-page,.tc-sel,.tc-sword,.tc-more" + (lantern ? "" : ",.tc-meter") + "{display:none!important}";
   document.head.appendChild(style);
   camera.zeroToOne = false;
   camera.far = 700;
@@ -16333,10 +16376,17 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
       const c = touch.cast, a = camera.yaw, sn = Math.sin(a), cs = Math.cos(a);
       const d = camera.aim.hit ? Math.min(24, Math.hypot(camera.aim.x - x, camera.aim.z - z)) : 6;
       const r = radiusOf(touch.area, LIGHT);
-      if (c.pressed) globe.place(map, x + sn * d, z - cs * d, r);
-      if (c.down) globe.aim(dt, x + sn * d, z - cs * d, r, Math.min(1, c.heldMs / 2200));
-      if (c.released) {
-        if (c.cancelled) globe.reset();
+      const q2 = lantern ? lightCharge(c.heldMs) : Math.min(1, c.heldMs / 2200);
+      if (lantern) touch.setCharge(q2);
+      if (lantern && touch.lightMode) {
+        lastTap = -Infinity;
+        if (c.released && !c.cancelled) globe.setZone(touch.lightMode, x + sn * d, z - cs * d, reach(r, q2));
+      } else {
+        if (c.pressed) globe.place(map, x + sn * d, z - cs * d, r);
+        if (c.down || c.released) globe.aim(dt, x + sn * d, z - cs * d, r, q2);
+      }
+      if (c.released && !touch.lightMode) {
+        if (c.cancelled) globe.extinguish();
         else if (c.hasDir) globe.launch(c.dx * cs + c.dy * sn, c.dx * sn - c.dy * cs, 12 + 24 * c.mag);
         else if (twilight && c.heldMs < 250) {
           if (t - lastTap < 360) {
@@ -16347,8 +16397,13 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
       }
       globe.update(dt, map);
       point.position.set(globe.x, globe.y, globe.z);
-      point.intensity = globe.power * (wideLight ? 47 + 0.085 * globe.radius * globe.radius : 47);
+      point.intensity = lantern ? 47 * Math.sqrt(globe.power) : globe.power * (wideLight ? 47 + 0.085 * globe.radius * globe.radius : 47);
       point.distance = globe.radius;
+      if (light) {
+        light.orbLight.value.set(globe.x, globe.y, globe.z, globe.power ? globe.radius : 0);
+        light.orbState.value.set(globe.power, globe.time);
+        bulb.scale.setScalar(1 + globe.charge * 0.65);
+      }
       bulb.visible = globe.power > 0;
       bulb.position.copy(point.position);
     }
@@ -16359,6 +16414,12 @@ function explore({ canvas, map, asset, around, player, camera, touch, shell }) {
     touch.take(t);
     eye.matrixWorld.fromArray(camera.view).invert();
     eye.matrixWorld.decompose(eye.position, eye.quaternion, eye.scale);
+    if (lantern) {
+      const zone = globe.zone;
+      const dx = eye.position.x - zone[0], dz = eye.position.z - zone[1];
+      const f2 = 1 - MathUtils.smoothstep((dx * dx + dz * dz) / Math.max(1, zone[2] * zone[2]), 0.23, 1);
+      scene.background.lerpColors(background, skies[zone[3] > 0 ? 0 : 2], f2 * Math.abs(zone[3]));
+    }
     eye.projectionMatrix.fromArray(camera.proj);
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
     if (renderer.shadowMap.needsUpdate || Math.hypot(x - sun.target.position.x, z - sun.target.position.z) > 25) {

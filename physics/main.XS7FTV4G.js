@@ -138,6 +138,8 @@ import {
   grains,
   homes,
   invert,
+  lantern,
+  lightModes,
   lightPower,
   localForces,
   lookAt,
@@ -159,12 +161,15 @@ import {
   phoneScales,
   pilot,
   protectResolution,
+  radiusOf,
   rayBake,
+  reach,
   relief,
   rooted,
   sameHomes,
   saturate,
   scatter,
+  shadowRadius,
   sizeLabel,
   skim,
   skyFit,
@@ -193,7 +198,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.NZGOL2L2.js";
+} from "./chunk.HD4CHIQO.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -535,6 +540,7 @@ var ROLE_DEPTH = 6;
 var TouchControls = class {
   constructor(root) {
     this.root = root;
+    this.lightMode = 0;
     this.enabled = true;
     this.moveX = 0;
     this.moveY = 0;
@@ -726,9 +732,20 @@ var TouchControls = class {
   }
   // Chooses a power (0..9); choosing one leaves the Sword.
   // (a power chosen is its plain self, always, with the power buttons shown)
+  selectLight() {
+    if (this.cast.down) return;
+    if (!lantern || this.sel !== LIGHT) {
+      this.setSel(LIGHT);
+      return;
+    }
+    this.lightMode = (this.lightMode + 1) % lightModes.length;
+    this.sizeChangedAt = performance.now();
+    this._showSel();
+  }
   setSel(i) {
     if (this.sword) this.setSword(false);
     if (i === this.sel && !this.sub) return;
+    this.lightMode = 0;
     if (this.sub) this._swapped();
     this.sel = i;
     this.sub = 0;
@@ -824,9 +841,16 @@ var TouchControls = class {
     return true;
   }
   _showSel() {
+    this.elPadKnob.classList.toggle("tc-sky-mode", this.sel === LIGHT && !!this.lightMode);
     if (this.elLight) {
       this._hide(this.elLight, this.sword || this.sub > 0);
       this.elLight.className = "tc-btn tc-sun" + (this.sel === LIGHT ? " sel" : "");
+      if (lantern) {
+        const label = lightModes[this.lightMode];
+        this.elLight.title = "Light (L) \xB7 " + label + " \xB7 tap to switch";
+        if (this.sel === LIGHT) this.elLight.textContent = label;
+        else this.elLight.innerHTML = this._icons[LIGHT];
+      }
     }
     if (this.sub > 0) {
       this._showSubs();
@@ -860,6 +884,7 @@ var TouchControls = class {
     for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? "on" : "";
     this.elPad.className = "tc-pad" + this._tint() + (this.cast.down ? " on" : "");
     this.elPadKnob.innerHTML = this._icons[this.sel];
+    if (this.sel === LIGHT && this.lightMode) this.elPadKnob.textContent = lightModes[this.lightMode];
     this._showMore();
   }
   // The sub-abilities of what is chosen, in the places of the power buttons: the first in the first place, the
@@ -1208,7 +1233,7 @@ var TouchControls = class {
       else if (b.kind === "page") {
         if (!this.sword && !this.sub) this.setPage(this.page + 1);
       } else if (b.kind === "light") {
-        if (!this.sword && !this.sub) this.setSel(LIGHT);
+        if (!this.sword && !this.sub) this.selectLight();
       } else if (b.kind === "sword") {
         if (!this.sub) this.setSword(!this.sword);
       } else if (this.sub) this.setSub(b.kind + 1);
@@ -1316,6 +1341,16 @@ var TouchControls = class {
   // draws in, not in a longer ring)
   setCharge(v) {
     const el = this.elPad.firstChild;
+    if (lantern && this.sel === LIGHT && this.cast.down && this.lightMode !== 3) {
+      const r = Math.round(reach(radiusOf(this.area, LIGHT), v));
+      if (el._q !== -r) {
+        el._q = -r;
+        el.style.setProperty("--c", Math.round(v * 360) + "deg");
+        el.style.opacity = "1";
+        this.elMeter.textContent = r + " m";
+      }
+      return;
+    }
     const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
     if (el._q !== q) {
       el._q = q;
@@ -1341,7 +1376,7 @@ var TouchControls = class {
     } else if (k === "g") {
       if (down2 && !this.sub) this.setSword(!this.sword);
     } else if (k === "l" && lightPower) {
-      if (down2 && !this.cast.down) this.setSel(LIGHT);
+      if (down2 && !this.cast.down) this.selectLight();
     } else if (k >= "1" && k <= "5") {
       if (down2) {
         if (this.sub) this.setSub(+k);
@@ -7893,10 +7928,10 @@ var FollowCamera = class {
   // further (high: the eye's height over the ground): from a few hundred metres up the ground below is still found.
   _findAim(heightAt2, high = 0) {
     const a = this.aim, ox = this.x, oy = this.y, oz = this.z, dx = this.dx, dy = this.dy, dz = this.dz, far = this.farAim;
-    const reach = far ? FAR_AIM : high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
+    const reach2 = far ? FAR_AIM : high > 0 ? Math.min(4e3, high * 3 + 420) : 420, tries = far ? 150 : high > 0 ? 110 : 72, halve = far ? 11 : high > 0 ? 9 : 6;
     let t = this._d + 0.5, prev = t, step2 = 0.75;
     a.hit = false;
-    for (let i = 0; i < tries && t < reach; i++) {
+    for (let i = 0; i < tries && t < reach2; i++) {
       const h = heightAt2(ox + dx * t, oz + dz * t);
       if (oy + dy * t < h) {
         let lo = prev, hi = t;
@@ -7913,7 +7948,7 @@ var FollowCamera = class {
       t += step2;
       step2 *= 1.07;
     }
-    if (!a.hit) t = far ? Math.min(t, reach) : Math.min(t, 160);
+    if (!a.hit) t = far ? Math.min(t, reach2) : Math.min(t, 160);
     a.dist = t;
     a.x = ox + dx * t;
     a.y = oy + dy * t;
@@ -8283,21 +8318,21 @@ var CloudSeeds = class {
   // (a fair heap 1 at most; a storm's, a soaked or charged cloud's, the Gather's thunderhead up to 2), counted out to
   // `reach` m past its rim; and that cloud's top against the layer's base into this.overTop (m). For the gloom under a
   // storm (engine.js _stormGloom): the seed map's own sum (wgsl/cloudbody.js CLOUD_SEEDS) for one spot, on the CPU.
-  heavyOver(x, z, reach) {
+  heavyOver(x, z, reach2) {
     const G5 = SEED_GRID, C2 = SEED_CELL, i0 = Math.floor(x / C2) - 2, j0 = Math.floor(z / C2) - 2;
     this._hvBest = 0;
     this.overTop = 0;
-    for (let j = j0; j <= j0 + 4; j++) for (let i = i0; i <= i0 + 4; i++) this._heavyOne((mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS, x, z, reach);
-    for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) this._heavyOne(o, x, z, reach);
+    for (let j = j0; j <= j0 + 4; j++) for (let i = i0; i <= i0 + 4; i++) this._heavyOne((mod(j, G5) * G5 + mod(i, G5)) * SEED_FLOATS, x, z, reach2);
+    for (let k = 0, o = SEED_COUNT * SEED_FLOATS; k < this.nFree; k++, o += SEED_FLOATS) this._heavyOne(o, x, z, reach2);
     return this._hvBest;
   }
-  _heavyOne(o, x, z, reach) {
+  _heavyOne(o, x, z, reach2) {
     const d = this.data;
     if (!(d[o + 4] > 1)) return;
     let dx = d[o] - x, dz = d[o + 1] - z;
     dx -= SEED_PERIOD * Math.round(dx / SEED_PERIOD);
     dz -= SEED_PERIOD * Math.round(dz / SEED_PERIOD);
-    const r = d[o + 2], w = d[o + 4] * (1 - ss(0.7 * r, r + reach, Math.sqrt(dx * dx + dz * dz)));
+    const r = d[o + 2], w = d[o + 4] * (1 - ss(0.7 * r, r + reach2, Math.sqrt(dx * dx + dz * dz)));
     if (w > this._hvBest) {
       this._hvBest = w;
       this.overTop = d[o + 5] + d[o + 3];
@@ -8337,12 +8372,12 @@ var CloudSeeds = class {
   stamp(x, z, R, burn, gather, heal, dt) {
     if (burn + gather + heal <= 0) return;
     const G5 = SEED_GRID, C2 = SEED_CELL, d = this.data;
-    const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach = R + C2;
-    if (reach * 2 >= SEED_PERIOD) {
+    const fx2 = mod(x - this.drift[0], SEED_PERIOD), fz = mod(z - this.drift[1], SEED_PERIOD), reach2 = R + C2;
+    if (reach2 * 2 >= SEED_PERIOD) {
       for (let q = 0; q < SEED_COUNT; q++) this._mark(q, 1, burn, gather, heal, dt);
       return;
     }
-    const i0 = Math.floor((fx2 - reach) / C2), i1 = Math.floor((fx2 + reach) / C2), j0 = Math.floor((fz - reach) / C2), j1 = Math.floor((fz + reach) / C2);
+    const i0 = Math.floor((fx2 - reach2) / C2), i1 = Math.floor((fx2 + reach2) / C2), j0 = Math.floor((fz - reach2) / C2), j1 = Math.floor((fz + reach2) / C2);
     for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
       const q = mod(j, G5) * G5 + mod(i, G5), o = q * SEED_FLOATS;
       let dx = d[o] - fx2, dz = d[o + 1] - fz;
@@ -8652,8 +8687,8 @@ var CloudBodies = class {
         if (sd.freed[q] || d[s + 4] < 0.3) continue;
         const bx = wrap(d[s] - fx2), bz = wrap(d[s + 1] - fz);
         const t = L3 > 0 ? clamp3(bx * F[o + 5] + bz * F[o + 6], 0, L3) : 0;
-        const reach = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
-        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach) {
+        const reach2 = kind === F_BODY ? flyReach(this.flyY, d[s + 5], d[s + 3], d[s + 2], rc, 0.5) : rc + 0.5 * d[s + 2];
+        if (Math.hypot(bx - F[o + 5] * t, bz - F[o + 6] * t) < reach2) {
           const k = this.wake(q);
           if (k >= 0) this.onlyF[k] = kind === F_BODY ? 1 : 0;
         }
@@ -16464,6 +16499,122 @@ var Sim = class _Sim {
   }
 };
 
+// src/gpu/wgsl/lantern.js
+var LANTERN = (
+  /* wgsl */
+  `
+fn localSkyAt(xz:vec2f)->f32{
+  if(F.zone.w==0.){return 0.;}
+  let p=xz-F.zone.xy;
+  return F.zone.w*(1.-smoothstep(.23,1.,dot(p,p)/max(1.,F.zone.z*F.zone.z)));
+}
+fn localLit(col:vec3f,base:vec3f,k:f32,up:f32)->vec3f{
+  if(k==0.){return col;}
+  // Leave existing material detail and part of the directional shade.
+  let noon=base*vec3f(1.72,1.58,1.34)*(.66+.34*max(0.,up))+col*.23;
+  let moon=base*vec3f(.096,.161,.295)*(.72+.28*max(0.,up))+col*vec3f(.054,.079,.15);
+  return mix(col,select(moon,noon,k>0.),abs(k));
+}
+fn lampTint()->vec3f{
+  return mix(vec3f(1.,.52,.202),vec3f(1.,.768,.467),F.lampInfo.y);
+}
+// Direct light has a compact soft core. The wider, indirect component
+// carries the gathered light across a field without clipping the centre.
+fn lampFalloff(d2:f32,r:f32)->f32{
+  let u=d2/(r*r);
+  let edge=max(0.,1.-u);
+  let core=2.8+3.4*F.lampInfo.y;
+  let radiance=F.lamp.w*(4.8/(1.+d2/(core*core))+.46/(1.+3.8*u))*edge*edge;
+  return radiance/(1.+.137*radiance);
+}
+fn lampFill(world:vec3f)->vec3f{
+  if(F.lamp.w<=0.){return vec3f(0.);}
+  let d=world-F.lamp.xyz;
+  return lampTint()*lampFalloff(dot(d,d),F.lampInfo.x)*.53;
+}
+// Ground and blades use the same world-space footprint and softness.
+// Fade back to unoccluded bounce beyond the small local visibility grid.
+const lampGrid=${shadowRadius.toFixed(1)};
+fn lampMaskAt(d:vec3f)->f32{
+  let cell=clamp(8.-d.xz*(8./lampGrid),vec2f(0.),vec2f(15.999));
+  let i=vec2u(cell);
+  let a=unpack4x8unorm(F.lampMask[i.y*4u+i.x/4u][i.x%4u]);
+  let w=smoothstep(vec2f(0.),vec2f(1.),fract(cell));
+  return mix(mix(a.x,a.y,w.x),mix(a.z,a.w,w.x),w.y);
+}
+fn lampBounce(vis:f32,d2:f32)->f32{
+  return mix(.32+.68*vis,1.,smoothstep(.43,1.,d2/(lampGrid*lampGrid)));
+}
+fn lampGrass(world:vec3f)->f32{
+  if(F.lamp.w<=0.){return 0.;}
+  let d=F.lamp.xyz-world;
+  let d2=dot(d,d);
+  let r=F.lampInfo.x;
+  if(d2>=r*r){return 0.;}
+  let dir=d*inverseSqrt(max(.001,d2));
+  var vis=1.;
+  if(d2<lampGrid*lampGrid){
+    vis=lampMaskAt(d);
+    ${castShadow ? `// One soft silhouette per clump. Fingers and sleeves can
+    // otherwise switch a whole cluster between light and dark.
+    if(F.caster[0].w>0.){
+      let foot=(F.caster[3]+F.caster[4])*.5;
+      vis*=1.-.68*limbShade(foot,F.caster[1],-dir,sqrt(max(.001,d2)),.32);
+    }` : ""}
+    vis=lampBounce(vis,d2);
+  }
+  return lampFalloff(d2,r)*(.43+.25*max(0.,dir.y))*vis;
+}
+fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
+  if(F.lamp.w<=0.){return vec3f(0.);}
+  let d=F.lamp.xyz-world;
+  let d2=dot(d,d);
+  let r=F.lampInfo.x;
+  if(d2>=r*r){return vec3f(0.);}
+  let dir=d*inverseSqrt(max(.001,d2));
+  var vis=1.;
+  if(surface && d2<lampGrid*lampGrid){
+    vis=lampMaskAt(d);
+    ${castShadow ? "vis*=travellerShade(-dir,sqrt(max(.001,d2)));" : ""}
+    vis=lampBounce(vis,d2);
+  }
+  let incidence=clamp(dot(dir,normal)*.78+.22,0.,1.);
+  let diffuse=.42+.56*incidence;
+  let hv=normalize(dir+normalize(F.cam.xyz-world)+.0001);
+  let nh=max(0.,dot(normal,hv));
+  let nh4=nh*nh*nh*nh;
+  // Keep glitter off dry soil. Wet surfaces get their own reflection.
+  let spec=select(.033,.003,surface)*nh4*nh4*nh4;
+  let glow=(base*diffuse+spec)*lampTint()*lampFalloff(d2,r)*vis;
+  return glow/(1.+.20*max(glow.r,glow.g));
+}
+// Project the finite orb onto the existing reflected view ray. Broaden
+// with distance, pixel footprint and roughness rather than tracing a
+// second view. Foam and refraction are applied by the water material.
+fn lampMirror(world:vec3f,ray:vec3f,fres:f32,rough:f32,px:f32)->vec3f{
+  if(F.lamp.w<=0.){return vec3f(0.);}
+  let d=F.lamp.xyz-world;
+  let d2=dot(d,d);
+  let r=F.lampInfo.x;
+  if(d2>=r*r || d.y<=0.){return vec3f(0.);}
+  let t=max(0.,dot(d,ray));
+  let miss=d-ray*t;
+  let radius=.26+.14*F.lampInfo.y;
+  let blur=rough*t+.45*min(px,1.5);
+  let width=radius+blur;
+  let u=dot(miss,miss)/(width*width);
+  let core=1.-smoothstep(.24,1.8,u);
+  let fringe=1./(1.+.48*u);
+  let trail=fringe*fringe;
+  let edge=max(0.,1.-d2/(r*r));
+  let gain=(.11+.89*fres)*smoothstep(0.,.45,t)*smoothstep(0.,.6,d.y)*edge*edge;
+  let energy=radius/width*sqrt(F.lamp.w);
+  let glow=vec3f(1.,.89,.60)*(core*8.)+lampTint()*trail*4.7;
+  return glow*energy*gain+lampTint()*lampFalloff(d2,r)*vec3f(.026,.031,.037);
+}
+`
+);
+
 // src/gpu/lamp-shadow.js
 var joints = [0, 11, 19, 3, 7, 13, 15, 21, 23];
 var widths = [0.225, 0.192, 0.137, 0.163, 0.163, 0.116, 0.076, 0.116, 0.076];
@@ -16519,7 +16670,7 @@ fn travellerShade(ray:vec3f,len:f32)->f32{
 );
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = (lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
+var FRAME_FLOATS = (lantern ? 868 : lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
 var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var CRISP = (() => {
   const v = QS && QS.get("cl_crisp");
@@ -16632,10 +16783,12 @@ struct Frame {
   lamp : vec4f,      // world position, strength
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower ? "lampMask : array<vec4u,64>," : ""}
+  ${lantern ? "zone : vec4f," : ""}
   ${castShadow ? "caster : array<vec4f,9>," : ""}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 ${castShadow ? CASTER : ""}
+${lantern ? LANTERN : `
 // The size control sets the lit radius. Widen the soft centre as the
 // radius grows so a large cast still lights the edges of the clearing.
 fn lampFalloff(d2:f32,r:f32)->f32{
@@ -16682,6 +16835,7 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   return glow${wideLight ? "/(1.+.28*max(glow.r,glow.g))" : ""};
   ` : "return vec3f(0.);"}
 }
+`}
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
 // world is drawn moved along the lane (as a move in x, z). bendWarp: where a point is drawn, the player's own move
 // taken off (so the player and the eye stay put and the world is bent round them). toClip: a point of the world onto
@@ -17987,6 +18141,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   col+=sun*Fh*min(1.9,spec*L*.44)+sky*f0*(.12+.36*metal);
   col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
   // Hands illuminate nearby folds. The glow follows the bones through turns and release.
+  ${lantern ? "col=localLit(col,fabric,localSkyAt(v.world.xz),n.y);" : ""}
   if(B.glow.w>.001) {
     let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
     col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));
@@ -20966,14 +21121,23 @@ fn timeSky(col : vec3f) -> vec3f {
 // footprint follows the pixel angle so distant pinpricks don't blink.
 ${twilight ? `
 fn nightSky(rd:vec3f)->vec3f {
+  ${lantern ? `let zone=localSkyAt(F.cam.xz);
+  let amount=mix(F.sunDir.w,select(1.,0.,zone>0.),abs(zone));
+  if(amount<=0. && zone==0.){return skyColor(rd);}` : `
   let amount=F.sunDir.w;
   if(amount<=0.){return skyColor(rd);}
+  `}
   let night=smoothstep(.65,1.,amount);
   let s=clamp(dot(rd,F.sunDir.xyz),0.,1.);
   let radius=${nightAir ? ".033" : ".025"};
   let r2=2.*(1.-s)/(radius*radius);
   let pixel=max(.02,F.misc.w/radius);
   var light=skyBase(rd)*(.95-${nightAir ? ".35" : ".19"}*night);
+  ${lantern ? `if(zone!=0.){
+    let blue=mix(vec3f(.735,.854,.978),vec3f(.064,.235,.627),sqrt(max(0.,rd.y)));
+    let dark=mix(vec3f(.108,.13,.209),vec3f(.017,.036,.095),sqrt(max(0.,rd.y)));
+    light=mix(light,select(dark,blue,zone>0.),abs(zone));
+  }` : ""}
   ${scattering ? `// One sample in the existing sky draw. Ground haze and
   // portal views keep their original projection.
   if(amount>.28 && rd.y>0.){
@@ -21067,6 +21231,8 @@ fn nightSky(rd:vec3f)->vec3f {
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   ${edgeLight ? "cl=billows(cl,dir);" : ""}
   cl=cloudTone(cl,dir.y);
+  ${lantern ? `let k=localSkyAt(F.cam.xz);
+  if(k!=0.){cl=vec4f(localLit(cl.rgb,vec3f(.52,.57,.66)*(1.-cl.a),k,.75),cl.a);}` : ""}
   ${nightAir ? `// The lunar disc is occulted by the same column that
   // scatters its halo. Thin veils glow, dense banks absorb the light.
   if(F.sunDir.w>.65 && cl.a<.998){
@@ -21910,7 +22076,7 @@ struct WeatherVertex {
   ${lightPower ? `
   if(i.light.w<0.){
     let d2=dot(i.shape,i.shape);
-    let amt=-i.light.w;
+    let amt=${lantern ? "(-i.light.w)/(1.+.16*max(0.,-i.light.w-1.))" : "-i.light.w"};
     if(i.light.x>.5){
       return vec4f(vec3f(2.9,1.5,.4)*amt*max(0.,1.-d2),0.);
     }
@@ -22191,7 +22357,7 @@ var FarLight = class {
     this.device.queue.writeBuffer(this.buf, 0, new Uint32Array(this.n * this.n).fill(2164260863));
     this.sun = null;
   }
-  _params(reach) {
+  _params(reach2) {
     const u = this._row ??= new Float32Array(12), s = this.sun || [0, 1, 0], hl = Math.max(Math.hypot(s[0], s[2]), 1e-3);
     u[0] = this.n;
     u[1] = this.cell;
@@ -22199,7 +22365,7 @@ var FarLight = class {
     u[3] = Math.max(s[1], 0) / hl;
     u[4] = s[0] / hl;
     u[5] = s[2] / hl;
-    u[6] = reach;
+    u[6] = reach2;
     u[7] = this.ridgeScale || 1;
     const wp = this.engine.worldPos;
     u[8] = wp[0];
@@ -22368,6 +22534,10 @@ var phoneWater = (
       let film=mix(col,shallowSky,.055+.44*grazing*grazing*grazing)
         + sunC*lit*pow(max(dot(up,hv),0.0),120.0)*.38;
       var water=film;
+      ${lantern ? `var glimmer=vec3f(0.);
+      if(F.lamp.w>0. && energy<1.){
+        glimmer=lampMirror(v.world,reflect(-view,up),grazing*grazing*grazing,.085,pxAcross);
+      }` : ""}
       if (energy>.001 || speed>.5 || S.y>92.0) {
         let chop=smoothstep(.4,4.0,speed);
         let flowDir=wd*.35*(1.0-chop)+flow*.6;
@@ -22411,7 +22581,12 @@ var phoneWater = (
         let steam=smoothstep(92.0,108.0,S.y)*smoothstep(.32,.65,rip.b);
         wc=mix(wc,(sunC*(.3+.7*lit)+skyL)*.85,clamp(foam+steam*.8,0.0,1.0));
         water=mix(film,wc,max(energy,max(chop,steam)));
+        ${lantern ? `if(F.lamp.w>0.){
+          let mirror=lampMirror(v.world,rd,f*f*f*f*f,.036+.07*chop,pxAcross);
+          glimmer=mix(glimmer,mirror,energy)*(1.-clamp(foam+steam*.8,0.,1.));
+        }` : ""}
       }
+      ${lantern ? "water=localLit(water,vec3f(.057,.165,.248),skyShift,1.)+glimmer;" : ""}
       col=mix(col,water,visible);
     }
 `
@@ -24186,6 +24361,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let shoreBand = select(0.0, smoothstep(-0.16, -0.005, farShore), farShore < 0.0) * wk * (1.0 - smoothstep(0.002, 0.012, depth));
   col *= 1.0 - 0.40 * shoreBand * (1.0 - ice) * (1.0 - snow * 0.7);
   let pxAcross = min(length(dpdx(xz)), length(dpdy(xz)));             // a pixel's width on the ground, across the line of sight
+  ${lantern ? `// Light the bed before applying the water's transmission.
+  let skyShift=localSkyAt(xz);
+  col=localLit(col,c,skyShift,n.y);
+  if(F.lamp.w>0.){
+    col+=sunLamp(v.world-vec3f(0.,depth,0.),n,c,true);
+    let sheen=max(ice,max(glass,.13*wet));
+    if(sheen>.01 && depth<.025){
+      let f=1.-clamp(dot(n,view),0.,1.);
+      col+=sheen*lampMirror(v.world,reflect(-view,n),f*f*f*f*f,.118-.070*ice,pxAcross);
+    }
+  }` : ""}
   if (depth > 0.002) {
     let flow = Vw.xy; let speed = length(flow);
     // (thin water lies in the ground's small hollows first: as much water as the veil shows on average, gathered into
@@ -24367,6 +24553,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // boiling: the surface seethes white
     var seethe = 0.0;
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
+    ${lantern ? `wc=localLit(wc,vec3f(.057,.165,.248),skyShift,1.);
+    if(F.lamp.w>0.){wc+=lampMirror(v.world,rdir,fres,.032+sig,pxAcross);}` : ""}
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
     `}
@@ -24405,7 +24593,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
 
   // ---- the air in between
-  col += sunLamp(v.world,n,c,true);
+  ${lantern ? "" : "col += sunLamp(v.world,n,c,true);"}
   col = airBetween(col, v.world, view, dist);
   // the mark of the chosen power
   let mark = groundMark(xz, px);
@@ -26554,6 +26742,7 @@ ${cover2 ? `  if (COVER_ONLY) {
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
   var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
+  ${lantern ? "col=localLit(col,c*formAO,localSkyAt(world.xz),n.y);" : ""}
   o.color = airBetweenWith(col+c*lampFill(world), world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
@@ -26960,6 +27149,7 @@ fn shadePlant(v : VOut) -> vec4f {
   let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
   let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
+  ${lantern ? "col=localLit(col,alb*formAO*microAO,localSkyAt(v.wpos.xz),N.y);" : ""}
   col += sunLamp(v.wpos,N,alb,false)*microAO;
   let fireG = max(v.leaf.w - 100.0, 0.0);
   col += vec3f(3.2, 1.0, 0.18) * fireG;
@@ -27482,6 +27672,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     o.fA = vec4f(hz0, cell.x); o.fB = vec4f(hz1, cell.y);
     o.eD = vec4f(ax.x, ax.y, alive, coldSnow);
     o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), lampFill(C).r);
+    ${lantern ? "o.cB.w=localSkyAt(C.xz);" : ""}
     return o;
   }
 
@@ -27620,7 +27811,9 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
-    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;
+    ${lantern ? `let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));
+    let col=(localLit(crown,alb,v.cB.w,N.y)+alb*lampTint()*v.tr.w)*ao;` : `
+    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;`}
     ${veil ? `// Refine visible edges only. Flat regions and tiny trees
     // keep the interpolated colour, saving the fragment texture reads.
     var sheet=v.veil;
@@ -28902,7 +29095,7 @@ var Plants = class {
   // goes on with the search S from where it stopped; returns the budget left (S.on false once done)
   _findHits(S, map2, budget) {
     const ev = S.ev, k = 0, o = 0, type = ev[V_TYPE], kind = ev[V_KIND], half = ev[V_HALF], level = type === E_CUT && kind === K_LEVEL;
-    const bushes = type === E_CUT && !level && half >= 0.6, D = this._data, reach = this.half * 1.42 + 12, Qu = this._queue;
+    const bushes = type === E_CUT && !level && half >= 0.6, D = this._data, reach2 = this.half * 1.42 + 12, Qu = this._queue;
     for (let ki = S.ki; ki < this.kinds.length; ki++, S.c = 0) {
       S.ki = ki;
       const K = this.kinds[ki], tree = K.reach > 1e3;
@@ -28913,7 +29106,7 @@ var Plants = class {
           S.c = c;
           return 0;
         }
-        if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach) continue;
+        if (this._away(ev, k, ch[c * 4 + 2], ch[c * 4 + 3]) > reach2) continue;
         const a = ch[c * 4], e = a + ch[c * 4 + 1];
         if (S.i < a || S.i > e) S.i = a;
         for (let i = S.i; i < e; i++) {
@@ -29804,8 +29997,8 @@ var SORT_FIRST = [0, 1, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_LAST = [0, 3, GRASS_KIND, GRASS_KIND, GRASS_KIND];
 var SORT_BITS = [1, 14, 1 << GRASS_KIND, 1 << GRASS_KIND, 1 << GRASS_KIND];
 var RING_MESH = [[0, 1], [1, 1], [1, 2], [swath ? 2 : 1, 2]];
-function ringLevel(reach) {
-  return reach >= 0.9 ? 0 : reach >= 0.6 ? 1 : reach >= 0.42 ? 2 : 3;
+function ringLevel(reach2) {
+  return reach2 >= 0.9 ? 0 : reach2 >= 0.6 ? 1 : reach2 >= 0.42 ? 2 : 3;
 }
 function builder(kind) {
   const v = [], idx = [];
@@ -30267,7 +30460,9 @@ struct VOut {
   }` : ""}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  let litCol = (col+c*lampFill(world)) * airM.rgb;
+  ${lantern ? `// The light at the rooted clump stays still as the tips move.
+  let wax = c+vec3f(.064,0.,.035)*c.g;
+  let litCol = localLit(col,c,airA.w,.65) * airM.rgb + wax*lampTint()*airM.w;` : "let litCol = (col+c*lampFill(world)) * airM.rgb;"}
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
@@ -30342,7 +30537,11 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   let cb = cloudsBetween(world, dist);
   let M = m0 * T * (1.0 - cb.a);
   let A = hz * (1.0 - cb.a) + cb.rgb;
-  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, 1.0)), pack2x16float(A.xy), pack2x16float(vec2f(A.z, 0.0)));
+  ${lantern ? `// Reuse the spare half-floats. Air attenuates the orb, but the
+  // cloud shadow only belongs to the directional light.
+  let pool=lampGrass(p.a.xyz)*T.g*(1.-cb.a);
+  let phase=localSkyAt(p.a.xz);` : ""}
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, ${lantern ? "pool" : "1.0"})), pack2x16float(A.xy), pack2x16float(vec2f(A.z, ${lantern ? "phase" : "0.0"})));
 }
 `
 );
@@ -30635,7 +30834,7 @@ var Flowers = class {
   }
   // Before the frame: places both squares, tells the simulation where they are (it works the flowers out), and
   // whether there is anything to work out at all. reach: 1 = the full squares; less draws smaller ones (the governor's knob).
-  prepare(cam, look, planes, reach = 1) {
+  prepare(cam, look, planes, reach2 = 1) {
     this.count = 0;
     this.count2 = 0;
     this.count3 = 0;
@@ -30664,22 +30863,22 @@ var Flowers = class {
       this.fade = 0;
       this.fade2 = 0;
       this.fade3 = 0;
-    } else this._near(cam, look, planes, reach * low2, lowG, reach);
+    } else this._near(cam, look, planes, reach2 * low2, lowG, reach2);
     sim.flora4[4] = this.mid3[0];
     sim.flora4[5] = this.mid3[1];
-    this._rings(cam, look, planes, reach, above);
+    this._rings(cam, look, planes, reach2, above);
   }
   // reach is the grass and small flower radius. rG is the governor's share.
-  _near(cam, look, planes, reach, lowG = 1, rG = reach) {
+  _near(cam, look, planes, reach2, lowG = 1, rG = reach2) {
     const sim = this.engine.sim;
-    const smallReach = swath ? Math.max(reach, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach, Math.min(rG, 0.7) * lowG) : reach;
+    const smallReach = swath ? Math.max(reach2, Math.min(0.69, rG * 1.48) * lowG) : meadow ? Math.max(reach2, Math.min(rG, 0.7) * lowG) : reach2;
     this.fade = SMALL.half * smallReach;
     this.fade2 = lowG > 0 ? GIANT.half * (0.4 + 0.6 * rG) * Math.min(1, lowG * 1.25) : 0;
-    const bladeReach = swath ? Math.min(1, reach * 1.2) : reach;
+    const bladeReach = swath ? Math.min(1, reach2 * 1.2) : reach2;
     this.fade3 = Math.min(GRASS.half * bladeReach, GRASS.half - GRASS.tileM / 2);
     if (smallReach > 0 && (this.map.bloom || this.anyGrown)) this.count = this._square(SMALL, this.list, 0, cam, look, planes, this.fade, this.mid, sim.flora);
     if (this.fade2 > 2 && this.map.bloomKind) this.count2 = this._square(GIANT, this.list2, 1, cam, look, planes, this.fade2, this.mid2, sim.flora2);
-    if (reach > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
+    if (reach2 > 0 && (this.map.tall || this.anyGrown)) this.count3 = this._square(GRASS, this.list3, 2, cam, look, planes, this.fade3, this.mid3, sim.flora3);
     if (!(this.fade2 > 2)) this.fade2 = 0;
     sim.floraOn = this.count > 0;
     sim.giantsOn = this.count2 > 0;
@@ -30688,7 +30887,7 @@ var Flowers = class {
   // The grass's two rings beyond the near square. The plants knob never shortens them (the owner's complaint was the
   // small circle of grass at the knob's low levels): it thins them (RING_MESH). Only the eye's height does: from high
   // up single tufts are specks, and the painted ground is the grass.
-  _rings(cam, look, planes, reach, above) {
+  _rings(cam, look, planes, reach2, above) {
     const sim = this.engine.sim, f4 = sim.flora4;
     this._f4 = this._f4 || [f4.subarray(0, 4), f4.subarray(8, 12)];
     if (this.farOff || !(this.map.tall || this.anyGrown)) {
@@ -30696,7 +30895,7 @@ var Flowers = class {
       f4[15] = 0;
       return;
     }
-    const meshes = RING_MESH[ringLevel(reach)];
+    const meshes = RING_MESH[ringLevel(reach2)];
     let hx = this.mid3[0], hz = this.mid3[1], hr = sim.grassOn ? this.fade3 : 0;
     for (let k = 0; k < RINGS.length; k++) {
       const q = RINGS[k], up = 1 - Math.min(1, Math.max(0, (above - q.up0) / (q.up1 - q.up0)));
@@ -32355,6 +32554,7 @@ fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, gl
   col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.4) * 0.11;
   let hv = normalize(L + view);
   col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 42.0) * gloss * 0.36 * lit;
+  ${lantern ? "col=localLit(col,albedo,localSkyAt(world.xz),n.y);" : ""}
   return airBetween(col + glow + sunLamp(world,n,albedo,false), world, view, dist);
 }
 `
@@ -35015,9 +35215,9 @@ function chore(P, o) {
     P[TWIST] = 0.1 * bend;
     P[PYAW] = 0;
     stance(P, 0.1, -0.08, 0.15);
-    const reach = [0.08 + 0.03 * Math.sin(t * 6) * bend * live, 0.12, -0.42];
+    const reach2 = [0.08 + 0.03 * Math.sin(t * 6) * bend * live, 0.12, -0.42];
     const hold = [0.12, 1.05, -0.25];
-    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach, bend), hold, smooth2(0.5, 0.8, c) * (1 - smooth2(0.9, 1, c))), [1, 0, 0.5]);
+    armIK(P, 1, lerp3(lerp3([0.23, 0.85, -0.03], reach2, bend), hold, smooth2(0.5, 0.8, c) * (1 - smooth2(0.9, 1, c))), [1, 0, 0.5]);
     armIK(P, -1, lerp3([-0.23, 0.85, -0.03], [-0.12, 0.62, -0.35], bend), [-1, 0, 0.3]);
     return;
   }
@@ -42472,6 +42672,10 @@ var Engine = class {
     if (this.aaa.bakeSun) u.set(this.aaa.bakeSun, 596);
     if (this.aaa.micro) u[599] += 1;
     u[603] = 0;
+    if (lantern) {
+      u[867] = 0;
+      if (this.parts.lamp !== false && scene2.light?.zone) u.set(scene2.light.zone, 864);
+    }
     if (lightPower && scene2.light?.power > 0 && this.parts.lamp !== false) {
       scene2.light.write(u, this.frameUBO.u32, this.weatherCount);
       this.weatherCount += 10;
@@ -43697,8 +43901,8 @@ var Engine = class {
       for (let k = 0; k < STORMS; k++) {
         const q = k * STORM_FLOATS2;
         if (!(fs[q + 3] > 0.02) || !(fs[q + 11] > 0)) continue;
-        const reach = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
-        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach && fs[j + 3] * fs[j + 2] > gsc) {
+        const reach2 = fs[q + 9] > 0 || fs[q + 2] >= 5e4 ? 1e9 : fs[q + 2] + fs[j + 2];
+        if (Math.hypot(fs[q] - fs[j], fs[q + 1] - fs[j + 1]) < reach2 && fs[j + 3] * fs[j + 2] > gsc) {
           gsc = fs[j + 3] * fs[j + 2];
           gb = j;
         }
@@ -46759,8 +46963,8 @@ var FolkCut = class {
     const F = this.folk, B2 = this._body[c.kind] || this._body[0], s = c.scale;
     const cx = c.x, cy = c.y + B2.middle * s, cz = c.z;
     const dc = pl[0] * cx + pl[1] * cy + pl[2] * cz + pl[3], side = c.K.person ? 0.25 : 0.5 * Math.max(B2.width, B2.length);
-    const reach = (hyp2(pl[0], pl[2]) * side + Math.abs(pl[1]) * B2.height * 0.5) * s;
-    if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > reach * 0.95) pl[3] -= dc;
+    const reach2 = (hyp2(pl[0], pl[2]) * side + Math.abs(pl[1]) * B2.height * 0.5) * s;
+    if (Math.abs(pl[1]) < 0.7 && Math.abs(dc) > reach2 * 0.95) pl[3] -= dc;
     F._swallowed(c);
     this.hurt.push(c);
     this.stats.cut++;
@@ -47986,10 +48190,10 @@ var smooth4 = (a, b, x) => {
   return t * t * (3 - 2 * t);
 };
 var yawTo2 = (dx, dz) => Math.atan2(dx, -dz);
-function treeNear(plants, x, z, reach) {
+function treeNear(plants, x, z, reach2) {
   if (!plants || !plants.kinds) return null;
-  let best = -1, bd = reach * reach, bT = null;
-  const D = plants.data, half = (plants.chunk || 96) / 2 + reach;
+  let best = -1, bd = reach2 * reach2, bT = null;
+  const D = plants.data, half = (plants.chunk || 96) / 2 + reach2;
   for (const k of plants.kinds) {
     const T = MONKEY_TREES[k.name];
     if (!T) continue;
@@ -48010,8 +48214,8 @@ function treeNear(plants, x, z, reach) {
   const s = D[best * 4 + 2];
   return { x: D[best * 4], z: D[best * 4 + 1], r: bT.r * s, top: bT.tall * s * bT.climb, bough: bT.bough * s };
 }
-function makeFor(c, plants, reach, scared) {
-  const t = treeNear(plants, c.x, c.z, reach);
+function makeFor(c, plants, reach2, scared) {
+  const t = treeNear(plants, c.x, c.z, reach2);
   if (!t) return false;
   c.climb = { ...t, a: 0, h: 0, u: 0, v: 0, mode: "to", t: CLIMB.give, dur: 1, scared, since: 0 };
   return true;
@@ -49738,9 +49942,9 @@ var Folk = class {
         }
         this._knock(c, 0);
       } else if (e.strike && e.wet && c.slow >= 0.05 && !c.air && (c.swim || c.depth >= WET_BOLT.wadeD)) {
-        const reach = c.swim ? WET_BOLT.swim : WET_BOLT.wade;
-        if (dd < reach) {
-          const k = (1 - dd / reach) * (1 - dd / reach);
+        const reach2 = c.swim ? WET_BOLT.swim : WET_BOLT.wade;
+        if (dd < reach2) {
+          const k = (1 - dd / reach2) * (1 - dd / reach2);
           this._hurt(c, WET_BOLT.hurt * k, true);
           if (k > WET_BOLT.stun) {
             this._knock(c, 0);
@@ -51917,12 +52121,12 @@ var Folk = class {
       c.throwNow = true;
       return [0, 0];
     }
-    const reach = K.reach || 2;
-    if (alt > reach + 1.5) {
+    const reach2 = K.reach || 2;
+    if (alt > reach2 + 1.5) {
       c.look = Math.sin(performance.now() / 600 + c.seed * 9) * 0.6;
       return d > 6 ? [ux * K.walk, uz * K.walk] : [0, 0];
     }
-    if (d < reach + 0.4 && c.cool <= 0) {
+    if (d < reach2 + 0.4 && c.cool <= 0) {
       c.action = 2;
       c.actionT = 0;
       c.throwNow = false;
@@ -52898,7 +53102,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.MUTHW2RH.js"),
+    import("./fallback.RZQOO4WX.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -52918,7 +53122,7 @@ async function explore(placeId) {
   shell.loaded();
   shell.inGame(true);
   touch.layout();
-  shell.toast(lightPower ? "WebGL2 \xB7 Tap the sun pad to cast Light. Hold to brighten." : "WebGL2 exploration \xB7 Walk, jump and fly. World powers require WebGPU.", 8e3);
+  shell.toast(lantern ? "Hold the large pad to brighten \xB7 Tap Orb to switch to Day, Night or Clear" : lightPower ? "WebGL2 \xB7 Tap the sun pad to cast Light. Hold to brighten." : "WebGL2 exploration \xB7 Walk, jump and fly. World powers require WebGPU.", 8e3);
   playing = true;
   paused = false;
   pacer.start((t, ms) => {
@@ -53044,7 +53248,13 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     if (params.has("nogov")) governor.enabled = false;
     const m = map.meta;
     closeGrain();
-    if (dawn && !params.has("bench") && params.get("at") === "grain" && (m.id === "snow" || m.id === "desert")) {
+    const lake = lightPower && !params.has("bench") && params.get("demo") === "reflection" && m.id === "prairie" && !far;
+    if (lake) {
+      const x = 1507.5, z = 1924.5;
+      player.place(x, map.solidAt(x, z), z, 0);
+      camera.yaw = 0;
+      camera.pitch = 0.18;
+    } else if (dawn && !params.has("bench") && params.get("at") === "grain" && (m.id === "snow" || m.id === "desert")) {
       const x = m.id === "snow" ? 1008 : 1764, z = m.id === "snow" ? 2208 : 1572;
       grainView = { x, z, y: 0, near: camera.near };
       player.place(x + 6, map.solidAt(x + 6, z + 6), z + 6, 0);
@@ -53115,7 +53325,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     sword.warm = 3;
     if (lightPower && params.get("demo") === "light" && !params.has("bench")) {
       touch.setSel(LIGHT);
-      touch.area = 0.57;
+      touch.setArea(0.57);
       const a = camera.yaw;
       powers.light.place(
         map,
@@ -53126,6 +53336,16 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       );
     }
     const demo = params.get("demo");
+    if (lake) {
+      touch.setSel(LIGHT);
+      touch.setArea(0.57);
+      powers.light.place(map, player.x - 5.8, player.z - 15, 17, 1);
+    }
+    if (lantern && !params.has("bench") && (demo === "localday" || demo === "localnight")) {
+      touch.setSel(LIGHT);
+      powers.light.setZone(demo === "localday" ? 1 : 2, player.x + 25 * Math.sin(camera.yaw), player.z - 25 * Math.cos(camera.yaw), 72);
+      powers.light.zone[3] = powers.light.phase;
+    }
     if (dawn && !params.has("bench") && (demo === "whirl" || demo === "gather")) {
       const kind = demo === "whirl" ? WIND : GRAVITY;
       const x = player.x + 25 * Math.sin(camera.yaw), z = player.z - 25 * Math.cos(camera.yaw);
@@ -53592,7 +53812,8 @@ function frame(t, interval) {
       shell.toast("Sword \xB7 " + ABILITY_NAMES[R - 1][A] + " \xB7 " + swordSlider(R, A, input.area).short + (swordHints[u] < 3 && !bench ? " \u2014 " + SWORD_HINTS[R - 1][A] : ""), swordHints[u] < 3 ? 4200 : 1400);
     } else {
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : "";
-      shell.toast(NAMES[input.sel] + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
+      const name = input.sel === LIGHT && input.lightMode ? lightModes[input.lightMode] + " \xB7 local sky" : NAMES[input.sel];
+      shell.toast(input.sel === LIGHT && input.lightMode === 3 ? "Cast to clear the local sky" : name + " \xB7 " + sizeLabel(input.area, input.sel) + (tip ? " \u2014 " + tip : ""), tip ? 5200 : 1100);
     }
     newsSel = input.sel;
   } else if (input.cast.pressed && input.sel !== SWORD && !bench) {

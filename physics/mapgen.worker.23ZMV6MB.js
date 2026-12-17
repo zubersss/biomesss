@@ -3417,6 +3417,7 @@ var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
 var castShadow = lightPower && q.get("castshadow") !== "0";
 var wideLight = lightPower && q.get("spread") !== "0";
+var lantern = wideLight && q.get("lantern") !== "0";
 var twilight = dawn && q.get("twilight") !== "0";
 var steadySky = dawn && q.get("steady") !== "0";
 var nightAir = twilight && q.get("nightair") !== "0";
