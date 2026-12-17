@@ -6,6 +6,37 @@ function isAtmosphere(bytes){
   return [0x53414d42,1,80,48,17].every((x,i)=>h.getUint32(i*4,true)===x);
 }
 
+// Integrate the same radiance seen in the sky onto up-facing surfaces
+// and vertical surfaces. Height is sin(elevation) = v² in the bake, so
+// the solid angle per step scales with v. Azimuth spans half the dome
+// mirrored around the solar bearing. Average the vertical response over
+// all surface bearings. The sun disc is already a separate direct light.
+export function skyIrradiance(bytes){
+  if(!isAtmosphere(bytes))return null;
+  const light=new Float32Array(17*6);
+  let upSum=0,sideSum=0;
+  for(let row=1;row<48;row++){
+    const v=row/47,h=v*v;
+    const area=(row===47 ? .5 : 1)*v;
+    const up=h*area,side=Math.sqrt(1-h*h)*area;
+    upSum+=up;sideSum+=side;
+    for(let slice=0;slice<17;slice++){
+      const offset=32+(slice*48+row)*320,j=slice*6;
+      let r=0,g=0,b=0;
+      for(let x=0;x<80;x++){
+        const p=offset+x*4,w=(x===0||x===79) ? .5 : 1;
+        r+=w*bytes[p]**2;g+=w*bytes[p+1]**2;b+=w*bytes[p+2]**2;
+      }
+      light[j]+=r*up;light[j+1]+=g*up;light[j+2]+=b*up;
+      light[j+3]+=r*side;light[j+4]+=g*side;light[j+5]+=b*side;
+    }
+  }
+  for(let i=0;i<light.length;i++){
+    light[i]/=79*255**2*(i%6<3?upSum:2*sideSum);
+  }
+  return light;
+}
+
 // Both bakes use the sun's local frame and 17 dusk-to-moon slices.
 export function atmosphere(bytes,device){
   if(!isAtmosphere(bytes))return null;
@@ -26,10 +57,14 @@ export async function woodland(read,file,tag,version,size,count,fallback){
 
 // Pick files once at world load. Keep the same array sizes and samplers.
 // A missing or partial download falls back independently for each material.
-export function lightingPacks(read,prefer){
-  const used=[];
+export function lightingPacks(read,prefer,gpuLight=false){
+  const used=[],colab=[];
   async function atlas(label,file,tag,version,size,count,previous){
     if(prefer){
+      if(gpuLight && (label==='crowns' || label==='fronds')){
+        const data=await woodland(read,'gpu_'+file,tag,version,size,count,()=>null);
+        if(data){colab.push(label);return data;}
+      }
       const data=await woodland(read,'pen_'+file,tag,version,size,count,()=>null);
       if(data){used.push(label);return data;}
     }
@@ -40,10 +75,14 @@ export function lightingPacks(read,prefer){
   async function sky(biome){
     const file='atmosphere_'+biome+'.bin';
     if(prefer){
+      if(gpuLight){
+        const data=await read('./assets/aaa/gpu_'+file,false);
+        if(isAtmosphere(data)){colab.push('sky');return data;}
+      }
       const data=await read('./assets/aaa/pen_'+file,false);
       if(isAtmosphere(data)){used.push('sky');return data;}
     }
     return read('./assets/aaa/'+file,false);
   }
-  return {atlas,sky,used};
+  return {atlas,sky,used,colab};
 }

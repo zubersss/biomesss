@@ -1,0 +1,311 @@
+{
+  "version": 3,
+  "stage": "final",
+  "gpu": "NVIDIA L4",
+  "rate": 2.73,
+  "limit": 4,
+  "source": "26ddb2fb257c0203b5f9627c453fcf9effb05748",
+  "digests": {
+    "aaa/tree_impostors_v1.bin": "5eeff79d908121cecd18ef9713342bd61bb21d07d183b05f51c1176e85db8788",
+    "pine-v2.bin": "992f181aa97e615d0e72d1c0527d6b42eada8bfe28cf2616b9d9824f2415dc30",
+    "aaa/forest_foliage_v3.bin": "4cebf1d94e538e9c58086ce8ba9892d46b99b0115f5c361eb98dfff74a0a66f7",
+    "aaa/forest_bark_v1.bin": "99ba8d23c4bfac40d64d645ee181cd5a20a63b0c2b7f9f777c00fe0695f211d8",
+    "aaa/fronds.bin": "dcc5d977b7e3c79b8ddd34af55a394dfb92768ef5009b0e859e47c8ac43331d6"
+  },
+  "sha256": {
+    "forest_bark_v2.bin": "8d6e587428464619120c4205ac818ec4f53ec727a29f378ef736e2415c6ec792",
+    "forest_foliage_mobile.bin": "7714d12e25464e7d6750710d1ccf915b944dc1648bef5b376d6454f3e2e9718b",
+    "forest_foliage_v4.bin": "c9df308f52d48759a98712f91da1ca88416c360425581ac64b68ed99fe36579c",
+    "atmosphere_desert.bin": "762bc2494ebc5aabde797f95a5230ef1b062034f4052e2a2a43a7c7f2b2e0a1a",
+    "atmosphere_snow.bin": "e23643c619bb1d5b3eb730fad1e9572f59eef752d23d6c3fb11dccbb8d19f4e4",
+    "atmosphere_prairie.bin": "661083a0115ce251e0b3d48f43539db11fb4a837a7dc43d5228787c27fc78bb6",
+    "atmosphere_jungle.bin": "5779fae22940b0530a81513e7e2d1ba7baab24db103c1a604b32b38984f739b2",
+    "forest_light_v2.bin": "ec624378a780cbae2da4ce800c75fd988ba0764e7b98080045f21fbdc02a4e06",
+    "fronds_v2.bin": "f6acfda719ce271e55581d437adf265270a105fbaba3cdf40cdd19b39d4e9356"
+  },
+  "materials": [],
+  "materialSeconds": 0,
+  "crowns": {
+    "palm": {
+      "backend": "CUDA volume",
+      "indirect": 0.04120039567351341,
+      "samples": 131072,
+      "probes": 139650,
+      "rays": 18304204800,
+      "before": 0.1103,
+      "after": 0.1256,
+      "visibility": 0.381,
+      "light": 0.4621,
+      "seconds": 59.66
+    },
+    "pine": {
+      "backend": "CUDA volume",
+      "indirect": 0.041795793920755386,
+      "samples": 131072,
+      "probes": 172991,
+      "rays": 22674276352,
+      "before": 0.1405,
+      "after": 0.1601,
+      "visibility": 0.3508,
+      "light": 0.4378,
+      "seconds": 43.22
+    },
+    "thorn": {
+      "backend": "CUDA volume",
+      "indirect": 0.04095122590661049,
+      "samples": 131072,
+      "probes": 221429,
+      "rays": 29023141888,
+      "before": 0.1796,
+      "after": 0.2046,
+      "visibility": 0.3266,
+      "light": 0.4295,
+      "seconds": 54.56
+    },
+    "broadleaf": {
+      "backend": "CUDA volume",
+      "indirect": 0.03864089399576187,
+      "samples": 131072,
+      "probes": 252533,
+      "rays": 33100005376,
+      "before": 0.2107,
+      "after": 0.24,
+      "visibility": 0.3155,
+      "light": 0.4209,
+      "seconds": 58.33
+    },
+    "kapok": {
+      "backend": "CUDA volume",
+      "indirect": 0.046600643545389175,
+      "samples": 131072,
+      "probes": 172323,
+      "rays": 22586720256,
+      "before": 0.1388,
+      "after": 0.1581,
+      "visibility": 0.3971,
+      "light": 0.4946,
+      "seconds": 44.1
+    },
+    "douglas": {
+      "backend": "CUDA volume",
+      "indirect": 0.04296847805380821,
+      "samples": 131072,
+      "probes": 144175,
+      "rays": 18897305600,
+      "before": 0.1154,
+      "after": 0.1314,
+      "visibility": 0.3718,
+      "light": 0.4564,
+      "seconds": 38.7
+    },
+    "larch": {
+      "backend": "CUDA volume",
+      "indirect": 0.041823484003543854,
+      "samples": 131072,
+      "probes": 103620,
+      "rays": 13581680640,
+      "before": 0.0756,
+      "after": 0.086,
+      "visibility": 0.3818,
+      "light": 0.4593,
+      "seconds": 29.68
+    },
+    "birch": {
+      "backend": "CUDA volume",
+      "indirect": 0.04779806733131409,
+      "samples": 131072,
+      "probes": 113930,
+      "rays": 14933032960,
+      "before": 0.0811,
+      "after": 0.0921,
+      "visibility": 0.4499,
+      "light": 0.5277,
+      "seconds": 41.41
+    },
+    "oak": {
+      "backend": "CUDA volume",
+      "indirect": 0.039686013013124466,
+      "samples": 131072,
+      "probes": 217300,
+      "rays": 28481945600,
+      "before": 0.1731,
+      "after": 0.197,
+      "visibility": 0.341,
+      "light": 0.4411,
+      "seconds": 56.25
+    },
+    "ponderosa": {
+      "backend": "CUDA volume",
+      "indirect": 0.03750468045473099,
+      "samples": 131072,
+      "probes": 172926,
+      "rays": 22665756672,
+      "before": 0.1389,
+      "after": 0.1583,
+      "visibility": 0.3335,
+      "light": 0.4252,
+      "seconds": 41.39
+    },
+    "leanpalm": {
+      "backend": "CUDA volume",
+      "indirect": 0.04169360548257828,
+      "samples": 131072,
+      "probes": 139676,
+      "rays": 18307612672,
+      "before": 0.107,
+      "after": 0.1218,
+      "visibility": 0.3824,
+      "light": 0.4568,
+      "seconds": 43.23
+    },
+    "junglepalm": {
+      "backend": "CUDA volume",
+      "indirect": 0.04233584180474281,
+      "samples": 131072,
+      "probes": 129585,
+      "rays": 16984965120,
+      "before": 0.1023,
+      "after": 0.1165,
+      "visibility": 0.3893,
+      "light": 0.4673,
+      "seconds": 39.02
+    },
+    "alpine": {
+      "backend": "CUDA volume",
+      "indirect": 0.03731749579310417,
+      "samples": 131072,
+      "probes": 50803,
+      "rays": 6658850816,
+      "before": 0.1748,
+      "after": 0.1992,
+      "visibility": 0.2992,
+      "light": 0.363,
+      "seconds": 18.16
+    },
+    "fir": {
+      "backend": "CUDA volume",
+      "indirect": 0.041272711008787155,
+      "samples": 131072,
+      "probes": 41938,
+      "rays": 5496897536,
+      "before": 0.143,
+      "after": 0.1628,
+      "visibility": 0.3264,
+      "light": 0.4088,
+      "seconds": 12.89
+    },
+    "tamarack": {
+      "backend": "CUDA volume",
+      "indirect": 0.039757341146469116,
+      "samples": 131072,
+      "probes": 42924,
+      "rays": 5626134528,
+      "before": 0.1465,
+      "after": 0.1662,
+      "visibility": 0.3159,
+      "light": 0.3851,
+      "seconds": 13.01
+    },
+    "fern": {
+      "backend": "CUDA volume",
+      "indirect": 0.04049259051680565,
+      "samples": 131072,
+      "probes": 49188,
+      "rays": 6447169536,
+      "before": 0.1239,
+      "after": 0.141,
+      "visibility": 0.3447,
+      "light": 0.4327,
+      "seconds": 15.41
+    },
+    "banana": {
+      "backend": "CUDA volume",
+      "indirect": 0.04093319922685623,
+      "samples": 131072,
+      "probes": 42604,
+      "rays": 5584191488,
+      "before": 0.1098,
+      "after": 0.1248,
+      "visibility": 0.3358,
+      "light": 0.4292,
+      "seconds": 12.66
+    }
+  },
+  "skies": {
+    "desert": {
+      "samples": 8388608,
+      "rays": 547608330240,
+      "seconds": 278.65,
+      "dusk": [
+        1.513865906770843,
+        1.0909937003561025,
+        0.7123079052607257
+      ],
+      "moon": [
+        0.1243717423243576,
+        0.18677977375187235,
+        0.28193631396988317
+      ]
+    },
+    "snow": {
+      "samples": 8388608,
+      "rays": 547608330240,
+      "seconds": 278.58,
+      "dusk": [
+        1.284062663086297,
+        1.0435358289827188,
+        0.7216015786713493
+      ],
+      "moon": [
+        0.12767304854668093,
+        0.21256991956159557,
+        0.3383543760035233
+      ]
+    },
+    "prairie": {
+      "samples": 8388608,
+      "rays": 547608330240,
+      "seconds": 278.52,
+      "dusk": [
+        1.3292404144962953,
+        1.0392902452075456,
+        0.7104241259434275
+      ],
+      "moon": [
+        0.10281086850518192,
+        0.17396314003504662,
+        0.2730443162831231
+      ]
+    },
+    "jungle": {
+      "samples": 8388608,
+      "rays": 547608330240,
+      "seconds": 278.72,
+      "dusk": [
+        1.42359743804127,
+        1.0649543417237965,
+        0.7108462193335375
+      ],
+      "moon": [
+        0.10329823125431213,
+        0.17178396868056894,
+        0.27337624666291355
+      ]
+    }
+  },
+  "surfaceSource": "83bdca06d46d045d88b542d5d17eccbe98255316",
+  "materialLayers": {
+    "bark": 6,
+    "leaves": 12
+  },
+  "seconds": 1747.07,
+  "estimate": 1.325,
+  "packed": {
+    "gpu_forest_light_v2.bin": "dcd9b17974dce4725bbd92c23fd138e635c521f8f1e0b0bfd7eec2b2a9e95104",
+    "gpu_fronds_v2.bin": "ab170508e13d44d2a8dd637dac704af19360775db31928ec2abe1534c6a8ed5c",
+    "gpu_atmosphere_prairie.bin": "661083a0115ce251e0b3d48f43539db11fb4a837a7dc43d5228787c27fc78bb6",
+    "gpu_atmosphere_jungle.bin": "5779fae22940b0530a81513e7e2d1ba7baab24db103c1a604b32b38984f739b2",
+    "gpu_atmosphere_desert.bin": "762bc2494ebc5aabde797f95a5230ef1b062034f4052e2a2a43a7c7f2b2e0a1a",
+    "gpu_atmosphere_snow.bin": "e23643c619bb1d5b3eb730fad1e9572f59eef752d23d6c3fb11dccbb8d19f4e4"
+  }
+}

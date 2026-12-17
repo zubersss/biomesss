@@ -26,6 +26,10 @@ export class Daylight {
     this.value=this.target=blue && night ? 2 : +dusk;
     this.apply();
   }
+  useScattering(light){
+    this.indirect=light;
+    this.apply();
+  }
   toggle(){this.target=(this.target+1)%(this.blue?3:2);}
   update(dt){
     const gap=this.target-this.value;
@@ -44,6 +48,24 @@ export class Daylight {
       const dst=s[keys[i]],a=dark?this.dusk[i]:this.original[i],b=dark?moon[i]:this.dusk[i];
       // Fog carries its map-specific density in a fourth channel.
       for(let j=0;j<a.length;j++)dst[j]=a[j]+k*((b[j]??a[j])-a[j]);
+    }
+    // Match the 17 scattering samples used by the sky shader. Apply on
+    // clock changes only, through existing ambient and haze uniforms.
+    // Keep noon and the direct sun (including its shadows) unchanged.
+    const light=this.indirect;
+    if(light && s.twilight>.28){
+      const pos=dark?k*16:0,idx=Math.min(15,Math.floor(pos)),w=pos-idx;
+      const f=Math.min(1,(s.twilight-.28)/.37);
+      const gain=f*f*(3-2*f)*(.67+pos*.043);
+      for(let c=0;c<3;c++){
+        const j=idx*6+c;
+        const up=(light[j]*(1-w)+light[j+6]*w)*gain;
+        const side=(light[j+3]*(1-w)+light[j+9]*w)*gain;
+        s.skyTop[c]+=up;
+        s.skyMid[c]+=.45*(up+side);
+        s.skyHorizon[c]+=.64*side;
+        s.fog[c]+=.28*side;
+      }
     }
   }
 }

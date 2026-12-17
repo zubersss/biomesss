@@ -11,8 +11,9 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts, afterglow, wood, canopyFit, penumbra } from '../core/mobile.js';
-import { atmosphere, lightingPacks } from './woodland.js';
+import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts, afterglow, wood, canopyFit, penumbra, gpuLight, naturalGrade } from '../core/mobile.js';
+import { gradePalette } from './palette.js';
+import { atmosphere, lightingPacks, skyIrradiance } from './woodland.js';
 import { Front, FRONT_BYTES, SURFACE_OFFSET } from '../core/front.js';
 import { forestLayers,frondLayers,includeTreeMip } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
@@ -948,7 +949,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
   const leafSize=folRequestedSize(),barkSize=barkRequestedSize();
-  const light=lightingPacks(fetchBin,penumbra);
+  const light=lightingPacks(fetchBin,penumbra,gpuLight);
   const prevLeaves=()=>fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin');
   const prevBark=()=>fetchBin('./assets/aaa/forest_bark_v1.bin',false);
   const prevTrees=()=>forestLight ? fetchFirst('./assets/aaa/forest_light.bin','./assets/aaa/tree_impostors_v1.bin') : fetchBin('./assets/aaa/tree_impostors_v1.bin',false);
@@ -988,6 +989,9 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const waterBuf = makeBuf(device, 'aaa fft water + caustics', wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([0x80008080]));
 
   const lN = wp ? wp.lutN : 1;
+  // The decoder gives each load a private table. The compressed cache
+  // stays intact when the same world is opened a second time.
+  const natural = !!(naturalGrade && wp && gradePalette(wp.lutRaw,lN,biomeId));
   const lutTex = device.createTexture({
     label: 'aaa cinema 3d lut',
     size: [lN, lN, lN],
@@ -1010,6 +1014,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   return {
     giBuf, windBuf, pbrBuf, waterBuf, lutTex, skyProfile,
     penumbra:light.used.sort().join(', '),
+    colabLighting:light.colab.sort().join(', '),natural,
+    indirectSky:light.colab.includes('sky') ? skyIrradiance(skyBytes) : null,
     pbrAlbTex: pb.pbrAlbTex, pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex, artNrmTex: wa.artNrmTex,
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,

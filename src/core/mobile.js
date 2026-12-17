@@ -23,6 +23,11 @@ export const transport = relief && q.get('transport') !== '0';
 export const forestLight = dawn && q.get('forestlight') !== '0' && q.get('imp') !== '1024' && q.get('canopy') !== '0';
 export const wood = forestLight && q.get('wood') !== '0';
 export const penumbra = dawn && q.get('penumbra') !== '0';
+// One switch returns the whole picture to the 1207 preview. The grade
+// can also be tested alone with gpulight=0&natural=1.
+export const gpuLight = penumbra && q.get('gpulight') !== '0';
+export const naturalGrade = dawn && (q.get('natural') === '1' || (gpuLight && q.get('natural') !== '0'))
+  && q.get('pp') !== '0' && Number(q.get('grade') || '1') > 0;
 export const boughs = dawn && q.get('boughs') !== '0' && q.get('treefar') !== '0' && q.get('trees') !== 'block';
 export const orbit = dawn && q.get('orbit') !== '0';
 export const columns = orbit && q.get('columns') !== '0';

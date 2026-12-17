@@ -1,7 +1,8 @@
 // Run node tools/colab/prepare-penumbra.mjs to reproduce the hybrid bake
 // from the three recovered L4 packs shipped in site/assets/aaa. Supply a
 // directory of raw materials for the first import. A complete Colab
-// export with its own penumbra.json can also be packed directly.
+// export with its own penumbra.json can also be packed directly. A v3
+// refinement with reused surfaces goes to gpu_* and keeps the 1207 files.
 // The notebook's full-resolution bark stays available for ?bark=1024.
 // Precompute the 512 px bark for phones and keep the original files for A/B.
 import {readFileSync,writeFileSync,existsSync,mkdirSync} from 'node:fs';
@@ -37,6 +38,25 @@ const receipt=full ? JSON.parse(source('penumbra.json')) : {
   }
 };
 const materials=files.slice(0,3);
+const gpu=full && receipt.version===3;
+if(gpu){
+  assert.equal(receipt.stage,'final','Refinement has not finished');
+  assert.equal(receipt.materialSeconds,0,'Expected the recovered 18 surfaces');
+  for(const name of materials){
+    const current=readFileSync(resolve(dist,'pen_'+name));
+    assert.equal(receipt.sha256[name],hash(current),'Different source material '+name);
+  }
+  for(const [name,c] of Object.entries(receipt.crowns)){
+    assert.equal(c.backend,'CUDA volume');
+    assert(c.samples>=1024 && c.probes>0 && c.rays===c.samples*c.probes,name);
+    assert(c.visibility>0 && c.visibility<=1 && c.light>0 && c.light<=1,name);
+  }
+  for(const name of ['prairie','jungle','desert','snow']){
+    const s=receipt.skies[name];
+    assert(s.samples>=32768 && s.rays===s.samples*80*48*17,name);
+    assert(s.dusk.every(x=>Number.isFinite(x)&&x>0) && s.moon.every(x=>Number.isFinite(x)&&x>0),name);
+  }
+}
 if(!full && process.argv[2] && existsSync(resolve(process.argv[2],'surfaces.json'))){
   const part=JSON.parse(source('surfaces.json'));
   receipt.mode='Colab surface checkpoint and local CPU lighting';
@@ -86,33 +106,58 @@ async function transform(name,dest,tag,version,count,side,processPlane){
   outputs.set(dest,Buffer.concat(parts));
 }
 
-await transform('forest_bark_v2.bin','forest_bark_mobile.bin','BMBK',1,6,512,
+if(!gpu)await transform('forest_bark_v2.bin','forest_bark_mobile.bin','BMBK',1,6,512,
   (data,layer,plane)=>sharp(data).removeAlpha().resize(512,512)
     .webp({quality:plane===0?93:96,smartSubsample:true,effort:5}).toBuffer());
 
-// Keep the earlier kapok correction. The pale buttresses and surrounding
-// colour padding turn into white specks when seen from above in small mips.
-await transform('forest_light_v2.bin','forest_light_v2.bin','BMIM',2,15,512,
-  async (data,layer,plane)=>{
-    if(layer!==4 || plane!==0)return data;
-    const raw=await sharp(data).removeAlpha().raw().toBuffer();
-    const sat=x=>Math.min(1,Math.max(0,x));
+// The far-tree shader squares albedo and then multiplies by ambient
+// visibility. The volume bake already carries a diffuse response, so
+// restore exposure on the open, upward-facing leaves before building
+// the mips. Keep the measured normal, visibility and coverage unchanged.
+const sat=x=>Math.min(1,Math.max(0,x));
+const decode=data=>sharp(data).removeAlpha().raw().toBuffer();
+async function expose(name,tag,version,count){
+  const layers=readAtlas(outputs.get(name),Buffer.from(tag).readUInt32LE(),version,count,512);
+  assert.ok(layers);
+  await transform(name,name,tag,version,count,512,async(data,layer,plane)=>{
+    const kapok=layer===4;
+    if(plane!==0 || (!gpu && !kapok))return data;
+    const [raw,nrm,mask]=await Promise.all([decode(data),...(gpu?[decode(layers[layer][1]),decode(layers[layer][2])]:[])]);
+    const alpine=layer>=12;
     for(let i=0;i<raw.length;i+=3){
       const leaf=sat((raw[i+1]-raw[i])/32);
-      const stem=sat((raw[i]-84)/48)*(1-leaf);
-      raw[i]=Math.round(raw[i]*(1-.48*stem));
-      raw[i+1]=Math.round(raw[i+1]*(1-.55*stem));
-      raw[i+2]=Math.round(raw[i+2]*(1-.61*stem));
+      if(kapok){
+        // Pale buttresses turn to white specks in the smallest mips.
+        const stem=sat((raw[i]-84)/48)*(1-leaf);
+        raw[i]=Math.round(raw[i]*(1-.48*stem));
+        raw[i+1]=Math.round(raw[i+1]*(1-.55*stem));
+        raw[i+2]=Math.round(raw[i+2]*(1-.61*stem));
+      }
+      if(!gpu)continue;
+      const up=sat((nrm[i+1]-96)/150);
+      const visible=sat((mask[i+1]-61)/105);
+      const open=visible*visible*(3-2*visible);
+      const sun=open*(.42+.58*up);
+      const lift=alpine ? .12+.20*sun : .21+.48*sun;
+      const gain=1+lift*(.35+.65*sat((raw[i+1]-raw[i]+12)/28));
+      raw[i]=Math.min(255,Math.round(raw[i]*(gain+.12*leaf*sun)));
+      raw[i+1]=Math.min(255,Math.round(raw[i+1]*gain));
+      raw[i+2]=Math.min(255,Math.round(raw[i+2]*(gain-.15*leaf*sun)));
     }
     return sharp(raw,{raw:{width:512,height:512,channels:3}})
-      .webp({quality:95,smartSubsample:true,effort:5}).toBuffer();
+      .webp({quality:95,lossless:alpine,smartSubsample:true,effort:5}).toBuffer();
   });
+}
+await expose('forest_light_v2.bin','BMIM',2,15);
+if(gpu)await expose('fronds_v2.bin','BMFN',1,2);
 
 const packed={};
 for(const [name,bytes] of outputs){
-  const dest='pen_'+name;
+  if(gpu && materials.includes(name))continue;
+  const dest=(gpu?'gpu_':'pen_')+name;
   writeFileSync(new URL('../../site/assets/aaa/'+dest,import.meta.url),bytes);
   packed[dest]=hash(bytes);
   console.log(dest,bytes.length,packed[dest].slice(0,12));
 }
-writeFileSync(new URL('results/penumbra.json',import.meta.url),JSON.stringify({...receipt,packed},null,2)+'\n');
+const report=gpu?'results/penumbra-gpu.json':'results/penumbra.json';
+writeFileSync(new URL(report,import.meta.url),JSON.stringify({...receipt,packed},null,2)+'\n');

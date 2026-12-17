@@ -374,6 +374,7 @@ async function play(placeId) {
     // (for development: ?schedx=wind:1:0,ground state:2:1 changes when a stage takes its turn in the coarser schedules)
     if (params.has('schedx')) for (const part of params.get('schedx').split(',')) { const [name, period, phase] = part.split(':'); for (const s of SCHEDULES.slice(1)) s[name] = [+period, +phase]; }
     await engine.load(map, (f, text) => shell.loading('Loading', 0.5 + f * 0.5, text));
+    if(scene.daylight && engine.aaa?.indirectSky)scene.daylight.useScattering(engine.aaa.indirectSky);
     const cTag = engine.cloudPackBaked ? (engine.cloudNoise?.packVer >= 4 ? 'v4' : engine.cloudNoise?.packVer >= 3 ? 'v3.5' : engine.cloudNoise?.packVer >= 2 ? 'v2' : 'v1') : '';
     const aTag = (engine.aaa?.hasWater && engine.aaa?.hasFluidFx) ? 'phys+forest' : engine.aaa?.hasWater ? 'water+forest' : (engine.aaa?.hasImpostors && engine.aaa?.folVer >= 3) ? 'forest-v3' : engine.aaa?.folVer >= 3 ? 'fol-v3' : engine.aaa?.hasFoliage ? 'forest-eco' : engine.aaa?.pbrVer >= 3 ? 'gnd-v3' : engine.aaa?.hasArt ? 'aaa-fnd' : engine.aaa?.hasPbr ? 'ai-pbr' : engine.aaaPacksLoaded ? 'part2' : '';
     const packTag = cTag && aTag ? `colab ${cTag}+${aTag}` : cTag ? `colab ${cTag}` : aTag ? `colab ${aTag}` : '';
@@ -1061,6 +1062,7 @@ async function startBenchmark(kind) {
         ...(engine.aaa.impBounds ? ['Distant trees · fitted to visible leaves'] : []),
         ...(engine.aaa.skyProfile ? ['Atmospheric scattering · dusk to moonlight'] : []),
         ...(engine.aaa.penumbra ? ['Penumbra files · '+engine.aaa.penumbra] : []),
+        ...(dawn ? ['L4 lighting · '+(engine.aaa.colabLighting || 'previous')+' · natural grade '+(+engine.aaa.natural)] : []),
         ...(engine.aaa.corona ? [`Light · visual only · steady=${+steadySky} twilight=${+twilight}`] : []),
         ...(tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id)?'on':'off'}, fluids ${engine.aaa.fluidV2?'v2':engine.aaa.hasFluidFx?'v1':'off'} at ${engine.aaa.fxN}, wake ${engine.wake?.count||0}`
