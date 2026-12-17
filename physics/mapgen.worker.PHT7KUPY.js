@@ -3431,6 +3431,7 @@ var relief = rayBake && q.get("relief") !== "0" && !q.has("ground");
 var transport = relief && q.get("transport") !== "0";
 var forestLight = dawn && q.get("forestlight") !== "0" && q.get("imp") !== "1024" && q.get("canopy") !== "0";
 var wood = forestLight && q.get("wood") !== "0";
+var penumbra = dawn && q.get("penumbra") !== "0";
 var boughs = dawn && q.get("boughs") !== "0" && q.get("treefar") !== "0" && q.get("trees") !== "block";
 var orbit = dawn && q.get("orbit") !== "0";
 var columns = orbit && q.get("columns") !== "0";

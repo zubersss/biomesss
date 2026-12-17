@@ -149,6 +149,7 @@ import {
   nightAir,
   orbit,
   packing,
+  penumbra,
   perspectiveNO,
   perspectiveZO,
   phonePace,
@@ -189,7 +190,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.XQVRXSVU.js";
+} from "./chunk.WQWAFBNY.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -38031,10 +38032,13 @@ function forestLayers(buf, snow = false) {
 }
 
 // src/gpu/woodland.js
-function atmosphere(bytes, device) {
-  if (!bytes || bytes.length !== 32 + 80 * 48 * 17 * 4) return null;
+function isAtmosphere(bytes) {
+  if (!bytes || bytes.length !== 32 + 80 * 48 * 17 * 4) return false;
   const h = new DataView(bytes.buffer, bytes.byteOffset, 32);
-  if (![1396788546, 1, 80, 48, 17].every((x, i) => h.getUint32(i * 4, true) === x)) return null;
+  return [1396788546, 1, 80, 48, 17].every((x, i) => h.getUint32(i * 4, true) === x);
+}
+function atmosphere(bytes, device) {
+  if (!isAtmosphere(bytes)) return null;
   const size = [80, 48, 17];
   const tex = device.createTexture({
     label: "twilight scattering",
@@ -38050,6 +38054,31 @@ async function woodland(read, file, tag, version, size, count, fallback) {
   const b = await read("./assets/aaa/" + file, false);
   const magic = tag.charCodeAt(0) | tag.charCodeAt(1) << 8 | tag.charCodeAt(2) << 16 | tag.charCodeAt(3) << 24;
   return readAtlas(b, magic, version, count, size) ? b : fallback();
+}
+function lightingPacks(read, prefer) {
+  const used = [];
+  async function atlas(label, file, tag, version, size, count, previous) {
+    if (prefer) {
+      const data = await woodland(read, "pen_" + file, tag, version, size, count, () => null);
+      if (data) {
+        used.push(label);
+        return data;
+      }
+    }
+    return size === 512 ? woodland(read, file, tag, version, size, count, previous) : previous();
+  }
+  async function sky(biome) {
+    const file = "atmosphere_" + biome + ".bin";
+    if (prefer) {
+      const data = await read("./assets/aaa/pen_" + file, false);
+      if (isAtmosphere(data)) {
+        used.push("sky");
+        return data;
+      }
+    }
+    return read("./assets/aaa/" + file, false);
+  }
+  return { atlas, sky, used };
 }
 
 // src/core/front.js
@@ -39169,7 +39198,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const leafSize = folRequestedSize();
+  const leafSize = folRequestedSize(), barkSize = barkRequestedSize();
+  const light = lightingPacks(fetchBin, penumbra);
   const prevLeaves = () => fetchFirst("./assets/aaa/forest_foliage_v3.bin", "./assets/aaa/foliage_v2.bin");
   const prevBark = () => fetchBin("./assets/aaa/forest_bark_v1.bin", false);
   const prevTrees = () => forestLight ? fetchFirst("./assets/aaa/forest_light.bin", "./assets/aaa/tree_impostors_v1.bin") : fetchBin("./assets/aaa/tree_impostors_v1.bin", false);
@@ -39178,16 +39208,16 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin("./assets/aaa/worldart_v1.bin", false),
-    wood && leafSize === 512 ? woodland(fetchBin, "forest_foliage_mobile.bin", "BMFG", 3, 512, 12, prevLeaves) : prevLeaves(),
-    wood && barkRequestedSize() === 512 ? woodland(fetchBin, "forest_bark_mobile.bin", "BMBK", 1, 512, 6, prevBark) : prevBark(),
-    wood ? woodland(fetchBin, "forest_light_v2.bin", "BMIM", 2, 512, 15, prevTrees) : prevTrees(),
+    wood ? light.atlas("leaves", leafSize === 512 ? "forest_foliage_mobile.bin" : "forest_foliage_v4.bin", "BMFG", 3, leafSize, 12, prevLeaves) : prevLeaves(),
+    wood ? light.atlas("bark", barkSize === 512 ? "forest_bark_mobile.bin" : "forest_bark_v2.bin", "BMBK", 1, barkSize, 6, prevBark) : prevBark(),
+    wood ? light.atlas("crowns", "forest_light_v2.bin", "BMIM", 2, 512, 15, prevTrees) : prevTrees(),
     fetchBin("./assets/aaa/waterpack_v1.bin.gz", true),
     fetchBin(tempest ? fluidUrl : "./assets/aaa/fluidfx_v1.bin", false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get("canopy") !== "0", forestLight) : null,
     corona && tempest ? fetchBin("./assets/aaa/corona.webp", false) : null,
-    boughs && forestLight && biomeId === "jungle" ? wood ? woodland(fetchBin, "fronds_v2.bin", "BMFN", 1, 512, 2, prevFronds) : prevFronds() : null,
+    boughs && forestLight && biomeId === "jungle" ? wood ? light.atlas("fronds", "fronds_v2.bin", "BMFN", 1, 512, 2, prevFronds) : prevFronds() : null,
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
-    afterglow && validBiome ? fetchBin(`./assets/aaa/atmosphere_${biomeId}.bin`, false) : null
+    afterglow && validBiome ? light.sky(biomeId) : null
   ]);
   const pine2 = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx2] = await Promise.all([
@@ -39229,6 +39259,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     waterBuf,
     lutTex,
     skyProfile,
+    penumbra: light.used.sort().join(", "),
     pbrAlbTex: pb.pbrAlbTex,
     pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex,
@@ -52658,7 +52689,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.GWGN2KUX.js"),
+    import("./fallback.6UHKUWTF.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -53773,6 +53804,7 @@ async function startBenchmark(kind) {
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
         ...engine.aaa.impBounds ? ["Distant trees \xB7 fitted to visible leaves"] : [],
         ...engine.aaa.skyProfile ? ["Atmospheric scattering \xB7 dusk to moonlight"] : [],
+        ...engine.aaa.penumbra ? ["Penumbra files \xB7 " + engine.aaa.penumbra] : [],
         ...engine.aaa.corona ? [`Light \xB7 visual only \xB7 steady=${+steadySky} twilight=${+twilight}`] : [],
         ...tempest || windProfile(map.meta.id) ? [
           `wind fit ${windProfile(map.meta.id) ? "on" : "off"}, fluids ${engine.aaa.fluidV2 ? "v2" : engine.aaa.hasFluidFx ? "v1" : "off"} at ${engine.aaa.fxN}, wake ${engine.wake?.count || 0}`
