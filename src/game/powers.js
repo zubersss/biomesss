@@ -78,7 +78,8 @@ import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { SunLight, lightModes, reach, lightCharge } from './light.js';
-import { lantern } from '../core/mobile.js';
+import { lantern, particleCarry } from '../core/mobile.js';
+import { ParticleBall } from './particle-ball.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
@@ -527,6 +528,7 @@ export function timeShown(s, mode, r, last) {
 export class Powers {
   constructor(brushes) {
     this.b = brushes;                         // Float32Array(8 * 12), read by the simulation
+    this.particleBall = particleCarry ? new ParticleBall() : null;
     // brush slots 1..7: taps, strikes, rings and winds let go, ringing on. args: x, z, r, kind, dx, dz, s, mode, y, last, x0, z0
     // (vx, vz: how fast it travels, m/s, as a gust does; wob: where a whirl let go is in its wandering)
     // (linger: it lives on by itself for seconds and gives way to a newer one when the slots are short; gust: a
@@ -651,6 +653,7 @@ export class Powers {
     { const f = this._fol; f.x -= dx; f.z -= dz; f.px -= dx; f.pz -= dz; }
     this.sword.shift(dx, dz);
     this.light.shift(dx, dz);
+    this.particleBall?.shift(dx,dz);
   }
   reset() {
     this.b.fill(0); this._tapAt = -9; for (const p of this.pulses) { p.t = 0; p.vx = p.vz = 0; } this.balls.length = 0; this._ball = null; this.lastBurst = null; this.active = -1; this._rang = false; this.charge = 0; this.might = 0; this.over = 0; this.sent = false; this.hole.on = false; this.hole.charge = 0; this.hole.pull = 0;
@@ -662,6 +665,7 @@ export class Powers {
     this.bolts.fill(0); this.bolts2.fill(0); this.boltx.fill(0); this.orbF.fill(0); this.fogs.fill(0); this.fogRise.fill(0); this.fogSteam.fill(0); this.portals.fill(0); this.portalCells[0] = this.portalCells[1] = 0;
     this.sword.reset(); this.wb.reset(); this._wbOut = null; this._wbKeep = 0;
     this.light.reset();
+    this.particleBall?.reset();
     this.clock.pace = 1; this.clock.look = 0;
     this._fol.on = false;
   }
@@ -1688,11 +1692,13 @@ export class Powers {
   }
   // URL previews release one ordinary cast. The pulse fades on its own,
   // and picking a new power, casting or changing maps works as usual.
-  previewFlow(kind,x,z,y){
+  previewFlow(kind,x,z,y,launch=false){
     const wh=kind===WIND;
     if(!wh&&kind!==GRAVITY)return;
-    const p=this._pulse(12,x,z,15,wh?1:4,0,0,wh?38:32,wh?1:2,y,1,x,z,0,true,false,true);
-    p.tail=2;
+    const show=!wh && this.particleBall?.enabled;
+    const p=this._pulse(show?5:12,x,z,15,wh?1:4,0,0,wh?38:32,wh?1:2,y,1,x,z,0,true,false,true);
+    if(show)p.tag=launch?'previewThrow':'previewDrift';
+    else p.tail=2;
   }
 
   // The fireballs fly (see FIREBALL), each at the pace time runs where it is.
@@ -2305,6 +2311,9 @@ export class Powers {
     if (i === SWORD || (i < 0 && sel === SWORD)) hint = this.sword.cast(dt, input, player, aim, cam, mapSize) || hint;
     if (c.released && i === SWORD) { this.active = -1; this.charge = 0; }
     if (c.released && i >= 0 && i !== SWORD && i !== LIGHT) {
+      // Some touch devices report the last direction only on pointer-up.
+      const gathered = i===GRAVITY && !this.sent && !this._sky && !hole.on && !this.wb.hand &&
+        c.heldMs>TAP_MS && this.particleBall?.enabled && this.b[3]===4 && this.b[7]===2;
       this._clear(0);
       this._chain = null; this._hold = null;
       if (c.heldMs <= TAP_MS) {
@@ -2423,6 +2432,12 @@ export class Powers {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
         if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, undefined, undefined, 0, false, false, true);
         else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, undefined, undefined, 0, false, false, true);
+      } else if (gathered) {
+        if(hasDir && c.heldMs>=SEND_MS){
+          this._throw(this.b[0],this.b[1],this.b[2],this.b[10],34*(1+GATHER.pull*this.might),
+            Math.max(this.might,THROW.least),dx,dz,slid);
+          hint='Throw';
+        }else if(this.particleBall.release())hint='Gather drifting';
       } else if (i === GRAVITY && this.might >= GATHER.burst && this.form.includes('ather') && !this._sky) {
         // a gather that had built up, let go: what it held over its middle falls (the simulation's doing), and a
         // ring of force runs out from the heap to the rim of its area, harder the more it had built
@@ -2467,6 +2482,15 @@ export class Powers {
     // go drifts off with the wind there (at seven tenths of its speed) and wanders a little from side to side
     let landed = null;
     for (const p of this.pulses) {
+      // Show the same two releases as the pad. Taking control cancels
+      // the preview so it can't recapture a ball the player just threw.
+      if(p.t>0 && (p.tag==='previewDrift' || p.tag==='previewThrow') && (c.pressed || p.t<=dt)){
+        const launch=p.tag==='previewThrow',a=p.args;
+        p.t=0;p.tag='';
+        if(!c.pressed && this.particleBall.release() && launch){
+          this._throw(a[0],a[1],a[2],a[8],a[6],a[9],.96*sin+.28*cos,.28*sin-.96*cos,.47);
+        }
+      }
       if (p.t > 0) {
         const a = p.args, env = p.keep ? (p.tail > 0 ? Math.min(1, p.t / p.tail) : 1) : Math.min(1, p.t / (p.T * 0.5));
         const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
@@ -2560,6 +2584,7 @@ export class Powers {
     this.flash = Math.max(0, this.flash - dt * 4);
     this._mist(dt);
     this._clock(player.x, player.z);
+    this.particleBall?.step(this,dt);
     // the mark on the ground: always there faintly for the chosen power, bright while it is cast
     // (time has no way to point, so it shows no arrow)
     const m = this.reticle, shown = i >= 0 ? i : sel;

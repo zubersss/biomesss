@@ -51,13 +51,13 @@ fn grainVertex(vi:u32, instance:u32) -> VOut {
   let rnd=fract(vec3f(.131,.739,.547)*f32(j+1u) + vec3f(7.1,17.73,5.17)*seed);
   let offset=2.*rnd-1.;
   let plant=kind>2;
-  let packed=kind==2 && pt.life>9. && pt.life<11.;
+  let packed=pt.life>=16. || (kind==2 && pt.life>9. && pt.life<11.);
   // Move each mote in world space. A tighter separation under compression
   // gives way to differential settling and slip in the loose spray.
   let speed=min(dot(pt.vel,pt.vel)*.004,1.);
   let extent=select(.26+.16*speed,.62+.50*speed,plant);
   let spread=select(extent,.16,packed);
-  let drift=fract(pt.life*.57+seed);
+  let drift=fract(select(pt.life,pt.life-16.,pt.life>=16.)*.57+seed);
   let curve=4.*drift*(1.-drift);
   let rel=vec3f(offset.x+curve*offset.z*.43,offset.y*(.72+.28*curve),offset.z-curve*offset.x*.43);
   let pos=pt.pos+rel*spread-pt.vel*((rnd.x-.23)*select(.024,.004,packed));

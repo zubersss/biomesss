@@ -1,6 +1,7 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } from '../../game/powers.js';
-import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
+import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
+import { carryStep, carriedSlot } from './carry.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -25,7 +26,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 // (the far grass's four lanes, `flora4`, come last: SIM_FAR is where they start)
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
-export const SIM_LIVE = SIM_SPLASH + 8 + (localForces ? 12 : 0) + (columns ? 16 : 0);
+export const SIM_CARRY = SIM_SPLASH + 8 + (localForces ? 12 : 0);
+export const SIM_LIVE = SIM_CARRY + (particleCarry ? 12 : 0) + (columns ? 16 : 0);
 export const SIM_FLOATS = SIM_LIVE + (columns ? 936 : 0);
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
@@ -118,6 +120,7 @@ struct Sim {
   splash : array<vec4f, 2>,      // splashes (game/splash.js, from build 1064): where something came down into water x, z; how
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
   ${localForces?'reach : array<vec4f, 3>,':''}
+  ${particleCarry?'ball : vec4f, hold : vec4f, travel : vec4f,':''}
   ${columns?`shelter : array<vec4f, 4>,
   fieldLut : array<vec4u, 234>,`:''}
 }
@@ -2051,7 +2054,7 @@ fn brushedPetals(amount:f32, hold:f32, frost:f32)->f32 {
   return amount*.105*clamp(hold/.020,.36,1.)*(1.-smoothstep(.14,.69,frost));
 }
 ` : '';
-const PARTICLE_START = /* wgsl */`
+const PARTICLE_ENTRY = /* wgsl */`
 ${SIM_COMMON}${SINGLE_RING}
 ${FLORA}
 ${SKIM}
@@ -2265,6 +2268,7 @@ fn fieldAt(q : vec2f) -> f32 {
   var seed = pcg(i * 9781u + u32(U.b.w) * 6271u + 17u);
   let dt = stepDt(); let size = U.a.z * U.a.w; let cam = U.cam.xyz; let time = U.a.y;
 `;
+const PARTICLE_START = PARTICLE_ENTRY + (particleCarry ? carriedSlot : '');
 
 const PARTICLE_BIRTH = /* wgsl */`
   if (pt.life <= 0.0) {
@@ -2980,6 +2984,7 @@ const PARTICLE_COUNT = /* wgsl */`
 }
 `;
 
+export const PARTICLE_CARRY = particleCarry ? PARTICLE_ENTRY + carryStep + PARTICLE_COUNT : '';
 export const PARTICLES = PARTICLE_START + PARTICLE_BIRTH + PARTICLE_MOVE +
   '  pt.life = max(life, 0.0);\n' + PARTICLE_COUNT;
 

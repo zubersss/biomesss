@@ -1,5 +1,9 @@
 import { splitParticles, basicParticles } from './wgsl/sim.js';
 
+export function particleDriverError(e) {
+  return e?.name === 'GPUPipelineError' && (e.reason !== 'validation' || /VK_ERROR_UNKNOWN/.test(e.message));
+}
+
 // Vulkan can accept a valid shader module but fail while creating the
 // native pipeline. Retry that failure only. Surface shader source errors.
 export async function particlePipelines(path, single, compile, warn = console.warn) {
@@ -15,7 +19,7 @@ export async function particlePipelines(path, single, compile, warn = console.wa
       const pipeline = route === 'single' ? await compile('', single) : await compile(' basic', basicParticles());
       return { route, pipeline };
     } catch (e) {
-      if (e?.name !== 'GPUPipelineError' || (e.reason === 'validation' && !/VK_ERROR_UNKNOWN/.test(e.message))) throw e;
+      if (!particleDriverError(e)) throw e;
       warn('Particle pipeline rejected by GPU (' + route + ')', e);
     }
   }

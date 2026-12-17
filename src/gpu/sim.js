@@ -16,9 +16,9 @@ import { unrollAll } from './unroll.js';
 import { IMPACTS } from './wgsl/sim.js';
 import { squallWeight } from '../core/valley.js';
 import { localForces, columns, particlePath } from '../core/mobile.js';
-import { particlePipelines } from './particle-pipeline.js';
+import { particlePipelines, particleDriverError } from './particle-pipeline.js';
 import { columnCover, columnBytes } from '../core/columns.js';
-import { SIM_LIVE } from './wgsl/sim.js';
+import { SIM_LIVE, SIM_CARRY, PARTICLE_CARRY } from './wgsl/sim.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -172,6 +172,17 @@ export class Sim {
             pipes.set(key, result.pipeline);
             if (result.spawn) pipes.set(key + '|spawn', result.spawn);
             this.particleRoute = result.route;
+            if (result.pipeline && PARTICLE_CARRY) {
+              // A small independent shader keeps the existing Vulkan fallback
+              // viable. Validation failures must still fail the build.
+              try {
+                pipes.set(key + '|carry',await compile(' carry',PARTICLE_CARRY));
+                this.carryReady=true;
+              } catch (error) {
+                if(!particleDriverError(error))throw error;
+                console.warn('Carry unavailable on this adapter',error);
+              }
+            }
           } else pipes.set(key, await compile('', sp.code));
         }
         // (the second form: if this GPU refuses it, the stage keeps its one form)
@@ -203,6 +214,7 @@ export class Sim {
         const pkey = sp.name + '|' + period + '|' + phase;
         set.push({ name: sp.name, pipeline: pipes.get(pkey), pipelineB: sp.alt ? pipes.get(pkey + '|b') : null, groups, outputs: sp.outputs, words: sp.words.filter(w => w.out).map(w => w.w), period, phase, slabs,
           spawn: pipes.get(pkey + '|spawn'),
+          carry: pipes.get(pkey + '|carry'),
           dispatch: !o0 ? [1, 1, 1] : o0.depth > 1 ? [Math.ceil(o0.n / 4), Math.ceil(o0.n / 4 / (slabs || 1)), Math.ceil(o0.depth / 4)] : [Math.ceil(o0.n / 8), Math.ceil(o0.n / 8 / (slabs || 1)), 1] });
       }
       this.sets.push(set);
@@ -889,6 +901,11 @@ export class Sim {
     u[SIM_EXTRA + 13] = wl && (wl[3] > 0 || wl[7] > 0 || wl[11] > 0 || wl[15] > 0) ? 1 : 0; u[SIM_EXTRA + 14] = ns > 0 ? 1 : 0; u[SIM_EXTRA + 15] = light;
     u.set(st, SIM_STREAMS);
     if(localForces)powerReach(u,SIM_SPLASH+8,b,wl,st,world.hole);
+    if(this.carryReady){
+      const ball=world.particleBall?.data;
+      if(ball)u.set(ball,SIM_CARRY);else u.fill(0,SIM_CARRY,SIM_CARRY+12);
+      this.carryOn=!!(ball?.[3]>0 || wl?.[3]>0 || wl?.[15]>0);
+    }
     if(columns)columnCover(u,SIM_LIVE-16,this.map,wl,st,b);
     u.set(this.flora, SIM_FLORA); u.set(this.flora2, SIM_FLORA + 4); u.set(this.flora3, SIM_FLORA + 8); u.set(this.flora4, SIM_FAR);
     // what came down into water just now (game/splash.js): the spray it throws up, the ring it sends out
@@ -1028,6 +1045,11 @@ export class Sim {
       pass.setPipeline(useB ? st.pipelineB : st.pipeline); pass.setBindGroup(1, st.groups[c]);
       if (st.name === 'particles') {
         const groups = Math.ceil(this.particleCount / 64);
+        if(st.carry && this.carryOn){
+          pass.setPipeline(st.carry);
+          pass.dispatchWorkgroups(groups);
+          pass.setPipeline(st.pipeline);
+        }
         pass.dispatchWorkgroups(groups);
         if (st.spawn) { pass.setPipeline(st.spawn); pass.dispatchWorkgroups(groups); }
       }

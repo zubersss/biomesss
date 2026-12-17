@@ -14,7 +14,7 @@ if(!process.argv.includes('--fixture')){
 }
 const close=(a,b)=>assert.ok(Math.abs(a-b)<.00001,[a,b].join(' vs '));
 assert.equal(raw.length,3744);
-assert.equal(SIM_LIVE,SIM_SPLASH+8+12+16);
+assert.equal(SIM_LIVE,SIM_SPLASH+8+12+12+16);
 assert.equal(4*(SIM_FLOATS-SIM_LIVE),raw.length);
 assert.ok(SIM_FLOATS*4<=16384&&SIM_FLOATS%4===0);
 const a=new Float32Array(4),b=new Float32Array(4),c=new Float32Array(4);

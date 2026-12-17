@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { scatter, meadow, wideLight, orbit, grains, packing } from '../../core/mobile.js';
+import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry } from '../../core/mobile.js';
 import { grainList, grainCollect, grainDraw } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
@@ -44,7 +44,9 @@ fn paceAt(xz : vec2f) -> f32 {
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid : vec3u) {
   let ii = gid.x;
   if (ii >= arrayLength(&parts)) { return; }
-  let pt = parts[ii];
+  ${particleCarry?`var pt=parts[ii];
+  let carried=pt.life>=16.;
+  if(carried){pt.life-=16.;}`:'let pt=parts[ii]; let carried=false;'}
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
@@ -73,7 +75,7 @@ fn paceAt(xz : vec2f) -> f32 {
     case 2 { col = vec4f(0.92, 0.94, 0.97, 0.85);
       ${packing ? `// The rotating snow's tangent and latitude give a soft
       // normal without a density lookup. Keep some blue sky in shadow.
-      if (pt.life>9. && pt.life<11.) {
+      if ((pt.life>9. && pt.life<11.) || carried) {
         let up=grainLatitude(own);
         let n=vec3f(pt.vel.z,0.,-pt.vel.x)/max(.06,length(pt.vel.xz))*sqrt(max(0.,1.-up*up))+vec3f(0.,up,0.);
         let sun=clamp(.45+.61*dot(n,F.sunDir.xyz),0.,1.);
@@ -189,7 +191,7 @@ fn paceAt(xz : vec2f) -> f32 {
   ${fluidV2 ? `// Rain and snowfall enter 8-25 m above the eye. Hide the birth
   // plane and leave distant precipitation to the storm haze. Ground
   // impacts and snow torn from the ground keep their immediate response.
-  if (${packing ? '(kind == 2 && pt.life<=9.)' : 'kind == 2'} || kind == 4) {
+  if (!carried && (${packing ? '(kind == 2 && pt.life<=9.)' : 'kind == 2'} || kind == 4)) {
     let rain=kind==4;
     let birth=select(9.,4.,rain)-pt.life;
     fade *= smoothstep(0.,select(.86,.42,rain),birth);
@@ -247,6 +249,12 @@ fn paceAt(xz : vec2f) -> f32 {
   }
   // lit by the sun and the sky like everything else (a glow is its own light)
   var light = mix(vec3f(1.0), F.sunColor.rgb * F.sunColor.a * 0.55 + F.skyTop.rgb * 0.7 + F.skyHorizon.rgb * 0.3, lit);
+  ${particleCarry?`// The lower half of a packed ball is shaded by the layers above.
+  // Use the same latitude as the simulation so steering doesn't flip the light.
+  if(carried && (kind==1 || kind==3 || kind==11 || kind==15)){
+    let top=smoothstep(-.83,.91,grainLatitude(own));
+    light*=mix(vec3f(.21,.26,.34),vec3f(.99,.97,.91),top);
+  }`:''}
   // (in a cloud's shadow the sun's share of a lit one's light is gone, and in a storm's gloom most of the sky's too, as
   // for the plants and the figure (airBetween): until round 2 a storm's gusts blew sand that stood out as sunlit specks
   // on the storm-dark ground. One read of the shadow map, once per lit particle, in this pass.)

@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+globalThis.location={search:'?dawn=1'};
+const {Powers,GRAVITY,areaFor,SEND_MS}=await import('../../src/game/powers.js');
+const {BALL_HELD,BALL_DRIFT,BALL_THROW,DRIFT_SECONDS}=await import('../../src/game/particle-ball.js');
+
+function setup(enabled=true){
+  const p=new Powers(new Float32Array(96));
+  const a=p.particleBall.data;
+  p.particleBall.enabled=enabled;
+  p.windAt=(x,z,out)=>{out[0]=4;out[1]=0;return out;};
+  const cast={pressed:true,down:true,released:false,heldMs:0,dx:0,dy:0,hasDir:false,peak:0,mag:0};
+  const input={sel:GRAVITY,area:areaFor(15,GRAVITY),cast};
+  const player={x:500,y:3,z:500,inWater:0},aim={x:500,y:3,z:470,hit:true};
+  const tick=(n=1)=>{
+    while(n--){
+      p.update(1/30,input,player,aim,0,3072);
+      cast.pressed=false;cast.released=false;
+      if(cast.down)cast.heldMs+=1000/30;
+    }
+  };
+  const release=()=>{cast.released=true;cast.down=false;tick();};
+  const flick=()=>Object.assign(cast,{dx:1,dy:0,hasDir:true,mag:1,peak:1});
+  return {p,a,cast,tick,release,flick};
+}
+test('ground gather follows aim, then drifts in the wind without another ground impulse',()=>{
+  const {p,a,tick,release}=setup();
+  tick(150);
+  assert.equal(a[6],BALL_HELD);
+  assert.ok(a[3]>2.9 && a[3]<3.2 && a[4]>23);
+  const x=a[0],r=a[3];
+  release();
+  assert.equal(a[6],BALL_DRIFT);
+  tick(30);
+  assert.ok(a[0]>x+1 && a[0]<x+3);
+  assert.equal(a[3],r);
+  assert.equal(a[7],1);
+  assert.ok(p.pulses.every(b=>b.t<=0));
+  const moved=a[0];
+  p.shift(96,192);
+  assert.equal(a[0],moved-96);
+  tick(60);
+  assert.ok(a[7]>0 && a[7]<1);
+  tick(Math.ceil(30*(DRIFT_SECONDS-3)));
+  assert.ok(a.every(v=>v===0));
+});
+for(const when of ['held','up'])test('a flick on '+when+' launches one moving ball',()=>{
+  const {a,p,cast,flick,tick,release}=setup();
+  tick(90);
+  assert.ok(cast.heldMs>SEND_MS);
+  const x=a[0];
+  flick();
+  if(when==='held')tick();
+  release();
+  assert.equal(a[6],BALL_THROW);
+  tick(5);
+  assert.ok(a[0]>x+4 && a[8]>0);
+  assert.equal(p.pulses.filter(q=>q.tag==='throw'&&q.t>0).length,1);
+  p.reset();
+  assert.ok(a.every(v=>v===0));
+});
+test('a driver rejection preserves the ordinary cast',()=>{
+  const {a,tick,release,p}=setup(false);
+  tick(165);
+  release();
+  assert.ok(a.every(v=>v===0));
+  assert.ok(p.pulses.some(q=>q.t>0));
+});
+test('a gravity tap does not leave a drifting ball',()=>{
+  const {tick,release,a}=setup();
+  tick(2);
+  release();
+  assert.equal(a[6],0);
+});
+for(const launch of [false,true])test('preview releases a '+(launch?'throw':'drifting ball'),()=>{
+  const {p,a,tick,cast}=setup();
+  cast.down=cast.pressed=false;
+  p.previewFlow(GRAVITY,500,470,0,launch);
+  tick(90);
+  assert.equal(a[6],BALL_HELD);
+  tick(66);
+  assert.equal(a[6],launch?BALL_THROW:BALL_DRIFT);
+  tick(120);
+  assert.equal(a[6],0);
+});

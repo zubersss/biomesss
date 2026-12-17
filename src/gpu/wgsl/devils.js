@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { orbit } from '../../core/mobile.js';
+import { orbit, particleCarry } from '../../core/mobile.js';
 // A whirl seen from afar (the wind power's, or a dust devil): a column of turning dust round the funnel the
 // particles ride. What the whirl really lifts is there as particles turning in its air. This is a see-through layer:
 // four columns at most.
@@ -95,6 +95,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   let face = abs(dot(N, V));
   let soft = mix(1.0, smoothstep(0.0, 0.5, face) * (0.75 + 0.25 * face), side);
   var a = soft * ${orbit?'(.055 + .85*n1*n2 + .56*band*band*n2)*.50':'(0.12 + 1.0 * n1 * n2 + 0.35 * band * n2) * 0.55'};
+  ${particleCarry?'a *= mix(.22,.86,smoothstep(52.,155.,dist));':''}
   // (a dust devil thins away over its upper half; a tornado hanging from a cloud only where it meets the cloud, and
   // a tornado's skirt is thinner; the foot fades into the ground's own dust, not a straight edge)
   a *= smoothstep(0.0, 0.06, v.uv.y) * (1.0 - smoothstep(mix(0.5, 0.86, v.tall.z), 1.0, v.uv.y));

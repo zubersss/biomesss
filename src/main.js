@@ -103,6 +103,7 @@ const world = { time: 0, dt: 1 / 30, brushes, drift: new Float32Array(4), windBa
   sky: { cloudiness: 0.55, humidity: 0.72, rainCall: 0, rainRadius: 90, rainX: 0, rainZ: 0 } };
 world.splashes = new Splashes();        // (what comes down into water splashes there: game/splash.js)
 const powers = new Powers(brushes);
+world.particleBall = powers.particleBall;
 const cloudPush = new CloudPush();      // (the powers' forces on the clouds as bodies: game/cloudpush.js)
 world.sword = powers.sword;          // (the engine reads the Sword's records, events and light from here)
 world.waterBalls = powers.wb.list;   // (and the balls of water the Gather makes of the clouds: gpu/waterball.js)
@@ -500,6 +501,7 @@ async function play(placeId) {
     // on first use happens now and not as a hitch in play.
     shell.loading('Loading', 0.99, 'Warming up');
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
+    if(powers.particleBall)powers.particleBall.enabled=!!engine.sim?.carryReady;
     if(lightPower && params.get('demo')==='light' && !params.has('bench')){
       touch.setSel(LIGHT);
       touch.setArea(.57);
@@ -517,10 +519,10 @@ async function play(placeId) {
       powers.light.setZone(demo==='localday'?1:2,player.x+25*Math.sin(camera.yaw),player.z-25*Math.cos(camera.yaw),72);
       powers.light.zone[3]=powers.light.phase;
     }
-    if(dawn && !params.has('bench') && (demo==='whirl'||demo==='gather')){
+    if(dawn && !params.has('bench') && (demo==='whirl'||demo==='gather'||demo==='throw')){
       const kind=demo==='whirl' ? WIND : GRAVITY;
       const x=player.x+25*Math.sin(camera.yaw),z=player.z-25*Math.cos(camera.yaw);
-      powers.previewFlow(kind,x,z,map.solidAt(x,z));
+      powers.previewFlow(kind,x,z,map.solidAt(x,z),demo==='throw');
       if(!player.flying){player.takeOff();player.y+=7;player.altitude=7;player.flyBlend=1;player.vy=0;}
       touch.setSel(kind);camera.pitch=kind===WIND ? -.10 : .12;
     }
@@ -1090,7 +1092,7 @@ async function startBenchmark(kind) {
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
         ...(fields ? [`Meadow · fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} · flowers out to ${Math.round(engine.flowers?.fade||0)} m · tall heads ${Math.round(engine.flowers?.fade2||0)} m`] : []),
         ...(steadySky ? [`Clouds · smoothclouds=${+smoothClouds} classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : []),
-        ...(dawn ? [`Gather · packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
+        ...(dawn ? [`Gather · carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?
           'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),
