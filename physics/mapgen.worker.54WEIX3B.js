@@ -3475,6 +3475,7 @@ var sward = dawn && rooted && wild && q.get("sward") !== "0";
 var breeze = sward && q.get("breeze") !== "0";
 var shoots = boughs && q.get("shoots") !== "0" && q.get("trees") !== "block";
 var packing = orbit && q.get("packing") !== "0";
+var particleCarry = packing && (q.get("carry") ?? (q.get("v") === "1215" ? "0" : "1")) !== "0";
 var grains = dawn && q.get("grains") !== "0";
 var scatter2 = q.get("scatter") !== "0";
 var blockTrees = village && q.get("trees") === "block";
