@@ -2,7 +2,7 @@
 // Use the same simulation fields, close-up materials, weather and lighting.
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
-import { fields, swath, wild, lantern } from '../../core/mobile.js';
+import { fields, swath, wild, lantern, sward } from '../../core/mobile.js';
 
 export const fieldColour = /* wgsl */`
       let windSpeed=length(wnd);
@@ -15,7 +15,7 @@ export const fieldColour = /* wgsl */`
       ${wild ? `// Aerial pixels contain many grass tips. Keep their mean
       // light level, varying gently with the length of grass below.
       let meadowDistance=smoothstep(.16,1.96,px);
-      wave=mix(wave,.21+.24*nFar.g+.17*gk,meadowDistance*.79);` : ''}
+      wave=mix(wave,.21+.24*nFar.g+.17*gk,meadowDistance*${sward?'.29':'.79'});` : ''}
       gustK=wave*smoothstep(0.2,5.6,windSpeed)*(1.0-smoothstep(6.0,17.0,px));`
       : `let band=dot(gw-F.drift.xy,windDir)/55.0 + nFar.g*1.5 + m1.r*.9;
       let wave=smoothstep(.3,1.0,.5+.5*sin(band*6.2832));
@@ -24,7 +24,7 @@ export const fieldColour = /* wgsl */`
         (1.0-sandCover*(1.0-grown))*(1.0-smoothstep(.7,1.3,slope))*(1.0-smoothstep(1.5,3.0,abs(E.y)));
       if (bare && coverage>.001) {
         // Keep the large-scale biome colour aligned with the near blades.
-        let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+(nFar.a-.5)*.34+(nMid.g-.5)*.11+
+        let dry=clamp(.42+(flNoise(gw/173.0,57u)-.5)*.7+${sward?'(flNoise(gw/31.,55u)-.5)*.30+(nMid.g-.5)*.12':'(nFar.a-.5)*.34+(nMid.g-.5)*.11'}+
           clamp(hollow*.08,-.25,.25)+farDry,0.0,1.0);
         let straw=${fields ? 'clamp(dry*dry*1.18+.05-.18*wet,0.0,1.0)' : 'dry'};
         var gc=mix(F.grass[0].rgb,F.grass[1].rgb,mix(${swath?'straw*(.68+.32*straw)':'straw'},.12,.85*ovg));
@@ -69,7 +69,18 @@ export const fieldColour = /* wgsl */`
         gc+=vec3f(.053,.078,.008)*brushed*(.43+edge);
         ` : 'gc*=1.+(tuftDetail-.5)*.51*smoothstep(.06,.40,px);'}
         let under=smoothstep(.25,13.,F.flora[7].z-distance(xz,F.flora[7].xy));
-        gc*=mix(${wild ? '.75,.68' : '.87,.63'},under);` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
+        ${sward?`// Carry the lit shoulders and shaded bases of the physical
+        // ribbons out through the last ring using the existing mip samples.
+        let foldLight=smoothstep(.22,.78,wave+.31*(nMid.b-.5));
+        let ridge=thickness*(.14+.86*foldLight);
+        let lay=clamp(length(lodged),0.,1.);
+        let fibreLine=smoothstep(.26,.78,tuftDetail+.29*(nMid.a-.5));
+        let upLight=mix(vec3f(.158,.394,.061),vec3f(.69,.502,.108),straw);
+        let warmed=mix(gc,upLight,thickness*(.11+.18*ridge+.124*fibreLine));
+        gc=mix(gc,warmed,1.-.82*under);
+        gc*=mix(.77+.12*fibreLine+.22*ridge,.64+.07*fibreLine,under);
+        gc=mix(gc,gc*vec3f(.73,.81,.73)+vec3f(.027,.029,.009),lay*.68);
+        `:`gc*=mix(${wild ? '.75,.68' : '.87,.63'},under);`}` : `let under=smoothstep(.3,9.0,F.flora[7].z-distance(xz,F.flora[7].xy));
         gc*=1.0-.42*under;
         gc*=mix(vec3f(1.0),vec3f(.70,.76,.68),(1.0-under)*(1.0-smoothstep(120.0,200.0,dist))*smoothstep(.05,.3,gk));`}
         c=mix(c,gc,coverage);

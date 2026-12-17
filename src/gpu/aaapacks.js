@@ -15,7 +15,8 @@ import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fr
 import { gradePalette } from './palette.js';
 import { atmosphere, lightingPacks, skyIrradiance } from './woodland.js';
 import { Front, FRONT_BYTES, SURFACE_OFFSET } from '../core/front.js';
-import { forestLayers,frondLayers,includeTreeMip } from './forest-light.js';
+import { forestLayers,frondLayers,includeTreeMip,readAtlas } from './forest-light.js';
+import { shoots } from '../core/mobile.js';
 import { ValleyWind } from '../core/valley.js';
 import { readRadiance } from './radiance.js';
 import { fluidUrl, fluidSlices } from '../core/fluid.js';
@@ -490,8 +491,10 @@ async function parseWorldArtPack(device, buf) {
 //     nrm: R = Marigold Normal.x, G = Normal.z, B = Overlap Micro-AO
 //     msk: R = BiRefNet Cutout Alpha, G = Subsurface Translucency, B = Roughness
 // Uses Castano/UE5 Alpha-Coverage-Preserving Mipmaps so distant tree canopies stay lush and NEVER thin out!
-async function parseFoliagePack(device, buf, pine) {
+const SHOOT_SLOT=[0,-1,-1,-1,1,-1,2,-1,-1,3,-1,-1];
+async function parseFoliagePack(device, buf, pine, sprays) {
   let LAYERS = 8, folVer = 0;
+  let used=0;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === 'function') {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
@@ -516,7 +519,14 @@ async function parseFoliagePack(device, buf, pine) {
           const bC = buf.subarray(off, off + lenC); off += lenC;
           // Snow has no banana, palm or desert scrub. Keep juniper in layer 1.
           const replacement = pine && ver === 3 && pine.foliage[t];
-          jobs.push(replacement || Promise.all([decodeWebpRGBA(bA, dstN), decodeWebpRGBA(bB, dstN), decodeWebpRGBA(bC, dstN)]));
+          const row=ver===3 && sprays?.[SHOOT_SLOT[t]];
+          const original=()=>Promise.all([decodeWebpRGBA(bA,dstN),decodeWebpRGBA(bB,dstN),decodeWebpRGBA(bC,dstN)]);
+          // Preserve the trial conifers where they occupy a shared slot.
+          // Each successful replacement saves decoding its old layer.
+          if(replacement)jobs.push(replacement);
+          else if(row)jobs.push(Promise.all(row.map(bytes=>decodeWebpRGBA(bytes,dstN)))
+            .then(layer=>{used++;return layer;},original));
+          else jobs.push(original());
         }
         if (ok) layers = await Promise.all(jobs);
       }
@@ -606,7 +616,7 @@ async function parseFoliagePack(device, buf, pine) {
   }
   folAlbTex.view = folAlbTex.createView({ dimension: '2d-array' });
   folNrmTex.view = folNrmTex.createView({ dimension: '2d-array' });
-  return { hasFoliage, folVer: hasFoliage ? folVer : 0, folN: fN, folAlbTex, folNrmTex };
+  return { hasFoliage, folVer: hasFoliage ? folVer : 0, folN: fN, folAlbTex, folNrmTex, shoots:used };
 }
 
 // 6-Species Megascans Tree Bark PBR Pack (forest_bark_v1.bin, BMBK v1):
@@ -954,7 +964,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const prevBark=()=>fetchBin('./assets/aaa/forest_bark_v1.bin',false);
   const prevTrees=()=>forestLight ? fetchFirst('./assets/aaa/forest_light.bin','./assets/aaa/tree_impostors_v1.bin') : fetchBin('./assets/aaa/tree_impostors_v1.bin',false);
   const prevFronds=()=>fetchBin('./assets/aaa/fronds.bin',false);
-  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
+  const [wp, ground, waBuf, fgBuf, bkBuf, imBuf, wtBuf, fxBuf, tree, star, fronds, atmWind, skyBytes, sprays] = off ? [null, { status: 'disabled by aaa=0' }] : await Promise.all([
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
@@ -969,12 +979,13 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
       (wood ? light.atlas('fronds','fronds_v2.bin','BMFN',1,512,2,prevFronds) : prevFronds()) : null,
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
     afterglow && validBiome ? light.sky(biomeId) : null,
+    shoots ? fetchBin('./assets/aaa/shoots_v1.bin',false).then(b=>readAtlas(b,0x50534d42,1,4)) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx] = await Promise.all([
     uploadGround(device, ground, usePbrTex),
     parseWorldArtPack(device, waBuf),
-    parseFoliagePack(device, fgBuf, pine),
+    parseFoliagePack(device, fgBuf, pine, sprays),
     parseImpostorPack(device, imBuf, pine, fronds),
     loadFluid(device,fxBuf,!off && tempest,star),
   ]);
@@ -1013,7 +1024,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
 
   return {
     giBuf, windBuf, pbrBuf, waterBuf, lutTex, skyProfile,
-    penumbra:light.used.sort().join(', '),
+    penumbra:light.used.sort().join(', '), shoots:fg.shoots,
     colabLighting:light.colab.sort().join(', '),natural,
     indirectSky:light.colab.includes('sky') ? skyIrradiance(skyBytes) : null,
     pbrAlbTex: pb.pbrAlbTex, pbrNrmTex: pb.pbrNrmTex,

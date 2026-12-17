@@ -1,5 +1,31 @@
 // Adapted from Quaternius Stylized Nature MegaKit. See tools/aaa/prepare-fields.mjs.
 import shapes from './meadow-shapes.json' with {type:'json'};
+import { sward } from '../core/mobile.js';
+
+// The stem joint is shared with the blade. Store across, rise and
+// distance along the rib in the three free leaf attributes. The same
+// joint bends every corner, including the leaf tip.
+export function stemLeaves(m,detail,sunflower) {
+  if(detail===2)return;
+  const n=sunflower ? (detail?3:5) : (detail?1:3);
+  for(let i=0;i<n;i++){
+    const a=.42+i*2.399963, dx=Math.cos(a),dz=Math.sin(a);
+    const t=(sunflower ? .25:.26)+i*(sunflower ? .134:.184);
+    const len=(sunflower ? .61:.34)*(1-.081*i);
+    const point=(along,across,rise)=>{
+      const width=len*across*(sunflower ? .37:.24);
+      return m.vert(dx*along*len-dz*width,t,dz*along*len+dx*width,
+        across,rise*len,along,3,detail,0,.3+.7*along);
+    };
+    const root=point(0,0,0),end=point(1,0,-.11+.052*(i%3));
+    const l=point(.44,-1,.09),mid=point(.42,0,.22),r=point(.43,1,.105);
+    m.tri(root,l,mid);m.tri(root,mid,r);
+    if(detail){m.tri(l,end,mid);m.tri(mid,end,r);continue;}
+    const left=point(.72,-.64,.014),right=point(.71,.68,.036),ridge=point(.72,0,.106);
+    m.tri(l,left,mid);m.tri(left,ridge,mid);m.tri(mid,ridge,r);m.tri(ridge,right,r);
+    m.tri(left,end,ridge);m.tri(ridge,end,right);
+  }
+}
 
 // Two-sided ribbons share a single winding. Spend the old reversed faces
 // on a second layer of wispy stems. Only the close mesh needs seed awns.
@@ -8,9 +34,9 @@ export function fieldBlades(m,level,wild=false) {
   for(let i=0;i<count;i++) {
     const layout=i%2 ? shapes.thin : shapes.tall;
     const [x,z,mx,mz,tx,tz,h,az]=layout[(i*5)%layout.length];
-    const width=(wild ? [.024,.032,.043] : [.023,.036,.077])[level]*(i%2 ? .84 : 1.10);
+    const width=(sward && wild ? [.029,.038,.052] : wild ? [.024,.032,.043] : [.023,.036,.077])[level]*(i%2 ? .84 : 1.10);
     const u=Math.cos(az*.001)*width,v=Math.sin(az*.001)*width;
-    const height=.23+h*.00082;
+    const height=sward && wild ? .28+h*.00086 : .23+h*.00082;
     const point=(a,b,t,w,s,seed=0)=>m.vert(a*.00136+u*w,t*height,b*.00136+v*w,s,seed,0,0,0,i,t);
     const a=point(x,z,0,-1,-1), b=point(x,z,0,1,1);
     if(i<curved) {
@@ -32,14 +58,14 @@ export function fieldBlades(m,level,wild=false) {
 export function fieldSpray(m,level,outer,wild=false) {
   const count=(outer ? [8,6,4] : [14,11,9])[level];
   const spread=outer ? 1.86 : .61;
-  const width=outer ? .073 : wild ? .048 : .035;
+  const width=sward && wild ? (outer ? .105:.058) : outer ? .073 : wild ? .048 : .035;
   for(let i=0;i<count;i++) {
     // A fixed sequence keeps the first blades when the level changes.
     const a=i*2.399963+.61, rad=spread*Math.sqrt(((i*7+3)%17+.45)/17);
     const x=Math.cos(a)*rad,z=Math.sin(a)*rad;
     const u=Math.cos(1.18+a),v=Math.sin(1.18+a);
     const source=(i%2 ? shapes.thin : shapes.tall)[i];
-    const height=.36+.62*source[6]*.001;
+    const height=(sward && wild ? .46 : .36)+.62*source[6]*.001;
     const w=width*(.85+.09*(i%4));
     const vert=(ox,t,oz,across)=>m.vert(ox,t,oz,across,0,0,0,1,i,t);
     m.tri(vert(x-w*u,0,z-w*v,-1), vert(x+w*u,0,z+w*v,1),

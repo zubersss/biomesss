@@ -8,7 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { village, blockTrees, boughs, canopyMist, lantern } from '../core/mobile.js';
+import { village, blockTrees, boughs, canopyMist, lantern, shoots } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
 import { firCrown } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -64,8 +64,9 @@ function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, 
     return m.vert(px, py, pz, n[0], n[1], n[2], w, part, u, vv);
   };
   const wm = wind0 + (wind1 - wind0) * 0.52;
-  const bL = pt(0.0, -0.78, 0.08, -0.32, wind0);
-  const bR = pt(0.0,  0.78, 0.08, -0.32, wind0);
+  const baseCup=shoots && [7,11,13,23,25].includes(Math.floor(part)) ? 0 : -.32;
+  const bL = pt(0.0, -0.78, 0.08, baseCup, wind0);
+  const bR = pt(0.0,  0.78, 0.08, baseCup, wind0);
   const mL = pt(0.52, -1.0, 0.14, -0.40, wm);
   const mM = pt(0.52,  0.0, 0.14,  0.44, wm);
   const mR = pt(0.52,  1.0, 0.14, -0.40, wm);
@@ -74,7 +75,24 @@ function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, 
   m.tri(bL, bR, mM); m.tri(bL, mM, mL); m.tri(bR, mR, mM);
   m.tri(mL, mM, tL); m.tri(mM, mR, tR); m.tri(mM, tR, tL);
 }
-// Airy organic SpeedTree bough spray cluster anchored cleanly around a real 3D limb tip (NO geometric ball cores!).
+// Project each branch's direction into the crown. The coarse mesh
+// retains the same main attachments. Both sides of a root edge have
+// identical wind weight, so its midpoint stays at the wood endpoint.
+function spray(m,root,parent,part,weight,length,count,salt,crown,radii) {
+  const az=Math.atan2(root[2]-parent[2],root[0]-parent[0]);
+  const thorn=part===7, birch=part===23;
+  for(let j=0;j<count;j++){
+    const k=j%3, turn=(k===0?0:k===1?-1.15:1.21)+(j>=3?2.53:0);
+    const a=az+turn+.29*jit(salt,j);
+    const pitch=(thorn ? .21:k===0 ? .69:k===1 ? .13:.44)+.24*jit(salt+12,j);
+    const v=Math.cos(pitch),len=length*(.97+.14*jit(salt+31,j));
+    const roll=(thorn ? .31:k===0 ? .87:.52)*((j+salt)%2>1?1:-1)+.26*jit(salt+9,j);
+    const tip=Math.min(1,weight+.33+.15*Math.abs(jit(salt+7,j)));
+    branchCard(m,root,[Math.cos(a)*v,Math.sin(pitch),Math.sin(a)*v],len*(birch ? .87:.99),
+      len,thorn ? .085:birch ? .36:.16,.23,crown,radii,part+.53+.27*jit(salt+2,j),
+      weight,tip,roll,((salt+j)&1)===1,.26);
+  }
+}
 function speedCluster(m, c, rx, ry, count, crownC, crownR, part, wind, salt, spread = 1.0, upBias = 0.20) {
   for (let i = 0; i < count; i++) {
     const az = i * 2.39996 + salt * 1.7 + 0.28 * jit(salt + i, 1);
@@ -618,6 +636,23 @@ function birch(far = false) {
     [[0.15, 9.6, 0.01], [0.25, 11.8, 1.15], [0.40, 13.1, 1.45]],
   ];
   const cC = [0.12, 9.6, 0.0], cR = [3.6, 4.0, 3.6];
+  if(shoots){
+    const trunk=[.12,12.2,-.02];
+    limbs.forEach(([a,mid,tip],i)=>{
+      if(far && i%2)return;
+      if(far)limb(m,a,tip,.095,22,.18,.55);
+      else{
+        tube(m,[[...a,.086],[...mid,.048],[...tip,.019]],4,22,t=>.18+.44*t);
+        const az=Math.atan2(tip[2]-a[2],tip[0]-a[0])+(i%2?-.78:.78);
+        const sub=[mid[0]+Math.cos(az),mid[1]+.65,mid[2]+Math.sin(az)];
+        limb(m,mid,sub,.038,22,.40,.59);
+        spray(m,sub,mid,23,.59,1.87,2,15+i,cC,cR);
+      }
+      spray(m,tip,mid,23,far ? .55:.62,far?2.64:2.12,3,19+i,cC,cR);
+    });
+    spray(m,trunk,[.15,9,.35],23,.32,2.1,far?3:5,43,cC,cR);
+    return m;
+  }
   if (far) {
     limbs.slice(0, 4).forEach(L => limb(m, L[0], L[2], 0.09, 22, 0.25, 0.55));
     [[1.8, 8.6, 0.8, 1.8, 1.6], [-1.6, 9.2, 1.1, 1.9, 1.7], [-0.9, 10.0, -1.7, 1.8, 1.6], [1.2, 10.8, -1.3, 1.9, 1.7], [0.1, 12.0, 0.2, 2.2, 1.8]].forEach((c, i) =>
@@ -655,6 +690,23 @@ function oak(far = false) {
     [[0.2, 8.4, 0.4], [0.5, 11.4, 0.7], 2.7, 1.8],
   ];
   const cC = [0.2, 9.8, 0.0], cR = [5.8, 3.6, 5.8];
+  if(shoots){
+    branches.forEach(([mid,tip,rx],i)=>{
+      if(far)limb(m,fork,tip,.22,24,.12,.42);
+      else{
+        tube(m,[[...fork,.26],[...mid,.18],[...tip,.086]],5,24,t=>.12+.30*t);
+        const az=Math.atan2(tip[2]-fork[2],tip[0]-fork[0]);
+        for(const s of [-1,1]){
+          const a=az+s*.83;
+          const sub=[mid[0]+Math.cos(a)*1.92,mid[1]+.74+.46*s,mid[2]+Math.sin(a)*1.92];
+          limb(m,mid,sub,.095,24,.27,.48);
+          spray(m,sub,mid,25,.48,rx*1.18,3,35+3*i+s,cC,cR);
+        }
+      }
+      spray(m,tip,mid,25,.42,rx*(far?1.70:1.39),far?3:4,13+i,cC,cR);
+    });
+    return m;
+  }
   if (far) {
     branches.forEach(([, tip]) => limb(m, fork, tip, 0.22, 24, 0.12, 0.40));
     branches.forEach(([, tip, rx, ry], i) => bough(m, [tip[0], tip[1] + 0.6, tip[2]], rx * 1.15, ry * 1.10, 25, 0.64 + 0.05 * i, 22 + i * 2.9, cC, cR, 6));
@@ -751,10 +803,21 @@ function thorn(far = false) {
     tube(m, [[fork[0], fork[1], fork[2], 0.14], [mid[0], mid[1], mid[2], 0.095], [end[0], end[1], end[2], 0.055]], 4, 6, t => 0.12 + 0.30 * t);
     for (const tw of [-0.58, 0.52]) {
       const ta = az + tw;
-      limb(m, end, [end[0] + Math.cos(ta) * 1.35, end[1] + 0.48, end[2] + Math.sin(ta) * 1.35], 0.038, 6, 0.40, 0.62);
+      limb(m, end, [end[0] + Math.cos(ta) * 1.35, end[1] + 0.48, end[2] + Math.sin(ta) * 1.35], 0.038, 6, shoots ? .42 : .40, .62);
     }
   }
   const cC = [0, 5.25, 0], cR = [4.9, 1.30, 4.9];
+  if(shoots){
+    L.forEach((end,i)=>{
+      const az=Math.atan2(end[2],end[0]);
+      spray(m,end,fork,7,.42,far?3.65:2.95,far?3:2,22+i,cC,cR);
+      if(!far)for(const tw of [-.58,.52]){
+        const bud=[end[0]+Math.cos(az+tw)*1.35,end[1]+.48,end[2]+Math.sin(az+tw)*1.35];
+        spray(m,bud,end,7,.62,2.12,1,41+i+tw,cC,cR);
+      }
+    });
+    return m;
+  }
   THORN_PADS.forEach(([x, y, z, rx, ry], i) => {
     const wPad = i >= 8 ? 0.80 : i >= THORN_OUTER ? 0.75 : 0.90;
     if (far) {
@@ -795,9 +858,11 @@ function broadleaf(far = false) {
       tube(m, [[fork[0], fork[1], fork[2], 0.24], [mid[0], mid[1], mid[2], 0.17], [t[0], t[1], t[2], 0.10]], 5, 10, u => 0.14 + 0.28 * u);
       const az = Math.atan2(t[2], t[0]);
       for (const da of [-0.62, 0.60]) {
-        limb(m, mid, [mid[0] + Math.cos(az + da) * 2.2, mid[1] + 1.55, mid[2] + Math.sin(az + da) * 2.2], 0.09, 10, 0.30, 0.52);
+        const sub=[mid[0]+Math.cos(az+da)*2.2,mid[1]+1.55,mid[2]+Math.sin(az+da)*2.2];
+        limb(m,mid,sub,.09,10,shoots ? .28 : .30,.52);
+        if(shoots)spray(m,sub,mid,11,.52,3.12,2,51+i+da,[.3,12,0],[6,3.2,6]);
       }
-    } else if (i < 4) limb(m, fork, t, 0.22, 10, 0.14, 0.42);
+    } else if (i < 4 || shoots) limb(m, fork, t, 0.22, 10, 0.14, 0.42);
   });
   const cC = [0.3, 12.0, 0.0], cR = [6.0, 3.2, 6.0];
   const cl = [
@@ -806,10 +871,12 @@ function broadleaf(far = false) {
     [-3.2, 10.9, -0.7, 2.5, 1.5], [2.3, 10.2, -2.3, 2.3, 1.4], [-1.6, 10.1, 3.1, 2.3, 1.4]
   ];
   if (far) {
-    cl.slice(0, 6).forEach((c, i) => bough(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, i * 3.1 + 1.0, cC, cR, 6));
+    if(shoots)tips.forEach((p,i)=>spray(m,p,fork,11,.42,5.08,3,3+i,cC,cR));
+    else cl.slice(0, 6).forEach((c, i) => bough(m, c, c[3] * 1.06, c[4] * 1.02, 11, 0.68 + 0.05 * i, i * 3.1 + 1.0, cC, cR, 6));
     return m;
   }
-  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 0.96, i < 5 ? 5 : 4, cC, cR, 11, 0.70 + 0.05 * i, i * 3.1 + 1.0, 1.02, 0.22));
+  if(shoots)tips.forEach((p,i)=>spray(m,p,fork,11,.42,3.96,4,3+i,cC,cR));
+  else cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 0.96, i < 5 ? 5 : 4, cC, cR, 11, 0.70 + 0.05 * i, i * 3.1 + 1.0, 1.02, 0.22));
   // 5 draping 3D Leafy Jungle Vine Curtains hanging from the lower canopy limbs!
   const vines = [[2.8, 10.1, 0.6, 6.2], [-2.2, 10.3, 1.8, 7.2], [-1.1, 9.8, -2.4, 5.4], [1.4, 10.8, -1.2, 7.6], [-2.7, 9.9, -0.4, 5.8]];
   vines.forEach(([vx, vy, vz, vl], i) => vineCurtain(m, [vx, vy, vz], vl, 0.68, 0.35, 0.92, i * 2.3 + 1.1));
@@ -832,13 +899,16 @@ function kapok(far = false) {
   m.trunk = m.idx.length;
   const fork = [0.28, 21.6, 0.10];
   const tips = [[7.4, 26.2, 1.2], [-5.8, 26.6, 4.8], [-3.4, 25.8, -6.4], [4.4, 27.0, -5.0], [0.6, 27.8, 6.2], [-4.8, 25.4, -1.6]];
-  tips.forEach(t => {
+  tips.forEach((t,i) => {
     const mid = [fork[0] + (t[0] - fork[0]) * 0.55, fork[1] + (t[1] - fork[1]) * 0.62, fork[2] + (t[2] - fork[2]) * 0.55];
     if (far) { limb(m, fork, t, 0.34, 12, 0.08, 0.30); return; }
     tube(m, [[fork[0], fork[1], fork[2], 0.34], [mid[0], mid[1], mid[2], 0.22], [t[0], t[1], t[2], 0.12]], 5, 12, u => 0.08 + 0.26 * u);
     const az = Math.atan2(t[2], t[0]);
-    limb(m, mid, [mid[0] + Math.cos(az + 0.72) * 3.4, mid[1] + 1.4, mid[2] + Math.sin(az + 0.72) * 3.4], 0.14, 12, 0.22, 0.42);
-    limb(m, mid, [mid[0] + Math.cos(az - 0.72) * 3.4, mid[1] + 1.2, mid[2] + Math.sin(az - 0.72) * 3.4], 0.14, 12, 0.22, 0.42);
+    for(const da of [.72,-.72]){
+      const sub=[mid[0]+Math.cos(az+da)*3.4,mid[1]+(da>0?1.4:1.2),mid[2]+Math.sin(az+da)*3.4];
+      limb(m,mid,sub,.14,12,shoots ? .21 : .22,.42);
+      if(shoots)spray(m,sub,mid,13,.42,4.79,2,46+i+da,[.3,27.8,0],[10.6,2.8,10.6]);
+    }
   });
   const cC = [0.3, 27.8, 0.0], cR = [10.6, 2.8, 10.6];
   const cl = [
@@ -846,10 +916,12 @@ function kapok(far = false) {
     [4.2, 27.6, -4.8, 4.2, 1.6], [0.6, 28.4, 6.0, 4.0, 1.5], [-4.6, 26.2, -1.6, 3.8, 1.5], [0.3, 29.2, 0.0, 5.2, 1.9]
   ];
   if (far) {
-    cl.forEach((c, i) => bough(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.60 + 0.05 * i, 7 + i * 2.3, cC, cR, 6));
+    if(shoots)tips.forEach((p,i)=>spray(m,p,fork,13,.30,6.90,3,21+i,cC,cR));
+    else cl.forEach((c, i) => bough(m, c, c[3] * 1.05, c[4] * 1.02, 13, 0.60 + 0.05 * i, 7 + i * 2.3, cC, cR, 6));
     return m;
   }
-  cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 1.02, i === 6 ? 8 : 6, cC, cR, 13, 0.60 + 0.05 * i, 7 + i * 2.3, 1.04, 0.24));
+  if(shoots)tips.forEach((p,i)=>spray(m,p,fork,13,.34,5.92,3,21+i,cC,cR));
+  else cl.forEach((c, i) => speedCluster(m, c, c[3] * 0.98, c[4] * 1.02, i === 6 ? 8 : 6, cC, cR, 13, 0.60 + 0.05 * i, 7 + i * 2.3, 1.04, 0.24));
   // Signature mossy fork epiphyte fern clump bursting right out of the main fork (y = 21.4 m, matching Kapok reference!)
   for (let e = 0; e < 7; e++) {
     const az = e / 7 * Math.PI * 2 + 0.4, ca = Math.cos(az), sa = Math.sin(az);
@@ -1518,6 +1590,8 @@ fn smallReachOf(part : i32) -> f32 {
   var limp = 0.5;
   if (straight) { limp = select(1.3, 0.6, kind == 0) * size; } else if (part == 8) { limp = 0.12 * size; } else if (palmP && kind == 0) { limp = 1.1 * size; } else if (palmP && kind == 1) { limp = 2.4 * size; } else if (kind == 2) { limp = 0.5 * size; } else { limp = 0.42 * size; }
   var gust = 1.0;
+  ${shoots?`let sprayLeaf = isCard && (part==7 || part==11 || part==13 || part==23 || part==25);
+  if(sprayLeaf){limp=mix(1.3,.68,a.z)*size;}`:''}
   if (kind <= 1 || straight) {
     let gq = (base + F.world.xy - F.drift.xy - wnd / max(sp, 0.01) * a.x * 6.0) / 38.0;
     let gn = gustNoise(gq) * 0.7 + gustNoise(gq * 2.3 + vec2f(5.1, 1.7)) * 0.3;
@@ -1530,7 +1604,7 @@ fn smallReachOf(part : i32) -> f32 {
   let lean = wf * bend;
   let dirW = wnd / max(sp, 0.01);
   p = vec3f(p.x + dirW.x * lean, p.y - lean * lean / max(2.0 * limp, 0.2) * a.x, p.z + dirW.y * lean);
-  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12 * gust) * a.x * size; }
+  if (kind == 1) { p.y += sin(t * 2.6 + own * 31.0 + tone * 20.0) * 0.03 * (0.3 + sp * 0.12 * gust) * a.x * size${shoots?' * select(1.,a.z,sprayLeaf)':''}; }
   if (palmP && kind == 1) {
     let rel = p0.xz - pCr.xz; let fd = rel / max(length(rel), 1e-3);
     let fdw = vec2f(ca * fd.x - sa * fd.y, sa * fd.x + ca * fd.y);

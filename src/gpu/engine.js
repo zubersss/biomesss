@@ -15,7 +15,7 @@ import { MoteField, MOTE_FLOATS } from '../core/motes.js';
 import { motes } from '../core/mobile.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower, castShadow, grains, lantern } from '../core/mobile.js';
+import { scatter, lightPower, castShadow, grains, lantern, sward } from '../core/mobile.js';
 import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
@@ -711,6 +711,7 @@ export class Engine {
       u[323] = m > 0 ? 1 : 0; }
     u.set(this.flora, 224); u[244] = this.flowers.mid[0]; u[245] = this.flowers.mid[1]; u[246] = this.flowers.fade;
     u[248] = this.flowers.mid2[0]; u[249] = this.flowers.mid2[1]; u[250] = this.flowers.fade2;
+    if(sward){u[244]=u[248]=cam.x;u[245]=u[249]=cam.z;}
     u[252] = this.flowers.mid3[0]; u[253] = this.flowers.mid3[1]; u[254] = this.flowers.fade3; u.set(this.grass, 256);
     u.set(this.farView, 368);
     u.set(this.worldPos, 380);

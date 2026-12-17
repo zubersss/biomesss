@@ -8,6 +8,7 @@ import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit, lantern } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
+import { sward, shoots } from './core/mobile.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -422,6 +423,16 @@ async function play(placeId) {
       player.place(x+6,map.solidAt(x+6,z+6),z+6,0);
     }
     else if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
+    else if (m.id === 'prairie' && dawn && !params.has('bench') && params.get('at')==='oak') {
+      // An isolated prairie oak west of the usual start. Hover at the
+      // lower canopy so a forward movement takes the eye to the twigs.
+      const x=1488.21,z=1557.49;
+      player.place(x,map.solidAt(x,z+5),z+5,0);
+      player.takeOff();
+      player.y=map.solidAt(x,z)+7.4;
+      player.altitude=player.y-map.solidAt(x,z+5);
+      player.vy=0;player.flyBlend=1;camera.yaw=0;camera.pitch=-.1;
+    }
     else if (m.id === 'prairie' && dawn && !params.has('bench') && params.get('at')==='sunflowers') {
       // Approach the open edge of the first stand, facing the seed discs.
       const x=1582, z=1464;
@@ -1069,7 +1080,7 @@ async function startBenchmark(kind) {
         `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
-        ...(fields ? [`Meadow · fields=1 rooted=${+rooted} wild=${+wild} · flowers out to ${Math.round(engine.flowers?.fade||0)} m`] : []),
+        ...(fields ? [`Meadow · fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} · flowers out to ${Math.round(engine.flowers?.fade||0)} m · tall heads ${Math.round(engine.flowers?.fade2||0)} m`] : []),
         ...(steadySky ? [`Clouds · skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : []),
         ...(dawn ? [`Gather · packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),

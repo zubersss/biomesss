@@ -1,5 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } from '../../game/powers.js';
-import { scatter, meadow, fields, swath, skim, rooted, wild, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
+import { scatter, meadow, fields, swath, skim, rooted, wild, sward, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -548,11 +548,11 @@ fn seaAt(q : vec2f) -> f32 {
 // shared by both, and use whole-number arithmetic so that both get exactly the same answers.
 // Align cells to the 384 m window step. One wildflower per occupied
 // cell lets the same buffer span a much wider stretch of grass.
-export const FLORA_GRID = 160, FLORA_TILE = 16, FLORA_CELL = 384 / (wild ? 320 : 872);
+export const FLORA_GRID = 160, FLORA_TILE = sward ? 8 : 16, FLORA_CELL = 384 / (wild ? 320 : 872);
 // Giant flowers (kinds 1 dandelion, 2 daisy, 3 sunflower; kind 0 is the place's own small flowers) stand one to a
 // cell of 1.3 m, in a wider square, and are seen from much further off. Which kind grows where comes from the
 // map (`bloomKind`), as a picture of its own that never changes.
-export const GIANT_GRID = 128, GIANT_TILE = 16, GIANT_CELL = 384 / 295;
+export const GIANT_GRID = 128, GIANT_TILE = sward ? 8 : 16, GIANT_CELL = 384 / 295;
 // How tall each giant stands and how wide its head is (m, at size 1): dandelion, daisy, sunflower.
 export const GIANT_TALL = [0, 2.6, 2.2, 4.2], GIANT_HEAD = [0, 0.48, 0.60, 0.72];
 // Tall grass (the prairie's): a clump to every cell of 0.3 m in a square round the eye; how tall it grows where
@@ -581,7 +581,10 @@ fn floraTone(q : vec2f) -> vec2f {
   let a = flNoise(q / 17.0, 1u) * 0.6 + flNoise(q / 43.0, 2u) * 0.4;
   let first = ${fields ? '0.025 + 0.95 * smoothstep(0.45, 0.64, a)' : '0.08 + 0.84 * smoothstep(0.32, 0.68, a)'};
   let second = (1.0 - first) * (${fields ? '0.04 + 0.92 * smoothstep(0.34, 0.54,' : '0.12 + 0.76 * smoothstep(0.32, 0.68,'} flNoise(q / 25.0, 3u)));
-  return vec2f(first, first + second);
+  ${sward ? `// Keep occasional contrasting wildflowers in each drift.
+  // Both representations compare the same stable seed with these cuts.
+  return vec2f(.064,.186)+.75*vec2f(first,first+second);` :
+    'return vec2f(first, first + second);'}
 }
 // Which kind of flower grows at a spot (from the map): 0 the place's small flowers, 1 giant dandelion, 2 giant daisy, 3 sunflower.
 // (This needs a picture called tKind where it is used.)
@@ -3288,7 +3291,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let q = (vec2f(g) + vec2f(0.1 + 0.8 * r1, 0.1 + 0.8 * r2)) * cs;
   let uv = q / size;
   if (q.x <= 0.0 || q.y <= 0.0 || q.x >= size || q.y >= size) { flowers[slot] = o; return; }
-  ${wild && !giant ? `// Skip the unused corners before looking up villages or soil.
+  ${sward ? `// The buffer scrolls in whole cells. Its live edge follows
+  // the eye continuously, independent of yaw and tile ownership.
+  let room=sq.w-distance(q,U.cam.xz);
+  if(room<=.3){flowers[slot]=o;return;}` : wild && !giant ? `// Skip the unused corners before looking up villages or soil.
   let middle=(sq.xy+vec2f(f32(GRID)*.5))*cs;
   let room=sq.w-distance(q,middle);
   if(room<=.25+6.*r2){flowers[slot]=o; return;}` : ''}
@@ -3312,15 +3318,22 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let sh = textureSampleLevel(tSh, sLin, uv, 0.0);
   let h = bil(tH, q).r;
   // they fade out toward the rim of the square (beyond it the picture paints them on the ground)
-  ${wild && !giant ? `let fade=smoothstep(.25,14.,room-6.*r2);` : `let mid = (sq.xy + vec2f(f32(GRID) * 0.5)) * cs;
+  ${sward ? `let fade=smoothstep(.3,${giant?'20.':'24.'},room-3.*r2);` : wild && !giant ? `let fade=smoothstep(.25,14.,room-6.*r2);` : `let mid = (sq.xy + vec2f(f32(GRID) * 0.5)) * cs;
   let rim = sq.w - distance(q, mid);
   let fade=smoothstep(${giant ? '0.5, 14.0' : '0.3, 7.0'}, rim);`}
-  var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * fade;
+  var scale = (${giant ? '0.82 + 0.36' : '0.72 + 0.6'} * r4) * (0.6 + 0.4 * smoothstep(0.0, 0.6, b.x)) * ${sward ? 'sqrt(fade)' : 'fade'};
   // (nothing stands on the face of a rock wall the earth power drew up, or down in a chasm it opened)
   scale *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   scale *= (1.0 - e.w) * (1.0 - smoothstep(${giant ? '0.7, 1.8' : '0.08, 0.4'}, v.w + v.z * smoothstep(0.5, 0.9, b.w)));    // torn out; under water, or ice that has frost-bitten them
   ${giant ? '' : 'scale *= 1.0 - bare;'}
   ${swath && !giant ? 'scale*=smoothstep(.18,1.5,distance(q,U.cam.xz)+max(0.,U.cam.y-h-1.3));' : ''}
+  ${sward && giant ? `// Fade only stems that would stand directly in the
+  // sightline. The plant's simulated state is untouched.
+  let lane=U.probes[0].xy-U.cam.xz;
+  let u=clamp(dot(q-U.cam.xz,lane)/max(.01,dot(lane,lane)),0.,1.);
+  let high=smoothstep(4.,7.,U.cam.y-h);
+  let gap=distance(q,U.cam.xz+lane*u);
+  scale*=mix(smoothstep(.50,1.30,gap)*smoothstep(.35,1.34,distance(q,U.cam.xz)),1.,high);`:''}
   if (scale <= 0.02) { flowers[slot] = o; return; }
   // pulled out by the lift, they hang at their own height; pressed by heavy gravity they lie flat while it lasts, and after
   let hang = mm.z * smoothstep(0.05, 0.5, e.z) * (0.2 + 0.5 * r4);
@@ -3341,7 +3354,10 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   o.a = vec4f(q.x, y, q.y, scale);
   o.b = vec4f(lean, flat, lit);
   o.c = vec4f(b.y, b.z, b.w, s.w);
-  o.d = vec4f(tone, f32(kind) + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));         // (its kind, and after the point its own number)
+  o.d = vec4f(tone, f32(kind) + r4 * 0.99, clamp(1.0 - gr.x, -1.0, 2.5));
+  ${sward ? `// Store the stem's height separately from the fading head
+  // radius. Its projected twin comes in at the same height above grass.
+  o.d.w=scale*inverseSqrt(max(.17,fade))*(1.+.12*max(-.5,o.d.w));` : ''}
   flowers[slot] = o;
 }
 `;

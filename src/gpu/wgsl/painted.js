@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, blossom
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern } from '../../core/mobile.js';
+import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -1189,7 +1189,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       }
       ${meadow ? `if (kind == 0) {
         eyeR = 0.23;
-        ${wild ? 'headR=F.flora[2].w*1.52; tall=F.flora[3].w*1.19; band=18.;' : ''}
+        ${sward ? 'headR=F.flora[2].w*1.73; tall=F.flora[3].w*1.31; band=23.;' : wild ? 'headR=F.flora[2].w*1.52; tall=F.flora[3].w*1.19; band=18.;' : ''}
         headH = tall;
       } else if (kind == 3) {
         c0=vec3f(0.87,0.49,0.046); c1=c0; c2=c0;
@@ -1200,7 +1200,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${wild ? `// Inside the model region a second projected head is hidden.
       // Limit the four-cell lookup to the handoff and the fields beyond.
       let outside=1.-smoothstep(6.,band,sq.z-distance(xz,sq.xy));` : ''}
-      let fine = select(${wild ? 'outside * (1.0 - smoothstep(.16,.40,px))' : '1.0 - smoothstep(0.10 * big, 0.28 * big, px)'}, 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
+      let fine = select(${sward ? 'outside * (1.0 - smoothstep(.29,.68,px))' : wild ? 'outside * (1.0 - smoothstep(.16,.40,px))' : '1.0 - smoothstep(0.10 * big, 0.28 * big, px)'}, 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
       let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
@@ -1263,7 +1263,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       if (kind > 0) { cover *= mix(0.92, 0.85, smoothstep(0.1, 0.9, view.y)); }      // (0.85, 0.6 until build 903)
       ${wild ? `// Integrate the small heads' footprint as they disappear into
       // a pixel. Let Bloom thicken it without dyeing the entire meadow.
-      if(kind==0){cover*=.23+.18*carpet;}` : ''}
+      if(kind==0){cover*=${sward?'.37+.19*carpet':'.23+.18*carpet'};}` : ''}
       if (fine > 0.0) {
         // nearer still: every one its own dab (a daisy's or a sunflower's with its middle)
         let gq = q / cs; let g0 = vec2i(floor(gq - 0.5));
@@ -1328,7 +1328,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         if (kind > 0) { dcol = mix(stems * (select(0.36, 0.9, kind == 1) + 0.22 * flNoise(q / 0.9, 29u)), dcol, dcov); dcov = max(dcov, smoothstep(0.1, 0.5, B.x) * 0.92); }
         ${meadow ? `else {
           // A bloom smaller than a pixel contributes tint rather than flashing.
-          let tiny=smoothstep(0.52,1.45,px/headR);
+          let tiny=smoothstep(${sward?'1.28,3.1':'0.52,1.45'},px/headR);
           dcol=mix(dcol,fcol,tiny*0.65);
           dcov=mix(dcov,cover,tiny*0.68);
         }` : ''}
@@ -1338,7 +1338,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       // (where they are drawn one by one a dab is the plant's leaves on the ground, not its flowers: those stand above
       // it there. For the small flowers that is right at the feet; for the giants, wherever they stand tall)
       let rim = sq.z - distance(xz, sq.xy);                       // (round, as the flowers' own rim)
-      let inSquare = smoothstep(select(0.3, 0.5, kind > 0), band, rim);
+      let inSquare = ${sward?'smoothstep(3.,select(25.,21.,kind>0),rim)':'smoothstep(select(0.3, 0.5, kind > 0), band, rim)'};
       ${fields ? `// Beyond a single resolved head, trade its area for a drift
       // of colour. Wind, water, frost, fire and detachment still apply below.
       if (kind == 0) {
@@ -1348,8 +1348,16 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         ${wild ? `// Use the same mip-filtered field variation as the grass.
         // The visible heads already come from the world lattice above.
         let speck=smoothstep(.26,.85,mix(nMid.b,nFar.b,smoothstep(.48,1.9,px)));
+        ${sward?`// Beyond individual heads, preserve drifts of the actual
+        // species. Subpixel patches converge to their mean colour.
+        let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
+        let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
+        let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);
+        let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
+        let drift=mix(driftColour,localColour,.64*(1.-smoothstep(.65,2.1,px)));
+        fcol=mix(fcol,drift*(.95+.30*bed),patchWeight*.92);`:`
         let flecks=(.016+.018*ribbon+.078*speck*speck)*patchWeight;
-        fcol=mix(fcol,driftColour*(.94+.23*speck),patchWeight*.5);
+        fcol=mix(fcol,driftColour*(.94+.23*speck),patchWeight*.5);`}
         cover=max(cover,flecks);` : swath ? `// Mip-filtered flecks keep the head/leaf contrast in a
         // meadow visible after individual stems are smaller than a pixel.
         let clump=mix(nMid.b,nFar.b,smoothstep(1.2,3.2,px));

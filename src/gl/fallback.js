@@ -4,7 +4,7 @@ import {forest} from './forest.js';
 import {avatar} from './traveller.js';
 import {weather} from './weather.js';
 import {finish} from './post.js';
-import {lowLod,terrainDetail,dawn,lightPower,wideLight,twilight,lantern} from '../core/mobile.js';
+import {lowLod,terrainDetail,dawn,lightPower,wideLight,twilight,lantern,sward} from '../core/mobile.js';
 import {SunLight,reach,lightCharge} from '../game/light.js';
 import {LIGHT,radiusOf} from '../game/powers.js';
 
@@ -55,6 +55,8 @@ function landscape(scene,map,light){
   const grass=new T.Color(map.meta.id==='jungle'?0x53803f:0x99a455);
   const rock=new T.Color(0x87796a),sand=new T.Color(0xdbb776),snow=new T.Color(0xf3f5fe);
   const c=new T.Color(),water=new T.Color(0x477e92);
+  const turf=new T.Color(0x7e9f43);
+  const flowers=[0xd9af52,0xf4eadb,0xffefc1,0xe8ad32].map(rgb=>new T.Color(rgb));
   for(let z=0;z<16;z++)for(let x=0;x<16;x++){
     const g=new T.PlaneGeometry(tile,tile,n,n).rotateX(-Math.PI/2);
     const p=g.attributes.position, colors=new Float32Array(p.count*3);
@@ -65,7 +67,16 @@ function landscape(scene,map,light){
       const wet=map._bilinear(map.layers,a,b,4,3);
       if(depths)depths[i]=wet;
       p.setY(i,h+wet);
-      c.copy(grass).lerp(sand,Math.min(1,map._bilinear(map.layers,a,b,4,0)*2));
+      c.copy(grass);
+      // WebGL visits use the same planting map, baked into the terrain once.
+      if(sward && map.tall)c.lerp(turf,.78*map._bilinear(map.tall,a,b)/255);
+      if(sward && map.bloom){
+        const x0=Math.min(map.n-1,Math.max(0,Math.floor(a/map.cell)));
+        const z0=Math.min(map.n-1,Math.max(0,Math.floor(b/map.cell)));
+        const kind=map.bloomKind?.[z0*map.n+x0] || 0;
+        c.lerp(flowers[kind] || flowers[0],(kind ? .52 : .18)*map._bilinear(map.bloom,a,b)/255);
+      }
+      c.lerp(sand,Math.min(1,map._bilinear(map.layers,a,b,4,0)*2));
       c.multiplyScalar(.76+.14*Math.sin(a*.114+b*.073)+.12*Math.cos(b*.18-a*.12));
       if(terrainDetail){
         const slope=Math.hypot(map.solidAt(a+3,b)-h,map.solidAt(a,b+3)-h)/3;
