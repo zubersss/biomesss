@@ -77,7 +77,8 @@
 import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
-import { SunLight } from './light.js';
+import { SunLight, lightModes, reach, lightCharge } from './light.js';
+import { lantern } from '../core/mobile.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
 const hyp = (a, b) => Math.sqrt(a * a + b * b);
@@ -207,7 +208,7 @@ export function abilityOn(power, on) { const a = ABILITIES[power]; if (!a) retur
 // What is new for a power, in one line the game says (after the power's name) the first time the power is chosen in
 // a visit ("hold, then slide: throw it · ..."); '' while it has none.
 export function newsLine(power) {
-  if (power === LIGHT) return 'Tap to place · hold to brighten · flick to send · double tap to change the sky';
+  if (power === LIGHT) return lantern ? 'Hold for range · flick to send · tap the small sun again for local day or night' : 'Tap to place · hold to brighten · flick to send · double tap to change the sky';
   const a = ABILITIES[power]; return a && a.length > 1 ? a.slice(1).map(q => q.tip).join(' · ') : '';
 }
 // The Tornado (Wind's second button): held, a whirl spins up where it is aimed, to `speed` m/s by how long it is
@@ -1922,7 +1923,8 @@ export class Powers {
       // (which ability: a press that follows a plain tap of the same power within DOUBLE_S is a double tap, and
       // takes the power's 'double' ability for this cast; otherwise the power's own self, which may yet become its
       // 'send' or its 'small' ability as it is held: below)
-      const dbl = this._padT - this._tapAt < DOUBLE_S && this._tapSel === sel ? abilityOn(sel, 'double') : -1;
+      this.lightMode = lantern && sel === LIGHT ? input.lightMode || 0 : 0;
+      const dbl = !this.lightMode && this._padT - this._tapAt < DOUBLE_S && this._tapSel === sel ? abilityOn(sel, 'double') : -1;
       this.sub = Math.max(0, dbl); this.ability = dbl > 0 ? ABILITIES[sel][dbl].key : ''; this._tapAt = -9;
       // (the first tap of a double tap is taken back: what it began is ended, so that a double tap for fire out
       // does not light a flame first, nor one for a gravity field slam the ground)
@@ -1948,13 +1950,15 @@ export class Powers {
     this._mid = mapSize / 2;
     const i = this.active, able = i >= 0 ? this.ability : '';
     const slid = clamp(c.mag === undefined ? 1 : c.mag, 0, 1);                // how far the thumb is slid, if it is
+    // Steering a charged orb only changes its velocity, never its light.
+    if (lantern && i === LIGHT) this.charge = lightCharge(c.heldMs);
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
       // (what has left the hand keeps its strength: the meter stays full while the thumb steers it)
       const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
-      this.charge += (want - this.charge) * Math.min(1, dt * 10);
+      if (!lantern || i !== LIGHT) this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
       if (i === LIGHT) {
-        this.form = hasDir ? 'Send light' : 'Gather light';
+        this.form = this.lightMode ? lightModes[this.lightMode] + ' · local sky' : hasDir ? 'Send light' : 'Gather light';
       } else if (i === WIND && able === 'tornado') {
         // The Tornado (see TORNADO): it spins up where it is aimed; slid, it leaves the hand where it stands (where
         // it is aimed, if the thumb slid at once) and walks that way, steered while the thumb stays down
@@ -2272,10 +2276,18 @@ export class Powers {
     if (!gathering) hole.charge = 0;
     this.light.change=false;
     if (i === LIGHT) {
-      if (c.pressed) this.light.place(this.map,ax,az,R);
-      if (c.down) this.light.aim(dt,ax,az,R,this.charge);
+      const mode=this.lightMode;
+      if (lantern && mode!==3) ringR=reach(R,this.charge);
+      if (!mode) {
+        if (c.pressed) this.light.place(this.map,ax,az,R);
+        if (c.down || (lantern && c.released)) this.light.aim(dt,ax,az,R,this.charge);
+      }
       if (c.released) {
-        if (c.cancelled) this.light.reset();
+        if (c.cancelled) { if (!mode) this.light.extinguish(); }
+        else if (mode) {
+          this.light.setZone(mode,ax,az,ringR);
+          hint=mode===3?'Local sky cleared':lightModes[mode]+' · '+Math.round(ringR)+' m';
+        }
         else {
           const l=this.light;
           if(!hasDir && c.heldMs<=TAP_MS){
@@ -2554,7 +2566,7 @@ export class Powers {
     // (the bend's mark: its width; the lane itself the picture shows)
     if (shown === SPACE && this._hold !== 'bend') ringR = clamp(R * BEND.wide, BEND.least, BEND.mostW);
     m.x = ax; m.z = az; m.r = ringR; m.kind = shown + 1;
-    const showDir = hasDir && shown !== TIME && !(shown === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
+    const showDir = hasDir && shown !== TIME && !(shown===LIGHT && this.lightMode) && !(shown === GRAVITY && Math.abs(c.dy) > Math.abs(c.dx));
     m.dx = dx; m.dz = dz; m.arrow = showDir ? clamp(R * 0.8, 2.5, 30) : 0;
     m.glow = i >= 0 && c.down ? 0.55 + 0.45 * this.charge : 0.2;
     if (shown === SWORD) this.sword.mark(m);

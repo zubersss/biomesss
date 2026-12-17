@@ -15,7 +15,7 @@ import { MoteField, MOTE_FLOATS } from '../core/motes.js';
 import { motes } from '../core/mobile.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower, castShadow, grains } from '../core/mobile.js';
+import { scatter, lightPower, castShadow, grains, lantern } from '../core/mobile.js';
 import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
@@ -730,6 +730,10 @@ export class Engine {
     if(this.aaa.bakeSun)u.set(this.aaa.bakeSun,596);
     if(this.aaa.micro)u[599]+=1;
     u[603]=0;
+    if(lantern){
+      u[867]=0;
+      if(this.parts.lamp!==false && scene.light?.zone)u.set(scene.light.zone,864);
+    }
     if(lightPower && scene.light?.power>0 && this.parts.lamp!==false){
       scene.light.write(u,this.frameUBO.u32,this.weatherCount);
       this.weatherCount+=10;

@@ -7,7 +7,8 @@ globalThis.location={search:'?dawn=1'};
 const {TravellerMotion,TRAVELLER_FLOATS}=await import('../../src/game/traveller.js');
 const {FRAME_FLOATS,FRAME}=await import('../../src/gpu/wgsl/common.js');
 const {SunLight}=await import('../../src/game/light.js');
-assert.equal(FRAME_FLOATS,864+SHADOW_FLOATS);
+const casterStart=868; // visibility mask, then local sky
+assert.equal(FRAME_FLOATS,casterStart+SHADOW_FLOATS);
 assert.match(FRAME,/caster : array<vec4f,9>/);
 assert.match(FRAME,/vis\*=travellerShade/);
 const bin=gunzipSync(readFileSync('site/assets/hero/traveller-v1.bin.gz'));
@@ -21,16 +22,17 @@ u.set([p.x,p.y,p.z,p.yaw],68);
 const lamp=new SunLight();
 lamp.place({solidAt:()=>33},p.x+3,p.z-2,15,.9);
 lamp.write(u,new Uint32Array(u.buffer),63);
-const words=new Uint32Array(u.buffer,0,864),before=words.slice();
+u.set([110,220,90,-1],864);
+const words=new Uint32Array(u.buffer,0,casterStart),before=words.slice();
 function sample() {
   motion.step(1/30,p,figure,world,cam,pose);
   writeCaster(u,motion,p.yaw);
-  assert.ok(u.subarray(864).every(Number.isFinite));
+  assert.ok(u.subarray(casterStart).every(Number.isFinite));
   assert.deepEqual(words,before);
   const j=motion.joints;
   // After a quarter turn, local X goes to world Z, local Z to -X.
   for(const [slot,i] of [[0,0],[2,19],[3,3],[5,13],[8,23]]) {
-    const b=864+slot*4;
+    const b=casterStart+slot*4;
     assert.ok(Math.abs(u[b]+3+j[i*3+2])<.00001);
     const sole=slot===3 ? .12 : 0;
     assert.ok(Math.abs(u[b+1]-p.y+u[601]-j[i*3+1]+sole)<.00001);
@@ -39,15 +41,16 @@ function sample() {
   }
 }
 sample();
-const idle=u.slice(864);
+const idle=u.slice(casterStart);
 p.onGround=false;p.flying=true;p.flyBlend=figure[7]=1;p.speed=p.airSpeed=34;
 world.castKind=11;world.castCharge=1;
 for(let i=0;i<60;i++)sample();
-const delta=i=>Math.hypot(...[0,1,2].map(k=>u[864+4*i+k]-idle[4*i+k]));
+const delta=i=>Math.hypot(...[0,1,2].map(k=>u[casterStart+4*i+k]-idle[4*i+k]));
 assert.ok(delta(2)>.2,'Head follows the dive');
 assert.ok(delta(8)>.06,'Wrist follows the cast');
 writeCaster(u,null,p.yaw);
-assert.equal(u[867],0);
+assert.equal(u[casterStart+3],0);
+assert.equal(u[867],-1,'Clearing the caster must not clear local night');
 
 // The comparison appends one leg after the original storm. A real charge
 // must survive the settle plus both rounds of drawing the lamp on and off.

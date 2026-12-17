@@ -4,11 +4,11 @@ import {forest} from './forest.js';
 import {avatar} from './traveller.js';
 import {weather} from './weather.js';
 import {finish} from './post.js';
-import {lowLod,terrainDetail,dawn,lightPower,wideLight,twilight} from '../core/mobile.js';
-import {SunLight} from '../game/light.js';
+import {lowLod,terrainDetail,dawn,lightPower,wideLight,twilight,lantern} from '../core/mobile.js';
+import {SunLight,reach,lightCharge} from '../game/light.js';
 import {LIGHT,radiusOf} from '../game/powers.js';
 
-function landscape(scene,map){
+function landscape(scene,map,light){
   const tile=map.size/16, n=lowLod?16:32;
   const grain=new Uint8Array(128*128*4);
   for(let k=0;k<grain.length;k+=4){
@@ -20,16 +20,50 @@ function landscape(scene,map){
   flecks.repeat.set(16,16);flecks.magFilter=T.LinearFilter;flecks.minFilter=T.LinearMipmapLinearFilter;
   flecks.generateMipmaps=true;flecks.needsUpdate=true;
   const mat=new T.MeshLambertMaterial({vertexColors:true,map:flecks});
+  if(light)mat.onBeforeCompile=shader=>{
+    Object.assign(shader.uniforms,light);
+    shader.vertexShader='attribute float lakeDepth; varying vec4 surfacePoint;\n'+shader.vertexShader.replace(
+      '#include <begin_vertex>',`#include <begin_vertex>
+      surfacePoint=vec4((modelMatrix*vec4(transformed,1.)).xyz,lakeDepth);`);
+    shader.fragmentShader=`varying vec4 surfacePoint;
+      uniform vec4 orbLight,orbZone;
+      uniform vec2 orbState;
+      `+shader.fragmentShader.replace('#include <opaque_fragment>',`
+      vec2 off=surfacePoint.xz-orbZone.xy;
+      float signedDay=orbZone.w*(1.-smoothstep(.23,1.,dot(off,off)/max(1.,orbZone.z*orbZone.z)));
+      vec3 illumination=signedDay<0.?vec3(.096,.161,.295):vec3(1.64,1.51,1.34);
+      outgoingLight=mix(outgoingLight,diffuseColor.rgb*illumination,abs(signedDay)*.94);
+      if(orbLight.w>0.){
+        vec3 d=orbLight.xyz-surfacePoint.xyz;
+        float u=dot(d,d)/max(1.,orbLight.w*orbLight.w);
+        float f=max(0.,1.-u);
+        outgoingLight+=diffuseColor.rgb*vec3(1.,.76,.45)*(.28*orbState.x*f*f/(1.+4.*u));
+        if(surfacePoint.w>.005 && d.y>0. && f>0.){
+          vec3 viewDir=normalize(cameraPosition-surfacePoint.xyz);
+          vec2 rip=sin(surfacePoint.xz*vec2(3.7,9.)+orbState.y*vec2(.9,-1.3));
+          vec3 ray=reflect(-viewDir,normalize(vec3(.022*rip.x,1.,.039*rip.y)));
+          float t=max(0.,dot(ray,d));
+          vec3 miss=d-ray*t;
+          float radius=.33+.046*t;
+          float spot=1./(1.+dot(miss,miss)/(radius*radius));
+          outgoingLight+=vec3(1.,.75,.42)*sqrt(orbState.x)*spot*spot*f*f*
+            smoothstep(.005,.16,surfacePoint.w)*(.72+3.*pow(1.-clamp(viewDir.y,0.,1.),5.));
+        }
+      }
+      #include <opaque_fragment>`);
+  };
   const grass=new T.Color(map.meta.id==='jungle'?0x53803f:0x99a455);
   const rock=new T.Color(0x87796a),sand=new T.Color(0xdbb776),snow=new T.Color(0xf3f5fe);
   const c=new T.Color(),water=new T.Color(0x477e92);
   for(let z=0;z<16;z++)for(let x=0;x<16;x++){
     const g=new T.PlaneGeometry(tile,tile,n,n).rotateX(-Math.PI/2);
     const p=g.attributes.position, colors=new Float32Array(p.count*3);
+    const depths=light?new Float32Array(p.count):null;
     const cx=(x+.5)*tile,cz=(z+.5)*tile;
     for(let i=0;i<p.count;i++){
       const a=p.getX(i)+cx,b=p.getZ(i)+cz,h=map.solidAt(a,b);
       const wet=map._bilinear(map.layers,a,b,4,3);
+      if(depths)depths[i]=wet;
       p.setY(i,h+wet);
       c.copy(grass).lerp(sand,Math.min(1,map._bilinear(map.layers,a,b,4,0)*2));
       c.multiplyScalar(.76+.14*Math.sin(a*.114+b*.073)+.12*Math.cos(b*.18-a*.12));
@@ -41,6 +75,7 @@ function landscape(scene,map){
       c.lerp(water,Math.min(1,wet*3)).toArray(colors,i*3);
     }
     g.setAttribute('color',new T.BufferAttribute(colors,3));
+    if(depths)g.setAttribute('lakeDepth',new T.BufferAttribute(depths,1));
     g.computeVertexNormals();
     const patch=new T.Mesh(g,mat);
     patch.position.set(cx,0,cz);patch.receiveShadow=true;scene.add(patch);
@@ -58,11 +93,13 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   scene.add(sun,sun.target,fill);
   const hour=new URLSearchParams(location.search).get('hour');
   const skies=[0xb8d5df,0xa67471,0x283854].map(x=>new T.Color(x));
+  const background=new T.Color().copy(scene.background);
   const keys=[0xffecc8,0xff9b65,0x86acff].map(x=>new T.Color(x));
   let target=twilight?(hour==='night'?2:hour==='dusk'?1:0):0,value=target,lastTap=-Infinity;
   function grade(){
     const a=value>1?1:0,t=value-a,k=t*t*(3-2*t);
-    scene.background.lerpColors(skies[a],skies[a+1],k);
+    background.lerpColors(skies[a],skies[a+1],k);
+    scene.background.copy(background);
     scene.fog.color.copy(scene.background);
     sun.color.lerpColors(keys[a],keys[a+1],k);
     sun.intensity=1.85-.69*value;
@@ -83,13 +120,14 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
   sun.shadow.normalBias=.15;
   renderer.shadowMap.enabled=!lowLod;
   renderer.shadowMap.autoUpdate=false;
-  landscape(scene,map);
+  const light=lantern?{orbLight:{value:new T.Vector4()},orbZone:{value:globe.zone},orbState:{value:new T.Vector2()}}:null;
+  landscape(scene,map,light);
   forest(scene,map,renderer);
   const pose=avatar(scene,asset),floor=around.floorAt;
   const air=weather(scene,map);
   const composer=finish(renderer,scene,eye);
   const style=document.createElement('style');
-  style.textContent=(globe?'.tc-btn.tc-sun,':'.tc-pad,.tc-size,.tc-aim,')+'.tc-page,.tc-sel,.tc-sword,.tc-more,.tc-meter{display:none!important}';
+  style.textContent=(lantern?'':globe?'.tc-btn.tc-sun,':'.tc-pad,.tc-size,.tc-aim,')+'.tc-page,.tc-sel,.tc-sword,.tc-more'+(lantern?'':',.tc-meter')+'{display:none!important}';
   document.head.appendChild(style);
   camera.zeroToOne=false;camera.far=700;
   let width=0,height=0,frames=0,elapsed=0;
@@ -122,10 +160,17 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
       const c=touch.cast,a=camera.yaw,sn=Math.sin(a),cs=Math.cos(a);
       const d=camera.aim.hit?Math.min(24,Math.hypot(camera.aim.x-x,camera.aim.z-z)):6;
       const r=radiusOf(touch.area,LIGHT);
-      if(c.pressed)globe.place(map,x+sn*d,z-cs*d,r);
-      if(c.down)globe.aim(dt,x+sn*d,z-cs*d,r,Math.min(1,c.heldMs/2200));
-      if(c.released){
-        if(c.cancelled)globe.reset();
+      const q=lantern?lightCharge(c.heldMs):Math.min(1,c.heldMs/2200);
+      if(lantern)touch.setCharge(q);
+      if(lantern && touch.lightMode){
+        lastTap=-Infinity;
+        if(c.released && !c.cancelled)globe.setZone(touch.lightMode,x+sn*d,z-cs*d,reach(r,q));
+      }else{
+        if(c.pressed)globe.place(map,x+sn*d,z-cs*d,r);
+        if(c.down || c.released)globe.aim(dt,x+sn*d,z-cs*d,r,q);
+      }
+      if(c.released && !touch.lightMode){
+        if(c.cancelled)globe.extinguish();
         else if(c.hasDir)globe.launch(c.dx*cs+c.dy*sn,c.dx*sn-c.dy*cs,12+24*c.mag);
         else if(twilight&&c.heldMs<250){
           if(t-lastTap<360){target=(target+1)%3;lastTap=-Infinity;}
@@ -134,7 +179,13 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
       }
       globe.update(dt,map);
       point.position.set(globe.x,globe.y,globe.z);
-      point.intensity=globe.power*(wideLight?47+.085*globe.radius*globe.radius:47);point.distance=globe.radius;
+      point.intensity=lantern?47*Math.sqrt(globe.power):globe.power*(wideLight?47+.085*globe.radius*globe.radius:47);
+      point.distance=globe.radius;
+      if(light){
+        light.orbLight.value.set(globe.x,globe.y,globe.z,globe.power?globe.radius:0);
+        light.orbState.value.set(globe.power,globe.time);
+        bulb.scale.setScalar(1.+globe.charge*.65);
+      }
       bulb.visible=globe.power>0;bulb.position.copy(point.position);
     }
     if(value!==target){
@@ -144,6 +195,12 @@ export function explore({canvas,map,asset,around,player,camera,touch,shell}){
     touch.take(t);
     eye.matrixWorld.fromArray(camera.view).invert();
     eye.matrixWorld.decompose(eye.position,eye.quaternion,eye.scale);
+    if(lantern){
+      const zone=globe.zone;
+      const dx=eye.position.x-zone[0],dz=eye.position.z-zone[1];
+      const f=1-T.MathUtils.smoothstep((dx*dx+dz*dz)/Math.max(1,zone[2]*zone[2]),.23,1);
+      scene.background.lerpColors(background,skies[zone[3]>0?0:2],f*Math.abs(zone[3]));
+    }
     eye.projectionMatrix.fromArray(camera.proj);
     eye.projectionMatrixInverse.copy(eye.projectionMatrix).invert();
     if(renderer.shadowMap.needsUpdate||Math.hypot(x-sun.target.position.x,z-sun.target.position.z)>25){

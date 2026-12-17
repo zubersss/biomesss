@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { pilot } from '../../core/mobile.js';
+import { pilot, lantern } from '../../core/mobile.js';
 
 // One skinned draw. The albedo is sRGB. The second map packs tangent normal XY,
 // roughness and metalness. Both already carry their mip levels in the asset.
@@ -105,6 +105,7 @@ fn falloffHand(p: vec3f, hand: vec4f) -> f32 {
   col+=sun*Fh*min(1.9,spec*L*.44)+sky*f0*(.12+.36*metal);
   col+=edge*sky*(.062+.14*rough)*(.42+.58*light);
   // Hands illuminate nearby folds. The glow follows the bones through turns and release.
+  ${lantern?'col=localLit(col,fabric,localSkyAt(v.world.xz),n.y);':''}
   if(B.glow.w>.001) {
     let energy=falloffHand(v.local,B.left)+falloffHand(v.local,B.right);
     col+=B.glow.rgb*energy*(.50+albedo*.82+vec3f(.08*sin(B.motion.x*14.0)));

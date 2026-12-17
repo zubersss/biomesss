@@ -12,7 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields, swath, rooted, wild } from '../core/mobile.js';
+import { wildlife, village, meadow, fields, swath, rooted, wild, lantern } from '../core/mobile.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
 import { meadowModel } from './village-models.js';
@@ -487,7 +487,10 @@ struct VOut {
   }` : ''}
   col += vec3f(3.2, 1.0, 0.18) * clamp(i2.w, 0.0, 1.5) * (0.3 + 0.7 * t);                 // on fire
   if (F.fx.w > 0.0) { col = timeTint(col, world.xz); }
-  let litCol = (col+c*lampFill(world)) * airM.rgb;
+  ${lantern?`// The light at the rooted clump stays still as the tips move.
+  let wax = c+vec3f(.064,0.,.035)*c.g;
+  let litCol = localLit(col,c,airA.w,.65) * airM.rgb + wax*lampTint()*airM.w;`:
+    'let litCol = (col+c*lampFill(world)) * airM.rgb;'}
   o.color = litCol;
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
@@ -566,7 +569,11 @@ struct Inst { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
   let cb = cloudsBetween(world, dist);
   let M = m0 * T * (1.0 - cb.a);
   let A = hz * (1.0 - cb.a) + cb.rgb;
-  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, 1.0)), pack2x16float(A.xy), pack2x16float(vec2f(A.z, 0.0)));
+  ${lantern?`// Reuse the spare half-floats. Air attenuates the orb, but the
+  // cloud shadow only belongs to the directional light.
+  let pool=lampGrass(p.a.xyz)*T.g*(1.-cb.a);
+  let phase=localSkyAt(p.a.xz);`:''}
+  air[i] = vec4u(pack2x16float(M.xy), pack2x16float(vec2f(M.z, ${lantern?'pool':'1.0'})), pack2x16float(A.xy), pack2x16float(vec2f(A.z, ${lantern?'phase':'0.0'})));
 }
 `;
 

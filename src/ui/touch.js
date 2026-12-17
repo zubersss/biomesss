@@ -20,8 +20,9 @@
 //                button are hidden), the slider sets each ability's own size, and the pad's thumb turns the view while a cut is drawn (press: one end; turn:
 //                the other; let go: strike; rest the thumb on the lit Sword button and let go there: cancel).
 // The module only reports what the thumbs do; what a power does is decided elsewhere.
-import { sizeLabel, ABILITIES, LIGHT } from '../game/powers.js';
-import { lightPower } from '../core/mobile.js';
+import { sizeLabel, ABILITIES, LIGHT, radiusOf } from '../game/powers.js';
+import { lightPower, lantern } from '../core/mobile.js';
+import { lightModes, reach } from '../game/light.js';
 import { swordSlider, swordAreaFor, SLIDERS, CUT_DEPTH, cutDepthAt, cutDepthArea } from '../game/sword.js';
 export const SWORD = 10;
 
@@ -86,6 +87,7 @@ const ROLE_NONE = 0, ROLE_STICK = 1, ROLE_LOOK = 2, ROLE_BUTTON = 3, ROLE_CAST =
 export class TouchControls {
   constructor(root) {
     this.root = root;
+    this.lightMode = 0;
     this.enabled = true;
     // What the game reads each frame:
     this.moveX = 0; this.moveY = 0;      // stick, -1..1 (x right, y forward)
@@ -241,9 +243,17 @@ export class TouchControls {
   setPage(p) { this.page = ((p % PAGES) + PAGES) % PAGES; this._showSel(); }
   // Chooses a power (0..9); choosing one leaves the Sword.
   // (a power chosen is its plain self, always, with the power buttons shown)
+  selectLight() {
+    if(this.cast.down)return;
+    if(!lantern || this.sel!==LIGHT){this.setSel(LIGHT);return;}
+    this.lightMode=(this.lightMode+1)%lightModes.length;
+    this.sizeChangedAt=performance.now();
+    this._showSel();
+  }
   setSel(i) {
     if (this.sword) this.setSword(false);
     if (i === this.sel && !this.sub) return;
+    this.lightMode=0;
     if (this.sub) this._swapped();
     this.sel = i; this.sub = 0; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize();
   }
@@ -290,9 +300,16 @@ export class TouchControls {
     this.sizeChangedAt = performance.now(); for (const el of this.elSel) el._p = -1; this._showSel(); this.elSize._q = -1; this._showSize(); return true;
   }
   _showSel() {
+    this.elPadKnob.classList.toggle('tc-sky-mode',this.sel===LIGHT && !!this.lightMode);
     if(this.elLight){
       this._hide(this.elLight,this.sword||this.sub>0);
       this.elLight.className='tc-btn tc-sun'+(this.sel===LIGHT?' sel':'');
+      if(lantern){
+        const label=lightModes[this.lightMode];
+        this.elLight.title='Light (L) · '+label+' · tap to switch';
+        if(this.sel===LIGHT)this.elLight.textContent=label;
+        else this.elLight.innerHTML=this._icons[LIGHT];
+      }
     }
     if (this.sub > 0) { this._showSubs(); return; }
     if (this.sword) { this._showSword(); return; }
@@ -308,6 +325,7 @@ export class TouchControls {
     const dots = this.elPage.firstChild.children; for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? 'on' : '';
     this.elPad.className = 'tc-pad' + this._tint() + (this.cast.down ? ' on' : '');
     this.elPadKnob.innerHTML = this._icons[this.sel];
+    if(this.sel===LIGHT && this.lightMode)this.elPadKnob.textContent=lightModes[this.lightMode];
     this._showMore();
   }
   // The sub-abilities of what is chosen, in the places of the power buttons: the first in the first place, the
@@ -509,7 +527,7 @@ export class TouchControls {
       else if (b.kind === 'fly') this.flyPressed = true;
       else if (b.kind === 'more') this.toggleSubs();
       else if (b.kind === 'page') { if (!this.sword && !this.sub) this.setPage(this.page + 1); }
-      else if (b.kind === 'light') { if (!this.sword && !this.sub) this.setSel(LIGHT); }
+      else if (b.kind === 'light') { if (!this.sword && !this.sub) this.selectLight(); }
       else if (b.kind === 'sword') { if (!this.sub) this.setSword(!this.sword); }
       // (while the sub-abilities are shown, the arc's buttons are those: a tap arms that one)
       else if (this.sub) this.setSub(b.kind + 1);
@@ -594,6 +612,11 @@ export class TouchControls {
   // draws in, not in a longer ring)
   setCharge(v) {
     const el = this.elPad.firstChild;
+    if(lantern && this.sel===LIGHT && this.cast.down && this.lightMode!==3){
+      const r=Math.round(reach(radiusOf(this.area,LIGHT),v));
+      if(el._q!==-r){el._q=-r;el.style.setProperty('--c', Math.round(v*360)+'deg');el.style.opacity='1';this.elMeter.textContent=r+' m';}
+      return;
+    }
     const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
     if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5) + '%' : ''; }
   }
@@ -610,7 +633,7 @@ export class TouchControls {
     if ('wasd'.includes(k) || k === 'shift' || k === 'c') this._keyMoves();
     else if (k === ' ') { if (down) this.jumpPressed = true; this.jumpHeld = down; }
     else if (k === 'g') { if (down && !this.sub) this.setSword(!this.sword); }
-    else if (k === 'l' && lightPower) { if (down && !this.cast.down) this.setSel(LIGHT); }
+    else if (k === 'l' && lightPower) { if (down && !this.cast.down) this.selectLight(); }
     else if (k >= '1' && k <= '5') { if (down) { if (this.sub) this.setSub(+k); else if (this.sword) this.setAbility(+k - 1); else this.setSel(this.page * PER_PAGE + (+k - 1)); } }
     else if (k === 'tab' || k === 'p') { if (down && !this.sub) { if (this.sword) this.setAbility((SWORD_KEPT.findIndex(q => q[0] === this.realm && q[1] === this.ability) + 1) % SWORD_KEPT.length); else this.setPage(this.page + 1); } if (k === 'tab') e.preventDefault(); }
     else if (k === '[' || k === ']') { if (down) this.setArea(this.area + (k === ']' ? 0.05 : -0.05)); }

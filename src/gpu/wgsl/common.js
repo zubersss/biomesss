@@ -1,8 +1,9 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow, wideLight, steadySky, twilight, nightAir } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, steadySky, twilight, nightAir, lantern } from '../../core/mobile.js';
+import { LANTERN } from './lantern.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
-export const FRAME_FLOATS = (lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
+export const FRAME_FLOATS = (lantern ? 868 : lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -111,10 +112,12 @@ struct Frame {
   lamp : vec4f,      // world position, strength
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower?'lampMask : array<vec4u,64>,':''}
+  ${lantern?'zone : vec4f,':''}
   ${castShadow?'caster : array<vec4f,9>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
 ${castShadow?CASTER:''}
+${lantern?LANTERN:`
 // The size control sets the lit radius. Widen the soft centre as the
 // radius grows so a large cast still lights the edges of the clearing.
 fn lampFalloff(d2:f32,r:f32)->f32{
@@ -161,6 +164,7 @@ fn sunLamp(world:vec3f, normal:vec3f, base:vec3f, surface:bool)->vec3f{
   return glow${wideLight?'/(1.+.28*max(glow.r,glow.g))':''};
   `:'return vec3f(0.);'}
 }
+`}
 // The Space power's bend (game/bendwarp.js, where the shape is told; this is the same sum): how far a point of the
 // world is drawn moved along the lane (as a move in x, z). bendWarp: where a point is drawn, the player's own move
 // taken off (so the player and the eye stay put and the world is bent round them). toClip: a point of the world onto

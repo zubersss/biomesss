@@ -1,5 +1,5 @@
 import {FRAME} from './common.js';
-import {lightPower,motes} from '../../core/mobile.js';
+import {lightPower,motes,lantern} from '../../core/mobile.js';
 import {MOTE_FLOATS} from '../../core/motes.js';
 
 import {MAX_WAKES} from '../../core/wake.js';
@@ -211,7 +211,7 @@ struct WeatherVertex {
   ${lightPower?`
   if(i.light.w<0.){
     let d2=dot(i.shape,i.shape);
-    let amt=-i.light.w;
+    let amt=${lantern?'(-i.light.w)/(1.+.16*max(0.,-i.light.w-1.))':'-i.light.w'};
     if(i.light.x>.5){
       return vec4f(vec3f(2.9,1.5,.4)*amt*max(0.,1.-d2),0.);
     }

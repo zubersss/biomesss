@@ -1,7 +1,7 @@
 import { FRAME, FIELD_READ, SKY, MARK, DITHER } from './common.js';
 import { GRID, LOD_WGSL } from '../terrainlod.js';
 import { CLOUD_SAMPLE } from './clouds.js';
-import { twilight, nightAir } from '../../core/mobile.js';
+import { twilight, nightAir, lantern } from '../../core/mobile.js';
 
 // The ground and the water on it are one surface, drawn plainly: grey land, and each material in its own flat
 // colour so the physics can be seen. Shading is from the true shape of the triangles (no normal maps yet).
@@ -179,14 +179,23 @@ fn timeSky(col : vec3f) -> vec3f {
 // footprint follows the pixel angle so distant pinpricks don't blink.
 ${twilight?`
 fn nightSky(rd:vec3f)->vec3f {
+  ${lantern?`let zone=localSkyAt(F.cam.xz);
+  let amount=mix(F.sunDir.w,select(1.,0.,zone>0.),abs(zone));
+  if(amount<=0. && zone==0.){return skyColor(rd);}`:`
   let amount=F.sunDir.w;
   if(amount<=0.){return skyColor(rd);}
+  `}
   let night=smoothstep(.65,1.,amount);
   let s=clamp(dot(rd,F.sunDir.xyz),0.,1.);
   let radius=${nightAir?'.033':'.025'};
   let r2=2.*(1.-s)/(radius*radius);
   let pixel=max(.02,F.misc.w/radius);
   var light=skyBase(rd)*(.95-${nightAir?'.35':'.19'}*night);
+  ${lantern?`if(zone!=0.){
+    let blue=mix(vec3f(.735,.854,.978),vec3f(.064,.235,.627),sqrt(max(0.,rd.y)));
+    let dark=mix(vec3f(.108,.13,.209),vec3f(.017,.036,.095),sqrt(max(0.,rd.y)));
+    light=mix(light,select(dark,blue,zone>0.),abs(zone));
+  }`:''}
   ${scattering?`// One sample in the existing sky draw. Ground haze and
   // portal views keep their original projection.
   if(amount>.28 && rd.y>0.){
@@ -282,6 +291,8 @@ fn nightSky(rd:vec3f)->vec3f {
   // so from inside the sky is hidden toward the horizon and thins out overhead, and the small puffs keep their 2500 m)
   ${edgeLight ? 'cl=billows(cl,dir);' : ''}
   cl=cloudTone(cl,dir.y);
+  ${lantern?`let k=localSkyAt(F.cam.xz);
+  if(k!=0.){cl=vec4f(localLit(cl.rgb,vec3f(.52,.57,.66)*(1.-cl.a),k,.75),cl.a);}`:''}
   ${nightAir?`// The lunar disc is occulted by the same column that
   // scatters its halo. Thin veils glow, dense banks absorb the light.
   if(F.sunDir.w>.65 && cl.a<.998){

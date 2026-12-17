@@ -6,8 +6,9 @@ import { Pacer } from './core/pacer.js';
 import { Ring, EventLog } from './core/stats.js';
 import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
-import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit } from './core/mobile.js';
+import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit, lantern } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
+import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
 import { loadMap, mapWorker } from './world/map.js';
@@ -306,7 +307,7 @@ async function explore(placeId) {
   }
   compatibility = gl.explore({canvas,map,asset,around,player,camera,touch,shell});
   shell.loaded(); shell.inGame(true); touch.layout();
-  shell.toast(lightPower?'WebGL2 · Tap the sun pad to cast Light. Hold to brighten.':'WebGL2 exploration · Walk, jump and fly. World powers require WebGPU.',8000);
+  shell.toast(lantern?'Hold the large pad to brighten · Tap Orb to switch to Day, Night or Clear':lightPower?'WebGL2 · Tap the sun pad to cast Light. Hold to brighten.':'WebGL2 exploration · Walk, jump and fly. World powers require WebGPU.',8000);
   playing = true; paused = false;
   pacer.start((t,ms)=>{if(!paused && !document.hidden)compatibility.draw(t,ms);});
 }
@@ -409,7 +410,13 @@ async function play(placeId) {
 
     const m = map.meta;
     closeGrain();
-    if(dawn && !params.has('bench') && params.get('at')==='grain' && (m.id==='snow'||m.id==='desert')){
+    const lake=lightPower && !params.has('bench') && params.get('demo')==='reflection' && m.id==='prairie' && !far;
+    if(lake){
+      const x=1507.5,z=1924.5;
+      player.place(x,map.solidAt(x,z),z,0);
+      camera.yaw=0;camera.pitch=.18;
+    }
+    else if(dawn && !params.has('bench') && params.get('at')==='grain' && (m.id==='snow'||m.id==='desert')){
       const x=m.id==='snow'?1008:1764,z=m.id==='snow'?2208:1572;
       grainView={x,z,y:0,near:camera.near};
       player.place(x+6,map.solidAt(x+6,z+6),z+6,0);
@@ -476,12 +483,21 @@ async function play(placeId) {
     world.sunDir = scene.sky.sunDir; world.time = 0; powers.reset(); sword.warm = 3;
     if(lightPower && params.get('demo')==='light' && !params.has('bench')){
       touch.setSel(LIGHT);
-      touch.area=.57;
+      touch.setArea(.57);
       const a=camera.yaw;
       powers.light.place(map,player.x+3.6*Math.sin(a)+1.8*Math.cos(a),
         player.z-3.6*Math.cos(a)+1.8*Math.sin(a),17,.92);
     }
     const demo=params.get('demo');
+    if(lake){
+      touch.setSel(LIGHT);touch.setArea(.57);
+      powers.light.place(map,player.x-5.8,player.z-15,17,1);
+    }
+    if(lantern && !params.has('bench') && (demo==='localday'||demo==='localnight')){
+      touch.setSel(LIGHT);
+      powers.light.setZone(demo==='localday'?1:2,player.x+25*Math.sin(camera.yaw),player.z-25*Math.cos(camera.yaw),72);
+      powers.light.zone[3]=powers.light.phase;
+    }
     if(dawn && !params.has('bench') && (demo==='whirl'||demo==='gather')){
       const kind=demo==='whirl' ? WIND : GRAVITY;
       const x=player.x+25*Math.sin(camera.yaw),z=player.z-25*Math.cos(camera.yaw);
@@ -830,7 +846,8 @@ function frame(t, interval) {
     } else {
       // (a power just chosen says in one line what is new for it, and how the pad reaches it: see newsFor)
       const tip = input.sel !== newsSel && !bench ? newsFor(input.sel) : '';
-      shell.toast(NAMES[input.sel] + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
+      const name=input.sel===LIGHT && input.lightMode ? lightModes[input.lightMode]+' · local sky' : NAMES[input.sel];
+      shell.toast(input.sel===LIGHT && input.lightMode===3 ? 'Cast to clear the local sky' : name + ' · ' + sizeLabel(input.area, input.sel) + (tip ? ' — ' + tip : ''), tip ? 5200 : 1100);
     }
     newsSel = input.sel;
   }

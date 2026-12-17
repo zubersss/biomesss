@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, blossom
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport } from '../../core/mobile.js';
+import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -1784,6 +1784,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   let shoreBand = select(0.0, smoothstep(-0.16, -0.005, farShore), farShore < 0.0) * wk * (1.0 - smoothstep(0.002, 0.012, depth));
   col *= 1.0 - 0.40 * shoreBand * (1.0 - ice) * (1.0 - snow * 0.7);
   let pxAcross = min(length(dpdx(xz)), length(dpdy(xz)));             // a pixel's width on the ground, across the line of sight
+  ${lantern?`// Light the bed before applying the water's transmission.
+  let skyShift=localSkyAt(xz);
+  col=localLit(col,c,skyShift,n.y);
+  if(F.lamp.w>0.){
+    col+=sunLamp(v.world-vec3f(0.,depth,0.),n,c,true);
+    let sheen=max(ice,max(glass,.13*wet));
+    if(sheen>.01 && depth<.025){
+      let f=1.-clamp(dot(n,view),0.,1.);
+      col+=sheen*lampMirror(v.world,reflect(-view,n),f*f*f*f*f,.118-.070*ice,pxAcross);
+    }
+  }`:''}
   if (depth > 0.002) {
     let flow = Vw.xy; let speed = length(flow);
     // (thin water lies in the ground's small hollows first: as much water as the veil shows on average, gathered into
@@ -1967,6 +1978,8 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // boiling: the surface seethes white
     var seethe = 0.0;
     if (S.y > 92.0) { seethe = smoothstep(92.0, 108.0, S.y) * smoothstep(0.35, 0.65, textureSampleLevel(tNoise, sTri, wuv(xz, 0.9) + vec2f(sin(t * 7.0), cos(t * 6.1)) * 0.2, lodW + 1.5).b); }
+    ${lantern?`wc=localLit(wc,vec3f(.057,.165,.248),skyShift,1.);
+    if(F.lamp.w>0.){wc+=lampMirror(v.world,rdir,fres,.032+sig,pxAcross);}`:''}
     wc = mix(wc, (sunC * (0.3 + 0.7 * lit) + skyL) * 0.85, clamp(foam + seethe * 0.8, 0.0, 1.0));
     col = mix(col, wc, wAmt * (1.0 - ice));
     `}
@@ -2005,7 +2018,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
 
   // ---- the air in between
-  col += sunLamp(v.world,n,c,true);
+  ${lantern?'':'col += sunLamp(v.world,n,c,true);'}
   col = airBetween(col, v.world, view, dist);
   // the mark of the chosen power
   let mark = groundMark(xz, px);

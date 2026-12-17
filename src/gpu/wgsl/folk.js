@@ -2,7 +2,7 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village, homes, wallCore, packing } from '../../core/mobile.js';
+import { wildlife, village, homes, wallCore, packing, lantern } from '../../core/mobile.js';
 import { tailoring, architecture, paving, villageMap } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
@@ -55,6 +55,7 @@ fn shadeLit(albedo : vec3f, n : vec3f, world : vec3f, lit : f32, gloss : f32, gl
   col += F.skyHorizon.rgb * pow(1.0 - max(dot(n, view), 0.0), 3.4) * 0.11;
   let hv = normalize(L + view);
   col += F.sunColor.rgb * F.sunColor.a * pow(max(dot(n, hv), 0.0), 42.0) * gloss * 0.36 * lit;
+  ${lantern?'col=localLit(col,albedo,localSkyAt(world.xz),n.y);':''}
   return airBetween(col + glow + sunLamp(world,n,albedo,false), world, view, dist);
 }
 `;

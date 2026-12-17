@@ -8,7 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { village, blockTrees, boughs, canopyMist } from '../core/mobile.js';
+import { village, blockTrees, boughs, canopyMist, lantern } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
 import { firCrown } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -1692,6 +1692,7 @@ ${cover ? `  if (COVER_ONLY) {
   let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * n.y);
   var col = c * (sunC * (nl + through) * lit * hotSpot(view, sunDir) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10) * formAO;
   col += vec3f(3.2, 1.0, 0.18) * clamp(S.w, 0.0, 1.5) * (0.25 + 0.75 * a.x);
+  ${lantern?'col=localLit(col,c*formAO,localSkyAt(world.xz),n.y);':''}
   o.color = airBetweenWith(col+c*lampFill(world), world, view, distW, cb);
   // Species bark encoding (negative w) or opaque FAR-LOD crown/blade detail (positive w):
   // Bark species codes: 0:Birch(white+knots), 1:Redwood/Douglas/Ponderosa/Larch, 2:Oak/Spruce/Acacia,
@@ -2098,6 +2099,7 @@ fn shadePlant(v : VOut) -> vec4f {
   let skyL = mix(F.pal[5].rgb * 0.18 + F.skyHorizon.rgb * 0.12, F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20, 0.5 + 0.5 * N.y);
   let bounce = sunC * vec3f(0.65, 0.44, 0.24) * 0.07 * (0.6 + 0.4 * (1.0 - max(N.y, 0.0)));
   var col = (alb * (sunC * (nl * lit * hotSpot(view, sunDir) + sss) + skyL + bounce) + sunC * spec) * (formAO * microAO);
+  ${lantern?'col=localLit(col,alb*formAO*microAO,localSkyAt(v.wpos.xz),N.y);':''}
   col += sunLamp(v.wpos,N,alb,false)*microAO;
   let fireG = max(v.leaf.w - 100.0, 0.0);
   col += vec3f(3.2, 1.0, 0.18) * fireG;
@@ -2642,6 +2644,7 @@ fn hemiOctEncode(v : vec3f) -> vec2f {
     o.fA = vec4f(hz0, cell.x); o.fB = vec4f(hz1, cell.y);
     o.eD = vec4f(ax.x, ax.y, alive, coldSnow);
     o.tr = vec4f(S.x, smoothstep(45.0, 120.0, S.y), clamp(X.x * 1.3, 0.0, 1.0), lampFill(C).r);
+    ${lantern?'o.cB.w=localSkyAt(C.xz);':''}
     return o;
   }
 
@@ -2780,7 +2783,9 @@ fn formOf(sp : i32, p : vec3f) -> vec4f {
     let sunC = F.sunColor.rgb * F.sunColor.a;
     let nl = clamp(dot(N, F.sunDir.xyz) * 0.70 + 0.34, 0.06, 1.0);
     let skyL = (F.skyTop.rgb * 0.95 + F.skyHorizon.rgb * 0.22) * (0.45 + 0.35 * N.y);
-    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;
+    ${lantern?`let crown=alb*(v.sL.rgb*(nl+v.sL.w*.55)+skyL+sunC*vec3f(.08,.046,.024));
+    let col=(localLit(crown,alb,v.cB.w,N.y)+alb*lampTint()*v.tr.w)*ao;`:`
+    let col = alb * (v.sL.rgb * (nl + v.sL.w * 0.55) + skyL + sunC * vec3f(0.80, 0.46, 0.24) * 0.10 + vec3f(1.,.57,.225)*v.tr.w) * ao;`}
     ${veil?`// Refine visible edges only. Flat regions and tiny trees
     // keep the interpolated colour, saving the fragment texture reads.
     var sheet=v.veil;
