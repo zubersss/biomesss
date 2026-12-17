@@ -1,6 +1,6 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow, wideLight, steadySky, twilight, nightAir, lantern } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, classicClouds, twilight, nightAir, lantern } from '../../core/mobile.js';
 import { LANTERN } from './lantern.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
 export const FRAME_FLOATS = (lantern ? 868 : lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
@@ -452,7 +452,7 @@ fn cloudTone(c:vec4f,up:f32)->vec4f {
 }
 fn cloudCrisp(c : vec4f, d0 : f32, d : vec4f) -> vec4f {
   let A = 1.0 - c.a;
-  ${steadySky ? `// Match the edge response in flight and at rest. The old
+  ${!classicClouds ? `// Match the edge response in flight and at rest. The old
   // hard knee magnified a small opacity change into a flashing patch.
   let gain=${CRISP}*.66*(1.-smoothstep(4600.,10500.,d0));
   let opacity=min(1.,A*(1.+gain*A*(1.-A))+.06*smoothstep(.7,.96,A));

@@ -11,6 +11,13 @@ for (const s of scenes) {
   assert.match(s.id, /^[a-z0-9-]+$/);
   assert.match(s.path, /^\?place=(desert|snow|prairie|jungle)&/);
   assert.equal(new URLSearchParams(s.path).get('dawn'), '1');
+  if (s.earlier) {
+    const launch = new URLSearchParams(s.path);
+    assert.equal(launch.get('classicclouds'), '1');
+    launch.set('classicclouds','0');
+    assert.equal(s.earlier.path, '?' + launch.toString(), 'Same view for both cloud settings');
+    assert.ok(s.earlier.action);
+  }
   const frames = ['a','b'].map(side => read('shots/'+s.id+'-'+side+'.webp'));
   assert.ok(!frames[0].equals(frames[1]), 'identical images for '+s.id);
   for (const b of frames) {

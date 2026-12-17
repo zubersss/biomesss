@@ -16,6 +16,12 @@ export const afterglow = nightAir && q.get('atmosphere') !== '0';
 export const skyFit = steadySky && q.get('skyfit') !== '0';
 export const stillClouds = steadySky && (q.get('balance') === '1' || (q.get('skyfix') === '1' && q.get('balance') !== '0'));
 export const skyfix = stillClouds && q.get('skyfix') === '1';
+// Restore the pre-Dawn cloud rendering independently of camera precision,
+// viewport fitting, night lighting and the opt-in depth experiments.
+// Keep the approved 1213 links usable when a new preview replaces the page.
+const cloudChoice = q.get('classicclouds') ?? (q.get('v') === '1213' ? '0' : '1');
+export const classicClouds = !steadySky || (!stillClouds && cloudChoice !== '0');
+export const cloudHistoryWeight = classicClouds ? .10 : .06;
 export const corona = lightPower && q.get('corona') !== '0';
 export const valleyFlow = rayBake && q.get('flow') !== '0';
 export const fronts = valleyFlow && q.get('front') !== '0';

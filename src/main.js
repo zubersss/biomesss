@@ -8,7 +8,7 @@ import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit, lantern } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
-import { sward, shoots, breeze } from './core/mobile.js';
+import { sward, shoots, breeze, classicClouds } from './core/mobile.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -454,6 +454,14 @@ async function play(placeId) {
       player.place(x, map.solidAt(x, z), z, 0);
     }
     else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (params.get('at')==='sky' && dawn && !params.has('bench') && m.id==='prairie') {
+      // Look across two banks of cloud above the prairie lake. The
+      // weather, phone governor and flight controls remain live.
+      const rise=params.get('height')==='300' ? 300 : 64;
+      player.takeOff();
+      player.y+=rise;player.altitude=rise;player.vy=0;player.flyBlend=1;
+      player.yaw=-2.77;camera.pitch=-.26;
+    }
     if (params.get('at')==='canopy' && !params.has('bench') && (m.id==='snow' || (dawn && map.world))) {
       const metres=Number(params.get('height'));
       const floor=m.id==='prairie' ? 5 : 50;
@@ -1081,7 +1089,7 @@ async function startBenchmark(kind) {
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
         ...(fields ? [`Meadow · fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} · flowers out to ${Math.round(engine.flowers?.fade||0)} m · tall heads ${Math.round(engine.flowers?.fade2||0)} m`] : []),
-        ...(steadySky ? [`Clouds · skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : []),
+        ...(steadySky ? [`Clouds · classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : []),
         ...(dawn ? [`Gather · packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?

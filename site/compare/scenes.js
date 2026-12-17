@@ -1,10 +1,11 @@
-import {scenes} from './captures.js?v=1213';
+import {scenes} from './captures.js?v=1214';
 import {picker} from './picker.js';
 
 const figure = document.querySelector('figure');
 const range = document.querySelector('#split');
 const modes = [...document.querySelectorAll('.switch button')];
 const go = document.querySelector('#go');
+let activeScene;
 const choices = scenes.map(s => {
   const b = document.createElement('button');
   b.dataset.key = s.id;
@@ -20,6 +21,14 @@ function position(percent) {
   document.querySelector('.divider').hidden = percent === 0 || percent === 100;
   const split = percent === 0 || percent === 100 ? percent : 50;
   for (const b of modes) b.setAttribute('aria-pressed', String(+b.dataset.percent === split));
+  // A full-width comparison can launch the selected rendering mode.
+  // Keep the split view and older scenes on their usual game links.
+  const target = split === 100 && activeScene.earlier ? activeScene.earlier : activeScene;
+  const url = '../' + target.path;
+  if (go.getAttribute('href') !== url) {
+    go.href = url;
+    go.textContent = target.action + ' ↗';
+  }
 }
 range.oninput = () => position(+range.value);
 for (const b of modes) b.onclick = () => position(+b.dataset.percent);
@@ -38,8 +47,7 @@ picker({
     modes[0].textContent = s.labels[0];
     modes[2].textContent = s.labels[1];
     document.querySelector('.note').textContent = s.desc;
-    go.textContent = s.action + ' ↗';
-    go.href = '../' + s.path;
+    activeScene = s;
     position(50);
   },
   load(key) {

@@ -19,7 +19,7 @@ import { scatter, lightPower, castShadow, grains, lantern, sward } from '../core
 import { grainBuffer } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
 import { skyRays } from '../game/daylight.js';
-import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit} from '../core/mobile.js';
+import {cappedDisplay,phoneScales,bypass,directPicture,skyScale,startResolution,phonePace,steadySky,boughs,orbit,stillClouds,skyfix,skyFit,cloudHistoryWeight} from '../core/mobile.js';
 import {depthPhase,reprojectCloud,skyCapacity,fitSky} from '../core/cloud-phase.js';
 import {spinWord} from '../core/orbit.js';
 import { weatherShader } from './wgsl/weather.js';
@@ -1148,7 +1148,7 @@ export class Engine {
     r.set(this._prevVP, 0); r.set(this._prevCU, 16);
     // (each half-size pixel gets a new march every fourth frame: once its history holds a few (it counts them, see
     // CLOUD_RESOLVE) it takes under a fifth of each; a pixel with fewer takes 1/(n+1), so it settles in four frames)
-    r[20] = shiftX; r[21] = shiftZ; r[22] = steadySky ? .06 : .1; r[23] = fresh ? 0 : 1;
+    r[20] = shiftX; r[21] = shiftZ; r[22] = cloudHistoryWeight; r[23] = fresh ? 0 : 1;
     if (skyfix) reprojectCloud(r,shiftX,shiftZ,dr[0]-driftX,dr[1]-driftZ,u[67]);
     r[24] = W; r[25] = H; r[26] = cwv; r[27] = chv;
     r[28] = ox; r[29] = oz; r[30] = SHADOW_TEXEL; r[31] = cl.bounce === undefined ? 0.3 : cl.bounce;
