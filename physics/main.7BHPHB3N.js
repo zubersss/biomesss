@@ -160,6 +160,7 @@ import {
   saturate,
   scatter,
   sizeLabel,
+  skim,
   skyScale,
   skyfix,
   smoothstep,
@@ -184,7 +185,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.OSG4OI7B.js";
+} from "./chunk.323IDO4Q.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -11965,11 +11966,40 @@ fn particleLook(kind : i32, life : f32${PLANT_MOTION ? ", own : f32" : ""}) -> L
 );
 var BIG_POOL = 512;
 var BLOB_POOL = 3072;
+var SKIM = skim ? (
+  /* wgsl */
+  `
+fn flightBrush(q:vec2f) -> vec3f {
+  let proximity=U.probes[2].w;
+  if(proximity<=0.){return vec3f(0.);}
+  let d=q-U.probes[0].xy;
+  if(dot(d,d)>256.){return vec3f(0.);}
+  let v=U.probes[3].zw;
+  let speed=length(v);
+  let forward=v/max(speed,.01);
+  let right=vec2f(-forward.y,forward.x);
+  let behind=-dot(d,forward);
+  let side=dot(d,right);
+  let age=clamp(behind/min(13.,3.8+.35*speed),0.,1.);
+  let edge=abs(side)/(1.65+3.65*age);
+  let gust=proximity*smoothstep(2.,13.,speed)*smoothstep(-2.1,.36,behind);
+  let pressure=gust*(1.-smoothstep(.19,1.,age))*(1.-smoothstep(.18,1.,edge));
+  let push=right*clamp(side*1.26,-1.,1.)+.38*forward;
+  // Bounce back gently near the trailing edge without shedding twice.
+  let rebound=(1.-smoothstep(.42,.82,age)*1.38)*pressure;
+  return vec3f(push*rebound,pressure);
+}
+fn brushedPetals(amount:f32, hold:f32, frost:f32)->f32 {
+  return amount*.105*clamp(hold/.020,.36,1.)*(1.-smoothstep(.14,.69,frost));
+}
+`
+) : "";
 var PARTICLES = (
   /* wgsl */
   `
 ${SIM_COMMON}${SINGLE_RING}
 ${FLORA}
+${SKIM}
 ${PARTICLE_STRUCT}
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tD : texture_2d<f32>;
@@ -12336,6 +12366,7 @@ fn fieldAt(q : vec2f) -> f32 {
       let blades = grassHere * (max(length(wnd.xy) - 15.0, 0.0) * 0.06 + max(dragP - 45.0, 0.0) * 0.03);
       var w : array<f32, 16>;
       var fkind = 0;            // the kind of flower at this spot, if a petal is born here
+      ${skim ? "var brushAir=vec3f(0.);" : ""}
       var gd = vec4f(0.0); if (gAt) { gd = gatherDraw(q); }
       var wl = 0.0;                // (how hard a whirl lifts here, for one born under it: see below)
       if (i < ${512}u) {
@@ -12450,6 +12481,9 @@ fn fieldAt(q : vec2f) -> f32 {
             let tearP = max(uw - hold.x, 0.0) * hold.y + pw0.clash * 0.05 + wh0.z * 0.03 + lightAt(q).x * 0.8 + max(hvy.x - 0.3, 0.0) * 0.7 + torn * 3.0 + dragP * 0.02;
             // (in a mere breeze only one now and then: they are natural flowers until something strong moves them)
             w[11] = bloom * (tearP * 1.6 ${IMPACTS ? "+ blow * 0.15 " : ""}+ 0.00008 * smoothstep(3.0, 7.0, uw)) * few * (1.0 - smoothstep(60.0, 150.0, s.y));
+            ${skim ? `brushAir=flightBrush(q);
+            w[11]+=bloom*brushedPetals(brushAir.z,hold.y,fb.w)*.24*few*
+              (1.-smoothstep(.05,.46,sf.y))*(1.-smoothstep(60.,150.,s.y));` : ""}
             ${IMPACTS ? "if (blow + hvy.x > 0.0) { w[11] = min(w[11], 0.065 * few); }" : ""}
           }
         }
@@ -12529,7 +12563,8 @@ fn fieldAt(q : vec2f) -> f32 {
           // (from the head of a giant flower they start as high as it stands; a dandelion's seeds drift for longer)
           case 11 { var head = 0.12 + r5 * 0.35; if (fkind == 1) { head = ${GIANT_TALL[1]} * (0.85 + 0.3 * r5); } else if (fkind == 2) { head = ${GIANT_TALL[2]} * (0.85 + 0.25 * r5); } else if (fkind == 3) { head = ${GIANT_TALL[3]} * (0.85 + 0.25 * r5); }
                     hgt = mix(head, max(head, mm.z * (0.3 + 0.8 * r5)), lofted); life = select(5.0, 9.0, fkind == 1) + 6.0 * r1;
-                    v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4); }
+                    v = vec3f(wnd.x * 0.5, wnd.w + 0.4 + 2.2 * r2, wnd.y * 0.5) + vec3f(cos(r5 * 6.2832), 0.0, sin(r5 * 6.2832)) * (0.6 + 2.4 * r4);
+                    ${skim ? "v+=vec3f(brushAir.x,brushAir.z*(1.+r1),brushAir.y)*3.6;" : ""} }
           // sparks of a bolt fly fast and die at once; motes of growth rise slowly and glow a while
           case 12 { if (r2 * w[12] < sparks * U.rainAt.z) { hgt = 0.2 + r5; life = 0.25 + 0.35 * r1; v = vec3f(cos(r5 * 6.28), 0.6 + r4, sin(r5 * 6.28)) * (4.0 + 7.0 * r1); }
                     else { hgt = 0.1 + r5 * 0.8; life = 2.0 + 2.0 * r1; v = vec3f(wnd.x * 0.2, 0.5 + 0.8 * r5, wnd.y * 0.2); } }
@@ -12876,6 +12911,7 @@ var FLOWERS = (
   `
 ${SIM_COMMON}
 ${FLORA}
+${SKIM}
 @group(1) @binding(0) var tB : texture_2d<f32>;
 @group(1) @binding(1) var tS : texture_2d<f32>;
 @group(1) @binding(2) var tWind : texture_2d<f32>;
@@ -12918,6 +12954,7 @@ ${FLORA}
   // ---- what tears petals off (share of a full head per second)
   let hold = floraHold(i32(textureLoad(tKind, p, 0).r * 255.0 + 0.5));
   var tear = max(u - hold.x, 0.0) * hold.y + pw.clash * 0.05 + wh.z * 0.03;
+  ${skim ? "tear+=brushedPetals(flightBrush(q).z,hold.y,frost)*(1.-smoothstep(.05,.46,v.w));" : ""}
   tear += lightAt(q).x * 0.8 + max(heavyAt(q).x - 0.3, 0.0) * 0.7 + length(gr.yw) * 0.02;
   let bh = U.extra[0];
   var rip = 0.0;
@@ -13056,6 +13093,7 @@ var flowersNear = (giant) => (
   `
 ${SIM_COMMON}
 ${FLORA}
+${SKIM}
 struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tB : texture_2d<f32>;
@@ -13131,7 +13169,7 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // (a tall stem is stiffer for its height than a small flower's: a sunflower sways, it does not lie down in a breeze)
   var stiff = 1.0; if (kind == 1) { stiff = 0.62; } else if (kind == 2) { stiff = 0.55; } else if (kind == 3) { stiff = 0.34; }
   // (a sideways pull of gravity lays them over toward it: at 34 m/s2 well over, past 60 flat along the ground)
-  let lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * stiff + pullLean(gr);
+  let lean = floraLeanNear(q + U.world.xy, wnd, U.drift.xy) * stiff + pullLean(gr)${skim ? " + flightBrush(q).xy*(.85*stiff)" : ""};
   let y = h + hang;
   let lit = (1.0 - smoothstep(0.0, 1.4, sh.x - (y + ${giant ? "1.2" : "0.3"}))) * (1.0 - 0.5 * smoothstep(0.0, 1.5, sh.w - y));
   let tone = floraTone(q + U.world.xy);
@@ -13152,6 +13190,7 @@ function grassStage(far) {
     `
 ${SIM_COMMON}
 ${FLORA}
+${near ? SKIM : ""}
 struct Flower { a : vec4f, b : vec4f, c : vec4f, d : vec4f }
 @group(1) @binding(0) var tH : texture_2d<f32>;
 @group(1) @binding(1) var tS : texture_2d<f32>;
@@ -13248,7 +13287,9 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
   if (da < part) { let k = 1.0 - da / part; lean += away / max(da, 0.05) * k * 0.9; flat = max(flat, k * 0.45); }
   ${swath ? `// A temporary corridor between the follow camera and the
   // traveller, separate from the persistent trail at the feet.
-  let line=U.foot.xy-U.cam.xz;
+  // Footprints are disabled in flight. The player probe still follows
+  // the body and stays in the same coordinate system as the eye.
+  let line=U.probes[0].xy-U.cam.xz;
   let eyeDelta=q-U.cam.xz;
   if (dot(eyeDelta,eyeDelta)<81. && U.cam.y-h<3.6) {
     let t=clamp(dot(eyeDelta,line)/max(.01,dot(line,line)),0.,1.);
@@ -13259,6 +13300,9 @@ ${near ? `  // round the player's feet it is pushed aside and trodden down a lit
     flat=max(flat,.84*partK);
     tall*=1.-.52*partK;
   }` : ""}
+  ${skim ? `let fan=flightBrush(q);
+  lean+=fan.xy;
+  flat=max(flat,.57*fan.z);` : ""}
   // where the player has walked, it stays bent for a minute and more: a trail through the grass. And it stays parted to
   // both sides: the slope of the brushed value points across the trail, so each clump leans away from the middle, as it
   // was pushed when the player went by (the idea from Bonkahe/DetailEnviromentInteractions, MIT; no code taken).
@@ -52497,7 +52541,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.H7R7QYKC.js"),
+    import("./fallback.NSHKGHHL.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
