@@ -11,8 +11,8 @@
 
 import { pineTrial, readPine } from './pine.js';
 import { tempest } from '../core/weather.js';
-import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts, afterglow, wood, canopyFit } from '../core/mobile.js';
-import { atmosphere, woodland } from './woodland.js';
+import { rayBake, valleyFlow, forestLight, relief, corona, boughs, transport, fronts, afterglow, wood, canopyFit, penumbra } from '../core/mobile.js';
+import { atmosphere, lightingPacks } from './woodland.js';
 import { Front, FRONT_BYTES, SURFACE_OFFSET } from '../core/front.js';
 import { forestLayers,frondLayers,includeTreeMip } from './forest-light.js';
 import { ValleyWind } from '../core/valley.js';
@@ -947,7 +947,8 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     }
     return parseWorldPack(await fetchBin(`./assets/aaa/worldpack_${biomeId}.bin.gz`));
   };
-  const leafSize=folRequestedSize();
+  const leafSize=folRequestedSize(),barkSize=barkRequestedSize();
+  const light=lightingPacks(fetchBin,penumbra);
   const prevLeaves=()=>fetchFirst('./assets/aaa/forest_foliage_v3.bin', './assets/aaa/foliage_v2.bin');
   const prevBark=()=>fetchBin('./assets/aaa/forest_bark_v1.bin',false);
   const prevTrees=()=>forestLight ? fetchFirst('./assets/aaa/forest_light.bin','./assets/aaa/tree_impostors_v1.bin') : fetchBin('./assets/aaa/tree_impostors_v1.bin',false);
@@ -956,17 +957,17 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     lighting(),
     readGround(biomeId, usePbrTex, device.limits?.maxStorageBufferBindingSize),
     fetchBin('./assets/aaa/worldart_v1.bin', false),
-    wood && leafSize===512 ? woodland(fetchBin,'forest_foliage_mobile.bin','BMFG',3,512,12,prevLeaves) : prevLeaves(),
-    wood && barkRequestedSize()===512 ? woodland(fetchBin,'forest_bark_mobile.bin','BMBK',1,512,6,prevBark) : prevBark(),
-    wood ? woodland(fetchBin,'forest_light_v2.bin','BMIM',2,512,15,prevTrees) : prevTrees(),
+    wood ? light.atlas('leaves',leafSize===512?'forest_foliage_mobile.bin':'forest_foliage_v4.bin','BMFG',3,leafSize,12,prevLeaves) : prevLeaves(),
+    wood ? light.atlas('bark',barkSize===512?'forest_bark_mobile.bin':'forest_bark_v2.bin','BMBK',1,barkSize,6,prevBark) : prevBark(),
+    wood ? light.atlas('crowns','forest_light_v2.bin','BMIM',2,512,15,prevTrees) : prevTrees(),
     fetchBin('./assets/aaa/waterpack_v1.bin.gz', true),
     fetchBin(tempest ? fluidUrl : './assets/aaa/fluidfx_v1.bin', false),
     trial ? readPine(fetchBin, decodeWebpRGBA, folRequestedSize(), impRequestedSize(), new URLSearchParams(location.search).get('canopy')!=='0',forestLight) : null,
     corona && tempest ? fetchBin('./assets/aaa/corona.webp',false) : null,
     boughs && forestLight && biomeId==='jungle' ?
-      (wood ? woodland(fetchBin,'fronds_v2.bin','BMFN',1,512,2,prevFronds) : prevFronds()) : null,
+      (wood ? light.atlas('fronds','fronds_v2.bin','BMFN',1,512,2,prevFronds) : prevFronds()) : null,
     fronts && validBiome ? fetchBin(`./assets/aaa/front_${biomeId}.bin.gz`) : null,
-    afterglow && validBiome ? fetchBin(`./assets/aaa/atmosphere_${biomeId}.bin`,false) : null,
+    afterglow && validBiome ? light.sky(biomeId) : null,
   ]);
   const pine = tree && fgBuf?.[4] === 3 && imBuf ? tree : null;
   const [pb, wa, fg, im, fx] = await Promise.all([
@@ -1008,6 +1009,7 @@ export async function loadAAAPacks(device, biomeId, usePbrTex = true) {
 
   return {
     giBuf, windBuf, pbrBuf, waterBuf, lutTex, skyProfile,
+    penumbra:light.used.sort().join(', '),
     pbrAlbTex: pb.pbrAlbTex, pbrNrmTex: pb.pbrNrmTex,
     artAlbTex: wa.artAlbTex, artNrmTex: wa.artNrmTex,
     folAlbTex: fg.folAlbTex, folNrmTex: fg.folNrmTex,
