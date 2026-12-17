@@ -2,9 +2,10 @@
 // Use the same simulation fields, close-up materials, weather and lighting.
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
-import { fields, swath, wild, lantern, sward } from '../../core/mobile.js';
+import { fields, swath, wild, lantern, sward, breeze } from '../../core/mobile.js';
+import { fieldSurface } from './breeze.js';
 
-export const fieldColour = /* wgsl */`
+export const fieldColour = breeze ? fieldSurface : /* wgsl */`
       let windSpeed=length(wnd);
       let windDir=F.wind.xy;
       ${fields ? `// Reuse the bend already needed by the flowers. At distance

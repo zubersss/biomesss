@@ -1,0 +1,116 @@
+// One moving wind field for the flower stems, the three grass meshes and
+// the meadow on the terrain. q and drift are both in world metres.
+export const fieldWind = /* wgsl */`
+fn movingFront(p:vec2f) -> vec2f {
+  // Offset the shoulders of each gust along its length. A second,
+  // shorter wave catches the first one as it crosses the slope.
+  let fold=sin(dot(p,vec2f(.054,.151)))+.54*sin(dot(p,vec2f(.117,-.068)));
+  let broad=sin(dot(p,vec2f(.145,.041))+.94*fold);
+  let curl=sin(dot(p,vec2f(.314,.116))-.57*fold+.72*broad);
+  let crest=.5+.34*broad+.16*curl;
+  return vec2f(crest, .66*curl-.32*fold);
+}
+fn meadowFront(p:vec2f) -> f32 { return movingFront(p).x; }
+fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
+  let wave=movingFront(q-drift);
+  let sp=length(wnd);
+  let fwd=wnd/max(sp,.01);
+  let crosswind=vec2f(-fwd.y,fwd.x);
+  let breeze=(1.-exp(-sp*.082))*(.245+1.42*wave.x);
+  // A strong local brush or vortex takes control of the entire bend.
+  let pressure=smoothstep(7.,22.,sp);
+  let bend=min(.985,mix(breeze,.88+.068*wave.y,pressure));
+  return bend*(fwd+crosswind*(.29*wave.y*(1.-pressure)));
+}`;
+
+// Keep the crease fixed to the root. Curve the middle less than the tip
+// and shorten the projected height as a blade reaches out. Powers blend
+// to the laid pose in the caller, preserving the stored recovery time.
+export const bladeBend = /* wgsl */`
+  if(kind==4){
+    let arc=clamp(t,0.,1.2);
+    let sweep=arc*(.20+.80*arc);
+    let motion=1.-clamp(i2.x,0.,1.);
+    let windLean=lean*(.92+.13*r2);
+    side=windLean*hgt*sweep;
+    y=hgt*arc*(1.-.47*l2*arc*arc);
+    // The last few centimetres trail the main curve. No motion at t=0.
+    side+=vec2f(-lean.y,lean.x)*(motion*flex*.054*sweep*arc*hgt);
+  }`;
+
+// The dry fraction, shadow at the base and the moving light at the
+// tips are shared across blades in a tuft. Lower contrast as their
+// projected width falls below a pixel, before the terrain takes over.
+export const bladeColour = /* wgsl */`
+    let straw=i3.x;
+    let crest=smoothstep(.12,.51,length(i1.xy));
+    let farBlade=smoothstep(.009,.080,distance(i0.xyz,F.cam.xyz)*F.misc.w);
+    let dry=straw*(.62+.38*straw);
+    let base=mix(F.grass[0].rgb,F.grass[1].rgb,dry);
+    let stem=mix(base*vec3f(.37,.50,.72),base*vec3f(1.26,1.44,.96),smoothstep(.01,.91,t));
+    let tip=mix(vec3f(.401,.595,.064),vec3f(.85,.636,.181),dry);
+    let shoulder=smoothstep(.44,1.04,t);
+    let band=crest*(.70+.30*i3.y);
+    let lit=mix(stem,tip,(.065+.80*band)*shoulder);
+    let tuft=mix(base,tip,.10+.30*band);
+    c=mix(lit*(.88+.19*r2+.06*r),tuft,farBlade*.84);
+    c*=.78+.43*crest;
+    c=mix(c,mix(tip,vec3f(.79,.605,.21),.46),hl0.y*(.39+.38*straw)*(1.-farBlade));
+`;
+
+export const bladeSurface = /* wgsl */`
+    // Only resolved blades carry a midrib. A glint belongs to the warm
+    // side of the leaf and dies down towards the root.
+    let x=abs(v.uv.x);
+    let t=v.uv.y;
+    let keel=1.-smoothstep(.02,.34,x);
+    let tipLight=smoothstep(.52,1.02,t);
+    let shade=1.+v.uv.w*(.075*keel-.115*x*x+.064*tipLight);
+    return vec4f(v.color*shade+v.airA,1.);`;
+
+// Keep the same band of light on the soil between blades and in flight.
+// Use the existing filtered material samples. The one close comb sample
+// follows the lean and fades before reaching the distant shader.
+export const fieldSurface = /* wgsl */`
+      let windSpeed=length(wnd);
+      let nearWave=smoothstep(.133,.567,length(fieldLean));
+      var wave=nearWave;
+      if(px>.85){
+        let broad=meadowFront(gw-F.drift.xy)*smoothstep(.2,5.5,windSpeed);
+        wave=mix(nearWave,broad,smoothstep(.85,1.7,px));
+      }
+      let meadowDistance=smoothstep(.38,2.7,px);
+      let lay=min(1.,length(lodged));
+      gustK=wave*(1.-smoothstep(3.0,15.0,px));
+      let coverage=smoothstep(.02,.12,gk)*(.2+.8*alive)*(1.-rockAmt*(1.-grown))*
+        (1.-sandCover*(1.-grown))*(1.-smoothstep(.7,1.3,slope))*(1.-smoothstep(1.5,3.,abs(E.y)));
+      if(bare && coverage>.001) {
+        let dry=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.25+
+            (nMid.g-.5)*.085+clamp(hollow*.076,-.22,.22)+farDry,0.,1.);
+        let straw=clamp(dry*dry*1.18+.05-.18*wet,0.,1.);
+        let gold=mix(straw*(.62+.38*straw),.12,.85*ovg);
+        let green=mix(F.grass[0].rgb,F.grass[1].rgb,gold);
+        let tip=mix(vec3f(.347,.552,.059),vec3f(.79,.585,.138),gold);
+        let thickness=smoothstep(.06,.56,gk)*alive;
+        let tufts=.59*nMid.g+.41*nFar.r;
+        let slopeLight=clamp(dot(n,F.sunDir.xyz),0.,1.);
+        let under=smoothstep(.25,13.,F.flora[7].z-distance(xz,F.flora[7].xy));
+        let ridge=gustK*(1.-.47*meadowDistance);
+        let brush=(.085+.43*ridge)*thickness;
+        var gc=mix(green,tip,brush);
+        gc*=.55+.33*slopeLight+.18*tufts+.29*ridge;
+        let textureBand=mix(nMid.b,nFar.b,meadowDistance);
+        let shortFibre=(nNear.g-.5)*(1.-smoothstep(.07,.51,px));
+        gc*=1.+.30*(textureBand-.5)+.16*shortFibre+.14*(nMid.r-.5);
+        if(px<.52){
+          let root=gw-fieldLean*(.11+.56*gk);
+          let comb=textureSampleLevel(tNoise,sTri,vec2f(.076*root.x+.027*root.y,.35*root.y-.132*root.x),log2(max(1.,px*19.)));
+          let strands=comb.b*.72+comb.a*.28;
+          gc*=1.+(strands-.5)*(.64+.19*ridge)*(1.-smoothstep(.11,.52,px));
+        }
+        gc=mix(gc,green*vec3f(.52,.65,.73),.72*under);
+        gc*=1.-.17*lay;
+        c=mix(c,gc,coverage);
+      }
+      canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.-smoothstep(300.,900.,dist));
+`;

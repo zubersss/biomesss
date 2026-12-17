@@ -12,7 +12,8 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward } from '../core/mobile.js';
+import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze } from '../core/mobile.js';
+import { bladeBend, bladeColour, bladeSurface } from './wgsl/breeze.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down, stemLeaves } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
 import { meadowModel } from './village-models.js';
@@ -148,7 +149,12 @@ function small(detail) {
   const stand = wild ? [[0,0,1]] : plain ? [[0.02, -0.03, 1.0], [-0.09, 0.10, 0.80]] : [[0, 0, 1.0], [0.115, 0.06, 0.76], [-0.07, 0.125, 0.88]];
   stand.forEach(([ox, oz, hRel], f) => {
     const w = 0.011;
-    if(plain && wild) {
+    if(breeze && detail===2) {
+      // The distant stem is thinner than a pixel. Keep its base and
+      // centre line and spend the second triangle on close petals.
+      m.stem(w,2);
+    }
+    else if(plain && wild) {
       const stem=(x,t)=>m.vert(x,t,0,0,0,0,0,0,0,t);
       const a=stem(-w,0),b=stem(w,0),c=stem(-w,1),d=stem(w,1);
       m.tri(a,b,c);m.tri(b,d,c);
@@ -171,6 +177,16 @@ function small(detail) {
         for(let j=0;j<4;j++){
           const angle=.93+j*Math.PI*.5;
           const petal=(r,a,y)=>m.vert(ox,hRel,oz,r*Math.cos(angle+a),y,r*Math.sin(angle+a),1,.15+.22*j,f,r);
+          if(breeze){
+            // Fold the shoulders between the open petals of the crop.
+            // Keep a separate root so a gust can take the whole ray.
+            const root=petal(.095,0,.047),fold=petal(.61,.022,.095);
+            const l=petal(.72,-.39,.148),r=petal(.78,.36,.178);
+            const tip=petal(.954+.041*(j%2),.035,.24);
+            m.tri(root,l,fold);m.tri(root,fold,r);
+            m.tri(l,tip,fold);m.tri(fold,tip,r);
+            continue;
+          }
           const base=petal(.14,0,.075),tip=petal(.77,.06,.24);
           m.tri(base,petal(.59,-.50,.26),tip);
           m.tri(base,tip,petal(.58,.51,.31));
@@ -187,8 +203,13 @@ function small(detail) {
     }
     if (plain) m.tri(m.vert(ox, hRel, oz, 0.30, 0.06, 0, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
     else {
-      const top = m.vert(ox, hRel, oz, 0, 0.12, 0, 2, 0, f, 1), rim = [0, 1, 2, 3].map(k => m.vert(ox, hRel, oz, Math.cos(k * Math.PI / 2 + 0.6) * 0.30, 0.03, Math.sin(k * Math.PI / 2 + 0.6) * 0.30, 2, 0, f, 0.3));
-      for (let k = 0; k < 4; k++) m.tri(top, rim[k], rim[(k + 1) % 4]);
+      const sides=breeze?7:4;
+      const top=m.vert(ox,hRel,oz,0,breeze ? .158:.12,0,2,0,f,1);
+      const rim=Array.from({length:sides},(_,k)=>{
+        const angle=k*Math.PI*2/sides+.6;
+        return m.vert(ox,hRel,oz,Math.cos(angle)*.30,breeze ? .068:.03,Math.sin(angle)*.30,2,0,f,.3);
+      });
+      for(let k=0;k<sides;k++)m.tri(top,rim[k],rim[(k+1)%sides]);
     }
   });
   return m;
@@ -356,7 +377,7 @@ struct VOut {
   let r = fract(own * 7.31 + a2.z * 0.37 + 0.13);
   let r2 = fract(own * 13.7 + a2.z * 0.61);
   var tall = F.flora[3].w; var wide = F.flora[2].w; var spread = 1.15;
-  ${sward ? 'if(kind==0){ wide*=1.73; tall*=1.31; }' : wild ? 'if(kind==0){ wide*=1.52; tall*=1.19; }' : ''}
+  ${breeze ? 'if(kind==0){ wide*=1.97; tall*=1.36; }' : sward ? 'if(kind==0){ wide*=1.73; tall*=1.31; }' : wild ? 'if(kind==0){ wide*=1.52; tall*=1.19; }' : ''}
   if (kind == ${GRASS_KIND}) { tall = 1.0; spread = 1.0; }
   if (kind == 1) { tall = ${GIANT_TALL[1]}; wide = ${GIANT_HEAD[1]}; spread = 1.4; } else if (kind == 2) { tall = ${GIANT_TALL[2]}; wide = ${GIANT_HEAD[2]}; spread = 1.4; } else if (kind == 3) { tall = ${GIANT_TALL[3]}; wide = ${GIANT_HEAD[3]}; spread = 1.4; }
   let ang = own * 6.2832; let ca = cos(ang); let sa = sin(ang);
@@ -365,7 +386,7 @@ struct VOut {
   // disappears edge-on and leaves blossoms floating against the sky.
   if(kind==0 && part==0){
     let rel=F.cam.xz-i0.xz;
-    let d=max(length(rel),.02);
+    let d=${breeze?'max(distance(F.cam.xyz,i0.xyz),.02)':'max(length(rel),.02)'};
     let radius=${sward?'abs(a0.x)*scale*(1.-smoothstep(14.,47.,d))':'max(abs(a0.x)*scale,min(.052,F.misc.w*d*.39)*min(1.,scale*2.))'};
     foot=vec2f(-rel.y,rel.x)*(sign(a0.x)*radius/d);
   }` : ''}
@@ -374,12 +395,22 @@ struct VOut {
   let petals = i2.x; let scorch = i2.y; let frost = i2.z;
   let wilt = max(smoothstep(0.05, 0.5, scorch), frost * 0.8);
   let heightScale = scale*(1.0 + 0.12 * clamp(i3.w, -0.5, 2.5));
-  let hgt = tall * ${sward?'select(i3.w,heightScale,kind==4)':'heightScale'} * (0.82 + 0.36 * r) * (1.0 - 0.35 * wilt);
+  var hgt = tall * ${sward?'select(i3.w,heightScale,kind==4)':'heightScale'} * ${breeze?'select(.82+.36*r,.935+.13*r,kind==4)':'(0.82 + 0.36 * r)'} * (1.0 - 0.35 * wilt);
+  ${breeze ? `if(kind==0){
+    // At grazing angles the stalk becomes subpixel first. Ease tall
+    // outliers towards the meadow before the projected heads take over.
+    let grazing=smoothstep(8.,37.,distance(F.cam.xz,i0.xz))*(1.-smoothstep(4.,13.,F.cam.y-i0.y));
+    hgt-=max(0.,hgt-tall)*.83*grazing;
+  }` : ''}
   // ---- the stem: it leans with the wind it was given (bending more toward the top), nods a little by itself,
   // and hangs its head its own way when wilted
   let time = F.cam.w;
   var lean = i1.xy;
-  ${fields ? `// A small sideways ripple on the windward edge. All corners
+  ${breeze ? `// Travel with the same gust as the roots beneath the head.
+  let phase=dot(i0.xz+F.world.xy-F.drift.xy,vec2f(.473,.226));
+  let flex=sin(phase+.77*r+.37*own);
+  lean+=vec2f(-lean.y,lean.x)*(.067*flex);
+  lean+=vec2f(.012,-.006)*flex;` : fields ? `// A small sideways ripple on the windward edge. All corners
   // of a stem share one phase, even when it goes flat.
   let flex=sin(time*(1.54+r*1.7)+r*40.0);
   lean+=vec2f(-lean.y,lean.x)*flex*select(.088,.16,kind==4);
@@ -389,6 +420,7 @@ struct VOut {
   let l2 = min(dot(lean, lean), 1.3);
   var side = lean * hgt * t * t;
   var y = hgt * t * (1.0 - 0.42 * l2 * t);
+  ${breeze ? bladeBend : ''}
   ${rooted ? `if(kind==${GRASS_KIND}){
     // Keep the roots and a low green mat in the storm. As the wind
     // lays a stem down its length moves sideways in the gust direction.
@@ -422,10 +454,17 @@ struct VOut {
       // petals stand open or as a cup (and close in frost), droop when wilted, curl when scorched
       let rad = length(hl.xz);
       var cup = F.flora[1].w; if (kind > 0) { cup = 0.10; }
+      ${breeze ? `if(kind==0){cup+=.028+.14*r2-.08*a2.y+.048*flex;}`:''}
       cup = clamp(cup + frost * 0.5, 0.0, 1.0);
       hl = vec3f(hl.x * (1.0 - 0.5 * cup), hl.y + rad * (cup - wilt * 0.7), hl.z * (1.0 - 0.5 * cup)) * keep * (1.0 - 0.45 * smoothstep(0.3, 0.9, scorch));
     }
   }
+  ${breeze ? `if(kind==0 && (part==1 || part==2)){
+    // Petals and centre share the same nod. They keep their own
+    // detachment thresholds, including the inner petals.
+    let incline=.11+.23*r2+.07*flex;
+    hl.y+=incline*dot(hl.xz,vec2f(ca,sa));
+  }` : ''}
   if ((part == 1 || part == 2) && kind >= 2) {
     // a sunflower's head faces the sun squarely, a daisy's a little, each a bit its own way; wilted, it hangs
     let sun2 = F.sunDir.xz / max(length(F.sunDir.xz), 0.01);
@@ -449,15 +488,20 @@ struct VOut {
   if (kind == 0) {
     // the place's three flower colours, each flower one of them, every petal a little lighter at its tip
     c = F.flora[4].rgb * (0.62 + 0.5 * t + 0.25 * a2.w * f32(part == 3));
+    ${breeze ? `// Thin stems resolve to the colour of neighbouring blades.
+    let farStem=smoothstep(4.,17.,distance(F.cam.xyz,i0.xyz));
+    c=mix(c,vec3f(.102,.293,.045)*(.91+.19*t),farStem);`:''}
     if (part == 1) {
       var tint = F.flora[2].rgb; if (r < i3.x) { tint = F.flora[0].rgb; } else if (r < i3.y) { tint = F.flora[1].rgb; }
       c = tint * (0.80 + 0.30 * r2) * mix(0.68, 1.10, a2.w);
-      ${meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
+      ${breeze ? `let edge=smoothstep(.23,1.,a2.w);
+      c=mix(c*vec3f(.82,.52,.47),tint*(.93+.23*r2)+vec3f(.067,.034,.026),edge);
+      c=mix(c,vec3f(1.,.82,.65),.126*edge);` :
+      meadow ? `c = mix(c,vec3f(0.97,0.78,0.61),0.17*smoothstep(0.52,1.0,a2.w));
       c *= 0.76+0.25*a2.w+0.12*r;` : ''}
     } else if (part == 2) { c = F.flora[3].rgb * (0.85 + 0.3 * a2.w); }
   } else if (kind == ${GRASS_KIND}) {
-    // Seamless RDR2 meadow grass across ALL LODs (detail 0..2 + Ring 0 + Ring 1): deep soil-grounded dark root AO,
-    // natural sage-olive & warm wheat-ochre blade variety, subtle golden seed-head tips, ZERO neon lime glow!
+    ${breeze ? bladeColour : `
     let green = mix(F.grass[0].rgb, F.grass[1].rgb, ${swath ? 'i3.x*(.68+.32*i3.x)' : 'i3.x'});
     let rootShade = ${swath ? 'mix(.26+.82*t*(.5+.5*t),.64+.38*t,a2.y)' : 'mix(0.24 + 0.80 * t * (0.45 + 0.55 * t), 0.44 + 0.58 * t, a2.y)'};
     let hueVar = mix(vec3f(0.88, 1.00, 0.92), vec3f(1.12, 1.02, 0.80), r);
@@ -487,6 +531,7 @@ struct VOut {
     c=mix(c,vec3f(.64,.51,.19),hl0.y*(.37+.48*i3.x));`
     : 'c *= 1.0 + 0.18 * min(length(i1.xy), 1.0) * t;'}
     ${village ? 'c = c * vec3f(0.92,1.02,1.10) + vec3f(0.022,0.029,0.012) * (1.0-t);' : ''}
+    `}
   } else if (kind == 1) {
     // dandelion: a pale stem, dark leaves, white down (greyer underneath), a small pale knob when the down has gone
     if (part == 0) { c = vec3f(0.36, 0.50, 0.22) * (0.7 + 0.4 * a2.w); }
@@ -525,7 +570,8 @@ struct VOut {
   let view = normalize(F.cam.xyz - world);
   var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
   if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
-  let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});
+  ${breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` :
+    `let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});`}
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
   ${meadow ? `if (kind==2 || kind==3) {
@@ -542,6 +588,7 @@ struct VOut {
   o.airA = airA.rgb;
   let across = select(a2.w * 2.0 - 1.0, hl0.x, kind == ${GRASS_KIND});
   o.uv = vec4f(across, t, select(0.0, -1.0, kind == ${GRASS_KIND}), select(f32(part == 1), i1.w, kind == ${GRASS_KIND}));
+  ${breeze ? `if(kind==4){o.uv.w=1.-smoothstep(.005,.029,distance(F.cam.xyz,i0.xyz)*F.misc.w);}` : ''}
   ${sward?`if(part==3 && (kind==2 || kind==3)){
     o.uv=vec4f(hl0.xz,1.,1.-smoothstep(4.,13.,distance(F.cam.xyz,world)));
   }`:''}
@@ -558,12 +605,12 @@ struct VOut {
   let mode = v.uv.z;
   // ---- Mode -1: Per-pixel Unreal Engine 3D Curved Grass Blade Shading (rounded keel, natural dew highlight, deep root AO!)
   if (mode < -0.5) {
-    let ac = abs(v.uv.x); let t = v.uv.y;
+    ${breeze ? bladeSurface : `let ac = abs(v.uv.x); let t = v.uv.y;
     let curve = 1.0 - 0.20 * ac * ac;                                 // rounded botanical blade cross-section
     let midrib = 1.0 + 0.10 * (1.0 - smoothstep(0.0, 0.26, ac));      // crisp pale keel down blade spine
     let dew = pow(max(1.0 - ac, 0.0), 3.4) * t * t * 0.10 * v.uv.w;   // restrained natural sheen on arching upper blade
     let rootAO = mix(${sward?'0.76':'0.56'}, 1.04, smoothstep(0.0, 0.38, t));
-    return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);
+    return vec4f(v.color * (curve * midrib * rootAO + dew) + v.airA, 1.0);`}
   }
   ${sward?`if(mode>.5 && mode<1.5){
     let x=abs(v.uv.x);

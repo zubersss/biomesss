@@ -1,5 +1,6 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } from '../../game/powers.js';
-import { scatter, meadow, fields, swath, skim, rooted, wild, sward, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
+import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing } from '../../core/mobile.js';
+import { fieldWind } from './breeze.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -601,7 +602,7 @@ fn floraHold(kind : i32) -> vec3f {
 // runs on, and after a few minutes the waves turn to shimmer.)
 ${fields ? `// One moving phase for the ground, petals and every grass ring. The
 // local velocity still determines the bend direction inside a vortex.
-fn meadowFront(p:vec2f) -> f32 {
+${breeze ? fieldWind : `fn meadowFront(p:vec2f) -> f32 {
   ${swath ? `// Fold long fronts around smaller, oblique gusts. Avoid a
   // repeating zigzag across the whole valley as the eye climbs.
   let fold=sin(dot(p,vec2f(.035,.069)))+sin(dot(p,vec2f(.013,-.102)));
@@ -619,7 +620,7 @@ fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
   let load=(1.0-exp(-sp*0.066))*(${swath ? '0.26+.35*ripple+1.46*gust' : '0.26+0.53*ripple+1.16*gust'});
   let pressure=smoothstep(8.0,29.0,sp);
   return wnd/max(sp,0.01)*min(0.98, mix(load,0.80+0.18*ripple,pressure));
-}
+}`}
 fn floraLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f { return meadowLean(q,wnd,drift); }
 fn floraLeanNear(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f { return meadowLean(q,wnd,drift); }
 ` : `fn floraLean(q : vec2f, wnd : vec2f, drift : vec2f) -> vec2f {
@@ -3457,6 +3458,11 @@ fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   // what the fire has left of it: burnt, it is stubble
   let alive = smoothstep(0.012, 0.10, s.z);
   var tall = mix(0.20 + 1.45 * tallHere + 2.6 * over, 0.8 * (0.94 + 0.12 * r1) / (0.72 + 0.56 * r4), vil.y) * (0.72 + 0.56 * r4) * (0.22 + 0.78 * alive) * grow;
+  ${breeze ? `// Let soil, wind and paths shape the canopy. A little seed
+  // variation breaks up the skyline without spikes at every clump.
+  let crop=1.-smoothstep(.0,.85,vil.y);
+  let wildHeight=(.22+1.51*tallHere+2.6*over)*(.919+.162*r4);
+  tall=mix(tall,wildHeight*(.22+.78*alive)*grow,crop);` : ''}
   tall *= (1.0 - vil.x) * (1.0 - 0.85 * vil.z);
   tall *= 1.0 - smoothstep(1.5, 3.0, abs(e.y));
   tall *= (1.0 - e.w) * (1.0 - smoothstep(0.35, 1.1, v.w + v.z));   // torn out by the black hole; under water or ice

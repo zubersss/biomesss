@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, blossom
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward } from '../../core/mobile.js';
+import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
@@ -1189,7 +1189,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       }
       ${meadow ? `if (kind == 0) {
         eyeR = 0.23;
-        ${sward ? 'headR=F.flora[2].w*1.73; tall=F.flora[3].w*1.31; band=23.;' : wild ? 'headR=F.flora[2].w*1.52; tall=F.flora[3].w*1.19; band=18.;' : ''}
+        ${breeze ? 'headR=F.flora[2].w*1.97; tall=F.flora[3].w*1.36; band=23.;' : sward ? 'headR=F.flora[2].w*1.73; tall=F.flora[3].w*1.31; band=23.;' : wild ? 'headR=F.flora[2].w*1.52; tall=F.flora[3].w*1.19; band=18.;' : ''}
         headH = tall;
       } else if (kind == 3) {
         c0=vec3f(0.87,0.49,0.046); c1=c0; c2=c0;
@@ -1353,8 +1353,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
         let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
         let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);
-        let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
-        let drift=mix(driftColour,localColour,.64*(1.-smoothstep(.65,2.1,px)));
+        ${breeze ? `// Filter the colour boundary as more roots share a pixel.
+        let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(nMid.b));
+        let localColour=mix(c0,mix(c1,c2,cuts.y),cuts.x);
+        let drift=mix(driftColour,localColour,.56*(1.-smoothstep(.41,1.7,px)));` :
+        `let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
+        let drift=mix(driftColour,localColour,.64*(1.-smoothstep(.65,2.1,px)));`}
         fcol=mix(fcol,drift*(.95+.30*bed),patchWeight*.92);`:`
         let flecks=(.016+.018*ribbon+.078*speck*speck)*patchWeight;
         fcol=mix(fcol,driftColour*(.94+.23*speck),patchWeight*.5);`}

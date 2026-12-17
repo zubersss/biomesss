@@ -1,6 +1,6 @@
 // Adapted from Quaternius Stylized Nature MegaKit. See tools/aaa/prepare-fields.mjs.
 import shapes from './meadow-shapes.json' with {type:'json'};
-import { sward } from '../core/mobile.js';
+import { sward, breeze } from '../core/mobile.js';
 
 // The stem joint is shared with the blade. Store across, rise and
 // distance along the rib in the three free leaf attributes. The same
@@ -30,16 +30,33 @@ export function stemLeaves(m,detail,sunflower) {
 // Two-sided ribbons share a single winding. Spend the old reversed faces
 // on a second layer of wispy stems. Only the close mesh needs seed awns.
 export function fieldBlades(m,level,wild=false) {
-  const count=(wild ? [15,10,6] : [18,10,4])[level], curved=(wild ? [8,3,0] : [10,4,0])[level];
+  const ribbons=breeze && wild;
+  const count=(wild ? [15,10,6] : [18,10,4])[level], curved=(wild ? (ribbons?[7,3,0]:[8,3,0]) : [10,4,0])[level];
   for(let i=0;i<count;i++) {
     const layout=i%2 ? shapes.thin : shapes.tall;
     const [x,z,mx,mz,tx,tz,h,az]=layout[(i*5)%layout.length];
-    const width=(sward && wild ? [.029,.038,.052] : wild ? [.024,.032,.043] : [.023,.036,.077])[level]*(i%2 ? .84 : 1.10);
+    const width=(breeze && wild ? [.033,.041,.052] : sward && wild ? [.029,.038,.052] : wild ? [.024,.032,.043] : [.023,.036,.077])[level]*(i%2 ? .84 : 1.10);
     const u=Math.cos(az*.001)*width,v=Math.sin(az*.001)*width;
-    const height=sward && wild ? .28+h*.00086 : .23+h*.00082;
+    const height=breeze && wild ? .33+h*.00072 : sward && wild ? .28+h*.00086 : .23+h*.00082;
     const point=(a,b,t,w,s,seed=0)=>m.vert(a*.00136+u*w,t*height,b*.00136+v*w,s,seed,0,0,0,i,t);
     const a=point(x,z,0,-1,-1), b=point(x,z,0,1,1);
     if(i<curved) {
+      if(ribbons && !level && i<2){
+        // Trade one seed head and two low folds for an extra segment
+        // on the longest blades. Every LOD retains the same tip.
+        const c=point(.3*x+.7*mx,.3*z+.7*mz,.37,-.88,-1);
+        const d=point(.3*x+.7*mx,.3*z+.7*mz,.37,.88,1);
+        const e=point(.64*mx+.36*tx,.64*mz+.36*tz,.72,-.51,-1);
+        const f=point(.64*mx+.36*tx,.64*mz+.36*tz,.72,.51,1);
+        const tip=point(tx,tz,1,0,0);
+        m.tri(a,b,d);m.tri(a,d,c);m.tri(c,d,f);m.tri(c,f,e);m.tri(e,f,tip);
+        if(!i){
+          const end=point(tx,tz,1.108,.26,0,1);
+          m.tri(tip,point(tx,tz,1.052,-.57,-1,1),end);
+          m.tri(tip,point(tx,tz,1.050,.65,1,1),end);
+        }
+        continue;
+      }
       const c=point(mx,mz,.54,-.72,-1),d=point(mx,mz,.54,.72,1);
       m.tri(a,b,d);m.tri(a,d,c);m.tri(c,d,point(tx,tz,1,0,0));
       if(!level && (i===0 || i===7)) {

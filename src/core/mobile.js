@@ -75,6 +75,7 @@ export const skim = swath && q.get('skim') !== '0';
 export const rooted = fields && q.get('rooted') !== '0';
 export const wild = swath && q.get('wild') !== '0';
 export const sward = dawn && rooted && wild && q.get('sward') !== '0';
+export const breeze = sward && q.get('breeze') !== '0';
 export const shoots = boughs && q.get('shoots') !== '0' && q.get('trees') !== 'block';
 export const packing = orbit && q.get('packing') !== '0';
 export const grains = dawn && q.get('grains') !== '0';
