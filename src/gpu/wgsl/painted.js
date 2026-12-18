@@ -4,7 +4,7 @@ import { FLORA, FLORA_CELL, GIANT_CELL, GIANT_TALL, GIANT_HEAD, LIQUIDS, blossom
 import { LOD_WGSL } from '../terrainlod.js';
 import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
-import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze } from '../../core/mobile.js';
+import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze, meadowAir } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 import { fieldLight } from './breeze.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
@@ -1032,8 +1032,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     }
     let gk = mix(gr, farTall, wkM);
     ${fast ? `// Bloom can grow flowers on ground without grass, too.
+    ${meadowAir ? `// Sample the four wind phases once for both the stems and
+    // the ground. Keep the front in world space as the window shifts.
+    var front=vec2f(0.);
+    if(gk>.02 || B.x>.004){front=movingFront(xz+F.world.xy-F.drift.xy);}` : ''}
     if ((gk>.02 && px<1.7) || B.x>.004) {
-      fieldLean=floraLean(xz+F.world.xy,flWind(xz,wv),F.drift.xy);
+      fieldLean=${meadowAir?'bendInFront(front,flWind(xz,wv))':'floraLean(xz+F.world.xy,flWind(xz,wv),F.drift.xy)'};
       ${rooted ? 'fieldLean=fieldLean*(1.-.88*length(lodged))+lodged;' : ''}
     }` : ''}
     if (gk > 0.02) {
@@ -1362,7 +1366,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         ${sward?`// Beyond individual heads, preserve drifts of the actual
         // species. Subpixel patches converge to their mean colour.
         let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
-        let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
+        ${fast && meadowAir ? `// Keep groups of flowers legible after individual heads have
+        // disappeared into the filtered ground. The live petal mask below
+        // still removes them when the player strips the field.
+        let clumps=smoothstep(.32,.77,nMid.b*.54+nMid.a*.25+nFar.b*.21);
+        let petalBed=mix(openPetals,clumps,smoothstep(.22,1.4,px));
+        let bed=mix(petalBed,.36,smoothstep(2.1,6.5,px));` :
+        'let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));'}
         ${fieldLight ? `// Preserve scattered groups in the 100–300 m view without
         // turning the spaces between them into a solid colour.
         let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);` :

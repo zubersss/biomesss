@@ -1,4 +1,4 @@
-import { breeze, meadowLight } from '../../core/mobile.js';
+import { breeze, meadowLight, meadowAir } from '../../core/mobile.js';
 
 export const fieldLight = meadowLight && breeze;
 
@@ -20,8 +20,7 @@ fn movingFront(p:vec2f) -> vec2f {
   return vec2f(crest, .66*curl-.32*fold);
 }
 fn meadowFront(p:vec2f) -> f32 { return movingFront(p).x; }
-fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
-  let wave=movingFront(q-drift);
+fn bendInFront(wave:vec2f, wnd:vec2f) -> vec2f {
   let sp=length(wnd);
   let fwd=wnd/max(sp,.01);
   let crosswind=vec2f(-fwd.y,fwd.x);
@@ -30,6 +29,9 @@ fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
   let pressure=smoothstep(7.,22.,sp);
   let bend=min(.985,mix(breeze,.88+.068*wave.y,pressure));
   return bend*(fwd+crosswind*(.29*wave.y*(1.-pressure)));
+}
+fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
+  return bendInFront(movingFront(q-drift),wnd);
 }`;
 
 // Keep the crease fixed to the root. Curve the middle less than the tip
@@ -88,7 +90,7 @@ export const fieldSurface = /* wgsl */`
       let nearWave=${fieldLight ? crest('.90*fieldLean') : 'smoothstep(.133,.567,length(fieldLean))'};
       var wave=nearWave;
       if(px>.85){
-        let broad=meadowFront(gw-F.drift.xy)*smoothstep(.2,5.5,windSpeed);
+        let broad=${meadowAir?'front.x':'meadowFront(gw-F.drift.xy)'}*smoothstep(.2,5.5,windSpeed);
         wave=mix(nearWave,broad,smoothstep(.85,1.7,px));
       }
       let meadowDistance=smoothstep(.38,2.7,px);
@@ -117,8 +119,22 @@ export const fieldSurface = /* wgsl */`
         let brush=(.085+.40*ridge)*thickness;
         var gc=mix(green,tip,brush);
         gc*=.56+.29*slopeLight+.14*shoulder+.31*ridge;
-        let textureBand=mix(nMid.b,nFar.b,meadowDistance);
-        let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;
+        ${meadowAir ? `// The blue channels resolve patches of 1.3 m and 10 m. Don't
+        // replace one with the other as soon as the camera lifts. Their
+        // own mip chains filter the finer flecks as the footprint grows.
+        let patchWeight=smoothstep(.10,.59,px)*(1.-smoothstep(3.,8.,px));
+        let tuftFine=nMid.b-.5;
+        let tuftBroad=nFar.b-.5;
+        let scatter=tuftFine*(.68+.62*nFar.a)+(nMid.a-.5)*(.54-.43*nFar.g);
+        // Trade the original smooth contrast for small clumps in the
+        // middle distance. Keep the roots fixed under the travelling sunlit tips.
+        let tuft=mix(tuftFine,tuftBroad,meadowDistance)*(.37-.19*patchWeight)+(nMid.r-.5)*.18;
+        let tufts=clamp(scatter+.20*tuftBroad,-.29,.29);
+        let tuftLight=patchWeight*tufts*(.66+.34*thickness)*(1.-.54*lay);
+        gc*=vec3f(1.)+vec3f(1.03,.84,.63)*tuftLight;
+        gc=mix(gc,tip*(.53+.45*slopeLight),max(0.,tuftLight)*(.17+.52*ridge));` :
+        `let textureBand=mix(nMid.b,nFar.b,meadowDistance);
+        let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;`}
         // Resolve long bands at flying height instead of enlarging a
         // single blade. The packed low-frequency noise bends each band.
         let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;
