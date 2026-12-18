@@ -1,5 +1,5 @@
 import { palette } from '../village-data.js';
-import { homes } from '../../core/mobile.js';
+import { homes, houseTone, lantern } from '../../core/mobile.js';
 
 export const villageMap = homes ? /* wgsl */`
 @group(1) @binding(7) var tVillage : texture_2d_array<f32>;
@@ -109,7 +109,8 @@ fn houseColour(style:i32, roof:bool, age:f32) -> vec3f {
   if (style==0) {
     plaster=vec3f(.65,.435,.246); covering=vec3f(.71,.54,.35);
   } else if (style==2) {
-    plaster=vec3f(.60,.485,.338); covering=vec3f(.084,.080,.083);
+    ${houseTone ? 'plaster=vec3f(.576,.472,.361); covering=vec3f(.076,.086,.109);' :
+      'plaster=vec3f(.60,.485,.338); covering=vec3f(.084,.080,.083);'}
   } else if (style==6) {
     plaster=vec3f(.391,.304,.211); covering=vec3f(.183,.102,.047);
   }
@@ -130,12 +131,37 @@ export const houseFinish = /* wgsl */`
     if (!props) {
       // Lift dark fired clay into blue slate. Retain the painted joints
       // and vary the wear between houses without moving it as they split.
-      if (tile) {
+      ${houseTone ? `if (tile) {
+        // Preserve the dark tile joints. Lift the slate faces towards
+        // sky blue and keep their highlights softer than the glass.
+        base=base*vec3f(1.24,1.39,1.56)+vec3f(.009,.016,.032);
+        gloss=.096;
+      } else if (straw) {
+        base*=mix(vec3f(.84,.79,.76),vec3f(1.12,1.005,.86),h2);
+      } else if (wallish) {
+        // Only the darker timbers pick up the warm stain. Plaster
+        // remains a quiet limestone colour, cooler under the overhang.
+        let timber=1.-smoothstep(.068,.216,paint.g);
+        let cream=mix(vec3f(.91,.958,1.09),vec3f(1.04,.99,.96),h1);
+        let oak=mix(vec3f(1.14,1.07,.98),vec3f(1.32,1.16,1.01),h2);
+        base*=mix(cream,oak,timber);
+      }
+      // Casement backing only. The adjacent beams, door, masonry and
+      // exposed cut faces never enter this part of the village atlas.
+      if(v.sheet.w>.5 && pwG<.26){
+        let pane=smoothstep(.038,.264,paint.g)*(1.-smoothstep(.075,.26,pwG));
+        let evening=smoothstep(.36,.86,F.sunDir.w${lantern ? '-localSkyAt(v.world.xz)' : ''});
+        let lightLevel=select(.51+.48*h1,.56+.38*h2,L.x>0.);
+        windowLight=pane*evening*lightLevel*(1.-smoothstep(.08,.55,dmg))*
+          (1.-max(max(v.fx.x,v.fx.y),v.fx.z));
+        base=mix(base,base*vec3f(.65,.82,1.04),pane);
+        gloss+=.135*pane;
+      }` : `if (tile) {
         base=base*1.36+vec3f(.012,.016,.022);
         gloss=.115;
       } else if (straw) {
         base*=mix(vec3f(.84,.82,.78),vec3f(1.06,1.01,.92),h2);
-      }
+      }`}
       let proxy=houseColour(style,covering,h1);
       base=mix(base,proxy*(.80+.20*height),distant*.84);
     }
@@ -158,7 +184,8 @@ export const houseFinish = /* wgsl */`
       let bump=detail.rg*2.-1.;
       let perturb=toWorld(tangent*bump.x+bitangent*bump.y,v.dims.w);
       n=normalize(n+perturb*fine*select(.32,.20,covering));
-      base*=1.+fine*(.25*(detail.a-.5)-.20*(1.-detail.b));
+      base*=1.+fine*${houseTone ? '(.34*(detail.a-.5)-.26*(1.-detail.b))' :
+        '(.25*(detail.a-.5)-.20*(1.-detail.b))'};
     }`;
 
 export const paving = /* wgsl */`

@@ -1,7 +1,7 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern,grainMotion,grainWork,grainFlow} from '../../core/mobile.js';
+import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact} from '../../core/mobile.js';
 import {FRAME} from './common.js';
 import {driftStep,CLOCK_HZ} from './drift.js';
 import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
@@ -135,9 +135,11 @@ fn powder(id:u32){
   }else{
     let uv=q/worldSize;
     if(held || oldWind){
-      let norm=offset*inverseSqrt(max(.05,distance2));
       pt.vel*=select(.65,.29,grit);
-      if(held){pt.vel+=norm*(.6+4.*j)+select(vec3f(0.),delta/dt,drift);}
+      if(held && caught){
+        let norm=offset*inverseSqrt(max(.05,distance2));
+        pt.vel+=norm*(.6+4.*j)+select(vec3f(0.),delta/dt,drift);
+      }
       pt.life=1.25+a*1.72;
     }
     let wind=powerWind(q,textureSampleLevel(tWind,sLin,uv,0.).xy);
@@ -183,6 +185,11 @@ fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
   if(p.life==32.){return p.pos+p.vel*age;}
   let bits=bitcast<u32>(p.kind);
   let dt=f32(bits&1023u)*(1./${CLOCK_HZ}.);
+  ${grainContact?`if(p.life<32. && p.kind<3. && (bits&1024u)!=0u){
+    // Compare drift.js. Keep the landing chord through the bank interval.
+    let rise=f32((bits>>11u)&63u)-31.;
+    return p.pos+vec3f(p.vel.x*dt,rise*abs(rise)/256.,p.vel.z*dt)*step.w;
+  }`:''}
   let v=select(p.vel,vec3f(p.vel.x,0.,p.vel.z)*(1./.55),(bits&1024u)!=0u);
   let travel=select(vec3f(0.),step.xyz,p.life>=40. && dt>0.);
   return p.pos+v*(dt*step.w)+travel;

@@ -2,10 +2,11 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village, homes, sameHomes, villageDetail, wallCore, packing, lantern, eaves } from '../../core/mobile.js';
+import { wildlife, village, homes, sameHomes, villageDetail, houseTone, wallCore, packing, lantern, eaves } from '../../core/mobile.js';
 import { tailoring, architecture, paving, villageMap, housePalette, houseFinish } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
+import { fieldTexture } from '../../core/mobile.js';
 
 const personPaint = homes ? /* wgsl */`let du=dpdx(l.xy); let dv=dpdy(l.xy);
   if (part == 27) { base *= localPaint(l.xy,du,dv,0); }` : '';
@@ -1242,7 +1243,7 @@ ${ART_BIND}
 ${villageMap}
 ${detailedHomes ? housePalette : ''}
 struct HOut {
-  ${homes ? '@location(11) sheet : vec3f,' : ''}
+  ${homes ? (houseTone ? '@location(11) sheet : vec4f,' : '@location(11) sheet : vec3f,') : ''}
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
   @location(1) loc : vec3f,                       // where on the house, m, in its own frame (before damage)
@@ -1310,7 +1311,11 @@ fn canon(style : i32) -> vec3f {
     : 'q.y += clamp(h3.y, 0.0, 1.0) * 0.14;'}
   }
   ${homes ? `let code=i32(a.w);
-  o.sheet=vec3f(f32(code & 1023)*0.5,f32((code >> 10) & 1023)*0.5,f32(code >> 20));` : ''}
+  let chart=vec3f(f32(code & 1023)*0.5,f32((code >> 10) & 1023)*0.5,f32(code >> 20));
+  ${houseTone ? `// The lighter meshes can span unrelated UV islands. Classify
+  // lattice panels on the source corners before interpolating UVs.
+  let lattice=chart.z==2. && chart.x>=211. && chart.x<=229. && chart.y>=142. && chart.y<=230.;
+  o.sheet=vec4f(chart,select(0.,1.,lattice));` : 'o.sheet=chart;'}` : ''}
   if (!rubble) {
     // damaged: the walls lean and crack, the roof sags in the middle; then all of it comes down to stumps
     let fx = clamp(2.0 * loc.x / W, -1.0, 1.0); let fz = clamp(2.0 * loc.z / D, -1.0, 1.0);
@@ -1371,10 +1376,16 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   var base = vec3f(0.6); var glowAt = 0.0; var gloss = 0.03;
   let doorU = select((h2 - 0.5) * W * 0.25, 0.0, style == 2);     // (the timber house's porch is over the middle)
   var win = 0.0;
+  ${houseTone ? 'var windowLight=0.;' : ''}
   ${homes ? `if (v.sheet.z > 0.5) {
     let paint=localPaint(v.sheet.xy,du,dv,i32(v.sheet.z+0.5));
     let foot=mix(0.48,1.0,smoothstep(-0.12,0.62,L.y));
-    let eaves=select(1.0,1.0-0.22*smoothstep(0.65,1.0,L.y/Hw),wallish && part==0);
+    ${houseTone ? `// Some wall triangles carry the roof's damage code above
+    // mid-height. A single local gradient avoids a diagonal light seam.
+    let lip=select(select(1.,.62,style==1 || style==3),.57,style==6);
+    let shade=smoothstep(.61,1.,L.y/(Hw*lip))*select(0.,1.,wallish);
+    let eaves=vec3f(1.)-shade*vec3f(.32,.29,.23);` :
+    'let eaves=select(1.0,1.0-0.22*smoothstep(0.65,1.0,L.y/Hw),wallish && part==0);'}
     base=paint*foot*eaves*(0.91+0.17*h1);
     ${detailedHomes ? houseFinish : ''}
     glowAt=select(0.0,0.85,wallish && L.y>0.4 && L.y<Hw && paint.g<0.07);
@@ -1544,7 +1555,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
   : 'base = mix(base, vec3f(0.92, 0.94, 0.97), clamp(snowy * (1.2 - 0.4 * hash3(floor(v.world * 2.0))), 0.0, 1.0));'}
   // burning: the windows and door glow orange and flicker; a heap's embers glow
   let fl = 0.6 + 0.4 * sin(t * 17.0 + seed * 30.0 + L.x * 2.0) * sin(t * 6.3 + L.y * 3.0);
-  let glow = v.fx.y * glowAt * fl * vec3f(3.0, 1.1, 0.22);
+  let glow = v.fx.y * glowAt * fl * vec3f(3.0, 1.1, 0.22)${houseTone ? ' + windowLight*vec3f(1.08,.455,.132)' : ''};
   return vec4f(shadeLit(base, n, v.world, v.lit, gloss, glow), 1.0);
 }
 `;
@@ -1930,7 +1941,18 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
   if (place == 1) { earth = vec3f(0.55, 0.41, 0.29); } else if (place == 2) { earth = vec3f(0.56, 0.53, 0.50); }
   else if (place == 3) { earth = vec3f(0.36, 0.20, 0.11); }       // (the jungle's: red earth, trodden dark)
   let wl = v.world.xz + F.world.xy;                 // (patterns stay put in the world)
-  let mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4;
+  ${fieldTexture ? `// The variable that controls the track width is conservative
+  // near the horizon. Use actual pixel derivatives for the grain instead.
+  // Reuse the village noise atlas in place of eight hash evaluations.
+  let bed=textureSample(tNoise,sTri,v.world.xz/26.+fract(F.world.xy/26.));
+  let grit=textureSample(tNoise,sTri,v.world.xz/3.25+fract(F.world.xy/3.25));
+  let mott=clamp(dot(bed.rg,vec2f(.63,.37))+.24*(grit.r-.5),0.,1.);
+  let wear=grit.b-.5;
+  let chips=smoothstep(.56,.82,grit.a+.19*wear);
+  let earthGrain=1.+.40*wear+.26*(grit.g-.5)+.18*(chips-.27);
+  if(place==0){
+    earth*=mix(vec3f(.77,.76,.74),vec3f(1.04,.93,.74),bed.g);
+  }`:'let mott = vNoise(wl * 0.35) * 0.6 + vNoise(wl * 1.3) * 0.4;'}
   var col = earth; var edge = 0.0;
   if (kind == 0) {
     // a path or road: two worn wheel tracks on wide ones, darker earth, soft sides
@@ -1938,11 +1960,14 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
     if (hw > 1.2) { col *= 1.0 - 0.15 * (1.0 - smoothstep(0.15, 0.45, abs(abs(v.loc.y) - hw * 0.45))) * (1.0 - smoothstep(0.3, 0.6, mpp)); }
     a *= 0.85 * smoothstep(0.0, 0.5, mott + 0.35);
     ${village ? paving : ''}
+    ${fieldTexture?'col*=earthGrain;':''}
   } else if (kind == 6) {
     // trodden ground round the houses: a rough round patch, thinning out at its rim
     let r = length(vec2f(v.loc.x / hl, v.loc.y / hw));
     a = (1.0 - smoothstep(0.45 + 0.25 * mott, 1.05, r)) * 0.75 * smoothstep(0.2, 0.55, mott + 0.25 * (1.0 - r));
-    col = earth * (0.92 + 0.16 * vNoise(wl * 2.1));
+    ${fieldTexture ? `col=earth*earthGrain*(.88+.23*bed.a);
+    // Let the actual lit ground peek through along the worn edge.
+    a*=.64+.28*bed.g;` : 'col = earth * (0.92 + 0.16 * vNoise(wl * 2.1));'}
   } else {
     let k = hash1(seed * 31.7);
     var field = vec3f(0.0);
@@ -1973,6 +1998,15 @@ fn rows(x : f32, p : f32, mpp : f32) -> f32 {
       field = mix(vec3f(0.40, 0.33, 0.22), vec3f(0.24, 0.44, 0.14) * (0.85 + 0.3 * mott), 0.6 + 0.4 * rows(v.loc.y, 2.2, mpp));
     }
     col = field;
+    ${fieldTexture ? `// Break up distant rectangular crops with harvest swathes.
+    // Keep their world position independent of field subdivision and LOD.
+    let seedHeads=smoothstep(.29,.74,.61*bed.b+.39*bed.a);
+    col*=.77+.29*seedHeads+.20*wear+.12*bed.r;
+    if(kind==1 || kind==2 || kind==4){
+      let swath=rows(v.loc.y+bed.r*1.4,6.+k*4.,mpp);
+      let shoulder=.51*swath+.49*seedHeads;
+      col*=mix(vec3f(.85,.91,.95),vec3f(1.12,1.04,.88),shoulder);
+    }`:''}
     // the dark line round it (a hedge, a ditch, the fence's foot), at least about a pixel wide
     let bw = max(0.9, mpp * 0.9);
     edge = (1.0 - smoothstep(bw * 0.6, bw * 1.3, inside)) * select(0.45, 0.25, kind == 4 || kind == 7) * min(1.0, 0.9 / bw * 2.0);

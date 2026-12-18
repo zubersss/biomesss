@@ -1,4 +1,4 @@
-import { breeze, meadowLight, meadowAir, meadowTone } from '../../core/mobile.js';
+import { breeze, meadowLight, meadowAir, meadowTone, fieldTexture } from '../../core/mobile.js';
 
 export const fieldLight = meadowLight && breeze;
 
@@ -64,7 +64,12 @@ export const bladeColour = /* wgsl */`
     let tip=${fieldLight ? oatTip : 'mix(vec3f(.401,.595,.064),vec3f(.85,.636,.181),dry)'};
     let shoulder=smoothstep(.44,1.04,t);
     let band=crest*(.70+.30*i3.y);
-    let lit=mix(stem,tip,(.065+.80*band)*shoulder);
+    ${fieldTexture ? `// The waxy upper third catches the sky. Let overlapping
+    // leaves share the crest while the shaded undersides stay cool.
+    let opening=band*shoulder;
+    let sunTip=mix(tip,vec3f(.67,.59,.19),(.11+.17*straw)*opening);
+    let lit=mix(stem*vec3f(.92,.98,1.10),sunTip,(.098+.87*band)*shoulder);` :
+    'let lit=mix(stem,tip,(.065+.80*band)*shoulder);'}
     let tuft=mix(base,tip,${fieldLight ? '.085+.40*band' : '.10+.30*band'});
     c=mix(lit*(.88+.19*r2+.06*r),tuft,farBlade*.84);
     c*=.78+.43*crest;
@@ -82,7 +87,12 @@ export const bladeSurface = /* wgsl */`
     // on its own side as the grass turns, then filter to the mean.
     let shade=1.+v.uv.w*(.108*keel-.12*x*x+.069*tipLight+.085*v.uv.x);` :
     'let shade=1.+v.uv.w*(.075*keel-.115*x*x+.064*tipLight);'}
-    return vec4f(v.color*shade+v.airA,1.);`;
+    ${fieldTexture ? `// Taper the vein into the tip. Apply detail only where
+    // the blade has width on screen, leaving atmospheric light alone.
+    let vein=1.-smoothstep(.04,.21,abs(x-.54+.09*t));
+    let rib=v.uv.w*(1.-tipLight)*(.09*keel-.067*vein);
+    return vec4f(v.color*(shade+rib)+v.airA,1.);` :
+    'return vec4f(v.color*shade+v.airA,1.);'}`;
 
 // Keep the same band of light on the soil between blades and in flight.
 // Use the existing filtered material samples. The one close comb sample
@@ -139,10 +149,19 @@ export const fieldSurface = /* wgsl */`
         let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;`}
         // Resolve long bands at flying height instead of enlarging a
         // single blade. The packed low-frequency noise bends each band.
-        let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;
+        ${fieldTexture ? `// Bend long swathes around the hill. Slow shifts of colour
+        // belong to the root bed, narrow highlights to the moving crests.
+        let rootBed=.62*nFar.g+.38*nMid.r;
+        let strawBed=smoothstep(.36,.74,rootBed+.18*dry);
+        let across=dot(gw,vec2f(-.23,.43))+(nFar.r-.5)*8.3+(nMid.g-.5)*1.9;
+        let swale=mix(vec3f(.77,.95,1.19),vec3f(1.26,1.04,.84),strawBed);
+        gc*=mix(vec3f(1.),swale,thickness);
+        let gleam=shoulder*thickness*ridge*(1.-lay);
+        gc+=vec3f(.087,.052,.011)*gleam*(.4+.6*strawBed);` :
+        'let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;'}
         let sweep=.5+.5*sin(across+1.2*wave);
         let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(1.6,4.,px));
-        gc=mix(gc,tip*(.66+.28*slopeLight),litBand*.24);
+        gc=mix(gc,tip*(.66+.28*slopeLight),litBand*${fieldTexture?'.37':'.24'});
         var fibres=(nNear.g-.5)*.21;
         if(px<.52){
           let root=gw-fieldLean*(.11+.56*gk);

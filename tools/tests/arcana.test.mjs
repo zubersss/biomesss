@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {Arcana, DELAY, ordinaryInput} from '../../src/game/arcana.js';
+import {Arcana, DELAY, ordinaryInput, BEAM, BOLT, DOME, EMBERS, PRISM, RIPOSTE, STAR, WALL} from '../../src/game/arcana.js';
 import {Encounters} from '../../src/game/encounters.js';
 import {Player} from '../../src/game/player.js';
 import {Powers} from '../../src/game/powers.js';
 import {MAX_STONES} from '../../src/game/keep.js';
+import {QUADS} from '../../src/gpu/wgsl/arcana.js';
 
 const map={cell:3,size:3072,solidAt:()=>2,inside:()=>true};
 function game(){
@@ -20,6 +21,11 @@ function game(){
       pad.pressed=pad.released=false;
       assert.ok(a.count<=a.effects.length);
       assert.ok(pw.b.every(Number.isFinite));
+      for(let i=0;i<a.count;i++){
+        const f=a.effects[i];
+        assert.ok(f.phase>=0&&f.phase<=1);
+        assert.ok([f.x,f.y,f.z,f.r,f.dx,f.dy,f.dz,f.alpha].every(Number.isFinite));
+      }
     }
   }
   function cast(key,frames=1){
@@ -78,4 +84,93 @@ test('Guard parries an impact, rapid lance and fire front can hit, cancel and co
   t.spell='sun';pad.down=pad.pressed=true;step(10);pad.cancelled=pad.released=true;pad.down=false;step();
   assert.equal(a.sun.life,0);
   assert.equal(Object.keys(DELAY).length,9);
+});
+
+const fx=(a,type)=>a.effects.slice(0,a.count).filter(f=>f.type===type);
+test('Sunfall grows in the hand and carries its radius to launch, then breaks stone once',()=>{
+  const {a,pw,p,cast,step,t,pad}=game();
+  cast('keep');
+  t.spell='sun';pad.pressed=pad.down=true;step();
+  const seed=fx(a,STAR)[0].r;
+  step(48);const held={...fx(a,STAR)[0]};
+  assert.ok(held.r>seed*3);
+  pad.released=true;pad.down=false;step();
+  assert.equal(a.sun.ax,held.x);
+  assert.equal(a.sun.ay,held.y);
+  assert.equal(a.sun.az,held.z);
+  assert.equal(a.sun.size,held.r);
+  assert.ok(a.keep.bound===a.keep.n&&a.keep.bound>0);
+  step(19);
+  assert.equal(a.keep.bound,0);
+  assert.equal(fx(a,DOME).length,1);
+  assert.equal(pw.pulses.filter(q=>q.t>0&&q.tag==='burst').length,1);
+  assert.equal(pw.pulses.filter(q=>q.t>0&&q.args[3]===4).length,0);
+  assert.deepEqual([p.vx,p.vy,p.vz],[0,0,0]);
+  step(48);assert.equal(a.trailCount,0);
+});
+
+test('A redirected Skystrike follows the actual landing spot and leaves no hit at the old target',()=>{
+  const {a,e,p,cast,step,pw}=game();
+  e.start('prairie',0,p,map);
+  pw.portalPoint=()=>({x:711,z:433});
+  cast('bolt',40);
+  assert.deepEqual([a.burst.x,a.burst.z],[711,433]);
+  assert.equal(e.boss.hp,e.boss.maxHp);
+  assert.equal(pw.thunder.length,1);
+  step(6);assert.ok(fx(a,BOLT).length>=4);
+  a.shift(9,12);step();
+  const hit=fx(a,BOLT)[0];
+  assert.deepEqual([hit.x,hit.z],[702,421]);
+});
+
+test('Firebreak burns a widening strip over 60 m, with one direct boss hit',()=>{
+  const {a,e,cast,pw,step,p,t}=game();
+  e.start('prairie',0,p,map);
+  let hits=0;
+  const damage=e.strike.bind(e);
+  e.strike=(...args)=>{const n=damage(...args);if(n)hits++;return n;};
+  t.area=1;cast('wave');step(29);
+  assert.equal(hits,1);
+  const wall=fx(a,WALL)[0];assert.ok(wall.r>10);
+  const slot=pw.b.subarray(84);
+  assert.equal(slot[3],2);
+  assert.ok(Math.abs(Math.hypot(slot[8]-slot[0],slot[9]-slot[1])-2*wall.r)<.01);
+  step(30);
+  assert.ok(p.z-a.wave.z>60);
+  assert.equal(hits,1);
+  assert.equal(fx(a,WALL).length,0);
+});
+
+test('Lance fires a third-shot volley and parry makes a timed cross without moving its caster',()=>{
+  const {a,e,cast,step,p,pw}=game();
+  cast('lance',26);
+  assert.equal(fx(a,PRISM).length,1);
+  assert.equal(fx(a,BEAM).length,1);
+  assert.equal(pw.active,-1);
+  e.start('prairie',0,p,map);
+  for(let i=0;i<130&&!(e.warning.active&&e.warning.progress>.85);i++)step();
+  cast('guard');for(let i=0;i<60&&!e.parry;i++)step();
+  assert.ok(e.parry);step(4);
+  assert.equal(fx(a,RIPOSTE).length,1);
+  assert.equal(e.playerHp,100);
+  assert.deepEqual([p.vx,p.vy,p.vz],[0,0,0]);
+  step(5);assert.ok(fx(a,EMBERS).length);
+});
+
+test('An astral attack alongside Freefall, Skystrike and Riposte fits the mobile batch',()=>{
+  const {a,p,e,cast,t,pad,step}=game();
+  cast('loop');e.start('snow',2,p,map);
+  const seen=new Set();
+  for(let frame=0;frame<150;frame++){
+    if(frame===53){t.spell='bolt';pad.down=pad.pressed=true;}
+    if(frame===92){a.quick=true;pad.down=false;pad.released=true;}
+    step();
+    let quads=0;
+    for(const effect of a.effects.slice(0,a.count)){
+      quads+=QUADS[effect.type];
+      seen.add(effect.type);
+    }
+    assert.ok(a.count<36&&quads<=512);
+  }
+  for(const type of [BOLT,PRISM,BEAM,RIPOSTE])assert.ok(seen.has(type));
 });

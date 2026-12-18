@@ -151,7 +151,12 @@ fn grainVertex(vi:u32, instance:u32) -> VOut {
   let rel=vec3f(offset.x+curve*offset.z*.43,offset.y*(.72+.28*curve),offset.z-curve*offset.x*.43);
   ${dense?`let wake=select(0.,smoothstep(180.,550.,dot(pt.vel,pt.vel)),packed);
   let lag=mix((rnd.x-.23)*select(.024,.004,packed),.008+.116*rnd.x*rnd.x,wake);
-  let pos=pt.pos+rel*(spread+.32*wake)-pt.vel*lag;`:'let pos=pt.pos+rel*spread-pt.vel*((rnd.x-.23)*select(.024,.004,packed));'}
+  // Lag is visual only. Clamp it to the parent tuft even if a guide
+  // moves across many metres in a single step. Keep all nine samples.
+  let tail=pt.vel*lag;
+  let limit=select(.62,1.12,plant);
+  let follow=tail*min(1.,limit*inverseSqrt(max(.00001,dot(tail,tail))));
+  let pos=pt.pos+rel*(spread+.32*wake)-follow;`:'let pos=pt.pos+rel*spread-pt.vel*((rnd.x-.23)*select(.024,.004,packed));'}
   let corner = vec2f(f32(vi&1u)*2.-1.,f32((vi>>1u)&1u)*2.-1.);
   let px=max(.001,distance(F.cam.xyz,pos)*F.misc.w);
   let minHalf=px*select(.70,.86,plant || packed);

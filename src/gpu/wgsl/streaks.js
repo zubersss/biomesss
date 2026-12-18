@@ -1,5 +1,6 @@
 import { FRAME, SKY } from './common.js';
 import { PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
+import { riftSegments, riftOutline } from '../../game/rift-shape.js';
 import { BOLT, PLAIN, ORB } from '../../game/powers.js';
 // Bolts of lightning, ball lightning and the rims of the holes of space: bright streaks drawn as ribbons that face the
 // eye, added to the picture. Every instance is one triangle strip of 2 x (SEG + 1) corners.
@@ -10,10 +11,11 @@ import { BOLT, PLAIN, ORB } from '../../game/powers.js';
 // flickers out; the first two of its branches end on the things it branched out onto, if it did. 48, 49: the rims of the way in (violet) and the way out (teal), an upright oval standing on the
 // ground, facing its way; 50, 51: their wide soft glow. 52, 53: ball lightning's core and glow, discs that face the
 // eye (a fan: the middle corner and the rim); 54: its arc now, 55..57: the crackle round it.
-export const STREAK_SEG = 28, STREAK_N = 58;
+export const STREAK_SEG = riftSegments, STREAK_N = 58;
 export const STREAKS = /* wgsl */`
 ${FRAME}
 ${SKY}
+${riftOutline}
 struct VOut { @builtin(position) pos : vec4f, @location(0) color : vec3f, @location(1) across : f32 }
 const SEG = ${STREAK_SEG};
 const LEAD = ${BOLT.lead.toFixed(3)};
@@ -152,14 +154,18 @@ fn chan(top : vec3f, end : vec3f, seed : f32, x : f32, amp : f32) -> vec3f {
     let yaw = select(F.worldx[1].x, F.worldx[1].y, (w % 2u) == 1u);
     let across0 = vec3f(cos(yaw), 0.0, sin(yaw)); let H = ${PORTAL_TALL} * h.w;
     let mid = vec3f(h.x, h.y + ${(0.5 - PORTAL_SINK).toFixed(3)} * H, h.z);
-    let a = k * 6.2831853 + F.cam.w * select(0.7, -0.7, (w % 2u) == 1u);
-    let wob = 1.0 + 0.03 * sin(a * 5.0 + F.cam.w * 3.0);
-    p = mid + across0 * (cos(a) * h.w * wob) + vec3f(0.0, sin(a) * 0.5 * H * wob, 0.0);
-    tang = normalize(across0 * (-sin(a) * h.w) + vec3f(0.0, cos(a) * 0.5 * H, 0.0));
-    let linked = 0.55 + 0.45 * F.fx.y;
-    let hue = select(vec3f(1.3, 0.75, 2.6), vec3f(0.45, 2.0, 1.9), (w % 2u) == 1u);
-    if (w < 2u) { width = 0.22; col = (hue * 0.6 + vec3f(1.6)) * 2.2 * linked; }
-    else { width = 1.6; col = hue * 0.9 * linked; }
+    let i=vi/2u;
+    let rim=seamCorner(i);
+    p=mid+across0*rim.x*h.w+vec3f(0.,rim.y*.5*H,0.);
+    let slope=seamCorner((i+1u)%u32(SEG))-seamCorner((i+u32(SEG)-1u)%u32(SEG));
+    tang=normalize(across0*slope.x+vec3f(0.,slope.y*1.1,0.));
+    let glint=.5+.5*sin(k*31.41593-F.cam.w*3.5);
+    let px=distance(F.cam.xyz,p)*F.misc.w;
+    let core=max(.016*h.w,1.25*px);
+    let hue=select(vec3f(.27,.67,1.),vec3f(.23,.92,.85),(w%2u)==1u);
+    let light=(.66+.34*F.fx.y)*(.54+1.6*glint*glint);
+    if(w<2u){width=core;col=(hue+vec3f(.52))*light*3.;}
+    else{width=max(4.*core,.126*h.w);col=hue*.47*light;}
     }
   }
   // (a bolt far off is no thinner than 0.9 pixel for its core and branches and 2.6 for its glow, half widths, dimmed

@@ -1,9 +1,13 @@
 // Opaque stonework and emissive seals share one small uniform allocation.
 // Both are batched into the existing HDR pass. No scene copies or post FX.
-import { layout, bindGroup, renderPipeline, uniformBuffer, L } from './util.js';
+import { layout, bindGroup, renderPipeline, uniformBuffer, texture2D, USE, L } from './util.js';
+import { seals, QUADS } from './wgsl/arcana.js';
 import { FRAME } from './wgsl/common.js';
 import { MAX_STONES } from '../game/keep.js';
-const STONE_START=40; // 20 spells, two vec4s each
+// One effect record per cast, one scalar per sub-quad. All effects and
+// the 176 stones fit inside a single minimum-size WebGPU uniform binding.
+const MAX_EFFECTS=36, MAX_QUADS=512, RUNS=3*MAX_EFFECTS;
+const STONE_START=RUNS+MAX_QUADS/4;
 const VECTORS=STONE_START+MAX_STONES*3;
 const COMMON=FRAME+/*wgsl*/`
 struct Book { rows: array<vec4f, ${VECTORS}> }
@@ -42,81 +46,58 @@ fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
   return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*.15),1.);
 }
 `;
-const SEALS=COMMON+/*wgsl*/`
-struct Out { @builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) @interpolate(flat) runeInfo:vec4f }
-@vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out{
-  let p=book.rows[ii*2u];let q=book.rows[ii*2u+1u];
-  let uv=quadCorner(vi);
-  let view=normalize(F.cam.xyz-p.xyz+vec3f(.0001,0,0));
-  let side=normalize(vec3f(view.z,0,-view.x)+vec3f(.00001,0,0));
-  let lift=cross(view,side);
-  let ofs=select(uv.x*side+uv.y*lift,vec3f(uv.x,0,uv.y),q.w>.5);
-  var o:Out;o.uv=uv;o.runeInfo=q;o.p=toClipWhole(p.xyz+ofs*p.w,p.xyz);return o;
-}
-fn stroke(d:f32,w:f32)->f32{return 1.-smoothstep(w*.32,w,abs(d));}
-@fragment fn fs(o:Out)->@location(0) vec4f{
-  let r=length(o.uv);
-  let w=clamp(fwidth(r),.006,.055);
-  if(r>=1.){discard;}
-  let mode=o.runeInfo.x;let t=F.cam.w;
-  let a=atan2(o.uv.y,o.uv.x+.000001);
-  let tint=select(select(vec3f(1.,.46,.09),vec3f(.19,.7,1.),o.runeInfo.y>.5),vec3f(1.,.105,.035),o.runeInfo.y>1.5);
-  var col=vec3f(0.);var opacity=0.;
-  if(mode==2. || mode==4.){
-    let n=o.uv*6.;
-    let lava=sin(n.x*2.+t*3.+cos(n.y*2.+t))+sin(n.y*2.3-t*3.+sin(n.x*1.7+t));
-    let bands=abs(lava+sin(n.x*3.+n.y*2.-t)*.65);
-    let rad=r+.032*lava+.018*sin(a*17.+t*5.);
-    let core=1.-smoothstep(.55,.72,rad);
-    let plasma=1.-smoothstep(0.,.34,bands);
-    col=tint*((1.-r)*(1.-r)*1.8+core*(.8+.54*bands)+plasma*3.*core)+mix(tint,vec3f(1.),.45)*plasma*core;
-    opacity=core*.96;
-    if(mode==4.){col*=.86;opacity*=.45;}
-  }else if(mode==1.){
-    let p=vec2f(a*4.4563+t,sqrt(max(0.,1.-r*r))*8.);
-    let grid=stroke(fract(p.x+p.y)-.5,.066)+stroke(fract(p.x-p.y)-.5,.066);
-    let edge=stroke(r-.935,.045);
-    col=tint*(edge*2.2+.38*grid*r+.24*r*r);opacity=.1*r+.25*edge;
-  }else{
-    let phase=a+t*.62;
-    let fold=abs(fract(phase*1.9098593)-.5);
-    let rays=stroke(fold,.038)*smoothstep(.25,.75,r);
-    let mark=stroke(abs(r-.77)+.21*fold-.078,w+.013);
-    let star=stroke(r-(.52+.15*cos(phase*6.)),w+.01);
-    let rings=stroke(r-.944,w+.014)+stroke(r-.906,w)+stroke(r-.66,w)+stroke(r-.25,w+.01);
-    if(mode==3.){
-      let d=r-.85-.033*sin(phase*8.)-.025*sin(a*13.-2.*t);
-      col=tint*(2.8*stroke(d,w+.032)+.24*mark+.45*stroke(d,.17)+.07);
-      opacity=(1.-smoothstep(.67,.94,r))*.8;
-    }else{
-      col=tint*(1.3*rings+.76*mark+.44*star+.46*rays+.09)*(1.-smoothstep(.95,1.,r));
-      opacity=.15*(1.-r);
+// One compact tile supplies three moving scales of convection for the sun,
+// fire front and gate. All sampling is local, with no scene colour reads.
+function convection(device){
+  const n=128, pixels=new Uint8Array(n*n*4), lattice=new Float32Array(n*n);
+  let seed=15673;
+  for(let i=0;i<lattice.length;i++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    lattice[i]=seed>>>24;
+  }
+  for(let c=0;c<4;c++){
+    const size=1<<c,mask=n/size-1;
+    for(let i=0;i<n*n;i++){
+      const x=(i%128)/size,y=(i>>7)/size;
+      const a=x|0,b=y|0,dx=x-a,dy=y-b;
+      const u=dx*dx*(3-2*dx),v=dy*dy*(3-2*dy),k=(a+1)&mask,h=((b+1)&mask)*n;
+      pixels[i*4+c]=((1-u)*lattice[b*n+a]+u*lattice[b*n+k])*(1-v)+((1-u)*lattice[h+a]+u*lattice[h+k])*v;
     }
   }
-  return vec4f(col,opacity)*o.runeInfo.z;
+  const t=texture2D(device,'spell currents',n,n,'rgba8unorm',USE.sampled);
+  device.queue.writeTexture({texture:t},pixels,{bytesPerRow:n*4},[n,n]);
+  return t;
 }
-`;
 export class ArcanaDraw {
   constructor(engine){this.e=engine;this.stones=this.n=0;}
   async load(format,depth) {
-    const d=this.e.device,l=layout(d,'arcana',[L.ubo(0,'v')]);
-    this.ubo=uniformBuffer(d,'arcana',4*VECTORS);this.bg=bindGroup(d,'arcana',l,[this.ubo]);
+    const d=this.e.device,l=layout(d,'arcana',[L.ubo(0,'v'),L.tex(1,'f'),L.samp(2,'f')]);
+    this.currents=convection(d);
+    const sampler=d.createSampler({addressModeU:'repeat',addressModeV:'repeat',magFilter:'linear',minFilter:'linear'});
+    this.ubo=uniformBuffer(d,'arcana',4*VECTORS);
+    this.bg=bindGroup(d,'arcana',l,[this.ubo,this.currents.view,sampler]);
     const blend={color:{srcFactor:'one',dstFactor:'one-minus-src-alpha'},alpha:{srcFactor:'one',dstFactor:'one-minus-src-alpha'}};
     this.block=await renderPipeline(d,'stone keep',[this.e.lFrame,l],BLOCK,{targets:[{format}],depth});
-    this.seal=await renderPipeline(d,'spell seals',[this.e.lFrame,l],SEALS,{targets:[{format,blend}],depth:{...depth,depthWriteEnabled:false}});
+    this.seal=await renderPipeline(d,'spell seals',[this.e.lFrame,l],COMMON+seals(RUNS),{targets:[{format,blend}],depth:{...depth,depthWriteEnabled:false}});
   }
-  destroy(){this.ubo?.destroy();}
+  destroy(){this.ubo?.destroy();this.currents?.destroy();}
   prepare(game,cam){
     this.stones=this.n=0;if(!game)return;
     const d=this.ubo.data;
     const rightX=Math.cos(cam.yaw),rightZ=Math.sin(cam.yaw);
     const slopeX=1/Math.abs(cam.proj[0]),slopeY=1/Math.abs(cam.proj[5]);
-    for(let i=0;i<game.count;i++){
+    for(let i=0;i<Math.min(MAX_EFFECTS,game.count);i++){
       const f=game.effects[i],x=f.x-cam.x,y=f.y-cam.y,z=f.z-cam.z;
-      if(x*cam.dx+y*cam.dy+z*cam.dz<-f.r)continue;
-      const o=this.n++*8;
+      const dx=f.dx||0,dy=f.dy||0,dz=f.dz||0;
+      const ahead=x*cam.dx+y*cam.dy+z*cam.dz;
+      if(f.alpha<=0||f.r<=0||ahead+Math.max(0,dx*cam.dx+dy*cam.dy+dz*cam.dz)<-2*f.r)continue;
+      const quads=QUADS[f.type]||1;
+      if(this.n+quads>MAX_QUADS)continue;
+      const o=i*12;
       d[o]=f.x;d[o+1]=f.y;d[o+2]=f.z;d[o+3]=f.r;
       d[o+4]=f.type;d[o+5]=f.tint;d[o+6]=f.alpha;d[o+7]=f.flat?1:0;
+      d[o+8]=dx;d[o+9]=dy;d[o+10]=dz;d[o+11]=f.phase||0;
+      for(let j=0;j<quads;j++)d[RUNS*4+this.n++]=64*i+j;
     }
     const k=game.keep;
     for(let i=0;i<k.n;i++){
@@ -132,7 +113,7 @@ export class ArcanaDraw {
       d[o+8]=Math.sin(b.pitch);d[o+9]=Math.cos(b.pitch);
       d[o+10]=Math.sin(b.yaw);d[o+11]=Math.cos(b.yaw);
     }
-    if(this.n||this.stones)this.e.device.queue.writeBuffer(this.ubo,0,d,0,this.stones?STONE_START*4+12*this.stones:8*this.n);
+    if(this.n||this.stones)this.e.device.queue.writeBuffer(this.ubo,0,d,0,this.stones?STONE_START*4+12*this.stones:RUNS*4+this.n);
   }
   solid(pass,c){
     if(this.stones){pass.setPipeline(this.block);pass.setBindGroup(1,this.bg);pass.draw(36,this.stones);c.draws++;c.tris+=12*this.stones;}

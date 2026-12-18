@@ -76,6 +76,7 @@
 // 0 slow, 1 fast forward, 2 rewind, 3 stopped.
 import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
+import { riftWidth } from './rift-shape.js';
 import { Sword } from './sword.js';
 import { SunLight, lightModes, reach, lightCharge } from './light.js';
 import { lantern, particleCarry, casterSafe, surge } from '../core/mobile.js';
@@ -816,7 +817,7 @@ export class Powers {
     const t = (x - p[o]) * Math.cos(yw) + (z - p[o + 1]) * Math.sin(yw);
     if (y === undefined) return Math.abs(t) < r;
     const H = PORTAL_TALL * r, h = y - p[10 + k] - (0.5 - PORTAL_SINK) * H;
-    return (t / r) ** 2 + (h / (0.5 * H)) ** 2 < 1;
+    return Math.abs(t) < r * riftWidth(h / (0.5 * H));
   }
   // Something gone into doorway k at (x, y, z), moving (vx, vz), comes out of the other's front: its place carried
   // by the pair (turned by turn = the other's facing - this one's + pi, the height by the grounds' difference), its

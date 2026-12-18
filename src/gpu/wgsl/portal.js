@@ -1,5 +1,6 @@
 import { FRAME, SKY, CLOUD_DIP } from './common.js';
 import { PORTAL_TALL, PORTAL_SINK } from '../../game/powers.js';
+import { riftSegments, riftOutline } from '../../game/rift-shape.js';
 import { SKY_PASS } from './terrain.js';
 // (the main sky's look under bent time, taken from its own shader so that the two skies always agree)
 const TIME_SKY = SKY_PASS.slice(SKY_PASS.indexOf('fn timeSky'), SKY_PASS.indexOf('// The sky where nothing stands'));
@@ -51,14 +52,15 @@ ${TIME_SKY}
 }
 `;
 
-// The doorways in the picture: each an upright oval (its foot sunk a little into the ground) filled, seen from its
+// The doorways in the picture: each an upright tear (its foot sunk a little into the ground) filled, seen from its
 // front, with the view through it (the picture drawn from the carried eye, read where this pixel falls in it), or a
 // swirl (no way out yet, too small or too far for the view, the governor's last step); from behind, a dim swirl.
 // Drawn first in the picture, writing depth, so that what stands behind a doorway is not painted at all. (Instances 0,
 // 1: the way in, the way out; OVAL_SEG triangles each, a fan round its middle.)
-export const OVAL_SEG = 40;
+export const OVAL_SEG = riftSegments;
 export const PORTAL_OVAL = /* wgsl */`
 ${FRAME}
+${riftOutline}
 @group(1) @binding(0) var tView : texture_2d<f32>;
 @group(1) @binding(1) var sView : sampler;
 // box: the view's box on the picture (ndc x0, y0, x1, y1); fill: the share of the view texture it fills (u, v),
@@ -78,31 +80,32 @@ const SEG = ${OVAL_SEG}u;
   let mid = foot + vec3f(0.0, ${(0.5 - PORTAL_SINK).toFixed(3)} * H, 0.0);
   let tri = vi / 3u; let corner = vi % 3u;
   var l = vec2f(0.0);
-  if (corner != 0u) { let a = f32(tri + corner - 1u) / f32(SEG) * 6.2831853; l = vec2f(cos(a), sin(a)); }
+  var edge=0.;
+  if(corner!=0u){l=seamCorner(tri+corner-1u);edge=1.;}
   // (a few centimetres off its plane, away from the eye: the ring of light drawn over it is not cut by it)
   let side = select(-1.0, 1.0, dot(F.cam.xyz - foot, n) >= 0.0);
   let p = mid + across * (l.x * h.w) + vec3f(0.0, l.y * 0.5 * H, 0.0) - n * side * 0.04;
-  o.pos = F.viewProj * vec4f(p, 1.0); o.local = l; o.front = side;
+  o.pos = F.viewProj * vec4f(p, 1.0); o.local = vec2f(edge,l.y); o.front = side;
   return o;
-}
-fn swirl(l : vec2f, which : f32, dim : f32) -> vec3f {
-  let d = length(l); let spin = select(1.0, -1.0, which > 0.5);
-  let arms = 0.5 + 0.5 * sin(atan2(l.y, l.x) * 3.0 + spin * F.cam.w * 2.5 + d * 9.0 * spin);
-  let hue = select(vec3f(0.55, 0.30, 1.0), vec3f(0.20, 0.85, 0.80), which > 0.5);
-  return mix(vec3f(0.012, 0.006, 0.024), hue * 0.45, arms * smoothstep(0.05, 0.95, d)) * dim;
 }
 @fragment fn fs(v : VOut) -> @location(0) vec4f {
   let front = v.front > 0.0;
-  let l = v.local; let d = length(l);
+  let d = v.local.x;
+  let l = vec2f(d,v.local.y);
+  let edge=smoothstep(.885,.996,d);
+  let dark=vec3f(.006,.019,.048);
+  let gleam=.5+.5*sin(l.y*12.+F.cam.w*2.8+v.which);
   if (front && abs(O.fill.z - v.which) < 0.5) {
     // where this pixel falls in the view's box, and so in the view's texture
     let ndc = vec2f(v.pos.x * F.viewport.z * 2.0 - 1.0, 1.0 - v.pos.y * F.viewport.w * 2.0);
     let t = (ndc - O.box.xy) / max(O.box.zw - O.box.xy, vec2f(1e-5));
-    let uv = clamp(vec2f(t.x, 1.0 - t.y), vec2f(0.0), vec2f(1.0)) * O.fill.xy;
+    // A small refraction hugs the tear. The path stays clear in the middle.
+    let lens=vec2f(.5)+(t-.5)*(1.-.085*edge*(.54+.46*gleam));
+    let uv = clamp(vec2f(lens.x, 1.0 - lens.y), vec2f(0.0), vec2f(1.0)) * O.fill.xy;
     let seen = textureSampleLevel(tView, sView, uv, 0.0).rgb;
-    // (a thin shimmer of the swirl at the rim, so the doorway reads as a doorway)
-    return vec4f(mix(seen, swirl(l, v.which, 1.0), smoothstep(0.86, 1.0, d) * 0.6), 1.0);
+    return vec4f(mix(seen,dark,edge*.95),1.);
   }
-  return vec4f(swirl(l, v.which, select(0.35, 1.0, front)), 1.0);
+  let veil=mix(vec3f(.03,.12,.29),vec3f(.21,.66,.88),gleam*.55+.33*(1.-d));
+  return vec4f(mix(veil,dark,edge)*select(.32,1.,front),1.);
 }
 `;

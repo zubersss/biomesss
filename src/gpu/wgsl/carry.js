@@ -51,8 +51,9 @@ export const carryStep = /* wgsl */`
     let r=f32(seed&65535u)/65536.;
     if(fract(r*139.7)>=U.rainAt.z){return;}
     var theta=f32(seed>>16u)*(6.283185/65536.);
-    ${dense?`// Narrower currents draw material from arcs of the same terrain.
-    if(incoming){theta=time*.85+1.570796*floor(theta*.63662)+.33*fract(theta*1.21);}`:''}
+    ${dense?`// Offset a continuous ring of incoming debris. Quantising this
+    // angle placed thousands of grains on four narrow spokes.
+    if(incoming){theta+=.27*sin(3.*theta+time*.85)+.43*(r-.5);}`:''}
     let at=centre+vec2f(cos(theta),sin(theta))*reach*(.27+.56*sqrt(r));
     if(any(at<vec2f(0.)) || any(at>=vec2f(size)) || distance(at,cam.xz)>116.){return;}
     let uv=at/size;
@@ -151,7 +152,9 @@ export const carryStep = /* wgsl */`
       let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
       if(travel.w>select(delay,delay*.68+.21,grit)){
         let radial=offset/max(.18,dist);
-        let breeze=travel.xyz/tick;
+        // The centre displacement uses world time. A slowed particle
+        // must not turn this into a launch proportional to 1/localTime.
+        let breeze=travel.xyz/max(dt,.001);
         let slip=mix(1.4,6.7,fract(own*37.1));
         let lift=select((h-.34)*3.5,-3.-2.*j,grit);
         pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
@@ -229,7 +232,12 @@ export const carryStep = /* wgsl */`
   if(any(pos.xz<vec2f(0.)) || any(pos.xz>=vec2f(size)) ||
      distance(pos.xz,cam.xz)>${surge?'select(120.,196.,packed && hold.z==3.)':'120.'}){return;}
   pos.y=max(pos.y,base+.05);
-  let v=(pos-pt.pos)/max(.00001,tick);
+  // Recover the velocity in the moving frame. Aim updates move the
+  // constraint, not the underlying wind, especially after a hitch.
+  let translation=stepCentre*factor;
+  let frameV=translation/max(.001,dt);
+  let inherit=select(min(1.,12.*inverseSqrt(max(.001,dot(frameV,frameV)))),1.,hold.z==3. || !capture);
+  let v=(pos-pt.pos-translation)/max(.001,tick)+frameV*inherit;
   // Existing debris ages more slowly while carried. Only the small reserve
   // is sustained. A long hold in a storm must not retain every raindrop.
   var life=select(pt.life,pt.life-16.,bound)-tick*select(1.,.67,dry && grip>.23);

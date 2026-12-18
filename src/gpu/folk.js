@@ -4,7 +4,7 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
-import { wildlife, wildHerd, village, homes, sameHomes } from '../core/mobile.js';
+import { wildlife, wildHerd, village, homes, sameHomes, fieldTexture } from '../core/mobile.js';
 import { loadVillage, HomeRows, localOutfit } from './homes.js';
 import { dressPeople, outfitIndex, outfits } from './village-models.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
@@ -1049,7 +1049,7 @@ export class FolkDraw {
     const sim = engine.sim, VB = GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST;
     // (and what the simulation has done to the land, so a field shows the fire, the flood or the snow on it)
     this.vLayout = layout(device, 'villages', [L.ubo(0, 'vf'), L.tex(1, 'vf'), L.samp(2, 'vf'), L.tex(3, 'v', 'unfilterable-float'), L.tex(4, 'v', 'uint'),
-      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, 'v'), L.samp(10, 'v')]);
+      L.tex(5, 'f'), L.tex(6, 'f'), L.tex(7, 'f'), L.tex(8, 'f'), L.tex(9, fieldTexture?'vf':'v'), L.samp(10, fieldTexture?'vf':'v')]);
     this.vGroups = [];
     for (let k = 0; k < Sim.SCHEDULES; k++) for (let c = 0; c < Sim.CYCLE; c++)
       this.vGroups.push(bindGroup(device, `villages ${k}.${c}`, this.vLayout, [this.ubo, sim.viewAt('Sh', c, k), engine.sLin, sim.viewAt('H', c, k), engine.worldTex.view,

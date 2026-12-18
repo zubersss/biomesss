@@ -10,12 +10,12 @@ Use the spellbook to switch between the twelve existing elements, new spells and
 | --- | --- | --- |
 | Riposte | Tap just before impact to raise a short ward. A hit inside the window triggers a crossed counterstrike. | 1, 5 |
 | Freefall | Cast at the ground. Walk into the lower gate, fall back through and steer out sideways, or fly out. Loose blocks can fall through too. | 2 |
-| Rift | Tap two points, then enter either doorway from the side that faced you when you placed it. | 3 |
+| Rift | Tap two points, then walk through the wide part of the blue opening. The narrow tips block passage. Enter from the side that faced you when you placed it. | 3 |
 | Raise Keep | Summon a practice tower in open ground. Recast to replace it. | 4, practice target |
 | Sever | Aim through the tower or a house and tap to shear it. | 4 |
-| Skystrike | Hold for up to 1.6 seconds to grow the target seal, then release lightning. | 4 |
-| Sunfall | Hold for up to 1.6 seconds and release a molten sphere. Aim where the boss will be when it lands. | 1, 4 |
-| Star Lance | Tap or hold for a repeating beam. | 4, 5 |
+| Skystrike | Hold for up to 1.2 seconds to grow the blue seals. Release for a branching bolt with one impact. | 4 |
+| Sunfall | Hold for up to 1.6 seconds. The star grows beside you before arcing into the marked spot. Lead moving targets. | 1, 4 |
+| Star Lance | Hold for repeated fire. Every third shot adds a volley. | 4, 5 |
 | Firebreak | Send a widening front of fire across the terrain. | 1 |
 
 ## 2. Destruction
@@ -34,6 +34,8 @@ Break the practice tower at different heights. Test a side cut, a second hit on 
 Watch the target area during windup. Dodge, guard or fly clear, then attack during recovery. Attacks intensify as health falls. Use elemental weaknesses, the sword or the new spells. Recover with Bloom. Check victory, defeat, retry, withdrawal and leaving the area. Keep the original animal pack.
 
 Tap the separate **Guard** button or press **R** to counter during another spell. Open **Bosses** during a fight, or check the result screen, for the measured frame rate, 95th percentile frame interval and late frames. Long frames count above 41.7 ms. The readout caps intervals at 200 ms for the percentile.
+
+The gallery uses the same vertex data and joint transforms as the game. The Blender sources are in `tools/guardians`. Each guardian uploads its own geometry on selection, with at most 32 joints and 4,608 triangles. Render the gallery again with `node tools/guardians/gallery.mjs` after pose or mesh changes.
 
 ## 4. Sound
 

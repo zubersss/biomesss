@@ -1,4 +1,5 @@
 import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } from '../../game/powers.js';
+import { widths as riftWidths } from '../../game/rift-shape.js';
 import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry, casterSafe, dense } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
@@ -2151,7 +2152,10 @@ fn portalPass(p0 : vec3f, p1 : vec3f, v : vec3f, k : f32) -> vec4f {
   if (!(s0 > 0.0 && s1 <= 0.0)) { return vec4f(0.0); }
   let r = U.portal[0].z / ${PORTAL_DISK}; let H = ${PORTAL_TALL} * r; let ga = surface(a).x;
   let along = dot(p1.xz - a, t) / r; let up = (p1.y - ga - ${(0.5 - PORTAL_SINK).toFixed(3)} * H) / (0.5 * H);
-  if (along * along + up * up >= 1.0) { return vec4f(0.0); }
+  let edge=array<f32,${riftWidths.length}>(${riftWidths.map(v=>v.toFixed(3)).join(',')});
+  let row=clamp(up+1.,0.,2.)*${(riftWidths.length-1)/2}.;
+  let low=min(u32(row),${riftWidths.length-2}u);
+  if(abs(along)>=mix(edge[low],edge[low+1u],row-f32(low))){return vec4f(0.);}
   let turn = yb - ya + 3.14159265; let c = cos(turn); let s = sin(turn); let o = p1.xz - a;
   let q = b + vec2f(o.x * c - o.y * s, o.x * s + o.y * c);
   return vec4f(q.x, p1.y - ga + surface(b).x, q.y, 1.0);

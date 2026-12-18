@@ -7,6 +7,7 @@ import { BOLT, ORB } from '../../game/powers.js';
 import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze, meadowAir } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 import { fieldLight } from './breeze.js';
+import { fieldTexture } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -1375,7 +1376,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         'let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));'}
         ${fieldLight ? `// Preserve scattered groups in the 100–300 m view without
         // turning the spaces between them into a solid colour.
-        let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);` :
+        ${fieldTexture ? `// Keep the strong colour on small groups of heads.
+        // Between groups the leaf colour shows through, especially at 150 m.
+        let cluster=smoothstep(.51,.85,nMid.a*.53+nFar.g*.19+nMid.b*.28);
+        let grouping=mix(bed,cluster,.63*smoothstep(.22,.75,px)*(1.-smoothstep(1.7,4.,px)));
+        let flecks=(.009+.52*grouping*grouping)*patchWeight*min(1.,1.42*B.x);` :
+        'let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);'}` :
         'let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);'}
         ${breeze ? `// Filter the colour boundary as more roots share a pixel.
         let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(nMid.b));
@@ -1619,6 +1625,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     } else if (isJungle) {
       pTile = 7u; pScale = 3.6; pNrmW = 0.62; pAlbW = 0.86;
     }
+    ${fieldTexture && relief ? `// The prairie uses the thatch layer in this slot.
+    // Rebase at the camera so fine straw stays fixed even 10 km from home.
+    if(pTile==7u && F.grass[0].w>0.){
+      let origin=floor(F.cam.xz);
+      pCoord=v.detailOffset+fract(F.cam.xz)+fract((F.world.xy+origin)/pScale)*pScale;
+      pNrmW=.74;
+    }` : ''}
     // Triplanar cliff projection + anti-tiling macro warp eliminates grid repeat & vertical UV stretch!
     let warpAmt = select(0.45, 0.16, pTile == 0u);
     var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
@@ -1645,7 +1658,14 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // then hand back to the hillside colours before the texture ends.
     let localRelief=clamp((pb.h-.5)*.40-(1.-pb.ao)*.21,-.21,.17);
     let material=mix(pbrTint,pbrMatch,.68)*(1.+localRelief);
-    c=mix(c,material,pbrK*pAlbW);` :
+    ${fieldTexture?`if(pTile==7u && F.grass[0].w>0.){
+      // Retain the dry fibre relief without covering green plants in brown.
+      let blades=clamp(canopy,0.,1.);
+      let fibre=clamp((pb.h-.5)*.64+(pb.ao-.81)*.29+(pbrLuma-.05)*1.8,-.33,.37);
+      let bed=mix(material,c*(1.+fibre),.25+.59*blades);
+      c=mix(c,bed,pbrK*pAlbW);
+    }else{`:''}
+    c=mix(c,material,pbrK*pAlbW);${fieldTexture?'}':''}` :
     'c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);'}
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
     let pNx = pb.nrm.x * pNrmW * pbrK;

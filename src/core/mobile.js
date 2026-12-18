@@ -119,6 +119,10 @@ export const meadowAir = mobileLand && meadowLight && breeze &&
 export const meadowTone = meadowAir &&
   (q.get('meadowtone') ?? (!q.has('v') || Number(q.get('v'))>=1229 ? '1' : '0')) !== '0';
 export const villageDetail = release21('villagedetail');
+const release30 = name => (q.get(name) ?? (!q.has('v') || Number(q.get('v'))>=1230 ? '1' : '0')) !== '0';
+export const grainContact = grainFlow && release30('graincontact');
+export const houseTone = sameHomes && villageDetail && release30('housetone');
+export const fieldTexture = meadowTone && release30('fieldtexture');
 export const joinery = sameHomes && villageDetail &&
   (q.get('joinery') ?? (!q.has('v') || Number(q.get('v'))>=1222 ? '1' : '0')) !== '0';
 export const eaves = joinery &&
