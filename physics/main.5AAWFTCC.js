@@ -150,6 +150,7 @@ import {
   fronts,
   gatherReach,
   gpuLight,
+  grainFlow,
   grainMotion,
   grainWork,
   grains,
@@ -232,7 +233,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.EXON6KBU.js";
+} from "./chunk.5OJUWYLV.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -10702,7 +10703,8 @@ fn travellerShade(ray:vec3f,len:f32)->f32{
 );
 
 // src/gpu/wgsl/common.js
-var FRAME_FLOATS = (lantern ? 868 : lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
+var GRAIN_FRAME = lantern ? 868 : lightPower ? 864 : 608;
+var FRAME_FLOATS = GRAIN_FRAME + (grainFlow ? 16 : 0) + (castShadow ? SHADOW_FLOATS : 0);
 var QS = typeof location !== "undefined" ? new URLSearchParams(location.search) : null;
 var CRISP = (() => {
   const v = QS && QS.get("cl_crisp");
@@ -10816,6 +10818,7 @@ struct Frame {
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower ? "lampMask : array<vec4u,64>," : ""}
   ${lantern ? "zone : vec4f," : ""}
+  ${grainFlow ? "grainStep : array<vec4f,4>," : ""}
   ${castShadow ? "caster : array<vec4f,9>," : ""}
 }
 @group(0) @binding(0) var<uniform> F : Frame;
@@ -11387,9 +11390,11 @@ var PowderClock = class {
   constructor() {
     this.sums = new Float32Array(BANKS * 8);
     this.last = 0;
+    if (grainFlow) this.travel = new Float32Array(BANKS * 3);
   }
   reset() {
     this.sums.fill(0);
+    this.travel?.fill(0);
     this.last = 0;
   }
   // Reuse the same old-centre match as the main particle pool. A
@@ -11397,6 +11402,7 @@ var PowderClock = class {
   match(matches, resetBall) {
     if ((matches === 9 || matches === 1 || matches === 8 || matches === 0) && matches === this.last && !resetBall) return;
     this.last = matches;
+    if (resetBall) this.travel?.fill(0);
     const u = this.sums, first = matches & 3, second = matches >> 2;
     for (let i = 0; i < u.length; i += 8) {
       if (resetBall) u[i] = u[i + 1] = u[i + 2] = 0;
@@ -11415,10 +11421,29 @@ var PowderClock = class {
         const d = j < 3 ? u[travel + j] : j === 3 ? dt : u[whirl + j - 4];
         a[index + j] += d;
         if (n === bank2) {
+          if (this.travel && j < 3) this.travel[n * 3 + j] = a[index + j];
           u[at + j] = a[index + j];
           a[index + j] = 0;
         }
       }
+    }
+  }
+  // Draw each grain between its last two simulated positions. Translation
+  // of the ball itself must arrive now, including a throw that changes
+  // direction. Add back the unfinished part of its last bank interval plus
+  // subsequent motion. The frame uniform is written before the next step.
+  presentation(frame2, at, steps, nextBall) {
+    const tick = nextBall ? steps : Math.max(0, steps - 1);
+    const reset = nextBall?.discontinuous;
+    for (let n = 0; n < BANKS; n++) {
+      const age = (tick + BANKS - n) % BANKS;
+      const remaining = (BANKS - 1 - age) / BANKS;
+      for (let j = 0; j < 3; j++) {
+        const pending = (reset ? 0 : this.sums[8 * n + j]) + (nextBall ? nextBall.data[8 + j] : 0);
+        const carry2 = nextBall && age === 0 ? pending : reset ? 0 : this.travel[3 * n + j];
+        frame2[at + 4 * n + j] = remaining * carry2 + (nextBall && age === 0 ? 0 : pending);
+      }
+      frame2[at + 4 * n + 3] = -remaining;
     }
   }
 };
@@ -11444,7 +11469,8 @@ function drawPowder(pass, sim) {
 }
 
 // src/gpu/wgsl/drift.js
-var driftStep = (shared) => (
+var CLOCK_HZ = 3840;
+var driftStep = (shared, flow = grainFlow) => (
   /* wgsl */
   `
 var<workgroup> living:atomic<u32>;
@@ -11453,6 +11479,10 @@ ${shared ? "var<workgroup> heightA:f32; var<workgroup> heightB:f32;" : ""}
 const VORTEX=36.;
 const PACKED=40.;
 const MOTE=32.;
+${flow ? `fn grainStamp(kind:f32,dt:f32,hit:bool)->f32{
+  let ticks=u32(round(dt*${CLOCK_HZ}.));
+  return bitcast<f32>((bitcast<u32>(kind)&0xfffff800u) | ticks | select(0u,1024u,hit));
+}` : ""}
 // One workgroup owns at most 64 grains. Its two local counters fit
 // comfortably in a single word. The global counters remain full u32s.
 fn countLive(locked:bool){
@@ -11550,6 +11580,7 @@ fn driftGrain(local:u32, bank:u32){
   let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
   if(rate.y>.3 || dt<=0.){
     if(fresh){parts[i].life=0.;return;}
+    ${flow ? "parts[i].kind=grainStamp(p.kind,0.,false);" : ""}
     countLive(p.life>=VORTEX);
     return;
   }
@@ -11615,7 +11646,10 @@ fn driftGrain(local:u32, bank:u32){
     if(held || column){
       let norm=offset*inverseSqrt(max(.05,dist2));
       p.vel*=select(.74,.47,heavy);
-      if(held){p.vel+=norm*(1.+6.*j);}
+      ${flow ? `// The last few frames of flight have already been displayed.
+      // Commit that travel once when the throw expires. The old centre
+      // has been cleared, so do not kick grains away from world zero.
+      if(p.life==44. && ball.w<=0.){p.pos+=shift;}else ` : ""}if(held){p.vel+=norm*(1.+6.*j);}
       p.life=7.+23.*a;
     }
     let uv=q/span;
@@ -11630,19 +11664,21 @@ fn driftGrain(local:u32, bank:u32){
     p.life=max(0.,p.life-dt);
     light=.31+.55*c;
   }
+  ${flow ? "var bounced=false;" : ""}
   if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
      (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
     p.life=0.;
   }else if(p.life<PACKED || !held || dist2>ball.w*ball.w*2.56){
     let floorY=bil(tH,p.pos.xz).x;
     if(p.pos.y<floorY+.018){
+      ${flow ? "bounced=true;" : ""}
       let lift=select(.28+.7*j,.10+.23*j,heavy);
       p.vel=vec3f(p.vel.x*.55,max(-p.vel.y*.23,lift),p.vel.z*.55);
       p.pos.y=floorY+.018;
       light*=.66;
     }
   }
-  p.kind=material+light;
+  p.kind=${flow ? "grainStamp(material+light,dt,bounced)" : "material+light"};
   parts[i]=p;
   if(p.life>0.){countLive(p.life>=VORTEX);}
 }
@@ -11839,13 +11875,26 @@ fn powder(id:u32){
 }
 `
 );
-function powderDraw(struct, trim = grainWork) {
+var grainPosition = (
+  /* wgsl */
+  `
+fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
+  if(p.life==32.){return p.pos+p.vel*age;}
+  let bits=bitcast<u32>(p.kind);
+  let dt=f32(bits&1023u)*(1./${CLOCK_HZ}.);
+  let v=select(p.vel,vec3f(p.vel.x,0.,p.vel.z)*(1./.55),(bits&1024u)!=0u);
+  let travel=select(vec3f(0.),step.xyz,p.life>=40. && dt>0.);
+  return p.pos+v*(dt*step.w)+travel;
+}`
+);
+function powderDraw(struct, trim = grainWork, flow = grainFlow) {
   const clipDepth = trim ? "o.clip.w<=.6 || o.clip.w>=220." : "o.clip.w<=.35";
   return (
     /* wgsl */
     `
 ${FRAME}
 ${struct}
+${flow ? grainPosition : ""}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
 ${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
@@ -11864,7 +11913,7 @@ ${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  ${longDrift ? `${grainMotion ? `// A constrained grain's velocity spans its previous bank interval.
+  ${longDrift ? `${flow ? "let pos=grainPosition(p,F.grainStep[bank],age);" : grainMotion ? `// A constrained grain's velocity spans its previous bank interval.
   // Reconstruct the last chord in quarters. Projecting that chord ahead
   // would overshoot a turn and snap back on the next bank update.
   // Linear throws (44) keep direct prediction, preserving launch speed.
@@ -14320,7 +14369,7 @@ fn fieldAt(q : vec2f) -> f32 {
 `
 );
 var POWDER = POWDER_COUNT ? PARTICLE_HEADER + powderStep : "";
-var directBankShader = () => PARTICLE_HEADER + driftStep(false);
+var directBankShader = (flow) => PARTICLE_HEADER + driftStep(false, flow);
 var PARTICLE_ENTRY = PARTICLE_HEADER + /* wgsl */
 `
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) groups : vec3u) {
@@ -17344,9 +17393,11 @@ var Sim = class _Sim {
                 this.carryReady = true;
                 if (POWDER) {
                   try {
-                    const grains2 = await grainPipeline(grainWork, (shared) => compile(" independent grains", grainWork && !shared ? directBankShader() : POWDER));
+                    const trial = grainWork || grainFlow;
+                    const grains2 = await grainPipeline(trial, (active2) => compile(" independent grains", trial && !active2 ? directBankShader(false) : POWDER));
                     this.powderPipeline = grains2.pipeline;
-                    this.sharedWhirl = grains2.optimized;
+                    this.sharedWhirl = grainWork && grains2.optimized;
+                    this.grainFlow = grainFlow && grains2.optimized;
                   } catch (error) {
                     if (!particleDriverError(error)) throw error;
                     console.warn("Fine grains unavailable on this adapter", error);
@@ -48699,9 +48750,10 @@ var Engine = class {
     this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), { ...particleDraw, topology: "triangle-strip" });
     if (this.sim.powderPipeline) {
       try {
-        const points = await grainPipeline(grainWork, (trim) => renderPipeline(device, "individual grains", [this.lFrame, this.lParts], powderDraw(PARTICLE_STRUCT, trim), { ...particleDraw, topology: "point-list" }));
+        const points = await grainPipeline(grainWork || this.sim.grainFlow, (active2) => renderPipeline(device, "individual grains", [this.lFrame, this.lParts], powderDraw(PARTICLE_STRUCT, active2 && grainWork, active2 && this.sim.grainFlow), { ...particleDraw, topology: "point-list" }));
         this.pPowder = points.pipeline;
-        this.trimGrains = points.optimized;
+        this.trimGrains = grainWork && points.optimized;
+        this.grainFlow = this.sim.grainFlow && points.optimized;
       } catch (error) {
         if (!particleDriverError(error)) throw error;
         this.sim.powderPipeline = null;
@@ -49180,6 +49232,12 @@ var Engine = class {
     this.robe.step(scene2.dt || 1 / 30, pl, fu);
     this.traveller?.step(this, scene2, fu);
     if (castShadow && u[603] > 0) writeCaster(u, this.parts.figure && this.traveller?.motion, pl.yaw);
+    if (this.grainFlow) this.sim.powderClock.presentation(
+      u,
+      GRAIN_FRAME,
+      this.sim.steps,
+      this.parts.sim ? scene2.world.particleBall : null
+    );
     device.queue.writeBuffer(this.frameUBO, 0, u);
     const portals = scene2.world && scene2.world.portals;
     this.portal.prepare(portals, u, cam, w, h);
@@ -60886,7 +60944,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.PSQY2ICG.js"),
+    import("./fallback.YBXGZ2VF.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -62082,7 +62140,7 @@ async function startBenchmark(kind) {
         ...dawn ? [`Particle detail \xB7 dense=${+dense} selfgravity=${+!casterSafe}`] : [],
         ...dense ? [`Peak carried \xB7 ${engine.sim.peakCarried} simulated \xB7 peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : [],
         ...engine.sim.powderPipeline ? [`Independent grains \xB7 limit ${engine.sim.particleSlots - engine.sim.maxParticles} \xB7 peak live ${engine.sim.powderPeak} \xB7 peak under force ${engine.sim.powderBound} \xB7 current ${engine.sim.powderAlive}${engine.sim.powderClock ? " \xB7 4 banks \xB7 102400 points max \xB7 30 s drift" : ""}`] : [],
-        ...engine.sim.powderPipeline && engine.sim.powderClock ? [`Grain shaders \xB7 shared Whirl heights ${+!!engine.sim.sharedWhirl} \xB7 skip transparent points ${+!!engine.trimGrains}`] : [],
+        ...engine.sim.powderPipeline && engine.sim.powderClock ? [`Grain shaders \xB7 shared Whirl heights ${+!!engine.sim.sharedWhirl} \xB7 skip transparent points ${+!!engine.trimGrains} \xB7 grainflow=${+!!engine.grainFlow}`] : [],
         ...dense ? [`Gather and Whirl \xB7 swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} \xB7 peak groups ${engine.sim.peakTufts} \xB7 ${FLECKS} flecks per texture${surge ? " or " + SAND_FLECKS + " on sand" : ""} (shared motion)`] : [],
         ...engine.skyBudget ? [`Cloud ray savings \xB7 peak level ${engine.skyBudget.peak}/2 \xB7 finish ${engine.skyBudget.level}/2`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],

@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b141d">
 <title>Biomesss · Particle motion</title>
 <link rel="icon" href="../../icon-192.png">
-<link rel="stylesheet" href="../compare.css?v=1226">
+<link rel="stylesheet" href="../compare.css?v=1228">
 </head>
 <body>
 <header>
@@ -25,6 +25,7 @@
   <nav class="choose" aria-label="Powers">
     <button data-key="vortex">Fine swirl</button>
     <button data-key="centre">Packed core</button>
+    <button data-key="toss">Throw</button>
     <button data-key="whirl">Whirl</button>
     <button data-key="gather">Gather</button>
     <button data-key="up">Lift</button>
@@ -50,7 +51,7 @@
 </main>
 <section id="flow" aria-labelledby="flow-title">
   <h2 id="flow-title">Phone performance</h2>
-  <p>Fly the same one-minute route with each setting. The trial changes how the GPU handles grains and keeps the same particle limit. Compare late frames during Whirl, Gather and both throws.</p>
+  <p>Compare late frames during Whirl, Gather and both throws. The links below test a separate GPU optimization from build 1226. Both settings keep the same particle limit.</p>
   <div class="test-links">
     <strong>Prairie</strong>
     <a aria-label="Prairie standard" href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=0">Standard ↗</a>
@@ -62,8 +63,9 @@
 </section>
 <footer>
   <span>WebGPU paths on flat ground · 384 particles per view</span>
+  <a href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1228">Test the latest throws ↗</a>
   <a href="../../?place=jungle&amp;dawn=1&amp;hour=night&amp;bench=flow">Night jungle test ↗</a>
 </footer>
-<script type="module" src="motion.js?v=1224"></script>
+<script type="module" src="motion.js?v=1228"></script>
 </body>
 </html>

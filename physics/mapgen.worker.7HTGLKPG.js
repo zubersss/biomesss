@@ -3495,6 +3495,7 @@ var release21 = (name) => (q.get(name) ?? (!q.has("v") || Number(q.get("v")) >= 
 var longDrift = fineDust && release21("longdrift");
 var grainMotion = longDrift && (q.get("grainmotion") ?? (!q.has("v") || Number(q.get("v")) >= 1224 ? "1" : "0")) !== "0";
 var grainWork = grainMotion && q.get("grainwork") === "1";
+var grainFlow = grainMotion && (q.get("grainflow") ?? (!q.has("v") || Number(q.get("v")) >= 1228 ? "1" : "0")) !== "0";
 var wildHerd = release21("wildherd");
 var meadowLight = release21("meadowlight");
 var meadowAir = mobileLand && meadowLight && breeze && (q.get("meadowair") ?? (!q.has("v") || Number(q.get("v")) >= 1225 ? "1" : "0")) !== "0";

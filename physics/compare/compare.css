@@ -84,6 +84,8 @@ figcaption { position: absolute; inset: 10px auto auto 14px; font-weight: 600; f
 output { font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 600; white-space: nowrap }
 #state { min-width: 64px }
 @media (max-width: 760px) {
+  .motion .choose { display: grid; grid-template-columns: repeat(4,1fr); align-items: stretch }
+  .motion .choose button { max-width: none }
   header { min-height: 54px }
   a, button { font-size: 14px }
   h1 { font-size: 28px }
