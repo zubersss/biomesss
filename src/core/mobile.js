@@ -116,6 +116,8 @@ export const wildHerd = release21('wildherd');
 export const meadowLight = release21('meadowlight');
 export const meadowAir = mobileLand && meadowLight && breeze &&
   (q.get('meadowair') ?? (!q.has('v') || Number(q.get('v'))>=1225 ? '1' : '0')) !== '0';
+export const meadowTone = meadowAir &&
+  (q.get('meadowtone') ?? (!q.has('v') || Number(q.get('v'))>=1229 ? '1' : '0')) !== '0';
 export const villageDetail = release21('villagedetail');
 export const joinery = sameHomes && villageDetail &&
   (q.get('joinery') ?? (!q.has('v') || Number(q.get('v'))>=1222 ? '1' : '0')) !== '0';

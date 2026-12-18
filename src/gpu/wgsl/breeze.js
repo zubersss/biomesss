@@ -1,10 +1,12 @@
-import { breeze, meadowLight, meadowAir } from '../../core/mobile.js';
+import { breeze, meadowLight, meadowAir, meadowTone } from '../../core/mobile.js';
 
 export const fieldLight = meadowLight && breeze;
 
 // Use identical pigment and gust thresholds on the actual blade and the
 // cover left at its feet. This also keeps the outer ring a match in flight.
-const oatTip = 'mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)';
+const oatTip = meadowTone ?
+  'mix(select(vec3f(.358,.549,.069),vec3f(.228,.434,.105),F.grass[0].w>0.),select(vec3f(.78,.596,.166),vec3f(.694,.51,.153),F.grass[0].w>0.),dry)' :
+  'mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)';
 const crest = lean => `smoothstep(.12,.51,length(${lean}))`;
 
 // One moving wind field for the flower stems, the three grass meshes and

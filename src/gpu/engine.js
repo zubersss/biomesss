@@ -19,7 +19,7 @@ import { MoteField, MOTE_FLOATS } from '../core/motes.js';
 import { motes } from '../core/mobile.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower, castShadow, grains, lantern, sward, dense, swarm, skyRelief, grainWork } from '../core/mobile.js';
+import { scatter, lightPower, castShadow, grains, lantern, sward, dense, swarm, skyRelief, grainWork, meadowTone } from '../core/mobile.js';
 import { tuftView } from './tufts.js';
 import { grainBuffer, CARD_COMMAND } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
@@ -246,6 +246,8 @@ export class Engine {
     // ---- this place's tall grass: green and dry (every place: bloom grows it anywhere)
     this.grass = new Float32Array(8);
     { const gs = map.meta.grass || {}; this.grass.set(gs.green || [0.16, 0.30, 0.07], 0); this.grass.set(gs.dry || [0.56, 0.50, 0.22], 4); this.grass[7] = 1; }
+    // One prairie palette for blades, their ground cover and detached litter.
+    if (meadowTone && map.meta.id==='prairie') this.grass.set([.043,.192,.058,1,.43,.308,.109,1]);
     // ---- terrain
     // (a place that is a world: map.world = { size, x0, z0: the window's corner in it, coarse: { n, data } the whole
     // world at a coarse grain, packed (see stream.js) })

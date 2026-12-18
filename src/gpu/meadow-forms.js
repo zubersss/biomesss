@@ -1,6 +1,6 @@
 // Adapted from Quaternius Stylized Nature MegaKit. See tools/aaa/prepare-fields.mjs.
 import shapes from './meadow-shapes.json' with {type:'json'};
-import { sward, breeze, meadowLight } from '../core/mobile.js';
+import { sward, breeze, meadowLight, meadowTone } from '../core/mobile.js';
 
 // The stem joint is shared with the blade. Store across, rise and
 // distance along the rib in the three free leaf attributes. The same
@@ -43,7 +43,12 @@ export function fieldBlades(m,level,wild=false) {
     const twist=meadowLight && ribbons ? .78*Math.sin(i*2.4+.7) : 0;
     const point=(a,b,t,w,s,seed=0)=>{
       const skew=twist*t*w;
-      return m.vert(a*.00136+u*w-v*skew,t*height,b*.00136+v*w+u*skew,s,seed,0,0,0,i,t);
+      // The horizontal normal follows the blade's twist. Store it in
+      // the unused head depth and petal order once at mesh creation.
+      const turn=twist*t;
+      const inv=meadowTone ? 1/(width*Math.sqrt(1+turn*turn)) : 0;
+      return m.vert(a*.00136+u*w-v*skew,t*height,b*.00136+v*w+u*skew,
+        s,seed,(-v-u*turn)*inv,0,(u-v*turn)*inv,i,t);
     };
     const a=point(x,z,0,-1,-1), b=point(x,z,0,1,1);
     if(i<curved) {
@@ -90,7 +95,7 @@ export function fieldSpray(m,level,outer,wild=false) {
     const source=(i%2 ? shapes.thin : shapes.tall)[i];
     const height=(sward && wild ? .46 : .36)+.62*source[6]*.001;
     const w=width*(.85+.09*(i%4));
-    const vert=(ox,t,oz,across)=>m.vert(ox,t,oz,across,0,0,0,1,i,t);
+    const vert=(ox,t,oz,across)=>m.vert(ox,t,oz,across,0,meadowTone?-v:0,0,meadowTone?u:1,i,t);
     m.tri(vert(x-w*u,0,z-w*v,-1), vert(x+w*u,0,z+w*v,1),
       vert(x+.001*(source[4]-source[0]),height,z+.001*(source[5]-source[1]),0));
   }

@@ -63,7 +63,7 @@ struct Frame {
   // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
   // 6: the same for the giant flowers' wider square; 7: and for the tall grass's
   flora : array<vec4f, 8>,
-  // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
+  // this place's tall grass: 0: green (w: prairie blade lighting), 1: dry (w: 1 if any grows here)
   grass : array<vec4f, 2>,
   // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
   // puffs of mist (x, z, radius, how thick 0..1) and the height of each one's floor (the ground under it, raised by

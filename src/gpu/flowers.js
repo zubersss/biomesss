@@ -12,7 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze } from '../core/mobile.js';
+import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone } from '../core/mobile.js';
 import { bladeBend, bladeColour, bladeSurface, fieldLight } from './wgsl/breeze.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down, stemLeaves } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
@@ -579,7 +579,18 @@ struct VOut {
   let view = normalize(F.cam.xyz - world);
   var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
   if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
-  ${breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` :
+  ${meadowTone ? `var bladeSheen=0.;
+  if(kind==4){
+    bladeSheen=.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.);
+    // Rotate the baked normal with the clump. Each side catches light
+    // as it bends. Fall back to the shared mean before blades go subpixel.
+    let face=vec2f(ca*hl0.z-sa*a2.y,sa*hl0.z+ca*a2.y);
+    let sun=sunDir.xz-lean*(t*sunDir.y);
+    let roll=dot(face,sun);
+    let flank=dot(vec2f(face.y,-face.x),sun)*hl0.x;
+    let resolved=F.grass[0].w*(1.-smoothstep(.007,.036,distance(F.cam.xyz,i0.xyz)*F.misc.w));
+    bladeSheen+=resolved*(.38*min(1.,abs(roll))+.096*flank-.23);
+  }` : breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` :
     `let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});`}
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);

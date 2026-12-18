@@ -5734,3 +5734,11 @@ The paired WebGPU capture follows the same 384 grains across a catch and a secon
 In both prairie and dunes the 50 m hold had 500,000 live and captured, 499,998 moving over four steps. All 500,000 moved through two throws, both catches and travelling Whirl. After 3.47 s of gentle release 116,324 were still bound on prairie and 2,256 on dunes. The draw samples up to 102,400 fine points. Terrain vertex loads stayed at 32/52/28.
 
 SwiftShader compute p95 in ms per step from four-step batches including queue waits for hold / first throw / Whirl went from 192/205/174 to 174/198/184 on prairie and 196/203/180 to 170/188/180 on dunes. Prairie Whirl was slower in this run. Test frame intervals and hitches on hardware with &bench=flow&throws=1. The separate build 1226 workgroup trial remains opt-in.
+
+## 2026-12-18 · Prairie blades in sunlight
+
+Build 1229 stores the direction of each grass blade in two unused vertex fields when the mesh is built. Light follows the twist and wind bend, fading to the mean before the edges become too small to resolve. A cooler green and warm straw palette carries through to the hillside and torn blades. The mobile WebGPU comparison is at /physics/compare/#sunward and #fieldtone. Use &meadowtone=0 to restore 1228 lighting. No new texture, vertex, draw call or pass.
+
+All 17 paired 960 × 450 views matched in draw and triangle counts. These cover walking, backlight, the courtyard, flight to 300 m, dusk, night and the warm orb. In the foreground patch at the starting hill, average saturation fell from 70% to 61%. Single SwiftShader picture samples in raw timer units went from 6391 to 6256 at ground level, 5731 to 6048 facing the sun, 5047 to 4819 at 150 m and 4421 to 4137 at 300 m. Terrain vertex reads stayed at 32/52/28.
+
+The prairie and dune stress runs reproduced all four banks' live, moving, bound and material counts from 1228 through both throws and catches, release and moving Whirl. Compute p95 in ms per step from four-step batches including queue waits was 174/184/184 on prairie and 177/201/183 on dunes for hold / first throw / Whirl. These software samples don't establish phone cadence. Use &bench=flow&throws=1 to check on the phone.
