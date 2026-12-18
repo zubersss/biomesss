@@ -17,6 +17,7 @@ export class ParticleBall {
   }
   reset(){
     this.data.fill(0);
+    this.discontinuous=false;
     this.driftSeconds=DRIFT_SECONDS;
     this.elapsed = 0;
     this.vx = this.vz = 0;
@@ -79,6 +80,7 @@ export class ParticleBall {
     // over a hill starts a new capture instead of teleporting the old one.
     const dx=a[0]-x,dy=a[1]-y,dz=a[2]-z;
     const follow=live && dx*dx+dy*dy+dz*dz<Math.max(25,4*a[3]*a[3]);
+    this.discontinuous=!follow;
     a[8]=follow?a[0]-x:0;a[9]=follow?a[1]-y:0;a[10]=follow?a[2]-z:0;
     a[11]=a[6]===BALL_DRIFT ? this.elapsed*(DRIFT_SECONDS/this.driftSeconds) : this.elapsed;
   }

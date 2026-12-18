@@ -14,8 +14,23 @@ export const DRIFT_TIME=longDrift?30:3.2;
 // Sum displacements, not absolute positions. A moving terrain window
 // shifts the particle storage and the power together, with no extra impulse.
 export class PowderClock {
-  constructor(){this.sums=new Float32Array(BANKS*8);}
-  reset(){this.sums.fill(0);}
+  constructor(){this.sums=new Float32Array(BANKS*8);this.last=0;}
+  reset(){this.sums.fill(0);this.last=0;}
+  // Reuse the same old-centre match as the main particle pool. A
+  // travelling Whirl can change slots between two visits to a bank.
+  match(matches,resetBall){
+    if((matches===9 || matches===1 || matches===8 || matches===0) && matches===this.last && !resetBall)return;
+    this.last=matches;
+    const u=this.sums, first=matches&3, second=matches>>2;
+    for(let i=0;i<u.length;i+=8){
+      if(resetBall)u[i]=u[i+1]=u[i+2]=0;
+      const ax=u[i+4],az=u[i+5],bx=u[i+6],bz=u[i+7];
+      u[i+4]=first===1?ax:first===2?bx:0;
+      u[i+5]=first===1?az:first===2?bz:0;
+      u[i+6]=second===1?ax:second===2?bx:0;
+      u[i+7]=second===1?az:second===2?bz:0;
+    }
+  }
   write(u,at,tick,dt,travel,whirl){
     const a=this.sums, bank=tick%BANKS;
     for(let n=0;n<BANKS;n++){

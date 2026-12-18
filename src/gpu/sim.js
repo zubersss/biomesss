@@ -23,6 +23,7 @@ import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, SIM_POWDER, PARTICLE_CARRY, POWDER } fr
 import { BASE_POOL, POWDER_COUNT, BANK_SIZE, BANKS, RESIDENT, DRIFT_TIME, PowderClock, clearCounts } from './powder-clock.js';
 import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
+import { grainMotion } from '../core/mobile.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -899,7 +900,10 @@ export class Sim {
       u[SIM_EXTRA + 8 + i] = s && s.level ? s.level : 0;
     }
     u[SIM_EXTRA + 12] = world.shed === undefined ? 1 : world.shed;
-    if (swarm && world.whirls) whirlMotion(u,SIM_WHIRLS,world.whirls,SIM_SWEEP);
+    if (swarm && world.whirls) {
+      const matches=whirlMotion(u,SIM_WHIRLS,world.whirls,SIM_SWEEP);
+      if(grainMotion)this.powderClock?.match(matches,world.particleBall?.discontinuous);
+    }
     if (world.whirls) u.set(world.whirls, SIM_WHIRLS);
     // the winds a power drives, picked out of the brushes (a wind sent one way; a fire's draft), and whether any
     // power is making gravity heavy (so that the stages need not look when none is)

@@ -3,14 +3,13 @@
 import * as w from '../../src/gpu/wgsl/sim.js';
 import {BASE_POOL,POWDER_COUNT as N,BANK_SIZE,BANKS,clearCounts,PowderClock,RESIDENT} from '../../src/gpu/powder-clock.js';
 
-export default async d=>{
+export async function powderFixture(d){
   if(N<100000)throw Error('Run with ?dawn=1&points=1');
   const g=GPUBufferUsage, state=new Float32Array(w.SIM_FLOATS);
   const buffer=(size,usage)=>d.createBuffer({size,usage});
   const uniform=buffer(state.byteLength,g.UNIFORM|g.COPY_DST);
   const pool=buffer((BASE_POOL+N)*32,g.STORAGE|g.COPY_SRC|g.COPY_DST);
   const counters=buffer(w.CENSUS_SLOTS*4,g.STORAGE|g.COPY_DST|g.COPY_SRC);
-  const read=buffer(N*32+BANKS*8,g.MAP_READ|g.COPY_DST);
   function field(left=0,right=0){
     const img=d.createTexture({size:[64,64],format:'rgba8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
     const a=new Uint8Array(64*64*4);
@@ -28,9 +27,15 @@ export default async d=>{
   const a=group(0,[{buffer:uniform}]);
   const b=group(1,[zero,zero,zero,zero,zero,zero,field(71,90),zero,zero,zero,zero,zero,zero,ground,d.createSampler(),{buffer:pool},{buffer:counters}]);
   const clock=new PowderClock();
-  let tick=0,prev=null;
   state.set([1/30,0,3,64]);state.set([0,1,0,0],12);state.set([96,7,113],20);
   const hold=state.subarray(w.SIM_CARRY,w.SIM_CARRY+12);
+  return {state,uniform,pool,counters,pipe,a,b,clock,hold};
+}
+
+export default async d=>{
+  const {state,uniform,pool,counters,pipe,a,b,clock,hold}=await powderFixture(d);
+  const read=d.createBuffer({size:N*32+BANKS*8,usage:GPUBufferUsage.MAP_READ|GPUBufferUsage.COPY_DST});
+  let tick=0,prev=null;
   async function step(frames,mode,slots=BANK_SIZE){
     const begin=performance.now();
     for(let k=0;k<frames;k++){
@@ -58,10 +63,22 @@ export default async d=>{
     let count=0,locked=0;
     for(let n=0;n<BANKS;n++){count+=counts[2*n];locked+=counts[2*n+1];}
     let core=0,live=0,moving=0,spin=0,x=0,snow=0,sand=0,inside=0;
+    let bound=0, error=0, chordError=0, jumps=0, corrected=0, tracks=0;
     for(let j=0;j<N*8;j+=8){
       if(!(p[j+3]>0))continue;
       if(!Number.isFinite(p[j]+p[j+1]+p[j+2]+p[j+4]+p[j+5]+p[j+6]+p[j+7])||p[j+1]<0)throw Error('invalid position');
       live++;x+=p[j];
+      if(p[j+3]>=36)bound++;
+      if(BANKS>1 && frames===BANKS && prev && (p[j+3]===36||p[j+3]===40) && prev[j+3]===p[j+3]){
+        // End-of-bank mismatch relative to four equal steps between
+        // actual endpoints. Compare the old extension of the last step
+        // and the reconstruction of the current one using GPU readbacks.
+        const dt=BANKS/30;
+        const dx=p[j]-prev[j],dy=p[j+1]-prev[j+1],dz=p[j+2]-prev[j+2];
+        const miss=Math.hypot(dx-dt*prev[j+4],dy-dt*prev[j+5],dz-dt*prev[j+6]);
+        const gap=Math.hypot(dx-dt*p[j+4],dy-dt*p[j+5],dz-dt*p[j+6]);
+        tracks++;error+=miss;chordError+=gap;jumps+=+(miss>1);corrected+=+(gap>1);
+      }
       if(Math.hypot(p[j]-96,p[j+1]-6,p[j+2]-96)<1.5)core++;
       if(prev && (p[j]!==prev[j] || p[j+1]!==prev[j+1] || p[j+2]!==prev[j+2]))moving++;
       if((p[j]-96)*p[j+6]-(p[j+2]-96)*p[j+4]>0)spin++;
@@ -71,7 +88,9 @@ export default async d=>{
     }
     prev=p.slice();read.unmap();
     if(count!==live)throw Error('GPU count differs from buffer readback');
-    return {core,live,moving,locked,spin,snow,sand,inside,x:x/Math.max(1,live),ms:+ms.toFixed(2)};
+    if(locked!==bound)throw Error('GPU locked count differs from buffer readback');
+    const chord=tracks?{tracks,oldM:error/tracks,newM:chordError/tracks,jumps,corrected}:undefined;
+    return {core,live,moving,locked,spin,snow,sand,inside,x:x/Math.max(1,live),ms:+ms.toFixed(2),chord};
   }
   const ambient=await step(BANKS,'idle');
   await step(64,'gather');
@@ -84,6 +103,8 @@ export default async d=>{
   const trail=await step(8,'idle');
   await step(44,'whirl');
   const wh=await step(BANKS,'whirl');
+  if(!wh.chord || wh.chord.tracks<N*.65 || wh.chord.newM>wh.chord.oldM*.1)
+    throw Error('Bank chord continuity failed '+JSON.stringify(wh));
   // Follow a sparse slice over 30 seconds of actual simulation time.
   // Keep the production timestep, kernel and storage offsets.
   const clean=d.createCommandEncoder();clean.clearBuffer(pool);clean.clearBuffer(counters);d.queue.submit([clean.finish()]);

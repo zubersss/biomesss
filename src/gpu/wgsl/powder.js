@@ -1,7 +1,7 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern} from '../../core/mobile.js';
+import {longDrift,lantern,grainMotion} from '../../core/mobile.js';
 import {FRAME} from './common.js';
 import {driftStep} from './drift.js';
 import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
@@ -197,7 +197,12 @@ ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_i
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  ${longDrift?`let pos=p.pos+p.vel*age;
+  ${longDrift?`${grainMotion?`// A constrained grain's velocity spans its previous bank interval.
+  // Reconstruct the last chord in quarters. Projecting that chord ahead
+  // would overshoot a turn and snap back on the next bank update.
+  // Linear throws (44) keep direct prediction, preserving launch speed.
+  let along=select(age,age-${BANKS-1}.*clamp(F.misc.y,0.,.045),p.life==36. || p.life==40.);
+  let pos=p.pos+p.vel*along;`:'let pos=p.pos+p.vel*age;'}
   o.clip=toClip(pos);
   if(o.clip.w<=.35 || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}`:'o.clip=toClip(p.pos);'}
   let mat=i32(p.kind);

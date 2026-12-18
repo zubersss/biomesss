@@ -106,6 +106,8 @@ export const firefly = lantern && preview('firefly');
 export const fineDust = surge && preview('points');
 const release21 = name => (q.get(name) ?? (!q.has('v') || Number(q.get('v')) >= 1221 ? '1' : '0')) !== '0';
 export const longDrift = fineDust && release21('longdrift');
+export const grainMotion = longDrift &&
+  (q.get('grainmotion') ?? (!q.has('v') || Number(q.get('v'))>=1224 ? '1' : '0')) !== '0';
 export const wildHerd = release21('wildherd');
 export const meadowLight = release21('meadowlight');
 export const villageDetail = release21('villagedetail');

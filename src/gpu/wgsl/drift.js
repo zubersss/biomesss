@@ -2,13 +2,20 @@
 // velocity, material, light and remaining life. States above 30 seconds
 // denote a moving constraint. The first few slots can also recycle as pollen.
 import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT } from '../powder-clock.js';
+import { grainMotion } from '../../core/mobile.js';
 
 export const driftStep=/* wgsl */`
 var<workgroup> living:atomic<u32>;
-var<workgroup> boundGrains:atomic<u32>;
+${grainMotion?'':'var<workgroup> boundGrains:atomic<u32>;'}
 const VORTEX=36.;
 const PACKED=40.;
 const MOTE=32.;
+// One workgroup owns at most 64 grains. Its two local counters fit
+// comfortably in a single word. The global counters remain full u32s.
+fn countLive(locked:bool){
+  ${grainMotion?'atomicAdd(&living,select(1u,65537u,locked));':`atomicAdd(&living,1u);
+  if(locked){atomicAdd(&boundGrains,1u);}`}
+}
 fn driftGrain(local:u32, bank:u32){
   let id=bank*${BANK_SIZE}u+local;
   let i=${BASE_POOL}u+id;
@@ -29,7 +36,7 @@ fn driftGrain(local:u32, bank:u32){
     let nearBall=gather && distance(p.pos,ball.xyz)<U.hold.x;
     let nearFirst=first.w>1. && distance(p.pos.xz,first.xy)<1.65*first.z;
     let nearSecond=second.w>1. && distance(p.pos.xz,second.xy)<1.65*second.z;
-    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life==PACKED));
+    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life>=PACKED));
   }
   let seed=pcg(id+927u);
   let f=pcg(seed);
@@ -100,13 +107,12 @@ fn driftGrain(local:u32, bank:u32){
   let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
   if(rate.y>.3 || dt<=0.){
     if(fresh){parts[i].life=0.;return;}
-    atomicAdd(&living,1u);
-    if(p.life>=VORTEX){atomicAdd(&boundGrains,1u);}
+    countLive(p.life>=VORTEX);
     return;
   }
   let material=floor(p.kind);
   let heavy=material==1. || material==6. || material==7.;
-  let held=p.life==PACKED;
+  let held=p.life>=PACKED;
   let column=p.life==VORTEX;
   let drift=mode==2.;
   let shift=select(vec3f(0.),U.grainTravel.xyz,held);
@@ -138,7 +144,7 @@ fn driftGrain(local:u32, bank:u32){
     let motion=vec3f(axis.x*radial-offset.x,h,axis.y*radial-offset.z);
     p.pos+=motion+shift;
     p.vel=(motion+shift)/dt;
-    p.life=PACKED;
+    p.life=${grainMotion?'select(PACKED,44.,mode==3.)':'PACKED'};
     let n=vec3f(axis.x,lat,axis.y);
     light=clamp(.36+.17*lat+.26*dot(n,U.sun.xyz)+.16*wave*b+.13*j,.055,.98);
   }else if(spinning){
@@ -184,7 +190,7 @@ fn driftGrain(local:u32, bank:u32){
   if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
      (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
     p.life=0.;
-  }else if(p.life!=PACKED || !held || dist2>ball.w*ball.w*2.56){
+  }else if(p.life<PACKED || !held || dist2>ball.w*ball.w*2.56){
     let floorY=bil(tH,p.pos.xz).x;
     if(p.pos.y<floorY+.018){
       let lift=select(.28+.7*j,.10+.23*j,heavy);
@@ -195,16 +201,17 @@ fn driftGrain(local:u32, bank:u32){
   }
   p.kind=material+light;
   parts[i]=p;
-  if(p.life>0.){atomicAdd(&living,1u);}
-  if(p.life>=VORTEX){atomicAdd(&boundGrains,1u);}
+  if(p.life>0.){countLive(p.life>=VORTEX);}
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
   if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
   workgroupBarrier();
   if(lane==0u){
-    atomicAdd(&census[32u+2u*bank],atomicLoad(&living));
-    atomicAdd(&census[33u+2u*bank],atomicLoad(&boundGrains));
+    ${grainMotion?`let both=atomicLoad(&living);
+    if(both!=0u){atomicAdd(&census[32u+2u*bank],both&65535u);}
+    if(both>=65536u){atomicAdd(&census[33u+2u*bank],both>>16u);}`:`atomicAdd(&census[32u+2u*bank],atomicLoad(&living));
+    atomicAdd(&census[33u+2u*bank],atomicLoad(&boundGrains));`}
   }
 }
 `;

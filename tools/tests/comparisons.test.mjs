@@ -47,7 +47,7 @@ for (const path of ['index.html','motion/index.html']) {
   }
 }
 const powers = [...read('motion/index.html').toString().matchAll(/data-key="([a-z]+)"/g)].map(m=>m[1]);
-assert.deepEqual(powers,['whirl','gather','up','down','stream']);
+assert.deepEqual(powers,['vortex','centre','whirl','gather','up','down','stream']);
 for (const power of powers) {
   const [a,b] = ['before','after'].map(v=>read('motion/tracks-'+power+'-'+v+'.bin'));
   for (const track of [a,b]) {
@@ -59,6 +59,16 @@ for (const power of powers) {
     }
   }
   assert.ok(!a.equals(b), 'identical replays for '+power);
+  if(power==='centre'||power==='vortex'){
+    const turn=buf=>{
+      const step=384*3*2;
+      let error=0;
+      for(let i=step*2;i<step*72;i+=2)
+        error+=Math.abs(buf.readInt16LE(i)-2*buf.readInt16LE(i-step)+buf.readInt16LE(i-2*step));
+      return error;
+    };
+    assert.ok(turn(b)<turn(a)*.7, 'abrupt changes of velocity in '+power);
+  }
   assert.ok(!a.subarray(0,2304).equals(a.subarray(-2304)), 'no movement for '+power);
 }
 console.log('Verified', scenes.length,'capture pairs and',powers.length,'paired replays');
