@@ -151,9 +151,11 @@ import {
   lightModes,
   lightPower,
   localForces,
+  longDrift,
   lookAt,
   mat4,
   meadow,
+  meadowLight,
   mobileLand,
   motes,
   mul,
@@ -209,15 +211,17 @@ import {
   twilight,
   valleyFlow,
   village,
+  villageDetail,
   wallCore,
   weatherOn,
   wideLight,
   wild,
+  wildHerd,
   wildlife,
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.PJMIS5HP.js";
+} from "./chunk.TVRAEZDZ.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -10002,6 +10006,9 @@ function readbackPresent(gpu2, encoder, texture, w, h) {
 }
 
 // src/gpu/wgsl/breeze.js
+var fieldLight = meadowLight && breeze;
+var oatTip = "mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)";
+var crest = (lean) => `smoothstep(.12,.51,length(${lean}))`;
 var fieldWind = (
   /* wgsl */
   `
@@ -10045,16 +10052,16 @@ var bladeColour = (
   /* wgsl */
   `
     let straw=i3.x;
-    let crest=smoothstep(.12,.51,length(i1.xy));
+    let crest=${crest("i1.xy")};
     let farBlade=smoothstep(.009,.080,distance(i0.xyz,F.cam.xyz)*F.misc.w);
     let dry=straw*(.62+.38*straw);
     let base=mix(F.grass[0].rgb,F.grass[1].rgb,dry);
     let stem=mix(base*vec3f(.37,.50,.72),base*vec3f(1.26,1.44,.96),smoothstep(.01,.91,t));
-    let tip=mix(vec3f(.401,.595,.064),vec3f(.85,.636,.181),dry);
+    let tip=${fieldLight ? oatTip : "mix(vec3f(.401,.595,.064),vec3f(.85,.636,.181),dry)"};
     let shoulder=smoothstep(.44,1.04,t);
     let band=crest*(.70+.30*i3.y);
     let lit=mix(stem,tip,(.065+.80*band)*shoulder);
-    let tuft=mix(base,tip,.10+.30*band);
+    let tuft=mix(base,tip,${fieldLight ? ".085+.40*band" : ".10+.30*band"});
     c=mix(lit*(.88+.19*r2+.06*r),tuft,farBlade*.84);
     c*=.78+.43*crest;
     c=mix(c,mix(tip,vec3f(.79,.605,.21),.46),hl0.y*(.39+.38*straw)*(1.-farBlade));
@@ -10069,14 +10076,16 @@ var bladeSurface = (
     let t=v.uv.y;
     let keel=1.-smoothstep(.02,.34,x);
     let tipLight=smoothstep(.52,1.02,t);
-    let shade=1.+v.uv.w*(.075*keel-.115*x*x+.064*tipLight);
+    ${fieldLight ? `// A folded blade has a lighter and darker flank. Keep the fold
+    // on its own side as the grass turns, then filter to the mean.
+    let shade=1.+v.uv.w*(.108*keel-.12*x*x+.069*tipLight+.085*v.uv.x);` : "let shade=1.+v.uv.w*(.075*keel-.115*x*x+.064*tipLight);"}
     return vec4f(v.color*shade+v.airA,1.);`
 );
 var fieldSurface = (
   /* wgsl */
   `
       let windSpeed=length(wnd);
-      let nearWave=smoothstep(.133,.567,length(fieldLean));
+      let nearWave=${fieldLight ? crest(".90*fieldLean") : "smoothstep(.133,.567,length(fieldLean))"};
       var wave=nearWave;
       if(px>.85){
         let broad=meadowFront(gw-F.drift.xy)*smoothstep(.2,5.5,windSpeed);
@@ -10088,7 +10097,48 @@ var fieldSurface = (
       let coverage=smoothstep(.02,.12,gk)*(.2+.8*alive)*(1.-rockAmt*(1.-grown))*
         (1.-sandCover*(1.-grown))*(1.-smoothstep(.7,1.3,slope))*(1.-smoothstep(1.5,3.,abs(E.y)));
       if(bare && coverage>.001) {
-        let dry=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.25+
+        ${fieldLight ? `// Mirror the wetness and dryness of the grass compute shader.
+        // nMid supplies filtered short-scale variation in place of the
+        // random per-stem term, so the pattern stays fixed while flying.
+        let drySoil=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.30+
+          (nMid.g-.5)*.12+clamp(hollow*.08,-.25,.25)+farDry,0.,1.);
+        let growth=mix(drySoil,.12,.85*ovg);
+        let straw=clamp(growth*growth*1.18+.05-.18*wet,0.,1.);
+        let dry=straw*(.62+.38*straw);
+        let green=mix(F.grass[0].rgb,F.grass[1].rgb,dry);
+        let tip=${oatTip};
+        let thickness=smoothstep(.06,.56,gk)*alive;
+        let slopeLight=clamp(dot(n,F.sunDir.xyz),0.,1.);
+        // Sheaves carry through at altitude. Their brighter shoulders
+        // follow the wind, but the shaded roots stay on the same hillside.
+        let sheaf=.52*nMid.g+.30*nFar.r+.18*nMid.a;
+        let ridge=gustK*(1.-.36*meadowDistance);
+        let shoulder=smoothstep(.33,.75,sheaf+.15*ridge);
+        let brush=(.085+.40*ridge)*thickness;
+        var gc=mix(green,tip,brush);
+        gc*=.56+.29*slopeLight+.14*shoulder+.31*ridge;
+        let textureBand=mix(nMid.b,nFar.b,meadowDistance);
+        let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;
+        // Resolve long bands at flying height instead of enlarging a
+        // single blade. The packed low-frequency noise bends each band.
+        let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;
+        let sweep=.5+.5*sin(across+1.2*wave);
+        let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(1.6,4.,px));
+        gc=mix(gc,tip*(.66+.28*slopeLight),litBand*.24);
+        var fibres=(nNear.g-.5)*.21;
+        if(px<.52){
+          let root=gw-fieldLean*(.11+.56*gk);
+          // The long axis spans 96 noise texels per metre. px measures
+          // both ground axes. Use its half width to avoid crawling lines.
+          let comb=textureSampleLevel(tNoise,sTri,vec2f(.076*root.x+.027*root.y,.35*root.y-.132*root.x),log2(max(1.,px*48.)));
+          fibres+=(dot(comb.ba,vec2f(.72,.28))-.5)*(.77+.24*ridge);
+        }
+        gc*=1.+tuft+fibres*(1.-smoothstep(.08,.52,px));
+        // Only occlude the roots. Tinting a whole camera-centred disc
+        // made a shadow travel over the hills as meshes came and went.
+        let roots=thickness*(1.-smoothstep(.015,.16,px));
+        gc*=vec3f(1.)-vec3f(.23,.17,.12)*(roots*(1.-.5*ridge));
+        ` : `let dry=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.25+
             (nMid.g-.5)*.085+clamp(hollow*.076,-.22,.22)+farDry,0.,1.);
         let straw=clamp(dry*dry*1.18+.05-.18*wet,0.,1.);
         let gold=mix(straw*(.62+.38*straw),.12,.85*ovg);
@@ -10111,7 +10161,7 @@ var fieldSurface = (
           let strands=comb.b*.72+comb.a*.28;
           gc*=1.+(strands-.5)*(.64+.19*ridge)*(1.-smoothstep(.11,.52,px));
         }
-        gc=mix(gc,green*vec3f(.52,.65,.73),.72*under);
+        gc=mix(gc,green*vec3f(.52,.65,.73),.72*under);`}
         gc*=1.-.17*lay;
         c=mix(c,gc,coverage);
       }
@@ -11206,10 +11256,270 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
 `
 );
 
-// src/gpu/wgsl/powder.js
+// src/gpu/powder-clock.js
 var BASE_POOL = 65536;
-var POWDER_COUNT = fineDust ? 102400 : 0;
-var powderStep = (
+var BANKS = longDrift ? 4 : 1;
+var BANK_SIZE = longDrift ? 125e3 : fineDust ? 102400 : 0;
+var POWDER_COUNT = BANK_SIZE * BANKS;
+var RESIDENT = longDrift ? 128 : 0;
+var DRAW_BANK = longDrift ? 25600 : BANK_SIZE;
+var SAMPLE_ADVANCE = 521;
+var DRIFT_TIME = longDrift ? 30 : 3.2;
+var PowderClock = class {
+  constructor() {
+    this.sums = new Float32Array(BANKS * 8);
+  }
+  reset() {
+    this.sums.fill(0);
+  }
+  write(u, at, tick, dt, travel, whirl) {
+    const a = this.sums, bank2 = tick % BANKS;
+    for (let n = 0; n < BANKS; n++) {
+      const index = n * 8;
+      for (let j = 0; j < 8; j++) {
+        const d = j < 3 ? u[travel + j] : j === 3 ? dt : u[whirl + j - 4];
+        a[index + j] += d;
+        if (n === bank2) {
+          u[at + j] = a[index + j];
+          a[index + j] = 0;
+        }
+      }
+    }
+  }
+};
+function clearCounts(enc, buf, step2) {
+  if (!longDrift || step2 === 0) enc.clearBuffer(buf);
+  else {
+    enc.clearBuffer(buf, 0, 128);
+    enc.clearBuffer(buf, 128 + 8 * (step2 % BANKS), 8);
+  }
+}
+function drawPowder(pass, sim) {
+  if (!longDrift) {
+    pass.draw(POWDER_COUNT, 1, BASE_POOL);
+    return;
+  }
+  const step2 = Math.max(0, sim.steps - 1);
+  pass.draw(
+    BANKS * (sim.powderTime > 0 ? DRAW_BANK : RESIDENT),
+    1,
+    0,
+    sim.powderTime > 0 ? step2 % 1e6 : 1e6 + step2 % BANKS
+  );
+}
+
+// src/gpu/wgsl/drift.js
+var driftStep = (
+  /* wgsl */
+  `
+var<workgroup> living:atomic<u32>;
+var<workgroup> boundGrains:atomic<u32>;
+const VORTEX=36.;
+const PACKED=40.;
+const MOTE=32.;
+fn driftGrain(local:u32, bank:u32){
+  let id=bank*${BANK_SIZE}u+local;
+  let i=${BASE_POOL}u+id;
+  let resident=local<${RESIDENT}u;
+  let ball=U.ball;
+  let mode=U.hold.z;
+  let gather=ball.w>0. && mode==1.;
+  let first=U.whirls[0];
+  let second=U.whirls[3];
+  let sourceOn=gather || max(first.w,second.w)>1.;
+  var p=parts[i];
+  var fresh=p.life<=0. || (p.life==MOTE && sourceOn);
+  let tick=u32(U.b.w)/${BANKS}u;
+  if(fresh && !resident && (!sourceOn || (id+tick)%10u!=0u)){return;}
+  // A new cast can borrow distant loose grains gradually. Local debris
+  // is recaptured where it is, preserving its material and momentum.
+  if(sourceOn && !fresh && (id+tick)%12u==0u){
+    let nearBall=gather && distance(p.pos,ball.xyz)<U.hold.x;
+    let nearFirst=first.w>1. && distance(p.pos.xz,first.xy)<1.65*first.z;
+    let nearSecond=second.w>1. && distance(p.pos.xz,second.xy)<1.65*second.z;
+    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life==PACKED));
+  }
+  let seed=pcg(id+927u);
+  let f=pcg(seed);
+  let a=f32(seed&65535u)*(1./65536.);
+  let b=f32(seed>>16u)*(1./65536.);
+  let c=f32(f&65535u)*(1./65536.);
+  let j=f32(f>>16u)*(1./65536.);
+  let span=U.a.z*U.a.w;
+  let other=second.w>1. && (first.w<=1. || select(
+    distance(p.pos.xz,second.xy)*first.z<distance(p.pos.xz,first.xy)*second.z,a<.5,fresh));
+  let w=select(first,second,other);
+  let sweep=select(U.grainWhirl.xy,U.grainWhirl.zw,other);
+  let radius=max(.5,w.z);
+  let useBall=gather && (w.w<=1. || (id&7u)!=0u);
+
+  // A rolling volume of scattered seeds remains near the camera, even
+  // before casting. Recycle beyond the view rather than clearing the sky.
+  if(resident && !sourceOn && (fresh || p.life==MOTE)){
+    let dt=U.grainTravel.w;
+    if(fresh || distance(p.pos,U.cam.xyz)>22.){
+      p.pos=U.cam.xyz+vec3f(34.*(c-.5),8.*(j-.5),34.*(a-.5));
+      let clamped=clamp(p.pos.xz,vec2f(.1),vec2f(span-.1));
+      p.pos=vec3f(clamped.x,p.pos.y,clamped.y);
+      p.vel=vec3f(0.);
+      p.kind=3.45+.5*b;
+    }
+    let air=textureSampleLevel(tWind,sLin,p.pos.xz/span,0.).xy;
+    p.vel=mix(p.vel,vec3f(air.x*.58,.25*sin(3.*U.a.y+22.*a),air.y*.58),min(1.,1.8*dt));
+    p.pos+=p.vel*dt;
+    p.pos.y=max(p.pos.y,bil(tH,p.pos.xz).x+.22+.7*b);
+    p.life=MOTE;
+    parts[i]=p;
+    atomicAdd(&living,1u);
+    return;
+  }
+  if(fresh){
+    let center=select(w.xy,ball.xz,useBall);
+    let reach=select(min(38.,radius),min(57.,U.hold.x),useBall);
+    if(distance(center,U.cam.xz)>155.+reach){parts[i].life=0.;return;}
+    // Source angle, surface height and final latitude use independent
+    // hashes. Correlating them opens a wedge across a wide Gather.
+    let launch=pcg(f+3847u);
+    let angle=6.283185*f32(launch&65535u)/65536.+U.a.y*.31;
+    let q=center+vec2f(cos(angle),sin(angle))*(.07+.82*sqrt(f32(launch>>16u)/65536.))*reach;
+    if(any(q<vec2f(0.)) || any(q>=vec2f(span))){parts[i].life=0.;return;}
+    let cell=vec2i(q/U.a.z);
+    let sf=surface(q);
+    let loose=textureLoad(tLoose,cell,0).xyz+.001*textureLoad(tA,cell,0).xyz;
+    let grass=textureLoad(tGr,cell,0).x;
+    let bloom=textureLoad(tB,cell,0);
+    var mat=7.; // exposed earth
+    if(loose.z>.0001){mat=3.;}
+    if(grass>.02 && c<min(1.,grass*1.7)){mat=select(3.,4.,useBall);}
+    if(j<min(.62,bloom.x*bloom.y*(1.-bloom.z)*1.36)){
+      let kind=round(textureLoad(tKind,cell,0).x*255.);
+      mat=select(5.,select(8.,9.,kind>=3.),kind>0.);
+    }
+    if(loose.x>.015 && grass<.1){mat=1.;}
+    if(loose.y>.002 && loose.y>loose.x){mat=2.;}
+    if(sf.y>.05){mat=select(6.,2.,textureLoad(tV,cell,0).z>.01);}
+    p.kind=mat+.55;
+    p.pos=vec3f(q.x,sf.x+.07+.29*j,q.y);
+    p.vel=vec3f(0.,1.+2.*c,0.);
+    p.life=8.+22.*b;
+  }
+  let q=p.pos.xz;
+  let rate=timeAt(q);
+  let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
+  if(rate.y>.3 || dt<=0.){
+    if(fresh){parts[i].life=0.;return;}
+    atomicAdd(&living,1u);
+    if(p.life>=VORTEX){atomicAdd(&boundGrains,1u);}
+    return;
+  }
+  let material=floor(p.kind);
+  let heavy=material==1. || material==6. || material==7.;
+  let held=p.life==PACKED;
+  let column=p.life==VORTEX;
+  let drift=mode==2.;
+  let shift=select(vec3f(0.),U.grainTravel.xyz,held);
+  let offset=p.pos+shift-ball.xyz;
+  let dist2=dot(offset,offset);
+  let arm=q-w.xy+select(vec2f(0.),sweep,column);
+  let spinning=w.w>1. && length(arm)<1.65*radius;
+  let caught=ball.w>0. && (gather || held) && (dist2<U.hold.x*U.hold.x || (fresh && useBall)) &&
+    !(spinning && drift);
+  let peel=drift && U.travel.w>(.28+3.12*c+.18*a)*select(1.,.78,heavy);
+  var light=.58;
+  if(caught && !peel){
+    let lat=2.*a-1.;
+    let r=max(.1,ball.w);
+    let d=max(.001,length(offset.xz));
+    let dir=offset.xz/d;
+    let roll=U.a.y*1.53+lat*4.6;
+    let wave=dot(dir,vec2f(cos(roll),sin(roll)));
+    // Packed centre, rough rotating shoulders and a few loose satellites.
+    let spread=select(0.,smoothstep(.25,3.35,U.travel.w),drift);
+    let shell=r*pow(max(b,.0001),.41)*(.95+.13*wave*b+.09*(j-.5)
+       +.35*smoothstep(.93,1.,b)+spread*(.14+.62*j));
+    let targetR=shell*sqrt(max(0.,1.-lat*lat));
+    let spin=dt*min(1.08+1.65*(1.-b)+.72*j,17./d)*(1.-.60*spread);
+    let axis=dir*cos(spin)+vec2f(-dir.y,dir.x)*sin(spin);
+    let k=1.-exp(-dt*(4.6+5.7*U.hold.y));
+    let radial=d+clamp((targetR-d)*k,-dt*(26.+22.*c),dt*21.);
+    let h=clamp((lat*shell-offset.y)*k,-dt*23.,dt*23.);
+    let motion=vec3f(axis.x*radial-offset.x,h,axis.y*radial-offset.z);
+    p.pos+=motion+shift;
+    p.vel=(motion+shift)/dt;
+    p.life=PACKED;
+    let n=vec3f(axis.x,lat,axis.y);
+    light=clamp(.36+.17*lat+.26*dot(n,U.sun.xyz)+.16*wave*b+.13*j,.055,.98);
+  }else if(spinning){
+    let d=max(.001,length(arm));
+    let h=bil(tH,w.xy).x;
+    let height=clamp(radius*2.75,8.,54.);
+    let t=clamp((p.pos.y-h)/height,0.,1.);
+    let phase=fract(j+U.a.y*(.11+.063*c));
+    let layer=1.-abs(phase*2.-1.);
+    let dir=arm/d;
+    let pitch=U.a.y*2.2-t*8.3;
+    let curl=dot(dir,vec2f(cos(pitch),sin(pitch)));
+    let wall=.23+.70*t*t+.32*(1.-smoothstep(.0,.23,t));
+    let targetR=radius*wall*(.60+.69*b+.23*curl);
+    let dr=clamp((targetR-d)*min(1.,dt*5.),-dt*24.,dt*22.);
+    let turn=dt*min(w.w/max(d,.25),2.7+1.9*a+1.25*(1.-t)+2.2*(1.-curl*curl));
+    let axis=dir*cos(turn)+vec2f(-dir.y,dir.x)*sin(turn);
+    let side=axis*(d+dr)-arm+select(vec2f(0.),sweep,column);
+    let climb=clamp((h+height*(.04+.94*layer+.084*curl)-p.pos.y)*2.4,-.31*w.w,.47*w.w);
+    p.vel=vec3f(side.x/dt,climb,side.y/dt);
+    p.pos+=p.vel*dt;
+    p.life=VORTEX;
+    light=clamp(.24+.32*t+.27*dot(axis,U.sun.xz)+.2*curl,.06,.98);
+  }else{
+    if(held || column){
+      let norm=offset*inverseSqrt(max(.05,dist2));
+      p.vel*=select(.74,.47,heavy);
+      if(held){p.vel+=norm*(1.+6.*j);}
+      p.life=7.+23.*a;
+    }
+    let uv=q/span;
+    let air=powerWind(q,textureSampleLevel(tWind,sLin,uv,0.).xy);
+    let g=gravityAt(q,textureSampleLevel(tGrav,sLin,uv,0.));
+    let drag=select(2.2,1.35,heavy)*(.64+.81*b);
+    let fall=select(1.5+2.2*c,5.+4.81*c,heavy);
+    let flutter=sin(U.a.y*(1.7+1.1*b)+j*22.);
+    let wind=vec3f(air.v.x+.67*flutter,air.up+flutter*(.3+c),air.v.y-.52*flutter);
+    p.vel+=(wind-p.vel)*min(1.,dt*drag)+dt*vec3f(g.y,-fall*g.x,g.w);
+    p.pos+=p.vel*dt;
+    p.life=max(0.,p.life-dt);
+    light=.31+.55*c;
+  }
+  if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
+     (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
+    p.life=0.;
+  }else if(p.life!=PACKED || !held || dist2>ball.w*ball.w*2.56){
+    let floorY=bil(tH,p.pos.xz).x;
+    if(p.pos.y<floorY+.018){
+      let lift=select(.28+.7*j,.10+.23*j,heavy);
+      p.vel=vec3f(p.vel.x*.55,max(-p.vel.y*.23,lift),p.vel.z*.55);
+      p.pos.y=floorY+.018;
+      light*=.66;
+    }
+  }
+  p.kind=material+light;
+  parts[i]=p;
+  if(p.life>0.){atomicAdd(&living,1u);}
+  if(p.life>=VORTEX){atomicAdd(&boundGrains,1u);}
+}
+@compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
+  let bank=u32(U.b.w)%${BANKS}u;
+  if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
+  workgroupBarrier();
+  if(lane==0u){
+    atomicAdd(&census[32u+2u*bank],atomicLoad(&living));
+    atomicAdd(&census[33u+2u*bank],atomicLoad(&boundGrains));
+  }
+}
+`
+);
+
+// src/gpu/wgsl/powder.js
+var powderStep = longDrift ? driftStep : (
   /* wgsl */
   `
 var<workgroup> living:atomic<u32>;
@@ -11385,11 +11695,25 @@ ${FRAME}
 ${struct}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
-@vertex fn vs(@builtin(vertex_index) i:u32)->GrainVertex{
+${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
+  let bank=vertex%${BANKS}u;
+  let slot=vertex/${BANKS}u;
+  // Preserve the resident layer. Move the sampling window through all
+  // other IDs, feathering the entering and departing edges for continuity.
+  let keep=slot<${RESIDENT}u;
+  let start=(tick*${SAMPLE_ADVANCE}u)%${BANK_SIZE - RESIDENT}u;
+  let local=select(${RESIDENT}u+((slot-${RESIDENT}u+start)%${BANK_SIZE - RESIDENT}u),slot,keep);
+  let i=${BASE_POOL}u+bank*${BANK_SIZE}u+local;
+  let edge=f32(min(slot-${RESIDENT}u,${DRAW_BANK}u-1u-slot));
+  let windowFade=select(smoothstep(0.,2350.,edge),1.,keep);
+  let age=f32((tick+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045);
+` : `@vertex fn vs(@builtin(vertex_index) i:u32)->GrainVertex{`}
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  o.clip=toClip(p.pos);
+  ${longDrift ? `let pos=p.pos+p.vel*age;
+  o.clip=toClip(pos);
+  if(o.clip.w<=.35 || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}` : "o.clip=toClip(p.pos);"}
   let mat=i32(p.kind);
   let variation=fract(f32(i)*.618034);
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);
@@ -11398,12 +11722,22 @@ struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
   if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
   if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}
   if(mat==6){tint=vec3f(.40,.68,.86);}
+  ${longDrift ? `if(mat==7){tint=mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation);}
+  if(mat==5){tint=F.flora[min(2,i32(variation*3.))].rgb;}
+  if(mat==8){tint=vec3f(.96,.94,.80);}
+  if(mat==9){tint=mix(vec3f(.42,.16,.026),vec3f(1.,.71,.09),variation);}
+  if(mat==4){tint=mix(F.grass[0].rgb,F.grass[1].rgb,variation)*vec3f(.93,.99,.87);}
+  if(p.life==32.){tint=vec3f(.97,.79,.43);}` : ""}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
   var rgb=tint*light*shade;
   ${lantern ? "if(F.lamp.w>0.){rgb+=tint*lampFill(p.pos);}" : ""}
-  let density=select(.16,.095,p.life==4.);
-  let alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);
+  ${longDrift ? `// Match integrated opacity as the point sample shrinks.
+  let density=select(.535,.28,p.life==36.);
+  let tail=select(.30,.44,(mat>=2 && mat<=5) || mat>=8);
+  let alpha=windowFade*smoothstep(.6,3.5,o.clip.w)*(1.-smoothstep(112.,220.,o.clip.w))*
+    smoothstep(0.,3.4,p.life)*select(tail,density,p.life>=36.);` : `let density=select(.16,.095,p.life==4.);
+  let alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
   o.rgba=vec4f(rgb*alpha,alpha);
   return o;
 }
@@ -11586,7 +11920,8 @@ var SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 
 var SIM_SPLASH = SIM_FAR + 16;
 var SIM_CARRY = SIM_SPLASH + 8 + (localForces ? 12 : 0);
 var SIM_SWEEP = SIM_CARRY + (particleCarry ? 12 : 0);
-var SIM_LIVE = SIM_SWEEP + (swarm ? 4 : 0) + (columns ? 16 : 0);
+var SIM_POWDER = SIM_SWEEP + (swarm ? 4 : 0);
+var SIM_LIVE = SIM_POWDER + (BANKS > 1 ? 8 : 0) + (columns ? 16 : 0);
 var SIM_FLOATS = SIM_LIVE + (columns ? 936 : 0);
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
@@ -11602,7 +11937,7 @@ var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
 var SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
-var CENSUS_SLOTS = POWDER_COUNT ? 34 : 32;
+var CENSUS_SLOTS = POWDER_COUNT ? 32 + 2 * BANKS : 32;
 var PROBES = 4;
 var PROBE_FLOATS = 16;
 var IMPACTS = typeof location === "undefined" || new URLSearchParams(location.search).get("impact") !== "0";
@@ -11685,6 +12020,7 @@ struct Sim {
   ${localForces ? "reach : array<vec4f, 3>," : ""}
   ${particleCarry ? "ball : vec4f, hold : vec4f, travel : vec4f," : ""}
   ${swarm ? "whirlStep : vec4f," : ""}
+  ${BANKS > 1 ? "grainTravel : vec4f, grainWhirl : vec4f," : ""}
   ${columns ? `shelter : array<vec4f, 4>,
   fieldLut : array<vec4u, 234>,` : ""}
 }
@@ -17001,6 +17337,7 @@ var Sim = class _Sim {
     this.maxParticles = BASE_POOL;
     this.particleCount = this.maxParticles;
     this.particleSlots = BASE_POOL + POWDER_COUNT;
+    if (BANKS > 1) this.powderClock = new PowderClock();
     this.particleBuf = device.createBuffer({ label: "particles", size: this.particleSlots * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     this.censusBuf = device.createBuffer({ label: "particle census", size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.census = new Uint32Array(CENSUS_SLOTS + (dense ? 4 : 0));
@@ -17307,8 +17644,14 @@ var Sim = class _Sim {
       for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
     }
     this._resetOnce = true;
-    if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.particleSlots * 8));
-    this.powderTime = this.powderPipeline ? 0.1 : 0;
+    if (this.particleBuf) {
+      const reset = this.device.createCommandEncoder({ label: "reset particles" });
+      reset.clearBuffer(this.particleBuf);
+      reset.clearBuffer(this.censusBuf);
+      this.device.queue.submit([reset.finish()]);
+    }
+    this.powderClock?.reset();
+    this.powderTime = this.powderPipeline && !RESIDENT ? 0.1 : 0;
     this.powderAlive = 0;
     this.powderPeak = 0;
     this.powderBound = 0;
@@ -17961,6 +18304,7 @@ var Sim = class _Sim {
     u[SIM_REST + 1] = restOk && this.wakeRuns["water flux"] === 0 ? 1 : 0;
     u[SIM_REST + 2] = restOk && !marks && this.marksQuiet >= 2 ? 1 : 0;
     u[SIM_REST + 3] = anyWater + anyIce;
+    this.powderClock?.write(u, SIM_POWDER, this.steps, world2.dt, SIM_CARRY + 8, SIM_SWEEP);
     this.device.queue.writeBuffer(this.ubo, 0, u, 0, SIM_LIVE);
   }
   // The trial of a stage's two forms (see alts): each run's time from the frame's stopwatch goes to the form that ran
@@ -18029,7 +18373,7 @@ var Sim = class _Sim {
         this.marksQuiet = this._marksNow ? 0 : Math.min(this.marksQuiet + 1, 1e3);
       }
       if (st.name === "particles") {
-        enc.clearBuffer(this.censusBuf);
+        clearCounts(enc, this.censusBuf, s);
         if (!st.pipeline) continue;
       }
       if (st.name === "folk probe") {
@@ -18061,11 +18405,11 @@ var Sim = class _Sim {
         }
         if (this.powderPipeline) {
           const wasActive = this.powderTime > 0;
-          this.powderTime = this.carryOn ? 3.2 : Math.max(0, this.powderTime - world2.dt);
+          this.powderTime = this.carryOn ? DRIFT_TIME : Math.max(0, this.powderTime - world2.dt);
           this.clearPowder = wasActive && this.powderTime === 0;
-          if (this.powderTime > 0) {
+          if (RESIDENT || this.powderTime > 0) {
             pass.setPipeline(this.powderPipeline);
-            pass.dispatchWorkgroups(POWDER_COUNT / 64);
+            pass.dispatchWorkgroups(Math.ceil((this.powderTime > 0 ? BANK_SIZE : RESIDENT) / 64));
           }
         }
       } else if (st.name === "flowers near") pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
@@ -18077,7 +18421,8 @@ var Sim = class _Sim {
       pass.end();
       n++;
       if (this.clearPowder) {
-        enc.clearBuffer(this.particleBuf, BASE_POOL * 32, POWDER_COUNT * 32);
+        for (let n2 = 0; n2 < BANKS; n2++) enc.clearBuffer(this.particleBuf, (BASE_POOL + n2 * BANK_SIZE + RESIDENT) * 32, (BANK_SIZE - RESIDENT) * 32);
+        enc.clearBuffer(this.censusBuf, 128, BANKS * 8);
         this.clearPowder = false;
       }
     }
@@ -18202,9 +18547,14 @@ var Sim = class _Sim {
       const c = this.census;
       c.set(new Uint32Array(range, this.probeBytes, c.length));
       if (this.powderPipeline) {
-        this.powderAlive = c[32];
-        this.powderPeak = Math.max(this.powderPeak, c[32]);
-        this.powderBound = Math.max(this.powderBound, c[33]);
+        let alive = 0, bound = 0;
+        for (let i = 32; i < CENSUS_SLOTS; i += 2) {
+          alive += c[i];
+          bound += c[i + 1];
+        }
+        this.powderAlive = alive;
+        this.powderPeak = Math.max(this.powderPeak, alive);
+        this.powderBound = Math.max(this.powderBound, bound);
       }
       r.buf.unmap();
       r.busy = false;
@@ -23516,7 +23866,11 @@ var fieldStrokes = (
       // in hand. Retain individual flower positions in the resolved band.
       if (strokes>0.0 && fine<1.0) {
         let fleck=mix(nNear.a,nMid.b,smoothstep(.2,1.4,px));
-        let hue=select(select(c2,c1,fleck<tone.y),c0,fleck<tone.x);
+        ${fieldLight ? `// Resolve the colour mixtures before a single camera
+        // movement can flip an entire flower from one species to another.
+        let blend=vec2f(.04+.12*min(px,1.));
+        let bandMix=smoothstep(tone-blend,tone+blend,vec2f(fleck));
+        let hue=mix(c0,mix(c1,c2,bandMix.y),bandMix.x);` : "let hue=select(select(c2,c1,fleck<tone.y),c0,fleck<tone.x);"}
         var sc=mix(fcol,hue,select(.42,.8,kind>0))*(.84+.32*nNear.g);
         if(kind>0) {
           let petals=smoothstep(.24,.68,nMid.b*.6+nNear.a*.4);
@@ -24785,11 +25139,17 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${wild ? `// Inside the model region a second projected head is hidden.
       // Limit the four-cell lookup to the handoff and the fields beyond.
       let outside=1.-smoothstep(6.,band,sq.z-distance(xz,sq.xy));` : ""}
-      let fine = select(${sward ? "outside * (1.0 - smoothstep(.29,.68,px))" : wild ? "outside * (1.0 - smoothstep(.16,.40,px))" : "1.0 - smoothstep(0.10 * big, 0.28 * big, px)"}, 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
+      let fine = select(${sward ? "outside * (1.0 - smoothstep(.29,.68,px))" : wild ? "outside * (1.0 - smoothstep(.16,.40,px))" : "1.0 - smoothstep(0.10 * big, 0.28 * big, px)"}, ${fieldLight ? "outside * (1.0 - smoothstep(0.6 * cs, 1.8 * cs, px))" : "1.0 - smoothstep(0.6 * cs, 1.8 * cs, px)"}, kind > 0);
       let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
-      if (strokes > 0.0) { q = q - ${fast ? "fieldLean" : "floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)"} * tall; }
+      ${fieldLight ? `// The model leans about the root through its full height.
+      // Use the same stiffness and length as flowersNear before looking
+      // up a projected head. A sunflower is stiffer than a daisy.
+      let stiffness=select(select(1.,.62,kind==1),select(.55,.34,kind==3),kind>=2);
+      let headLean=${fast ? "fieldLean" : "floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)"}*stiffness;
+      q-=headLean*headH;
+      headH*=1.-.42*min(dot(headLean,headLean),1.3);` : `if (strokes > 0.0) { q = q - ${fast ? "fieldLean" : "floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)"} * tall; }`}
       // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
       // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
       // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
@@ -24861,7 +25221,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           if (select(B.x * ${blossomDensity}, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
           let r4 = flHash(g, 14u + seed);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
-          let rad = headR * (0.72 + 0.6 * r4) * select(1.0, 0.82, kind == 1);
+          ${fieldLight ? `// Same seed, plant size and head variation as the mesh.
+          let size=select(.72+.60*r4,.82+.36*r4,kind>0);
+          let rad=headR*size*(.85+.30*fract(r4*13.7))*select(1.,.82,kind==1);` : "let rad = headR * (0.72 + 0.6 * r4) * select(1.0, 0.82, kind == 1);"}
           let dd = distance(q, mid);
           var a = 1.0 - smoothstep(rad * 0.7, rad, dd);
           ${wild ? `if(kind==0){
@@ -24937,7 +25299,9 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // species. Subpixel patches converge to their mean colour.
         let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
         let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
-        let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);
+        ${fieldLight ? `// Preserve scattered groups in the 100\u2013300 m view without
+        // turning the spaces between them into a solid colour.
+        let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);` : "let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);"}
         ${breeze ? `// Filter the colour boundary as more roots share a pixel.
         let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(nMid.b));
         let localColour=mix(c0,mix(c1,c2,cuts.y),cuts.x);
@@ -24966,7 +25330,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         cover=max(cover,patchWeight*(.048+.136*ribbon+.195*speck+.236*cluster));` : `fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
         cover=max(cover,patchWeight*(0.13+0.23*ribbon));`}
       } else {
-        cover*=1.0+0.19*(1.0-fine);
+        ${fieldLight ? `// Keep irregular groups of stems in the distance,
+        // without drawing a smooth disk at the boundary of a field.
+        let openings=smoothstep(.26,.67,nMid.g*.53+nFar.b*.27+nNear.a*.20);
+        let clusters=mix(.32,1.18,openings);
+        cover*=mix(1.,clusters,1.-fine);` : "cover*=1.0+0.19*(1.0-fine);"}
       }` : ""}
       let atFeet = inSquare${wild ? "" : ` * select(${meadow ? "1.0 - 0.45*smoothstep(8.0, 34.0, dist)" : "1.0 - smoothstep(5.0, 15.0, dist)"}, 1.0, kind > 0)`};
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
@@ -25195,7 +25563,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // Match exposure without dividing away most of the material grain.
     let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * ${transport ? "0.63 + 0.39" : "0.82 + 0.24"}, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
     let pbrTint = c * clamp(pbrLuma * 2.8, 0.38, 1.48);
-    c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);
+    ${fieldLight ? `// The packed height and occlusion are already mip-filtered.
+    // Keep their relief in the albedo when matching the local exposure,
+    // then hand back to the hillside colours before the texture ends.
+    let localRelief=clamp((pb.h-.5)*.40-(1.-pb.ao)*.21,-.21,.17);
+    let material=mix(pbrTint,pbrMatch,.68)*(1.+localRelief);
+    c=mix(c,material,pbrK*pAlbW);` : "c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);"}
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
     let pNx = pb.nrm.x * pNrmW * pbrK;
     let pNz = pb.nrm.y * pNrmW * pbrK;
@@ -31133,7 +31506,11 @@ function fieldBlades(m, level, wild2 = false) {
     const width = (breeze && wild2 ? [0.033, 0.041, 0.052] : sward && wild2 ? [0.029, 0.038, 0.052] : wild2 ? [0.024, 0.032, 0.043] : [0.023, 0.036, 0.077])[level] * (i % 2 ? 0.84 : 1.1);
     const u = Math.cos(az * 1e-3) * width, v = Math.sin(az * 1e-3) * width;
     const height = breeze && wild2 ? 0.33 + h * 72e-5 : sward && wild2 ? 0.28 + h * 86e-5 : 0.23 + h * 82e-5;
-    const point = (a2, b2, t, w, s, seed = 0) => m.vert(a2 * 136e-5 + u * w, t * height, b2 * 136e-5 + v * w, s, seed, 0, 0, 0, i, t);
+    const twist = meadowLight && ribbons ? 0.78 * Math.sin(i * 2.4 + 0.7) : 0;
+    const point = (a2, b2, t, w, s, seed = 0) => {
+      const skew = twist * t * w;
+      return m.vert(a2 * 136e-5 + u * w - v * skew, t * height, b2 * 136e-5 + v * w + u * skew, s, seed, 0, 0, 0, i, t);
+    };
     const a = point(x, z, 0, -1, -1), b = point(x, z, 0, 1, 1);
     if (i < curved) {
       if (ribbons && !level && i < 2) {
@@ -31213,6 +31590,15 @@ function fieldRays(m, sunflower2, detail) {
     const tip = 1.08 - stagger * 0.12 + curl;
     if (detail > 0) {
       m.tri(foot, at(-1.08, tip, 0.018 + curl, 0.95), at(1.08, tip, 0.065 + curl, 0.86));
+    } else if (meadowLight && breeze) {
+      const lift = 0.085 + 0.065 * stagger + curl, sign = stagger ? -1 : 1;
+      const left = at(-1.3, 0.7, lift - 0.048 * sign, 0.65);
+      const right = at(1.3, 0.72, lift + 0.048 * sign, 0.69);
+      const shoulder = at(-0.75, 0.94 * tip, lift - 0.065, 0.9);
+      const end = at(0.17, tip, curl - 0.1 + 0.11 * stagger, 1);
+      m.tri(foot, left, right);
+      m.tri(left, shoulder, right);
+      m.tri(shoulder, end, right);
     } else {
       const rise = 0.046 + curl + 0.048 * stagger;
       const l = at(-1.35, 0.69, rise, 0.59), r = at(1.38, 0.71, rise + 0.043, 0.72);
@@ -31705,10 +32091,12 @@ struct VOut {
     hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
   }
   if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
+  ${fieldLight ? `// The simulation already eases giants out of the camera's
+  // sightline. Keep the attached head at the scale of its stalk.` : `
   // a giant's head right in front of the eye draws in, so that walking among them does not fill the picture with one
   if ((part == 1 || part == 2) && kind >= 1 && kind <= 3) {
     hl *= smoothstep(1.1, 3.2, distance(vec3f(i0.x + foot.x + side.x, i0.y + y, i0.z + foot.y + side.y), F.cam.xyz));
-  }
+  }`}
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
   o.pos = toClip(world);
 
@@ -31778,6 +32166,13 @@ struct VOut {
     else if (part == 1) { c = ${fields ? "mix(vec3f(.87,.22,.009),vec3f(1.0,.72,.052),a2.w)" : village ? "vec3f(0.87, 0.49, 0.046)" : "vec3f(1.0, 0.70, 0.03)"} * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
     else { c = ${fields ? "mix(vec3f(.038,.012,.006),vec3f(.23,.087,.012),a2.w)" : "mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w)"}; }
   }
+  ${fieldLight ? `// Use the tilt of each petal in the light. The seed and
+  // detachment order remain fixed, even when the petal blows away.
+  if(part==1 && kind!=1){
+    let edge=clamp(a2.w,0.,1.);
+    let rim=dot(hl.xz,F.sunDir.xz)*.15+hl.y*.16;
+    c*=.95+.10*a2.y+edge*rim;
+  }` : ""}
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted
@@ -33830,6 +34225,66 @@ var architecture = (
     base=mix(base,paint,detailK);
   }`
 );
+var housePalette = (
+  /* wgsl */
+  `
+fn houseColour(style:i32, roof:bool, age:f32) -> vec3f {
+  var plaster=vec3f(.50,.433,.32);
+  var covering=vec3f(.292,.201,.080);  // sun-dried thatch
+  if (style==0) {
+    plaster=vec3f(.65,.435,.246); covering=vec3f(.71,.54,.35);
+  } else if (style==2) {
+    plaster=vec3f(.60,.485,.338); covering=vec3f(.084,.080,.083);
+  } else if (style==6) {
+    plaster=vec3f(.391,.304,.211); covering=vec3f(.183,.102,.047);
+  }
+  return select(plaster,covering,roof) * mix(vec3f(.92,.93,.97),vec3f(1.09,1.04,.99),age);
+}`
+);
+var houseFinish = (
+  /* wgsl */
+  `
+    let props=v.sheet.z>2.5 && v.sheet.y>=256.;
+    let tile=style==2 && v.sheet.x<209. && v.sheet.y<234.;
+    let straw=(v.sheet.z<1.5 && v.sheet.y<130. && v.sheet.x<376.) ||
+              (style==6 && v.sheet.x<384. && v.sheet.y<190.);
+    let covering=!props && (tile || straw || (style==0 && ln.y>.65 && L.y>Hw*.55));
+    let height=clamp(L.y/Hw,0.,1.);
+    let distant=smoothstep(.36,.98,pwG);
+    if (!props) {
+      // Lift dark fired clay into blue slate. Retain the painted joints
+      // and vary the wear between houses without moving it as they split.
+      if (tile) {
+        base=base*1.36+vec3f(.012,.016,.022);
+        gloss=.115;
+      } else if (straw) {
+        base*=mix(vec3f(.84,.82,.78),vec3f(1.06,1.01,.92),h2);
+      }
+      let proxy=houseColour(style,covering,h1);
+      base=mix(base,proxy*(.80+.20*height),distant*.84);
+    }
+    // Use the existing WorldArt height and normal planes on the nearest
+    // facades. Anchor the grain to the model before it leans or breaks.
+    // No detail fetch on a distant house or an unloaded WorldArt pack.
+    let dim=textureDimensions(tArtNrm).x;
+    if (!props && pwG<.145 && dim>=32u) {
+      let fine=1.-smoothstep(.035,.145,pwG);
+      let wood=!covering && (paint.g<.112 || paint.r>1.83*paint.g);
+      let masonry=!covering && L.y<.43;
+      let layer=select(select(select(6,7,wood),8,masonry),9,tile || straw);
+      let across=select(vec3f(0.,0.,1.),vec3f(1.,0.,0.),frontish);
+      let axis=select(across,vec3f(1.,0.,0.),abs(ln.y)>.92);
+      let tangent=normalize(axis-ln*dot(axis,ln));
+      let bitangent=cross(ln,tangent);
+      let uv=vec2f(dot(L,tangent),dot(L,bitangent))*.56+vec2f(h1,h2);
+      let lod=max(0.,log2(pwG*.56*f32(dim)));
+      let detail=textureSampleLevel(tArtNrm,sArt,uv,layer,lod);
+      let bump=detail.rg*2.-1.;
+      let perturb=toWorld(tangent*bump.x+bitangent*bump.y,v.dims.w);
+      n=normalize(n+perturb*fine*select(.32,.20,covering));
+      base*=1.+fine*(.25*(detail.a-.5)-.20*(1.-detail.b));
+    }`
+);
 var paving = (
   /* wgsl */
   `
@@ -35065,12 +35520,14 @@ ${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
 }`}
 `
 );
+var detailedHomes = homes && villageDetail;
 var HOUSES = (
   /* wgsl */
   `
 ${HEAD2}
 ${ART_BIND}
 ${villageMap}
+${detailedHomes ? housePalette : ""}
 struct HOut {
   ${homes ? "@location(11) sheet : vec3f," : ""}
   @builtin(position) pos : vec4f,
@@ -35149,7 +35606,9 @@ fn canon(style : i32) -> vec3f {
   let wpos = h0.xyz + toWorld(q, h0.w);
   o.pos = toClipWhole(wpos, h0.xyz);
   o.world = wpos; o.loc = loc;
-  o.info = vec4f(f32(style), f32(part), seed, dmg);
+  // Prairie rows can use a lodge in place of a courtyard. The visible
+  // model determines both the finish and the shape of a cut through it.
+  o.info = vec4f(f32(${detailedHomes ? "select(style,own,a.w>2.)" : "style"}), f32(part), seed, dmg);
   o.fx = vec4f(clamp(h2.z, 0.0, 1.0), clamp(h2.w, 0.0, 1.0), clamp(h3.x, 0.0, 1.0), clamp(h3.y, 0.0, 1.0));
   o.dims = vec4f(W, D, Hw, h0.w);
   o.lit = landLit(wpos);
@@ -35197,6 +35656,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let foot=mix(0.48,1.0,smoothstep(-0.12,0.62,L.y));
     let eaves=select(1.0,1.0-0.22*smoothstep(0.65,1.0,L.y/Hw),wallish && part==0);
     base=paint*foot*eaves*(0.91+0.17*h1);
+    ${detailedHomes ? houseFinish : ""}
     glowAt=select(0.0,0.85,wallish && L.y>0.4 && L.y<Hw && paint.g<0.07);
   } else {` : ""}
   let stone = vec3f(0.47, 0.45, 0.42) * mix(0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0), 1.0, smoothstep(0.08, 0.16, pwG));
@@ -35567,6 +36027,7 @@ var FAR_HOUSES = (
   /* wgsl */
   `
 ${VILLAGE_HEAD}
+${detailedHomes && sameHomes ? housePalette : ""}
 struct FOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -35575,8 +36036,11 @@ struct FOut {
 }
 @vertex fn vs(@location(0) a : vec4f, @location(1) h0 : vec4f, @location(2) h1 : vec4f, @location(3) h2 : vec4f, @location(4) h3 : vec4f) -> FOut {
   var o : FOut;
-  let style = i32(h1.w + 0.5); let part = i32(a.w + 0.5);
-  var W = h1.x; var D = h1.y; let Hw = h1.z; var yaw = h0.w;
+  ${detailedHomes && sameHomes ? `// Same seeded house choice as HomeRows.sort.
+  let original = i32(h1.w + .5);
+  let style = select(original, 1, original == 2 && fract(h2.x * 7.13) > .53);` : "let style = i32(h1.w + 0.5);"}
+  let part = i32(a.w + 0.5);
+  var W = h1.x; var D = h1.y; var Hw = h1.z; var yaw = h0.w;
   // the roof's shape: how high its ridge rises, how far it reaches past the walls, how long the ridge is (half)
   var rise = 0.0; var over = 0.0; var ridge = 0.0;
   if (style == 1) { rise = 2.8 * D / 5.0; over = 0.4; ridge = W * 0.5 + 0.35; }
@@ -35584,6 +36048,14 @@ struct FOut {
   else if (style == 3) { yaw += PI * 0.5; let t = W; W = D; D = t; rise = 3.3 * D / 9.0; over = 0.4; ridge = W * 0.5 + 0.4; }
   else if (style == 5) { rise = 1.5 * W / 5.5; over = 0.23; ridge = 0.0; }
   else { ridge = W * 0.5; }
+  ${detailedHomes && sameHomes ? `// The mapped lodge and hall both have their ridge along local Z.
+  // At village sleep distance use the measured eaves and ridge heights.
+  if (style == 1 || style == 3) {
+    if (style == 1) { yaw += PI * .5; let t = W; W = D; D = t; }
+    ridge = W * .5; over = .12; rise = 1.22 * Hw; Hw *= .58;
+  } else if (style == 6) {
+    rise = 1.94 * Hw; Hw *= .56; over = .12; ridge = 0.;
+  } else if (style == 0) { Hw *= 1.10; }` : ""}
   let dist = distance(F.cam.xyz, vec3f(h0.x, F.cam.y, h0.z));
   if (part == 2 && (h3.z <= 0.0 || dist > 2500.0)) { o.pos = hidden(); return o; }
   let gy = groundY(h0.xz);
@@ -35606,6 +36078,10 @@ struct FOut {
   let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);
   var wall = vec3f(0.6); var roof = vec3f(0.34, 0.22, 0.17);
   // (adobe is the sand's own colour: from afar a little warmer and darker, with a paler roof, so it shows on sand)
+  ${detailedHomes && sameHomes ? `if (style <= 3 || style == 6) {
+    wall = houseColour(style,false,k1)*.9;
+    roof = houseColour(style,true,k1);
+  } else {` : ""}
   if (style == 0) { wall = select(vec3f(0.74, 0.53, 0.37), vec3f(0.90, 0.86, 0.78), k2 > 0.45) * (0.9 + 0.15 * k1); roof = select(vec3f(0.86, 0.74, 0.60), vec3f(0.94, 0.91, 0.85), k2 > 0.45); }
   else if (style == 1) { wall = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * k1) * 0.9; roof = vec3f(0.30, 0.25, 0.21); }
   else if (style == 2) {
@@ -35624,6 +36100,7 @@ struct FOut {
   }
   // (each roof weathered its own way, as HOUSES has it)
   if (style == 1 || style == 2) { roof *= 0.86 + 0.28 * hash1(seed * 3.31 + 0.7); }
+  ${detailedHomes && sameHomes ? "}" : ""}
   o.col = select(select(wall, roof, part == 1), vec3f(0.47, 0.45, 0.42), part == 2);
   o.info = vec4f(f32(part), clamp(h2.y, 0.0, 1.0), clamp(h2.z, 0.0, 1.0), vLit(wpos));
   return o;
@@ -35998,7 +36475,16 @@ function cutHouses(text) {
   t = must(t, `  let wpos = h0.xyz + toWorld(q, h0.w);`, `  o.cutp = q; o.cut = cutA; o.cut2 = cutB; o.cutN = toWorld(cutA.xyz, h0.w); o.cutN2 = toWorld(cutB.xyz, h0.w);
   let wpos = h0.xyz + toWorld(q, h0.w);`, label);
   t = must(t, `@fragment fn fs(v : HOut) -> @location(0) vec4f {`, `// the top of the house's solid at (x, z) of its own frame: the walls' height, under a pitched roof the slope's
-fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32) -> f32 {
+fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32, mapped : bool) -> f32 {
+  ${detailedHomes ? `// Fit the five imported silhouettes in the same scaled coordinates
+  // as the vertices. The lodge ridge runs along Z and the courtyard
+  // ridge sits in the front third of its footprint.
+  if (mapped) {
+    if (style == 0) { return 1.10 * Hw; }
+    if (style == 1 || style == 3) { return Hw * max(.50,1.80-2.44*abs(p.x)/W); }
+    if (style == 2) { return Hw * max(1.13,1.76-1.5*abs(p.z/D+.33)); }
+    if (style == 6) { return Hw * max(.48,2.50-3.88*length(p.xz)/W); }
+  }` : ""}
   if (style == 1) { return Hw + 2.8 * D / 5.0 * (1.0 - 2.0 * abs(p.z) / D); }
   if (style == 2) { return Hw + 2.1 * D / 5.5 * (1.0 - 2.0 * abs(p.z) / D); }
   if (style == 3) { return Hw + 3.3 * W / 9.0 * (1.0 - 2.0 * abs(p.x) / W); }
@@ -36006,13 +36492,13 @@ fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32) -> f32 {
   return Hw;
 }
 // is the pixel at p (the eye at e, both in the house's frame) seen through the opening the plane pl left?
-fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, dims : vec4f) -> bool {
+fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, dims : vec4f, mapped : bool) -> bool {
   let de = dot(pl.xyz, e) + pl.w;
   if (de <= 0.0) { return false; }
   let x = mix(e, p, de / max(de - (dot(pl.xyz, p) + pl.w), 1e-5));
   if (dot(other, other) > 0.0 && dot(other.xyz, x) + other.w > 0.0) { return false; }
   let W = max(dims.x, 0.5); let D = max(dims.y, 0.5);
-  return abs(x.x) < W * 0.5 + 0.05 && abs(x.z) < D * 0.5 + 0.05 && x.y < cutRoofTop(style, x, W, D, max(dims.z, 0.3));
+  return abs(x.x) < W * 0.5 + 0.05 && abs(x.z) < D * 0.5 + 0.05 && x.y < cutRoofTop(style, x, W, D, max(dims.z, 0.3), mapped);
 }
 @fragment fn fs(v : HOut) -> @location(0) vec4f {`, label);
   t = must(t, `  if (dot(n, toEye) < 0.0) { n = -n; }
@@ -36020,8 +36506,9 @@ fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, 
   {
     let cs = i32(v.info.x + 0.5); let eye = v.cutp + toLocal(toEye, v.dims.w);
     let mid = vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5));
-    let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims);
-    let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims);
+    let mapped = ${detailedHomes ? "v.sheet.z > 0.5" : "false"};
+    let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims, mapped);
+    let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims, mapped);
     if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) {
       let side=s2 && !s1;
       let normal=normalize(select(v.cutN,v.cutN2,side));
@@ -37260,6 +37747,7 @@ var PEOPLE_PALETTE = {
     C(0.8, 0.74, 0.64)
   ]
 };
+var kin = wildlife && wildHerd;
 var ANIMALS = {
   10: {
     // deer
@@ -37326,26 +37814,42 @@ var ANIMALS = {
   },
   12: {
     // goat
-    body: [0.86, 0.43, 0.33, 0.52],
-    chest: [-0.2, 0.03, 1.08, 0.45],
-    neck: [-0.36, 0.09, 0.28, 0.085],
-    neckA: [0.55, 0.45, 0.065, 0],
-    head: [0.26, 0.082, 0.58, 0.75],
-    legs: [-0.28, 0.29, 0.085, 0.04],
-    legs2: [-0.02, 0.02, 0.1, 0],
-    tail: [0.1, 0.03, -0.4, 0.1],
-    ears: [0.1, 0.05, 1.15, 0.2],
-    horns: [2, 0.3, 0, 0],
-    misc: [0, 1, 0, 0],
+    ...kin ? {
+      body: [0.9, 0.46, 0.35, 0.56],
+      chest: [-0.24, 0.025, 1.02, 0.44],
+      neck: [-0.33, 0.08, 0.33, 0.1],
+      neckA: [0.75, 0.45, 0.07, 0],
+      head: [0.29, 0.093, 0.54, 0.74],
+      legs: [-0.3, 0.31, 0.1, 0.037],
+      legs2: [-0.04, 0.015, 0.1, 0],
+      tail: [0.14, 0.036, -0.74, -0.14],
+      ears: [0.128, 0.072, 1.3, 0.27],
+      horns: [2, 0.3, 0, 0],
+      misc: [0, 1, 0, 0],
+      shape: [0.12, 0.18, 0.085, 0.04],
+      gait: [0, 2.18, { snow: 0, desert: 5, prairie: 5 }, 0]
+    } : {
+      body: [0.86, 0.43, 0.33, 0.52],
+      chest: [-0.2, 0.03, 1.08, 0.45],
+      neck: [-0.36, 0.09, 0.28, 0.085],
+      neckA: [0.55, 0.45, 0.065, 0],
+      head: [0.26, 0.082, 0.58, 0.75],
+      legs: [-0.28, 0.29, 0.085, 0.04],
+      legs2: [-0.02, 0.02, 0.1, 0],
+      tail: [0.1, 0.03, -0.4, 0.1],
+      ears: [0.1, 0.05, 1.15, 0.2],
+      horns: [2, 0.3, 0, 0],
+      misc: [0, 1, 0, 0],
+      shape: [0.08, 0.1, 0.04, 0.06],
+      gait: [0, 1.9, { snow: 0, desert: 5, prairie: 5 }, 0]
+    },
     coat: { snow: [0.93, 0.92, 0.88], desert: [0.4, 0.28, 0.18], prairie: [0.62, 0.48, 0.34] },
     trot: 2,
     second: { snow: [0.93, 0.92, 0.88], desert: [0.86, 0.78, 0.64], prairie: [0.92, 0.9, 0.86] },
     pattern: { snow: 0, desert: 1, prairie: 1 },
     dark: { snow: [0.07, 0.07, 0.07], desert: [0.1, 0.08, 0.07], prairie: [0.15, 0.12, 0.1] },
     hump: 0,
-    hornLen: { snow: 0.28, desert: 0.52, prairie: 0.38 },
-    shape: [0.08, 0.1, 0.04, 0.06],
-    gait: [0, 1.9, { snow: 0, desert: 5, prairie: 5 }, 0]
+    hornLen: { snow: 0.28, desert: 0.52, prairie: 0.38 }
   },
   13: {
     // camel
@@ -37471,8 +37975,28 @@ var ANIMALS = {
     shape: [0.06, 0.02, 0.12, 0.04],
     gait: [3, 1.5, 7, 0]
   },
-  19: {
-    // sheep
+  19: kin ? {
+    // sheep: full fleece with a narrow shorn face, drooping ears and dark stockings
+    body: [1, 0.62, 0.54, 0.6],
+    chest: [-0.255, 0.045, 1.03, 0.52],
+    neck: [-0.39, 0.11, 0.245, 0.145],
+    neckA: [1.02, 0.78, 0.094, 0],
+    head: [0.3, 0.103, 0.68, 0.82],
+    legs: [-0.34, 0.34, 0.135, 0.038],
+    legs2: [-0.1, -0.08, 0.08, 0],
+    tail: [0.17, 0.062, 1.18, 1.45],
+    ears: [0.14, 0.085, 1.78, 0.16],
+    horns: [4, 0.28, 0, 0],
+    misc: [0.35, 0, 0.84, 0],
+    coat: { all: [0.88, 0.81, 0.7], snow: [0.83, 0.78, 0.71] },
+    trot: 1.8,
+    second: [0.17, 0.135, 0.11],
+    pattern: 4,
+    dark: [0.075, 0.067, 0.06],
+    hump: 0,
+    shape: [0.085, 0.04, 0.06, 0.085],
+    gait: [0, 1.9, 5, 0]
+  } : {
     body: [0.95, 0.56, 0.5, 0.62],
     chest: [-0.22, 0.02, 1, 0.5],
     neck: [-0.42, 0.08, 0.18, 0.1],
@@ -37493,8 +38017,28 @@ var ANIMALS = {
     shape: [0.04, 0.02, 0.04, 0.04],
     gait: [0, 1.3, 5, 0]
   },
-  20: {
-    // monkey (the jungle's; game/monkeys.js has it up the trees): small, long in the arm, its tail curled up
+  20: kin ? {
+    // monkey: domed crown, deep shoulders, long forearms and a prehensile tail
+    body: [0.44, 0.235, 0.19, 0.32],
+    chest: [-0.115, 0.045, 1.13, 0.22],
+    neck: [-0.17, 0.065, 0.105, 0.085],
+    neckA: [0.66, 0.34, 0.073, 0],
+    head: [0.165, 0.103, 0.75, 0.02],
+    legs: [-0.15, 0.145, 0.075, 0.027],
+    legs2: [0.08, -0.035, 0, 2],
+    tail: [0.72, 0.024, 0.65, -2.05],
+    ears: [0.064, 0.084, 1.4, 0],
+    horns: [0, 0, 0, 0],
+    misc: [0.12, 0, 0, 1],
+    coat: { all: [0.39, 0.245, 0.135] },
+    trot: 1.5,
+    second: [0.88, 0.73, 0.52],
+    pattern: 1,
+    dark: [0.1, 0.073, 0.056],
+    hump: 0,
+    shape: [0.085, 0.18, 0.075, 0.04],
+    gait: [1, 2.05, 8, 0]
+  } : {
     body: [0.46, 0.25, 0.21, 0.34],
     chest: [-0.1, 0.03, 1.08, 0.26],
     neck: [-0.2, 0.07, 0.08, 0.075],
@@ -37921,13 +38465,18 @@ function buildBeasts(fine = true) {
       tube2(m, 7, [{ p: [s * 0.55, 0.92, -0.02], r: 0.035 }, { p: [s * 0.4, 1.12, -0.1], r: 0 }], 3);
     }
   }
-  for (const s of [-1, 1]) tube2(m, 8, [{ p: [s * 0.12, -0.05, 0], r: 0.13 }, { p: [s * 0.16, 0.45, 0.2], r: 0.095 }, { p: [s * 0.15, 0.72, 0.55], r: 0.05 }, { p: [s * 0.13, 0.8, 0.9], r: 0 }], 3);
+  for (const s of [-1, 1]) tube2(m, 8, kin ? [
+    { p: [s * 0.1, -0.07, 0], r: 0.108 },
+    { p: [s * 0.19, 0.42, 0.1], r: 0.084 },
+    { p: [s * 0.27, 0.7, 0.41], r: 0.049 },
+    { p: [s * 0.29, 0.79, 0.81], r: 0 }
+  ] : [{ p: [s * 0.12, -0.05, 0], r: 0.13 }, { p: [s * 0.16, 0.45, 0.2], r: 0.095 }, { p: [s * 0.15, 0.72, 0.55], r: 0.05 }, { p: [s * 0.13, 0.8, 0.9], r: 0 }], 3);
   for (const s of [-1, 1]) tube2(m, 9, [{ p: [s * 0.28, 0, 0], r: 0.15 }, { p: [s * 0.62, 0.02, 0], r: 0.11 }, { p: [s * 0.8, 0.25, -0.05], r: 0.07 }, { p: [s * 0.82, 0.48, -0.1], r: 0 }], 3);
   for (const s of [-1, 1]) {
     const pts = [], n = S(5, 3);
     for (let i = 0; i <= n; i++) {
       const t = i / n, ph = Math.PI / 2 - t * 1.65 * Math.PI, R = 0.34 * (1 - 0.45 * t);
-      pts.push({ p: [s * (0.2 + 0.32 * t), -0.18 + R * Math.sin(ph), 0.16 + R * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
+      pts.push({ p: [s * (0.2 + (kin ? 0.39 : 0.32) * t), -0.18 + R * Math.sin(ph), (kin ? 0.035 : 0.16) + R * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
     }
     tube2(m, 10, pts, 3, { ref: [1, 0, 0] });
   }
@@ -39494,6 +40043,7 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     if (tl > 0.05 && sp > 0.05) {
       let half = 0.5 * sp * clamp(F.misc.y, 0.0, 0.05) * paceAt(pt.pos.xz);
       streak = max(size.y, min(half, min(px * F.viewport.y * 0.05, 2.5)));
+      ${longDrift ? "if(kind==5 || kind==12){streak=min(streak,max(size.y,px*3.25));}" : ""}
       // (turned along its path as it starts to stretch, its upper side kept up, so that a drop's glint stays where
       // the light falls on it)
       let path = vd / sp * select(1.0, -1.0, dot(vd, F.camUp.xyz) < 0.0);
@@ -39513,6 +40063,7 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
       up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
       ${surge ? "if(dune){size.y=min(size.y,2.35*size.x);}" : ""}
+      ${longDrift ? "size.y=min(size.y,max(size.x*1.75,px*2.75));" : ""}
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? " || shape == 7.0 || shape == 8.0" : ""}) {    // tumbling
@@ -44344,9 +44895,9 @@ var Engine = class {
         c.draws++;
         c.tris += 2 * this.sim.census[0];
       }
-      if (this.pPowder && this.sim.powderTime > 0) {
+      if (this.pPowder && (RESIDENT || this.sim.powderTime > 0)) {
         mp.setPipeline(this.pPowder);
-        mp.draw(POWDER_COUNT, 1, BASE_POOL);
+        drawPowder(mp, this.sim);
         c.draws++;
       }
     }
@@ -50930,8 +51481,8 @@ var Folk = class {
     return best;
   }
   // Whether the roofs of a village at (x, z) show over the land from a person standing at (sx, sz)
-  _inSight(sx, sz, x, z) {
-    const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + 4;
+  _inSight(sx, sz, x, z, height = 4) {
+    const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + height;
     let trees = 0;
     for (let k = 1; k < 24; k++) {
       const t = k / 24, px = sx + (x - sx) * t, pz = sz + (z - sz) * t;
@@ -51020,7 +51571,8 @@ var Folk = class {
     this._pw = ctx.powers;
     this._whirls = ctx.world && ctx.world.whirls || null;
     this._spl = ctx.world && ctx.world.splashes || null;
-    if (sim.resetGen !== this._resetGen) {
+    const first = sim.resetGen !== this._resetGen;
+    if (first) {
       if (this._resetGen !== -1) this._clearAll(true);
       this._resetGen = sim.resetGen;
     }
@@ -51028,9 +51580,9 @@ var Folk = class {
     this._villages(player2, sim);
     if (city) city.update(ctx, dt);
     this.herdClock -= dt;
-    if (this.herdClock <= 0) {
+    if (first || this.herdClock <= 0) {
       this.herdClock = 2 + rnd2() * 2;
-      this._roam(player2);
+      this._roam(player2, first);
     }
     if (this.fuelDue.length) {
       sim.addFuel(this.fuelDue.splice(0, 64));
@@ -51781,7 +52333,31 @@ var Folk = class {
     this._clearAll(true);
   }
   // ---- herds and packs: a few roam within reach of the player; those left far behind go
-  _roam(player2) {
+  // Set the first herds down during warm-up so they don't materialize in view.
+  // Leave room in the same 5-herd budget for chance encounters as we travel.
+  _prairieHerds(player2) {
+    const yaw = player2.yaw ?? this.map.meta.startYaw ?? 0;
+    for (const [kind, bearing, range] of [[DEER, -0.44, 55], [HORSE, 0.44, 45], [WOLF, 0.4, 97]]) {
+      if (this.creatures.length > MAX_CREATURES2 - 24) break;
+      const H = this.place.herds.find((h) => h[0] === kind);
+      let best = Infinity, bx, bz;
+      for (const extra of [0, 18, 45]) for (const offset of [0, 0.19, -0.19, 0.38, -0.38, 0.76, -0.76]) {
+        const a = yaw + bearing + offset, r = range + extra;
+        const x = player2.x + Math.sin(a) * r, z = player2.z - Math.cos(a) * r;
+        if (!this._flatDry(x, z, 12, 5) || this._giants(x, z, 10)) continue;
+        if (this.villages.some((v) => v.on && hyp5(v.lx - x, v.lz - z) < 90) || this.city && this.city.near(x, z, 430)) continue;
+        if (this.herds.some((g) => hyp5(g.x - x, g.z - z) < 33)) continue;
+        const score = Math.abs(offset) + extra / 70 + this._wooded(x, z, 12) * 4 + (this._inSight(player2.x, player2.z, x, z, KINDS[kind].h) ? 0 : 3);
+        if (score < best) {
+          best = score;
+          bx = x;
+          bz = z;
+        }
+      }
+      if (best < Infinity) this._newHerd(kind, bx, bz, H[1]);
+    }
+  }
+  _roam(player2, first = false) {
     const P = this.place, map2 = this.map;
     for (let i = this.herds.length - 1; i >= 0; i--) {
       const g = this.herds[i];
@@ -51791,6 +52367,10 @@ var Folk = class {
       }
     }
     if (this.herds.length >= (this.city && this.city.on ? 2 : HERDS_MOST) || this.creatures.length > MAX_CREATURES2 - 24) return;
+    if (first && wildHerd && this.map.meta.id === "prairie" && !this.herds.length && !this.city?.on) {
+      this._prairieHerds(player2);
+      if (this.herds.length) return;
+    }
     let tot = 0;
     for (const h of P.herds) tot += h[3];
     let w = rnd2() * tot, H = P.herds[0];
@@ -51806,23 +52386,27 @@ var Folk = class {
       if (H[0] === MONKEY ? !(map2.inside(x, z, 60) && map2._bilinear(map2.soil, x, z, 4, 3) > 0.45 && this._water(x, z) < 0.05) : !this._flatDry(x, z, 12, 9) && H[0] !== BIRD) continue;
       if (H[0] === BIRD && !map2.inside(x, z, 120)) continue;
       if (this.villages.some((v) => v.on && hyp5(v.lx - x, v.lz - z) < 90) || this.city && this.city.near(x, z, 430)) continue;
-      const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
-      const n = H[1] + Math.floor(rnd2() * (H[2] - H[1] + 1));
-      for (let k = 0; k < n; k++) {
-        const c = this._spawn(H[0], x + (rnd2() - 0.5) * 16, z + (rnd2() - 0.5) * 16, { herd: g });
-        if (!c) continue;
+      this._newHerd(H[0], x, z, H[1] + Math.floor(rnd2() * (H[2] - H[1] + 1)));
+      return;
+    }
+  }
+  _newHerd(kind, x, z, n) {
+    const g = { kind, x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
+    for (let k = 0; k < n; k++) {
+      const c = this._spawn(kind, x + (rnd2() - 0.5) * 16, z + (rnd2() - 0.5) * 16, { herd: g });
+      if (!c) continue;
+      if (k >= 2 && kind !== BIRD && kind !== WOLF && kind !== BEAR && rnd2() < 0.35) {
         const ad = g.members.filter((m) => !m.mother);
-        if (k >= 2 && ad.length && H[0] !== BIRD && H[0] !== WOLF && H[0] !== BEAR && rnd2() < 0.35) {
-          c.mother = ad[Math.floor(rnd2() * ad.length)];
+        if (ad.length) {
+          c.mother = pick2(ad);
           c.scale = 0.5 + rnd2() * 0.12;
           c.x = c.mother.x + 1.5;
           c.z = c.mother.z;
         }
-        g.members.push(c);
       }
-      this.herds.push(g);
-      return;
+      g.members.push(c);
     }
+    if (g.members.length) this.herds.push(g);
   }
   _herd(g, dt, player2) {
     const alive = g.members.filter((c) => !c.gone);
@@ -54582,7 +55166,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.5FQZ5UL4.js"),
+    import("./fallback.XX6YL6UB.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -54857,12 +55441,13 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       powers.light.setZone(demo === "localday" ? 1 : 2, player.x + 25 * Math.sin(camera.yaw), player.z - 25 * Math.cos(camera.yaw), 72);
       powers.light.zone[3] = powers.light.phase;
     }
-    if (dawn && !params.has("bench") && ["whirl", "gather", "throw", "tornado", "drift"].includes(demo)) {
+    if (dawn && !params.has("bench") && ["whirl", "gather", "throw", "tornado", "drift", "great"].includes(demo)) {
       const kind = demo === "whirl" || demo === "tornado" ? WIND : GRAVITY;
       const low2 = demo === "tornado" || demo === "drift";
       const d = low2 ? 13 : 25, x = player.x + d * Math.sin(camera.yaw), z = player.z - d * Math.cos(camera.yaw);
-      powers.previewFlow(kind, x, z, map.solidAt(x, z), demo === "throw" || demo === "tornado");
-      if (!low2 && !player.flying) {
+      const wide = demo === "great";
+      powers.previewFlow(kind, x, z, map.solidAt(x, z), demo === "throw" || demo === "tornado", wide ? 50 : 15);
+      if (!low2 && !wide && !player.flying) {
         player.takeOff();
         player.y += 7;
         player.altitude = 7;
@@ -54870,7 +55455,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
         player.vy = 0;
       }
       touch.setSel(kind);
-      camera.pitch = low2 ? kind === WIND ? -0.072 : -0.145 : kind === WIND ? -0.1 : 0.12;
+      camera.pitch = low2 || wide ? kind === WIND ? -0.072 : -0.145 : kind === WIND ? -0.1 : 0.12;
     }
     world.castKind = world.castTap = -1;
     world.castCharge = 0;
@@ -55747,7 +56332,7 @@ async function startBenchmark(kind) {
         ...dawn ? [`Gather \xB7 carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...dawn ? [`Particle detail \xB7 dense=${+dense} selfgravity=${+!casterSafe}`] : [],
         ...dense ? [`Peak carried \xB7 ${engine.sim.peakCarried} simulated \xB7 peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : [],
-        ...engine.sim.powderPipeline ? [`Independent grains \xB7 limit ${engine.sim.particleSlots - engine.sim.maxParticles} \xB7 peak live ${engine.sim.powderPeak} \xB7 peak under force ${engine.sim.powderBound} \xB7 current ${engine.sim.powderAlive}`] : [],
+        ...engine.sim.powderPipeline ? [`Independent grains \xB7 limit ${engine.sim.particleSlots - engine.sim.maxParticles} \xB7 peak live ${engine.sim.powderPeak} \xB7 peak under force ${engine.sim.powderBound} \xB7 current ${engine.sim.powderAlive}${engine.sim.powderClock ? " \xB7 4 banks \xB7 102400 points max \xB7 30 s drift" : ""}`] : [],
         ...dense ? [`Gather and Whirl \xB7 swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} \xB7 peak groups ${engine.sim.peakTufts} \xB7 ${FLECKS} flecks per texture${surge ? " or " + SAND_FLECKS + " on sand" : ""} (shared motion)`] : [],
         ...engine.skyBudget ? [`Cloud ray savings \xB7 peak level ${engine.skyBudget.peak}/2 \xB7 finish ${engine.skyBudget.level}/2`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
