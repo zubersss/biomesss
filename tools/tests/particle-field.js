@@ -3,7 +3,7 @@
 import * as w from '../../src/gpu/wgsl/sim.js';
 import {powerReach} from '../../src/core/power-reach.js';
 import {columnBytes} from '../../src/core/columns.js';
-import {columns,localForces,particlePath,particleCarry,dense} from '../../src/core/mobile.js';
+import {columns,localForces,particlePath,particleCarry,dense,swarm} from '../../src/core/mobile.js';
 import {ParticleBall} from '../../src/game/particle-ball.js';
 
 export default async d=>{
@@ -73,13 +73,31 @@ export default async d=>{
     if(localForces)powerReach(f,w.SIM_SPLASH+8,b,wh,st);
     d.queue.writeBuffer(u,0,f);
   };
-  for(let kind of ['whirl','gather',...(carry?['throw']:[]),'stream','lift','heavy','up','down','pull','calm']){
+  for(let kind of ['whirl','gather',...(carry?['throw']:[]),'stream','lift','heavy','up','down','pull','calm',...(swarm?['drift','walking']:[])]){
     ball.reset();
-    select(kind==='throw'?'gather':kind);
+    select(kind==='throw'||kind==='drift'?'gather':kind);
     d.queue.writeBuffer(pool,0,seed);
+    if(kind==='walking'){
+      const near=seed.slice();
+      for(let k=0;k<near.length;k+=8){
+        near[k]=X+.36*(near[k]-X);
+        near[k+2]=Z+.36*(near[k+2]-Z);
+      }
+      d.queue.writeBuffer(pool,0,near);
+    }
     const start=performance.now();
     for(let i=0;i<steps;i++){
-      if(i===72){
+      if(kind==='walking'){
+        const slot=i<42?0:12;
+        wh.fill(0);
+        if(slot)wh.set([X-20,Z,4,23]);
+        wh.set([X+.42*i,Z,4.8,70],slot);
+        f.fill(0,w.SIM_SWEEP,w.SIM_SWEEP+4);
+        f[w.SIM_SWEEP+(slot?2:0)]=i?.42:0;
+        if(localForces)powerReach(f,w.SIM_SPLASH+8,b,wh,st);
+      }else if(kind==='drift'){
+        if(i===24){select('calm');ball.release();}
+      }else if(i===72){
         select('calm');
         if(kind==='gather')ball.release();
         if(kind==='throw')forces.pulses[0]={tag:'throw'};
@@ -101,6 +119,26 @@ export default async d=>{
     await read.mapAsync(GPUMapMode.READ);
     const path=new Float32Array(read.getMappedRange());
     if(!path.every(Number.isFinite))throw Error('nonfinite '+kind);
+    if(kind==='walking'||kind==='drift'){
+      let early=0,late=0,follow=0;
+      const offsets=[];
+      for(let n=0;n<N;n++){
+        early+=+(path[(40*N+n)*8+3]>=16);
+        const k=((steps-1)*N+n)*8;
+        late+=+(path[k+3]>=16);
+        if(path[k+3]>0 && Math.abs(path[k]-wh[12])<8){
+          follow++;
+          if(path[k+1]>5)offsets.push(path[k+2]-Z);
+        }
+      }
+      offsets.sort((a,b)=>a-b);
+      const width=offsets.length?offsets[Math.floor(.9*offsets.length)]-offsets[Math.floor(.1*offsets.length)]:0;
+      obs[kind]=kind==='walking'?{follow,width}:{early,late};
+      if(kind==='walking' ? follow<N*.8 || width<3 : early<N*.85 || late<1 || late>early*.6)
+        throw Error(kind+' '+JSON.stringify(obs[kind]));
+      read.unmap();
+      continue;
+    }
     const ms=Math.round(performance.now()-start);
     let turns=[],rad=[],h=[],release=[],dx=[],gone=0,inside=0;
     for(let j=7;j<path.length;j+=8)if(path[j]<0)throw Error('uncleared carry marker');

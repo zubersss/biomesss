@@ -28,10 +28,35 @@ export function skyCapacity(target, width, height, scale, shadowSize) {
   target.cloudH=Math.ceil(target.skyCapacityY/2);
   target.rayArea=x*y;
 }
-export function fitSky(target,w,h) {
-  const fit=Math.min(.5,target.halfW/w,target.skyCapacityY/h,Math.sqrt(target.rayArea/(w*h)));
+export function fitSky(target,w,h,scale=1) {
+  const fit=Math.min(.5,target.halfW/w,target.skyCapacityY/h,Math.sqrt(target.rayArea/(w*h))*scale);
   target.skyCols=Math.max(1,Math.round(fit*w));
   target.skyRows=Math.max(1,Math.round(fit*h));
+}
+
+// Catch sustained GPU misses, including a climb after the last particles
+// have settled. Keep the scene at the governor's chosen pixel density.
+// Reuse the cloud history and its previous viewport transform. No resize.
+export class SkyBudget {
+  frames=0; misses=0; work=0; cool=0; level=0; peak=0;
+  update(scene) {
+    const budget=scene.frameTarget;
+    if(budget>0 && scene.workSeconds>0){
+      this.work+=Math.min(1.6,scene.workSeconds/budget);
+      if(scene.playerDt>budget*1.25)this.misses++;
+      if(++this.frames===24){
+        const used=this.work/this.frames;
+        if(this.misses>=3 && used>.88){
+          this.level=Math.min(2,this.level+1);
+          this.peak=Math.max(this.level,this.peak);
+        }
+        this.cool=this.level && !this.misses && used<.78 ? this.cool+1 : 0;
+        if(this.cool>=5){this.level--;this.cool=0;}
+        this.frames=this.work=this.misses=0;
+      }
+    }
+    return this.level===0?1:this.level===1?.84:.73;
+  }
 }
 
 // The history looks up the previous position of a point in the air.

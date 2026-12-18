@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {roofSnow} from '../../src/core/roof-snow.js';
-import {grainBuffer,GRAIN_LIMIT,GRAIN_BATCH,CARD_COMMAND} from '../../src/gpu/wgsl/grain-draw.js';
 
 globalThis.location={search:'?dawn=1'};
+const {grainBuffer,GRAIN_LIMIT,GRAIN_BATCH,CARD_COMMAND}=await import('../../src/gpu/wgsl/grain-draw.js');
 globalThis.GPUBufferUsage={INDIRECT:1,STORAGE:2,COPY_DST:4,COPY_SRC:8};
 const [{Sim},w,p]=await Promise.all([import('../../src/gpu/sim.js'),import('../../src/gpu/wgsl/sim.js'),import('../../src/gpu/wgsl/particles.js')]);
 assert.match(w.PARTICLES,/grainLatitude/);
@@ -22,15 +22,16 @@ assert.equal(GRAIN_BATCH+1,10);
 assert.equal(GRAIN_LIMIT*GRAIN_BATCH,18432);
 const api=Object.create(Sim.prototype),calls=[];
 const enc={copyBufferToBuffer:(...args)=>calls.push(args)};
-api.countGrains(enc,1);
+const ids={size:4*(CARD_COMMAND+6+65536)};
+api.countGrains(enc,ids);
 assert.equal(calls.length,0);
 api._pending={buf:2};api.probeBytes=256;api.censusBuf=3;
-api.countGrains(enc,1);
-assert.deepEqual(calls,[[1,4,2,256,4],[1,16,2,320,4],
-  [1,4*(CARD_COMMAND+1),2,384,16],[3,0,2,388,4]]);
+api.countGrains(enc,ids);
+assert.deepEqual(calls,[[ids,4,2,256,4],[ids,16,2,320,4],
+  [ids,4*(CARD_COMMAND+1),2,384,16],[3,0,2,388,4],[ids,ids.size-4,2,392,4]]);
 const commands=[];
 const both=grainBuffer({createBuffer:v=>v,queue:{writeBuffer:(b,o,a)=>commands.push([o,...a])}},65536);
-assert.equal(both.size,4*(CARD_COMMAND+5+65536));
+assert.equal(both.size,ids.size);
 assert.deepEqual(commands,[[0,4,0,4,0],[4*CARD_COMMAND,4,0,0,0]]);
 assert.equal(roofSnow(0,.1,-5,3,0,1,0,0),0);
 assert(roofSnow(0,.1,-5,3,0,1,.7,0)>0);

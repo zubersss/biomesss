@@ -1695,6 +1695,11 @@ export class Powers {
   previewFlow(kind,x,z,y,launch=false){
     const wh=kind===WIND;
     if(!wh&&kind!==GRAVITY)return;
+    if(wh && launch){
+      const p=this._pulse(2,x,z,4,1,0,0,23,1,y,1,x,z,0,true,false,true);
+      p.tag='previewWhirl';
+      return;
+    }
     const show=!wh && this.particleBall?.enabled;
     const p=this._pulse(show?5:12,x,z,15,wh?1:4,0,0,wh?38:32,wh?1:2,y,1,x,z,0,true,false,true);
     if(show)p.tag=launch?'previewThrow':'previewDrift';
@@ -2484,6 +2489,11 @@ export class Powers {
     for (const p of this.pulses) {
       // Show the same two releases as the pad. Taking control cancels
       // the preview so it can't recapture a ball the player just threw.
+      if(p.t>0 && p.tag==='previewWhirl' && (c.pressed || p.t<=dt)){
+        const a=p.args;
+        p.t=0;p.tag='';
+        if(!c.pressed)this._tornado(a[0],a[1],a[2]*TORNADO.wide,a[8],TORNADO.speed[1],sin,-cos,.81);
+      }
       if(p.t>0 && (p.tag==='previewDrift' || p.tag==='previewThrow') && (c.pressed || p.t<=dt)){
         const launch=p.tag==='previewThrow',a=p.args;
         p.t=0;p.tag='';

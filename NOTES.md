@@ -5642,3 +5642,15 @@ Read settled depths as well as airborne material, living grass, petals, water an
 In the matched prairie test on the basic path, 3 s in, within 3.65 m of the same target, 4,258 → 51,224 simulated particles. Whirl within 15 m rose from 2,038 to 4,949. Gather submitted 5,414 primary cards plus 3,591 fine flecks. SwiftShader ms for 90 particle steps, Whirl 3,205 → 3,540 and Gather 3,364 → 3,229. Isolated particle draws into a clear target, ms per draw pair, Gather 1,159 → 190 and the close throw 936 → 164. Software timings include queue waits and vary with load. The phone's 29.99 fps was on 1216. Test 1217 on the device.
 
 102 tests passed and terrain vertex reads were unchanged. WebGPU checks covered nine surface states, caster and aim at the same point, the three motion paths and a second capture after a throw. In the two-cast test the second ball rose from 2,104 to 46,901 after shortening the settling tail. Checked 65 comparison pairs and five replays on four viewport sizes.
+
+## 2026-12-18 · Gather, drift and traveling Whirl
+
+Try ?place=prairie&dawn=1&demo=drift or &demo=tornado. Compare at compare/#swarmhold, #swarmdrift and #swarmsent. Use &swarm=0 or &v=1217 for the previous settings. Repeat &bench=flow&throws=1 on the phone. Build 1217 measured 25.97 fps with 158 intervals over 50 ms. GPU work averaged 31.7 ms at 67% clock, with the worst cadence on the climb.
+
+Gather rolls on a tilt, then peels apart in the local wind. Grit and spray fall sooner. A walking Whirl rotates debris about its moving centre, including the handoff when a second cast begins. Full-pool tests covered nine surface states and a repeated throw. All 384 tracers followed a moving Whirl through a slot change on basic, split and single.
+
+Matched 960×450 prairie captures, basic path, 16,384 slots, fixed fields. The held ball used 4,975 draw instances, down from 8,700. Of those, 2,665 used textures of 192 flecks apiece. They share a trajectory per group and merge at distance. A gentle release left 7,956 packed at 1.6 s and zero at 3.1 s, versus 12,251 and 12,023. Two seconds after launch the middle 80% of debris above 4 m spanned 4.68 m across the view, up from 0.81 m.
+
+Isolated paired draws on SwiftShader in ms, including queue waits. Held 188 → 132, separating 151 → 138, scattered 157 → 149, traveling Whirl 61 → 82. The fuller core covers more pixels and the moving funnel carries more particles. One 512 KiB texture array at load, no new pass or draw. Dry empty cells skip slide work. Under sustained phone misses the sky can use fewer rays and recover in quiet windows. &skyrelief=0 disables this separately. Terrain vertex reads unchanged. Phone frame cadence still needs a device run.
+
+Full pool at 25 m and 3 s, 51,202 pieces within 3.65 m and 2,585 visible groups. The throw retained 50,787 live particles as it crossed the camera and submitted 2,071 instances. All 106 tests passed. Checked the WebGL2 exploration fallback, 68 comparison pairs and five replays at four viewport sizes.

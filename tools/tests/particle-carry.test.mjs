@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 globalThis.location={search:'?dawn=1'};
-const {Powers,GRAVITY,areaFor,SEND_MS}=await import('../../src/game/powers.js');
+const {Powers,GRAVITY,WIND,areaFor,SEND_MS}=await import('../../src/game/powers.js');
 const {BALL_HELD,BALL_DRIFT,BALL_THROW,DRIFT_SECONDS}=await import('../../src/game/particle-ball.js');
 const {BenchDriver}=await import('../../src/core/bench.js');
 const {flowScript}=await import('../../src/game/benchscript.js');
@@ -112,6 +112,17 @@ test('phone throw route packs before the slide, then lands with a world-only sho
     }
     assert.ok(held>65 && thrown>55 && hit,JSON.stringify({held,thrown,hit}));
   }
+});
+test('the small Whirl preview launches a walking tornado',()=>{
+  const {p,tick,cast}=setup();
+  cast.down=cast.pressed=false;
+  p.previewFlow(WIND,500,470,0,true);
+  tick(30);
+  assert.ok(p.pulses.some(q=>q.tag==='previewWhirl' && q.t>0));
+  tick(60);
+  const q=p.pulses.find(q=>q.tag==='tornado' && q.t>0);
+  assert.ok(q && q.vz<-10 && Math.abs(q.args[2]-4.8)<.01);
+  assert.ok(q.args[1]<465);
 });
 for(const launch of [false,true])test('preview releases a '+(launch?'throw':'drifting ball'),()=>{
   const {p,a,tick,cast}=setup();

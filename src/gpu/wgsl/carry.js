@@ -1,4 +1,4 @@
-import {dense} from '../../core/mobile.js';
+import {dense,swarm} from '../../core/mobile.js';
 
 // Executed inside the existing particle compute pass. A captured slot
 // advances once here. The ordinary step clears the sign and skips it.
@@ -27,7 +27,7 @@ export const carryStep = /* wgsl */`
   // The reserve scales with the pool. Only empty slots may be used.
   ${dense ? `let collect=ball.w>0. && (i&7u)<6u;
   let incoming=ball.w>0. && (i&7u)==6u && i<24576u;
-  let windSlot=(i&7u)==7u && i<32768u;
+  let windSlot=${swarm?'(i&7u)>=select(6u,7u,ball.w>0.)':'(i&7u)==7u'} && i<32768u;
   let reserve=collect || windSlot || incoming;
   // Three quarters of the current tier at most, over two seconds.
   // Keep separate wind slots even when two casts overlap.
@@ -37,8 +37,9 @@ export const carryStep = /* wgsl */`
   if(dt<=0.){return;}
   let primary=U.whirls[0];let secondary=U.whirls[3];
   var column=primary;
-  if(secondary.w>0. && (primary.w<=0. || distance(pt.pos.xz,secondary.xy)/max(secondary.z,.1) <
-    distance(pt.pos.xz,primary.xy)/max(primary.z,.1))){column=secondary;}
+  let other=secondary.w>0. && (primary.w<=0. || ${swarm?'select(' : ''}distance(pt.pos.xz,secondary.xy)/max(secondary.z,.1) <
+    distance(pt.pos.xz,primary.xy)/max(primary.z,.1)${swarm?',(seed&1u)==0u,loose)':''});
+  if(other){column=secondary;}
   let hasBall=ball.w>0.;
   let birthBall=hasBall && hold.z==1. && ${dense?'(collect || incoming)':'(column.w<=0. || (seed&1u)==0u)'};
   if(loose){
@@ -93,9 +94,13 @@ export const carryStep = /* wgsl */`
     pt.life=${dense?'select(3.1+2.6*own0,1.35+.8*pick,incoming)':'3.1+2.6*own0'};
   }
   let q=pt.pos.xz;
-  let off=q-column.xy;
+  ${swarm?`// Rotate in the translating frame. Material born on this step is
+  // already at the new centre. A second cast has its own displacement.
+  let sweep=select(select(U.whirlStep.xy,U.whirlStep.zw,other),vec2f(0.),loose);
+  let walk=smoothstep(.001,.016,dot(sweep,sweep));
+  let off=q-column.xy+sweep;`:'let off=q-column.xy;'}
   let R=max(.5,column.z);
-  let vortex=column.w>1. && dot(off,off)<1.56*R*R;
+  let vortex=column.w>1. && dot(off,off)<${swarm?'(1.56+walk*.96)':'1.56'}*R*R;
   let prev=ball.xyz-travel.xyz;
   let offset=pt.pos-prev;
   let distance2=dot(offset,offset);
@@ -124,35 +129,72 @@ export const carryStep = /* wgsl */`
     let drift=hold.z==2.;
     // Independent latitude and volume radius keep the poles populated.
     // Rotate about the moving centre even during a steered throw.
-    let lat=grainLatitude(own);
-    let reach=r*sqrt(.08+.92*j);
+    ${swarm?`// Roll material through the tilted equator. The poles stay
+    // populated and the new latitude still describes the same shell.
+    let band=grainLatitude(own);
+    let tilt=clamp((offset.x-offset.z)*.71/r,-1.,1.);
+    let lat=band+.26*tilt*(1.-band*band);`:'let lat=grainLatitude(own);'}
+    ${swarm?`// Soft ridges roll over a dense centre. On a gentle release the
+    // outer folds slip first. Keep momentum and give every grain its own
+    // wind response, then let the ordinary particle pass take it from here.
+    let peel=select(0.,smoothstep(.55,3.4,travel.w),drift);
+    let twist=dot(offset.xz,vec2f(.66,-.72))/r;
+    let ridge=clamp((twist*twist-.29)*lat*2.4,-1.,1.);
+    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21);
+    if(drift){
+      let grit=kind==1 || kind==14;
+      let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
+      if(travel.w>select(delay,delay*.68+.21,grit)){
+        let radial=offset/max(.18,dist);
+        let breeze=travel.xyz/tick;
+        let slip=mix(1.4,6.7,fract(own*37.1));
+        let lift=select((h-.34)*3.5,-3.-2.*j,grit);
+        pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
+        pt.life=select(1.9+2.4*own,.83+.87*own,grit);
+        parts[i]=pt;
+        return;
+      }
+    }`:'let reach=r*sqrt(.08+.92*j);'}
     goal=reach*sqrt(max(0.,1.-lat*lat));
     axis=offset.xz;radius=length(axis);
     stepCentre=travel.xyz;
     let lock=select(.4+.6*hold.y,1.,bound || hold.z==3.);
     grip=lock*(.35+.65*proximity);
     if(drift){
-      let crumble=select(.2,.74,kind==1);
+      ${swarm?'grip=1.;':`let crumble=select(.2,.74,kind==1);
       if(hold.w<crumble*h){return;}
-      grip=hold.w;
+      grip=hold.w;`}
     }
     packed=!mist && dist<r*1.65;
     rate=(4.4+5.6*grip);
     up=(reach*lat-offset.y)*rate;
-    omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,.35,drift);
+    omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,${swarm?'.63-.33*peel':'.35'},drift);
   }else{
     // Each grain climbs towards a different part of the widening column.
     // Tangential motion and the return to the wall are integrated separately.
-    let H=clamp(2.15*R,10.,58.);
+    let H=clamp(${swarm?'(2.15+.8*walk)':'2.15'}*R,10.,58.);
     let altitude=max(0.,pt.pos.y-base);
     let t=clamp(altitude/H,0.,1.);
-    grip=smoothstep(1.,13.,column.w)*(1.-smoothstep(.82,1.25,radius/R))*(1.-smoothstep(.98,1.28,t));
+    grip=smoothstep(1.,13.,column.w)*(1.-smoothstep(${swarm?'1.14,1.56':'.82,1.25'},radius/R))*(1.-smoothstep(.98,1.28,t));
     if(grip<.018){return;}
     goal=max(.18,R*(.165+.38*t)*(.62+.73*j));
     let speed=column.w*(.67+.37*own);
     omega=min(8.2,speed/max(.38,max(radius,goal)));
     up=clamp((H*(.06+.90*h)-altitude)*1.9,-.31*speed,.43*speed);
     rate=3.3;
+    ${swarm?`// A skirt of grit, a narrower waist, then a flared rolling lip.
+    // The velocity of the travelling field is separate from its spin.
+    stepCentre=vec3f(sweep.x,0.,sweep.y);
+    let wave=sin(time*2.65+h*14.+j*4.);
+    let pitch=time*2.7-t*6.4;
+    let curl=dot(off,vec2f(cos(pitch),sin(pitch)))/max(.05,radius);
+    let flare=.235+.81*t*t+.245*(1.-smoothstep(0.,.25,t));
+    goal=mix(goal,R*(flare+.063*wave)*(.74+.4*j)*(1.+.19*curl),walk);
+    up+=walk*wave*H*.17;
+    // Slow near the spiral, speed through the gaps. This creates bands
+    // of real debris instead of painting a uniform tube over a column.
+    omega=mix(omega,3.35+.8*j+2.8*(1.-curl*curl)+.4*(1.-t),walk);
+    rate+=walk*1.7;`:''}
   }
   // Use a tangent half-angle rotation. A full turn cannot inject energy
   // into the radial spring even at the 30 Hz simulation step.

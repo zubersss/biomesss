@@ -91,6 +91,9 @@ export const packing = orbit && q.get('packing') !== '0';
 export const particleCarry = packing && (q.get('carry') ?? (q.get('v') === '1215' ? '0' : '1')) !== '0';
 export const grains = dawn && q.get('grains') !== '0';
 export const dense = particleCarry && grains && (q.get('dense') ?? (q.get('v') === '1216' ? '0' : '1')) !== '0';
+export const swarm = dense && (q.get('swarm') ?? (q.get('v') === '1217' ? '0' : '1')) !== '0';
+export const skyRelief = swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
+  (!q.has('bench') || q.get('bench')==='flow') && q.get('skyrelief')!=='0';
 export const casterSafe = dawn && (q.get('selfgravity') ?? (q.get('v') === '1216' ? '1' : '0')) !== '1';
 export const scatter = q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';

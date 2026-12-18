@@ -8,7 +8,8 @@ import { Governor } from './core/governor.js';
 import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit, lantern } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
-import { sward, shoots, breeze, classicClouds, smoothClouds, dense, casterSafe } from './core/mobile.js';
+import { sward, shoots, breeze, classicClouds, smoothClouds, dense, casterSafe, swarm } from './core/mobile.js';
+import { FLECKS } from './gpu/tufts.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -520,12 +521,13 @@ async function play(placeId) {
       powers.light.setZone(demo==='localday'?1:2,player.x+25*Math.sin(camera.yaw),player.z-25*Math.cos(camera.yaw),72);
       powers.light.zone[3]=powers.light.phase;
     }
-    if(dawn && !params.has('bench') && (demo==='whirl'||demo==='gather'||demo==='throw')){
-      const kind=demo==='whirl' ? WIND : GRAVITY;
-      const x=player.x+25*Math.sin(camera.yaw),z=player.z-25*Math.cos(camera.yaw);
-      powers.previewFlow(kind,x,z,map.solidAt(x,z),demo==='throw');
-      if(!player.flying){player.takeOff();player.y+=7;player.altitude=7;player.flyBlend=1;player.vy=0;}
-      touch.setSel(kind);camera.pitch=kind===WIND ? -.10 : .12;
+    if(dawn && !params.has('bench') && ['whirl','gather','throw','tornado','drift'].includes(demo)){
+      const kind=demo==='whirl'||demo==='tornado' ? WIND : GRAVITY;
+      const low=demo==='tornado'||demo==='drift';
+      const d=low?13:25,x=player.x+d*Math.sin(camera.yaw),z=player.z-d*Math.cos(camera.yaw);
+      powers.previewFlow(kind,x,z,map.solidAt(x,z),demo==='throw'||demo==='tornado');
+      if(!low && !player.flying){player.takeOff();player.y+=7;player.altitude=7;player.flyBlend=1;player.vy=0;}
+      touch.setSel(kind);camera.pitch=low?(kind===WIND?-.072:-.145):(kind===WIND?-.10:.12);
     }
     world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
@@ -826,7 +828,9 @@ function frame(t, interval) {
     scene.daylight.update(dt);
   }
   scene.playerDt = dt;      // match Player.update, including frames that took longer than the world step
-  scene.workSeconds = stat.lastTotal * .001;
+  // GPU completion includes earlier queued frames. Measure this frame's
+  // actual work for particle and sky budgets when timestamps are available.
+  scene.workSeconds = (swarm && stat.busy.count ? stat.busy.last() : stat.lastTotal) * .001;
   scene.frameTarget = pacer.target * .001;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);     // (what the clouds are pushed by this frame: right after the powers)
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
@@ -1036,7 +1040,8 @@ async function startBenchmark(kind) {
     }
   }
   const names = engine.sim.stages.map(s => s.name).filter(n => n !== 'probe');
-  engine.sim.peakCarried=engine.sim.peakDrawn=0;
+  engine.sim.peakCarried=engine.sim.peakDrawn=engine.sim.peakTufts=0;
+  if(engine.skyBudget)engine.skyBudget.peak=engine.skyBudget.level;
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
   // Either optional test fills the fourth and final Costs slot.
   const testLight = lightPower && params.get('benchlight') === '1' && !params.has('benchsword');
@@ -1097,6 +1102,8 @@ async function startBenchmark(kind) {
         ...(dawn ? [`Gather · carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(dawn ? [`Particle detail · dense=${+dense} selfgravity=${+!casterSafe}`] : []),
         ...(dense ? [`Peak carried · ${engine.sim.peakCarried} simulated · peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : []),
+        ...(dense ? [`Gather and Whirl · swarm=${+swarm} · peak groups ${engine.sim.peakTufts} × ${FLECKS} flecks per texture (shared motion)`] : []),
+        ...(engine.skyBudget ? [`Cloud ray savings · peak level ${engine.skyBudget.peak}/2 · finish ${engine.skyBudget.level}/2`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?
           'Moving fronts · fair and squall · 5/20/50/100/200/300 m' : 'Valley wind · fair and squall · 5/25/100/300 m'] : []),

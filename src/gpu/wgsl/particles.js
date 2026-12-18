@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense } from '../../core/mobile.js';
+import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense, swarm } from '../../core/mobile.js';
 import { grainList, grainCollect, grainDraw, cardList, cardDetail, compactCards, markCard, limitOverlap, CARD_COMMAND } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
@@ -30,6 +30,10 @@ ${PART_CARD}
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
 ${grains ? grainList : ''}
 ${dense ? cardList : ''}
+${swarm?`fn inWhirl(pos:vec2f,col:vec4f)->bool {
+  let d=pos-col.xy;
+  return col.w>1. && dot(d,d)<2.4*col.z*col.z;
+}`:''}
 // How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
 // stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
 fn paceAt(xz : vec2f) -> f32 {
@@ -298,6 +302,22 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     }
   }
   ${dense ? limitOverlap : ''}
+  ${swarm?`if(tuft){
+    // The same material tint, directional shading and fog as its parent.
+    // Constrain projected area even when a throw crosses the camera.
+    let a=own*73.2+F.cam.w*(1.3+1.7*own);
+    let cs=cos(a);let sn=sin(a);
+    right=F.camRight.xyz*cs+F.camUp.xyz*sn;
+    up=F.camUp.xyz*cs-F.camRight.xyz*sn;
+    shape=9.;
+    fxPhase=select(select(4.,2.,kind==11 || kind==3),0.,kind==15)+f32(ii&1u);
+    let close=1.-smoothstep(5.,15.,centre.w);
+    let budget=(.46+.24*close-.13*F.misc.z)*F.viewport.x*F.viewport.y/(visibleTarget*.69);
+    let halfPx=.5*sqrt(budget)*(.77+.43*fract(own*73.));
+    let width=select(.31,.37,inWind);
+    size=vec2f(min(halfPx*px,width))*select(vec2f(1.),vec2f(.62,1.17),inWind);
+    shown.a=min(1.,shown.a*select(1.24,select(.87,1.32,kind==1),inWind));
+  }`:''}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
   ${dense ? markCard : ''}
   ${grains ? grainCollect(dense).replace('$GRIT',String(GLASS_GRIT)) : ''}
@@ -316,6 +336,7 @@ ${PART_CARD}
 @group(1) @binding(1) var tFluidFx : texture_2d_array<f32>;
 @group(1) @binding(2) var sFol : sampler;
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
+${swarm?'@group(1) @binding(5) var tTufts:texture_2d_array<f32>;':''}
 struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
 ${grains ? grainDraw(dense) : ''}
@@ -342,6 +363,11 @@ ${grains ? grainDraw(dense) : ''}
   // (a small leaf or petal tumbling across the pixel grid twinkled as whole pixels came and went at its edge)
   let fw = fwidth(v.uv);
   let sh = i32(v.shape + 0.5);
+  ${swarm?`if(sh==9){
+    let lod=max(0.,log2(max(fw.x,fw.y)*64.)-.99);
+    let flecks=textureSampleLevel(tTufts,sFol,v.uv*.5+.5,i32(v.phase),lod);
+    return vec4f(v.color.rgb*flecks.rgb*1.72,flecks.a)*v.color.a;
+  }`:''}
   ${hasFx ? `if (sh >= 10) {
     let layer = clamp(sh - 10, 0, 3);
     let fr = u32(clamp(v.phase, 0.0, 0.999) * 63.99);

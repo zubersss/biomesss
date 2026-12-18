@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { orbit, particleCarry } from '../../core/mobile.js';
+import { orbit, particleCarry, swarm } from '../../core/mobile.js';
 // A whirl seen from afar (the wind power's, or a dust devil): a column of turning dust round the funnel the
 // particles ride. What the whirl really lifts is there as particles turning in its air. This is a see-through layer:
 // four columns at most.
@@ -62,7 +62,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
   let rope = ${orbit?'R*(.192+.47*t)*1.12':'R * 0.33 * (0.5 + 2.1 * t) * 1.25'};
   let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * roof * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
-  let width = mix(rope, funnelW, ${orbit?'tw*(.29+.71*hang)':'tw'});
+  let width = mix(rope, funnelW, ${orbit?'tw*(.29+.71*hang)':'tw'})${swarm?'*(1.+tw*(.16+.59*t*t)*(1.-hang))':''};
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x, F.whirlY[ii] + t * height, d.y) + vec3f(sway.x,0.,sway.y)${orbit?'*(.28+.72*hang)':''};

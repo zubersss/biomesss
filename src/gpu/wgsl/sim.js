@@ -2,6 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } fro
 import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry, casterSafe, dense } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
+import { swarm } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -27,7 +28,8 @@ export const FINE_N = 512, FINE_CELL = 0.25;
 export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CARRY = SIM_SPLASH + 8 + (localForces ? 12 : 0);
-export const SIM_LIVE = SIM_CARRY + (particleCarry ? 12 : 0) + (columns ? 16 : 0);
+export const SIM_SWEEP = SIM_CARRY + (particleCarry ? 12 : 0);
+export const SIM_LIVE = SIM_SWEEP + (swarm ? 4 : 0) + (columns ? 16 : 0);
 export const SIM_FLOATS = SIM_LIVE + (columns ? 936 : 0);
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
@@ -121,6 +123,7 @@ struct Sim {
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
   ${localForces?'reach : array<vec4f, 3>,':''}
   ${particleCarry?'ball : vec4f, hold : vec4f, travel : vec4f,':''}
+  ${swarm?'whirlStep : vec4f,':''}
   ${columns?`shelter : array<vec4f, 4>,
   fieldLut : array<vec4u, 234>,`:''}
 }
@@ -1055,7 +1058,6 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let gnd = array<f32, 5>(textureLoad(tGround, p, 0).r, textureLoad(tGround, pL, 0).r, textureLoad(tGround, pR, 0).r, textureLoad(tGround, pD, 0).r, textureLoad(tGround, pU, 0).r);
   let lay = array<vec4f, 5>(textureLoad(tL, p, 0), textureLoad(tL, pL, 0), textureLoad(tL, pR, 0), textureLoad(tL, pD, 0), textureLoad(tL, pU, 0));
   let mob = array<vec4f, 5>(textureLoad(tM, p, 0), textureLoad(tM, pL, 0), textureLoad(tM, pR, 0), textureLoad(tM, pD, 0), textureLoad(tM, pU, 0));
-  let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let depth = v0.w;
   let s0 = textureLoad(tS, p, 0);
@@ -1070,6 +1072,12 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
+  // Dry cells with no sand or snow on either side of any face cannot
+  // slide. Keep wind, airborne deposits, portals and loft running below.
+  var keep = array<f32, 5>(1.0, 1.0, 1.0, 1.0, 1.0);
+  if (U.portal[0].w > 0.0) { for (var j = 0; j < 5; j++) { keep[j] = 1.0 - portalTake(cellPos(P[j])); } }
+  ${swarm?`if (depth >= .05 || any((lay[0].xy + lay[1].xy + lay[2].xy + lay[3].xy + lay[4].xy) > vec2f(0.))) {`:''}
+  let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
   // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
   var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
@@ -1087,8 +1095,6 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let drift = v0.xy * dt / cell;               // how far the water here moves this step, in cells
   // (what falls into a portal this step is not there to slide: each cell of a pair knows the other's share, so the
   // two agree exactly and nothing is made or lost)
-  var keep = array<f32, 5>(1.0, 1.0, 1.0, 1.0, 1.0);
-  if (U.portal[0].w > 0.0) { for (var j = 0; j < 5; j++) { keep[j] = 1.0 - portalTake(cellPos(P[j])); } }
   for (var i = 1; i < 5; i++) {
     if (all(P[i] == p)) { continue; }
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
@@ -1130,7 +1136,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
     else { leaves += lay[i].z * wetHere * min(-vf, 0.24); ash += lay[i].w * wetHere * min(-vf, 0.24); }
   }
-  // what falls into the portal here (the exit's cell adds exactly this, read from the same old values)
+  ${swarm?'}\n  ':''}// what falls into the portal here (the exit's cell adds exactly this, read from the same old values)
   if (keep[0] < 1.0) { sand -= lay[0].x * (1.0 - keep[0]); snow -= lay[0].y * (1.0 - keep[0]); leaves -= lay[0].z * (1.0 - keep[0]); ash -= lay[0].w * (1.0 - keep[0]); }
 
   // ---- what the wind carries
@@ -1223,7 +1229,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   var uS = u;
   ${packing?'var lee = 0.0;':''}
   ${SAND_MOTION ? 'var crest = 0.0;' : ''}
-  if (u > 6.0 || dot(aC.xyz, vec3f(1.0)) > 0.01) {
+  // Only pickup and deposition use the five slope taps. Include incoming
+  // windblown material and sand advected in water before skipping them.
+  if (${swarm?'(sand>0. || snow>0. || leaves>0. || carried>0. || a.y>0.) && ':''}(u > 6.0 || dot(aC.xyz, vec3f(1.0)) > 0.01)) {
     let wd = wnd.xy / max(u, 0.1); let upw = vec2i(i32(round(-wd.x)), i32(round(-wd.y)));
     let h0s = textureLoad(tHs, p, 0).r;
     let h1 = textureLoad(tHs, clamp(p + upw, vec2i(0), m), 0).r;
@@ -3046,9 +3054,15 @@ export function basicParticles() {
   let uv = pt.pos.xz / size;
   let air = textureSampleLevel(tWind, sLin, uv, 0.0);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
-  let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);
+  ${swarm?`// Grit and spray drop out sooner than light chaff. Variations
+  // in drag preserve a loose fan after a throw or a gentle hand-off.
+  let grit=kind==1 || kind==14;
+  let chaff=kind==3 || kind==11 || kind==15;
+  let fall=select(select(select(1.,3.7+2.*own,grit),.36+1.12*own,chaff),select(9.,-1.2,kind==5),kind==4 || kind==5);
+  let drag=select(3.,1.12+1.36*fract(own*39.),chaff || grit || kind==2);`:
+  'let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);'}
   let flow = vec3f(air.x + grav.y, air.w - fall*grav.x, air.y + grav.w);
-  let v = mix(pt.vel, flow, clamp(dt*3.0, 0.0, 1.0));
+  let v = mix(pt.vel, flow, clamp(dt*${swarm?'drag':'3.0'}, 0.0, 1.0));
   let pos = pt.pos + v*dt;
   let life = select(max(0.0, pt.life-dt), 0.0, pos.y < surface(pos.xz).x || distance(pos.xz, cam.xz) > 120.0);
   pt.pos = pos; pt.vel = v; pt.life = life;

@@ -19,7 +19,9 @@ import { localForces, columns, particlePath, dense, casterSafe } from '../core/m
 import { CARD_COMMAND } from './wgsl/grain-draw.js';
 import { particlePipelines, particleDriverError } from './particle-pipeline.js';
 import { columnCover, columnBytes } from '../core/columns.js';
-import { SIM_LIVE, SIM_CARRY, PARTICLE_CARRY } from './wgsl/sim.js';
+import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, PARTICLE_CARRY } from './wgsl/sim.js';
+import { swarm } from '../core/mobile.js';
+import { whirlMotion } from '../core/whirl-motion.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -320,7 +322,7 @@ export class Sim {
     // the particles' own count of themselves: per kind, how many are in view and how much of the picture they cover
     this.censusBuf = device.createBuffer({ label: 'particle census', size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.census = new Uint32Array(CENSUS_SLOTS+(dense?4:0));
-    this.drawnCards=0; this.peakCarried=0; this.peakDrawn=0;
+    this.drawnCards=0; this.peakCarried=0; this.peakDrawn=0; this.peakTufts=0;
     this.seeThrough = 0;          // how much of the picture all particle cards cover together, in screens (a frame or two ago)
     this.puffs = 0;               // the same for the big soft puffs alone
     this.particleGate = 1;        // how freely new big puffs may be born, 0..1
@@ -878,6 +880,7 @@ export class Sim {
       u[SIM_EXTRA + 8 + i] = s && s.level ? s.level : 0;
     }
     u[SIM_EXTRA + 12] = world.shed === undefined ? 1 : world.shed;
+    if (swarm && world.whirls) whirlMotion(u,SIM_WHIRLS,world.whirls,SIM_SWEEP);
     if (world.whirls) u.set(world.whirls, SIM_WHIRLS);
     // the winds a power drives, picked out of the brushes (a wind sent one way; a fire's draft), and whether any
     // power is making gravity heavy (so that the stages need not look when none is)
@@ -1113,6 +1116,7 @@ export class Sim {
       const tail=this.probeBytes+CENSUS_SLOTS*4;
       enc.copyBufferToBuffer(ids,4*(CARD_COMMAND+1),r.buf,tail,16);
       enc.copyBufferToBuffer(this.censusBuf,0,r.buf,tail+4,4);
+      if(swarm)enc.copyBufferToBuffer(ids,ids.size-4,r.buf,tail+8,4);
       r.cards=true;
     }
   }
@@ -1165,6 +1169,7 @@ export class Sim {
         this.drawnCards=c[CENSUS_SLOTS];
         this.peakCarried=Math.max(this.peakCarried,c[CENSUS_SLOTS+1]);
         this.peakDrawn=Math.max(this.peakDrawn,this.drawnCards);
+        if(swarm)this.peakTufts=Math.max(this.peakTufts,c[CENSUS_SLOTS+2]);
         // Use the projected sizes after culling and overlap limits.
         all=c[16]+c[CENSUS_SLOTS+3]/16;
       }
