@@ -19,7 +19,8 @@ import { localForces, columns, particlePath, dense, casterSafe } from '../core/m
 import { CARD_COMMAND } from './wgsl/grain-draw.js';
 import { particlePipelines, particleDriverError } from './particle-pipeline.js';
 import { columnCover, columnBytes } from '../core/columns.js';
-import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, PARTICLE_CARRY } from './wgsl/sim.js';
+import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, PARTICLE_CARRY, POWDER } from './wgsl/sim.js';
+import { BASE_POOL, POWDER_COUNT } from './wgsl/powder.js';
 import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
 import { powerReach } from '../core/power-reach.js';
@@ -181,6 +182,13 @@ export class Sim {
               try {
                 pipes.set(key + '|carry',await compile(' carry',PARTICLE_CARRY));
                 this.carryReady=true;
+                if(POWDER){
+                  try { this.powderPipeline=await compile(' independent grains',POWDER); }
+                  catch(error){
+                    if(!particleDriverError(error))throw error;
+                    console.warn('Fine grains unavailable on this adapter',error);
+                  }
+                }
               } catch (error) {
                 if(!particleDriverError(error))throw error;
                 console.warn('Carry unavailable on this adapter',error);
@@ -317,8 +325,9 @@ export class Sim {
     const G = { f: this.tGround, type: UNF };
     const fresh = f => ({ f, fresh: true });
 
-    this.maxParticles = 65536; this.particleCount = this.maxParticles;
-    this.particleBuf = device.createBuffer({ label: 'particles', size: this.maxParticles * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
+    this.maxParticles = BASE_POOL; this.particleCount = this.maxParticles;
+    this.particleSlots=BASE_POOL+POWDER_COUNT;
+    this.particleBuf = device.createBuffer({ label: 'particles', size: this.particleSlots * 32, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC });
     // the particles' own count of themselves: per kind, how many are in view and how much of the picture they cover
     this.censusBuf = device.createBuffer({ label: 'particle census', size: CENSUS_SLOTS * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC | GPUBufferUsage.COPY_DST });
     this.census = new Uint32Array(CENSUS_SLOTS+(dense?4:0));
@@ -500,7 +509,10 @@ export class Sim {
       for (const t of f.tex) this.writeRect(t, f.n, f.depth, BYTES[f.format], data, r);
     }
     this._resetOnce = true;
-    if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.maxParticles * 8));
+    if (this.particleBuf) this.device.queue.writeBuffer(this.particleBuf, 0, new Float32Array(this.particleSlots * 8));
+    // Prime the point pipeline on the empty buffer during startup.
+    this.powderTime=this.powderPipeline ? .1 : 0;
+    this.powderAlive=0;this.powderPeak=0;this.powderBound=0;
     // (the tile words say nothing is at rest until the stages have worked every tile again)
     for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));
     if (this.censusRead) { this.censusRead.at = -1e9; }
@@ -698,7 +710,7 @@ export class Sim {
     const { device } = this;
     const u = this.shiftUBO.data; u[0] = dx; u[1] = dz; u[2] = this.map.size; device.queue.writeBuffer(this.shiftUBO, 0, u);
     const enc = device.createCommandEncoder({ label: 'particles move' }), pass = enc.beginComputePass();
-    pass.setPipeline(this.pShift); pass.setBindGroup(0, this.bgShift); pass.dispatchWorkgroups(Math.ceil(this.maxParticles / 64)); pass.end();
+    pass.setPipeline(this.pShift); pass.setBindGroup(0, this.bgShift); pass.dispatchWorkgroups(Math.ceil(this.particleSlots / 64)); pass.end();
     device.queue.submit([enc.finish()]);
   }
 
@@ -1062,6 +1074,15 @@ export class Sim {
         }
         pass.dispatchWorkgroups(groups);
         if (st.spawn) { pass.setPipeline(st.spawn); pass.dispatchWorkgroups(groups); }
+        if(this.powderPipeline){
+          const wasActive=this.powderTime>0;
+          this.powderTime=this.carryOn?3.2:Math.max(0,this.powderTime-world.dt);
+          this.clearPowder=wasActive && this.powderTime===0;
+          if(this.powderTime>0){
+            pass.setPipeline(this.powderPipeline);
+            pass.dispatchWorkgroups(POWDER_COUNT/64);
+          }
+        }
       }
       else if (st.name === 'flowers near') pass.dispatchWorkgroups(FLORA_GRID / 8, FLORA_GRID / 8, 1);
       else if (st.name === 'giants near') pass.dispatchWorkgroups(GIANT_GRID / 8, GIANT_GRID / 8, 1);
@@ -1070,6 +1091,12 @@ export class Sim {
       else if (st.name === 'grass ring 1') pass.dispatchWorkgroups(GRASS_FAR[1].grid / 8, GRASS_FAR[1].grid / 8, 1);
       else pass.dispatchWorkgroups(st.dispatch[0], st.dispatch[1], st.dispatch[2]);
       pass.end(); n++;
+      // Clear once on expiry, including grains slowed by a time power.
+      // Otherwise the next cast could wake a suspended, distant field.
+      if(this.clearPowder){
+        enc.clearBuffer(this.particleBuf,BASE_POOL*32,POWDER_COUNT*32);
+        this.clearPowder=false;
+      }
     }
     this.steps++;
     // hand the probe results to a free read-back buffer
@@ -1160,6 +1187,11 @@ export class Sim {
       this.probe.set(new Float32Array(range, 0, this.probeBytes / 4));
       this.probeX = r.x; this.probeZ = r.z;
       const c = this.census; c.set(new Uint32Array(range, this.probeBytes, c.length));
+      if(this.powderPipeline){
+        this.powderAlive=c[32];
+        this.powderPeak=Math.max(this.powderPeak,c[32]);
+        this.powderBound=Math.max(this.powderBound,c[33]);
+      }
       r.buf.unmap(); r.busy = false;
       // after a jump to another place, the answers still on their way are about the old one: let them pass
       if (this.probeHold > 0) this.probeHold--; else this.probeReady = true;

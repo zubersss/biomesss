@@ -13,7 +13,7 @@ assert.ok(r.frameChange>.0005&&r.loopChange<2*r.frameChange);
 assert.ok(r.rays>=r.frames*128*128*16&&r.steps>=64);
 assert.ok(r.mean.every(x=>x>0&&x<1));
 
-globalThis.location={search:'?dawn=1'};
+globalThis.location={search:'?dawn=1&firefly=0'};
 const {weatherShader}=await import('../../src/gpu/wgsl/weather.js');
 const {GROUND}=await import('../../src/gpu/wgsl/sim.js');
 const source=weatherShader(null,512,true);

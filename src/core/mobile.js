@@ -97,6 +97,12 @@ export const surge = swarm && (q.get('surge') ?? (previousCast ? '0' : '1')) !==
 export const fastCast = swarm && (q.get('fastcast') ?? (previousCast ? '0' : '1')) !== '0';
 export const flightTrails = (q.get('flighttrails') ?? (previousCast ? '1' : '0')) === '1';
 export const sprigs = shoots && (q.get('sprigs') ?? (previousCast ? '0' : '1')) !== '0';
+const current = !q.has('v') || Number(q.get('v')) >= 1220;
+const preview = name => (q.get(name) ?? (current ? '1' : '0')) !== '0';
+export const steadyTrees = preview('steadytrees');
+export const softGrade = dawn && preview('softgrade');
+export const firefly = lantern && preview('firefly');
+export const fineDust = surge && preview('points');
 export const skyRelief = swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
   (!q.has('bench') || q.get('bench')==='flow') && q.get('skyrelief')!=='0';
 export const casterSafe = dawn && (q.get('selfgravity') ?? (q.get('v') === '1216' ? '1' : '0')) !== '1';

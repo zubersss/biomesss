@@ -27,8 +27,10 @@ api.countGrains(enc,ids);
 assert.equal(calls.length,0);
 api._pending={buf:2};api.probeBytes=256;api.censusBuf=3;
 api.countGrains(enc,ids);
+assert.equal(w.CENSUS_SLOTS,34);
+const tail=api.probeBytes+4*w.CENSUS_SLOTS;
 assert.deepEqual(calls,[[ids,4,2,256,4],[ids,16,2,320,4],
-  [ids,4*(CARD_COMMAND+1),2,384,16],[3,0,2,388,4],[ids,ids.size-4,2,392,4]]);
+  [ids,4*(CARD_COMMAND+1),2,tail,16],[3,0,2,tail+4,4],[ids,ids.size-4,2,tail+8,4]]);
 const commands=[];
 const both=grainBuffer({createBuffer:v=>v,queue:{writeBuffer:(b,o,a)=>commands.push([o,...a])}},65536);
 assert.equal(both.size,ids.size);

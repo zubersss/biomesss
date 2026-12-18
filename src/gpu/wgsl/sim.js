@@ -2,6 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } fro
 import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry, casterSafe, dense } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
+import { POWDER_COUNT, powderStep } from './powder.js';
 import { swarm, fastCast, surge } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
@@ -45,7 +46,7 @@ export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32; 
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
-export const CENSUS_SLOTS = 32;
+export const CENSUS_SLOTS = POWDER_COUNT ? 34 : 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
 // ?impact=0 keeps the build 1124 response, independently of ?sand=0.
 export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('impact') !== '0';
@@ -2093,7 +2094,7 @@ fn brushedPetals(amount:f32, hold:f32, frost:f32)->f32 {
   return amount*.105*clamp(hold/.020,.36,1.)*(1.-smoothstep(.14,.69,frost));
 }
 ` : '';
-const PARTICLE_ENTRY = /* wgsl */`
+const PARTICLE_HEADER = /* wgsl */`
 ${SIM_COMMON}${SINGLE_RING}
 ${FLORA}
 ${SKIM}
@@ -2114,7 +2115,7 @@ ${PARTICLE_STRUCT}
 ${dense?'@group(1) @binding(13) var tLoose: texture_2d<f32>;':''}
 @group(1) @binding(${dense?14:13}) var sLin : sampler;
 @group(1) @binding(${dense?15:14}) var<storage, read_write> parts : array<Particle>;
-@group(1) @binding(${dense?16:15}) var<storage, read_write> census : array<atomic<u32>, 32>;     // per kind: how many in view; share of the picture covered x 65536
+@group(1) @binding(${dense?16:15}) var<storage, read_write> census : array<atomic<u32>, ${CENSUS_SLOTS}>; // 32 material counts and optional live / entrained grains
 
 fn bil(t : texture_2d<f32>, q : vec2f) -> vec4f {
   let m = vec2i(i32(U.a.w) - 1);
@@ -2299,6 +2300,9 @@ fn fieldAt(q : vec2f) -> f32 {
   return o;
 }
 
+`;
+export const POWDER = POWDER_COUNT ? PARTICLE_HEADER + powderStep : '';
+const PARTICLE_ENTRY = PARTICLE_HEADER + /* wgsl */`
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) groups : vec3u) {
   let i = id.x;
   if (i >= arrayLength(&parts)) { return; }

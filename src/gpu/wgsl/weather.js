@@ -1,5 +1,5 @@
 import {FRAME} from './common.js';
-import {lightPower,motes,lantern} from '../../core/mobile.js';
+import {lightPower,motes,lantern,firefly} from '../../core/mobile.js';
 import {MOTE_FLOATS} from '../../core/motes.js';
 
 import {MAX_WAKES} from '../../core/wake.js';
@@ -213,10 +213,20 @@ struct WeatherVertex {
     let d2=dot(i.shape,i.shape);
     let amt=${lantern?'(-i.light.w)/(1.+.16*max(0.,-i.light.w-1.))':'-i.light.w'};
     if(i.light.x>.5){
-      return vec4f(vec3f(2.9,1.5,.4)*amt*max(0.,1.-d2),0.);
+      return vec4f(${firefly?'vec3f(1.7,.47,.06)':'vec3f(2.9,1.5,.4)'}*amt*max(0.,1.-d2),0.);
     }
     let d=sqrt(d2);
-    ${star && fxN?`
+    ${firefly?`
+    // A tiny warm heart and a soft amber aura. Keep the cast radius,
+    // direction and shadow field steady as the luminous centre breathes.
+    let pulse=1.+.035*sin(i.light.y*2.3)+.022*sin(i.light.y*3.7);
+    let heart=1.-smoothstep(.038,.136,d);
+    let feather=1.-smoothstep(.015,.31,d);
+    let halo=max(0.,1.-d)/(1.+36.*d2);
+    let gain=amt/(1.+.65*amt);
+    let warm=vec3f(1.,.146,.017)*(.73*halo+1.24*feather);
+    return vec4f((warm+vec3f(2.15,.72,.16)*heart)*gain*pulse,heart*min(1.,amt));
+    `:star && fxN?`
     // Emission and extinction are integrated offline for each frame.
     // Only the orb uses these taps. Use the existing weather binding.
     let t=fract(i.light.y*.355)*64.;

@@ -14,7 +14,7 @@ export default async d=>{
   const u=data(f.byteLength,g.UNIFORM|g.COPY_DST);
   const pool=data(span,g.STORAGE|g.COPY_DST|g.COPY_SRC);
   const read=data(span*steps,g.MAP_READ|g.COPY_DST);
-  const counters=data(32*4,g.STORAGE|g.COPY_DST);
+  const counters=data(w.CENSUS_SLOTS*4,g.STORAGE|g.COPY_DST);
   const field=(n,value)=>{
     const t=d.createTexture({size:[n,n],format:'rgba8unorm',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
     if(value){

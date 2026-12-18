@@ -1,6 +1,9 @@
 // The engine: owns every GPU resource, steps the simulation and draws the picture.
 // Resources are created during load. Only a surface resize replaces the picture targets.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
+import { BASE_POOL, POWDER_COUNT, powderDraw } from './wgsl/powder.js';
+import { PARTICLE_STRUCT as GRAIN_STRUCT } from './wgsl/sim.js';
+import { particleDriverError } from './particle-pipeline.js';
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { PortalView } from './portal.js';
@@ -441,10 +444,18 @@ export class Engine {
     const grainBinding=grains ? [this.grainIds] : [];
     this.lParts = layout(device, 'particles draw', [L.buf(0, 'v', true), L.tex(1, 'f', 'float', '2d-array'), L.samp(2, 'f'), L.buf(3, 'v', true), ...(grains ? [L.buf(4,'v',true)] : []), ...(swarm ? [L.tex(5,'f','float','2d-array')] : [])]);
     this.bgParts = bindGroup(device, 'particles draw', this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards,...grainBinding,...(swarm?[tuftView(device)]:[])]);
-    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {
-      topology: 'triangle-strip',
+    const particleDraw = {
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } } }],
-      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } });
+      depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } };
+    this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {...particleDraw,topology:'triangle-strip'});
+    if(this.sim.powderPipeline){
+      try { this.pPowder=await renderPipeline(device,'individual grains',[this.lFrame,this.lParts],powderDraw(GRAIN_STRUCT),{...particleDraw,topology:'point-list'}); }
+      catch(error){
+        if(!particleDriverError(error))throw error;
+        this.sim.powderPipeline=null;
+        console.warn('Point rendering unavailable on this adapter',error);
+      }
+    }
     // the particles' look (PARTICLE_LOOK), run after the clouds' picture of the frame is made: its own layouts (seen by
     // compute), a frame group per cloud history picture, and the particles read, the cards written
     this.lPartAirFrame = layout(device, 'particles air frame', [L.ubo(0, 'c'), L.tex(1, 'c', 'float', '2d-array'), L.samp(2, 'c')]);
@@ -895,6 +906,11 @@ export class Engine {
       else mp.draw(4,visiblePool);
       c.draws++; c.tris += (dense ? this.sim.drawnCards : visiblePool) * 2;
       if (grains) { mp.drawIndirect(this.grainIds,0); c.draws++; c.tris+=2*this.sim.census[0]; }
+      if(this.pPowder && this.sim.powderTime>0){
+        mp.setPipeline(this.pPowder);
+        mp.draw(POWDER_COUNT,1,BASE_POOL);
+        c.draws++;
+      }
     }
     if (this.weatherCount) {
       mp.setPipeline(this.pWeather); mp.setVertexBuffer(0,this.weatherVB);

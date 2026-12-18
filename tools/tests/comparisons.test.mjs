@@ -14,8 +14,13 @@ for (const s of scenes) {
   if (s.earlier) {
     const launch = new URLSearchParams(s.path);
     const key = ['surge','sprigs','swarm','dense','carry','smoothclouds','classicclouds'].find(flag=>launch.has(flag));
-    assert.equal(launch.get(key), '1');
-    launch.set(key,'0');
+    if(key){
+      assert.equal(launch.get(key), '1');
+      launch.set(key,'0');
+    }else{
+      assert.equal(launch.get('v'),'1220');
+      launch.set('v','1219');
+    }
     assert.equal(s.earlier.path, '?' + launch.toString(), 'Same view for both settings');
     assert.ok(s.earlier.action);
     if (s.earlier.shot) {

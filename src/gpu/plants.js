@@ -6,6 +6,8 @@
 // Vertex: position (3), normal (3), how far it moves with the wind 0..1, part + tone (part 0 trunk, 1 frond,
 // 2 scrub, 3 grass; the fraction is a tone of its own). Instance: x, z, size, a number of its own 0..1.
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
+import { steadyTrees } from '../core/mobile.js';
+import { CROWN_CAP, CrownBatch } from './crown-batch.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
 import { village, blockTrees, boughs, canopyMist, lantern, shoots, sprigs } from '../core/mobile.js';
@@ -3232,6 +3234,13 @@ export class Plants {
     if (Math.abs(R - this.groveR) < 1) this.groveR = R;
     this.letGo = (this.letGo || letGo) + (letGo - (this.letGo || letGo)) * k;
     if (Math.abs(letGo - this.letGo) < 0.002) this.letGo = letGo;
+    if(steadyTrees && this.engine.renderH) {
+      // Ease in projected units so a resolution step doesn't swap a
+      // whole ring of trees for billboards on one frame.
+      const h=this.engine.renderH, goal=letGo/h;
+      this._treeRatio=(this._treeRatio || goal)+(goal-(this._treeRatio || goal))*Math.min(1,dt*2);
+      this.letGo=Math.max(1,this._treeRatio*h);
+    }
   }
 
   // The far groves in reach and in view, contiguous chunks joined into one draw (cards are packed chunk by chunk).
@@ -3322,7 +3331,8 @@ export class Plants {
     const vb = new Float32Array(verts), ib = new Uint16Array(idx.length + (idx.length & 1)); ib.set(idx);
     this.vb = device.createBuffer({ label: 'plants', size: vb.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.vb, 0, vb);
     this.ib = device.createBuffer({ label: 'plants index', size: ib.byteLength, usage: GPUBufferUsage.INDEX | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(this.ib, 0, ib);
-    this.inst = device.createBuffer({ label: 'plants places', size: Math.max(pl.data.byteLength, 16), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE }); device.queue.writeBuffer(this.inst, 0, pl.data);
+    this.crowns=steadyTrees?new CrownBatch(pl.data):null;
+    this.inst = device.createBuffer({ label: 'plants places', size: Math.max(pl.data.byteLength, 16)+(this.crowns?16*CROWN_CAP:0), usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE }); device.queue.writeBuffer(this.inst, 0, pl.data);
     this.count = pl.data.length / 4; this.half = pl.chunk / 2; this._chunkSizes(pl.data);
     const aaa = this.engine.aaa || {};
     const hasImp = !!aaa.hasImpostors;
@@ -3453,9 +3463,11 @@ export class Plants {
   reload(pl) {
     if (!this.pipeline || !pl) return;
     const { device } = this.engine;
-    if (pl.data.byteLength > this.inst.size) {
+    this.crowns?.reset(pl.data);
+    const extra=this.crowns?16*CROWN_CAP:0;
+    if (pl.data.byteLength+extra > this.inst.size) {
       this.inst.destroy();
-      this.inst = device.createBuffer({ label: 'plants places', size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
+      this.inst = device.createBuffer({ label: 'plants places', size: Math.ceil(pl.data.byteLength * 1.25 / 16) * 16+extra, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST | GPUBufferUsage.STORAGE });
       if (this.facts) this._factGroups();
     }
     if (pl.data.byteLength) device.queue.writeBuffer(this.inst, 0, pl.data);
@@ -3533,6 +3545,8 @@ export class Plants {
     if (!this.pSolid) return;
     const half = this.half, u = this.engine.frameUBO.data;
     const noTrees = parts && parts.trees === false;
+    const crowns=this.crowns;
+    crowns?.begin();
     const farLo = this._farLo || FAR_PX.lo, farHi = this._farHi || FAR_PX.hi;
     const mpp = Math.max(u[75] * Math.max(u[87], 1), 1e-9);
     const letGo = 7 / ((FAR_ON ? farLo : 2.5) * mpp), letFar = 7 / ((this._farMin || FAR_PX.min) * mpp);
@@ -3611,20 +3625,30 @@ export class Plants {
       // in the conservative far-card test, too. The GPU selects per tree.
       const rise = k.far?.byHeight ? above : 0;
       const midAt = k.far ? k.far.beyond * k.far.beyond - rise*rise : Infinity;
+      const split=tree && k.far && crowns;
+      const front=split?crowns.front:0, back=split?crowns.back:0;
+      const band=split?k.far.beyond*1.07+3+half*1.42:0;
       let run = null, first = 0, count = 0, runD = 0;
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
         const dx = ch[i + 2] - cam.x, dz = ch[i + 3] - cam.z, d2 = dx * dx + dz * dz;
         if (d2 + (tree ? 0 : above * above) > far * far) continue;
         const rim = EDGE_ON && tree && big && d2 < EDGE_NEAR * EDGE_NEAR;
+        const pad=tree && crowns && big ? k.wide*big[c]*1.15+1 : 0;
+        const ext=half+pad;
         if (tree && big && fr) {
           const gF = big[c] * letFar * k.tall + half * 1.42; if (d2 > gF * gF) continue;
-          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
+          if (!seen(ch[i + 2] - ext, ch[i + 3] - ext, ext * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
           if (k.small[c] * 7 * k.tall / ((Math.sqrt(d2) + half * 1.42 + rise) * mpp) < farHi) noteFar(k, ch[i], ch[i + 1]);
           const g = big[c] * letGo * k.tall + half * 1.42;
           if (d2 > g * g) { note(k, ch[i], ch[i + 1]); continue; }
         } else {
           if (tree && big) { const g = big[c] * letGo * k.tall + half * 1.42; if (d2 > g * g) continue; }
-          if (!seen(ch[i + 2] - half, ch[i + 3] - half, half * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
+          if (!seen(ch[i + 2] - ext, ch[i + 3] - ext, ext * 2) && !(rim && this._rim(k, c))) { if (rim) shadowOnly(k, c, i); continue; }
+        }
+        if(split && d2+rise*rise<=band*band && ch[i+1]<=crowns.back-crowns.front){
+          note(k,ch[i],ch[i+1]); // Off-screen trees can still cast shadows.
+          crowns.add(ch[i],ch[i+1],cam,rise,k.far.beyond,k.wide*1.15,seen);
+          continue;
         }
         const m = d2 > midAt ? k.far : k;
         if (count && m === run && ch[i] === first + count && (!NEAR_ON || (d2 > NEAR_JOIN * NEAR_JOIN && runD > NEAR_JOIN * NEAR_JOIN))) count += ch[i + 1];
@@ -3634,7 +3658,12 @@ export class Plants {
         }
       }
       if (count) emitRun(run, k, tree, first, count, runD);
+      if(split){
+        if(crowns.front>front)emitRun(k,k,false,this.count+front,crowns.front-front,0);
+        if(crowns.back<back)emitRun(k.far,k,false,this.count+crowns.back,back-crowns.back,band*band);
+      }
     }
+    crowns?.upload(this.engine.device.queue,this.inst,this.count);
     this._nCutRuns = nc; this._nFarRuns = nf; this._nShadowRuns = ns; this._nSolidRuns = nso;
     this.draws = draws; this.tris = tris;
     const ord = this._solidOrder;

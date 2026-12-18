@@ -1,4 +1,4 @@
-import { castShadow } from '../../core/mobile.js';
+import { castShadow, firefly } from '../../core/mobile.js';
 import { shadowRadius } from '../../game/light.js';
 
 // Compiled into the existing draw and vegetation preparation shaders.
@@ -18,7 +18,7 @@ fn localLit(col:vec3f,base:vec3f,k:f32,up:f32)->vec3f{
   return mix(col,select(moon,noon,k>0.),abs(k));
 }
 fn lampTint()->vec3f{
-  return mix(vec3f(1.,.52,.202),vec3f(1.,.768,.467),F.lampInfo.y);
+  return ${firefly?'mix(vec3f(1.,.218,.038),vec3f(1.,.308,.080),F.lampInfo.y)':'mix(vec3f(1.,.52,.202),vec3f(1.,.768,.467),F.lampInfo.y)'};
 }
 // Direct light has a compact soft core. The wider, indirect component
 // carries the gathered light across a field without clipping the centre.
@@ -26,8 +26,8 @@ fn lampFalloff(d2:f32,r:f32)->f32{
   let u=d2/(r*r);
   let edge=max(0.,1.-u);
   let core=2.8+3.4*F.lampInfo.y;
-  let radiance=F.lamp.w*(4.8/(1.+d2/(core*core))+.46/(1.+3.8*u))*edge*edge;
-  return radiance/(1.+.137*radiance);
+  let radiance=F.lamp.w*(4.8/(1.+d2/(core*core))+${firefly?'.16':'.46'}/(1.+3.8*u))*edge*edge;
+  return radiance/(1.+${firefly?'.32':'.137'}*radiance);
 }
 fn lampFill(world:vec3f)->vec3f{
   if(F.lamp.w<=0.){return vec3f(0.);}
@@ -111,7 +111,7 @@ fn lampMirror(world:vec3f,ray:vec3f,fres:f32,rough:f32,px:f32)->vec3f{
   let edge=max(0.,1.-d2/(r*r));
   let gain=(.11+.89*fres)*smoothstep(0.,.45,t)*smoothstep(0.,.6,d.y)*edge*edge;
   let energy=radius/width*sqrt(F.lamp.w);
-  let glow=vec3f(1.,.89,.60)*(core*8.)+lampTint()*trail*4.7;
+  let glow=${firefly?'vec3f(1.,.49,.106)*(core*5.4)':'vec3f(1.,.89,.60)*(core*8.)'}+lampTint()*trail*4.7;
   return glow*energy*gain+lampTint()*lampFalloff(d2,r)*vec3f(.026,.031,.037);
 }
 `;

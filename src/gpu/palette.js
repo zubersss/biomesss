@@ -1,3 +1,5 @@
+import {softGrade} from '../core/mobile.js';
+
 // Inputs are display colours after tone mapping. The phone samples this
 // table once, with hardware trilinear interpolation. Keep the scene in
 // that space through the look, before the HUD and hit feedback.
@@ -27,7 +29,10 @@ export function gradePalette(lut,n,biome){
     const chroma=1-.12*vivid-.18*dark-leaf*(forest ? .19 : .16);
     const shoulder=ease((y-.72)/.28);
     const middle=y*(1-y);
-    const tone=y+middle*(.115*(2*y-1)-leaf*(forest ? .24 : .21)-.055*shoulder+.12*dark);
+    // Adapt the decoded lookup once. Preserve black, the toe of night
+    // shadows and peak white while easing back the sunlit midtones.
+    const trim=softGrade ? .147*ease((y-.075)/.34) : 0;
+    const tone=y+middle*(.115*(2*y-1)-leaf*(forest ? .24 : .21)-.055*shoulder+.12*dark-trim);
     const cool=middle*(1-ease((y-.16)/.39));
     const warm=middle*ease((y-.35)/.39)*(1-shoulder)*(cold ? .48 : .62+.38*ease(range/.14));
     const shade=leaf*middle*(1-ease((y-.38)/.4));

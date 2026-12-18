@@ -427,6 +427,14 @@ async function play(placeId) {
       player.place(x+6,map.solidAt(x+6,z+6),z+6,0);
     }
     else if (far) { const sx = far.x - map.world.x0, sz = far.z - map.world.z0; player.place(sx, map.solidAt(sx, sz), sz, far.yaw); camera.yaw = far.yaw; }
+    else if (m.id==='desert' && dawn && !params.has('bench') && params.get('at')==='palms'){
+      // Flight across the palm stand at the former 66 m mesh change.
+      const x=912,z=2026;
+      player.place(x,map.solidAt(x,z),z,0);
+      player.takeOff();
+      player.y=map.solidAt(x,z)+6;player.altitude=6;
+      player.vy=0;player.flyBlend=1;camera.yaw=0;camera.pitch=.16;
+    }
     else if (m.id === 'prairie' && dawn && !params.has('bench') && params.get('at')==='oak') {
       // An isolated prairie oak west of the usual start. Hover at the
       // lower canopy so a forward movement takes the eye to the twigs.
@@ -1095,7 +1103,7 @@ async function startBenchmark(kind) {
         'ua: ' + navigator.userAgent,
         `gpu: ${gpu.describe()}; WebGPU; picture format ${engine.hdrFormat}; canvas ${engine.cw}x${engine.ch}; page ${innerWidth}x${innerHeight} css, dpr ${devicePixelRatio}`,
         `screen: ${screenMode()}; GPU stopwatch ${engine.timer ? 'yes' : 'no'}`,
-        `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
+        `refresh ${(1000 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.powderPipeline ? engine.sim.particleSlots : engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : 'none'}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? 'v' + engine.cloudNoise.packVer : 'procedural'}`,
         ...(map.meta.id === 'snow' ? [engine.aaa.pine?.canopy ? 'snow canopy v2' : engine.aaa.pine ? 'pine trial active' : 'standard pines'] : []),
         ...(fields ? [`Meadow · fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} · flowers out to ${Math.round(engine.flowers?.fade||0)} m · tall heads ${Math.round(engine.flowers?.fade2||0)} m`] : []),
@@ -1103,6 +1111,7 @@ async function startBenchmark(kind) {
         ...(dawn ? [`Gather · carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(dawn ? [`Particle detail · dense=${+dense} selfgravity=${+!casterSafe}`] : []),
         ...(dense ? [`Peak carried · ${engine.sim.peakCarried} simulated · peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : []),
+        ...(engine.sim.powderPipeline ? [`Independent grains · limit ${engine.sim.particleSlots-engine.sim.maxParticles} · peak live ${engine.sim.powderPeak} · peak under force ${engine.sim.powderBound} · current ${engine.sim.powderAlive}`] : []),
         ...(dense ? [`Gather and Whirl · swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} · peak groups ${engine.sim.peakTufts} · ${FLECKS} flecks per texture${surge?' or '+SAND_FLECKS+' on sand':''} (shared motion)`] : []),
         ...(engine.skyBudget ? [`Cloud ray savings · peak level ${engine.skyBudget.peak}/2 · finish ${engine.skyBudget.level}/2`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),

@@ -1,4 +1,5 @@
 import { FRAME, SKY } from './common.js';
+import {fineDust} from '../../core/mobile.js';
 import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense, swarm, surge, fastCast } from '../../core/mobile.js';
 import { grainList, grainCollect, grainDraw, cardList, cardDetail, compactCards, markCard, limitOverlap, CARD_COMMAND } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
@@ -332,7 +333,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
       fxPhase=6.+f32(ii&1u);
       // Grain streaks roll in short, ragged sheets. The denser texture
       // integrates ten times the grains on the same projected area.
-      size*=vec2f(.84,1.19);
+      size*=vec2f(.84,1.19)${fineDust?'*.61':''};
       let tint=fract(own*997.);
       shown=vec4f(shown.rgb*mix(vec3f(.81,.57,.39),vec3f(1.22,1.,.73),tint),min(1.,shown.a*1.54));
     }`:''}
