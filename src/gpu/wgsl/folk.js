@@ -2,7 +2,7 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village, homes, sameHomes, villageDetail, wallCore, packing, lantern } from '../../core/mobile.js';
+import { wildlife, village, homes, sameHomes, villageDetail, wallCore, packing, lantern, eaves } from '../../core/mobile.js';
 import { tailoring, architecture, paving, villageMap, housePalette, houseFinish } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
@@ -1287,6 +1287,12 @@ fn canon(style : i32) -> vec3f {
   else if (zone == 3) { q.y = Hw + (p0.y - cn.z) * sx; }
   else if (zone == 4) { q.y = p0.y; }
   else if (zone == 7) { q.y = Hw + (p0.y - cn.z); }
+  ${eaves ? `else if (zone == 9 && roof) {
+    // Bury each raised lip as snow fills the step. Keep the painted
+    // surface alone when the supporting roof starts to buckle.
+    if (d1 > .01 || h3.y >= .45) { o.pos = hidden(); return o; }
+    q.y -= sy * .05 * smoothstep(.0,.45,h3.y);
+  }` : ''}
   let rnd = hash3(p0 * 3.7 + vec3f(seed * 17.0, select(f32(part), 0.0, part == 5), 0.0));     // (a gable breaks where its wall does)
   if (rubble) {
     // the heap, its planks and posts: as wide as the house, rising as it comes down

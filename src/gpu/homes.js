@@ -1,5 +1,6 @@
-import { joinery } from '../core/mobile.js';
+import { joinery, eaves } from '../core/mobile.js';
 import { frameVertices, frameIndices } from './casement-data.js';
+import { front, sides, supports, courses } from './eaves-data.js';
 
 // Source and license in site/assets/village-credits.txt. Each building
 // uses the same vertices and UVs for the original and the two lighter
@@ -64,11 +65,25 @@ export function addHomeLods(houses,buf){
   houses.ranges.push(...ranges);
 }
 
+// Append to the existing courtyard index ranges after loading the LOD
+// pack. Keep the same vertex buffer and batches for both halves of a cut.
+function extendCourtyard({idx,ranges},close,middle) {
+  const slot=1+styles.indexOf(2);
+  function extend(i,extra){
+    const r=ranges[i];
+    idx.splice(r.start+r.count,0,...extra);
+    r.count+=extra.length;
+    for(let j=i+1;j<ranges.length;j++)ranges[j].start+=extra.length;
+  }
+  if(ranges.length===1+3*styles.length)extend(slot+styles.length,middle);
+  extend(slot,close);
+}
+
 // Fit two Sculta/Blender surrounds to the courtyard's slit windows once
 // during loading. Reuse the existing material, house and fracture batches.
 // The first four triangles form the lattice backing retained at middle distance.
 export function fitCasements(houses) {
-  const {v,idx,ranges}=houses;
+  const {v}=houses;
   const first=v.length/8, stride=frameVertices.length/5;
   for (const centre of [-1.7545,1.1715]) {
     for(let j=0;j<frameVertices.length;j+=5){
@@ -77,18 +92,39 @@ export function fitCasements(houses) {
         -3.11+frameVertices[j+2]*.001,0,2,0,uv,0);
     }
   }
-  function extend(slot,count){
-    const r=ranges[slot],extra=[];
+  function indices(count){
+    const extra=[];
     for(let copy=0;copy<2;copy++){
       for(let k=0;k<count;k++)extra.push(first+copy*stride+frameIndices[k]);
     }
-    idx.splice(r.start+r.count,0,...extra);
-    r.count+=extra.length;
-    for(let j=slot+1;j<ranges.length;j++)ranges[j].start+=extra.length;
+    return extra;
   }
-  const courtyard=1+styles.indexOf(2);
-  if(ranges.length===1+3*styles.length)extend(courtyard+styles.length,12);
-  extend(courtyard,frameIndices.length);
+  extendCourtyard(houses,indices(frameIndices.length),indices(12));
+}
+
+// One-time assembly. Every quad stores its damage/snow part and four
+// corners in millimetres with half-texel coordinates on the village sheet.
+export function fitEaves(houses) {
+  const v=houses.v, close=[];
+  function add(faces,shift=0,flip=false) {
+    const zone=faces===courses?9:0; // Zone 8 belongs to broken posts.
+    for(let j=0;j<faces.length;j+=21){
+      const start=v.length/8;
+      for(let i=j+1;i<j+21;i+=5){
+        const u=flip?398-faces[i+3]:faces[i+3];
+        const uv=(2<<20) | (faces[i+4]<<10) | u;
+        v.push((faces[i]+shift)*.001,faces[i+1]*.001,faces[i+2]*.001,faces[j],2,zone,uv,0);
+      }
+      close.push(start,start+1,start+2,start+2,start+3,start);
+    }
+  }
+  add(front);
+  const middle=close.slice();
+  add(sides);
+  for(const x of [-2764,-1755,-739,186,1172,2209])add(supports,x);
+  // Match the original alternating tile charts across all three spans.
+  for(const x of [-1906,0,1906])add(courses,x,x===0);
+  extendCourtyard(houses,close,middle);
 }
 
 export async function loadVillage(device,extended=false) {
@@ -103,6 +139,7 @@ export async function loadVillage(device,extended=false) {
       catch(e){console.warn('Using full village models',e);}
     }
     if(joinery)fitCasements(houses);
+    if(eaves)fitEaves(houses);
     bitmap=await createImageBitmap(new Blob([strip],{type:'image/webp'}),{colorSpaceConversion:'none'});
     if(bitmap.width!==768 || bitmap.height!==2048)throw Error('Bad village texture dimensions');
     texture=device.createTexture({label:'Village materials',size:[512,512,4],format:'rgba8unorm-srgb',mipLevelCount:10,

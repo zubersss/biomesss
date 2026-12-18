@@ -14,3 +14,7 @@ Retain this notice and license with redistributed copies and adaptations.
 Build 1222 adds Sculta and Blender timber frames on the courtyard house.
 The panels and wood use the building's original texture atlas. The adapted
 house retains the artwork license above.
+
+Build 1227 adds Sculta and Blender timberwork, brackets and raised roof
+courses to the same courtyard. These additions use the same atlas and
+the adapted house retains the license above.

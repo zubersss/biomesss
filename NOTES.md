@@ -5716,3 +5716,11 @@ Build 1226 keeps the previous shaders by default. Try Standard and Trial at /phy
 Both settings reproduced the counts above over all four banks. The mixed-height GPU test in tools/tests/grain-work.js compared every word of the half-million records and their counters after Gather, single and twin Whirls, Time and release. All matched. The drift test ended at 512 ambient motes. The full route used 102,400 point submissions per active draw plus the primary cards. Across 16 paired 960 × 450 pictures, mean absolute channel differences stayed below 0.06 on a 0–255 scale. Terrain vertex loads stayed at 32/52/28.
 
 SwiftShader with queue waits gave mixed results. Compute p95 in ms per step from four-step averages for hold / first throw / Whirl went from 211/202/173 to 196/189/194 on prairie and 208/200/182 to 198/187/201 on dunes. Particle draw samples at 300 m in a storm fell from 107 to 98 ms and 146 to 122 ms. A clear flight sample rose from 28 to 41 ms and 27 to 42 ms. Leave the trial optional pending phone frame intervals and hitches.
+
+## 2026-12-18 · Prairie courtyard roof and oak beams
+
+Build 1227 fits the courtyard with stepped tile edges, rafters, brackets and a timber surround. Sculta 0.4.7 and Blender 5.2.2 baked the parts against layer 2 of the existing 512 px village atlas. The close model adds 316 triangles, the middle adds 18 and the far model is unchanged. Snow fills the tile edges. When the roof buckles, the painted roof takes over. The two cut planes use the same mesh. No collision, texture or material changes.
+
+Try /physics/compare/#eaves or #lamplit and switch between &eaves=0 and 1. The play links start on the path facing a real prairie courtyard. The amber pair uses a staged row of homes. The night link leaves casting Light to the player.
+
+Matched 960 × 450 software WebGPU views kept 232 calls on the playable path, 14 in the isolated row and 13 after cutting it. The 150 m, 300 m, far and collapsed views matched pixel for pixel. Raw picture timer samples for close / split / 150 m / 300 m were 5995/10499/3927/3545 before and 6058/10961/3980/3663 after. Terrain vertex loads stayed at 32/52/28. Phone frame times still need FLOW.

@@ -453,6 +453,13 @@ async function play(placeId) {
       player.y=map.solidAt(x,z)+6;player.altitude=6;
       player.vy=0;player.flyBlend=1;camera.yaw=0;camera.pitch=.16;
     }
+    else if (m.id==='prairie' && dawn && !params.has('bench') && params.get('at')==='courtyard') {
+      // On the village path. Leave the door and the ridge in view beside
+      // the player, with normal movement and no staged buildings.
+      const x=1684.96,z=1601.96;
+      player.place(x,map.solidAt(x,z),z,1.615);
+      camera.pitch=-.105;
+    }
     else if (m.id === 'prairie' && dawn && !params.has('bench') && params.get('at')==='oak') {
       // An isolated prairie oak west of the usual start. Hover at the
       // lower canopy so a forward movement takes the eye to the twigs.
