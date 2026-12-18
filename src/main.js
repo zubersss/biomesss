@@ -30,6 +30,10 @@ import { SCHEDULES } from './gpu/sim.js';
 import { STEAM_TAG } from './gpu/wgsl/common.js';
 import { Benchmark } from './core/bench.js';
 import { Sound } from './audio/sound.js';
+import { arcana } from './core/mobile.js';
+import { Encounters } from './game/encounters.js';
+import { Arcana, ordinaryInput } from './game/arcana.js';
+import { ArcanaUI } from './ui/arcana.js';
 import { testScript, quickScript, checkScript, costsScript, flowScript, FlightPilot, swordSegment } from './game/benchscript.js';
 import { Folk } from './game/folk.js';
 import { cityStart } from './game/city.js';
@@ -128,6 +132,18 @@ around.bends = powers;              // (the Space power's bends carry the player
 // array, written afresh each frame (game/powers.js Powers.storms); they drift with the weather's wind
 world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind = () => world.wind;
 const sound = new Sound();
+const encounters = new Encounters();
+const magic = arcana ? new Arcana(encounters,sound) : null;
+function challenge(index) {
+  if (!map || !engine?.bossDraw || !encounters.start(map.meta.id,index,player,map)) return false;
+  const b = encounters.boss;
+  camera.yaw = Math.atan2(b.x-player.x,player.z-b.z);
+  camera.pitch = Math.atan2(player.y+1.4-b.y-b.height*.48, Math.hypot(b.x-player.x,b.z-player.z));
+  if (!touch.spell) touch.setSpell('lance');
+  return true;
+}
+const arcanaUI = arcana ? new ArcanaUI({ touch,shell,encounters,sound,
+  onStart:challenge,onWithdraw:()=>encounters.reset(),onGuard:()=>{magic.quick=true;} }) : null;
 let soundErr = false;
 const heard = { wind: 0, fire: 0, water: 0, slide: 0, storm: 0, rain: 0, boil: 0, over: 0, held: [0, 0, 0, 0], forms: ['', '', '', ''] };
 // the mist is blown by the wind as the simulation last reported it (about half a second old)
@@ -156,6 +172,7 @@ const camPlayer = { x: 0, y: 0, z: 0, yaw: 0, flying: false, flyBlend: 0, airSpe
 // and where they left from. (That they fly, and what they cast, the folk read from the player and the powers.)
 const leap = { how: '', x: 0, y: 0, z: 0 };
 const scene = {
+  arcana: magic,
   light: powers.light,
   camera, player, dt: 1 / 30, world, storm: 0, fx, whirls: world.whirls, whirlY: new Float32Array(4), whirlOn: new Float32Array(4), whirlRoof: new Float32Array(4), hole: new Float32Array(8), reticle: new Float32Array(8),
   sky: null,
@@ -318,6 +335,7 @@ async function explore(placeId) {
 }
 async function play(placeId) {
   try {
+    arcanaUI?.enter(null); magic?.reset();
     bench = null; touch.setEnabled(true);
     shell.hideStart();
     shell.loading('Loading', 0.02, 'Starting the graphics');
@@ -569,8 +587,10 @@ async function play(placeId) {
       if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
+    arcanaUI?.enter(engine.bossDraw && !params.has('bench') ? map.meta.id : null);
+    if (magic && !params.has('bench') && /^[123]$/.test(params.get('boss'))) challenge(Number(params.get('boss'))-1);
     if(grainView)shell.toast('One inch above the ground · Move to return',5000);
-    else if (!bench && !params.has('nogov')) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
+    else if (!bench && !params.has('nogov') && !encounters.active) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
     // (once, as play starts where there is a city: that it is there, and which way)
     if (!bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
@@ -720,6 +740,7 @@ function followWindow() {
   around.collision?.clear();
   player.x -= dx; player.z -= dz;
   camera.shift(dx, dz); powers.shift(dx, dz);
+  magic?.shift(dx, dz);
   for (const v of devils) { v.x -= dx; v.z -= dz; }
   if (bench) bench.shift(dx, dz);
   if (folk) folk.shift(dx, dz);
@@ -829,10 +850,22 @@ function frame(t, interval) {
     airAim(engine.cloudSeeds, engine.cloudBand, engine.cloudBase, (dr ? dr[0] : 0) - (wp ? wp[0] : 0), (dr ? dr[1] : 0) - (wp ? wp[1] : 0),
       camera.x, camera.y, camera.z, camera.dx, camera.dy, camera.dz, a.hit ? a.dist : Infinity, a.hit, airPoint); }
   // (the Sword aims at folk, houses, trunks and carved ground too)
-  const swordOn = input.sel === SWORD || sword.held;
-  sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;     // (the clouds' base over the land here)
-  const hint = powers.update(dt, input, player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  const spell = input.spell || '';
+  const swordOn = !spell && (input.sel === SWORD || sword.held);
+  sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
+  let hint = powers.update(dt, ordinaryInput(input), player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
+  if (magic && engine.bossDraw && !bench) {
+    const combat = encounters.active;
+    hint = magic.update(dt,input,player,camera,map,powers,folk,engine.plants) || hint;
+    if (magic.warped) camera.snap(player);
+    if (encounters.hit) hurtSeen = 1;
+    if (combat || encounters.active) sound.encounter(encounters,player,camera);
+    arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
+  }
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
+  if (magic && !bench && (magic.pose>=0 || magic.tap>=0)) {
+    world.castKind=magic.pose; world.castTap=magic.tap; world.castCharge=magic.charge;
+  }
   if(scene.daylight){
     if(powers.light.change)scene.daylight.toggle();
     scene.daylight.update(dt);
@@ -846,9 +879,10 @@ function frame(t, interval) {
   world.skyMist = !!powers._sky && powers.active === 6;      // (the Mist aimed at the sky: its sky brush is a gather's, and breeds cloud; engine._cloudEdits)
   // (the aim in the air, marked: a ring of the Sword's light lying level at the point, as wide as the power's area; the
   // Sword's light pipeline, made at load, draws it, so nothing new is made)
-  if (airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
+  if (!spell && airPoint.on && sword._fxNow) sword._fxNow(FX_RING, 0.3, swordOn ? 2 : 1, 1.5, airPoint.x, airPoint.y, airPoint.z, Math.max(8, Math.min(400, powers.reticle.r || 30)), 0, 0);
   // (the meter fills to 100 % and stops, for every power)
-  if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
+  if (spell) touch.setCharge(magic.charge);
+  else if (input.sel === SWORD) touch.setSwordMeter(sword.meter); else touch.setCharge(powers.charge);
   touch.swordBusy = sword.busy();
   // the Iaido dash carries the player along its path (up to 300 m, in 0.15 s and a second more for every 800 m), feet on
   // the ground, through anything
@@ -874,7 +908,8 @@ function frame(t, interval) {
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
   rv[4] = rt.dx; rv[5] = rt.dz; rv[6] = rt.arrow; rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
   // a word on what was just chosen
-  if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
+  if (spell) { rv[3] = rv[7] = 0; lastChange = input.sizeChangedAt; }
+  else if (input.sizeChangedAt !== lastChange && input.sizeChangedAt > 0) {
     lastChange = input.sizeChangedAt;
     if (input.sel === SWORD) {
       const R = input.realm || 1, A = input.ability || 0, u = (R - 1) * 5 + A;
@@ -1028,6 +1063,7 @@ async function startBenchmark(kind) {
   if (glMode) return;
   if (!playing) return;
   touch.setEnabled(false);
+  magic?.reset(); arcanaUI?.enter(null);
   // (the governor knows a benchmark is on: it remembers no levels from it; the full benchmark starts from the defaults)
   governor.benching = true;
   if (kind === 'full') governor.resetLevels?.();
@@ -1158,18 +1194,24 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset' && engine) { if (folk) folk.reset(); engine.sim.reset(); engine.wake?.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
-  else if (act === 'quit') { playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
+  else if (act === 'reset' && engine) { magic?.reset(); arcanaUI?.enter(engine.bossDraw ? map.meta.id : null); if (folk) folk.reset(); engine.sim.reset(); engine.wake?.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
+  else if (act === 'quit') { arcanaUI?.enter(null); magic?.reset(); playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 // (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)
-for (const n of ['pointerup', 'touchend']) document.addEventListener(n, () => sound.nudge(), true);
+// Direct game links bypass the place picker. Unlock the sound graph on the
+// first real gesture here as well, including keyboard-only sessions.
+function unlockSound() {
+  if (playing && !bench && sound.enabled && !sound.ctx) sound.start();
+  sound.nudge();
+}
+for (const n of ['pointerup','touchend','keydown']) document.addEventListener(n, unlockSound, true);
 document.addEventListener('visibilitychange', () => {
   sound.pause(document.hidden || paused || !playing);
   if (document.hidden) { events.mark('page hidden'); if (bench && bench.running) { if (bench.costs) bench.interrupted('the page was hidden'); else bench.errors.push('the page was hidden during the run: timings after that are not to be trusted'); } } else { pacer.lastFrame = 0; shell.rewake(); events.mark('page shown'); }
 });
 
 // For automated checks during development.
-window.__game = { cloudPush, play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
+window.__game = { magic, encounters, arcanaUI, cloudPush, play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
 if (params.has('bench') && navigator.gpu && params.get('webgl') !== '1') startBenchmark(params.get('bench') || 'full');

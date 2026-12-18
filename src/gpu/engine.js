@@ -41,6 +41,9 @@ import { Traveller, travellerAsset } from './traveller.js';
 import { SwordFx } from './swordfx.js';
 import { WaterBallView } from './waterball.js';
 import { FolkDraw } from './folk.js';
+import { arcana } from '../core/mobile.js';
+import { BossDraw } from './boss.js';
+import { ArcanaDraw } from './arcana.js';
 import { particleDrawShader, particleLookShader, PART_CARD_BYTES } from './wgsl/particles.js';
 import { VOL_MARCH, VOL_SHADOW, CLOUD_RESOLVE, CLOUD_EDIT, CLOUD_RU_FLOATS, SHADOW_N, SHADOW_TEXEL, EDIT_N, EDIT_TEXEL, EDIT_STAMPS, EDIT_FLOATS } from './wgsl/clouds.js';
 import { makeCloudNoise } from './cloudnoise.js';
@@ -431,6 +434,19 @@ export class Engine {
     // ---- villagers, animals, houses and thrown weapons (the game fills engine.folk's rows each frame)
     this.folk = new FolkDraw(this);
     await this.folk.load(map, this.hdrFormat, depthState);
+    if (arcana) {
+      this.bossDraw = new BossDraw(this);
+      this.arcanaDraw = new ArcanaDraw(this);
+      try {
+        await this.bossDraw.load(this.hdrFormat, depthState);
+        await this.arcanaDraw.load(this.hdrFormat, depthState);
+      } catch (error) {
+        this.bossDraw.destroy(); this.arcanaDraw.destroy();
+        this.bossDraw = this.arcanaDraw = null;
+        (this.gpuNotes ||= []).push('Arcana disabled · ' + String(error).slice(0,160));
+        console.warn('Arcana disabled', error);
+      }
+    }
     // ---- the Sword's cuts: the carve pass and the faces (see cuts.js)
     this.swordDetail = 0;
     this.cuts = new Cuts(this); await this.cuts.load(this.hdrFormat, depthState);
@@ -789,6 +805,8 @@ export class Engine {
     this.swordfx?.prepare(sw, cam, scene.player);
     this.waterBalls?.prepare(scene.world.waterBalls);
     if (this.parts.folk) this.folk.prepare(cam, h);
+    this.bossDraw?.prepare(scene.arcana?.encounters, cam, scene.playerDt || 1/30);
+    this.arcanaDraw?.prepare(scene.arcana, cam);
     pm[1] = performance.now();
 
     const c = this.counts; c.passes = 0; c.draws = 0; c.tris = 0; c.instances = nInst; c.stages = 0;
@@ -877,6 +895,8 @@ export class Engine {
     if (this.flowers.count || this.flowers.count2 || this.flowers.count3 || this.flowers.farCount) { this.flowers.draw(mp, this.parts); c.draws += this.flowers.draws; c.tris += this.flowers.tris; }
     // (villagers, animals and houses before the land too, for the same reason)
     if (this.parts.folk) this.folk.drawSolid(mp, c);
+    this.bossDraw?.draw(mp,c);
+    this.arcanaDraw?.solid(mp,c);
     if (this.parts.folk) this.folk.drawFar(mp, c);          // (villages afar, fences)
     // (the Sword: cut bodies and tree pieces, the figure, then the cuts' faces, all before the land, so that what
     // stands in a cut shows and the land fails over the opening: DESIGN.md 3.6)
@@ -891,6 +911,7 @@ export class Engine {
     }
     if (this.parts.folk) this.folk.drawGround(mp, c);       // (fields, paths, roads round villages)
     if (this.parts.folk) this.folk.drawShadows(mp, c);
+    this.bossDraw?.drawShadow(mp,c);
     // (the trees' shadows: noted as the trees were drawn above, none when they were not)
     if (this.parts.plants && this.plants.count && nInst && this.parts.trees !== false && this.parts.treeShadows !== false) this.plants.drawShadows(mp, c);
     // (alpha-cutout tree crowns, bushes, sword ferns, vines & distant TREE_FAR billboards draw AFTER terrain + shadows
@@ -920,6 +941,7 @@ export class Engine {
     }
     if (scene.fx && scene.fx.streaks) { mp.setPipeline(this.pStreaks); mp.draw(2 * (STREAK_SEG + 1), STREAK_N); c.draws++; c.tris += STREAK_N * STREAK_SEG * 2; }
     if (this.swordfx && this.parts.sword !== false) this.swordfx.draw(mp, c);
+    this.arcanaDraw?.draw(mp,c);
     if (this.parts.figure) this.traveller?.drawLight(mp, this.sim.schedule * Sim.CYCLE + this.sim.phase, c);
     if (scene.hole && scene.hole[3] > 0) { mp.setPipeline(this.pHole); mp.setBindGroup(1, this.bgDevil); mp.draw(4); c.draws++; c.tris += 2; }
     const wl = scene.whirls;
@@ -1709,6 +1731,7 @@ export class Engine {
     this.watchSize?.disconnect();
     this.onPictureResize = null;
     this.traveller?.destroy(); this.traveller = null;
+    this.bossDraw?.destroy(); this.arcanaDraw?.destroy();
     this.cuts?.destroy(); this.swordfx?.destroy?.(); this.waterBalls?.destroy(); this.cuts = this.swordfx = this.waterBalls = null;
     this.sim?.destroy(); this.timer?.destroy(); this.unit?.destroy(); this.plants?.destroy(); this.flowers?.destroy(); this.folk?.destroy();
     this.farLight?.destroy(); this.portal?.destroy(); this.aaa?.destroy(); this.aaa = null;

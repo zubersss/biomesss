@@ -23,6 +23,7 @@
 import { sizeLabel, ABILITIES, LIGHT, radiusOf } from '../game/powers.js';
 import { lightPower, lantern } from '../core/mobile.js';
 import { lightModes, reach } from '../game/light.js';
+import { spellByKey } from './spellbook.js';
 import { swordSlider, swordAreaFor, SLIDERS, CUT_DEPTH, cutDepthAt, cutDepthArea } from '../game/sword.js';
 export const SWORD = 10;
 
@@ -88,6 +89,7 @@ export class TouchControls {
   constructor(root) {
     this.root = root;
     this.lightMode = 0;
+    this.spell = '';                     // The book redirects the existing cast pad while equipped.
     this.enabled = true;
     // What the game reads each frame:
     this.moveX = 0; this.moveY = 0;      // stick, -1..1 (x right, y forward)
@@ -170,6 +172,7 @@ export class TouchControls {
     this.elDepth = mk('tc-size tc-depth', '<div class="tc-sizefill"></div><div class="tc-sizeknob"></div><div class="tc-sizelabel"></div>');
     this.elDepthFill = this.elDepth.children[0]; this.elDepthKnob = this.elDepth.children[1]; this.elDepthLabel = this.elDepth.children[2];
     this._icons = POWERS.map(p => svg(p));
+    this._icons[SWORD] = svg('sword');
     if (lightPower) {
       this._icons[LIGHT]=svg('sun');
       this.elLight=mk('tc-btn tc-sun',this._icons[LIGHT]);
@@ -245,17 +248,30 @@ export class TouchControls {
   // (a power chosen is its plain self, always, with the power buttons shown)
   selectLight() {
     if(this.cast.down)return;
-    if(!lantern || this.sel!==LIGHT){this.setSel(LIGHT);return;}
+    if(this.spell || !lantern || this.sel!==LIGHT){this.setSel(LIGHT);return;}
     this.lightMode=(this.lightMode+1)%lightModes.length;
     this.sizeChangedAt=performance.now();
     this._showSel();
   }
   setSel(i) {
+    if (this.spell && this.cast.down) return;
     if (this.sword) this.setSword(false);
-    if (i === this.sel && !this.sub) return;
+    if (i === this.sel && !this.sub && !this.spell) return;
+    this.spell = '';
     this.lightMode=0;
     if (this.sub) this._swapped();
     this.sel = i; this.sub = 0; this.sizeChangedAt = performance.now(); this._showSel(); this.elSize._q = -1; this._showSize();
+  }
+  setSpell(key) {
+    if (this.cast.down) return false;
+    if (!key) { if (this.spell) this.setSel(this.sel); return true; }
+    if (!spellByKey.has(key)) return false;
+    if (this.sword) this.setSword(false);
+    this.spell = key;
+    this.lightMode = this.sub = 0;
+    this.elSize._q = -1;
+    this._showSel(); this._showSize();
+    return true;
   }
   // Arms ability k of what is chosen (a power, or the Sword): its place in ABILITIES[sel]. From 1 on, the power
   // buttons give their places to that power's sub-abilities; 0 is "Regular": the power buttons come back, the same
@@ -278,6 +294,7 @@ export class TouchControls {
   // Enters or leaves the Sword (leaving brings the last power, its page and its size back)
   setSword(on) {
     on = !!on; if (on === this.sword || this.cast.down) return false;
+    this.spell = '';
     if (on) { this._lastSel = this.sel; this._lastPage = this.page; this._lastArea = this.area; this.sword = true; this.sel = SWORD; this.area = this.swordAreas[(this.realm - 1) * 5 + this.ability]; }
     else { this.sword = false; this.sel = this._lastSel; this.page = this._lastPage; this.area = this._lastArea; }
     this.sub = 0;
@@ -300,14 +317,15 @@ export class TouchControls {
     this.sizeChangedAt = performance.now(); for (const el of this.elSel) el._p = -1; this._showSel(); this.elSize._q = -1; this._showSize(); return true;
   }
   _showSel() {
+    const spell = spellByKey.get(this.spell);
     this.elPadKnob.classList.toggle('tc-sky-mode',this.sel===LIGHT && !!this.lightMode);
     if(this.elLight){
       this._hide(this.elLight,this.sword||this.sub>0);
-      this.elLight.className='tc-btn tc-sun'+(this.sel===LIGHT?' sel':'');
+      this.elLight.className='tc-btn tc-sun'+(!spell && this.sel===LIGHT?' sel':'');
       if(lantern){
         const label=lightModes[this.lightMode];
         this.elLight.title='Light (L) · '+label+' · tap to switch';
-        if(this.sel===LIGHT)this.elLight.textContent=label;
+        if(!spell && this.sel===LIGHT)this.elLight.textContent=label;
         else this.elLight.innerHTML=this._icons[LIGHT];
       }
     }
@@ -320,11 +338,12 @@ export class TouchControls {
     for (let i = 0; i < PER_PAGE; i++) {
       const p = this.page * PER_PAGE + i, el = this.elSel[i];
       if (el._p !== p) { el._p = p; el.className = 'tc-btn tc-sel tc-' + POWERS[p] + sw; el.innerHTML = this._icons[p]; }
-      el.classList.toggle('sel', p === this.sel);
+      el.classList.toggle('sel', !spell && p === this.sel);
     }
     const dots = this.elPage.firstChild.children; for (let i = 0; i < dots.length; i++) dots[i].className = i === this.page ? 'on' : '';
     this.elPad.className = 'tc-pad' + this._tint() + (this.cast.down ? ' on' : '');
-    this.elPadKnob.innerHTML = this._icons[this.sel];
+    if (spell) this.elPad.style.setProperty('--spell-color', spell.tint);
+    this.elPadKnob.innerHTML = spell ? spell.icon : this._icons[this.sel];
     if(this.sel===LIGHT && this.lightMode)this.elPadKnob.textContent=lightModes[this.lightMode];
     this._showMore();
   }
@@ -356,7 +375,7 @@ export class TouchControls {
     this.elMore.className = 'tc-btn tc-more' + this._tint() + (back ? ' back' : n < 1 ? ' none' : '');
   }
   // the colour of what is chosen (a power's own; the Sword's realm's)
-  _tint() { return this.sword ? ' tc-r' + this.realm : this.sel===LIGHT?' tc-sun':' tc-' + POWERS[this.sel]; }
+  _tint() { return this.spell ? ' tc-spell' : this.sword ? ' tc-r' + this.realm : this.sel===LIGHT?' tc-sun':' tc-' + POWERS[this.sel]; }
   // An ability's picture: its own (`icon` in its entry of ABILITIES: what goes inside an svg of 24 x 24), or the
   // one drawn here under its key (ICONS); with neither, the plus
   _subIcon(a) {
@@ -405,7 +424,7 @@ export class TouchControls {
     if (this.elSize._q === q) return; this.elSize._q = q;
     this.elSizeFill.style.height = (4 + a * 96) + '%';
     this.elSizeKnob.style.bottom = `calc(${(a * 100).toFixed(1)}% - ${(a * this.size.w).toFixed(1)}px)`;
-    const label = this.sword ? swordSlider(this.realm, this.ability, a).label : sizeLabel(a, this.sel);
+    const label = this.spell ? Math.round(a*100)+'%' : this.sword ? swordSlider(this.realm, this.ability, a).label : sizeLabel(a, this.sel);
     if (this.elSizeLabel.textContent !== label) this.elSizeLabel.textContent = label;
     this.elSize.classList.toggle('whole', label === 'whole map');
   }
@@ -612,16 +631,16 @@ export class TouchControls {
   // draws in, not in a longer ring)
   setCharge(v) {
     const el = this.elPad.firstChild;
-    if(lantern && this.sel===LIGHT && this.cast.down && this.lightMode!==3){
+    if(!this.spell && lantern && this.sel===LIGHT && this.cast.down && this.lightMode!==3){
       const r=Math.round(reach(radiusOf(this.area,LIGHT),v));
       if(el._q!==-r){el._q=-r;el.style.setProperty('--c', Math.round(v*360)+'deg');el.style.opacity='1';this.elMeter.textContent=r+' m';}
       return;
     }
-    const q = this.cast.down ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
+    const q = this.cast.down && (!this.spell || v>0) ? Math.max(1, Math.round(Math.min(1, v) * 40)) : 0;
     if (el._q !== q) { el._q = q; el.style.setProperty('--c', (q * 9) + 'deg'); el.style.opacity = q ? '1' : '0'; this.elMeter.textContent = q ? Math.round(q * 2.5) + '%' : ''; }
   }
 
-  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q is the sub-abilities button (then 1-5 arm one; Q again: regular), [ and ] change the size,
+  // Keyboard stand-ins: WASD and shift to move, space to jump, 1-5 choose a power, Q opens the spellbook, B opens bosses, [ and ] change the size,
   // E casts, and the arrow keys held with E send it that way. F takes off or stops flying; in flight space rises and
   // shift or C sinks.
   _key(e, down) {

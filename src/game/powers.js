@@ -2591,7 +2591,7 @@ export class Powers {
       if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
       if (!hint) hint = 'Black hole';
     }
-    // the portals open and close (none are made now: see BEND); the bends come on and fade; bolts fade fast (slowly
+    // Rift portals open and close. The bends come on and fade. Bolts fade fast (slowly
     // where time is slow); the mist drifts and thins away
     this._portals(dt);
     this._bends(dt, player);

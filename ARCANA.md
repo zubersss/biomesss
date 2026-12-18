@@ -1,0 +1,44 @@
+# Biomesss combat plan and play guide
+
+The five supplied clips inform the mechanics. The world, creatures, spell art and effects belong to this implementation. Play stays peaceful until you challenge a boss.
+
+## 1. Controls and spells
+
+Use the spellbook to switch between the twelve existing elements, new spells and the three local challenges. Cast with the usual pad. The phone controls take the place of the hand tracking in clip 4. Keep movement and flight available while charging. Each spell has its own cooldown.
+
+| Spell | What to try | Clip |
+| --- | --- | --- |
+| Riposte | Tap just before impact to raise a short ward. A hit inside the window triggers a crossed counterstrike. | 1, 5 |
+| Freefall | Cast at the ground. Walk into the lower gate, fall back through and steer out sideways, or fly out. Loose blocks can fall through too. | 2 |
+| Rift | Tap two points, then enter either doorway from the side that faced you when you placed it. | 3 |
+| Raise Keep | Summon a practice tower in open ground. Recast to replace it. | 4, practice target |
+| Sever | Aim through the tower or a house and tap to shear it. | 4 |
+| Skystrike | Hold for up to 1.6 seconds to grow the target seal, then release lightning. | 4 |
+| Sunfall | Hold for up to 1.6 seconds and release a molten sphere. Aim where the boss will be when it lands. | 1, 4 |
+| Star Lance | Tap or hold for a repeating beam. | 4, 5 |
+| Firebreak | Send a widening front of fire across the terrain. | 1 |
+
+## 2. Destruction
+
+Break the practice tower at different heights. Test a side cut, a second hit on the rubble, a direct blast, collapsing upper courses, and the loop with falling blocks. Use the same cut system as the sword on existing village buildings. Reset the world to clear the damage. Keep debris bounded and batch the blocks together.
+
+## 3. Encounters
+
+| Region | Giant | Beast | Astral |
+| --- | --- | --- | --- |
+| Prairie | Cinder Sentinel | Briarhart | Eclipse |
+| Desert | Sun Colossus | Dune Reaver | Hollow Sun |
+| Snow | Rime Guardian | Frostfang | Aurora Wraith |
+| Jungle | Moss Titan | Thorn Prowler | Orchid Void |
+
+Watch the target area during windup. Dodge, guard or fly clear, then attack during recovery. Attacks intensify as health falls. Use elemental weaknesses, the sword or the new spells. Recover with Bloom. Check victory, defeat, retry, withdrawal and leaving the area. Keep the original animal pack.
+
+Tap the separate **Guard** button or press **R** to counter during another spell. Open **Bosses** during a fight, or check the result screen, for the measured frame rate, 95th percentile frame interval and late frames. Long frames count above 41.7 ms. The readout caps intervals at 200 ms for the percentile.
+
+## 4. Sound
+
+Separate ambience, spell effects and monster sounds. Keep cues spatial and preserve mute, pause and existing biome reverb. Test a warning during a thunderstorm and a direct hit close to the camera. The Google audio work depends on access to a suitable generator and review of the outputs. No audio was taken from the videos.
+
+## 5. Phone review
+
+Compare the same view with and without `?arcana=0`. Open `?place=prairie&boss=1` for a direct challenge. Try 2 and 3 and repeat on desert, snow and jungle. Check the basic particle path, portrait and landscape, then replay with intense powers. Target 30 fps, a 33.4 ms p95 interval and fewer than 1% late frames. The standard Flow run is an exploration baseline and does not measure a live boss fight. Keep the WebGL2 exploration fallback playable.

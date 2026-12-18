@@ -1,5 +1,6 @@
 // Numbered test links retain earlier defaults after the next preview goes up.
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
+export const arcana = (q.get('arcana') ?? (!q.has('v') || Number(q.get('v')) >= 1223 ? '1' : '0')) !== '0';
 const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1';
 export const rayBake = dawn && q.get('rt') !== '0';

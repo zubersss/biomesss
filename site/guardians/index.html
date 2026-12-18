@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c1218">
+<title>The twelve guardians · Biomesss</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1218;color:#f6f0e4;font:16px/1.5 system-ui,sans-serif}
+main{max-width:1060px;margin:auto;padding:20px clamp(16px,4vw,40px) 48px}
+header,nav,.row{display:flex;justify-content:space-between;align-items:center;gap:10px}
+header{padding:6px 0 21px;border-bottom:1px solid #404447}
+a{color:inherit;text-decoration:none}
+a:focus-visible,summary:focus-visible{outline:3px solid #faf6dc;outline-offset:2px}
+small,header strong{font-weight:700;text-transform:uppercase;font-size:12px;letter-spacing:.17em;color:var(--tone,#ffd686)}
+header a,nav a{font-weight:600;padding:9px 14px;border-radius:23px;border:1px solid #ffffff30;font-size:14px}
+h1,h2,h3{font:normal 48px/1.05 Georgia,serif;margin:.6em 0 .28em;letter-spacing:-.025em}
+h1{font-size:clamp(40px,6vw,76px)}
+p{max-width:690px;margin:8px 0 18px;color:#bfccd6}
+nav{justify-content:start;gap:6px;flex-wrap:wrap}
+nav a{font-size:14px;min-width:65px;text-align:center;padding:9px 15px}
+section{padding:22px 0;scroll-margin-top:8px}
+h2{font-size:34px;color:var(--tone);margin-top:6px}
+h3{font-size:clamp(20px,2.5vw,27px);margin:6px 0}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+.grid a{border:1px solid #ffffff24;display:flex;flex-direction:column;background:#101922;border-radius:17px;overflow:hidden;transition:border-color .15s}
+a:hover{border-color:var(--tone,#ffd686);color:var(--tone,#ffd686)}
+figure{width:100%;aspect-ratio:364/310;margin:0;background:url('guardians.webp') var(--x) var(--y)/335.165% auto no-repeat}
+.info{padding:15px 18px 18px;display:flex;flex-direction:column;flex:1}
+.info p{font-size:14px;margin-bottom:15px}
+.info b{color:var(--tone);margin-top:auto;font-size:14px}
+details{margin:22px 0 6px;border-block:1px solid #ffffff28;padding:12px 0}
+summary{cursor:pointer;font-weight:600;color:#ffdf9c;padding:5px}
+dl{display:grid;grid-template-columns:auto 1fr;gap:10px 20px}
+dt{font-weight:700}dd{margin:0;color:#c5d4da}
+footer{font-size:14px;color:#a9b9c5;padding-top:25px;border-top:1px solid #ffffff24}
+@media(max-width:650px){
+ main{padding-top:10px}.grid{grid-template-columns:1fr;gap:9px}
+ .grid a{flex-direction:row;align-items:center}figure{width:41%;flex-shrink:0}
+ .info{padding:13px 10px 13px 12px}.info p{margin:2px 0 8px;line-height:1.35}
+ .info small{font-size:10px}nav a{padding:9px 10px;font-size:13px}
+ h2{font-size:30px}section{padding:16px 0}
+}
+</style>
+<main>
+<header><strong>Biomesss</strong><a href="../?place=prairie&amp;dawn=1&amp;v=1223">Explore in peace ↗</a></header>
+<h1>The twelve guardians</h1>
+<p>Choose an opponent to open a duel in its home biome. Hold the cast pad for Star Lance. When an attack is about to land, tap Guard to reflect it.</p>
+<nav aria-label="Jump to a biome"></nav>
+<details><summary>Spells, controls and tower practice</summary>
+<p>Open Spells with Q or tap the book. Open Bosses with B to pause the duel, check frame rate or withdraw. Use the speaker in the book to mix sounds. On a keyboard, E casts and R guards.</p>
+<dl>
+<dt>Riposte</dt><dd>Reflect a hit within 1.5 seconds. Guard works even while another spell is equipped.</dd>
+<dt>Rift</dt><dd>Aim at two different points and cast at each. Walk into the side that faced you when you set the gate.</dd>
+<dt>Freefall</dt><dd>Step on the lower seal. Steer out of the loop or take flight.</dd>
+<dt>Raise Keep</dt><dd>Choose open ground and call up a practice tower.</dd>
+<dt>Sever</dt><dd>Aim at a row of stones. The unsupported rows fall.</dd>
+<dt>Sunfall</dt><dd>Charge for up to 1.6 seconds. Release ahead of a moving enemy.</dd>
+<dt>Skystrike</dt><dd>Hold to grow the seal. Release to strike.</dd>
+<dt>Star Lance</dt><dd>Hold for repeated shots. Keep your target in the crosshair.</dd>
+<dt>Firebreak</dt><dd>Send a widening wave of fire along the ground.</dd>
+</dl>
+<p>Bloom at your feet restores health. Watch for the pause after a boss attacks. Your hits do extra damage during recovery.</p></details>
+<div id="roster"></div>
+<footer>Model previews use studio lighting and individual scales. Fights require WebGPU. The WebGL2 version supports exploration.</footer>
+</main>
+<script>
+const regions=[
+ ['Prairie','prairie','#ffcf83',['Cinder Sentinel','Water'],['Briarhart','Fire'],['Eclipse','Storm']],
+ ['Dunes','desert','#ffaf75',['Sun Colossus','Ice'],['Dune Reaver','Water'],['Hollow Sun','Gravity']],
+ ['Snow','snow','#98d9ff',['Rime Guardian','Fire'],['Frostfang','Storm'],['Aurora Wraith','Fire']],
+ ['Jungle','jungle','#b1e887',['Moss Titan','Wind'],['Thorn Prowler','Ice'],['Orchid Void','Storm']]
+];
+for(const [i,[region,place,color,...opponents]] of regions.entries()){
+  document.querySelector('nav').insertAdjacentHTML('beforeend',`<a href="#${place}">${region}</a>`);
+  const tiles=opponents.map(([name,weak],k)=>`<a href="../?place=${place}&amp;dawn=1&amp;v=1223&amp;boss=${k+1}">
+    <figure style="--x:${[4.3,49.8,95.8][k]}%"></figure>
+    <div class="info"><small>${['Giant','Beast','Astral'][k]}</small><h3>${name}</h3><p>Weak to ${weak}</p><b>Challenge ↗</b></div></a>`).join('');
+  document.getElementById('roster').insertAdjacentHTML('beforeend',`<section id="${place}" style="--tone:${color};--y:${(210+382*i)/15.54}%"><h2>${region}</h2><div class="grid">${tiles}</div></section>`);
+}
+</script>
+</html>
