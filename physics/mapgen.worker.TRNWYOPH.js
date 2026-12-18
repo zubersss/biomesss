@@ -3478,6 +3478,8 @@ var packing = orbit && q.get("packing") !== "0";
 var particleCarry = packing && (q.get("carry") ?? (q.get("v") === "1215" ? "0" : "1")) !== "0";
 var grains = dawn && q.get("grains") !== "0";
 var dense = particleCarry && grains && (q.get("dense") ?? (q.get("v") === "1216" ? "0" : "1")) !== "0";
+var swarm = dense && (q.get("swarm") ?? (q.get("v") === "1217" ? "0" : "1")) !== "0";
+var skyRelief = swarm && phonePace && skyFit && !q.has("nogov") && !q.has("clouds") && (!q.has("bench") || q.get("bench") === "flow") && q.get("skyrelief") !== "0";
 var casterSafe = dawn && (q.get("selfgravity") ?? (q.get("v") === "1216" ? "1" : "0")) !== "1";
 var scatter2 = q.get("scatter") !== "0";
 var blockTrees = village && q.get("trees") === "block";

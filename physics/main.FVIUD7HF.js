@@ -180,6 +180,7 @@ import {
   sizeLabel,
   skim,
   skyFit,
+  skyRelief,
   skyScale,
   skyfix,
   smoothClouds,
@@ -189,6 +190,7 @@ import {
   steadySky,
   stillClouds,
   sward,
+  swarm,
   swath,
   swordAreaFor,
   swordSlider,
@@ -207,7 +209,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.S5CVHSR6.js";
+} from "./chunk.W4LJ6UZG.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6737,6 +6739,70 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
   return governor2;
 }
 
+// src/gpu/tufts.js
+var FLECKS = 192;
+var SIDE2 = 128;
+var LAYERS = 6;
+function tuftPixels() {
+  let state = 773;
+  const random = () => (state = Math.imul(state, 1664525) + 1013904223 >>> 0) / 4294967296;
+  const data = new Uint8Array(SIDE2 * SIDE2 * LAYERS * 4);
+  for (let layer3 = 0; layer3 < LAYERS; layer3++) {
+    const grass2 = layer3 < 2, petal = layer3 >= 2 && layer3 < 4;
+    for (let i = 0; i < FLECKS; i++) {
+      const a = random() * Math.PI * 2, d = Math.sqrt(random()) * 47;
+      const x = 64 + Math.cos(a) * d * (grass2 ? 0.73 : 0.97), y = 64 + Math.sin(a) * d;
+      const turn2 = grass2 ? (random() - 0.5) * 1.62 + 9e-3 * (x - 64) : random() * Math.PI;
+      const c = Math.cos(turn2), s = Math.sin(turn2);
+      const length = (grass2 ? 15 : petal ? 8 : 4) * (0.38 + 0.66 * random()) * (i % 11 === 0 ? 1.45 : 1);
+      const width = length * (grass2 ? 0.116 : petal ? 0.45 : 0.85);
+      const tone = 92 + random() * 163, warm = random();
+      const r = Math.ceil(length + 1);
+      for (let v = Math.max(0, Math.floor(y) - r); v <= Math.min(SIDE2 - 1, y + r); v++) {
+        for (let u = Math.max(0, Math.floor(x) - r); u <= Math.min(SIDE2 - 1, x + r); u++) {
+          const t = ((v - y) * c + (u - x) * s) / length;
+          const b = ((u - x) * c - (v - y) * s) / width - (grass2 ? t * t * 0.74 : 0);
+          if (t * t + b * b >= 1) continue;
+          const k = ((layer3 * SIDE2 + v) * SIDE2 + u) * 4;
+          const bright = tone * (b < 0 ? 0.78 : 1);
+          data[k] = bright * (0.78 + 0.22 * warm);
+          data[k + 1] = bright * (1 - 0.11 * warm);
+          data[k + 2] = bright * (1 - 0.26 * warm);
+          data[k + 3] = 255;
+        }
+      }
+    }
+  }
+  return data;
+}
+function tuftView(device) {
+  const texture = device.createTexture({
+    label: "Chaff, petals and grit",
+    size: [SIDE2, SIDE2, LAYERS],
+    format: "rgba8unorm",
+    mipLevelCount: 8,
+    usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
+  });
+  const data = tuftPixels();
+  for (let w = SIDE2, m = 0; w; w >>= 1, m++) {
+    device.queue.writeTexture(
+      { texture, mipLevel: m },
+      data.subarray(0, 4 * w * w * LAYERS),
+      { bytesPerRow: 4 * w, rowsPerImage: w },
+      [w, w, LAYERS]
+    );
+    let k = 0;
+    for (let y = 0; y < w * LAYERS && w > 1; y += 2) {
+      for (let x = 0; x < w; x += 2) {
+        for (let j = 4 * (y * w + x), end = j + 4; j < end; j++) {
+          data[k++] = data[j] + data[j + 4] + data[j + w * 4] + data[j + w * 4 + 4] + 2 >> 2;
+        }
+      }
+    }
+  }
+  return texture.createView({ dimension: "2d-array" });
+}
+
 // src/game/daylight.js
 var keys = ["sunColor", "skyTop", "skyMid", "skyHorizon", "fog"];
 var low = 0.075;
@@ -10071,7 +10137,7 @@ var carryStep = (
   // The reserve scales with the pool. Only empty slots may be used.
   ${dense ? `let collect=ball.w>0. && (i&7u)<6u;
   let incoming=ball.w>0. && (i&7u)==6u && i<24576u;
-  let windSlot=(i&7u)==7u && i<32768u;
+  let windSlot=${swarm ? "(i&7u)>=select(6u,7u,ball.w>0.)" : "(i&7u)==7u"} && i<32768u;
   let reserve=collect || windSlot || incoming;
   // Three quarters of the current tier at most, over two seconds.
   // Keep separate wind slots even when two casts overlap.
@@ -10080,8 +10146,9 @@ var carryStep = (
   if(dt<=0.){return;}
   let primary=U.whirls[0];let secondary=U.whirls[3];
   var column=primary;
-  if(secondary.w>0. && (primary.w<=0. || distance(pt.pos.xz,secondary.xy)/max(secondary.z,.1) <
-    distance(pt.pos.xz,primary.xy)/max(primary.z,.1))){column=secondary;}
+  let other=secondary.w>0. && (primary.w<=0. || ${swarm ? "select(" : ""}distance(pt.pos.xz,secondary.xy)/max(secondary.z,.1) <
+    distance(pt.pos.xz,primary.xy)/max(primary.z,.1)${swarm ? ",(seed&1u)==0u,loose)" : ""});
+  if(other){column=secondary;}
   let hasBall=ball.w>0.;
   let birthBall=hasBall && hold.z==1. && ${dense ? "(collect || incoming)" : "(column.w<=0. || (seed&1u)==0u)"};
   if(loose){
@@ -10136,9 +10203,13 @@ var carryStep = (
     pt.life=${dense ? "select(3.1+2.6*own0,1.35+.8*pick,incoming)" : "3.1+2.6*own0"};
   }
   let q=pt.pos.xz;
-  let off=q-column.xy;
+  ${swarm ? `// Rotate in the translating frame. Material born on this step is
+  // already at the new centre. A second cast has its own displacement.
+  let sweep=select(select(U.whirlStep.xy,U.whirlStep.zw,other),vec2f(0.),loose);
+  let walk=smoothstep(.001,.016,dot(sweep,sweep));
+  let off=q-column.xy+sweep;` : "let off=q-column.xy;"}
   let R=max(.5,column.z);
-  let vortex=column.w>1. && dot(off,off)<1.56*R*R;
+  let vortex=column.w>1. && dot(off,off)<${swarm ? "(1.56+walk*.96)" : "1.56"}*R*R;
   let prev=ball.xyz-travel.xyz;
   let offset=pt.pos-prev;
   let distance2=dot(offset,offset);
@@ -10167,35 +10238,72 @@ var carryStep = (
     let drift=hold.z==2.;
     // Independent latitude and volume radius keep the poles populated.
     // Rotate about the moving centre even during a steered throw.
-    let lat=grainLatitude(own);
-    let reach=r*sqrt(.08+.92*j);
+    ${swarm ? `// Roll material through the tilted equator. The poles stay
+    // populated and the new latitude still describes the same shell.
+    let band=grainLatitude(own);
+    let tilt=clamp((offset.x-offset.z)*.71/r,-1.,1.);
+    let lat=band+.26*tilt*(1.-band*band);` : "let lat=grainLatitude(own);"}
+    ${swarm ? `// Soft ridges roll over a dense centre. On a gentle release the
+    // outer folds slip first. Keep momentum and give every grain its own
+    // wind response, then let the ordinary particle pass take it from here.
+    let peel=select(0.,smoothstep(.55,3.4,travel.w),drift);
+    let twist=dot(offset.xz,vec2f(.66,-.72))/r;
+    let ridge=clamp((twist*twist-.29)*lat*2.4,-1.,1.);
+    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21);
+    if(drift){
+      let grit=kind==1 || kind==14;
+      let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
+      if(travel.w>select(delay,delay*.68+.21,grit)){
+        let radial=offset/max(.18,dist);
+        let breeze=travel.xyz/tick;
+        let slip=mix(1.4,6.7,fract(own*37.1));
+        let lift=select((h-.34)*3.5,-3.-2.*j,grit);
+        pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
+        pt.life=select(1.9+2.4*own,.83+.87*own,grit);
+        parts[i]=pt;
+        return;
+      }
+    }` : "let reach=r*sqrt(.08+.92*j);"}
     goal=reach*sqrt(max(0.,1.-lat*lat));
     axis=offset.xz;radius=length(axis);
     stepCentre=travel.xyz;
     let lock=select(.4+.6*hold.y,1.,bound || hold.z==3.);
     grip=lock*(.35+.65*proximity);
     if(drift){
-      let crumble=select(.2,.74,kind==1);
+      ${swarm ? "grip=1.;" : `let crumble=select(.2,.74,kind==1);
       if(hold.w<crumble*h){return;}
-      grip=hold.w;
+      grip=hold.w;`}
     }
     packed=!mist && dist<r*1.65;
     rate=(4.4+5.6*grip);
     up=(reach*lat-offset.y)*rate;
-    omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,.35,drift);
+    omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,${swarm ? ".63-.33*peel" : ".35"},drift);
   }else{
     // Each grain climbs towards a different part of the widening column.
     // Tangential motion and the return to the wall are integrated separately.
-    let H=clamp(2.15*R,10.,58.);
+    let H=clamp(${swarm ? "(2.15+.8*walk)" : "2.15"}*R,10.,58.);
     let altitude=max(0.,pt.pos.y-base);
     let t=clamp(altitude/H,0.,1.);
-    grip=smoothstep(1.,13.,column.w)*(1.-smoothstep(.82,1.25,radius/R))*(1.-smoothstep(.98,1.28,t));
+    grip=smoothstep(1.,13.,column.w)*(1.-smoothstep(${swarm ? "1.14,1.56" : ".82,1.25"},radius/R))*(1.-smoothstep(.98,1.28,t));
     if(grip<.018){return;}
     goal=max(.18,R*(.165+.38*t)*(.62+.73*j));
     let speed=column.w*(.67+.37*own);
     omega=min(8.2,speed/max(.38,max(radius,goal)));
     up=clamp((H*(.06+.90*h)-altitude)*1.9,-.31*speed,.43*speed);
     rate=3.3;
+    ${swarm ? `// A skirt of grit, a narrower waist, then a flared rolling lip.
+    // The velocity of the travelling field is separate from its spin.
+    stepCentre=vec3f(sweep.x,0.,sweep.y);
+    let wave=sin(time*2.65+h*14.+j*4.);
+    let pitch=time*2.7-t*6.4;
+    let curl=dot(off,vec2f(cos(pitch),sin(pitch)))/max(.05,radius);
+    let flare=.235+.81*t*t+.245*(1.-smoothstep(0.,.25,t));
+    goal=mix(goal,R*(flare+.063*wave)*(.74+.4*j)*(1.+.19*curl),walk);
+    up+=walk*wave*H*.17;
+    // Slow near the spiral, speed through the gaps. This creates bands
+    // of real debris instead of painting a uniform tube over a column.
+    omega=mix(omega,3.35+.8*j+2.8*(1.-curl*curl)+.4*(1.-t),walk);
+    rate+=walk*1.7;` : ""}
   }
   // Use a tangent half-angle rotation. A full turn cannot inject energy
   // into the radial spring even at the 30 Hz simulation step.
@@ -10383,7 +10491,8 @@ var FINE_CELL = 0.25;
 var SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12 + 32 + 4 + 8 + 4 + 4 + 4 + 16 + 4;
 var SIM_SPLASH = SIM_FAR + 16;
 var SIM_CARRY = SIM_SPLASH + 8 + (localForces ? 12 : 0);
-var SIM_LIVE = SIM_CARRY + (particleCarry ? 12 : 0) + (columns ? 16 : 0);
+var SIM_SWEEP = SIM_CARRY + (particleCarry ? 12 : 0);
+var SIM_LIVE = SIM_SWEEP + (swarm ? 4 : 0) + (columns ? 16 : 0);
 var SIM_FLOATS = SIM_LIVE + (columns ? 936 : 0);
 var SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;
 var SIM_MORE = SIM_FOGS + 32;
@@ -10481,6 +10590,7 @@ struct Sim {
                                  // big 0..1.2, dying away over a third of a second (0: none); its radius (m)
   ${localForces ? "reach : array<vec4f, 3>," : ""}
   ${particleCarry ? "ball : vec4f, hold : vec4f, travel : vec4f," : ""}
+  ${swarm ? "whirlStep : vec4f," : ""}
   ${columns ? `shelter : array<vec4f, 4>,
   fieldLut : array<vec4u, 234>,` : ""}
 }
@@ -11394,7 +11504,6 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let gnd = array<f32, 5>(textureLoad(tGround, p, 0).r, textureLoad(tGround, pL, 0).r, textureLoad(tGround, pR, 0).r, textureLoad(tGround, pD, 0).r, textureLoad(tGround, pU, 0).r);
   let lay = array<vec4f, 5>(textureLoad(tL, p, 0), textureLoad(tL, pL, 0), textureLoad(tL, pR, 0), textureLoad(tL, pD, 0), textureLoad(tL, pU, 0));
   let mob = array<vec4f, 5>(textureLoad(tM, p, 0), textureLoad(tM, pL, 0), textureLoad(tM, pR, 0), textureLoad(tM, pD, 0), textureLoad(tM, pU, 0));
-  let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   let v0 = textureLoad(tV, p, 0);            // water here: velocity x, z, ice, depth
   let depth = v0.w;
   let s0 = textureLoad(tS, p, 0);
@@ -11409,6 +11518,12 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
 
   var sand = lay[0].x; var snow = lay[0].y; var leaves = lay[0].z; var ash = lay[0].w;
   var moveSand = 0.0; var moveSnow = 0.0;
+  // Dry cells with no sand or snow on either side of any face cannot
+  // slide. Keep wind, airborne deposits, portals and loft running below.
+  var keep = array<f32, 5>(1.0, 1.0, 1.0, 1.0, 1.0);
+  if (U.portal[0].w > 0.0) { for (var j = 0; j < 5; j++) { keep[j] = 1.0 - portalTake(cellPos(P[j])); } }
+  ${swarm ? `if (depth >= .05 || any((lay[0].xy + lay[1].xy + lay[2].xy + lay[3].xy + lay[4].xy) > vec2f(0.))) {` : ""}
+  let hold = array<f32, 5>(x0.w, textureLoad(tX, pL, 0).w, textureLoad(tX, pR, 0).w, textureLoad(tX, pD, 0).w, textureLoad(tX, pU, 0).w);
   // Where a power has changed gravity, each pair of cells reads it at the side they share, so that both work out
   // the same slide and no sand is made or lost. (Elsewhere gravity is the same for all and need not be read again.)
   var gF = array<vec4f, 5>(grav, grav, grav, grav, grav);
@@ -11426,8 +11541,6 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   let drift = v0.xy * dt / cell;               // how far the water here moves this step, in cells
   // (what falls into a portal this step is not there to slide: each cell of a pair knows the other's share, so the
   // two agree exactly and nothing is made or lost)
-  var keep = array<f32, 5>(1.0, 1.0, 1.0, 1.0, 1.0);
-  if (U.portal[0].w > 0.0) { for (var j = 0; j < 5; j++) { keep[j] = 1.0 - portalTake(cellPos(P[j])); } }
   for (var i = 1; i < 5; i++) {
     if (all(P[i] == p)) { continue; }
     // sand slides on sand; the pair of cells agree on the angle, so what one loses the other gains
@@ -11469,7 +11582,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
     else { leaves += lay[i].z * wetHere * min(-vf, 0.24); ash += lay[i].w * wetHere * min(-vf, 0.24); }
   }
-  // what falls into the portal here (the exit's cell adds exactly this, read from the same old values)
+  ${swarm ? "}\n  " : ""}// what falls into the portal here (the exit's cell adds exactly this, read from the same old values)
   if (keep[0] < 1.0) { sand -= lay[0].x * (1.0 - keep[0]); snow -= lay[0].y * (1.0 - keep[0]); leaves -= lay[0].z * (1.0 - keep[0]); ash -= lay[0].w * (1.0 - keep[0]); }
 
   // ---- what the wind carries
@@ -11562,7 +11675,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   var uS = u;
   ${packing ? "var lee = 0.0;" : ""}
   ${SAND_MOTION ? "var crest = 0.0;" : ""}
-  if (u > 6.0 || dot(aC.xyz, vec3f(1.0)) > 0.01) {
+  // Only pickup and deposition use the five slope taps. Include incoming
+  // windblown material and sand advected in water before skipping them.
+  if (${swarm ? "(sand>0. || snow>0. || leaves>0. || carried>0. || a.y>0.) && " : ""}(u > 6.0 || dot(aC.xyz, vec3f(1.0)) > 0.01)) {
     let wd = wnd.xy / max(u, 0.1); let upw = vec2i(i32(round(-wd.x)), i32(round(-wd.y)));
     let h0s = textureLoad(tHs, p, 0).r;
     let h1 = textureLoad(tHs, clamp(p + upw, vec2i(0), m), 0).r;
@@ -13364,9 +13479,14 @@ function basicParticles() {
   let uv = pt.pos.xz / size;
   let air = textureSampleLevel(tWind, sLin, uv, 0.0);
   let grav = textureSampleLevel(tGrav, sLin, uv, 0.0);
-  let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);
+  ${swarm ? `// Grit and spray drop out sooner than light chaff. Variations
+  // in drag preserve a loose fan after a throw or a gentle hand-off.
+  let grit=kind==1 || kind==14;
+  let chaff=kind==3 || kind==11 || kind==15;
+  let fall=select(select(select(1.,3.7+2.*own,grit),.36+1.12*own,chaff),select(9.,-1.2,kind==5),kind==4 || kind==5);
+  let drag=select(3.,1.12+1.36*fract(own*39.),chaff || grit || kind==2);` : "let fall = select(select(1.0, 9.0, kind == 4), -1.2, kind == 5);"}
   let flow = vec3f(air.x + grav.y, air.w - fall*grav.x, air.y + grav.w);
-  let v = mix(pt.vel, flow, clamp(dt*3.0, 0.0, 1.0));
+  let v = mix(pt.vel, flow, clamp(dt*${swarm ? "drag" : "3.0"}, 0.0, 1.0));
   let pos = pt.pos + v*dt;
   let life = select(max(0.0, pt.life-dt), 0.0, pos.y < surface(pos.xz).x || distance(pos.xz, cam.xz) > 120.0);
   pt.pos = pos; pt.vel = v; pt.life = life;
@@ -15174,7 +15294,7 @@ var GRAIN_LIMIT = 2048;
 var CARD_COMMAND = 5 + GRAIN_LIMIT;
 function grainBuffer(device, capacity = 0) {
   const usage = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC | GPUBufferUsage.INDIRECT;
-  const b = device.createBuffer({ label: "Particle draws", size: 4 * (CARD_COMMAND + (capacity ? 5 + capacity : 0)), usage });
+  const b = device.createBuffer({ label: "Particle draws", size: 4 * (CARD_COMMAND + (capacity ? 5 + capacity + (swarm ? 1 : 0) : 0)), usage });
   device.queue.writeBuffer(b, 0, new Uint32Array([4, 0, 4, 0]));
   if (capacity) device.queue.writeBuffer(b, 4 * CARD_COMMAND, new Uint32Array([4, 0, 0, 0]));
   return b;
@@ -15191,6 +15311,7 @@ var cardList = (
 @group(1) @binding(3) var<storage,read> particleCounts:array<u32>;
 var<workgroup> visibleMask:array<atomic<u32>,2>;
 var<workgroup> cardPixels:atomic<u32>;
+${swarm ? "var<workgroup> tufts:atomic<u32>;" : ""}
 var<workgroup> listStart:u32;
 `
 );
@@ -15198,6 +15319,7 @@ var markCard = (
   /* wgsl */
   `
   atomicOr(&visibleMask[(ii>>5u)&1u],1u<<(ii&31u));
+  ${swarm ? "if(shape==9.){atomicAdd(&tufts,1u);}" : ""}
   let area=4.*size.x*size.y/max(1e-10,px*px);
   atomicAdd(&cardPixels,u32(round(area*F.viewport.z*F.viewport.w*1048576.)));
 `
@@ -15213,6 +15335,7 @@ var compactCards = (
   if(lane==0u && (lo|hi)!=0u){
     listStart=atomicAdd(&extraGrains[${CARD_COMMAND + 1}u],countOneBits(lo)+countOneBits(hi));
     atomicAdd(&extraGrains[${CARD_COMMAND + 4}u],atomicLoad(&cardPixels));
+    ${swarm ? "if(atomicLoad(&tufts)>0u){atomicAdd(&extraGrains[arrayLength(&extraGrains)-1u],atomicLoad(&tufts));}" : ""}
   }
   workgroupBarrier();
   let mask=select(lo,hi,lane>=32u);
@@ -15241,6 +15364,9 @@ var cardDetail = (
   `
   let fieldCount=particleCounts[0];
   let debris=kind<=3 || kind==11 || kind==15;
+  ${swarm ? `let inWind=debris && (inWhirl(pt.pos.xz,F.whirls[0]) || inWhirl(pt.pos.xz,F.whirls[3]));
+  let grouped=(debris || kind==14) && (carried || inWind);
+  let tuft=grouped && fract(f32(ii)*.7548777)<.69;` : ""}
   let packedDetail=1.-smoothstep(8.,31.,centre.w);
   let speed2=dot(pt.vel,pt.vel);
   let flying=smoothstep(180.,550.,speed2);
@@ -15251,7 +15377,11 @@ var cardDetail = (
     visibleTarget=select(14200.,5600.+8700.*packedDetail+1300.*flying,carried)*(1.-.35*F.misc.z);
     // Keep the incoming streams legible against the dense core.
     let stream=fieldCount>8000u && (ii&7u)==6u && ii<24576u && !carried;
-    let ratio=select(visibleTarget/max(1.,f32(n)),.88,stream);
+    ${swarm ? `// ScatterBudget has already shortened this dispatch under
+    // pressure. Account for it once and keep a fixed screen budget.
+    let prefix=1.-.32*F.misc.z;
+    visibleTarget=select(5300.+1700.*packedDetail,3700.+1400.*packedDetail,grouped)*(1.-.23*F.misc.z);
+    let ratio=select(visibleTarget/max(1.,f32(n)*prefix),.83,stream && !grouped);` : "let ratio=select(visibleTarget/max(1.,f32(n)),.88,stream);"}
     let rank=fract(f32(ii)*.41421356);
     visibility=1.-smoothstep(ratio*.9,ratio*1.1,rank);
     if(visibility<.025){return;}
@@ -15265,14 +15395,16 @@ var grainCollect = (dense2) => (
   // particles are useful only close enough to resolve the space between.
   let powder = kind==2 || (kind==1 && own<=$GRIT);
   let plant = kind==11 || kind==15 || (kind==3 && own<.98);
-  if ((powder || plant) && centre.w>1. && centre.w<64. && shown.a>.047) {
+  if (${swarm ? "!tuft && " : ""}(powder || plant) && centre.w>1. && centre.w<64. && shown.a>.047) {
     let rank=fract(f32(ii)*.618034);
     let pressure=clamp(F.misc.z,0.,1.);
     let reach=select(45.,64.,plant);
     var lod=(1.-smoothstep(19.,reach,centre.w))*(1.-pressure*.87);
     ${dense2 ? `// Resolve the core with real particles. Use the finer spray
     // on the moving edge and the wake, away from the camera.
-    if(carried){lod*=mix(.045,.16,flying);}
+    ${swarm ? `if(grouped){
+      lod=(1.-smoothstep(19.,reach,centre.w))*(.088-.032*pressure);
+    }else if(fieldCount>0u || particleCounts[u32(kind)]>900u){lod*=.047;}` : "if(carried){lod*=mix(.045,.16,flying);}"}
     lod*=smoothstep(3.,12.,centre.w);` : ""}
     if (rank<lod && max(abs(centre.x),abs(centre.y)) < 1.08*centre.w) {
       let first=atomicAdd(&extraGrains[1],${GRAIN_BATCH}u);
@@ -15281,7 +15413,7 @@ var grainCollect = (dense2) => (
         // Projected area estimate in the existing counter's units.
         let diam=clamp(size.x/max(px,.0001)*.8,1.5,5.3);
         let copies=select(9.,6.,plant);
-        let petals=select(0.,3.*size.x*size.y/max(px*px,.000001),plant);
+        let petals=select(0.,${swarm ? "select(3.,11.,carried)" : "3."}*size.x*size.y/max(px*px,.000001),plant);
         atomicAdd(&extraGrains[4],u32(round((diam*diam*copies+petals)*65536.*F.viewport.z*F.viewport.w)));
       } else {
         atomicMin(&extraGrains[1],${GRAIN_LIMIT * GRAIN_BATCH}u);
@@ -15309,7 +15441,7 @@ fn grainVertex(vi:u32, instance:u32) -> VOut {
   // gives way to differential settling and slip in the loose spray.
   let speed=min(dot(pt.vel,pt.vel)*.004,1.);
   let extent=select(.26+.16*speed,.62+.50*speed,plant);
-  let spread=select(extent,.16,packed);
+  let spread=select(extent,${swarm ? "select(.19,.49,plant)" : ".16"},packed);
   let drift=fract(select(pt.life,pt.life-16.,pt.life>=16.)*.57+seed);
   let curve=4.*drift*(1.-drift);
   let rel=vec3f(offset.x+curve*offset.z*.43,offset.y*(.72+.28*curve),offset.z-curve*offset.x*.43);
@@ -15326,10 +15458,11 @@ fn grainVertex(vi:u32, instance:u32) -> VOut {
   if (plant && j<3u && card.side.w!=0.) {
     side=card.side.xyz*(.34+.32*rnd.y);
     up=card.rise.xyz*(.39+.3*rnd.z);
+    ${swarm ? "if(packed){side*=1.8;up*=2.1;}" : ""}
     shape=card.side.w;
   }
   let tint=mix(.72,1.28,rnd.z);
-  let alpha=card.color.a*select(.71,.54,plant)*(1.-smoothstep(29.,64.,distance(F.cam.xyz,pos)));
+  let alpha=card.color.a*select(.71,.54,plant${swarm ? " && !packed" : ""})*(1.-smoothstep(29.,64.,distance(F.cam.xyz,pos)));
   var o:VOut;
   o.pos=toClip(pos+side*corner.x+up*corner.y);
   o.uv=corner;
@@ -15363,6 +15496,26 @@ async function particlePipelines(path, single, compile, warn = console.warn) {
     }
   }
   return { route: "off", pipeline: null };
+}
+
+// src/core/whirl-motion.js
+function whirlMotion(u, prev, next, out) {
+  for (let s = 0; s <= 12; s += 12) {
+    let x = 0, z = 0, limit = 16;
+    if (next[s + 3] > 0) {
+      for (let p = prev; p <= prev + 12; p += 12) {
+        if (u[p + 3] <= 0) continue;
+        const dx = next[s] - u[p], dz = next[s + 1] - u[p + 1], d = dx * dx + dz * dz;
+        if (d < limit) {
+          x = dx;
+          z = dz;
+          limit = d;
+        }
+      }
+    }
+    u[out++] = x;
+    u[out++] = z;
+  }
 }
 
 // src/core/power-reach.js
@@ -15728,6 +15881,7 @@ var Sim = class _Sim {
     this.drawnCards = 0;
     this.peakCarried = 0;
     this.peakDrawn = 0;
+    this.peakTufts = 0;
     this.seeThrough = 0;
     this.puffs = 0;
     this.particleGate = 1;
@@ -16529,6 +16683,7 @@ var Sim = class _Sim {
       u[SIM_EXTRA + 8 + i] = s && s.level ? s.level : 0;
     }
     u[SIM_EXTRA + 12] = world2.shed === void 0 ? 1 : world2.shed;
+    if (swarm && world2.whirls) whirlMotion(u, SIM_WHIRLS, world2.whirls, SIM_SWEEP);
     if (world2.whirls) u.set(world2.whirls, SIM_WHIRLS);
     const b = world2.brushes, st = this.streams;
     let ns = 0, heavy = 0;
@@ -16832,6 +16987,7 @@ var Sim = class _Sim {
       const tail2 = this.probeBytes + CENSUS_SLOTS * 4;
       enc.copyBufferToBuffer(ids, 4 * (CARD_COMMAND + 1), r.buf, tail2, 16);
       enc.copyBufferToBuffer(this.censusBuf, 0, r.buf, tail2 + 4, 4);
+      if (swarm) enc.copyBufferToBuffer(ids, ids.size - 4, r.buf, tail2 + 8, 4);
       r.cards = true;
     }
   }
@@ -16912,6 +17068,7 @@ var Sim = class _Sim {
         this.drawnCards = c[CENSUS_SLOTS];
         this.peakCarried = Math.max(this.peakCarried, c[CENSUS_SLOTS + 1]);
         this.peakDrawn = Math.max(this.peakDrawn, this.drawnCards);
+        if (swarm) this.peakTufts = Math.max(this.peakTufts, c[CENSUS_SLOTS + 2]);
         all2 = c[16] + c[CENSUS_SLOTS + 3] / 16;
       }
       this.seeThrough = all2 / 65536;
@@ -19309,11 +19466,40 @@ function skyCapacity(target, width, height, scale, shadowSize) {
   target.cloudH = Math.ceil(target.skyCapacityY / 2);
   target.rayArea = x * y;
 }
-function fitSky(target, w, h) {
-  const fit = Math.min(0.5, target.halfW / w, target.skyCapacityY / h, Math.sqrt(target.rayArea / (w * h)));
+function fitSky(target, w, h, scale = 1) {
+  const fit = Math.min(0.5, target.halfW / w, target.skyCapacityY / h, Math.sqrt(target.rayArea / (w * h)) * scale);
   target.skyCols = Math.max(1, Math.round(fit * w));
   target.skyRows = Math.max(1, Math.round(fit * h));
 }
+var SkyBudget = class {
+  frames = 0;
+  misses = 0;
+  work = 0;
+  cool = 0;
+  level = 0;
+  peak = 0;
+  update(scene2) {
+    const budget = scene2.frameTarget;
+    if (budget > 0 && scene2.workSeconds > 0) {
+      this.work += Math.min(1.6, scene2.workSeconds / budget);
+      if (scene2.playerDt > budget * 1.25) this.misses++;
+      if (++this.frames === 24) {
+        const used = this.work / this.frames;
+        if (this.misses >= 3 && used > 0.88) {
+          this.level = Math.min(2, this.level + 1);
+          this.peak = Math.max(this.level, this.peak);
+        }
+        this.cool = this.level && !this.misses && used < 0.78 ? this.cool + 1 : 0;
+        if (this.cool >= 5) {
+          this.level--;
+          this.cool = 0;
+        }
+        this.frames = this.work = this.misses = 0;
+      }
+    }
+    return this.level === 0 ? 1 : this.level === 1 ? 0.84 : 0.73;
+  }
+};
 function reprojectCloud(r, shiftX, shiftZ, dx, dz, move) {
   r[20] = shiftX - dx;
   r[21] = shiftZ - dz;
@@ -31836,7 +32022,7 @@ fn twister(speed : f32) -> f32 { return smoothstep(36.0, 44.0, speed); }
   // widens more near the cloud, and its foot is a debris cloud half as wide again as its reach
   let rope = ${orbit ? "R*(.192+.47*t)*1.12" : "R * 0.33 * (0.5 + 2.1 * t) * 1.25"};
   let funnelW = R * 0.41 * (0.6 + 1.3 * pow(t, 1.6) + 1.2 * roof * pow(t, 8.0)) + R * 1.2 * (1.0 - smoothstep(0.0, 0.12, t));
-  let width = mix(rope, funnelW, ${orbit ? "tw*(.29+.71*hang)" : "tw"});
+  let width = mix(rope, funnelW, ${orbit ? "tw*(.29+.71*hang)" : "tw"})${swarm ? "*(1.+tw*(.16+.59*t*t)*(1.-hang))" : ""};
   let time = F.cam.w;
   let sway = vec2f(sin(time * 0.9 + t * 3.2 + f32(ii) * 2.0), cos(time * 0.7 + t * 2.7 + f32(ii))) * R * (0.03 + 0.30 * t * t);
   let centre = vec3f(d.x, F.whirlY[ii] + t * height, d.y) + vec3f(sway.x,0.,sway.y)${orbit ? "*(.28+.72*hang)" : ""};
@@ -38692,6 +38878,10 @@ ${PART_CARD}
 @group(1) @binding(1) var<storage, read_write> cards : array<PartCard>;
 ${grains ? grainList : ""}
 ${dense ? cardList : ""}
+${swarm ? `fn inWhirl(pos:vec2f,col:vec4f)->bool {
+  let d=pos-col.xy;
+  return col.w>1. && dot(d,d)<2.4*col.z*col.z;
+}` : ""}
 // How far a particle moves in a frame where it is, against everywhere else: under 1 in the Time power's slowed or
 // stopped bubbles (there it hangs in the air with its speed kept, so its streak must shrink with it).
 fn paceAt(xz : vec2f) -> f32 {
@@ -38959,6 +39149,22 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     }
   }
   ${dense ? limitOverlap : ""}
+  ${swarm ? `if(tuft){
+    // The same material tint, directional shading and fog as its parent.
+    // Constrain projected area even when a throw crosses the camera.
+    let a=own*73.2+F.cam.w*(1.3+1.7*own);
+    let cs=cos(a);let sn=sin(a);
+    right=F.camRight.xyz*cs+F.camUp.xyz*sn;
+    up=F.camUp.xyz*cs-F.camRight.xyz*sn;
+    shape=9.;
+    fxPhase=select(select(4.,2.,kind==11 || kind==3),0.,kind==15)+f32(ii&1u);
+    let close=1.-smoothstep(5.,15.,centre.w);
+    let budget=(.46+.24*close-.13*F.misc.z)*F.viewport.x*F.viewport.y/(visibleTarget*.69);
+    let halfPx=.5*sqrt(budget)*(.77+.43*fract(own*73.));
+    let width=select(.31,.37,inWind);
+    size=vec2f(min(halfPx*px,width))*select(vec2f(1.),vec2f(.62,1.17),inWind);
+    shown.a=min(1.,shown.a*select(1.24,select(.87,1.32,kind==1),inWind));
+  }` : ""}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
   ${dense ? markCard : ""}
   ${grains ? grainCollect(dense).replace("$GRIT", String(GLASS_GRIT)) : ""}
@@ -38979,6 +39185,7 @@ ${PART_CARD}
 @group(1) @binding(1) var tFluidFx : texture_2d_array<f32>;
 @group(1) @binding(2) var sFol : sampler;
 @group(1) @binding(3) var<storage, read> cards : array<PartCard>;
+${swarm ? "@group(1) @binding(5) var tTufts:texture_2d_array<f32>;" : ""}
 struct VOut { @builtin(position) pos : vec4f, @location(0) uv : vec2f, @location(1) color : vec4f, @location(2) @interpolate(flat) shape : f32, @location(3) @interpolate(flat) phase : f32 }
 
 ${grains ? grainDraw(dense) : ""}
@@ -39005,6 +39212,11 @@ ${grains ? grainDraw(dense) : ""}
   // (a small leaf or petal tumbling across the pixel grid twinkled as whole pixels came and went at its edge)
   let fw = fwidth(v.uv);
   let sh = i32(v.shape + 0.5);
+  ${swarm ? `if(sh==9){
+    let lod=max(0.,log2(max(fw.x,fw.y)*64.)-.99);
+    let flecks=textureSampleLevel(tTufts,sFol,v.uv*.5+.5,i32(v.phase),lod);
+    return vec4f(v.color.rgb*flecks.rgb*1.72,flecks.a)*v.color.a;
+  }` : ""}
   ${hasFx ? `if (sh >= 10) {
     let layer = clamp(sh - 10, 0, 3);
     let fr = u32(clamp(v.phase, 0.0, 0.999) * 63.99);
@@ -39755,13 +39967,13 @@ function makeBuf(device, label, data) {
   return b;
 }
 async function parseWorldArtPack(device, buf) {
-  const LAYERS = 12;
+  const LAYERS2 = 12;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_WA && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-      if (count >= 1 && count <= LAYERS && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
+      if (count >= 1 && count <= LAYERS2 && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
         dstN = Math.min(artRequestedSize(), srcN);
         mips = Math.floor(Math.log2(dstN)) + 1;
         let off = 64 + count * 12;
@@ -39792,20 +40004,20 @@ async function parseWorldArtPack(device, buf) {
   const aMips = hasArt ? mips : 1;
   const artAlbTex = device.createTexture({
     label: "aaa worldart albedo+rough 2d-array",
-    size: [aN, aN, LAYERS],
+    size: [aN, aN, LAYERS2],
     mipLevelCount: aMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   const artNrmTex = device.createTexture({
     label: "aaa worldart normal+ao+h 2d-array",
-    size: [aN, aN, LAYERS],
+    size: [aN, aN, LAYERS2],
     mipLevelCount: aMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   if (hasArt) {
-    for (let t = 0; t < LAYERS; t++) {
+    for (let t = 0; t < LAYERS2; t++) {
       const [alb0, nrm0, aux0] = layers[Math.min(t, layers.length - 1)];
       const n0 = aN * aN * 4;
       let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
@@ -39844,8 +40056,8 @@ async function parseWorldArtPack(device, buf) {
       }
     }
   } else {
-    const defA = new Uint8Array(LAYERS * 4), defN = new Uint8Array(LAYERS * 4);
-    for (let t = 0; t < LAYERS; t++) {
+    const defA = new Uint8Array(LAYERS2 * 4), defN = new Uint8Array(LAYERS2 * 4);
+    for (let t = 0; t < LAYERS2; t++) {
       defA[t * 4] = 128;
       defA[t * 4 + 1] = 128;
       defA[t * 4 + 2] = 128;
@@ -39855,8 +40067,8 @@ async function parseWorldArtPack(device, buf) {
       defN[t * 4 + 2] = 255;
       defN[t * 4 + 3] = 128;
     }
-    device.queue.writeTexture({ texture: artAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
-    device.queue.writeTexture({ texture: artNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+    device.queue.writeTexture({ texture: artAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
+    device.queue.writeTexture({ texture: artNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
   }
   artAlbTex.view = artAlbTex.createView({ dimension: "2d-array" });
   artNrmTex.view = artNrmTex.createView({ dimension: "2d-array" });
@@ -39864,7 +40076,7 @@ async function parseWorldArtPack(device, buf) {
 }
 var SHOOT_SLOT = [0, -1, -1, -1, 1, -1, 2, -1, -1, 3, -1, -1];
 async function parseFoliagePack(device, buf, pine2, sprays) {
-  let LAYERS = 8, folVer = 0;
+  let LAYERS2 = 8, folVer = 0;
   let used = 0;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
@@ -39874,7 +40086,7 @@ async function parseFoliagePack(device, buf, pine2, sprays) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
       const maxL = ver === 3 ? 12 : 8;
       if (count >= 1 && count <= maxL && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
-        LAYERS = maxL;
+        LAYERS2 = maxL;
         folVer = ver;
         dstN = Math.min(folRequestedSize(), srcN);
         mips = Math.floor(Math.log2(dstN)) + 1;
@@ -39914,21 +40126,21 @@ async function parseFoliagePack(device, buf, pine2, sprays) {
   const fMips = hasFoliage ? mips : 1;
   const folAlbTex = device.createTexture({
     label: "aaa ue5 foliage albedo+alpha 2d-array",
-    size: [fN, fN, LAYERS],
+    size: [fN, fN, LAYERS2],
     mipLevelCount: fMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   const folNrmTex = device.createTexture({
     label: "aaa ue5 foliage normal+ao+sss 2d-array",
-    size: [fN, fN, LAYERS],
+    size: [fN, fN, LAYERS2],
     mipLevelCount: fMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   if (hasFoliage) {
     const CUT = 128;
-    for (let t = 0; t < LAYERS; t++) {
+    for (let t = 0; t < LAYERS2; t++) {
       const [alb0, nrm0, msk0] = layers[Math.min(t, layers.length - 1)];
       const n0 = fN * fN * 4;
       let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
@@ -39990,8 +40202,8 @@ async function parseFoliagePack(device, buf, pine2, sprays) {
       }
     }
   } else {
-    const defA = new Uint8Array(LAYERS * 4), defN = new Uint8Array(LAYERS * 4);
-    for (let t = 0; t < LAYERS; t++) {
+    const defA = new Uint8Array(LAYERS2 * 4), defN = new Uint8Array(LAYERS2 * 4);
+    for (let t = 0; t < LAYERS2; t++) {
       defA[t * 4] = 128;
       defA[t * 4 + 1] = 128;
       defA[t * 4 + 2] = 128;
@@ -40001,21 +40213,21 @@ async function parseFoliagePack(device, buf, pine2, sprays) {
       defN[t * 4 + 2] = 255;
       defN[t * 4 + 3] = 140;
     }
-    device.queue.writeTexture({ texture: folAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
-    device.queue.writeTexture({ texture: folNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+    device.queue.writeTexture({ texture: folAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
+    device.queue.writeTexture({ texture: folNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
   }
   folAlbTex.view = folAlbTex.createView({ dimension: "2d-array" });
   folNrmTex.view = folNrmTex.createView({ dimension: "2d-array" });
   return { hasFoliage, folVer: hasFoliage ? folVer : 0, folN: fN, folAlbTex, folNrmTex, shoots: used };
 }
 async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
-  const LAYERS = 6;
+  const LAYERS2 = 6;
   let dstN = 1, mips = 1, layers = null;
   if (buf && buf.byteLength >= 64 && typeof createImageBitmap === "function") {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_BK && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-      if (count >= 1 && count <= LAYERS && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
+      if (count >= 1 && count <= LAYERS2 && srcN >= 64 && buf.byteLength >= 64 + count * 12) {
         dstN = Math.min(barkRequestedSize(), srcN);
         mips = Math.floor(Math.log2(dstN)) + 1;
         let off = 64 + count * 12;
@@ -40044,19 +40256,19 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
   if (!layers) return { hasBark: false, barkN: 1, barkAlbTex: fallbackAlb, barkNrmTex: fallbackNrm, own: false };
   const barkAlbTex = device.createTexture({
     label: "aaa forest bark albedo+rough 2d-array",
-    size: [dstN, dstN, LAYERS],
+    size: [dstN, dstN, LAYERS2],
     mipLevelCount: mips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   const barkNrmTex = device.createTexture({
     label: "aaa forest bark normal+ao+h 2d-array",
-    size: [dstN, dstN, LAYERS],
+    size: [dstN, dstN, LAYERS2],
     mipLevelCount: mips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
-  for (let t = 0; t < LAYERS; t++) {
+  for (let t = 0; t < LAYERS2; t++) {
     const [alb0, nrm0, aux0] = layers[Math.min(t, layers.length - 1)];
     const n0 = dstN * dstN * 4;
     let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
@@ -40099,7 +40311,7 @@ async function parseBarkPack(device, buf, fallbackAlb, fallbackNrm) {
   return { hasBark: true, barkN: dstN, barkAlbTex, barkNrmTex, own: true };
 }
 async function parseImpostorPack(device, buf, pine2, fronds) {
-  const LAYERS = 12;
+  const LAYERS2 = 12;
   let understorey = false;
   let dstN = 1, mips = 1, layers = null;
   if (forestLight && typeof createImageBitmap === "function") {
@@ -40126,7 +40338,7 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
     const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
     if (dv.getUint32(0, true) === MAGIC_IM && dv.getUint32(4, true) === 1) {
       const srcN = dv.getUint32(12, true), count = dv.getUint32(16, true);
-      if (count >= 1 && count <= LAYERS && srcN >= 128 && buf.byteLength >= 64 + count * 12) {
+      if (count >= 1 && count <= LAYERS2 && srcN >= 128 && buf.byteLength >= 64 + count * 12) {
         dstN = Math.min(impRequestedSize(), srcN);
         mips = Math.min(4, Math.max(1, Math.floor(Math.log2(dstN / 8)) - 1));
         let off = 64 + count * 12;
@@ -40155,24 +40367,24 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
   const hasImpostors = !!layers;
   const iN = hasImpostors ? dstN : 1;
   const iMips = hasImpostors ? mips : 1;
-  const boxes = traced && canopyFit ? new Uint32Array(LAYERS * 64) : null;
+  const boxes = traced && canopyFit ? new Uint32Array(LAYERS2 * 64) : null;
   const impAlbTex = device.createTexture({
     label: "aaa 8x8 octahedral tree impostor albedo+alpha 2d-array",
-    size: [iN, iN, LAYERS],
+    size: [iN, iN, LAYERS2],
     mipLevelCount: iMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   const impNrmTex = device.createTexture({
     label: "aaa 8x8 octahedral tree impostor normal+ao 2d-array",
-    size: [iN, iN, LAYERS],
+    size: [iN, iN, LAYERS2],
     mipLevelCount: iMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   if (hasImpostors) {
     const CUT = 108;
-    for (let t = 0; t < LAYERS; t++) {
+    for (let t = 0; t < LAYERS2; t++) {
       const [alb0, nrm0, msk0] = layers[Math.min(t, layers.length - 1)];
       const n0 = iN * iN * 4;
       let curA = new Uint8ClampedArray(n0), curN = new Uint8ClampedArray(n0);
@@ -40235,8 +40447,8 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
       }
     }
   } else {
-    const defA = new Uint8Array(LAYERS * 4), defN = new Uint8Array(LAYERS * 4);
-    for (let t = 0; t < LAYERS; t++) {
+    const defA = new Uint8Array(LAYERS2 * 4), defN = new Uint8Array(LAYERS2 * 4);
+    for (let t = 0; t < LAYERS2; t++) {
       defA[t * 4] = 128;
       defA[t * 4 + 1] = 128;
       defA[t * 4 + 2] = 128;
@@ -40246,8 +40458,8 @@ async function parseImpostorPack(device, buf, pine2, fronds) {
       defN[t * 4 + 2] = 128;
       defN[t * 4 + 3] = 255;
     }
-    device.queue.writeTexture({ texture: impAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
-    device.queue.writeTexture({ texture: impNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+    device.queue.writeTexture({ texture: impAlbTex }, defA, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
+    device.queue.writeTexture({ texture: impNrmTex }, defN, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
   }
   impAlbTex.view = impAlbTex.createView({ dimension: "2d-array" });
   impNrmTex.view = impNrmTex.createView({ dimension: "2d-array" });
@@ -40285,19 +40497,19 @@ async function parseFluidFxPack(device, buf, sun = null) {
   }
   const hasCorona = !!sun && layers?.length === 4;
   if (hasCorona) layers.push([sun, sun]);
-  const LAYERS = hasCorona ? 5 : 4;
+  const LAYERS2 = hasCorona ? 5 : 4;
   const hasFluidFx = !!layers;
   const fN = hasFluidFx ? dstN : 1;
   const fMips = hasFluidFx ? mips : 1;
   const fluidFxTex = device.createTexture({
     label: "aaa 3d navier-stokes fluid flipbooks 2d-array",
-    size: [fN, fN, LAYERS],
+    size: [fN, fN, LAYERS2],
     mipLevelCount: fMips,
     format: "rgba8unorm",
     usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST
   });
   if (hasFluidFx) {
-    for (let t = 0; t < LAYERS; t++) {
+    for (let t = 0; t < LAYERS2; t++) {
       const [rgb0, alp0] = layers[Math.min(t, layers.length - 1)];
       const n0 = fN * fN * 4;
       let cur = new Uint8ClampedArray(n0);
@@ -40334,14 +40546,14 @@ async function parseFluidFxPack(device, buf, sun = null) {
       }
     }
   } else {
-    const def = new Uint8Array(LAYERS * 4);
-    for (let t = 0; t < LAYERS; t++) {
+    const def = new Uint8Array(LAYERS2 * 4);
+    for (let t = 0; t < LAYERS2; t++) {
       def[t * 4] = 128;
       def[t * 4 + 1] = 128;
       def[t * 4 + 2] = 255;
       def[t * 4 + 3] = 0;
     }
-    device.queue.writeTexture({ texture: fluidFxTex }, def, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS]);
+    device.queue.writeTexture({ texture: fluidFxTex }, def, { bytesPerRow: 4, rowsPerImage: 1 }, [1, 1, LAYERS2]);
   }
   fluidFxTex.view = fluidFxTex.createView({ dimension: "2d-array" });
   return { hasFluidFx, fxN: fN, fluidFxTex, hasCorona };
@@ -43031,11 +43243,12 @@ var Engine = class {
     await this.cuts.load(this.hdrFormat, depthState);
     const hasFluidFx = !!this.aaa.hasFluidFx;
     this.scatter = scatter && cappedDisplay ? new ScatterBudget() : null;
+    this.skyBudget = skyRelief ? new SkyBudget() : null;
     this.partCards = device.createBuffer({ label: "particle cards", size: this.sim.maxParticles * PART_CARD_BYTES, usage: GPUBufferUsage.STORAGE });
     this.grainIds = grains ? grainBuffer(device, dense ? this.sim.maxParticles : 0) : null;
     const grainBinding = grains ? [this.grainIds] : [];
-    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true), ...grains ? [L.buf(4, "v", true)] : []]);
-    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards, ...grainBinding]);
+    this.lParts = layout(device, "particles draw", [L.buf(0, "v", true), L.tex(1, "f", "float", "2d-array"), L.samp(2, "f"), L.buf(3, "v", true), ...grains ? [L.buf(4, "v", true)] : [], ...swarm ? [L.tex(5, "f", "float", "2d-array")] : []]);
+    this.bgParts = bindGroup(device, "particles draw", this.lParts, [this.sim.particleBuf, this.aaa.fluidFxTex.view, this.sFol, this.partCards, ...grainBinding, ...swarm ? [tuftView(device)] : []]);
     this.pParts = await renderPipeline(device, "particles draw", [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {
       topology: "triangle-strip",
       targets: [{ format: this.hdrFormat, blend: { color: { srcFactor: "one", dstFactor: "one-minus-src-alpha" }, alpha: { srcFactor: "one", dstFactor: "one-minus-src-alpha" } } }],
@@ -43470,7 +43683,7 @@ var Engine = class {
     }
     u.set(bp, 424);
     u.set(cam.viewProj, 460);
-    if (skyFit && phonePace) fitSky(this, w, h);
+    if (skyFit && phonePace) fitSky(this, w, h, this.skyBudget?.update(scene2));
     const hwv = skyFit && phonePace ? this.skyCols : Math.min(this.halfW, Math.max(8, Math.ceil(w / 2)));
     const hhv = skyFit && phonePace ? this.skyRows : Math.min(this.halfH, Math.max(8, Math.ceil(h / 2)));
     const cwv = Math.ceil(hwv / 2), chv = Math.ceil(hhv / 2);
@@ -43613,6 +43826,7 @@ var Engine = class {
         enc.clearBuffer(this.grainIds, 16, 4);
       }
       if (dense) enc.clearBuffer(this.grainIds, 4 * (CARD_COMMAND + 1), 16);
+      if (swarm) enc.clearBuffer(this.grainIds, this.grainIds.size - 4, 4);
       const ap = enc.beginComputePass(timer ? timer.compute(this._tPartAir) : void 0);
       ap.setPipeline(this.pPartAir);
       ap.setBindGroup(0, this.bgPartAirFrame[cur]);
@@ -53906,7 +54120,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.TKL3G5II.js"),
+    import("./fallback.67IXWLQO.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -54171,11 +54385,12 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       powers.light.setZone(demo === "localday" ? 1 : 2, player.x + 25 * Math.sin(camera.yaw), player.z - 25 * Math.cos(camera.yaw), 72);
       powers.light.zone[3] = powers.light.phase;
     }
-    if (dawn && !params.has("bench") && (demo === "whirl" || demo === "gather" || demo === "throw")) {
-      const kind = demo === "whirl" ? WIND : GRAVITY;
-      const x = player.x + 25 * Math.sin(camera.yaw), z = player.z - 25 * Math.cos(camera.yaw);
-      powers.previewFlow(kind, x, z, map.solidAt(x, z), demo === "throw");
-      if (!player.flying) {
+    if (dawn && !params.has("bench") && ["whirl", "gather", "throw", "tornado", "drift"].includes(demo)) {
+      const kind = demo === "whirl" || demo === "tornado" ? WIND : GRAVITY;
+      const low2 = demo === "tornado" || demo === "drift";
+      const d = low2 ? 13 : 25, x = player.x + d * Math.sin(camera.yaw), z = player.z - d * Math.cos(camera.yaw);
+      powers.previewFlow(kind, x, z, map.solidAt(x, z), demo === "throw" || demo === "tornado");
+      if (!low2 && !player.flying) {
         player.takeOff();
         player.y += 7;
         player.altitude = 7;
@@ -54183,7 +54398,7 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
         player.vy = 0;
       }
       touch.setSel(kind);
-      camera.pitch = kind === WIND ? -0.1 : 0.12;
+      camera.pitch = low2 ? kind === WIND ? -0.072 : -0.145 : kind === WIND ? -0.1 : 0.12;
     }
     world.castKind = world.castTap = -1;
     world.castCharge = 0;
@@ -54587,7 +54802,7 @@ function frame(t, interval) {
     scene.daylight.update(dt);
   }
   scene.playerDt = dt;
-  scene.workSeconds = stat.lastTotal * 1e-3;
+  scene.workSeconds = (swarm && stat.busy.count ? stat.busy.last() : stat.lastTotal) * 1e-3;
   scene.frameTarget = pacer.target * 1e-3;
   cloudPush.update(dt, powers, world, engine, camera, MIST, player);
   world.skyMist = !!powers._sky && powers.active === 6;
@@ -54956,7 +55171,8 @@ async function startBenchmark(kind) {
     }
   }
   const names = engine.sim.stages.map((s) => s.name).filter((n) => n !== "probe");
-  engine.sim.peakCarried = engine.sim.peakDrawn = 0;
+  engine.sim.peakCarried = engine.sim.peakDrawn = engine.sim.peakTufts = 0;
+  if (engine.skyBudget) engine.skyBudget.peak = engine.skyBudget.level;
   const drawParts = ["terrain", "plants", "figure", "folk", "sky", "particles", "clouds"];
   const testLight = lightPower && params.get("benchlight") === "1" && !params.has("benchsword");
   const script = flow ? flowScript(map.meta.id, lightPower, params.get("throws") === "1") : quick ? quickScript(+(params.get("benchsecs") || 12)) : kind === "check" ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light: testLight }) : testScript(+(params.get("benchsecs") || 600));
@@ -55059,6 +55275,8 @@ async function startBenchmark(kind) {
         ...dawn ? [`Gather \xB7 carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...dawn ? [`Particle detail \xB7 dense=${+dense} selfgravity=${+!casterSafe}`] : [],
         ...dense ? [`Peak carried \xB7 ${engine.sim.peakCarried} simulated \xB7 peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : [],
+        ...dense ? [`Gather and Whirl \xB7 swarm=${+swarm} \xB7 peak groups ${engine.sim.peakTufts} \xD7 ${FLECKS} flecks per texture (shared motion)`] : [],
+        ...engine.skyBudget ? [`Cloud ray savings \xB7 peak level ${engine.skyBudget.peak}/2 \xB7 finish ${engine.skyBudget.level}/2`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],
         ...engine.aaa.forestLight ? ["Forest light \xB7 64 directions per tree"] : [],
