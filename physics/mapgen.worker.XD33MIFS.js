@@ -3496,6 +3496,7 @@ var longDrift = fineDust && release21("longdrift");
 var grainMotion = longDrift && (q.get("grainmotion") ?? (!q.has("v") || Number(q.get("v")) >= 1224 ? "1" : "0")) !== "0";
 var wildHerd = release21("wildherd");
 var meadowLight = release21("meadowlight");
+var meadowAir = mobileLand && meadowLight && breeze && (q.get("meadowair") ?? (!q.has("v") || Number(q.get("v")) >= 1225 ? "1" : "0")) !== "0";
 var villageDetail = release21("villagedetail");
 var joinery = sameHomes && villageDetail && (q.get("joinery") ?? (!q.has("v") || Number(q.get("v")) >= 1222 ? "1" : "0")) !== "0";
 var skyRelief = swarm && phonePace && skyFit && !q.has("nogov") && !q.has("clouds") && (!q.has("bench") || q.get("bench") === "flow") && q.get("skyrelief") !== "0";

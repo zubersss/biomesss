@@ -163,6 +163,7 @@ import {
   lookAt,
   mat4,
   meadow,
+  meadowAir,
   meadowLight,
   mobileLand,
   motes,
@@ -229,7 +230,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.T3MUMQAO.js";
+} from "./chunk.UQHXFFO4.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -10122,8 +10123,7 @@ fn movingFront(p:vec2f) -> vec2f {
   return vec2f(crest, .66*curl-.32*fold);
 }
 fn meadowFront(p:vec2f) -> f32 { return movingFront(p).x; }
-fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
-  let wave=movingFront(q-drift);
+fn bendInFront(wave:vec2f, wnd:vec2f) -> vec2f {
   let sp=length(wnd);
   let fwd=wnd/max(sp,.01);
   let crosswind=vec2f(-fwd.y,fwd.x);
@@ -10132,6 +10132,9 @@ fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
   let pressure=smoothstep(7.,22.,sp);
   let bend=min(.985,mix(breeze,.88+.068*wave.y,pressure));
   return bend*(fwd+crosswind*(.29*wave.y*(1.-pressure)));
+}
+fn meadowLean(q:vec2f, wnd:vec2f, drift:vec2f) -> vec2f {
+  return bendInFront(movingFront(q-drift),wnd);
 }`
 );
 var bladeBend = (
@@ -10188,7 +10191,7 @@ var fieldSurface = (
       let nearWave=${fieldLight ? crest(".90*fieldLean") : "smoothstep(.133,.567,length(fieldLean))"};
       var wave=nearWave;
       if(px>.85){
-        let broad=meadowFront(gw-F.drift.xy)*smoothstep(.2,5.5,windSpeed);
+        let broad=${meadowAir ? "front.x" : "meadowFront(gw-F.drift.xy)"}*smoothstep(.2,5.5,windSpeed);
         wave=mix(nearWave,broad,smoothstep(.85,1.7,px));
       }
       let meadowDistance=smoothstep(.38,2.7,px);
@@ -10217,8 +10220,21 @@ var fieldSurface = (
         let brush=(.085+.40*ridge)*thickness;
         var gc=mix(green,tip,brush);
         gc*=.56+.29*slopeLight+.14*shoulder+.31*ridge;
-        let textureBand=mix(nMid.b,nFar.b,meadowDistance);
-        let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;
+        ${meadowAir ? `// The blue channels resolve patches of 1.3 m and 10 m. Don't
+        // replace one with the other as soon as the camera lifts. Their
+        // own mip chains filter the finer flecks as the footprint grows.
+        let patchWeight=smoothstep(.10,.59,px)*(1.-smoothstep(3.,8.,px));
+        let tuftFine=nMid.b-.5;
+        let tuftBroad=nFar.b-.5;
+        let scatter=tuftFine*(.68+.62*nFar.a)+(nMid.a-.5)*(.54-.43*nFar.g);
+        // Trade the original smooth contrast for small clumps in the
+        // middle distance. Keep the roots fixed under the travelling sunlit tips.
+        let tuft=mix(tuftFine,tuftBroad,meadowDistance)*(.37-.19*patchWeight)+(nMid.r-.5)*.18;
+        let tufts=clamp(scatter+.20*tuftBroad,-.29,.29);
+        let tuftLight=patchWeight*tufts*(.66+.34*thickness)*(1.-.54*lay);
+        gc*=vec3f(1.)+vec3f(1.03,.84,.63)*tuftLight;
+        gc=mix(gc,tip*(.53+.45*slopeLight),max(0.,tuftLight)*(.17+.52*ridge));` : `let textureBand=mix(nMid.b,nFar.b,meadowDistance);
+        let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;`}
         // Resolve long bands at flying height instead of enlarging a
         // single blade. The packed low-frequency noise bends each band.
         let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;
@@ -25105,8 +25121,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     }
     let gk = mix(gr, farTall, wkM);
     ${fast ? `// Bloom can grow flowers on ground without grass, too.
+    ${meadowAir ? `// Sample the four wind phases once for both the stems and
+    // the ground. Keep the front in world space as the window shifts.
+    var front=vec2f(0.);
+    if(gk>.02 || B.x>.004){front=movingFront(xz+F.world.xy-F.drift.xy);}` : ""}
     if ((gk>.02 && px<1.7) || B.x>.004) {
-      fieldLean=floraLean(xz+F.world.xy,flWind(xz,wv),F.drift.xy);
+      fieldLean=${meadowAir ? "bendInFront(front,flWind(xz,wv))" : "floraLean(xz+F.world.xy,flWind(xz,wv),F.drift.xy)"};
       ${rooted ? "fieldLean=fieldLean*(1.-.88*length(lodged))+lodged;" : ""}
     }` : ""}
     if (gk > 0.02) {
@@ -25433,7 +25453,12 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         ${sward ? `// Beyond individual heads, preserve drifts of the actual
         // species. Subpixel patches converge to their mean colour.
         let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
-        let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
+        ${fast && meadowAir ? `// Keep groups of flowers legible after individual heads have
+        // disappeared into the filtered ground. The live petal mask below
+        // still removes them when the player strips the field.
+        let clumps=smoothstep(.32,.77,nMid.b*.54+nMid.a*.25+nFar.b*.21);
+        let petalBed=mix(openPetals,clumps,smoothstep(.22,1.4,px));
+        let bed=mix(petalBed,.36,smoothstep(2.1,6.5,px));` : "let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));"}
         ${fieldLight ? `// Preserve scattered groups in the 100\u2013300 m view without
         // turning the spaces between them into a solid colour.
         let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);` : "let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);"}
@@ -59358,7 +59383,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.6ER5KCR5.js"),
+    import("./fallback.5ARFOSVG.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
