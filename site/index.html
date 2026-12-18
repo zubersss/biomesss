@@ -77,6 +77,10 @@
   #loading .bar { width: 46%; height: 6px; background: #ffffff22; border-radius: 3px; overflow: hidden; margin-top: 14px; }
   #loading .bar i { display: block; height: 100%; width: 0%; background: var(--gold); transition: width 0.15s; }
   #loadText { color: var(--dim); font-size: 14px; margin-top: 8px; min-height: 20px; }
+  #phoneProgress { position:absolute; top:calc(var(--sat) + 8px); left:50%; transform:translateX(-50%);
+    padding:7px 14px; max-width:60%; border:1px solid #fad18466; border-radius:18px; background:#101216dc;
+    color:#ffdf99; text-align:center; font-size:13px; font-weight:600; font-variant-numeric:tabular-nums; }
+  #phoneProgress:empty, .phone-check #toast, .phone-check #menu [data-act=reset] { display:none; }
   #message h2 { margin: 0 0 6px; font-size: 19px; }
   #message p { margin: 4px 0; color: var(--dim); max-width: 620px; font-size: 14px; }
   #message pre { max-width: 90vw; max-height: 34vh; overflow: auto; text-align: left; font-size: 11px; color: #e5b9b0; background: #0008;
@@ -206,6 +210,7 @@
   <button id="menuBtn" aria-label="Menu"><i></i></button>
   <div id="meter"></div>
   <div id="toast"></div>
+  <div id="phoneProgress"></div>
   <div id="hint"></div>
   <div id="ver"></div>
 </div>
@@ -227,7 +232,8 @@
   <p class="sub">Five small places. Wind, fire, water, gravity and ice are yours to play with.</p>
   <div id="cards"></div>
   <div id="startRow">
-    <button class="pill gold" id="checkBtn">Quick check (4 min)</button>
+    <a class="pill gold" href="?bench=all&amp;dawn=1&amp;v=%BUILD%" style="text-decoration:none">Phone check (3½ min)</a>
+    <button class="pill" id="checkBtn">Quick check (4 min)</button>
     <button class="pill" id="costsBtn">Costs (6 min)</button>
     <button class="pill" id="benchBtn">Full benchmark (10 min)</button>
     <a class="pill" href="probe/" style="text-decoration:none">Phone probe</a>
@@ -239,7 +245,7 @@
 <div id="loading" class="layer"><div id="loadTitle">Loading</div><div class="bar"><i id="loadBar"></i></div><div id="loadText"></div></div>
 
 <div id="report" class="layer">
-  <div><b id="reportTitle">Benchmark finished</b> <span style="color:var(--dim);font-size:13px">Copy this text and paste it back to Claude.</span></div>
+  <div><b id="reportTitle">Benchmark finished</b> <span style="color:var(--dim);font-size:13px">Copy the results and paste them into the chat.</span></div>
   <textarea id="reportText" readonly spellcheck="false"></textarea>
   <div><button class="pill gold" id="reportCopy">Copy results</button> <button class="pill" id="reportClose">Close</button> <span id="reportNote" style="color:var(--dim);font-size:13px"></span></div>
 </div>

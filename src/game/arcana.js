@@ -1,5 +1,6 @@
 import { FX_RING, FX_SPARKS } from './sword.js';
 import { Keep } from './keep.js';
+import { SunLight } from './light.js';
 
 const TAU=2*Math.PI;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
@@ -17,6 +18,7 @@ export class Arcana {
   constructor(encounters,sound) {
     this.encounters=encounters; this.sound=sound;
     this.keep=new Keep();
+    this.radiance=new SunLight();
     this.cool={}; this.effects=Array.from({length:36},()=>({}));
     // Timed strokes have fixed world endpoints. Always submit active cast
     // markers and enemy tells before spending spare slots on afterimages.
@@ -26,6 +28,7 @@ export class Arcana {
   }
   reset() {
     this.keep.reset();this.encounters.reset();
+    this.radiance.reset();this.radiance.fresh=true;
     for(const k in DELAY)this.cool[k]=0;
     this.key=''; this.held=''; this.charge=0; this.count=0;
     this.streak=0;this.trailCount=0;
@@ -34,6 +37,7 @@ export class Arcana {
   }
   shift(dx,dz) {
     this.encounters.shift(dx,dz);this.keep.shift(dx,dz);
+    this.radiance.shift(dx,dz);
     for(const q of [this.loop,this.sun,this.wave,this.burst])if(q.life>0){q.x-=dx;q.z-=dz;}
     if(this.sun.life>0){this.sun.ax-=dx;this.sun.az-=dz;}
     for(let i=0;i<this.trailCount;i++){
@@ -121,14 +125,20 @@ export class Arcana {
     this._say(list.length===1?'Aim at the exit and cast again':'Rift linked · walk through');
   }
   _fracture(x,y,z,r,blade,pw,m,folk,tree=false) {
-    const stones=this.keep.breakAt(x,y,z,r,blade);
+    const stones=this.keep.breakAt(x,y,z,r,blade,this.aim.uz,-this.aim.ux);
     const ground=m.solidAt(x,z);
     // Use the same cut records as the sword for buildings, trees and props.
-    let cut=blade||tree;
-    if(!cut&&folk?.houses)for(const h of folk.houses){
-      if(h.damage<.7&&Math.hypot(h.x-x,h.z-z)<r+h.rad&&Math.abs(h.y-y)<r+h.hh){cut=true;break;}
+    let house=null;
+    if(folk?.houses)for(const h of folk.houses){
+      if(!h.cut&&h.damage<.7&&Math.hypot(h.x-x,h.z-z)<r+h.rad&&Math.abs(h.y-y)<r+h.hh){house=h;break;}
     }
-    if(cut)pw.sword._level(x,z,r,ground+clamp(y-ground,.95,3),0,TAU,0,1,1,0);
+    const cut=blade||tree||!!house;
+    if(cut){
+      const seam=blade?y:ground+clamp(y-ground,.95,3),sw=pw.sword,n=sw.nEvents;
+      sw._level(x,z,r,seam,0,TAU,0,1,1,0);
+      if(house&&sw.nEvents>n&&seam>house.y&&seam<house.y+house.hh+2.5)
+        this.keep.splinters(house,seam);
+    }
     if(stones||cut)this._sound('shatter',Math.min(1,.35+stones/75));
     return !!(stones||cut);
   }
@@ -198,12 +208,11 @@ export class Arcana {
       Object.assign(this.wave,{life:1.8,x:p.x,y:p.y,z:p.z,ux:a.ux,uz:a.uz,
         hit:false,area,breached:false,step:0});
     }else if(key==='shear'){
-      const r=5+area*8;
-      this._stroke(SLASH,.41,x-a.uz*r,y-.19*r,z+a.ux*r,1.2,WARM,
-        2*a.uz*r,.38*r,-2*a.ux*r);
-      this._stroke(EMBERS,.65,x,y,z,.46*r,WARM,0,0,0,.09);
-      sw._fxAdd(FX_SPARKS,.48,2,.9,x-a.uz*r,y,z+a.ux*r,x+a.uz*r,y,z-a.ux*r);
-      this._fracture(x,y,z,r,true,pw,m,folk);
+      const r=5+area*8,seam=Math.max(m.solidAt(x,z)+.95,y);
+      this._stroke(SLASH,.41,x-a.uz*r,seam,z+a.ux*r,1.2,WARM,2*a.uz*r,0,-2*a.ux*r);
+      this._stroke(EMBERS,.65,x,seam,z,.46*r,WARM,0,0,0,.09);
+      sw._fxAdd(FX_SPARKS,.48,2,.9,x-a.uz*r,seam,z+a.ux*r,x+a.uz*r,seam,z-a.ux*r);
+      this._fracture(x,seam,z,r,true,pw,m,folk);
       en.strike(x,y,z,r,28);
     }else if(key==='lance'){
       const hx=p.x-a.uz*.39,hy=p.y+1.35,hz=p.z+a.ux*.39;
@@ -263,7 +272,9 @@ export class Arcana {
       const t=1-s.life/s.flight,k=t*(.44+.56*t);
       const x=s.ax+(s.x-s.ax)*k,y=s.ay+(s.y-s.ay)*k+4*s.arc*k*(1-k),z=s.az+(s.z-s.az)*k;
       if(s.life>0){
-        this._show(STAR,x,y,z,s.size*(1+.18*k),WARM,1,false,t);
+        const dx=s.x-s.ax,dy=s.y-s.ay+4*s.arc*(1-2*k),dz=s.z-s.az;
+        const d=Math.hypot(dx,dy,dz)||1;
+        this._show(STAR,x,y,z,s.size*(1+.18*k),WARM,1,false,t,dx/d,dy/d,dz/d);
         this._show(SIGIL,s.x,m.solidAt(s.x,s.z)+.42,s.z,s.r*(1-.33*k),WARM,.7,true,t);
       }else this._impact(p,pw,m,folk,s.x,s.y,s.z,s.r,s.power,false,s.tree);
     }
@@ -370,6 +381,7 @@ export class Arcana {
   update(dt,input,p,c,m,pw,folk,plants) {
     const key=input.spell||'',pad=input.cast,en=this.encounters;
     this.count=0;this.time+=dt;this.feedback-=dt;this.warped=false;this.tap=-1;
+    this.keep.swordCuts(pw.sword,folk);
     for(const k in this.cool)if(this.cool[k]>0)this.cool[k]=Math.max(0,this.cool[k]-dt);
     en.guard=Math.max(0,en.guard-dt);
     if(this.quick && !this.cool.guard && en.active)this._cast('guard',p,pw,m,folk,0,1);
@@ -393,11 +405,46 @@ export class Arcana {
     }
     this._travel(dt,p,pw,m,folk);
     this.keep.step(dt,m,this.loop,p,pw);
+    const k=this.keep;
+    if(k.impact>0){
+      const floor=m.solidAt(k.ix,k.iz);
+      pw.sword._fxAdd(FX_RING,.43,1,.6,k.ix,floor+.22,k.iz,3+3*k.impact,0,0);
+      pw.sword._fxAdd(FX_SPARKS,.5,2,.7,k.ix-2,floor+.42,k.iz,k.ix+2,floor+.65,k.iz);
+      pw.shake=Math.max(pw.shake,.26*k.impact*clamp(1-Math.hypot(k.ix-p.x,k.iz-p.z)/54,0,1));
+      this._sound('shatter',k.impact*.8);
+    }
     en.update(dt,p,m,pw);
     if(en.guard>0)this._show(SHIELD,p.x,p.y+1,p.z,1.8,WARM,Math.min(1,en.guard*4),false,1-en.guard/1.5);
     if(en.active)this._duel(p,pw);
     this._traces(dt);
     return this.feedback>0?this.message:'';
+  }
+  // Borrow the existing reflective light only when the player's own
+  // lamp is idle. No new light buffers, passes or weather sprites.
+  spill(map){
+    const lamp=this.radiance,b=this.burst;
+    let x,y,z,r,power=0;
+    if(!b.sky && b.life>0){
+      const k=b.life/.68;
+      x=b.x;y=b.y+1.7;z=b.z;r=2.8*b.r;power=9*b.power*k*k;
+    }
+    for(let i=0;i<this.count;i++){
+      const e=this.effects[i];
+      if(e.tint!==WARM || (e.type!==STAR && e.type!==WALL))continue;
+      const level=e.type===STAR?.27*e.r*e.r:1.4*e.alpha;
+      if(level>power){
+        power=level;x=e.x;y=e.y+(e.type===WALL?1.5:0);z=e.z;
+        r=e.type===STAR?10+7*e.r:10+e.r*1.25;
+      }
+    }
+    if(power<=.01){lamp.fresh=true;return null;}
+    lamp.x=x;lamp.y=y;lamp.z=z;lamp.radius=r;
+    lamp.charge=Math.min(1,power*.26);lamp.power=power;
+    if(lamp.fresh || this.time-lamp.time>=1/12 || Math.abs(x-lamp.lastX)+Math.abs(z-lamp.lastZ)>6){
+      lamp.time=this.time;
+      lamp.trace(map);
+    }
+    return lamp;
   }
   get pose(){return this.held?gesture[this.held]:-1;}
 }

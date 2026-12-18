@@ -1,17 +1,39 @@
-// One summoned watchtower. Each stone has its own velocity and pitch.
-// Fixed capacity and a coarse rubble height grid avoid all-pairs contacts.
+// A tower stays bonded in sections until they hit terrain. The same fixed
+// instance pool supplies rotating masonry, village timbers and fragments.
+import { EV, E_CUT, E_THING, V_TYPE, V_DELAY, V_FLAGS, F_PENDING, eventHits, eventPlane } from './sword.js';
 export const MAX_STONES = 176;
 const N = 14, R = 2.42, H = 0.84, TAU = 2*Math.PI;
+const FIXED=0, FREE=1, ASLEEP=2, BONDED=3;
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
+// Tilt about the horizontal axle perpendicular to travel, after the
+// brick's original yaw. The same rotation gives its vertical half extent.
+function orient(b,ux,uz,angle){
+  const s=Math.sin(.5*angle),c=Math.cos(.5*angle),u=Math.sin(.5*b.yaw),v=Math.cos(.5*b.yaw);
+  b.qx=s*(uz*v+ux*u);b.qy=c*u;b.qz=s*(uz*u-ux*v);b.qw=c*v;
+  const rx=Math.abs(ux*(v*v-u*u)-uz*2*u*v),rz=Math.abs(ux*2*u*v+uz*(v*v-u*u));
+  b.ey=.5*(Math.abs(c*c-s*s)*b.h+Math.abs(2*s*c)*(rx*b.w+rz*b.d));
+}
+function init(b){
+  b.vx=b.vy=b.vz=b.spin=b.pitch=b.rest=b.glow=0;
+  b.state=FIXED;b.ux=1;b.uz=0;b.radius=Math.min(.56,Math.max(.16,.43*Math.min(b.w,b.h+b.d*.22)));
+  orient(b,1,0,0);
+}
 export class Keep {
   constructor() {
     this.blocks = Array.from({length: MAX_STONES}, () => ({}));
-    this.pile = new Float32Array(32*32);
+    this.sections=Array.from({length:5},()=>({}));
+    this.head=new Int16Array(32*32);
+    this.next=new Int16Array(MAX_STONES);
+    this.plane=new Float32Array(4);
     this.reset();
   }
-  reset() { this.n = this.bound = this.age = this.moving = this.courses = 0; this.pile.fill(0); }
+  reset() {
+    this.n=this.bound=this.age=this.moving=this.courses=this.impact=0;
+    this.cap=0;
+    for(const g of this.sections)g.n=0;
+  }
   raise(map,x,z,angle) {
-    this.reset(); this.x=x; this.z=z; this.y=map.solidAt(x,z); this.courses=12;
+    this.reset(); this.x=x; this.z=z; this.y=map.solidAt(x,z); this.courses=12;this.cap=this.y+12*H;
     for(let j=0;j<12;j++){
       const band=j===0||j===8||j===10;
       for(let i=0;i<N;i++) {
@@ -21,10 +43,11 @@ export class Keep {
         const b=this.blocks[this.n++];
         b.x=x+Math.sin(a)*R; b.z=z+Math.cos(a)*R;
         b.y=this.y+(j+.5)*H; b.row=j; b.yaw=a; b.pitch=0;
-        b.vx=b.vy=b.vz=b.spin=0; b.state=0; b.delay=0;
+        b.column=i;
         b.w=band?1.25:1.11; b.h=H-.024; b.d=band?1.04:.68;
         b.tint=band?-.15:.72+.26*(.5+.5*Math.sin(i*23.5+j*74.3));
         if(j===0) { const foot=Math.min(this.y,map.solidAt(b.x,b.z))-.24; b.h+=this.y-foot; b.y-=(this.y-foot)*.5; }
+        init(b);
       }
     }
     this.bound=this.n;
@@ -33,47 +56,331 @@ export class Keep {
     if(!this.n)return;
     this.x-=dx;this.z-=dz;
     for(let i=0;i<this.n;i++){const b=this.blocks[i];b.x-=dx;b.z-=dz;}
+    for(const g of this.sections)if(g.n){g.x-=dx;g.z-=dz;}
   }
   // Test the original masonry cylinder, not the surrounding air.
   ray(cam,limit) {
     if(!this.bound)return 0;
     const x=cam.x-this.x,z=cam.z-this.z,a=cam.dx**2+cam.dz**2;
     const h=x*cam.dx+z*cam.dz,d=h*h-a*(x*x+z*z-8.41);
-    if(d<0||a<.00001)return 0;
+    if(d<0)return 0;
+    if(a<.00001){
+      const t=(this.cap-cam.y)/cam.dy;
+      return x*x+z*z<8.41&&t>.2&&t<=limit?t:0;
+    }
     const near=Math.max(.2,(-h-Math.sqrt(d))/a),far=Math.min(limit,(-h+Math.sqrt(d))/a);
-    const top=this.y+this.courses*H;
+    const top=this.cap;
     const t=cam.dy<0?Math.max(near,(top-cam.y)/cam.dy):near;
     const y=cam.y+t*cam.dy;
     return t<=far&&y>=this.y-.35&&y<=top+.01?t:0;
   }
-  breakAt(x,y,z,r,blade=false) {
-    if(!this.n)return 0;
-    const row=clamp(Math.floor((y-this.y)/H),0,11);
-    const hits=this.bound&&Math.hypot(this.x-x,this.z-z)<=r+2.9&&y<this.y+this.courses*H+r&&y>=this.y-r;
-    const bottom=blade?row:clamp(Math.floor((y-this.y-r)/H),0,11);
-    let count=0;
-    for(let i=0;i<this.n;i++){
-      const b=this.blocks[i], whole=b.state===0;
-      const dx=b.x-x,dz=b.z-z,dist=Math.hypot(dx,dz,b.y-y);
-      if(whole?(!hits||b.row<bottom):dist>r+1)continue;
-      if(whole)this.bound--;
-      const k=(i*.618034)%1, force=blade?1.7:2+13*Math.max(0,1-dist/(r+3));
-      b.vx=dx*force/Math.max(1,dist)+Math.sin(i*7.5)*1.7;
-      b.vz=dz*force/Math.max(1,dist)+Math.cos(i*2.4)*1.7;
-      b.vy=(.35+.85*k)*force; b.spin=(k-.5)*force;
-      b.delay=whole?(b.row-bottom)*(blade?.047:.021):0;
-      b.state=1;count++;
+  // One rigid section, tracked by its centre and a single tipping axis.
+  _section(ux,uz,speed,up,spin,wait=0){
+    for(const g of this.sections)if(!g.n){
+      const len=Math.hypot(ux,uz);
+      g.ux=len>.0001?ux/len:1;g.uz=len>.0001?uz/len:0;g.speed=speed;g.vy=up;g.spin=spin;
+      g.t=-wait;g.x=g.y=g.z=g.angle=0;g.hinge=false;
+      return g;
     }
-    if(hits)this.courses=Math.min(this.courses,bottom);
-    if(count){this.moving=1;this.pile.fill(0);}
+    return null;
+  }
+  _bind(b,g){
+    b.state=BONDED;b.g=g;g.n++;g.x+=b.x;g.y+=b.y;g.z+=b.z;
+    b.ux=g.ux;b.uz=g.uz;
+  }
+  _centre(g){
+    if(!g?.n)return;
+    g.x/=g.n;g.y/=g.n;g.z/=g.n;
+    for(let i=0;i<this.n;i++){
+      const b=this.blocks[i];
+      if(b.state!==BONDED||b.g!==g)continue;
+      b.rx=b.x-g.x;b.ry=b.y-g.y;b.rz=b.z-g.z;
+    }
+  }
+  _release(g,impact){
+    if(impact>this.impact){
+      this.impact=impact;this.ix=g.x;this.iy=g.y;this.iz=g.z;
+    }
+    for(let i=0;i<this.n;i++){
+      const b=this.blocks[i];
+      if(b.state!==BONDED||b.g!==g)continue;
+      const outward=.46+.35*Math.sin(i*1.7);
+      b.state=FREE;b.g=null;b.rest=0;
+      // Retain the section's linear and angular momentum at the seam.
+      b.vx+=outward*(b.x-g.x);b.vz+=outward*(b.z-g.z);
+      b.vy=Math.max(b.vy*.56,-8)+.75+.53*Math.sin(i*2.8);
+      b.spin=g.spin+2*Math.sin(i*4.1);
+    }
+    g.n=0;
+  }
+  // A blade passes through a course at the exact contact height. A brick
+  // crossed by the plane becomes a lower and upper solid with matching faces.
+  _split(b,y){
+    const bot=b.y-b.h*.5,top=b.y+b.h*.5;
+    if(bot>=y-.055||top<=y+.055||this.n===MAX_STONES)return b;
+    const upper=this.blocks[this.n++];
+    upper.row=b.row;upper.column=b.column;upper.yaw=b.yaw;upper.tint=b.tint;
+    upper.w=b.w;upper.d=b.d;upper.h=top-y;
+    upper.x=b.x;upper.z=b.z;upper.y=(top+y)*.5;
+    init(upper);this.bound++;
+    b.h=y-bot;b.y=(bot+y)*.5;
+    init(b);b.glow=1;
+    return upper;
+  }
+  breakAt(x,y,z,r,blade=false,ux=1,uz=0,wait=0){
+    if(!this.n)return 0;
+    const hit=this.bound&&Math.hypot(this.x-x,this.z-z)<=r+2.9&&y<this.cap+r&&y>=this.y-r;
+    let count=0;
+    const end=this.n;
+    // A second impact can break a moving section before it lands.
+    for(let i=0;i<end;i++){
+      const b=this.blocks[i];
+      if(b.state===FIXED||Math.hypot(b.x-x,b.y-y,b.z-z)>r+.6)continue;
+      if(b.state===BONDED)this._release(b.g,0);
+      const scale=blade?1.3:2.3;
+      b.state=FREE;b.rest=0;b.spin+=scale*Math.sin(i*7.1);
+      b.vx=clamp(b.vx+(b.x-x)*scale,-16,16);
+      b.vz=clamp(b.vz+(b.z-z)*scale,-16,16);
+      b.vy=clamp(Math.max(0,b.vy)+2*scale,0,14);count++;
+    }
+    if(hit){
+      if(blade){
+        const g=this._section(ux,uz,2.65,.42,.36,.13+wait);
+        // Subsequent cuts can exhaust the spare split instances. Use a
+        // mortar joint in that case so the whole ledge stays planar.
+        const plane=this.n+N<=MAX_STONES?y:this.y+H*Math.round((y-this.y)/H);
+        for(let i=0;i<end;i++){
+          if(this.blocks[i].state!==FIXED)continue;
+          const b=this._split(this.blocks[i],plane);
+          if(b.y<plane)continue;
+          if(b.y-b.h*.5<plane+.09)b.glow=1;
+          if(g)this._bind(b,g);
+          else {b.state=FREE;b.vx=ux*3;b.vz=uz*3;}
+          this.bound--;count++;
+        }
+        this._centre(g);
+        this.cap=Math.min(this.cap,plane);
+      }else{
+        // The strike punches through the lower courses first. The three
+        // wall sectors above them part as units, then break on landing.
+        const bottom=clamp(Math.floor((y-this.y-r)/H),0,11);
+        for(let sector=0;sector<3;sector++){
+          const a=sector*TAU/3+.72,force=clamp(r*.52,2,7);
+          const g=this._section(Math.sin(a),Math.cos(a),force,force*(.7+.17*sector),.7+sector*.36,.045*sector);
+          for(let i=0;i<end;i++){
+            const b=this.blocks[i];
+            if(b.state!==FIXED||b.row<bottom||Math.floor(3*b.column/N)!==sector)continue;
+            if(b.row>bottom+1&&g)this._bind(b,g);
+            else {
+              b.state=FREE;b.vx=force*(b.x-this.x)*.71;b.vz=force*(b.z-this.z)*.71;
+              b.vy=force*(1+.65*Math.sin(i*8.1));b.spin=4*Math.cos(i*3.1);
+            }
+            b.glow=.78;this.bound--;count++;
+          }
+          this._centre(g);
+        }
+        this.cap=Math.min(this.cap,this.y+bottom*H);
+      }
+      this.courses=Math.max(0,(this.cap-this.y)/H);
+    }
+    if(count)this.moving=count;
     return count;
   }
+  // A near-vertical sword stroke parts the tower into two tall shell
+  // sections along its plane, preserving the stonework on either side.
+  _cleave(nx,nz,d,wait){
+    const x=this.x,z=this.z,sign=Math.abs(nx*x+nz*z+d)>2.1?-(nx*x+nz*z):d;
+    const n=this.bound;
+    for(let s=-1;s<=1;s+=2){
+      const g=this._section(nx*s,nz*s,1.82,.42,.64,.1+wait);
+      if(!g)continue;
+      g.hinge=true;
+      for(let i=0;i<this.n;i++){
+        const b=this.blocks[i];
+        if(b.state!==FIXED||s*(nx*b.x+nz*b.z+sign)<0)continue;
+        this._bind(b,g);this.bound--;
+      }
+      this._centre(g);
+    }
+    this.moving=n-this.bound;
+    if(!this.bound){this.cap=this.y;this.courses=0;}
+  }
+  // Read only the frame's existing sword events, before Arcana writes
+  // its own events. A stopped-time event waits for the sword to release it.
+  swordCuts(sw,folk){
+    if(!sw?.nEvents)return;
+    const ev=sw.events;
+    for(let i=0;i<sw.nEvents;i++){
+      const o=i*EV,type=ev[o+V_TYPE];
+      if((type!==E_CUT&&type!==E_THING)||(ev[o+V_FLAGS]&F_PENDING))continue;
+      if(this.bound&&eventHits(ev,i,this.x,this.y,this.cap,this.z,2.91)){
+        const a=eventPlane(ev,i,this.x,(this.y+this.cap)*.5,this.z,.5,this.plane);
+        if(Math.abs(a[1])>.55){
+          const y=-(a[0]*this.x+a[2]*this.z+a[3])/a[1];
+          this.breakAt(this.x,y,this.z,3,true,1,0,ev[o+V_DELAY]);
+        }else this._cleave(a[0],a[2],a[3]+a[1]*(this.y+this.cap)*.5,ev[o+V_DELAY]);
+      }
+      if(folk?.houses)for(const h of folk.houses){
+        if(!h.cut&&h.damage<.7&&eventHits(ev,i,h.x,h.y,h.y+h.hh+2.5,h.z,h.rad)){
+          this.splinters(h,h.y+h.hh*.58);break;
+        }
+      }
+    }
+  }
+  // FolkCut still owns both real halves of a building. Send only a few
+  // loose timbers and stone chips off its outer walls into this solver.
+  splinters(h,y){
+    if(this.n&&!this.bound&&!this.moving&&Math.hypot(h.x-this.x,h.z-this.z)>20)this.reset();
+    if(!this.n){this.x=h.x;this.y=h.y;this.z=h.z;this.age=1;}
+    if(Math.hypot(h.x-this.x,h.z-this.z)>20)return;
+    const yaw=h.yaw||0,c=Math.cos(yaw),s=Math.sin(yaw);
+    for(let i=0;i<20&&this.n<MAX_STONES-(this.bound?N:0);i++){
+      const b=this.blocks[this.n++],a=i*2.39996;
+      const u=Math.sin(a),v=Math.cos(a),r=.5/Math.max(Math.abs(u),Math.abs(v));
+      const x=r*u*(h.w||4),z=r*v*(h.d||4);
+      b.x=h.x+c*x-s*z;b.z=h.z+s*x+c*z;b.y=y+.32*Math.sin(i*1.3);
+      b.yaw=a;b.w=i%3===0?1.34:.44;b.h=i%3===0?.18:.36;b.d=.3;
+      b.row=0;b.tint=i%3===0?.48:.93;
+      init(b);b.state=FREE;b.glow=.42;
+      b.vx=2.1*(b.x-h.x);b.vz=2.1*(b.z-h.z);
+      b.vy=2.6+2.05*Math.sin(5.34*i);b.spin=2.44*Math.cos(i*3.21);
+      this.moving++;
+    }
+  }
+  _fall(g,dt,map,sw){
+    if((g.t+=dt)<=0)return;
+    g.spin=Math.min(2.4,g.spin+dt*.93);
+    g.angle+=dt*g.spin;
+    g.vy-=dt*13;g.y+=dt*g.vy;
+    g.x+=dt*g.speed*g.ux;g.z+=dt*g.speed*g.uz;
+    const c=Math.cos(g.angle),s=Math.sin(g.angle);
+    let contact=false,lift=0;
+    for(let i=0;i<this.n;i++){
+      const b=this.blocks[i];if(b.state!==BONDED||b.g!==g)continue;
+      const d=b.rx*g.ux+b.rz*g.uz;
+      const slide=d*(c-1)+b.ry*s,h=b.ry*c-d*s;
+      b.x=g.x+b.rx+g.ux*slide;b.y=g.y+h;b.z=g.z+b.rz+g.uz*slide;
+      b.pitch=g.angle;
+      orient(b,g.ux,g.uz,g.angle);
+      b.vx=g.ux*(g.speed+h*g.spin);b.vz=g.uz*(g.speed+h*g.spin);
+      b.vy=g.vy-(d+slide)*g.spin;
+      const base=b.y-b.ey;
+      const terrain=map.solidAt(b.x,b.z);
+      const floor=sw?.count?sw.floorAt(b.x,b.z,terrain,false):terrain;
+      if(g.hinge&&g.t<.78)lift=Math.max(lift,floor-base);
+      else if(base<=floor&&b.vy<0)contact=true;
+      if(this.bound&&base<this.cap&&(b.x-this.x)**2+(b.z-this.z)**2<8.7){
+        lift=Math.max(lift,this.cap-base);
+      }
+    }
+    if(contact||g.t>3){
+      this._release(g,Math.min(1,.32+Math.abs(g.vy)*.06));
+    }else if(lift>0){
+      // While part of the severed top still rests on the stump, its
+      // lowest touching stone supports it. Gravity takes over at the lip.
+      g.y+=lift;g.vy=Math.max(0,g.vy);
+      g.speed+=dt*Math.min(6,1+g.angle*5);
+      for(let i=0;i<this.n;i++){
+        const b=this.blocks[i];if(b.state===BONDED&&b.g===g)b.y+=lift;
+      }
+    }
+  }
+  _field(b,dt,field){
+    if(!field)return;
+    for(let j=0;j<96;j+=12){
+      const kind=field[j+3];if(kind!==4&&kind!==1)continue;
+      const x=field[j]-b.x,z=field[j+1]-b.z,r=field[j+2],s=Math.hypot(x,z);
+      if(s>=r||r<=0)continue;
+      const f=dt*(1-s/r)*Math.min(38,Math.abs(field[j+6]));
+      if(kind===4&&field[j+7]===2&&f>0){
+        b.vx+=x*f*.34;b.vz+=z*f*.34;b.vy+=f*(1+clamp((field[j+10]+3-b.y)*.32,-2,2));
+      }else if(kind===1&&f>dt*13){
+        const whirl=field[j+7]===1;
+        b.vx+=f*(whirl?z/(s||1):field[j+4]);b.vz+=f*(whirl?-x/(s||1):field[j+5]);
+        if(whirl)b.vy+=f*.74;
+      }else continue;
+      b.state=FREE;b.rest=0;
+    }
+  }
+  // One 1.5 m cell per moving piece. Resolve each contacting pair once.
+  // Sleeping supports are static until a spell picks them up again.
+  _contacts(i,b){
+    const x=Math.floor((b.x-this.x)/1.5)+16,z=Math.floor((b.z-this.z)/1.5)+16;
+    if(x<=0||z<=0||x>=31||z>=31)return;
+    const cell=x+32*z;
+    for(let iz=-32;iz<=32;iz+=32)for(let ix=-1;ix<=1;ix++){
+      for(let j=this.head[cell+iz+ix];j>=0;j=this.next[j]){
+        const a=this.blocks[j];
+        if(b.state===ASLEEP&&a.state===ASLEEP)continue;
+        const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,r=b.radius+a.radius;
+        const d2=dx*dx+dy*dy+dz*dz;
+        if(d2>=r*r||d2<1e-8)continue;
+        const d=Math.sqrt(d2),nx=dx/d,ny=dy/d,nz=dz/d;
+        const vn=nx*(b.vx-a.vx)+ny*(b.vy-a.vy)+nz*(b.vz-a.vz);
+        const push=.78*(r-d),bounce=Math.max(0,-1.13*vn);
+        const kb=b.state===ASLEEP?0:a.state===ASLEEP?1:.5,ka=1-kb;
+        b.x+=kb*nx*push;b.y+=kb*ny*push;b.z+=kb*nz*push;
+        a.x-=ka*nx*push;a.y-=ka*ny*push;a.z-=ka*nz*push;
+        b.vx+=kb*nx*bounce;b.vy+=kb*ny*bounce;b.vz+=kb*nz*bounce;
+        a.vx-=ka*nx*bounce;a.vy-=ka*ny*bounce;a.vz-=ka*nz*bounce;
+        // Two oblique contacts can wedge a block between neighbours.
+        if(ny>.06)b.support=true;
+        if(ny<-.06)a.support=true;
+      }
+    }
+    this.next[i]=this.head[cell];this.head[cell]=i;
+  }
+  _tick(dt,map,loop,pw){
+    this.head.fill(-1);this.moving=0;
+    const sw=pw?.sword;
+    for(let i=0;i<this.sections.length;i++){
+      const g=this.sections[i];if(g.n)this._fall(g,dt,map,sw);
+    }
+    for(let i=0;i<this.n;i++){
+      const b=this.blocks[i];
+      if(b.glow>0)b.glow=Math.max(0,b.glow-dt*1.6);
+      if(!b.state)continue;
+      if(b.state===BONDED){this.moving++;continue;}
+      if(loop.life>0&&Math.abs(b.y-loop.y)<1.1&&(b.x-loop.x)**2+(b.z-loop.z)**2<loop.r*loop.r&&b.vy<=0){
+        b.y=loop.top;b.vy=Math.max(-26,b.vy);b.spin+=.4;b.state=FREE;b.rest=0;
+      }
+      this._field(b,dt,pw?.b);
+      if(b.state===FREE){
+        b.vy-=dt*15;b.x+=dt*b.vx;b.y+=dt*b.vy;b.z+=dt*b.vz;
+        b.pitch+=dt*b.spin;b.yaw+=dt*b.spin*.43;
+        orient(b,b.ux,b.uz,b.pitch);
+        const ground=map.solidAt(b.x,b.z);
+        b.floor=(sw?.count?sw.floorAt(b.x,b.z,ground,false):ground)+b.ey;
+        if(this.bound&&(b.x-this.x)**2+(b.z-this.z)**2<8.6&&b.y>=this.cap-.22)
+          b.floor=Math.max(b.floor,this.cap+b.ey);
+        b.support=false;
+      }
+      this._contacts(i,b);
+    }
+    for(let i=0;i<this.n;i++){
+      const b=this.blocks[i];if(b.state!==FREE)continue;
+      if(b.y<=b.floor){
+        b.y=b.floor;b.support=true;
+        if(b.vy<0)b.vy*=-.23;
+      }
+      if(b.support){
+        b.vx*=.69;b.vz*=.69;b.spin*=.62;
+        if(Math.abs(b.vy)<.84&&Math.abs(b.vx)+Math.abs(b.vz)<1.4)b.rest+=dt;
+      }else if(b.vy<-1)b.rest=0;
+      if(b.rest>.14){
+        const ground=map.solidAt(b.x,b.z);
+        b.y=Math.max(b.y,(sw?.count?sw.floorAt(b.x,b.z,ground,false):ground)+b.ey);
+        b.state=ASLEEP;b.vx=b.vy=b.vz=b.spin=b.glow=0;
+      }else this.moving++;
+    }
+  }
   step(dt,map,loop,player,powers) {
+    this.impact=0;
     if(!this.n)return;
     this.age+=dt;
     const dx=player.x-this.x,dz=player.z-this.z,d=Math.hypot(dx,dz);
     if(d>280){this.reset();return;}
-    if(this.bound&&d<3.26&&player.y<this.y+this.courses*H&&player.y>this.y-2){
+    if(this.bound&&d<3.26&&player.y<this.cap&&player.y>this.y-2){
       player.x=this.x+(d?dx/d:1)*3.26;player.z=this.z+(d?dz/d:0)*3.26;
     }
     if(this.bound===this.n)return;
@@ -82,39 +389,8 @@ export class Keep {
       if(powers?.b)for(let j=3;j<96;j+=12)if(powers.b[j]===4||powers.b[j]===1){disturbed=true;break;}
       if(!disturbed)return;
     }
-    this.moving=0;
-    for(let i=0;i<this.n;i++){
-      const b=this.blocks[i];if(!b.state)continue;
-      if(loop.life>0 && Math.abs(b.y-loop.y)<1.1 && (b.x-loop.x)**2+(b.z-loop.z)**2<loop.r*loop.r && b.vy<=0){
-        b.y=loop.top;b.vy=Math.max(-26,b.vy);b.spin+=.4;b.state=1;
-      }
-      const field=powers?.b;
-      if(field)for(let j=0;j<96;j+=12){
-        const kind=field[j+3];if(kind!==4&&kind!==1)continue;
-        const x=field[j]-b.x,z=field[j+1]-b.z,r=field[j+2],s=Math.hypot(x,z);
-        if(s>=r||r<=0)continue;
-        const f=dt*(1-s/r)*Math.min(38,Math.abs(field[j+6]));
-        if(kind===4&&field[j+7]===2){
-          b.vx+=x*f*.34;b.vz+=z*f*.34;b.vy+=f*(1+clamp((field[j+10]+3-b.y)*.32,-2,2));b.state=1;
-        }else if(kind===1&&f>dt*13){
-          b.vx+=f*(field[j+7]===1?z/(s||1):field[j+4]);b.vz+=f*(field[j+7]===1?-x/(s||1):field[j+5]);b.state=1;
-        }
-      }
-      if(b.state!==1)continue;
-      this.moving++;
-      if((b.delay-=dt)>0)continue;
-      b.vy-=16*dt;b.x+=b.vx*dt;b.z+=b.vz*dt;b.y+=b.vy*dt;
-      b.pitch+=dt*b.spin;b.yaw+=dt*b.spin*.43;
-      const cx=Math.floor(b.x-this.x+16),cz=Math.floor(b.z-this.z+16);
-      const cell=cx<0||cz<0||cx>=32||cz>=32?-1:cz*32+cx;
-      const floor=map.solidAt(b.x,b.z)+b.h*.48+(cell>=0?this.pile[cell]:0);
-      if(b.y<floor&&b.vy<0){
-        b.y=floor;b.vx*=.6;b.vz*=.6;b.spin*=.58;b.vy*=-.26;
-        if(b.vy<.7&&Math.abs(b.vx)+Math.abs(b.vz)<1.4){
-          b.state=2;b.vy=b.vx=b.vz=0;
-          if(cell>=0)this.pile[cell]=Math.min(2.4,this.pile[cell]+.42);
-        }
-      }
-    }
+    // At most two contact solves per frame even in a busy storm.
+    const steps=dt>1/60?2:1;
+    for(let i=0;i<steps;i++)this._tick(Math.min(dt/steps,1/30),map,loop,powers);
   }
 }

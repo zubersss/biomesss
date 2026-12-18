@@ -2,7 +2,7 @@
 const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.search);
 export const arcana = (q.get('arcana') ?? (!q.has('v') || Number(q.get('v')) >= 1223 ? '1' : '0')) !== '0';
 const through = Number(q.get('phase')) || Infinity;
-export const dawn = q.get('dawn') === '1';
+export const dawn = q.get('dawn') === '1' || (q.get('bench')==='all' && !q.has('dawn'));
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
 export const castShadow = lightPower && q.get('castshadow') !== '0';
@@ -123,12 +123,13 @@ const release30 = name => (q.get(name) ?? (!q.has('v') || Number(q.get('v'))>=12
 export const grainContact = grainFlow && release30('graincontact');
 export const houseTone = sameHomes && villageDetail && release30('housetone');
 export const fieldTexture = meadowTone && release30('fieldtexture');
+export const meadowReach = fieldTexture && (q.get('meadowreach') ?? (!q.has('v') || Number(q.get('v'))>=1231 ? '1' : '0')) !== '0';
 export const joinery = sameHomes && villageDetail &&
   (q.get('joinery') ?? (!q.has('v') || Number(q.get('v'))>=1222 ? '1' : '0')) !== '0';
 export const eaves = joinery &&
   (q.get('eaves') ?? (!q.has('v') || Number(q.get('v'))>=1227 ? '1' : '0')) !== '0';
 export const skyRelief = swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
-  (!q.has('bench') || q.get('bench')==='flow') && q.get('skyrelief')!=='0';
+  (!q.has('bench') || q.get('bench')==='flow' || q.get('bench')==='all') && q.get('skyrelief')!=='0';
 export const casterSafe = dawn && (q.get('selfgravity') ?? (q.get('v') === '1216' ? '1' : '0')) !== '1';
 export const scatter = q.get('scatter') !== '0';
 export const blockTrees = village && q.get('trees') === 'block';

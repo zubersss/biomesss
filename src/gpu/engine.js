@@ -776,6 +776,9 @@ export class Engine {
     if(lightPower && scene.light?.power>0 && this.parts.lamp!==false){
       scene.light.write(u,this.frameUBO.u32,this.weatherCount);
       this.weatherCount+=10;
+    }else if(lightPower && scene.arcana?.count && this.parts.lamp!==false){
+      const spill=scene.arcana.spill(this.sim.map);
+      if(spill)spill.write(u,this.frameUBO.u32,this.weatherCount);
     }
     u.set(bp, 424);                 // (the bend: see above)
     u.set(cam.viewProj, 460);       // (picVP: the clouds' picture is read through the main eye)

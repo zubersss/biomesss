@@ -12,7 +12,7 @@
 // Instance: the four numbers-of-four the simulation writes per flower; and the air in front of it (see FLOWER_AIR).
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
-import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone } from '../core/mobile.js';
+import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze, meadowTone, meadowReach } from '../core/mobile.js';
 import { bladeBend, bladeColour, bladeSurface, fieldLight } from './wgsl/breeze.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down, stemLeaves } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
@@ -39,7 +39,7 @@ const GRASS = { grid: GRASS_GRID, tile: GRASS_TILE, cell: GRASS_CELL, ahead: 9, 
 // camera NEVER leaves bare patches or disappearing seams!
 const RINGS = [
   { ...GRASS_FAR[0], ahead: 14, back: 22, reach: 54, mesh: 5, up0: sward ? 23 : swath ? 20 : 36, up1: sward ? 66 : swath ? 58 : 82, bridge: 4 },
-  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: sward ? 171 : swath ? 145 : 185, mesh: 6, up0: sward ? 32 : swath ? 24 : 78, up1: sward ? 112 : swath ? 88 : 165, bridge: 6 },
+  { ...GRASS_FAR[1], ahead: 36, back: 46, reach: meadowReach ? 184 : sward ? 171 : swath ? 145 : 185, mesh: 6, up0: sward ? 32 : swath ? 24 : 78, up1: meadowReach ? 154 : sward ? 112 : swath ? 88 : 165, bridge: 6 },
 ];
 for (const q of [SMALL, GIANT, GRASS, ...RINGS]) { q.tileM = q.tile * q.cell; q.tiles = q.grid / q.tile; q.half = q.tiles * q.tileM / 2; }
 // (per sort of square, 0 small flowers, 1 giants, 2 tall grass, 3 and 4 the grass's two rings: its first and last

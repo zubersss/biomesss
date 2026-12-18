@@ -18,10 +18,9 @@ fn quadCorner(k:u32)->vec2f{
 `;
 const BLOCK=COMMON+/*wgsl*/`
 struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
-  @location(1) uv:vec2f, @location(2) ink:vec2f }
-fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
-  let w=vec3f(v.x,v.y*a.y-v.z*a.x,v.y*a.x+v.z*a.y);
-  return vec3f(w.x*b.y+w.z*b.x,w.y,w.z*b.y-w.x*b.x);
+  @location(1) uv:vec2f, @location(2) ink:vec2f, @location(3) world:vec3f }
+fn turn(v:vec3f,q:vec4f)->vec3f{
+  return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
 }
 @vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out{
   let k=${STONE_START}u+ii*3u;
@@ -30,8 +29,9 @@ fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
   var n=vec3f(0,0,face);var plane=vec3f(uv,face);
   if(axis==1u){n=n.zxy;plane=plane.zxy;}else if(axis==2u){n=n.yzx;plane=plane.yzx;}
   var o:Out;
-  o.p=toClipWhole(p.xyz+turn(.5*plane*extent.xyz,spin.xy,spin.zw),p.xyz);
-  o.uv=uv;o.normal=turn(n,spin.xy,spin.zw);o.ink=vec2f(p.w,extent.w);return o;
+  o.world=p.xyz+turn(.5*plane*extent.xyz,spin);
+  o.p=toClipWhole(o.world,p.xyz);
+  o.uv=uv;o.normal=turn(n,spin);o.ink=vec2f(p.w,extent.w);return o;
 }
 @fragment fn fs(o:Out)->@location(0) vec4f{
   let rim=1.-max(abs(o.uv.x),abs(o.uv.y));
@@ -40,10 +40,11 @@ fn turn(v:vec3f,a:vec2f,b:vec2f)->vec3f{
   let stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
   let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
   let sky=vec3f(.115)+F.skyTop.rgb*(.48+.26*o.normal.y);
-  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key);
+  let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key)+lampFill(o.world);
   let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
   let col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
-  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*.15),1.);
+  let fracture=1.-smoothstep(.004,.17,rim);
+  return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture)),1.);
 }
 `;
 // One compact tile supplies three moving scales of convection for the sun,
@@ -97,6 +98,15 @@ export class ArcanaDraw {
       d[o]=f.x;d[o+1]=f.y;d[o+2]=f.z;d[o+3]=f.r;
       d[o+4]=f.type;d[o+5]=f.tint;d[o+6]=f.alpha;d[o+7]=f.flat?1:0;
       d[o+8]=dx;d[o+9]=dy;d[o+10]=dz;d[o+11]=f.phase||0;
+      // Freefall's overhead exit, floor and grass-height marker share one
+      // torn outline. Use the spare direction lane of their flat cards.
+      const loop=game.loop;
+      if(f.flat&&loop?.life>0&&f.x===loop.x&&f.z===loop.z){
+        if(f.type===3)d[o+9]=f.y===loop.top?1:-1;
+        else if(f.type===0&&f.y===loop.y+1.25){
+          d[o+4]=3;d[o+9]=-2;d[o+6]*=.38;
+        }
+      }
       for(let j=0;j<quads;j++)d[RUNS*4+this.n++]=64*i+j;
     }
     const k=game.keep;
@@ -107,11 +117,16 @@ export class ArcanaDraw {
       const upDist=cam.dy*(rightX*z-rightZ*x)+(rightZ*cam.dx-rightX*cam.dz)*y;
       if(Math.abs(rightX*x+rightZ*z)>along*slopeX+3||Math.abs(upDist)>along*slopeY+3)continue;
       const o=STONE_START*4+12*this.stones++;
-      const up=Math.max(0,1-(k.age-b.row*.025)*4);
+      const up=b.state===0?Math.max(0,1-(k.age-b.row*.025)*4):0;
       d[o]=b.x;d[o+1]=b.y-up*up*1.7;d[o+2]=b.z;d[o+3]=b.tint;
-      d[o+4]=b.w;d[o+5]=b.h;d[o+6]=b.d;d[o+7]=Math.min(1,up);
-      d[o+8]=Math.sin(b.pitch);d[o+9]=Math.cos(b.pitch);
-      d[o+10]=Math.sin(b.yaw);d[o+11]=Math.cos(b.yaw);
+      d[o+4]=b.w;d[o+5]=b.h;d[o+6]=b.d;d[o+7]=Math.max(b.glow||0,Math.min(1,up));
+      if(b.qw!==undefined){
+        d[o+8]=b.qx;d[o+9]=b.qy;d[o+10]=b.qz;d[o+11]=b.qw;
+      }else{
+        const sx=Math.sin(b.pitch*.5),cx=Math.cos(b.pitch*.5);
+        const sy=Math.sin(b.yaw*.5),cy=Math.cos(b.yaw*.5);
+        d[o+8]=sx*cy;d[o+9]=sy*cx;d[o+10]=-sy*sx;d[o+11]=cx*cy;
+      }
     }
     if(this.n||this.stones)this.e.device.queue.writeBuffer(this.ubo,0,d,0,this.stones?STONE_START*4+12*this.stones:RUNS*4+this.n);
   }

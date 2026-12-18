@@ -29,6 +29,7 @@ import { Engine, RES_STEPS } from './gpu/engine.js';
 import { SCHEDULES } from './gpu/sim.js';
 import { STEAM_TAG } from './gpu/wgsl/common.js';
 import { Benchmark } from './core/bench.js';
+import { PhoneSuite } from './game/phone-suite.js';
 import { Sound } from './audio/sound.js';
 import { arcana, fieldTexture, houseTone, grainContact } from './core/mobile.js';
 import { Encounters } from './game/encounters.js';
@@ -67,6 +68,7 @@ let gpu = null, engine = null, map = null, governor = null, stream = null;
 let playing = false, paused = false, lastHint = '', lastSaid = '', lastStep = 0;
 let plungeIn = 0, plungeVy = 0;          // (the player's depth in water and fall speed a frame ago: a plunge splashes)
 let bench = null;
+let phoneSuite = null;
 const gpuErrors = [];
 const calibration = { ref: 0, unit: 0 };     // the reference stage and one load unit, timed with the GPU at full clock
 const benchIdx = new Int32Array(64).fill(-1);
@@ -295,6 +297,11 @@ function setSun(el) {
 
 function problem(e) {
   playing = false; pacer.stop();
+  if (phoneSuite) {
+    const message = e instanceof Problem ? e.title+' · '+e.detail : String(e?.stack||e);
+    endPhoneSuite('Stopped during '+phoneSuite.title+' · '+message);
+    return;
+  }
   if (e instanceof Problem) window.showProblem(e.title, e.message, e.detail);
   else window.showProblem('Something went wrong', 'The game hit an error it could not recover from. Please copy the text below and send it to Claude.',
     String(e && e.stack || e) + '\nbuild ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'));
@@ -339,7 +346,7 @@ async function play(placeId) {
     bench = null; touch.setEnabled(true);
     shell.hideStart();
     shell.loading('Loading', 0.02, 'Starting the graphics');
-    await shell.enterPlay();
+    if (!phoneSuite || !phoneSuite.index) await shell.enterPlay();
     if (glMode) return await explore(placeId);
     if (!gpu) {
       try {
@@ -354,6 +361,7 @@ async function play(placeId) {
           gpuErrors.map((t, i) => (i ? 'then: ' : 'first: ') + t.trim()).join('\n\n') + where));
       } });
       } catch (err) {
+        if (phoneSuite) throw err;
         if (!canvas.getContext('webgl2')) throw err;
         console.warn('WebGPU startup failed, entering exploration', err);
         return await explore(placeId);
@@ -407,10 +415,12 @@ async function play(placeId) {
       engine.aaa?.radiance && 'Dawn'].filter(Boolean).join(' · '));
     folk = params.has('nofolk') ? null : new Folk(map, far);
     if (folk && folk.city) folk.city.valve = !params.has('nogov');      // (the city's own valve stands still when the governor does)
+    const loadedEngine=engine;
     engine.onGpuDone = (no, ms) => {
+      if (engine!==loadedEngine || !frameStart[no & 63]) return;
       const total = performance.now() - frameStart[no & 63];
       stat.lastTotal = total; stat.total.push(total);
-      if (bench && bench.running) bench.gpuDone(benchIdx[no & 63], total);
+      if (bench && (bench.running || phoneSuite)) bench.gpuDone(benchIdx[no & 63], total);
     };
     governor = new Governor({ cap: params.has('cap') ? +params.get('cap') : undefined, version: KNOBS_VERSION,
       memory: memoryAllowed(params, gpu.software), onChange: (k, from, to, why, info) => {
@@ -505,10 +515,10 @@ async function play(placeId) {
     if (params.get('at')==='canopy' && !params.has('bench') && (m.id==='snow' || (dawn && map.world))) {
       const metres=Number(params.get('height'));
       const floor=m.id==='prairie' ? 5 : 50;
-      const rise=Number.isFinite(metres)&&metres>=floor&&metres<=300 ? metres : 200;
+      const rise=Number.isFinite(metres)&&metres>=floor&&metres<=400 ? metres : 200;
       player.takeOff();
       player.y+=rise;player.altitude=rise;player.vy=0;player.flyBlend=1;
-      camera.pitch=rise<50 ? .39 : rise===300 ? .81 : .61;
+      camera.pitch=rise<50 ? .39 : rise>300 ? .99 : rise===300 ? .81 : .61;
     }
     camera.snap(player);
     // A repeatable, short fly-by for the two phone comparison links.
@@ -593,16 +603,17 @@ async function play(placeId) {
     calibration.ref = Governor.calibrate(cal.ref); calibration.unit = Governor.calibrate(cal.unit);
     governor.setReference(calibration.ref);
     if (engine.timer) engine.timer.onResult = (no, ms, busy, ran) => {
+      if (engine!==loadedEngine) return;
       stat.busy.push(busy); governor.workSample(busy, ms[engine.clockSlot]);
-      if (bench && bench.running) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
+      if (bench && (bench.running || phoneSuite)) bench.gpuTimes(benchIdx[no & 63], ms, busy, ran);
     };
     shell.loaded(); shell.inGame(true); touch.layout();
     arcanaUI?.enter(engine.bossDraw && !params.has('bench') ? map.meta.id : null);
     if (magic && !params.has('bench') && /^[123]$/.test(params.get('boss'))) challenge(Number(params.get('boss'))-1);
     if(grainView)shell.toast('One inch above the ground · Move to return',5000);
-    else if (!bench && !params.has('nogov') && !encounters.active) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
+    else if (!phoneSuite && !bench && !params.has('nogov') && !encounters.active) shell.toast('Choose a power · set its size on the right · hold the big button and slide your thumb to send it', 7000);
     // (once, as play starts where there is a city: that it is there, and which way)
-    if (!bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
+    if (!phoneSuite && !bench && folk && folk.city && !far && !cityTold) { cityTold = true; setTimeout(() => { if (playing) shell.toast('A city lies 4 km down the creek, to the south', 7000); }, 9000); }
     // (graphics this phone's driver refused, left out instead of stopping the game: the player sends this text to Claude)
     if (engine.gpuQuiet && engine.gpuQuiet.length) console.info('gpu forms kept:', engine.gpuQuiet);
     if (engine.gpuNotes && engine.gpuNotes.length) { console.warn('gpu notes:', engine.gpuNotes); shell.toast('This phone refused some Sword graphics: ' + engine.gpuNotes.join(' | ') + ' · build ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'), 12000); }
@@ -758,7 +769,7 @@ function followWindow() {
   world.splashes.shift(dx, dz);
   const move=`${(performance.now()-t).toFixed(1)} ms total, sim ${engine.shiftSimMs.toFixed(1)} ms, plants ${engine.shiftPlantsMs.toFixed(1)} ms`;
   events.mark(`the window moved to ${stream.x0}, ${stream.z0} (${move})`);
-  if(bench?.running && params.get('bench')==='flow')bench.note('window move · '+move);
+  if(bench?.running && (phoneSuite || params.get('bench')==='flow'))bench.note('window move · '+move);
 }
 function showGrain(a){
   camera.inspectGround(a.x,a.y,a.z,.0254,1.25,canvas.clientWidth/Math.max(1,canvas.clientHeight));
@@ -767,7 +778,7 @@ function closeGrain(){
   if(grainView){camera.near=grainView.near;grainView=null;}
 }
 function frame(t, interval) {
-  if (!playing || paused) return;
+  if (!playing || paused || (phoneSuite && document.hidden)) return;
   // In the software test browser a frame takes far longer than a thirtieth of a second: wait for the last one.
   if (gpu.readback && gpu.readback.busy) return;
   const t0 = clock(), real0 = performance.now();
@@ -783,6 +794,7 @@ function frame(t, interval) {
     if (!bench.running) { finishBenchmark(); return; }
     // (a flight scene flies itself: the pilot takes over the driver's thumbs)
     const seg = bench.script[bench.segIndex];
+    bench.combat?.drive(bench,dt,input,player,camera,map,magic);
     if (seg && seg.fly && input !== touch) { if (!pilot || pilot.seg !== seg) pilot = new FlightPilot(seg); pilot.drive(bench.elapsed - bench.segStart, dt, input, player, camera); }
   }
   const sim = engine.sim, pr = sim.probe;
@@ -864,16 +876,17 @@ function frame(t, interval) {
   const swordOn = !spell && (input.sel === SWORD || sword.held);
   sword.cloudBase = engine.cloudBaseHere ?? engine.cloudBase ?? Infinity;
   let hint = powers.update(dt, ordinaryInput(input), player, swordOn ? sword.aimAt(camera, map, folk, engine.plants) : camera.aim, camera.yaw, map.size, camera);
-  if (magic && engine.bossDraw && !bench) {
+  if (magic && engine.bossDraw && (!bench || bench.combat)) {
     const combat = encounters.active;
     hint = magic.update(dt,input,player,camera,map,powers,folk,engine.plants) || hint;
+    bench?.combat?.observe(magic);
     if (magic.warped) camera.snap(player);
     if (encounters.hit) hurtSeen = 1;
     if (combat || encounters.active) sound.encounter(encounters,player,camera);
-    arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
+    if (!bench) arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
   }
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
-  if (magic && !bench && (magic.pose>=0 || magic.tap>=0)) {
+  if (magic && (!bench || bench.combat) && (magic.pose>=0 || magic.tap>=0)) {
     world.castKind=magic.pose; world.castTap=magic.tap; world.castCharge=magic.charge;
   }
   if(scene.daylight){
@@ -916,6 +929,7 @@ function frame(t, interval) {
   // the mark on the ground: where the power will act, how wide, which way (lit up while casting or just after a change)
   const rt = powers.reticle, rv = scene.reticle;
   rv[0] = rt.x; rv[1] = rt.z; rv[2] = rt.r; rv[3] = touch.enabled || bench ? rt.kind : 0;
+  if(phoneSuite && (bench?.combat || bench?.script[bench.segIndex]?.hover>=200))rv[3]=0;
   rv[4] = rt.dx; rv[5] = rt.dz; rv[6] = rt.arrow; rv[7] = Math.max(rt.glow, t0 - (input.sizeChangedAt || -1e9) < 1600 ? 0.6 : 0);
   // a word on what was just chosen
   if (spell) { rv[3] = rv[7] = 0; lastChange = input.sizeChangedAt; }
@@ -1043,7 +1057,11 @@ function frame(t, interval) {
   const tGov = performance.now(); governor.update(interval, js, Math.max(stat.lastTotal, js), pacer.refresh); pageW[7] = performance.now() - tGov;
   if (bench && bench.running) {
     benchIdx[engine.frameNo & 63] = bench.record(interval, js, engine.megapixels(), events, t0, engine.sim.seeThrough, pageW);
-    if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration, mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; shell.hint(`measuring ${mm(e)} of about ${mm(d)}`); }
+    if (phoneSuite) {
+      phoneSuite.observe(bench,player,powers);
+      const label=phoneSuite.progress(bench);
+      if(label) shell.phoneProgress(label);
+    } else if ((stat.frames % 30) === 0) { const e = bench.elapsed, d = bench.duration, mm = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, '0')}`; shell.hint(`measuring ${mm(e)} of about ${mm(d)}`); }
   }
   if (shell.meterOn && (stat.frames % 15) === 0) {
     const c = engine.counts;
@@ -1064,14 +1082,56 @@ const PART_NAMES = { terrain: 'the land (plants and flowers go with it)', farLan
   flowers: 'flowers and grass squares', folkNear: 'folk and houses near', folkFar: 'villages afar', sky: 'sky', clouds: 'clouds (march and history)', particles: 'particles', rest: 'resting tiles (sim; negative: it saves)',
   leafCards: 'leaf cards, bushes, ferns (the land behind them shows instead)', farTrees: 'trees from afar (one card each)', treeShadows: "the trees' shadows" };
 async function startBenchmark(kind) {
+  if (kind!=='all') return runBenchmark(kind);
+  if (phoneSuite) return;
+  window.__benchReport = null;
+  phoneSuite = new PhoneSuite();
+  if (glMode) {
+    endPhoneSuite('The phone check needs WebGPU. Open the test in a WebGPU browser. WebGL2 exploration is still available.');
+    return;
+  }
+  await runBenchmark('flow',phoneSuite).catch(problem);
+}
+async function runBenchmark(kind, suite=null) {
   if (glMode) {shell.toast('The simulation benchmark requires WebGPU.',4000);return;}
   if (kind === true) kind = 'quick'; else if (!kind) kind = 'full';
   const quick = kind === 'quick', costs = kind === 'costs', flow = kind === 'flow';
   // the quick check and the Costs run go where the work is: the newest place (the full benchmark stays on the test ground for now)
-  const where = params.get('benchplace') || params.get('place') || (kind === 'check' || costs || flow ? 'prairie' : 'test');
-  await play(kind === 'full' ? 'test' : where);
+  const where = suite?.leg.place || params.get('benchplace') || params.get('place') || (kind === 'check' || costs || flow ? 'prairie' : 'test');
+  if(suite){
+    shell.phoneProgress(suite.title);
+    camera.pitch=.22; camera.fly=player.flyBlend=0; camera._level=0;
+    camera._d=camera.dist; pilot=null; stormSeen=0;
+    world.whirls.fill(0); scene.whirlOn.fill(0);
+    for(const [i,v] of devils.entries()){v.life=0;v.wait=i?16:5;}
+    frameStart.fill(0);
+  }
+  if(suite?.leg.combat){
+    // The Prairie arena reuses the loaded terrain. Exclude cleanup and
+    // GPU upload time from the next frame, just as for a map change.
+    if(!magic || !engine.bossDraw || !engine.arcanaDraw){
+      suite.issue='Combat unavailable on this device';
+      suite.done+=suite.leg.script.reduce((t,s)=>t+s.dur,0);
+      suite.index++;
+      return runBenchmark('flow',suite);
+    }
+    powers.reset(); engine.endStorms(); engine.sim.reset(); engine.wake?.reset();
+    engine.flowers.clearGrown(); engine.resetSky();
+    await gpu.device.queue.onSubmittedWorkDone();
+    if(suite!==phoneSuite)return;
+    playing=true; paused=false; pacer.start(frame);
+  }else{
+    await play(kind === 'full' ? 'test' : where);
+    if(suite && suite!==phoneSuite)return;
+  }
   if (glMode) return;
   if (!playing) return;
+  if(suite){
+    benchIdx.fill(-1); frameStart.fill(0);
+    stat.total.clear(); stat.interval.clear(); stat.busy.clear(); stat.js.clear();
+    stat.frames=stat.late=0; stat.lastTotal=20;
+    shell.loaded(); shell.inGame(true);
+  }
   touch.setEnabled(false);
   magic?.reset(); arcanaUI?.enter(null);
   // (the governor knows a benchmark is on: it remembers no levels from it; the full benchmark starts from the defaults)
@@ -1101,9 +1161,9 @@ async function startBenchmark(kind) {
   const drawParts = ['terrain', 'plants', 'figure', 'folk', 'sky', 'particles', 'clouds'];
   // Either optional test fills the fourth and final Costs slot.
   const testLight = lightPower && params.get('benchlight') === '1' && !params.has('benchsword');
-  const script = flow ? flowScript(map.meta.id, lightPower, params.get('throws')==='1') :
+  const script = suite ? suite.leg.script : flow ? flowScript(map.meta.id, lightPower, params.get('throws')==='1') :
     quick ? quickScript(+(params.get('benchsecs') || 12)) : kind === 'check' ? checkScript(map.meta.id) : costs ? costsScript(map.meta.id, { settle: costsSettle, light:testLight }) : testScript(+(params.get('benchsecs') || 600));
-  if (params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
+  if (!suite && params.has('benchsword')) script.push(...swordSegment([player.x, player.z], camera.yaw));
   const resKnob = governor.knob('resolution');
   let resKept = -1;
   bench = new Benchmark(script, {
@@ -1136,7 +1196,16 @@ async function startBenchmark(kind) {
       if (name.startsWith('sim: ')) { const n = name.slice(5); if (on) engine.sim.off.delete(n); else engine.sim.off.add(n); }
       else engine.parts[name.slice(6)] = on;
     },
-    teleport: (x, z, yaw) => { camVia = -1; camera.wallK = -1; powers.endStorms(); engine.endStorms(); player.place(x, map.solidAt(x, z), z, yaw); camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z); },
+    teleport: (x, z, yaw) => {
+      camVia = -1; camera.wallK = -1; powers.endStorms(); engine.endStorms();
+      player.place(x, map.solidAt(x, z), z, yaw);
+      const seg=bench.script[bench.segIndex];
+      if(seg.hover){
+        player.takeOff(); player.vy=0; player.y+=seg.hover; player.altitude=seg.hover;
+        player.flyBlend=camera.fly=1; camera.pitch=seg.pitch; camera._level=0;
+      }
+      camera.yaw = yaw; camera.snap(player); camera._fx = undefined; engine.sim.jumpTo(x, z);
+    },
     mark: label => events.mark(label),
     info: () => ({
       title: flow ? 'FLOW' : kind === 'check' ? 'QUICK CHECK' : costs ? 'COSTS' : 'BENCH', build: (window.BUILD ? window.BUILD.build + ' (' + window.BUILD.sha + ')' : '?'), target: pacer.target, refresh: pacer.refresh,
@@ -1185,6 +1254,7 @@ async function startBenchmark(kind) {
       partNames: PART_NAMES,
     }),
   });
+  suite?.begin(bench);
   bench.driver.areaOf = benchArea;      // (the scripts' sizes stay what they were in metres when a power becomes wide)
   // (a storm cast in the run ends when the next power is cast, and its sky with it: the old lightning was gone when
   // the thumb lifted, and the stages after it were measured without one)
@@ -1192,7 +1262,34 @@ async function startBenchmark(kind) {
   if (quick) for (const seg of script) if (seg.relative) seg.go = [[player.x + 40, player.z - 30, 'run']];
   bench.start();
 }
+function endPhoneSuite(issue=''){
+  const suite=phoneSuite;
+  if(!suite)return;
+  playing=false; pacer.stop();
+  if(bench && bench.n && suite.leg)suite.collect(bench);
+  const text=suite.report(issue);
+  phoneSuite=bench=pilot=null;
+  magic?.reset(); powers.reset(); touch.setEnabled(true); sound.pause(true);
+  shell.loaded(); shell.hint(''); shell.phoneProgress(''); shell.leavePlay();
+  const partial=issue || suite.issue || suite.results.some(r=>r.partial);
+  shell.report(partial?'Partial phone check':'Phone check finished',text);
+  window.__benchReport=text;
+}
+async function nextPhoneLeg(suite){
+  // Finish pending timestamps before releasing a world's buffers. Allow
+  // the already queued animation callback to see the stopped pacer.
+  playing=false; pacer.stop(); shell.hint('');
+  await gpu.device.queue.onSubmittedWorkDone();
+  await new Promise(requestAnimationFrame);
+  if(suite!==phoneSuite)return;
+  suite.collect(bench);
+  bench=null;
+  if(!suite.leg){endPhoneSuite(); return;}
+  shell.inGame(false); shell.loading(suite.title,.01,'Preparing the next test');
+  await runBenchmark('flow',suite);
+}
 function finishBenchmark() {
+  if(phoneSuite){nextPhoneLeg(phoneSuite).catch(problem);return;}
   const text = bench.report();
   bench = null; playing = false; pacer.stop(); touch.setEnabled(true); shell.hint(''); sound.pause(true);
   shell.leavePlay();
@@ -1201,6 +1298,11 @@ function finishBenchmark() {
 }
 shell.onBenchmark = kind => { sound.start(); startBenchmark(kind); };
 shell.onMenu = act => {
+  if(phoneSuite && (act==='quit' || act==='reset')){
+    endPhoneSuite('Stopped during '+phoneSuite.title);
+    return;
+  }
+  if(phoneSuite && act==='pause' && bench?.running)bench.errors.push('Paused during '+bench.script[bench.segIndex].name);
   if (compatibility && act === 'reset') { compatibility.reset(); paused=false; return; }
   if (compatibility && act === 'quit') { compatibility.dispose(); compatibility=null; around.collision?.destroy(); camera.collision=around.collision=null; map=null; }
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
@@ -1226,5 +1328,5 @@ document.addEventListener('visibilitychange', () => {
 window.__game = { magic, encounters, arcanaUI, cloudPush, play: id => { paused = true; return play(id); }, get folk() { return folk; }, get stream() { return stream; }, follow() { if (stream) followWindow(); }, devils, forced, setSun, startBenchmark: q => startBenchmark(q), setClock(fn) { clock = fn; }, get bench() { return bench; }, powers, sound, heard, weather, around, get engine() { return engine; }, pause(on) { paused = on; if (!on) pacer.lastFrame = 0; }, get map() { return map; }, world, brushes, get gpu() { return gpu; }, player, camera, touch, stat, events, pacer, get governor() { return governor; }, scene, airPoint };
 
 shell.showStart(AVAILABLE);
-if (params.has('bench') && navigator.gpu && params.get('webgl') !== '1') startBenchmark(params.get('bench') || 'full');
+if (params.get('bench')==='all' || (params.has('bench') && navigator.gpu && params.get('webgl') !== '1')) startBenchmark(params.get('bench') || 'full');
 else if (params.has('place')) play(params.get('place'));

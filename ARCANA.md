@@ -43,4 +43,18 @@ Separate ambience, spell effects and monster sounds. Keep cues spatial and prese
 
 ## 5. Phone review
 
+Open [Phone check](https://zubersss.github.io/biomesss/physics/?bench=all&dawn=1&v=1231) in a WebGPU browser. Leave it in the foreground in landscape. Play lasts 3 min 19 s plus map loading. The maps change automatically. At the end use **Copy results** once. The menu can also stop a run early and return a partial report.
+
+1. Prairie runs the same 60 s FLOW route with throws, then looks down at 200, 300 and 400 m. The last 20 s check two short Gathers at 7 m, a 50 m Gather, throw, recapture, release and a traveling Whirl.
+2. Prairie combat runs three encounters and a Keep and Sever collapse. The report records spells actually fired, attack outcomes and the number of stones that break loose and settle.
+3. Dunes repeats FLOW and moves onto open sand for the close particle sequence. Each map retains a separate FLOW timing for comparisons with earlier builds.
+
+The single report excludes loading and the first ten frames per run from cadence. Check the stage p95 and hitch counts, especially during recapture and impact. A partial result, a missing GPU timestamp or a failed spell check needs investigation. Inspect the 7 m section for a diagonal beam on the actual screen. Particle counts cannot establish visual correctness.
+
+For development, run `node tools/build.mjs` then `node tools/phone-dry.cjs` to rehearse the route. The optional `--shots` flag renders selected frames during the rehearsal. All timing from this harness is synthetic.
+
+For the meadow comparison use `?place=prairie&dawn=1&at=canopy&height=400&v=1231` and add `&meadowreach=0` for the earlier grass. The last mesh ring now reaches 184 m and fades with camera height through 154 m. At flight height the existing ground shader uses live growth, weather and cut fields. Its five gain and contrast pairs come from the synthetic A100 study in `tools/colab/biomesss-meadow.ipynb`. The notebook releases its dedicated runtime on completion.
+
+### Individual checks
+
 Compare the same view with and without `?arcana=0`. Open `?place=prairie&boss=1` for a direct challenge. Try 2 and 3 and repeat on desert, snow and jungle. Check the basic particle path, portrait and landscape, then replay with intense powers. Target 30 fps, a 33.4 ms p95 interval and fewer than 1% late frames. The standard Flow run is an exploration baseline and does not measure a live boss fight. Keep the WebGL2 exploration fallback playable.

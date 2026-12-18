@@ -7,7 +7,7 @@ import { BOLT, ORB } from '../../game/powers.js';
 import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze, meadowAir } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 import { fieldLight } from './breeze.js';
-import { fieldTexture } from '../../core/mobile.js';
+import { fieldTexture, meadowReach } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -1358,7 +1358,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${fields ? `// Beyond a single resolved head, trade its area for a drift
       // of colour. Wind, water, frost, fire and detachment still apply below.
       if (kind == 0) {
-        let patchWeight=(1.0-fine)*smoothstep(0.05,0.59,B.x);
+        let patchWeight=(1.0-fine)*smoothstep(0.05,${fast && meadowReach?'mix(.59,.47,smoothstep(.42,2.3,px))':'0.59'},B.x);
         let ribbon=smoothstep(0.21,0.79,nMid.r*0.65+nNear.a*0.35);
         let driftColour=c0*tone.x+c1*(tone.y-tone.x)+c2*(1.0-tone.y);
         ${wild ? `// Use the same mip-filtered field variation as the grass.
@@ -1372,7 +1372,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // still removes them when the player strips the field.
         let clumps=smoothstep(.32,.77,nMid.b*.54+nMid.a*.25+nFar.b*.21);
         let petalBed=mix(openPetals,clumps,smoothstep(.22,1.4,px));
-        let bed=mix(petalBed,.36,smoothstep(2.1,6.5,px));` :
+        ${meadowReach?`// Spill the same live flowers across nearby swales as the
+        // individual heads become subpixel. Preserve patches around
+        // 5-10 m across before merging into the distant field colour.
+        let wide=smoothstep(.34,.75,.41*nMid.a+.43*nFar.b+.16*nFar.r);
+        let pasture=smoothstep(.66,3.8,px);
+        let bed=mix(mix(petalBed,wide,pasture),.36,smoothstep(6.,15.,px));`:
+        'let bed=mix(petalBed,.36,smoothstep(2.1,6.5,px));'}` :
         'let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));'}
         ${fieldLight ? `// Preserve scattered groups in the 100–300 m view without
         // turning the spaces between them into a solid colour.
@@ -1384,9 +1390,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         'let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);'}` :
         'let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);'}
         ${breeze ? `// Filter the colour boundary as more roots share a pixel.
-        let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(nMid.b));
+        let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(${fast && meadowReach?'mix(nMid.b,.62*nFar.a+.38*nMid.g,pasture)':'nMid.b'}));
         let localColour=mix(c0,mix(c1,c2,cuts.y),cuts.x);
-        let drift=mix(driftColour,localColour,.56*(1.-smoothstep(.41,1.7,px)));` :
+        ${fast && meadowReach?`let species=mix(.56,.29,smoothstep(.41,1.7,px))*(1.-smoothstep(5.,13.,px));
+        let drift=mix(driftColour,localColour,species);`:
+        'let drift=mix(driftColour,localColour,.56*(1.-smoothstep(.41,1.7,px)));'}` :
         `let localColour=select(select(c2,c1,nMid.b<tone.y),c0,nMid.b<tone.x);
         let drift=mix(driftColour,localColour,.64*(1.-smoothstep(.65,2.1,px)));`}
         fcol=mix(fcol,drift*(.95+.30*bed),patchWeight*.92);`:`

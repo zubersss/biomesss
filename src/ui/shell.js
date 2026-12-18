@@ -127,6 +127,14 @@ export class Shell {
 
   // The name of the power form in use, shown under the aim mark.
   hint(text) { const el = $('hint'); el.textContent = text; el.style.opacity = text ? '1' : '0'; }
+  phoneProgress(text) {
+    const el=$('phoneProgress');
+    if(!!el.textContent!==!!text){
+      document.body.classList.toggle('phone-check',!!text);
+      document.querySelector('#menu [data-act="quit"]').textContent=text?'Stop and show results':'Choose another place';
+    }
+    el.textContent=text;
+  }
 
   toast(text, ms = 2600) {
     const t = $('toast'); t.textContent = text; t.style.opacity = '1';
@@ -143,7 +151,7 @@ export class Shell {
     catch (e) {
       const ta = $('reportText'); ta.focus(); ta.select();
       try { ta.setSelectionRange(0, text.length); } catch (e3) {}      // (the iPhone: select() alone marks nothing in a read-only box)
-      try { document.execCommand('copy'); $('reportNote').textContent = 'Copied. Now paste it into the chat.'; }
+      try { if(!document.execCommand('copy'))throw Error('copy'); $('reportNote').textContent = 'Copied. Now paste it into the chat.'; }
       catch (e2) { $('reportNote').textContent = 'Press and hold the text, choose Select all, then Copy.'; }
     }
   }

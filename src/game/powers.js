@@ -2115,6 +2115,17 @@ export class Powers {
           // collapses, has no time to)
           if (ch > 0.95 && R > HOLE.under) this.might = Math.min(1, this.might + dt / GATHER.build);
           const mt = this.might, reach = gatherReach(R, mt);
+          // A new hand can catch a moving throw. Retire its drive and
+          // trailing wind together or the old shot retakes the ball when
+          // the second hold releases. Distant throws stay independent.
+          if(!this._sky && this.particleBall?.enabled){
+            const shot=this._tagged('throw');
+            if(shot && hyp(shot.args[0]-mx,shot.args[1]-mz)<reach){
+              shot.t=0;
+              const gust=this._tagged('throwWind');
+              if(gust)gust.t=0;
+            }
+          }
           if (mt >= GATHER.great) this.form = mt >= 1 ? 'Great gather: full' : 'Great gather';
           // (aimed at the clouds: its ring there, wider, is what it draws in: see SKY_GATHER)
           const Rg = this._sky ? skyGatherR(R, mt) : R;

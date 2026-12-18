@@ -1,6 +1,38 @@
-import { breeze, meadowLight, meadowAir, meadowTone, fieldTexture } from '../../core/mobile.js';
+import { breeze, meadowLight, meadowAir, meadowTone, fieldTexture, meadowReach } from '../../core/mobile.js';
+import { meadowProfile } from '../../game/meadow-profile.js';
 
 export const fieldLight = meadowLight && breeze;
+
+// Bake the four interval slopes into the shader. A saturated ramp per
+// interval lets the compiler fold flat calibration channels into constants.
+function profileChannel(index) {
+  const delta=meadowProfile.slice(1).map((r,i)=>(r[index]-meadowProfile[i][index]).toFixed(6));
+  return `${meadowProfile[0][index].toFixed(6)}+dot(intervals,vec4f(${delta.join(',')}))`;
+}
+
+// px spans both ground axes. At flight height a pixel can span an entire
+// stand. Keep the roots fixed using the two mip chains already sampled by
+// the terrain. Only the light travelling over their tips moves with wind.
+const distantGrass=/* wgsl */`
+        let reach=smoothstep(.18,.60,px)*(1.-smoothstep(8.,19.,px))*thickness*(1.-.76*lay);
+        if(reach>0.){
+          // Tufts merge into patches of about five and ten metres. Their
+          // contours vary with the wider root bed, breaking up repeated tiles.
+          let opening=mix(nMid.a,nFar.b,.23+.51*meadowDistance);
+          let stand=smoothstep(.24,.76,opening+.22*(nFar.a-.5)+.13*(rootBed-.5));
+          // A cooler lee and a sun-facing shoulder. The broad front is
+          // already moving with the actual wind that bends nearby stems.
+          let shoulderLight=clamp(.46+.36*front.y*(1.-smoothstep(4.,9.,px))+.36*(stand-.5),0.,1.);
+          let folded=shoulderLight*ridge;
+          let goldTip=mix(tip,vec3f(.68,.54,.18),.16*strawBed);
+          let rooted=gc*(vec3f(1.)+(stand-.48)*vec3f(.39,.31,.19));
+          let detailed=mix(rooted,goldTip*(.63+.37*slopeLight),folded*(.22+.25*stand));
+          let base=mix(green,tip,(.085+.16*ridge)*thickness)*(.72+.28*slopeLight);
+          let intervals=clamp(vec4f(px)*vec4f(2.,1.,.5,.25)-vec4f(1.),vec4f(0.),vec4f(1.));
+          let fit=vec2f(${profileChannel(0)},${profileChannel(1)});
+          let tinted=max(vec3f(0.),fit.x*(base+fit.y*(detailed-base)));
+          gc=mix(gc,tinted,reach);
+        }`;
 
 // Use identical pigment and gust thresholds on the actual blade and the
 // cover left at its feet. This also keeps the outer ring a match in flight.
@@ -102,7 +134,11 @@ export const fieldSurface = /* wgsl */`
       let nearWave=${fieldLight ? crest('.90*fieldLean') : 'smoothstep(.133,.567,length(fieldLean))'};
       var wave=nearWave;
       if(px>.85){
-        let broad=${meadowAir?'front.x':'meadowFront(gw-F.drift.xy)'}*smoothstep(.2,5.5,windSpeed);
+        ${meadowReach?`// Remove the short curl as pixels grow. The .16 curl
+        // term in front.x cancels against .66 in front.y, preserving
+        // the longer wave without another trigonometric evaluation.
+        let broad=(front.x-(.16/.66)*front.y*smoothstep(4.,9.,px))*smoothstep(.2,5.5,windSpeed);`:
+        `let broad=${meadowAir?'front.x':'meadowFront(gw-F.drift.xy)'}*smoothstep(.2,5.5,windSpeed);`}
         wave=mix(nearWave,broad,smoothstep(.85,1.7,px));
       }
       let meadowDistance=smoothstep(.38,2.7,px);
@@ -126,7 +162,7 @@ export const fieldSurface = /* wgsl */`
         // Sheaves carry through at altitude. Their brighter shoulders
         // follow the wind, but the shaded roots stay on the same hillside.
         let sheaf=.52*nMid.g+.30*nFar.r+.18*nMid.a;
-        let ridge=gustK*(1.-.36*meadowDistance);
+        let ridge=gustK*(1.-${meadowReach?'.17':'.36'}*meadowDistance);
         let shoulder=smoothstep(.33,.75,sheaf+.15*ridge);
         let brush=(.085+.40*ridge)*thickness;
         var gc=mix(green,tip,brush);
@@ -160,7 +196,7 @@ export const fieldSurface = /* wgsl */`
         gc+=vec3f(.087,.052,.011)*gleam*(.4+.6*strawBed);` :
         'let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;'}
         let sweep=.5+.5*sin(across+1.2*wave);
-        let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(1.6,4.,px));
+        let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(${meadowReach?'2.1,6.1':'1.6,4.'},px));
         gc=mix(gc,tip*(.66+.28*slopeLight),litBand*${fieldTexture?'.37':'.24'});
         var fibres=(nNear.g-.5)*.21;
         if(px<.52){
@@ -171,6 +207,7 @@ export const fieldSurface = /* wgsl */`
           fibres+=(dot(comb.ba,vec2f(.72,.28))-.5)*(.77+.24*ridge);
         }
         gc*=1.+tuft+fibres*(1.-smoothstep(.08,.52,px));
+        ${meadowReach?distantGrass:''}
         // Only occlude the roots. Tinting a whole camera-centred disc
         // made a shadow travel over the hills as meshes came and went.
         let roots=thickness*(1.-smoothstep(.015,.16,px));
@@ -202,5 +239,5 @@ export const fieldSurface = /* wgsl */`
         gc*=1.-.17*lay;
         c=mix(c,gc,coverage);
       }
-      canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.-smoothstep(300.,900.,dist));
+      canopy=coverage*alive*smoothstep(.05,.4,gk)*(1.-smoothstep(${meadowReach?'540.,1350.':'300.,900.'},dist));
 `;
