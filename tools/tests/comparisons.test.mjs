@@ -18,8 +18,8 @@ for (const s of scenes) {
       assert.equal(launch.get(key), '1');
       launch.set(key,'0');
     }else{
-      assert.equal(launch.get('v'),'1220');
-      launch.set('v','1219');
+      assert.ok(['1220','1221'].includes(launch.get('v')));
+      launch.set('v',String(Number(launch.get('v'))-1));
     }
     assert.equal(s.earlier.path, '?' + launch.toString(), 'Same view for both settings');
     assert.ok(s.earlier.action);

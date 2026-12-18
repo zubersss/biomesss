@@ -6,6 +6,7 @@ import { FAR_LIGHT_READ } from '../farlight.js';
 import { BOLT, ORB } from '../../game/powers.js';
 import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
+import { fieldLight } from './breeze.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -1200,11 +1201,18 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${wild ? `// Inside the model region a second projected head is hidden.
       // Limit the four-cell lookup to the handoff and the fields beyond.
       let outside=1.-smoothstep(6.,band,sq.z-distance(xz,sq.xy));` : ''}
-      let fine = select(${sward ? 'outside * (1.0 - smoothstep(.29,.68,px))' : wild ? 'outside * (1.0 - smoothstep(.16,.40,px))' : '1.0 - smoothstep(0.10 * big, 0.28 * big, px)'}, 1.0 - smoothstep(0.6 * cs, 1.8 * cs, px), kind > 0);
+      let fine = select(${sward ? 'outside * (1.0 - smoothstep(.29,.68,px))' : wild ? 'outside * (1.0 - smoothstep(.16,.40,px))' : '1.0 - smoothstep(0.10 * big, 0.28 * big, px)'}, ${fieldLight ? 'outside * (1.0 - smoothstep(0.6 * cs, 1.8 * cs, px))' : '1.0 - smoothstep(0.6 * cs, 1.8 * cs, px)'}, kind > 0);
       let strokes = 1.0 - smoothstep(0.6 * big, 1.7 * big, px);
       // (in world metres: the same flowers, by the same numbers, wherever the window is)
       var q = xz + F.world.xy;
-      if (strokes > 0.0) { q = q - ${fast ? 'fieldLean' : 'floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)'} * tall; }
+      ${fieldLight ? `// The model leans about the root through its full height.
+      // Use the same stiffness and length as flowersNear before looking
+      // up a projected head. A sunflower is stiffer than a daisy.
+      let stiffness=select(select(1.,.62,kind==1),select(.55,.34,kind==3),kind>=2);
+      let headLean=${fast ? 'fieldLean' : 'floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)'}*stiffness;
+      q-=headLean*headH;
+      headH*=1.-.42*min(dot(headLean,headLean),1.3);` :
+      `if (strokes > 0.0) { q = q - ${fast ? 'fieldLean' : 'floraLean(xz + F.world.xy, flWind(xz, wv), F.drift.xy)'} * tall; }`}
       // (a giant's head stands its height over the ground: it is read where the line of sight passes at that height,
       // so the heads slide over the land as the eye moves, as things standing up do, and a field looked at aslant
       // rises over the ground behind it. Once a pixel is as wide as they are tall it no longer shows)
@@ -1276,7 +1284,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
           if (select(B.x * ${blossomDensity}, smoothstep(0.0, 0.45, B.x), kind > 0) <= 0.01 + 0.98 * flHash(g, 13u + seed)) { continue; }
           let r4 = flHash(g, 14u + seed);
           let mid = (vec2f(g) + vec2f(0.1 + 0.8 * flHash(g, 11u + seed), 0.1 + 0.8 * flHash(g, 12u + seed))) * cs;
-          let rad = headR * (0.72 + 0.6 * r4) * select(1.0, 0.82, kind == 1);
+          ${fieldLight ? `// Same seed, plant size and head variation as the mesh.
+          let size=select(.72+.60*r4,.82+.36*r4,kind>0);
+          let rad=headR*size*(.85+.30*fract(r4*13.7))*select(1.,.82,kind==1);` :
+          'let rad = headR * (0.72 + 0.6 * r4) * select(1.0, 0.82, kind == 1);'}
           let dd = distance(q, mid);
           var a = 1.0 - smoothstep(rad * 0.7, rad, dd);
           ${wild ? `if(kind==0){
@@ -1352,7 +1363,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         // species. Subpixel patches converge to their mean colour.
         let openPetals=smoothstep(.30,.79,.46*speck+.54*ribbon);
         let bed=mix(openPetals,.36,smoothstep(.86,3.4,px));
-        let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);
+        ${fieldLight ? `// Preserve scattered groups in the 100–300 m view without
+        // turning the spaces between them into a solid colour.
+        let flecks=(.022+.39*bed*bed)*patchWeight*min(1.,1.42*B.x);` :
+        'let flecks=(.014+.28*bed*bed)*patchWeight*min(1.,1.42*B.x);'}
         ${breeze ? `// Filter the colour boundary as more roots share a pixel.
         let cuts=smoothstep(tone-vec2f(.13),tone+vec2f(.13),vec2f(nMid.b));
         let localColour=mix(c0,mix(c1,c2,cuts.y),cuts.x);
@@ -1383,7 +1397,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
         : `fcol=mix(fcol,driftColour*(0.83+0.36*ribbon),patchWeight*0.53);
         cover=max(cover,patchWeight*(0.13+0.23*ribbon));`}
       } else {
-        cover*=1.0+0.19*(1.0-fine);
+        ${fieldLight ? `// Keep irregular groups of stems in the distance,
+        // without drawing a smooth disk at the boundary of a field.
+        let openings=smoothstep(.26,.67,nMid.g*.53+nFar.b*.27+nNear.a*.20);
+        let clusters=mix(.32,1.18,openings);
+        cover*=mix(1.,clusters,1.-fine);` : 'cover*=1.0+0.19*(1.0-fine);'}
       }` : ''}
       let atFeet = inSquare${wild ? '' : ` * select(${meadow ? '1.0 - 0.45*smoothstep(8.0, 34.0, dist)' : '1.0 - smoothstep(5.0, 15.0, dist)'}, 1.0, kind > 0)`};
       fcol = mix(fcol, stems * 0.9, atFeet); cover *= 1.0 - 0.35 * atFeet;
@@ -1612,7 +1630,13 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
     // Match exposure without dividing away most of the material grain.
     let pbrMatch = pbrLin * clamp((cLum / pbrLuma) * ${transport?'0.63 + 0.39':'0.82 + 0.24'}, 0.36, 1.80) * (0.88 + 0.24 * nFar.r);
     let pbrTint = c * clamp(pbrLuma * 2.8, 0.38, 1.48);
-    c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);
+    ${fieldLight ? `// The packed height and occlusion are already mip-filtered.
+    // Keep their relief in the albedo when matching the local exposure,
+    // then hand back to the hillside colours before the texture ends.
+    let localRelief=clamp((pb.h-.5)*.40-(1.-pb.ao)*.21,-.21,.17);
+    let material=mix(pbrTint,pbrMatch,.68)*(1.+localRelief);
+    c=mix(c,material,pbrK*pAlbW);` :
+    'c = mix(c, mix(pbrTint, pbrMatch, 0.68), pbrK * pAlbW);'}
     // Marigold AI surface normal perturbation (oriented in wind space on sand, world space on terrain/cliffs)
     let pNx = pb.nrm.x * pNrmW * pbrK;
     let pNz = pb.nrm.y * pNrmW * pbrK;

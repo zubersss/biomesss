@@ -13,7 +13,7 @@
 import { renderPipeline, computePipeline, layout, bindGroup, L } from './util.js';
 import { FRAME, SKY } from './wgsl/common.js';
 import { wildlife, village, meadow, fields, swath, rooted, wild, lantern, sward, breeze } from '../core/mobile.js';
-import { bladeBend, bladeColour, bladeSurface } from './wgsl/breeze.js';
+import { bladeBend, bladeColour, bladeSurface, fieldLight } from './wgsl/breeze.js';
 import { fieldBlades, fieldCup, fieldRays, fieldSpray, down, stemLeaves } from './meadow-forms.js';
 import petals from './petals.json' with {type:'json'};
 import { meadowModel } from './village-models.js';
@@ -476,10 +476,12 @@ struct VOut {
     hl = vec3f(ac.x + f.x * al2, hl.y * cos(tilt) - al * sin(tilt), ac.y + f.y * al2);
   }
   if (part == 1 || part == 2) { hl.y -= dot(hl.xz, lean) * 0.6 * (1.0 - flat); }          // the head turns the way it leans
+  ${fieldLight ? `// The simulation already eases giants out of the camera's
+  // sightline. Keep the attached head at the scale of its stalk.` : `
   // a giant's head right in front of the eye draws in, so that walking among them does not fill the picture with one
   if ((part == 1 || part == 2) && kind >= 1 && kind <= 3) {
     hl *= smoothstep(1.1, 3.2, distance(vec3f(i0.x + foot.x + side.x, i0.y + y, i0.z + foot.y + side.y), F.cam.xyz));
-  }
+  }`}
   let world = vec3f(i0.x + foot.x + side.x + hl.x * head, i0.y + y + hl.y * head, i0.z + foot.y + side.y + hl.z * head);
   o.pos = toClip(world);
 
@@ -552,6 +554,13 @@ struct VOut {
     else if (part == 1) { c = ${fields ? 'mix(vec3f(.87,.22,.009),vec3f(1.0,.72,.052),a2.w)' : village ? 'vec3f(0.87, 0.49, 0.046)' : 'vec3f(1.0, 0.70, 0.03)'} * mix(0.78, 1.10, a2.w) * (0.92 + 0.14 * r2); }
     else { c = ${fields ? 'mix(vec3f(.038,.012,.006),vec3f(.23,.087,.012),a2.w)' : 'mix(vec3f(0.13, 0.07, 0.025), vec3f(0.44, 0.26, 0.07), a2.w * a2.w)'}; }
   }
+  ${fieldLight ? `// Use the tilt of each petal in the light. The seed and
+  // detachment order remain fixed, even when the petal blows away.
+  if(part==1 && kind!=1){
+    let edge=clamp(a2.w,0.,1.);
+    let rim=dot(hl.xz,F.sunDir.xz)*.15+hl.y*.16;
+    c*=.95+.10*a2.y+edge*rim;
+  }` : ''}
   c = mix(c, vec3f(0.40, 0.29, 0.12) * (0.7 + 0.3 * f32(part == 1)), smoothstep(0.05, 0.5, scorch) * 0.85);     // dried
   c = mix(c, vec3f(0.03, 0.028, 0.026), smoothstep(0.5, 0.95, scorch));                                          // charred
   c = mix(c, vec3f(0.82, 0.90, 1.0), frost * 0.7);                                                               // frosted

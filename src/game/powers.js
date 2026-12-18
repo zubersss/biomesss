@@ -1697,7 +1697,7 @@ export class Powers {
   }
   // URL previews release one ordinary cast. The pulse fades on its own,
   // and picking a new power, casting or changing maps works as usual.
-  previewFlow(kind,x,z,y,launch=false){
+  previewFlow(kind,x,z,y,launch=false,radius=15){
     const wh=kind===WIND;
     if(!wh&&kind!==GRAVITY)return;
     if(wh && launch){
@@ -1706,7 +1706,7 @@ export class Powers {
       return;
     }
     const show=!wh && this.particleBall?.enabled;
-    const p=this._pulse(show?5:12,x,z,15,wh?1:4,0,0,wh?38:32,wh?1:2,y,1,x,z,0,true,false,true);
+    const p=this._pulse(show?5:12,x,z,radius,wh?1:4,0,0,wh?38:32,wh?1:2,y,1,x,z,0,true,false,true);
     if(show)p.tag=launch?'previewThrow':'previewDrift';
     else p.tail=2;
   }

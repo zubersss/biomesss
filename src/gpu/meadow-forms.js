@@ -1,6 +1,6 @@
 // Adapted from Quaternius Stylized Nature MegaKit. See tools/aaa/prepare-fields.mjs.
 import shapes from './meadow-shapes.json' with {type:'json'};
-import { sward, breeze } from '../core/mobile.js';
+import { sward, breeze, meadowLight } from '../core/mobile.js';
 
 // The stem joint is shared with the blade. Store across, rise and
 // distance along the rib in the three free leaf attributes. The same
@@ -38,7 +38,13 @@ export function fieldBlades(m,level,wild=false) {
     const width=(breeze && wild ? [.033,.041,.052] : sward && wild ? [.029,.038,.052] : wild ? [.024,.032,.043] : [.023,.036,.077])[level]*(i%2 ? .84 : 1.10);
     const u=Math.cos(az*.001)*width,v=Math.sin(az*.001)*width;
     const height=breeze && wild ? .33+h*.00072 : sward && wild ? .28+h*.00086 : .23+h*.00082;
-    const point=(a,b,t,w,s,seed=0)=>m.vert(a*.00136+u*w,t*height,b*.00136+v*w,s,seed,0,0,0,i,t);
+    // A gentle twist along the rib lets light catch both edges in
+    // a gust. Only the shoulders move, leaving the root and tip shared.
+    const twist=meadowLight && ribbons ? .78*Math.sin(i*2.4+.7) : 0;
+    const point=(a,b,t,w,s,seed=0)=>{
+      const skew=twist*t*w;
+      return m.vert(a*.00136+u*w-v*skew,t*height,b*.00136+v*w+u*skew,s,seed,0,0,0,i,t);
+    };
     const a=point(x,z,0,-1,-1), b=point(x,z,0,1,1);
     if(i<curved) {
       if(ribbons && !level && i<2){
@@ -123,6 +129,15 @@ export function fieldRays(m, sunflower, detail) {
     const tip=1.08-stagger*.12+curl;
     if(detail>0) {
       m.tri(foot,at(-1.08,tip,.018+curl,.95),at(1.08,tip,.065+curl,.86));
+    } else if(meadowLight && breeze) {
+      // Stagger two whorls, folding alternate petals to opposite sides
+      // of the midrib. Keep the projected area of the simpler rays.
+      const lift=.085+.065*stagger+curl, sign=stagger ? -1 : 1;
+      const left=at(-1.30,.70,lift-.048*sign,.65);
+      const right=at(1.30,.72,lift+.048*sign,.69);
+      const shoulder=at(-.75,.94*tip,lift-.065,.90);
+      const end=at(.17,tip,curl-.10+.11*stagger,1);
+      m.tri(foot,left,right);m.tri(left,shoulder,right);m.tri(shoulder,end,right);
     } else {
       const rise=.046+curl+.048*stagger;
       const l=at(-1.35,.69,rise,.59), r=at(1.38,.71,rise+.043,.72);

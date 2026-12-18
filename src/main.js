@@ -530,13 +530,14 @@ async function play(placeId) {
       powers.light.setZone(demo==='localday'?1:2,player.x+25*Math.sin(camera.yaw),player.z-25*Math.cos(camera.yaw),72);
       powers.light.zone[3]=powers.light.phase;
     }
-    if(dawn && !params.has('bench') && ['whirl','gather','throw','tornado','drift'].includes(demo)){
+    if(dawn && !params.has('bench') && ['whirl','gather','throw','tornado','drift','great'].includes(demo)){
       const kind=demo==='whirl'||demo==='tornado' ? WIND : GRAVITY;
       const low=demo==='tornado'||demo==='drift';
       const d=low?13:25,x=player.x+d*Math.sin(camera.yaw),z=player.z-d*Math.cos(camera.yaw);
-      powers.previewFlow(kind,x,z,map.solidAt(x,z),demo==='throw'||demo==='tornado');
-      if(!low && !player.flying){player.takeOff();player.y+=7;player.altitude=7;player.flyBlend=1;player.vy=0;}
-      touch.setSel(kind);camera.pitch=low?(kind===WIND?-.072:-.145):(kind===WIND?-.10:.12);
+      const wide=demo==='great';
+      powers.previewFlow(kind,x,z,map.solidAt(x,z),demo==='throw'||demo==='tornado',wide?50:15);
+      if(!low && !wide && !player.flying){player.takeOff();player.y+=7;player.altitude=7;player.flyBlend=1;player.vy=0;}
+      touch.setSel(kind);camera.pitch=low||wide?(kind===WIND?-.072:-.145):(kind===WIND?-.10:.12);
     }
     world.castKind = world.castTap = -1; world.castCharge = 0; scene.playerDt = 1 / 30;
     // let the world settle before it is seen: sand left too steep comes to rest, shadows cross the map
@@ -1111,7 +1112,7 @@ async function startBenchmark(kind) {
         ...(dawn ? [`Gather · carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(dawn ? [`Particle detail · dense=${+dense} selfgravity=${+!casterSafe}`] : []),
         ...(dense ? [`Peak carried · ${engine.sim.peakCarried} simulated · peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : []),
-        ...(engine.sim.powderPipeline ? [`Independent grains · limit ${engine.sim.particleSlots-engine.sim.maxParticles} · peak live ${engine.sim.powderPeak} · peak under force ${engine.sim.powderBound} · current ${engine.sim.powderAlive}`] : []),
+        ...(engine.sim.powderPipeline ? [`Independent grains · limit ${engine.sim.particleSlots-engine.sim.maxParticles} · peak live ${engine.sim.powderPeak} · peak under force ${engine.sim.powderBound} · current ${engine.sim.powderAlive}${engine.sim.powderClock?' · 4 banks · 102400 points max · 30 s drift':''}`] : []),
         ...(dense ? [`Gather and Whirl · swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} · peak groups ${engine.sim.peakTufts} · ${FLECKS} flecks per texture${surge?' or '+SAND_FLECKS+' on sand':''} (shared motion)`] : []),
         ...(engine.skyBudget ? [`Cloud ray savings · peak level ${engine.skyBudget.peak}/2 · finish ${engine.skyBudget.level}/2`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),

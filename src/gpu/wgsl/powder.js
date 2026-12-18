@@ -1,16 +1,15 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {fineDust,lantern} from '../../core/mobile.js';
+import {longDrift,lantern} from '../../core/mobile.js';
 import {FRAME} from './common.js';
-
-export const BASE_POOL=65536;
-export const POWDER_COUNT=fineDust?102400:0;
+import {driftStep} from './drift.js';
+import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
 
 // Uses the particle stage's existing terrain and power bindings. Life
 // encodes three states: tucked in the ball (8), in a column (4), or
 // loose with seconds left (0..3). Material and brightness share kind.
-export const powderStep=/* wgsl */`
+export const powderStep=longDrift ? driftStep : /* wgsl */`
 var<workgroup> living:atomic<u32>;
 var<workgroup> boundGrains:atomic<u32>;
 fn powder(id:u32){
@@ -182,11 +181,25 @@ ${FRAME}
 ${struct}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
-@vertex fn vs(@builtin(vertex_index) i:u32)->GrainVertex{
+${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
+  let bank=vertex%${BANKS}u;
+  let slot=vertex/${BANKS}u;
+  // Preserve the resident layer. Move the sampling window through all
+  // other IDs, feathering the entering and departing edges for continuity.
+  let keep=slot<${RESIDENT}u;
+  let start=(tick*${SAMPLE_ADVANCE}u)%${BANK_SIZE-RESIDENT}u;
+  let local=select(${RESIDENT}u+((slot-${RESIDENT}u+start)%${BANK_SIZE-RESIDENT}u),slot,keep);
+  let i=${BASE_POOL}u+bank*${BANK_SIZE}u+local;
+  let edge=f32(min(slot-${RESIDENT}u,${DRAW_BANK}u-1u-slot));
+  let windowFade=select(smoothstep(0.,2350.,edge),1.,keep);
+  let age=f32((tick+${BANKS}u-bank)%${BANKS}u)*clamp(F.misc.y,0.,.045);
+`:`@vertex fn vs(@builtin(vertex_index) i:u32)->GrainVertex{`}
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  o.clip=toClip(p.pos);
+  ${longDrift?`let pos=p.pos+p.vel*age;
+  o.clip=toClip(pos);
+  if(o.clip.w<=.35 || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}`:'o.clip=toClip(p.pos);'}
   let mat=i32(p.kind);
   let variation=fract(f32(i)*.618034);
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);
@@ -195,12 +208,22 @@ struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
   if(mat==4){tint=mix(vec3f(.08,.19,.025),vec3f(.49,.55,.12),variation);}
   if(mat==5){tint=mix(vec3f(.98,.11,.025),vec3f(1.,.71,.16),variation);}
   if(mat==6){tint=vec3f(.40,.68,.86);}
+  ${longDrift?`if(mat==7){tint=mix(vec3f(.18,.09,.045),vec3f(.50,.31,.155),variation);}
+  if(mat==5){tint=F.flora[min(2,i32(variation*3.))].rgb;}
+  if(mat==8){tint=vec3f(.96,.94,.80);}
+  if(mat==9){tint=mix(vec3f(.42,.16,.026),vec3f(1.,.71,.09),variation);}
+  if(mat==4){tint=mix(F.grass[0].rgb,F.grass[1].rgb,variation)*vec3f(.93,.99,.87);}
+  if(p.life==32.){tint=vec3f(.97,.79,.43);}`:''}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
   var rgb=tint*light*shade;
   ${lantern?'if(F.lamp.w>0.){rgb+=tint*lampFill(p.pos);}':''}
-  let density=select(.16,.095,p.life==4.);
-  let alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);
+  ${longDrift?`// Match integrated opacity as the point sample shrinks.
+  let density=select(.535,.28,p.life==36.);
+  let tail=select(.30,.44,(mat>=2 && mat<=5) || mat>=8);
+  let alpha=windowFade*smoothstep(.6,3.5,o.clip.w)*(1.-smoothstep(112.,220.,o.clip.w))*
+    smoothstep(0.,3.4,p.life)*select(tail,density,p.life>=36.);`:`let density=select(.16,.095,p.life==4.);
+  let alpha=smoothstep(.45,3.,o.clip.w)*smoothstep(0.,.55,p.life)*select(.26,density,p.life>=4.);`}
   o.rgba=vec4f(rgb*alpha,alpha);
   return o;
 }

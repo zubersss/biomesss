@@ -2,7 +2,8 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } fro
 import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry, casterSafe, dense } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
-import { POWDER_COUNT, powderStep } from './powder.js';
+import { powderStep } from './powder.js';
+import { POWDER_COUNT, BANKS } from '../powder-clock.js';
 import { swarm, fastCast, surge } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
@@ -30,7 +31,8 @@ export const SIM_FAR = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 1
 export const SIM_SPLASH = SIM_FAR + 16;                                                   // and `splash` (from build 1064)
 export const SIM_CARRY = SIM_SPLASH + 8 + (localForces ? 12 : 0);
 export const SIM_SWEEP = SIM_CARRY + (particleCarry ? 12 : 0);
-export const SIM_LIVE = SIM_SWEEP + (swarm ? 4 : 0) + (columns ? 16 : 0);
+export const SIM_POWDER = SIM_SWEEP + (swarm ? 4 : 0);
+export const SIM_LIVE = SIM_POWDER + (BANKS>1 ? 8 : 0) + (columns ? 16 : 0);
 export const SIM_FLOATS = SIM_LIVE + (columns ? 936 : 0);
 export const SIM_FOGS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32 + 12;        // where `fogs` starts
 export const SIM_MORE = SIM_FOGS + 32;                                                    // and `more`
@@ -46,7 +48,7 @@ export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32; 
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
-export const CENSUS_SLOTS = POWDER_COUNT ? 34 : 32;
+export const CENSUS_SLOTS = POWDER_COUNT ? 32+2*BANKS : 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
 // ?impact=0 keeps the build 1124 response, independently of ?sand=0.
 export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('impact') !== '0';
@@ -125,6 +127,7 @@ struct Sim {
   ${localForces?'reach : array<vec4f, 3>,':''}
   ${particleCarry?'ball : vec4f, hold : vec4f, travel : vec4f,':''}
   ${swarm?'whirlStep : vec4f,':''}
+  ${BANKS>1?'grainTravel : vec4f, grainWhirl : vec4f,':''}
   ${columns?`shelter : array<vec4f, 4>,
   fieldLut : array<vec4u, 234>,`:''}
 }

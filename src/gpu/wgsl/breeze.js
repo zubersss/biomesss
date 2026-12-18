@@ -1,3 +1,12 @@
+import { breeze, meadowLight } from '../../core/mobile.js';
+
+export const fieldLight = meadowLight && breeze;
+
+// Use identical pigment and gust thresholds on the actual blade and the
+// cover left at its feet. This also keeps the outer ring a match in flight.
+const oatTip = 'mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)';
+const crest = lean => `smoothstep(.12,.51,length(${lean}))`;
+
 // One moving wind field for the flower stems, the three grass meshes and
 // the meadow on the terrain. q and drift are both in world metres.
 export const fieldWind = /* wgsl */`
@@ -43,16 +52,16 @@ export const bladeBend = /* wgsl */`
 // projected width falls below a pixel, before the terrain takes over.
 export const bladeColour = /* wgsl */`
     let straw=i3.x;
-    let crest=smoothstep(.12,.51,length(i1.xy));
+    let crest=${crest('i1.xy')};
     let farBlade=smoothstep(.009,.080,distance(i0.xyz,F.cam.xyz)*F.misc.w);
     let dry=straw*(.62+.38*straw);
     let base=mix(F.grass[0].rgb,F.grass[1].rgb,dry);
     let stem=mix(base*vec3f(.37,.50,.72),base*vec3f(1.26,1.44,.96),smoothstep(.01,.91,t));
-    let tip=mix(vec3f(.401,.595,.064),vec3f(.85,.636,.181),dry);
+    let tip=${fieldLight ? oatTip : 'mix(vec3f(.401,.595,.064),vec3f(.85,.636,.181),dry)'};
     let shoulder=smoothstep(.44,1.04,t);
     let band=crest*(.70+.30*i3.y);
     let lit=mix(stem,tip,(.065+.80*band)*shoulder);
-    let tuft=mix(base,tip,.10+.30*band);
+    let tuft=mix(base,tip,${fieldLight ? '.085+.40*band' : '.10+.30*band'});
     c=mix(lit*(.88+.19*r2+.06*r),tuft,farBlade*.84);
     c*=.78+.43*crest;
     c=mix(c,mix(tip,vec3f(.79,.605,.21),.46),hl0.y*(.39+.38*straw)*(1.-farBlade));
@@ -65,7 +74,10 @@ export const bladeSurface = /* wgsl */`
     let t=v.uv.y;
     let keel=1.-smoothstep(.02,.34,x);
     let tipLight=smoothstep(.52,1.02,t);
-    let shade=1.+v.uv.w*(.075*keel-.115*x*x+.064*tipLight);
+    ${fieldLight ? `// A folded blade has a lighter and darker flank. Keep the fold
+    // on its own side as the grass turns, then filter to the mean.
+    let shade=1.+v.uv.w*(.108*keel-.12*x*x+.069*tipLight+.085*v.uv.x);` :
+    'let shade=1.+v.uv.w*(.075*keel-.115*x*x+.064*tipLight);'}
     return vec4f(v.color*shade+v.airA,1.);`;
 
 // Keep the same band of light on the soil between blades and in flight.
@@ -73,7 +85,7 @@ export const bladeSurface = /* wgsl */`
 // follows the lean and fades before reaching the distant shader.
 export const fieldSurface = /* wgsl */`
       let windSpeed=length(wnd);
-      let nearWave=smoothstep(.133,.567,length(fieldLean));
+      let nearWave=${fieldLight ? crest('.90*fieldLean') : 'smoothstep(.133,.567,length(fieldLean))'};
       var wave=nearWave;
       if(px>.85){
         let broad=meadowFront(gw-F.drift.xy)*smoothstep(.2,5.5,windSpeed);
@@ -85,7 +97,48 @@ export const fieldSurface = /* wgsl */`
       let coverage=smoothstep(.02,.12,gk)*(.2+.8*alive)*(1.-rockAmt*(1.-grown))*
         (1.-sandCover*(1.-grown))*(1.-smoothstep(.7,1.3,slope))*(1.-smoothstep(1.5,3.,abs(E.y)));
       if(bare && coverage>.001) {
-        let dry=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.25+
+        ${fieldLight ? `// Mirror the wetness and dryness of the grass compute shader.
+        // nMid supplies filtered short-scale variation in place of the
+        // random per-stem term, so the pattern stays fixed while flying.
+        let drySoil=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.30+
+          (nMid.g-.5)*.12+clamp(hollow*.08,-.25,.25)+farDry,0.,1.);
+        let growth=mix(drySoil,.12,.85*ovg);
+        let straw=clamp(growth*growth*1.18+.05-.18*wet,0.,1.);
+        let dry=straw*(.62+.38*straw);
+        let green=mix(F.grass[0].rgb,F.grass[1].rgb,dry);
+        let tip=${oatTip};
+        let thickness=smoothstep(.06,.56,gk)*alive;
+        let slopeLight=clamp(dot(n,F.sunDir.xyz),0.,1.);
+        // Sheaves carry through at altitude. Their brighter shoulders
+        // follow the wind, but the shaded roots stay on the same hillside.
+        let sheaf=.52*nMid.g+.30*nFar.r+.18*nMid.a;
+        let ridge=gustK*(1.-.36*meadowDistance);
+        let shoulder=smoothstep(.33,.75,sheaf+.15*ridge);
+        let brush=(.085+.40*ridge)*thickness;
+        var gc=mix(green,tip,brush);
+        gc*=.56+.29*slopeLight+.14*shoulder+.31*ridge;
+        let textureBand=mix(nMid.b,nFar.b,meadowDistance);
+        let tuft=(textureBand-.5)*.37+(nMid.r-.5)*.18;
+        // Resolve long bands at flying height instead of enlarging a
+        // single blade. The packed low-frequency noise bends each band.
+        let across=dot(gw,vec2f(-.32,.51))+(nFar.r-.5)*6.5+(nMid.g-.5)*2.3;
+        let sweep=.5+.5*sin(across+1.2*wave);
+        let litBand=shoulder*sweep*thickness*smoothstep(.09,.42,px)*(1.-smoothstep(1.6,4.,px));
+        gc=mix(gc,tip*(.66+.28*slopeLight),litBand*.24);
+        var fibres=(nNear.g-.5)*.21;
+        if(px<.52){
+          let root=gw-fieldLean*(.11+.56*gk);
+          // The long axis spans 96 noise texels per metre. px measures
+          // both ground axes. Use its half width to avoid crawling lines.
+          let comb=textureSampleLevel(tNoise,sTri,vec2f(.076*root.x+.027*root.y,.35*root.y-.132*root.x),log2(max(1.,px*48.)));
+          fibres+=(dot(comb.ba,vec2f(.72,.28))-.5)*(.77+.24*ridge);
+        }
+        gc*=1.+tuft+fibres*(1.-smoothstep(.08,.52,px));
+        // Only occlude the roots. Tinting a whole camera-centred disc
+        // made a shadow travel over the hills as meshes came and went.
+        let roots=thickness*(1.-smoothstep(.015,.16,px));
+        gc*=vec3f(1.)-vec3f(.23,.17,.12)*(roots*(1.-.5*ridge));
+        ` : `let dry=clamp(.42+(flNoise(gw/173.,57u)-.5)*.7+(flNoise(gw/31.,55u)-.5)*.25+
             (nMid.g-.5)*.085+clamp(hollow*.076,-.22,.22)+farDry,0.,1.);
         let straw=clamp(dry*dry*1.18+.05-.18*wet,0.,1.);
         let gold=mix(straw*(.62+.38*straw),.12,.85*ovg);
@@ -108,7 +161,7 @@ export const fieldSurface = /* wgsl */`
           let strands=comb.b*.72+comb.a*.28;
           gc*=1.+(strands-.5)*(.64+.19*ridge)*(1.-smoothstep(.11,.52,px));
         }
-        gc=mix(gc,green*vec3f(.52,.65,.73),.72*under);
+        gc=mix(gc,green*vec3f(.52,.65,.73),.72*under);`}
         gc*=1.-.17*lay;
         c=mix(c,gc,coverage);
       }

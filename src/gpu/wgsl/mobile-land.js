@@ -3,7 +3,7 @@
 // All offsets are in world space. The three existing filtered noise samples
 // carry both colour and shape, so distant details die away at their mip.
 import { fields, swath, wild, lantern, sward, breeze } from '../../core/mobile.js';
-import { fieldSurface } from './breeze.js';
+import { fieldSurface, fieldLight } from './breeze.js';
 
 export const fieldColour = breeze ? fieldSurface : /* wgsl */`
       let windSpeed=length(wnd);
@@ -94,7 +94,12 @@ export const fieldStrokes = /* wgsl */`
       // in hand. Retain individual flower positions in the resolved band.
       if (strokes>0.0 && fine<1.0) {
         let fleck=mix(nNear.a,nMid.b,smoothstep(.2,1.4,px));
-        let hue=select(select(c2,c1,fleck<tone.y),c0,fleck<tone.x);
+        ${fieldLight ? `// Resolve the colour mixtures before a single camera
+        // movement can flip an entire flower from one species to another.
+        let blend=vec2f(.04+.12*min(px,1.));
+        let bandMix=smoothstep(tone-blend,tone+blend,vec2f(fleck));
+        let hue=mix(c0,mix(c1,c2,bandMix.y),bandMix.x);` :
+        'let hue=select(select(c2,c1,fleck<tone.y),c0,fleck<tone.x);'}
         var sc=mix(fcol,hue,select(.42,.8,kind>0))*(.84+.32*nNear.g);
         if(kind>0) {
           let petals=smoothstep(.24,.68,nMid.b*.6+nNear.a*.4);

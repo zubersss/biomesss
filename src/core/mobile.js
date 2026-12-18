@@ -103,6 +103,11 @@ export const steadyTrees = preview('steadytrees');
 export const softGrade = dawn && preview('softgrade');
 export const firefly = lantern && preview('firefly');
 export const fineDust = surge && preview('points');
+const release21 = name => (q.get(name) ?? (!q.has('v') || Number(q.get('v')) >= 1221 ? '1' : '0')) !== '0';
+export const longDrift = fineDust && release21('longdrift');
+export const wildHerd = release21('wildherd');
+export const meadowLight = release21('meadowlight');
+export const villageDetail = release21('villagedetail');
 export const skyRelief = swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
   (!q.has('bench') || q.get('bench')==='flow') && q.get('skyrelief')!=='0';
 export const casterSafe = dawn && (q.get('selfgravity') ?? (q.get('v') === '1216' ? '1' : '0')) !== '1';

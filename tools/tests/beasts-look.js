@@ -73,6 +73,11 @@ if (sets.includes('kinds')) {
   line([{ kind: 15, seed: 0.3 }, { kind: 14 }, { kind: 13 }, { kind: 17 }].map(o => ({ yaw: side - 0.25, ...o })), 3.2, 2);
   await view('kinds2', ...at(0, 0), Y, 0.08, 10);
 }
+if (sets.includes('kin')) {
+  clear();
+  line([{ kind: 12, seed: 0.2 }, { kind: 19, seed: 0.3 }, { kind: 20, seed: 0.4 }].map(o => ({ yaw: side - 0.35, ...o })), 1.65, 1);
+  await view('kin', ...at(0, 0), Y, 0.18, 4.3);
+}
 if (sets.includes('gaits')) {
   const k = +(prm.get('kind') || 15), tv = TROT[k] || 2.5, L = { 10: 1.7, 11: 1.4, 12: 1.3, 13: 2.6, 14: 2.8, 15: 2.4, 17: 2.0, 19: 1.4 }[k] || 2;
   for (const ph of (prm.get('phases') || '0.5,2.4').split(',').map(Number)) {

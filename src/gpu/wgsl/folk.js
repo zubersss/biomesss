@@ -2,8 +2,8 @@
 // game writes for each one, and the table of animal shapes). Each family is one mesh drawn once for all of its
 // members; the vertex shader poses each copy from its row of numbers. Colours come from rules per part, not from
 // pictures: two colours per part and a line between them (the split), so a sleeve ends in a hand and a hoof is dark.
-import { wildlife, village, homes, wallCore, packing, lantern } from '../../core/mobile.js';
-import { tailoring, architecture, paving, villageMap } from './settlement.js';
+import { wildlife, village, homes, sameHomes, villageDetail, wallCore, packing, lantern } from '../../core/mobile.js';
+import { tailoring, architecture, paving, villageMap, housePalette, houseFinish } from './settlement.js';
 import { FRAME, SKY, FIELD_READ } from './common.js';
 import { LAND_WGSL } from './painted.js';
 
@@ -1229,6 +1229,7 @@ ${wildlife ? `@fragment fn fs(v : CVOut) -> @location(0) vec4f {
 `;
 
 // ---------------------------------------------------------------------------------------------------------------
+const detailedHomes = homes && villageDetail;
 // Houses: one mesh holding every style (and a heap of rubble every house shares); a house shows its own style's
 // parts. Each style is built at a size of its own (CANON) and stretched to the house's width, depth and wall height
 // (roofs keep their pitch). Vertex: position (m, at the style's own size), part, style (-1: the rubble), zone (how
@@ -1239,6 +1240,7 @@ export const HOUSES = /* wgsl */`
 ${HEAD}
 ${ART_BIND}
 ${villageMap}
+${detailedHomes ? housePalette : ''}
 struct HOut {
   ${homes ? '@location(11) sheet : vec3f,' : ''}
   @builtin(position) pos : vec4f,
@@ -1318,7 +1320,9 @@ fn canon(style : i32) -> vec3f {
   let wpos = h0.xyz + toWorld(q, h0.w);
   o.pos = toClipWhole(wpos, h0.xyz);
   o.world = wpos; o.loc = loc;
-  o.info = vec4f(f32(style), f32(part), seed, dmg);
+  // Prairie rows can use a lodge in place of a courtyard. The visible
+  // model determines both the finish and the shape of a cut through it.
+  o.info = vec4f(f32(${detailedHomes ? 'select(style,own,a.w>2.)' : 'style'}), f32(part), seed, dmg);
   o.fx = vec4f(clamp(h2.z, 0.0, 1.0), clamp(h2.w, 0.0, 1.0), clamp(h3.x, 0.0, 1.0), clamp(h3.y, 0.0, 1.0));
   o.dims = vec4f(W, D, Hw, h0.w);
   o.lit = landLit(wpos);
@@ -1366,6 +1370,7 @@ fn pane(u : f32, y : f32, cu : f32, hw : f32, y0 : f32, y1 : f32) -> f32 {
     let foot=mix(0.48,1.0,smoothstep(-0.12,0.62,L.y));
     let eaves=select(1.0,1.0-0.22*smoothstep(0.65,1.0,L.y/Hw),wallish && part==0);
     base=paint*foot*eaves*(0.91+0.17*h1);
+    ${detailedHomes ? houseFinish : ''}
     glowAt=select(0.0,0.85,wallish && L.y>0.4 && L.y<Hw && paint.g<0.07);
   } else {` : ''}
   let stone = vec3f(0.47, 0.45, 0.42) * mix(0.85 + 0.3 * hash1(floor(L.y / 0.22) * 7.0 + floor(u / 0.35 + 0.5 * fract(L.y / 0.44)) * 3.0), 1.0, smoothstep(0.08, 0.16, pwG));
@@ -1751,6 +1756,7 @@ fn vLit(w : vec3f) -> f32 { return select(1.0, landLit(w), outsideBy(w.xz) < -8.
 // wall height, style | its own number, snow on the roof, soot, - | chimney x, z (in its frame), top y, -
 export const FAR_HOUSES = /* wgsl */`
 ${VILLAGE_HEAD}
+${detailedHomes && sameHomes ? housePalette : ''}
 struct FOut {
   @builtin(position) pos : vec4f,
   @location(0) world : vec3f,
@@ -1759,8 +1765,11 @@ struct FOut {
 }
 @vertex fn vs(@location(0) a : vec4f, @location(1) h0 : vec4f, @location(2) h1 : vec4f, @location(3) h2 : vec4f, @location(4) h3 : vec4f) -> FOut {
   var o : FOut;
-  let style = i32(h1.w + 0.5); let part = i32(a.w + 0.5);
-  var W = h1.x; var D = h1.y; let Hw = h1.z; var yaw = h0.w;
+  ${detailedHomes && sameHomes ? `// Same seeded house choice as HomeRows.sort.
+  let original = i32(h1.w + .5);
+  let style = select(original, 1, original == 2 && fract(h2.x * 7.13) > .53);` : 'let style = i32(h1.w + 0.5);'}
+  let part = i32(a.w + 0.5);
+  var W = h1.x; var D = h1.y; var Hw = h1.z; var yaw = h0.w;
   // the roof's shape: how high its ridge rises, how far it reaches past the walls, how long the ridge is (half)
   var rise = 0.0; var over = 0.0; var ridge = 0.0;
   if (style == 1) { rise = 2.8 * D / 5.0; over = 0.4; ridge = W * 0.5 + 0.35; }
@@ -1768,6 +1777,14 @@ struct FOut {
   else if (style == 3) { yaw += PI * 0.5; let t = W; W = D; D = t; rise = 3.3 * D / 9.0; over = 0.4; ridge = W * 0.5 + 0.4; }
   else if (style == 5) { rise = 1.5 * W / 5.5; over = 0.23; ridge = 0.0; }
   else { ridge = W * 0.5; }
+  ${detailedHomes && sameHomes ? `// The mapped lodge and hall both have their ridge along local Z.
+  // At village sleep distance use the measured eaves and ridge heights.
+  if (style == 1 || style == 3) {
+    if (style == 1) { yaw += PI * .5; let t = W; W = D; D = t; }
+    ridge = W * .5; over = .12; rise = 1.22 * Hw; Hw *= .58;
+  } else if (style == 6) {
+    rise = 1.94 * Hw; Hw *= .56; over = .12; ridge = 0.;
+  } else if (style == 0) { Hw *= 1.10; }` : ''}
   let dist = distance(F.cam.xyz, vec3f(h0.x, F.cam.y, h0.z));
   if (part == 2 && (h3.z <= 0.0 || dist > 2500.0)) { o.pos = hidden(); return o; }
   let gy = groundY(h0.xz);
@@ -1790,6 +1807,10 @@ struct FOut {
   let seed = h2.x; let k1 = hash1(seed * 7.13); let k2 = hash1(seed * 13.7 + 3.0);
   var wall = vec3f(0.6); var roof = vec3f(0.34, 0.22, 0.17);
   // (adobe is the sand's own colour: from afar a little warmer and darker, with a paler roof, so it shows on sand)
+  ${detailedHomes && sameHomes ? `if (style <= 3 || style == 6) {
+    wall = houseColour(style,false,k1)*.9;
+    roof = houseColour(style,true,k1);
+  } else {` : ''}
   if (style == 0) { wall = select(vec3f(0.74, 0.53, 0.37), vec3f(0.90, 0.86, 0.78), k2 > 0.45) * (0.9 + 0.15 * k1); roof = select(vec3f(0.86, 0.74, 0.60), vec3f(0.94, 0.91, 0.85), k2 > 0.45); }
   else if (style == 1) { wall = vec3f(0.46, 0.31, 0.19) * (0.88 + 0.12 * k1) * 0.9; roof = vec3f(0.30, 0.25, 0.21); }
   else if (style == 2) {
@@ -1808,6 +1829,7 @@ struct FOut {
   }
   // (each roof weathered its own way, as HOUSES has it)
   if (style == 1 || style == 2) { roof *= 0.86 + 0.28 * hash1(seed * 3.31 + 0.7); }
+  ${detailedHomes && sameHomes ? '}' : ''}
   o.col = select(select(wall, roof, part == 1), vec3f(0.47, 0.45, 0.42), part == 2);
   o.info = vec4f(f32(part), clamp(h2.y, 0.0, 1.0), clamp(h2.z, 0.0, 1.0), vLit(wpos));
   return o;
@@ -2193,7 +2215,16 @@ function cutHouses(text) {
   // the eye on the kept side sees only the outside. (Deciding by the middle alone painted a half's outer roof by the
   // ridge with the cut face's colour, above a bowed line, whenever the eye was lower than the ridge: look-1.)
   t = must(t, `@fragment fn fs(v : HOut) -> @location(0) vec4f {`, `// the top of the house's solid at (x, z) of its own frame: the walls' height, under a pitched roof the slope's
-fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32) -> f32 {
+fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32, mapped : bool) -> f32 {
+  ${detailedHomes ? `// Fit the five imported silhouettes in the same scaled coordinates
+  // as the vertices. The lodge ridge runs along Z and the courtyard
+  // ridge sits in the front third of its footprint.
+  if (mapped) {
+    if (style == 0) { return 1.10 * Hw; }
+    if (style == 1 || style == 3) { return Hw * max(.50,1.80-2.44*abs(p.x)/W); }
+    if (style == 2) { return Hw * max(1.13,1.76-1.5*abs(p.z/D+.33)); }
+    if (style == 6) { return Hw * max(.48,2.50-3.88*length(p.xz)/W); }
+  }` : ''}
   if (style == 1) { return Hw + 2.8 * D / 5.0 * (1.0 - 2.0 * abs(p.z) / D); }
   if (style == 2) { return Hw + 2.1 * D / 5.5 * (1.0 - 2.0 * abs(p.z) / D); }
   if (style == 3) { return Hw + 3.3 * W / 9.0 * (1.0 - 2.0 * abs(p.x) / W); }
@@ -2201,21 +2232,22 @@ fn cutRoofTop(style : i32, p : vec3f, W : f32, D : f32, Hw : f32) -> f32 {
   return Hw;
 }
 // is the pixel at p (the eye at e, both in the house's frame) seen through the opening the plane pl left?
-fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, dims : vec4f) -> bool {
+fn cutSeenThrough(pl : vec4f, other : vec4f, e : vec3f, p : vec3f, style : i32, dims : vec4f, mapped : bool) -> bool {
   let de = dot(pl.xyz, e) + pl.w;
   if (de <= 0.0) { return false; }
   let x = mix(e, p, de / max(de - (dot(pl.xyz, p) + pl.w), 1e-5));
   if (dot(other, other) > 0.0 && dot(other.xyz, x) + other.w > 0.0) { return false; }
   let W = max(dims.x, 0.5); let D = max(dims.y, 0.5);
-  return abs(x.x) < W * 0.5 + 0.05 && abs(x.z) < D * 0.5 + 0.05 && x.y < cutRoofTop(style, x, W, D, max(dims.z, 0.3));
+  return abs(x.x) < W * 0.5 + 0.05 && abs(x.z) < D * 0.5 + 0.05 && x.y < cutRoofTop(style, x, W, D, max(dims.z, 0.3), mapped);
 }
 @fragment fn fs(v : HOut) -> @location(0) vec4f {`, label);
   t = must(t, `  if (dot(n, toEye) < 0.0) { n = -n; }\n  let style = i32(v.info.x + 0.5);`, `  if (dot(n, toEye) < 0.0) { n = -n; }${CUT_FS}
   {
     let cs = i32(v.info.x + 0.5); let eye = v.cutp + toLocal(toEye, v.dims.w);
     let mid = vec3f(v.cutp.x / max(v.dims.x, 0.5), (v.cutp.y - v.dims.z * 0.55) / max(v.dims.z, 0.5), v.cutp.z / max(v.dims.y, 0.5));
-    let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims);
-    let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims);
+    let mapped = ${detailedHomes ? 'v.sheet.z > 0.5' : 'false'};
+    let s1 = cutSeenThrough(v.cut, v.cut2, eye, v.cutp, cs, v.dims, mapped);
+    let s2 = two && cutSeenThrough(v.cut2, v.cut, eye, v.cutp, cs, v.dims, mapped);
     if ((s1 || s2) && dot(toLocal(n, v.dims.w), mid) < 0.0) {
       let side=s2 && !s1;
       let normal=normalize(select(v.cutN,v.cutN2,side));

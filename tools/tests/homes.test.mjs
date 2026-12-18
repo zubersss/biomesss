@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {unpackVillage,HomeRows,localOutfit,loadVillage,addHomeLods} from '../../src/gpu/homes.js';
 import {dressPeople} from '../../src/gpu/village-models.js';
-import {HOUSES,PEOPLE,BEASTS,SMALL} from '../../src/gpu/wgsl/folk.js';
+import {HOUSES,HOUSES_CUT,FAR_HOUSES,PEOPLE,BEASTS,SMALL} from '../../src/gpu/wgsl/folk.js';
+import {houseFinish,housePalette} from '../../src/gpu/wgsl/settlement.js';
 
 const site=new URL('../../site/',import.meta.url);
 const file=await readFile(new URL('assets/village-v1.bin',site));
@@ -52,6 +53,24 @@ const vertices=houses.v;
 addHomeLods(houses,lod);
 assert.equal(houses.v,vertices);
 assert.equal(houses.ranges.length,16);
+// All tiers must keep the same atlas layer across a triangle. The
+// fragment shader reads that layer to distinguish props, tile and straw.
+for(const {start,count} of houses.ranges.slice(1)) {
+  const sheet=i=>houses.v[8*houses.idx[i]+6]>>>20;
+  for(let i=start;i<start+count;i+=3){
+    assert.ok(sheet(i)>=1 && sheet(i)<=3);
+    assert.equal(sheet(i),sheet(i+1));
+    assert.equal(sheet(i),sheet(i+2));
+  }
+}
+for(const shader of [HOUSES,HOUSES_CUT]){
+  assert.ok(shader.includes(housePalette));
+  const paint=shader.indexOf('let paint=localPaint(');
+  const finish=shader.indexOf(houseFinish);
+  assert.ok(paint>=0 && paint<finish && finish<shader.indexOf('let soot =',finish));
+}
+assert.ok(FAR_HOUSES.includes(housePalette));
+assert.doesNotMatch(FAR_HOUSES,/tArtNrm|tVillage/);
 for(let i=6;i<16;i++){
   const {count,start}=houses.ranges[i];
   assert.ok(count<=3*(i>10?250:600));
@@ -76,6 +95,17 @@ for(const y of [0,200,410]){
   }
 }
 assert.equal(split.ends.at(-1),8);
+// Two prairie rows with the same gameplay style and different seeds
+// must retain the selected model after a cut and on both LOD changes.
+for(const [seed,model] of [[.16,3],[.23,2]]) {
+  rows[7]=2; rows[8]=seed; parts.set(rows.subarray(0,16));
+  for(const [tier,d] of [0,140,350].entries()){
+    intact.sort(rows,1,0,d,0);
+    split.sort(parts,1,0,d,0);
+    assert.equal(intact.slot[0],model+5*tier);
+    assert.equal(split.slot[0],intact.slot[0]);
+  }
+}
 assert.deepEqual(Array.from(sort.ends),[1,1,1,1,1,1]);
 const pose=new Float32Array(48);
 for(let i=0;i<4;i++){pose[47]=(i&1)*512;pose[5]=i>1?.05:0;assert.equal(localOutfit(pose,0),i);}

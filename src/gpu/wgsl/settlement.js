@@ -100,6 +100,67 @@ export const architecture = /* wgsl */`
     base=mix(base,paint,detailK);
   }`;
 
+// The coarse mesh and the atlas converge on these colours once the
+// projected UVs cover several unrelated charts. Colours are linear.
+export const housePalette = /* wgsl */`
+fn houseColour(style:i32, roof:bool, age:f32) -> vec3f {
+  var plaster=vec3f(.50,.433,.32);
+  var covering=vec3f(.292,.201,.080);  // sun-dried thatch
+  if (style==0) {
+    plaster=vec3f(.65,.435,.246); covering=vec3f(.71,.54,.35);
+  } else if (style==2) {
+    plaster=vec3f(.60,.485,.338); covering=vec3f(.084,.080,.083);
+  } else if (style==6) {
+    plaster=vec3f(.391,.304,.211); covering=vec3f(.183,.102,.047);
+  }
+  return select(plaster,covering,roof) * mix(vec3f(.92,.93,.97),vec3f(1.09,1.04,.99),age);
+}`;
+
+// Imported buildings keep the artist's painted windows, doors and roof
+// courses. The legacy window shader uses different footprints. Layer 3
+// below the midline holds loose props, including painted shields.
+export const houseFinish = /* wgsl */`
+    let props=v.sheet.z>2.5 && v.sheet.y>=256.;
+    let tile=style==2 && v.sheet.x<209. && v.sheet.y<234.;
+    let straw=(v.sheet.z<1.5 && v.sheet.y<130. && v.sheet.x<376.) ||
+              (style==6 && v.sheet.x<384. && v.sheet.y<190.);
+    let covering=!props && (tile || straw || (style==0 && ln.y>.65 && L.y>Hw*.55));
+    let height=clamp(L.y/Hw,0.,1.);
+    let distant=smoothstep(.36,.98,pwG);
+    if (!props) {
+      // Lift dark fired clay into blue slate. Retain the painted joints
+      // and vary the wear between houses without moving it as they split.
+      if (tile) {
+        base=base*1.36+vec3f(.012,.016,.022);
+        gloss=.115;
+      } else if (straw) {
+        base*=mix(vec3f(.84,.82,.78),vec3f(1.06,1.01,.92),h2);
+      }
+      let proxy=houseColour(style,covering,h1);
+      base=mix(base,proxy*(.80+.20*height),distant*.84);
+    }
+    // Use the existing WorldArt height and normal planes on the nearest
+    // facades. Anchor the grain to the model before it leans or breaks.
+    // No detail fetch on a distant house or an unloaded WorldArt pack.
+    let dim=textureDimensions(tArtNrm).x;
+    if (!props && pwG<.145 && dim>=32u) {
+      let fine=1.-smoothstep(.035,.145,pwG);
+      let wood=!covering && (paint.g<.112 || paint.r>1.83*paint.g);
+      let masonry=!covering && L.y<.43;
+      let layer=select(select(select(6,7,wood),8,masonry),9,tile || straw);
+      let across=select(vec3f(0.,0.,1.),vec3f(1.,0.,0.),frontish);
+      let axis=select(across,vec3f(1.,0.,0.),abs(ln.y)>.92);
+      let tangent=normalize(axis-ln*dot(axis,ln));
+      let bitangent=cross(ln,tangent);
+      let uv=vec2f(dot(L,tangent),dot(L,bitangent))*.56+vec2f(h1,h2);
+      let lod=max(0.,log2(pwG*.56*f32(dim)));
+      let detail=textureSampleLevel(tArtNrm,sArt,uv,layer,lod);
+      let bump=detail.rg*2.-1.;
+      let perturb=toWorld(tangent*bump.x+bitangent*bump.y,v.dims.w);
+      n=normalize(n+perturb*fine*select(.32,.20,covering));
+      base*=1.+fine*(.25*(detail.a-.5)-.20*(1.-detail.b));
+    }`;
+
 export const paving = /* wgsl */`
     let verge=hw-abs(v.loc.y);
     let roadFade=1.0-smoothstep(0.08,0.28,mpp);

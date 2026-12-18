@@ -1,7 +1,8 @@
 // The engine: owns every GPU resource, steps the simulation and draws the picture.
 // Resources are created during load. Only a surface resize replaces the picture targets.
 import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
-import { BASE_POOL, POWDER_COUNT, powderDraw } from './wgsl/powder.js';
+import { powderDraw } from './wgsl/powder.js';
+import { RESIDENT, drawPowder } from './powder-clock.js';
 import { PARTICLE_STRUCT as GRAIN_STRUCT } from './wgsl/sim.js';
 import { particleDriverError } from './particle-pipeline.js';
 import { readbackPresent } from './device.js';
@@ -906,9 +907,9 @@ export class Engine {
       else mp.draw(4,visiblePool);
       c.draws++; c.tris += (dense ? this.sim.drawnCards : visiblePool) * 2;
       if (grains) { mp.drawIndirect(this.grainIds,0); c.draws++; c.tris+=2*this.sim.census[0]; }
-      if(this.pPowder && this.sim.powderTime>0){
+      if(this.pPowder && (RESIDENT || this.sim.powderTime>0)){
         mp.setPipeline(this.pPowder);
-        mp.draw(POWDER_COUNT,1,BASE_POOL);
+        drawPowder(mp,this.sim);
         c.draws++;
       }
     }

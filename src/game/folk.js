@@ -59,7 +59,7 @@
 // window moves. What befell a village (houses broken or burnt, people swallowed, what it knows) is remembered for as
 // long as the game runs.
 import { clamp, smoothstep } from '../core/math.js';
-import { orbit, packing } from '../core/mobile.js';
+import { orbit, packing, wildHerd } from '../core/mobile.js';
 import { roofSnow } from '../core/roof-snow.js';
 import { columnAir,carryArc } from '../core/orbit.js';
 import { FOLK_POINTS, FOLK_OUT } from '../gpu/wgsl/sim.js';
@@ -340,8 +340,8 @@ export class Folk {
     return best;
   }
   // Whether the roofs of a village at (x, z) show over the land from a person standing at (sx, sz)
-  _inSight(sx, sz, x, z) {
-    const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + 4;
+  _inSight(sx, sz, x, z, height = 4) {
+    const m = this.map, y0 = m.solidAt(sx, sz) + 1.7, y1 = m.solidAt(x, z) + height;
     let trees = 0;
     for (let k = 1; k < 24; k++) {
       const t = k / 24, px = sx + (x - sx) * t, pz = sz + (z - sz) * t;
@@ -414,11 +414,12 @@ export class Folk {
     this._whirls = (ctx.world && ctx.world.whirls) || null;   // (the whirls: what one of them throws, it carries round: _fly)
     this._spl = (ctx.world && ctx.world.splashes) || null;   // (one thrown into water splashes: _fly, game/splash.js)
     // the world as it was again (the menu's reset): everything is put back
-    if (sim.resetGen !== this._resetGen) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
+    const first = sim.resetGen !== this._resetGen;
+    if (first) { if (this._resetGen !== -1) this._clearAll(true); this._resetGen = sim.resetGen; }
     this.tick(dt);
     this._villages(player, sim);
     if (city) city.update(ctx, dt);                       // (the people in the city's streets: who is awake, who is crowd)
-    this.herdClock -= dt; if (this.herdClock <= 0) { this.herdClock = 2 + rnd() * 2; this._roam(player); }
+    this.herdClock -= dt; if (first || this.herdClock <= 0) { this.herdClock = 2 + rnd() * 2; this._roam(player, first); }
     if (this.fuelDue.length) { sim.addFuel(this.fuelDue.splice(0, 64)); }
     // who perceives the player and what they see them do; then what the powers are doing, through the door
     this._airNow(ctx);
@@ -923,7 +924,28 @@ export class Folk {
   reset() { this._clearAll(true); }
 
   // ---- herds and packs: a few roam within reach of the player; those left far behind go
-  _roam(player) {
+  // Set the first herds down during warm-up so they don't materialize in view.
+  // Leave room in the same 5-herd budget for chance encounters as we travel.
+  _prairieHerds(player) {
+    const yaw = player.yaw ?? this.map.meta.startYaw ?? 0;
+    for (const [kind, bearing, range] of [[DEER, -0.44, 55], [HORSE, 0.44, 45], [WOLF, 0.40, 97]]) {
+      if (this.creatures.length > MAX_CREATURES - 24) break;
+      const H = this.place.herds.find(h => h[0] === kind);
+      let best = Infinity, bx, bz;
+      for (const extra of [0, 18, 45]) for (const offset of [0, 0.19, -0.19, 0.38, -0.38, 0.76, -0.76]) {
+        const a = yaw + bearing + offset, r = range + extra;
+        const x = player.x + Math.sin(a) * r, z = player.z - Math.cos(a) * r;
+        if (!this._flatDry(x, z, 12, 5) || this._giants(x, z, 10)) continue;
+        if (this.villages.some(v => v.on && hyp(v.lx - x, v.lz - z) < 90) || (this.city && this.city.near(x, z, 430))) continue;
+        if (this.herds.some(g => hyp(g.x - x, g.z - z) < 33)) continue;
+        const score = Math.abs(offset) + extra / 70 + this._wooded(x, z, 12) * 4
+          + (this._inSight(player.x, player.z, x, z, KINDS[kind].h) ? 0 : 3);
+        if (score < best) { best = score; bx = x; bz = z; }
+      }
+      if (best < Infinity) this._newHerd(kind, bx, bz, H[1]);
+    }
+  }
+  _roam(player, first = false) {
     const P = this.place, map = this.map;
     for (let i = this.herds.length - 1; i >= 0; i--) {
       const g = this.herds[i];
@@ -931,6 +953,10 @@ export class Folk {
     }
     // (while the city's streets are full the wild herds are held to two: the creatures' pool is the city's)
     if (this.herds.length >= (this.city && this.city.on ? 2 : HERDS_MOST) || this.creatures.length > MAX_CREATURES - 24) return;
+    if (first && wildHerd && this.map.meta.id === 'prairie' && !this.herds.length && !this.city?.on) {
+      this._prairieHerds(player);
+      if (this.herds.length) return;
+    }
     let tot = 0; for (const h of P.herds) tot += h[3];
     let w = rnd() * tot, H = P.herds[0]; for (const h of P.herds) { w -= h[3]; if (w <= 0) { H = h; break; } }
     for (let t = 0; t < 10; t++) {
@@ -939,18 +965,22 @@ export class Folk {
       if (H[0] === BIRD && !map.inside(x, z, 120)) continue;
       // not on top of a village, nor in the city or its fields
       if (this.villages.some(v => v.on && hyp(v.lx - x, v.lz - z) < 90) || (this.city && this.city.near(x, z, 430))) continue;
-      const g = { kind: H[0], x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
-      const n = H[1] + Math.floor(rnd() * (H[2] - H[1] + 1));
-      for (let k = 0; k < n; k++) {
-        const c = this._spawn(H[0], x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (!c) continue;
-        // (some of a herd are young: small, each keeping close to its mother; not among birds, nor the hunters)
-        const ad = g.members.filter(m => !m.mother);
-        if (k >= 2 && ad.length && H[0] !== BIRD && H[0] !== WOLF && H[0] !== BEAR && rnd() < 0.35) { c.mother = ad[Math.floor(rnd() * ad.length)]; c.scale = 0.5 + rnd() * 0.12; c.x = c.mother.x + 1.5; c.z = c.mother.z; }
-        g.members.push(c);
-      }
-      this.herds.push(g);
+      this._newHerd(H[0], x, z, H[1] + Math.floor(rnd() * (H[2] - H[1] + 1)));
       return;
     }
+  }
+  _newHerd(kind, x, z, n) {
+    const g = { kind, x, z, gx: x, gz: z, t: 0, members: [], scared: 0 };
+    for (let k = 0; k < n; k++) {
+      const c = this._spawn(kind, x + (rnd() - 0.5) * 16, z + (rnd() - 0.5) * 16, { herd: g }); if (!c) continue;
+      // Some of a herd are young. Each keeps close to its mother.
+      if (k >= 2 && kind !== BIRD && kind !== WOLF && kind !== BEAR && rnd() < 0.35) {
+        const ad = g.members.filter(m => !m.mother);
+        if (ad.length) { c.mother = pick(ad); c.scale = 0.5 + rnd() * 0.12; c.x = c.mother.x + 1.5; c.z = c.mother.z; }
+      }
+      g.members.push(c);
+    }
+    if (g.members.length) this.herds.push(g);
   }
   _herd(g, dt, player) {
     // the herd's middle wanders slowly; its members graze round it and keep together

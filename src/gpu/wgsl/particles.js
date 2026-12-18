@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import {fineDust} from '../../core/mobile.js';
+import {fineDust,longDrift} from '../../core/mobile.js';
 import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense, swarm, surge, fastCast } from '../../core/mobile.js';
 import { grainList, grainCollect, grainDraw, cardList, cardDetail, compactCards, markCard, limitOverlap, CARD_COMMAND } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
@@ -234,6 +234,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     if (tl > 0.05 && sp > 0.05) {
       let half = 0.5 * sp * clamp(F.misc.y, 0.0, 0.05) * paceAt(pt.pos.xz);
       streak = max(size.y, min(half, min(px * F.viewport.y * 0.05, 2.5)));
+      ${longDrift?'if(kind==5 || kind==12){streak=min(streak,max(size.y,px*3.25));}':''}
       // (turned along its path as it starts to stretch, its upper side kept up, so that a drop's glint stays where
       // the light falls on it)
       let path = vd / sp * select(1.0, -1.0, dot(vd, F.camUp.xyz) < 0.0);
@@ -253,6 +254,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
       up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
       ${surge?'if(dune){size.y=min(size.y,2.35*size.x);}':''}
+      ${longDrift?'size.y=min(size.y,max(size.x*1.75,px*2.75));':''}
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? ' || shape == 7.0 || shape == 8.0' : ''}) {    // tumbling

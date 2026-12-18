@@ -4,7 +4,7 @@
 // animals, birds and rabbits, houses, thrown things), each drawn once for all its members, posed in the vertex shader
 // (wgsl/folk.js), plus soft shadows under them and marks over heads. Units are metres in the window's coordinates,
 // y up; a yaw of 0 faces -z, and forward is (sin yaw, 0, -cos yaw).
-import { wildlife, village, homes, sameHomes } from '../core/mobile.js';
+import { wildlife, wildHerd, village, homes, sameHomes } from '../core/mobile.js';
 import { loadVillage, HomeRows, localOutfit } from './homes.js';
 import { dressPeople, outfitIndex, outfits } from './village-models.js';
 import { L, layout, bindGroup, renderPipeline, uniformBuffer } from './util.js';
@@ -116,6 +116,9 @@ export const PEOPLE_PALETTE = {
 //    pace; 3 a bear's amble and rotary gallop; 4 a deer's bounds), thigh (times the leg's thickness), markings (see
 //    BEASTS: 1 a deer's pale rump, 2 a wolf's dark saddle, 3 a horse's socks and blaze, 4 a bison's pale cape, 5 a
 //    goat's or sheep's dark face and legs, 6 a camel's darker hump, 7 a bear's pale tips), -
+// Keep the original wildlife silhouettes. The three species without their own
+// wildlife profiles get tailored proportions on both meshes and the cut rig.
+const kin = wildlife && wildHerd;
 const ANIMALS = {
   10: { // deer
     body: [1.10, 0.44, 0.34, 0.92], chest: [-0.27, 0.02, 1.06, 0.58], neck: [-0.47, 0.11, 0.52, 0.085], neckA: [0.45, 0.22, 0.055, 0],
@@ -147,13 +150,21 @@ const ANIMALS = {
     // end turned up, a golden coat with dark rosettes (markings 9))
     by: { jungle: { head: [0.27, 0.11, 0.72, 0.05], ears: [0.085, 0.075, 0.45, 0.15], tail: [0.78, 0.045, 1.05, 0.55], misc: [0.0, 0, 0, 0], body: [1.02, 0.36, 0.30, 0.56] } } },
   12: { // goat
+    ...(kin ? {
+      body: [0.90, 0.46, 0.35, 0.56], chest: [-0.24, 0.025, 1.02, 0.44], neck: [-0.33, 0.08, 0.33, 0.10], neckA: [0.75, 0.45, 0.070, 0],
+      head: [0.29, 0.093, 0.54, 0.74], legs: [-0.30, 0.31, 0.10, 0.037], legs2: [-0.04, 0.015, 0.10, 0], tail: [0.14, 0.036, -0.74, -0.14],
+      ears: [0.128, 0.072, 1.30, 0.27], horns: [2, 0.30, 0, 0], misc: [0, 1, 0, 0],
+      shape: [0.12, 0.18, 0.085, 0.04], gait: [0, 2.18, { snow: 0, desert: 5, prairie: 5 }, 0],
+    } : {
     body: [0.86, 0.43, 0.33, 0.52], chest: [-0.20, 0.03, 1.08, 0.45], neck: [-0.36, 0.09, 0.28, 0.085], neckA: [0.55, 0.45, 0.065, 0],
     head: [0.26, 0.082, 0.58, 0.75], legs: [-0.28, 0.29, 0.085, 0.040], legs2: [-0.02, 0.02, 0.10, 0], tail: [0.10, 0.03, -0.4, 0.1],
     ears: [0.10, 0.05, 1.15, 0.20], horns: [2, 0.30, 0, 0], misc: [0, 1, 0, 0],
+    shape: [0.08, 0.10, 0.04, 0.06], gait: [0, 1.9, { snow: 0, desert: 5, prairie: 5 }, 0],
+    }),
     coat: { snow: [0.93, 0.92, 0.88], desert: [0.40, 0.28, 0.18], prairie: [0.62, 0.48, 0.34] }, trot: 2.0,
     second: { snow: [0.93, 0.92, 0.88], desert: [0.86, 0.78, 0.64], prairie: [0.92, 0.90, 0.86] }, pattern: { snow: 0, desert: 1, prairie: 1 },
     dark: { snow: [0.07, 0.07, 0.07], desert: [0.10, 0.08, 0.07], prairie: [0.15, 0.12, 0.10] }, hump: 0, hornLen: { snow: 0.28, desert: 0.52, prairie: 0.38 },
-    shape: [0.08, 0.10, 0.04, 0.06], gait: [0, 1.9, { snow: 0, desert: 5, prairie: 5 }, 0] },
+  },
   13: { // camel
     body: [1.55, 0.66, 0.54, 1.55], chest: [-0.40, 0.0, 1.0, 0.60], neck: [-0.70, -0.05, 1.00, 0.12], neckA: [2.05, 0.10, 0.085, 0],
     head: [0.46, 0.11, 0.62, 0.05], legs: [-0.50, 0.52, 0.17, 0.055], legs2: [-0.08, 0.0, 0.06, 3], tail: [0.50, 0.03, 1.2, 1.4],
@@ -196,13 +207,23 @@ const ANIMALS = {
       second: { all: [0.40, 0.30, 0.20], snow: [0.48, 0.40, 0.30] }, pattern: 0, dark: [0.08, 0.06, 0.045], hump: 0.14,
     }),
     shape: [0.06, 0.02, 0.12, 0.04], gait: [3, 1.5, 7, 0] },
-  19: { // sheep
+  19: kin ? { // sheep: full fleece with a narrow shorn face, drooping ears and dark stockings
+    body: [1.00, 0.62, 0.54, 0.60], chest: [-0.255, 0.045, 1.03, 0.52], neck: [-0.39, 0.11, 0.245, 0.145], neckA: [1.02, 0.78, 0.094, 0],
+    head: [0.30, 0.103, 0.68, 0.82], legs: [-0.34, 0.34, 0.135, 0.038], legs2: [-0.10, -0.08, 0.08, 0], tail: [0.17, 0.062, 1.18, 1.45],
+    ears: [0.14, 0.085, 1.78, 0.16], horns: [4, 0.28, 0, 0], misc: [0.35, 0, 0.84, 0],
+    coat: { all: [0.88, 0.81, 0.70], snow: [0.83, 0.78, 0.71] }, trot: 1.8, second: [0.17, 0.135, 0.11], pattern: 4, dark: [0.075, 0.067, 0.060], hump: 0,
+    shape: [0.085, 0.04, 0.06, 0.085], gait: [0, 1.9, 5, 0] } : {
     body: [0.95, 0.56, 0.50, 0.62], chest: [-0.22, 0.02, 1.0, 0.50], neck: [-0.42, 0.08, 0.18, 0.10], neckA: [1.0, 0.9, 0.08, 0],
     head: [0.25, 0.08, 0.60, 0.60], legs: [-0.30, 0.31, 0.10, 0.030], legs2: [-0.12, -0.10, 0.08, 0], tail: [0.12, 0.05, 1.3, 1.4],
     ears: [0.08, 0.045, 1.4, 0.2], horns: [4, 0.22, 0, 0], misc: [0, 0, 1, 0],
     coat: { all: [0.90, 0.87, 0.78] }, trot: 1.8, second: [0.12, 0.11, 0.10], pattern: 4, dark: [0.10, 0.09, 0.08], hump: 0,
     shape: [0.04, 0.02, 0.04, 0.04], gait: [0, 1.3, 5, 0] },
-  20: { // monkey (the jungle's; game/monkeys.js has it up the trees): small, long in the arm, its tail curled up
+  20: kin ? { // monkey: domed crown, deep shoulders, long forearms and a prehensile tail
+    body: [0.44, 0.235, 0.19, 0.32], chest: [-0.115, 0.045, 1.13, 0.22], neck: [-0.17, 0.065, 0.105, 0.085], neckA: [0.66, 0.34, 0.073, 0],
+    head: [0.165, 0.103, 0.75, 0.02], legs: [-0.15, 0.145, 0.075, 0.027], legs2: [0.08, -0.035, 0.0, 2], tail: [0.72, 0.024, 0.65, -2.05],
+    ears: [0.064, 0.084, 1.40, 0.0], horns: [0, 0, 0, 0], misc: [0.12, 0, 0, 1],
+    coat: { all: [0.39, 0.245, 0.135] }, trot: 1.5, second: [0.88, 0.73, 0.52], pattern: 1, dark: [0.10, 0.073, 0.056], hump: 0,
+    shape: [0.085, 0.18, 0.075, 0.04], gait: [1, 2.05, 8, 0] } : {
     body: [0.46, 0.25, 0.21, 0.34], chest: [-0.10, 0.03, 1.08, 0.26], neck: [-0.20, 0.07, 0.08, 0.075], neckA: [0.35, 0.55, 0.065, 0],
     head: [0.17, 0.088, 0.66, 0.05], legs: [-0.16, 0.17, 0.085, 0.030], legs2: [0.07, -0.03, 0.0, 2], tail: [0.62, 0.022, 0.25, -1.25],
     ears: [0.05, 0.05, 1.35, 0.0], horns: [0, 0, 0, 0], misc: [0, 0, 0, 1],
@@ -493,7 +514,10 @@ function buildBeasts(fine = true) {
     }
   }
   // 8 goat horns: back-swept
-  for (const s of [-1, 1]) tube(m, 8, [{ p: [s * 0.12, -0.05, 0.0], r: 0.13 }, { p: [s * 0.16, 0.45, 0.20], r: 0.095 }, { p: [s * 0.15, 0.72, 0.55], r: 0.05 }, { p: [s * 0.13, 0.80, 0.90], r: 0 }], 3);
+  for (const s of [-1, 1]) tube(m, 8, kin ? [
+    { p: [s * 0.10, -0.07, 0.0], r: 0.108 }, { p: [s * 0.19, 0.42, 0.10], r: 0.084 },
+    { p: [s * 0.27, 0.70, 0.41], r: 0.049 }, { p: [s * 0.29, 0.79, 0.81], r: 0 },
+  ] : [{ p: [s * 0.12, -0.05, 0.0], r: 0.13 }, { p: [s * 0.16, 0.45, 0.20], r: 0.095 }, { p: [s * 0.15, 0.72, 0.55], r: 0.05 }, { p: [s * 0.13, 0.80, 0.90], r: 0 }], 3);
   // 9 bison horns: short, out to the side and up
   for (const s of [-1, 1]) tube(m, 9, [{ p: [s * 0.28, 0, 0], r: 0.15 }, { p: [s * 0.62, 0.02, 0], r: 0.11 }, { p: [s * 0.80, 0.25, -0.05], r: 0.07 }, { p: [s * 0.82, 0.48, -0.10], r: 0 }], 3);
   // 10 ram's horns: curled round beside the ears
@@ -501,7 +525,7 @@ function buildBeasts(fine = true) {
     const pts = [], n = S(5, 3);
     for (let i = 0; i <= n; i++) {
       const t = i / n, ph = Math.PI / 2 - t * 1.65 * Math.PI, R = 0.34 * (1 - 0.45 * t);
-      pts.push({ p: [s * (0.20 + 0.32 * t), -0.18 + R * Math.sin(ph), 0.16 + R * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
+      pts.push({ p: [s * (0.20 + (kin ? 0.39 : 0.32) * t), -0.18 + R * Math.sin(ph), (kin ? 0.035 : 0.16) + R * Math.cos(ph)], r: i === n ? 0 : 0.13 * (1 - 0.6 * t) });
     }
     tube(m, 10, pts, 3, { ref: [1, 0, 0] });
   }
