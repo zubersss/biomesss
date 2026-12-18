@@ -1,9 +1,9 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern,grainMotion,grainWork} from '../../core/mobile.js';
+import {longDrift,lantern,grainMotion,grainWork,grainFlow} from '../../core/mobile.js';
 import {FRAME} from './common.js';
-import {driftStep} from './drift.js';
+import {driftStep,CLOCK_HZ} from './drift.js';
 import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
 
 // Uses the particle stage's existing terrain and power bindings. Life
@@ -175,13 +175,27 @@ fn powder(id:u32){
 }
 `;
 
-export function powderDraw(struct,trim=grainWork){
+// The renderer and motion capture use the same reconstruction. The stored
+// velocity is post-bounce, so recover the incoming horizontal component
+// and keep a landed grain on the surface until it lifts off again.
+export const grainPosition=/* wgsl */`
+fn grainPosition(p:Particle,step:vec4f,age:f32)->vec3f{
+  if(p.life==32.){return p.pos+p.vel*age;}
+  let bits=bitcast<u32>(p.kind);
+  let dt=f32(bits&1023u)*(1./${CLOCK_HZ}.);
+  let v=select(p.vel,vec3f(p.vel.x,0.,p.vel.z)*(1./.55),(bits&1024u)!=0u);
+  let travel=select(vec3f(0.),step.xyz,p.life>=40. && dt>0.);
+  return p.pos+v*(dt*step.w)+travel;
+}`;
+
+export function powderDraw(struct,trim=grainWork,flow=grainFlow){
   // Outside the existing fade, the premultiplied colour and alpha are
   // both zero and the point pass never writes depth. Cull before shading.
   const clipDepth=trim?'o.clip.w<=.6 || o.clip.w>=220.':'o.clip.w<=.35';
   return /* wgsl */`
 ${FRAME}
 ${struct}
+${flow?grainPosition:''}
 @group(1) @binding(0) var<storage,read> parts:array<Particle>;
 struct GrainVertex { @builtin(position) clip:vec4f, @location(0) rgba:vec4f }
 ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_index) tick:u32)->GrainVertex{
@@ -200,7 +214,7 @@ ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_i
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  ${longDrift?`${grainMotion?`// A constrained grain's velocity spans its previous bank interval.
+  ${longDrift?`${flow?'let pos=grainPosition(p,F.grainStep[bank],age);':grainMotion?`// A constrained grain's velocity spans its previous bank interval.
   // Reconstruct the last chord in quarters. Projecting that chord ahead
   // would overshoot a turn and snap back on the next bank update.
   // Linear throws (44) keep direct prediction, preserving launch speed.

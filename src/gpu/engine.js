@@ -12,7 +12,7 @@ import { Sim } from './sim.js';
 import { timeShown } from '../game/powers.js';
 import { bendParams, bendAtPoint, bendMost } from '../game/bendwarp.js';
 import { STORM_SLOTS, STORM_FLOATS } from './wgsl/sim.js';
-import { FRAME_FLOATS, CLOUD_DIP } from './wgsl/common.js';
+import { FRAME_FLOATS, GRAIN_FRAME, CLOUD_DIP } from './wgsl/common.js';
 import { WeatherBudget,weatherOn,windProfile } from '../core/weather.js';
 import { WindWake, STRIDE as WAKE_STRIDE } from '../core/wake.js';
 import { MoteField, MOTE_FLOATS } from '../core/motes.js';
@@ -467,10 +467,11 @@ export class Engine {
     this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {...particleDraw,topology:'triangle-strip'});
     if(this.sim.powderPipeline){
       try {
-        const points=await grainPipeline(grainWork, trim =>
-          renderPipeline(device,'individual grains',[this.lFrame,this.lParts],powderDraw(GRAIN_STRUCT,trim),{...particleDraw,topology:'point-list'}));
+        const points=await grainPipeline(grainWork || this.sim.grainFlow, active =>
+          renderPipeline(device,'individual grains',[this.lFrame,this.lParts],powderDraw(GRAIN_STRUCT,active && grainWork,active && this.sim.grainFlow),{...particleDraw,topology:'point-list'}));
         this.pPowder=points.pipeline;
-        this.trimGrains=points.optimized;
+        this.trimGrains=grainWork && points.optimized;
+        this.grainFlow=this.sim.grainFlow && points.optimized;
       }
       catch(error){
         if(!particleDriverError(error))throw error;
@@ -803,6 +804,8 @@ export class Engine {
     this.robe.step(scene.dt || 1 / 30, pl, fu);
     this.traveller?.step(this, scene, fu);
     if (castShadow && u[603]>0) writeCaster(u, this.parts.figure && this.traveller?.motion, pl.yaw);
+    if(this.grainFlow)this.sim.powderClock.presentation(u,GRAIN_FRAME,this.sim.steps,
+      this.parts.sim ? scene.world.particleBall : null);
     device.queue.writeBuffer(this.frameUBO, 0, u);
     // Prepare both views from the same animation sample.
     const portals = scene.world && scene.world.portals; this.portal.prepare(portals, u, cam, w, h);

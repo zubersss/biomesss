@@ -1,9 +1,10 @@
 // WGSL shared by the drawing shaders.
 import { BENDW } from '../../game/bendwarp.js';
-import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twilight, nightAir, lantern } from '../../core/mobile.js';
+import { lightPower, castShadow, wideLight, classicClouds, smoothClouds, twilight, nightAir, lantern, grainFlow } from '../../core/mobile.js';
 import { LANTERN } from './lantern.js';
 import { CASTER, SHADOW_FLOATS } from '../lamp-shadow.js';
-export const FRAME_FLOATS = (lantern ? 868 : lightPower ? 864 : 608) + (castShadow ? SHADOW_FLOATS : 0);
+export const GRAIN_FRAME = lantern ? 868 : lightPower ? 864 : 608;
+export const FRAME_FLOATS = GRAIN_FRAME + (grainFlow ? 16 : 0) + (castShadow ? SHADOW_FLOATS : 0);
 // How much crisper the near clouds' outlines are drawn (cloudCrisp, below): 1 in the game; a test may set it from the
 // page's address, ?cl_crisp=, to compare (as the cloud body's own figures, cloudbody.js knob).
 const QS = typeof location !== 'undefined' ? new URLSearchParams(location.search) : null;
@@ -113,6 +114,7 @@ struct Frame {
   lampInfo : vec4f,  // radius, charge, age, first instance
   ${lightPower?'lampMask : array<vec4u,64>,':''}
   ${lantern?'zone : vec4f,':''}
+  ${grainFlow?'grainStep : array<vec4f,4>,':''}
   ${castShadow?'caster : array<vec4f,9>,':''}
 }
 @group(0) @binding(0) var<uniform> F : Frame;

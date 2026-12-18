@@ -5724,3 +5724,13 @@ Build 1227 fits the courtyard with stepped tile edges, rafters, brackets and a t
 Try /physics/compare/#eaves or #lamplit and switch between &eaves=0 and 1. The play links start on the path facing a real prairie courtyard. The amber pair uses a staged row of homes. The night link leaves casting Light to the player.
 
 Matched 960 × 450 software WebGPU views kept 232 calls on the playable path, 14 in the isolated row and 13 after cutting it. The 150 m, 300 m, far and collapsed views matched pixel for pixel. Raw picture timer samples for close / split / 150 m / 300 m were 5995/10499/3927/3545 before and 6058/10961/3980/3663 after. Terrain vertex loads stayed at 32/52/28. Phone frame times still need FLOW.
+
+## 2026-12-18 · Throw and release
+
+Build 1228 keeps all four grain banks aligned with the moving ball between physics updates. The draw uses each grain's last integration time and contact state. A throw that expires in flight transfers its remaining travel once. The existing frame uniform grows by 64 bytes. No extra particle buffer, render pass or draw. Compare &grainflow=0 and 1 or open /physics/compare/motion/#toss. Earlier numbered builds keep the previous motion.
+
+The paired WebGPU capture follows the same 384 grains across a catch and a second throw that breaks up. Peak horizontal centre error fell from 1.22 to 0.20 m. Frame steps over 2 m fell from 1,336 to 11. The largest step during breakup fell from 2.65 to 0.73 m. Regenerate with node tools/tests/grain-replay.mjs --toss.
+
+In both prairie and dunes the 50 m hold had 500,000 live and captured, 499,998 moving over four steps. All 500,000 moved through two throws, both catches and travelling Whirl. After 3.47 s of gentle release 116,324 were still bound on prairie and 2,256 on dunes. The draw samples up to 102,400 fine points. Terrain vertex loads stayed at 32/52/28.
+
+SwiftShader compute p95 in ms per step from four-step batches including queue waits for hold / first throw / Whirl went from 192/205/174 to 174/198/184 on prairie and 196/203/180 to 170/188/180 on dunes. Prairie Whirl was slower in this run. Test frame intervals and hitches on hardware with &bench=flow&throws=1. The separate build 1226 workgroup trial remains opt-in.

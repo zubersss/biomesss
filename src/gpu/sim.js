@@ -23,7 +23,7 @@ import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, SIM_POWDER, PARTICLE_CARRY, POWDER, dir
 import { BASE_POOL, POWDER_COUNT, BANK_SIZE, BANKS, RESIDENT, DRIFT_TIME, PowderClock, clearCounts } from './powder-clock.js';
 import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
-import { grainMotion, grainWork } from '../core/mobile.js';
+import { grainMotion, grainWork, grainFlow } from '../core/mobile.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -185,10 +185,12 @@ export class Sim {
                 this.carryReady=true;
                 if(POWDER){
                   try {
-                    const grains=await grainPipeline(grainWork, shared =>
-                      compile(' independent grains',grainWork && !shared ? directBankShader() : POWDER));
+                    const trial=grainWork || grainFlow;
+                    const grains=await grainPipeline(trial, active =>
+                      compile(' independent grains',trial && !active ? directBankShader(false) : POWDER));
                     this.powderPipeline=grains.pipeline;
-                    this.sharedWhirl=grains.optimized;
+                    this.sharedWhirl=grainWork && grains.optimized;
+                    this.grainFlow=grainFlow && grains.optimized;
                   }
                   catch(error){
                     if(!particleDriverError(error))throw error;

@@ -2,15 +2,23 @@
 // velocity, material, light and remaining life. States above 30 seconds
 // denote a moving constraint. The first few slots can also recycle as pollen.
 import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT } from '../powder-clock.js';
-import { grainMotion } from '../../core/mobile.js';
+import { grainMotion, grainFlow } from '../../core/mobile.js';
 
-export const driftStep=shared=>/* wgsl */`
+// Ten bits for ticks cover the longest step (.23 s) and represent a 30 Hz
+// frame exactly. One more bit marks a terrain impact. Even on the highest
+// material ID, replacing these low mantissa bits changes light by <.002.
+export const CLOCK_HZ=3840;
+export const driftStep=(shared,flow=grainFlow)=>/* wgsl */`
 var<workgroup> living:atomic<u32>;
 ${grainMotion?'':'var<workgroup> boundGrains:atomic<u32>;'}
 ${shared?'var<workgroup> heightA:f32; var<workgroup> heightB:f32;':''}
 const VORTEX=36.;
 const PACKED=40.;
 const MOTE=32.;
+${flow?`fn grainStamp(kind:f32,dt:f32,hit:bool)->f32{
+  let ticks=u32(round(dt*${CLOCK_HZ}.));
+  return bitcast<f32>((bitcast<u32>(kind)&0xfffff800u) | ticks | select(0u,1024u,hit));
+}`:''}
 // One workgroup owns at most 64 grains. Its two local counters fit
 // comfortably in a single word. The global counters remain full u32s.
 fn countLive(locked:bool){
@@ -108,6 +116,7 @@ fn driftGrain(local:u32, bank:u32){
   let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
   if(rate.y>.3 || dt<=0.){
     if(fresh){parts[i].life=0.;return;}
+    ${flow?'parts[i].kind=grainStamp(p.kind,0.,false);':''}
     countLive(p.life>=VORTEX);
     return;
   }
@@ -173,7 +182,10 @@ fn driftGrain(local:u32, bank:u32){
     if(held || column){
       let norm=offset*inverseSqrt(max(.05,dist2));
       p.vel*=select(.74,.47,heavy);
-      if(held){p.vel+=norm*(1.+6.*j);}
+      ${flow?`// The last few frames of flight have already been displayed.
+      // Commit that travel once when the throw expires. The old centre
+      // has been cleared, so do not kick grains away from world zero.
+      if(p.life==44. && ball.w<=0.){p.pos+=shift;}else `:''}if(held){p.vel+=norm*(1.+6.*j);}
       p.life=7.+23.*a;
     }
     let uv=q/span;
@@ -188,19 +200,21 @@ fn driftGrain(local:u32, bank:u32){
     p.life=max(0.,p.life-dt);
     light=.31+.55*c;
   }
+  ${flow?'var bounced=false;':''}
   if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
      (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
     p.life=0.;
   }else if(p.life<PACKED || !held || dist2>ball.w*ball.w*2.56){
     let floorY=bil(tH,p.pos.xz).x;
     if(p.pos.y<floorY+.018){
+      ${flow?'bounced=true;':''}
       let lift=select(.28+.7*j,.10+.23*j,heavy);
       p.vel=vec3f(p.vel.x*.55,max(-p.vel.y*.23,lift),p.vel.z*.55);
       p.pos.y=floorY+.018;
       light*=.66;
     }
   }
-  p.kind=material+light;
+  p.kind=${flow?'grainStamp(material+light,dt,bounced)':'material+light'};
   parts[i]=p;
   if(p.life>0.){countLive(p.life>=VORTEX);}
 }

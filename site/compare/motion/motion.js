@@ -4,6 +4,7 @@ import {picker} from '../picker.js';
 const names = {
   vortex: [28,0,11,.25,31,28,'Look down at the outer edge. Each grain now follows its last turn without jumping past the next position.'],
   centre: [22,0,9.74,.32,22,22,'These are the same 384 grains in a 50 m Gather. Watch how the centre turns between physics updates.'],
+  toss:   [39,0,9.74,.29,25,33,'Look down and watch the edge of the ball as it stops. The dashed circle follows the target.'],
   whirl:  [42,0,20,.36,55,43,'Follow the tightening spiral. Look down to see particles leave along a tangent when you let go.'],
   gather: [19,0,4,.38,17,20,'Watch the particles curve inward and keep turning around the centre.'],
   up:     [21,0,13,.18,33,20,'Compare how high the particles rise just before release.'],
@@ -15,6 +16,7 @@ const q = s => document.querySelector(s);
 const buttons = [...document.querySelectorAll('[data-key]')];
 const cvs = [...document.querySelectorAll('canvas')];
 const play = q('#play'), range = q('input');
+const hint = q('.hint').textContent;
 let active, hi = false, playing = !matchMedia('(prefers-reduced-motion: reduce)').matches;
 let frame = 44, then = 0, handle = 0, raw;
 
@@ -33,8 +35,9 @@ function plot(cv,j){
    c.moveTo(x0-40*scale,y0+i*scale*si);c.lineTo(x0+40*scale,y0+i*scale*si);
  }
  c.stroke();c.strokeStyle='#90bad044';c.setLineDash([6,10]);c.beginPath();
- const radius=active==='vortex'?8:active==='centre'?6:15;
- c.ellipse(x0,y0,radius*scale,radius*scale*si,0,0,2*Math.PI);c.stroke();c.setLineDash([]);
+ const radius=active==='vortex'?8:active==='centre'||active==='toss'?6:15;
+ const target=active==='toss'?-8+Math.min(16,Math.max(0,n-11))-Math.min(16,Math.max(0,n-55)):0;
+ c.ellipse(x0+target*scale,y0,radius*scale,radius*scale*si,0,0,2*Math.PI);c.stroke();c.setLineDash([]);
  const col=j?'105,234,206':'255,181,113';
  const k=scale/256,R=Math.max(2.2,w*.00285);
  c.lineWidth=Math.max(1,w*.0018);
@@ -62,7 +65,8 @@ function draw() {
   if (!raw) return;
   cvs.forEach(plot);
   q('#sec').value = ((Math.floor(frame)+1)/30).toFixed(2)+' s';
-  q('#state').value = frame >= 72 ? 'Released' : 'Casting';
+  const thrown=active==='toss' && ((frame>=12 && frame<28) || (frame>=56 && frame<72));
+  q('#state').value = frame >= 72 ? 'Released' : thrown ? 'Thrown' : 'Casting';
   range.value = Math.floor(frame);
   play.textContent = playing ? 'Pause' : 'Play';
 }
@@ -104,14 +108,17 @@ picker({
     active = key;
     if (playing) frame = 0;
     q('.note').textContent = names[key][6];
-    const fine = key === 'vortex' || key === 'centre';
+    const toss = key === 'toss';
+    q('.hint').textContent = toss ? 'Half speed · Catch the first throw and let the second break apart.' : hint;
+    const fine = key === 'vortex' || key === 'centre' || toss;
     q('#versions').hidden = !fine;
     if(fine){
       const demo=key==='vortex'?'tornado':'great';
-      const route='../../?place=prairie&dawn=1&v=1224&demo='+demo+'&grainmotion=';
+      const route=toss?'../../?place=prairie&dawn=1&v=1228&demo=throw&grainflow=':
+        '../../?place=prairie&dawn=1&v=1224&demo='+demo+'&grainmotion=';
       q('#go').href=route+'1';
       q('#previous').href=route+'0';
-      q('#go').textContent=key==='vortex'?'Try Whirl ↗':'Try Gather ↗';
+      q('#go').textContent=toss?'Try Throw ↗':key==='vortex'?'Try Whirl ↗':'Try Gather ↗';
       return;
     }
     const demo = key === 'whirl' || key === 'gather';

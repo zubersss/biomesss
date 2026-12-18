@@ -47,7 +47,7 @@ for (const path of ['index.html','motion/index.html']) {
   }
 }
 const powers = [...read('motion/index.html').toString().matchAll(/data-key="([a-z]+)"/g)].map(m=>m[1]);
-assert.deepEqual(powers,['vortex','centre','whirl','gather','up','down','stream']);
+assert.deepEqual(powers,['vortex','centre','toss','whirl','gather','up','down','stream']);
 const benchLinks=[...read('motion/index.html').toString().matchAll(/href="([^"]+grainwork=[01])"/g)]
   .map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.test/physics/compare/motion/'));
 assert.equal(benchLinks.length,4);
@@ -72,7 +72,7 @@ for (const power of powers) {
     }
   }
   assert.ok(!a.equals(b), 'identical replays for '+power);
-  if(power==='centre'||power==='vortex'){
+  if(power==='centre'||power==='vortex'||power==='toss'){
     const turn=buf=>{
       const step=384*3*2;
       let error=0;
@@ -81,6 +81,22 @@ for (const power of powers) {
       return error;
     };
     assert.ok(turn(b)<turn(a)*.7, 'abrupt changes of velocity in '+power);
+  }
+  if(power==='toss'){
+    // A missed handoff can send a whole bank back several metres at
+    // frame 72, when the ball vanishes while moving at 30 m/s.
+    for(let f=0;f<90;f++){
+      let sum=0;
+      for(let i=f*2304;i<(f+1)*2304;i+=6){
+        sum+=b.readInt16LE(i)/256;
+        if(f>=72){
+          const delta=j=>(b.readInt16LE(i+j)-b.readInt16LE(i+j-2304))/256;
+          assert.ok(Math.hypot(delta(0),delta(2),delta(4))<1,'jump at throw expiry');
+        }
+      }
+      const target=-8+Math.min(16,Math.max(0,f-11))-Math.max(0,f-55);
+      if(f<72)assert.ok(Math.abs(sum/384-target)<.4,'centre fell behind throw');
+    }
   }
   assert.ok(!a.subarray(0,2304).equals(a.subarray(-2304)), 'no movement for '+power);
 }

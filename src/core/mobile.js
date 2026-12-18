@@ -110,6 +110,8 @@ export const grainMotion = longDrift &&
   (q.get('grainmotion') ?? (!q.has('v') || Number(q.get('v'))>=1224 ? '1' : '0')) !== '0';
 // Compare on the phone first. Workgroup barriers vary in cost by GPU.
 export const grainWork = grainMotion && q.get('grainwork') === '1';
+export const grainFlow = grainMotion &&
+  (q.get('grainflow') ?? (!q.has('v') || Number(q.get('v'))>=1228 ? '1' : '0')) !== '0';
 export const wildHerd = release21('wildherd');
 export const meadowLight = release21('meadowlight');
 export const meadowAir = mobileLand && meadowLight && breeze &&

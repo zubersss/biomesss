@@ -3,6 +3,8 @@
 import * as w from '../../src/gpu/wgsl/sim.js';
 import {BASE_POOL,BANK_SIZE,BANKS,POWDER_COUNT,clearCounts} from '../../src/gpu/powder-clock.js';
 import {powderFixture} from './powder.js';
+import {grainFlow} from '../../src/core/mobile.js';
+import {CLOCK_HZ} from '../../src/gpu/wgsl/drift.js';
 
 export default async function check(d){
   const plain=w.directBankShader();
@@ -55,10 +57,15 @@ export default async function check(d){
     // against life states even when some slots are awaiting recapture.
     const slots=new Float32Array(data.buffer,0,bytes/4);
     const prev=new Float32Array(data.buffer,stride*2,bytes/4);
-    let active=0,locked=0,moving=0;
+    let active=0,locked=0,moving=0,frozen=0;
     for(let i=0;i<slots.length;i+=8){
       if(slots[i+3]<=0)continue;
       active++;locked+=+(slots[i+3]>=36);
+      if(grainFlow && slots[i+3]!==32){
+        const ticks=data[i+7]&1023;
+        if(mode==='time' && ticks===0)frozen++;
+        else if(ticks!==CLOCK_HZ*BANKS/30)throw Error(mode+' unexpected integration time '+ticks);
+      }
       if(!Number.isFinite(slots[i]+slots[i+1]+slots[i+2]))throw Error(mode+' invalid position');
       if(prev[i+3]>0 && (slots[i]!==prev[i] || slots[i+1]!==prev[i+1] || slots[i+2]!==prev[i+2]))moving++;
     }
@@ -66,6 +73,7 @@ export default async function check(d){
     if(active!==live || locked!==bound || (mode==='free'?bound!==0:bound===0))throw Error(mode+' unexpected counts '+live+' '+bound);
     if(mode==='gather' && (bound!==POWDER_COUNT || moving<POWDER_COUNT*.99))throw Error('Incomplete capture or motion');
     if(mode==='time' && (live===0 || live===POWDER_COUNT))throw Error('Expected a partially rewound field');
+    if(grainFlow && mode==='time' && !(frozen>0 && frozen<live))throw Error('Expected both frozen and moving grains');
     result[mode]={live,moving,bound};
   }
   read.destroy();

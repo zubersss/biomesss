@@ -1,4 +1,4 @@
-import { fineDust, longDrift } from '../core/mobile.js';
+import { fineDust, longDrift, grainFlow } from '../core/mobile.js';
 
 // Consecutive banks preserve coalesced access. The last workgroup may
 // straddle a boundary, so the kernel masks its last lanes before the barrier.
@@ -14,13 +14,17 @@ export const DRIFT_TIME=longDrift?30:3.2;
 // Sum displacements, not absolute positions. A moving terrain window
 // shifts the particle storage and the power together, with no extra impulse.
 export class PowderClock {
-  constructor(){this.sums=new Float32Array(BANKS*8);this.last=0;}
-  reset(){this.sums.fill(0);this.last=0;}
+  constructor(){
+    this.sums=new Float32Array(BANKS*8);this.last=0;
+    if(grainFlow)this.travel=new Float32Array(BANKS*3);
+  }
+  reset(){this.sums.fill(0);this.travel?.fill(0);this.last=0;}
   // Reuse the same old-centre match as the main particle pool. A
   // travelling Whirl can change slots between two visits to a bank.
   match(matches,resetBall){
     if((matches===9 || matches===1 || matches===8 || matches===0) && matches===this.last && !resetBall)return;
     this.last=matches;
+    if(resetBall)this.travel?.fill(0);
     const u=this.sums, first=matches&3, second=matches>>2;
     for(let i=0;i<u.length;i+=8){
       if(resetBall)u[i]=u[i+1]=u[i+2]=0;
@@ -38,8 +42,29 @@ export class PowderClock {
       for(let j=0;j<8;j++){
         const d=j<3?u[travel+j]:j===3?dt:u[whirl+j-4];
         a[index+j]+=d;
-        if(n===bank){u[at+j]=a[index+j];a[index+j]=0;}
+        if(n===bank){
+          if(this.travel && j<3)this.travel[n*3+j]=a[index+j];
+          u[at+j]=a[index+j];a[index+j]=0;
+        }
       }
+    }
+  }
+  // Draw each grain between its last two simulated positions. Translation
+  // of the ball itself must arrive now, including a throw that changes
+  // direction. Add back the unfinished part of its last bank interval plus
+  // subsequent motion. The frame uniform is written before the next step.
+  presentation(frame,at,steps,nextBall){
+    const tick=nextBall?steps:Math.max(0,steps-1);
+    const reset=nextBall?.discontinuous;
+    for(let n=0;n<BANKS;n++){
+      const age=(tick+BANKS-n)%BANKS;
+      const remaining=(BANKS-1-age)/BANKS;
+      for(let j=0;j<3;j++){
+        const pending=(reset?0:this.sums[8*n+j])+(nextBall?nextBall.data[8+j]:0);
+        const carry=nextBall && age===0 ? pending : reset?0:this.travel[3*n+j];
+        frame[at+4*n+j]=remaining*carry+(nextBall && age===0?0:pending);
+      }
+      frame[at+4*n+3]=-remaining;
     }
   }
 }

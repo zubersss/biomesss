@@ -40,6 +40,11 @@ await trial('basic', [], 'basic', ['basic']);
 // The grain fallback must keep the banked pool, even on the basic
 // particle path. Only retry native pipeline failures.
 assert.match(POWDER,/var<workgroup> heightA/);
+assert.match(POWDER,/fn grainStamp/);
+assert.doesNotMatch(directBankShader(false),/grainStamp|heightA|heightB/);
+const {powderDraw}=await import('../../src/gpu/wgsl/powder.js');
+assert.match(powderDraw(''),/grainPosition\(p,F.grainStep/);
+assert.doesNotMatch(powderDraw('',false,false),/grainPosition|F\.grainStep/);
 assert.doesNotMatch(directBankShader(),/heightA|heightB/);
 assert.match(directBankShader(),/let h=bil\(tH,w.xy\).x/);
 const tries=[];

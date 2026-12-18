@@ -2307,7 +2307,7 @@ fn fieldAt(q : vec2f) -> f32 {
 `;
 export const POWDER = POWDER_COUNT ? PARTICLE_HEADER + powderStep : '';
 // Build the earlier banked kernel only if the driver needs it.
-export const directBankShader = () => PARTICLE_HEADER + driftStep(false);
+export const directBankShader = flow => PARTICLE_HEADER + driftStep(false,flow);
 const PARTICLE_ENTRY = PARTICLE_HEADER + /* wgsl */`
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) groups : vec3u) {
   let i = id.x;
