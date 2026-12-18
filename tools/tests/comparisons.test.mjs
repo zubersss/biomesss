@@ -48,6 +48,19 @@ for (const path of ['index.html','motion/index.html']) {
 }
 const powers = [...read('motion/index.html').toString().matchAll(/data-key="([a-z]+)"/g)].map(m=>m[1]);
 assert.deepEqual(powers,['vortex','centre','whirl','gather','up','down','stream']);
+const benchLinks=[...read('motion/index.html').toString().matchAll(/href="([^"]+grainwork=[01])"/g)]
+  .map(m=>new URL(m[1].replaceAll('&amp;','&'),'https://example.test/physics/compare/motion/'));
+assert.equal(benchLinks.length,4);
+for(const [i,place] of ['prairie','desert'].entries()){
+  const [a,b]=benchLinks.slice(i*2,i*2+2);
+  assert.equal(a.pathname,'/physics/');
+  assert.equal(a.searchParams.get('place'),place);
+  assert.equal(a.searchParams.get('bench'),'flow');
+  assert.equal(a.searchParams.get('throws'),'1');
+  assert.equal(a.searchParams.get('grainwork'),'0');
+  a.searchParams.set('grainwork','1');
+  assert.equal(a.href,b.href);
+}
 for (const power of powers) {
   const [a,b] = ['before','after'].map(v=>read('motion/tracks-'+power+'-'+v+'.bin'));
   for (const track of [a,b]) {

@@ -4,9 +4,10 @@
 import { BASE_POOL, BANKS, BANK_SIZE, RESIDENT } from '../powder-clock.js';
 import { grainMotion } from '../../core/mobile.js';
 
-export const driftStep=/* wgsl */`
+export const driftStep=shared=>/* wgsl */`
 var<workgroup> living:atomic<u32>;
 ${grainMotion?'':'var<workgroup> boundGrains:atomic<u32>;'}
+${shared?'var<workgroup> heightA:f32; var<workgroup> heightB:f32;':''}
 const VORTEX=36.;
 const PACKED=40.;
 const MOTE=32.;
@@ -149,7 +150,7 @@ fn driftGrain(local:u32, bank:u32){
     light=clamp(.36+.17*lat+.26*dot(n,U.sun.xyz)+.16*wave*b+.13*j,.055,.98);
   }else if(spinning){
     let d=max(.001,length(arm));
-    let h=bil(tH,w.xy).x;
+    let h=${shared?'select(heightA,heightB,other)':'bil(tH,w.xy).x'};
     let height=clamp(radius*2.75,8.,54.);
     let t=clamp((p.pos.y-h)/height,0.,1.);
     let phase=fract(j+U.a.y*(.11+.063*c));
@@ -205,6 +206,16 @@ fn driftGrain(local:u32, bank:u32){
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
+  ${shared?`// All 64 grains use at most two vortex centres. The condition
+  // is uniform, including the last partial group. Keep the per-grain
+  // collision sample at the new position in driftGrain.
+  if(max(U.whirls[0].w,U.whirls[3].w)>1.){
+    if(lane==0u){
+      if(U.whirls[0].w>1.){heightA=bil(tH,U.whirls[0].xy).x;}
+      if(U.whirls[3].w>1.){heightB=bil(tH,U.whirls[3].xy).x;}
+    }
+    workgroupBarrier();
+  }`:''}
   if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
   workgroupBarrier();
   if(lane==0u){

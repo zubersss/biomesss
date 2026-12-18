@@ -1149,6 +1149,7 @@ async function startBenchmark(kind) {
         ...(dawn ? [`Particle detail · dense=${+dense} selfgravity=${+!casterSafe}`] : []),
         ...(dense ? [`Peak carried · ${engine.sim.peakCarried} simulated · peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : []),
         ...(engine.sim.powderPipeline ? [`Independent grains · limit ${engine.sim.particleSlots-engine.sim.maxParticles} · peak live ${engine.sim.powderPeak} · peak under force ${engine.sim.powderBound} · current ${engine.sim.powderAlive}${engine.sim.powderClock?' · 4 banks · 102400 points max · 30 s drift':''}`] : []),
+        ...(engine.sim.powderPipeline && engine.sim.powderClock ? [`Grain shaders · shared Whirl heights ${+!!engine.sim.sharedWhirl} · skip transparent points ${+!!engine.trimGrains}`] : []),
         ...(dense ? [`Gather and Whirl · swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} · peak groups ${engine.sim.peakTufts} · ${FLECKS} flecks per texture${surge?' or '+SAND_FLECKS+' on sand':''} (shared motion)`] : []),
         ...(engine.skyBudget ? [`Cloud ray savings · peak level ${engine.skyBudget.peak}/2 · finish ${engine.skyBudget.level}/2`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),

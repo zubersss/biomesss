@@ -3,7 +3,7 @@
 import * as w from '../../src/gpu/wgsl/sim.js';
 import {BASE_POOL,POWDER_COUNT as N,BANK_SIZE,BANKS,clearCounts,PowderClock,RESIDENT} from '../../src/gpu/powder-clock.js';
 
-export async function powderFixture(d){
+export async function powderFixture(d,{kernel=w.POWDER,splitFloor=false}={}){
   if(N<100000)throw Error('Run with ?dawn=1&points=1');
   const g=GPUBufferUsage, state=new Float32Array(w.SIM_FLOATS);
   const buffer=(size,usage)=>d.createBuffer({size,usage});
@@ -20,12 +20,13 @@ export async function powderFixture(d){
   const zero=field(),ground=field(255,255);
   const layout=items=>d.createBindGroupLayout({entries:items.map((t,binding)=>({binding,visibility:GPUShaderStage.COMPUTE,...t}))});
   const groups=[layout([{buffer:{}}]),layout([...Array(14).fill({texture:{}}),{sampler:{}},{buffer:{type:'storage'}},{buffer:{type:'storage'}}])];
-  const code=w.POWDER.replaceAll('STAGE_PERIOD','1.0').replaceAll('STAGE_PHASE','0');
+  const code=kernel.replaceAll('STAGE_PERIOD','1.0').replaceAll('STAGE_PHASE','0');
   const pipe=await d.createComputePipelineAsync({layout:d.createPipelineLayout({bindGroupLayouts:groups}),
     compute:{module:d.createShaderModule({code}),entryPoint:'main'}});
   const group=(i,items)=>d.createBindGroup({layout:groups[i],entries:items.map((resource,binding)=>({resource,binding}))});
   const a=group(0,[{buffer:uniform}]);
-  const b=group(1,[zero,zero,zero,zero,zero,zero,field(71,90),zero,zero,zero,zero,zero,zero,ground,d.createSampler(),{buffer:pool},{buffer:counters}]);
+  const height=splitFloor?field(20,227):zero;
+  const b=group(1,[height,zero,zero,zero,zero,zero,field(71,90),zero,zero,zero,zero,zero,zero,ground,d.createSampler(),{buffer:pool},{buffer:counters}]);
   const clock=new PowderClock();
   state.set([1/30,0,3,64]);state.set([0,1,0,0],12);state.set([96,7,113],20);
   const hold=state.subarray(w.SIM_CARRY,w.SIM_CARRY+12);

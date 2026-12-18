@@ -4,7 +4,7 @@ import { texture2D, USE, uniformBuffer, L, layout, bindGroup, renderPipeline, co
 import { powderDraw } from './wgsl/powder.js';
 import { RESIDENT, drawPowder } from './powder-clock.js';
 import { PARTICLE_STRUCT as GRAIN_STRUCT } from './wgsl/sim.js';
-import { particleDriverError } from './particle-pipeline.js';
+import { particleDriverError, grainPipeline } from './particle-pipeline.js';
 import { readbackPresent } from './device.js';
 import { TerrainLOD, GRID } from './terrainlod.js';
 import { PortalView } from './portal.js';
@@ -19,7 +19,7 @@ import { MoteField, MOTE_FLOATS } from '../core/motes.js';
 import { motes } from '../core/mobile.js';
 import { squallWeight } from '../core/valley.js';
 import { ScatterBudget } from '../core/scatter.js';
-import { scatter, lightPower, castShadow, grains, lantern, sward, dense, swarm, skyRelief } from '../core/mobile.js';
+import { scatter, lightPower, castShadow, grains, lantern, sward, dense, swarm, skyRelief, grainWork } from '../core/mobile.js';
 import { tuftView } from './tufts.js';
 import { grainBuffer, CARD_COMMAND } from './wgsl/grain-draw.js';
 import { writeCaster } from './lamp-shadow.js';
@@ -466,7 +466,12 @@ export class Engine {
       depth: { format: 'depth32float', depthWriteEnabled: false, depthCompare: 'greater' } };
     this.pParts = await renderPipeline(device, 'particles draw', [this.lFrame, this.lParts], particleDrawShader(hasFluidFx, aaa.fluidV2), {...particleDraw,topology:'triangle-strip'});
     if(this.sim.powderPipeline){
-      try { this.pPowder=await renderPipeline(device,'individual grains',[this.lFrame,this.lParts],powderDraw(GRAIN_STRUCT),{...particleDraw,topology:'point-list'}); }
+      try {
+        const points=await grainPipeline(grainWork, trim =>
+          renderPipeline(device,'individual grains',[this.lFrame,this.lParts],powderDraw(GRAIN_STRUCT,trim),{...particleDraw,topology:'point-list'}));
+        this.pPowder=points.pipeline;
+        this.trimGrains=points.optimized;
+      }
       catch(error){
         if(!particleDriverError(error))throw error;
         this.sim.powderPipeline=null;

@@ -17,13 +17,13 @@ import { IMPACTS } from './wgsl/sim.js';
 import { squallWeight } from '../core/valley.js';
 import { localForces, columns, particlePath, dense, casterSafe } from '../core/mobile.js';
 import { CARD_COMMAND } from './wgsl/grain-draw.js';
-import { particlePipelines, particleDriverError } from './particle-pipeline.js';
+import { particlePipelines, particleDriverError, grainPipeline } from './particle-pipeline.js';
 import { columnCover, columnBytes } from '../core/columns.js';
-import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, SIM_POWDER, PARTICLE_CARRY, POWDER } from './wgsl/sim.js';
+import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, SIM_POWDER, PARTICLE_CARRY, POWDER, directBankShader } from './wgsl/sim.js';
 import { BASE_POOL, POWDER_COUNT, BANK_SIZE, BANKS, RESIDENT, DRIFT_TIME, PowderClock, clearCounts } from './powder-clock.js';
 import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
-import { grainMotion } from '../core/mobile.js';
+import { grainMotion, grainWork } from '../core/mobile.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -184,7 +184,12 @@ export class Sim {
                 pipes.set(key + '|carry',await compile(' carry',PARTICLE_CARRY));
                 this.carryReady=true;
                 if(POWDER){
-                  try { this.powderPipeline=await compile(' independent grains',POWDER); }
+                  try {
+                    const grains=await grainPipeline(grainWork, shared =>
+                      compile(' independent grains',grainWork && !shared ? directBankShader() : POWDER));
+                    this.powderPipeline=grains.pipeline;
+                    this.sharedWhirl=grains.optimized;
+                  }
                   catch(error){
                     if(!particleDriverError(error))throw error;
                     console.warn('Fine grains unavailable on this adapter',error);

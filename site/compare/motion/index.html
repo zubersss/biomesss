@@ -6,7 +6,7 @@
 <meta name="theme-color" content="#0b141d">
 <title>Biomesss · Particle motion</title>
 <link rel="icon" href="../../icon-192.png">
-<link rel="stylesheet" href="../compare.css">
+<link rel="stylesheet" href="../compare.css?v=1226">
 </head>
 <body>
 <header>
@@ -48,9 +48,21 @@
   <p class="note"></p>
   <p id="versions" hidden><a id="previous">Try earlier motion ↗</a></p>
 </main>
+<section id="flow" aria-labelledby="flow-title">
+  <h2 id="flow-title">Phone performance</h2>
+  <p>Fly the same one-minute route with each setting. The trial changes how the GPU handles grains and keeps the same particle limit. Compare late frames during Whirl, Gather and both throws.</p>
+  <div class="test-links">
+    <strong>Prairie</strong>
+    <a aria-label="Prairie standard" href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=0">Standard ↗</a>
+    <a aria-label="Prairie trial" href="../../?place=prairie&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=1">Trial ↗</a>
+    <strong>Dunes</strong>
+    <a aria-label="Dunes standard" href="../../?place=desert&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=0">Standard ↗</a>
+    <a aria-label="Dunes trial" href="../../?place=desert&amp;dawn=1&amp;bench=flow&amp;throws=1&amp;v=1226&amp;grainwork=1">Trial ↗</a>
+  </div>
+</section>
 <footer>
   <span>WebGPU paths on flat ground · 384 particles per view</span>
-  <a href="../../?place=jungle&amp;dawn=1&amp;hour=night&amp;bench=flow">Run the one-minute phone test ↗</a>
+  <a href="../../?place=jungle&amp;dawn=1&amp;hour=night&amp;bench=flow">Night jungle test ↗</a>
 </footer>
 <script type="module" src="motion.js?v=1224"></script>
 </body>

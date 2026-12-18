@@ -4,6 +4,19 @@ export function particleDriverError(e) {
   return e?.name === 'GPUPipelineError' && (e.reason !== 'validation' || /VK_ERROR_UNKNOWN/.test(e.message));
 }
 
+// Keep the half-million grain pool on drivers that reject a new shader.
+// The alternate uses the same bind groups, draw counts and bank layout.
+export async function grainPipeline(enabled, compile, warn = console.warn) {
+  if (enabled) {
+    try { return { pipeline: await compile(true), optimized: true }; }
+    catch (error) {
+      if (!particleDriverError(error)) throw error;
+      warn('Retrying the earlier grain shader', error);
+    }
+  }
+  return { pipeline: await compile(false), optimized: false };
+}
+
 // Vulkan can accept a valid shader module but fail while creating the
 // native pipeline. Retry that failure only. Surface shader source errors.
 export async function particlePipelines(path, single, compile, warn = console.warn) {

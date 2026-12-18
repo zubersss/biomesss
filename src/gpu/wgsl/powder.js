@@ -1,7 +1,7 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern,grainMotion} from '../../core/mobile.js';
+import {longDrift,lantern,grainMotion,grainWork} from '../../core/mobile.js';
 import {FRAME} from './common.js';
 import {driftStep} from './drift.js';
 import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
@@ -9,7 +9,7 @@ import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../po
 // Uses the particle stage's existing terrain and power bindings. Life
 // encodes three states: tucked in the ball (8), in a column (4), or
 // loose with seconds left (0..3). Material and brightness share kind.
-export const powderStep=longDrift ? driftStep : /* wgsl */`
+export const powderStep=longDrift ? driftStep(grainWork) : /* wgsl */`
 var<workgroup> living:atomic<u32>;
 var<workgroup> boundGrains:atomic<u32>;
 fn powder(id:u32){
@@ -175,7 +175,10 @@ fn powder(id:u32){
 }
 `;
 
-export function powderDraw(struct){
+export function powderDraw(struct,trim=grainWork){
+  // Outside the existing fade, the premultiplied colour and alpha are
+  // both zero and the point pass never writes depth. Cull before shading.
+  const clipDepth=trim?'o.clip.w<=.6 || o.clip.w>=220.':'o.clip.w<=.35';
   return /* wgsl */`
 ${FRAME}
 ${struct}
@@ -204,7 +207,7 @@ ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_i
   let along=select(age,age-${BANKS-1}.*clamp(F.misc.y,0.,.045),p.life==36. || p.life==40.);
   let pos=p.pos+p.vel*along;`:'let pos=p.pos+p.vel*age;'}
   o.clip=toClip(pos);
-  if(o.clip.w<=.35 || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}`:'o.clip=toClip(p.pos);'}
+  if(${clipDepth} || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}`:'o.clip=toClip(p.pos);'}
   let mat=i32(p.kind);
   let variation=fract(f32(i)*.618034);
   var tint=F.pal[11].rgb*vec3f(.94,.77,.61);

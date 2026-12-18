@@ -3,6 +3,7 @@ import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, vall
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
 import { powderStep } from './powder.js';
+import { driftStep } from './drift.js';
 import { POWDER_COUNT, BANKS } from '../powder-clock.js';
 import { swarm, fastCast, surge } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
@@ -2305,6 +2306,8 @@ fn fieldAt(q : vec2f) -> f32 {
 
 `;
 export const POWDER = POWDER_COUNT ? PARTICLE_HEADER + powderStep : '';
+// Build the earlier banked kernel only if the driver needs it.
+export const directBankShader = () => PARTICLE_HEADER + driftStep(false);
 const PARTICLE_ENTRY = PARTICLE_HEADER + /* wgsl */`
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id : vec3u, @builtin(num_workgroups) groups : vec3u) {
   let i = id.x;

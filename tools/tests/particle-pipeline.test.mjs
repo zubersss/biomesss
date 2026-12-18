@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 
-globalThis.location = { search: '?dawn=1' };
-const [{particlePipelines}, {PARTICLES, splitParticles, basicParticles}] = await Promise.all([
+globalThis.location = { search: '?dawn=1&grainwork=1' };
+const [{particlePipelines, grainPipeline}, {PARTICLES, splitParticles, basicParticles, POWDER, directBankShader}] = await Promise.all([
   import('../../src/gpu/particle-pipeline.js'), import('../../src/gpu/wgsl/sim.js')
 ]);
 
@@ -37,9 +37,30 @@ await trial('split', ['move'], 'basic', ['move','basic']);
 await trial('split', ['spawn'], 'basic', ['move','spawn','basic']);
 await trial('split', ['spawn','basic'], 'off', ['move','spawn','basic']);
 await trial('basic', [], 'basic', ['basic']);
+// The grain fallback must keep the banked pool, even on the basic
+// particle path. Only retry native pipeline failures.
+assert.match(POWDER,/var<workgroup> heightA/);
+assert.doesNotMatch(directBankShader(),/heightA|heightB/);
+assert.match(directBankShader(),/let h=bil\(tH,w.xy\).x/);
+const tries=[];
+const fallback=await grainPipeline(true,async shared=>{
+  tries.push(shared);
+  if(shared)throw phone;
+  return directBankShader();
+},()=>{});
+assert.deepEqual(tries,[true,false]);
+assert.equal(fallback.pipeline,directBankShader());
+assert.equal(fallback.optimized,false);
+for(const enabled of [true,false]){
+  const compiled=[];
+  const selected=await grainPipeline(enabled,async flag=>compiled.push(flag));
+  assert.deepEqual(compiled,[enabled]);
+  assert.equal(selected.optimized,enabled);
+}
 for (const err of [new Error('shader error'), Object.assign(new Error('binding mismatch'),
   {name: 'GPUPipelineError', reason: 'validation'})]) {
   await assert.rejects(particlePipelines('single', PARTICLES, async () => {throw err;}), error => error === err);
+  await assert.rejects(grainPipeline(true,async () => {throw err;}), error => error === err);
 }
 
 Object.defineProperty(globalThis, 'navigator', {value: {userAgent:'Android'}, configurable:true});
@@ -51,3 +72,7 @@ assert.equal(await mode('dawn=1'), 'split');
 assert.equal(await mode('particlepath=basic'), 'basic');
 assert.equal(await mode('particlepath=single'), 'single');
 assert.equal(await mode('particlepath=bad'), 'split');
+for(const [params,enabled] of [['',false],['&grainwork=0',false],['&grainwork=1',true],['&grainwork=1&grainmotion=0',false]]) {
+  globalThis.location.search = '?dawn=1&v=1226' + params;
+  assert.equal((await import('../../src/core/mobile.js' + location.search)).grainWork,enabled);
+}
