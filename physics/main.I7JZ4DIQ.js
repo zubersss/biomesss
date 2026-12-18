@@ -135,6 +135,7 @@ import {
   define_WORKERS_default,
   dense,
   directPicture,
+  eaves,
   endsOf,
   eventHits,
   eventPlane,
@@ -231,7 +232,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.6SLM7YLX.js";
+} from "./chunk.EXON6KBU.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -16829,10 +16830,10 @@ function squallWeight(world2) {
   return clamp6(Math.max(world2?.sky?.squall || 0, (world2?.rain || 0) * 1300));
 }
 var ValleyWind = class {
-  constructor(data, front = null) {
+  constructor(data, front2 = null) {
     if (data.length !== 6 * layer) throw Error("Wind layer count");
     this.data = data;
-    this.front = front;
+    this.front = front2;
     this.gust = new Float32Array(4);
     this.fair = new Float32Array(4);
     this.wet = new Float32Array(4);
@@ -19028,8 +19029,8 @@ function hood(out, idx) {
     out.push(p[0], p[1], p[2], nx, ny, nz, 9 + 0.4 * p[3]);
   }
   for (let j = 0; j < rows; j++) for (let i = 0; i < seg; i++) {
-    const p = at(i, j), q = at(i + 1, j + 1), front = Math.min(p[4], q[4], at(i + 1, j)[4], at(i, j + 1)[4]);
-    if (front < 0.16 && p[3] >= 0.3) continue;
+    const p = at(i, j), q = at(i + 1, j + 1), front2 = Math.min(p[4], q[4], at(i + 1, j)[4], at(i, j + 1)[4]);
+    if (front2 < 0.16 && p[3] >= 0.3) continue;
     const a = base + j * (seg + 1) + i, b = a + 1, c = a + seg + 1, d = c + 1;
     idx.push(a, b, c, b, d, c);
   }
@@ -26787,7 +26788,7 @@ function buildPalm(cfg, far = false) {
   const m = meshBuilder();
   const { crown, partT, partF, rBase, rTop, curve: curve2, lenScale = 1, deadCount = PALM_DEAD, coconuts = 5 } = cfg;
   const ts = far ? [0, 0.33, 0.67, 1] : [0, 0.05, 0.14, 0.27, 0.42, 0.58, 0.74, 0.88, 1];
-  const sides2 = far ? 5 : 8;
+  const sides3 = far ? 5 : 8;
   ts.forEach((t, j) => {
     const c = curve2(t);
     const flare = (rBase - rTop) * Math.pow(Math.max(0, 1 - t * 5.2), 2.1);
@@ -26795,14 +26796,14 @@ function buildPalm(cfg, far = false) {
     const ring2 = far ? 0 : (j & 1 ? 0.012 : -8e-3) * (1 - Math.max(0, 1 - t * 6));
     const r = rTop + (rBase * 0.48 - rTop) * (1 - t) + flare + collar + ring2;
     const w = t * t * 0.3;
-    for (let i = 0; i < sides2; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+    for (let i = 0; i < sides3; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides3 * Math.PI * 2;
       m.vert(c[0] + Math.cos(a) * r, c[1], c[2] + Math.sin(a) * r, Math.cos(a), 0.14, Math.sin(a), w, partT + (j & 1 ? 0.68 : 0.34));
     }
   });
-  for (let j = 0; j < ts.length - 1; j++) for (let i = 0; i < sides2; i++) {
-    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
-    m.quad(a, a + sides2, b + sides2, b);
+  for (let j = 0; j < ts.length - 1; j++) for (let i = 0; i < sides3; i++) {
+    const a = j * sides3 + i, b = j * sides3 + (i + 1) % sides3;
+    m.quad(a, a + sides3, b + sides3, b);
   }
   const csRings = far ? [[-0.3, rTop * 1.15], [0.1, rTop * 1.4], [0.42, 0.06]] : [[-0.45, rTop * 1.1], [-0.15, rTop * 1.48], [0.15, rTop * 1.42], [0.42, rTop * 0.65], [0.58, 0.04]];
   const csFirst = m.v.length / 10, csSides = far ? 5 : 8;
@@ -26914,21 +26915,21 @@ function junglepalm(far = false) {
     curve: (t) => [JUNGLE_CROWN[0] * Math.sin(t * Math.PI * 0.55), JUNGLE_CROWN[1] * t, 0.18 * Math.sin(t * Math.PI)]
   }, far);
 }
-function tube(m, pts, sides2, part, wind) {
+function tube(m, pts, sides3, part, wind) {
   const first = m.v.length / 10;
   pts.forEach((p, j) => {
-    for (let i = 0; i < sides2; i++) {
-      const a = i / sides2 * Math.PI * 2 + j * 0.4;
+    for (let i = 0; i < sides3; i++) {
+      const a = i / sides3 * Math.PI * 2 + j * 0.4;
       m.vert(p[0] + Math.cos(a) * p[3], p[1], p[2] + Math.sin(a) * p[3], Math.cos(a), 0.12, Math.sin(a), wind(j / Math.max(pts.length - 1, 1)), part + (j & 1 ? 0.68 : 0.32));
     }
   });
-  for (let j = 0; j < pts.length - 1; j++) for (let i = 0; i < sides2; i++) {
-    const a = first + j * sides2 + i, b = first + j * sides2 + (i + 1) % sides2;
-    m.quad(a, a + sides2, b + sides2, b);
+  for (let j = 0; j < pts.length - 1; j++) for (let i = 0; i < sides3; i++) {
+    const a = first + j * sides3 + i, b = first + j * sides3 + (i + 1) % sides3;
+    m.quad(a, a + sides3, b + sides3, b);
   }
   return first;
 }
-function limb(m, from, to, r, part, w0, w1, sides2 = 4) {
+function limb(m, from, to, r, part, w0, w1, sides3 = 4) {
   const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2], l = Math.hypot(dx, dy, dz) || 1;
   let ax = -dz, az = dx;
   const al = Math.hypot(ax, az) || 1;
@@ -26936,12 +26937,12 @@ function limb(m, from, to, r, part, w0, w1, sides2 = 4) {
   az /= al;
   const bx = dy * az / l, by = (dz * ax - dx * az) / l, bz = -dy * ax / l;
   const first = m.v.length / 10;
-  for (let i = 0; i < sides2; i++) {
-    const a = i / sides2 * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
+  for (let i = 0; i < sides3; i++) {
+    const a = i / sides3 * Math.PI * 2, c = Math.cos(a), sn = Math.sin(a);
     m.vert(from[0] + (ax * c + bx * sn) * r, from[1] + by * sn * r, from[2] + (az * c + bz * sn) * r, ax * c + bx * sn, by * sn + 0.2, az * c + bz * sn, w0, part + 0.55);
   }
   const tip = m.vert(to[0], to[1], to[2], dx / l, dy / l, dz / l, w1, part + 0.78);
-  for (let i = 0; i < sides2; i++) m.tri(first + i, tip, first + (i + 1) % sides2);
+  for (let i = 0; i < sides3; i++) m.tri(first + i, tip, first + (i + 1) % sides3);
 }
 function bough(m, c, rx, ry, part, wind, salt, crown, radii, segments) {
   if (boughs) {
@@ -26982,18 +26983,18 @@ var roots5 = (m, part, spread = 1) => {
   }
 };
 function pine(far = false) {
-  const m = meshBuilder(), H2 = 11.4, sides2 = far ? 4 : 8;
+  const m = meshBuilder(), H2 = 11.4, sides3 = far ? 4 : 8;
   const rings = far ? [[0, 0.26, 0], [0.5, 0.14, 0.24], [0.92, 0.03, 0.58]] : [[0, 0.34, 0], [0.08, 0.26, 0.03], [0.22, 0.21, 0.11], [0.44, 0.16, 0.24], [0.68, 0.1, 0.44], [0.88, 0.048, 0.64], [0.98, 0.018, 0.78]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 2.5) * 0.05, cz = Math.cos(fr * 2.1) * 0.04;
-    for (let i = 0; i < sides2; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+    for (let i = 0; i < sides3; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides3 * Math.PI * 2;
       m.vert(cx + Math.cos(a) * r, fr * H2, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 4 + (j & 1 ? 0.55 : 0.25));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
-    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
-    m.quad(a, a + sides2, b + sides2, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides3; i++) {
+    const a = j * sides3 + i, b = j * sides3 + (i + 1) % sides3;
+    m.quad(a, a + sides3, b + sides3, b);
   }
   if (!far) roots5(m, 4, 1);
   m.trunk = m.idx.length;
@@ -27051,19 +27052,19 @@ function pine(far = false) {
   return m;
 }
 function douglas(far = false) {
-  const m = meshBuilder(), H2 = 19.4, sides2 = far ? 5 : 9;
+  const m = meshBuilder(), H2 = 19.4, sides3 = far ? 5 : 9;
   const rings = far ? [[0, 0.65, 0], [0.45, 0.38, 0.12], [0.92, 0.06, 0.42]] : [[0, 0.8, 0], [0.05, 0.58, 0.01], [0.14, 0.46, 0.04], [0.3, 0.38, 0.1], [0.5, 0.3, 0.18], [0.7, 0.2, 0.3], [0.86, 0.1, 0.44], [0.97, 0.03, 0.58]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 1.9) * 0.08, cz = Math.cos(fr * 1.7) * 0.06;
-    for (let i = 0; i < sides2; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+    for (let i = 0; i < sides3; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides3 * Math.PI * 2;
       const flute = fr < 0.15 ? 1 + 0.18 * Math.cos(a * 5) * (1 - fr / 0.15) : 1;
       m.vert(cx + Math.cos(a) * r * flute, fr * H2, cz + Math.sin(a) * r * flute, Math.cos(a), 0.08, Math.sin(a), w, 18 + (j & 1 ? 0.62 : 0.28));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
-    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
-    m.quad(a, a + sides2, b + sides2, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides3; i++) {
+    const a = j * sides3 + i, b = j * sides3 + (i + 1) % sides3;
+    m.quad(a, a + sides3, b + sides3, b);
   }
   if (!far) roots5(m, 18, 1.55);
   m.trunk = m.idx.length;
@@ -27122,18 +27123,18 @@ function douglas(far = false) {
   return m;
 }
 function larch(far = false) {
-  const m = meshBuilder(), H2 = 13, sides2 = far ? 4 : 7;
+  const m = meshBuilder(), H2 = 13, sides3 = far ? 4 : 7;
   const rings = far ? [[0, 0.22, 0], [0.5, 0.12, 0.25], [0.92, 0.03, 0.62]] : [[0, 0.27, 0], [0.1, 0.2, 0.04], [0.3, 0.15, 0.16], [0.55, 0.1, 0.34], [0.78, 0.06, 0.55], [0.97, 0.018, 0.8]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 2.8) * 0.07, cz = Math.cos(fr * 2.2) * 0.05;
-    for (let i = 0; i < sides2; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+    for (let i = 0; i < sides3; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides3 * Math.PI * 2;
       m.vert(cx + Math.cos(a) * r, fr * H2, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 20 + (j & 1 ? 0.6 : 0.3));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
-    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
-    m.quad(a, a + sides2, b + sides2, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides3; i++) {
+    const a = j * sides3 + i, b = j * sides3 + (i + 1) % sides3;
+    m.quad(a, a + sides3, b + sides3, b);
   }
   if (!far) roots5(m, 20, 0.85);
   m.trunk = m.idx.length;
@@ -27190,7 +27191,7 @@ function larch(far = false) {
   return m;
 }
 function birch(far = false) {
-  const m = meshBuilder(), sides2 = far ? 4 : 7;
+  const m = meshBuilder(), sides3 = far ? 4 : 7;
   tube(m, [
     [0, 0, 0, 0.28],
     [0.06, 1.8, 0.02, 0.2],
@@ -27198,7 +27199,7 @@ function birch(far = false) {
     [0.1, 7.2, 0.06, 0.12],
     [0.18, 9.8, 0.02, 0.075],
     [0.12, 12.2, -0.02, 0.03]
-  ], sides2, 22, (t) => 0.32 * t * t);
+  ], sides3, 22, (t) => 0.32 * t * t);
   if (!far) roots5(m, 22, 0.85);
   m.trunk = m.idx.length;
   const limbs = [
@@ -27244,13 +27245,13 @@ function birch(far = false) {
   return m;
 }
 function oak(far = false) {
-  const m = meshBuilder(), sides2 = far ? 5 : 8;
+  const m = meshBuilder(), sides3 = far ? 5 : 8;
   tube(m, [
     [0, 0, 0, 0.62],
     [0.08, 0.9, 0.03, 0.46],
     [0.22, 2.4, 0.08, 0.39],
     [0.16, 4.1, 0.04, 0.34]
-  ], sides2, 24, (t) => 0.12 * t * t);
+  ], sides3, 24, (t) => 0.12 * t * t);
   if (!far) roots5(m, 24, 1.25);
   m.trunk = m.idx.length;
   const fork = [0.16, 4, 0.04];
@@ -27297,18 +27298,18 @@ function oak(far = false) {
   return m;
 }
 function ponderosa(far = false) {
-  const m = meshBuilder(), H2 = 15, sides2 = far ? 4 : 8;
+  const m = meshBuilder(), H2 = 15, sides3 = far ? 4 : 8;
   const rings = far ? [[0, 0.4, 0], [0.5, 0.24, 0.18], [0.92, 0.06, 0.48]] : [[0, 0.48, 0], [0.08, 0.36, 0.02], [0.24, 0.3, 0.08], [0.46, 0.24, 0.18], [0.68, 0.16, 0.32], [0.86, 0.08, 0.48], [0.96, 0.03, 0.6]];
   rings.forEach(([fr, r, w], j) => {
     const cx = Math.sin(fr * 2.4) * 0.14, cz = Math.cos(fr * 1.9) * 0.1;
-    for (let i = 0; i < sides2; i++) {
-      const a = (i + 0.5 * (j & 1)) / sides2 * Math.PI * 2;
+    for (let i = 0; i < sides3; i++) {
+      const a = (i + 0.5 * (j & 1)) / sides3 * Math.PI * 2;
       m.vert(cx + Math.cos(a) * r, fr * H2, cz + Math.sin(a) * r, Math.cos(a), 0.1, Math.sin(a), w, 26 + (j & 1 ? 0.6 : 0.3));
     }
   });
-  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides2; i++) {
-    const a = j * sides2 + i, b = j * sides2 + (i + 1) % sides2;
-    m.quad(a, a + sides2, b + sides2, b);
+  for (let j = 0; j < rings.length - 1; j++) for (let i = 0; i < sides3; i++) {
+    const a = j * sides3 + i, b = j * sides3 + (i + 1) % sides3;
+    m.quad(a, a + sides3, b + sides3, b);
   }
   if (!far) roots5(m, 26, 1.15);
   m.trunk = m.idx.length;
@@ -27442,8 +27443,8 @@ function thorn(far = false) {
   return m;
 }
 function broadleaf(far = false) {
-  const m = meshBuilder(), sides2 = far ? 4 : 8;
-  tube(m, [[0, 0, 0, 0.66], [0.05, 1.4, 0.02, 0.46], [0.14, 4.4, 0.06, 0.37], [0.22, 7.6, 0.09, 0.3]], sides2, 10, (t) => 0.14 * t * t);
+  const m = meshBuilder(), sides3 = far ? 4 : 8;
+  tube(m, [[0, 0, 0, 0.66], [0.05, 1.4, 0.02, 0.46], [0.14, 4.4, 0.06, 0.37], [0.22, 7.6, 0.09, 0.3]], sides3, 10, (t) => 0.14 * t * t);
   if (!far) roots5(m, 10, 1.25);
   m.trunk = m.idx.length;
   const fork = [0.22, 7.2, 0.09];
@@ -27484,8 +27485,8 @@ function broadleaf(far = false) {
   return m;
 }
 function kapok(far = false) {
-  const m = meshBuilder(), sides2 = far ? 5 : 8;
-  tube(m, [[0, 0, 0, 0.96], [0, 3, 0, 0.68], [0.1, 10.5, 0.05, 0.56], [0.22, 18, 0.1, 0.48], [0.32, 23, 0.12, 0.4]], sides2, 12, (t) => 0.08 * t * t);
+  const m = meshBuilder(), sides3 = far ? 5 : 8;
+  tube(m, [[0, 0, 0, 0.96], [0, 3, 0, 0.68], [0.1, 10.5, 0.05, 0.56], [0.22, 18, 0.1, 0.48], [0.32, 23, 0.12, 0.4]], sides3, 12, (t) => 0.08 * t * t);
   for (let b = 0; b < (far ? 0 : 6); b++) {
     const az = b / 6 * Math.PI * 2 + 0.4, ca = Math.cos(az), sa = Math.sin(az), sx = -sa * 0.11, sz = ca * 0.11;
     const top = [ca * 0.56, 5.2 + 0.6 * (b % 2), sa * 0.56], out = [ca * (3.1 + 0.45 * (b % 3)), -0.25, sa * (3.1 + 0.45 * (b % 3))], foot = [ca * 0.44, -0.35, sa * 0.44];
@@ -30431,7 +30432,7 @@ var Plants = class {
       const rise = k.far?.byHeight ? above : 0;
       const midAt = k.far ? k.far.beyond * k.far.beyond - rise * rise : Infinity;
       const split = tree && k.far && crowns;
-      const front = split ? crowns.front : 0, back = split ? crowns.back : 0;
+      const front2 = split ? crowns.front : 0, back = split ? crowns.back : 0;
       const band = split ? k.far.beyond * 1.07 + 3 + half * 1.42 : 0;
       let run = null, first = 0, count = 0, runD = 0;
       for (let i = 0, c = 0; i < ch.length; i += 4, c++) {
@@ -30480,7 +30481,7 @@ var Plants = class {
       }
       if (count) emitRun(run, k, tree, first, count, runD);
       if (split) {
-        if (crowns.front > front) emitRun(k, k, false, this.count + front, crowns.front - front, 0);
+        if (crowns.front > front2) emitRun(k, k, false, this.count + front2, crowns.front - front2, 0);
         if (crowns.back < back) emitRun(k.far, k, false, this.count + crowns.back, back - crowns.back, band * band);
       }
     }
@@ -31857,17 +31858,17 @@ function builder(kind) {
         m.tri(m.vert(ox - w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox + w * 1.5, 0, oz, 0, 0, 0, 0, 0, flower, 0), m.vert(ox, top, oz, 0, 0, 0, 0, 0, flower, 1));
         return;
       }
-      const rows = detail === 0 ? [0, 0.5 * top, top] : [0, top], sides2 = detail === 0 ? 3 : 2;
+      const rows = detail === 0 ? [0, 0.5 * top, top] : [0, top], sides3 = detail === 0 ? 3 : 2;
       const ring2 = rows.map((t) => {
         const o = [];
-        for (let i = 0; i < sides2; i++) {
-          const a = i / sides2 * Math.PI * 2;
+        for (let i = 0; i < sides3; i++) {
+          const a = i / sides3 * Math.PI * 2;
           o.push(m.vert(ox + Math.cos(a) * w, t, oz + Math.sin(a) * w, 0, 0, 0, 0, 0, flower, t / top));
         }
         return o;
       });
-      for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < (sides2 === 2 ? 1 : sides2); i++) {
-        const a = ring2[k][i], b = ring2[k][(i + 1) % sides2], c = ring2[k + 1][(i + 1) % sides2], d = ring2[k + 1][i];
+      for (let k = 0; k < rows.length - 1; k++) for (let i = 0; i < (sides3 === 2 ? 1 : sides3); i++) {
+        const a = ring2[k][i], b = ring2[k][(i + 1) % sides3], c = ring2[k + 1][(i + 1) % sides3], d = ring2[k + 1][i];
         m.tri(a, b, c);
         m.tri(a, c, d);
       }
@@ -31999,13 +32000,13 @@ function small(detail) {
     }
     if (plain) m.tri(m.vert(ox, hRel, oz, 0.3, 0.06, 0, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, 0.26, 2, 0, f, 0.5), m.vert(ox, hRel, oz, -0.15, 0.06, -0.26, 2, 0, f, 0.5));
     else {
-      const sides2 = breeze ? 7 : 4;
+      const sides3 = breeze ? 7 : 4;
       const top = m.vert(ox, hRel, oz, 0, breeze ? 0.158 : 0.12, 0, 2, 0, f, 1);
-      const rim = Array.from({ length: sides2 }, (_, k) => {
-        const angle = k * Math.PI * 2 / sides2 + 0.6;
+      const rim = Array.from({ length: sides3 }, (_, k) => {
+        const angle = k * Math.PI * 2 / sides3 + 0.6;
         return m.vert(ox, hRel, oz, Math.cos(angle) * 0.3, breeze ? 0.068 : 0.03, Math.sin(angle) * 0.3, 2, 0, f, 0.3);
       });
-      for (let k = 0; k < sides2; k++) m.tri(top, rim[k], rim[(k + 1) % sides2]);
+      for (let k = 0; k < sides3; k++) m.tri(top, rim[k], rim[(k + 1) % sides3]);
     }
   });
   return m;
@@ -32052,10 +32053,10 @@ function rays(m, count, inner, side, detail) {
     } else m.tri(at(0, inner * 0.8, 0.2, 0.02), at(-half * 0.92, 0.98, 0.85, 0.02), at(half * 0.92, 0.98, 0.85, 0.02));
   }
 }
-function disc(m, r, rise, sides2) {
+function disc(m, r, rise, sides3) {
   const top = m.vert(0, 1, 0, 0, rise, 0, 2, 0, 0, 0), rim = [];
-  for (let k = 0; k < sides2; k++) rim.push(m.vert(0, 1, 0, Math.cos(k / sides2 * Math.PI * 2 + 0.3) * r, 0.03, Math.sin(k / sides2 * Math.PI * 2 + 0.3) * r, 2, 0, 0, 1));
-  for (let k = 0; k < sides2; k++) m.tri(top, rim[k], rim[(k + 1) % sides2]);
+  for (let k = 0; k < sides3; k++) rim.push(m.vert(0, 1, 0, Math.cos(k / sides3 * Math.PI * 2 + 0.3) * r, 0.03, Math.sin(k / sides3 * Math.PI * 2 + 0.3) * r, 2, 0, 0, 1));
+  for (let k = 0; k < sides3; k++) m.tri(top, rim[k], rim[(k + 1) % sides3]);
 }
 function stemLeaf(m, t, a, len2, wide, lobes) {
   const dx = Math.cos(a), dz = Math.sin(a), sx = -dz, sz = dx;
@@ -35768,6 +35769,1444 @@ var frameIndices = [
   212
 ];
 
+// src/gpu/eaves-data.js
+var front = [
+  0,
+  -2843,
+  507,
+  -3194,
+  180,
+  548,
+  -2843,
+  3236,
+  -3194,
+  180,
+  988,
+  -2685,
+  3236,
+  -3194,
+  216,
+  988,
+  -2685,
+  507,
+  -3194,
+  216,
+  548,
+  0,
+  2130,
+  507,
+  -3194,
+  174,
+  542,
+  2130,
+  3236,
+  -3194,
+  174,
+  982,
+  2288,
+  3236,
+  -3194,
+  210,
+  982,
+  2288,
+  507,
+  -3194,
+  210,
+  542,
+  0,
+  -803,
+  494,
+  -3209,
+  182,
+  684,
+  -803,
+  2024,
+  -3209,
+  182,
+  966,
+  -675,
+  2024,
+  -3209,
+  218,
+  966,
+  -675,
+  494,
+  -3209,
+  218,
+  684,
+  0,
+  122,
+  494,
+  -3209,
+  176,
+  542,
+  122,
+  2024,
+  -3209,
+  176,
+  824,
+  250,
+  2024,
+  -3209,
+  212,
+  824,
+  250,
+  494,
+  -3209,
+  212,
+  542,
+  1,
+  -3087,
+  3105,
+  -3576,
+  170,
+  540,
+  2533,
+  3105,
+  -3576,
+  170,
+  980,
+  2533,
+  3218,
+  -3576,
+  206,
+  980,
+  -3087,
+  3218,
+  -3576,
+  206,
+  540,
+  0,
+  -839,
+  1922,
+  -3256,
+  184,
+  544,
+  286,
+  1922,
+  -3256,
+  184,
+  752,
+  286,
+  2049,
+  -3256,
+  220,
+  752,
+  -839,
+  2049,
+  -3256,
+  220,
+  544,
+  1,
+  -2957,
+  2923,
+  -3235,
+  178,
+  550,
+  2403,
+  2923,
+  -3235,
+  178,
+  990,
+  2403,
+  3088,
+  -3235,
+  214,
+  990,
+  -2957,
+  3088,
+  -3235,
+  214,
+  550,
+  0,
+  -2842,
+  492,
+  -3213,
+  166,
+  552,
+  -722,
+  492,
+  -3213,
+  166,
+  942,
+  -722,
+  597,
+  -3213,
+  202,
+  942,
+  -2842,
+  597,
+  -3213,
+  202,
+  552,
+  0,
+  209,
+  492,
+  -3213,
+  180,
+  550,
+  2285,
+  492,
+  -3213,
+  180,
+  932,
+  2285,
+  597,
+  -3213,
+  216,
+  932,
+  209,
+  597,
+  -3213,
+  216,
+  550
+];
+var sides = [
+  0,
+  -2843,
+  507,
+  -3194,
+  180,
+  548,
+  -2843,
+  3236,
+  -3194,
+  180,
+  988,
+  -2843,
+  3236,
+  -3046,
+  216,
+  988,
+  -2843,
+  507,
+  -3046,
+  216,
+  548,
+  0,
+  -2685,
+  507,
+  -3194,
+  180,
+  548,
+  -2685,
+  3236,
+  -3194,
+  180,
+  988,
+  -2685,
+  3236,
+  -3046,
+  216,
+  988,
+  -2685,
+  507,
+  -3046,
+  216,
+  548,
+  0,
+  2130,
+  507,
+  -3194,
+  174,
+  542,
+  2130,
+  3236,
+  -3194,
+  174,
+  982,
+  2130,
+  3236,
+  -3046,
+  210,
+  982,
+  2130,
+  507,
+  -3046,
+  210,
+  542,
+  0,
+  2288,
+  507,
+  -3194,
+  174,
+  542,
+  2288,
+  3236,
+  -3194,
+  174,
+  982,
+  2288,
+  3236,
+  -3046,
+  210,
+  982,
+  2288,
+  507,
+  -3046,
+  210,
+  542,
+  0,
+  -803,
+  494,
+  -3209,
+  182,
+  684,
+  -803,
+  2024,
+  -3209,
+  182,
+  966,
+  -803,
+  2024,
+  -3056,
+  218,
+  966,
+  -803,
+  494,
+  -3056,
+  218,
+  684,
+  0,
+  -675,
+  494,
+  -3209,
+  182,
+  684,
+  -675,
+  2024,
+  -3209,
+  182,
+  966,
+  -675,
+  2024,
+  -3056,
+  218,
+  966,
+  -675,
+  494,
+  -3056,
+  218,
+  684,
+  0,
+  122,
+  494,
+  -3209,
+  176,
+  542,
+  122,
+  2024,
+  -3209,
+  176,
+  824,
+  122,
+  2024,
+  -3056,
+  212,
+  824,
+  122,
+  494,
+  -3056,
+  212,
+  542,
+  0,
+  250,
+  494,
+  -3209,
+  176,
+  542,
+  250,
+  2024,
+  -3209,
+  176,
+  824,
+  250,
+  2024,
+  -3056,
+  212,
+  824,
+  250,
+  494,
+  -3056,
+  212,
+  542,
+  1,
+  -3087,
+  3105,
+  -3576,
+  170,
+  760,
+  -3087,
+  3218,
+  -3576,
+  170,
+  792,
+  -3087,
+  3218,
+  -3464,
+  206,
+  792,
+  -3087,
+  3105,
+  -3464,
+  206,
+  760,
+  1,
+  2533,
+  3105,
+  -3576,
+  170,
+  760,
+  2533,
+  3218,
+  -3576,
+  170,
+  792,
+  2533,
+  3218,
+  -3464,
+  206,
+  792,
+  2533,
+  3105,
+  -3464,
+  206,
+  760,
+  1,
+  -3087,
+  3105,
+  -3576,
+  170,
+  540,
+  2533,
+  3105,
+  -3576,
+  170,
+  980,
+  2533,
+  3105,
+  -3464,
+  206,
+  980,
+  -3087,
+  3105,
+  -3464,
+  206,
+  540,
+  1,
+  -3087,
+  3218,
+  -3576,
+  170,
+  540,
+  2533,
+  3218,
+  -3576,
+  170,
+  980,
+  2533,
+  3218,
+  -3464,
+  206,
+  980,
+  -3087,
+  3218,
+  -3464,
+  206,
+  540,
+  1,
+  -3087,
+  3105,
+  -3464,
+  170,
+  540,
+  2533,
+  3105,
+  -3464,
+  170,
+  980,
+  2533,
+  3218,
+  -3464,
+  206,
+  980,
+  -3087,
+  3218,
+  -3464,
+  206,
+  540,
+  0,
+  -839,
+  1922,
+  -3256,
+  184,
+  798,
+  -839,
+  1922,
+  -3045,
+  184,
+  836,
+  -839,
+  2049,
+  -3045,
+  220,
+  836,
+  -839,
+  2049,
+  -3256,
+  220,
+  798,
+  0,
+  286,
+  1922,
+  -3256,
+  184,
+  798,
+  286,
+  1922,
+  -3045,
+  184,
+  836,
+  286,
+  2049,
+  -3045,
+  220,
+  836,
+  286,
+  2049,
+  -3256,
+  220,
+  798,
+  0,
+  -839,
+  1922,
+  -3256,
+  184,
+  544,
+  286,
+  1922,
+  -3256,
+  184,
+  752,
+  286,
+  1922,
+  -3045,
+  220,
+  752,
+  -839,
+  1922,
+  -3045,
+  220,
+  544,
+  0,
+  -839,
+  2049,
+  -3256,
+  184,
+  544,
+  286,
+  2049,
+  -3256,
+  184,
+  752,
+  286,
+  2049,
+  -3045,
+  220,
+  752,
+  -839,
+  2049,
+  -3045,
+  220,
+  544,
+  1,
+  -2957,
+  2923,
+  -3235,
+  178,
+  836,
+  -2957,
+  2923,
+  -3045,
+  178,
+  870,
+  -2957,
+  3088,
+  -3045,
+  214,
+  870,
+  -2957,
+  3088,
+  -3235,
+  214,
+  836,
+  1,
+  2403,
+  2923,
+  -3235,
+  178,
+  836,
+  2403,
+  2923,
+  -3045,
+  178,
+  870,
+  2403,
+  3088,
+  -3045,
+  214,
+  870,
+  2403,
+  3088,
+  -3235,
+  214,
+  836,
+  1,
+  -2957,
+  2923,
+  -3235,
+  178,
+  550,
+  2403,
+  2923,
+  -3235,
+  178,
+  990,
+  2403,
+  2923,
+  -3045,
+  214,
+  990,
+  -2957,
+  2923,
+  -3045,
+  214,
+  550,
+  1,
+  -2957,
+  3088,
+  -3235,
+  178,
+  550,
+  2403,
+  3088,
+  -3235,
+  178,
+  990,
+  2403,
+  3088,
+  -3045,
+  214,
+  990,
+  -2957,
+  3088,
+  -3045,
+  214,
+  550,
+  0,
+  -2842,
+  492,
+  -3213,
+  166,
+  912,
+  -2842,
+  492,
+  -3049,
+  166,
+  944,
+  -2842,
+  597,
+  -3049,
+  202,
+  944,
+  -2842,
+  597,
+  -3213,
+  202,
+  912,
+  0,
+  -722,
+  492,
+  -3213,
+  166,
+  912,
+  -722,
+  492,
+  -3049,
+  166,
+  944,
+  -722,
+  597,
+  -3049,
+  202,
+  944,
+  -722,
+  597,
+  -3213,
+  202,
+  912,
+  0,
+  -2842,
+  492,
+  -3213,
+  166,
+  552,
+  -722,
+  492,
+  -3213,
+  166,
+  942,
+  -722,
+  492,
+  -3049,
+  202,
+  942,
+  -2842,
+  492,
+  -3049,
+  202,
+  552,
+  0,
+  -2842,
+  597,
+  -3213,
+  166,
+  552,
+  -722,
+  597,
+  -3213,
+  166,
+  942,
+  -722,
+  597,
+  -3049,
+  202,
+  942,
+  -2842,
+  597,
+  -3049,
+  202,
+  552,
+  0,
+  209,
+  492,
+  -3213,
+  180,
+  950,
+  209,
+  492,
+  -3049,
+  180,
+  982,
+  209,
+  597,
+  -3049,
+  216,
+  982,
+  209,
+  597,
+  -3213,
+  216,
+  950,
+  0,
+  2285,
+  492,
+  -3213,
+  180,
+  950,
+  2285,
+  492,
+  -3049,
+  180,
+  982,
+  2285,
+  597,
+  -3049,
+  216,
+  982,
+  2285,
+  597,
+  -3213,
+  216,
+  950,
+  0,
+  209,
+  492,
+  -3213,
+  180,
+  550,
+  2285,
+  492,
+  -3213,
+  180,
+  932,
+  2285,
+  492,
+  -3049,
+  216,
+  932,
+  209,
+  492,
+  -3049,
+  216,
+  550,
+  0,
+  209,
+  597,
+  -3213,
+  180,
+  550,
+  2285,
+  597,
+  -3213,
+  180,
+  932,
+  2285,
+  597,
+  -3049,
+  216,
+  932,
+  209,
+  597,
+  -3049,
+  216,
+  550
+];
+var supports = [
+  1,
+  -105,
+  2881,
+  -3261,
+  166,
+  532,
+  105,
+  2881,
+  -3261,
+  166,
+  570,
+  105,
+  3003,
+  -3401,
+  202,
+  570,
+  -105,
+  3003,
+  -3401,
+  202,
+  532,
+  1,
+  -105,
+  2881,
+  -3261,
+  166,
+  532,
+  -105,
+  2881,
+  -3065,
+  166,
+  594,
+  -105,
+  3003,
+  -3065,
+  202,
+  594,
+  -105,
+  3003,
+  -3401,
+  202,
+  532,
+  1,
+  105,
+  2881,
+  -3261,
+  166,
+  532,
+  105,
+  2881,
+  -3065,
+  166,
+  594,
+  105,
+  3003,
+  -3065,
+  202,
+  594,
+  105,
+  3003,
+  -3401,
+  202,
+  532,
+  1,
+  -105,
+  2881,
+  -3261,
+  166,
+  532,
+  -105,
+  2881,
+  -3065,
+  166,
+  594,
+  105,
+  2881,
+  -3065,
+  202,
+  594,
+  105,
+  2881,
+  -3261,
+  202,
+  532,
+  1,
+  -105,
+  3003,
+  -3401,
+  166,
+  532,
+  -105,
+  3003,
+  -3065,
+  166,
+  594,
+  105,
+  3003,
+  -3065,
+  202,
+  594,
+  105,
+  3003,
+  -3401,
+  202,
+  532,
+  1,
+  -63,
+  3038,
+  -3629,
+  172,
+  874,
+  -63,
+  3186,
+  -3629,
+  172,
+  906,
+  63,
+  3186,
+  -3629,
+  208,
+  906,
+  63,
+  3038,
+  -3629,
+  208,
+  874,
+  1,
+  -63,
+  3038,
+  -3629,
+  172,
+  874,
+  -63,
+  3038,
+  -3071,
+  172,
+  976,
+  -63,
+  3186,
+  -3071,
+  208,
+  976,
+  -63,
+  3186,
+  -3629,
+  208,
+  874,
+  1,
+  63,
+  3038,
+  -3629,
+  172,
+  874,
+  63,
+  3038,
+  -3071,
+  172,
+  976,
+  63,
+  3186,
+  -3071,
+  208,
+  976,
+  63,
+  3186,
+  -3629,
+  208,
+  874,
+  1,
+  -63,
+  3038,
+  -3629,
+  172,
+  874,
+  -63,
+  3038,
+  -3071,
+  172,
+  976,
+  63,
+  3038,
+  -3071,
+  208,
+  976,
+  63,
+  3038,
+  -3629,
+  208,
+  874,
+  1,
+  -63,
+  3186,
+  -3629,
+  172,
+  874,
+  -63,
+  3186,
+  -3071,
+  172,
+  976,
+  63,
+  3186,
+  -3071,
+  208,
+  976,
+  63,
+  3186,
+  -3629,
+  208,
+  874
+];
+var courses = [
+  1,
+  -1231,
+  4340,
+  -2075,
+  95,
+  195,
+  675,
+  4340,
+  -2075,
+  303,
+  195,
+  675,
+  4415,
+  -1953,
+  303,
+  174,
+  -1231,
+  4415,
+  -1953,
+  95,
+  174,
+  1,
+  -1231,
+  4340,
+  -2075,
+  95,
+  195,
+  675,
+  4340,
+  -2075,
+  303,
+  195,
+  675,
+  4295,
+  -2075,
+  303,
+  199,
+  -1231,
+  4295,
+  -2075,
+  95,
+  199,
+  1,
+  -1231,
+  4082,
+  -2337,
+  95,
+  243,
+  675,
+  4082,
+  -2337,
+  303,
+  243,
+  675,
+  4157,
+  -2215,
+  303,
+  222,
+  -1231,
+  4157,
+  -2215,
+  95,
+  222,
+  1,
+  -1231,
+  4082,
+  -2337,
+  95,
+  243,
+  675,
+  4082,
+  -2337,
+  303,
+  243,
+  675,
+  4037,
+  -2337,
+  303,
+  247,
+  -1231,
+  4037,
+  -2337,
+  95,
+  247,
+  1,
+  -1231,
+  3825,
+  -2598,
+  95,
+  291,
+  675,
+  3825,
+  -2598,
+  303,
+  291,
+  675,
+  3900,
+  -2476,
+  303,
+  270,
+  -1231,
+  3900,
+  -2476,
+  95,
+  270,
+  1,
+  -1231,
+  3825,
+  -2598,
+  95,
+  291,
+  675,
+  3825,
+  -2598,
+  303,
+  291,
+  675,
+  3780,
+  -2598,
+  303,
+  295,
+  -1231,
+  3780,
+  -2598,
+  95,
+  295,
+  1,
+  -1231,
+  3608,
+  -2900,
+  95,
+  339,
+  675,
+  3608,
+  -2900,
+  303,
+  339,
+  675,
+  3618,
+  -2778,
+  303,
+  324,
+  -1231,
+  3618,
+  -2778,
+  95,
+  324,
+  1,
+  -1231,
+  3608,
+  -2900,
+  95,
+  339,
+  675,
+  3608,
+  -2900,
+  303,
+  339,
+  675,
+  3563,
+  -2900,
+  303,
+  343,
+  -1231,
+  3563,
+  -2900,
+  95,
+  343,
+  1,
+  -1231,
+  3446,
+  -3256,
+  95,
+  387,
+  675,
+  3446,
+  -3256,
+  303,
+  387,
+  675,
+  3456,
+  -3134,
+  303,
+  372,
+  -1231,
+  3456,
+  -3134,
+  95,
+  372,
+  1,
+  -1231,
+  3446,
+  -3256,
+  95,
+  387,
+  675,
+  3446,
+  -3256,
+  303,
+  387,
+  675,
+  3401,
+  -3256,
+  303,
+  391,
+  -1231,
+  3401,
+  -3256,
+  95,
+  391,
+  1,
+  -1231,
+  4340,
+  -1466,
+  303,
+  195,
+  675,
+  4340,
+  -1466,
+  95,
+  195,
+  675,
+  4415,
+  -1588,
+  95,
+  174,
+  -1231,
+  4415,
+  -1588,
+  303,
+  174,
+  1,
+  -1231,
+  4340,
+  -1466,
+  303,
+  195,
+  675,
+  4340,
+  -1466,
+  95,
+  195,
+  675,
+  4295,
+  -1466,
+  95,
+  199,
+  -1231,
+  4295,
+  -1466,
+  303,
+  199,
+  1,
+  -1231,
+  4082,
+  -1204,
+  303,
+  243,
+  675,
+  4082,
+  -1204,
+  95,
+  243,
+  675,
+  4157,
+  -1326,
+  95,
+  222,
+  -1231,
+  4157,
+  -1326,
+  303,
+  222,
+  1,
+  -1231,
+  4082,
+  -1204,
+  303,
+  243,
+  675,
+  4082,
+  -1204,
+  95,
+  243,
+  675,
+  4037,
+  -1204,
+  95,
+  247,
+  -1231,
+  4037,
+  -1204,
+  303,
+  247,
+  1,
+  -1231,
+  3825,
+  -943,
+  303,
+  291,
+  675,
+  3825,
+  -943,
+  95,
+  291,
+  675,
+  3900,
+  -1065,
+  95,
+  270,
+  -1231,
+  3900,
+  -1065,
+  303,
+  270,
+  1,
+  -1231,
+  3825,
+  -943,
+  303,
+  291,
+  675,
+  3825,
+  -943,
+  95,
+  291,
+  675,
+  3780,
+  -943,
+  95,
+  295,
+  -1231,
+  3780,
+  -943,
+  303,
+  295,
+  1,
+  -1231,
+  3608,
+  -641,
+  303,
+  339,
+  675,
+  3608,
+  -641,
+  95,
+  339,
+  675,
+  3618,
+  -763,
+  95,
+  324,
+  -1231,
+  3618,
+  -763,
+  303,
+  324,
+  1,
+  -1231,
+  3608,
+  -641,
+  303,
+  339,
+  675,
+  3608,
+  -641,
+  95,
+  339,
+  675,
+  3563,
+  -641,
+  95,
+  343,
+  -1231,
+  3563,
+  -641,
+  303,
+  343,
+  1,
+  -1231,
+  3446,
+  -285,
+  303,
+  387,
+  675,
+  3446,
+  -285,
+  95,
+  387,
+  675,
+  3456,
+  -407,
+  95,
+  372,
+  -1231,
+  3456,
+  -407,
+  303,
+  372,
+  1,
+  -1231,
+  3446,
+  -285,
+  303,
+  387,
+  675,
+  3446,
+  -285,
+  95,
+  387,
+  675,
+  3401,
+  -285,
+  95,
+  391,
+  -1231,
+  3401,
+  -285,
+  303,
+  391
+];
+
 // src/gpu/homes.js
 var styles = [0, 1, 2, 3, 6];
 var homeRadius = 100;
@@ -35826,8 +37265,19 @@ function addHomeLods(houses, buf) {
   houses.idx.push(...idx);
   houses.ranges.push(...ranges);
 }
+function extendCourtyard({ idx, ranges }, close2, middle) {
+  const slot = 1 + styles.indexOf(2);
+  function extend(i, extra) {
+    const r = ranges[i];
+    idx.splice(r.start + r.count, 0, ...extra);
+    r.count += extra.length;
+    for (let j = i + 1; j < ranges.length; j++) ranges[j].start += extra.length;
+  }
+  if (ranges.length === 1 + 3 * styles.length) extend(slot + styles.length, middle);
+  extend(slot, close2);
+}
 function fitCasements(houses) {
-  const { v, idx, ranges } = houses;
+  const { v } = houses;
   const first = v.length / 8, stride = frameVertices.length / 5;
   for (const centre2 of [-1.7545, 1.1715]) {
     for (let j = 0; j < frameVertices.length; j += 5) {
@@ -35844,18 +37294,35 @@ function fitCasements(houses) {
       );
     }
   }
-  function extend(slot, count) {
-    const r = ranges[slot], extra = [];
+  function indices(count) {
+    const extra = [];
     for (let copy = 0; copy < 2; copy++) {
       for (let k = 0; k < count; k++) extra.push(first + copy * stride + frameIndices[k]);
     }
-    idx.splice(r.start + r.count, 0, ...extra);
-    r.count += extra.length;
-    for (let j = slot + 1; j < ranges.length; j++) ranges[j].start += extra.length;
+    return extra;
   }
-  const courtyard = 1 + styles.indexOf(2);
-  if (ranges.length === 1 + 3 * styles.length) extend(courtyard + styles.length, 12);
-  extend(courtyard, frameIndices.length);
+  extendCourtyard(houses, indices(frameIndices.length), indices(12));
+}
+function fitEaves(houses) {
+  const v = houses.v, close2 = [];
+  function add4(faces, shift = 0, flip = false) {
+    const zone = faces === courses ? 9 : 0;
+    for (let j = 0; j < faces.length; j += 21) {
+      const start = v.length / 8;
+      for (let i = j + 1; i < j + 21; i += 5) {
+        const u = flip ? 398 - faces[i + 3] : faces[i + 3];
+        const uv = 2 << 20 | faces[i + 4] << 10 | u;
+        v.push((faces[i] + shift) * 1e-3, faces[i + 1] * 1e-3, faces[i + 2] * 1e-3, faces[j], 2, zone, uv, 0);
+      }
+      close2.push(start, start + 1, start + 2, start + 2, start + 3, start);
+    }
+  }
+  add4(front);
+  const middle = close2.slice();
+  add4(sides);
+  for (const x of [-2764, -1755, -739, 186, 1172, 2209]) add4(supports, x);
+  for (const x of [-1906, 0, 1906]) add4(courses, x, x === 0);
+  extendCourtyard(houses, close2, middle);
 }
 async function loadVillage(device, extended = false) {
   let bitmap, texture;
@@ -35874,6 +37341,7 @@ async function loadVillage(device, extended = false) {
       }
     }
     if (joinery) fitCasements(houses);
+    if (eaves) fitEaves(houses);
     bitmap = await createImageBitmap(new Blob([strip], { type: "image/webp" }), { colorSpaceConversion: "none" });
     if (bitmap.width !== 768 || bitmap.height !== 2048) throw Error("Bad village texture dimensions");
     texture = device.createTexture({
@@ -37391,6 +38859,12 @@ fn canon(style : i32) -> vec3f {
   else if (zone == 3) { q.y = Hw + (p0.y - cn.z) * sx; }
   else if (zone == 4) { q.y = p0.y; }
   else if (zone == 7) { q.y = Hw + (p0.y - cn.z); }
+  ${eaves ? `else if (zone == 9 && roof) {
+    // Bury each raised lip as snow fills the step. Keep the painted
+    // surface alone when the supporting roof starts to buckle.
+    if (d1 > .01 || h3.y >= .45) { o.pos = hidden(); return o; }
+    q.y -= sy * .05 * smoothstep(.0,.45,h3.y);
+  }` : ""}
   let rnd = hash3(p0 * 3.7 + vec3f(seed * 17.0, select(f32(part), 0.0, part == 5), 0.0));     // (a gable breaks where its wall does)
   if (rubble) {
     // the heap, its planks and posts: as wide as the house, rising as it comes down
@@ -41782,7 +43256,7 @@ var unit = (v) => {
   return [v[0] / l, v[1] / l, v[2] / l];
 };
 var rgb = (n) => [n >> 16 & 255, n >> 8 & 255, n & 255];
-var sides = [-1, 1];
+var sides2 = [-1, 1];
 var flat = [[0, 0.58], [0.18, 1], [0.68, 1], [1, 0.61]];
 var rounded = [[0, 0.24], [0.22, 0.81], [0.54, 1], [0.84, 0.74], [1, 0.24]];
 var Shape = class {
@@ -41859,8 +43333,8 @@ var Shape = class {
   }
   // Two ridges make each blade or petal a solid with a readable side
   // profile. Skew sweeps the tip without changing where it attaches.
-  blade(a, b, width, ink, glow = 0, skew = 0, front = [0, 0, -1]) {
-    const d = add3(b, a, -1), side = unit(cross3(front, d)), ridge = unit(cross3(d, side));
+  blade(a, b, width, ink, glow = 0, skew = 0, front2 = [0, 0, -1]) {
+    const d = add3(b, a, -1), side = unit(cross3(front2, d)), ridge = unit(cross3(d, side));
     const mid = add3(add3(a, d, 0.42), side, skew);
     const p = add3(mid, side, width), q = add3(mid, side, -width);
     const u = add3(mid, ridge, 0.54 * width), v = add3(mid, ridge, -0.54 * width);
@@ -41922,7 +43396,7 @@ var palettes = {
   ]
 };
 function eyes(m, y, z, gap, w, tilt = 0.018) {
-  for (const s of sides) {
+  for (const s of sides2) {
     const socket = [s * (gap - w), y - tilt, z], tip = [s * (gap + w), y + tilt, z];
     m.blade(socket, tip, w * 0.69, 0);
     m.blade(add3(socket, [0, 0, -w * 0.33]), add3(tip, [0, 0, -w * 0.33]), w * 0.41, 4, 0.95);
@@ -41944,7 +43418,7 @@ function giant(m, place) {
   m.rock(0, 0.465, 0, 0.135, 0.131, 0.107, 0);
   m.rock(0, 0.615, 0, 0.218, 0.168, 0.128, 1);
   m.rock(0, 0.58, -0.101, 0.116, 0.143, 0.036, 4, 0.58);
-  for (const s of sides) {
+  for (const s of sides2) {
     m.rock(s * 0.105, 0.657, -0.086, 0.106, 0.087, 0.061, 1);
     for (let i = 0; i < 3; i++) {
       const y = 0.443 + i * 0.053;
@@ -41966,14 +43440,14 @@ function giant(m, place) {
         0.12
       );
     }
-    for (const s of sides) for (let i = 0; i < 3; i++) {
+    for (const s of sides2) for (let i = 0; i < 3; i++) {
       const x = 0.026 + i * 0.045;
       m.scale([s * x, 0.46, -0.125], [s * x * 1.5, 0.184 + 0.033 * i, -0.154], 0.039, 2 + i % 2);
       m.blade([s * x, 0.447, -0.15], [s * x * 1.5, 0.225 + 0.033 * i, -0.169], 0.011, 0);
     }
   }
   if (fire) {
-    for (const s of sides) for (let i = 0; i < 4; i++) {
+    for (const s of sides2) for (let i = 0; i < 4; i++) {
       const x = 0.076 + 0.021 * i;
       m.blade([s * x, 0.626 + 0.012 * i, -0.153], [s * (x + 0.043), 0.639 + 0.021 * i, -0.146], 5e-3, 4, 0.84);
     }
@@ -41983,7 +43457,7 @@ function giant(m, place) {
   m.rock(0, 0.832, -0.074, 0.111, 0.057, 0.094, 1);
   m.blade([0, 0.785, -0.175], [0, 0.914, -0.09], 0.034, sun ? 3 : 2);
   eyes(m, 0.802, -0.162, 0.048, 0.033, 0.013);
-  for (const s of sides) {
+  for (const s of sides2) {
     m.blade([s * 0.019, 0.793, -0.145], [s * 0.119, 0.854, -0.126], 0.026, 2);
     if (sun) {
       m.scale([s * 0.068, 0.863, -0.137], [s * 0.173, 0.68, -0.136], 0.049, 3);
@@ -42015,7 +43489,7 @@ function giant(m, place) {
   }
   m.joint("jaw", 0, 0.763, -0.084, head);
   m.rock(0, 0.748, -0.107, 0.065, 0.033, 0.052, 1);
-  for (const s of sides) {
+  for (const s of sides2) {
     const arm = m.joint("arm", s * 0.226, 0.687, 0, trunk, s);
     m.rock(s * 0.269, 0.689, 0, 0.13, 0.115, 0.135, 1);
     m.rod([s * 0.247, 0.645, 0], [s * 0.325, 0.49, 0], 0.074, 0.06, 0);
@@ -42099,7 +43573,7 @@ function beast(m, place) {
   m.orb(0, y + 0.052, -0.167, 0.177, 0.173, 0.172, hart ? 1 : 2);
   m.orb(0, y, 0.205, 0.147, 0.128, 0.142, 1);
   m.loft([0, y + 5e-3, -0.185], [0, headY, -0.338], 0.124, 0.119, [[0, 1], [0.38, 1.2], [1, 0.71]], 1);
-  for (const s of sides) {
+  for (const s of sides2) {
     for (let i = 0; i < 6; i++) {
       const z = -0.255 + 0.089 * i;
       m.blade(
@@ -42154,7 +43628,7 @@ function beast(m, place) {
   m.rock(0, headY - 0.04, -0.452, 0.073, 0.065, hart ? 0.109 : 0.089, hart ? 1 : 2);
   m.rock(0, headY - 0.036, hart ? -0.552 : -0.529, 0.055, 0.033, 0.037, 0);
   eyes(m, headY + 9e-3, -0.453, 0.062, 0.032, 0.012);
-  for (const s of sides) {
+  for (const s of sides2) {
     m.blade([s * 0.061, headY + 0.052, -0.318], [s * (hart ? 0.208 : 0.128), headY + (hart ? 0.092 : wolf ? 0.208 : 0.117), -0.277], 0.047, 0);
     m.blade([s * 0.073, headY + 0.076, -0.345], [s * (hart ? 0.193 : 0.116), headY + (hart ? 0.082 : wolf ? 0.17 : 0.108), -0.31], 0.023, 3, 0.14);
     m.blade([s * 0.027, headY + 0.011, -0.446], [s * 0.119, headY + 0.075, -0.408], 0.021, 3);
@@ -42195,10 +43669,10 @@ function scorpion(m) {
     const z = -0.283 + 0.132 * i;
     m.rock(0, 0.255, z, 0.204 - 0.013 * i, 0.124 - 6e-3 * i, 0.122, 1 + i % 2);
     m.blade([0, 0.329, z - 0.052], [0, 0.44 - i * 0.01, z + 0.075], 0.046, 3, 0.18);
-    for (const s of sides) m.blade([s * 0.186, 0.261, z], [s * 0.204, 0.39, z + 0.087], 0.029, 2);
+    for (const s of sides2) m.blade([s * 0.186, 0.261, z], [s * 0.204, 0.39, z + 0.087], 0.029, 2);
   }
   eyes(m, 0.291, -0.387, 0.078, 0.046);
-  for (const s of sides) {
+  for (const s of sides2) {
     for (let i = 0; i < 4; i++) {
       const z = -0.184 + 0.104 * i;
       m.joint("leg", s * 0.126, 0.24, z, body, s, i);
@@ -42212,7 +43686,7 @@ function scorpion(m) {
     m.joint("pincer", s * 0.163, 0.27, -0.273, body, s);
     m.rod([s * 0.16, 0.26, -0.26], [s * 0.361, 0.21, -0.414], 0.054, 0.081, 1);
     m.rock(s * 0.365, 0.263, -0.454, 0.121, 0.109, 0.146, 2);
-    for (const k of sides) {
+    for (const k of sides2) {
       const x = s * (0.365 + k * 0.069), b = [x + s * k * 0.042, 0.31 + 0.068 * k, -0.644];
       m.rod([x, 0.263, -0.482], b, 0.058, 0.041, 1);
       m.blade(b, [s * (0.365 + k * 0.028), 0.298 + 0.026 * k, -0.747], 0.029, 3, 0.12, 0, [0, 1, 0]);
@@ -42237,7 +43711,7 @@ function astral(m, place) {
   const xy = (t, r, z) => [Math.sin(t) * r, y + Math.cos(t) * r, z];
   m.orb(0, y, 0, 0.196, 0.197, 0.17, 0, 0, 11);
   m.halo(y, -0.041, 0.191, 0.012, 4, 0.83);
-  for (const s of sides) {
+  for (const s of sides2) {
     m.blade([s * 7e-3, y - 0.055, -0.17], [s * 0.167, y + 0.112, -0.106], 0.065, 1);
     m.blade([s * 0.026, y - 0.132, -0.111], [s * 0.181, y + 9e-3, -0.092], 0.042, 2);
     m.blade([s * 0.025, y - 0.074, -0.154], [s * 0.139, y - 0.028, -0.14], 8e-3, 4, 0.63);
@@ -42271,7 +43745,7 @@ function astral(m, place) {
       }
       m.blade(xy(t, 0.193, z - 0.054), xy(end, r * 0.88, z - 0.019), w * 0.087, 4, 0.76, bloom ? 0 : w * 0.41);
       if (!k) m.blade(xy(t + 0.21, 0.169, z + 0.052), xy(end + 0.131, r * 0.78, z + 0.079), w * 0.42, 2, 0.09);
-      if (ice) for (const s of sides) m.blade(xy(t, 0.29, z), xy(t + s * 0.214, 0.37, z), 0.019, 4, 0.41);
+      if (ice) for (const s of sides2) m.blade(xy(t, 0.29, z), xy(t + s * 0.214, 0.37, z), 0.019, 4, 0.41);
     }
   }
   if (ice) for (let i = -3; i <= 3; i++) {
@@ -44585,8 +46059,8 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
   const bk = await parseBarkPack(device, bkBuf, wa.artAlbTex, wa.artNrmTex);
   const wt = parseWaterPack(wtBuf);
   const giBuf = makeBuf(device, "aaa far GI + bent normals", wp ? wp.giInterleaved : new Uint32Array([4278190080, 2164228224]));
-  const front = atmWind?.length === FRONT_BYTES && wp?.aloft && wp.windRaw.byteLength === SURFACE_OFFSET ? new Front(atmWind) : null;
-  const windBuf = makeBuf(device, "aaa 3d cfd wind", front ? front.extend(wp.windRaw) : wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
+  const front2 = atmWind?.length === FRONT_BYTES && wp?.aloft && wp.windRaw.byteLength === SURFACE_OFFSET ? new Front(atmWind) : null;
+  const windBuf = makeBuf(device, "aaa 3d cfd wind", front2 ? front2.extend(wp.windRaw) : wp ? new Uint32Array(wp.windRaw.buffer, wp.windRaw.byteOffset, wp.windRaw.byteLength >> 2) : new Uint32Array([8421504]));
   const pbrBuf = makeBuf(device, "aaa ai pbr terrain atlas", pb.data ? pb.data : new Uint32Array([3229646976, 4286611584]));
   const waterBuf = makeBuf(device, "aaa fft water + caustics", wt ? new Uint32Array(wt.data.buffer, wt.data.byteOffset, wt.data.byteLength >> 2) : new Uint32Array([2147516544]));
   const lN = wp ? wp.lutN : 1;
@@ -44643,7 +46117,7 @@ async function loadAAAPacks(device, biomeId, usePbrTex = true) {
     pbrVer: pb.pbrVer,
     bakeSun: wp?.bakeSun,
     radiance: !!wp?.bakeSun,
-    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft, front) : null,
+    valley: valleyFlow && wp?.aloft ? new ValleyWind(wp.aloft, front2) : null,
     groundStatus: ground.status,
     pine: pine2 && hasFoliage && hasImpostors ? { close: pine2.close, mid: pine2.mid, canopy: pine2.canopy } : null,
     // which ground file is on the GPU, for reports: 'pbrpack_v4.bin, 9 layers, 9594340 bytes' | 'pbrpack_v3.bin, 8 layers,
@@ -47482,9 +48956,9 @@ var Engine = class {
     }
     this.sim.setVillageRows(this.folk ? this.folk.ground : null, this.folk ? this.folk.nGround : 0, cam.x, cam.z, this.parts.folk !== false && (this.sim.floraOn || this.sim.grassOn || this.flowers.farCount > 0) && (this.plantReach ?? 1) > 0.36);
     const u = this.frameUBO.data, sky = scene2.sky;
-    const front = this.aaa.valley?.front;
-    if (front?.prepare(scene2.world.time, squallWeight(scene2.world))) {
-      device.queue.writeBuffer(this.aaa.windBuf, this.aaa.windBuf.size - front.surface.byteLength, front.surface);
+    const front2 = this.aaa.valley?.front;
+    if (front2?.prepare(scene2.world.time, squallWeight(scene2.world))) {
+      device.queue.writeBuffer(this.aaa.windBuf, this.aaa.windBuf.size - front2.surface.byteLength, front2.surface);
     }
     u.set(cam.viewProj, 0);
     if (steadySky) skyRays(u, cam);
@@ -59412,7 +60886,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.KPXRKCYC.js"),
+    import("./fallback.PSQY2ICG.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -59584,6 +61058,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       player.flyBlend = 1;
       camera.yaw = 0;
       camera.pitch = 0.16;
+    } else if (m.id === "prairie" && dawn && !params.has("bench") && params.get("at") === "courtyard") {
+      const x = 1684.96, z = 1601.96;
+      player.place(x, map.solidAt(x, z), z, 1.615);
+      camera.pitch = -0.105;
     } else if (m.id === "prairie" && dawn && !params.has("bench") && params.get("at") === "oak") {
       const x = 1488.21, z = 1557.49;
       player.place(x, map.solidAt(x, z + 5), z + 5, 0);

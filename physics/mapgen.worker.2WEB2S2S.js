@@ -3500,6 +3500,7 @@ var meadowLight = release21("meadowlight");
 var meadowAir = mobileLand && meadowLight && breeze && (q.get("meadowair") ?? (!q.has("v") || Number(q.get("v")) >= 1225 ? "1" : "0")) !== "0";
 var villageDetail = release21("villagedetail");
 var joinery = sameHomes && villageDetail && (q.get("joinery") ?? (!q.has("v") || Number(q.get("v")) >= 1222 ? "1" : "0")) !== "0";
+var eaves = joinery && (q.get("eaves") ?? (!q.has("v") || Number(q.get("v")) >= 1227 ? "1" : "0")) !== "0";
 var skyRelief = swarm && phonePace && skyFit && !q.has("nogov") && !q.has("clouds") && (!q.has("bench") || q.get("bench") === "flow") && q.get("skyrelief") !== "0";
 var casterSafe = dawn && (q.get("selfgravity") ?? (q.get("v") === "1216" ? "1" : "0")) !== "1";
 var scatter2 = q.get("scatter") !== "0";
