@@ -94,6 +94,7 @@ import {
   dawn,
   define_TREES_default,
   film,
+  flightTrails,
   fluidSlices,
   fluidUrl,
   lantern,
@@ -112,7 +113,7 @@ import {
   weatherOn,
   wideLight,
   windProfile
-} from "./chunk.W4LJ6UZG.js";
+} from "./chunk.X2EW44B2.js";
 
 // node_modules/bvh.js/build/index.js
 function E(e, t, i) {
@@ -11004,7 +11005,7 @@ function weather(scene, land) {
     { speedFactor: 0.016, lengthFactor: 1 },
     cold ? fit?.snow : fit?.rain
   ) : null;
-  const trail = emit(
+  const trail = flightTrails && emit(
     1.9,
     0.23,
     0,
@@ -11026,8 +11027,10 @@ function weather(scene, land) {
         rain.source.position.set(p.x, p.y + 5, p.z);
         rain.rate.value = (cold ? 42 : 185) * budget.scale;
       }
-      trail.source.position.set(p.x, p.y + 1, p.z);
-      trail.rate.value = p.flying && p.airSpeed > 7 ? 15 * budget.scale : 0;
+      if (trail) {
+        trail.source.position.set(p.x, p.y + 1, p.z);
+        trail.rate.value = p.flying && p.airSpeed > 7 ? 15 * budget.scale : 0;
+      }
       batch.update(dt);
       wake?.update(dt, p, land.meta.wind, rainDemo ? 1 : 0, budget.scale);
       last = (performance.now() - start) * 1e-3;

@@ -133,7 +133,9 @@ import {
   endsOf,
   eventHits,
   eventPlane,
+  fastCast,
   fields,
+  flightTrails,
   fluidSlices,
   fluidUrl,
   forestLight,
@@ -186,9 +188,11 @@ import {
   smoothClouds,
   smoothstep,
   spinWord,
+  sprigs,
   startResolution,
   steadySky,
   stillClouds,
+  surge,
   sward,
   swarm,
   swath,
@@ -209,7 +213,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.W4LJ6UZG.js";
+} from "./chunk.X2EW44B2.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -6741,20 +6745,23 @@ function addKnobs(governor2, engine2, { params: params2 = new URLSearchParams(),
 
 // src/gpu/tufts.js
 var FLECKS = 192;
+var SAND_FLECKS = FLECKS * 10;
 var SIDE2 = 128;
-var LAYERS = 6;
+var LAYERS = surge ? 8 : 6;
 function tuftPixels() {
   let state = 773;
   const random = () => (state = Math.imul(state, 1664525) + 1013904223 >>> 0) / 4294967296;
   const data = new Uint8Array(SIDE2 * SIDE2 * LAYERS * 4);
   for (let layer3 = 0; layer3 < LAYERS; layer3++) {
     const grass2 = layer3 < 2, petal = layer3 >= 2 && layer3 < 4;
-    for (let i = 0; i < FLECKS; i++) {
-      const a = random() * Math.PI * 2, d = Math.sqrt(random()) * 47;
-      const x = 64 + Math.cos(a) * d * (grass2 ? 0.73 : 0.97), y = 64 + Math.sin(a) * d;
+    const sand = layer3 >= 6;
+    for (let i = 0; i < (sand ? SAND_FLECKS : FLECKS); i++) {
+      const a = random() * Math.PI * 2, d = Math.sqrt(random()) * (sand ? 57 : 47);
+      const y = 64 + Math.sin(a) * d;
+      const x = 64 + Math.cos(a) * d * (grass2 ? 0.73 : sand ? 0.74 : 0.97) + (sand ? 8 * Math.sin(y * 0.067 + layer3) : 0);
       const turn2 = grass2 ? (random() - 0.5) * 1.62 + 9e-3 * (x - 64) : random() * Math.PI;
       const c = Math.cos(turn2), s = Math.sin(turn2);
-      const length = (grass2 ? 15 : petal ? 8 : 4) * (0.38 + 0.66 * random()) * (i % 11 === 0 ? 1.45 : 1);
+      const length = (grass2 ? 15 : petal ? 8 : sand ? 1.86 : 4) * (0.38 + 0.66 * random()) * (i % 11 === 0 ? 1.45 : 1);
       const width = length * (grass2 ? 0.116 : petal ? 0.45 : 0.85);
       const tone = 92 + random() * 163, warm = random();
       const r = Math.ceil(length + 1);
@@ -10139,9 +10146,9 @@ var carryStep = (
   let incoming=ball.w>0. && (i&7u)==6u && i<24576u;
   let windSlot=${swarm ? "(i&7u)>=select(6u,7u,ball.w>0.)" : "(i&7u)==7u"} && i<32768u;
   let reserve=collect || windSlot || incoming;
-  // Three quarters of the current tier at most, over two seconds.
+  // Three quarters of the current tier at most, staggered over many frames.
   // Keep separate wind slots even when two casts overlap.
-  if(loose && (!reserve || (i+frame)%select(37u,61u,collect)!=0u)){return;}` : `let reserve=(i&7u)==3u && (i>>3u)<1152u;
+  if(loose && (!reserve || (i+frame)%select(${surge ? "21u,35u" : "37u,61u"},collect)!=0u)){return;}` : `let reserve=(i&7u)==3u && (i>>3u)<1152u;
   if(loose && (!reserve || ((i>>3u)+frame)%36u!=0u)){return;}`}
   if(dt<=0.){return;}
   let primary=U.whirls[0];let secondary=U.whirls[3];
@@ -10192,6 +10199,9 @@ var carryStep = (
     if(sf.y>.06){material=14.;}`}
     let own0=fract(r*113.1);
     var tint=own0*.89;
+    ${surge ? `// Reserve the top of the ordinary dust range for loose sand.
+    // The glass channel above .9 and every other material stay intact.
+    if(material==1.){tint=select(.84*own0,.85+.049*own0,cover.x>.015);}` : ""}
     if(material==11.){
       let flower=round(textureLoad(tKind,vec2i(at/U.a.z),0).x*255.);
       tint=select(own0*.49,(min(flower,3.)+2.+own0*.98)/6.,flower>0.);
@@ -10219,6 +10229,7 @@ var carryStep = (
   if(tp.y>.3 || tp.x<=0. || (U.extra[0].w>0. && distance(q,U.extra[0].xy)<U.extra[0].z)){return;}
   let tick=min(.1,dt*tp.x);
   let kind=i32(pt.kind);let own=fract(pt.kind);
+  ${surge ? "let dune=kind==1 && own>=.85 && own<.9;" : ""}
   let dry=kind<=3 || kind==11 || kind==15;
   let mist=kind==8 || kind==9 || kind==10;
   let rand=pcg(i+71u);
@@ -10230,6 +10241,7 @@ var carryStep = (
   ${dense ? `// The packed centre has already been cleared above terrain
   // by ParticleBall. Only incoming or loose particles need a ground query.
   var base=ball.y-ball.w-.25;
+  ${surge ? "if(dune && hold.z==1.){base-=.26*ball.w*hold.y;}" : ""}
   if(!bound || !capture || vortex){base=surface(q).x;}` : "let base=surface(q).x;"}
   if(capture && !(hold.z==2. && vortex)){
     let r=ball.w;
@@ -10249,7 +10261,7 @@ var carryStep = (
     let peel=select(0.,smoothstep(.55,3.4,travel.w),drift);
     let twist=dot(offset.xz,vec2f(.66,-.72))/r;
     let ridge=clamp((twist*twist-.29)*lat*2.4,-1.,1.);
-    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21);
+    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21)${surge ? "*select(1.,1.+.26*hold.y,dune)" : ""};
     if(drift){
       let grit=kind==1 || kind==14;
       let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
@@ -10259,7 +10271,7 @@ var carryStep = (
         let slip=mix(1.4,6.7,fract(own*37.1));
         let lift=select((h-.34)*3.5,-3.-2.*j,grit);
         pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
-        pt.life=select(1.9+2.4*own,.83+.87*own,grit);
+        pt.life=select(1.9+2.4*own,${surge ? "select(.83+.87*own,1.35+1.68*j,dune)" : ".83+.87*own"},grit);
         parts[i]=pt;
         return;
       }
@@ -10278,6 +10290,11 @@ var carryStep = (
     rate=(4.4+5.6*grip);
     up=(reach*lat-offset.y)*rate;
     omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,${swarm ? ".63-.33*peel" : ".35"},drift);
+    ${surge ? `if(dune && !drift){
+      // Faster inner layers, with a looser skirt tumbling over them.
+      omega+=.93*(1.-j)+.55*hold.y;
+      up+=1.3*twist*(.4+j);
+    }` : ""}
   }else{
     // Each grain climbs towards a different part of the widening column.
     // Tangential motion and the return to the wall are integrated separately.
@@ -10299,6 +10316,12 @@ var carryStep = (
     let curl=dot(off,vec2f(cos(pitch),sin(pitch)))/max(.05,radius);
     let flare=.235+.81*t*t+.245*(1.-smoothstep(0.,.25,t));
     goal=mix(goal,R*(flare+.063*wave)*(.74+.4*j)*(1.+.19*curl),walk);
+    ${surge ? `if(dune){
+      // Even a stationary column has a wide, rolling skirt and a narrow waist.
+      let lip=R*(flare+.05*wave)*(.70+.42*j)*(1.+.15*curl);
+      goal=mix(lip,goal,walk);
+      up+=wave*H*.12*(1.-walk);
+    }` : ""}
     up+=walk*wave*H*.17;
     // Slow near the spiral, speed through the gaps. This creates bands
     // of real debris instead of painting a uniform tube over a column.
@@ -10319,7 +10342,8 @@ var carryStep = (
   let factor=select(grip,min(1.,grip*1.65),capture && hold.z!=2.);
   let shift=mix(pt.vel*tick,delta,factor);
   var pos=pt.pos+shift;
-  if(any(pos.xz<vec2f(0.)) || any(pos.xz>=vec2f(size)) || distance(pos.xz,cam.xz)>120.){return;}
+  if(any(pos.xz<vec2f(0.)) || any(pos.xz>=vec2f(size)) ||
+     distance(pos.xz,cam.xz)>${surge ? "select(120.,196.,packed && hold.z==3.)" : "120."}){return;}
   pos.y=max(pos.y,base+.05);
   let v=(pos-pt.pos)/max(.00001,tick);
   // Existing debris ages more slowly while carried. Only the small reserve
@@ -10329,7 +10353,7 @@ var carryStep = (
     life=max(life,2.9+2.*own);
   }
   if(life<=0.){return;}
-  ${dense ? "atomicAdd(&census[0],1u);" : ""}
+  ${dense ? `atomicAdd(&census[0],1u);` : ""}
   pt.pos=pos;pt.life=select(life,16.+life,packed);pt.vel=v;
   pt.kind=-pt.kind;
 `
@@ -10353,12 +10377,29 @@ var pickup = (
   if (gc.x>0.0 && bare>0.0 && g0>=0.0) {
     let exposed=max(vec2f(sand,snow),vec2f(0.0));
     let free=vec2f(openSand*dry,bare*step(v0.z,0.02));
-    let room=max(vec2f(0.0),vec2f(0.27,0.57)-air.xy*.001);
+    let room=max(vec2f(0.0),vec2f(${surge ? "2.70" : "0.27"},0.57)-air.xy*.001);
     let taken=min(exposed*.24,room*min(1.0,2.7*gc.x))*free;
     sand-=taken.x;
     snow-=taken.y;
     air+=vec4f(taken*1000.0,0.0,0.0);
   }
+  ${surge ? `// Only a player's Whirl gets the stronger pickup. The same
+  // mass leaves the bed and enters the air, including at a moving lip.
+  // Protect crusts, wet sand, ice, snow and planted ground.
+  if(sand>0. && openSand>0. && (U.whirls[0].w>0. || U.whirls[3].w>0.)
+     ${localForces ? "&& !outsidePower(cellPos(p),U.reach[1])" : ""}){
+    let w0=U.whirls[0]; let w3=U.whirls[3];
+    let d0=distance(cellPos(p),w0.xy)/max(.5,w0.z);
+    let d3=distance(cellPos(p),w3.xy)/max(.5,w3.z);
+    let lift=max((1.-smoothstep(.55,1.,d0))*w0.w,(1.-smoothstep(.55,1.,d3))*w3.w);
+    let free=dry*(1.-.85*smoothstep(.15,.6,s0.z));
+    let jet=smoothstep(4.,26.,lift);
+    let supply=max(0.,min(sand*.24,2.7-air.x*.001));
+    let take=min(supply,jet*(.009*es+dt*.24*free));
+    sand-=take;
+    air.x+=1000.*take;
+    loft=max(loft,min(14.,lift*.18)*step(.00001,take));
+  }` : ""}
 `
 );
 var gatherShape = (
@@ -11568,6 +11609,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     if(gathering && abs(hs0-hsn)<tp*cell){rs=min(rs,.008*PERIOD*side);}` : ""}
     let outS = slip(hs0 + lean, hsn, lay[0].x * keep[0], tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x * keep[i], tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
+    ${fastCast ? `// Flux across this face is identically zero when both
+    // snow depths are zero. The sand and water flows are independent.
+    if(lay[0].y>0. || lay[i].y>0.){` : ""}
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(max(mob[0].y, mob[i].y), trig * 0.5);
@@ -11577,6 +11621,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
     let outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); let inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
+    ${fastCast ? "}" : ""}
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
     if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
@@ -11666,6 +11711,21 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // under water the sand in transport rides the water, not the wind
   let under = step(0.05, depth);
   let vw = v0.xy; let sw = length(vw);
+  ${fastCast ? `// A dry warm cell with no loose cover or incoming material
+  // can still shed leaves and advect lofted water. Preserve both. The
+  // four stores also refresh the other side of each ping-pong texture.
+  if(depth==0. && v0.z==0. && s0.y>.5 && s0.w==0. &&
+     all(vec4f(sand,snow,leaves,ash)==vec4f(0.)) && all(a==vec4f(0.)) &&
+     moveSand==0. && moveSnow==0. && all(mob[0].xy==vec2f(0.)) &&
+     U.portal[0].w<=0. && U.extra[0].w<=0. && tq.y==0. && U.more.y<=0.){
+    let litter=stripOf(x0.y,u)*60.;
+    let remaining=max(wair-mob[0].w*settleOf(mob[0].z),0.);
+    textureStore(oL,p,vec4f(0.));
+    textureStore(oA,p,vec4f(0.,0.,dither16(litter,cellRand(p,6u)),0.));
+    textureStore(oM,p,vec4f(0.,0.,loft,remaining));
+    textureStore(oH,p,vec4f(gnd[0],0.,0.,0.));
+    return;
+  }` : ""}
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
   let carried = mix(a.x, aWater + (a.x - aC.x), under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
@@ -13134,7 +13194,7 @@ var PARTICLE_BIRTH = (
           }
         }` : ""}
         // (blown sand off broken glass is glass grit: its own number over GLASS_GRIT, the more of it the more shards lie there)
-        if (kind == 1) { own = select(r6 * ${GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
+        if (kind == 1) { own = select(${surge ? "select(r6*.84,.85+r6*.049,a.x>15.)" : "r6 * " + GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
         if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(min(total, 0.5), 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(min(total, 0.5), 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }
@@ -25666,7 +25726,39 @@ function branchCard(m, root, dir, width, len2, droop, cup, crownC, crownR, part,
 function spray(m, root, parent, part, weight, length, count, salt, crown, radii) {
   const az = Math.atan2(root[2] - parent[2], root[0] - parent[0]);
   const thorn2 = part === 7, birch2 = part === 23;
+  const tilt = Math.atan2(root[1] - parent[1], Math.hypot(root[0] - parent[0], root[2] - parent[2]));
+  const heading = Math.cos(az), side = Math.sin(az);
+  const incline = thorn2 ? 0.18 : Math.min(1.31, Math.max(0.09, tilt * 0.82 + 0.11));
   for (let j = 0; j < count; j++) {
+    if (sprigs) {
+      const angle = 0.38 * jit(salt, 10) + (j - 1) * (thorn2 ? Math.PI : 2.39996323);
+      const spread = j === 0 ? 0.09 : (thorn2 ? 1.08 : 0.92) + 0.14 * jit(salt, 5 + j);
+      const lateral = Math.cos(angle) * Math.sin(spread);
+      const vertical = Math.sin(angle) * Math.sin(spread) * (thorn2 ? 0.25 : 1);
+      const along = Math.cos(spread) * Math.cos(incline) - vertical * Math.sin(incline);
+      const lift = Math.cos(spread) * Math.sin(incline) + vertical * Math.cos(incline);
+      const len3 = length * ((j === 0 ? 1.11 : 0.95) + 0.08 * jit(salt + 31, j));
+      const roll2 = (thorn2 ? 0.27 : 0.64) * Math.cos(angle) + 0.13 * jit(salt + 9, j);
+      const tip2 = Math.min(1, weight + 0.33 + 0.15 * Math.abs(jit(salt + 7, j)));
+      branchCard(
+        m,
+        root,
+        [heading * along - side * lateral, lift, side * along + heading * lateral],
+        len3 * (birch2 ? 0.87 : 0.99),
+        len3,
+        thorn2 ? 0.085 : birch2 ? 0.36 : 0.16,
+        0.23,
+        crown,
+        radii,
+        part + 0.53 + 0.27 * jit(salt + 2, j),
+        weight,
+        tip2,
+        roll2,
+        lateral < 0,
+        0.26
+      );
+      continue;
+    }
     const k = j % 3, turn2 = (k === 0 ? 0 : k === 1 ? -1.15 : 1.21) + (j >= 3 ? 2.53 : 0);
     const a = az + turn2 + 0.29 * jit(salt, j);
     const pitch = (thorn2 ? 0.21 : k === 0 ? 0.69 : k === 1 ? 0.13 : 0.44) + 0.24 * jit(salt + 12, j);
@@ -38901,6 +38993,9 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
   let carried=pt.life>=16.;
   if(carried){pt.life-=16.;}` : "let pt=parts[ii]; let carried=false;"}
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
+  ${fastCast ? `// Before projection, reject only ranks guaranteed to miss
+  // even the largest near-camera budget. Incoming streams stay intact.
+  if(carried && (kind<=3 || kind==11 || kind==14 || kind==15) && fract(f32(ii)*.41421356)*f32(particleCounts[0])*(1.-.32*F.misc.z)>5610.){return;}` : ""}
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
   let centre = toClip(pt.pos);
@@ -38914,12 +39009,16 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     }
   }` : ""}
   ${dense ? cardDetail : ""}
+  ${surge ? "let dune=kind==1 && own>=.85 && own<.9;" : ""}
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
     case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
              ${SAND_MOTION ? `// A mix of darker grains and sun-catching flecks, stable for the life of each grain.
              col = vec4f(col.rgb * (0.48 + 1.22 * fract(own * 23.0)), 0.68);` : ""}
+             ${surge ? `// A patch averages many grains. Leave the bright and dark
+             // accents on the individual specks around its edges.
+             if(dune && tuft){col=vec4f(F.pal[11].rgb,.68);}` : ""}
              // glass grit (broken glass the wind carries, sim.js GLASS_GRIT): clear sea-green flakes, tumbling, each
              // flashing white now and then as a face turns to the sun
              if (own > ${GLASS_GRIT}) {
@@ -39037,6 +39136,9 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
   // (blown sand far off is a haze of grains, as falling snow is, below: round 2, the sand round the Tornado's foot read
   // as large flakes; to a half by 60 m, glass grit as it was)
   if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= ${SAND_MOTION ? "mix(1.0, 0.26, smoothstep(10.0, 48.0, centre.w))" : "mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w))"}; }
+  ${surge ? `// Keep the airborne sand wall legible as the tornado pulls away.
+  // Individual drifting specks still fade at the ordinary distance.
+  if(dune && tuft && inWind){fade*=1.+1.95*smoothstep(16.,48.,centre.w);}` : ""}
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
@@ -39080,7 +39182,7 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
       size.y = streak;
     }
   }
-  if (streak > 0.0) {                          // (turned and stretched above)
+  if (streak > 0.0${fastCast ? " || (tuft && shape==4.)" : ""}) { // Sand groups get their own axes below.
   } else if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
     right = normalize(cross(up, F.cam.xyz - pt.pos));
@@ -39089,6 +39191,7 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     if (sp > 1.5) {
       up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
+      ${surge ? "if(dune){size.y=min(size.y,2.35*size.x);}" : ""}
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? " || shape == 7.0 || shape == 8.0" : ""}) {    // tumbling
@@ -39164,6 +39267,14 @@ ${dense ? "fn prepareCard(ii:u32){" : `@compute @workgroup_size(64) fn main(@bui
     let width=select(.31,.37,inWind);
     size=vec2f(min(halfPx*px,width))*select(vec2f(1.),vec2f(.62,1.17),inWind);
     shown.a=min(1.,shown.a*select(1.24,select(.87,1.32,kind==1),inWind));
+    ${surge ? `if(dune){
+      fxPhase=6.+f32(ii&1u);
+      // Grain streaks roll in short, ragged sheets. The denser texture
+      // integrates ten times the grains on the same projected area.
+      size*=vec2f(.84,1.19);
+      let tint=fract(own*997.);
+      shown=vec4f(shown.rgb*mix(vec3f(.81,.57,.39),vec3f(1.22,1.,.73),tint),min(1.,shown.a*1.54));
+    }` : ""}
   }` : ""}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
   ${dense ? markCard : ""}
@@ -45302,6 +45413,7 @@ var Benchmark = class {
     this.slotWork = new Float64Array(nt);
     this.slotRuns = new Uint32Array(nt);
     this.slotFrames = 0;
+    this.legGPU = new Float64Array(script.length * (nt + 1));
     this.slotGroup = Int8Array.from((hooks.timerNames || []).map(groupOf2));
     this.cAcc = new Float64Array(LEGS * PARTS_MAX * 8 * NG);
     this.cCnt = new Uint32Array(LEGS * PARTS_MAX * 8);
@@ -45359,6 +45471,7 @@ var Benchmark = class {
     this.slotWork.fill(0);
     this.slotRuns.fill(0);
     this.slotFrames = 0;
+    this.legGPU.fill(0);
     this.cAcc.fill(0);
     this.cCnt.fill(0);
     this.sAcc.fill(0);
@@ -45479,10 +45592,13 @@ var Benchmark = class {
     }
     if (this.mode[i] !== PLAY) return;
     this.slotFrames++;
+    const row = this.seg[i] * (this.slotSum.length + 1);
+    this.legGPU[row]++;
     for (let k = 0; k < this.slotSum.length; k++) if (ran ? ran[k] : ms[k] > 0) {
       this.slotSum[k] += ms[k];
       this.slotWork[k] += ms[k] * clock2;
       this.slotRuns[k]++;
+      this.legGPU[row + 1 + k] += ms[k];
     }
   }
   // A frame of a Costs block: its work by group, in units of the probe it carried (slot ms / probe ms per unit: the
@@ -45877,6 +45993,16 @@ var Benchmark = class {
         if (cnt && c) peak = Math.max(peak, sum / cnt * Math.min(1, c));
       }
       L3.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1e3)} | ${f2(1e3 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : "-"}, ${peak ? f1(peak) : "-"} | ${f2(cmax)}`);
+    }
+    if (this.slotFrames && this.h.timerNames?.length && this.script.some((s) => s.casts?.length)) {
+      const timers = this.h.timerNames || [];
+      const keys3 = ["sim: particles", "pass: particles air", "sim: sand and snow", "pass: clouds", "pass: picture"];
+      const slots = keys3.map((k) => timers.indexOf(k));
+      L3.push("-- GPU ms per frame by cast, including skipped steps as zero | " + keys3.join(" | ") + " --");
+      for (let s = 0; s < this.script.length; s++) {
+        const row2 = s * (timers.length + 1), frames = this.legGPU[row2];
+        if (frames) L3.push(this.script[s].name + " | " + slots.map((k) => k < 0 ? "-" : f2(this.legGPU[row2 + 1 + k] / frames)).join(" | "));
+      }
     }
     for (const l of this.ladders) {
       L3.push(`-- ${l.label} at ${mmss(l.at)}: load units | unit ms | clock | GPU at work ms (share of frame) | work at full clock ms | GPU finished p50/p95 | late % | not done in ${f1(target)} ms % --`);
@@ -54120,7 +54246,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.67IXWLQO.js"),
+    import("./fallback.DU36SQ7W.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -55275,7 +55401,7 @@ async function startBenchmark(kind) {
         ...dawn ? [`Gather \xB7 carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...dawn ? [`Particle detail \xB7 dense=${+dense} selfgravity=${+!casterSafe}`] : [],
         ...dense ? [`Peak carried \xB7 ${engine.sim.peakCarried} simulated \xB7 peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : [],
-        ...dense ? [`Gather and Whirl \xB7 swarm=${+swarm} \xB7 peak groups ${engine.sim.peakTufts} \xD7 ${FLECKS} flecks per texture (shared motion)`] : [],
+        ...dense ? [`Gather and Whirl \xB7 swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} \xB7 peak groups ${engine.sim.peakTufts} \xB7 ${FLECKS} flecks per texture${surge ? " or " + SAND_FLECKS + " on sand" : ""} (shared motion)`] : [],
         ...engine.skyBudget ? [`Cloud ray savings \xB7 peak level ${engine.skyBudget.peak}/2 \xB7 finish ${engine.skyBudget.level}/2`] : [],
         ...engine.aaa.radiance ? ["Dawn \xB7 traced sun and bounce \xB7 3 m home / 42 m world"] : [],
         ...engine.aaa.valley ? [engine.aaa.valley.front ? "Moving fronts \xB7 fair and squall \xB7 5/20/50/100/200/300 m" : "Valley wind \xB7 fair and squall \xB7 5/25/100/300 m"] : [],

@@ -5,7 +5,7 @@ var define_TREES_default = [[{ vertices: [0.34, 0, 0, 0.17, 0, 0.294, -0.17, 0, 
 var define_WEATHER_default = [0.08008, 0.98535, 0.12057, 0.5222, 0.99219, 0.59961, 0.64856, 0.63734, 0.25195, 0.8916, 0.0742, 0.83194, 0.95605, 0.82715, 0.20054, 0.61045, 0.1416, 0.14355, 0.87222, 0.50831, 0.43359, 0.87988, 0.23044, 0.50004, 0.80664, 0.94434, 0.03916, 0.83397, 0.79883, 0.37695, 0.09827, 0.49689, 0.75977, 0.18262, 927e-5, 0.76179, 0.94629, 0.89453, 0.80911, 0.52158, 0.55859, 0.24023, 0.23786, 0.36218, 0.03711, 0.56055, 0.65571, 0.57798, 0.20215, 0.87207, 0.87512, 0.58277, 0.05957, 0.71191, 0.42353, 0.41931, 0.35156, 0.14844, 246e-5, 0.32072, 0.19141, 0.61816, 0.15838, 0.52663, 0.34473, 0.45215, 0.43132, 0.80749, 0.98926, 0.25977, 0.49645, 0.39986, 0.04297, 0.54297, 0.06454, 0.30609, 0.375, 0.18066, 0.55688, 0.16129, 0.47852, 0.69141, 0.82012, 0.12085, 0.44824, 0.39063, 0.39688, 0.4716, 0.31641, 0.8584, 0.1176, 0.91969, 0.10254, 0.33594, 0.0293, 0.75838, 0.13086, 0.95605, 0.92689, 0.36887, 0.45898, 0.93848, 266e-5, 0.75716, 0.49219, 0.15527, 0.37955, 0.08029, 0.10742, 0.68555, 0.5438, 0.36488, 0.86914, 0.26855, 0.94269, 0.87121, 0.16504, 0.79004, 0.26291, 0.80594, 0.33984, 0.18457, 0.15522, 0.33656, 0.14746, 0.41113, 0.42109, 0.11073, 0.11816, 0.37207, 0.92675, 0.73367, 0.64648, 0.9375, 0.76051, 0.9066, 0.89258, 0.44629, 0.39885, 0.17954, 0.8252, 0.33496, 0.89689, 0.52141, 0.97363, 0.79102, 0.36894, 0.16065, 0.72754, 0.55078, 0.27466, 0.39953, 0.25879, 0.25488, 0.27658, 0.35516, 0.39355, 0.98633, 0.68448, 0.83038, 977e-5, 0.89453, 0.75231, 0.76771, 0.79395, 0.03125, 0.34334, 0.98941, 0.43555, 0.7998, 0.72899, 0.17672, 0.57324, 0.6582, 0.53716, 0.29163, 0.09668, 0.95996, 0.11558, 0.89406, 0.60449, 0.08008, 0.82582, 0.05765, 0.11816, 0.21094, 0.03355, 0.83741, 0.3623, 0.47363, 0.81079, 0.49215, 0.21094, 0.23242, 0.61562, 0.91499, 0.10059, 0.75781, 0.46516, 0.97494, 0.51465, 0.61719, 0.36716, 0.72281, 0.84961, 0.44629, 0.02625, 0.66444, 0.24707, 0.99219, 0.08998, 0.55447, 0.22168, 0.5498, 0.45069, 0.41372, 0.16113, 0.21191, 0.36864, 0.72338, 0.02832, 0.54688, 0.43198, 0.99901, 0.83105, 0.61035, 0.61934, 0.19758, 0.71484, 0.42383, 0.98056, 0.66069, 0.72852, 0.31445, 0.7012, 0.54696, 0.60547, 0.75977, 0.56644, 0.95686, 0.13379, 0.61914, 0.09009, 0.20305, 0.95313, 0.89648, 0.8242, 0.92931, 0.83887, 0.43164, 0.61498, 0.03127, 0.81738, 0.15039, 0.82063, 0.58203, 0.68164, 0.76855, 0.75675, 0.21572, 0.74121, 0.09766, 0.8848, 0.67227, 0.87695, 0.32324, 0.50953, 0.45641, 0.24316, 0.92285, 61e-5, 0.81403, 0.1709, 0.09082, 0.80452, 0.47907, 0.12988, 0.8252, 0.76189, 0.89406, 0.80273, 0.05957, 0.49631, 0.85738, 0.6123, 0.48828, 0.88996, 0.80041, 0.2793, 0.96289, 0.91175, 0.14774, 0.23438, 0.61621, 0.31374, 0.46341, 0.96387, 0.09082, 0.96122, 0.33654, 0.62109, 0.52441, 0.8123, 0.20921, 0.47656, 0.16992, 0.81249, 0.59995, 0.03516, 0.80273, 0.21994, 0.4258, 0.90723, 0.30176, 0.12704, 0.37615, 0.74512, 0.03516, 0.19379, 0.54149, 0.84082, 0.96484, 0.8589, 0.75011, 0.2041, 0.58105, 0.54387, 0.31597, 0.19434, 0.08008, 0.61597, 0.15085, 0.04883, 0.41992, 0.12564, 0.4438, 0.86914, 0.13574, 0.58385, 0.36122, 0.90527, 0.06543, 0.29517, 0.47043, 0.21094, 0.37793, 0.01215, 0.84015, 293e-5, 0.5293, 0.92659, 0.02072, 0.28906, 0.0625, 0.26335, 0.35743, 0.61328, 0.35938, 0.99229, 0.33994, 0.98047, 0.77051, 0.4241, 0.94096, 0.29004, 0.73242, 0.70542, 0.14731, 0.87207, 0.7832, 0.47907, 0.13652, 0.92676, 0.6123, 0.22498, 0.80201, 0.97559, 0.52441, 0.04728, 0.58006, 0.625, 0.97461, 0.92344, 0.78167, 0.24805, 0.05762, 0.68088, 0.88242, 0.37793, 0.08496, 0.21676, 0.47342, 0.93262, 0.65527, 0.72654, 0.82662, 0.56152, 0.84668, 0.95701, 0.27739, 0.71191, 0.4248, 0.74926, 0.87766, 0.24512, 0.20996, 0.38744, 0.02271, 0.66504, 0.99414, 0.51868, 47e-4, 0.30664, 0.64063, 0.66003, 0.69606, 0.04492, 0.26953, 0.5579, 0.81592, 0.36621, 0.65527, 0.91563, 0.48266, 0.86914, 0.24512, 0.25487, 572e-5, 0.53223, 0.41602, 0.92645, 0.11979, 0.31836, 0.88379, 0.53614, 0.11452, 0.95313, 0.38867, 0.30122, 0.56282, 0.94629, 0.05371, 0.10323, 0.601, 0.19043, 0.0625, 0.25272, 0.96371, 0.71191, 0.53125, 0.23146, 0.2269, 0.40039, 0.73535, 0.92789, 0.96201, 0.80859, 0.06543, 0.13128, 0.75425, 0.32422, 0.35938, 0.30037, 0.28842, 0.32227, 0.50488, 0.87205, 0.95515, 0.10059, 0.44629, 0.62562, 0.68078, 0.69238, 0.98828, 0.86844, 0.93404, 0.87891, 0.04102, 0.45845, 0.11257, 0.98145, 0.19336, 0.92922, 0.76247, 0.25488, 0.75488, 0.23316, 0.33396, 0.97266, 0.65625, 0.86857, 0.42634, 0.51465, 0.85938, 0.40606, 0.72529, 0.06152, 0.14453, 0.67997, 0.0857, 0.68848, 0.44434, 0.16057, 0.46312, 0.97461, 0.09473, 0.27244, 0.64699, 0.42285, 0.64355, 0.67481, 0.99873, 0.29199, 0.12207, 0.76945, 0.64782, 0.65918, 0.90918, 0.95168, 0.84911, 0.78613, 0.57617, 0.37021, 0.45423, 0.13184, 0.36523, 0.2114, 0.70054, 0.57227, 0.1748, 0.77349, 0.77045, 0.67188, 0.21289, 0.84662, 0.82452, 0.07129, 0.68945, 0.16398, 0.46118, 0.32715, 0.20117, 0.94001, 0.80638, 0.7832, 0.69629, 0.76108, 0.68633, 0.29297, 0.1582, 0.34431, 0.58621, 0.87988, 0.39648, 0.93025, 0.34832, 0.6582, 0.59277, 0.32491, 0.81243, 0.59863, 0.48633, 0.85685, 0.85182, 0.95898, 0.34473, 0.76495, 0.50779, 0.46191, 0.10059, 0.78244, 0.17603, 0.55176, 0.31152, 0.93288, 0.04786, 0.29883, 0.81445, 0.80363, 0.25944, 0.79199, 0.23047, 0.81254, 0.45212, 0.08301, 0.70508, 0.23339, 0.69708, 0.02832, 0.52148, 0.99574, 0.98737, 0.58398, 0.48242, 0.52489, 0.75033, 0.41016, 0.19922, 0.13736, 0.08383, 0.83105, 0.67578, 0.75783, 0.66912, 0.50781, 0.83984, 0.97287, 0.56363, 0.38574, 0.8877, 0.68727, 0.32676, 0.74219, 0.61719, 0.89848, 0.18181, 0.43164, 0.10645, 0.35494, 0.16716, 0.62988, 0.39844, 0.11367, 0.47986, 0.67773, 0.08398, 0.26308, 0.46464, 0.83984, 0.90137, 0.32627, 0.9517, 0.06348, 0.77637, 0.11078, 0.89613, 0.06055, 0.91309, 0.02008, 0.52225, 0.29199, 0.84473, 0.09278, 0.426, 0.68555, 0.57715, 0.28488, 0.3384, 0.16406, 0.21875, 0.76084, 0.50331, 0.30566, 0.73633, 0.20908, 0.87254, 0.72949, 0.72559, 0.44752, 0.57153, 0.01465, 0.34277, 0.83475, 0.33858, 0.24902, 0.77832, 0.25253, 0.89088, 0.52734, 0.92676, 0.6752, 0.42044, 0.97168, 0.12793, 0.59158, 0.67302, 0.11621, 0.13184, 0.7951, 0.31313, 0.7207, 0.67676, 0.30767, 0.52839, 0.35059, 0.31055, 0.453, 0.07619, 0.29395, 0.35938, 0.34494, 0.22591, 0.65527, 0.17871, 0.30646, 0.29975, 0.68066, 0.0752, 0.98498, 0.7653, 0.67969, 0.54102, 0.17958, 0.08303, 0.08008, 0.69727, 0.6457, 0.76178, 0.47949, 0.07324, 0.39313, 0.32536, 0.74512, 0.13281, 0.24262, 0.14341, 0.51074, 0.16504, 0.65707, 0.3297, 0.62988, 0.45117, 0.11268, 0.16082, 0.43457, 0.83203, 0.5257, 0.71865, 0.85449, 0.07422, 0.50063, 0.70945, 0.74121, 0.68262, 0.41516, 0.66296, 0.97656, 0.02734, 0.60781, 0.96437, 0.17578, 0.9541, 0.18357, 0.42256, 0.08594, 0.25098, 0.20349, 0.3275, 0.9873, 0.60938, 0.27357, 0.20007, 0.69727, 0.98535, 0.79872, 0.6874, 0.98047, 0.49023, 0.41741, 0.30681, 0.46777, 0.20117, 0.3826, 0.99154, 0.39063, 0.54199, 0.90454, 0.64132, 0.72363, 0.10742, 0.72118, 0.13102, 0.55957, 0.09668, 0.41168, 0.48036, 0.79199, 0.71484, 0.21875, 0.13791, 0.43457, 0.2168, 0.39538, 0.58246, 0.1582, 0.45898, 0.34165, 0.69495, 0.87207, 0.10547, 0.04713, 0.60392, 0.4248, 0.89453, 0.60465, 0.95786, 0.75684, 0.57617, 0.81092, 0.82731, 0.08594, 0.44531, 0.11974, 0.69007, 0.93652, 0.58496, 0.46331, 0.20248, 0.11816, 0.21973, 0.70745, 0.71001, 0.95996, 0.82813, 0.75604, 0.70014, 0.38184, 0.88477, 0.57071, 0.65087, 0.64258, 0.39844, 0.62105, 0.97777, 0.82813, 0.60938, 0.53117, 0.03286, 0.4248, 0.50879, 0.93814, 0.35826, 0.53125, 0.0625, 0.82801, 0.64798, 0.56445, 0.27148, 0.86496, 0.12079, 0.52148, 0.48047, 0.47928, 0.2573, 0.12402, 0.54785, 0.72967, 0.10448, 0.43652, 0.79492, 0.20573, 0.60068, 0.77637, 0.85254, 0.48596, 0.62429, 0.98828, 0.81641, 0.91715, 0.7191, 0.43066, 0.32813, 0.73064, 0.69962, 0.23242, 0.49414, 0.76115, 0.58936, 0.6582, 0.77441, 0.28374, 0.59528, 0.66016, 0.22461, 0.73456, 0.07141, 0.93848, 0.74805, 0.33107, 0.67501, 0.09668, 0.23145, 0.8572, 0.16806, 0.71387, 0.71875, 0.12929, 0.56752, 0.41602, 293e-5, 0.90822, 0.59727, 0.26465, 0.28711, 0.27352, 0.64498, 0.06348, 0.79492, 0.72496, 0.67693, 0.38281, 0.47559, 0.52739, 0.81404, 0.39746, 0.19727, 0.06424, 0.52209, 0.87012, 0.06543, 0.21561, 0.61937, 0.83691, 0.75684, 0.02621, 0.55477, 0.84766, 0.01074, 0.17909, 0.65963, 0.82422, 0.66992, 0.04065, 0.32619, 0.86914, 0.90723, 0.29248, 0.31603, 0.60254, 0.5332, 0.41585, 0.65152, 0.85547, 0.52441, 0.54426, 0.79332, 0.80078, 0.1582, 0.44989, 0.05723, 0.83984, 0.40234, 0.67933, 0.47332, 0.83789, 0.44727, 0.10448, 0.54074, 0.52246, 0.5127, 0.40404, 0.58093, 0.13281, 0.33594, 0.24131, 0.64278, 0.64063, 0.97266, 0.15386, 0.16261, 0.12891, 0.79297, 0.42085, 0.83212, 0.14941, 0.83398, 0.42336, 0.37749, 0.1377, 0.88184, 0.26368, 0.2028, 0.21973, 0.92773, 0.65886, 0.10077, 0.98145, 0.89453, 0.37436, 0.48398, 0.03613, 0.76953, 0.71345, 0.83983, 0.45996, 0.53418, 0.8277, 0.36212, 0.42773, 0.53418, 0.86461, 0.96268, 0.62891, 0.17285, 0.21761, 0.1158, 0.29004, 0.08496, 0.3943, 0.23901, 0.88184, 0.16016, 0.26846, 0.56296, 0.83398, 0.07324, 0.73148, 0.69372, 0.85254, 0.20508, 884e-5, 0.32066, 0.6416, 0.09473, 0.15723, 0.77288, 0.13281, 0.81348, 0.50796, 0.3774, 0.53418, 0.9082, 0.07232, 0.8223];
 
 // <define:__WORKERS__>
-var define_WORKERS_default = { collision: "collision.worker.ZKDZ2T2H.js", mapgen: "mapgen.worker.TRNWYOPH.js" };
+var define_WORKERS_default = { collision: "collision.worker.ZKDZ2T2H.js", mapgen: "mapgen.worker.S37IYAGX.js" };
 
 // src/core/math.js
 var clamp = (x, a, b) => x < a ? a : x > b ? b : x;
@@ -2786,6 +2786,11 @@ var particleCarry = packing && (q.get("carry") ?? (q.get("v") === "1215" ? "0" :
 var grains = dawn && q.get("grains") !== "0";
 var dense = particleCarry && grains && (q.get("dense") ?? (q.get("v") === "1216" ? "0" : "1")) !== "0";
 var swarm = dense && (q.get("swarm") ?? (q.get("v") === "1217" ? "0" : "1")) !== "0";
+var previousCast = q.get("v") === "1218";
+var surge = swarm && (q.get("surge") ?? (previousCast ? "0" : "1")) !== "0";
+var fastCast = swarm && (q.get("fastcast") ?? (previousCast ? "0" : "1")) !== "0";
+var flightTrails = (q.get("flighttrails") ?? (previousCast ? "1" : "0")) === "1";
+var sprigs = shoots && (q.get("sprigs") ?? (previousCast ? "0" : "1")) !== "0";
 var skyRelief = swarm && phonePace && skyFit && !q.has("nogov") && !q.has("clouds") && (!q.has("bench") || q.get("bench") === "flow") && q.get("skyrelief") !== "0";
 var casterSafe = dawn && (q.get("selfgravity") ?? (q.get("v") === "1216" ? "1" : "0")) !== "1";
 var scatter = q.get("scatter") !== "0";
@@ -2945,6 +2950,7 @@ var ParticleBall = class {
   }
   reset() {
     this.data.fill(0);
+    this.driftSeconds = DRIFT_SECONDS;
     this.elapsed = 0;
     this.vx = this.vz = 0;
   }
@@ -2958,6 +2964,7 @@ var ParticleBall = class {
     const a = this.data;
     if (!this.enabled || a[6] !== BALL_HELD) return false;
     a[6] = BALL_DRIFT;
+    this.driftSeconds = DRIFT_SECONDS + (surge ? Math.min(2.4, this.elapsed * 0.6) : 0);
     a[4] = a[3] * 1.65;
     this.elapsed = 0;
     return true;
@@ -2996,7 +3003,7 @@ var ParticleBall = class {
     } else if (a[6] === BALL_DRIFT && !powers.hole.on) {
       const t = dt * clamp(powers.timeAt(x, z).scale, 0, 3);
       this.elapsed += t;
-      if (this.elapsed >= DRIFT_SECONDS) {
+      if (this.elapsed >= this.driftSeconds) {
         this.reset();
         return;
       }
@@ -3007,7 +3014,7 @@ var ParticleBall = class {
       this.vz += (air[1] * speed - this.vz) * k;
       a[0] += this.vx * t;
       a[2] += this.vz * t;
-      a[7] = clamp((DRIFT_SECONDS - this.elapsed) / 1.35, 0, 1);
+      a[7] = clamp((this.driftSeconds - this.elapsed) / 1.35, 0, 1);
       a[1] = Math.max(powers._height(a[0], a[2]) + a[3], y + t * (0.38 - 0.24 * this.elapsed));
     } else {
       if (live) this.reset();
@@ -3018,7 +3025,7 @@ var ParticleBall = class {
     a[8] = follow ? a[0] - x : 0;
     a[9] = follow ? a[1] - y : 0;
     a[10] = follow ? a[2] - z : 0;
-    a[11] = this.elapsed;
+    a[11] = a[6] === BALL_DRIFT ? this.elapsed * (DRIFT_SECONDS / this.driftSeconds) : this.elapsed;
   }
 };
 
@@ -3239,7 +3246,7 @@ var WHOLE = 0.95;
 var WIDE = [true, false, true, false, true, true, true, true, true, false, false, false];
 var CRUSH_REACH = 50;
 var HOLE = { under: 5.2, after: 2.2, life: 9, long: 14, reach: 320, deep: 20, steer: 9, slow: 0.5, heart: 6.5, grow: 4 };
-var GATHER = { build: 7, pull: 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
+var GATHER = { build: surge ? 2.5 : 7, pull: surge ? 1.65 : 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
 function gatherReach(R, might = 0) {
   return R * (GATHER.reach + GATHER.more * clamp(might, 0, 1));
 }
@@ -3315,6 +3322,7 @@ function newsLine(power) {
   return a && a.length > 1 ? a.slice(1).map((q3) => q3.tip).join(" \xB7 ") : "";
 }
 var TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
+var whirlBonus = (heldMs) => surge ? 1.5 * clamp(heldMs * 1e-3, 0, 12) : 0;
 var THROW = { speed: [20, 40], life: 2.6, wind: 1, wide: 1.3, least: 0.5 };
 var STEER = { tornado: 0.12, throw: 0.15, grow: 0.2 };
 var FIELD = {
@@ -5136,10 +5144,11 @@ var Powers = class {
   // The tornado leaves the hand at (x, z), r wide, turning at s m/s: a thing that lasts by itself and walks the way
   // (dx, dz) by how far the thumb is slid (mag; 0: it stands, and wanders with the wind). See TORNADO.
   // (one walks at a time: the simulation turns two whirls of the wind's at most, the one held and one let go)
-  _tornado(x, z, r, y, s, dx, dz, mag) {
+  _tornado(x, z, r, y, s, dx, dz, mag, heldMs = 0) {
     const old = this._tagged("tornado");
     if (old) old.t = 0;
-    const p = this._pulse(TORNADO.life, x, z, r, 1, 0, 0, s, 1, y, 0.7, void 0, void 0, 0, true, false, true);
+    const seconds = TORNADO.life + whirlBonus(heldMs);
+    const p = this._pulse(seconds, x, z, r, 1, 0, 0, s, 1, y, 0.7, void 0, void 0, 0, true, false, true);
     const v = mag > 0 ? TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * mag : 0;
     p.tag = "tornado";
     p.tail = TORNADO.tail;
@@ -5176,11 +5185,12 @@ var Powers = class {
   _throw(x, z, r, y, s, mt, dx, dz, mag) {
     for (const q3 of this.pulses) if (q3.t > 0 && (q3.tag === "throw" || q3.tag === "throwWind")) q3.t = 0;
     const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
-    const p = this._pulse(THROW.life, x, z, r, 4, 0, 0, s, 2, y, mt, void 0, void 0, 0, true, false, true);
+    const seconds = THROW.life + (surge ? 0.8 * clamp((mt - 0.8) / 0.2, 0, 1) : 0);
+    const p = this._pulse(seconds, x, z, r, 4, 0, 0, s, 2, y, mt, void 0, void 0, 0, true, false, true);
     p.tag = "throw";
     p.vx = dx * v;
     p.vz = dz * v;
-    const w = this._pulse(THROW.life, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, void 0, void 0, 0, true, false, true);
+    const w = this._pulse(seconds, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, void 0, void 0, 0, true, false, true);
     w.tag = "throwWind";
     w.vx = p.vx;
     w.vz = p.vz;
@@ -5591,7 +5601,8 @@ var Powers = class {
     const slid = clamp(c.mag === void 0 ? 1 : c.mag, 0, 1);
     if (lantern && i === LIGHT) this.charge = lightCharge(c.heldMs);
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS2) {
-      const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS2) / 1e3 / GROW_S, 0, 1);
+      const grow = surge && !this._sky && i === GRAVITY && !able && R > HOLE.under ? 1 : GROW_S;
+      const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS2) / 1e3 / grow, 0, 1);
       if (!lantern || i !== LIGHT) this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
       if (i === LIGHT) {
@@ -5600,13 +5611,18 @@ var Powers = class {
         const Rt = Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, b2 = this.b;
         if (hasDir && !this.sent) {
           const there = !whole && b2[3] === 1 && b2[7] >= 0.5 && b2[6] > 0;
-          this._tornado(there ? b2[0] : ax, there ? b2[1] : az, Rt, ay, TORNADO.speed[1], dx, dz, Math.max(slid, 0.01));
+          this._tornado(there ? b2[0] : ax, there ? b2[1] : az, Rt, ay, TORNADO.speed[1], dx, dz, Math.max(slid, 0.01), c.heldMs);
           this.sent = true;
         }
         if (this.sent) {
           this._clear(0);
           this.form = "Tornado: walking";
           const p = this._tagged("tornado");
+          if (surge && p) {
+            const extra = Math.max(0, TORNADO.life + whirlBonus(c.heldMs) - p.T);
+            p.T += extra;
+            p.t += extra;
+          }
           if (p && hasDir) {
             const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid;
             this._steer(p, dx * v, dz * v, STEER.tornado, dt);
@@ -5764,7 +5780,7 @@ var Powers = class {
           if (able === "throw") this.form = "Gather: slide to throw";
         }
       } else if (i === ICE) {
-        const grow = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
+        const grow2 = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Rs)), tall = 0.12 + 0.88 * ch;
         if (hasDir) {
           const far = beyond(R), len = far ? Math.min(Rs, WALL.most) : Math.min(R * 3, LIMIT), wide = far ? WALL.thick : Math.max(4.5, R * 0.3);
           const up = (0.01 + 1.49 * Math.pow(ch, 1.5)) * Math.min(1, Math.sqrt(12 / Math.min(Rs, LIMIT))) * 1.6;
@@ -5775,7 +5791,7 @@ var Powers = class {
           const Rf = Math.max(Math.min(R, 3), R * (FREEZE_SPREAD.least + (1 - FREEZE_SPREAD.least) * (1 - (1 - go) * (1 - go))));
           const st = this._stroke(mx, mz, Rf, whole);
           this.form = go < 1 ? "Freeze: spreading" : "Freeze";
-          this._set(0, mx, mz, Rf, 5, 0, 0, grow * FREEZE_SPREAD.slow * st.k, ch, st.x0, st.z0, ay, iceTall(R) * tall);
+          this._set(0, mx, mz, Rf, 5, 0, 0, grow2 * FREEZE_SPREAD.slow * st.k, ch, st.x0, st.z0, ay, iceTall(R) * tall);
           if (!this._sky) this._quench(mx, mz, Rf, ch, dt);
         }
       } else if (i === LIGHTNING && able === "orb") {
@@ -6146,10 +6162,15 @@ var Powers = class {
           }
         }
       } else if (able === "tornado") {
-        if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0);
+        if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0, c.heldMs);
       } else if (i === WIND && this.charge > 0.15) {
         if (this.form === "Wind") this._pulse(8, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, void 0, void 0, 0, false, false, true);
-        else this._pulse(6, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, void 0, void 0, 0, false, false, true);
+        else {
+          const linger = surge && !whole;
+          const seconds = 6 + (linger ? whirlBonus(c.heldMs) : 0);
+          const q3 = this._pulse(seconds, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, void 0, void 0, 0, linger, false, true);
+          if (linger) q3.tail = TORNADO.tail;
+        }
       } else if (gathered) {
         if (hasDir && c.heldMs >= SEND_MS) {
           this._throw(
@@ -6226,7 +6247,7 @@ var Powers = class {
         const a = p.args;
         p.t = 0;
         p.tag = "";
-        if (!c.pressed) this._tornado(a[0], a[1], a[2] * TORNADO.wide, a[8], TORNADO.speed[1], sin2, -cos2, 0.81);
+        if (!c.pressed) this._tornado(a[0], a[1], a[2] * TORNADO.wide, a[8], TORNADO.speed[1], sin2, -cos2, 0.81, 2e3);
       }
       if (p.t > 0 && (p.tag === "previewDrift" || p.tag === "previewThrow") && (c.pressed || p.t <= dt)) {
         const launch = p.tag === "previewThrow", a = p.args;
@@ -35765,7 +35786,7 @@ var WeatherBudget = class {
     this.update(s.playerDt, s.workSeconds, s.frameTarget);
     const rate = Math.max(rain || 0, s.world.rain || 0);
     const wet = rainDemo ? 1 : tempest ? rainStrength(rate) : Math.max(0, Math.min(1, rate));
-    const fly = p.flying ? Math.min(1, Math.max(0, (p.airSpeed - 5) / 27)) : 0;
+    const fly = flightTrails && p.flying ? Math.min(1, Math.max(0, (p.airSpeed - 5) / 27)) : 0;
     const motes2 = Math.round((p.onGround ? 48 : 0) * (1 - wet) * this.scale);
     const streaks = Math.ceil(14 * fly * this.scale);
     u[417] = motes2;
@@ -36570,7 +36591,7 @@ var WindWake = class {
       const rx = -dz * side2, rz = dx * side2;
       const x = p.x + rx * 0.83, z = p.z + rz * 0.83;
       const spread = 0.95 + speed * 1.9;
-      this.emit(
+      if (flightTrails) this.emit(
         x,
         p.y + 0.92 + 0.09 * this.random(),
         z,
@@ -36643,7 +36664,7 @@ var WindWake = class {
         field[5] = shelter(this.map, x, z);
       }
     }
-    const speed = p.flying ? clamp4((p.airSpeed - 6) / 24) : 0;
+    const speed = p.flying && (flightTrails || p.altitude < 12) ? clamp4((p.airSpeed - 6) / 24) : 0;
     if (speed > 0) {
       this.air += (7 + 6 * speed) * scale * dt;
       if (this.air >= 1) {
@@ -36884,6 +36905,10 @@ export {
   grains,
   dense,
   swarm,
+  surge,
+  fastCast,
+  flightTrails,
+  sprigs,
   skyRelief,
   casterSafe,
   scatter,

@@ -3479,6 +3479,11 @@ var particleCarry = packing && (q.get("carry") ?? (q.get("v") === "1215" ? "0" :
 var grains = dawn && q.get("grains") !== "0";
 var dense = particleCarry && grains && (q.get("dense") ?? (q.get("v") === "1216" ? "0" : "1")) !== "0";
 var swarm = dense && (q.get("swarm") ?? (q.get("v") === "1217" ? "0" : "1")) !== "0";
+var previousCast = q.get("v") === "1218";
+var surge = swarm && (q.get("surge") ?? (previousCast ? "0" : "1")) !== "0";
+var fastCast = swarm && (q.get("fastcast") ?? (previousCast ? "0" : "1")) !== "0";
+var flightTrails = (q.get("flighttrails") ?? (previousCast ? "1" : "0")) === "1";
+var sprigs = shoots && (q.get("sprigs") ?? (previousCast ? "0" : "1")) !== "0";
 var skyRelief = swarm && phonePace && skyFit && !q.has("nogov") && !q.has("clouds") && (!q.has("bench") || q.get("bench") === "flow") && q.get("skyrelief") !== "0";
 var casterSafe = dawn && (q.get("selfgravity") ?? (q.get("v") === "1216" ? "1" : "0")) !== "1";
 var scatter2 = q.get("scatter") !== "0";

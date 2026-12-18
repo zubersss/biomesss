@@ -1,4 +1,4 @@
-import {scenes} from './captures.js?v=1218';
+import {scenes} from './captures.js?v=1219';
 import {picker} from './picker.js';
 
 const figure = document.querySelector('figure');
