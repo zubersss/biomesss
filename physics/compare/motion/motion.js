@@ -2,6 +2,8 @@ import {picker} from '../picker.js';
 
 // Width, centre x/y, camera pitch, side and overhead extents (metres).
 const names = {
+  vortex: [28,0,11,.25,31,28,'Look down at the outer edge. Each grain now follows its last turn without jumping past the next position.'],
+  centre: [22,0,9.74,.32,22,22,'These are the same 384 grains in a 50 m Gather. Watch how the centre turns between physics updates.'],
   whirl:  [42,0,20,.36,55,43,'Follow the tightening spiral. Look down to see particles leave along a tangent when you let go.'],
   gather: [19,0,4,.38,17,20,'Watch the particles curve inward and keep turning around the centre.'],
   up:     [21,0,13,.18,33,20,'Compare how high the particles rise just before release.'],
@@ -31,7 +33,8 @@ function plot(cv,j){
    c.moveTo(x0-40*scale,y0+i*scale*si);c.lineTo(x0+40*scale,y0+i*scale*si);
  }
  c.stroke();c.strokeStyle='#90bad044';c.setLineDash([6,10]);c.beginPath();
- c.ellipse(x0,y0,15*scale,15*scale*si,0,0,2*Math.PI);c.stroke();c.setLineDash([]);
+ const radius=active==='vortex'?8:active==='centre'?6:15;
+ c.ellipse(x0,y0,radius*scale,radius*scale*si,0,0,2*Math.PI);c.stroke();c.setLineDash([]);
  const col=j?'105,234,206':'255,181,113';
  const k=scale/256,R=Math.max(2.2,w*.00285);
  c.lineWidth=Math.max(1,w*.0018);
@@ -101,6 +104,16 @@ picker({
     active = key;
     if (playing) frame = 0;
     q('.note').textContent = names[key][6];
+    const fine = key === 'vortex' || key === 'centre';
+    q('#versions').hidden = !fine;
+    if(fine){
+      const demo=key==='vortex'?'tornado':'great';
+      const route='../../?place=prairie&dawn=1&v=1224&demo='+demo+'&grainmotion=';
+      q('#go').href=route+'1';
+      q('#previous').href=route+'0';
+      q('#go').textContent=key==='vortex'?'Try Whirl ↗':'Try Gather ↗';
+      return;
+    }
     const demo = key === 'whirl' || key === 'gather';
     q('#go').href = '../../?place=prairie&dawn=1' + (demo ? '&demo=' + key : '');
     q('#go').textContent = demo ? 'Try ' + q('[aria-pressed=true]').textContent + ' ↗' : 'Play on the prairie ↗';

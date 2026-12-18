@@ -149,6 +149,7 @@ import {
   fronts,
   gatherReach,
   gpuLight,
+  grainMotion,
   grains,
   homes,
   invert,
@@ -228,7 +229,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.TBQY5NPX.js";
+} from "./chunk.T3MUMQAO.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -11367,9 +11368,26 @@ var DRIFT_TIME = longDrift ? 30 : 3.2;
 var PowderClock = class {
   constructor() {
     this.sums = new Float32Array(BANKS * 8);
+    this.last = 0;
   }
   reset() {
     this.sums.fill(0);
+    this.last = 0;
+  }
+  // Reuse the same old-centre match as the main particle pool. A
+  // travelling Whirl can change slots between two visits to a bank.
+  match(matches, resetBall) {
+    if ((matches === 9 || matches === 1 || matches === 8 || matches === 0) && matches === this.last && !resetBall) return;
+    this.last = matches;
+    const u = this.sums, first = matches & 3, second = matches >> 2;
+    for (let i = 0; i < u.length; i += 8) {
+      if (resetBall) u[i] = u[i + 1] = u[i + 2] = 0;
+      const ax = u[i + 4], az = u[i + 5], bx = u[i + 6], bz = u[i + 7];
+      u[i + 4] = first === 1 ? ax : first === 2 ? bx : 0;
+      u[i + 5] = first === 1 ? az : first === 2 ? bz : 0;
+      u[i + 6] = second === 1 ? ax : second === 2 ? bx : 0;
+      u[i + 7] = second === 1 ? az : second === 2 ? bz : 0;
+    }
   }
   write(u, at, tick, dt, travel, whirl) {
     const a = this.sums, bank2 = tick % BANKS;
@@ -11412,10 +11430,16 @@ var driftStep = (
   /* wgsl */
   `
 var<workgroup> living:atomic<u32>;
-var<workgroup> boundGrains:atomic<u32>;
+${grainMotion ? "" : "var<workgroup> boundGrains:atomic<u32>;"}
 const VORTEX=36.;
 const PACKED=40.;
 const MOTE=32.;
+// One workgroup owns at most 64 grains. Its two local counters fit
+// comfortably in a single word. The global counters remain full u32s.
+fn countLive(locked:bool){
+  ${grainMotion ? "atomicAdd(&living,select(1u,65537u,locked));" : `atomicAdd(&living,1u);
+  if(locked){atomicAdd(&boundGrains,1u);}`}
+}
 fn driftGrain(local:u32, bank:u32){
   let id=bank*${BANK_SIZE}u+local;
   let i=${BASE_POOL}u+id;
@@ -11436,7 +11460,7 @@ fn driftGrain(local:u32, bank:u32){
     let nearBall=gather && distance(p.pos,ball.xyz)<U.hold.x;
     let nearFirst=first.w>1. && distance(p.pos.xz,first.xy)<1.65*first.z;
     let nearSecond=second.w>1. && distance(p.pos.xz,second.xy)<1.65*second.z;
-    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life==PACKED));
+    fresh=!nearBall && !nearFirst && !nearSecond && (p.life<VORTEX || (mode!=3. && !gather && p.life>=PACKED));
   }
   let seed=pcg(id+927u);
   let f=pcg(seed);
@@ -11507,13 +11531,12 @@ fn driftGrain(local:u32, bank:u32){
   let dt=min(.23,U.grainTravel.w*max(0.,rate.x));
   if(rate.y>.3 || dt<=0.){
     if(fresh){parts[i].life=0.;return;}
-    atomicAdd(&living,1u);
-    if(p.life>=VORTEX){atomicAdd(&boundGrains,1u);}
+    countLive(p.life>=VORTEX);
     return;
   }
   let material=floor(p.kind);
   let heavy=material==1. || material==6. || material==7.;
-  let held=p.life==PACKED;
+  let held=p.life>=PACKED;
   let column=p.life==VORTEX;
   let drift=mode==2.;
   let shift=select(vec3f(0.),U.grainTravel.xyz,held);
@@ -11545,7 +11568,7 @@ fn driftGrain(local:u32, bank:u32){
     let motion=vec3f(axis.x*radial-offset.x,h,axis.y*radial-offset.z);
     p.pos+=motion+shift;
     p.vel=(motion+shift)/dt;
-    p.life=PACKED;
+    p.life=${grainMotion ? "select(PACKED,44.,mode==3.)" : "PACKED"};
     let n=vec3f(axis.x,lat,axis.y);
     light=clamp(.36+.17*lat+.26*dot(n,U.sun.xyz)+.16*wave*b+.13*j,.055,.98);
   }else if(spinning){
@@ -11591,7 +11614,7 @@ fn driftGrain(local:u32, bank:u32){
   if(any(p.pos.xz<vec2f(0.)) || any(p.pos.xz>=vec2f(span)) ||
      (U.extra[0].w>0. && distance(p.pos.xz,U.extra[0].xy)<U.extra[0].z)){
     p.life=0.;
-  }else if(p.life!=PACKED || !held || dist2>ball.w*ball.w*2.56){
+  }else if(p.life<PACKED || !held || dist2>ball.w*ball.w*2.56){
     let floorY=bil(tH,p.pos.xz).x;
     if(p.pos.y<floorY+.018){
       let lift=select(.28+.7*j,.10+.23*j,heavy);
@@ -11602,16 +11625,17 @@ fn driftGrain(local:u32, bank:u32){
   }
   p.kind=material+light;
   parts[i]=p;
-  if(p.life>0.){atomicAdd(&living,1u);}
-  if(p.life>=VORTEX){atomicAdd(&boundGrains,1u);}
+  if(p.life>0.){countLive(p.life>=VORTEX);}
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
   if(gid.x<${BANK_SIZE}u){driftGrain(gid.x,bank);}
   workgroupBarrier();
   if(lane==0u){
-    atomicAdd(&census[32u+2u*bank],atomicLoad(&living));
-    atomicAdd(&census[33u+2u*bank],atomicLoad(&boundGrains));
+    ${grainMotion ? `let both=atomicLoad(&living);
+    if(both!=0u){atomicAdd(&census[32u+2u*bank],both&65535u);}
+    if(both>=65536u){atomicAdd(&census[33u+2u*bank],both>>16u);}` : `atomicAdd(&census[32u+2u*bank],atomicLoad(&living));
+    atomicAdd(&census[33u+2u*bank],atomicLoad(&boundGrains));`}
   }
 }
 `
@@ -11810,7 +11834,12 @@ ${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance
   let p=parts[i];
   var o:GrainVertex;
   if(p.life<=0.){o.clip=vec4f(2.,2.,2.,1.);return o;}
-  ${longDrift ? `let pos=p.pos+p.vel*age;
+  ${longDrift ? `${grainMotion ? `// A constrained grain's velocity spans its previous bank interval.
+  // Reconstruct the last chord in quarters. Projecting that chord ahead
+  // would overshoot a turn and snap back on the next bank update.
+  // Linear throws (44) keep direct prediction, preserving launch speed.
+  let along=select(age,age-${BANKS - 1}.*clamp(F.misc.y,0.,.045),p.life==36. || p.life==40.);
+  let pos=p.pos+p.vel*along;` : "let pos=p.pos+p.vel*age;"}
   o.clip=toClip(pos);
   if(o.clip.w<=.35 || any(abs(o.clip.xy)>vec2f(o.clip.w))){o.clip=vec4f(2.,2.,2.,1.);return o;}` : "o.clip=toClip(p.pos);"}
   let mat=i32(p.kind);
@@ -17052,8 +17081,9 @@ async function particlePipelines(path, single, compile, warn = console.warn) {
 
 // src/core/whirl-motion.js
 function whirlMotion(u, prev, next, out) {
+  let matches = 0;
   for (let s = 0; s <= 12; s += 12) {
-    let x = 0, z = 0, limit2 = 16;
+    let x = 0, z = 0, limit2 = 16, source = 0;
     if (next[s + 3] > 0) {
       for (let p = prev; p <= prev + 12; p += 12) {
         if (u[p + 3] <= 0) continue;
@@ -17062,12 +17092,15 @@ function whirlMotion(u, prev, next, out) {
           x = dx;
           z = dz;
           limit2 = d;
+          source = p === prev ? 1 : 2;
         }
       }
     }
     u[out++] = x;
     u[out++] = z;
+    matches |= source << (s === 0 ? 0 : 2);
   }
+  return matches;
 }
 
 // src/core/power-reach.js
@@ -18255,7 +18288,10 @@ var Sim = class _Sim {
       u[SIM_EXTRA + 8 + i] = s && s.level ? s.level : 0;
     }
     u[SIM_EXTRA + 12] = world2.shed === void 0 ? 1 : world2.shed;
-    if (swarm && world2.whirls) whirlMotion(u, SIM_WHIRLS, world2.whirls, SIM_SWEEP);
+    if (swarm && world2.whirls) {
+      const matches = whirlMotion(u, SIM_WHIRLS, world2.whirls, SIM_SWEEP);
+      if (grainMotion) this.powderClock?.match(matches, world2.particleBall?.discontinuous);
+    }
     if (world2.whirls) u.set(world2.whirls, SIM_WHIRLS);
     const b = world2.brushes, st = this.streams;
     let ns = 0, heavy = 0;
@@ -59322,7 +59358,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.P4NMILEB.js"),
+    import("./fallback.6ER5KCR5.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
