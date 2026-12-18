@@ -81,7 +81,7 @@ const max=new WeatherBudget().prepare(new Float32Array(596),{
   player:{flying:true,airSpeed:80},world:{rain:1},playerDt:1/30},1,false);
 assert.ok(max+MAX_WAKES<=weatherSeeds().length/4);
 for(let i=0;i<30;i++){p.x+=p.vx/30;update(1);}
-assert.ok(hasKind(1)&&hasKind(0));
+assert.ok(!hasKind(1)&&hasKind(0));
 const snapshot=data.slice();
 update(1,1,0,0);
 assert.deepEqual(data,snapshot);
@@ -90,7 +90,7 @@ assert.ok(Math.abs(data[4]-snapshot[4]+16)<.001);
 assert.ok(Math.abs(data[6]-snapshot[6]-8)<.001);
 p.y+=200;p.altitude+=200;
 update(30);
-assert.ok(hasKind(1)&&!hasKind(0));
+assert.ok(!hasKind(1)&&!hasKind(0));
 p.flying=false;p.altitude=p.y=0;assert.equal(update(30),0);
 whirls.set([p.x+8,p.z,8,36]);update(54);
 assert.ok(hasKind(3));

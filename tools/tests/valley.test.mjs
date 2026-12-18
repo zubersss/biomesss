@@ -32,7 +32,11 @@ const map={meta:{id:'snow'},solidAt:()=>0};
 const wake=new WindWake(map,sim);
 wake.valley=grid;
 const a={x:1500,z:1450,y:300,altitude:300,airSpeed:32,flying:true,vx:32,vy:0,vz:0};
+// Flight no longer emits vapour. Seed a puff to test the valley's
+// effect on existing airborne material independently of the trail flag.
+wake.emit(a.x,a.y,a.z,0,0,0,1,.25,.6,1);
 for(let j=0;j<15;j++)wake.update(1/30,a,[2,0],0,1,null,null,null,1);
+assert.equal(wake.count,1);
 assert.ok(wake.count>0&&wake.data.every(Number.isFinite));
 assert.ok(wake.puffs.some(p=>p.life>0&&p.vy>.5));
 const world={time:9,sky:{squall:1}};

@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {whirlMotion} from '../../src/core/whirl-motion.js';
 import {SkyBudget,fitSky,skyCapacity} from '../../src/core/cloud-phase.js';
-import {tuftView} from '../../src/gpu/tufts.js';
+globalThis.location={search:'?dawn=1'};
+const {tuftView,FLECKS,SAND_FLECKS}=await import('../../src/gpu/tufts.js');
 
 test('a walking Whirl keeps its own velocity as a second one starts or stops',()=>{
   const u=new Float32Array(20),now=new Float32Array(16);
@@ -66,6 +67,7 @@ test('grass, petals and mineral flecks preserve coverage across mip levels',()=>
       }}
     });
   }finally{delete globalThis.GPUTextureUsage;}
-  assert.equal(layers.length,6);
-  assert.ok(bytes<525000);
+  assert.equal(layers.length,8);
+  assert.equal(SAND_FLECKS,10*FLECKS);
+  assert.ok(bytes<700000);
 });

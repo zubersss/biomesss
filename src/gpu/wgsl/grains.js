@@ -1,3 +1,5 @@
+import {surge,localForces} from '../../core/mobile.js';
+
 // Decorrelate latitude from spin and radial ordering. Integer hash is
 // shared by the physical sphere and the shaded normals on its surface.
 export const latitude=/* wgsl */`
@@ -16,12 +18,29 @@ export const pickup = /* wgsl */`
   if (gc.x>0.0 && bare>0.0 && g0>=0.0) {
     let exposed=max(vec2f(sand,snow),vec2f(0.0));
     let free=vec2f(openSand*dry,bare*step(v0.z,0.02));
-    let room=max(vec2f(0.0),vec2f(0.27,0.57)-air.xy*.001);
+    let room=max(vec2f(0.0),vec2f(${surge?'2.70':'0.27'},0.57)-air.xy*.001);
     let taken=min(exposed*.24,room*min(1.0,2.7*gc.x))*free;
     sand-=taken.x;
     snow-=taken.y;
     air+=vec4f(taken*1000.0,0.0,0.0);
   }
+  ${surge?`// Only a player's Whirl gets the stronger pickup. The same
+  // mass leaves the bed and enters the air, including at a moving lip.
+  // Protect crusts, wet sand, ice, snow and planted ground.
+  if(sand>0. && openSand>0. && (U.whirls[0].w>0. || U.whirls[3].w>0.)
+     ${localForces?'&& !outsidePower(cellPos(p),U.reach[1])':''}){
+    let w0=U.whirls[0]; let w3=U.whirls[3];
+    let d0=distance(cellPos(p),w0.xy)/max(.5,w0.z);
+    let d3=distance(cellPos(p),w3.xy)/max(.5,w3.z);
+    let lift=max((1.-smoothstep(.55,1.,d0))*w0.w,(1.-smoothstep(.55,1.,d3))*w3.w);
+    let free=dry*(1.-.85*smoothstep(.15,.6,s0.z));
+    let jet=smoothstep(4.,26.,lift);
+    let supply=max(0.,min(sand*.24,2.7-air.x*.001));
+    let take=min(supply,jet*(.009*es+dt*.24*free));
+    sand-=take;
+    air.x+=1000.*take;
+    loft=max(loft,min(14.,lift*.18)*step(.00001,take));
+  }`:''}
 `;
 
 // Natural snow lives at most nine seconds and sand less. The excess is

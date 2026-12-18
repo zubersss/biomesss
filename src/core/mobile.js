@@ -92,6 +92,11 @@ export const particleCarry = packing && (q.get('carry') ?? (q.get('v') === '1215
 export const grains = dawn && q.get('grains') !== '0';
 export const dense = particleCarry && grains && (q.get('dense') ?? (q.get('v') === '1216' ? '0' : '1')) !== '0';
 export const swarm = dense && (q.get('swarm') ?? (q.get('v') === '1217' ? '0' : '1')) !== '0';
+const previousCast = q.get('v') === '1218';
+export const surge = swarm && (q.get('surge') ?? (previousCast ? '0' : '1')) !== '0';
+export const fastCast = swarm && (q.get('fastcast') ?? (previousCast ? '0' : '1')) !== '0';
+export const flightTrails = (q.get('flighttrails') ?? (previousCast ? '1' : '0')) === '1';
+export const sprigs = shoots && (q.get('sprigs') ?? (previousCast ? '0' : '1')) !== '0';
 export const skyRelief = swarm && phonePace && skyFit && !q.has('nogov') && !q.has('clouds') &&
   (!q.has('bench') || q.get('bench')==='flow') && q.get('skyrelief')!=='0';
 export const casterSafe = dawn && (q.get('selfgravity') ?? (q.get('v') === '1216' ? '1' : '0')) !== '1';

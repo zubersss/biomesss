@@ -9,7 +9,8 @@ import { addKnobs, memoryAllowed, KNOBS_VERSION } from './core/knobs.js';
 import { phonePace, mobileLand, dawn, lightPower, castShadow, twilight, wideLight, steadySky, fields, grains, packing, rooted, wild, skyfix, stillClouds, skyFit, lantern } from './core/mobile.js';
 import { LIGHT } from './game/powers.js';
 import { sward, shoots, breeze, classicClouds, smoothClouds, dense, casterSafe, swarm } from './core/mobile.js';
-import { FLECKS } from './gpu/tufts.js';
+import { FLECKS, SAND_FLECKS } from './gpu/tufts.js';
+import { surge, fastCast, flightTrails, sprigs } from './core/mobile.js';
 import { lightModes } from './game/light.js';
 import { Daylight } from './game/daylight.js';
 import { tempest, windProfile } from './core/weather.js';
@@ -1102,7 +1103,7 @@ async function startBenchmark(kind) {
         ...(dawn ? [`Gather · carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} · extra grains last sample ${engine.sim.census[0]}`] : []),
         ...(dawn ? [`Particle detail · dense=${+dense} selfgravity=${+!casterSafe}`] : []),
         ...(dense ? [`Peak carried · ${engine.sim.peakCarried} simulated · peak primary cards drawn ${engine.sim.peakDrawn} (all effects)`] : []),
-        ...(dense ? [`Gather and Whirl · swarm=${+swarm} · peak groups ${engine.sim.peakTufts} × ${FLECKS} flecks per texture (shared motion)`] : []),
+        ...(dense ? [`Gather and Whirl · swarm=${+swarm} surge=${+surge} fastcast=${+fastCast} flighttrails=${+flightTrails} sprigs=${+sprigs} · peak groups ${engine.sim.peakTufts} · ${FLECKS} flecks per texture${surge?' or '+SAND_FLECKS+' on sand':''} (shared motion)`] : []),
         ...(engine.skyBudget ? [`Cloud ray savings · peak level ${engine.skyBudget.peak}/2 · finish ${engine.skyBudget.level}/2`] : []),
         ...(engine.aaa.radiance ? ['Dawn · traced sun and bounce · 3 m home / 42 m world'] : []),
         ...(engine.aaa.valley ? [engine.aaa.valley.front ?

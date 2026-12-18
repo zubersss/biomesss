@@ -1,7 +1,7 @@
 // The action radius and speed of game powers are in metres and m/s.
 // A small persistent pool carries the offline volumes through the live map.
 // Keep the ordinary grains, droplets, petals and sparks in the GPU simulation.
-import {orbit,columns} from './mobile.js';
+import {orbit,columns,flightTrails} from './mobile.js';
 import {readColumn,shelter} from './columns.js';
 import {columnAir,carryArc} from './orbit.js';
 export const MAX_WAKES = 48;
@@ -221,7 +221,7 @@ export class WindWake {
       const rx=-dz*side,rz=dx*side;
       const x=p.x+rx*.83,z=p.z+rz*.83;
       const spread=.95+speed*1.9;
-      this.emit(x,p.y+.92+.09*this.random(),z,p.vx*.23+rx*spread,p.vy*.19+.15,
+      if(flightTrails)this.emit(x,p.y+.92+.09*this.random(),z,p.vx*.23+rx*spread,p.vy*.19+.15,
         p.vz*.23+rz*spread,.66,.17+.21*speed,.65*speed,VAPOUR,side);
       if(down>0){
         const out=2+4.5*speed;
@@ -268,7 +268,7 @@ export class WindWake {
         field[4]=mode;field[5]=shelter(this.map,x,z);
       }
     }
-    const speed=p.flying?clamp((p.airSpeed-6)/24):0;
+    const speed=p.flying && (flightTrails || p.altitude<12)?clamp((p.airSpeed-6)/24):0;
     if(speed>0){
       this.air+=(7+6*speed)*scale*dt;
       if(this.air>=1){this.air--;this.fly(p,speed);}

@@ -78,7 +78,7 @@ import { clamp, smoothstep } from '../core/math.js';
 import { bendParams, bendAtPoint, BENDW } from './bendwarp.js';
 import { Sword } from './sword.js';
 import { SunLight, lightModes, reach, lightCharge } from './light.js';
-import { lantern, particleCarry, casterSafe } from '../core/mobile.js';
+import { lantern, particleCarry, casterSafe, surge } from '../core/mobile.js';
 import { ParticleBall } from './particle-ball.js';
 import { WaterBalls, WATER_BALL, WATER_BURST } from './waterball.js';
 // (lengths of 2 and 3 parts: Math.hypot builds an arguments list on every call, garbage on the per-frame paths)
@@ -127,7 +127,7 @@ const HOLE = { under: 5.2, after: 2.2, life: 9, long: 14, reach: 320, deep: 20, 
 // to 1 + `pull` times as hard, and from further off: `reach` times its area at first (as it always did), `reach` +
 // `more` times at the full. From `great` on it is called a great gather. Let go with at least `burst` of its might,
 // what it held up comes down and a ring of force runs out from its middle.
-export const GATHER = { build: 7, pull: 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
+export const GATHER = { build: surge ? 2.5 : 7, pull: surge ? 1.65 : 1.2, reach: 1.3, more: 1.3, great: 0.3, burst: 0.15 };
 // How far a gather on an area of radius R pulls from, m (the simulation's gatherReach is the same rule).
 export function gatherReach(R, might = 0) { return R * (GATHER.reach + GATHER.more * clamp(might, 0, 1)); }
 // The Gather aimed at the clouds: its ring there is `wide` times the area's radius (within the two figures, m), wider
@@ -220,6 +220,7 @@ export function newsLine(power) {
 // eye. One walks at a time. The simulation is asked what it stands on (Powers.watch): over water it is a
 // waterspout, over fire a fire whirl.
 export const TORNADO = { speed: [24, 70], wide: 1.2, most: 30, walk: [5, 14], life: 12, tail: 3 };
+const whirlBonus = heldMs => surge ? 1.5 * clamp(heldMs * .001, 0, 12) : 0;
 // The Throw (Gravity's second button): held, a gather like any other; slid, the gather leaves the hand with what
 // hangs in its middle and flies the way the thumb went at `speed` m/s (by how far the thumb is slid; steered while
 // the thumb stays down) for `life` s, and where it stops everything comes down and a ring runs out, as from a
@@ -1634,9 +1635,10 @@ export class Powers {
   // The tornado leaves the hand at (x, z), r wide, turning at s m/s: a thing that lasts by itself and walks the way
   // (dx, dz) by how far the thumb is slid (mag; 0: it stands, and wanders with the wind). See TORNADO.
   // (one walks at a time: the simulation turns two whirls of the wind's at most, the one held and one let go)
-  _tornado(x, z, r, y, s, dx, dz, mag) {
+  _tornado(x, z, r, y, s, dx, dz, mag, heldMs=0) {
     const old = this._tagged('tornado'); if (old) old.t = 0;
-    const p = this._pulse(TORNADO.life, x, z, r, 1, 0, 0, s, 1, y, 0.7, undefined, undefined, 0, true, false, true);
+    const seconds=TORNADO.life+whirlBonus(heldMs);
+    const p = this._pulse(seconds, x, z, r, 1, 0, 0, s, 1, y, 0.7, undefined, undefined, 0, true, false, true);
     const v = mag > 0 ? TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * mag : 0;
     p.tag = 'tornado'; p.tail = TORNADO.tail; p.vx = dx * v; p.vz = dz * v;
     return p;
@@ -1662,9 +1664,12 @@ export class Powers {
   _throw(x, z, r, y, s, mt, dx, dz, mag) {
     for (const q of this.pulses) if (q.t > 0 && (q.tag === 'throw' || q.tag === 'throwWind')) q.t = 0;
     const v = THROW.speed[0] + (THROW.speed[1] - THROW.speed[0]) * mag;
-    const p = this._pulse(THROW.life, x, z, r, 4, 0, 0, s, 2, y, mt, undefined, undefined, 0, true, false, true);
+    // Reserve extra distance for the last fifth of a charge. Ordinary
+    // throws still arrive on the original beat.
+    const seconds=THROW.life+(surge ? .8*clamp((mt-.8)/.2,0,1) : 0);
+    const p = this._pulse(seconds, x, z, r, 4, 0, 0, s, 2, y, mt, undefined, undefined, 0, true, false, true);
     p.tag = 'throw'; p.vx = dx * v; p.vz = dz * v;
-    const w = this._pulse(THROW.life, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, undefined, undefined, 0, true, false, true);
+    const w = this._pulse(seconds, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, undefined, undefined, 0, true, false, true);
     w.tag = 'throwWind'; w.vx = p.vx; w.vz = p.vz;
     return p;
   }
@@ -1965,7 +1970,8 @@ export class Powers {
     if (lantern && i === LIGHT) this.charge = lightCharge(c.heldMs);
     if (i >= 0 && i !== SWORD && c.down && c.heldMs > TAP_MS) {
       // (what has left the hand keeps its strength: the meter stays full while the thumb steers it)
-      const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS) / 1000 / GROW_S, 0, 1);
+      const grow=surge && !this._sky && i===GRAVITY && !able && R>HOLE.under ? 1 : GROW_S;
+      const want = this.sent ? 1 : this._sending ? this._sendCh : hasDir ? slid : clamp((c.heldMs - TAP_MS) / 1000 / grow, 0, 1);
       if (!lantern || i !== LIGHT) this.charge += (want - this.charge) * Math.min(1, dt * 10);
       const ch = this.charge, show = ch;
       if (i === LIGHT) {
@@ -1976,11 +1982,18 @@ export class Powers {
         const Rt = Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, b = this.b;
         if (hasDir && !this.sent) {
           const there = !whole && b[3] === 1 && b[7] >= 0.5 && b[6] > 0;     // (the whirl it grew from; a whole map's turns round the map's middle: then the aim)
-          this._tornado(there ? b[0] : ax, there ? b[1] : az, Rt, ay, TORNADO.speed[1], dx, dz, Math.max(slid, 0.01)); this.sent = true;
+          this._tornado(there ? b[0] : ax, there ? b[1] : az, Rt, ay, TORNADO.speed[1], dx, dz, Math.max(slid, 0.01),c.heldMs); this.sent = true;
         }
         if (this.sent) {
           this._clear(0); this.form = 'Tornado: walking';
           const p = this._tagged('tornado');
+          if (surge && p) {
+            // Steering still counts as holding. Keep the age (T - t)
+            // continuous so the funnel doesn't jump as it gains time.
+            const extra = Math.max(0, TORNADO.life + whirlBonus(c.heldMs) - p.T);
+            p.T += extra;
+            p.t += extra;
+          }
           if (p && hasDir) { const v = TORNADO.walk[0] + (TORNADO.walk[1] - TORNADO.walk[0]) * slid; this._steer(p, dx * v, dz * v, STEER.tornado, dt); }
         } else {
           // (heavy gravity presses it flat, as it does one that walks: see the pulses below)
@@ -2432,11 +2445,16 @@ export class Powers {
         const o = this.orb; if (o.on) { o.held = false; if (hasDir) { o.vx = dx * ORB.flick; o.vz = dz * ORB.flick; } }
       } else if (able === 'tornado') {
         // a tornado let go where it stands lives on there as it was spun up, and wanders with the wind
-        if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0);
+        if (!this.sent && this.charge > 0.15) this._tornado(ax, az, Math.min(whole ? TORNADO.most : R, TORNADO.most) * TORNADO.wide, ay, TORNADO.speed[0] + (TORNADO.speed[1] - TORNADO.speed[0]) * this.charge, dx, dz, 0,c.heldMs);
       } else if (i === WIND && this.charge > 0.15) {
         // a wind let go blows on for a few seconds, dying away: time to send another against it
         if (this.form === 'Wind') this._pulse(8.0, mx, mz, R, 1, dx, dz, (3 + 42 * this.charge) * 0.9, 0, ay, 0.7, undefined, undefined, 0, false, false, true);
-        else this._pulse(6.0, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, undefined, undefined, 0, false, false, true);
+        else {
+          const linger=surge && !whole;
+          const seconds=6+(linger ? whirlBonus(c.heldMs) : 0);
+          const q=this._pulse(seconds, mx, mz, whole ? mapSize * 0.6 : R, 1, 0, 0, (6 + 44 * this.charge) * 0.9, 1, ay, 0.7, undefined, undefined, 0, linger, false, true);
+          if(linger)q.tail=TORNADO.tail;
+        }
       } else if (gathered) {
         if(hasDir && c.heldMs>=SEND_MS){
           this._throw(this.b[0],this.b[1],this.b[2],this.b[10],34*(1+GATHER.pull*this.might),
@@ -2492,7 +2510,7 @@ export class Powers {
       if(p.t>0 && p.tag==='previewWhirl' && (c.pressed || p.t<=dt)){
         const a=p.args;
         p.t=0;p.tag='';
-        if(!c.pressed)this._tornado(a[0],a[1],a[2]*TORNADO.wide,a[8],TORNADO.speed[1],sin,-cos,.81);
+        if(!c.pressed)this._tornado(a[0],a[1],a[2]*TORNADO.wide,a[8],TORNADO.speed[1],sin,-cos,.81,2000);
       }
       if(p.t>0 && (p.tag==='previewDrift' || p.tag==='previewThrow') && (c.pressed || p.t<=dt)){
         const launch=p.tag==='previewThrow',a=p.args;

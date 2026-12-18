@@ -8,7 +8,7 @@
 import { L, layout, bindGroup, renderPipeline, computePipeline } from './util.js';
 import { FRAME, FIELD_READ, SKY } from './wgsl/common.js';
 import { Sim } from './sim.js';
-import { village, blockTrees, boughs, canopyMist, lantern, shoots } from '../core/mobile.js';
+import { village, blockTrees, boughs, canopyMist, lantern, shoots, sprigs } from '../core/mobile.js';
 import { plantModel } from './village-models.js';
 import { firCrown } from './pine.js';
 import { EV, E_CUT, E_THING, K_LEVEL, F_PENDING, endsOf, eventHits, eventPlane,
@@ -81,7 +81,28 @@ function branchCard(m, root, dir, width, len, droop, cup, crownC, crownR, part, 
 function spray(m,root,parent,part,weight,length,count,salt,crown,radii) {
   const az=Math.atan2(root[2]-parent[2],root[0]-parent[0]);
   const thorn=part===7, birch=part===23;
+  // Follow the twig's elevation as well as its bearing. A leading
+  // shoot continues it, then lateral sprays alternate around the axis.
+  // Keep the same joints and first three directions in both mesh levels.
+  const tilt=Math.atan2(root[1]-parent[1],Math.hypot(root[0]-parent[0],root[2]-parent[2]));
+  const heading=Math.cos(az),side=Math.sin(az);
+  const incline=thorn ? .18 : Math.min(1.31,Math.max(.09,tilt*.82+.11));
   for(let j=0;j<count;j++){
+    if(sprigs){
+      const angle=.38*jit(salt,10)+(j-1)*(thorn ? Math.PI : 2.39996323);
+      const spread=j===0 ? .09 : (thorn ? 1.08 : .92)+.14*jit(salt,5+j);
+      const lateral=Math.cos(angle)*Math.sin(spread);
+      const vertical=Math.sin(angle)*Math.sin(spread)*(thorn ? .25 : 1);
+      const along=Math.cos(spread)*Math.cos(incline)-vertical*Math.sin(incline);
+      const lift=Math.cos(spread)*Math.sin(incline)+vertical*Math.cos(incline);
+      const len=length*((j===0?1.11:.95)+.08*jit(salt+31,j));
+      const roll=(thorn ? .27 : .64)*Math.cos(angle)+.13*jit(salt+9,j);
+      const tip=Math.min(1,weight+.33+.15*Math.abs(jit(salt+7,j)));
+      branchCard(m,root,[heading*along-side*lateral,lift,side*along+heading*lateral],
+        len*(birch?.87:.99),len,thorn?.085:birch?.36:.16,.23,crown,radii,
+        part+.53+.27*jit(salt+2,j),weight,tip,roll,lateral<0,.26);
+      continue;
+    }
     const k=j%3, turn=(k===0?0:k===1?-1.15:1.21)+(j>=3?2.53:0);
     const a=az+turn+.29*jit(salt,j);
     const pitch=(thorn ? .21:k===0 ? .69:k===1 ? .13:.44)+.24*jit(salt+12,j);

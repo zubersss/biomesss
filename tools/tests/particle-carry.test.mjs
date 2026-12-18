@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 globalThis.location={search:'?dawn=1'};
 const {Powers,GRAVITY,WIND,areaFor,SEND_MS}=await import('../../src/game/powers.js');
-const {BALL_HELD,BALL_DRIFT,BALL_THROW,DRIFT_SECONDS}=await import('../../src/game/particle-ball.js');
+const {BALL_HELD,BALL_DRIFT,BALL_THROW}=await import('../../src/game/particle-ball.js');
 const {BenchDriver}=await import('../../src/core/bench.js');
 const {flowScript}=await import('../../src/game/benchscript.js');
 
@@ -23,8 +23,55 @@ function setup(enabled=true){
   };
   const release=()=>{cast.released=true;cast.down=false;tick();};
   const flick=()=>Object.assign(cast,{dx:1,dy:0,hasDir:true,mag:1,peak:1});
-  return {p,a,cast,tick,release,flick};
+  return {p,a,cast,tick,release,flick,input};
 }
+test('longer holds carry the walking tornado further and extend a stationary Whirl',()=>{
+  function cast(frames,launch){
+    const {p,input,tick,flick,release}=setup();
+    input.sel=WIND;
+    input.area=areaFor(4,WIND);
+    tick(frames);
+    if(launch){flick();tick();}
+    release();
+    const q=p.pulses.find(v=>v.t>0 && v.args[3]===1 && v.args[7]===1);
+    assert.ok(q);
+    return q.T;
+  }
+  for(const send of [true,false]){
+    const short=cast(36,send),medium=cast(150,send),long=cast(450,send);
+    assert.ok(short<medium && medium<long);
+    assert.equal(long,send?30:24);
+  }
+});
+test('steering a tornado builds lifetime without restarting the swirl',()=>{
+  const {p,input,tick,flick,release}=setup();
+  input.sel=WIND;
+  input.area=areaFor(4,WIND);
+  tick(60);flick();tick();
+  const q=p.pulses.find(v=>v.tag==='tornado');
+  const initial=q.T,age=q.T-q.t;
+  tick(60);
+  assert.ok(Math.abs(q.T-initial-3)<1e-5);
+  assert.ok(Math.abs(q.T-q.t-age-2)<1e-5);
+  release();
+  const left=q.t;
+  tick(30);
+  assert.ok(Math.abs(left-q.t-1)<1e-5);
+});
+test('Gather charges quickly and both releases retain the charge',()=>{
+  function run(frames,throwIt){
+    const {p,tick,release,flick}=setup();tick(frames);
+    if(frames>=120)assert.equal(p.might,1);
+    if(throwIt){flick();tick();}
+    release();
+    if(!throwIt)return p.particleBall.driftSeconds;
+    const t=p.pulses.find(q=>q.tag==='throw'&&q.t>0);
+    assert.equal(t.T,p.pulses.find(q=>q.tag==='throwWind'&&q.t>0).T);
+    return t.T;
+  }
+  assert.ok(run(32,false)<run(120,false));
+  assert.ok(run(32,true)<run(120,true));
+});
 test('ground gather follows aim, then drifts in the wind without another ground impulse',()=>{
   const {p,a,tick,release}=setup();
   tick(150);
@@ -42,9 +89,9 @@ test('ground gather follows aim, then drifts in the wind without another ground 
   const moved=a[0];
   p.shift(96,192);
   assert.equal(a[0],moved-96);
-  tick(60);
+  tick(Math.round((p.particleBall.driftSeconds-2)*30));
   assert.ok(a[7]>0 && a[7]<1);
-  tick(Math.ceil(30*(DRIFT_SECONDS-3)));
+  tick(32);
   assert.ok(a.every(v=>v===0));
 });
 for(const when of ['held','up'])test('a flick on '+when+' launches one moving ball',()=>{
@@ -132,6 +179,6 @@ for(const launch of [false,true])test('preview releases a '+(launch?'throw':'dri
   assert.equal(a[6],BALL_HELD);
   tick(66);
   assert.equal(a[6],launch?BALL_THROW:BALL_DRIFT);
-  tick(120);
+  tick(185);
   assert.equal(a[6],0);
 });

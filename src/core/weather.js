@@ -1,4 +1,4 @@
-import {phaseOn,dawn} from './mobile.js';
+import {phaseOn,dawn,flightTrails} from './mobile.js';
 export const weatherOn=phaseOn(4,'fx');
 const q=new URLSearchParams(typeof location==='undefined'?'':location.search);
 export const tempest=weatherOn && (q.get('tempest')==='1'||(dawn&&q.get('tempest')!=='0')) && q.get('aaa')!=='0';
@@ -47,7 +47,7 @@ export class WeatherBudget{
     this.update(s.playerDt,s.workSeconds,s.frameTarget);
     const rate=Math.max(rain||0,s.world.rain||0);
     const wet=rainDemo?1:tempest?rainStrength(rate):Math.max(0,Math.min(1,rate));
-    const fly=p.flying?Math.min(1,Math.max(0,(p.airSpeed-5)/27)):0;
+    const fly=flightTrails && p.flying?Math.min(1,Math.max(0,(p.airSpeed-5)/27)):0;
     const motes=Math.round((p.onGround?48:0)*(1-wet)*this.scale);
     const streaks=Math.ceil(14*fly*this.scale);
     u[417]=motes;u[418]=streaks;u[419]=cold?-wet:wet;

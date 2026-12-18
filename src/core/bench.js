@@ -187,6 +187,9 @@ export class Benchmark {
     this.topSlot = new Uint8Array(MAXF); this.topMs = new Float32Array(MAXF);     // the part the GPU spent longest on, and how long
     const nt = (hooks.timerNames || []).length;
     this.slotSum = new Float64Array(nt); this.slotWork = new Float64Array(nt); this.slotRuns = new Uint32Array(nt); this.slotFrames = 0;
+    // Frame timestamps arrive after the corresponding cast, sometimes in
+    // the next leg. Accumulate against the leg recorded at submission.
+    this.legGPU = new Float64Array(script.length * (nt + 1));
     this.slotGroup = Int8Array.from((hooks.timerNames || []).map(groupOf));
     // the Costs run's sums: work at full clock by group, per leg, part and block; and per leg and step of the sweep
     this.cAcc = new Float64Array(LEGS * PARTS_MAX * 8 * NG); this.cCnt = new Uint32Array(LEGS * PARTS_MAX * 8);
@@ -212,6 +215,7 @@ export class Benchmark {
     this.hitches.length = 0; this.costRows.length = 0; this.changes.length = 0; this.errors.length = 0; this.ladders.length = 0; this.legs.length = 0; this.costNotes.length = 0; this._costCut = 0;
     this.cost = null; this.ladder = null; this.costs = null; this.curTag = -1;
     this.slotSum.fill(0); this.slotWork.fill(0); this.slotRuns.fill(0); this.slotFrames = 0;
+    this.legGPU.fill(0);
     this.cAcc.fill(0); this.cCnt.fill(0); this.sAcc.fill(0); this.sCnt.fill(0); this.sMP.fill(0); this.sFrames.fill(0);
     this.lSlot.fill(0); this.lRuns.fill(0); this.lFrames.fill(0);
     // read once: the frame's length and the probe's full-clock time do not change during a run (bench.gpuTimes
@@ -291,7 +295,12 @@ export class Benchmark {
     if (this.mode[i] === COSTING && this.cost) { let w = 0; for (let k = 0; k < ms.length; k++) if (this.slotGroup[k] >= 0) w += ms[k]; this.cost.samples.push(w * clock); }
     if (this.mode[i] !== PLAY) return;
     this.slotFrames++;
-    for (let k = 0; k < this.slotSum.length; k++) if (ran ? ran[k] : ms[k] > 0) { this.slotSum[k] += ms[k]; this.slotWork[k] += ms[k] * clock; this.slotRuns[k]++; }
+    const row = this.seg[i] * (this.slotSum.length + 1);
+    this.legGPU[row]++;
+    for (let k = 0; k < this.slotSum.length; k++) if (ran ? ran[k] : ms[k] > 0) {
+      this.slotSum[k] += ms[k]; this.slotWork[k] += ms[k] * clock; this.slotRuns[k]++;
+      this.legGPU[row + 1 + k] += ms[k];
+    }
   }
   // A frame of a Costs block: its work by group, in units of the probe it carried (slot ms / probe ms per unit: the
   // GPU's clock divides out of both). The tables turn these into ms at the fastest clock the probe was seen to run
@@ -559,6 +568,16 @@ export class Benchmark {
       let peak = 0;
       if (ref > 0) for (let k = i0; k + 30 <= i1; k += 10) { const c = clockOf(k, k + 30); let sum = 0, cnt = 0; for (let q = k; q < k + 30; q++) if (this.busy[q] > 0) { sum += this.busy[q]; cnt++; } if (cnt && c) peak = Math.max(peak, sum / cnt * Math.min(1, c)); }
       L.push(`${this.script[s].name}: ${Math.round(sa.mean * sa.n / 1000)} | ${f2(1000 / sa.mean)} | ${f2(100 * a.filter(isLate).length / a.length)} | ${f1(st.p50)}/${f1(st.p95)} | ${ck ? f1(sb.mean * Math.min(1, ck)) : '-'}, ${peak ? f1(peak) : '-'} | ${f2(cmax)}`);
+    }
+    if (this.slotFrames && this.h.timerNames?.length && this.script.some(s => s.casts?.length)) {
+      const timers = this.h.timerNames || [];
+      const keys = ['sim: particles', 'pass: particles air', 'sim: sand and snow', 'pass: clouds', 'pass: picture'];
+      const slots = keys.map(k => timers.indexOf(k));
+      L.push('-- GPU ms per frame by cast, including skipped steps as zero | ' + keys.join(' | ') + ' --');
+      for (let s = 0; s < this.script.length; s++) {
+        const row = s * (timers.length + 1), frames = this.legGPU[row];
+        if (frames) L.push(this.script[s].name + ' | ' + slots.map(k => k < 0 ? '-' : f2(this.legGPU[row + 1 + k] / frames)).join(' | '));
+      }
     }
     // the ladders
     for (const l of this.ladders) {

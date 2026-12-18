@@ -1,6 +1,7 @@
 import * as T from 'three';
 import {BatchedRenderer,ParticleSystem,ConstantValue,IntervalValue,ConstantColor,GridEmitter,RenderMode} from 'three.quarks';
 import {WeatherBudget,rainDemo,weatherOn,windProfile,tempest} from '../core/weather.js';
+import {flightTrails} from '../core/mobile.js';
 import {flightWake} from './wake.js';
 
 class DriftGrid extends GridEmitter{
@@ -48,7 +49,7 @@ export function weather(scene,land){
   const dust=rainDemo?null:emit(13,3,.18,.058,[1,.85,.44,.58],RenderMode.BillBoard,undefined,fit?.pollen);
   const rain=rainDemo?emit(15,cold?4:.85,cold?1.8:13,cold?.07:.043,[.8,.91,1,.68],
     cold?RenderMode.BillBoard:RenderMode.StretchedBillBoard,{speedFactor:.016,lengthFactor:1},cold?fit?.snow:fit?.rain):null;
-  const trail=emit(1.9,.23,0,.036,[.74,.92,1,.36],RenderMode.Trail,
+  const trail=flightTrails && emit(1.9,.23,0,.036,[.74,.92,1,.36],RenderMode.Trail,
     {startLength:new ConstantValue(6),followLocalOrigin:true});
   let last=0;
   return {
@@ -63,8 +64,10 @@ export function weather(scene,land){
         rain.source.position.set(p.x,p.y+5,p.z);
         rain.rate.value=(cold?42:185)*budget.scale;
       }
-      trail.source.position.set(p.x,p.y+1,p.z);
-      trail.rate.value=p.flying&&p.airSpeed>7?15*budget.scale:0;
+      if(trail){
+        trail.source.position.set(p.x,p.y+1,p.z);
+        trail.rate.value=p.flying&&p.airSpeed>7?15*budget.scale:0;
+      }
       batch.update(dt);
       wake?.update(dt,p,land.meta.wind,rainDemo?1:0,budget.scale);
       last=(performance.now()-start)*.001;

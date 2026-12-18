@@ -13,7 +13,7 @@ for (const s of scenes) {
   assert.equal(new URLSearchParams(s.path).get('dawn'), '1');
   if (s.earlier) {
     const launch = new URLSearchParams(s.path);
-    const key = ['swarm','dense','carry','smoothclouds','classicclouds'].find(flag=>launch.has(flag));
+    const key = ['surge','sprigs','swarm','dense','carry','smoothclouds','classicclouds'].find(flag=>launch.has(flag));
     assert.equal(launch.get(key), '1');
     launch.set(key,'0');
     assert.equal(s.earlier.path, '?' + launch.toString(), 'Same view for both settings');

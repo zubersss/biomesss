@@ -2,12 +2,35 @@
 // recognition and flight controller used by the running game.
 import assert from 'node:assert/strict';
 import {flowScript,FlightPilot} from '../../src/game/benchscript.js';
-import {BenchDriver} from '../../src/core/bench.js';
+import {Benchmark,BenchDriver} from '../../src/core/bench.js';
 import {Powers,benchArea} from '../../src/game/powers.js';
 import {Player} from '../../src/game/player.js';
 import {FollowCamera} from '../../src/game/camera.js';
 
 assert.equal(flowScript('snow',false)[0].casts.length,0);
+// Return the timer batches in reverse order. Quarters without a sand
+// update still contribute to the per-frame cost of the original cast.
+{
+  const script=flowScript('desert',true,true);
+  const hooks={timerNames:['sim: particles','sim: sand and snow','pass: picture'],
+    levels:()=>[0,1],setUnits(){},teleport(){},mark(){},
+    info:()=>({target:33.4,refresh:16.7,ref:.5,unitRef:.1,cap:11,lines:[],counts:''})};
+  const bm=new Benchmark(script,hooks);
+  bm.start();
+  for(let i=0;i<80;i++){
+    bm.segIndex=i<40?2:3;
+    bm.record(33.3,1,.5,{near:()=>[]},33.3*i,0,null);
+  }
+  for(let i=79;i>=0;i--){
+    const draw=i<40?12:17,sand=i%4===0?8:0;
+    bm.gpuTimes(i,[.2,sand,draw],draw+sand+.2);
+  }
+  const report=bm.report();
+  assert.ok(report.includes('Gather and release | 0.20 | - | 2.00 | - | 12.00'));
+  assert.ok(report.includes('Throw past camera | 0.20 | - | 2.00 | - | 17.00'));
+  bm.start();
+  assert.ok(bm.legGPU.every(v=>v===0));
+}
 for(const name of ['jungle','snow','prairie','desert']){
   const route=flowScript(name,true),d=new BenchDriver(),p=new Player(),c=new FollowCamera();
   const {at,yaw}=route[0];

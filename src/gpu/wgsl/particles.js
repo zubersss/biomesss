@@ -1,5 +1,5 @@
 import { FRAME, SKY } from './common.js';
-import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense, swarm } from '../../core/mobile.js';
+import { scatter, meadow, wideLight, orbit, grains, packing, particleCarry, dense, swarm, surge, fastCast } from '../../core/mobile.js';
 import { grainList, grainCollect, grainDraw, cardList, cardDetail, compactCards, markCard, limitOverlap, CARD_COMMAND } from './grain-draw.js';
 import { PARTICLE_STRUCT, GLASS_GRIT, SAND_MOTION, PLANT_MOTION } from './sim.js';
 // Draws every particle as a small card facing the eye (rain as a streak along its fall).
@@ -53,6 +53,9 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
   let carried=pt.life>=16.;
   if(carried){pt.life-=16.;}`:'let pt=parts[ii]; let carried=false;'}
   let kind = i32(floor(pt.kind)); let own = fract(pt.kind);
+  ${fastCast?`// Before projection, reject only ranks guaranteed to miss
+  // even the largest near-camera budget. Incoming streams stay intact.
+  if(carried && (kind<=3 || kind==11 || kind==14 || kind==15) && fract(f32(ii)*.41421356)*f32(particleCounts[0])*(1.-.32*F.misc.z)>5610.){return;}`:''}
   let hidden = vec4f(0.0, 0.0, 0.0, 1.0);
   if (pt.life <= 0.0 || kind < 1) { cards[ii].rise = hidden; return; }
   let centre = toClip(pt.pos);
@@ -66,12 +69,16 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     }
   }` : ''}
   ${dense ? cardDetail : ''}
+  ${surge?'let dune=kind==1 && own>=.85 && own<.9;':''}
   var col = vec4f(1.0); var shape = 0.0; var lit = 1.0; var fxPhase = 0.0;
   var fade = smoothstep(0.0, 0.4, pt.life);
   switch kind {
     case 1 { col = vec4f(F.pal[11].rgb, 0.55); shape = 4.0;              // (dust is the colour of the place's storms)
              ${SAND_MOTION ? `// A mix of darker grains and sun-catching flecks, stable for the life of each grain.
              col = vec4f(col.rgb * (0.48 + 1.22 * fract(own * 23.0)), 0.68);` : ''}
+             ${surge?`// A patch averages many grains. Leave the bright and dark
+             // accents on the individual specks around its edges.
+             if(dune && tuft){col=vec4f(F.pal[11].rgb,.68);}`:''}
              // glass grit (broken glass the wind carries, sim.js GLASS_GRIT): clear sea-green flakes, tumbling, each
              // flashing white now and then as a face turns to the sun
              if (own > ${GLASS_GRIT}) {
@@ -189,6 +196,9 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
   // (blown sand far off is a haze of grains, as falling snow is, below: round 2, the sand round the Tornado's foot read
   // as large flakes; to a half by 60 m, glass grit as it was)
   if (kind == 1 && own <= ${GLASS_GRIT}) { fade *= ${SAND_MOTION ? 'mix(1.0, 0.26, smoothstep(10.0, 48.0, centre.w))' : 'mix(1.0, 0.5, smoothstep(15.0, 60.0, centre.w))'}; }
+  ${surge?`// Keep the airborne sand wall legible as the tornado pulls away.
+  // Individual drifting specks still fade at the ordinary distance.
+  if(dune && tuft && inWind){fade*=1.+1.95*smoothstep(16.,48.,centre.w);}`:''}
   // falling snow far off is a soft veil, not flakes: from about 8 m a flake fades, to a tenth by 35 m (a pixel or two
   // each, densest toward the horizon, they read as screen static at full strength), and past 200-320 m it is not
   // drawn at all (the haze has it); near flakes are as they were
@@ -232,7 +242,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
       size.y = streak;
     }
   }
-  if (streak > 0.0) {                          // (turned and stretched above)
+  if (streak > 0.0${fastCast?' || (tuft && shape==4.)':''}) { // Sand groups get their own axes below.
   } else if (shape == 2.0) {                           // a streak along the way it falls
     up = normalize(pt.vel + vec3f(0.0, -0.001, 0.0));
     right = normalize(cross(up, F.cam.xyz - pt.pos));
@@ -241,6 +251,7 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     if (sp > 1.5) {
       up = pt.vel / sp; right = normalize(cross(up, F.cam.xyz - pt.pos));
       size.y = min(min(size.y * (1.0 + sp * 0.45), 0.5), px * F.viewport.y * 0.018);      // (0.035 of the picture until round 2: flakes close by)
+      ${surge?'if(dune){size.y=min(size.y,2.35*size.x);}':''}
     }
     shape = 0.0;
   } else if (shape == 1.0 || shape == 5.0${PLANT_MOTION ? ' || shape == 7.0 || shape == 8.0' : ''}) {    // tumbling
@@ -317,6 +328,14 @@ ${dense?'fn prepareCard(ii:u32){':`@compute @workgroup_size(64) fn main(@builtin
     let width=select(.31,.37,inWind);
     size=vec2f(min(halfPx*px,width))*select(vec2f(1.),vec2f(.62,1.17),inWind);
     shown.a=min(1.,shown.a*select(1.24,select(.87,1.32,kind==1),inWind));
+    ${surge?`if(dune){
+      fxPhase=6.+f32(ii&1u);
+      // Grain streaks roll in short, ragged sheets. The denser texture
+      // integrates ten times the grains on the same projected area.
+      size*=vec2f(.84,1.19);
+      let tint=fract(own*997.);
+      shown=vec4f(shown.rgb*mix(vec3f(.81,.57,.39),vec3f(1.22,1.,.73),tint),min(1.,shown.a*1.54));
+    }`:''}
   }`:''}
   cards[ii] = PartCard(vec4f(right * size.x, shape), vec4f(up * size.y, -fxPhase), shown);
   ${dense ? markCard : ''}

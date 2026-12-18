@@ -1,4 +1,5 @@
 import {clamp} from '../core/math.js';
+import {surge} from '../core/mobile.js';
 
 // A ground gather can drive a compact field even before it reaches Great
 // Gather. After release this centre steers only the particles already near
@@ -16,6 +17,7 @@ export class ParticleBall {
   }
   reset(){
     this.data.fill(0);
+    this.driftSeconds=DRIFT_SECONDS;
     this.elapsed = 0;
     this.vx = this.vz = 0;
   }
@@ -26,6 +28,9 @@ export class ParticleBall {
     const a=this.data;
     if(!this.enabled || a[6]!==BALL_HELD)return false;
     a[6]=BALL_DRIFT;
+    // A charged field lasts longer. Keep the shader's age normalised
+    // so material continues to peel away throughout the longer release.
+    this.driftSeconds=DRIFT_SECONDS+(surge ? Math.min(2.4,this.elapsed*.6) : 0);
     a[4]=a[3]*1.65;
     this.elapsed=0;
     return true;
@@ -57,14 +62,14 @@ export class ParticleBall {
     }else if(a[6]===BALL_DRIFT && !powers.hole.on){
       const t=dt*clamp(powers.timeAt(x,z).scale,0,3);
       this.elapsed+=t;
-      if(this.elapsed>=DRIFT_SECONDS){this.reset();return;}
+      if(this.elapsed>=this.driftSeconds){this.reset();return;}
       const air=powers.windAt(x,z,powers._w)||powers._w;
       const speed=Math.min(.49,5/Math.max(.1,Math.sqrt(air[0]*air[0]+air[1]*air[1])));
       const k=1-Math.exp(-3.8*t);
       this.vx+=(air[0]*speed-this.vx)*k;
       this.vz+=(air[1]*speed-this.vz)*k;
       a[0]+=this.vx*t;a[2]+=this.vz*t;
-      a[7]=clamp((DRIFT_SECONDS-this.elapsed)/1.35,0,1);
+      a[7]=clamp((this.driftSeconds-this.elapsed)/1.35,0,1);
       a[1]=Math.max(powers._height(a[0],a[2])+a[3],y+t*(.38-.24*this.elapsed));
     }else{
       if(live)this.reset();
@@ -75,6 +80,6 @@ export class ParticleBall {
     const dx=a[0]-x,dy=a[1]-y,dz=a[2]-z;
     const follow=live && dx*dx+dy*dy+dz*dz<Math.max(25,4*a[3]*a[3]);
     a[8]=follow?a[0]-x:0;a[9]=follow?a[1]-y:0;a[10]=follow?a[2]-z:0;
-    a[11]=this.elapsed;
+    a[11]=a[6]===BALL_DRIFT ? this.elapsed*(DRIFT_SECONDS/this.driftSeconds) : this.elapsed;
   }
 }

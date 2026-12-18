@@ -2,7 +2,7 @@ import { PORTAL_DISK, PORTAL_TALL, PORTAL_SINK, RUSH, AIR_MOTION, GUST_FAN } fro
 import { scatter, meadow, fields, swath, skim, rooted, wild, sward, breeze, valleyFlow, orbit, localForces, fronts, columns, packing, particleCarry, casterSafe, dense } from '../../core/mobile.js';
 import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
-import { swarm } from '../../core/mobile.js';
+import { swarm, fastCast, surge } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -1122,6 +1122,9 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     if(gathering && abs(hs0-hsn)<tp*cell){rs=min(rs,.008*PERIOD*side);}` : ''}
     let outS = slip(hs0 + lean, hsn, lay[0].x * keep[0], tp, rs, cell); let inS = slip(hsn - lean, hs0, lay[i].x * keep[i], tp, rs, cell);
     sand += inS - outS; moveSand += inS + outS;
+    ${fastCast?`// Flux across this face is identically zero when both
+    // snow depths are zero. The sand and water flows are independent.
+    if(lay[0].y>0. || lay[i].y>0.){`:''}
     // snow slides on whatever is under it; once moving it keeps going on much gentler slopes (an avalanche)
     let hnn = hsn + lay[i].y;
     let ss = max(max(mob[0].y, mob[i].y), trig * 0.5);
@@ -1131,6 +1134,7 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
     let leanN = clamp(lean0, -cell * (ts + 0.8), cell * (ts + 0.8));
     let outN = slip(hn0 + leanN, hnn, lay[0].y * keep[0], ts, rn, cell); let inN = slip(hnn - leanN, hn0, lay[i].y * keep[i], ts, rn, cell);
     snow += inN - outN; moveSnow += inN + outN;
+    ${fastCast?'}':''}
     // leaves and ash on water drift with it
     let vf = dot(drift, E[i]);
     if (vf > 0.0) { leaves -= lay[0].z * wetHere * min(vf, 0.24); ash -= lay[0].w * wetHere * min(vf, 0.24); }
@@ -1220,6 +1224,21 @@ fn slip(hc : f32, hn : f32, depth : f32, tanp : f32, rate : f32, cell : f32) -> 
   // under water the sand in transport rides the water, not the wind
   let under = step(0.05, depth);
   let vw = v0.xy; let sw = length(vw);
+  ${fastCast?`// A dry warm cell with no loose cover or incoming material
+  // can still shed leaves and advect lofted water. Preserve both. The
+  // four stores also refresh the other side of each ping-pong texture.
+  if(depth==0. && v0.z==0. && s0.y>.5 && s0.w==0. &&
+     all(vec4f(sand,snow,leaves,ash)==vec4f(0.)) && all(a==vec4f(0.)) &&
+     moveSand==0. && moveSnow==0. && all(mob[0].xy==vec2f(0.)) &&
+     U.portal[0].w<=0. && U.extra[0].w<=0. && tq.y==0. && U.more.y<=0.){
+    let litter=stripOf(x0.y,u)*60.;
+    let remaining=max(wair-mob[0].w*settleOf(mob[0].z),0.);
+    textureStore(oL,p,vec4f(0.));
+    textureStore(oA,p,vec4f(0.,0.,dither16(litter,cellRand(p,6u)),0.));
+    textureStore(oM,p,vec4f(0.,0.,loft,remaining));
+    textureStore(oH,p,vec4f(gnd[0],0.,0.,0.));
+    return;
+  }`:''}
   let aWater = textureSampleLevel(tA, sLin, uv - vw * dt / U.a.z / f32(n), 0.0).x;
   let carried = mix(a.x, aWater + (a.x - aC.x), under);
   // sand: picked up where the wind is strong and the sand is bare, dry and not glass; dropped where it slackens
@@ -2703,7 +2722,7 @@ const PARTICLE_BIRTH = /* wgsl */`
           }
         }` : ''}
         // (blown sand off broken glass is glass grit: its own number over GLASS_GRIT, the more of it the more shards lie there)
-        if (kind == 1) { own = select(r6 * ${GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
+        if (kind == 1) { own = select(${surge?'select(r6*.84,.85+r6*.049,a.x>15.)':'r6 * '+GLASS_GRIT}, ${GLASS_GRIT} + 0.02 + r6 * 0.06, r2 < smoothstep(0.02, 0.3, -xx.z)); }
         // (a petal's own number says what it is: 0, 1, 2 the place's three flower colours; 3 a dandelion's seed, 4 a daisy's petal, 5 a sunflower's)
         if (kind == 11) { let tone = floraTone(q + U.world.xy); var ci = 2.0; if (r3 / max(min(total, 0.5), 1e-6) < tone.x) { ci = 0.0; } else if (r3 / max(min(total, 0.5), 1e-6) < tone.y) { ci = 1.0; }
           if (fkind > 0) { ci = f32(fkind) + 2.0; } own = (ci + r6 * 0.98) / 6.0; }

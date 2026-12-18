@@ -1,4 +1,4 @@
-import {dense,swarm} from '../../core/mobile.js';
+import {dense,swarm,surge} from '../../core/mobile.js';
 
 // Executed inside the existing particle compute pass. A captured slot
 // advances once here. The ordinary step clears the sign and skips it.
@@ -29,9 +29,9 @@ export const carryStep = /* wgsl */`
   let incoming=ball.w>0. && (i&7u)==6u && i<24576u;
   let windSlot=${swarm?'(i&7u)>=select(6u,7u,ball.w>0.)':'(i&7u)==7u'} && i<32768u;
   let reserve=collect || windSlot || incoming;
-  // Three quarters of the current tier at most, over two seconds.
+  // Three quarters of the current tier at most, staggered over many frames.
   // Keep separate wind slots even when two casts overlap.
-  if(loose && (!reserve || (i+frame)%select(37u,61u,collect)!=0u)){return;}` :
+  if(loose && (!reserve || (i+frame)%select(${surge?'21u,35u':'37u,61u'},collect)!=0u)){return;}` :
   `let reserve=(i&7u)==3u && (i>>3u)<1152u;
   if(loose && (!reserve || ((i>>3u)+frame)%36u!=0u)){return;}`}
   if(dt<=0.){return;}
@@ -83,6 +83,9 @@ export const carryStep = /* wgsl */`
     if(sf.y>.06){material=14.;}`}
     let own0=fract(r*113.1);
     var tint=own0*.89;
+    ${surge?`// Reserve the top of the ordinary dust range for loose sand.
+    // The glass channel above .9 and every other material stay intact.
+    if(material==1.){tint=select(.84*own0,.85+.049*own0,cover.x>.015);}`:''}
     if(material==11.){
       let flower=round(textureLoad(tKind,vec2i(at/U.a.z),0).x*255.);
       tint=select(own0*.49,(min(flower,3.)+2.+own0*.98)/6.,flower>0.);
@@ -110,6 +113,7 @@ export const carryStep = /* wgsl */`
   if(tp.y>.3 || tp.x<=0. || (U.extra[0].w>0. && distance(q,U.extra[0].xy)<U.extra[0].z)){return;}
   let tick=min(.1,dt*tp.x);
   let kind=i32(pt.kind);let own=fract(pt.kind);
+  ${surge?'let dune=kind==1 && own>=.85 && own<.9;':''}
   let dry=kind<=3 || kind==11 || kind==15;
   let mist=kind==8 || kind==9 || kind==10;
   let rand=pcg(i+71u);
@@ -121,6 +125,7 @@ export const carryStep = /* wgsl */`
   ${dense?`// The packed centre has already been cleared above terrain
   // by ParticleBall. Only incoming or loose particles need a ground query.
   var base=ball.y-ball.w-.25;
+  ${surge?'if(dune && hold.z==1.){base-=.26*ball.w*hold.y;}':''}
   if(!bound || !capture || vortex){base=surface(q).x;}`:'let base=surface(q).x;'}
   if(capture && !(hold.z==2. && vortex)){
     let r=ball.w;
@@ -140,7 +145,7 @@ export const carryStep = /* wgsl */`
     let peel=select(0.,smoothstep(.55,3.4,travel.w),drift);
     let twist=dot(offset.xz,vec2f(.66,-.72))/r;
     let ridge=clamp((twist*twist-.29)*lat*2.4,-1.,1.);
-    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21);
+    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21)${surge?'*select(1.,1.+.26*hold.y,dune)':''};
     if(drift){
       let grit=kind==1 || kind==14;
       let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
@@ -150,7 +155,7 @@ export const carryStep = /* wgsl */`
         let slip=mix(1.4,6.7,fract(own*37.1));
         let lift=select((h-.34)*3.5,-3.-2.*j,grit);
         pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
-        pt.life=select(1.9+2.4*own,.83+.87*own,grit);
+        pt.life=select(1.9+2.4*own,${surge?'select(.83+.87*own,1.35+1.68*j,dune)':'.83+.87*own'},grit);
         parts[i]=pt;
         return;
       }
@@ -169,6 +174,11 @@ export const carryStep = /* wgsl */`
     rate=(4.4+5.6*grip);
     up=(reach*lat-offset.y)*rate;
     omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,${swarm?'.63-.33*peel':'.35'},drift);
+    ${surge?`if(dune && !drift){
+      // Faster inner layers, with a looser skirt tumbling over them.
+      omega+=.93*(1.-j)+.55*hold.y;
+      up+=1.3*twist*(.4+j);
+    }`:''}
   }else{
     // Each grain climbs towards a different part of the widening column.
     // Tangential motion and the return to the wall are integrated separately.
@@ -190,6 +200,12 @@ export const carryStep = /* wgsl */`
     let curl=dot(off,vec2f(cos(pitch),sin(pitch)))/max(.05,radius);
     let flare=.235+.81*t*t+.245*(1.-smoothstep(0.,.25,t));
     goal=mix(goal,R*(flare+.063*wave)*(.74+.4*j)*(1.+.19*curl),walk);
+    ${surge?`if(dune){
+      // Even a stationary column has a wide, rolling skirt and a narrow waist.
+      let lip=R*(flare+.05*wave)*(.70+.42*j)*(1.+.15*curl);
+      goal=mix(lip,goal,walk);
+      up+=wave*H*.12*(1.-walk);
+    }`:''}
     up+=walk*wave*H*.17;
     // Slow near the spiral, speed through the gaps. This creates bands
     // of real debris instead of painting a uniform tube over a column.
@@ -210,7 +226,8 @@ export const carryStep = /* wgsl */`
   let factor=select(grip,min(1.,grip*1.65),capture && hold.z!=2.);
   let shift=mix(pt.vel*tick,delta,factor);
   var pos=pt.pos+shift;
-  if(any(pos.xz<vec2f(0.)) || any(pos.xz>=vec2f(size)) || distance(pos.xz,cam.xz)>120.){return;}
+  if(any(pos.xz<vec2f(0.)) || any(pos.xz>=vec2f(size)) ||
+     distance(pos.xz,cam.xz)>${surge?'select(120.,196.,packed && hold.z==3.)':'120.'}){return;}
   pos.y=max(pos.y,base+.05);
   let v=(pos-pt.pos)/max(.00001,tick);
   // Existing debris ages more slowly while carried. Only the small reserve
@@ -220,7 +237,7 @@ export const carryStep = /* wgsl */`
     life=max(life,2.9+2.*own);
   }
   if(life<=0.){return;}
-  ${dense?'atomicAdd(&census[0],1u);':''}
+  ${dense?`atomicAdd(&census[0],1u);`:''}
   pt.pos=pos;pt.life=select(life,16.+life,packed);pt.vel=v;
   pt.kind=-pt.kind;
 `;
