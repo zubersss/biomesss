@@ -64,6 +64,15 @@ figure {
 .note { max-width: 76ch; margin: 20px auto 0; text-align: center; color: #d6e4eb }
 footer { margin-top: 28px; padding-block: 12px; color: var(--muted); border-top: 1px solid var(--border); flex-wrap: wrap }
 footer, footer a { font-size: 13px }
+#flow { max-width: 620px; margin: 24px auto; padding-top: 16px; border-top: 1px solid var(--border) }
+#flow h2 { margin: 0; font: 400 24px Georgia,serif }
+#flow p { margin: 8px 0 16px; font-size: 14px; color: var(--muted) }
+.test-links { display: grid; grid-template-columns: auto 1fr 1fr; align-items: center; gap: 8px }
+.test-links strong { font-size: 14px; margin-right: 6px }
+.test-links a { padding: 11px 0; min-height: 44px; text-align: center; font-size: 14px; border: 1px solid var(--border); border-radius: 24px }
+.test-links a:nth-of-type(odd) { color: var(--ink) }
+.test-links a:nth-of-type(even) { background: #142e2e }
+.test-links a:hover { border-color: var(--mint) }
 .paths { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; border-radius: 14px }
 .paths figure { min-width: 0 }
 canvas { display: block; width: 100%; height: auto; aspect-ratio: 1.4 }
