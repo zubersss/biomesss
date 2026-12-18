@@ -1,4 +1,4 @@
-import {dense,swarm,surge} from '../../core/mobile.js';
+import {dense,swarm,surge,wildPhysics} from '../../core/mobile.js';
 
 // Executed inside the existing particle compute pass. A captured slot
 // advances once here. The ordinary step clears the sign and skips it.
@@ -19,7 +19,7 @@ export const carriedSlot = /* wgsl */`
   }
 `;
 
-export const carryStep = /* wgsl */`
+function carrySource(fused){return /* wgsl */`
   let ball=U.ball; let hold=U.hold; let travel=U.travel;
   let loose=pt.life<=0.;
   let bound=pt.life>=16.;
@@ -73,7 +73,12 @@ export const carryStep = /* wgsl */`
     let petals=clamp(1.55*growth.x*growth.y*(1.-clamp(growth.z,0.,1.)),0.,.63);
     if(cover.z>.0001){material=3.;}
     if(birthBall && grass>.02 && pick<min(.98,grass*1.65)){material=15.;}
-    if(pick<petals){material=11.;}
+    ${fused?`// Keep blade, seed and open-flower probabilities independent.
+    // The Wind branch deliberately retains its original pickup.
+    if(birthBall){
+      if(material==15. && fract(r*269.)>.84){material=select(1.,3.,cover.z>.0001);}
+      if(fract(r*113.71)<min(.24,petals)){material=11.;}
+    }else if(pick<petals){material=11.;}`:'if(pick<petals){material=11.;}'}
     if(cover.x>.015 && cover.x>=cover.y && grass<.1){material=1.;}
     if(cover.y>.002 && cover.y>cover.x){material=2.;}
     if(sf.y>.06){material=select(14.,2.,textureSampleLevel(tV,sLin,uv,0.).z>.01);}`:`if(grass>.02 || growth.x>.01){
@@ -146,7 +151,9 @@ export const carryStep = /* wgsl */`
     let peel=select(0.,smoothstep(.55,3.4,travel.w),drift);
     let twist=dot(offset.xz,vec2f(.66,-.72))/r;
     let ridge=clamp((twist*twist-.29)*lat*2.4,-1.,1.);
-    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21)${surge?'*select(1.,1.+.26*hold.y,dune)':''};
+    ${fused?`let reach=r*pow(max(.0001,j),.333333)*
+      (.79+.203*j+ridge*.037+peel*(.13+.26*h)*select(1.,.35,kind==2));`:
+      `let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21)${surge?'*select(1.,1.+.26*hold.y,dune)':''};`}
     if(drift){
       let grit=kind==1 || kind==14;
       let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
@@ -155,9 +162,14 @@ export const carryStep = /* wgsl */`
         // The centre displacement uses world time. A slowed particle
         // must not turn this into a launch proportional to 1/localTime.
         let breeze=travel.xyz/max(dt,.001);
+        ${fused?`let slip=(.56+1.28*fract(own*37.1))*select(1.,.54,kind==2);
+        let lift=select((h-.39)*1.41,-.68-1.38*j,grit);
+        // Release is an impulse only. The ordinary kernel owns this
+        // frame's unconstrained position update.
+        pt.vel=.42*pt.vel+breeze*(.34+.35*j)+radial*slip+vec3f(0.,lift,0.);`:`
         let slip=mix(1.4,6.7,fract(own*37.1));
         let lift=select((h-.34)*3.5,-3.-2.*j,grit);
-        pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
+        pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);`}
         pt.life=select(1.9+2.4*own,${surge?'select(.83+.87*own,1.35+1.68*j,dune)':'.83+.87*own'},grit);
         parts[i]=pt;
         return;
@@ -177,7 +189,7 @@ export const carryStep = /* wgsl */`
     rate=(4.4+5.6*grip);
     up=(reach*lat-offset.y)*rate;
     omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,${swarm?'.63-.33*peel':'.35'},drift);
-    ${surge?`if(dune && !drift){
+    ${surge&&!fused?`if(dune && !drift){
       // Faster inner layers, with a looser skirt tumbling over them.
       omega+=.93*(1.-j)+.55*hold.y;
       up+=1.3*twist*(.4+j);
@@ -248,4 +260,9 @@ export const carryStep = /* wgsl */`
   ${dense?`atomicAdd(&census[0],1u);`:''}
   pt.pos=pos;pt.life=select(life,16.+life,packed);pt.vel=v;
   pt.kind=-pt.kind;
-`;
+`;}
+export const carryFusion=wildPhysics && swarm && surge;
+export const carryStep=carrySource(carryFusion);
+// Only generated after a native pipeline rejection. The ordinary and
+// carried kernels retain their shared sign marker and buffer layout.
+export const legacyCarry=source=>source.replace(carryStep,carrySource(false));

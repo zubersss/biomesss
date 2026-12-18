@@ -3,6 +3,9 @@ const q = new URLSearchParams(typeof location === 'undefined' ? '' : location.se
 export const arcana = (q.get('arcana') ?? (!q.has('v') || Number(q.get('v')) >= 1223 ? '1' : '0')) !== '0';
 const through = Number(q.get('phase')) || Infinity;
 export const dawn = q.get('dawn') === '1' || (q.get('bench')==='all' && !q.has('dawn'));
+// Keep existing versioned review links reproducible. The larger pool is a phone trial.
+export const wildPhysics = dawn && (q.get('fusion') ?? (!q.has('v') || Number(q.get('v')) >= 1232 ? '1' : '0')) !== '0';
+export const million = wildPhysics && q.get('million') === '1';
 export const rayBake = dawn && q.get('rt') !== '0';
 export const lightPower = dawn && q.get('light') !== '0';
 export const castShadow = lightPower && q.get('castshadow') !== '0';

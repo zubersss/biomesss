@@ -51,6 +51,7 @@ export function summarizeLeg(bench,label,extra=''){
     quality:clean(info.quality),particles:shares(bench.lvP),simulation:shares(bench.lvS),
     changes:bench.changes.length,
     details:[line('Particle pipeline'),line('Peak carried'),line('Independent grains'),
+      line('Grain motion'),line('Wild physics'),
       line('Grain shaders'),line('Surfaces'),...extra.split('\n').map(s=>clean(s,200))].filter(Boolean),
     errors,partial:bench.running||!play.length||rows.some(r=>!r.frames)||
       bench.errors.some(e=>/hidden|interrupted|paused/i.test(e))

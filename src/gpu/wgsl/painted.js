@@ -7,7 +7,7 @@ import { BOLT, ORB } from '../../game/powers.js';
 import { village, meadow, fields, swath, rooted, wild, mobileLand, relief, transport, lantern, sward, breeze, meadowAir } from '../../core/mobile.js';
 import { fieldColour, fieldStrokes, phoneWater } from './mobile-land.js';
 import { fieldLight } from './breeze.js';
-import { fieldTexture, meadowReach } from '../../core/mobile.js';
+import { fieldTexture, meadowReach, wildPhysics } from '../../core/mobile.js';
 // ?near=0: the ground close by without its fine grains and clods (build 1053's; the ground's fs, "the ground close by")
 const NEAR_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('near') === '0') ? '0.0' : '1.0';
 const HOT_K = (typeof location !== 'undefined' && new URLSearchParams(location.search).get('hot') === '0') ? '0.0' : '1.0';   // (the hot spot: ?hot=0 off)
@@ -239,7 +239,50 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `;
 
+// The same materials run on both ground packs. Inputs are already sampled
+// for this pixel. The cut mask belongs to the journal, not to gravity's
+// cracks and missing grass (which can both be present on intact ground).
+const EXPOSED_BED = /* wgsl */`
+// Exposed bed.
+var scar = 0.;
+if (excavated > .01) {
+  let edge = excavated + (nMid.b-.5)*.17 + (nNear.r-.5)*.12;
+  let face = smoothstep(.2,1.05,slope + .26*(nMid.g-.5));
+  let debris = max(sandCover,snow)*(1.-face);
+  scar = smoothstep(.035,.76,edge)*(1.-max(ice,glass))*(1.-.44*debris);
+  let strataPx = max(px,wpxH);
+  let close = 1.-smoothstep(.08,.42,strataPx);
+  let grade = ground*.87 + dot(xz+F.world.xy,vec2f(.028,-.046));
+  let bed = fract(grade+(nMid.g-.5)*.75+(nNear.a-.5)*.11);
+  let width = min(.24,.022+.73*strataPx);
+  let seam = (1.-smoothstep(.012,.04+width,abs(bed-.31)))*close*face;
+  let lip = (1.-smoothstep(0.,.07+width,abs(bed-.40)))*close*face;
+  let hue = smoothstep(.08,.84,bed)*smoothstep(.0,.15,1.-bed)*close;
+  let mineral = clamp(.27+.48*nMid.r+(hue-.36)*.32+.22*(grain-.5),.0,1.);
+  // The same sand, snow and vegetation channels as the distant ground.
+  var soilTone = vec3f(.226,.112,.052); // prairie loam over limestone
+  var stoneTone = vec3f(.36,.279,.192);
+  if (F.farMat.x>.5) { soilTone=vec3f(.43,.208,.088); stoneTone=vec3f(.54,.288,.136); }
+  else if (F.farMat.y>.5) { soilTone=vec3f(.181,.156,.139); stoneTone=vec3f(.345,.384,.422); }
+  else if (F.farMat.z>.9) { soilTone=vec3f(.204,.076,.039); stoneTone=vec3f(.151,.158,.145); }
+  let pocket = smoothstep(.18,4.8,-hollow);
+  let rockFace = smoothstep(.21,.86,face+.31*nNear.g+.17*nMid.b);
+  let clay = mix(soilTone,stoneTone,rockFace)*(.69+.55*mineral);
+  let dark = (1.-.36*wet)*(1.-.49*clamp(X.x,0.,1.))*(1.-.21*pocket);
+  c = mix(c,clay*(1.+.21*lip-.34*seam)*dark,scar);
+  cav *= 1.-scar*(.33*pocket+.27*seam+.13*(1.-face));
+  // Orient the ledges on the real land normal. Light from a moving orb
+  // and the sun then trace the same facet, even across a projection seam.
+  let ledge = vec3f((nNear.g-.5)*.34, .31*lip-.24*seam, (nNear.b-.5)*.34);
+  n = normalize(mix(n,normalize(v.nrm+ledge*close),scar*.83));
+  canopy *= 1.-scar;
+}
+// End exposed bed.
+`;
+
 export function terrainPainted(usePbrTex = true, fast = mobileLand, canopy = false, crowns = false) {
+  const footprint = usePbrTex ? (transport?'microPx * .94':'px * 0.68') : (transport?'microPx * 1.22':'px');
+  const bedFootprint = wildPhysics ? `max(select(0.,wpxH,scar>.32),${footprint})` : footprint;
   return /* wgsl */`
 ${FRAME}
 @group(1) @binding(0) var tH : texture_2d<f32>;        // height of the solid surface: ground + sand + snow + ice (32-bit, read by hand)
@@ -1016,6 +1059,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
+  ${wildPhysics?'var excavated = 0.;':''}
   ${fast ? 'var fieldLean=vec2f(0.0);' : ''}
   {
     var gr = 0.0; var ovg = 0.0;
@@ -1026,8 +1070,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${rooted && fast ? 'lodged=gS.zw;' : ''}
       // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
       // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
-      if (gr > 0.02) {
-        let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+      if (gr > 0.02 ${wildPhysics?'|| (E.x>.015 && E.w>.01 && !beyond)':''}) {
+        ${wildPhysics?`let flora = textureSampleLevel(tKind, sLin, uv, 0.0);
+        let mapGr = flora.g;
+        excavated = select(flora.a*(1.-wkM),0.,beyond);`:'let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;'}
         grown = smoothstep(0.02, 0.1, gr - mapGr) * (1.0 - wkM);
       }
     }
@@ -1119,7 +1165,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow * (1.0 - smoothstep(0.25, 0.7, px))) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
   // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
-  if (E.x > 0.015) {
+  if (E.x > 0.015 ${wildPhysics?'&& excavated<.12':''}) {
     let lodK = log2(max(px * 256.0 / 2.4, 1.0));
     let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 2.4) + vec2f(0.13, 0.71), lodK);
     let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 8.5) + vec2f(0.5, 0.2), lodK - 1.82);
@@ -1575,6 +1621,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       c *= 1.0 - 0.5 * shade * farW * step(cover, 0.999);
     }
   }
+  ${wildPhysics?EXPOSED_BED:''}
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
   var ringDust = 0.0;
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
@@ -1641,6 +1688,23 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pNrmW=.74;
     }` : ''}
     // Triplanar cliff projection + anti-tiling macro warp eliminates grid repeat & vertical UV stretch!
+    ${wildPhysics?`if (scar > 0.) {
+      // Replace surface cover with the biome's existing cliff layer.
+      // Prairie shares jungle slot 6, remapped to granite by groundLayersFor.
+      // Use one oblique projection through every corner, without flipping
+      // UV axes as the slope changes around the rim.
+      if (scar > .32) {
+        pTile = select(select(4u,6u,isJungle),1u,isDesert);
+        wallMode = false;
+        pScale = 3.90;
+        pCoord = xz + fract(F.world.xy/pScale)*pScale + ground*vec2f(.38,.84);
+        pNrmW = .67;
+        pAlbW = .45;
+      }
+      // Blend through the continuous procedural bed at tile changes.
+      let fade = smoothstep(0.,.22,abs(scar-.32));
+      pAlbW *= fade; pNrmW *= fade;
+    }`:''}
     let warpAmt = select(0.45, 0.16, pTile == 0u);
     var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
     if (wallMode) {
@@ -1648,11 +1712,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(${transport?'microPx * .94':'px * 0.68'} * baseNf / pScale, 1.0)), 0.0);
+    let lodP = max(log2(max(${bedFootprint} * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
     let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
-    let lodP = log2(max(${transport?'microPx * 1.22':'px'} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
+    let lodP = log2(max(${bedFootprint} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
     let pb = pbrMipTap(pTile, pUv, lodP);`}
     // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;

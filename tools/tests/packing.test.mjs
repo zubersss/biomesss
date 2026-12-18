@@ -27,7 +27,7 @@ api.countGrains(enc,ids);
 assert.equal(calls.length,0);
 api._pending={buf:2};api.probeBytes=256;api.censusBuf=3;
 api.countGrains(enc,ids);
-assert.equal(w.CENSUS_SLOTS,40);
+assert.equal(w.CENSUS_SLOTS,44); // 32 materials and four banks of live / bound / moving
 const tail=api.probeBytes+4*w.CENSUS_SLOTS;
 assert.deepEqual(calls,[[ids,4,2,256,4],[ids,16,2,320,4],
   [ids,4*(CARD_COMMAND+1),2,tail,16],[3,0,2,tail+4,4],[ids,ids.size-4,2,tail+8,4]]);

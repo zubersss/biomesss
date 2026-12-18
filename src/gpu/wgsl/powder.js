@@ -1,7 +1,7 @@
 // A second range in the existing position / life / velocity / kind
 // buffer. The ordinary pool, its governor and its material cards are
 // independent. These are one-pixel grains with persistent world state.
-import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact} from '../../core/mobile.js';
+import {longDrift,lantern,grainMotion,grainWork,grainFlow,grainContact,wildPhysics} from '../../core/mobile.js';
 import {FRAME} from './common.js';
 import {driftStep,CLOCK_HZ} from './drift.js';
 import {BASE_POOL,BANKS,BANK_SIZE,RESIDENT,DRAW_BANK,SAMPLE_ADVANCE} from '../powder-clock.js';
@@ -243,12 +243,17 @@ ${longDrift?`@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance_i
   if(mat==9){tint=mix(vec3f(.42,.16,.026),vec3f(1.,.71,.09),variation);}
   if(mat==4){tint=mix(F.grass[0].rgb,F.grass[1].rgb,variation)*vec3f(.93,.99,.87);}
   if(p.life==32.){tint=vec3f(.97,.79,.43);}`:''}
+  ${wildPhysics&&flow?`if(p.life>=40.){
+    if(mat==4){tint=mix(tint,vec3f(.105,.119,.028),.46);}
+    if(mat==5){tint=mix(tint,vec3f(.51,.17,.062),.16);}
+    if(mat==1){tint=mix(F.pal[5].rgb,F.pal[6].rgb,variation);}
+  }`:''}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
   var rgb=tint*light*shade;
   ${lantern?'if(F.lamp.w>0.){rgb+=tint*lampFill(p.pos);}':''}
   ${longDrift?`// Match integrated opacity as the point sample shrinks.
-  let density=select(.535,.28,p.life==36.);
+  let density=select(${wildPhysics&&flow?'.76':'.535'},.28,p.life==36.);
   let tail=select(.30,.44,(mat>=2 && mat<=5) || mat>=8);
   let alpha=windowFade*smoothstep(.6,3.5,o.clip.w)*(1.-smoothstep(112.,220.,o.clip.w))*
     smoothstep(0.,3.4,p.life)*select(tail,density,p.life>=36.);`:`let density=select(.16,.095,p.life==4.);

@@ -39,6 +39,19 @@ export class TerrainCollision {
   destroy() {
     this.worker?.terminate(); this.worker=null; this.busy=false; this.clear();
   }
+  // A sample on a tile seam is shared by both neighbours. Only retire
+  // those tiles, and reject a stale worker result if that tile was pending.
+  invalidate(i,j,w,h) {
+    if(!this.worker)return;
+    const x0=Math.floor((i-1)/SIDE), x1=Math.floor((i+w-1)/SIDE);
+    const z0=Math.floor((j-1)/SIDE), z1=Math.floor((j+h-1)/SIDE);
+    for(let z=z0;z<=z1;z++)for(let x=x0;x<=x1;x++){
+      const id=key(x,z),t=this.tiles.get(id);
+      if(t){t.geometry.dispose();this.tiles.delete(id);}
+      if(this.busy&&this.pending===id)this.generation++;
+    }
+    this.request();
+  }
   update(x,z) {
     if(!this.worker)return;
     const cx=Math.floor((x-this.half)/this.span), cz=Math.floor((z-this.half)/this.span);
@@ -60,7 +73,7 @@ export class TerrainCollision {
         const offset=Math.min(n-1,z*SIDE+j)*n;
         for(let k=0;k<=SIDE;k++)heights[j*(SIDE+1)+k]=ground[offset+Math.min(n-1,x*SIDE+k)];
       }
-      this.busy=true;
+      this.busy=true;this.pending=key(x,z);
       this.worker.postMessage({x,z,cell,heights,side:SIDE,generation:this.generation},[heights.buffer]);
       break;
     }
@@ -96,6 +109,11 @@ export class TerrainCollision {
   // Never stop on a removed ridge or a cut. The normal height checks still run for
   // sand and ice built above the base terrain, and while the next tile is pending.
   cameraLimit(x,y,z,dx,dy,dz,length,pad){
+    if(this.strata?.visible.length){
+      for(let d=.8;d<length;d+=.4){
+        if(this.strata.block(x+dx*d,y+dy*d,z+dz*d,pad))return Math.max(.8,d-.4);
+      }
+    }
     const d=this.crossing(x,y-pad,z,dx,dy,dz,length);
     if(d<length && this.heightAt(x+dx*d,z+dz*d)+pad+.06>=y+dy*d)return Math.max(.8,d-.14);
     return length;

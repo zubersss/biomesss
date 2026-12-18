@@ -31,7 +31,8 @@ import { STEAM_TAG } from './gpu/wgsl/common.js';
 import { Benchmark } from './core/bench.js';
 import { PhoneSuite } from './game/phone-suite.js';
 import { Sound } from './audio/sound.js';
-import { arcana, fieldTexture, houseTone, grainContact } from './core/mobile.js';
+import { arcana, fieldTexture, houseTone, grainContact, wildPhysics } from './core/mobile.js';
+import { connectImpacts } from './game/destruction.js';
 import { Encounters } from './game/encounters.js';
 import { Arcana, ordinaryInput } from './game/arcana.js';
 import { ArcanaUI } from './ui/arcana.js';
@@ -136,6 +137,7 @@ world.sky.storms = powers.storms; world.sky.falls = powers.falls; powers.skyWind
 const sound = new Sound();
 const encounters = new Encounters();
 const magic = arcana ? new Arcana(encounters,sound) : null;
+let impacts=null;
 function challenge(index) {
   if (!map || !engine?.bossDraw || !encounters.start(map.meta.id,index,player,map)) return false;
   const b = encounters.boss;
@@ -307,10 +309,16 @@ function problem(e) {
     String(e && e.stack || e) + '\nbuild ' + (window.BUILD ? window.BUILD.build + ' ' + window.BUILD.sha : '?'));
 }
 
-const heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);     // (cuts included: the aim falls into them)
+function physicalFloor(x,z,base){
+  return impacts?.strata.visible.length ? impacts.strata.floor(x,z,player.y,base) : base;
+}
+const heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);
 around.heightAt = heightAt;           // (flight's floor too: over a levelled hill, down into a cleft: review core-06)
+// The camera and aim can pass below an arch. Flight needs the upper
+// walking surface as well, selected by the character's side of the roof.
+if(wildPhysics)around.heightAt = (x,z) => physicalFloor(x,z,heightAt(x,z));
 around.movement = movement;
-around.floorAt = (x,z) => sword.floorAt(x,z,map.solidAt(x,z)+map.probeCorrection(x,z,engine.sim),false);
+around.floorAt = (x,z) => physicalFloor(x,z,sword.floorAt(x,z,map.solidAt(x,z)+map.probeCorrection(x,z,engine.sim),false));
 const hazeFloor = new HazeFloor();     // the haze lies on the low ground round the eye (game/air.js)
 
 let compatibility = null;
@@ -380,6 +388,8 @@ async function play(placeId) {
     around.collision?.destroy(); around.collision = camera.collision = null;
     if (engine) engine.destroy();
     engine = null; map = null; folk = null; governor = null; powers.setMap(null);
+    impacts=powers.massFlight=powers.groundImpact=powers.strata=null;
+    if(magic)magic.groundImpact=magic.bore=magic.strata=null;
     map = await loadMap(placeId, f => shell.loading('Loading', 0.08 + f * 0.4, 'Building the land'));
     // (the city, for the owner and for tests: ?at=city opens the game on the bluff above it, ?at=square on its market
     // square. The home village is found on the home map as ever and handed to the folk of the window built there.)
@@ -541,9 +551,10 @@ async function play(placeId) {
         try { worker = new Worker(new URL(__WORKERS__.collision, import.meta.url), {type:'module'}); }
         catch (err) { console.warn('Terrain worker unavailable', err.message); }
       }
-      around.collision = camera.collision = new TerrainCollision(map,heightAt,worker,params.has('collisionDebug') || params.has('bench'));
+      around.collision = camera.collision = new TerrainCollision(map,around.heightAt,worker,params.has('collisionDebug') || params.has('bench'));
       around.collision.update(player.x,player.z);
     }
+    if(wildPhysics)impacts=connectImpacts(map,engine.sim,around.collision,stream,powers,engine.bossDraw?magic:null,folk,world.splashes);
     // the simulation is asked about the player's own spot from the first step (not the map's corner)
     engine.sim.jumpTo(player.x, player.z); engine.sim.probeHold = 0;
     // Draw a few frames behind the loading screen, so that anything the graphics driver still wants to prepare
@@ -759,6 +770,7 @@ function followWindow() {
   map.world.x0 = stream.x0; map.world.z0 = stream.z0;
   engine.shift(dx, dz);
   around.collision?.clear();
+  impacts?.sync();
   player.x -= dx; player.z -= dz;
   camera.shift(dx, dz); powers.shift(dx, dz);
   magic?.shift(dx, dz);
@@ -826,12 +838,13 @@ function frame(t, interval) {
     around.pullY = up > 0 ? up * (1 - high) : up;
     // (a flyer's own flight steadies them there; this is for those carried up)
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt); }
-  const wasFlying = player.flying;
+  const wasFlying = player.flying, previousY=player.y;
   around.thermal=0;
   if (wasFlying && engine.aaa.valley) engine.aaa.valley.flight(player,around,world,engine.worldPos);
   // (while the camera is still on the far side of a doorway the player has gone through, the stick works the way
   // the camera looks carried through the doorway)
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
+  if(impacts?.strata.visible.length)impacts.strata.ceiling(player,previousY);
   // a plunge into water from a jump, a fall or a dive in flight: a splash where the player went in (game/splash.js)
   world.splashes.step(dt);
   if (player.inWater > 0.05 && plungeIn <= 0.05 && plungeVy < -3) world.splashes.add(player.x, player.z, -plungeVy, 1);
@@ -886,6 +899,7 @@ function frame(t, interval) {
     if (!bench) arcanaUI.update(spell, magic.cool[spell] || 0, magic.cool.guard, interval);
   }
   world.castKind = powers.active; world.castTap = powers.tapped; world.castCharge = powers.charge;
+  impacts?.update(powers,dt);
   if (magic && (!bench || bench.combat) && (magic.pose>=0 || magic.tap>=0)) {
     world.castKind=magic.pose; world.castTap=magic.tap; world.castCharge=magic.charge;
   }
@@ -1115,6 +1129,7 @@ async function runBenchmark(kind, suite=null) {
       suite.index++;
       return runBenchmark('flow',suite);
     }
+    impacts?.sync('reset');
     powers.reset(); engine.endStorms(); engine.sim.reset(); engine.wake?.reset();
     engine.flowers.clearGrown(); engine.resetSky();
     await gpu.device.queue.onSubmittedWorkDone();
@@ -1213,6 +1228,8 @@ async function runBenchmark(kind, suite=null) {
       lines: [
         around.collision?.report() || 'terrain collision: legacy',
         'Particle pipeline · ' + engine.sim.particleRoute,
+        ...(impacts ? [`Wild physics · cuts ${impacts.count} · fragments ${impacts.shards} · splashes ${impacts.splashes} · throw hits ${JSON.stringify(powers.massFlight.hits)}`] : []),
+        ...(wildPhysics && engine.sim.grainFlow ? [`Grain motion · moving over 0.1 m/s ${engine.sim.powderMoving} · peak moving ${engine.sim.powderMovingPeak} · under force now ${engine.sim.powderHeld}`] : []),
         ...(flow ? [`Flow finish · ${Math.round(player.altitude)} m · ${engine.renderW}×${engine.renderH} scene · twilight ${(scene.sky.twilight||0).toFixed(2)}`,
           `Phone · plantprep=${+(phonePace && params.get('plantprep')!=='0')} startfit=${+(phonePace && params.get('startfit')!=='0')}`,
           `Pool recovery ${governor.phoneParticles?'on':'off'} · plant index ahead ${phonePace && params.get('plantprep')!=='0' && params.get('indexprep')!=='0'?'on':'off'}`] : []),
@@ -1308,7 +1325,14 @@ shell.onMenu = act => {
   if (act === 'pause') { paused = true; touch.releaseAll(); sound.pause(true); if (bench && bench.running) bench.interrupted('paused'); }
   else if (act === 'sound') { sound.setEnabled(!sound.enabled); shell.setSoundLabel(sound.enabled); }
   else if (act === 'resume') { paused = false; pacer.lastFrame = 0; sound.pause(false); }
-  else if (act === 'reset' && engine) { magic?.reset(); arcanaUI?.enter(engine.bossDraw ? map.meta.id : null); if (folk) folk.reset(); engine.sim.reset(); engine.wake?.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset(); engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet(); sound.pause(false); shell.toast('The world is as it was.'); }     // (the sound back too: it was silent after a Reset until the page was hidden and shown)
+  else if (act === 'reset' && engine) {
+    impacts?.sync('reset');
+    if(powers.massFlight)for(const kind of Object.keys(powers.massFlight.hits))powers.massFlight.hits[kind]=0;
+    magic?.reset(); arcanaUI?.enter(engine.bossDraw ? map.meta.id : null); if (folk) folk.reset();
+    engine.sim.reset(); engine.wake?.reset(); engine.flowers.clearGrown(); powers.reset(); engine.cuts?.reset();
+    engine.plants?.clearCuts?.(); engine.resetSky(); paused = false; pacer.lastFrame = 0; sound.swordQuiet();
+    sound.pause(false); shell.toast('The world is as it was.');
+  }
   else if (act === 'quit') { arcanaUI?.enter(null); magic?.reset(); playing = false; pacer.stop(); sound.pause(true); if (stream) { stream.destroy(); stream = null; } shell.leavePlay(); shell.showStart(AVAILABLE); }
 };
 // (the iPhone lets only a tap start a page's sound again after it stopped it: sound.nudge)

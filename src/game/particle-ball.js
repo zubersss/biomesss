@@ -57,7 +57,8 @@ export class ParticleBall {
       a[0]=b[slot];a[2]=b[slot+1];a[3]=radius;
       const floor=thrown?powers._height(a[0],a[2]):b[slot+10];
       const height=floor+1.52*radius+.62;
-      a[1]=thrown && live ? Math.max(floor+radius+.2,y+(height-y)*Math.min(1,dt*5)) : height;
+      a[1]=thrown && powers.massFlight ? powers.pulses[slot/12-1].cy
+        : thrown && live ? Math.max(floor+radius+.2,y+(height-y)*Math.min(1,dt*5)) : height;
       a[4]=thrown?radius*2.15:Math.min(79,r*(1.6+clamp(b[slot+11],0,1)));
       a[5]=strength;a[6]=mode;a[7]=1;
     }else if(a[6]===BALL_DRIFT && !powers.hole.on){

@@ -1,14 +1,17 @@
-import { fineDust, longDrift, grainFlow } from '../core/mobile.js';
+import { fineDust, longDrift, grainFlow, million, wildPhysics } from '../core/mobile.js';
 
 // Consecutive banks preserve coalesced access. The last workgroup may
 // straddle a boundary, so the kernel masks its last lanes before the barrier.
 export const BASE_POOL=65536;
 export const BANKS=longDrift?4:1;
-export const BANK_SIZE=longDrift?125000:fineDust?102400:0;
+// The opt-in route doubles storage and compute, keeping the same four-bank
+// presentation clock, coverage budget and number of indirect draws.
+export const BANK_SIZE=longDrift?(million?250000:125000):fineDust?102400:0;
 export const POWDER_COUNT=BANK_SIZE*BANKS;
+export const MOTION_BANKS=wildPhysics&&grainFlow?BANKS:0;
 export const RESIDENT=longDrift?128:0;
 export const DRAW_BANK=longDrift?25600:BANK_SIZE;
-export const SAMPLE_ADVANCE=521;
+export const SAMPLE_ADVANCE=longDrift&&million?1042:521;
 export const DRIFT_TIME=longDrift?30:3.2;
 
 // Sum displacements, not absolute positions. A moving terrain window
@@ -74,6 +77,7 @@ export function clearCounts(enc,buf,step){
   else {
     enc.clearBuffer(buf,0,128);
     enc.clearBuffer(buf,128+8*(step%BANKS),8);
+    if(MOTION_BANKS)enc.clearBuffer(buf,128+8*BANKS+4*(step%BANKS),4);
   }
 }
 

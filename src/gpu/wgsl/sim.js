@@ -5,8 +5,8 @@ import { fieldWind } from './breeze.js';
 import { carryStep, carriedSlot } from './carry.js';
 import { powderStep } from './powder.js';
 import { driftStep } from './drift.js';
-import { POWDER_COUNT, BANKS } from '../powder-clock.js';
-import { swarm, fastCast, surge } from '../../core/mobile.js';
+import { POWDER_COUNT, BANKS, MOTION_BANKS } from '../powder-clock.js';
+import { swarm, fastCast, surge, wildPhysics } from '../../core/mobile.js';
 import { pickup, gatherShape, bindGrain, releaseGrain, latitude } from './grains.js';
 import { PROFILE_WGSL } from './columns.js';
 // The simulation: compute shaders that step the shared fields. One step = one thirtieth of a second.
@@ -50,7 +50,7 @@ export const SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32; 
 export const SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;      // where `streams` starts
 export const SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;      // where `whirls` starts
 export const SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;       // where `extra` starts
-export const CENSUS_SLOTS = POWDER_COUNT ? 32+2*BANKS : 32;
+export const CENSUS_SLOTS = POWDER_COUNT ? 32+2*BANKS+MOTION_BANKS : 32;
 export const PROBES = 4, PROBE_FLOATS = 16;
 // ?impact=0 keeps the build 1124 response, independently of ?sand=0.
 export const IMPACTS = typeof location === 'undefined' || new URLSearchParams(location.search).get('impact') !== '0';
@@ -794,7 +794,10 @@ fn fluxCell(id : vec3u) {
   // (slowed time: the water keeps its way and only goes slower; hurried time does not hurry it, it could not keep up)
   let tsw = select(1.0, clamp(timeAt(q).x, 0.0, 1.0), U.more.x > 0.0);
   var f = textureLoad(tF, p, 0) * pow(fr, tsw) + tsw * dt * (dflow * g * dh + push * step(0.002, d0));
-  f = max(f, vec4f(0.0));
+  // Yesterday's outflow can point through today's crater rim. Only the
+  // part above each lip can cross it, even with momentum or a crosswind.
+  // Keep this separate from the shared four-way volume budget below.
+  f = clamp(f, vec4f(0.0), dflow * (0.98 * cell * cell / max(dt * tsw, 1e-9)));
   // the edge of the map lets nothing through (the sea is held at its level in the next stage)
   if (p.x == 0) { f.x = 0.0; } if (p.x == n - 1) { f.y = 0.0; } if (p.y == 0) { f.z = 0.0; } if (p.y == n - 1) { f.w = 0.0; }
   // never send out more than there is (at the pace of this cell: what it sends this step is f * pace)
@@ -802,6 +805,31 @@ fn fluxCell(id : vec3u) {
   let have = d0 * cell * cell;
   f *= min(1.0, 0.98 * have / max(total, 1e-9));
   textureStore(oF, p, min(f, vec4f(60000.0)));
+}
+`;
+
+// A cut changes the bed before the water flows. Recreate the ground-state
+// and granular heights from the live layers without changing water volume.
+// Runs over the edited region only, inside the first scheduled compute pass.
+export const EDIT_BED = /* wgsl */`
+@group(0) @binding(0) var<uniform> box : vec4u;
+@group(0) @binding(1) var base : texture_2d<f32>;
+@group(0) @binding(2) var marks : texture_2d<f32>;
+@group(0) @binding(3) var loose : texture_2d<f32>;
+@group(0) @binding(4) var water : texture_2d<f32>;
+@group(0) @binding(5) var ga : texture_storage_2d<r32float, write>;
+@group(0) @binding(6) var gb : texture_storage_2d<r32float, write>;
+@group(0) @binding(7) var ha : texture_storage_2d<r32float, write>;
+@group(0) @binding(8) var hb : texture_storage_2d<r32float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let ij = box.xy + id.xy;
+  if (any(ij >= box.zw)) { return; }
+  let p = vec2i(ij);
+  let g = textureLoad(base, p, 0).x - textureLoad(marks, p, 0).y;
+  let l = textureLoad(loose, p, 0);
+  let h = g + l.x + l.y + textureLoad(water, p, 0).z;
+  textureStore(ga, p, vec4f(g)); textureStore(gb, p, vec4f(g));
+  textureStore(ha, p, vec4f(h)); textureStore(hb, p, vec4f(h));
 }
 `;
 
@@ -1646,7 +1674,8 @@ fn groundCell(id : vec3u) -> u32 {
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
   // shore, a wet swale; strong heat still bakes it dry)
-  wet = max(wet, textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T)));
+  let biomeData = textureLoad(tKind, p, 0);
+  wet = max(wet, biomeData.b * (1.0 - smoothstep(60.0, 160.0, T)));
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
@@ -1704,6 +1733,12 @@ fn groundCell(id : vec3u) -> u32 {
   // the black hole: what grows in its reach is torn out (first near it, then further off) and what burns is put out;
   // under it the ground itself goes, deeper the longer it lasts: a wide hole is what it leaves
   var taken = e0.w;
+  ${wildPhysics?`// A displaced hillside exposes earth, including the sides of a bore.
+  let cut=biomeData.a;
+  taken=max(taken,cut);
+  crack=max(crack,.56*cut);
+  canopy=min(canopy,1.-cut);
+  fuel=min(fuel,1.-cut);`:''}
   let bh = U.extra[0];
   if (bh.w > 0.0) {
     let dh = distance(q, bh.xy); let k = clamp(1.0 - dh / bh.z, 0.0, 1.0);
@@ -3152,7 +3187,8 @@ ${SKIM}
   if (grow <= 0.004) { petals = 1.0; scorch = 0.0; frost = 0.0; }
 
   // ---- what tears petals off (share of a full head per second)
-  let hold = floraHold(i32(textureLoad(tKind, p, 0).r * 255.0 + 0.5));
+  let seedData=textureLoad(tKind,p,0);
+  let hold = floraHold(i32(seedData.r * 255.0 + 0.5));
   var tear = max(u - hold.x, 0.0) * hold.y + pw.clash * 0.05 + wh.z * 0.03;
   ${skim ? 'tear+=brushedPetals(flightBrush(q).z,hold.y,frost)*(1.-smoothstep(.05,.46,v.w));' : ''}
   let lift=lightAt(q).x;
@@ -3195,6 +3231,8 @@ ${SKIM}
   grass += (orig.w - grass) * step(grass, orig.w) * calm * soil * dt / 150.0;
   // (and the flowers the map grew come back too, as slowly)
   grow += (orig.z - grow) * step(grow, orig.z) * calm * soil * dt / 150.0;
+  ${wildPhysics?`let roots=1.-seedData.a;
+  grass=min(grass,roots);grow=min(grow,roots);over=min(over,roots);`:''}
 
   // ---- bloom: flowers spring up and open, thick, with all their petals; the grass grows tall and dense. It is the
   // power's doing, not the weather's: cold, heat, dry ground, snow and ice do not hold it back (only a fire burning

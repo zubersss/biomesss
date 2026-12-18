@@ -907,6 +907,10 @@ export class Powers {
     // one that falls in a portal strikes out of the other
     const out = this.portalPoint(bx, bz); if (out) { bx = out.x; bz = out.z; }
     const y = this._height(bx, bz), giant = how === GIANT_HOW, quiet = how === QUIET;
+    // Only pad strikes. Skystrike resolves the redirected hit itself, and
+    // weather bolts and orbital arcs must not carve the whole map.
+    if(look>0 && top==null && !quiet && power>.58)
+      this.groundImpact?.(bx,y,bz,giant?11:3.6,power,'lightning');
     this._pulse(giant ? GIANT.hold : STRIKE_S, bx, bz, giant ? GIANT.heat : 2.2 + 2.6 * power, 6, 0, 0, giant ? GIANT.burn * power : power, 0, y, 1);
     // and a ring of force runs out from where it struck: a small one (the giant's: a blast)
     if (giant) this._pulse(GIANT.ring / RING_SPEED + 0.3, bx, bz, GIANT.ring, 15, 0, 0, GIANT.push * power, 0, y, 0, undefined, undefined, RING_SPEED);
@@ -1670,6 +1674,7 @@ export class Powers {
     const seconds=THROW.life+(surge ? .8*clamp((mt-.8)/.2,0,1) : 0);
     const p = this._pulse(seconds, x, z, r, 4, 0, 0, s, 2, y, mt, undefined, undefined, 0, true, false, true);
     p.tag = 'throw'; p.vx = dx * v; p.vz = dz * v;
+    this.massFlight?.launch(this,p);
     const w = this._pulse(seconds, x, z, r * THROW.wide, 1, dx, dz, v * THROW.wind, 0, y, 0.5, undefined, undefined, 0, true, false, true);
     w.tag = 'throwWind'; w.vx = p.vx; w.vz = p.vz;
     return p;
@@ -1811,6 +1816,7 @@ export class Powers {
   _burst(bl, onWater, whirl) {
     const x = bl.x, z = bl.z, y = this._height(x, z), R = bl.burstR, pw = bl.power;
     this._endBall(bl);
+    if(!whirl&&bl.y<=y+R+.8+this.waterAt(x,z))this.groundImpact?.(x,bl.y,z,R,pw,'fireball');
     // (one that ends high in the air only cracks: a ring and sparks, no burning patch on the ground far below)
     if (bl.y - y < R * 2 + 6 || whirl) {
       const h = this._pulse(whirl ? FIREBALL.whirl : FIREBALL.burn, x, z, R, 2, 0, 0, FIREBALL.heat * pw, 1, y, 1);
@@ -2104,7 +2110,11 @@ export class Powers {
           if (!casterSafe && crush) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (R + 30), 0, 1) * s;
           this._set(0, crush ? ax : mx, crush ? az : mz, R, 4, cos * px * 26 * s, sin * px * 26 * s, (py > 0 ? 3.0 : 5.5) * s, 3, mx, mz, ay, Math.abs(py) >= Math.abs(px) ? -py : 0);   // (a pull sideways neither lifts nor crushes)
           // a crush coming down hard sends a ring of force out over the ground from its rim, once
-          if (crush && s >= 0.3 && !this._rang) { this._rang = true; this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing'; }
+          if (crush && s >= 0.3 && !this._rang) {
+            this._rang = true;
+            this.groundImpact?.(ax,ay,az,R*.55,s,'crush');
+            this._pulse(R * 1.5 / RING_SPEED + 0.25, ax, az, R * 2.4, 15, 0, 0, 0.55, R * 0.8, ay, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing';
+          }
         } else if (hole.on) {
           // held while the black hole lives: it is led (see _lead)
           this.form = 'Black hole'; this._clear(0);
@@ -2399,6 +2409,7 @@ export class Powers {
           }
         } else if (i === GRAVITY) {
           const rr = Math.min(R, CRUSH_REACH); this._pulse(1.1, ax, az, rr, 4, 0, 0, 5.5 * f, 1, ay, 0); hint = 'Slam'; if (!casterSafe) this.shake = clamp(1 - hyp(ax - player.x, az - player.z) / (rr + 30), 0, 1) * f;
+          this.groundImpact?.(ax,ay,az,rr*.55,f,'slam');
           // (its ring starts at the slam's rim and runs out from there)
           this._pulse(rr * 1.5 / RING_SPEED + 0.25, ax, az, rr * 2.4, 15, 0, 0, 0.7 * f, rr * 0.8, ay, 0, undefined, undefined, RING_SPEED).tag = 'gravityRing';
         }
@@ -2534,7 +2545,10 @@ export class Powers {
       if (p.t > 0) {
         const a = p.args, env = p.keep ? (p.tail > 0 ? Math.min(1, p.t / p.tail) : 1) : Math.min(1, p.t / (p.T * 0.5));
         const sdt = dt * (a[3] === 16 ? 1 : this.timeAt(a[0], a[1]).scale);
-        if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
+        if (p.tag==='throw' && this.massFlight) {
+          this.massFlight.advance(this,p,Math.min(sdt,p.t));
+          if(p.contact==='exit'){this._clear(p.slot);continue;}
+        } else if (p.vx || p.vz) { a[0] += p.vx * sdt; a[1] += p.vz * sdt; }
         if (a[3] === 1 && a[7] >= 0.5) {
           const w = this.windAt(a[0], a[1], this._w) || this._w, age = p.T - p.t + p.wob;
           a[0] += (0.7 * (w[0] || 0) + 1.5 * Math.sin(age * 1.3)) * sdt; a[1] += (0.7 * (w[1] || 0) + 1.5 * Math.cos(age * 1.1)) * sdt;
@@ -2600,7 +2614,10 @@ export class Powers {
       hole.flash = clamp(1 - (L - a) / 0.5, 0, 1);
       hole.eventR = 1 + (HOLE.heart - 1) * clamp(a / HOLE.grow, 0, 1);
       if (!casterSafe) this.shake = Math.max(this.shake, clamp(1 - hyp(hole.x - player.x, hole.z - player.z) / (HOLE.reach * 1.2), 0, 1) * (0.5 + 0.5 * hole.flash) * hole.pull);
-      if (a >= L) { hole.on = false; hole.pull = 0; hole.flash = 0; }
+      if (a >= L) {
+        this.groundImpact?.(hole.x,this._height(hole.x,hole.z),hole.z,hole.eventR*1.55,1,'collapse');
+        hole.on = false; hole.pull = 0; hole.flash = 0;
+      }
       if (!hint) hint = 'Black hole';
     }
     // Rift portals open and close. The bends come on and fade. Bolts fade fast (slowly

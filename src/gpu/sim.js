@@ -13,17 +13,18 @@ import { SEED_COUNT, SEED_FLOATS, FREE_MAX } from './cloudseeds.js';
 import { SIM_FLOATS, SIM_HEAD, SIM_EXTRA, SIM_WHIRLS, SIM_STREAMS, SIM_FLORA, SIM_FOGS, SIM_MORE, SIM_PORTAL, SIM_DRIFT, SIM_WORLD, SIM_REST, SIM_STORMS, SIM_FALLS, SIM_FAR, SIM_SPLASH, STORM_SLOTS, STORM_FLOATS, FLOWERS, FLOWERS_NEAR, GIANTS_NEAR, GRASS_NEAR, GRASS_RING, GRASS_FAR, FLORA_GRID, FLORA_CELL, GIANT_GRID, GRASS_GRID, PROBES, PROBE_FLOATS, WATER_FLUX, WATER_DEPTH, GRANULAR, GROUND, WIND, GRAVITY, PROBE, PARTICLES, CLOUDS, SKY2D, FINE, FINE_N, FINE_CELL, COVER, CENSUS_SLOTS, LIGHT, CHANGES, FOLK_POINTS, FOLK_OUT, FOLK_PROBE, FOLK_FUEL } from './wgsl/sim.js';
 import { PORTAL_DISK } from '../game/powers.js';
 import { unrollAll } from './unroll.js';
-import { IMPACTS } from './wgsl/sim.js';
+import { IMPACTS, EDIT_BED } from './wgsl/sim.js';
 import { squallWeight } from '../core/valley.js';
 import { localForces, columns, particlePath, dense, casterSafe } from '../core/mobile.js';
 import { CARD_COMMAND } from './wgsl/grain-draw.js';
 import { particlePipelines, particleDriverError, grainPipeline } from './particle-pipeline.js';
+import { carryFusion, legacyCarry } from './wgsl/carry.js';
 import { columnCover, columnBytes } from '../core/columns.js';
 import { SIM_LIVE, SIM_CARRY, SIM_SWEEP, SIM_POWDER, PARTICLE_CARRY, POWDER, directBankShader } from './wgsl/sim.js';
 import { BASE_POOL, POWDER_COUNT, BANK_SIZE, BANKS, RESIDENT, DRIFT_TIME, PowderClock, clearCounts } from './powder-clock.js';
 import { swarm } from '../core/mobile.js';
 import { whirlMotion } from '../core/whirl-motion.js';
-import { grainMotion, grainWork, grainFlow } from '../core/mobile.js';
+import { grainMotion, grainWork, grainFlow, wildPhysics } from '../core/mobile.js';
 import { powerReach } from '../core/power-reach.js';
 
 const F16 = 'rgba16float', R32 = 'r32float';
@@ -181,7 +182,9 @@ export class Sim {
               // A small independent shader keeps the existing Vulkan fallback
               // viable. Validation failures must still fail the build.
               try {
-                pipes.set(key + '|carry',await compile(' carry',PARTICLE_CARRY));
+                const carry=await grainPipeline(carryFusion,active=>
+                  compile(' carry',active || !carryFusion ? PARTICLE_CARRY : legacyCarry(PARTICLE_CARRY)));
+                pipes.set(key + '|carry',carry.pipeline);
                 this.carryReady=true;
                 if(POWDER){
                   try {
@@ -364,17 +367,11 @@ export class Sim {
     this.cover = new Float32Array(nw * nw); this.coverWater = new Float32Array(nw * nw); this.coverWind = new Float32Array(nw * nw * 2); this.coverN = nw; this.coverFresh = false;
     if (!Sim.halfTable) { const t = new Float32Array(65536); for (let i = 0; i < 65536; i++) { const sg = (i & 0x8000) ? -1 : 1, e = (i >> 10) & 31, m = i & 1023; t[i] = e === 0 ? sg * Math.pow(2, -14) * (m / 1024) : e === 31 ? 0 : sg * Math.pow(2, e - 15) * (1 + m / 1024); } Sim.halfTable = t; }
 
-    // the words the tiles at rest are judged by (see REST in wgsl/sim.js), and a buffer to count them on the CPU
-    const tiles = Math.ceil(n / 8); this.tiles = tiles;
-    const wW = this.words.water = new Words(device, 'tiles: water', tiles, 'water depth');
-    const wF = this.words.flux = new Words(device, 'tiles: flux', tiles, 'water flux');
-    const wS = this.words.ground = new Words(device, 'tiles: ground', tiles, 'ground state');
-    this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     // Every stage reads the old copies of the fields, except inputs marked fresh.
     this.declare('gravity', GRAVITY, [{ f: Grav, type: UNF }], [Grav]);
     this.declare('wind', WIND, [{ f: Wind }, { f: H }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
-    this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
-    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+    this._declareWater();
+    const wS = this.words.ground;
     const alt = (code, loops) => this.altForce === 'a' ? null : unrollAll(code, loops);
     this.declare('sand and snow', GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H }], [Lf, A, M, H], { samplers: 1,
       alt: alt(GRANULAR, [['for (var j = 0; j < 5; j++) {', 'fn main('], ['for (var i = 1; i < 5; i++) {', 'fn main(']]) });
@@ -403,7 +400,70 @@ export class Sim {
     this.declare('cloud far map', CLOUD_FAR_MAP, [fresh(CM)], [CF]);
     await this.build(progress);
     this.reset();
-    await this._loadMove();
+    await Promise.all([this._loadMove(), wildPhysics && this._loadBed()]);
+  }
+
+  _declareWater() {
+    const {device, n, fields: {H, D, V, F, grav, wind, L, S, M, K}} = this;
+    const tiles = this.tiles = Math.ceil(n / 8);
+    const wW = this.words.water = new Words(device, 'tiles: water', tiles, 'water depth');
+    const wF = this.words.flux = new Words(device, 'tiles: flux', tiles, 'water flux');
+    const wS = this.words.ground = new Words(device, 'tiles: ground', tiles, 'ground state');
+    this.censusRead = { buf: device.createBuffer({ label: 'tiles read', size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
+    this.declare('water flux', WATER_FLUX, [{ f: H }, { f: D }, { f: V }, { f: F }, { f: grav }, { f: wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
+    this.declare('water depth', WATER_DEPTH, [{ f: H }, { f: D }, { f: V }, { f: F, fresh: true }, { f: L }, { f: S }, { f: M }, { f: grav }, { f: K }, { f: this.tL0, type: 'float' }], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+  }
+
+  // Refresh both copies. G can rest for many turns, and at the mobile
+  // schedule water can run twice before a new G reaches the H stage.
+  async _loadBed() {
+    const {device, fields: {G,H,E,L:loose,V}} = this;
+    const name = 'edited stream bed';
+    const inputs = layout(device, name, [L.ubo(0,'c'), L.tex(1,'c',UNF),
+      L.tex(2,'c'), L.tex(3,'c'), L.tex(4,'c'),
+      L.store(5,R32), L.store(6,R32), L.store(7,R32), L.store(8,R32)]);
+    this.bedBox = uniformBuffer(device, name, 4);
+    this.bedGroups = Array.from({length:8}, (_,i) => bindGroup(device, name, inputs,
+      [this.bedBox, this.tGround.view, E.tex[i>>2].view, loose.tex[i>>1&1].view, V.tex[i&1].view,
+       G.tex[0].view, G.tex[1].view, H.tex[0].view, H.tex[1].view]));
+    this.bedPipe = await computePipeline(device, name, [inputs], EDIT_BED);
+  }
+
+  // ImpactTerrain has just uploaded these base heights. Batch adjacent
+  // journal tiles, including those restored on the edge of the window.
+  groundChanged(i, j, w, h) {
+    const b = this.bedBox.u32;
+    if (!this.bedDirty) { b[0]=i; b[1]=j; b[2]=i+w; b[3]=j+h; }
+    else {
+      b[0]=Math.min(b[0],i); b[1]=Math.min(b[1],j);
+      b[2]=Math.max(b[2],i+w); b[3]=Math.max(b[3],j+h);
+    }
+    this.bedDirty = this.bedEdited = true;
+  }
+
+  _applyBed(pass) {
+    const {steps:s, schedule:k, fields:{E, L, V}, bedBox} = this;
+    const bits = E.curAt(s,k)*4 + L.curAt(s,k)*2 + V.curAt(s,k);
+    const b = bedBox.u32;
+    this.device.queue.writeBuffer(bedBox, 0, b);
+    pass.setPipeline(this.bedPipe); pass.setBindGroup(0, this.bedGroups[bits]);
+    pass.dispatchWorkgroups(Math.ceil((b[2]-b[0])/8), Math.ceil((b[3]-b[1])/8));
+    this.bedDirty = false;
+  }
+
+  // Powers sample this coarse view immediately, before the next cover
+  // readback. Match COVER's four taps, including on re-entering a kept
+  // lake where the water differs from what the map originally held.
+  _primeWater(i0, j0, w, h, saved = null) {
+    const k = this.n / this.coverN, a = k >> 2, b = k >> 1;
+    const depth = saved || this.map.layers, stride = saved ? 1 : 4;
+    const row = saved ? w : this.n, dx = b*stride, dz = dx*row;
+    const start = saved ? 0 : 4*(j0*this.n+i0)+3;
+    for (let j=0; j<h; j+=k) for (let i=0; i<w; i+=k) {
+      const t = start + stride*((j+a)*row+i+a);
+      const q = (j+j0)/k*this.coverN+(i+i0)/k;
+      this.coverWater[q] = (depth[t]+depth[t+dx]+depth[t+dz]+depth[t+dx+dz])*.25;
+    }
   }
 
   // What a field (or a picture that never changes) holds as the map was built, over a rectangle of its cells
@@ -507,6 +567,15 @@ export class Sim {
     this.resetGen = (this.resetGen || 0) + 1; this.folkGen++;      // (houses lay their fuel again)
     const { map } = this;
     this.kept.clear(); this._keep = null;
+    this.coverGen = (this.coverGen || 0) + 1;
+    this.coverFresh = false;
+    this._primeWater(0,0,map.n,map.n);
+    // ImpactTerrain resets the CPU map first. Otherwise a later ground
+    // stage would restore the last cut from the still texture on the GPU.
+    if (this.bedEdited) {
+      this.device.queue.writeTexture({texture:this.tGround}, map.ground, {bytesPerRow:4*map.n}, [map.n,map.n]);
+      this.bedEdited = this.bedDirty = false;
+    }
     // The air cools with height so that it freezes exactly at the map's snow line.
     this.lapse = map.meta.airTemp / map.meta.snowLine;
     // (the cloud body and its seed map are not cleared once they exist: the engine sets every cell afresh from the
@@ -528,6 +597,7 @@ export class Sim {
     this.powderClock?.reset();
     this.powderTime=this.powderPipeline && !RESIDENT ? .1 : 0;
     this.powderAlive=0;this.powderPeak=0;this.powderBound=0;
+    this.powderMoving=0;this.powderMovingPeak=0;this.powderHeld=0;
     // (the tile words say nothing is at rest until the stages have worked every tile again)
     for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));
     if (this.censusRead) { this.censusRead.at = -1e9; }
@@ -619,6 +689,14 @@ export class Sim {
   shift(dx, dz) {
     this.folkGen++;
     const { device } = this, n = this.n;
+    // A cut and a window move can occur in the same frame, before step().
+    if (this.bedDirty) {
+      const b = this.bedBox.u32, di = Math.round(dx / this.map.cell), dj = Math.round(dz / this.map.cell);
+      const i = Math.max(0,b[0]-di), j = Math.max(0,b[1]-dj);
+      const w = Math.min(n,b[2]-di)-i, h = Math.min(n,b[3]-dj)-j;
+      this.bedDirty = false;
+      if (w>0 && h>0) this.groundChanged(i,j,w,h);
+    }
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
     const enc1 = device.createCommandEncoder({ label: 'window moves 1' }), enc2 = device.createCommandEncoder({ label: 'window moves 2' }), othOf = {};
     const s = this.steps, k = this.schedule;
@@ -649,6 +727,9 @@ export class Sim {
       this.writeRect(it.field ? othOf[it.name] : it.still.tex, it.fn, it.depth, it.bytes, data, it.r);
     }
     // (the pieces coming back that the player had changed: as they were when the window left them)
+    const nw = this.coverN, ci = Math.round(dx / (this.map.size / nw)), cj = Math.round(dz / (this.map.size / nw));
+    shiftArray(this.coverWater, nw, 1, ci, cj);
+    for (const r of this._strips(n,this.map.cell,dx,dz).out) this._primeWater(r.i0,r.j0,r.w,r.h);
     if (this.kept.size) this._restore(dx, dz, othOf);
     if (q) { stamp(enc2, 3, true); enc2.resolveQuerySet(q, 0, 4, this.moveQBuf, 0); enc2.copyBufferToBuffer(this.moveQBuf, 0, this.moveQRead, 0, 32); }
     device.queue.submit([enc2.finish()]);
@@ -664,15 +745,14 @@ export class Sim {
     this._shiftParticles(dx, dz);
     const fc = dx / FINE_CELL, fz = dz / FINE_CELL;
     this.fineOrigin[0] -= fc; this.fineOrigin[1] -= fz; this.finePrev[0] -= fc; this.finePrev[1] -= fz;
-    const nw = this.coverN, ci = Math.round(dx / (this.map.size / nw)), cj = Math.round(dz / (this.map.size / nw));
     const mv = (a, ch) => { shiftArray(a, nw, ch, ci, cj); };
-    mv(this.cover, 1); mv(this.coverWater, 1); mv(this.coverWind, 2);
-    // (what comes in: the cover as built, no water, the place's wind)
+    mv(this.cover, 1); mv(this.coverWind, 2);
+    // (what comes in: the cover as built, the place's wind)
     const m = this.map, cn = m.size / m.cell / nw;
     for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
       if (!(ci > 0 ? i >= nw - ci : ci < 0 ? i < -ci : false) && !(cj > 0 ? j >= nw - cj : cj < 0 ? j < -cj : false)) continue;
       const q = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
-      this.cover[q] = m.cover[mk]; this.coverWater[q] = 0; this.coverWind[q * 2] = m.meta.wind[0]; this.coverWind[q * 2 + 1] = m.meta.wind[1];
+      this.cover[q] = m.cover[mk]; this.coverWind[q * 2] = m.meta.wind[0]; this.coverWind[q * 2 + 1] = m.meta.wind[1];
     }
     this.coverGen = (this.coverGen || 0) + 1;            // (a read-back already on its way is about where the window was)
     this.probeReady = false; this.probeHold = 3;
@@ -807,6 +887,8 @@ export class Sim {
       if (!got || !got.data) continue;
       const r = { i0: a * C, j0: b * C, w: C, h: C };
       for (const k of KEEP) { const f = this.fields[k]; if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r); }
+      const depth = got.data.D;
+      if (depth) this._primeWater(r.i0,r.j0,C,C,new Float32Array(depth.buffer,depth.byteOffset,C*C));
       this.lastKept?.push(r.i0, r.j0, got.clock ?? -Infinity);       // (the Sword's cuts re-bake a kept piece only for records made after it was kept)
       // (a piece comes back where bloom had grown flowers or grass past the map's own: the flowers' near squares must
       // know they grow there again. Only those 12 m squares: the map's own flowers and grass are on nearly every
@@ -961,8 +1043,16 @@ export class Sim {
     }
     // flags, so that the stages need not look for what is not there: time bent anywhere, a strike or a ring, bloom
     let mTime = 0, mStrike = 0, mBloom = 0, ring = 0, strongest = 0;
+    let element=0,fog=0,density=0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], strength = b[k + 6];
+      if(wildPhysics){
+        // Reuse two unused probe lanes. Select once per frame, so no
+        // grain has to loop over all eight casts and eight fog banks.
+        const weight=u[SIM_FOGS+4*i+3];
+        if(weight>density){density=weight;fog=i+1;}
+        if(!element&&strength>0&&(kind===2||kind===3||kind===5||kind===6||kind===7||kind===9))element=i+1;
+      }
       if (strength <= 0) continue;
       if (kind === 16) mTime = 1; else if (kind === 6 || kind === 15) mStrike = 1; else if (kind === 9) mBloom = 1;
       // Mark only Gravity's circular fronts. Negative fan values still
@@ -994,6 +1084,7 @@ export class Sim {
     for (let i = 0; i < PROBES; i++) { u[po + i * 4] = this.probePoints[i * 2]; u[po + i * 4 + 1] = this.probePoints[i * 2 + 1]; }
     // Probe positions use xy only. Reuse the spare zw lanes for wind inputs.
     u[po+2]=squallWeight(world);
+    if(wildPhysics){u[po+6]=element;u[po+7]=fog;}
     u[po+11]=pl.flying?Math.max(0,1-(pl.altitude||0)/14)*Math.min(1,.16+(pl.airSpeed||0)/30):0;
     u[po+14]=pl.vx||0;u[po+15]=pl.vz||0;
     // tiles at rest (see REST in wgsl/sim.js): may the water stages skip dry tiles this step, may the ground state
@@ -1074,6 +1165,7 @@ export class Sim {
       }
       if (st.name === 'folk probe') { this.folkPoints[0] = this.folkN; this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4); }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : undefined);
+      if (!n && this.bedDirty) this._applyBed(pass);
       pass.setBindGroup(0, this.bgU);
       // (a stage with two forms: on trial they take turns on the frames the stopwatch times; then the one kept)
       const alt = st.pipelineB ? this.alts.get(st.name) : null;
@@ -1114,7 +1206,7 @@ export class Sim {
       // Otherwise the next cast could wake a suspended, distant field.
       if(this.clearPowder){
         for(let n=0;n<BANKS;n++)enc.clearBuffer(this.particleBuf,(BASE_POOL+n*BANK_SIZE+RESIDENT)*32,(BANK_SIZE-RESIDENT)*32);
-        enc.clearBuffer(this.censusBuf,128,BANKS*8);
+        enc.clearBuffer(this.censusBuf,128,(CENSUS_SLOTS-32)*4);
         this.clearPowder=false;
       }
     }
@@ -1187,8 +1279,11 @@ export class Sim {
       cr.buf.mapAsync(GPUMapMode.READ).then(() => {
         const src = new Uint16Array(cr.buf.getMappedRange()), t = Sim.halfTable, a = this.cover, b = this.coverWater, w = this.coverWind;
         // (read before the window last moved: about somewhere else)
-        if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
-        cr.buf.unmap(); cr.busy = false; this.coverFresh = true;
+        if (cr.gen === (this.coverGen || 0)) {
+          for (let k = 0; k < a.length; k++) { a[k] = t[src[k * 4]]; b[k] = t[src[k * 4 + 1]]; w[k * 2] = t[src[k * 4 + 2]]; w[k * 2 + 1] = t[src[k * 4 + 3]]; }
+          this.coverFresh = true;
+        }
+        cr.buf.unmap(); cr.busy = false;
       }, () => { cr.busy = false; });
     }
     const fr = this._folkPending;
@@ -1208,8 +1303,12 @@ export class Sim {
       this.probeX = r.x; this.probeZ = r.z;
       const c = this.census; c.set(new Uint32Array(range, this.probeBytes, c.length));
       if(this.powderPipeline){
-        let alive=0,bound=0;
-        for(let i=32;i<CENSUS_SLOTS;i+=2){alive+=c[i];bound+=c[i+1];}
+        let alive=0,bound=0,moving=0;
+        for(let i=32;i<32+2*BANKS;i+=2){alive+=c[i];bound+=c[i+1];}
+        for(let i=32+2*BANKS;i<CENSUS_SLOTS;i++)moving+=c[i];
+        this.powderMoving=moving;
+        this.powderMovingPeak=Math.max(this.powderMovingPeak,moving);
+        this.powderHeld=bound;
         this.powderAlive=alive;
         this.powderPeak=Math.max(this.powderPeak,alive);
         this.powderBound=Math.max(this.powderBound,bound);

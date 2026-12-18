@@ -1,8 +1,8 @@
 // Individual ribbons are made from the same six-vertex primitives as
 // circular glyphs. An effect has a fixed tessellation and never spawns
 // game particles or asks the CPU to evaluate points along its trajectory.
-// Order matches SIGIL through PRISM in game/arcana.js.
-export const QUADS=[1,18,53,1,1,50,40,25,3,4,16,40,60];
+// Order matches SIGIL through DUST in game/arcana.js.
+export const QUADS=[1,18,53,1,1,50,40,25,3,4,16,40,60,16,24,9];
 
 export const seals=runs=>/* wgsl */`
 @group(1) @binding(1) var currentTile:texture_2d<f32>;
@@ -50,7 +50,49 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
   var o:SealOut;
   o.uv=corner;
   o.ink=vec4f(kind,q.y,q.z,phase);
-  if(kind==3.){
+  if(kind==15.){
+    // Distinct lobes, at their own depths. The outer lip lifts fast,
+    // while the denser dust in the cavity rises a little later.
+    let seed=hashArc(idx+17.4);
+    let theta=2.39996*idx+seed*.54;
+    let life=clamp((phase-.079*seed)*1.1,0.,1.);
+    let lift=1.-(1.-life)*(1.-life);
+    let travel=select(.22+.76*lift,.08+.24*lift,local<3u);
+    let h=(.15+.50*seed)*lift+.37*life*(1.-life);
+    tip=start+vec3f(cos(theta)*travel,h,sin(theta)*travel)*r;
+    let width=r*(.12+.36*lift+.088*seed);
+    pos=tip+(right*corner.x+up*corner.y*(.66+.26*seed))*width;
+    o.ink=vec4f(18.,q.y+seed*.82,q.z*smoothstep(0.,.083,life)*(1.-smoothstep(.28,1.,life)),life);
+  }else if(kind==13.){
+    // Paired, bowed return strokes with stationary endpoints.
+    let v=(f32(local%8u)+u)*.125;
+    let lift=4.*v*(1.-v);
+    let hand=select(-1.,1.,local>=8u);
+    let along=unitArc(dir,up);
+    let side=unitArc(cross(along,view),right);
+    let k=hashArc(v*23.4+hand+floor(t*9.));
+    let arc=vec3f(0,1,0)*min(3.,.14*length(dir))+side*(hand*.71+.87*(k-.5));
+    tip=start+dir*v+arc*lift;
+    let width=max(r*(.79-.33*v),distance(tip,F.cam.xyz)*F.misc.w);
+    pos=tip+side*corner.y*width;
+    o.ink=vec4f(6.,q.y,q.z*(1.-.33*phase),phase);o.uv.x=2.*v-1.;
+  }else if(kind==14.){
+    // Ballistic splash crown. The same arc becomes impact spall on land.
+    // Height goes to zero at both ends and each streak follows its tangent.
+    let seed=hashArc(idx+14.2);
+    let angle=idx*2.39996+.33*seed;
+    let radial=vec3f(cos(angle),0,sin(angle));
+    let h=hashArc(idx+.73)*.56+.23;
+    let slope=radial*(.56+.63*seed);
+    let s=clamp(phase*(1.+.22*seed),0.,1.);
+    let lift=vec3f(0,h,0);
+    let velocity=slope+lift*(3.2-6.4*s);
+    let side=unitArc(cross(velocity,view),right);
+    tip=start+r*(slope*(s+.08)+lift*(3.2*s*(1.-s)));
+    let width=max(r*(.008+.012*h),distance(tip,F.cam.xyz)*F.misc.w);
+    pos=tip+velocity*corner.x*r*(.069-.044*s)+side*width*corner.y;
+    o.ink=vec4f(11.,q.y,q.z*(1.-smoothstep(.41,1.,s)),phase);
+  }else if(kind==3.){
     // Keep the tear in world space as the eye orbits. Roll only the little
     // reflected landscape with the viewer, and flip it across the floor.
     let axis=select(right*corner.x+up*corner.y,vec3f(corner.x,0.,corner.y),q.w>.5);
@@ -314,6 +356,26 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
   let hue=select(select(warm,blue,o.ink.y>.5),red,o.ink.y>1.5);
   let white=mix(hue,vec3f(1.),.82);
   let gain=clamp(o.ink.z,0.,1.4);
+  if(mode==18.){
+    // Analytic optical path through the ellipsoid, with two moving
+    // density scales from the spell tile. No scene copy or raymarch.
+    let seed=fract(o.ink.y);
+    let flow=current(.31*uv+vec2f(seed,seed*2.1-phase*.29));
+    let rho=dot(flow,vec4f(.46,.26,.18,.1));
+    let shell=clamp(1.-r*r+(.56-rho)*.72,0.,1.);
+    let path=sqrt(shell);
+    let alpha=gain*.64*path*smoothstep(.04,.89,shell)*(.31+.9*rho);
+    let normal=F.camRight.xyz*uv.x+F.camUp.xyz*uv.y+cross(F.camRight.xyz,F.camUp.xyz)*path;
+    let sun=clamp(dot(F.sunDir.xyz,normal)*.44+.56,0.,1.);
+    let sky=.22*F.skyHorizon.rgb+.45*F.skyTop.rgb+vec3f(.084);
+    let light=sky+F.sunColor.rgb*F.sunColor.a*(.31+.87*sun);
+    let mat=floor(o.ink.y);
+    var soil=mix(vec3f(.206,.122,.066),vec3f(.49,.36,.213),rho);
+    if(mat==1.){soil=vec3f(.77,.505,.247);}
+    if(mat==2.){soil=vec3f(.76,.84,.93);}
+    if(mat==3.){soil=vec3f(.23,.132,.072);}
+    return vec4f(soil*light*(1.-.41*path),1.)*alpha;
+  }
   if(mode==5.||mode==15.){
     // Rake the tongues out of the rising column. A thin orange contour
     // encloses a hot amber body, then a paler, broken flame at its foot.

@@ -1,7 +1,9 @@
 // A tower stays bonded in sections until they hit terrain. The same fixed
 // instance pool supplies rotating masonry, village timbers and fragments.
 import { EV, E_CUT, E_THING, V_TYPE, V_DELAY, V_FLAGS, F_PENDING, eventHits, eventPlane } from './sword.js';
-export const MAX_STONES = 176;
+import { wildPhysics } from '../core/mobile.js';
+import { Quarry,chipSupport,CHIP_VERTICES,FALL } from './quarry.js';
+export const MAX_STONES = wildPhysics ? 208 : 176;
 const N = 14, R = 2.42, H = 0.84, TAU = 2*Math.PI;
 const FIXED=0, FREE=1, ASLEEP=2, BONDED=3;
 const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
@@ -10,17 +12,28 @@ const clamp = (x,a,b) => Math.max(a,Math.min(b,x));
 function orient(b,ux,uz,angle){
   const s=Math.sin(.5*angle),c=Math.cos(.5*angle),u=Math.sin(.5*b.yaw),v=Math.cos(.5*b.yaw);
   b.qx=s*(uz*v+ux*u);b.qy=c*u;b.qz=s*(uz*u-ux*v);b.qw=c*v;
+  if(b.rock){b.ey=chipSupport(b);return;}
   const rx=Math.abs(ux*(v*v-u*u)-uz*2*u*v),rz=Math.abs(ux*2*u*v+uz*(v*v-u*u));
   b.ey=.5*(Math.abs(c*c-s*s)*b.h+Math.abs(2*s*c)*(rx*b.w+rz*b.d));
 }
 function init(b){
   b.vx=b.vy=b.vz=b.spin=b.pitch=b.rest=b.glow=0;
+  b.held=b.flight=b.ice=b.heat=b.depth=b.delay=0;
+  b.sliding=b.afloat=b.rock=b.fresh=false;
   b.state=FIXED;b.ux=1;b.uz=0;b.radius=Math.min(.56,Math.max(.16,.43*Math.min(b.w,b.h+b.d*.22)));
   orient(b,1,0,0);
 }
 export class Keep {
   constructor() {
-    this.blocks = Array.from({length: MAX_STONES}, () => ({}));
+    this.quarry=wildPhysics?new Quarry():null;
+    this.blocks = Array.from({length: MAX_STONES}, (_,i) => {
+      // Low-discrepancy volume samples keep a packed bundle from
+      // collapsing to a point without solving hundreds of inner pairs.
+      const u=(i+1)*.754877666%1*2-1,d=Math.cbrt((i+1)*.569840296%1);
+      const r=d*Math.sqrt(1-u*u);
+      return {gx:r*Math.sin(i*2.39996),gy:d*u,gz:r*Math.cos(i*2.39996),
+        chip:this.quarry?new Float32Array(3*CHIP_VERTICES.length):null};
+    });
     this.sections=Array.from({length:5},()=>({}));
     this.head=new Int16Array(32*32);
     this.next=new Int16Array(MAX_STONES);
@@ -29,8 +42,18 @@ export class Keep {
   }
   reset() {
     this.n=this.bound=this.age=this.moving=this.courses=this.impact=0;
+    this.quarry?.reset();
     this.cap=0;
     for(const g of this.sections)g.n=0;
+  }
+  fractureGround(map,x,y,z,r,force=1){
+    return this.quarry?.blast(this,map,x,y,z,r,force,init,orient)??0;
+  }
+  hitStructure(x,y,z,dx,dy,dz,radius,folk){
+    return this.quarry?.hitStructure(this,x,y,z,dx,dy,dz,radius,folk)??1;
+  }
+  hitByMass(x,y,z,radius,force,folk){
+    return this.quarry?.hitByMass(this,x,y,z,radius,force,folk)??0;
   }
   raise(map,x,z,angle) {
     this.reset(); this.x=x; this.z=z; this.y=map.solidAt(x,z); this.courses=12;this.cap=this.y+12*H;
@@ -135,7 +158,9 @@ export class Keep {
     // A second impact can break a moving section before it lands.
     for(let i=0;i<end;i++){
       const b=this.blocks[i];
-      if(b.state===FIXED||Math.hypot(b.x-x,b.y-y,b.z-z)>r+.6)continue;
+      // Spells can excavate the hill and split nearby buildings in the
+      // same frame. Their freshly excavated stones already have momentum.
+      if(b.state===FIXED||b.fresh||Math.hypot(b.x-x,b.y-y,b.z-z)>r+.6)continue;
       if(b.state===BONDED)this._release(b.g,0);
       const scale=blade?1.3:2.3;
       b.state=FREE;b.rest=0;b.spin+=scale*Math.sin(i*7.1);
@@ -230,6 +255,28 @@ export class Keep {
   // FolkCut still owns both real halves of a building. Send only a few
   // loose timbers and stone chips off its outer walls into this solver.
   splinters(h,y){
+    if(this.quarry){
+      if(!this.n){this.x=h.x;this.y=h.y;this.z=h.z;this.age=1;}
+      const yaw=h.yaw||0,c=Math.cos(yaw),s=Math.sin(yaw);
+      for(let i=0;i<20;i++){
+        const b=this.quarry.slot(this);if(!b)break;
+        const side=i%4,u=((i>>2)-2)*.2;
+        const w=h.w||4,d=h.d||4;
+        const x=side%2?(side===1 ? .5 : -.5)*w:u*w;
+        const z=side%2?u*d:(side===2 ? .5 : -.5)*d;
+        const beam=(i%3===0||i>=16)&&h.style!==0&&h.style!==4;
+        b.x=h.x+c*x-s*z;b.z=h.z+s*x+c*z;
+        b.y=i>=16?h.y+(h.hh||3):y+.32*Math.sin(i*1.3);
+        b.yaw=-yaw+side*Math.PI*.5;b.row=0;
+        b.w=beam?Math.min(2,(side%2?d:w)*.38):.57;b.h=beam ? .16 : .33;b.d=beam ? .21 : .38;
+        b.tint=beam?6.5+.31*Math.sin(i*5):.86+.11*Math.sin(i*3.1);
+        init(b);b.state=FREE;b.glow=.22;
+        b.vx=1.5*(b.x-h.x);b.vz=1.5*(b.z-h.z);
+        b.vy=2.6+2.05*Math.sin(5.34*i);b.spin=2.44*Math.cos(i*3.21);
+        this.moving++;
+      }
+      return;
+    }
     if(this.n&&!this.bound&&!this.moving&&Math.hypot(h.x-this.x,h.z-this.z)>20)this.reset();
     if(!this.n){this.x=h.x;this.y=h.y;this.z=h.z;this.age=1;}
     if(Math.hypot(h.x-this.x,h.z-this.z)>20)return;
@@ -305,11 +352,15 @@ export class Keep {
   // One 1.5 m cell per moving piece. Resolve each contacting pair once.
   // Sleeping supports are static until a spell picks them up again.
   _contacts(i,b){
-    const x=Math.floor((b.x-this.x)/1.5)+16,z=Math.floor((b.z-this.z)/1.5)+16;
-    if(x<=0||z<=0||x>=31||z>=31)return;
+    // A throw crosses the old 48 m contact window in just over a second.
+    // Wrapped bins cover distant rubble without allocating a world grid.
+    const x=this.quarry?Math.floor(b.x/3.4)&31:Math.floor((b.x-this.x)/1.5)+16;
+    const z=this.quarry?Math.floor(b.z/3.4)&31:Math.floor((b.z-this.z)/1.5)+16;
+    if(!this.quarry&&(x<=0||z<=0||x>=31||z>=31))return;
     const cell=x+32*z;
     for(let iz=-32;iz<=32;iz+=32)for(let ix=-1;ix<=1;ix++){
-      for(let j=this.head[cell+iz+ix];j>=0;j=this.next[j]){
+      const neighbour=((x+ix)&31)+((32*z+iz)&992);
+      for(let j=this.head[neighbour];j>=0;j=this.next[j]){
         const a=this.blocks[j];
         if(b.state===ASLEEP&&a.state===ASLEEP)continue;
         const dx=b.x-a.x,dy=b.y-a.y,dz=b.z-a.z,r=b.radius+a.radius;
@@ -330,51 +381,87 @@ export class Keep {
     }
     this.next[i]=this.head[cell];this.head[cell]=i;
   }
-  _tick(dt,map,loop,pw){
+  _tick(dt,map,loop,pw,folk){
     this.head.fill(-1);this.moving=0;
+    const q=this.quarry;
+    // Calibrated at a 60 Hz solve, converted once per substep.
+    const scale=q?dt*60:1,grip=.69**scale,slip=.94**scale,spinDrag=.62**scale;
+    if(q)q.captured=q.flying=q.thermal=0;
     const sw=pw?.sword;
     for(let i=0;i<this.sections.length;i++){
       const g=this.sections[i];if(g.n)this._fall(g,dt,map,sw);
     }
-    for(let i=0;i<this.n;i++){
-      const b=this.blocks[i];
+    const n=this.n;
+    for(let j=0;j<n;j++){
+      const i=q?(j+q.cursor)%n:j,b=this.blocks[i];
       if(b.glow>0)b.glow=Math.max(0,b.glow-dt*1.6);
       if(!b.state)continue;
+      // Leave the outer chips at their source until the fracture front
+      // reaches them. A direct Gather can take them immediately.
+      if(b.delay>0){
+        b.delay=q.mode?0:Math.max(0,b.delay-dt);
+        if(b.delay>0)continue;
+      }
+      b.fresh=false;
       if(b.state===BONDED){this.moving++;continue;}
       if(loop.life>0&&Math.abs(b.y-loop.y)<1.1&&(b.x-loop.x)**2+(b.z-loop.z)**2<loop.r*loop.r&&b.vy<=0){
         b.y=loop.top;b.vy=Math.max(-26,b.vy);b.spin+=.4;b.state=FREE;b.rest=0;
       }
-      this._field(b,dt,pw?.b);
+      if(q&&(b.held||b.flight||q.mode))q.carry(b,dt);
+      if(!b.held){
+        if(q){
+          if(q.active||b.ice||b.heat||b.glow||pw?.hole?.on)q.forces(b,pw,dt);
+          else b.sliding=false;
+        }else this._field(b,dt,pw?.b);
+      }
       if(b.state===FREE){
-        b.vy-=dt*15;b.x+=dt*b.vx;b.y+=dt*b.vy;b.z+=dt*b.vz;
+        // Sample the midpoint velocity for free fall, including the
+        // sweep. A thrown rock follows the same arc after drive expires.
+        const half=q&&!b.held?dt*FALL*.5:0;
+        if(!b.held)b.vy-=q?half:dt*15;
+        if(b.flight)q.strike(this,b,dt,folk);
+        const oldBottom=b.y-b.ey;
+        b.x+=dt*b.vx;b.y+=dt*b.vy;b.z+=dt*b.vz;
+        b.vy-=half;
         b.pitch+=dt*b.spin;b.yaw+=dt*b.spin*.43;
         orient(b,b.ux,b.uz,b.pitch);
+        if(b.held)continue;
         const ground=map.solidAt(b.x,b.z);
+        b.bed=ground;
+        if(q)q.water(b,pw,ground,dt,oldBottom);
         b.floor=(sw?.count?sw.floorAt(b.x,b.z,ground,false):ground)+b.ey;
         if(this.bound&&(b.x-this.x)**2+(b.z-this.z)**2<8.6&&b.y>=this.cap-.22)
           b.floor=Math.max(b.floor,this.cap+b.ey);
         b.support=false;
       }
-      this._contacts(i,b);
+      if(!b.flight)this._contacts(i,b);
     }
-    for(let i=0;i<this.n;i++){
+    if(q&&q.sweeps>=12)q.cursor=(q.cursor+17)%n;
+    for(let i=0;i<n;i++){
       const b=this.blocks[i];if(b.state!==FREE)continue;
+      if(b.delay>0){this.moving++;continue;}
+      if(b.held){this.moving++;q.captured++;continue;}
       if(b.y<=b.floor){
-        b.y=b.floor;b.support=true;
-        if(b.vy<0)b.vy*=-.23;
+        b.y=b.floor;b.support=true;b.flight=0;
+        if(q)q.land(b,map,Math.abs(b.floor-b.ey-b.bed)<.05);
+        else if(b.vy<0)b.vy*=-.23;
       }
-      if(b.support){
-        b.vx*=.69;b.vz*=.69;b.spin*=.62;
+      if(b.flight)q.flying++;
+      if(b.support||b.afloat){
+        const friction=b.sliding?slip:grip;
+        b.vx*=friction;b.vz*=friction;b.spin*=spinDrag;
         if(Math.abs(b.vy)<.84&&Math.abs(b.vx)+Math.abs(b.vz)<1.4)b.rest+=dt;
       }else if(b.vy<-1)b.rest=0;
       if(b.rest>.14){
         const ground=map.solidAt(b.x,b.z);
         b.y=Math.max(b.y,(sw?.count?sw.floorAt(b.x,b.z,ground,false):ground)+b.ey);
-        b.state=ASLEEP;b.vx=b.vy=b.vz=b.spin=b.glow=0;
+        b.bed=b.floor-b.ey;
+        b.state=ASLEEP;b.vx=b.vy=b.vz=b.spin=0;
+        if(!b.heat)b.glow=0;
       }else this.moving++;
     }
   }
-  step(dt,map,loop,player,powers) {
+  step(dt,map,loop,player,powers,folk) {
     this.impact=0;
     if(!this.n)return;
     this.age+=dt;
@@ -383,14 +470,25 @@ export class Keep {
     if(this.bound&&d<3.26&&player.y<this.cap&&player.y>this.y-2){
       player.x=this.x+(d?dx/d:1)*3.26;player.z=this.z+(d?dz/d:0)*3.26;
     }
+    if(this.quarry)this.quarry.prepare(this,dt,powers,map);
     if(this.bound===this.n)return;
     if(!this.moving&&!loop.life){
-      let disturbed=false;
-      if(powers?.b)for(let j=3;j<96;j+=12)if(powers.b[j]===4||powers.b[j]===1){disturbed=true;break;}
+      const q=this.quarry;
+      let disturbed=q&&(q.mode||q.active||q.thermal||powers?.hole?.on);
+      if(!q&&powers?.b)for(let j=3;j<96;j+=12)if(powers.b[j]===4||powers.b[j]===1){disturbed=true;break;}
       if(!disturbed)return;
     }
     // At most two contact solves per frame even in a busy storm.
     const steps=dt>1/60?2:1;
-    for(let i=0;i<steps;i++)this._tick(Math.min(dt/steps,1/30),map,loop,powers);
+    for(let i=0;i<steps;i++){
+      this._tick(Math.min(dt/steps,1/30),map,loop,powers,folk);
+      if(this.quarry?.target)this.quarry.resolve(this,folk);
+      if(this.quarry)this.quarry.launch=false;
+    }
+    const q=this.quarry;
+    if(q?.splashHit){
+      this.splash?.(q.splashX,q.splashZ,q.splashHit,q.splashSize);
+      q.splashDelay=.15;
+    }
   }
 }

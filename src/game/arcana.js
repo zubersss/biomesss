@@ -1,12 +1,15 @@
 import { FX_RING, FX_SPARKS } from './sword.js';
 import { Keep } from './keep.js';
 import { SunLight } from './light.js';
+import { wildPhysics } from '../core/mobile.js';
 
 const TAU=2*Math.PI;
 const clamp=(x,a,b)=>Math.min(b,Math.max(a,x));
 export const DELAY = {guard:3.8,door:.28,loop:.75,keep:1.5,shear:1.3,sun:2.4,bolt:1.9,lance:.39,wave:2.1};
 export const SIGIL=0, SHIELD=1, STAR=2, RUPTURE=3, FLARE=4;
 export const WALL=5, BOLT=6, BEAM=7, SLASH=8, RIPOSTE=9, DOME=10, EMBERS=11, PRISM=12;
+export const FORK=13, SPRAY=14;
+export const DUST=15;
 const WARM=0, BLUE=1, CRIMSON=2;
 const gesture={guard:3,door:9,loop:9,keep:7,shear:4,sun:11,bolt:5,lance:8,wave:1};
 // Held casts share this neutral input with Powers. Existing fields, time,
@@ -23,22 +26,30 @@ export class Arcana {
     // Timed strokes have fixed world endpoints. Always submit active cast
     // markers and enemy tells before spending spare slots on afterimages.
     this.trails=Array.from({length:24},()=>({}));
+    this.clouds=Array.from({length:3},()=>({life:0}));
+    this.dustAir=new Float32Array(2);
     this.loop={}; this.sun={}; this.aim={}; this.wave={}; this.burst={};
+    this.relay={};this.flash={};
     this.reset();
   }
   reset() {
     this.keep.reset();this.encounters.reset();
+    for(const d of this.clouds)d.life=0;
     this.radiance.reset();this.radiance.fresh=true;
     for(const k in DELAY)this.cool[k]=0;
     this.key=''; this.held=''; this.charge=0; this.count=0;
     this.streak=0;this.trailCount=0;
     this.loop.life=this.sun.life=this.wave.life=this.burst.life=this.time=0;
+    this.relay.hops=this.flash.life=0;this.relay.enemy=null;
     this.message='';this.feedback=0;this.warped=false;this.tap=-1;this.quick=false;
   }
   shift(dx,dz) {
     this.encounters.shift(dx,dz);this.keep.shift(dx,dz);
+    for(const d of this.clouds)if(d.life>0){d.x-=dx;d.z-=dz;}
     this.radiance.shift(dx,dz);
     for(const q of [this.loop,this.sun,this.wave,this.burst])if(q.life>0){q.x-=dx;q.z-=dz;}
+    if(this.relay.hops){this.relay.x-=dx;this.relay.z-=dz;}
+    if(this.flash.life>0){this.flash.x-=dx;this.flash.z-=dz;}
     if(this.sun.life>0){this.sun.ax-=dx;this.sun.az-=dz;}
     for(let i=0;i<this.trailCount;i++){
       this.trails[i].x-=dx;this.trails[i].z-=dz;
@@ -69,8 +80,92 @@ export class Arcana {
       }
     }
   }
+  // Three small, advected volumes. Depth-tested lobes are drawn in the
+  // existing spell batch, after the player's aiming and combat cues.
+  dust(m,x,y,z,r,force){
+    if(r<1.9||force<.12)return;
+    let d=this.clouds[0];
+    for(const c of this.clouds)if(c.life<d.life)d=c;
+    if(d.life>.8&&force<d.power*.7)return;
+    const id=m.meta?.id;
+    d.x=x;d.y=y+.16;d.z=z;d.r=Math.min(9,r);d.power=force;
+    d.age=0;d.life=1.1+1.1*force;d.material=id==='snow'?2:id==='desert'?1:id==='jungle'?3:0;
+    d.vx=0;d.vz=0;
+  }
+  _dust(dt,pw,m,cam){
+    for(const d of this.clouds){
+      if(d.life<=0)continue;
+      const t=dt*clamp(pw.timeAt(d.x,d.z).scale,0,3);
+      d.age+=t;d.life-=t;
+      if(d.life<=0)continue;
+      const wind=pw.windAt(d.x,d.z,this.dustAir)||this.dustAir;
+      const k=Math.min(1,t*3);
+      d.vx+=(clamp(wind[0],-24,24)*.6-d.vx)*k;
+      d.vz+=(clamp(wind[1],-24,24)*.6-d.vz)*k;
+      d.x+=d.vx*t;d.z+=d.vz*t;
+      const phase=d.age/(d.age+d.life);
+      d.y=Math.max(m.solidAt(d.x,d.z)+.14,d.y+(1.-2.35*phase)*t);
+      const dist=Math.hypot(cam.x-d.x,cam.y-d.y,cam.z-d.z);
+      const fade=clamp((dist/d.r-.34)*1.45,0,1)*clamp((130-dist)/25,0,1);
+      if(fade>0)this._show(DUST,d.x,d.y,d.z,d.r,d.material,fade*(.48+.49*d.power),false,phase);
+    }
+  }
   _say(msg){ this.message=msg;this.feedback=1.45; }
   _sound(key,q=1) {this.sound?.spell(key,q,0);}
+  _flash(x,y,z,r,power) {
+    const f=this.flash;
+    f.x=x;f.y=y;f.z=z;f.r=r;f.power=power;f.life=.38;
+  }
+  // A short return stroke can jump through wet ground or iron to the
+  // guardian. Reacquire at discharge so it can dodge. Never hit a second
+  // encounter, revisit an endpoint or duplicate the primary thunder hit.
+  _relay(dt,pw,m) {
+    const q=this.relay;
+    if(!q.hops||(q.wait-=dt)>0)return;
+    q.hops--;
+    const en=this.encounters,b=en.boss,x=q.x,y=q.y,z=q.z;
+    const wet=pw.waterAt(x,z)>.3;
+    const reach=12+10*q.power+(wet?8:0);
+    let tx,ty,tz,conductor='';
+    if(en.active&&b===q.enemy&&b.hp>0&&Math.hypot(x-b.x,z-b.z,y-b.y-b.height*.45)<reach+b.radius){
+      tx=b.x;ty=b.y+b.height*.45;tz=b.z;conductor='enemy';
+    }else if(q.hops){
+      // A single intermediate conductor, chosen for progress toward the
+      // target. Both the tower scan and water probes run once per cast.
+      let best=Infinity;
+      const target=b&&b===q.enemy?b:null;
+      for(let i=0;i<this.keep.n;i++){
+        const stone=this.keep.blocks[i];
+        if(stone.tint>=0||stone.state!==0)continue;
+        const d=Math.hypot(x-stone.x,y-stone.y,z-stone.z);
+        if(d<=q.r+1||d>reach)continue;
+        const score=target?Math.hypot(stone.x-target.x,stone.z-target.z):d;
+        if(score<best){best=score;tx=stone.x;ty=stone.y;tz=stone.z;conductor='iron';}
+      }
+      const angle=target?Math.atan2(target.z-z,target.x-x):q.power;
+      for(let i=0;i<8;i++){
+        const px=x+Math.cos(angle+i*.785398)*reach*.81,pz=z+Math.sin(angle+i*.785398)*reach*.81;
+        if(px<1||pz<1||px>m.size-1||pz>m.size-1)continue;
+        const depth=pw.waterAt(px,pz);
+        if(!(depth>.3))continue;
+        const score=target?Math.hypot(px-target.x,pz-target.z):reach-depth;
+        if(score<best){best=score;tx=px;ty=m.solidAt(px,pz)+depth;tz=pz;conductor='water';}
+      }
+    }
+    if(!conductor){q.hops=0;return;}
+    q.power*=.72;
+    const power=q.power,r=2.4+1.25*power;
+    this._stroke(FORK,.32,x,y,z,.32+.18*power,BLUE,tx-x,ty-y,tz-z);
+    this._stroke(SPRAY,.56,tx,ty,tz,r,BLUE);
+    this.groundImpact?.(tx,ty,tz,r,.37*power,'bolt');
+    if(conductor==='enemy'){
+      en.strike(tx,ty,tz,r,power*(b.weak===6?27:19));
+      q.hops=0;this._say('Chain lightning');
+    }else if(conductor==='iron')this.keep.breakAt(tx,ty,tz,r);
+    if(pw.pulses.some(slot=>slot.t<=0))pw._pulse(.16,tx,tz,r,6,0,0,power*.52,0,ty,1);
+    this._sound('bolt',.4*power);
+    q.x=tx;q.y=ty;q.z=tz;q.wait=.16;
+  }
   // Use the sight ray for masonry. A bounded cone around the reticle
   // accommodates the difference between the chase camera and the hand.
   _target(key,p,c,m,pw,folk,plants,area) {
@@ -81,6 +176,10 @@ export class Arcana {
     const len=Math.hypot(c.dx,c.dz);
     a.ux=len>.0001?c.dx/len:Math.sin(c.yaw);
     a.uz=len>.0001?c.dz/len:-Math.cos(c.yaw);
+    if(key==='lance'&&wildPhysics){
+      const norm=Math.hypot(len,c.dy)||1;
+      a.dx=c.dx/norm;a.dy=c.dy/norm;a.dz=c.dz/norm;
+    }
     const range=t?.hit?Math.hypot(t.x-p.x,t.z-p.z):Infinity;
     const reach=Number.isFinite(range)?clamp(range,4,max):key==='loop'?7:key==='keep'?18:key==='door'?35:60+area*42;
     a.x=clamp(p.x+a.ux*reach,12,m.size-12);
@@ -94,7 +193,12 @@ export class Arcana {
     if(free)return;
     a.tree=false;
     if(t.hit&&range<=max){a.x=t.x;a.y=t.y;a.z=t.z;a.tree=t.what===3;}
-    const hit=this.keep.ray(c,Math.min(max,t.hit?t.dist+.1:max));
+    const limit=Math.min(max,t.hit?t.dist+.1:max);
+    let hit=this.keep.ray(c,limit);
+    if(this.strata?.visible.length){
+      const rock=this.strata.ray(c,hit||limit);
+      if(rock<(hit||limit))hit=rock;
+    }
     if(hit){
       a.x=c.x+hit*c.dx;a.y=c.y+hit*c.dy;a.z=c.z+hit*c.dz;a.tree=false;
       return;
@@ -152,10 +256,13 @@ export class Arcana {
         x=hit.x;z=hit.z;y=m.solidAt(x,z);tree=false;
       }
     }
-    const floor=m.solidAt(x,z),tint=sky?BLUE:WARM;
+    const floor=m.solidAt(x,z),depth=wildPhysics?pw.waterAt(x,z):0;
+    const wet=depth>.3&&y<=floor+depth+1.2,tint=sky||wet?BLUE:WARM;
+    const surface=wet?floor+depth:floor;
+    if(wildPhysics)this.groundImpact?.(x,y,z,r,power,sky?'bolt':'sun');
     // Direct damage once. The strike also conducts through the normal
     // lightning system, and Sunfall leaves a real, extinguishable fire.
-    this.encounters.strike(x,y,z,r,power*(sky?48:62));
+    const direct=this.encounters.strike(x,y,z,r,power*(sky?48:62));
     if(sky){
       const h=36+power*24;
       this._stroke(BOLT,.5,x,y+h,z,.5+.7*power,BLUE,0,-h,0);
@@ -164,17 +271,29 @@ export class Arcana {
         this._stroke(BOLT,.32,x,y+.9,z,.32+.21*power,BLUE,dx,
           m.solidAt(x+dx,z+dz)-y-.68,dz,.04+.025*i,.78);
       }
+      if(wildPhysics&&power>=.68){
+        const q=this.relay,b=this.encounters.boss;
+        const limit=(pw.thunder[pw.thunder.length-1].hit||5)+(b?.radius||0);
+        q.enemy=!direct&&b&&Math.hypot(x-b.x,z-b.z)>limit?b:null;
+        q.x=x;q.y=wet?floor+depth+.3:y+.5;q.z=z;q.power=power;q.r=r;q.hops=2;q.wait=.14;
+      }
+    }else if(wet){
+      // Water quenches the incendiary brush. The pressure front still
+      // propagates and catches loose stones at the shoreline.
+      y=surface;
+      pw._pulse(.73,x,z,r*1.52,15,0,0,.68*power,0,y,0,undefined,undefined,2.24*r);
     }else{
       const heat=pw._pulse(1+1.15*power,x,z,r,2,0,0,7700*power,1,floor,1);
       heat.tag='burst';heat.ride=null;
       pw._pulse(.92,x,z,r*1.85,15,0,0,.94*power,0,floor,0,undefined,undefined,2.4*r);
     }
     this._fracture(x,y,z,r,false,pw,m,folk,tree);
-    pw.sword._fxAdd(FX_RING,.72,sky?1:2,1.45,x,floor+.45,z,1.75*r,0,0);
+    if(wildPhysics)this._stroke(SPRAY,.98,x,surface+.3,z,.82*r,tint);
+    pw.sword._fxAdd(FX_RING,.72,sky||wet?1:2,1.45,x,surface+.45,z,1.75*r,0,0);
     pw.sword._fxAdd(FX_SPARKS,.65,2,1.2,x,y,z,x,y+r,z);
-    this._stroke(DOME,.93,x,floor+.45,z,1.58*r,tint,0,0,0,.045,.81);
+    this._stroke(DOME,.93,x,surface+.45,z,1.58*r,tint,0,0,0,.045,.81);
     this._stroke(EMBERS,1.24,x,y+.5,z,.54*r,tint);
-    Object.assign(this.burst,{x,y:Math.max(y,floor+.8),z,r,life:.68,sky,power});
+    Object.assign(this.burst,{x,y:Math.max(y,surface+.8),z,r,life:.68,sky,wet,power});
     pw.shake=Math.max(pw.shake,.45*power*clamp(1-Math.hypot(x-p.x,z-p.z)/110,0,1));
     this._sound('impact',power);
   }
@@ -206,12 +325,16 @@ export class Arcana {
       this._impact(p,pw,m,folk,x,y,z,2.8+(8+3*area)*q,q,true,a.tree);
     }else if(key==='wave'){
       Object.assign(this.wave,{life:1.8,x:p.x,y:p.y,z:p.z,ux:a.ux,uz:a.uz,
-        hit:false,area,breached:false,step:0});
+        hit:false,area,breached:false,step:0,scorched:false});
     }else if(key==='shear'){
       const r=5+area*8,seam=Math.max(m.solidAt(x,z)+.95,y);
       this._stroke(SLASH,.41,x-a.uz*r,seam,z+a.ux*r,1.2,WARM,2*a.uz*r,0,-2*a.ux*r);
       this._stroke(EMBERS,.65,x,seam,z,.46*r,WARM,0,0,0,.09);
       sw._fxAdd(FX_SPARKS,.48,2,.9,x-a.uz*r,seam,z+a.ux*r,x+a.uz*r,seam,z-a.ux*r);
+      if(wildPhysics){
+        this.groundImpact?.(x,seam,z,.56*r,.52,'shear');
+        this._flash(x,seam,z,1.8*r,2.8);
+      }
       this._fracture(x,seam,z,r,true,pw,m,folk);
       en.strike(x,y,z,r,28);
     }else if(key==='lance'){
@@ -221,6 +344,19 @@ export class Arcana {
       if(volley)this._stroke(PRISM,.39,hx,hy,hz,.24,CRIMSON,x-hx,y-hy,z-hz);
       this._stroke(EMBERS,.36,x,y,z,volley?3:1.5,CRIMSON);
       sw._fxAdd(FX_SPARKS,.3,1,.6,x,y,z,x,y+1,z);
+      if(wildPhysics){
+        if(volley){
+          // Let the existing third pulse of a held Lance cut a channel.
+          const r=2+6*area;
+          const length=this.bore?.(x,y,z,a.dx,a.dy,a.dz,r,q)||0;
+          for(let d=6;d<length;d+=8){
+            const tx=x+a.dx*d,tz=z+a.dz*d;
+            this._stroke(SPRAY,.7,tx,m.solidAt(tx,tz)+.23,tz,r,CRIMSON,0,0,0,.008*d);
+          }
+          this._stroke(SPRAY,.55,x,y,z,4,CRIMSON);
+          pw._pulse(.39,x,z,7,15,0,0,.52,0,y,0,undefined,undefined,24);
+        }
+      }
       en.strike(x,y,z,1.7+area,volley?17:10);
       if(volley)this._fracture(x,y,z,3.5+area,false,pw,m,folk,a.tree);
       else this.keep.breakAt(x,y,z,1.4,true);
@@ -235,6 +371,11 @@ export class Arcana {
     w.y=m.solidAt(w.x,w.z);
     const u=1-w.life/1.8,half=4+(5+5*w.area)*(2*u-u*u);
     const en=this.encounters,b=en.boss;
+    if(wildPhysics&&!w.scorched&&u>=.21){
+      w.scorched=true;
+      this.groundImpact?.(w.x,w.y,w.z,half*.72,.45,'wave');
+      this._stroke(SPRAY,.72,w.x,w.y+.35,w.z,half*.69,WARM);
+    }
     this._show(WALL,w.x,w.y+.3,w.z,half,WARM,Math.min(1,w.life*5),false,u,w.ux,0,w.uz);
     // Sweep a strip between the old and new edges. Use the nearest point
     // rather than a sphere to avoid hitting a boss in front of the flames.
@@ -261,10 +402,11 @@ export class Arcana {
     }
   }
   _travel(dt,p,pw,m,folk) {
+    if(wildPhysics)this._relay(dt,pw,m);
     const s=this.sun,w=this.wave,l=this.loop,b=this.burst;
     if(b.life>0){
       b.life-=dt;const k=Math.max(0,b.life/.68);
-      this._show(FLARE,b.x,b.y,b.z,b.r*(1.08-k*.65),b.sky?BLUE:WARM,k*k,false,1-k);
+      this._show(FLARE,b.x,b.y,b.z,b.r*(1.08-k*.65),b.sky||b.wet?BLUE:WARM,k*k,false,1-k);
       pw.shake=Math.max(pw.shake,.32*b.power*k**6*clamp(1-Math.hypot(b.x-p.x,b.z-p.z)/110,0,1));
     }
     if(s.life>0){
@@ -362,6 +504,10 @@ export class Arcana {
       // Dash contact can occur before its destination. Ring impacts are
       // already drawn around their true expanding front.
       const x=en._ix,y=en._iy,z=en._iz,r=Math.min(10,w.r+1.8);
+      if(wildPhysics&&!en.parry&&w.kind!=='ring'){
+        this.groundImpact?.(x,y,z,.88*r,w.kind==='meteor'||w.kind==='stomp'?.83:.42,'boss');
+        this._stroke(SPRAY,.66,x,y+.17,z,.68*r,tint);
+      }
       this.keep.breakAt(x,y,z,w.r);
       if(w.kind!=='ring'){
         this._stroke(DOME,.56,x,y+.38,z,r,tint,0,0,0,0,.58);
@@ -375,12 +521,22 @@ export class Arcana {
       this._stroke(EMBERS,.85,b.x,faceY,b.z,4.8,WARM,0,0,0,.21);
       this._stroke(DOME,.64,b.x,faceY,b.z,6,WARM,0,0,0,.24,.55);
       pw.shake=Math.max(pw.shake,.17);
-      this._say('Counter');this._sound('parry');en.guard=0;
+      const perfect=wildPhysics&&en.guard>1.15;
+      if(wildPhysics){
+        this._flash(p.x,p.y+1,p.z,11,perfect?4:2);
+        if(perfect){
+          this.cool.guard=Math.min(this.cool.guard,1.7);
+          this._stroke(SPRAY,.72,p.x,p.y+.12,p.z,3.7,WARM);
+          pw._pulse(.4,p.x,p.z,9,15,0,0,.61,0,p.y,0,undefined,undefined,31);
+        }
+      }
+      this._say(perfect?'Perfect counter · Guard recharges faster':'Counter');this._sound('parry');en.guard=0;
     }
   }
   update(dt,input,p,c,m,pw,folk,plants) {
     const key=input.spell||'',pad=input.cast,en=this.encounters;
     this.count=0;this.time+=dt;this.feedback-=dt;this.warped=false;this.tap=-1;
+    if(this.flash.life>0)this.flash.life-=dt;
     this.keep.swordCuts(pw.sword,folk);
     for(const k in this.cool)if(this.cool[k]>0)this.cool[k]=Math.max(0,this.cool[k]-dt);
     en.guard=Math.max(0,en.guard-dt);
@@ -404,7 +560,7 @@ export class Arcana {
       }
     }
     this._travel(dt,p,pw,m,folk);
-    this.keep.step(dt,m,this.loop,p,pw);
+    this.keep.step(dt,m,this.loop,p,pw,folk);
     const k=this.keep;
     if(k.impact>0){
       const floor=m.solidAt(k.ix,k.iz);
@@ -417,6 +573,7 @@ export class Arcana {
     if(en.guard>0)this._show(SHIELD,p.x,p.y+1,p.z,1.8,WARM,Math.min(1,en.guard*4),false,1-en.guard/1.5);
     if(en.active)this._duel(p,pw);
     this._traces(dt);
+    if(wildPhysics)this._dust(dt,pw,m,c);
     return this.feedback>0?this.message:'';
   }
   // Borrow the existing reflective light only when the player's own
@@ -424,9 +581,13 @@ export class Arcana {
   spill(map){
     const lamp=this.radiance,b=this.burst;
     let x,y,z,r,power=0;
-    if(!b.sky && b.life>0){
+    if(!b.sky && !b.wet && b.life>0){
       const k=b.life/.68;
       x=b.x;y=b.y+1.7;z=b.z;r=2.8*b.r;power=9*b.power*k*k;
+    }
+    const f=this.flash;
+    if(f.life>0&&power<f.power*(f.life/.38)**2){
+      power=f.power*(f.life/.38)**2;x=f.x;y=f.y;z=f.z;r=f.r;
     }
     for(let i=0;i<this.count;i++){
       const e=this.effects[i];
