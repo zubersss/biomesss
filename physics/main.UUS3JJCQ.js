@@ -2,6 +2,9 @@ import {
   ABILITIES,
   ABILITY_NAMES,
   AIR_MOTION,
+  BALL_DRIFT,
+  BALL_HELD,
+  BALL_THROW,
   BANK,
   BENDW,
   BOLT,
@@ -174,6 +177,7 @@ import {
   meadowLight,
   meadowReach,
   meadowTone,
+  million,
   mobileLand,
   motes,
   mul,
@@ -238,11 +242,12 @@ import {
   widths,
   wild,
   wildHerd,
+  wildPhysics,
   wildlife,
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.JNBWVPXH.js";
+} from "./chunk.OYLF7M5I.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -4333,29 +4338,29 @@ function iterateOverTriangles_indirect(offset, count, bvh, intersectsTriangleFun
 }
 
 // node_modules/three-mesh-bvh/src/core/cast/raycast.generated.js
-function raycast(bvh, root, materialOrSide, ray, intersects, near, far) {
+function raycast(bvh, root, materialOrSide, ray, intersects2, near, far) {
   BufferStack.setBuffer(bvh._roots[root]);
   if (intersectsNodeBounds(0, BufferStack.float32Array, ray, near, far)) {
-    _raycast(0, bvh, materialOrSide, ray, intersects, near, far);
+    _raycast(0, bvh, materialOrSide, ray, intersects2, near, far);
   }
   BufferStack.clearBuffer();
 }
-function _raycast(nodeIndex32, bvh, materialOrSide, ray, intersects, near, far) {
+function _raycast(nodeIndex32, bvh, materialOrSide, ray, intersects2, near, far) {
   const { float32Array, uint16Array, uint32Array } = BufferStack;
   const nodeIndex16 = nodeIndex32 * 2;
   const isLeaf = IS_LEAF(nodeIndex16, uint16Array);
   if (isLeaf) {
     const offset = OFFSET(nodeIndex32, uint32Array);
     const count = COUNT(nodeIndex16, uint16Array);
-    intersectTris(bvh, materialOrSide, ray, offset, count, intersects, near, far);
+    intersectTris(bvh, materialOrSide, ray, offset, count, intersects2, near, far);
   } else {
     const leftIndex = LEFT_NODE(nodeIndex32);
     if (intersectsNodeBounds(leftIndex, float32Array, ray, near, far)) {
-      _raycast(leftIndex, bvh, materialOrSide, ray, intersects, near, far);
+      _raycast(leftIndex, bvh, materialOrSide, ray, intersects2, near, far);
     }
     const rightIndex = RIGHT_NODE(nodeIndex32, uint32Array);
     if (intersectsNodeBounds(rightIndex, float32Array, ray, near, far)) {
-      _raycast(rightIndex, bvh, materialOrSide, ray, intersects, near, far);
+      _raycast(rightIndex, bvh, materialOrSide, ray, intersects2, near, far);
     }
   }
 }
@@ -4742,29 +4747,29 @@ function refit_indirect(bvh, nodeIndices = null) {
 }
 
 // node_modules/three-mesh-bvh/src/core/cast/raycast_indirect.generated.js
-function raycast_indirect(bvh, root, materialOrSide, ray, intersects, near, far) {
+function raycast_indirect(bvh, root, materialOrSide, ray, intersects2, near, far) {
   BufferStack.setBuffer(bvh._roots[root]);
   if (intersectsNodeBounds(0, BufferStack.float32Array, ray, near, far)) {
-    _raycast2(0, bvh, materialOrSide, ray, intersects, near, far);
+    _raycast2(0, bvh, materialOrSide, ray, intersects2, near, far);
   }
   BufferStack.clearBuffer();
 }
-function _raycast2(nodeIndex32, bvh, materialOrSide, ray, intersects, near, far) {
+function _raycast2(nodeIndex32, bvh, materialOrSide, ray, intersects2, near, far) {
   const { float32Array, uint16Array, uint32Array } = BufferStack;
   const nodeIndex16 = nodeIndex32 * 2;
   const isLeaf = IS_LEAF(nodeIndex16, uint16Array);
   if (isLeaf) {
     const offset = OFFSET(nodeIndex32, uint32Array);
     const count = COUNT(nodeIndex16, uint16Array);
-    intersectTris_indirect(bvh, materialOrSide, ray, offset, count, intersects, near, far);
+    intersectTris_indirect(bvh, materialOrSide, ray, offset, count, intersects2, near, far);
   } else {
     const leftIndex = LEFT_NODE(nodeIndex32);
     if (intersectsNodeBounds(leftIndex, float32Array, ray, near, far)) {
-      _raycast2(leftIndex, bvh, materialOrSide, ray, intersects, near, far);
+      _raycast2(leftIndex, bvh, materialOrSide, ray, intersects2, near, far);
     }
     const rightIndex = RIGHT_NODE(nodeIndex32, uint32Array);
     if (intersectsNodeBounds(rightIndex, float32Array, ray, near, far)) {
-      _raycast2(rightIndex, bvh, materialOrSide, ray, intersects, near, far);
+      _raycast2(rightIndex, bvh, materialOrSide, ray, intersects2, near, far);
     }
   }
 }
@@ -5297,7 +5302,7 @@ var MeshBVH = class _MeshBVH extends GeometryBVH {
    * @param {Array<Intersection>} [intersects=[]]
    * @returns {Array<Intersection>}
    */
-  raycastObject3D(object, raycaster, intersects = []) {
+  raycastObject3D(object, raycaster, intersects2 = []) {
     const { material } = object;
     if (material === void 0) {
       return;
@@ -5313,18 +5318,18 @@ var MeshBVH = class _MeshBVH extends GeometryBVH {
       let hit = this.raycastFirst(_ray, material, near, far);
       hit = convertRaycastIntersect(hit, object, raycaster);
       if (hit) {
-        intersects.push(hit);
+        intersects2.push(hit);
       }
     } else {
       const hits = this.raycast(_ray, material, near, far);
       for (let i = 0, l = hits.length; i < l; i++) {
         const hit = convertRaycastIntersect(hits[i], object, raycaster);
         if (hit) {
-          intersects.push(hit);
+          intersects2.push(hit);
         }
       }
     }
-    return intersects;
+    return intersects2;
   }
   /**
    * Refit the node bounds to the current triangle positions. This is quicker than regenerating
@@ -5360,12 +5365,12 @@ var MeshBVH = class _MeshBVH extends GeometryBVH {
    */
   raycast(ray, materialOrSide = FrontSide, near = 0, far = Infinity) {
     const roots = this._roots;
-    const intersects = [];
+    const intersects2 = [];
     const raycastFunc = this.indirect ? raycast_indirect : raycast;
     for (let i = 0, l = roots.length; i < l; i++) {
-      raycastFunc(this, i, materialOrSide, ray, intersects, near, far);
+      raycastFunc(this, i, materialOrSide, ray, intersects2, near, far);
     }
-    return intersects;
+    return intersects2;
   }
   /**
    * Returns the first raycast hit in the model. This is typically much faster than returning
@@ -5665,6 +5670,22 @@ var TerrainCollision = class {
     this.busy = false;
     this.clear();
   }
+  // A sample on a tile seam is shared by both neighbours. Only retire
+  // those tiles, and reject a stale worker result if that tile was pending.
+  invalidate(i, j, w, h) {
+    if (!this.worker) return;
+    const x0 = Math.floor((i - 1) / SIDE), x1 = Math.floor((i + w - 1) / SIDE);
+    const z0 = Math.floor((j - 1) / SIDE), z1 = Math.floor((j + h - 1) / SIDE);
+    for (let z = z0; z <= z1; z++) for (let x = x0; x <= x1; x++) {
+      const id = key(x, z), t = this.tiles.get(id);
+      if (t) {
+        t.geometry.dispose();
+        this.tiles.delete(id);
+      }
+      if (this.busy && this.pending === id) this.generation++;
+    }
+    this.request();
+  }
   update(x, z) {
     if (!this.worker) return;
     const cx = Math.floor((x - this.half) / this.span), cz = Math.floor((z - this.half) / this.span);
@@ -5691,6 +5712,7 @@ var TerrainCollision = class {
         for (let k = 0; k <= SIDE; k++) heights3[j * (SIDE + 1) + k] = ground[offset + Math.min(n - 1, x * SIDE + k)];
       }
       this.busy = true;
+      this.pending = key(x, z);
       this.worker.postMessage({ x, z, cell, heights: heights3, side: SIDE, generation: this.generation }, [heights3.buffer]);
       break;
     }
@@ -5734,6 +5756,11 @@ var TerrainCollision = class {
   // Never stop on a removed ridge or a cut. The normal height checks still run for
   // sand and ice built above the base terrain, and while the next tile is pending.
   cameraLimit(x, y, z, dx, dy, dz, length, pad) {
+    if (this.strata?.visible.length) {
+      for (let d2 = 0.8; d2 < length; d2 += 0.4) {
+        if (this.strata.block(x + dx * d2, y + dy * d2, z + dz * d2, pad)) return Math.max(0.8, d2 - 0.4);
+      }
+    }
     const d = this.crossing(x, y - pad, z, dx, dy, dz, length);
     if (d < length && this.heightAt(x + dx * d, z + dz * d) + pad + 0.06 >= y + dy * d) return Math.max(0.8, d - 0.14);
     return length;
@@ -8700,9 +8727,9 @@ var CloudBodies = class {
   constructor(seeds) {
     this.seeds = seeds;
     seeds.bodies = this;
-    const N4 = FREE_MAX, f = () => new Float32Array(N4);
+    const N5 = FREE_MAX, f = () => new Float32Array(N5);
     this.n = 0;
-    this.home = new Int32Array(N4);
+    this.home = new Int32Array(N5);
     this.vx = f();
     this.vz = f();
     this.y = f();
@@ -8724,13 +8751,13 @@ var CloudBodies = class {
     this.ice = f();
     this.iceT = f();
     this.fl0 = f();
-    this.onlyF = new Uint8Array(N4);
-    this.splitF = new Uint8Array(N4);
+    this.onlyF = new Uint8Array(N5);
+    this.splitF = new Uint8Array(N5);
     this.hot = new Float32Array(8);
     this.hotP = new Float32Array(2);
     this.life = f();
     this.shedT = f();
-    this.isP = new Uint8Array(N4);
+    this.isP = new Uint8Array(N5);
     this.formed = [];
     this.ballHeld = false;
     this.fed = 0;
@@ -10374,9 +10401,10 @@ var carriedSlot = (
   }
 `
 );
-var carryStep = (
-  /* wgsl */
-  `
+function carrySource(fused) {
+  return (
+    /* wgsl */
+    `
   let ball=U.ball; let hold=U.hold; let travel=U.travel;
   let loose=pt.life<=0.;
   let bound=pt.life>=16.;
@@ -10429,7 +10457,12 @@ var carryStep = (
     let petals=clamp(1.55*growth.x*growth.y*(1.-clamp(growth.z,0.,1.)),0.,.63);
     if(cover.z>.0001){material=3.;}
     if(birthBall && grass>.02 && pick<min(.98,grass*1.65)){material=15.;}
-    if(pick<petals){material=11.;}
+    ${fused ? `// Keep blade, seed and open-flower probabilities independent.
+    // The Wind branch deliberately retains its original pickup.
+    if(birthBall){
+      if(material==15. && fract(r*269.)>.84){material=select(1.,3.,cover.z>.0001);}
+      if(fract(r*113.71)<min(.24,petals)){material=11.;}
+    }else if(pick<petals){material=11.;}` : "if(pick<petals){material=11.;}"}
     if(cover.x>.015 && cover.x>=cover.y && grass<.1){material=1.;}
     if(cover.y>.002 && cover.y>cover.x){material=2.;}
     if(sf.y>.06){material=select(14.,2.,textureSampleLevel(tV,sLin,uv,0.).z>.01);}` : `if(grass>.02 || growth.x>.01){
@@ -10502,7 +10535,8 @@ var carryStep = (
     let peel=select(0.,smoothstep(.55,3.4,travel.w),drift);
     let twist=dot(offset.xz,vec2f(.66,-.72))/r;
     let ridge=clamp((twist*twist-.29)*lat*2.4,-1.,1.);
-    let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21)${surge ? "*select(1.,1.+.26*hold.y,dune)" : ""};
+    ${fused ? `let reach=r*pow(max(.0001,j),.333333)*
+      (.79+.203*j+ridge*.037+peel*(.13+.26*h)*select(1.,.35,kind==2));` : `let reach=r*sqrt(.08+.92*j)*(1.+ridge*(.075+.21*peel)+peel*.21)${surge ? "*select(1.,1.+.26*hold.y,dune)" : ""};`}
     if(drift){
       let grit=kind==1 || kind==14;
       let delay=.63+1.68*h+.78*(1.-j)+select(0.,.35,kind==2);
@@ -10511,9 +10545,14 @@ var carryStep = (
         // The centre displacement uses world time. A slowed particle
         // must not turn this into a launch proportional to 1/localTime.
         let breeze=travel.xyz/max(dt,.001);
+        ${fused ? `let slip=(.56+1.28*fract(own*37.1))*select(1.,.54,kind==2);
+        let lift=select((h-.39)*1.41,-.68-1.38*j,grit);
+        // Release is an impulse only. The ordinary kernel owns this
+        // frame's unconstrained position update.
+        pt.vel=.42*pt.vel+breeze*(.34+.35*j)+radial*slip+vec3f(0.,lift,0.);` : `
         let slip=mix(1.4,6.7,fract(own*37.1));
         let lift=select((h-.34)*3.5,-3.-2.*j,grit);
-        pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);
+        pt.vel=.54*pt.vel+breeze*(.22+2.2*j*j)+radial*slip+vec3f(0.,lift,0.);`}
         pt.life=select(1.9+2.4*own,${surge ? "select(.83+.87*own,1.35+1.68*j,dune)" : ".83+.87*own"},grit);
         parts[i]=pt;
         return;
@@ -10533,7 +10572,7 @@ var carryStep = (
     rate=(4.4+5.6*grip);
     up=(reach*lat-offset.y)*rate;
     omega=mix(1.35+.42*own,3.2,1.-proximity)*select(1.,${swarm ? ".63-.33*peel" : ".35"},drift);
-    ${surge ? `if(dune && !drift){
+    ${surge && !fused ? `if(dune && !drift){
       // Faster inner layers, with a looser skirt tumbling over them.
       omega+=.93*(1.-j)+.55*hold.y;
       up+=1.3*twist*(.4+j);
@@ -10605,7 +10644,11 @@ var carryStep = (
   pt.pos=pos;pt.life=select(life,16.+life,packed);pt.vel=v;
   pt.kind=-pt.kind;
 `
-);
+  );
+}
+var carryFusion = wildPhysics && swarm && surge;
+var carryStep = carrySource(carryFusion);
+var legacyCarry = (source) => source.replace(carryStep, carrySource(false));
 
 // src/gpu/wgsl/lantern.js
 var LANTERN = (
@@ -11455,11 +11498,12 @@ fn fogBanks(col : vec3f, view : vec3f, dist : f32) -> vec3f {
 // src/gpu/powder-clock.js
 var BASE_POOL = 65536;
 var BANKS = longDrift ? 4 : 1;
-var BANK_SIZE = longDrift ? 125e3 : fineDust ? 102400 : 0;
+var BANK_SIZE = longDrift ? million ? 25e4 : 125e3 : fineDust ? 102400 : 0;
 var POWDER_COUNT = BANK_SIZE * BANKS;
+var MOTION_BANKS = wildPhysics && grainFlow ? BANKS : 0;
 var RESIDENT = longDrift ? 128 : 0;
 var DRAW_BANK = longDrift ? 25600 : BANK_SIZE;
-var SAMPLE_ADVANCE = 521;
+var SAMPLE_ADVANCE = longDrift && million ? 1042 : 521;
 var DRIFT_TIME = longDrift ? 30 : 3.2;
 var PowderClock = class {
   constructor() {
@@ -11527,6 +11571,7 @@ function clearCounts(enc, buf, step2) {
   else {
     enc.clearBuffer(buf, 0, 128);
     enc.clearBuffer(buf, 128 + 8 * (step2 % BANKS), 8);
+    if (MOTION_BANKS) enc.clearBuffer(buf, 128 + 8 * BANKS + 4 * (step2 % BANKS), 4);
   }
 }
 function drawPowder(pass, sim) {
@@ -11544,8 +11589,63 @@ function drawPowder(pass, sim) {
 }
 
 // src/gpu/wgsl/drift.js
+var ringImpacts = typeof location === "undefined" || new URLSearchParams(location.search).get("impact") !== "0";
+var grainResponse = (
+  /* wgsl */
+  `
+// The CPU has already selected a brush, a fog patch and a running front.
+// Share their uniforms across the bank, with no per-grain searches or
+// extra textures. Soft debris catches a rising column faster than grit.
+let selected=U.probes[1].zw;
+if(selected.x>0.){
+  let brush=U.brushes[u32(selected.x)-1u];
+  let k=brush.p.w;
+  let dist=strokeDist(brush,q);
+  let height=abs(p.pos.y-brush.e.z);
+  let near=areaOf(height,max(6.,1.15*brush.p.z));
+  let fraction=areaOf(dist,brush.p.z)*select(near,1.,k==7.);
+  if(fraction>0.){
+    let step=dt*fraction;
+    let power=brush.d.z;
+    if(k==2. && brush.d.w<2.5){
+      let draft=step*min(1.,power*.0016)*select(15.+9.*b,3.,heavy);
+      p.vel.y+=draft;
+    }else if(k==3. || k==7.){
+      // Surge entrains the light fraction, while rain washes it down.
+      let water=step*min(1.,power*3.5);
+      let jet=brush.d.xy*select(12.,6.,heavy);
+      p.vel=mix(p.vel,vec3f(jet.x,-3.8,jet.y),min(.8,water*3.));
+    }else if(k==5.){
+      let frost=step*clamp(.35+.65*brush.d.w,0.,1.);
+      p.vel*=1.-min(.84,frost*select(3.,6.,material==2. || material==6.));
+    }else if(k==6.){
+      let away=q-brush.p.xy;
+      let side=away/max(.35,length(away));
+      p.vel+=vec3f(side.x,.46+.42*j,side.y)*(step*min(1.3,power)*select(39.,21.,heavy));
+    }else if(k==9. && (material==5. || material>=8.)){
+      p.vel.y+=step*min(1.,power)*(7.+5.*c);
+    }
+  }
+}
+if(selected.y>0. && !heavy){
+  let mist=U.fogs[u32(selected.y)-1u];
+  let damp=areaOf(distance(q,mist.xy),mist.z)*clamp(mist.w,0.,1.)*dt;
+  p.vel*=1.-.93*damp;
+  p.vel.y-=1.15*damp;
+}
+${ringImpacts ? `if(U.world.w>0.){
+  let pulse=U.brushes[u32(U.world.w)-1u];
+  // Leave directed wind fans to powerWind. Only circular shocks lift
+  // settled grit, and only where their moving crest crosses the grain.
+  if(pulse.e.w<=0.){
+    let shock=ringForce(pulse,q);
+    p.vel+=vec3f(shock.x,.54*shock.z,shock.y)*(dt*select(27.,15.,heavy));
+  }
+}` : ""}
+`
+);
 var CLOCK_HZ = 3840;
-var driftStep = (shared, flow = grainFlow, contact = flow && grainContact) => (
+var driftStep = (shared, flow = grainFlow, contact = flow && grainContact, fused = wildPhysics && flow) => (
   /* wgsl */
   `
 var<workgroup> living:atomic<u32>;
@@ -11572,10 +11672,10 @@ ${flow ? `fn grainStamp(kind:f32,dt:f32,hit:bool)->f32{
   let ticks=u32(round(dt*${CLOCK_HZ}.));
   return bitcast<f32>((bitcast<u32>(kind)&0xfffff800u) | ticks | select(0u,1024u,hit));
 }` : ""}
-// One workgroup owns at most 64 grains. Its two local counters fit
-// comfortably in a single word. The global counters remain full u32s.
-fn countLive(locked:bool){
-  ${grainMotion ? "atomicAdd(&living,select(1u,65537u,locked));" : `atomicAdd(&living,1u);
+// Each workgroup owns at most 64 grains. A byte each for live, moving
+// and constrained avoids another contended atomic on every lane.
+fn countLive(locked:bool${fused ? ",moving:bool" : ""}){
+  ${fused ? "atomicAdd(&living,select(1u,65537u,locked)+select(0u,256u,moving));" : grainMotion ? "atomicAdd(&living,select(1u,65537u,locked));" : `atomicAdd(&living,1u);
   if(locked){atomicAdd(&boundGrains,1u);}`}
 }
 fn driftGrain(local:u32, bank:u32){
@@ -11631,7 +11731,7 @@ fn driftGrain(local:u32, bank:u32){
     p.pos.y=max(p.pos.y,bil(tH,p.pos.xz).x+.22+.7*b);
     p.life=MOTE;
     parts[i]=p;
-    atomicAdd(&living,1u);
+    ${fused ? "countLive(false,dot(p.vel,p.vel)>.01);" : "atomicAdd(&living,1u);"}
     return;
   }
   if(fresh){
@@ -11652,7 +11752,11 @@ fn driftGrain(local:u32, bank:u32){
     var mat=7.; // exposed earth
     if(loose.z>.0001){mat=3.;}
     if(grass>.02 && c<min(1.,grass*1.7)){mat=select(3.,4.,useBall);}
-    if(j<min(.62,bloom.x*bloom.y*(1.-bloom.z)*1.36)){
+    ${fused ? `// Clippings are mixed with litter and earth. A flower must
+    // actually be open on this patch to supply petals or pollen.
+    if(useBall && mat==4. && a>.84){mat=select(7.,3.,loose.z>.0001);}
+    let flowerShare=select(.62,.24,useBall);` : "let flowerShare=.62;"}
+    if(j<min(flowerShare,bloom.x*bloom.y*(1.-bloom.z)*1.36)){
       let kind=round(textureLoad(tKind,cell,0).x*255.);
       mat=select(5.,select(8.,9.,kind>=3.),kind>0.);
     }
@@ -11670,7 +11774,7 @@ fn driftGrain(local:u32, bank:u32){
   if(rate.y>.3 || dt<=0.){
     if(fresh){parts[i].life=0.;return;}
     ${flow ? "parts[i].kind=grainStamp(p.kind,0.,false);" : ""}
-    countLive(p.life>=VORTEX);
+    countLive(p.life>=VORTEX${fused ? ",false" : ""});
     return;
   }
   let material=floor(p.kind);
@@ -11694,9 +11798,40 @@ fn driftGrain(local:u32, bank:u32){
   var shed=(.28+3.12*c+.18*a)*select(1.,.78,heavy);
   if(sand){shed*=1.-.43*b;}
   if(snow){shed=1.45+.28*floor(6.*(1.-b))+.48*c;}
+  ${fused ? `// The outside of the mass has less support. Grit drains out
+  // of the lower hemisphere first. A compact core of snow hangs on.
+  if(heavy){shed=max(.21,shed*(1.08-.27*b)+.31*(a-.5));}
+  if(snow){shed=min(3.49,shed+.15*(.5-b));}` : ""}
   let peel=drift && U.travel.w>shed;` : "let peel=drift && U.travel.w>(.28+3.12*c+.18*a)*select(1.,.78,heavy);"}
   var light=.58;
   if(caught && !peel){
+    ${fused ? `// Wild's solid sphere. Keep volume radius, latitude, azimuth and
+    // launch patch independent. The angular step is a unit rotation in
+    // the translating frame, so a held ball cannot gain radial energy.
+    let radius3=max(.1,ball.w);
+    let d=max(.001,length(offset.xz));
+    let dir=select(offset.xz/d,vec2f(1.,0.),d<=.001);
+    let latitude=2.*a-1.;
+    let spread=select(0.,smoothstep(.31,3.48,U.travel.w),drift);
+    let cling=select(select(.81,1.35,material==1.),.31,material==2.);
+    let halfTurn=.5*dt*min(.80+1.56*(1.-b)+.83*j,16./d)*(1.-.55*spread);
+    let sine=2.*halfTurn/(1.+halfTurn*halfTurn);
+    let axis=dir*(1.-halfTurn*sine)+vec2f(-dir.y,dir.x)*sine;
+    let lat=latitude+.12*(axis.x-axis.y)*(1.-latitude*latitude);
+    let ripple=(axis.x*axis.y+.33*lat)*.071;
+    let shell=radius3*pow(max(.0001,b),.333333)*
+      (.79+.215*b+b*ripple+.041*(j-.5)+cling*spread*(.16+.27*j));
+    let goal=shell*sqrt(max(0.,1.-lat*lat));
+    let k=1.-exp(-dt*(6.4+6.*U.hold.y));
+    let radial=d+clamp((goal-d)*k,-dt*(27.+20.*c),dt*21.);
+    let vertical=clamp((lat*shell-offset.y)*k,-dt*23.,dt*23.);
+    let relative=vec3f(axis.x*radial-offset.x,vertical,axis.y*radial-offset.z);
+    let chord=relative+shift;
+    p.pos+=chord;
+    p.vel=chord/dt;
+    p.life=select(PACKED,44.,mode==3.);
+    let n=vec3f(axis.x*sqrt(max(0.,1.-lat*lat)),lat,axis.y*sqrt(max(0.,1.-lat*lat)));
+    light=clamp(.31+.21*lat+.29*dot(n,U.sun.xyz)+.13*j+.058*b,.055,.95);` : `
     let lat=2.*a-1.;
     let r=max(.1,ball.w);
     let d=max(.001,length(offset.xz));
@@ -11718,7 +11853,7 @@ fn driftGrain(local:u32, bank:u32){
     p.vel=(motion+shift)/dt;
     p.life=${grainMotion ? "select(PACKED,44.,mode==3.)" : "PACKED"};
     let n=vec3f(axis.x,lat,axis.y);
-    light=clamp(.36+.17*lat+.26*dot(n,U.sun.xyz)+.16*wave*b+.13*j,.055,.98);
+    light=clamp(.36+.17*lat+.26*dot(n,U.sun.xyz)+.16*wave*b+.13*j,.055,.98);`}
   }else if(spinning){
     let d=max(.001,length(arm));
     let h=${shared ? "select(heightA,heightB,other)" : "bil(tH,w.xy).x"};
@@ -11747,6 +11882,36 @@ fn driftGrain(local:u32, bank:u32){
       // bank interpolation. A quick turn or slow local clock can make
       // that chord hundreds of m/s. Break it into a fan when the hold
       // slips. The throw state (44) and a travelling Whirl keep momentum.
+      ${fused ? `if(held){
+        let thrown=p.life==44.;
+        let phi=6.283185*j;
+        let y=a*2.-1.;
+        let spread=sqrt(max(0.,1.-y*y));
+        let fan=vec3f(cos(phi)*spread,y,sin(phi)*spread);
+        // A promoted throw has a travel chord. A cancelled or interrupted
+        // grip has no live centre, so never aim away from the map origin.
+        let radial=select(fan,offset*inverseSqrt(max(.05,dist2)),caught);
+        let limit=select(select(11.,4.8,drift),78.,thrown);
+        let speed=dot(p.vel,p.vel);
+        let keep=min(1.,limit*inverseSqrt(max(.001,speed)));
+        let retention=${contact ? "flight.x" : "select(.74,.47,heavy)"};
+        p.vel*=keep*retention*select(.71,.86+.29*b,thrown);
+        if(thrown && ball.w<=0.){p.pos+=shift;}
+        let breakup=select(select(1.,1.35,material==1.),.49,material==2.);
+        let strength=select(select(3.4,1.68,drift),8.9,thrown);
+        p.vel+=mix(radial,fan,.43)*breakup*strength*(.32+.68*c);
+        // Keep sand ballistic and let dry clippings drift independently.
+        if(drift){
+          // Slip off the rotating mass with tangential momentum. Do not
+          // give a gently released spray the impulse of a fired shot.
+          p.vel+=U.travel.xyz/max(.001,stepDt())*(.28+.28*j);
+          p.vel.y-=select(.13,.55+1.18*b,heavy);
+          p.vel+=vec3f(-radial.z,0.,radial.x)*(.18+.61*b);
+        }
+      }else{
+        p.vel*=${contact ? "flight.x" : "select(.74,.47,heavy)"};
+      }
+      p.life=select(7.+23.*a,17.+13.*a,held);` : `
       if(p.life==PACKED){
         let speed2=dot(p.vel,p.vel);
         if(speed2>324.){
@@ -11777,7 +11942,7 @@ fn driftGrain(local:u32, bank:u32){
         let centre=vec3f(f32(key&255u),f32((key>>8u)&255u),f32((key>>16u)&255u))/510.+.25;
         p.vel+=(centre-fract(pocket))*1.9;
       }` : ""}
-      p.life=7.+23.*a;
+      p.life=7.+23.*a;`}
     }
     let uv=q/span;
     let air=powerWind(q,textureSampleLevel(tWind,sLin,uv,0.).xy);
@@ -11792,8 +11957,18 @@ fn driftGrain(local:u32, bank:u32){
       let gust=smoothstep(8.,19.,length(air.v));
       wind=vec3f(air.v.x,air.up,air.v.y)*vec3f(.06+.94*gust,1.,.06+.94*gust);
     }` : "let wind=vec3f(air.v.x+.67*flutter,air.up+flutter*(.3+c),air.v.y-.52*flutter);"}
-    p.vel+=(wind-p.vel)*min(1.,dt*drag)+dt*vec3f(g.y,-fall*g.x,g.w);
-    p.pos+=p.vel*dt;
+    ${fused && contact ? `// Trapezoidal air resistance avoids losing speed in jumps
+    // when a bank catches up. Leaves sail, something dense falls cleanly.
+    let roll=flutter*(1.-abs(flutter));
+    let sail=select(.81+.43*c,.08,heavy);
+    let breeze=vec3f(air.v.x,air.up,air.v.y);
+    let targetAir=select(mix(breeze,wind,sail)+sail*vec3f(roll,0.,1.47*roll),wind,touched);
+    let dragStep=drag*dt;
+    let accel=vec3f(g.y,-fall*g.x,g.w);
+    let oldVel=p.vel;
+    p.vel+=((targetAir-p.vel)*dragStep+accel*dt)/(1.+.5*dragStep);` : "p.vel+=(wind-p.vel)*min(1.,dt*drag)+dt*vec3f(g.y,-fall*g.x,g.w);"}
+    ${fused ? grainResponse : ""}
+    ${fused && contact ? "p.pos+=(oldVel+p.vel)*(.5*dt);" : "p.pos+=p.vel*dt;"}
     p.life=max(0.,p.life-dt);
     light=.31+.55*c;
   }
@@ -11832,8 +12007,19 @@ fn driftGrain(local:u32, bank:u32){
         // Six low shade bits on contact preserve the actual signed rise.
         riseCode=u32(31.+sign(dy)*min(31.,round(16.*sqrt(abs(dy)))));
       }else{` : ""}
+      ${fused && contact ? `if(p.life<MOTE){
+        // Dissipate energy instead of kicking a resting grain back into
+        // the air at every update. Wind or a new cast may lift it again.
+        let normal=normalize(vec3f(-bed.y,1.,-bed.z));
+        let speed=max(0.,-dot(p.vel,normal));
+        let skid=p.vel+normal*speed;
+        let friction=max(0.,1.-speed*.58/max(.001,length(skid)));
+        let rebound=select(0.,speed*select(.07,.19,heavy),speed>2.4);
+        p.vel=skid*friction*.77+normal*rebound;
+      }else{` : ""}
       let lift=select(.28+.7*j,.10+.23*j,heavy);
       p.vel=vec3f(p.vel.x*.55,max(-p.vel.y*.23,lift),p.vel.z*.55);
+      ${fused && contact ? "}" : ""}
       p.pos.y=floorY+.018;
       ${contact ? "}" : ""}
       light*=.66;
@@ -11844,7 +12030,7 @@ fn driftGrain(local:u32, bank:u32){
     p.kind=bitcast<f32>((bitcast<u32>(p.kind)&0xfffe07ffu)|(riseCode<<11u));
   }` : ""}
   parts[i]=p;
-  if(p.life>0.){countLive(p.life>=VORTEX);}
+  if(p.life>0.){countLive(p.life>=VORTEX${fused ? ",dot(p.vel,p.vel)>.01" : ""});}
 }
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) gid:vec3u,@builtin(local_invocation_index) lane:u32){
   let bank=u32(U.b.w)%${BANKS}u;
@@ -11862,7 +12048,9 @@ fn driftGrain(local:u32, bank:u32){
   workgroupBarrier();
   if(lane==0u){
     ${grainMotion ? `let both=atomicLoad(&living);
-    if(both!=0u){atomicAdd(&census[32u+2u*bank],both&65535u);}
+    if(both!=0u){atomicAdd(&census[32u+2u*bank],both&${fused ? "255u" : "65535u"});}
+    ${fused ? `let moving=(both>>8u)&255u;
+    if(moving!=0u){atomicAdd(&census[${32 + 2 * BANKS}u+bank],moving);}` : ""}
     if(both>=65536u){atomicAdd(&census[33u+2u*bank],both>>16u);}` : `atomicAdd(&census[32u+2u*bank],atomicLoad(&living));
     atomicAdd(&census[33u+2u*bank],atomicLoad(&boundGrains));`}
   }
@@ -12106,12 +12294,17 @@ ${longDrift ? `@vertex fn vs(@builtin(vertex_index) vertex:u32,@builtin(instance
   if(mat==9){tint=mix(vec3f(.42,.16,.026),vec3f(1.,.71,.09),variation);}
   if(mat==4){tint=mix(F.grass[0].rgb,F.grass[1].rgb,variation)*vec3f(.93,.99,.87);}
   if(p.life==32.){tint=vec3f(.97,.79,.43);}` : ""}
+  ${wildPhysics && flow ? `if(p.life>=40.){
+    if(mat==4){tint=mix(tint,vec3f(.105,.119,.028),.46);}
+    if(mat==5){tint=mix(tint,vec3f(.51,.17,.062),.16);}
+    if(mat==1){tint=mix(F.pal[5].rgb,F.pal[6].rgb,variation);}
+  }` : ""}
   let light=F.sunColor.rgb*F.sunColor.a*.75+F.skyTop.rgb*.55+F.skyHorizon.rgb*.23;
   let shade=(.28+1.26*fract(p.kind))*(.71+.58*variation);
   var rgb=tint*light*shade;
   ${lantern ? "if(F.lamp.w>0.){rgb+=tint*lampFill(p.pos);}" : ""}
   ${longDrift ? `// Match integrated opacity as the point sample shrinks.
-  let density=select(.535,.28,p.life==36.);
+  let density=select(${wildPhysics && flow ? ".76" : ".535"},.28,p.life==36.);
   let tail=select(.30,.44,(mat>=2 && mat<=5) || mat>=8);
   let alpha=windowFade*smoothstep(.6,3.5,o.clip.w)*(1.-smoothstep(112.,220.,o.clip.w))*
     smoothstep(0.,3.4,p.life)*select(tail,density,p.life>=36.);` : `let density=select(.16,.095,p.life==4.);
@@ -12315,7 +12508,7 @@ var SIM_FLORA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16 + 32;
 var SIM_STREAMS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16 + 16;
 var SIM_WHIRLS = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16 + 16;
 var SIM_EXTRA = SIM_HEAD + 8 * 12 + 4 * 4 + 4 * 4 + 16;
-var CENSUS_SLOTS = POWDER_COUNT ? 32 + 2 * BANKS : 32;
+var CENSUS_SLOTS = POWDER_COUNT ? 32 + 2 * BANKS + MOTION_BANKS : 32;
 var PROBES = 4;
 var PROBE_FLOATS = 16;
 var IMPACTS = typeof location === "undefined" || new URLSearchParams(location.search).get("impact") !== "0";
@@ -13045,7 +13238,10 @@ fn fluxCell(id : vec3u) {
   // (slowed time: the water keeps its way and only goes slower; hurried time does not hurry it, it could not keep up)
   let tsw = select(1.0, clamp(timeAt(q).x, 0.0, 1.0), U.more.x > 0.0);
   var f = textureLoad(tF, p, 0) * pow(fr, tsw) + tsw * dt * (dflow * g * dh + push * step(0.002, d0));
-  f = max(f, vec4f(0.0));
+  // Yesterday's outflow can point through today's crater rim. Only the
+  // part above each lip can cross it, even with momentum or a crosswind.
+  // Keep this separate from the shared four-way volume budget below.
+  f = clamp(f, vec4f(0.0), dflow * (0.98 * cell * cell / max(dt * tsw, 1e-9)));
   // the edge of the map lets nothing through (the sea is held at its level in the next stage)
   if (p.x == 0) { f.x = 0.0; } if (p.x == n - 1) { f.y = 0.0; } if (p.y == 0) { f.z = 0.0; } if (p.y == n - 1) { f.w = 0.0; }
   // never send out more than there is (at the pace of this cell: what it sends this step is f * pace)
@@ -13053,6 +13249,30 @@ fn fluxCell(id : vec3u) {
   let have = d0 * cell * cell;
   f *= min(1.0, 0.98 * have / max(total, 1e-9));
   textureStore(oF, p, min(f, vec4f(60000.0)));
+}
+`
+);
+var EDIT_BED = (
+  /* wgsl */
+  `
+@group(0) @binding(0) var<uniform> box : vec4u;
+@group(0) @binding(1) var base : texture_2d<f32>;
+@group(0) @binding(2) var marks : texture_2d<f32>;
+@group(0) @binding(3) var loose : texture_2d<f32>;
+@group(0) @binding(4) var water : texture_2d<f32>;
+@group(0) @binding(5) var ga : texture_storage_2d<r32float, write>;
+@group(0) @binding(6) var gb : texture_storage_2d<r32float, write>;
+@group(0) @binding(7) var ha : texture_storage_2d<r32float, write>;
+@group(0) @binding(8) var hb : texture_storage_2d<r32float, write>;
+@compute @workgroup_size(8, 8) fn main(@builtin(global_invocation_id) id : vec3u) {
+  let ij = box.xy + id.xy;
+  if (any(ij >= box.zw)) { return; }
+  let p = vec2i(ij);
+  let g = textureLoad(base, p, 0).x - textureLoad(marks, p, 0).y;
+  let l = textureLoad(loose, p, 0);
+  let h = g + l.x + l.y + textureLoad(water, p, 0).z;
+  textureStore(ga, p, vec4f(g)); textureStore(gb, p, vec4f(g));
+  textureStore(ha, p, vec4f(h)); textureStore(hb, p, vec4f(h));
 }
 `
 );
@@ -13890,7 +14110,8 @@ fn groundCell(id : vec3u) -> u32 {
   wet -= dt * 0.00008 * max(T - 80.0, 0.0);
   // (where the water lies close under the ground, it stays damp however dry the air: an oasis's rim, a pond's
   // shore, a wet swale; strong heat still bakes it dry)
-  wet = max(wet, textureLoad(tKind, p, 0).b * (1.0 - smoothstep(60.0, 160.0, T)));
+  let biomeData = textureLoad(tKind, p, 0);
+  wet = max(wet, biomeData.b * (1.0 - smoothstep(60.0, 160.0, T)));
   wet = clamp(wet, 0.0, 1.0);
   // grip on loose sand: damp sand stands, sand under water slumps, glass is solid
   // (roots hold it too: ground that grows something stands steeper)
@@ -13948,6 +14169,12 @@ fn groundCell(id : vec3u) -> u32 {
   // the black hole: what grows in its reach is torn out (first near it, then further off) and what burns is put out;
   // under it the ground itself goes, deeper the longer it lasts: a wide hole is what it leaves
   var taken = e0.w;
+  ${wildPhysics ? `// A displaced hillside exposes earth, including the sides of a bore.
+  let cut=biomeData.a;
+  taken=max(taken,cut);
+  crack=max(crack,.56*cut);
+  canopy=min(canopy,1.-cut);
+  fuel=min(fuel,1.-cut);` : ""}
   let bh = U.extra[0];
   if (bh.w > 0.0) {
     let dh = distance(q, bh.xy); let k = clamp(1.0 - dh / bh.z, 0.0, 1.0);
@@ -15373,7 +15600,8 @@ ${SKIM}
   if (grow <= 0.004) { petals = 1.0; scorch = 0.0; frost = 0.0; }
 
   // ---- what tears petals off (share of a full head per second)
-  let hold = floraHold(i32(textureLoad(tKind, p, 0).r * 255.0 + 0.5));
+  let seedData=textureLoad(tKind,p,0);
+  let hold = floraHold(i32(seedData.r * 255.0 + 0.5));
   var tear = max(u - hold.x, 0.0) * hold.y + pw.clash * 0.05 + wh.z * 0.03;
   ${skim ? "tear+=brushedPetals(flightBrush(q).z,hold.y,frost)*(1.-smoothstep(.05,.46,v.w));" : ""}
   let lift=lightAt(q).x;
@@ -15416,6 +15644,8 @@ ${SKIM}
   grass += (orig.w - grass) * step(grass, orig.w) * calm * soil * dt / 150.0;
   // (and the flowers the map grew come back too, as slowly)
   grow += (orig.z - grow) * step(grow, orig.z) * calm * soil * dt / 150.0;
+  ${wildPhysics ? `let roots=1.-seedData.a;
+  grass=min(grass,roots);grow=min(grow,roots);over=min(over,roots);` : ""}
 
   // ---- bloom: flowers spring up and open, thick, with all their petals; the grass grows tall and dense. It is the
   // power's doing, not the weather's: cold, heat, dry ground, snow and ice do not hold it back (only a fire burning
@@ -17568,7 +17798,8 @@ var Sim = class _Sim {
             this.particleRoute = result.route;
             if (result.pipeline && PARTICLE_CARRY) {
               try {
-                pipes.set(key2 + "|carry", await compile(" carry", PARTICLE_CARRY));
+                const carry2 = await grainPipeline(carryFusion, (active2) => compile(" carry", active2 || !carryFusion ? PARTICLE_CARRY : legacyCarry(PARTICLE_CARRY)));
+                pipes.set(key2 + "|carry", carry2.pipeline);
                 this.carryReady = true;
                 if (POWDER) {
                   try {
@@ -17785,16 +18016,10 @@ var Sim = class _Sim {
       }
       _Sim.halfTable = t;
     }
-    const tiles = Math.ceil(n / 8);
-    this.tiles = tiles;
-    const wW = this.words.water = new Words(device, "tiles: water", tiles, "water depth");
-    const wF = this.words.flux = new Words(device, "tiles: flux", tiles, "water flux");
-    const wS = this.words.ground = new Words(device, "tiles: ground", tiles, "ground state");
-    this.censusRead = { buf: device.createBuffer({ label: "tiles read", size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
     this.declare("gravity", GRAVITY2, [{ f: Grav, type: UNF }], [Grav]);
     this.declare("wind", WIND2, [{ f: Wind }, { f: H2 }, { f: S }, { f: X }], [Wind], { samplers: 1, buffers: [{ buf: this.windCfdBuf, ro: true }] });
-    this.declare("water flux", WATER_FLUX, [{ f: H2 }, { f: D }, { f: V }, { f: F }, { f: Grav }, { f: Wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
-    this.declare("water depth", WATER_DEPTH, [{ f: H2 }, { f: D }, { f: V }, fresh(F), { f: Lf }, { f: S }, { f: M }, { f: Grav }, { f: K }, L0], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+    this._declareWater();
+    const wS = this.words.ground;
     const alt = (code, loops) => this.altForce === "a" ? null : unrollAll(code, loops);
     this.declare("sand and snow", GRANULAR, [{ f: Gd }, { f: Lf }, { f: V }, { f: S }, { f: X }, { f: A }, { f: M }, { f: Wind }, { f: Grav }, { f: K }, L0, { f: H2 }], [Lf, A, M, H2], {
       samplers: 1,
@@ -17827,7 +18052,93 @@ var Sim = class _Sim {
     this.declare("cloud far map", CLOUD_FAR_MAP, [fresh(CM)], [CF]);
     await this.build(progress);
     this.reset();
-    await this._loadMove();
+    await Promise.all([this._loadMove(), wildPhysics && this._loadBed()]);
+  }
+  _declareWater() {
+    const { device, n, fields: { H: H2, D, V, F, grav, wind, L: L3, S, M, K } } = this;
+    const tiles = this.tiles = Math.ceil(n / 8);
+    const wW = this.words.water = new Words(device, "tiles: water", tiles, "water depth");
+    const wF = this.words.flux = new Words(device, "tiles: flux", tiles, "water flux");
+    const wS = this.words.ground = new Words(device, "tiles: ground", tiles, "ground state");
+    this.censusRead = { buf: device.createBuffer({ label: "tiles read", size: wW.bytes, usage: GPUBufferUsage.COPY_DST | GPUBufferUsage.MAP_READ }), busy: false, pending: false, at: -1e9 };
+    this.declare("water flux", WATER_FLUX, [{ f: H2 }, { f: D }, { f: V }, { f: F }, { f: grav }, { f: wind }], [F], { samplers: 1, words: [{ w: wW }, { w: wF }, { w: wF, out: true }] });
+    this.declare("water depth", WATER_DEPTH, [{ f: H2 }, { f: D }, { f: V }, { f: F, fresh: true }, { f: L3 }, { f: S }, { f: M }, { f: grav }, { f: K }, { f: this.tL0, type: "float" }], [D, V], { samplers: 1, words: [{ w: wW }, { w: wW, out: true }, { w: wS }] });
+  }
+  // Refresh both copies. G can rest for many turns, and at the mobile
+  // schedule water can run twice before a new G reaches the H stage.
+  async _loadBed() {
+    const { device, fields: { G: G5, H: H2, E, L: loose, V } } = this;
+    const name = "edited stream bed";
+    const inputs = layout(device, name, [
+      L.ubo(0, "c"),
+      L.tex(1, "c", UNF),
+      L.tex(2, "c"),
+      L.tex(3, "c"),
+      L.tex(4, "c"),
+      L.store(5, R32),
+      L.store(6, R32),
+      L.store(7, R32),
+      L.store(8, R32)
+    ]);
+    this.bedBox = uniformBuffer(device, name, 4);
+    this.bedGroups = Array.from({ length: 8 }, (_, i) => bindGroup(
+      device,
+      name,
+      inputs,
+      [
+        this.bedBox,
+        this.tGround.view,
+        E.tex[i >> 2].view,
+        loose.tex[i >> 1 & 1].view,
+        V.tex[i & 1].view,
+        G5.tex[0].view,
+        G5.tex[1].view,
+        H2.tex[0].view,
+        H2.tex[1].view
+      ]
+    ));
+    this.bedPipe = await computePipeline(device, name, [inputs], EDIT_BED);
+  }
+  // ImpactTerrain has just uploaded these base heights. Batch adjacent
+  // journal tiles, including those restored on the edge of the window.
+  groundChanged(i, j, w, h) {
+    const b = this.bedBox.u32;
+    if (!this.bedDirty) {
+      b[0] = i;
+      b[1] = j;
+      b[2] = i + w;
+      b[3] = j + h;
+    } else {
+      b[0] = Math.min(b[0], i);
+      b[1] = Math.min(b[1], j);
+      b[2] = Math.max(b[2], i + w);
+      b[3] = Math.max(b[3], j + h);
+    }
+    this.bedDirty = this.bedEdited = true;
+  }
+  _applyBed(pass) {
+    const { steps: s, schedule: k, fields: { E, L: L3, V }, bedBox } = this;
+    const bits = E.curAt(s, k) * 4 + L3.curAt(s, k) * 2 + V.curAt(s, k);
+    const b = bedBox.u32;
+    this.device.queue.writeBuffer(bedBox, 0, b);
+    pass.setPipeline(this.bedPipe);
+    pass.setBindGroup(0, this.bedGroups[bits]);
+    pass.dispatchWorkgroups(Math.ceil((b[2] - b[0]) / 8), Math.ceil((b[3] - b[1]) / 8));
+    this.bedDirty = false;
+  }
+  // Powers sample this coarse view immediately, before the next cover
+  // readback. Match COVER's four taps, including on re-entering a kept
+  // lake where the water differs from what the map originally held.
+  _primeWater(i0, j0, w, h, saved = null) {
+    const k = this.n / this.coverN, a = k >> 2, b = k >> 1;
+    const depth = saved || this.map.layers, stride = saved ? 1 : 4;
+    const row = saved ? w : this.n, dx = b * stride, dz = dx * row;
+    const start = saved ? 0 : 4 * (j0 * this.n + i0) + 3;
+    for (let j = 0; j < h; j += k) for (let i = 0; i < w; i += k) {
+      const t = start + stride * ((j + a) * row + i + a);
+      const q = (j + j0) / k * this.coverN + (i + i0) / k;
+      this.coverWater[q] = (depth[t] + depth[t + dx] + depth[t + dz] + depth[t + dx + dz]) * 0.25;
+    }
   }
   // What a field (or a picture that never changes) holds as the map was built, over a rectangle of its cells
   // (r: { i0, j0, w, h }); f: the field's cells per side, depth its layers. Returns the data, or null for all zeros.
@@ -18043,6 +18354,13 @@ var Sim = class _Sim {
     const { map: map2 } = this;
     this.kept.clear();
     this._keep = null;
+    this.coverGen = (this.coverGen || 0) + 1;
+    this.coverFresh = false;
+    this._primeWater(0, 0, map2.n, map2.n);
+    if (this.bedEdited) {
+      this.device.queue.writeTexture({ texture: this.tGround }, map2.ground, { bytesPerRow: 4 * map2.n }, [map2.n, map2.n]);
+      this.bedEdited = this.bedDirty = false;
+    }
     this.lapse = map2.meta.airTemp / map2.meta.snowLine;
     for (const f of Object.values(this.fields)) {
       if (f.wraps && this._resetOnce) continue;
@@ -18061,6 +18379,9 @@ var Sim = class _Sim {
     this.powderAlive = 0;
     this.powderPeak = 0;
     this.powderBound = 0;
+    this.powderMoving = 0;
+    this.powderMovingPeak = 0;
+    this.powderHeld = 0;
     for (const w of Object.values(this.words)) for (const b of w.buf) this.device.queue.writeBuffer(b, 0, new Uint32Array(w.bytes / 4));
     if (this.censusRead) {
       this.censusRead.at = -1e9;
@@ -18156,6 +18477,13 @@ var Sim = class _Sim {
   shift(dx, dz) {
     this.folkGen++;
     const { device } = this, n = this.n;
+    if (this.bedDirty) {
+      const b = this.bedBox.u32, di = Math.round(dx / this.map.cell), dj = Math.round(dz / this.map.cell);
+      const i = Math.max(0, b[0] - di), j = Math.max(0, b[1] - dj);
+      const w = Math.min(n, b[2] - di) - i, h = Math.min(n, b[3] - dj) - j;
+      this.bedDirty = false;
+      if (w > 0 && h > 0) this.groundChanged(i, j, w, h);
+    }
     const moved = (enc, a, b, fn, depth, di, dj) => enc.copyTextureToTexture({ texture: a, origin: [Math.max(di, 0), Math.max(dj, 0), 0] }, { texture: b, origin: [Math.max(-di, 0), Math.max(-dj, 0), 0] }, [fn - Math.abs(di), fn - Math.abs(dj), depth]);
     const enc1 = device.createCommandEncoder({ label: "window moves 1" }), enc2 = device.createCommandEncoder({ label: "window moves 2" }), othOf = {};
     const s = this.steps, k = this.schedule;
@@ -18186,6 +18514,9 @@ var Sim = class _Sim {
       const data = ready && ready.has(it.id) ? ready.get(it.id) : this.makeRect(it.name, it.fn, it.depth, it.r);
       this.writeRect(it.field ? othOf[it.name] : it.still.tex, it.fn, it.depth, it.bytes, data, it.r);
     }
+    const nw = this.coverN, ci = Math.round(dx / (this.map.size / nw)), cj = Math.round(dz / (this.map.size / nw));
+    shiftArray(this.coverWater, nw, 1, ci, cj);
+    for (const r of this._strips(n, this.map.cell, dx, dz).out) this._primeWater(r.i0, r.j0, r.w, r.h);
     if (this.kept.size) this._restore(dx, dz, othOf);
     if (q) {
       stamp(enc2, 3, true);
@@ -18212,19 +18543,16 @@ var Sim = class _Sim {
     this.fineOrigin[1] -= fz;
     this.finePrev[0] -= fc;
     this.finePrev[1] -= fz;
-    const nw = this.coverN, ci = Math.round(dx / (this.map.size / nw)), cj = Math.round(dz / (this.map.size / nw));
     const mv = (a, ch) => {
       shiftArray(a, nw, ch, ci, cj);
     };
     mv(this.cover, 1);
-    mv(this.coverWater, 1);
     mv(this.coverWind, 2);
     const m = this.map, cn = m.size / m.cell / nw;
     for (let j = 0; j < nw; j++) for (let i = 0; i < nw; i++) {
       if (!(ci > 0 ? i >= nw - ci : ci < 0 ? i < -ci : false) && !(cj > 0 ? j >= nw - cj : cj < 0 ? j < -cj : false)) continue;
       const q2 = j * nw + i, mk = Math.floor((j + 0.5) * cn) * m.n + Math.floor((i + 0.5) * cn);
       this.cover[q2] = m.cover[mk];
-      this.coverWater[q2] = 0;
       this.coverWind[q2 * 2] = m.meta.wind[0];
       this.coverWind[q2 * 2 + 1] = m.meta.wind[1];
     }
@@ -18402,6 +18730,8 @@ var Sim = class _Sim {
         const f = this.fields[k];
         if (f && got.data[k]) this.writeRect(othOf[k], f.n, 1, BYTES[f.format], got.data[k], r);
       }
+      const depth = got.data.D;
+      if (depth) this._primeWater(r.i0, r.j0, C2, C2, new Float32Array(depth.buffer, depth.byteOffset, C2 * C2));
       this.lastKept?.push(r.i0, r.j0, got.clock ?? -Infinity);
       const hb = got.data.B, hg = got.data.Gr;
       if (hb || hg) {
@@ -18438,15 +18768,15 @@ var Sim = class _Sim {
         o.destroy();
       }
     };
-    const sweep2 = (d) => {
+    const sweep3 = (d) => {
       if (d) for (const v of Object.values(d)) {
         kill(v);
         if (v && typeof v === "object" && !Array.isArray(v) && v.buf) kill(v.buf);
       }
     };
-    sweep2(this);
-    sweep2(this.scratch);
-    sweep2(this._moveRes);
+    sweep3(this);
+    sweep3(this.scratch);
+    sweep3(this._moveRes);
     for (const f of Object.values(this.fields)) for (const t of f.tex) kill(t);
     for (const w of Object.values(this.words)) for (const b of w.buf) kill(b);
     for (const list of [this.probeRead, this.folkRead]) for (const r of list || []) kill(r.buf);
@@ -18647,8 +18977,17 @@ var Sim = class _Sim {
       i--;
     }
     let mTime = 0, mStrike = 0, mBloom = 0, ring2 = 0, strongest = 0;
+    let element = 0, fog = 0, density = 0;
     for (let i = 0; i < MAX_BRUSHES; i++) {
       const k = i * 12, kind = b[k + 3], strength = b[k + 6];
+      if (wildPhysics) {
+        const weight = u[SIM_FOGS + 4 * i + 3];
+        if (weight > density) {
+          density = weight;
+          fog = i + 1;
+        }
+        if (!element && strength > 0 && (kind === 2 || kind === 3 || kind === 5 || kind === 6 || kind === 7 || kind === 9)) element = i + 1;
+      }
       if (strength <= 0) continue;
       if (kind === 16) mTime = 1;
       else if (kind === 6 || kind === 15) mStrike = 1;
@@ -18697,6 +19036,10 @@ var Sim = class _Sim {
       u[po + i * 4 + 1] = this.probePoints[i * 2 + 1];
     }
     u[po + 2] = squallWeight(world2);
+    if (wildPhysics) {
+      u[po + 6] = element;
+      u[po + 7] = fog;
+    }
     u[po + 11] = pl.flying ? Math.max(0, 1 - (pl.altitude || 0) / 14) * Math.min(1, 0.16 + (pl.airSpeed || 0) / 30) : 0;
     u[po + 14] = pl.vx || 0;
     u[po + 15] = pl.vz || 0;
@@ -18790,6 +19133,7 @@ var Sim = class _Sim {
         this.device.queue.writeBuffer(this.folkIn, 0, this.folkPoints, 0, (this.folkN + 1) * 4);
       }
       const pass = enc.beginComputePass(timer ? timer.compute(i) : void 0);
+      if (!n && this.bedDirty) this._applyBed(pass);
       pass.setBindGroup(0, this.bgU);
       const alt = st.pipelineB ? this.alts.get(st.name) : null;
       let useB = false;
@@ -18831,7 +19175,7 @@ var Sim = class _Sim {
       n++;
       if (this.clearPowder) {
         for (let n2 = 0; n2 < BANKS; n2++) enc.clearBuffer(this.particleBuf, (BASE_POOL + n2 * BANK_SIZE + RESIDENT) * 32, (BANK_SIZE - RESIDENT) * 32);
-        enc.clearBuffer(this.censusBuf, 128, BANKS * 8);
+        enc.clearBuffer(this.censusBuf, 128, (CENSUS_SLOTS - 32) * 4);
         this.clearPowder = false;
       }
     }
@@ -18916,15 +19260,17 @@ var Sim = class _Sim {
       cr.busy = true;
       cr.buf.mapAsync(GPUMapMode.READ).then(() => {
         const src = new Uint16Array(cr.buf.getMappedRange()), t = _Sim.halfTable, a = this.cover, b = this.coverWater, w = this.coverWind;
-        if (cr.gen === (this.coverGen || 0)) for (let k = 0; k < a.length; k++) {
-          a[k] = t[src[k * 4]];
-          b[k] = t[src[k * 4 + 1]];
-          w[k * 2] = t[src[k * 4 + 2]];
-          w[k * 2 + 1] = t[src[k * 4 + 3]];
+        if (cr.gen === (this.coverGen || 0)) {
+          for (let k = 0; k < a.length; k++) {
+            a[k] = t[src[k * 4]];
+            b[k] = t[src[k * 4 + 1]];
+            w[k * 2] = t[src[k * 4 + 2]];
+            w[k * 2 + 1] = t[src[k * 4 + 3]];
+          }
+          this.coverFresh = true;
         }
         cr.buf.unmap();
         cr.busy = false;
-        this.coverFresh = true;
       }, () => {
         cr.busy = false;
       });
@@ -18956,11 +19302,15 @@ var Sim = class _Sim {
       const c = this.census;
       c.set(new Uint32Array(range, this.probeBytes, c.length));
       if (this.powderPipeline) {
-        let alive = 0, bound = 0;
-        for (let i = 32; i < CENSUS_SLOTS; i += 2) {
+        let alive = 0, bound = 0, moving = 0;
+        for (let i = 32; i < 32 + 2 * BANKS; i += 2) {
           alive += c[i];
           bound += c[i + 1];
         }
+        for (let i = 32 + 2 * BANKS; i < CENSUS_SLOTS; i++) moving += c[i];
+        this.powderMoving = moving;
+        this.powderMovingPeak = Math.max(this.powderMovingPeak, moving);
+        this.powderHeld = bound;
         this.powderAlive = alive;
         this.powderPeak = Math.max(this.powderPeak, alive);
         this.powderBound = Math.max(this.powderBound, bound);
@@ -20589,14 +20939,14 @@ function resampleHalf3D(srcBytes, sU, sV, sW, dU, dV, dW) {
   if (sU === dU && sV === dV && sW === dW) return srcBytes;
   const src = new Uint16Array(srcBytes.buffer, srcBytes.byteOffset, srcBytes.byteLength >> 1);
   const dst = new Uint16Array(dU * dV * dW * 4);
-  const clamp14 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
+  const clamp16 = (x, hi) => x < 0 ? 0 : x > hi ? hi : x;
   const at = (x, y, z, c) => fromHalf(src[((z * sV + y) * sU + x) * 4 + c]);
   for (let z = 0; z < dW; z++) {
-    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp14(Math.floor(fz), sW - 1), z1 = clamp14(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
+    const fz = (z + 0.5) / dW * sW - 0.5, z0 = clamp16(Math.floor(fz), sW - 1), z1 = clamp16(z0 + 1, sW - 1), tz = Math.max(0, Math.min(1, fz - z0));
     for (let y = 0; y < dV; y++) {
-      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp14(Math.floor(fy), sV - 1), y1 = clamp14(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
+      const fy = (y + 0.5) / dV * sV - 0.5, y0 = clamp16(Math.floor(fy), sV - 1), y1 = clamp16(y0 + 1, sV - 1), ty = Math.max(0, Math.min(1, fy - y0));
       for (let x = 0; x < dU; x++) {
-        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp14(Math.floor(fx2), sU - 1), x1 = clamp14(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
+        const fx2 = (x + 0.5) / dU * sU - 0.5, x0 = clamp16(Math.floor(fx2), sU - 1), x1 = clamp16(x0 + 1, sU - 1), tx = Math.max(0, Math.min(1, fx2 - x0));
         const di = ((z * dV + y) * dU + x) * 4;
         for (let c = 0; c < 4; c++) {
           const c00 = at(x0, y0, z0, c) * (1 - tx) + at(x1, y0, z0, c) * tx;
@@ -20879,7 +21229,7 @@ async function makeCloudNoise(device) {
   const aX = pack && pack.hasV3 ? pack.atlasX : 1;
   const aY = pack && pack.hasV3 ? pack.atlasY : 1;
   const aZ = pack && pack.hasV3 ? pack.atlasZ : 1;
-  const shape = device.createTexture({ label: "cloud shape", size: [sN, sN, sN], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(sN), usage: use });
+  const shape2 = device.createTexture({ label: "cloud shape", size: [sN, sN, sN], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(sN), usage: use });
   const detail = device.createTexture({ label: "cloud detail", size: [dN, dN, dN], dimension: "3d", format: "rgba8unorm", mipLevelCount: mips(dN), usage: use });
   const weather2 = device.createTexture({ label: "cloud weather", size: [wN, wN], format: "rgba8unorm", mipLevelCount: mips(wN), usage: use });
   const heroAtlas = device.createTexture({ label: "cloud hero atlas", size: [aX, aY, aZ], dimension: "3d", format: "rgba8unorm", usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST });
@@ -20916,7 +21266,7 @@ async function makeCloudNoise(device) {
   };
   const cleanup = [];
   if (pack) {
-    device.queue.writeTexture({ texture: shape, mipLevel: 0 }, pack.shapeData, { bytesPerRow: sN * 4, rowsPerImage: sN }, [sN, sN, sN]);
+    device.queue.writeTexture({ texture: shape2, mipLevel: 0 }, pack.shapeData, { bytesPerRow: sN * 4, rowsPerImage: sN }, [sN, sN, sN]);
     device.queue.writeTexture({ texture: detail, mipLevel: 0 }, pack.detailData, { bytesPerRow: dN * 4, rowsPerImage: dN }, [dN, dN, dN]);
     device.queue.writeTexture({ texture: weather2, mipLevel: 0 }, pack.weatherData, { bytesPerRow: wN * 4, rowsPerImage: wN }, [wN, wN]);
     if (pack.hasV3) {
@@ -20937,7 +21287,7 @@ async function makeCloudNoise(device) {
       ps.dispatchWorkgroups(Math.ceil(lU / 4), Math.ceil(lV / 4), Math.ceil(lW / 4));
       ps.end();
     }
-    buildMips(shape, sN, true);
+    buildMips(shape2, sN, true);
     buildMips(detail, dN, true);
     buildMips(weather2, wN, false);
   } else {
@@ -20971,7 +21321,7 @@ async function makeCloudNoise(device) {
     gen(shapeRaw, 0, sN, true);
     const pg = enc.beginComputePass();
     pg.setPipeline(pGrad);
-    pg.setBindGroup(0, bindGroup(device, "cloud shape grad", lGrad, [shapeRaw.createView(), shape.createView({ baseMipLevel: 0, mipLevelCount: 1 })]));
+    pg.setBindGroup(0, bindGroup(device, "cloud shape grad", lGrad, [shapeRaw.createView(), shape2.createView({ baseMipLevel: 0, mipLevelCount: 1 })]));
     pg.dispatchWorkgroups(sN / 4, sN / 4, sN / 4);
     pg.end();
     gen(detail, 1, dN, true);
@@ -20987,14 +21337,14 @@ async function makeCloudNoise(device) {
     pl2.setBindGroup(0, bgLut);
     pl2.dispatchWorkgroups(Math.ceil(lAU / 4), Math.ceil(lAV / 4), Math.ceil(lAW / 4));
     pl2.end();
-    buildMips(shape, sN, true);
+    buildMips(shape2, sN, true);
     buildMips(detail, dN, true);
     buildMips(weather2, wN, false);
   }
   device.queue.submit([enc.finish()]);
   await device.queue.onSubmittedWorkDone();
   for (const r of cleanup) r.destroy();
-  shape.view = shape.createView();
+  shape2.view = shape2.createView();
   detail.view = detail.createView();
   weather2.view = weather2.createView();
   heroAtlas.view = heroAtlas.createView();
@@ -21008,7 +21358,7 @@ async function makeCloudNoise(device) {
   }
   device.queue.writeTexture({ texture: blue }, bn, { bytesPerRow: 64 }, [64, 64]);
   blue.view = blue.createView();
-  const out = { shape, detail, weather: weather2, blue, scatterLut, scatterAmb, heroAtlas };
+  const out = { shape: shape2, detail, weather: weather2, blue, scatterLut, scatterAmb, heroAtlas };
   Object.defineProperty(out, "baked", { value: !!pack, enumerable: false });
   Object.defineProperty(out, "packVer", { value: pack ? pack.ver : 0, enumerable: false });
   Object.defineProperty(out, "hasAO", { value: !!(pack && pack.flags & 4), enumerable: false });
@@ -24585,7 +24935,49 @@ fn landAt(xz : vec2f) -> f32 {
 fn wuv(xz : vec2f, s : f32) -> vec2f { return xz / s + fract(F.world.xy / s); }
 `
 );
+var EXPOSED_BED = (
+  /* wgsl */
+  `
+// Exposed bed.
+var scar = 0.;
+if (excavated > .01) {
+  let edge = excavated + (nMid.b-.5)*.17 + (nNear.r-.5)*.12;
+  let face = smoothstep(.2,1.05,slope + .26*(nMid.g-.5));
+  let debris = max(sandCover,snow)*(1.-face);
+  scar = smoothstep(.035,.76,edge)*(1.-max(ice,glass))*(1.-.44*debris);
+  let strataPx = max(px,wpxH);
+  let close = 1.-smoothstep(.08,.42,strataPx);
+  let grade = ground*.87 + dot(xz+F.world.xy,vec2f(.028,-.046));
+  let bed = fract(grade+(nMid.g-.5)*.75+(nNear.a-.5)*.11);
+  let width = min(.24,.022+.73*strataPx);
+  let seam = (1.-smoothstep(.012,.04+width,abs(bed-.31)))*close*face;
+  let lip = (1.-smoothstep(0.,.07+width,abs(bed-.40)))*close*face;
+  let hue = smoothstep(.08,.84,bed)*smoothstep(.0,.15,1.-bed)*close;
+  let mineral = clamp(.27+.48*nMid.r+(hue-.36)*.32+.22*(grain-.5),.0,1.);
+  // The same sand, snow and vegetation channels as the distant ground.
+  var soilTone = vec3f(.226,.112,.052); // prairie loam over limestone
+  var stoneTone = vec3f(.36,.279,.192);
+  if (F.farMat.x>.5) { soilTone=vec3f(.43,.208,.088); stoneTone=vec3f(.54,.288,.136); }
+  else if (F.farMat.y>.5) { soilTone=vec3f(.181,.156,.139); stoneTone=vec3f(.345,.384,.422); }
+  else if (F.farMat.z>.9) { soilTone=vec3f(.204,.076,.039); stoneTone=vec3f(.151,.158,.145); }
+  let pocket = smoothstep(.18,4.8,-hollow);
+  let rockFace = smoothstep(.21,.86,face+.31*nNear.g+.17*nMid.b);
+  let clay = mix(soilTone,stoneTone,rockFace)*(.69+.55*mineral);
+  let dark = (1.-.36*wet)*(1.-.49*clamp(X.x,0.,1.))*(1.-.21*pocket);
+  c = mix(c,clay*(1.+.21*lip-.34*seam)*dark,scar);
+  cav *= 1.-scar*(.33*pocket+.27*seam+.13*(1.-face));
+  // Orient the ledges on the real land normal. Light from a moving orb
+  // and the sun then trace the same facet, even across a projection seam.
+  let ledge = vec3f((nNear.g-.5)*.34, .31*lip-.24*seam, (nNear.b-.5)*.34);
+  n = normalize(mix(n,normalize(v.nrm+ledge*close),scar*.83));
+  canopy *= 1.-scar;
+}
+// End exposed bed.
+`
+);
 function terrainPainted(usePbrTex = true, fast = mobileLand, canopy = false, crowns = false) {
+  const footprint = usePbrTex ? transport ? "microPx * .94" : "px * 0.68" : transport ? "microPx * 1.22" : "px";
+  const bedFootprint = wildPhysics ? `max(select(0.,wpxH,scar>.32),${footprint})` : footprint;
   return (
     /* wgsl */
     `
@@ -25364,6 +25756,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   }
   var grown = 0.0;                                                     // (how far bloom has raised the grass past the map's own: rock does not hide that)
   var canopy = 0.0;                                                    // (how much of the ground here is standing tall grass: lit as blades are, see the light)
+  ${wildPhysics ? "var excavated = 0.;" : ""}
   ${fast ? "var fieldLean=vec2f(0.0);" : ""}
   {
     var gr = 0.0; var ovg = 0.0;
@@ -25374,8 +25767,10 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       ${rooted && fast ? "lodged=gS.zw;" : ""}
       // (the map's own grass filtered the same way as the field, so that the two agree between cells: read unfiltered,
       // every cell edge where the map's grass steps up showed a metre-wide band of 'grown' where nothing grew)
-      if (gr > 0.02) {
-        let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;
+      if (gr > 0.02 ${wildPhysics ? "|| (E.x>.015 && E.w>.01 && !beyond)" : ""}) {
+        ${wildPhysics ? `let flora = textureSampleLevel(tKind, sLin, uv, 0.0);
+        let mapGr = flora.g;
+        excavated = select(flora.a*(1.-wkM),0.,beyond);` : "let mapGr = textureSampleLevel(tKind, sLin, uv, 0.0).g;"}
         grown = smoothstep(0.02, 0.1, gr - mapGr) * (1.0 - wkM);
       }
     }
@@ -25467,7 +25862,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
   n = normalize(n + vec3f(wd.x, 0.0, wd.y) * ((t1 * 0.085 * aa1 + t2 * 0.20 * aa2) * ripple + t1 * 0.085 * aa1 * rippleSnow * (1.0 - smoothstep(0.25, 0.7, px))) + vec3f(-fineTilt.x, 0.0, -fineTilt.y));
 
   // ---- pressed by heavy gravity: cracks that widen the harder it was pressed, packed and darkened ground
-  if (E.x > 0.015) {
+  if (E.x > 0.015 ${wildPhysics ? "&& excavated<.12" : ""}) {
     let lodK = log2(max(px * 256.0 / 2.4, 1.0));
     let k1 = textureSampleLevel(tNoise, sTri, wuv(xz, 2.4) + vec2f(0.13, 0.71), lodK);
     let k2 = textureSampleLevel(tNoise, sTri, wuv(xz, 8.5) + vec2f(0.5, 0.2), lodK - 1.82);
@@ -25914,6 +26309,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       c *= 1.0 - 0.5 * shade * farW * step(cover, 0.999);
     }
   }
+  ${wildPhysics ? EXPOSED_BED : ""}
   // ---- rings of force running out over the ground: a band of dust, pale, thrown up as it passes
   var ringDust = 0.0;
   for (var i = 0; i < 4; i++) { let r = F.rings[i]; if (r.w > 0.0) { ringDust += r.w * (1.0 - smoothstep(0.0, 3.0, abs(distance(xz, r.xy) - r.z))); } }
@@ -25980,6 +26376,23 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pNrmW=.74;
     }` : ""}
     // Triplanar cliff projection + anti-tiling macro warp eliminates grid repeat & vertical UV stretch!
+    ${wildPhysics ? `if (scar > 0.) {
+      // Replace surface cover with the biome's existing cliff layer.
+      // Prairie shares jungle slot 6, remapped to granite by groundLayersFor.
+      // Use one oblique projection through every corner, without flipping
+      // UV axes as the slope changes around the rim.
+      if (scar > .32) {
+        pTile = select(select(4u,6u,isJungle),1u,isDesert);
+        wallMode = false;
+        pScale = 3.90;
+        pCoord = xz + fract(F.world.xy/pScale)*pScale + ground*vec2f(.38,.84);
+        pNrmW = .67;
+        pAlbW = .45;
+      }
+      // Blend through the continuous procedural bed at tile changes.
+      let fade = smoothstep(0.,.22,abs(scar-.32));
+      pAlbW *= fade; pNrmW *= fade;
+    }` : ""}
     let warpAmt = select(0.45, 0.16, pTile == 0u);
     var pUv = (pCoord + (nFar.rg - 0.5) * (pScale * warpAmt)) / pScale;
     if (wallMode) {
@@ -25987,11 +26400,11 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
       pUv = vec2f(wallX / pScale + (nFar.r - 0.5) * 0.25, ground / (pScale * 0.85));
     }
     ${usePbrTex ? `let baseNf = f32(textureDimensions(tPbrAlb).x);
-    let lodP = max(log2(max(${transport ? "microPx * .94" : "px * 0.68"} * baseNf / pScale, 1.0)), 0.0);
+    let lodP = max(log2(max(${bedFootprint} * baseNf / pScale, 1.0)), 0.0);
     let pa = textureSampleLevel(tPbrAlb, sTri, pUv, i32(pTile), lodP);
     let pn = textureSampleLevel(tPbrNrm, sTri, pUv, i32(pTile), lodP);
     let pb = PbrTap(pa.rgb, pa.a, pn.xy * 2.0 - 1.0, pn.z, pn.w);` : `let baseNf = select(512.0, 1024.0, arrayLength(&pbrAtlas) >= 10000000u);
-    let lodP = log2(max(${transport ? "microPx * 1.22" : "px"} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
+    let lodP = log2(max(${bedFootprint} * baseNf / pScale, 1.0)) + (nNear.r - 0.5) * 0.32;
     let pb = pbrMipTap(pTile, pUv, lodP);`}
     // Exposure-balanced Megascans albedo transfer + macro organic tone variation (zero tiling, zero neon blow-out!)
     let pbrLin = pb.alb * pb.alb;
@@ -26443,7 +26856,7 @@ fn crazed(p : vec2f, o : vec2i, jit : f32, salt : i32) -> vec4f {
 var TERRAIN_PAINTED = terrainPainted(true);
 
 // src/gpu/noisetex.js
-function makeNoise(N4 = 256) {
+function makeNoise(N5 = 256) {
   let seed = 12345;
   const rnd3 = () => {
     seed = Math.imul(seed, 1664525) + 1013904223 >>> 0;
@@ -26451,17 +26864,17 @@ function makeNoise(N4 = 256) {
   };
   const fade = (t) => t * t * (3 - 2 * t);
   const channel = (periods) => {
-    const out = new Float32Array(N4 * N4);
+    const out = new Float32Array(N5 * N5);
     let amp = 1, total = 0;
     for (const P of periods) {
       const g = new Float32Array(P * P);
       for (let i = 0; i < g.length; i++) g[i] = rnd3();
-      for (let y = 0; y < N4; y++) {
-        const fy = y * P / N4, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
-        for (let x = 0; x < N4; x++) {
-          const fx2 = x * P / N4, x0 = Math.floor(fx2), u = fade(fx2 - x0), xa = x0 % P, xb = (x0 + 1) % P;
+      for (let y = 0; y < N5; y++) {
+        const fy = y * P / N5, y0 = Math.floor(fy), v = fade(fy - y0), ya = y0 % P * P, yb = (y0 + 1) % P * P;
+        for (let x = 0; x < N5; x++) {
+          const fx2 = x * P / N5, x0 = Math.floor(fx2), u = fade(fx2 - x0), xa = x0 % P, xb = (x0 + 1) % P;
           const a = g[ya + xa] + (g[ya + xb] - g[ya + xa]) * u, b = g[yb + xa] + (g[yb + xb] - g[yb + xa]) * u;
-          out[y * N4 + x] += (a + (b - a) * v) * amp;
+          out[y * N5 + x] += (a + (b - a) * v) * amp;
         }
       }
       total += amp;
@@ -26476,10 +26889,10 @@ function makeNoise(N4 = 256) {
     return out;
   };
   const ch = [channel([4, 8, 16, 32, 64]), channel([4, 8, 16, 32, 64]), channel([32, 64, 128]), channel([8, 16, 32, 64])];
-  const top = new Uint8Array(N4 * N4 * 4);
-  for (let i = 0; i < N4 * N4; i++) for (let c = 0; c < 4; c++) top[i * 4 + c] = Math.round(ch[c][i] * 255);
+  const top = new Uint8Array(N5 * N5 * 4);
+  for (let i = 0; i < N5 * N5; i++) for (let c = 0; c < 4; c++) top[i * 4 + c] = Math.round(ch[c][i] * 255);
   const levels = [top];
-  for (let n = N4 >> 1; n >= 1; n >>= 1) {
+  for (let n = N5 >> 1; n >= 1; n >>= 1) {
     const src = levels[levels.length - 1], w = n * 2, dst = new Uint8Array(n * n * 4);
     for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) for (let c = 0; c < 4; c++)
       dst[(y * n + x) * 4 + c] = src[(y * 2 * w + x * 2) * 4 + c] + src[(y * 2 * w + x * 2 + 1) * 4 + c] + src[((y * 2 + 1) * w + x * 2) * 4 + c] + src[((y * 2 + 1) * w + x * 2 + 1) * 4 + c] + 2 >> 2;
@@ -31413,18 +31826,18 @@ var Plants = class {
         const P2 = T.pl2[p];
         if (P2[0] === 0 && P2[1] === 0 && P2[2] === 0) {
           const t = this._treePlane(T, p, pl, x, z, this._pl4);
-          const N4 = this._freeTree();
-          if (N4 && N4 !== T) {
-            this._copyTree(N4, T);
-            N4.mask = 1 << p;
-            N4.born = ++this._serial;
-            const Q22 = N4.pl2[p];
+          const N5 = this._freeTree();
+          if (N5 && N5 !== T) {
+            this._copyTree(N5, T);
+            N5.mask = 1 << p;
+            N5.born = ++this._serial;
+            const Q22 = N5.pl2[p];
             Q22[0] = t[0] * side;
             Q22[1] = t[1] * side;
             Q22[2] = t[2] * side;
             Q22[3] = t[3] * side;
-            N4.kx[p] = -T.kx[p];
-            N4.kz[p] = -T.kz[p];
+            N5.kx[p] = -T.kx[p];
+            N5.kz[p] = -T.kz[p];
           }
           P2[0] = -t[0] * side;
           P2[1] = -t[1] * side;
@@ -31455,35 +31868,35 @@ var Plants = class {
     for (const T of this.cutTreesList) if (!T.on) return T;
     return null;
   }
-  _copyTree(N4, T) {
-    N4.on = true;
-    N4.ki = T.ki;
-    N4.i = T.i;
-    N4.ax = T.ax;
-    N4.az = T.az;
-    N4.y = T.y;
-    N4.size = T.size;
-    N4.size0 = T.size0;
-    N4.own = T.own;
-    N4.alive = T.alive;
-    N4.mask = T.mask;
-    N4.pl.set(T.pl);
-    N4.pl2[0].set(T.pl2[0]);
-    N4.pl2[1].set(T.pl2[1]);
-    N4.fa.set(T.fa);
-    N4.yp.set(T.yp);
-    N4.t = T.t;
-    N4.delay = T.delay;
-    N4.tx.set(T.tx);
-    N4.tz.set(T.tz);
-    N4.kt.set(T.kt);
-    N4.kx.set(T.kx);
-    N4.kz.set(T.kz);
-    N4.falls.set(T.falls);
-    N4.drop.set(T.drop);
-    N4.rw = 0;
-    N4.bl = 0;
-    N4.still = false;
+  _copyTree(N5, T) {
+    N5.on = true;
+    N5.ki = T.ki;
+    N5.i = T.i;
+    N5.ax = T.ax;
+    N5.az = T.az;
+    N5.y = T.y;
+    N5.size = T.size;
+    N5.size0 = T.size0;
+    N5.own = T.own;
+    N5.alive = T.alive;
+    N5.mask = T.mask;
+    N5.pl.set(T.pl);
+    N5.pl2[0].set(T.pl2[0]);
+    N5.pl2[1].set(T.pl2[1]);
+    N5.fa.set(T.fa);
+    N5.yp.set(T.yp);
+    N5.t = T.t;
+    N5.delay = T.delay;
+    N5.tx.set(T.tx);
+    N5.tz.set(T.tz);
+    N5.kt.set(T.kt);
+    N5.kx.set(T.kx);
+    N5.kz.set(T.kz);
+    N5.falls.set(T.falls);
+    N5.drop.set(T.drop);
+    N5.rw = 0;
+    N5.bl = 0;
+    N5.still = false;
   }
   // Rewind (0.5 or more for a second) or bloom (two seconds) at its foot: it stands whole again
   _comeBack(sw, dt) {
@@ -31765,11 +32178,11 @@ var Plants = class {
       this._stumpsDirty = false;
     }
     if (!this._stageDirty && !warm && !this._warmed) return;
-    const F = this._first, N4 = this._countK;
+    const F = this._first, N5 = this._countK;
     let n = 0;
     for (let ki = 0; ki < this.kinds.length; ki++) {
       F[ki] = 0;
-      N4[ki] = 0;
+      N5[ki] = 0;
     }
     for (let ki = 0; ki < this.kinds.length; ki++) {
       F[ki] = n;
@@ -31781,7 +32194,7 @@ var Plants = class {
           n++;
         }
       }
-      N4[ki] = n - F[ki];
+      N5[ki] = n - F[ki];
     }
     this._warmed = false;
     if (!n && warm) {
@@ -31795,7 +32208,7 @@ var Plants = class {
         R2[7] = 1;
         R2[16] = 1;
         F[ki] = 0;
-        N4[ki] = 1;
+        N5[ki] = 1;
         n = 1;
         this._warmed = true;
       }
@@ -41733,11 +42146,11 @@ function neckLine(a0, a1, L3) {
 function animalHead(kind) {
   const a = ANIMALS[kind];
   if (!a) return [0.3, -0.2];
-  const B2 = a.body, N4 = a.neck, NA = a.neckA, H2 = a.head;
-  const tip = neckLine(NA[0], NA[1], N4[2]);
+  const B2 = a.body, N5 = a.neck, NA = a.neckA, H2 = a.head;
+  const tip = neckLine(NA[0], NA[1], N5[2]);
   const hs = [2 * H2[1], 2 * H2[1], H2[0]];
   const back = rotXv([0, -0.15 * hs[1], -0.32 * hs[2]], -H2[3]);
-  return [B2[3] + N4[1] + tip[1] + back[1], N4[0] + tip[2] + back[2]];
+  return [B2[3] + N5[1] + tip[1] + back[1], N5[0] + tip[2] + back[2]];
 }
 function folkBody(kind) {
   if (kind >= 0 && kind <= 3) return { height: 1.74, middle: 1.15, head: 1.62, length: 0.3, width: 0.48 };
@@ -41788,9 +42201,9 @@ function mesh() {
     },
     // (wound so that it faces the way its normals point)
     tri(a, b, c) {
-      const P = (i) => [v[i * 8], v[i * 8 + 1], v[i * 8 + 2]], N4 = (i) => [v[i * 8 + 3], v[i * 8 + 4], v[i * 8 + 5]];
+      const P = (i) => [v[i * 8], v[i * 8 + 1], v[i * 8 + 2]], N5 = (i) => [v[i * 8 + 3], v[i * 8 + 4], v[i * 8 + 5]];
       const cr = cross2(sub2(P(b), P(a)), sub2(P(c), P(a)));
-      if (dot2(cr, add2(add2(N4(a), N4(b)), N4(c))) < 0) idx.push(a, c, b);
+      if (dot2(cr, add2(add2(N5(a), N5(b)), N5(c))) < 0) idx.push(a, c, b);
       else idx.push(a, b, c);
     },
     // a flat face (both sides when two)
@@ -42413,21 +42826,21 @@ function buildHouses() {
   }
   h.style = -1;
   {
-    const N4 = 3, hv = [];
+    const N5 = 3, hv = [];
     const bump = (x, z) => (1 - 4 * x * x) * (1 - 4 * z * z) * (0.75 + 0.25 * Math.sin(x * 17 + z * 11) * Math.cos(z * 13 - x * 5));
-    for (let j = 0; j <= N4; j++) for (let i = 0; i <= N4; i++) {
-      const x = i / N4 - 0.5, z = j / N4 - 0.5;
+    for (let j = 0; j <= N5; j++) for (let i = 0; i <= N5; i++) {
+      const x = i / N5 - 0.5, z = j / N5 - 0.5;
       hv.push(h.vert([x * 1.04, bump(x, z), z * 1.04], 8, 5));
     }
-    for (let j = 0; j < N4; j++) for (let i = 0; i < N4; i++) {
-      const a = j * (N4 + 1) + i;
-      h.quad(hv[a], hv[a + 1], hv[a + N4 + 2], hv[a + N4 + 1]);
+    for (let j = 0; j < N5; j++) for (let i = 0; i < N5; i++) {
+      const a = j * (N5 + 1) + i;
+      h.quad(hv[a], hv[a + 1], hv[a + N5 + 2], hv[a + N5 + 1]);
     }
     const edge = [];
-    for (let i = 0; i < N4; i++) edge.push(i);
-    for (let j = 0; j < N4; j++) edge.push(j * (N4 + 1) + N4);
-    for (let i = N4; i > 0; i--) edge.push(N4 * (N4 + 1) + i);
-    for (let j = N4; j > 0; j--) edge.push(j * (N4 + 1));
+    for (let i = 0; i < N5; i++) edge.push(i);
+    for (let j = 0; j < N5; j++) edge.push(j * (N5 + 1) + N5);
+    for (let i = N5; i > 0; i--) edge.push(N5 * (N5 + 1) + i);
+    for (let j = N5; j > 0; j--) edge.push(j * (N5 + 1));
     const top = edge.map((k) => hv[k]);
     const low2 = edge.map((k) => h.vert([h.v[hv[k] * 8], 0, h.v[hv[k] * 8 + 2]], 8, 6));
     for (let i = 0; i < top.length; i++) {
@@ -43045,8 +43458,8 @@ var FolkDraw = class {
   // plane carried into the frame before it; animals: the half's turn into the row's 8 and 9 (see the twins). While the
   // Sword warms up, each twin draws one instance in front of the eye whose plane discards every pixel.
   _prepareCut(cam) {
-    const N4 = this._cutN;
-    N4[0] = N4[1] = N4[2] = N4[3] = N4[4] = 0;
+    const N5 = this._cutN;
+    N5[0] = N5[1] = N5[2] = N5[3] = N5[4] = 0;
     const sw = this.sword, warm = !!(sw && sw.warm > 0) && !!this.pPeopleCut;
     const n = Math.min(this.nCuts | 0, MAX_HALVES), nh = Math.min(this.nCutHouses | 0, MAX_HOUSE_HALVES), ns = Math.min(this.nCutShots | 0, MAX_SHOT_HALVES);
     if (!this.pPeopleCut || !n && !nh && !ns && !warm) return;
@@ -43104,20 +43517,20 @@ var FolkDraw = class {
         A[r + 20] = s * C2[o + 46];
         for (let k = 0; k < 8; k++) A[r + 24 + k] = C2[o + 36 + k];
       }
-      N4[fam] = fam === 1 ? na : na - N4[1];
+      N5[fam] = fam === 1 ? na : na - N5[1];
     }
-    N4[0] = np;
+    N5[0] = np;
     const q = this.device.queue;
     if (warm) {
       const wx = cam.x + (cam.dx || 0) * 4, wy = cam.y + (cam.dy || 0) * 4 - 1, wz = cam.z + (cam.dz || 1) * 4;
-      if (!N4[0]) {
+      if (!N5[0]) {
         P.fill(0, 0, PF + 4);
         P[0] = wx;
         P[1] = wy;
         P[2] = wz;
         P[4] = 1;
         P[PF + 3] = 1;
-        N4[0] = 1;
+        N5[0] = 1;
         np = 1;
       }
       if (!na) for (let j = 0; j < 2; j++) {
@@ -43129,7 +43542,7 @@ var FolkDraw = class {
         A[r + 4] = j ? 16 : 11;
         A[r + 20] = 1;
         A[r + 27] = 1;
-        N4[1 + j] = 1;
+        N5[1 + j] = 1;
         na++;
       }
     }
@@ -43165,8 +43578,8 @@ var FolkDraw = class {
       q.writeBuffer(this.bCutHouses, 0, H2, 0, nH * HOUSE_CUT_FLOATS);
     }
     if (nS) q.writeBuffer(this.bCutShots, 0, S, 0, nS * SHOT_CUT_FLOATS);
-    N4[3] = nH;
-    N4[4] = nS;
+    N5[3] = nH;
+    N5[4] = nS;
   }
   // What lies on the land, as drawn (see DRAW_FLOATS): the game's rows (left as they are: the grass reads them too)
   // copied with the stretch each piece covers, those out of view left out, near fields to the fine grid's rows and
@@ -43346,14 +43759,14 @@ var FolkDraw = class {
     }
   }
   drawCut(pass, c) {
-    const N4 = this._cutN;
-    if (!this.pPeopleCut || !(N4[0] + N4[1] + N4[2] + N4[3] + N4[4]) || !this._on("folkNear")) return;
+    const N5 = this._cutN;
+    if (!this.pPeopleCut || !(N5[0] + N5[1] + N5[2] + N5[3] + N5[4]) || !this._on("folkNear")) return;
     pass.setBindGroup(1, this._group());
-    if (N4[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N4[0], 0, this.shown[0]);
-    if (N4[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N4[1], 0, this.shown[1]);
-    if (N4[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N4[2], N4[1], this.shown[2]);
-    if (N4[3]) this._drawHomes(pass, c, this.pHousesCut, this.bCutHouses, this.homeCutRows, N4[3]);
-    if (N4[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N4[4], 0, this.shown[4]);
+    if (N5[0]) this._drawCutOne(pass, c, this.pPeopleCut, this.mPeople, this.bCutPeople, N5[0], 0, this.shown[0]);
+    if (N5[1]) this._drawCutOne(pass, c, this.pBeastsCut, this.mBeasts, this.bCutBeasts, N5[1], 0, this.shown[1]);
+    if (N5[2]) this._drawCutOne(pass, c, this.pSmallCut, this.mSmall, this.bCutBeasts, N5[2], N5[1], this.shown[2]);
+    if (N5[3]) this._drawHomes(pass, c, this.pHousesCut, this.bCutHouses, this.homeCutRows, N5[3]);
+    if (N5[4]) this._drawCutOne(pass, c, this.pShotsCut, this.mShots, this.bCutShots, N5[4], 0, this.shown[4]);
   }
   _drawCutOne(pass, c, pipe, m, buf, n, first, shown) {
     pass.setPipeline(pipe);
@@ -44308,7 +44721,7 @@ var BossDraw = class {
 };
 
 // src/gpu/wgsl/arcana.js
-var QUADS = [1, 18, 53, 1, 1, 50, 40, 25, 3, 4, 16, 40, 60];
+var QUADS = [1, 18, 53, 1, 1, 50, 40, 25, 3, 4, 16, 40, 60, 16, 24, 9];
 var seals = (runs) => (
   /* wgsl */
   `
@@ -44357,7 +44770,49 @@ fn boltOffset(j:f32,seed:f32)->vec2f{
   var o:SealOut;
   o.uv=corner;
   o.ink=vec4f(kind,q.y,q.z,phase);
-  if(kind==3.){
+  if(kind==15.){
+    // Distinct lobes, at their own depths. The outer lip lifts fast,
+    // while the denser dust in the cavity rises a little later.
+    let seed=hashArc(idx+17.4);
+    let theta=2.39996*idx+seed*.54;
+    let life=clamp((phase-.079*seed)*1.1,0.,1.);
+    let lift=1.-(1.-life)*(1.-life);
+    let travel=select(.22+.76*lift,.08+.24*lift,local<3u);
+    let h=(.15+.50*seed)*lift+.37*life*(1.-life);
+    tip=start+vec3f(cos(theta)*travel,h,sin(theta)*travel)*r;
+    let width=r*(.12+.36*lift+.088*seed);
+    pos=tip+(right*corner.x+up*corner.y*(.66+.26*seed))*width;
+    o.ink=vec4f(18.,q.y+seed*.82,q.z*smoothstep(0.,.083,life)*(1.-smoothstep(.28,1.,life)),life);
+  }else if(kind==13.){
+    // Paired, bowed return strokes with stationary endpoints.
+    let v=(f32(local%8u)+u)*.125;
+    let lift=4.*v*(1.-v);
+    let hand=select(-1.,1.,local>=8u);
+    let along=unitArc(dir,up);
+    let side=unitArc(cross(along,view),right);
+    let k=hashArc(v*23.4+hand+floor(t*9.));
+    let arc=vec3f(0,1,0)*min(3.,.14*length(dir))+side*(hand*.71+.87*(k-.5));
+    tip=start+dir*v+arc*lift;
+    let width=max(r*(.79-.33*v),distance(tip,F.cam.xyz)*F.misc.w);
+    pos=tip+side*corner.y*width;
+    o.ink=vec4f(6.,q.y,q.z*(1.-.33*phase),phase);o.uv.x=2.*v-1.;
+  }else if(kind==14.){
+    // Ballistic splash crown. The same arc becomes impact spall on land.
+    // Height goes to zero at both ends and each streak follows its tangent.
+    let seed=hashArc(idx+14.2);
+    let angle=idx*2.39996+.33*seed;
+    let radial=vec3f(cos(angle),0,sin(angle));
+    let h=hashArc(idx+.73)*.56+.23;
+    let slope=radial*(.56+.63*seed);
+    let s=clamp(phase*(1.+.22*seed),0.,1.);
+    let lift=vec3f(0,h,0);
+    let velocity=slope+lift*(3.2-6.4*s);
+    let side=unitArc(cross(velocity,view),right);
+    tip=start+r*(slope*(s+.08)+lift*(3.2*s*(1.-s)));
+    let width=max(r*(.008+.012*h),distance(tip,F.cam.xyz)*F.misc.w);
+    pos=tip+velocity*corner.x*r*(.069-.044*s)+side*width*corner.y;
+    o.ink=vec4f(11.,q.y,q.z*(1.-smoothstep(.41,1.,s)),phase);
+  }else if(kind==3.){
     // Keep the tear in world space as the eye orbits. Roll only the little
     // reflected landscape with the viewer, and flip it across the floor.
     let axis=select(right*corner.x+up*corner.y,vec3f(corner.x,0.,corner.y),q.w>.5);
@@ -44621,6 +45076,26 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
   let hue=select(select(warm,blue,o.ink.y>.5),red,o.ink.y>1.5);
   let white=mix(hue,vec3f(1.),.82);
   let gain=clamp(o.ink.z,0.,1.4);
+  if(mode==18.){
+    // Analytic optical path through the ellipsoid, with two moving
+    // density scales from the spell tile. No scene copy or raymarch.
+    let seed=fract(o.ink.y);
+    let flow=current(.31*uv+vec2f(seed,seed*2.1-phase*.29));
+    let rho=dot(flow,vec4f(.46,.26,.18,.1));
+    let shell=clamp(1.-r*r+(.56-rho)*.72,0.,1.);
+    let path=sqrt(shell);
+    let alpha=gain*.64*path*smoothstep(.04,.89,shell)*(.31+.9*rho);
+    let normal=F.camRight.xyz*uv.x+F.camUp.xyz*uv.y+cross(F.camRight.xyz,F.camUp.xyz)*path;
+    let sun=clamp(dot(F.sunDir.xyz,normal)*.44+.56,0.,1.);
+    let sky=.22*F.skyHorizon.rgb+.45*F.skyTop.rgb+vec3f(.084);
+    let light=sky+F.sunColor.rgb*F.sunColor.a*(.31+.87*sun);
+    let mat=floor(o.ink.y);
+    var soil=mix(vec3f(.206,.122,.066),vec3f(.49,.36,.213),rho);
+    if(mat==1.){soil=vec3f(.77,.505,.247);}
+    if(mat==2.){soil=vec3f(.76,.84,.93);}
+    if(mat==3.){soil=vec3f(.23,.132,.072);}
+    return vec4f(soil*light*(1.-.41*path),1.)*alpha;
+  }
   if(mode==5.||mode==15.){
     // Rake the tongues out of the rising column. A thin orange contour
     // encloses a hot amber body, then a paler, broken flame at its foot.
@@ -44796,28 +45271,579 @@ fn sealInk(uv:vec2f,r:f32,width:f32,phase:f32,t:f32,hue:vec3f)->vec4f{
 `
 );
 
+// src/game/quarry.js
+var clamp9 = (x, l, h) => Math.min(h, Math.max(l, x));
+var FREE = 1;
+var ASLEEP = 2;
+var FALL2 = 9.81;
+var CHIP_VERTICES = [
+  [0.98, -0.43, -0.04],
+  [0.57, -0.66, 0.78],
+  [-0.43, -0.31, 0.98],
+  [-0.95, -0.74, 0.04],
+  [-0.51, -0.52, -0.86],
+  [0.41, -0.79, -0.74],
+  [0.72, 0.74, 0.46],
+  [0.04, 0.42, 0.94],
+  [-0.85, 0.61, 0.51],
+  [-0.74, 0.34, -0.48],
+  [-0.12, 0.59, -0.93],
+  [0.87, 0.31, -0.53],
+  [-0.21, -1, 0.19],
+  [0.2, 1, -0.24]
+];
+var CHIP_TRIANGLES = [];
+for (let i = 0; i < 6; i++) {
+  const j = (i + 1) % 6;
+  CHIP_TRIANGLES.push([i, i + 6, j], [i + 6, j + 6, j], [i, j, 12], [i + 6, 13, j + 6]);
+}
+function shape(b) {
+  const seed = b.tint % 1, v = b.chip;
+  for (let j = 0; j < CHIP_VERTICES.length; j++) {
+    const p = CHIP_VERTICES[j];
+    v[j * 3] = p[0] * (0.72 + 0.34 * ((seed * 2.47 + j * 0.432) % 1)) * b.w * 0.5;
+    v[j * 3 + 1] = p[1] * (j >= 12 ? 1 : 0.56 + 0.6 * ((seed * 4.74 + j * 0.329) % 1)) * b.h * 0.5;
+    v[j * 3 + 2] = p[2] * (0.74 + 0.32 * ((seed * 7.3 + j * 0.784) % 1)) * b.d * 0.5;
+  }
+}
+function chipSupport(b) {
+  const x = 2 * (b.qx * b.qy + b.qz * b.qw), y = 1 - 2 * (b.qx * b.qx + b.qz * b.qz), z = 2 * (b.qy * b.qz - b.qx * b.qw);
+  const v = b.chip;
+  let low2 = 0;
+  for (let j = 0; j < v.length; j += 3) low2 = Math.min(low2, x * v[j] + y * v[j + 1] + z * v[j + 2]);
+  return -low2;
+}
+function sweep(p, dt, x, y, z, w, h, d, yaw, limit2) {
+  const a = p.x - x, b = p.z - z, r = p.radius;
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  let enter = 0, exit = limit2;
+  for (let i = 0; i < 3; i++) {
+    const delta = i === 0 ? a * c + b * s : i === 1 ? p.y - y : b * c - a * s;
+    const v = dt * (i === 0 ? p.vx * c + p.vz * s : i === 1 ? p.vy : p.vz * c - p.vx * s);
+    const half = (i === 0 ? w : i === 1 ? h : d) * 0.5 + r;
+    if (Math.abs(v) < 1e-7) {
+      if (Math.abs(delta) > half) return limit2;
+      continue;
+    }
+    const l = (-half - delta) / v, u = (half - delta) / v;
+    enter = Math.max(enter, Math.min(l, u));
+    exit = Math.min(exit, Math.max(l, u));
+    if (enter > exit) return limit2;
+  }
+  return enter;
+}
+var Quarry = class {
+  constructor() {
+    this.event = new Float32Array(EV);
+    this.plane = new Float32Array(4);
+    this.news = { kind: "gravity", harm: 1, hurt: [null] };
+    this.probeBody = {};
+    this.brushes = new Uint8Array(8);
+    this.air = new Float32Array(2);
+    this.reset();
+  }
+  reset() {
+    this.serial = this.hits = this.cool = this.captured = this.flying = this.cursor = 0;
+    this.active = this.thermal = this.splashDelay = this.splashHit = 0;
+    this.mode = this.sweeps = 0;
+    this.bed = this.cut = -1;
+    this.probe = 0;
+    this.shot = this.ball = this.target = this.wall = null;
+  }
+  // Reserve room for a blade to split an intact tower. Reuse sleepers
+  // before dropping a new chip, never a flying, held or load-bearing body.
+  slot(k) {
+    const limit2 = k.blocks.length - (k.bound ? 14 : 0);
+    if (k.n < limit2) return k.blocks[k.n++];
+    for (let i = 0; i < k.n; i++) {
+      const b = k.blocks[(this.serial + i) % k.n];
+      if (b.state === ASLEEP) return b;
+    }
+  }
+  // Fit the intact upper face to a tangent of the pre-impact surface.
+  blast(k, m, x, y, z, r, force, init2, orient2) {
+    if (!(r > 0 && force > 0 && Number.isFinite(x + y + z + r + force))) return 0;
+    const alt = Math.max(0, y - m.solidAt(x, z)), u = Math.min(1, alt / r);
+    const power = Math.min(1.5, force) * (1 - u * u * (3 - 2 * u));
+    const reach3 = Math.min(25, r * Math.sqrt(1 - u * u)), depth = reach3 * power * 0.38;
+    if (depth < 0.2) return 0;
+    const id = m.meta?.id, kind = id === "desert" ? 1 : id === "snow" ? 2 : id === "jungle" ? 3 : 0;
+    const n = clamp9(Math.ceil(4 + 5 * Math.sqrt(reach3) * power), 4, 28);
+    let made = 0;
+    for (let i = 0; i < n; i++) {
+      const b = this.slot(k);
+      if (!b) break;
+      const a = this.serial++ * 2.39996323, s = Math.sin(a), c = Math.cos(a);
+      const f = 0.55 * Math.sqrt((i + 0.28) / n), t = f * f;
+      const px = x + f * reach3 * s, pz = z + f * reach3 * c, top = m.solidAt(px, pz);
+      const cut = depth * (1 - t) ** 2 * (1 - 2.72 * t);
+      const grade = 1 - i * 0.618034 % 1, scale = 0.28 + 1.04 * grade * grade;
+      const size = clamp9(reach3 * (0.174 - 0.13 * f) * scale, 0.22, 2.45);
+      b.w = size;
+      b.d = size * (0.79 + 0.21 * Math.cos(a * 1.77));
+      b.h = clamp9(0.5 * cut, 0.13, (0.62 + 0.23 * Math.sin(a * 2.13)) * size);
+      b.yaw = a;
+      b.row = 0;
+      b.tint = Math.fround(2.5 + kind + 0.37 * Math.cos(a * 3.7));
+      init2(b);
+      b.state = FREE;
+      b.radius = 0.45 * Math.cbrt(b.w * b.h * b.d);
+      shape(b);
+      b.rock = true;
+      b.fresh = true;
+      b.delay = i === 0 ? 0 : f * (0.168 + 0.025 * Math.sin(1.43 * a));
+      const dx = m.solidAt(px - size, pz) - m.solidAt(px + size, pz);
+      const dz = m.solidAt(px, pz - size) - m.solidAt(px, pz + size);
+      const slope = Math.hypot(dx, dz);
+      if (slope > 1e-6) {
+        b.ux = dx / slope;
+        b.uz = dz / slope;
+      }
+      b.pitch = Math.atan2(slope, 2 * size);
+      orient2(b, b.ux, b.uz, b.pitch);
+      const inset = 0.5 * b.h * Math.sin(b.pitch);
+      b.x = px - inset * b.ux;
+      b.z = pz - inset * b.uz;
+      b.y = top - 0.5 * b.h * Math.cos(b.pitch);
+      const speed = (2.6 + 7.7 * power) * (0.9 + 0.17 * Math.sin(3.57 * a)) / (0.86 + 0.43 * b.radius);
+      b.vx = s * speed * (0.36 + f);
+      b.vz = c * speed * (0.36 + f);
+      b.vy = Math.min(8.4, speed * (0.74 - 0.42 * f) + power * 0.56);
+      b.spin = (1.6 + 1.9 * Math.cos(2.84 * a)) / (0.75 + b.radius);
+      made++;
+    }
+    if (made === k.n && made) {
+      k.x = x;
+      k.y = y;
+      k.z = z;
+      k.age = 1;
+    }
+    k.moving += made;
+    return made;
+  }
+  prepare(k, dt, pw, map2) {
+    this.sweeps = 0;
+    this.cool = Math.max(0, this.cool - dt);
+    this.splashHit = 0;
+    this.splashDelay = Math.max(0, this.splashDelay - dt);
+    this.active = 0;
+    const field = pw?.b;
+    if (field) for (let j = 0; j < 96; j += 12) {
+      const kind = field[j + 3];
+      if (field[j + 2] <= 0 || kind === 0) continue;
+      if (kind === 1 && j && pw.pulses?.[j / 12 - 1]?.tag === "throwWind") continue;
+      if (kind <= 7 || kind === 15) this.brushes[this.active++] = j;
+    }
+    const a = this.ball = pw?.particleBall?.data;
+    const old = this.mode;
+    this.mode = a?.[3] > 0 ? a[6] : 0;
+    this.launch = this.mode === BALL_THROW && old !== BALL_THROW;
+    this.shot = null;
+    if (this.mode === BALL_THROW && pw.pulses) for (let j = 0; j < pw.pulses.length; j++) {
+      const p = pw.pulses[j];
+      if (p.t > 0 && p.tag === "throw") {
+        this.shot = p;
+        break;
+      }
+    }
+    if (this.mode) {
+      this.sin = Math.sin(a[11] * 1.32);
+      this.cos = Math.cos(a[11] * 1.32);
+    }
+    const bed = map2.terrainVersion ?? map2.version, sw = pw?.sword;
+    const changed = this.bed !== bed || this.cut !== sw?.gen || this.cap !== k.cap;
+    this.bed = bed;
+    this.cut = sw?.gen;
+    this.cap = k.cap;
+    const count = changed ? k.n : map2.live || pw?.waterAt ? Math.min(6, k.n) : 0;
+    for (let j = 0; j < count; j++) {
+      const b = k.blocks[(this.probe + j) % k.n];
+      if (b.state !== ASLEEP) continue;
+      const soil = map2.solidAt(b.x, b.z);
+      let floor2 = sw?.count ? sw.floorAt(b.x, b.z, soil, false) : soil;
+      if (k.bound && (b.x - k.x) ** 2 + (b.z - k.z) ** 2 < 8.6 && b.y >= k.cap - 0.22) floor2 = Math.max(floor2, k.cap);
+      let floating = false;
+      if (b.afloat && pw?.windAt) {
+        const air = pw.windAt(b.x, b.z, this.air) || this.air;
+        floating = air[0] * air[0] + air[1] * air[1] > 2.25;
+      }
+      if (floating || Math.abs(floor2 - b.bed) > 0.06 || b.tint >= 6 && pw?.waterAt && Math.abs(pw.waterAt(b.x, b.z) - b.depth) > 0.04) {
+        b.state = FREE;
+        b.rest = 0;
+        k.moving++;
+      }
+    }
+    this.probe = (this.probe + count) % k.n;
+    if (changed && k.bound) {
+      let supported = 0, feet = 0;
+      for (let i = 0; i < k.n; i++) {
+        const b = k.blocks[i];
+        if (b.state !== 0 || b.row !== 0) continue;
+        feet++;
+        if (map2.solidAt(b.x, b.z) >= b.y - 0.5 * b.h - 0.26) supported++;
+      }
+      if (feet > 0 && supported * 2 < feet) k.breakAt(k.x, k.y, k.z, 3);
+    }
+  }
+  // Sample the existing brush slots, including secondary gusts, fields
+  // and travelling rings. No new force is written to the world or caster.
+  forces(b, pw, dt) {
+    const air = 1 / (0.68 + 0.94 * b.radius), field = pw?.b;
+    let wake = false;
+    b.sliding = false;
+    b.ice = Math.max(0, b.ice - dt * 0.12);
+    b.heat = Math.max(0, b.heat - dt * 0.35);
+    for (let i = 0; i < this.active; i++) {
+      const j = this.brushes[i], r = field[j + 2], x = field[j] - b.x, z = field[j + 1] - b.z;
+      const rr2 = x * x + z * z;
+      if (rr2 >= r * r) continue;
+      const kind = field[j + 3], mode = field[j + 7], s = field[j + 6];
+      const d = Math.sqrt(rr2), u = Math.max(0, 2 * d / r - 1), f = 1 - u * u * (3 - 2 * u);
+      const dx = field[j + 4], dz = field[j + 5], k = f * dt;
+      if (kind === 1) {
+        const speed = s * f * air * (1 - 0.93 * b.ice);
+        if (speed < 3) continue;
+        const grip = Math.min(1, dt * 4.8 * air * f);
+        if (mode === 1) {
+          const eye = clamp9(0.31 * r, 0.8, 12), v = Math.min(20, speed * 0.46);
+          const inward = clamp9(2.5 * (d - eye) + v * v / (5 * Math.max(eye, d)), -v * 0.7, v);
+          const nx = d > 0.01 ? x / d : b.gx, nz = d > 0.01 ? z / d : b.gz;
+          b.vx += (nx * inward + nz * v - b.vx) * grip;
+          b.vz += (nz * inward - nx * v - b.vz) * grip;
+          const head = field[j + 10] + Math.min(19, speed * 0.38) * (1 + 0.45 * b.gy);
+          b.vy += (clamp9((head - b.y) * 1.8, -8, 14) - b.vy) * grip + dt * Math.min(FALL2, speed * 0.88);
+          b.spin += (v * 0.35 - b.spin) * grip;
+        } else {
+          b.vx += (dx * speed * 0.63 - b.vx) * grip;
+          b.vz += (dz * speed * 0.63 - b.vz) * grip;
+          b.vy += Math.max(0, speed - 25) * dt * 0.72;
+          b.spin += k * speed * b.gz * 0.4;
+        }
+        wake = true;
+      } else if (kind === 4) {
+        if (mode === 2) {
+          if (this.mode !== 0) continue;
+          const pull = k * Math.min(38, s);
+          b.vx += x * pull * 0.34;
+          b.vz += z * pull * 0.34;
+          b.vy += pull * (1 + clamp9((field[j + 10] + 3 - b.y) * 0.32, -2, 2));
+        } else if (mode === 3) {
+          b.vx += dx * k;
+          b.vz += dz * k;
+          b.vy -= 15 * s * k * field[j + 11];
+        } else b.vy += (mode === 0 ? FALL2 : -FALL2) * s * k;
+        wake = true;
+      } else if (kind === 2 || kind === 6) {
+        if (kind === 2 && mode === 3) {
+          b.heat = 0;
+          continue;
+        }
+        const heat = Math.min(1.9, kind === 6 ? 5 * s : s / 360) * k;
+        b.ice = Math.max(0, b.ice - heat * 3);
+        b.heat = Math.min(1, b.heat + heat);
+        if (kind === 6) {
+          const blast = k * 220 * air / Math.max(1, d);
+          b.vx -= x * blast;
+          b.vz -= z * blast;
+          b.vy += blast * 1.26;
+          wake = true;
+        }
+      } else if (kind === 5) {
+        b.ice = Math.min(1, b.ice + k * (1.15 + 2.3 * mode));
+        b.heat = Math.max(0, b.heat - 5 * k);
+      } else if (kind === 3 || kind === 7) {
+        b.heat = Math.max(0, b.heat - 4 * k);
+        if (kind === 3 && (dx || dz)) {
+          const push = k * air * 2.7;
+          b.vx += dx * push;
+          b.vz += dz * push;
+          wake = true;
+        }
+      } else if (kind === 15) {
+        const band = 1 - Math.abs(d - mode) / Math.max(1.5, 0.11 * r);
+        if (band <= 0) continue;
+        const blast = k * band * s * air * 98 / Math.max(1, d);
+        b.vx -= x * blast;
+        b.vz -= z * blast;
+        b.vy += blast * d * 0.42;
+        wake = true;
+      }
+    }
+    const hole = pw?.hole;
+    if (hole?.on && hole.reach > 0) {
+      const x = hole.x - b.x, z = hole.z - b.z, d = Math.sqrt(x * x + z * z);
+      if (d < hole.reach) {
+        const pull = dt * 115 * hole.pull * (1 - d / hole.reach) / Math.max(2, d);
+        b.vx += (x + 0.38 * z) * pull;
+        b.vz += (z - 0.38 * x) * pull;
+        b.vy += pull * clamp9(hole.y - b.y, -5, 5);
+        wake = true;
+      }
+    }
+    if (b.ice > 0) {
+      const drag = 1 / (1 + 32 * b.ice * dt);
+      b.vx *= drag;
+      b.vz *= drag;
+      b.vy *= drag;
+      b.spin *= drag;
+    }
+    if (b.heat > 0) b.glow = Math.max(b.glow, b.heat * 0.72);
+    if (b.ice > 0 || b.heat > 0 || b.glow > 0) this.thermal++;
+    if (wake) {
+      b.state = FREE;
+      b.rest = 0;
+      b.sliding = true;
+    }
+  }
+  water(b, pw, ground, dt, oldBottom) {
+    const h = b.depth = pw?.waterAt?.(b.x, b.z) || 0;
+    b.afloat = false;
+    if (h < 0.025) return;
+    const wet = clamp9((ground + h + b.ey - b.y) / (2 * b.ey), 0, 1);
+    if (!wet) return;
+    if (this.splashDelay === 0 && oldBottom >= ground + h && b.vy < -3) {
+      const size = Math.min(1.9, 0.24 + 1.42 * b.radius);
+      if (!this.splashHit || -b.vy * size > this.splashHit * this.splashSize) {
+        this.splashHit = -b.vy;
+        this.splashSize = size;
+        this.splashX = b.x;
+        this.splashZ = b.z;
+      }
+    }
+    const wood2 = b.tint >= 6, drag = 1 / (1 + dt * wet * (wood2 ? 7 : 4));
+    b.vy += FALL2 * wet * dt * (wood2 ? 1.82 : 0.38);
+    b.vx *= drag;
+    b.vy *= drag;
+    b.vz *= drag;
+    b.spin *= drag;
+    let drifting = false;
+    if (wood2 && wet < 1 && pw?.windAt) {
+      const air = pw.windAt(b.x, b.z, this.air) || this.air;
+      const exposed = (1 - wet) * (1 - b.ice), gain = 0.16 * exposed * (1 - drag);
+      b.vx += clamp9(air[0], -22, 22) * gain;
+      b.vz += clamp9(air[1], -22, 22) * gain;
+      drifting = exposed > 0.15 && air[0] * air[0] + air[1] * air[1] > 2.25;
+    }
+    b.afloat = wood2 && !drifting && Math.abs(wet - 0.55) < 0.08 && Math.abs(b.vy) < 0.12;
+    b.heat = Math.max(0, b.heat - 4 * dt * wet);
+    if (wet > 0.5) b.flight = 0;
+  }
+  // Only sample a tangent on a substantial bed strike. The impulse is
+  // normal to the slope, leaving the downhill part of velocity intact.
+  land(b, map2, unobstructed) {
+    const rebound = b.depth > 0.08 ? 0.05 : b.tint >= 4 && b.tint < 5 ? 0.09 : b.tint >= 6 ? 0.15 : 0.24;
+    if (unobstructed && b.vy < -2.6) {
+      const h = Math.max(0.34, b.radius);
+      const x = clamp9((map2.solidAt(b.x - h, b.z) - map2.solidAt(b.x + h, b.z)) / (2 * h), -1.3, 1.3);
+      const z = clamp9((map2.solidAt(b.x, b.z - h) - map2.solidAt(b.x, b.z + h)) / (2 * h), -1.3, 1.3);
+      const incoming = b.vy + x * b.vx + z * b.vz;
+      if (incoming < 0) {
+        const impulse = -(1 + rebound) * incoming / (1 + x * x + z * z);
+        b.vx += x * impulse;
+        b.vy += impulse;
+        b.vz += z * impulse;
+      }
+    } else if (b.vy < 0) b.vy *= -rebound;
+  }
+  carry(b, dt) {
+    const a = this.ball, mode = this.mode;
+    if (mode === BALL_HELD || this.launch) {
+      const dx = a[0] - b.x, dy = a[1] - b.y, dz = a[2] - b.z;
+      const reach3 = this.launch ? a[3] * 2.6 : a[4];
+      if (!b.held && dx * dx + dy * dy + dz * dz < reach3 * reach3) {
+        b.held = 1;
+        b.state = FREE;
+        b.flight = b.rest = 0;
+      }
+    }
+    if (b.held) {
+      if (mode === BALL_HELD || mode === BALL_DRIFT && a[11] < 0.32 + 0.63 * (b.gy + 1)) {
+        const drift = mode === BALL_DRIFT;
+        const radius = a[3] * (drift ? 0.92 + a[11] * 0.48 : 0.86);
+        const x = a[0] + radius * (b.gx * this.cos - b.gz * this.sin) - b.x;
+        const y = a[1] + radius * b.gy - b.y;
+        const z = a[2] + radius * (b.gz * this.cos + b.gx * this.sin) - b.z;
+        const speed = Math.min(drift ? 4 : 12, 56 / Math.max(0.1, Math.sqrt(x * x + y * y + z * z)));
+        const follow = 1 - Math.exp(-dt * 22 / (0.78 + 0.41 * b.radius));
+        b.vx += (x * speed - b.vx) * follow;
+        b.vy += (y * speed - b.vy) * follow;
+        b.vz += (z * speed - b.vz) * follow;
+        b.spin += (0.76 + 1.2 * b.gy - b.spin) * follow;
+        return;
+      }
+      b.held = 0;
+      if (mode === BALL_THROW && this.shot) {
+        b.flight = 3.6;
+        b.vy = (this.shot.vy ?? 1) + b.gy;
+        b.vx = this.shot.vx + 2 * b.gx;
+        b.vz = this.shot.vz + 2 * b.gz;
+        b.spin += 3 * b.gx;
+      } else {
+        const speed2 = b.vx * b.vx + b.vy * b.vy + b.vz * b.vz;
+        const drag = 0.83 / Math.sqrt(1 + speed2 / 64);
+        b.vx *= drag;
+        b.vz *= drag;
+        b.vy *= drag;
+      }
+    }
+    if (b.flight > 0) {
+      b.flight = Math.max(0, b.flight - dt);
+      if (this.shot) {
+        const steer = dt * 5;
+        b.vx += (this.shot.vx - b.vx) * steer;
+        b.vz += (this.shot.vz - b.vz) * steer;
+      }
+    }
+  }
+  // Full segment for a launched particle mass, short substep for a slab.
+  sweep(k, b, dt, folk2) {
+    let t = 1, wall = null;
+    const reach3 = b.radius + dt * (Math.abs(b.vx) + Math.abs(b.vz));
+    if (k.bound && Math.abs(b.x - k.x) < reach3 + 4 && Math.abs(b.z - k.z) < reach3 + 4) {
+      for (let i = 0; i < k.n; i++) {
+        const p = k.blocks[i];
+        if (p.state !== 0) continue;
+        const d = sweep(b, dt, p.x, p.y, p.z, p.w, p.h, p.d, -p.yaw, t);
+        if (d < t) {
+          t = d;
+          wall = k;
+        }
+      }
+    }
+    const houses = folk2?.houses;
+    if (houses) for (let i = 0; i < houses.length; i++) {
+      const h = houses[i];
+      if (h.cut || h.damage >= 0.7) continue;
+      const dx = b.x - h.x, dz = b.z - h.z, r = (h.reach || h.rad || h.w + h.d) + reach3;
+      if (dx * dx + dz * dz > r * r) continue;
+      const height = h.hh + 2;
+      const d = sweep(b, dt, h.x, h.y + height * 0.5, h.z, h.w, height, h.d, h.yaw || 0, t);
+      if (d < t) {
+        t = d;
+        wall = h;
+      }
+    }
+    this.wall = wall;
+    return t;
+  }
+  hitStructure(k, x, y, z, dx, dy, dz, radius, folk2) {
+    const b = this.probeBody;
+    b.x = x;
+    b.y = y;
+    b.z = z;
+    b.vx = dx;
+    b.vy = dy;
+    b.vz = dz;
+    b.radius = radius;
+    return this.sweep(k, b, 1, folk2);
+  }
+  hitByMass(k, x, y, z, radius, force, folk2) {
+    if (!(radius > 0 && force > 0 && Number.isFinite(x + y + z + radius + force))) return 0;
+    const b = this.probeBody;
+    b.x = x;
+    b.y = y;
+    b.z = z;
+    b.radius = radius + 0.02;
+    b.vx = b.vy = b.vz = 0;
+    let count = k.breakAt(x, y, z, radius + 0.42);
+    const houses = folk2?.houses;
+    if (houses) for (let i = 0; i < houses.length; i++) {
+      const h = houses[i];
+      if (h.cut || h.damage >= 0.7) continue;
+      const height = h.hh + 2;
+      if (sweep(b, 0, h.x, h.y + height * 0.5, h.z, h.w, height, h.d, h.yaw || 0, 1) === 1) continue;
+      this.breach(k, h, x, y, z, h.x - x, h.z - z, Math.min(1, force), folk2);
+      count++;
+    }
+    if (count) {
+      this.cool = 0.15;
+      this.hits++;
+    }
+    return count;
+  }
+  // Only a small rotating subset of a just-thrown bundle needs a sweep.
+  // One damaging contact per cooldown avoids recutting a building every
+  // time another pebble reaches the same impact plane.
+  strike(k, b, dt, folk2) {
+    if (this.cool > 0 || this.sweeps >= 12) return;
+    this.sweeps++;
+    const t = this.sweep(k, b, dt, folk2);
+    if (t === 1) return;
+    this.cool = 0.15;
+    this.hits++;
+    const energy = clamp9((b.vx * b.vx + b.vy * b.vy + b.vz * b.vz) * b.radius * 2e-3, 0.17, 1);
+    this.target = this.wall;
+    this.vx = b.vx;
+    this.vz = b.vz;
+    k.impact = energy;
+    k.ix = b.x + b.vx * t * dt;
+    k.iy = b.y + b.vy * t * dt;
+    k.iz = b.z + b.vz * t * dt;
+    b.flight = 0;
+    b.vx *= -0.17;
+    b.vz *= -0.17;
+    b.vy = 2 + energy;
+    b.spin *= -0.5;
+  }
+  // Avoid changing the size or bond state of the pool during a contact solve.
+  resolve(k, folk2) {
+    if (this.target === k) k.breakAt(k.ix, k.iy, k.iz, 1.3 + 2.3 * k.impact);
+    else this.breach(k, this.target, k.ix, k.iy, k.iz, this.vx, this.vz, k.impact, folk2);
+    this.target = null;
+  }
+  breach(k, h, x, y, z, vx, vz, energy, folk2) {
+    const seam = h.y + clamp9(y - h.y, 0.38, h.hh * 0.9);
+    h.damage = Math.min(1, h.damage + energy * 1.38);
+    if (h.damage >= 0.7) {
+      const cut = folk2._cut;
+      if (cut?._cutHouse) {
+        this.event[V_X1] = vx;
+        this.event[V_Z1] = vz;
+        this.plane[1] = 1;
+        this.plane[3] = -seam;
+        const n = cut.hurt.length;
+        cut._cutHouse(h, this.plane, this.event, 0);
+        cut.hurt.length = n;
+      } else h.damage = 1;
+      k.splinters(h, seam);
+    }
+    this.news.x = x;
+    this.news.z = z;
+    this.news.r = h.rad;
+    this.news.hurt[0] = h;
+    folk2.happened?.(this.news);
+    this.news.hurt[0] = null;
+  }
+};
+
 // src/game/keep.js
-var MAX_STONES = 176;
+var MAX_STONES = wildPhysics ? 208 : 176;
 var N2 = 14;
 var R = 2.42;
 var H = 0.84;
 var TAU4 = 2 * Math.PI;
 var FIXED = 0;
-var FREE = 1;
-var ASLEEP = 2;
+var FREE2 = 1;
+var ASLEEP2 = 2;
 var BONDED = 3;
-var clamp9 = (x, a, b) => Math.max(a, Math.min(b, x));
+var clamp10 = (x, a, b) => Math.max(a, Math.min(b, x));
 function orient(b, ux, uz, angle) {
   const s = Math.sin(0.5 * angle), c = Math.cos(0.5 * angle), u = Math.sin(0.5 * b.yaw), v = Math.cos(0.5 * b.yaw);
   b.qx = s * (uz * v + ux * u);
   b.qy = c * u;
   b.qz = s * (uz * u - ux * v);
   b.qw = c * v;
+  if (b.rock) {
+    b.ey = chipSupport(b);
+    return;
+  }
   const rx = Math.abs(ux * (v * v - u * u) - uz * 2 * u * v), rz = Math.abs(ux * 2 * u * v + uz * (v * v - u * u));
   b.ey = 0.5 * (Math.abs(c * c - s * s) * b.h + Math.abs(2 * s * c) * (rx * b.w + rz * b.d));
 }
 function init(b) {
   b.vx = b.vy = b.vz = b.spin = b.pitch = b.rest = b.glow = 0;
+  b.held = b.flight = b.ice = b.heat = b.depth = b.delay = 0;
+  b.sliding = b.afloat = b.rock = b.fresh = false;
   b.state = FIXED;
   b.ux = 1;
   b.uz = 0;
@@ -44826,7 +45852,17 @@ function init(b) {
 }
 var Keep = class {
   constructor() {
-    this.blocks = Array.from({ length: MAX_STONES }, () => ({}));
+    this.quarry = wildPhysics ? new Quarry() : null;
+    this.blocks = Array.from({ length: MAX_STONES }, (_, i) => {
+      const u = (i + 1) * 0.754877666 % 1 * 2 - 1, d = Math.cbrt((i + 1) * 0.569840296 % 1);
+      const r = d * Math.sqrt(1 - u * u);
+      return {
+        gx: r * Math.sin(i * 2.39996),
+        gy: d * u,
+        gz: r * Math.cos(i * 2.39996),
+        chip: this.quarry ? new Float32Array(3 * CHIP_VERTICES.length) : null
+      };
+    });
     this.sections = Array.from({ length: 5 }, () => ({}));
     this.head = new Int16Array(32 * 32);
     this.next = new Int16Array(MAX_STONES);
@@ -44835,8 +45871,18 @@ var Keep = class {
   }
   reset() {
     this.n = this.bound = this.age = this.moving = this.courses = this.impact = 0;
+    this.quarry?.reset();
     this.cap = 0;
     for (const g of this.sections) g.n = 0;
+  }
+  fractureGround(map2, x, y, z, r, force = 1) {
+    return this.quarry?.blast(this, map2, x, y, z, r, force, init, orient) ?? 0;
+  }
+  hitStructure(x, y, z, dx, dy, dz, radius, folk2) {
+    return this.quarry?.hitStructure(this, x, y, z, dx, dy, dz, radius, folk2) ?? 1;
+  }
+  hitByMass(x, y, z, radius, force, folk2) {
+    return this.quarry?.hitByMass(this, x, y, z, radius, force, folk2) ?? 0;
   }
   raise(map2, x, z, angle) {
     this.reset();
@@ -44953,7 +45999,7 @@ var Keep = class {
       const b = this.blocks[i];
       if (b.state !== BONDED || b.g !== g) continue;
       const outward = 0.46 + 0.35 * Math.sin(i * 1.7);
-      b.state = FREE;
+      b.state = FREE2;
       b.g = null;
       b.rest = 0;
       b.vx += outward * (b.x - g.x);
@@ -44994,15 +46040,15 @@ var Keep = class {
     const end = this.n;
     for (let i = 0; i < end; i++) {
       const b = this.blocks[i];
-      if (b.state === FIXED || Math.hypot(b.x - x, b.y - y, b.z - z) > r + 0.6) continue;
+      if (b.state === FIXED || b.fresh || Math.hypot(b.x - x, b.y - y, b.z - z) > r + 0.6) continue;
       if (b.state === BONDED) this._release(b.g, 0);
       const scale = blade2 ? 1.3 : 2.3;
-      b.state = FREE;
+      b.state = FREE2;
       b.rest = 0;
       b.spin += scale * Math.sin(i * 7.1);
-      b.vx = clamp9(b.vx + (b.x - x) * scale, -16, 16);
-      b.vz = clamp9(b.vz + (b.z - z) * scale, -16, 16);
-      b.vy = clamp9(Math.max(0, b.vy) + 2 * scale, 0, 14);
+      b.vx = clamp10(b.vx + (b.x - x) * scale, -16, 16);
+      b.vz = clamp10(b.vz + (b.z - z) * scale, -16, 16);
+      b.vy = clamp10(Math.max(0, b.vy) + 2 * scale, 0, 14);
       count++;
     }
     if (hit) {
@@ -45016,7 +46062,7 @@ var Keep = class {
           if (b.y - b.h * 0.5 < plane2 + 0.09) b.glow = 1;
           if (g) this._bind(b, g);
           else {
-            b.state = FREE;
+            b.state = FREE2;
             b.vx = ux * 3;
             b.vz = uz * 3;
           }
@@ -45026,16 +46072,16 @@ var Keep = class {
         this._centre(g);
         this.cap = Math.min(this.cap, plane2);
       } else {
-        const bottom = clamp9(Math.floor((y - this.y - r) / H), 0, 11);
+        const bottom = clamp10(Math.floor((y - this.y - r) / H), 0, 11);
         for (let sector = 0; sector < 3; sector++) {
-          const a = sector * TAU4 / 3 + 0.72, force = clamp9(r * 0.52, 2, 7);
+          const a = sector * TAU4 / 3 + 0.72, force = clamp10(r * 0.52, 2, 7);
           const g = this._section(Math.sin(a), Math.cos(a), force, force * (0.7 + 0.17 * sector), 0.7 + sector * 0.36, 0.045 * sector);
           for (let i = 0; i < end; i++) {
             const b = this.blocks[i];
             if (b.state !== FIXED || b.row < bottom || Math.floor(3 * b.column / N2) !== sector) continue;
             if (b.row > bottom + 1 && g) this._bind(b, g);
             else {
-              b.state = FREE;
+              b.state = FREE2;
               b.vx = force * (b.x - this.x) * 0.71;
               b.vz = force * (b.z - this.z) * 0.71;
               b.vy = force * (1 + 0.65 * Math.sin(i * 8.1));
@@ -45103,6 +46149,42 @@ var Keep = class {
   // FolkCut still owns both real halves of a building. Send only a few
   // loose timbers and stone chips off its outer walls into this solver.
   splinters(h, y) {
+    if (this.quarry) {
+      if (!this.n) {
+        this.x = h.x;
+        this.y = h.y;
+        this.z = h.z;
+        this.age = 1;
+      }
+      const yaw2 = h.yaw || 0, c2 = Math.cos(yaw2), s2 = Math.sin(yaw2);
+      for (let i = 0; i < 20; i++) {
+        const b = this.quarry.slot(this);
+        if (!b) break;
+        const side = i % 4, u = ((i >> 2) - 2) * 0.2;
+        const w = h.w || 4, d = h.d || 4;
+        const x = side % 2 ? (side === 1 ? 0.5 : -0.5) * w : u * w;
+        const z = side % 2 ? u * d : (side === 2 ? 0.5 : -0.5) * d;
+        const beam = (i % 3 === 0 || i >= 16) && h.style !== 0 && h.style !== 4;
+        b.x = h.x + c2 * x - s2 * z;
+        b.z = h.z + s2 * x + c2 * z;
+        b.y = i >= 16 ? h.y + (h.hh || 3) : y + 0.32 * Math.sin(i * 1.3);
+        b.yaw = -yaw2 + side * Math.PI * 0.5;
+        b.row = 0;
+        b.w = beam ? Math.min(2, (side % 2 ? d : w) * 0.38) : 0.57;
+        b.h = beam ? 0.16 : 0.33;
+        b.d = beam ? 0.21 : 0.38;
+        b.tint = beam ? 6.5 + 0.31 * Math.sin(i * 5) : 0.86 + 0.11 * Math.sin(i * 3.1);
+        init(b);
+        b.state = FREE2;
+        b.glow = 0.22;
+        b.vx = 1.5 * (b.x - h.x);
+        b.vz = 1.5 * (b.z - h.z);
+        b.vy = 2.6 + 2.05 * Math.sin(5.34 * i);
+        b.spin = 2.44 * Math.cos(i * 3.21);
+        this.moving++;
+      }
+      return;
+    }
     if (this.n && !this.bound && !this.moving && Math.hypot(h.x - this.x, h.z - this.z) > 20) this.reset();
     if (!this.n) {
       this.x = h.x;
@@ -45126,7 +46208,7 @@ var Keep = class {
       b.row = 0;
       b.tint = i % 3 === 0 ? 0.48 : 0.93;
       init(b);
-      b.state = FREE;
+      b.state = FREE2;
       b.glow = 0.42;
       b.vx = 2.1 * (b.x - h.x);
       b.vz = 2.1 * (b.z - h.z);
@@ -45190,34 +46272,36 @@ var Keep = class {
       if (kind === 4 && field[j + 7] === 2 && f > 0) {
         b.vx += x * f * 0.34;
         b.vz += z * f * 0.34;
-        b.vy += f * (1 + clamp9((field[j + 10] + 3 - b.y) * 0.32, -2, 2));
+        b.vy += f * (1 + clamp10((field[j + 10] + 3 - b.y) * 0.32, -2, 2));
       } else if (kind === 1 && f > dt * 13) {
         const whirl = field[j + 7] === 1;
         b.vx += f * (whirl ? z / (s || 1) : field[j + 4]);
         b.vz += f * (whirl ? -x / (s || 1) : field[j + 5]);
         if (whirl) b.vy += f * 0.74;
       } else continue;
-      b.state = FREE;
+      b.state = FREE2;
       b.rest = 0;
     }
   }
   // One 1.5 m cell per moving piece. Resolve each contacting pair once.
   // Sleeping supports are static until a spell picks them up again.
   _contacts(i, b) {
-    const x = Math.floor((b.x - this.x) / 1.5) + 16, z = Math.floor((b.z - this.z) / 1.5) + 16;
-    if (x <= 0 || z <= 0 || x >= 31 || z >= 31) return;
+    const x = this.quarry ? Math.floor(b.x / 3.4) & 31 : Math.floor((b.x - this.x) / 1.5) + 16;
+    const z = this.quarry ? Math.floor(b.z / 3.4) & 31 : Math.floor((b.z - this.z) / 1.5) + 16;
+    if (!this.quarry && (x <= 0 || z <= 0 || x >= 31 || z >= 31)) return;
     const cell = x + 32 * z;
     for (let iz = -32; iz <= 32; iz += 32) for (let ix = -1; ix <= 1; ix++) {
-      for (let j = this.head[cell + iz + ix]; j >= 0; j = this.next[j]) {
+      const neighbour = (x + ix & 31) + (32 * z + iz & 992);
+      for (let j = this.head[neighbour]; j >= 0; j = this.next[j]) {
         const a = this.blocks[j];
-        if (b.state === ASLEEP && a.state === ASLEEP) continue;
+        if (b.state === ASLEEP2 && a.state === ASLEEP2) continue;
         const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, r = b.radius + a.radius;
         const d2 = dx * dx + dy * dy + dz * dz;
         if (d2 >= r * r || d2 < 1e-8) continue;
         const d = Math.sqrt(d2), nx = dx / d, ny = dy / d, nz = dz / d;
         const vn = nx * (b.vx - a.vx) + ny * (b.vy - a.vy) + nz * (b.vz - a.vz);
         const push = 0.78 * (r - d), bounce = Math.max(0, -1.13 * vn);
-        const kb = b.state === ASLEEP ? 0 : a.state === ASLEEP ? 1 : 0.5, ka = 1 - kb;
+        const kb = b.state === ASLEEP2 ? 0 : a.state === ASLEEP2 ? 1 : 0.5, ka = 1 - kb;
         b.x += kb * nx * push;
         b.y += kb * ny * push;
         b.z += kb * nz * push;
@@ -45237,18 +46321,27 @@ var Keep = class {
     this.next[i] = this.head[cell];
     this.head[cell] = i;
   }
-  _tick(dt, map2, loop, pw) {
+  _tick(dt, map2, loop, pw, folk2) {
     this.head.fill(-1);
     this.moving = 0;
+    const q = this.quarry;
+    const scale = q ? dt * 60 : 1, grip = 0.69 ** scale, slip = 0.94 ** scale, spinDrag = 0.62 ** scale;
+    if (q) q.captured = q.flying = q.thermal = 0;
     const sw = pw?.sword;
     for (let i = 0; i < this.sections.length; i++) {
       const g = this.sections[i];
       if (g.n) this._fall(g, dt, map2, sw);
     }
-    for (let i = 0; i < this.n; i++) {
-      const b = this.blocks[i];
+    const n = this.n;
+    for (let j = 0; j < n; j++) {
+      const i = q ? (j + q.cursor) % n : j, b = this.blocks[i];
       if (b.glow > 0) b.glow = Math.max(0, b.glow - dt * 1.6);
       if (!b.state) continue;
+      if (b.delay > 0) {
+        b.delay = q.mode ? 0 : Math.max(0, b.delay - dt);
+        if (b.delay > 0) continue;
+      }
+      b.fresh = false;
       if (b.state === BONDED) {
         this.moving++;
         continue;
@@ -45257,49 +46350,78 @@ var Keep = class {
         b.y = loop.top;
         b.vy = Math.max(-26, b.vy);
         b.spin += 0.4;
-        b.state = FREE;
+        b.state = FREE2;
         b.rest = 0;
       }
-      this._field(b, dt, pw?.b);
-      if (b.state === FREE) {
-        b.vy -= dt * 15;
+      if (q && (b.held || b.flight || q.mode)) q.carry(b, dt);
+      if (!b.held) {
+        if (q) {
+          if (q.active || b.ice || b.heat || b.glow || pw?.hole?.on) q.forces(b, pw, dt);
+          else b.sliding = false;
+        } else this._field(b, dt, pw?.b);
+      }
+      if (b.state === FREE2) {
+        const half = q && !b.held ? dt * FALL2 * 0.5 : 0;
+        if (!b.held) b.vy -= q ? half : dt * 15;
+        if (b.flight) q.strike(this, b, dt, folk2);
+        const oldBottom = b.y - b.ey;
         b.x += dt * b.vx;
         b.y += dt * b.vy;
         b.z += dt * b.vz;
+        b.vy -= half;
         b.pitch += dt * b.spin;
         b.yaw += dt * b.spin * 0.43;
         orient(b, b.ux, b.uz, b.pitch);
+        if (b.held) continue;
         const ground = map2.solidAt(b.x, b.z);
+        b.bed = ground;
+        if (q) q.water(b, pw, ground, dt, oldBottom);
         b.floor = (sw?.count ? sw.floorAt(b.x, b.z, ground, false) : ground) + b.ey;
         if (this.bound && (b.x - this.x) ** 2 + (b.z - this.z) ** 2 < 8.6 && b.y >= this.cap - 0.22)
           b.floor = Math.max(b.floor, this.cap + b.ey);
         b.support = false;
       }
-      this._contacts(i, b);
+      if (!b.flight) this._contacts(i, b);
     }
-    for (let i = 0; i < this.n; i++) {
+    if (q && q.sweeps >= 12) q.cursor = (q.cursor + 17) % n;
+    for (let i = 0; i < n; i++) {
       const b = this.blocks[i];
-      if (b.state !== FREE) continue;
+      if (b.state !== FREE2) continue;
+      if (b.delay > 0) {
+        this.moving++;
+        continue;
+      }
+      if (b.held) {
+        this.moving++;
+        q.captured++;
+        continue;
+      }
       if (b.y <= b.floor) {
         b.y = b.floor;
         b.support = true;
-        if (b.vy < 0) b.vy *= -0.23;
+        b.flight = 0;
+        if (q) q.land(b, map2, Math.abs(b.floor - b.ey - b.bed) < 0.05);
+        else if (b.vy < 0) b.vy *= -0.23;
       }
-      if (b.support) {
-        b.vx *= 0.69;
-        b.vz *= 0.69;
-        b.spin *= 0.62;
+      if (b.flight) q.flying++;
+      if (b.support || b.afloat) {
+        const friction = b.sliding ? slip : grip;
+        b.vx *= friction;
+        b.vz *= friction;
+        b.spin *= spinDrag;
         if (Math.abs(b.vy) < 0.84 && Math.abs(b.vx) + Math.abs(b.vz) < 1.4) b.rest += dt;
       } else if (b.vy < -1) b.rest = 0;
       if (b.rest > 0.14) {
         const ground = map2.solidAt(b.x, b.z);
         b.y = Math.max(b.y, (sw?.count ? sw.floorAt(b.x, b.z, ground, false) : ground) + b.ey);
-        b.state = ASLEEP;
-        b.vx = b.vy = b.vz = b.spin = b.glow = 0;
+        b.bed = b.floor - b.ey;
+        b.state = ASLEEP2;
+        b.vx = b.vy = b.vz = b.spin = 0;
+        if (!b.heat) b.glow = 0;
       } else this.moving++;
     }
   }
-  step(dt, map2, loop, player2, powers2) {
+  step(dt, map2, loop, player2, powers2, folk2) {
     this.impact = 0;
     if (!this.n) return;
     this.age += dt;
@@ -45312,10 +46434,12 @@ var Keep = class {
       player2.x = this.x + (d ? dx / d : 1) * 3.26;
       player2.z = this.z + (d ? dz / d : 0) * 3.26;
     }
+    if (this.quarry) this.quarry.prepare(this, dt, powers2, map2);
     if (this.bound === this.n) return;
     if (!this.moving && !loop.life) {
-      let disturbed = false;
-      if (powers2?.b) {
+      const q2 = this.quarry;
+      let disturbed = q2 && (q2.mode || q2.active || q2.thermal || powers2?.hole?.on);
+      if (!q2 && powers2?.b) {
         for (let j = 3; j < 96; j += 12) if (powers2.b[j] === 4 || powers2.b[j] === 1) {
           disturbed = true;
           break;
@@ -45324,7 +46448,16 @@ var Keep = class {
       if (!disturbed) return;
     }
     const steps = dt > 1 / 60 ? 2 : 1;
-    for (let i = 0; i < steps; i++) this._tick(Math.min(dt / steps, 1 / 30), map2, loop, powers2);
+    for (let i = 0; i < steps; i++) {
+      this._tick(Math.min(dt / steps, 1 / 30), map2, loop, powers2, folk2);
+      if (this.quarry?.target) this.quarry.resolve(this, folk2);
+      if (this.quarry) this.quarry.launch = false;
+    }
+    const q = this.quarry;
+    if (q?.splashHit) {
+      this.splash?.(q.splashX, q.splashZ, q.splashHit, q.splashSize);
+      q.splashDelay = 0.15;
+    }
   }
 };
 
@@ -45332,8 +46465,9 @@ var Keep = class {
 var MAX_EFFECTS = 36;
 var MAX_QUADS = 512;
 var RUNS = 3 * MAX_EFFECTS;
-var STONE_START = RUNS + MAX_QUADS / 4;
-var VECTORS = STONE_START + MAX_STONES * 3;
+var STONE_START = RUNS + MAX_QUADS / 4 + 1;
+var MAX_CELLS = 48;
+var VECTORS = STONE_START + (MAX_STONES + MAX_CELLS) * 3;
 var COMMON = FRAME + /*wgsl*/
 `
 struct Book { rows: array<vec4f, ${VECTORS}> }
@@ -45345,32 +46479,122 @@ fn quadCorner(k:u32)->vec2f{
 var BLOCK = COMMON + /*wgsl*/
 `
 struct Out { @builtin(position) p:vec4f, @location(0) normal:vec3f,
-  @location(1) uv:vec2f, @location(2) ink:vec2f, @location(3) world:vec3f }
+  @location(1) uv:vec2f, @location(2) ink:vec3f, @location(3) world:vec3f }
 fn turn(v:vec3f,q:vec4f)->vec3f{
   return v+2.*cross(q.xyz,cross(q.xyz,v)+q.w*v);
 }
+// Stable coordinates make both the fracture and the soil travel with it.
+const chipFaces=array<vec3u,${CHIP_TRIANGLES.length}>(${CHIP_TRIANGLES.map((v) => "vec3u(" + v + ")").join(",")});
+const chipPoints=array<vec3f,${CHIP_VERTICES.length}>(${CHIP_VERTICES.map((v) => "vec3f(" + v + ")").join(",")});
+fn chipCorner(j:u32,seed:f32)->vec3f{
+  let d=fract(seed*vec3f(2.47,4.74,7.30)+f32(j)*vec3f(.432,.329,.784));
+  let scale=vec3f(.72+.34*d.x,select(.56+.60*d.y,1.,j>=12u),.74+.32*d.z);
+  return chipPoints[j]*scale;
+}
+@group(1) @binding(1) var chipTexture:texture_2d<f32>;
+@group(1) @binding(2) var chipSampler:sampler;
+// Corner numbers run across X first. Both surfaces share the collision
+// diagonal x + z = 1. The remaining eight triangles close the four edges.
+const roofFaces=array<vec3u,12>(
+  vec3u(0,2,1),vec3u(1,2,3),vec3u(4,5,6),vec3u(5,7,6),
+  vec3u(0,1,4),vec3u(1,5,4),vec3u(2,6,3),vec3u(3,6,7),
+  vec3u(0,4,2),vec3u(2,4,6),vec3u(1,3,5),vec3u(3,7,5));
+fn roofCorner(i:u32,root:vec4f,top:vec4f,base:vec4f)->vec3f{
+  let k=i&3u;
+  return vec3f(root.x+root.z*f32(k&1u),select(top[k],base[k],i>=4u),root.y+root.z*f32(k>>1u));
+}
 @vertex fn vs(@builtin(vertex_index) vi:u32,@builtin(instance_index) ii:u32)->Out{
-  let k=${STONE_START}u+ii*3u;
+  let chips=u32(book.rows[${STONE_START - 1}u].x);
+  let k=${STONE_START}u+select(ii-chips,ii/2u,ii<2u*chips)*3u;
   let p=book.rows[k];let extent=book.rows[k+1u];let spin=book.rows[k+2u];
-  let uv=quadCorner(vi%6u);let axis=vi/12u;let face=select(-1.,1.,vi%12u>=6u);
+  var o:Out;
+  if(p.w>=8.){
+    let tri=roofFaces[vi/3u];
+    let a=roofCorner(tri.x,p,extent,spin);let b=roofCorner(tri.y,p,extent,spin);
+    let c=roofCorner(tri.z,p,extent,spin);
+    let area=cross(b-a,c-a);
+    o.normal=area*inverseSqrt(max(1e-12,dot(area,area)));
+    o.world=select(select(a,b,vi%3u==1u),c,vi%3u==2u);
+    // Warp each corner with the terrain. Adjacent cells meet even when a
+    // space bend passes across the tunnel. Repeat the material every 6 m.
+    o.p=toClip(o.world);
+    var projected=select(o.world.xy,o.world.zy,vi>=24u);
+    if(vi<12u){projected=o.world.xz;}
+    o.uv=projected/1.98;
+    o.ink=vec3f(p.w-5.5,0.,select(.94,-1.,tri[vi%3u]>=4u));
+    return o;
+  }
+  var uv=quadCorner(vi%6u);let axis=vi/12u;let face=select(-1.,1.,vi%12u>=6u);
   var n=vec3f(0,0,face);var plane=vec3f(uv,face);
   if(axis==1u){n=n.zxy;plane=plane.zxy;}else if(axis==2u){n=n.yzx;plane=plane.yzx;}
-  var o:Out;
+  if(p.w>=2.&&p.w<6.){
+    let tri=chipFaces[vi/3u+12u*(ii&1u)];let seed=fract(p.w);
+    let a=chipCorner(tri.x,seed);let b=chipCorner(tri.y,seed);let c=chipCorner(tri.z,seed);
+    plane=select(select(a,b,vi%3u==1u),c,vi%3u==2u);
+    n=normalize(cross((b-a)*extent.xyz,(c-a)*extent.xyz));
+    // Project each facet on its widest plane. A single top projection
+    // stretches the rocky grain into long streaks on nearly upright sides.
+    let major=abs(n);
+    uv=select(plane.xy,plane.zy,major.x>major.z);
+    if(major.y>max(major.x,major.z)){uv=plane.xz;}
+  }
+  o.ink=vec3f(p.w,extent.w,plane.y);
   o.world=p.xyz+turn(.5*plane*extent.xyz,spin);
   o.p=toClipWhole(o.world,p.xyz);
-  o.uv=uv;o.normal=turn(n,spin);o.ink=vec2f(p.w,extent.w);return o;
+  o.uv=uv;o.normal=turn(n,spin);return o;
 }
 @fragment fn fs(o:Out)->@location(0) vec4f{
-  let rim=1.-max(abs(o.uv.x),abs(o.uv.y));
-  let grain=fract(52.982*fract(dot(o.uv,vec2f(3.04,8.702))));
+  var rim=1.-max(abs(o.uv.x),abs(o.uv.y));
+  var grain=fract(52.982*fract(dot(o.uv,vec2f(3.04,8.702))));
   let iron=o.ink.x<0.;
-  let stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
+  var stone=select(vec3f(.44,.35,.26)*o.ink.x,vec3f(.145,.125,.104),iron);
+  if(o.ink.x>=2.&&o.ink.x<6.){
+    // One tap from the already-bound convection tile yields four scales
+    // of pebble mottling, soil pockets and a broken edge to the turf.
+    let biome=floor(o.ink.x)-2.;
+    let seed=fract(o.ink.x);
+    let strata=textureSampleLevel(chipTexture,chipSampler,.33*o.uv+vec2f(seed,seed*4.73),0.);
+    grain=strata.r;
+    let grit=dot(strata,vec4f(.11,.21,.29,.39));
+    let crust=smoothstep(.47,.83,o.ink.z+.87*(grit-.5)+.35*(seed-.5));
+    var base=mix(vec3f(.085,.051,.032),vec3f(.253,.177,.113),grit);
+    var top=select(vec3f(.141,.189,.052),vec3f(.069,.127,.039),biome==3.);
+    if(biome==1.){
+      base=mix(vec3f(.243,.089,.029),vec3f(.612,.343,.145),grit);
+      top=vec3f(.78,.529,.236);
+    }else if(biome==2.){
+      base=mix(vec3f(.163,.212,.26),vec3f(.46,.595,.724),grit);
+      top=vec3f(.81,.9,.96);
+    }
+    let fleck=smoothstep(.68,.92,strata.g+.21*(strata.r-.5));
+    let exposure=smoothstep(-1.,.36,o.ink.z);
+    stone=mix(base,top,crust)*(.52+.34*exposure+.26*seed+.31*grit)+vec3f(.062,.05,.035)*fleck;
+    // Scattered mineral highlights on newly exposed faces. Keep the
+    // cutting planes sharp while the light rolls across rough facets.
+    let halfDir=normalize(F.sunDir.xyz+normalize(F.cam.xyz-o.world));
+    let spec=max(0.,dot(halfDir,o.normal));
+    let s4=spec*spec*spec*spec;
+    stone+=F.sunColor.rgb*F.sunColor.a*(s4*s4)*(.022+.063*fleck)*(1.-.78*crust);
+    rim=.075+.10*strata.b;
+  }else if(o.ink.x>=6.){
+    let seed=fract(o.ink.x);
+    let layer=o.ink.z+.08*grain+.055*sin(o.uv.x*4.+seed*9.);
+    let fibres=.5+.5*sin(o.uv.y*74.+2.8*sin(o.uv.x*4.)+seed);
+    let inside=mix(vec3f(.14,.065,.027),vec3f(.32,.17,.075),fibres);
+    let top=inside*1.22;
+    stone=mix(inside,top,smoothstep(.51,.79,layer))*(.80+.38*seed);
+  }
   let key=clamp(dot(o.normal,F.sunDir.xyz),0.,1.);
   let sky=vec3f(.115)+F.skyTop.rgb*(.48+.26*o.normal.y);
   let light=sky+F.sunColor.rgb*(.86*F.sunColor.a*key)+lampFill(o.world);
   let seam=select(0.,1.,iron&&abs(o.uv.y)<.075);
   let col=stone*light*(.68+.34*smoothstep(.0,.088,rim)+.08*grain);
   let fracture=1.-smoothstep(.004,.17,rim);
+  if(o.ink.y<0.){
+    let glitter=smoothstep(.58,.96,grain)*(.55+.45*cos(o.world.y*6.-F.cam.w*2.3));
+    let frost=vec3f(.26,.66,.95)*(.11+.23*fracture+.19*glitter);
+    return vec4f(mix(col,col*vec3f(.59,.89,1.1)+frost,-o.ink.y),1.);
+  }
   return vec4f(col+vec3f(1.,.42,.068)*(.58*seam+o.ink.y*(.13+2.1*fracture)),1.);
 }
 `;
@@ -45397,7 +46621,8 @@ function convection(device) {
 var ArcanaDraw = class {
   constructor(engine2) {
     this.e = engine2;
-    this.stones = this.n = 0;
+    this.chips = this.cells = this.stones = this.n = 0;
+    this.bodyOrder = new Uint16Array(MAX_STONES);
   }
   async load(format, depth) {
     const d = this.e.device, l = layout(d, "arcana", [L.ubo(0, "v"), L.tex(1, "f"), L.samp(2, "f")]);
@@ -45414,7 +46639,7 @@ var ArcanaDraw = class {
     this.currents?.destroy();
   }
   prepare(game, cam) {
-    this.stones = this.n = 0;
+    this.chips = this.cells = this.stones = this.n = 0;
     if (!game) return;
     const d = this.ubo.data;
     const rightX = Math.cos(cam.yaw), rightZ = Math.sin(cam.yaw);
@@ -45451,12 +46676,18 @@ var ArcanaDraw = class {
       for (let j = 0; j < quads; j++) d[RUNS * 4 + this.n++] = 64 * i + j;
     }
     const k = game.keep;
+    let back = MAX_STONES;
     for (let i = 0; i < k.n; i++) {
       const b = k.blocks[i], x = b.x - cam.x, y = b.y - cam.y, z = b.z - cam.z;
       const along = x * cam.dx + y * cam.dy + z * cam.dz;
       if (along < -1.5 || x * x + y * y + z * z > 260 * 260) continue;
       const upDist = cam.dy * (rightX * z - rightZ * x) + (rightZ * cam.dx - rightX * cam.dz) * y;
       if (Math.abs(rightX * x + rightZ * z) > along * slopeX + 3 || Math.abs(upDist) > along * slopeY + 3) continue;
+      this.bodyOrder[b.rock ? this.chips++ : --back] = i;
+    }
+    d[STONE_START * 4 - 4] = this.chips;
+    for (let i = 0; i < this.chips + MAX_STONES - back; i++) {
+      const b = k.blocks[this.bodyOrder[i < this.chips ? i : MAX_STONES - 1 - (i - this.chips)]];
       const o = STONE_START * 4 + 12 * this.stones++;
       const up = b.state === 0 ? Math.max(0, 1 - (k.age - b.row * 0.025) * 4) : 0;
       d[o] = b.x;
@@ -45466,7 +46697,7 @@ var ArcanaDraw = class {
       d[o + 4] = b.w;
       d[o + 5] = b.h;
       d[o + 6] = b.d;
-      d[o + 7] = Math.max(b.glow || 0, Math.min(1, up));
+      d[o + 7] = b.ice > 0 ? -Math.min(1, b.ice) : Math.max(b.glow || 0, Math.min(1, up));
       if (b.qw !== void 0) {
         d[o + 8] = b.qx;
         d[o + 9] = b.qy;
@@ -45481,15 +46712,38 @@ var ArcanaDraw = class {
         d[o + 11] = cx * cy;
       }
     }
+    const cells = game.strata?.visible;
+    if (cells?.length) {
+      const padX = Math.sqrt(1 + slopeX * slopeX), padY = Math.sqrt(1 + slopeY * slopeY);
+      for (let i = 0; i < cells.length && this.cells < MAX_CELLS; i++) {
+        const a = cells[i], t = a.top, b = a.base;
+        const hi = Math.max(t[0], t[1], t[2], t[3]), lo = Math.min(b[0], b[1], b[2], b[3]);
+        const x = a.x + 0.5 * a.cell - cam.x, z = a.z + 0.5 * a.cell - cam.z, y = 0.5 * (hi + lo) - cam.y;
+        const radius = 0.5 * Math.sqrt(2 * a.cell * a.cell + (hi - lo) * (hi - lo));
+        const ahead = x * cam.dx + y * cam.dy + z * cam.dz;
+        if (ahead < -radius || Math.abs(rightX * x + rightZ * z) > ahead * slopeX + radius * padX) continue;
+        const up = cam.dy * (rightX * z - rightZ * x) + (rightZ * cam.dx - rightX * cam.dz) * y;
+        if (Math.abs(up) > ahead * slopeY + radius * padY) continue;
+        const o = STONE_START * 4 + 12 * this.stones++;
+        d[o] = a.x;
+        d[o + 1] = a.z;
+        d[o + 2] = a.cell;
+        d[o + 3] = 8 + a.biome;
+        d.set(t, o + 4);
+        d.set(b, o + 8);
+        this.cells++;
+      }
+    }
     if (this.n || this.stones) this.e.device.queue.writeBuffer(this.ubo, 0, d, 0, this.stones ? STONE_START * 4 + 12 * this.stones : RUNS * 4 + this.n);
   }
   solid(pass, c) {
     if (this.stones) {
+      const instances = this.stones + this.chips;
       pass.setPipeline(this.block);
       pass.setBindGroup(1, this.bg);
-      pass.draw(36, this.stones);
+      pass.draw(36, instances);
       c.draws++;
-      c.tris += 12 * this.stones;
+      c.tris += 12 * instances;
     }
   }
   draw(pass, c) {
@@ -45950,12 +47204,12 @@ ${grains ? grainDraw(dense) : ""}
 var PARTICLE_DRAW = particleDrawShader(false);
 
 // src/gpu/palette.js
-var clamp10 = (x) => Math.max(0, Math.min(1, x));
+var clamp11 = (x) => Math.max(0, Math.min(1, x));
 var ease3 = (x) => {
-  const t = clamp10(x);
+  const t = clamp11(x);
   return t * t * (3 - 2 * t);
 };
-var byte = (x) => Math.round(255 * clamp10(x));
+var byte = (x) => Math.round(255 * clamp11(x));
 function gradePalette(lut, n, biome) {
   if (n !== 32 || lut?.length !== 4 * n * n * n) return false;
   const forest = biome === "jungle", cold = biome === "snow";
@@ -46143,7 +47397,7 @@ var plane = 64 * 64 * 4;
 var step = plane * 6;
 var bank = step * 16;
 var heights = [5, 20, 50, 100, 200, 300];
-var clamp11 = (x) => Math.max(0, Math.min(1, x));
+var clamp12 = (x) => Math.max(0, Math.min(1, x));
 var mix3 = (a, b, t) => a + (b - a) * t;
 var FRONT_BYTES = 2 * bank;
 var SURFACE_OFFSET = 3 * 512 * 512 * 4;
@@ -46181,7 +47435,7 @@ var Front = class {
     const i = Math.min(62, u | 0), j = Math.min(62, v | 0);
     let layer3 = 0;
     while (layer3 < 4 && y > heights[layer3 + 1]) layer3++;
-    const h = clamp11((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
+    const h = clamp12((y - heights[layer3]) / (heights[layer3 + 1] - heights[layer3]));
     const pos = 4 * (j * 64 + i) + layer3 * plane;
     for (let k = storm >= 1 ? 1 : 0; k <= 1; k++) {
       const offset = pos + k * bank;
@@ -46203,7 +47457,7 @@ var Front = class {
     if (Math.abs(time - this.last) < 0.2 && Math.abs(weather2 - this.wet) < 0.04) return false;
     this.last = time;
     this.wet = weather2;
-    const a = this.bytes, f = this.frac, field = this.surface, w = clamp11(weather2);
+    const a = this.bytes, f = this.frac, field = this.surface, w = clamp12(weather2);
     const start = w >= 1 ? bank : 0, lo = start + this.lo, hi = start + this.hi;
     if (w === 1 || w === 0) {
       for (let i = 0; i < plane; i++) field[i] = mix3(a[lo + i], a[hi + i], f) + 0.5;
@@ -49086,7 +50340,7 @@ var Cuts = class {
   // (LINE and SHAFT with half >= 6.5 m, clipped to the window) and rings and edges (LEVEL), into lod.cut and the
   // land's uniform, written only when it changed. None: count 0, the land exactly as before. No garbage.
   lodCuts(sw, lod, cam) {
-    const c = lod.cut, N4 = (c.length - 4) / 8, bestD = this._lodD || (this._lodD = new Float64Array(N4)), tmp = this._lodT || (this._lodT = new Float32Array(c.length));
+    const c = lod.cut, N5 = (c.length - 4) / 8, bestD = this._lodD || (this._lodD = new Float64Array(N5)), tmp = this._lodT || (this._lodT = new Float32Array(c.length));
     tmp.fill(0);
     tmp[1] = c[1];
     tmp[2] = c[2];
@@ -49127,13 +50381,13 @@ var Cuts = class {
   }
   // (one cut into lodCuts' list: the LOD_CUTS nearest the eye are kept)
   _lodAdd(ax, az, bx, bz, r, kind) {
-    const cam = this._lodCam, tmp = this._lodT, bestD = this._lodD, N4 = bestD.length;
+    const cam = this._lodCam, tmp = this._lodT, bestD = this._lodD, N5 = bestD.length;
     const dx = bx - ax, dz = bz - az, L22 = dx * dx + dz * dz, t = L22 > 1e-6 ? Math.min(1, Math.max(0, ((cam.x - ax) * dx + (cam.z - az) * dz) / L22)) : 0;
     const d = Math.hypot(cam.x - ax - dx * t, cam.z - az - dz * t);
-    let slot = this._lodN < N4 ? this._lodN++ : -1;
+    let slot = this._lodN < N5 ? this._lodN++ : -1;
     if (slot < 0) {
       let far = 0;
-      for (let i = 1; i < N4; i++) if (bestD[i] > bestD[far]) far = i;
+      for (let i = 1; i < N5; i++) if (bestD[i] > bestD[far]) far = i;
       if (bestD[far] <= d) return;
       slot = far;
     }
@@ -49391,12 +50645,12 @@ var Cuts = class {
         this._push(i, x0, z0, P_CAP, 0, 0, 0);
       }
       if (R2 < 2 * this.size) {
-        const sweep2 = full ? Math.PI * 2 : Math.abs(sw2), dir = sw2 < 0 ? -1 : 1;
+        const sweep3 = full ? Math.PI * 2 : Math.abs(sw2), dir = sw2 < 0 ? -1 : 1;
         let a = 0;
-        while (a < sweep2 - 1e-5) {
+        while (a < sweep3 - 1e-5) {
           const ang = a0 + dir * a, px = cx + Math.cos(ang) * R2, pz = cz + Math.sin(ang) * R2, gy = this._ground(px, pz);
           const dist = Math.max(1, Math.hypot(cam.x - px, cam.y - gy, cam.z - pz));
-          const len2 = Math.min(24, Math.max(1.5, dist * k)), da = Math.min(sweep2 - a, len2 / R2);
+          const len2 = Math.min(24, Math.max(1.5, dist * k)), da = Math.min(sweep3 - a, len2 / R2);
           if (px > -R2 && pz > -R2 && px < this.size + R2 && pz < this.size + R2 && gy > y - 50 && this._seen(px - len2, y - 1, pz - len2, px + len2, gy + 50, pz + len2)) this._push(i, a, a + da, P_ARC, 0, 0, 0);
           a += da;
         }
@@ -53334,7 +54588,7 @@ function swordSegment(at = [1536, 1536], yaw = 0.6) {
 
 // src/game/arcana.js
 var TAU5 = 2 * Math.PI;
-var clamp12 = (x, a, b) => Math.min(b, Math.max(a, x));
+var clamp13 = (x, a, b) => Math.min(b, Math.max(a, x));
 var DELAY = { guard: 3.8, door: 0.28, loop: 0.75, keep: 1.5, shear: 1.3, sun: 2.4, bolt: 1.9, lance: 0.39, wave: 2.1 };
 var SIGIL = 0;
 var SHIELD = 1;
@@ -53349,6 +54603,9 @@ var RIPOSTE = 9;
 var DOME = 10;
 var EMBERS = 11;
 var PRISM = 12;
+var FORK = 13;
+var SPRAY = 14;
+var DUST = 15;
 var WARM = 0;
 var BLUE = 1;
 var CRIMSON = 2;
@@ -53364,16 +54621,21 @@ var Arcana = class {
     this.cool = {};
     this.effects = Array.from({ length: 36 }, () => ({}));
     this.trails = Array.from({ length: 24 }, () => ({}));
+    this.clouds = Array.from({ length: 3 }, () => ({ life: 0 }));
+    this.dustAir = new Float32Array(2);
     this.loop = {};
     this.sun = {};
     this.aim = {};
     this.wave = {};
     this.burst = {};
+    this.relay = {};
+    this.flash = {};
     this.reset();
   }
   reset() {
     this.keep.reset();
     this.encounters.reset();
+    for (const d of this.clouds) d.life = 0;
     this.radiance.reset();
     this.radiance.fresh = true;
     for (const k in DELAY) this.cool[k] = 0;
@@ -53384,6 +54646,8 @@ var Arcana = class {
     this.streak = 0;
     this.trailCount = 0;
     this.loop.life = this.sun.life = this.wave.life = this.burst.life = this.time = 0;
+    this.relay.hops = this.flash.life = 0;
+    this.relay.enemy = null;
     this.message = "";
     this.feedback = 0;
     this.warped = false;
@@ -53393,10 +54657,22 @@ var Arcana = class {
   shift(dx, dz) {
     this.encounters.shift(dx, dz);
     this.keep.shift(dx, dz);
+    for (const d of this.clouds) if (d.life > 0) {
+      d.x -= dx;
+      d.z -= dz;
+    }
     this.radiance.shift(dx, dz);
     for (const q of [this.loop, this.sun, this.wave, this.burst]) if (q.life > 0) {
       q.x -= dx;
       q.z -= dz;
+    }
+    if (this.relay.hops) {
+      this.relay.x -= dx;
+      this.relay.z -= dz;
+    }
+    if (this.flash.life > 0) {
+      this.flash.x -= dx;
+      this.flash.z -= dz;
     }
     if (this.sun.life > 0) {
       this.sun.ax -= dx;
@@ -53452,12 +54728,130 @@ var Arcana = class {
       }
     }
   }
+  // Three small, advected volumes. Depth-tested lobes are drawn in the
+  // existing spell batch, after the player's aiming and combat cues.
+  dust(m, x, y, z, r, force) {
+    if (r < 1.9 || force < 0.12) return;
+    let d = this.clouds[0];
+    for (const c of this.clouds) if (c.life < d.life) d = c;
+    if (d.life > 0.8 && force < d.power * 0.7) return;
+    const id = m.meta?.id;
+    d.x = x;
+    d.y = y + 0.16;
+    d.z = z;
+    d.r = Math.min(9, r);
+    d.power = force;
+    d.age = 0;
+    d.life = 1.1 + 1.1 * force;
+    d.material = id === "snow" ? 2 : id === "desert" ? 1 : id === "jungle" ? 3 : 0;
+    d.vx = 0;
+    d.vz = 0;
+  }
+  _dust(dt, pw, m, cam) {
+    for (const d of this.clouds) {
+      if (d.life <= 0) continue;
+      const t = dt * clamp13(pw.timeAt(d.x, d.z).scale, 0, 3);
+      d.age += t;
+      d.life -= t;
+      if (d.life <= 0) continue;
+      const wind = pw.windAt(d.x, d.z, this.dustAir) || this.dustAir;
+      const k = Math.min(1, t * 3);
+      d.vx += (clamp13(wind[0], -24, 24) * 0.6 - d.vx) * k;
+      d.vz += (clamp13(wind[1], -24, 24) * 0.6 - d.vz) * k;
+      d.x += d.vx * t;
+      d.z += d.vz * t;
+      const phase = d.age / (d.age + d.life);
+      d.y = Math.max(m.solidAt(d.x, d.z) + 0.14, d.y + (1 - 2.35 * phase) * t);
+      const dist = Math.hypot(cam.x - d.x, cam.y - d.y, cam.z - d.z);
+      const fade = clamp13((dist / d.r - 0.34) * 1.45, 0, 1) * clamp13((130 - dist) / 25, 0, 1);
+      if (fade > 0) this._show(DUST, d.x, d.y, d.z, d.r, d.material, fade * (0.48 + 0.49 * d.power), false, phase);
+    }
+  }
   _say(msg) {
     this.message = msg;
     this.feedback = 1.45;
   }
   _sound(key2, q = 1) {
     this.sound?.spell(key2, q, 0);
+  }
+  _flash(x, y, z, r, power) {
+    const f = this.flash;
+    f.x = x;
+    f.y = y;
+    f.z = z;
+    f.r = r;
+    f.power = power;
+    f.life = 0.38;
+  }
+  // A short return stroke can jump through wet ground or iron to the
+  // guardian. Reacquire at discharge so it can dodge. Never hit a second
+  // encounter, revisit an endpoint or duplicate the primary thunder hit.
+  _relay(dt, pw, m) {
+    const q = this.relay;
+    if (!q.hops || (q.wait -= dt) > 0) return;
+    q.hops--;
+    const en = this.encounters, b = en.boss, x = q.x, y = q.y, z = q.z;
+    const wet = pw.waterAt(x, z) > 0.3;
+    const reach3 = 12 + 10 * q.power + (wet ? 8 : 0);
+    let tx, ty, tz, conductor = "";
+    if (en.active && b === q.enemy && b.hp > 0 && Math.hypot(x - b.x, z - b.z, y - b.y - b.height * 0.45) < reach3 + b.radius) {
+      tx = b.x;
+      ty = b.y + b.height * 0.45;
+      tz = b.z;
+      conductor = "enemy";
+    } else if (q.hops) {
+      let best = Infinity;
+      const target = b && b === q.enemy ? b : null;
+      for (let i = 0; i < this.keep.n; i++) {
+        const stone = this.keep.blocks[i];
+        if (stone.tint >= 0 || stone.state !== 0) continue;
+        const d = Math.hypot(x - stone.x, y - stone.y, z - stone.z);
+        if (d <= q.r + 1 || d > reach3) continue;
+        const score = target ? Math.hypot(stone.x - target.x, stone.z - target.z) : d;
+        if (score < best) {
+          best = score;
+          tx = stone.x;
+          ty = stone.y;
+          tz = stone.z;
+          conductor = "iron";
+        }
+      }
+      const angle = target ? Math.atan2(target.z - z, target.x - x) : q.power;
+      for (let i = 0; i < 8; i++) {
+        const px = x + Math.cos(angle + i * 0.785398) * reach3 * 0.81, pz = z + Math.sin(angle + i * 0.785398) * reach3 * 0.81;
+        if (px < 1 || pz < 1 || px > m.size - 1 || pz > m.size - 1) continue;
+        const depth = pw.waterAt(px, pz);
+        if (!(depth > 0.3)) continue;
+        const score = target ? Math.hypot(px - target.x, pz - target.z) : reach3 - depth;
+        if (score < best) {
+          best = score;
+          tx = px;
+          ty = m.solidAt(px, pz) + depth;
+          tz = pz;
+          conductor = "water";
+        }
+      }
+    }
+    if (!conductor) {
+      q.hops = 0;
+      return;
+    }
+    q.power *= 0.72;
+    const power = q.power, r = 2.4 + 1.25 * power;
+    this._stroke(FORK, 0.32, x, y, z, 0.32 + 0.18 * power, BLUE, tx - x, ty - y, tz - z);
+    this._stroke(SPRAY, 0.56, tx, ty, tz, r, BLUE);
+    this.groundImpact?.(tx, ty, tz, r, 0.37 * power, "bolt");
+    if (conductor === "enemy") {
+      en.strike(tx, ty, tz, r, power * (b.weak === 6 ? 27 : 19));
+      q.hops = 0;
+      this._say("Chain lightning");
+    } else if (conductor === "iron") this.keep.breakAt(tx, ty, tz, r);
+    if (pw.pulses.some((slot) => slot.t <= 0)) pw._pulse(0.16, tx, tz, r, 6, 0, 0, power * 0.52, 0, ty, 1);
+    this._sound("bolt", 0.4 * power);
+    q.x = tx;
+    q.y = ty;
+    q.z = tz;
+    q.wait = 0.16;
   }
   // Use the sight ray for masonry. A bounded cone around the reticle
   // accommodates the difference between the chase camera and the hand.
@@ -53469,10 +54863,16 @@ var Arcana = class {
     const len2 = Math.hypot(c.dx, c.dz);
     a.ux = len2 > 1e-4 ? c.dx / len2 : Math.sin(c.yaw);
     a.uz = len2 > 1e-4 ? c.dz / len2 : -Math.cos(c.yaw);
+    if (key2 === "lance" && wildPhysics) {
+      const norm3 = Math.hypot(len2, c.dy) || 1;
+      a.dx = c.dx / norm3;
+      a.dy = c.dy / norm3;
+      a.dz = c.dz / norm3;
+    }
     const range = t?.hit ? Math.hypot(t.x - p.x, t.z - p.z) : Infinity;
-    const reach3 = Number.isFinite(range) ? clamp12(range, 4, max) : key2 === "loop" ? 7 : key2 === "keep" ? 18 : key2 === "door" ? 35 : 60 + area * 42;
-    a.x = clamp12(p.x + a.ux * reach3, 12, m.size - 12);
-    a.z = clamp12(p.z + a.uz * reach3, 12, m.size - 12);
+    const reach3 = Number.isFinite(range) ? clamp13(range, 4, max) : key2 === "loop" ? 7 : key2 === "keep" ? 18 : key2 === "door" ? 35 : 60 + area * 42;
+    a.x = clamp13(p.x + a.ux * reach3, 12, m.size - 12);
+    a.z = clamp13(p.z + a.uz * reach3, 12, m.size - 12);
     a.y = m.solidAt(a.x, a.z);
     a.hx = p.x + 7 * c.dx - 3.65 * a.uz;
     a.hy = p.y + 4.3 + 7 * c.dy;
@@ -53485,7 +54885,12 @@ var Arcana = class {
       a.z = t.z;
       a.tree = t.what === 3;
     }
-    const hit = this.keep.ray(c, Math.min(max, t.hit ? t.dist + 0.1 : max));
+    const limit2 = Math.min(max, t.hit ? t.dist + 0.1 : max);
+    let hit = this.keep.ray(c, limit2);
+    if (this.strata?.visible.length) {
+      const rock = this.strata.ray(c, hit || limit2);
+      if (rock < (hit || limit2)) hit = rock;
+    }
     if (hit) {
       a.x = c.x + hit * c.dx;
       a.y = c.y + hit * c.dy;
@@ -53539,7 +54944,7 @@ var Arcana = class {
     }
     const cut = blade2 || tree || !!house;
     if (cut) {
-      const seam = blade2 ? y : ground + clamp12(y - ground, 0.95, 3), sw = pw.sword, n = sw.nEvents;
+      const seam = blade2 ? y : ground + clamp13(y - ground, 0.95, 3), sw = pw.sword, n = sw.nEvents;
       sw._level(x, z, r, seam, 0, TAU5, 0, 1, 1, 0);
       if (house && sw.nEvents > n && seam > house.y && seam < house.y + house.hh + 2.5)
         this.keep.splinters(house, seam);
@@ -53558,8 +54963,11 @@ var Arcana = class {
         tree = false;
       }
     }
-    const floor2 = m.solidAt(x, z), tint2 = sky ? BLUE : WARM;
-    this.encounters.strike(x, y, z, r, power * (sky ? 48 : 62));
+    const floor2 = m.solidAt(x, z), depth = wildPhysics ? pw.waterAt(x, z) : 0;
+    const wet = depth > 0.3 && y <= floor2 + depth + 1.2, tint2 = sky || wet ? BLUE : WARM;
+    const surface = wet ? floor2 + depth : floor2;
+    if (wildPhysics) this.groundImpact?.(x, y, z, r, power, sky ? "bolt" : "sun");
+    const direct = this.encounters.strike(x, y, z, r, power * (sky ? 48 : 62));
     if (sky) {
       const h = 36 + power * 24;
       this._stroke(BOLT3, 0.5, x, y + h, z, 0.5 + 0.7 * power, BLUE, 0, -h, 0);
@@ -53580,6 +54988,21 @@ var Arcana = class {
           0.78
         );
       }
+      if (wildPhysics && power >= 0.68) {
+        const q = this.relay, b = this.encounters.boss;
+        const limit2 = (pw.thunder[pw.thunder.length - 1].hit || 5) + (b?.radius || 0);
+        q.enemy = !direct && b && Math.hypot(x - b.x, z - b.z) > limit2 ? b : null;
+        q.x = x;
+        q.y = wet ? floor2 + depth + 0.3 : y + 0.5;
+        q.z = z;
+        q.power = power;
+        q.r = r;
+        q.hops = 2;
+        q.wait = 0.14;
+      }
+    } else if (wet) {
+      y = surface;
+      pw._pulse(0.73, x, z, r * 1.52, 15, 0, 0, 0.68 * power, 0, y, 0, void 0, void 0, 2.24 * r);
     } else {
       const heat = pw._pulse(1 + 1.15 * power, x, z, r, 2, 0, 0, 7700 * power, 1, floor2, 1);
       heat.tag = "burst";
@@ -53587,12 +55010,13 @@ var Arcana = class {
       pw._pulse(0.92, x, z, r * 1.85, 15, 0, 0, 0.94 * power, 0, floor2, 0, void 0, void 0, 2.4 * r);
     }
     this._fracture(x, y, z, r, false, pw, m, folk2, tree);
-    pw.sword._fxAdd(FX_RING, 0.72, sky ? 1 : 2, 1.45, x, floor2 + 0.45, z, 1.75 * r, 0, 0);
+    if (wildPhysics) this._stroke(SPRAY, 0.98, x, surface + 0.3, z, 0.82 * r, tint2);
+    pw.sword._fxAdd(FX_RING, 0.72, sky || wet ? 1 : 2, 1.45, x, surface + 0.45, z, 1.75 * r, 0, 0);
     pw.sword._fxAdd(FX_SPARKS, 0.65, 2, 1.2, x, y, z, x, y + r, z);
-    this._stroke(DOME, 0.93, x, floor2 + 0.45, z, 1.58 * r, tint2, 0, 0, 0, 0.045, 0.81);
+    this._stroke(DOME, 0.93, x, surface + 0.45, z, 1.58 * r, tint2, 0, 0, 0, 0.045, 0.81);
     this._stroke(EMBERS, 1.24, x, y + 0.5, z, 0.54 * r, tint2);
-    Object.assign(this.burst, { x, y: Math.max(y, floor2 + 0.8), z, r, life: 0.68, sky, power });
-    pw.shake = Math.max(pw.shake, 0.45 * power * clamp12(1 - Math.hypot(x - p.x, z - p.z) / 110, 0, 1));
+    Object.assign(this.burst, { x, y: Math.max(y, surface + 0.8), z, r, life: 0.68, sky, wet, power });
+    pw.shake = Math.max(pw.shake, 0.45 * power * clamp13(1 - Math.hypot(x - p.x, z - p.z) / 110, 0, 1));
     this._sound("impact", power);
   }
   _cast(key2, p, pw, m, folk2, area, q) {
@@ -53626,7 +55050,7 @@ var Arcana = class {
     }
     if (key2 === "sun") {
       const span = Math.hypot(a.hx - x, a.hy - y, a.hz - z);
-      const flight2 = clamp12(0.39 + span / 100, 0.48, 1.65);
+      const flight2 = clamp13(0.39 + span / 100, 0.48, 1.65);
       Object.assign(this.sun, {
         ax: a.hx,
         ay: a.hy,
@@ -53656,13 +55080,18 @@ var Arcana = class {
         hit: false,
         area,
         breached: false,
-        step: 0
+        step: 0,
+        scorched: false
       });
     } else if (key2 === "shear") {
       const r = 5 + area * 8, seam = Math.max(m.solidAt(x, z) + 0.95, y);
       this._stroke(SLASH, 0.41, x - a.uz * r, seam, z + a.ux * r, 1.2, WARM, 2 * a.uz * r, 0, -2 * a.ux * r);
       this._stroke(EMBERS, 0.65, x, seam, z, 0.46 * r, WARM, 0, 0, 0, 0.09);
       sw._fxAdd(FX_SPARKS, 0.48, 2, 0.9, x - a.uz * r, seam, z + a.ux * r, x + a.uz * r, seam, z - a.ux * r);
+      if (wildPhysics) {
+        this.groundImpact?.(x, seam, z, 0.56 * r, 0.52, "shear");
+        this._flash(x, seam, z, 1.8 * r, 2.8);
+      }
       this._fracture(x, seam, z, r, true, pw, m, folk2);
       en.strike(x, y, z, r, 28);
     } else if (key2 === "lance") {
@@ -53672,6 +55101,18 @@ var Arcana = class {
       if (volley) this._stroke(PRISM, 0.39, hx, hy, hz, 0.24, CRIMSON, x - hx, y - hy, z - hz);
       this._stroke(EMBERS, 0.36, x, y, z, volley ? 3 : 1.5, CRIMSON);
       sw._fxAdd(FX_SPARKS, 0.3, 1, 0.6, x, y, z, x, y + 1, z);
+      if (wildPhysics) {
+        if (volley) {
+          const r = 2 + 6 * area;
+          const length = this.bore?.(x, y, z, a.dx, a.dy, a.dz, r, q) || 0;
+          for (let d = 6; d < length; d += 8) {
+            const tx = x + a.dx * d, tz = z + a.dz * d;
+            this._stroke(SPRAY, 0.7, tx, m.solidAt(tx, tz) + 0.23, tz, r, CRIMSON, 0, 0, 0, 8e-3 * d);
+          }
+          this._stroke(SPRAY, 0.55, x, y, z, 4, CRIMSON);
+          pw._pulse(0.39, x, z, 7, 15, 0, 0, 0.52, 0, y, 0, void 0, void 0, 24);
+        }
+      }
       en.strike(x, y, z, 1.7 + area, volley ? 17 : 10);
       if (volley) this._fracture(x, y, z, 3.5 + area, false, pw, m, folk2, a.tree);
       else this.keep.breakAt(x, y, z, 1.4, true);
@@ -53690,11 +55131,16 @@ var Arcana = class {
     w.y = m.solidAt(w.x, w.z);
     const u = 1 - w.life / 1.8, half = 4 + (5 + 5 * w.area) * (2 * u - u * u);
     const en = this.encounters, b = en.boss;
+    if (wildPhysics && !w.scorched && u >= 0.21) {
+      w.scorched = true;
+      this.groundImpact?.(w.x, w.y, w.z, half * 0.72, 0.45, "wave");
+      this._stroke(SPRAY, 0.72, w.x, w.y + 0.35, w.z, half * 0.69, WARM);
+    }
     this._show(WALL, w.x, w.y + 0.3, w.z, half, WARM, Math.min(1, w.life * 5), false, u, w.ux, 0, w.uz);
     if (!w.hit && en.active) {
       const x = b.x - w.x, z = b.z - w.z;
-      const lateral = clamp12(x * w.uz - z * w.ux, -half, half);
-      const along = clamp12(x * w.ux + z * w.uz, -stride, 0);
+      const lateral = clamp13(x * w.uz - z * w.ux, -half, half);
+      const along = clamp13(x * w.ux + z * w.uz, -stride, 0);
       const cx = w.x + lateral * w.uz + along * w.ux, cz = w.z - lateral * w.ux + along * w.uz;
       w.hit = en.strike(cx, m.solidAt(cx, cz) + 1.9, cz, 2.35, 39) > 0;
     }
@@ -53710,12 +55156,13 @@ var Arcana = class {
     }
   }
   _travel(dt, p, pw, m, folk2) {
+    if (wildPhysics) this._relay(dt, pw, m);
     const s = this.sun, w = this.wave, l = this.loop, b = this.burst;
     if (b.life > 0) {
       b.life -= dt;
       const k = Math.max(0, b.life / 0.68);
-      this._show(FLARE, b.x, b.y, b.z, b.r * (1.08 - k * 0.65), b.sky ? BLUE : WARM, k * k, false, 1 - k);
-      pw.shake = Math.max(pw.shake, 0.32 * b.power * k ** 6 * clamp12(1 - Math.hypot(b.x - p.x, b.z - p.z) / 110, 0, 1));
+      this._show(FLARE, b.x, b.y, b.z, b.r * (1.08 - k * 0.65), b.sky || b.wet ? BLUE : WARM, k * k, false, 1 - k);
+      pw.shake = Math.max(pw.shake, 0.32 * b.power * k ** 6 * clamp13(1 - Math.hypot(b.x - p.x, b.z - p.z) / 110, 0, 1));
     }
     if (s.life > 0) {
       s.life = Math.max(0, s.life - dt);
@@ -53745,7 +55192,7 @@ var Arcana = class {
       }
       if (!p.flying && p.vy <= 0 && (p.x - l.x) ** 2 + (p.z - l.z) ** 2 < l.r * l.r && p.y <= l.y + 0.53 && p.y >= l.y - 1) {
         p.y = l.top - 0.14;
-        p.vy = clamp12(p.vy, -27, -2);
+        p.vy = clamp13(p.vy, -27, -2);
         p.onGround = false;
         this.warped = true;
         this._sound("loop", 0.48);
@@ -53831,6 +55278,10 @@ var Arcana = class {
     }
     if (en.impact) {
       const x = en._ix, y = en._iy, z = en._iz, r = Math.min(10, w.r + 1.8);
+      if (wildPhysics && !en.parry && w.kind !== "ring") {
+        this.groundImpact?.(x, y, z, 0.88 * r, w.kind === "meteor" || w.kind === "stomp" ? 0.83 : 0.42, "boss");
+        this._stroke(SPRAY, 0.66, x, y + 0.17, z, 0.68 * r, tint2);
+      }
       this.keep.breakAt(x, y, z, w.r);
       if (w.kind !== "ring") {
         this._stroke(DOME, 0.56, x, y + 0.38, z, r, tint2, 0, 0, 0, 0, 0.58);
@@ -53844,7 +55295,16 @@ var Arcana = class {
       this._stroke(EMBERS, 0.85, b.x, faceY, b.z, 4.8, WARM, 0, 0, 0, 0.21);
       this._stroke(DOME, 0.64, b.x, faceY, b.z, 6, WARM, 0, 0, 0, 0.24, 0.55);
       pw.shake = Math.max(pw.shake, 0.17);
-      this._say("Counter");
+      const perfect = wildPhysics && en.guard > 1.15;
+      if (wildPhysics) {
+        this._flash(p.x, p.y + 1, p.z, 11, perfect ? 4 : 2);
+        if (perfect) {
+          this.cool.guard = Math.min(this.cool.guard, 1.7);
+          this._stroke(SPRAY, 0.72, p.x, p.y + 0.12, p.z, 3.7, WARM);
+          pw._pulse(0.4, p.x, p.z, 9, 15, 0, 0, 0.61, 0, p.y, 0, void 0, void 0, 31);
+        }
+      }
+      this._say(perfect ? "Perfect counter \xB7 Guard recharges faster" : "Counter");
       this._sound("parry");
       en.guard = 0;
     }
@@ -53856,6 +55316,7 @@ var Arcana = class {
     this.feedback -= dt;
     this.warped = false;
     this.tap = -1;
+    if (this.flash.life > 0) this.flash.life -= dt;
     this.keep.swordCuts(pw.sword, folk2);
     for (const k2 in this.cool) if (this.cool[k2] > 0) this.cool[k2] = Math.max(0, this.cool[k2] - dt);
     en.guard = Math.max(0, en.guard - dt);
@@ -53869,7 +55330,7 @@ var Arcana = class {
     }
     if (key2 !== "lance" || !pad.down || pad.cancelled) this.streak = 0;
     if (key2 && DELAY[key2] && !pad.cancelled) {
-      const area = clamp12(input.area ?? 0.5, 0, 1);
+      const area = clamp13(input.area ?? 0.5, 0, 1);
       if ((pad.pressed || key2 === "lance" && pad.down) && !this.cool[key2]) this.held = key2;
       if (this.held) {
         this._target(key2, p, c, m, pw, folk2, plants, area);
@@ -53885,19 +55346,20 @@ var Arcana = class {
       }
     }
     this._travel(dt, p, pw, m, folk2);
-    this.keep.step(dt, m, this.loop, p, pw);
+    this.keep.step(dt, m, this.loop, p, pw, folk2);
     const k = this.keep;
     if (k.impact > 0) {
       const floor2 = m.solidAt(k.ix, k.iz);
       pw.sword._fxAdd(FX_RING, 0.43, 1, 0.6, k.ix, floor2 + 0.22, k.iz, 3 + 3 * k.impact, 0, 0);
       pw.sword._fxAdd(FX_SPARKS, 0.5, 2, 0.7, k.ix - 2, floor2 + 0.42, k.iz, k.ix + 2, floor2 + 0.65, k.iz);
-      pw.shake = Math.max(pw.shake, 0.26 * k.impact * clamp12(1 - Math.hypot(k.ix - p.x, k.iz - p.z) / 54, 0, 1));
+      pw.shake = Math.max(pw.shake, 0.26 * k.impact * clamp13(1 - Math.hypot(k.ix - p.x, k.iz - p.z) / 54, 0, 1));
       this._sound("shatter", k.impact * 0.8);
     }
     en.update(dt, p, m, pw);
     if (en.guard > 0) this._show(SHIELD, p.x, p.y + 1, p.z, 1.8, WARM, Math.min(1, en.guard * 4), false, 1 - en.guard / 1.5);
     if (en.active) this._duel(p, pw);
     this._traces(dt);
+    if (wildPhysics) this._dust(dt, pw, m, c);
     return this.feedback > 0 ? this.message : "";
   }
   // Borrow the existing reflective light only when the player's own
@@ -53905,13 +55367,21 @@ var Arcana = class {
   spill(map2) {
     const lamp = this.radiance, b = this.burst;
     let x, y, z, r, power = 0;
-    if (!b.sky && b.life > 0) {
+    if (!b.sky && !b.wet && b.life > 0) {
       const k = b.life / 0.68;
       x = b.x;
       y = b.y + 1.7;
       z = b.z;
       r = 2.8 * b.r;
       power = 9 * b.power * k * k;
+    }
+    const f = this.flash;
+    if (f.life > 0 && power < f.power * (f.life / 0.38) ** 2) {
+      power = f.power * (f.life / 0.38) ** 2;
+      x = f.x;
+      y = f.y;
+      z = f.z;
+      r = f.r;
     }
     for (let i = 0; i < this.count; i++) {
       const e = this.effects[i];
@@ -54004,8 +55474,8 @@ function lineDistance(x, z, ax, az, bx, bz) {
   const u = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1);
   return Math.hypot(x - ax - dx * u, z - az - dz * u);
 }
-function arc(sword2, x, y, z, r, width, sweep2 = TAU) {
-  sword2._fxNow(FX_ARC, 0.4, 2, width, x, y, z, r, -Math.PI / 2, sweep2, width);
+function arc(sword2, x, y, z, r, width, sweep3 = TAU) {
+  sword2._fxNow(FX_ARC, 0.4, 2, width, x, y, z, r, -Math.PI / 2, sweep3, width);
 }
 function floor(map2, sw, x, z) {
   const h = map2.solidAt(x, z);
@@ -54571,6 +56041,8 @@ function summarizeLeg(bench2, label, extra = "") {
       line("Particle pipeline"),
       line("Peak carried"),
       line("Independent grains"),
+      line("Grain motion"),
+      line("Wild physics"),
       line("Grain shaders"),
       line("Surfaces"),
       ...extra.split("\n").map((s) => clean(s, 200))
@@ -54774,7 +56246,7 @@ var calls = {
   "orchid-void": [250, 755, 3920, 850, 1.02, 0.32, 1.08, 4]
 };
 var rustleHz = { prairie: 1800, desert: 3050, jungle: 1250, snow: 3950 };
-function sweep(v, t, pan, start, end, peak, rise, length, pulses, nyquist) {
+function sweep2(v, t, pan, start, end, peak, rise, length, pulses, nyquist) {
   const freq = v.f.frequency, gain = v.g.gain;
   freq.cancelScheduledValues(t);
   freq.setValueAtTime(Math.min(start, nyquist), t);
@@ -55151,8 +56623,8 @@ var Sound = class {
     const t = this.ctx.currentTime, top = this.ctx.sampleRate * 0.45;
     const k = limit(strength, 0, 1) * profile[4], side = limit(pan, -1, 1);
     const scale = 0.95 + Math.random() * 0.1, rise = profile[5], length = profile[6];
-    sweep(body, t, side, profile[0] * scale, profile[1] * scale, k, rise, length, profile[7], top);
-    sweep(edge, t, side, profile[2] * scale, profile[3] * scale, k * 0.42, rise * 0.68, length * 0.78, profile[7], top);
+    sweep2(body, t, side, profile[0] * scale, profile[1] * scale, k, rise, length, profile[7], top);
+    sweep2(edge, t, side, profile[2] * scale, profile[3] * scale, k * 0.42, rise * 0.68, length * 0.78, profile[7], top);
   }
   spell(key2, strength = 1, pan = 0) {
     if (this.mix.spells && Object.hasOwn(effects, key2))
@@ -55398,6 +56870,495 @@ var Sound = class {
     v.g.gain.exponentialRampToValueAtTime(1e-4, t + 0.55);
   }
 };
+
+// src/world/strata.js
+var MAX = 48;
+function interpolate(h, u, v) {
+  return u + v <= 1 ? h[0] + u * (h[1] - h[0]) + v * (h[2] - h[0]) : h[3] + (1 - u) * (h[2] - h[3]) + (1 - v) * (h[1] - h[3]);
+}
+var Strata = class {
+  constructor(map2) {
+    this.map = map2;
+    this.visible = [];
+    this.cells = /* @__PURE__ */ new Map();
+    this.biome = { desert: 1, snow: 2, jungle: 3 }[map2.meta?.id] || 0;
+    this.removed = 0;
+  }
+  reset() {
+    this.cells.clear();
+    this.visible.length = 0;
+    this.removed = 0;
+  }
+  sync() {
+    const m = this.map, x = m.world?.x0 || 0, z = m.world?.z0 || 0, a = this.visible;
+    a.length = 0;
+    for (const h of this.cells.values()) {
+      h.x = h.wx - x;
+      h.z = h.wz - z;
+      if (h.x >= 0 && h.z >= 0 && h.x + h.cell < m.size && h.z + h.cell < m.size) a.push(h);
+    }
+    if (a.length > MAX) {
+      for (let i = 0; i < a.length - MAX; i++) this.cells.delete(a[i].key);
+      a.splice(0, a.length - MAX);
+    }
+  }
+  add(i, j, top, base) {
+    const m = this.map, c = m.cell, x = (i + 0.5) * c, z = (j + 0.5) * c;
+    const wx = x + (m.world?.x0 || 0), wz = z + (m.world?.z0 || 0);
+    const key2 = Math.floor(wx / c) + 65536 * Math.floor(wz / c);
+    if (this.cells.has(key2)) return;
+    this.cells.set(key2, { x, z, wx, wz, key: key2, cell: c, biome: this.biome, top, base });
+  }
+  at(x, z) {
+    if (!this.visible.length) return null;
+    const m = this.map, c = m.cell;
+    if (x < c * 0.5 || z < c * 0.5 || x >= m.size - c * 0.5 || z >= m.size - c * 0.5) return null;
+    const i = Math.floor((x + (m.world?.x0 || 0)) / c - 0.5), j = Math.floor((z + (m.world?.z0 || 0)) / c - 0.5);
+    return this.cells.get(i + 65536 * j);
+  }
+  height(h, x, z, upper) {
+    return interpolate(upper ? h.top : h.base, (x - h.x) / h.cell, (z - h.z) / h.cell);
+  }
+  floor(x, z, y, base) {
+    const h = this.at(x, z);
+    if (!h || y < this.height(h, x, z, false)) return base;
+    return Math.max(base, this.height(h, x, z, true));
+  }
+  block(x, y, z, pad = 0) {
+    const h = this.at(x, z);
+    return !!h && y + pad >= this.height(h, x, z, false) && y - pad <= this.height(h, x, z, true);
+  }
+  ray(c, limit2) {
+    if (!this.visible.length) return limit2;
+    const steps = Math.ceil(limit2 / 0.48);
+    for (let i = 1; i <= steps; i++) {
+      const d = Math.min(i * 0.48, limit2);
+      if (this.block(c.x + c.dx * d, c.y + c.dy * d, c.z + c.dz * d)) return d;
+    }
+    return limit2;
+  }
+  ceiling(p, previousY) {
+    const h = this.at(p.x, p.z);
+    if (!h) return;
+    const lo = this.height(h, p.x, p.z, false);
+    if (previousY < lo && p.y + 1.8 > lo) {
+      p.y = Math.max(this.map.solidAt(p.x, p.z), lo - 1.8);
+      p.vy = Math.min(0, p.vy);
+    }
+  }
+  // Shatter only the layer the shot meets. An impact high on a roof
+  // shouldn't drill another crater in the passage underneath.
+  breakAt(x, y, z, r) {
+    let count = 0;
+    for (const h of this.visible) {
+      const u = Math.max(0, Math.min(1, (x - h.x) / h.cell)), v = Math.max(0, Math.min(1, (z - h.z) / h.cell));
+      const dx = x - h.x - u * h.cell, dz = z - h.z - v * h.cell;
+      if (dx * dx + dz * dz > r * r) continue;
+      const low2 = interpolate(h.base, u, v), high = interpolate(h.top, u, v);
+      if (y + r < low2 || y - r > high) continue;
+      this.cells.delete(h.key);
+      count++;
+    }
+    if (count) {
+      this.removed += count;
+      this.sync();
+    }
+    return count;
+  }
+};
+
+// src/world/impact.js
+var SIDE3 = 16;
+var N4 = SIDE3 * SIDE3;
+var blockKey = (x, z) => z * 65536 + x;
+var clamp14 = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+var ImpactTerrain = class {
+  constructor(map2, sim, collision, stream2) {
+    this.map = map2;
+    this.sim = sim;
+    this.collision = collision;
+    this.stream = stream2;
+    this.blocks = /* @__PURE__ */ new Map();
+    this.strata = new Strata(map2);
+    this.stamp = new Uint8Array(32 * 32 * 4);
+    this.count = 0;
+    this.shards = 0;
+    this.splashes = 0;
+    this.healTime = 0;
+    map2.terrainVersion = 0;
+    this.locate();
+  }
+  locate() {
+    const m = this.map;
+    this.i0 = Math.round((m.world?.x0 || 0) / m.cell);
+    this.j0 = Math.round((m.world?.z0 || 0) / m.cell);
+  }
+  block(i, j) {
+    const bx = i + this.i0 >> 4, bz = j + this.j0 >> 4, key2 = blockKey(bx, bz);
+    let b = this.blocks.get(key2);
+    if (!b) {
+      b = { i: bx * SIDE3, j: bz * SIDE3, base: new Float32Array(N4).fill(NaN), value: new Float32Array(N4) };
+      this.blocks.set(key2, b);
+    }
+    return b;
+  }
+  // Write just the dirty rectangle with the native row stride. Loading both
+  // copies of G directly would wipe the live compression layer on impact.
+  send(i, j, w, h) {
+    const m = this.map;
+    this.sim.device.queue.writeTexture(
+      { texture: this.sim.tGround, origin: [i, j, 0] },
+      m.ground,
+      { offset: 4 * (j * m.n + i), bytesPerRow: 4 * m.n },
+      [w, h, 1]
+    );
+    this.sim.groundChanged?.(i, j, w, h);
+    this.collision?.invalidate(i, j, w, h);
+  }
+  // Alpha on the existing flora texture was unused. Only upload it where
+  // an impact exposed fresh earth, keeping the biome and damp channels.
+  expose(i, j, w, h, reset = false) {
+    const { map: m, sim: s } = this;
+    if (!s.tKind) return;
+    if (w * h * 4 > this.stamp.length) this.stamp = new Uint8Array(w * h * 4);
+    const data = this.stamp;
+    for (let z = j, o = 0; z < j + h; z++) for (let x = i; x < i + w; x++, o += 4) {
+      const idx = z * m.n + x, u = x + this.i0, v = z + this.j0;
+      const b = this.blocks.get(blockKey(u >> 4, v >> 4));
+      const base = b?.base[(v & 15) * SIDE3 + (u & 15)];
+      data[o] = m.bloomKind?.[idx] || 0;
+      data[o + 1] = m.tall?.[idx] || 0;
+      data[o + 2] = m.damp?.[idx] || 0;
+      data[o + 3] = reset || !Number.isFinite(base) ? 0 : clamp14((base - m.ground[idx]) * 310, 0, 255);
+    }
+    s.device.queue.writeTexture({ texture: s.tKind, origin: [i, j, 0] }, data, { bytesPerRow: 4 * w }, [w, h, 1]);
+  }
+  changed() {
+    this.map.terrainVersion++;
+    this.sim.wake();
+  }
+  // One footprint per hit. Bore extends the same cut into a capsule along
+  // the aim. Material hardness and a low broken lip give the cut its profile.
+  cut(x, z, r, force, dx = 0, dz = 0, boreY = null, grade = 0) {
+    const m = this.map, c = m.cell, n = m.n;
+    if (!(r > 0 && force > 0) || !Number.isFinite(x + z + r + force + dx + dz)) return false;
+    r = clamp14(r, 1.16 * c, 26);
+    const span = r * 1.2, depth = r * (0.13 + 0.38 * Math.min(1, force)), dd = dx * dx + dz * dz;
+    const i0 = Math.max(0, Math.floor((x + Math.min(0, dx) - span) / c));
+    const j0 = Math.max(0, Math.floor((z + Math.min(0, dz) - span) / c));
+    const i1 = Math.min(n - 1, Math.floor((x + Math.max(0, dx) + span) / c));
+    const j1 = Math.min(n - 1, Math.floor((z + Math.max(0, dz) + span) / c));
+    if (i0 > i1 || j0 > j1) return false;
+    const stride = i1 - i0 + 1;
+    const tops = boreY != null && dd > c * c && r >= c ? new Float32Array(stride * (j1 - j0 + 1)).fill(NaN) : null;
+    let dirty = false;
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const u = (i + 0.5) * c - x, v = (j + 0.5) * c - z;
+      const t = dd ? clamp14((u * dx + v * dz) / dd, 0, 1) : 0;
+      const d = Math.sqrt((u - dx * t) ** 2 + (v - dz * t) ** 2) / r;
+      if (d >= 1.2) continue;
+      const k = j * n + i, rock = clamp14(m.soil[k * 4 + 1], 0, 1);
+      const seed = Math.imul(i + this.i0, 73856093) ^ Math.imul(j + this.j0, 19349663);
+      const variation = 0.89 + 0.22 * (seed >>> 8 & 255) / 255;
+      const lip = 0.105 * Math.max(0, 1 - Math.abs(d - 0.94) / 0.26);
+      const bowl = Math.max(0, 1 - d * d * 1.24) ** 1.55;
+      let change = (lip - bowl) * depth * variation * (1 - rock * 0.31) * (1 - 0.35 * t);
+      if (tops && d < 0.91) {
+        const bed = boreY + grade * t - 0.42 * r + 1.1 * d * d;
+        const drop = bed - m.ground[k];
+        change = Math.min(change, drop * clamp14((0.91 - d) / 0.33, 0, 1));
+        if (d < 0.76 && drop < -4.5 && m.ground[k] > boreY + grade * t + 4.2 && (m.cover?.[k] || 0) < 0.75)
+          tops[(j - j0) * stride + i - i0] = m.ground[k];
+      }
+      if (Math.abs(change) < 2e-3) continue;
+      const b = this.block(i, j), at = (j + this.j0 - b.j) * SIDE3 + i + this.i0 - b.i;
+      if (!Number.isFinite(b.base[at])) b.base[at] = m.ground[k];
+      m.ground[k] = clamp14(m.ground[k] + change, b.base[at] - 64, b.base[at] + 4);
+      b.value[at] = m.ground[k];
+      dirty = true;
+    }
+    if (!dirty) return false;
+    if (tops) {
+      const offsets = [0, 1, stride, stride + 1];
+      for (let j = j0; j < j1; j++) for (let i = i0; i < i1; i++) {
+        const o = (j - j0) * stride + i - i0;
+        if (!Number.isFinite(tops[o] + tops[o + 1] + tops[o + stride] + tops[o + stride + 1])) continue;
+        const high = new Float32Array(4), low2 = new Float32Array(4);
+        for (let v = 0; v < 4; v++) {
+          high[v] = tops[o + offsets[v]];
+          const px = (i + (v & 1) + 0.5) * c - x, pz = (j + (v >> 1) + 0.5) * c - z;
+          const across = Math.abs(px * dz - pz * dx) / (r * Math.sqrt(dd));
+          const support = clamp14((across - 0.39) / 0.14, 0, 1);
+          low2[v] = m.ground[(j + (v >> 1)) * n + i + (v & 1)] + 3.45 - 3.62 * support;
+        }
+        if (high.every((height, k) => height > low2[k] + 0.65)) this.strata.add(i, j, high, low2);
+      }
+      this.strata.sync();
+    }
+    this.send(i0, j0, i1 - i0 + 1, j1 - j0 + 1);
+    this.expose(i0, j0, i1 - i0 + 1, j1 - j0 + 1);
+    this.changed();
+    this.count++;
+    return true;
+  }
+  // Streaming can swap in an array that was prepared BEFORE the impact.
+  // Reconcile overlapping cells too. Unchanged blocks need no GPU upload.
+  sync(mode = "move", powers2 = null, dt = 0) {
+    this.locate();
+    if (mode === "move") this.strata.sync();
+    const m = this.map, n = m.n;
+    let changed = false;
+    for (const [key2, b] of this.blocks) {
+      const i = b.i - this.i0, j = b.j - this.j0;
+      if (i >= n || j >= n || i + SIDE3 <= 0 || j + SIDE3 <= 0) continue;
+      let dirty = false, empty = true;
+      for (let k = 0; k < N4; k++) {
+        const base = b.base[k];
+        if (!Number.isFinite(base)) continue;
+        const x = i + k % SIDE3, z = j + (k >> 4);
+        if (x < 0 || z < 0 || x >= n || z >= n) {
+          empty = false;
+          continue;
+        }
+        const idx = z * n + x;
+        if (mode === "reset") b.value[k] = base;
+        if (mode === "heal") {
+          const wx = (x + 0.5) * m.cell, wz = (z + 0.5) * m.cell;
+          const strength = Math.max(powers2.timeAt(wx, wz).back, powers2.reviveAt(wx, wz));
+          if (strength > 0) {
+            b.value[k] += (base - b.value[k]) * Math.min(1, dt * strength * 3);
+            if (Math.abs(base - b.value[k]) < 0.025) b.value[k] = base;
+          }
+        }
+        if (m.ground[idx] !== b.value[k]) {
+          m.ground[idx] = b.value[k];
+          dirty = true;
+        }
+        if (base === b.value[k]) {
+          const job = this.stream?.job;
+          if (job?.next.ground) {
+            const u = x - job.di, v = z - job.dj;
+            if (u >= 0 && u < n && v >= 0 && v < n) job.next.ground[v * n + u] = base;
+          }
+          b.base[k] = NaN;
+        } else empty = false;
+      }
+      if (empty) this.blocks.delete(key2);
+      if (!dirty) continue;
+      changed = true;
+      const a = Math.max(i, 0), d = Math.max(j, 0);
+      this.expose(a, d, Math.min(i + SIDE3, n) - a, Math.min(j + SIDE3, n) - d, mode === "reset");
+      if (mode !== "reset") this.send(a, d, Math.min(i + SIDE3, n) - a, Math.min(j + SIDE3, n) - d);
+    }
+    if (changed) this.changed();
+    if (mode === "reset") {
+      this.strata.reset();
+      this.blocks.clear();
+      this.collision?.clear();
+      this.count = this.shards = this.splashes = this.healTime = 0;
+    }
+  }
+  update(pw, dt) {
+    if (!this.blocks.size) return;
+    for (let i = 0; i < 96; i += 12) {
+      if (pw.b[i + 6] <= 0) continue;
+      if (pw.b[i + 3] === 16 && pw.b[i + 7] === 2 || pw.b[i + 3] === 9 && pw.b[i + 7] === 4) {
+        this.healTime += dt;
+        if (this.healTime >= 0.1) {
+          this.sync("heal", pw, this.healTime);
+          this.healTime = 0;
+          const roofs = this.strata;
+          for (const h of roofs.visible) {
+            const x = h.x + 0.5 * h.cell, z = h.z + 0.5 * h.cell;
+            if (this.map.solidAt(x, z) > roofs.height(h, x, z, false) - 2) roofs.cells.delete(h.key);
+          }
+          if (roofs.visible.length) roofs.sync();
+        }
+        return;
+      }
+    }
+    this.healTime = 0;
+  }
+};
+
+// src/game/mass-flight.js
+function intersects(pw, x, y, z, r) {
+  return y - r <= pw._height(x, z) + Math.max(0, pw.waterAt(x, z)) || pw.strata?.block(x, y, z, r);
+}
+function sweepMass(pw, keep, folk2, boss, x, y, z, dx, dy, dz, r, out) {
+  const size = pw.map.size;
+  let end = 1, kind = "";
+  if (x < 0 || z < 0 || x > size || z > size) {
+    out.x = x;
+    out.y = y;
+    out.z = z;
+    return "exit";
+  }
+  if (dx > 0) end = Math.min(end, (size - x) / dx);
+  if (dx < 0) end = Math.min(end, -x / dx);
+  if (dz > 0) end = Math.min(end, (size - z) / dz);
+  if (dz < 0) end = Math.min(end, -z / dz);
+  if (end < 1) kind = "exit";
+  const wall = keep?.hitStructure(x, y, z, dx, dy, dz, r, folk2) ?? 1;
+  if (wall < end) {
+    end = wall;
+    kind = "wall";
+  }
+  if (boss?.hp > 0) {
+    const sx = x - boss.x, sz = z - boss.z, rr2 = r + boss.radius;
+    const a = dx * dx + dz * dz, b = sx * dx + sz * dz, c = sx * sx + sz * sz - rr2 * rr2;
+    const det = b * b - a * c;
+    if (det >= 0 && (a > 0 || c <= 0)) {
+      let lo = a ? Math.max(0, (-b - Math.sqrt(det)) / a) : 0;
+      let hi = a ? Math.min(end, (-b + Math.sqrt(det)) / a) : end;
+      const bot = boss.y - r - y, top = boss.y + boss.height + r - y;
+      if (dy) {
+        lo = Math.max(lo, (dy > 0 ? bot : top) / dy);
+        hi = Math.min(hi, (dy > 0 ? top : bot) / dy);
+      } else if (bot > 0 || top < 0) hi = -1;
+      if (lo <= hi) {
+        end = lo;
+        kind = "guardian";
+      }
+    }
+  }
+  const span = pw.strata?.visible.length ? Math.hypot(dx, dy, dz) : Math.hypot(dx, dz);
+  const steps = Math.max(1, Math.ceil(span * end / 0.25));
+  let previous = 0;
+  for (let i = 0; i <= steps; i++) {
+    let t = end * i / steps;
+    if (!intersects(pw, x + dx * t, y + dy * t, z + dz * t, r)) {
+      previous = t;
+      continue;
+    }
+    if (i) for (let j = 0; j < 6; j++) {
+      const m = (previous + t) * 0.5;
+      if (intersects(pw, x + dx * m, y + dy * m, z + dz * m, r)) t = m;
+      else previous = m;
+    }
+    end = t;
+    kind = pw.strata?.block(x + dx * t, y + dy * t, z + dz * t, r) ? "roof" : pw.waterAt(x + dx * t, z + dz * t) > 0.1 ? "water" : "ground";
+    break;
+  }
+  out.x = x + dx * end;
+  out.y = y + dy * end;
+  out.z = z + dz * end;
+  return kind;
+}
+var MassFlight = class {
+  constructor(keep, folk2, encounters2) {
+    this.keep = keep;
+    this.folk = folk2;
+    this.encounters = encounters2;
+    this.out = { x: 0, y: 0, z: 0 };
+    this.hits = { ground: 0, water: 0, wall: 0, guardian: 0, roof: 0 };
+  }
+  launch(pw, p) {
+    const a = p.args, b = pw.particleBall?.data;
+    const held = b && b[3] > 0 && Math.hypot(b[0] - a[0], b[2] - a[1]) < b[3] + 2;
+    p.radius = held ? b[3] : clamp(0.205 * a[2], 0.88, 6);
+    const floor2 = pw._height(a[0], a[1]) + pw.waterAt(a[0], a[1]);
+    p.cy = Math.max(floor2 + p.radius + 0.22, held ? b[1] : a[8] + p.radius * 1.52 + 0.62);
+    p.vy = 4.8 + 4.8 * clamp(a[9], 0, 1);
+    p.contact = "";
+  }
+  advance(pw, p, t) {
+    if (t <= 0) return;
+    const a = p.args, r = p.radius, en = this.encounters, o = this.out;
+    const dy = (p.vy - 4.905 * t) * t;
+    const kind = sweepMass(
+      pw,
+      this.keep,
+      this.folk,
+      en?.active ? en.boss : null,
+      a[0],
+      p.cy,
+      a[1],
+      p.vx * t,
+      dy,
+      p.vz * t,
+      r,
+      o
+    );
+    p.vy -= 9.81 * t;
+    a[0] = o.x;
+    a[1] = o.z;
+    p.cy = o.y;
+    if (!kind && p.t > t) return;
+    p.t = 0;
+    p.contact = kind || "exit";
+    const wind = pw._tagged("throwWind");
+    if (wind) {
+      wind.t = 0;
+      pw._clear(wind.slot);
+    }
+    if (p.contact === "exit") return;
+    this.hits[kind]++;
+    const force = clamp(0.24 + 0.48 * a[9] + Math.hypot(p.vx, p.vz) * 7e-3, 0.3, 1);
+    a[8] = pw._height(o.x, o.z);
+    if (kind === "wall") this.keep.hitByMass(o.x, o.y, o.z, r + 0.25, force, this.folk);
+    if (kind === "guardian") en.strike(o.x, o.y, o.z, r * 1.45, 38 * force);
+    if (kind === "roof") pw.groundImpact?.(o.x, o.y, o.z, 2.2 + r * 1.5, force, "throw");
+    if (kind === "ground" || kind === "water")
+      pw.groundImpact?.(o.x, a[8], o.z, 2.2 + r * 2.1, force, "throw");
+  }
+};
+
+// src/game/destruction.js
+function connectImpacts(map2, sim, collision, stream2, pw, magic2, folk2, splashes) {
+  const land = new ImpactTerrain(map2, sim, collision, stream2);
+  const keep = magic2?.keep;
+  if (keep) keep.splash = (x, z, speed, size) => splashes.add(x, z, speed, size);
+  pw.massFlight = new MassFlight(keep, folk2, magic2?.encounters);
+  function hit(x, y, z, r, force, kind, dx = 0, dz = 0, grade = 0) {
+    if (!map2.inside(x, z) || !(r > 0 && force > 0) || !Number.isFinite(x + y + z + r + force + dx + dz)) return false;
+    const floor2 = map2.solidAt(x, z), depth = pw.waterAt(x, z);
+    r = Math.min(26, r);
+    force = Math.min(1, force);
+    if (land.strata.visible.length && land.strata.breakAt(x, y, z, r)) {
+      land.shards += keep?.fractureGround(map2, x, floor2, z, r, force) ?? 0;
+      if (y - floor2 > r) {
+        if (depth <= 0.1) magic2?.dust?.(map2, x, y, z, r, force);
+        return true;
+      }
+    }
+    if (y - floor2 - depth > r) return false;
+    if (depth > 0.1) {
+      splashes.add(x, z, 6 + 13 * force, 0.7 + Math.min(1.2, r / 8));
+      land.splashes++;
+      if (kind !== "bore") return false;
+      y = floor2;
+      force *= 0.8;
+    }
+    if (kind === "fireball" || kind === "crush" || kind === "slam" || kind === "collapse" || kind === "lightning")
+      keep?.hitByMass(x, y, z, r * 0.67, force, folk2);
+    const alt = Math.max(0, (y - floor2) / r);
+    force *= Math.max(0, 1 - alt * alt);
+    if (force * r < 0.6) return false;
+    if (depth <= 0.1) magic2?.dust?.(map2, x, floor2, z, r, force);
+    land.shards += keep?.fractureGround(map2, x, y, z, r, force) ?? 0;
+    return land.cut(x, z, r, force, dx, dz, kind === "bore" ? floor2 : null, grade);
+  }
+  pw.groundImpact = hit;
+  pw.strata = land.strata;
+  if (collision) collision.strata = land.strata;
+  if (magic2) {
+    magic2.strata = land.strata;
+    magic2.groundImpact = hit;
+    magic2.bore = (x, y, z, dx, dy, dz, r, q) => {
+      const length = 6 + 24 * q;
+      let reach3 = 0;
+      for (let d = 0; d <= length; d += 1) {
+        const px = x + dx * d, pz = z + dz * d;
+        if (!map2.inside(px, pz) || y + dy * d > map2.solidAt(px, pz) + r + pw.waterAt(px, pz)) break;
+        reach3 = d;
+      }
+      const grade = Math.max(-0.14, Math.min(0.14, dy * 0.24)) * reach3;
+      return hit(x, y, z, r, 0.52 + 0.48 * q, "bore", dx * reach3, dz * reach3, grade) ? reach3 : 0;
+    };
+  }
+  return land;
+}
 
 // src/ui/arcana.js
 var book = glyph('<path d="M16 10C12 7 7 6 3 7v18c4-1 9 0 13 3 4-3 9-4 13-3V7c-4-1-9 0-13 3Zm0 1v17"/><path d="m16 1 1.5 4.5L22 7l-4.5 1.5L16 13l-1.5-4.5L10 7l4.5-1.5Z" fill="currentColor"/>');
@@ -56279,9 +58240,9 @@ var LIFE = 600;
 var TOPPLE = 0.6;
 var LEAN2 = 1.45;
 var hyp2 = (a, b) => Math.sqrt(a * a + b * b);
-var clamp13 = (x, a, b) => x < a ? a : x > b ? b : x;
+var clamp15 = (x, a, b) => x < a ? a : x > b ? b : x;
 var ease4 = (t) => {
-  const k = clamp13(t, 0, 1);
+  const k = clamp15(t, 0, 1);
   return k * k * (3 - 2 * k);
 };
 function setYaw(M, yaw) {
@@ -56851,7 +58812,7 @@ var FolkCut = class {
     C2[10] = c.action;
     C2[11] = c.actionT;
     C2[12] = c.look;
-    C2[13] = clamp13(c.heat, 0, 1);
+    C2[13] = clamp15(c.heat, 0, 1);
     C2[14] = c.char;
     C2[15] = 0;
     C2[16] = c.frozen;
@@ -57400,14 +59361,14 @@ var FolkCut = class {
       z = ev[o + V_Z0];
       r = ev[o + V_HALF];
     } else if (kind === K_LEVEL) {
-      const sweep2 = ev[o + V_A1], R2 = ev[o + V_HALF];
-      if (Math.abs(sweep2) < Math.PI) {
-        const b = ev[o + V_A0] + sweep2 * 0.5;
+      const sweep3 = ev[o + V_A1], R2 = ev[o + V_HALF];
+      if (Math.abs(sweep3) < Math.PI) {
+        const b = ev[o + V_A0] + sweep3 * 0.5;
         x0 = ev[o + V_X0];
         z0 = ev[o + V_Z0];
         x = x0 + Math.cos(b) * R2;
         z = z0 + Math.sin(b) * R2;
-        r = R2 * Math.sin(Math.abs(sweep2) * 0.5);
+        r = R2 * Math.sin(Math.abs(sweep3) * 0.5);
       } else {
         x = ev[o + V_X0];
         z = ev[o + V_Z0];
@@ -57437,7 +59398,7 @@ var FolkCut = class {
         if (c.gone) continue;
         let qx = x, qz = z;
         if (has && s2 > 0.01) {
-          const t = clamp13(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
+          const t = clamp15(((c.x - x0) * sx + (c.z - z0) * sz) / s2, 0, 1);
           qx = x0 + sx * t;
           qz = z0 + sz * t;
         }
@@ -57526,7 +59487,7 @@ var FolkCut = class {
   }
   _half(q, dt0, sw, map2) {
     const ax0 = this._anchorX(q), az0 = this._anchorZ(q);
-    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp13(tm.scale, 0, RUSH.sim) : 1;
+    const tm = sw ? sw.timeAt(ax0, az0) : null, scale = tm ? clamp15(tm.scale, 0, RUSH.sim) : 1;
     if (q.going) {
       q.fade -= dt0 / 0.35;
       if (q.fade <= 0) {
@@ -57664,7 +59625,7 @@ var FolkCut = class {
       if (h) h.cut = false;
       return;
     }
-    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp13(tm.scale, 0, RUSH.sim) : 1);
+    const tm = sw ? sw.timeAt(q.x0, q.z0) : null, dt = dt0 * (tm ? clamp15(tm.scale, 0, RUSH.sim) : 1);
     q.t += dt;
     {
       const P = sw && sw.powers, rv = P && P.reviveAt ? P.reviveAt(q.x0, q.z0) : 0;
@@ -57711,7 +59672,7 @@ var FolkCut = class {
     }
   }
   _shotHalf(q, dt0, sw, map2) {
-    const R2 = q.row, tm = sw ? sw.timeAt(R2[0], R2[2]) : null, dt = dt0 * (tm ? clamp13(tm.scale, 0, RUSH.sim) : 1);
+    const R2 = q.row, tm = sw ? sw.timeAt(R2[0], R2[2]) : null, dt = dt0 * (tm ? clamp15(tm.scale, 0, RUSH.sim) : 1);
     q.life += dt;
     if (q.life > 10) {
       R2[7] = Math.max(0, 1 - (q.life - 10) / 1.5);
@@ -58404,10 +60365,10 @@ var CityLife = class {
   }
   // the net's points in window m (again whenever the window moves)
   place() {
-    const [ox, oz] = this.folk.origin, N4 = this.plan.nodes;
-    for (let i = 0; i < N4.length; i++) {
-      this.nx[i] = N4[i].x - ox;
-      this.nz[i] = N4[i].z - oz;
+    const [ox, oz] = this.folk.origin, N5 = this.plan.nodes;
+    for (let i = 0; i < N5.length; i++) {
+      this.nx[i] = N5[i].x - ox;
+      this.nz[i] = N5[i].z - oz;
     }
   }
   // whether a spot (window m) lies within r of the town's middle
@@ -62572,6 +64533,7 @@ powers.skyWind = () => world.wind;
 var sound = new Sound();
 var encounters = new Encounters();
 var magic = arcana ? new Arcana(encounters, sound) : null;
+var impacts = null;
 function challenge(index) {
   if (!map || !engine?.bossDraw || !encounters.start(map.meta.id, index, player, map)) return false;
   const b = encounters.boss;
@@ -62802,10 +64764,14 @@ function problem(e) {
     String(e && e.stack || e) + "\nbuild " + (window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?")
   );
 }
+function physicalFloor(x, z, base) {
+  return impacts?.strata.visible.length ? impacts.strata.floor(x, z, player.y, base) : base;
+}
 var heightAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z), true);
 around.heightAt = heightAt;
+if (wildPhysics) around.heightAt = (x, z) => physicalFloor(x, z, heightAt(x, z));
 around.movement = movement;
-around.floorAt = (x, z) => sword.floorAt(x, z, map.solidAt(x, z) + map.probeCorrection(x, z, engine.sim), false);
+around.floorAt = (x, z) => physicalFloor(x, z, sword.floorAt(x, z, map.solidAt(x, z) + map.probeCorrection(x, z, engine.sim), false));
 var hazeFloor = new HazeFloor();
 var compatibility = null;
 var glMode = !navigator.gpu || params.get("webgl") === "1";
@@ -62816,7 +64782,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.GO4TKLJ2.js"),
+    import("./fallback.VAS4BZ6R.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -62890,6 +64856,8 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
     folk = null;
     governor = null;
     powers.setMap(null);
+    impacts = powers.massFlight = powers.groundImpact = powers.strata = null;
+    if (magic) magic.groundImpact = magic.bore = magic.strata = null;
     map = await loadMap(placeId, (f) => shell.loading("Loading", 0.08 + f * 0.4, "Building the land"));
     const far = map.world ? cityStart(placeId, params.get("at")) : null;
     if (far) {
@@ -63070,9 +65038,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
           console.warn("Terrain worker unavailable", err.message);
         }
       }
-      around.collision = camera.collision = new TerrainCollision(map, heightAt, worker, params.has("collisionDebug") || params.has("bench"));
+      around.collision = camera.collision = new TerrainCollision(map, around.heightAt, worker, params.has("collisionDebug") || params.has("bench"));
       around.collision.update(player.x, player.z);
     }
+    if (wildPhysics) impacts = connectImpacts(map, engine.sim, around.collision, stream, powers, engine.bossDraw ? magic : null, folk, world.splashes);
     engine.sim.jumpTo(player.x, player.z);
     engine.sim.probeHold = 0;
     shell.loading("Loading", 0.99, "Warming up");
@@ -63348,6 +65317,7 @@ function followWindow() {
   map.world.z0 = stream.z0;
   engine.shift(dx, dz);
   around.collision?.clear();
+  impacts?.sync();
   player.x -= dx;
   player.z -= dz;
   camera.shift(dx, dz);
@@ -63442,10 +65412,11 @@ function frame(t, interval) {
     around.pullY = up > 0 ? up * (1 - high) : up;
     if (!player.flying && (g < 1 || up > 0) && high > 0) player.vy *= Math.exp(-2.5 * high * dt);
   }
-  const wasFlying = player.flying;
+  const wasFlying = player.flying, previousY = player.y;
   around.thermal = 0;
   if (wasFlying && engine.aaa.valley) engine.aaa.valley.flight(player, around, world, engine.worldPos);
   player.update(dt, input, camera.yaw + (camVia >= 0 ? powers.portalCarry(camVia, 0, 0, 0, 0, 0).turn : 0), around, camera.pitch);
+  if (impacts?.strata.visible.length) impacts.strata.ceiling(player, previousY);
   world.splashes.step(dt);
   if (player.inWater > 0.05 && plungeIn <= 0.05 && plungeVy < -3) world.splashes.add(player.x, player.z, -plungeVy, 1);
   plungeIn = player.inWater;
@@ -63532,6 +65503,7 @@ function frame(t, interval) {
   world.castKind = powers.active;
   world.castTap = powers.tapped;
   world.castCharge = powers.charge;
+  impacts?.update(powers, dt);
   if (magic && (!bench || bench.combat) && (magic.pose >= 0 || magic.tap >= 0)) {
     world.castKind = magic.pose;
     world.castTap = magic.tap;
@@ -63920,6 +65892,7 @@ async function runBenchmark(kind, suite = null) {
       suite.index++;
       return runBenchmark("flow", suite);
     }
+    impacts?.sync("reset");
     powers.reset();
     engine.endStorms();
     engine.sim.reset();
@@ -64080,6 +66053,8 @@ async function runBenchmark(kind, suite = null) {
       lines: [
         around.collision?.report() || "terrain collision: legacy",
         "Particle pipeline \xB7 " + engine.sim.particleRoute,
+        ...impacts ? [`Wild physics \xB7 cuts ${impacts.count} \xB7 fragments ${impacts.shards} \xB7 splashes ${impacts.splashes} \xB7 throw hits ${JSON.stringify(powers.massFlight.hits)}`] : [],
+        ...wildPhysics && engine.sim.grainFlow ? [`Grain motion \xB7 moving over 0.1 m/s ${engine.sim.powderMoving} \xB7 peak moving ${engine.sim.powderMovingPeak} \xB7 under force now ${engine.sim.powderHeld}`] : [],
         ...flow ? [
           `Flow finish \xB7 ${Math.round(player.altitude)} m \xB7 ${engine.renderW}\xD7${engine.renderH} scene \xB7 twilight ${(scene.sky.twilight || 0).toFixed(2)}`,
           `Phone \xB7 plantprep=${+(phonePace && params.get("plantprep") !== "0")} startfit=${+(phonePace && params.get("startfit") !== "0")}`,
@@ -64222,6 +66197,8 @@ shell.onMenu = (act2) => {
     pacer.lastFrame = 0;
     sound.pause(false);
   } else if (act2 === "reset" && engine) {
+    impacts?.sync("reset");
+    if (powers.massFlight) for (const kind of Object.keys(powers.massFlight.hits)) powers.massFlight.hits[kind] = 0;
     magic?.reset();
     arcanaUI?.enter(engine.bossDraw ? map.meta.id : null);
     if (folk) folk.reset();

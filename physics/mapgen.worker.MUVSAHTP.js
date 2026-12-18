@@ -3414,6 +3414,8 @@ var q = new URLSearchParams(typeof location === "undefined" ? "" : location.sear
 var arcana = (q.get("arcana") ?? (!q.has("v") || Number(q.get("v")) >= 1223 ? "1" : "0")) !== "0";
 var through = Number(q.get("phase")) || Infinity;
 var dawn = q.get("dawn") === "1" || q.get("bench") === "all" && !q.has("dawn");
+var wildPhysics = dawn && (q.get("fusion") ?? (!q.has("v") || Number(q.get("v")) >= 1232 ? "1" : "0")) !== "0";
+var million = wildPhysics && q.get("million") === "1";
 var rayBake = dawn && q.get("rt") !== "0";
 var lightPower = dawn && q.get("light") !== "0";
 var castShadow = lightPower && q.get("castshadow") !== "0";
