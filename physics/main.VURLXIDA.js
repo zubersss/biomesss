@@ -168,6 +168,7 @@ import {
   meadow,
   meadowAir,
   meadowLight,
+  meadowTone,
   mobileLand,
   motes,
   mul,
@@ -233,7 +234,7 @@ import {
   windProfile,
   wood,
   wrapAngle
-} from "./chunk.5OJUWYLV.js";
+} from "./chunk.XYQ433SB.js";
 
 // src/ui/shell.js
 var $ = (id) => document.getElementById(id);
@@ -10111,7 +10112,7 @@ function readbackPresent(gpu2, encoder, texture, w, h) {
 
 // src/gpu/wgsl/breeze.js
 var fieldLight = meadowLight && breeze;
-var oatTip = "mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)";
+var oatTip = meadowTone ? "mix(select(vec3f(.358,.549,.069),vec3f(.228,.434,.105),F.grass[0].w>0.),select(vec3f(.78,.596,.166),vec3f(.694,.51,.153),F.grass[0].w>0.),dry)" : "mix(vec3f(.358,.549,.069),vec3f(.78,.596,.166),dry)";
 var crest = (lean) => `smoothstep(.12,.51,length(${lean}))`;
 var fieldWind = (
   /* wgsl */
@@ -10767,7 +10768,7 @@ struct Frame {
   // stand: middle of their square x, z; half its width (m), beyond which they are painted on the ground instead; -
   // 6: the same for the giant flowers' wider square; 7: and for the tall grass's
   flora : array<vec4f, 8>,
-  // this place's tall grass: 0: its colour where it is green (w: -); 1: where it is dry, and its tips (w: 1 if any grows here)
+  // this place's tall grass: 0: green (w: prairie blade lighting), 1: dry (w: 1 if any grows here)
   grass : array<vec4f, 2>,
   // the newer powers: bolts of lightning (x, y, z where they strike, how far through their flash 0..1; 0: none);
   // puffs of mist (x, z, radius, how thick 0..1) and the height of each one's floor (the ground under it, raised by
@@ -31748,7 +31749,20 @@ function fieldBlades(m, level, wild2 = false) {
     const twist = meadowLight && ribbons ? 0.78 * Math.sin(i * 2.4 + 0.7) : 0;
     const point = (a2, b2, t, w, s, seed = 0) => {
       const skew = twist * t * w;
-      return m.vert(a2 * 136e-5 + u * w - v * skew, t * height, b2 * 136e-5 + v * w + u * skew, s, seed, 0, 0, 0, i, t);
+      const turn2 = twist * t;
+      const inv = meadowTone ? 1 / (width * Math.sqrt(1 + turn2 * turn2)) : 0;
+      return m.vert(
+        a2 * 136e-5 + u * w - v * skew,
+        t * height,
+        b2 * 136e-5 + v * w + u * skew,
+        s,
+        seed,
+        (-v - u * turn2) * inv,
+        0,
+        (u - v * turn2) * inv,
+        i,
+        t
+      );
     };
     const a = point(x, z, 0, -1, -1), b = point(x, z, 0, 1, 1);
     if (i < curved) {
@@ -31794,7 +31808,7 @@ function fieldSpray(m, level, outer, wild2 = false) {
     const source = (i % 2 ? meadow_shapes_default.thin : meadow_shapes_default.tall)[i];
     const height = (sward && wild2 ? 0.46 : 0.36) + 0.62 * source[6] * 1e-3;
     const w = width * (0.85 + 0.09 * (i % 4));
-    const vert = (ox, t, oz, across) => m.vert(ox, t, oz, across, 0, 0, 0, 1, i, t);
+    const vert = (ox, t, oz, across) => m.vert(ox, t, oz, across, 0, meadowTone ? -v : 0, 0, meadowTone ? u : 1, i, t);
     m.tri(
       vert(x - w * u, 0, z - w * v, -1),
       vert(x + w * u, 0, z + w * v, 1),
@@ -32430,7 +32444,18 @@ struct VOut {
   let view = normalize(F.cam.xyz - world);
   var through = pow(max(dot(-view, sunDir), 0.0), 3.0) * 0.65 * f32(part == 1);
   if (kind == ${GRASS_KIND}) { through = pow(max(dot(-view, sunDir), 0.0), 2.6) * 0.58 * t * t; }
-  ${breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` : `let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});`}
+  ${meadowTone ? `var bladeSheen=0.;
+  if(kind==4){
+    bladeSheen=.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.);
+    // Rotate the baked normal with the clump. Each side catches light
+    // as it bends. Fall back to the shared mean before blades go subpixel.
+    let face=vec2f(ca*hl0.z-sa*a2.y,sa*hl0.z+ca*a2.y);
+    let sun=sunDir.xz-lean*(t*sunDir.y);
+    let roll=dot(face,sun);
+    let flank=dot(vec2f(face.y,-face.x),sun)*hl0.x;
+    let resolved=F.grass[0].w*(1.-smoothstep(.007,.036,distance(F.cam.xyz,i0.xyz)*F.misc.w));
+    bladeSheen+=resolved*(.38*min(1.,abs(roll))+.096*flank-.23);
+  }` : breeze ? `let bladeSheen=select(0.,.087*t*t*clamp(.6+dot(lean,sunDir.xz)*.72,0.,1.),kind==4);` : `let bladeSheen = select(0.0, pow(max(dot(normalize(view + sunDir), normalize(vec3f(lean.x, 1.0, lean.y))), 0.0), 18.0) * 0.16 * t, kind == ${GRASS_KIND});`}
   let skyL = (F.skyTop.rgb * 0.88 + F.skyHorizon.rgb * 0.20) * select(1.0, 0.68, kind == ${GRASS_KIND});
   var col = c * (sunC * (0.46 + 0.42 * max(sunDir.y, 0.0) + through + bladeSheen) * i1.w + skyL * (0.50 + 0.24 * f32(part == 1)) + sunC * vec3f(0.68, 0.44, 0.22) * 0.07);
   ${meadow ? `if (kind==2 || kind==3) {
@@ -48435,6 +48460,7 @@ var Engine = class {
       this.grass.set(gs.dry || [0.56, 0.5, 0.22], 4);
       this.grass[7] = 1;
     }
+    if (meadowTone && map2.meta.id === "prairie") this.grass.set([0.043, 0.192, 0.058, 1, 0.43, 0.308, 0.109, 1]);
     const W = map2.world || null;
     this.lod = new TerrainLOD(map2, W);
     {
@@ -60944,7 +60970,7 @@ async function explore(placeId) {
   around.collision?.destroy();
   camera.collision = around.collision = null;
   const [gl, asset, land] = await Promise.all([
-    import("./fallback.YBXGZ2VF.js"),
+    import("./fallback.OAH2BPML.js"),
     travellerAsset(),
     loadMap(placeId, (f) => shell.loading("Loading", 0.1 + 0.75 * f, "Building the land"))
   ]);
@@ -61144,6 +61170,10 @@ build ${window.BUILD ? window.BUILD.build + " " + window.BUILD.sha : "?"}; pictu
       const x = 822, z = 2012;
       player.place(x, map.solidAt(x, z), z, 0);
     } else player.place(m.start[0], map.solidAt(m.start[0], m.start[1]), m.start[1], m.startYaw || 0);
+    if (params.get("at") === "sunward" && dawn && !params.has("bench") && m.id === "prairie" && !far) {
+      player.yaw = -1.29;
+      camera.pitch = 0.14;
+    }
     if (params.get("at") === "sky" && dawn && !params.has("bench") && m.id === "prairie") {
       const rise = params.get("height") === "300" ? 300 : 64;
       player.takeOff();
@@ -62134,7 +62164,7 @@ async function startBenchmark(kind) {
         `refresh ${(1e3 / pacer.refresh).toFixed(1)} Hz, a frame every ${pacer.target.toFixed(1)} ms; map ${map.meta.id} ${map.n}x${map.n} cells of ${map.cell} m; particles up to ${engine.sim.powderPipeline ? engine.sim.particleSlots : engine.sim.maxParticles}; ground ${engine.aaa ? engine.aaa.groundPack : "none"}`,
         `ground load: ${engine.aaa.groundStatus}, art packs ${engine.aaa.activeCount}/8, clouds ${engine.cloudPackBaked ? "v" + engine.cloudNoise.packVer : "procedural"}`,
         ...map.meta.id === "snow" ? [engine.aaa.pine?.canopy ? "snow canopy v2" : engine.aaa.pine ? "pine trial active" : "standard pines"] : [],
-        ...fields ? [`Meadow \xB7 fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} \xB7 flowers out to ${Math.round(engine.flowers?.fade || 0)} m \xB7 tall heads ${Math.round(engine.flowers?.fade2 || 0)} m`] : [],
+        ...fields ? [`Meadow \xB7 fields=1 rooted=${+rooted} wild=${+wild} sward=${+sward} shoots=${+(shoots && !!engine.aaa.shoots)} breeze=${+breeze} meadowtone=${engine.grass?.[3] || 0} \xB7 flowers out to ${Math.round(engine.flowers?.fade || 0)} m \xB7 tall heads ${Math.round(engine.flowers?.fade2 || 0)} m`] : [],
         ...steadySky ? [`Clouds \xB7 smoothclouds=${+smoothClouds} classicclouds=${+classicClouds} skyfix=${+skyfix} balance=${+stillClouds} skyfit=${+skyFit}`] : [],
         ...dawn ? [`Gather \xB7 carry=${+!!engine.sim.carryReady} packing=${+packing} grains=${+grains} \xB7 extra grains last sample ${engine.sim.census[0]}`] : [],
         ...dawn ? [`Particle detail \xB7 dense=${+dense} selfgravity=${+!casterSafe}`] : [],

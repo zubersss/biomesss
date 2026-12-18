@@ -3499,6 +3499,7 @@ var grainFlow = grainMotion && (q.get("grainflow") ?? (!q.has("v") || Number(q.g
 var wildHerd = release21("wildherd");
 var meadowLight = release21("meadowlight");
 var meadowAir = mobileLand && meadowLight && breeze && (q.get("meadowair") ?? (!q.has("v") || Number(q.get("v")) >= 1225 ? "1" : "0")) !== "0";
+var meadowTone = meadowAir && (q.get("meadowtone") ?? (!q.has("v") || Number(q.get("v")) >= 1229 ? "1" : "0")) !== "0";
 var villageDetail = release21("villagedetail");
 var joinery = sameHomes && villageDetail && (q.get("joinery") ?? (!q.has("v") || Number(q.get("v")) >= 1222 ? "1" : "0")) !== "0";
 var eaves = joinery && (q.get("eaves") ?? (!q.has("v") || Number(q.get("v")) >= 1227 ? "1" : "0")) !== "0";
